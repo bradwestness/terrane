@@ -60,7 +60,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
         "ir_checker rejected wasm_emit.trn: {:?}",
         self_chk.diagnostics
     );
-    assert_eq!(self_chk.fn_count, 43);
+    assert_eq!(self_chk.fn_count, 44);
 
     let ring_src = fs::read_to_string(repo_file("examples/ring_math.trn")).expect("ring_math");
     let ring_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &ring_src)
@@ -331,7 +331,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     assert_eq!(s2_parse.node_count, 698);
     let s2_chk = check_module_with_wasm(&s2[0], &s2[1], &s2[2], &sources[3].1).expect("s2 check");
     assert!(s2_chk.ok);
-    assert_eq!(s2_chk.fn_count, 43);
+    assert_eq!(s2_chk.fn_count, 44);
     let own_spec =
         fs::read_to_string(repo_file("specs/compiler/spec_parser.trn.md")).expect("own spec");
     let s2_spec = parse_markdown_spec_with_wasm(&s2[5], &own_spec)
@@ -352,6 +352,65 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
         assert_eq!(
             s2_bytes, &s3_bytes,
             "FIXED POINT: stage2_{name} == stage3_{name}"
+        );
+    }
+}
+
+#[test]
+fn self_hosted_wasm_emitter_compiles_and_executes_structured_async() {
+    let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
+    let async_src =
+        fs::read_to_string(repo_file("examples/async_hedged_fetch.trn")).expect("read async");
+    let self_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &async_src)
+        .expect("self-emit async_hedged_fetch")
+        .wasm_bytes;
+    let rust_wasm =
+        emit_wasm(&parse_module(&async_src).expect("parse async")).expect("rust emit async");
+
+    let cfg = RunConfig {
+        seed: 500,
+        ..RunConfig::default()
+    };
+
+    // Timeout cancellation: fast fetch wins vs slow fetch times out.
+    let s_ok = run_wasm(&self_wasm, "fetch_with_timeout", &[20, 100, 42], &cfg).expect("self ok");
+    let r_ok = run_wasm(&rust_wasm, "fetch_with_timeout", &[20, 100, 42], &cfg).expect("rust ok");
+    assert_eq!(s_ok.return_value, r_ok.return_value);
+    assert_eq!(s_ok.return_value.as_deref(), Some("42"));
+    assert_eq!(s_ok.io_log, r_ok.io_log);
+    assert_eq!(s_ok.async_cancellations, r_ok.async_cancellations);
+
+    let s_to = run_wasm(&self_wasm, "fetch_with_timeout", &[150, 50, 42], &cfg).expect("self to");
+    let r_to = run_wasm(&rust_wasm, "fetch_with_timeout", &[150, 50, 42], &cfg).expect("rust to");
+    assert_eq!(s_to.return_value.as_deref(), Some("-1"));
+    assert_eq!(s_to.return_value, r_to.return_value);
+    assert_eq!(s_to.io_log, r_to.io_log);
+    assert_eq!(s_to.async_cancellations, 1);
+
+    // Parallel fan-out: virtual time advances by max(30, 80) + final clock.now tick (10) == 90.
+    let s_join =
+        run_wasm(&self_wasm, "parallel_fanout", &[30, 80, 10, 32], &cfg).expect("self join");
+    let r_join =
+        run_wasm(&rust_wasm, "parallel_fanout", &[30, 80, 10, 32], &cfg).expect("rust join");
+    assert_eq!(s_join.return_value.as_deref(), Some("42"));
+    assert_eq!(s_join.io_log, r_join.io_log);
+    assert_eq!(s_join.io_log.last().copied(), Some(90));
+
+    // Nested hedged request across multiple deterministic seeds matches Stage-0 Rust bit-for-bit.
+    for seed in 500..510 {
+        let scfg = RunConfig {
+            seed,
+            ..RunConfig::default()
+        };
+        let s_h =
+            run_wasm(&self_wasm, "hedged_request", &[30, 80, 20, 90], &scfg).expect("self hedged");
+        let r_h =
+            run_wasm(&rust_wasm, "hedged_request", &[30, 80, 20, 90], &scfg).expect("rust hedged");
+        assert_eq!(s_h.return_value, r_h.return_value, "seed={seed}");
+        assert_eq!(s_h.io_log, r_h.io_log, "seed={seed}");
+        assert_eq!(
+            s_h.async_cancellations, r_h.async_cancellations,
+            "seed={seed}"
         );
     }
 }

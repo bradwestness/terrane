@@ -1,6 +1,6 @@
 # compiler/smt_vcgen
 
-SMT-LIB2 Verification Condition (VC) generator supporting `const` declarations, hexadecimal literals, structs, enums (`make`/`is`/`tag`), and exhaustive `match`. Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits self-contained UTF-8 SMT-LIB2 proof obligation scripts (`;@@QUERY ...`).
+SMT-LIB2 Verification Condition (VC) generator supporting `const` declarations, hexadecimal literals, structs, enums (`make`/`is`/`tag`), exhaustive `match`, and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits self-contained UTF-8 SMT-LIB2 proof obligation scripts (`;@@QUERY ...`).
 
 ## Permissions
 - Only: `alloc`

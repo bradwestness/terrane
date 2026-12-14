@@ -59,6 +59,7 @@ fn self_hosted_checker_proves_and_matches_stage0_on_every_trn_including_itself()
         "examples/effect_logger.trn",
         "examples/byte_scan.trn",
         "examples/order_fsm.trn",
+        "examples/async_hedged_fetch.trn",
         "std/alloc/result.trn",
         "compiler/sexpr_lexer.trn",
         "compiler/sexpr_parser.trn",
