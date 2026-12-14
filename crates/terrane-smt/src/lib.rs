@@ -4,6 +4,7 @@
 //! inline assertions (`assert`), division-by-zero checks, and buffer bounds checks into
 //! self-contained SMT-LIB2 queries and parses Z3 counterexamples into structured JSON.
 
+mod async_smt;
 mod enum_smt;
 mod expr_smt;
 mod solver;

@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use terrane_ir::{BinOp, Effect, Expr, Function, HostOp, ParamMode, Span, Type, UnOp};
 
 #[derive(Clone, Copy)]
-struct ExprCtx<'a> {
-    func: &'a Function,
-    span: Span,
-    pure_only: bool,
+pub(crate) struct ExprCtx<'a> {
+    pub(crate) func: &'a Function,
+    pub(crate) span: Span,
+    pub(crate) pure_only: bool,
 }
 
 impl Checker {
@@ -30,7 +30,7 @@ impl Checker {
         self.check_expr_ctx(expr, expected, ctx, env)
     }
 
-    fn check_expr_ctx(
+    pub(crate) fn check_expr_ctx(
         &mut self,
         expr: &Expr,
         expected: Option<Type>,
@@ -116,21 +116,17 @@ impl Checker {
                 enum_name,
                 variant,
                 args,
-            } => self.check_make_enum(
-                enum_name,
-                variant,
-                args,
-                ctx.func,
-                ctx.span,
-                ctx.pure_only,
-                env,
-            ),
+            } => {
+                let (f, s, p) = (ctx.func, ctx.span, ctx.pure_only);
+                self.check_make_enum(enum_name, variant, args, f, s, p, env)
+            }
             Expr::IsVariant { target, variant } => {
                 Some(self.check_is_variant(target, variant, ctx.func, ctx.span, ctx.pure_only, env))
             }
             Expr::EnumTag { target } => {
                 Some(self.check_enum_tag(target, ctx.func, ctx.span, ctx.pure_only, env))
             }
+            Expr::Race { lhs, rhs } => self.check_race_expr(lhs, rhs, expected, ctx, env),
         }
     }
 

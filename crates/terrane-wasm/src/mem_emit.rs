@@ -208,6 +208,13 @@ fn collect_stmt_strings(stmts: &[Stmt], blob: &mut Vec<u8>, handles: &mut BTreeM
                 collect_expr_strings(cond, blob, handles);
                 collect_stmt_strings(body, blob, handles);
             }
+            Stmt::Scope { body, .. } => collect_stmt_strings(body, blob, handles),
+            Stmt::Join {
+                lhs_expr, rhs_expr, ..
+            } => {
+                collect_expr_strings(lhs_expr, blob, handles);
+                collect_expr_strings(rhs_expr, blob, handles);
+            }
             Stmt::Assert { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
         }
     }
@@ -234,6 +241,7 @@ fn collect_expr_strings(expr: &Expr, blob: &mut Vec<u8>, handles: &mut BTreeMap<
         | Expr::IsVariant { target: arg, .. }
         | Expr::EnumTag { target: arg } => collect_expr_strings(arg, blob, handles),
         Expr::Binary { lhs, rhs, .. }
+        | Expr::Race { lhs, rhs }
         | Expr::Load {
             buf: lhs,
             index: rhs,

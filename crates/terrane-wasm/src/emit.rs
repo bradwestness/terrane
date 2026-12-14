@@ -1,5 +1,6 @@
 //! Module-level WebAssembly section layout, least-privilege imports, and `wasmparser` validation.
 
+use crate::async_emit::AsyncIntrinsicIndices;
 use crate::fn_emit::emit_function;
 use crate::mem_emit::collect_string_data;
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,6 +38,7 @@ pub enum EmitError {
 
 pub(crate) struct ModuleEmitCtx {
     pub(crate) host_indices: BTreeMap<HostOp, u32>,
+    pub(crate) async_intrinsics: Option<AsyncIntrinsicIndices>,
     pub(crate) fn_indices: BTreeMap<String, u32>,
     pub(crate) fn_types: BTreeMap<String, Type>,
     pub(crate) structs: BTreeMap<String, Vec<(String, Type)>>,
@@ -56,7 +58,7 @@ pub(crate) const fn val_type(ty: &Type) -> Option<ValType> {
 
 /// Emits a validated standard WebAssembly binary (`.wasm`) for `module`.
 pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
-    let used_hosts = collect_used_hosts(module);
+    let (used_hosts, uses_async_forks) = collect_used_hosts(module);
     let (data_blob, string_handles) = collect_string_data(module);
     if data_blob.len() > 1_000_000 {
         return Err(EmitError::ValidationFailed(
@@ -89,6 +91,9 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
         func_idx += 1;
     }
 
+    let async_intrinsics = uses_async_forks
+        .then(|| register_async_intrinsics(&mut types, &mut imports, &mut type_idx, &mut func_idx));
+
     let mut fn_indices: BTreeMap<String, u32> = BTreeMap::new();
     let mut fn_types: BTreeMap<String, Type> = BTreeMap::new();
     for func in &module.functions {
@@ -117,6 +122,7 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
 
     let ctx = ModuleEmitCtx {
         host_indices,
+        async_intrinsics,
         fn_indices,
         fn_types,
         structs,
@@ -131,7 +137,7 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
     }
 
     wasm.section(&types);
-    if !used_hosts.is_empty() {
+    if !used_hosts.is_empty() || uses_async_forks {
         wasm.section(&imports);
     }
     wasm.section(&funcs);
@@ -155,6 +161,30 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
         .map_err(|e| EmitError::ValidationFailed(e.to_string()))?;
 
     Ok(bytes)
+}
+
+fn register_async_intrinsics(
+    types: &mut TypeSection,
+    imports: &mut ImportSection,
+    type_idx: &mut u32,
+    func_idx: &mut u32,
+) -> AsyncIntrinsicIndices {
+    let mut add = |name: &str, params: &[ValType], results: &[ValType]| -> u32 {
+        let idx = *func_idx;
+        types
+            .ty()
+            .function(params.iter().copied(), results.iter().copied());
+        imports.import("env", name, EntityType::Function(*type_idx));
+        *type_idx += 1;
+        *func_idx += 1;
+        idx
+    };
+    AsyncIntrinsicIndices {
+        fork_begin: add("async.fork_begin", &[], &[ValType::I32]),
+        fork_branch: add("async.fork_branch", &[], &[]),
+        join_end: add("async.join_end", &[], &[]),
+        race_end: add("async.race_end", &[ValType::I32], &[ValType::I32]),
+    }
 }
 
 fn append_memory_and_globals(
@@ -213,31 +243,32 @@ fn build_struct_map(module: &Module) -> BTreeMap<String, Vec<(String, Type)>> {
         .collect()
 }
 
-fn collect_used_hosts(module: &Module) -> BTreeSet<HostOp> {
+fn collect_used_hosts(module: &Module) -> (BTreeSet<HostOp>, bool) {
     let mut set = BTreeSet::new();
+    let mut uses_forks = false;
     for f in &module.functions {
         for s in &f.body {
-            scan_stmt_hosts(s, &mut set);
+            scan_stmt_hosts(s, &mut set, &mut uses_forks);
         }
     }
-    set
+    (set, uses_forks)
 }
 
-fn scan_stmt_hosts(stmt: &Stmt, out: &mut BTreeSet<HostOp>) {
+fn scan_stmt_hosts(stmt: &Stmt, out: &mut BTreeSet<HostOp>, uses_forks: &mut bool) {
     match stmt {
         Stmt::Let { value, .. }
         | Stmt::LetMut { value, .. }
         | Stmt::Set { value, .. }
-        | Stmt::Ret { value, .. } => scan_expr_hosts(value, out),
+        | Stmt::Ret { value, .. } => scan_expr_hosts(value, out, uses_forks),
         Stmt::Store {
             buf, index, value, ..
         }
         | Stmt::StoreU8 {
             buf, index, value, ..
         } => {
-            scan_expr_hosts(buf, out);
-            scan_expr_hosts(index, out);
-            scan_expr_hosts(value, out);
+            scan_expr_hosts(buf, out, uses_forks);
+            scan_expr_hosts(index, out, uses_forks);
+            scan_expr_hosts(value, out, uses_forks);
         }
         Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::Assert { .. } => {}
         Stmt::If {
@@ -246,29 +277,41 @@ fn scan_stmt_hosts(stmt: &Stmt, out: &mut BTreeSet<HostOp>) {
             else_branch,
             ..
         } => {
-            scan_expr_hosts(cond, out);
+            scan_expr_hosts(cond, out, uses_forks);
             for s in then_branch {
-                scan_stmt_hosts(s, out);
+                scan_stmt_hosts(s, out, uses_forks);
             }
             for s in else_branch {
-                scan_stmt_hosts(s, out);
+                scan_stmt_hosts(s, out, uses_forks);
             }
         }
         Stmt::Match {
             scrutinee, arms, ..
         } => {
-            scan_expr_hosts(scrutinee, out);
+            scan_expr_hosts(scrutinee, out, uses_forks);
             for arm in arms {
                 for s in &arm.body {
-                    scan_stmt_hosts(s, out);
+                    scan_stmt_hosts(s, out, uses_forks);
                 }
             }
         }
         Stmt::While { cond, body, .. } => {
-            scan_expr_hosts(cond, out);
+            scan_expr_hosts(cond, out, uses_forks);
             for s in body {
-                scan_stmt_hosts(s, out);
+                scan_stmt_hosts(s, out, uses_forks);
             }
+        }
+        Stmt::Scope { body, .. } => {
+            for s in body {
+                scan_stmt_hosts(s, out, uses_forks);
+            }
+        }
+        Stmt::Join {
+            lhs_expr, rhs_expr, ..
+        } => {
+            *uses_forks = true;
+            scan_expr_hosts(lhs_expr, out, uses_forks);
+            scan_expr_hosts(rhs_expr, out, uses_forks);
         }
         Stmt::CopyBytes {
             dst,
@@ -278,27 +321,32 @@ fn scan_stmt_hosts(stmt: &Stmt, out: &mut BTreeSet<HostOp>) {
             count,
             ..
         } => {
-            scan_expr_hosts(dst, out);
-            scan_expr_hosts(dst_off, out);
-            scan_expr_hosts(src, out);
-            scan_expr_hosts(src_off, out);
-            scan_expr_hosts(count, out);
+            scan_expr_hosts(dst, out, uses_forks);
+            scan_expr_hosts(dst_off, out, uses_forks);
+            scan_expr_hosts(src, out, uses_forks);
+            scan_expr_hosts(src_off, out, uses_forks);
+            scan_expr_hosts(count, out, uses_forks);
         }
         Stmt::SetField { target, value, .. } => {
-            scan_expr_hosts(target, out);
-            scan_expr_hosts(value, out);
+            scan_expr_hosts(target, out, uses_forks);
+            scan_expr_hosts(value, out, uses_forks);
         }
-        Stmt::Expr { expr, .. } => scan_expr_hosts(expr, out),
+        Stmt::Expr { expr, .. } => scan_expr_hosts(expr, out, uses_forks),
     }
 }
 
-fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
+fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>, uses_forks: &mut bool) {
     match expr {
         Expr::Host { op, args } => {
             out.insert(*op);
             for a in args {
-                scan_expr_hosts(a, out);
+                scan_expr_hosts(a, out, uses_forks);
             }
+        }
+        Expr::Race { lhs, rhs } => {
+            *uses_forks = true;
+            scan_expr_hosts(lhs, out, uses_forks);
+            scan_expr_hosts(rhs, out, uses_forks);
         }
         Expr::Unary { arg, .. }
         | Expr::Alloc { count: arg }
@@ -307,7 +355,7 @@ fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
         | Expr::GetField { target: arg, .. }
         | Expr::IsVariant { target: arg, .. }
         | Expr::EnumTag { target: arg } => {
-            scan_expr_hosts(arg, out);
+            scan_expr_hosts(arg, out, uses_forks);
         }
         Expr::Binary { lhs, rhs, .. }
         | Expr::Load {
@@ -318,21 +366,21 @@ fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
             buf: lhs,
             index: rhs,
         } => {
-            scan_expr_hosts(lhs, out);
-            scan_expr_hosts(rhs, out);
+            scan_expr_hosts(lhs, out, uses_forks);
+            scan_expr_hosts(rhs, out, uses_forks);
         }
         Expr::Select {
             cond,
             then_val,
             else_val,
         } => {
-            scan_expr_hosts(cond, out);
-            scan_expr_hosts(then_val, out);
-            scan_expr_hosts(else_val, out);
+            scan_expr_hosts(cond, out, uses_forks);
+            scan_expr_hosts(then_val, out, uses_forks);
+            scan_expr_hosts(else_val, out, uses_forks);
         }
         Expr::Call { args, .. } | Expr::NewStruct { args, .. } | Expr::MakeEnum { args, .. } => {
             for a in args {
-                scan_expr_hosts(a, out);
+                scan_expr_hosts(a, out, uses_forks);
             }
         }
         _ => {}
@@ -384,6 +432,10 @@ fn stmts_use_memory(stmts: &[Stmt]) -> bool {
             scrutinee, arms, ..
         } => expr_uses_memory(scrutinee) || arms.iter().any(|a| stmts_use_memory(&a.body)),
         Stmt::While { cond, body, .. } => expr_uses_memory(cond) || stmts_use_memory(body),
+        Stmt::Scope { body, .. } => stmts_use_memory(body),
+        Stmt::Join {
+            lhs_expr, rhs_expr, ..
+        } => expr_uses_memory(lhs_expr) || expr_uses_memory(rhs_expr),
         Stmt::Assert { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => false,
     })
 }
@@ -401,7 +453,9 @@ fn expr_uses_memory(expr: &Expr) -> bool {
         Expr::Unary { arg, .. }
         | Expr::IsVariant { target: arg, .. }
         | Expr::EnumTag { target: arg } => expr_uses_memory(arg),
-        Expr::Binary { lhs, rhs, .. } => expr_uses_memory(lhs) || expr_uses_memory(rhs),
+        Expr::Binary { lhs, rhs, .. } | Expr::Race { lhs, rhs } => {
+            expr_uses_memory(lhs) || expr_uses_memory(rhs)
+        }
         Expr::Select {
             cond,
             then_val,

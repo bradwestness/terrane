@@ -4,7 +4,7 @@ use crate::ast::{Effect, Function, Module, Param, ParamMode, Span, Stmt};
 use crate::expr_parser::{parse_expr, parse_type};
 use crate::parser_util::{
     expect_atom_str, expect_ident, expect_keyword, expect_list, expect_namespace, parse_const_form,
-    parse_enum_form, parse_match_stmt, parse_struct_form,
+    parse_enum_form, parse_join_stmt, parse_match_stmt, parse_scope_stmt, parse_struct_form,
 };
 use crate::sexpr::{SExpr, SExprError, parse_sexprs};
 use std::collections::BTreeSet;
@@ -217,10 +217,11 @@ fn parse_effects(items: &[SExpr]) -> Result<BTreeSet<Effect>, ParseError> {
             "clock" => Effect::Clock,
             "rng" => Effect::Rng,
             "alloc" => Effect::Alloc,
+            "async" => Effect::Async,
             other => {
                 return Err(syntax_err(
                     item.span(),
-                    format!("unknown effect '{other}'; expected io/clock/rng/alloc"),
+                    format!("unknown effect '{other}'; expected io/clock/rng/alloc/async"),
                 ));
             }
         };
@@ -282,6 +283,8 @@ pub(crate) fn parse_stmt(sexpr: &SExpr) -> Result<Stmt, ParseError> {
         "if" => parse_if_stmt(items, span),
         "match" => parse_match_stmt(items, span),
         "while" => parse_while_stmt(items, span),
+        "scope" => parse_scope_stmt(items, span),
+        "join" => parse_join_stmt(items, span),
         "assert" => {
             if items.len() != 2 {
                 return Err(syntax_err(span, "(assert <pred>) expects 1 arg"));

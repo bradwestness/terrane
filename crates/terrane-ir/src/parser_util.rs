@@ -1,8 +1,8 @@
 //! Shared S-expression expectation and struct-definition helpers for the IR parser.
 
 use crate::ast::{
-    ConstDef, ConstVal, EnumDef, FieldDef, MatchArm, MatchPattern, Span, Stmt, StructDef, Type,
-    VariantDef,
+    ConstDef, ConstVal, EnumDef, Expr, FieldDef, MatchArm, MatchPattern, Span, Stmt, StructDef,
+    Type, VariantDef,
 };
 use crate::expr_parser::{
     parse_expr, parse_i32_literal, parse_i64_literal, parse_string_literal, parse_type,
@@ -232,6 +232,43 @@ pub(crate) fn expect_list<'a>(
             format!("expected list for {ctx}, got '{a}'"),
         )),
     }
+}
+
+pub(crate) fn parse_scope_stmt(items: &[SExpr], span: Span) -> Result<Stmt, ParseError> {
+    let mut body = Vec::with_capacity(items.len().saturating_sub(1));
+    for item in &items[1..] {
+        body.push(parse_stmt(item)?);
+    }
+    Ok(Stmt::Scope { body, span })
+}
+
+pub(crate) fn parse_join_stmt(items: &[SExpr], span: Span) -> Result<Stmt, ParseError> {
+    if items.len() != 3 {
+        return Err(syntax_err(
+            span,
+            "(join (let <a_name> <expr_a>) (let <b_name> <expr_b>)) expects 2 let-branches",
+        ));
+    }
+    let (lhs_name, lhs_expr) = parse_join_branch(&items[1])?;
+    let (rhs_name, rhs_expr) = parse_join_branch(&items[2])?;
+    Ok(Stmt::Join {
+        lhs_name,
+        lhs_expr,
+        rhs_name,
+        rhs_expr,
+        span,
+    })
+}
+
+fn parse_join_branch(sexpr: &SExpr) -> Result<(String, Expr), ParseError> {
+    let (branch, span) = expect_list(sexpr, "join branch")?;
+    if branch.len() != 3 {
+        return Err(syntax_err(span, "join branch must be (let <name> <expr>)"));
+    }
+    expect_keyword(&branch[0], "let")?;
+    let name = expect_ident(&branch[1], "join binding name")?.to_owned();
+    let expr = parse_expr(&branch[2])?;
+    Ok((name, expr))
 }
 
 pub(crate) fn expect_atom_str<'a>(sexpr: &'a SExpr, ctx: &str) -> Result<&'a str, ParseError> {

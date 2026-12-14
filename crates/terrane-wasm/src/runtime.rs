@@ -1,6 +1,7 @@
 //! Embedded Wasmtime deterministic sandbox, instruction fuel profiler, virtualized host
 //! capabilities (`io`, `clock`, `rng`), and Cranelift AOT precompilation.
 
+use crate::async_rt::{AsyncHostState, register_async_host_fns};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use wasmtime::{Caller, Config, Engine, Linker, Module, Store, Val};
@@ -69,16 +70,20 @@ pub struct RunResult {
     pub rng_draws: u64,
     /// Bytes bump-allocated in linear memory arena (0 if no arena used).
     pub arena_bytes_used: u32,
+    /// Number of losing `(race ...)` branches deterministically cancelled.
+    #[serde(default)]
+    pub async_cancellations: u64,
 }
 
 pub(crate) struct VirtualHost {
     pub(crate) io_log: Vec<i64>,
     pub(crate) stdout: String,
-    clock: i64,
+    pub(crate) clock: i64,
     clock_step: i64,
     clock_reads: u64,
     rng_state: u64,
     rng_draws: u64,
+    pub(crate) async_state: AsyncHostState,
 }
 
 impl VirtualHost {
@@ -96,6 +101,7 @@ impl VirtualHost {
             clock_reads: 0,
             rng_state: seed,
             rng_draws: 0,
+            async_state: AsyncHostState::new(seed),
         }
     }
 
@@ -208,6 +214,7 @@ pub fn run_wasm(
         clock_reads: host.clock_reads,
         rng_draws: host.rng_draws,
         arena_bytes_used,
+        async_cancellations: host.async_state.cancellations,
     })
 }
 
@@ -261,6 +268,7 @@ pub(crate) fn build_host_linker(engine: &Engine) -> Result<Linker<VirtualHost>, 
             |mut caller: Caller<'_, VirtualHost>| caller.data_mut().next_rng(),
         )
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    register_async_host_fns(&mut linker)?;
     Ok(linker)
 }
 
@@ -360,5 +368,90 @@ mod tests {
         assert_eq!(rr.return_value.as_deref(), Some("42"));
         let re = run_wasm(&pay_wasm, "area_score", &[0, 9, 9], &RunConfig::default()).expect("e");
         assert_eq!(re.return_value.as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn structured_async_join_max_time_and_race_min_time_with_cancellation() {
+        let m = parse_module(
+            "(module async_rt_demo
+               (fn work
+                 (params (val id i64) (val ms i64))
+                 (eff async io)
+                 (ret i64)
+                 (body
+                   (do (host async.sleep_ms ms))
+                   (do (host async.yield))
+                   (do (host io.write_i64 id))
+                   (ret id)))
+               (fn run_join
+                 (params (val t1 i64) (val t2 i64))
+                 (eff async io clock)
+                 (ret i64)
+                 (body
+                   (let start (host clock.now))
+                   (scope
+                     (join
+                       (let a (call work 101 t1))
+                       (let b (call work 202 t2)))
+                     (let end (host clock.now))
+                     (do (host io.write_i64 (add a b)))
+                     (ret (sub end start)))))
+               (fn run_race
+                 (params (val t1 i64) (val t2 i64))
+                 (eff async io clock)
+                 (ret i64)
+                 (body
+                   (let start (host clock.now))
+                   (let winner (race (call work 11 t1) (call work 22 t2)))
+                   (let end (host clock.now))
+                   (do (host io.write_i64 (sub end start)))
+                   (ret winner))))",
+        )
+        .expect("parse async_rt_demo");
+
+        let wasm = emit_wasm(&m).expect("emit async_rt_demo");
+        let cfg = RunConfig {
+            seed: 42,
+            start_clock: 1_000,
+            clock_step: 0,
+            fuel_limit: 1_000_000,
+        };
+
+        // Join advances virtual clock by max(30, 80) == 80, logs completion order [101, 202, 303]
+        let j = run_wasm(&wasm, "run_join", &[30, 80], &cfg).expect("run_join");
+        assert_eq!(j.return_value.as_deref(), Some("80"));
+        assert_eq!(j.io_log, vec![101, 202, 303]);
+        assert_eq!(j.async_cancellations, 0);
+
+        // Race picks faster branch (22 at 15ms vs 11 at 90ms), cancels 11's io_log!
+        let r = run_wasm(&wasm, "run_race", &[90, 15], &cfg).expect("run_race");
+        assert_eq!(r.return_value.as_deref(), Some("22"));
+        assert_eq!(r.io_log, vec![22, 15]);
+        assert_eq!(r.async_cancellations, 1);
+
+        // Bit-exact deterministic tie-breaking for equal latencies on the same seed
+        let t_a = run_wasm(&wasm, "run_race", &[25, 25], &cfg).expect("tie a");
+        let t_b = run_wasm(&wasm, "run_race", &[25, 25], &cfg).expect("tie b");
+        assert_eq!(t_a, t_b);
+        assert_eq!(t_a.async_cancellations, 1);
+
+        // Lexical shadowing inside `(scope ...)` must not clobber outer local of same name/type
+        let shadow_mod = parse_module(
+            "(module scope_shadow_rt
+               (fn keep_outer
+                 (params)
+                 (eff async)
+                 (ret i64)
+                 (body
+                   (let x 10)
+                   (scope
+                     (let x 99)
+                     (do (host async.yield)))
+                   (ret x))))",
+        )
+        .expect("parse scope_shadow_rt");
+        let shadow_wasm = emit_wasm(&shadow_mod).expect("emit scope_shadow_rt");
+        let sh = run_wasm(&shadow_wasm, "keep_outer", &[], &cfg).expect("run keep_outer");
+        assert_eq!(sh.return_value.as_deref(), Some("10"));
     }
 }

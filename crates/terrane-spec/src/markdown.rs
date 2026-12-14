@@ -8,7 +8,7 @@
 use crate::ast::{Budget, CapabilityPolicy, DepSpec, ExportSpec, PropertyScenario, Scenario, Spec};
 use crate::markdown_cases::{CaseBuilder, parse_const_bullet, resolve_spec_constants};
 use crate::markdown_helpers::{
-    apply_limit_bullet, apply_permission_bullet, md_err, parse_contract_bullet, parse_dep_bullet,
+    apply_limit_bullet, apply_permission_bullet, md_err, parse_contract_bullet,
     parse_export_heading,
 };
 use crate::markdown_mermaid::StateMachineBuilder;
@@ -17,7 +17,7 @@ use crate::markdown_scenarios::{
 };
 use crate::markdown_sequence::SequenceBuilder;
 use crate::markdown_state::{ExportSub, Section};
-use crate::markdown_topology::TopologyBuilder;
+use crate::markdown_topology::{TopologyBuilder, parse_dep_bullet};
 use crate::parser::SpecParseError;
 use crate::simulate::{parse_simulate_bullet, parse_simulate_heading};
 use std::collections::{BTreeMap, BTreeSet};

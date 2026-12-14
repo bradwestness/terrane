@@ -342,3 +342,150 @@ fn checks_module_consts_hex_literals_shadowing_and_errors() {
         "expected 2 E0202 diagnostics for mut/mv of bytes const, got: {rbad:#?}"
     );
 }
+
+#[test]
+fn checks_structured_async_capabilities_types_and_aliasing() {
+    let valid = parse_module(
+        "(module async_ok
+           (fn slow_add
+             (params (val x i64) (val ms i64))
+             (eff async)
+             (ret i64)
+             (body
+               (do (host async.sleep_ms ms))
+               (do (host async.yield))
+               (ret (add x 1))))
+           (fn fanout_and_race
+             (params (val a i64) (val b i64))
+             (eff async)
+             (ret i64)
+             (body
+               (scope
+                 (join
+                   (let r1 (call slow_add a 10))
+                   (let r2 (call slow_add b 20)))
+                 (let winner (race (call slow_add r1 5) (call slow_add r2 30)))
+                 (ret winner)))))",
+    )
+    .expect("parse async_ok");
+    let ok = check_module(&valid);
+    assert!(ok.ok, "valid async module failed: {ok:#?}");
+
+    // Canonical formatter round-trips scope/join/race/async ops cleanly
+    let formatted = terrane_ir::format_module(&valid);
+    let reparsed = parse_module(&formatted).expect("reparse formatted async module");
+    assert_eq!(terrane_ir::format_module(&reparsed), formatted);
+
+    // Missing `async` capability on scope, join, race, and async.sleep_ms -> E0301
+    let missing_cap = parse_module(
+        "(module async_no_cap
+           (fn bad
+             (params (val x i64))
+             (eff)
+             (ret i64)
+             (body
+               (scope
+                 (do (host async.sleep_ms 5))
+                 (join (let a x) (let b x))
+                 (ret (race a b))))))",
+    )
+    .expect("parse async_no_cap");
+    let r_cap = check_module(&missing_cap);
+    assert!(!r_cap.ok);
+    assert!(
+        r_cap
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "E0301")
+            .count()
+            >= 4,
+        "expected >=4 E0301 diagnostics, got: {r_cap:#?}"
+    );
+
+    // Race type mismatch (E0102) and duplicate join bindings (E0002)
+    let bad_types = parse_module(
+        "(module async_bad_types
+           (fn f
+             (params (val x i64))
+             (eff async)
+             (ret i64)
+             (body
+               (join (let dup x) (let dup x))
+               (let _ (race x true))
+               (ret dup))))",
+    )
+    .expect("parse async_bad_types");
+    let r_types = check_module(&bad_types);
+    assert!(!r_types.ok);
+    assert!(r_types.diagnostics.iter().any(|d| d.code == "E0002"));
+    assert!(r_types.diagnostics.iter().any(|d| d.code == "E0102"));
+}
+
+#[test]
+fn rejects_concurrent_aliasing_in_join_and_race() {
+    // Concurrent mutable borrow / move conflict across join & race -> E0204
+    let data_race = parse_module(
+        "(module async_race_conflict
+           (fn mutate_buf
+             (params (mut b buf))
+             (eff async)
+             (ret i64)
+             (body (store b 0 1) (ret (load b 0))))
+           (fn read_buf
+             (params (ref b buf))
+             (eff async)
+             (ret i64)
+             (body (ret (load b 0))))
+           (fn bad_join
+             (params (mut b buf))
+             (eff async)
+             (ret i64)
+             (body
+               (join
+                 (let x (call mutate_buf b))
+                 (let y (call read_buf b)))
+               (ret (add x y))))
+           (fn bad_race
+             (params (mut b buf))
+             (eff async)
+             (ret i64)
+             (body
+               (ret (race (call mutate_buf b) (call mutate_buf b))))))",
+    )
+    .expect("parse async_race_conflict");
+    let r_alias = check_module(&data_race);
+    assert!(!r_alias.ok);
+    assert!(
+        r_alias
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "E0204")
+            .count()
+            >= 2,
+        "expected >=2 E0204 diagnostics for concurrent mut aliasing, got: {r_alias:#?}"
+    );
+
+    // Nested field access `(get r origin)` passed as `mut` while sibling reads `r` -> E0204
+    let nested_race = parse_module(
+        "(module nested_async_conflict
+           (struct Point (field x i64))
+           (struct Rect (field origin Point))
+           (fn bump_pt (params (mut p Point)) (eff async) (ret i64)
+             (body (set_field p x (add (get p x) 1)) (ret (get p x))))
+           (fn read_rect (params (ref r Rect)) (eff async) (ret i64)
+             (body (ret (get (get r origin) x))))
+           (fn bad_nested
+             (params (mut r Rect))
+             (eff async)
+             (ret i64)
+             (body
+               (join
+                 (let a (call bump_pt (get r origin)))
+                 (let b (call read_rect r)))
+               (ret (add a b)))))",
+    )
+    .expect("parse nested_async_conflict");
+    let r_nested = check_module(&nested_race);
+    assert!(!r_nested.ok);
+    assert!(r_nested.diagnostics.iter().any(|d| d.code == "E0204"));
+}

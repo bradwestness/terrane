@@ -55,7 +55,9 @@ impl<'a> VcContext<'a> {
             Expr::NewStruct { name, .. } => Some(Type::Named(name.clone())),
             Expr::MakeEnum { enum_name, .. } => Some(Type::Named(enum_name.clone())),
             Expr::Call { callee, .. } => self.fns.get(callee.as_str()).map(|f| f.ret.clone()),
-            Expr::Select { then_val, .. } => self.infer_expr_type_smt(then_val, state),
+            Expr::Select { then_val, .. } | Expr::Race { lhs: then_val, .. } => {
+                self.infer_expr_type_smt(then_val, state)
+            }
             Expr::GetField { target, field } => {
                 if let Some(Type::Named(sname)) = self.infer_expr_type_smt(target, state)
                     && let Some(st) = self.structs.get(sname.as_str())

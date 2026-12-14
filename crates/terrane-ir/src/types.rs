@@ -220,6 +220,8 @@ pub enum Effect {
     Rng,
     /// Linear-memory arena allocation (`alloc` / `alloc_bytes` / `new` / payload `make`).
     Alloc,
+    /// Structured concurrency and virtual async timers (`async.sleep_ms`, `async.yield`, `scope`, `join`, `race`).
+    Async,
 }
 
 impl fmt::Display for Effect {
@@ -229,6 +231,7 @@ impl fmt::Display for Effect {
             Self::Clock => "clock",
             Self::Rng => "rng",
             Self::Alloc => "alloc",
+            Self::Async => "async",
         };
         f.write_str(s)
     }

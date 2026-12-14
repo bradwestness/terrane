@@ -185,6 +185,26 @@ pub enum Stmt {
         /// Source span.
         span: Span,
     },
+    /// Structured concurrency region: `(scope stmt...)`. Requires `Effect::Async`.
+    Scope {
+        /// Statements executed inside the structured concurrency scope.
+        body: Vec<Stmt>,
+        /// Source span.
+        span: Span,
+    },
+    /// Structured concurrent fork-join: `(join (let a expr_a) (let b expr_b))`. Requires `Effect::Async`.
+    Join {
+        /// First binding name.
+        lhs_name: String,
+        /// First concurrent branch expression.
+        lhs_expr: Expr,
+        /// Second binding name.
+        rhs_name: String,
+        /// Second concurrent branch expression.
+        rhs_expr: Expr,
+        /// Source span.
+        span: Span,
+    },
     /// Inline verification obligation checked by Z3: `(assert pred)`.
     Assert {
         /// Boolean predicate that must hold at this program point.
@@ -329,6 +349,13 @@ pub enum Expr {
     EnumTag {
         /// Enum expression.
         target: Box<Expr>,
+    },
+    /// Structured concurrent race returning the faster branch: `(race expr_a expr_b)`. Requires `Effect::Async`.
+    Race {
+        /// First competing branch expression.
+        lhs: Box<Expr>,
+        /// Second competing branch expression.
+        rhs: Box<Expr>,
     },
 }
 

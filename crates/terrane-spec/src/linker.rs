@@ -7,9 +7,8 @@
 //! dependency functions & structs into a single linked `Module`.
 
 use crate::ast::{DepSpec, Spec};
-use crate::linker_rewrite::{
-    collect_fn_callees, mangle_struct_name, rewrite_dep_function, rewrite_type,
-};
+use crate::linker_callees::collect_fn_callees;
+use crate::linker_rewrite::{mangle_struct_name, rewrite_dep_function, rewrite_type};
 use crate::plate::{PlateMember, PlateSummary, ResolvedPlate, discover_plate};
 use crate::verify::VerifyFailure;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
