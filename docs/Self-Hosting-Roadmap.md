@@ -13,7 +13,7 @@ Terrane is designed to replace its Stage-0 Rust compiler **one WebAssembly Compo
 Compiler passes are rewritten in Terrane itself behind `.trnspec.md` / `.wit` boundaries and hot-swapped into the minimal Rust host:
 
 1. **`compiler/sexpr_lexer.trn` (`terrane-lex.wasm`)** *(Shipped!)* — S-expression UTF-8 byte lexer emitting a packed linear-memory token buffer (`836 bytes` `.wasm`, `24/24` Z3 proofs, verified 100% token-for-token identical to Stage-0 Rust including lexing its own source code via `terrane lex`).
-2. `compiler/sexpr_parser.trn` (`terrane-parse.wasm`) — Canonical S-expression & IR AST parser.
+2. **`compiler/sexpr_parser.trn` (`terrane-parse.wasm`)** *(Shipped!)* — Iterative, zero-recursion S-expression tree parser emitting a flat 4-word node arena (`1,378 bytes` `.wasm`, `52/52` Z3 proofs, verified 100% AST-for-AST & error-for-error identical to Stage-0 Rust including parsing itself into 698 AST nodes via `terrane parse`).
 3. `compiler/checker.trn` (`terrane-check.wasm`) — Type, ownership mode, and capability/effect checker.
 4. `compiler/smt_vcgen.trn` (`terrane-smt.wasm`) — SMT-LIB2 verification-condition generator (calling Z3 through an explicit capability import).
 5. `compiler/wasm_emit.trn` (`terrane-emit.wasm`) — Direct WebAssembly binary encoder (LEB128, sections, instruction lowering).

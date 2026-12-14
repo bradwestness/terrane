@@ -10,9 +10,12 @@ use terrane_check::check_module;
 use terrane_ir::{GraphStore, Module, parse_module};
 use terrane_smt::{ObligationStatus, Z3Config, prove_module};
 use terrane_spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_spec};
-use terrane_wasm::{RunConfig, emit_wasm, lex_with_wasm, precompile_aot, run_wasm};
+use terrane_wasm::{
+    RunConfig, emit_wasm, lex_with_wasm, parse_sexprs_with_wasm, precompile_aot, run_wasm,
+};
 
 const SELF_HOSTED_LEXER_SRC: &str = include_str!("../../../compiler/sexpr_lexer.trn");
+const SELF_HOSTED_PARSER_SRC: &str = include_str!("../../../compiler/sexpr_parser.trn");
 
 #[derive(Parser)]
 #[command(
@@ -114,6 +117,14 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Parse a `.trn` file into an S-expression AST using Terrane's two-stage self-hosted Wasm pipeline (`sexpr_lexer.wasm` -> `sexpr_parser.wasm`).
+    Parse {
+        /// Path to a `.trn` file.
+        file: PathBuf,
+        /// Emit structured JSON summary.
+        #[arg(long)]
+        json: bool,
+    },
     /// Start the JSON-RPC 2.0 stdio MCP compiler oracle server for AI coding agents.
     Mcp,
 }
@@ -142,6 +153,7 @@ fn main() -> Result<()> {
         } => cmd_verify(&spec, &file, json, z3, seed),
         Command::Wit { spec } => cmd_wit(&spec),
         Command::Lex { file, json } => cmd_lex(&file, json),
+        Command::Parse { file, json } => cmd_parse(&file, json),
         Command::Mcp => mcp::serve_stdio(),
     }
 }
@@ -374,6 +386,29 @@ fn cmd_lex(file: &Path, json: bool) -> Result<()> {
             out.wasm_bytes,
             out.fuel_consumed,
             out.arena_bytes_used
+        );
+    }
+    Ok(())
+}
+
+fn cmd_parse(file: &Path, json: bool) -> Result<()> {
+    let source =
+        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let lexer_wasm = emit_wasm(&parse_module(SELF_HOSTED_LEXER_SRC)?)?;
+    let parser_wasm = emit_wasm(&parse_module(SELF_HOSTED_PARSER_SRC)?)?;
+    let parsed = parse_sexprs_with_wasm(&lexer_wasm, &parser_wasm, &source)??;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&parsed.summary())?);
+    } else {
+        println!(
+            "self-hosted parse ok: {} form(s), {} AST nodes (lexer={}B/{} fuel, parser={}B/{} fuel, arena={}B)",
+            parsed.exprs.len(),
+            parsed.node_count,
+            parsed.lexer_wasm_bytes,
+            parsed.lex_fuel,
+            parsed.parser_wasm_bytes,
+            parsed.parse_fuel,
+            parsed.total_arena_bytes
         );
     }
     Ok(())

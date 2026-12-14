@@ -1,0 +1,160 @@
+; Stage 1B self-hosted component: iterative, zero-recursion S-expression tree parser
+; written in Terrane itself. Consumes the packed token `buf` from `sexpr_lexer.trn`
+; and emits a flat-arena AST `buf` of 4-word node records, proved 100% bounds-safe by Z3.
+;
+; Output `buf` layout:
+;   Header (words 0..4):
+;     out[0] = status (0 = OK, 1 = UnexpectedClose, 2 = UnclosedList, 3 = MalformedInput)
+;     out[1] = node_count (status == 0) | error_meta (status == 1 or 2)
+;     out[2] = first_top_node (-1 if empty)
+;     out[3] = reserved (0)
+;   Node `id` (at base = 4 + id * 4):
+;     out[base + 0] = meta ((kind << 56) | (line << 28) | col; kind 1 = List, 3 = Atom)
+;     out[base + 1] = span ((start << 32) | len for Atom; 0 for List)
+;     out[base + 2] = first_child (-1 if none)
+;     out[base + 3] = next_sibling (-1 if last)
+(module sexpr_parser
+  (fn token_kind
+    (params (val meta i64))
+    (eff)
+    (ret i64)
+    (body
+      (ret (shr_u meta 56))))
+
+  (fn node_base
+    (params (val id i64))
+    (eff)
+    (req (ge id 0))
+    (ens (eq result (add 4 (mul id 4))))
+    (ret i64)
+    (body
+      (ret (add 4 (mul id 4)))))
+
+  (fn parse_tokens
+    (params (ref toks buf))
+    (eff alloc)
+    (ret buf)
+    (body
+      (let tok_buf_len (len toks))
+      (if (lt tok_buf_len 1)
+        (then
+          (let err_out (alloc 4))
+          (store err_out 0 3)
+          (store err_out 1 0)
+          (store err_out 2 -1)
+          (store err_out 3 0)
+          (ret err_out)))
+      (let tok_count (load toks 0))
+      (if (or (lt tok_count 0) (lt tok_buf_len (add 1 (mul tok_count 2))))
+        (then
+          (let err_out (alloc 4))
+          (store err_out 0 3)
+          (store err_out 1 0)
+          (store err_out 2 -1)
+          (store err_out 3 0)
+          (ret err_out)))
+
+      (let out (alloc (add 4 (mul tok_count 4))))
+      (let parent_stack (alloc tok_count))
+      (let last_child_stack (alloc tok_count))
+
+      (let_mut k 0)
+      (let_mut node_count 0)
+      (let_mut depth 0)
+      (let_mut top_head -1)
+      (let_mut top_tail -1)
+
+      (while
+        (inv (and
+          (ge k 0) (le k tok_count)
+          (ge node_count 0) (le node_count k)
+          (ge depth 0) (le depth k)))
+        (lt k tok_count)
+        (let meta (load toks (add 1 (mul k 2))))
+        (let span (load toks (add 2 (mul k 2))))
+        (let kind (call token_kind meta))
+
+        ; Closing parenthesis ')'
+        (if (eq kind 2)
+          (then
+            (if (eq depth 0)
+              (then
+                (store out 0 1)
+                (store out 1 meta)
+                (store out 2 -1)
+                (store out 3 0)
+                (ret out)))
+            (set depth (sub depth 1))
+            (set k (add k 1))
+            (continue)))
+
+        ; Opening parenthesis '(' (kind == 1) or Atom (kind == 3)
+        (let nid node_count)
+        (let base (call node_base nid))
+        (store out base meta)
+        (if (eq kind 3)
+          (then (store out (add base 1) span))
+          (else (store out (add base 1) 0)))
+        (store out (add base 2) -1)
+        (store out (add base 3) -1)
+
+        ; Link `nid` to top-level list or enclosing parent list in O(1)
+        (if (eq depth 0)
+          (then
+            (if (lt top_head 0)
+              (then
+                (set top_head nid)
+                (set top_tail nid))
+              (else
+                (if (and (ge top_tail 0) (lt top_tail tok_count))
+                  (then
+                    (let tail_base (call node_base top_tail))
+                    (store out (add tail_base 3) nid)))
+                (set top_tail nid))))
+          (else
+            (let top_idx (sub depth 1))
+            (let parent (load parent_stack top_idx))
+            (let last_child (load last_child_stack top_idx))
+            (if (lt last_child 0)
+              (then
+                (if (and (ge parent 0) (lt parent tok_count))
+                  (then
+                    (let p_base (call node_base parent))
+                    (store out (add p_base 2) nid))))
+              (else
+                (if (and (ge last_child 0) (lt last_child tok_count))
+                  (then
+                    (let lc_base (call node_base last_child))
+                    (store out (add lc_base 3) nid)))))
+            (store last_child_stack top_idx nid)))
+
+        ; If LParen, push this list node onto the open-list stack
+        (if (eq kind 1)
+          (then
+            (store parent_stack depth nid)
+            (store last_child_stack depth -1)
+            (set depth (add depth 1))))
+
+        (set node_count (add node_count 1))
+        (set k (add k 1)))
+
+      ; Unclosed '(' error check
+      (if (gt depth 0)
+        (then
+          (let open_node (load parent_stack (sub depth 1)))
+          (let_mut err_meta 0)
+          (if (and (ge open_node 0) (lt open_node tok_count))
+            (then
+              (let open_base (call node_base open_node))
+              (set err_meta (load out open_base))))
+          (store out 0 2)
+          (store out 1 err_meta)
+          (store out 2 -1)
+          (store out 3 0)
+          (ret out)))
+
+      (store out 0 0)
+      (store out 1 node_count)
+      (store out 2 top_head)
+      (store out 3 0)
+      (ret out))))

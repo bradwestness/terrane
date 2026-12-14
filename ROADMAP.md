@@ -3,8 +3,8 @@
 Forward-looking priorities for **Terrane** on the path to component-by-component self-hosting. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-- **Stage 1B — Self-hosted S-expression & IR parser (`compiler/sexpr_parser.trn` → `terrane-parse.wasm`):** Build the flat-arena S-expression tree parser in Terrane on top of `sexpr_lexer.trn`'s packed token buffer, proved bounds-safe by Z3.
-- **Interactive Browser Playground (`site/`):** Client-side web playground running Terrane's self-hosted `.wasm` compiler components directly in the browser with zero backend.
+- **Interactive Browser Playground & Landing Site (`site/` → `terrane.westness.cc`):** Client-side web playground running Terrane's self-hosted `.wasm` compiler components (`sexpr_lexer.wasm` + `sexpr_parser.wasm`) and verified example `.wasm` modules directly in the browser with zero backend.
+- **Stage 1C — Self-hosted IR lowering & type/effect checker (`compiler/checker.trn` → `terrane-check.wasm`):** Lower flat S-expr AST nodes to canonical IR and check types, ownership modes, and capability effects in Terrane.
 - **Fixed-layout structs & `memory.copy`:** Typed value `struct` definitions, growable arena buffers, and bulk memory copy for AST/IR passes.
 - **Local multi-module `deps { ... }`:** Hash-pinned local package dependencies inside `.trnspec.md` / `.trnspec` with strict capability attenuation (`allow: [...]`) and cross-module Z3 contract verification.
 
