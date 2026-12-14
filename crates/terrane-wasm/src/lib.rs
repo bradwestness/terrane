@@ -15,6 +15,7 @@ pub mod self_host;
 pub mod self_host_check;
 pub mod self_host_emit;
 pub mod self_host_link;
+pub mod self_host_orch;
 pub mod self_host_parse;
 pub mod self_host_smt;
 pub mod self_host_spec;
@@ -35,6 +36,9 @@ pub use self_host_emit::{SelfHostEmitOutput, emit_module_with_wasm};
 pub use self_host_link::{
     SelfHostPolicyResult, SelfHostTreeShakeOutput, apply_policy_ceiling_with_wasm,
     check_module_caps_with_wasm, detect_plate_cycle_with_wasm, tree_shake_graph_with_wasm,
+};
+pub use self_host_orch::{
+    SelfHostPipeline, SelfHostVerifyOutput, verify_with_self_hosted_pipeline,
 };
 pub use self_host_parse::{ParseRunOutput, ParseSummary, parse_sexprs_with_wasm};
 pub use self_host_smt::{SelfHostVcOutput, generate_vcs_with_wasm};

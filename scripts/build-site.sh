@@ -41,6 +41,7 @@ cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane-cli "${CARGO_FLAGS[@]}
 "$BIN" emit "$ROOT/compiler/wasm_emit.trn" -o "$OUT/wasm/wasm_emit.wasm"
 "$BIN" emit "$ROOT/compiler/spec_parser.trn" -o "$OUT/wasm/spec_parser.wasm"
 "$BIN" emit "$ROOT/compiler/plate_linker.trn" -o "$OUT/wasm/plate_linker.wasm"
+"$BIN" emit "$ROOT/compiler/orchestrator.trn" -o "$OUT/wasm/orchestrator.wasm"
 "$BIN" emit "$ROOT/examples/hello_world.trn" -o "$OUT/wasm/hello_world.wasm"
 "$BIN" emit "$ROOT/examples/geometry.trn" -o "$OUT/wasm/geometry.wasm"
 "$BIN" emit "$ROOT/examples/caesar_cipher.trn" -o "$OUT/wasm/caesar_cipher.wasm"

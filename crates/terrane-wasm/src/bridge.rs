@@ -146,7 +146,7 @@ pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
     raw
 }
 
-fn run_wasm_with_raw_bufs(
+pub(crate) fn run_wasm_with_raw_bufs(
     wasm_bytes: &[u8],
     fn_name: &str,
     prefix_args: &[i64],

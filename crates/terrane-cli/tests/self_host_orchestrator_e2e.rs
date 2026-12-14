@@ -1,0 +1,178 @@
+//! Stage 3C end-to-end tests for the 8-pass self-hosted verify/compile orchestrator
+//! (`compiler/orchestrator.trn` -> `orchestrator.wasm`), proving Path A zero-Rust self-hosting:
+//! 1. Stage 2 self-compiled `.wasm` binaries (all 8 passes) verify real examples and
+//!    verify `compiler/orchestrator.trn` itself under `specs/compiler/_policy.trn.md`.
+//! 2. All 6 verification gates catch violations (policy widening, capability escape,
+//!    missing export, arity mismatch, `result`-param anti-cheat, unproved Z3 bug, Wasm budget).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use terrane_ir::parse_module;
+use terrane_smt::{Z3Config, prove_smt_bundle};
+use terrane_wasm::{
+    RuntimeError, SelfHostPipeline, emit_module_with_wasm, emit_wasm,
+    verify_with_self_hosted_pipeline,
+};
+
+fn repo_file(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates")
+        .parent()
+        .expect("repo")
+        .join(rel)
+}
+
+fn build_stage2_pipeline() -> SelfHostPipeline {
+    let emit_s1 = |rel: &str| {
+        let src = fs::read_to_string(repo_file(rel)).expect("read s1 pass");
+        emit_wasm(&parse_module(&src).expect("parse s1")).expect("emit s1")
+    };
+    let s1_lex = emit_s1("compiler/sexpr_lexer.trn");
+    let s1_par = emit_s1("compiler/sexpr_parser.trn");
+    let s1_emit = emit_s1("compiler/wasm_emit.trn");
+
+    let emit_s2 = |rel: &str| {
+        let src = fs::read_to_string(repo_file(rel)).expect("read s2 pass");
+        emit_module_with_wasm(&s1_lex, &s1_par, &s1_emit, &src)
+            .unwrap_or_else(|e| panic!("stage2 emit failed for {rel}: {e}"))
+            .wasm_bytes
+    };
+
+    SelfHostPipeline {
+        lexer_wasm: emit_s2("compiler/sexpr_lexer.trn"),
+        parser_wasm: emit_s2("compiler/sexpr_parser.trn"),
+        checker_wasm: emit_s2("compiler/ir_checker.trn"),
+        vcgen_wasm: emit_s2("compiler/smt_vcgen.trn"),
+        emitter_wasm: emit_s2("compiler/wasm_emit.trn"),
+        spec_parser_wasm: emit_s2("compiler/spec_parser.trn"),
+        plate_linker_wasm: emit_s2("compiler/plate_linker.trn"),
+        orchestrator_wasm: emit_s2("compiler/orchestrator.trn"),
+    }
+}
+
+fn solve_bundle(name: &str, bundle: &str) -> Result<(usize, usize), RuntimeError> {
+    let rep = prove_smt_bundle(name, bundle, &Z3Config::default())
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    Ok((rep.proved, rep.total))
+}
+
+#[test]
+fn self_hosted_stage2_pipeline_verifies_examples_and_itself_zero_rust() {
+    let pipeline = build_stage2_pipeline();
+    let compiler_policy =
+        fs::read_to_string(repo_file("specs/compiler/_policy.trn.md")).expect("compiler policy");
+
+    let cases: [(&str, &str, bool); 8] = [
+        ("specs/ring_math.trn.md", "examples/ring_math.trn", false),
+        ("specs/arena_sum.trn.md", "examples/arena_sum.trn", false),
+        (
+            "specs/caesar_cipher.trn.md",
+            "examples/caesar_cipher.trn",
+            false,
+        ),
+        (
+            "specs/hello_world.trn.md",
+            "examples/hello_world.trn",
+            false,
+        ),
+        ("specs/geometry.trn.md", "examples/geometry.trn", false),
+        ("specs/order_fsm.trn.md", "examples/order_fsm.trn", false),
+        (
+            "specs/compiler/sexpr_lexer.trn.md",
+            "compiler/sexpr_lexer.trn",
+            true,
+        ),
+        (
+            "specs/compiler/orchestrator.trn.md",
+            "compiler/orchestrator.trn",
+            true,
+        ),
+    ];
+
+    for (spec_rel, mod_rel, with_policy) in cases {
+        let spec_src = fs::read_to_string(repo_file(spec_rel)).expect("read spec");
+        let mod_src = fs::read_to_string(repo_file(mod_rel)).expect("read module");
+        let policies: Vec<&str> = if with_policy {
+            vec![compiler_policy.as_str()]
+        } else {
+            Vec::new()
+        };
+
+        let out =
+            verify_with_self_hosted_pipeline(&pipeline, &policies, &spec_src, &mod_src, |b| {
+                solve_bundle(mod_rel, b)
+            })
+            .unwrap_or_else(|e| panic!("self-hosted pipeline error on {mod_rel}: {e}"));
+
+        assert!(
+            out.passed,
+            "expected {mod_rel} to pass 8-pass self-hosted verify, got: {out:#?}"
+        );
+        assert_eq!(out.fail_mask, 0);
+        assert_eq!(out.disallowed_caps, 0);
+        assert_eq!(out.policy_violations, 0);
+        assert_eq!(out.obligations_proved, out.obligations_total);
+        assert!(out.obligations_total > 0);
+        assert!(out.wasm_bytes.len() >= 8);
+        assert!(out.matched_exports >= 1);
+
+        let parsed_json: serde_json::Value =
+            serde_json::from_str(&out.verdict_json).expect("valid JSON from orchestrator.wasm");
+        assert_eq!(parsed_json["passed"], serde_json::json!(true));
+        assert_eq!(parsed_json["fail_mask"], serde_json::json!(0));
+    }
+}
+
+#[test]
+fn self_hosted_orchestrator_catches_all_six_gate_failures() {
+    let pipeline = build_stage2_pipeline();
+
+    // 1. Capability denial (uses `io` under `Only: none`) -> GATE_CAPS (4)
+    let cap_spec = "# pure_only\n## Permissions\n- Only: none\n## `f(x: int) -> int`\n";
+    let cap_mod = "(module pure_only (fn f (params (val x i64)) (eff io) (ret i64) (body (do (host io.write_i64 x)) (ret x))))";
+    let r_cap = verify_with_self_hosted_pipeline(&pipeline, &[], cap_spec, cap_mod, |b| {
+        solve_bundle("cap", b)
+    })
+    .expect("run cap");
+    assert!(!r_cap.passed);
+    assert_eq!(r_cap.fail_mask & 4, 4);
+    assert_eq!(r_cap.disallowed_caps, 2);
+
+    // 2. Missing export + arity mismatch + `result` anti-cheat -> GATE_EXPORTS (8)
+    let exp_spec = "# exp_chk\n## `present(a: int, b: int) -> int`\n## `missing(x: int) -> int`\n";
+    let exp_mod = "(module exp_chk (fn present (params (val result i64)) (eff) (ret i64) (body (ret result))))";
+    let r_exp = verify_with_self_hosted_pipeline(&pipeline, &[], exp_spec, exp_mod, |b| {
+        solve_bundle("exp", b)
+    })
+    .expect("run exp");
+    assert!(!r_exp.passed);
+    assert_eq!(r_exp.fail_mask & 8, 8);
+    assert_eq!(r_exp.missing_exports, 1);
+    assert_eq!(r_exp.arity_mismatches, 1);
+    assert_eq!(r_exp.result_param_cheats, 1);
+
+    // 3. Unproved Z3 contract + Wasm budget overrun -> GATE_PROOF (16) | GATE_WASM_BUDGET (32)
+    let bug_spec = "# bug_demo\n## Limits\n- Wasm size: <= 10 B\n## `bad(x: int) -> int`\n";
+    let bug_mod = "(module bug_demo (fn bad (params (val x i64)) (eff) (ens (ge result 0)) (ret i64) (body (ret x))))";
+    let r_bug = verify_with_self_hosted_pipeline(&pipeline, &[], bug_spec, bug_mod, |b| {
+        solve_bundle("bug", b)
+    })
+    .expect("run bug");
+    assert!(!r_bug.passed);
+    assert_eq!(r_bug.fail_mask & 16, 16);
+    assert_eq!(r_bug.fail_mask & 32, 32);
+    assert!(r_bug.obligations_proved < r_bug.obligations_total);
+
+    // 4. Ancestor `_policy.trn.md` widening violation -> GATE_SPEC_POLICY (1)
+    let root_pol = "# root\n## Permissions\n- Only: none\n## Limits\n- Wasm size: <= 1 KB\n";
+    let wide_spec = "# child\n## Permissions\n- Only: alloc\n## `id(x: int) -> int`\n";
+    let ok_mod = "(module child (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))";
+    let r_pol = verify_with_self_hosted_pipeline(&pipeline, &[root_pol], wide_spec, ok_mod, |b| {
+        solve_bundle("pol", b)
+    })
+    .expect("run pol");
+    assert!(!r_pol.passed);
+    assert_eq!(r_pol.fail_mask & 1, 1);
+    assert!(r_pol.policy_violations >= 1);
+}

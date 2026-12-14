@@ -6,8 +6,9 @@ use std::path::Path;
 use terrane_ir::parse_module;
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
 use terrane_wasm::{
-    check_module_with_wasm, emit_module_with_wasm, emit_wasm, generate_vcs_with_wasm,
-    lex_with_wasm, parse_sexprs_with_wasm, precompile_aot,
+    RuntimeError, SelfHostPipeline, check_module_with_wasm, emit_module_with_wasm, emit_wasm,
+    generate_vcs_with_wasm, lex_with_wasm, parse_sexprs_with_wasm, precompile_aot,
+    verify_with_self_hosted_pipeline,
 };
 
 const SELF_HOSTED_LEXER_SRC: &str = include_str!("../../../compiler/sexpr_lexer.trn");
@@ -15,6 +16,9 @@ const SELF_HOSTED_PARSER_SRC: &str = include_str!("../../../compiler/sexpr_parse
 const SELF_HOSTED_CHECKER_SRC: &str = include_str!("../../../compiler/ir_checker.trn");
 const SELF_HOSTED_EMITTER_SRC: &str = include_str!("../../../compiler/wasm_emit.trn");
 const SELF_HOSTED_VCGEN_SRC: &str = include_str!("../../../compiler/smt_vcgen.trn");
+const SELF_HOSTED_SPEC_PARSER_SRC: &str = include_str!("../../../compiler/spec_parser.trn");
+const SELF_HOSTED_PLATE_LINKER_SRC: &str = include_str!("../../../compiler/plate_linker.trn");
+const SELF_HOSTED_ORCHESTRATOR_SRC: &str = include_str!("../../../compiler/orchestrator.trn");
 
 pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
     let source =
@@ -192,6 +196,91 @@ pub(crate) fn cmd_prove_self_hosted(file: &Path, json: bool, z3: String) -> Resu
     }
     if !report.all_proved {
         bail!("self-hosted proof failed ({} unproved)", report.failed);
+    }
+    Ok(())
+}
+
+pub(crate) fn cmd_verify_self_hosted(
+    spec_path: &Path,
+    mod_path: &Path,
+    json: bool,
+    z3: String,
+) -> Result<()> {
+    let spec_src = fs::read_to_string(spec_path)
+        .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
+    let mod_src = fs::read_to_string(mod_path)
+        .with_context(|| format!("failed to read '{}'", mod_path.display()))?;
+
+    let mut policy_paths = Vec::new();
+    let mut cur = spec_path.parent();
+    while let Some(dir) = cur {
+        let pol = dir.join("_policy.trn.md");
+        if pol.is_file() {
+            policy_paths.push(pol);
+        }
+        if dir.file_name().and_then(|n| n.to_str()) == Some("specs") {
+            break;
+        }
+        cur = dir.parent();
+    }
+    policy_paths.reverse();
+    let mut policy_srcs = Vec::with_capacity(policy_paths.len());
+    for pol in &policy_paths {
+        policy_srcs.push(
+            fs::read_to_string(pol)
+                .with_context(|| format!("failed to read '{}'", pol.display()))?,
+        );
+    }
+    let policy_refs: Vec<&str> = policy_srcs.iter().map(String::as_str).collect();
+
+    let emit_pass = |src: &str| -> Result<Vec<u8>> { Ok(emit_wasm(&parse_module(src)?)?) };
+    let pipeline = SelfHostPipeline {
+        lexer_wasm: emit_pass(SELF_HOSTED_LEXER_SRC)?,
+        parser_wasm: emit_pass(SELF_HOSTED_PARSER_SRC)?,
+        checker_wasm: emit_pass(SELF_HOSTED_CHECKER_SRC)?,
+        vcgen_wasm: emit_pass(SELF_HOSTED_VCGEN_SRC)?,
+        emitter_wasm: emit_pass(SELF_HOSTED_EMITTER_SRC)?,
+        spec_parser_wasm: emit_pass(SELF_HOSTED_SPEC_PARSER_SRC)?,
+        plate_linker_wasm: emit_pass(SELF_HOSTED_PLATE_LINKER_SRC)?,
+        orchestrator_wasm: emit_pass(SELF_HOSTED_ORCHESTRATOR_SRC)?,
+    };
+
+    let mod_name = mod_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("module");
+    let cfg = Z3Config {
+        binary: z3,
+        ..Z3Config::default()
+    };
+
+    let out =
+        verify_with_self_hosted_pipeline(&pipeline, &policy_refs, &spec_src, &mod_src, |bundle| {
+            let rep = prove_smt_bundle(mod_name, bundle, &cfg)
+                .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+            Ok((rep.proved, rep.total))
+        })?;
+
+    if json {
+        println!("{}", out.verdict_json);
+    } else if out.passed {
+        println!(
+            "self-hosted verify ok (8-pass Wasm): proofs={}/{}, exports={}, wasm={}B, compiler_fuel={}",
+            out.obligations_proved,
+            out.obligations_total,
+            out.matched_exports,
+            out.wasm_bytes.len(),
+            out.total_compiler_fuel
+        );
+    } else {
+        eprintln!("self-hosted verify FAILED: {}", out.verdict_json);
+    }
+
+    if !out.passed {
+        bail!(
+            "self-hosted verification failed (fail_mask={})",
+            out.fail_mask
+        );
     }
     Ok(())
 }
