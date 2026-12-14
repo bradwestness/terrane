@@ -13,6 +13,12 @@ a packed linear-memory `buf` of `(meta, span)` token pairs, proved 100% bounds-s
 
 ## `tokenize(src: bytes) -> buf`
 
+### Examples
+| src | returns |
+| --- | --- |
+| "" | [0] |
+| "(a)" | [3, 0x0100_0000_1000_0001, 0x0000_0000_0000_0001, 0x0300_0000_1000_0002, 0x0000_0001_0000_0001, 0x0200_0000_1000_0003, 0x0000_0002_0000_0001] |
+
 ## `pack_meta(kind: int, line: int, col: int) -> int`
 
 ### Examples

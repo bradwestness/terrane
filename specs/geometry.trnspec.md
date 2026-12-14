@@ -31,6 +31,16 @@ Z3-proved bulk Wasm 2.0 `memory.copy` (`copy_bytes`), and growable linear-memory
 | 10 | 5 | 25 | 12 | 35 |
 | -4 | 0 | 10 | 3 | 6 |
 
+## `concat_bytes(a: bytes, b: bytes) -> bytes`
+- Returns `len(result) == len(a) + len(b)`
+
+### Examples
+| a | b | returns |
+| --- | --- | --- |
+| "Hello, " | "Terrane!" | "Hello, Terrane!" |
+| "a|b" | "|c" | "a|b|c" |
+| "" | "ok" | "ok" |
+
 ## `grow_arena_probe(kb: int) -> int`
 - Given `1 <= kb <= 4096`
 - Returns `result == kb * 1024`

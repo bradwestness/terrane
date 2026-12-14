@@ -14,5 +14,21 @@ proved 100% bounds-safe by Z3.
 ## `shift_ascii(src: bytes, shift: int) -> bytes`
 - Given `0 <= shift <= 25`
 
+### Examples
+| src | shift | returns |
+| --- | --- | --- |
+| "Hello, Terrane!" | 13 | "Uryyb, Greenar!" |
+| "Uryyb, Greenar!" | 13 | "Hello, Terrane!" |
+| "abc XYZ 123" | 1 | "bcd YZA 123" |
+| "" | 5 | "" |
+
 ## `count_words(src: bytes) -> int`
 - Returns `>= 0`
+
+### Examples
+| src | returns |
+| --- | --- |
+| "" | 0 |
+| "   \t\n  " | 0 |
+| "Hello, Terrane!" | 2 |
+| "one two  three\nfour" | 4 |

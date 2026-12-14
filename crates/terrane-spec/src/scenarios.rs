@@ -1,10 +1,11 @@
 //! Deterministic scenario and seeded property execution with Wasmtime fuel/arena budgets.
 
-use crate::ast::{PropertyScenario, Scenario, Spec};
+use crate::ast::{PropertyScenario, Scenario, Spec, TypedCallScenario};
 use crate::eval::eval_i64;
 use crate::verify::VerifyFailure;
 use std::collections::BTreeMap;
-use terrane_wasm::{RunConfig, run_wasm};
+use terrane_ir::{Module, Type};
+use terrane_wasm::{RunConfig, TypedVal, run_wasm, run_wasm_typed};
 
 pub(crate) struct ScenarioMetrics {
     pub(crate) passed: usize,
@@ -14,6 +15,7 @@ pub(crate) struct ScenarioMetrics {
 
 pub(crate) fn run_all_scenarios(
     spec: &Spec,
+    module: &Module,
     wasm: &[u8],
     property_seed: u64,
     failures: &mut Vec<VerifyFailure>,
@@ -24,6 +26,7 @@ pub(crate) fn run_all_scenarios(
         .map_or(1_000_000, |m| m.saturating_mul(2).max(1_000_000));
     let mut runner = ScenarioRunner {
         spec,
+        module,
         wasm,
         run_cfg: RunConfig {
             fuel_limit: exec_fuel_limit,
@@ -47,6 +50,11 @@ pub(crate) fn run_all_scenarios(
                     runner.passed += 1;
                 }
             }
+            Scenario::TypedCall(call) => {
+                if runner.execute_typed_call(call) {
+                    runner.passed += 1;
+                }
+            }
             Scenario::Property(prop) => runner.run_property(prop),
         }
     }
@@ -60,6 +68,7 @@ pub(crate) fn run_all_scenarios(
 
 struct ScenarioRunner<'a> {
     spec: &'a Spec,
+    module: &'a Module,
     wasm: &'a [u8],
     run_cfg: RunConfig,
     property_seed: u64,
@@ -169,6 +178,175 @@ impl ScenarioRunner<'_> {
             ok = false;
         }
         ok
+    }
+
+    fn execute_typed_call(&mut self, call: &TypedCallScenario) -> bool {
+        let mut cfg = self.run_cfg.clone();
+        if let Some(seed) = call.seed {
+            cfg.seed = seed;
+        }
+        let call_label = format_call_label(&call.callee, &call.args);
+        let res = match run_wasm_typed(self.wasm, self.module, &call.callee, &call.args, &cfg) {
+            Ok(r) => r,
+            Err(e) => {
+                self.failures.push(VerifyFailure {
+                    stage: "scenario".to_owned(),
+                    message: format!("{call_label} trapped/failed: {e}"),
+                    witness: None,
+                });
+                return false;
+            }
+        };
+
+        self.peak_fuel = self.peak_fuel.max(res.fuel_consumed);
+        self.peak_arena_bytes = self.peak_arena_bytes.max(res.arena_bytes_used);
+
+        let mut ok = true;
+        if let Some(expected_ret) = &call.expected_return {
+            let ret_ty = self
+                .module
+                .functions
+                .iter()
+                .find(|f| f.name == call.callee)
+                .map_or(&Type::I64, |f| &f.ret);
+            if !typed_vals_match(&res.return_val, expected_ret, ret_ty, self.module) {
+                self.failures.push(VerifyFailure {
+                    stage: "scenario".to_owned(),
+                    message: format!(
+                        "{call_label} returned {}, expected {expected_ret}",
+                        res.return_val
+                    ),
+                    witness: None,
+                });
+                ok = false;
+            }
+        }
+        if let Some(expected_out) = &call.expected_stdout
+            && res.stdout != *expected_out
+        {
+            self.failures.push(VerifyFailure {
+                stage: "scenario".to_owned(),
+                message: format!(
+                    "{call_label} stdout was {:?}, expected {:?}",
+                    res.stdout, expected_out
+                ),
+                witness: None,
+            });
+            ok = false;
+        }
+        if let Some(max_fuel) = self.spec.budget.max_fuel
+            && res.fuel_consumed > max_fuel
+        {
+            self.failures.push(VerifyFailure {
+                stage: "budget".to_owned(),
+                message: format!(
+                    "{call_label} consumed {} fuel, exceeding budget max_fuel {max_fuel}",
+                    res.fuel_consumed
+                ),
+                witness: None,
+            });
+            ok = false;
+        }
+        if let Some(max_arena) = self.spec.budget.max_arena_bytes
+            && res.arena_bytes_used > max_arena
+        {
+            self.failures.push(VerifyFailure {
+                stage: "budget".to_owned(),
+                message: format!(
+                    "{call_label} used {} arena bytes, exceeding budget max_arena_bytes {max_arena}",
+                    res.arena_bytes_used
+                ),
+                witness: None,
+            });
+            ok = false;
+        }
+        ok
+    }
+}
+
+fn format_call_label(callee: &str, args: &[TypedVal]) -> String {
+    let rendered: Vec<String> = args.iter().map(ToString::to_string).collect();
+    format!("{callee}({})", rendered.join(", "))
+}
+
+fn typed_vals_match(actual: &TypedVal, expected: &TypedVal, ty: &Type, module: &Module) -> bool {
+    if actual == expected {
+        return true;
+    }
+    match (actual, expected) {
+        (TypedVal::I32(a), TypedVal::I64(b)) => i64::from(*a) == *b,
+        (TypedVal::Bool(a), TypedVal::I64(b)) => i64::from(*a) == *b,
+        (TypedVal::Enum { variant, fields }, TypedVal::I64(tag)) if fields.is_empty() => {
+            if let Type::Named(ename) = ty
+                && let Some(en) = module.enums.iter().find(|e| e.name == *ename)
+                && let Some((idx, _)) = en.variant_index(variant)
+            {
+                return i64::try_from(idx).ok() == Some(*tag);
+            }
+            false
+        }
+        (
+            TypedVal::Enum {
+                variant: av,
+                fields: af,
+            },
+            TypedVal::Enum {
+                variant: ev,
+                fields: ef,
+            },
+        ) => {
+            if av != ev || af.len() != ef.len() {
+                return false;
+            }
+            let field_tys: Vec<Type> = match ty {
+                Type::Named(ename) => module
+                    .enums
+                    .iter()
+                    .find(|e| e.name == *ename)
+                    .and_then(|en| en.variant_index(av))
+                    .map_or_default(|(_, v)| v.fields.clone()),
+                _ => Vec::new(),
+            };
+            af.iter().zip(ef.iter()).enumerate().all(|(i, (a, e))| {
+                let fty = field_tys.get(i).unwrap_or(&Type::I64);
+                typed_vals_match(a, e, fty, module)
+            })
+        }
+        (
+            TypedVal::Struct {
+                name: an,
+                fields: af,
+            },
+            TypedVal::Struct {
+                name: en,
+                fields: ef,
+            },
+        ) => {
+            if let (Some(a_name), Some(e_name)) = (an, en)
+                && a_name != e_name
+            {
+                return false;
+            }
+            if af.len() != ef.len() {
+                return false;
+            }
+            let expected_map: BTreeMap<&str, &TypedVal> =
+                ef.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            let struct_def = match ty {
+                Type::Named(sname) => module.structs.iter().find(|s| s.name == *sname),
+                _ => None,
+            };
+            af.iter().all(|(k, av)| {
+                let Some(ev) = expected_map.get(k.as_str()) else {
+                    return false;
+                };
+                let fty = struct_def
+                    .and_then(|sd| sd.fields.iter().find(|f| f.name == *k))
+                    .map_or(&Type::I64, |f| &f.ty);
+                typed_vals_match(av, ev, fty, module)
+            })
+        }
+        _ => false,
     }
 }
 

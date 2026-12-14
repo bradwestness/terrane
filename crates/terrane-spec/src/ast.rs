@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use terrane_ir::{Effect, Expr, Type};
+use terrane_wasm::TypedVal;
 
 /// A parsed `.trnspec` specification defining the human-audited boundary of a Terrane module.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,10 +104,28 @@ pub struct PropertyScenario {
     pub expected: Expr,
 }
 
-/// Executable acceptance check inside a `scenarios { ... }` block.
+/// Rich typed call scenario from a `.trnspec.md` `### Examples` table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypedCallScenario {
+    /// Exported function name.
+    pub callee: String,
+    /// Typed argument values in parameter declaration order.
+    pub args: Vec<TypedVal>,
+    /// Expected return value (`returns` / `result` column), if asserted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_return: Option<TypedVal>,
+    /// Expected captured UTF-8 `stdout` (`stdout` column), if asserted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_stdout: Option<String>,
+    /// Optional deterministic RNG/clock seed (`seed` column).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+}
+
+/// Executable acceptance check inside a `scenarios { ... }` block or Markdown table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Scenario {
-    /// Concrete call assertion: `assert f(a, b) == expected`.
+    /// Concrete scalar call assertion: `assert f(a, b) == expected`.
     AssertEq {
         /// Exported function name.
         callee: String,
@@ -115,6 +134,8 @@ pub enum Scenario {
         /// Expected integer return value.
         expected: i64,
     },
+    /// Rich typed call assertion supporting `bytes`, `buf`, `bool`, `enum`, `struct`, `seed`, and `stdout`.
+    TypedCall(TypedCallScenario),
     /// Quantified seeded property: `property(seeds: N) forall x in lo..=hi { f(...) == expr }`.
     Property(PropertyScenario),
 }

@@ -16,10 +16,14 @@ and the least-privilege `io.write_bytes` host capability.
 - Returns `result == times`
 
 ### Examples
-| times | returns |
-| --- | --- |
-| 1 | 1 |
-| 3 | 3 |
-| 5 | 5 |
+| times | returns | stdout |
+| --- | --- | --- |
+| 1 | 1 | "Hello, Terrane!\n" |
+| 3 | 3 | "Hello, Terrane!\nHello, Terrane!\nHello, Terrane!\n" |
 
 ## `banner() -> bytes`
+
+### Examples
+| returns |
+| --- |
+| "Hello, Terrane!\n" |

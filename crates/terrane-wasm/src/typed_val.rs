@@ -1,0 +1,96 @@
+//! Typed host value data model (`TypedVal`) and execution result (`TypedRunResult`)
+//! for the general Host ↔ WebAssembly marshalling bridge.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// A typed host value passed into or decoded back from a Terrane WebAssembly export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TypedVal {
+    /// Signed 64-bit integer.
+    I64(i64),
+    /// Signed 32-bit integer.
+    I32(i32),
+    /// Boolean value.
+    Bool(bool),
+    /// Empty unit value.
+    Unit,
+    /// Byte buffer (`bytes`).
+    Bytes(Vec<u8>),
+    /// 64-bit integer buffer (`buf`).
+    Buf(Vec<i64>),
+    /// Tagged enum variant (unit or payload-carrying).
+    Enum {
+        /// Variant name (e.g. `"Pending"`, `"Applied"`, `"Ok"`).
+        variant: String,
+        /// Positional payload fields (empty for unit variants).
+        fields: Vec<Self>,
+    },
+    /// Fixed-layout struct value with named fields.
+    Struct {
+        /// Optional struct type name (e.g. `"Point"`).
+        name: Option<String>,
+        /// Ordered `(field_name, value)` pairs.
+        fields: Vec<(String, Self)>,
+    },
+}
+
+impl fmt::Display for TypedVal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::I64(v) => write!(f, "{v}"),
+            Self::I32(v) => write!(f, "{v}"),
+            Self::Bool(b) => write!(f, "{b}"),
+            Self::Unit => f.write_str("unit"),
+            Self::Bytes(b) => match std::str::from_utf8(b) {
+                Ok(s) => write!(f, "{s:?}"),
+                Err(_) => write!(f, "b{b:02x?}"),
+            },
+            Self::Buf(v) => write!(f, "{v:?}"),
+            Self::Enum { variant, fields } => {
+                if fields.is_empty() {
+                    f.write_str(variant)
+                } else {
+                    write!(f, "{variant}(")?;
+                    for (i, fld) in fields.iter().enumerate() {
+                        if i > 0 {
+                            f.write_str(", ")?;
+                        }
+                        write!(f, "{fld}")?;
+                    }
+                    f.write_str(")")
+                }
+            }
+            Self::Struct { name, fields } => {
+                if let Some(n) = name {
+                    write!(f, "{n} ")?;
+                }
+                f.write_str("{ ")?;
+                for (i, (k, v)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{k}: {v}")?;
+                }
+                f.write_str(" }")
+            }
+        }
+    }
+}
+
+/// Deterministic execution result from [`crate::run_wasm_typed`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypedRunResult {
+    /// Exported function name invoked.
+    pub function: String,
+    /// Decoded typed return value.
+    pub return_val: TypedVal,
+    /// Exact Wasm instruction fuel consumed by guest execution.
+    pub fuel_consumed: u64,
+    /// Captured `io.write_i64` outputs.
+    pub io_log: Vec<i64>,
+    /// Captured UTF-8 `io.write_bytes` stdout output.
+    pub stdout: String,
+    /// Linear-memory bytes bump-allocated by the guest call (excluding host arg marshalling).
+    pub arena_bytes_used: u32,
+}

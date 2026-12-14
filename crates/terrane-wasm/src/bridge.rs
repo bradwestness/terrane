@@ -106,7 +106,7 @@ pub fn run_wasm_with_bytes_and_i64s(
     )
 }
 
-fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
+pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
     let mut raw = Vec::with_capacity(input_i64s.len().saturating_mul(8));
     for &v in input_i64s {
         raw.extend_from_slice(&v.to_le_bytes());
@@ -221,7 +221,7 @@ fn run_wasm_with_raw_bufs(
     })
 }
 
-fn write_input_buf(
+pub(crate) fn write_input_buf(
     store: &mut Store<VirtualHost>,
     memory: wasmtime::Memory,
     heap_global: wasmtime::Global,
@@ -271,14 +271,14 @@ fn write_input_buf(
     Ok(i64::from_ne_bytes(packed.to_ne_bytes()))
 }
 
-fn unpack_handle(handle: i64) -> (usize, usize) {
+pub(crate) fn unpack_handle(handle: i64) -> (usize, usize) {
     let bits = u64::from_ne_bytes(handle.to_ne_bytes());
     let ptr = usize::try_from(bits >> 32).unwrap_or(usize::MAX);
     let len = usize::try_from(bits & 0xFFFF_FFFF).unwrap_or(usize::MAX);
     (ptr, len)
 }
 
-fn read_packed_bytes(
+pub(crate) fn read_packed_bytes(
     store: &Store<VirtualHost>,
     memory: wasmtime::Memory,
     handle: i64,
@@ -295,7 +295,7 @@ fn read_packed_bytes(
     Ok(slice.to_vec())
 }
 
-fn read_packed_i64s(
+pub(crate) fn read_packed_i64s(
     store: &Store<VirtualHost>,
     memory: wasmtime::Memory,
     handle: i64,

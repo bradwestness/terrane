@@ -10,7 +10,8 @@ use crate::markdown_helpers::{
     parse_export_heading,
 };
 use crate::markdown_scenarios::{
-    FuzzHeader, parse_fuzz_bullet, parse_fuzz_heading, parse_table_header, parse_table_row,
+    FuzzHeader, TableSchema, parse_fuzz_bullet, parse_fuzz_heading, parse_table_header,
+    parse_table_row,
 };
 use crate::parser::SpecParseError;
 use std::collections::BTreeSet;
@@ -27,7 +28,10 @@ enum Section {
 #[derive(Debug, Clone)]
 enum ExportSub {
     Contracts,
-    Examples { header_seen: bool, sep_seen: bool },
+    Examples {
+        schema: Option<TableSchema>,
+        sep_seen: bool,
+    },
     Fuzz(FuzzHeader),
 }
 
@@ -183,7 +187,7 @@ impl MdParser {
             self.section = Section::Export {
                 idx,
                 sub: ExportSub::Examples {
-                    header_seen: false,
+                    schema: None,
                     sep_seen: false,
                 },
             };
@@ -252,10 +256,7 @@ impl MdParser {
                         }
                         Ok(())
                     }
-                    ExportSub::Examples {
-                        header_seen,
-                        sep_seen,
-                    } => {
+                    ExportSub::Examples { schema, sep_seen } => {
                         if strip_bullet(line).is_some() {
                             return Err(md_err(
                                 line_no,
@@ -263,19 +264,21 @@ impl MdParser {
                             ));
                         }
                         if line.starts_with('|') {
-                            if !*header_seen {
-                                parse_table_header(line, line_no, exp)?;
-                                *header_seen = true;
-                            } else if !*sep_seen {
-                                if !is_table_separator(line) {
-                                    return Err(md_err(
-                                        line_no,
-                                        "expected Markdown table separator row (| --- | ... |)",
-                                    ));
+                            if let Some(tbl_schema) = schema.as_ref() {
+                                if *sep_seen {
+                                    self.scenarios
+                                        .push(parse_table_row(line, line_no, exp, tbl_schema)?);
+                                } else {
+                                    if !is_table_separator(line) {
+                                        return Err(md_err(
+                                            line_no,
+                                            "expected Markdown table separator row (| --- | ... |)",
+                                        ));
+                                    }
+                                    *sep_seen = true;
                                 }
-                                *sep_seen = true;
                             } else {
-                                self.scenarios.push(parse_table_row(line, line_no, exp)?);
+                                *schema = Some(parse_table_header(line, line_no, exp)?);
                             }
                         }
                         Ok(())
