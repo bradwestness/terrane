@@ -59,7 +59,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
         "ir_checker rejected wasm_emit.trn: {:?}",
         self_chk.diagnostics
     );
-    assert_eq!(self_chk.fn_count, 38);
+    assert_eq!(self_chk.fn_count, 42);
 
     let ring_src = fs::read_to_string(repo_file("examples/ring_math.trn")).expect("ring_math");
     let ring_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &ring_src)
@@ -167,6 +167,97 @@ fn self_hosted_wasm_emitter_compiles_structs_copy_bytes_and_memory_grow() {
 }
 
 #[test]
+fn self_hosted_wasm_emitter_compiles_enums_and_exhaustive_match() {
+    let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
+
+    // 1. Order FSM: unit enums (`OrderState`, `OrderEvent`) + payload enum (`TransitionResult`) + nested `match`
+    let fsm_src = fs::read_to_string(repo_file("examples/order_fsm.trn")).expect("order_fsm");
+    let fsm_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &fsm_src)
+        .expect("self-emit order_fsm")
+        .wasm_bytes;
+    // Pending(0) + Authorize(0) -> Authorized(1)
+    let r1 = run_wasm(
+        &fsm_wasm,
+        "apply_event_code",
+        &[0, 0],
+        &RunConfig::default(),
+    )
+    .expect("run");
+    assert_eq!(r1.return_value.as_deref(), Some("1"));
+    // Authorized(1) + Capture(1) -> Captured(2)
+    let r2 = run_wasm(
+        &fsm_wasm,
+        "apply_event_code",
+        &[1, 1],
+        &RunConfig::default(),
+    )
+    .expect("run");
+    assert_eq!(r2.return_value.as_deref(), Some("2"));
+    // Captured(2) + Ship(2) -> Shipped(3)
+    let r3 = run_wasm(
+        &fsm_wasm,
+        "apply_event_code",
+        &[2, 2],
+        &RunConfig::default(),
+    )
+    .expect("run");
+    assert_eq!(r3.return_value.as_deref(), Some("3"));
+    // Shipped(3) + Refund(4) -> Rejected(1) -> -1
+    let r4 = run_wasm(
+        &fsm_wasm,
+        "apply_event_code",
+        &[3, 4],
+        &RunConfig::default(),
+    )
+    .expect("run");
+    assert_eq!(r4.return_value.as_deref(), Some("-1"));
+    // Pending(0) + Ship(2) -> Rejected(2) -> -2
+    let r5 = run_wasm(
+        &fsm_wasm,
+        "apply_event_code",
+        &[0, 2],
+        &RunConfig::default(),
+    )
+    .expect("run");
+    assert_eq!(r5.return_value.as_deref(), Some("-2"));
+    // is_terminal(Captured=2) -> false (0), is_terminal(Shipped=3) -> true (1)
+    let t0 = run_wasm(&fsm_wasm, "is_terminal", &[2], &RunConfig::default()).expect("run");
+    assert_eq!(t0.return_value.as_deref(), Some("0"));
+    let t1 = run_wasm(&fsm_wasm, "is_terminal", &[3], &RunConfig::default()).expect("run");
+    assert_eq!(t1.return_value.as_deref(), Some("1"));
+
+    // 2. std/alloc/result: `OptionI64`, `ResultI64`, `i64::MIN / -1` overflow guard
+    let res_src = fs::read_to_string(repo_file("std/alloc/result.trn")).expect("result");
+    let res_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &res_src)
+        .expect("self-emit result")
+        .wasm_bytes;
+    let d1 = run_wasm(
+        &res_wasm,
+        "checked_div_or_neg_err",
+        &[42, 6],
+        &RunConfig::default(),
+    )
+    .expect("run");
+    assert_eq!(d1.return_value.as_deref(), Some("7"));
+    let d2 = run_wasm(
+        &res_wasm,
+        "checked_div_or_neg_err",
+        &[42, 0],
+        &RunConfig::default(),
+    )
+    .expect("run");
+    assert_eq!(d2.return_value.as_deref(), Some("-1"));
+    let d3 = run_wasm(
+        &res_wasm,
+        "checked_div_or_neg_err",
+        &[i64::MIN, -1],
+        &RunConfig::default(),
+    )
+    .expect("run");
+    assert_eq!(d3.return_value.as_deref(), Some("-2"));
+}
+
+#[test]
 fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let lexer_src = fs::read_to_string(repo_file("compiler/sexpr_lexer.trn")).expect("lexer");
     let parser_src = fs::read_to_string(repo_file("compiler/sexpr_parser.trn")).expect("parser");
@@ -207,7 +298,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let s2_chk =
         check_module_with_wasm(&s2_lexer, &s2_parser, &s2_checker, &emitter_src).expect("s2 check");
     assert!(s2_chk.ok);
-    assert_eq!(s2_chk.fn_count, 38);
+    assert_eq!(s2_chk.fn_count, 42);
 
     // Stage 2 (Wasm, zero Rust compiler!) compiles all 5 compiler passes -> Stage 3
     let s3_lexer = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &lexer_src)

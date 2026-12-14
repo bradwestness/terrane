@@ -3,8 +3,9 @@
 Forward-looking priorities for **Terrane** on the path to full self-hosting, verified standard libraries, and deterministic async systems. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-- **Deterministic multi-seed simulator & DST World clauses (`terrane sim` + `### Simulate`):** Virtualized world-state scenarios, fault injection (latency jitter, drops, 503s, timeouts), invariant checks across N seeds, and one-seed replay directly inside `.trnspec.md` specs for higher-level business logic.
-- **Self-hosted `enum` & `match` parity:** Lower `(enum ...)`, `(make ...)`, `(is ...)`, `(tag ...)`, and exhaustive `(match ...)` across `compiler/ir_checker.trn`, `compiler/smt_vcgen.trn`, and `compiler/wasm_emit.trn` while preserving the bit-exact Stage 2 == Stage 3 bootstrap.
+- **Rich behavioral `.trnspec.md` scenarios (`bytes`/string inputs, enum/variant literals, fixture & pipeline checks):** Extend `.trnspec.md` so specs for compilers, parsers, and higher-level modules can express real `bytes`/`str` inputs, enum values, and multi-pass fixture assertions directly in Markdown instead of falling back to out-of-band Rust E2E tests.
+- **Terrane-native deterministic simulator & DST World (`std/sim/world` + `### Simulate`):** Build the virtualized world-state simulator, fault injection (latency jitter, drops, 503s, timeouts), multi-seed invariant sweeps, and one-seed replay directly in Terrane itself (`std/sim/world.trn`), wired into `.trnspec.md` `### Simulate` clauses for higher-level business logic.
+- **Self-hosted `.trnspec.md` parser & Plate linker (`compiler/spec_parser.trn`):** Move `.trnspec.md` parsing, policy checks, and Plate linking from Stage-0 Rust into Z3-verified Terrane `.wasm` components so Terrane compiles, proves (via `z3.wasm`), and verifies itself end-to-end.
 - **Structured WASI 0.3 `async` (`(eff async)` + `scope` / `join` / `race` / `stream<T>`):** Explicit async effect rows, lexically scoped concurrency (no detached tasks), and native lowering to WASI Preview 3 `future<T>`/`stream<T>` (see [Standard Library & Async](docs/Standard-Library-and-Async.md)).
 
 ## Next

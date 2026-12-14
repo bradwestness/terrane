@@ -58,6 +58,8 @@ fn self_hosted_smt_vcgen_proves_examples_and_compiler_passes_with_stage0_parity(
         "examples/ring_math.trn",
         "examples/arena_sum.trn",
         "examples/caesar_cipher.trn",
+        "examples/order_fsm.trn",
+        "std/alloc/result.trn",
         "compiler/sexpr_lexer.trn",
         "compiler/sexpr_parser.trn",
     ] {
@@ -154,5 +156,27 @@ fn self_hosted_smt_vcgen_catches_buggy_postcondition_div0_and_oob_with_witnesses
         rep4.obligations
             .iter()
             .any(|o| o.kind == "copy_bytes_bounds" && o.status == ObligationStatus::Counterexample)
+    );
+
+    // 5. Violated enum variant postcondition -> postcondition counterexample
+    let bad_enum = "(module bad_enum
+      (enum Opt (variant Some i64) (variant None))
+      (fn always_none
+        (params (val x i64))
+        (eff alloc)
+        (ens (is result None))
+        (ret Opt)
+        (body
+          (if (gt x 0)
+            (then (ret (make Opt Some x)))
+            (else (ret (make Opt None)))))))";
+    let vcs5 =
+        generate_vcs_with_wasm(&lexer_wasm, &parser_wasm, &vcgen_wasm, bad_enum).expect("vcgen");
+    let rep5 = prove_smt_bundle("bad_enum", &vcs5.smt_bundle, &z3_cfg).expect("z3");
+    assert!(!rep5.all_proved);
+    assert!(
+        rep5.obligations
+            .iter()
+            .any(|o| o.kind == "postcondition" && o.status == ObligationStatus::Counterexample)
     );
 }

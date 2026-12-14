@@ -366,6 +366,104 @@
         (set guard (add guard 1)))
       (ret sp)))
 
+  ; Checks whether enum `(h, length)` in `enum_hashes[0..ecount]` carries any payload fields.
+  (fn enum_needs_alloc
+    (params (ref enum_hashes buf) (ref enum_lens buf) (ref enum_payload buf) (val ecount i64) (val h i64) (val length i64))
+    (eff)
+    (req (and (ge ecount 0) (le ecount (len enum_hashes)) (le ecount (len enum_lens)) (le ecount (len enum_payload))))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i ecount)))
+        (lt i ecount)
+        (if (and (eq (load enum_hashes i) h) (eq (load enum_lens i) length))
+          (then (ret (ne (load enum_payload i) 0))))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Collects `(enum Name (variant V ty...) ...)` declarations into `(enum_hashes, enum_lens, enum_payload)`
+  ; and validates each variant's name and payload types. Returns count of enums collected.
+  (fn collect_enums
+    (params
+      (ref src bytes)
+      (ref ast buf)
+      (val node_count i64)
+      (val first_item i64)
+      (mut enum_hashes buf)
+      (mut enum_lens buf)
+      (mut enum_payload buf)
+      (mut out buf))
+    (eff)
+    (req (and
+      (ge node_count 0)
+      (ge (len ast) (add 4 (mul node_count 4)))
+      (gt (len enum_hashes) node_count)
+      (gt (len enum_lens) node_count)
+      (gt (len enum_payload) node_count)
+      (ge (len out) 198)))
+    (ens (and (ge result 0) (le result node_count)))
+    (ret i64)
+    (body
+      (let_mut ecount 0)
+      (let_mut item first_item)
+      (let_mut guard 0)
+      (while
+        (inv (and (ge guard 0) (le guard node_count) (ge ecount 0) (le ecount guard)))
+        (and (ge item 0) (lt item node_count) (lt guard node_count))
+        (let ib (add 4 (mul item 4)))
+        (let im (load ast ib))
+        (let ic (load ast (add ib 2)))
+        (let inext (load ast (add ib 3)))
+        (if (and (eq (shr_u im 56) 1) (ge ic 0) (lt ic node_count))
+          (then
+            (let kb (add 4 (mul ic 4)))
+            (let km (load ast kb))
+            (let ks (load ast (add kb 1)))
+            (let kn (load ast (add kb 3)))
+            (let klen (band ks 4294967295))
+            (let kh (call hash_slice src (shr_u ks 32) klen))
+            (if (and (eq (shr_u km 56) 3) (eq klen 4) (eq kh 1584933035238) (ge kn 0) (lt kn node_count))
+              (then
+                (let nb (add 4 (mul kn 4)))
+                (let nm (load ast nb))
+                (let ns (load ast (add nb 1)))
+                (let first_v (load ast (add nb 3)))
+                (let nstart (shr_u ns 32))
+                (let nlen (band ns 4294967295))
+                (let nh (call hash_slice src nstart nlen))
+                (if (or (ne (shr_u nm 56) 3) (not (call is_struct_type_name src nstart nlen)))
+                  (then (let _d (call record_diag out 3 nm ecount))))
+                (let_mut has_pay 0)
+                (let_mut vnode first_v)
+                (let_mut vguard 0)
+                (while
+                  (inv (and (ge vguard 0) (le vguard node_count)))
+                  (and (ge vnode 0) (lt vnode node_count) (lt vguard node_count))
+                  (let vb (add 4 (mul vnode 4)))
+                  (let vm (load ast vb))
+                  (let vc (load ast (add vb 2)))
+                  (let vn (load ast (add vb 3)))
+                  (if (and (eq (shr_u vm 56) 1) (ge vc 0) (lt vc node_count))
+                    (then
+                      (let vkb (add 4 (mul vc 4)))
+                      (let vkn (load ast (add vkb 3)))
+                      (if (and (ge vkn 0) (lt vkn node_count))
+                        (then
+                          (let vnb (add 4 (mul vkn 4)))
+                          (let vfirst_ty (load ast (add vnb 3)))
+                          (if (ge vfirst_ty 0)
+                            (then (set has_pay 1)))))))
+                  (set vnode vn)
+                  (set vguard (add vguard 1)))
+                (store enum_hashes ecount nh)
+                (store enum_lens ecount nlen)
+                (store enum_payload ecount has_pay)
+                (set ecount (add ecount 1))))))
+        (set item inext)
+        (set guard (add guard 1)))
+      (ret ecount)))
+
   ; Iterative DFS over `(body ...)` checking capabilities, loop control, asserts, and ?holes.
   (fn check_body
     (params
@@ -374,6 +472,10 @@
       (val node_count i64)
       (val body_node i64)
       (val declared_eff i64)
+      (ref enum_hashes buf)
+      (ref enum_lens buf)
+      (ref enum_payload buf)
+      (val ecount i64)
       (mut work_node buf)
       (mut work_loop buf)
       (mut out buf)
@@ -382,6 +484,10 @@
     (req (and
       (ge node_count 0)
       (ge (len ast) (add 4 (mul node_count 4)))
+      (ge ecount 0)
+      (le ecount (len enum_hashes))
+      (le ecount (len enum_lens))
+      (le ecount (len enum_payload))
       (gt (len work_node) node_count)
       (gt (len work_loop) node_count)
       (ge (len out) 198)))
@@ -439,6 +545,14 @@
                             (let hlen (band hspan 4294967295))
                             (let hh (call hash_slice src (shr_u hspan 32) hlen))
                             (set need_eff (call host_op_effect_bit hh hlen))))
+                        ; Also inspect `(make <Enum> <Variant> ...)` — requires alloc iff payload enum
+                        (if (and (eq flen 4) (eq fh 1584950795555) (ge farg 0) (lt farg node_count))
+                          (then
+                            (let espan (load ast (add 5 (mul farg 4))))
+                            (let elen (band espan 4294967295))
+                            (let eh (call hash_slice src (shr_u espan 32) elen))
+                            (if (call enum_needs_alloc enum_hashes enum_lens enum_payload ecount eh elen)
+                              (then (set need_eff 8)))))
                         (if (and (ne need_eff 0) (eq (band need_eff declared_eff) 0))
                           (then
                             (let _d (call record_diag out 8 fm need_eff))))
@@ -462,6 +576,10 @@
       (val node_count i64)
       (val fname_meta i64)
       (val first_clause i64)
+      (ref enum_hashes buf)
+      (ref enum_lens buf)
+      (ref enum_payload buf)
+      (val ecount i64)
       (mut param_hashes buf)
       (mut param_lens buf)
       (mut work_node buf)
@@ -472,6 +590,10 @@
     (req (and
       (ge node_count 0)
       (ge (len ast) (add 4 (mul node_count 4)))
+      (ge ecount 0)
+      (le ecount (len enum_hashes))
+      (le ecount (len enum_lens))
+      (le ecount (len enum_payload))
       (gt (len param_hashes) node_count)
       (gt (len param_lens) node_count)
       (gt (len work_node) node_count)
@@ -544,7 +666,7 @@
         (then
           (let _d (call record_diag out 7 fname_meta fn_idx)))
         (else
-          (let _s (call check_body src ast node_count body_node declared_eff work_node work_loop out fn_idx))))
+          (let _s (call check_body src ast node_count body_node declared_eff enum_hashes enum_lens enum_payload ecount work_node work_loop out fn_idx))))
       (ret declared_eff)))
 
   (fn check_module
@@ -622,6 +744,10 @@
       (let fn_lens (alloc (add node_count 1)))
       (let param_hashes (alloc (add node_count 1)))
       (let param_lens (alloc (add node_count 1)))
+      (let enum_hashes (alloc (add node_count 1)))
+      (let enum_lens (alloc (add node_count 1)))
+      (let enum_payload (alloc (add node_count 1)))
+      (let ecount (call collect_enums src ast node_count ns_next enum_hashes enum_lens enum_payload out))
 
       (let_mut fn_count 0)
       (let_mut item ns_next)
@@ -646,7 +772,8 @@
             (let fkw_hash (call hash_slice src (shr_u fkw_span 32) fkw_len))
             (let is_fn_item (and (eq (shr_u fkw_meta 56) 3) (eq fkw_len 2) (eq fkw_hash 92356813) (ge fkw_next 0) (lt fkw_next node_count)))
             (let is_struct_item (and (eq (shr_u fkw_meta 56) 3) (eq fkw_len 6) (eq fkw_hash 177979926757082) (ge fkw_next 0) (lt fkw_next node_count)))
-            (if is_struct_item
+            (let is_enum_item (and (eq (shr_u fkw_meta 56) 3) (eq fkw_len 4) (eq fkw_hash 1584933035238) (ge fkw_next 0) (lt fkw_next node_count)))
+            (if (or is_struct_item is_enum_item)
               (then
                 (let sname_base (add 4 (mul fkw_next 4)))
                 (let sname_meta (load ast sname_base))
@@ -673,7 +800,7 @@
                         (let _d (call record_diag out 3 fname_meta fn_count))))
                     (store fn_hashes fn_count fname_hash)
                     (store fn_lens fn_count fname_len)
-                    (let _eff (call check_fn_clauses src ast node_count fname_meta first_clause param_hashes param_lens work_node work_loop out fn_count))
+                    (let _eff (call check_fn_clauses src ast node_count fname_meta first_clause enum_hashes enum_lens enum_payload ecount param_hashes param_lens work_node work_loop out fn_count))
                     (set fn_count (add fn_count 1))))))))
 
         (set item inext)
