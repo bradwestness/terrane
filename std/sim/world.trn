@@ -1,0 +1,345 @@
+; Tier 2 standard library (`std/sim/world`): Terrane-native discrete-event DST World
+; built on `std/alloc/heap` (deterministic FIFO-tie-breaking min-heap) and `std/rand/prng`.
+(module std/sim/world
+  (const MIN_CAP i64 8)
+  (const PCT_MAX i64 100)
+  (const ERR_CLOCK_REGRESSED i64 -1)
+  (const ERR_COUNT_MISMATCH i64 -2)
+
+  (struct SimWorld
+    (field q_keys buf)
+    (field q_seqs buf)
+    (field q_vals buf)
+    (field q_count i64)
+    (field next_seq i64)
+    (field now_ms i64)
+    (field min_lat_ms i64)
+    (field jitter_ms i64)
+    (field drop_pct i64)
+    (field dup_pct i64)
+    (field scheduled i64)
+    (field dropped i64)
+    (field duplicated i64)
+    (field delivered i64))
+
+  ; Allocates a fresh discrete-event simulation world starting at virtual time `0 ms`.
+  (fn world_new
+    (params (val min_lat_ms i64) (val jitter_ms i64) (val drop_pct i64) (val dup_pct i64))
+    (eff alloc)
+    (req (and
+      (ge min_lat_ms 0)
+      (ge jitter_ms 0)
+      (ge drop_pct 0)
+      (le drop_pct PCT_MAX)
+      (ge dup_pct 0)
+      (le dup_pct PCT_MAX)))
+    (ens (and
+      (eq (get result q_count) 0)
+      (eq (get result now_ms) 0)
+      (ge (get result min_lat_ms) 0)
+      (ge (get result jitter_ms) 0)
+      (ge (len (get result q_keys)) MIN_CAP)
+      (ge (len (get result q_seqs)) MIN_CAP)
+      (ge (len (get result q_vals)) MIN_CAP)))
+    (ret SimWorld)
+    (body
+      (let ks (alloc MIN_CAP))
+      (let ss (alloc MIN_CAP))
+      (let vs (alloc MIN_CAP))
+      (ret (new SimWorld ks ss vs 0 0 0 min_lat_ms jitter_ms drop_pct dup_pct 0 0 0 0))))
+
+  ; Returns the current virtual simulation clock in milliseconds.
+  (fn world_now
+    (params (ref w SimWorld))
+    (eff)
+    (ret i64)
+    (body (ret (get w now_ms))))
+
+  ; Returns the number of queued in-flight events.
+  (fn world_pending
+    (params (ref w SimWorld))
+    (eff)
+    (ret i64)
+    (body (ret (get w q_count))))
+
+  ; Returns total events scheduled into the world's queue.
+  (fn world_scheduled
+    (params (ref w SimWorld))
+    (eff)
+    (ret i64)
+    (body (ret (get w scheduled))))
+
+  ; Returns total events delivered by `world_step_or`.
+  (fn world_delivered
+    (params (ref w SimWorld))
+    (eff)
+    (ret i64)
+    (body (ret (get w delivered))))
+
+  ; Returns `true` with deterministic probability `pct / 100` (e.g. 503/timeout fault injection).
+  (fn world_inject_fault_pct
+    (params (val pct i64))
+    (eff rng)
+    (req (and (ge pct 0) (le pct PCT_MAX)))
+    (ret bool)
+    (body
+      (if (le pct 0) (then (ret false)))
+      (if (ge pct PCT_MAX) (then (ret true)))
+      (let roll (call std/rand/prng::next_bounded PCT_MAX))
+      (ret (lt roll pct))))
+
+  ; Schedules `event_id` deterministically at `max(at_ms, now_ms)` (bypasses network faults).
+  (fn world_schedule_at
+    (params (mut w SimWorld) (val at_ms i64) (val event_id i64))
+    (eff alloc)
+    (req (and
+      (ge (get w q_count) 0)
+      (ge (get w now_ms) 0)
+      (ge (get w min_lat_ms) 0)
+      (ge (get w jitter_ms) 0)
+      (le (get w q_count) (len (get w q_keys)))
+      (le (get w q_count) (len (get w q_seqs)))
+      (le (get w q_count) (len (get w q_vals)))))
+    (ens (and
+      (eq result (get w q_count))
+      (ge (get w q_count) 0)
+      (ge (get w now_ms) 0)
+      (ge (get w min_lat_ms) 0)
+      (ge (get w jitter_ms) 0)
+      (le (get w q_count) (len (get w q_keys)))
+      (le (get w q_count) (len (get w q_seqs)))
+      (le (get w q_count) (len (get w q_vals)))))
+    (ret i64)
+    (body
+      (let now (get w now_ms))
+      (let deliver_at (select (ge at_ms now) at_ms now))
+      (let n (get w q_count))
+      (let need (add n 1))
+      (let seq (get w next_seq))
+      (let cur_k (get w q_keys))
+      (let cur_s (get w q_seqs))
+      (let cur_v (get w q_vals))
+      (if (or (ge n (len cur_k)) (or (ge n (len cur_s)) (ge n (len cur_v))))
+        (then
+          (let gk (call std/alloc/heap::grow_i64_buf cur_k n need))
+          (let gs (call std/alloc/heap::grow_i64_buf cur_s n need))
+          (let gv (call std/alloc/heap::grow_i64_buf cur_v n need))
+          (store gk n deliver_at)
+          (store gs n seq)
+          (store gv n event_id)
+          (do (call std/alloc/heap::sift_up gk gs gv n))
+          (set_field w q_keys gk)
+          (set_field w q_seqs gs)
+          (set_field w q_vals gv)
+          (set_field w q_count need)
+          (set_field w next_seq (add seq 1))
+          (set_field w scheduled (add (get w scheduled) 1))
+          (ret need))
+        (else
+          (store cur_k n deliver_at)
+          (store cur_s n seq)
+          (store cur_v n event_id)
+          (do (call std/alloc/heap::sift_up cur_k cur_s cur_v n))
+          (set_field w q_count need)
+          (set_field w next_seq (add seq 1))
+          (set_field w scheduled (add (get w scheduled) 1))
+          (ret need)))))
+
+  ; Sends `event_id` through the chaotic network (drop, latency jitter, optional duplicate).
+  ; Returns 0 if dropped, 1 if scheduled once, or 2 if duplicated.
+  (fn world_send
+    (params (mut w SimWorld) (val event_id i64))
+    (eff alloc rng)
+    (req (and
+      (ge (get w q_count) 0)
+      (ge (get w now_ms) 0)
+      (ge (get w min_lat_ms) 0)
+      (ge (get w jitter_ms) 0)
+      (le (get w q_count) (len (get w q_keys)))
+      (le (get w q_count) (len (get w q_seqs)))
+      (le (get w q_count) (len (get w q_vals)))))
+    (ens (and
+      (ge result 0)
+      (le result 2)
+      (ge (get w q_count) 0)
+      (ge (get w now_ms) 0)
+      (ge (get w min_lat_ms) 0)
+      (ge (get w jitter_ms) 0)
+      (le (get w q_count) (len (get w q_keys)))
+      (le (get w q_count) (len (get w q_seqs)))
+      (le (get w q_count) (len (get w q_vals)))))
+    (ret i64)
+    (body
+      (let dp (get w drop_pct))
+      (if (gt dp 0)
+        (then
+          (let drop_roll (call std/rand/prng::next_bounded PCT_MAX))
+          (if (lt drop_roll dp)
+            (then
+              (set_field w dropped (add (get w dropped) 1))
+              (ret 0)))))
+      (let jit (get w jitter_ms))
+      (let_mut extra 0)
+      (if (gt jit 0)
+        (then
+          (set extra (call std/rand/prng::next_bounded (add jit 1)))))
+      (let deliver_at (add (add (get w now_ms) (get w min_lat_ms)) extra))
+      (let _c1 (call world_schedule_at w deliver_at event_id))
+      (let dup (get w dup_pct))
+      (if (gt dup 0)
+        (then
+          (let dup_roll (call std/rand/prng::next_bounded PCT_MAX))
+          (if (lt dup_roll dup)
+            (then
+              (let_mut extra2 0)
+              (if (gt jit 0)
+                (then
+                  (set extra2 (call std/rand/prng::next_bounded (add jit 1)))))
+              (let dup_at (add (add deliver_at 1) extra2))
+              (let _c2 (call world_schedule_at w dup_at event_id))
+              (set_field w duplicated (add (get w duplicated) 1))
+              (ret 2)))))
+      (ret 1)))
+
+  ; Pops the earliest event from `w`, advances `now_ms` monotonically, and returns `event_id` (or `idle_val`).
+  (fn world_step_or
+    (params (mut w SimWorld) (val idle_val i64))
+    (eff)
+    (req (and
+      (ge (get w q_count) 0)
+      (ge (get w now_ms) 0)
+      (ge (get w min_lat_ms) 0)
+      (ge (get w jitter_ms) 0)
+      (le (get w q_count) (len (get w q_keys)))
+      (le (get w q_count) (len (get w q_seqs)))
+      (le (get w q_count) (len (get w q_vals)))))
+    (ens (and
+      (ge (get w q_count) 0)
+      (ge (get w now_ms) 0)
+      (ge (get w min_lat_ms) 0)
+      (ge (get w jitter_ms) 0)
+      (le (get w q_count) (len (get w q_keys)))
+      (le (get w q_count) (len (get w q_seqs)))
+      (le (get w q_count) (len (get w q_vals)))))
+    (ret i64)
+    (body
+      (let n (get w q_count))
+      (if (eq n 0) (then (ret idle_val)))
+      (let ks (get w q_keys))
+      (let ss (get w q_seqs))
+      (let vs (get w q_vals))
+      (let ts (load ks 0))
+      (let ev (load vs 0))
+      (if (gt ts (get w now_ms))
+        (then (set_field w now_ms ts)))
+      (let last (sub n 1))
+      (set_field w q_count last)
+      (set_field w delivered (add (get w delivered) 1))
+      (if (gt last 0)
+        (then
+          (store ks 0 (load ks last))
+          (store ss 0 (load ss last))
+          (store vs 0 (load vs last))
+          (do (call std/alloc/heap::sift_down ks ss vs last))))
+      (ret ev)))
+
+  ; Self-test: schedules `(delays[i], ids[i])` via virtual timers and drains in deterministic order.
+  (fn sim_timer_order_demo
+    (params (ref delays buf) (ref ids buf))
+    (eff alloc)
+    (req (eq (len delays) (len ids)))
+    (ens (eq (len result) (len delays)))
+    (ret buf)
+    (body
+      (let n (len delays))
+      (let w (call world_new 0 0 0 0))
+      (let_mut i 0)
+      (while
+        (inv (and
+          (ge i 0)
+          (le i n)
+          (ge (get w q_count) 0)
+          (ge (get w now_ms) 0)
+          (ge (get w min_lat_ms) 0)
+          (ge (get w jitter_ms) 0)
+          (le (get w q_count) (len (get w q_keys)))
+          (le (get w q_count) (len (get w q_seqs)))
+          (le (get w q_count) (len (get w q_vals)))))
+        (lt i n)
+        (let _cnt (call world_schedule_at w (load delays i) (load ids i)))
+        (set i (add i 1)))
+      (let out (alloc n))
+      (let_mut j 0)
+      (while
+        (inv (and
+          (ge j 0)
+          (le j n)
+          (ge (get w q_count) 0)
+          (ge (get w now_ms) 0)
+          (ge (get w min_lat_ms) 0)
+          (ge (get w jitter_ms) 0)
+          (le (get w q_count) (len (get w q_keys)))
+          (le (get w q_count) (len (get w q_seqs)))
+          (le (get w q_count) (len (get w q_vals)))))
+        (lt j n)
+        (store out j (call world_step_or w 0))
+        (set j (add j 1)))
+      (ret out)))
+
+  ; Self-test: sends `n_msgs` through a fault-injecting `SimWorld`, verifying monotonic clock & conservation.
+  (fn sim_delivery_summary
+    (params (val n_msgs i64) (val min_lat i64) (val jitter i64) (val drop_pct i64) (val dup_pct i64))
+    (eff alloc rng)
+    (req (and
+      (ge n_msgs 0)
+      (le n_msgs 32)
+      (ge min_lat 0)
+      (le min_lat 1000)
+      (ge jitter 0)
+      (le jitter 1000)
+      (ge drop_pct 0)
+      (le drop_pct PCT_MAX)
+      (ge dup_pct 0)
+      (le dup_pct PCT_MAX)))
+    (ens (ge result ERR_COUNT_MISMATCH))
+    (ret i64)
+    (body
+      (let w (call world_new min_lat jitter drop_pct dup_pct))
+      (let_mut i 0)
+      (while
+        (inv (and
+          (ge i 0)
+          (le i n_msgs)
+          (ge (get w q_count) 0)
+          (ge (get w now_ms) 0)
+          (ge (get w min_lat_ms) 0)
+          (ge (get w jitter_ms) 0)
+          (le (get w q_count) (len (get w q_keys)))
+          (le (get w q_count) (len (get w q_seqs)))
+          (le (get w q_count) (len (get w q_vals)))))
+        (lt i n_msgs)
+        (let _sent (call world_send w i))
+        (set i (add i 1)))
+      (let_mut prev_now 0)
+      (let_mut guard 0)
+      (while
+        (inv (and
+          (ge prev_now 0)
+          (ge guard 0)
+          (ge (get w q_count) 0)
+          (ge (get w now_ms) 0)
+          (ge (get w min_lat_ms) 0)
+          (ge (get w jitter_ms) 0)
+          (le (get w q_count) (len (get w q_keys)))
+          (le (get w q_count) (len (get w q_seqs)))
+          (le (get w q_count) (len (get w q_vals)))))
+        (and (gt (get w q_count) 0) (lt guard 256))
+        (let _ev (call world_step_or w -1))
+        (let cur_now (get w now_ms))
+        (if (lt cur_now prev_now) (then (ret ERR_CLOCK_REGRESSED)))
+        (set prev_now cur_now)
+        (set guard (add guard 1)))
+      (let deliv (get w delivered))
+      (if (ne deliv (get w scheduled)) (then (ret ERR_COUNT_MISMATCH)))
+      (if (lt deliv 0) (then (ret ERR_COUNT_MISMATCH)))
+      (ret deliv))))

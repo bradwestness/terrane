@@ -171,6 +171,24 @@ Terrane treats the Mermaid diagram as a **closed-world, exhaustive specification
   - If `- Terminal check: <fn>` is given, every `State --> [*]` state must return `true` and every other state `false`.
 - Optional `- Accepted: <Variant>` and `- Rejected: <Variant>` directives override automatic variant detection when a result enum has multiple payload variants carrying `StateEnum`.
 
+## Multi-Seed Chaos Simulation (`### Simulate`)
+
+For side-effectful or distributed systems built on `std/sim/world` or `std/rand/prng`, add a `### Simulate` subsection under any exported function to sweep sequential deterministic seeds and assert invariants across every schedule:
+
+```markdown
+## `run_retry_broker(jobs: int, drop_pct: int, dup_pct: int, fail503_pct: int) -> int`
+
+### Simulate (50 seeds, seed_start: 1000)
+- `run_retry_broker(10, 0, 60, 0)` == `10`
+- `run_retry_broker(8, 25, 40, 20)` == `8`
+- `run_retry_broker(8, 50, 50, 40)` >= `0`
+```
+
+- Runs `N` sequential seeds (`seed_start .. seed_start + N`, default `seed_start = 1`, `1 <= N <= 10,000`).
+- Automatically runs the first seed twice and asserts bit-identical `(return_val, stdout, fuel_consumed, arena_bytes_used)` replay determinism.
+- Supports `==`, `!=`, `<`, `<=`, `>`, and `>=` invariant checks (with full typed arguments and `## Constants`), enforcing `max_fuel` and `max_arena_bytes` on every seed.
+- On failure, returns `stage: "simulate"` with `witness: { "seed": "<failing_seed>" }` for instant 1-seed replay (`terrane run --seed <failing_seed>`).
+
 ## Verification Gates (`terrane verify`)
 
 1. **Static Check (`check`):** Verifies types, ownership modes, effects, and ensures zero unresolved typed holes remain.

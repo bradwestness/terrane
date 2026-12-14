@@ -20,13 +20,15 @@ pub mod parser;
 pub mod plate;
 pub mod policy;
 mod scenarios;
+mod simulate;
 pub mod verify;
 pub mod wit;
 pub mod workspace;
 
 pub use ast::{
     Budget, CapabilityPolicy, CaseValue, DepSpec, ExportSpec, ParamSpec, PropertyScenario,
-    Scenario, Spec, StateMachineScenario, StateMachineTransition, TypedCallScenario,
+    Scenario, SimulateOp, SimulateScenario, Spec, StateMachineScenario, StateMachineTransition,
+    TypedCallScenario,
 };
 pub use linker::{LinkedProgram, resolve_and_link};
 pub use markdown::parse_markdown_spec;

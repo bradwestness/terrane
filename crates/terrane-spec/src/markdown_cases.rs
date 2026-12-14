@@ -1,7 +1,7 @@
 //! `## Constants`, multi-line `### Case` blocks, and spec-constant expression substitution
 //! for Executable Markdown (`.trnspec.md`).
 
-use crate::ast::{CaseValue, ExportSpec, TypedCallScenario};
+use crate::ast::{CaseValue, ExportSpec, Scenario, TypedCallScenario};
 use crate::markdown::is_valid_ident;
 use crate::markdown_helpers::{md_err, parse_u64_num};
 use crate::markdown_values::{
@@ -280,6 +280,42 @@ pub(crate) fn parse_const_bullet(
     let val = parse_typed_val_with_consts(rhs.trim(), line_no, consts)?;
     consts.insert(name.to_owned(), val);
     Ok(())
+}
+
+/// Substitutes declared `## Constants` into export contracts and `### Fuzz` scenarios.
+pub(crate) fn resolve_spec_constants(
+    constants: &BTreeMap<String, TypedVal>,
+    exports: &mut [ExportSpec],
+    scenarios: &mut [Scenario],
+) {
+    if constants.is_empty() {
+        return;
+    }
+    for exp in exports {
+        let mut shadowed: BTreeSet<String> = exp.params.iter().map(|p| p.name.clone()).collect();
+        exp.requires = exp
+            .requires
+            .iter()
+            .map(|e| substitute_expr_consts(e, constants, &shadowed))
+            .collect();
+        shadowed.insert("result".to_owned());
+        exp.ensures = exp
+            .ensures
+            .iter()
+            .map(|e| substitute_expr_consts(e, constants, &shadowed))
+            .collect();
+    }
+    for sc in scenarios {
+        if let Scenario::Property(prop) = sc {
+            let shadowed = BTreeSet::from([prop.var.clone()]);
+            prop.args = prop
+                .args
+                .iter()
+                .map(|e| substitute_expr_consts(e, constants, &shadowed))
+                .collect();
+            prop.expected = substitute_expr_consts(&prop.expected, constants, &shadowed);
+        }
+    }
 }
 
 /// Substitutes scalar/bytes spec constants into a contract or fuzz `Expr`, respecting `shadowed` names.

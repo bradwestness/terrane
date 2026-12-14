@@ -1,0 +1,144 @@
+; Business-logic DST demo: idempotent at-least-once payment/webhook retry broker
+; running inside `std/sim/world` with `std/alloc/map` idempotency ledgers.
+(module examples/retry_broker
+  (const MAX_JOBS i64 24)
+  (const MAX_RETRIES i64 16)
+  (const EV_DELIVER_BASE i64 1000)
+  (const EV_RETRY_BASE i64 2000)
+  (const BASE_LAT_MS i64 10)
+  (const JITTER_MS i64 40)
+  (const RETRY_BASE_MS i64 80)
+  (const MAX_STEPS i64 2000)
+  (const ERR_DOUBLE_CHARGE i64 -1)
+  (const ERR_CLOCK_REGRESSED i64 -2)
+
+  ; Simulates `jobs` unique payments/webhooks under chaotic network drops (`drop_pct`),
+  ; duplicate deliveries (`dup_pct`), latency jitter, and downstream 503 errors (`fail503_pct`).
+  ; Returns total jobs committed strictly once (`0..=jobs`), or negative error if any safety
+  ; invariant (double-charge or virtual-clock regression) is ever violated.
+  (fn run_retry_broker
+    (params (val jobs i64) (val drop_pct i64) (val dup_pct i64) (val fail503_pct i64))
+    (eff alloc rng)
+    (req (and
+      (ge jobs 0)
+      (le jobs MAX_JOBS)
+      (ge drop_pct 0)
+      (le drop_pct 50)
+      (ge dup_pct 0)
+      (le dup_pct 60)
+      (ge fail503_pct 0)
+      (le fail503_pct 40)))
+    (ens (and (ge result ERR_CLOCK_REGRESSED) (le result jobs)))
+    (ret i64)
+    (body
+      (let w (call std/sim/world::world_new BASE_LAT_MS JITTER_MS drop_pct dup_pct))
+      (let ledger (call std/alloc/map::map_new 32))
+      (let retries (call std/alloc/map::map_new 32))
+
+      ; Submit all initial jobs + schedule initial retry deadlines.
+      (let_mut j 1)
+      (while
+        (inv (and
+          (ge j 1)
+          (le j (add jobs 1))
+          (ge (get w q_count) 0)
+          (ge (get w now_ms) 0)
+          (ge (get w min_lat_ms) 0)
+          (ge (get w jitter_ms) 0)
+          (le (get w q_count) (len (get w q_keys)))
+          (le (get w q_count) (len (get w q_seqs)))
+          (le (get w q_count) (len (get w q_vals)))
+          (gt (get ledger cap) 0)
+          (ge (len (get ledger keys)) (get ledger cap))
+          (ge (len (get ledger vals)) (get ledger cap))
+          (ge (len (get ledger states)) (get ledger cap))
+          (gt (get retries cap) 0)
+          (ge (len (get retries keys)) (get retries cap))
+          (ge (len (get retries vals)) (get retries cap))
+          (ge (len (get retries states)) (get retries cap))))
+        (le j jobs)
+        (let _s (call std/sim/world::world_send w (add EV_DELIVER_BASE j)))
+        (let _t (call std/sim/world::world_schedule_at w RETRY_BASE_MS (add EV_RETRY_BASE j)))
+        (set j (add j 1)))
+
+      ; Drive the discrete-event simulation loop until all events and retries drain.
+      (let_mut prev_now 0)
+      (let_mut committed 0)
+      (let_mut step 0)
+      (while
+        (inv (and
+          (ge prev_now 0)
+          (ge committed 0)
+          (le committed jobs)
+          (ge step 0)
+          (le step MAX_STEPS)
+          (ge (get w q_count) 0)
+          (ge (get w now_ms) 0)
+          (ge (get w min_lat_ms) 0)
+          (ge (get w jitter_ms) 0)
+          (le (get w q_count) (len (get w q_keys)))
+          (le (get w q_count) (len (get w q_seqs)))
+          (le (get w q_count) (len (get w q_vals)))
+          (gt (get ledger cap) 0)
+          (ge (len (get ledger keys)) (get ledger cap))
+          (ge (len (get ledger vals)) (get ledger cap))
+          (ge (len (get ledger states)) (get ledger cap))
+          (gt (get retries cap) 0)
+          (ge (len (get retries keys)) (get retries cap))
+          (ge (len (get retries vals)) (get retries cap))
+          (ge (len (get retries states)) (get retries cap))))
+        (and (gt (get w q_count) 0) (lt step MAX_STEPS))
+        (let ev (call std/sim/world::world_step_or w 0))
+        (let cur_now (get w now_ms))
+        (if (lt cur_now prev_now) (then (ret ERR_CLOCK_REGRESSED)))
+        (set prev_now cur_now)
+
+        (if (ge ev EV_RETRY_BASE)
+          (then
+            (let job_id (sub ev EV_RETRY_BASE))
+            (let status (call std/alloc/map::map_get_or ledger job_id 0))
+            (if (eq status 0)
+              (then
+                (let used (call std/alloc/map::map_get_or retries job_id 0))
+                (if (lt used MAX_RETRIES)
+                  (then
+                    (let next_attempt (add used 1))
+                    (let _u (call std/alloc/map::map_insert retries job_id next_attempt))
+                    (let _rs (call std/sim/world::world_send w (add EV_DELIVER_BASE job_id)))
+                    (let backoff (mul RETRY_BASE_MS next_attempt))
+                    (let _rt (call std/sim/world::world_schedule_at w (add cur_now backoff) ev)))))))
+          (else
+            (if (ge ev EV_DELIVER_BASE)
+              (then
+                (let job_id (sub ev EV_DELIVER_BASE))
+                (let prev_charges (call std/alloc/map::map_get_or ledger job_id 0))
+                (if (gt prev_charges 1) (then (ret ERR_DOUBLE_CHARGE)))
+                (if (eq prev_charges 0)
+                  (then
+                    (if (not (call std/sim/world::world_inject_fault_pct fail503_pct))
+                      (then
+                        (let _c (call std/alloc/map::map_insert ledger job_id 1))
+                        (if (ge committed jobs) (then (ret ERR_DOUBLE_CHARGE)))
+                        (set committed (add committed 1))))))))))
+        (set step (add step 1)))
+
+      ; Final ledger audit: every committed job must have charge count == 1.
+      (let_mut audited 0)
+      (let_mut k 1)
+      (while
+        (inv (and
+          (ge k 1)
+          (le k (add jobs 1))
+          (ge audited 0)
+          (le audited (sub k 1))
+          (gt (get ledger cap) 0)
+          (ge (len (get ledger keys)) (get ledger cap))
+          (ge (len (get ledger vals)) (get ledger cap))
+          (ge (len (get ledger states)) (get ledger cap))))
+        (le k jobs)
+        (let cnt (call std/alloc/map::map_get_or ledger k 0))
+        (if (gt cnt 1) (then (ret ERR_DOUBLE_CHARGE)))
+        (if (eq cnt 1) (then (set audited (add audited 1))))
+        (set k (add k 1)))
+      (if (ne audited committed) (then (ret ERR_DOUBLE_CHARGE)))
+      (ret audited))))

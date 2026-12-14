@@ -638,3 +638,86 @@ stateDiagram-v2
         "# t\n## `f(s: S, e: E) -> S`\n### State Machine\n```mermaid\nflowchart LR\nA --> B\n```\n";
     assert!(parse_spec(bad_header).is_err());
 }
+
+#[test]
+fn markdown_spec_simulate_runs_multi_seed_sweeps_and_reports_failing_seed() {
+    let md = r"
+# sim_demo
+
+## Permissions
+- Only: `rng`
+
+## Constants
+- `BOUND = 10`
+
+## Limits
+- Wasm size: <= 2 KB
+- Memory: <= 0 B
+- Fuel: <= 1,000
+
+## `draw_bounded(upper: int) -> int`
+- Given `upper > 0`
+- Returns `0 <= result < upper`
+
+### Simulate (25 seeds, seed_start: 500)
+- `draw_bounded(BOUND)` >= `0`
+- `draw_bounded(BOUND)` < `BOUND`
+- `draw_bounded(1)` == `0`
+- `draw_bounded(BOUND)` != `-1`
+";
+    let trn = r"(module sim_demo
+      (fn draw_bounded
+        (params (val upper i64))
+        (eff rng)
+        (req (gt upper 0))
+        (ens (and (ge result 0) (lt result upper)))
+        (ret i64)
+        (body
+          (let raw (host rng.next_i64))
+          (let pos (band raw 9223372036854775807))
+          (let r (rem pos upper))
+          (if (lt r 0) (then (ret 0)))
+          (if (ge r upper) (then (ret 0)))
+          (ret r))))";
+
+    let spec = parse_spec(md).expect("parse simulate spec");
+    let module = parse_module(trn).expect("parse module");
+    let rep = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(rep.passed, "expected Simulate sweep to pass: {rep:#?}");
+    assert_eq!(rep.scenarios_passed, 100);
+
+    // Rare-seed failure must report `stage == "simulate"` and exact failing `seed` witness.
+    let strict_md = md.replace(
+        "- `draw_bounded(BOUND)` < `BOUND`",
+        "- `draw_bounded(BOUND)` < `5`",
+    );
+    let strict_spec = parse_spec(&strict_md).expect("parse strict spec");
+    let strict_rep = verify_module_against_spec(&strict_spec, &module, &VerifyConfig::default());
+    assert!(!strict_rep.passed, "expected rare-seed failure");
+    let sim_fail = strict_rep
+        .failures
+        .iter()
+        .find(|f| f.stage == "simulate")
+        .expect("simulate failure");
+    let seed_str = sim_fail
+        .witness
+        .as_ref()
+        .and_then(|w| w.get("seed"))
+        .expect("failing seed witness");
+    let seed_num: u64 = seed_str.parse().expect("numeric seed");
+    assert!((500..525).contains(&seed_num));
+
+    // Parse-time hygiene checks.
+    assert!(
+        parse_spec("# s\n## `f(x: int) -> int`\n### Simulate (0 seeds)\n- `f(1)` == `1`\n")
+            .is_err()
+    );
+    assert!(
+        parse_spec("# s\n## `f(x: int) -> int`\n### Simulate (20000 seeds)\n- `f(1)` == `1`\n")
+            .is_err()
+    );
+    assert!(
+        parse_spec("# s\n## `f(x: int) -> int`\n### Simulate (5 seeds)\n- `other(1)` == `1`\n")
+            .is_err()
+    );
+}
