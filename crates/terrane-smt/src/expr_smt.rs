@@ -283,4 +283,40 @@ mod tests {
         let ce = report.obligations[0].counterexample.as_ref().expect("ce");
         assert_eq!(ce.get("b").map(String::as_str), Some("0"));
     }
+
+    #[test]
+    fn z3_preserves_branch_callee_postcondition_across_if_merge() {
+        let m = parse_module(
+            "(module branch_merge
+               (fn bounded
+                 (params (val x i64) (val limit i64))
+                 (eff)
+                 (req (ge limit 0))
+                 (ens (and (ge result 0) (le result limit)))
+                 (ret i64)
+                 (body
+                   (if (lt x 0) (then (ret 0)))
+                   (if (gt x limit) (then (ret limit)))
+                   (ret x)))
+               (fn caller
+                 (params (val flag bool) (val x i64) (val limit i64))
+                 (eff)
+                 (req (ge limit 0))
+                 (ens (and (ge result 0) (le result limit)))
+                 (ret i64)
+                 (body
+                   (let_mut v 0)
+                   (if flag
+                     (then (set v (call bounded x limit)))
+                     (else (set v 0)))
+                   (ret v))))",
+        )
+        .expect("parse");
+
+        let report = prove_module(&m, &Z3Config::default()).expect("z3 prove");
+        assert!(
+            report.all_proved,
+            "branch postcondition should survive merge_states: {report:#?}"
+        );
+    }
 }

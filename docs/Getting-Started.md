@@ -60,12 +60,13 @@ cargo run -- run examples/arena_sum.trn --fn fill_and_sum --args 10
 cargo run -- run examples/effect_logger.trn --fn emit_sample --args 3 --seed 42
 ```
 
-### 7. Run the Self-Hosted WebAssembly Lexer & Parser Pipeline
+### 7. Run the 3-Stage Self-Hosted WebAssembly Compiler Pipeline
 
 ```bash
 cargo run -- lex compiler/sexpr_lexer.trn
 cargo run -- parse compiler/sexpr_parser.trn
+cargo run -- check --self-hosted compiler/ir_checker.trn
 cargo run -- verify specs/compiler compiler
 ```
 
-Compiles `compiler/sexpr_lexer.trn` (836B `.wasm`, 24/24 Z3 proofs) and `compiler/sexpr_parser.trn` (1,378B `.wasm`, 52/52 Z3 proofs), verifies both recursively under `specs/compiler/_policy.trnspec.md`, and chains them inside Wasmtime to lex and parse their own source code!
+Compiles `compiler/sexpr_lexer.trn` (836 B `.wasm`, 24/24 Z3 proofs), `compiler/sexpr_parser.trn` (1,378 B `.wasm`, 52/52 Z3 proofs), and `compiler/ir_checker.trn` (5,709 B `.wasm`, 159/159 Z3 proofs), verifies all three recursively under `specs/compiler/_policy.trnspec.md` (235/235 combined proofs), and chains them inside Wasmtime to lex, parse, and check their own source code!

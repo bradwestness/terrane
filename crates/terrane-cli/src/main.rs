@@ -1,9 +1,11 @@
 //! `terrane` CLI and JSON-RPC 2.0 MCP compiler oracle server.
 
 mod mcp;
+mod self_host_cmd;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use self_host_cmd::{cmd_check_self_hosted, cmd_lex, cmd_parse};
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane_check::check_module;
@@ -12,12 +14,7 @@ use terrane_smt::{ObligationStatus, Z3Config, prove_module};
 use terrane_spec::{
     VerifyConfig, export_wit, parse_spec, verify_directory, verify_module_against_spec,
 };
-use terrane_wasm::{
-    RunConfig, emit_wasm, lex_with_wasm, parse_sexprs_with_wasm, precompile_aot, run_wasm,
-};
-
-const SELF_HOSTED_LEXER_SRC: &str = include_str!("../../../compiler/sexpr_lexer.trn");
-const SELF_HOSTED_PARSER_SRC: &str = include_str!("../../../compiler/sexpr_parser.trn");
+use terrane_wasm::{RunConfig, emit_wasm, precompile_aot, run_wasm};
 
 #[derive(Parser)]
 #[command(
@@ -39,6 +36,9 @@ enum Command {
         /// Emit structured JSON output.
         #[arg(long)]
         json: bool,
+        /// Run the 3-stage self-hosted WebAssembly pipeline (`sexpr_lexer.wasm` -> `sexpr_parser.wasm` -> `ir_checker.wasm`).
+        #[arg(long)]
+        self_hosted: bool,
     },
     /// Prove all `req`/`ens`/`assert`/bounds/div contracts with Z3.
     Prove {
@@ -134,7 +134,17 @@ enum Command {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Command::Check { file, json } => cmd_check(&file, json),
+        Command::Check {
+            file,
+            json,
+            self_hosted,
+        } => {
+            if self_hosted {
+                cmd_check_self_hosted(&file, json)
+            } else {
+                cmd_check(&file, json)
+            }
+        }
         Command::Prove { file, json, z3 } => cmd_prove(&file, json, z3),
         Command::Graph { file, json } => cmd_graph(&file, json),
         Command::Emit { file, out, aot } => cmd_emit(&file, &out, aot),
@@ -422,49 +432,6 @@ fn cmd_wit(spec_path: &Path) -> Result<()> {
         .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
     let spec = parse_spec(&spec_src)?;
     print!("{}", export_wit(&spec));
-    Ok(())
-}
-
-fn cmd_lex(file: &Path, json: bool) -> Result<()> {
-    let source =
-        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
-    let lexer_module = parse_module(SELF_HOSTED_LEXER_SRC)?;
-    let lexer_wasm = emit_wasm(&lexer_module)?;
-    let out = lex_with_wasm(&lexer_wasm, &source)?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&out)?);
-    } else {
-        println!(
-            "self-hosted lex ok: {} tokens (lexer_wasm={}B, fuel={}, arena={}B)",
-            out.tokens.len(),
-            out.wasm_bytes,
-            out.fuel_consumed,
-            out.arena_bytes_used
-        );
-    }
-    Ok(())
-}
-
-fn cmd_parse(file: &Path, json: bool) -> Result<()> {
-    let source =
-        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
-    let lexer_wasm = emit_wasm(&parse_module(SELF_HOSTED_LEXER_SRC)?)?;
-    let parser_wasm = emit_wasm(&parse_module(SELF_HOSTED_PARSER_SRC)?)?;
-    let parsed = parse_sexprs_with_wasm(&lexer_wasm, &parser_wasm, &source)??;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&parsed.summary())?);
-    } else {
-        println!(
-            "self-hosted parse ok: {} form(s), {} AST nodes (lexer={}B/{} fuel, parser={}B/{} fuel, arena={}B)",
-            parsed.exprs.len(),
-            parsed.node_count,
-            parsed.lexer_wasm_bytes,
-            parsed.lex_fuel,
-            parsed.parser_wasm_bytes,
-            parsed.parse_fuel,
-            parsed.total_arena_bytes
-        );
-    }
     Ok(())
 }
 

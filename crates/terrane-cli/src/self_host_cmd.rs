@@ -1,0 +1,93 @@
+//! Self-hosted WebAssembly compiler pipeline CLI runners (`lex`, `parse`, `check --self-hosted`).
+
+use anyhow::{Context, Result, bail};
+use std::fs;
+use std::path::Path;
+use terrane_ir::parse_module;
+use terrane_wasm::{check_module_with_wasm, emit_wasm, lex_with_wasm, parse_sexprs_with_wasm};
+
+const SELF_HOSTED_LEXER_SRC: &str = include_str!("../../../compiler/sexpr_lexer.trn");
+const SELF_HOSTED_PARSER_SRC: &str = include_str!("../../../compiler/sexpr_parser.trn");
+const SELF_HOSTED_CHECKER_SRC: &str = include_str!("../../../compiler/ir_checker.trn");
+
+pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
+    let source =
+        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let lexer_wasm = emit_wasm(&parse_module(SELF_HOSTED_LEXER_SRC)?)?;
+    let out = lex_with_wasm(&lexer_wasm, &source)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        println!(
+            "self-hosted lex ok: {} tokens (lexer_wasm={}B, fuel={}, arena={}B)",
+            out.tokens.len(),
+            out.wasm_bytes,
+            out.fuel_consumed,
+            out.arena_bytes_used
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
+    let source =
+        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let lexer_wasm = emit_wasm(&parse_module(SELF_HOSTED_LEXER_SRC)?)?;
+    let parser_wasm = emit_wasm(&parse_module(SELF_HOSTED_PARSER_SRC)?)?;
+    let parsed = parse_sexprs_with_wasm(&lexer_wasm, &parser_wasm, &source)??;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&parsed.summary())?);
+    } else {
+        println!(
+            "self-hosted parse ok: {} form(s), {} AST nodes (lexer={}B/{} fuel, parser={}B/{} fuel, arena={}B)",
+            parsed.exprs.len(),
+            parsed.node_count,
+            parsed.lexer_wasm_bytes,
+            parsed.lex_fuel,
+            parsed.parser_wasm_bytes,
+            parsed.parse_fuel,
+            parsed.total_arena_bytes
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
+    let source =
+        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let lexer_wasm = emit_wasm(&parse_module(SELF_HOSTED_LEXER_SRC)?)?;
+    let parser_wasm = emit_wasm(&parse_module(SELF_HOSTED_PARSER_SRC)?)?;
+    let checker_wasm = emit_wasm(&parse_module(SELF_HOSTED_CHECKER_SRC)?)?;
+    let report = check_module_with_wasm(&lexer_wasm, &parser_wasm, &checker_wasm, &source)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else if report.ok {
+        println!(
+            "self-hosted check ok: {} fn(s), effects=[{}], contracts={} (checker={}B, fuel={}, arena={}B)",
+            report.fn_count,
+            report.effects.join(","),
+            report.contract_count,
+            report.checker_wasm_bytes,
+            report.check_fuel,
+            report.total_arena_bytes
+        );
+    } else {
+        for d in &report.diagnostics {
+            eprintln!(
+                "[{:?}] ({}:{}:{}): {}",
+                d.code,
+                file.display(),
+                d.span.line,
+                d.span.col,
+                d.message
+            );
+        }
+    }
+    if !report.ok {
+        bail!(
+            "self-hosted check failed ({} diagnostic(s))",
+            report.diag_count
+        );
+    }
+    Ok(())
+}

@@ -3,7 +3,8 @@
 Forward-looking priorities for **Terrane** on the path to component-by-component self-hosting. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-- **Stage 1C — Self-hosted IR lowering & type/effect checker (`compiler/checker.trn` → `terrane-check.wasm`):** Lower flat S-expr AST nodes to canonical IR and check types, ownership modes, and capability effects in Terrane.
+- **Stage 2A — Self-hosted WebAssembly binary emitter (`compiler/wasm_emit.trn` → `terrane-emit.wasm`):** Emit valid core WebAssembly binaries (LEB128, type/function/memory/export/code sections) directly from flat Terrane IR in Terrane itself.
+- **Stage 2B — Self-hosted SMT-LIB2 VC generator (`compiler/smt_vcgen.trn` → `terrane-smt.wasm`):** Emit SMT-LIB2 verification obligations from flat Terrane IR in Terrane itself.
 - **Fixed-layout structs & `memory.copy`:** Typed value `struct` definitions, growable arena buffers, and bulk memory copy for AST/IR passes.
 - **Local multi-module `deps { ... }`:** Hash-pinned local package dependencies inside `.trnspec.md` / `.trnspec` with strict capability attenuation (`allow: [...]`) and cross-module Z3 contract verification.
 
