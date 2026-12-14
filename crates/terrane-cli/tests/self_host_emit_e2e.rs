@@ -1,0 +1,184 @@
+//! Stage 2A self-hosting & fixed-point bootstrap tests:
+//! 1. Proves `compiler/wasm_emit.trn` (630/630 Z3 obligations) and verifies `specs/compiler/wasm_emit.trnspec.md`.
+//! 2. Uses Stage 1 `wasm_emit.wasm` to compile examples and verifies exact runtime parity with Stage-0 Rust.
+//! 3. Fixed-point bootstrap: Stage 1 compiles Stage 2, Stage 2 compiles Stage 3, and asserts `stage2 == stage3` bit-for-bit.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use terrane_ir::parse_module;
+use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+use terrane_wasm::{
+    OutputKind, RunConfig, check_module_with_wasm, emit_module_with_wasm, emit_wasm, lex_with_wasm,
+    parse_sexprs_with_wasm, precompile_aot, run_wasm, run_wasm_with_bytes,
+};
+
+fn repo_file(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir")
+        .parent()
+        .expect("repo root")
+        .join(rel)
+}
+
+fn load_stage1_pipeline() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let emit_file = |rel: &str| {
+        let src = fs::read_to_string(repo_file(rel)).expect("read compiler src");
+        emit_wasm(&parse_module(&src).expect("parse compiler src")).expect("emit stage1")
+    };
+    (
+        emit_file("compiler/sexpr_lexer.trn"),
+        emit_file("compiler/sexpr_parser.trn"),
+        emit_file("compiler/ir_checker.trn"),
+        emit_file("compiler/wasm_emit.trn"),
+    )
+}
+
+#[test]
+fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
+    let emitter_src = fs::read_to_string(repo_file("compiler/wasm_emit.trn")).expect("emitter");
+    let spec_src =
+        fs::read_to_string(repo_file("specs/compiler/wasm_emit.trnspec.md")).expect("emitter spec");
+
+    let emitter_mod = parse_module(&emitter_src).expect("parse emitter");
+    let spec = parse_spec(&spec_src).expect("parse spec");
+    let verify = verify_module_against_spec(&spec, &emitter_mod, &VerifyConfig::default());
+    assert!(
+        verify.passed,
+        "wasm_emit.trn failed spec verification: {verify:#?}"
+    );
+    assert!(verify.obligations_proved >= 600);
+
+    let (s1_lexer, s1_parser, s1_checker, s1_emitter) = load_stage1_pipeline();
+    assert!(precompile_aot(&s1_emitter).expect("aot emitter").len() > 100);
+
+    let self_chk = check_module_with_wasm(&s1_lexer, &s1_parser, &s1_checker, &emitter_src)
+        .expect("self-check wasm_emit");
+    assert!(
+        self_chk.ok,
+        "ir_checker rejected wasm_emit.trn: {:?}",
+        self_chk.diagnostics
+    );
+    assert_eq!(self_chk.fn_count, 30);
+
+    let ring_src = fs::read_to_string(repo_file("examples/ring_math.trn")).expect("ring_math");
+    let ring_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &ring_src)
+        .expect("self-emit ring_math")
+        .wasm_bytes;
+    let r = run_wasm(&ring_wasm, "clamp_add", &[7, 8, 10], &RunConfig::default()).expect("run");
+    assert_eq!(r.return_value.as_deref(), Some("10"));
+
+    let arena_src = fs::read_to_string(repo_file("examples/arena_sum.trn")).expect("arena_sum");
+    let arena_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &arena_src)
+        .expect("self-emit arena_sum")
+        .wasm_bytes;
+    let a = run_wasm(&arena_wasm, "fill_and_sum", &[10], &RunConfig::default()).expect("run");
+    assert_eq!(a.return_value.as_deref(), Some("55"));
+
+    let caesar_src = fs::read_to_string(repo_file("examples/caesar_cipher.trn")).expect("caesar");
+    let caesar_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &caesar_src)
+        .expect("self-emit caesar")
+        .wasm_bytes;
+    let c = run_wasm_with_bytes(
+        &caesar_wasm,
+        "shift_ascii",
+        b"Hello, Terrane!",
+        &[13],
+        OutputKind::Bytes,
+        &RunConfig::default(),
+    )
+    .expect("run caesar");
+    assert_eq!(
+        c.output_bytes.as_deref(),
+        Some(b"Uryyb, Greenar!".as_slice())
+    );
+
+    let eff_src = fs::read_to_string(repo_file("examples/effect_logger.trn")).expect("eff");
+    let eff_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &eff_src)
+        .expect("self-emit effect_logger")
+        .wasm_bytes;
+    let cfg42 = RunConfig {
+        seed: 42,
+        ..RunConfig::default()
+    };
+    let e_self = run_wasm(&eff_wasm, "emit_sample", &[3], &cfg42).expect("run eff self");
+    let e_rust = run_wasm(
+        &emit_wasm(&parse_module(&eff_src).expect("parse")).expect("rust emit"),
+        "emit_sample",
+        &[3],
+        &cfg42,
+    )
+    .expect("run eff rust");
+    assert_eq!(e_self.io_log, e_rust.io_log);
+}
+
+#[test]
+fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
+    let lexer_src = fs::read_to_string(repo_file("compiler/sexpr_lexer.trn")).expect("lexer");
+    let parser_src = fs::read_to_string(repo_file("compiler/sexpr_parser.trn")).expect("parser");
+    let checker_src = fs::read_to_string(repo_file("compiler/ir_checker.trn")).expect("checker");
+    let emitter_src = fs::read_to_string(repo_file("compiler/wasm_emit.trn")).expect("emitter");
+    let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
+
+    // Stage 1 (Wasm) compiles all 4 compiler passes -> Stage 2
+    let s2_lexer = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &lexer_src)
+        .expect("s2 lexer")
+        .wasm_bytes;
+    let s2_parser = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &parser_src)
+        .expect("s2 parser")
+        .wasm_bytes;
+    let s2_checker = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &checker_src)
+        .expect("s2 checker")
+        .wasm_bytes;
+    let s2_emitter = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &emitter_src)
+        .expect("s2 emitter")
+        .wasm_bytes;
+
+    // Verify Stage 2 binaries work end-to-end
+    assert!(
+        lex_with_wasm(&s2_lexer, &lexer_src)
+            .expect("s2 lex")
+            .tokens
+            .len()
+            > 500
+    );
+    let s2_parse = parse_sexprs_with_wasm(&s2_lexer, &s2_parser, &parser_src)
+        .expect("s2 parse")
+        .expect("s2 parse ok");
+    assert_eq!(s2_parse.node_count, 698);
+    let s2_chk =
+        check_module_with_wasm(&s2_lexer, &s2_parser, &s2_checker, &emitter_src).expect("s2 check");
+    assert!(s2_chk.ok);
+    assert_eq!(s2_chk.fn_count, 30);
+
+    // Stage 2 (Wasm, zero Rust compiler!) compiles all 4 compiler passes -> Stage 3
+    let s3_lexer = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &lexer_src)
+        .expect("s3 lexer")
+        .wasm_bytes;
+    let s3_parser = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &parser_src)
+        .expect("s3 parser")
+        .wasm_bytes;
+    let s3_checker = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &checker_src)
+        .expect("s3 checker")
+        .wasm_bytes;
+    let s3_emitter = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &emitter_src)
+        .expect("s3 emitter")
+        .wasm_bytes;
+
+    assert_eq!(
+        s2_lexer, s3_lexer,
+        "FIXED POINT: stage2_lexer == stage3_lexer"
+    );
+    assert_eq!(
+        s2_parser, s3_parser,
+        "FIXED POINT: stage2_parser == stage3_parser"
+    );
+    assert_eq!(
+        s2_checker, s3_checker,
+        "FIXED POINT: stage2_checker == stage3_checker"
+    );
+    assert_eq!(
+        s2_emitter, s3_emitter,
+        "FIXED POINT: stage2_emitter == stage3_emitter"
+    );
+}

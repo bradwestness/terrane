@@ -4,11 +4,15 @@ use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::Path;
 use terrane_ir::parse_module;
-use terrane_wasm::{check_module_with_wasm, emit_wasm, lex_with_wasm, parse_sexprs_with_wasm};
+use terrane_wasm::{
+    check_module_with_wasm, emit_module_with_wasm, emit_wasm, lex_with_wasm,
+    parse_sexprs_with_wasm, precompile_aot,
+};
 
 const SELF_HOSTED_LEXER_SRC: &str = include_str!("../../../compiler/sexpr_lexer.trn");
 const SELF_HOSTED_PARSER_SRC: &str = include_str!("../../../compiler/sexpr_parser.trn");
 const SELF_HOSTED_CHECKER_SRC: &str = include_str!("../../../compiler/ir_checker.trn");
+const SELF_HOSTED_EMITTER_SRC: &str = include_str!("../../../compiler/wasm_emit.trn");
 
 pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
     let source =
@@ -89,5 +93,44 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
             report.diag_count
         );
     }
+    Ok(())
+}
+
+pub(crate) fn cmd_emit_self_hosted(file: &Path, out: &Path, aot: bool) -> Result<()> {
+    let source =
+        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let lexer_wasm = emit_wasm(&parse_module(SELF_HOSTED_LEXER_SRC)?)?;
+    let parser_wasm = emit_wasm(&parse_module(SELF_HOSTED_PARSER_SRC)?)?;
+    let checker_wasm = emit_wasm(&parse_module(SELF_HOSTED_CHECKER_SRC)?)?;
+    let emitter_wasm = emit_wasm(&parse_module(SELF_HOSTED_EMITTER_SRC)?)?;
+
+    let check = check_module_with_wasm(&lexer_wasm, &parser_wasm, &checker_wasm, &source)?;
+    if !check.ok {
+        bail!(
+            "self-hosted check failed ({} diagnostic(s)); cannot emit Wasm",
+            check.diag_count
+        );
+    }
+    let emitted = emit_module_with_wasm(&lexer_wasm, &parser_wasm, &emitter_wasm, &source)?;
+    let bytes = if aot {
+        precompile_aot(&emitted.wasm_bytes)?
+    } else {
+        emitted.wasm_bytes
+    };
+    fs::write(out, &bytes)
+        .with_context(|| format!("failed to write output '{}'", out.display()))?;
+    let kind = if aot {
+        "Cranelift AOT (.cwasm)"
+    } else {
+        "WebAssembly (.wasm)"
+    };
+    println!(
+        "self-hosted emit ok ({kind}): {} ({} bytes; emitter={}B, fuel={}, arena={}B)",
+        out.display(),
+        bytes.len(),
+        emitted.emitter_wasm_bytes,
+        emitted.emit_fuel,
+        emitted.total_arena_bytes
+    );
     Ok(())
 }

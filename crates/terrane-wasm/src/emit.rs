@@ -113,8 +113,8 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
     if uses_mem {
         let mut memories = MemorySection::new();
         memories.memory(MemoryType {
-            minimum: 16,
-            maximum: Some(256),
+            minimum: 64,
+            maximum: Some(512),
             memory64: false,
             shared: false,
             page_size_log2: None,

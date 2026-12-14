@@ -2,6 +2,7 @@
 // Chains `sexpr_lexer.wasm` -> `sexpr_parser.wasm` -> `ir_checker.wasm` directly in V8/browser.
 
 import {
+  compileWasm,
   decodeSpan,
   parseSexprsWithWasm,
   runBytesAndI64sWasm,
@@ -166,4 +167,59 @@ export function formatCheckReport(check) {
     header.push(`  [${d.code}] line ${d.line}:${d.col} — ${d.message}`);
   }
   return header.join("\n");
+}
+
+/**
+ * Runs the full 4-stage self-hosted WebAssembly compiler pipeline:
+ * `source` -> `sexpr_lexer.wasm` -> `sexpr_parser.wasm` -> `ir_checker.wasm` -> `wasm_emit.wasm`
+ * and compiles the emitted `.wasm` bytes natively in the browser/V8!
+ */
+export async function compileSourceWithWasm(
+  lexerMod,
+  parserMod,
+  checkerMod,
+  emitterMod,
+  source,
+) {
+  const checked = await checkModuleWithWasm(
+    lexerMod,
+    parserMod,
+    checkerMod,
+    source,
+  );
+  if (!checked.ok) {
+    return { ...checked, emitted: null };
+  }
+
+  const srcBytes = UTF8_ENC.encode(source);
+  const emitRes = await runBytesAndI64sWasm(
+    emitterMod,
+    "emit_module",
+    srcBytes,
+    checked.parsed.rawAstWords,
+    { outputKind: "bytes" },
+  );
+  const wasmBytes = emitRes.outputBytes;
+  if (!wasmBytes || wasmBytes.byteLength < 8) {
+    throw new Error("wasm_emit.wasm returned empty output");
+  }
+
+  const compiledMod = await compileWasm(wasmBytes);
+  const exports = WebAssembly.Module.exports(compiledMod)
+    .filter((e) => e.kind === "function")
+    .map((e) => e.name);
+
+  return {
+    ...checked,
+    stage: "emit",
+    emitted: {
+      wasmBytes,
+      mod: compiledMod,
+      exports,
+      arenaBytesUsed: emitRes.arenaBytesUsed,
+      elapsedMs: emitRes.elapsedMs,
+    },
+    totalArenaBytes: checked.totalArenaBytes + emitRes.arenaBytesUsed,
+    totalElapsedMs: checked.totalElapsedMs + emitRes.elapsedMs,
+  };
 }

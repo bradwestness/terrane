@@ -93,10 +93,10 @@
         </p>
 
         <div class="pill-row">
-          <span class="pill"><strong>836 B</strong> lexer <code>.wasm</code></span>
-          <span class="pill"><strong>1,378 B</strong> parser <code>.wasm</code></span>
-          <span class="pill"><strong>5.6 KB</strong> IR checker <code>.wasm</code></span>
-          <span class="pill"><strong>235 / 235</strong> Z3 proofs</span>
+          <span class="pill"><strong>4-stage</strong> self-hosted compiler in <code>.wasm</code></span>
+          <span class="pill"><strong>865 / 865</strong> Z3 proofs</span>
+          <span class="pill"><strong>Stage 2 == Stage 3</strong> bit-exact fixed point</span>
+          <span class="pill"><strong>24 KB</strong> total compiler <code>.wasm</code></span>
         </div>
 
         <div class="cta-row">
@@ -120,8 +120,9 @@
           <div>
             <h2>Interactive WebAssembly Playground</h2>
             <p class="section-lead">
-              Running Terrane's real <code>.wasm</code> binaries directly inside your browser—zero server, zero Rust-compiled-to-Wasm.
-              Every keystroke chains <code>sexpr_lexer.wasm</code> (836 B) → <code>sexpr_parser.wasm</code> (1,378 B) → <code>ir_checker.wasm</code> (5.6 KB).
+              Edit any Terrane program below and watch Terrane's 4-stage self-hosted compiler
+              (<code>sexpr_lexer.wasm</code> → <code>sexpr_parser.wasm</code> → <code>ir_checker.wasm</code> → <code>wasm_emit.wasm</code>)
+              compile it to a real <code>.wasm</code> binary and <strong>execute it live in your browser</strong>—zero server, zero Rust-in-Wasm.
             </p>
           </div>
         </div>
@@ -144,10 +145,16 @@
                 <label for="pg-preset">Preset:</label>
                 <select id="pg-preset" class="pg-select" aria-label="Terrane source preset"></select>
               </div>
-              <button id="pg-run-btn" class="btn btn-primary btn-sm" type="button">
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
-                <span>Lex, Parse &amp; Check</span>
-              </button>
+              <div class="pg-controls">
+                <button id="pg-run-btn" class="btn btn-primary btn-sm" type="button">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                  <span>Compile &amp; Run</span>
+                </button>
+                <button id="pg-download-btn" class="btn btn-secondary btn-sm" type="button" disabled>
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                  <span>Download .wasm</span>
+                </button>
+              </div>
             </div>
 
             <div class="pg-split">
@@ -173,8 +180,19 @@
             </div>
 
             <div class="pg-footer-bar">
-              <span id="pg-status" class="pg-status">Loading WebAssembly modules...</span>
+              <span id="pg-status" class="pg-status">Loading WebAssembly compiler...</span>
               <span id="pg-stats" class="pg-stats"></span>
+            </div>
+
+            <div id="pg-runner" class="pg-runner" hidden>
+              <div class="pg-runner-row">
+                <label>Export <select id="pg-exec-fn" class="pg-select" aria-label="Compiled export function"></select></label>
+                <label id="pg-exec-text-wrap">Text <input id="pg-exec-text" class="pg-input" type="text" value="Hello, Terrane! Compiled to Wasm live in your browser." style="width:280px" /></label>
+                <label id="pg-exec-args-wrap">Args <input id="pg-exec-args" class="pg-input" type="text" value="13" style="width:110px" /></label>
+                <label>Seed <input id="pg-exec-seed" class="pg-input" type="number" value="42" style="width:74px" /></label>
+                <button id="pg-exec-btn" class="btn btn-primary btn-sm" type="button">Run Compiled .wasm</button>
+              </div>
+              <div id="pg-exec-out" class="demo-out">Compiling...</div>
             </div>
           </div>
 
@@ -427,14 +445,20 @@ fills `1..=n`, and returns the total sum.
               <td><span class="status-shipped">Shipped</span></td>
             </tr>
             <tr>
-              <td>Stage 2</td>
-              <td><code>compiler/vcgen.trn</code> + <code>compiler/wasm_emit.trn</code> (SMT-LIB2 VC generator + direct Wasm binary encoder)</td>
+              <td>Stage 2A</td>
+              <td><code>compiler/wasm_emit.trn</code> (Direct Wasm 1.0 binary encoder, 16 KB <code>.wasm</code>, 630/630 Z3 proofs, <strong>Stage 2 == Stage 3 bit-exact fixed point</strong>)</td>
+              <td><code>alloc</code></td>
+              <td><span class="status-shipped">Shipped</span></td>
+            </tr>
+            <tr>
+              <td>Stage 2B</td>
+              <td><code>compiler/smt_vcgen.trn</code> (Self-hosted SMT-LIB2 VC generator + Z3-in-Wasm browser proof runner)</td>
               <td><code>alloc</code></td>
               <td><span class="status-next">Up Next</span></td>
             </tr>
             <tr>
               <td>Stage 3</td>
-              <td>Fixed-point bootstrap (<code>terrane.wasm</code> compiles itself bit-for-bit; optional native x86-64/ARM64 backend)</td>
+              <td>Standalone WASI compiler CLI (`terrane.wasm` replacing Stage-0 Rust crates; optional native x86-64/ARM64 backend)</td>
               <td><code>alloc, fs</code></td>
               <td><span class="status-planned">Planned</span></td>
             </tr>

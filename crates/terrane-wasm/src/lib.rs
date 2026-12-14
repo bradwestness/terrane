@@ -9,6 +9,7 @@ mod ops_emit;
 mod runtime;
 pub mod self_host;
 pub mod self_host_check;
+pub mod self_host_emit;
 pub mod self_host_parse;
 
 pub use bridge::{
@@ -21,4 +22,5 @@ pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
 pub use self_host_check::{
     SelfHostCheckOutput, SelfHostDiagCode, SelfHostDiagnostic, check_module_with_wasm,
 };
+pub use self_host_emit::{SelfHostEmitOutput, emit_module_with_wasm};
 pub use self_host_parse::{ParseRunOutput, ParseSummary, parse_sexprs_with_wasm};

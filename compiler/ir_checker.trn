@@ -404,9 +404,17 @@
                     (if (eq (shr_u fm 56) 3)
                       (then
                         (let fspan (load ast (add fb 1)))
+                        (let farg (load ast (add fb 3)))
                         (let flen (band fspan 4294967295))
                         (let fh (call hash_slice src (shr_u fspan 32) flen))
-                        (let need_eff (call host_op_effect_bit fh flen))
+                        (let_mut need_eff (call host_op_effect_bit fh flen))
+                        ; Also inspect `(host <op> ...)` form
+                        (if (and (eq flen 4) (eq fh 1584939796417) (ge farg 0) (lt farg node_count))
+                          (then
+                            (let hspan (load ast (add 5 (mul farg 4))))
+                            (let hlen (band hspan 4294967295))
+                            (let hh (call hash_slice src (shr_u hspan 32) hlen))
+                            (set need_eff (call host_op_effect_bit hh hlen))))
                         (if (and (ne need_eff 0) (eq (band need_eff declared_eff) 0))
                           (then
                             (let _d (call record_diag out 8 fm need_eff))))
