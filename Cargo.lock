@@ -974,7 +974,6 @@ dependencies = [
  "serde",
  "terrane-ir",
  "thiserror",
- "wasm-encoder 0.264.0",
  "wasmparser 0.264.0",
  "wasmtime",
 ]
@@ -1031,16 +1030,6 @@ checksum = "0b883a26aea02eaabe2d2c3fba7eb039ef5cdcb5d5201ae5551e73d5e251a81f"
 dependencies = [
  "leb128fmt",
  "wasmparser 0.263.0",
-]
-
-[[package]]
-name = "wasm-encoder"
-version = "0.264.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
-dependencies = [
- "leb128fmt",
- "wasmparser 0.264.0",
 ]
 
 [[package]]
@@ -1140,7 +1129,7 @@ dependencies = [
  "serde_derive",
  "smallvec",
  "target-lexicon",
- "wasm-encoder 0.263.0",
+ "wasm-encoder",
  "wasmparser 0.263.0",
  "wasmprinter",
  "wasmtime-internal-component-util",

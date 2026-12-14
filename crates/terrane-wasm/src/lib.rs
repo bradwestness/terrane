@@ -1,15 +1,10 @@
-//! Direct WebAssembly binary emission, `wasmparser` validation, Cranelift AOT precompilation,
-//! and deterministic `wasmtime` execution with instruction fuel profiling, virtualized
-//! host capabilities, and self-hosted component runners.
+//! Self-hosted WebAssembly compiler bridge (`compiler/bootstrap/*.wasm`), `wasmparser`
+//! validation, Cranelift AOT precompilation, and deterministic `wasmtime` execution with
+//! instruction fuel profiling and virtualized host capabilities.
 
-mod async_emit;
 mod async_rt;
+pub mod bootstrap;
 mod bridge;
-mod emit;
-mod enum_emit;
-mod fn_emit;
-mod mem_emit;
-mod ops_emit;
 mod runtime;
 pub mod self_host;
 pub mod self_host_check;
@@ -22,11 +17,17 @@ pub mod self_host_spec;
 mod typed_bridge;
 mod typed_val;
 
+pub use bootstrap::{
+    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM,
+    BOOTSTRAP_ORCHESTRATOR_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_PASSES,
+    BOOTSTRAP_PLATE_LINKER_WASM, BOOTSTRAP_SPEC_PARSER_WASM, BOOTSTRAP_VCGEN_WASM, EmitError,
+    bootstrap_pipeline, check_source_self_hosted, emit_wasm, emit_wasm_with_exports,
+    generate_vcs_for_module, generate_vcs_for_source,
+};
 pub use bridge::{
     BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
     run_wasm_with_i64s,
 };
-pub use emit::{EmitError, emit_wasm, emit_wasm_with_exports};
 pub use runtime::{RunConfig, RunResult, RuntimeError, precompile_aot, run_wasm};
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
 pub use self_host_check::{

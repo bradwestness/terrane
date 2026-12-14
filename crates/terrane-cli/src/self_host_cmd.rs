@@ -9,34 +9,12 @@ use std::fs;
 use std::path::Path;
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
 use terrane_wasm::{
-    RunConfig, RuntimeError, SelfHostCheckOutput, SelfHostPipeline, check_module_with_wasm,
-    emit_module_with_wasm, generate_vcs_with_wasm, lex_with_wasm, parse_sexprs_with_wasm,
-    precompile_aot, run_wasm, verify_with_self_hosted_pipeline,
+    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM,
+    BOOTSTRAP_PASSES, BOOTSTRAP_VCGEN_WASM, RunConfig, RuntimeError, SelfHostCheckOutput,
+    bootstrap_pipeline, check_module_with_wasm, emit_module_with_wasm, generate_vcs_with_wasm,
+    lex_with_wasm, parse_sexprs_with_wasm, precompile_aot, run_wasm,
+    verify_with_self_hosted_pipeline,
 };
-
-const BOOTSTRAP_LEXER_WASM: &[u8] = include_bytes!("../../../compiler/bootstrap/sexpr_lexer.wasm");
-const BOOTSTRAP_PARSER_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/sexpr_parser.wasm");
-const BOOTSTRAP_CHECKER_WASM: &[u8] = include_bytes!("../../../compiler/bootstrap/ir_checker.wasm");
-const BOOTSTRAP_VCGEN_WASM: &[u8] = include_bytes!("../../../compiler/bootstrap/smt_vcgen.wasm");
-const BOOTSTRAP_EMITTER_WASM: &[u8] = include_bytes!("../../../compiler/bootstrap/wasm_emit.wasm");
-const BOOTSTRAP_SPEC_PARSER_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/spec_parser.wasm");
-const BOOTSTRAP_PLATE_LINKER_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/plate_linker.wasm");
-const BOOTSTRAP_ORCHESTRATOR_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/orchestrator.wasm");
-
-const BOOTSTRAP_PASSES: [(&str, &[u8]); 8] = [
-    ("sexpr_lexer", BOOTSTRAP_LEXER_WASM),
-    ("sexpr_parser", BOOTSTRAP_PARSER_WASM),
-    ("ir_checker", BOOTSTRAP_CHECKER_WASM),
-    ("smt_vcgen", BOOTSTRAP_VCGEN_WASM),
-    ("wasm_emit", BOOTSTRAP_EMITTER_WASM),
-    ("spec_parser", BOOTSTRAP_SPEC_PARSER_WASM),
-    ("plate_linker", BOOTSTRAP_PLATE_LINKER_WASM),
-    ("orchestrator", BOOTSTRAP_ORCHESTRATOR_WASM),
-];
 
 pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
     let source =
@@ -318,16 +296,7 @@ pub(crate) fn cmd_verify_self_hosted(
     }
     let policy_refs: Vec<&str> = policy_srcs.iter().map(String::as_str).collect();
 
-    let pipeline = SelfHostPipeline {
-        lexer_wasm: BOOTSTRAP_LEXER_WASM.to_vec(),
-        parser_wasm: BOOTSTRAP_PARSER_WASM.to_vec(),
-        checker_wasm: BOOTSTRAP_CHECKER_WASM.to_vec(),
-        vcgen_wasm: BOOTSTRAP_VCGEN_WASM.to_vec(),
-        emitter_wasm: BOOTSTRAP_EMITTER_WASM.to_vec(),
-        spec_parser_wasm: BOOTSTRAP_SPEC_PARSER_WASM.to_vec(),
-        plate_linker_wasm: BOOTSTRAP_PLATE_LINKER_WASM.to_vec(),
-        orchestrator_wasm: BOOTSTRAP_ORCHESTRATOR_WASM.to_vec(),
-    };
+    let pipeline = bootstrap_pipeline();
 
     let mod_name = mod_path
         .file_stem()
@@ -392,8 +361,8 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
         sources.push((name, src));
     }
 
-    // Round 1: embedded bootstrap compiler -> stage_next
-    let mut stage_next: Vec<Vec<u8>> = Vec::with_capacity(sources.len());
+    // Round 1: embedded bootstrap compiler -> stage1
+    let mut stage1: Vec<Vec<u8>> = Vec::with_capacity(sources.len());
     for (name, src) in &sources {
         let emitted = emit_module_with_wasm(
             BOOTSTRAP_LEXER_WASM,
@@ -402,17 +371,25 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
             src,
         )
         .with_context(|| format!("round-1 self-compile failed for '{name}'"))?;
-        stage_next.push(emitted.wasm_bytes);
+        stage1.push(emitted.wasm_bytes);
     }
 
-    // Round 2: stage_next compiler -> stage_fixed (must match stage_next bit-for-bit!)
+    // Round 2: stage1 compiler -> stage2 (reflects any new codegen encoding in `wasm_emit.trn`)
+    let mut stage2: Vec<Vec<u8>> = Vec::with_capacity(sources.len());
+    for (name, src) in &sources {
+        let emitted = emit_module_with_wasm(&stage1[0], &stage1[1], &stage1[4], src)
+            .with_context(|| format!("round-2 self-compile failed for '{name}'"))?;
+        stage2.push(emitted.wasm_bytes);
+    }
+
+    // Round 3: stage2 compiler -> stage3 (must match stage2 bit-for-bit!)
     for (idx, (name, src)) in sources.iter().enumerate() {
-        let emitted = emit_module_with_wasm(&stage_next[0], &stage_next[1], &stage_next[4], src)
-            .with_context(|| format!("round-2 fixed-point compile failed for '{name}'"))?;
-        if emitted.wasm_bytes != stage_next[idx] {
+        let emitted = emit_module_with_wasm(&stage2[0], &stage2[1], &stage2[4], src)
+            .with_context(|| format!("round-3 fixed-point compile failed for '{name}'"))?;
+        if emitted.wasm_bytes != stage2[idx] {
             bail!(
-                "fixed-point mismatch on '{name}': round1={}B vs round2={}B",
-                stage_next[idx].len(),
+                "fixed-point mismatch on '{name}': stage2={}B vs stage3={}B",
+                stage2[idx].len(),
                 emitted.wasm_bytes.len()
             );
         }
@@ -428,14 +405,14 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
     if !check_only {
         fs::create_dir_all(out_dir)
             .with_context(|| format!("failed to create '{}'", out_dir.display()))?;
-        for ((name, _), bytes) in BOOTSTRAP_PASSES.iter().zip(stage_next.iter()) {
+        for ((name, _), bytes) in BOOTSTRAP_PASSES.iter().zip(stage2.iter()) {
             let dest = out_dir.join(format!("{name}.wasm"));
             fs::write(&dest, bytes)
                 .with_context(|| format!("failed to write '{}'", dest.display()))?;
         }
     }
 
-    let total_bytes: usize = stage_next.iter().map(Vec::len).sum();
+    let total_bytes: usize = stage2.iter().map(Vec::len).sum();
     if check_only {
         println!(
             "bootstrap check ok: all 8 passes match embedded seeds bit-for-bit ({total_bytes} bytes total)"

@@ -1,6 +1,6 @@
 # compiler/wasm_emit
 
-Direct WebAssembly 1.0/2.0 binary encoder supporting `const` declarations, hexadecimal literals, structs, bulk `memory.copy`, dynamic `memory.grow`, unit and payload enums, nested exhaustive `match`, and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`, `async.yield`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits a validated `.wasm` binary (`bytes`).
+Direct WebAssembly 1.0/2.0 binary encoder supporting `const` declarations, hexadecimal literals, structs, bulk `memory.copy`, dynamic `memory.grow`, unit and payload enums, nested exhaustive `match`, lexical block-scoped local shadowing, run-length-encoded Wasm local declarations, and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`, `async.yield`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits a validated `.wasm` binary (`bytes`).
 
 ## Permissions
 - Only: `alloc`
