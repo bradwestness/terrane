@@ -309,4 +309,36 @@ fn checks_module_consts_hex_literals_shadowing_and_errors() {
         r.diagnostics.iter().any(|d| d.code == "E0203"),
         "expected E0203 when mutating const, got: {r:#?}"
     );
+
+    // `bytes` consts can be borrowed repeatedly as `ref`, but cannot be passed as `mut` or `mv` (E0202)
+    let bytes_const_ok = parse_module(
+        "(module bytes_const_ok
+           (const MSG bytes \"hi\\n\")
+           (fn read_len (params (ref b bytes)) (eff) (ret i64) (body (ret (len b))))
+           (fn double_len (params) (eff) (ret i64)
+             (body (ret (add (call read_len MSG) (call read_len MSG))))))",
+    )
+    .expect("parse bytes_const_ok");
+    let rok = check_module(&bytes_const_ok);
+    assert!(rok.ok, "valid bytes const failed: {rok:#?}");
+
+    let bytes_const_bad = parse_module(
+        "(module bytes_const_bad
+           (const MSG bytes \"hi\")
+           (fn take_mut (params (mut b bytes)) (eff) (ret unit) (body (store_u8 b 0 65) (ret unit)))
+           (fn take_mv (params (mv b bytes)) (eff) (ret i64) (body (ret (len b))))
+           (fn bad_mut (params) (eff) (ret unit) (body (do (call take_mut MSG)) (ret unit)))
+           (fn bad_mv (params) (eff) (ret i64) (body (ret (call take_mv MSG)))))",
+    )
+    .expect("parse bytes_const_bad");
+    let rbad = check_module(&bytes_const_bad);
+    assert!(!rbad.ok);
+    assert_eq!(
+        rbad.diagnostics
+            .iter()
+            .filter(|d| d.code == "E0202")
+            .count(),
+        2,
+        "expected 2 E0202 diagnostics for mut/mv of bytes const, got: {rbad:#?}"
+    );
 }

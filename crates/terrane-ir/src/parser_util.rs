@@ -4,7 +4,9 @@ use crate::ast::{
     ConstDef, ConstVal, EnumDef, FieldDef, MatchArm, MatchPattern, Span, Stmt, StructDef, Type,
     VariantDef,
 };
-use crate::expr_parser::{parse_expr, parse_i32_literal, parse_i64_literal, parse_type};
+use crate::expr_parser::{
+    parse_expr, parse_i32_literal, parse_i64_literal, parse_string_literal, parse_type,
+};
 use crate::parser::{ParseError, parse_stmt, syntax_err};
 use crate::sexpr::SExpr;
 
@@ -123,10 +125,21 @@ pub(crate) fn parse_const_form(items: &[SExpr], span: Span) -> Result<ConstDef, 
                     ));
                 }
             },
+            Type::Bytes => {
+                if !raw.starts_with('"') {
+                    return Err(syntax_err(
+                        val_span,
+                        format!("invalid bytes const literal '{raw}'; expected quoted string"),
+                    ));
+                }
+                ConstVal::Bytes(parse_string_literal(raw, val_span)?)
+            }
             _ => {
                 return Err(syntax_err(
                     items[2].span(),
-                    format!("unsupported const type '{ty}'; expected i64, i32, f64, or bool"),
+                    format!(
+                        "unsupported const type '{ty}'; expected i64, i32, f64, bool, or bytes"
+                    ),
                 ));
             }
         };

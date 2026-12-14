@@ -68,7 +68,7 @@ fn parse_atom_expr(text: &str, span: Span) -> Result<Expr, ParseError> {
     Ok(Expr::Var(text.to_owned()))
 }
 
-fn parse_string_literal(raw: &str, span: Span) -> Result<String, ParseError> {
+pub(crate) fn parse_string_literal(raw: &str, span: Span) -> Result<String, ParseError> {
     if raw.len() < 2 || !raw.ends_with('"') {
         return Err(syntax_err(span, "unterminated string literal"));
     }

@@ -2,7 +2,7 @@
 
 use crate::emit::{EmitError, ModuleEmitCtx};
 use std::collections::BTreeMap;
-use terrane_ir::{Expr, Module, Stmt, Type};
+use terrane_ir::{ConstVal, Expr, Module, Stmt, Type};
 use wasm_encoder::{BlockType, Instruction as Ins, MemArg, MemArgTarget};
 
 /// Emits a dynamic `memory.grow` guard ensuring linear memory covers `[0..new_ptr)`.
@@ -139,6 +139,11 @@ pub(crate) fn emit_field_store(ty: &Type, offset: u64, out: &mut Vec<Ins<'static
 pub(crate) fn collect_string_data(module: &Module) -> (Vec<u8>, BTreeMap<String, i64>) {
     let mut blob = Vec::new();
     let mut handles = BTreeMap::new();
+    for c in &module.consts {
+        if let ConstVal::Bytes(s) = &c.value {
+            intern_string_literal(s, &mut blob, &mut handles);
+        }
+    }
     for f in &module.functions {
         collect_stmt_strings(&f.body, &mut blob, &mut handles);
     }
@@ -208,17 +213,19 @@ fn collect_stmt_strings(stmts: &[Stmt], blob: &mut Vec<u8>, handles: &mut BTreeM
     }
 }
 
+fn intern_string_literal(s: &str, blob: &mut Vec<u8>, handles: &mut BTreeMap<String, i64>) {
+    if !handles.contains_key(s) {
+        let offset = 16u64 + u64::try_from(blob.len()).unwrap_or(0);
+        let len = u64::try_from(s.len()).unwrap_or(0);
+        blob.extend_from_slice(s.as_bytes());
+        let packed = (offset << 32) | (len & 0xFFFF_FFFF);
+        handles.insert(s.to_owned(), i64::from_ne_bytes(packed.to_ne_bytes()));
+    }
+}
+
 fn collect_expr_strings(expr: &Expr, blob: &mut Vec<u8>, handles: &mut BTreeMap<String, i64>) {
     match expr {
-        Expr::Str(s) => {
-            if !handles.contains_key(s) {
-                let offset = 16u64 + u64::try_from(blob.len()).unwrap_or(0);
-                let len = u64::try_from(s.len()).unwrap_or(0);
-                blob.extend_from_slice(s.as_bytes());
-                let packed = (offset << 32) | (len & 0xFFFF_FFFF);
-                handles.insert(s.clone(), i64::from_ne_bytes(packed.to_ne_bytes()));
-            }
-        }
+        Expr::Str(s) => intern_string_literal(s, blob, handles),
         Expr::Unary { arg, .. }
         | Expr::Alloc { count: arg }
         | Expr::AllocBytes { count: arg }

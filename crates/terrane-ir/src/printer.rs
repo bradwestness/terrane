@@ -31,7 +31,7 @@ pub fn format_module(module: &Module) -> String {
         out.push_str(")\n");
     }
     for c in &module.consts {
-        let val_str = match c.value {
+        let val_str = match &c.value {
             ConstVal::I64(v) => v.to_string(),
             ConstVal::I32(v) => v.to_string(),
             ConstVal::F64(v) => {
@@ -42,6 +42,7 @@ pub fn format_module(module: &Module) -> String {
                 }
             }
             ConstVal::Bool(b) => b.to_string(),
+            ConstVal::Bytes(s) => format_string_literal(s),
         };
         let _ = writeln!(out, "  (const {} {} {val_str})", c.name, c.ty);
     }

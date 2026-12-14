@@ -1012,14 +1012,20 @@
           (let found (call env_get st h length))
           (if (ge found 0) (then (ret found)))
 
-          ; Module constant lookup
+          ; Module constant lookup (kind: 0=int, 1=bool, 2=bytes)
           (let cidx (call lookup_const st h length))
           (if (and (ge cidx 0) (lt cidx 128))
             (then
               (let cb (add ST_CONSTS_BASE (mul cidx 4)))
               (let cval (load st (add cb 2)))
-              (let cis_bool (load st (add cb 3)))
-              (if (ne cis_bool 0)
+              (let ckind (load st (add cb 3)))
+              (if (eq ckind 2)
+                (then
+                  (let sym (call pool_fresh st pool "str_bytes" 0))
+                  (let lh (call pool_u64_handle st pool cval))
+                  (let _b (call blen_set st sym lh))
+                  (ret sym)))
+              (if (eq ckind 1)
                 (then
                   (if (ne cval 0)
                     (then (ret (call pool_intern_str st pool "true")))
@@ -2772,18 +2778,23 @@
                             (let cvstart (shr_u cvspan 32))
                             (let cvlen (band cvspan MASK_U32))
                             (let is_b (select (and (eq ctlen 4) (eq cth 1584926307339)) 1 0))
+                            (let is_bytes (select (and (eq ctlen 5) (eq cth 207625368827322)) 1 0))
+                            (let ckind (select (eq is_bytes 1) 2 is_b))
                             (let_mut cv 0)
-                            (if (eq is_b 1)
-                              (then
-                                (let cvh (call hash_slice src cvstart cvlen))
-                                (if (and (eq cvlen 4) (eq cvh 1584966825239)) (then (set cv 1))))
+                            (if (eq ckind 2)
+                              (then (set cv (call decoded_str_len src cvstart cvlen)))
                               (else
-                                (set cv (call parse_int_lit src cvstart cvlen))))
+                                (if (eq ckind 1)
+                                  (then
+                                    (let cvh (call hash_slice src cvstart cvlen))
+                                    (if (and (eq cvlen 4) (eq cvh 1584966825239)) (then (set cv 1))))
+                                  (else
+                                    (set cv (call parse_int_lit src cvstart cvlen))))))
                             (let cb (add ST_CONSTS_BASE (mul cc 4)))
                             (store st cb cnh)
                             (store st (add cb 1) cnlen)
                             (store st (add cb 2) cv)
-                            (store st (add cb 3) is_b)
+                            (store st (add cb 3) ckind)
                             (set cc (add cc 1))
                             (store st ST_CONST_COUNT cc)))))))))))
         (set it (load ast (add 7 (mul it 4))))

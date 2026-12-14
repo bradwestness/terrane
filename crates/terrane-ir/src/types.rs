@@ -89,7 +89,7 @@ pub struct ConstDef {
     pub span: Span,
 }
 
-/// Scalar literal value held by a [`ConstDef`].
+/// Scalar or static-byte literal value held by a [`ConstDef`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ConstVal {
     /// Signed 64-bit integer constant.
@@ -100,6 +100,8 @@ pub enum ConstVal {
     F64(f64),
     /// Boolean constant.
     Bool(bool),
+    /// Static UTF-8 byte-slice constant (lowered to Wasm Section 11 Data).
+    Bytes(String),
 }
 
 impl ConstVal {
@@ -111,17 +113,19 @@ impl ConstVal {
             Self::I32(_) => Type::I32,
             Self::F64(_) => Type::F64,
             Self::Bool(_) => Type::Bool,
+            Self::Bytes(_) => Type::Bytes,
         }
     }
 
     /// Converts this constant value into its equivalent literal [`crate::ast::Expr`].
     #[must_use]
-    pub const fn to_expr(&self) -> crate::ast::Expr {
-        match *self {
-            Self::I64(v) => crate::ast::Expr::Int(v),
-            Self::I32(v) => crate::ast::Expr::Int32(v),
-            Self::F64(v) => crate::ast::Expr::Float(v),
-            Self::Bool(b) => crate::ast::Expr::Bool(b),
+    pub fn to_expr(&self) -> crate::ast::Expr {
+        match self {
+            Self::I64(v) => crate::ast::Expr::Int(*v),
+            Self::I32(v) => crate::ast::Expr::Int32(*v),
+            Self::F64(v) => crate::ast::Expr::Float(*v),
+            Self::Bool(b) => crate::ast::Expr::Bool(*b),
+            Self::Bytes(s) => crate::ast::Expr::Str(s.clone()),
         }
     }
 }

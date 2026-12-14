@@ -2593,12 +2593,15 @@
                             (let cvstart (shr_u cvspan 32))
                             (let cvlen (band cvspan MASK_U32))
                             (let_mut cv 0)
-                            (if (and (eq ctlen 4) (eq cth 1584926307339))
-                              (then
-                                (let cvh (call hash_slice src cvstart cvlen))
-                                (if (and (eq cvlen 4) (eq cvh 1584966825239)) (then (set cv 1))))
+                            (if (and (eq ctlen 5) (eq cth 207625368827322))
+                              (then (set cv (load str_tbl cval_id)))
                               (else
-                                (set cv (call parse_int src cvstart cvlen))))
+                                (if (and (eq ctlen 4) (eq cth 1584926307339))
+                                  (then
+                                    (let cvh (call hash_slice src cvstart cvlen))
+                                    (if (and (eq cvlen 4) (eq cvh 1584966825239)) (then (set cv 1))))
+                                  (else
+                                    (set cv (call parse_int src cvstart cvlen))))))
                             (let cb (add 1536 (mul cc 4)))
                             (store mod_info cb cnh)
                             (store mod_info (add cb 1) cnlen)
