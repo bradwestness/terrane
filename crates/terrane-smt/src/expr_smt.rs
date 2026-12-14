@@ -86,6 +86,15 @@ impl VcContext<'_> {
             Expr::GetField { target, field } => {
                 self.encode_get_field(target, field, state, span, emit_checks)
             }
+            Expr::MakeEnum {
+                enum_name,
+                variant,
+                args,
+            } => self.encode_make_enum(enum_name, variant, args, state, span, emit_checks),
+            Expr::IsVariant { target, variant } => {
+                self.encode_is_variant(target, variant, state, span, emit_checks)
+            }
+            Expr::EnumTag { target } => self.encode_enum_tag(target, state, span, emit_checks),
         }
     }
 
@@ -180,7 +189,7 @@ impl VcContext<'_> {
         fld_sym
     }
 
-    fn infer_field_sort(&self, field_name: &str) -> &'static str {
+    pub(crate) fn infer_field_sort(&self, field_name: &str) -> &'static str {
         for st in self.structs.values() {
             if let Some(f) = st.fields.iter().find(|f| f.name == field_name) {
                 return smt_sort(&f.ty);
@@ -288,12 +297,16 @@ impl VcContext<'_> {
         if let Some(callee_fn) = self.fns.get(callee) {
             let mut sub_state = SymState {
                 env: BTreeMap::new(),
+                var_types: BTreeMap::new(),
                 buf_lens: state.buf_lens.clone(),
                 field_vals: state.field_vals.clone(),
+                enum_tags: state.enum_tags.clone(),
+                enum_payloads: state.enum_payloads.clone(),
                 assumptions: state.assumptions.clone(),
             };
             for (p, arg_smt) in callee_fn.params.iter().zip(arg_smts.iter()) {
                 sub_state.env.insert(p.name.clone(), arg_smt.clone());
+                sub_state.var_types.insert(p.name.clone(), p.ty.clone());
             }
 
             if emit_checks {
@@ -310,15 +323,25 @@ impl VcContext<'_> {
             }
 
             sub_state.env.insert("result".to_owned(), ret_sym.clone());
+            sub_state
+                .var_types
+                .insert("result".to_owned(), callee_fn.ret.clone());
             if matches!(callee_fn.ret, Type::Buf | Type::Bytes) {
                 let _ = self.buf_len_sym(&ret_sym, &mut sub_state);
             }
+            self.init_enum_param(&ret_sym, &ret_sym, &callee_fn.ret, &mut sub_state);
             for ens in &callee_fn.ensures {
                 let ens_smt = self.encode_expr(ens, &mut sub_state, span, false);
                 state.assumptions.push(ens_smt);
             }
             for (k, v) in sub_state.buf_lens {
                 state.buf_lens.entry(k).or_insert(v);
+            }
+            for (k, v) in sub_state.enum_tags {
+                state.enum_tags.entry(k).or_insert(v);
+            }
+            for (k, v) in sub_state.enum_payloads {
+                state.enum_payloads.entry(k).or_insert(v);
             }
         }
         ret_sym
@@ -354,7 +377,7 @@ pub(crate) const fn smt_sort(ty: &Type) -> &'static str {
     match ty {
         Type::Bool => "Bool",
         Type::F64 => "Real",
-        Type::I32 | Type::I64 | Type::Unit | Type::Buf | Type::Bytes | Type::Struct(_) => "Int",
+        Type::I32 | Type::I64 | Type::Unit | Type::Buf | Type::Bytes | Type::Named(_) => "Int",
     }
 }
 
@@ -393,6 +416,11 @@ pub(crate) fn collect_mutated_vars(stmts: &[Stmt], out: &mut BTreeSet<String>) {
                 collect_mutated_vars(else_branch, out);
             }
             Stmt::While { body, .. } => collect_mutated_vars(body, out),
+            Stmt::Match { arms, .. } => {
+                for arm in arms {
+                    collect_mutated_vars(&arm.body, out);
+                }
+            }
             _ => {}
         }
     }
@@ -417,6 +445,11 @@ pub(crate) fn collect_mutated_fields(stmts: &[Stmt], out: &mut BTreeSet<(String,
                 collect_mutated_fields(else_branch, out);
             }
             Stmt::While { body, .. } => collect_mutated_fields(body, out),
+            Stmt::Match { arms, .. } => {
+                for arm in arms {
+                    collect_mutated_fields(&arm.body, out);
+                }
+            }
             _ => {}
         }
     }
@@ -430,6 +463,7 @@ pub(crate) fn contains_break(stmts: &[Stmt]) -> bool {
             else_branch,
             ..
         } => contains_break(then_branch) || contains_break(else_branch),
+        Stmt::Match { arms, .. } => arms.iter().any(|a| contains_break(&a.body)),
         _ => false,
     })
 }

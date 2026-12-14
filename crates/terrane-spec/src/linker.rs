@@ -14,7 +14,7 @@ use crate::plate::{PlateMember, PlateSummary, ResolvedPlate, discover_plate};
 use crate::verify::VerifyFailure;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
-use terrane_ir::{Effect, FieldDef, Function, Module, StructDef};
+use terrane_ir::{Effect, EnumDef, FieldDef, Function, Module, StructDef, VariantDef};
 
 /// Output of linking a consumer module against its declared plate dependencies.
 #[derive(Debug, Clone)]
@@ -87,6 +87,8 @@ pub fn resolve_and_link(
 
     let mut combined_structs = module.structs.clone();
     combined_structs.extend(shaken.structs);
+    let mut combined_enums = module.enums.clone();
+    combined_enums.extend(shaken.enums);
     let mut combined_fns = module.functions.clone();
     combined_fns.extend(shaken.functions);
 
@@ -94,6 +96,7 @@ pub fn resolve_and_link(
         module: Module {
             name: module.name.clone(),
             structs: combined_structs,
+            enums: combined_enums,
             functions: combined_fns,
         },
         local_functions,
@@ -202,6 +205,7 @@ fn build_plate_catalog(
 
 struct TreeShaken {
     structs: Vec<StructDef>,
+    enums: Vec<EnumDef>,
     functions: Vec<Function>,
     names: Vec<String>,
 }
@@ -249,6 +253,7 @@ fn tree_shake_dependencies(
     let mut imported_fns = Vec::new();
     let mut imported_names = Vec::new();
     let mut imported_structs: BTreeMap<String, StructDef> = BTreeMap::new();
+    let mut imported_enums: BTreeMap<String, EnumDef> = BTreeMap::new();
 
     enqueue_root_callees(module, catalog, &mut queue, &mut failures);
 
@@ -285,8 +290,13 @@ fn tree_shake_dependencies(
             edge.allow.as_ref(),
             &mut failures,
         );
-        let struct_map = import_member_structs(ns, &member.module, &mut imported_structs);
-        let mut linked_fn = rewrite_dep_function(raw_fn, ns, &struct_map);
+        let type_map = import_member_types(
+            ns,
+            &member.module,
+            &mut imported_structs,
+            &mut imported_enums,
+        );
+        let mut linked_fn = rewrite_dep_function(raw_fn, ns, &type_map);
         overlay_dep_spec_contracts(member, fname, &mut linked_fn);
 
         for callee in collect_fn_callees(&linked_fn) {
@@ -318,6 +328,7 @@ fn tree_shake_dependencies(
     if failures.is_empty() {
         Ok(TreeShaken {
             structs: imported_structs.into_values().collect(),
+            enums: imported_enums.into_values().collect(),
             functions: imported_fns,
             names: imported_names,
         })
@@ -345,18 +356,22 @@ fn check_attenuation(
     }
 }
 
-fn import_member_structs(
+fn import_member_types(
     ns: &str,
     dep_mod: &Module,
     imported_structs: &mut BTreeMap<String, StructDef>,
+    imported_enums: &mut BTreeMap<String, EnumDef>,
 ) -> BTreeMap<String, String> {
-    let struct_map: BTreeMap<String, String> = dep_mod
+    let mut type_map: BTreeMap<String, String> = dep_mod
         .structs
         .iter()
         .map(|s| (s.name.clone(), mangle_struct_name(ns, &s.name)))
         .collect();
+    for en in &dep_mod.enums {
+        type_map.insert(en.name.clone(), mangle_struct_name(ns, &en.name));
+    }
     for st in &dep_mod.structs {
-        let mangled = struct_map[&st.name].clone();
+        let mangled = type_map[&st.name].clone();
         imported_structs
             .entry(mangled.clone())
             .or_insert_with(|| StructDef {
@@ -366,13 +381,34 @@ fn import_member_structs(
                     .iter()
                     .map(|f| FieldDef {
                         name: f.name.clone(),
-                        ty: rewrite_type(&f.ty, &struct_map),
+                        ty: rewrite_type(&f.ty, &type_map),
                     })
                     .collect(),
                 span: st.span,
             });
     }
-    struct_map
+    for en in &dep_mod.enums {
+        let mangled = type_map[&en.name].clone();
+        imported_enums
+            .entry(mangled.clone())
+            .or_insert_with(|| EnumDef {
+                name: mangled,
+                variants: en
+                    .variants
+                    .iter()
+                    .map(|v| VariantDef {
+                        name: v.name.clone(),
+                        fields: v
+                            .fields
+                            .iter()
+                            .map(|t| rewrite_type(t, &type_map))
+                            .collect(),
+                    })
+                    .collect(),
+                span: en.span,
+            });
+    }
+    type_map
 }
 
 fn dep_fail(message: String) -> VerifyFailure {

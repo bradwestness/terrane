@@ -87,7 +87,7 @@ cargo run -- mcp
 | [`terrane-spec`](crates/terrane-spec) | Human-readable `.trnspec` parser, `.wit` world exporter, and full-stack capability/Z3/budget/scenario verifier |
 | [`terrane-cli`](crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `verify`, `wit`, `lex`, `parse`, `graph`, `emit`, `run`, `mcp`) |
 | [`compiler/`](compiler) | Self-hosted compiler passes written in Terrane itself (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit` — 1,991/1,991 Z3 proofs, Stage 2 == Stage 3 bit-exact fixed point!) |
-| [`std/`](std) | Standard library **Plate** (`std` meta-plate bundling pure `std/core`, arena `std/alloc` (`ByteBuf`, `VecI64`, `MapI64`), and virtualized host plates `std/io`, `std/time`, `std/rand` — 11/11 modules, 240/240 Z3 proofs) |
+| [`std/`](std) | Standard library **Plate** (`std` meta-plate bundling pure `std/core`, arena `std/alloc` (`ByteBuf`, `VecI64`, `MapI64`, `OptionI64`, `ResultI64`), and virtualized host plates `std/io`, `std/time`, `std/rand` — 12/12 terranes, 250/250 Z3 proofs) |
 
 ## Documentation
 

@@ -1,0 +1,85 @@
+; Business-logic order lifecycle state machine demonstrating:
+; - Zero-allocation unit enums (`OrderState`, `OrderEvent`)
+; - Payload-carrying tagged union (`TransitionResult`)
+; - Exhaustive compile-time `match` and Z3-proved state-machine invariants.
+(module examples/order_fsm
+  ; Zero-allocation order lifecycle states (0..=5).
+  (enum OrderState
+    (variant Pending)
+    (variant Authorized)
+    (variant Captured)
+    (variant Shipped)
+    (variant Cancelled)
+    (variant Refunded))
+
+  ; Zero-allocation domain events (0..=4).
+  (enum OrderEvent
+    (variant Authorize)
+    (variant Capture)
+    (variant Ship)
+    (variant Cancel)
+    (variant Refund))
+
+  ; Payload-carrying outcome of attempting an order transition.
+  (enum TransitionResult
+    (variant Applied OrderState)
+    (variant Rejected i64))
+
+  ; Returns `true` iff `state` is a terminal state (`Shipped`, `Cancelled`, or `Refunded`).
+  (fn is_terminal
+    (params (val state OrderState))
+    (eff)
+    (ens (eq result (ge (tag state) 3)))
+    (ret bool)
+    (body
+      (match state
+        (case (Shipped) (ret true))
+        (case (Cancelled) (ret true))
+        (case (Refunded) (ret true))
+        (case _ (ret false)))))
+
+  ; Applies a single event to `state`, returning `Applied(next)` or `Rejected(err_code)`:
+  ;   err 1 = transition rejected from terminal state
+  ;   err 2 = invalid transition from non-terminal state
+  ; Z3 proves terminal states are always rejected and can never regress to `Pending`.
+  (fn step_order
+    (params (val state OrderState) (val event OrderEvent))
+    (eff alloc)
+    (ens (implies (ge (tag state) 3) (is result Rejected)))
+    (ret TransitionResult)
+    (body
+      (match state
+        (case (Pending)
+          (match event
+            (case (Authorize) (ret (make TransitionResult Applied (make OrderState Authorized))))
+            (case (Cancel) (ret (make TransitionResult Applied (make OrderState Cancelled))))
+            (case _ (ret (make TransitionResult Rejected 2)))))
+        (case (Authorized)
+          (match event
+            (case (Capture) (ret (make TransitionResult Applied (make OrderState Captured))))
+            (case (Cancel) (ret (make TransitionResult Applied (make OrderState Cancelled))))
+            (case _ (ret (make TransitionResult Rejected 2)))))
+        (case (Captured)
+          (match event
+            (case (Ship) (ret (make TransitionResult Applied (make OrderState Shipped))))
+            (case (Refund) (ret (make TransitionResult Applied (make OrderState Refunded))))
+            (case _ (ret (make TransitionResult Rejected 2)))))
+        (case (Shipped) (ret (make TransitionResult Rejected 1)))
+        (case (Cancelled) (ret (make TransitionResult Rejected 1)))
+        (case (Refunded) (ret (make TransitionResult Rejected 1))))))
+
+  ; Pure transition helper returning the next state tag (`0..=5`) or `-err_code` (< 0).
+  ; Z3 proves terminal states (`Shipped`, `Cancelled`, `Refunded`) ALWAYS return `< 0`.
+  (fn apply_event_code
+    (params (val state OrderState) (val event OrderEvent))
+    (eff alloc)
+    (ens (implies (ge (tag state) 3) (lt result 0)))
+    (ret i64)
+    (body
+      (let outcome (call step_order state event))
+      (match outcome
+        (case (Applied next_state) (ret (tag next_state)))
+        (case (Rejected code)
+          (if (gt code 0)
+            (then (ret (sub 0 code)))
+            (else (ret -1))))))))

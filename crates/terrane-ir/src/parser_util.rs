@@ -1,8 +1,10 @@
 //! Shared S-expression expectation and struct-definition helpers for the IR parser.
 
-use crate::ast::{FieldDef, Span, StructDef, Type};
-use crate::expr_parser::parse_type;
-use crate::parser::{ParseError, syntax_err};
+use crate::ast::{
+    EnumDef, FieldDef, MatchArm, MatchPattern, Span, Stmt, StructDef, Type, VariantDef,
+};
+use crate::expr_parser::{parse_expr, parse_type};
+use crate::parser::{ParseError, parse_stmt, syntax_err};
 use crate::sexpr::SExpr;
 
 pub(crate) fn parse_struct_form(items: &[SExpr], span: Span) -> Result<StructDef, ParseError> {
@@ -34,6 +36,123 @@ pub(crate) fn parse_struct_form(items: &[SExpr], span: Span) -> Result<StructDef
         });
     }
     Ok(StructDef { name, fields, span })
+}
+
+pub(crate) fn parse_enum_form(items: &[SExpr], span: Span) -> Result<EnumDef, ParseError> {
+    if items.len() < 3 {
+        return Err(syntax_err(
+            span,
+            "(enum <Name> (variant <V> <type>...) ...) requires a name and at least 1 variant",
+        ));
+    }
+    let name = expect_ident(&items[1], "enum name")?.to_owned();
+    if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+        return Err(syntax_err(
+            items[1].span(),
+            format!("enum name '{name}' must start with an uppercase ASCII letter"),
+        ));
+    }
+    let mut variants = Vec::with_capacity(items.len() - 2);
+    for v_sexpr in &items[2..] {
+        let (v_items, v_span) = expect_list(v_sexpr, "enum variant")?;
+        if v_items.len() < 2 {
+            return Err(syntax_err(
+                v_span,
+                "(variant <Name> <type>...) requires a variant name",
+            ));
+        }
+        expect_keyword(&v_items[0], "variant")?;
+        let vname = expect_ident(&v_items[1], "variant name")?.to_owned();
+        if !vname.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return Err(syntax_err(
+                v_items[1].span(),
+                format!("variant name '{vname}' must start with an uppercase ASCII letter"),
+            ));
+        }
+        let mut fields = Vec::with_capacity(v_items.len() - 2);
+        for fty in &v_items[2..] {
+            fields.push(parse_type(fty)?);
+        }
+        variants.push(VariantDef {
+            name: vname,
+            fields,
+        });
+    }
+    Ok(EnumDef {
+        name,
+        variants,
+        span,
+    })
+}
+
+pub(crate) fn parse_match_stmt(items: &[SExpr], span: Span) -> Result<Stmt, ParseError> {
+    if items.len() < 3 {
+        return Err(syntax_err(
+            span,
+            "(match <scrutinee> (case <pat> <stmt>...) ...) requires a scrutinee and at least 1 case",
+        ));
+    }
+    let scrutinee = parse_expr(&items[1])?;
+    let mut arms = Vec::with_capacity(items.len() - 2);
+    for arm_sexpr in &items[2..] {
+        let (c_items, c_span) = expect_list(arm_sexpr, "match case")?;
+        if c_items.len() < 2 {
+            return Err(syntax_err(
+                c_span,
+                "(case <pattern> <stmt>...) requires a pattern",
+            ));
+        }
+        expect_keyword(&c_items[0], "case")?;
+        let pattern = parse_match_pattern(&c_items[1])?;
+        let mut body = Vec::with_capacity(c_items.len() - 2);
+        for s in &c_items[2..] {
+            body.push(parse_stmt(s)?);
+        }
+        arms.push(MatchArm {
+            pattern,
+            body,
+            span: c_span,
+        });
+    }
+    Ok(Stmt::Match {
+        scrutinee,
+        arms,
+        span,
+    })
+}
+
+fn parse_match_pattern(sexpr: &SExpr) -> Result<MatchPattern, ParseError> {
+    match sexpr {
+        SExpr::Atom(atom, span) => {
+            if atom == "_" {
+                Ok(MatchPattern::Wildcard)
+            } else if atom.starts_with(|c: char| c.is_ascii_uppercase()) {
+                let v = expect_ident(sexpr, "variant pattern")?.to_owned();
+                Ok(MatchPattern::Variant {
+                    variant: v,
+                    bindings: Vec::new(),
+                })
+            } else {
+                Err(syntax_err(
+                    *span,
+                    format!(
+                        "invalid match pattern '{atom}'; expected '_', Variant, or (Variant bindings...)"
+                    ),
+                ))
+            }
+        }
+        SExpr::List(items, span) => {
+            if items.is_empty() {
+                return Err(syntax_err(*span, "empty match pattern list"));
+            }
+            let variant = expect_ident(&items[0], "variant pattern")?.to_owned();
+            let mut bindings = Vec::with_capacity(items.len() - 1);
+            for b in &items[1..] {
+                bindings.push(expect_ident(b, "pattern binding")?.to_owned());
+            }
+            Ok(MatchPattern::Variant { variant, bindings })
+        }
+    }
 }
 
 pub(crate) fn expect_list<'a>(

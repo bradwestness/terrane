@@ -1,9 +1,9 @@
 //! Abstract syntax tree for Terrane's canonical prefix SSA/ANF IR.
 
 pub use crate::ops::{BinOp, HostOp, UnOp};
+pub use crate::types::{Effect, EnumDef, FieldDef, ParamMode, StructDef, Type, VariantDef};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::fmt;
 
 /// Source span in 1-based line and column coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -14,7 +14,7 @@ pub struct Span {
     pub col: usize,
 }
 
-/// Top-level Terrane module containing fixed-layout struct definitions and functions.
+/// Top-level Terrane module containing fixed-layout struct/enum definitions and functions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Module {
     /// Module name.
@@ -22,29 +22,11 @@ pub struct Module {
     /// Fixed-layout value struct definitions in the module.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub structs: Vec<StructDef>,
+    /// Tagged union (sum type) definitions in the module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enums: Vec<EnumDef>,
     /// Functions defined in the module.
     pub functions: Vec<Function>,
-}
-
-/// Fixed-layout record definition: `(struct Name (field f1 ty1) ...)`.
-/// Every field occupies an aligned 8-byte slot in linear memory.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StructDef {
-    /// `PascalCase` struct type name.
-    pub name: String,
-    /// Ordered fixed-layout fields.
-    pub fields: Vec<FieldDef>,
-    /// Source span of the struct declaration.
-    pub span: Span,
-}
-
-/// Named field inside a [`StructDef`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FieldDef {
-    /// Field identifier.
-    pub name: String,
-    /// Field type.
-    pub ty: Type,
 }
 
 /// A Terrane function with explicit parameter modes, capability effects, and contracts.
@@ -77,109 +59,6 @@ pub struct Param {
     pub name: String,
     /// Parameter type.
     pub ty: Type,
-}
-
-/// Ownership / passing mode for parameters and buffers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ParamMode {
-    /// Copyable scalar value.
-    Val,
-    /// Owned value moved into the callee.
-    Mv,
-    /// Exclusive mutable borrow.
-    Mut,
-    /// Shared immutable borrow.
-    Ref,
-}
-
-impl fmt::Display for ParamMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = match self {
-            Self::Val => "val",
-            Self::Mv => "mv",
-            Self::Mut => "mut",
-            Self::Ref => "ref",
-        };
-        f.write_str(s)
-    }
-}
-
-/// Primitive and region-backed types in Terrane.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Type {
-    /// Signed 32-bit integer.
-    I32,
-    /// Signed 64-bit integer.
-    I64,
-    /// IEEE-754 64-bit floating-point number.
-    F64,
-    /// Boolean value (`0` or `1` in Wasm).
-    Bool,
-    /// Empty unit type.
-    Unit,
-    /// Region-allocated linear-memory `i64` buffer handle `(ptr: u32 << 32) | (len: u32)`.
-    Buf,
-    /// Region-allocated linear-memory byte buffer handle `(ptr: u32 << 32) | (len: u32)`.
-    Bytes,
-    /// Named fixed-layout struct handle `(ptr: u32 << 32) | (field_count: u32)`.
-    Struct(String),
-}
-
-impl Type {
-    /// Returns `true` if this type is an owned linear-memory resource rather than a copyable scalar.
-    #[must_use]
-    pub const fn is_resource(&self) -> bool {
-        matches!(self, Self::Buf | Self::Bytes | Self::Struct(_))
-    }
-
-    /// Returns `true` if this type is a signed integer (`i32` or `i64`).
-    #[must_use]
-    pub const fn is_int(&self) -> bool {
-        matches!(self, Self::I32 | Self::I64)
-    }
-}
-
-impl fmt::Display for Type {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::I32 => f.write_str("i32"),
-            Self::I64 => f.write_str("i64"),
-            Self::F64 => f.write_str("f64"),
-            Self::Bool => f.write_str("bool"),
-            Self::Unit => f.write_str("unit"),
-            Self::Buf => f.write_str("buf"),
-            Self::Bytes => f.write_str("bytes"),
-            Self::Struct(name) => f.write_str(name),
-        }
-    }
-}
-
-/// Explicit capability effects tracked in every function signature.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Effect {
-    /// Virtualized I/O logging (`io.write_i64`).
-    Io,
-    /// Virtualized monotonic clock (`clock.now`).
-    Clock,
-    /// Virtualized deterministic RNG (`rng.next_i64`).
-    Rng,
-    /// Linear-memory arena allocation (`alloc` / `alloc_bytes`).
-    Alloc,
-}
-
-impl fmt::Display for Effect {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = match self {
-            Self::Io => "io",
-            Self::Clock => "clock",
-            Self::Rng => "rng",
-            Self::Alloc => "alloc",
-        };
-        f.write_str(s)
-    }
 }
 
 /// Statements inside a Terrane function body.
@@ -268,6 +147,15 @@ pub enum Stmt {
         then_branch: Vec<Stmt>,
         /// Statements executed when condition is false.
         else_branch: Vec<Stmt>,
+        /// Source span.
+        span: Span,
+    },
+    /// Exhaustive pattern match over a tagged enum: `(match scrutinee (case (Variant b...) stmts...) ...)`.
+    Match {
+        /// Enum value being matched.
+        scrutinee: Expr,
+        /// Ordered match arms.
+        arms: Vec<MatchArm>,
         /// Source span.
         span: Span,
     },
@@ -416,4 +304,50 @@ pub enum Expr {
         /// Field identifier.
         field: String,
     },
+    /// Construct a tagged enum variant: `(make EnumName VariantName arg0 ...)`.
+    MakeEnum {
+        /// Enum type name.
+        enum_name: String,
+        /// Variant name.
+        variant: String,
+        /// Payload argument expressions.
+        args: Vec<Expr>,
+    },
+    /// Check whether an enum value holds a specific variant: `(is target VariantName)`.
+    IsVariant {
+        /// Enum expression.
+        target: Box<Expr>,
+        /// Variant name to test.
+        variant: String,
+    },
+    /// Extract the 0-based `i64` discriminant tag of an enum value: `(tag target)`.
+    EnumTag {
+        /// Enum expression.
+        target: Box<Expr>,
+    },
+}
+
+/// A single arm inside [`Stmt::Match`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MatchArm {
+    /// Variant or wildcard pattern.
+    pub pattern: MatchPattern,
+    /// Statements executed when this arm matches.
+    pub body: Vec<Stmt>,
+    /// Source span of the `(case ...)` arm.
+    pub span: Span,
+}
+
+/// Pattern matched by a [`MatchArm`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MatchPattern {
+    /// Matches a specific enum variant and binds its positional payload values.
+    Variant {
+        /// Variant name.
+        variant: String,
+        /// Positional local binding names (`_` discards a field).
+        bindings: Vec<String>,
+    },
+    /// Catch-all wildcard pattern (`_`).
+    Wildcard,
 }

@@ -1,10 +1,7 @@
 //! Per-function Wasm instruction lowering (structured control flow, arithmetic, linear-memory arenas).
 
 use crate::emit::{EmitError, ModuleEmitCtx, val_type};
-use crate::mem_emit::{
-    emit_bump_alloc_with_grow, emit_field_load, emit_field_store, emit_unpack_ptr,
-    lookup_struct_field, mem0,
-};
+use crate::mem_emit::{emit_bump_alloc_with_grow, emit_unpack_ptr, mem0};
 use crate::ops_emit::{binary_wasm_ins, infer_expr_type};
 use std::collections::BTreeMap;
 use terrane_ir::{BinOp, Expr, Function, Stmt, Type, UnOp};
@@ -29,17 +26,17 @@ pub(crate) fn emit_function(func: &Function, ctx: &ModuleEmitCtx) -> Result<Wasm
     Ok(wasm_fn)
 }
 
-struct FnEmitter<'a> {
-    func: &'a Function,
-    ctx: &'a ModuleEmitCtx,
-    locals: BTreeMap<String, (u32, Type)>,
-    extra_locals: Vec<ValType>,
-    next_local: u32,
-    scratch_i64_a: u32,
-    scratch_i32_ptr: u32,
-    scratch_i32_end: u32,
-    block_depth: u32,
-    loop_stack: Vec<u32>,
+pub(crate) struct FnEmitter<'a> {
+    pub(crate) func: &'a Function,
+    pub(crate) ctx: &'a ModuleEmitCtx,
+    pub(crate) locals: BTreeMap<String, (u32, Type)>,
+    pub(crate) extra_locals: Vec<ValType>,
+    pub(crate) next_local: u32,
+    pub(crate) scratch_i64_a: u32,
+    pub(crate) scratch_i32_ptr: u32,
+    pub(crate) scratch_i32_end: u32,
+    pub(crate) block_depth: u32,
+    pub(crate) loop_stack: Vec<u32>,
 }
 
 impl<'a> FnEmitter<'a> {
@@ -91,11 +88,22 @@ impl<'a> FnEmitter<'a> {
         Some(idx)
     }
 
-    fn infer_expr_type(&self, expr: &Expr) -> Result<Type, EmitError> {
+    pub(crate) fn alloc_temp_local(&mut self, vt: ValType) -> u32 {
+        let idx = self.next_local;
+        self.next_local += 1;
+        self.extra_locals.push(vt);
+        idx
+    }
+
+    pub(crate) fn infer_expr_type(&self, expr: &Expr) -> Result<Type, EmitError> {
         infer_expr_type(expr, &self.locals, self.ctx, &self.func.name)
     }
 
-    fn emit_stmts(&mut self, stmts: &[Stmt], out: &mut Vec<Ins<'static>>) -> Result<(), EmitError> {
+    pub(crate) fn emit_stmts(
+        &mut self,
+        stmts: &[Stmt],
+        out: &mut Vec<Ins<'static>>,
+    ) -> Result<(), EmitError> {
         for stmt in stmts {
             self.emit_stmt(stmt, out)?;
         }
@@ -167,6 +175,9 @@ impl<'a> FnEmitter<'a> {
                 else_branch,
                 ..
             } => self.emit_if(cond, then_branch, else_branch, out)?,
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => self.emit_match(scrutinee, arms, out)?,
             Stmt::While { cond, body, .. } => self.emit_while(cond, body, out)?,
             Stmt::Break { .. } => {
                 if let Some(&loop_depth) = self.loop_stack.last() {
@@ -261,7 +272,11 @@ impl<'a> FnEmitter<'a> {
         Ok(())
     }
 
-    fn emit_expr(&mut self, expr: &Expr, out: &mut Vec<Ins<'static>>) -> Result<(), EmitError> {
+    pub(crate) fn emit_expr(
+        &mut self,
+        expr: &Expr,
+        out: &mut Vec<Ins<'static>>,
+    ) -> Result<(), EmitError> {
         match expr {
             Expr::Int(v) => out.push(Ins::I64Const(*v)),
             Expr::Int32(v) => out.push(Ins::I32Const(*v)),
@@ -339,86 +354,16 @@ impl<'a> FnEmitter<'a> {
             }
             Expr::NewStruct { name, args } => self.emit_new_struct(name, args, out)?,
             Expr::GetField { target, field } => self.emit_get_field(target, field, out)?,
+            Expr::MakeEnum {
+                enum_name,
+                variant,
+                args,
+            } => self.emit_make_enum(enum_name, variant, args, out)?,
+            Expr::IsVariant { target, variant } => self.emit_is_variant(target, variant, out)?,
+            Expr::EnumTag { target } => {
+                let _ = self.emit_enum_tag(target, out)?;
+            }
         }
-        Ok(())
-    }
-
-    fn emit_set_field(
-        &mut self,
-        target: &Expr,
-        field: &str,
-        value: &Expr,
-        out: &mut Vec<Ins<'static>>,
-    ) -> Result<(), EmitError> {
-        let Type::Struct(sname) = self.infer_expr_type(target)? else {
-            return Err(EmitError::UnknownSymbol {
-                function: self.func.name.clone(),
-                name: field.to_owned(),
-            });
-        };
-        let (offset, fty) = lookup_struct_field(self.ctx, &self.func.name, &sname, field)?;
-        self.emit_expr(target, out)?;
-        emit_unpack_ptr(out);
-        self.emit_expr(value, out)?;
-        emit_field_store(&fty, offset, out);
-        Ok(())
-    }
-
-    fn emit_new_struct(
-        &mut self,
-        name: &str,
-        args: &[Expr],
-        out: &mut Vec<Ins<'static>>,
-    ) -> Result<(), EmitError> {
-        let fields =
-            self.ctx
-                .structs
-                .get(name)
-                .cloned()
-                .ok_or_else(|| EmitError::UnknownSymbol {
-                    function: self.func.name.clone(),
-                    name: name.to_owned(),
-                })?;
-        let field_count = i64::try_from(fields.len()).unwrap_or(0);
-        out.push(Ins::I64Const(field_count));
-        out.push(Ins::LocalSet(self.scratch_i64_a));
-        emit_bump_alloc_with_grow(
-            self.scratch_i64_a,
-            self.scratch_i32_ptr,
-            self.scratch_i32_end,
-            8,
-            out,
-        );
-        let handle_local = self.next_local;
-        self.next_local += 1;
-        self.extra_locals.push(ValType::I64);
-        out.push(Ins::LocalSet(handle_local));
-        for (i, (arg, (_, fty))) in args.iter().zip(fields.iter()).enumerate() {
-            out.push(Ins::LocalGet(handle_local));
-            emit_unpack_ptr(out);
-            self.emit_expr(arg, out)?;
-            emit_field_store(fty, u64::try_from(i).unwrap_or(0) * 8, out);
-        }
-        out.push(Ins::LocalGet(handle_local));
-        Ok(())
-    }
-
-    fn emit_get_field(
-        &mut self,
-        target: &Expr,
-        field: &str,
-        out: &mut Vec<Ins<'static>>,
-    ) -> Result<(), EmitError> {
-        let Type::Struct(sname) = self.infer_expr_type(target)? else {
-            return Err(EmitError::UnknownSymbol {
-                function: self.func.name.clone(),
-                name: field.to_owned(),
-            });
-        };
-        let (offset, fty) = lookup_struct_field(self.ctx, &self.func.name, &sname, field)?;
-        self.emit_expr(target, out)?;
-        emit_unpack_ptr(out);
-        emit_field_load(&fty, offset, out);
         Ok(())
     }
 

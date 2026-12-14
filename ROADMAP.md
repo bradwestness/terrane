@@ -3,8 +3,8 @@
 Forward-looking priorities for **Terrane** on the path to full self-hosting, verified standard libraries, and deterministic async systems. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-- **Typed `enum` / tagged sum types & exhaustive `match`:** Fixed-layout discriminated unions with compile-time exhaustiveness checking and Z3 variant-payload narrowing for AST/IR and `Result<T, E>` / `Option<T>` error handling.
-- **Deterministic multi-seed simulator & DST spec clauses (`terrane sim` + `### Simulate`):** Virtualized world-state scenarios, fault injection (latency jitter, drops, 503s, timeouts), invariant checks across N seeds, and one-seed replay directly inside `.trnspec.md` specs for higher-level business logic.
+- **Deterministic multi-seed simulator & DST World clauses (`terrane sim` + `### Simulate`):** Virtualized world-state scenarios, fault injection (latency jitter, drops, 503s, timeouts), invariant checks across N seeds, and one-seed replay directly inside `.trnspec.md` specs for higher-level business logic.
+- **Self-hosted `enum` & `match` parity:** Lower `(enum ...)`, `(make ...)`, `(is ...)`, `(tag ...)`, and exhaustive `(match ...)` across `compiler/ir_checker.trn`, `compiler/smt_vcgen.trn`, and `compiler/wasm_emit.trn` while preserving the bit-exact Stage 2 == Stage 3 bootstrap.
 - **Structured WASI 0.3 `async` (`(eff async)` + `scope` / `join` / `race` / `stream<T>`):** Explicit async effect rows, lexically scoped concurrency (no detached tasks), and native lowering to WASI Preview 3 `future<T>`/`stream<T>` (see [Standard Library & Async](docs/Standard-Library-and-Async.md)).
 
 ## Next

@@ -6,7 +6,7 @@ use crate::expr_smt::{
 use crate::solver::SmtQuery;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
-use terrane_ir::{Expr, Function, Module, Span, Stmt, StructDef, Type, format_expr};
+use terrane_ir::{EnumDef, Expr, Function, Module, Span, Stmt, StructDef, Type, format_expr};
 
 /// Generates all SMT proof obligations for every function in `module`.
 #[must_use]
@@ -32,6 +32,8 @@ pub fn generate_subset_queries(
         .iter()
         .map(|s| (s.name.as_str(), s))
         .collect();
+    let enums: BTreeMap<&str, &EnumDef> =
+        module.enums.iter().map(|e| (e.name.as_str(), e)).collect();
     let mut queries = Vec::new();
     for func in &module.functions {
         if let Some(filter) = targets
@@ -39,7 +41,7 @@ pub fn generate_subset_queries(
         {
             continue;
         }
-        let mut ctx = VcContext::new(func, &fns, &structs);
+        let mut ctx = VcContext::new(func, &fns, &structs, &enums);
         ctx.verify_function(func);
         queries.extend(ctx.queries);
     }
@@ -49,8 +51,11 @@ pub fn generate_subset_queries(
 #[derive(Clone)]
 pub(crate) struct SymState {
     pub(crate) env: BTreeMap<String, String>,
+    pub(crate) var_types: BTreeMap<String, Type>,
     pub(crate) buf_lens: BTreeMap<String, String>,
     pub(crate) field_vals: BTreeMap<(String, String), String>,
+    pub(crate) enum_tags: BTreeMap<String, String>,
+    pub(crate) enum_payloads: BTreeMap<(String, usize, usize), String>,
     pub(crate) assumptions: Vec<String>,
 }
 
@@ -58,6 +63,7 @@ pub(crate) struct VcContext<'a> {
     pub(crate) func: &'a Function,
     pub(crate) fns: &'a BTreeMap<&'a str, &'a Function>,
     pub(crate) structs: &'a BTreeMap<&'a str, &'a StructDef>,
+    pub(crate) enums: &'a BTreeMap<&'a str, &'a EnumDef>,
     pub(crate) decls: Vec<(String, &'static str)>,
     pub(crate) declared: BTreeSet<String>,
     pub(crate) witness_symbols: Vec<(String, String)>,
@@ -71,11 +77,13 @@ impl<'a> VcContext<'a> {
         func: &'a Function,
         fns: &'a BTreeMap<&'a str, &'a Function>,
         structs: &'a BTreeMap<&'a str, &'a StructDef>,
+        enums: &'a BTreeMap<&'a str, &'a EnumDef>,
     ) -> Self {
         Self {
             func,
             fns,
             structs,
+            enums,
             decls: Vec::new(),
             declared: BTreeSet::new(),
             witness_symbols: Vec::new(),
@@ -101,8 +109,11 @@ impl<'a> VcContext<'a> {
     fn verify_function(&mut self, func: &Function) {
         let mut state = SymState {
             env: BTreeMap::new(),
+            var_types: BTreeMap::new(),
             buf_lens: BTreeMap::new(),
             field_vals: BTreeMap::new(),
+            enum_tags: BTreeMap::new(),
+            enum_payloads: BTreeMap::new(),
             assumptions: Vec::new(),
         };
 
@@ -113,14 +124,16 @@ impl<'a> VcContext<'a> {
             self.witness_symbols
                 .push((p.name.clone(), smt_name.clone()));
             state.env.insert(p.name.clone(), smt_name.clone());
+            state.var_types.insert(p.name.clone(), p.ty.clone());
             if matches!(p.ty, Type::Buf | Type::Bytes) {
                 let len_sym = format!("len_{}", sanitize_ident(&p.name));
                 self.declare_once(len_sym.clone(), "Int");
                 self.witness_symbols
                     .push((format!("len({})", p.name), len_sym.clone()));
                 state.assumptions.push(format!("(>= {len_sym} 0)"));
-                state.buf_lens.insert(smt_name, len_sym);
+                state.buf_lens.insert(smt_name.clone(), len_sym);
             }
+            self.init_enum_param(&p.name, &smt_name, &p.ty, &mut state);
         }
 
         for req in &func.requires {
@@ -186,7 +199,7 @@ impl<'a> VcContext<'a> {
         );
     }
 
-    fn walk_block(&mut self, stmts: &[Stmt], state: &mut SymState) -> bool {
+    pub(crate) fn walk_block(&mut self, stmts: &[Stmt], state: &mut SymState) -> bool {
         for stmt in stmts {
             if self.walk_stmt(stmt, state) {
                 return true;
@@ -200,8 +213,12 @@ impl<'a> VcContext<'a> {
             Stmt::Let { name, value, span }
             | Stmt::LetMut { name, value, span }
             | Stmt::Set { name, value, span } => {
+                let val_ty = self.infer_expr_type_smt(value, state);
                 let smt_val = self.encode_expr(value, state, *span, true);
                 state.env.insert(name.clone(), smt_val);
+                if let Some(ty) = val_ty {
+                    state.var_types.insert(name.clone(), ty);
+                }
                 false
             }
             Stmt::Store {
@@ -258,6 +275,11 @@ impl<'a> VcContext<'a> {
                 else_branch,
                 span,
             } => self.walk_if(cond, then_branch, else_branch, *span, state),
+            Stmt::Match {
+                scrutinee,
+                arms,
+                span,
+            } => self.walk_match(scrutinee, arms, *span, state),
             Stmt::While {
                 invariants,
                 cond,
@@ -268,15 +290,7 @@ impl<'a> VcContext<'a> {
                 false
             }
             Stmt::Assert { pred, span } => {
-                let p_smt = self.encode_expr(pred, state, *span, false);
-                self.emit_obligation(
-                    "assert",
-                    format!("assert {}", format_expr(pred)),
-                    *span,
-                    state,
-                    &p_smt,
-                );
-                state.assumptions.push(p_smt);
+                self.walk_assert(pred, *span, state);
                 false
             }
             Stmt::Expr { expr, span } => {
@@ -290,10 +304,25 @@ impl<'a> VcContext<'a> {
         }
     }
 
+    fn walk_assert(&mut self, pred: &Expr, span: Span, state: &mut SymState) {
+        let p_smt = self.encode_expr(pred, state, span, false);
+        self.emit_obligation(
+            "assert",
+            format!("assert {}", format_expr(pred)),
+            span,
+            state,
+            &p_smt,
+        );
+        state.assumptions.push(p_smt);
+    }
+
     fn walk_ret(&mut self, value: &Expr, span: Span, state: &mut SymState) {
         let ret_smt = self.encode_expr(value, state, span, true);
         let mut post_state = state.clone();
         post_state.env.insert("result".to_owned(), ret_smt);
+        post_state
+            .var_types
+            .insert("result".to_owned(), self.func.ret.clone());
         for ens in &self.func.ensures {
             let ens_smt = self.encode_expr(ens, &mut post_state, span, false);
             self.emit_obligation(
@@ -393,8 +422,13 @@ impl<'a> VcContext<'a> {
         collect_mutated_vars(body, &mut mutated);
         let mut havoc_state = state.clone();
         for var in &mutated {
-            let sym = self.fresh(&format!("loop_{}", sanitize_ident(var)), "Int");
-            havoc_state.env.insert(var.clone(), sym);
+            let var_ty = state.var_types.get(var).cloned();
+            let sort = var_ty.as_ref().map_or("Int", smt_sort);
+            let sym = self.fresh(&format!("loop_{}", sanitize_ident(var)), sort);
+            havoc_state.env.insert(var.clone(), sym.clone());
+            if let Some(ty) = var_ty {
+                self.init_enum_param(var, &sym, &ty, &mut havoc_state);
+            }
         }
         let mut mutated_fields = BTreeSet::new();
         collect_mutated_fields(body, &mut mutated_fields);
@@ -441,40 +475,5 @@ impl<'a> VcContext<'a> {
         if !contains_break(body) {
             state.assumptions.push(format!("(not {cond_smt})"));
         }
-    }
-
-    fn merge_states(
-        &mut self,
-        base: &mut SymState,
-        cond_smt: &str,
-        then_state: &SymState,
-        else_state: &SymState,
-    ) {
-        let base_assumptions = base.assumptions.len();
-        // Propagate branch-local assumptions (nested phi equalities, callee postconditions,
-        // byte bounds, and asserts) guarded by their branch condition.
-        if let Some(extra) = then_state.assumptions.get(base_assumptions + 1..) {
-            for a in extra {
-                base.assumptions.push(format!("(=> {cond_smt} {a})"));
-            }
-        }
-        if let Some(extra) = else_state.assumptions.get(base_assumptions + 1..) {
-            for a in extra {
-                base.assumptions.push(format!("(=> (not {cond_smt}) {a})"));
-            }
-        }
-
-        let keys: Vec<String> = base.env.keys().cloned().collect();
-        for k in keys {
-            if let (Some(t), Some(e)) = (then_state.env.get(&k), else_state.env.get(&k))
-                && t != e
-            {
-                let merged = self.fresh(&format!("phi_{}", sanitize_ident(&k)), "Int");
-                base.assumptions
-                    .push(format!("(= {merged} (ite {cond_smt} {t} {e}))"));
-                base.env.insert(k, merged);
-            }
-        }
-        self.merge_field_vals(base, cond_smt, then_state, else_state);
     }
 }

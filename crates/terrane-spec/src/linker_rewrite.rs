@@ -1,7 +1,7 @@
 //! Pure IR rewriting and callee collection helpers for cross-plate linking.
 
 use std::collections::BTreeMap;
-use terrane_ir::{Expr, Function, Param, Stmt, Type};
+use terrane_ir::{Expr, Function, MatchArm, Param, Stmt, Type};
 
 /// Mangles a dependency struct name into a unique `PascalCase` identifier.
 pub(crate) fn mangle_struct_name(ns: &str, name: &str) -> String {
@@ -52,7 +52,7 @@ pub(crate) fn rewrite_dep_function(
 
 pub(crate) fn rewrite_type(ty: &Type, struct_map: &BTreeMap<String, String>) -> Type {
     match ty {
-        Type::Struct(name) => Type::Struct(
+        Type::Named(name) => Type::Named(
             struct_map
                 .get(name)
                 .cloned()
@@ -94,6 +94,22 @@ fn rewrite_stmt(stmt: &Stmt, ns: &str, smap: &BTreeMap<String, String>) -> Stmt 
             cond: re(cond),
             then_branch: rs(then_branch),
             else_branch: rs(else_branch),
+            span: *span,
+        },
+        Stmt::Match {
+            scrutinee,
+            arms,
+            span,
+        } => Stmt::Match {
+            scrutinee: re(scrutinee),
+            arms: arms
+                .iter()
+                .map(|a| MatchArm {
+                    pattern: a.pattern.clone(),
+                    body: rs(&a.body),
+                    span: a.span,
+                })
+                .collect(),
             span: *span,
         },
         Stmt::While {
@@ -236,6 +252,25 @@ fn rewrite_expr(expr: &Expr, ns: &str, smap: &BTreeMap<String, String>) -> Expr 
             target: Box::new(rewrite_expr(target, ns, smap)),
             field: field.clone(),
         },
+        Expr::MakeEnum {
+            enum_name,
+            variant,
+            args,
+        } => Expr::MakeEnum {
+            enum_name: smap
+                .get(enum_name)
+                .cloned()
+                .unwrap_or_else(|| enum_name.clone()),
+            variant: variant.clone(),
+            args: args.iter().map(|a| rewrite_expr(a, ns, smap)).collect(),
+        },
+        Expr::IsVariant { target, variant } => Expr::IsVariant {
+            target: Box::new(rewrite_expr(target, ns, smap)),
+            variant: variant.clone(),
+        },
+        Expr::EnumTag { target } => Expr::EnumTag {
+            target: Box::new(rewrite_expr(target, ns, smap)),
+        },
         other => other.clone(),
     }
 }
@@ -297,6 +332,16 @@ fn collect_stmt_callees(stmt: &Stmt, out: &mut Vec<String>) {
                 collect_stmt_callees(s, out);
             }
         }
+        Stmt::Match {
+            scrutinee, arms, ..
+        } => {
+            collect_expr_callees(scrutinee, out);
+            for arm in arms {
+                for s in &arm.body {
+                    collect_stmt_callees(s, out);
+                }
+            }
+        }
         Stmt::While {
             invariants,
             cond,
@@ -329,7 +374,9 @@ fn collect_expr_callees(expr: &Expr, out: &mut Vec<String>) {
         | Expr::Alloc { count: arg }
         | Expr::AllocBytes { count: arg }
         | Expr::BufLen { buf: arg }
-        | Expr::GetField { target: arg, .. } => collect_expr_callees(arg, out),
+        | Expr::GetField { target: arg, .. }
+        | Expr::IsVariant { target: arg, .. }
+        | Expr::EnumTag { target: arg } => collect_expr_callees(arg, out),
         Expr::Binary { lhs, rhs, .. }
         | Expr::Load {
             buf: lhs,
@@ -351,7 +398,7 @@ fn collect_expr_callees(expr: &Expr, out: &mut Vec<String>) {
             collect_expr_callees(then_val, out);
             collect_expr_callees(else_val, out);
         }
-        Expr::Host { args, .. } | Expr::NewStruct { args, .. } => {
+        Expr::Host { args, .. } | Expr::NewStruct { args, .. } | Expr::MakeEnum { args, .. } => {
             for a in args {
                 collect_expr_callees(a, out);
             }

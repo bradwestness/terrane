@@ -233,6 +233,23 @@ impl Parser {
                             Ok(Expr::BufLen {
                                 buf: Box::new(args.remove(0)),
                             })
+                        } else if s == "tag" && args.len() == 1 {
+                            Ok(Expr::EnumTag {
+                                target: Box::new(args.remove(0)),
+                            })
+                        } else if s == "is" && args.len() == 2 {
+                            let target = args.remove(0);
+                            if let Expr::Var(variant) = args.remove(0) {
+                                Ok(Expr::IsVariant {
+                                    target: Box::new(target),
+                                    variant,
+                                })
+                            } else {
+                                Err(Self::err(
+                                    tok.span,
+                                    "is(target, Variant) expects a Variant identifier as 2nd arg",
+                                ))
+                            }
                         } else {
                             Ok(Expr::Call { callee: s, args })
                         }

@@ -83,7 +83,7 @@ fn wit_type(ty: &Type) -> String {
         Type::Unit => "tuple<>".to_owned(),
         Type::Buf => "list<s64>".to_owned(),
         Type::Bytes => "list<u8>".to_owned(),
-        Type::Struct(name) => sanitize_wit_ident(name),
+        Type::Named(name) => sanitize_wit_ident(name),
     }
 }
 
