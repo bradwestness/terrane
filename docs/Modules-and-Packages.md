@@ -88,15 +88,21 @@ A consumer imports an entire plate or meta-plate in one line, optionally pinning
 
 ### Standard Library Meta-Plate (`std`)
 
-Terrane ships its first verified meta-plate at `std/` + `specs/std/` (**96/96 Z3 proofs** across 5 modules):
+Terrane ships its verified `std` meta-plate at `std/` + `specs/std/` (**240/240 Z3 proofs** across 11 modules in 5 sub-plates):
 
 - **`std/core`** (`Only: none` — strictly pure, zero allocation):
   - `std/core/hash` (`rolling53`, `fnv1a64`, `mix53`)
   - `std/core/utf8` (`is_ascii`, `is_valid_utf8`, `count_codepoints`)
   - `std/core/slice` (`bytes_eq`, `starts_with`, `find_byte`)
+  - `std/core/fmt` (`i64_decimal_len`, `write_i64`, `write_hex64`)
 - **`std/alloc`** (`Only: alloc` — growable structs & Wasm 2.0 `copy_bytes`):
   - `std/alloc/byte_buf` (`ByteBuf`, `with_capacity`, `grow_slice`, `append_bytes`, `concat_three`, `repeat_byte`)
   - `std/alloc/leb128` (`uleb_len`, `encode_uleb`, `encode_sleb`)
+  - `std/alloc/vec` (`VecI64`, `vec_new`, `vec_len`, `vec_get`, `vec_set`, `vec_push`, `vec_pop`)
+  - `std/alloc/map` (`MapI64`, `map_new`, `map_insert`, `map_get_or`, `map_remove`, power-of-two rehashing & tombstones)
+- **`std/io`** (`Only: alloc, io`): `std/io/console` (`print`, `println`, `print_i64`, `println_i64`, `print_kv`)
+- **`std/time`** (`Only: clock`): `std/time/clock` (`now_ms`, `elapsed_ms`, `deadline_reached`)
+- **`std/rand`** (`Only: rng`): `std/rand/prng` (`next_i64`, `next_bounded`, `next_range`)
 
 ---
 

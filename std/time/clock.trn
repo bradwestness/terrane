@@ -1,0 +1,29 @@
+; Tier 2 standard library (`std/time/clock`): virtualized monotonic clock & deadline helpers.
+(module std/time/clock
+  ; Reads the virtualized monotonic host clock in milliseconds.
+  (fn now_ms
+    (params)
+    (eff clock)
+    (ret i64)
+    (body (ret (host clock.now))))
+
+  ; Returns elapsed milliseconds since `start_ms`, clamped to `>= 0`.
+  (fn elapsed_ms
+    (params (val start_ms i64))
+    (eff clock)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let cur (host clock.now))
+      (if (lt cur start_ms) (then (ret 0)))
+      (ret (sub cur start_ms))))
+
+  ; Returns true iff at least `timeout_ms` have elapsed since `start_ms`.
+  (fn deadline_reached
+    (params (val start_ms i64) (val timeout_ms i64))
+    (eff clock)
+    (req (ge timeout_ms 0))
+    (ret bool)
+    (body
+      (let elapsed (call elapsed_ms start_ms))
+      (ret (ge elapsed timeout_ms)))))

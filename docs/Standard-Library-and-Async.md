@@ -10,9 +10,11 @@ Every `std/` module is a normal namespaced Terrane component (`.trnspec.md` + `.
 
 | Tier | Namespaces | Allowed Effects (`eff`) | Capabilities & Guarantees |
 | :--- | :--- | :--- | :--- |
-| **Tier 0 — Core** | `std/core/*` (`utf8`, `slice`, `math`, `fmt`, `hash`, `leb128`, `sort`) | `(eff)` *(pure)* | Zero heap allocation, zero I/O, 100% Z3 bounds-proved. Works identically in bare-metal AOT, Wasmtime, and browsers. |
-| **Tier 1 — Alloc** | `std/alloc/*` (`vec`, `byte_buf`, `str_buf`, `map`, `arena`, `json`, `sexpr`) | `(eff alloc)` | Linear-memory arena containers & parsers. Zero ambient OS authority, zero hidden global state, 100% deterministic. |
-| **Tier 2 — Host** | `std/io`, `std/fs`, `std/net`, `std/http`, `std/time`, `std/crypto` | `(eff io)`, `(eff fs)`, `(eff net)`, `(eff clock)`, `(eff rng)`, `(eff async)` | Thin, capability-gated WIT wrappers over WASI 0.2/0.3 (`wasi:io`, `wasi:filesystem`, `wasi:sockets`, `wasi:http`, `wasi:clocks`, `wasi:random`). |
+| **Tier 0 — Core** *(Shipped)* | `std/core/*` (`hash`, `utf8`, `slice`, `fmt`) | `(eff)` *(pure)* | Zero heap allocation, zero I/O, 100% Z3 bounds-proved (`0 B` arena). Works identically in bare-metal AOT, Wasmtime, and browsers. |
+| **Tier 1 — Alloc** *(Shipped)* | `std/alloc/*` (`byte_buf`, `leb128`, `vec`, `map`) | `(eff alloc)` | Hardened Rust-like growable arena containers & codecs (`ByteBuf`, `VecI64`, `MapI64`). Zero ambient OS authority, 100% deterministic. |
+| **Tier 2 — Host** *(Shipped + Expanding)* | `std/io/console`, `std/time/clock`, `std/rand/prng` *(shipped)*; `std/fs`, `std/net`, `std/http` *(next)* | `(eff io)`, `(eff clock)`, `(eff rng)`, `(eff alloc)`, `(eff async)` | Thin, capability-gated virtualized host plates (and WASI 0.2/0.3 wrappers) ready for deterministic simulation testing with zero bytecode rewriting. |
+
+All tiers are bundled under the **`std` meta-plate** (`specs/std/_plate.trnspec.md`, **11/11 modules, 240/240 Z3 proofs**), and consumers narrow access via **static capability attenuation** (`- std (allow: none)` exposes only `std/core`; `- std (allow: alloc)` adds `std/alloc`; `- std (allow: alloc, io, clock, rng)` unlocks host plates).
 
 ### Why Stratified Beats a Monolithic BCL
 1. **Least-privilege by construction:** Importing `std/core/utf8` or `std/alloc/json` cannot silently pull in filesystem or network authority. A directory's `_policy.trnspec.md` (e.g., `Only: alloc`) statically forbids any module in that subtree from linking Tier-2 host capabilities.
@@ -67,3 +69,15 @@ Because every source of non-determinism in Terrane (`async`, `clock`, `rng`, `io
   - **Seeded task interleaving:** Ready futures are polled in a deterministic order driven by the 64-bit `xorshift64*` seed.
   - **Virtual network & fault injection:** Deterministically injects packet drops, latency jitter, partitions, reorderings, and timeouts while asserting Z3/spec invariants after every step.
   - **One-seed replay:** Any discovered race condition, deadlock, or invariant violation replays bit-for-bit identically from `--seed <N>` on any OS or in the browser playground.
+
+---
+
+## 4. Higher-Level Business-Logic Specs (Z3 + DST Together)
+
+As Terrane applications move up from low-level math and containers into real-world business logic (checkout pipelines, webhook processors, job schedulers), human-audited `.trnspec.md` specs combine **three complementary verification layers** instead of trying to prove external network uptime with SMT:
+
+1. **Capability Confinement (`## Permissions` & `## Dependencies`):** Physically prevents data exfiltration or ambient side effects (`Only: alloc, async, clock, http(api.stripe.com), db(orders)`).
+2. **Domain & State-Machine Invariants (Z3-proved):** Proves algebraic and state-transition rules across every code path (`discount <= subtotal`, `total == subtotal - discount + tax >= 0`, bounded retry counts, valid status transitions).
+3. **Virtualized World Scenarios & Multi-Seed Chaos Simulation (`### Simulate`):** Drives the real compiled `.wasm` against virtualized `clock`/`rng`/`http`/`db` capabilities under deterministic fault injection (503s, timeouts, packet drops, duplicate deliveries), giving AI agents an instant, deterministic, single-seed-reproducible feedback loop even at the highest application layers.
+
+See `examples/telemetry_sim.trn` + `specs/telemetry_sim.trnspec.md` for a live runnable example combining `std/alloc/vec`, `std/alloc/map`, `std/time/clock`, `std/rand/prng`, and `std/io/console` under deterministic `--seed` replay.

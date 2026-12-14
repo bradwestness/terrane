@@ -1,0 +1,108 @@
+; Tier 0 standard library (`std/core/fmt`): zero-allocation decimal & hex formatting into caller-owned `bytes`.
+(module std/core/fmt
+  ; Computes the exact ASCII byte length (1..=20) of signed 64-bit integer `v_in` in base 10.
+  (fn i64_decimal_len
+    (params (val v_in i64))
+    (eff)
+    (ens (and (ge result 1) (le result 20)))
+    (ret i64)
+    (body
+      (if (eq v_in 0) (then (ret 1)))
+      (let_mut extra 0)
+      (let_mut v v_in)
+      (if (lt v 0)
+        (then
+          (set extra 1)
+          (if (eq v -9223372036854775808) (then (ret 20)))
+          (set v (sub 0 v))))
+      (let_mut digits 1)
+      (let_mut p 1)
+      (let_mut g 0)
+      (while
+        (inv (and (ge p 1) (ge digits 1) (le digits 19) (ge g 0) (le g 18) (eq digits (add g 1))))
+        (and (lt g 18) (le p (div v 10)))
+        (set p (mul p 10))
+        (set digits (add digits 1))
+        (set g (add g 1)))
+      (ret (add digits extra))))
+
+  ; Formats signed 64-bit integer `v_in` in base 10 into `dst[pos_in..]`, clamped safely to `len(dst)`.
+  (fn write_i64
+    (params (mut dst bytes) (val pos_in i64) (val v_in i64))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in (len dst))))
+    (ens (and (ge result pos_in) (le result (len dst))))
+    (ret i64)
+    (body
+      (let dlen (len dst))
+      (let_mut pos pos_in)
+      (if (eq v_in 0)
+        (then
+          (if (lt pos dlen)
+            (then
+              (store_u8 dst pos 48)
+              (set pos (add pos 1))))
+          (ret pos)))
+      (let_mut v v_in)
+      (let_mut last_digit -1)
+      (if (lt v 0)
+        (then
+          (if (lt pos dlen)
+            (then
+              (store_u8 dst pos 45)
+              (set pos (add pos 1))))
+          (if (eq v -9223372036854775808)
+            (then
+              (set v 922337203685477580)
+              (set last_digit 8))
+            (else
+              (set v (sub 0 v))))))
+      (let_mut div10 1)
+      (let_mut g 0)
+      (while
+        (inv (and (ge div10 1) (ge g 0) (le g 18)))
+        (and (lt g 18) (le div10 (div v 10)))
+        (set div10 (mul div10 10))
+        (set g (add g 1)))
+      (let_mut rem_v v)
+      (let_mut g2 0)
+      (while
+        (inv (and (ge pos pos_in) (le pos dlen) (ge div10 0) (ge g2 0) (le g2 20)))
+        (and (gt div10 0) (lt g2 20))
+        (let digit (div rem_v div10))
+        (set rem_v (rem rem_v div10))
+        (if (lt pos dlen)
+          (then
+            (store_u8 dst pos (add 48 (band digit 15)))
+            (set pos (add pos 1))))
+        (set div10 (div div10 10))
+        (set g2 (add g2 1)))
+      (if (and (ge last_digit 0) (lt pos dlen))
+        (then
+          (store_u8 dst pos (add 48 last_digit))
+          (set pos (add pos 1))))
+      (ret pos)))
+
+  ; Formats unsigned 64-bit bit-pattern `v_in` as 16-digit lowercase hex into `dst[pos_in..]`.
+  (fn write_hex64
+    (params (mut dst bytes) (val pos_in i64) (val v_in i64))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in (len dst))))
+    (ens (and (ge result pos_in) (le result (len dst))))
+    (ret i64)
+    (body
+      (let dlen (len dst))
+      (let_mut pos pos_in)
+      (let_mut i 0)
+      (while
+        (inv (and (ge pos pos_in) (le pos dlen) (ge i 0) (le i 16)))
+        (lt i 16)
+        (let shift (mul (sub 15 i) 4))
+        (let nib (band (shr_u v_in shift) 15))
+        (let ch (select (lt nib 10) (add 48 nib) (add 87 nib)))
+        (if (lt pos dlen)
+          (then
+            (store_u8 dst pos ch)
+            (set pos (add pos 1))))
+        (set i (add i 1)))
+      (ret pos))))

@@ -1,10 +1,14 @@
 //! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trnspec.md`).
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::Subcommand;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
+use terrane_check::check_module;
+use terrane_ir::{Module, parse_module};
 use terrane_smt::Z3Config;
-use terrane_spec::{VerifyConfig, load_plate, verify_directory};
+use terrane_spec::{VerifyConfig, load_plate, parse_spec, resolve_and_link, verify_directory};
+use terrane_wasm::{RunConfig, emit_wasm, precompile_aot, run_wasm};
 
 #[derive(Subcommand)]
 pub(crate) enum PlateAction {
@@ -138,4 +142,87 @@ pub(crate) fn cmd_plate(action: PlateAction) -> Result<()> {
             Ok(())
         }
     }
+}
+
+pub(crate) fn load_module_maybe_linked(file: &Path, spec_path: Option<&Path>) -> Result<Module> {
+    let src =
+        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let module = parse_module(&src).map_err(anyhow::Error::from)?;
+    let Some(sp) = spec_path else {
+        return Ok(module);
+    };
+    let spec_src =
+        fs::read_to_string(sp).with_context(|| format!("failed to read '{}'", sp.display()))?;
+    let spec = parse_spec(&spec_src)?;
+    if spec.deps.is_empty() {
+        return Ok(module);
+    }
+    let linked = resolve_and_link(&spec, &module, &VerifyConfig::default().plate_search_roots)
+        .map_err(|errs| {
+            let msgs: Vec<String> = errs.into_iter().map(|e| e.message).collect();
+            anyhow::anyhow!("dependency linking failed:\n  {}", msgs.join("\n  "))
+        })?;
+    Ok(linked.module)
+}
+
+pub(crate) fn cmd_emit_linked(
+    file: &Path,
+    spec: Option<&Path>,
+    out: &Path,
+    aot: bool,
+) -> Result<()> {
+    let module = load_module_maybe_linked(file, spec)?;
+    let check = check_module(&module);
+    if !check.ok {
+        bail!("cannot emit Wasm for module with static check errors");
+    }
+    let wasm = emit_wasm(&module)?;
+    let bytes = if aot { precompile_aot(&wasm)? } else { wasm };
+    fs::write(out, &bytes)
+        .with_context(|| format!("failed to write output '{}'", out.display()))?;
+    let kind = if aot {
+        "Cranelift AOT (.cwasm)"
+    } else {
+        "WebAssembly (.wasm)"
+    };
+    println!("emitted {kind}: {} ({} bytes)", out.display(), bytes.len());
+    Ok(())
+}
+
+pub(crate) fn cmd_run_linked(
+    file: &Path,
+    spec: Option<&Path>,
+    function: &str,
+    args: &[i64],
+    seed: u64,
+    fuel: u64,
+    json: bool,
+) -> Result<()> {
+    let module = load_module_maybe_linked(file, spec)?;
+    let check = check_module(&module);
+    if !check.ok {
+        bail!("cannot run module with static check errors");
+    }
+    let wasm = emit_wasm(&module)?;
+    let cfg = RunConfig {
+        seed,
+        fuel_limit: fuel,
+        ..RunConfig::default()
+    };
+    let result = run_wasm(&wasm, function, args, &cfg)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        if !result.stdout.is_empty() {
+            print!("{}", result.stdout);
+        }
+        println!(
+            "result={}  fuel={}  arena_bytes={}  io_log={:?}",
+            result.return_value.as_deref().unwrap_or("unit"),
+            result.fuel_consumed,
+            result.arena_bytes_used,
+            result.io_log
+        );
+    }
+    Ok(())
 }

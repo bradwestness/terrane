@@ -1,8 +1,10 @@
 //! Capability-attenuated cross-plate linker & call-graph tree-shaker.
 //!
-//! Resolves `## Dependencies` plates, verifies BLAKE3 Merkle hash pins, enforces per-dependency
-//! capability attenuation (`allow: ...`), overlays imported `.trnspec.md` contracts, and merges
-//! **only** transitively reachable dependency functions & structs into a single linked `Module`.
+//! Resolves `## Dependencies` plates (including transitive plate dependencies), verifies BLAKE3
+//! Merkle hash pins on every direct and transitive edge, enforces monotonic per-call-edge
+//! capability attenuation (`allow: ...`), blocks phantom direct calls to undeclared transitive
+//! plates, overlays imported `.trnspec.md` contracts, and merges **only** transitively reachable
+//! dependency functions & structs into a single linked `Module`.
 
 use crate::ast::{DepSpec, Spec};
 use crate::linker_rewrite::{
@@ -23,14 +25,41 @@ pub struct LinkedProgram {
     pub local_functions: BTreeSet<String>,
     /// Qualified names of imported dependency functions pulled in by tree-shaking.
     pub imported_functions: Vec<String>,
-    /// Summaries (including BLAKE3 Merkle roots) of all resolved plates.
+    /// Summaries (including BLAKE3 Merkle roots) of all resolved direct plates.
     pub resolved_plates: Vec<PlateSummary>,
 }
 
-struct BoundMember<'a> {
-    plate_name: &'a str,
-    allow: Option<&'a BTreeSet<Effect>>,
-    member: &'a PlateMember,
+struct PlateCatalog {
+    plates: BTreeMap<String, ResolvedPlate>,
+    direct_members: BTreeMap<String, (String, Option<BTreeSet<Effect>>)>,
+}
+
+impl PlateCatalog {
+    fn resolve_callee(
+        &self,
+        caller_plate: &str,
+        caller_member: &PlateMember,
+        caller_allow: Option<&BTreeSet<Effect>>,
+        target_ns: &str,
+    ) -> Option<(String, Option<BTreeSet<Effect>>)> {
+        // Check explicit `## Dependencies` on the caller module first so its declared
+        // `allow:` attenuation narrows even when both modules live inside a parent meta-plate.
+        for sub_dep in &caller_member.spec.deps {
+            if let Some(plate) = self.plates.get(&sub_dep.plate)
+                && plate.members.contains_key(target_ns)
+            {
+                let eff_allow = intersect_allow(caller_allow, sub_dep.allow.as_ref());
+                return Some((sub_dep.plate.clone(), eff_allow));
+            }
+        }
+        // Otherwise allow sibling calls within the same resolved plate under the caller's ceiling.
+        if let Some(plate) = self.plates.get(caller_plate)
+            && plate.members.contains_key(target_ns)
+        {
+            return Some((caller_plate.to_owned(), caller_allow.cloned()));
+        }
+        None
+    }
 }
 
 /// Resolves all plates declared in `spec.deps`, enforces BLAKE3 pins & capability attenuation,
@@ -52,28 +81,15 @@ pub fn resolve_and_link(
     }
 
     let loaded = load_and_verify_plates(&spec.deps, search_roots)?;
-    let mut member_map: BTreeMap<String, BoundMember<'_>> = BTreeMap::new();
-    for (dep, plate) in &loaded {
-        for (ns, member) in &plate.members {
-            member_map.insert(
-                ns.clone(),
-                BoundMember {
-                    plate_name: &dep.plate,
-                    allow: dep.allow.as_ref(),
-                    member,
-                },
-            );
-        }
-    }
-
-    let shaken = tree_shake_dependencies(module, &member_map)?;
+    let resolved_plates = loaded.iter().map(|(_, p)| p.summary()).collect();
+    let catalog = build_plate_catalog(loaded, search_roots)?;
+    let shaken = tree_shake_dependencies(module, &catalog)?;
 
     let mut combined_structs = module.structs.clone();
     combined_structs.extend(shaken.structs);
     let mut combined_fns = module.functions.clone();
     combined_fns.extend(shaken.functions);
 
-    let resolved_plates = loaded.iter().map(|(_, p)| p.summary()).collect();
     Ok(LinkedProgram {
         module: Module {
             name: module.name.clone(),
@@ -86,6 +102,17 @@ pub fn resolve_and_link(
     })
 }
 
+fn verify_plate_hash(dep: &DepSpec, plate: &ResolvedPlate, failures: &mut Vec<VerifyFailure>) {
+    if let Some(ref pin) = dep.hash
+        && !plate.merkle_hash.starts_with(pin.as_str())
+    {
+        failures.push(dep_fail(format!(
+            "plate '{}' BLAKE3 Merkle hash mismatch: expected prefix '{}', got '{}'",
+            dep.plate, pin, plate.merkle_hash
+        )));
+    }
+}
+
 fn load_and_verify_plates(
     deps: &[DepSpec],
     search_roots: &[(PathBuf, PathBuf)],
@@ -95,14 +122,7 @@ fn load_and_verify_plates(
     for dep in deps {
         match discover_plate(&dep.plate, search_roots) {
             Ok(plate) => {
-                if let Some(ref pin) = dep.hash
-                    && !plate.merkle_hash.starts_with(pin.as_str())
-                {
-                    failures.push(dep_fail(format!(
-                        "plate '{}' BLAKE3 Merkle hash mismatch: expected prefix '{}', got '{}'",
-                        dep.plate, pin, plate.merkle_hash
-                    )));
-                }
+                verify_plate_hash(dep, &plate, &mut failures);
                 loaded.push((dep.clone(), plate));
             }
             Err(e) => failures.push(dep_fail(e)),
@@ -115,67 +135,184 @@ fn load_and_verify_plates(
     }
 }
 
+fn intersect_allow(
+    parent: Option<&BTreeSet<Effect>>,
+    child: Option<&BTreeSet<Effect>>,
+) -> Option<BTreeSet<Effect>> {
+    match (parent, child) {
+        (Some(p), Some(c)) => Some(p.intersection(c).copied().collect()),
+        (Some(p), None) => Some(p.clone()),
+        (None, Some(c)) => Some(c.clone()),
+        (None, None) => None,
+    }
+}
+
+fn build_plate_catalog(
+    loaded: Vec<(DepSpec, ResolvedPlate)>,
+    search_roots: &[(PathBuf, PathBuf)],
+) -> Result<PlateCatalog, Vec<VerifyFailure>> {
+    let mut plates: BTreeMap<String, ResolvedPlate> = BTreeMap::new();
+    let mut direct_members: BTreeMap<String, (String, Option<BTreeSet<Effect>>)> = BTreeMap::new();
+    let mut pending: VecDeque<DepSpec> = VecDeque::new();
+    let mut failures = Vec::new();
+
+    for (dep, plate) in loaded {
+        for (ns, member) in &plate.members {
+            for sub_dep in &member.spec.deps {
+                pending.push_back(sub_dep.clone());
+            }
+            direct_members
+                .entry(ns.clone())
+                .and_modify(|(_, existing_allow)| {
+                    *existing_allow = intersect_allow(existing_allow.as_ref(), dep.allow.as_ref());
+                })
+                .or_insert_with(|| (dep.plate.clone(), dep.allow.clone()));
+        }
+        plates.insert(dep.plate, plate);
+    }
+
+    while let Some(sub_dep) = pending.pop_front() {
+        if let Some(existing) = plates.get(&sub_dep.plate) {
+            verify_plate_hash(&sub_dep, existing, &mut failures);
+            continue;
+        }
+        match discover_plate(&sub_dep.plate, search_roots) {
+            Ok(plate) => {
+                verify_plate_hash(&sub_dep, &plate, &mut failures);
+                for member in plate.members.values() {
+                    for next_dep in &member.spec.deps {
+                        pending.push_back(next_dep.clone());
+                    }
+                }
+                plates.insert(sub_dep.plate, plate);
+            }
+            Err(e) => failures.push(dep_fail(e)),
+        }
+    }
+
+    if failures.is_empty() {
+        Ok(PlateCatalog {
+            plates,
+            direct_members,
+        })
+    } else {
+        Err(failures)
+    }
+}
+
 struct TreeShaken {
     structs: Vec<StructDef>,
     functions: Vec<Function>,
     names: Vec<String>,
 }
 
-fn tree_shake_dependencies(
+struct CallEdge {
+    qname: String,
+    plate_name: String,
+    allow: Option<BTreeSet<Effect>>,
+}
+
+fn enqueue_root_callees(
     module: &Module,
-    member_map: &BTreeMap<String, BoundMember<'_>>,
-) -> Result<TreeShaken, Vec<VerifyFailure>> {
-    let mut failures = Vec::new();
-    let mut queue: VecDeque<String> = VecDeque::new();
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    catalog: &PlateCatalog,
+    queue: &mut VecDeque<CallEdge>,
+    failures: &mut Vec<VerifyFailure>,
+) {
     for func in &module.functions {
         for callee in collect_fn_callees(func) {
-            if callee.contains("::") && seen.insert(callee.clone()) {
-                queue.push_back(callee);
-            }
+            let Some((ns, _)) = callee.rsplit_once("::") else {
+                continue;
+            };
+            let Some((plate_name, allow)) = catalog.direct_members.get(ns) else {
+                failures.push(dep_fail(format!(
+                    "unresolved qualified call '{callee}': module '{ns}' is not provided by any declared dependency plate"
+                )));
+                continue;
+            };
+            queue.push_back(CallEdge {
+                qname: callee,
+                plate_name: plate_name.clone(),
+                allow: allow.clone(),
+            });
         }
     }
+}
 
+fn tree_shake_dependencies(
+    module: &Module,
+    catalog: &PlateCatalog,
+) -> Result<TreeShaken, Vec<VerifyFailure>> {
+    let mut failures = Vec::new();
+    let mut queue: VecDeque<CallEdge> = VecDeque::new();
+    let mut visited_edges: BTreeSet<(String, Option<BTreeSet<Effect>>)> = BTreeSet::new();
+    let mut emitted: BTreeSet<String> = BTreeSet::new();
     let mut imported_fns = Vec::new();
     let mut imported_names = Vec::new();
     let mut imported_structs: BTreeMap<String, StructDef> = BTreeMap::new();
 
-    while let Some(qname) = queue.pop_front() {
-        let Some((ns, fname)) = qname.rsplit_once("::") else {
+    enqueue_root_callees(module, catalog, &mut queue, &mut failures);
+
+    while let Some(edge) = queue.pop_front() {
+        if !visited_edges.insert((edge.qname.clone(), edge.allow.clone())) {
+            continue;
+        }
+        let Some((ns, fname)) = edge.qname.rsplit_once("::") else {
             continue;
         };
-        let Some(bound) = member_map.get(ns) else {
-            failures.push(dep_fail(format!(
-                "unresolved qualified call '{qname}': module '{ns}' is not provided by any declared dependency plate"
-            )));
-            continue;
-        };
-        let Some(raw_fn) = bound
-            .member
-            .module
-            .functions
-            .iter()
-            .find(|f| f.name == fname)
+        let Some(member) = catalog
+            .plates
+            .get(&edge.plate_name)
+            .and_then(|p| p.members.get(ns))
         else {
             failures.push(dep_fail(format!(
+                "unresolved qualified call '{}': module '{ns}' not found in plate '{}'",
+                edge.qname, edge.plate_name
+            )));
+            continue;
+        };
+        let Some(raw_fn) = member.module.functions.iter().find(|f| f.name == fname) else {
+            failures.push(dep_fail(format!(
                 "function '{fname}' not found in dependency module '{ns}' (plate '{}')",
-                bound.plate_name
+                edge.plate_name
             )));
             continue;
         };
 
-        check_attenuation(&qname, raw_fn, bound, &mut failures);
-        let struct_map = import_member_structs(ns, &bound.member.module, &mut imported_structs);
+        check_attenuation(
+            &edge.qname,
+            raw_fn,
+            &edge.plate_name,
+            edge.allow.as_ref(),
+            &mut failures,
+        );
+        let struct_map = import_member_structs(ns, &member.module, &mut imported_structs);
         let mut linked_fn = rewrite_dep_function(raw_fn, ns, &struct_map);
-        overlay_dep_spec_contracts(bound.member, fname, &mut linked_fn);
+        overlay_dep_spec_contracts(member, fname, &mut linked_fn);
 
         for callee in collect_fn_callees(&linked_fn) {
-            if callee.contains("::") && seen.insert(callee.clone()) {
-                queue.push_back(callee);
+            let Some((callee_ns, _)) = callee.rsplit_once("::") else {
+                continue;
+            };
+            if let Some((target_plate, target_allow)) =
+                catalog.resolve_callee(&edge.plate_name, member, edge.allow.as_ref(), callee_ns)
+            {
+                queue.push_back(CallEdge {
+                    qname: callee,
+                    plate_name: target_plate,
+                    allow: target_allow,
+                });
+            } else {
+                failures.push(dep_fail(format!(
+                    "unresolved transitive call '{callee}' from '{}': module '{callee_ns}' is not declared in '{ns}' dependencies",
+                    edge.qname
+                )));
             }
         }
-        imported_names.push(qname);
-        imported_fns.push(linked_fn);
+
+        if emitted.insert(edge.qname.clone()) {
+            imported_names.push(edge.qname);
+            imported_fns.push(linked_fn);
+        }
     }
 
     if failures.is_empty() {
@@ -192,15 +329,15 @@ fn tree_shake_dependencies(
 fn check_attenuation(
     qname: &str,
     raw_fn: &Function,
-    bound: &BoundMember<'_>,
+    plate_name: &str,
+    allow: Option<&BTreeSet<Effect>>,
     failures: &mut Vec<VerifyFailure>,
 ) {
-    if let Some(allowed) = bound.allow {
+    if let Some(allowed) = allow {
         for &eff in &raw_fn.effects {
             if !allowed.contains(&eff) {
                 failures.push(dep_fail(format!(
-                    "capability attenuation violation: '{qname}' requires '{eff}', which is not permitted by dependency '{}' (allow: {})",
-                    bound.plate_name,
+                    "capability attenuation violation: '{qname}' requires '{eff}', which is not permitted by dependency '{plate_name}' (allow: {})",
                     format_effects(allowed)
                 )));
             }
