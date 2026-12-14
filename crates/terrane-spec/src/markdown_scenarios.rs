@@ -1,13 +1,15 @@
 //! Markdown example table and `### Fuzz` scenario parsers for `.trnspec.md`.
 
-use crate::ast::{ExportSpec, PropertyScenario, Scenario, TypedCallScenario};
+use crate::ast::{CaseValue, ExportSpec, PropertyScenario, Scenario, TypedCallScenario};
 use crate::expr_parser::parse_inline_expr;
 use crate::markdown::is_valid_ident;
+use crate::markdown_cases::parse_seed_or_const;
 use crate::markdown_helpers::{extract_code_or_rest, md_err, parse_u64_num};
 use crate::markdown_values::{
-    parse_int_literal, parse_stdout_cell, parse_typed_val, split_table_cells,
+    parse_case_value, parse_int_or_const, parse_stdout_case_value, split_table_cells,
 };
 use crate::parser::SpecParseError;
+use std::collections::BTreeMap;
 use terrane_ir::Expr;
 use terrane_wasm::TypedVal;
 
@@ -121,6 +123,7 @@ pub(crate) fn parse_table_row(
     line_no: usize,
     exp: &ExportSpec,
     schema: &TableSchema,
+    consts: &BTreeMap<String, TypedVal>,
 ) -> Result<Scenario, SpecParseError> {
     let cols = split_table_cells(line, line_no)?;
     if cols.len() != schema.columns.len() {
@@ -134,7 +137,7 @@ pub(crate) fn parse_table_row(
             ),
         ));
     }
-    let mut args: Vec<TypedVal> = vec![TypedVal::Unit; exp.params.len()];
+    let mut args: Vec<CaseValue> = vec![CaseValue::Val(TypedVal::Unit); exp.params.len()];
     let mut expected_return = None;
     let mut expected_stdout = None;
     let mut seed = None;
@@ -142,22 +145,23 @@ pub(crate) fn parse_table_row(
     for (cell, kind) in cols.iter().zip(schema.columns.iter()) {
         match *kind {
             TableCol::Param(idx) => {
-                args[idx] = parse_typed_val(cell, line_no)?;
+                args[idx] = parse_case_value(cell, line_no, consts)?;
             }
             TableCol::Seed => {
-                seed = Some(parse_u64_num(cell.trim().trim_matches('`'), line_no)?);
+                seed = Some(parse_seed_or_const(cell, line_no, consts)?);
             }
             TableCol::Returns => {
-                expected_return = Some(parse_typed_val(cell, line_no)?);
+                expected_return = Some(parse_case_value(cell, line_no, consts)?);
             }
             TableCol::Stdout => {
-                expected_stdout = Some(parse_stdout_cell(cell, line_no)?);
+                expected_stdout = Some(parse_stdout_case_value(cell, line_no, consts)?);
             }
         }
     }
 
     Ok(Scenario::TypedCall(TypedCallScenario {
         callee: exp.name.clone(),
+        label: None,
         args,
         expected_return,
         expected_stdout,
@@ -165,14 +169,19 @@ pub(crate) fn parse_table_row(
     }))
 }
 
-fn parse_i64_cell(raw: &str, line_no: usize) -> Result<i64, SpecParseError> {
-    parse_int_literal(raw)
+fn parse_i64_cell(
+    raw: &str,
+    line_no: usize,
+    consts: &BTreeMap<String, TypedVal>,
+) -> Result<i64, SpecParseError> {
+    parse_int_or_const(raw, consts)
         .ok_or_else(|| md_err(line_no, format!("invalid integer '{raw}' in example table")))
 }
 
 pub(crate) fn parse_fuzz_heading(
     heading: &str,
     line_no: usize,
+    consts: &BTreeMap<String, TypedVal>,
 ) -> Result<FuzzHeader, SpecParseError> {
     let Some(open) = heading.find('(') else {
         return Err(md_err(
@@ -215,13 +224,13 @@ pub(crate) fn parse_fuzz_heading(
     }
 
     let (lo, hi) = if range_tokens.len() == 3 && range_tokens[1].eq_ignore_ascii_case("in") {
-        parse_range_token(range_tokens[2].trim_matches('`'), line_no)?
+        parse_range_token(range_tokens[2].trim_matches('`'), line_no, consts)?
     } else if range_tokens.len() == 5
         && range_tokens[1].eq_ignore_ascii_case("from")
         && range_tokens[3].eq_ignore_ascii_case("to")
     {
-        let lo = parse_i64_cell(range_tokens[2], line_no)?;
-        let hi = parse_i64_cell(range_tokens[4], line_no)?;
+        let lo = parse_i64_cell(range_tokens[2], line_no, consts)?;
+        let hi = parse_i64_cell(range_tokens[4], line_no, consts)?;
         (lo, hi)
     } else {
         return Err(md_err(
@@ -242,14 +251,18 @@ pub(crate) fn parse_fuzz_heading(
     })
 }
 
-fn parse_range_token(raw: &str, line_no: usize) -> Result<(i64, i64), SpecParseError> {
+fn parse_range_token(
+    raw: &str,
+    line_no: usize,
+    consts: &BTreeMap<String, TypedVal>,
+) -> Result<(i64, i64), SpecParseError> {
     if let Some((a, b)) = raw.split_once("..=") {
-        let lo = parse_i64_cell(a, line_no)?;
-        let hi = parse_i64_cell(b, line_no)?;
+        let lo = parse_i64_cell(a, line_no, consts)?;
+        let hi = parse_i64_cell(b, line_no, consts)?;
         Ok((lo, hi))
     } else if let Some((a, b)) = raw.split_once("..") {
-        let lo = parse_i64_cell(a, line_no)?;
-        let hi_excl = parse_i64_cell(b, line_no)?;
+        let lo = parse_i64_cell(a, line_no, consts)?;
+        let hi_excl = parse_i64_cell(b, line_no, consts)?;
         let hi = hi_excl
             .checked_sub(1)
             .ok_or_else(|| md_err(line_no, "range upper bound underflow"))?;

@@ -137,48 +137,33 @@ pub fn verify_module_against_spec(
     }
 
     // 5. Wasm emission + binary size budget.
-    let wasm = match emit_wasm(&effective_module) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            failures.push(VerifyFailure {
-                stage: "wasm".to_owned(),
-                message: e.to_string(),
-                witness: None,
-            });
-            return VerifyReport {
-                spec: spec.name.clone(),
-                module: module.name.clone(),
-                passed: false,
-                obligations_proved,
-                obligations_total,
-                scenarios_passed: 0,
-                wasm_bytes: None,
-                peak_fuel: 0,
-                peak_arena_bytes: 0,
-                failures,
-            };
-        }
+    let Some(wasm) = emit_and_check_wasm_budget(&effective_module, spec, &mut failures) else {
+        return VerifyReport {
+            spec: spec.name.clone(),
+            module: module.name.clone(),
+            passed: false,
+            obligations_proved,
+            obligations_total,
+            scenarios_passed: 0,
+            wasm_bytes: None,
+            peak_fuel: 0,
+            peak_arena_bytes: 0,
+            failures,
+        };
     };
 
-    if let Some(max_bytes) = spec.budget.max_wasm_bytes
-        && wasm.len() > max_bytes
-    {
-        failures.push(VerifyFailure {
-            stage: "budget".to_owned(),
-            message: format!(
-                "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max_bytes}",
-                wasm.len()
-            ),
-            witness: None,
-        });
-    }
-
     // 6. Deterministic scenarios, seeded properties & fuel/arena budgets.
+    let fixture_roots: Vec<PathBuf> = cfg
+        .plate_search_roots
+        .iter()
+        .map(|(_, src_root)| src_root.clone())
+        .collect();
     let metrics = run_all_scenarios(
         spec,
         &effective_module,
         &wasm,
         cfg.property_seed,
+        &fixture_roots,
         &mut failures,
     );
 
@@ -194,6 +179,37 @@ pub fn verify_module_against_spec(
         peak_arena_bytes: metrics.peak_arena_bytes,
         failures,
     }
+}
+
+fn emit_and_check_wasm_budget(
+    effective_module: &Module,
+    spec: &Spec,
+    failures: &mut Vec<VerifyFailure>,
+) -> Option<Vec<u8>> {
+    let wasm = match emit_wasm(effective_module) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            failures.push(VerifyFailure {
+                stage: "wasm".to_owned(),
+                message: e.to_string(),
+                witness: None,
+            });
+            return None;
+        }
+    };
+    if let Some(max_bytes) = spec.budget.max_wasm_bytes
+        && wasm.len() > max_bytes
+    {
+        failures.push(VerifyFailure {
+            stage: "budget".to_owned(),
+            message: format!(
+                "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max_bytes}",
+                wasm.len()
+            ),
+            witness: None,
+        });
+    }
+    Some(wasm)
 }
 
 fn run_static_check(module: &Module, failures: &mut Vec<VerifyFailure>) -> bool {

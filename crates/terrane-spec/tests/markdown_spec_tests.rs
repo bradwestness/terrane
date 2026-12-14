@@ -298,3 +298,159 @@ fn markdown_spec_verifies_rich_typed_tables_structs_enums_bufs_bytes_seed_stdout
         "expected stdout mismatch failure, got: {bad_rep:#?}"
     );
 }
+
+#[test]
+fn markdown_spec_supports_constants_multiline_cases_and_safe_file_fixtures() {
+    let tmp =
+        std::env::temp_dir().join(format!("terrane_spec_fixture_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("mkdir tmp");
+    std::fs::write(tmp.join("sample.txt"), b"one two\nthree four\n").expect("write fixture");
+
+    let md = r#"
+# const_case_demo
+
+## Permissions
+- Only: `alloc`
+
+## Constants
+- `MAX_N = 10`
+- `BASE_WORD`: `"hello"`
+- `KV_PAIR`: `"a=b"`
+
+## Limits
+- Wasm size: <= 4 KB
+- Memory: <= 16 KB
+- Fuel: <= 10,000
+
+## `double_clamped(n: int) -> int`
+- Given `0 <= n <= MAX_N`
+- Returns `0 <= result <= 20`
+
+### Examples
+| n | returns |
+| --- | --- |
+| MAX_N | 20 |
+
+### Fuzz (5 runs, `n` in `0..=MAX_N`)
+- `double_clamped(n)` == `n * 2`
+
+## `byte_len(src: bytes) -> int`
+- Returns `result == len(src)`
+
+### Examples
+| src | returns |
+| --- | --- |
+| BASE_WORD | 5 |
+| KV_PAIR | 3 |
+| @file("sample.txt") | 19 |
+
+### Case: multiline fenced input
+- `src`:
+```text
+line 1
+line 2
+```
+- `returns`: `13`
+"#;
+
+    let trn = r"(module const_case_demo
+      (fn double_clamped
+        (params (val n i64))
+        (eff)
+        (req (and (ge n 0) (le n 10)))
+        (ens (and (ge result 0) (le result 20)))
+        (ret i64)
+        (body (ret (mul n 2))))
+      (fn byte_len
+        (params (ref src bytes))
+        (eff)
+        (ens (eq result (len src)))
+        (ret i64)
+        (body (ret (len src)))))";
+
+    let spec = parse_spec(md).expect("parse const/case spec");
+    let module = parse_module(trn).expect("parse module");
+    let cfg = VerifyConfig {
+        plate_search_roots: vec![(tmp.clone(), tmp.clone())],
+        ..VerifyConfig::default()
+    };
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(
+        report.passed,
+        "expected constants/case/fixture spec to pass: {report:#?}"
+    );
+    assert!(report.scenarios_passed >= 6);
+}
+
+#[test]
+fn markdown_spec_rejects_unsafe_file_fixtures() {
+    let trn = r"(module bad_file
+      (fn byte_len
+        (params (ref src bytes))
+        (eff)
+        (ens (eq result (len src)))
+        (ret i64)
+        (body (ret (len src)))))";
+    let module = parse_module(trn).expect("parse module");
+
+    // Path traversal and absolute paths in @file(...) must be rejected at parse time.
+    let bad_traversal = r#"
+# bad_file
+## `byte_len(src: bytes) -> int`
+### Examples
+| src | returns |
+| --- | --- |
+| @file("../secret.txt") | 0 |
+"#;
+    assert!(parse_spec(bad_traversal).is_err());
+
+    let bad_abs = r#"
+# bad_abs
+## `byte_len(src: bytes) -> int`
+### Examples
+| src | returns |
+| --- | --- |
+| @file("/etc/passwd") | 0 |
+"#;
+    assert!(parse_spec(bad_abs).is_err());
+
+    #[cfg(unix)]
+    {
+        let outer = std::env::temp_dir().join(format!("terrane_spec_outer_{}", std::process::id()));
+        let inner = std::env::temp_dir().join(format!("terrane_spec_inner_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outer);
+        let _ = std::fs::remove_dir_all(&inner);
+        std::fs::create_dir_all(&outer).expect("mkdir outer");
+        std::fs::create_dir_all(&inner).expect("mkdir inner");
+        std::fs::write(outer.join("secret.txt"), b"topsecret").expect("write secret");
+        std::os::unix::fs::symlink(outer.join("secret.txt"), inner.join("escape.txt"))
+            .expect("create symlink");
+
+        let sym_md = r#"
+# sym_escape
+## `byte_len(src: bytes) -> int`
+### Examples
+| src | returns |
+| --- | --- |
+| @file("escape.txt") | 9 |
+"#;
+        let sym_spec = parse_spec(sym_md).expect("parse symlink spec");
+        let sym_cfg = VerifyConfig {
+            plate_search_roots: vec![(inner.clone(), inner.clone())],
+            ..VerifyConfig::default()
+        };
+        let sym_rep = verify_module_against_spec(&sym_spec, &module, &sym_cfg);
+        let _ = std::fs::remove_dir_all(&outer);
+        let _ = std::fs::remove_dir_all(&inner);
+        assert!(!sym_rep.passed, "expected symlink escape to be rejected");
+        assert!(
+            sym_rep
+                .failures
+                .iter()
+                .any(|f| f.message.contains("outside fixture root")),
+            "expected outside-root error, got: {sym_rep:#?}"
+        );
+    }
+}

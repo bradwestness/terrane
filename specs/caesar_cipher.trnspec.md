@@ -22,6 +22,19 @@ proved 100% bounds-safe by Z3.
 | "abc XYZ 123" | 1 | "bcd YZA 123" |
 | "" | 5 | "" |
 
+### Case: multiline ROT13
+- `shift`: `13`
+- `src`:
+```text
+Hello, Terrane!
+Line two: 123.
+```
+- `returns`:
+```text
+Uryyb, Greenar!
+Yvar gjb: 123.
+```
+
 ## `count_words(src: bytes) -> int`
 - Returns `>= 0`
 

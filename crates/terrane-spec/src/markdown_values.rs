@@ -1,8 +1,11 @@
 //! Quote- and escape-aware Markdown table splitter and typed value parser for `.trnspec.md`.
 
+use crate::ast::CaseValue;
 use crate::markdown::is_valid_ident;
 use crate::markdown_helpers::md_err;
 use crate::parser::SpecParseError;
+use std::collections::BTreeMap;
+use std::path::{Component, Path};
 use terrane_wasm::TypedVal;
 
 /// Splits a Markdown table row `| a | b | c |` into trimmed cell strings while respecting
@@ -80,17 +83,101 @@ pub(crate) fn split_table_cells(line: &str, line_no: usize) -> Result<Vec<String
     Ok(cells)
 }
 
-/// Parses a single `.trnspec.md` example cell into a [`TypedVal`].
-///
-/// Supported forms:
-/// - `"..."` / `b"..."` → `Bytes` (with `\n`, `\r`, `\t`, `\\`, `\"`, `\0`, `\xNN`)
-/// - `[v0, v1, ...]` → `Buf` (`i64` slice)
-/// - `true` / `false` → `Bool`
-/// - `unit` → `Unit`
-/// - decimal or `0x`/`-0x` hex integer (with optional `_`/`,` separators) → `I64`
-/// - `Variant` or `Variant(a, b, ...)` → `Enum`
-/// - `{ k: v, ... }` or `StructName { k: v, ... }` → `Struct`
-pub(crate) fn parse_typed_val(raw: &str, line_no: usize) -> Result<TypedVal, SpecParseError> {
+/// Parses a single `.trnspec.md` value cell or `### Case` field value, supporting `@file("...")`
+/// relative fixture paths and spec-level `## Constants` substitution.
+pub(crate) fn parse_case_value(
+    raw: &str,
+    line_no: usize,
+    consts: &BTreeMap<String, TypedVal>,
+) -> Result<CaseValue, SpecParseError> {
+    let s = strip_outer_backticks(raw.trim());
+    if let Some(rel) = parse_file_ref(s, line_no)? {
+        return Ok(CaseValue::FileBytes(rel));
+    }
+    parse_typed_val_with_consts(s, line_no, consts).map(CaseValue::Val)
+}
+
+/// Parses a `stdout` assertion cell: `"..."`, `@file("...")`, or a `bytes` spec constant.
+pub(crate) fn parse_stdout_case_value(
+    raw: &str,
+    line_no: usize,
+    consts: &BTreeMap<String, TypedVal>,
+) -> Result<CaseValue, SpecParseError> {
+    let s = strip_outer_backticks(raw.trim());
+    if let Some(rel) = parse_file_ref(s, line_no)? {
+        return Ok(CaseValue::FileBytes(rel));
+    }
+    if let Some(val) = consts.get(s) {
+        if let TypedVal::Bytes(b) = val {
+            if std::str::from_utf8(b).is_err() {
+                return Err(md_err(
+                    line_no,
+                    format!("constant '{s}' contains invalid UTF-8 for stdout"),
+                ));
+            }
+            return Ok(CaseValue::Val(val.clone()));
+        }
+        return Err(md_err(
+            line_no,
+            format!("stdout constant '{s}' must be a string/bytes constant"),
+        ));
+    }
+    let Some(rest) = s.strip_prefix('"') else {
+        return Err(md_err(
+            line_no,
+            format!(
+                "stdout cell must be a quoted string literal, constant, or @file(...), got '{raw}'"
+            ),
+        ));
+    };
+    let bytes = parse_byte_string(rest, line_no)?;
+    if std::str::from_utf8(&bytes).is_err() {
+        return Err(md_err(line_no, "stdout cell contains invalid UTF-8 bytes"));
+    }
+    Ok(CaseValue::Val(TypedVal::Bytes(bytes)))
+}
+
+fn parse_file_ref(s: &str, line_no: usize) -> Result<Option<String>, SpecParseError> {
+    let Some(rest) = s.strip_prefix("@file(") else {
+        return Ok(None);
+    };
+    let Some(inner) = rest.strip_suffix(')') else {
+        return Err(md_err(line_no, "unclosed '@file(...)' fixture reference"));
+    };
+    let trimmed = inner.trim();
+    let Some(after_q) = trimmed.strip_prefix('"') else {
+        return Err(md_err(
+            line_no,
+            "@file(...) path must be a quoted relative string",
+        ));
+    };
+    let bytes = parse_byte_string(after_q, line_no)?;
+    let rel = String::from_utf8(bytes)
+        .map_err(|_| md_err(line_no, "@file(...) path must be valid UTF-8"))?;
+    let path = Path::new(&rel);
+    if rel.is_empty()
+        || path.is_absolute()
+        || path.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(md_err(
+            line_no,
+            format!("@file('{rel}') must be a safe relative path without '..'"),
+        ));
+    }
+    Ok(Some(rel))
+}
+
+/// Parses a single `.trnspec.md` example cell into a [`TypedVal`], resolving `## Constants`.
+pub(crate) fn parse_typed_val_with_consts(
+    raw: &str,
+    line_no: usize,
+    consts: &BTreeMap<String, TypedVal>,
+) -> Result<TypedVal, SpecParseError> {
     let s = strip_outer_backticks(raw.trim());
     if s.is_empty() {
         return Err(md_err(line_no, "empty value cell in example table"));
@@ -102,7 +189,7 @@ pub(crate) fn parse_typed_val(raw: &str, line_no: usize) -> Result<TypedVal, Spe
         return parse_byte_string(rest, line_no).map(TypedVal::Bytes);
     }
     if let Some(inner) = s.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
-        return parse_buf_literal(inner, line_no).map(TypedVal::Buf);
+        return parse_buf_literal(inner, line_no, consts).map(TypedVal::Buf);
     }
     if s == "true" {
         return Ok(TypedVal::Bool(true));
@@ -116,13 +203,16 @@ pub(crate) fn parse_typed_val(raw: &str, line_no: usize) -> Result<TypedVal, Spe
     if let Some(v) = parse_int_literal(s) {
         return Ok(TypedVal::I64(v));
     }
+    if let Some(cval) = consts.get(s) {
+        return Ok(cval.clone());
+    }
     if s.ends_with('}')
         && let Some(brace) = s.find('{')
     {
-        return parse_struct_literal(s, brace, line_no);
+        return parse_struct_literal(s, brace, line_no, consts);
     }
     if s.starts_with(|c: char| c.is_ascii_uppercase()) {
-        return parse_enum_literal(s, line_no);
+        return parse_enum_literal(s, line_no, consts);
     }
     Err(md_err(
         line_no,
@@ -130,18 +220,16 @@ pub(crate) fn parse_typed_val(raw: &str, line_no: usize) -> Result<TypedVal, Spe
     ))
 }
 
-/// Parses a quoted UTF-8 string cell for a `stdout` assertion column.
-pub(crate) fn parse_stdout_cell(raw: &str, line_no: usize) -> Result<String, SpecParseError> {
+/// Parses an integer literal or an `I64` spec constant.
+pub(crate) fn parse_int_or_const(raw: &str, consts: &BTreeMap<String, TypedVal>) -> Option<i64> {
     let s = strip_outer_backticks(raw.trim());
-    let Some(rest) = s.strip_prefix('"') else {
-        return Err(md_err(
-            line_no,
-            format!("stdout cell must be a quoted string literal, got '{raw}'"),
-        ));
-    };
-    let bytes = parse_byte_string(rest, line_no)?;
-    String::from_utf8(bytes)
-        .map_err(|_| md_err(line_no, "stdout cell contains invalid UTF-8 bytes"))
+    if let Some(v) = parse_int_literal(s) {
+        return Some(v);
+    }
+    if let Some(TypedVal::I64(v)) = consts.get(s) {
+        return Some(*v);
+    }
+    None
 }
 
 /// Parses a signed 64-bit integer in decimal or `0x`/`0X` hex (ignoring `_` and `,`).
@@ -236,7 +324,11 @@ fn parse_byte_string(after_open_quote: &str, line_no: usize) -> Result<Vec<u8>, 
     Ok(out)
 }
 
-fn parse_buf_literal(inner: &str, line_no: usize) -> Result<Vec<i64>, SpecParseError> {
+fn parse_buf_literal(
+    inner: &str,
+    line_no: usize,
+    consts: &BTreeMap<String, TypedVal>,
+) -> Result<Vec<i64>, SpecParseError> {
     let trimmed = inner.trim();
     if trimmed.is_empty() {
         return Ok(Vec::new());
@@ -244,7 +336,7 @@ fn parse_buf_literal(inner: &str, line_no: usize) -> Result<Vec<i64>, SpecParseE
     let items = split_top_level(trimmed, ',', line_no)?;
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        let v = parse_int_literal(&item).ok_or_else(|| {
+        let v = parse_int_or_const(&item, consts).ok_or_else(|| {
             md_err(
                 line_no,
                 format!("invalid integer '{item}' inside buf literal '[...]'"),
@@ -259,6 +351,7 @@ fn parse_struct_literal(
     s: &str,
     brace_idx: usize,
     line_no: usize,
+    consts: &BTreeMap<String, TypedVal>,
 ) -> Result<TypedVal, SpecParseError> {
     let prefix = s[..brace_idx].trim();
     let name = if prefix.is_empty() {
@@ -288,13 +381,20 @@ fn parse_struct_literal(
                     format!("invalid struct field name '{fname}'"),
                 ));
             }
-            fields.push((fname.to_owned(), parse_typed_val(v.trim(), line_no)?));
+            fields.push((
+                fname.to_owned(),
+                parse_typed_val_with_consts(v.trim(), line_no, consts)?,
+            ));
         }
     }
     Ok(TypedVal::Struct { name, fields })
 }
 
-fn parse_enum_literal(s: &str, line_no: usize) -> Result<TypedVal, SpecParseError> {
+fn parse_enum_literal(
+    s: &str,
+    line_no: usize,
+    consts: &BTreeMap<String, TypedVal>,
+) -> Result<TypedVal, SpecParseError> {
     if let Some(open) = s.find('(') {
         if !s.ends_with(')') {
             return Err(md_err(line_no, format!("unclosed '(' in enum value '{s}'")));
@@ -312,7 +412,7 @@ fn parse_enum_literal(s: &str, line_no: usize) -> Result<TypedVal, SpecParseErro
         } else {
             split_top_level(inner, ',', line_no)?
                 .into_iter()
-                .map(|part| parse_typed_val(&part, line_no))
+                .map(|part| parse_typed_val_with_consts(&part, line_no, consts))
                 .collect::<Result<Vec<_>, _>>()?
         };
         Ok(TypedVal::Enum {

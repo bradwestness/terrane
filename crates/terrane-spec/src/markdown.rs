@@ -5,6 +5,7 @@
 //! properties into the exact same canonical [`Spec`] AST used by `.trnspec`.
 
 use crate::ast::{Budget, CapabilityPolicy, DepSpec, ExportSpec, PropertyScenario, Scenario, Spec};
+use crate::markdown_cases::{CaseBuilder, parse_const_bullet, substitute_expr_consts};
 use crate::markdown_helpers::{
     apply_limit_bullet, apply_permission_bullet, md_err, parse_contract_bullet, parse_dep_bullet,
     parse_export_heading,
@@ -14,13 +15,15 @@ use crate::markdown_scenarios::{
     parse_table_row,
 };
 use crate::parser::SpecParseError;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use terrane_wasm::TypedVal;
 
 #[derive(Debug, Clone)]
 enum Section {
     Preamble,
     Permissions,
     Dependencies,
+    Constants,
     Limits,
     Export { idx: usize, sub: ExportSub },
 }
@@ -32,6 +35,7 @@ enum ExportSub {
         schema: Option<TableSchema>,
         sep_seen: bool,
     },
+    Case(Box<CaseBuilder>),
     Fuzz(FuzzHeader),
 }
 
@@ -42,6 +46,7 @@ struct MdParser {
     seen_sections: BTreeSet<&'static str>,
     deps: Vec<DepSpec>,
     seen_deps: BTreeSet<String>,
+    constants: BTreeMap<String, TypedVal>,
     budget: Budget,
     seen_budget_fields: BTreeSet<&'static str>,
     exports: Vec<ExportSpec>,
@@ -60,6 +65,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         seen_sections: BTreeSet::new(),
         deps: Vec::new(),
         seen_deps: BTreeSet::new(),
+        constants: BTreeMap::new(),
         budget: Budget::default(),
         seen_budget_fields: BTreeSet::new(),
         exports: Vec::new(),
@@ -73,14 +79,20 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         let line_no = zero_idx + 1;
         let line = raw_line.trim();
         if line.starts_with("```") {
-            fence_start_line = if fence_start_line.is_some() {
-                None
+            if fence_start_line.is_some() {
+                fence_start_line = None;
+                parser.handle_fence_close(line_no)?;
             } else {
-                Some(line_no)
-            };
+                fence_start_line = Some(line_no);
+                parser.handle_fence_open();
+            }
             continue;
         }
-        if fence_start_line.is_some() || line.is_empty() {
+        if fence_start_line.is_some() {
+            parser.handle_fence_line(raw_line);
+            continue;
+        }
+        if line.is_empty() {
             continue;
         }
         parser.process_line(line, line_no)?;
@@ -89,6 +101,8 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     if let Some(open_line) = fence_start_line {
         return Err(md_err(open_line, "unclosed fenced code block '```'"));
     }
+    parser.flush_active_case()?;
+    parser.resolve_constants();
 
     let spec_name = parser
         .name
@@ -99,6 +113,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         version: "v1".to_owned(),
         capabilities: parser.capabilities,
         deps: parser.deps,
+        constants: parser.constants,
         exports: parser.exports,
         budget: parser.budget,
         scenarios: parser.scenarios,
@@ -106,14 +121,102 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
 }
 
 impl MdParser {
+    fn handle_fence_open(&mut self) {
+        if let Section::Export {
+            sub: ExportSub::Case(cb),
+            ..
+        } = &mut self.section
+            && cb.wants_fence()
+        {
+            cb.open_fence();
+        }
+    }
+
+    fn handle_fence_line(&mut self, raw_line: &str) {
+        if let Section::Export {
+            sub: ExportSub::Case(cb),
+            ..
+        } = &mut self.section
+            && cb.is_capturing_fence()
+        {
+            cb.push_fence_line(raw_line);
+        }
+    }
+
+    fn handle_fence_close(&mut self, line_no: usize) -> Result<(), SpecParseError> {
+        if let Section::Export {
+            sub: ExportSub::Case(cb),
+            ..
+        } = &mut self.section
+            && cb.is_capturing_fence()
+        {
+            return cb.close_fence(line_no);
+        }
+        Ok(())
+    }
+
+    fn flush_active_case(&mut self) -> Result<(), SpecParseError> {
+        let prev = std::mem::replace(&mut self.section, Section::Preamble);
+        if let Section::Export {
+            idx,
+            sub: ExportSub::Case(cb),
+        } = prev
+        {
+            let scenario = cb.finish(&self.exports[idx])?;
+            self.scenarios.push(Scenario::TypedCall(scenario));
+            self.section = Section::Export {
+                idx,
+                sub: ExportSub::Contracts,
+            };
+        } else {
+            self.section = prev;
+        }
+        Ok(())
+    }
+
+    fn resolve_constants(&mut self) {
+        if self.constants.is_empty() {
+            return;
+        }
+        for exp in &mut self.exports {
+            let mut shadowed: BTreeSet<String> =
+                exp.params.iter().map(|p| p.name.clone()).collect();
+            exp.requires = exp
+                .requires
+                .iter()
+                .map(|e| substitute_expr_consts(e, &self.constants, &shadowed))
+                .collect();
+            shadowed.insert("result".to_owned());
+            exp.ensures = exp
+                .ensures
+                .iter()
+                .map(|e| substitute_expr_consts(e, &self.constants, &shadowed))
+                .collect();
+        }
+        for sc in &mut self.scenarios {
+            if let Scenario::Property(prop) = sc {
+                let shadowed = BTreeSet::from([prop.var.clone()]);
+                prop.args = prop
+                    .args
+                    .iter()
+                    .map(|e| substitute_expr_consts(e, &self.constants, &shadowed))
+                    .collect();
+                prop.expected = substitute_expr_consts(&prop.expected, &self.constants, &shadowed);
+            }
+        }
+    }
+
     fn process_line(&mut self, line: &str, line_no: usize) -> Result<(), SpecParseError> {
         if let Some(title) = line.strip_prefix("# ") {
+            self.flush_active_case()?;
             return self.handle_h1(title, line_no);
         }
         if let Some(h2) = line.strip_prefix("## ") {
+            self.flush_active_case()?;
             return self.handle_h2(h2.trim(), line_no);
         }
         if let Some(h3) = line.strip_prefix("### ") {
+            self.flush_active_case()?;
             return self.handle_h3(h3.trim(), line_no);
         }
         self.handle_body_line(line, line_no)
@@ -150,6 +253,13 @@ impl MdParser {
                 return Err(md_err(line_no, "duplicate '## Dependencies' section"));
             }
             self.section = Section::Dependencies;
+        } else if heading.eq_ignore_ascii_case("constants")
+            || heading.eq_ignore_ascii_case("consts")
+        {
+            if !self.seen_sections.insert("constants") {
+                return Err(md_err(line_no, "duplicate '## Constants' section"));
+            }
+            self.section = Section::Constants;
         } else if heading.eq_ignore_ascii_case("limits")
             || heading.eq_ignore_ascii_case("budget")
             || heading.eq_ignore_ascii_case("budgets")
@@ -192,8 +302,18 @@ impl MdParser {
                 },
             };
             Ok(())
+        } else if heading.eq_ignore_ascii_case("case")
+            || heading.to_ascii_lowercase().starts_with("case:")
+            || heading.to_ascii_lowercase().starts_with("case ")
+        {
+            let param_count = self.exports[idx].params.len();
+            self.section = Section::Export {
+                idx,
+                sub: ExportSub::Case(Box::new(CaseBuilder::new(heading, line_no, param_count))),
+            };
+            Ok(())
         } else if heading.to_ascii_lowercase().starts_with("fuzz") {
-            let fuzz = parse_fuzz_heading(heading, line_no)?;
+            let fuzz = parse_fuzz_heading(heading, line_no, &self.constants)?;
             self.section = Section::Export {
                 idx,
                 sub: ExportSub::Fuzz(fuzz),
@@ -203,7 +323,7 @@ impl MdParser {
             Err(md_err(
                 line_no,
                 format!(
-                    "unknown subsection '### {heading}'; expected '### Examples' or '### Fuzz (...)'"
+                    "unknown subsection '### {heading}'; expected '### Examples', '### Case', or '### Fuzz (...)'"
                 ),
             ))
         }
@@ -236,6 +356,12 @@ impl MdParser {
                 }
                 Ok(())
             }
+            Section::Constants => {
+                if let Some(bullet) = strip_bullet(line) {
+                    parse_const_bullet(bullet, line_no, &mut self.constants)?;
+                }
+                Ok(())
+            }
             Section::Limits => {
                 if let Some(bullet) = strip_bullet(line) {
                     apply_limit_bullet(
@@ -247,51 +373,71 @@ impl MdParser {
                 }
                 Ok(())
             }
-            Section::Export { idx, sub } => {
-                let exp = &mut self.exports[*idx];
-                match sub {
-                    ExportSub::Contracts => {
-                        if let Some(bullet) = strip_bullet(line) {
-                            parse_contract_bullet(bullet, line_no, exp)?;
-                        }
-                        Ok(())
-                    }
-                    ExportSub::Examples { schema, sep_seen } => {
-                        if strip_bullet(line).is_some() {
-                            return Err(md_err(
+            Section::Export { .. } => self.handle_export_body_line(line, line_no),
+        }
+    }
+
+    fn handle_export_body_line(
+        &mut self,
+        line: &str,
+        line_no: usize,
+    ) -> Result<(), SpecParseError> {
+        let Section::Export { idx, sub } = &mut self.section else {
+            return Ok(());
+        };
+        let exp = &mut self.exports[*idx];
+        match sub {
+            ExportSub::Contracts => {
+                if let Some(bullet) = strip_bullet(line) {
+                    parse_contract_bullet(bullet, line_no, exp)?;
+                }
+                Ok(())
+            }
+            ExportSub::Examples { schema, sep_seen } => {
+                if strip_bullet(line).is_some() {
+                    return Err(md_err(
+                        line_no,
+                        "unexpected bullet under '### Examples'; use a Markdown table '| col | returns |'",
+                    ));
+                }
+                if line.starts_with('|') {
+                    if let Some(tbl_schema) = schema.as_ref() {
+                        if *sep_seen {
+                            self.scenarios.push(parse_table_row(
+                                line,
                                 line_no,
-                                "unexpected bullet under '### Examples'; use a Markdown table '| col | returns |'",
-                            ));
-                        }
-                        if line.starts_with('|') {
-                            if let Some(tbl_schema) = schema.as_ref() {
-                                if *sep_seen {
-                                    self.scenarios
-                                        .push(parse_table_row(line, line_no, exp, tbl_schema)?);
-                                } else {
-                                    if !is_table_separator(line) {
-                                        return Err(md_err(
-                                            line_no,
-                                            "expected Markdown table separator row (| --- | ... |)",
-                                        ));
-                                    }
-                                    *sep_seen = true;
-                                }
-                            } else {
-                                *schema = Some(parse_table_header(line, line_no, exp)?);
+                                exp,
+                                tbl_schema,
+                                &self.constants,
+                            )?);
+                        } else {
+                            if !is_table_separator(line) {
+                                return Err(md_err(
+                                    line_no,
+                                    "expected Markdown table separator row (| --- | ... |)",
+                                ));
                             }
+                            *sep_seen = true;
                         }
-                        Ok(())
-                    }
-                    ExportSub::Fuzz(fuzz) => {
-                        if let Some(bullet) = strip_bullet(line) {
-                            let prop: PropertyScenario =
-                                parse_fuzz_bullet(bullet, line_no, fuzz, &exp.name)?;
-                            self.scenarios.push(Scenario::Property(prop));
-                        }
-                        Ok(())
+                    } else {
+                        *schema = Some(parse_table_header(line, line_no, exp)?);
                     }
                 }
+                Ok(())
+            }
+            ExportSub::Case(cb) => {
+                if let Some(bullet) = strip_bullet(line) {
+                    cb.handle_bullet(bullet, line_no, exp, &self.constants)?;
+                }
+                Ok(())
+            }
+            ExportSub::Fuzz(fuzz) => {
+                if let Some(bullet) = strip_bullet(line) {
+                    let prop: PropertyScenario =
+                        parse_fuzz_bullet(bullet, line_no, fuzz, &exp.name)?;
+                    self.scenarios.push(Scenario::Property(prop));
+                }
+                Ok(())
             }
         }
     }

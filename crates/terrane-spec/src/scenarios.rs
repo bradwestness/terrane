@@ -2,8 +2,10 @@
 
 use crate::ast::{PropertyScenario, Scenario, Spec, TypedCallScenario};
 use crate::eval::eval_i64;
+use crate::markdown_cases::{resolve_case_stdout, resolve_case_value};
 use crate::verify::VerifyFailure;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use terrane_ir::{Module, Type};
 use terrane_wasm::{RunConfig, TypedVal, run_wasm, run_wasm_typed};
 
@@ -18,6 +20,7 @@ pub(crate) fn run_all_scenarios(
     module: &Module,
     wasm: &[u8],
     property_seed: u64,
+    fixture_roots: &[PathBuf],
     failures: &mut Vec<VerifyFailure>,
 ) -> ScenarioMetrics {
     let exec_fuel_limit = spec
@@ -33,6 +36,7 @@ pub(crate) fn run_all_scenarios(
             ..RunConfig::default()
         },
         property_seed,
+        fixture_roots,
         passed: 0,
         peak_fuel: 0,
         peak_arena_bytes: 0,
@@ -72,6 +76,7 @@ struct ScenarioRunner<'a> {
     wasm: &'a [u8],
     run_cfg: RunConfig,
     property_seed: u64,
+    fixture_roots: &'a [PathBuf],
     passed: usize,
     peak_fuel: u64,
     peak_arena_bytes: u32,
@@ -181,12 +186,20 @@ impl ScenarioRunner<'_> {
     }
 
     fn execute_typed_call(&mut self, call: &TypedCallScenario) -> bool {
+        let Some((resolved_args, expected_return, expected_stdout)) =
+            self.resolve_typed_inputs(call)
+        else {
+            return false;
+        };
         let mut cfg = self.run_cfg.clone();
         if let Some(seed) = call.seed {
             cfg.seed = seed;
         }
-        let call_label = format_call_label(&call.callee, &call.args);
-        let res = match run_wasm_typed(self.wasm, self.module, &call.callee, &call.args, &cfg) {
+        let call_label = match &call.label {
+            Some(lbl) => format!("{} [case '{lbl}']", call.callee),
+            None => format_call_label(&call.callee, &resolved_args),
+        };
+        let res = match run_wasm_typed(self.wasm, self.module, &call.callee, &resolved_args, &cfg) {
             Ok(r) => r,
             Err(e) => {
                 self.failures.push(VerifyFailure {
@@ -202,7 +215,7 @@ impl ScenarioRunner<'_> {
         self.peak_arena_bytes = self.peak_arena_bytes.max(res.arena_bytes_used);
 
         let mut ok = true;
-        if let Some(expected_ret) = &call.expected_return {
+        if let Some(expected_ret) = &expected_return {
             let ret_ty = self
                 .module
                 .functions
@@ -221,7 +234,7 @@ impl ScenarioRunner<'_> {
                 ok = false;
             }
         }
-        if let Some(expected_out) = &call.expected_stdout
+        if let Some(expected_out) = &expected_stdout
             && res.stdout != *expected_out
         {
             self.failures.push(VerifyFailure {
@@ -234,27 +247,80 @@ impl ScenarioRunner<'_> {
             });
             ok = false;
         }
+        ok &= self.check_resource_budgets(&call_label, res.fuel_consumed, res.arena_bytes_used);
+        ok
+    }
+
+    fn resolve_typed_inputs(
+        &mut self,
+        call: &TypedCallScenario,
+    ) -> Option<(Vec<TypedVal>, Option<TypedVal>, Option<String>)> {
+        let mut resolved_args = Vec::with_capacity(call.args.len());
+        for a in &call.args {
+            match resolve_case_value(a, self.fixture_roots) {
+                Ok(v) => resolved_args.push(v),
+                Err(msg) => {
+                    self.failures.push(VerifyFailure {
+                        stage: "scenario".to_owned(),
+                        message: format!("{} fixture load failed: {msg}", call.callee),
+                        witness: None,
+                    });
+                    return None;
+                }
+            }
+        }
+        let expected_return = match &call.expected_return {
+            Some(cv) => match resolve_case_value(cv, self.fixture_roots) {
+                Ok(v) => Some(v),
+                Err(msg) => {
+                    self.failures.push(VerifyFailure {
+                        stage: "scenario".to_owned(),
+                        message: format!("{} expected fixture load failed: {msg}", call.callee),
+                        witness: None,
+                    });
+                    return None;
+                }
+            },
+            None => None,
+        };
+        let expected_stdout = match &call.expected_stdout {
+            Some(cv) => match resolve_case_stdout(cv, self.fixture_roots) {
+                Ok(s) => Some(s),
+                Err(msg) => {
+                    self.failures.push(VerifyFailure {
+                        stage: "scenario".to_owned(),
+                        message: format!("{} stdout fixture load failed: {msg}", call.callee),
+                        witness: None,
+                    });
+                    return None;
+                }
+            },
+            None => None,
+        };
+        Some((resolved_args, expected_return, expected_stdout))
+    }
+
+    fn check_resource_budgets(&mut self, label: &str, fuel: u64, arena: u32) -> bool {
+        let mut ok = true;
         if let Some(max_fuel) = self.spec.budget.max_fuel
-            && res.fuel_consumed > max_fuel
+            && fuel > max_fuel
         {
             self.failures.push(VerifyFailure {
                 stage: "budget".to_owned(),
                 message: format!(
-                    "{call_label} consumed {} fuel, exceeding budget max_fuel {max_fuel}",
-                    res.fuel_consumed
+                    "{label} consumed {fuel} fuel, exceeding budget max_fuel {max_fuel}"
                 ),
                 witness: None,
             });
             ok = false;
         }
         if let Some(max_arena) = self.spec.budget.max_arena_bytes
-            && res.arena_bytes_used > max_arena
+            && arena > max_arena
         {
             self.failures.push(VerifyFailure {
                 stage: "budget".to_owned(),
                 message: format!(
-                    "{call_label} used {} arena bytes, exceeding budget max_arena_bytes {max_arena}",
-                    res.arena_bytes_used
+                    "{label} used {arena} arena bytes, exceeding budget max_arena_bytes {max_arena}"
                 ),
                 witness: None,
             });
