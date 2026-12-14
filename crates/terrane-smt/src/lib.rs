@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use terrane_ir::{Module, Span};
 use thiserror::Error;
 
-pub use solver::Z3Config;
+pub use solver::{SmtQuery, Z3Config, run_z3_query};
 
 /// Errors returned when invoking the external SMT solver.
 #[derive(Debug, Error)]
@@ -82,6 +82,84 @@ pub struct ProofReport {
 /// Generates and verifies all SMT proof obligations for `module` using Z3.
 pub fn prove_module(module: &Module, config: &Z3Config) -> Result<ProofReport, SmtError> {
     let queries = vcgen::generate_module_queries(module);
+    prove_queries(&module.name, queries, config)
+}
+
+/// Parses a `;@@QUERY <fn>|<kind>|<line>:<col>|<witness_csv>` bundle emitted by
+/// `compiler/smt_vcgen.wasm` into executable [`SmtQuery`] items.
+#[must_use]
+pub fn parse_smt_bundle(bundle: &str) -> Vec<SmtQuery> {
+    let mut queries = Vec::new();
+    let mut current: Option<SmtQuery> = None;
+
+    for line in bundle.lines() {
+        if let Some(header) = line.strip_prefix(";@@QUERY ") {
+            if let Some(q) = current.take() {
+                queries.push(q);
+            }
+            let mut parts = header.splitn(4, '|');
+            let function = parts.next().unwrap_or("").to_owned();
+            let kind = parts.next().unwrap_or("").to_owned();
+            let loc = parts.next().unwrap_or("1:1");
+            let mut loc_parts = loc.split(':');
+            let line_no = loc_parts
+                .next()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(1);
+            let col_no = loc_parts
+                .next()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(1);
+            let wit_csv = parts.next().unwrap_or("");
+            let witness_symbols = wit_csv
+                .split(',')
+                .filter_map(|pair| {
+                    let (u, s) = pair.split_once('=')?;
+                    if u.is_empty() || s.is_empty() {
+                        None
+                    } else {
+                        Some((u.to_owned(), s.to_owned()))
+                    }
+                })
+                .collect();
+            let description = format!("{kind} at {line_no}:{col_no}");
+            current = Some(SmtQuery {
+                function,
+                kind,
+                description,
+                span: Span {
+                    line: line_no,
+                    col: col_no,
+                },
+                script: String::new(),
+                witness_symbols,
+            });
+        } else if let Some(q) = current.as_mut() {
+            q.script.push_str(line);
+            q.script.push('\n');
+        }
+    }
+    if let Some(q) = current {
+        queries.push(q);
+    }
+    queries
+}
+
+/// Verifies every SMT-LIB2 obligation in a `;@@QUERY` bundle emitted by `compiler/smt_vcgen.wasm`.
+pub fn prove_smt_bundle(
+    module_name: &str,
+    bundle: &str,
+    config: &Z3Config,
+) -> Result<ProofReport, SmtError> {
+    let queries = parse_smt_bundle(bundle);
+    prove_queries(module_name, queries, config)
+}
+
+fn prove_queries(
+    module_name: &str,
+    queries: Vec<SmtQuery>,
+    config: &Z3Config,
+) -> Result<ProofReport, SmtError> {
     let mut results = Vec::with_capacity(queries.len());
     let mut proved = 0usize;
     let mut failed = 0usize;
@@ -103,7 +181,7 @@ pub fn prove_module(module: &Module, config: &Z3Config) -> Result<ProofReport, S
     }
 
     Ok(ProofReport {
-        module: module.name.clone(),
+        module: module_name.to_owned(),
         all_proved: failed == 0,
         total: results.len(),
         proved,

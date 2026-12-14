@@ -3,8 +3,7 @@
 Forward-looking priorities for **Terrane** on the path to full self-hosting, verified standard libraries, and deterministic async systems. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-- **Stage 2B — Self-hosted SMT-LIB2 VC generator (`compiler/smt_vcgen.trn` → `terrane-smt.wasm`) & in-browser Z3-in-Wasm proofs:** Emit SMT-LIB2 verification obligations from flat Terrane IR in Terrane itself and wire `z3.wasm` into `terrane.westness.cc` for live client-side formal proofs.
-- **Fixed-layout structs & `memory.copy`:** Typed value `struct` definitions, growable arena buffers, and bulk memory copy for ergonomic AST/IR and standard library modules.
+- **Fixed-layout structs & `memory.copy`:** Typed value `struct` definitions, growable arena buffers (`memory.grow`), and bulk memory copy for ergonomic AST/IR and standard library modules.
 - **Tier 0 & Tier 1 Standard Library (`std/core` + `std/alloc`):** Pure zero-alloc primitives (`utf8`, `slice`, `fmt`, `hash`, `leb128`) and arena-backed containers (`vec`, `byte_buf`, `str_buf`, `map`) governed by `specs/std/_policy.trnspec.md` ceilings (see [Standard Library & Async](docs/Standard-Library-and-Async.md)).
 - **Local multi-module `deps { ... }`:** Hash-pinned local package dependencies inside `.trnspec.md` / `.trnspec` with strict capability attenuation (`allow: [...]`) and cross-module Z3 contract verification.
 

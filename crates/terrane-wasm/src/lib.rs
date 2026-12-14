@@ -11,6 +11,7 @@ pub mod self_host;
 pub mod self_host_check;
 pub mod self_host_emit;
 pub mod self_host_parse;
+pub mod self_host_smt;
 
 pub use bridge::{
     BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
@@ -24,3 +25,4 @@ pub use self_host_check::{
 };
 pub use self_host_emit::{SelfHostEmitOutput, emit_module_with_wasm};
 pub use self_host_parse::{ParseRunOutput, ParseSummary, parse_sexprs_with_wasm};
+pub use self_host_smt::{SelfHostVcOutput, generate_vcs_with_wasm};
