@@ -1,0 +1,270 @@
+; Tier 0 standard library (`std/core/parse`): pure, zero-allocation ASCII parsing over `bytes`.
+(module std/core/parse
+  (const ASCII_TAB i64 9)
+  (const ASCII_LF i64 10)
+  (const ASCII_CR i64 13)
+  (const ASCII_SPACE i64 32)
+  (const ASCII_PLUS i64 43)
+  (const ASCII_MINUS i64 45)
+  (const ASCII_ZERO i64 48)
+  (const ASCII_NINE i64 57)
+  (const ASCII_A_UPPER i64 65)
+  (const ASCII_F_UPPER i64 70)
+  (const ASCII_X_UPPER i64 88)
+  (const ASCII_A_LOWER i64 97)
+  (const ASCII_F_LOWER i64 102)
+  (const ASCII_X_LOWER i64 120)
+  (const NO_PARSE i64 -1)
+  (const I64_MAX_DIV10 i64 922337203685477580)
+  (const I64_MIN_DIV10 i64 -922337203685477580)
+  (const I64_MAX_LAST_DIGIT i64 7)
+  (const I64_MIN_LAST_DIGIT i64 8)
+  (const MAX_HEX_DIGITS i64 16)
+
+  ; Returns `true` iff `b` is ASCII whitespace (` `, `\t`, `\n`, `\r`).
+  (fn is_ws
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (eq b ASCII_SPACE)
+               (or (eq b ASCII_TAB)
+                   (or (eq b ASCII_LF) (eq b ASCII_CR)))))))
+
+  ; Returns the nibble value `0..=15` for ASCII hex digit `b`, or `-1` otherwise.
+  (fn hex_nibble
+    (params (val b i64))
+    (eff)
+    (ens (and (ge result NO_PARSE) (le result 15)))
+    (ret i64)
+    (body
+      (if (and (ge b ASCII_ZERO) (le b ASCII_NINE))
+        (then (ret (sub b ASCII_ZERO))))
+      (if (and (ge b ASCII_A_UPPER) (le b ASCII_F_UPPER))
+        (then (ret (add (sub b ASCII_A_UPPER) 10))))
+      (if (and (ge b ASCII_A_LOWER) (le b ASCII_F_LOWER))
+        (then (ret (add (sub b ASCII_A_LOWER) 10))))
+      (ret NO_PARSE)))
+
+  ; Advances past ASCII whitespace starting at `pos`.
+  (fn skip_ws
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ens (and (ge result pos) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let_mut i pos)
+      (while
+        (inv (and (ge i pos) (le i n)))
+        (lt i n)
+        (if (call is_ws (load_u8 src i))
+          (then (set i (add i 1)))
+          (else (break))))
+      (ret i)))
+
+  ; Scans forward from `pos` to the next `\n` byte (or `len(src)` if none).
+  (fn line_end
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ens (and (ge result pos) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let_mut i pos)
+      (while
+        (inv (and (ge i pos) (le i n)))
+        (lt i n)
+        (if (eq (load_u8 src i) ASCII_LF)
+          (then (break)))
+        (set i (add i 1)))
+      (ret i)))
+
+  ; Counts newline-delimited lines in `src` (0 for empty; trailing `\n` does not add an extra line).
+  (fn count_lines
+    (params (ref src bytes))
+    (eff)
+    (ens (and (ge result 0) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (eq n 0) (then (ret 0)))
+      (let limit (sub n 1))
+      (let_mut i 0)
+      (let_mut lines 0)
+      (while
+        (inv (and (ge i 0) (le i limit) (ge lines 0) (le lines i)))
+        (lt i limit)
+        (if (eq (load_u8 src i) ASCII_LF)
+          (then (set lines (add lines 1))))
+        (set i (add i 1)))
+      (ret (add lines 1))))
+
+  ; Returns `true` iff `src[pos..]` starts with `prefix`.
+  (fn starts_with_at
+    (params (ref src bytes) (val pos i64) (ref prefix bytes))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ret bool)
+    (body
+      (let n (len src))
+      (let plen (len prefix))
+      (if (gt plen (sub n pos)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i plen) (le (add pos plen) n)))
+        (lt i plen)
+        (if (ne (load_u8 src (add pos i)) (load_u8 prefix i))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Returns the end byte offset after a valid signed decimal `i64` at `pos`, or `-1` on failure/overflow.
+  (fn parse_i64_end
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ens (and (ge result NO_PARSE) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (ge pos n) (then (ret NO_PARSE)))
+      (let_mut i pos)
+      (let_mut neg false)
+      (let first (load_u8 src i))
+      (if (eq first ASCII_MINUS)
+        (then
+          (set neg true)
+          (set i (add i 1)))
+        (else
+          (if (eq first ASCII_PLUS)
+            (then (set i (add i 1))))))
+      (let_mut acc 0)
+      (let_mut digits 0)
+      (while
+        (inv (and (ge i pos) (le i n) (ge digits 0)))
+        (lt i n)
+        (let b (load_u8 src i))
+        (if (or (lt b ASCII_ZERO) (gt b ASCII_NINE))
+          (then (break)))
+        (let d (sub b ASCII_ZERO))
+        (if neg
+          (then
+            (if (or (lt acc I64_MIN_DIV10)
+                    (and (eq acc I64_MIN_DIV10) (gt d I64_MIN_LAST_DIGIT)))
+              (then (ret NO_PARSE)))
+            (set acc (sub (mul acc 10) d)))
+          (else
+            (if (or (gt acc I64_MAX_DIV10)
+                    (and (eq acc I64_MAX_DIV10) (gt d I64_MAX_LAST_DIGIT)))
+              (then (ret NO_PARSE)))
+            (set acc (add (mul acc 10) d))))
+        (set digits (add digits 1))
+        (set i (add i 1)))
+      (if (eq digits 0) (then (ret NO_PARSE)))
+      (ret i)))
+
+  ; Parses a signed decimal `i64` starting at `pos`, returning `fallback` on invalid input or overflow.
+  (fn parse_i64_at
+    (params (ref src bytes) (val pos i64) (val fallback i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (ge pos n) (then (ret fallback)))
+      (let_mut i pos)
+      (let_mut neg false)
+      (let first (load_u8 src i))
+      (if (eq first ASCII_MINUS)
+        (then
+          (set neg true)
+          (set i (add i 1)))
+        (else
+          (if (eq first ASCII_PLUS)
+            (then (set i (add i 1))))))
+      (let_mut acc 0)
+      (let_mut digits 0)
+      (while
+        (inv (and (ge i pos) (le i n) (ge digits 0)))
+        (lt i n)
+        (let b (load_u8 src i))
+        (if (or (lt b ASCII_ZERO) (gt b ASCII_NINE))
+          (then (break)))
+        (let d (sub b ASCII_ZERO))
+        (if neg
+          (then
+            (if (or (lt acc I64_MIN_DIV10)
+                    (and (eq acc I64_MIN_DIV10) (gt d I64_MIN_LAST_DIGIT)))
+              (then (ret fallback)))
+            (set acc (sub (mul acc 10) d)))
+          (else
+            (if (or (gt acc I64_MAX_DIV10)
+                    (and (eq acc I64_MAX_DIV10) (gt d I64_MAX_LAST_DIGIT)))
+              (then (ret fallback)))
+            (set acc (add (mul acc 10) d))))
+        (set digits (add digits 1))
+        (set i (add i 1)))
+      (if (eq digits 0) (then (ret fallback)))
+      (ret acc)))
+
+  ; Returns the end byte offset after 1..=16 hex digits (optional `0x`/`0X` prefix) at `pos`, or `-1`.
+  (fn parse_hex64_end
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ens (and (ge result NO_PARSE) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let_mut i pos)
+      (if (lt (add i 1) n)
+        (then
+          (let b0 (load_u8 src i))
+          (let b1 (load_u8 src (add i 1)))
+          (if (and (eq b0 ASCII_ZERO)
+                   (or (eq b1 ASCII_X_LOWER) (eq b1 ASCII_X_UPPER)))
+            (then (set i (add i 2))))))
+      (let_mut digits 0)
+      (while
+        (inv (and (ge i pos) (le i n) (ge digits 0)))
+        (lt i n)
+        (let nib (call hex_nibble (load_u8 src i)))
+        (if (lt nib 0) (then (break)))
+        (if (ge digits MAX_HEX_DIGITS) (then (ret NO_PARSE)))
+        (set digits (add digits 1))
+        (set i (add i 1)))
+      (if (eq digits 0) (then (ret NO_PARSE)))
+      (ret i)))
+
+  ; Parses 1..=16 hex digits (optional `0x`/`0X` prefix) at `pos`, or returns `fallback`.
+  (fn parse_hex64_at
+    (params (ref src bytes) (val pos i64) (val fallback i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let_mut i pos)
+      (if (lt (add i 1) n)
+        (then
+          (let b0 (load_u8 src i))
+          (let b1 (load_u8 src (add i 1)))
+          (if (and (eq b0 ASCII_ZERO)
+                   (or (eq b1 ASCII_X_LOWER) (eq b1 ASCII_X_UPPER)))
+            (then (set i (add i 2))))))
+      (let_mut acc 0)
+      (let_mut digits 0)
+      (while
+        (inv (and (ge i pos) (le i n) (ge digits 0)))
+        (lt i n)
+        (let nib (call hex_nibble (load_u8 src i)))
+        (if (lt nib 0) (then (break)))
+        (if (ge digits MAX_HEX_DIGITS) (then (ret fallback)))
+        (set acc (bor (shl acc 4) nib))
+        (set digits (add digits 1))
+        (set i (add i 1)))
+      (if (eq digits 0) (then (ret fallback)))
+      (ret acc))))

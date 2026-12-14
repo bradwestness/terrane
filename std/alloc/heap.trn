@@ -1,0 +1,308 @@
+; Tier 1 standard library (`std/alloc/heap`): deterministic binary min-heap (`MinHeapI64`)
+; with FIFO sequence tie-breaking on equal keys and Z3-proved memory safety.
+(module std/alloc/heap
+  (const MIN_CAP i64 4)
+  (const ERR_UNSORTED i64 -1)
+
+  (struct MinHeapI64
+    (field keys buf)
+    (field seqs buf)
+    (field vals buf)
+    (field count i64)
+    (field next_seq i64))
+
+  ; Strict total order: lower `key` wins; equal `key` breaks ties by smaller insertion `seq`.
+  (fn entry_less
+    (params (val k1 i64) (val s1 i64) (val k2 i64) (val s2 i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (lt k1 k2) (and (eq k1 k2) (lt s1 s2))))))
+
+  ; Allocates an empty `MinHeapI64` with initial capacity `>= MIN_CAP`.
+  (fn heap_new
+    (params (val cap i64))
+    (eff alloc)
+    (req (ge cap 0))
+    (ens (and
+      (eq (get result count) 0)
+      (ge (len (get result keys)) MIN_CAP)
+      (ge (len (get result seqs)) MIN_CAP)
+      (ge (len (get result vals)) MIN_CAP)))
+    (ret MinHeapI64)
+    (body
+      (let initial (select (gt cap MIN_CAP) cap MIN_CAP))
+      (ret (new MinHeapI64 (alloc initial) (alloc initial) (alloc initial) 0 0))))
+
+  ; Returns the current number of entries in `h`.
+  (fn heap_len
+    (params (ref h MinHeapI64))
+    (eff)
+    (ret i64)
+    (body (ret (get h count))))
+
+  ; Returns the minimum key in non-empty `h`.
+  (fn heap_peek_key
+    (params (ref h MinHeapI64))
+    (eff)
+    (req (and (gt (get h count) 0) (le (get h count) (len (get h keys)))))
+    (ret i64)
+    (body (ret (load (get h keys) 0))))
+
+  ; Returns the value associated with the minimum entry in non-empty `h`.
+  (fn heap_peek_val
+    (params (ref h MinHeapI64))
+    (eff)
+    (req (and (gt (get h count) 0) (le (get h count) (len (get h vals)))))
+    (ret i64)
+    (body (ret (load (get h vals) 0))))
+
+  ; Allocates a larger `buf` (`>= min_cap`) and copies `used` elements.
+  (fn grow_i64_buf
+    (params (ref old buf) (val used i64) (val min_cap i64))
+    (eff alloc)
+    (req (and (ge used 0) (le used (len old)) (ge min_cap used)))
+    (ens (ge (len result) min_cap))
+    (ret buf)
+    (body
+      (let doubled (mul (len old) 2))
+      (let_mut next_cap (select (gt doubled MIN_CAP) doubled MIN_CAP))
+      (if (lt next_cap min_cap) (then (set next_cap min_cap)))
+      (let next (alloc next_cap))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i used)))
+        (lt i used)
+        (store next i (load old i))
+        (set i (add i 1)))
+      (ret next)))
+
+  ; Restores min-heap property upward from `start_idx` in parallel `(keys, seqs, vals)` buffers.
+  (fn sift_up
+    (params (mut ks buf) (mut ss buf) (mut vs buf) (val start_idx i64))
+    (eff)
+    (req (and
+      (ge start_idx 0)
+      (lt start_idx (len ks))
+      (lt start_idx (len ss))
+      (lt start_idx (len vs))))
+    (ret unit)
+    (body
+      (let_mut idx start_idx)
+      (while
+        (inv (and (ge idx 0) (le idx start_idx)))
+        (gt idx 0)
+        (let par (div (sub idx 1) 2))
+        (let ck (load ks idx))
+        (let cs (load ss idx))
+        (let pk (load ks par))
+        (let ps (load ss par))
+        (if (call entry_less ck cs pk ps)
+          (then
+            (let cv (load vs idx))
+            (let pv (load vs par))
+            (store ks idx pk)
+            (store ss idx ps)
+            (store vs idx pv)
+            (store ks par ck)
+            (store ss par cs)
+            (store vs par cv)
+            (set idx par))
+          (else (break))))
+      (ret unit)))
+
+  ; Restores min-heap property downward from index `0` over `count` live entries.
+  (fn sift_down
+    (params (mut ks buf) (mut ss buf) (mut vs buf) (val count i64))
+    (eff)
+    (req (and
+      (gt count 0)
+      (le count (len ks))
+      (le count (len ss))
+      (le count (len vs))))
+    (ret unit)
+    (body
+      (let_mut idx 0)
+      (while
+        (inv (and (ge idx 0) (lt idx count)))
+        (lt (add (mul idx 2) 1) count)
+        (let left (add (mul idx 2) 1))
+        (let right (add left 1))
+        (let_mut best left)
+        (if (lt right count)
+          (then
+            (if (call entry_less (load ks right) (load ss right) (load ks left) (load ss left))
+              (then (set best right)))))
+        (let ck (load ks idx))
+        (let cs (load ss idx))
+        (let bk (load ks best))
+        (let bs (load ss best))
+        (if (call entry_less bk bs ck cs)
+          (then
+            (let cv (load vs idx))
+            (let bv (load vs best))
+            (store ks idx bk)
+            (store ss idx bs)
+            (store vs idx bv)
+            (store ks best ck)
+            (store ss best cs)
+            (store vs best cv)
+            (set idx best))
+          (else (break))))
+      (ret unit)))
+
+  ; Pushes `(key, val_in)` into `h` with a monotonic tie-breaking sequence number; returns new count.
+  (fn heap_push
+    (params (mut h MinHeapI64) (val key i64) (val val_in i64))
+    (eff alloc)
+    (req (and
+      (ge (get h count) 0)
+      (le (get h count) (len (get h keys)))
+      (le (get h count) (len (get h seqs)))
+      (le (get h count) (len (get h vals)))))
+    (ens (and
+      (eq result (get h count))
+      (ge (get h count) 0)
+      (le (get h count) (len (get h keys)))
+      (le (get h count) (len (get h seqs)))
+      (le (get h count) (len (get h vals)))))
+    (ret i64)
+    (body
+      (let n (get h count))
+      (let need (add n 1))
+      (let cur_k (get h keys))
+      (let cur_s (get h seqs))
+      (let cur_v (get h vals))
+      (if (or (ge n (len cur_k)) (or (ge n (len cur_s)) (ge n (len cur_v))))
+        (then
+          (let gk (call grow_i64_buf cur_k n need))
+          (let gs (call grow_i64_buf cur_s n need))
+          (let gv (call grow_i64_buf cur_v n need))
+          (let seq (get h next_seq))
+          (store gk n key)
+          (store gs n seq)
+          (store gv n val_in)
+          (do (call sift_up gk gs gv n))
+          (set_field h keys gk)
+          (set_field h seqs gs)
+          (set_field h vals gv)
+          (set_field h count need)
+          (set_field h next_seq (add seq 1))
+          (ret need))
+        (else
+          (let seq (get h next_seq))
+          (store cur_k n key)
+          (store cur_s n seq)
+          (store cur_v n val_in)
+          (do (call sift_up cur_k cur_s cur_v n))
+          (set_field h count need)
+          (set_field h next_seq (add seq 1))
+          (ret need)))))
+
+  ; Pops the minimum entry from non-empty `h` and returns its associated value.
+  (fn heap_pop_val
+    (params (mut h MinHeapI64))
+    (eff)
+    (req (and
+      (gt (get h count) 0)
+      (le (get h count) (len (get h keys)))
+      (le (get h count) (len (get h seqs)))
+      (le (get h count) (len (get h vals)))))
+    (ens (and
+      (ge (get h count) 0)
+      (le (get h count) (len (get h keys)))
+      (le (get h count) (len (get h seqs)))
+      (le (get h count) (len (get h vals)))))
+    (ret i64)
+    (body
+      (let ks (get h keys))
+      (let ss (get h seqs))
+      (let vs (get h vals))
+      (let out_val (load vs 0))
+      (let last (sub (get h count) 1))
+      (set_field h count last)
+      (if (gt last 0)
+        (then
+          (store ks 0 (load ks last))
+          (store ss 0 (load ss last))
+          (store vs 0 (load vs last))
+          (do (call sift_down ks ss vs last))))
+      (ret out_val)))
+
+  ; Pushes parallel `(keys[i], vals[i])` pairs and drains values in deterministic min-heap order.
+  (fn heap_drain_order
+    (params (ref keys buf) (ref vals buf))
+    (eff alloc)
+    (req (eq (len keys) (len vals)))
+    (ens (eq (len result) (len keys)))
+    (ret buf)
+    (body
+      (let n (len keys))
+      (let h (call heap_new MIN_CAP))
+      (let_mut i 0)
+      (while
+        (inv (and
+          (ge i 0)
+          (le i n)
+          (ge (get h count) 0)
+          (le (get h count) (len (get h keys)))
+          (le (get h count) (len (get h seqs)))
+          (le (get h count) (len (get h vals)))))
+        (lt i n)
+        (let _cnt (call heap_push h (load keys i) (load vals i)))
+        (set i (add i 1)))
+      (let out (alloc n))
+      (let_mut j 0)
+      (while
+        (inv (and
+          (ge j 0)
+          (le j n)
+          (ge (get h count) 0)
+          (le (get h count) (len (get h keys)))
+          (le (get h count) (len (get h seqs)))
+          (le (get h count) (len (get h vals)))))
+        (lt j n)
+        (if (gt (get h count) 0)
+          (then (store out j (call heap_pop_val h)))
+          (else (store out j 0)))
+        (set j (add j 1)))
+      (ret out)))
+
+  ; Self-test: pushes `1..=n` with reverse priorities, asserts non-decreasing popped keys, and sums values.
+  (fn heap_sort_check_demo
+    (params (val n i64))
+    (eff alloc)
+    (req (and (ge n 0) (le n 256)))
+    (ret i64)
+    (body
+      (let h (call heap_new 2))
+      (let_mut i 1)
+      (while
+        (inv (and
+          (ge i 1)
+          (le i (add n 1))
+          (ge (get h count) 0)
+          (le (get h count) (len (get h keys)))
+          (le (get h count) (len (get h seqs)))
+          (le (get h count) (len (get h vals)))))
+        (le i n)
+        (let _cnt (call heap_push h (sub n i) i))
+        (set i (add i 1)))
+      (let_mut prev_key -1)
+      (let_mut sum 0)
+      (let_mut popped 0)
+      (while
+        (inv (and
+          (ge popped 0)
+          (ge (get h count) 0)
+          (le (get h count) (len (get h keys)))
+          (le (get h count) (len (get h seqs)))
+          (le (get h count) (len (get h vals)))))
+        (gt (get h count) 0)
+        (let cur_key (call heap_peek_key h))
+        (if (and (gt popped 0) (lt cur_key prev_key))
+          (then (ret ERR_UNSORTED)))
+        (set prev_key cur_key)
+        (set sum (add sum (call heap_pop_val h)))
+        (set popped (add popped 1)))
+      (ret sum))))

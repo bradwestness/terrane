@@ -37,7 +37,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
         plate1.includes,
         vec!["std/core", "std/alloc", "std/io", "std/time", "std/rand"]
     );
-    assert_eq!(plate1.members.len(), 12);
+    assert_eq!(plate1.members.len(), 14);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -48,7 +48,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 12);
+    assert_eq!(report.specs_checked, 14);
     assert!(report.policies_loaded >= 6);
 }
 
@@ -247,7 +247,7 @@ fn telemetry_sim_uses_full_std_plate_and_is_bit_deterministic_for_same_seed() {
 
     let report = verify_module_against_spec(&spec, &module, &cfg);
     assert!(report.passed, "telemetry_sim verify failed: {report:#?}");
-    assert_eq!(report.scenarios_passed, 3);
+    assert_eq!(report.scenarios_passed, 4);
 
     let linked = resolve_and_link(&spec, &module, &cfg.plate_search_roots).expect("link telemetry");
     let wasm = emit_wasm(&linked.module).expect("emit telemetry wasm");
@@ -372,4 +372,60 @@ fn links_and_executes_std_alloc_result_enums_across_plates() {
     assert_eq!(ok.return_value.as_deref(), Some("7"));
     let fb = run_wasm(&wasm, "safe_ratio", &[42, 0, -99], &RunConfig::default()).expect("fb");
     assert_eq!(fb.return_value.as_deref(), Some("-99"));
+}
+
+#[test]
+fn links_and_executes_std_parse_and_heap_across_plates() {
+    let cfg = repo_verify_cfg();
+    let spec = parse_spec(
+        r#"
+# parse_heap_client
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std` (allow: `alloc`)
+
+## `schedule_from_text(src: bytes) -> buf`
+
+### Examples
+| src | returns |
+| --- | --- |
+| "30 10 20 10" | [1, 3, 2, 0] |
+"#,
+    )
+    .expect("parse spec");
+
+    let module = parse_module(
+        r"(module parse_heap_client
+          (fn schedule_from_text
+            (params (ref src bytes))
+            (eff alloc)
+            (ret buf)
+            (body
+              (let ks (alloc 4))
+              (let vs (alloc 4))
+              (let_mut pos 0)
+              (let_mut idx 0)
+              (while
+                (inv (and (ge pos 0) (le pos (len src)) (ge idx 0) (le idx 4)))
+                (lt idx 4)
+                (set pos (call std/core/parse::skip_ws src pos))
+                (let k (call std/core/parse::parse_i64_at src pos 0))
+                (store ks idx k)
+                (store vs idx idx)
+                (let end (call std/core/parse::parse_i64_end src pos))
+                (if (ge end 0) (then (set pos end)))
+                (set idx (add idx 1)))
+              (ret (call std/alloc/heap::heap_drain_order ks vs)))))",
+    )
+    .expect("parse module");
+
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    assert!(
+        report.passed,
+        "cross-plate parse+heap verification failed: {report:#?}"
+    );
+    assert_eq!(report.scenarios_passed, 1);
 }
