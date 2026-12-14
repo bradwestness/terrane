@@ -1,6 +1,7 @@
 //! Module, function, and statement checking (types, ownership/borrowing, and control flow).
 
 use crate::diag::{CheckReport, Diagnostic, HoleReport, Severity};
+use crate::struct_check::collect_structs;
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_ir::{Effect, Expr, Function, Module, ParamMode, Span, Stmt, Type};
 
@@ -18,8 +19,13 @@ pub(crate) struct FnSig {
     pub(crate) ret: Type,
 }
 
+pub(crate) struct StructSig {
+    pub(crate) fields: Vec<(String, Type)>,
+}
+
 pub(crate) struct Checker {
     pub(crate) sigs: BTreeMap<String, FnSig>,
+    pub(crate) structs: BTreeMap<String, StructSig>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) holes: Vec<HoleReport>,
     pub(crate) loop_depth: usize,
@@ -31,6 +37,7 @@ pub(crate) struct Checker {
 pub fn check_module(module: &Module) -> CheckReport {
     let mut sigs = BTreeMap::new();
     let mut diagnostics = Vec::new();
+    let structs = collect_structs(module, &mut diagnostics);
 
     for func in &module.functions {
         if sigs.contains_key(&func.name) {
@@ -47,19 +54,26 @@ pub fn check_module(module: &Module) -> CheckReport {
         sigs.insert(
             func.name.clone(),
             FnSig {
-                params: func.params.iter().map(|p| (p.mode, p.ty)).collect(),
+                params: func.params.iter().map(|p| (p.mode, p.ty.clone())).collect(),
                 effects: func.effects.clone(),
-                ret: func.ret,
+                ret: func.ret.clone(),
             },
         );
     }
 
     let mut checker = Checker {
         sigs,
+        structs,
         diagnostics,
         holes: Vec::new(),
         loop_depth: 0,
     };
+
+    for st in &module.structs {
+        for f in &st.fields {
+            checker.check_type_exists(&f.ty, &st.name, st.span);
+        }
+    }
 
     for func in &module.functions {
         checker.check_function(func);
@@ -94,13 +108,13 @@ impl Checker {
     pub(crate) fn expect_type(
         &mut self,
         actual: Option<Type>,
-        expected: Type,
+        expected: &Type,
         func: &Function,
         span: Span,
         ctx: &str,
     ) {
         if let Some(got) = actual
-            && got != expected
+            && &got != expected
         {
             self.error(
                 "E0102",
@@ -113,8 +127,10 @@ impl Checker {
     }
 
     fn check_function(&mut self, func: &Function) {
+        self.check_type_exists(&func.ret, &func.name, func.span);
         let mut env = BTreeMap::new();
         for p in &func.params {
+            self.check_type_exists(&p.ty, &func.name, func.span);
             if p.ty.is_resource() && p.mode == ParamMode::Val {
                 self.error(
                     "E0200",
@@ -139,7 +155,7 @@ impl Checker {
             env.insert(
                 p.name.clone(),
                 Binding {
-                    ty: p.ty,
+                    ty: p.ty.clone(),
                     mutable: p.mode == ParamMode::Mut,
                     can_mutate_buf: matches!(p.mode, ParamMode::Mv | ParamMode::Mut),
                     moved: false,
@@ -157,7 +173,7 @@ impl Checker {
                 &mut contract_env,
                 true,
             );
-            self.expect_type(ty, Type::Bool, func, func.span, "precondition (req)");
+            self.expect_type(ty, &Type::Bool, func, func.span, "precondition (req)");
         }
 
         for ens in &func.ensures {
@@ -165,7 +181,7 @@ impl Checker {
             contract_env.insert(
                 "result".to_owned(),
                 Binding {
-                    ty: func.ret,
+                    ty: func.ret.clone(),
                     mutable: false,
                     can_mutate_buf: false,
                     moved: false,
@@ -179,7 +195,7 @@ impl Checker {
                 &mut contract_env,
                 true,
             );
-            self.expect_type(ty, Type::Bool, func, func.span, "postcondition (ens)");
+            self.expect_type(ty, &Type::Bool, func, func.span, "postcondition (ens)");
         }
 
         let returns = self.check_block(&func.body, func, &mut env);
@@ -220,31 +236,11 @@ impl Checker {
     ) -> bool {
         match stmt {
             Stmt::Let { name, value, span } => {
-                if let Some(ty) = self.check_expr(value, None, func, *span, env, false) {
-                    env.insert(
-                        name.clone(),
-                        Binding {
-                            ty,
-                            mutable: false,
-                            can_mutate_buf: true,
-                            moved: false,
-                        },
-                    );
-                }
+                self.check_let_stmt(name, value, false, *span, func, env);
                 false
             }
             Stmt::LetMut { name, value, span } => {
-                if let Some(ty) = self.check_expr(value, None, func, *span, env, false) {
-                    env.insert(
-                        name.clone(),
-                        Binding {
-                            ty,
-                            mutable: true,
-                            can_mutate_buf: true,
-                            moved: false,
-                        },
-                    );
-                }
+                self.check_let_stmt(name, value, true, *span, func, env);
                 false
             }
             Stmt::Set { name, value, span } => {
@@ -257,7 +253,7 @@ impl Checker {
                 value,
                 span,
             } => {
-                self.check_store_stmt((buf, index, value), Type::Buf, *span, func, env);
+                self.check_store_stmt((buf, index, value), &Type::Buf, *span, func, env);
                 false
             }
             Stmt::StoreU8 {
@@ -266,7 +262,27 @@ impl Checker {
                 value,
                 span,
             } => {
-                self.check_store_stmt((buf, index, value), Type::Bytes, *span, func, env);
+                self.check_store_stmt((buf, index, value), &Type::Bytes, *span, func, env);
+                false
+            }
+            Stmt::CopyBytes {
+                dst,
+                dst_off,
+                src,
+                src_off,
+                count,
+                span,
+            } => {
+                self.check_copy_bytes_stmt((dst, dst_off, src, src_off, count), *span, func, env);
+                false
+            }
+            Stmt::SetField {
+                target,
+                field,
+                value,
+                span,
+            } => {
+                self.check_set_field_stmt(target, field, value, *span, func, env);
                 false
             }
             Stmt::Break { span } => {
@@ -294,7 +310,7 @@ impl Checker {
             }
             Stmt::Assert { pred, span } => {
                 let ty = self.check_expr(pred, Some(Type::Bool), func, *span, env, true);
-                self.expect_type(ty, Type::Bool, func, *span, "assertion (assert)");
+                self.expect_type(ty, &Type::Bool, func, *span, "assertion (assert)");
                 false
             }
             Stmt::Expr { expr, span } => {
@@ -302,8 +318,8 @@ impl Checker {
                 false
             }
             Stmt::Ret { value, span } => {
-                let ty = self.check_expr(value, Some(func.ret), func, *span, env, false);
-                self.expect_type(ty, func.ret, func, *span, "return value");
+                let ty = self.check_expr(value, Some(func.ret.clone()), func, *span, env, false);
+                self.expect_type(ty, &func.ret, func, *span, "return value");
                 true
             }
         }
@@ -336,16 +352,38 @@ impl Checker {
                 "use (let_mut ...) for mutable locals or (mut ...) for mutable parameters",
             );
         }
-        let val_ty = self.check_expr(value, Some(existing.ty), func, span, env, false);
+        let val_ty = self.check_expr(value, Some(existing.ty.clone()), func, span, env, false);
         self.expect_type(
             val_ty,
-            existing.ty,
+            &existing.ty,
             func,
             span,
             &format!("assignment to '{name}'"),
         );
         if let Some(binding) = env.get_mut(name) {
             binding.moved = false;
+        }
+    }
+
+    fn check_let_stmt(
+        &mut self,
+        name: &str,
+        value: &Expr,
+        mutable: bool,
+        span: Span,
+        func: &Function,
+        env: &mut BTreeMap<String, Binding>,
+    ) {
+        if let Some(ty) = self.check_expr(value, None, func, span, env, false) {
+            env.insert(
+                name.to_owned(),
+                Binding {
+                    ty,
+                    mutable,
+                    can_mutate_buf: true,
+                    moved: false,
+                },
+            );
         }
     }
 
@@ -364,7 +402,7 @@ impl Checker {
     fn check_store_stmt(
         &mut self,
         (buf, index, value): (&Expr, &Expr, &Expr),
-        buf_ty: Type,
+        buf_ty: &Type,
         span: Span,
         func: &Function,
         env: &mut BTreeMap<String, Binding>,
@@ -381,12 +419,12 @@ impl Checker {
                 "change parameter mode to (mut ...) or (mv ...) to store into this buffer",
             );
         }
-        let b_ty = self.check_expr(buf, Some(buf_ty), func, span, env, false);
+        let b_ty = self.check_expr(buf, Some(buf_ty.clone()), func, span, env, false);
         self.expect_type(b_ty, buf_ty, func, span, "store buffer");
         let i_ty = self.check_expr(index, Some(Type::I64), func, span, env, false);
-        self.expect_type(i_ty, Type::I64, func, span, "store index");
+        self.expect_type(i_ty, &Type::I64, func, span, "store index");
         let v_ty = self.check_expr(value, Some(Type::I64), func, span, env, false);
-        self.expect_type(v_ty, Type::I64, func, span, "store value");
+        self.expect_type(v_ty, &Type::I64, func, span, "store value");
     }
 
     fn check_if_stmt(
@@ -399,7 +437,7 @@ impl Checker {
         env: &mut BTreeMap<String, Binding>,
     ) -> bool {
         let c_ty = self.check_expr(cond, Some(Type::Bool), func, span, env, false);
-        self.expect_type(c_ty, Type::Bool, func, span, "if condition");
+        self.expect_type(c_ty, &Type::Bool, func, span, "if condition");
 
         let mut then_env = env.clone();
         let mut else_env = env.clone();
@@ -428,10 +466,10 @@ impl Checker {
         for inv in invariants {
             let mut inv_env = env.clone();
             let ty = self.check_expr(inv, Some(Type::Bool), func, span, &mut inv_env, true);
-            self.expect_type(ty, Type::Bool, func, span, "while invariant (inv)");
+            self.expect_type(ty, &Type::Bool, func, span, "while invariant (inv)");
         }
         let c_ty = self.check_expr(cond, Some(Type::Bool), func, span, env, false);
-        self.expect_type(c_ty, Type::Bool, func, span, "while condition");
+        self.expect_type(c_ty, &Type::Bool, func, span, "while condition");
         let mut body_env = env.clone();
         self.loop_depth += 1;
         let _ = self.check_block(body, func, &mut body_env);

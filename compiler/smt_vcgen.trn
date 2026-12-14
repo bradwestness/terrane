@@ -103,7 +103,7 @@
         (set k (add k 1)))
       (ret cnt)))
 
-  ; Appends `s[0..len(s)]` into `buf[pos..]`, clamped to buffer capacity.
+  ; Appends `s[0..len(s)]` into `dst[pos..]`, clamped to buffer capacity via Wasm `memory.copy`.
   (fn buf_write_bytes
     (params (mut dst bytes) (val pos_in i64) (ref s bytes))
     (eff)
@@ -112,20 +112,13 @@
     (ret i64)
     (body
       (let dlen (len dst))
-      (let slen (len s))
-      (let_mut pos pos_in)
-      (let_mut i 0)
-      (while
-        (inv (and (ge pos 0) (le pos dlen) (ge i 0) (le i slen)))
-        (lt i slen)
-        (if (lt pos dlen)
-          (then
-            (store_u8 dst pos (load_u8 s i))
-            (set pos (add pos 1))))
-        (set i (add i 1)))
-      (ret pos)))
+      (let_mut n (len s))
+      (if (gt (add pos_in n) dlen)
+        (then (set n (sub dlen pos_in))))
+      (copy_bytes dst pos_in s 0 n)
+      (ret (add pos_in n))))
 
-  ; Appends `src[start..start+length]` into `dst[pos..]`.
+  ; Appends `src[start..start+length]` into `dst[pos..]` via Wasm `memory.copy`.
   (fn buf_write_slice
     (params (mut dst bytes) (val pos_in i64) (ref src bytes) (val start i64) (val length i64))
     (eff)
@@ -137,17 +130,11 @@
       (let slen (len src))
       (if (or (lt start 0) (lt length 0) (gt (add start length) slen))
         (then (ret pos_in)))
-      (let_mut pos pos_in)
-      (let_mut i 0)
-      (while
-        (inv (and (ge pos 0) (le pos dlen) (ge i 0) (le i length)))
-        (lt i length)
-        (if (lt pos dlen)
-          (then
-            (store_u8 dst pos (load_u8 src (add start i)))
-            (set pos (add pos 1))))
-        (set i (add i 1)))
-      (ret pos)))
+      (let_mut n length)
+      (if (gt (add pos_in n) dlen)
+        (then (set n (sub dlen pos_in))))
+      (copy_bytes dst pos_in src start n)
+      (ret (add pos_in n))))
 
   ; Appends `src[start..start+length]` with non-alphanumeric chars replaced by `_`.
   (fn buf_write_sanitized
@@ -235,7 +222,7 @@
   (fn pool_append_handle
     (params (mut st buf) (mut pool bytes) (val h i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let plen (len pool))
@@ -246,16 +233,11 @@
       (let length (band h 4294967295))
       (if (or (lt off 0) (lt length 0) (gt (add off length) plen))
         (then (ret pos)))
-      (let_mut i 0)
-      (while
-        (inv (and (ge pos 0) (le pos plen) (ge i 0) (le i length)))
-        (lt i length)
-        (let b (load_u8 pool (add off i)))
-        (if (lt pos plen)
-          (then
-            (store_u8 pool pos b)
-            (set pos (add pos 1))))
-        (set i (add i 1)))
+      (let_mut n length)
+      (if (gt (add pos n) plen)
+        (then (set n (sub plen pos))))
+      (copy_bytes pool pos pool off n)
+      (set pos (add pos n))
       (store st 0 pos)
       (ret pos)))
 
@@ -263,7 +245,7 @@
   (fn pool_append_str
     (params (mut st buf) (mut pool bytes) (ref s bytes))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let plen (len pool))
@@ -278,7 +260,7 @@
   (fn pool_append_u64
     (params (mut st buf) (mut pool bytes) (val v i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let plen (len pool))
@@ -293,7 +275,7 @@
   (fn pool_intern_str
     (params (mut st buf) (mut pool bytes) (ref s bytes))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let start (load st 0))
@@ -305,7 +287,7 @@
   (fn pool_fresh
     (params (mut st buf) (mut pool bytes) (ref prefix bytes) (val sort_id i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let cnt (add (load st 2) 1))
@@ -329,7 +311,7 @@
   (fn pool_sexpr1
     (params (mut st buf) (mut pool bytes) (ref op bytes) (val a i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let start (load st 0))
@@ -345,7 +327,7 @@
   (fn pool_sexpr2
     (params (mut st buf) (mut pool bytes) (ref op bytes) (val a i64) (val b i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let start (load st 0))
@@ -363,7 +345,7 @@
   (fn pool_sexpr3
     (params (mut st buf) (mut pool bytes) (ref op bytes) (val a i64) (val b i64) (val c i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let start (load st 0))
@@ -383,7 +365,7 @@
   (fn pool_bv_binop
     (params (mut st buf) (mut pool bytes) (ref bvop bytes) (val a i64) (val b i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let start (load st 0))
@@ -401,7 +383,7 @@
   (fn env_set
     (params (mut st buf) (val h i64) (val length i64) (val smt_h i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let_mut n (load st 8))
@@ -431,7 +413,7 @@
   (fn env_get
     (params (ref st buf) (val h i64) (val length i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let_mut n (load st 8))
@@ -451,7 +433,7 @@
   (fn blen_set
     (params (mut st buf) (val buf_h i64) (val len_h i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let_mut n (load st 9))
@@ -480,7 +462,7 @@
   (fn blen_get
     (params (ref st buf) (val buf_h i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let_mut n (load st 9))
@@ -496,11 +478,84 @@
         (set i (sub i 1)))
       (ret -1)))
 
+  ; Updates or inserts `(tgt_h, fld_h) -> val_h` in `st[4672..5056]` (128 3-word entries).
+  (fn fld_set
+    (params (mut st buf) (val tgt_h i64) (val fld_h i64) (val val_h i64))
+    (eff)
+    (req (ge (len st) 5440))
+    (ret i64)
+    (body
+      (let_mut n (load st 12))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n 128) (then (set n 128)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (lt i n)
+        (let b (add 4672 (mul i 3)))
+        (if (and (eq (load st b) tgt_h) (eq (load st (add b 1)) fld_h))
+          (then
+            (store st (add b 2) val_h)
+            (ret i)))
+        (set i (add i 1)))
+      (if (lt n 128)
+        (then
+          (let b (add 4672 (mul n 3)))
+          (store st b tgt_h)
+          (store st (add b 1) fld_h)
+          (store st (add b 2) val_h)
+          (store st 12 (add n 1))
+          (ret n)))
+      (ret -1)))
+
+  ; Looks up `(tgt_h, fld_h)` in `st[4672..5056]` (-1 if not found).
+  (fn fld_get
+    (params (ref st buf) (val tgt_h i64) (val fld_h i64))
+    (eff)
+    (req (ge (len st) 5440))
+    (ret i64)
+    (body
+      (let_mut n (load st 12))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n 128) (then (set n 128)))
+      (let_mut i (sub n 1))
+      (while
+        (inv (and (ge i -1) (lt i n)))
+        (ge i 0)
+        (let b (add 4672 (mul i 3)))
+        (if (and (eq (load st b) tgt_h) (eq (load st (add b 1)) fld_h))
+          (then (ret (load st (add b 2)))))
+        (set i (sub i 1)))
+      (ret -1)))
+
+  ; Looks up the declared SMT sort (0=Int, 1=Bool, 2=Real) for a field hash in `st[5184..5424]`.
+  (fn struct_field_sort
+    (params (ref st buf) (val fld_h i64))
+    (eff)
+    (req (ge (len st) 5440))
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body
+      (let_mut ft (load st 14))
+      (if (lt ft 0) (then (set ft 0)))
+      (if (gt ft 120) (then (set ft 120)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i ft)))
+        (lt i ft)
+        (let b (add 5184 (mul i 2)))
+        (if (eq (load st b) fld_h)
+          (then
+            (let s (load st (add b 1)))
+            (if (and (ge s 0) (le s 2)) (then (ret s)))))
+        (set i (add i 1)))
+      (ret 0)))
+
   ; Pushes an assumption handle onto `st`'s assumptions table (`st[3632..4656]`).
   (fn asm_push
     (params (mut st buf) (val asm_h i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let n (load st 10))
@@ -532,7 +587,7 @@
   (fn emit_obligation
     (params (ref src bytes) (mut st buf) (ref pool bytes) (mut out bytes) (ref kind bytes) (val span_meta i64) (val goal_h i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let olen (len out))
@@ -623,7 +678,7 @@
   (fn emit_buf_bounds
     (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (val buf_h i64) (val idx_h i64) (val span_meta i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (let zero_h (call pool_intern_str st pool "0"))
@@ -634,11 +689,36 @@
       (let goal (call pool_sexpr2 st pool "and" ge0 lt_len))
       (ret (call emit_obligation src st pool out "buf_bounds" span_meta goal))))
 
+  ; Emits the 3 `copy_bytes_bounds` obligations for `(copy_bytes dst dst_off src src_off count)`.
+  (fn emit_copy_bounds
+    (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (val d_h i64) (val do_h i64) (val s_h i64) (val so_h i64) (val c_h i64) (val span_meta i64))
+    (eff)
+    (req (ge (len st) 5440))
+    (ret i64)
+    (body
+      (let zero_h (call pool_intern_str st pool "0"))
+      (let d_found (call blen_get st d_h))
+      (let d_len (select (ge d_found 0) d_found zero_h))
+      (let s_found (call blen_get st s_h))
+      (let s_len (select (ge s_found 0) s_found zero_h))
+      (let g_cnt (call pool_sexpr2 st pool ">=" c_h zero_h))
+      (let _o1 (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_cnt))
+      (let s_ge0 (call pool_sexpr2 st pool ">=" so_h zero_h))
+      (let s_end (call pool_sexpr2 st pool "+" so_h c_h))
+      (let s_le (call pool_sexpr2 st pool "<=" s_end s_len))
+      (let g_src (call pool_sexpr2 st pool "and" s_ge0 s_le))
+      (let _o2 (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_src))
+      (let d_ge0 (call pool_sexpr2 st pool ">=" do_h zero_h))
+      (let d_end (call pool_sexpr2 st pool "+" do_h c_h))
+      (let d_le (call pool_sexpr2 st pool "<=" d_end d_len))
+      (let g_dst (call pool_sexpr2 st pool "and" d_ge0 d_le))
+      (ret (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_dst))))
+
   ; Encodes a binary op tag (1..20) on SMT handles `(l, r)`.
   (fn encode_binop_tag
     (params (mut st buf) (mut pool bytes) (val tag i64) (val l i64) (val r i64))
     (eff)
-    (req (ge (len st) 4672))
+    (req (ge (len st) 5440))
     (ret i64)
     (body
       (if (eq tag 1) (then (ret (call pool_sexpr2 st pool "+" l r))))
@@ -675,7 +755,7 @@
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
-      (ge (len st) 4672)))
+      (ge (len st) 5440)))
     (ret i64)
     (body
       (if (or (lt nid 0) (ge nid node_count))
@@ -880,6 +960,71 @@
         (then
           (ret (call encode_call src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))))
 
+      ; (new StructName args...) -> fresh struct handle with initial field_vals bindings
+      (if (and (eq flen 3) (eq fh 12098878731) (ge arg1 0) (lt arg1 node_count))
+        (then
+          (let sspan (load ast (add 5 (mul arg1 4))))
+          (let slen (band sspan 4294967295))
+          (let sh (call hash_slice src (shr_u sspan 32) slen))
+          (let arg_smts (alloc 32))
+          (let_mut acnt 0)
+          (let_mut cur (load ast (add 7 (mul arg1 4))))
+          (let_mut ag 0)
+          (while
+            (inv (and (ge acnt 0) (le acnt 32) (ge ag 0) (le ag node_count)))
+            (and (ge cur 0) (lt cur node_count) (lt ag node_count))
+            (let av (call encode_expr src ast node_count fn_tbl fn_count st pool out cur span_meta emit_checks))
+            (if (lt acnt 32)
+              (then
+                (store arg_smts acnt av)
+                (set acnt (add acnt 1))))
+            (set cur (load ast (add 7 (mul cur 4))))
+            (set ag (add ag 1)))
+          (let sym (call pool_fresh st pool "struct" 0))
+          (let_mut sc (load st 13))
+          (if (lt sc 0) (then (set sc 0)))
+          (if (gt sc 32) (then (set sc 32)))
+          (let_mut si 0)
+          (while
+            (inv (and (ge si 0) (le si sc)))
+            (lt si sc)
+            (let sb (add 5056 (mul si 4)))
+            (if (and (eq (load st sb) sh) (eq (load st (add sb 1)) slen))
+              (then
+                (let_mut ff (load st (add sb 2)))
+                (let_mut nf (load st (add sb 3)))
+                (if (or (lt ff 0) (gt ff 120)) (then (set ff 0)))
+                (if (lt nf 0) (then (set nf 0)))
+                (if (gt (add ff nf) 120) (then (set nf (sub 120 ff))))
+                (let_mut fi 0)
+                (while
+                  (inv (and (ge fi 0) (le fi nf)))
+                  (and (lt fi nf) (lt fi acnt))
+                  (let fh_f (load st (add 5184 (mul (add ff fi) 2))))
+                  (let _fs (call fld_set st sym fh_f (load arg_smts fi)))
+                  (set fi (add fi 1)))
+                (break)))
+            (set si (add si 1)))
+          (ret sym)))
+
+      ; (get target field) -> cached field SMT value or fresh deterministic `fld_N`
+      (if (and (eq flen 3) (eq fh 12098758601) (ge arg1 0) (lt arg1 node_count))
+        (then
+          (let fld_id (load ast (add 7 (mul arg1 4))))
+          (let tgt_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
+          (if (and (ge fld_id 0) (lt fld_id node_count))
+            (then
+              (let fspan (load ast (add 5 (mul fld_id 4))))
+              (let flen2 (band fspan 4294967295))
+              (let fld_h (call hash_slice src (shr_u fspan 32) flen2))
+              (let existing (call fld_get st tgt_h fld_h))
+              (if (ge existing 0) (then (ret existing)))
+              (let fsort (call struct_field_sort st fld_h))
+              (let fsym (call pool_fresh st pool "fld" fsort))
+              (let _fs (call fld_set st tgt_h fld_h fsym))
+              (ret fsym)))
+          (ret (call pool_fresh st pool "fld" 0))))
+
       ; Binary ops (including div/rem non-zero check)
       (let btag (call binop_smt_tag fh flen))
       (if (and (gt btag 0) (ge arg1 0) (lt arg1 node_count))
@@ -906,7 +1051,7 @@
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
-      (ge (len st) 4672)))
+      (ge (len st) 5440)))
     (ret i64)
     (body
       (if (or (lt callee_id 0) (ge callee_id node_count))
@@ -1062,7 +1207,7 @@
   (fn havoc_mutated_vars
     (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut pool bytes) (val first_stmt i64))
     (eff)
-    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) 4672)))
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) 5440)))
     (ret i64)
     (body
       (let_mut cur first_stmt)
@@ -1088,6 +1233,24 @@
                 (let nh (call hash_slice src (shr_u nspan 32) nlen))
                 (let sym (call pool_fresh st pool "loop" 0))
                 (let _e (call env_set st nh nlen sym))))
+            ; (set_field target field v)
+            (if (and (eq klen 9) (eq kh 5358948269888168) (ge a1 0) (lt a1 node_count))
+              (then
+                (let fld_id (load ast (add 7 (mul a1 4))))
+                (if (and (ge fld_id 0) (lt fld_id node_count))
+                  (then
+                    (let tspan (load ast (add 5 (mul a1 4))))
+                    (let tlen (band tspan 4294967295))
+                    (let th (call hash_slice src (shr_u tspan 32) tlen))
+                    (let tgt_h (call env_get st th tlen))
+                    (if (ge tgt_h 0)
+                      (then
+                        (let fspan (load ast (add 5 (mul fld_id 4))))
+                        (let flen2 (band fspan 4294967295))
+                        (let fh2 (call hash_slice src (shr_u fspan 32) flen2))
+                        (let fsort (call struct_field_sort st fh2))
+                        (let fsym (call pool_fresh st pool "loop_fld" fsort))
+                        (let _fs (call fld_set st tgt_h fh2 fsym))))))))
             ; (if cond (then ...) [(else ...)])
             (if (and (eq klen 2) (eq kh 92357198) (ge a1 0) (lt a1 node_count))
               (then
@@ -1205,7 +1368,7 @@
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
-      (ge (len st) 4672)))
+      (ge (len st) 5440)))
     (ret i64)
     (body
       (let_mut cur first_clause)
@@ -1246,7 +1409,7 @@
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
-      (ge (len st) 4672)))
+      (ge (len st) 5440)))
     (ret i64)
     (body
       (let_mut cur first_stmt)
@@ -1269,7 +1432,7 @@
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
-      (ge (len st) 4672)))
+      (ge (len st) 5440)))
     (ret i64)
     (body
       (if (or (lt cond_id 0) (ge cond_id node_count)) (then (ret 0)))
@@ -1433,7 +1596,7 @@
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
-      (ge (len st) 4672)))
+      (ge (len st) 5440)))
     (ret i64)
     (body
       ; 1. Prove invariants hold on loop entry
@@ -1497,7 +1660,7 @@
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
-      (ge (len st) 4672)))
+      (ge (len st) 5440)))
     (ret i64)
     (body
       (if (or (lt sid 0) (ge sid node_count)) (then (ret 0)))
@@ -1540,6 +1703,42 @@
                   (let i_h (call encode_expr src ast node_count fn_tbl fn_count st pool out idx_id sm 1))
                   (let _v (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
                   (let _o (call emit_buf_bounds src st pool out b_h i_h sm))))))
+          (ret 0)))
+
+      ; (copy_bytes dst dst_off src src_off count)
+      (if (and (eq klen 10) (eq kh 5350554302160622) (ge a1 0) (lt a1 node_count))
+        (then
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (and (ge a2 0) (lt a2 node_count))
+            (then
+              (let a3 (load ast (add 7 (mul a2 4))))
+              (if (and (ge a3 0) (lt a3 node_count))
+                (then
+                  (let a4 (load ast (add 7 (mul a3 4))))
+                  (if (and (ge a4 0) (lt a4 node_count))
+                    (then
+                      (let a5 (load ast (add 7 (mul a4 4))))
+                      (let d_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1))
+                      (let do_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a2 sm 1))
+                      (let s_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a3 sm 1))
+                      (let so_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a4 sm 1))
+                      (let c_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a5 sm 1))
+                      (let _cb (call emit_copy_bounds src st pool out d_h do_h s_h so_h c_h sm))))))))
+          (ret 0)))
+
+      ; (set_field target field value)
+      (if (and (eq klen 9) (eq kh 5358948269888168) (ge a1 0) (lt a1 node_count))
+        (then
+          (let fld_id (load ast (add 7 (mul a1 4))))
+          (if (and (ge fld_id 0) (lt fld_id node_count))
+            (then
+              (let val_id (load ast (add 7 (mul fld_id 4))))
+              (let tgt_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1))
+              (let val_h (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
+              (let fspan (load ast (add 5 (mul fld_id 4))))
+              (let flen2 (band fspan 4294967295))
+              (let fh2 (call hash_slice src (shr_u fspan 32) flen2))
+              (let _fs (call fld_set st tgt_h fh2 val_h))))
           (ret 0)))
 
       ; (break) / (continue)
@@ -1665,7 +1864,7 @@
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 4))
-      (ge (len st) 4672)))
+      (ge (len st) 5440)))
     (ret i64)
     (body
       ; Reset per-function scratch state (preserving `st[1]` out_pos and `st[11]` query_count)
@@ -1679,6 +1878,7 @@
       (store st 8 0)
       (store st 9 0)
       (store st 10 0)
+      (store st 12 0)
 
       ; Pass 1: declare parameters, witness symbols, and buf/bytes `len >= 0` assumptions
       (let_mut body_first -1)
@@ -1849,14 +2049,77 @@
       (if (or (lt ns_node 0) (ge ns_node node_count)) (then (ret (alloc_bytes 0))))
       (let first_item (load ast (add 7 (mul ns_node 4))))
 
-      ; Count functions
+      ; Allocate per-module state early so Pass 0 can record `(struct ...)` definitions in `st[5056..5424]`
+      (let st (alloc 5440))
+      (store st 1 0)
+      (store st 11 0)
+      (store st 12 0)
+      (store st 13 0)
+      (store st 14 0)
+
+      ; Pass 0: collect `(struct ...)` definitions and count `(fn ...)` items
       (let_mut fn_count 0)
+      (let_mut sc 0)
+      (let_mut ft 0)
       (let_mut it first_item)
       (let_mut ig 0)
       (while
-        (inv (and (ge ig 0) (le ig node_count) (ge fn_count 0) (le fn_count ig)))
+        (inv (and (ge ig 0) (le ig node_count) (ge fn_count 0) (le fn_count ig) (ge sc 0) (le sc 32) (ge ft 0) (le ft 120)))
         (and (ge it 0) (lt it node_count) (lt ig node_count))
-        (set fn_count (add fn_count 1))
+        (let ifc (load ast (add 6 (mul it 4))))
+        (if (and (ge ifc 0) (lt ifc node_count))
+          (then
+            (let ikspan (load ast (add 5 (mul ifc 4))))
+            (let iklen (band ikspan 4294967295))
+            (let ikh (call hash_slice src (shr_u ikspan 32) iklen))
+            (if (and (eq iklen 2) (eq ikh 92356813))
+              (then (set fn_count (add fn_count 1))))
+            (if (and (eq iklen 6) (eq ikh 177979926757082) (lt sc 32))
+              (then
+                (let sname_id (load ast (add 7 (mul ifc 4))))
+                (if (and (ge sname_id 0) (lt sname_id node_count))
+                  (then
+                    (let snspan (load ast (add 5 (mul sname_id 4))))
+                    (let snlen (band snspan 4294967295))
+                    (let snh (call hash_slice src (shr_u snspan 32) snlen))
+                    (let first_f ft)
+                    (let_mut nf 0)
+                    (let_mut fn_it (load ast (add 7 (mul sname_id 4))))
+                    (let_mut fg 0)
+                    (while
+                      (inv (and (ge fg 0) (le fg node_count) (ge ft 0) (le ft 120) (ge nf 0) (le nf fg)))
+                      (and (ge fn_it 0) (lt fn_it node_count) (lt fg node_count))
+                      (let ffc (load ast (add 6 (mul fn_it 4))))
+                      (if (and (ge ffc 0) (lt ffc node_count) (lt ft 120))
+                        (then
+                          (let fnm_id (load ast (add 7 (mul ffc 4))))
+                          (if (and (ge fnm_id 0) (lt fnm_id node_count))
+                            (then
+                              (let fty_id (load ast (add 7 (mul fnm_id 4))))
+                              (if (and (ge fty_id 0) (lt fty_id node_count))
+                                (then
+                                  (let fmspan (load ast (add 5 (mul fnm_id 4))))
+                                  (let fmlen (band fmspan 4294967295))
+                                  (let fmh (call hash_slice src (shr_u fmspan 32) fmlen))
+                                  (let ftspan (load ast (add 5 (mul fty_id 4))))
+                                  (let ftlen (band ftspan 4294967295))
+                                  (let fth (call hash_slice src (shr_u ftspan 32) ftlen))
+                                  (let fsort (call sort_of_type fth ftlen))
+                                  (let fbase (add 5184 (mul ft 2)))
+                                  (store st fbase fmh)
+                                  (store st (add fbase 1) fsort)
+                                  (set ft (add ft 1))
+                                  (set nf (add nf 1))))))))
+                      (set fn_it (load ast (add 7 (mul fn_it 4))))
+                      (set fg (add fg 1)))
+                    (let sbase (add 5056 (mul sc 4)))
+                    (store st sbase snh)
+                    (store st (add sbase 1) snlen)
+                    (store st (add sbase 2) first_f)
+                    (store st (add sbase 3) nf)
+                    (set sc (add sc 1))
+                    (store st 13 sc)
+                    (store st 14 ft)))))))
         (set it (load ast (add 7 (mul it 4))))
         (set ig (add ig 1)))
 
@@ -1867,62 +2130,66 @@
       ; Populate function table: (hash, len, first_clause, ret_sort)
       (let_mut cur_fn first_item)
       (let_mut fi 0)
+      (let_mut p1g 0)
       (while
-        (inv (and (ge fi 0) (le fi fn_count)))
-        (and (ge cur_fn 0) (lt cur_fn node_count) (lt fi fn_count))
+        (inv (and (ge p1g 0) (le p1g node_count) (ge fi 0) (le fi fn_count)))
+        (and (ge cur_fn 0) (lt cur_fn node_count) (lt fi fn_count) (lt p1g node_count))
         (let fmeta (load ast (add 4 (mul cur_fn 4))))
         (let ffc (load ast (add 6 (mul cur_fn 4))))
         (let fnext (load ast (add 7 (mul cur_fn 4))))
-        (store fn_spans fi 0)
-        (store fn_metas fi fmeta)
-        (let tb (mul fi 4))
-        (store fn_tbl tb 0)
-        (store fn_tbl (add tb 1) 0)
-        (store fn_tbl (add tb 2) -1)
-        (store fn_tbl (add tb 3) 0)
         (if (and (ge ffc 0) (lt ffc node_count))
           (then
-            (let fname_id (load ast (add 7 (mul ffc 4))))
-            (if (and (ge fname_id 0) (lt fname_id node_count))
+            (let fkspan (load ast (add 5 (mul ffc 4))))
+            (let fklen (band fkspan 4294967295))
+            (let fkh (call hash_slice src (shr_u fkspan 32) fklen))
+            (if (and (eq fklen 2) (eq fkh 92356813))
               (then
-                (let nspan (load ast (add 5 (mul fname_id 4))))
-                (let first_cl (load ast (add 7 (mul fname_id 4))))
-                (let nlen (band nspan 4294967295))
-                (let nh (call hash_slice src (shr_u nspan 32) nlen))
-                (let_mut ret_sort 0)
-                (let_mut cl first_cl)
-                (let_mut cg 0)
-                (while
-                  (inv (and (ge cg 0) (le cg node_count)))
-                  (and (ge cl 0) (lt cl node_count) (lt cg node_count))
-                  (let cfc (load ast (add 6 (mul cl 4))))
-                  (let cn (load ast (add 7 (mul cl 4))))
-                  (if (and (ge cfc 0) (lt cfc node_count))
-                    (then
-                      (let kspan (load ast (add 5 (mul cfc 4))))
-                      (let carg (load ast (add 7 (mul cfc 4))))
-                      (let klen (band kspan 4294967295))
-                      (let kh (call hash_slice src (shr_u kspan 32) klen))
-                      (if (and (eq klen 3) (eq kh 12098947372) (ge carg 0) (lt carg node_count))
+                (store fn_spans fi 0)
+                (store fn_metas fi fmeta)
+                (let tb (mul fi 4))
+                (store fn_tbl tb 0)
+                (store fn_tbl (add tb 1) 0)
+                (store fn_tbl (add tb 2) -1)
+                (store fn_tbl (add tb 3) 0)
+                (let fname_id (load ast (add 7 (mul ffc 4))))
+                (if (and (ge fname_id 0) (lt fname_id node_count))
+                  (then
+                    (let nspan (load ast (add 5 (mul fname_id 4))))
+                    (let first_cl (load ast (add 7 (mul fname_id 4))))
+                    (let nlen (band nspan 4294967295))
+                    (let nh (call hash_slice src (shr_u nspan 32) nlen))
+                    (let_mut ret_sort 0)
+                    (let_mut cl first_cl)
+                    (let_mut cg 0)
+                    (while
+                      (inv (and (ge cg 0) (le cg node_count)))
+                      (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+                      (let cfc (load ast (add 6 (mul cl 4))))
+                      (let cn (load ast (add 7 (mul cl 4))))
+                      (if (and (ge cfc 0) (lt cfc node_count))
                         (then
-                          (let rspan (load ast (add 5 (mul carg 4))))
-                          (let rlen (band rspan 4294967295))
-                          (let rh (call hash_slice src (shr_u rspan 32) rlen))
-                          (set ret_sort (call sort_of_type rh rlen))))))
-                  (set cl cn)
-                  (set cg (add cg 1)))
-                (store fn_tbl tb nh)
-                (store fn_tbl (add tb 1) nlen)
-                (store fn_tbl (add tb 2) first_cl)
-                (store fn_tbl (add tb 3) ret_sort)
-                (store fn_spans fi nspan)))))
+                          (let kspan (load ast (add 5 (mul cfc 4))))
+                          (let carg (load ast (add 7 (mul cfc 4))))
+                          (let klen (band kspan 4294967295))
+                          (let kh (call hash_slice src (shr_u kspan 32) klen))
+                          (if (and (eq klen 3) (eq kh 12098947372) (ge carg 0) (lt carg node_count))
+                            (then
+                              (let rspan (load ast (add 5 (mul carg 4))))
+                              (let rlen (band rspan 4294967295))
+                              (let rh (call hash_slice src (shr_u rspan 32) rlen))
+                              (set ret_sort (call sort_of_type rh rlen))))))
+                      (set cl cn)
+                      (set cg (add cg 1)))
+                    (store fn_tbl tb nh)
+                    (store fn_tbl (add tb 1) nlen)
+                    (store fn_tbl (add tb 2) first_cl)
+                    (store fn_tbl (add tb 3) ret_sort)
+                    (store fn_spans fi nspan)))
+                (set fi (add fi 1))))))
         (set cur_fn fnext)
-        (set fi (add fi 1)))
+        (set p1g (add p1g 1)))
 
-      ; Allocate per-module state, string pool (64 KB), and proportional output buffer (64 KB .. 2 MB)
-      (let st (alloc 4672))
-      (store st 1 0)
-      (store st 11 0)
+      ; Allocate string pool (64 KB) and proportional output buffer (64 KB .. 3 MB)
       (let pool (alloc_bytes 65536))
       (let scaled (mul node_count 512))
       (let_mut out_cap (select (gt scaled 65536) scaled 65536))

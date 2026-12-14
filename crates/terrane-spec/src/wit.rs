@@ -43,7 +43,7 @@ pub fn export_wit(spec: &Spec) -> String {
         let params: Vec<String> = exp
             .params
             .iter()
-            .map(|p| format!("{}: {}", sanitize_wit_ident(&p.name), wit_type(p.ty)))
+            .map(|p| format!("{}: {}", sanitize_wit_ident(&p.name), wit_type(&p.ty)))
             .collect();
         if exp.ret == Type::Unit {
             let _ = writeln!(out, "  export {fn_name}: func({});", params.join(", "));
@@ -52,7 +52,7 @@ pub fn export_wit(spec: &Spec) -> String {
                 out,
                 "  export {fn_name}: func({}) -> {};",
                 params.join(", "),
-                wit_type(exp.ret)
+                wit_type(&exp.ret)
             );
         }
     }
@@ -74,15 +74,16 @@ fn split_wit_namespace(name: &str) -> (String, String) {
     }
 }
 
-const fn wit_type(ty: Type) -> &'static str {
+fn wit_type(ty: &Type) -> String {
     match ty {
-        Type::I32 => "s32",
-        Type::I64 => "s64",
-        Type::F64 => "f64",
-        Type::Bool => "bool",
-        Type::Unit => "tuple<>",
-        Type::Buf => "list<s64>",
-        Type::Bytes => "list<u8>",
+        Type::I32 => "s32".to_owned(),
+        Type::I64 => "s64".to_owned(),
+        Type::F64 => "f64".to_owned(),
+        Type::Bool => "bool".to_owned(),
+        Type::Unit => "tuple<>".to_owned(),
+        Type::Buf => "list<s64>".to_owned(),
+        Type::Bytes => "list<u8>".to_owned(),
+        Type::Struct(name) => sanitize_wit_ident(name),
     }
 }
 

@@ -38,13 +38,14 @@ pub(crate) struct ModuleEmitCtx {
     pub(crate) host_indices: BTreeMap<HostOp, u32>,
     pub(crate) fn_indices: BTreeMap<String, u32>,
     pub(crate) fn_types: BTreeMap<String, Type>,
+    pub(crate) structs: BTreeMap<String, Vec<(String, Type)>>,
     pub(crate) string_handles: BTreeMap<String, i64>,
 }
 
-pub(crate) const fn val_type(ty: Type) -> Option<ValType> {
+pub(crate) const fn val_type(ty: &Type) -> Option<ValType> {
     match ty {
         Type::I32 | Type::Bool => Some(ValType::I32),
-        Type::I64 | Type::Buf | Type::Bytes => Some(ValType::I64),
+        Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_) => Some(ValType::I64),
         Type::F64 => Some(ValType::F64),
         Type::Unit => None,
     }
@@ -54,12 +55,13 @@ pub(crate) const fn val_type(ty: Type) -> Option<ValType> {
 pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
     let used_hosts = collect_used_hosts(module);
     let (data_blob, string_handles) = collect_string_data(module);
-    if data_blob.len() > 4_000_000 {
+    if data_blob.len() > 1_000_000 {
         return Err(EmitError::ValidationFailed(
-            "static string data exceeds initial linear memory (4 MB)".to_owned(),
+            "static string data exceeds initial linear memory (1 MB)".to_owned(),
         ));
     }
     let uses_mem = !data_blob.is_empty()
+        || !module.structs.is_empty()
         || used_hosts.contains(&HostOp::IoWriteBytes)
         || module_uses_memory(module);
 
@@ -75,12 +77,8 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
     let mut func_idx = 0u32;
 
     for &op in &used_hosts {
-        let params: Vec<ValType> = op
-            .param_types()
-            .iter()
-            .filter_map(|&t| val_type(t))
-            .collect();
-        let results: Vec<ValType> = val_type(op.return_type()).into_iter().collect();
+        let params: Vec<ValType> = op.param_types().iter().filter_map(val_type).collect();
+        let results: Vec<ValType> = val_type(&op.return_type()).into_iter().collect();
         types.ty().function(params, results);
         imports.import("env", op.canonical_name(), EntityType::Function(type_idx));
         host_indices.insert(op, func_idx);
@@ -91,21 +89,24 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
     let mut fn_indices: BTreeMap<String, u32> = BTreeMap::new();
     let mut fn_types: BTreeMap<String, Type> = BTreeMap::new();
     for func in &module.functions {
-        let params: Vec<ValType> = func.params.iter().filter_map(|p| val_type(p.ty)).collect();
-        let results: Vec<ValType> = val_type(func.ret).into_iter().collect();
+        let params: Vec<ValType> = func.params.iter().filter_map(|p| val_type(&p.ty)).collect();
+        let results: Vec<ValType> = val_type(&func.ret).into_iter().collect();
         types.ty().function(params, results);
         funcs.function(type_idx);
         exports.export(&func.name, ExportKind::Func, func_idx);
         fn_indices.insert(func.name.clone(), func_idx);
-        fn_types.insert(func.name.clone(), func.ret);
+        fn_types.insert(func.name.clone(), func.ret.clone());
         type_idx += 1;
         func_idx += 1;
     }
+
+    let structs = build_struct_map(module);
 
     let ctx = ModuleEmitCtx {
         host_indices,
         fn_indices,
         fn_types,
+        structs,
         string_handles,
     };
 
@@ -148,8 +149,8 @@ fn append_memory_and_globals(
 ) -> Result<(), EmitError> {
     let mut memories = MemorySection::new();
     memories.memory(MemoryType {
-        minimum: 128,
-        maximum: Some(512),
+        minimum: 16,
+        maximum: Some(1024),
         memory64: false,
         shared: false,
         page_size_log2: None,
@@ -179,6 +180,22 @@ fn append_memory_and_globals(
     exports.export("memory", ExportKind::Memory, 0);
     exports.export("__terrane_heap_ptr", ExportKind::Global, 0);
     Ok(())
+}
+
+fn build_struct_map(module: &Module) -> BTreeMap<String, Vec<(String, Type)>> {
+    module
+        .structs
+        .iter()
+        .map(|s| {
+            (
+                s.name.clone(),
+                s.fields
+                    .iter()
+                    .map(|f| (f.name.clone(), f.ty.clone()))
+                    .collect(),
+            )
+        })
+        .collect()
 }
 
 fn collect_used_hosts(module: &Module) -> BTreeSet<HostOp> {
@@ -228,6 +245,24 @@ fn scan_stmt_hosts(stmt: &Stmt, out: &mut BTreeSet<HostOp>) {
                 scan_stmt_hosts(s, out);
             }
         }
+        Stmt::CopyBytes {
+            dst,
+            dst_off,
+            src,
+            src_off,
+            count,
+            ..
+        } => {
+            scan_expr_hosts(dst, out);
+            scan_expr_hosts(dst_off, out);
+            scan_expr_hosts(src, out);
+            scan_expr_hosts(src_off, out);
+            scan_expr_hosts(count, out);
+        }
+        Stmt::SetField { target, value, .. } => {
+            scan_expr_hosts(target, out);
+            scan_expr_hosts(value, out);
+        }
         Stmt::Expr { expr, .. } => scan_expr_hosts(expr, out),
     }
 }
@@ -243,7 +278,8 @@ fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
         Expr::Unary { arg, .. }
         | Expr::Alloc { count: arg }
         | Expr::AllocBytes { count: arg }
-        | Expr::BufLen { buf: arg } => {
+        | Expr::BufLen { buf: arg }
+        | Expr::GetField { target: arg, .. } => {
             scan_expr_hosts(arg, out);
         }
         Expr::Binary { lhs, rhs, .. }
@@ -267,7 +303,7 @@ fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
             scan_expr_hosts(then_val, out);
             scan_expr_hosts(else_val, out);
         }
-        Expr::Call { args, .. } => {
+        Expr::Call { args, .. } | Expr::NewStruct { args, .. } => {
             for a in args {
                 scan_expr_hosts(a, out);
             }
@@ -277,18 +313,22 @@ fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
 }
 
 fn module_uses_memory(module: &Module) -> bool {
-    module.functions.iter().any(|f| {
-        f.params
-            .iter()
-            .any(|p| matches!(p.ty, Type::Buf | Type::Bytes))
-            || matches!(f.ret, Type::Buf | Type::Bytes)
-            || stmts_use_memory(&f.body)
-    })
+    !module.structs.is_empty()
+        || module.functions.iter().any(|f| {
+            f.params
+                .iter()
+                .any(|p| matches!(p.ty, Type::Buf | Type::Bytes | Type::Struct(_)))
+                || matches!(f.ret, Type::Buf | Type::Bytes | Type::Struct(_))
+                || stmts_use_memory(&f.body)
+        })
 }
 
 fn stmts_use_memory(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|s| match s {
-        Stmt::Store { .. } | Stmt::StoreU8 { .. } => true,
+        Stmt::Store { .. }
+        | Stmt::StoreU8 { .. }
+        | Stmt::CopyBytes { .. }
+        | Stmt::SetField { .. } => true,
         Stmt::Let { value, .. }
         | Stmt::LetMut { value, .. }
         | Stmt::Set { value, .. }
@@ -314,7 +354,9 @@ fn expr_uses_memory(expr: &Expr) -> bool {
         | Expr::AllocBytes { .. }
         | Expr::Load { .. }
         | Expr::LoadU8 { .. }
-        | Expr::BufLen { .. } => true,
+        | Expr::BufLen { .. }
+        | Expr::NewStruct { .. }
+        | Expr::GetField { .. } => true,
         Expr::Unary { arg, .. } => expr_uses_memory(arg),
         Expr::Binary { lhs, rhs, .. } => expr_uses_memory(lhs) || expr_uses_memory(rhs),
         Expr::Select {
@@ -354,6 +396,24 @@ fn collect_stmt_strings(stmts: &[Stmt], blob: &mut Vec<u8>, handles: &mut BTreeM
                 collect_expr_strings(index, blob, handles);
                 collect_expr_strings(value, blob, handles);
             }
+            Stmt::CopyBytes {
+                dst,
+                dst_off,
+                src,
+                src_off,
+                count,
+                ..
+            } => {
+                collect_expr_strings(dst, blob, handles);
+                collect_expr_strings(dst_off, blob, handles);
+                collect_expr_strings(src, blob, handles);
+                collect_expr_strings(src_off, blob, handles);
+                collect_expr_strings(count, blob, handles);
+            }
+            Stmt::SetField { target, value, .. } => {
+                collect_expr_strings(target, blob, handles);
+                collect_expr_strings(value, blob, handles);
+            }
             Stmt::If {
                 cond,
                 then_branch,
@@ -387,7 +447,8 @@ fn collect_expr_strings(expr: &Expr, blob: &mut Vec<u8>, handles: &mut BTreeMap<
         Expr::Unary { arg, .. }
         | Expr::Alloc { count: arg }
         | Expr::AllocBytes { count: arg }
-        | Expr::BufLen { buf: arg } => collect_expr_strings(arg, blob, handles),
+        | Expr::BufLen { buf: arg }
+        | Expr::GetField { target: arg, .. } => collect_expr_strings(arg, blob, handles),
         Expr::Binary { lhs, rhs, .. }
         | Expr::Load {
             buf: lhs,
@@ -409,7 +470,7 @@ fn collect_expr_strings(expr: &Expr, blob: &mut Vec<u8>, handles: &mut BTreeMap<
             collect_expr_strings(then_val, blob, handles);
             collect_expr_strings(else_val, blob, handles);
         }
-        Expr::Call { args, .. } | Expr::Host { args, .. } => {
+        Expr::Call { args, .. } | Expr::Host { args, .. } | Expr::NewStruct { args, .. } => {
             for a in args {
                 collect_expr_strings(a, blob, handles);
             }

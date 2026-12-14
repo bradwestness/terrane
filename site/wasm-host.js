@@ -139,6 +139,26 @@ export async function runBytesWasm(mod, fnName, inputBytes, opts = {}) {
 }
 
 /**
+ * Copies two `bytes` slices into linear memory and calls `fnName(aHandle, bHandle, ...extraArgs)`.
+ * @param {WebAssembly.Module} mod
+ * @param {string} fnName
+ * @param {Uint8Array} aBytes
+ * @param {Uint8Array} bBytes
+ * @param {{ extraArgs?: (bigint | number)[], outputKind?: "scalar" | "bytes" | "i64buf", hostOpts?: object }} [opts]
+ */
+export async function runTwoBytesWasm(mod, fnName, aBytes, bBytes, opts = {}) {
+  return await runRawBufsWasm(
+    mod,
+    fnName,
+    [
+      [aBytes, aBytes.length],
+      [bBytes, bBytes.length],
+    ],
+    opts,
+  );
+}
+
+/**
  * Copies `inputI64s` into the module's linear memory arena and calls `fnName(handle, ...extraArgs)`.
  * @param {WebAssembly.Module} mod
  * @param {string} fnName

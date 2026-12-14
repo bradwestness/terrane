@@ -14,13 +14,37 @@ pub struct Span {
     pub col: usize,
 }
 
-/// Top-level Terrane module containing functions.
+/// Top-level Terrane module containing fixed-layout struct definitions and functions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Module {
     /// Module name.
     pub name: String,
+    /// Fixed-layout value struct definitions in the module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub structs: Vec<StructDef>,
     /// Functions defined in the module.
     pub functions: Vec<Function>,
+}
+
+/// Fixed-layout record definition: `(struct Name (field f1 ty1) ...)`.
+/// Every field occupies an aligned 8-byte slot in linear memory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StructDef {
+    /// `PascalCase` struct type name.
+    pub name: String,
+    /// Ordered fixed-layout fields.
+    pub fields: Vec<FieldDef>,
+    /// Source span of the struct declaration.
+    pub span: Span,
+}
+
+/// Named field inside a [`StructDef`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldDef {
+    /// Field identifier.
+    pub name: String,
+    /// Field type.
+    pub ty: Type,
 }
 
 /// A Terrane function with explicit parameter modes, capability effects, and contracts.
@@ -82,7 +106,7 @@ impl fmt::Display for ParamMode {
 }
 
 /// Primitive and region-backed types in Terrane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Type {
     /// Signed 32-bit integer.
@@ -99,34 +123,36 @@ pub enum Type {
     Buf,
     /// Region-allocated linear-memory byte buffer handle `(ptr: u32 << 32) | (len: u32)`.
     Bytes,
+    /// Named fixed-layout struct handle `(ptr: u32 << 32) | (field_count: u32)`.
+    Struct(String),
 }
 
 impl Type {
     /// Returns `true` if this type is an owned linear-memory resource rather than a copyable scalar.
     #[must_use]
-    pub const fn is_resource(self) -> bool {
-        matches!(self, Self::Buf | Self::Bytes)
+    pub const fn is_resource(&self) -> bool {
+        matches!(self, Self::Buf | Self::Bytes | Self::Struct(_))
     }
 
     /// Returns `true` if this type is a signed integer (`i32` or `i64`).
     #[must_use]
-    pub const fn is_int(self) -> bool {
+    pub const fn is_int(&self) -> bool {
         matches!(self, Self::I32 | Self::I64)
     }
 }
 
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = match self {
-            Self::I32 => "i32",
-            Self::I64 => "i64",
-            Self::F64 => "f64",
-            Self::Bool => "bool",
-            Self::Unit => "unit",
-            Self::Buf => "buf",
-            Self::Bytes => "bytes",
-        };
-        f.write_str(s)
+        match self {
+            Self::I32 => f.write_str("i32"),
+            Self::I64 => f.write_str("i64"),
+            Self::F64 => f.write_str("f64"),
+            Self::Bool => f.write_str("bool"),
+            Self::Unit => f.write_str("unit"),
+            Self::Buf => f.write_str("buf"),
+            Self::Bytes => f.write_str("bytes"),
+            Self::Struct(name) => f.write_str(name),
+        }
     }
 }
 
@@ -204,6 +230,32 @@ pub enum Stmt {
         /// Byte index (`i64`).
         index: Expr,
         /// Byte value (`i64`, low 8 bits stored).
+        value: Expr,
+        /// Source span.
+        span: Span,
+    },
+    /// Bulk copy `count` bytes from `src[src_off..]` to `dst[dst_off..]` (`memory.copy`).
+    CopyBytes {
+        /// Destination `bytes` buffer (must be mutable).
+        dst: Expr,
+        /// Destination byte offset (`i64`).
+        dst_off: Expr,
+        /// Source `bytes` buffer.
+        src: Expr,
+        /// Source byte offset (`i64`).
+        src_off: Expr,
+        /// Byte count (`i64`).
+        count: Expr,
+        /// Source span.
+        span: Span,
+    },
+    /// Mutate a named field of a struct: `(set_field target field value)`.
+    SetField {
+        /// Target struct expression (must be mutable/owned).
+        target: Expr,
+        /// Field name.
+        field: String,
+        /// New field value.
         value: Expr,
         /// Source span.
         span: Span,
@@ -349,5 +401,19 @@ pub enum Expr {
     BufLen {
         /// Buffer expression (`buf` or `bytes`).
         buf: Box<Expr>,
+    },
+    /// Allocate and initialize a fixed-layout struct: `(new Name field_val1 ...)`.
+    NewStruct {
+        /// Struct type name.
+        name: String,
+        /// Field initializer expressions in declaration order.
+        args: Vec<Expr>,
+    },
+    /// Read a named field from a fixed-layout struct: `(get target field)`.
+    GetField {
+        /// Struct expression.
+        target: Box<Expr>,
+        /// Field identifier.
+        field: String,
     },
 }

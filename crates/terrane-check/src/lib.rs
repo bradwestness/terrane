@@ -4,6 +4,7 @@
 mod checker;
 pub mod diag;
 mod expr_check;
+mod struct_check;
 
 pub use checker::check_module;
 pub use diag::{BindingInfo, CheckReport, Diagnostic, HoleReport, Severity};

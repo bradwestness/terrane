@@ -40,6 +40,7 @@ cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane-cli "${CARGO_FLAGS[@]}
 "$BIN" emit "$ROOT/compiler/smt_vcgen.trn" -o "$OUT/wasm/smt_vcgen.wasm"
 "$BIN" emit "$ROOT/compiler/wasm_emit.trn" -o "$OUT/wasm/wasm_emit.wasm"
 "$BIN" emit "$ROOT/examples/hello_world.trn" -o "$OUT/wasm/hello_world.wasm"
+"$BIN" emit "$ROOT/examples/geometry.trn" -o "$OUT/wasm/geometry.wasm"
 "$BIN" emit "$ROOT/examples/caesar_cipher.trn" -o "$OUT/wasm/caesar_cipher.wasm"
 "$BIN" emit "$ROOT/examples/ring_math.trn" -o "$OUT/wasm/ring_math.wasm"
 "$BIN" emit "$ROOT/examples/arena_sum.trn" -o "$OUT/wasm/arena_sum.wasm"
@@ -61,6 +62,14 @@ presets = {
         "mode": "scalar",
         "defaultText": "",
         "defaultArgs": "3",
+    },
+    "geometry": {
+        "label": "geometry.trn (structs, memory.copy & memory.grow!)",
+        "source": (root / "examples/geometry.trn").read_text(encoding="utf-8"),
+        "defaultFn": "rect_right_edge",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "10, 5, 25, 12",
     },
     "caesar_cipher": {
         "label": "caesar_cipher.trn (UTF-8 Caesar/ROT13 cipher)",

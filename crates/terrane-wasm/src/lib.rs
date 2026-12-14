@@ -5,6 +5,7 @@
 mod bridge;
 mod emit;
 mod fn_emit;
+mod mem_emit;
 mod ops_emit;
 mod runtime;
 pub mod self_host;

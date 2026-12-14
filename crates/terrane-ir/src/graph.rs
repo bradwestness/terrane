@@ -1,6 +1,6 @@
 //! BLAKE3 content-addressed semantic graph store for Terrane functions.
 
-use crate::ast::{Expr, Function, Module, Stmt};
+use crate::ast::{Expr, Function, Module, Stmt, StructDef};
 use crate::printer::format_function;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,6 +64,7 @@ pub struct GraphSnapshot {
 #[derive(Debug, Clone, Default)]
 pub struct GraphStore {
     module_name: String,
+    structs: Vec<StructDef>,
     by_name: BTreeMap<String, NodeHash>,
     by_hash: BTreeMap<NodeHash, Function>,
 }
@@ -74,6 +75,7 @@ impl GraphStore {
     pub fn new(module_name: impl Into<String>) -> Self {
         Self {
             module_name: module_name.into(),
+            structs: Vec::new(),
             by_name: BTreeMap::new(),
             by_hash: BTreeMap::new(),
         }
@@ -91,6 +93,7 @@ impl GraphStore {
     /// require incremental re-verification.
     pub fn upsert_module(&mut self, module: &Module) -> PatchSummary {
         self.module_name.clone_from(&module.name);
+        self.structs.clone_from(&module.structs);
         let mut changed = Vec::new();
         let mut unchanged = Vec::new();
         for func in &module.functions {
@@ -157,6 +160,7 @@ impl GraphStore {
             .collect();
         Module {
             name: self.module_name.clone(),
+            structs: self.structs.clone(),
             functions,
         }
     }
@@ -292,6 +296,24 @@ fn collect_stmt_callees(stmt: &Stmt, out: &mut BTreeSet<String>) {
         }
         Stmt::Assert { pred, .. } => collect_expr_callees(pred, out),
         Stmt::Expr { expr, .. } => collect_expr_callees(expr, out),
+        Stmt::CopyBytes {
+            dst,
+            dst_off,
+            src,
+            src_off,
+            count,
+            ..
+        } => {
+            collect_expr_callees(dst, out);
+            collect_expr_callees(dst_off, out);
+            collect_expr_callees(src, out);
+            collect_expr_callees(src_off, out);
+            collect_expr_callees(count, out);
+        }
+        Stmt::SetField { target, value, .. } => {
+            collect_expr_callees(target, out);
+            collect_expr_callees(value, out);
+        }
     }
 }
 
@@ -306,7 +328,8 @@ fn collect_expr_callees(expr: &Expr, out: &mut BTreeSet<String>) {
         Expr::Unary { arg, .. }
         | Expr::Alloc { count: arg }
         | Expr::AllocBytes { count: arg }
-        | Expr::BufLen { buf: arg } => {
+        | Expr::BufLen { buf: arg }
+        | Expr::GetField { target: arg, .. } => {
             collect_expr_callees(arg, out);
         }
         Expr::Binary { lhs, rhs, .. }
@@ -330,7 +353,7 @@ fn collect_expr_callees(expr: &Expr, out: &mut BTreeSet<String>) {
             collect_expr_callees(then_val, out);
             collect_expr_callees(else_val, out);
         }
-        Expr::Host { args, .. } => {
+        Expr::Host { args, .. } | Expr::NewStruct { args, .. } => {
             for a in args {
                 collect_expr_callees(a, out);
             }

@@ -1,10 +1,12 @@
 //! Symbolic path-sensitive verification-condition generator for Terrane functions & statements.
 
-use crate::expr_smt::{sanitize_ident, smt_sort};
+use crate::expr_smt::{
+    collect_mutated_fields, collect_mutated_vars, contains_break, sanitize_ident, smt_sort,
+};
 use crate::solver::SmtQuery;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
-use terrane_ir::{Expr, Function, Module, Span, Stmt, Type, format_expr};
+use terrane_ir::{Expr, Function, Module, Span, Stmt, StructDef, Type, format_expr};
 
 /// Generates all SMT proof obligations for every function in `module`.
 #[must_use]
@@ -14,9 +16,14 @@ pub fn generate_module_queries(module: &Module) -> Vec<SmtQuery> {
         .iter()
         .map(|f| (f.name.as_str(), f))
         .collect();
+    let structs: BTreeMap<&str, &StructDef> = module
+        .structs
+        .iter()
+        .map(|s| (s.name.as_str(), s))
+        .collect();
     let mut queries = Vec::new();
     for func in &module.functions {
-        let mut ctx = VcContext::new(func, &fns);
+        let mut ctx = VcContext::new(func, &fns, &structs);
         ctx.verify_function(func);
         queries.extend(ctx.queries);
     }
@@ -27,13 +34,16 @@ pub fn generate_module_queries(module: &Module) -> Vec<SmtQuery> {
 pub(crate) struct SymState {
     pub(crate) env: BTreeMap<String, String>,
     pub(crate) buf_lens: BTreeMap<String, String>,
+    pub(crate) field_vals: BTreeMap<(String, String), String>,
     pub(crate) assumptions: Vec<String>,
 }
 
 pub(crate) struct VcContext<'a> {
     pub(crate) func: &'a Function,
     pub(crate) fns: &'a BTreeMap<&'a str, &'a Function>,
+    pub(crate) structs: &'a BTreeMap<&'a str, &'a StructDef>,
     pub(crate) decls: Vec<(String, &'static str)>,
+    pub(crate) declared: BTreeSet<String>,
     pub(crate) witness_symbols: Vec<(String, String)>,
     fresh_counter: usize,
     loop_invariants_stack: Vec<Vec<Expr>>,
@@ -41,11 +51,17 @@ pub(crate) struct VcContext<'a> {
 }
 
 impl<'a> VcContext<'a> {
-    fn new(func: &'a Function, fns: &'a BTreeMap<&'a str, &'a Function>) -> Self {
+    fn new(
+        func: &'a Function,
+        fns: &'a BTreeMap<&'a str, &'a Function>,
+        structs: &'a BTreeMap<&'a str, &'a StructDef>,
+    ) -> Self {
         Self {
             func,
             fns,
+            structs,
             decls: Vec::new(),
+            declared: BTreeSet::new(),
             witness_symbols: Vec::new(),
             fresh_counter: 0,
             loop_invariants_stack: Vec::new(),
@@ -53,10 +69,16 @@ impl<'a> VcContext<'a> {
         }
     }
 
+    pub(crate) fn declare_once(&mut self, sym: String, sort: &'static str) {
+        if self.declared.insert(sym.clone()) {
+            self.decls.push((sym, sort));
+        }
+    }
+
     pub(crate) fn fresh(&mut self, prefix: &str, sort: &'static str) -> String {
         self.fresh_counter += 1;
         let sym = format!("{prefix}_{}", self.fresh_counter);
-        self.decls.push((sym.clone(), sort));
+        self.declare_once(sym.clone(), sort);
         sym
     }
 
@@ -64,19 +86,20 @@ impl<'a> VcContext<'a> {
         let mut state = SymState {
             env: BTreeMap::new(),
             buf_lens: BTreeMap::new(),
+            field_vals: BTreeMap::new(),
             assumptions: Vec::new(),
         };
 
         for p in &func.params {
             let smt_name = format!("p_{}", sanitize_ident(&p.name));
-            let sort = smt_sort(p.ty);
-            self.decls.push((smt_name.clone(), sort));
+            let sort = smt_sort(&p.ty);
+            self.declare_once(smt_name.clone(), sort);
             self.witness_symbols
                 .push((p.name.clone(), smt_name.clone()));
             state.env.insert(p.name.clone(), smt_name.clone());
             if matches!(p.ty, Type::Buf | Type::Bytes) {
                 let len_sym = format!("len_{}", sanitize_ident(&p.name));
-                self.decls.push((len_sym.clone(), "Int"));
+                self.declare_once(len_sym.clone(), "Int");
                 self.witness_symbols
                     .push((format!("len({})", p.name), len_sym.clone()));
                 state.assumptions.push(format!("(>= {len_sym} 0)"));
@@ -183,6 +206,28 @@ impl<'a> VcContext<'a> {
                 self.walk_store(buf, index, value, *span, state, "store_u8");
                 false
             }
+            Stmt::CopyBytes {
+                dst,
+                dst_off,
+                src,
+                src_off,
+                count,
+                span,
+            } => {
+                self.walk_copy_bytes((dst, dst_off, src, src_off, count), *span, state);
+                false
+            }
+            Stmt::SetField {
+                target,
+                field,
+                value,
+                span,
+            } => {
+                let tgt = self.encode_expr(target, state, *span, true);
+                let val = self.encode_expr(value, state, *span, true);
+                state.field_vals.insert((tgt, field.clone()), val);
+                false
+            }
             Stmt::Break { span } => {
                 self.emit_loop_jump_invariants("break", *span, state);
                 true
@@ -223,21 +268,25 @@ impl<'a> VcContext<'a> {
                 false
             }
             Stmt::Ret { value, span } => {
-                let ret_smt = self.encode_expr(value, state, *span, true);
-                let mut post_state = state.clone();
-                post_state.env.insert("result".to_owned(), ret_smt);
-                for ens in &self.func.ensures {
-                    let ens_smt = self.encode_expr(ens, &mut post_state, *span, false);
-                    self.emit_obligation(
-                        "postcondition",
-                        format!("ensures {}", format_expr(ens)),
-                        *span,
-                        &post_state,
-                        &ens_smt,
-                    );
-                }
+                self.walk_ret(value, *span, state);
                 true
             }
+        }
+    }
+
+    fn walk_ret(&mut self, value: &Expr, span: Span, state: &mut SymState) {
+        let ret_smt = self.encode_expr(value, state, span, true);
+        let mut post_state = state.clone();
+        post_state.env.insert("result".to_owned(), ret_smt);
+        for ens in &self.func.ensures {
+            let ens_smt = self.encode_expr(ens, &mut post_state, span, false);
+            self.emit_obligation(
+                "postcondition",
+                format!("ensures {}", format_expr(ens)),
+                span,
+                &post_state,
+                &ens_smt,
+            );
         }
     }
 
@@ -331,6 +380,14 @@ impl<'a> VcContext<'a> {
             let sym = self.fresh(&format!("loop_{}", sanitize_ident(var)), "Int");
             havoc_state.env.insert(var.clone(), sym);
         }
+        let mut mutated_fields = BTreeSet::new();
+        collect_mutated_fields(body, &mut mutated_fields);
+        for (var, field) in &mutated_fields {
+            if let Some(tgt) = havoc_state.env.get(var).cloned() {
+                let sym = self.fresh(&format!("loop_fld_{}", sanitize_ident(field)), "Int");
+                havoc_state.field_vals.insert((tgt, field.clone()), sym);
+            }
+        }
         for inv in invariants {
             let inv_smt = self.encode_expr(inv, &mut havoc_state, span, false);
             havoc_state.assumptions.push(inv_smt);
@@ -343,6 +400,14 @@ impl<'a> VcContext<'a> {
         let exited = self.walk_block(body, &mut step_state);
         self.loop_invariants_stack.pop();
         if !exited {
+            let mut mutated_fields = BTreeSet::new();
+            collect_mutated_fields(body, &mut mutated_fields);
+            for (var, field) in &mutated_fields {
+                if let Some(tgt) = havoc_state.env.get(var).cloned() {
+                    let sym = self.fresh(&format!("loop_fld_{}", sanitize_ident(field)), "Int");
+                    havoc_state.field_vals.insert((tgt, field.clone()), sym);
+                }
+            }
             for inv in invariants {
                 let inv_post = self.encode_expr(inv, &mut step_state, span, false);
                 self.emit_obligation(
@@ -394,38 +459,6 @@ impl<'a> VcContext<'a> {
                 base.env.insert(k, merged);
             }
         }
+        self.merge_field_vals(base, cond_smt, then_state, else_state);
     }
-}
-
-fn collect_mutated_vars(stmts: &[Stmt], out: &mut BTreeSet<String>) {
-    for stmt in stmts {
-        match stmt {
-            Stmt::Set { name, .. } => {
-                out.insert(name.clone());
-            }
-            Stmt::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                collect_mutated_vars(then_branch, out);
-                collect_mutated_vars(else_branch, out);
-            }
-            Stmt::While { body, .. } => collect_mutated_vars(body, out),
-            _ => {}
-        }
-    }
-}
-
-fn contains_break(stmts: &[Stmt]) -> bool {
-    stmts.iter().any(|stmt| match stmt {
-        Stmt::Break { .. } => true,
-        Stmt::If {
-            then_branch,
-            else_branch,
-            ..
-        } => contains_break(then_branch) || contains_break(else_branch),
-        // Breaks inside an inner loop belong to that inner loop, not the outer loop.
-        _ => false,
-    })
 }

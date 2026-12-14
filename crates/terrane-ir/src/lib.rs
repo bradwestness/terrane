@@ -6,11 +6,13 @@ mod expr_parser;
 pub mod graph;
 pub mod ops;
 pub mod parser;
+mod parser_util;
 pub mod printer;
 pub mod sexpr;
 
 pub use ast::{
-    BinOp, Effect, Expr, Function, HostOp, Module, Param, ParamMode, Span, Stmt, Type, UnOp,
+    BinOp, Effect, Expr, FieldDef, Function, HostOp, Module, Param, ParamMode, Span, Stmt,
+    StructDef, Type, UnOp,
 };
 pub use graph::{GraphNode, GraphSnapshot, GraphStore, NodeHash, PatchSummary};
 pub use parser::{ParseError, parse_function, parse_module};

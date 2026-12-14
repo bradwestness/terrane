@@ -1,8 +1,8 @@
 //! SMT-LIB2 expression, call-contract, and operator encoding.
 
 use crate::vcgen::{SymState, VcContext};
-use std::collections::BTreeMap;
-use terrane_ir::{BinOp, Expr, Span, Type, UnOp, format_expr};
+use std::collections::{BTreeMap, BTreeSet};
+use terrane_ir::{BinOp, Expr, Span, Stmt, Type, UnOp, format_expr};
 
 impl VcContext<'_> {
     pub(crate) fn encode_expr(
@@ -68,39 +68,13 @@ impl VcContext<'_> {
                 self.fresh("host_ret", "Int")
             }
             Expr::Alloc { count } | Expr::AllocBytes { count } => {
-                let n = self.encode_expr(count, state, span, emit_checks);
-                if emit_checks {
-                    self.emit_obligation(
-                        "alloc_non_negative",
-                        format!("alloc count >= 0 for {}", format_expr(count)),
-                        span,
-                        state,
-                        &format!("(>= {n} 0)"),
-                    );
-                }
-                let buf_sym = self.fresh("buf", "Int");
-                state.buf_lens.insert(buf_sym.clone(), n);
-                buf_sym
+                self.encode_alloc(count, state, span, emit_checks)
             }
             Expr::Load { buf, index } => {
-                let b = self.encode_expr(buf, state, span, emit_checks);
-                let i = self.encode_expr(index, state, span, emit_checks);
-                if emit_checks {
-                    self.emit_buf_bounds_check(&b, &i, span, state, "load");
-                }
-                self.fresh("elem", "Int")
+                self.encode_load(buf, index, false, state, span, emit_checks)
             }
             Expr::LoadU8 { buf, index } => {
-                let b = self.encode_expr(buf, state, span, emit_checks);
-                let i = self.encode_expr(index, state, span, emit_checks);
-                if emit_checks {
-                    self.emit_buf_bounds_check(&b, &i, span, state, "load_u8");
-                }
-                let byte_sym = self.fresh("byte", "Int");
-                state
-                    .assumptions
-                    .push(format!("(and (>= {byte_sym} 0) (<= {byte_sym} 255))"));
-                byte_sym
+                self.encode_load(buf, index, true, state, span, emit_checks)
             }
             Expr::BufLen { buf } => {
                 let b = self.encode_expr(buf, state, span, emit_checks);
@@ -109,6 +83,189 @@ impl VcContext<'_> {
                     .get(&b)
                     .cloned()
                     .unwrap_or_else(|| self.fresh("buf_len", "Int"))
+            }
+            Expr::NewStruct { name, args } => {
+                self.encode_new_struct(name, args, state, span, emit_checks)
+            }
+            Expr::GetField { target, field } => {
+                self.encode_get_field(target, field, state, span, emit_checks)
+            }
+        }
+    }
+
+    fn encode_alloc(
+        &mut self,
+        count: &Expr,
+        state: &mut SymState,
+        span: Span,
+        emit_checks: bool,
+    ) -> String {
+        let n = self.encode_expr(count, state, span, emit_checks);
+        if emit_checks {
+            self.emit_obligation(
+                "alloc_non_negative",
+                format!("alloc count >= 0 for {}", format_expr(count)),
+                span,
+                state,
+                &format!("(>= {n} 0)"),
+            );
+        }
+        let buf_sym = self.fresh("buf", "Int");
+        state.buf_lens.insert(buf_sym.clone(), n);
+        buf_sym
+    }
+
+    fn encode_load(
+        &mut self,
+        buf: &Expr,
+        index: &Expr,
+        is_u8: bool,
+        state: &mut SymState,
+        span: Span,
+        emit_checks: bool,
+    ) -> String {
+        let b = self.encode_expr(buf, state, span, emit_checks);
+        let i = self.encode_expr(index, state, span, emit_checks);
+        if emit_checks {
+            let label = if is_u8 { "load_u8" } else { "load" };
+            self.emit_buf_bounds_check(&b, &i, span, state, label);
+        }
+        if is_u8 {
+            let byte_sym = self.fresh("byte", "Int");
+            state
+                .assumptions
+                .push(format!("(and (>= {byte_sym} 0) (<= {byte_sym} 255))"));
+            byte_sym
+        } else {
+            self.fresh("elem", "Int")
+        }
+    }
+
+    fn encode_new_struct(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        state: &mut SymState,
+        span: Span,
+        emit_checks: bool,
+    ) -> String {
+        let arg_smts: Vec<String> = args
+            .iter()
+            .map(|a| self.encode_expr(a, state, span, emit_checks))
+            .collect();
+        let sym = self.fresh(&format!("struct_{}", sanitize_ident(name)), "Int");
+        if let Some(st) = self.structs.get(name) {
+            for (field, val_smt) in st.fields.iter().zip(arg_smts) {
+                state
+                    .field_vals
+                    .insert((sym.clone(), field.name.clone()), val_smt);
+            }
+        }
+        sym
+    }
+
+    fn encode_get_field(
+        &mut self,
+        target: &Expr,
+        field: &str,
+        state: &mut SymState,
+        span: Span,
+        emit_checks: bool,
+    ) -> String {
+        let tgt = self.encode_expr(target, state, span, emit_checks);
+        let key = (tgt.clone(), field.to_owned());
+        if let Some(existing) = state.field_vals.get(&key) {
+            return existing.clone();
+        }
+        let fld_sym = format!("fld_{}_{}", sanitize_ident(&tgt), sanitize_ident(field));
+        let sort = self.infer_field_sort(field);
+        self.declare_once(fld_sym.clone(), sort);
+        state.field_vals.insert(key, fld_sym.clone());
+        fld_sym
+    }
+
+    fn infer_field_sort(&self, field_name: &str) -> &'static str {
+        for st in self.structs.values() {
+            if let Some(f) = st.fields.iter().find(|f| f.name == field_name) {
+                return smt_sort(&f.ty);
+            }
+        }
+        "Int"
+    }
+
+    pub(crate) fn walk_copy_bytes(
+        &mut self,
+        args: (&Expr, &Expr, &Expr, &Expr, &Expr),
+        span: Span,
+        state: &mut SymState,
+    ) {
+        let (dst, dst_off, src, src_off, count) = args;
+        let dst_smt = self.encode_expr(dst, state, span, true);
+        let dst_off_smt = self.encode_expr(dst_off, state, span, true);
+        let src_smt = self.encode_expr(src, state, span, true);
+        let src_off_smt = self.encode_expr(src_off, state, span, true);
+        let cnt_smt = self.encode_expr(count, state, span, true);
+        let d_len = state
+            .buf_lens
+            .get(&dst_smt)
+            .cloned()
+            .unwrap_or_else(|| "0".to_owned());
+        let s_len = state
+            .buf_lens
+            .get(&src_smt)
+            .cloned()
+            .unwrap_or_else(|| "0".to_owned());
+        self.emit_obligation(
+            "copy_bytes_bounds",
+            "copy_bytes count >= 0".to_owned(),
+            span,
+            state,
+            &format!("(>= {cnt_smt} 0)"),
+        );
+        self.emit_obligation(
+            "copy_bytes_bounds",
+            "copy_bytes src range in bounds: 0 <= src_off && src_off + count <= len(src)"
+                .to_owned(),
+            span,
+            state,
+            &format!("(and (>= {src_off_smt} 0) (<= (+ {src_off_smt} {cnt_smt}) {s_len}))"),
+        );
+        self.emit_obligation(
+            "copy_bytes_bounds",
+            "copy_bytes dst range in bounds: 0 <= dst_off && dst_off + count <= len(dst)"
+                .to_owned(),
+            span,
+            state,
+            &format!("(and (>= {dst_off_smt} 0) (<= (+ {dst_off_smt} {cnt_smt}) {d_len}))"),
+        );
+    }
+
+    pub(crate) fn merge_field_vals(
+        &mut self,
+        base: &mut SymState,
+        cond_smt: &str,
+        then_state: &SymState,
+        else_state: &SymState,
+    ) {
+        let mut keys: Vec<(String, String)> = then_state
+            .field_vals
+            .keys()
+            .chain(else_state.field_vals.keys())
+            .cloned()
+            .collect();
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            let t = then_state.field_vals.get(&key);
+            let e = else_state.field_vals.get(&key);
+            if let (Some(tv), Some(ev)) = (t, e)
+                && tv != ev
+            {
+                let sort = self.infer_field_sort(&key.1);
+                let merged = self.fresh(&format!("phi_fld_{}", sanitize_ident(&key.1)), sort);
+                base.assumptions
+                    .push(format!("(= {merged} (ite {cond_smt} {tv} {ev}))"));
+                base.field_vals.insert(key, merged);
             }
         }
     }
@@ -126,13 +283,14 @@ impl VcContext<'_> {
             .map(|a| self.encode_expr(a, state, span, emit_checks))
             .collect();
 
-        let ret_sort = self.fns.get(callee).map_or("Int", |f| smt_sort(f.ret));
+        let ret_sort = self.fns.get(callee).map_or("Int", |f| smt_sort(&f.ret));
         let ret_sym = self.fresh(&format!("call_{}", sanitize_ident(callee)), ret_sort);
 
         if let Some(callee_fn) = self.fns.get(callee) {
             let mut sub_state = SymState {
                 env: BTreeMap::new(),
                 buf_lens: state.buf_lens.clone(),
+                field_vals: state.field_vals.clone(),
                 assumptions: state.assumptions.clone(),
             };
             for (p, arg_smt) in callee_fn.params.iter().zip(arg_smts.iter()) {
@@ -187,11 +345,11 @@ fn encode_binop(op: BinOp, l: &str, r: &str) -> String {
     }
 }
 
-pub(crate) const fn smt_sort(ty: Type) -> &'static str {
+pub(crate) const fn smt_sort(ty: &Type) -> &'static str {
     match ty {
         Type::Bool => "Bool",
         Type::F64 => "Real",
-        Type::I32 | Type::I64 | Type::Unit | Type::Buf | Type::Bytes => "Int",
+        Type::I32 | Type::I64 | Type::Unit | Type::Buf | Type::Bytes | Type::Struct(_) => "Int",
     }
 }
 
@@ -215,113 +373,58 @@ pub(crate) fn sanitize_ident(s: &str) -> String {
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::{ObligationStatus, Z3Config, prove_module};
-    use terrane_ir::parse_module;
-
-    #[test]
-    fn z3_proves_valid_clamp_add_contract() {
-        let m = parse_module(
-            "(module clamp
-               (fn clamp_add
-                 (params (val a i64) (val b i64) (val max i64))
-                 (eff)
-                 (req (and (ge a 0) (ge b 0) (gt max 0) (le a max) (le b max)))
-                 (ens (and (ge result 0) (le result max)))
-                 (ret i64)
-                 (body
-                   (let sum (add a b))
-                   (if (gt sum max)
-                     (then (ret max))
-                     (else (ret sum))))))",
-        )
-        .expect("parse");
-
-        let report = prove_module(&m, &Z3Config::default()).expect("z3 prove");
-        assert!(report.all_proved, "expected proof, got: {report:?}");
-        assert_eq!(report.proved, 2);
+pub(crate) fn collect_mutated_vars(stmts: &[Stmt], out: &mut BTreeSet<String>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Set { name, .. } => {
+                out.insert(name.clone());
+            }
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_mutated_vars(then_branch, out);
+                collect_mutated_vars(else_branch, out);
+            }
+            Stmt::While { body, .. } => collect_mutated_vars(body, out),
+            _ => {}
+        }
     }
+}
 
-    #[test]
-    fn z3_returns_counterexample_for_buggy_postcondition() {
-        let m = parse_module(
-            "(module buggy
-               (fn bad_abs
-                 (params (val x i64))
-                 (eff)
-                 (ens (ge result 0))
-                 (ret i64)
-                 (body (ret x))))",
-        )
-        .expect("parse");
-
-        let report = prove_module(&m, &Z3Config::default()).expect("z3 prove");
-        assert!(!report.all_proved);
-        assert_eq!(
-            report.obligations[0].status,
-            ObligationStatus::Counterexample
-        );
-        let ce = report.obligations[0]
-            .counterexample
-            .as_ref()
-            .expect("counterexample model");
-        let x_val: i64 = ce["x"].parse().expect("integer witness");
-        assert!(x_val < 0);
+pub(crate) fn collect_mutated_fields(stmts: &[Stmt], out: &mut BTreeSet<(String, String)>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::SetField {
+                target: Expr::Var(v),
+                field,
+                ..
+            } => {
+                out.insert((v.clone(), field.clone()));
+            }
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_mutated_fields(then_branch, out);
+                collect_mutated_fields(else_branch, out);
+            }
+            Stmt::While { body, .. } => collect_mutated_fields(body, out),
+            _ => {}
+        }
     }
+}
 
-    #[test]
-    fn z3_catches_unchecked_division_by_zero() {
-        let m = parse_module(
-            "(module div0
-               (fn unsafe_div
-                 (params (val a i64) (val b i64))
-                 (eff)
-                 (ret i64)
-                 (body (ret (div a b)))))",
-        )
-        .expect("parse");
-
-        let report = prove_module(&m, &Z3Config::default()).expect("z3 prove");
-        assert!(!report.all_proved);
-        assert_eq!(report.obligations[0].kind, "div_non_zero");
-        let ce = report.obligations[0].counterexample.as_ref().expect("ce");
-        assert_eq!(ce.get("b").map(String::as_str), Some("0"));
-    }
-
-    #[test]
-    fn z3_preserves_branch_callee_postcondition_across_if_merge() {
-        let m = parse_module(
-            "(module branch_merge
-               (fn bounded
-                 (params (val x i64) (val limit i64))
-                 (eff)
-                 (req (ge limit 0))
-                 (ens (and (ge result 0) (le result limit)))
-                 (ret i64)
-                 (body
-                   (if (lt x 0) (then (ret 0)))
-                   (if (gt x limit) (then (ret limit)))
-                   (ret x)))
-               (fn caller
-                 (params (val flag bool) (val x i64) (val limit i64))
-                 (eff)
-                 (req (ge limit 0))
-                 (ens (and (ge result 0) (le result limit)))
-                 (ret i64)
-                 (body
-                   (let_mut v 0)
-                   (if flag
-                     (then (set v (call bounded x limit)))
-                     (else (set v 0)))
-                   (ret v))))",
-        )
-        .expect("parse");
-
-        let report = prove_module(&m, &Z3Config::default()).expect("z3 prove");
-        assert!(
-            report.all_proved,
-            "branch postcondition should survive merge_states: {report:#?}"
-        );
-    }
+pub(crate) fn contains_break(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::Break { .. } => true,
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => contains_break(then_branch) || contains_break(else_branch),
+        _ => false,
+    })
 }

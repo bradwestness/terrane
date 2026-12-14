@@ -46,7 +46,7 @@ impl Checker {
             Expr::Str(_) => Some(Type::Bytes),
             Expr::Var(name) => self.check_var(name, ctx, env),
             Expr::Hole(name) => {
-                self.record_hole(name, expected, ctx.func, env);
+                self.record_hole(name, expected.clone(), ctx.func, env);
                 expected
             }
             Expr::Unary { op, arg } => self.check_unary(*op, arg, ctx, env),
@@ -57,10 +57,10 @@ impl Checker {
                 else_val,
             } => {
                 let c = self.check_expr_ctx(cond, Some(Type::Bool), ctx, env);
-                self.expect_type(c, Type::Bool, ctx.func, ctx.span, "select condition");
-                let t = self.check_expr_ctx(then_val, expected, ctx, env);
-                let e = self.check_expr_ctx(else_val, t.or(expected), ctx, env);
-                if let (Some(tt), Some(et)) = (t, e)
+                self.expect_type(c, &Type::Bool, ctx.func, ctx.span, "select condition");
+                let t = self.check_expr_ctx(then_val, expected.clone(), ctx, env);
+                let e = self.check_expr_ctx(else_val, t.clone().or(expected), ctx, env);
+                if let (Some(tt), Some(et)) = (&t, &e)
                     && tt != et
                 {
                     self.error(
@@ -79,16 +79,16 @@ impl Checker {
             Expr::AllocBytes { count } => Some(self.check_alloc(count, Type::Bytes, ctx, env)),
             Expr::Load { buf, index } => {
                 let b_ty = self.check_expr_ctx(buf, Some(Type::Buf), ctx, env);
-                self.expect_type(b_ty, Type::Buf, ctx.func, ctx.span, "load buffer");
+                self.expect_type(b_ty, &Type::Buf, ctx.func, ctx.span, "load buffer");
                 let i_ty = self.check_expr_ctx(index, Some(Type::I64), ctx, env);
-                self.expect_type(i_ty, Type::I64, ctx.func, ctx.span, "load index");
+                self.expect_type(i_ty, &Type::I64, ctx.func, ctx.span, "load index");
                 Some(Type::I64)
             }
             Expr::LoadU8 { buf, index } => {
                 let b_ty = self.check_expr_ctx(buf, Some(Type::Bytes), ctx, env);
-                self.expect_type(b_ty, Type::Bytes, ctx.func, ctx.span, "load_u8 buffer");
+                self.expect_type(b_ty, &Type::Bytes, ctx.func, ctx.span, "load_u8 buffer");
                 let i_ty = self.check_expr_ctx(index, Some(Type::I64), ctx, env);
-                self.expect_type(i_ty, Type::I64, ctx.func, ctx.span, "load_u8 index");
+                self.expect_type(i_ty, &Type::I64, ctx.func, ctx.span, "load_u8 index");
                 Some(Type::I64)
             }
             Expr::BufLen { buf } => {
@@ -105,6 +105,12 @@ impl Checker {
                     );
                 }
                 Some(Type::I64)
+            }
+            Expr::NewStruct { name, args } => {
+                self.check_new_struct(name, args, ctx.func, ctx.span, ctx.pure_only, env)
+            }
+            Expr::GetField { target, field } => {
+                self.check_get_field(target, field, ctx.func, ctx.span, ctx.pure_only, env)
             }
         }
     }
@@ -134,7 +140,7 @@ impl Checker {
                 "pass as (ref ...) or (mut ...) if the caller must continue using it",
             );
         }
-        Some(binding.ty)
+        Some(binding.ty.clone())
     }
 
     fn record_hole(
@@ -149,7 +155,7 @@ impl Checker {
             .filter(|(_, b)| !b.moved)
             .map(|(k, b)| BindingInfo {
                 name: k.clone(),
-                ty: b.ty,
+                ty: b.ty.clone(),
                 mutable: b.mutable,
             })
             .collect();
@@ -172,7 +178,7 @@ impl Checker {
         match op {
             UnOp::Not => {
                 let ty = self.check_expr_ctx(arg, Some(Type::Bool), ctx, env);
-                self.expect_type(ty, Type::Bool, ctx.func, ctx.span, "not operand");
+                self.expect_type(ty, &Type::Bool, ctx.func, ctx.span, "not operand");
                 Some(Type::Bool)
             }
             UnOp::Neg => {
@@ -202,14 +208,14 @@ impl Checker {
         if op.is_logical() {
             let l = self.check_expr_ctx(lhs, Some(Type::Bool), ctx, env);
             let r = self.check_expr_ctx(rhs, Some(Type::Bool), ctx, env);
-            self.expect_type(l, Type::Bool, ctx.func, ctx.span, &format!("{op} lhs"));
-            self.expect_type(r, Type::Bool, ctx.func, ctx.span, &format!("{op} rhs"));
+            self.expect_type(l, &Type::Bool, ctx.func, ctx.span, &format!("{op} lhs"));
+            self.expect_type(r, &Type::Bool, ctx.func, ctx.span, &format!("{op} rhs"));
             return Some(Type::Bool);
         }
 
         let l_ty = self.check_expr_ctx(lhs, None, ctx, env);
-        let r_ty = self.check_expr_ctx(rhs, l_ty, ctx, env);
-        let (Some(lt), Some(rt)) = (l_ty, r_ty) else {
+        let r_ty = self.check_expr_ctx(rhs, l_ty.clone(), ctx, env);
+        let (Some(lt), Some(rt)) = (l_ty.clone(), r_ty.clone()) else {
             return if op.is_comparison() {
                 Some(Type::Bool)
             } else {
@@ -281,7 +287,7 @@ impl Checker {
         };
         let params = sig.params.clone();
         let callee_effects = sig.effects.clone();
-        let ret = sig.ret;
+        let ret = sig.ret.clone();
 
         if ctx.pure_only && !callee_effects.is_empty() {
             self.error(
@@ -338,8 +344,9 @@ impl Checker {
         let mut seen_vars: BTreeMap<String, ParamMode> = BTreeMap::new();
         let mut to_move: Vec<String> = Vec::new();
 
-        for (arg, &(mode, expected_ty)) in args.iter().zip(params.iter()) {
-            let actual = self.check_expr_ctx(arg, Some(expected_ty), ctx, env);
+        for (arg, (mode, expected_ty)) in args.iter().zip(params.iter()) {
+            let mode = *mode;
+            let actual = self.check_expr_ctx(arg, Some(expected_ty.clone()), ctx, env);
             self.expect_type(
                 actual,
                 expected_ty,
@@ -417,8 +424,8 @@ impl Checker {
 
         let expected_params = op.param_types();
         if args.len() == expected_params.len() {
-            for (arg, &expected_ty) in args.iter().zip(expected_params.iter()) {
-                let actual = self.check_expr_ctx(arg, Some(expected_ty), ctx, env);
+            for (arg, expected_ty) in args.iter().zip(expected_params.iter()) {
+                let actual = self.check_expr_ctx(arg, Some(expected_ty.clone()), ctx, env);
                 self.expect_type(
                     actual,
                     expected_ty,
@@ -468,7 +475,7 @@ impl Checker {
             );
         }
         let c_ty = self.check_expr_ctx(count, Some(Type::I64), ctx, env);
-        self.expect_type(c_ty, Type::I64, ctx.func, ctx.span, "alloc count");
+        self.expect_type(c_ty, &Type::I64, ctx.func, ctx.span, "alloc count");
         out_ty
     }
 }

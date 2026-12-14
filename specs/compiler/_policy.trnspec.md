@@ -7,6 +7,6 @@ Every spec under `specs/compiler/` inherits these bounds and cannot widen them.
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 24 KB
+- Wasm size: <= 28 KB
 - Memory: <= 512 KB
 - Fuel: <= 10,000

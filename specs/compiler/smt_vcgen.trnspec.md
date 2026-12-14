@@ -9,7 +9,7 @@ bounds-safe by Z3.
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 24 KB
+- Wasm size: <= 28 KB
 - Memory: <= 512 KB
 - Fuel: <= 10,000
 

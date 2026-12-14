@@ -95,9 +95,9 @@
 
         <div class="pill-row">
           <span class="pill"><strong>5-stage</strong> self-hosted compiler in <code>.wasm</code></span>
-          <span class="pill"><strong>1,678 / 1,678</strong> Z3 proofs</span>
+          <span class="pill"><strong>1,991 / 1,991</strong> Z3 proofs</span>
           <span class="pill"><strong>Stage 2 == Stage 3</strong> bit-exact fixed point</span>
-          <span class="pill"><strong>48 KB</strong> total compiler <code>.wasm</code></span>
+          <span class="pill"><strong>57 KB</strong> total compiler <code>.wasm</code></span>
         </div>
 
         <div class="cta-row">
@@ -440,25 +440,25 @@ fills `1..=n`, and returns the total sum.
             </tr>
             <tr>
               <td>Stage 1B</td>
-              <td><code>compiler/sexpr_parser.trn</code> (Zero-recursion flat-arena AST parser, 1.4 KB <code>.wasm</code>, 52/52 Z3 proofs)</td>
+              <td><code>compiler/sexpr_parser.trn</code> (Zero-recursion flat-arena AST parser, 1.5 KB <code>.wasm</code>, 52/52 Z3 proofs)</td>
               <td><code>alloc</code></td>
               <td><span class="status-shipped">Shipped</span></td>
             </tr>
             <tr>
               <td>Stage 1C</td>
-              <td><code>compiler/ir_checker.trn</code> (Structural IR, capability/effect, loop &amp; typed-hole checker, 5.8 KB <code>.wasm</code>, 162/162 Z3 proofs)</td>
+              <td><code>compiler/ir_checker.trn</code> (Structural IR, struct, capability/effect, loop &amp; typed-hole checker, 6.3 KB <code>.wasm</code>, 167/167 Z3 proofs)</td>
               <td><code>alloc</code></td>
               <td><span class="status-shipped">Shipped</span></td>
             </tr>
             <tr>
               <td>Stage 2A</td>
-              <td><code>compiler/wasm_emit.trn</code> (Direct Wasm 1.0 binary encoder + Section 11 strings, 17.8 KB <code>.wasm</code>, 716/716 Z3 proofs, <strong>Stage 2 == Stage 3 bit-exact fixed point</strong>)</td>
+              <td><code>compiler/wasm_emit.trn</code> (Direct Wasm 2.0 binary encoder: structs, <code>memory.copy</code>, <code>memory.grow</code> &amp; Section 11 strings, 23.0 KB <code>.wasm</code>, 910/910 Z3 proofs, <strong>Stage 2 == Stage 3 bit-exact fixed point</strong>)</td>
               <td><code>alloc</code></td>
               <td><span class="status-shipped">Shipped</span></td>
             </tr>
             <tr>
               <td>Stage 2B</td>
-              <td><code>compiler/smt_vcgen.trn</code> (Self-hosted SMT-LIB2 VC generator, 21.6 KB <code>.wasm</code>, 716/716 Z3 proofs, self-proving 740/740 + browser <code>z3.wasm</code> runner)</td>
+              <td><code>compiler/smt_vcgen.trn</code> (Self-hosted SMT-LIB2 VC generator, 25.1 KB <code>.wasm</code>, 830/830 Z3 proofs, self-proving 854/854 + browser <code>z3.wasm</code> runner)</td>
               <td><code>alloc</code></td>
               <td><span class="status-shipped">Shipped</span></td>
             </tr>

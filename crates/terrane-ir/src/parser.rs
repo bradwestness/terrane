@@ -1,7 +1,10 @@
 //! S-expression to Terrane IR parser (modules, functions, clauses, and statements).
 
-use crate::ast::{Effect, Function, Module, Param, ParamMode, Span, Stmt, Type};
-use crate::expr_parser::parse_expr;
+use crate::ast::{Effect, Function, Module, Param, ParamMode, Span, Stmt};
+use crate::expr_parser::{parse_expr, parse_type};
+use crate::parser_util::{
+    expect_atom_str, expect_ident, expect_keyword, expect_list, expect_namespace, parse_struct_form,
+};
 use crate::sexpr::{SExpr, SExprError, parse_sexprs};
 use std::collections::BTreeSet;
 use thiserror::Error;
@@ -71,11 +74,32 @@ fn parse_module_form(sexpr: &SExpr) -> Result<Module, ParseError> {
     }
     expect_keyword(&items[0], "module")?;
     let name = expect_namespace(&items[1], "module name")?.to_owned();
+    let mut structs = Vec::new();
     let mut functions = Vec::new();
     for item in &items[2..] {
-        functions.push(parse_fn_form(item)?);
+        let (sub_items, sub_span) = expect_list(item, "module item")?;
+        let head = expect_atom_str(
+            sub_items
+                .first()
+                .ok_or_else(|| syntax_err(sub_span, "empty module item"))?,
+            "module item keyword",
+        )?;
+        match head {
+            "struct" => structs.push(parse_struct_form(sub_items, sub_span)?),
+            "fn" => functions.push(parse_fn_form(item)?),
+            other => {
+                return Err(syntax_err(
+                    sub_span,
+                    format!("unknown module item '{other}'; expected 'struct' or 'fn'"),
+                ));
+            }
+        }
     }
-    Ok(Module { name, functions })
+    Ok(Module {
+        name,
+        structs,
+        functions,
+    })
 }
 
 fn parse_fn_form(sexpr: &SExpr) -> Result<Function, ParseError> {
@@ -196,22 +220,6 @@ fn parse_effects(items: &[SExpr]) -> Result<BTreeSet<Effect>, ParseError> {
     Ok(set)
 }
 
-fn parse_type(sexpr: &SExpr) -> Result<Type, ParseError> {
-    match expect_atom_str(sexpr, "type")? {
-        "i32" => Ok(Type::I32),
-        "i64" => Ok(Type::I64),
-        "f64" => Ok(Type::F64),
-        "bool" => Ok(Type::Bool),
-        "unit" => Ok(Type::Unit),
-        "buf" => Ok(Type::Buf),
-        "bytes" => Ok(Type::Bytes),
-        other => Err(syntax_err(
-            sexpr.span(),
-            format!("unknown type '{other}'; expected i32/i64/f64/bool/unit/buf/bytes"),
-        )),
-    }
-}
-
 fn parse_stmt(sexpr: &SExpr) -> Result<Stmt, ParseError> {
     let (items, span) = expect_list(sexpr, "statement")?;
     let head = expect_atom_str(
@@ -248,6 +256,8 @@ fn parse_stmt(sexpr: &SExpr) -> Result<Stmt, ParseError> {
         }
         "store" => parse_store_stmt(items, span, false),
         "store_u8" => parse_store_stmt(items, span, true),
+        "copy_bytes" => parse_copy_bytes_stmt(items, span),
+        "set_field" => parse_set_field_stmt(items, span),
         "break" => {
             if items.len() != 1 {
                 return Err(syntax_err(span, "(break) takes no arguments"));
@@ -294,6 +304,38 @@ fn parse_stmt(sexpr: &SExpr) -> Result<Stmt, ParseError> {
             span,
         }),
     }
+}
+
+fn parse_copy_bytes_stmt(items: &[SExpr], span: Span) -> Result<Stmt, ParseError> {
+    if items.len() != 6 {
+        return Err(syntax_err(
+            span,
+            "(copy_bytes <dst> <dst_off> <src> <src_off> <count>) expects 5 args",
+        ));
+    }
+    Ok(Stmt::CopyBytes {
+        dst: parse_expr(&items[1])?,
+        dst_off: parse_expr(&items[2])?,
+        src: parse_expr(&items[3])?,
+        src_off: parse_expr(&items[4])?,
+        count: parse_expr(&items[5])?,
+        span,
+    })
+}
+
+fn parse_set_field_stmt(items: &[SExpr], span: Span) -> Result<Stmt, ParseError> {
+    if items.len() != 4 {
+        return Err(syntax_err(
+            span,
+            "(set_field <target> <field> <value>) expects 3 args",
+        ));
+    }
+    Ok(Stmt::SetField {
+        target: parse_expr(&items[1])?,
+        field: expect_ident(&items[2], "field name")?.to_owned(),
+        value: parse_expr(&items[3])?,
+        span,
+    })
 }
 
 fn parse_store_stmt(items: &[SExpr], span: Span, is_u8: bool) -> Result<Stmt, ParseError> {
@@ -395,86 +437,4 @@ fn parse_block(sexpr: &SExpr, keyword: &str) -> Result<Vec<Stmt>, ParseError> {
         stmts.push(parse_stmt(item)?);
     }
     Ok(stmts)
-}
-
-pub(crate) fn expect_list<'a>(
-    sexpr: &'a SExpr,
-    ctx: &str,
-) -> Result<(&'a [SExpr], Span), ParseError> {
-    match sexpr {
-        SExpr::List(items, span) => Ok((items.as_slice(), *span)),
-        SExpr::Atom(a, span) => Err(syntax_err(
-            *span,
-            format!("expected list for {ctx}, got '{a}'"),
-        )),
-    }
-}
-
-pub(crate) fn expect_atom_str<'a>(sexpr: &'a SExpr, ctx: &str) -> Result<&'a str, ParseError> {
-    match sexpr {
-        SExpr::Atom(s, _) => Ok(s.as_str()),
-        SExpr::List(_, span) => Err(syntax_err(
-            *span,
-            format!("expected atom for {ctx}, got list"),
-        )),
-    }
-}
-
-pub(crate) fn expect_keyword(sexpr: &SExpr, kw: &str) -> Result<(), ParseError> {
-    let actual = expect_atom_str(sexpr, kw)?;
-    if actual == kw {
-        Ok(())
-    } else {
-        Err(syntax_err(
-            sexpr.span(),
-            format!("expected '{kw}', got '{actual}'"),
-        ))
-    }
-}
-
-pub(crate) fn expect_ident<'a>(sexpr: &'a SExpr, ctx: &str) -> Result<&'a str, ParseError> {
-    let s = expect_atom_str(sexpr, ctx)?;
-    if !is_valid_segment(s) {
-        return Err(syntax_err(
-            sexpr.span(),
-            format!("invalid identifier '{s}' for {ctx}"),
-        ));
-    }
-    Ok(s)
-}
-
-pub(crate) fn expect_namespace<'a>(sexpr: &'a SExpr, ctx: &str) -> Result<&'a str, ParseError> {
-    let s = expect_atom_str(sexpr, ctx)?;
-    if s.is_empty() || !s.split('/').all(is_valid_segment) {
-        return Err(syntax_err(
-            sexpr.span(),
-            format!("invalid namespace '{s}' for {ctx}"),
-        ));
-    }
-    Ok(s)
-}
-
-pub(crate) fn expect_callee<'a>(sexpr: &'a SExpr, ctx: &str) -> Result<&'a str, ParseError> {
-    let s = expect_atom_str(sexpr, ctx)?;
-    let valid = if let Some((ns, fn_name)) = s.split_once("::") {
-        !ns.is_empty() && ns.split('/').all(is_valid_segment) && is_valid_segment(fn_name)
-    } else {
-        is_valid_segment(s)
-    };
-    if !valid {
-        return Err(syntax_err(
-            sexpr.span(),
-            format!("invalid callee '{s}' for {ctx}"),
-        ));
-    }
-    Ok(s)
-}
-
-fn is_valid_segment(s: &str) -> bool {
-    let mut chars = s.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }

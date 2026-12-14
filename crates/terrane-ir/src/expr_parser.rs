@@ -1,8 +1,38 @@
 //! Expression parser for Terrane prefix S-expressions.
 
-use crate::ast::{BinOp, Expr, HostOp, Span, UnOp};
-use crate::parser::{ParseError, expect_atom_str, expect_callee, syntax_err};
+use crate::ast::{BinOp, Expr, HostOp, Span, Type, UnOp};
+use crate::parser::{ParseError, syntax_err};
+use crate::parser_util::{expect_atom_str, expect_callee, expect_ident};
 use crate::sexpr::SExpr;
+
+pub(crate) fn parse_type(sexpr: &SExpr) -> Result<Type, ParseError> {
+    match expect_atom_str(sexpr, "type")? {
+        "i32" => Ok(Type::I32),
+        "i64" => Ok(Type::I64),
+        "f64" => Ok(Type::F64),
+        "bool" => Ok(Type::Bool),
+        "unit" => Ok(Type::Unit),
+        "buf" => Ok(Type::Buf),
+        "bytes" => Ok(Type::Bytes),
+        other if other.starts_with(|c: char| c.is_ascii_uppercase()) => {
+            let valid = other.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if valid {
+                Ok(Type::Struct(other.to_owned()))
+            } else {
+                Err(syntax_err(
+                    sexpr.span(),
+                    format!("invalid struct type name '{other}'"),
+                ))
+            }
+        }
+        other => Err(syntax_err(
+            sexpr.span(),
+            format!(
+                "unknown type '{other}'; expected i32/i64/f64/bool/unit/buf/bytes or StructName"
+            ),
+        )),
+    }
+}
 
 pub(crate) fn parse_expr(sexpr: &SExpr) -> Result<Expr, ParseError> {
     match sexpr {
@@ -162,8 +192,35 @@ fn parse_list_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
                 buf: Box::new(parse_expr(&items[1])?),
             })
         }
+        "new" => parse_new_struct(items, span),
+        "get" => parse_get_field(items, span),
         op => parse_binary(op, items, span),
     }
+}
+
+fn parse_new_struct(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    if items.len() < 2 {
+        return Err(syntax_err(
+            span,
+            "(new <Struct> args...) requires struct name",
+        ));
+    }
+    let name = expect_ident(&items[1], "struct name")?.to_owned();
+    let args = items[2..]
+        .iter()
+        .map(parse_expr)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Expr::NewStruct { name, args })
+}
+
+fn parse_get_field(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    if items.len() != 3 {
+        return Err(syntax_err(span, "(get <target> <field>) expects 2 args"));
+    }
+    Ok(Expr::GetField {
+        target: Box::new(parse_expr(&items[1])?),
+        field: expect_ident(&items[2], "field name")?.to_owned(),
+    })
 }
 
 fn parse_unary(op: UnOp, items: &[SExpr], span: Span) -> Result<Expr, ParseError> {

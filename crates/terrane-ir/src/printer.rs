@@ -12,6 +12,13 @@ use std::fmt::Write;
 pub fn format_module(module: &Module) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "(module {}", module.name);
+    for st in &module.structs {
+        let _ = write!(out, "  (struct {}", st.name);
+        for f in &st.fields {
+            let _ = write!(out, " (field {} {})", f.name, f.ty);
+        }
+        out.push_str(")\n");
+    }
     for func in &module.functions {
         for line in format_function(func).lines() {
             let _ = writeln!(out, "  {line}");
@@ -110,6 +117,15 @@ pub fn format_expr(expr: &Expr) -> String {
             format!("(load_u8 {} {})", format_expr(buf), format_expr(index))
         }
         Expr::BufLen { buf } => format!("(len {})", format_expr(buf)),
+        Expr::NewStruct { name, args } => {
+            let mut s = format!("(new {name}");
+            for arg in args {
+                let _ = write!(s, " {}", format_expr(arg));
+            }
+            s.push(')');
+            s
+        }
+        Expr::GetField { target, field } => format!("(get {} {field})", format_expr(target)),
     }
 }
 
@@ -147,6 +163,37 @@ fn write_stmt(out: &mut String, stmt: &Stmt, indent: usize) {
                 format_expr(value)
             );
         }
+        Stmt::CopyBytes {
+            dst,
+            dst_off,
+            src,
+            src_off,
+            count,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "{pad}(copy_bytes {} {} {} {} {})",
+                format_expr(dst),
+                format_expr(dst_off),
+                format_expr(src),
+                format_expr(src_off),
+                format_expr(count)
+            );
+        }
+        Stmt::SetField {
+            target,
+            field,
+            value,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "{pad}(set_field {} {field} {})",
+                format_expr(target),
+                format_expr(value)
+            );
+        }
         Stmt::Break { .. } => {
             let _ = writeln!(out, "{pad}(break)");
         }
@@ -158,38 +205,13 @@ fn write_stmt(out: &mut String, stmt: &Stmt, indent: usize) {
             then_branch,
             else_branch,
             ..
-        } => {
-            let _ = writeln!(out, "{pad}(if {}", format_expr(cond));
-            let _ = writeln!(out, "{pad}  (then");
-            for s in then_branch {
-                write_stmt(out, s, indent + 4);
-            }
-            let _ = writeln!(out, "{pad}  )");
-            if !else_branch.is_empty() {
-                let _ = writeln!(out, "{pad}  (else");
-                for s in else_branch {
-                    write_stmt(out, s, indent + 4);
-                }
-                let _ = writeln!(out, "{pad}  )");
-            }
-            let _ = writeln!(out, "{pad})");
-        }
+        } => write_if_stmt(out, cond, then_branch, else_branch, &pad, indent),
         Stmt::While {
             invariants,
             cond,
             body,
             ..
-        } => {
-            let _ = writeln!(out, "{pad}(while");
-            for inv in invariants {
-                let _ = writeln!(out, "{pad}  (inv {})", format_expr(inv));
-            }
-            let _ = writeln!(out, "{pad}  {}", format_expr(cond));
-            for s in body {
-                write_stmt(out, s, indent + 2);
-            }
-            let _ = writeln!(out, "{pad})");
-        }
+        } => write_while_stmt(out, invariants, cond, body, &pad, indent),
         Stmt::Assert { pred, .. } => {
             let _ = writeln!(out, "{pad}(assert {})", format_expr(pred));
         }
@@ -200,6 +222,49 @@ fn write_stmt(out: &mut String, stmt: &Stmt, indent: usize) {
             let _ = writeln!(out, "{pad}(ret {})", format_expr(value));
         }
     }
+}
+
+fn write_if_stmt(
+    out: &mut String,
+    cond: &Expr,
+    then_branch: &[Stmt],
+    else_branch: &[Stmt],
+    pad: &str,
+    indent: usize,
+) {
+    let _ = writeln!(out, "{pad}(if {}", format_expr(cond));
+    let _ = writeln!(out, "{pad}  (then");
+    for s in then_branch {
+        write_stmt(out, s, indent + 4);
+    }
+    let _ = writeln!(out, "{pad}  )");
+    if !else_branch.is_empty() {
+        let _ = writeln!(out, "{pad}  (else");
+        for s in else_branch {
+            write_stmt(out, s, indent + 4);
+        }
+        let _ = writeln!(out, "{pad}  )");
+    }
+    let _ = writeln!(out, "{pad})");
+}
+
+fn write_while_stmt(
+    out: &mut String,
+    invariants: &[Expr],
+    cond: &Expr,
+    body: &[Stmt],
+    pad: &str,
+    indent: usize,
+) {
+    let _ = writeln!(out, "{pad}(while");
+    for inv in invariants {
+        let _ = writeln!(out, "{pad}  (inv {})", format_expr(inv));
+    }
+    let _ = writeln!(out, "{pad}  {}", format_expr(cond));
+    for s in body {
+        write_stmt(out, s, indent + 2);
+    }
+    let _ = writeln!(out, "{pad})");
 }
 
 fn format_string_literal(s: &str) -> String {
