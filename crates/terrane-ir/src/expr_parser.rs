@@ -95,11 +95,28 @@ fn parse_list_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
                 count: Box::new(parse_expr(&items[1])?),
             })
         }
+        "alloc_bytes" => {
+            if items.len() != 2 {
+                return Err(syntax_err(span, "(alloc_bytes <count>) expects 1 arg"));
+            }
+            Ok(Expr::AllocBytes {
+                count: Box::new(parse_expr(&items[1])?),
+            })
+        }
         "load" => {
             if items.len() != 3 {
                 return Err(syntax_err(span, "(load <buf> <idx>) expects 2 args"));
             }
             Ok(Expr::Load {
+                buf: Box::new(parse_expr(&items[1])?),
+                index: Box::new(parse_expr(&items[2])?),
+            })
+        }
+        "load_u8" => {
+            if items.len() != 3 {
+                return Err(syntax_err(span, "(load_u8 <bytes> <idx>) expects 2 args"));
+            }
+            Ok(Expr::LoadU8 {
                 buf: Box::new(parse_expr(&items[1])?),
                 index: Box::new(parse_expr(&items[2])?),
             })
@@ -151,6 +168,12 @@ fn parse_binary(head: &str, items: &[SExpr], span: Span) -> Result<Expr, ParseEr
         "mul" => BinOp::Mul,
         "div" => BinOp::Div,
         "rem" => BinOp::Rem,
+        "band" => BinOp::Band,
+        "bor" => BinOp::Bor,
+        "bxor" => BinOp::Bxor,
+        "shl" => BinOp::Shl,
+        "shr" => BinOp::Shr,
+        "shr_u" => BinOp::ShrU,
         "eq" => BinOp::Eq,
         "ne" => BinOp::Ne,
         "lt" => BinOp::Lt,

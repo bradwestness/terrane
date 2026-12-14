@@ -65,6 +65,7 @@ const fn wit_type(ty: Type) -> &'static str {
         Type::Bool => "bool",
         Type::Unit => "tuple<>",
         Type::Buf => "list<s64>",
+        Type::Bytes => "list<u8>",
     }
 }
 

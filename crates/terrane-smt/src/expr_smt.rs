@@ -62,7 +62,7 @@ impl VcContext<'_> {
                 }
                 self.fresh("host_ret", "Int")
             }
-            Expr::Alloc { count } => {
+            Expr::Alloc { count } | Expr::AllocBytes { count } => {
                 let n = self.encode_expr(count, state, span, emit_checks);
                 if emit_checks {
                     self.emit_obligation(
@@ -84,6 +84,18 @@ impl VcContext<'_> {
                     self.emit_buf_bounds_check(&b, &i, span, state, "load");
                 }
                 self.fresh("elem", "Int")
+            }
+            Expr::LoadU8 { buf, index } => {
+                let b = self.encode_expr(buf, state, span, emit_checks);
+                let i = self.encode_expr(index, state, span, emit_checks);
+                if emit_checks {
+                    self.emit_buf_bounds_check(&b, &i, span, state, "load_u8");
+                }
+                let byte_sym = self.fresh("byte", "Int");
+                state
+                    .assumptions
+                    .push(format!("(and (>= {byte_sym} 0) (<= {byte_sym} 255))"));
+                byte_sym
             }
             Expr::BufLen { buf } => {
                 let b = self.encode_expr(buf, state, span, emit_checks);
@@ -152,6 +164,12 @@ fn encode_binop(op: BinOp, l: &str, r: &str) -> String {
         BinOp::Mul => format!("(* {l} {r})"),
         BinOp::Div => format!("(div {l} {r})"),
         BinOp::Rem => format!("(mod {l} {r})"),
+        BinOp::Band => format!("(s64_of_bv (bvand ((_ int2bv 64) {l}) ((_ int2bv 64) {r})))"),
+        BinOp::Bor => format!("(s64_of_bv (bvor ((_ int2bv 64) {l}) ((_ int2bv 64) {r})))"),
+        BinOp::Bxor => format!("(s64_of_bv (bvxor ((_ int2bv 64) {l}) ((_ int2bv 64) {r})))"),
+        BinOp::Shl => format!("(s64_of_bv (bvshl ((_ int2bv 64) {l}) ((_ int2bv 64) {r})))"),
+        BinOp::Shr => format!("(s64_of_bv (bvashr ((_ int2bv 64) {l}) ((_ int2bv 64) {r})))"),
+        BinOp::ShrU => format!("(s64_of_bv (bvlshr ((_ int2bv 64) {l}) ((_ int2bv 64) {r})))"),
         BinOp::Eq => format!("(= {l} {r})"),
         BinOp::Ne => format!("(not (= {l} {r}))"),
         BinOp::Lt => format!("(< {l} {r})"),
@@ -168,7 +186,7 @@ pub(crate) const fn smt_sort(ty: Type) -> &'static str {
     match ty {
         Type::Bool => "Bool",
         Type::F64 => "Real",
-        Type::I32 | Type::I64 | Type::Unit | Type::Buf => "Int",
+        Type::I32 | Type::I64 | Type::Unit | Type::Buf | Type::Bytes => "Int",
     }
 }
 

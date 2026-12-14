@@ -2,19 +2,21 @@
 
 Terrane is designed to replace its Stage-0 Rust compiler **one WebAssembly Component at a time** rather than requiring an all-or-nothing rewrite.
 
-## Stage 0 — Rust Seed & Oracle *(Current)*
+## Stage 0 — Rust Seed, Compiler Primitives & Oracle *(Current)*
 
 - Safe Rust workspace (`unsafe_code = "forbid"`): `terrane-ir`, `terrane-check`, `terrane-smt`, `terrane-wasm`, `terrane-spec`, `terrane-cli`.
-- End-to-end pipeline: `.trn` → BLAKE3 graph → checker → Z3 prover → `.wasm` / `.cwasm` AOT → Wasmtime fuel/capability runner → `.trnspec` verifier + `.wit` export + MCP server.
+- End-to-end pipeline: `.trn` → BLAKE3 graph → checker → Z3 prover → `.wasm` / `.cwasm` AOT → Wasmtime fuel/capability runner → `.trnspec.md` / `.trnspec` verifier + `.wit` export + MCP server.
+- Compiler primitives ready: `bytes` linear-memory buffers (`alloc_bytes`, `load_u8`, `store_u8`, `len`), bitwise/shift ops (`band`/`bor`/`bxor`/`shl`/`shr`/`shr_u`), structured `(break)`/`(continue)`, and the safe Rust ↔ Wasm linear-memory byte/`i64` bridge (`run_wasm_with_bytes`).
 
-## Stage 1 — Component-by-Component Replacement
+## Stage 1 — Component-by-Component Replacement *(Next)*
 
-Once byte buffers and fixed-layout structs land in the IR, compiler passes are rewritten in Terrane itself behind `.trnspec` / `.wit` boundaries and hot-swapped into the minimal Rust host:
+Compiler passes are rewritten in Terrane itself behind `.trnspec.md` / `.wit` boundaries and hot-swapped into the minimal Rust host:
 
-1. `terrane-parse.wasm` — S-expression lexer & canonical AST parser.
-2. `terrane-check.wasm` — Type, ownership mode, and capability/effect checker.
-3. `terrane-smt.wasm` — SMT-LIB2 verification-condition generator (calling Z3 through an explicit capability import).
-4. `terrane-emit.wasm` — Direct WebAssembly binary encoder (LEB128, sections, instruction lowering).
+1. `terrane-lex.wasm` — S-expression UTF-8 byte lexer (packed linear-memory token buffer).
+2. `terrane-parse.wasm` — Canonical S-expression & IR AST parser.
+3. `terrane-check.wasm` — Type, ownership mode, and capability/effect checker.
+4. `terrane-smt.wasm` — SMT-LIB2 verification-condition generator (calling Z3 through an explicit capability import).
+5. `terrane-emit.wasm` — Direct WebAssembly binary encoder (LEB128, sections, instruction lowering).
 
 ## Stage 2 → Stage 3 — Reproducible Fixed Point
 

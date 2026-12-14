@@ -36,6 +36,7 @@ pub(crate) struct VcContext<'a> {
     pub(crate) decls: Vec<(String, &'static str)>,
     pub(crate) witness_symbols: Vec<(String, String)>,
     fresh_counter: usize,
+    loop_invariants_stack: Vec<Vec<Expr>>,
     pub(crate) queries: Vec<SmtQuery>,
 }
 
@@ -47,6 +48,7 @@ impl<'a> VcContext<'a> {
             decls: Vec::new(),
             witness_symbols: Vec::new(),
             fresh_counter: 0,
+            loop_invariants_stack: Vec::new(),
             queries: Vec::new(),
         }
     }
@@ -72,7 +74,7 @@ impl<'a> VcContext<'a> {
             self.witness_symbols
                 .push((p.name.clone(), smt_name.clone()));
             state.env.insert(p.name.clone(), smt_name.clone());
-            if p.ty == Type::Buf {
+            if matches!(p.ty, Type::Buf | Type::Bytes) {
                 let len_sym = format!("len_{}", sanitize_ident(&p.name));
                 self.decls.push((len_sym.clone(), "Int"));
                 self.witness_symbols
@@ -98,7 +100,11 @@ impl<'a> VcContext<'a> {
         state: &SymState,
         goal: &str,
     ) {
-        let mut script = String::from("(set-logic ALL)\n");
+        let mut script = String::from(
+            "(set-logic ALL)\n\
+             (define-fun s64_of_bv ((b (_ BitVec 64))) Int \
+             (ite (bvslt b (_ bv0 64)) (- (bv2int b) 18446744073709551616) (bv2int b)))\n",
+        );
         for (sym, sort) in &self.decls {
             let _ = writeln!(script, "(declare-const {sym} {sort})");
         }
@@ -165,43 +171,32 @@ impl<'a> VcContext<'a> {
                 value,
                 span,
             } => {
-                let b_smt = self.encode_expr(buf, state, *span, true);
-                let i_smt = self.encode_expr(index, state, *span, true);
-                let _ = self.encode_expr(value, state, *span, true);
-                self.emit_buf_bounds_check(&b_smt, &i_smt, *span, state, "store");
+                self.walk_store(buf, index, value, *span, state, "store");
                 false
+            }
+            Stmt::StoreU8 {
+                buf,
+                index,
+                value,
+                span,
+            } => {
+                self.walk_store(buf, index, value, *span, state, "store_u8");
+                false
+            }
+            Stmt::Break { span } => {
+                self.emit_loop_jump_invariants("break", *span, state);
+                true
+            }
+            Stmt::Continue { span } => {
+                self.emit_loop_jump_invariants("continue", *span, state);
+                true
             }
             Stmt::If {
                 cond,
                 then_branch,
                 else_branch,
                 span,
-            } => {
-                let c_smt = self.encode_expr(cond, state, *span, true);
-                let mut then_state = state.clone();
-                then_state.assumptions.push(c_smt.clone());
-                let then_ret = self.walk_block(then_branch, &mut then_state);
-
-                let mut else_state = state.clone();
-                else_state.assumptions.push(format!("(not {c_smt})"));
-                let else_ret = self.walk_block(else_branch, &mut else_state);
-
-                match (then_ret, else_ret) {
-                    (true, true) => true,
-                    (true, false) => {
-                        *state = else_state;
-                        false
-                    }
-                    (false, true) => {
-                        *state = then_state;
-                        false
-                    }
-                    (false, false) => {
-                        self.merge_states(state, &c_smt, &then_state, &else_state);
-                        false
-                    }
-                }
-            }
+            } => self.walk_if(cond, then_branch, else_branch, *span, state),
             Stmt::While {
                 invariants,
                 cond,
@@ -246,6 +241,70 @@ impl<'a> VcContext<'a> {
         }
     }
 
+    fn walk_store(
+        &mut self,
+        buf: &Expr,
+        index: &Expr,
+        value: &Expr,
+        span: Span,
+        state: &mut SymState,
+        op: &str,
+    ) {
+        let b_smt = self.encode_expr(buf, state, span, true);
+        let i_smt = self.encode_expr(index, state, span, true);
+        let _ = self.encode_expr(value, state, span, true);
+        self.emit_buf_bounds_check(&b_smt, &i_smt, span, state, op);
+    }
+
+    fn emit_loop_jump_invariants(&mut self, kind: &str, span: Span, state: &mut SymState) {
+        if let Some(invs) = self.loop_invariants_stack.last().cloned() {
+            for inv in &invs {
+                let inv_smt = self.encode_expr(inv, state, span, false);
+                self.emit_obligation(
+                    &format!("loop_invariant_{kind}"),
+                    format!("loop invariant on {kind}: {}", format_expr(inv)),
+                    span,
+                    state,
+                    &inv_smt,
+                );
+            }
+        }
+    }
+
+    fn walk_if(
+        &mut self,
+        cond: &Expr,
+        then_branch: &[Stmt],
+        else_branch: &[Stmt],
+        span: Span,
+        state: &mut SymState,
+    ) -> bool {
+        let c_smt = self.encode_expr(cond, state, span, true);
+        let mut then_state = state.clone();
+        then_state.assumptions.push(c_smt.clone());
+        let then_ret = self.walk_block(then_branch, &mut then_state);
+
+        let mut else_state = state.clone();
+        else_state.assumptions.push(format!("(not {c_smt})"));
+        let else_ret = self.walk_block(else_branch, &mut else_state);
+
+        match (then_ret, else_ret) {
+            (true, true) => true,
+            (true, false) => {
+                *state = else_state;
+                false
+            }
+            (false, true) => {
+                *state = then_state;
+                false
+            }
+            (false, false) => {
+                self.merge_states(state, &c_smt, &then_state, &else_state);
+                false
+            }
+        }
+    }
+
     fn verify_while(
         &mut self,
         invariants: &[Expr],
@@ -280,7 +339,9 @@ impl<'a> VcContext<'a> {
         let cond_smt = self.encode_expr(cond, &mut havoc_state, span, true);
         let mut step_state = havoc_state.clone();
         step_state.assumptions.push(cond_smt.clone());
+        self.loop_invariants_stack.push(invariants.to_vec());
         let exited = self.walk_block(body, &mut step_state);
+        self.loop_invariants_stack.pop();
         if !exited {
             for inv in invariants {
                 let inv_post = self.encode_expr(inv, &mut step_state, span, false);
@@ -295,7 +356,10 @@ impl<'a> VcContext<'a> {
         }
 
         *state = havoc_state;
-        state.assumptions.push(format!("(not {cond_smt})"));
+        // Only assume `(not cond)` after loop exit if the loop body has no early `(break)`.
+        if !contains_break(body) {
+            state.assumptions.push(format!("(not {cond_smt})"));
+        }
     }
 
     fn merge_states(
@@ -337,4 +401,17 @@ fn collect_mutated_vars(stmts: &[Stmt], out: &mut BTreeSet<String>) {
             _ => {}
         }
     }
+}
+
+fn contains_break(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::Break { .. } => true,
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => contains_break(then_branch) || contains_break(else_branch),
+        // Breaks inside an inner loop belong to that inner loop, not the outer loop.
+        _ => false,
+    })
 }

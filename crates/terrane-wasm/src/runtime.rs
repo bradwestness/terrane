@@ -69,8 +69,8 @@ pub struct RunResult {
     pub arena_bytes_used: u32,
 }
 
-struct VirtualHost {
-    io_log: Vec<i64>,
+pub(crate) struct VirtualHost {
+    pub(crate) io_log: Vec<i64>,
     clock: i64,
     clock_step: i64,
     clock_reads: u64,
@@ -79,7 +79,7 @@ struct VirtualHost {
 }
 
 impl VirtualHost {
-    fn new(cfg: &RunConfig) -> Self {
+    pub(crate) fn new(cfg: &RunConfig) -> Self {
         let seed = if cfg.seed == 0 {
             0x9E37_79B9_7F4A_7C15
         } else {
@@ -95,7 +95,14 @@ impl VirtualHost {
         }
     }
 
-    fn next_rng(&mut self) -> i64 {
+    pub(crate) fn tick_clock(&mut self) -> i64 {
+        let now = self.clock;
+        self.clock = self.clock.wrapping_add(self.clock_step);
+        self.clock_reads += 1;
+        now
+    }
+
+    pub(crate) fn next_rng(&mut self) -> i64 {
         // Deterministic xorshift64*
         let mut x = self.rng_state;
         x ^= x >> 12;

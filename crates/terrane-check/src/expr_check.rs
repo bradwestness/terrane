@@ -74,7 +74,8 @@ impl Checker {
             }
             Expr::Call { callee, args } => self.check_call(callee, args, ctx, env),
             Expr::Host { op, args } => Some(self.check_host(*op, args, ctx, env)),
-            Expr::Alloc { count } => Some(self.check_alloc(count, ctx, env)),
+            Expr::Alloc { count } => Some(self.check_alloc(count, Type::Buf, ctx, env)),
+            Expr::AllocBytes { count } => Some(self.check_alloc(count, Type::Bytes, ctx, env)),
             Expr::Load { buf, index } => {
                 let b_ty = self.check_expr_ctx(buf, Some(Type::Buf), ctx, env);
                 self.expect_type(b_ty, Type::Buf, ctx.func, ctx.span, "load buffer");
@@ -82,9 +83,26 @@ impl Checker {
                 self.expect_type(i_ty, Type::I64, ctx.func, ctx.span, "load index");
                 Some(Type::I64)
             }
+            Expr::LoadU8 { buf, index } => {
+                let b_ty = self.check_expr_ctx(buf, Some(Type::Bytes), ctx, env);
+                self.expect_type(b_ty, Type::Bytes, ctx.func, ctx.span, "load_u8 buffer");
+                let i_ty = self.check_expr_ctx(index, Some(Type::I64), ctx, env);
+                self.expect_type(i_ty, Type::I64, ctx.func, ctx.span, "load_u8 index");
+                Some(Type::I64)
+            }
             Expr::BufLen { buf } => {
-                let b_ty = self.check_expr_ctx(buf, Some(Type::Buf), ctx, env);
-                self.expect_type(b_ty, Type::Buf, ctx.func, ctx.span, "len buffer");
+                let b_ty = self.check_expr_ctx(buf, None, ctx, env);
+                if let Some(got) = b_ty
+                    && !matches!(got, Type::Buf | Type::Bytes)
+                {
+                    self.error(
+                        "E0102",
+                        &ctx.func.name,
+                        ctx.span,
+                        format!("len buffer type mismatch: expected 'buf' or 'bytes', got '{got}'"),
+                        "pass a 'buf' or 'bytes' value to (len ...)",
+                    );
+                }
                 Some(Type::I64)
             }
         }
@@ -223,13 +241,13 @@ impl Checker {
             return Some(Type::Bool);
         }
 
-        if op == BinOp::Rem && !lt.is_int() {
+        if (op == BinOp::Rem || op.is_bitwise()) && !lt.is_int() {
             self.error(
                 "E0103",
                 &ctx.func.name,
                 ctx.span,
-                format!("'rem' requires integer operands, got '{lt}'"),
-                "use i32 or i64 operands for remainder",
+                format!("'{op}' requires integer operands, got '{lt}'"),
+                "use i32 or i64 operands",
             );
         } else if !matches!(lt, Type::I32 | Type::I64 | Type::F64) {
             self.error(
@@ -427,6 +445,7 @@ impl Checker {
     fn check_alloc(
         &mut self,
         count: &Expr,
+        out_ty: Type,
         ctx: ExprCtx<'_>,
         env: &mut BTreeMap<String, Binding>,
     ) -> Type {
@@ -436,19 +455,19 @@ impl Checker {
                 &ctx.func.name,
                 ctx.span,
                 "cannot allocate inside a pure contract".to_owned(),
-                "remove (alloc ...) from req/ens/inv/assert",
+                "remove (alloc ...) / (alloc_bytes ...) from req/ens/inv/assert",
             );
         } else if !ctx.func.effects.contains(&Effect::Alloc) {
             self.error(
                 "E0301",
                 &ctx.func.name,
                 ctx.span,
-                "arena (alloc ...) requires capability 'alloc'".to_owned(),
+                "arena allocation requires capability 'alloc'".to_owned(),
                 &format!("add 'alloc' to (eff ...) on '{}'", ctx.func.name),
             );
         }
         let c_ty = self.check_expr_ctx(count, Some(Type::I64), ctx, env);
         self.expect_type(c_ty, Type::I64, ctx.func, ctx.span, "alloc count");
-        Type::Buf
+        out_ty
     }
 }

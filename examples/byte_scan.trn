@@ -1,0 +1,76 @@
+; Compiler primitives: byte buffers, bitwise ops (LEB128), and break/continue loop control.
+(module byte_scan
+  ; Counts '(' (40) and ')' (41) tokens while skipping ';' (59) comments to '\n' (10).
+  (fn count_parens
+    (params (ref src bytes))
+    (eff)
+    (ens (and (ge result 0) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let_mut i 0)
+      (let_mut count 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge count 0) (le count i)))
+        (lt i n)
+        (let ch (load_u8 src i))
+        (set i (add i 1))
+        (if (eq ch 59)
+          (then
+            (while
+              (inv (and (ge i 0) (le i n) (ge count 0) (le count i)))
+              (lt i n)
+              (let c2 (load_u8 src i))
+              (set i (add i 1))
+              (if (eq c2 10)
+                (then (break))))
+            (continue)))
+        (if (or (eq ch 40) (eq ch 41))
+          (then (set count (add count 1)))))
+      (ret count)))
+
+  ; Encodes a non-negative integer into unsigned LEB128 bytes (up to 10 bytes) and returns the encoded byte count.
+  (fn leb128_len
+    (params (val value i64))
+    (eff alloc)
+    (req (ge value 0))
+    (ens (and (ge result 1) (le result 10)))
+    (ret i64)
+    (body
+      (let out (alloc_bytes 10))
+      (let_mut v value)
+      (let first7 (band v 127))
+      (set v (shr_u v 7))
+      (if (gt v 0)
+        (then (store_u8 out 0 (bor first7 128)))
+        (else (store_u8 out 0 first7)))
+      (let_mut written 1)
+      (while
+        (inv (and (ge written 1) (le written 10)))
+        (and (gt v 0) (lt written 10))
+        (let low7 (band v 127))
+        (set v (shr_u v 7))
+        (if (gt v 0)
+          (then (store_u8 out written (bor low7 128)))
+          (else (store_u8 out written low7)))
+        (set written (add written 1)))
+      (ret written)))
+
+  ; Copies ASCII bytes from src, uppercasing 'a'..'z' (97..122) via bitwise mask `band ch 223`.
+  (fn ascii_upper
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let out (alloc_bytes n))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (lt i n)
+        (let ch (load_u8 src i))
+        (if (and (ge ch 97) (le ch 122))
+          (then (store_u8 out i (band ch 223)))
+          (else (store_u8 out i ch)))
+        (set i (add i 1)))
+      (ret out))))

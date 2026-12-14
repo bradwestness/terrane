@@ -29,6 +29,13 @@ Terrane's agent-facing IR uses a canonical prefix S-expression SSA/ANF wire form
 | `bool` | Boolean (`true`/`false`) | Lowered to Wasm `i32` (`0`/`1`) |
 | `unit` | Empty value (`unit`) | Zero Wasm return values |
 | `buf` | Linear-memory `i64` buffer handle | Packed `(ptr: u32 << 32) \| (len: u32)`; owned resource |
+| `bytes` | Linear-memory byte buffer handle | Packed `(ptr: u32 << 32) \| (len: u32)`; `alloc_bytes`, `load_u8`, `store_u8`, `len` |
+
+## Operators & Control Flow
+
+- **Arithmetic & Comparison:** `add`, `sub`, `mul`, `div`, `rem`, `neg`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `and`, `or`, `not`, `implies`, `select`.
+- **Bitwise & Shifts (integers):** `band`, `bor`, `bxor`, `shl`, `shr` (arithmetic), `shr_u` (logical). Verified in Z3 via 64-bit bit-vectors (`int2bv`/`bv2int`).
+- **Structured Loops:** `(while (inv <pred>) <cond> <stmts>...)` with `(break)` and `(continue)` (verified against enclosing loop invariants; rejected outside loops with `E0110`).
 
 ## Ownership & Borrowing Modes
 

@@ -22,6 +22,7 @@ pub(crate) struct Checker {
     pub(crate) sigs: BTreeMap<String, FnSig>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) holes: Vec<HoleReport>,
+    pub(crate) loop_depth: usize,
 }
 
 /// Checks every function in `module` for type safety, ownership/aliasing discipline,
@@ -57,6 +58,7 @@ pub fn check_module(module: &Module) -> CheckReport {
         sigs,
         diagnostics,
         holes: Vec::new(),
+        loop_depth: 0,
     };
 
     for func in &module.functions {
@@ -255,7 +257,24 @@ impl Checker {
                 value,
                 span,
             } => {
-                self.check_store_stmt(buf, index, value, *span, func, env);
+                self.check_store_stmt((buf, index, value), Type::Buf, *span, func, env);
+                false
+            }
+            Stmt::StoreU8 {
+                buf,
+                index,
+                value,
+                span,
+            } => {
+                self.check_store_stmt((buf, index, value), Type::Bytes, *span, func, env);
+                false
+            }
+            Stmt::Break { span } => {
+                self.check_loop_jump("break", *span, func);
+                false
+            }
+            Stmt::Continue { span } => {
+                self.check_loop_jump("continue", *span, func);
                 false
             }
             Stmt::If {
@@ -330,11 +349,22 @@ impl Checker {
         }
     }
 
+    fn check_loop_jump(&mut self, kw: &str, span: Span, func: &Function) {
+        if self.loop_depth == 0 {
+            self.error(
+                "E0110",
+                &func.name,
+                span,
+                format!("({kw}) is only allowed inside a (while ...) loop"),
+                &format!("remove ({kw}) or move it inside a while loop"),
+            );
+        }
+    }
+
     fn check_store_stmt(
         &mut self,
-        buf: &Expr,
-        index: &Expr,
-        value: &Expr,
+        (buf, index, value): (&Expr, &Expr, &Expr),
+        buf_ty: Type,
         span: Span,
         func: &Function,
         env: &mut BTreeMap<String, Binding>,
@@ -351,8 +381,8 @@ impl Checker {
                 "change parameter mode to (mut ...) or (mv ...) to store into this buffer",
             );
         }
-        let b_ty = self.check_expr(buf, Some(Type::Buf), func, span, env, false);
-        self.expect_type(b_ty, Type::Buf, func, span, "store buffer");
+        let b_ty = self.check_expr(buf, Some(buf_ty), func, span, env, false);
+        self.expect_type(b_ty, buf_ty, func, span, "store buffer");
         let i_ty = self.check_expr(index, Some(Type::I64), func, span, env, false);
         self.expect_type(i_ty, Type::I64, func, span, "store index");
         let v_ty = self.check_expr(value, Some(Type::I64), func, span, env, false);
@@ -403,7 +433,9 @@ impl Checker {
         let c_ty = self.check_expr(cond, Some(Type::Bool), func, span, env, false);
         self.expect_type(c_ty, Type::Bool, func, span, "while condition");
         let mut body_env = env.clone();
+        self.loop_depth += 1;
         let _ = self.check_block(body, func, &mut body_env);
+        self.loop_depth -= 1;
         for (name, binding) in env.iter_mut() {
             if body_env.get(name).is_some_and(|b| b.moved) {
                 self.error(
