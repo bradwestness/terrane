@@ -18,11 +18,12 @@ Compiler passes are rewritten in Terrane itself behind `.trnspec.md` / `.wit` bo
 4. `compiler/smt_vcgen.trn` (`terrane-smt.wasm`) — SMT-LIB2 verification-condition generator (calling Z3 through an explicit capability import).
 5. `compiler/wasm_emit.trn` (`terrane-emit.wasm`) — Direct WebAssembly binary encoder (LEB128, sections, instruction lowering).
 
-Because every Stage-1 component compiles to standard, zero-dependency core WebAssembly, these same `.wasm` binaries also run directly inside web browsers for an interactive client-side Terrane playground.
+Because every Stage-1 component compiles to standard, zero-dependency core WebAssembly, these same `.wasm` binaries run directly in the live browser playground at [terrane.westness.cc](https://terrane.westness.cc).
 
-## Stage 2 → Stage 3 — Reproducible Fixed Point
+## Stage 2 → Stage 3 — Reproducible Fixed Point (Path A & Path B)
 
 1. Compile the Terrane-written compiler using Stage 0 → **Stage 1 `.wasm`**.
 2. Compile the compiler using Stage 1 → **Stage 2 `.wasm`**.
 3. Compile the compiler using Stage 2 → **Stage 3 `.wasm`**.
-4. Verify **`sha256(stage2.wasm) == sha256(stage3.wasm)`** and AOT-compile Stage 3 into a fast native binary.
+4. Verify **`sha256(stage2.wasm) == sha256(stage3.wasm)`** — **Path A milestone**: all 6 Rust compiler crates are fully replaced by a self-compiling `terrane.wasm` binary runnable on any WASI runtime or browser (with Cranelift AOT for bare-metal speed).
+5. **Path B (Optional Bare-Metal Native Self-Hosting):** Add a direct x86-64/ARM64 ELF/Mach-O backend (`compiler/native_emit.trn`) alongside `compiler/wasm_emit.trn` so Terrane compiles itself directly to standalone native machine-code binaries with zero Rust and zero external runtime.

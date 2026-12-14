@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Terrane — Agent-First, SMT-Verified Systems Language Compiling to WebAssembly &amp; AOT</title>
+  <meta name="description" content="Terrane is an experimental, agent-first systems programming language with Executable Markdown specs, Z3 SMT proofs, direct WebAssembly &amp; Cranelift AOT compilation, and an interactive in-browser Wasm playground." />
+  <meta name="author" content="Brad Westness" />
+  <link rel="canonical" href="https://terrane.westness.cc/" />
+  <meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Terrane" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:title" content="Terrane — Agent-First, SMT-Verified Systems Language" />
+  <meta property="og:description" content="Executable Markdown boundary specs for humans, canonical SSA/ANF IR for AI agents, Z3 formal proofs, and direct WebAssembly &amp; Cranelift AOT execution." />
+  <meta property="og:url" content="https://terrane.westness.cc/" />
+
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Terrane — Agent-First, SMT-Verified Systems Language" />
+  <meta name="twitter:description" content="Try Terrane's self-hosted WebAssembly lexer (836B) and parser (1,378B) live in your browser with zero backend." />
+
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareSourceCode",
+    "name": "Terrane",
+    "url": "https://terrane.westness.cc/",
+    "codeRepository": "https://github.com/bradwestness/terrane",
+    "programmingLanguage": ["Terrane", "Rust", "WebAssembly"],
+    "license": "https://opensource.org/licenses/MIT",
+    "description": "Agent-first, SMT-verified systems programming language compiling to WebAssembly and bare-metal Cranelift AOT with incremental component-by-component self-hosting.",
+    "author": {
+      "@type": "Person",
+      "name": "Brad Westness",
+      "url": "https://brad.westness.cc/about/"
+    }
+  }
+  </script>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("theme");
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="./">
+        <img src="assets/logo.svg" alt="Terrane" width="28" height="28" />
+        <span>Terrane</span>
+      </a>
+      <nav class="nav">
+        <a href="#playground">Playground</a>
+        <a href="#dual-layer">Specs &amp; IR</a>
+        <a href="#pillars">Architecture</a>
+        <a href="#self-hosting">Self-Hosting</a>
+        <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
+        <a href="https://github.com/bradwestness/terrane">GitHub</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle color theme">
+          <svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <svg class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-inner">
+        <img class="hero-logo" src="assets/logo.svg" alt="Terrane Logo" width="96" height="96" />
+        <h1>An agent-first systems language that proves itself before it runs</h1>
+        <p class="epigraph">&ldquo;Distinct crustal plates accreting along verified fault boundaries.&rdquo;</p>
+        <p class="subtitle">
+          Humans write readable <strong>Executable Markdown (<code>.trnspec.md</code>)</strong> capability &amp; contract boundaries.
+          AI coding agents emit canonical SSA/ANF <strong><code>.trn</code></strong> modules verified by <strong>Z3</strong> and compiled
+          directly to zero-GC <strong>WebAssembly</strong> and bare-metal <strong>Cranelift AOT</strong>.
+        </p>
+
+        <div class="pill-row">
+          <span class="pill"><strong>836 B</strong> self-hosted lexer <code>.wasm</code></span>
+          <span class="pill"><strong>1,378 B</strong> self-hosted parser <code>.wasm</code></span>
+          <span class="pill"><strong>76 / 76</strong> Z3 bounds proofs</span>
+          <span class="pill"><strong>0</strong> GC / ambient capabilities</span>
+        </div>
+
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#playground">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+            <span>Try Live Wasm Playground</span>
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/bradwestness/terrane/wiki/Getting-Started">
+            <span>Getting Started</span>
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/bradwestness/terrane">
+            <span>View on GitHub</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section id="playground" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2>Interactive WebAssembly Playground</h2>
+            <p class="section-lead">
+              Running Terrane's real <code>.wasm</code> binaries directly inside your browser—zero server, zero Rust-compiled-to-Wasm.
+              Every keystroke chains <code>sexpr_lexer.wasm</code> (836 B) into <code>sexpr_parser.wasm</code> (1,378 B).
+            </p>
+          </div>
+        </div>
+
+        <div class="pg-shell">
+          <div class="pg-tabs" role="tablist" aria-label="Playground modes">
+            <button class="pg-tab active" type="button" role="tab" aria-selected="true" data-pg-tab="compiler">
+              <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              <span>Self-Hosted Compiler Pipeline</span>
+            </button>
+            <button class="pg-tab" type="button" role="tab" aria-selected="false" data-pg-tab="modules">
+              <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
+              <span>Verified Module Sandbox</span>
+            </button>
+          </div>
+
+          <div class="pg-panel" data-pg-panel="compiler">
+            <div class="pg-toolbar">
+              <div class="pg-controls">
+                <label for="pg-preset">Preset:</label>
+                <select id="pg-preset" class="pg-select" aria-label="Terrane source preset"></select>
+              </div>
+              <button id="pg-run-btn" class="btn btn-primary btn-sm" type="button">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                <span>Lex &amp; Parse</span>
+              </button>
+            </div>
+
+            <div class="pg-split">
+              <div class="pg-pane">
+                <div class="pg-pane-head">
+                  <span>Terrane Source (<code>.trn</code>)</span>
+                  <span>UTF-8 linear-memory input</span>
+                </div>
+                <textarea id="pg-source" class="pg-editor" spellcheck="false" aria-label="Terrane source code"></textarea>
+              </div>
+
+              <div class="pg-pane">
+                <div class="pg-pane-head">
+                  <span>Self-Hosted Wasm Output</span>
+                  <div class="pg-view-toggle">
+                    <button class="pg-view-btn active" type="button" data-out-view="ast">AST Tree</button>
+                    <button class="pg-view-btn" type="button" data-out-view="tokens">Tokens</button>
+                  </div>
+                </div>
+                <div id="pg-output" class="pg-output" aria-live="polite"></div>
+              </div>
+            </div>
+
+            <div class="pg-footer-bar">
+              <span id="pg-status" class="pg-status">Loading WebAssembly modules...</span>
+              <span id="pg-stats" class="pg-stats"></span>
+            </div>
+          </div>
+
+          <div class="pg-panel" data-pg-panel="modules" hidden>
+            <div class="demo-grid">
+              <article class="demo-card">
+                <h3>
+                  <span><code>ring_math.wasm</code></span>
+                  <span class="badge">pure · 0 effects</span>
+                </h3>
+                <p class="demo-desc">Z3-proved saturating addition <code>clamp_add(a, b, max)</code> guaranteeing <code>0 &lt;= result &lt;= max</code>.</p>
+                <div class="demo-inputs">
+                  <label>a <input id="demo-ring-a" class="pg-input" type="number" value="7" min="0" /></label>
+                  <label>b <input id="demo-ring-b" class="pg-input" type="number" value="8" min="0" /></label>
+                  <label>max <input id="demo-ring-max" class="pg-input" type="number" value="10" min="1" /></label>
+                  <button id="demo-ring-btn" class="btn btn-secondary btn-sm" type="button">Run</button>
+                </div>
+                <div id="demo-ring-out" class="demo-out">Loading...</div>
+              </article>
+
+              <article class="demo-card">
+                <h3>
+                  <span><code>arena_sum.wasm</code></span>
+                  <span class="badge">alloc · bounds-proved</span>
+                </h3>
+                <p class="demo-desc">Bump-allocates an <code>i64</code> linear-memory arena of length <code>n</code>, fills <code>1..=n</code>, and sums it with zero bounds checks at runtime.</p>
+                <div class="demo-inputs">
+                  <label>n <input id="demo-arena-n" class="pg-input" type="number" value="100" min="0" max="1024" /></label>
+                  <button id="demo-arena-btn" class="btn btn-secondary btn-sm" type="button">Run</button>
+                </div>
+                <div id="demo-arena-out" class="demo-out">Loading...</div>
+              </article>
+
+              <article class="demo-card">
+                <h3>
+                  <span><code>byte_scan.wasm</code></span>
+                  <span class="badge">alloc · bytes bridge</span>
+                </h3>
+                <p class="demo-desc">Copies UTF-8 bytes across the JS-to-Wasm linear-memory bridge and runs Z3-verified bitwise <code>ascii_upper(src)</code> + <code>count_parens(src)</code>.</p>
+                <div class="demo-inputs">
+                  <label>text <input id="demo-bytes-text" class="pg-input" type="text" value="(hello terrane) ; (ignored)" style="width:210px" /></label>
+                  <button id="demo-bytes-btn" class="btn btn-secondary btn-sm" type="button">Run</button>
+                </div>
+                <div id="demo-bytes-out" class="demo-out">Loading...</div>
+              </article>
+
+              <article class="demo-card">
+                <h3>
+                  <span><code>effect_logger.wasm</code></span>
+                  <span class="badge">io · clock · rng</span>
+                </h3>
+                <p class="demo-desc">Deterministic virtualized host imports (<code>xorshift64*</code> + virtual clock). Same seed produces bit-for-bit identical traces in browser and Wasmtime.</p>
+                <div class="demo-inputs">
+                  <label>count <input id="demo-eff-count" class="pg-input" type="number" value="3" min="1" max="16" /></label>
+                  <label>seed <input id="demo-eff-seed" class="pg-input" type="number" value="42" /></label>
+                  <button id="demo-eff-btn" class="btn btn-secondary btn-sm" type="button">Run</button>
+                </div>
+                <div id="demo-eff-out" class="demo-out">Loading...</div>
+              </article>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="dual-layer" class="section section-alt">
+      <div class="container">
+        <h2>Two Representations, One Verified Boundary</h2>
+        <p class="section-lead">
+          Humans never have to code-review dense parenthesized IR. Humans write and audit concise <strong>Executable Markdown specs</strong>
+          (plus directory-wide <code>_policy.trnspec.md</code> capability ceilings); AI agents implement against the compiler oracle and Z3
+          proves the implementation satisfies the human contract.
+        </p>
+
+        <div class="code-pair">
+          <div class="code-box">
+            <div class="code-box-head">
+              <span>Human-Authored Spec (<code>specs/arena_sum.trnspec.md</code>)</span>
+              <span class="badge">Audited by humans</span>
+            </div>
+            <pre><code># arena_sum
+
+Allocates a linear-memory arena of `n` elements,
+fills `1..=n`, and returns the total sum.
+
+## Permissions
+- Only: `alloc`
+
+## Limits
+- Wasm size: &lt;= 1 KB
+- Memory: &lt;= 8 KB
+- Fuel: &lt;= 60,000
+
+## `fill_and_sum(n: int) -&gt; int`
+- Given `0 &lt;= n &lt;= 1024`
+- Returns `&gt;= 0`
+
+### Examples
+| n  | returns |
+| -- | ------- |
+| 0  | 0       |
+| 10 | 55      |
+
+### Fuzz (25 runs, `n` from 0 to 1024)
+- `fill_and_sum(n)` == `n * (n + 1) / 2`</code></pre>
+          </div>
+
+          <div class="code-box">
+            <div class="code-box-head">
+              <span>Agent-Authored IR (<code>examples/arena_sum.trn</code>)</span>
+              <span class="badge">Proved by Z3</span>
+            </div>
+            <pre><code>(module arena_sum
+  (fn fill_and_sum
+    (params (val n i64))
+    (eff alloc)
+    (req (and (ge n 0) (le n 1024)))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let arr (alloc n))
+      (let i 0)
+      (loop
+        (inv (and (ge i 0) (le i n)))
+        (while (lt i n))
+        (body
+          (store arr i (add i 1))
+          (set i (add i 1))))
+      (let total 0)
+      (let j 0)
+      (loop
+        (inv (and (ge j 0) (le j n) (ge total 0)))
+        (while (lt j n))
+        (body
+          (set total (add total (load arr j)))
+          (set j (add j 1))))
+      (ret total))))</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="pillars" class="section">
+      <div class="container">
+        <h2>Core Architecture Pillars</h2>
+        <div class="grid">
+          <article class="card">
+            <h3>
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+              <span>Anti-Cheat SMT Verification</span>
+            </h3>
+            <p>
+              <code>terrane verify</code> overlays the human spec's authoritative <code>Given</code>/<code>Returns</code> contracts onto
+              the module before running Z3—an agent cannot cheat by weakening its own postconditions or strengthening preconditions.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3>
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <span>Monotonic Capability Ceilings</span>
+            </h3>
+            <p>
+              Zero ambient authority. Drop a <code>_policy.trnspec.md</code> into any namespace folder to cap capabilities, binary size,
+              memory, and fuel for an entire subtree—child specs can only tighten ceilings, never widen them.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3>
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>
+              <span>BLAKE3 Content-Addressed DAG</span>
+            </h3>
+            <p>
+              Every function has a canonical BLAKE3 semantic hash ignoring whitespace and comments, paired with slash-separated
+              namespaces (<code>compiler/sexpr_lexer</code>) that map cleanly to WebAssembly Interface Types (<code>.wit</code>).
+            </p>
+          </article>
+
+          <article class="card">
+            <h3>
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span>Direct Wasm &amp; Bare-Metal AOT</span>
+            </h3>
+            <p>
+              Compiles directly to compact, zero-GC WebAssembly binaries that run anywhere (browsers, WASI hosts, edge workers) or
+              precompile via Cranelift AOT (<code>.cwasm</code>) to native machine code with deterministic fuel profiling.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3>
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
+              <span>Compiler-as-Oracle MCP Server</span>
+            </h3>
+            <p>
+              <code>terrane mcp</code> exposes graph patching, typed holes, Z3 proofs with JSON counterexamples, spec verification,
+              and deterministic fuel runs over JSON-RPC 2.0 stdio for AI coding agents.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3>
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+              <span>Component-by-Component Self-Hosting</span>
+            </h3>
+            <p>
+              Instead of a risky big-bang rewrite, each compiler pass is rewritten in Terrane behind a strict capability-capped
+              <code>.trnspec.md</code> and hot-swapped in as a verified <code>.wasm</code> component.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="self-hosting" class="section section-alt">
+      <div class="container">
+        <h2>Self-Hosting Progress</h2>
+        <p class="section-lead">
+          Path A reaches full Wasm fixed-point self-hosting (<code>sha256(stage2.wasm) == sha256(stage3.wasm)</code>), replacing all
+          Rust compiler crates—and Path B keeps the door open for a direct x86-64/ARM64 native ELF/Mach-O backend later.
+        </p>
+
+        <table class="stage-table">
+          <thead>
+            <tr>
+              <th>Stage</th>
+              <th>Component</th>
+              <th>Capabilities</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Stage 1A</td>
+              <td><code>compiler/sexpr_lexer.trn</code> (UTF-8 S-expr lexer, 836 B <code>.wasm</code>, 24/24 Z3 proofs)</td>
+              <td><code>alloc</code></td>
+              <td><span class="status-shipped">Shipped</span></td>
+            </tr>
+            <tr>
+              <td>Stage 1B</td>
+              <td><code>compiler/sexpr_parser.trn</code> (Zero-recursion flat-arena AST parser, 1,378 B <code>.wasm</code>, 52/52 Z3 proofs)</td>
+              <td><code>alloc</code></td>
+              <td><span class="status-shipped">Shipped</span></td>
+            </tr>
+            <tr>
+              <td>Stage 1C</td>
+              <td><code>compiler/ir_lower.trn</code> + <code>compiler/checker.trn</code> (IR lowering, ownership &amp; effect checker)</td>
+              <td><code>alloc</code></td>
+              <td><span class="status-next">Up Next</span></td>
+            </tr>
+            <tr>
+              <td>Stage 2</td>
+              <td><code>compiler/vcgen.trn</code> + <code>compiler/wasm_emit.trn</code> (SMT-LIB2 emitter + direct Wasm encoder)</td>
+              <td><code>alloc</code></td>
+              <td><span class="status-planned">Planned</span></td>
+            </tr>
+            <tr>
+              <td>Stage 3</td>
+              <td>Fixed-point bootstrap (<code>terrane.wasm</code> compiles itself bit-for-bit; optional native x86-64/ARM64 backend)</td>
+              <td><code>alloc, fs</code></td>
+              <td><span class="status-planned">Planned</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <h2>Try Locally</h2>
+        <div class="code-box">
+          <div class="code-box-head">
+            <span>CLI Quick Start (requires Rust 1.97+ and Z3)</span>
+            <a href="https://github.com/bradwestness/terrane/wiki/Getting-Started">Full Guide</a>
+          </div>
+          <pre><code>git clone https://github.com/bradwestness/terrane.git &amp;&amp; cd terrane
+
+# Verify the entire self-hosted compiler spec tree under _policy.trnspec.md
+cargo run -- verify specs/compiler compiler
+
+# Lex &amp; parse Terrane source using Terrane's self-hosted Wasm pipeline
+cargo run -- lex compiler/sexpr_lexer.trn
+cargo run -- parse compiler/sexpr_parser.trn
+
+# Export a WebAssembly Component Model .wit world
+cargo run -- wit specs/compiler/sexpr_lexer.trnspec.md</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-links">
+        <a href="https://github.com/bradwestness/terrane">GitHub</a>
+        <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
+        <a href="https://github.com/bradwestness/terrane/blob/main/ROADMAP.md">Roadmap</a>
+        <a href="https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://westness.cc">westness.cc</a>
+      </div>
+      <p>Terrane is open-source software licensed under MIT. Built by Brad Westness.</p>
+    </div>
+  </footer>
+
+  <script type="module" src="playground.js"></script>
+</body>
+</html>

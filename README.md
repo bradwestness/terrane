@@ -2,6 +2,8 @@
 
 **Terrane** is an experimental, agent-first systems programming language built for AI coding agents, verified by SMT contracts, and compiled directly to WebAssembly and bare-metal AOT native code—with an explicit roadmap toward **component-by-component self-hosting**.
 
+Try the live in-browser WebAssembly playground at **[terrane.westness.cc](https://terrane.westness.cc)** (running Terrane's real 836B `sexpr_lexer.wasm` and 1,378B `sexpr_parser.wasm` directly in your browser with zero backend).
+
 > In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like self-hosting WebAssembly components docking into a minimal capability host.
 
 ## Design Pillars

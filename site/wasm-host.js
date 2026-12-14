@@ -1,0 +1,441 @@
+// Terrane Browser / V8 WebAssembly Virtual Host & Self-Hosted Compiler Bridge.
+// Bit-for-bit compatible with `crates/terrane-wasm` (xorshift64*, linear-memory
+// arena bump allocator, packed `(ptr << 32) | len` handles, and flat AST decoder).
+
+const MASK_64 = 0xFFFF_FFFF_FFFF_FFFFn;
+const MASK_32 = 0xFFFF_FFFFn;
+const MASK_28 = 0x0FFF_FFFFn;
+const DEFAULT_SEED = 0x5EED_CAFE_1234_5678n;
+const ZERO_SEED_FALLBACK = 0x9E37_79B9_7F4A_7C15n;
+const XORSHIFT_MULT = 0x2545_F491_4F6C_DD1Dn;
+const UTF8_ENC = new TextEncoder();
+const UTF8_DEC = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * Creates deterministic virtual host capability imports matching `terrane-wasm`.
+ * @param {{ seed?: bigint | number, startClock?: bigint | number, clockStep?: bigint | number }} [opts]
+ */
+export function createVirtualHost(opts = {}) {
+  const rawSeed = BigInt.asUintN(64, BigInt(opts.seed ?? DEFAULT_SEED));
+  let rngState = rawSeed === 0n ? ZERO_SEED_FALLBACK : rawSeed;
+  let clock = BigInt.asIntN(64, BigInt(opts.startClock ?? 1000n));
+  const clockStep = BigInt.asIntN(64, BigInt(opts.clockStep ?? 10n));
+  /** @type {bigint[]} */
+  const ioLog = [];
+  let clockReads = 0;
+  let rngDraws = 0;
+
+  const imports = {
+    env: {
+      "io.write_i64"(v) {
+        ioLog.push(BigInt.asIntN(64, BigInt(v)));
+      },
+      "clock.now"() {
+        const now = clock;
+        clock = BigInt.asIntN(64, clock + clockStep);
+        clockReads += 1;
+        return now;
+      },
+      "rng.next_i64"() {
+        let x = rngState;
+        x = (x ^ (x >> 12n)) & MASK_64;
+        x = (x ^ ((x << 25n) & MASK_64)) & MASK_64;
+        x = (x ^ (x >> 27n)) & MASK_64;
+        rngState = x;
+        rngDraws += 1;
+        return BigInt.asIntN(64, (x * XORSHIFT_MULT) & MASK_64);
+      },
+    },
+  };
+
+  return {
+    imports,
+    snapshot() {
+      return {
+        ioLog: ioLog.slice(),
+        clockReads,
+        rngDraws,
+      };
+    },
+  };
+}
+
+/**
+ * Compiles a `.wasm` byte buffer into a reusable `WebAssembly.Module`.
+ * @param {BufferSource} wasmBytes
+ */
+export async function compileWasm(wasmBytes) {
+  return await WebAssembly.compile(wasmBytes);
+}
+
+/**
+ * Runs a scalar-argument exported function in a fresh deterministic sandbox.
+ * @param {WebAssembly.Module} mod
+ * @param {string} fnName
+ * @param {(bigint | number)[]} args
+ * @param {{ seed?: bigint | number, startClock?: bigint | number, clockStep?: bigint | number }} [hostOpts]
+ */
+export async function runScalarWasm(mod, fnName, args = [], hostOpts = {}) {
+  const host = createVirtualHost(hostOpts);
+  const instance = await WebAssembly.instantiate(mod, host.imports);
+  const fn = instance.exports[fnName];
+  if (typeof fn !== "function") {
+    throw new Error(`Exported function '${fnName}' not found`);
+  }
+  const t0 = performance.now();
+  const raw = fn(...args.map((a) => BigInt.asIntN(64, BigInt(a))));
+  const elapsedMs = performance.now() - t0;
+  const arenaBytesUsed = readArenaUsed(instance.exports);
+  return {
+    returnValue: raw === undefined ? null : BigInt.asIntN(64, BigInt(raw)),
+    arenaBytesUsed,
+    elapsedMs,
+    ...host.snapshot(),
+  };
+}
+
+/**
+ * Copies `inputBytes` into the module's linear memory arena and calls `fnName(handle, ...extraArgs)`.
+ * @param {WebAssembly.Module} mod
+ * @param {string} fnName
+ * @param {Uint8Array} inputBytes
+ * @param {{ extraArgs?: (bigint | number)[], outputKind?: "scalar" | "bytes" | "i64buf", hostOpts?: object }} [opts]
+ */
+export async function runBytesWasm(mod, fnName, inputBytes, opts = {}) {
+  return await runRawBufWasm(mod, fnName, inputBytes, inputBytes.length, opts);
+}
+
+/**
+ * Copies `inputI64s` into the module's linear memory arena and calls `fnName(handle, ...extraArgs)`.
+ * @param {WebAssembly.Module} mod
+ * @param {string} fnName
+ * @param {BigInt64Array | bigint[]} inputI64s
+ * @param {{ extraArgs?: (bigint | number)[], outputKind?: "scalar" | "bytes" | "i64buf", hostOpts?: object }} [opts]
+ */
+export async function runI64sWasm(mod, fnName, inputI64s, opts = {}) {
+  const buf = new ArrayBuffer(inputI64s.length * 8);
+  const view = new DataView(buf);
+  for (let i = 0; i < inputI64s.length; i += 1) {
+    view.setBigInt64(i * 8, BigInt.asIntN(64, BigInt(inputI64s[i])), true);
+  }
+  return await runRawBufWasm(
+    mod,
+    fnName,
+    new Uint8Array(buf),
+    inputI64s.length,
+    opts,
+  );
+}
+
+async function runRawBufWasm(mod, fnName, rawBytes, handleLen, opts) {
+  const host = createVirtualHost(opts.hostOpts);
+  const instance = await WebAssembly.instantiate(mod, host.imports);
+  const memory = instance.exports.memory;
+  const heapGlobal = instance.exports.__terrane_heap_ptr;
+  if (!(memory instanceof WebAssembly.Memory)) {
+    throw new Error("Wasm module does not export linear memory");
+  }
+  if (!(heapGlobal instanceof WebAssembly.Global)) {
+    throw new Error("Wasm module does not export '__terrane_heap_ptr'");
+  }
+  const fn = instance.exports[fnName];
+  if (typeof fn !== "function") {
+    throw new Error(`Exported function '${fnName}' not found`);
+  }
+
+  const handle = writeInputBuf(memory, heapGlobal, rawBytes, handleLen);
+  const extra = (opts.extraArgs ?? []).map((a) => BigInt.asIntN(64, BigInt(a)));
+
+  const t0 = performance.now();
+  const returnI64 = BigInt.asIntN(64, BigInt(fn(handle, ...extra)));
+  const elapsedMs = performance.now() - t0;
+
+  const outputKind = opts.outputKind ?? "scalar";
+  let outputBytes = null;
+  let outputI64s = null;
+  if (outputKind === "bytes") {
+    outputBytes = readPackedBytes(memory, returnI64);
+  } else if (outputKind === "i64buf") {
+    outputI64s = readPackedI64s(memory, returnI64);
+  }
+
+  return {
+    returnI64,
+    outputBytes,
+    outputI64s,
+    arenaBytesUsed: readArenaUsed(instance.exports),
+    elapsedMs,
+    ...host.snapshot(),
+  };
+}
+
+function readArenaUsed(exportsObj) {
+  const heapGlobal = exportsObj.__terrane_heap_ptr;
+  if (!(heapGlobal instanceof WebAssembly.Global)) {
+    return 0;
+  }
+  const ptr = Number(heapGlobal.value);
+  return ptr > 16 ? ptr - 16 : 0;
+}
+
+function writeInputBuf(memory, heapGlobal, rawBytes, handleLen) {
+  const ptr = Number(heapGlobal.value) >>> 0;
+  const alignedLen = (rawBytes.length + 7) & ~7;
+  const nextPtr = ptr + alignedLen;
+  if (nextPtr > memory.buffer.byteLength) {
+    const extraBytes = nextPtr - memory.buffer.byteLength;
+    const extraPages = Math.ceil(extraBytes / 65536);
+    memory.grow(extraPages);
+  }
+  new Uint8Array(memory.buffer, ptr, rawBytes.length).set(rawBytes);
+  heapGlobal.value = nextPtr | 0;
+  return BigInt.asIntN(64, (BigInt(ptr) << 32n) | BigInt(handleLen >>> 0));
+}
+
+function unpackHandle(handle) {
+  const bits = BigInt.asUintN(64, handle);
+  const ptr = Number(bits >> 32n);
+  const len = Number(bits & MASK_32);
+  return [ptr, len];
+}
+
+function readPackedBytes(memory, handle) {
+  const [ptr, len] = unpackHandle(handle);
+  if (ptr + len > memory.buffer.byteLength) {
+    throw new Error(
+      `Returned bytes handle (${ptr}..${ptr + len}) out of bounds`,
+    );
+  }
+  return new Uint8Array(memory.buffer, ptr, len).slice();
+}
+
+function readPackedI64s(memory, handle) {
+  const [ptr, len] = unpackHandle(handle);
+  const byteLen = len * 8;
+  if (ptr + byteLen > memory.buffer.byteLength) {
+    throw new Error(
+      `Returned i64 buf (${ptr}..${ptr + byteLen}) out of bounds`,
+    );
+  }
+  const view = new DataView(memory.buffer, ptr, byteLen);
+  const out = new BigInt64Array(len);
+  for (let i = 0; i < len; i += 1) {
+    out[i] = view.getBigInt64(i * 8, true);
+  }
+  return out;
+}
+
+function decodeSpan(metaWord) {
+  const bits = BigInt.asUintN(64, metaWord);
+  return {
+    line: Number((bits >> 28n) & MASK_28),
+    col: Number(bits & MASK_28),
+  };
+}
+
+/**
+ * Runs Terrane's self-hosted `sexpr_lexer.wasm` directly in the browser/V8.
+ * @param {WebAssembly.Module} lexerMod
+ * @param {string} source
+ */
+export async function lexWithWasm(lexerMod, source) {
+  const srcBytes = UTF8_ENC.encode(source);
+  const res = await runBytesWasm(lexerMod, "tokenize", srcBytes, {
+    outputKind: "i64buf",
+  });
+  const words = res.outputI64s;
+  if (!words || words.length < 1) {
+    throw new Error("sexpr_lexer.wasm returned empty token buffer");
+  }
+  const count = Number(words[0]);
+  if (count < 0 || words.length < 1 + count * 2) {
+    throw new Error(
+      `sexpr_lexer.wasm returned truncated token buffer (count=${count})`,
+    );
+  }
+
+  const tokens = [];
+  for (let k = 0; k < count; k += 1) {
+    const meta = BigInt.asUintN(64, words[1 + k * 2]);
+    const spanWord = BigInt.asUintN(64, words[2 + k * 2]);
+    const kindTag = Number(meta >> 56n);
+    const kind = kindTag === 1
+      ? "lparen"
+      : kindTag === 2
+      ? "rparen"
+      : kindTag === 3
+      ? "atom"
+      : `unknown(${kindTag})`;
+    const span = decodeSpan(words[1 + k * 2]);
+    const start = Number(spanWord >> 32n);
+    const len = Number(spanWord & MASK_32);
+    const text = UTF8_DEC.decode(srcBytes.subarray(start, start + len));
+    tokens.push({ kind, text, start, len, line: span.line, col: span.col });
+  }
+
+  return {
+    tokens,
+    rawWords: words,
+    arenaBytesUsed: res.arenaBytesUsed,
+    elapsedMs: res.elapsedMs,
+  };
+}
+
+/**
+ * Chains `sexpr_lexer.wasm` -> `sexpr_parser.wasm` directly in the browser/V8.
+ * @param {WebAssembly.Module} lexerMod
+ * @param {WebAssembly.Module} parserMod
+ * @param {string} source
+ */
+export async function parseSexprsWithWasm(lexerMod, parserMod, source) {
+  const srcBytes = UTF8_ENC.encode(source);
+  const lex = await lexWithWasm(lexerMod, source);
+  const parse = await runI64sWasm(parserMod, "parse_tokens", lex.rawWords, {
+    outputKind: "i64buf",
+  });
+  const words = parse.outputI64s;
+  if (!words || words.length < 4) {
+    throw new Error("sexpr_parser.wasm returned truncated AST header");
+  }
+
+  const status = Number(words[0]);
+  if (status === 1) {
+    const span = decodeSpan(words[1]);
+    return {
+      ok: false,
+      error: `unexpected ')' at ${span.line}:${span.col}`,
+      line: span.line,
+      col: span.col,
+      lex,
+      parseArenaBytes: parse.arenaBytesUsed,
+      parseElapsedMs: parse.elapsedMs,
+    };
+  }
+  if (status === 2) {
+    const span = decodeSpan(words[1]);
+    return {
+      ok: false,
+      error: `unclosed '(' starting at ${span.line}:${span.col}`,
+      line: span.line,
+      col: span.col,
+      lex,
+      parseArenaBytes: parse.arenaBytesUsed,
+      parseElapsedMs: parse.elapsedMs,
+    };
+  }
+  if (status !== 0) {
+    throw new Error(`sexpr_parser.wasm returned error status ${status}`);
+  }
+
+  const nodeCount = Number(words[1]);
+  if (nodeCount < 0 || words.length < 4 + nodeCount * 4) {
+    throw new Error(`AST buffer truncated (nodeCount=${nodeCount})`);
+  }
+
+  const visited = new Uint8Array(nodeCount);
+  const exprs = decodeSiblingChain(
+    Number(words[2]),
+    words,
+    nodeCount,
+    srcBytes,
+    visited,
+  );
+
+  return {
+    ok: true,
+    exprs,
+    nodeCount,
+    lex,
+    parseArenaBytes: parse.arenaBytesUsed,
+    parseElapsedMs: parse.elapsedMs,
+    totalArenaBytes: lex.arenaBytesUsed + parse.arenaBytesUsed,
+    totalElapsedMs: lex.elapsedMs + parse.elapsedMs,
+  };
+}
+
+function decodeSiblingChain(
+  head,
+  words,
+  nodeCount,
+  srcBytes,
+  visited,
+  depth = 0,
+) {
+  if (depth > 256) {
+    throw new Error("AST nesting depth exceeded browser display limit (256)");
+  }
+  const out = [];
+  let cur = head;
+  while (cur >= 0) {
+    if (cur >= nodeCount) {
+      throw new Error(`AST node id ${cur} out of bounds (${nodeCount})`);
+    }
+    if (visited[cur]) {
+      throw new Error(`cycle detected in flat AST at node ${cur}`);
+    }
+    visited[cur] = 1;
+
+    const base = 4 + cur * 4;
+    const meta = BigInt.asUintN(64, words[base]);
+    const spanWord = BigInt.asUintN(64, words[base + 1]);
+    const firstChild = Number(words[base + 2]);
+    const nextSibling = Number(words[base + 3]);
+    const span = decodeSpan(words[base]);
+    const kindTag = Number(meta >> 56n);
+
+    if (kindTag === 1) {
+      const items = decodeSiblingChain(
+        firstChild,
+        words,
+        nodeCount,
+        srcBytes,
+        visited,
+        depth + 1,
+      );
+      out.push({ kind: "list", items, line: span.line, col: span.col });
+    } else if (kindTag === 3) {
+      const start = Number(spanWord >> 32n);
+      const len = Number(spanWord & MASK_32);
+      const text = UTF8_DEC.decode(srcBytes.subarray(start, start + len));
+      out.push({ kind: "atom", text, line: span.line, col: span.col });
+    } else {
+      throw new Error(`unknown AST node kind ${kindTag} at node ${cur}`);
+    }
+    cur = nextSibling;
+  }
+  return out;
+}
+
+/**
+ * Formats decoded S-expression AST nodes into a readable indented outline.
+ * @param {Array<{ kind: string, text?: string, items?: any[], line: number, col: number }>} exprs
+ */
+export function formatAstTree(exprs, indent = 0) {
+  const pad = "  ".repeat(indent);
+  const lines = [];
+  for (const node of exprs) {
+    if (node.kind === "atom") {
+      lines.push(`${pad}Atom("${node.text}") @ ${node.line}:${node.col}`);
+    } else if (node.items.length === 0) {
+      lines.push(`${pad}List() @ ${node.line}:${node.col}`);
+    } else if (
+      node.items.every((c) => c.kind === "atom") &&
+      node.items.length <= 5
+    ) {
+      const inline = node.items.map((c) => c.text).join(" ");
+      lines.push(`${pad}(${inline}) @ ${node.line}:${node.col}`);
+    } else {
+      const head = node.items[0].kind === "atom"
+        ? ` ${node.items[0].text}`
+        : "";
+      lines.push(
+        `${pad}List(${node.items.length})${head} @ ${node.line}:${node.col}`,
+      );
+      const rest = node.items[0].kind === "atom"
+        ? node.items.slice(1)
+        : node.items;
+      lines.push(formatAstTree(rest, indent + 1));
+    }
+  }
+  return lines.join("\n");
+}
