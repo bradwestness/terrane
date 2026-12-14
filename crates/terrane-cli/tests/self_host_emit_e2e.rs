@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use terrane_ir::parse_module;
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
-    OutputKind, RunConfig, check_module_with_wasm, emit_module_with_wasm, emit_wasm, lex_with_wasm,
-    parse_markdown_spec_with_wasm, parse_sexprs_with_wasm, precompile_aot, run_wasm,
-    run_wasm_with_bytes,
+    OutputKind, RunConfig, check_module_caps_with_wasm, check_module_with_wasm,
+    emit_module_with_wasm, emit_wasm, lex_with_wasm, parse_markdown_spec_with_wasm,
+    parse_sexprs_with_wasm, precompile_aot, run_wasm, run_wasm_with_bytes,
 };
 
 fn repo_file(rel: &str) -> PathBuf {
@@ -291,103 +291,66 @@ fn self_hosted_wasm_emitter_compiles_consts_and_hex_literals() {
 
 #[test]
 fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
-    let lexer_src = fs::read_to_string(repo_file("compiler/sexpr_lexer.trn")).expect("lexer");
-    let parser_src = fs::read_to_string(repo_file("compiler/sexpr_parser.trn")).expect("parser");
-    let checker_src = fs::read_to_string(repo_file("compiler/ir_checker.trn")).expect("checker");
-    let emitter_src = fs::read_to_string(repo_file("compiler/wasm_emit.trn")).expect("emitter");
-    let vcgen_src = fs::read_to_string(repo_file("compiler/smt_vcgen.trn")).expect("vcgen");
-    let spec_parser_src =
-        fs::read_to_string(repo_file("compiler/spec_parser.trn")).expect("spec_parser");
+    let passes = [
+        ("lexer", "compiler/sexpr_lexer.trn"),
+        ("parser", "compiler/sexpr_parser.trn"),
+        ("checker", "compiler/ir_checker.trn"),
+        ("emitter", "compiler/wasm_emit.trn"),
+        ("vcgen", "compiler/smt_vcgen.trn"),
+        ("spec_parser", "compiler/spec_parser.trn"),
+        ("plate_linker", "compiler/plate_linker.trn"),
+    ];
+    let sources: Vec<(&str, String)> = passes
+        .iter()
+        .map(|&(name, rel)| (name, fs::read_to_string(repo_file(rel)).expect(name)))
+        .collect();
     let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
 
-    // Stage 1 (Wasm) compiles all 6 compiler passes -> Stage 2
-    let s2_lexer = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &lexer_src)
-        .expect("s2 lexer")
-        .wasm_bytes;
-    let s2_parser = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &parser_src)
-        .expect("s2 parser")
-        .wasm_bytes;
-    let s2_checker = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &checker_src)
-        .expect("s2 checker")
-        .wasm_bytes;
-    let s2_emitter = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &emitter_src)
-        .expect("s2 emitter")
-        .wasm_bytes;
-    let s2_vcgen = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &vcgen_src)
-        .expect("s2 vcgen")
-        .wasm_bytes;
-    let s2_spec_parser =
-        emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &spec_parser_src)
-            .expect("s2 spec_parser")
-            .wasm_bytes;
+    // Stage 1 (Wasm) compiles all 7 compiler passes -> Stage 2
+    let s2: Vec<Vec<u8>> = sources
+        .iter()
+        .map(|(name, src)| {
+            emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, src)
+                .unwrap_or_else(|e| panic!("s2 {name} emit failed: {e}"))
+                .wasm_bytes
+        })
+        .collect();
 
     // Verify Stage 2 binaries work end-to-end
     assert!(
-        lex_with_wasm(&s2_lexer, &lexer_src)
+        lex_with_wasm(&s2[0], &sources[0].1)
             .expect("s2 lex")
             .tokens
             .len()
             > 500
     );
-    let s2_parse = parse_sexprs_with_wasm(&s2_lexer, &s2_parser, &parser_src)
+    let s2_parse = parse_sexprs_with_wasm(&s2[0], &s2[1], &sources[1].1)
         .expect("s2 parse")
         .expect("s2 parse ok");
     assert_eq!(s2_parse.node_count, 698);
-    let s2_chk =
-        check_module_with_wasm(&s2_lexer, &s2_parser, &s2_checker, &emitter_src).expect("s2 check");
+    let s2_chk = check_module_with_wasm(&s2[0], &s2[1], &s2[2], &sources[3].1).expect("s2 check");
     assert!(s2_chk.ok);
     assert_eq!(s2_chk.fn_count, 43);
     let own_spec =
         fs::read_to_string(repo_file("specs/compiler/spec_parser.trnspec.md")).expect("own spec");
-    let s2_spec = parse_markdown_spec_with_wasm(&s2_spec_parser, &own_spec)
+    let s2_spec = parse_markdown_spec_with_wasm(&s2[5], &own_spec)
         .expect("s2 spec run")
         .expect("s2 spec parse ok");
     assert_eq!(s2_spec.name, "compiler/spec_parser");
     assert_eq!(s2_spec.exports.len(), 4);
+    assert_eq!(
+        check_module_caps_with_wasm(&s2[6], s2_spec.header_words[4], 1).expect("s2 cap check"),
+        0
+    );
 
-    // Stage 2 (Wasm, zero Rust compiler!) compiles all 6 compiler passes -> Stage 3
-    let s3_lexer = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &lexer_src)
-        .expect("s3 lexer")
-        .wasm_bytes;
-    let s3_parser = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &parser_src)
-        .expect("s3 parser")
-        .wasm_bytes;
-    let s3_checker = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &checker_src)
-        .expect("s3 checker")
-        .wasm_bytes;
-    let s3_emitter = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &emitter_src)
-        .expect("s3 emitter")
-        .wasm_bytes;
-    let s3_vcgen = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &vcgen_src)
-        .expect("s3 vcgen")
-        .wasm_bytes;
-    let s3_spec_parser =
-        emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &spec_parser_src)
-            .expect("s3 spec_parser")
+    // Stage 2 (Wasm, zero Rust compiler!) compiles all 7 compiler passes -> Stage 3
+    for ((name, src), s2_bytes) in sources.iter().zip(s2.iter()) {
+        let s3_bytes = emit_module_with_wasm(&s2[0], &s2[1], &s2[3], src)
+            .unwrap_or_else(|e| panic!("s3 {name} emit failed: {e}"))
             .wasm_bytes;
-
-    assert_eq!(
-        s2_lexer, s3_lexer,
-        "FIXED POINT: stage2_lexer == stage3_lexer"
-    );
-    assert_eq!(
-        s2_parser, s3_parser,
-        "FIXED POINT: stage2_parser == stage3_parser"
-    );
-    assert_eq!(
-        s2_checker, s3_checker,
-        "FIXED POINT: stage2_checker == stage3_checker"
-    );
-    assert_eq!(
-        s2_emitter, s3_emitter,
-        "FIXED POINT: stage2_emitter == stage3_emitter"
-    );
-    assert_eq!(
-        s2_vcgen, s3_vcgen,
-        "FIXED POINT: stage2_vcgen == stage3_vcgen"
-    );
-    assert_eq!(
-        s2_spec_parser, s3_spec_parser,
-        "FIXED POINT: stage2_spec_parser == stage3_spec_parser"
-    );
+        assert_eq!(
+            s2_bytes, &s3_bytes,
+            "FIXED POINT: stage2_{name} == stage3_{name}"
+        );
+    }
 }

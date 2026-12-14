@@ -94,6 +94,8 @@ pub struct SelfHostSpecOutput {
     pub contract_count: usize,
     /// Parsed Mermaid `stateDiagram-v2` transitions.
     pub mermaid_transitions: Vec<SelfHostMermaidTransition>,
+    /// Raw 16-word header emitted by `compiler/spec_parser.wasm` (for chaining into `plate_linker.wasm`).
+    pub header_words: Vec<i64>,
     /// Exact Wasm instruction fuel consumed.
     pub fuel_consumed: u64,
     /// Arena bytes used by the self-hosted parser.
@@ -170,6 +172,7 @@ pub fn parse_markdown_spec_with_wasm(
         scenario_count,
         contract_count,
         mermaid_transitions: decoded.mermaid_transitions,
+        header_words: words[..HEADER_LEN].to_vec(),
         fuel_consumed: run.fuel_consumed,
         arena_bytes_used: run.arena_bytes_used,
     }))

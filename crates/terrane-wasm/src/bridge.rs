@@ -51,6 +51,7 @@ pub fn run_wasm_with_bytes(
     run_wasm_with_raw_bufs(
         wasm_bytes,
         fn_name,
+        &[],
         &[(input_bytes, elem_len)],
         extra_args,
         output_kind,
@@ -74,6 +75,7 @@ pub fn run_wasm_with_i64s(
     run_wasm_with_raw_bufs(
         wasm_bytes,
         fn_name,
+        &[],
         &[(&raw, elem_len)],
         extra_args,
         output_kind,
@@ -99,7 +101,37 @@ pub fn run_wasm_with_bytes_and_i64s(
     run_wasm_with_raw_bufs(
         wasm_bytes,
         fn_name,
+        &[],
         &[(input_bytes, bytes_len), (&raw_i64s, i64_len)],
+        &[],
+        output_kind,
+        run_cfg,
+    )
+}
+
+pub(crate) fn run_wasm_with_prefix_and_i64_bufs(
+    wasm_bytes: &[u8],
+    fn_name: &str,
+    prefix_args: &[i64],
+    i64_bufs: &[&[i64]],
+    output_kind: OutputKind,
+    run_cfg: &RunConfig,
+) -> Result<BytesRunResult, RuntimeError> {
+    let encoded: Vec<(Vec<u8>, u32)> = i64_bufs
+        .iter()
+        .map(|s| {
+            let len = u32::try_from(s.len()).map_err(|_| {
+                RuntimeError::Wasmtime("input i64 slice exceeds u32 length".to_owned())
+            })?;
+            Ok((encode_i64_slice(s), len))
+        })
+        .collect::<Result<_, RuntimeError>>()?;
+    let refs: Vec<(&[u8], u32)> = encoded.iter().map(|(v, l)| (v.as_slice(), *l)).collect();
+    run_wasm_with_raw_bufs(
+        wasm_bytes,
+        fn_name,
+        prefix_args,
+        &refs,
         &[],
         output_kind,
         run_cfg,
@@ -117,6 +149,7 @@ pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
 fn run_wasm_with_raw_bufs(
     wasm_bytes: &[u8],
     fn_name: &str,
+    prefix_args: &[i64],
     bufs: &[(&[u8], u32)],
     extra_args: &[i64],
     output_kind: OutputKind,
@@ -164,7 +197,7 @@ fn run_wasm_with_raw_bufs(
         .ok_or_else(|| RuntimeError::MissingExport(fn_name.to_owned()))?;
     let ty = func.ty(&store);
     let expected_arity = ty.params().len();
-    let actual_arity = handles.len() + extra_args.len();
+    let actual_arity = prefix_args.len() + handles.len() + extra_args.len();
     if expected_arity != actual_arity {
         return Err(RuntimeError::ArityMismatch {
             name: fn_name.to_owned(),
@@ -174,10 +207,21 @@ fn run_wasm_with_raw_bufs(
     }
 
     let mut wasm_args = Vec::with_capacity(actual_arity);
+    for (pt, &v) in ty.params().zip(prefix_args.iter()) {
+        let val = match pt {
+            wasmtime::ValType::I32 => Val::I32(i32::try_from(v).unwrap_or(0)),
+            _ => Val::I64(v),
+        };
+        wasm_args.push(val);
+    }
     for h in handles {
         wasm_args.push(Val::I64(h));
     }
-    for (pt, &v) in ty.params().skip(bufs.len()).zip(extra_args.iter()) {
+    for (pt, &v) in ty
+        .params()
+        .skip(prefix_args.len() + bufs.len())
+        .zip(extra_args.iter())
+    {
         let val = match pt {
             wasmtime::ValType::I32 => Val::I32(i32::try_from(v).unwrap_or(0)),
             _ => Val::I64(v),

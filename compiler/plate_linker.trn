@@ -1,0 +1,351 @@
+; Stage 3B self-hosted component: monotonic `_policy.trnspec.md` ceiling composition,
+; module capability-boundary verification, Plate include cycle detection, and
+; capability-attenuated call-graph tree-shaking, proved 100% bounds-safe by Z3.
+(module compiler/plate_linker
+  (const CAP_MASK_6 i64 63)
+  (const CAP_HAS_ALLOWLIST i64 1)
+
+  ; Policy violation mask bits (`apply_policy_ceiling` out[0])
+  (const VIOL_CAP_DENIED i64 1)
+  (const VIOL_CAP_EXCEEDS_ALLOW i64 2)
+  (const VIOL_MAX_WASM i64 4)
+  (const VIOL_MAX_ARENA i64 8)
+  (const VIOL_MAX_FUEL i64 16)
+
+  ; Tree-shaker status codes (`tree_shake_graph` out[0])
+  (const STATUS_OK i64 0)
+  (const ERR_CAP_ATTENUATION i64 1)
+  (const ERR_INVALID_EDGE i64 2)
+
+  ; Counts the number of set bits in the lowest 6 bits of `m`.
+  (fn popcount6
+    (params (val m i64))
+    (eff)
+    (ens (and (ge result 0) (le result 6)))
+    (ret i64)
+    (body
+      (let_mut cnt 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 6) (ge cnt 0) (le cnt i)))
+        (lt i 6)
+        (if (ne (band (shr_u m i) 1) 0)
+          (then (set cnt (add cnt 1))))
+        (set i (add i 1)))
+      (ret cnt)))
+
+  ; Checks a module's 6-bit capability mask against packed `cap_flags` from `spec_parser`.
+  ; Returns bitmask of forbidden capabilities (`0` = OK).
+  (fn check_module_caps
+    (params (val cap_flags i64) (val module_eff_mask i64))
+    (eff)
+    (req (and (ge cap_flags 0) (ge module_eff_mask 0) (le module_eff_mask CAP_MASK_6)))
+    (ens (and (ge result 0) (le result CAP_MASK_6)))
+    (ret i64)
+    (body
+      (let has_allow (ne (band cap_flags CAP_HAS_ALLOWLIST) 0))
+      (let allow_mask (band (shr_u cap_flags 1) CAP_MASK_6))
+      (let deny_mask (band (shr_u cap_flags 7) CAP_MASK_6))
+      (let denied_hits (band module_eff_mask deny_mask))
+      (let_mut allow_hits 0)
+      (if has_allow
+        (then
+          (let not_allowed (band (bxor CAP_MASK_6 allow_mask) CAP_MASK_6))
+          (set allow_hits (band module_eff_mask not_allowed))))
+      (ret (band (bor denied_hits allow_hits) CAP_MASK_6))))
+
+  ; Applies ancestor policy header `policy_hdr` onto `child_hdr` (both 16-word `spec_parser` headers).
+  ; Returns an 8-word buffer:
+  ;   [violation_mask, violation_count, eff_cap_flags, eff_wasm, eff_arena, eff_fuel,
+  ;    offending_cap_mask, offending_budget_mask]
+  (fn apply_policy_ceiling
+    (params (ref policy_hdr buf) (ref child_hdr buf))
+    (eff alloc)
+    (req (and (ge (len policy_hdr) 16) (ge (len child_hdr) 16)))
+    (ens (eq (len result) 8))
+    (ret buf)
+    (body
+      (let p_flags (load policy_hdr 4))
+      (let c_flags (load child_hdr 4))
+      (let p_has_allow (ne (band p_flags CAP_HAS_ALLOWLIST) 0))
+      (let p_allow (band (shr_u p_flags 1) CAP_MASK_6))
+      (let p_deny (band (shr_u p_flags 7) CAP_MASK_6))
+      (let c_has_allow (ne (band c_flags CAP_HAS_ALLOWLIST) 0))
+      (let c_allow (band (shr_u c_flags 1) CAP_MASK_6))
+      (let c_deny (band (shr_u c_flags 7) CAP_MASK_6))
+
+      (let_mut v_mask 0)
+      (let_mut v_cnt 0)
+      (let_mut bad_caps 0)
+
+      ; 1. Check every capability explicitly allowed by child against ancestor policy.
+      (let denied_conflict (band c_allow p_deny))
+      (if (ne denied_conflict 0)
+        (then
+          (set v_mask (bor v_mask VIOL_CAP_DENIED))
+          (set v_cnt (add v_cnt (call popcount6 denied_conflict)))
+          (set bad_caps (bor bad_caps denied_conflict))))
+      (if p_has_allow
+        (then
+          (let not_in_p (band (bxor CAP_MASK_6 p_allow) CAP_MASK_6))
+          (let not_denied (band (bxor CAP_MASK_6 p_deny) CAP_MASK_6))
+          (let excess (band (band c_allow not_in_p) not_denied))
+          (if (ne excess 0)
+            (then
+              (set v_mask (bor v_mask VIOL_CAP_EXCEEDS_ALLOW))
+              (set v_cnt (add v_cnt (call popcount6 excess)))
+              (set bad_caps (bor bad_caps excess))))))
+
+      ; 2. Tighten effective capability policy monotonically.
+      (let eff_deny (band (bor c_deny p_deny) CAP_MASK_6))
+      (let_mut eff_has_allow c_has_allow)
+      (let_mut eff_allow c_allow)
+      (if p_has_allow
+        (then
+          (if eff_has_allow
+            (then (set eff_allow (band eff_allow p_allow)))
+            (else
+              (set eff_has_allow true)
+              (set eff_allow p_allow)))))
+      (let keep_mask (band (bxor CAP_MASK_6 eff_deny) CAP_MASK_6))
+      (set eff_allow (band eff_allow keep_mask))
+      (let eff_flags (bor (select eff_has_allow CAP_HAS_ALLOWLIST 0)
+                          (bor (shl eff_allow 1) (shl eff_deny 7))))
+
+      ; 3. Tighten resource budgets monotonically (wasm, arena, fuel).
+      (let_mut bad_budgets 0)
+      (let p_wasm (load policy_hdr 5))
+      (let c_wasm (load child_hdr 5))
+      (let_mut eff_wasm c_wasm)
+      (if (ge p_wasm 0)
+        (then
+          (if (lt c_wasm 0)
+            (then (set eff_wasm p_wasm))
+            (else
+              (if (gt c_wasm p_wasm)
+                (then
+                  (set v_mask (bor v_mask VIOL_MAX_WASM))
+                  (set v_cnt (add v_cnt 1))
+                  (set bad_budgets (bor bad_budgets 1))
+                  (set eff_wasm p_wasm)))))))
+
+      (let p_arena (load policy_hdr 6))
+      (let c_arena (load child_hdr 6))
+      (let_mut eff_arena c_arena)
+      (if (ge p_arena 0)
+        (then
+          (if (lt c_arena 0)
+            (then (set eff_arena p_arena))
+            (else
+              (if (gt c_arena p_arena)
+                (then
+                  (set v_mask (bor v_mask VIOL_MAX_ARENA))
+                  (set v_cnt (add v_cnt 1))
+                  (set bad_budgets (bor bad_budgets 2))
+                  (set eff_arena p_arena)))))))
+
+      (let p_fuel (load policy_hdr 7))
+      (let c_fuel (load child_hdr 7))
+      (let_mut eff_fuel c_fuel)
+      (if (ge p_fuel 0)
+        (then
+          (if (lt c_fuel 0)
+            (then (set eff_fuel p_fuel))
+            (else
+              (if (gt c_fuel p_fuel)
+                (then
+                  (set v_mask (bor v_mask VIOL_MAX_FUEL))
+                  (set v_cnt (add v_cnt 1))
+                  (set bad_budgets (bor bad_budgets 4))
+                  (set eff_fuel p_fuel)))))))
+
+      (let out (alloc 8))
+      (store out 0 v_mask)
+      (store out 1 v_cnt)
+      (store out 2 eff_flags)
+      (store out 3 eff_wasm)
+      (store out 4 eff_arena)
+      (store out 5 eff_fuel)
+      (store out 6 bad_caps)
+      (store out 7 bad_budgets)
+      (ret out)))
+
+  ; Detects whether a directed Plate include graph has any cycle using Kahn's topological sort
+  ; (iterative, zero-recursion, O(V + E)). `edges` packs `[u0, v0, u1, v1, ...]`.
+  ; Returns `1` if a cycle exists, `0` if DAG.
+  (fn detect_plate_cycle
+    (params (val node_count i64) (ref edges buf))
+    (eff alloc)
+    (req (and (ge node_count 0) (le node_count 256)))
+    (ens (and (ge result 0) (le result 1)))
+    (ret i64)
+    (body
+      (if (eq node_count 0) (then (ret 0)))
+      (let indeg (alloc node_count))
+      (let queue (alloc node_count))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i node_count)))
+        (lt i node_count)
+        (store indeg i 0)
+        (set i (add i 1)))
+
+      (let elen (len edges))
+      (let_mut e 0)
+      (while
+        (inv (and (ge e 0) (le e elen)))
+        (le (add e 2) elen)
+        (let u (load edges e))
+        (let v (load edges (add e 1)))
+        (if (and (ge u 0) (and (lt u node_count) (and (ge v 0) (lt v node_count))))
+          (then
+            (if (eq u v) (then (ret 1)))
+            (store indeg v (add (load indeg v) 1))))
+        (set e (add e 2)))
+
+      (let_mut q_head 0)
+      (let_mut q_tail 0)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i node_count) (ge q_tail 0) (le q_tail i)))
+        (lt i node_count)
+        (if (eq (load indeg i) 0)
+          (then
+            (store queue q_tail i)
+            (set q_tail (add q_tail 1))))
+        (set i (add i 1)))
+
+      (let_mut visited 0)
+      (while
+        (inv (and (ge q_head 0) (le q_head q_tail) (le q_tail node_count) (ge visited 0) (le visited q_head)))
+        (lt q_head q_tail)
+        (let cur (load queue q_head))
+        (set q_head (add q_head 1))
+        (set visited (add visited 1))
+        (set e 0)
+        (while
+          (inv (and (ge e 0) (le e elen) (ge q_tail 0) (le q_head q_tail) (le q_tail node_count)))
+          (le (add e 2) elen)
+          (let u (load edges e))
+          (let v (load edges (add e 1)))
+          (if (and (eq u cur) (and (ge v 0) (lt v node_count)))
+            (then
+              (let next_deg (sub (load indeg v) 1))
+              (store indeg v next_deg)
+              (if (and (eq next_deg 0) (lt q_tail node_count))
+                (then
+                  (store queue q_tail v)
+                  (set q_tail (add q_tail 1))))))
+          (set e (add e 2))))
+
+      (if (lt visited node_count) (then (ret 1)))
+      (ret 0)))
+
+  ; Iterative capability-attenuated call-graph tree-shaker.
+  ; Functions `0..local_count` are local roots; `local_count..fn_count` are plate dependency candidates.
+  ; `edges` packs `[caller_id, callee_id, edge_allow_mask]` (`-1` = unconstrained).
+  ; Output (`4 + fn_count * 2` words):
+  ;   out[0] = status (0=OK, 1=ERR_CAP_ATTENUATION, 2=ERR_INVALID_EDGE)
+  ;   out[1] = reachable_dep_count
+  ;   out[2] = violating_fn (-1 on OK)
+  ;   out[3] = disallowed_cap_mask (0 on OK)
+  ;   out[4 .. 4 + fn_count] = reachable[f] (0 or 1)
+  ;   out[4 + fn_count .. 4 + 2*fn_count] = eff_allow[f] (6-bit ceiling mask)
+  (fn tree_shake_graph
+    (params (val fn_count i64) (val local_count i64) (ref fn_effs buf) (ref edges buf))
+    (eff alloc)
+    (req (and (ge local_count 0) (le local_count fn_count) (le fn_count 256) (ge (len fn_effs) fn_count)))
+    (ens (eq (len result) (add 4 (mul fn_count 2))))
+    (ret buf)
+    (body
+      (let out_len (add 4 (mul fn_count 2)))
+      (let out (alloc out_len))
+      (store out 0 STATUS_OK)
+      (store out 1 0)
+      (store out 2 -1)
+      (store out 3 0)
+
+      ; Initialize reachable = 0 (1 for locals), eff_allow = CAP_MASK_6 (unconstrained).
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i fn_count)))
+        (lt i fn_count)
+        (store out (add 4 i) (select (lt i local_count) 1 0))
+        (store out (add (add 4 fn_count) i) CAP_MASK_6)
+        (set i (add i 1)))
+
+      ; Validate edge endpoints first.
+      (let elen (len edges))
+      (let_mut e 0)
+      (while
+        (inv (and (ge e 0) (le e elen)))
+        (le (add e 3) elen)
+        (let u (load edges e))
+        (let v (load edges (add e 1)))
+        (if (or (lt u 0) (or (ge u fn_count) (or (lt v 0) (ge v fn_count))))
+          (then
+            (store out 0 ERR_INVALID_EDGE)
+            (ret out)))
+        (set e (add e 3)))
+
+      ; Monotone fixpoint over `(reachable, eff_allow)` lattice (converges in <= 7*fn_count passes).
+      (let_mut changed true)
+      (let_mut iter 0)
+      (let max_iters (add (mul fn_count 7) 1))
+      (while
+        (inv (and (ge iter 0) (le iter max_iters)))
+        (and changed (lt iter max_iters))
+        (set changed false)
+        (set e 0)
+        (while
+          (inv (and (ge e 0) (le e elen)))
+          (le (add e 3) elen)
+          (let u (load edges e))
+          (let v (load edges (add e 1)))
+          (let edge_allow (load edges (add e 2)))
+          (if (and (ge u 0) (and (lt u fn_count) (and (ge v 0) (lt v fn_count))))
+            (then
+              (if (eq (load out (add 4 u)) 1)
+                (then
+                  (let u_allow (load out (add (add 4 fn_count) u)))
+                  (let edge_mask (select (lt edge_allow 0) CAP_MASK_6 (band edge_allow CAP_MASK_6)))
+                  (let prop_allow (band u_allow edge_mask))
+                  (let prev_reach (load out (add 4 v)))
+                  (let prev_allow (load out (add (add 4 fn_count) v)))
+                  (let next_allow (band prev_allow prop_allow))
+                  (if (or (eq prev_reach 0) (ne next_allow prev_allow))
+                    (then
+                      (store out (add 4 v) 1)
+                      (store out (add (add 4 fn_count) v) next_allow)
+                      (set changed true)))))))
+          (set e (add e 3)))
+        (set iter (add iter 1)))
+
+      ; Count reachable dependency functions and check capability attenuation on each.
+      (let_mut dep_cnt 0)
+      (let_mut bad_fn -1)
+      (let_mut bad_mask 0)
+      (set i local_count)
+      (while
+        (inv (and (ge i local_count) (le i fn_count) (ge dep_cnt 0)))
+        (lt i fn_count)
+        (if (eq (load out (add 4 i)) 1)
+          (then
+            (set dep_cnt (add dep_cnt 1))
+            (let feff (band (load fn_effs i) CAP_MASK_6))
+            (let allow (load out (add (add 4 fn_count) i)))
+            (let forbid (band (bxor CAP_MASK_6 allow) CAP_MASK_6))
+            (let viol (band feff forbid))
+            (if (and (ne viol 0) (lt bad_fn 0))
+              (then
+                (set bad_fn i)
+                (set bad_mask viol)))))
+        (set i (add i 1)))
+
+      (store out 1 dep_cnt)
+      (if (ge bad_fn 0)
+        (then
+          (store out 0 ERR_CAP_ATTENUATION)
+          (store out 2 bad_fn)
+          (store out 3 bad_mask)))
+      (ret out))))
