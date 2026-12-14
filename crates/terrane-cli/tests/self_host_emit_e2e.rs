@@ -9,7 +9,8 @@ use terrane_ir::parse_module;
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
     OutputKind, RunConfig, check_module_with_wasm, emit_module_with_wasm, emit_wasm, lex_with_wasm,
-    parse_sexprs_with_wasm, precompile_aot, run_wasm, run_wasm_with_bytes,
+    parse_markdown_spec_with_wasm, parse_sexprs_with_wasm, precompile_aot, run_wasm,
+    run_wasm_with_bytes,
 };
 
 fn repo_file(rel: &str) -> PathBuf {
@@ -295,9 +296,11 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let checker_src = fs::read_to_string(repo_file("compiler/ir_checker.trn")).expect("checker");
     let emitter_src = fs::read_to_string(repo_file("compiler/wasm_emit.trn")).expect("emitter");
     let vcgen_src = fs::read_to_string(repo_file("compiler/smt_vcgen.trn")).expect("vcgen");
+    let spec_parser_src =
+        fs::read_to_string(repo_file("compiler/spec_parser.trn")).expect("spec_parser");
     let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
 
-    // Stage 1 (Wasm) compiles all 5 compiler passes -> Stage 2
+    // Stage 1 (Wasm) compiles all 6 compiler passes -> Stage 2
     let s2_lexer = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &lexer_src)
         .expect("s2 lexer")
         .wasm_bytes;
@@ -313,6 +316,10 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let s2_vcgen = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &vcgen_src)
         .expect("s2 vcgen")
         .wasm_bytes;
+    let s2_spec_parser =
+        emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &spec_parser_src)
+            .expect("s2 spec_parser")
+            .wasm_bytes;
 
     // Verify Stage 2 binaries work end-to-end
     assert!(
@@ -330,8 +337,15 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
         check_module_with_wasm(&s2_lexer, &s2_parser, &s2_checker, &emitter_src).expect("s2 check");
     assert!(s2_chk.ok);
     assert_eq!(s2_chk.fn_count, 43);
+    let own_spec =
+        fs::read_to_string(repo_file("specs/compiler/spec_parser.trnspec.md")).expect("own spec");
+    let s2_spec = parse_markdown_spec_with_wasm(&s2_spec_parser, &own_spec)
+        .expect("s2 spec run")
+        .expect("s2 spec parse ok");
+    assert_eq!(s2_spec.name, "compiler/spec_parser");
+    assert_eq!(s2_spec.exports.len(), 4);
 
-    // Stage 2 (Wasm, zero Rust compiler!) compiles all 5 compiler passes -> Stage 3
+    // Stage 2 (Wasm, zero Rust compiler!) compiles all 6 compiler passes -> Stage 3
     let s3_lexer = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &lexer_src)
         .expect("s3 lexer")
         .wasm_bytes;
@@ -347,6 +361,10 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let s3_vcgen = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &vcgen_src)
         .expect("s3 vcgen")
         .wasm_bytes;
+    let s3_spec_parser =
+        emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &spec_parser_src)
+            .expect("s3 spec_parser")
+            .wasm_bytes;
 
     assert_eq!(
         s2_lexer, s3_lexer,
@@ -367,5 +385,9 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     assert_eq!(
         s2_vcgen, s3_vcgen,
         "FIXED POINT: stage2_vcgen == stage3_vcgen"
+    );
+    assert_eq!(
+        s2_spec_parser, s3_spec_parser,
+        "FIXED POINT: stage2_spec_parser == stage3_spec_parser"
     );
 }
