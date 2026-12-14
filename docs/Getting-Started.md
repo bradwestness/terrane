@@ -61,14 +61,15 @@ cargo run -- run examples/arena_sum.trn --fn fill_and_sum --args 10
 cargo run -- run examples/effect_logger.trn --fn emit_sample --args 3 --seed 42
 ```
 
-### 7. Run the 4-Stage Self-Hosted WebAssembly Compiler Pipeline
+### 7. Run the 5-Stage Self-Hosted WebAssembly Compiler & Prover Pipeline
 
 ```bash
 cargo run -- lex compiler/sexpr_lexer.trn
 cargo run -- parse compiler/sexpr_parser.trn
 cargo run -- check --self-hosted compiler/ir_checker.trn
-cargo run -- emit --self-hosted examples/caesar_cipher.trn -o /tmp/caesar.wasm
+cargo run -- prove --self-hosted compiler/smt_vcgen.trn
+cargo run -- emit --self-hosted examples/hello_world.trn -o /tmp/hello.wasm
 cargo run -- verify specs/compiler compiler
 ```
 
-Compiles `sexpr_lexer.trn` (1,089 B, 32/32 Z3 proofs), `sexpr_parser.trn` (1,378 B, 52/52 Z3 proofs), `ir_checker.trn` (5.8 KB, 162/162 Z3 proofs), and `wasm_emit.trn` (17.8 KB, 720/720 Z3 proofs), verifies all four recursively under `specs/compiler/_policy.trnspec.md` (**966/966** combined Z3 proofs), and chains them inside Wasmtime to compile Terrane programs to validated `.wasm` binaries (including a bit-exact Stage 2 == Stage 3 self-compilation fixed point)!
+Compiles `sexpr_lexer.trn` (1.1 KB, 32/32 Z3 proofs), `sexpr_parser.trn` (1.4 KB, 52/52 Z3 proofs), `ir_checker.trn` (5.8 KB, 162/162 Z3 proofs), `smt_vcgen.trn` (21.6 KB, 716/716 Z3 proofs — and self-proves all 740/740 of its own obligations!), and `wasm_emit.trn` (17.8 KB, 716/716 Z3 proofs), verifies all five recursively under `specs/compiler/_policy.trnspec.md` (**1,678/1,678** combined Z3 proofs), and reaches a bit-exact Stage 2 == Stage 3 self-compilation fixed point across all 5 passes!

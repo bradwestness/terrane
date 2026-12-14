@@ -5,7 +5,9 @@ mod self_host_cmd;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use self_host_cmd::{cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse};
+use self_host_cmd::{
+    cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse, cmd_prove_self_hosted,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane_check::check_module;
@@ -50,6 +52,9 @@ enum Command {
         /// Path or command name for the Z3 solver binary.
         #[arg(long, default_value = "z3")]
         z3: String,
+        /// Generate SMT-LIB2 VCs using the self-hosted `smt_vcgen.wasm` pipeline.
+        #[arg(long)]
+        self_hosted: bool,
     },
     /// Print the BLAKE3 content-addressed semantic DAG for a module.
     Graph {
@@ -148,7 +153,18 @@ fn main() -> Result<()> {
                 cmd_check(&file, json)
             }
         }
-        Command::Prove { file, json, z3 } => cmd_prove(&file, json, z3),
+        Command::Prove {
+            file,
+            json,
+            z3,
+            self_hosted,
+        } => {
+            if self_hosted {
+                cmd_prove_self_hosted(&file, json, z3)
+            } else {
+                cmd_prove(&file, json, z3)
+            }
+        }
         Command::Graph { file, json } => cmd_graph(&file, json),
         Command::Emit {
             file,

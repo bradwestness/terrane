@@ -14,6 +14,11 @@ import {
   compileSourceWithWasm,
   formatCheckReport,
 } from "../wasm-check.js";
+import {
+  formatVcSummary,
+  generateVcsWithWasm,
+  parseZ3Model,
+} from "../wasm-prove.js";
 
 const DIST = new URL("../../site-dist/wasm/", import.meta.url);
 const REPO = new URL("../../", import.meta.url);
@@ -294,4 +299,49 @@ Deno.test("Stage 2A wasm_emit.wasm compiles caesar_cipher.trn live and reaches S
     new TextDecoder().decode(bannerRes.outputBytes),
     "Hello, Terrane!\n",
   );
+});
+
+Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models in V8", async () => {
+  const lexer = await loadCompiled("sexpr_lexer");
+  const parser = await loadCompiled("sexpr_parser");
+  const vcgen = await loadCompiled("smt_vcgen");
+  assert(vcgen.bytes <= 24576, `smt_vcgen.wasm exceeds 24 KB: ${vcgen.bytes}`);
+
+  const helloSrc = await Deno.readTextFile(
+    new URL("examples/hello_world.trn", REPO),
+  );
+  const helloVcs = await generateVcsWithWasm(
+    lexer.mod,
+    parser.mod,
+    vcgen.mod,
+    helloSrc,
+  );
+  assert(helloVcs.ok, "hello_world vcgen must succeed");
+  assertEquals(helloVcs.queries.length, 4, "hello_world has 4 SMT obligations");
+  assert(
+    formatVcSummary(helloVcs).includes("(check-sat)"),
+    "SMT summary includes SMT-LIB2 script",
+  );
+
+  const ringSrc = await Deno.readTextFile(
+    new URL("examples/ring_math.trn", REPO),
+  );
+  const ringVcs = await generateVcsWithWasm(
+    lexer.mod,
+    parser.mod,
+    vcgen.mod,
+    ringSrc,
+  );
+  assertEquals(ringVcs.queries.length, 6, "ring_math has 6 SMT obligations");
+  assert(
+    ringVcs.queries.some((q) => q.kind === "div_non_zero"),
+    "ring_math includes div_non_zero obligation",
+  );
+
+  const parsedModel = parseZ3Model("((p_x (- 1)) (p_b 0))", [
+    ["x", "p_x"],
+    ["b", "p_b"],
+  ]);
+  assertEquals(parsedModel.x, "-1");
+  assertEquals(parsedModel.b, "0");
 });

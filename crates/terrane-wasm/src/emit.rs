@@ -148,7 +148,7 @@ fn append_memory_and_globals(
 ) -> Result<(), EmitError> {
     let mut memories = MemorySection::new();
     memories.memory(MemoryType {
-        minimum: 64,
+        minimum: 128,
         maximum: Some(512),
         memory64: false,
         shared: false,

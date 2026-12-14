@@ -2,7 +2,7 @@
 
 **Terrane** is an experimental, agent-first systems programming language built for AI coding agents, verified by SMT contracts, and compiled directly to WebAssembly and bare-metal AOT native code—with an explicit roadmap toward **component-by-component self-hosting**.
 
-Try the live in-browser WebAssembly compiler & playground at **[terrane.westness.cc](https://terrane.westness.cc)** (running Terrane's real 4-stage self-hosted compiler: `sexpr_lexer.wasm` → `sexpr_parser.wasm` → `ir_checker.wasm` → `wasm_emit.wasm` to compile & execute Terrane programs directly in your browser with zero backend).
+Try the live in-browser WebAssembly compiler & playground at **[terrane.westness.cc](https://terrane.westness.cc)** (running Terrane's real 5-stage self-hosted compiler: `sexpr_lexer.wasm` → `sexpr_parser.wasm` → `ir_checker.wasm` → `smt_vcgen.wasm` → `wasm_emit.wasm` + live `z3.wasm` proofs directly in your browser with zero backend).
 
 > In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like self-hosting WebAssembly components docking into a minimal capability host.
 
@@ -61,11 +61,12 @@ cargo run -- verify specs/compiler compiler
 # Export a spec boundary as a WebAssembly Component Model .wit world
 cargo run -- wit specs/compiler/sexpr_lexer.trnspec.md
 
-# Lex, parse, check & compile to .wasm using Terrane's 4-stage self-hosted Wasm compiler!
+# Lex, parse, check, prove & compile to .wasm using Terrane's 5-stage self-hosted Wasm compiler!
 cargo run -- lex compiler/sexpr_lexer.trn
 cargo run -- parse compiler/sexpr_parser.trn
 cargo run -- check --self-hosted compiler/ir_checker.trn
-cargo run -- emit --self-hosted examples/caesar_cipher.trn -o /tmp/caesar.wasm
+cargo run -- prove --self-hosted compiler/smt_vcgen.trn
+cargo run -- emit --self-hosted examples/hello_world.trn -o /tmp/hello.wasm
 
 # Start the JSON-RPC 2.0 stdio MCP compiler oracle for coding agents
 cargo run -- mcp
@@ -81,7 +82,7 @@ cargo run -- mcp
 | [`terrane-wasm`](crates/terrane-wasm) | Direct `.wasm` binary encoder, `wasmparser` validation, embedded Wasmtime deterministic runner & AOT precompiler |
 | [`terrane-spec`](crates/terrane-spec) | Human-readable `.trnspec` parser, `.wit` world exporter, and full-stack capability/Z3/budget/scenario verifier |
 | [`terrane-cli`](crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `verify`, `wit`, `lex`, `parse`, `graph`, `emit`, `run`, `mcp`) |
-| [`compiler/`](compiler) | Self-hosted compiler passes written in Terrane itself (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `wasm_emit` — 966/966 Z3 proofs, Stage 2 == Stage 3 bit-exact fixed point!) |
+| [`compiler/`](compiler) | Self-hosted compiler passes written in Terrane itself (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit` — 1,678/1,678 Z3 proofs, Stage 2 == Stage 3 bit-exact fixed point!) |
 
 ## Documentation
 

@@ -9,6 +9,12 @@ import {
   runScalarWasm,
 } from "./wasm-host.js";
 import { compileSourceWithWasm, formatCheckReport } from "./wasm-check.js";
+import {
+  formatProofReport,
+  formatVcSummary,
+  generateVcsFromAst,
+  proveQueriesWithZ3,
+} from "./wasm-prove.js";
 
 const FALLBACK_PRESETS = {
   ring_math: {
@@ -245,7 +251,12 @@ function renderPipelineOutput(run, sizes) {
 
   outEl.replaceChildren();
   const sizeSummary =
-    `lex ${sizes.lexer}B + parse ${sizes.parser}B + check ${sizes.checker}B + emit ${sizes.emitter}B`;
+    `lex ${sizes.lexer}B + parse ${sizes.parser}B + check ${sizes.checker}B + vcgen ${sizes.vcgen}B + emit ${sizes.emitter}B`;
+
+  const proveBtn = byId("pg-prove-btn");
+  if (proveBtn) {
+    proveBtn.disabled = !run.vcs?.ok || (run.vcs?.queries?.length ?? 0) === 0;
+  }
 
   if (!run.parsed.ok) {
     statusEl.textContent = `Syntax error: ${run.parsed.error}`;
@@ -262,10 +273,11 @@ function renderPipelineOutput(run, sizes) {
   }
 
   const check = run.check;
+  const vcCount = run.vcs?.queries?.length ?? 0;
   if (run.emitted) {
     const effs = check.effects.length > 0 ? check.effects.join(", ") : "pure";
     statusEl.textContent =
-      `Compiled ${run.emitted.wasmBytes.byteLength}B .wasm (${check.fnCount} fn, effects=[${effs}]) — ready to run live!`;
+      `Compiled ${run.emitted.wasmBytes.byteLength}B .wasm (${check.fnCount} fn, effects=[${effs}], ${vcCount} SMT VCs) — ready to run or prove!`;
     statusEl.className = "pg-status pg-status-ok";
   } else {
     statusEl.textContent =
@@ -304,6 +316,15 @@ function renderPipelineOutput(run, sizes) {
       list.appendChild(more);
     }
     outEl.appendChild(list);
+  } else if (activeOutputView === "smt") {
+    const pre = document.createElement("pre");
+    pre.className = run.proofReport && run.proofReport.failed > 0
+      ? "pg-pre pg-pre-err"
+      : "pg-pre";
+    pre.textContent = run.proofReport
+      ? `${formatProofReport(run.proofReport)}\n\n${formatVcSummary(run.vcs)}`
+      : formatVcSummary(run.vcs);
+    outEl.appendChild(pre);
   } else if (activeOutputView === "ast") {
     const pre = document.createElement("pre");
     pre.className = "pg-pre";
@@ -324,16 +345,53 @@ function renderPipelineOutput(run, sizes) {
   syncRunnerControls(run);
 }
 
+async function runZ3BrowserProofs() {
+  const statusEl = byId("pg-status");
+  const proveBtn = byId("pg-prove-btn");
+  if (!statusEl || !lastPipelineResult?.run?.vcs?.ok) return;
+  const queries = lastPipelineResult.run.vcs.queries;
+  if (queries.length === 0) return;
+  if (proveBtn) proveBtn.disabled = true;
+  activeOutputView = "smt";
+  for (const b of document.querySelectorAll("[data-out-view]")) {
+    b.classList.toggle("active", b.getAttribute("data-out-view") === "smt");
+  }
+  try {
+    const report = await proveQueriesWithZ3(queries, (msg) => {
+      statusEl.textContent = msg;
+      statusEl.className = "pg-status";
+    });
+    lastPipelineResult.run.proofReport = report;
+    renderPipelineOutput(lastPipelineResult.run, lastPipelineResult.sizes);
+    statusEl.textContent = report.failed === 0
+      ? `Z3-in-Wasm PROVED all ${report.proved}/${report.results.length} obligations in ${
+        report.elapsedMs.toFixed(1)
+      } ms!`
+      : `Z3-in-Wasm found ${report.failed} counterexample(s) (${report.proved}/${report.results.length} proved)`;
+    statusEl.className = report.failed === 0
+      ? "pg-status pg-status-ok"
+      : "pg-status pg-status-err";
+  } catch (err) {
+    statusEl.textContent = `Z3 Wasm error: ${
+      err instanceof Error ? err.message : String(err)
+    }`;
+    statusEl.className = "pg-status pg-status-err";
+  } finally {
+    if (proveBtn) proveBtn.disabled = false;
+  }
+}
+
 async function runCompilerPipeline() {
   const editor = byId("pg-source");
   const statusEl = byId("pg-status");
   if (!editor || !statusEl) return;
   const seq = ++parseSeq;
   try {
-    const [lexer, parser, checker, emitter] = await Promise.all([
+    const [lexer, parser, checker, vcgen, emitter] = await Promise.all([
       fetchWasm("sexpr_lexer"),
       fetchWasm("sexpr_parser"),
       fetchWasm("ir_checker"),
+      fetchWasm("smt_vcgen"),
       fetchWasm("wasm_emit"),
     ]);
     const run = await compileSourceWithWasm(
@@ -343,11 +401,19 @@ async function runCompilerPipeline() {
       emitter.mod,
       editor.value,
     );
+    if (run.parsed?.ok) {
+      run.vcs = await generateVcsFromAst(vcgen.mod, editor.value, run.parsed);
+      run.totalElapsedMs += run.vcs.vcgenElapsedMs;
+    } else {
+      run.vcs = null;
+    }
+    run.proofReport = null;
     if (seq !== parseSeq) return;
     const sizes = {
       lexer: lexer.bytes,
       parser: parser.bytes,
       checker: checker.bytes,
+      vcgen: vcgen.bytes,
       emitter: emitter.bytes,
     };
     lastPipelineResult = { run, sizes };
@@ -408,6 +474,7 @@ function initCompilerPlayground() {
   });
 
   byId("pg-run-btn")?.addEventListener("click", runCompilerPipeline);
+  byId("pg-prove-btn")?.addEventListener("click", runZ3BrowserProofs);
   byId("pg-exec-btn")?.addEventListener("click", runCompiledWasm);
   byId("pg-exec-fn")?.addEventListener("change", () => {
     syncRunnerInputVisibility();

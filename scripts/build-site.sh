@@ -14,6 +14,8 @@ cp "$ROOT/site/index.html" "$OUT/"
 cp "$ROOT/site/styles.css" "$OUT/"
 cp "$ROOT/site/wasm-host.js" "$OUT/"
 cp "$ROOT/site/wasm-check.js" "$OUT/"
+cp "$ROOT/site/wasm-prove.js" "$OUT/"
+cp "$ROOT/site/coi-serviceworker.js" "$OUT/"
 cp "$ROOT/site/playground.js" "$OUT/"
 cp "$ROOT/site/robots.txt" "$OUT/"
 cp "$ROOT/site/sitemap.xml" "$OUT/"
@@ -35,6 +37,7 @@ cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane-cli "${CARGO_FLAGS[@]}
 "$BIN" emit "$ROOT/compiler/sexpr_lexer.trn" -o "$OUT/wasm/sexpr_lexer.wasm"
 "$BIN" emit "$ROOT/compiler/sexpr_parser.trn" -o "$OUT/wasm/sexpr_parser.wasm"
 "$BIN" emit "$ROOT/compiler/ir_checker.trn" -o "$OUT/wasm/ir_checker.wasm"
+"$BIN" emit "$ROOT/compiler/smt_vcgen.trn" -o "$OUT/wasm/smt_vcgen.wasm"
 "$BIN" emit "$ROOT/compiler/wasm_emit.trn" -o "$OUT/wasm/wasm_emit.wasm"
 "$BIN" emit "$ROOT/examples/hello_world.trn" -o "$OUT/wasm/hello_world.wasm"
 "$BIN" emit "$ROOT/examples/caesar_cipher.trn" -o "$OUT/wasm/caesar_cipher.wasm"
@@ -106,6 +109,14 @@ presets = {
         "mode": "scalar",
         "defaultText": "",
         "defaultArgs": "10, 4",
+    },
+    "buggy_proof": {
+        "label": "buggy_proof.trn (caught live by Z3-in-Wasm!)",
+        "source": "; Click 'Prove with Z3 (Wasm)' above to watch Z3 find live counterexamples (x=-1, b=0)!\n(module demo/buggy_proof\n  (fn bad_abs\n    (params (val x i64))\n    (eff)\n    (ens (ge result 0))\n    (ret i64)\n    (body (ret x)))\n\n  (fn unsafe_div\n    (params (val a i64) (val b i64))\n    (eff)\n    (ret i64)\n    (body (ret (div a b)))))\n",
+        "defaultFn": "bad_abs",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "-5",
     },
     "capability_error": {
         "label": "capability_error.trn (caught live by ir_checker!)",

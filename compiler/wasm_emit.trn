@@ -1806,7 +1806,7 @@
           (let mem_sec (alloc_bytes 8))
           (let_mut mpos (call write_u8 mem_sec 0 1))
           (set mpos (call write_u8 mem_sec mpos 1))
-          (set mpos (call write_uleb mem_sec mpos 64))
+          (set mpos (call write_uleb mem_sec mpos 128))
           (set mpos (call write_uleb mem_sec mpos 512))
           (set wpos (call write_section work wpos 5 mem_sec mpos))
 

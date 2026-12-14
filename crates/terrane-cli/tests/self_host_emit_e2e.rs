@@ -138,9 +138,10 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let parser_src = fs::read_to_string(repo_file("compiler/sexpr_parser.trn")).expect("parser");
     let checker_src = fs::read_to_string(repo_file("compiler/ir_checker.trn")).expect("checker");
     let emitter_src = fs::read_to_string(repo_file("compiler/wasm_emit.trn")).expect("emitter");
+    let vcgen_src = fs::read_to_string(repo_file("compiler/smt_vcgen.trn")).expect("vcgen");
     let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
 
-    // Stage 1 (Wasm) compiles all 4 compiler passes -> Stage 2
+    // Stage 1 (Wasm) compiles all 5 compiler passes -> Stage 2
     let s2_lexer = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &lexer_src)
         .expect("s2 lexer")
         .wasm_bytes;
@@ -152,6 +153,9 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
         .wasm_bytes;
     let s2_emitter = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &emitter_src)
         .expect("s2 emitter")
+        .wasm_bytes;
+    let s2_vcgen = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &vcgen_src)
+        .expect("s2 vcgen")
         .wasm_bytes;
 
     // Verify Stage 2 binaries work end-to-end
@@ -171,7 +175,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     assert!(s2_chk.ok);
     assert_eq!(s2_chk.fn_count, 31);
 
-    // Stage 2 (Wasm, zero Rust compiler!) compiles all 4 compiler passes -> Stage 3
+    // Stage 2 (Wasm, zero Rust compiler!) compiles all 5 compiler passes -> Stage 3
     let s3_lexer = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &lexer_src)
         .expect("s3 lexer")
         .wasm_bytes;
@@ -183,6 +187,9 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
         .wasm_bytes;
     let s3_emitter = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &emitter_src)
         .expect("s3 emitter")
+        .wasm_bytes;
+    let s3_vcgen = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &vcgen_src)
+        .expect("s3 vcgen")
         .wasm_bytes;
 
     assert_eq!(
@@ -200,5 +207,9 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     assert_eq!(
         s2_emitter, s3_emitter,
         "FIXED POINT: stage2_emitter == stage3_emitter"
+    );
+    assert_eq!(
+        s2_vcgen, s3_vcgen,
+        "FIXED POINT: stage2_vcgen == stage3_vcgen"
     );
 }
