@@ -41,11 +41,12 @@ Modules can declare zero-overhead compile-time scalar constants at top level alo
   (const MOD_INFO_WORDS i64 2048)
   (const MASK_U32       i64 0xFFFF_FFFF)
   (const FLAG_STRICT    bool true)
+  (const GREETING       bytes "Hello, Terrane!\n")
   ...)
 ```
 
-- Supported types: `i64`, `i32`, `f64`, and `bool` (decimal or `0x`/`0X` hex integer literals, with optional `_` digit separators).
-- Constants inline directly into Wasm constant instructions (`i64.const`/`i32.const`) and Z3 SMT literals with **zero runtime/Wasm overhead**, work inside `(req ...)` / `(ens ...)` / `(inv ...)` contracts, and are automatically inlined across linked Plates without name collisions.
+- Supported types: `i64`, `i32`, `f64`, `bool`, and `bytes` (decimal or `0x`/`0X` hex integer literals with optional `_` separators, or UTF-8 string literals).
+- Scalar constants inline directly into Wasm constant instructions (`i64.const`/`i32.const`) and Z3 SMT literals with **zero runtime/Wasm overhead**; `bytes` constants lower to deduplicated static WebAssembly Section 11 Data slices with read-only ownership (`E0202` if passed as `mut`/`mv`) and static Z3 length tracking (`(len GREETING) == 16`). All constants work inside `(req ...)` / `(ens ...)` / `(inv ...)` contracts and inline cleanly across linked Plates without name collisions.
 - Duplicate constants or collisions with struct/enum names fail with `E0120`; mutating a constant via `(set ...)` fails with `E0203`; parameters and `let` bindings shadow constants lexically.
 
 ## Structs, Bulk Memory Copy & Growable Arenas

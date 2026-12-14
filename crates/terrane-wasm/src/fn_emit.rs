@@ -293,11 +293,15 @@ impl<'a> FnEmitter<'a> {
                         out.push(Ins::LocalGet(*idx));
                     }
                 } else if let Some(cval) = self.ctx.consts.get(name) {
-                    match *cval {
-                        ConstVal::I64(v) => out.push(Ins::I64Const(v)),
-                        ConstVal::I32(v) => out.push(Ins::I32Const(v)),
-                        ConstVal::F64(v) => out.push(Ins::F64Const(v.into())),
-                        ConstVal::Bool(b) => out.push(Ins::I32Const(i32::from(b))),
+                    match cval {
+                        ConstVal::I64(v) => out.push(Ins::I64Const(*v)),
+                        ConstVal::I32(v) => out.push(Ins::I32Const(*v)),
+                        ConstVal::F64(v) => out.push(Ins::F64Const((*v).into())),
+                        ConstVal::Bool(b) => out.push(Ins::I32Const(i32::from(*b))),
+                        ConstVal::Bytes(s) => {
+                            let handle = self.ctx.string_handles.get(s).copied().unwrap_or(0);
+                            out.push(Ins::I64Const(handle));
+                        }
                     }
                 } else {
                     return Err(EmitError::UnknownSymbol {

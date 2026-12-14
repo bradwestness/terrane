@@ -389,7 +389,7 @@ impl Checker {
                 }
                 seen_vars.insert(v.clone(), mode);
 
-                if mode == ParamMode::Mut
+                if matches!(mode, ParamMode::Mut | ParamMode::Mv)
                     && env
                         .get(v)
                         .is_some_and(|b| !b.can_mutate_buf && self.is_resource_type(&b.ty))
@@ -398,7 +398,7 @@ impl Checker {
                         "E0202",
                         &ctx.func.name,
                         ctx.span,
-                        format!("cannot pass shared 'ref' resource '{v}' as 'mut' to '{callee}'"),
+                        format!("cannot pass read-only resource '{v}' as '{mode}' to '{callee}'"),
                         "require 'mut' or 'mv' on the caller's parameter",
                     );
                 }
