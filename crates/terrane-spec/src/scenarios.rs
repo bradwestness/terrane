@@ -3,6 +3,7 @@
 use crate::ast::{PropertyScenario, Scenario, Spec, TypedCallScenario};
 use crate::eval::eval_i64;
 use crate::markdown_cases::{resolve_case_stdout, resolve_case_value};
+use crate::mermaid_verify::verify_state_machine;
 use crate::verify::VerifyFailure;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -58,6 +59,19 @@ pub(crate) fn run_all_scenarios(
                 if runner.execute_typed_call(call) {
                     runner.passed += 1;
                 }
+            }
+            Scenario::StateMachine(fsm) => {
+                let stats = verify_state_machine(
+                    fsm,
+                    runner.module,
+                    runner.wasm,
+                    &runner.run_cfg,
+                    &runner.spec.budget,
+                    runner.failures,
+                );
+                runner.passed += stats.passed;
+                runner.peak_fuel = runner.peak_fuel.max(stats.peak_fuel);
+                runner.peak_arena_bytes = runner.peak_arena_bytes.max(stats.peak_arena_bytes);
             }
             Scenario::Property(prop) => runner.run_property(prop),
         }
@@ -301,33 +315,41 @@ impl ScenarioRunner<'_> {
     }
 
     fn check_resource_budgets(&mut self, label: &str, fuel: u64, arena: u32) -> bool {
-        let mut ok = true;
-        if let Some(max_fuel) = self.spec.budget.max_fuel
-            && fuel > max_fuel
-        {
-            self.failures.push(VerifyFailure {
-                stage: "budget".to_owned(),
-                message: format!(
-                    "{label} consumed {fuel} fuel, exceeding budget max_fuel {max_fuel}"
-                ),
-                witness: None,
-            });
-            ok = false;
-        }
-        if let Some(max_arena) = self.spec.budget.max_arena_bytes
-            && arena > max_arena
-        {
-            self.failures.push(VerifyFailure {
-                stage: "budget".to_owned(),
-                message: format!(
-                    "{label} used {arena} arena bytes, exceeding budget max_arena_bytes {max_arena}"
-                ),
-                witness: None,
-            });
-            ok = false;
-        }
-        ok
+        check_budget_limits(label, fuel, arena, &self.spec.budget, self.failures)
     }
+}
+
+pub(crate) fn check_budget_limits(
+    label: &str,
+    fuel: u64,
+    arena: u32,
+    budget: &crate::ast::Budget,
+    failures: &mut Vec<VerifyFailure>,
+) -> bool {
+    let mut ok = true;
+    if let Some(max_fuel) = budget.max_fuel
+        && fuel > max_fuel
+    {
+        failures.push(VerifyFailure {
+            stage: "budget".to_owned(),
+            message: format!("{label} consumed {fuel} fuel, exceeding budget max_fuel {max_fuel}"),
+            witness: None,
+        });
+        ok = false;
+    }
+    if let Some(max_arena) = budget.max_arena_bytes
+        && arena > max_arena
+    {
+        failures.push(VerifyFailure {
+            stage: "budget".to_owned(),
+            message: format!(
+                "{label} used {arena} arena bytes, exceeding budget max_arena_bytes {max_arena}"
+            ),
+            witness: None,
+        });
+        ok = false;
+    }
+    ok
 }
 
 fn format_call_label(callee: &str, args: &[TypedVal]) -> String {

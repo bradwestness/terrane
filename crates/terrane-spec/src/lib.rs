@@ -12,8 +12,10 @@ mod linker_rewrite;
 pub mod markdown;
 mod markdown_cases;
 mod markdown_helpers;
+mod markdown_mermaid;
 mod markdown_scenarios;
 mod markdown_values;
+mod mermaid_verify;
 pub mod parser;
 pub mod plate;
 pub mod policy;
@@ -24,7 +26,7 @@ pub mod workspace;
 
 pub use ast::{
     Budget, CapabilityPolicy, CaseValue, DepSpec, ExportSpec, ParamSpec, PropertyScenario,
-    Scenario, Spec, TypedCallScenario,
+    Scenario, Spec, StateMachineScenario, StateMachineTransition, TypedCallScenario,
 };
 pub use linker::{LinkedProgram, resolve_and_link};
 pub use markdown::parse_markdown_spec;

@@ -137,6 +137,41 @@ pub struct TypedCallScenario {
     pub seed: Option<u64>,
 }
 
+/// A single labeled state transition `from --> to : event` from a Mermaid `stateDiagram-v2`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateMachineTransition {
+    /// Source state enum variant name.
+    pub from: String,
+    /// Triggering event enum variant name.
+    pub event: String,
+    /// Destination state enum variant name.
+    pub to: String,
+}
+
+/// Closed-world finite state machine parsed from a ```` ```mermaid ```` `stateDiagram-v2` block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateMachineScenario {
+    /// Exported transition function being exhaustively verified (e.g. `step_order`).
+    pub callee: String,
+    /// Initial state(s) declared via `[*] --> State`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub initial_states: Vec<String>,
+    /// Terminal state(s) declared via `State --> [*]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal_states: Vec<String>,
+    /// Allowed transitions `From --> To : Event`; every omitted `(state, event)` pair must reject.
+    pub transitions: Vec<StateMachineTransition>,
+    /// Optional boolean predicate export checked against `terminal_states` (e.g. `is_terminal`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_check: Option<String>,
+    /// Optional override for the accepted outcome variant name (auto-detected when unambiguous).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_variant: Option<String>,
+    /// Optional override for the rejected outcome variant name (auto-detected when omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected_variant: Option<String>,
+}
+
 /// Executable acceptance check inside a `scenarios { ... }` block or Markdown table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Scenario {
@@ -151,6 +186,8 @@ pub enum Scenario {
     },
     /// Rich typed call assertion supporting `bytes`, `buf`, `bool`, `enum`, `struct`, `seed`, and `stdout`.
     TypedCall(TypedCallScenario),
+    /// Exhaustive closed-world Mermaid `stateDiagram-v2` FSM check over `|State| x |Event|`.
+    StateMachine(StateMachineScenario),
     /// Quantified seeded property: `property(seeds: N) forall x in lo..=hi { f(...) == expr }`.
     Property(PropertyScenario),
 }
