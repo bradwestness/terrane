@@ -4,6 +4,7 @@
 - [[Getting Started|Getting-Started]]
 - [[Language IR & Graph|Language-IR]]
 - [[Human Spec Format (.trnspec)|Spec-Format]]
+- [[Modules & Packages|Modules-and-Packages]]
 - [[Verification & Wasm AOT|Verification-and-Wasm]]
 - [[MCP Compiler Oracle|MCP-Oracle]]
 - [[Self-Hosting Roadmap|Self-Hosting-Roadmap]]
