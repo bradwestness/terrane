@@ -13,6 +13,9 @@ pub fn export_wit(spec: &Spec) -> String {
     let (wit_ns, wit_pkg) = split_wit_namespace(&spec.name);
     let _ = writeln!(out, "package {wit_ns}:{wit_pkg}@0.1.0;\n");
 
+    if let Some(doc) = &spec.doc {
+        write_wit_doc(&mut out, "", doc);
+    }
     let _ = writeln!(out, "world {wit_pkg} {{");
     for eff in &spec.capabilities.allow {
         if spec.capabilities.deny.contains(eff) {
@@ -44,6 +47,9 @@ pub fn export_wit(spec: &Spec) -> String {
     }
 
     for exp in &spec.exports {
+        if let Some(doc) = &exp.doc {
+            write_wit_doc(&mut out, "  ", doc);
+        }
         let fn_name = sanitize_wit_ident(&exp.name);
         let params: Vec<String> = exp
             .params
@@ -63,6 +69,17 @@ pub fn export_wit(spec: &Spec) -> String {
     }
     out.push_str("}\n");
     out
+}
+
+fn write_wit_doc(out: &mut String, indent: &str, doc: &str) {
+    for line in doc.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            let _ = writeln!(out, "{indent}///");
+        } else {
+            let _ = writeln!(out, "{indent}/// {t}");
+        }
+    }
 }
 
 fn split_wit_namespace(name: &str) -> (String, String) {

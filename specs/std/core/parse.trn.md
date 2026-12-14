@@ -17,11 +17,17 @@ parsing primitives over `bytes`.
 - Memory: <= 0 B
 - Fuel: <= 20,000
 
-## `skip_ws(src: bytes, pos: int) -> int`
+## Functions
+
+### `skip_ws(src: bytes, pos: int) -> int`
+
+Advances `pos` past any contiguous ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) in `src`.
+
+#### Contracts
 - Given `0 <= pos <= len(src)`
 - Returns `pos <= result <= len(src)`
 
-### Examples
+#### Examples
 | src | pos | returns |
 | --- | --- | --- |
 | "" | 0 | 0 |
@@ -30,11 +36,15 @@ parsing primitives over `bytes`.
 | "   " | 0 | 3 |
 | "xyz" | 1 | 1 |
 
-## `line_end(src: bytes, pos: int) -> int`
+### `line_end(src: bytes, pos: int) -> int`
+
+Scans forward from `pos` to the next `'\n'` byte or end of `src`.
+
+#### Contracts
 - Given `0 <= pos <= len(src)`
 - Returns `pos <= result <= len(src)`
 
-### Examples
+#### Examples
 | src | pos | returns |
 | --- | --- | --- |
 | "" | 0 | 0 |
@@ -43,10 +53,14 @@ parsing primitives over `bytes`.
 | "hello\nworld" | 6 | 11 |
 | "\nabc" | 0 | 0 |
 
-## `count_lines(src: bytes) -> int`
+### `count_lines(src: bytes) -> int`
+
+Counts logical lines in `src` (treating an optional trailing newline as ending the final line).
+
+#### Contracts
 - Returns `0 <= result <= len(src)`
 
-### Examples
+#### Examples
 | src | returns |
 | --- | --- |
 | "" | 0 |
@@ -56,7 +70,7 @@ parsing primitives over `bytes`.
 | "one\ntwo\n" | 2 |
 | "\n\n" | 2 |
 
-### Case: multi-line fenced block
+#### Case: multi-line fenced block
 - `src`:
 ```text
 alpha = 1
@@ -65,10 +79,14 @@ gamma = 3
 ```
 - `returns`: `3`
 
-## `starts_with_at(src: bytes, pos: int, prefix: bytes) -> bool`
+### `starts_with_at(src: bytes, pos: int, prefix: bytes) -> bool`
+
+Returns `true` if `src[pos..]` begins with `prefix`.
+
+#### Contracts
 - Given `0 <= pos <= len(src)`
 
-### Examples
+#### Examples
 | src | pos | prefix | returns |
 | --- | --- | --- | --- |
 | "terrane" | 0 | "ter" | true |
@@ -77,11 +95,15 @@ gamma = 3
 | "terrane" | 7 | "" | true |
 | "hi" | 0 | "hello" | false |
 
-## `parse_i64_end(src: bytes, pos: int) -> int`
+### `parse_i64_end(src: bytes, pos: int) -> int`
+
+Parses an optional sign and decimal digits at `src[pos..]` with overflow checks, returning the exclusive end index or `NO_PARSE` (`-1`).
+
+#### Contracts
 - Given `0 <= pos <= len(src)`
 - Returns `NO_PARSE <= result <= len(src)`
 
-### Examples
+#### Examples
 | src | pos | returns |
 | --- | --- | --- |
 | "0" | 0 | 1 |
@@ -95,10 +117,14 @@ gamma = 3
 | "-" | 0 | NO_PARSE |
 | "" | 0 | NO_PARSE |
 
-## `parse_i64_at(src: bytes, pos: int, fallback: int) -> int`
+### `parse_i64_at(src: bytes, pos: int, fallback: int) -> int`
+
+Parses a signed 64-bit decimal integer at `src[pos..]`, returning `fallback` on syntax error or overflow.
+
+#### Contracts
 - Given `0 <= pos <= len(src)`
 
-### Examples
+#### Examples
 | src | pos | fallback | returns |
 | --- | --- | --- | --- |
 | "0" | 0 | FALLBACK | 0 |
@@ -112,11 +138,15 @@ gamma = 3
 | "abc" | 0 | FALLBACK | FALLBACK |
 | "+" | 0 | FALLBACK | FALLBACK |
 
-## `parse_hex64_end(src: bytes, pos: int) -> int`
+### `parse_hex64_end(src: bytes, pos: int) -> int`
+
+Parses a 64-bit hexadecimal integer (with optional `0x`/`0X` prefix) at `src[pos..]`, returning the exclusive end index or `NO_PARSE` (`-1`).
+
+#### Contracts
 - Given `0 <= pos <= len(src)`
 - Returns `NO_PARSE <= result <= len(src)`
 
-### Examples
+#### Examples
 | src | pos | returns |
 | --- | --- | --- |
 | "0xFF;" | 0 | 4 |
@@ -128,10 +158,14 @@ gamma = 3
 | "zz" | 0 | NO_PARSE |
 | "" | 0 | NO_PARSE |
 
-## `parse_hex64_at(src: bytes, pos: int, fallback: int) -> int`
+### `parse_hex64_at(src: bytes, pos: int, fallback: int) -> int`
+
+Parses a 64-bit hexadecimal integer at `src[pos..]`, returning `fallback` on invalid syntax or overflow.
+
+#### Contracts
 - Given `0 <= pos <= len(src)`
 
-### Examples
+#### Examples
 | src | pos | fallback | returns |
 | --- | --- | --- | --- |
 | "0xFF;" | 0 | FALLBACK | 0xFF |

@@ -18,9 +18,14 @@ pub(crate) enum Section {
     Dependencies,
     Constants,
     Limits,
+    Functions,
     Topology(Box<TopologyBuilder>),
     Sequence(Box<SequenceBuilder>),
-    Export { idx: usize, sub: ExportSub },
+    Export {
+        idx: usize,
+        nested: bool,
+        sub: ExportSub,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -110,35 +115,119 @@ impl Section {
             }
             Self::Export {
                 idx,
+                nested,
                 sub: ExportSub::Case(cb),
             } => {
                 scenarios.push(Scenario::TypedCall(cb.finish(&exports[idx])?));
                 Ok(Self::Export {
                     idx,
+                    nested,
                     sub: ExportSub::Contracts,
                 })
             }
             Self::Export {
                 idx,
+                nested,
                 sub: ExportSub::StateMachine(sm),
             } => {
                 scenarios.push(Scenario::StateMachine(sm.finish(&exports[idx])?));
                 Ok(Self::Export {
                     idx,
+                    nested,
                     sub: ExportSub::Contracts,
                 })
             }
             Self::Export {
                 idx,
+                nested,
                 sub: ExportSub::Sequence(sb),
             } => {
                 scenarios.push(Scenario::Sequence(sb.finish()?));
                 Ok(Self::Export {
                     idx,
+                    nested,
                     sub: ExportSub::Contracts,
                 })
             }
             other => Ok(other),
         }
     }
+}
+
+pub(crate) fn looks_like_export_sub(heading: &str) -> bool {
+    let lc = heading.to_ascii_lowercase();
+    lc == "examples"
+        || lc == "contracts"
+        || lc == "case"
+        || lc.starts_with("case:")
+        || lc.starts_with("case ")
+        || lc == "state machine"
+        || lc == "state diagram"
+        || lc == "fsm"
+        || is_sequence_heading(heading)
+        || lc.starts_with("simulate")
+        || lc.starts_with("fuzz")
+}
+
+pub(crate) fn join_doc_lines(lines: &[String]) -> Option<String> {
+    let mut trimmed = lines;
+    while trimmed.first().is_some_and(String::is_empty) {
+        trimmed = &trimmed[1..];
+    }
+    while trimmed.last().is_some_and(String::is_empty) {
+        trimmed = &trimmed[..trimmed.len() - 1];
+    }
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for (i, line) in trimmed.iter().enumerate() {
+        if i > 0 {
+            if line.is_empty() || trimmed[i - 1].is_empty() {
+                out.push('\n');
+            } else {
+                out.push(' ');
+            }
+        }
+        out.push_str(line);
+    }
+    let s = out.trim().to_owned();
+    if s.is_empty() { None } else { Some(s) }
+}
+
+pub(crate) fn append_doc_line(doc: &mut Option<String>, line: &str) {
+    let buf = doc.get_or_insert_with(String::new);
+    if !buf.is_empty() {
+        if buf.ends_with('\n') {
+            buf.push('\n');
+        } else {
+            buf.push(' ');
+        }
+    }
+    buf.push_str(line);
+}
+
+pub(crate) fn trim_export_docs(exports: &mut [ExportSpec]) {
+    for exp in exports {
+        if let Some(d) = exp.doc.as_mut() {
+            let trimmed = d.trim();
+            if trimmed.is_empty() {
+                exp.doc = None;
+            } else if trimmed.len() != d.len() {
+                *d = trimmed.to_owned();
+            }
+        }
+    }
+}
+
+pub(crate) fn is_sequence_heading(heading: &str) -> bool {
+    heading.eq_ignore_ascii_case("sequence")
+        || heading.to_ascii_lowercase().starts_with("sequence:")
+        || heading.to_ascii_lowercase().starts_with("sequence ")
+}
+
+pub(crate) fn strip_bullet(line: &str) -> Option<&str> {
+    line.strip_prefix("- ")
+        .or_else(|| line.strip_prefix("* "))
+        .map(str::trim)
 }

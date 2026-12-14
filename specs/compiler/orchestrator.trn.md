@@ -27,11 +27,17 @@ Proved 100% bounds-safe and contract-verified by Z3.
 - Memory: <= 128 KB
 - Fuel: <= 10,000
 
-## `map_checker_eff_mask(checker_mask: int) -> int`
+## Functions
+
+### `map_checker_eff_mask(checker_mask: int) -> int`
+
+Translates an `ir_checker` effect bitmask (`io|clock|rng|alloc|async`) into the canonical `spec_parser` / `plate_linker` bit layout (`alloc|io|clock|rng|async`).
+
+#### Contracts
 - Given `0 <= checker_mask <= 31`
 - Returns `0 <= result <= 31`
 
-### Examples
+#### Examples
 | checker_mask | returns |
 | --- | --- |
 | 0 | 0 |
@@ -44,21 +50,29 @@ Proved 100% bounds-safe and contract-verified by Z3.
 | 15 | 15 |
 | 31 | 31 |
 
-### Fuzz (32 runs, `m` in `0..=31`)
+#### Fuzz (32 runs, `m` in `0..=31`)
 - `map_checker_eff_mask(m)` == `(m / 8) % 2 + (m % 2) * 2 + ((m / 2) % 2) * 4 + ((m / 4) % 2) * 8 + ((m / 16) % 2) * 16`
 
-## `verify_exports(spec_src: bytes, spec_buf: buf, mod_src: bytes, ast: buf) -> buf`
+### `verify_exports(spec_src: bytes, spec_buf: buf, mod_src: bytes, ast: buf) -> buf`
+
+Matches every exported function signature declared in `spec_buf` against the parsed module AST, checking names, parameter arities, parameter types, and return types.
+
+#### Contracts
 - Given `len(spec_buf) >= 16`
 - Given `len(ast) >= 4`
 - Returns `len(result) == 6`
 
-### Examples
+#### Examples
 | spec_src | spec_buf | mod_src | ast | returns |
 | --- | --- | --- | --- | --- |
 | "# a\n" | [0, 0, 2, 3, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | "(module a)" | [0, 0, -1, 0] | [STATUS_OK, 0, 0, 0, 0, 0] |
 | "# a\n## `foo(x: int) -> int`\n" | [0, 0, 2, 3, 0, -1, -1, -1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 8, 11, 23, 26, 1] | "(module a)" | [0, 0, -1, 0] | [STATUS_FAIL, 0, 1, 0, 0, 0] |
 
-## `evaluate_pipeline_verdict(policy_res: buf, chk_hdr: buf, exp_res: buf, proof_proved: int, proof_total: int, wasm_bytes: int, peak_fuel: int, peak_arena: int) -> buf`
+### `evaluate_pipeline_verdict(policy_res: buf, chk_hdr: buf, exp_res: buf, proof_proved: int, proof_total: int, wasm_bytes: int, peak_fuel: int, peak_arena: int) -> buf`
+
+Aggregates all 8 verification gates (spec/policy, IR check, capabilities, exports, Z3 proofs, Wasm size, fuel, and arena memory) into an 8-word verdict buffer.
+
+#### Contracts
 - Given `len(policy_res) >= 8`
 - Given `len(chk_hdr) >= 6`
 - Given `len(exp_res) >= 6`
@@ -69,7 +83,7 @@ Proved 100% bounds-safe and contract-verified by Z3.
 - Given `peak_arena >= 0`
 - Returns `len(result) == 8`
 
-### Examples
+#### Examples
 | policy_res | chk_hdr | exp_res | proof_proved | proof_total | wasm_bytes | peak_fuel | peak_arena | returns |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [0, 0, CAP_ALLOC_ONLY, 2048, 4096, 10000, 0, 0] | [0, 2, 0, 0, 8, 4] | [0, 2, 0, 0, 0, 0] | 6 | 6 | 512 | 300 | 64 | [1, 0, 0, 0, 0, 0, 0, 0] |
@@ -77,14 +91,18 @@ Proved 100% bounds-safe and contract-verified by Z3.
 | [0, 0, CAP_NONE_ONLY, 1024, 0, 500, 0, 0] | [0, 1, 0, 0, 0, 2] | [0, 1, 0, 0, 0, 0] | 2 | 3 | 2048 | 200 | 0 | [0, 48, 0, 0, 0, 0, 1024, 0] |
 | [1, 2, CAP_NONE_ONLY, 1024, 0, 500, 0, 0] | [0, 1, 0, 0, 0, 1] | [1, 0, 1, 0, 0, 0] | 1 | 1 | 256 | 100 | 0 | [0, 9, 0, 2, 1, 0, 0, 0] |
 
-## `format_verdict_json(verdict: buf, proved: int, total: int, wasm_bytes: int) -> bytes`
+### `format_verdict_json(verdict: buf, proved: int, total: int, wasm_bytes: int) -> bytes`
+
+Formats the 8-word orchestrator verdict buffer into a compact, machine-readable UTF-8 JSON report.
+
+#### Contracts
 - Given `len(verdict) >= 8`
 - Given `proved >= 0`
 - Given `total >= 0`
 - Given `wasm_bytes >= 0`
 - Returns `len(result) > 0`
 
-### Examples
+#### Examples
 | verdict | proved | total | wasm_bytes | returns |
 | --- | --- | --- | --- | --- |
 | [1, 0, 0, 0, 0, 0, 0, 0] | 6 | 6 | 145 | "{\"passed\":true,\"fail_mask\":0,\"proved\":6,\"total\":6,\"wasm_bytes\":145,\"disallowed_caps\":0}" |

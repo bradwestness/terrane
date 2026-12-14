@@ -74,6 +74,7 @@
   (const SEC_EXPORT i64 6)
   (const SEC_TOPOLOGY i64 7)
   (const SEC_SEQUENCE i64 8)
+  (const SEC_FUNCTIONS i64 9)
 
   ; Export subsection IDs
   (const SUB_CONTRACTS i64 0)
@@ -144,6 +145,7 @@
   (const ST_FUZZ_SEEDS i64 14)
   (const ST_HAS_TITLE i64 15)
   (const ST_HAS_ONLY i64 16)
+  (const ST_EXP_NESTED i64 17)
 
   ; Computes the word offset of record `idx` in the output buffer.
   (fn spec_record_offset
@@ -870,6 +872,13 @@
           (store st ST_SEEN_SECS (bor seen 16))
           (store st ST_SECTION SEC_INCLUDES)
           (ret STATUS_OK)))
+      (if (or (call slice_eq_ci src a b "functions") (call slice_eq_ci src a b "exports"))
+        (then
+          (if (ne (band seen 64) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 64))
+          (store st ST_SECTION SEC_FUNCTIONS)
+          (store st ST_EXP_NESTED 0)
+          (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "topology")
         (then
           (if (ne (band seen 32) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
@@ -881,6 +890,7 @@
         (then
           (store st ST_SECTION SEC_SEQUENCE)
           (ret STATUS_OK)))
+      (store st ST_EXP_NESTED 0)
       (ret (call handle_export_heading src a b line_no st out))))
 
   ; Parses first positive integer inside `(` ... `)` of a `### Fuzz` / `### Simulate` heading.
@@ -911,17 +921,19 @@
       (if (eq digs 0) (then (ret -1)))
       (ret acc)))
 
-  ; Handles a `### <subsection>` heading inside an export section.
-  (fn handle_h3
+  ; Handles a function subsection heading (`###` under `## fn`, or `####` under `### fn`).
+  (fn handle_export_sub
     (params (ref src bytes) (val s i64) (val e i64) (val line_no i64) (mut st buf) (mut out buf))
     (eff)
     (req (and (ge s 0) (le s e) (le e (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
     (ret i64)
     (body
-      (if (ne (load st ST_SECTION) SEC_EXPORT)
-        (then (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
       (let a (call trim_left src s e))
       (let b (call trim_right src a e))
+      (if (call slice_eq_ci src a b "contracts")
+        (then
+          (store st ST_SUB SUB_CONTRACTS)
+          (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "examples")
         (then
           (store st ST_SUB SUB_EXAMPLES)
@@ -964,6 +976,38 @@
           (store st ST_SUB SUB_FUZZ)
           (store st ST_FUZZ_SEEDS n)
           (ret STATUS_OK)))
+      (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
+
+  ; Handles a `### <heading>` line: either an exported function inside `## Functions`,
+  ; or a subsection inside a top-level `## fn(...)` export.
+  (fn handle_h3
+    (params (ref src bytes) (val s i64) (val e i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (let sec (load st ST_SECTION))
+      (let nested (load st ST_EXP_NESTED))
+      (if (or (eq sec SEC_FUNCTIONS) (and (eq sec SEC_EXPORT) (ne nested 0)))
+        (then
+          (let a (call trim_left src s e))
+          (let b (call trim_right src a e))
+          (let rc (call handle_export_heading src a b line_no st out))
+          (if (eq rc STATUS_OK) (then (store st ST_EXP_NESTED 1)))
+          (ret rc)))
+      (if (eq sec SEC_EXPORT)
+        (then (ret (call handle_export_sub src s e line_no st out))))
+      (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
+
+  ; Handles a `#### <subsection>` heading inside a `### fn(...)` export under `## Functions`.
+  (fn handle_h4
+    (params (ref src bytes) (val s i64) (val e i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (if (and (eq (load st ST_SECTION) SEC_EXPORT) (ne (load st ST_EXP_NESTED) 0))
+        (then (ret (call handle_export_sub src s e line_no st out))))
       (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
 
   ; Parses one non-empty line inside a ```mermaid stateDiagram-v2 block.
@@ -1037,11 +1081,14 @@
                   (do (call emit_rec out REC_CONTRACT exp_idx 0 bs b line_no))
                   (store out 14 (add (load out 14) 1))
                   (ret STATUS_OK)))
-              (if (or (call slice_starts_ci src bs b "returns") (call slice_starts_ci src bs b "ensures"))
+              (if (or (call slice_starts_ci src bs b "returns")
+                      (or (call slice_starts_ci src bs b "ensures") (call slice_starts_ci src bs b "always returns")))
                 (then
                   (do (call emit_rec out REC_CONTRACT exp_idx 1 bs b line_no))
                   (store out 14 (add (load out 14) 1))
                   (ret STATUS_OK)))
+              (if (call slice_starts_ci src bs b "param")
+                (then (ret STATUS_OK)))
               (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
           (ret STATUS_OK)))
       (if (eq sub SUB_EXAMPLES)
@@ -1117,6 +1164,13 @@
                    (and (eq (load_u8 src (add a 1)) CH_HASH)
                         (and (eq (load_u8 src (add a 2)) CH_HASH) (eq (load_u8 src (add a 3)) CH_SPACE))))
             (then (ret (call handle_h3 src (add a 4) b line_no st out))))))
+      (if (le (add a 5) b)
+        (then
+          (if (and (eq (load_u8 src a) CH_HASH)
+                   (and (eq (load_u8 src (add a 1)) CH_HASH)
+                        (and (eq (load_u8 src (add a 2)) CH_HASH)
+                             (and (eq (load_u8 src (add a 3)) CH_HASH) (eq (load_u8 src (add a 4)) CH_SPACE)))))
+            (then (ret (call handle_h4 src (add a 5) b line_no st out))))))
       (let_mut is_bul false)
       (let_mut bs a)
       (if (le (add a 2) b)

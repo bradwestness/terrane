@@ -62,15 +62,17 @@ cargo run -- verify specs/compiler compiler
 cargo run -- plate inspect std
 cargo run -- plate verify std
 
-# Export a spec boundary as a WebAssembly Component Model .wit world
+# Export a documented .wit world or Rustdoc-style static HTML API docs from .trn.md specs
 cargo run -- wit specs/compiler/sexpr_lexer.trn.md
+cargo run -- doc specs -o /tmp/terrane-api-docs
 
-# Lex, parse, check, prove & compile to .wasm using Terrane's 5-stage self-hosted Wasm compiler!
+# Lex, parse, check, prove, emit & verify using Terrane's 8-pass self-hosted Wasm compiler!
 cargo run -- lex compiler/sexpr_lexer.trn
 cargo run -- parse compiler/sexpr_parser.trn
 cargo run -- check --self-hosted compiler/ir_checker.trn
 cargo run -- prove --self-hosted compiler/smt_vcgen.trn
 cargo run -- emit --self-hosted examples/hello_world.trn -o /tmp/hello.wasm
+cargo run -- verify --self-hosted specs/ring_math.trn.md examples/ring_math.trn
 
 # Start the JSON-RPC 2.0 stdio MCP compiler oracle for coding agents
 cargo run -- mcp
@@ -84,10 +86,10 @@ cargo run -- mcp
 | [`terrane-check`](crates/terrane-check) | Type, ownership mode (`val`/`mv`/`mut`/`ref`), region, and capability checker + typed holes |
 | [`terrane-smt`](crates/terrane-smt) | SMT-LIB2 verification-condition generator + Z3 solver bridge with JSON counterexamples |
 | [`terrane-wasm`](crates/terrane-wasm) | Direct `.wasm` binary encoder, `wasmparser` validation, embedded Wasmtime deterministic runner & AOT precompiler |
-| [`terrane-spec`](crates/terrane-spec) | Executable Markdown (`.trn.md`) parser, `.wit` world exporter, and full-stack capability/Z3/budget/scenario verifier |
-| [`terrane-cli`](crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `verify`, `wit`, `lex`, `parse`, `graph`, `emit`, `run`, `mcp`) |
-| [`compiler/`](compiler) | Self-hosted compiler passes written in Terrane itself (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit` — 1,991/1,991 Z3 proofs, Stage 2 == Stage 3 bit-exact fixed point!) |
-| [`std/`](std) | Standard library **Plate** (`std` meta-plate bundling pure `std/core`, arena `std/alloc` (`ByteBuf`, `VecI64`, `MapI64`, `OptionI64`, `ResultI64`), and virtualized host plates `std/io`, `std/time`, `std/rand` — 12/12 terranes, 250/250 Z3 proofs) |
+| [`terrane-spec`](crates/terrane-spec) | Executable Markdown (`.trn.md`) parser, Rustdoc-style HTML doc generator (`terrane doc`), documented `.wit` exporter, and full-stack capability/Z3/budget/scenario/Mermaid verifier |
+| [`terrane-cli`](crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `verify`, `doc`, `wit`, `plate`, `lex`, `parse`, `graph`, `emit`, `run`, `mcp`) |
+| [`compiler/`](compiler) | Self-hosted 8-pass compiler written in Terrane itself (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, `plate_linker`, `orchestrator` — 3,300+ Z3 proofs, Stage 2 == Stage 3 bit-exact fixed point!) |
+| [`std/`](std) | Standard library **Plate** (`std` meta-plate bundling pure `std/core`, arena `std/alloc`, virtualized host plates `std/io`, `std/time`, `std/rand`, and `std/sim/world` — 15/15 terranes, 454/454 Z3 proofs) |
 
 ## Documentation
 

@@ -16,7 +16,10 @@ use crate::markdown_scenarios::{
     is_table_separator, parse_fuzz_bullet, parse_fuzz_heading, parse_table_header, parse_table_row,
 };
 use crate::markdown_sequence::SequenceBuilder;
-use crate::markdown_state::{ExportSub, Section};
+use crate::markdown_state::{
+    ExportSub, Section, append_doc_line, is_sequence_heading, join_doc_lines,
+    looks_like_export_sub, strip_bullet, trim_export_docs,
+};
 use crate::markdown_topology::{TopologyBuilder, parse_dep_bullet};
 use crate::parser::SpecParseError;
 use crate::simulate::{parse_simulate_bullet, parse_simulate_heading};
@@ -25,6 +28,7 @@ use terrane_wasm::TypedVal;
 
 struct MdParser {
     name: Option<String>,
+    doc_lines: Vec<String>,
     capabilities: CapabilityPolicy,
     has_only_permission: bool,
     seen_sections: BTreeSet<&'static str>,
@@ -44,6 +48,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut parser = MdParser {
         name: None,
+        doc_lines: Vec::new(),
         capabilities: CapabilityPolicy::default(),
         has_only_permission: false,
         seen_sections: BTreeSet::new(),
@@ -78,6 +83,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
             continue;
         }
         if line.is_empty() {
+            parser.note_blank_line();
             continue;
         }
         parser.process_line(line, line_no)?;
@@ -87,6 +93,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         return Err(md_err(open_line, "unclosed fenced code block '```'"));
     }
     parser.flush_active_case()?;
+    trim_export_docs(&mut parser.exports);
     resolve_spec_constants(
         &parser.constants,
         &mut parser.exports,
@@ -100,6 +107,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     Ok(Spec {
         name: spec_name,
         version: "v1".to_owned(),
+        doc: join_doc_lines(&parser.doc_lines),
         capabilities: parser.capabilities,
         deps: parser.deps,
         constants: parser.constants,
@@ -116,6 +124,29 @@ impl MdParser {
         Ok(())
     }
 
+    fn note_blank_line(&mut self) {
+        match &mut self.section {
+            Section::Preamble if self.name.is_some() && !self.doc_lines.is_empty() => {
+                if self.doc_lines.last().is_some_and(|l| !l.is_empty()) {
+                    self.doc_lines.push(String::new());
+                }
+            }
+            Section::Export {
+                idx,
+                sub: ExportSub::Contracts,
+                ..
+            } => {
+                if let Some(doc) = self.exports[*idx].doc.as_mut()
+                    && !doc.is_empty()
+                    && !doc.ends_with('\n')
+                {
+                    doc.push('\n');
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn process_line(&mut self, line: &str, line_no: usize) -> Result<(), SpecParseError> {
         if let Some(title) = line.strip_prefix("# ") {
             self.flush_active_case()?;
@@ -128,6 +159,10 @@ impl MdParser {
         if let Some(h3) = line.strip_prefix("### ") {
             self.flush_active_case()?;
             return self.handle_h3(h3.trim(), line_no);
+        }
+        if let Some(h4) = line.strip_prefix("#### ") {
+            self.flush_active_case()?;
+            return self.handle_h4(h4.trim(), line_no);
         }
         self.handle_body_line(line, line_no)
     }
@@ -178,6 +213,13 @@ impl MdParser {
                 return Err(md_err(line_no, "duplicate '## Limits' section"));
             }
             self.section = Section::Limits;
+        } else if heading.eq_ignore_ascii_case("functions")
+            || heading.eq_ignore_ascii_case("exports")
+        {
+            if !self.seen_sections.insert("functions") {
+                return Err(md_err(line_no, "duplicate '## Functions' section"));
+            }
+            self.section = Section::Functions;
         } else if heading.eq_ignore_ascii_case("topology") {
             if !self.seen_sections.insert("topology") {
                 return Err(md_err(line_no, "duplicate '## Topology' section"));
@@ -186,91 +228,122 @@ impl MdParser {
         } else if is_sequence_heading(heading) {
             self.section = Section::Sequence(Box::new(SequenceBuilder::new(heading, line_no)));
         } else {
-            let exp = parse_export_heading(heading, line_no)?;
-            if !self.seen_exports.insert(exp.name.clone()) {
-                return Err(md_err(
-                    line_no,
-                    format!("duplicate exported function '{}'", exp.name),
-                ));
-            }
-            let idx = self.exports.len();
-            self.exports.push(exp);
-            self.section = Section::Export {
-                idx,
-                sub: ExportSub::Contracts,
-            };
+            self.open_export_section(heading, line_no, false)?;
         }
         Ok(())
     }
 
-    fn handle_h3(&mut self, heading: &str, line_no: usize) -> Result<(), SpecParseError> {
-        let Section::Export { idx, .. } = self.section else {
+    fn open_export_section(
+        &mut self,
+        heading: &str,
+        line_no: usize,
+        nested: bool,
+    ) -> Result<(), SpecParseError> {
+        let exp = parse_export_heading(heading, line_no)?;
+        if !self.seen_exports.insert(exp.name.clone()) {
             return Err(md_err(
                 line_no,
-                "'###' subsection must appear inside a function '## ...' section",
+                format!("duplicate exported function '{}'", exp.name),
             ));
+        }
+        let idx = self.exports.len();
+        self.exports.push(exp);
+        self.section = Section::Export {
+            idx,
+            nested,
+            sub: ExportSub::Contracts,
         };
-        if heading.eq_ignore_ascii_case("examples") {
-            self.section = Section::Export {
-                idx,
-                sub: ExportSub::Examples {
-                    schema: None,
-                    sep_seen: false,
-                },
-            };
-            Ok(())
+        Ok(())
+    }
+
+    fn handle_h3(&mut self, heading: &str, line_no: usize) -> Result<(), SpecParseError> {
+        match self.section {
+            Section::Functions | Section::Export { nested: true, .. } => {
+                if looks_like_export_sub(heading) {
+                    return Err(md_err(
+                        line_no,
+                        format!(
+                            "use '#### {heading}' for subsections inside '### fn(...)' under '## Functions'"
+                        ),
+                    ));
+                }
+                self.open_export_section(heading, line_no, true)
+            }
+            Section::Export {
+                idx, nested: false, ..
+            } => self.enter_export_sub(idx, false, heading, line_no, "###"),
+            _ => Err(md_err(
+                line_no,
+                "'###' heading must appear inside '## Functions' or a function '## ...' section",
+            )),
+        }
+    }
+
+    fn handle_h4(&mut self, heading: &str, line_no: usize) -> Result<(), SpecParseError> {
+        match self.section {
+            Section::Export {
+                idx, nested: true, ..
+            } => self.enter_export_sub(idx, true, heading, line_no, "####"),
+            _ => Err(md_err(
+                line_no,
+                "'####' subsection must appear inside a '### fn(...)' section under '## Functions'",
+            )),
+        }
+    }
+
+    fn enter_export_sub(
+        &mut self,
+        idx: usize,
+        nested: bool,
+        heading: &str,
+        line_no: usize,
+        hashes: &str,
+    ) -> Result<(), SpecParseError> {
+        let sub = if heading.eq_ignore_ascii_case("contracts") {
+            ExportSub::Contracts
+        } else if heading.eq_ignore_ascii_case("examples") {
+            ExportSub::Examples {
+                schema: None,
+                sep_seen: false,
+            }
         } else if heading.eq_ignore_ascii_case("case")
             || heading.to_ascii_lowercase().starts_with("case:")
             || heading.to_ascii_lowercase().starts_with("case ")
         {
             let param_count = self.exports[idx].params.len();
-            self.section = Section::Export {
-                idx,
-                sub: ExportSub::Case(Box::new(CaseBuilder::new(heading, line_no, param_count))),
-            };
-            Ok(())
+            ExportSub::Case(Box::new(CaseBuilder::new(heading, line_no, param_count)))
         } else if heading.eq_ignore_ascii_case("state machine")
             || heading.eq_ignore_ascii_case("state diagram")
             || heading.eq_ignore_ascii_case("fsm")
         {
-            self.section = Section::Export {
-                idx,
-                sub: ExportSub::StateMachine(Box::new(StateMachineBuilder::new(line_no))),
-            };
-            Ok(())
+            ExportSub::StateMachine(Box::new(StateMachineBuilder::new(line_no)))
         } else if is_sequence_heading(heading) {
-            self.section = Section::Export {
-                idx,
-                sub: ExportSub::Sequence(Box::new(SequenceBuilder::new(heading, line_no))),
-            };
-            Ok(())
+            ExportSub::Sequence(Box::new(SequenceBuilder::new(heading, line_no)))
         } else if heading.to_ascii_lowercase().starts_with("simulate") {
-            let sim = parse_simulate_heading(heading, line_no, &self.constants)?;
-            self.section = Section::Export {
-                idx,
-                sub: ExportSub::Simulate(sim),
-            };
-            Ok(())
+            ExportSub::Simulate(parse_simulate_heading(heading, line_no, &self.constants)?)
         } else if heading.to_ascii_lowercase().starts_with("fuzz") {
-            let fuzz = parse_fuzz_heading(heading, line_no, &self.constants)?;
-            self.section = Section::Export {
-                idx,
-                sub: ExportSub::Fuzz(fuzz),
-            };
-            Ok(())
+            ExportSub::Fuzz(parse_fuzz_heading(heading, line_no, &self.constants)?)
         } else {
-            Err(md_err(
+            return Err(md_err(
                 line_no,
                 format!(
-                    "unknown subsection '### {heading}'; expected '### Examples', '### Case', '### State Machine', '### Sequence', '### Simulate (...)', or '### Fuzz (...)'"
+                    "unknown subsection '{hashes} {heading}'; expected '{hashes} Examples', '{hashes} Case', '{hashes} State Machine', '{hashes} Sequence', '{hashes} Simulate (...)', or '{hashes} Fuzz (...)'"
                 ),
-            ))
-        }
+            ));
+        };
+        self.section = Section::Export { idx, nested, sub };
+        Ok(())
     }
 
     fn handle_body_line(&mut self, line: &str, line_no: usize) -> Result<(), SpecParseError> {
         match &mut self.section {
-            Section::Preamble | Section::Topology(_) => Ok(()),
+            Section::Preamble => {
+                if self.name.is_some() {
+                    self.doc_lines.push(line.to_owned());
+                }
+                Ok(())
+            }
+            Section::Functions | Section::Topology(_) => Ok(()),
             Section::Permissions => {
                 if let Some(bullet) = strip_bullet(line) {
                     apply_permission_bullet(
@@ -327,7 +400,7 @@ impl MdParser {
         line: &str,
         line_no: usize,
     ) -> Result<(), SpecParseError> {
-        let Section::Export { idx, sub } = &mut self.section else {
+        let Section::Export { idx, sub, .. } = &mut self.section else {
             return Ok(());
         };
         let exp = &mut self.exports[*idx];
@@ -335,6 +408,8 @@ impl MdParser {
             ExportSub::Contracts => {
                 if let Some(bullet) = strip_bullet(line) {
                     parse_contract_bullet(bullet, line_no, exp)?;
+                } else {
+                    append_doc_line(&mut exp.doc, line);
                 }
                 Ok(())
             }
@@ -406,18 +481,6 @@ impl MdParser {
             }
         }
     }
-}
-
-fn is_sequence_heading(heading: &str) -> bool {
-    heading.eq_ignore_ascii_case("sequence")
-        || heading.to_ascii_lowercase().starts_with("sequence:")
-        || heading.to_ascii_lowercase().starts_with("sequence ")
-}
-
-fn strip_bullet(line: &str) -> Option<&str> {
-    line.strip_prefix("- ")
-        .or_else(|| line.strip_prefix("* "))
-        .map(str::trim)
 }
 
 pub(crate) fn is_valid_namespace(s: &str) -> bool {

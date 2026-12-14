@@ -21,27 +21,49 @@ Allocates a linear-memory arena buffer of `n` elements, fills `1..=n`, and retur
 - Memory: <= 8 KB
 - Fuel: <= 60,000
 
-## `fill_and_sum(n: int) -> int`
+## Functions
+
+### `fill_and_sum(n: int) -> int`
+
+Allocates an `n`-element arena buffer, populates `1..=n`, and returns their arithmetic sum.
+
+- Param `n`: Number of elements to allocate and sum (`0..=1024`).
+
+#### Contracts
 - Given `0 <= n <= 1024`
 - Returns `>= 0`
 
-### Examples
+#### Examples
 | n | returns |
 | --- | --- |
 | 0 | 0 |
 | 10 | 55 |
 
-### Fuzz (25 runs, `n` from 0 to 1024)
+#### Fuzz (25 runs, `n` from 0 to 1024)
 - `fill_and_sum(n)` == `n * (n + 1) / 2`
 ```
 
 Key readability conveniences in `.trn.md`:
-- Explanatory prose paragraphs are ignored so design rationale can live right beside formal rules.
+- **Clear heading hierarchy & docstrings:** Top-level sections (`## Permissions`, `## Dependencies`, `## Constants`, `## Limits`, `## Functions`, `## Topology`) sit at `H2`, exported functions sit under `## Functions` at `H3` (`### \`fn(params...) -> ret\``), and per-function subsections (`#### Contracts`, `#### Examples`, `#### Case`, `#### State Machine`, `#### Simulate`, `#### Fuzz`) sit at `H4`. Prose paragraphs under `# <name>` and `### \`fn(...)\``, plus `- Param \`name\`: ...` bullets, are captured into the canonical `Spec` AST to generate Rustdoc-style API documentation (`terrane doc`) and `///` doc comments in exported `.wit` worlds (`terrane wit`). (Legacy flat `## \`fn(...)\`` + `### ...` specs remain accepted for backwards compatibility.)
 - `Only: alloc` (or `Only: none`, or `Only: async, clock, io, rng`) automatically allows listed capabilities (`alloc`, `io`, `clock`, `rng`, `async`) and denies everything else.
 - Type aliases: `int` (`i64`) and `float` (`f64`) alongside `i32`/`i64`/`f64`/`bool`/`unit`/`buf`.
 - Chained comparisons (`0 <= a <= max`) and return shorthand (`Returns >= 0` → `result >= 0`).
 - Human byte units (`B`, `KB`, `MB`) and comma/underscore-formatted numbers (`60,000`).
-- Standard Markdown tables under `### Examples` and readable ranges (`0..=1024` or `from 0 to 1024`) under `### Fuzz`.
+- Standard Markdown tables under `#### Examples` and readable ranges (`0..=1024` or `from 0 to 1024`) under `#### Fuzz`.
+
+### Generating Rustdoc-Style API Docs (`terrane doc`)
+
+Run `terrane doc` on any specs directory to emit a self-contained, searchable static HTML documentation site (including Plate indexes, effective `_policy.trn.md` ceilings, capability/budget badges, function signatures, prose docs, parameter tables, Z3 contracts, examples, and live Mermaid diagrams):
+
+```bash
+terrane doc specs -o ./api-docs
+```
+
+Every `.trn.md` spec also exports documented WebAssembly Interface Types (`/// ...` comments) via:
+
+```bash
+terrane wit specs/arena_sum.trn.md
+```
 
 ### Rich Typed `### Examples` Tables
 

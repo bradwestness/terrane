@@ -12,25 +12,35 @@ buffer, proved 100% bounds-safe by Z3.
 - Memory: <= 128 KB
 - Fuel: <= 10,000
 
-## `parse_tokens(toks: buf) -> buf`
+## Functions
 
-## `node_base(id: int) -> int`
+### `parse_tokens(toks: buf) -> buf`
+
+Parses a packed token buffer from `compiler/sexpr_lexer` into a flat-arena S-expression AST buffer.
+
+### `node_base(id: int) -> int`
+
+Returns the starting word offset in the flat AST buffer for node `id`.
+
+#### Contracts
 - Given `id >= 0`
 - Returns `result == 4 + id * 4`
 
-### Examples
+#### Examples
 | id | returns |
 | --- | --- |
 | 0 | 4 |
 | 1 | 8 |
 | 10 | 44 |
 
-### Fuzz (25 runs, `id` from 0 to 1000)
+#### Fuzz (25 runs, `id` from 0 to 1000)
 - `node_base(id)` == `4 + id * 4`
 
-## `token_kind(meta: int) -> int`
+### `token_kind(meta: int) -> int`
 
-### Examples
+Extracts the 8-bit token kind tag from a packed metadata word.
+
+#### Examples
 | meta | returns |
 | --- | --- |
 | 72057594306363393 | 1 |
