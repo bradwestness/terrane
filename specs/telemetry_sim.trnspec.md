@@ -24,3 +24,19 @@ Real-world side-effectful DST demo importing the `std` meta-plate (`std/alloc/ve
 | 0 | 0 |
 | 12 | 12 |
 | 50 | 50 |
+
+### Case: deterministic seed 42 telemetry log
+- `samples`: `5`
+- `seed`: `42`
+- `returns`: `5`
+- `stdout`:
+```text
+--- telemetry_sim ---
+samples=5
+bucket_0=1
+bucket_1=0
+bucket_2=3
+bucket_3=1
+elapsed_ms=10
+
+```

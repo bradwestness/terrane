@@ -16,10 +16,41 @@ built on zero-alloc `std/core/fmt` and virtualized `io.write_bytes`.
 
 ## `print(msg: bytes) -> unit`
 
+### Examples
+| msg | stdout |
+| --- | --- |
+| "" | "" |
+| "terrane" | "terrane" |
+
 ## `println(msg: bytes) -> unit`
+
+### Examples
+| msg | stdout |
+| --- | --- |
+| "" | "\n" |
+| "hello" | "hello\n" |
 
 ## `print_i64(v: int) -> unit`
 
+### Examples
+| v | stdout |
+| --- | --- |
+| 0 | "0" |
+| 42 | "42" |
+| -12345 | "-12345" |
+
 ## `println_i64(v: int) -> unit`
 
+### Examples
+| v | stdout |
+| --- | --- |
+| 0 | "0\n" |
+| -99 | "-99\n" |
+
 ## `print_kv(label: bytes, v: int) -> unit`
+
+### Examples
+| label | v | stdout |
+| --- | --- | --- |
+| "samples" | 12 | "samples=12\n" |
+| "delta" | -7 | "delta=-7\n" |
