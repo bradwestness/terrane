@@ -2,7 +2,7 @@
 //! prove cleanly with Z3, emit valid Wasm + Cranelift AOT, and run deterministically.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use terrane_check::check_module;
 use terrane_ir::{GraphStore, parse_module};
 use terrane_smt::{Z3Config, prove_module};
@@ -112,12 +112,22 @@ fn trnspec_files_verify_matching_examples() {
         ("arena_sum.trnspec.md", "arena_sum.trn"),
         ("hello_world.trnspec.md", "hello_world.trn"),
         ("geometry.trnspec.md", "geometry.trn"),
+        ("std_demo.trnspec.md", "std_demo.trn"),
     ] {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo");
+        let cfg = VerifyConfig {
+            plate_search_roots: vec![(root.join("specs"), root.to_path_buf())],
+            ..VerifyConfig::default()
+        };
         let spec_src = fs::read_to_string(spec_path(spec_file)).expect("read spec");
         let mod_src = fs::read_to_string(example_path(example_file)).expect("read example");
         let spec = parse_spec(&spec_src).expect("parse spec");
         let module = parse_module(&mod_src).expect("parse module");
-        let report = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+        let report = verify_module_against_spec(&spec, &module, &cfg);
         assert!(
             report.passed,
             "{spec_file} failed against {example_file}: {:?}",

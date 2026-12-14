@@ -195,6 +195,7 @@ impl OracleState {
                     ..Z3Config::default()
                 },
                 property_seed,
+                ..VerifyConfig::default()
             },
         );
         serde_json::to_value(report).map_err(|e| e.to_string())

@@ -1,0 +1,79 @@
+; Tier 1 standard library (`std/alloc/leb128`): Z3-proved unsigned & signed LEB128 encoders.
+(module std/alloc/leb128
+  ; Computes the exact unsigned LEB128 encoded byte length (1..=10) of non-negative `v_in`.
+  (fn uleb_len
+    (params (val v_in i64))
+    (eff)
+    (ens (and (ge result 1) (le result 10)))
+    (ret i64)
+    (body
+      (let_mut v v_in)
+      (if (lt v 0) (then (set v 0)))
+      (let_mut n 0)
+      (while
+        (inv (and (ge n 0) (le n 10)))
+        (lt n 10)
+        (set v (shr_u v 7))
+        (set n (add n 1))
+        (if (eq v 0) (then (break))))
+      (if (lt n 1) (then (ret 1)))
+      (ret n)))
+
+  ; Encodes non-negative `v_in` as unsigned LEB128 into a tightly sized `bytes` buffer.
+  (fn encode_uleb
+    (params (val v_in i64))
+    (eff alloc)
+    (ens (and (ge (len result) 1) (le (len result) 10)))
+    (ret bytes)
+    (body
+      (let tmp (alloc_bytes 10))
+      (let_mut v v_in)
+      (if (lt v 0) (then (set v 0)))
+      (let_mut n 0)
+      (while
+        (inv (and (ge n 0) (le n 10)))
+        (lt n 10)
+        (let low7 (band v 127))
+        (set v (shr_u v 7))
+        (if (eq v 0)
+          (then
+            (store_u8 tmp n low7)
+            (set n (add n 1))
+            (break))
+          (else
+            (store_u8 tmp n (bor low7 128))
+            (set n (add n 1)))))
+      (if (lt n 1) (then (set n 1)))
+      (let out (alloc_bytes n))
+      (copy_bytes out 0 tmp 0 n)
+      (ret out)))
+
+  ; Encodes signed 64-bit `v_in` as signed LEB128 into a tightly sized `bytes` buffer.
+  (fn encode_sleb
+    (params (val v_in i64))
+    (eff alloc)
+    (ens (and (ge (len result) 1) (le (len result) 10)))
+    (ret bytes)
+    (body
+      (let tmp (alloc_bytes 10))
+      (let_mut v v_in)
+      (let_mut n 0)
+      (while
+        (inv (and (ge n 0) (le n 10)))
+        (lt n 10)
+        (let low7 (band v 127))
+        (set v (shr v 7))
+        (let sign_bit (band low7 64))
+        (let done (or (and (eq v 0) (eq sign_bit 0)) (and (eq v -1) (ne sign_bit 0))))
+        (if done
+          (then
+            (store_u8 tmp n low7)
+            (set n (add n 1))
+            (break))
+          (else
+            (store_u8 tmp n (bor low7 128))
+            (set n (add n 1)))))
+      (if (lt n 1) (then (set n 1)))
+      (let out (alloc_bytes n))
+      (copy_bytes out 0 tmp 0 n)
+      (ret out))))

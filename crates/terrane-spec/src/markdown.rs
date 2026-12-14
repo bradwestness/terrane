@@ -4,9 +4,9 @@
 //! resource limits, `Given` / `Returns` contracts, Markdown example tables, and `### Fuzz`
 //! properties into the exact same canonical [`Spec`] AST used by `.trnspec`.
 
-use crate::ast::{Budget, CapabilityPolicy, ExportSpec, PropertyScenario, Scenario, Spec};
+use crate::ast::{Budget, CapabilityPolicy, DepSpec, ExportSpec, PropertyScenario, Scenario, Spec};
 use crate::markdown_helpers::{
-    apply_limit_bullet, apply_permission_bullet, md_err, parse_contract_bullet,
+    apply_limit_bullet, apply_permission_bullet, md_err, parse_contract_bullet, parse_dep_bullet,
     parse_export_heading,
 };
 use crate::markdown_scenarios::{
@@ -19,6 +19,7 @@ use std::collections::BTreeSet;
 enum Section {
     Preamble,
     Permissions,
+    Dependencies,
     Limits,
     Export { idx: usize, sub: ExportSub },
 }
@@ -33,10 +34,11 @@ enum ExportSub {
 struct MdParser {
     name: Option<String>,
     capabilities: CapabilityPolicy,
-    has_permissions: bool,
     has_only_permission: bool,
+    seen_sections: BTreeSet<&'static str>,
+    deps: Vec<DepSpec>,
+    seen_deps: BTreeSet<String>,
     budget: Budget,
-    has_limits: bool,
     seen_budget_fields: BTreeSet<&'static str>,
     exports: Vec<ExportSpec>,
     seen_exports: BTreeSet<String>,
@@ -50,10 +52,11 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     let mut parser = MdParser {
         name: None,
         capabilities: CapabilityPolicy::default(),
-        has_permissions: false,
         has_only_permission: false,
+        seen_sections: BTreeSet::new(),
+        deps: Vec::new(),
+        seen_deps: BTreeSet::new(),
         budget: Budget::default(),
-        has_limits: false,
         seen_budget_fields: BTreeSet::new(),
         exports: Vec::new(),
         seen_exports: BTreeSet::new(),
@@ -91,6 +94,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         name: spec_name,
         version: "v1".to_owned(),
         capabilities: parser.capabilities,
+        deps: parser.deps,
         exports: parser.exports,
         budget: parser.budget,
         scenarios: parser.scenarios,
@@ -131,19 +135,24 @@ impl MdParser {
         if heading.eq_ignore_ascii_case("permissions")
             || heading.eq_ignore_ascii_case("capabilities")
         {
-            if self.has_permissions {
+            if !self.seen_sections.insert("permissions") {
                 return Err(md_err(line_no, "duplicate '## Permissions' section"));
             }
-            self.has_permissions = true;
             self.section = Section::Permissions;
+        } else if heading.eq_ignore_ascii_case("dependencies")
+            || heading.eq_ignore_ascii_case("plates")
+        {
+            if !self.seen_sections.insert("dependencies") {
+                return Err(md_err(line_no, "duplicate '## Dependencies' section"));
+            }
+            self.section = Section::Dependencies;
         } else if heading.eq_ignore_ascii_case("limits")
             || heading.eq_ignore_ascii_case("budget")
             || heading.eq_ignore_ascii_case("budgets")
         {
-            if self.has_limits {
+            if !self.seen_sections.insert("limits") {
                 return Err(md_err(line_no, "duplicate '## Limits' section"));
             }
-            self.has_limits = true;
             self.section = Section::Limits;
         } else {
             let exp = parse_export_heading(heading, line_no)?;
@@ -207,6 +216,19 @@ impl MdParser {
                         &mut self.capabilities,
                         &mut self.has_only_permission,
                     )?;
+                }
+                Ok(())
+            }
+            Section::Dependencies => {
+                if let Some(bullet) = strip_bullet(line) {
+                    let dep = parse_dep_bullet(bullet, line_no)?;
+                    if !self.seen_deps.insert(dep.plate.clone()) {
+                        return Err(md_err(
+                            line_no,
+                            format!("duplicate dependency on plate '{}'", dep.plate),
+                        ));
+                    }
+                    self.deps.push(dep);
                 }
                 Ok(())
             }

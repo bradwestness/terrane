@@ -1,0 +1,86 @@
+; Tier 0 standard library (`std/core/utf8`): pure zero-allocation RFC 3629 UTF-8 validation & scanning.
+(module std/core/utf8
+  ; Returns true iff every byte in `src` is 7-bit ASCII (0x00..=0x7F).
+  (fn is_ascii
+    (params (ref src bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len src))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (lt i n)
+        (if (ge (load_u8 src i) 128)
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Validates RFC 3629 UTF-8 strictly (rejects overlongs, surrogates U+D800..U+DFFF, and > U+10FFFF).
+  (fn is_valid_utf8
+    (params (ref src bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len src))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (lt i n)
+        (let b0 (load_u8 src i))
+        (if (lt b0 128)
+          (then (set i (add i 1)))
+          (else
+            (if (and (ge b0 194) (le b0 223))
+              (then
+                (if (ge (add i 1) n) (then (ret false)))
+                (let b1 (load_u8 src (add i 1)))
+                (if (ne (band b1 192) 128) (then (ret false)))
+                (set i (add i 2)))
+              (else
+                (if (and (ge b0 224) (le b0 239))
+                  (then
+                    (if (ge (add i 2) n) (then (ret false)))
+                    (let b1 (load_u8 src (add i 1)))
+                    (let b2 (load_u8 src (add i 2)))
+                    (if (or (ne (band b1 192) 128) (ne (band b2 192) 128))
+                      (then (ret false)))
+                    (if (and (eq b0 224) (lt b1 160)) (then (ret false)))
+                    (if (and (eq b0 237) (ge b1 160)) (then (ret false)))
+                    (set i (add i 3)))
+                  (else
+                    (if (and (ge b0 240) (le b0 244))
+                      (then
+                        (if (ge (add i 3) n) (then (ret false)))
+                        (let b1 (load_u8 src (add i 1)))
+                        (let b2 (load_u8 src (add i 2)))
+                        (let b3 (load_u8 src (add i 3)))
+                        (if (or
+                          (ne (band b1 192) 128)
+                          (ne (band b2 192) 128)
+                          (ne (band b3 192) 128))
+                          (then (ret false)))
+                        (if (and (eq b0 240) (lt b1 144)) (then (ret false)))
+                        (if (and (eq b0 244) (ge b1 144)) (then (ret false)))
+                        (set i (add i 4)))
+                      (else (ret false))))))))))
+      (ret true)))
+
+  ; Counts UTF-8 codepoints (non-continuation bytes: `(b & 0xC0) != 0x80`).
+  (fn count_codepoints
+    (params (ref src bytes))
+    (eff)
+    (ens (and (ge result 0) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let_mut i 0)
+      (let_mut count 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge count 0) (le count i)))
+        (lt i n)
+        (let b (load_u8 src i))
+        (if (ne (band b 192) 128)
+          (then (set count (add count 1))))
+        (set i (add i 1)))
+      (ret count))))

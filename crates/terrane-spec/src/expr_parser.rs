@@ -229,7 +229,13 @@ impl Parser {
                             }
                         }
                         self.expect_kind(&TokenKind::RParen, "')'")?;
-                        Ok(Expr::Call { callee: s, args })
+                        if s == "len" && args.len() == 1 {
+                            Ok(Expr::BufLen {
+                                buf: Box::new(args.remove(0)),
+                            })
+                        } else {
+                            Ok(Expr::Call { callee: s, args })
+                        }
                     } else {
                         Ok(Expr::Var(s))
                     }

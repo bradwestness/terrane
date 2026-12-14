@@ -1,0 +1,50 @@
+; Tier 0 standard library (`std/core/hash`): pure zero-allocation deterministic hashing.
+(module std/core/hash
+  ; 53-bit positive polynomial rolling hash: h = (h * 131 + byte) & ((1 << 53) - 1)
+  (fn rolling53
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ens (and (ge result 0) (le result 9007199254740991)))
+    (ret i64)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (lt length 0) (gt (add start length) src_len))
+        (then (ret 0)))
+      (let_mut h 5381)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i length) (ge h 0) (le h 9007199254740991)))
+        (lt i length)
+        (let ch (load_u8 src (add start i)))
+        (set h (band (add (mul h 131) ch) 9007199254740991))
+        (set i (add i 1)))
+      (ret h)))
+
+  ; FNV-1a 64-bit hash (signed two's-complement i64 bit pattern).
+  (fn fnv1a64
+    (params (ref src bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len src))
+      (let_mut h -3750763034362895579)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (lt i n)
+        (let ch (load_u8 src i))
+        (set h (mul (bxor h ch) 1099511628211))
+        (set i (add i 1)))
+      (ret h)))
+
+  ; Deterministic integer hash mixer (non-negative 53-bit digest).
+  (fn mix53
+    (params (val x i64))
+    (eff)
+    (ens (and (ge result 0) (le result 9007199254740991)))
+    (ret i64)
+    (body
+      (let a (bxor x (shr_u x 30)))
+      (let b (mul a 1099511628211))
+      (let c (bxor b (shr_u b 27)))
+      (ret (band c 9007199254740991)))))

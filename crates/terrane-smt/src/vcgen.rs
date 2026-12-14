@@ -11,6 +11,17 @@ use terrane_ir::{Expr, Function, Module, Span, Stmt, StructDef, Type, format_exp
 /// Generates all SMT proof obligations for every function in `module`.
 #[must_use]
 pub fn generate_module_queries(module: &Module) -> Vec<SmtQuery> {
+    generate_subset_queries(module, None)
+}
+
+/// Generates SMT proof obligations for functions in `module` (all functions when `targets` is
+/// `None`, or only functions whose names appear in `targets` — using all other functions'
+/// `req`/`ens` contracts as modular summaries).
+#[must_use]
+pub fn generate_subset_queries(
+    module: &Module,
+    targets: Option<&BTreeSet<String>>,
+) -> Vec<SmtQuery> {
     let fns: BTreeMap<&str, &Function> = module
         .functions
         .iter()
@@ -23,6 +34,11 @@ pub fn generate_module_queries(module: &Module) -> Vec<SmtQuery> {
         .collect();
     let mut queries = Vec::new();
     for func in &module.functions {
+        if let Some(filter) = targets
+            && !filter.contains(&func.name)
+        {
+            continue;
+        }
         let mut ctx = VcContext::new(func, &fns, &structs);
         ctx.verify_function(func);
         queries.extend(ctx.queries);

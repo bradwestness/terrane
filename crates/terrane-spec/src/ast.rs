@@ -13,6 +13,9 @@ pub struct Spec {
     pub version: String,
     /// Least-privilege capability allow/deny policy.
     pub capabilities: CapabilityPolicy,
+    /// Capability-attenuated plate dependencies (e.g., `std (allow: alloc)`).
+    #[serde(default)]
+    pub deps: Vec<DepSpec>,
     /// Exported function signatures and Z3-checked contracts.
     pub exports: Vec<ExportSpec>,
     /// Hard bare-metal Wasm/fuel/arena ceilings.
@@ -30,6 +33,20 @@ pub struct CapabilityPolicy {
     pub allow: BTreeSet<Effect>,
     /// Explicitly denied capabilities.
     pub deny: BTreeSet<Effect>,
+}
+
+/// A capability-attenuated plate dependency declared in `## Dependencies` / `## Plates`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DepSpec {
+    /// Target plate namespace (e.g., `std`, `std/core`, `std/alloc`).
+    pub plate: String,
+    /// Optional BLAKE3 Merkle hash pin (hex prefix >= 8 chars or full 64-char digest).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    /// Optional capability attenuation ceiling (`allow: ...`).
+    /// Every transitively invoked function from this plate must stay within this set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow: Option<BTreeSet<Effect>>,
 }
 
 /// Typed parameter declaration in a `.trnspec` export signature.

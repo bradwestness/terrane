@@ -958,6 +958,7 @@ dependencies = [
 name = "terrane-spec"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "serde",
  "terrane-check",
  "terrane-ir",

@@ -2,12 +2,14 @@
 
 use crate::ast::{ExportSpec, Spec};
 use crate::eval::subst_vars;
+use crate::linker::resolve_and_link;
 use crate::scenarios::run_all_scenarios;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use terrane_check::check_module;
 use terrane_ir::Module;
-use terrane_smt::{ObligationStatus, Z3Config, prove_module};
+use terrane_smt::{ObligationStatus, Z3Config, prove_module, prove_module_subset};
 use terrane_wasm::emit_wasm;
 
 /// Configuration for running [`verify_module_against_spec`].
@@ -17,6 +19,8 @@ pub struct VerifyConfig {
     pub z3: Z3Config,
     /// Deterministic seed used to sample `property(seeds: N)` ranges.
     pub property_seed: u64,
+    /// `(specs_root, src_root)` search roots used to resolve `## Dependencies` plates.
+    pub plate_search_roots: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Default for VerifyConfig {
@@ -24,6 +28,7 @@ impl Default for VerifyConfig {
         Self {
             z3: Z3Config::default(),
             property_seed: 0x7E44_A4E0_0000_0001,
+            plate_search_roots: vec![(PathBuf::from("specs"), PathBuf::from("."))],
         }
     }
 }
@@ -74,30 +79,25 @@ pub fn verify_module_against_spec(
 ) -> VerifyReport {
     let mut failures = Vec::new();
 
+    // 0. Resolve & tree-shake any declared `## Dependencies` plates with capability attenuation.
+    let (effective_module, proof_targets) = if spec.deps.is_empty() {
+        (module.clone(), None)
+    } else {
+        match resolve_and_link(spec, module, &cfg.plate_search_roots) {
+            Ok(linked) => (linked.module, Some(linked.local_functions)),
+            Err(dep_failures) => return failed_report(spec, module, dep_failures),
+        }
+    };
+
     // 1. Static type / ownership / effect check.
-    let check = check_module(module);
-    if !check.ok {
-        for d in check.diagnostics {
-            failures.push(VerifyFailure {
-                stage: "check".to_owned(),
-                message: format!("[{}] {}: {}", d.code, d.function, d.message),
-                witness: None,
-            });
-        }
-        for h in check.holes {
-            failures.push(VerifyFailure {
-                stage: "check".to_owned(),
-                message: format!("unresolved typed hole '?{}' in '{}'", h.name, h.function),
-                witness: None,
-            });
-        }
-    }
+    let check_ok = run_static_check(&effective_module, &mut failures);
 
     // 2. Capability boundary gate.
-    check_capabilities(spec, module, &mut failures);
+    check_capabilities(spec, &effective_module, &mut failures);
 
     // 3. Export signatures & spec-authoritative contract overlay (prevents agent contract cheating).
-    let Some(contracted_module) = overlay_spec_contracts(spec, module, &mut failures) else {
+    let Some(contracted_module) = overlay_spec_contracts(spec, &effective_module, &mut failures)
+    else {
         return failed_report(spec, module, failures);
     };
 
@@ -113,11 +113,15 @@ pub fn verify_module_against_spec(
         return failed_report(spec, module, failures);
     }
 
-    // 4. Z3 SMT proof verification.
-    let (obligations_proved, obligations_total) =
-        run_proof_gate(&contracted_module, &cfg.z3, &mut failures);
+    // 4. Z3 SMT proof verification (modular over local functions when linked against verified plates).
+    let (obligations_proved, obligations_total) = run_proof_gate(
+        &contracted_module,
+        proof_targets.as_ref(),
+        &cfg.z3,
+        &mut failures,
+    );
 
-    if !check.ok {
+    if !check_ok {
         return VerifyReport {
             spec: spec.name.clone(),
             module: module.name.clone(),
@@ -133,7 +137,7 @@ pub fn verify_module_against_spec(
     }
 
     // 5. Wasm emission + binary size budget.
-    let wasm = match emit_wasm(module) {
+    let wasm = match emit_wasm(&effective_module) {
         Ok(bytes) => bytes,
         Err(e) => {
             failures.push(VerifyFailure {
@@ -184,6 +188,27 @@ pub fn verify_module_against_spec(
         peak_arena_bytes: metrics.peak_arena_bytes,
         failures,
     }
+}
+
+fn run_static_check(module: &Module, failures: &mut Vec<VerifyFailure>) -> bool {
+    let check = check_module(module);
+    if !check.ok {
+        for d in check.diagnostics {
+            failures.push(VerifyFailure {
+                stage: "check".to_owned(),
+                message: format!("[{}] {}: {}", d.code, d.function, d.message),
+                witness: None,
+            });
+        }
+        for h in check.holes {
+            failures.push(VerifyFailure {
+                stage: "check".to_owned(),
+                message: format!("unresolved typed hole '?{}' in '{}'", h.name, h.function),
+                witness: None,
+            });
+        }
+    }
+    check.ok
 }
 
 fn failed_report(spec: &Spec, module: &Module, failures: Vec<VerifyFailure>) -> VerifyReport {
@@ -364,10 +389,15 @@ fn matches_signature(
 
 fn run_proof_gate(
     module: &Module,
+    targets: Option<&BTreeSet<String>>,
     z3_cfg: &Z3Config,
     failures: &mut Vec<VerifyFailure>,
 ) -> (usize, usize) {
-    match prove_module(module, z3_cfg) {
+    let result = match targets {
+        Some(filter) => prove_module_subset(module, filter, z3_cfg),
+        None => prove_module(module, z3_cfg),
+    };
+    match result {
         Ok(report) => {
             for ob in report.obligations {
                 if ob.status != ObligationStatus::Proved {

@@ -78,11 +78,7 @@ impl VcContext<'_> {
             }
             Expr::BufLen { buf } => {
                 let b = self.encode_expr(buf, state, span, emit_checks);
-                state
-                    .buf_lens
-                    .get(&b)
-                    .cloned()
-                    .unwrap_or_else(|| self.fresh("buf_len", "Int"))
+                self.buf_len_sym(&b, state)
             }
             Expr::NewStruct { name, args } => {
                 self.encode_new_struct(name, args, state, span, emit_checks)
@@ -193,6 +189,17 @@ impl VcContext<'_> {
         "Int"
     }
 
+    pub(crate) fn buf_len_sym(&mut self, buf_smt: &str, state: &mut SymState) -> String {
+        if let Some(existing) = state.buf_lens.get(buf_smt) {
+            return existing.clone();
+        }
+        let len_sym = format!("len_{}", sanitize_ident(buf_smt));
+        self.declare_once(len_sym.clone(), "Int");
+        state.assumptions.push(format!("(>= {len_sym} 0)"));
+        state.buf_lens.insert(buf_smt.to_owned(), len_sym.clone());
+        len_sym
+    }
+
     pub(crate) fn walk_copy_bytes(
         &mut self,
         args: (&Expr, &Expr, &Expr, &Expr, &Expr),
@@ -205,16 +212,8 @@ impl VcContext<'_> {
         let src_smt = self.encode_expr(src, state, span, true);
         let src_off_smt = self.encode_expr(src_off, state, span, true);
         let cnt_smt = self.encode_expr(count, state, span, true);
-        let d_len = state
-            .buf_lens
-            .get(&dst_smt)
-            .cloned()
-            .unwrap_or_else(|| "0".to_owned());
-        let s_len = state
-            .buf_lens
-            .get(&src_smt)
-            .cloned()
-            .unwrap_or_else(|| "0".to_owned());
+        let d_len = self.buf_len_sym(&dst_smt, state);
+        let s_len = self.buf_len_sym(&src_smt, state);
         self.emit_obligation(
             "copy_bytes_bounds",
             "copy_bytes count >= 0".to_owned(),
@@ -311,9 +310,15 @@ impl VcContext<'_> {
             }
 
             sub_state.env.insert("result".to_owned(), ret_sym.clone());
+            if matches!(callee_fn.ret, Type::Buf | Type::Bytes) {
+                let _ = self.buf_len_sym(&ret_sym, &mut sub_state);
+            }
             for ens in &callee_fn.ensures {
                 let ens_smt = self.encode_expr(ens, &mut sub_state, span, false);
                 state.assumptions.push(ens_smt);
+            }
+            for (k, v) in sub_state.buf_lens {
+                state.buf_lens.entry(k).or_insert(v);
             }
         }
         ret_sym

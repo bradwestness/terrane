@@ -1,0 +1,41 @@
+; Demonstrates one-line meta-plate import (`std` bundling `std/core` + `std/alloc`)
+; with automatic call-graph tree-shaking, capability attenuation, and modular Z3 proofs.
+(module examples/std_demo
+  ; Frames `msg` between `prefix` and `suffix` using `std/alloc/byte_buf::concat_three`
+  ; and proves the exact combined byte length modularly against `std`'s spec contract.
+  (fn frame_message
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (eq (len result) (add (len msg) 2)))
+    (ret bytes)
+    (body
+      (ret (call std/alloc/byte_buf::concat_three "[" msg "]"))))
+
+  ; Encodes `v` as unsigned LEB128 via `std/alloc/leb128::encode_uleb` and returns its byte count (1..=10).
+  (fn encoded_uleb_size
+    (params (val v i64))
+    (eff alloc)
+    (ens (and (ge result 1) (le result 10)))
+    (ret i64)
+    (body
+      (let encoded (call std/alloc/leb128::encode_uleb v))
+      (ret (len encoded))))
+
+  ; Pure cross-plate call into `std/core/hash::mix53` (zero allocation!).
+  (fn salted_hash
+    (params (val x i64) (val salt i64))
+    (eff)
+    (ens (and (ge result 0) (le result 9007199254740991)))
+    (ret i64)
+    (body
+      (ret (call std/core/hash::mix53 (bxor x salt)))))
+
+  ; Validates UTF-8 & prefix using pure `std/core/utf8` and `std/core/slice`.
+  (fn is_terrane_utf8
+    (params (ref src bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (not (call std/core/utf8::is_valid_utf8 src))
+        (then (ret false)))
+      (ret (call std/core/slice::starts_with src "terrane:")))))
