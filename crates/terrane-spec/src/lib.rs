@@ -7,19 +7,29 @@ pub mod ast;
 mod eval;
 mod expr_parser;
 mod lexer;
+pub mod linker;
+mod linker_rewrite;
 pub mod markdown;
 mod markdown_helpers;
 mod markdown_scenarios;
 pub mod parser;
+pub mod plate;
 pub mod policy;
 mod scenarios;
 pub mod verify;
 pub mod wit;
 pub mod workspace;
 
-pub use ast::{Budget, CapabilityPolicy, ExportSpec, ParamSpec, PropertyScenario, Scenario, Spec};
+pub use ast::{
+    Budget, CapabilityPolicy, DepSpec, ExportSpec, ParamSpec, PropertyScenario, Scenario, Spec,
+};
+pub use linker::{LinkedProgram, resolve_and_link};
 pub use markdown::parse_markdown_spec;
 pub use parser::{SpecParseError, parse_trnspec};
+pub use plate::{
+    PLATE_FILENAME, PlateManifest, PlateMember, PlateSummary, ResolvedPlate, discover_plate,
+    load_plate, parse_plate_manifest,
+};
 pub use policy::{POLICY_FILENAME, POLICY_TRNSPEC_FILENAME, apply_policy_ceiling};
 pub use verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 pub use wit::export_wit;

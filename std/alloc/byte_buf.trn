@@ -1,0 +1,90 @@
+; Tier 1 standard library (`std/alloc/byte_buf`): growable struct-backed byte buffer using Wasm 2.0 `copy_bytes`.
+(module std/alloc/byte_buf
+  (struct ByteBuf
+    (field data bytes)
+    (field count i64))
+
+  ; Allocates a new `ByteBuf` with initial capacity `cap`.
+  (fn with_capacity
+    (params (val cap i64))
+    (eff alloc)
+    (req (ge cap 0))
+    (ret ByteBuf)
+    (body
+      (let data (alloc_bytes cap))
+      (ret (new ByteBuf data 0))))
+
+  ; Allocates a larger backing slice (>= `min_cap`) and bulk-copies `used` live bytes via `copy_bytes`.
+  (fn grow_slice
+    (params (ref old bytes) (val used i64) (val min_cap i64))
+    (eff alloc)
+    (req (and (ge used 0) (le used (len old)) (ge min_cap used)))
+    (ens (ge (len result) min_cap))
+    (ret bytes)
+    (body
+      (let doubled (mul (len old) 2))
+      (let_mut next_cap (select (gt doubled 16) doubled 16))
+      (if (lt next_cap min_cap)
+        (then (set next_cap min_cap)))
+      (let next (alloc_bytes next_cap))
+      (copy_bytes next 0 old 0 used)
+      (ret next)))
+
+  ; Appends `src` into `buf` (auto-growing backing storage if needed via `copy_bytes`) and returns new length.
+  (fn append_bytes
+    (params (mut b ByteBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (eq result (add (get b count) 0)))
+    (ret i64)
+    (body
+      (let used (get b count))
+      (let add_len (len src))
+      (let need (add used add_len))
+      (let cur (get b data))
+      (if (gt need (len cur))
+        (then
+          (let grown (call grow_slice cur used need))
+          (copy_bytes grown used src 0 add_len)
+          (set_field b data grown)
+          (set_field b count need)
+          (ret need))
+        (else
+          (copy_bytes cur used src 0 add_len)
+          (set_field b count need)
+          (ret need)))))
+
+  ; Concatenates three byte slices into one tightly sized `bytes` buffer using `ByteBuf` + `copy_bytes`.
+  (fn concat_three
+    (params (ref a bytes) (ref b bytes) (ref c bytes))
+    (eff alloc)
+    (ens (eq (len result) (add (add (len a) (len b)) (len c))))
+    (ret bytes)
+    (body
+      (let la (len a))
+      (let lb (len b))
+      (let lc (len c))
+      (let total (add (add la lb) lc))
+      (let out (alloc_bytes total))
+      (copy_bytes out 0 a 0 la)
+      (copy_bytes out la b 0 lb)
+      (copy_bytes out (add la lb) c 0 lc)
+      (ret out)))
+
+  ; Allocates `count` copies of `byte` (0..=255) in a fresh `bytes` buffer.
+  (fn repeat_byte
+    (params (val byte i64) (val count i64))
+    (eff alloc)
+    (req (and (ge count 0) (le count 65536)))
+    (ens (eq (len result) count))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes count))
+      (let bval (band byte 255))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i count)))
+        (lt i count)
+        (store_u8 out i bval)
+        (set i (add i 1)))
+      (ret out))))

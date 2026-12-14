@@ -9,7 +9,7 @@ mod solver;
 mod vcgen;
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use terrane_ir::{Module, Span};
 use thiserror::Error;
 
@@ -82,6 +82,17 @@ pub struct ProofReport {
 /// Generates and verifies all SMT proof obligations for `module` using Z3.
 pub fn prove_module(module: &Module, config: &Z3Config) -> Result<ProofReport, SmtError> {
     let queries = vcgen::generate_module_queries(module);
+    prove_queries(&module.name, queries, config)
+}
+
+/// Modularly verifies only `target_functions` inside `module` (e.g., consumer functions in a
+/// linked module), relying on imported functions' `req`/`ens` contracts as verified summaries.
+pub fn prove_module_subset(
+    module: &Module,
+    target_functions: &BTreeSet<String>,
+    config: &Z3Config,
+) -> Result<ProofReport, SmtError> {
+    let queries = vcgen::generate_subset_queries(module, Some(target_functions));
     prove_queries(&module.name, queries, config)
 }
 

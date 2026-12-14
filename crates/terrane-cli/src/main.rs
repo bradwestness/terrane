@@ -1,10 +1,12 @@
 //! `terrane` CLI and JSON-RPC 2.0 MCP compiler oracle server.
 
 mod mcp;
+mod plate_cmd;
 mod self_host_cmd;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use plate_cmd::{PlateAction, cmd_plate};
 use self_host_cmd::{
     cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse, cmd_prove_self_hosted,
 };
@@ -135,6 +137,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect or verify Terrane **Plates** (`_plate.trnspec.md` packages & meta-packages).
+    Plate {
+        #[command(subcommand)]
+        action: PlateAction,
+    },
     /// Start the JSON-RPC 2.0 stdio MCP compiler oracle server for AI coding agents.
     Mcp,
 }
@@ -196,6 +203,7 @@ fn main() -> Result<()> {
         Command::Wit { spec } => cmd_wit(&spec),
         Command::Lex { file, json } => cmd_lex(&file, json),
         Command::Parse { file, json } => cmd_parse(&file, json),
+        Command::Plate { action } => cmd_plate(action),
         Command::Mcp => mcp::serve_stdio(),
     }
 }
@@ -368,6 +376,7 @@ fn cmd_verify(spec_path: &Path, file: &Path, json: bool, z3: String, seed: u64) 
             ..Z3Config::default()
         },
         property_seed: seed,
+        ..VerifyConfig::default()
     };
     if spec_path.is_dir() || file.is_dir() {
         if !spec_path.is_dir() || !file.is_dir() {

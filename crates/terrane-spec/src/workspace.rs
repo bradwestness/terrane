@@ -3,6 +3,7 @@
 
 use crate::ast::Spec;
 use crate::parse_spec;
+use crate::plate::PLATE_FILENAME;
 use crate::policy::{POLICY_FILENAME, POLICY_TRNSPEC_FILENAME, apply_policy_ceiling};
 use crate::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use serde::{Deserialize, Serialize};
@@ -379,7 +380,7 @@ fn is_spec_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    if name == POLICY_FILENAME || name == POLICY_TRNSPEC_FILENAME {
+    if name == POLICY_FILENAME || name == POLICY_TRNSPEC_FILENAME || name == PLATE_FILENAME {
         return false;
     }
     name.ends_with(".trnspec.md") || name.ends_with(".trnspec")

@@ -1,0 +1,53 @@
+; Tier 0 standard library (`std/core/slice`): pure zero-allocation byte slice comparison & search.
+(module std/core/slice
+  ; Returns true iff `a` and `b` have identical lengths and byte contents.
+  (fn bytes_eq
+    (params (ref a bytes) (ref b bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let la (len a))
+      (if (ne la (len b)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i la)))
+        (lt i la)
+        (if (ne (load_u8 a i) (load_u8 b i))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Returns true iff `haystack` starts with `prefix`.
+  (fn starts_with
+    (params (ref haystack bytes) (ref prefix bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let lp (len prefix))
+      (if (gt lp (len haystack)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i lp)))
+        (lt i lp)
+        (if (ne (load_u8 haystack i) (load_u8 prefix i))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Finds the first index of `needle` (0..=255) in `src`, or returns -1 if absent.
+  (fn find_byte
+    (params (ref src bytes) (val needle i64))
+    (eff)
+    (ens (and (ge result -1) (lt result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let target (band needle 255))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (lt i n)
+        (if (eq (load_u8 src i) target)
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1))))

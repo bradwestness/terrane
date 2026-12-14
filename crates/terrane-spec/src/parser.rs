@@ -187,12 +187,12 @@ impl Parser {
             name,
             version,
             capabilities,
+            deps: Vec::new(),
             exports,
             budget,
             scenarios,
         })
     }
-
     fn parse_capabilities(&mut self) -> Result<CapabilityPolicy, SpecParseError> {
         self.expect_kind(&TokenKind::LBrace, "'{'")?;
         let mut policy = CapabilityPolicy::default();

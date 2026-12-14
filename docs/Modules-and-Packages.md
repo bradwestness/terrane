@@ -1,8 +1,17 @@
-# Modules & Packages Architecture
+# Modules & Plates Architecture
 
-Terrane avoids traditional package-manager failure modes (`node_modules` bloat, mutable semver diamond conflicts, arbitrary `build.rs` supply-chain execution, and fragile file-path refactors) by combining its **BLAKE3 content-addressed graph**, **`.trnspec` capability contracts**, and the **WebAssembly Component Model**.
+Terrane avoids traditional package-manager failure modes (`node_modules` bloat, mutable semver diamond conflicts, arbitrary `build.rs` supply-chain execution, and capability laundering) by combining **Plates** (capability-bounded package & meta-package bundles), its **BLAKE3 content-addressed graph**, **`.trnspec.md` capability contracts**, and the **WebAssembly Component Model**.
 
-> Just like geological *terranes* accrete onto a continent along explicit fault boundaries, Terrane packages are isolated, capability-capped Wasm Components that compose along typed `.trnspec` / `.wit` interfaces.
+> Just like geological *terranes* and tectonic **plates** accrete along explicit fault boundaries, Terrane **Plates** are capability-bounded, BLAKE3-Merkle-pinned bundles of verified modules that compose along typed `.trnspec.md` / `.wit` interfaces.
+
+### Glossary
+
+| Term | File / CLI | Meaning |
+| :--- | :--- | :--- |
+| **Module** | `foo.trn` + `foo.trnspec.md` | Single verified implementation + human-audited boundary spec |
+| **Plate** | `_plate.trnspec.md` / `terrane plate` | Capability-bounded package **or** recursive meta-package bundling sub-plates |
+| **Policy** | `_policy.trnspec.md` | Directory-wide monotonic capability and resource ceiling |
+| **Dependency** | `## Dependencies` | Capability-attenuated plate import with optional `blake3:` Merkle pin |
 
 ---
 
@@ -32,32 +41,62 @@ Inside a project, humans organize specs and implementations by **convention-over
 
 ---
 
-## 2. Cross-Package Dependencies: Proof-Carrying Wasm Components
+## 2. Plates & Meta-Plates (`_plate.trnspec.md`) — Shipped!
 
-A published Terrane package is a **content-addressed, pre-verified artifact** rather than a tarball of raw source code with build scripts:
+Instead of forcing consumers to import dozens of individual `.wasm` files, Terrane groups verified modules into **Plates**—and a plate can recursively bundle sub-plates via `## Includes` (a **meta-plate**):
 
-1. **Boundary Spec (`.trnspec` + `.wit`):** Exported types, capability requirements, and `requires`/`ensures` contracts used directly by callers' Z3 proofs.
-2. **Compiled Component (`.wasm`):** Validated, zero-GC WebAssembly Component binary.
-3. **Content Hash (`#blake3`):** Cryptographic pin covering both the boundary spec and compiled component.
+```markdown
+# std
 
-Dependencies are declared with explicit **capability attenuation** (non-YAML syntax inside `.trnspec` or a workspace manifest):
+Terrane standard library meta-plate bundling pure zero-allocation primitives (`std/core`)
+and growable linear-memory arena containers (`std/alloc`).
 
-```rust
-deps {
-  // Pure crypto — physically cannot touch io, clock, rng, or network
-  blake3: "ghcr.io/terrane/blake3#9f2c8a11"  allow: []
+## Permissions
+- Only: `alloc`
 
-  // Local parser component — bump-allocated linear memory only, zero host I/O
-  sexpr:  "./pkgs/sexpr#4b11e02d"            allow: [alloc]
-}
+## Includes
+- `std/core`
+- `std/alloc`
 ```
 
-### Architectural Properties
+Every resolved plate has a deterministic **BLAKE3 Merkle root** computed over the sorted `(namespace, spec_hash, module_hash)` of every transitively included module:
 
-- **Least-Privilege Supply-Chain Security:** A dependency (and everything inside it) literally cannot access the filesystem, network, clock, or RNG unless the consumer explicitly delegates that capability in `allow: [...]`.
-- **Zero-Context Consumption for Agents:** An AI coding agent calling `sexpr` never needs to read `sexpr`'s implementation body—only its compact `.trnspec` contract summary, which Z3 enforces automatically at every call site.
-- **No Diamond Dependency Hell:** Wasm Components maintain isolated linear memories and communicate strictly across typed WIT interfaces. If package `A` depends on `util#1111` and package `B` depends on `util#2222`, both compose side by side with zero symbol collisions.
-- **Single-Binary Composition:** Standard WebAssembly composition (`wac` / `wasm-compose`) links all component dependencies into one self-contained `.wasm` binary, which Cranelift AOT compiles into a single native artifact.
+```bash
+# Inspect a plate or meta-plate (sub-plates, members, capability ceiling, BLAKE3 Merkle root)
+terrane plate inspect std
+
+# Verify every module and policy ceiling inside a plate
+terrane plate verify std
+```
+
+### Importing Plates with Capability Attenuation (`## Dependencies`)
+
+A consumer imports an entire plate or meta-plate in one line, optionally pinning its BLAKE3 Merkle root and clamping the capabilities it is willing to delegate (`allow: ...`):
+
+```markdown
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std` (`blake3:361281f7c68f`, allow: `alloc`)
+```
+
+- **Static Capability Attenuation:** Even though the `std` meta-plate includes both `std/core` (`Only: none`) and `std/alloc` (`Only: alloc`), importing `- \`std\` (allow: none)` lets a module call pure `std/core/hash::mix53` or `std/core/utf8::is_valid_utf8` while **statically rejecting** any call into `std/alloc` at verification time (`dependencies` gate).
+- **Automatic Call-Graph Tree-Shaking:** `terrane-spec::linker` performs a deterministic BFS from the consumer's functions and links **only** the transitively reachable dependency functions & structs (for example, `examples/std_demo.trn` imports all of `std` yet strips 12 unused functions to emit a `1,595 B` `.wasm` binary).
+- **Modular Z3 Verification:** Consumer functions are proved against imported modules' audited `.trnspec.md` `requires`/`ensures` contracts without re-proving the plate's internal implementations.
+- **BLAKE3 Merkle Pinning:** Any drift or tampering inside any module of a pinned plate changes its Merkle root and immediately fails verification.
+
+### Standard Library Meta-Plate (`std`)
+
+Terrane ships its first verified meta-plate at `std/` + `specs/std/` (**96/96 Z3 proofs** across 5 modules):
+
+- **`std/core`** (`Only: none` — strictly pure, zero allocation):
+  - `std/core/hash` (`rolling53`, `fnv1a64`, `mix53`)
+  - `std/core/utf8` (`is_ascii`, `is_valid_utf8`, `count_codepoints`)
+  - `std/core/slice` (`bytes_eq`, `starts_with`, `find_byte`)
+- **`std/alloc`** (`Only: alloc` — growable structs & Wasm 2.0 `copy_bytes`):
+  - `std/alloc/byte_buf` (`ByteBuf`, `with_capacity`, `grow_slice`, `append_bytes`, `concat_three`, `repeat_byte`)
+  - `std/alloc/leb128` (`uleb_len`, `encode_uleb`, `encode_sleb`)
 
 ---
 
@@ -85,6 +124,6 @@ The package model is also Terrane's incremental self-hosting blueprint—each co
 
 ## Staged Implementation Plan
 
-1. **Local Multi-Module `deps { ... }`:** Support local path + BLAKE3-pinned dependencies between `.trn` modules with strict capability attenuation and cross-module Z3 `requires`/`ensures` checking.
-2. **Component Composition:** Link pre-compiled `.wasm` components + `.trnspec` boundaries via WIT / `wasm-compose`.
-3. **OCI Registry Fetch & Lockfile:** Pull hash-pinned Wasm Components from OCI registries (`ghcr.io`) with deterministic local caching.
+1. **Local Multi-Module Plates & `std` Meta-Plate:** **Shipped** (`_plate.trnspec.md`, `## Dependencies`, BLAKE3 Merkle pinning, capability attenuation, call-graph tree-shaking, modular Z3 proofs, `terrane plate inspect/verify`, and `std` bundling `std/core` + `std/alloc`).
+2. **Component Composition:** Link pre-compiled polyglot `.wasm` components + `.trnspec.md` boundaries via WIT / `wasm-compose` (zero diamond-dependency conflicts).
+3. **OCI Registry Fetch & Lockfile:** Pull hash-pinned Plates and Wasm Components from OCI registries (`ghcr.io` / `wkg`) with deterministic local caching.
