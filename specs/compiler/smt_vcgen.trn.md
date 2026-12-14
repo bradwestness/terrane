@@ -1,10 +1,6 @@
 # compiler/smt_vcgen
 
-Stage 2B self-hosted component: SMT-LIB2 Verification Condition (VC) generator written in
-Terrane itself (supporting `const`, `0x` hex literals, structs, enums, `make`/`is`/`tag`,
-and exhaustive `match`). Consumes `(src: bytes, ast: buf)` from
-`compiler/sexpr_lexer` -> `compiler/sexpr_parser` and emits self-contained UTF-8 SMT-LIB2
-proof obligation scripts (`;@@QUERY ...`), proved 100% bounds-safe by Z3.
+SMT-LIB2 Verification Condition (VC) generator supporting `const` declarations, hexadecimal literals, structs, enums (`make`/`is`/`tag`), and exhaustive `match`. Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits self-contained UTF-8 SMT-LIB2 proof obligation scripts (`;@@QUERY ...`).
 
 ## Permissions
 - Only: `alloc`

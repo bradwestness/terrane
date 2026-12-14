@@ -1,6 +1,6 @@
 # std/core
 
-Tier 0 capability ceiling: strictly pure — zero allocation, zero I/O, zero ambient authority.
+Capability ceiling for `std/core`: strictly pure — zero allocation, zero I/O, zero ambient authority.
 
 ## Permissions
 - Only: none

@@ -1,6 +1,6 @@
 # std/sim
 
-Tier 2 simulation ceiling: arena allocation + deterministic PRNG only (zero I/O, zero wall clock).
+Capability ceiling for `std/sim`: arena allocation and deterministic PRNG only (zero I/O, zero wall clock).
 
 ## Permissions
 - Only: `alloc, rng`

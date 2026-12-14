@@ -1,10 +1,6 @@
 # compiler/wasm_emit
 
-Stage 2A self-hosted component: direct WebAssembly 1.0/2.0 binary encoder written in Terrane
-itself (supporting `const`, `0x` hex literals, structs, bulk `memory.copy`, dynamic
-`memory.grow`, unit & payload enums, and nested exhaustive `match`). Consumes
-`(src: bytes, ast: buf)` from `compiler/sexpr_lexer` -> `compiler/sexpr_parser` and emits a
-validated `.wasm` binary (`bytes`), proved 100% bounds-safe by Z3.
+Direct WebAssembly 1.0/2.0 binary encoder supporting `const` declarations, hexadecimal literals, structs, bulk `memory.copy`, dynamic `memory.grow`, unit and payload enums, and nested exhaustive `match`. Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits a validated `.wasm` binary (`bytes`).
 
 ## Permissions
 - Only: `alloc`

@@ -1,6 +1,6 @@
 # std/io
 
-Tier 2 capability ceiling: `alloc` and `io` only (no clock or RNG).
+Capability ceiling for `std/io`: `alloc` and `io` only (no clock or RNG).
 
 ## Permissions
 - Only: `alloc, io`

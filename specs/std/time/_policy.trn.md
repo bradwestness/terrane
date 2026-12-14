@@ -1,6 +1,6 @@
 # std/time
 
-Tier 2 capability ceiling: `clock` only (zero allocation, zero I/O, zero RNG).
+Capability ceiling for `std/time`: `clock` only (zero allocation, zero I/O, zero RNG).
 
 ## Permissions
 - Only: `clock`

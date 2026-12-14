@@ -1,6 +1,6 @@
 # std/alloc
 
-Tier 1 capability ceiling: linear-memory `alloc` only (no I/O, clock, or RNG).
+Capability ceiling for `std/alloc`: linear-memory `alloc` only (no I/O, clock, or RNG).
 
 ## Permissions
 - Only: `alloc`
