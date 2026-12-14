@@ -1,0 +1,250 @@
+//! Embedded fixed-point self-hosted WebAssembly compiler seeds (`compiler/bootstrap/*.wasm`)
+//! and high-level compilation / VC-generation entry points backed exclusively by Terrane's
+//! own `.wasm` compiler passes (zero Stage-0 Rust compiler logic).
+
+use crate::runtime::RuntimeError;
+use crate::self_host_check::{SelfHostCheckOutput, check_module_with_wasm};
+use crate::self_host_emit::emit_module_with_wasm;
+use crate::self_host_orch::SelfHostPipeline;
+use crate::self_host_smt::{SelfHostVcOutput, generate_vcs_with_wasm};
+use std::collections::BTreeSet;
+use terrane_ir::{Module, format_module};
+use thiserror::Error;
+
+/// Fixed-point bootstrap `.wasm` for `compiler/sexpr_lexer.trn`.
+pub const BOOTSTRAP_LEXER_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/sexpr_lexer.wasm");
+/// Fixed-point bootstrap `.wasm` for `compiler/sexpr_parser.trn`.
+pub const BOOTSTRAP_PARSER_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/sexpr_parser.wasm");
+/// Fixed-point bootstrap `.wasm` for `compiler/ir_checker.trn`.
+pub const BOOTSTRAP_CHECKER_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/ir_checker.wasm");
+/// Fixed-point bootstrap `.wasm` for `compiler/smt_vcgen.trn`.
+pub const BOOTSTRAP_VCGEN_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/smt_vcgen.wasm");
+/// Fixed-point bootstrap `.wasm` for `compiler/wasm_emit.trn`.
+pub const BOOTSTRAP_EMITTER_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/wasm_emit.wasm");
+/// Fixed-point bootstrap `.wasm` for `compiler/spec_parser.trn`.
+pub const BOOTSTRAP_SPEC_PARSER_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/spec_parser.wasm");
+/// Fixed-point bootstrap `.wasm` for `compiler/plate_linker.trn`.
+pub const BOOTSTRAP_PLATE_LINKER_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/plate_linker.wasm");
+/// Fixed-point bootstrap `.wasm` for `compiler/orchestrator.trn`.
+pub const BOOTSTRAP_ORCHESTRATOR_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/orchestrator.wasm");
+
+/// All 8 embedded fixed-point bootstrap passes in canonical pipeline order.
+pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 8] = [
+    ("sexpr_lexer", BOOTSTRAP_LEXER_WASM),
+    ("sexpr_parser", BOOTSTRAP_PARSER_WASM),
+    ("ir_checker", BOOTSTRAP_CHECKER_WASM),
+    ("smt_vcgen", BOOTSTRAP_VCGEN_WASM),
+    ("wasm_emit", BOOTSTRAP_EMITTER_WASM),
+    ("spec_parser", BOOTSTRAP_SPEC_PARSER_WASM),
+    ("plate_linker", BOOTSTRAP_PLATE_LINKER_WASM),
+    ("orchestrator", BOOTSTRAP_ORCHESTRATOR_WASM),
+];
+
+/// Errors encountered during self-hosted WebAssembly emission or export filtering.
+#[derive(Debug, Error)]
+pub enum EmitError {
+    /// Self-hosted compiler pipeline failed at runtime.
+    #[error("self-hosted Wasm emission failed: {0}")]
+    Runtime(#[from] RuntimeError),
+    /// Emitted or export-filtered WebAssembly failed `wasmparser` validation.
+    #[error("emitted WebAssembly failed validation: {0}")]
+    ValidationFailed(String),
+}
+
+/// Builds a [`SelfHostPipeline`] backed by the 8 embedded fixed-point bootstrap seeds.
+#[must_use]
+pub fn bootstrap_pipeline() -> SelfHostPipeline {
+    SelfHostPipeline {
+        lexer_wasm: BOOTSTRAP_LEXER_WASM.to_vec(),
+        parser_wasm: BOOTSTRAP_PARSER_WASM.to_vec(),
+        checker_wasm: BOOTSTRAP_CHECKER_WASM.to_vec(),
+        vcgen_wasm: BOOTSTRAP_VCGEN_WASM.to_vec(),
+        emitter_wasm: BOOTSTRAP_EMITTER_WASM.to_vec(),
+        spec_parser_wasm: BOOTSTRAP_SPEC_PARSER_WASM.to_vec(),
+        plate_linker_wasm: BOOTSTRAP_PLATE_LINKER_WASM.to_vec(),
+        orchestrator_wasm: BOOTSTRAP_ORCHESTRATOR_WASM.to_vec(),
+    }
+}
+
+/// Runs the embedded self-hosted 3-pass checker (`sexpr_lexer` → `sexpr_parser` → `ir_checker`).
+pub fn check_source_self_hosted(source: &str) -> Result<SelfHostCheckOutput, RuntimeError> {
+    check_module_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_CHECKER_WASM,
+        source,
+    )
+}
+
+/// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` using the embedded `smt_vcgen.wasm`.
+pub fn generate_vcs_for_source(source: &str) -> Result<SelfHostVcOutput, RuntimeError> {
+    generate_vcs_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_VCGEN_WASM,
+        source,
+    )
+}
+
+/// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle via `smt_vcgen.wasm`.
+pub fn generate_vcs_for_module(module: &Module) -> Result<SelfHostVcOutput, RuntimeError> {
+    let source = format_module(module);
+    generate_vcs_for_source(&source)
+}
+
+/// Compiles `module` into a validated `.wasm` binary using Terrane's embedded self-hosted
+/// `wasm_emit.wasm` compiler, exporting every function in `module`.
+pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
+    emit_wasm_with_exports(module, None)
+}
+
+/// Compiles `module` into a validated `.wasm` binary using Terrane's embedded self-hosted
+/// `wasm_emit.wasm` compiler.
+///
+/// When `public_exports` is `Some(allow)`, only function exports whose names appear in `allow`
+/// remain in the WebAssembly Export Section (non-function exports such as `memory` and
+/// `__arena_ptr` are always preserved).
+pub fn emit_wasm_with_exports(
+    module: &Module,
+    public_exports: Option<&BTreeSet<String>>,
+) -> Result<Vec<u8>, EmitError> {
+    let source = format_module(module);
+    let emitted = emit_module_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_EMITTER_WASM,
+        &source,
+    )?;
+    match public_exports {
+        None => Ok(emitted.wasm_bytes),
+        Some(allowed) => filter_wasm_func_exports(&emitted.wasm_bytes, allowed),
+    }
+}
+
+/// Filters function exports (kind `0x00`) in a validated WebAssembly 1.0 module's Export Section
+/// (section ID `7`) while preserving all non-function exports (`memory`, `__arena_ptr`, etc.).
+fn filter_wasm_func_exports(
+    wasm: &[u8],
+    allowed_funcs: &BTreeSet<String>,
+) -> Result<Vec<u8>, EmitError> {
+    if wasm.len() < 8 || &wasm[..4] != b"\0asm" {
+        return Err(EmitError::ValidationFailed(
+            "invalid WebAssembly header".to_owned(),
+        ));
+    }
+
+    let mut out = Vec::with_capacity(wasm.len());
+    out.extend_from_slice(&wasm[..8]);
+    let mut pos = 8usize;
+
+    while pos < wasm.len() {
+        let sec_start = pos;
+        let sec_id = wasm[pos];
+        pos += 1;
+        let sec_len = read_uleb128(wasm, &mut pos)? as usize;
+        let payload_end = pos
+            .checked_add(sec_len)
+            .filter(|&e| e <= wasm.len())
+            .ok_or_else(|| EmitError::ValidationFailed("truncated Wasm section".to_owned()))?;
+
+        if sec_id != 7 {
+            out.extend_from_slice(&wasm[sec_start..payload_end]);
+            pos = payload_end;
+            continue;
+        }
+
+        let kept = collect_kept_exports(&wasm[pos..payload_end], allowed_funcs)?;
+        if !kept.is_empty() {
+            let mut payload = Vec::new();
+            write_uleb128(&mut payload, u32::try_from(kept.len()).unwrap_or(u32::MAX));
+            for raw_entry in kept {
+                payload.extend_from_slice(raw_entry);
+            }
+            out.push(7);
+            write_uleb128(&mut out, u32::try_from(payload.len()).unwrap_or(u32::MAX));
+            out.extend_from_slice(&payload);
+        }
+        pos = payload_end;
+    }
+
+    wasmparser::Validator::new()
+        .validate_all(&out)
+        .map_err(|e| EmitError::ValidationFailed(e.to_string()))?;
+    Ok(out)
+}
+
+fn collect_kept_exports<'a>(
+    section: &'a [u8],
+    allowed_funcs: &BTreeSet<String>,
+) -> Result<Vec<&'a [u8]>, EmitError> {
+    let mut pos = 0usize;
+    let count = read_uleb128(section, &mut pos)?;
+    let mut kept = Vec::with_capacity(count as usize);
+
+    for _ in 0..count {
+        let entry_start = pos;
+        let name_len = read_uleb128(section, &mut pos)? as usize;
+        let name_end = pos
+            .checked_add(name_len)
+            .filter(|&e| e <= section.len())
+            .ok_or_else(|| EmitError::ValidationFailed("truncated export name".to_owned()))?;
+        let name = std::str::from_utf8(&section[pos..name_end])
+            .map_err(|e| EmitError::ValidationFailed(e.to_string()))?;
+        pos = name_end;
+
+        let kind = *section
+            .get(pos)
+            .ok_or_else(|| EmitError::ValidationFailed("truncated export kind".to_owned()))?;
+        pos += 1;
+        let _index = read_uleb128(section, &mut pos)?;
+
+        if kind != 0x00 || allowed_funcs.contains(name) {
+            kept.push(&section[entry_start..pos]);
+        }
+    }
+
+    Ok(kept)
+}
+
+fn read_uleb128(bytes: &[u8], pos: &mut usize) -> Result<u32, EmitError> {
+    let mut result = 0u32;
+    let mut shift = 0u32;
+    loop {
+        let byte = *bytes
+            .get(*pos)
+            .ok_or_else(|| EmitError::ValidationFailed("truncated LEB128 integer".to_owned()))?;
+        *pos += 1;
+        result |= u32::from(byte & 0x7F) << shift;
+        if (byte & 0x80) == 0 {
+            return Ok(result);
+        }
+        shift += 7;
+        if shift >= 35 {
+            return Err(EmitError::ValidationFailed(
+                "LEB128 integer overflow".to_owned(),
+            ));
+        }
+    }
+}
+
+fn write_uleb128(out: &mut Vec<u8>, mut value: u32) {
+    loop {
+        let mut byte = (value & 0x7F) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+}

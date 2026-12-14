@@ -10,7 +10,6 @@ description = "Direct WebAssembly binary encoder, validator, and embedded Wasmti
 serde.workspace = true
 terrane-ir.workspace = true
 thiserror.workspace = true
-wasm-encoder.workspace = true
 wasmparser.workspace = true
 wasmtime.workspace = true
 

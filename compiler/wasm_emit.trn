@@ -13,7 +13,9 @@
 ;   - Section 11 (Data): static UTF-8 string literals at linear memory offset 16
 (module compiler/wasm_emit
   (const MOD_INFO_WORDS i64 2064)
-  (const LOC_TBL_WORDS i64 1280)
+  (const LOC_TBL_WORDS i64 2560)
+  (const MAX_LOCALS i64 512)
+  (const LOC_STRUCT_BASE i64 1600)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
 
@@ -550,7 +552,7 @@
       (let count (load loc_tbl 0))
       (let_mut n count)
       (if (lt n 0) (then (set n 0)))
-      (if (gt n 250) (then (set n 250)))
+      (if (gt n MAX_LOCALS) (then (set n MAX_LOCALS)))
       (let_mut i (sub n 1))
       (while
         (inv (and (ge i -1) (lt i n)))
@@ -569,7 +571,7 @@
     (ret i64)
     (body
       (let idx (call lookup_local_idx loc_tbl h length))
-      (if (and (ge idx 0) (lt idx 250))
+      (if (and (ge idx 0) (lt idx MAX_LOCALS))
         (then (ret (load loc_tbl (add 18 (mul idx 3))))))
       (ret 126)))
 
@@ -581,8 +583,8 @@
     (ret i64)
     (body
       (let idx (call lookup_local_idx loc_tbl h length))
-      (if (and (ge idx 0) (lt idx 250))
-        (then (ret (load loc_tbl (add 1024 idx)))))
+      (if (and (ge idx 0) (lt idx MAX_LOCALS))
+        (then (ret (load loc_tbl (add LOC_STRUCT_BASE idx)))))
       (ret -1)))
 
   ; Ensures local `(h, length, wtype)` exists in `loc_tbl`, reusing a matching slot if present.
@@ -595,7 +597,7 @@
       (let count (load loc_tbl 0))
       (let_mut n count)
       (if (lt n 0) (then (set n 0)))
-      (if (gt n 250) (then (set n 250)))
+      (if (gt n MAX_LOCALS) (then (set n MAX_LOCALS)))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
@@ -604,16 +606,62 @@
         (if (and (eq (load loc_tbl b) h) (eq (load loc_tbl (add b 1)) length) (eq (load loc_tbl (add b 2)) wtype))
           (then (ret i)))
         (set i (add i 1)))
-      (if (lt n 250)
+      (if (lt n MAX_LOCALS)
         (then
           (let b (add 16 (mul n 3)))
           (store loc_tbl b h)
           (store loc_tbl (add b 1) length)
           (store loc_tbl (add b 2) wtype)
-          (store loc_tbl (add 1024 n) -1)
+          (store loc_tbl (add LOC_STRUCT_BASE n) -1)
           (store loc_tbl 0 (add n 1))
           (ret n)))
       (ret 0)))
+
+  ; Always allocates a fresh Wasm local slot for lexical `let`/`let_mut`/pattern bindings.
+  (fn push_local
+    (params (mut loc_tbl buf) (val h i64) (val length i64) (val wtype i64))
+    (eff)
+    (req (ge (len loc_tbl) LOC_TBL_WORDS))
+    (ret i64)
+    (body
+      (let count (load loc_tbl 0))
+      (let_mut n count)
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_LOCALS) (then (set n MAX_LOCALS)))
+      (if (lt n MAX_LOCALS)
+        (then
+          (let b (add 16 (mul n 3)))
+          (store loc_tbl b h)
+          (store loc_tbl (add b 1) length)
+          (store loc_tbl (add b 2) wtype)
+          (store loc_tbl (add LOC_STRUCT_BASE n) -1)
+          (store loc_tbl 0 (add n 1))
+          (ret n)))
+      (ret 0)))
+
+  ; Hides locals allocated since `saved_n` when exiting a lexical block scope while preserving
+  ; their declared Wasm `wtype` entries and `loc_tbl[0]` count for the function local header.
+  (fn hide_locals_from
+    (params (mut loc_tbl buf) (val saved_n i64))
+    (eff)
+    (req (ge (len loc_tbl) LOC_TBL_WORDS))
+    (ret unit)
+    (body
+      (let_mut start saved_n)
+      (if (lt start 0) (then (set start 0)))
+      (if (gt start MAX_LOCALS) (then (set start MAX_LOCALS)))
+      (let_mut end_n (load loc_tbl 0))
+      (if (lt end_n 0) (then (set end_n 0)))
+      (if (gt end_n MAX_LOCALS) (then (set end_n MAX_LOCALS)))
+      (let_mut i start)
+      (while
+        (inv (and (ge i start) (le i MAX_LOCALS)))
+        (lt i end_n)
+        (let b (add 16 (mul i 3)))
+        (store loc_tbl b -1)
+        (store loc_tbl (add b 1) -1)
+        (set i (add i 1)))
+      (ret unit)))
 
   ; Infers the struct_id (0..31) of an AST expression, or -1 if non-struct.
   (fn infer_expr_struct
@@ -722,7 +770,7 @@
           (if (call is_int_literal src start length)
             (then (ret 126)))
           (let lidx (call lookup_local_idx loc_tbl h length))
-          (if (and (ge lidx 0) (lt lidx 250))
+          (if (and (ge lidx 0) (lt lidx MAX_LOCALS))
             (then (ret (load loc_tbl (add 18 (mul lidx 3))))))
           (let cidx (call lookup_const_idx mod_info h length))
           (if (and (ge cidx 0) (lt cidx 128))
@@ -789,186 +837,6 @@
               (let info (call lookup_field_info mod_info t_sid fld_h fld_len))
               (if (ge info 0) (then (ret (band info 255))))))))
       (ret 126)))
-
-  ; Recursively collects `(let ...)` / `(let_mut ...)` locals from a statement block.
-  (fn collect_stmt_locals
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref mod_info buf) (ref fn_tbl buf) (val fn_count i64) (mut loc_tbl buf) (val first_stmt i64))
-    (eff)
-    (req (and
-      (ge node_count 0)
-      (ge (len ast) (add 4 (mul node_count 4)))
-      (ge (len mod_info) MOD_INFO_WORDS)
-      (ge fn_count 0)
-      (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) LOC_TBL_WORDS)))
-    (ret i64)
-    (body
-      (let_mut cur first_stmt)
-      (let_mut guard 0)
-      (while
-        (inv (and (ge guard 0) (le guard node_count)))
-        (and (ge cur 0) (lt cur node_count) (lt guard node_count))
-        (let sb (add 4 (mul cur 4)))
-        (let sm (load ast sb))
-        (let sc (load ast (add sb 2)))
-        (let sn (load ast (add sb 3)))
-        (if (and (eq (shr_u sm 56) 1) (ge sc 0) (lt sc node_count))
-          (then
-            (let kb (add 4 (mul sc 4)))
-            (let kspan (load ast (add kb 1)))
-            (let a1 (load ast (add kb 3)))
-            (let klen (band kspan MASK_U32))
-            (let kh (call hash_slice src (shr_u kspan 32) klen))
-            ; (let x v) or (let_mut x v)
-            (if (or (and (eq klen 3) (eq kh 12098844406)) (and (eq klen 7) (eq kh 5265016351054723)))
-              (then
-                (if (and (ge a1 0) (lt a1 node_count))
-                  (then
-                    (let nb (add 4 (mul a1 4)))
-                    (let nspan (load ast (add nb 1)))
-                    (let val_id (load ast (add nb 3)))
-                    (let nlen (band nspan MASK_U32))
-                    (let nh (call hash_slice src (shr_u nspan 32) nlen))
-                    (let wt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl val_id))
-                    (let sid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl val_id))
-                    (if (ne wt 0)
-                      (then
-                        (let li (call ensure_local loc_tbl nh nlen wt))
-                        (if (and (ge li 0) (lt li 250) (ge sid 0))
-                          (then (store loc_tbl (add 1024 li) sid)))))))))
-            ; (match scrut (case pat body...) ...)
-            (if (and (eq klen 5) (eq kh 207628554371996) (ge a1 0) (lt a1 node_count))
-              (then
-                (let stid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl a1))
-                (let eid (select (and (ge stid 32) (lt stid 64)) (sub stid 32) -1))
-                (let_mut arm (load ast (add 7 (mul a1 4))))
-                (let_mut ag 0)
-                (while
-                  (inv (and (ge ag 0) (le ag node_count)))
-                  (and (ge arm 0) (lt arm node_count) (lt ag node_count))
-                  (let afc (load ast (add 6 (mul arm 4))))
-                  (let anext (load ast (add 7 (mul arm 4))))
-                  (if (and (ge afc 0) (lt afc node_count))
-                    (then
-                      (let pat_id (load ast (add 7 (mul afc 4))))
-                      (if (and (ge pat_id 0) (lt pat_id node_count))
-                        (then
-                          (let pb (add 4 (mul pat_id 4)))
-                          (let pmeta (load ast pb))
-                          (let pfc (load ast (add pb 2)))
-                          (let body_first (load ast (add pb 3)))
-                          (if (and (eq (shr_u pmeta 56) 1) (ge pfc 0) (lt pfc node_count) (ge eid 0))
-                            (then
-                              (let vspan (load ast (add 5 (mul pfc 4))))
-                              (let vlen (band vspan MASK_U32))
-                              (let vh (call hash_slice src (shr_u vspan 32) vlen))
-                              (let vslot (call lookup_variant_slot mod_info eid vh vlen))
-                              (if (and (ge vslot 0) (lt vslot 128))
-                                (then
-                                  (let fmeta (load mod_info (add 707 (mul vslot 4))))
-                                  (let_mut ff (shr_u fmeta 8))
-                                  (let_mut nf (band fmeta 255))
-                                  (if (or (lt ff 0) (gt ff 256)) (then (set ff 0)))
-                                  (if (gt (add ff nf) 256) (then (set nf (sub 256 ff))))
-                                  (let_mut bn (load ast (add 7 (mul pfc 4))))
-                                  (let_mut bi 0)
-                                  (while
-                                    (inv (and (ge bi 0) (le bi nf)))
-                                    (and (ge bn 0) (lt bn node_count) (lt bi nf))
-                                    (let bspan (load ast (add 5 (mul bn 4))))
-                                    (let blen (band bspan MASK_U32))
-                                    (let bh (call hash_slice src (shr_u bspan 32) blen))
-                                    (if (not (and (eq blen 1) (eq bh 705006)))
-                                      (then
-                                        (let packed (load mod_info (add 1216 (add ff bi))))
-                                        (let fwt (band packed 255))
-                                        (let ftid (sub (shr_u packed 8) 1))
-                                        (if (ne fwt 0)
-                                          (then
-                                            (let li (call ensure_local loc_tbl bh blen fwt))
-                                            (if (and (ge li 0) (lt li 250) (ge ftid 0))
-                                              (then (store loc_tbl (add 1024 li) ftid)))))))
-                                    (set bn (load ast (add 7 (mul bn 4))))
-                                    (set bi (add bi 1)))))))
-                          (let _rm (call collect_stmt_locals src ast node_count mod_info fn_tbl fn_count loc_tbl body_first))))))
-                  (set arm anext)
-                  (set ag (add ag 1)))))
-            ; (if cond (then ...) [(else ...)])
-            (if (and (eq klen 2) (eq kh 92357198) (ge a1 0) (lt a1 node_count))
-              (then
-                (let br1 (load ast (add 7 (mul a1 4))))
-                (if (and (ge br1 0) (lt br1 node_count))
-                  (then
-                    (let b1c (load ast (add 6 (mul br1 4))))
-                    (if (and (ge b1c 0) (lt b1c node_count))
-                      (then
-                        (let b1_first (load ast (add 7 (mul b1c 4))))
-                        (let _r1 (call collect_stmt_locals src ast node_count mod_info fn_tbl fn_count loc_tbl b1_first))))
-                    (let br2 (load ast (add 7 (mul br1 4))))
-                    (if (and (ge br2 0) (lt br2 node_count))
-                      (then
-                        (let b2c (load ast (add 6 (mul br2 4))))
-                        (if (and (ge b2c 0) (lt b2c node_count))
-                          (then
-                            (let b2_first (load ast (add 7 (mul b2c 4))))
-                            (let _r2 (call collect_stmt_locals src ast node_count mod_info fn_tbl fn_count loc_tbl b2_first))))))))))
-            ; (scope s1 s2 ...) or (join (let x e1) (let y e2))
-            (if (or
-              (and (eq klen 5) (eq kh 207630325783599))
-              (and (eq klen 4) (eq kh 1584944291283)))
-              (then
-                (if (and (ge a1 0) (lt a1 node_count))
-                  (then (let _ra (call collect_stmt_locals src ast node_count mod_info fn_tbl fn_count loc_tbl a1))))))
-            ; (while [(inv ...)] cond body...)
-            (if (and (eq klen 5) (eq kh 207631514920248) (ge a1 0) (lt a1 node_count))
-              (then
-                (let_mut wcur a1)
-                (let_mut wg 0)
-                (while
-                  (inv (and (ge wg 0) (le wg node_count)))
-                  (and (ge wcur 0) (lt wcur node_count) (lt wg node_count))
-                  (let wb (add 4 (mul wcur 4)))
-                  (let wfc (load ast (add wb 2)))
-                  (let wn (load ast (add wb 3)))
-                  (let_mut is_inv 0)
-                  (if (and (eq (shr_u (load ast wb) 56) 1) (ge wfc 0) (lt wfc node_count))
-                    (then
-                      (let ispan (load ast (add 5 (mul wfc 4))))
-                      (let ilen (band ispan MASK_U32))
-                      (let ih (call hash_slice src (shr_u ispan 32) ilen))
-                      (if (and (eq ilen 3) (eq ih 12098794104))
-                        (then (set is_inv 1)))))
-                  (if (eq is_inv 0)
-                    (then
-                      (let _rw (call collect_stmt_locals src ast node_count mod_info fn_tbl fn_count loc_tbl wn))
-                      (break)))
-                  (set wcur wn)
-                  (set wg (add wg 1)))))
-            ; (loop [(inv ...)] (while cond) (body ...))
-            (if (and (eq klen 4) (eq kh 1584948788253) (ge a1 0) (lt a1 node_count))
-              (then
-                (let_mut lcur a1)
-                (let_mut lg 0)
-                (while
-                  (inv (and (ge lg 0) (le lg node_count)))
-                  (and (ge lcur 0) (lt lcur node_count) (lt lg node_count))
-                  (let lb (add 4 (mul lcur 4)))
-                  (let lfc (load ast (add lb 2)))
-                  (let ln (load ast (add lb 3)))
-                  (if (and (eq (shr_u (load ast lb) 56) 1) (ge lfc 0) (lt lfc node_count))
-                    (then
-                      (let lspan (load ast (add 5 (mul lfc 4))))
-                      (let llen (band lspan MASK_U32))
-                      (let lh (call hash_slice src (shr_u lspan 32) llen))
-                      (if (and (eq llen 4) (eq lh 1584926305911))
-                        (then
-                          (let b_first (load ast (add 7 (mul lfc 4))))
-                          (let _rl (call collect_stmt_locals src ast node_count mod_info fn_tbl fn_count loc_tbl b_first))))))
-                  (set lcur ln)
-                  (set lg (add lg 1)))))))
-        (set cur sn)
-        (set guard (add guard 1)))
-      (ret 0)))
 
   ; Emits `(buf >> 32) + idx * elem_size` as an `i32` linear-memory address.
   (fn emit_buf_addr
@@ -1782,6 +1650,7 @@
     (ens (and (ge result 0) (le result (len out))))
     (ret i64)
     (body
+      (let saved_n (load loc_tbl 0))
       (let_mut pos pos_in)
       (let_mut cur first_stmt)
       (let_mut guard 0)
@@ -1791,6 +1660,7 @@
         (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos))
         (set cur (load ast (add 7 (mul cur 4))))
         (set guard (add guard 1)))
+      (do (call hide_locals_from loc_tbl saved_n))
       (ret pos)))
 
   ; Emits Wasm bytecode for a single Terrane statement node `sid`.
@@ -1835,11 +1705,36 @@
       ; (assert ...) is proof-only, emits no Wasm instructions
       (if (and (eq klen 6) (eq kh 177285203418923)) (then (ret pos)))
 
-      ; (let x v) / (let_mut x v) / (set x v)
+      ; (let x v) / (let_mut x v)
       (if (or
         (and (eq klen 3) (eq kh 12098844406))
-        (and (eq klen 7) (eq kh 5265016351054723))
-        (and (eq klen 3) (eq kh 12098964533)))
+        (and (eq klen 7) (eq kh 5265016351054723)))
+        (then
+          (if (and (ge a1 0) (lt a1 node_count))
+            (then
+              (let nspan (load ast (add 5 (mul a1 4))))
+              (let val_id (load ast (add 7 (mul a1 4))))
+              (let nlen (band nspan MASK_U32))
+              (let nh (call hash_slice src (shr_u nspan 32) nlen))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos))
+              (let wt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl val_id))
+              (let lsid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl val_id))
+              (if (ne wt 0)
+                (then
+                  (let_mut lidx -1)
+                  (if (ne (load loc_tbl 9) 0)
+                    (then (set lidx (call lookup_local_idx loc_tbl nh nlen)))
+                    (else (set lidx (call push_local loc_tbl nh nlen wt))))
+                  (if (and (ge lidx 0) (lt lidx MAX_LOCALS))
+                    (then
+                      (if (ge lsid 0)
+                        (then (store loc_tbl (add LOC_STRUCT_BASE lidx) lsid)))
+                      (set pos (call write_u8 out pos 33))
+                      (set pos (call write_uleb out pos lidx))))))))
+          (ret pos)))
+
+      ; (set x v)
+      (if (and (eq klen 3) (eq kh 12098964533))
         (then
           (if (and (ge a1 0) (lt a1 node_count))
             (then
@@ -2073,12 +1968,15 @@
               (set pos (call write_u8 out pos 16))
               (set pos (call write_uleb out pos br_idx))
               (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a2 out pos))
-              ; else: rhs then lhs
+              ; else: rhs then lhs (reuse the slots pushed in the `then` branch)
               (set pos (call write_u8 out pos 5))
+              (let saved_reuse (load loc_tbl 9))
+              (store loc_tbl 9 1)
               (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a2 out pos))
               (set pos (call write_u8 out pos 16))
               (set pos (call write_uleb out pos br_idx))
               (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
+              (store loc_tbl 9 saved_reuse)
               (store loc_tbl 2 (sub (load loc_tbl 2) 1))
               (set pos (call write_u8 out pos 11))
               (store loc_tbl 7 adepth)
@@ -2244,7 +2142,8 @@
                     (set pos (call write_u8 out pos 64))
                     (store loc_tbl 2 (add (load loc_tbl 2) 1))
                     (set open_ifs (add open_ifs 1))))
-                ; Unpack payload bindings for variant pattern
+                ; Unpack payload bindings for variant pattern inside arm-scoped locals
+                (let saved_arm_n (load loc_tbl 0))
                 (if (and (ne has_pay 0) (eq (shr_u pmeta 56) 1) (ge pfc 0) (lt pfc node_count) (ge vslot 0) (lt vslot 128))
                   (then
                     (let fmeta (load mod_info (add 707 (mul vslot 4))))
@@ -2267,10 +2166,10 @@
                           (let ftid (sub (shr_u packed 8) 1))
                           (if (ne fwt 0)
                             (then
-                              (let li (call ensure_local loc_tbl bh blen fwt))
-                              (if (and (ge li 0) (lt li 250))
+                              (let li (call push_local loc_tbl bh blen fwt))
+                              (if (and (ge li 0) (lt li MAX_LOCALS))
                                 (then
-                                  (store loc_tbl (add 1024 li) ftid)
+                                  (store loc_tbl (add LOC_STRUCT_BASE li) ftid)
                                   (set pos (call write_u8 out pos 32))
                                   (set pos (call write_uleb out pos scrut_loc))
                                   (set pos (call write_u8 out pos 66))
@@ -2283,6 +2182,7 @@
                       (set bn (load ast (add 7 (mul bn 4))))
                       (set bi (add bi 1)))))
                 (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first out pos))
+                (do (call hide_locals_from loc_tbl saved_arm_n))
                 (if is_last
                   (then (set done_match 1))
                   (else (set pos (call write_u8 out pos 5))))))))
@@ -2488,6 +2388,7 @@
       (store loc_tbl 6 0)
       (store loc_tbl 7 0)
       (store loc_tbl 8 0)
+      (store loc_tbl 9 0)
 
       ; Pass A: register params and locate (body ...)
       (let_mut body_first -1)
@@ -2533,8 +2434,8 @@
                                   (let nlen (band nspan MASK_U32))
                                   (let nh (call hash_slice src (shr_u nspan 32) nlen))
                                   (let li (call ensure_local loc_tbl nh nlen wt))
-                                  (if (and (ge li 0) (lt li 250) (ge psid 0))
-                                    (then (store loc_tbl (add 1024 li) psid)))))))))))
+                                  (if (and (ge li 0) (lt li MAX_LOCALS) (ge psid 0))
+                                    (then (store loc_tbl (add LOC_STRUCT_BASE li) psid)))))))))))
                   (set pn pnext)
                   (set pg (add pg 1)))))
             (if (and (eq kh_len 4) (eq kh 1584926305911))
@@ -2582,36 +2483,67 @@
             (let _a3 (call ensure_local loc_tbl 0 (add base_tag 3) 127))
             (let _a4 (call ensure_local loc_tbl 0 (add base_tag 4) 127))
             (set ad (add ad 1)))))
-      ; Pass B: collect body `let`/`let_mut` locals
-      (let _lc (call collect_stmt_locals src ast node_count mod_info fn_tbl fn_count loc_tbl body_first))
+      ; Emit body bytecode FIRST into `fn_buf[0..body_end]` so lexical scopes allocate fresh slots
+      (let_mut body_end (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first fn_buf 0))
+      (if (ne ret_wtype 0)
+        (then (set body_end (call write_u8 fn_buf body_end 0))))
+      (set body_end (call write_u8 fn_buf body_end 11))
+
+      ; Count run-length-encoded local declaration groups for `param_count .. total_locals`
       (let total_locals (load loc_tbl 0))
       (let_mut extra (sub total_locals param_count))
       (if (lt extra 0) (then (set extra 0)))
-      (if (gt extra 250) (then (set extra 250)))
-
-      ; Write local declaration header into `fn_buf`: count = extra, each as (1, wtype)
-      (let_mut fpos (call write_uleb fn_buf 0 extra))
-      (let_mut li 0)
+      (if (gt extra MAX_LOCALS) (then (set extra MAX_LOCALS)))
+      (let_mut groups 0)
+      (let_mut prev_wt -1)
+      (let_mut ci 0)
       (while
-        (inv (and (ge fpos 0) (le fpos (len fn_buf)) (ge li 0) (le li extra)))
-        (lt li extra)
-        (let slot (add param_count li))
-        (if (and (ge slot 0) (lt slot 250))
+        (inv (and (ge ci 0) (le ci extra) (ge groups 0) (le groups ci)))
+        (lt ci extra)
+        (let slot (add param_count ci))
+        (if (and (ge slot 0) (lt slot MAX_LOCALS))
           (then
             (let wt (load loc_tbl (add 18 (mul slot 3))))
-            (set fpos (call write_u8 fn_buf fpos 1))
-            (set fpos (call write_u8 fn_buf fpos wt))))
-        (set li (add li 1)))
+            (if (ne wt prev_wt)
+              (then
+                (set groups (add groups 1))
+                (set prev_wt wt)))))
+        (set ci (add ci 1)))
 
-      ; Emit statements + trailing unreachable (for non-unit return) + end (0x0B)
-      (set fpos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first fn_buf fpos))
-      (if (ne ret_wtype 0)
-        (then (set fpos (call write_u8 fn_buf fpos 0))))
-      (set fpos (call write_u8 fn_buf fpos 11))
+      ; Write RLE local declaration header at `fn_buf[body_end .. hdr_end]`
+      (let_mut hdr_end (call write_uleb fn_buf body_end groups))
+      (let_mut li 0)
+      (while
+        (inv (and (ge hdr_end 0) (le hdr_end (len fn_buf)) (ge li 0) (le li extra)))
+        (lt li extra)
+        (let slot (add param_count li))
+        (if (and (ge slot 0) (lt slot MAX_LOCALS))
+          (then
+            (let run_wt (load loc_tbl (add 18 (mul slot 3))))
+            (let_mut run_len 1)
+            (let_mut nj (add li 1))
+            (while
+              (inv (and (ge nj (add li 1)) (le nj extra) (eq run_len (sub nj li))))
+              (lt nj extra)
+              (let nslot (add param_count nj))
+              (if (and (ge nslot 0) (lt nslot MAX_LOCALS))
+                (then
+                  (if (eq (load loc_tbl (add 18 (mul nslot 3))) run_wt)
+                    (then
+                      (set run_len (add run_len 1))
+                      (set nj (add nj 1)))
+                    (else (break))))
+                (else (break))))
+            (set hdr_end (call write_uleb fn_buf hdr_end run_len))
+            (set hdr_end (call write_u8 fn_buf hdr_end run_wt))
+            (set li nj))
+          (else (set li (add li 1)))))
 
-      ; Append length-prefixed function body to `code_sec`
-      (let_mut cpos (call write_uleb code_sec cpos_in fpos))
-      (set cpos (call copy_bytes code_sec cpos fn_buf 0 fpos))
+      ; Append length-prefixed `(RLE header + body)` to `code_sec`
+      (let hdr_len (select (ge hdr_end body_end) (sub hdr_end body_end) 0))
+      (let_mut cpos (call write_uleb code_sec cpos_in (add hdr_len body_end)))
+      (set cpos (call copy_bytes code_sec cpos fn_buf body_end hdr_len))
+      (set cpos (call copy_bytes code_sec cpos fn_buf 0 body_end))
       (ret cpos)))
 
   ; Top-level Stage-2A self-hosted WebAssembly binary emitter.
