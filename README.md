@@ -37,26 +37,22 @@ Try the live in-browser WebAssembly compiler & playground at **[terrane.westness
 Requires Rust 1.97+ (edition 2024) and [`z3`](https://github.com/Z3Prover/z3) on `PATH` for `prove` (optional if only running `check`/`emit`/`run`).
 
 ```bash
-# Type, ownership, region, and capability check (structured JSON with --json)
+# Check, prove with Z3, compile to .wasm/.cwasm, and run — powered by Terrane's embedded
+# 8-pass self-hosted WebAssembly compiler (compiler/bootstrap/*.wasm) by default!
 cargo run -- check examples/ring_math.trn
-
-# Prove all req/ens/assert contracts with Z3 (returns counterexamples on failure)
-cargo run -- prove examples/ring_math.trn
-
-# Inspect content-addressed BLAKE3 semantic DAG
-cargo run -- graph examples/ring_math.trn
-
-# Compile to validated WebAssembly (.wasm) or Cranelift AOT (.cwasm)
+cargo run -- prove examples/async_hedged_fetch.trn
 cargo run -- emit examples/ring_math.trn -o /tmp/ring_math.wasm
 cargo run -- emit examples/ring_math.trn -o /tmp/ring_math.cwasm --aot
-
-# Execute deterministically in Wasmtime with fuel, UTF-8 stdout & capability trace
 cargo run -- run examples/hello_world.trn --fn greet --args 3
-cargo run -- run examples/telemetry_sim.trn --spec specs/telemetry_sim.trn.md --fn run_sim --args 12 --seed 42
 cargo run -- run examples/ring_math.trn --fn clamp_add --args 7,8,10
+cargo run -- run examples/telemetry_sim.trn --spec specs/telemetry_sim.trn.md --fn run_sim --args 12 --seed 42
+
+# Verify bit-exact self-hosted fixed-point bootstrap (zero Stage-0 Rust compiler logic!)
+cargo run -- bootstrap --check
 
 # Verify a single module, a namespaced spec tree, or a capability-bounded Plate (meta-package)
 cargo run -- verify specs/ring_math.trn.md examples/ring_math.trn
+cargo run -- verify --self-hosted specs/async_hedged_fetch.trn.md examples/async_hedged_fetch.trn
 cargo run -- verify specs/std_demo.trn.md examples/std_demo.trn
 cargo run -- verify specs/compiler compiler
 cargo run -- plate inspect std
@@ -66,13 +62,10 @@ cargo run -- plate verify std
 cargo run -- wit specs/compiler/sexpr_lexer.trn.md
 cargo run -- doc specs -o /tmp/terrane-api-docs
 
-# Lex, parse, check, prove, emit & verify using Terrane's 8-pass self-hosted Wasm compiler!
+# Inspect content-addressed BLAKE3 semantic DAG or raw lexer/parser outputs
+cargo run -- graph examples/ring_math.trn
 cargo run -- lex compiler/sexpr_lexer.trn
 cargo run -- parse compiler/sexpr_parser.trn
-cargo run -- check --self-hosted compiler/ir_checker.trn
-cargo run -- prove --self-hosted compiler/smt_vcgen.trn
-cargo run -- emit --self-hosted examples/hello_world.trn -o /tmp/hello.wasm
-cargo run -- verify --self-hosted specs/ring_math.trn.md examples/ring_math.trn
 
 # Start the JSON-RPC 2.0 stdio MCP compiler oracle for coding agents
 cargo run -- mcp

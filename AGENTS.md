@@ -50,3 +50,5 @@ cargo clippy --workspace --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --lib
 cargo test --workspace
 ```
+
+*(Whenever editing any pass under `compiler/*.trn`, run `cargo run --release --bin terrane -- bootstrap` to refresh the bit-exact fixed-point seeds in `compiler/bootstrap/*.wasm`; `cargo test` enforces zero bootstrap drift.)*
