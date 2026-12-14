@@ -454,3 +454,187 @@ fn markdown_spec_rejects_unsafe_file_fixtures() {
         );
     }
 }
+
+#[test]
+fn markdown_spec_verifies_mermaid_state_diagram_exhaustively_across_return_modes() {
+    let md = r"
+# door_fsm
+
+## Permissions
+- Only: `alloc`
+
+## Limits
+- Wasm size: <= 2 KB
+- Memory: <= 4 KB
+- Fuel: <= 10,000
+
+## `is_done(state: DoorState) -> bool`
+
+## `step_door(state: DoorState, ev: DoorEvent) -> DoorStep`
+
+### State Machine
+- Terminal check: `is_done`
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    %% Normal lifecycle
+    [*] --> Closed
+    Closed --> Open : Unlock
+    Open --> Closed : Lock
+    Closed --> Sealed : Seal
+    Open --> Sealed : Seal
+    Sealed --> [*]
+```
+
+## `step_direct(state: DoorState, ev: DoorEvent) -> DoorState`
+
+### State Machine
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open : Unlock
+    Open --> Closed : Lock
+    Closed --> Sealed : Seal
+    Open --> Sealed : Seal
+    Sealed --> [*]
+```
+";
+
+    let trn = r"(module door_fsm
+      (enum DoorState (variant Closed) (variant Open) (variant Sealed))
+      (enum DoorEvent (variant Unlock) (variant Lock) (variant Seal))
+      (enum DoorStep (variant Moved DoorState) (variant Denied i64))
+
+      (fn is_done
+        (params (val state DoorState))
+        (eff)
+        (ret bool)
+        (body
+          (match state
+            (case (Sealed) (ret true))
+            (case _ (ret false)))))
+
+      (fn step_door
+        (params (val state DoorState) (val ev DoorEvent))
+        (eff alloc)
+        (ret DoorStep)
+        (body
+          (match state
+            (case (Closed)
+              (match ev
+                (case (Unlock) (ret (make DoorStep Moved (make DoorState Open))))
+                (case (Seal) (ret (make DoorStep Moved (make DoorState Sealed))))
+                (case _ (ret (make DoorStep Denied 1)))))
+            (case (Open)
+              (match ev
+                (case (Lock) (ret (make DoorStep Moved (make DoorState Closed))))
+                (case (Seal) (ret (make DoorStep Moved (make DoorState Sealed))))
+                (case _ (ret (make DoorStep Denied 1)))))
+            (case (Sealed) (ret (make DoorStep Denied 2))))))
+
+      (fn step_direct
+        (params (val state DoorState) (val ev DoorEvent))
+        (eff)
+        (ret DoorState)
+        (body
+          (match state
+            (case (Closed)
+              (match ev
+                (case (Unlock) (ret (make DoorState Open)))
+                (case (Seal) (ret (make DoorState Sealed)))
+                (case _ (ret state))))
+            (case (Open)
+              (match ev
+                (case (Lock) (ret (make DoorState Closed)))
+                (case (Seal) (ret (make DoorState Sealed)))
+                (case _ (ret state))))
+            (case (Sealed) (ret state))))))";
+
+    let spec = parse_spec(md).expect("parse mermaid fsm spec");
+    let module = parse_module(trn).expect("parse door_fsm module");
+    let rep = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(rep.passed, "expected mermaid FSM spec to pass: {rep:#?}");
+    // 9 (step_door 3x3) + 3 (is_done) + 9 (step_direct 3x3) = 21 exhaustive checks.
+    assert_eq!(rep.scenarios_passed, 21);
+}
+
+#[test]
+fn markdown_spec_mermaid_catches_backdoors_wrong_targets_and_bad_diagrams() {
+    let md = r"
+# door_fsm
+## Permissions
+- Only: `alloc`
+## `is_done(state: DoorState) -> bool`
+## `step_door(state: DoorState, ev: DoorEvent) -> DoorStep`
+### State Machine
+- Terminal check: `is_done`
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open : Unlock
+    Open --> Closed : Lock
+    Closed --> Sealed : Seal
+    Sealed --> [*]
+```
+";
+    // Buggy module: allows undocumented backdoor `Sealed --(Unlock)--> Open` AND breaks `is_done`.
+    let buggy_trn = r"(module door_fsm
+      (enum DoorState (variant Closed) (variant Open) (variant Sealed))
+      (enum DoorEvent (variant Unlock) (variant Lock) (variant Seal))
+      (enum DoorStep (variant Moved DoorState) (variant Denied i64))
+
+      (fn is_done
+        (params (val state DoorState))
+        (eff)
+        (ret bool)
+        (body (ret false)))
+
+      (fn step_door
+        (params (val state DoorState) (val ev DoorEvent))
+        (eff alloc)
+        (ret DoorStep)
+        (body
+          (match state
+            (case (Closed)
+              (match ev
+                (case (Unlock) (ret (make DoorStep Moved (make DoorState Open))))
+                (case (Seal) (ret (make DoorStep Moved (make DoorState Sealed))))
+                (case _ (ret (make DoorStep Denied 1)))))
+            (case (Open)
+              (match ev
+                (case (Lock) (ret (make DoorStep Moved (make DoorState Closed))))
+                (case _ (ret (make DoorStep Denied 1)))))
+            (case (Sealed)
+              (match ev
+                (case (Unlock) (ret (make DoorStep Moved (make DoorState Open))))
+                (case _ (ret (make DoorStep Denied 2)))))))))";
+
+    let spec = parse_spec(md).expect("parse spec");
+    let module = parse_module(buggy_trn).expect("parse buggy module");
+    let rep = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(!rep.passed, "expected backdoor + terminal bug to fail");
+    assert!(
+        rep.failures
+            .iter()
+            .any(|f| f.message.contains("forbidden transition (Sealed, Unlock)")),
+        "expected closed-world backdoor failure, got: {rep:#?}"
+    );
+    assert!(
+        rep.failures
+            .iter()
+            .any(|f| f.message.contains("terminal check is_done(Sealed)")),
+        "expected terminal check failure, got: {rep:#?}"
+    );
+
+    // Parse-time hygiene: outgoing edge from terminal state and duplicate edges are rejected.
+    let bad_terminal = "# t\n## `f(s: S, e: E) -> S`\n### State Machine\n```mermaid\nstateDiagram-v2\nDone --> [*]\nDone --> Open : Reset\n```\n";
+    assert!(parse_spec(bad_terminal).is_err());
+
+    let bad_dup = "# t\n## `f(s: S, e: E) -> S`\n### State Machine\n```mermaid\nstateDiagram-v2\nA --> B : Go\nA --> C : Go\n```\n";
+    assert!(parse_spec(bad_dup).is_err());
+
+    let bad_header =
+        "# t\n## `f(s: S, e: E) -> S`\n### State Machine\n```mermaid\nflowchart LR\nA --> B\n```\n";
+    assert!(parse_spec(bad_header).is_err());
+}

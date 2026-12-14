@@ -34,6 +34,15 @@ pub(crate) struct FuzzHeader {
     pub(crate) hi: i64,
 }
 
+pub(crate) fn is_table_separator(line: &str) -> bool {
+    let trimmed = line.trim().trim_matches('|');
+    !trimmed.is_empty()
+        && trimmed.split('|').all(|cell| {
+            let c = cell.trim();
+            !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':')
+        })
+}
+
 pub(crate) fn parse_table_header(
     line: &str,
     line_no: usize,

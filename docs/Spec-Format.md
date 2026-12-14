@@ -137,6 +137,40 @@ spec arena_sum v1 {
 
 ---
 
+## Executable Mermaid State Machines (`### State Machine`)
+
+Any exported `(state: StateEnum, event: EventEnum)` transition function can include a `### State Machine` subsection containing a standard GitHub-rendered ```` ```mermaid ```` `stateDiagram-v2` block:
+
+````markdown
+## `step_order(state: OrderState, event: OrderEvent) -> TransitionResult`
+- Returns: `tag(state) >= 3 => is(result, Rejected)`
+
+### State Machine
+- Terminal check: `is_terminal`
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending
+    Pending --> Authorized : Authorize
+    Pending --> Cancelled : Cancel
+    Authorized --> Captured : Capture
+    Authorized --> Cancelled : Cancel
+    Captured --> Shipped : Ship
+    Captured --> Refunded : Refund
+    Shipped --> [*]
+    Cancelled --> [*]
+    Refunded --> [*]
+```
+````
+
+Terrane treats the Mermaid diagram as a **closed-world, exhaustive specification**:
+- Every state and event name is validated against the module's unit `enum` definitions (`OrderState`, `OrderEvent`).
+- Terrane executes the entire `|StateEnum| × |EventEnum|` Cartesian product on the compiled `.wasm` module:
+  - Every drawn `From --> To : Event` edge must transition to `To` (supporting tagged result enums like `Applied(To)`/`Rejected(_)`, direct `-> StateEnum` returns, and `-> int` state-tag/negative-code returns).
+  - Every **omitted** `(State, Event)` pair must be **rejected** (preventing undocumented backdoor transitions).
+  - If `- Terminal check: <fn>` is given, every `State --> [*]` state must return `true` and every other state `false`.
+- Optional `- Accepted: <Variant>` and `- Rejected: <Variant>` directives override automatic variant detection when a result enum has multiple payload variants carrying `StateEnum`.
+
 ## Verification Gates (`terrane verify`)
 
 1. **Static Check (`check`):** Verifies types, ownership modes, effects, and ensures zero unresolved typed holes remain.

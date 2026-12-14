@@ -10,9 +10,10 @@ use crate::markdown_helpers::{
     apply_limit_bullet, apply_permission_bullet, md_err, parse_contract_bullet, parse_dep_bullet,
     parse_export_heading,
 };
+use crate::markdown_mermaid::StateMachineBuilder;
 use crate::markdown_scenarios::{
-    FuzzHeader, TableSchema, parse_fuzz_bullet, parse_fuzz_heading, parse_table_header,
-    parse_table_row,
+    FuzzHeader, TableSchema, is_table_separator, parse_fuzz_bullet, parse_fuzz_heading,
+    parse_table_header, parse_table_row,
 };
 use crate::parser::SpecParseError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,6 +37,7 @@ enum ExportSub {
         sep_seen: bool,
     },
     Case(Box<CaseBuilder>),
+    StateMachine(Box<StateMachineBuilder>),
     Fuzz(FuzzHeader),
 }
 
@@ -84,7 +86,8 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
                 parser.handle_fence_close(line_no)?;
             } else {
                 fence_start_line = Some(line_no);
-                parser.handle_fence_open();
+                let info = line.strip_prefix("```").unwrap_or("").trim();
+                parser.handle_fence_open(info, line_no)?;
             }
             continue;
         }
@@ -121,55 +124,68 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
 }
 
 impl MdParser {
-    fn handle_fence_open(&mut self) {
-        if let Section::Export {
-            sub: ExportSub::Case(cb),
-            ..
-        } = &mut self.section
-            && cb.wants_fence()
-        {
-            cb.open_fence();
+    fn handle_fence_open(&mut self, info: &str, line_no: usize) -> Result<(), SpecParseError> {
+        if let Section::Export { sub, .. } = &mut self.section {
+            match sub {
+                ExportSub::Case(cb) if cb.wants_fence() => cb.open_fence(),
+                ExportSub::StateMachine(sm) => sm.open_fence(info, line_no)?,
+                _ => {}
+            }
         }
+        Ok(())
     }
 
     fn handle_fence_line(&mut self, raw_line: &str) {
-        if let Section::Export {
-            sub: ExportSub::Case(cb),
-            ..
-        } = &mut self.section
-            && cb.is_capturing_fence()
-        {
-            cb.push_fence_line(raw_line);
+        if let Section::Export { sub, .. } = &mut self.section {
+            match sub {
+                ExportSub::Case(cb) if cb.is_capturing_fence() => cb.push_fence_line(raw_line),
+                ExportSub::StateMachine(sm) if sm.is_capturing_fence() => {
+                    sm.push_fence_line(raw_line);
+                }
+                _ => {}
+            }
         }
     }
 
     fn handle_fence_close(&mut self, line_no: usize) -> Result<(), SpecParseError> {
-        if let Section::Export {
-            sub: ExportSub::Case(cb),
-            ..
-        } = &mut self.section
-            && cb.is_capturing_fence()
-        {
-            return cb.close_fence(line_no);
+        if let Section::Export { sub, .. } = &mut self.section {
+            match sub {
+                ExportSub::Case(cb) if cb.is_capturing_fence() => return cb.close_fence(line_no),
+                ExportSub::StateMachine(sm) if sm.is_capturing_fence() => {
+                    return sm.close_fence(line_no);
+                }
+                _ => {}
+            }
         }
         Ok(())
     }
 
     fn flush_active_case(&mut self) -> Result<(), SpecParseError> {
         let prev = std::mem::replace(&mut self.section, Section::Preamble);
-        if let Section::Export {
-            idx,
-            sub: ExportSub::Case(cb),
-        } = prev
-        {
-            let scenario = cb.finish(&self.exports[idx])?;
-            self.scenarios.push(Scenario::TypedCall(scenario));
-            self.section = Section::Export {
+        match prev {
+            Section::Export {
                 idx,
-                sub: ExportSub::Contracts,
-            };
-        } else {
-            self.section = prev;
+                sub: ExportSub::Case(cb),
+            } => {
+                let scenario = cb.finish(&self.exports[idx])?;
+                self.scenarios.push(Scenario::TypedCall(scenario));
+                self.section = Section::Export {
+                    idx,
+                    sub: ExportSub::Contracts,
+                };
+            }
+            Section::Export {
+                idx,
+                sub: ExportSub::StateMachine(sm),
+            } => {
+                let scenario = sm.finish(&self.exports[idx])?;
+                self.scenarios.push(Scenario::StateMachine(scenario));
+                self.section = Section::Export {
+                    idx,
+                    sub: ExportSub::Contracts,
+                };
+            }
+            other => self.section = other,
         }
         Ok(())
     }
@@ -312,6 +328,15 @@ impl MdParser {
                 sub: ExportSub::Case(Box::new(CaseBuilder::new(heading, line_no, param_count))),
             };
             Ok(())
+        } else if heading.eq_ignore_ascii_case("state machine")
+            || heading.eq_ignore_ascii_case("state diagram")
+            || heading.eq_ignore_ascii_case("fsm")
+        {
+            self.section = Section::Export {
+                idx,
+                sub: ExportSub::StateMachine(Box::new(StateMachineBuilder::new(line_no))),
+            };
+            Ok(())
         } else if heading.to_ascii_lowercase().starts_with("fuzz") {
             let fuzz = parse_fuzz_heading(heading, line_no, &self.constants)?;
             self.section = Section::Export {
@@ -323,7 +348,7 @@ impl MdParser {
             Err(md_err(
                 line_no,
                 format!(
-                    "unknown subsection '### {heading}'; expected '### Examples', '### Case', or '### Fuzz (...)'"
+                    "unknown subsection '### {heading}'; expected '### Examples', '### Case', '### State Machine', or '### Fuzz (...)'"
                 ),
             ))
         }
@@ -431,6 +456,12 @@ impl MdParser {
                 }
                 Ok(())
             }
+            ExportSub::StateMachine(sm) => {
+                if let Some(bullet) = strip_bullet(line) {
+                    sm.handle_bullet(bullet, line_no)?;
+                }
+                Ok(())
+            }
             ExportSub::Fuzz(fuzz) => {
                 if let Some(bullet) = strip_bullet(line) {
                     let prop: PropertyScenario =
@@ -447,15 +478,6 @@ fn strip_bullet(line: &str) -> Option<&str> {
     line.strip_prefix("- ")
         .or_else(|| line.strip_prefix("* "))
         .map(str::trim)
-}
-
-fn is_table_separator(line: &str) -> bool {
-    let trimmed = line.trim().trim_matches('|');
-    !trimmed.is_empty()
-        && trimmed.split('|').all(|cell| {
-            let c = cell.trim();
-            !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':')
-        })
 }
 
 pub(crate) fn is_valid_namespace(s: &str) -> bool {

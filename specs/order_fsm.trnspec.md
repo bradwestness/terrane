@@ -26,6 +26,23 @@ Order lifecycle state machine combining zero-allocation unit enums (`OrderState`
 ## `step_order(state: OrderState, event: OrderEvent) -> TransitionResult`
 - Returns: `tag(state) >= 3 => is(result, Rejected)`
 
+### State Machine
+- Terminal check: `is_terminal`
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending
+    Pending --> Authorized : Authorize
+    Pending --> Cancelled : Cancel
+    Authorized --> Captured : Capture
+    Authorized --> Cancelled : Cancel
+    Captured --> Shipped : Ship
+    Captured --> Refunded : Refund
+    Shipped --> [*]
+    Cancelled --> [*]
+    Refunded --> [*]
+```
+
 ### Examples
 | state | event | returns |
 | --- | --- | --- |
@@ -40,6 +57,21 @@ Order lifecycle state machine combining zero-allocation unit enums (`OrderState`
 
 ## `apply_event_code(state: OrderState, event: OrderEvent) -> int`
 - Returns: `tag(state) >= 3 => result < 0`
+
+### State Machine
+```mermaid
+stateDiagram-v2
+    [*] --> Pending
+    Pending --> Authorized : Authorize
+    Pending --> Cancelled : Cancel
+    Authorized --> Captured : Capture
+    Authorized --> Cancelled : Cancel
+    Captured --> Shipped : Ship
+    Captured --> Refunded : Refund
+    Shipped --> [*]
+    Cancelled --> [*]
+    Refunded --> [*]
+```
 
 ### Examples
 | state | event | returns |
