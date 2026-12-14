@@ -1,8 +1,6 @@
 # compiler/spec_parser
 
-Stage 3A self-hosted component: parses Executable Markdown (`.trn.md`) specifications
-(including `_policy.trn.md` and `_plate.trn.md` manifests) directly from UTF-8 bytes
-into a flat linear-memory AST buffer with zero-copy source spans, proved 100% bounds-safe by Z3.
+Parses Executable Markdown (`.trn.md`) specifications, `_policy.trn.md` ceilings, and `_plate.trn.md` manifests directly from UTF-8 bytes into a flat linear-memory AST buffer with zero-copy source spans.
 
 ## Permissions
 - Only: `alloc`

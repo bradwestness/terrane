@@ -1,9 +1,6 @@
 # compiler/orchestrator
 
-Stage 3C self-hosted component: end-to-end verification and compilation orchestrator composing
-all 7 self-hosted Wasm compiler passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`,
-`wasm_emit`, `spec_parser`, `plate_linker`) with zero Stage-0 Rust compiler logic in the loop.
-Proved 100% bounds-safe and contract-verified by Z3.
+End-to-end verification and compilation orchestrator composing the seven compiler passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, and `plate_linker`) to check specs, enforce budgets and capabilities, and format JSON verdicts.
 
 ## Permissions
 - Only: `alloc`

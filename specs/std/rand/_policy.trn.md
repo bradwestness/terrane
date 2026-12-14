@@ -1,6 +1,6 @@
 # std/rand
 
-Tier 2 capability ceiling: `rng` only (zero allocation, zero I/O, zero clock).
+Capability ceiling for `std/rand`: `rng` only (zero allocation, zero I/O, zero clock).
 
 ## Permissions
 - Only: `rng`
