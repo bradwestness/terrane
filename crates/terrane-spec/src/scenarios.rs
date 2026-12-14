@@ -1,9 +1,10 @@
 //! Deterministic scenario and seeded property execution with Wasmtime fuel/arena budgets.
 
 use crate::ast::{PropertyScenario, Scenario, Spec, TypedCallScenario};
-use crate::eval::eval_i64;
+use crate::eval::{eval_i64, sample_range};
 use crate::markdown_cases::{resolve_case_stdout, resolve_case_value};
 use crate::mermaid_verify::verify_state_machine;
+use crate::mermaid_verify_extra::{verify_sequence_scenario, verify_topology_diagram};
 use crate::simulate::run_simulate_scenario;
 use crate::verify::VerifyFailure;
 use std::collections::BTreeMap;
@@ -73,6 +74,23 @@ pub(crate) fn run_all_scenarios(
                 runner.passed += stats.passed;
                 runner.peak_fuel = runner.peak_fuel.max(stats.peak_fuel);
                 runner.peak_arena_bytes = runner.peak_arena_bytes.max(stats.peak_arena_bytes);
+            }
+            Scenario::Sequence(seq) => {
+                let stats = verify_sequence_scenario(
+                    seq,
+                    runner.module,
+                    runner.wasm,
+                    &runner.run_cfg,
+                    &runner.spec.budget,
+                    runner.fixture_roots,
+                    runner.failures,
+                );
+                runner.passed += stats.passed;
+                runner.peak_fuel = runner.peak_fuel.max(stats.peak_fuel);
+                runner.peak_arena_bytes = runner.peak_arena_bytes.max(stats.peak_arena_bytes);
+            }
+            Scenario::Topology(topo) => {
+                runner.passed += verify_topology_diagram(topo, runner.spec, runner.failures);
             }
             Scenario::Simulate(sim) => {
                 let stats = run_simulate_scenario(
@@ -456,30 +474,4 @@ pub(crate) fn typed_vals_match(
         }
         _ => false,
     }
-}
-
-fn sample_range(lo: i64, hi: i64, count: u32, seed: u64) -> Vec<i64> {
-    let mut out = vec![lo];
-    if hi != lo {
-        out.push(hi);
-    }
-    let span = u128::from(hi.abs_diff(lo)) + 1;
-    let mut state = if seed == 0 {
-        0x9E37_79B9_7F4A_7C15
-    } else {
-        seed
-    };
-    for _ in 0..count {
-        state ^= state >> 12;
-        state ^= state << 25;
-        state ^= state >> 27;
-        let rnd = u128::from(state.wrapping_mul(0x2545_F491_4F6C_DD1D));
-        let offset = rnd % span;
-        if let Ok(off_i128) = i128::try_from(offset)
-            && let Ok(val) = i64::try_from(i128::from(lo) + off_i128)
-        {
-            out.push(val);
-        }
-    }
-    out
 }

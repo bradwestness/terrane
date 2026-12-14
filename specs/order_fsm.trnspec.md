@@ -84,3 +84,20 @@ stateDiagram-v2
 | Pending | Ship | -2 |
 | Shipped | Cancel | -1 |
 | Cancelled | Authorize | -1 |
+
+## Sequence: end-to-end order fulfillment trace
+```mermaid
+sequenceDiagram
+    participant Client
+    participant OrderFSM
+    Client->>OrderFSM: step_order(Pending, Authorize)
+    OrderFSM-->>Client: Applied(Authorized)
+    Client->>OrderFSM: step_order(Authorized, Capture)
+    OrderFSM-->>Client: Applied(Captured)
+    Client->>OrderFSM: step_order(Captured, Ship)
+    OrderFSM-->>Client: Applied(Shipped)
+    Client->>OrderFSM: is_terminal(Shipped)
+    OrderFSM-->>Client: true
+    Client->>OrderFSM: apply_event_code(Shipped, Cancel)
+    OrderFSM-->>Client: -1
+```

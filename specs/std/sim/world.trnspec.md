@@ -11,6 +11,13 @@ packet drops, and duplicate deliveries, and replays bit-for-bit from a single se
 - `std/alloc` (allow: `alloc`)
 - `std/rand` (allow: `rng`)
 
+## Topology
+```mermaid
+flowchart LR
+    world["std/sim/world"] -->|alloc| std_alloc["std/alloc"]
+    world -->|rng| std_rand["std/rand"]
+```
+
 ## Constants
 - `ERR_CLOCK_REGRESSED = -1`
 - `ERR_COUNT_MISMATCH = -2`

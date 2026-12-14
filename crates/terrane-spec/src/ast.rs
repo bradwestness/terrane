@@ -206,6 +206,53 @@ pub struct SimulateScenario {
     pub expected: CaseValue,
 }
 
+/// A single directed capability edge in a Mermaid `flowchart` (`## Topology`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopologyEdge {
+    /// Source node namespace or identifier (e.g. `examples/retry_broker` or `retry_broker`).
+    pub from: String,
+    /// Target Plate namespace (e.g. `std`, `std/alloc`).
+    pub to: String,
+    /// Optional explicit capability attenuation set drawn on the edge (`|alloc, rng|`, `|none|`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow: Option<BTreeSet<Effect>>,
+}
+
+/// Closed-world Plate dependency & capability topology parsed from a Mermaid `flowchart`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopologyDiagram {
+    /// Directed capability edges drawn in the `flowchart` block.
+    pub edges: Vec<TopologyEdge>,
+}
+
+/// A single request/response call step in an executable Mermaid `sequenceDiagram`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SequenceStep {
+    /// Exported function invoked by this message (`Client->>Service: fn(args...)`).
+    pub callee: String,
+    /// Typed call arguments.
+    pub args: Vec<CaseValue>,
+    /// Expected return value (`Service-->>Client: expected`), or `None` for `_`/`any`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_return: Option<CaseValue>,
+    /// Optional expected UTF-8 `stdout` attached via `Note ...: stdout "..."`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_stdout: Option<CaseValue>,
+}
+
+/// Multi-step interaction trace parsed from an executable Mermaid `sequenceDiagram`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SequenceScenario {
+    /// Optional human label from `## Sequence: <label>` or `### Sequence: <label>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Optional deterministic seed applied to every step (`- Seed: <N>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+    /// Ordered call/response steps executed against the compiled `.wasm`.
+    pub steps: Vec<SequenceStep>,
+}
+
 /// Executable acceptance check inside a `scenarios { ... }` block or Markdown table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Scenario {
@@ -222,6 +269,10 @@ pub enum Scenario {
     TypedCall(TypedCallScenario),
     /// Exhaustive closed-world Mermaid `stateDiagram-v2` FSM check over `|State| x |Event|`.
     StateMachine(StateMachineScenario),
+    /// Multi-step executable Mermaid `sequenceDiagram` interaction trace.
+    Sequence(SequenceScenario),
+    /// Closed-world Mermaid `flowchart` Plate capability/dependency topology check.
+    Topology(TopologyDiagram),
     /// Multi-seed deterministic chaos simulation (`### Simulate (N seeds)`).
     Simulate(SimulateScenario),
     /// Quantified seeded property: `property(seeds: N) forall x in lo..=hi { f(...) == expr }`.
