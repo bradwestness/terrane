@@ -61,6 +61,8 @@ pub struct RunResult {
     pub fuel_consumed: u64,
     /// Captured `io.write_i64` outputs in deterministic order.
     pub io_log: Vec<i64>,
+    /// Captured UTF-8 text output from `io.write_bytes`.
+    pub stdout: String,
     /// Number of `clock.now` calls made.
     pub clock_reads: u64,
     /// Number of `rng.next_i64` calls made.
@@ -71,6 +73,7 @@ pub struct RunResult {
 
 pub(crate) struct VirtualHost {
     pub(crate) io_log: Vec<i64>,
+    pub(crate) stdout: String,
     clock: i64,
     clock_step: i64,
     clock_reads: u64,
@@ -87,6 +90,7 @@ impl VirtualHost {
         };
         Self {
             io_log: Vec::new(),
+            stdout: String::new(),
             clock: cfg.start_clock,
             clock_step: cfg.clock_step,
             clock_reads: 0,
@@ -137,36 +141,7 @@ pub fn run_wasm(
     let module =
         Module::new(&engine, wasm_bytes).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
 
-    let mut linker: Linker<VirtualHost> = Linker::new(&engine);
-    linker
-        .func_wrap(
-            "env",
-            "io.write_i64",
-            |mut caller: Caller<'_, VirtualHost>, v: i64| {
-                caller.data_mut().io_log.push(v);
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap(
-            "env",
-            "clock.now",
-            |mut caller: Caller<'_, VirtualHost>| -> i64 {
-                let host = caller.data_mut();
-                let now = host.clock;
-                host.clock = host.clock.wrapping_add(host.clock_step);
-                host.clock_reads += 1;
-                now
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap(
-            "env",
-            "rng.next_i64",
-            |mut caller: Caller<'_, VirtualHost>| -> i64 { caller.data_mut().next_rng() },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    let linker = build_host_linker(&engine)?;
 
     let mut store = Store::new(&engine, VirtualHost::new(run_cfg));
     store
@@ -229,10 +204,64 @@ pub fn run_wasm(
         return_value,
         fuel_consumed,
         io_log: host.io_log.clone(),
+        stdout: host.stdout.clone(),
         clock_reads: host.clock_reads,
         rng_draws: host.rng_draws,
         arena_bytes_used,
     })
+}
+
+pub(crate) fn build_host_linker(engine: &Engine) -> Result<Linker<VirtualHost>, RuntimeError> {
+    let mut linker: Linker<VirtualHost> = Linker::new(engine);
+    linker
+        .func_wrap(
+            "env",
+            "io.write_i64",
+            |mut caller: Caller<'_, VirtualHost>, v: i64| {
+                caller.data_mut().io_log.push(v);
+            },
+        )
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    linker
+        .func_wrap(
+            "env",
+            "io.write_bytes",
+            |mut caller: Caller<'_, VirtualHost>, handle: i64| -> wasmtime::Result<()> {
+                let bits = u64::from_ne_bytes(handle.to_ne_bytes());
+                let ptr = usize::try_from(bits >> 32).unwrap_or(usize::MAX);
+                let len = usize::try_from(bits & 0xFFFF_FFFF).unwrap_or(usize::MAX);
+                let Some(wasmtime::Extern::Memory(mem)) = caller.get_export("memory") else {
+                    return Err(wasmtime::Error::msg(
+                        "io.write_bytes called on module without exported linear memory",
+                    ));
+                };
+                let end = ptr
+                    .checked_add(len)
+                    .ok_or_else(|| wasmtime::Error::msg("io.write_bytes handle overflow"))?;
+                let slice = mem.data(&caller).get(ptr..end).ok_or_else(|| {
+                    wasmtime::Error::msg(format!(
+                        "io.write_bytes handle ({ptr}..{end}) out of linear memory bounds"
+                    ))
+                })?;
+                let text = String::from_utf8_lossy(slice).into_owned();
+                caller.data_mut().stdout.push_str(&text);
+                Ok(())
+            },
+        )
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    linker
+        .func_wrap("env", "clock.now", |mut caller: Caller<'_, VirtualHost>| {
+            caller.data_mut().tick_clock()
+        })
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    linker
+        .func_wrap(
+            "env",
+            "rng.next_i64",
+            |mut caller: Caller<'_, VirtualHost>| caller.data_mut().next_rng(),
+        )
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    Ok(linker)
 }
 
 #[allow(clippy::cast_precision_loss)]

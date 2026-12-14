@@ -70,6 +70,7 @@ pub fn format_expr(expr: &Expr) -> String {
         }
         Expr::Bool(b) => b.to_string(),
         Expr::Unit => "unit".to_owned(),
+        Expr::Str(s) => format_string_literal(s),
         Expr::Var(name) => name.clone(),
         Expr::Hole(name) => format!("(hole ?{name})"),
         Expr::Unary { op, arg } => format!("({op} {})", format_expr(arg)),
@@ -199,4 +200,21 @@ fn write_stmt(out: &mut String, stmt: &Stmt, indent: usize) {
             let _ = writeln!(out, "{pad}(ret {})", format_expr(value));
         }
     }
+}
+
+fn format_string_literal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
 }

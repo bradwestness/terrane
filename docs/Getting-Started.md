@@ -56,6 +56,7 @@ cargo run -- graph examples/ring_math.trn
 ```bash
 cargo run -- emit examples/arena_sum.trn -o /tmp/arena_sum.wasm
 cargo run -- emit examples/arena_sum.trn -o /tmp/arena_sum.cwasm --aot
+cargo run -- run examples/hello_world.trn --fn greet --args 3
 cargo run -- run examples/arena_sum.trn --fn fill_and_sum --args 10
 cargo run -- run examples/effect_logger.trn --fn emit_sample --args 3 --seed 42
 ```
@@ -70,4 +71,4 @@ cargo run -- emit --self-hosted examples/caesar_cipher.trn -o /tmp/caesar.wasm
 cargo run -- verify specs/compiler compiler
 ```
 
-Compiles `sexpr_lexer.trn` (836 B, 24/24 Z3 proofs), `sexpr_parser.trn` (1,378 B, 52/52 Z3 proofs), `ir_checker.trn` (5.6 KB, 159/159 Z3 proofs), and `wasm_emit.trn` (16 KB, 630/630 Z3 proofs), verifies all four recursively under `specs/compiler/_policy.trnspec.md` (**865/865** combined Z3 proofs), and chains them inside Wasmtime to compile Terrane programs to validated `.wasm` binaries (including a bit-exact Stage 2 == Stage 3 self-compilation fixed point)!
+Compiles `sexpr_lexer.trn` (1,089 B, 32/32 Z3 proofs), `sexpr_parser.trn` (1,378 B, 52/52 Z3 proofs), `ir_checker.trn` (5.8 KB, 162/162 Z3 proofs), and `wasm_emit.trn` (17.8 KB, 720/720 Z3 proofs), verifies all four recursively under `specs/compiler/_policy.trnspec.md` (**966/966** combined Z3 proofs), and chains them inside Wasmtime to compile Terrane programs to validated `.wasm` binaries (including a bit-exact Stage 2 == Stage 3 self-compilation fixed point)!

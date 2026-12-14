@@ -260,4 +260,38 @@ Deno.test("Stage 2A wasm_emit.wasm compiles caesar_cipher.trn live and reaches S
     compiled.emitted.wasmBytes.join(","),
     "Stage 1 and Stage 2 emit identical .wasm bytes in V8",
   );
+
+  // 3. Live-compile hello_world.trn (UTF-8 string literals + io.write_bytes) in V8
+  const helloSrc = await Deno.readTextFile(
+    new URL("examples/hello_world.trn", REPO),
+  );
+  const compiledHello = await compileSourceWithWasm(
+    lexer.mod,
+    parser.mod,
+    checker.mod,
+    emitter.mod,
+    helloSrc,
+  );
+  assert(
+    compiledHello.ok && compiledHello.emitted,
+    "hello_world must compile cleanly in V8",
+  );
+  const greeted = await runScalarWasm(compiledHello.emitted.mod, "greet", [3]);
+  assertEquals(greeted.returnValue, 3n);
+  assertEquals(
+    greeted.stdout,
+    "Hello, Terrane!\nHello, Terrane!\nHello, Terrane!\n",
+  );
+  const bannerRes = await runScalarWasm(
+    compiledHello.emitted.mod,
+    "banner",
+    [],
+    {
+      outputKind: "bytes",
+    },
+  );
+  assertEquals(
+    new TextDecoder().decode(bannerRes.outputBytes),
+    "Hello, Terrane!\n",
+  );
 });

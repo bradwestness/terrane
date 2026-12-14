@@ -130,6 +130,7 @@
     (ret i64)
     (body
       (if (and (eq length 12) (eq h 5215548067070484)) (then (ret 1)))
+      (if (and (eq length 14) (eq h 8488581980313712)) (then (ret 1)))
       (if (and (eq length 9) (eq h 386503186720061)) (then (ret 2)))
       (if (and (eq length 12) (eq h 6379559233253083)) (then (ret 4)))
       (if (and (eq length 5) (eq h 207625044966224)) (then (ret 8)))

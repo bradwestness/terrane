@@ -9,6 +9,8 @@ use std::fmt;
 pub enum HostOp {
     /// Emit an `i64` value to the host trace log. Requires `Effect::Io`.
     IoWriteI64,
+    /// Emit a UTF-8 `bytes` slice to the host text output stream. Requires `Effect::Io`.
+    IoWriteBytes,
     /// Read the virtual monotonic clock tick (`i64`). Requires `Effect::Clock`.
     ClockNow,
     /// Draw the next deterministic pseudo-random `i64`. Requires `Effect::Rng`.
@@ -20,7 +22,7 @@ impl HostOp {
     #[must_use]
     pub const fn required_effect(self) -> Effect {
         match self {
-            Self::IoWriteI64 => Effect::Io,
+            Self::IoWriteI64 | Self::IoWriteBytes => Effect::Io,
             Self::ClockNow => Effect::Clock,
             Self::RngNextI64 => Effect::Rng,
         }
@@ -31,6 +33,7 @@ impl HostOp {
     pub const fn canonical_name(self) -> &'static str {
         match self {
             Self::IoWriteI64 => "io.write_i64",
+            Self::IoWriteBytes => "io.write_bytes",
             Self::ClockNow => "clock.now",
             Self::RngNextI64 => "rng.next_i64",
         }
@@ -41,6 +44,7 @@ impl HostOp {
     pub const fn param_types(self) -> &'static [Type] {
         match self {
             Self::IoWriteI64 => &[Type::I64],
+            Self::IoWriteBytes => &[Type::Bytes],
             Self::ClockNow | Self::RngNextI64 => &[],
         }
     }
@@ -49,7 +53,7 @@ impl HostOp {
     #[must_use]
     pub const fn return_type(self) -> Type {
         match self {
-            Self::IoWriteI64 => Type::Unit,
+            Self::IoWriteI64 | Self::IoWriteBytes => Type::Unit,
             Self::ClockNow | Self::RngNextI64 => Type::I64,
         }
     }

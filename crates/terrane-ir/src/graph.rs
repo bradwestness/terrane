@@ -340,6 +340,7 @@ fn collect_expr_callees(expr: &Expr, out: &mut BTreeSet<String>) {
         | Expr::Float(_)
         | Expr::Bool(_)
         | Expr::Unit
+        | Expr::Str(_)
         | Expr::Var(_)
         | Expr::Hole(_) => {}
     }

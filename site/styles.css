@@ -631,6 +631,7 @@ code, pre, textarea.pg-editor {
   font-size: 0.8rem;
   color: var(--text);
   overflow-x: auto;
+  white-space: pre-wrap;
 }
 
 /* Pillars, Dual-Layer & Roadmap */

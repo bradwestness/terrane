@@ -50,7 +50,8 @@ cargo run -- graph examples/ring_math.trn
 cargo run -- emit examples/ring_math.trn -o /tmp/ring_math.wasm
 cargo run -- emit examples/ring_math.trn -o /tmp/ring_math.cwasm --aot
 
-# Execute deterministically in Wasmtime with fuel & capability trace
+# Execute deterministically in Wasmtime with fuel, UTF-8 stdout & capability trace
+cargo run -- run examples/hello_world.trn --fn greet --args 3
 cargo run -- run examples/ring_math.trn --fn clamp_add --args 7,8,10
 
 # Verify a single module or an entire namespaced spec tree with `_policy.trnspec.md` ceilings
@@ -80,7 +81,7 @@ cargo run -- mcp
 | [`terrane-wasm`](crates/terrane-wasm) | Direct `.wasm` binary encoder, `wasmparser` validation, embedded Wasmtime deterministic runner & AOT precompiler |
 | [`terrane-spec`](crates/terrane-spec) | Human-readable `.trnspec` parser, `.wit` world exporter, and full-stack capability/Z3/budget/scenario verifier |
 | [`terrane-cli`](crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `verify`, `wit`, `lex`, `parse`, `graph`, `emit`, `run`, `mcp`) |
-| [`compiler/`](compiler) | Self-hosted compiler passes written in Terrane itself (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `wasm_emit` — 865/865 Z3 proofs, Stage 2 == Stage 3 bit-exact fixed point!) |
+| [`compiler/`](compiler) | Self-hosted compiler passes written in Terrane itself (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `wasm_emit` — 966/966 Z3 proofs, Stage 2 == Stage 3 bit-exact fixed point!) |
 
 ## Documentation
 

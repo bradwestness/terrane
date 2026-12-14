@@ -18,7 +18,8 @@
         (eq ch 13)
         (eq ch 40)
         (eq ch 41)
-        (eq ch 59)))))
+        (eq ch 59)
+        (eq ch 34)))))
 
   (fn pack_meta
     (params (val kind i64) (val line i64) (val col i64))
@@ -94,6 +95,44 @@
             (set count (add count 1))
             (set i (add i 1))
             (set col (add col 1))
+            (continue)))
+        (if (eq ch 34)
+          (then
+            (let start i)
+            (let start_line line)
+            (let start_col col)
+            (set i (add i 1))
+            (set col (add col 1))
+            (while
+              (inv (and (ge i 0) (le i n) (ge start 0) (lt start i) (ge count 0) (le count start) (ge line 1) (ge col 1)))
+              (lt i n)
+              (let c2 (load_u8 src i))
+              (set i (add i 1))
+              (if (eq c2 10)
+                (then
+                  (set line (add line 1))
+                  (set col 1))
+                (else
+                  (set col (add col 1))))
+              (if (eq c2 92)
+                (then
+                  (if (lt i n)
+                    (then
+                      (let c3 (load_u8 src i))
+                      (set i (add i 1))
+                      (if (eq c3 10)
+                        (then
+                          (set line (add line 1))
+                          (set col 1))
+                        (else
+                          (set col (add col 1)))))))
+                (else
+                  (if (eq c2 34)
+                    (then (break))))))
+            (let slot (add 1 (mul count 2)))
+            (store out slot (call pack_meta 3 start_line start_col))
+            (store out (add slot 1) (call pack_span start (sub i start)))
+            (set count (add count 1))
             (continue)))
         (let start i)
         (let start_col col)

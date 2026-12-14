@@ -36,6 +36,7 @@ cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane-cli "${CARGO_FLAGS[@]}
 "$BIN" emit "$ROOT/compiler/sexpr_parser.trn" -o "$OUT/wasm/sexpr_parser.wasm"
 "$BIN" emit "$ROOT/compiler/ir_checker.trn" -o "$OUT/wasm/ir_checker.wasm"
 "$BIN" emit "$ROOT/compiler/wasm_emit.trn" -o "$OUT/wasm/wasm_emit.wasm"
+"$BIN" emit "$ROOT/examples/hello_world.trn" -o "$OUT/wasm/hello_world.wasm"
 "$BIN" emit "$ROOT/examples/caesar_cipher.trn" -o "$OUT/wasm/caesar_cipher.wasm"
 "$BIN" emit "$ROOT/examples/ring_math.trn" -o "$OUT/wasm/ring_math.wasm"
 "$BIN" emit "$ROOT/examples/arena_sum.trn" -o "$OUT/wasm/arena_sum.wasm"
@@ -50,8 +51,16 @@ root = pathlib.Path(sys.argv[1])
 out_path = pathlib.Path(sys.argv[2])
 
 presets = {
+    "hello_world": {
+        "label": "hello_world.trn (Hello World + UTF-8 console!)",
+        "source": (root / "examples/hello_world.trn").read_text(encoding="utf-8"),
+        "defaultFn": "greet",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "3",
+    },
     "caesar_cipher": {
-        "label": "caesar_cipher.trn (Hello World text cipher!)",
+        "label": "caesar_cipher.trn (UTF-8 Caesar/ROT13 cipher)",
         "source": (root / "examples/caesar_cipher.trn").read_text(encoding="utf-8"),
         "defaultFn": "shift_ascii",
         "mode": "bytes_i64",

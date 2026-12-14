@@ -49,6 +49,8 @@ fn self_hosted_parser_proves_and_matches_stage0_ast_on_every_trn_including_itsel
         "examples/arena_sum.trn",
         "examples/effect_logger.trn",
         "examples/byte_scan.trn",
+        "examples/caesar_cipher.trn",
+        "examples/hello_world.trn",
         "compiler/sexpr_lexer.trn",
         "compiler/sexpr_parser.trn",
     ] {
