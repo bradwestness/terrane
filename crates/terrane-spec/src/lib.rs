@@ -10,6 +10,7 @@ mod lexer;
 pub mod linker;
 mod linker_rewrite;
 pub mod markdown;
+mod markdown_cases;
 mod markdown_helpers;
 mod markdown_scenarios;
 mod markdown_values;
@@ -22,7 +23,8 @@ pub mod wit;
 pub mod workspace;
 
 pub use ast::{
-    Budget, CapabilityPolicy, DepSpec, ExportSpec, ParamSpec, PropertyScenario, Scenario, Spec,
+    Budget, CapabilityPolicy, CaseValue, DepSpec, ExportSpec, ParamSpec, PropertyScenario,
+    Scenario, Spec, TypedCallScenario,
 };
 pub use linker::{LinkedProgram, resolve_and_link};
 pub use markdown::parse_markdown_spec;

@@ -182,12 +182,12 @@ impl Parser {
             let span = self.peek().span;
             return Err(Self::err(span, "unexpected trailing tokens after spec"));
         }
-
         Ok(Spec {
             name,
             version,
             capabilities,
             deps: Vec::new(),
+            constants: std::collections::BTreeMap::new(),
             exports,
             budget,
             scenarios,

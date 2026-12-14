@@ -74,6 +74,35 @@ Markdown `### Examples` tables support quote- and escape-aware cells across ever
 | Shipped | Cancel | Rejected(1) |
 ```
 
+### Spec `## Constants`, Multi-Line `### Case` Blocks & `@file(...)` Fixtures
+
+Specs can declare shared constants in `## Constants` (reused in `Given`/`Returns` contracts, `### Fuzz` ranges, `### Examples` tables, and `### Case` blocks), plus named multi-line `### Case` blocks with fenced code payloads and safe relative `@file("path")` fixtures (absolute paths and `..` traversal are rejected):
+
+````markdown
+## Constants
+- `MAX_TIMES = 10`
+- `GREETING = "Hello, Terrane!\n"`
+
+## `shift_ascii(src: bytes, shift: int) -> bytes`
+### Case: multiline ROT13
+- `shift`: `13`
+- `src`:
+```text
+Hello, Terrane!
+Line two.
+```
+- `returns`:
+```text
+Uryyb, Greenar!
+Yvar gjb.
+```
+
+### Case: external fixture
+- `shift`: `0`
+- `src`: `@file("examples/hello_world.trn")`
+- `returns`: `@file("examples/hello_world.trn")`
+````
+
 ---
 
 ## Dialect 2: Compact DSL (`.trnspec`)

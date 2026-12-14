@@ -1,7 +1,7 @@
 //! AST definitions for human-readable `.trnspec` boundary specifications.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use terrane_ir::{Effect, Expr, Type};
 use terrane_wasm::TypedVal;
 
@@ -17,6 +17,9 @@ pub struct Spec {
     /// Capability-attenuated plate dependencies (e.g., `std (allow: alloc)`).
     #[serde(default)]
     pub deps: Vec<DepSpec>,
+    /// Shared spec-level constants (`## Constants`) substituted into contracts and examples.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub constants: BTreeMap<String, TypedVal>,
     /// Exported function signatures and Z3-checked contracts.
     pub exports: Vec<ExportSpec>,
     /// Hard bare-metal Wasm/fuel/arena ceilings.
@@ -104,20 +107,32 @@ pub struct PropertyScenario {
     pub expected: Expr,
 }
 
-/// Rich typed call scenario from a `.trnspec.md` `### Examples` table.
+/// Either an inline typed value or a relative fixture file loaded as `bytes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaseValue {
+    /// Inline typed value.
+    Val(TypedVal),
+    /// Relative path to a fixture file loaded as `TypedVal::Bytes`.
+    FileBytes(String),
+}
+
+/// Rich typed call scenario from a `.trnspec.md` `### Examples` table or `### Case` block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypedCallScenario {
     /// Exported function name.
     pub callee: String,
+    /// Optional human label from `### Case: <label>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// Typed argument values in parameter declaration order.
-    pub args: Vec<TypedVal>,
-    /// Expected return value (`returns` / `result` column), if asserted.
+    pub args: Vec<CaseValue>,
+    /// Expected return value (`returns` / `result` column or field), if asserted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_return: Option<TypedVal>,
-    /// Expected captured UTF-8 `stdout` (`stdout` column), if asserted.
+    pub expected_return: Option<CaseValue>,
+    /// Expected captured UTF-8 `stdout` (`stdout` column or field), if asserted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_stdout: Option<String>,
-    /// Optional deterministic RNG/clock seed (`seed` column).
+    pub expected_stdout: Option<CaseValue>,
+    /// Optional deterministic RNG/clock seed (`seed` column or field).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
 }
