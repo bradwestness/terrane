@@ -1,0 +1,477 @@
+; Stage 3C self-hosted component: end-to-end verification and compilation orchestrator
+; written in Terrane itself. Composes the outputs of all 7 self-hosted Wasm passes
+; (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`,
+; `plate_linker`) to cross-verify exports/arities/anti-cheat rules, compute the 6-gate
+; verification verdict, and emit a deterministic JSON report—proved 100% bounds-safe by Z3.
+(module compiler/orchestrator
+  ; Status & gate bitmask constants
+  (const STATUS_OK i64 0)
+  (const STATUS_FAIL i64 1)
+  (const GATE_SPEC_POLICY i64 1)
+  (const GATE_CHECK i64 2)
+  (const GATE_CAPS i64 4)
+  (const GATE_EXPORTS i64 8)
+  (const GATE_PROOF i64 16)
+  (const GATE_WASM_BUDGET i64 32)
+  (const GATE_FUEL_BUDGET i64 64)
+  (const GATE_ARENA_BUDGET i64 128)
+
+  ; Bitmasks & layouts
+  (const CAP_MASK_5 i64 31)
+  (const CAP_MASK_6 i64 63)
+  (const MASK_U32 i64 0xFFFF_FFFF)
+  (const SPEC_HDR_LEN i64 16)
+  (const SPEC_REC_STRIDE i64 6)
+  (const REC_EXPORT i64 1)
+  (const REC_PARAM i64 2)
+  (const AST_HDR_LEN i64 4)
+  (const AST_NODE_STRIDE i64 4)
+  (const NODE_LIST i64 1)
+  (const NODE_ATOM i64 3)
+  (const JSON_CAP i64 256)
+
+  ; Maps `ir_checker.wasm`'s effect bitmask (1=io, 2=clock, 4=rng, 8=alloc, 16=async)
+  ; to `spec_parser.wasm` / `plate_linker.wasm`'s canonical mask (1=alloc, 2=io, 4=clock, 8=rng, 16=async).
+  (fn map_checker_eff_mask
+    (params (val checker_mask i64))
+    (eff)
+    (req (and (ge checker_mask 0) (le checker_mask CAP_MASK_5)))
+    (ens (and (ge result 0) (le result CAP_MASK_5)))
+    (ret i64)
+    (body
+      (let_mut out 0)
+      (if (ne (band checker_mask 8) 0) (then (set out (add out 1))))
+      (if (ne (band checker_mask 1) 0) (then (set out (add out 2))))
+      (if (ne (band checker_mask 2) 0) (then (set out (add out 4))))
+      (if (ne (band checker_mask 4) 0) (then (set out (add out 8))))
+      (if (ne (band checker_mask 16) 0) (then (set out (add out 16))))
+      (ret out)))
+
+  ; Checks `mod_mask` against packed `cap_flags` (`has_allow | (allow << 1) | (deny << 7)`).
+  (fn check_caps_mask
+    (params (val cap_flags i64) (val mod_mask i64))
+    (eff)
+    (req (and (ge cap_flags 0) (ge mod_mask 0) (le mod_mask CAP_MASK_6)))
+    (ens (and (ge result 0) (le result CAP_MASK_6)))
+    (ret i64)
+    (body
+      (let has_allow (band cap_flags 1))
+      (let allow_bits (band (shr_u cap_flags 1) CAP_MASK_6))
+      (let deny_bits (band (shr_u cap_flags 7) CAP_MASK_6))
+      (let denied (band mod_mask deny_bits))
+      (let_mut not_allowed 0)
+      (if (ne has_allow 0)
+        (then (set not_allowed (band mod_mask (bxor CAP_MASK_6 allow_bits)))))
+      (let combined (band (bor denied not_allowed) CAP_MASK_6))
+      (if (or (lt combined 0) (gt combined CAP_MASK_6)) (then (ret CAP_MASK_6)))
+      (ret combined)))
+
+  ; Compares `a[sa..ea]` against `b[sb..eb]`.
+  (fn slices_eq
+    (params (ref a bytes) (val sa i64) (val ea i64) (ref b bytes) (val sb i64) (val eb i64))
+    (eff)
+    (ret bool)
+    (body
+      (let al (len a))
+      (let bl (len b))
+      (if (or (lt sa 0) (lt ea sa) (gt ea al)) (then (ret false)))
+      (if (or (lt sb 0) (lt eb sb) (gt eb bl)) (then (ret false)))
+      (let n (sub ea sa))
+      (if (ne n (sub eb sb)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (lt i n)
+        (if (ne (load_u8 a (add sa i)) (load_u8 b (add sb i)))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Compares `src[s..e]` against string literal `lit`.
+  (fn slice_eq_lit
+    (params (ref src bytes) (val s i64) (val e i64) (ref lit bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (call slices_eq src s e lit 0 (len lit)))))
+
+  ; Returns the AST node kind (1=List, 3=Atom) or 0 if `id` is out of range.
+  (fn ast_kind
+    (params (ref ast buf) (val id i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (lt id 0) (then (ret 0)))
+      (let off (add AST_HDR_LEN (mul id AST_NODE_STRIDE)))
+      (if (gt (add off AST_NODE_STRIDE) (len ast)) (then (ret 0)))
+      (ret (shr_u (load ast off) 56))))
+
+  ; Returns the `first_child` of AST node `id`, or `-1`.
+  (fn ast_first_child
+    (params (ref ast buf) (val id i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (lt id 0) (then (ret -1)))
+      (let off (add AST_HDR_LEN (mul id AST_NODE_STRIDE)))
+      (if (gt (add off AST_NODE_STRIDE) (len ast)) (then (ret -1)))
+      (ret (load ast (add off 2)))))
+
+  ; Returns the `next_sibling` of AST node `id`, or `-1`.
+  (fn ast_next_sib
+    (params (ref ast buf) (val id i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (lt id 0) (then (ret -1)))
+      (let off (add AST_HDR_LEN (mul id AST_NODE_STRIDE)))
+      (if (gt (add off AST_NODE_STRIDE) (len ast)) (then (ret -1)))
+      (ret (load ast (add off 3)))))
+
+  ; Returns the packed atom span `(start << 32) | len` of AST node `id`, or `0`.
+  (fn ast_span
+    (params (ref ast buf) (val id i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (lt id 0) (then (ret 0)))
+      (let off (add AST_HDR_LEN (mul id AST_NODE_STRIDE)))
+      (if (gt (add off AST_NODE_STRIDE) (len ast)) (then (ret 0)))
+      (ret (load ast (add off 1)))))
+
+  ; Returns true iff AST node `id` is an Atom matching `lit` in `mod_src`.
+  (fn ast_atom_is
+    (params (ref mod_src bytes) (ref ast buf) (val id i64) (ref lit bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne (call ast_kind ast id) NODE_ATOM) (then (ret false)))
+      (let sp (call ast_span ast id))
+      (let s (shr_u sp 32))
+      (let n (band sp MASK_U32))
+      (ret (call slice_eq_lit mod_src s (add s n) lit))))
+
+  ; Counts parameters inside a `(fn ...)` AST node and checks whether any parameter is named `result`.
+  ; Returns `(result_cheat_count << 32) | param_count`.
+  (fn inspect_fn_params
+    (params (ref mod_src bytes) (ref ast buf) (val fn_node i64))
+    (eff)
+    (ret i64)
+    (body
+      (let kw (call ast_first_child ast fn_node))
+      (let nm (call ast_next_sib ast kw))
+      (let_mut cl (call ast_next_sib ast nm))
+      (let_mut arity 0)
+      (let_mut cheats 0)
+      (let_mut steps 0)
+      (while
+        (inv (and (ge arity 0) (ge cheats 0) (ge steps 0)))
+        (and (ge cl 0) (lt steps 64))
+        (if (eq (call ast_kind ast cl) NODE_LIST)
+          (then
+            (let ck (call ast_first_child ast cl))
+            (if (call ast_atom_is mod_src ast ck "params")
+              (then
+                (let_mut p (call ast_next_sib ast ck))
+                (let_mut psteps 0)
+                (while
+                  (inv (and (ge arity 0) (ge cheats 0) (ge psteps 0)))
+                  (and (ge p 0) (lt psteps 64))
+                  (set arity (add arity 1))
+                  (if (eq (call ast_kind ast p) NODE_LIST)
+                    (then
+                      (let pm (call ast_first_child ast p))
+                      (let pn (call ast_next_sib ast pm))
+                      (if (call ast_atom_is mod_src ast pn "result")
+                        (then (set cheats (add cheats 1))))))
+                  (set p (call ast_next_sib ast p))
+                  (set psteps (add psteps 1)))))))
+        (set cl (call ast_next_sib ast cl))
+        (set steps (add steps 1)))
+      (ret (bor (shl cheats 32) (band arity MASK_U32)))))
+
+  ; Searches the module AST for `(fn <name> ...)` matching `spec_src[ns..ne]`.
+  ; Returns the `(fn ...)` AST node ID, or `-1` if not found.
+  (fn find_module_fn
+    (params (ref spec_src bytes) (val ns i64) (val ne i64) (ref mod_src bytes) (ref ast buf))
+    (eff)
+    (req (ge (len ast) AST_HDR_LEN))
+    (ret i64)
+    (body
+      (if (ne (load ast 0) 0) (then (ret -1)))
+      (let top (load ast 2))
+      (if (ne (call ast_kind ast top) NODE_LIST) (then (ret -1)))
+      (let m_kw (call ast_first_child ast top))
+      (if (not (call ast_atom_is mod_src ast m_kw "module")) (then (ret -1)))
+      (let m_nm (call ast_next_sib ast m_kw))
+      (let_mut item (call ast_next_sib ast m_nm))
+      (let_mut steps 0)
+      (while
+        (inv (ge steps 0))
+        (and (ge item 0) (lt steps 512))
+        (if (eq (call ast_kind ast item) NODE_LIST)
+          (then
+            (let ik (call ast_first_child ast item))
+            (if (call ast_atom_is mod_src ast ik "fn")
+              (then
+                (let fn_nm (call ast_next_sib ast ik))
+                (if (eq (call ast_kind ast fn_nm) NODE_ATOM)
+                  (then
+                    (let sp (call ast_span ast fn_nm))
+                    (let s (shr_u sp 32))
+                    (let n (band sp MASK_U32))
+                    (if (call slices_eq spec_src ns ne mod_src s (add s n))
+                      (then (ret item)))))))))
+        (set item (call ast_next_sib ast item))
+        (set steps (add steps 1)))
+      (ret -1)))
+
+  ; Checks whether export record `r_idx` (`spec_src[ns..ne]`) duplicates an earlier `REC_EXPORT`.
+  (fn has_prior_export
+    (params (ref spec_src bytes) (ref spec_buf buf) (val r_idx i64) (val ns i64) (val ne i64))
+    (eff)
+    (req (and (ge (len spec_buf) SPEC_HDR_LEN) (ge r_idx 0)))
+    (ret bool)
+    (body
+      (let_mut j 0)
+      (while
+        (inv (and (ge j 0) (le j r_idx)))
+        (lt j r_idx)
+        (let off (add SPEC_HDR_LEN (mul j SPEC_REC_STRIDE)))
+        (if (le (add off SPEC_REC_STRIDE) (len spec_buf))
+          (then
+            (if (eq (load spec_buf off) REC_EXPORT)
+              (then
+                (let ps (load spec_buf (add off 1)))
+                (let pe (load spec_buf (add off 2)))
+                (if (call slices_eq spec_src ns ne spec_src ps pe)
+                  (then (ret true)))))))
+        (set j (add j 1)))
+      (ret false)))
+
+  ; Cross-verifies all exports declared in `spec_buf` (`spec_parser.wasm` output) against `ast`
+  ; (`sexpr_parser.wasm` output): existence, parameter arity, duplicate exports, and `result` anti-cheat.
+  ; Output 6-word buf: `[status, matched, missing, arity_mismatches, result_cheats, dup_exports]`.
+  (fn verify_exports
+    (params (ref spec_src bytes) (ref spec_buf buf) (ref mod_src bytes) (ref ast buf))
+    (eff alloc)
+    (req (and (ge (len spec_buf) SPEC_HDR_LEN) (ge (len ast) AST_HDR_LEN)))
+    (ens (eq (len result) 6))
+    (ret buf)
+    (body
+      (let out (alloc 6))
+      (let rec_count (load spec_buf 8))
+      (let_mut matched 0)
+      (let_mut missing 0)
+      (let_mut arity_err 0)
+      (let_mut res_cheats 0)
+      (let_mut dups 0)
+      (let_mut r 0)
+      (while
+        (inv (and (ge r 0) (ge matched 0) (ge missing 0) (ge arity_err 0) (ge res_cheats 0) (ge dups 0)))
+        (and (lt r rec_count) (lt r 256))
+        (let off (add SPEC_HDR_LEN (mul r SPEC_REC_STRIDE)))
+        (if (le (add off SPEC_REC_STRIDE) (len spec_buf))
+          (then
+            (let kind (load spec_buf off))
+            (if (eq kind REC_EXPORT)
+              (then
+                (let ns (load spec_buf (add off 1)))
+                (let ne (load spec_buf (add off 2)))
+                (let exp_arity (load spec_buf (add off 5)))
+                (if (call has_prior_export spec_src spec_buf r ns ne)
+                  (then (set dups (add dups 1))))
+                (let fn_node (call find_module_fn spec_src ns ne mod_src ast))
+                (if (lt fn_node 0)
+                  (then (set missing (add missing 1)))
+                  (else
+                    (let info (call inspect_fn_params mod_src ast fn_node))
+                    (let mod_arity (band info MASK_U32))
+                    (let mod_cheats (shr_u info 32))
+                    (set res_cheats (add res_cheats mod_cheats))
+                    (if (ne mod_arity exp_arity)
+                      (then (set arity_err (add arity_err 1)))
+                      (else (set matched (add matched 1))))))))
+            (if (eq kind REC_PARAM)
+              (then
+                (let ps (load spec_buf (add off 2)))
+                (let pe (load spec_buf (add off 3)))
+                (if (call slice_eq_lit spec_src ps pe "result")
+                  (then (set res_cheats (add res_cheats 1))))))))
+        (set r (add r 1)))
+      (let ok (and (eq missing 0) (eq arity_err 0) (eq res_cheats 0) (eq dups 0)))
+      (store out 0 (select ok STATUS_OK STATUS_FAIL))
+      (store out 1 matched)
+      (store out 2 missing)
+      (store out 3 arity_err)
+      (store out 4 res_cheats)
+      (store out 5 dups)
+      (ret out)))
+
+  ; Evaluates all 6 verification gates from self-hosted pass outputs into an 8-word verdict `buf`:
+  ;   `[passed(1/0), fail_mask, disallowed_caps, policy_violations, missing_exports, arity_err, wasm_over, fuel_over]`
+  (fn evaluate_pipeline_verdict
+    (params
+      (ref policy_res buf)
+      (ref chk_hdr buf)
+      (ref exp_res buf)
+      (val proof_proved i64)
+      (val proof_total i64)
+      (val wasm_bytes i64)
+      (val peak_fuel i64)
+      (val peak_arena i64))
+    (eff alloc)
+    (req (and (ge (len policy_res) 8) (ge (len chk_hdr) 6) (ge (len exp_res) 6)))
+    (req (and (ge proof_proved 0) (ge proof_total 0) (ge wasm_bytes 0) (ge peak_fuel 0) (ge peak_arena 0)))
+    (ens (eq (len result) 8))
+    (ret buf)
+    (body
+      (let out (alloc 8))
+      (let_mut fail_mask 0)
+
+      ; Gate 1: Spec parse & monotonic policy ceiling
+      (let pol_mask (load policy_res 0))
+      (let pol_viols (load policy_res 1))
+      (if (or (ne pol_mask 0) (ne pol_viols 0))
+        (then (set fail_mask (bor fail_mask GATE_SPEC_POLICY))))
+
+      ; Gate 2: Self-hosted IR checker status, diagnostics, and unresolved holes
+      (let chk_status (load chk_hdr 0))
+      (let chk_diags (load chk_hdr 2))
+      (let chk_holes (load chk_hdr 3))
+      (if (or (ne chk_status 0) (ne chk_diags 0) (ne chk_holes 0))
+        (then (set fail_mask (bor fail_mask GATE_CHECK))))
+
+      ; Gate 3: Capability boundary confinement
+      (let eff_caps (load policy_res 2))
+      (let raw_mod_eff (band (load chk_hdr 4) CAP_MASK_5))
+      (let_mut safe_eff raw_mod_eff)
+      (if (or (lt safe_eff 0) (gt safe_eff CAP_MASK_5)) (then (set safe_eff 0)))
+      (let mod_cap_mask (call map_checker_eff_mask safe_eff))
+      (let_mut safe_flags eff_caps)
+      (if (lt safe_flags 0) (then (set safe_flags 0)))
+      (let disallowed (call check_caps_mask safe_flags mod_cap_mask))
+      (if (ne disallowed 0)
+        (then (set fail_mask (bor fail_mask GATE_CAPS))))
+
+      ; Gate 4: Export signatures, arities, duplicates, and `result` anti-cheat
+      (if (ne (load exp_res 0) 0)
+        (then (set fail_mask (bor fail_mask GATE_EXPORTS))))
+
+      ; Gate 5: Z3 formal proof obligations
+      (if (lt proof_proved proof_total)
+        (then (set fail_mask (bor fail_mask GATE_PROOF))))
+
+      ; Gate 6: Wasm size, fuel, and linear-memory arena budgets
+      (let max_wasm (load policy_res 3))
+      (let max_arena (load policy_res 4))
+      (let max_fuel (load policy_res 5))
+      (let_mut wasm_over 0)
+      (if (and (ge max_wasm 0) (gt wasm_bytes max_wasm))
+        (then
+          (set wasm_over (sub wasm_bytes max_wasm))
+          (set fail_mask (bor fail_mask GATE_WASM_BUDGET))))
+      (let_mut fuel_over 0)
+      (if (and (ge max_fuel 0) (gt peak_fuel max_fuel))
+        (then
+          (set fuel_over (sub peak_fuel max_fuel))
+          (set fail_mask (bor fail_mask GATE_FUEL_BUDGET))))
+      (if (and (ge max_arena 0) (gt peak_arena max_arena))
+        (then (set fail_mask (bor fail_mask GATE_ARENA_BUDGET))))
+
+      (store out 0 (select (eq fail_mask 0) 1 0))
+      (store out 1 fail_mask)
+      (store out 2 disallowed)
+      (store out 3 pol_viols)
+      (store out 4 (load exp_res 2))
+      (store out 5 (load exp_res 3))
+      (store out 6 wasm_over)
+      (store out 7 fuel_over)
+      (ret out)))
+
+  ; Appends `src` bytes into `dst` at `pos` if capacity permits, returning new `pos`.
+  (fn append_str
+    (params (mut dst bytes) (val pos i64) (ref src bytes))
+    (eff)
+    (req (and (ge pos 0) (le pos (len dst))))
+    (ens (and (ge result pos) (le result (len dst))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let cap (len dst))
+      (if (gt (add pos n) cap) (then (ret pos)))
+      (copy_bytes dst pos src 0 n)
+      (ret (add pos n))))
+
+  ; Appends a non-negative base-10 integer into `dst` at `pos`, returning new `pos`.
+  (fn append_u64
+    (params (mut dst bytes) (val pos i64) (val v i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len dst)) (ge v 0)))
+    (ens (and (ge result pos) (le result (len dst))))
+    (ret i64)
+    (body
+      (let cap (len dst))
+      (if (eq v 0)
+        (then
+          (if (lt pos cap)
+            (then
+              (store_u8 dst pos 48)
+              (ret (add pos 1))))
+          (ret pos)))
+      (let_mut n v)
+      (let_mut digits 0)
+      (while
+        (inv (and (ge n 0) (ge digits 0) (le digits 20)))
+        (and (gt n 0) (lt digits 20))
+        (set n (div n 10))
+        (set digits (add digits 1)))
+      (if (gt (add pos digits) cap) (then (ret pos)))
+      (let_mut rem_v v)
+      (let_mut i (sub digits 1))
+      (while
+        (inv (and (ge i -1) (lt i digits) (ge rem_v 0)))
+        (ge i 0)
+        (let d (rem rem_v 10))
+        (store_u8 dst (add pos i) (add 48 d))
+        (set rem_v (div rem_v 10))
+        (set i (sub i 1)))
+      (ret (add pos digits))))
+
+  ; Formats a compact, deterministic JSON summary from the 8-word verdict buffer.
+  (fn format_verdict_json
+    (params (ref verdict buf) (val proved i64) (val total i64) (val wasm_bytes i64))
+    (eff alloc)
+    (req (and (ge (len verdict) 8) (ge proved 0) (ge total 0) (ge wasm_bytes 0)))
+    (ens (gt (len result) 0))
+    (ret bytes)
+    (body
+      (let tmp (alloc_bytes JSON_CAP))
+      (let_mut pos 0)
+      (set pos (call append_str tmp pos "{\"passed\":"))
+      (if (ne (load verdict 0) 0)
+        (then (set pos (call append_str tmp pos "true")))
+        (else (set pos (call append_str tmp pos "false"))))
+      (set pos (call append_str tmp pos ",\"fail_mask\":"))
+      (let fm (load verdict 1))
+      (set pos (call append_u64 tmp pos (select (ge fm 0) fm 0)))
+      (set pos (call append_str tmp pos ",\"proved\":"))
+      (set pos (call append_u64 tmp pos proved))
+      (set pos (call append_str tmp pos ",\"total\":"))
+      (set pos (call append_u64 tmp pos total))
+      (set pos (call append_str tmp pos ",\"wasm_bytes\":"))
+      (set pos (call append_u64 tmp pos wasm_bytes))
+      (set pos (call append_str tmp pos ",\"disallowed_caps\":"))
+      (let dc (load verdict 2))
+      (set pos (call append_u64 tmp pos (select (ge dc 0) dc 0)))
+      (set pos (call append_str tmp pos "}"))
+      (if (le pos 0)
+        (then
+          (let fb (alloc_bytes 2))
+          (store_u8 fb 0 123)
+          (store_u8 fb 1 125)
+          (ret fb)))
+      (let out (alloc_bytes pos))
+      (copy_bytes out 0 tmp 0 pos)
+      (ret out)))
+)

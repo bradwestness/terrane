@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 use plate_cmd::{PlateAction, cmd_emit_linked, cmd_plate, cmd_run_linked};
 use self_host_cmd::{
     cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse, cmd_prove_self_hosted,
+    cmd_verify_self_hosted,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -120,6 +121,9 @@ enum Command {
         /// Deterministic seed for property sampling.
         #[arg(long, default_value_t = 0x7E44_A4E0_0000_0001)]
         seed: u64,
+        /// Run the 8-pass self-hosted WebAssembly verification pipeline (zero Stage-0 Rust compiler logic).
+        #[arg(long)]
+        self_hosted: bool,
     },
     /// Export a `.trn.md` boundary specification as a WebAssembly Interface Types (`.wit`) world.
     Wit {
@@ -217,7 +221,14 @@ fn main() -> Result<()> {
             json,
             z3,
             seed,
-        } => cmd_verify(&spec, &file, json, z3, seed),
+            self_hosted,
+        } => {
+            if self_hosted {
+                cmd_verify_self_hosted(&spec, &file, json, z3)
+            } else {
+                cmd_verify(&spec, &file, json, z3, seed)
+            }
+        }
         Command::Wit { spec } => cmd_wit(&spec),
         Command::Lex { file, json } => cmd_lex(&file, json),
         Command::Parse { file, json } => cmd_parse(&file, json),
