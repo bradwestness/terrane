@@ -42,7 +42,7 @@ Allocates a linear-memory arena buffer of `n` elements, fills `1..=n`, and retur
 
 Key readability conveniences in `.trnspec.md`:
 - Explanatory prose paragraphs are ignored so design rationale can live right beside formal rules.
-- `Only: alloc` (or `Only: none`) automatically allows listed capabilities and denies everything else.
+- `Only: alloc` (or `Only: none`, or `Only: async, clock, io, rng`) automatically allows listed capabilities (`alloc`, `io`, `clock`, `rng`, `async`) and denies everything else.
 - Type aliases: `int` (`i64`) and `float` (`f64`) alongside `i32`/`i64`/`f64`/`bool`/`unit`/`buf`.
 - Chained comparisons (`0 <= a <= max`) and return shorthand (`Returns >= 0` → `result >= 0`).
 - Human byte units (`B`, `KB`, `MB`) and comma/underscore-formatted numbers (`60,000`).

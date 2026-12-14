@@ -98,7 +98,9 @@ pub(crate) fn infer_expr_type(
                 infer_expr_type(lhs, locals, ctx, fn_name)
             }
         }
-        Expr::Select { then_val, .. } => infer_expr_type(then_val, locals, ctx, fn_name),
+        Expr::Select { then_val, .. } | Expr::Race { lhs: then_val, .. } => {
+            infer_expr_type(then_val, locals, ctx, fn_name)
+        }
         Expr::Call { callee, .. } => {
             ctx.fn_types
                 .get(callee)

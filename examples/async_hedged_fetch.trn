@@ -1,0 +1,116 @@
+; Structured WASI 0.3 async showcase: timeout cancellation, parallel fan-out, and hedged requests.
+; Verified by Z3 (non-negative sleep durations + sound race/join postconditions) and executed
+; deterministically inside Terrane's virtual async runtime with zero heap allocations.
+(module examples/async_hedged_fetch
+  (const TIMEOUT_CODE i64 -1)
+  (const PRIMARY_ID i64 101)
+  (const BACKUP_ID i64 202)
+  (const MAX_LATENCY_MS i64 500)
+
+  ; Simulates an async worker that sleeps `ms`, yields cooperatively, logs `payload`, and returns it.
+  (fn timed_work
+    (params (val ms i64) (val payload i64))
+    (eff async io)
+    (req (and (ge ms 0) (le ms MAX_LATENCY_MS)))
+    (ens (eq result payload))
+    (ret i64)
+    (body
+      (do (host async.sleep_ms ms))
+      (do (host async.yield))
+      (do (host io.write_i64 payload))
+      (ret payload)))
+
+  ; Simulates a deadline timer that sleeps `timeout_ms` and returns `TIMEOUT_CODE`.
+  (fn deadline
+    (params (val timeout_ms i64))
+    (eff async io)
+    (req (and (ge timeout_ms 0) (le timeout_ms MAX_LATENCY_MS)))
+    (ens (eq result TIMEOUT_CODE))
+    (ret i64)
+    (body
+      (do (host async.sleep_ms timeout_ms))
+      (do (host io.write_i64 TIMEOUT_CODE))
+      (ret TIMEOUT_CODE)))
+
+  ; Draws a bounded non-negative jitter offset in `[0, jitter_ms]` using the deterministic RNG.
+  (fn sample_jitter
+    (params (val jitter_ms i64))
+    (eff rng)
+    (req (ge jitter_ms 0))
+    (ens (and (ge result 0) (le result jitter_ms)))
+    (ret i64)
+    (body
+      (if (eq jitter_ms 0) (then (ret 0)))
+      (let raw (host rng.next_i64))
+      (let nonneg (band raw 0x7FFF_FFFF))
+      (let span (add jitter_ms 1))
+      (let offset (rem nonneg span))
+      (if (or (lt offset 0) (gt offset jitter_ms)) (then (ret 0)))
+      (ret offset)))
+
+  ; Runs a single replica with `extra_delay_ms + base_ms + jitter` virtual latency.
+  (fn run_replica
+    (params (val id i64) (val extra_delay_ms i64) (val base_ms i64) (val jitter_ms i64))
+    (eff async io rng)
+    (req (and (ge extra_delay_ms 0) (le extra_delay_ms 100)))
+    (req (and (ge base_ms 0) (le base_ms 200)))
+    (req (and (ge jitter_ms 0) (le jitter_ms 200)))
+    (ens (eq result id))
+    (ret i64)
+    (body
+      (let jitter (call sample_jitter jitter_ms))
+      (let total_ms (add (add extra_delay_ms base_ms) jitter))
+      (ret (call timed_work total_ms id))))
+
+  ; Races a worker against a timeout deadline; the losing branch is deterministically cancelled.
+  (fn fetch_with_timeout
+    (params (val latency_ms i64) (val timeout_ms i64) (val payload i64))
+    (eff async io)
+    (req (and (ge latency_ms 0) (le latency_ms MAX_LATENCY_MS)))
+    (req (and (ge timeout_ms 0) (le timeout_ms MAX_LATENCY_MS)))
+    (req (ge payload 0))
+    (ens (or (eq result payload) (eq result TIMEOUT_CODE)))
+    (ret i64)
+    (body
+      (scope
+        (ret (race (call timed_work latency_ms payload) (call deadline timeout_ms))))))
+
+  ; Executes two async tasks concurrently inside a structured scope; virtual clock advances by max(a_ms, b_ms).
+  (fn parallel_fanout
+    (params (val a_ms i64) (val b_ms i64) (val a_val i64) (val b_val i64))
+    (eff async io clock)
+    (req (and (ge a_ms 0) (le a_ms MAX_LATENCY_MS)))
+    (req (and (ge b_ms 0) (le b_ms MAX_LATENCY_MS)))
+    (req (and (ge a_val 0) (le a_val 10000)))
+    (req (and (ge b_val 0) (le b_val 10000)))
+    (ens (eq result (add a_val b_val)))
+    (ret i64)
+    (body
+      (scope
+        (let start (host clock.now))
+        (join
+          (let r1 (call timed_work a_ms a_val))
+          (let r2 (call timed_work b_ms b_val)))
+        (let elapsed (sub (host clock.now) start))
+        (do (host io.write_i64 elapsed))
+        (ret (add r1 r2)))))
+
+  ; Nested structured race: primary replica vs delayed backup hedge, bounded by an outer timeout.
+  (fn hedged_request
+    (params (val base_ms i64) (val jitter_ms i64) (val hedge_delay_ms i64) (val timeout_ms i64))
+    (eff async io rng)
+    (req (and (ge base_ms 0) (le base_ms 200)))
+    (req (and (ge jitter_ms 0) (le jitter_ms 200)))
+    (req (and (ge hedge_delay_ms 0) (le hedge_delay_ms 100)))
+    (req (and (ge timeout_ms 1) (le timeout_ms MAX_LATENCY_MS)))
+    (ens (or (eq result PRIMARY_ID) (or (eq result BACKUP_ID) (eq result TIMEOUT_CODE))))
+    (ret i64)
+    (body
+      (scope
+        (ret
+          (race
+            (race
+              (call run_replica PRIMARY_ID 0 base_ms jitter_ms)
+              (call run_replica BACKUP_ID hedge_delay_ms base_ms jitter_ms))
+            (call deadline timeout_ms))))))
+)

@@ -263,42 +263,11 @@ impl Checker {
                 self.check_set_stmt(name, value, *span, func, env);
                 false
             }
-            Stmt::Store {
-                buf,
-                index,
-                value,
-                span,
-            } => {
-                self.check_store_stmt((buf, index, value), &Type::Buf, *span, func, env);
-                false
-            }
-            Stmt::StoreU8 {
-                buf,
-                index,
-                value,
-                span,
-            } => {
-                self.check_store_stmt((buf, index, value), &Type::Bytes, *span, func, env);
-                false
-            }
-            Stmt::CopyBytes {
-                dst,
-                dst_off,
-                src,
-                src_off,
-                count,
-                span,
-            } => {
-                self.check_copy_bytes_stmt((dst, dst_off, src, src_off, count), *span, func, env);
-                false
-            }
-            Stmt::SetField {
-                target,
-                field,
-                value,
-                span,
-            } => {
-                self.check_set_field_stmt(target, field, value, *span, func, env);
+            Stmt::Store { .. }
+            | Stmt::StoreU8 { .. }
+            | Stmt::CopyBytes { .. }
+            | Stmt::SetField { .. } => {
+                self.check_mem_stmt(stmt, func, env);
                 false
             }
             Stmt::Break { span } => {
@@ -329,6 +298,17 @@ impl Checker {
                 self.check_while_stmt(invariants, cond, body, *span, func, env);
                 false
             }
+            Stmt::Scope { body, span } => self.check_scope_stmt(body, *span, func, env),
+            Stmt::Join {
+                lhs_name,
+                lhs_expr,
+                rhs_name,
+                rhs_expr,
+                span,
+            } => {
+                self.check_join_stmt((lhs_name, lhs_expr), (rhs_name, rhs_expr), *span, func, env);
+                false
+            }
             Stmt::Assert { pred, span } => {
                 let ty = self.check_expr(pred, Some(Type::Bool), func, *span, env, true);
                 self.expect_type(ty, &Type::Bool, func, *span, "assertion (assert)");
@@ -343,6 +323,43 @@ impl Checker {
                 self.expect_type(ty, &func.ret, func, *span, "return value");
                 true
             }
+        }
+    }
+
+    fn check_mem_stmt(
+        &mut self,
+        stmt: &Stmt,
+        func: &Function,
+        env: &mut BTreeMap<String, Binding>,
+    ) {
+        match stmt {
+            Stmt::Store {
+                buf,
+                index,
+                value,
+                span,
+            } => self.check_store_stmt((buf, index, value), &Type::Buf, *span, func, env),
+            Stmt::StoreU8 {
+                buf,
+                index,
+                value,
+                span,
+            } => self.check_store_stmt((buf, index, value), &Type::Bytes, *span, func, env),
+            Stmt::CopyBytes {
+                dst,
+                dst_off,
+                src,
+                src_off,
+                count,
+                span,
+            } => self.check_copy_bytes_stmt((dst, dst_off, src, src_off, count), *span, func, env),
+            Stmt::SetField {
+                target,
+                field,
+                value,
+                span,
+            } => self.check_set_field_stmt(target, field, value, *span, func, env),
+            _ => {}
         }
     }
 

@@ -3,13 +3,13 @@
 Forward-looking priorities for **Terrane** on the path to full self-hosting, verified standard libraries, and deterministic async systems. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Structured WASI 0.3 `async` (`(eff async)` + `scope` / `join` / `race` / `stream<T>`):** Explicit async effect rows, lexically scoped concurrency (no detached tasks), and native lowering to WASI Preview 3 `future<T>`/`stream<T>` (see [Standard Library & Async](docs/Standard-Library-and-Async.md)).
-2. **Self-hosted end-to-end verify/compile orchestrator (`compiler/orchestrator.trn`):** Compose all 7 self-hosted Wasm passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, `plate_linker`) into a single self-contained WASI CLI/MCP orchestrator (completing **Path A** zero-Rust self-hosting).
-3. **Interactive browser playground upgrades (`terrane.westness.cc`):** Expose live `.trnspec.md` spec parsing (`spec_parser.wasm`), policy checks (`plate_linker.wasm`), and Mermaid diagram previews alongside live Z3-in-Wasm proofs.
+1. **Self-hosted end-to-end verify/compile orchestrator (`compiler/orchestrator.trn`):** Compose all 7 self-hosted Wasm passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, `plate_linker`) into a single self-contained WASI CLI/MCP orchestrator (completing **Path A** zero-Rust self-hosting).
+2. **Interactive browser playground upgrades (`terrane.westness.cc`):** Expose live `.trnspec.md` spec parsing (`spec_parser.wasm`), policy checks (`plate_linker.wasm`), structured `async` execution (`async_hedged_fetch.trn`), and Mermaid diagram previews alongside live Z3-in-Wasm proofs.
+3. **Tier 2 Async WASI Host Plates (`std/fs`, `std/net`, `std/http`, `std/db`) + `stream<T>` / `chan<T>`:** Thin, capability-gated `(eff async)` WIT plates over WASI 0.2/0.3 with host/path/table confinement (`http(api.stripe.com)`, `db(orders)`), backpressured `stream<T>` / bounded `chan<T>`, and virtualized DST mocks (see [Standard Library & Async](docs/Standard-Library-and-Async.md)).
 
 ## Next
-- **Tier 2 WASI Network & Storage Host Plates (`std/fs`, `std/net`, `std/http`, `std/db`):** Thin, capability-gated WIT plates over WASI 0.2/0.3 with host/path/table confinement (`http(api.stripe.com)`, `db(orders)`) and virtualized DST mocks.
 - **Plate Component-model composition & OCI distribution:** Compose pre-verified `.trnspec.md` + `.wasm` Component plates (zero diamond-dependency conflicts, polyglot WIT interop) and fetch BLAKE3-pinned plates from standard OCI registries (`ghcr.io` / `wkg`).
+- **Native WASI Preview 3 Component Async ABI lowering:** Lower `(eff async)` functions, `future<T>`, and `stream<T>` directly onto WASI 0.3 Component Model async exports/imports alongside the deterministic virtual simulator.
 - **Bit-vector & overflow proof mode:** Optional 64-bit signed/unsigned bit-vector (`(_ BitVec 64)`) SMT encoding alongside integer arithmetic to prove wrap/overflow freedom statically.
 
 ## Later

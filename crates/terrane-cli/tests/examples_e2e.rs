@@ -104,6 +104,51 @@ fn hello_world_example_emits_utf8_stdout_and_verifies_spec() {
 }
 
 #[test]
+fn async_hedged_fetch_verifies_clock_cancellation_and_determinism() {
+    let src = fs::read_to_string(example_path("async_hedged_fetch.trn")).expect("read async");
+    let m = parse_module(&src).expect("parse async");
+    assert!(check_module(&m).ok);
+
+    let proof = prove_module(&m, &Z3Config::default()).expect("z3 async");
+    assert!(proof.all_proved, "async Z3 proof failed: {proof:#?}");
+    assert!(proof.proved >= 10);
+
+    let wasm = emit_wasm(&m).expect("emit async");
+    let cfg = RunConfig {
+        seed: 500,
+        start_clock: 1_000,
+        clock_step: 0,
+        fuel_limit: 1_000_000,
+    };
+
+    // fetch_with_timeout: fast worker wins and cancels timeout branch (only payload in io_log)
+    let ok_fetch = run_wasm(&wasm, "fetch_with_timeout", &[20, 100, 42], &cfg).expect("ok fetch");
+    assert_eq!(ok_fetch.return_value.as_deref(), Some("42"));
+    assert_eq!(ok_fetch.io_log, vec![42]);
+    assert_eq!(ok_fetch.async_cancellations, 1);
+    assert_eq!(ok_fetch.arena_bytes_used, 0);
+
+    // fetch_with_timeout: timeout wins and cancels slow worker branch (only -1 in io_log)
+    let timed_out = run_wasm(&wasm, "fetch_with_timeout", &[150, 50, 42], &cfg).expect("timeout");
+    assert_eq!(timed_out.return_value.as_deref(), Some("-1"));
+    assert_eq!(timed_out.io_log, vec![-1]);
+    assert_eq!(timed_out.async_cancellations, 1);
+
+    // parallel_fanout: virtual clock advances by max(30, 80) == 80, logs completion order
+    let fanout = run_wasm(&wasm, "parallel_fanout", &[30, 80, 10, 32], &cfg).expect("fanout");
+    assert_eq!(fanout.return_value.as_deref(), Some("42"));
+    assert_eq!(fanout.io_log, vec![10, 32, 80]);
+    assert_eq!(fanout.async_cancellations, 0);
+
+    // hedged_request: nested race cancels 2 losing branches and is bit-exact deterministic
+    let h1 = run_wasm(&wasm, "hedged_request", &[20, 40, 15, 250], &cfg).expect("h1");
+    let h2 = run_wasm(&wasm, "hedged_request", &[20, 40, 15, 250], &cfg).expect("h2");
+    assert_eq!(h1, h2);
+    assert_eq!(h1.async_cancellations, 2);
+    assert!(matches!(h1.return_value.as_deref(), Some("101" | "202")));
+}
+
+#[test]
 fn trnspec_files_verify_matching_examples() {
     for (spec_file, example_file) in [
         ("ring_math.trnspec", "ring_math.trn"),
@@ -116,6 +161,7 @@ fn trnspec_files_verify_matching_examples() {
         ("telemetry_sim.trnspec.md", "telemetry_sim.trn"),
         ("order_fsm.trnspec.md", "order_fsm.trn"),
         ("retry_broker.trnspec.md", "retry_broker.trn"),
+        ("async_hedged_fetch.trnspec.md", "async_hedged_fetch.trn"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()

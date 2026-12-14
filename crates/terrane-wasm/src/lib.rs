@@ -2,6 +2,8 @@
 //! and deterministic `wasmtime` execution with instruction fuel profiling, virtualized
 //! host capabilities, and self-hosted component runners.
 
+mod async_emit;
+mod async_rt;
 mod bridge;
 mod emit;
 mod enum_emit;

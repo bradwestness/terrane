@@ -15,6 +15,10 @@ pub enum HostOp {
     ClockNow,
     /// Draw the next deterministic pseudo-random `i64`. Requires `Effect::Rng`.
     RngNextI64,
+    /// Sleep the current virtual fiber for `ms` milliseconds (`ms >= 0`). Requires `Effect::Async`.
+    AsyncSleepMs,
+    /// Cooperatively yield the current virtual fiber. Requires `Effect::Async`.
+    AsyncYield,
 }
 
 impl HostOp {
@@ -25,6 +29,7 @@ impl HostOp {
             Self::IoWriteI64 | Self::IoWriteBytes => Effect::Io,
             Self::ClockNow => Effect::Clock,
             Self::RngNextI64 => Effect::Rng,
+            Self::AsyncSleepMs | Self::AsyncYield => Effect::Async,
         }
     }
 
@@ -36,6 +41,8 @@ impl HostOp {
             Self::IoWriteBytes => "io.write_bytes",
             Self::ClockNow => "clock.now",
             Self::RngNextI64 => "rng.next_i64",
+            Self::AsyncSleepMs => "async.sleep_ms",
+            Self::AsyncYield => "async.yield",
         }
     }
 
@@ -43,9 +50,9 @@ impl HostOp {
     #[must_use]
     pub const fn param_types(self) -> &'static [Type] {
         match self {
-            Self::IoWriteI64 => &[Type::I64],
+            Self::IoWriteI64 | Self::AsyncSleepMs => &[Type::I64],
             Self::IoWriteBytes => &[Type::Bytes],
-            Self::ClockNow | Self::RngNextI64 => &[],
+            Self::ClockNow | Self::RngNextI64 | Self::AsyncYield => &[],
         }
     }
 
@@ -53,7 +60,9 @@ impl HostOp {
     #[must_use]
     pub const fn return_type(self) -> Type {
         match self {
-            Self::IoWriteI64 | Self::IoWriteBytes => Type::Unit,
+            Self::IoWriteI64 | Self::IoWriteBytes | Self::AsyncSleepMs | Self::AsyncYield => {
+                Type::Unit
+            }
             Self::ClockNow | Self::RngNextI64 => Type::I64,
         }
     }

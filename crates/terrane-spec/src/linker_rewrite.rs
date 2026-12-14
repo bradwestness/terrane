@@ -76,6 +76,12 @@ fn rewrite_block(
             Stmt::Let { name, .. } | Stmt::LetMut { name, .. } => {
                 shadowed.insert(name.clone());
             }
+            Stmt::Join {
+                lhs_name, rhs_name, ..
+            } => {
+                shadowed.insert(lhs_name.clone());
+                shadowed.insert(rhs_name.clone());
+            }
             _ => {}
         }
     }
@@ -139,21 +145,7 @@ fn rewrite_stmt(stmt: &Stmt, ctx: &RewriteCtx<'_>, shadowed: &BTreeSet<String>) 
             scrutinee: re(scrutinee),
             arms: arms
                 .iter()
-                .map(|a| {
-                    let mut inner = shadowed.clone();
-                    if let MatchPattern::Variant { bindings, .. } = &a.pattern {
-                        for b in bindings {
-                            if b != "_" {
-                                inner.insert(b.clone());
-                            }
-                        }
-                    }
-                    MatchArm {
-                        pattern: a.pattern.clone(),
-                        body: rewrite_block(&a.body, ctx, &mut inner),
-                        span: a.span,
-                    }
-                })
+                .map(|a| rewrite_match_arm(a, ctx, shadowed))
                 .collect(),
             span: *span,
         },
@@ -182,6 +174,43 @@ fn rewrite_stmt(stmt: &Stmt, ctx: &RewriteCtx<'_>, shadowed: &BTreeSet<String>) 
         },
         Stmt::Break { span } => Stmt::Break { span: *span },
         Stmt::Continue { span } => Stmt::Continue { span: *span },
+        Stmt::Scope { body, span } => Stmt::Scope {
+            body: rb(body),
+            span: *span,
+        },
+        Stmt::Join {
+            lhs_name,
+            lhs_expr,
+            rhs_name,
+            rhs_expr,
+            span,
+        } => Stmt::Join {
+            lhs_name: lhs_name.clone(),
+            lhs_expr: re(lhs_expr),
+            rhs_name: rhs_name.clone(),
+            rhs_expr: re(rhs_expr),
+            span: *span,
+        },
+    }
+}
+
+fn rewrite_match_arm(
+    arm: &MatchArm,
+    ctx: &RewriteCtx<'_>,
+    shadowed: &BTreeSet<String>,
+) -> MatchArm {
+    let mut inner = shadowed.clone();
+    if let MatchPattern::Variant { bindings, .. } = &arm.pattern {
+        for b in bindings {
+            if b != "_" {
+                inner.insert(b.clone());
+            }
+        }
+    }
+    MatchArm {
+        pattern: arm.pattern.clone(),
+        body: rewrite_block(&arm.body, ctx, &mut inner),
+        span: arm.span,
     }
 }
 
@@ -326,138 +355,10 @@ fn rewrite_expr(expr: &Expr, ctx: &RewriteCtx<'_>, shadowed: &BTreeSet<String>) 
         Expr::EnumTag { target } => Expr::EnumTag {
             target: Box::new(re(target)),
         },
+        Expr::Race { lhs, rhs } => Expr::Race {
+            lhs: Box::new(re(lhs)),
+            rhs: Box::new(re(rhs)),
+        },
         other => other.clone(),
-    }
-}
-
-/// Collects all callee names referenced anywhere in `func`'s contracts or body.
-pub(crate) fn collect_fn_callees(func: &Function) -> Vec<String> {
-    let mut out = Vec::new();
-    for e in func.requires.iter().chain(&func.ensures) {
-        collect_expr_callees(e, &mut out);
-    }
-    for s in &func.body {
-        collect_stmt_callees(s, &mut out);
-    }
-    out
-}
-
-fn collect_stmt_callees(stmt: &Stmt, out: &mut Vec<String>) {
-    match stmt {
-        Stmt::Let { value, .. }
-        | Stmt::LetMut { value, .. }
-        | Stmt::Set { value, .. }
-        | Stmt::Ret { value, .. } => collect_expr_callees(value, out),
-        Stmt::Store {
-            buf, index, value, ..
-        }
-        | Stmt::StoreU8 {
-            buf, index, value, ..
-        } => {
-            collect_expr_callees(buf, out);
-            collect_expr_callees(index, out);
-            collect_expr_callees(value, out);
-        }
-        Stmt::CopyBytes {
-            dst,
-            dst_off,
-            src,
-            src_off,
-            count,
-            ..
-        } => {
-            collect_expr_callees(dst, out);
-            collect_expr_callees(dst_off, out);
-            collect_expr_callees(src, out);
-            collect_expr_callees(src_off, out);
-            collect_expr_callees(count, out);
-        }
-        Stmt::SetField { target, value, .. } => {
-            collect_expr_callees(target, out);
-            collect_expr_callees(value, out);
-        }
-        Stmt::If {
-            cond,
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            collect_expr_callees(cond, out);
-            for s in then_branch.iter().chain(else_branch) {
-                collect_stmt_callees(s, out);
-            }
-        }
-        Stmt::Match {
-            scrutinee, arms, ..
-        } => {
-            collect_expr_callees(scrutinee, out);
-            for arm in arms {
-                for s in &arm.body {
-                    collect_stmt_callees(s, out);
-                }
-            }
-        }
-        Stmt::While {
-            invariants,
-            cond,
-            body,
-            ..
-        } => {
-            for e in invariants {
-                collect_expr_callees(e, out);
-            }
-            collect_expr_callees(cond, out);
-            for s in body {
-                collect_stmt_callees(s, out);
-            }
-        }
-        Stmt::Assert { pred, .. } => collect_expr_callees(pred, out),
-        Stmt::Expr { expr, .. } => collect_expr_callees(expr, out),
-        Stmt::Break { .. } | Stmt::Continue { .. } => {}
-    }
-}
-
-fn collect_expr_callees(expr: &Expr, out: &mut Vec<String>) {
-    match expr {
-        Expr::Call { callee, args } => {
-            out.push(callee.clone());
-            for a in args {
-                collect_expr_callees(a, out);
-            }
-        }
-        Expr::Unary { arg, .. }
-        | Expr::Alloc { count: arg }
-        | Expr::AllocBytes { count: arg }
-        | Expr::BufLen { buf: arg }
-        | Expr::GetField { target: arg, .. }
-        | Expr::IsVariant { target: arg, .. }
-        | Expr::EnumTag { target: arg } => collect_expr_callees(arg, out),
-        Expr::Binary { lhs, rhs, .. }
-        | Expr::Load {
-            buf: lhs,
-            index: rhs,
-        }
-        | Expr::LoadU8 {
-            buf: lhs,
-            index: rhs,
-        } => {
-            collect_expr_callees(lhs, out);
-            collect_expr_callees(rhs, out);
-        }
-        Expr::Select {
-            cond,
-            then_val,
-            else_val,
-        } => {
-            collect_expr_callees(cond, out);
-            collect_expr_callees(then_val, out);
-            collect_expr_callees(else_val, out);
-        }
-        Expr::Host { args, .. } | Expr::NewStruct { args, .. } | Expr::MakeEnum { args, .. } => {
-            for a in args {
-                collect_expr_callees(a, out);
-            }
-        }
-        _ => {}
     }
 }

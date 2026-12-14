@@ -75,12 +75,7 @@ impl VcContext<'_> {
                 format!("(ite {c} {t} {e})")
             }
             Expr::Call { callee, args } => self.encode_call(callee, args, state, span, emit_checks),
-            Expr::Host { args, .. } => {
-                for a in args {
-                    let _ = self.encode_expr(a, state, span, emit_checks);
-                }
-                self.fresh("host_ret", "Int")
-            }
+            Expr::Host { op, args } => self.encode_host_op(*op, args, state, span, emit_checks),
             Expr::Alloc { count } | Expr::AllocBytes { count } => {
                 self.encode_alloc(count, state, span, emit_checks)
             }
@@ -109,6 +104,7 @@ impl VcContext<'_> {
                 self.encode_is_variant(target, variant, state, span, emit_checks)
             }
             Expr::EnumTag { target } => self.encode_enum_tag(target, state, span, emit_checks),
+            Expr::Race { lhs, rhs } => self.encode_race(lhs, rhs, state, span, emit_checks),
         }
     }
 
@@ -429,7 +425,7 @@ pub(crate) fn collect_mutated_vars(stmts: &[Stmt], out: &mut BTreeSet<String>) {
                 collect_mutated_vars(then_branch, out);
                 collect_mutated_vars(else_branch, out);
             }
-            Stmt::While { body, .. } => collect_mutated_vars(body, out),
+            Stmt::While { body, .. } | Stmt::Scope { body, .. } => collect_mutated_vars(body, out),
             Stmt::Match { arms, .. } => {
                 for arm in arms {
                     collect_mutated_vars(&arm.body, out);
@@ -458,7 +454,9 @@ pub(crate) fn collect_mutated_fields(stmts: &[Stmt], out: &mut BTreeSet<(String,
                 collect_mutated_fields(then_branch, out);
                 collect_mutated_fields(else_branch, out);
             }
-            Stmt::While { body, .. } => collect_mutated_fields(body, out),
+            Stmt::While { body, .. } | Stmt::Scope { body, .. } => {
+                collect_mutated_fields(body, out);
+            }
             Stmt::Match { arms, .. } => {
                 for arm in arms {
                     collect_mutated_fields(&arm.body, out);
@@ -478,6 +476,7 @@ pub(crate) fn contains_break(stmts: &[Stmt]) -> bool {
             ..
         } => contains_break(then_branch) || contains_break(else_branch),
         Stmt::Match { arms, .. } => arms.iter().any(|a| contains_break(&a.body)),
+        Stmt::Scope { body, .. } => contains_break(body),
         _ => false,
     })
 }

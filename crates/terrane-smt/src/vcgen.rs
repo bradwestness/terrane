@@ -228,44 +228,11 @@ impl<'a> VcContext<'a> {
                 }
                 false
             }
-            Stmt::Store {
-                buf,
-                index,
-                value,
-                span,
-            } => {
-                self.walk_store(buf, index, value, *span, state, "store");
-                false
-            }
-            Stmt::StoreU8 {
-                buf,
-                index,
-                value,
-                span,
-            } => {
-                self.walk_store(buf, index, value, *span, state, "store_u8");
-                false
-            }
-            Stmt::CopyBytes {
-                dst,
-                dst_off,
-                src,
-                src_off,
-                count,
-                span,
-            } => {
-                self.walk_copy_bytes((dst, dst_off, src, src_off, count), *span, state);
-                false
-            }
-            Stmt::SetField {
-                target,
-                field,
-                value,
-                span,
-            } => {
-                let tgt = self.encode_expr(target, state, *span, true);
-                let val = self.encode_expr(value, state, *span, true);
-                state.field_vals.insert((tgt, field.clone()), val);
+            Stmt::Store { .. }
+            | Stmt::StoreU8 { .. }
+            | Stmt::CopyBytes { .. }
+            | Stmt::SetField { .. } => {
+                self.walk_mem_stmt(stmt, state);
                 false
             }
             Stmt::Break { span } => {
@@ -296,6 +263,17 @@ impl<'a> VcContext<'a> {
                 self.verify_while(invariants, cond, body, *span, state);
                 false
             }
+            Stmt::Scope { body, .. } => self.walk_scope(body, state),
+            Stmt::Join {
+                lhs_name,
+                lhs_expr,
+                rhs_name,
+                rhs_expr,
+                span,
+            } => {
+                self.walk_join(lhs_name, lhs_expr, rhs_name, rhs_expr, *span, state);
+                false
+            }
             Stmt::Assert { pred, span } => {
                 self.walk_assert(pred, *span, state);
                 false
@@ -308,6 +286,42 @@ impl<'a> VcContext<'a> {
                 self.walk_ret(value, *span, state);
                 true
             }
+        }
+    }
+
+    fn walk_mem_stmt(&mut self, stmt: &Stmt, state: &mut SymState) {
+        match stmt {
+            Stmt::Store {
+                buf,
+                index,
+                value,
+                span,
+            } => self.walk_store(buf, index, value, *span, state, "store"),
+            Stmt::StoreU8 {
+                buf,
+                index,
+                value,
+                span,
+            } => self.walk_store(buf, index, value, *span, state, "store_u8"),
+            Stmt::CopyBytes {
+                dst,
+                dst_off,
+                src,
+                src_off,
+                count,
+                span,
+            } => self.walk_copy_bytes((dst, dst_off, src, src_off, count), *span, state),
+            Stmt::SetField {
+                target,
+                field,
+                value,
+                span,
+            } => {
+                let tgt = self.encode_expr(target, state, *span, true);
+                let val = self.encode_expr(value, state, *span, true);
+                state.field_vals.insert((tgt, field.clone()), val);
+            }
+            _ => {}
         }
     }
 

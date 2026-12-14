@@ -36,6 +36,7 @@ pub(crate) struct FnEmitter<'a> {
     pub(crate) scratch_i32_ptr: u32,
     pub(crate) scratch_i32_end: u32,
     pub(crate) block_depth: u32,
+    pub(crate) scope_depth: u32,
     pub(crate) loop_stack: Vec<u32>,
 }
 
@@ -70,13 +71,15 @@ impl<'a> FnEmitter<'a> {
             scratch_i32_ptr,
             scratch_i32_end,
             block_depth: 0,
+            scope_depth: 0,
             loop_stack: Vec::new(),
         }
     }
 
-    fn alloc_local(&mut self, name: &str, ty: Type) -> Option<u32> {
+    pub(crate) fn alloc_local(&mut self, name: &str, ty: Type) -> Option<u32> {
         let vt = val_type(&ty)?;
-        if let Some((idx, existing_ty)) = self.locals.get(name)
+        if self.scope_depth == 0
+            && let Some((idx, existing_ty)) = self.locals.get(name)
             && *existing_ty == ty
         {
             return Some(*idx);
@@ -132,6 +135,63 @@ impl<'a> FnEmitter<'a> {
                     out.push(Ins::LocalSet(idx));
                 }
             }
+            Stmt::Store { .. } | Stmt::StoreU8 { .. } | Stmt::CopyBytes { .. } => {
+                self.emit_mem_stmt(stmt, out)?;
+            }
+            Stmt::SetField {
+                target,
+                field,
+                value,
+                ..
+            } => self.emit_set_field(target, field, value, out)?,
+            Stmt::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => self.emit_if(cond, then_branch, else_branch, out)?,
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => self.emit_match(scrutinee, arms, out)?,
+            Stmt::While { cond, body, .. } => self.emit_while(cond, body, out)?,
+            Stmt::Scope { body, .. } => self.emit_scope(body, out)?,
+            Stmt::Join {
+                lhs_name,
+                lhs_expr,
+                rhs_name,
+                rhs_expr,
+                ..
+            } => self.emit_join(lhs_name, lhs_expr, rhs_name, rhs_expr, out)?,
+            Stmt::Break { .. } => {
+                if let Some(&loop_depth) = self.loop_stack.last() {
+                    let cont_rel = self.block_depth - 1 - loop_depth;
+                    out.push(Ins::Br(cont_rel + 1));
+                }
+            }
+            Stmt::Continue { .. } => {
+                if let Some(&loop_depth) = self.loop_stack.last() {
+                    let cont_rel = self.block_depth - 1 - loop_depth;
+                    out.push(Ins::Br(cont_rel));
+                }
+            }
+            Stmt::Assert { .. } => {}
+            Stmt::Expr { expr, .. } => {
+                let ty = self.infer_expr_type(expr)?;
+                self.emit_expr(expr, out)?;
+                if val_type(&ty).is_some() {
+                    out.push(Ins::Drop);
+                }
+            }
+            Stmt::Ret { value, .. } => {
+                self.emit_expr(value, out)?;
+                out.push(Ins::Return);
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_mem_stmt(&mut self, stmt: &Stmt, out: &mut Vec<Ins<'static>>) -> Result<(), EmitError> {
+        match stmt {
             Stmt::Store {
                 buf, index, value, ..
             } => {
@@ -163,46 +223,7 @@ impl<'a> FnEmitter<'a> {
                     dst_mem: 0,
                 });
             }
-            Stmt::SetField {
-                target,
-                field,
-                value,
-                ..
-            } => self.emit_set_field(target, field, value, out)?,
-            Stmt::If {
-                cond,
-                then_branch,
-                else_branch,
-                ..
-            } => self.emit_if(cond, then_branch, else_branch, out)?,
-            Stmt::Match {
-                scrutinee, arms, ..
-            } => self.emit_match(scrutinee, arms, out)?,
-            Stmt::While { cond, body, .. } => self.emit_while(cond, body, out)?,
-            Stmt::Break { .. } => {
-                if let Some(&loop_depth) = self.loop_stack.last() {
-                    let cont_rel = self.block_depth - 1 - loop_depth;
-                    out.push(Ins::Br(cont_rel + 1));
-                }
-            }
-            Stmt::Continue { .. } => {
-                if let Some(&loop_depth) = self.loop_stack.last() {
-                    let cont_rel = self.block_depth - 1 - loop_depth;
-                    out.push(Ins::Br(cont_rel));
-                }
-            }
-            Stmt::Assert { .. } => {}
-            Stmt::Expr { expr, .. } => {
-                let ty = self.infer_expr_type(expr)?;
-                self.emit_expr(expr, out)?;
-                if val_type(&ty).is_some() {
-                    out.push(Ins::Drop);
-                }
-            }
-            Stmt::Ret { value, .. } => {
-                self.emit_expr(value, out)?;
-                out.push(Ins::Return);
-            }
+            _ => {}
         }
         Ok(())
     }
@@ -287,29 +308,7 @@ impl<'a> FnEmitter<'a> {
                 let handle = self.ctx.string_handles.get(s).copied().unwrap_or(0);
                 out.push(Ins::I64Const(handle));
             }
-            Expr::Var(name) => {
-                if let Some((idx, ty)) = self.locals.get(name) {
-                    if val_type(ty).is_some() {
-                        out.push(Ins::LocalGet(*idx));
-                    }
-                } else if let Some(cval) = self.ctx.consts.get(name) {
-                    match cval {
-                        ConstVal::I64(v) => out.push(Ins::I64Const(*v)),
-                        ConstVal::I32(v) => out.push(Ins::I32Const(*v)),
-                        ConstVal::F64(v) => out.push(Ins::F64Const((*v).into())),
-                        ConstVal::Bool(b) => out.push(Ins::I32Const(i32::from(*b))),
-                        ConstVal::Bytes(s) => {
-                            let handle = self.ctx.string_handles.get(s).copied().unwrap_or(0);
-                            out.push(Ins::I64Const(handle));
-                        }
-                    }
-                } else {
-                    return Err(EmitError::UnknownSymbol {
-                        function: self.func.name.clone(),
-                        name: name.clone(),
-                    });
-                }
-            }
+            Expr::Var(name) => self.emit_var(name, out)?,
             Expr::Hole(hole) => {
                 return Err(EmitError::UnresolvedHole {
                     function: self.func.name.clone(),
@@ -375,6 +374,32 @@ impl<'a> FnEmitter<'a> {
             Expr::EnumTag { target } => {
                 let _ = self.emit_enum_tag(target, out)?;
             }
+            Expr::Race { lhs, rhs } => self.emit_race(lhs, rhs, out)?,
+        }
+        Ok(())
+    }
+
+    fn emit_var(&self, name: &str, out: &mut Vec<Ins<'static>>) -> Result<(), EmitError> {
+        if let Some((idx, ty)) = self.locals.get(name) {
+            if val_type(ty).is_some() {
+                out.push(Ins::LocalGet(*idx));
+            }
+        } else if let Some(cval) = self.ctx.consts.get(name) {
+            match cval {
+                ConstVal::I64(v) => out.push(Ins::I64Const(*v)),
+                ConstVal::I32(v) => out.push(Ins::I32Const(*v)),
+                ConstVal::F64(v) => out.push(Ins::F64Const((*v).into())),
+                ConstVal::Bool(b) => out.push(Ins::I32Const(i32::from(*b))),
+                ConstVal::Bytes(s) => {
+                    let handle = self.ctx.string_handles.get(s).copied().unwrap_or(0);
+                    out.push(Ins::I64Const(handle));
+                }
+            }
+        } else {
+            return Err(EmitError::UnknownSymbol {
+                function: self.func.name.clone(),
+                name: name.to_owned(),
+            });
         }
         Ok(())
     }

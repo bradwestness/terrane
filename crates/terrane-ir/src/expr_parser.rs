@@ -150,6 +150,19 @@ fn parse_list_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
             Ok(Expr::Call { callee, args })
         }
         "host" => parse_host_expr(items, span),
+        "alloc" | "alloc_bytes" | "load" | "load_u8" | "len" => parse_mem_expr(head, items, span),
+        "new" => parse_new_struct(items, span),
+        "get" => parse_get_field(items, span),
+        "make" => parse_make_enum(items, span),
+        "is" => parse_is_variant(items, span),
+        "tag" => parse_enum_tag(items, span),
+        "race" => parse_race_expr(items, span),
+        op => parse_binary(op, items, span),
+    }
+}
+
+fn parse_mem_expr(head: &str, items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    match head {
         "alloc" => {
             if items.len() != 2 {
                 return Err(syntax_err(span, "(alloc <count>) expects 1 arg"));
@@ -192,12 +205,7 @@ fn parse_list_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
                 buf: Box::new(parse_expr(&items[1])?),
             })
         }
-        "new" => parse_new_struct(items, span),
-        "get" => parse_get_field(items, span),
-        "make" => parse_make_enum(items, span),
-        "is" => parse_is_variant(items, span),
-        "tag" => parse_enum_tag(items, span),
-        op => parse_binary(op, items, span),
+        _ => unreachable!(),
     }
 }
 
@@ -262,6 +270,16 @@ fn parse_enum_tag(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
     }
     Ok(Expr::EnumTag {
         target: Box::new(parse_expr(&items[1])?),
+    })
+}
+
+fn parse_race_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    if items.len() != 3 {
+        return Err(syntax_err(span, "(race <lhs> <rhs>) expects 2 args"));
+    }
+    Ok(Expr::Race {
+        lhs: Box::new(parse_expr(&items[1])?),
+        rhs: Box::new(parse_expr(&items[2])?),
     })
 }
 
@@ -345,6 +363,8 @@ fn parse_host_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
         "io.write_bytes" => HostOp::IoWriteBytes,
         "clock.now" => HostOp::ClockNow,
         "rng.next_i64" => HostOp::RngNextI64,
+        "async.sleep_ms" => HostOp::AsyncSleepMs,
+        "async.yield" => HostOp::AsyncYield,
         other => {
             return Err(syntax_err(
                 items[1].span(),

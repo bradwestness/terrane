@@ -332,6 +332,17 @@ fn collect_stmt_callees(stmt: &Stmt, out: &mut BTreeSet<String>) {
                 }
             }
         }
+        Stmt::Scope { body, .. } => {
+            for s in body {
+                collect_stmt_callees(s, out);
+            }
+        }
+        Stmt::Join {
+            lhs_expr, rhs_expr, ..
+        } => {
+            collect_expr_callees(lhs_expr, out);
+            collect_expr_callees(rhs_expr, out);
+        }
     }
 }
 
@@ -353,6 +364,7 @@ fn collect_expr_callees(expr: &Expr, out: &mut BTreeSet<String>) {
             collect_expr_callees(arg, out);
         }
         Expr::Binary { lhs, rhs, .. }
+        | Expr::Race { lhs, rhs }
         | Expr::Load {
             buf: lhs,
             index: rhs,

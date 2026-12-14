@@ -169,6 +169,7 @@ pub fn format_expr(expr: &Expr) -> String {
             format!("(is {} {variant})", format_expr(target))
         }
         Expr::EnumTag { target } => format!("(tag {})", format_expr(target)),
+        Expr::Race { lhs, rhs } => format!("(race {} {})", format_expr(lhs), format_expr(rhs)),
     }
 }
 
@@ -184,6 +185,66 @@ fn write_stmt(out: &mut String, stmt: &Stmt, indent: usize) {
         Stmt::Set { name, value, .. } => {
             let _ = writeln!(out, "{pad}(set {name} {})", format_expr(value));
         }
+        Stmt::Store { .. }
+        | Stmt::StoreU8 { .. }
+        | Stmt::CopyBytes { .. }
+        | Stmt::SetField { .. } => write_mem_stmt(out, stmt, &pad),
+        Stmt::Break { .. } => {
+            let _ = writeln!(out, "{pad}(break)");
+        }
+        Stmt::Continue { .. } => {
+            let _ = writeln!(out, "{pad}(continue)");
+        }
+        Stmt::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => write_if_stmt(out, cond, then_branch, else_branch, &pad, indent),
+        Stmt::Match {
+            scrutinee, arms, ..
+        } => write_match_stmt(out, scrutinee, arms, &pad, indent),
+        Stmt::While {
+            invariants,
+            cond,
+            body,
+            ..
+        } => write_while_stmt(out, invariants, cond, body, &pad, indent),
+        Stmt::Scope { body, .. } => {
+            let _ = writeln!(out, "{pad}(scope");
+            for s in body {
+                write_stmt(out, s, indent + 2);
+            }
+            let _ = writeln!(out, "{pad})");
+        }
+        Stmt::Join {
+            lhs_name,
+            lhs_expr,
+            rhs_name,
+            rhs_expr,
+            ..
+        } => {
+            let _ = writeln!(
+                out,
+                "{pad}(join (let {lhs_name} {}) (let {rhs_name} {}))",
+                format_expr(lhs_expr),
+                format_expr(rhs_expr)
+            );
+        }
+        Stmt::Assert { pred, .. } => {
+            let _ = writeln!(out, "{pad}(assert {})", format_expr(pred));
+        }
+        Stmt::Expr { expr, .. } => {
+            let _ = writeln!(out, "{pad}(do {})", format_expr(expr));
+        }
+        Stmt::Ret { value, .. } => {
+            let _ = writeln!(out, "{pad}(ret {})", format_expr(value));
+        }
+    }
+}
+
+fn write_mem_stmt(out: &mut String, stmt: &Stmt, pad: &str) {
+    match stmt {
         Stmt::Store {
             buf, index, value, ..
         } => {
@@ -237,36 +298,7 @@ fn write_stmt(out: &mut String, stmt: &Stmt, indent: usize) {
                 format_expr(value)
             );
         }
-        Stmt::Break { .. } => {
-            let _ = writeln!(out, "{pad}(break)");
-        }
-        Stmt::Continue { .. } => {
-            let _ = writeln!(out, "{pad}(continue)");
-        }
-        Stmt::If {
-            cond,
-            then_branch,
-            else_branch,
-            ..
-        } => write_if_stmt(out, cond, then_branch, else_branch, &pad, indent),
-        Stmt::Match {
-            scrutinee, arms, ..
-        } => write_match_stmt(out, scrutinee, arms, &pad, indent),
-        Stmt::While {
-            invariants,
-            cond,
-            body,
-            ..
-        } => write_while_stmt(out, invariants, cond, body, &pad, indent),
-        Stmt::Assert { pred, .. } => {
-            let _ = writeln!(out, "{pad}(assert {})", format_expr(pred));
-        }
-        Stmt::Expr { expr, .. } => {
-            let _ = writeln!(out, "{pad}(do {})", format_expr(expr));
-        }
-        Stmt::Ret { value, .. } => {
-            let _ = writeln!(out, "{pad}(ret {})", format_expr(value));
-        }
+        _ => {}
     }
 }
 

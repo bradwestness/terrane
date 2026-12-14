@@ -23,39 +23,38 @@ All tiers are bundled under the **`std` meta-plate** (`specs/std/_plate.trnspec.
 
 ---
 
-## 2. Structured Async & Concurrency (WASI 0.3 Native)
+## 2. Structured Async & Concurrency *(Shipped Core + WASI 0.3 Path)*
 
-Concurrency in Terrane is **explicit in the effect system**, **lexically structured**, and **natively aligned with WASI Preview 3 (`future<T>` / `stream<T>`)**.
+Concurrency in Terrane is **explicit in the effect system**, **lexically structured**, **Z3-verified**, and **deterministically simulatable** out of the box (see `examples/async_hedged_fetch.trn` + `specs/async_hedged_fetch.trnspec.md`: `25/25` Z3 proofs, `161` scenarios including `### Simulate (50 seeds)`, `894 B` `.wasm`, `0 B` arena).
 
 ### Explicit `async` Effect
-Functions that can suspend declare `async` alongside the host capabilities they use:
+Functions that can suspend or fork structured tasks declare `async` alongside the host capabilities they use:
 
 ```lisp
 (fn fetch_with_timeout
-  (params (ref url bytes) (val timeout_ms i64))
-  (eff async net clock)
-  (req (gt timeout_ms 0))
+  (params (val latency_ms i64) (val timeout_ms i64) (val payload i64))
+  (eff async io)
+  (req (and (ge latency_ms 0) (le latency_ms MAX_LATENCY_MS)))
+  (req (and (ge timeout_ms 0) (le timeout_ms MAX_LATENCY_MS)))
+  (req (ge payload 0))
+  (ens (or (eq result payload) (eq result TIMEOUT_CODE)))
   (ret i64)
   (body
     (scope
-      (race
-        (call std/http::get_status url)
-        (call std/time::sleep_then_code timeout_ms 408)))))
+      (ret (race (call timed_work latency_ms payload) (call deadline timeout_ms))))))
 ```
 
 - Pure synchronous functions `(eff)` or `(eff alloc)` can **never** suspend or block unexpectedly.
-- An agent cannot accidentally call a blocking/async operation inside a synchronous hot path without the checker (`terrane-check`) rejecting the missing `async` effect.
+- An agent cannot accidentally call a blocking/async operation inside a synchronous hot path without `terrane-check` rejecting the missing `async` capability (`E0301`), and `Only: none` / `Only: alloc` in `.trnspec.md` automatically denies `async`.
 
-### Structured Concurrency Primitives Only
+### Structured Concurrency Primitives
 Terrane forbids detached "fire-and-forget" background tasks (`tokio::spawn` / `Task.Run`):
 
-- **`(scope ...)`:** Introduces a structured concurrency region. All child tasks spawned inside the scope **must complete or be deterministically cancelled** before control leaves `(scope ...)`. This guarantees borrowed arena references (`ref` / `mut`) outlive every concurrent child task—zero use-after-free and zero leaked tasks.
-- **`(join a b ...)`:** Runs expressions concurrently and yields once all complete.
-- **`(race a b ...)`:** Runs expressions concurrently, returns the first result, and deterministically cancels & drains the losing branches (enabling composable timeouts and hedging).
-- **Backpressured `stream<T>` & bounded `chan<T>`:** No unbounded in-memory queues that silently OOM under load.
-
-### Native WASI 0.3 Lowering
-Instead of bundling a multi-megabyte async runtime inside every `.wasm` module, Terrane lowers `async` functions, `future<T>`, and `stream<T>` directly onto the **WASI Preview 3 Component Model async ABI**. The host runtime (Wasmtime/Tokio on servers, browser event loop in JS, or a deterministic virtual simulator in tests) drives all I/O readiness and task scheduling uniformly across language boundaries.
+- **`(scope <stmts>... )`:** Introduces a lexically scoped concurrency region. All child tasks complete or cancel before leaving `(scope ...)`, and scope-local `let` bindings never escape.
+- **`(join (let a <expr_a>) (let b <expr_b>))`:** Runs both branches concurrently with static data-race freedom (`E0204` rejects conflicting `mut`/`mv` aliasing across branches). In the deterministic virtual async runtime, branch start order is fuzzed by the simulation seed and virtual time advances by `max(dt_a, dt_b)`.
+- **`(race <expr_a> <expr_b>)`:** Runs both branches in isolated virtual-time & output snapshots, returns the faster branch (`min(dt_a, dt_b)`, with seeded tie-breaking), deterministically cancels and discards the slower branch's `io`/`stdout` (`RunResult.async_cancellations`), and is modeled in Z3 as a nondeterministic choice so postconditions must hold regardless of which branch wins.
+- **`(host async.sleep_ms <ms>)` & `(host async.yield)`:** Advances the active fiber's virtual clock (`Z3` statically proves `ms >= 0`) or yields cooperatively.
+- **Next — Backpressured `stream<T>` / bounded `chan<T>` & WASI 0.3 ABI:** Native lowering to WASI Preview 3 `future<T>` / `stream<T>` Component Model imports alongside async `std/http`, `std/net`, `std/fs`, and `std/db` host plates.
 
 ---
 

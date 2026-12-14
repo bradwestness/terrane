@@ -231,11 +231,11 @@ impl Parser {
                 "clock" => Effect::Clock,
                 "rng" => Effect::Rng,
                 "alloc" => Effect::Alloc,
+                "async" => Effect::Async,
                 other => {
-                    return Err(Self::err(
-                        span,
-                        format!("unknown capability '{other}'; expected io/clock/rng/alloc"),
-                    ));
+                    let msg =
+                        format!("unknown capability '{other}'; expected io/clock/rng/alloc/async");
+                    return Err(Self::err(span, msg));
                 }
             };
             set.insert(eff);

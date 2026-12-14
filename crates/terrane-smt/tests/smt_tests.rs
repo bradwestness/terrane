@@ -266,3 +266,119 @@ fn z3_handles_heterogeneous_variant_sorts_and_post_match_enum_merge() {
     assert!(rep.all_proved, "heterogeneous enum proof failed: {rep:#?}");
     assert!(rep.proved >= 3);
 }
+
+#[test]
+fn z3_proves_structured_async_scope_join_race_and_catches_bugs() {
+    let valid = parse_module(
+        "(module async_proof
+           (fn delayed_add
+             (params (val x i64) (val ms i64))
+             (eff async)
+             (req (ge x 0))
+             (req (ge ms 0))
+             (ens (eq result (add x 1)))
+             (ret i64)
+             (body
+               (do (host async.sleep_ms ms))
+               (do (host async.yield))
+               (ret (add x 1))))
+           (fn fanout_and_race
+             (params (val a i64) (val b i64))
+             (eff async)
+             (req (ge a 0))
+             (req (ge b 0))
+             (ens (ge result 1))
+             (ret i64)
+             (body
+               (scope
+                 (join
+                   (let r1 (call delayed_add a 10))
+                   (let r2 (call delayed_add b 20)))
+                 (assert (eq (add r1 r2) (add (add a b) 2)))
+                 (ret (race r1 r2))))))",
+    )
+    .expect("parse async_proof");
+    let rep = prove_module(&valid, &Z3Config::default()).expect("prove async_proof");
+    assert!(rep.all_proved, "valid async proof failed: {rep:#?}");
+    assert!(rep.proved >= 4);
+
+    // Race where one branch violates postcondition -> caught by Z3!
+    let bad_race = parse_module(
+        "(module bad_race
+           (fn leaky_race
+             (params (val x i64))
+             (eff async)
+             (req (ge x 0))
+             (ens (ge result 10))
+             (ret i64)
+             (body
+               (ret (race (add x 10) (sub x 5))))))",
+    )
+    .expect("parse bad_race");
+    let rep_race = prove_module(&bad_race, &Z3Config::default()).expect("prove bad_race");
+    assert!(!rep_race.all_proved);
+    assert!(
+        rep_race
+            .obligations
+            .iter()
+            .any(|o| o.kind == "postcondition" && o.status == ObligationStatus::Counterexample)
+    );
+
+    // Negative sleep duration -> caught by Z3!
+    let bad_sleep = parse_module(
+        "(module bad_sleep
+           (fn neg_sleep
+             (params (val ms i64))
+             (eff async)
+             (ret unit)
+             (body
+               (do (host async.sleep_ms ms))
+               (ret unit))))",
+    )
+    .expect("parse bad_sleep");
+    let rep_sleep = prove_module(&bad_sleep, &Z3Config::default()).expect("prove bad_sleep");
+    assert!(!rep_sleep.all_proved);
+    assert!(
+        rep_sleep
+            .obligations
+            .iter()
+            .any(|o| o.kind == "async_sleep_non_negative"
+                && o.status == ObligationStatus::Counterexample)
+    );
+}
+
+#[test]
+fn z3_preserves_scope_shadowing_and_merges_raced_struct_fields() {
+    // Scope shadowing must not clobber outer bindings, and struct race merges field values
+    let scope_and_struct = parse_module(
+        "(module async_scope_shadow_and_struct
+           (struct Point (field x i64) (field y i64))
+           (fn shadow_preserves_outer
+             (params)
+             (eff async)
+             (ens (eq result 10))
+             (ret i64)
+             (body
+               (let x 10)
+               (scope
+                 (let x 99)
+                 (assert (eq x 99)))
+               (assert (eq x 10))
+               (ret x)))
+           (fn race_structs
+             (params)
+             (eff alloc async)
+             (ens (ge result 1))
+             (ret i64)
+             (body
+               (let p (race (new Point 1 2) (new Point 3 4)))
+               (ret (get p x)))))",
+    )
+    .expect("parse scope_and_struct");
+    let rep_ss = prove_module(&scope_and_struct, &Z3Config::default()).expect("prove ss");
+    assert!(
+        rep_ss.all_proved,
+        "scope shadow / struct race failed: {rep_ss:#?}"
+    );
+    assert!(rep_ss.proved >= 4);
+}

@@ -35,6 +35,11 @@ pub fn export_wit(spec: &Spec) -> String {
                     "  // capability: linear-memory arena allocation enabled"
                 );
             }
+            Effect::Async => {
+                let _ = writeln!(out, "  // capability: WASI 0.3 structured async enabled");
+                let _ = writeln!(out, "  import async-sleep-ms: func(ms: s64);");
+                let _ = writeln!(out, "  import async-yield: func();");
+            }
         }
     }
 
