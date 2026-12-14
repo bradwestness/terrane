@@ -8,6 +8,7 @@ import {
   parseSexprsWithWasm,
   runBytesWasm,
   runScalarWasm,
+  runTwoBytesWasm,
 } from "../wasm-host.js";
 import {
   checkModuleWithWasm,
@@ -167,7 +168,7 @@ Deno.test("Stage 1C ir_checker.wasm checks itself and catches capability/loop/ho
       JSON.stringify(selfRun.check?.diagnostics)
     }`,
   );
-  assertEquals(selfRun.check.fnCount, 17, "ir_checker has 17 functions");
+  assertEquals(selfRun.check.fnCount, 19, "ir_checker has 19 functions");
   assertEquals(selfRun.check.effects.join(","), "alloc");
   assert(formatCheckReport(selfRun.check).includes("OK (0 diagnostics)"));
 
@@ -299,13 +300,59 @@ Deno.test("Stage 2A wasm_emit.wasm compiles caesar_cipher.trn live and reaches S
     new TextDecoder().decode(bannerRes.outputBytes),
     "Hello, Terrane!\n",
   );
+
+  // 4. Live-compile geometry.trn (nested structs, set_field, memory.copy, memory.grow > 2 MiB) in V8
+  const geomSrc = await Deno.readTextFile(
+    new URL("examples/geometry.trn", REPO),
+  );
+  const compiledGeom = await compileSourceWithWasm(
+    lexer.mod,
+    parser.mod,
+    checker.mod,
+    emitter.mod,
+    geomSrc,
+  );
+  assert(
+    compiledGeom.ok && compiledGeom.emitted,
+    "geometry must compile cleanly in V8",
+  );
+  const shiftRes = await runScalarWasm(
+    compiledGeom.emitted.mod,
+    "shift_manhattan",
+    [10, 20, 5, 7],
+  );
+  assertEquals(shiftRes.returnValue, 42n);
+  const rectRes = await runScalarWasm(
+    compiledGeom.emitted.mod,
+    "rect_right_edge",
+    [10, 5, 25, 12],
+  );
+  assertEquals(rectRes.returnValue, 35n);
+  const concatRes = await runTwoBytesWasm(
+    compiledGeom.emitted.mod,
+    "concat_bytes",
+    new TextEncoder().encode("Hello, "),
+    new TextEncoder().encode("Terrane!"),
+    { outputKind: "bytes" },
+  );
+  assertEquals(
+    new TextDecoder().decode(concatRes.outputBytes),
+    "Hello, Terrane!",
+  );
+  const growRes = await runScalarWasm(
+    compiledGeom.emitted.mod,
+    "grow_arena_probe",
+    [2048],
+  );
+  assertEquals(growRes.returnValue, 2097152n);
+  assert(growRes.arenaBytesUsed >= 2097152, "arena must grow past 2 MiB");
 });
 
 Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models in V8", async () => {
   const lexer = await loadCompiled("sexpr_lexer");
   const parser = await loadCompiled("sexpr_parser");
   const vcgen = await loadCompiled("smt_vcgen");
-  assert(vcgen.bytes <= 24576, `smt_vcgen.wasm exceeds 24 KB: ${vcgen.bytes}`);
+  assert(vcgen.bytes <= 28672, `smt_vcgen.wasm exceeds 28 KB: ${vcgen.bytes}`);
 
   const helloSrc = await Deno.readTextFile(
     new URL("examples/hello_world.trn", REPO),
@@ -336,6 +383,22 @@ Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models i
   assert(
     ringVcs.queries.some((q) => q.kind === "div_non_zero"),
     "ring_math includes div_non_zero obligation",
+  );
+
+  const geomSrc = await Deno.readTextFile(
+    new URL("examples/geometry.trn", REPO),
+  );
+  const geomVcs = await generateVcsWithWasm(
+    lexer.mod,
+    parser.mod,
+    vcgen.mod,
+    geomSrc,
+  );
+  assert(geomVcs.ok, "geometry vcgen must succeed");
+  assertEquals(geomVcs.queries.length, 17, "geometry has 17 SMT obligations");
+  assert(
+    geomVcs.queries.some((q) => q.kind === "copy_bytes_bounds"),
+    "geometry includes copy_bytes_bounds obligations",
   );
 
   const parsedModel = parseZ3Model("((p_x (- 1)) (p_b 0))", [

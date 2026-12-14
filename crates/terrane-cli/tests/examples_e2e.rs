@@ -111,6 +111,7 @@ fn trnspec_files_verify_matching_examples() {
         ("arena_sum.trnspec", "arena_sum.trn"),
         ("arena_sum.trnspec.md", "arena_sum.trn"),
         ("hello_world.trnspec.md", "hello_world.trn"),
+        ("geometry.trnspec.md", "geometry.trn"),
     ] {
         let spec_src = fs::read_to_string(spec_path(spec_file)).expect("read spec");
         let mod_src = fs::read_to_string(example_path(example_file)).expect("read example");

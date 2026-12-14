@@ -54,6 +54,7 @@ fn self_hosted_smt_vcgen_proves_examples_and_compiler_passes_with_stage0_parity(
     let z3_cfg = Z3Config::default();
     for rel in [
         "examples/hello_world.trn",
+        "examples/geometry.trn",
         "examples/ring_math.trn",
         "examples/arena_sum.trn",
         "examples/caesar_cipher.trn",
@@ -134,4 +135,24 @@ fn self_hosted_smt_vcgen_catches_buggy_postcondition_div0_and_oob_with_witnesses
     assert!(!rep3.all_proved);
     assert_eq!(rep3.obligations[0].kind, "buf_bounds");
     assert_eq!(rep3.obligations[0].status, ObligationStatus::Counterexample);
+
+    // 4. Out-of-bounds copy_bytes -> copy_bytes_bounds counterexample
+    let bad_copy = "(module oob_copy
+      (fn bad_copy
+        (params (ref a bytes))
+        (eff alloc)
+        (ret bytes)
+        (body
+          (let out (alloc_bytes (len a)))
+          (copy_bytes out 1 a 0 (len a))
+          (ret out))))";
+    let vcs4 =
+        generate_vcs_with_wasm(&lexer_wasm, &parser_wasm, &vcgen_wasm, bad_copy).expect("vcgen");
+    let rep4 = prove_smt_bundle("oob_copy", &vcs4.smt_bundle, &z3_cfg).expect("z3");
+    assert!(!rep4.all_proved);
+    assert!(
+        rep4.obligations
+            .iter()
+            .any(|o| o.kind == "copy_bytes_bounds" && o.status == ObligationStatus::Counterexample)
+    );
 }

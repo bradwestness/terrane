@@ -1,0 +1,62 @@
+; Fixed-layout structs (including nested structs), in-place field mutation,
+; Z3-proved bulk Wasm 2.0 `memory.copy` (`copy_bytes`), and growable linear-memory arenas (`memory.grow`).
+(module examples/geometry
+  (struct Point
+    (field x i64)
+    (field y i64))
+
+  (struct Rect
+    (field origin Point)
+    (field width i64)
+    (field height i64))
+
+  (fn shift_manhattan
+    (params (val x i64) (val y i64) (val dx i64) (val dy i64))
+    (eff alloc)
+    (req (and (ge x 0) (ge y 0) (ge dx 0) (ge dy 0)))
+    (ens (eq result (add (add x dx) (add y dy))))
+    (ret i64)
+    (body
+      (let p (new Point x y))
+      (set_field p x (add (get p x) dx))
+      (set_field p y (add (get p y) dy))
+      (ret (add (get p x) (get p y)))))
+
+  (fn rect_right_edge
+    (params (val x i64) (val y i64) (val w i64) (val h i64))
+    (eff alloc)
+    (req (and (ge w 0) (ge h 0)))
+    (ens (eq result (add x w)))
+    (ret i64)
+    (body
+      (let r (new Rect (new Point x y) w h))
+      (let orig (get r origin))
+      (ret (add (get orig x) (get r width)))))
+
+  (fn concat_bytes
+    (params (ref a bytes) (ref b bytes))
+    (eff alloc)
+    (ens (eq (len result) (add (len a) (len b))))
+    (ret bytes)
+    (body
+      (let la (len a))
+      (let lb (len b))
+      (let out (alloc_bytes (add la lb)))
+      (copy_bytes out 0 a 0 la)
+      (copy_bytes out la b 0 lb)
+      (ret out)))
+
+  (fn grow_arena_probe
+    (params (val kb i64))
+    (eff alloc)
+    (req (and (ge kb 1) (le kb 4096)))
+    (ens (eq result (mul kb 1024)))
+    (ret i64)
+    (body
+      (let total (mul kb 1024))
+      (let buf_big (alloc_bytes total))
+      (store_u8 buf_big 0 84)
+      (store_u8 buf_big (sub total 1) 82)
+      (if (and (eq (load_u8 buf_big 0) 84) (eq (load_u8 buf_big (sub total 1)) 82))
+        (then (ret (len buf_big))))
+      (ret total))))

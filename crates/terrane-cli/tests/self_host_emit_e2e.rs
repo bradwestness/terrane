@@ -59,7 +59,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
         "ir_checker rejected wasm_emit.trn: {:?}",
         self_chk.diagnostics
     );
-    assert_eq!(self_chk.fn_count, 31);
+    assert_eq!(self_chk.fn_count, 38);
 
     let ring_src = fs::read_to_string(repo_file("examples/ring_math.trn")).expect("ring_math");
     let ring_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &ring_src)
@@ -133,6 +133,40 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
 }
 
 #[test]
+fn self_hosted_wasm_emitter_compiles_structs_copy_bytes_and_memory_grow() {
+    let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
+    let geom_src = fs::read_to_string(repo_file("examples/geometry.trn")).expect("geometry");
+    let geom_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &geom_src)
+        .expect("self-emit geometry")
+        .wasm_bytes;
+    let g_shift = run_wasm(
+        &geom_wasm,
+        "shift_manhattan",
+        &[10, 20, 5, 7],
+        &RunConfig::default(),
+    )
+    .expect("run shift_manhattan");
+    assert_eq!(g_shift.return_value.as_deref(), Some("42"));
+    let g_rect = run_wasm(
+        &geom_wasm,
+        "rect_right_edge",
+        &[10, 5, 25, 12],
+        &RunConfig::default(),
+    )
+    .expect("run rect_right_edge");
+    assert_eq!(g_rect.return_value.as_deref(), Some("35"));
+    let g_grow = run_wasm(
+        &geom_wasm,
+        "grow_arena_probe",
+        &[2048],
+        &RunConfig::default(),
+    )
+    .expect("run grow_arena_probe");
+    assert_eq!(g_grow.return_value.as_deref(), Some("2097152"));
+    assert!(g_grow.arena_bytes_used >= 2_097_152);
+}
+
+#[test]
 fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let lexer_src = fs::read_to_string(repo_file("compiler/sexpr_lexer.trn")).expect("lexer");
     let parser_src = fs::read_to_string(repo_file("compiler/sexpr_parser.trn")).expect("parser");
@@ -173,7 +207,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let s2_chk =
         check_module_with_wasm(&s2_lexer, &s2_parser, &s2_checker, &emitter_src).expect("s2 check");
     assert!(s2_chk.ok);
-    assert_eq!(s2_chk.fn_count, 31);
+    assert_eq!(s2_chk.fn_count, 38);
 
     // Stage 2 (Wasm, zero Rust compiler!) compiles all 5 compiler passes -> Stage 3
     let s3_lexer = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &lexer_src)

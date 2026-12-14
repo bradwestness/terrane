@@ -29,7 +29,25 @@ Terrane's agent-facing IR uses a canonical prefix S-expression SSA/ANF wire form
 | `bool` | Boolean (`true`/`false`) | Lowered to Wasm `i32` (`0`/`1`) |
 | `unit` | Empty value (`unit`) | Zero Wasm return values |
 | `buf` | Linear-memory `i64` buffer handle | Packed `(ptr: u32 << 32) \| (len: u32)`; owned resource |
-| `bytes` | Linear-memory byte buffer handle | Packed `(ptr: u32 << 32) \| (len: u32)`; `alloc_bytes`, `load_u8`, `store_u8`, `len` |
+| `bytes` | Linear-memory byte buffer handle | Packed `(ptr: u32 << 32) \| (len: u32)`; `alloc_bytes`, `load_u8`, `store_u8`, `copy_bytes`, `len`, string literals (`"..."`) |
+| `StructName` | Fixed-layout struct handle | `PascalCase` name declared via `(struct Name (field f ty) ...)`; 8-byte aligned slots, `(new ...)`, `(get ...)`, `(set_field ...)`; owned resource |
+
+## Structs, Bulk Memory Copy & Growable Arenas
+
+```lisp
+(struct Point (field x i64) (field y i64))
+(struct Rect (field origin Point) (field width i64) (field height i64))
+
+; Allocate & mutate fixed-layout structs (requires `alloc` for `new`; `mut`/`mv` for `set_field`)
+(let r (new Rect (new Point x y) w h))
+(let p (get r origin))
+(set_field p x (add (get p x) dx))
+
+; Bulk Wasm 2.0 `memory.copy` — Z3 proves count >= 0 and both src/dst ranges in bounds!
+(copy_bytes out 0 a 0 (len a))
+```
+
+Linear-memory arenas start at **16 pages (1 MiB)** and automatically grow via Wasm **`memory.grow`** up to **1024 pages (64 MiB)** inside `alloc`, `alloc_bytes`, and `new`, trapping deterministically (`unreachable`) if the host rejects growth.
 
 ## Operators & Control Flow
 
@@ -52,10 +70,10 @@ Every function declares `(eff ...)`:
 
 | Effect | Operations Gated |
 | :--- | :--- |
-| `io` | `(host io.write_i64 <i64>)` |
+| `io` | `(host io.write_i64 <i64>)`, `(host io.write_bytes <bytes>)` |
 | `clock` | `(host clock.now) -> i64` |
 | `rng` | `(host rng.next_i64) -> i64` |
-| `alloc` | `(alloc <count>) -> buf` |
+| `alloc` | `(alloc <count>) -> buf`, `(alloc_bytes <count>) -> bytes`, `(new <Struct> ...) -> Struct` |
 
 Effects propagate transitively across calls (`E0301`). Contracts (`req`, `ens`, `inv`, `assert`) must be strictly pure (`E0302`).
 
