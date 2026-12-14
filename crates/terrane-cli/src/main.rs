@@ -10,7 +10,9 @@ use terrane_check::check_module;
 use terrane_ir::{GraphStore, Module, parse_module};
 use terrane_smt::{ObligationStatus, Z3Config, prove_module};
 use terrane_spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_spec};
-use terrane_wasm::{RunConfig, emit_wasm, precompile_aot, run_wasm};
+use terrane_wasm::{RunConfig, emit_wasm, lex_with_wasm, precompile_aot, run_wasm};
+
+const SELF_HOSTED_LEXER_SRC: &str = include_str!("../../../compiler/sexpr_lexer.trn");
 
 #[derive(Parser)]
 #[command(
@@ -104,6 +106,14 @@ enum Command {
         /// Path to a `.trnspec` specification file.
         spec: PathBuf,
     },
+    /// Tokenize a `.trn` file using Terrane's self-hosted WebAssembly lexer (`compiler/sexpr_lexer.trn`).
+    Lex {
+        /// Path to a `.trn` file.
+        file: PathBuf,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
     /// Start the JSON-RPC 2.0 stdio MCP compiler oracle server for AI coding agents.
     Mcp,
 }
@@ -131,6 +141,7 @@ fn main() -> Result<()> {
             seed,
         } => cmd_verify(&spec, &file, json, z3, seed),
         Command::Wit { spec } => cmd_wit(&spec),
+        Command::Lex { file, json } => cmd_lex(&file, json),
         Command::Mcp => mcp::serve_stdio(),
     }
 }
@@ -345,6 +356,26 @@ fn cmd_wit(spec_path: &Path) -> Result<()> {
         .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
     let spec = parse_spec(&spec_src)?;
     print!("{}", export_wit(&spec));
+    Ok(())
+}
+
+fn cmd_lex(file: &Path, json: bool) -> Result<()> {
+    let source =
+        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let lexer_module = parse_module(SELF_HOSTED_LEXER_SRC)?;
+    let lexer_wasm = emit_wasm(&lexer_module)?;
+    let out = lex_with_wasm(&lexer_wasm, &source)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        println!(
+            "self-hosted lex ok: {} tokens (lexer_wasm={}B, fuel={}, arena={}B)",
+            out.tokens.len(),
+            out.wasm_bytes,
+            out.fuel_consumed,
+            out.arena_bytes_used
+        );
+    }
     Ok(())
 }
 

@@ -58,6 +58,9 @@ cargo run -- verify specs/arena_sum.trnspec.md examples/arena_sum.trn
 # Export a spec boundary as a WebAssembly Component Model .wit world
 cargo run -- wit specs/arena_sum.trnspec.md
 
+# Tokenize a file using Terrane's self-hosted Wasm lexer (compiled from compiler/sexpr_lexer.trn!)
+cargo run -- lex compiler/sexpr_lexer.trn
+
 # Start the JSON-RPC 2.0 stdio MCP compiler oracle for coding agents
 cargo run -- mcp
 ```
@@ -71,7 +74,8 @@ cargo run -- mcp
 | [`terrane-smt`](crates/terrane-smt) | SMT-LIB2 verification-condition generator + Z3 solver bridge with JSON counterexamples |
 | [`terrane-wasm`](crates/terrane-wasm) | Direct `.wasm` binary encoder, `wasmparser` validation, embedded Wasmtime deterministic runner & AOT precompiler |
 | [`terrane-spec`](crates/terrane-spec) | Human-readable `.trnspec` parser, `.wit` world exporter, and full-stack capability/Z3/budget/scenario verifier |
-| [`terrane-cli`](crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `verify`, `wit`, `graph`, `emit`, `run`, `mcp`) |
+| [`terrane-cli`](crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `verify`, `wit`, `lex`, `graph`, `emit`, `run`, `mcp`) |
+| [`compiler/`](compiler) | Self-hosted compiler passes written in Terrane itself (Stage 1A: `sexpr_lexer.trn`, 836B `.wasm`, 24/24 Z3 proofs) |
 
 ## Documentation
 
