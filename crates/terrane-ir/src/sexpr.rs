@@ -43,14 +43,20 @@ pub enum SExprError {
     },
 }
 
-#[derive(Debug, Clone)]
-enum Token {
+/// Raw token produced by the Stage-0 Rust S-expression lexer (used for self-hosted parity checks).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RawToken {
+    /// Opening parenthesis `'('`.
     LParen(Span),
+    /// Closing parenthesis `')'`.
     RParen(Span),
+    /// Atom token with exact text and span.
     Atom(String, Span),
 }
 
-fn tokenize(input: &str) -> Vec<Token> {
+/// Tokenizes `input` using the Stage-0 Rust lexer.
+#[must_use]
+pub fn tokenize_stage0(input: &str) -> Vec<RawToken> {
     let mut tokens = Vec::new();
     let mut chars = input.chars().peekable();
     let mut line = 1usize;
@@ -78,12 +84,12 @@ fn tokenize(input: &str) -> Vec<Token> {
                 }
             }
             '(' => {
-                tokens.push(Token::LParen(Span { line, col }));
+                tokens.push(RawToken::LParen(Span { line, col }));
                 chars.next();
                 col += 1;
             }
             ')' => {
-                tokens.push(Token::RParen(Span { line, col }));
+                tokens.push(RawToken::RParen(Span { line, col }));
                 chars.next();
                 col += 1;
             }
@@ -98,7 +104,7 @@ fn tokenize(input: &str) -> Vec<Token> {
                     chars.next();
                     col += 1;
                 }
-                tokens.push(Token::Atom(atom, start));
+                tokens.push(RawToken::Atom(atom, start));
             }
         }
     }
@@ -107,7 +113,7 @@ fn tokenize(input: &str) -> Vec<Token> {
 
 /// Parses all top-level S-expressions in `input`.
 pub fn parse_sexprs(input: &str) -> Result<Vec<SExpr>, SExprError> {
-    let tokens = tokenize(input);
+    let tokens = tokenize_stage0(input);
     let mut idx = 0usize;
     let mut out = Vec::new();
     while idx < tokens.len() {
@@ -116,22 +122,22 @@ pub fn parse_sexprs(input: &str) -> Result<Vec<SExpr>, SExprError> {
     Ok(out)
 }
 
-fn parse_one(tokens: &[Token], idx: &mut usize) -> Result<SExpr, SExprError> {
+fn parse_one(tokens: &[RawToken], idx: &mut usize) -> Result<SExpr, SExprError> {
     match &tokens[*idx] {
-        Token::Atom(text, span) => {
+        RawToken::Atom(text, span) => {
             *idx += 1;
             Ok(SExpr::Atom(text.clone(), *span))
         }
-        Token::RParen(span) => Err(SExprError::UnexpectedClose {
+        RawToken::RParen(span) => Err(SExprError::UnexpectedClose {
             line: span.line,
             col: span.col,
         }),
-        Token::LParen(open_span) => {
+        RawToken::LParen(open_span) => {
             let start = *open_span;
             *idx += 1;
             let mut items = Vec::new();
             while *idx < tokens.len() {
-                if matches!(tokens[*idx], Token::RParen(_)) {
+                if matches!(tokens[*idx], RawToken::RParen(_)) {
                     *idx += 1;
                     return Ok(SExpr::List(items, start));
                 }

@@ -8,15 +8,17 @@ Terrane is designed to replace its Stage-0 Rust compiler **one WebAssembly Compo
 - End-to-end pipeline: `.trn` → BLAKE3 graph → checker → Z3 prover → `.wasm` / `.cwasm` AOT → Wasmtime fuel/capability runner → `.trnspec.md` / `.trnspec` verifier + `.wit` export + MCP server.
 - Compiler primitives ready: `bytes` linear-memory buffers (`alloc_bytes`, `load_u8`, `store_u8`, `len`), bitwise/shift ops (`band`/`bor`/`bxor`/`shl`/`shr`/`shr_u`), structured `(break)`/`(continue)`, and the safe Rust ↔ Wasm linear-memory byte/`i64` bridge (`run_wasm_with_bytes`).
 
-## Stage 1 — Component-by-Component Replacement *(Next)*
+## Stage 1 — Component-by-Component Replacement *(In Progress)*
 
 Compiler passes are rewritten in Terrane itself behind `.trnspec.md` / `.wit` boundaries and hot-swapped into the minimal Rust host:
 
-1. `terrane-lex.wasm` — S-expression UTF-8 byte lexer (packed linear-memory token buffer).
-2. `terrane-parse.wasm` — Canonical S-expression & IR AST parser.
-3. `terrane-check.wasm` — Type, ownership mode, and capability/effect checker.
-4. `terrane-smt.wasm` — SMT-LIB2 verification-condition generator (calling Z3 through an explicit capability import).
-5. `terrane-emit.wasm` — Direct WebAssembly binary encoder (LEB128, sections, instruction lowering).
+1. **`compiler/sexpr_lexer.trn` (`terrane-lex.wasm`)** *(Shipped!)* — S-expression UTF-8 byte lexer emitting a packed linear-memory token buffer (`836 bytes` `.wasm`, `24/24` Z3 proofs, verified 100% token-for-token identical to Stage-0 Rust including lexing its own source code via `terrane lex`).
+2. `compiler/sexpr_parser.trn` (`terrane-parse.wasm`) — Canonical S-expression & IR AST parser.
+3. `compiler/checker.trn` (`terrane-check.wasm`) — Type, ownership mode, and capability/effect checker.
+4. `compiler/smt_vcgen.trn` (`terrane-smt.wasm`) — SMT-LIB2 verification-condition generator (calling Z3 through an explicit capability import).
+5. `compiler/wasm_emit.trn` (`terrane-emit.wasm`) — Direct WebAssembly binary encoder (LEB128, sections, instruction lowering).
+
+Because every Stage-1 component compiles to standard, zero-dependency core WebAssembly, these same `.wasm` binaries also run directly inside web browsers for an interactive client-side Terrane playground.
 
 ## Stage 2 → Stage 3 — Reproducible Fixed Point
 

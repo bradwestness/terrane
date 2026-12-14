@@ -1,0 +1,115 @@
+; Stage 1A self-hosted component: Terrane S-expression lexer written in Terrane.
+;
+; Token buffer layout (returned as `buf` of `i64`):
+;   out[0]           = token_count
+;   out[1 + k * 2]   = (kind << 56) | (line << 28) | col
+;                      where kind: 1 = '(', 2 = ')', 3 = atom
+;   out[2 + k * 2]   = (start_byte << 32) | byte_len
+(module sexpr_lexer
+  (fn is_delim
+    (params (val ch i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or
+        (eq ch 32)
+        (eq ch 9)
+        (eq ch 10)
+        (eq ch 13)
+        (eq ch 40)
+        (eq ch 41)
+        (eq ch 59)))))
+
+  (fn pack_meta
+    (params (val kind i64) (val line i64) (val col i64))
+    (eff)
+    (ret i64)
+    (body
+      (ret (bor (shl kind 56) (bor (shl line 28) col)))))
+
+  (fn pack_span
+    (params (val start i64) (val length i64))
+    (eff)
+    (ret i64)
+    (body
+      (ret (bor (shl start 32) length))))
+
+  (fn tokenize
+    (params (ref src bytes))
+    (eff alloc)
+    (ret buf)
+    (body
+      (let n (len src))
+      (let out (alloc (add 1 (mul n 2))))
+      (let_mut i 0)
+      (let_mut line 1)
+      (let_mut col 1)
+      (let_mut count 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge count 0) (le count i) (ge line 1) (ge col 1)))
+        (lt i n)
+        (let ch (load_u8 src i))
+        (if (eq ch 10)
+          (then
+            (set i (add i 1))
+            (set line (add line 1))
+            (set col 1)
+            (continue)))
+        (if (or (eq ch 32) (eq ch 9) (eq ch 13))
+          (then
+            (set i (add i 1))
+            (set col (add col 1))
+            (continue)))
+        (if (eq ch 59)
+          (then
+            (set i (add i 1))
+            (set col (add col 1))
+            (while
+              (inv (and (ge i 0) (le i n) (ge count 0) (le count i) (ge line 1) (ge col 1)))
+              (lt i n)
+              (let c2 (load_u8 src i))
+              (set i (add i 1))
+              (if (eq c2 10)
+                (then
+                  (set line (add line 1))
+                  (set col 1)
+                  (break))
+                (else
+                  (set col (add col 1)))))
+            (continue)))
+        (if (eq ch 40)
+          (then
+            (let slot (add 1 (mul count 2)))
+            (store out slot (call pack_meta 1 line col))
+            (store out (add slot 1) (call pack_span i 1))
+            (set count (add count 1))
+            (set i (add i 1))
+            (set col (add col 1))
+            (continue)))
+        (if (eq ch 41)
+          (then
+            (let slot (add 1 (mul count 2)))
+            (store out slot (call pack_meta 2 line col))
+            (store out (add slot 1) (call pack_span i 1))
+            (set count (add count 1))
+            (set i (add i 1))
+            (set col (add col 1))
+            (continue)))
+        (let start i)
+        (let start_col col)
+        (set i (add i 1))
+        (set col (add col 1))
+        (while
+          (inv (and (ge i 0) (le i n) (ge start 0) (lt start i) (ge count 0) (le count start) (ge line 1) (ge col 1)))
+          (lt i n)
+          (let next_ch (load_u8 src i))
+          (if (call is_delim next_ch)
+            (then (break)))
+          (set i (add i 1))
+          (set col (add col 1)))
+        (let slot (add 1 (mul count 2)))
+        (store out slot (call pack_meta 3 line start_col))
+        (store out (add slot 1) (call pack_span start (sub i start)))
+        (set count (add count 1)))
+      (store out 0 count)
+      (ret out))))

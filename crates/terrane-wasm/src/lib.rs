@@ -1,13 +1,15 @@
 //! Direct WebAssembly binary emission, `wasmparser` validation, Cranelift AOT precompilation,
-//! and deterministic `wasmtime` execution with instruction fuel profiling and virtualized
-//! host capabilities.
+//! and deterministic `wasmtime` execution with instruction fuel profiling, virtualized
+//! host capabilities, and self-hosted component runners.
 
 mod bridge;
 mod emit;
 mod fn_emit;
 mod ops_emit;
 mod runtime;
+pub mod self_host;
 
 pub use bridge::{BytesRunResult, OutputKind, run_wasm_with_bytes};
 pub use emit::{EmitError, emit_wasm};
 pub use runtime::{RunConfig, RunResult, RuntimeError, precompile_aot, run_wasm};
+pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
