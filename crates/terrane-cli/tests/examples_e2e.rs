@@ -88,12 +88,29 @@ fn effect_logger_example_is_bit_deterministic_for_same_seed() {
 }
 
 #[test]
+fn hello_world_example_emits_utf8_stdout_and_verifies_spec() {
+    let src = fs::read_to_string(example_path("hello_world.trn")).expect("read hello");
+    let m = parse_module(&src).expect("parse hello");
+    assert!(check_module(&m).ok);
+
+    let proof = prove_module(&m, &Z3Config::default()).expect("z3 hello");
+    assert!(proof.all_proved);
+
+    let wasm = emit_wasm(&m).expect("emit hello");
+    let res = run_wasm(&wasm, "greet", &[2], &RunConfig::default()).expect("run hello");
+    assert_eq!(res.return_value.as_deref(), Some("2"));
+    assert_eq!(res.stdout, "Hello, Terrane!\nHello, Terrane!\n");
+    assert_eq!(res.arena_bytes_used, 16);
+}
+
+#[test]
 fn trnspec_files_verify_matching_examples() {
     for (spec_file, example_file) in [
         ("ring_math.trnspec", "ring_math.trn"),
         ("ring_math.trnspec.md", "ring_math.trn"),
         ("arena_sum.trnspec", "arena_sum.trn"),
         ("arena_sum.trnspec.md", "arena_sum.trn"),
+        ("hello_world.trnspec.md", "hello_world.trn"),
     ] {
         let spec_src = fs::read_to_string(spec_path(spec_file)).expect("read spec");
         let mod_src = fs::read_to_string(example_path(example_file)).expect("read example");

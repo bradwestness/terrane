@@ -331,6 +331,9 @@ fn cmd_run(
     if json {
         println!("{}", serde_json::to_string_pretty(&result)?);
     } else {
+        if !result.stdout.is_empty() {
+            print!("{}", result.stdout);
+        }
         println!(
             "result={}  fuel={}  arena_bytes={}  io_log={:?}",
             result.return_value.as_deref().unwrap_or("unit"),

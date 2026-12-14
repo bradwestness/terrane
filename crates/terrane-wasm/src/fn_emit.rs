@@ -93,8 +93,8 @@ impl<'a> FnEmitter<'a> {
             Expr::Float(_) => Ok(Type::F64),
             Expr::Bool(_) => Ok(Type::Bool),
             Expr::Unit => Ok(Type::Unit),
+            Expr::Str(_) | Expr::AllocBytes { .. } => Ok(Type::Bytes),
             Expr::Alloc { .. } => Ok(Type::Buf),
-            Expr::AllocBytes { .. } => Ok(Type::Bytes),
             Expr::Var(name) => {
                 self.locals
                     .get(name)
@@ -286,6 +286,10 @@ impl<'a> FnEmitter<'a> {
             Expr::Float(v) => out.push(Ins::F64Const((*v).into())),
             Expr::Bool(b) => out.push(Ins::I32Const(i32::from(*b))),
             Expr::Unit => {}
+            Expr::Str(s) => {
+                let handle = self.ctx.string_handles.get(s).copied().unwrap_or(0);
+                out.push(Ins::I64Const(handle));
+            }
             Expr::Var(name) => {
                 let Some(&(idx, ty)) = self.locals.get(name) else {
                     return Err(EmitError::UnknownSymbol {

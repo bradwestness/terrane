@@ -43,6 +43,7 @@ impl Checker {
             Expr::Float(_) => Some(Type::F64),
             Expr::Bool(_) => Some(Type::Bool),
             Expr::Unit => Some(Type::Unit),
+            Expr::Str(_) => Some(Type::Bytes),
             Expr::Var(name) => self.check_var(name, ctx, env),
             Expr::Hole(name) => {
                 self.record_hole(name, expected, ctx.func, env);

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **First-class UTF-8 string literals (`"Hello, Terrane!\n"`), `io.write_bytes` host capability, and `std/` + WASI 0.3 `async` architecture docs:** Added string literal lexing/parsing/formatting, Z3 static byte-length tracking (`buf_lens`), WebAssembly Section 11 (`DataSection`) static byte embedding at offset 16 (with aligned `__terrane_heap_ptr` initialization), and `env.io.write_bytes` across Stage-0 Rust AND all 4 self-hosted compiler passes (`sexpr_lexer` 32/32, `sexpr_parser` 52/52, `ir_checker` 162/162, `wasm_emit` 720/720 — **966/966 Z3 proofs**, preserving the bit-exact Stage 2 == Stage 3 fixed point). Added `examples/hello_world.trn` (`208 B` `.wasm`) + `specs/hello_world.trnspec.md`, wired live UTF-8 `stdout` console output into `terrane run` and the `terrane.westness.cc` playground (now defaulting to `hello_world.trn`), and documented the capability-stratified `std/` and structured WASI 0.3 `async` + DST architecture in `docs/Standard-Library-and-Async.md` and `ROADMAP.md`.
 - Stage-0 Rust seed workspace (`terrane-ir`, `terrane-check`, `terrane-smt`, `terrane-wasm`, `terrane-cli`).
 - Canonical prefix S-expr SSA/ANF IR, parser, canonical printer, and BLAKE3 content-addressed semantic graph store.
 - Type, ownership mode (`val`/`mv`/`mut`/`ref`), region, and capability/effect checker with typed holes (`(hole ?name)`) and structured JSON diagnostics.

@@ -21,6 +21,7 @@ pub fn export_wit(spec: &Spec) -> String {
         match eff {
             Effect::Io => {
                 let _ = writeln!(out, "  import io-write-i64: func(value: s64);");
+                let _ = writeln!(out, "  import io-write-bytes: func(data: list<u8>);");
             }
             Effect::Clock => {
                 let _ = writeln!(out, "  import clock-now: func() -> s64;");

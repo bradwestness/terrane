@@ -1,8 +1,8 @@
 //! Host ↔ WebAssembly linear-memory byte and `i64` buffer bridge for self-hosting components.
 
-use crate::runtime::{RunConfig, RuntimeError, VirtualHost};
+use crate::runtime::{RunConfig, RuntimeError, VirtualHost, build_host_linker};
 use serde::{Deserialize, Serialize};
-use wasmtime::{Caller, Config, Engine, Linker, Module, Store, Val};
+use wasmtime::{Config, Engine, Module, Store, Val};
 
 /// How to interpret the return value of a bridged Wasm invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,32 +112,6 @@ fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
         raw.extend_from_slice(&v.to_le_bytes());
     }
     raw
-}
-
-fn build_host_linker(engine: &Engine) -> Result<Linker<VirtualHost>, RuntimeError> {
-    let mut linker: Linker<VirtualHost> = Linker::new(engine);
-    linker
-        .func_wrap(
-            "env",
-            "io.write_i64",
-            |mut caller: Caller<'_, VirtualHost>, v: i64| {
-                caller.data_mut().io_log.push(v);
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap("env", "clock.now", |mut caller: Caller<'_, VirtualHost>| {
-            caller.data_mut().tick_clock()
-        })
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap(
-            "env",
-            "rng.next_i64",
-            |mut caller: Caller<'_, VirtualHost>| caller.data_mut().next_rng(),
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    Ok(linker)
 }
 
 fn run_wasm_with_raw_bufs(

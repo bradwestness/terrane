@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use terrane_ir::{Expr, HostOp, Module, Stmt, Type};
 use thiserror::Error;
 use wasm_encoder::{
-    CodeSection, ConstExpr, EntityType, ExportKind, ExportSection, FunctionSection, GlobalSection,
-    GlobalType, ImportSection, MemorySection, MemoryType, Module as WasmModule, TypeSection,
-    ValType,
+    CodeSection, ConstExpr, DataSection, EntityType, ExportKind, ExportSection, FunctionSection,
+    GlobalSection, GlobalType, ImportSection, MemorySection, MemoryType, Module as WasmModule,
+    TypeSection, ValType,
 };
 
 /// Errors encountered during WebAssembly emission or validation.
@@ -38,6 +38,7 @@ pub(crate) struct ModuleEmitCtx {
     pub(crate) host_indices: BTreeMap<HostOp, u32>,
     pub(crate) fn_indices: BTreeMap<String, u32>,
     pub(crate) fn_types: BTreeMap<String, Type>,
+    pub(crate) string_handles: BTreeMap<String, i64>,
 }
 
 pub(crate) const fn val_type(ty: Type) -> Option<ValType> {
@@ -52,7 +53,15 @@ pub(crate) const fn val_type(ty: Type) -> Option<ValType> {
 /// Emits a validated standard WebAssembly binary (`.wasm`) for `module`.
 pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
     let used_hosts = collect_used_hosts(module);
-    let uses_mem = module_uses_memory(module);
+    let (data_blob, string_handles) = collect_string_data(module);
+    if data_blob.len() > 4_000_000 {
+        return Err(EmitError::ValidationFailed(
+            "static string data exceeds initial linear memory (4 MB)".to_owned(),
+        ));
+    }
+    let uses_mem = !data_blob.is_empty()
+        || used_hosts.contains(&HostOp::IoWriteBytes)
+        || module_uses_memory(module);
 
     let mut wasm = WasmModule::new();
     let mut types = TypeSection::new();
@@ -97,6 +106,7 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
         host_indices,
         fn_indices,
         fn_types,
+        string_handles,
     };
 
     for func in &module.functions {
@@ -111,33 +121,17 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
     wasm.section(&funcs);
 
     if uses_mem {
-        let mut memories = MemorySection::new();
-        memories.memory(MemoryType {
-            minimum: 64,
-            maximum: Some(512),
-            memory64: false,
-            shared: false,
-            page_size_log2: None,
-        });
-        wasm.section(&memories);
-
-        let mut globals = GlobalSection::new();
-        globals.global(
-            GlobalType {
-                val_type: ValType::I32,
-                mutable: true,
-                shared: false,
-            },
-            &ConstExpr::i32_const(16),
-        );
-        wasm.section(&globals);
-
-        exports.export("memory", ExportKind::Memory, 0);
-        exports.export("__terrane_heap_ptr", ExportKind::Global, 0);
+        append_memory_and_globals(&mut wasm, &mut exports, data_blob.len())?;
     }
 
     wasm.section(&exports);
     wasm.section(&code);
+
+    if !data_blob.is_empty() {
+        let mut data = DataSection::new();
+        data.active(0, &ConstExpr::i32_const(16), data_blob);
+        wasm.section(&data);
+    }
 
     let bytes = wasm.finish();
     wasmparser::Validator::new()
@@ -145,6 +139,46 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
         .map_err(|e| EmitError::ValidationFailed(e.to_string()))?;
 
     Ok(bytes)
+}
+
+fn append_memory_and_globals(
+    wasm: &mut WasmModule,
+    exports: &mut ExportSection,
+    data_len: usize,
+) -> Result<(), EmitError> {
+    let mut memories = MemorySection::new();
+    memories.memory(MemoryType {
+        minimum: 64,
+        maximum: Some(512),
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    wasm.section(&memories);
+
+    let aligned_data = (data_len + 7) & !7;
+    let heap_start = i32::try_from(aligned_data)
+        .ok()
+        .and_then(|n| 16i32.checked_add(n))
+        .ok_or_else(|| {
+            EmitError::ValidationFailed(
+                "static string data overflows linear memory pointer".to_owned(),
+            )
+        })?;
+    let mut globals = GlobalSection::new();
+    globals.global(
+        GlobalType {
+            val_type: ValType::I32,
+            mutable: true,
+            shared: false,
+        },
+        &ConstExpr::i32_const(heap_start),
+    );
+    wasm.section(&globals);
+
+    exports.export("memory", ExportKind::Memory, 0);
+    exports.export("__terrane_heap_ptr", ExportKind::Global, 0);
+    Ok(())
 }
 
 fn collect_used_hosts(module: &Module) -> BTreeSet<HostOp> {
@@ -275,7 +309,8 @@ fn stmts_use_memory(stmts: &[Stmt]) -> bool {
 
 fn expr_uses_memory(expr: &Expr) -> bool {
     match expr {
-        Expr::Alloc { .. }
+        Expr::Str(_)
+        | Expr::Alloc { .. }
         | Expr::AllocBytes { .. }
         | Expr::Load { .. }
         | Expr::LoadU8 { .. }
@@ -289,5 +324,96 @@ fn expr_uses_memory(expr: &Expr) -> bool {
         } => expr_uses_memory(cond) || expr_uses_memory(then_val) || expr_uses_memory(else_val),
         Expr::Call { args, .. } | Expr::Host { args, .. } => args.iter().any(expr_uses_memory),
         _ => false,
+    }
+}
+
+fn collect_string_data(module: &Module) -> (Vec<u8>, BTreeMap<String, i64>) {
+    let mut blob = Vec::new();
+    let mut handles = BTreeMap::new();
+    for f in &module.functions {
+        collect_stmt_strings(&f.body, &mut blob, &mut handles);
+    }
+    (blob, handles)
+}
+
+fn collect_stmt_strings(stmts: &[Stmt], blob: &mut Vec<u8>, handles: &mut BTreeMap<String, i64>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let { value, .. }
+            | Stmt::LetMut { value, .. }
+            | Stmt::Set { value, .. }
+            | Stmt::Ret { value, .. }
+            | Stmt::Expr { expr: value, .. } => collect_expr_strings(value, blob, handles),
+            Stmt::Store {
+                buf, index, value, ..
+            }
+            | Stmt::StoreU8 {
+                buf, index, value, ..
+            } => {
+                collect_expr_strings(buf, blob, handles);
+                collect_expr_strings(index, blob, handles);
+                collect_expr_strings(value, blob, handles);
+            }
+            Stmt::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_expr_strings(cond, blob, handles);
+                collect_stmt_strings(then_branch, blob, handles);
+                collect_stmt_strings(else_branch, blob, handles);
+            }
+            Stmt::While { cond, body, .. } => {
+                collect_expr_strings(cond, blob, handles);
+                collect_stmt_strings(body, blob, handles);
+            }
+            Stmt::Assert { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        }
+    }
+}
+
+fn collect_expr_strings(expr: &Expr, blob: &mut Vec<u8>, handles: &mut BTreeMap<String, i64>) {
+    match expr {
+        Expr::Str(s) => {
+            if !handles.contains_key(s) {
+                let offset = 16u64 + u64::try_from(blob.len()).unwrap_or(0);
+                let len = u64::try_from(s.len()).unwrap_or(0);
+                blob.extend_from_slice(s.as_bytes());
+                let packed = (offset << 32) | (len & 0xFFFF_FFFF);
+                handles.insert(s.clone(), i64::from_ne_bytes(packed.to_ne_bytes()));
+            }
+        }
+        Expr::Unary { arg, .. }
+        | Expr::Alloc { count: arg }
+        | Expr::AllocBytes { count: arg }
+        | Expr::BufLen { buf: arg } => collect_expr_strings(arg, blob, handles),
+        Expr::Binary { lhs, rhs, .. }
+        | Expr::Load {
+            buf: lhs,
+            index: rhs,
+        }
+        | Expr::LoadU8 {
+            buf: lhs,
+            index: rhs,
+        } => {
+            collect_expr_strings(lhs, blob, handles);
+            collect_expr_strings(rhs, blob, handles);
+        }
+        Expr::Select {
+            cond,
+            then_val,
+            else_val,
+        } => {
+            collect_expr_strings(cond, blob, handles);
+            collect_expr_strings(then_val, blob, handles);
+            collect_expr_strings(else_val, blob, handles);
+        }
+        Expr::Call { args, .. } | Expr::Host { args, .. } => {
+            for a in args {
+                collect_expr_strings(a, blob, handles);
+            }
+        }
+        _ => {}
     }
 }

@@ -113,6 +113,9 @@ function inferFnMode(fnName) {
   if (fnName === "count_words" || fnName === "count_parens") {
     return { kind: "bytes", out: "scalar", extra: 0 };
   }
+  if (fnName === "banner") {
+    return { kind: "none", out: "bytes", extra: 0 };
+  }
   return { kind: "scalar", out: "scalar", extra: 0 };
 }
 
@@ -156,7 +159,10 @@ function syncRunnerInputVisibility() {
   const textWrap = byId("pg-exec-text-wrap");
   const argsWrap = byId("pg-exec-args-wrap");
   if (textWrap) textWrap.hidden = mode.kind !== "bytes";
-  if (argsWrap) argsWrap.hidden = mode.kind === "bytes" && mode.extra === 0;
+  if (argsWrap) {
+    argsWrap.hidden = mode.kind === "none" ||
+      (mode.kind === "bytes" && mode.extra === 0);
+  }
 }
 
 function parseIntList(raw) {
@@ -204,14 +210,23 @@ async function runCompiledWasm() {
           } ms)`;
       }
     } else {
-      const args = parseIntList(byId("pg-exec-args")?.value ?? "");
-      const res = await runScalarWasm(mod, fnName, args, { seed });
+      const args = mode.kind === "none"
+        ? []
+        : parseIntList(byId("pg-exec-args")?.value ?? "");
+      const res = await runScalarWasm(mod, fnName, args, {
+        seed,
+        outputKind: mode.out,
+      });
+      const stdoutPrefix = res.stdout ? `${res.stdout}\n` : "";
       const ioPart = res.ioLog.length > 0
         ? ` · io_log=[${res.ioLog.map((v) => v.toString()).join(", ")}]`
         : "";
-      out.textContent = `${fnName}(${args.join(", ")}) => ${
-        res.returnValue ?? "unit"
-      }${ioPart}  (self-compiled ${wasmBytes.byteLength}B .wasm · ${res.arenaBytesUsed}B arena · ${
+      const retText = mode.out === "bytes" && res.outputBytes
+        ? JSON.stringify(new TextDecoder().decode(res.outputBytes))
+        : `${res.returnValue ?? "unit"}`;
+      out.textContent = `${stdoutPrefix}${fnName}(${
+        args.join(", ")
+      }) => ${retText}${ioPart}  (self-compiled ${wasmBytes.byteLength}B .wasm · ${res.arenaBytesUsed}B arena · ${
         res.elapsedMs.toFixed(2)
       } ms)`;
     }

@@ -1,0 +1,25 @@
+; Practical Hello World demonstrating UTF-8 string literals and least-privilege `io.write_bytes`.
+; Static strings live in WebAssembly Section 11 (Data) with zero runtime heap allocation.
+(module hello_world
+  (fn greet
+    (params (val times i64))
+    (eff io)
+    (req (and (ge times 1) (le times 10)))
+    (ens (eq result times))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i times)))
+        (lt i times)
+        (do (host io.write_bytes "Hello, Terrane!\n"))
+        (set i (add i 1)))
+      (ret i)))
+
+  (fn banner
+    (params)
+    (eff)
+    (ens (eq (len result) 16))
+    (ret bytes)
+    (body
+      (ret "Hello, Terrane!\n"))))

@@ -93,11 +93,41 @@ pub fn tokenize_stage0(input: &str) -> Vec<RawToken> {
                 chars.next();
                 col += 1;
             }
+            '"' => {
+                let start = Span { line, col };
+                let mut lit = String::new();
+                lit.push('"');
+                chars.next();
+                col += 1;
+                while let Some(c) = chars.next() {
+                    lit.push(c);
+                    if c == '\n' {
+                        line += 1;
+                        col = 1;
+                    } else {
+                        col += 1;
+                    }
+                    if c == '\\' {
+                        if let Some(esc) = chars.next() {
+                            lit.push(esc);
+                            if esc == '\n' {
+                                line += 1;
+                                col = 1;
+                            } else {
+                                col += 1;
+                            }
+                        }
+                    } else if c == '"' {
+                        break;
+                    }
+                }
+                tokens.push(RawToken::Atom(lit, start));
+            }
             _ => {
                 let start = Span { line, col };
                 let mut atom = String::new();
                 while let Some(&c) = chars.peek() {
-                    if c.is_whitespace() || c == '(' || c == ')' || c == ';' {
+                    if c.is_whitespace() || c == '(' || c == ')' || c == ';' || c == '"' {
                         break;
                     }
                     atom.push(c);
@@ -166,5 +196,28 @@ mod tests {
     fn rejects_unclosed_paren() {
         let err = parse_sexprs("(module a (fn f").expect_err("must fail");
         assert!(matches!(err, SExprError::UnclosedList { .. }));
+    }
+
+    #[test]
+    fn parses_string_literals_escapes_and_rejects_unterminated() {
+        let src = r#"(module s
+          (fn f
+            (params)
+            (eff)
+            (ret bytes)
+            (body (ret "hi\t\"there\"\\\n"))))"#;
+        let m = crate::parse_module(src).expect("valid string literal");
+        let printed = crate::format_module(&m);
+        let reparsed = crate::parse_module(&printed).expect("roundtrip formatted string");
+        assert_eq!(crate::format_module(&reparsed), printed);
+
+        let empty = r#"(module s (fn f (params) (eff) (ret bytes) (body (ret ""))))"#;
+        assert!(crate::parse_module(empty).is_ok());
+
+        let unterminated = r#"(module s (fn f (params) (eff) (ret bytes) (body (ret "oops))))"#;
+        assert!(crate::parse_module(unterminated).is_err());
+
+        let bad_escape = r#"(module s (fn f (params) (eff) (ret bytes) (body (ret "bad\q"))))"#;
+        assert!(crate::parse_module(bad_escape).is_err());
     }
 }

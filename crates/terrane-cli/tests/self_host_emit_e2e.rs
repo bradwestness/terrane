@@ -1,5 +1,5 @@
 //! Stage 2A self-hosting & fixed-point bootstrap tests:
-//! 1. Proves `compiler/wasm_emit.trn` (630/630 Z3 obligations) and verifies `specs/compiler/wasm_emit.trnspec.md`.
+//! 1. Proves `compiler/wasm_emit.trn` (720/720 Z3 obligations) and verifies `specs/compiler/wasm_emit.trnspec.md`.
 //! 2. Uses Stage 1 `wasm_emit.wasm` to compile examples and verifies exact runtime parity with Stage-0 Rust.
 //! 3. Fixed-point bootstrap: Stage 1 compiles Stage 2, Stage 2 compiles Stage 3, and asserts `stage2 == stage3` bit-for-bit.
 
@@ -47,7 +47,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
         verify.passed,
         "wasm_emit.trn failed spec verification: {verify:#?}"
     );
-    assert!(verify.obligations_proved >= 600);
+    assert!(verify.obligations_proved >= 700);
 
     let (s1_lexer, s1_parser, s1_checker, s1_emitter) = load_stage1_pipeline();
     assert!(precompile_aot(&s1_emitter).expect("aot emitter").len() > 100);
@@ -59,7 +59,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
         "ir_checker rejected wasm_emit.trn: {:?}",
         self_chk.diagnostics
     );
-    assert_eq!(self_chk.fn_count, 30);
+    assert_eq!(self_chk.fn_count, 31);
 
     let ring_src = fs::read_to_string(repo_file("examples/ring_math.trn")).expect("ring_math");
     let ring_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &ring_src)
@@ -110,6 +110,26 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
     )
     .expect("run eff rust");
     assert_eq!(e_self.io_log, e_rust.io_log);
+
+    // Self-compile and run hello_world.trn (UTF-8 string literals + io.write_bytes)
+    let hello_src = fs::read_to_string(repo_file("examples/hello_world.trn")).expect("hello");
+    let hello_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &hello_src)
+        .expect("self-emit hello_world")
+        .wasm_bytes;
+    let h_self = run_wasm(&hello_wasm, "greet", &[3], &RunConfig::default()).expect("run hello");
+    let h_rust = run_wasm(
+        &emit_wasm(&parse_module(&hello_src).expect("parse hello")).expect("rust emit hello"),
+        "greet",
+        &[3],
+        &RunConfig::default(),
+    )
+    .expect("run hello rust");
+    assert_eq!(h_self.return_value.as_deref(), Some("3"));
+    assert_eq!(
+        h_self.stdout,
+        "Hello, Terrane!\nHello, Terrane!\nHello, Terrane!\n"
+    );
+    assert_eq!(h_self.stdout, h_rust.stdout);
 }
 
 #[test]
@@ -149,7 +169,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let s2_chk =
         check_module_with_wasm(&s2_lexer, &s2_parser, &s2_checker, &emitter_src).expect("s2 check");
     assert!(s2_chk.ok);
-    assert_eq!(s2_chk.fn_count, 30);
+    assert_eq!(s2_chk.fn_count, 31);
 
     // Stage 2 (Wasm, zero Rust compiler!) compiles all 4 compiler passes -> Stage 3
     let s3_lexer = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &lexer_src)

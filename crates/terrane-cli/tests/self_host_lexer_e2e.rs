@@ -29,7 +29,7 @@ fn self_hosted_lexer_proves_and_matches_stage0_on_every_trn_including_itself() {
 
     let proof = prove_module(&lexer_module, &Z3Config::default()).expect("z3");
     assert!(proof.all_proved, "Z3 proof failed: {proof:?}");
-    assert_eq!(proof.proved, 24);
+    assert_eq!(proof.proved, 32);
 
     let spec = parse_spec(&spec_src).expect("parse spec");
     let verify = verify_module_against_spec(&spec, &lexer_module, &VerifyConfig::default());
@@ -45,6 +45,8 @@ fn self_hosted_lexer_proves_and_matches_stage0_on_every_trn_including_itself() {
         "examples/arena_sum.trn",
         "examples/effect_logger.trn",
         "examples/byte_scan.trn",
+        "examples/caesar_cipher.trn",
+        "examples/hello_world.trn",
         "compiler/sexpr_lexer.trn",
     ] {
         let src = fs::read_to_string(repo_file(rel)).expect("read sample");

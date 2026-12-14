@@ -6,33 +6,66 @@ use crate::sexpr::SExpr;
 
 pub(crate) fn parse_expr(sexpr: &SExpr) -> Result<Expr, ParseError> {
     match sexpr {
-        SExpr::Atom(text, _) => Ok(parse_atom_expr(text)),
+        SExpr::Atom(text, span) => parse_atom_expr(text, *span),
         SExpr::List(items, span) => parse_list_expr(items, *span),
     }
 }
 
-fn parse_atom_expr(text: &str) -> Expr {
+fn parse_atom_expr(text: &str, span: Span) -> Result<Expr, ParseError> {
+    if text.starts_with('"') {
+        return parse_string_literal(text, span).map(Expr::Str);
+    }
     if text == "true" {
-        return Expr::Bool(true);
+        return Ok(Expr::Bool(true));
     }
     if text == "false" {
-        return Expr::Bool(false);
+        return Ok(Expr::Bool(false));
     }
     if text == "unit" {
-        return Expr::Unit;
+        return Ok(Expr::Unit);
     }
     if let Some(hole) = text.strip_prefix('?') {
-        return Expr::Hole(hole.to_owned());
+        return Ok(Expr::Hole(hole.to_owned()));
     }
     if let Ok(v) = text.parse::<i64>() {
-        return Expr::Int(v);
+        return Ok(Expr::Int(v));
     }
     if text.contains('.')
         && let Ok(v) = text.parse::<f64>()
     {
-        return Expr::Float(v);
+        return Ok(Expr::Float(v));
     }
-    Expr::Var(text.to_owned())
+    Ok(Expr::Var(text.to_owned()))
+}
+
+fn parse_string_literal(raw: &str, span: Span) -> Result<String, ParseError> {
+    if raw.len() < 2 || !raw.ends_with('"') {
+        return Err(syntax_err(span, "unterminated string literal"));
+    }
+    let inner = &raw[1..raw.len() - 1];
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('\\') => out.push('\\'),
+                Some('"') => out.push('"'),
+                Some(other) => {
+                    return Err(syntax_err(
+                        span,
+                        format!("unknown string escape '\\{other}'"),
+                    ));
+                }
+                None => return Err(syntax_err(span, "unterminated string escape")),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    Ok(out)
 }
 
 fn parse_list_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
@@ -210,6 +243,7 @@ fn parse_host_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
     }
     let op = match expect_atom_str(&items[1], "host op")? {
         "io.write_i64" => HostOp::IoWriteI64,
+        "io.write_bytes" => HostOp::IoWriteBytes,
         "clock.now" => HostOp::ClockNow,
         "rng.next_i64" => HostOp::RngNextI64,
         other => {

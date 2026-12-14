@@ -18,6 +18,11 @@ impl VcContext<'_> {
             Expr::Float(v) => format!("{v:.6}"),
             Expr::Bool(b) => b.to_string(),
             Expr::Unit => "0".to_owned(),
+            Expr::Str(s) => {
+                let sym = self.fresh("str_bytes", "Int");
+                state.buf_lens.insert(sym.clone(), s.len().to_string());
+                sym
+            }
             Expr::Var(name) => state
                 .env
                 .get(name)

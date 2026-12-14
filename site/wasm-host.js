@@ -10,6 +10,7 @@ const ZERO_SEED_FALLBACK = 0x9E37_79B9_7F4A_7C15n;
 const XORSHIFT_MULT = 0x2545_F491_4F6C_DD1Dn;
 const UTF8_ENC = new TextEncoder();
 const UTF8_DEC = new TextDecoder("utf-8", { fatal: true });
+const UTF8_LOSSY_DEC = new TextDecoder("utf-8");
 
 /**
  * Creates deterministic virtual host capability imports matching `terrane-wasm`.
@@ -22,13 +23,25 @@ export function createVirtualHost(opts = {}) {
   const clockStep = BigInt.asIntN(64, BigInt(opts.clockStep ?? 10n));
   /** @type {bigint[]} */
   const ioLog = [];
+  let stdout = "";
   let clockReads = 0;
   let rngDraws = 0;
+  /** @type {WebAssembly.Memory | null} */
+  let attachedMemory = null;
 
   const imports = {
     env: {
       "io.write_i64"(v) {
         ioLog.push(BigInt.asIntN(64, BigInt(v)));
+      },
+      "io.write_bytes"(handle) {
+        if (!attachedMemory) {
+          throw new Error(
+            "io.write_bytes called on module without exported linear memory",
+          );
+        }
+        const raw = readPackedBytes(attachedMemory, BigInt(handle));
+        stdout += UTF8_LOSSY_DEC.decode(raw);
       },
       "clock.now"() {
         const now = clock;
@@ -50,9 +63,14 @@ export function createVirtualHost(opts = {}) {
 
   return {
     imports,
+    /** @param {WebAssembly.Memory} mem */
+    attachMemory(mem) {
+      attachedMemory = mem;
+    },
     snapshot() {
       return {
         ioLog: ioLog.slice(),
+        stdout,
         clockReads,
         rngDraws,
       };
@@ -78,6 +96,9 @@ export async function compileWasm(wasmBytes) {
 export async function runScalarWasm(mod, fnName, args = [], hostOpts = {}) {
   const host = createVirtualHost(hostOpts);
   const instance = await WebAssembly.instantiate(mod, host.imports);
+  if (instance.exports.memory instanceof WebAssembly.Memory) {
+    host.attachMemory(instance.exports.memory);
+  }
   const fn = instance.exports[fnName];
   if (typeof fn !== "function") {
     throw new Error(`Exported function '${fnName}' not found`);
@@ -85,9 +106,16 @@ export async function runScalarWasm(mod, fnName, args = [], hostOpts = {}) {
   const t0 = performance.now();
   const raw = fn(...args.map((a) => BigInt.asIntN(64, BigInt(a))));
   const elapsedMs = performance.now() - t0;
+  const returnValue = raw === undefined ? null : BigInt.asIntN(64, BigInt(raw));
+  const outputBytes = hostOpts.outputKind === "bytes" &&
+      returnValue !== null &&
+      instance.exports.memory instanceof WebAssembly.Memory
+    ? readPackedBytes(instance.exports.memory, returnValue)
+    : null;
   const arenaBytesUsed = readArenaUsed(instance.exports);
   return {
-    returnValue: raw === undefined ? null : BigInt.asIntN(64, BigInt(raw)),
+    returnValue,
+    outputBytes,
     arenaBytesUsed,
     elapsedMs,
     ...host.snapshot(),
@@ -161,6 +189,9 @@ async function runRawBufsWasm(mod, fnName, bufs, opts) {
   const host = createVirtualHost(opts.hostOpts);
   const instance = await WebAssembly.instantiate(mod, host.imports);
   const memory = instance.exports.memory;
+  if (memory instanceof WebAssembly.Memory) {
+    host.attachMemory(memory);
+  }
   const heapGlobal = instance.exports.__terrane_heap_ptr;
   if (!(memory instanceof WebAssembly.Memory)) {
     throw new Error("Wasm module does not export linear memory");

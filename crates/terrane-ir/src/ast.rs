@@ -276,6 +276,8 @@ pub enum Expr {
     Bool(bool),
     /// Unit literal (`unit`).
     Unit,
+    /// Static UTF-8 byte-slice string literal (`"Hello, Terrane!\n"`), evaluating to `Type::Bytes`.
+    Str(String),
     /// Local variable or parameter reference.
     Var(String),
     /// Typed hole for interactive agent synthesis: `(hole ?name)`.
