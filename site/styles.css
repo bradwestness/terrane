@@ -124,6 +124,10 @@ code, pre, textarea.pg-editor {
   text-decoration: none;
 }
 
+.brand img {
+  border-radius: 6px;
+}
+
 .nav {
   display: flex;
   flex-wrap: wrap;
@@ -186,7 +190,9 @@ code, pre, textarea.pg-editor {
 
 .hero-logo {
   display: block;
-  margin: 0 auto 18px;
+  margin: 0 auto 20px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
   filter: drop-shadow(0 8px 24px color-mix(in srgb, var(--accent) 20%, transparent));
 }
 

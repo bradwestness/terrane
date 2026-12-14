@@ -16,7 +16,9 @@ cp "$ROOT/site/wasm-host.js" "$OUT/"
 cp "$ROOT/site/playground.js" "$OUT/"
 cp "$ROOT/site/robots.txt" "$OUT/"
 cp "$ROOT/site/sitemap.xml" "$OUT/"
-cp -r "$ROOT/site/assets/"* "$OUT/assets/"
+if [[ -d "$ROOT/assets" ]]; then
+  cp -r "$ROOT/assets/"* "$OUT/assets/"
+fi
 echo "terrane.westness.cc" > "$OUT/CNAME"
 
 # Build terrane CLI once, then emit every .wasm component fresh from source
