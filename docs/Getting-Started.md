@@ -30,11 +30,11 @@ cargo run -- prove examples/arena_sum.trn
 
 Proves `alloc >= 0`, loop invariant entry & preservation, static `load`/`store` buffer bounds (`0 <= idx < len`), and function postconditions.
 
-### 3. Verify Against a Human `.trnspec` Boundary
+### 3. Verify Against a Human `.trnspec.md` (or `.trnspec`) Boundary
 
 ```bash
-cargo run -- verify specs/ring_math.trnspec examples/ring_math.trn
-cargo run -- verify specs/arena_sum.trnspec examples/arena_sum.trn
+cargo run -- verify specs/ring_math.trnspec.md examples/ring_math.trn
+cargo run -- verify specs/arena_sum.trnspec.md examples/arena_sum.trn
 ```
 
 Runs the full 6-gate pipeline: static check → capability confinement → export signatures → anti-cheat Z3 contract proofs → `.wasm` size budget → deterministic scenarios, seeded properties, and fuel/arena budgets.
@@ -42,7 +42,7 @@ Runs the full 6-gate pipeline: static check → capability confinement → expor
 ### 4. Export a WebAssembly Component `.wit` World
 
 ```bash
-cargo run -- wit specs/arena_sum.trnspec
+cargo run -- wit specs/arena_sum.trnspec.md
 ```
 
 ### 5. Inspect the BLAKE3 Content-Addressed Graph
