@@ -29,7 +29,8 @@
 - [[Getting Started|Getting-Started]] — Install prerequisites and run your first verified `.trn` + `.trnspec` workflow.
 - [[Language IR & Graph|Language-IR]] — Canonical prefix SSA/ANF syntax, types, ownership modes, effects, and BLAKE3 content addressing.
 - [[Human Spec Format (.trnspec)|Spec-Format]] — Writing `.trnspec` boundaries, anti-cheat contract verification, budgets, and `.wit` export.
-- [[Modules & Packages|Modules-and-Packages]] — Content-addressed DAG modules, capability-capped `deps`, proof-carrying Wasm Components, and OCI distribution.
+- [[Modules & Plates|Modules-and-Packages]] — Terranes (modules), Plates & meta-plates, capability-attenuated `## Dependencies`, BLAKE3 Merkle pins, and OCI distribution.
+- [[Standard Library & Async|Standard-Library-and-Async]] — Tiered `std` meta-plate (`std/core`, `std/alloc`, `std/io`, `std/time`, `std/rand`), structured concurrency, and three-layer DST specs.
 - [[Verification & Wasm AOT|Verification-and-Wasm]] — Z3 SMT encoding, counterexamples, Wasm linear memory arenas, fuel profiling, and AOT compilation.
 - [[MCP Compiler Oracle|MCP-Oracle]] — Connecting AI coding agents to `terrane mcp`.
 - [[Self-Hosting Roadmap|Self-Hosting-Roadmap]] — Stage 0 → Stage 3 fixed-point bootstrapping plan.
