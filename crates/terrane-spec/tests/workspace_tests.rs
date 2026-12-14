@@ -439,6 +439,6 @@ fn verify_directory_verifies_real_compiler_tree_under_policy() {
         report.passed,
         "expected compiler specs to pass: {report:#?}"
     );
-    assert_eq!(report.specs_checked, 5);
+    assert_eq!(report.specs_checked, 6);
     assert_eq!(report.policies_loaded, 1);
 }

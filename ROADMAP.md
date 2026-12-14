@@ -3,7 +3,7 @@
 Forward-looking priorities for **Terrane** on the path to full self-hosting, verified standard libraries, and deterministic async systems. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Self-hosted `.trnspec.md` parser & Plate linker (`compiler/spec_parser.trn`):** Move `.trnspec.md` parsing, policy checks, and Plate linking from Stage-0 Rust into Z3-verified Terrane `.wasm` components (on top of `std/core/parse`) so Terrane compiles, proves (via `z3.wasm`), and verifies itself end-to-end.
+1. **Self-hosted Plate linker & policy verifier (`compiler/plate_linker.trn`):** Move monotonic `_policy.trnspec.md` ceiling checks, capability-attenuated Plate dependency resolution, and call-graph tree-shaking from Stage-0 Rust into Z3-verified Terrane `.wasm` components on top of `compiler/spec_parser.trn`.
 2. **Executable Mermaid `sequenceDiagram` & `flowchart` verification:** Extend `.trnspec.md` Mermaid support beyond `stateDiagram-v2` FSMs to `sequenceDiagram` multi-step DST interaction traces (pairing with `std/sim/world`) and `flowchart` Plate capability/dependency topology checks.
 3. **Structured WASI 0.3 `async` (`(eff async)` + `scope` / `join` / `race` / `stream<T>`):** Explicit async effect rows, lexically scoped concurrency (no detached tasks), and native lowering to WASI Preview 3 `future<T>`/`stream<T>` (see [Standard Library & Async](docs/Standard-Library-and-Async.md)).
 
