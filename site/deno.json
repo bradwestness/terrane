@@ -1,0 +1,14 @@
+{
+  "nodeModulesDir": "none",
+  "lint": {
+    "include": ["wasm-host.js", "playground.js", "tests/"]
+  },
+  "fmt": {
+    "include": ["wasm-host.js", "playground.js", "tests/"]
+  },
+  "tasks": {
+    "fmt:check": "deno fmt --check",
+    "lint": "deno lint",
+    "test": "deno test --allow-read"
+  }
+}

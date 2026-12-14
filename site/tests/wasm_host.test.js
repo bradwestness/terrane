@@ -1,0 +1,137 @@
+// Deno integration tests executing the REAL Terrane-compiled .wasm binaries
+// inside V8's WebAssembly engine to guarantee browser playground parity.
+
+import {
+  compileWasm,
+  formatAstTree,
+  lexWithWasm,
+  parseSexprsWithWasm,
+  runBytesWasm,
+  runScalarWasm,
+} from "../wasm-host.js";
+
+const DIST = new URL("../../site-dist/wasm/", import.meta.url);
+const REPO = new URL("../../", import.meta.url);
+
+function assertEquals(actual, expected, msg = "") {
+  if (actual !== expected) {
+    throw new Error(
+      `Assertion failed${
+        msg ? ` (${msg})` : ""
+      }: expected ${expected}, got ${actual}`,
+    );
+  }
+}
+
+function assert(cond, msg) {
+  if (!cond) {
+    throw new Error(`Assertion failed: ${msg}`);
+  }
+}
+
+async function loadCompiled(name) {
+  const bytes = await Deno.readFile(new URL(`${name}.wasm`, DIST));
+  return { mod: await compileWasm(bytes), bytes: bytes.byteLength };
+}
+
+Deno.test("self-hosted sexpr_lexer.wasm + sexpr_parser.wasm parse sexpr_parser.trn in V8", async () => {
+  const lexer = await loadCompiled("sexpr_lexer");
+  const parser = await loadCompiled("sexpr_parser");
+  assert(lexer.bytes <= 2048, `lexer wasm too big: ${lexer.bytes}`);
+  assert(parser.bytes <= 2048, `parser wasm too big: ${parser.bytes}`);
+
+  const selfSrc = await Deno.readTextFile(
+    new URL("compiler/sexpr_parser.trn", REPO),
+  );
+  const lexOut = await lexWithWasm(lexer.mod, selfSrc);
+  assert(
+    lexOut.tokens.length > 500,
+    `expected >500 tokens, got ${lexOut.tokens.length}`,
+  );
+
+  const parseOut = await parseSexprsWithWasm(lexer.mod, parser.mod, selfSrc);
+  assert(parseOut.ok, `expected self-parse ok, got ${parseOut.error}`);
+  assertEquals(parseOut.exprs.length, 1, "one top-level module form");
+  assertEquals(
+    parseOut.nodeCount,
+    698,
+    "exact AST node count matches Stage-0 Rust",
+  );
+
+  const formatted = formatAstTree(parseOut.exprs);
+  assert(
+    formatted.includes("compiler/sexpr_parser"),
+    "AST tree contains module name",
+  );
+});
+
+Deno.test("self-hosted parser catches unclosed list and unexpected close with exact line:col", async () => {
+  const lexer = await loadCompiled("sexpr_lexer");
+  const parser = await loadCompiled("sexpr_parser");
+
+  const unclosed = await parseSexprsWithWasm(
+    lexer.mod,
+    parser.mod,
+    "(module ok\n  (fn a\n",
+  );
+  assert(!unclosed.ok, "unclosed list must fail");
+  assertEquals(unclosed.line, 2);
+  assertEquals(unclosed.col, 3);
+
+  const extraClose = await parseSexprsWithWasm(
+    lexer.mod,
+    parser.mod,
+    "(module ok))\n",
+  );
+  assert(!extraClose.ok, "unexpected close must fail");
+  assertEquals(extraClose.line, 1);
+  assertEquals(extraClose.col, 12);
+});
+
+Deno.test("verified example wasm modules run deterministically in browser host shim", async () => {
+  const ring = await loadCompiled("ring_math");
+  const r1 = await runScalarWasm(ring.mod, "clamp_add", [7, 8, 10]);
+  assertEquals(r1.returnValue, 10n);
+  const r2 = await runScalarWasm(ring.mod, "clamp_add", [3, 4, 10]);
+  assertEquals(r2.returnValue, 7n);
+
+  const arena = await loadCompiled("arena_sum");
+  const a1 = await runScalarWasm(arena.mod, "fill_and_sum", [10]);
+  assertEquals(a1.returnValue, 55n);
+  assertEquals(a1.arenaBytesUsed, 80);
+
+  const bscan = await loadCompiled("byte_scan");
+  const text = new TextEncoder().encode("(hello terrane) ; (ignored)\n()");
+  const bUpper = await runBytesWasm(bscan.mod, "ascii_upper", text, {
+    outputKind: "bytes",
+  });
+  assertEquals(
+    new TextDecoder().decode(bUpper.outputBytes),
+    "(HELLO TERRANE) ; (IGNORED)\n()",
+  );
+  const bParens = await runBytesWasm(bscan.mod, "count_parens", text, {
+    outputKind: "scalar",
+  });
+  assertEquals(bParens.returnI64, 4n);
+
+  const eff = await loadCompiled("effect_logger");
+  const e1 = await runScalarWasm(eff.mod, "emit_sample", [3], { seed: 42 });
+  const e2 = await runScalarWasm(eff.mod, "emit_sample", [3], { seed: 42 });
+  const e3 = await runScalarWasm(eff.mod, "emit_sample", [3], { seed: 99 });
+  assertEquals(e1.returnValue, 3n);
+  assertEquals(e1.ioLog.length, 6);
+  assertEquals(e1.clockReads, 3);
+  assertEquals(e1.rngDraws, 3);
+  // Bit-for-bit identical to `terrane run examples/effect_logger.trn --fn emit_sample --args 3 --seed 42`
+  assertEquals(
+    e1.ioLog.map((v) => v.toString()).join(","),
+    "1000,6255019084209693600,1010,-4016670646968046118,1020,-3871288216479333770",
+    "bit-for-bit parity with Rust Wasmtime",
+  );
+  assertEquals(
+    e1.ioLog.join(","),
+    e2.ioLog.join(","),
+    "deterministic for same seed",
+  );
+  assert(e1.ioLog.join(",") !== e3.ioLog.join(","), "different seed diverges");
+});
