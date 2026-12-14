@@ -1,30 +1,47 @@
-//! Self-hosted WebAssembly compiler pipeline CLI runners (`lex`, `parse`, `check --self-hosted`).
+//! Self-hosted WebAssembly compiler pipeline CLI runners (`lex`, `parse`, `check`,
+//! `prove`, `emit`, `run`, `verify --self-hosted`, and `bootstrap`).
+//!
+//! Executes directly from the embedded fixed-point `compiler/bootstrap/*.wasm` seeds
+//! with **zero Stage-0 Rust compiler logic** in the execution path.
 
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::Path;
-use terrane_ir::parse_module;
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
 use terrane_wasm::{
-    RuntimeError, SelfHostPipeline, check_module_with_wasm, emit_module_with_wasm, emit_wasm,
-    generate_vcs_with_wasm, lex_with_wasm, parse_sexprs_with_wasm, precompile_aot,
-    verify_with_self_hosted_pipeline,
+    RunConfig, RuntimeError, SelfHostCheckOutput, SelfHostPipeline, check_module_with_wasm,
+    emit_module_with_wasm, generate_vcs_with_wasm, lex_with_wasm, parse_sexprs_with_wasm,
+    precompile_aot, run_wasm, verify_with_self_hosted_pipeline,
 };
 
-const SELF_HOSTED_LEXER_SRC: &str = include_str!("../../../compiler/sexpr_lexer.trn");
-const SELF_HOSTED_PARSER_SRC: &str = include_str!("../../../compiler/sexpr_parser.trn");
-const SELF_HOSTED_CHECKER_SRC: &str = include_str!("../../../compiler/ir_checker.trn");
-const SELF_HOSTED_EMITTER_SRC: &str = include_str!("../../../compiler/wasm_emit.trn");
-const SELF_HOSTED_VCGEN_SRC: &str = include_str!("../../../compiler/smt_vcgen.trn");
-const SELF_HOSTED_SPEC_PARSER_SRC: &str = include_str!("../../../compiler/spec_parser.trn");
-const SELF_HOSTED_PLATE_LINKER_SRC: &str = include_str!("../../../compiler/plate_linker.trn");
-const SELF_HOSTED_ORCHESTRATOR_SRC: &str = include_str!("../../../compiler/orchestrator.trn");
+const BOOTSTRAP_LEXER_WASM: &[u8] = include_bytes!("../../../compiler/bootstrap/sexpr_lexer.wasm");
+const BOOTSTRAP_PARSER_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/sexpr_parser.wasm");
+const BOOTSTRAP_CHECKER_WASM: &[u8] = include_bytes!("../../../compiler/bootstrap/ir_checker.wasm");
+const BOOTSTRAP_VCGEN_WASM: &[u8] = include_bytes!("../../../compiler/bootstrap/smt_vcgen.wasm");
+const BOOTSTRAP_EMITTER_WASM: &[u8] = include_bytes!("../../../compiler/bootstrap/wasm_emit.wasm");
+const BOOTSTRAP_SPEC_PARSER_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/spec_parser.wasm");
+const BOOTSTRAP_PLATE_LINKER_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/plate_linker.wasm");
+const BOOTSTRAP_ORCHESTRATOR_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/orchestrator.wasm");
+
+const BOOTSTRAP_PASSES: [(&str, &[u8]); 8] = [
+    ("sexpr_lexer", BOOTSTRAP_LEXER_WASM),
+    ("sexpr_parser", BOOTSTRAP_PARSER_WASM),
+    ("ir_checker", BOOTSTRAP_CHECKER_WASM),
+    ("smt_vcgen", BOOTSTRAP_VCGEN_WASM),
+    ("wasm_emit", BOOTSTRAP_EMITTER_WASM),
+    ("spec_parser", BOOTSTRAP_SPEC_PARSER_WASM),
+    ("plate_linker", BOOTSTRAP_PLATE_LINKER_WASM),
+    ("orchestrator", BOOTSTRAP_ORCHESTRATOR_WASM),
+];
 
 pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
     let source =
         fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
-    let lexer_wasm = emit_wasm(&parse_module(SELF_HOSTED_LEXER_SRC)?)?;
-    let out = lex_with_wasm(&lexer_wasm, &source)?;
+    let out = lex_with_wasm(BOOTSTRAP_LEXER_WASM, &source)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&out)?);
     } else {
@@ -42,9 +59,7 @@ pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
 pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
     let source =
         fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
-    let lexer_wasm = emit_wasm(&parse_module(SELF_HOSTED_LEXER_SRC)?)?;
-    let parser_wasm = emit_wasm(&parse_module(SELF_HOSTED_PARSER_SRC)?)?;
-    let parsed = parse_sexprs_with_wasm(&lexer_wasm, &parser_wasm, &source)??;
+    let parsed = parse_sexprs_with_wasm(BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, &source)??;
     if json {
         println!("{}", serde_json::to_string_pretty(&parsed.summary())?);
     } else {
@@ -62,13 +77,28 @@ pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
     Ok(())
 }
 
+fn print_check_diagnostics(file: &Path, report: &SelfHostCheckOutput) {
+    for d in &report.diagnostics {
+        eprintln!(
+            "[{:?}] ({}:{}:{}): {}",
+            d.code,
+            file.display(),
+            d.span.line,
+            d.span.col,
+            d.message
+        );
+    }
+}
+
 pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
     let source =
         fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
-    let lexer_wasm = emit_wasm(&parse_module(SELF_HOSTED_LEXER_SRC)?)?;
-    let parser_wasm = emit_wasm(&parse_module(SELF_HOSTED_PARSER_SRC)?)?;
-    let checker_wasm = emit_wasm(&parse_module(SELF_HOSTED_CHECKER_SRC)?)?;
-    let report = check_module_with_wasm(&lexer_wasm, &parser_wasm, &checker_wasm, &source)?;
+    let report = check_module_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_CHECKER_WASM,
+        &source,
+    )?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else if report.ok {
@@ -82,16 +112,7 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
             report.total_arena_bytes
         );
     } else {
-        for d in &report.diagnostics {
-            eprintln!(
-                "[{:?}] ({}:{}:{}): {}",
-                d.code,
-                file.display(),
-                d.span.line,
-                d.span.col,
-                d.message
-            );
-        }
+        print_check_diagnostics(file, &report);
     }
     if !report.ok {
         bail!(
@@ -105,19 +126,25 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
 pub(crate) fn cmd_emit_self_hosted(file: &Path, out: &Path, aot: bool) -> Result<()> {
     let source =
         fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
-    let lexer_wasm = emit_wasm(&parse_module(SELF_HOSTED_LEXER_SRC)?)?;
-    let parser_wasm = emit_wasm(&parse_module(SELF_HOSTED_PARSER_SRC)?)?;
-    let checker_wasm = emit_wasm(&parse_module(SELF_HOSTED_CHECKER_SRC)?)?;
-    let emitter_wasm = emit_wasm(&parse_module(SELF_HOSTED_EMITTER_SRC)?)?;
-
-    let check = check_module_with_wasm(&lexer_wasm, &parser_wasm, &checker_wasm, &source)?;
+    let check = check_module_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_CHECKER_WASM,
+        &source,
+    )?;
     if !check.ok {
+        print_check_diagnostics(file, &check);
         bail!(
             "self-hosted check failed ({} diagnostic(s)); cannot emit Wasm",
             check.diag_count
         );
     }
-    let emitted = emit_module_with_wasm(&lexer_wasm, &parser_wasm, &emitter_wasm, &source)?;
+    let emitted = emit_module_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_EMITTER_WASM,
+        &source,
+    )?;
     let bytes = if aot {
         precompile_aot(&emitted.wasm_bytes)?
     } else {
@@ -141,23 +168,81 @@ pub(crate) fn cmd_emit_self_hosted(file: &Path, out: &Path, aot: bool) -> Result
     Ok(())
 }
 
+pub(crate) fn cmd_run_self_hosted(
+    file: &Path,
+    function: &str,
+    args: &[i64],
+    seed: u64,
+    fuel: u64,
+    json: bool,
+) -> Result<()> {
+    let source =
+        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let check = check_module_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_CHECKER_WASM,
+        &source,
+    )?;
+    if !check.ok {
+        print_check_diagnostics(file, &check);
+        bail!(
+            "self-hosted check failed ({} diagnostic(s)); cannot run",
+            check.diag_count
+        );
+    }
+    let emitted = emit_module_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_EMITTER_WASM,
+        &source,
+    )?;
+    let cfg = RunConfig {
+        seed,
+        fuel_limit: fuel,
+        ..RunConfig::default()
+    };
+    let result = run_wasm(&emitted.wasm_bytes, function, args, &cfg)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        if !result.stdout.is_empty() {
+            print!("{}", result.stdout);
+        }
+        println!(
+            "result={}  fuel={}  arena_bytes={}  io_log={:?}",
+            result.return_value.as_deref().unwrap_or("unit"),
+            result.fuel_consumed,
+            result.arena_bytes_used,
+            result.io_log
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn cmd_prove_self_hosted(file: &Path, json: bool, z3: String) -> Result<()> {
     let source =
         fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
-    let lexer_wasm = emit_wasm(&parse_module(SELF_HOSTED_LEXER_SRC)?)?;
-    let parser_wasm = emit_wasm(&parse_module(SELF_HOSTED_PARSER_SRC)?)?;
-    let checker_wasm = emit_wasm(&parse_module(SELF_HOSTED_CHECKER_SRC)?)?;
-    let vcgen_wasm = emit_wasm(&parse_module(SELF_HOSTED_VCGEN_SRC)?)?;
-
-    let check = check_module_with_wasm(&lexer_wasm, &parser_wasm, &checker_wasm, &source)?;
+    let check = check_module_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_CHECKER_WASM,
+        &source,
+    )?;
     if !check.ok {
+        print_check_diagnostics(file, &check);
         bail!(
             "self-hosted check failed ({} diagnostic(s)); cannot prove",
             check.diag_count
         );
     }
 
-    let vcs = generate_vcs_with_wasm(&lexer_wasm, &parser_wasm, &vcgen_wasm, &source)?;
+    let vcs = generate_vcs_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_VCGEN_WASM,
+        &source,
+    )?;
     let mod_name = file
         .file_stem()
         .and_then(|s| s.to_str())
@@ -233,16 +318,15 @@ pub(crate) fn cmd_verify_self_hosted(
     }
     let policy_refs: Vec<&str> = policy_srcs.iter().map(String::as_str).collect();
 
-    let emit_pass = |src: &str| -> Result<Vec<u8>> { Ok(emit_wasm(&parse_module(src)?)?) };
     let pipeline = SelfHostPipeline {
-        lexer_wasm: emit_pass(SELF_HOSTED_LEXER_SRC)?,
-        parser_wasm: emit_pass(SELF_HOSTED_PARSER_SRC)?,
-        checker_wasm: emit_pass(SELF_HOSTED_CHECKER_SRC)?,
-        vcgen_wasm: emit_pass(SELF_HOSTED_VCGEN_SRC)?,
-        emitter_wasm: emit_pass(SELF_HOSTED_EMITTER_SRC)?,
-        spec_parser_wasm: emit_pass(SELF_HOSTED_SPEC_PARSER_SRC)?,
-        plate_linker_wasm: emit_pass(SELF_HOSTED_PLATE_LINKER_SRC)?,
-        orchestrator_wasm: emit_pass(SELF_HOSTED_ORCHESTRATOR_SRC)?,
+        lexer_wasm: BOOTSTRAP_LEXER_WASM.to_vec(),
+        parser_wasm: BOOTSTRAP_PARSER_WASM.to_vec(),
+        checker_wasm: BOOTSTRAP_CHECKER_WASM.to_vec(),
+        vcgen_wasm: BOOTSTRAP_VCGEN_WASM.to_vec(),
+        emitter_wasm: BOOTSTRAP_EMITTER_WASM.to_vec(),
+        spec_parser_wasm: BOOTSTRAP_SPEC_PARSER_WASM.to_vec(),
+        plate_linker_wasm: BOOTSTRAP_PLATE_LINKER_WASM.to_vec(),
+        orchestrator_wasm: BOOTSTRAP_ORCHESTRATOR_WASM.to_vec(),
     };
 
     let mod_name = mod_path
@@ -277,9 +361,89 @@ pub(crate) fn cmd_verify_self_hosted(
     }
 
     if !out.passed {
-        bail!(
-            "self-hosted verification failed (fail_mask={})",
-            out.fail_mask
+        bail!("self-hosted verify failed (fail_mask={:#x})", out.fail_mask);
+    }
+    Ok(())
+}
+
+/// Self-compiles all 8 compiler passes from `compiler_dir` using the embedded
+/// `compiler/bootstrap/*.wasm` compiler (zero Stage-0 Rust), verifies bit-exact
+/// `Stage N+1 == Stage N+2` fixed-point convergence, and either checks bit-exact
+/// equality against the embedded seeds (`check_only`) or writes them to `out_dir`.
+pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: bool) -> Result<()> {
+    let mut sources: Vec<(&str, String)> = Vec::with_capacity(BOOTSTRAP_PASSES.len());
+    for (name, _) in BOOTSTRAP_PASSES {
+        let p = compiler_dir.join(format!("{name}.trn"));
+        let src =
+            fs::read_to_string(&p).with_context(|| format!("failed to read '{}'", p.display()))?;
+        let chk = check_module_with_wasm(
+            BOOTSTRAP_LEXER_WASM,
+            BOOTSTRAP_PARSER_WASM,
+            BOOTSTRAP_CHECKER_WASM,
+            &src,
+        )?;
+        if !chk.ok {
+            print_check_diagnostics(&p, &chk);
+            bail!(
+                "self-hosted checker rejected compiler pass '{name}' ({} diagnostic(s))",
+                chk.diag_count
+            );
+        }
+        sources.push((name, src));
+    }
+
+    // Round 1: embedded bootstrap compiler -> stage_next
+    let mut stage_next: Vec<Vec<u8>> = Vec::with_capacity(sources.len());
+    for (name, src) in &sources {
+        let emitted = emit_module_with_wasm(
+            BOOTSTRAP_LEXER_WASM,
+            BOOTSTRAP_PARSER_WASM,
+            BOOTSTRAP_EMITTER_WASM,
+            src,
+        )
+        .with_context(|| format!("round-1 self-compile failed for '{name}'"))?;
+        stage_next.push(emitted.wasm_bytes);
+    }
+
+    // Round 2: stage_next compiler -> stage_fixed (must match stage_next bit-for-bit!)
+    for (idx, (name, src)) in sources.iter().enumerate() {
+        let emitted = emit_module_with_wasm(&stage_next[0], &stage_next[1], &stage_next[4], src)
+            .with_context(|| format!("round-2 fixed-point compile failed for '{name}'"))?;
+        if emitted.wasm_bytes != stage_next[idx] {
+            bail!(
+                "fixed-point mismatch on '{name}': round1={}B vs round2={}B",
+                stage_next[idx].len(),
+                emitted.wasm_bytes.len()
+            );
+        }
+        if check_only && emitted.wasm_bytes.as_slice() != BOOTSTRAP_PASSES[idx].1 {
+            bail!(
+                "bootstrap seed drift on '{name}.wasm': embedded={}B vs fresh={}B (run `terrane bootstrap`)",
+                BOOTSTRAP_PASSES[idx].1.len(),
+                emitted.wasm_bytes.len()
+            );
+        }
+    }
+
+    if !check_only {
+        fs::create_dir_all(out_dir)
+            .with_context(|| format!("failed to create '{}'", out_dir.display()))?;
+        for ((name, _), bytes) in BOOTSTRAP_PASSES.iter().zip(stage_next.iter()) {
+            let dest = out_dir.join(format!("{name}.wasm"));
+            fs::write(&dest, bytes)
+                .with_context(|| format!("failed to write '{}'", dest.display()))?;
+        }
+    }
+
+    let total_bytes: usize = stage_next.iter().map(Vec::len).sum();
+    if check_only {
+        println!(
+            "bootstrap check ok: all 8 passes match embedded seeds bit-for-bit ({total_bytes} bytes total)"
+        );
+    } else {
+        println!(
+            "bootstrap ok: wrote 8 fixed-point verified passes to {} ({total_bytes} bytes total)",
+            out_dir.display()
         );
     }
     Ok(())

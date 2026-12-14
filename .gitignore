@@ -3,5 +3,6 @@
 **/*.rs.bk
 *.cwasm
 *.wasm
+!compiler/bootstrap/*.wasm
 *.swp
 .DS_Store

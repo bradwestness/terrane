@@ -357,6 +357,47 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
 }
 
 #[test]
+fn checked_in_bootstrap_seeds_self_compile_to_bit_exact_fixed_point() {
+    let passes = [
+        ("sexpr_lexer", "compiler/sexpr_lexer.trn"),
+        ("sexpr_parser", "compiler/sexpr_parser.trn"),
+        ("ir_checker", "compiler/ir_checker.trn"),
+        ("smt_vcgen", "compiler/smt_vcgen.trn"),
+        ("wasm_emit", "compiler/wasm_emit.trn"),
+        ("spec_parser", "compiler/spec_parser.trn"),
+        ("plate_linker", "compiler/plate_linker.trn"),
+        ("orchestrator", "compiler/orchestrator.trn"),
+    ];
+    let seeds: Vec<Vec<u8>> = passes
+        .iter()
+        .map(|(name, _)| {
+            fs::read(repo_file(&format!("compiler/bootstrap/{name}.wasm")))
+                .unwrap_or_else(|e| panic!("missing bootstrap seed '{name}.wasm': {e}"))
+        })
+        .collect();
+
+    // Zero Stage-0 Rust: use the checked-in bootstrap seeds to compile all 8 compiler passes
+    // and assert bit-exact identity against every checked-in seed.
+    for (idx, (name, rel)) in passes.iter().enumerate() {
+        let src = fs::read_to_string(repo_file(rel)).expect(name);
+        let chk = check_module_with_wasm(&seeds[0], &seeds[1], &seeds[2], &src)
+            .unwrap_or_else(|e| panic!("bootstrap check error on '{name}': {e}"));
+        assert!(
+            chk.ok,
+            "bootstrap checker rejected '{name}': {:?}",
+            chk.diagnostics
+        );
+        let fresh = emit_module_with_wasm(&seeds[0], &seeds[1], &seeds[4], &src)
+            .unwrap_or_else(|e| panic!("bootstrap emit failed on '{name}': {e}"))
+            .wasm_bytes;
+        assert_eq!(
+            fresh, seeds[idx],
+            "BOOTSTRAP DRIFT on '{name}.wasm': run `terrane bootstrap` to refresh compiler/bootstrap/"
+        );
+    }
+}
+
+#[test]
 fn self_hosted_wasm_emitter_compiles_and_executes_structured_async() {
     let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
     let async_src =
