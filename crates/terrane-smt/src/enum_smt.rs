@@ -47,7 +47,11 @@ impl<'a> VcContext<'a> {
             Expr::Unit => Some(Type::Unit),
             Expr::Str(_) | Expr::AllocBytes { .. } => Some(Type::Bytes),
             Expr::Alloc { .. } => Some(Type::Buf),
-            Expr::Var(name) => state.var_types.get(name).cloned(),
+            Expr::Var(name) => state
+                .var_types
+                .get(name)
+                .cloned()
+                .or_else(|| self.consts.get(name.as_str()).map(|c| c.ty.clone())),
             Expr::NewStruct { name, .. } => Some(Type::Named(name.clone())),
             Expr::MakeEnum { enum_name, .. } => Some(Type::Named(enum_name.clone())),
             Expr::Call { callee, .. } => self.fns.get(callee.as_str()).map(|f| f.ret.clone()),

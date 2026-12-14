@@ -180,3 +180,30 @@ fn self_hosted_smt_vcgen_catches_buggy_postcondition_div0_and_oob_with_witnesses
             .any(|o| o.kind == "postcondition" && o.status == ObligationStatus::Counterexample)
     );
 }
+
+#[test]
+fn self_hosted_smt_vcgen_proves_consts_and_hex_literals() {
+    let (lexer_wasm, parser_wasm, vcgen_wasm) = load_vcgen_pipeline();
+    let z3_cfg = Z3Config::default();
+
+    // Module-level `const` + `0x` hex literals in contracts and bodies
+    let const_smt = "(module const_smt
+      (const MIN_VAL i64 -0x10)
+      (const MAX_VAL i64 0xFF)
+      (const GUARD bool true)
+      (fn clamp_byte
+        (params (val x i64))
+        (eff)
+        (req (ge x MIN_VAL))
+        (ens (and (ge result MIN_VAL) (le result MAX_VAL)))
+        (ret i64)
+        (body
+          (if (and GUARD (gt x MAX_VAL))
+            (then (ret MAX_VAL))
+            (else (ret x))))))";
+    let vcs6 =
+        generate_vcs_with_wasm(&lexer_wasm, &parser_wasm, &vcgen_wasm, const_smt).expect("vcgen");
+    let rep6 = prove_smt_bundle("const_smt", &vcs6.smt_bundle, &z3_cfg).expect("z3");
+    assert!(rep6.all_proved, "expected const_smt to prove: {rep6:#?}");
+    assert_eq!(rep6.proved, 2);
+}

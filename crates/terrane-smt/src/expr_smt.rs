@@ -2,7 +2,7 @@
 
 use crate::vcgen::{SymState, VcContext};
 use std::collections::{BTreeMap, BTreeSet};
-use terrane_ir::{BinOp, Expr, Span, Stmt, Type, UnOp, format_expr};
+use terrane_ir::{BinOp, ConstVal, Expr, Span, Stmt, Type, UnOp, format_expr};
 
 impl VcContext<'_> {
     pub(crate) fn encode_expr(
@@ -23,11 +23,17 @@ impl VcContext<'_> {
                 state.buf_lens.insert(sym.clone(), s.len().to_string());
                 sym
             }
-            Expr::Var(name) => state
-                .env
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| format!("u_{}", sanitize_ident(name))),
+            Expr::Var(name) => state.env.get(name).cloned().unwrap_or_else(|| {
+                self.consts.get(name.as_str()).map_or_else(
+                    || format!("u_{}", sanitize_ident(name)),
+                    |c| match c.value {
+                        ConstVal::I64(v) => format_int(v),
+                        ConstVal::I32(v) => format_int(i64::from(v)),
+                        ConstVal::F64(v) => format!("{v:.6}"),
+                        ConstVal::Bool(b) => b.to_string(),
+                    },
+                )
+            }),
             Expr::Hole(name) => self.fresh(&format!("hole_{}", sanitize_ident(name)), "Int"),
             Expr::Unary { op, arg } => {
                 let a = self.encode_expr(arg, state, span, emit_checks);

@@ -97,6 +97,7 @@ pub fn resolve_and_link(
             name: module.name.clone(),
             structs: combined_structs,
             enums: combined_enums,
+            consts: module.consts.clone(),
             functions: combined_fns,
         },
         local_functions,
@@ -296,7 +297,13 @@ fn tree_shake_dependencies(
             &mut imported_structs,
             &mut imported_enums,
         );
-        let mut linked_fn = rewrite_dep_function(raw_fn, ns, &type_map);
+        let const_map: BTreeMap<String, terrane_ir::ConstVal> = member
+            .module
+            .consts
+            .iter()
+            .map(|c| (c.name.clone(), c.value.clone()))
+            .collect();
+        let mut linked_fn = rewrite_dep_function(raw_fn, ns, &type_map, &const_map);
         overlay_dep_spec_contracts(member, fname, &mut linked_fn);
 
         for callee in collect_fn_callees(&linked_fn) {

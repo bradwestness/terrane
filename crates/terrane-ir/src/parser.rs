@@ -3,8 +3,8 @@
 use crate::ast::{Effect, Function, Module, Param, ParamMode, Span, Stmt};
 use crate::expr_parser::{parse_expr, parse_type};
 use crate::parser_util::{
-    expect_atom_str, expect_ident, expect_keyword, expect_list, expect_namespace, parse_enum_form,
-    parse_match_stmt, parse_struct_form,
+    expect_atom_str, expect_ident, expect_keyword, expect_list, expect_namespace, parse_const_form,
+    parse_enum_form, parse_match_stmt, parse_struct_form,
 };
 use crate::sexpr::{SExpr, SExprError, parse_sexprs};
 use std::collections::BTreeSet;
@@ -77,6 +77,7 @@ fn parse_module_form(sexpr: &SExpr) -> Result<Module, ParseError> {
     let name = expect_namespace(&items[1], "module name")?.to_owned();
     let mut structs = Vec::new();
     let mut enums = Vec::new();
+    let mut consts = Vec::new();
     let mut functions = Vec::new();
     for item in &items[2..] {
         let (sub_items, sub_span) = expect_list(item, "module item")?;
@@ -89,11 +90,14 @@ fn parse_module_form(sexpr: &SExpr) -> Result<Module, ParseError> {
         match head {
             "struct" => structs.push(parse_struct_form(sub_items, sub_span)?),
             "enum" => enums.push(parse_enum_form(sub_items, sub_span)?),
+            "const" => consts.push(parse_const_form(sub_items, sub_span)?),
             "fn" => functions.push(parse_fn_form(item)?),
             other => {
                 return Err(syntax_err(
                     sub_span,
-                    format!("unknown module item '{other}'; expected 'struct', 'enum', or 'fn'"),
+                    format!(
+                        "unknown module item '{other}'; expected 'struct', 'enum', 'const', or 'fn'"
+                    ),
                 ));
             }
         }
@@ -102,6 +106,7 @@ fn parse_module_form(sexpr: &SExpr) -> Result<Module, ParseError> {
         name,
         structs,
         enums,
+        consts,
         functions,
     })
 }

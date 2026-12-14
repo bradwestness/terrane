@@ -1,6 +1,10 @@
 ; Tier 1 standard library (`std/alloc/result`): tagged `OptionI64` and `ResultI64` sum types
 ; with exhaustive `match` combinators and overflow-safe checked integer division.
 (module std/alloc/result
+  (const I64_MIN i64 -9223372036854775808)
+  (const ERR_DIV_ZERO i64 1)
+  (const ERR_OVERFLOW i64 2)
+
   (enum OptionI64
     (variant Some i64)
     (variant None))
@@ -96,9 +100,9 @@
     (ret ResultI64)
     (body
       (if (eq b 0)
-        (then (ret (make ResultI64 Err 1))))
-      (if (and (eq a -9223372036854775808) (eq b -1))
-        (then (ret (make ResultI64 Err 2))))
+        (then (ret (make ResultI64 Err ERR_DIV_ZERO))))
+      (if (and (eq a I64_MIN) (eq b -1))
+        (then (ret (make ResultI64 Err ERR_OVERFLOW))))
       (ret (make ResultI64 Ok (div a b)))))
 
   ; Self-test helper: evaluates `checked_div(a, b)` and returns `v` on `Ok(v)` or `-code` on `Err(code)`.

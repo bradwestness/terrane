@@ -4,7 +4,7 @@
 //! comments) always format to the exact same byte string and produce the exact
 //! same BLAKE3 content hash.
 
-use crate::ast::{Expr, Function, MatchArm, MatchPattern, Module, Stmt};
+use crate::ast::{ConstVal, Expr, Function, MatchArm, MatchPattern, Module, Stmt};
 use std::fmt::Write;
 
 /// Formats a module into its canonical S-expression representation.
@@ -29,6 +29,21 @@ pub fn format_module(module: &Module) -> String {
             out.push(')');
         }
         out.push_str(")\n");
+    }
+    for c in &module.consts {
+        let val_str = match c.value {
+            ConstVal::I64(v) => v.to_string(),
+            ConstVal::I32(v) => v.to_string(),
+            ConstVal::F64(v) => {
+                if v.fract() == 0.0 && v.is_finite() {
+                    format!("{v:.1}")
+                } else {
+                    v.to_string()
+                }
+            }
+            ConstVal::Bool(b) => b.to_string(),
+        };
+        let _ = writeln!(out, "  (const {} {} {val_str})", c.name, c.ty);
     }
     for func in &module.functions {
         for line in format_function(func).lines() {

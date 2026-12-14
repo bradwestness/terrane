@@ -75,6 +75,57 @@ pub struct VariantDef {
     pub fields: Vec<Type>,
 }
 
+/// Compile-time module constant definition: `(const NAME <type> <literal>)`.
+/// Inlined directly into constant instructions and SMT literals with zero runtime overhead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConstDef {
+    /// Constant identifier (typically `UPPER_SNAKE_CASE`).
+    pub name: String,
+    /// Scalar type of the constant (`i64`, `i32`, `f64`, or `bool`).
+    pub ty: Type,
+    /// Compile-time constant literal value.
+    pub value: ConstVal,
+    /// Source span of the constant declaration.
+    pub span: Span,
+}
+
+/// Scalar literal value held by a [`ConstDef`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ConstVal {
+    /// Signed 64-bit integer constant.
+    I64(i64),
+    /// Signed 32-bit integer constant.
+    I32(i32),
+    /// IEEE-754 64-bit floating-point constant.
+    F64(f64),
+    /// Boolean constant.
+    Bool(bool),
+}
+
+impl ConstVal {
+    /// Returns the Terrane [`Type`] corresponding to this constant value.
+    #[must_use]
+    pub const fn ty(&self) -> Type {
+        match self {
+            Self::I64(_) => Type::I64,
+            Self::I32(_) => Type::I32,
+            Self::F64(_) => Type::F64,
+            Self::Bool(_) => Type::Bool,
+        }
+    }
+
+    /// Converts this constant value into its equivalent literal [`crate::ast::Expr`].
+    #[must_use]
+    pub const fn to_expr(&self) -> crate::ast::Expr {
+        match *self {
+            Self::I64(v) => crate::ast::Expr::Int(v),
+            Self::I32(v) => crate::ast::Expr::Int32(v),
+            Self::F64(v) => crate::ast::Expr::Float(v),
+            Self::Bool(b) => crate::ast::Expr::Bool(b),
+        }
+    }
+}
+
 /// Ownership / passing mode for parameters and buffers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

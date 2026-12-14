@@ -3,7 +3,7 @@
 use crate::fn_emit::emit_function;
 use crate::mem_emit::collect_string_data;
 use std::collections::{BTreeMap, BTreeSet};
-use terrane_ir::{EnumDef, Expr, HostOp, Module, Stmt, Type};
+use terrane_ir::{ConstVal, EnumDef, Expr, HostOp, Module, Stmt, Type};
 use thiserror::Error;
 use wasm_encoder::{
     CodeSection, ConstExpr, DataSection, EntityType, ExportKind, ExportSection, FunctionSection,
@@ -41,6 +41,7 @@ pub(crate) struct ModuleEmitCtx {
     pub(crate) fn_types: BTreeMap<String, Type>,
     pub(crate) structs: BTreeMap<String, Vec<(String, Type)>>,
     pub(crate) enums: BTreeMap<String, EnumDef>,
+    pub(crate) consts: BTreeMap<String, ConstVal>,
     pub(crate) string_handles: BTreeMap<String, i64>,
 }
 
@@ -108,6 +109,11 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
         .iter()
         .map(|e| (e.name.clone(), e.clone()))
         .collect();
+    let consts: BTreeMap<String, ConstVal> = module
+        .consts
+        .iter()
+        .map(|c| (c.name.clone(), c.value.clone()))
+        .collect();
 
     let ctx = ModuleEmitCtx {
         host_indices,
@@ -115,6 +121,7 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
         fn_types,
         structs,
         enums,
+        consts,
         string_handles,
     };
 

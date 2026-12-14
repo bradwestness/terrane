@@ -2,7 +2,7 @@
 
 use crate::diag::{CheckReport, Diagnostic, HoleReport, Severity};
 use crate::enum_check::{EnumSig, collect_enums};
-use crate::struct_check::collect_structs;
+use crate::struct_check::{collect_consts, collect_structs};
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_ir::{Effect, Expr, Function, Module, ParamMode, Span, Stmt, Type};
 
@@ -28,6 +28,7 @@ pub(crate) struct Checker {
     pub(crate) sigs: BTreeMap<String, FnSig>,
     pub(crate) structs: BTreeMap<String, StructSig>,
     pub(crate) enums: BTreeMap<String, EnumSig>,
+    pub(crate) consts: BTreeMap<String, Type>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) holes: Vec<HoleReport>,
     pub(crate) loop_depth: usize,
@@ -41,6 +42,7 @@ pub fn check_module(module: &Module) -> CheckReport {
     let mut diagnostics = Vec::new();
     let structs = collect_structs(module, &mut diagnostics);
     let enums = collect_enums(module, &structs, &mut diagnostics);
+    let consts = collect_consts(module, &structs, &enums, &mut diagnostics);
 
     for func in &module.functions {
         if sigs.contains_key(&func.name) {
@@ -68,6 +70,7 @@ pub fn check_module(module: &Module) -> CheckReport {
         sigs,
         structs,
         enums,
+        consts,
         diagnostics,
         holes: Vec::new(),
         loop_depth: 0,
@@ -166,6 +169,14 @@ impl Checker {
                     moved: false,
                 },
             );
+        }
+        for (cname, cty) in &self.consts {
+            env.entry(cname.clone()).or_insert_with(|| Binding {
+                ty: cty.clone(),
+                mutable: false,
+                can_mutate_buf: false,
+                moved: false,
+            });
         }
 
         for req in &func.requires {

@@ -75,15 +75,14 @@ pub(crate) fn infer_expr_type(
         Expr::Unit => Ok(Type::Unit),
         Expr::Str(_) | Expr::AllocBytes { .. } => Ok(Type::Bytes),
         Expr::Alloc { .. } => Ok(Type::Buf),
-        Expr::Var(name) => {
-            locals
-                .get(name)
-                .map(|(_, ty)| ty.clone())
-                .ok_or_else(|| EmitError::UnknownSymbol {
-                    function: fn_name.to_owned(),
-                    name: name.clone(),
-                })
-        }
+        Expr::Var(name) => locals
+            .get(name)
+            .map(|(_, ty)| ty.clone())
+            .or_else(|| ctx.consts.get(name).map(terrane_ir::ConstVal::ty))
+            .ok_or_else(|| EmitError::UnknownSymbol {
+                function: fn_name.to_owned(),
+                name: name.clone(),
+            }),
         Expr::Hole(hole) => Err(EmitError::UnresolvedHole {
             function: fn_name.to_owned(),
             hole: hole.clone(),
