@@ -91,7 +91,9 @@ fn effect_logger_example_is_bit_deterministic_for_same_seed() {
 fn trnspec_files_verify_matching_examples() {
     for (spec_file, example_file) in [
         ("ring_math.trnspec", "ring_math.trn"),
+        ("ring_math.trnspec.md", "ring_math.trn"),
         ("arena_sum.trnspec", "arena_sum.trn"),
+        ("arena_sum.trnspec.md", "arena_sum.trn"),
     ] {
         let spec_src = fs::read_to_string(spec_path(spec_file)).expect("read spec");
         let mod_src = fs::read_to_string(example_path(example_file)).expect("read example");

@@ -1,9 +1,34 @@
 //! Infix expression parser for `.trnspec` contracts and property oracles, lowering directly
 //! into `terrane_ir::Expr`.
 
-use crate::lexer::TokenKind;
+use crate::lexer::{TokenKind, tokenize};
 use crate::parser::{Parser, SpecParseError};
 use terrane_ir::{BinOp, Expr, UnOp};
+
+/// Parses a single standalone infix expression (used by `.trnspec.md` contract & fuzz directives).
+pub(crate) fn parse_inline_expr(input: &str, base_line: usize) -> Result<Expr, SpecParseError> {
+    let offset = base_line.saturating_sub(1);
+    let tokens = tokenize(input).map_err(|e| SpecParseError {
+        line: e.line + offset,
+        col: e.col,
+        message: e.message,
+    })?;
+    let mut parser = Parser::from_tokens(tokens);
+    let expr = parser.parse_expr().map_err(|e| SpecParseError {
+        line: e.line + offset,
+        col: e.col,
+        message: e.message,
+    })?;
+    if parser.peek().kind != TokenKind::Eof {
+        let tok = parser.peek();
+        return Err(SpecParseError {
+            line: tok.span.line + offset,
+            col: tok.span.col,
+            message: format!("unexpected trailing token {:?} in expression", tok.kind),
+        });
+    }
+    Ok(expr)
+}
 
 impl Parser {
     pub(crate) fn parse_expr(&mut self) -> Result<Expr, SpecParseError> {
@@ -53,23 +78,47 @@ impl Parser {
     }
 
     fn parse_cmp(&mut self) -> Result<Expr, SpecParseError> {
-        let lhs = self.parse_add()?;
-        let op = match self.peek().kind {
-            TokenKind::EqEq => BinOp::Eq,
-            TokenKind::BangEq => BinOp::Ne,
-            TokenKind::Lt => BinOp::Lt,
-            TokenKind::LtEq => BinOp::Le,
-            TokenKind::Gt => BinOp::Gt,
-            TokenKind::GtEq => BinOp::Ge,
-            _ => return Ok(lhs),
+        let first = self.parse_add()?;
+        let Some(first_op) = self.peek_cmp_op() else {
+            return Ok(first);
         };
         self.bump();
-        let rhs = self.parse_add()?;
-        Ok(Expr::Binary {
-            op,
-            lhs: Box::new(lhs),
-            rhs: Box::new(rhs),
-        })
+        let mut prev_rhs = self.parse_add()?;
+        let mut combined = Expr::Binary {
+            op: first_op,
+            lhs: Box::new(first),
+            rhs: Box::new(prev_rhs.clone()),
+        };
+
+        // Support chained comparisons like `0 <= n <= 1024` -> `(0 <= n) && (n <= 1024)`.
+        while let Some(next_op) = self.peek_cmp_op() {
+            self.bump();
+            let next_rhs = self.parse_add()?;
+            let cmp = Expr::Binary {
+                op: next_op,
+                lhs: Box::new(prev_rhs),
+                rhs: Box::new(next_rhs.clone()),
+            };
+            combined = Expr::Binary {
+                op: BinOp::And,
+                lhs: Box::new(combined),
+                rhs: Box::new(cmp),
+            };
+            prev_rhs = next_rhs;
+        }
+        Ok(combined)
+    }
+
+    fn peek_cmp_op(&self) -> Option<BinOp> {
+        match self.peek().kind {
+            TokenKind::EqEq => Some(BinOp::Eq),
+            TokenKind::BangEq => Some(BinOp::Ne),
+            TokenKind::Lt => Some(BinOp::Lt),
+            TokenKind::LtEq => Some(BinOp::Le),
+            TokenKind::Gt => Some(BinOp::Gt),
+            TokenKind::GtEq => Some(BinOp::Ge),
+            _ => None,
+        }
     }
 
     fn parse_add(&mut self) -> Result<Expr, SpecParseError> {
@@ -121,10 +170,13 @@ impl Parser {
                 })
             }
             TokenKind::Minus => {
-                self.bump();
+                let minus_span = self.bump().span;
                 let inner = self.parse_unary()?;
                 if let Expr::Int(v) = inner {
-                    Ok(Expr::Int(-v))
+                    let neg = v
+                        .checked_neg()
+                        .ok_or_else(|| Self::err(minus_span, "integer overflow in negation"))?;
+                    Ok(Expr::Int(neg))
                 } else {
                     Ok(Expr::Unary {
                         op: UnOp::Neg,

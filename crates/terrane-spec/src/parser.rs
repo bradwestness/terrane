@@ -20,14 +20,14 @@ pub struct SpecParseError {
     pub message: String,
 }
 
-/// Parses a human-readable `.trnspec` source string into a [`Spec`].
-pub fn parse_spec(input: &str) -> Result<Spec, SpecParseError> {
+/// Parses a compact `.trnspec` DSL source string into a [`Spec`].
+pub fn parse_trnspec(input: &str) -> Result<Spec, SpecParseError> {
     let tokens = tokenize(input).map_err(|e| SpecParseError {
         line: e.line,
         col: e.col,
         message: e.message,
     })?;
-    let mut parser = Parser { tokens, pos: 0 };
+    let mut parser = Parser::from_tokens(tokens);
     parser.parse_spec()
 }
 
@@ -37,6 +37,9 @@ pub(crate) struct Parser {
 }
 
 impl Parser {
+    pub(crate) fn from_tokens(tokens: Vec<Token>) -> Self {
+        Self { tokens, pos: 0 }
+    }
     pub(crate) fn peek(&self) -> &Token {
         &self.tokens[self.pos]
     }
