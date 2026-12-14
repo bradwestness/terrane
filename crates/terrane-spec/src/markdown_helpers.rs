@@ -1,4 +1,4 @@
-//! Line-level directive parsers for permissions, limits, function headers, and contracts in `.trnspec.md`.
+//! Line-level directive parsers for permissions, limits, function headers, and contracts in `.trn.md`.
 
 use crate::ast::{Budget, CapabilityPolicy, ExportSpec, ParamSpec};
 use crate::expr_parser::parse_inline_expr;

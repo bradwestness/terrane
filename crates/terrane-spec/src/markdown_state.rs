@@ -1,4 +1,4 @@
-//! Section state machine, code-fence routing, and pending-builder flushing for `.trnspec.md`.
+//! Section state machine, code-fence routing, and pending-builder flushing for `.trn.md`.
 
 use crate::ast::{ExportSpec, Scenario};
 use crate::markdown_cases::CaseBuilder;

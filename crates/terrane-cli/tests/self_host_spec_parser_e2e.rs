@@ -1,8 +1,8 @@
 //! Stage 3A self-hosting parity test: proves `compiler/spec_parser.trn` with Z3 (532/532),
-//! verifies against `specs/compiler/spec_parser.trnspec.md`, compiles to `.wasm` + Cranelift AOT,
-//! and verifies 100% parity against Stage-0 Rust (`terrane-spec`) across EVERY `.trnspec.md` file
-//! in the entire repository (specs, `_policy.trnspec.md`, and `_plate.trnspec.md`), including
-//! parsing `specs/compiler/spec_parser.trnspec.md` itself!
+//! verifies against `specs/compiler/spec_parser.trn.md`, compiles to `.wasm` + Cranelift AOT,
+//! and verifies 100% parity against Stage-0 Rust (`terrane-spec`) across EVERY `.trn.md` file
+//! in the entire repository (specs, `_policy.trn.md`, and `_plate.trn.md`), including
+//! parsing `specs/compiler/spec_parser.trn.md` itself!
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -22,7 +22,7 @@ fn repo_root() -> PathBuf {
         .expect("repo root")
 }
 
-fn collect_trnspec_md(dir: &Path, out: &mut Vec<PathBuf>) {
+fn collect_trn_md_specs(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)
         .expect("read_dir")
         .filter_map(Result::ok)
@@ -31,11 +31,11 @@ fn collect_trnspec_md(dir: &Path, out: &mut Vec<PathBuf>) {
     entries.sort();
     for p in entries {
         if p.is_dir() {
-            collect_trnspec_md(&p, out);
+            collect_trn_md_specs(&p, out);
         } else if p
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with(".trnspec.md"))
+            .is_some_and(|n| n.ends_with(".trn.md"))
         {
             out.push(p);
         }
@@ -142,11 +142,11 @@ fn assert_spec_parity(rel: &Path, text: &str, sh: &SelfHostSpecOutput) {
 }
 
 #[test]
-fn self_hosted_spec_parser_proves_and_matches_stage0_on_every_trnspec_md() {
+fn self_hosted_spec_parser_proves_and_matches_stage0_on_every_trn_md() {
     let root = repo_root();
     let src = fs::read_to_string(root.join("compiler/spec_parser.trn")).expect("read module");
     let spec_src =
-        fs::read_to_string(root.join("specs/compiler/spec_parser.trnspec.md")).expect("read spec");
+        fs::read_to_string(root.join("specs/compiler/spec_parser.trn.md")).expect("read spec");
 
     let module = parse_module(&src).expect("parse module");
     assert!(check_module(&module).ok);
@@ -169,7 +169,7 @@ fn self_hosted_spec_parser_proves_and_matches_stage0_on_every_trnspec_md() {
     assert!(aot.len() > 64);
 
     let mut files = Vec::new();
-    collect_trnspec_md(&root.join("specs"), &mut files);
+    collect_trn_md_specs(&root.join("specs"), &mut files);
     assert!(
         files.len() >= 45,
         "expected >= 45 specs, found {}",

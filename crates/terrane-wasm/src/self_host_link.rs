@@ -5,7 +5,7 @@ use crate::bridge::{OutputKind, run_wasm_with_prefix_and_i64_bufs};
 use crate::runtime::{RunConfig, RuntimeError, run_wasm};
 use serde::{Deserialize, Serialize};
 
-/// Monotonic `_policy.trnspec.md` ceiling composition result from `plate_linker.wasm`.
+/// Monotonic `_policy.trn.md` ceiling composition result from `plate_linker.wasm`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfHostPolicyResult {
     /// Bitmask of policy violation categories (`0` = no violations).

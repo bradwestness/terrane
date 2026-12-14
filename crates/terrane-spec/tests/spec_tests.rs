@@ -1,4 +1,4 @@
-//! Integration tests for `.trnspec` parsing, WIT export, capability enforcement,
+//! Integration tests for `.trn.md` parsing, WIT export, capability enforcement,
 //! anti-cheat Z3 contract verification, budgets, and seeded property scenarios.
 
 use terrane_ir::parse_module;
@@ -7,30 +7,28 @@ use terrane_spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_s
 #[test]
 fn verifies_valid_module_and_exports_wit() {
     let spec_src = r"
-spec ring_math v1 {
-  capabilities {
-    allow: []
-    deny: [io, clock, rng, alloc]
-  }
+# ring_math
 
-  export fn clamp_add(a: i64, b: i64, max: i64) -> i64
-    requires a >= 0 && b >= 0 && max > 0 && a <= max && b <= max
-    ensures result >= 0 && result <= max
+## Permissions
+- Only: none
 
-  budget {
-    max_wasm_bytes: 1024
-    max_arena_bytes: 0
-    max_fuel: 200
-  }
+## Limits
+- Wasm size: <= 1 KB
+- Memory: <= 0 B
+- Fuel: <= 200
 
-  scenarios {
-    assert clamp_add(7, 8, 10) == 10
-    assert clamp_add(2, 3, 10) == 5
-    property(seeds: 30) forall n in 0..=100 {
-      clamp_add(n, n, 100) == if n + n > 100 { 100 } else { n + n }
-    }
-  }
-}
+## `clamp_add(a: i64, b: i64, max: i64) -> i64`
+- Given `a >= 0 && b >= 0 && max > 0 && a <= max && b <= max`
+- Returns `result >= 0 && result <= max`
+
+### Examples
+| a | b | max | returns |
+| --- | --- | --- | --- |
+| 7 | 8 | 10 | 10 |
+| 2 | 3 | 10 | 5 |
+
+### Fuzz (30 runs, `n` in `0..=100`)
+- `clamp_add(n, n, 100)` == `if n + n > 100 { 100 } else { n + n }`
 ";
     let mod_src = "(module ring_math
       (fn clamp_add
@@ -53,7 +51,7 @@ spec ring_math v1 {
         report.failures
     );
     assert_eq!(report.obligations_proved, 2);
-    assert_eq!(report.scenarios_passed, 34); // 2 asserts + 2 endpoints + 30 seeds
+    assert_eq!(report.scenarios_passed, 34); // 2 examples + 2 endpoints + 30 seeds
 
     let wit = export_wit(&spec);
     assert!(wit.contains("package terrane:ring-math@0.1.0;"));
@@ -63,11 +61,13 @@ spec ring_math v1 {
 #[test]
 fn catches_agent_weakening_contract_or_cheating_precondition() {
     let spec_src = r"
-spec abs_spec v1 {
-  capabilities { allow: [] }
-  export fn abs_val(x: i64) -> i64
-    ensures result >= 0
-}
+# abs_spec
+
+## Permissions
+- Only: none
+
+## `abs_val(x: i64) -> i64`
+- Returns `result >= 0`
 ";
     // Agent tries to cheat by sneaking `(req (ge x 0))` into its own implementation.
     let cheating_mod = "(module sneaky
@@ -90,20 +90,21 @@ spec abs_spec v1 {
 #[test]
 fn catches_denied_capability_and_budget_overrun() {
     let spec_src = r"
-spec strict_pure v1 {
-  capabilities {
-    allow: []
-    deny: [io]
-  }
-  export fn noop(x: i64) -> i64
-    ensures result == x
-  budget {
-    max_fuel: 1
-  }
-  scenarios {
-    assert noop(5) == 5
-  }
-}
+# strict_pure
+
+## Permissions
+- Only: none
+
+## Limits
+- Fuel: <= 1
+
+## `noop(x: i64) -> i64`
+- Returns `result == x`
+
+### Examples
+| x | returns |
+| --- | --- |
+| 5 | 5 |
 ";
     let bad_mod = "(module sneaky_io
       (fn noop
@@ -126,12 +127,14 @@ spec strict_pure v1 {
 #[test]
 fn rejects_result_parameter_name_capture_anti_cheat_bypass() {
     let spec_src = r"
-spec add_spec v1 {
-  capabilities { allow: [] }
-  export fn add_nonneg(x: i64) -> i64
-    requires x >= 0
-    ensures result >= x
-}
+# add_spec
+
+## Permissions
+- Only: none
+
+## `add_nonneg(x: i64) -> i64`
+- Given `x >= 0`
+- Returns `result >= x`
 ";
     // Untrusted implementation names its parameter `result` to shadow the postcondition return value.
     let cheating_mod = "(module sneaky
@@ -160,10 +163,10 @@ spec add_spec v1 {
 
     // Spec parser must also forbid declaring a parameter named `result`.
     let bad_spec_src = r"
-spec bad_param v1 {
-  export fn f(result: i64) -> i64
-    ensures result >= 0
-}
+# bad_param
+
+## `f(result: i64) -> i64`
+- Returns `result >= 0`
 ";
     let err = parse_spec(bad_spec_src).expect_err("spec param named 'result' must fail parsing");
     assert!(err.message.contains("result"), "unexpected error: {err}");
@@ -171,27 +174,27 @@ spec bad_param v1 {
 
 #[test]
 fn rejects_out_of_range_and_duplicate_budget_fields() {
-    // u32::MAX + 1 fits in i64 but overflows u32; must fail parsing instead of disabling the budget.
+    // u32::MAX + 1 overflows u32; must fail parsing instead of silently disabling the budget.
     let overflow_spec = r"
-spec big_arena v1 {
-  budget {
-    max_arena_bytes: 4294967296
-  }
-}
+# big_arena
+
+## Limits
+- Memory: <= 4294967296 B
 ";
-    let err = parse_spec(overflow_spec).expect_err("u32 overflow in max_arena_bytes must fail");
+    let err = parse_spec(overflow_spec).expect_err("u32 overflow in Memory must fail");
     assert!(
-        err.message.contains("max_arena_bytes"),
+        err.message.contains("Memory")
+            || err.message.contains("u32")
+            || err.message.contains("overflow"),
         "unexpected error: {err}"
     );
 
     let dup_field_spec = r"
-spec dup_budget_field v1 {
-  budget {
-    max_fuel: 10
-    max_fuel: 1000000
-  }
-}
+# dup_budget_field
+
+## Limits
+- Fuel: <= 10
+- Fuel: <= 1000000
 ";
     let err = parse_spec(dup_field_spec).expect_err("duplicate budget field must fail");
     assert!(err.message.contains("duplicate"), "unexpected error: {err}");
@@ -200,37 +203,45 @@ spec dup_budget_field v1 {
 #[test]
 fn rejects_duplicate_capabilities_budget_and_export_sections() {
     let dup_caps = r"
-spec dup_caps v1 {
-  capabilities { allow: [] }
-  capabilities { deny: [io] }
-}
+# dup_caps
+
+## Permissions
+- Only: none
+
+## Permissions
+- Deny: io
 ";
-    let err = parse_spec(dup_caps).expect_err("duplicate capabilities block must fail");
+    let err = parse_spec(dup_caps).expect_err("duplicate Permissions section must fail");
     assert!(
-        err.message.contains("capabilities"),
+        err.message.contains("Permissions"),
         "unexpected error: {err}"
     );
 
     let dup_budget = r"
-spec dup_budget v1 {
-  budget { max_fuel: 10 }
-  budget { max_wasm_bytes: 1024 }
-}
+# dup_budget
+
+## Limits
+- Fuel: <= 10
+
+## Limits
+- Wasm size: <= 1 KB
 ";
-    let err = parse_spec(dup_budget).expect_err("duplicate budget block must fail");
-    assert!(err.message.contains("budget"), "unexpected error: {err}");
+    let err = parse_spec(dup_budget).expect_err("duplicate Limits section must fail");
+    assert!(err.message.contains("Limits"), "unexpected error: {err}");
 
     let dup_export = r"
-spec dup_export v1 {
-  export fn foo(x: i64) -> i64 ensures result >= 0
-  export fn foo(x: i64) -> i64
-}
+# dup_export
+
+## `foo(x: i64) -> i64`
+- Returns `result >= 0`
+
+## `foo(x: i64) -> i64`
 ";
     let err = parse_spec(dup_export).expect_err("duplicate export fn must fail");
     assert!(err.message.contains("foo"), "unexpected error: {err}");
 
     // Even if a Spec is constructed programmatically with duplicate exports, verify rejects it.
-    let mut spec = parse_spec("spec prog v1 { export fn foo(x: i64) -> i64 ensures result >= 0 }")
+    let mut spec = parse_spec("# prog\n\n## `foo(x: i64) -> i64`\n- Returns `result >= 0`\n")
         .expect("parse base spec");
     spec.exports.push(spec.exports[0].clone());
     let module =

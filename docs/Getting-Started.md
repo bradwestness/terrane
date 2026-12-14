@@ -30,11 +30,11 @@ cargo run -- prove examples/arena_sum.trn
 
 Proves `alloc >= 0`, loop invariant entry & preservation, static `load`/`store` buffer bounds (`0 <= idx < len`), and function postconditions.
 
-### 3. Verify Against a Human `.trnspec.md` (or `.trnspec`) Boundary
+### 3. Verify Against a Human `.trn.md` Boundary
 
 ```bash
-cargo run -- verify specs/ring_math.trnspec.md examples/ring_math.trn
-cargo run -- verify specs/arena_sum.trnspec.md examples/arena_sum.trn
+cargo run -- verify specs/ring_math.trn.md examples/ring_math.trn
+cargo run -- verify specs/arena_sum.trn.md examples/arena_sum.trn
 ```
 
 Runs the full 6-gate pipeline: static check → capability confinement → export signatures → anti-cheat Z3 contract proofs → `.wasm` size budget → deterministic scenarios, seeded properties, and fuel/arena budgets.
@@ -42,7 +42,7 @@ Runs the full 6-gate pipeline: static check → capability confinement → expor
 ### 4. Export a WebAssembly Component `.wit` World
 
 ```bash
-cargo run -- wit specs/arena_sum.trnspec.md
+cargo run -- wit specs/arena_sum.trn.md
 ```
 
 ### 5. Inspect the BLAKE3 Content-Addressed Graph
@@ -72,4 +72,4 @@ cargo run -- emit --self-hosted examples/hello_world.trn -o /tmp/hello.wasm
 cargo run -- verify specs/compiler compiler
 ```
 
-Compiles `sexpr_lexer.trn` (1.1 KB, 32/32 Z3 proofs), `sexpr_parser.trn` (1.4 KB, 52/52 Z3 proofs), `ir_checker.trn` (5.8 KB, 162/162 Z3 proofs), `smt_vcgen.trn` (21.6 KB, 716/716 Z3 proofs — and self-proves all 740/740 of its own obligations!), and `wasm_emit.trn` (17.8 KB, 716/716 Z3 proofs), verifies all five recursively under `specs/compiler/_policy.trnspec.md` (**1,678/1,678** combined Z3 proofs), and reaches a bit-exact Stage 2 == Stage 3 self-compilation fixed point across all 5 passes!
+Compiles `sexpr_lexer.trn` (1.1 KB, 32/32 Z3 proofs), `sexpr_parser.trn` (1.4 KB, 52/52 Z3 proofs), `ir_checker.trn` (5.8 KB, 162/162 Z3 proofs), `smt_vcgen.trn` (21.6 KB, 716/716 Z3 proofs — and self-proves all 740/740 of its own obligations!), and `wasm_emit.trn` (17.8 KB, 716/716 Z3 proofs), verifies all five recursively under `specs/compiler/_policy.trn.md` (**1,678/1,678** combined Z3 proofs), and reaches a bit-exact Stage 2 == Stage 3 self-compilation fixed point across all 5 passes!

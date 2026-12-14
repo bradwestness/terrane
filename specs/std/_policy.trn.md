@@ -1,7 +1,7 @@
 # std
 
 Directory-wide capability and resource ceiling for the Terrane standard library (`std`).
-Each sub-plate narrows its own `_policy.trnspec.md` ceiling strictly further.
+Each sub-plate narrows its own `_policy.trn.md` ceiling strictly further.
 
 ## Permissions
 - Only: `alloc, io, clock, rng`

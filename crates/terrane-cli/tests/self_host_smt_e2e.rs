@@ -1,5 +1,5 @@
 //! Stage 2B self-hosting E2E tests for `compiler/smt_vcgen.trn` (`smt_vcgen.wasm`):
-//! 1. Verifies `compiler/smt_vcgen.trn` against `specs/compiler/smt_vcgen.trnspec.md` and AOT compiles it.
+//! 1. Verifies `compiler/smt_vcgen.trn` against `specs/compiler/smt_vcgen.trn.md` and AOT compiles it.
 //! 2. Runs `sexpr_lexer.wasm` -> `sexpr_parser.wasm` -> `smt_vcgen.wasm` -> Z3 on real examples &
 //!    self-hosted compiler passes, asserting exact obligation count parity with Stage-0 Rust.
 //! 3. Verifies `smt_vcgen.wasm` catches buggy contracts, division by zero, and out-of-bounds loads
@@ -36,8 +36,7 @@ fn load_vcgen_pipeline() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
 #[test]
 fn self_hosted_smt_vcgen_proves_examples_and_compiler_passes_with_stage0_parity() {
     let vcgen_src = fs::read_to_string(repo_file("compiler/smt_vcgen.trn")).expect("vcgen");
-    let spec_src =
-        fs::read_to_string(repo_file("specs/compiler/smt_vcgen.trnspec.md")).expect("spec");
+    let spec_src = fs::read_to_string(repo_file("specs/compiler/smt_vcgen.trn.md")).expect("spec");
 
     let vcgen_mod = parse_module(&vcgen_src).expect("parse vcgen");
     let spec = parse_spec(&spec_src).expect("parse spec");

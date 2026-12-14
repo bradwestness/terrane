@@ -255,7 +255,7 @@ fn tool_catalog() -> Value {
             },
             {
                 "name": "terrane_verify_spec",
-                "description": "Verify the active semantic graph against a human-authored .trnspec boundary (capabilities, Z3 contracts, Wasm/fuel/arena budgets, and scenarios).",
+                "description": "Verify the active semantic graph against a human-authored .trn.md boundary (capabilities, Z3 contracts, Wasm/fuel/arena budgets, and scenarios).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

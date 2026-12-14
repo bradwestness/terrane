@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Human-readable .trnspec parser, WIT exporter, and full-stack verifier for Terrane"
+description = "Executable Markdown (.trn.md) parser, WIT exporter, and full-stack verifier for Terrane"
 
 [dependencies]
 blake3.workspace = true

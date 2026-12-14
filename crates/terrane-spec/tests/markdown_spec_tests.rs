@@ -1,4 +1,4 @@
-//! Tests for the Executable Markdown (`.trnspec.md`) dialect and chained comparisons.
+//! Tests for the Executable Markdown (`.trn.md`) dialect and chained comparisons.
 
 use terrane_ir::parse_module;
 use terrane_spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_spec};
@@ -114,25 +114,6 @@ fn markdown_spec_rejects_duplicate_sections_and_bad_table_columns() {
 | 1 | 2 |
 ";
     assert!(parse_spec(bad_table).is_err());
-}
-
-#[test]
-fn compact_trnspec_also_supports_chained_comparisons() {
-    let spec_src = r"
-spec chained v1 {
-  capabilities { allow: [] }
-  export fn id(n: i64) -> i64
-    requires 0 <= n <= 100
-    ensures  0 <= result <= 100
-}
-";
-    let mod_src = "(module chained
-      (fn id (params (val n i64)) (eff) (ret i64) (body (ret n))))";
-
-    let spec = parse_spec(spec_src).expect("parse");
-    let module = parse_module(mod_src).expect("parse");
-    let report = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
-    assert!(report.passed, "failures: {:?}", report.failures);
 }
 
 #[test]

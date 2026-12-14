@@ -88,7 +88,7 @@
         <h1>An agent-first systems language that proves itself before it runs</h1>
         <p class="epigraph">&ldquo;Distinct crustal plates accreting along verified fault boundaries.&rdquo;</p>
         <p class="subtitle">
-          Humans write readable <strong>Executable Markdown (<code>.trnspec.md</code>)</strong> capability &amp; contract boundaries.
+          Humans write readable <strong>Executable Markdown (<code>.trn.md</code>)</strong> capability &amp; contract boundaries.
           AI coding agents emit canonical SSA/ANF <strong><code>.trn</code></strong> modules verified by <strong>Z3</strong> and compiled
           directly to zero-GC <strong>WebAssembly</strong> and bare-metal <strong>Cranelift AOT</strong>.
         </p>
@@ -269,14 +269,14 @@
         <h2>Two Representations, One Verified Boundary</h2>
         <p class="section-lead">
           Humans never have to code-review dense parenthesized IR. Humans write and audit concise <strong>Executable Markdown specs</strong>
-          (plus directory-wide <code>_policy.trnspec.md</code> capability ceilings); AI agents implement against the compiler oracle and Z3
+          (plus directory-wide <code>_policy.trn.md</code> capability ceilings); AI agents implement against the compiler oracle and Z3
           proves the implementation satisfies the human contract.
         </p>
 
         <div class="code-pair">
           <div class="code-box">
             <div class="code-box-head">
-              <span>Human-Authored Spec (<code>specs/arena_sum.trnspec.md</code>)</span>
+              <span>Human-Authored Spec (<code>specs/arena_sum.trn.md</code>)</span>
               <span class="badge">Audited by humans</span>
             </div>
             <pre><code># arena_sum
@@ -362,7 +362,7 @@ fills `1..=n`, and returns the total sum.
               <span>Monotonic Capability Ceilings</span>
             </h3>
             <p>
-              Zero ambient authority. Drop a <code>_policy.trnspec.md</code> into any namespace folder to cap capabilities, binary size,
+              Zero ambient authority. Drop a <code>_policy.trn.md</code> into any namespace folder to cap capabilities, binary size,
               memory, and fuel for an entire subtree—child specs can only tighten ceilings, never widen them.
             </p>
           </article>
@@ -407,7 +407,7 @@ fills `1..=n`, and returns the total sum.
             </h3>
             <p>
               Instead of a risky big-bang rewrite, each compiler pass is rewritten in Terrane behind a strict capability-capped
-              <code>.trnspec.md</code> and hot-swapped in as a verified <code>.wasm</code> component.
+              <code>.trn.md</code> and hot-swapped in as a verified <code>.wasm</code> component.
             </p>
           </article>
         </div>
@@ -483,7 +483,7 @@ fills `1..=n`, and returns the total sum.
           </div>
           <pre><code>git clone https://github.com/bradwestness/terrane.git &amp;&amp; cd terrane
 
-# Verify the entire self-hosted compiler spec tree under _policy.trnspec.md
+# Verify the entire self-hosted compiler spec tree under _policy.trn.md
 cargo run -- verify specs/compiler compiler
 
 # Lex &amp; parse Terrane source using Terrane's self-hosted Wasm pipeline
@@ -491,7 +491,7 @@ cargo run -- lex compiler/sexpr_lexer.trn
 cargo run -- parse compiler/sexpr_parser.trn
 
 # Export a WebAssembly Component Model .wit world
-cargo run -- wit specs/compiler/sexpr_lexer.trnspec.md</code></pre>
+cargo run -- wit specs/compiler/sexpr_lexer.trn.md</code></pre>
         </div>
       </div>
     </section>

@@ -1,12 +1,12 @@
 # Standard Library (`std/`) & Structured Async Architecture
 
-Terrane deliberately avoids a monolithic, ambient-authority Base Class Library (BCL) and avoids ad-hoc detached threads or hidden runtime schedulers. Instead, standard library functionality and asynchronous concurrency are built directly on Terrane's **capability effect rows**, **monotonic `_policy.trnspec.md` ceilings**, and the **WebAssembly Component Model (WASI 0.2 / 0.3)**.
+Terrane deliberately avoids a monolithic, ambient-authority Base Class Library (BCL) and avoids ad-hoc detached threads or hidden runtime schedulers. Instead, standard library functionality and asynchronous concurrency are built directly on Terrane's **capability effect rows**, **monotonic `_policy.trn.md` ceilings**, and the **WebAssembly Component Model (WASI 0.2 / 0.3)**.
 
 ---
 
 ## 1. Capability-Stratified Standard Library (`std/`)
 
-Every `std/` module is a normal namespaced Terrane component (`.trnspec.md` + `.trn`, or a hash-pinned polyglot `.wasm` component) stratified into three strict capability tiers enforced by `specs/std/_policy.trnspec.md`:
+Every `std/` module is a normal namespaced Terrane component (`.trn.md` + `.trn`, or a hash-pinned polyglot `.wasm` component) stratified into three strict capability tiers enforced by `specs/std/_policy.trn.md`:
 
 | Tier | Namespaces | Allowed Effects (`eff`) | Capabilities & Guarantees |
 | :--- | :--- | :--- | :--- |
@@ -14,10 +14,10 @@ Every `std/` module is a normal namespaced Terrane component (`.trnspec.md` + `.
 | **Tier 1 — Alloc** *(Shipped)* | `std/alloc/*` (`byte_buf`, `heap`, `leb128`, `map`, `result`, `vec`) | `(eff alloc)` | Hardened Rust-like growable arena containers, deterministic FIFO-tie-breaking `MinHeapI64`, tagged `OptionI64`/`ResultI64` & codecs (`ByteBuf`, `VecI64`, `MapI64`). Zero ambient OS authority, 100% deterministic. |
 | **Tier 2 — Host & DST** *(Shipped + Expanding)* | `std/io/console`, `std/time/clock`, `std/rand/prng`, `std/sim/world` *(shipped)*; `std/fs`, `std/net`, `std/http` *(next)* | `(eff io)`, `(eff clock)`, `(eff rng)`, `(eff alloc)`, `(eff async)` | Thin, capability-gated virtualized host plates plus the Terrane-native `std/sim/world` discrete-event DST engine (virtual clock, jitter, drops, duplicates, fault injection) with zero bytecode rewriting. |
 
-All tiers are bundled under the **`std` meta-plate** (`specs/std/_plate.trnspec.md`, **15/15 terranes, 454/454 Z3 proofs**), and consumers narrow access via **static capability attenuation** (`- std (allow: none)` exposes only `std/core`; `- std (allow: alloc)` adds `std/alloc`; `- std (allow: alloc, rng)` adds `std/sim/world`; `- std (allow: alloc, io, clock, rng)` unlocks all host plates).
+All tiers are bundled under the **`std` meta-plate** (`specs/std/_plate.trn.md`, **15/15 terranes, 454/454 Z3 proofs**), and consumers narrow access via **static capability attenuation** (`- std (allow: none)` exposes only `std/core`; `- std (allow: alloc)` adds `std/alloc`; `- std (allow: alloc, rng)` adds `std/sim/world`; `- std (allow: alloc, io, clock, rng)` unlocks all host plates).
 
 ### Why Stratified Beats a Monolithic BCL
-1. **Least-privilege by construction:** Importing `std/core/utf8` or `std/alloc/json` cannot silently pull in filesystem or network authority. A directory's `_policy.trnspec.md` (e.g., `Only: alloc`) statically forbids any module in that subtree from linking Tier-2 host capabilities.
+1. **Least-privilege by construction:** Importing `std/core/utf8` or `std/alloc/json` cannot silently pull in filesystem or network authority. A directory's `_policy.trn.md` (e.g., `Only: alloc`) statically forbids any module in that subtree from linking Tier-2 host capabilities.
 2. **Tiny `.wasm` footprints:** Pure and arena modules tree-shake cleanly to hundreds of bytes rather than pulling in megabytes of runtime machinery.
 3. **Polyglot Wasm Component Escape Hatch:** Terrane does not need to reimplement Z3, SQLite, TLS, regex engines, or media codecs from scratch. Any language that compiles to a WebAssembly Component (Rust, C/C++, Zig, Go, MoonBit) can dock into Terrane via its `.wit` contract under the exact same capability attenuation rules.
 
@@ -25,7 +25,7 @@ All tiers are bundled under the **`std` meta-plate** (`specs/std/_plate.trnspec.
 
 ## 2. Structured Async & Concurrency *(Shipped Core + WASI 0.3 Path)*
 
-Concurrency in Terrane is **explicit in the effect system**, **lexically structured**, **Z3-verified**, and **deterministically simulatable** out of the box (see `examples/async_hedged_fetch.trn` + `specs/async_hedged_fetch.trnspec.md`: `25/25` Z3 proofs, `161` scenarios including `### Simulate (50 seeds)`, `894 B` `.wasm`, `0 B` arena).
+Concurrency in Terrane is **explicit in the effect system**, **lexically structured**, **Z3-verified**, and **deterministically simulatable** out of the box (see `examples/async_hedged_fetch.trn` + `specs/async_hedged_fetch.trn.md`: `25/25` Z3 proofs, `161` scenarios including `### Simulate (50 seeds)`, `894 B` `.wasm`, `0 B` arena).
 
 ### Explicit `async` Effect
 Functions that can suspend or fork structured tasks declare `async` alongside the host capabilities they use:
@@ -45,7 +45,7 @@ Functions that can suspend or fork structured tasks declare `async` alongside th
 ```
 
 - Pure synchronous functions `(eff)` or `(eff alloc)` can **never** suspend or block unexpectedly.
-- An agent cannot accidentally call a blocking/async operation inside a synchronous hot path without `terrane-check` rejecting the missing `async` capability (`E0301`), and `Only: none` / `Only: alloc` in `.trnspec.md` automatically denies `async`.
+- An agent cannot accidentally call a blocking/async operation inside a synchronous hot path without `terrane-check` rejecting the missing `async` capability (`E0301`), and `Only: none` / `Only: alloc` in `.trn.md` automatically denies `async`.
 
 ### Structured Concurrency Primitives
 Terrane forbids detached "fire-and-forget" background tasks (`tokio::spawn` / `Task.Run`):
@@ -73,10 +73,10 @@ Because every source of non-determinism in Terrane (`async`, `clock`, `rng`, `io
 
 ## 4. Higher-Level Business-Logic Specs (Z3 + DST Together)
 
-As Terrane applications move up from low-level math and containers into real-world business logic (checkout pipelines, webhook processors, job schedulers), human-audited `.trnspec.md` specs combine **three complementary verification layers** instead of trying to prove external network uptime with SMT:
+As Terrane applications move up from low-level math and containers into real-world business logic (checkout pipelines, webhook processors, job schedulers), human-audited `.trn.md` specs combine **three complementary verification layers** instead of trying to prove external network uptime with SMT:
 
 1. **Capability Confinement (`## Permissions` & `## Dependencies`):** Physically prevents data exfiltration or ambient side effects (`Only: alloc, async, clock, http(api.stripe.com), db(orders)`).
 2. **Domain & State-Machine Invariants (Z3-proved):** Proves algebraic and state-transition rules across every code path (`discount <= subtotal`, `total == subtotal - discount + tax >= 0`, bounded retry counts, valid status transitions).
 3. **Virtualized World Scenarios & Multi-Seed Chaos Simulation (`### Simulate`):** Drives the real compiled `.wasm` against virtualized `clock`/`rng`/`http`/`db` capabilities under deterministic fault injection (503s, timeouts, packet drops, duplicate deliveries), giving AI agents an instant, deterministic, single-seed-reproducible feedback loop even at the highest application layers.
 
-See `examples/telemetry_sim.trn` + `specs/telemetry_sim.trnspec.md` (combining `std/alloc/vec`, `std/alloc/map`, `std/time/clock`, `std/rand/prng`, and `std/io/console`) and `examples/retry_broker.trn` + `specs/retry_broker.trnspec.md` (idempotent at-least-once payment/webhook retry broker running inside `std/sim/world` and verified across **200 multi-seed chaos runs** via `### Simulate (50 seeds)`).
+See `examples/telemetry_sim.trn` + `specs/telemetry_sim.trn.md` (combining `std/alloc/vec`, `std/alloc/map`, `std/time/clock`, `std/rand/prng`, and `std/io/console`) and `examples/retry_broker.trn` + `specs/retry_broker.trn.md` (idempotent at-least-once payment/webhook retry broker running inside `std/sim/world` and verified across **200 multi-seed chaos runs** via `### Simulate (50 seeds)`).

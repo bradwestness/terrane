@@ -1,5 +1,5 @@
 //! Terrane **Plates** — capability-bounded packages and recursive meta-package bundles
-//! (`_plate.trnspec.md`) with deterministic BLAKE3 Merkle roots.
+//! (`_plate.trn.md`) with deterministic BLAKE3 Merkle roots.
 //!
 //! A *plate* can hold `.trn` modules directly (e.g. `std/core`), bundle sub-plates via
 //! `## Includes` (e.g. `std` bundling `std/core` + `std/alloc`), or both.
@@ -9,7 +9,7 @@ use crate::markdown::is_valid_namespace;
 use crate::markdown_helpers::{apply_limit_bullet, apply_permission_bullet, md_err};
 use crate::parse_spec;
 use crate::parser::SpecParseError;
-use crate::policy::{POLICY_FILENAME, POLICY_TRNSPEC_FILENAME, apply_policy_ceiling};
+use crate::policy::{POLICY_FILENAME, apply_policy_ceiling};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -17,9 +17,9 @@ use std::path::{Path, PathBuf};
 use terrane_ir::{Module, format_module, parse_module};
 
 /// Convention filename for a plate or meta-plate manifest inside a specs directory.
-pub const PLATE_FILENAME: &str = "_plate.trnspec.md";
+pub const PLATE_FILENAME: &str = "_plate.trn.md";
 
-/// Parsed `_plate.trnspec.md` manifest declaring a plate's capability ceiling and bundled sub-plates.
+/// Parsed `_plate.trn.md` manifest declaring a plate's capability ceiling and bundled sub-plates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlateManifest {
     /// Plate namespace (e.g. `std`, `std/core`, `std/alloc`).
@@ -56,7 +56,7 @@ pub struct PlateMember {
 pub struct ResolvedPlate {
     /// Plate namespace.
     pub name: String,
-    /// Optional explicit `_plate.trnspec.md` manifest path.
+    /// Optional explicit `_plate.trn.md` manifest path.
     pub manifest_path: Option<PathBuf>,
     /// Effective capability ceiling of the plate.
     pub capabilities: CapabilityPolicy,
@@ -108,7 +108,7 @@ impl ResolvedPlate {
     }
 }
 
-/// Parses a `_plate.trnspec.md` manifest file.
+/// Parses a `_plate.trn.md` manifest file.
 pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError> {
     #[derive(Clone, Copy)]
     enum Sec {
@@ -167,7 +167,7 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
                 return Err(md_err(
                     line_no,
                     format!(
-                        "unknown section '## {h}' in _plate.trnspec.md; expected Permissions/Limits/Includes"
+                        "unknown section '## {h}' in _plate.trn.md; expected Permissions/Limits/Includes"
                     ),
                 ));
             };
@@ -296,7 +296,7 @@ fn load_plate_inner(
         }
     }
 
-    // 2. Load any direct `.trnspec.md` / `.trnspec` modules inside this plate directory.
+    // 2. Load any direct `.trn.md` modules inside this plate directory.
     let direct_specs = collect_plate_specs(&plate_specs_dir, includes.is_empty())?;
     for spec_path in direct_specs {
         let member = load_plate_member(specs_root, src_root, &spec_path)?;
@@ -346,10 +346,10 @@ pub(crate) fn is_member_spec_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    if name == POLICY_FILENAME || name == POLICY_TRNSPEC_FILENAME || name == PLATE_FILENAME {
+    if name == POLICY_FILENAME || name == PLATE_FILENAME {
         return false;
     }
-    name.ends_with(".trnspec.md") || name.ends_with(".trnspec")
+    name.ends_with(".trn.md")
 }
 
 fn load_plate_member(
@@ -362,7 +362,7 @@ fn load_plate_member(
     let mut spec = parse_spec(&spec_raw)
         .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
 
-    // Apply ancestor `_policy.trnspec.md` ceilings from `specs_root` down to `spec_path.parent()`.
+    // Apply ancestor `_policy.trn.md` ceilings from `specs_root` down to `spec_path.parent()`.
     for pol_path in ancestor_policies(specs_root, spec_path) {
         let pol_raw = fs::read_to_string(&pol_path)
             .map_err(|e| format!("failed to read '{}': {e}", pol_path.display()))?;
@@ -419,11 +419,9 @@ fn ancestor_policies(specs_root: &Path, spec_path: &Path) -> Vec<PathBuf> {
     dirs.reverse();
     let mut policies = Vec::new();
     for d in dirs {
-        for fname in [POLICY_FILENAME, POLICY_TRNSPEC_FILENAME] {
-            let p = d.join(fname);
-            if p.is_file() {
-                policies.push(p);
-            }
+        let p = d.join(POLICY_FILENAME);
+        if p.is_file() {
+            policies.push(p);
         }
     }
     policies

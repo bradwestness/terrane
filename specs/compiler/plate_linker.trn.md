@@ -1,6 +1,6 @@
 # compiler/plate_linker
 
-Stage 3B self-hosted component: monotonic `_policy.trnspec.md` ceiling composition,
+Stage 3B self-hosted component: monotonic `_policy.trn.md` ceiling composition,
 module capability-boundary verification, Plate include cycle detection, and
 capability-attenuated call-graph tree-shaking, proved 100% bounds-safe by Z3.
 
