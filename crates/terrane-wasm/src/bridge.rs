@@ -48,11 +48,10 @@ pub fn run_wasm_with_bytes(
 ) -> Result<BytesRunResult, RuntimeError> {
     let elem_len = u32::try_from(input_bytes.len())
         .map_err(|_| RuntimeError::Wasmtime("input byte slice exceeds u32 length".to_owned()))?;
-    run_wasm_with_raw_buf(
+    run_wasm_with_raw_bufs(
         wasm_bytes,
         fn_name,
-        input_bytes,
-        elem_len,
+        &[(input_bytes, elem_len)],
         extra_args,
         output_kind,
         run_cfg,
@@ -71,37 +70,52 @@ pub fn run_wasm_with_i64s(
 ) -> Result<BytesRunResult, RuntimeError> {
     let elem_len = u32::try_from(input_i64s.len())
         .map_err(|_| RuntimeError::Wasmtime("input i64 slice exceeds u32 length".to_owned()))?;
-    let mut raw = Vec::with_capacity(input_i64s.len().saturating_mul(8));
-    for &v in input_i64s {
-        raw.extend_from_slice(&v.to_le_bytes());
-    }
-    run_wasm_with_raw_buf(
+    let raw = encode_i64_slice(input_i64s);
+    run_wasm_with_raw_bufs(
         wasm_bytes,
         fn_name,
-        &raw,
-        elem_len,
+        &[(&raw, elem_len)],
         extra_args,
         output_kind,
         run_cfg,
     )
 }
 
-fn run_wasm_with_raw_buf(
+/// Copies both `input_bytes` (`bytes`) and `input_i64s` (`buf`) into linear memory,
+/// invokes `fn_name(bytes_handle, buf_handle, extra_args...)`, and decodes the output.
+pub fn run_wasm_with_bytes_and_i64s(
     wasm_bytes: &[u8],
     fn_name: &str,
-    raw_bytes: &[u8],
-    handle_len: u32,
-    extra_args: &[i64],
+    input_bytes: &[u8],
+    input_i64s: &[i64],
     output_kind: OutputKind,
     run_cfg: &RunConfig,
 ) -> Result<BytesRunResult, RuntimeError> {
-    let mut cfg = Config::new();
-    cfg.consume_fuel(true);
-    let engine = Engine::new(&cfg).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    let module =
-        Module::new(&engine, wasm_bytes).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    let bytes_len = u32::try_from(input_bytes.len())
+        .map_err(|_| RuntimeError::Wasmtime("input byte slice exceeds u32 length".to_owned()))?;
+    let i64_len = u32::try_from(input_i64s.len())
+        .map_err(|_| RuntimeError::Wasmtime("input i64 slice exceeds u32 length".to_owned()))?;
+    let raw_i64s = encode_i64_slice(input_i64s);
+    run_wasm_with_raw_bufs(
+        wasm_bytes,
+        fn_name,
+        &[(input_bytes, bytes_len), (&raw_i64s, i64_len)],
+        &[],
+        output_kind,
+        run_cfg,
+    )
+}
 
-    let mut linker: Linker<VirtualHost> = Linker::new(&engine);
+fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(input_i64s.len().saturating_mul(8));
+    for &v in input_i64s {
+        raw.extend_from_slice(&v.to_le_bytes());
+    }
+    raw
+}
+
+fn build_host_linker(engine: &Engine) -> Result<Linker<VirtualHost>, RuntimeError> {
+    let mut linker: Linker<VirtualHost> = Linker::new(engine);
     linker
         .func_wrap(
             "env",
@@ -123,6 +137,24 @@ fn run_wasm_with_raw_buf(
             |mut caller: Caller<'_, VirtualHost>| caller.data_mut().next_rng(),
         )
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    Ok(linker)
+}
+
+fn run_wasm_with_raw_bufs(
+    wasm_bytes: &[u8],
+    fn_name: &str,
+    bufs: &[(&[u8], u32)],
+    extra_args: &[i64],
+    output_kind: OutputKind,
+    run_cfg: &RunConfig,
+) -> Result<BytesRunResult, RuntimeError> {
+    let mut cfg = Config::new();
+    cfg.consume_fuel(true);
+    let engine = Engine::new(&cfg).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    let module =
+        Module::new(&engine, wasm_bytes).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+
+    let linker = build_host_linker(&engine)?;
 
     let mut store = Store::new(&engine, VirtualHost::new(run_cfg));
     store
@@ -142,14 +174,23 @@ fn run_wasm_with_raw_buf(
             RuntimeError::Wasmtime("module does not export '__terrane_heap_ptr'".to_owned())
         })?;
 
-    let input_handle = write_input_buf(&mut store, memory, heap_global, raw_bytes, handle_len)?;
+    let mut handles = Vec::with_capacity(bufs.len());
+    for &(raw_bytes, handle_len) in bufs {
+        handles.push(write_input_buf(
+            &mut store,
+            memory,
+            heap_global,
+            raw_bytes,
+            handle_len,
+        )?);
+    }
 
     let func = instance
         .get_func(&mut store, fn_name)
         .ok_or_else(|| RuntimeError::MissingExport(fn_name.to_owned()))?;
     let ty = func.ty(&store);
     let expected_arity = ty.params().len();
-    let actual_arity = 1 + extra_args.len();
+    let actual_arity = handles.len() + extra_args.len();
     if expected_arity != actual_arity {
         return Err(RuntimeError::ArityMismatch {
             name: fn_name.to_owned(),
@@ -159,8 +200,10 @@ fn run_wasm_with_raw_buf(
     }
 
     let mut wasm_args = Vec::with_capacity(actual_arity);
-    wasm_args.push(Val::I64(input_handle));
-    for (pt, &v) in ty.params().skip(1).zip(extra_args.iter()) {
+    for h in handles {
+        wasm_args.push(Val::I64(h));
+    }
+    for (pt, &v) in ty.params().skip(bufs.len()).zip(extra_args.iter()) {
         let val = match pt {
             wasmtime::ValType::I32 => Val::I32(i32::try_from(v).unwrap_or(0)),
             _ => Val::I64(v),

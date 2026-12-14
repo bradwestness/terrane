@@ -2,7 +2,7 @@
 
 **Terrane** is an experimental, agent-first systems programming language built for AI coding agents, verified by SMT contracts, and compiled directly to WebAssembly and bare-metal AOT native code—with an explicit roadmap toward **component-by-component self-hosting**.
 
-Try the live in-browser WebAssembly playground at **[terrane.westness.cc](https://terrane.westness.cc)** (running Terrane's real 836B `sexpr_lexer.wasm` and 1,378B `sexpr_parser.wasm` directly in your browser with zero backend).
+Try the live in-browser WebAssembly playground at **[terrane.westness.cc](https://terrane.westness.cc)** (running Terrane's real 3-stage self-hosted pipeline: 836 B `sexpr_lexer.wasm` → 1,378 B `sexpr_parser.wasm` → 5.6 KB `ir_checker.wasm` directly in your browser with zero backend).
 
 > In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like self-hosting WebAssembly components docking into a minimal capability host.
 
@@ -60,9 +60,10 @@ cargo run -- verify specs/compiler compiler
 # Export a spec boundary as a WebAssembly Component Model .wit world
 cargo run -- wit specs/compiler/sexpr_lexer.trnspec.md
 
-# Tokenize & parse using Terrane's two-stage self-hosted Wasm pipeline (sexpr_lexer.wasm -> sexpr_parser.wasm!)
+# Lex, parse & check using Terrane's 3-stage self-hosted Wasm pipeline (lex -> parse -> check!)
 cargo run -- lex compiler/sexpr_lexer.trn
 cargo run -- parse compiler/sexpr_parser.trn
+cargo run -- check --self-hosted compiler/ir_checker.trn
 
 # Start the JSON-RPC 2.0 stdio MCP compiler oracle for coding agents
 cargo run -- mcp
@@ -78,7 +79,7 @@ cargo run -- mcp
 | [`terrane-wasm`](crates/terrane-wasm) | Direct `.wasm` binary encoder, `wasmparser` validation, embedded Wasmtime deterministic runner & AOT precompiler |
 | [`terrane-spec`](crates/terrane-spec) | Human-readable `.trnspec` parser, `.wit` world exporter, and full-stack capability/Z3/budget/scenario verifier |
 | [`terrane-cli`](crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `verify`, `wit`, `lex`, `parse`, `graph`, `emit`, `run`, `mcp`) |
-| [`compiler/`](compiler) | Self-hosted compiler passes written in Terrane itself (`sexpr_lexer.trn` 836B / 24 proofs, `sexpr_parser.trn` 1,378B / 52 proofs) |
+| [`compiler/`](compiler) | Self-hosted compiler passes written in Terrane itself (`sexpr_lexer.trn` 836B / 24 proofs, `sexpr_parser.trn` 1,378B / 52 proofs, `ir_checker.trn` 5,709B / 159 proofs) |
 
 ## Documentation
 

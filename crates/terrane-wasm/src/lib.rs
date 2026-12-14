@@ -8,10 +8,17 @@ mod fn_emit;
 mod ops_emit;
 mod runtime;
 pub mod self_host;
+pub mod self_host_check;
 pub mod self_host_parse;
 
-pub use bridge::{BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_i64s};
+pub use bridge::{
+    BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
+    run_wasm_with_i64s,
+};
 pub use emit::{EmitError, emit_wasm};
 pub use runtime::{RunConfig, RunResult, RuntimeError, precompile_aot, run_wasm};
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
+pub use self_host_check::{
+    SelfHostCheckOutput, SelfHostDiagCode, SelfHostDiagnostic, check_module_with_wasm,
+};
 pub use self_host_parse::{ParseRunOutput, ParseSummary, parse_sexprs_with_wasm};

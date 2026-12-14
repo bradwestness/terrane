@@ -9,6 +9,7 @@ import {
   runBytesWasm,
   runScalarWasm,
 } from "../wasm-host.js";
+import { checkModuleWithWasm, formatCheckReport } from "../wasm-check.js";
 
 const DIST = new URL("../../site-dist/wasm/", import.meta.url);
 const REPO = new URL("../../", import.meta.url);
@@ -134,4 +135,60 @@ Deno.test("verified example wasm modules run deterministically in browser host s
     "deterministic for same seed",
   );
   assert(e1.ioLog.join(",") !== e3.ioLog.join(","), "different seed diverges");
+});
+
+Deno.test("Stage 1C ir_checker.wasm checks itself and catches capability/loop/hole errors in V8", async () => {
+  const lexer = await loadCompiled("sexpr_lexer");
+  const parser = await loadCompiled("sexpr_parser");
+  const checker = await loadCompiled("ir_checker");
+  assert(checker.bytes <= 8192, `checker wasm too big: ${checker.bytes}`);
+
+  const selfSrc = await Deno.readTextFile(
+    new URL("compiler/ir_checker.trn", REPO),
+  );
+  const selfRun = await checkModuleWithWasm(
+    lexer.mod,
+    parser.mod,
+    checker.mod,
+    selfSrc,
+  );
+  assert(
+    selfRun.ok,
+    `expected ir_checker.wasm self-check ok, got ${
+      JSON.stringify(selfRun.check?.diagnostics)
+    }`,
+  );
+  assertEquals(selfRun.check.fnCount, 17, "ir_checker has 17 functions");
+  assertEquals(selfRun.check.effects.join(","), "alloc");
+  assert(formatCheckReport(selfRun.check).includes("OK (0 diagnostics)"));
+
+  const badSrc = `(module demo/escape
+    (fn bad
+      (params (val n i64))
+      (eff)
+      (ret i64)
+      (body
+        (let b (alloc n))
+        (break)
+        (ret (hole ?todo)))))`;
+  const badRun = await checkModuleWithWasm(
+    lexer.mod,
+    parser.mod,
+    checker.mod,
+    badSrc,
+  );
+  assert(!badRun.ok, "bad module must fail Stage 1C check");
+  const codes = badRun.check.diagnostics.map((d) => d.code);
+  assert(
+    codes.includes("E_MISSING_EFFECT"),
+    `missing E_MISSING_EFFECT: ${codes}`,
+  );
+  assert(
+    codes.includes("E_BREAK_OUTSIDE_LOOP"),
+    `missing E_BREAK_OUTSIDE_LOOP: ${codes}`,
+  );
+  assert(
+    codes.includes("E_UNRESOLVED_HOLE"),
+    `missing E_UNRESOLVED_HOLE: ${codes}`,
+  );
 });

@@ -102,7 +102,12 @@ export async function runScalarWasm(mod, fnName, args = [], hostOpts = {}) {
  * @param {{ extraArgs?: (bigint | number)[], outputKind?: "scalar" | "bytes" | "i64buf", hostOpts?: object }} [opts]
  */
 export async function runBytesWasm(mod, fnName, inputBytes, opts = {}) {
-  return await runRawBufWasm(mod, fnName, inputBytes, inputBytes.length, opts);
+  return await runRawBufsWasm(
+    mod,
+    fnName,
+    [[inputBytes, inputBytes.length]],
+    opts,
+  );
 }
 
 /**
@@ -113,21 +118,46 @@ export async function runBytesWasm(mod, fnName, inputBytes, opts = {}) {
  * @param {{ extraArgs?: (bigint | number)[], outputKind?: "scalar" | "bytes" | "i64buf", hostOpts?: object }} [opts]
  */
 export async function runI64sWasm(mod, fnName, inputI64s, opts = {}) {
+  return await runRawBufsWasm(
+    mod,
+    fnName,
+    [[encodeI64Slice(inputI64s), inputI64s.length]],
+    opts,
+  );
+}
+
+/**
+ * Copies both `inputBytes` (`bytes`) and `inputI64s` (`buf`) into linear memory and calls
+ * `fnName(bytesHandle, bufHandle, ...extraArgs)`.
+ */
+export async function runBytesAndI64sWasm(
+  mod,
+  fnName,
+  inputBytes,
+  inputI64s,
+  opts = {},
+) {
+  return await runRawBufsWasm(
+    mod,
+    fnName,
+    [
+      [inputBytes, inputBytes.length],
+      [encodeI64Slice(inputI64s), inputI64s.length],
+    ],
+    opts,
+  );
+}
+
+function encodeI64Slice(inputI64s) {
   const buf = new ArrayBuffer(inputI64s.length * 8);
   const view = new DataView(buf);
   for (let i = 0; i < inputI64s.length; i += 1) {
     view.setBigInt64(i * 8, BigInt.asIntN(64, BigInt(inputI64s[i])), true);
   }
-  return await runRawBufWasm(
-    mod,
-    fnName,
-    new Uint8Array(buf),
-    inputI64s.length,
-    opts,
-  );
+  return new Uint8Array(buf);
 }
 
-async function runRawBufWasm(mod, fnName, rawBytes, handleLen, opts) {
+async function runRawBufsWasm(mod, fnName, bufs, opts) {
   const host = createVirtualHost(opts.hostOpts);
   const instance = await WebAssembly.instantiate(mod, host.imports);
   const memory = instance.exports.memory;
@@ -143,11 +173,13 @@ async function runRawBufWasm(mod, fnName, rawBytes, handleLen, opts) {
     throw new Error(`Exported function '${fnName}' not found`);
   }
 
-  const handle = writeInputBuf(memory, heapGlobal, rawBytes, handleLen);
+  const handles = bufs.map(([rawBytes, handleLen]) =>
+    writeInputBuf(memory, heapGlobal, rawBytes, handleLen)
+  );
   const extra = (opts.extraArgs ?? []).map((a) => BigInt.asIntN(64, BigInt(a)));
 
   const t0 = performance.now();
-  const returnI64 = BigInt.asIntN(64, BigInt(fn(handle, ...extra)));
+  const returnI64 = BigInt.asIntN(64, BigInt(fn(...handles, ...extra)));
   const elapsedMs = performance.now() - t0;
 
   const outputKind = opts.outputKind ?? "scalar";
@@ -225,7 +257,7 @@ function readPackedI64s(memory, handle) {
   return out;
 }
 
-function decodeSpan(metaWord) {
+export function decodeSpan(metaWord) {
   const bits = BigInt.asUintN(64, metaWord);
   return {
     line: Number((bits >> 28n) & MASK_28),
@@ -345,6 +377,7 @@ export async function parseSexprsWithWasm(lexerMod, parserMod, source) {
     ok: true,
     exprs,
     nodeCount,
+    rawAstWords: words,
     lex,
     parseArenaBytes: parse.arenaBytesUsed,
     parseElapsedMs: parse.elapsedMs,

@@ -5,10 +5,10 @@
 import {
   compileWasm,
   formatAstTree,
-  parseSexprsWithWasm,
   runBytesWasm,
   runScalarWasm,
 } from "./wasm-host.js";
+import { checkModuleWithWasm, formatCheckReport } from "./wasm-check.js";
 
 const FALLBACK_PRESETS = {
   ring_math: {
@@ -33,8 +33,8 @@ const FALLBACK_PRESETS = {
 /** @type {Record<string, { mod: WebAssembly.Module, bytes: number }>} */
 const wasmCache = {};
 let presets = FALLBACK_PRESETS;
-let activeOutputView = "ast";
-let lastParseResult = null;
+let activeOutputView = "check";
+let lastPipelineResult = null;
 let parseSeq = 0;
 
 function byId(id) {
@@ -104,47 +104,53 @@ function initTabs() {
   }
 }
 
-function renderPipelineOutput(result, lexerBytes, parserBytes) {
+function renderPipelineOutput(run, sizes) {
   const statusEl = byId("pg-status");
   const statsEl = byId("pg-stats");
   const outEl = byId("pg-output");
   if (!statusEl || !statsEl || !outEl) return;
 
   outEl.replaceChildren();
+  const sizeSummary =
+    `lex ${sizes.lexer}B + parse ${sizes.parser}B + check ${sizes.checker}B`;
 
-  if (!result.ok) {
-    statusEl.textContent = `Syntax error: ${result.error}`;
+  if (!run.parsed.ok) {
+    statusEl.textContent = `Syntax error: ${run.parsed.error}`;
     statusEl.className = "pg-status pg-status-err";
     statsEl.textContent =
-      `lexer ${lexerBytes}B + parser ${parserBytes}B · ${result.lex.tokens.length} tokens · ${
-        (
-          result.lex.elapsedMs + result.parseElapsedMs
-        ).toFixed(2)
+      `${sizeSummary} · ${run.parsed.lex.tokens.length} tokens · ${
+        (run.parsed.lex.elapsedMs + run.parsed.parseElapsedMs).toFixed(2)
       } ms`;
     const pre = document.createElement("pre");
     pre.className = "pg-pre pg-pre-err";
     pre.textContent =
-      `sexpr_parser.wasm rejected input:\n  ${result.error}\n\nTokens lexed before parse error: ${result.lex.tokens.length}`;
+      `sexpr_parser.wasm rejected input:\n  ${run.parsed.error}\n\nTokens lexed before parse error: ${run.parsed.lex.tokens.length}`;
     outEl.appendChild(pre);
     return;
   }
 
-  statusEl.textContent =
-    `Parsed ${result.exprs.length} top-level form(s), ${result.nodeCount} AST nodes`;
-  statusEl.className = "pg-status pg-status-ok";
+  const check = run.check;
+  if (check.ok) {
+    const effs = check.effects.length > 0 ? check.effects.join(", ") : "pure";
+    statusEl.textContent =
+      `Check OK: ${check.fnCount} fn(s), effects=[${effs}], ${run.parsed.nodeCount} AST nodes`;
+    statusEl.className = "pg-status pg-status-ok";
+  } else {
+    statusEl.textContent =
+      `Check FAILED: ${check.diagCount} diagnostic(s) (${check.fnCount} fn(s), ${run.parsed.nodeCount} AST nodes)`;
+    statusEl.className = "pg-status pg-status-err";
+  }
   statsEl.textContent =
-    `lexer ${lexerBytes}B + parser ${parserBytes}B · ${result.lex.tokens.length} tokens · ${result.totalArenaBytes}B arena · ${
-      result.totalElapsedMs.toFixed(
-        2,
-      )
+    `${sizeSummary} · ${run.parsed.lex.tokens.length} tokens · ${run.totalArenaBytes}B arena · ${
+      run.totalElapsedMs.toFixed(2)
     } ms`;
 
   if (activeOutputView === "tokens") {
     const list = document.createElement("div");
     list.className = "token-list";
-    const cap = Math.min(result.lex.tokens.length, 400);
+    const cap = Math.min(run.parsed.lex.tokens.length, 400);
     for (let i = 0; i < cap; i += 1) {
-      const tok = result.lex.tokens[i];
+      const tok = run.parsed.lex.tokens[i];
       const chip = document.createElement("span");
       chip.className = `tok-chip tok-${tok.kind}`;
       chip.title =
@@ -163,17 +169,22 @@ function renderPipelineOutput(result, lexerBytes, parserBytes) {
       chip.append(textSpan, posSpan);
       list.appendChild(chip);
     }
-    if (result.lex.tokens.length > cap) {
+    if (run.parsed.lex.tokens.length > cap) {
       const more = document.createElement("span");
       more.className = "tok-chip tok-more";
-      more.textContent = `+${result.lex.tokens.length - cap} more tokens`;
+      more.textContent = `+${run.parsed.lex.tokens.length - cap} more tokens`;
       list.appendChild(more);
     }
     outEl.appendChild(list);
-  } else {
+  } else if (activeOutputView === "ast") {
     const pre = document.createElement("pre");
     pre.className = "pg-pre";
-    pre.textContent = formatAstTree(result.exprs);
+    pre.textContent = formatAstTree(run.parsed.exprs);
+    outEl.appendChild(pre);
+  } else {
+    const pre = document.createElement("pre");
+    pre.className = check.ok ? "pg-pre" : "pg-pre pg-pre-err";
+    pre.textContent = formatCheckReport(check);
     outEl.appendChild(pre);
   }
 }
@@ -184,22 +195,25 @@ async function runCompilerPipeline() {
   if (!editor || !statusEl) return;
   const seq = ++parseSeq;
   try {
-    const [lexer, parser] = await Promise.all([
+    const [lexer, parser, checker] = await Promise.all([
       fetchWasm("sexpr_lexer"),
       fetchWasm("sexpr_parser"),
+      fetchWasm("ir_checker"),
     ]);
-    const result = await parseSexprsWithWasm(
+    const run = await checkModuleWithWasm(
       lexer.mod,
       parser.mod,
+      checker.mod,
       editor.value,
     );
     if (seq !== parseSeq) return;
-    lastParseResult = {
-      result,
-      lexerBytes: lexer.bytes,
-      parserBytes: parser.bytes,
+    const sizes = {
+      lexer: lexer.bytes,
+      parser: parser.bytes,
+      checker: checker.bytes,
     };
-    renderPipelineOutput(result, lexer.bytes, parser.bytes);
+    lastPipelineResult = { run, sizes };
+    renderPipelineOutput(run, sizes);
   } catch (err) {
     if (seq !== parseSeq) return;
     statusEl.textContent = `Runtime error: ${
@@ -258,11 +272,10 @@ function initCompilerPlayground() {
           b.getAttribute("data-out-view") === activeOutputView,
         );
       }
-      if (lastParseResult) {
+      if (lastPipelineResult) {
         renderPipelineOutput(
-          lastParseResult.result,
-          lastParseResult.lexerBytes,
-          lastParseResult.parserBytes,
+          lastPipelineResult.run,
+          lastPipelineResult.sizes,
         );
       }
     });

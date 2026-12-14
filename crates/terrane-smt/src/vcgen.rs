@@ -369,6 +369,20 @@ impl<'a> VcContext<'a> {
         then_state: &SymState,
         else_state: &SymState,
     ) {
+        let base_assumptions = base.assumptions.len();
+        // Propagate branch-local assumptions (nested phi equalities, callee postconditions,
+        // byte bounds, and asserts) guarded by their branch condition.
+        if let Some(extra) = then_state.assumptions.get(base_assumptions + 1..) {
+            for a in extra {
+                base.assumptions.push(format!("(=> {cond_smt} {a})"));
+            }
+        }
+        if let Some(extra) = else_state.assumptions.get(base_assumptions + 1..) {
+            for a in extra {
+                base.assumptions.push(format!("(=> (not {cond_smt}) {a})"));
+            }
+        }
+
         let keys: Vec<String> = base.env.keys().cloned().collect();
         for k in keys {
             if let (Some(t), Some(e)) = (then_state.env.get(&k), else_state.env.get(&k))
