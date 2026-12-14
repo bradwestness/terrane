@@ -13,27 +13,39 @@ Virtualized deterministic monotonic clock and deadline checks.
 - Memory: <= 0 B
 - Fuel: <= 1,000
 
-## `now_ms() -> int`
+## Functions
 
-### Examples
+### `now_ms() -> int`
+
+Reads the current virtual monotonic timestamp in milliseconds from the host `clock` capability.
+
+#### Examples
 | returns |
 | --- |
 | DEFAULT_NOW_MS |
 
-## `elapsed_ms(start_ms: int) -> int`
+### `elapsed_ms(start_ms: int) -> int`
+
+Returns saturating milliseconds elapsed since `start_ms` (`0` if `start_ms` is in the future).
+
+#### Contracts
 - Returns `result >= 0`
 
-### Examples
+#### Examples
 | start_ms | returns |
 | --- | --- |
 | 950 | 50 |
 | DEFAULT_NOW_MS | 0 |
 | 1200 | 0 |
 
-## `deadline_reached(start_ms: int, timeout_ms: int) -> bool`
+### `deadline_reached(start_ms: int, timeout_ms: int) -> bool`
+
+Returns `true` if at least `timeout_ms` virtual milliseconds have elapsed since `start_ms`.
+
+#### Contracts
 - Given `timeout_ms >= 0`
 
-### Examples
+#### Examples
 | start_ms | timeout_ms | returns |
 | --- | --- | --- |
 | 950 | 50 | true |

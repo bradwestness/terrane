@@ -10,10 +10,18 @@ Order lifecycle state machine combining zero-allocation unit enums (`OrderState`
 - Memory: <= 4 KB
 - Fuel: <= 10,000
 
-## `is_terminal(state: OrderState) -> bool`
+## Functions
+
+### `is_terminal(state: OrderState) -> bool`
+
+Returns `true` if `state` is a terminal order state (`Shipped`, `Cancelled`, or `Refunded`) from which no further transitions are permitted.
+
+- Param `state`: Current order lifecycle state.
+
+#### Contracts
 - Returns: `result == (tag(state) >= 3)`
 
-### Examples
+#### Examples
 | state | returns |
 | --- | --- |
 | Pending | false |
@@ -23,10 +31,17 @@ Order lifecycle state machine combining zero-allocation unit enums (`OrderState`
 | Cancelled | true |
 | Refunded | true |
 
-## `step_order(state: OrderState, event: OrderEvent) -> TransitionResult`
+### `step_order(state: OrderState, event: OrderEvent) -> TransitionResult`
+
+Applies `event` to `state` according to the closed-world order lifecycle diagram, returning `Applied(next_state)` or `Rejected(reason_code)`.
+
+- Param `state`: Current order lifecycle state.
+- Param `event`: Incoming order transition event.
+
+#### Contracts
 - Returns: `tag(state) >= 3 => is(result, Rejected)`
 
-### State Machine
+#### State Machine
 - Terminal check: `is_terminal`
 
 ```mermaid
@@ -43,7 +58,7 @@ stateDiagram-v2
     Refunded --> [*]
 ```
 
-### Examples
+#### Examples
 | state | event | returns |
 | --- | --- | --- |
 | Pending | Authorize | Applied(Authorized) |
@@ -55,10 +70,14 @@ stateDiagram-v2
 | Shipped | Cancel | Rejected(1) |
 | Cancelled | Authorize | Rejected(1) |
 
-## `apply_event_code(state: OrderState, event: OrderEvent) -> int`
+### `apply_event_code(state: OrderState, event: OrderEvent) -> int`
+
+Applies `event` to `state` and returns a positive status code for accepted transitions or a negative error code (`-1` terminal, `-2` invalid) for rejections.
+
+#### Contracts
 - Returns: `tag(state) >= 3 => result < 0`
 
-### State Machine
+#### State Machine
 ```mermaid
 stateDiagram-v2
     [*] --> Pending
@@ -73,7 +92,7 @@ stateDiagram-v2
     Refunded --> [*]
 ```
 
-### Examples
+#### Examples
 | state | event | returns |
 | --- | --- | --- |
 | Pending | Authorize | 1 |

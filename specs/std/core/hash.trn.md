@@ -14,28 +14,40 @@ Pure zero-allocation deterministic hashing primitives (`rolling53`, `fnv1a64`, `
 - Memory: <= 0 B
 - Fuel: <= 10,000
 
-## `rolling53(src: bytes, start: int, length: int) -> int`
+## Functions
+
+### `rolling53(src: bytes, start: int, length: int) -> int`
+
+Computes a deterministic 53-bit DJB2-style rolling hash over `src[start..start+length]` (returning `0` if out of range).
+
+#### Contracts
 - Returns `0 <= result <= MASK_53`
 
-### Examples
+#### Examples
 | src | start | length | returns |
 | --- | --- | --- | --- |
 | "" | 0 | 0 | 5381 |
 | "ab" | 0 | 2 | 92356146 |
 | "ab" | 1 | 5 | 0 |
 
-## `fnv1a64(src: bytes) -> int`
+### `fnv1a64(src: bytes) -> int`
 
-### Examples
+Computes the 64-bit FNV-1a hash of `src`.
+
+#### Examples
 | src | returns |
 | --- | --- |
 | "" | FNV_OFFSET |
 | "a" | -5808556873153909620 |
 
-## `mix53(x: int) -> int`
+### `mix53(x: int) -> int`
+
+Applies a fast 53-bit integer avalanche mixer to `x`.
+
+#### Contracts
 - Returns `0 <= result <= MASK_53`
 
-### Examples
+#### Examples
 | x | returns |
 | --- | --- |
 | 0 | 0 |

@@ -273,6 +273,7 @@ pub(crate) fn parse_export_heading(
             params.push(ParamSpec {
                 name: pname.to_owned(),
                 ty,
+                doc: None,
             });
         }
     }
@@ -293,6 +294,7 @@ pub(crate) fn parse_export_heading(
 
     Ok(ExportSpec {
         name: name.to_owned(),
+        doc: None,
         params,
         ret,
         requires: Vec::new(),
@@ -353,10 +355,37 @@ pub(crate) fn parse_contract_bullet(
         exp.ensures.push(parse_inline_expr(&expr_owned, line_no)?);
         return Ok(());
     }
+    if let Some(rest) = strip_directive_prefix(bullet, &["param", "parameter"]) {
+        let Some((raw_name, raw_desc)) = rest.split_once(':') else {
+            return Err(md_err(
+                line_no,
+                "parameter doc bullet must be 'Param `name`: <description>'",
+            ));
+        };
+        let pname = raw_name.trim().trim_matches('`').trim();
+        let desc = raw_desc.trim();
+        if desc.is_empty() {
+            return Err(md_err(
+                line_no,
+                format!("empty description for parameter '{pname}'"),
+            ));
+        }
+        let Some(param) = exp.params.iter_mut().find(|p| p.name == pname) else {
+            return Err(md_err(
+                line_no,
+                format!(
+                    "unknown parameter '{pname}' in Param bullet for '{}'",
+                    exp.name
+                ),
+            ));
+        };
+        param.doc = Some(desc.to_owned());
+        return Ok(());
+    }
     Err(md_err(
         line_no,
         format!(
-            "unrecognized contract bullet '{bullet}'; expected 'Given ...', 'Requires ...', 'Returns ...', 'Always returns ...', or 'Ensures ...'"
+            "unrecognized contract bullet '{bullet}'; expected 'Given ...', 'Requires ...', 'Returns ...', 'Always returns ...', 'Ensures ...', or 'Param `name`: ...'"
         ),
     ))
 }

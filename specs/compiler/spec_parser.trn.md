@@ -27,13 +27,23 @@ into a flat linear-memory AST buffer with zero-copy source spans, proved 100% bo
 - Memory: <= 256 KB
 - Fuel: <= 10,000
 
-## `parse_spec_md(src: bytes) -> buf`
+## Functions
+
+### `parse_spec_md(src: bytes) -> buf`
+
+Parses an Executable Markdown `.trn.md` document into a flat linear-memory header + 6-word record table with zero-copy source spans.
+
+#### Contracts
 - Returns `len(result) >= HEADER_LEN`
 
-## `spec_status(src: bytes) -> int`
+### `spec_status(src: bytes) -> int`
+
+Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse error code (`1..=12`).
+
+#### Contracts
 - Returns `result >= 0`
 
-### Examples
+#### Examples
 | src | returns |
 | --- | --- |
 | "" | ERR_MISSING_TITLE |
@@ -48,8 +58,9 @@ into a flat linear-memory AST buffer with zero-copy source spans, proved 100% bo
 | "# a\n### Examples\n" | ERR_BAD_SUBSECTION |
 | "# a\n## Topology\n```mermaid\nflowchart LR\n  a -->|none| b\n```\n" | STATUS_OK |
 | "# a\n## Sequence: demo\n```mermaid\nsequenceDiagram\n  C->>S: f()\n  S-->>C: 0\n```\n" | STATUS_OK |
+| "# a\n## Functions\n### `f(x: int) -> int`\n- Param `x`: n\n#### Examples\n" | STATUS_OK |
 
-### Case: valid minimal executable spec
+#### Case: valid minimal executable spec
 - `src`:
 ```text
 # math/inc
@@ -60,25 +71,33 @@ into a flat linear-memory AST buffer with zero-copy source spans, proved 100% bo
 ```
 - `returns`: `STATUS_OK`
 
-## `spec_record_offset(idx: int) -> int`
+### `spec_record_offset(idx: int) -> int`
+
+Computes the word offset of record `idx` in the flat parsed spec buffer (`HEADER_LEN + idx * RECORD_STRIDE`).
+
+#### Contracts
 - Given `idx >= 0`
 - Returns `result == HEADER_LEN + idx * RECORD_STRIDE`
 
-### Examples
+#### Examples
 | idx | returns |
 | --- | --- |
 | 0 | 16 |
 | 1 | 22 |
 | 10 | 76 |
 
-### Fuzz (20 runs, `idx` in `0..=500`)
+#### Fuzz (20 runs, `idx` in `0..=500`)
 - `spec_record_offset(idx)` == `HEADER_LEN + idx * RECORD_STRIDE`
 
-## `parse_byte_limit(src: bytes, start: int, end: int) -> int`
+### `parse_byte_limit(src: bytes, start: int, end: int) -> int`
+
+Parses a human-readable size or count limit (`"0 B"`, `"2 KB"`, `"1 MB"`, `"10,000"`) into an integer, or returns `-1` on invalid syntax.
+
+#### Contracts
 - Given `0 <= start <= end <= len(src)`
 - Returns `result >= -1`
 
-### Examples
+#### Examples
 | src | start | end | returns |
 | --- | --- | --- | --- |
 | "0 B" | 0 | 3 | 0 |

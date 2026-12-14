@@ -8,6 +8,7 @@ Forward-looking priorities for **Terrane** on the path to full self-hosting, ver
 3. **Self-hosted structured `async` parity (`ir_checker.trn`, `smt_vcgen.trn`, `wasm_emit.trn`):** Extend the self-hosted compiler passes to check, generate SMT VCs for, and emit `(eff async)` + `scope`/`join`/`race` directly in Wasm so `examples/async_hedged_fetch.trn` compiles and verifies end-to-end through `terrane verify --self-hosted`.
 
 ## Next
+- **OpenAPI 3.1 & JSON Schema export from `.trn.md` HTTP specs (`terrane openapi`):** Extend `terrane-spec` doc generation so capability-confined `std/http` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
 - **Plate Component-model composition & OCI distribution:** Compose pre-verified `.trn.md` + `.wasm` Component plates (zero diamond-dependency conflicts, polyglot WIT interop) and fetch BLAKE3-pinned plates from standard OCI registries (`ghcr.io` / `wkg`).
 - **Native WASI Preview 3 Component Async ABI lowering:** Lower `(eff async)` functions, `future<T>`, and `stream<T>` directly onto WASI 0.3 Component Model async exports/imports alongside the deterministic virtual simulator.
 - **Bit-vector & overflow proof mode:** Optional 64-bit signed/unsigned bit-vector (`(_ BitVec 64)`) SMT encoding alongside integer arithmetic to prove wrap/overflow freedom statically.

@@ -14,29 +14,41 @@ Seeded deterministic PRNG primitives with Z3-proved range guarantees.
 - Memory: <= 0 B
 - Fuel: <= 1,000
 
-## `next_i64() -> int`
+## Functions
 
-### Examples
+### `next_i64() -> int`
+
+Draws the next raw deterministic 64-bit pseudorandom integer from the host `rng` capability.
+
+#### Examples
 | seed | returns |
 | --- | --- |
 | SEED_A | 6255019084209693600 |
 | SEED_B | 5479390726109150447 |
 
-## `next_bounded(upper: int) -> int`
+### `next_bounded(upper: int) -> int`
+
+Draws a deterministic integer uniformly reduced into `[0, upper)`.
+
+#### Contracts
 - Given `upper > 0`
 - Returns `0 <= result < upper`
 
-### Examples
+#### Examples
 | upper | seed | returns |
 | --- | --- | --- |
 | 10 | SEED_A | 0 |
 | 100 | SEED_B | 47 |
 
-## `next_range(lo: int, hi: int) -> int`
+### `next_range(lo: int, hi: int) -> int`
+
+Draws a deterministic integer in the half-open interval `[lo, hi)`.
+
+#### Contracts
 - Given `lo < hi`
 - Returns `lo <= result < hi`
 
-### Examples
+#### Examples
 | lo | hi | seed | returns |
 | --- | --- | --- | --- |
 | -5 | 5 | SEED_A | -5 |

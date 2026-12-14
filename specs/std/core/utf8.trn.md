@@ -10,18 +10,24 @@ Pure zero-allocation RFC 3629 UTF-8 validation and codepoint counting.
 - Memory: <= 0 B
 - Fuel: <= 10,000
 
-## `is_ascii(src: bytes) -> bool`
+## Functions
 
-### Examples
+### `is_ascii(src: bytes) -> bool`
+
+Returns `true` if every byte in `src` is a 7-bit ASCII value (`<= 0x7F`).
+
+#### Examples
 | src | returns |
 | --- | --- |
 | "Hello, Terrane!" | true |
 | "café" | false |
 | "" | true |
 
-## `is_valid_utf8(src: bytes) -> bool`
+### `is_valid_utf8(src: bytes) -> bool`
 
-### Examples
+Validates that `src` is well-formed RFC 3629 UTF-8 (rejecting overlong encodings, UTF-16 surrogates, and out-of-range codepoints).
+
+#### Examples
 | src | returns |
 | --- | --- |
 | "Hello, 🌍!" | true |
@@ -29,10 +35,14 @@ Pure zero-allocation RFC 3629 UTF-8 validation and codepoint counting.
 | b"\xFF\xFE" | false |
 | b"\xC0\xAF" | false |
 
-## `count_codepoints(src: bytes) -> int`
+### `count_codepoints(src: bytes) -> int`
+
+Counts Unicode scalar values in a valid UTF-8 byte slice.
+
+#### Contracts
 - Returns `0 <= result <= len(src)`
 
-### Examples
+#### Examples
 | src | returns |
 | --- | --- |
 | "abc" | 3 |

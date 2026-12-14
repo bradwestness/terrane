@@ -71,6 +71,7 @@
         <a href="#dual-layer">Specs &amp; IR</a>
         <a href="#pillars">Architecture</a>
         <a href="#self-hosting">Self-Hosting</a>
+        <a href="api/index.html">API Docs</a>
         <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
         <a href="https://github.com/bradwestness/terrane">GitHub</a>
         <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle color theme">
@@ -292,17 +293,26 @@ fills `1..=n`, and returns the total sum.
 - Memory: &lt;= 8 KB
 - Fuel: &lt;= 60,000
 
-## `fill_and_sum(n: int) -&gt; int`
+## Functions
+
+### `fill_and_sum(n: int) -&gt; int`
+
+Allocates an `n`-element arena buffer, populates `1..=n`,
+and returns their arithmetic sum.
+
+- Param `n`: Number of elements (`0..=1024`).
+
+#### Contracts
 - Given `0 &lt;= n &lt;= 1024`
 - Returns `&gt;= 0`
 
-### Examples
+#### Examples
 | n  | returns |
 | -- | ------- |
 | 0  | 0       |
 | 10 | 55      |
 
-### Fuzz (25 runs, `n` from 0 to 1024)
+#### Fuzz (25 runs, `n` from 0 to 1024)
 - `fill_and_sum(n)` == `n * (n + 1) / 2`</code></pre>
           </div>
 

@@ -17,7 +17,8 @@ use terrane_check::check_module;
 use terrane_ir::{GraphStore, Module, parse_module};
 use terrane_smt::{ObligationStatus, Z3Config, prove_module};
 use terrane_spec::{
-    VerifyConfig, export_wit, parse_spec, verify_directory, verify_module_against_spec,
+    VerifyConfig, export_wit, generate_api_docs, parse_spec, verify_directory,
+    verify_module_against_spec,
 };
 
 #[derive(Parser)]
@@ -130,6 +131,17 @@ enum Command {
         /// Path to a `.trn.md` specification file.
         spec: PathBuf,
     },
+    /// Generate a Rustdoc-style static HTML API documentation site from `.trn.md` specs.
+    Doc {
+        /// Root directory containing `.trn.md` specifications, policies, and Plate manifests.
+        specs_dir: PathBuf,
+        /// Output directory for generated HTML & CSS files.
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Emit structured JSON summary.
+        #[arg(long)]
+        json: bool,
+    },
     /// Tokenize a `.trn` file using Terrane's self-hosted WebAssembly lexer (`compiler/sexpr_lexer.trn`).
     Lex {
         /// Path to a `.trn` file.
@@ -230,6 +242,11 @@ fn main() -> Result<()> {
             }
         }
         Command::Wit { spec } => cmd_wit(&spec),
+        Command::Doc {
+            specs_dir,
+            out,
+            json,
+        } => cmd_doc(&specs_dir, &out, json),
         Command::Lex { file, json } => cmd_lex(&file, json),
         Command::Parse { file, json } => cmd_parse(&file, json),
         Command::Plate { action } => cmd_plate(action),
@@ -446,6 +463,22 @@ fn cmd_wit(spec_path: &Path) -> Result<()> {
         .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
     let spec = parse_spec(&spec_src)?;
     print!("{}", export_wit(&spec));
+    Ok(())
+}
+
+fn cmd_doc(specs_dir: &Path, out: &Path, json: bool) -> Result<()> {
+    let report = generate_api_docs(specs_dir, out).map_err(anyhow::Error::msg)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "doc ok: {} modules, {} plates, {} functions -> {}",
+            report.modules_documented,
+            report.plates_indexed,
+            report.functions_documented,
+            report.out_dir
+        );
+    }
     Ok(())
 }
 

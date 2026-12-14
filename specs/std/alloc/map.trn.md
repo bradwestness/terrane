@@ -11,10 +11,16 @@ tombstone deletion, and Z3-proved memory safety.
 - Memory: <= 256 KB
 - Fuel: <= 50,000
 
-## `map_roundtrip_demo(n: int) -> int`
+## Functions
+
+### `map_roundtrip_demo(n: int) -> int`
+
+Exercises insert, overwrite, rehash, and tombstone deletion across `n` keys in `MapI64` and returns a checksum of surviving values.
+
+#### Contracts
 - Given `0 <= n <= 256`
 
-### Examples
+#### Examples
 | n | returns |
 | --- | --- |
 | 0 | 0 |

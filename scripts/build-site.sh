@@ -49,6 +49,7 @@ cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane-cli "${CARGO_FLAGS[@]}
 "$BIN" emit "$ROOT/examples/arena_sum.trn" -o "$OUT/wasm/arena_sum.wasm"
 "$BIN" emit "$ROOT/examples/byte_scan.trn" -o "$OUT/wasm/byte_scan.wasm"
 "$BIN" emit "$ROOT/examples/effect_logger.trn" -o "$OUT/wasm/effect_logger.wasm"
+"$BIN" doc "$ROOT/specs" -o "$OUT/api"
 
 # Generate live preset sources JSON directly from repository .trn files
 python3 - "$ROOT" "$OUT/presets.json" <<'PY'

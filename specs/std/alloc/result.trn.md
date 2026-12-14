@@ -15,10 +15,16 @@ Hardened tagged sum types (`OptionI64` and `ResultI64`) with exhaustive `match` 
 - Memory: <= 4 KB
 - Fuel: <= 20,000
 
-## `checked_div(a: int, b: int) -> ResultI64`
+## Functions
+
+### `checked_div(a: int, b: int) -> ResultI64`
+
+Performs checked signed 64-bit division, returning `Ok(a / b)` or `Err(ERR_DIV_ZERO)` / `Err(ERR_OVERFLOW)` without trapping.
+
+#### Contracts
 - Returns: `b == 0 => is(result, Err)`
 
-### Examples
+#### Examples
 | a | b | returns |
 | --- | --- | --- |
 | 42 | 6 | Ok(7) |
@@ -26,11 +32,13 @@ Hardened tagged sum types (`OptionI64` and `ResultI64`) with exhaustive `match` 
 | I64_MIN | -1 | Err(ERR_OVERFLOW) |
 | -15 | 3 | Ok(-5) |
 
-## `checked_div_or_neg_err(a: int, b: int) -> int`
+### `checked_div_or_neg_err(a: int, b: int) -> int`
 
-### Examples
+Calls `checked_div(a, b)` and unwraps `Ok(v)` to `v` or maps `Err(code)` to `-code`.
+
+#### Examples
 | a | b | returns |
-|---|---|---|
+| --- | --- | --- |
 | 42 | 6 | 7 |
 | 100 | 0 | -1 |
 | I64_MIN | -1 | -2 |

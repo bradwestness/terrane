@@ -816,3 +816,144 @@ flowchart LR
         "# s\n## `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\nA->>B: f()\n```\n";
     assert!(parse_spec(unanswered).is_err());
 }
+
+#[test]
+fn markdown_spec_hierarchical_functions_docstrings_and_wit_comments() {
+    let md = r"
+# math/clamp_demo
+
+Deterministic clamping utilities with rich documentation.
+Designed for Rustdoc-style API generation.
+
+## Permissions
+- Only: `none`
+
+## Limits
+- Wasm size: <= 1 KB
+- Memory: 0 B
+- Fuel: <= 1,000
+
+## Functions
+
+### `clamp(x: int, lo: int, hi: int) -> int`
+
+Clamps `x` into the closed interval `[lo, hi]`.
+
+- Param `x`: Candidate integer value to clamp.
+- Param `lo`: Inclusive lower bound.
+- Param `hi`: Inclusive upper bound (must be `>= lo`).
+
+#### Contracts
+- Given `lo <= hi`
+- Returns `>= lo`
+- Returns `<= hi`
+
+#### Examples
+
+| x | lo | hi | returns |
+| - | -- | -- | ------- |
+| -5 | 0 | 10 | 0 |
+| 4 | 0 | 10 | 4 |
+| 99 | 0 | 10 | 10 |
+
+#### Fuzz (10 runs, `x` from -50 to 50)
+- `clamp(x, 0, 10)` == `clamp(x, 0, 10)`
+";
+
+    let spec = parse_spec(md).expect("parse hierarchical spec");
+    assert_eq!(
+        spec.doc.as_deref(),
+        Some(
+            "Deterministic clamping utilities with rich documentation. Designed for Rustdoc-style API generation."
+        )
+    );
+    assert_eq!(spec.exports.len(), 1);
+    let exp = &spec.exports[0];
+    assert_eq!(exp.name, "clamp");
+    assert_eq!(
+        exp.doc.as_deref(),
+        Some("Clamps `x` into the closed interval `[lo, hi]`.")
+    );
+    assert_eq!(
+        exp.params[0].doc.as_deref(),
+        Some("Candidate integer value to clamp.")
+    );
+    assert_eq!(exp.params[1].doc.as_deref(), Some("Inclusive lower bound."));
+    assert_eq!(
+        exp.params[2].doc.as_deref(),
+        Some("Inclusive upper bound (must be `>= lo`).")
+    );
+    assert_eq!(exp.requires.len(), 1);
+    assert_eq!(exp.ensures.len(), 2);
+    assert_eq!(spec.scenarios.len(), 4);
+
+    let wit = terrane_spec::export_wit(&spec);
+    assert!(wit.contains("/// Deterministic clamping utilities with rich documentation."));
+    assert!(wit.contains("/// Clamps `x` into the closed interval `[lo, hi]`."));
+
+    // Validation: unknown `- Param` name must be rejected.
+    let bad_param = "# s\n## Functions\n### `f(x: int) -> int`\n- Param `bogus`: oops\n";
+    assert!(parse_spec(bad_param).is_err());
+
+    // Validation: subsection heading directly under `## Functions` (before any `### fn`) must fail.
+    let misplaced = "# s\n## Functions\n### Examples\n";
+    assert!(parse_spec(misplaced).is_err());
+}
+
+#[test]
+fn docgen_generates_searchable_api_docs_from_specs_dir() {
+    let specs_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates")
+        .parent()
+        .expect("repo root")
+        .join("specs");
+    let out_dir = std::env::temp_dir().join(format!(
+        "terrane-docgen-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("time")
+            .as_nanos()
+    ));
+
+    let rep = terrane_spec::generate_api_docs(&specs_dir, &out_dir).expect("generate api docs");
+    assert!(rep.modules_documented >= 30);
+    assert!(rep.plates_indexed >= 5);
+    assert!(rep.functions_documented >= 80);
+
+    let index = std::fs::read_to_string(out_dir.join("index.html")).expect("read index.html");
+    assert!(index.contains("Terrane API Reference"));
+    assert!(index.contains("arena_sum"));
+    assert!(index.contains("compiler/orchestrator"));
+    assert!(index.contains("<svg"));
+
+    let css = std::fs::read_to_string(out_dir.join("style.css")).expect("read style.css");
+    assert!(css.contains(".fn-card"));
+
+    let arena_html = std::fs::read_to_string(out_dir.join("modules").join("arena_sum.html"))
+        .expect("read arena_sum.html");
+    assert!(arena_html.contains("fill_and_sum"));
+    assert!(arena_html.contains("Z3 Contracts"));
+
+    // Verify HTML escaping on untrusted docstrings prevents XSS.
+    let xss_dir = out_dir.join("xss_specs");
+    let xss_out = out_dir.join("xss_out");
+    std::fs::create_dir_all(&xss_dir).expect("mkdir xss");
+    std::fs::write(
+        xss_dir.join("xss_demo.trn.md"),
+        "# xss_demo\n\nModule <script>alert(1)</script> doc.\n\n## Permissions\n- Only: none\n\n## Functions\n\n### `id(x: int) -> int`\n\nFn <img src=x onerror=alert(2)> doc.\n\n- Param `x`: Param <b>bold</b>.\n",
+    )
+    .expect("write xss spec");
+    terrane_spec::generate_api_docs(&xss_dir, &xss_out).expect("generate xss docs");
+    let xss_mod = std::fs::read_to_string(xss_out.join("modules").join("xss_demo.html"))
+        .expect("read xss_demo.html");
+    assert!(!xss_mod.contains("<script>alert(1)</script>"));
+    assert!(!xss_mod.contains("<img src=x"));
+    assert!(xss_mod.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(xss_mod.contains("&lt;img src=x onerror=alert(2)&gt;"));
+    assert!(xss_mod.contains("&lt;b&gt;bold&lt;/b&gt;"));
+    assert!(xss_mod.contains("securityLevel:'strict'"));
+
+    let _ = std::fs::remove_dir_all(&out_dir);
+}

@@ -11,10 +11,19 @@ proved 100% bounds-safe by Z3.
 - Memory: <= 64 KB
 - Fuel: <= 10,000
 
-## `shift_ascii(src: bytes, shift: int) -> bytes`
+## Functions
+
+### `shift_ascii(src: bytes, shift: int) -> bytes`
+
+Shifts ASCII letters in `src` forward by `shift` positions modulo 26 while preserving case, digits, and punctuation.
+
+- Param `src`: Input UTF-8 byte slice to transform.
+- Param `shift`: Alphabet rotation offset (`0..=25`).
+
+#### Contracts
 - Given `0 <= shift <= 25`
 
-### Examples
+#### Examples
 | src | shift | returns |
 | --- | --- | --- |
 | "Hello, Terrane!" | 13 | "Uryyb, Greenar!" |
@@ -22,7 +31,7 @@ proved 100% bounds-safe by Z3.
 | "abc XYZ 123" | 1 | "bcd YZA 123" |
 | "" | 5 | "" |
 
-### Case: multiline ROT13
+#### Case: multiline ROT13
 - `shift`: `13`
 - `src`:
 ```text
@@ -35,10 +44,16 @@ Uryyb, Greenar!
 Yvar gjb: 123.
 ```
 
-## `count_words(src: bytes) -> int`
+### `count_words(src: bytes) -> int`
+
+Counts whitespace-delimited words in `src` in a single allocation-free linear pass.
+
+- Param `src`: Input byte slice to scan.
+
+#### Contracts
 - Returns `>= 0`
 
-### Examples
+#### Examples
 | src | returns |
 | --- | --- |
 | "" | 0 |

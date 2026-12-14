@@ -14,11 +14,17 @@ validated `.wasm` binary (`bytes`), proved 100% bounds-safe by Z3.
 - Memory: <= 512 KB
 - Fuel: <= 10,000
 
-## `emit_module(src: bytes, ast: buf) -> bytes`
+## Functions
 
-## `type_wcode(h: int, length: int) -> int`
+### `emit_module(src: bytes, ast: buf) -> bytes`
 
-### Examples
+Compiles a parsed Terrane module directly into a validated WebAssembly 1.0/2.0 binary module.
+
+### `type_wcode(h: int, length: int) -> int`
+
+Maps a hashed Terrane IR value type name to its WebAssembly binary type encoding byte (`0x7F` i32, `0x7E` i64, `0` unit).
+
+#### Examples
 | h | length | returns |
 | --- | --- | --- |
 | 12098786307 | 3 | 127 |
@@ -26,9 +32,11 @@ validated `.wasm` binary (`bytes`), proved 100% bounds-safe by Z3.
 | 1584969003129 | 4 | 0 |
 | 12098786702 | 3 | 126 |
 
-## `binop_opcode(h: int, length: int, lhs_wtype: int) -> int`
+### `binop_opcode(h: int, length: int, lhs_wtype: int) -> int`
 
-### Examples
+Maps a hashed Terrane binary operator and operand WebAssembly value type to its Wasm opcode byte.
+
+#### Examples
 | h | length | lhs_wtype | returns |
 | --- | --- | --- | --- |
 | 12098655488 | 3 | 126 | 124 |

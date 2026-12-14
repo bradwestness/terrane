@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Hierarchical `.trn.md` specs (`## Functions` → `### \`fn(...)\`` → `#### ...`), structured docstrings, documented `.wit` export, and Rustdoc-style API docs (`terrane doc`):** Added first-class `## Functions` (or `## Exports`) grouping with nested `### \`fn(...)\`` headings, `#### Contracts` / `#### Examples` / `#### Case` / `#### State Machine` / `#### Sequence` / `#### Simulate` / `#### Fuzz` subsections, and structured docstring capture (`Spec.doc`, `ExportSpec.doc`, and validated `- Param \`name\`: <desc>` into `ParamSpec.doc`) in `terrane-spec` and self-hosted `compiler/spec_parser.trn` (preserving 100% parity across all 48 `.trn.md` files and the 8-pass `Stage 2 == Stage 3` fixed point). Updated `terrane wit` to emit `///` doc comments, added pure-Rust `terrane doc <specs-dir> -o <out-dir>` generating a searchable static HTML documentation site (Plates, modules, capability/budget/policy badges, signatures, prose docs, parameter tables, Z3 contracts, examples, and live Mermaid diagrams) wired into `scripts/build-site.sh` (`/api/index.html`), and upgraded all 34 module specs across `specs/`, `specs/std/`, and `specs/compiler/` to the hierarchical format.
+
 ### Changed
 - **Unified Executable Markdown spec extension to `.trn.md`:** Renamed all 48 spec, policy, and plate files from `*.trnspec.md` → `*.trn.md` (`_policy.trn.md`, `_plate.trn.md`, `<module>.trn.md`) so human-authored specs (`*.trn.md`) pair cleanly with agent-authored implementations (`*.trn`) across Rust, self-hosted `compiler/spec_parser.trn`, CLI/MCP, site, and docs.
 

@@ -4,6 +4,10 @@
 //! deterministic scenarios, and executable Mermaid diagrams.
 
 pub mod ast;
+pub mod docgen;
+mod docgen_assets;
+mod docgen_export;
+mod docgen_html;
 mod eval;
 mod expr_parser;
 mod lexer;
@@ -35,6 +39,7 @@ pub use ast::{
     Scenario, SequenceScenario, SequenceStep, SimulateOp, SimulateScenario, Spec,
     StateMachineScenario, StateMachineTransition, TopologyDiagram, TopologyEdge, TypedCallScenario,
 };
+pub use docgen::{DocGenReport, generate_api_docs};
 pub use linker::{LinkedProgram, resolve_and_link};
 pub use markdown::parse_markdown_spec;
 pub use parser::SpecParseError;

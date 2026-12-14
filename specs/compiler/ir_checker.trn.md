@@ -13,12 +13,20 @@ structured-loop, and typed-hole checker consuming `(src: bytes, ast: buf)` from
 - Memory: <= 128 KB
 - Fuel: <= 10,000
 
-## `check_module(src: bytes, ast: buf) -> buf`
+## Functions
 
-## `effect_bit(h: int, length: int) -> int`
+### `check_module(src: bytes, ast: buf) -> buf`
+
+Validates a parsed Terrane module's structure, effects/capabilities, constants, loops, and typed holes, returning a structured diagnostic summary buffer.
+
+### `effect_bit(h: int, length: int) -> int`
+
+Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`) and byte length to its capability bitmask.
+
+#### Contracts
 - Returns `0 <= result <= 8`
 
-### Examples
+#### Examples
 | h | length | returns |
 | --- | --- | --- |
 | 92357207 | 2 | 1 |
@@ -27,10 +35,14 @@ structured-loop, and typed-hole checker consuming `(src: bytes, ast: buf)` from
 | 207625044966224 | 5 | 8 |
 | 0 | 0 | 0 |
 
-## `host_op_effect_bit(h: int, length: int) -> int`
+### `host_op_effect_bit(h: int, length: int) -> int`
+
+Maps a hashed host intrinsic name (e.g. `io.write_bytes`, `clock.now_ms`, `rng.next_i64`) to its required effect bit.
+
+#### Contracts
 - Returns `0 <= result <= 8`
 
-### Examples
+#### Examples
 | h | length | returns |
 | --- | --- | --- |
 | 5215548067070484 | 12 | 1 |
@@ -40,6 +52,10 @@ structured-loop, and typed-hole checker consuming `(src: bytes, ast: buf)` from
 | 2609150679696376 | 11 | 8 |
 | 12345 | 3 | 0 |
 
-## `is_ident_start(ch: int) -> bool`
+### `is_ident_start(ch: int) -> bool`
 
-## `is_ident_cont(ch: int) -> bool`
+Returns `true` if byte `ch` is a valid starting character for a Terrane identifier.
+
+### `is_ident_cont(ch: int) -> bool`
+
+Returns `true` if byte `ch` is a valid continuation character for a Terrane identifier.

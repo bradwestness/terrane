@@ -10,10 +10,16 @@ Growable `VecI64` dynamic array backed by linear-memory `buf` with Z3-proved bou
 - Memory: <= 256 KB
 - Fuel: <= 50,000
 
-## `vec_sum_demo(n: int) -> int`
+## Functions
+
+### `vec_sum_demo(n: int) -> int`
+
+Pushes `1..=n` into a growable `VecI64` (triggering capacity doubling) and returns the total sum.
+
+#### Contracts
 - Given `0 <= n <= 1024`
 
-### Examples
+#### Examples
 | n | returns |
 | --- | --- |
 | 0 | 0 |

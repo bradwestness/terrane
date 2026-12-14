@@ -12,6 +12,9 @@ pub struct Spec {
     pub name: String,
     /// Optional spec version tag (e.g. `v1`).
     pub version: String,
+    /// Optional human-authored module documentation captured from preamble prose under `# <name>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
     /// Least-privilege capability allow/deny policy.
     pub capabilities: CapabilityPolicy,
     /// Capability-attenuated plate dependencies (e.g., `std (allow: alloc)`).
@@ -60,6 +63,9 @@ pub struct ParamSpec {
     pub name: String,
     /// Parameter type.
     pub ty: Type,
+    /// Optional human-authored parameter description (`- Param name: ...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
 }
 
 /// An exported function signature with spec-authoritative `requires` / `ensures` contracts.
@@ -67,6 +73,9 @@ pub struct ParamSpec {
 pub struct ExportSpec {
     /// Exported function name.
     pub name: String,
+    /// Optional human-authored function documentation captured from prose under the function heading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
     /// Parameters in declaration order.
     pub params: Vec<ParamSpec>,
     /// Return type.
