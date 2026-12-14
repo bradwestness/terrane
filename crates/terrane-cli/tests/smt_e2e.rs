@@ -1,5 +1,11 @@
-use terrane_ir::parse_module;
-use terrane_smt::{ObligationStatus, Z3Config, prove_module};
+use terrane_ir::{Module, parse_module};
+use terrane_smt::{ObligationStatus, ProofReport, Z3Config, prove_smt_bundle};
+use terrane_wasm::generate_vcs_for_module;
+
+fn prove_module(module: &Module, cfg: &Z3Config) -> Result<ProofReport, String> {
+    let vcs = generate_vcs_for_module(module).map_err(|e| e.to_string())?;
+    prove_smt_bundle(&module.name, &vcs.smt_bundle, cfg).map_err(|e| e.to_string())
+}
 
 #[test]
 fn z3_proves_valid_clamp_add_contract() {

@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use terrane_check::check_module;
 use terrane_ir::Module;
-use terrane_smt::{ObligationStatus, Z3Config, prove_module, prove_module_subset};
-use terrane_wasm::emit_wasm_with_exports;
+use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle_subset};
+use terrane_wasm::{emit_wasm_with_exports, generate_vcs_for_module};
 
 /// Configuration for running [`verify_module_against_spec`].
 #[derive(Debug, Clone)]
@@ -416,10 +416,18 @@ fn run_proof_gate(
     z3_cfg: &Z3Config,
     failures: &mut Vec<VerifyFailure>,
 ) -> (usize, usize) {
-    let result = match targets {
-        Some(filter) => prove_module_subset(module, filter, z3_cfg),
-        None => prove_module(module, z3_cfg),
+    let vcs = match generate_vcs_for_module(module) {
+        Ok(out) => out,
+        Err(e) => {
+            failures.push(VerifyFailure {
+                stage: "proof".to_owned(),
+                message: e.to_string(),
+                witness: None,
+            });
+            return (0, 0);
+        }
     };
+    let result = prove_smt_bundle_subset(&module.name, &vcs.smt_bundle, targets, z3_cfg);
     match result {
         Ok(report) => {
             for ob in report.obligations {

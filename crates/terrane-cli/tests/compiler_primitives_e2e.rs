@@ -5,9 +5,11 @@ use std::fs;
 use std::path::PathBuf;
 use terrane_check::check_module;
 use terrane_ir::parse_module;
-use terrane_smt::{Z3Config, prove_module};
+use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
-use terrane_wasm::{OutputKind, RunConfig, emit_wasm, run_wasm_with_bytes};
+use terrane_wasm::{
+    OutputKind, RunConfig, emit_wasm, generate_vcs_for_module, run_wasm_with_bytes,
+};
 
 fn repo_file(rel: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -25,7 +27,8 @@ fn byte_scan_example_proves_with_z3_and_bridges_bytes_across_wasm() {
     let check = check_module(&module);
     assert!(check.ok, "check failed: {:?}", check.diagnostics);
 
-    let proof = prove_module(&module, &Z3Config::default()).expect("z3");
+    let vcs = generate_vcs_for_module(&module).expect("vcgen");
+    let proof = prove_smt_bundle(&module.name, &vcs.smt_bundle, &Z3Config::default()).expect("z3");
     assert!(proof.all_proved, "proof failed: {proof:?}");
 
     let spec = parse_spec(&spec_src).expect("parse spec");
@@ -109,8 +112,9 @@ fn host_bridge_reads_i64_buf_output_from_wasm() {
     .expect("parse");
 
     assert!(check_module(&m).ok);
+    let vcs = generate_vcs_for_module(&m).expect("vcgen");
     assert!(
-        prove_module(&m, &Z3Config::default())
+        prove_smt_bundle(&m.name, &vcs.smt_bundle, &Z3Config::default())
             .expect("z3")
             .all_proved
     );

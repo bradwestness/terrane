@@ -7,9 +7,9 @@ use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
 use terrane_check::check_module;
 use terrane_ir::{GraphStore, parse_function, parse_module};
-use terrane_smt::{Z3Config, prove_module};
+use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
-use terrane_wasm::{RunConfig, emit_wasm, run_wasm};
+use terrane_wasm::{RunConfig, emit_wasm, generate_vcs_for_module, run_wasm};
 
 #[derive(Debug, Deserialize)]
 struct RpcRequest {
@@ -166,8 +166,10 @@ impl OracleState {
                 "module failed static check; cannot prove: {details}"
             ));
         }
-        let report = prove_module(
-            &module,
+        let vcs = generate_vcs_for_module(&module).map_err(|e| e.to_string())?;
+        let report = prove_smt_bundle(
+            &module.name,
+            &vcs.smt_bundle,
             &Z3Config {
                 binary,
                 ..Z3Config::default()

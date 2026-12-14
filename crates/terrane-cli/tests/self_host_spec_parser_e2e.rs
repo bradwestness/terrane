@@ -9,11 +9,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use terrane_check::check_module;
 use terrane_ir::{Effect, Type, parse_module};
-use terrane_smt::{Z3Config, prove_module};
+use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{
     PLATE_FILENAME, VerifyConfig, parse_plate_manifest, parse_spec, verify_module_against_spec,
 };
-use terrane_wasm::{SelfHostSpecOutput, emit_wasm, parse_markdown_spec_with_wasm, precompile_aot};
+use terrane_wasm::{
+    SelfHostSpecOutput, emit_wasm, generate_vcs_for_module, parse_markdown_spec_with_wasm,
+    precompile_aot,
+};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -151,7 +154,8 @@ fn self_hosted_spec_parser_proves_and_matches_stage0_on_every_trn_md() {
     let module = parse_module(&src).expect("parse module");
     assert!(check_module(&module).ok);
 
-    let proof = prove_module(&module, &Z3Config::default()).expect("z3");
+    let vcs = generate_vcs_for_module(&module).expect("vcgen");
+    let proof = prove_smt_bundle(&module.name, &vcs.smt_bundle, &Z3Config::default()).expect("z3");
     assert!(proof.all_proved, "Z3 proof failed: {proof:?}");
     assert_eq!(proof.proved, proof.total);
     assert!(

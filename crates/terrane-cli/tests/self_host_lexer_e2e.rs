@@ -8,9 +8,11 @@ use std::path::PathBuf;
 use terrane_check::check_module;
 use terrane_ir::parse_module;
 use terrane_ir::sexpr::{RawToken, tokenize_stage0};
-use terrane_smt::{Z3Config, prove_module};
+use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
-use terrane_wasm::{LexTokenKind, emit_wasm, lex_with_wasm, precompile_aot};
+use terrane_wasm::{
+    LexTokenKind, emit_wasm, generate_vcs_for_module, lex_with_wasm, precompile_aot,
+};
 
 fn repo_file(rel: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -27,7 +29,9 @@ fn self_hosted_lexer_proves_and_matches_stage0_on_every_trn_including_itself() {
     let lexer_module = parse_module(&lexer_src).expect("parse lexer");
     assert!(check_module(&lexer_module).ok);
 
-    let proof = prove_module(&lexer_module, &Z3Config::default()).expect("z3");
+    let vcs = generate_vcs_for_module(&lexer_module).expect("vcgen");
+    let proof =
+        prove_smt_bundle(&lexer_module.name, &vcs.smt_bundle, &Z3Config::default()).expect("z3");
     assert!(proof.all_proved, "Z3 proof failed: {proof:?}");
     assert_eq!(proof.proved, 32);
 

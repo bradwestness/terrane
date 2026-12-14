@@ -5,9 +5,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use terrane_check::check_module;
 use terrane_ir::{GraphStore, parse_module};
-use terrane_smt::{Z3Config, prove_module};
+use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
-use terrane_wasm::{RunConfig, emit_wasm, precompile_aot, run_wasm};
+use terrane_wasm::{RunConfig, emit_wasm, generate_vcs_for_module, precompile_aot, run_wasm};
+
+fn prove_mod(m: &terrane_ir::Module) -> terrane_smt::ProofReport {
+    let vcs = generate_vcs_for_module(m).expect("vcgen");
+    prove_smt_bundle(&m.name, &vcs.smt_bundle, &Z3Config::default()).expect("z3")
+}
 
 fn example_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -30,7 +35,7 @@ fn ring_math_example_checks_proves_and_runs() {
     let snap = GraphStore::from_module(&m).snapshot();
     assert_eq!(snap.nodes.len(), 3);
 
-    let proof = prove_module(&m, &Z3Config::default()).expect("z3");
+    let proof = prove_mod(&m);
     assert!(proof.all_proved);
     assert_eq!(proof.proved, 6);
 
@@ -51,7 +56,7 @@ fn arena_sum_example_proves_bounds_and_runs_aot() {
     let m = parse_module(&src).expect("parse");
     assert!(check_module(&m).ok);
 
-    let proof = prove_module(&m, &Z3Config::default()).expect("z3");
+    let proof = prove_mod(&m);
     assert!(proof.all_proved);
     assert_eq!(proof.proved, 8);
 
@@ -70,7 +75,7 @@ fn effect_logger_example_is_bit_deterministic_for_same_seed() {
     let m = parse_module(&src).expect("parse");
     assert!(check_module(&m).ok);
 
-    let proof = prove_module(&m, &Z3Config::default()).expect("z3");
+    let proof = prove_mod(&m);
     assert!(proof.all_proved);
 
     let wasm = emit_wasm(&m).expect("emit");
@@ -93,7 +98,7 @@ fn hello_world_example_emits_utf8_stdout_and_verifies_spec() {
     let m = parse_module(&src).expect("parse hello");
     assert!(check_module(&m).ok);
 
-    let proof = prove_module(&m, &Z3Config::default()).expect("z3 hello");
+    let proof = prove_mod(&m);
     assert!(proof.all_proved);
 
     let wasm = emit_wasm(&m).expect("emit hello");
@@ -109,7 +114,7 @@ fn async_hedged_fetch_verifies_clock_cancellation_and_determinism() {
     let m = parse_module(&src).expect("parse async");
     assert!(check_module(&m).ok);
 
-    let proof = prove_module(&m, &Z3Config::default()).expect("z3 async");
+    let proof = prove_mod(&m);
     assert!(proof.all_proved, "async Z3 proof failed: {proof:#?}");
     assert!(proof.proved >= 10);
 

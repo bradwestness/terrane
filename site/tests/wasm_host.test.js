@@ -380,7 +380,7 @@ Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models i
   const lexer = await loadCompiled("sexpr_lexer");
   const parser = await loadCompiled("sexpr_parser");
   const vcgen = await loadCompiled("smt_vcgen");
-  assert(vcgen.bytes <= 36864, `smt_vcgen.wasm exceeds 36 KB: ${vcgen.bytes}`);
+  assert(vcgen.bytes <= 45056, `smt_vcgen.wasm exceeds 44 KB: ${vcgen.bytes}`);
 
   const helloSrc = await Deno.readTextFile(
     new URL("examples/hello_world.trn", REPO),
