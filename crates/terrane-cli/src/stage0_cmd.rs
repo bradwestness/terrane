@@ -5,11 +5,12 @@ use std::fs;
 use std::path::Path;
 use terrane_check::check_module;
 use terrane_ir::{GraphStore, Module, parse_module};
-use terrane_smt::{ObligationStatus, Z3Config, prove_module};
+use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
 use terrane_spec::{
     VerifyConfig, export_wit, generate_api_docs, parse_spec, verify_directory,
     verify_module_against_spec,
 };
+use terrane_wasm::generate_vcs_for_module;
 
 fn load_module(path: &Path) -> Result<Module> {
     let src =
@@ -64,7 +65,8 @@ pub(crate) fn cmd_prove_stage0(file: &Path, json: bool, z3: String) -> Result<()
         binary: z3,
         ..Z3Config::default()
     };
-    let report = prove_module(&module, &cfg)?;
+    let vcs = generate_vcs_for_module(&module)?;
+    let report = prove_smt_bundle(&module.name, &vcs.smt_bundle, &cfg)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {

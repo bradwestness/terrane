@@ -9,11 +9,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use terrane_check::check_module;
 use terrane_ir::{Effect, parse_module};
-use terrane_smt::{Z3Config, prove_module};
+use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, apply_policy_ceiling, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
     apply_policy_ceiling_with_wasm, check_module_caps_with_wasm, detect_plate_cycle_with_wasm,
-    emit_wasm, parse_markdown_spec_with_wasm, precompile_aot, tree_shake_graph_with_wasm,
+    emit_wasm, generate_vcs_for_module, parse_markdown_spec_with_wasm, precompile_aot,
+    tree_shake_graph_with_wasm,
 };
 
 fn repo_root() -> PathBuf {
@@ -100,7 +101,8 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
 
     let module = parse_module(&linker_src).expect("parse plate_linker");
     assert!(check_module(&module).ok);
-    let proof = prove_module(&module, &Z3Config::default()).expect("z3");
+    let vcs = generate_vcs_for_module(&module).expect("vcgen");
+    let proof = prove_smt_bundle(&module.name, &vcs.smt_bundle, &Z3Config::default()).expect("z3");
     assert!(proof.all_proved, "Z3 proof failed: {proof:?}");
     assert_eq!(proof.proved, 89);
 

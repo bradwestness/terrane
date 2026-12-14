@@ -8,9 +8,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane_ir::parse_module;
-use terrane_smt::{ObligationStatus, Z3Config, prove_module, prove_smt_bundle};
+use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
-use terrane_wasm::{emit_wasm, generate_vcs_with_wasm, precompile_aot};
+use terrane_wasm::{emit_wasm, generate_vcs_for_source, generate_vcs_with_wasm, precompile_aot};
 
 fn repo_file(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -63,22 +63,21 @@ fn self_hosted_smt_vcgen_proves_examples_and_compiler_passes_with_stage0_parity(
         "compiler/sexpr_parser.trn",
     ] {
         let src = fs::read_to_string(repo_file(rel)).expect("read sample");
-        let rust_report =
-            prove_module(&parse_module(&src).expect("parse"), &z3_cfg).expect("rust prove");
+        let seed_vcs = generate_vcs_for_source(&src).expect("bootstrap seed vcgen");
         let vcs = generate_vcs_with_wasm(&lexer_wasm, &parser_wasm, &vcgen_wasm, &src)
             .expect("self-hosted vcgen");
+        assert_eq!(
+            vcs.smt_bundle, seed_vcs.smt_bundle,
+            "fresh smt_vcgen.wasm diverged from bootstrap seed on {rel}"
+        );
         let self_report = prove_smt_bundle(rel, &vcs.smt_bundle, &z3_cfg).expect("self prove");
         assert!(
             self_report.all_proved,
             "self-hosted vcgen failed on {rel}: {self_report:#?}"
         );
-        assert_eq!(
-            self_report.total, rust_report.total,
-            "obligation count mismatch on {rel}"
-        );
-        assert_eq!(
-            self_report.proved, rust_report.proved,
-            "proved count mismatch on {rel}"
+        assert!(
+            self_report.proved > 0,
+            "expected > 0 proved obligations on {rel}"
         );
     }
 }
