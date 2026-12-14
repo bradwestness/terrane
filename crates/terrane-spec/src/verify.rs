@@ -1,0 +1,395 @@
+//! Full-stack spec verifier: capabilities + signatures + Z3 contracts + Wasm/fuel/arena budgets + scenarios.
+
+use crate::ast::{ExportSpec, Spec};
+use crate::eval::subst_vars;
+use crate::scenarios::run_all_scenarios;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use terrane_check::check_module;
+use terrane_ir::Module;
+use terrane_smt::{ObligationStatus, Z3Config, prove_module};
+use terrane_wasm::emit_wasm;
+
+/// Configuration for running [`verify_module_against_spec`].
+#[derive(Debug, Clone)]
+pub struct VerifyConfig {
+    /// Z3 solver configuration.
+    pub z3: Z3Config,
+    /// Deterministic seed used to sample `property(seeds: N)` ranges.
+    pub property_seed: u64,
+}
+
+impl Default for VerifyConfig {
+    fn default() -> Self {
+        Self {
+            z3: Z3Config::default(),
+            property_seed: 0x7E44_A4E0_0000_0001,
+        }
+    }
+}
+
+/// A single structured verification failure returned to agents or humans.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifyFailure {
+    /// Verification stage (`check`, `capabilities`, `exports`, `proof`, `budget`, `scenario`).
+    pub stage: String,
+    /// Concise failure explanation.
+    pub message: String,
+    /// Optional counterexample or witness map.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub witness: Option<BTreeMap<String, String>>,
+}
+
+/// Complete machine-readable report from verifying a Terrane module against a `.trnspec`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifyReport {
+    /// Spec name.
+    pub spec: String,
+    /// Module name.
+    pub module: String,
+    /// `true` iff every gate (check, capabilities, exports, Z3 proofs, budgets, scenarios) passed.
+    pub passed: bool,
+    /// Number of Z3 obligations proved.
+    pub obligations_proved: usize,
+    /// Total Z3 obligations checked.
+    pub obligations_total: usize,
+    /// Number of scenario & property executions passed.
+    pub scenarios_passed: usize,
+    /// Emitted `.wasm` size in bytes (when emission succeeded).
+    pub wasm_bytes: Option<usize>,
+    /// Peak Wasm instruction fuel observed across scenarios.
+    pub peak_fuel: u64,
+    /// Peak linear-memory arena bytes observed across scenarios.
+    pub peak_arena_bytes: u32,
+    /// Structured failures (empty when `passed == true`).
+    pub failures: Vec<VerifyFailure>,
+}
+
+/// Verifies `module` against every boundary rule in `spec`.
+#[must_use]
+pub fn verify_module_against_spec(
+    spec: &Spec,
+    module: &Module,
+    cfg: &VerifyConfig,
+) -> VerifyReport {
+    let mut failures = Vec::new();
+
+    // 1. Static type / ownership / effect check.
+    let check = check_module(module);
+    if !check.ok {
+        for d in check.diagnostics {
+            failures.push(VerifyFailure {
+                stage: "check".to_owned(),
+                message: format!("[{}] {}: {}", d.code, d.function, d.message),
+                witness: None,
+            });
+        }
+        for h in check.holes {
+            failures.push(VerifyFailure {
+                stage: "check".to_owned(),
+                message: format!("unresolved typed hole '?{}' in '{}'", h.name, h.function),
+                witness: None,
+            });
+        }
+    }
+
+    // 2. Capability boundary gate.
+    check_capabilities(spec, module, &mut failures);
+
+    // 3. Export signatures & spec-authoritative contract overlay (prevents agent contract cheating).
+    let Some(contracted_module) = overlay_spec_contracts(spec, module, &mut failures) else {
+        return failed_report(spec, module, failures);
+    };
+
+    let spec_contract_check = check_module(&contracted_module);
+    if !spec_contract_check.ok {
+        for d in spec_contract_check.diagnostics {
+            failures.push(VerifyFailure {
+                stage: "exports".to_owned(),
+                message: format!("spec contract error in '{}': {}", d.function, d.message),
+                witness: None,
+            });
+        }
+        return failed_report(spec, module, failures);
+    }
+
+    // 4. Z3 SMT proof verification.
+    let (obligations_proved, obligations_total) =
+        run_proof_gate(&contracted_module, &cfg.z3, &mut failures);
+
+    if !check.ok {
+        return VerifyReport {
+            spec: spec.name.clone(),
+            module: module.name.clone(),
+            passed: false,
+            obligations_proved,
+            obligations_total,
+            scenarios_passed: 0,
+            wasm_bytes: None,
+            peak_fuel: 0,
+            peak_arena_bytes: 0,
+            failures,
+        };
+    }
+
+    // 5. Wasm emission + binary size budget.
+    let wasm = match emit_wasm(module) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            failures.push(VerifyFailure {
+                stage: "wasm".to_owned(),
+                message: e.to_string(),
+                witness: None,
+            });
+            return VerifyReport {
+                spec: spec.name.clone(),
+                module: module.name.clone(),
+                passed: false,
+                obligations_proved,
+                obligations_total,
+                scenarios_passed: 0,
+                wasm_bytes: None,
+                peak_fuel: 0,
+                peak_arena_bytes: 0,
+                failures,
+            };
+        }
+    };
+
+    if let Some(max_bytes) = spec.budget.max_wasm_bytes
+        && wasm.len() > max_bytes
+    {
+        failures.push(VerifyFailure {
+            stage: "budget".to_owned(),
+            message: format!(
+                "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max_bytes}",
+                wasm.len()
+            ),
+            witness: None,
+        });
+    }
+
+    // 6. Deterministic scenarios, seeded properties & fuel/arena budgets.
+    let metrics = run_all_scenarios(spec, &wasm, cfg.property_seed, &mut failures);
+
+    VerifyReport {
+        spec: spec.name.clone(),
+        module: module.name.clone(),
+        passed: failures.is_empty(),
+        obligations_proved,
+        obligations_total,
+        scenarios_passed: metrics.passed,
+        wasm_bytes: Some(wasm.len()),
+        peak_fuel: metrics.peak_fuel,
+        peak_arena_bytes: metrics.peak_arena_bytes,
+        failures,
+    }
+}
+
+fn failed_report(spec: &Spec, module: &Module, failures: Vec<VerifyFailure>) -> VerifyReport {
+    VerifyReport {
+        spec: spec.name.clone(),
+        module: module.name.clone(),
+        passed: false,
+        obligations_proved: 0,
+        obligations_total: 0,
+        scenarios_passed: 0,
+        wasm_bytes: None,
+        peak_fuel: 0,
+        peak_arena_bytes: 0,
+        failures,
+    }
+}
+
+fn check_capabilities(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFailure>) {
+    for eff in &spec.capabilities.allow {
+        if spec.capabilities.deny.contains(eff) {
+            failures.push(VerifyFailure {
+                stage: "capabilities".to_owned(),
+                message: format!("spec conflict: capability '{eff}' is both allowed and denied"),
+                witness: None,
+            });
+        }
+    }
+
+    for func in &module.functions {
+        for eff in &func.effects {
+            if spec.capabilities.deny.contains(eff) {
+                failures.push(VerifyFailure {
+                    stage: "capabilities".to_owned(),
+                    message: format!(
+                        "function '{}' uses capability '{eff}' which is explicitly denied by spec",
+                        func.name
+                    ),
+                    witness: None,
+                });
+            } else if spec.capabilities.has_allowlist && !spec.capabilities.allow.contains(eff) {
+                failures.push(VerifyFailure {
+                    stage: "capabilities".to_owned(),
+                    message: format!(
+                        "function '{}' uses capability '{eff}' which is outside spec allowlist",
+                        func.name
+                    ),
+                    witness: None,
+                });
+            }
+        }
+    }
+}
+
+fn overlay_spec_contracts(
+    spec: &Spec,
+    module: &Module,
+    failures: &mut Vec<VerifyFailure>,
+) -> Option<Module> {
+    let mut cloned = module.clone();
+    let mut missing_or_mismatched = false;
+    let mut seen_exports = BTreeSet::new();
+
+    for exp in &spec.exports {
+        if !seen_exports.insert(exp.name.as_str()) {
+            failures.push(VerifyFailure {
+                stage: "exports".to_owned(),
+                message: format!("duplicate export specification for function '{}'", exp.name),
+                witness: None,
+            });
+            missing_or_mismatched = true;
+            continue;
+        }
+        let Some(func) = cloned.functions.iter_mut().find(|f| f.name == exp.name) else {
+            failures.push(VerifyFailure {
+                stage: "exports".to_owned(),
+                message: format!("missing required exported function '{}'", exp.name),
+                witness: None,
+            });
+            missing_or_mismatched = true;
+            continue;
+        };
+        if !matches_signature(exp, func, failures) {
+            missing_or_mismatched = true;
+            continue;
+        }
+        let mut renames = BTreeMap::new();
+        for (sp, mp) in exp.params.iter().zip(func.params.iter()) {
+            if sp.name != mp.name {
+                renames.insert(sp.name.clone(), mp.name.clone());
+            }
+        }
+        func.requires = exp
+            .requires
+            .iter()
+            .map(|e| subst_vars(e, &renames))
+            .collect();
+        func.ensures = exp
+            .ensures
+            .iter()
+            .map(|e| subst_vars(e, &renames))
+            .collect();
+    }
+
+    if missing_or_mismatched {
+        None
+    } else {
+        Some(cloned)
+    }
+}
+
+fn matches_signature(
+    exp: &ExportSpec,
+    func: &terrane_ir::Function,
+    failures: &mut Vec<VerifyFailure>,
+) -> bool {
+    let mut ok = true;
+    if func.params.len() != exp.params.len() {
+        failures.push(VerifyFailure {
+            stage: "exports".to_owned(),
+            message: format!(
+                "export '{}' expects {} param(s), implementation has {}",
+                exp.name,
+                exp.params.len(),
+                func.params.len()
+            ),
+            witness: None,
+        });
+        return false;
+    }
+    for (idx, (sp, mp)) in exp.params.iter().zip(func.params.iter()).enumerate() {
+        if sp.name == "result" {
+            failures.push(VerifyFailure {
+                stage: "exports".to_owned(),
+                message: format!(
+                    "export '{}' param #{idx} cannot use reserved name 'result'",
+                    exp.name
+                ),
+                witness: None,
+            });
+            ok = false;
+        }
+        if mp.name == "result" {
+            failures.push(VerifyFailure {
+                stage: "exports".to_owned(),
+                message: format!(
+                    "export '{}' implementation param #{idx} cannot use reserved name 'result'",
+                    exp.name
+                ),
+                witness: None,
+            });
+            ok = false;
+        }
+        if sp.ty != mp.ty {
+            failures.push(VerifyFailure {
+                stage: "exports".to_owned(),
+                message: format!(
+                    "export '{}' param #{idx} ('{}') expects type '{}', implementation has '{}'",
+                    exp.name, sp.name, sp.ty, mp.ty
+                ),
+                witness: None,
+            });
+            ok = false;
+        }
+    }
+    if func.ret != exp.ret {
+        failures.push(VerifyFailure {
+            stage: "exports".to_owned(),
+            message: format!(
+                "export '{}' expects return type '{}', implementation has '{}'",
+                exp.name, exp.ret, func.ret
+            ),
+            witness: None,
+        });
+        ok = false;
+    }
+    ok
+}
+
+fn run_proof_gate(
+    module: &Module,
+    z3_cfg: &Z3Config,
+    failures: &mut Vec<VerifyFailure>,
+) -> (usize, usize) {
+    match prove_module(module, z3_cfg) {
+        Ok(report) => {
+            for ob in report.obligations {
+                if ob.status != ObligationStatus::Proved {
+                    failures.push(VerifyFailure {
+                        stage: "proof".to_owned(),
+                        message: format!(
+                            "{} ({}) failed: {}",
+                            ob.function, ob.kind, ob.description
+                        ),
+                        witness: ob.counterexample,
+                    });
+                }
+            }
+            (report.proved, report.total)
+        }
+        Err(e) => {
+            failures.push(VerifyFailure {
+                stage: "proof".to_owned(),
+                message: e.to_string(),
+                witness: None,
+            });
+            (0, 0)
+        }
+    }
+}

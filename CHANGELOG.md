@@ -13,4 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Type, ownership mode (`val`/`mv`/`mut`/`ref`), region, and capability/effect checker with typed holes (`(hole ?name)`) and structured JSON diagnostics.
 - SMT-LIB2 verification-condition generator and Z3 solver bridge returning machine-readable JSON counterexamples for `req`, `ens`, `assert`, and loop invariants.
 - Direct WebAssembly binary encoder (`wasm-encoder`), `wasmparser` validation, embedded `wasmtime` deterministic runner with instruction fuel profiling, virtualized host capabilities (`io`, `clock`, `rng`), and Cranelift AOT precompilation (`.cwasm`).
-- `terrane` CLI (`check`, `prove`, `graph`, `emit`, `run`, `mcp`) including a JSON-RPC 2.0 stdio MCP compiler oracle server.
+- `terrane` CLI (`check`, `prove`, `verify`, `wit`, `graph`, `emit`, `run`, `mcp`) including a JSON-RPC 2.0 stdio MCP compiler oracle server.
+- Human-readable `.trnspec` and **Executable Markdown (`.trnspec.md`)** boundary specification crate (`terrane-spec`) with auto-detected dialects, chained comparisons (`0 <= n <= 1024`), Markdown example tables, human byte units (`1 KB`, `8 KB`), capability allow/deny confinement, anti-cheat Z3 contract overlay, Wasm/fuel/arena budget ceilings, deterministic scenario & seeded property execution, `.wit` world export, and `terrane_verify_spec` MCP tool.
+- GitHub Wiki documentation under `docs/` and automated `.github/workflows/publish-wiki.yml` sync workflow.

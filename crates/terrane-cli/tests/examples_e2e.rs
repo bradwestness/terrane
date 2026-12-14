@@ -6,11 +6,18 @@ use std::path::PathBuf;
 use terrane_check::check_module;
 use terrane_ir::{GraphStore, parse_module};
 use terrane_smt::{Z3Config, prove_module};
+use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{RunConfig, emit_wasm, precompile_aot, run_wasm};
 
 fn example_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples")
+        .join(name)
+}
+
+fn spec_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../specs")
         .join(name)
 }
 
@@ -78,4 +85,25 @@ fn effect_logger_example_is_bit_deterministic_for_same_seed() {
     assert_eq!(r1.clock_reads, 3);
     assert_eq!(r1.rng_draws, 3);
     assert_eq!(r1.io_log.len(), 6);
+}
+
+#[test]
+fn trnspec_files_verify_matching_examples() {
+    for (spec_file, example_file) in [
+        ("ring_math.trnspec", "ring_math.trn"),
+        ("ring_math.trnspec.md", "ring_math.trn"),
+        ("arena_sum.trnspec", "arena_sum.trn"),
+        ("arena_sum.trnspec.md", "arena_sum.trn"),
+    ] {
+        let spec_src = fs::read_to_string(spec_path(spec_file)).expect("read spec");
+        let mod_src = fs::read_to_string(example_path(example_file)).expect("read example");
+        let spec = parse_spec(&spec_src).expect("parse spec");
+        let module = parse_module(&mod_src).expect("parse module");
+        let report = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+        assert!(
+            report.passed,
+            "{spec_file} failed against {example_file}: {:?}",
+            report.failures
+        );
+    }
 }

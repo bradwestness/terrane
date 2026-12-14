@@ -5,6 +5,7 @@ members = [
   "crates/terrane-check",
   "crates/terrane-smt",
   "crates/terrane-wasm",
+  "crates/terrane-spec",
   "crates/terrane-cli",
 ]
 
@@ -28,6 +29,7 @@ terrane-ir = { path = "crates/terrane-ir" }
 terrane-check = { path = "crates/terrane-check" }
 terrane-smt = { path = "crates/terrane-smt" }
 terrane-wasm = { path = "crates/terrane-wasm" }
+terrane-spec = { path = "crates/terrane-spec" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

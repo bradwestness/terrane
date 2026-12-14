@@ -1,0 +1,213 @@
+use super::*;
+
+fn call_tool(state: &mut OracleState, id: i64, name: &str, arguments: &Value) -> (Value, bool) {
+    let resp = state
+        .handle_request(RpcRequest {
+            jsonrpc: Some("2.0".to_owned()),
+            id: Some(json!(id)),
+            method: "tools/call".to_owned(),
+            params: json!({ "name": name, "arguments": arguments }),
+        })
+        .expect("response");
+    assert!(
+        resp.error.is_none(),
+        "unexpected RPC error: {:?}",
+        resp.error
+    );
+    let result = resp.result.expect("tool result");
+    let is_error = result["isError"].as_bool().expect("isError bool");
+    let text = result["content"][0]["text"].as_str().expect("content text");
+    let payload: Value = serde_json::from_str(text).expect("valid JSON text payload");
+    (payload, is_error)
+}
+
+#[test]
+fn mcp_oracle_roundtrip_put_check_prove_run() {
+    let mut state = OracleState::new();
+    let src = "(module demo
+                 (fn inc
+                   (params (val x i64))
+                   (eff)
+                   (req (ge x 0))
+                   (ens (gt result x))
+                   (ret i64)
+                   (body (ret (add x 1)))))";
+
+    let (_, put_err) = call_tool(
+        &mut state,
+        1,
+        "terrane_graph_put",
+        &json!({ "source": src }),
+    );
+    assert!(!put_err);
+
+    let (proof_json, prove_err) = call_tool(&mut state, 2, "terrane_prove", &json!({}));
+    assert!(!prove_err);
+    assert_eq!(proof_json["all_proved"], json!(true));
+
+    let (run_json, run_err) = call_tool(
+        &mut state,
+        3,
+        "terrane_run",
+        &json!({ "function": "inc", "args": [41] }),
+    );
+    assert!(!run_err);
+    assert_eq!(run_json["return_value"], json!("42"));
+}
+
+#[test]
+fn mcp_graph_put_accepts_comment_prefixed_module_and_spaced_head() {
+    let mut state = OracleState::new();
+    let commented_mod = "; leading comment\n  ; second comment\n(module ring\n  (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))";
+    let (put_json, put_err) = call_tool(
+        &mut state,
+        1,
+        "terrane_graph_put",
+        &json!({ "source": commented_mod }),
+    );
+    assert!(!put_err, "unexpected error: {put_json}");
+    assert_eq!(put_json["module"], json!("ring"));
+
+    let spaced_mod =
+        "( ; inline comment\n  module spaced\n  (fn zero (params) (eff) (ret i64) (body (ret 0))))";
+    let (spaced_json, spaced_err) = call_tool(
+        &mut state,
+        2,
+        "terrane_graph_put",
+        &json!({ "source": spaced_mod }),
+    );
+    assert!(!spaced_err, "unexpected error: {spaced_json}");
+    assert_eq!(spaced_json["module"], json!("spaced"));
+
+    let commented_fn = "; standalone function\n(fn one (params) (eff) (ret i64) (body (ret 1)))";
+    let (fn_json, fn_err) = call_tool(
+        &mut state,
+        3,
+        "terrane_graph_put",
+        &json!({ "source": commented_fn }),
+    );
+    assert!(!fn_err, "unexpected error: {fn_json}");
+    assert_eq!(fn_json["module"], json!("spaced"));
+}
+
+#[test]
+fn mcp_rejects_malformed_optional_tool_arguments() {
+    let mut state = OracleState::new();
+    let src = "(module demo
+                 (fn inc
+                   (params (val x i64))
+                   (eff)
+                   (ret i64)
+                   (body (ret (add x 1)))))";
+    let (_, put_err) = call_tool(
+        &mut state,
+        1,
+        "terrane_graph_put",
+        &json!({ "source": src }),
+    );
+    assert!(!put_err);
+
+    // Non-i64 element inside `args` must fail rather than being silently dropped.
+    let (bad_elem, is_err) = call_tool(
+        &mut state,
+        2,
+        "terrane_run",
+        &json!({ "function": "inc", "args": ["41"] }),
+    );
+    assert!(is_err, "expected error for string in args: {bad_elem}");
+
+    // Non-array `args` must fail rather than silently defaulting to `[]`.
+    let (bad_arr, is_err) = call_tool(
+        &mut state,
+        3,
+        "terrane_run",
+        &json!({ "function": "inc", "args": "41" }),
+    );
+    assert!(is_err, "expected error for non-array args: {bad_arr}");
+
+    // Negative `fuel_limit` must fail rather than silently falling back to default.
+    let (bad_fuel, is_err) = call_tool(
+        &mut state,
+        4,
+        "terrane_run",
+        &json!({ "function": "inc", "args": [1], "fuel_limit": -5 }),
+    );
+    assert!(is_err, "expected error for negative fuel_limit: {bad_fuel}");
+
+    // String `seed` on `terrane_run` must fail.
+    let (bad_seed, is_err) = call_tool(
+        &mut state,
+        5,
+        "terrane_run",
+        &json!({ "function": "inc", "args": [1], "seed": "123" }),
+    );
+    assert!(is_err, "expected error for non-u64 seed: {bad_seed}");
+
+    // Non-string `z3` on `terrane_prove` must fail.
+    let (bad_z3, is_err) = call_tool(&mut state, 6, "terrane_prove", &json!({ "z3": 42 }));
+    assert!(is_err, "expected error for non-string z3: {bad_z3}");
+
+    // Malformed `seed` and `z3` on `terrane_verify_spec` must fail.
+    let spec = "spec demo v1 { export fn inc(x: i64) -> i64 }";
+    let (bad_spec_seed, is_err) = call_tool(
+        &mut state,
+        7,
+        "terrane_verify_spec",
+        &json!({ "spec": spec, "seed": -1 }),
+    );
+    assert!(
+        is_err,
+        "expected error for negative verify_spec seed: {bad_spec_seed}"
+    );
+
+    let (bad_spec_z3, is_err) = call_tool(
+        &mut state,
+        8,
+        "terrane_verify_spec",
+        &json!({ "spec": spec, "z3": false }),
+    );
+    assert!(
+        is_err,
+        "expected error for non-string verify_spec z3: {bad_spec_z3}"
+    );
+
+    // Non-object `arguments` must fail with JSON-RPC -32602.
+    let bad_args_resp = state
+        .handle_request(RpcRequest {
+            jsonrpc: Some("2.0".to_owned()),
+            id: Some(json!(9)),
+            method: "tools/call".to_owned(),
+            params: json!({ "name": "terrane_check", "arguments": 123 }),
+        })
+        .expect("response");
+    assert_eq!(bad_args_resp.error.expect("rpc error").code, -32602);
+}
+
+#[test]
+fn mcp_prove_returns_is_error_when_static_check_fails() {
+    let mut state = OracleState::new();
+    let invalid_mod = "(module broken
+                         (fn bad
+                           (params (val x i64))
+                           (eff)
+                           (ret i64)
+                           (body (ret ?todo))))";
+    let (_, put_err) = call_tool(
+        &mut state,
+        1,
+        "terrane_graph_put",
+        &json!({ "source": invalid_mod }),
+    );
+    assert!(!put_err);
+
+    let (prove_payload, is_err) = call_tool(&mut state, 2, "terrane_prove", &json!({}));
+    assert!(
+        is_err,
+        "terrane_prove must set isError=true when static checking fails, got: {prove_payload}"
+    );
+    let err_msg = prove_payload["error"].as_str().expect("error string");
+    assert!(
+        err_msg.contains("static check") && err_msg.contains("todo"),
+        "expected CheckReport details in error message, got: {err_msg}"
+    );
+}

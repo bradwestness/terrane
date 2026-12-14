@@ -1,0 +1,98 @@
+# Human Spec Formats (`.trnspec.md` & `.trnspec`)
+
+In Terrane, humans do not review parenthesized `.trn` implementation bodies. Instead, humans author and audit concise boundary specs verified mechanically by `terrane verify`.
+
+Terrane supports **two interchangeable spec dialects**—both compile into the exact same canonical `Spec` AST and receive the exact same Z3 + Wasmtime enforcement:
+
+1. **Executable Markdown (`.trnspec.md`)** *(recommended)* — Renders natively on GitHub PRs, Wiki, and editors with Markdown tables, prose notes, human byte units (`1 KB`, `8 KB`), and chained comparisons (`0 <= n <= 1024`).
+2. **Compact DSL (`.trnspec`)** — Brace-delimited syntax for tooling or developers who prefer a code-like format.
+
+`terrane verify`, `terrane wit`, and the `terrane_verify_spec` MCP tool **auto-detect** the dialect automatically.
+
+---
+
+## Dialect 1: Executable Markdown (`.trnspec.md`)
+
+```markdown
+# arena_sum
+
+Allocates a linear-memory arena buffer of `n` elements, fills `1..=n`, and returns the total sum.
+
+## Permissions
+- Only: `alloc`
+
+## Limits
+- Wasm size: <= 1 KB
+- Memory: <= 8 KB
+- Fuel: <= 60,000
+
+## `fill_and_sum(n: int) -> int`
+- Given `0 <= n <= 1024`
+- Returns `>= 0`
+
+### Examples
+| n | returns |
+| --- | --- |
+| 0 | 0 |
+| 10 | 55 |
+
+### Fuzz (25 runs, `n` from 0 to 1024)
+- `fill_and_sum(n)` == `n * (n + 1) / 2`
+```
+
+Key readability conveniences in `.trnspec.md`:
+- Explanatory prose paragraphs are ignored so design rationale can live right beside formal rules.
+- `Only: alloc` (or `Only: none`) automatically allows listed capabilities and denies everything else.
+- Type aliases: `int` (`i64`) and `float` (`f64`) alongside `i32`/`i64`/`f64`/`bool`/`unit`/`buf`.
+- Chained comparisons (`0 <= a <= max`) and return shorthand (`Returns >= 0` → `result >= 0`).
+- Human byte units (`B`, `KB`, `MB`) and comma/underscore-formatted numbers (`60,000`).
+- Standard Markdown tables under `### Examples` and readable ranges (`0..=1024` or `from 0 to 1024`) under `### Fuzz`.
+
+---
+
+## Dialect 2: Compact DSL (`.trnspec`)
+
+```rust
+spec arena_sum v1 {
+  capabilities {
+    allow: [alloc]
+    deny:  [io, clock, rng]
+  }
+
+  export fn fill_and_sum(n: i64) -> i64
+    requires 0 <= n <= 1024
+    ensures  result >= 0
+
+  budget {
+    max_wasm_bytes:  1024
+    max_arena_bytes: 8192
+    max_fuel:        60_000
+  }
+
+  scenarios {
+    assert fill_and_sum(0)  == 0
+    assert fill_and_sum(10) == 55
+
+    property(seeds: 25) forall n in 0..=1024 {
+      fill_and_sum(n) == n * (n + 1) / 2
+    }
+  }
+}
+```
+
+---
+
+## Verification Gates (`terrane verify`)
+
+1. **Static Check (`check`):** Verifies types, ownership modes, effects, and ensures zero unresolved typed holes remain.
+2. **Capability Boundary (`capabilities`):** Every function in the module must obey both `allow` and `deny` rules.
+3. **Export Signatures & Anti-Cheat Contract Overlay (`exports` + `proof`):**
+   - Verifies every exported function matches arity, parameter types, and return type (forbidding reserved parameter name `result` to prevent variable-capture bypasses).
+   - Overlays the spec's authoritative `requires`/`ensures` onto the module before running **Z3**—preventing an agent from cheating by weakening its own postconditions or strengthening preconditions.
+4. **Wasm Size Budget (`budget`):** Emits and validates `.wasm`, enforcing `max_wasm_bytes`.
+5. **Deterministic Scenarios, Seeded Properties & Resource Budgets (`scenario` + `budget`):**
+   - Executes every example and seeded property (always including range endpoints) inside Wasmtime and enforces `max_fuel` and `max_arena_bytes`.
+
+## Exporting `.wit`
+
+Run `terrane wit <spec.trnspec.md>` (or `<spec.trnspec>`) to emit a standard WebAssembly Component Model `.wit` world.

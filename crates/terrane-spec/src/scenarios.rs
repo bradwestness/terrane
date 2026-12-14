@@ -1,0 +1,199 @@
+//! Deterministic scenario and seeded property execution with Wasmtime fuel/arena budgets.
+
+use crate::ast::{PropertyScenario, Scenario, Spec};
+use crate::eval::eval_i64;
+use crate::verify::VerifyFailure;
+use std::collections::BTreeMap;
+use terrane_wasm::{RunConfig, run_wasm};
+
+pub(crate) struct ScenarioMetrics {
+    pub(crate) passed: usize,
+    pub(crate) peak_fuel: u64,
+    pub(crate) peak_arena_bytes: u32,
+}
+
+pub(crate) fn run_all_scenarios(
+    spec: &Spec,
+    wasm: &[u8],
+    property_seed: u64,
+    failures: &mut Vec<VerifyFailure>,
+) -> ScenarioMetrics {
+    let exec_fuel_limit = spec
+        .budget
+        .max_fuel
+        .map_or(1_000_000, |m| m.saturating_mul(2).max(1_000_000));
+    let mut runner = ScenarioRunner {
+        spec,
+        wasm,
+        run_cfg: RunConfig {
+            fuel_limit: exec_fuel_limit,
+            ..RunConfig::default()
+        },
+        property_seed,
+        passed: 0,
+        peak_fuel: 0,
+        peak_arena_bytes: 0,
+        failures,
+    };
+
+    for scenario in &spec.scenarios {
+        match scenario {
+            Scenario::AssertEq {
+                callee,
+                args,
+                expected,
+            } => {
+                if runner.execute_and_check(callee, args, *expected, None) {
+                    runner.passed += 1;
+                }
+            }
+            Scenario::Property(prop) => runner.run_property(prop),
+        }
+    }
+
+    ScenarioMetrics {
+        passed: runner.passed,
+        peak_fuel: runner.peak_fuel,
+        peak_arena_bytes: runner.peak_arena_bytes,
+    }
+}
+
+struct ScenarioRunner<'a> {
+    spec: &'a Spec,
+    wasm: &'a [u8],
+    run_cfg: RunConfig,
+    property_seed: u64,
+    passed: usize,
+    peak_fuel: u64,
+    peak_arena_bytes: u32,
+    failures: &'a mut Vec<VerifyFailure>,
+}
+
+impl ScenarioRunner<'_> {
+    fn run_property(&mut self, prop: &PropertyScenario) {
+        let samples = sample_range(prop.lo, prop.hi, prop.seeds, self.property_seed);
+        let mut env = BTreeMap::new();
+        for val in samples {
+            env.insert(prop.var.clone(), val);
+            let mut evaluated_args = Vec::with_capacity(prop.args.len());
+            for arg_expr in &prop.args {
+                match eval_i64(arg_expr, &env) {
+                    Ok(v) => evaluated_args.push(v),
+                    Err(e) => {
+                        self.failures.push(VerifyFailure {
+                            stage: "scenario".to_owned(),
+                            message: format!("property arg evaluation failed: {e}"),
+                            witness: Some(BTreeMap::from([(prop.var.clone(), val.to_string())])),
+                        });
+                        return;
+                    }
+                }
+            }
+            let expected = match eval_i64(&prop.expected, &env) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.failures.push(VerifyFailure {
+                        stage: "scenario".to_owned(),
+                        message: format!("property oracle evaluation failed: {e}"),
+                        witness: Some(BTreeMap::from([(prop.var.clone(), val.to_string())])),
+                    });
+                    return;
+                }
+            };
+            let witness = BTreeMap::from([(prop.var.clone(), val.to_string())]);
+            if !self.execute_and_check(&prop.callee, &evaluated_args, expected, Some(witness)) {
+                return;
+            }
+            self.passed += 1;
+        }
+    }
+
+    fn execute_and_check(
+        &mut self,
+        callee: &str,
+        args: &[i64],
+        expected: i64,
+        witness: Option<BTreeMap<String, String>>,
+    ) -> bool {
+        let res = match run_wasm(self.wasm, callee, args, &self.run_cfg) {
+            Ok(r) => r,
+            Err(e) => {
+                self.failures.push(VerifyFailure {
+                    stage: "scenario".to_owned(),
+                    message: format!("{callee}({args:?}) trapped/failed: {e}"),
+                    witness,
+                });
+                return false;
+            }
+        };
+
+        self.peak_fuel = self.peak_fuel.max(res.fuel_consumed);
+        self.peak_arena_bytes = self.peak_arena_bytes.max(res.arena_bytes_used);
+
+        let mut ok = true;
+        let actual_str = res.return_value.as_deref().unwrap_or("unit");
+        if actual_str != expected.to_string() {
+            self.failures.push(VerifyFailure {
+                stage: "scenario".to_owned(),
+                message: format!("{callee}({args:?}) returned {actual_str}, expected {expected}"),
+                witness: witness.clone(),
+            });
+            ok = false;
+        }
+
+        if let Some(max_fuel) = self.spec.budget.max_fuel
+            && res.fuel_consumed > max_fuel
+        {
+            self.failures.push(VerifyFailure {
+                stage: "budget".to_owned(),
+                message: format!(
+                    "{callee}({args:?}) consumed {} fuel, exceeding budget max_fuel {max_fuel}",
+                    res.fuel_consumed
+                ),
+                witness: witness.clone(),
+            });
+            ok = false;
+        }
+
+        if let Some(max_arena) = self.spec.budget.max_arena_bytes
+            && res.arena_bytes_used > max_arena
+        {
+            self.failures.push(VerifyFailure {
+                stage: "budget".to_owned(),
+                message: format!(
+                    "{callee}({args:?}) used {} arena bytes, exceeding budget max_arena_bytes {max_arena}",
+                    res.arena_bytes_used
+                ),
+                witness,
+            });
+            ok = false;
+        }
+        ok
+    }
+}
+
+fn sample_range(lo: i64, hi: i64, count: u32, seed: u64) -> Vec<i64> {
+    let mut out = vec![lo];
+    if hi != lo {
+        out.push(hi);
+    }
+    let span = u128::from(hi.abs_diff(lo)) + 1;
+    let mut state = if seed == 0 {
+        0x9E37_79B9_7F4A_7C15
+    } else {
+        seed
+    };
+    for _ in 0..count {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        let rnd = u128::from(state.wrapping_mul(0x2545_F491_4F6C_DD1D));
+        let offset = rnd % span;
+        if let Ok(off_i128) = i128::try_from(offset)
+            && let Ok(val) = i64::try_from(i128::from(lo) + off_i128)
+        {
+            out.push(val);
+        }
+    }
+    out
+}
