@@ -1,0 +1,205 @@
+//! Host bridge for the Stage 3B self-hosted policy ceiling & Plate call-graph tree-shaker
+//! (`compiler/plate_linker.trn` -> `plate_linker.wasm`).
+
+use crate::bridge::{OutputKind, run_wasm_with_prefix_and_i64_bufs};
+use crate::runtime::{RunConfig, RuntimeError, run_wasm};
+use serde::{Deserialize, Serialize};
+
+/// Monotonic `_policy.trnspec.md` ceiling composition result from `plate_linker.wasm`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfHostPolicyResult {
+    /// Bitmask of policy violation categories (`0` = no violations).
+    pub violation_mask: u64,
+    /// Exact number of policy violations (matches Stage-0 Rust `violations.len()`).
+    pub violation_count: usize,
+    /// Tightened `cap_flags` word (`has_allowlist | (allow << 1) | (deny << 7)`).
+    pub effective_cap_flags: i64,
+    /// Whether the tightened effective policy has an explicit allowlist.
+    pub effective_has_allowlist: bool,
+    /// Tightened effective allowed capability bitmask.
+    pub effective_allow_mask: u8,
+    /// Tightened effective denied capability bitmask.
+    pub effective_deny_mask: u8,
+    /// Tightened `max_wasm_bytes` ceiling (`None` if unset).
+    pub effective_max_wasm_bytes: Option<usize>,
+    /// Tightened `max_arena_bytes` ceiling (`None` if unset).
+    pub effective_max_arena_bytes: Option<u32>,
+    /// Tightened `max_fuel` ceiling (`None` if unset).
+    pub effective_max_fuel: Option<u64>,
+    /// Bitmask of child capabilities that violated the ancestor policy.
+    pub offending_cap_mask: u8,
+    /// Bitmask of budget fields (`1=wasm, 2=arena, 4=fuel`) that exceeded ancestor ceilings.
+    pub offending_budget_mask: u8,
+    /// Exact Wasm instruction fuel consumed.
+    pub fuel_consumed: u64,
+}
+
+/// Capability-attenuated call-graph tree-shaker output from `plate_linker.wasm`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfHostTreeShakeOutput {
+    /// Status code (`0 = OK`, `1 = ERR_CAP_ATTENUATION`, `2 = ERR_INVALID_EDGE`).
+    pub status: i64,
+    /// Number of reachable dependency functions (`>= local_count`).
+    pub reachable_dep_count: usize,
+    /// First dependency function ID violating capability attenuation (`None` on OK).
+    pub violating_fn: Option<usize>,
+    /// Bitmask of forbidden capabilities on `violating_fn`.
+    pub disallowed_cap_mask: u8,
+    /// Reachability flag per function (`0..fn_count`).
+    pub reachable: Vec<bool>,
+    /// Tightest propagated 6-bit capability allow mask per function (`0..fn_count`).
+    pub effective_allow: Vec<u8>,
+    /// Exact Wasm instruction fuel consumed.
+    pub fuel_consumed: u64,
+}
+
+/// Checks `module_eff_mask` against packed `cap_flags` using `plate_linker.wasm::check_module_caps`.
+/// Returns bitmask of forbidden capabilities (`0` = OK).
+pub fn check_module_caps_with_wasm(
+    plate_linker_wasm: &[u8],
+    cap_flags: i64,
+    module_eff_mask: u8,
+) -> Result<u8, RuntimeError> {
+    let run = run_wasm(
+        plate_linker_wasm,
+        "check_module_caps",
+        &[cap_flags, i64::from(module_eff_mask)],
+        &RunConfig::default(),
+    )?;
+    let val = run
+        .return_value
+        .as_deref()
+        .and_then(|s| s.parse::<u8>().ok())
+        .ok_or_else(|| RuntimeError::Wasmtime("invalid check_module_caps return".to_owned()))?;
+    Ok(val)
+}
+
+/// Applies ancestor policy header `policy_hdr` onto `child_hdr` via `plate_linker.wasm`.
+pub fn apply_policy_ceiling_with_wasm(
+    plate_linker_wasm: &[u8],
+    policy_hdr: &[i64],
+    child_hdr: &[i64],
+) -> Result<SelfHostPolicyResult, RuntimeError> {
+    let run = run_wasm_with_prefix_and_i64_bufs(
+        plate_linker_wasm,
+        "apply_policy_ceiling",
+        &[],
+        &[policy_hdr, child_hdr],
+        OutputKind::I64Buf,
+        &RunConfig::default(),
+    )?;
+    let words = run.output_i64s.ok_or_else(|| {
+        RuntimeError::Wasmtime("apply_policy_ceiling returned no i64 buffer".to_owned())
+    })?;
+    if words.len() < 8 {
+        return Err(RuntimeError::Wasmtime(format!(
+            "apply_policy_ceiling returned truncated output ({} words)",
+            words.len()
+        )));
+    }
+    let eff_flags = words[2];
+    let eff_u64 = u64::try_from(eff_flags).unwrap_or(0);
+    Ok(SelfHostPolicyResult {
+        violation_mask: u64::try_from(words[0]).unwrap_or(0),
+        violation_count: usize::try_from(words[1]).unwrap_or(0),
+        effective_cap_flags: eff_flags,
+        effective_has_allowlist: (eff_u64 & 1) != 0,
+        effective_allow_mask: u8::try_from((eff_u64 >> 1) & 0x3F).unwrap_or(0),
+        effective_deny_mask: u8::try_from((eff_u64 >> 7) & 0x3F).unwrap_or(0),
+        effective_max_wasm_bytes: (words[3] >= 0).then(|| usize::try_from(words[3]).unwrap_or(0)),
+        effective_max_arena_bytes: (words[4] >= 0).then(|| u32::try_from(words[4]).unwrap_or(0)),
+        effective_max_fuel: (words[5] >= 0).then(|| u64::try_from(words[5]).unwrap_or(0)),
+        offending_cap_mask: u8::try_from(words[6]).unwrap_or(0),
+        offending_budget_mask: u8::try_from(words[7]).unwrap_or(0),
+        fuel_consumed: run.fuel_consumed,
+    })
+}
+
+/// Detects whether a directed Plate include graph has a cycle via `plate_linker.wasm`.
+pub fn detect_plate_cycle_with_wasm(
+    plate_linker_wasm: &[u8],
+    node_count: usize,
+    edges: &[(usize, usize)],
+) -> Result<bool, RuntimeError> {
+    let nc = i64::try_from(node_count)
+        .map_err(|_| RuntimeError::Wasmtime("node_count exceeds i64".to_owned()))?;
+    let mut flat = Vec::with_capacity(edges.len() * 2);
+    for &(u, v) in edges {
+        flat.push(
+            i64::try_from(u)
+                .map_err(|_| RuntimeError::Wasmtime("edge u exceeds i64".to_owned()))?,
+        );
+        flat.push(
+            i64::try_from(v)
+                .map_err(|_| RuntimeError::Wasmtime("edge v exceeds i64".to_owned()))?,
+        );
+    }
+    let run = run_wasm_with_prefix_and_i64_bufs(
+        plate_linker_wasm,
+        "detect_plate_cycle",
+        &[nc],
+        &[&flat],
+        OutputKind::Scalar,
+        &RunConfig::default(),
+    )?;
+    Ok(run.return_i64 != 0)
+}
+
+/// Runs capability-attenuated call-graph tree-shaking via `plate_linker.wasm::tree_shake_graph`.
+pub fn tree_shake_graph_with_wasm(
+    plate_linker_wasm: &[u8],
+    fn_count: usize,
+    local_count: usize,
+    fn_effs: &[u8],
+    edges: &[(usize, usize, Option<u8>)],
+) -> Result<SelfHostTreeShakeOutput, RuntimeError> {
+    let fc = i64::try_from(fn_count)
+        .map_err(|_| RuntimeError::Wasmtime("fn_count exceeds i64".to_owned()))?;
+    let lc = i64::try_from(local_count)
+        .map_err(|_| RuntimeError::Wasmtime("local_count exceeds i64".to_owned()))?;
+    let effs_i64: Vec<i64> = fn_effs.iter().map(|&m| i64::from(m)).collect();
+    let mut flat_edges = Vec::with_capacity(edges.len() * 3);
+    for &(u, v, allow) in edges {
+        flat_edges.push(
+            i64::try_from(u)
+                .map_err(|_| RuntimeError::Wasmtime("edge u exceeds i64".to_owned()))?,
+        );
+        flat_edges.push(
+            i64::try_from(v)
+                .map_err(|_| RuntimeError::Wasmtime("edge v exceeds i64".to_owned()))?,
+        );
+        flat_edges.push(allow.map_or(-1, i64::from));
+    }
+    let run = run_wasm_with_prefix_and_i64_bufs(
+        plate_linker_wasm,
+        "tree_shake_graph",
+        &[fc, lc],
+        &[&effs_i64, &flat_edges],
+        OutputKind::I64Buf,
+        &RunConfig::default(),
+    )?;
+    let words = run.output_i64s.ok_or_else(|| {
+        RuntimeError::Wasmtime("tree_shake_graph returned no i64 buffer".to_owned())
+    })?;
+    let expected_len = 4 + fn_count * 2;
+    if words.len() < expected_len {
+        return Err(RuntimeError::Wasmtime(format!(
+            "tree_shake_graph returned {} words, expected {expected_len}",
+            words.len()
+        )));
+    }
+    let reachable = words[4..4 + fn_count].iter().map(|&w| w != 0).collect();
+    let effective_allow = words[4 + fn_count..expected_len]
+        .iter()
+        .map(|&w| u8::try_from(w).unwrap_or(0))
+        .collect();
+    Ok(SelfHostTreeShakeOutput {
+        status: words[0],
+        reachable_dep_count: usize::try_from(words[1]).unwrap_or(0),
+        violating_fn: (words[2] >= 0).then(|| usize::try_from(words[2]).unwrap_or(0)),
+        disallowed_cap_mask: u8::try_from(words[3]).unwrap_or(0),
+        reachable,
+        effective_allow,
+        fuel_consumed: run.fuel_consumed,
+    })
+}

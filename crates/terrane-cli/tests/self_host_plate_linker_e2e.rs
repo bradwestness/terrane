@@ -1,0 +1,235 @@
+//! Stage 3B self-hosting parity test: proves `compiler/plate_linker.trn` with Z3 (89/89),
+//! verifies against `specs/compiler/plate_linker.trnspec.md`, chains `spec_parser.wasm` ->
+//! `plate_linker.wasm` across the real `specs/std/` and `specs/compiler/` policy hierarchies,
+//! verifies 100% parity with Stage-0 `terrane_spec::policy::apply_policy_ceiling`, and exercises
+//! cycle detection, module capability checks, and transitive capability-attenuated tree-shaking.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use terrane_check::check_module;
+use terrane_ir::{Effect, parse_module};
+use terrane_smt::{Z3Config, prove_module};
+use terrane_spec::{VerifyConfig, apply_policy_ceiling, parse_spec, verify_module_against_spec};
+use terrane_wasm::{
+    apply_policy_ceiling_with_wasm, check_module_caps_with_wasm, detect_plate_cycle_with_wasm,
+    emit_wasm, parse_markdown_spec_with_wasm, precompile_aot, tree_shake_graph_with_wasm,
+};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repo root")
+}
+
+fn effects_to_mask(effs: &BTreeSet<Effect>) -> u8 {
+    let mut mask = 0u8;
+    for e in effs {
+        mask |= match e {
+            Effect::Alloc => 1,
+            Effect::Io => 2,
+            Effect::Clock => 4,
+            Effect::Rng => 8,
+        };
+    }
+    mask
+}
+
+fn assert_policy_parity(
+    spec_parser_wasm: &[u8],
+    plate_linker_wasm: &[u8],
+    policy_md: &str,
+    child_md: &str,
+    label: &str,
+) {
+    let p_rust = parse_spec(policy_md).expect("stage0 policy");
+    let c_rust = parse_spec(child_md).expect("stage0 child");
+    let (eff_rust, viols_rust) = apply_policy_ceiling(&p_rust, label, &c_rust);
+
+    let p_wasm = parse_markdown_spec_with_wasm(spec_parser_wasm, policy_md)
+        .expect("wasm run policy")
+        .expect("wasm parse policy");
+    let c_wasm = parse_markdown_spec_with_wasm(spec_parser_wasm, child_md)
+        .expect("wasm run child")
+        .expect("wasm parse child");
+    let res = apply_policy_ceiling_with_wasm(
+        plate_linker_wasm,
+        &p_wasm.header_words,
+        &c_wasm.header_words,
+    )
+    .expect("wasm policy ceiling");
+
+    assert_eq!(
+        res.violation_count,
+        viols_rust.len(),
+        "violation_count mismatch on {label}"
+    );
+    assert_eq!(
+        res.effective_has_allowlist, eff_rust.capabilities.has_allowlist,
+        "has_allowlist mismatch on {label}"
+    );
+    assert_eq!(
+        res.effective_allow_mask,
+        effects_to_mask(&eff_rust.capabilities.allow),
+        "allow_mask mismatch on {label}"
+    );
+    assert_eq!(
+        res.effective_deny_mask,
+        effects_to_mask(&eff_rust.capabilities.deny),
+        "deny_mask mismatch on {label}"
+    );
+    assert_eq!(res.effective_max_wasm_bytes, eff_rust.budget.max_wasm_bytes);
+    assert_eq!(
+        res.effective_max_arena_bytes,
+        eff_rust.budget.max_arena_bytes
+    );
+    assert_eq!(res.effective_max_fuel, eff_rust.budget.max_fuel);
+}
+
+#[test]
+fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
+    let root = repo_root();
+    let linker_src =
+        fs::read_to_string(root.join("compiler/plate_linker.trn")).expect("read plate_linker");
+    let linker_spec_src = fs::read_to_string(root.join("specs/compiler/plate_linker.trnspec.md"))
+        .expect("read plate_linker spec");
+    let spec_parser_src =
+        fs::read_to_string(root.join("compiler/spec_parser.trn")).expect("read spec_parser");
+
+    let module = parse_module(&linker_src).expect("parse plate_linker");
+    assert!(check_module(&module).ok);
+    let proof = prove_module(&module, &Z3Config::default()).expect("z3");
+    assert!(proof.all_proved, "Z3 proof failed: {proof:?}");
+    assert_eq!(proof.proved, 89);
+
+    let spec = parse_spec(&linker_spec_src).expect("parse spec");
+    let verify = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(verify.passed, "spec verify failed: {:?}", verify.failures);
+
+    let linker_wasm = emit_wasm(&module).expect("emit plate_linker");
+    let aot = precompile_aot(&linker_wasm).expect("precompile aot");
+    assert!(aot.len() > 64);
+    let spec_parser_wasm =
+        emit_wasm(&parse_module(&spec_parser_src).expect("parse")).expect("emit");
+
+    // 1. Real policy -> child chains across `specs/compiler/` and `specs/std/`.
+    for (policy_rel, child_rel) in [
+        (
+            "specs/compiler/_policy.trnspec.md",
+            "specs/compiler/spec_parser.trnspec.md",
+        ),
+        (
+            "specs/compiler/_policy.trnspec.md",
+            "specs/compiler/plate_linker.trnspec.md",
+        ),
+        (
+            "specs/compiler/_policy.trnspec.md",
+            "specs/compiler/wasm_emit.trnspec.md",
+        ),
+        (
+            "specs/std/_policy.trnspec.md",
+            "specs/std/core/_policy.trnspec.md",
+        ),
+        (
+            "specs/std/core/_policy.trnspec.md",
+            "specs/std/core/parse.trnspec.md",
+        ),
+        (
+            "specs/std/alloc/_policy.trnspec.md",
+            "specs/std/alloc/heap.trnspec.md",
+        ),
+        (
+            "specs/std/sim/_policy.trnspec.md",
+            "specs/std/sim/world.trnspec.md",
+        ),
+    ] {
+        let p_md = fs::read_to_string(root.join(policy_rel)).expect("read policy");
+        let c_md = fs::read_to_string(root.join(child_rel)).expect("read child");
+        assert_policy_parity(&spec_parser_wasm, &linker_wasm, &p_md, &c_md, child_rel);
+    }
+
+    // 2. Adversarial widening child attempting to exceed ancestor capabilities and all 3 budgets.
+    let strict_policy = "# parent\n## Permissions\n- Only: `alloc`\n## Limits\n- Wasm size: <= 2 KB\n- Memory: <= 64 KB\n- Fuel: <= 5,000\n";
+    let widening_child = "# child\n## Permissions\n- Only: `alloc, io, rng`\n## Limits\n- Wasm size: <= 8 KB\n- Memory: <= 128 KB\n- Fuel: <= 20,000\n";
+    assert_policy_parity(
+        &spec_parser_wasm,
+        &linker_wasm,
+        strict_policy,
+        widening_child,
+        "widening_child",
+    );
+
+    // 3. Direct module capability check chained from `spec_parser.wasm` header.
+    let core_spec = parse_markdown_spec_with_wasm(
+        &spec_parser_wasm,
+        &fs::read_to_string(root.join("specs/std/core/parse.trnspec.md")).expect("read"),
+    )
+    .expect("run")
+    .expect("parse");
+    assert_eq!(
+        check_module_caps_with_wasm(&linker_wasm, core_spec.header_words[4], 0).expect("pure"),
+        0
+    );
+    assert_eq!(
+        check_module_caps_with_wasm(&linker_wasm, core_spec.header_words[4], 1).expect("alloc"),
+        1
+    );
+}
+
+#[test]
+fn self_hosted_plate_linker_detects_cycles_and_tree_shakes_with_attenuation() {
+    let root = repo_root();
+    let linker_src =
+        fs::read_to_string(root.join("compiler/plate_linker.trn")).expect("read plate_linker");
+    let linker_wasm = emit_wasm(&parse_module(&linker_src).expect("parse")).expect("emit");
+
+    // Real `std` meta-plate include graph (std -> core, alloc, io, time, rand, sim) is acyclic.
+    let std_edges = [
+        (0, 1),
+        (0, 2),
+        (0, 3),
+        (0, 4),
+        (0, 5),
+        (0, 6),
+        (3, 1),
+        (6, 2),
+        (6, 5),
+    ];
+    assert!(!detect_plate_cycle_with_wasm(&linker_wasm, 7, &std_edges).expect("std dag"));
+
+    // Mutual include cycle `a -> b -> a` and 3-cycle `0 -> 1 -> 2 -> 0` are detected.
+    assert!(detect_plate_cycle_with_wasm(&linker_wasm, 2, &[(0, 1), (1, 0)]).expect("2-cycle"));
+    assert!(
+        detect_plate_cycle_with_wasm(&linker_wasm, 3, &[(0, 1), (1, 2), (2, 0)]).expect("3-cycle")
+    );
+
+    // Tree-shaking + monotonic transitive attenuation:
+    // fn 0 (local) --(allow: alloc=1)--> fn 1 (pure) --(unconstrained)--> fn 2 (alloc=1) [OK]
+    // fn 3 (io=2) & fn 4 (rng=8) are unreachable and tree-shaken away.
+    let ok_shake = tree_shake_graph_with_wasm(
+        &linker_wasm,
+        5,
+        1,
+        &[1, 0, 1, 2, 8],
+        &[(0, 1, Some(1)), (1, 2, None), (3, 4, None)],
+    )
+    .expect("ok shake");
+    assert_eq!(ok_shake.status, 0);
+    assert_eq!(ok_shake.reachable_dep_count, 2);
+    assert_eq!(ok_shake.reachable, vec![true, true, true, false, false]);
+    assert_eq!(ok_shake.violating_fn, None);
+
+    // Tightening edge `(0 -> 1)` to `allow: none (0)` must transitively catch `fn 2` using `alloc`!
+    let bad_shake = tree_shake_graph_with_wasm(
+        &linker_wasm,
+        5,
+        1,
+        &[0, 0, 1, 2, 8],
+        &[(0, 1, Some(0)), (1, 2, None)],
+    )
+    .expect("bad shake");
+    assert_eq!(bad_shake.status, 1);
+    assert_eq!(bad_shake.violating_fn, Some(2));
+    assert_eq!(bad_shake.disallowed_cap_mask, 1);
+}
