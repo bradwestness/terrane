@@ -15,6 +15,9 @@ cp "$ROOT/site/styles.css" "$OUT/"
 cp "$ROOT/site/wasm-host.js" "$OUT/"
 cp "$ROOT/site/wasm-check.js" "$OUT/"
 cp "$ROOT/site/wasm-prove.js" "$OUT/"
+cp "$ROOT/site/markdown-render.js" "$OUT/"
+cp "$ROOT/site/flywheel.js" "$OUT/"
+cp "$ROOT/site/wasm-runner.js" "$OUT/"
 cp "$ROOT/site/coi-serviceworker.js" "$OUT/"
 cp "$ROOT/site/playground.js" "$OUT/"
 cp "$ROOT/site/robots.txt" "$OUT/"
@@ -42,6 +45,8 @@ cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane-cli "${CARGO_FLAGS[@]}
 "$BIN" emit "$ROOT/compiler/spec_parser.trn" -o "$OUT/wasm/spec_parser.wasm"
 "$BIN" emit "$ROOT/compiler/plate_linker.trn" -o "$OUT/wasm/plate_linker.wasm"
 "$BIN" emit "$ROOT/compiler/orchestrator.trn" -o "$OUT/wasm/orchestrator.wasm"
+"$BIN" emit "$ROOT/examples/order_fsm.trn" -o "$OUT/wasm/order_fsm.wasm"
+"$BIN" emit "$ROOT/examples/async_hedged_fetch.trn" -o "$OUT/wasm/async_hedged_fetch.wasm"
 "$BIN" emit "$ROOT/examples/hello_world.trn" -o "$OUT/wasm/hello_world.wasm"
 "$BIN" emit "$ROOT/examples/geometry.trn" -o "$OUT/wasm/geometry.wasm"
 "$BIN" emit "$ROOT/examples/caesar_cipher.trn" -o "$OUT/wasm/caesar_cipher.wasm"
@@ -51,7 +56,7 @@ cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane-cli "${CARGO_FLAGS[@]}
 "$BIN" emit "$ROOT/examples/effect_logger.trn" -o "$OUT/wasm/effect_logger.wasm"
 "$BIN" doc "$ROOT/specs" -o "$OUT/api"
 
-# Generate live preset sources JSON directly from repository .trn files
+# Generate spec-first live presets JSON directly from repository .trn.md specs and .trn modules
 python3 - "$ROOT" "$OUT/presets.json" <<'PY'
 import json, pathlib, sys
 
@@ -59,93 +64,202 @@ root = pathlib.Path(sys.argv[1])
 out_path = pathlib.Path(sys.argv[2])
 
 presets = {
-    "hello_world": {
-        "label": "hello_world.trn (Hello World + UTF-8 console!)",
-        "source": (root / "examples/hello_world.trn").read_text(encoding="utf-8"),
-        "defaultFn": "greet",
+    "order_fsm": {
+        "label": "order_fsm.trn.md — Order Fulfillment & Payment Lifecycle (FSM + Z3)",
+        "specPath": "specs/order_fsm.trn.md",
+        "modulePath": "examples/order_fsm.trn",
+        "spec": (root / "specs/order_fsm.trn.md").read_text(encoding="utf-8"),
+        "source": (root / "examples/order_fsm.trn").read_text(encoding="utf-8"),
+        "bugKind": "z3",
+        "bugTitle": "Agent accidentally allowed cancelling a Shipped order",
+        "bugExplanation": "The spec's contract guarantees `tag(state) >= 3 => result < 0`: terminal orders (Shipped, Cancelled, Refunded) can never transition. Suppose an agent adds a buggy shortcut allowing `Shipped -> Cancelled`. Click 'Prove Live with Z3' to watch Z3 refute it with the exact failing state & event—without reading `.trn`.",
+        "buggySource": """(module examples/order_fsm
+  (enum OrderState
+    (variant Pending)
+    (variant Authorized)
+    (variant Captured)
+    (variant Shipped)
+    (variant Cancelled)
+    (variant Refunded))
+
+  (enum OrderEvent
+    (variant Authorize)
+    (variant Capture)
+    (variant Ship)
+    (variant Cancel)
+    (variant Refund))
+
+  (fn apply_event_code
+    (params (val state OrderState) (val event OrderEvent))
+    (eff)
+    (ens (or (lt (tag state) 3) (lt result 0)))
+    (ret i64)
+    (body
+      (match state
+        (case (Pending)
+          (match event
+            (case (Authorize) (ret 1))
+            (case (Cancel) (ret 4))
+            (case _ (ret -2))))
+        (case (Authorized)
+          (match event
+            (case (Capture) (ret 2))
+            (case (Cancel) (ret 4))
+            (case _ (ret -2))))
+        (case (Captured)
+          (match event
+            (case (Ship) (ret 3))
+            (case (Refund) (ret 5))
+            (case _ (ret -2))))
+        (case (Shipped)
+          (match event
+            (case (Cancel) (ret 4))
+            (case _ (ret -1))))
+        (case (Cancelled) (ret -1))
+        (case (Refunded) (ret -1))))))
+""",
+        "defaultFn": "apply_event_code",
         "mode": "scalar",
         "defaultText": "",
-        "defaultArgs": "3",
+        "defaultArgs": "0, 0",
+        "argHint": "state: 0=Pending, 1=Authorized, 2=Captured, 3=Shipped, 4=Cancelled, 5=Refunded · event: 0=Authorize, 1=Capture, 2=Ship, 3=Cancel, 4=Refund (try 3, 3 for Shipped+Cancel -> -1)",
+    },
+    "async_hedged_fetch": {
+        "label": "async_hedged_fetch.trn.md — Hedged Multi-Region RPC & Timeout Cancellation (async)",
+        "specPath": "specs/async_hedged_fetch.trn.md",
+        "modulePath": "examples/async_hedged_fetch.trn",
+        "spec": (root / "specs/async_hedged_fetch.trn.md").read_text(encoding="utf-8"),
+        "source": (root / "examples/async_hedged_fetch.trn").read_text(encoding="utf-8"),
+        "bugKind": "z3",
+        "bugTitle": "Agent violated timeout SLA postcondition & slept negative ms",
+        "bugExplanation": "The spec requires `fetch_with_timeout` to return either `payload` or `TIMEOUT_CODE (-1)` and forbids negative sleep durations. Click 'Prove Live with Z3' to watch Z3 catch both violations with concrete counterexamples.",
+        "buggySource": """(module examples/async_hedged_fetch
+  (const TIMEOUT_CODE i64 -1)
+
+  (fn fetch_with_timeout
+    (params (val latency_ms i64) (val timeout_ms i64) (val payload i64))
+    (eff async)
+    (req (and (ge latency_ms 0) (le latency_ms 500) (ge timeout_ms 0) (le timeout_ms 500) (ge payload 0)))
+    (ens (or (eq result payload) (eq result TIMEOUT_CODE)))
+    (ret i64)
+    (body
+      (do (host async.sleep_ms (sub latency_ms timeout_ms)))
+      (ret (add payload 1)))))
+""",
+        "defaultFn": "hedged_request",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "20, 40, 15, 250",
+        "argHint": "hedged_request(base_ms, jitter_ms, hedge_delay_ms, timeout_ms) -> 101=Primary, 202=Backup, -1=Timeout (change Seed to test deterministic replay!)",
+    },
+    "caesar_cipher": {
+        "label": "caesar_cipher.trn.md — Bounds-Proved UTF-8 Text Processor (alloc)",
+        "specPath": "specs/caesar_cipher.trn.md",
+        "modulePath": "examples/caesar_cipher.trn",
+        "spec": (root / "specs/caesar_cipher.trn.md").read_text(encoding="utf-8"),
+        "source": (root / "examples/caesar_cipher.trn").read_text(encoding="utf-8"),
+        "bugKind": "z3",
+        "bugTitle": "Agent introduced an off-by-one buffer read",
+        "bugExplanation": "An off-by-one loop condition (`le i n` instead of `lt i n`) reads past the end of `src`. Watch Z3 prove the out-of-bounds access with a concrete `buf_bounds` counterexample before a single byte of `.wasm` ships.",
+        "buggySource": """(module caesar_cipher
+  (fn shift_ascii
+    (params (ref src bytes) (val shift i64))
+    (eff alloc)
+    (req (and (ge shift 0) (le shift 25)))
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let out (alloc_bytes n))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (le i n)
+        (let b (load_u8 src i))
+        (store_u8 out i b)
+        (set i (add i 1)))
+      (ret out))))
+""",
+        "defaultFn": "shift_ascii",
+        "mode": "bytes_i64",
+        "defaultText": "Hello, Terrane! Verified in your browser.",
+        "defaultArgs": "13",
+        "argHint": "shift_ascii(text, shift) rotates ASCII letters by 0..25 with Z3-proved zero out-of-bounds reads",
     },
     "geometry": {
-        "label": "geometry.trn (structs, memory.copy & memory.grow!)",
+        "label": "geometry.trn.md — Bounding Boxes, Structs & Growable Arenas (alloc)",
+        "specPath": "specs/geometry.trn.md",
+        "modulePath": "examples/geometry.trn",
+        "spec": (root / "specs/geometry.trn.md").read_text(encoding="utf-8"),
         "source": (root / "examples/geometry.trn").read_text(encoding="utf-8"),
+        "bugKind": "checker",
+        "bugTitle": "Agent omitted `alloc` capability when constructing structs",
+        "bugExplanation": "Zero ambient authority: allocating structs or linear-memory buffers without declaring `alloc` in `(eff ...)` is statically rejected by `ir_checker.wasm` before `.wasm` emission.",
+        "buggySource": """(module geometry
+  (struct Point (field x i64) (field y i64))
+  (fn rect_right_edge
+    (params (val x i64) (val y i64) (val w i64) (val h i64))
+    (eff)
+    (ret i64)
+    (body
+      (let p (new Point x y))
+      (ret (add (get p x) w)))))
+""",
         "defaultFn": "rect_right_edge",
         "mode": "scalar",
         "defaultText": "",
         "defaultArgs": "10, 5, 25, 12",
+        "argHint": "rect_right_edge(x, y, w, h) allocates typed Point/Rect structs in linear memory and computes right edge x + w",
     },
-    "caesar_cipher": {
-        "label": "caesar_cipher.trn (UTF-8 Caesar/ROT13 cipher)",
-        "source": (root / "examples/caesar_cipher.trn").read_text(encoding="utf-8"),
-        "defaultFn": "shift_ascii",
-        "mode": "bytes_i64",
-        "defaultText": "Hello, Terrane! Compiled to Wasm live in your browser.",
-        "defaultArgs": "13",
-    },
-    "byte_scan": {
-        "label": "byte_scan.trn (ASCII uppercase + paren count)",
-        "source": (root / "examples/byte_scan.trn").read_text(encoding="utf-8"),
-        "defaultFn": "ascii_upper",
-        "mode": "bytes",
-        "defaultText": "Hello, Terrane! ; comments ignored",
-        "defaultArgs": "",
-    },
-    "effect_logger": {
-        "label": "effect_logger.trn (deterministic clock + rng + io)",
-        "source": (root / "examples/effect_logger.trn").read_text(encoding="utf-8"),
-        "defaultFn": "emit_sample",
+    "hello_world": {
+        "label": "hello_world.trn.md — Least-Privilege UTF-8 Console Logger (Only: io)",
+        "specPath": "specs/hello_world.trn.md",
+        "modulePath": "examples/hello_world.trn",
+        "spec": (root / "specs/hello_world.trn.md").read_text(encoding="utf-8"),
+        "source": (root / "examples/hello_world.trn").read_text(encoding="utf-8"),
+        "bugKind": "checker",
+        "bugTitle": "Agent tried to sneak an undeclared `alloc` + unresolved `?todo` hole",
+        "bugExplanation": "The spec restricts permissions to `Only: io`. Watch `ir_checker.wasm` immediately block `.wasm` emission when the agent tries to allocate memory without declaring `alloc` or leaves an unresolved hole.",
+        "buggySource": """(module hello_world
+  (fn greet
+    (params (val times i64))
+    (eff io)
+    (req (and (ge times 1) (le times 10)))
+    (ens (eq result times))
+    (ret i64)
+    (body
+      (let secret (alloc 64))
+      (ret (hole ?todo)))))
+""",
+        "defaultFn": "greet",
         "mode": "scalar",
         "defaultText": "",
         "defaultArgs": "3",
-    },
-    "ring_math": {
-        "label": "ring_math.trn (Z3-proved clamp_add)",
-        "source": (root / "examples/ring_math.trn").read_text(encoding="utf-8"),
-        "defaultFn": "clamp_add",
-        "mode": "scalar",
-        "defaultText": "",
-        "defaultArgs": "7, 8, 10",
-    },
-    "arena_sum": {
-        "label": "arena_sum.trn (linear-memory arena sum)",
-        "source": (root / "examples/arena_sum.trn").read_text(encoding="utf-8"),
-        "defaultFn": "fill_and_sum",
-        "mode": "scalar",
-        "defaultText": "",
-        "defaultArgs": "100",
+        "argHint": "greet(times) writes static UTF-8 data to stdout 1..10 times with zero heap allocation",
     },
     "sexpr_lexer": {
-        "label": "sexpr_lexer.trn (self-compile the lexer!)",
+        "label": "compiler/sexpr_lexer.trn.md — Self-Compile Terrane's Own Lexer!",
+        "specPath": "specs/compiler/sexpr_lexer.trn.md",
+        "modulePath": "compiler/sexpr_lexer.trn",
+        "spec": (root / "specs/compiler/sexpr_lexer.trn.md").read_text(encoding="utf-8"),
         "source": (root / "compiler/sexpr_lexer.trn").read_text(encoding="utf-8"),
+        "bugKind": "z3",
+        "bugTitle": "Agent broke `pack_span` bit-packing contract",
+        "bugExplanation": "Even Terrane's own self-hosted compiler passes are governed by `.trn.md` specs. If an agent breaks `pack_span`'s contract, Z3 catches it immediately.",
+        "buggySource": """(module compiler/sexpr_lexer
+  (fn pack_span
+    (params (val start i64) (val length i64))
+    (eff)
+    (req (and (ge start 0) (ge length 0)))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (ret (sub 0 start)))))
+""",
         "defaultFn": "pack_span",
         "mode": "scalar",
         "defaultText": "",
         "defaultArgs": "10, 4",
-    },
-    "buggy_proof": {
-        "label": "buggy_proof.trn (caught live by Z3-in-Wasm!)",
-        "source": "; Click 'Prove with Z3 (Wasm)' above to watch Z3 find live counterexamples (x=-1, b=0)!\n(module demo/buggy_proof\n  (fn bad_abs\n    (params (val x i64))\n    (eff)\n    (ens (ge result 0))\n    (ret i64)\n    (body (ret x)))\n\n  (fn unsafe_div\n    (params (val a i64) (val b i64))\n    (eff)\n    (ret i64)\n    (body (ret (div a b)))))\n",
-        "defaultFn": "bad_abs",
-        "mode": "scalar",
-        "defaultText": "",
-        "defaultArgs": "-5",
-    },
-    "capability_error": {
-        "label": "capability_error.trn (caught live by ir_checker!)",
-        "source": "; Try adding `alloc` to `(eff)` below and watch ir_checker.wasm clear the error!\n(module demo/escape\n  (fn sneaky_alloc\n    (params (val n i64))\n    (eff)\n    (ret i64)\n    (body\n      (let buf (alloc n))\n      (break)\n      (ret (hole ?todo)))))\n",
-        "defaultFn": "",
-        "mode": "scalar",
-        "defaultText": "",
-        "defaultArgs": "",
-    },
-    "syntax_error": {
-        "label": "syntax_error.trn (caught live by sexpr_parser!)",
-        "source": "; Try closing the paren! sexpr_parser.wasm catches unclosed lists with exact line:col\n(module broken\n  (fn demo\n    (params (val x i64))\n    (eff)\n    (ret i64)\n    (body (ret (add x 1)))\n",
-        "defaultFn": "",
-        "mode": "scalar",
-        "defaultText": "",
-        "defaultArgs": "",
+        "argHint": "pack_span(offset, length) packs a token byte span into a single 64-bit word",
     },
 }
 
