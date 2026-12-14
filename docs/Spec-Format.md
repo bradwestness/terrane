@@ -48,6 +48,32 @@ Key readability conveniences in `.trnspec.md`:
 - Human byte units (`B`, `KB`, `MB`) and comma/underscore-formatted numbers (`60,000`).
 - Standard Markdown tables under `### Examples` and readable ranges (`0..=1024` or `from 0 to 1024`) under `### Fuzz`.
 
+### Rich Typed `### Examples` Tables
+
+Markdown `### Examples` tables support quote- and escape-aware cells across every Terrane value type, plus optional `seed` and `stdout` columns for deterministic side-effectful functions:
+
+| Type | Cell Syntax | Examples |
+| :--- | :--- | :--- |
+| `int` / `i32` / `i64` | Decimal or `0x`/`-0x` hex (with `_`/`,` separators) | `42`, `-10`, `0xFFFF_FFFF` |
+| `bool` | Boolean literal | `true`, `false` |
+| `bytes` | UTF-8 string (`"..."`) or raw bytes (`b"..."`) with `\n`, `\r`, `\t`, `\0`, `\"`, `\|`, `\xNN` | `"Hello, Terrane!\n"`, `"a|b"`, `b"\xFF\xFE"` |
+| `buf` | Bracketed `i64` array | `[]`, `[10, 20, 0x0A]` |
+| `enum` (unit or payload) | Variant name or `Variant(args...)` | `Pending`, `Applied(Authorized)`, `Ok(7)`, `Err(2)` |
+| `struct` | Named or anonymous record | `Point { x: 1, y: 2 }`, `{ x: 0, y: 0 }` |
+| `unit` | Unit literal | `unit` |
+| Special columns | Optional `seed` (virtual RNG/clock seed) and `stdout` (exact UTF-8 output) | `\| times \| returns \| stdout \|` |
+
+```markdown
+## `step_order(state: OrderState, event: OrderEvent) -> TransitionResult`
+- Returns: `tag(state) >= 3 => is(result, Rejected)`
+
+### Examples
+| state | event | returns |
+| --- | --- | --- |
+| Pending | Authorize | Applied(Authorized) |
+| Shipped | Cancel | Rejected(1) |
+```
+
 ---
 
 ## Dialect 2: Compact DSL (`.trnspec`)

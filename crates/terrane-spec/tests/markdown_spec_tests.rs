@@ -191,3 +191,110 @@ fn markdown_spec_handles_colon_directives_and_rejects_typos_and_unclosed_fences(
 ";
     assert!(parse_spec(bullet_in_examples).is_err());
 }
+
+#[test]
+fn markdown_spec_verifies_rich_typed_tables_structs_enums_bufs_bytes_seed_stdout() {
+    let md = r#"
+# rich_demo
+
+## Permissions
+- Only: `alloc, io, rng`
+
+## Limits
+- Wasm size: <= 4 KB
+- Memory: <= 16 KB
+- Fuel: <= 10,000
+
+## `shift_pt(p: Point, dx: int, dy: int) -> Point`
+### Examples
+| p | dx | dy | returns |
+| --- | --- | --- | --- |
+| Point { x: 1, y: 2 } | 3 | 4 | Point { x: 4, y: 6 } |
+| { y: 10, x: -5 } | 5 | -10 | { x: 0, y: 0 } |
+
+## `sum_buf(xs: buf) -> int`
+### Examples
+| xs | returns |
+| --- | --- |
+| [] | 0 |
+| [10, 20, 0x0A] | 40 |
+
+## `classify(n: int) -> Outcome`
+### Examples
+| n | returns |
+| --- | --- |
+| 0 | Empty |
+| 7 | Value(7) |
+
+## `emit_tag(prefix: bytes) -> int`
+### Examples
+| seed | prefix | returns | stdout |
+| --- | --- | --- | --- |
+| 42 | "a|b:" | 4 | "a|b:" |
+"#;
+
+    let trn = r"(module rich_demo
+      (struct Point (field x i64) (field y i64))
+      (enum Outcome (variant Empty) (variant Value i64))
+
+      (fn shift_pt
+        (params (ref p Point) (val dx i64) (val dy i64))
+        (eff alloc)
+        (ret Point)
+        (body (ret (new Point (add (get p x) dx) (add (get p y) dy)))))
+
+      (fn sum_buf
+        (params (ref xs buf))
+        (eff)
+        (ret i64)
+        (body
+          (let n (len xs))
+          (let_mut i 0)
+          (let_mut acc 0)
+          (while
+            (inv (and (ge i 0) (le i n)))
+            (lt i n)
+            (set acc (add acc (load xs i)))
+            (set i (add i 1)))
+          (ret acc)))
+
+      (fn classify
+        (params (val n i64))
+        (eff alloc)
+        (ret Outcome)
+        (body
+          (if (eq n 0)
+            (then (ret (make Outcome Empty)))
+            (else (ret (make Outcome Value n))))))
+
+      (fn emit_tag
+        (params (ref prefix bytes))
+        (eff io rng)
+        (ret i64)
+        (body
+          (let _r (host rng.next_i64))
+          (do (host io.write_bytes prefix))
+          (ret (len prefix)))))";
+
+    let spec = parse_spec(md).expect("parse rich markdown spec");
+    let module = parse_module(trn).expect("parse rich module");
+    let report = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(report.passed, "expected rich spec to pass: {report:#?}");
+    assert_eq!(report.scenarios_passed, 7);
+
+    // Wrong stdout or wrong enum payload must fail cleanly with a scenario diagnostic.
+    let bad_stdout_md = md.replace(
+        "| 42 | \"a|b:\" | 4 | \"a|b:\" |",
+        "| 42 | \"a|b:\" | 4 | \"nope\" |",
+    );
+    let bad_spec = parse_spec(&bad_stdout_md).expect("parse bad stdout spec");
+    let bad_rep = verify_module_against_spec(&bad_spec, &module, &VerifyConfig::default());
+    assert!(!bad_rep.passed);
+    assert!(
+        bad_rep
+            .failures
+            .iter()
+            .any(|f| f.stage == "scenario" && f.message.contains("stdout")),
+        "expected stdout mismatch failure, got: {bad_rep:#?}"
+    );
+}

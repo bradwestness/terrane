@@ -12,6 +12,7 @@ mod linker_rewrite;
 pub mod markdown;
 mod markdown_helpers;
 mod markdown_scenarios;
+mod markdown_values;
 pub mod parser;
 pub mod plate;
 pub mod policy;

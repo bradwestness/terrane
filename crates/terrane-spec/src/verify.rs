@@ -174,7 +174,13 @@ pub fn verify_module_against_spec(
     }
 
     // 6. Deterministic scenarios, seeded properties & fuel/arena budgets.
-    let metrics = run_all_scenarios(spec, &wasm, cfg.property_seed, &mut failures);
+    let metrics = run_all_scenarios(
+        spec,
+        &effective_module,
+        &wasm,
+        cfg.property_seed,
+        &mut failures,
+    );
 
     VerifyReport {
         spec: spec.name.clone(),

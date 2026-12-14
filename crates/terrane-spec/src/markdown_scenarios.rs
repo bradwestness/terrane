@@ -1,11 +1,28 @@
 //! Markdown example table and `### Fuzz` scenario parsers for `.trnspec.md`.
 
-use crate::ast::{ExportSpec, PropertyScenario, Scenario};
+use crate::ast::{ExportSpec, PropertyScenario, Scenario, TypedCallScenario};
 use crate::expr_parser::parse_inline_expr;
 use crate::markdown::is_valid_ident;
 use crate::markdown_helpers::{extract_code_or_rest, md_err, parse_u64_num};
+use crate::markdown_values::{
+    parse_int_literal, parse_stdout_cell, parse_typed_val, split_table_cells,
+};
 use crate::parser::SpecParseError;
 use terrane_ir::Expr;
+use terrane_wasm::TypedVal;
+
+#[derive(Debug, Clone)]
+pub(crate) enum TableCol {
+    Param(usize),
+    Seed,
+    Returns,
+    Stdout,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TableSchema {
+    pub(crate) columns: Vec<TableCol>,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct FuzzHeader {
@@ -19,92 +36,138 @@ pub(crate) fn parse_table_header(
     line: &str,
     line_no: usize,
     exp: &ExportSpec,
-) -> Result<(), SpecParseError> {
-    let cols = split_table_cells(line);
-    let expected_len = exp.params.len() + 1;
-    if cols.len() != expected_len {
-        return Err(md_err(
-            line_no,
-            format!(
-                "example table for '{}' must have {} columns ({:?} + returns), found {}",
-                exp.name,
-                expected_len,
-                exp.params
-                    .iter()
-                    .map(|p| p.name.as_str())
-                    .collect::<Vec<_>>(),
-                cols.len()
-            ),
-        ));
-    }
-    for (col, param) in cols.iter().zip(exp.params.iter()) {
-        if col.trim().trim_matches('`') != param.name {
+) -> Result<TableSchema, SpecParseError> {
+    let cols = split_table_cells(line, line_no)?;
+    let mut columns = Vec::with_capacity(cols.len());
+    let mut next_param = 0usize;
+    let mut has_seed = false;
+    let mut has_returns = false;
+    let mut has_stdout = false;
+
+    for raw_col in &cols {
+        let name = raw_col.trim().trim_matches('`');
+        if name.eq_ignore_ascii_case("returns") || name.eq_ignore_ascii_case("result") {
+            if has_returns {
+                return Err(md_err(
+                    line_no,
+                    "duplicate 'returns'/'result' column in example table",
+                ));
+            }
+            has_returns = true;
+            columns.push(TableCol::Returns);
+        } else if name.eq_ignore_ascii_case("stdout") {
+            if has_stdout {
+                return Err(md_err(
+                    line_no,
+                    "duplicate 'stdout' column in example table",
+                ));
+            }
+            has_stdout = true;
+            columns.push(TableCol::Stdout);
+        } else if name.eq_ignore_ascii_case("seed")
+            && !exp
+                .params
+                .iter()
+                .any(|p| p.name.eq_ignore_ascii_case("seed"))
+        {
+            if has_seed {
+                return Err(md_err(line_no, "duplicate 'seed' column in example table"));
+            }
+            has_seed = true;
+            columns.push(TableCol::Seed);
+        } else if let Some(param) = exp.params.get(next_param)
+            && param.name == name
+        {
+            columns.push(TableCol::Param(next_param));
+            next_param += 1;
+        } else {
             return Err(md_err(
                 line_no,
                 format!(
-                    "example table column '{col}' does not match parameter '{}'",
-                    param.name
+                    "example table column '{name}' does not match expected parameter for '{}'",
+                    exp.name
                 ),
             ));
         }
     }
-    let last = cols[exp.params.len()].trim().trim_matches('`');
-    if !last.eq_ignore_ascii_case("returns") && !last.eq_ignore_ascii_case("result") {
+
+    if next_param != exp.params.len() {
         return Err(md_err(
             line_no,
-            format!("last example table column must be 'returns' or 'result', got '{last}'"),
+            format!(
+                "example table for '{}' is missing parameter(s): {:?}",
+                exp.name,
+                exp.params[next_param..]
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>()
+            ),
         ));
     }
-    Ok(())
+    if !has_returns && !has_stdout {
+        return Err(md_err(
+            line_no,
+            format!(
+                "example table for '{}' must include a 'returns'/'result' or 'stdout' column",
+                exp.name
+            ),
+        ));
+    }
+    Ok(TableSchema { columns })
 }
 
 pub(crate) fn parse_table_row(
     line: &str,
     line_no: usize,
     exp: &ExportSpec,
+    schema: &TableSchema,
 ) -> Result<Scenario, SpecParseError> {
-    let cols = split_table_cells(line);
-    if cols.len() != exp.params.len() + 1 {
+    let cols = split_table_cells(line, line_no)?;
+    if cols.len() != schema.columns.len() {
         return Err(md_err(
             line_no,
             format!(
                 "example row for '{}' has {} column(s), expected {}",
                 exp.name,
                 cols.len(),
-                exp.params.len() + 1
+                schema.columns.len()
             ),
         ));
     }
-    let mut args = Vec::with_capacity(exp.params.len());
-    for cell in &cols[..exp.params.len()] {
-        args.push(parse_i64_cell(cell, line_no)?);
+    let mut args: Vec<TypedVal> = vec![TypedVal::Unit; exp.params.len()];
+    let mut expected_return = None;
+    let mut expected_stdout = None;
+    let mut seed = None;
+
+    for (cell, kind) in cols.iter().zip(schema.columns.iter()) {
+        match *kind {
+            TableCol::Param(idx) => {
+                args[idx] = parse_typed_val(cell, line_no)?;
+            }
+            TableCol::Seed => {
+                seed = Some(parse_u64_num(cell.trim().trim_matches('`'), line_no)?);
+            }
+            TableCol::Returns => {
+                expected_return = Some(parse_typed_val(cell, line_no)?);
+            }
+            TableCol::Stdout => {
+                expected_stdout = Some(parse_stdout_cell(cell, line_no)?);
+            }
+        }
     }
-    let expected = parse_i64_cell(&cols[exp.params.len()], line_no)?;
-    Ok(Scenario::AssertEq {
+
+    Ok(Scenario::TypedCall(TypedCallScenario {
         callee: exp.name.clone(),
         args,
-        expected,
-    })
-}
-
-fn split_table_cells(line: &str) -> Vec<String> {
-    line.trim()
-        .trim_matches('|')
-        .split('|')
-        .map(|c| c.trim().to_owned())
-        .collect()
+        expected_return,
+        expected_stdout,
+        seed,
+    }))
 }
 
 fn parse_i64_cell(raw: &str, line_no: usize) -> Result<i64, SpecParseError> {
-    let digits: String = raw
-        .trim()
-        .trim_matches('`')
-        .chars()
-        .filter(|&c| c != '_' && c != ',')
-        .collect();
-    digits
-        .parse::<i64>()
-        .map_err(|_| md_err(line_no, format!("invalid integer '{raw}' in example table")))
+    parse_int_literal(raw)
+        .ok_or_else(|| md_err(line_no, format!("invalid integer '{raw}' in example table")))
 }
 
 pub(crate) fn parse_fuzz_heading(

@@ -13,6 +13,14 @@ Hardened tagged sum types (`OptionI64` and `ResultI64`) with exhaustive `match` 
 ## `checked_div(a: int, b: int) -> ResultI64`
 - Returns: `b == 0 => is(result, Err)`
 
+### Examples
+| a | b | returns |
+| --- | --- | --- |
+| 42 | 6 | Ok(7) |
+| 100 | 0 | Err(1) |
+| -9223372036854775808 | -1 | Err(2) |
+| -15 | 3 | Ok(-5) |
+
 ## `checked_div_or_neg_err(a: int, b: int) -> int`
 
 ### Examples
