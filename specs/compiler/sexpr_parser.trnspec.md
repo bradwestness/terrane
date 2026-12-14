@@ -1,7 +1,7 @@
-# sexpr_parser
+# compiler/sexpr_parser
 
 Stage 1B self-hosted component: iterative, zero-recursion S-expression tree parser
-consuming the packed token buffer from `sexpr_lexer` and emitting a flat-arena AST
+consuming the packed token buffer from `compiler/sexpr_lexer` and emitting a flat-arena AST
 buffer, proved 100% bounds-safe by Z3.
 
 ## Permissions

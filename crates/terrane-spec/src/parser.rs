@@ -116,7 +116,13 @@ impl Parser {
 
     fn parse_spec(&mut self) -> Result<Spec, SpecParseError> {
         self.expect_keyword("spec")?;
-        let (name, _) = self.expect_ident("spec name")?;
+        let (mut name, _) = self.expect_ident("spec name")?;
+        while self.peek().kind == TokenKind::Slash {
+            self.bump();
+            let (seg, _) = self.expect_ident("namespace segment")?;
+            name.push('/');
+            name.push_str(&seg);
+        }
         let version = if matches!(self.peek().kind, TokenKind::Ident(_)) {
             self.expect_ident("spec version")?.0
         } else {

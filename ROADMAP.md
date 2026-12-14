@@ -10,9 +10,6 @@ Forward-looking priorities for **Terrane** on the path to component-by-component
 
 ## Next
 - **Component-model package composition & OCI distribution:** Compose pre-verified `.trnspec` + `.wasm` Component packages (zero diamond-dependency conflicts, polyglot WIT interop) and fetch hash-pinned components from standard OCI registries (`ghcr.io` / `wkg`).
-- **Stage 1 self-hosting — first Terrane-written compiler passes:**
-  - Rewrite the S-expr lexer & canonical parser in Terrane (`terrane-parse.wasm`) and hot-swap it into the Rust host via the Wasm Component Model.
-  - Rewrite the BLAKE3 / AST graph canonicalizer and type/effect checker in Terrane (`terrane-check.wasm`).
 - **Bit-vector & overflow proof mode:** Optional 64-bit signed/unsigned bit-vector (`(_ BitVec 64)`) SMT encoding alongside integer arithmetic to prove wrap/overflow freedom statically.
 - **Deterministic multi-seed simulator (`terrane sim`):** Built-in seeded property fuzzing and fault injection over virtualized WASI capabilities with minimal trace shrinking.
 

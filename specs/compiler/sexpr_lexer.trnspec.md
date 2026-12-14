@@ -1,4 +1,4 @@
-# sexpr_lexer
+# compiler/sexpr_lexer
 
 Stage 1A self-hosted component: tokenizes UTF-8 Terrane S-expression source bytes into
 a packed linear-memory `buf` of `(meta, span)` token pairs, proved 100% bounds-safe by Z3.
