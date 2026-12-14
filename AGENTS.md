@@ -27,6 +27,7 @@ Guidance for AI agents and contributors working in this repository.
 4. **Deterministic semantics & testing:** Content hashes (BLAKE3), Wasm binary emission, fuel counts, virtual host capabilities, and SMT verification queries must be 100% deterministic across runs.
 5. **Structured machine-actionable diagnostics:** Every compiler error, typed hole, and SMT counterexample must serialize cleanly to stable JSON for agent/MCP consumption.
 6. **Self-hosting readiness:** Keep the core Terrane IR minimal, orthogonal, and free of syntax sugar so future compiler passes can be rewritten in Terrane itself and hot-swapped as Wasm components.
+7. **Spec-first workflow (`.trnspec.md` before `.trn`):** Whenever adding or changing observable behavior of a Terrane module, **update its `.trnspec.md` specification first** (contracts, capabilities, budgets, examples/scenarios) before editing `.trn`. If `.trnspec.md` cannot yet express a behavioral contract (e.g., `bytes`/string inputs, enum values, or multi-pass fixture scenarios), **explicitly flag that spec-language gap to the user before editing `.trn`** rather than silently relying on out-of-band Rust tests.
 
 ## Convergent Adversarial Review (`review-loop`)
 

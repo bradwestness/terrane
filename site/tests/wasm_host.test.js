@@ -168,7 +168,7 @@ Deno.test("Stage 1C ir_checker.wasm checks itself and catches capability/loop/ho
       JSON.stringify(selfRun.check?.diagnostics)
     }`,
   );
-  assertEquals(selfRun.check.fnCount, 19, "ir_checker has 19 functions");
+  assertEquals(selfRun.check.fnCount, 21, "ir_checker has 21 functions");
   assertEquals(selfRun.check.effects.join(","), "alloc");
   assert(formatCheckReport(selfRun.check).includes("OK (0 diagnostics)"));
 
@@ -346,13 +346,41 @@ Deno.test("Stage 2A wasm_emit.wasm compiles caesar_cipher.trn live and reaches S
   );
   assertEquals(growRes.returnValue, 2097152n);
   assert(growRes.arenaBytesUsed >= 2097152, "arena must grow past 2 MiB");
+
+  // 5. Live-compile order_fsm.trn (unit enums, payload enum, nested exhaustive match) in V8
+  const fsmSrc = await Deno.readTextFile(
+    new URL("examples/order_fsm.trn", REPO),
+  );
+  const compiledFsm = await compileSourceWithWasm(
+    lexer.mod,
+    parser.mod,
+    checker.mod,
+    emitter.mod,
+    fsmSrc,
+  );
+  assert(
+    compiledFsm.ok && compiledFsm.emitted,
+    "order_fsm must compile cleanly in V8",
+  );
+  const fsmOk = await runScalarWasm(
+    compiledFsm.emitted.mod,
+    "apply_event_code",
+    [0, 0],
+  );
+  assertEquals(fsmOk.returnValue, 1n);
+  const fsmTerm = await runScalarWasm(
+    compiledFsm.emitted.mod,
+    "apply_event_code",
+    [3, 4],
+  );
+  assertEquals(fsmTerm.returnValue, -1n);
 });
 
 Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models in V8", async () => {
   const lexer = await loadCompiled("sexpr_lexer");
   const parser = await loadCompiled("sexpr_parser");
   const vcgen = await loadCompiled("smt_vcgen");
-  assert(vcgen.bytes <= 28672, `smt_vcgen.wasm exceeds 28 KB: ${vcgen.bytes}`);
+  assert(vcgen.bytes <= 36864, `smt_vcgen.wasm exceeds 36 KB: ${vcgen.bytes}`);
 
   const helloSrc = await Deno.readTextFile(
     new URL("examples/hello_world.trn", REPO),
@@ -400,6 +428,18 @@ Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models i
     geomVcs.queries.some((q) => q.kind === "copy_bytes_bounds"),
     "geometry includes copy_bytes_bounds obligations",
   );
+
+  const fsmSrc = await Deno.readTextFile(
+    new URL("examples/order_fsm.trn", REPO),
+  );
+  const fsmVcs = await generateVcsWithWasm(
+    lexer.mod,
+    parser.mod,
+    vcgen.mod,
+    fsmSrc,
+  );
+  assert(fsmVcs.ok, "order_fsm vcgen must succeed");
+  assertEquals(fsmVcs.queries.length, 19, "order_fsm has 19 SMT obligations");
 
   const parsedModel = parseZ3Model("((p_x (- 1)) (p_b 0))", [
     ["x", "p_x"],

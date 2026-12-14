@@ -58,6 +58,8 @@ fn self_hosted_checker_proves_and_matches_stage0_on_every_trn_including_itself()
         "examples/arena_sum.trn",
         "examples/effect_logger.trn",
         "examples/byte_scan.trn",
+        "examples/order_fsm.trn",
+        "std/alloc/result.trn",
         "compiler/sexpr_lexer.trn",
         "compiler/sexpr_parser.trn",
         "compiler/ir_checker.trn",
@@ -114,10 +116,15 @@ fn self_hosted_checker_catches_capabilities_loops_holes_and_structure_errors() {
     )
     .expect("emit checker");
 
-    let cases: [(&str, &str, SelfHostDiagCode); 9] = [
+    let cases: [(&str, &str, SelfHostDiagCode); 10] = [
         (
             "undeclared alloc",
             "(module bad (fn f (params (val n i64)) (eff) (ret i64) (body (let a (alloc n)) (ret 0))))",
+            SelfHostDiagCode::EMissingEffect,
+        ),
+        (
+            "undeclared alloc for payload enum",
+            "(module bad (enum Opt (variant Some i64) (variant None)) (fn f (params (val x i64)) (eff) (ret Opt) (body (ret (make Opt Some x)))))",
             SelfHostDiagCode::EMissingEffect,
         ),
         (
