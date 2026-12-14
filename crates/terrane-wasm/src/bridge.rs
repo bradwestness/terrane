@@ -46,6 +46,55 @@ pub fn run_wasm_with_bytes(
     output_kind: OutputKind,
     run_cfg: &RunConfig,
 ) -> Result<BytesRunResult, RuntimeError> {
+    let elem_len = u32::try_from(input_bytes.len())
+        .map_err(|_| RuntimeError::Wasmtime("input byte slice exceeds u32 length".to_owned()))?;
+    run_wasm_with_raw_buf(
+        wasm_bytes,
+        fn_name,
+        input_bytes,
+        elem_len,
+        extra_args,
+        output_kind,
+        run_cfg,
+    )
+}
+
+/// Copies `input_i64s` into the Wasm module's linear-memory arena as a packed `buf` handle,
+/// invokes `fn_name(buf_handle, extra_args...)`, and decodes the output according to `output_kind`.
+pub fn run_wasm_with_i64s(
+    wasm_bytes: &[u8],
+    fn_name: &str,
+    input_i64s: &[i64],
+    extra_args: &[i64],
+    output_kind: OutputKind,
+    run_cfg: &RunConfig,
+) -> Result<BytesRunResult, RuntimeError> {
+    let elem_len = u32::try_from(input_i64s.len())
+        .map_err(|_| RuntimeError::Wasmtime("input i64 slice exceeds u32 length".to_owned()))?;
+    let mut raw = Vec::with_capacity(input_i64s.len().saturating_mul(8));
+    for &v in input_i64s {
+        raw.extend_from_slice(&v.to_le_bytes());
+    }
+    run_wasm_with_raw_buf(
+        wasm_bytes,
+        fn_name,
+        &raw,
+        elem_len,
+        extra_args,
+        output_kind,
+        run_cfg,
+    )
+}
+
+fn run_wasm_with_raw_buf(
+    wasm_bytes: &[u8],
+    fn_name: &str,
+    raw_bytes: &[u8],
+    handle_len: u32,
+    extra_args: &[i64],
+    output_kind: OutputKind,
+    run_cfg: &RunConfig,
+) -> Result<BytesRunResult, RuntimeError> {
     let mut cfg = Config::new();
     cfg.consume_fuel(true);
     let engine = Engine::new(&cfg).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
@@ -93,7 +142,7 @@ pub fn run_wasm_with_bytes(
             RuntimeError::Wasmtime("module does not export '__terrane_heap_ptr'".to_owned())
         })?;
 
-    let input_handle = write_input_bytes(&mut store, memory, heap_global, input_bytes)?;
+    let input_handle = write_input_buf(&mut store, memory, heap_global, raw_bytes, handle_len)?;
 
     let func = instance
         .get_func(&mut store, fn_name)
@@ -155,11 +204,12 @@ pub fn run_wasm_with_bytes(
     })
 }
 
-fn write_input_bytes(
+fn write_input_buf(
     store: &mut Store<VirtualHost>,
     memory: wasmtime::Memory,
     heap_global: wasmtime::Global,
     input: &[u8],
+    handle_len: u32,
 ) -> Result<i64, RuntimeError> {
     let raw_ptr = heap_global
         .get(&mut *store)
@@ -167,9 +217,9 @@ fn write_input_bytes(
         .ok_or_else(|| RuntimeError::Wasmtime("invalid __terrane_heap_ptr global".to_owned()))?;
     let ptr = u32::try_from(raw_ptr)
         .map_err(|_| RuntimeError::Wasmtime("negative __terrane_heap_ptr".to_owned()))?;
-    let len = u32::try_from(input.len())
-        .map_err(|_| RuntimeError::Wasmtime("input byte slice exceeds u32 length".to_owned()))?;
-    let aligned_len = len
+    let byte_len = u32::try_from(input.len())
+        .map_err(|_| RuntimeError::Wasmtime("input buffer exceeds u32 byte length".to_owned()))?;
+    let aligned_len = byte_len
         .checked_add(7)
         .map(|v| v & !7)
         .ok_or_else(|| RuntimeError::Wasmtime("input length alignment overflow".to_owned()))?;
@@ -200,7 +250,7 @@ fn write_input_bytes(
         .set(&mut *store, Val::I32(next_ptr_i32))
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
 
-    let packed = (u64::from(ptr) << 32) | u64::from(len);
+    let packed = (u64::from(ptr) << 32) | u64::from(handle_len);
     Ok(i64::from_ne_bytes(packed.to_ne_bytes()))
 }
 
