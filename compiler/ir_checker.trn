@@ -9,7 +9,7 @@
 ;     out[1] = fn_count
 ;     out[2] = diag_count (total diagnostics emitted; first 64 recorded in out[6..])
 ;     out[3] = hole_count
-;     out[4] = module_eff_mask (1=io | 2=clock | 4=rng | 8=alloc)
+;     out[4] = module_eff_mask (1=io | 2=clock | 4=rng | 8=alloc | 16=async)
 ;     out[5] = contract_count (req + ens + assert)
 ;   Diagnostic `d` (at 6 + d * 3, for 0 <= d < min(diag_count, 64)):
 ;     out[6 + d * 3 + 0] = code:
@@ -118,19 +118,20 @@
   (fn effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 8)))
+    (ens (and (ge result 0) (le result 16)))
     (ret i64)
     (body
       (if (and (eq length 2) (eq h 92357207)) (then (ret 1)))
       (if (and (eq length 5) (eq h 207625634015985)) (then (ret 2)))
       (if (and (eq length 3) (eq h 12098948538)) (then (ret 4)))
       (if (and (eq length 5) (eq h 207625044966224)) (then (ret 8)))
+      (if (and (eq length 5) (eq h 207625060925823)) (then (ret 16)))
       (ret 0)))
 
   (fn host_op_effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 8)))
+    (ens (and (ge result 0) (le result 16)))
     (ret i64)
     (body
       (if (and (eq length 12) (eq h 5215548067070484)) (then (ret 1)))
@@ -140,6 +141,11 @@
       (if (and (eq length 5) (eq h 207625044966224)) (then (ret 8)))
       (if (and (eq length 11) (eq h 2609150679696376)) (then (ret 8)))
       (if (and (eq length 3) (eq h 12098878731)) (then (ret 8)))
+      (if (and (eq length 14) (eq h 1839627564808509)) (then (ret 16)))
+      (if (and (eq length 11) (eq h 1565104370295650)) (then (ret 16)))
+      (if (and (eq length 5) (eq h 207630325783599)) (then (ret 16)))
+      (if (and (eq length 4) (eq h 1584944291283)) (then (ret 16)))
+      (if (and (eq length 4) (eq h 1584962034962)) (then (ret 16)))
       (ret 0)))
 
   (fn is_struct_type_name

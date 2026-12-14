@@ -63,7 +63,7 @@ fn self_hosted_stage2_pipeline_verifies_examples_and_itself_zero_rust() {
     let compiler_policy =
         fs::read_to_string(repo_file("specs/compiler/_policy.trn.md")).expect("compiler policy");
 
-    let cases: [(&str, &str, bool); 8] = [
+    let cases: [(&str, &str, bool); 9] = [
         ("specs/ring_math.trn.md", "examples/ring_math.trn", false),
         ("specs/arena_sum.trn.md", "examples/arena_sum.trn", false),
         (
@@ -78,6 +78,11 @@ fn self_hosted_stage2_pipeline_verifies_examples_and_itself_zero_rust() {
         ),
         ("specs/geometry.trn.md", "examples/geometry.trn", false),
         ("specs/order_fsm.trn.md", "examples/order_fsm.trn", false),
+        (
+            "specs/async_hedged_fetch.trn.md",
+            "examples/async_hedged_fetch.trn",
+            false,
+        ),
         (
             "specs/compiler/sexpr_lexer.trn.md",
             "compiler/sexpr_lexer.trn",

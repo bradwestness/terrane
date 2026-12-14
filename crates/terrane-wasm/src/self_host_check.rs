@@ -219,6 +219,9 @@ fn decode_effect_mask(mask: i64) -> Vec<String> {
     if (mask & 8) != 0 {
         out.push("alloc".to_owned());
     }
+    if (mask & 16) != 0 {
+        out.push("async".to_owned());
+    }
     out
 }
 
@@ -239,6 +242,7 @@ fn format_diag_message(code: SelfHostDiagCode, detail: i64) -> String {
                 2 => "clock",
                 4 => "rng",
                 8 => "alloc",
+                16 => "async",
                 _ => "unknown",
             };
             format!("operation requires undeclared capability '{eff}'")

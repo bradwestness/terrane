@@ -12,7 +12,7 @@
 ;   - Section 10 (Code): locals + full Terrane IR expression/statement/control-flow/struct/bulk-memory lowering
 ;   - Section 11 (Data): static UTF-8 string literals at linear memory offset 16
 (module compiler/wasm_emit
-  (const MOD_INFO_WORDS i64 2048)
+  (const MOD_INFO_WORDS i64 2064)
   (const LOC_TBL_WORDS i64 1280)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
@@ -236,6 +236,18 @@
       (set pos (call write_u8 out pos 110))
       (set pos (call write_u8 out pos 118))
       (ret pos)))
+
+  ; Writes a length-prefixed UTF-8 Wasm name from a byte slice.
+  (fn write_str_name
+    (params (mut out bytes) (val pos_in i64) (ref name bytes))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in (len out))))
+    (ens (and (ge result 0) (le result (len out))))
+    (ret i64)
+    (body
+      (let n (len name))
+      (let p (call write_uleb out pos_in n))
+      (ret (call copy_bytes out p name 0 n))))
 
   ; Writes `"io.write_i64"` (1), `"clock.now"` (2), `"rng.next_i64"` (3), or `"io.write_bytes"` (4).
   (fn write_host_name
@@ -659,6 +671,9 @@
         (then
           (let a_id (load ast (add 7 (mul arg1 4))))
           (ret (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl a_id))))
+      ; (race lhs rhs) -> struct/enum type of lhs
+      (if (and (eq flen 4) (eq fh 1584962034962) (ge arg1 0) (lt arg1 node_count))
+        (then (ret (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))))
       ; (get target field)
       (if (and (eq flen 3) (eq fh 12098758601) (ge arg1 0) (lt arg1 node_count))
         (then
@@ -726,17 +741,28 @@
         (and (eq flen 3) (or (eq fh 12098656798) (eq fh 12098880038)))
         (and (eq flen 7) (eq fh 5250162098693846)))
         (then (ret 127)))
-      ; (io.write_i64 ...), (io.write_bytes ...), or (host io.write_* ...) -> unit (0)
-      (if (or (and (eq flen 12) (eq fh 5215548067070484)) (and (eq flen 14) (eq fh 8488581980313712)))
+      ; (io.write_i64 ...), (io.write_bytes ...), (async.sleep_ms ...), (async.yield), or (host ...) -> unit (0)
+      (if (or
+        (and (eq flen 12) (eq fh 5215548067070484))
+        (and (eq flen 14) (eq fh 8488581980313712))
+        (and (eq flen 14) (eq fh 1839627564808509))
+        (and (eq flen 11) (eq fh 1565104370295650)))
         (then (ret 0)))
       (if (and (eq flen 4) (eq fh 1584939796417) (ge arg1 0) (lt arg1 node_count))
         (then
           (let hspan (load ast (add 5 (mul arg1 4))))
           (let hlen (band hspan MASK_U32))
           (let hh (call hash_slice src (shr_u hspan 32) hlen))
-          (if (or (and (eq hlen 12) (eq hh 5215548067070484)) (and (eq hlen 14) (eq hh 8488581980313712)))
+          (if (or
+            (and (eq hlen 12) (eq hh 5215548067070484))
+            (and (eq hlen 14) (eq hh 8488581980313712))
+            (and (eq hlen 14) (eq hh 1839627564808509))
+            (and (eq hlen 11) (eq hh 1565104370295650)))
             (then (ret 0)))
           (ret 126)))
+      ; (race lhs rhs) -> type of lhs
+      (if (and (eq flen 4) (eq fh 1584962034962) (ge arg1 0) (lt arg1 node_count))
+        (then (ret (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))))
       ; (call fn_name ...) -> callee return type
       (if (and (eq flen 4) (eq fh 1584928314783) (ge arg1 0) (lt arg1 node_count))
         (then
@@ -886,6 +912,13 @@
                           (then
                             (let b2_first (load ast (add 7 (mul b2c 4))))
                             (let _r2 (call collect_stmt_locals src ast node_count mod_info fn_tbl fn_count loc_tbl b2_first))))))))))
+            ; (scope s1 s2 ...) or (join (let x e1) (let y e2))
+            (if (or
+              (and (eq klen 5) (eq kh 207630325783599))
+              (and (eq klen 4) (eq kh 1584944291283)))
+              (then
+                (if (and (ge a1 0) (lt a1 node_count))
+                  (then (let _ra (call collect_stmt_locals src ast node_count mod_info fn_tbl fn_count loc_tbl a1))))))
             ; (while [(inv ...)] cond body...)
             (if (and (eq klen 5) (eq kh 207631514920248) (ge a1 0) (lt a1 node_count))
               (then
@@ -1361,6 +1394,101 @@
                   (set pos (call write_u8 out pos 16))
                   (set pos (call write_uleb out pos idx))))
               (ret pos)))
+          (if (and (eq hlen 14) (eq hh 1839627564808509))
+            (then
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
+              (let idx (load mod_info 2048))
+              (if (ge idx 0)
+                (then
+                  (set pos (call write_u8 out pos 16))
+                  (set pos (call write_uleb out pos idx))))
+              (ret pos)))
+          (if (and (eq hlen 11) (eq hh 1565104370295650))
+            (then
+              (let idx (load mod_info 2049))
+              (if (ge idx 0)
+                (then
+                  (set pos (call write_u8 out pos 16))
+                  (set pos (call write_uleb out pos idx))))
+              (ret pos)))
+          (ret pos)))
+
+      ; (race lhs rhs)
+      (if (and (eq flen 4) (eq fh 1584962034962) (ge arg1 0) (lt arg1 node_count))
+        (then
+          (let b_id (load ast (add 7 (mul arg1 4))))
+          (let fb_idx (load mod_info 2050))
+          (let br_idx (load mod_info 2051))
+          (let re_idx (load mod_info 2053))
+          (if (and (ge b_id 0) (lt b_id node_count) (ge fb_idx 0) (ge br_idx 0) (ge re_idx 0))
+            (then
+              (let rwt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))
+              (let adepth (load loc_tbl 7))
+              (let_mut ad adepth)
+              (if (lt ad 0) (then (set ad 0)))
+              (if (gt ad 3) (then (set ad 3)))
+              (let abase (add (load loc_tbl 8) (mul ad 5)))
+              (let ord_loc abase)
+              (let lhs_loc (select (eq rwt 127) (add abase 3) (add abase 1)))
+              (let rhs_loc (select (eq rwt 127) (add abase 4) (add abase 2)))
+              (store loc_tbl 7 (add adepth 1))
+              ; call fork_begin; local.tee ord_loc; i32.eqz; if empty
+              (set pos (call write_u8 out pos 16))
+              (set pos (call write_uleb out pos fb_idx))
+              (set pos (call write_u8 out pos 34))
+              (set pos (call write_uleb out pos ord_loc))
+              (set pos (call write_u8 out pos 69))
+              (set pos (call write_u8 out pos 4))
+              (set pos (call write_u8 out pos 64))
+              (store loc_tbl 2 (add (load loc_tbl 2) 1))
+              ; order == 0: lhs then rhs
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+              (if (ne rwt 0)
+                (then
+                  (set pos (call write_u8 out pos 33))
+                  (set pos (call write_uleb out pos lhs_loc))))
+              (set pos (call write_u8 out pos 16))
+              (set pos (call write_uleb out pos br_idx))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b_id out pos))
+              (if (ne rwt 0)
+                (then
+                  (set pos (call write_u8 out pos 33))
+                  (set pos (call write_uleb out pos rhs_loc))))
+              ; else: rhs then lhs
+              (set pos (call write_u8 out pos 5))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b_id out pos))
+              (if (ne rwt 0)
+                (then
+                  (set pos (call write_u8 out pos 33))
+                  (set pos (call write_uleb out pos rhs_loc))))
+              (set pos (call write_u8 out pos 16))
+              (set pos (call write_uleb out pos br_idx))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
+              (if (ne rwt 0)
+                (then
+                  (set pos (call write_u8 out pos 33))
+                  (set pos (call write_uleb out pos lhs_loc))))
+              (store loc_tbl 2 (sub (load loc_tbl 2) 1))
+              (set pos (call write_u8 out pos 11))
+              (store loc_tbl 7 adepth)
+              (if (ne rwt 0)
+                (then
+                  (set pos (call write_u8 out pos 32))
+                  (set pos (call write_uleb out pos lhs_loc))
+                  (set pos (call write_u8 out pos 32))
+                  (set pos (call write_uleb out pos rhs_loc))
+                  (set pos (call write_u8 out pos 32))
+                  (set pos (call write_uleb out pos ord_loc))
+                  (set pos (call write_u8 out pos 16))
+                  (set pos (call write_uleb out pos re_idx))
+                  (set pos (call write_u8 out pos 69))
+                  (set pos (call write_u8 out pos 27)))
+                (else
+                  (set pos (call write_u8 out pos 32))
+                  (set pos (call write_uleb out pos ord_loc))
+                  (set pos (call write_u8 out pos 16))
+                  (set pos (call write_uleb out pos re_idx))
+                  (set pos (call write_u8 out pos 26))))))
           (ret pos)))
 
       ; Direct host ops: (io.write_i64 v), (io.write_bytes b), (clock.now), (rng.next_i64)
@@ -1913,6 +2041,51 @@
             (set lg (add lg 1)))
           (ret (call emit_loop_shell src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cond_id body_first out pos))))
 
+      ; (scope s1 s2 ...)
+      (if (and (eq klen 5) (eq kh 207630325783599))
+        (then (ret (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))))
+
+      ; (join (let x e1) (let y e2))
+      (if (and (eq klen 4) (eq kh 1584944291283) (ge a1 0) (lt a1 node_count))
+        (then
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (let fb_idx (load mod_info 2050))
+          (let br_idx (load mod_info 2051))
+          (let je_idx (load mod_info 2052))
+          (if (and (ge a2 0) (lt a2 node_count) (ge fb_idx 0) (ge br_idx 0) (ge je_idx 0))
+            (then
+              (let adepth (load loc_tbl 7))
+              (let_mut ad adepth)
+              (if (lt ad 0) (then (set ad 0)))
+              (if (gt ad 3) (then (set ad 3)))
+              (let ord_loc (add (load loc_tbl 8) (mul ad 5)))
+              (store loc_tbl 7 (add adepth 1))
+              (set pos (call write_u8 out pos 16))
+              (set pos (call write_uleb out pos fb_idx))
+              (set pos (call write_u8 out pos 34))
+              (set pos (call write_uleb out pos ord_loc))
+              (set pos (call write_u8 out pos 69))
+              (set pos (call write_u8 out pos 4))
+              (set pos (call write_u8 out pos 64))
+              (store loc_tbl 2 (add (load loc_tbl 2) 1))
+              ; order == 0: lhs then rhs
+              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
+              (set pos (call write_u8 out pos 16))
+              (set pos (call write_uleb out pos br_idx))
+              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a2 out pos))
+              ; else: rhs then lhs
+              (set pos (call write_u8 out pos 5))
+              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a2 out pos))
+              (set pos (call write_u8 out pos 16))
+              (set pos (call write_uleb out pos br_idx))
+              (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
+              (store loc_tbl 2 (sub (load loc_tbl 2) 1))
+              (set pos (call write_u8 out pos 11))
+              (store loc_tbl 7 adepth)
+              (set pos (call write_u8 out pos 16))
+              (set pos (call write_uleb out pos je_idx))))
+          (ret pos)))
+
       ; Fallback: expression statement (e.g. `(io.write_i64 v)`)
       (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl sid out pos))
       (let ewt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl sid))
@@ -2200,6 +2373,9 @@
       (let_mut use_io_bytes 0)
       (let_mut use_clock 0)
       (let_mut use_rng 0)
+      (let_mut use_sleep 0)
+      (let_mut use_yield 0)
+      (let_mut use_fork 0)
       (let_mut use_mem 0)
       (let_mut i 0)
       (while
@@ -2223,6 +2399,10 @@
                 (set use_mem 1)))
             (if (and (eq length 9) (eq h 386503186720061)) (then (set use_clock 1)))
             (if (and (eq length 12) (eq h 6379559233253083)) (then (set use_rng 1)))
+            (if (and (eq length 14) (eq h 1839627564808509)) (then (set use_sleep 1)))
+            (if (and (eq length 11) (eq h 1565104370295650)) (then (set use_yield 1)))
+            (if (or (and (eq length 4) (eq h 1584944291283)) (and (eq length 4) (eq h 1584962034962)))
+              (then (set use_fork 1)))
             (if (or
               (and (eq length 5) (eq h 207625044966224))
               (and (eq length 11) (eq h 2609150679696376))
@@ -2257,6 +2437,28 @@
           (store mod_info 4 imp)
           (set imp (add imp 1)))
         (else (store mod_info 4 -1)))
+      (if (eq use_sleep 1)
+        (then
+          (store mod_info 2048 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2048 -1)))
+      (if (eq use_yield 1)
+        (then
+          (store mod_info 2049 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2049 -1)))
+      (if (eq use_fork 1)
+        (then
+          (store mod_info 2050 imp)
+          (store mod_info 2051 (add imp 1))
+          (store mod_info 2052 (add imp 2))
+          (store mod_info 2053 (add imp 3))
+          (set imp (add imp 4)))
+        (else
+          (store mod_info 2050 -1)
+          (store mod_info 2051 -1)
+          (store mod_info 2052 -1)
+          (store mod_info 2053 -1)))
       (store mod_info 6 imp)
       (ret imp)))
 
@@ -2284,6 +2486,8 @@
       (store loc_tbl 4 0)
       (store loc_tbl 5 0)
       (store loc_tbl 6 0)
+      (store loc_tbl 7 0)
+      (store loc_tbl 8 0)
 
       ; Pass A: register params and locate (body ...)
       (let_mut body_first -1)
@@ -2363,6 +2567,21 @@
           (let _m5 (call ensure_local loc_tbl 0 13 126))
           (let _m6 (call ensure_local loc_tbl 0 14 126))
           (let _m7 (call ensure_local loc_tbl 0 15 126))))
+      ; When the module uses `join`/`race`, reserve 4 depths * 5 async scratch locals
+      (if (ge (load mod_info 2050) 0)
+        (then
+          (store loc_tbl 8 (load loc_tbl 0))
+          (let_mut ad 0)
+          (while
+            (inv (and (ge ad 0) (le ad 4)))
+            (lt ad 4)
+            (let base_tag (add 16 (mul ad 5)))
+            (let _a0 (call ensure_local loc_tbl 0 base_tag 127))
+            (let _a1 (call ensure_local loc_tbl 0 (add base_tag 1) 126))
+            (let _a2 (call ensure_local loc_tbl 0 (add base_tag 2) 126))
+            (let _a3 (call ensure_local loc_tbl 0 (add base_tag 3) 127))
+            (let _a4 (call ensure_local loc_tbl 0 (add base_tag 4) 127))
+            (set ad (add ad 1)))))
       ; Pass B: collect body `let`/`let_mut` locals
       (let _lc (call collect_stmt_locals src ast node_count mod_info fn_tbl fn_count loc_tbl body_first))
       (let total_locals (load loc_tbl 0))
@@ -2684,6 +2903,70 @@
           (set tpos (call write_u8 type_sec tpos 126))
           (set ipos (call write_env_name imp_sec ipos))
           (set ipos (call write_host_name imp_sec ipos 3))
+          (set ipos (call write_u8 imp_sec ipos 0))
+          (set ipos (call write_uleb imp_sec ipos tidx))
+          (set tidx (add tidx 1))))
+      (if (ge (load mod_info 2048) 0)
+        (then
+          ; async.sleep_ms: (func (param i64)) -> 0x60 0x01 0x7E 0x00
+          (set tpos (call write_u8 type_sec tpos 96))
+          (set tpos (call write_u8 type_sec tpos 1))
+          (set tpos (call write_u8 type_sec tpos 126))
+          (set tpos (call write_u8 type_sec tpos 0))
+          (set ipos (call write_env_name imp_sec ipos))
+          (set ipos (call write_str_name imp_sec ipos "async.sleep_ms"))
+          (set ipos (call write_u8 imp_sec ipos 0))
+          (set ipos (call write_uleb imp_sec ipos tidx))
+          (set tidx (add tidx 1))))
+      (if (ge (load mod_info 2049) 0)
+        (then
+          ; async.yield: (func) -> 0x60 0x00 0x00
+          (set tpos (call write_u8 type_sec tpos 96))
+          (set tpos (call write_u8 type_sec tpos 0))
+          (set tpos (call write_u8 type_sec tpos 0))
+          (set ipos (call write_env_name imp_sec ipos))
+          (set ipos (call write_str_name imp_sec ipos "async.yield"))
+          (set ipos (call write_u8 imp_sec ipos 0))
+          (set ipos (call write_uleb imp_sec ipos tidx))
+          (set tidx (add tidx 1))))
+      (if (ge (load mod_info 2050) 0)
+        (then
+          ; async.fork_begin: (func (result i32)) -> 0x60 0x00 0x01 0x7F
+          (set tpos (call write_u8 type_sec tpos 96))
+          (set tpos (call write_u8 type_sec tpos 0))
+          (set tpos (call write_u8 type_sec tpos 1))
+          (set tpos (call write_u8 type_sec tpos 127))
+          (set ipos (call write_env_name imp_sec ipos))
+          (set ipos (call write_str_name imp_sec ipos "async.fork_begin"))
+          (set ipos (call write_u8 imp_sec ipos 0))
+          (set ipos (call write_uleb imp_sec ipos tidx))
+          (set tidx (add tidx 1))
+          ; async.fork_branch: (func) -> 0x60 0x00 0x00
+          (set tpos (call write_u8 type_sec tpos 96))
+          (set tpos (call write_u8 type_sec tpos 0))
+          (set tpos (call write_u8 type_sec tpos 0))
+          (set ipos (call write_env_name imp_sec ipos))
+          (set ipos (call write_str_name imp_sec ipos "async.fork_branch"))
+          (set ipos (call write_u8 imp_sec ipos 0))
+          (set ipos (call write_uleb imp_sec ipos tidx))
+          (set tidx (add tidx 1))
+          ; async.join_end: (func) -> 0x60 0x00 0x00
+          (set tpos (call write_u8 type_sec tpos 96))
+          (set tpos (call write_u8 type_sec tpos 0))
+          (set tpos (call write_u8 type_sec tpos 0))
+          (set ipos (call write_env_name imp_sec ipos))
+          (set ipos (call write_str_name imp_sec ipos "async.join_end"))
+          (set ipos (call write_u8 imp_sec ipos 0))
+          (set ipos (call write_uleb imp_sec ipos tidx))
+          (set tidx (add tidx 1))
+          ; async.race_end: (func (param i32) (result i32)) -> 0x60 0x01 0x7F 0x01 0x7F
+          (set tpos (call write_u8 type_sec tpos 96))
+          (set tpos (call write_u8 type_sec tpos 1))
+          (set tpos (call write_u8 type_sec tpos 127))
+          (set tpos (call write_u8 type_sec tpos 1))
+          (set tpos (call write_u8 type_sec tpos 127))
+          (set ipos (call write_env_name imp_sec ipos))
+          (set ipos (call write_str_name imp_sec ipos "async.race_end"))
           (set ipos (call write_u8 imp_sec ipos 0))
           (set ipos (call write_uleb imp_sec ipos tidx))
           (set tidx (add tidx 1))))

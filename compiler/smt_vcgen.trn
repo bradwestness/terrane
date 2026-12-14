@@ -1098,6 +1098,30 @@
               (let b_h (call encode_expr src ast node_count fn_tbl fn_count st pool out b_id span_meta emit_checks))
               (ret (call pool_sexpr3 st pool "ite" c_h a_h b_h))))))
 
+      ; (race lhs rhs) -> sound nondeterministic choice over both branches
+      (if (and (eq flen 4) (eq fh 1584962034962) (ge arg1 0) (lt arg1 node_count))
+        (then
+          (let b_id (load ast (add 7 (mul arg1 4))))
+          (if (and (ge b_id 0) (lt b_id node_count))
+            (then
+              (let l_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
+              (let r_h (call encode_expr src ast node_count fn_tbl fn_count st pool out b_id span_meta emit_checks))
+              (let pick (call pool_fresh st pool "race_pick" 1))
+              (let res_sym (call pool_fresh st pool "race_res" 0))
+              (let ite_h (call pool_sexpr3 st pool "ite" pick l_h r_h))
+              (let eq_h (call pool_sexpr2 st pool "=" res_sym ite_h))
+              (let _a (call asm_push st eq_h))
+              (let ll (call blen_get st l_h))
+              (let rl (call blen_get st r_h))
+              (if (and (ge ll 0) (ge rl 0))
+                (then
+                  (let len_sym (call pool_fresh st pool "len_race" 0))
+                  (let len_ite (call pool_sexpr3 st pool "ite" pick ll rl))
+                  (let len_eq (call pool_sexpr2 st pool "=" len_sym len_ite))
+                  (let _la (call asm_push st len_eq))
+                  (let _lb (call blen_set st res_sym len_sym))))
+              (ret res_sym)))))
+
       ; (len b)
       (if (and (eq flen 3) (eq fh 12098844400))
         (then
@@ -1149,12 +1173,21 @@
       ; (host <op> args...)
       (if (and (eq flen 4) (eq fh 1584939796417) (ge arg1 0) (lt arg1 node_count))
         (then
+          (let op_span (load ast (add 5 (mul arg1 4))))
+          (let op_len (band op_span MASK_U32))
+          (let op_h (call hash_slice src (shr_u op_span 32) op_len))
+          (let is_sleep (and (eq op_len 14) (eq op_h 1839627564808509)))
           (let_mut ha (load ast (add 7 (mul arg1 4))))
           (let_mut hg 0)
           (while
             (inv (and (ge hg 0) (le hg node_count)))
             (and (ge ha 0) (lt ha node_count) (lt hg node_count))
-            (let _e (call encode_expr src ast node_count fn_tbl fn_count st pool out ha span_meta emit_checks))
+            (let arg_h (call encode_expr src ast node_count fn_tbl fn_count st pool out ha span_meta emit_checks))
+            (if (and is_sleep (eq hg 0) (eq emit_checks 1))
+              (then
+                (let zero_h (call pool_intern_str st pool "0"))
+                (let goal (call pool_sexpr2 st pool ">=" arg_h zero_h))
+                (let _o (call emit_obligation src st pool out "async_sleep_non_negative" span_meta goal))))
             (set ha (load ast (add 7 (mul ha 4))))
             (set hg (add hg 1)))
           (ret (call pool_fresh st pool "host_ret" 0))))
@@ -1589,6 +1622,9 @@
                           (let _rm (call havoc_mutated_vars src ast node_count st pool (load ast (add 7 (mul pat_id 4)))))))))
                   (set arm (load ast (add 7 (mul arm 4))))
                   (set mg (add mg 1)))))
+            ; (scope s1 s2 ...)
+            (if (and (eq klen 5) (eq kh 207630325783599) (ge a1 0) (lt a1 node_count))
+              (then (let _rs (call havoc_mutated_vars src ast node_count st pool a1))))
             ; Nested (while ...) / (loop ...)
             (if (and (eq klen 5) (eq kh 207631514920248) (ge a1 0) (lt a1 node_count))
               (then
@@ -1657,6 +1693,9 @@
             (let klen (band kspan MASK_U32))
             (let kh (call hash_slice src (shr_u kspan 32) klen))
             (if (and (eq klen 5) (eq kh 207625352832738)) (then (ret 1)))
+            (if (and (eq klen 5) (eq kh 207630325783599) (ge a1 0) (lt a1 node_count))
+              (then
+                (if (eq (call body_has_break src ast node_count a1) 1) (then (ret 1)))))
             (if (and (eq klen 5) (eq kh 207628554371996) (ge a1 0) (lt a1 node_count))
               (then
                 (let_mut arm (load ast (add 7 (mul a1 4))))
@@ -2412,6 +2451,52 @@
             (set lc ln)
             (set lg (add lg 1)))
           (let _wl (call walk_loop src ast node_count fn_tbl fn_count st pool out a1 cond_id body_first sm))
+          (ret 0)))
+
+      ; (scope s1 s2 ...)
+      (if (and (eq klen 5) (eq kh 207630325783599))
+        (then
+          (let saved_env (load st 8))
+          (let ret_flag (call walk_block src ast node_count fn_tbl fn_count st pool out a1))
+          (if (eq ret_flag 0) (then (store st 8 saved_env)))
+          (ret ret_flag)))
+
+      ; (join (let x e1) (let y e2))
+      (if (and (eq klen 4) (eq kh 1584944291283) (ge a1 0) (lt a1 node_count))
+        (then
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (let_mut nh1 0)
+          (let_mut nl1 0)
+          (let_mut vh1 -1)
+          (let fc1 (load ast (add 6 (mul a1 4))))
+          (if (and (ge fc1 0) (lt fc1 node_count))
+            (then
+              (let n1 (load ast (add 7 (mul fc1 4))))
+              (if (and (ge n1 0) (lt n1 node_count))
+                (then
+                  (let ns1 (load ast (add 5 (mul n1 4))))
+                  (let v1 (load ast (add 7 (mul n1 4))))
+                  (set nl1 (band ns1 MASK_U32))
+                  (set nh1 (call hash_slice src (shr_u ns1 32) nl1))
+                  (set vh1 (call encode_expr src ast node_count fn_tbl fn_count st pool out v1 sm 1))))))
+          (let_mut nh2 0)
+          (let_mut nl2 0)
+          (let_mut vh2 -1)
+          (if (and (ge a2 0) (lt a2 node_count))
+            (then
+              (let fc2 (load ast (add 6 (mul a2 4))))
+              (if (and (ge fc2 0) (lt fc2 node_count))
+                (then
+                  (let n2 (load ast (add 7 (mul fc2 4))))
+                  (if (and (ge n2 0) (lt n2 node_count))
+                    (then
+                      (let ns2 (load ast (add 5 (mul n2 4))))
+                      (let v2 (load ast (add 7 (mul n2 4))))
+                      (set nl2 (band ns2 MASK_U32))
+                      (set nh2 (call hash_slice src (shr_u ns2 32) nl2))
+                      (set vh2 (call encode_expr src ast node_count fn_tbl fn_count st pool out v2 sm 1))))))))
+          (if (ge vh1 0) (then (let _e1 (call env_set st nh1 nl1 vh1))))
+          (if (ge vh2 0) (then (let _e2 (call env_set st nh2 nl2 vh2))))
           (ret 0)))
 
       ; Fallback expression statement
