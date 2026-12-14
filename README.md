@@ -52,6 +52,7 @@ cargo run -- emit examples/ring_math.trn -o /tmp/ring_math.cwasm --aot
 
 # Execute deterministically in Wasmtime with fuel, UTF-8 stdout & capability trace
 cargo run -- run examples/hello_world.trn --fn greet --args 3
+cargo run -- run examples/telemetry_sim.trn --spec specs/telemetry_sim.trnspec.md --fn run_sim --args 12 --seed 42
 cargo run -- run examples/ring_math.trn --fn clamp_add --args 7,8,10
 
 # Verify a single module, a namespaced spec tree, or a capability-bounded Plate (meta-package)
@@ -86,7 +87,7 @@ cargo run -- mcp
 | [`terrane-spec`](crates/terrane-spec) | Human-readable `.trnspec` parser, `.wit` world exporter, and full-stack capability/Z3/budget/scenario verifier |
 | [`terrane-cli`](crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `verify`, `wit`, `lex`, `parse`, `graph`, `emit`, `run`, `mcp`) |
 | [`compiler/`](compiler) | Self-hosted compiler passes written in Terrane itself (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit` — 1,991/1,991 Z3 proofs, Stage 2 == Stage 3 bit-exact fixed point!) |
-| [`std/`](std) | Standard library **Plate** (`std` meta-plate bundling pure `std/core` + arena-backed `std/alloc` — 96/96 Z3 proofs, BLAKE3 Merkle-pinned, capability-attenuated) |
+| [`std/`](std) | Standard library **Plate** (`std` meta-plate bundling pure `std/core`, arena `std/alloc` (`ByteBuf`, `VecI64`, `MapI64`), and virtualized host plates `std/io`, `std/time`, `std/rand` — 11/11 modules, 240/240 Z3 proofs) |
 
 ## Documentation
 

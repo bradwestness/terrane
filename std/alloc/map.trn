@@ -1,0 +1,278 @@
+; Tier 1 standard library (`std/alloc/map`): open-addressed linear-probing `MapI64` hash table.
+; Slot states: 0 = empty, 1 = occupied, 2 = tombstone. Capacity is always a power of two >= 8.
+(module std/alloc/map
+  (struct MapI64
+    (field keys buf)
+    (field vals buf)
+    (field states buf)
+    (field cap i64)
+    (field count i64)
+    (field used i64))
+
+  ; Fast deterministic integer hash mixer for table indexing.
+  (fn hash_key
+    (params (val k i64))
+    (eff)
+    (ret i64)
+    (body
+      (let a (bxor k (shr_u k 30)))
+      (let b (mul a 1099511628211))
+      (ret (bxor b (shr_u b 27)))))
+
+  ; Allocates an empty `MapI64` with power-of-two capacity `cap` (>= 8).
+  (fn map_new
+    (params (val min_cap i64))
+    (eff alloc)
+    (req (and (ge min_cap 0) (le min_cap 65536)))
+    (ens (and
+      (gt (get result cap) 0)
+      (ge (len (get result keys)) (get result cap))
+      (ge (len (get result vals)) (get result cap))
+      (ge (len (get result states)) (get result cap))))
+    (ret MapI64)
+    (body
+      (let_mut cap 8)
+      (let_mut g 0)
+      (while
+        (inv (and (ge cap 8) (ge g 0) (le g 16)))
+        (and (lt cap min_cap) (lt g 16))
+        (set cap (mul cap 2))
+        (set g (add g 1)))
+      (let keys (alloc cap))
+      (let vals (alloc cap))
+      (let states (alloc cap))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cap)))
+        (lt i cap)
+        (store states i 0)
+        (set i (add i 1)))
+      (ret (new MapI64 keys vals states cap 0 0))))
+
+  ; Internal raw insert into `(keys, vals, states)` of length `cap` (assumes at least one empty/tombstone slot).
+  ; Returns 2 if a new key consumed an empty slot, 1 if it reused a tombstone, 0 if an existing key was updated.
+  (fn raw_insert
+    (params (mut keys buf) (mut vals buf) (mut states buf) (val cap i64) (val key i64) (val val_in i64))
+    (eff)
+    (req (and (gt cap 0) (ge (len keys) cap) (ge (len vals) cap) (ge (len states) cap)))
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body
+      (let mask (sub cap 1))
+      (let start (band (call hash_key key) mask))
+      (let_mut first_tomb -1)
+      (let_mut probe 0)
+      (while
+        (inv (and (ge probe 0) (le probe cap) (ge first_tomb -1) (lt first_tomb cap)))
+        (lt probe cap)
+        (let idx (rem (add start probe) cap))
+        (let_mut slot idx)
+        (if (lt slot 0) (then (set slot (add slot cap))))
+        (if (ge slot cap) (then (set slot 0)))
+        (let st (load states slot))
+        (if (eq st 0)
+          (then
+            (if (ge first_tomb 0)
+              (then
+                (store keys first_tomb key)
+                (store vals first_tomb val_in)
+                (store states first_tomb 1)
+                (ret 1))
+              (else
+                (store keys slot key)
+                (store vals slot val_in)
+                (store states slot 1)
+                (ret 2)))))
+        (if (eq st 1)
+          (then
+            (if (eq (load keys slot) key)
+              (then
+                (store vals slot val_in)
+                (ret 0))))
+          (else
+            (if (lt first_tomb 0) (then (set first_tomb slot)))))
+        (set probe (add probe 1)))
+      (if (ge first_tomb 0)
+        (then
+          (store keys first_tomb key)
+          (store vals first_tomb val_in)
+          (store states first_tomb 1)
+          (ret 1)))
+      (ret 0)))
+
+  ; Rehashes all occupied entries, purging tombstones and doubling capacity when live load >= 50%.
+  (fn map_rehash
+    (params (mut m MapI64))
+    (eff alloc)
+    (req (and
+      (gt (get m cap) 0)
+      (ge (len (get m keys)) (get m cap))
+      (ge (len (get m vals)) (get m cap))
+      (ge (len (get m states)) (get m cap))))
+    (ret unit)
+    (body
+      (let old_cap (get m cap))
+      (let live (get m count))
+      (let new_cap (select (ge (mul (add live 1) 2) old_cap) (mul old_cap 2) old_cap))
+      (let new_keys (alloc new_cap))
+      (let new_vals (alloc new_cap))
+      (let new_states (alloc new_cap))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i new_cap)))
+        (lt i new_cap)
+        (store new_states i 0)
+        (set i (add i 1)))
+      (let old_keys (get m keys))
+      (let old_vals (get m vals))
+      (let old_states (get m states))
+      (let_mut j 0)
+      (while
+        (inv (and (ge j 0) (le j old_cap)))
+        (lt j old_cap)
+        (if (eq (load old_states j) 1)
+          (then
+            (let _ins (call raw_insert new_keys new_vals new_states new_cap (load old_keys j) (load old_vals j)))))
+        (set j (add j 1)))
+      (set_field m keys new_keys)
+      (set_field m vals new_vals)
+      (set_field m states new_states)
+      (set_field m cap new_cap)
+      (set_field m used live)
+      (ret unit)))
+
+  ; Inserts or updates `(key, val_in)` in `m` (auto-rehashing whenever occupied + tombstones >= 50% load).
+  (fn map_insert
+    (params (mut m MapI64) (val key i64) (val val_in i64))
+    (eff alloc)
+    (req (and
+      (gt (get m cap) 0)
+      (ge (len (get m keys)) (get m cap))
+      (ge (len (get m vals)) (get m cap))
+      (ge (len (get m states)) (get m cap))))
+    (ret bool)
+    (body
+      (if (ge (mul (add (get m used) 1) 2) (get m cap))
+        (then (do (call map_rehash m))))
+      (let kbuf (get m keys))
+      (let vbuf (get m vals))
+      (let sbuf (get m states))
+      (let cap (get m cap))
+      (let added (call raw_insert kbuf vbuf sbuf cap key val_in))
+      (if (gt added 0)
+        (then
+          (set_field m count (add (get m count) 1))
+          (if (eq added 2)
+            (then (set_field m used (add (get m used) 1))))
+          (ret true)))
+      (ret false)))
+
+  ; Looks up `key` in `m`, returning `default_val` if absent.
+  (fn map_get_or
+    (params (ref m MapI64) (val key i64) (val default_val i64))
+    (eff)
+    (req (and
+      (gt (get m cap) 0)
+      (ge (len (get m keys)) (get m cap))
+      (ge (len (get m vals)) (get m cap))
+      (ge (len (get m states)) (get m cap))))
+    (ret i64)
+    (body
+      (let cap (get m cap))
+      (let keys (get m keys))
+      (let vals (get m vals))
+      (let states (get m states))
+      (let start (band (call hash_key key) (sub cap 1)))
+      (let_mut probe 0)
+      (while
+        (inv (and (ge probe 0) (le probe cap)))
+        (lt probe cap)
+        (let idx (rem (add start probe) cap))
+        (let_mut slot idx)
+        (if (lt slot 0) (then (set slot (add slot cap))))
+        (if (ge slot cap) (then (set slot 0)))
+        (let st (load states slot))
+        (if (eq st 0) (then (ret default_val)))
+        (if (and (eq st 1) (eq (load keys slot) key))
+          (then (ret (load vals slot))))
+        (set probe (add probe 1)))
+      (ret default_val)))
+
+  ; Removes `key` from `m` using a tombstone; returns true iff the key was present.
+  (fn map_remove
+    (params (mut m MapI64) (val key i64))
+    (eff)
+    (req (and
+      (gt (get m cap) 0)
+      (ge (len (get m keys)) (get m cap))
+      (ge (len (get m vals)) (get m cap))
+      (ge (len (get m states)) (get m cap))))
+    (ret bool)
+    (body
+      (let cap (get m cap))
+      (let keys (get m keys))
+      (let states (get m states))
+      (let start (band (call hash_key key) (sub cap 1)))
+      (let_mut probe 0)
+      (while
+        (inv (and (ge probe 0) (le probe cap)))
+        (lt probe cap)
+        (let idx (rem (add start probe) cap))
+        (let_mut slot idx)
+        (if (lt slot 0) (then (set slot (add slot cap))))
+        (if (ge slot cap) (then (set slot 0)))
+        (let st (load states slot))
+        (if (eq st 0) (then (ret false)))
+        (if (and (eq st 1) (eq (load keys slot) key))
+          (then
+            (store states slot 2)
+            (set_field m count (sub (get m count) 1))
+            (ret true)))
+        (set probe (add probe 1)))
+      (ret false)))
+
+  ; Self-test: inserts `k -> k * 10` for `1..=n` (triggering rehashes), deletes even keys, sums remaining.
+  (fn map_roundtrip_demo
+    (params (val n i64))
+    (eff alloc)
+    (req (and (ge n 0) (le n 256)))
+    (ret i64)
+    (body
+      (let m (call map_new 8))
+      (let_mut i 1)
+      (while
+        (inv (and
+          (ge i 1)
+          (le i (add n 1))
+          (gt (get m cap) 0)
+          (ge (len (get m keys)) (get m cap))
+          (ge (len (get m vals)) (get m cap))
+          (ge (len (get m states)) (get m cap))))
+        (le i n)
+        (let _a (call map_insert m i (mul i 10)))
+        (set i (add i 1)))
+      (set i 2)
+      (while
+        (inv (and
+          (ge i 2)
+          (gt (get m cap) 0)
+          (ge (len (get m keys)) (get m cap))
+          (ge (len (get m vals)) (get m cap))
+          (ge (len (get m states)) (get m cap))))
+        (le i n)
+        (let _r (call map_remove m i))
+        (set i (add i 2)))
+      (let_mut sum 0)
+      (set i 1)
+      (while
+        (inv (and
+          (ge i 1)
+          (le i (add n 1))
+          (gt (get m cap) 0)
+          (ge (len (get m keys)) (get m cap))
+          (ge (len (get m vals)) (get m cap))
+          (ge (len (get m states)) (get m cap))))
+        (le i n)
+        (set sum (add sum (call map_get_or m i 0)))
+        (set i (add i 1)))
+      (ret sum))))

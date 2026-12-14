@@ -113,6 +113,7 @@ fn trnspec_files_verify_matching_examples() {
         ("hello_world.trnspec.md", "hello_world.trn"),
         ("geometry.trnspec.md", "geometry.trn"),
         ("std_demo.trnspec.md", "std_demo.trn"),
+        ("telemetry_sim.trnspec.md", "telemetry_sim.trn"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()

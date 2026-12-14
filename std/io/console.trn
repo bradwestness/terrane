@@ -1,0 +1,65 @@
+; Tier 2 standard library (`std/io/console`): hardened UTF-8 console output backed by `std/core/fmt` + `io.write_bytes`.
+(module std/io/console
+  ; Writes UTF-8 bytes directly to the host console (`stdout`).
+  (fn print
+    (params (ref msg bytes))
+    (eff io)
+    (ret unit)
+    (body
+      (do (host io.write_bytes msg))
+      (ret unit)))
+
+  ; Writes UTF-8 bytes followed by a newline (`\n`) to the host console.
+  (fn println
+    (params (ref msg bytes))
+    (eff io)
+    (ret unit)
+    (body
+      (do (host io.write_bytes msg))
+      (do (host io.write_bytes "\n"))
+      (ret unit)))
+
+  ; Formats signed `v` in decimal via `std/core/fmt::write_i64` and writes UTF-8 to `stdout`.
+  (fn print_i64
+    (params (val v i64))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (let tmp (alloc_bytes 24))
+      (let n (call std/core/fmt::write_i64 tmp 0 v))
+      (let out (alloc_bytes n))
+      (copy_bytes out 0 tmp 0 n)
+      (do (host io.write_bytes out))
+      (ret unit)))
+
+  ; Formats signed `v` in decimal followed by `\n` and writes UTF-8 to `stdout`.
+  (fn println_i64
+    (params (val v i64))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (let tmp (alloc_bytes 24))
+      (let n (call std/core/fmt::write_i64 tmp 0 v))
+      (let out (alloc_bytes (add n 1)))
+      (copy_bytes out 0 tmp 0 n)
+      (store_u8 out n 10)
+      (do (host io.write_bytes out))
+      (ret unit)))
+
+  ; Writes structured `label=value\n` line to `stdout` (useful for deterministic logs & DST traces).
+  (fn print_kv
+    (params (ref label bytes) (val v i64))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (let l_len (len label))
+      (let tmp (alloc_bytes 24))
+      (let n (call std/core/fmt::write_i64 tmp 0 v))
+      (let total (add (add l_len n) 2))
+      (let out (alloc_bytes total))
+      (copy_bytes out 0 label 0 l_len)
+      (store_u8 out l_len 61)
+      (copy_bytes out (add l_len 1) tmp 0 n)
+      (store_u8 out (add (add l_len 1) n) 10)
+      (do (host io.write_bytes out))
+      (ret unit))))

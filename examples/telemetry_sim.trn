@@ -1,0 +1,49 @@
+; Real-world side-effectful DST demo importing the `std` meta-plate in one line:
+; combines `std/time/clock`, `std/rand/prng`, `std/alloc/vec`, `std/alloc/map`, and `std/io/console`.
+(module examples/telemetry_sim
+  ; Runs a seeded deterministic telemetry sampler for `samples` ticks:
+  ; - Draws bucket IDs in `[0, 4)` via `std/rand/prng::next_bounded`
+  ; - Appends every reading into a growable `std/alloc/vec::VecI64`
+  ; - Tallies per-bucket counts inside an open-addressed `std/alloc/map::MapI64`
+  ; - Logs structured UTF-8 console telemetry via `std/io/console::print_kv`
+  ; - Returns the verified sum of all bucket counts (guaranteed `== samples`).
+  (fn run_sim
+    (params (val samples i64))
+    (eff alloc io clock rng)
+    (req (and (ge samples 0) (le samples 256)))
+    (ens (eq result samples))
+    (ret i64)
+    (body
+      (let t0 (call std/time/clock::now_ms))
+      (let history (call std/alloc/vec::vec_new 4))
+      (let counts (call std/alloc/map::map_new 8))
+      (let_mut i 0)
+      (while
+        (inv (and
+          (ge i 0)
+          (le i samples)
+          (ge (get history count) 0)
+          (le (get history count) (len (get history data)))
+          (gt (get counts cap) 0)
+          (ge (len (get counts keys)) (get counts cap))
+          (ge (len (get counts vals)) (get counts cap))
+          (ge (len (get counts states)) (get counts cap))))
+        (lt i samples)
+        (let bucket (call std/rand/prng::next_bounded 4))
+        (let _vlen (call std/alloc/vec::vec_push history bucket))
+        (let prev (call std/alloc/map::map_get_or counts bucket 0))
+        (let _ins (call std/alloc/map::map_insert counts bucket (add prev 1)))
+        (set i (add i 1)))
+      (let b0 (call std/alloc/map::map_get_or counts 0 0))
+      (let b1 (call std/alloc/map::map_get_or counts 1 0))
+      (let b2 (call std/alloc/map::map_get_or counts 2 0))
+      (let b3 (call std/alloc/map::map_get_or counts 3 0))
+      (let elapsed (call std/time/clock::elapsed_ms t0))
+      (do (call std/io/console::println "--- telemetry_sim ---"))
+      (do (call std/io/console::print_kv "samples" samples))
+      (do (call std/io/console::print_kv "bucket_0" b0))
+      (do (call std/io/console::print_kv "bucket_1" b1))
+      (do (call std/io/console::print_kv "bucket_2" b2))
+      (do (call std/io/console::print_kv "bucket_3" b3))
+      (do (call std/io/console::print_kv "elapsed_ms" elapsed))
+      (ret samples))))

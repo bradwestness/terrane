@@ -1,0 +1,35 @@
+; Tier 2 standard library (`std/rand/prng`): seeded deterministic PRNG with Z3-proved range bounds.
+(module std/rand/prng
+  ; Draws the next raw deterministic 64-bit integer from the virtualized host PRNG.
+  (fn next_i64
+    (params)
+    (eff rng)
+    (ret i64)
+    (body (ret (host rng.next_i64))))
+
+  ; Draws a deterministic integer uniformly reduced into `[0, upper)`.
+  (fn next_bounded
+    (params (val upper i64))
+    (eff rng)
+    (req (gt upper 0))
+    (ens (and (ge result 0) (lt result upper)))
+    (ret i64)
+    (body
+      (let raw (host rng.next_i64))
+      (let pos (band raw 9223372036854775807))
+      (let r (rem pos upper))
+      (if (lt r 0) (then (ret 0)))
+      (if (ge r upper) (then (ret 0)))
+      (ret r)))
+
+  ; Draws a deterministic integer in `[lo, hi)`.
+  (fn next_range
+    (params (val lo i64) (val hi i64))
+    (eff rng)
+    (req (lt lo hi))
+    (ens (and (ge result lo) (lt result hi)))
+    (ret i64)
+    (body
+      (let span (sub hi lo))
+      (let off (call next_bounded span))
+      (ret (add lo off)))))

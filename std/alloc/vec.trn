@@ -1,0 +1,120 @@
+; Tier 1 standard library (`std/alloc/vec`): hardened growable `VecI64` array with Z3-proved bounds.
+(module std/alloc/vec
+  (struct VecI64
+    (field data buf)
+    (field count i64))
+
+  ; Allocates an empty `VecI64` with initial capacity `cap`.
+  (fn vec_new
+    (params (val cap i64))
+    (eff alloc)
+    (req (ge cap 0))
+    (ens (and (eq (get result count) 0) (ge (len (get result data)) 0)))
+    (ret VecI64)
+    (body
+      (let initial (select (gt cap 0) cap 4))
+      (ret (new VecI64 (alloc initial) 0))))
+
+  ; Returns the current element count of `v`.
+  (fn vec_len
+    (params (ref v VecI64))
+    (eff)
+    (ret i64)
+    (body (ret (get v count))))
+
+  ; Reads `v[idx]` with statically proved bounds `0 <= idx < count <= len(data)`.
+  (fn vec_get
+    (params (ref v VecI64) (val idx i64))
+    (eff)
+    (req (and (ge idx 0) (lt idx (get v count)) (le (get v count) (len (get v data)))))
+    (ret i64)
+    (body (ret (load (get v data) idx))))
+
+  ; Writes `val_in` into `v[idx]` with statically proved bounds.
+  (fn vec_set
+    (params (mut v VecI64) (val idx i64) (val val_in i64))
+    (eff)
+    (req (and (ge idx 0) (lt idx (get v count)) (le (get v count) (len (get v data)))))
+    (ret unit)
+    (body
+      (let d (get v data))
+      (store d idx val_in)
+      (ret unit)))
+
+  ; Allocates a larger `buf` (>= `min_cap`) and copies `used` elements.
+  (fn grow_i64_buf
+    (params (ref old buf) (val used i64) (val min_cap i64))
+    (eff alloc)
+    (req (and (ge used 0) (le used (len old)) (ge min_cap used)))
+    (ens (ge (len result) min_cap))
+    (ret buf)
+    (body
+      (let doubled (mul (len old) 2))
+      (let_mut next_cap (select (gt doubled 4) doubled 4))
+      (if (lt next_cap min_cap) (then (set next_cap min_cap)))
+      (let next (alloc next_cap))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i used)))
+        (lt i used)
+        (store next i (load old i))
+        (set i (add i 1)))
+      (ret next)))
+
+  ; Appends `item` to `v` (doubling backing capacity on demand) and returns the new length.
+  (fn vec_push
+    (params (mut v VecI64) (val item i64))
+    (eff alloc)
+    (req (and (ge (get v count) 0) (le (get v count) (len (get v data)))))
+    (ens (eq result (add (get v count) 0)))
+    (ret i64)
+    (body
+      (let n (get v count))
+      (let cur (get v data))
+      (if (ge n (len cur))
+        (then
+          (let grown (call grow_i64_buf cur n (add n 1)))
+          (store grown n item)
+          (set_field v data grown)
+          (set_field v count (add n 1))
+          (ret (add n 1)))
+        (else
+          (store cur n item)
+          (set_field v count (add n 1))
+          (ret (add n 1))))))
+
+  ; Pops and returns the last element of non-empty `v`.
+  (fn vec_pop
+    (params (mut v VecI64))
+    (eff)
+    (req (and (gt (get v count) 0) (le (get v count) (len (get v data)))))
+    (ret i64)
+    (body
+      (let last_idx (sub (get v count) 1))
+      (let val_out (load (get v data) last_idx))
+      (set_field v count last_idx)
+      (ret val_out)))
+
+  ; End-to-end self-test: pushes `1..=n` into a capacity-2 `VecI64` (triggering growth), then sums.
+  (fn vec_sum_demo
+    (params (val n i64))
+    (eff alloc)
+    (req (and (ge n 0) (le n 1024)))
+    (ret i64)
+    (body
+      (let v (call vec_new 2))
+      (let_mut i 1)
+      (while
+        (inv (and (ge i 1) (le i (add n 1)) (ge (get v count) 0) (le (get v count) (len (get v data)))))
+        (le i n)
+        (let _len (call vec_push v i))
+        (set i (add i 1)))
+      (let_mut total 0)
+      (let_mut k 0)
+      (let cnt (get v count))
+      (while
+        (inv (and (ge k 0) (le k cnt) (le cnt (len (get v data)))))
+        (lt k cnt)
+        (set total (add total (call vec_get v k)))
+        (set k (add k 1)))
+      (ret total))))

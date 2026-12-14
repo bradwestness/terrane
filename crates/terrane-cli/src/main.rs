@@ -6,7 +6,7 @@ mod self_host_cmd;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use plate_cmd::{PlateAction, cmd_plate};
+use plate_cmd::{PlateAction, cmd_emit_linked, cmd_plate, cmd_run_linked};
 use self_host_cmd::{
     cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse, cmd_prove_self_hosted,
 };
@@ -18,7 +18,6 @@ use terrane_smt::{ObligationStatus, Z3Config, prove_module};
 use terrane_spec::{
     VerifyConfig, export_wit, parse_spec, verify_directory, verify_module_against_spec,
 };
-use terrane_wasm::{RunConfig, emit_wasm, precompile_aot, run_wasm};
 
 #[derive(Parser)]
 #[command(
@@ -70,6 +69,9 @@ enum Command {
     Emit {
         /// Path to a `.trn` file.
         file: PathBuf,
+        /// Optional `.trnspec.md` spec file to resolve & tree-shake `## Dependencies` plates.
+        #[arg(long)]
+        spec: Option<PathBuf>,
         /// Output binary path.
         #[arg(short, long)]
         out: PathBuf,
@@ -84,6 +86,9 @@ enum Command {
     Run {
         /// Path to a `.trn` file.
         file: PathBuf,
+        /// Optional `.trnspec.md` spec file to resolve & tree-shake `## Dependencies` plates.
+        #[arg(long)]
+        spec: Option<PathBuf>,
         /// Exported function name to invoke.
         #[arg(long = "fn")]
         function: String,
@@ -175,6 +180,7 @@ fn main() -> Result<()> {
         Command::Graph { file, json } => cmd_graph(&file, json),
         Command::Emit {
             file,
+            spec,
             out,
             aot,
             self_hosted,
@@ -182,17 +188,29 @@ fn main() -> Result<()> {
             if self_hosted {
                 cmd_emit_self_hosted(&file, &out, aot)
             } else {
-                cmd_emit(&file, &out, aot)
+                cmd_emit_linked(&file, spec.as_deref(), &out, aot)
             }
         }
         Command::Run {
             file,
+            spec,
             function,
             args,
             seed,
             fuel,
             json,
-        } => cmd_run(&file, &function, &args, seed, fuel, json),
+        } => {
+            let parsed_args = parse_i64_args(&args)?;
+            cmd_run_linked(
+                &file,
+                spec.as_deref(),
+                &function,
+                &parsed_args,
+                seed,
+                fuel,
+                json,
+            )
+        }
         Command::Verify {
             spec,
             file,
@@ -308,63 +326,6 @@ fn cmd_graph(file: &Path, json: bool) -> Result<()> {
                 n.callees
             );
         }
-    }
-    Ok(())
-}
-
-fn cmd_emit(file: &Path, out: &Path, aot: bool) -> Result<()> {
-    let module = load_module(file)?;
-    let check = check_module(&module);
-    if !check.ok {
-        bail!("cannot emit Wasm for module with static check errors");
-    }
-    let wasm = emit_wasm(&module)?;
-    let bytes = if aot { precompile_aot(&wasm)? } else { wasm };
-    fs::write(out, &bytes)
-        .with_context(|| format!("failed to write output '{}'", out.display()))?;
-    let kind = if aot {
-        "Cranelift AOT (.cwasm)"
-    } else {
-        "WebAssembly (.wasm)"
-    };
-    println!("emitted {kind}: {} ({} bytes)", out.display(), bytes.len());
-    Ok(())
-}
-
-fn cmd_run(
-    file: &Path,
-    function: &str,
-    args_str: &str,
-    seed: u64,
-    fuel: u64,
-    json: bool,
-) -> Result<()> {
-    let module = load_module(file)?;
-    let check = check_module(&module);
-    if !check.ok {
-        bail!("cannot run module with static check errors");
-    }
-    let wasm = emit_wasm(&module)?;
-    let args = parse_i64_args(args_str)?;
-    let cfg = RunConfig {
-        seed,
-        fuel_limit: fuel,
-        ..RunConfig::default()
-    };
-    let result = run_wasm(&wasm, function, &args, &cfg)?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&result)?);
-    } else {
-        if !result.stdout.is_empty() {
-            print!("{}", result.stdout);
-        }
-        println!(
-            "result={}  fuel={}  arena_bytes={}  io_log={:?}",
-            result.return_value.as_deref().unwrap_or("unit"),
-            result.fuel_consumed,
-            result.arena_bytes_used,
-            result.io_log
-        );
     }
     Ok(())
 }

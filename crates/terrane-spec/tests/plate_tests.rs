@@ -8,7 +8,7 @@ use terrane_spec::{
     VerifyConfig, load_plate, parse_spec, resolve_and_link, verify_directory,
     verify_module_against_spec,
 };
-use terrane_wasm::{OutputKind, RunConfig, emit_wasm, run_wasm_with_bytes};
+use terrane_wasm::{OutputKind, RunConfig, emit_wasm, run_wasm, run_wasm_with_bytes};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -33,8 +33,11 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     let plate1 = load_plate("std", &root.join("specs"), &root).expect("load std plate");
     let plate2 = load_plate("std", &root.join("specs"), &root).expect("reload std plate");
     assert_eq!(plate1.name, "std");
-    assert_eq!(plate1.includes, vec!["std/core", "std/alloc"]);
-    assert_eq!(plate1.members.len(), 5);
+    assert_eq!(
+        plate1.includes,
+        vec!["std/core", "std/alloc", "std/io", "std/time", "std/rand"]
+    );
+    assert_eq!(plate1.members.len(), 11);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -45,8 +48,8 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 5);
-    assert!(report.policies_loaded >= 3);
+    assert_eq!(report.specs_checked, 11);
+    assert!(report.policies_loaded >= 6);
 }
 
 #[test]
@@ -231,4 +234,110 @@ fn detects_cyclic_plate_includes() {
         "expected cycle error, got: {err}"
     );
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn telemetry_sim_uses_full_std_plate_and_is_bit_deterministic_for_same_seed() {
+    let root = repo_root();
+    let spec_src = fs::read_to_string(root.join("specs/telemetry_sim.trnspec.md")).expect("spec");
+    let mod_src = fs::read_to_string(root.join("examples/telemetry_sim.trn")).expect("module");
+    let spec = parse_spec(&spec_src).expect("parse spec");
+    let module = parse_module(&mod_src).expect("parse module");
+    let cfg = repo_verify_cfg();
+
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    assert!(report.passed, "telemetry_sim verify failed: {report:#?}");
+    assert_eq!(report.scenarios_passed, 3);
+
+    let linked = resolve_and_link(&spec, &module, &cfg.plate_search_roots).expect("link telemetry");
+    let wasm = emit_wasm(&linked.module).expect("emit telemetry wasm");
+
+    let cfg42 = RunConfig {
+        seed: 42,
+        ..RunConfig::default()
+    };
+    let run_a = run_wasm(&wasm, "run_sim", &[5], &cfg42).expect("run 42 a");
+    let run_b = run_wasm(&wasm, "run_sim", &[5], &cfg42).expect("run 42 b");
+    assert_eq!(run_a.stdout, run_b.stdout);
+    assert_eq!(run_a.return_value.as_deref(), Some("5"));
+    assert_eq!(run_a.return_value, run_b.return_value);
+    assert!(
+        run_a.stdout.contains("--- telemetry_sim ---"),
+        "expected telemetry stdout header, got: {}",
+        run_a.stdout
+    );
+    assert!(
+        run_a.stdout.contains("samples=5"),
+        "expected samples=5, got: {}",
+        run_a.stdout
+    );
+    assert!(
+        run_a.stdout.contains("elapsed_ms=10"),
+        "expected elapsed_ms=10, got: {}",
+        run_a.stdout
+    );
+
+    let cfg99 = RunConfig {
+        seed: 99,
+        ..RunConfig::default()
+    };
+    let run_c = run_wasm(&wasm, "run_sim", &[5], &cfg99).expect("run 99");
+    assert_ne!(
+        run_a.stdout, run_c.stdout,
+        "different seeds should produce distinct deterministic telemetry logs"
+    );
+}
+
+#[test]
+fn transitive_plate_dep_resolves_std_io_to_std_core_automatically() {
+    let cfg = repo_verify_cfg();
+    let spec = parse_spec(
+        "# io_only\n\
+         ## Permissions\n\
+         - Only: alloc, io\n\
+         ## Dependencies\n\
+         - `std/io` (allow: alloc, io)\n\
+         ## `greet(n: int) -> int`\n",
+    )
+    .expect("parse spec");
+    let module = parse_module(
+        "(module io_only
+           (fn greet (params (val n i64)) (eff alloc io) (ret i64)
+             (body
+               (let _ (call std/io/console::println_i64 n))
+               (ret n))))",
+    )
+    .expect("parse module");
+
+    let linked = resolve_and_link(&spec, &module, &cfg.plate_search_roots).expect("link io_only");
+    assert!(
+        linked
+            .imported_functions
+            .iter()
+            .any(|f| f == "std/core/fmt::write_i64"),
+        "expected transitive dependency std/core/fmt::write_i64, got: {:?}",
+        linked.imported_functions
+    );
+
+    let wasm = emit_wasm(&linked.module).expect("emit wasm");
+    let res = run_wasm(&wasm, "greet", &[-42], &RunConfig::default()).expect("run greet");
+    assert_eq!(res.return_value.as_deref(), Some("-42"));
+    assert_eq!(res.stdout, "-42\n");
+
+    // Root module must NOT be able to make phantom direct calls to undeclared transitive `std/core`.
+    let phantom_mod = parse_module(
+        "(module io_only
+           (fn greet (params (val n i64)) (eff alloc io) (ret i64)
+             (body
+               (ret (call std/core/fmt::i64_decimal_len n)))))",
+    )
+    .expect("parse phantom");
+    let err = resolve_and_link(&spec, &phantom_mod, &cfg.plate_search_roots)
+        .expect_err("must reject phantom direct call to undeclared transitive plate");
+    assert!(
+        err.iter().any(|f| f
+            .message
+            .contains("not provided by any declared dependency plate")),
+        "expected undeclared dependency error, got: {err:#?}"
+    );
 }
