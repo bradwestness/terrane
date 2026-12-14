@@ -86,7 +86,8 @@ A consumer imports an entire plate or meta-plate in one line, optionally pinning
 ```
 
 - **Static Capability Attenuation:** Even though the `std` meta-plate includes both `std/core` (`Only: none`) and `std/alloc` (`Only: alloc`), importing `- \`std\` (allow: none)` lets a module call pure `std/core/hash::mix53` or `std/core/utf8::is_valid_utf8` while **statically rejecting** any call into `std/alloc` at verification time (`dependencies` gate).
-- **Automatic Call-Graph Tree-Shaking:** `terrane-spec::linker` performs a deterministic BFS from the consumer's functions and links **only** the transitively reachable dependency functions & structs (for example, `examples/std_demo.trn` imports all of `std` yet strips 12 unused functions to emit a `1,595 B` `.wasm` binary).
+- **Spec-Driven Visibility:** Cross-Plate calls (`ns::fn`) may only target functions declared under `## Functions` in the dependency's `<ns>.trn.md` spec; internal helpers (e.g., `std/alloc/map::hash_key`, `std/alloc/map::map_rehash`, `std/alloc/heap::entry_less`) remain private to their module and are omitted from spec-compiled `.wasm` export tables.
+- **Automatic Call-Graph Tree-Shaking:** `terrane-spec::linker` performs a deterministic BFS from the consumer's functions and links **only** the transitively reachable dependency functions & structs (for example, `examples/std_demo.trn` imports all of `std` yet strips unused functions to emit a tiny `.wasm` binary).
 - **Modular Z3 Verification:** Consumer functions are proved against imported modules' audited `.trn.md` `requires`/`ensures` contracts without re-proving the plate's internal implementations.
 - **BLAKE3 Merkle Pinning:** Any drift or tampering inside any module of a pinned plate changes its Merkle root and immediately fails verification.
 

@@ -376,6 +376,10 @@ pub(crate) fn substitute_expr_consts(
             target: Box::new(sub(target)),
             variant: variant.clone(),
         },
+        Expr::GetField { target, field } => Expr::GetField {
+            target: Box::new(sub(target)),
+            field: field.clone(),
+        },
         Expr::EnumTag { target } => Expr::EnumTag {
             target: Box::new(sub(target)),
         },

@@ -56,8 +56,22 @@ pub(crate) const fn val_type(ty: &Type) -> Option<ValType> {
     }
 }
 
-/// Emits a validated standard WebAssembly binary (`.wasm`) for `module`.
+/// Emits a validated standard WebAssembly binary (`.wasm`) for `module`, exporting
+/// every function in `module`.
 pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
+    emit_wasm_with_exports(module, None)
+}
+
+/// Emits a validated standard WebAssembly binary (`.wasm`) for `module`.
+///
+/// When `public_exports` is `Some(allow)`, only functions whose names appear in
+/// `allow` are emitted into the Wasm `ExportSection` (keeping internal helpers and
+/// linked dependency functions private inside the module). When `None`, every
+/// function in `module` is exported.
+pub fn emit_wasm_with_exports(
+    module: &Module,
+    public_exports: Option<&std::collections::BTreeSet<String>>,
+) -> Result<Vec<u8>, EmitError> {
     let (used_hosts, uses_async_forks) = collect_used_hosts(module);
     let (data_blob, string_handles) = collect_string_data(module);
     if data_blob.len() > 1_000_000 {
@@ -101,7 +115,9 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
         let results: Vec<ValType> = val_type(&func.ret).into_iter().collect();
         types.ty().function(params, results);
         funcs.function(type_idx);
-        exports.export(&func.name, ExportKind::Func, func_idx);
+        if public_exports.is_none_or(|allowed| allowed.contains(&func.name)) {
+            exports.export(&func.name, ExportKind::Func, func_idx);
+        }
         fn_indices.insert(func.name.clone(), func_idx);
         fn_types.insert(func.name.clone(), func.ret.clone());
         type_idx += 1;

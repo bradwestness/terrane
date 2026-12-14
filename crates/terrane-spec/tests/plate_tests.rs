@@ -436,3 +436,115 @@ fn links_and_executes_std_parse_and_heap_across_plates() {
     );
     assert_eq!(report.scenarios_passed, 1);
 }
+
+#[test]
+fn enforces_spec_driven_visibility_for_private_helpers_and_wasm_exports() {
+    let cfg = repo_verify_cfg();
+
+    // 1. Direct call to a private helper in a dependency module (`std/alloc/map::hash_key`)
+    //    must fail even when the consumer also calls a public function (`map_insert`) that
+    //    legitimately invokes that helper internally.
+    let sneaky_spec = parse_spec(
+        r"
+# sneaky_client
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std/alloc` (allow: `alloc`)
+
+## Functions
+
+### `poke(k: int) -> int`
+",
+    )
+    .expect("parse sneaky spec");
+
+    let sneaky_module = parse_module(
+        r"(module sneaky_client
+          (fn poke
+            (params (val k i64))
+            (eff alloc)
+            (ret i64)
+            (body
+              (let m (call std/alloc/map::map_new 8))
+              (let _ok (call std/alloc/map::map_insert m k 1))
+              (ret (call std/alloc/map::hash_key k)))))",
+    )
+    .expect("parse sneaky module");
+
+    let sneaky_err = resolve_and_link(&sneaky_spec, &sneaky_module, &cfg.plate_search_roots)
+        .expect_err("expected private helper call to fail visibility check");
+    assert!(
+        sneaky_err
+            .iter()
+            .any(|f| f.message.contains("visibility violation") && f.message.contains("hash_key")),
+        "expected visibility violation for hash_key, got: {sneaky_err:#?}"
+    );
+
+    // 2. Legitimate consumer calling public `std/alloc/map` APIs + its own private helper:
+    //    links cleanly, verifies, and emits ONLY `.trn.md`-listed functions into Wasm exports.
+    let good_spec = parse_spec(
+        r"
+# clean_client
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std/alloc` (allow: `alloc`)
+
+## Functions
+
+### `roundtrip(k: int, v: int) -> int`
+
+#### Examples
+| k | v | returns |
+| --- | --- | --- |
+| 7 | 42 | 43 |
+",
+    )
+    .expect("parse good spec");
+
+    let good_module = parse_module(
+        r"(module clean_client
+          (fn add_one_private
+            (params (val x i64))
+            (eff)
+            (ret i64)
+            (body (ret (add x 1))))
+          (fn roundtrip
+            (params (val k i64) (val v i64))
+            (eff alloc)
+            (ret i64)
+            (body
+              (let m (call std/alloc/map::map_new 8))
+              (let _ok (call std/alloc/map::map_insert m k v))
+              (let got (call std/alloc/map::map_get_or m k 0))
+              (ret (call add_one_private got)))))",
+    )
+    .expect("parse good module");
+
+    let rep = verify_module_against_spec(&good_spec, &good_module, &cfg);
+    assert!(rep.passed, "expected clean_client to verify: {rep:#?}");
+
+    let linked =
+        resolve_and_link(&good_spec, &good_module, &cfg.plate_search_roots).expect("link clean");
+    let allow: std::collections::BTreeSet<String> =
+        good_spec.exports.iter().map(|e| e.name.clone()).collect();
+    let wasm = terrane_wasm::emit_wasm_with_exports(&linked.module, Some(&allow))
+        .expect("emit filtered wasm");
+
+    // Public function executes cleanly while private helper and linked std functions are not exported.
+    let res = run_wasm(&wasm, "roundtrip", &[7, 42], &RunConfig::default()).expect("run public");
+    assert_eq!(res.return_value.as_deref(), Some("43"));
+    assert!(
+        run_wasm(&wasm, "add_one_private", &[5], &RunConfig::default()).is_err(),
+        "private helper must not be exported in Wasm"
+    );
+    assert!(
+        run_wasm(&wasm, "std/alloc/map::map_new", &[8], &RunConfig::default()).is_err(),
+        "linked dependency functions must not be exported in Wasm"
+    );
+}

@@ -1,6 +1,6 @@
 # std/sim/world
 
-Terrane-native discrete-event simulation World (`SimWorld`) built on `std/alloc/heap` and
+Discrete-event simulation World (`SimWorld`) built on `std/alloc/heap` and
 `std/rand/prng`. Drives virtual time monotonically, injects seeded network latency jitter,
 packet drops, and duplicate deliveries, and replays bit-for-bit from a single seed.
 
@@ -19,6 +19,8 @@ flowchart LR
 ```
 
 ## Constants
+- `MIN_CAP = 8`
+- `PCT_MAX = 100`
 - `ERR_CLOCK_REGRESSED = -1`
 - `ERR_COUNT_MISMATCH = -2`
 
@@ -28,6 +30,66 @@ flowchart LR
 - Fuel: <= 50,000
 
 ## Functions
+
+### `world_new(min_lat_ms: int, jitter_ms: int, drop_pct: int, dup_pct: int) -> SimWorld`
+
+Allocates a fresh discrete-event simulation world starting at virtual time `0 ms`.
+
+- Param `min_lat_ms`: Base one-way network latency in virtual milliseconds.
+- Param `jitter_ms`: Upper bound on random latency jitter per packet.
+- Param `drop_pct`: Percentage chance of dropping a sent packet (`0..=100`).
+- Param `dup_pct`: Percentage chance of duplicating a delivered packet (`0..=100`).
+
+#### Contracts
+- Given `min_lat_ms >= 0 && jitter_ms >= 0 && 0 <= drop_pct <= PCT_MAX && 0 <= dup_pct <= PCT_MAX`
+- Returns `result.q_count == 0 && result.now_ms == 0 && result.min_lat_ms >= 0 && result.jitter_ms >= 0 && len(result.q_keys) >= MIN_CAP && len(result.q_seqs) >= MIN_CAP && len(result.q_vals) >= MIN_CAP`
+
+### `world_now(w: SimWorld) -> int`
+
+Returns the current virtual simulation clock in milliseconds.
+
+### `world_pending(w: SimWorld) -> int`
+
+Returns the number of queued in-flight events.
+
+### `world_scheduled(w: SimWorld) -> int`
+
+Returns total events scheduled into the world's queue.
+
+### `world_delivered(w: SimWorld) -> int`
+
+Returns total events delivered by `world_step_or`.
+
+### `world_inject_fault_pct(pct: int) -> bool`
+
+Returns `true` with deterministic probability `pct / 100` (e.g. for simulated 503 or timeout fault injection).
+
+#### Contracts
+- Given `0 <= pct <= PCT_MAX`
+
+### `world_schedule_at(w: SimWorld, at_ms: int, event_id: int) -> int`
+
+Schedules `event_id` deterministically at `max(at_ms, now_ms)` (bypassing network drops/duplicates) and returns the new queue count.
+
+#### Contracts
+- Given `w.q_count >= 0 && w.now_ms >= 0 && w.min_lat_ms >= 0 && w.jitter_ms >= 0 && w.q_count <= len(w.q_keys) && w.q_count <= len(w.q_seqs) && w.q_count <= len(w.q_vals)`
+- Returns `result == w.q_count && w.q_count >= 0 && w.now_ms >= 0 && w.min_lat_ms >= 0 && w.jitter_ms >= 0 && w.q_count <= len(w.q_keys) && w.q_count <= len(w.q_seqs) && w.q_count <= len(w.q_vals)`
+
+### `world_send(w: SimWorld, event_id: int) -> int`
+
+Sends `event_id` through the chaotic network (applying drop, latency jitter, and optional duplication); returns `0` if dropped, `1` if scheduled once, or `2` if duplicated.
+
+#### Contracts
+- Given `w.q_count >= 0 && w.now_ms >= 0 && w.min_lat_ms >= 0 && w.jitter_ms >= 0 && w.q_count <= len(w.q_keys) && w.q_count <= len(w.q_seqs) && w.q_count <= len(w.q_vals)`
+- Returns `0 <= result <= 2 && w.q_count >= 0 && w.now_ms >= 0 && w.min_lat_ms >= 0 && w.jitter_ms >= 0 && w.q_count <= len(w.q_keys) && w.q_count <= len(w.q_seqs) && w.q_count <= len(w.q_vals)`
+
+### `world_step_or(w: SimWorld, idle_val: int) -> int`
+
+Pops the earliest queued event from `w`, advances `now_ms` monotonically, and returns its `event_id` (or `idle_val` if the queue is empty).
+
+#### Contracts
+- Given `w.q_count >= 0 && w.now_ms >= 0 && w.min_lat_ms >= 0 && w.jitter_ms >= 0 && w.q_count <= len(w.q_keys) && w.q_count <= len(w.q_seqs) && w.q_count <= len(w.q_vals)`
+- Returns `w.q_count >= 0 && w.now_ms >= 0 && w.min_lat_ms >= 0 && w.jitter_ms >= 0 && w.q_count <= len(w.q_keys) && w.q_count <= len(w.q_seqs) && w.q_count <= len(w.q_vals)`
 
 ### `sim_timer_order_demo(delays: buf, ids: buf) -> buf`
 

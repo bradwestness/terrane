@@ -214,6 +214,7 @@ struct CallEdge {
     qname: String,
     plate_name: String,
     allow: Option<BTreeSet<Effect>>,
+    cross_module: bool,
 }
 
 fn enqueue_root_callees(
@@ -237,6 +238,7 @@ fn enqueue_root_callees(
                 qname: callee,
                 plate_name: plate_name.clone(),
                 allow: allow.clone(),
+                cross_module: true,
             });
         }
     }
@@ -258,9 +260,6 @@ fn tree_shake_dependencies(
     enqueue_root_callees(module, catalog, &mut queue, &mut failures);
 
     while let Some(edge) = queue.pop_front() {
-        if !visited_edges.insert((edge.qname.clone(), edge.allow.clone())) {
-            continue;
-        }
         let Some((ns, fname)) = edge.qname.rsplit_once("::") else {
             continue;
         };
@@ -282,6 +281,16 @@ fn tree_shake_dependencies(
             )));
             continue;
         };
+        if edge.cross_module && !member.spec.exports.iter().any(|e| e.name == fname) {
+            failures.push(dep_fail(format!(
+                "visibility violation: function '{fname}' in module '{ns}' (plate '{}') is private (not exported in '{ns}.trn.md')",
+                edge.plate_name
+            )));
+            continue;
+        }
+        if !visited_edges.insert((edge.qname.clone(), edge.allow.clone())) {
+            continue;
+        }
 
         check_attenuation(
             &edge.qname,
@@ -309,6 +318,7 @@ fn tree_shake_dependencies(
             let Some((callee_ns, _)) = callee.rsplit_once("::") else {
                 continue;
             };
+            let cross_module = callee_ns != ns;
             if let Some((target_plate, target_allow)) =
                 catalog.resolve_callee(&edge.plate_name, member, edge.allow.as_ref(), callee_ns)
             {
@@ -316,6 +326,7 @@ fn tree_shake_dependencies(
                     qname: callee,
                     plate_name: target_plate,
                     allow: target_allow,
+                    cross_module,
                 });
             } else {
                 failures.push(dep_fail(format!(
