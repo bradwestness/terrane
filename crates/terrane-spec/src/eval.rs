@@ -181,3 +181,29 @@ pub(crate) fn subst_vars(expr: &Expr, renames: &BTreeMap<String, String>) -> Exp
         literal => literal.clone(),
     }
 }
+
+pub(crate) fn sample_range(lo: i64, hi: i64, count: u32, seed: u64) -> Vec<i64> {
+    let mut out = vec![lo];
+    if hi != lo {
+        out.push(hi);
+    }
+    let span = u128::from(hi.abs_diff(lo)) + 1;
+    let mut state = if seed == 0 {
+        0x9E37_79B9_7F4A_7C15
+    } else {
+        seed
+    };
+    for _ in 0..count {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        let rnd = u128::from(state.wrapping_mul(0x2545_F491_4F6C_DD1D));
+        let offset = rnd % span;
+        if let Ok(off_i128) = i128::try_from(offset)
+            && let Ok(val) = i64::try_from(i128::from(lo) + off_i128)
+        {
+            out.push(val);
+        }
+    }
+    out
+}

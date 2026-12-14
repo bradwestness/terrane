@@ -171,6 +171,42 @@ Terrane treats the Mermaid diagram as a **closed-world, exhaustive specification
   - If `- Terminal check: <fn>` is given, every `State --> [*]` state must return `true` and every other state `false`.
 - Optional `- Accepted: <Variant>` and `- Rejected: <Variant>` directives override automatic variant detection when a result enum has multiple payload variants carrying `StateEnum`.
 
+## Executable Mermaid Sequences (`## Sequence` / `### Sequence`) & Topologies (`## Topology`)
+
+In addition to `stateDiagram-v2` FSMs, `.trnspec.md` executes two more GitHub-rendered Mermaid diagram types:
+
+### Multi-Step Interaction Traces (`sequenceDiagram`)
+Use top-level `## Sequence: <label>` (calling across multiple exports) or function-level `### Sequence: <label>` with optional `- Seed: <N>`:
+
+````markdown
+## Sequence: end-to-end order fulfillment trace
+```mermaid
+sequenceDiagram
+    participant Client
+    participant OrderFSM
+    Client->>OrderFSM: step_order(Pending, Authorize)
+    OrderFSM-->>Client: Applied(Authorized)
+    Client->>OrderFSM: is_terminal(Authorized)
+    OrderFSM-->>Client: false
+```
+````
+
+- Executes every `A->>B: fn(args...)` / `B-->>A: expected` pair in order against the compiled `.wasm`, checking typed returns (`_` / `any` skips return check), optional `Note ...: stdout "..."` output assertions, and resource budgets.
+
+### Closed-World Plate Topologies (`flowchart`)
+Use top-level `## Topology` with a `flowchart LR|TB|TD|RL|BT` block to visually document and verify Plate dependencies and capability attenuation:
+
+````markdown
+## Topology
+```mermaid
+flowchart LR
+    world["std/sim/world"] -->|alloc| std_alloc["std/alloc"]
+    world -->|rng| std_rand["std/rand"]
+```
+````
+
+- Enforces **closed-world parity** with `## Dependencies` (every declared dependency must appear in the diagram with its exact capability set, and no undeclared edges are permitted), rejects capabilities forbidden by `## Permissions`, and rejects cyclic dependency graphs.
+
 ## Multi-Seed Chaos Simulation (`### Simulate`)
 
 For side-effectful or distributed systems built on `std/sim/world` or `std/rand/prng`, add a `### Simulate` subsection under any exported function to sweep sequential deterministic seeds and assert invariants across every schedule:

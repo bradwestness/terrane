@@ -402,7 +402,10 @@ fn match_cmp_op(rest: &[u8]) -> Option<(SimulateOp, usize)> {
     }
 }
 
-fn split_top_level_commas(s: &str, line_no: usize) -> Result<Vec<String>, SpecParseError> {
+pub(crate) fn split_top_level_commas(
+    s: &str,
+    line_no: usize,
+) -> Result<Vec<String>, SpecParseError> {
     let mut out = Vec::new();
     let mut start = 0usize;
     let mut depth = 0usize;

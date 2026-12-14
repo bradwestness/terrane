@@ -72,6 +72,8 @@
   (const SEC_LIMITS i64 4)
   (const SEC_INCLUDES i64 5)
   (const SEC_EXPORT i64 6)
+  (const SEC_TOPOLOGY i64 7)
+  (const SEC_SEQUENCE i64 8)
 
   ; Export subsection IDs
   (const SUB_CONTRACTS i64 0)
@@ -80,6 +82,7 @@
   (const SUB_STATE_MACHINE i64 3)
   (const SUB_SIMULATE i64 4)
   (const SUB_FUZZ i64 5)
+  (const SUB_SEQUENCE i64 6)
 
   ; Capability flag bits
   (const CAP_HAS_ALLOWLIST i64 1)
@@ -867,6 +870,17 @@
           (store st ST_SEEN_SECS (bor seen 16))
           (store st ST_SECTION SEC_INCLUDES)
           (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "topology")
+        (then
+          (if (ne (band seen 32) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 32))
+          (store st ST_SECTION SEC_TOPOLOGY)
+          (ret STATUS_OK)))
+      (if (or (call slice_eq_ci src a b "sequence")
+              (or (call slice_starts_ci src a b "sequence:") (call slice_starts_ci src a b "sequence ")))
+        (then
+          (store st ST_SECTION SEC_SEQUENCE)
+          (ret STATUS_OK)))
       (ret (call handle_export_heading src a b line_no st out))))
 
   ; Parses first positive integer inside `(` ... `)` of a `### Fuzz` / `### Simulate` heading.
@@ -929,6 +943,11 @@
           (store st ST_SUB SUB_STATE_MACHINE)
           (store st ST_MM_HDR 0)
           (store st ST_MM_HAS 0)
+          (ret STATUS_OK)))
+      (if (or (call slice_eq_ci src a b "sequence")
+              (or (call slice_starts_ci src a b "sequence:") (call slice_starts_ci src a b "sequence ")))
+        (then
+          (store st ST_SUB SUB_SEQUENCE)
           (ret STATUS_OK)))
       (if (call slice_starts_ci src a b "simulate")
         (then
@@ -1231,6 +1250,11 @@
                         (break)))
                     (store st ST_MM_HAS 1)
                     (store out 12 (add (load out 12) 1))))
+                (let sec_cur (load st ST_SECTION))
+                (if (or (eq sec_cur SEC_TOPOLOGY)
+                        (or (eq sec_cur SEC_SEQUENCE)
+                            (and (eq sec_cur SEC_EXPORT) (eq (load st ST_SUB) SUB_SEQUENCE))))
+                  (then (store out 12 (add (load out 12) 1))))
                 (store st ST_IN_FENCE 0)
                 (store st ST_FENCE_MERMAID 0))
               (else

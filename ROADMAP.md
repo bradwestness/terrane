@@ -3,9 +3,9 @@
 Forward-looking priorities for **Terrane** on the path to full self-hosting, verified standard libraries, and deterministic async systems. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Executable Mermaid `sequenceDiagram` & `flowchart` verification:** Extend `.trnspec.md` Mermaid support beyond `stateDiagram-v2` FSMs to `sequenceDiagram` multi-step DST interaction traces (pairing with `std/sim/world`) and `flowchart` Plate capability/dependency topology checks.
-2. **Structured WASI 0.3 `async` (`(eff async)` + `scope` / `join` / `race` / `stream<T>`):** Explicit async effect rows, lexically scoped concurrency (no detached tasks), and native lowering to WASI Preview 3 `future<T>`/`stream<T>` (see [Standard Library & Async](docs/Standard-Library-and-Async.md)).
-3. **Self-hosted end-to-end verify/compile orchestrator (`compiler/orchestrator.trn`):** Compose all 7 self-hosted Wasm passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, `plate_linker`) into a single self-contained WASI CLI/MCP orchestrator (completing **Path A** zero-Rust self-hosting).
+1. **Structured WASI 0.3 `async` (`(eff async)` + `scope` / `join` / `race` / `stream<T>`):** Explicit async effect rows, lexically scoped concurrency (no detached tasks), and native lowering to WASI Preview 3 `future<T>`/`stream<T>` (see [Standard Library & Async](docs/Standard-Library-and-Async.md)).
+2. **Self-hosted end-to-end verify/compile orchestrator (`compiler/orchestrator.trn`):** Compose all 7 self-hosted Wasm passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, `plate_linker`) into a single self-contained WASI CLI/MCP orchestrator (completing **Path A** zero-Rust self-hosting).
+3. **Interactive browser playground upgrades (`terrane.westness.cc`):** Expose live `.trnspec.md` spec parsing (`spec_parser.wasm`), policy checks (`plate_linker.wasm`), and Mermaid diagram previews alongside live Z3-in-Wasm proofs.
 
 ## Next
 - **Tier 2 WASI Network & Storage Host Plates (`std/fs`, `std/net`, `std/http`, `std/db`):** Thin, capability-gated WIT plates over WASI 0.2/0.3 with host/path/table confinement (`http(api.stripe.com)`, `db(orders)`) and virtualized DST mocks.

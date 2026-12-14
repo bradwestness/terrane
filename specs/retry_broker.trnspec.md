@@ -11,6 +11,12 @@ downstream 503 failures—with zero bytecode rewriting and 1-seed replay.
 ## Dependencies
 - `std` (allow: `alloc, rng`)
 
+## Topology
+```mermaid
+flowchart LR
+    retry_broker -->|alloc, rng| std
+```
+
 ## Constants
 - `MAX_JOBS = 24`
 - `ERR_DOUBLE_CHARGE = -1`
@@ -40,3 +46,17 @@ downstream 503 failures—with zero bytecode rewriting and 1-seed replay.
 - `run_retry_broker(10, 0, 60, 0)` == `10`
 - `run_retry_broker(8, 25, 40, 20)` == `8`
 - `run_retry_broker(8, 50, 50, 40)` >= `0`
+
+### Sequence: deterministic chaos convergence
+- Seed: `1000`
+```mermaid
+sequenceDiagram
+    participant Test
+    participant Broker
+    Test->>Broker: run_retry_broker(8, 0, 0, 0)
+    Broker-->>Test: 8
+    Test->>Broker: run_retry_broker(8, 25, 40, 20)
+    Broker-->>Test: 8
+    Test->>Broker: run_retry_broker(8, 0, 60, 0)
+    Broker-->>Test: 8
+```

@@ -721,3 +721,117 @@ fn markdown_spec_simulate_runs_multi_seed_sweeps_and_reports_failing_seed() {
             .is_err()
     );
 }
+
+#[test]
+fn markdown_spec_verifies_mermaid_sequence_and_flowchart_topology() {
+    let md = r#"
+# seq_demo
+
+## Permissions
+- Only: `alloc, io`
+
+## Constants
+- `MSG = "hi\n"`
+
+## Limits
+- Wasm size: <= 2 KB
+- Memory: <= 4 KB
+- Fuel: <= 10,000
+
+## `double(x: int) -> int`
+
+## `say_hi() -> unit`
+
+## Sequence: call and stdout trace
+```mermaid
+sequenceDiagram
+    participant Caller
+    participant Svc
+    Caller->>Svc: double(21)
+    Svc-->>Caller: 42
+    Caller->>Svc: say_hi()
+    Svc-->>Caller: unit
+    Note right of Svc: stdout MSG
+```
+"#;
+    let trn = r#"(module seq_demo
+      (fn double
+        (params (val x i64))
+        (eff)
+        (ret i64)
+        (body (ret (mul x 2))))
+      (fn say_hi
+        (params)
+        (eff io)
+        (ret unit)
+        (body
+          (do (host io.write_bytes "hi\n"))
+          (ret unit))))"#;
+
+    let spec = parse_spec(md).expect("parse sequence spec");
+    let module = parse_module(trn).expect("parse module");
+    let rep = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(rep.passed, "expected sequence spec to pass: {rep:#?}");
+    assert_eq!(rep.scenarios_passed, 2);
+
+    // Wrong sequence response must fail cleanly.
+    let bad_seq = md.replace("Svc-->>Caller: 42", "Svc-->>Caller: 99");
+    let bad_rep = verify_module_against_spec(
+        &parse_spec(&bad_seq).expect("parse"),
+        &module,
+        &VerifyConfig::default(),
+    );
+    assert!(!bad_rep.passed);
+    assert!(
+        bad_rep
+            .failures
+            .iter()
+            .any(|f| f.message.contains("returned 42, expected 99"))
+    );
+
+    // Closed-world flowchart topology catches missing deps, capability mismatch, and cycles.
+    let bad_topo_md = r"
+# topo_demo
+## Permissions
+- Only: `alloc`
+## Topology
+```mermaid
+flowchart LR
+    topo_demo -->|io| hidden_plate
+    hidden_plate --> topo_demo
+```
+## `double(x: int) -> int`
+";
+    let topo_rep = verify_module_against_spec(
+        &parse_spec(bad_topo_md).expect("parse bad topo"),
+        &module,
+        &VerifyConfig::default(),
+    );
+    assert!(!topo_rep.passed);
+    assert!(
+        topo_rep
+            .failures
+            .iter()
+            .any(|f| f.stage == "topology" && f.message.contains("forbidden by spec permissions")),
+        "expected forbidden capability error, got: {topo_rep:#?}"
+    );
+    assert!(
+        topo_rep
+            .failures
+            .iter()
+            .any(|f| f.stage == "topology" && f.message.contains("undeclared dependency")),
+        "expected undeclared dependency error, got: {topo_rep:#?}"
+    );
+    assert!(
+        topo_rep
+            .failures
+            .iter()
+            .any(|f| f.stage == "topology" && f.message.contains("cyclic dependency")),
+        "expected cycle error, got: {topo_rep:#?}"
+    );
+
+    // Parse-time hygiene: unanswered sequence call must be rejected.
+    let unanswered =
+        "# s\n## `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\nA->>B: f()\n```\n";
+    assert!(parse_spec(unanswered).is_err());
+}
