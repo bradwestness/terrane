@@ -1,10 +1,10 @@
 {
   "nodeModulesDir": "none",
   "lint": {
-    "include": ["wasm-host.js", "wasm-check.js", "wasm-prove.js", "coi-serviceworker.js", "playground.js", "tests/"]
+    "include": ["wasm-host.js", "wasm-check.js", "wasm-prove.js", "wasm-runner.js", "markdown-render.js", "flywheel.js", "coi-serviceworker.js", "playground.js", "tests/"]
   },
   "fmt": {
-    "include": ["wasm-host.js", "wasm-check.js", "wasm-prove.js", "coi-serviceworker.js", "playground.js", "tests/"]
+    "include": ["wasm-host.js", "wasm-check.js", "wasm-prove.js", "wasm-runner.js", "markdown-render.js", "flywheel.js", "coi-serviceworker.js", "playground.js", "tests/"]
   },
   "tasks": {
     "fmt:check": "deno fmt --check",

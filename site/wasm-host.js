@@ -19,15 +19,32 @@ const UTF8_LOSSY_DEC = new TextDecoder("utf-8");
 export function createVirtualHost(opts = {}) {
   const rawSeed = BigInt.asUintN(64, BigInt(opts.seed ?? DEFAULT_SEED));
   let rngState = rawSeed === 0n ? ZERO_SEED_FALLBACK : rawSeed;
-  let clock = BigInt.asIntN(64, BigInt(opts.startClock ?? 1000n));
+  const mixedSched = (rawSeed ^ 0xA51C_F02C_5EED_0001n) & MASK_64;
+  let schedRng = mixedSched === 0n ? 0xD1B5_4A32_D192_ED03n : mixedSched;
+  const startClock = BigInt.asIntN(64, BigInt(opts.startClock ?? 1000n));
+  let clock = startClock;
   const clockStep = BigInt.asIntN(64, BigInt(opts.clockStep ?? 10n));
   /** @type {bigint[]} */
   const ioLog = [];
   let stdout = "";
   let clockReads = 0;
   let rngDraws = 0;
+  let asyncYields = 0;
+  let asyncCancellations = 0;
+  /** @type {Array<{ baseClock: bigint, baseIoLen: number, baseStdoutLen: number, branch1: { dt: bigint, io: bigint[], stdout: string } | null }>} */
+  const forks = [];
   /** @type {WebAssembly.Memory | null} */
   let attachedMemory = null;
+
+  function nextSchedBit() {
+    let x = schedRng;
+    x = (x ^ (x >> 12n)) & MASK_64;
+    x = (x ^ ((x << 25n) & MASK_64)) & MASK_64;
+    x = (x ^ (x >> 27n)) & MASK_64;
+    schedRng = x;
+    const out = (x * XORSHIFT_MULT) & MASK_64;
+    return (out >> 63n) !== 0n ? 1 : 0;
+  }
 
   const imports = {
     env: {
@@ -58,6 +75,86 @@ export function createVirtualHost(opts = {}) {
         rngDraws += 1;
         return BigInt.asIntN(64, (x * XORSHIFT_MULT) & MASK_64);
       },
+      "async.sleep_ms"(ms) {
+        const d = BigInt.asIntN(64, BigInt(ms));
+        if (d < 0n) {
+          throw new Error(`async.sleep_ms duration must be >= 0, got ${d}`);
+        }
+        clock = BigInt.asIntN(64, clock + d);
+      },
+      "async.yield"() {
+        asyncYields += 1;
+      },
+      "async.fork_begin"() {
+        if (forks.length >= 1024) {
+          throw new Error("structured async fork nesting depth exceeded 1024");
+        }
+        forks.push({
+          baseClock: clock,
+          baseIoLen: ioLog.length,
+          baseStdoutLen: stdout.length,
+          branch1: null,
+        });
+        return nextSchedBit();
+      },
+      "async.fork_branch"() {
+        const frame = forks[forks.length - 1];
+        if (!frame) {
+          throw new Error("async.fork_branch called without active fork");
+        }
+        const dt = clock - frame.baseClock;
+        const io = ioLog.splice(frame.baseIoLen);
+        const branchStdout = stdout.slice(frame.baseStdoutLen);
+        stdout = stdout.slice(0, frame.baseStdoutLen);
+        frame.branch1 = { dt, io, stdout: branchStdout };
+        clock = frame.baseClock;
+      },
+      "async.join_end"() {
+        const frame = forks.pop();
+        if (!frame) {
+          throw new Error("async.join_end called without active fork");
+        }
+        const b2 = {
+          dt: clock - frame.baseClock,
+          io: ioLog.splice(frame.baseIoLen),
+          stdout: stdout.slice(frame.baseStdoutLen),
+        };
+        stdout = stdout.slice(0, frame.baseStdoutLen);
+        const b1 = frame.branch1 ?? { dt: 0n, io: [], stdout: "" };
+        clock = frame.baseClock + (b1.dt >= b2.dt ? b1.dt : b2.dt);
+        if (b1.dt <= b2.dt) {
+          ioLog.push(...b1.io, ...b2.io);
+          stdout += b1.stdout + b2.stdout;
+        } else {
+          ioLog.push(...b2.io, ...b1.io);
+          stdout += b2.stdout + b1.stdout;
+        }
+      },
+      "async.race_end"(order) {
+        const frame = forks.pop();
+        if (!frame) {
+          throw new Error("async.race_end called without active fork");
+        }
+        const b2 = {
+          dt: clock - frame.baseClock,
+          io: ioLog.splice(frame.baseIoLen),
+          stdout: stdout.slice(frame.baseStdoutLen),
+        };
+        stdout = stdout.slice(0, frame.baseStdoutLen);
+        const b1 = frame.branch1 ?? { dt: 0n, io: [], stdout: "" };
+        const lhs = order === 0 ? b1 : b2;
+        const rhs = order === 0 ? b2 : b1;
+        let lhsWins;
+        if (lhs.dt < rhs.dt) lhsWins = true;
+        else if (lhs.dt > rhs.dt) lhsWins = false;
+        else lhsWins = nextSchedBit() === 0;
+        const winner = lhsWins ? lhs : rhs;
+        clock = frame.baseClock + winner.dt;
+        ioLog.push(...winner.io);
+        stdout += winner.stdout;
+        asyncCancellations += 1;
+        return lhsWins ? 0 : 1;
+      },
     },
   };
 
@@ -73,6 +170,9 @@ export function createVirtualHost(opts = {}) {
         stdout,
         clockReads,
         rngDraws,
+        asyncYields,
+        asyncCancellations,
+        virtualElapsedMs: clock - startClock,
       };
     },
   };

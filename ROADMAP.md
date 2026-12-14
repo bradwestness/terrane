@@ -4,7 +4,7 @@ Forward-looking priorities for **Terrane** on the path to full self-hosting, ver
 
 ## Now
 1. **Retiring remaining Stage-0 Rust compiler crates (Terrane all the way down):** Stage-0 Rust Wasm codegen (`1,814` lines + `wasm-encoder`) is deleted; next close the remaining `smt_vcgen.trn` gaps (struct-field `mut` callee summaries, heterogeneous enum payload sorts, block shadowing, and large-param tables) to delete Stage-0 `terrane-smt` VC generation (`1,634` lines), extend `ir_checker.trn` with full ownership/type/exhaustiveness checking to delete `terrane-check` (`2,087` lines), and port `terrane wit`, `terrane doc`, Plate linking, and MCP orchestration onto `compiler/bootstrap/*.wasm` down to a minimal Wasmtime + Z3 host runner.
-2. **Interactive browser playground upgrades (`terrane.westness.cc`):** Expose live `.trn.md` spec parsing (`spec_parser.wasm`), policy checks (`plate_linker.wasm`), 8-pass self-hosted verification (`orchestrator.wasm`), structured `async` execution (`async_hedged_fetch.trn`), and Mermaid diagram previews alongside live Z3-in-Wasm proofs.
+2. **Browser 8-pass spec verification (`terrane.westness.cc`):** Wire `spec_parser.wasm`, `plate_linker.wasm`, and `orchestrator.wasm` directly into the spec-first playground so editing a `.trn.md` spec in the browser live-verifies permissions, budgets, and policies end-to-end in Wasm.
 3. **Tier 2 Async WASI Host Plates (`std/fs`, `std/net`, `std/http`, `std/db`) + `stream<T>` / `chan<T>`:** Thin, capability-gated `(eff async)` WIT plates over WASI 0.2/0.3 with host/path/table confinement (`http(api.stripe.com)`, `db(orders)`), backpressured `stream<T>` / bounded `chan<T>`, and virtualized DST mocks (see [Standard Library & Async](docs/Standard-Library-and-Async.md)).
 
 ## Next

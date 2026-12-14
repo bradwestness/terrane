@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark light" />
-  <title>Terrane — Agent-First, SMT-Verified Systems Language Compiling to WebAssembly &amp; AOT</title>
-  <meta name="description" content="Terrane is an experimental, agent-first systems programming language with Executable Markdown specs, Z3 SMT proofs, direct WebAssembly &amp; Cranelift AOT compilation, and an interactive in-browser Wasm playground." />
+  <title>Terrane — The Programming Language You Never Read or Write</title>
+  <meta name="description" content="Terrane is an agent-first systems language where humans author Executable Markdown specs (.trn.md), AI agents synthesize canonical IR via MCP, and Z3 formal proofs + deterministic Wasm testing guarantee correctness." />
   <meta name="author" content="Brad Westness" />
   <link rel="canonical" href="https://terrane.westness.cc/" />
   <meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)" />
@@ -14,8 +14,8 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Terrane" />
   <meta property="og:locale" content="en_US" />
-  <meta property="og:title" content="Terrane — Agent-First, SMT-Verified Systems Language" />
-  <meta property="og:description" content="Executable Markdown boundary specs for humans, canonical SSA/ANF IR for AI agents, Z3 formal proofs, and direct WebAssembly &amp; Cranelift AOT execution." />
+  <meta property="og:title" content="Terrane — The Programming Language You Never Read or Write" />
+  <meta property="og:description" content="Write Executable Markdown specs (.trn.md) describing what your software must do. Let AI agents write .trn while Z3 proofs and deterministic WebAssembly verification give you mathematical confidence to ship without code-reviewing the implementation." />
   <meta property="og:url" content="https://terrane.westness.cc/" />
   <meta property="og:image" content="https://terrane.westness.cc/assets/logo.png" />
   <meta property="og:image:type" content="image/png" />
@@ -23,8 +23,8 @@
   <meta property="og:image:height" content="512" />
 
   <meta name="twitter:card" content="summary" />
-  <meta name="twitter:title" content="Terrane — Agent-First, SMT-Verified Systems Language" />
-  <meta name="twitter:description" content="Try Terrane's self-hosted WebAssembly lexer (836B) and parser (1,378B) live in your browser with zero backend." />
+  <meta name="twitter:title" content="Terrane — The Programming Language You Never Read or Write" />
+  <meta name="twitter:description" content="Author .trn.md specs, let agents iterate against Z3 + MCP, and run verified zero-GC WebAssembly live in your browser." />
   <meta name="twitter:image" content="https://terrane.westness.cc/assets/logo.png" />
 
   <link rel="icon" href="assets/icon.png" type="image/png" />
@@ -40,7 +40,7 @@
     "codeRepository": "https://github.com/bradwestness/terrane",
     "programmingLanguage": ["Terrane", "Rust", "WebAssembly"],
     "license": "https://opensource.org/licenses/MIT",
-    "description": "Agent-first, SMT-verified systems programming language compiling to WebAssembly and bare-metal Cranelift AOT with incremental component-by-component self-hosting.",
+    "description": "Agent-first, SMT-verified systems programming language where humans author Executable Markdown specs and AI agents synthesize Z3-proved WebAssembly and Cranelift AOT modules.",
     "author": {
       "@type": "Person",
       "name": "Brad Westness",
@@ -67,9 +67,9 @@
         <span>Terrane</span>
       </a>
       <nav class="nav">
-        <a href="#playground">Playground</a>
-        <a href="#dual-layer">Specs &amp; IR</a>
-        <a href="#pillars">Architecture</a>
+        <a href="#flywheel">How It Works</a>
+        <a href="#playground">Spec Playground</a>
+        <a href="#pillars">Why Trust It</a>
         <a href="#self-hosting">Self-Hosting</a>
         <a href="api/index.html">API Docs</a>
         <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
@@ -85,423 +85,624 @@
   <main>
     <section class="hero">
       <div class="container hero-inner">
-        <img class="hero-logo" src="assets/logo.png" alt="Terrane Logo" width="112" height="112" />
-        <h1>An agent-first systems language that proves itself before it runs</h1>
-        <p class="epigraph">&ldquo;Distinct crustal plates accreting along verified fault boundaries.&rdquo;</p>
+        <img class="hero-logo" src="assets/logo.png" alt="Terrane Logo" width="108" height="108" />
+        <p class="hero-kicker">Spec-First · Agent-Written · Mathematically Proved</p>
+        <h1>The programming language you never read or write.</h1>
         <p class="subtitle">
-          Humans write readable <strong>Executable Markdown (<code>.trn.md</code>)</strong> capability &amp; contract boundaries.
-          AI coding agents emit canonical SSA/ANF <strong><code>.trn</code></strong> modules verified by <strong>Z3</strong> and compiled
-          directly to zero-GC <strong>WebAssembly</strong> and bare-metal <strong>Cranelift AOT</strong>.
+          You write concise <strong>Executable Markdown specs (<code>.trn.md</code>)</strong> describing <em>what</em> a module must do,
+          which capabilities it may touch, and what invariants can never break. AI agents write the canonical
+          <code>.trn</code> implementation over MCP—and <strong>Z3 formal proofs + deterministic WebAssembly testing</strong> give you the
+          confidence to ship bare-metal code without ever code-reviewing it.
         </p>
 
         <div class="pill-row">
-          <span class="pill"><strong>5-stage</strong> self-hosted compiler in <code>.wasm</code></span>
-          <span class="pill"><strong>1,991 / 1,991</strong> Z3 proofs</span>
+          <span class="pill"><strong>8 / 8</strong> self-hosted compiler passes in <code>.wasm</code> (<strong>98 KB</strong>)</span>
+          <span class="pill"><strong>3,300+</strong> Z3 formal proofs</span>
+          <span class="pill"><strong>34</strong> verified modules &amp; <strong>7</strong> plates</span>
           <span class="pill"><strong>Stage 2 == Stage 3</strong> bit-exact fixed point</span>
-          <span class="pill"><strong>57 KB</strong> total compiler <code>.wasm</code></span>
         </div>
 
         <div class="cta-row">
           <a class="btn btn-primary" href="#playground">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
-            <span>Try Live Wasm Playground</span>
+            <span>Explore Spec-First Playground</span>
           </a>
-          <a class="btn btn-secondary" href="https://github.com/bradwestness/terrane/wiki/Getting-Started">
-            <span>Getting Started</span>
+          <a class="btn btn-secondary" href="#flywheel">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+            <span>See the Agent Inner Loop</span>
           </a>
-          <a class="btn btn-secondary" href="https://github.com/bradwestness/terrane">
-            <span>View on GitHub</span>
+          <a class="btn btn-secondary" href="api/index.html">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            <span>Browse Generated API Docs</span>
           </a>
         </div>
       </div>
     </section>
 
+    <!-- Scroll-Driven Agent Inner-Loop Flywheel -->
+    <section id="flywheel" class="section section-alt">
+      <div class="container">
+        <div class="section-intro">
+          <p class="eyebrow">The Verification Flywheel</p>
+          <h2>How an AI agent proves code you never have to review</h2>
+          <p class="section-lead">
+            Scroll through the inner loop below. Instead of asking humans to spot subtle edge cases in 1,000-line AI diffs,
+            Terrane turns the compiler and Z3 solver into an <strong>MCP oracle</strong> that forces the agent to prove every
+            contract, capability limit, and state transition before anything compiles.
+          </p>
+        </div>
+
+        <div class="fw-grid">
+          <div class="fw-sticky">
+            <div class="fw-dial-card">
+              <svg class="fw-svg" viewBox="0 0 420 420" role="img" aria-label="Terrane Agent Inner-Loop Flywheel">
+                <defs>
+                  <linearGradient id="fw-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="var(--accent)" />
+                    <stop offset="55%" stop-color="var(--accent-secondary)" />
+                    <stop offset="100%" stop-color="var(--accent-warm)" />
+                  </linearGradient>
+                </defs>
+
+                <!-- Background orbit ring -->
+                <circle class="fw-orbit-bg" cx="210" cy="210" r="152" fill="none" />
+
+                <!-- Inner-loop retry arc connecting Steps 2 -> 3 -> 4 -> 2 -->
+                <circle id="fw-inner-loop" class="fw-inner-ring" cx="210" cy="210" r="110" fill="none" />
+
+                <!-- Animated scroll-driven progress arc -->
+                <circle
+                  id="fw-progress-arc"
+                  class="fw-orbit-progress"
+                  cx="210"
+                  cy="210"
+                  r="152"
+                  fill="none"
+                  stroke="url(#fw-grad)"
+                  transform="rotate(-90 210 210)"
+                />
+
+                <!-- Rotating pulse marker on orbit -->
+                <g id="fw-rotor" class="fw-rotor">
+                  <circle class="fw-rotor-halo" cx="210" cy="58" r="11" />
+                  <circle class="fw-rotor-dot" cx="210" cy="58" r="5" />
+                </g>
+
+                <!-- Center Hub -->
+                <circle class="fw-hub-bg" cx="210" cy="210" r="82" />
+                <text id="fw-hub-step" class="fw-hub-step" x="210" y="182" text-anchor="middle">STEP 01 / 05</text>
+                <text id="fw-hub-title" class="fw-hub-title" x="210" y="206" text-anchor="middle">Human Spec</text>
+                <rect class="fw-hub-pill" x="144" y="216" width="132" height="24" rx="12" />
+                <text id="fw-hub-tool" class="fw-hub-tool" x="210" y="232" text-anchor="middle">.trn.md</text>
+                <text id="fw-hub-caption" class="fw-hub-caption" x="210" y="258" text-anchor="middle">Define what, never how</text>
+
+                <!-- 5 Clickable Radial Nodes (angles -90, -18, 54, 126, 198 deg around r=152) -->
+                <g class="fw-node active" data-fw-node="0" tabindex="0" role="button" aria-label="Step 1: Human Spec" aria-pressed="true" transform="translate(210, 58)">
+                  <circle class="fw-node-ring" r="27" />
+                  <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></g>
+                </g>
+                <text class="fw-node-label" x="210" y="20" text-anchor="middle">1. Spec (.trn.md)</text>
+
+                <g class="fw-node" data-fw-node="1" tabindex="0" role="button" aria-label="Step 2: Agent Patch" aria-pressed="false" transform="translate(355, 163)">
+                  <circle class="fw-node-ring" r="27" />
+                  <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></g>
+                </g>
+                <text class="fw-node-label" x="355" y="127" text-anchor="middle">2. MCP Put</text>
+
+                <g class="fw-node" data-fw-node="2" tabindex="0" role="button" aria-label="Step 3: Static Oracle" aria-pressed="false" transform="translate(299, 333)">
+                  <circle class="fw-node-ring" r="27" />
+                  <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></g>
+                </g>
+                <text class="fw-node-label" x="304" y="378" text-anchor="middle">3. Check Caps</text>
+
+                <g class="fw-node" data-fw-node="3" tabindex="0" role="button" aria-label="Step 4: Z3 Proof Loop" aria-pressed="false" transform="translate(121, 333)">
+                  <circle class="fw-node-ring" r="27" />
+                  <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></g>
+                </g>
+                <text class="fw-node-label" x="116" y="378" text-anchor="middle">4. Z3 Proof Loop</text>
+
+                <g class="fw-node" data-fw-node="4" tabindex="0" role="button" aria-label="Step 5: Verified Wasm" aria-pressed="false" transform="translate(65, 163)">
+                  <circle class="fw-node-ring" r="27" />
+                  <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></g>
+                </g>
+                <text class="fw-node-label" x="65" y="127" text-anchor="middle">5. Ship .wasm</text>
+              </svg>
+
+              <div class="fw-controls">
+                <button id="fw-prev" class="btn btn-secondary btn-sm" type="button" aria-label="Previous step">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+                  <span>Prev</span>
+                </button>
+                <div class="fw-dots" aria-label="Flywheel steps">
+                  <button class="fw-dot active" data-fw-dot="0" type="button" aria-label="Step 1"></button>
+                  <button class="fw-dot" data-fw-dot="1" type="button" aria-label="Step 2"></button>
+                  <button class="fw-dot" data-fw-dot="2" type="button" aria-label="Step 3"></button>
+                  <button class="fw-dot" data-fw-dot="3" type="button" aria-label="Step 4"></button>
+                  <button class="fw-dot" data-fw-dot="4" type="button" aria-label="Step 5"></button>
+                </div>
+                <button id="fw-next" class="btn btn-secondary btn-sm" type="button" aria-label="Next step">
+                  <span>Next</span>
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="fw-steps">
+            <article class="fw-card active" data-fw-step="0">
+              <div class="fw-card-head">
+                <span class="fw-step-tag">01 · Human Boundary</span>
+                <span class="fw-mcp-badge">specs/order_fsm.trn.md</span>
+              </div>
+              <h3>You specify <em>what</em> the system must do—never <em>how</em></h3>
+              <p>
+                A product engineer writes a plain Markdown spec defining allowed capabilities (<code>Only: alloc</code>—no network,
+                no filesystem), budgets, a Mermaid state diagram for order fulfillment, and invariants like
+                <em>&ldquo;terminal orders can never transition.&rdquo;</em>
+              </p>
+              <pre class="fw-code"><code>## Permissions
+- Only: `alloc`
+
+### `apply_event_code(state: OrderState, event: OrderEvent) -&gt; int`
+- Returns: `tag(state) &gt;= 3 =&gt; result &lt; 0`
+
+```mermaid
+stateDiagram-v2
+    Pending --&gt; Authorized : Authorize
+    Authorized --&gt; Captured : Capture
+    Captured --&gt; Shipped : Ship
+    Shipped --&gt; [*]
+```</code></pre>
+            </article>
+
+            <article class="fw-card" data-fw-step="1">
+              <div class="fw-card-head">
+                <span class="fw-step-tag">02 · Agent Synthesis</span>
+                <span class="fw-mcp-badge">MCP: terrane_graph_put</span>
+              </div>
+              <h3>The AI agent writes canonical <code>.trn</code> IR into the semantic graph</h3>
+              <p>
+                Your coding agent calls <code>terrane mcp</code> over stdio JSON-RPC to upsert canonical SSA/ANF functions
+                into a BLAKE3 content-addressed DAG. No syntax bikeshedding, no formatting noise, and private helpers stay
+                strictly hidden from exports.
+              </p>
+              <pre class="fw-code"><code>// MCP Request -&gt; terrane_graph_put
+{ "name": "terrane_graph_put",
+  "arguments": { "source": "(module examples/order_fsm ...)" } }
+
+// MCP Response
+{ "module": "examples/order_fsm",
+  "root_hash": "blake3:9c4f21a8e0...",
+  "functions": 3 }</code></pre>
+            </article>
+
+            <article class="fw-card" data-fw-step="2">
+              <div class="fw-card-head">
+                <span class="fw-step-tag">03 · Instant Static Oracle</span>
+                <span class="fw-mcp-badge">MCP: terrane_check</span>
+              </div>
+              <h3>Zero ambient authority, exhaustive matches &amp; linear ownership</h3>
+              <p>
+                Before anything runs, Terrane's checker verifies types, linear buffer ownership (<code>val</code>/<code>mv</code>/<code>mut</code>/<code>ref</code>),
+                exhaustive <code>match</code> arms, and strict capability boundaries—returning structured JSON diagnostics and
+                typed holes (<code>?todo</code>) directly to the agent.
+              </p>
+              <pre class="fw-code"><code>// MCP Request -&gt; terrane_check
+{ "ok": true,
+  "effects": ["alloc"],
+  "exhaustive_matches": true,
+  "diagnostics": [],
+  "holes": [] }</code></pre>
+            </article>
+
+            <article class="fw-card" data-fw-step="3">
+              <div class="fw-card-head">
+                <span class="fw-step-tag">04 · Automated Inner Loop</span>
+                <span class="fw-mcp-badge">MCP: terrane_verify_spec</span>
+              </div>
+              <h3>Z3 catches bugs with concrete witnesses—the agent fixes itself</h3>
+              <p>
+                Terrane overlays the human spec's authoritative contracts onto the agent's module (anti-cheat!) and hands them to Z3.
+                If the agent accidentally let a <code>Shipped</code> order be <code>Cancelled</code>, Z3 returns the exact failing
+                state &amp; event so the agent repairs itself automatically until <strong>every obligation is proved</strong>.
+              </p>
+              <pre class="fw-code"><code>// Attempt 1 -&gt; Z3 Refutes Agent Bug!
+{ "passed": false, "stage": "proof",
+  "message": "apply_event_code violated: tag(state) &gt;= 3 =&gt; result &lt; 0",
+  "witness": { "state": "3 (Shipped)", "event": "3 (Cancel)" } }
+
+// Attempt 2 (agent patches Shipped arm) -&gt; Proved!
+{ "passed": true, "obligations_proved": 19, "obligations_total": 19,
+  "scenarios_passed": 88, "wasm_bytes": 1548 }</code></pre>
+            </article>
+
+            <article class="fw-card" data-fw-step="4">
+              <div class="fw-card-head">
+                <span class="fw-step-tag">05 · Zero-Review Confidence</span>
+                <span class="fw-mcp-badge">MCP: terrane_run</span>
+              </div>
+              <h3>Ship verified zero-GC WebAssembly &amp; bare-metal Cranelift AOT</h3>
+              <p>
+                What emerges is a tiny, self-contained <code>.wasm</code> binary (or native <code>.cwasm</code> AOT artifact)
+                whose capabilities, memory bounds, state-machine edges, and chaos simulations are mathematically verified against
+                the spec you actually wrote.
+              </p>
+              <pre class="fw-code"><code>// Verified Artifact Ready for Browser, WASI, or Bare-Metal AOT
+order_fsm.wasm   1,548 bytes   0 ambient caps   88/88 FSM checks
+async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Spec-First Interactive Playground -->
     <section id="playground" class="section">
       <div class="container">
-        <div class="section-header">
-          <div>
-            <h2>Interactive WebAssembly Playground</h2>
-            <p class="section-lead">
-              Edit any Terrane program below and watch Terrane's 5-stage self-hosted compiler
-              (<code>sexpr_lexer.wasm</code> → <code>sexpr_parser.wasm</code> → <code>ir_checker.wasm</code> → <code>smt_vcgen.wasm</code> → <code>wasm_emit.wasm</code>)
-              type-check, emit SMT-LIB2 proofs (provable live via <code>z3.wasm</code>), compile to <code>.wasm</code>, and <strong>execute in your browser</strong>—zero backend.
-            </p>
-          </div>
+        <div class="section-intro">
+          <p class="eyebrow">Live In-Browser Verification</p>
+          <h2>Spec-First WebAssembly Playground</h2>
+          <p class="section-lead">
+            Start from a real business-logic <strong><code>.trn.md</code> spec</strong>—not raw compiler IR.
+            Watch Terrane's self-hosted <code>.wasm</code> compiler verify the agent's implementation, prove contracts live with
+            <strong><code>z3.wasm</code></strong>, catch simulated agent bugs automatically, and execute the compiled binary right in your browser.
+          </p>
         </div>
 
         <div class="pg-shell">
-          <div class="pg-tabs" role="tablist" aria-label="Playground modes">
-            <button class="pg-tab active" type="button" role="tab" aria-selected="true" data-pg-tab="compiler">
-              <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-              <span>Self-Hosted Compiler Pipeline</span>
-            </button>
-            <button class="pg-tab" type="button" role="tab" aria-selected="false" data-pg-tab="modules">
-              <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
-              <span>Verified Module Sandbox</span>
-            </button>
+          <!-- Top Toolbar -->
+          <div class="pg-toolbar">
+            <div class="pg-controls pg-controls-grow">
+              <label for="pg-preset" class="pg-label">Spec:</label>
+              <select id="pg-preset" class="pg-select pg-select-wide" aria-label="Terrane spec preset"></select>
+            </div>
+            <div class="pg-controls">
+              <div class="pg-seg" role="group" aria-label="Agent implementation mode">
+                <button class="pg-seg-btn active" type="button" data-agent-mode="verified" aria-pressed="true">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                  <span>Verified Agent Impl</span>
+                </button>
+                <button class="pg-seg-btn pg-seg-danger" type="button" data-agent-mode="buggy" aria-pressed="false">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/></svg>
+                  <span>Simulate Agent Bug</span>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div class="pg-panel" data-pg-panel="compiler">
-            <div class="pg-toolbar">
-              <div class="pg-controls">
-                <label for="pg-preset">Preset:</label>
-                <select id="pg-preset" class="pg-select" aria-label="Terrane source preset"></select>
+          <!-- Simulated Bug Callout Banner -->
+          <div id="pg-bug-banner" class="pg-bug-banner" hidden>
+            <div class="pg-bug-icon">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+            </div>
+            <div>
+              <strong id="pg-bug-title">Simulated Agent Bug</strong>
+              <p id="pg-bug-desc"></p>
+            </div>
+          </div>
+
+          <!-- Two-Column Workflow: Left = Human Spec (.trn.md), Right = Verification Pipeline & Live Wasm -->
+          <div class="pg-workflow">
+            <!-- Stage 1: Human-Authored Spec -->
+            <div class="pg-stage-spec">
+              <div class="pg-pane-head">
+                <div class="pg-pane-title">
+                  <span class="stage-num">1</span>
+                  <span>Human Spec</span>
+                  <code id="pg-spec-path">specs/order_fsm.trn.md</code>
+                </div>
+                <div class="pg-view-toggle">
+                  <button class="pg-view-btn active" type="button" data-spec-view="rendered">Rendered</button>
+                  <button class="pg-view-btn" type="button" data-spec-view="raw">Raw .trn.md</button>
+                </div>
               </div>
-              <div class="pg-controls">
-                <button id="pg-run-btn" class="btn btn-primary btn-sm" type="button">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
-                  <span>Compile &amp; Run</span>
-                </button>
-                <button id="pg-prove-btn" class="btn btn-secondary btn-sm" type="button" disabled>
+              <div id="pg-spec-pills" class="spec-pill-bar"></div>
+              <div id="pg-spec-rendered" class="md-spec-body"></div>
+              <pre id="pg-spec-raw" class="pg-raw-spec" hidden></pre>
+            </div>
+
+            <!-- Stage 2 & 3: Automated Verification Gate + Live Wasm Execution -->
+            <div class="pg-stage-right">
+              <div class="pg-pane-head">
+                <div class="pg-pane-title">
+                  <span class="stage-num">2</span>
+                  <span>Automated Verification Pipeline</span>
+                  <span class="pg-sub-tag">Zero human code review</span>
+                </div>
+                <button id="pg-prove-btn" class="btn btn-primary btn-sm" type="button" disabled>
                   <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
-                  <span>Prove with Z3 (Wasm)</span>
-                </button>
-                <button id="pg-download-btn" class="btn btn-secondary btn-sm" type="button" disabled>
-                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-                  <span>Download .wasm</span>
+                  <span>Prove Live with Z3 (Wasm)</span>
                 </button>
               </div>
-            </div>
 
-            <div class="pg-split">
-              <div class="pg-pane">
-                <div class="pg-pane-head">
-                  <span>Terrane Source (<code>.trn</code>)</span>
-                  <span>UTF-8 linear-memory input</span>
-                </div>
-                <textarea id="pg-source" class="pg-editor" spellcheck="false" aria-label="Terrane source code"></textarea>
-              </div>
-
-              <div class="pg-pane">
-                <div class="pg-pane-head">
-                  <span>Self-Hosted Wasm Output</span>
-                  <div class="pg-view-toggle">
-                    <button class="pg-view-btn active" type="button" data-out-view="check">Check</button>
-                    <button class="pg-view-btn" type="button" data-out-view="smt">SMT VCs</button>
-                    <button class="pg-view-btn" type="button" data-out-view="ast">AST Tree</button>
-                    <button class="pg-view-btn" type="button" data-out-view="tokens">Tokens</button>
+              <div class="gate-list">
+                <div id="gate-parse" class="gate-card" data-state="running">
+                  <div class="gate-head">
+                    <strong>Lex &amp; Parse</strong>
+                    <code>sexpr_lexer + sexpr_parser.wasm</code>
                   </div>
+                  <div id="gate-parse-detail" class="gate-detail">Loading self-hosted compiler...</div>
                 </div>
-                <div id="pg-output" class="pg-output" aria-live="polite"></div>
-              </div>
-            </div>
 
-            <div class="pg-footer-bar">
-              <span id="pg-status" class="pg-status">Loading WebAssembly compiler...</span>
-              <span id="pg-stats" class="pg-stats"></span>
-            </div>
+                <div id="gate-check" class="gate-card" data-state="running">
+                  <div class="gate-head">
+                    <strong>Static &amp; Capability Boundary</strong>
+                    <code>ir_checker.wasm</code>
+                  </div>
+                  <div id="gate-check-detail" class="gate-detail">Waiting...</div>
+                </div>
 
-            <div id="pg-runner" class="pg-runner" hidden>
-              <div class="pg-runner-row">
-                <label>Export <select id="pg-exec-fn" class="pg-select" aria-label="Compiled export function"></select></label>
-                <label id="pg-exec-text-wrap">Text <input id="pg-exec-text" class="pg-input" type="text" value="Hello, Terrane! Compiled to Wasm live in your browser." style="width:280px" /></label>
-                <label id="pg-exec-args-wrap">Args <input id="pg-exec-args" class="pg-input" type="text" value="3" style="width:110px" /></label>
-                <label>Seed <input id="pg-exec-seed" class="pg-input" type="number" value="42" style="width:74px" /></label>
-                <button id="pg-exec-btn" class="btn btn-primary btn-sm" type="button">Run Compiled .wasm</button>
+                <div id="gate-prove" class="gate-card" data-state="ready">
+                  <div class="gate-head">
+                    <strong>Z3 Formal Proof Gate</strong>
+                    <code>smt_vcgen.wasm + z3.wasm</code>
+                  </div>
+                  <div id="gate-prove-detail" class="gate-detail">Waiting...</div>
+                </div>
+
+                <div id="gate-emit" class="gate-card" data-state="running">
+                  <div class="gate-head">
+                    <strong>Validated WebAssembly Artifact</strong>
+                    <code>wasm_emit.wasm</code>
+                  </div>
+                  <div id="gate-emit-detail" class="gate-detail">Waiting...</div>
+                </div>
               </div>
-              <div id="pg-exec-out" class="demo-out">Compiling...</div>
+
+              <pre id="pg-proof-panel" class="pg-proof-panel" hidden></pre>
+
+              <!-- Stage 3: Live Wasm Execution -->
+              <div class="pg-exec-card">
+                <div class="pg-pane-head pg-pane-head-inner">
+                  <div class="pg-pane-title">
+                    <span class="stage-num">3</span>
+                    <span>Run Verified <code>.wasm</code> Live in Browser</span>
+                  </div>
+                  <button id="pg-download-btn" class="btn btn-secondary btn-sm" type="button" disabled>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+                    <span>Download .wasm</span>
+                  </button>
+                </div>
+
+                <div id="pg-runner-blocked" class="pg-runner-blocked" hidden></div>
+
+                <div id="pg-runner" class="pg-runner-body" hidden>
+                  <p id="pg-exec-hint" class="pg-exec-hint" hidden></p>
+                  <div class="pg-runner-row">
+                    <label>Export <select id="pg-exec-fn" class="pg-select" aria-label="Compiled export function"></select></label>
+                    <label id="pg-exec-text-wrap">Text <input id="pg-exec-text" class="pg-input" type="text" value="" style="width:230px" /></label>
+                    <label id="pg-exec-args-wrap">Args <input id="pg-exec-args" class="pg-input" type="text" value="" style="width:140px" /></label>
+                    <label>Seed <input id="pg-exec-seed" class="pg-input" type="number" value="42" style="width:74px" /></label>
+                    <button id="pg-exec-btn" class="btn btn-primary btn-sm" type="button">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                      <span>Run</span>
+                    </button>
+                  </div>
+                  <div id="pg-exec-out" class="demo-out">Compiling...</div>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="pg-panel" data-pg-panel="modules" hidden>
-            <div class="demo-grid">
-              <article class="demo-card">
-                <h3>
-                  <span><code>ring_math.wasm</code></span>
-                  <span class="badge">pure · 0 effects</span>
-                </h3>
-                <p class="demo-desc">Z3-proved saturating addition <code>clamp_add(a, b, max)</code> guaranteeing <code>0 &lt;= result &lt;= max</code>.</p>
-                <div class="demo-inputs">
-                  <label>a <input id="demo-ring-a" class="pg-input" type="number" value="7" min="0" /></label>
-                  <label>b <input id="demo-ring-b" class="pg-input" type="number" value="8" min="0" /></label>
-                  <label>max <input id="demo-ring-max" class="pg-input" type="number" value="10" min="1" /></label>
-                  <button id="demo-ring-btn" class="btn btn-secondary btn-sm" type="button">Run</button>
-                </div>
-                <div id="demo-ring-out" class="demo-out">Loading...</div>
-              </article>
+          <!-- Collapsed by Default: Under the Hood (.trn IR + Compiler Internals) -->
+          <details class="pg-hood">
+            <summary class="pg-hood-summary">
+              <div class="pg-hood-summary-left">
+                <svg class="pg-hood-chevron" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                <span>Peek Under the Hood: Agent-Synthesized <code>.trn</code> IR (<code id="pg-module-path">examples/order_fsm.trn</code>)</span>
+              </div>
+              <span class="pg-hood-note">You never have to read or write this</span>
+            </summary>
 
-              <article class="demo-card">
-                <h3>
-                  <span><code>arena_sum.wasm</code></span>
-                  <span class="badge">alloc · bounds-proved</span>
-                </h3>
-                <p class="demo-desc">Bump-allocates an <code>i64</code> linear-memory arena of length <code>n</code>, fills <code>1..=n</code>, and sums it with zero bounds checks at runtime.</p>
-                <div class="demo-inputs">
-                  <label>n <input id="demo-arena-n" class="pg-input" type="number" value="100" min="0" max="1024" /></label>
-                  <button id="demo-arena-btn" class="btn btn-secondary btn-sm" type="button">Run</button>
+            <div class="pg-hood-body">
+              <div class="pg-hood-bar">
+                <div class="pg-view-toggle">
+                  <button class="pg-view-btn active" type="button" data-hood-view="ir">Agent .trn IR</button>
+                  <button class="pg-view-btn" type="button" data-hood-view="check">Check Report</button>
+                  <button class="pg-view-btn" type="button" data-hood-view="smt">SMT-LIB2 VCs</button>
+                  <button class="pg-view-btn" type="button" data-hood-view="ast">AST Tree</button>
+                  <button class="pg-view-btn" type="button" data-hood-view="tokens">Tokens</button>
                 </div>
-                <div id="demo-arena-out" class="demo-out">Loading...</div>
-              </article>
+                <label class="pg-unlock-label">
+                  <input id="pg-unlock-ir" type="checkbox" />
+                  <span>Advanced: unlock IR editor</span>
+                </label>
+              </div>
 
-              <article class="demo-card">
-                <h3>
-                  <span><code>byte_scan.wasm</code></span>
-                  <span class="badge">alloc · bytes bridge</span>
-                </h3>
-                <p class="demo-desc">Copies UTF-8 bytes across the JS-to-Wasm linear-memory bridge and runs Z3-verified bitwise <code>ascii_upper(src)</code> + <code>count_parens(src)</code>.</p>
-                <div class="demo-inputs">
-                  <label>text <input id="demo-bytes-text" class="pg-input" type="text" value="(hello terrane) ; (ignored)" style="width:210px" /></label>
-                  <button id="demo-bytes-btn" class="btn btn-secondary btn-sm" type="button">Run</button>
-                </div>
-                <div id="demo-bytes-out" class="demo-out">Loading...</div>
-              </article>
-
-              <article class="demo-card">
-                <h3>
-                  <span><code>effect_logger.wasm</code></span>
-                  <span class="badge">io · clock · rng</span>
-                </h3>
-                <p class="demo-desc">Deterministic virtualized host imports (<code>xorshift64*</code> + virtual clock). Same seed produces bit-for-bit identical traces in browser and Wasmtime.</p>
-                <div class="demo-inputs">
-                  <label>count <input id="demo-eff-count" class="pg-input" type="number" value="3" min="1" max="16" /></label>
-                  <label>seed <input id="demo-eff-seed" class="pg-input" type="number" value="42" /></label>
-                  <button id="demo-eff-btn" class="btn btn-secondary btn-sm" type="button">Run</button>
-                </div>
-                <div id="demo-eff-out" class="demo-out">Loading...</div>
-              </article>
+              <div id="pg-ir-editor-wrap">
+                <textarea id="pg-source" class="pg-editor" readonly spellcheck="false" aria-label="Agent-synthesized Terrane IR"></textarea>
+              </div>
+              <div id="pg-hood-output" class="pg-output" hidden></div>
             </div>
+          </details>
+
+          <div class="pg-footer-bar">
+            <span id="pg-stats" class="pg-stats">Loading self-hosted WebAssembly compiler...</span>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="dual-layer" class="section section-alt">
+    <!-- Core Pillars -->
+    <section id="pillars" class="section section-alt">
       <div class="container">
-        <h2>Two Representations, One Verified Boundary</h2>
-        <p class="section-lead">
-          Humans never have to code-review dense parenthesized IR. Humans write and audit concise <strong>Executable Markdown specs</strong>
-          (plus directory-wide <code>_policy.trn.md</code> capability ceilings); AI agents implement against the compiler oracle and Z3
-          proves the implementation satisfies the human contract.
-        </p>
-
-        <div class="code-pair">
-          <div class="code-box">
-            <div class="code-box-head">
-              <span>Human-Authored Spec (<code>specs/arena_sum.trn.md</code>)</span>
-              <span class="badge">Audited by humans</span>
-            </div>
-            <pre><code># arena_sum
-
-Allocates a linear-memory arena of `n` elements,
-fills `1..=n`, and returns the total sum.
-
-## Permissions
-- Only: `alloc`
-
-## Limits
-- Wasm size: &lt;= 1 KB
-- Memory: &lt;= 8 KB
-- Fuel: &lt;= 60,000
-
-## Functions
-
-### `fill_and_sum(n: int) -&gt; int`
-
-Allocates an `n`-element arena buffer, populates `1..=n`,
-and returns their arithmetic sum.
-
-- Param `n`: Number of elements (`0..=1024`).
-
-#### Contracts
-- Given `0 &lt;= n &lt;= 1024`
-- Returns `&gt;= 0`
-
-#### Examples
-| n  | returns |
-| -- | ------- |
-| 0  | 0       |
-| 10 | 55      |
-
-#### Fuzz (25 runs, `n` from 0 to 1024)
-- `fill_and_sum(n)` == `n * (n + 1) / 2`</code></pre>
-          </div>
-
-          <div class="code-box">
-            <div class="code-box-head">
-              <span>Agent-Authored IR (<code>examples/arena_sum.trn</code>)</span>
-              <span class="badge">Proved by Z3</span>
-            </div>
-            <pre><code>(module arena_sum
-  (fn fill_and_sum
-    (params (val n i64))
-    (eff alloc)
-    (req (and (ge n 0) (le n 1024)))
-    (ens (ge result 0))
-    (ret i64)
-    (body
-      (let arr (alloc n))
-      (let i 0)
-      (loop
-        (inv (and (ge i 0) (le i n)))
-        (while (lt i n))
-        (body
-          (store arr i (add i 1))
-          (set i (add i 1))))
-      (let total 0)
-      (let j 0)
-      (loop
-        (inv (and (ge j 0) (le j n) (ge total 0)))
-        (while (lt j n))
-        (body
-          (set total (add total (load arr j)))
-          (set j (add j 1))))
-      (ret total))))</code></pre>
-          </div>
+        <div class="section-intro">
+          <p class="eyebrow">Trust Through Proof, Not Code Review</p>
+          <h2>Why you can ship code you never read</h2>
         </div>
-      </div>
-    </section>
-
-    <section id="pillars" class="section">
-      <div class="container">
-        <h2>Core Architecture Pillars</h2>
         <div class="grid">
           <article class="card">
             <h3>
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
-              <span>Anti-Cheat SMT Verification</span>
+              <span>Anti-Cheat Z3 Contracts</span>
             </h3>
             <p>
-              <code>terrane verify</code> overlays the human spec's authoritative <code>Given</code>/<code>Returns</code> contracts onto
-              the module before running Z3—an agent cannot cheat by weakening its own postconditions or strengthening preconditions.
+              <code>terrane verify</code> overlays your human <code>.trn.md</code> spec's <code>Given</code>/<code>Returns</code>
+              contracts onto the agent's module before invoking Z3—an agent can never cheat by weakening postconditions or skipping guards.
             </p>
           </article>
 
           <article class="card">
             <h3>
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              <span>Monotonic Capability Ceilings</span>
+              <span>Zero Ambient Authority</span>
             </h3>
             <p>
-              Zero ambient authority. Drop a <code>_policy.trn.md</code> into any namespace folder to cap capabilities, binary size,
-              memory, and fuel for an entire subtree—child specs can only tighten ceilings, never widen them.
+              Drop a <code>_policy.trn.md</code> into any namespace folder to cap capabilities (<code>alloc</code>, <code>io</code>,
+              <code>clock</code>, <code>rng</code>, <code>async</code>), binary size, memory, and fuel—child specs can only tighten ceilings.
             </p>
           </article>
 
           <article class="card">
             <h3>
-              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>
-              <span>BLAKE3 Content-Addressed DAG</span>
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg>
+              <span>Executable Mermaid Diagrams</span>
             </h3>
             <p>
-              Every function has a canonical BLAKE3 semantic hash ignoring whitespace and comments, paired with slash-separated
-              namespaces (<code>compiler/sexpr_lexer</code>) that map cleanly to WebAssembly Interface Types (<code>.wit</code>).
-            </p>
-          </article>
-
-          <article class="card">
-            <h3>
-              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-              <span>Direct Wasm &amp; Bare-Metal AOT</span>
-            </h3>
-            <p>
-              Compiles directly to compact, zero-GC WebAssembly binaries that run anywhere (browsers, WASI hosts, edge workers) or
-              precompile via Cranelift AOT (<code>.cwasm</code>) to native machine code with deterministic fuel profiling.
+              Draw a <code>stateDiagram-v2</code>, <code>sequenceDiagram</code>, or <code>flowchart</code> right in your
+              <code>.trn.md</code> spec. Terrane exhaustively tests every drawn edge and rejects undocumented backdoor transitions.
             </p>
           </article>
 
           <article class="card">
             <h3>
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
-              <span>Compiler-as-Oracle MCP Server</span>
+              <span>Compiler-as-Oracle MCP</span>
             </h3>
             <p>
-              <code>terrane mcp</code> exposes graph patching, typed holes, Z3 proofs with JSON counterexamples, spec verification,
-              and deterministic fuel runs over JSON-RPC 2.0 stdio for AI coding agents.
+              <code>terrane mcp</code> exposes BLAKE3 graph patching, typed holes, Z3 counterexample witnesses, and deterministic
+              fuel-profiled execution so AI agents converge autonomously without human babysitting.
             </p>
           </article>
 
           <article class="card">
             <h3>
-              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
-              <span>Component-by-Component Self-Hosting</span>
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span>Deterministic Async &amp; DST</span>
             </h3>
             <p>
-              Instead of a risky big-bang rewrite, each compiler pass is rewritten in Terrane behind a strict capability-capped
-              <code>.trn.md</code> and hot-swapped in as a verified <code>.wasm</code> component.
+              Structured <code>scope</code>, <code>join</code>, and <code>race</code> execute on a seeded virtual clock with
+              automatic loser cancellation and multi-seed <code>Simulate</code> chaos sweeps—bit-identical across runs.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3>
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+              <span>Spec-Driven Visibility &amp; Docs</span>
+            </h3>
+            <p>
+              Only functions declared in <code>.trn.md</code> are exported in <code>.wasm</code> or callable across Plates.
+              <code>terrane doc</code> and <code>terrane wit</code> generate searchable API docs and WIT interfaces directly from your specs.
             </p>
           </article>
         </div>
       </div>
     </section>
 
-    <section id="self-hosting" class="section section-alt">
+    <!-- Self-Hosting Status -->
+    <section id="self-hosting" class="section">
       <div class="container">
-        <h2>Self-Hosting Progress</h2>
-        <p class="section-lead">
-          Path A reaches full Wasm fixed-point self-hosting (<code>sha256(stage2.wasm) == sha256(stage3.wasm)</code>), replacing all
-          Rust compiler crates—and Path B keeps the door open for a direct x86-64/ARM64 native ELF/Mach-O backend later.
-        </p>
+        <div class="section-intro">
+          <p class="eyebrow">Dogfooding At Scale</p>
+          <h2>Self-hosted all the way down (8 / 8 compiler passes)</h2>
+          <p class="section-lead">
+            Every pass of Terrane's compiler is itself specified in <code>.trn.md</code>, proved by Z3, and compiled by
+            Terrane's own embedded fixed-point seeds (<code>98 KB</code> total, <code>Stage 2 == Stage 3</code> bit-exact).
+            Stage-0 Rust WebAssembly codegen and <code>wasm-encoder</code> are already deleted.
+          </p>
+        </div>
 
         <table class="stage-table">
           <thead>
             <tr>
-              <th>Stage</th>
-              <th>Component</th>
+              <th>Pass</th>
+              <th>Self-Hosted Component</th>
               <th>Capabilities</th>
+              <th>Fixed-Point <code>.wasm</code></th>
               <th>Status</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>Stage 1A</td>
-              <td><code>compiler/sexpr_lexer.trn</code> (UTF-8 S-expr &amp; string lexer, 1.1 KB <code>.wasm</code>, 32/32 Z3 proofs)</td>
+              <td>1</td>
+              <td><code>compiler/sexpr_lexer.trn</code> — UTF-8 S-expr, hex &amp; string lexer</td>
               <td><code>alloc</code></td>
+              <td>1.1 KB</td>
               <td><span class="status-shipped">Shipped</span></td>
             </tr>
             <tr>
-              <td>Stage 1B</td>
-              <td><code>compiler/sexpr_parser.trn</code> (Zero-recursion flat-arena AST parser, 1.5 KB <code>.wasm</code>, 52/52 Z3 proofs)</td>
+              <td>2</td>
+              <td><code>compiler/sexpr_parser.trn</code> — Zero-recursion flat-arena AST parser</td>
               <td><code>alloc</code></td>
+              <td>1.6 KB</td>
               <td><span class="status-shipped">Shipped</span></td>
             </tr>
             <tr>
-              <td>Stage 1C</td>
-              <td><code>compiler/ir_checker.trn</code> (Structural IR, struct, capability/effect, loop &amp; typed-hole checker, 6.3 KB <code>.wasm</code>, 167/167 Z3 proofs)</td>
+              <td>3</td>
+              <td><code>compiler/ir_checker.trn</code> — Structural, enum, struct, async &amp; capability checker</td>
               <td><code>alloc</code></td>
+              <td>8.0 KB</td>
               <td><span class="status-shipped">Shipped</span></td>
             </tr>
             <tr>
-              <td>Stage 2A</td>
-              <td><code>compiler/wasm_emit.trn</code> (Direct Wasm 2.0 binary encoder: structs, <code>memory.copy</code>, <code>memory.grow</code> &amp; Section 11 strings, 23.0 KB <code>.wasm</code>, 910/910 Z3 proofs, <strong>Stage 2 == Stage 3 bit-exact fixed point</strong>)</td>
+              <td>4</td>
+              <td><code>compiler/smt_vcgen.trn</code> — Path-sensitive interprocedural SMT-LIB2 VC generator</td>
               <td><code>alloc</code></td>
+              <td>34.8 KB</td>
               <td><span class="status-shipped">Shipped</span></td>
             </tr>
             <tr>
-              <td>Stage 2B</td>
-              <td><code>compiler/smt_vcgen.trn</code> (Self-hosted SMT-LIB2 VC generator, 25.1 KB <code>.wasm</code>, 830/830 Z3 proofs, self-proving 854/854 + browser <code>z3.wasm</code> runner)</td>
+              <td>5</td>
+              <td><code>compiler/wasm_emit.trn</code> — Direct Wasm 2.0 encoder (RLE locals, lexical scopes, <code>memory.copy</code>, async)</td>
               <td><code>alloc</code></td>
+              <td>33.0 KB</td>
+              <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
+            </tr>
+            <tr>
+              <td>6</td>
+              <td><code>compiler/spec_parser.trn</code> — Executable Markdown (<code>.trn.md</code>) parser (100% parity across 48 specs)</td>
+              <td><code>alloc</code></td>
+              <td>12.6 KB</td>
               <td><span class="status-shipped">Shipped</span></td>
             </tr>
             <tr>
-              <td>Stage 3</td>
-              <td>Self-hosted <code>std/core</code> + <code>std/alloc</code>, WASI 0.3 structured <code>async</code> + deterministic simulator, and standalone <code>terrane.wasm</code> CLI</td>
-              <td><code>alloc, fs</code></td>
-              <td><span class="status-next">Up Next</span></td>
+              <td>7</td>
+              <td><code>compiler/plate_linker.trn</code> — Policy ceiling composer, cycle detector &amp; capability tree-shaker</td>
+              <td><code>alloc</code></td>
+              <td>2.8 KB</td>
+              <td><span class="status-shipped">Shipped</span></td>
+            </tr>
+            <tr>
+              <td>8</td>
+              <td><code>compiler/orchestrator.trn</code> — End-to-end 6-gate verify pipeline &amp; JSON verdict emitter</td>
+              <td><code>alloc</code></td>
+              <td>4.2 KB</td>
+              <td><span class="status-shipped">Shipped</span></td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <section class="section">
+    <section id="try-locally" class="section section-alt">
       <div class="container">
-        <h2>Try Locally</h2>
+        <h2>Try Locally or Connect Your Agent via MCP</h2>
         <div class="code-box">
           <div class="code-box-head">
-            <span>CLI Quick Start (requires Rust 1.97+ and Z3)</span>
+            <span>CLI &amp; MCP Quick Start (Rust + Z3)</span>
             <a href="https://github.com/bradwestness/terrane/wiki/Getting-Started">Full Guide</a>
           </div>
           <pre><code>git clone https://github.com/bradwestness/terrane.git &amp;&amp; cd terrane
 
-# Verify the entire self-hosted compiler spec tree under _policy.trn.md
-cargo run -- verify specs/compiler compiler
+# Verify a business-logic spec (Z3 proofs + Mermaid FSM + deterministic scenarios)
+cargo run --release -- verify specs/order_fsm.trn.md examples/order_fsm.trn
 
-# Lex &amp; parse Terrane source using Terrane's self-hosted Wasm pipeline
-cargo run -- lex compiler/sexpr_lexer.trn
-cargo run -- parse compiler/sexpr_parser.trn
+# Verify bit-exact 3-stage self-hosted bootstrap across all 8 compiler passes
+cargo run --release -- bootstrap --check
 
-# Export a WebAssembly Component Model .wit world
-cargo run -- wit specs/compiler/sexpr_lexer.trn.md</code></pre>
+# Start the JSON-RPC 2.0 stdio MCP compiler oracle for your AI coding agent
+cargo run --release -- mcp</code></pre>
         </div>
       </div>
     </section>
@@ -510,6 +711,7 @@ cargo run -- wit specs/compiler/sexpr_lexer.trn.md</code></pre>
   <footer class="footer">
     <div class="container">
       <div class="footer-links">
+        <a href="api/index.html">API Docs</a>
         <a href="https://github.com/bradwestness/terrane">GitHub</a>
         <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
         <a href="https://github.com/bradwestness/terrane/blob/main/ROADMAP.md">Roadmap</a>
