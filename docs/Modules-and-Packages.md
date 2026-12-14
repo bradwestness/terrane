@@ -2,14 +2,14 @@
 
 Terrane avoids traditional package-manager failure modes (`node_modules` bloat, mutable semver diamond conflicts, arbitrary `build.rs` supply-chain execution, and capability laundering) by combining **Plates** (capability-bounded package & meta-package bundles), its **BLAKE3 content-addressed graph**, **`.trnspec.md` capability contracts**, and the **WebAssembly Component Model**.
 
-> Just like geological *terranes* and tectonic **plates** accrete along explicit fault boundaries, Terrane **Plates** are capability-bounded, BLAKE3-Merkle-pinned bundles of verified modules that compose along typed `.trnspec.md` / `.wit` interfaces.
+> Just like geological **terranes** accrete into tectonic **plates** along explicit fault boundaries, a Terrane **terrane** (module) is a single verified crustal unit, and a **plate** is a capability-bounded, BLAKE3-Merkle-pinned bundle of terranes—or recursively a **meta-plate** bundling sub-plates—that composes along typed `.trnspec.md` / `.wit` interfaces.
 
 ### Glossary
 
 | Term | File / CLI | Meaning |
 | :--- | :--- | :--- |
-| **Module** | `foo.trn` + `foo.trnspec.md` | Single verified implementation + human-audited boundary spec |
-| **Plate** | `_plate.trnspec.md` / `terrane plate` | Capability-bounded package **or** recursive meta-package bundling sub-plates |
+| **Terrane** *(module)* | `foo.trn` + `foo.trnspec.md` | Single verified implementation + human-audited fault-boundary spec |
+| **Plate** | `_plate.trnspec.md` / `terrane plate` | Capability-bounded bundle of terranes; recursively composes sub-plates via `## Includes` (a **meta-plate**) |
 | **Policy** | `_policy.trnspec.md` | Directory-wide monotonic capability and resource ceiling |
 | **Dependency** | `## Dependencies` | Capability-attenuated plate import with optional `blake3:` Merkle pin |
 
@@ -48,15 +48,19 @@ Instead of forcing consumers to import dozens of individual `.wasm` files, Terra
 ```markdown
 # std
 
-Terrane standard library meta-plate bundling pure zero-allocation primitives (`std/core`)
-and growable linear-memory arena containers (`std/alloc`).
+Terrane standard library meta-plate bundling pure zero-allocation primitives (`std/core`),
+arena containers (`std/alloc`), and virtualized deterministic host plates
+(`std/io`, `std/time`, `std/rand`).
 
 ## Permissions
-- Only: `alloc`
+- Only: `alloc`, `io`, `clock`, `rng`
 
 ## Includes
 - `std/core`
 - `std/alloc`
+- `std/io`
+- `std/time`
+- `std/rand`
 ```
 
 Every resolved plate has a deterministic **BLAKE3 Merkle root** computed over the sorted `(namespace, spec_hash, module_hash)` of every transitively included module:
