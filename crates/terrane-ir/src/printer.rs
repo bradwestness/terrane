@@ -103,7 +103,11 @@ pub fn format_expr(expr: &Expr) -> String {
             s
         }
         Expr::Alloc { count } => format!("(alloc {})", format_expr(count)),
+        Expr::AllocBytes { count } => format!("(alloc_bytes {})", format_expr(count)),
         Expr::Load { buf, index } => format!("(load {} {})", format_expr(buf), format_expr(index)),
+        Expr::LoadU8 { buf, index } => {
+            format!("(load_u8 {} {})", format_expr(buf), format_expr(index))
+        }
         Expr::BufLen { buf } => format!("(len {})", format_expr(buf)),
     }
 }
@@ -130,6 +134,23 @@ fn write_stmt(out: &mut String, stmt: &Stmt, indent: usize) {
                 format_expr(index),
                 format_expr(value)
             );
+        }
+        Stmt::StoreU8 {
+            buf, index, value, ..
+        } => {
+            let _ = writeln!(
+                out,
+                "{pad}(store_u8 {} {} {})",
+                format_expr(buf),
+                format_expr(index),
+                format_expr(value)
+            );
+        }
+        Stmt::Break { .. } => {
+            let _ = writeln!(out, "{pad}(break)");
+        }
+        Stmt::Continue { .. } => {
+            let _ = writeln!(out, "{pad}(continue)");
         }
         Stmt::If {
             cond,

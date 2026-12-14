@@ -312,9 +312,10 @@ impl Parser {
             "bool" => Ok(Type::Bool),
             "unit" => Ok(Type::Unit),
             "buf" => Ok(Type::Buf),
+            "bytes" => Ok(Type::Bytes),
             other => Err(Self::err(
                 span,
-                format!("unknown type '{other}'; expected i32/i64/f64/bool/unit/buf"),
+                format!("unknown type '{other}'; expected i32/i64/f64/bool/unit/buf/bytes"),
             )),
         }
     }

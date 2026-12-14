@@ -3,10 +3,10 @@
 Forward-looking priorities for **Terrane** on the path to component-by-component self-hosting. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-- **Compound data & arena structs:** Fixed-layout `struct` definitions, typed slices (`slice<T>`), byte buffers, and Z3-verified static bounds elision on linear memory loads/stores.
-- **Local multi-module `deps { ... }`:** Hash-pinned local package dependencies inside `.trnspec` with strict capability attenuation (`allow: [...]`) and cross-module Z3 contract verification.
+- **Stage 1A — First self-hosted component (`terrane-lex.wasm`):** Write Terrane's S-expression lexer in Terrane (`compiler/sexpr_lexer.trn`) behind `specs/sexpr_lexer.trnspec.md`, prove memory safety with Z3, compile to `.wasm`, and hot-swap it into `terrane-ir`.
+- **Fixed-layout structs & `memory.copy`:** Typed value `struct` definitions, growable arena buffers, and bulk memory copy for AST/IR passes.
+- **Local multi-module `deps { ... }`:** Hash-pinned local package dependencies inside `.trnspec.md` / `.trnspec` with strict capability attenuation (`allow: [...]`) and cross-module Z3 contract verification.
 - **Persistent content-addressed graph DB:** SQLite-backed DAG storage (`terrane.graph.db`) with incremental reverse-dependent re-verification and cached Z3 proof certificates by BLAKE3 hash.
-- **`.trnspec` ↔ `.wit` bidirectional import:** Parse external `.wit` component interfaces directly alongside `.trnspec` contracts and budgets.
 
 ## Next
 - **Component-model package composition & OCI distribution:** Compose pre-verified `.trnspec` + `.wasm` Component packages (zero diamond-dependency conflicts, polyglot WIT interop) and fetch hash-pinned components from standard OCI registries (`ghcr.io` / `wkg`).

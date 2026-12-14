@@ -296,9 +296,10 @@ fn parse_md_type(raw: &str, line_no: usize) -> Result<Type, SpecParseError> {
         "bool" => Ok(Type::Bool),
         "unit" => Ok(Type::Unit),
         "buf" => Ok(Type::Buf),
+        "bytes" => Ok(Type::Bytes),
         other => Err(md_err(
             line_no,
-            format!("unknown type '{other}'; expected int/i64/i32/f64/bool/unit/buf"),
+            format!("unknown type '{other}'; expected int/i64/i32/f64/bool/unit/buf/bytes"),
         )),
     }
 }

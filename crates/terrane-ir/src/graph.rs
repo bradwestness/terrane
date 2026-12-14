@@ -253,11 +253,15 @@ fn collect_stmt_callees(stmt: &Stmt, out: &mut BTreeSet<String>) {
         | Stmt::Ret { value, .. } => collect_expr_callees(value, out),
         Stmt::Store {
             buf, index, value, ..
+        }
+        | Stmt::StoreU8 {
+            buf, index, value, ..
         } => {
             collect_expr_callees(buf, out);
             collect_expr_callees(index, out);
             collect_expr_callees(value, out);
         }
+        Stmt::Break { .. } | Stmt::Continue { .. } => {}
         Stmt::If {
             cond,
             then_branch,
@@ -299,11 +303,18 @@ fn collect_expr_callees(expr: &Expr, out: &mut BTreeSet<String>) {
                 collect_expr_callees(a, out);
             }
         }
-        Expr::Unary { arg, .. } | Expr::Alloc { count: arg } | Expr::BufLen { buf: arg } => {
+        Expr::Unary { arg, .. }
+        | Expr::Alloc { count: arg }
+        | Expr::AllocBytes { count: arg }
+        | Expr::BufLen { buf: arg } => {
             collect_expr_callees(arg, out);
         }
         Expr::Binary { lhs, rhs, .. }
         | Expr::Load {
+            buf: lhs,
+            index: rhs,
+        }
+        | Expr::LoadU8 {
             buf: lhs,
             index: rhs,
         } => {

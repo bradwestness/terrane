@@ -4,6 +4,7 @@
 pub mod ast;
 mod expr_parser;
 pub mod graph;
+pub mod ops;
 pub mod parser;
 pub mod printer;
 pub mod sexpr;

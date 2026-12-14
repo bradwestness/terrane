@@ -1,0 +1,181 @@
+//! Operators and capability-gated host operations for Terrane IR.
+
+use crate::ast::{Effect, Type};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// Capability-gated host import operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum HostOp {
+    /// Emit an `i64` value to the host trace log. Requires `Effect::Io`.
+    IoWriteI64,
+    /// Read the virtual monotonic clock tick (`i64`). Requires `Effect::Clock`.
+    ClockNow,
+    /// Draw the next deterministic pseudo-random `i64`. Requires `Effect::Rng`.
+    RngNextI64,
+}
+
+impl HostOp {
+    /// Required capability effect for invoking this host operation.
+    #[must_use]
+    pub const fn required_effect(self) -> Effect {
+        match self {
+            Self::IoWriteI64 => Effect::Io,
+            Self::ClockNow => Effect::Clock,
+            Self::RngNextI64 => Effect::Rng,
+        }
+    }
+
+    /// Canonical qualified name used in source syntax and Wasm import resolution.
+    #[must_use]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::IoWriteI64 => "io.write_i64",
+            Self::ClockNow => "clock.now",
+            Self::RngNextI64 => "rng.next_i64",
+        }
+    }
+
+    /// Parameter types expected by this host op.
+    #[must_use]
+    pub const fn param_types(self) -> &'static [Type] {
+        match self {
+            Self::IoWriteI64 => &[Type::I64],
+            Self::ClockNow | Self::RngNextI64 => &[],
+        }
+    }
+
+    /// Return type of this host op.
+    #[must_use]
+    pub const fn return_type(self) -> Type {
+        match self {
+            Self::IoWriteI64 => Type::Unit,
+            Self::ClockNow | Self::RngNextI64 => Type::I64,
+        }
+    }
+}
+
+impl fmt::Display for HostOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.canonical_name())
+    }
+}
+
+/// Unary operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnOp {
+    /// Logical negation (`bool -> bool`).
+    Not,
+    /// Arithmetic negation (`i32/i64/f64`).
+    Neg,
+}
+
+impl fmt::Display for UnOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Not => f.write_str("not"),
+            Self::Neg => f.write_str("neg"),
+        }
+    }
+}
+
+/// Binary operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BinOp {
+    /// Addition.
+    Add,
+    /// Subtraction.
+    Sub,
+    /// Multiplication.
+    Mul,
+    /// Signed integer or float division.
+    Div,
+    /// Signed integer remainder.
+    Rem,
+    /// Bitwise AND (integers).
+    Band,
+    /// Bitwise OR (integers).
+    Bor,
+    /// Bitwise XOR (integers).
+    Bxor,
+    /// Bitwise shift left (integers).
+    Shl,
+    /// Arithmetic shift right (signed integers).
+    Shr,
+    /// Logical shift right (unsigned bit pattern on integers).
+    ShrU,
+    /// Equality.
+    Eq,
+    /// Inequality.
+    Ne,
+    /// Less-than.
+    Lt,
+    /// Less-than-or-equal.
+    Le,
+    /// Greater-than.
+    Gt,
+    /// Greater-than-or-equal.
+    Ge,
+    /// Logical AND (`bool`).
+    And,
+    /// Logical OR (`bool`).
+    Or,
+    /// Logical implication (`bool`, used in contracts).
+    Implies,
+}
+
+impl BinOp {
+    /// Returns `true` if the operator produces a `bool` from numeric/comparable operands.
+    #[must_use]
+    pub const fn is_comparison(self) -> bool {
+        matches!(
+            self,
+            Self::Eq | Self::Ne | Self::Lt | Self::Le | Self::Gt | Self::Ge
+        )
+    }
+
+    /// Returns `true` if the operator takes and returns `bool`.
+    #[must_use]
+    pub const fn is_logical(self) -> bool {
+        matches!(self, Self::And | Self::Or | Self::Implies)
+    }
+
+    /// Returns `true` if the operator is a bitwise or shift operation on integers.
+    #[must_use]
+    pub const fn is_bitwise(self) -> bool {
+        matches!(
+            self,
+            Self::Band | Self::Bor | Self::Bxor | Self::Shl | Self::Shr | Self::ShrU
+        )
+    }
+}
+
+impl fmt::Display for BinOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match self {
+            Self::Add => "add",
+            Self::Sub => "sub",
+            Self::Mul => "mul",
+            Self::Div => "div",
+            Self::Rem => "rem",
+            Self::Band => "band",
+            Self::Bor => "bor",
+            Self::Bxor => "bxor",
+            Self::Shl => "shl",
+            Self::Shr => "shr",
+            Self::ShrU => "shr_u",
+            Self::Eq => "eq",
+            Self::Ne => "ne",
+            Self::Lt => "lt",
+            Self::Le => "le",
+            Self::Gt => "gt",
+            Self::Ge => "ge",
+            Self::And => "and",
+            Self::Or => "or",
+            Self::Implies => "implies",
+        };
+        f.write_str(s)
+    }
+}

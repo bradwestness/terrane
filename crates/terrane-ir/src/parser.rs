@@ -204,9 +204,10 @@ fn parse_type(sexpr: &SExpr) -> Result<Type, ParseError> {
         "bool" => Ok(Type::Bool),
         "unit" => Ok(Type::Unit),
         "buf" => Ok(Type::Buf),
+        "bytes" => Ok(Type::Bytes),
         other => Err(syntax_err(
             sexpr.span(),
-            format!("unknown type '{other}'; expected i32/i64/f64/bool/unit/buf"),
+            format!("unknown type '{other}'; expected i32/i64/f64/bool/unit/buf/bytes"),
         )),
     }
 }
@@ -245,16 +246,19 @@ fn parse_stmt(sexpr: &SExpr) -> Result<Stmt, ParseError> {
                 span,
             })
         }
-        "store" => {
-            if items.len() != 4 {
-                return Err(syntax_err(span, "(store <buf> <idx> <val>) expects 3 args"));
+        "store" => parse_store_stmt(items, span, false),
+        "store_u8" => parse_store_stmt(items, span, true),
+        "break" => {
+            if items.len() != 1 {
+                return Err(syntax_err(span, "(break) takes no arguments"));
             }
-            Ok(Stmt::Store {
-                buf: parse_expr(&items[1])?,
-                index: parse_expr(&items[2])?,
-                value: parse_expr(&items[3])?,
-                span,
-            })
+            Ok(Stmt::Break { span })
+        }
+        "continue" => {
+            if items.len() != 1 {
+                return Err(syntax_err(span, "(continue) takes no arguments"));
+            }
+            Ok(Stmt::Continue { span })
         }
         "if" => parse_if_stmt(items, span),
         "while" => parse_while_stmt(items, span),
@@ -290,6 +294,34 @@ fn parse_stmt(sexpr: &SExpr) -> Result<Stmt, ParseError> {
             span,
         }),
     }
+}
+
+fn parse_store_stmt(items: &[SExpr], span: Span, is_u8: bool) -> Result<Stmt, ParseError> {
+    if items.len() != 4 {
+        let kw = if is_u8 { "store_u8" } else { "store" };
+        return Err(syntax_err(
+            span,
+            format!("({kw} <buf> <idx> <val>) expects 3 args"),
+        ));
+    }
+    let buf = parse_expr(&items[1])?;
+    let index = parse_expr(&items[2])?;
+    let value = parse_expr(&items[3])?;
+    Ok(if is_u8 {
+        Stmt::StoreU8 {
+            buf,
+            index,
+            value,
+            span,
+        }
+    } else {
+        Stmt::Store {
+            buf,
+            index,
+            value,
+            span,
+        }
+    })
 }
 
 fn parse_if_stmt(items: &[SExpr], span: Span) -> Result<Stmt, ParseError> {

@@ -1,6 +1,7 @@
 //! Per-function Wasm instruction lowering (structured control flow, arithmetic, linear-memory arenas).
 
 use crate::emit::{EmitError, ModuleEmitCtx, val_type};
+use crate::ops_emit::binary_wasm_ins;
 use std::collections::BTreeMap;
 use terrane_ir::{BinOp, Expr, Function, Stmt, Type, UnOp};
 use wasm_encoder::{
@@ -34,6 +35,8 @@ struct FnEmitter<'a> {
     next_local: u32,
     scratch_i64_a: u32,
     scratch_i32_ptr: u32,
+    block_depth: u32,
+    loop_stack: Vec<u32>,
 }
 
 impl<'a> FnEmitter<'a> {
@@ -62,6 +65,8 @@ impl<'a> FnEmitter<'a> {
             next_local,
             scratch_i64_a,
             scratch_i32_ptr,
+            block_depth: 0,
+            loop_stack: Vec::new(),
         }
     }
 
@@ -81,12 +86,15 @@ impl<'a> FnEmitter<'a> {
 
     fn infer_expr_type(&self, expr: &Expr) -> Result<Type, EmitError> {
         match expr {
-            Expr::Int(_) | Expr::Load { .. } | Expr::BufLen { .. } => Ok(Type::I64),
+            Expr::Int(_) | Expr::Load { .. } | Expr::LoadU8 { .. } | Expr::BufLen { .. } => {
+                Ok(Type::I64)
+            }
             Expr::Int32(_) => Ok(Type::I32),
             Expr::Float(_) => Ok(Type::F64),
             Expr::Bool(_) => Ok(Type::Bool),
             Expr::Unit => Ok(Type::Unit),
             Expr::Alloc { .. } => Ok(Type::Buf),
+            Expr::AllocBytes { .. } => Ok(Type::Bytes),
             Expr::Var(name) => {
                 self.locals
                     .get(name)
@@ -157,11 +165,23 @@ impl<'a> FnEmitter<'a> {
             Stmt::Store {
                 buf, index, value, ..
             } => {
-                self.emit_buf_addr(buf, index, out)?;
+                self.emit_buf_addr(buf, index, 8, out)?;
                 self.emit_expr(value, out)?;
                 out.push(Ins::I64Store(MemArg {
                     offset: 0,
                     align: 3,
+                    target: MemArgTarget::Memory(0),
+                    ordering: None,
+                }));
+            }
+            Stmt::StoreU8 {
+                buf, index, value, ..
+            } => {
+                self.emit_buf_addr(buf, index, 1, out)?;
+                self.emit_expr(value, out)?;
+                out.push(Ins::I64Store8(MemArg {
+                    offset: 0,
+                    align: 0,
                     target: MemArgTarget::Memory(0),
                     ordering: None,
                 }));
@@ -174,23 +194,27 @@ impl<'a> FnEmitter<'a> {
             } => {
                 self.emit_expr(cond, out)?;
                 out.push(Ins::If(BlockType::Empty));
+                self.block_depth += 1;
                 self.emit_stmts(then_branch, out)?;
                 if !else_branch.is_empty() {
                     out.push(Ins::Else);
                     self.emit_stmts(else_branch, out)?;
                 }
+                self.block_depth -= 1;
                 out.push(Ins::End);
             }
-            Stmt::While { cond, body, .. } => {
-                out.push(Ins::Block(BlockType::Empty));
-                out.push(Ins::Loop(BlockType::Empty));
-                self.emit_expr(cond, out)?;
-                out.push(Ins::I32Eqz);
-                out.push(Ins::BrIf(1));
-                self.emit_stmts(body, out)?;
-                out.push(Ins::Br(0));
-                out.push(Ins::End);
-                out.push(Ins::End);
+            Stmt::While { cond, body, .. } => self.emit_while(cond, body, out)?,
+            Stmt::Break { .. } => {
+                if let Some(&loop_depth) = self.loop_stack.last() {
+                    let cont_rel = self.block_depth - 1 - loop_depth;
+                    out.push(Ins::Br(cont_rel + 1));
+                }
+            }
+            Stmt::Continue { .. } => {
+                if let Some(&loop_depth) = self.loop_stack.last() {
+                    let cont_rel = self.block_depth - 1 - loop_depth;
+                    out.push(Ins::Br(cont_rel));
+                }
             }
             Stmt::Assert { .. } => {}
             Stmt::Expr { expr, .. } => {
@@ -208,10 +232,37 @@ impl<'a> FnEmitter<'a> {
         Ok(())
     }
 
+    fn emit_while(
+        &mut self,
+        cond: &Expr,
+        body: &[Stmt],
+        out: &mut Vec<Ins<'static>>,
+    ) -> Result<(), EmitError> {
+        out.push(Ins::Block(BlockType::Empty));
+        self.block_depth += 1;
+        let loop_depth = self.block_depth;
+        out.push(Ins::Loop(BlockType::Empty));
+        self.block_depth += 1;
+        self.loop_stack.push(loop_depth);
+
+        self.emit_expr(cond, out)?;
+        out.push(Ins::I32Eqz);
+        out.push(Ins::BrIf(1));
+        self.emit_stmts(body, out)?;
+        out.push(Ins::Br(0));
+
+        self.loop_stack.pop();
+        self.block_depth -= 2;
+        out.push(Ins::End);
+        out.push(Ins::End);
+        Ok(())
+    }
+
     fn emit_buf_addr(
         &mut self,
         buf: &Expr,
         index: &Expr,
+        stride: i32,
         out: &mut Vec<Ins<'static>>,
     ) -> Result<(), EmitError> {
         self.emit_expr(buf, out)?;
@@ -220,8 +271,10 @@ impl<'a> FnEmitter<'a> {
         out.push(Ins::I32WrapI64);
         self.emit_expr(index, out)?;
         out.push(Ins::I32WrapI64);
-        out.push(Ins::I32Const(8));
-        out.push(Ins::I32Mul);
+        if stride != 1 {
+            out.push(Ins::I32Const(stride));
+            out.push(Ins::I32Mul);
+        }
         out.push(Ins::I32Add);
         Ok(())
     }
@@ -283,12 +336,22 @@ impl<'a> FnEmitter<'a> {
                 let idx = self.ctx.host_indices[op];
                 out.push(Ins::Call(idx));
             }
-            Expr::Alloc { count } => self.emit_alloc(count, out)?,
+            Expr::Alloc { count } => self.emit_alloc(count, 8, out)?,
+            Expr::AllocBytes { count } => self.emit_alloc(count, 1, out)?,
             Expr::Load { buf, index } => {
-                self.emit_buf_addr(buf, index, out)?;
+                self.emit_buf_addr(buf, index, 8, out)?;
                 out.push(Ins::I64Load(MemArg {
                     offset: 0,
                     align: 3,
+                    target: MemArgTarget::Memory(0),
+                    ordering: None,
+                }));
+            }
+            Expr::LoadU8 { buf, index } => {
+                self.emit_buf_addr(buf, index, 1, out)?;
+                out.push(Ins::I64Load8U(MemArg {
+                    offset: 0,
+                    align: 0,
                     target: MemArgTarget::Memory(0),
                     ordering: None,
                 }));
@@ -302,15 +365,28 @@ impl<'a> FnEmitter<'a> {
         Ok(())
     }
 
-    fn emit_alloc(&mut self, count: &Expr, out: &mut Vec<Ins<'static>>) -> Result<(), EmitError> {
+    fn emit_alloc(
+        &mut self,
+        count: &Expr,
+        elem_size: i32,
+        out: &mut Vec<Ins<'static>>,
+    ) -> Result<(), EmitError> {
         self.emit_expr(count, out)?;
         out.push(Ins::LocalSet(self.scratch_i64_a));
         out.push(Ins::GlobalGet(0));
         out.push(Ins::LocalTee(self.scratch_i32_ptr));
         out.push(Ins::LocalGet(self.scratch_i64_a));
         out.push(Ins::I32WrapI64);
-        out.push(Ins::I32Const(8));
-        out.push(Ins::I32Mul);
+        if elem_size == 1 {
+            // Round byte allocations up to 8-byte alignment for subsequent i64 bufs.
+            out.push(Ins::I32Const(7));
+            out.push(Ins::I32Add);
+            out.push(Ins::I32Const(-8));
+            out.push(Ins::I32And);
+        } else {
+            out.push(Ins::I32Const(elem_size));
+            out.push(Ins::I32Mul);
+        }
         out.push(Ins::I32Add);
         out.push(Ins::GlobalSet(0));
         out.push(Ins::LocalGet(self.scratch_i32_ptr));
@@ -377,45 +453,5 @@ impl<'a> FnEmitter<'a> {
         self.emit_expr(rhs, out)?;
         out.push(binary_wasm_ins(ty, op));
         Ok(())
-    }
-}
-
-const fn binary_wasm_ins(ty: Type, op: BinOp) -> Ins<'static> {
-    match (ty, op) {
-        (Type::I32 | Type::Bool, BinOp::Add) => Ins::I32Add,
-        (Type::I32 | Type::Bool, BinOp::Sub) => Ins::I32Sub,
-        (Type::I32 | Type::Bool, BinOp::Mul) => Ins::I32Mul,
-        (Type::I32 | Type::Bool, BinOp::Div) => Ins::I32DivS,
-        (Type::I32 | Type::Bool, BinOp::Rem) => Ins::I32RemS,
-        (Type::I32 | Type::Bool, BinOp::Eq) => Ins::I32Eq,
-        (Type::I32 | Type::Bool, BinOp::Ne) => Ins::I32Ne,
-        (Type::I32 | Type::Bool, BinOp::Lt) => Ins::I32LtS,
-        (Type::I32 | Type::Bool, BinOp::Le) => Ins::I32LeS,
-        (Type::I32 | Type::Bool, BinOp::Gt) => Ins::I32GtS,
-        (Type::I32 | Type::Bool, BinOp::Ge) => Ins::I32GeS,
-        (Type::Bool, BinOp::And) => Ins::I32And,
-        (Type::Bool, BinOp::Or) => Ins::I32Or,
-        (Type::I64 | Type::Buf, BinOp::Add) => Ins::I64Add,
-        (Type::I64 | Type::Buf, BinOp::Sub) => Ins::I64Sub,
-        (Type::I64 | Type::Buf, BinOp::Mul) => Ins::I64Mul,
-        (Type::I64 | Type::Buf, BinOp::Div) => Ins::I64DivS,
-        (Type::I64 | Type::Buf, BinOp::Rem) => Ins::I64RemS,
-        (Type::I64 | Type::Buf, BinOp::Eq) => Ins::I64Eq,
-        (Type::I64 | Type::Buf, BinOp::Ne) => Ins::I64Ne,
-        (Type::I64 | Type::Buf, BinOp::Lt) => Ins::I64LtS,
-        (Type::I64 | Type::Buf, BinOp::Le) => Ins::I64LeS,
-        (Type::I64 | Type::Buf, BinOp::Gt) => Ins::I64GtS,
-        (Type::I64 | Type::Buf, BinOp::Ge) => Ins::I64GeS,
-        (Type::F64, BinOp::Add) => Ins::F64Add,
-        (Type::F64, BinOp::Sub) => Ins::F64Sub,
-        (Type::F64, BinOp::Mul) => Ins::F64Mul,
-        (Type::F64, BinOp::Div) => Ins::F64Div,
-        (Type::F64, BinOp::Eq) => Ins::F64Eq,
-        (Type::F64, BinOp::Ne) => Ins::F64Ne,
-        (Type::F64, BinOp::Lt) => Ins::F64Lt,
-        (Type::F64, BinOp::Le) => Ins::F64Le,
-        (Type::F64, BinOp::Gt) => Ins::F64Gt,
-        (Type::F64, BinOp::Ge) => Ins::F64Ge,
-        _ => Ins::Unreachable,
     }
 }

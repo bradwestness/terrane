@@ -140,7 +140,14 @@ pub(crate) fn subst_vars(expr: &Expr, renames: &BTreeMap<String, String>) -> Exp
         Expr::Alloc { count } => Expr::Alloc {
             count: Box::new(subst_vars(count, renames)),
         },
+        Expr::AllocBytes { count } => Expr::AllocBytes {
+            count: Box::new(subst_vars(count, renames)),
+        },
         Expr::Load { buf, index } => Expr::Load {
+            buf: Box::new(subst_vars(buf, renames)),
+            index: Box::new(subst_vars(index, renames)),
+        },
+        Expr::LoadU8 { buf, index } => Expr::LoadU8 {
             buf: Box::new(subst_vars(buf, renames)),
             index: Box::new(subst_vars(index, renames)),
         },

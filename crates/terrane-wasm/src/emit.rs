@@ -43,7 +43,7 @@ pub(crate) struct ModuleEmitCtx {
 pub(crate) const fn val_type(ty: Type) -> Option<ValType> {
     match ty {
         Type::I32 | Type::Bool => Some(ValType::I32),
-        Type::I64 | Type::Buf => Some(ValType::I64),
+        Type::I64 | Type::Buf | Type::Bytes => Some(ValType::I64),
         Type::F64 => Some(ValType::F64),
         Type::Unit => None,
     }
@@ -165,11 +165,15 @@ fn scan_stmt_hosts(stmt: &Stmt, out: &mut BTreeSet<HostOp>) {
         | Stmt::Ret { value, .. } => scan_expr_hosts(value, out),
         Stmt::Store {
             buf, index, value, ..
+        }
+        | Stmt::StoreU8 {
+            buf, index, value, ..
         } => {
             scan_expr_hosts(buf, out);
             scan_expr_hosts(index, out);
             scan_expr_hosts(value, out);
         }
+        Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::Assert { .. } => {}
         Stmt::If {
             cond,
             then_branch,
@@ -190,7 +194,6 @@ fn scan_stmt_hosts(stmt: &Stmt, out: &mut BTreeSet<HostOp>) {
                 scan_stmt_hosts(s, out);
             }
         }
-        Stmt::Assert { .. } => {}
         Stmt::Expr { expr, .. } => scan_expr_hosts(expr, out),
     }
 }
@@ -203,11 +206,18 @@ fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
                 scan_expr_hosts(a, out);
             }
         }
-        Expr::Unary { arg, .. } | Expr::Alloc { count: arg } | Expr::BufLen { buf: arg } => {
+        Expr::Unary { arg, .. }
+        | Expr::Alloc { count: arg }
+        | Expr::AllocBytes { count: arg }
+        | Expr::BufLen { buf: arg } => {
             scan_expr_hosts(arg, out);
         }
         Expr::Binary { lhs, rhs, .. }
         | Expr::Load {
+            buf: lhs,
+            index: rhs,
+        }
+        | Expr::LoadU8 {
             buf: lhs,
             index: rhs,
         } => {
@@ -234,15 +244,17 @@ fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
 
 fn module_uses_memory(module: &Module) -> bool {
     module.functions.iter().any(|f| {
-        f.params.iter().any(|p| p.ty == Type::Buf)
-            || f.ret == Type::Buf
+        f.params
+            .iter()
+            .any(|p| matches!(p.ty, Type::Buf | Type::Bytes))
+            || matches!(f.ret, Type::Buf | Type::Bytes)
             || stmts_use_memory(&f.body)
     })
 }
 
 fn stmts_use_memory(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|s| match s {
-        Stmt::Store { .. } => true,
+        Stmt::Store { .. } | Stmt::StoreU8 { .. } => true,
         Stmt::Let { value, .. }
         | Stmt::LetMut { value, .. }
         | Stmt::Set { value, .. }
@@ -257,13 +269,17 @@ fn stmts_use_memory(stmts: &[Stmt]) -> bool {
             expr_uses_memory(cond) || stmts_use_memory(then_branch) || stmts_use_memory(else_branch)
         }
         Stmt::While { cond, body, .. } => expr_uses_memory(cond) || stmts_use_memory(body),
-        Stmt::Assert { .. } => false,
+        Stmt::Assert { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => false,
     })
 }
 
 fn expr_uses_memory(expr: &Expr) -> bool {
     match expr {
-        Expr::Alloc { .. } | Expr::Load { .. } | Expr::BufLen { .. } => true,
+        Expr::Alloc { .. }
+        | Expr::AllocBytes { .. }
+        | Expr::Load { .. }
+        | Expr::LoadU8 { .. }
+        | Expr::BufLen { .. } => true,
         Expr::Unary { arg, .. } => expr_uses_memory(arg),
         Expr::Binary { lhs, rhs, .. } => expr_uses_memory(lhs) || expr_uses_memory(rhs),
         Expr::Select {

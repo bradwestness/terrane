@@ -1,5 +1,6 @@
 //! Abstract syntax tree for Terrane's canonical prefix SSA/ANF IR.
 
+pub use crate::ops::{BinOp, HostOp, UnOp};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -80,7 +81,7 @@ impl fmt::Display for ParamMode {
     }
 }
 
-/// Primitive and region-backed types in Terrane v0.1.
+/// Primitive and region-backed types in Terrane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Type {
@@ -94,15 +95,17 @@ pub enum Type {
     Bool,
     /// Empty unit type.
     Unit,
-    /// Region-allocated linear memory `i64` buffer handle `(ptr: i32, len: i32)` packed in `i64`.
+    /// Region-allocated linear-memory `i64` buffer handle `(ptr: u32 << 32) | (len: u32)`.
     Buf,
+    /// Region-allocated linear-memory byte buffer handle `(ptr: u32 << 32) | (len: u32)`.
+    Bytes,
 }
 
 impl Type {
     /// Returns `true` if this type is an owned linear-memory resource rather than a copyable scalar.
     #[must_use]
     pub const fn is_resource(self) -> bool {
-        matches!(self, Self::Buf)
+        matches!(self, Self::Buf | Self::Bytes)
     }
 
     /// Returns `true` if this type is a signed integer (`i32` or `i64`).
@@ -121,6 +124,7 @@ impl fmt::Display for Type {
             Self::Bool => "bool",
             Self::Unit => "unit",
             Self::Buf => "buf",
+            Self::Bytes => "bytes",
         };
         f.write_str(s)
     }
@@ -136,7 +140,7 @@ pub enum Effect {
     Clock,
     /// Virtualized deterministic RNG (`rng.next_i64`).
     Rng,
-    /// Linear-memory arena allocation (`alloc`).
+    /// Linear-memory arena allocation (`alloc` / `alloc_bytes`).
     Alloc,
 }
 
@@ -149,63 +153,6 @@ impl fmt::Display for Effect {
             Self::Alloc => "alloc",
         };
         f.write_str(s)
-    }
-}
-
-/// Capability-gated host import operations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum HostOp {
-    /// Emit an `i64` value to the host trace log. Requires `Effect::Io`.
-    IoWriteI64,
-    /// Read the virtual monotonic clock tick (`i64`). Requires `Effect::Clock`.
-    ClockNow,
-    /// Draw the next deterministic pseudo-random `i64`. Requires `Effect::Rng`.
-    RngNextI64,
-}
-
-impl HostOp {
-    /// Required capability effect for invoking this host operation.
-    #[must_use]
-    pub const fn required_effect(self) -> Effect {
-        match self {
-            Self::IoWriteI64 => Effect::Io,
-            Self::ClockNow => Effect::Clock,
-            Self::RngNextI64 => Effect::Rng,
-        }
-    }
-
-    /// Canonical qualified name used in source syntax and Wasm import resolution.
-    #[must_use]
-    pub const fn canonical_name(self) -> &'static str {
-        match self {
-            Self::IoWriteI64 => "io.write_i64",
-            Self::ClockNow => "clock.now",
-            Self::RngNextI64 => "rng.next_i64",
-        }
-    }
-
-    /// Parameter types expected by this host op.
-    #[must_use]
-    pub const fn param_types(self) -> &'static [Type] {
-        match self {
-            Self::IoWriteI64 => &[Type::I64],
-            Self::ClockNow | Self::RngNextI64 => &[],
-        }
-    }
-
-    /// Return type of this host op.
-    #[must_use]
-    pub const fn return_type(self) -> Type {
-        match self {
-            Self::IoWriteI64 => Type::Unit,
-            Self::ClockNow | Self::RngNextI64 => Type::I64,
-        }
-    }
-}
-
-impl fmt::Display for HostOp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.canonical_name())
     }
 }
 
@@ -239,13 +186,24 @@ pub enum Stmt {
         /// Source span.
         span: Span,
     },
-    /// Store an `i64` into a region buffer: `(store buf index value)`.
+    /// Store an `i64` into a `buf`: `(store buf index value)`.
     Store {
         /// Buffer variable expression.
         buf: Expr,
         /// Element index (`i64`).
         index: Expr,
         /// Value to store (`i64`).
+        value: Expr,
+        /// Source span.
+        span: Span,
+    },
+    /// Store the low 8 bits of an `i64` into a `bytes` buffer: `(store_u8 bytes index value)`.
+    StoreU8 {
+        /// Byte buffer expression.
+        buf: Expr,
+        /// Byte index (`i64`).
+        index: Expr,
+        /// Byte value (`i64`, low 8 bits stored).
         value: Expr,
         /// Source span.
         span: Span,
@@ -269,6 +227,16 @@ pub enum Stmt {
         cond: Expr,
         /// Loop body statements.
         body: Vec<Stmt>,
+        /// Source span.
+        span: Span,
+    },
+    /// Exit the innermost enclosing `while` loop: `(break)`.
+    Break {
+        /// Source span.
+        span: Span,
+    },
+    /// Jump to the next iteration of the innermost enclosing `while` loop: `(continue)`.
+    Continue {
         /// Source span.
         span: Span,
     },
@@ -356,108 +324,28 @@ pub enum Expr {
         /// Element count (`i64`, must be >= 0).
         count: Box<Expr>,
     },
-    /// Load an `i64` element from a buffer at `index`.
+    /// Allocate a `bytes` buffer of `count` bytes in the linear-memory arena.
+    AllocBytes {
+        /// Byte count (`i64`, must be >= 0).
+        count: Box<Expr>,
+    },
+    /// Load an `i64` element from a `buf` at `index`.
     Load {
         /// Buffer expression.
         buf: Box<Expr>,
         /// Element index (`i64`).
         index: Box<Expr>,
     },
-    /// Return the element length (`i64`) of a buffer handle.
+    /// Load an unsigned byte (`0..=255` zero-extended to `i64`) from a `bytes` buffer at `index`.
+    LoadU8 {
+        /// Byte buffer expression.
+        buf: Box<Expr>,
+        /// Byte index (`i64`).
+        index: Box<Expr>,
+    },
+    /// Return the element/byte length (`i64`) of a `buf` or `bytes` handle.
     BufLen {
-        /// Buffer expression.
+        /// Buffer expression (`buf` or `bytes`).
         buf: Box<Expr>,
     },
-}
-
-/// Unary operators.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UnOp {
-    /// Logical negation (`bool -> bool`).
-    Not,
-    /// Arithmetic negation (`i32/i64/f64`).
-    Neg,
-}
-
-impl fmt::Display for UnOp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Not => f.write_str("not"),
-            Self::Neg => f.write_str("neg"),
-        }
-    }
-}
-
-/// Binary operators.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BinOp {
-    /// Addition.
-    Add,
-    /// Subtraction.
-    Sub,
-    /// Multiplication.
-    Mul,
-    /// Signed integer or float division.
-    Div,
-    /// Signed integer remainder.
-    Rem,
-    /// Equality.
-    Eq,
-    /// Inequality.
-    Ne,
-    /// Less-than.
-    Lt,
-    /// Less-than-or-equal.
-    Le,
-    /// Greater-than.
-    Gt,
-    /// Greater-than-or-equal.
-    Ge,
-    /// Logical AND (`bool`).
-    And,
-    /// Logical OR (`bool`).
-    Or,
-    /// Logical implication (`bool`, used in contracts).
-    Implies,
-}
-
-impl BinOp {
-    /// Returns `true` if the operator produces a `bool` from numeric/comparable operands.
-    #[must_use]
-    pub const fn is_comparison(self) -> bool {
-        matches!(
-            self,
-            Self::Eq | Self::Ne | Self::Lt | Self::Le | Self::Gt | Self::Ge
-        )
-    }
-
-    /// Returns `true` if the operator takes and returns `bool`.
-    #[must_use]
-    pub const fn is_logical(self) -> bool {
-        matches!(self, Self::And | Self::Or | Self::Implies)
-    }
-}
-
-impl fmt::Display for BinOp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = match self {
-            Self::Add => "add",
-            Self::Sub => "sub",
-            Self::Mul => "mul",
-            Self::Div => "div",
-            Self::Rem => "rem",
-            Self::Eq => "eq",
-            Self::Ne => "ne",
-            Self::Lt => "lt",
-            Self::Le => "le",
-            Self::Gt => "gt",
-            Self::Ge => "ge",
-            Self::And => "and",
-            Self::Or => "or",
-            Self::Implies => "implies",
-        };
-        f.write_str(s)
-    }
 }
