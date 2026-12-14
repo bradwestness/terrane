@@ -1,4 +1,4 @@
-//! Exports a `.trnspec` / `.trnspec.md` boundary specification as a standard
+//! Exports a `.trn.md` boundary specification as a standard
 //! WebAssembly Interface Types (`.wit`) world, mapping hierarchical namespaces
 //! (`compiler/sexpr/lexer`) cleanly to WIT `package compiler:sexpr-lexer@0.1.0;`.
 

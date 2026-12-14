@@ -12,9 +12,9 @@ Guidance for AI agents and contributors working in this repository.
 - `crates/terrane-check/` — Type, ownership mode (`val`/`mv`/`mut`/`ref`), region, and effect/capability checker with typed-hole queries and structured JSON diagnostics.
 - `crates/terrane-smt/` — Verification-condition generator emitting SMT-LIB2 and invoking `z3` for formal contract proofs and minimal JSON counterexamples.
 - `crates/terrane-wasm/` — Direct WebAssembly binary encoder (`wasm-encoder`), validator (`wasmparser`), and embedded `wasmtime` deterministic capability runner, fuel profiler, and Cranelift AOT precompiler.
-- `crates/terrane-spec/` — Human-readable `.trnspec` parser, `.wit` world exporter, and end-to-end verifier (capabilities, anti-cheat Z3 contracts, Wasm/fuel/arena budgets, scenarios & seeded properties).
+- `crates/terrane-spec/` — Executable Markdown (`.trn.md`) parser, `.wit` world exporter, and end-to-end verifier (capabilities, anti-cheat Z3 contracts, Wasm/fuel/arena budgets, scenarios, seeded simulations & executable Mermaid diagrams).
 - `crates/terrane-cli/` — `terrane` CLI and JSON-RPC 2.0 stdio MCP compiler oracle server.
-- `specs/` — Human-readable `.trnspec` boundary specs verified against `examples/`.
+- `specs/` — Executable Markdown (`.trn.md`) boundary specs verified against `examples/`, `std/`, and `compiler/`.
 - `docs/` — User-facing documentation synced automatically to the GitHub Wiki via `.github/workflows/publish-wiki.yml`.
 - `examples/` — Sample `.trn` programs covering verified math, arena linear memory, and capability-gated host effects.
 - `scripts/check-file-sizes.sh` — Enforces a strict 500-line ceiling across all Rust source files.
@@ -27,7 +27,7 @@ Guidance for AI agents and contributors working in this repository.
 4. **Deterministic semantics & testing:** Content hashes (BLAKE3), Wasm binary emission, fuel counts, virtual host capabilities, and SMT verification queries must be 100% deterministic across runs.
 5. **Structured machine-actionable diagnostics:** Every compiler error, typed hole, and SMT counterexample must serialize cleanly to stable JSON for agent/MCP consumption.
 6. **Self-hosting readiness:** Keep the core Terrane IR minimal, orthogonal, and free of syntax sugar so future compiler passes can be rewritten in Terrane itself and hot-swapped as Wasm components.
-7. **Spec-first workflow (`.trnspec.md` before `.trn`):** Whenever adding or changing observable behavior of a Terrane module, **update its `.trnspec.md` specification first** (contracts, capabilities, budgets, examples/scenarios) before editing `.trn`. If `.trnspec.md` cannot yet express a behavioral contract (e.g., `bytes`/string inputs, enum values, or multi-pass fixture scenarios), **explicitly flag that spec-language gap to the user before editing `.trn`** rather than silently relying on out-of-band Rust tests.
+7. **Spec-first workflow (`.trn.md` before `.trn`):** Whenever adding or changing observable behavior of a Terrane module, **update its `.trn.md` specification first** (contracts, capabilities, budgets, examples/scenarios) before editing `.trn`. If `.trn.md` cannot yet express a behavioral contract (e.g., `bytes`/string inputs, enum values, or multi-pass fixture scenarios), **explicitly flag that spec-language gap to the user before editing `.trn`** rather than silently relying on out-of-band Rust tests.
 
 ## Convergent Adversarial Review (`review-loop`)
 

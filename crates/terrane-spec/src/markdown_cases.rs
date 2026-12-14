@@ -1,5 +1,5 @@
 //! `## Constants`, multi-line `### Case` blocks, and spec-constant expression substitution
-//! for Executable Markdown (`.trnspec.md`).
+//! for Executable Markdown (`.trn.md`).
 
 use crate::ast::{CaseValue, ExportSpec, Scenario, TypedCallScenario};
 use crate::markdown::is_valid_ident;

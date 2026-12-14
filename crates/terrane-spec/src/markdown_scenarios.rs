@@ -1,4 +1,4 @@
-//! Markdown example table and `### Fuzz` scenario parsers for `.trnspec.md`.
+//! Markdown example table and `### Fuzz` scenario parsers for `.trn.md`.
 
 use crate::ast::{CaseValue, ExportSpec, PropertyScenario, Scenario, TypedCallScenario};
 use crate::expr_parser::parse_inline_expr;

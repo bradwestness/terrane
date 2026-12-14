@@ -22,7 +22,7 @@ const REC_MERMAID_TO: i64 = 12;
 pub struct SelfHostSpecParam {
     /// Parameter name.
     pub name: String,
-    /// Parameter type token as written in `.trnspec.md`.
+    /// Parameter type token as written in `.trn.md`.
     pub ty: String,
 }
 
@@ -33,7 +33,7 @@ pub struct SelfHostSpecExport {
     pub name: String,
     /// Declared parameters in order.
     pub params: Vec<SelfHostSpecParam>,
-    /// Return type token as written in `.trnspec.md`.
+    /// Return type token as written in `.trn.md`.
     pub ret: String,
     /// Number of `Given`/`Requires` contracts.
     pub requires_count: usize,
@@ -82,7 +82,7 @@ pub struct SelfHostSpecOutput {
     pub max_fuel: Option<u64>,
     /// Declared `## Dependencies`.
     pub deps: Vec<SelfHostSpecDep>,
-    /// Declared `## Includes` (for `_plate.trnspec.md` manifests).
+    /// Declared `## Includes` (for `_plate.trn.md` manifests).
     pub includes: Vec<String>,
     /// Declared `## Constants` names.
     pub constants: Vec<String>,

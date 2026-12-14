@@ -1,11 +1,11 @@
-//! AST definitions for human-readable `.trnspec` boundary specifications.
+//! AST definitions for Executable Markdown (`.trn.md`) boundary specifications.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_ir::{Effect, Expr, Type};
 use terrane_wasm::TypedVal;
 
-/// A parsed `.trnspec` specification defining the human-audited boundary of a Terrane module.
+/// A parsed `.trn.md` specification defining the human-audited boundary of a Terrane module.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spec {
     /// Target module/world name.
@@ -53,7 +53,7 @@ pub struct DepSpec {
     pub allow: Option<BTreeSet<Effect>>,
 }
 
-/// Typed parameter declaration in a `.trnspec` export signature.
+/// Typed parameter declaration in a `.trn.md` export signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParamSpec {
     /// Parameter name.
@@ -116,7 +116,7 @@ pub enum CaseValue {
     FileBytes(String),
 }
 
-/// Rich typed call scenario from a `.trnspec.md` `### Examples` table or `### Case` block.
+/// Rich typed call scenario from a `.trn.md` `### Examples` table or `### Case` block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypedCallScenario {
     /// Exported function name.

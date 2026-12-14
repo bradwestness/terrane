@@ -1,4 +1,4 @@
-//! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trnspec.md`).
+//! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trn.md`).
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;

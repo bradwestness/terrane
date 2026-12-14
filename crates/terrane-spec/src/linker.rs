@@ -3,7 +3,7 @@
 //! Resolves `## Dependencies` plates (including transitive plate dependencies), verifies BLAKE3
 //! Merkle hash pins on every direct and transitive edge, enforces monotonic per-call-edge
 //! capability attenuation (`allow: ...`), blocks phantom direct calls to undeclared transitive
-//! plates, overlays imported `.trnspec.md` contracts, and merges **only** transitively reachable
+//! plates, overlays imported `.trn.md` contracts, and merges **only** transitively reachable
 //! dependency functions & structs into a single linked `Module`.
 
 use crate::ast::{DepSpec, Spec};

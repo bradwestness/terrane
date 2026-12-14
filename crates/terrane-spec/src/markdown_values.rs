@@ -1,4 +1,4 @@
-//! Quote- and escape-aware Markdown table splitter and typed value parser for `.trnspec.md`.
+//! Quote- and escape-aware Markdown table splitter and typed value parser for `.trn.md`.
 
 use crate::ast::CaseValue;
 use crate::markdown::is_valid_ident;
@@ -83,7 +83,7 @@ pub(crate) fn split_table_cells(line: &str, line_no: usize) -> Result<Vec<String
     Ok(cells)
 }
 
-/// Parses a single `.trnspec.md` value cell or `### Case` field value, supporting `@file("...")`
+/// Parses a single `.trn.md` value cell or `### Case` field value, supporting `@file("...")`
 /// relative fixture paths and spec-level `## Constants` substitution.
 pub(crate) fn parse_case_value(
     raw: &str,
@@ -172,7 +172,7 @@ fn parse_file_ref(s: &str, line_no: usize) -> Result<Option<String>, SpecParseEr
     Ok(Some(rel))
 }
 
-/// Parses a single `.trnspec.md` example cell into a [`TypedVal`], resolving `## Constants`.
+/// Parses a single `.trn.md` example cell into a [`TypedVal`], resolving `## Constants`.
 pub(crate) fn parse_typed_val_with_consts(
     raw: &str,
     line_no: usize,

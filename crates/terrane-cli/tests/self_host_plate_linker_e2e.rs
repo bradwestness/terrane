@@ -1,5 +1,5 @@
 //! Stage 3B self-hosting parity test: proves `compiler/plate_linker.trn` with Z3 (89/89),
-//! verifies against `specs/compiler/plate_linker.trnspec.md`, chains `spec_parser.wasm` ->
+//! verifies against `specs/compiler/plate_linker.trn.md`, chains `spec_parser.wasm` ->
 //! `plate_linker.wasm` across the real `specs/std/` and `specs/compiler/` policy hierarchies,
 //! verifies 100% parity with Stage-0 `terrane_spec::policy::apply_policy_ceiling`, and exercises
 //! cycle detection, module capability checks, and transitive capability-attenuated tree-shaking.
@@ -93,7 +93,7 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
     let root = repo_root();
     let linker_src =
         fs::read_to_string(root.join("compiler/plate_linker.trn")).expect("read plate_linker");
-    let linker_spec_src = fs::read_to_string(root.join("specs/compiler/plate_linker.trnspec.md"))
+    let linker_spec_src = fs::read_to_string(root.join("specs/compiler/plate_linker.trn.md"))
         .expect("read plate_linker spec");
     let spec_parser_src =
         fs::read_to_string(root.join("compiler/spec_parser.trn")).expect("read spec_parser");
@@ -117,33 +117,27 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
     // 1. Real policy -> child chains across `specs/compiler/` and `specs/std/`.
     for (policy_rel, child_rel) in [
         (
-            "specs/compiler/_policy.trnspec.md",
-            "specs/compiler/spec_parser.trnspec.md",
+            "specs/compiler/_policy.trn.md",
+            "specs/compiler/spec_parser.trn.md",
         ),
         (
-            "specs/compiler/_policy.trnspec.md",
-            "specs/compiler/plate_linker.trnspec.md",
+            "specs/compiler/_policy.trn.md",
+            "specs/compiler/plate_linker.trn.md",
         ),
         (
-            "specs/compiler/_policy.trnspec.md",
-            "specs/compiler/wasm_emit.trnspec.md",
+            "specs/compiler/_policy.trn.md",
+            "specs/compiler/wasm_emit.trn.md",
+        ),
+        ("specs/std/_policy.trn.md", "specs/std/core/_policy.trn.md"),
+        (
+            "specs/std/core/_policy.trn.md",
+            "specs/std/core/parse.trn.md",
         ),
         (
-            "specs/std/_policy.trnspec.md",
-            "specs/std/core/_policy.trnspec.md",
+            "specs/std/alloc/_policy.trn.md",
+            "specs/std/alloc/heap.trn.md",
         ),
-        (
-            "specs/std/core/_policy.trnspec.md",
-            "specs/std/core/parse.trnspec.md",
-        ),
-        (
-            "specs/std/alloc/_policy.trnspec.md",
-            "specs/std/alloc/heap.trnspec.md",
-        ),
-        (
-            "specs/std/sim/_policy.trnspec.md",
-            "specs/std/sim/world.trnspec.md",
-        ),
+        ("specs/std/sim/_policy.trn.md", "specs/std/sim/world.trn.md"),
     ] {
         let p_md = fs::read_to_string(root.join(policy_rel)).expect("read policy");
         let c_md = fs::read_to_string(root.join(child_rel)).expect("read child");
@@ -164,7 +158,7 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
     // 3. Direct module capability check chained from `spec_parser.wasm` header.
     let core_spec = parse_markdown_spec_with_wasm(
         &spec_parser_wasm,
-        &fs::read_to_string(root.join("specs/std/core/parse.trnspec.md")).expect("read"),
+        &fs::read_to_string(root.join("specs/std/core/parse.trn.md")).expect("read"),
     )
     .expect("run")
     .expect("parse");

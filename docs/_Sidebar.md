@@ -3,7 +3,7 @@
 - [[Home]]
 - [[Getting Started|Getting-Started]]
 - [[Language IR & Graph|Language-IR]]
-- [[Human Spec Format (.trnspec)|Spec-Format]]
+- [[Human Spec Format (.trn.md)|Spec-Format]]
 - [[Modules & Packages|Modules-and-Packages]]
 - [[Standard Library & Async|Standard-Library-and-Async]]
 - [[Verification & Wasm AOT|Verification-and-Wasm]]

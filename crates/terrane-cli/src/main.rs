@@ -69,7 +69,7 @@ enum Command {
     Emit {
         /// Path to a `.trn` file.
         file: PathBuf,
-        /// Optional `.trnspec.md` spec file to resolve & tree-shake `## Dependencies` plates.
+        /// Optional `.trn.md` spec file to resolve & tree-shake `## Dependencies` plates.
         #[arg(long)]
         spec: Option<PathBuf>,
         /// Output binary path.
@@ -86,7 +86,7 @@ enum Command {
     Run {
         /// Path to a `.trn` file.
         file: PathBuf,
-        /// Optional `.trnspec.md` spec file to resolve & tree-shake `## Dependencies` plates.
+        /// Optional `.trn.md` spec file to resolve & tree-shake `## Dependencies` plates.
         #[arg(long)]
         spec: Option<PathBuf>,
         /// Exported function name to invoke.
@@ -105,9 +105,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Verify Terrane module(s) against `.trnspec` / `.trnspec.md` boundary file(s) or directories.
+    /// Verify Terrane module(s) against `.trn.md` boundary file(s) or directories.
     Verify {
-        /// Path to a spec file (`.trnspec` / `.trnspec.md`) or a specs directory.
+        /// Path to a `.trn.md` spec file or a specs directory.
         spec: PathBuf,
         /// Path to a `.trn` implementation module or a source directory.
         file: PathBuf,
@@ -121,9 +121,9 @@ enum Command {
         #[arg(long, default_value_t = 0x7E44_A4E0_0000_0001)]
         seed: u64,
     },
-    /// Export a `.trnspec` boundary specification as a WebAssembly Interface Types (`.wit`) world.
+    /// Export a `.trn.md` boundary specification as a WebAssembly Interface Types (`.wit`) world.
     Wit {
-        /// Path to a `.trnspec` specification file.
+        /// Path to a `.trn.md` specification file.
         spec: PathBuf,
     },
     /// Tokenize a `.trn` file using Terrane's self-hosted WebAssembly lexer (`compiler/sexpr_lexer.trn`).
@@ -142,7 +142,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Inspect or verify Terrane **Plates** (`_plate.trnspec.md` packages & meta-packages).
+    /// Inspect or verify Terrane **Plates** (`_plate.trn.md` packages & meta-packages).
     Plate {
         #[command(subcommand)]
         action: PlateAction,

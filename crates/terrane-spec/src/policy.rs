@@ -1,14 +1,11 @@
-//! Monotonic capability and budget ceiling composition for directory-level `_policy.trnspec.md`
-//! and `_policy.trnspec` files.
+//! Monotonic capability and budget ceiling composition for directory-level `_policy.trn.md`
+//! files.
 
 use crate::ast::{Budget, CapabilityPolicy, Spec};
 use crate::verify::VerifyFailure;
 
-/// Reserved Markdown filename for directory-level capability and budget ceilings.
-pub const POLICY_FILENAME: &str = "_policy.trnspec.md";
-
-/// Reserved compact-DSL filename for directory-level capability and budget ceilings.
-pub const POLICY_TRNSPEC_FILENAME: &str = "_policy.trnspec";
+/// Reserved filename for directory-level capability and budget ceilings.
+pub const POLICY_FILENAME: &str = "_policy.trn.md";
 
 /// Applies an ancestor policy ceiling onto `child`, returning the tightened effective [`Spec`]
 /// and any monotonic policy violation failures (e.g. a child attempting to widen capabilities

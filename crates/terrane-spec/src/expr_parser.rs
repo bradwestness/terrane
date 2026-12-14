@@ -1,11 +1,11 @@
-//! Infix expression parser for `.trnspec` contracts and property oracles, lowering directly
+//! Infix expression parser for `.trn.md` contracts and property oracles, lowering directly
 //! into `terrane_ir::Expr`.
 
 use crate::lexer::{TokenKind, tokenize};
 use crate::parser::{Parser, SpecParseError};
 use terrane_ir::{BinOp, Expr, UnOp};
 
-/// Parses a single standalone infix expression (used by `.trnspec.md` contract & fuzz directives).
+/// Parses a single standalone infix expression (used by `.trn.md` contract & fuzz directives).
 pub(crate) fn parse_inline_expr(input: &str, base_line: usize) -> Result<Expr, SpecParseError> {
     let offset = base_line.saturating_sub(1);
     let tokens = tokenize(input).map_err(|e| SpecParseError {

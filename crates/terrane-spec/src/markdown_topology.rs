@@ -1,4 +1,4 @@
-//! Executable Mermaid `flowchart` parser for `.trnspec.md` `## Topology` sections.
+//! Executable Mermaid `flowchart` parser for `.trn.md` `## Topology` sections.
 
 use crate::ast::{DepSpec, TopologyDiagram, TopologyEdge};
 use crate::markdown::{is_valid_ident, is_valid_namespace};

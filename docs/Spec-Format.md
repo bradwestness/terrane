@@ -1,17 +1,12 @@
-# Human Spec Formats (`.trnspec.md` & `.trnspec`)
+# Human Spec Format (`.trn.md`)
 
-In Terrane, humans do not review parenthesized `.trn` implementation bodies. Instead, humans author and audit concise boundary specs verified mechanically by `terrane verify`.
+In Terrane, humans do not review parenthesized `.trn` implementation bodies. Instead, humans author and audit concise **Executable Markdown (`.trn.md`)** boundary specifications verified mechanically by `terrane verify`.
 
-Terrane supports **two interchangeable spec dialects**—both compile into the exact same canonical `Spec` AST and receive the exact same Z3 + Wasmtime enforcement:
-
-1. **Executable Markdown (`.trnspec.md`)** *(recommended)* — Renders natively on GitHub PRs, Wiki, and editors with Markdown tables, prose notes, human byte units (`1 KB`, `8 KB`), and chained comparisons (`0 <= n <= 1024`).
-2. **Compact DSL (`.trnspec`)** — Brace-delimited syntax for tooling or developers who prefer a code-like format.
-
-`terrane verify`, `terrane wit`, and the `terrane_verify_spec` MCP tool **auto-detect** the dialect automatically.
+`.trn.md` renders natively on GitHub PRs, Wiki, and editors with Markdown tables, prose notes, human byte units (`1 KB`, `8 KB`), chained comparisons (`0 <= n <= 1024`), executable Mermaid diagrams, and multi-seed simulation sweeps—compiling directly into the canonical `Spec` AST for Z3 + Wasmtime enforcement and `.wit` world export.
 
 ---
 
-## Dialect 1: Executable Markdown (`.trnspec.md`)
+## Core Syntax (`.trn.md`)
 
 ```markdown
 # arena_sum
@@ -40,7 +35,7 @@ Allocates a linear-memory arena buffer of `n` elements, fills `1..=n`, and retur
 - `fill_and_sum(n)` == `n * (n + 1) / 2`
 ```
 
-Key readability conveniences in `.trnspec.md`:
+Key readability conveniences in `.trn.md`:
 - Explanatory prose paragraphs are ignored so design rationale can live right beside formal rules.
 - `Only: alloc` (or `Only: none`, or `Only: async, clock, io, rng`) automatically allows listed capabilities (`alloc`, `io`, `clock`, `rng`, `async`) and denies everything else.
 - Type aliases: `int` (`i64`) and `float` (`f64`) alongside `i32`/`i64`/`f64`/`bool`/`unit`/`buf`.
@@ -105,38 +100,6 @@ Yvar gjb.
 
 ---
 
-## Dialect 2: Compact DSL (`.trnspec`)
-
-```rust
-spec arena_sum v1 {
-  capabilities {
-    allow: [alloc]
-    deny:  [io, clock, rng]
-  }
-
-  export fn fill_and_sum(n: i64) -> i64
-    requires 0 <= n <= 1024
-    ensures  result >= 0
-
-  budget {
-    max_wasm_bytes:  1024
-    max_arena_bytes: 8192
-    max_fuel:        60_000
-  }
-
-  scenarios {
-    assert fill_and_sum(0)  == 0
-    assert fill_and_sum(10) == 55
-
-    property(seeds: 25) forall n in 0..=1024 {
-      fill_and_sum(n) == n * (n + 1) / 2
-    }
-  }
-}
-```
-
----
-
 ## Executable Mermaid State Machines (`### State Machine`)
 
 Any exported `(state: StateEnum, event: EventEnum)` transition function can include a `### State Machine` subsection containing a standard GitHub-rendered ```` ```mermaid ```` `stateDiagram-v2` block:
@@ -173,7 +136,7 @@ Terrane treats the Mermaid diagram as a **closed-world, exhaustive specification
 
 ## Executable Mermaid Sequences (`## Sequence` / `### Sequence`) & Topologies (`## Topology`)
 
-In addition to `stateDiagram-v2` FSMs, `.trnspec.md` executes two more GitHub-rendered Mermaid diagram types:
+In addition to `stateDiagram-v2` FSMs, `.trn.md` executes two more GitHub-rendered Mermaid diagram types:
 
 ### Multi-Step Interaction Traces (`sequenceDiagram`)
 Use top-level `## Sequence: <label>` (calling across multiple exports) or function-level `### Sequence: <label>` with optional `- Seed: <N>`:
@@ -236,9 +199,9 @@ For side-effectful or distributed systems built on `std/sim/world` or `std/rand/
 5. **Deterministic Scenarios, Seeded Properties & Resource Budgets (`scenario` + `budget`):**
    - Executes every example and seeded property (always including range endpoints) inside Wasmtime and enforces `max_fuel` and `max_arena_bytes`.
 
-## Namespaces & Directory Policies (`_policy.trnspec.md`)
+## Namespaces & Directory Policies (`_policy.trn.md`)
 
-Large repositories can organize specs into nested directories using slash-separated namespaces (`# compiler/sexpr_lexer` or `spec compiler/sexpr_lexer v1`) and drop an optional `_policy.trnspec.md` (or `_policy.trnspec`) into any directory to declare **monotonic capability and budget ceilings**:
+Large repositories can organize specs into nested directories using slash-separated namespaces (`# compiler/sexpr_lexer`) and drop an optional `_policy.trn.md` into any directory to declare **monotonic capability and budget ceilings**:
 
 ```markdown
 # compiler
@@ -252,8 +215,8 @@ Large repositories can organize specs into nested directories using slash-separa
 - Fuel: <= 10,000
 ```
 
-When you run `terrane verify <specs-dir> <src-dir>` (for example, `terrane verify specs/compiler compiler`), Terrane walks `<specs-dir>` recursively, composes every ancestor `_policy.trnspec.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
+When you run `terrane verify <specs-dir> <src-dir>` (for example, `terrane verify specs/compiler compiler`), Terrane walks `<specs-dir>` recursively, composes every ancestor `_policy.trn.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
 
 ## Exporting `.wit`
 
-Run `terrane wit <spec.trnspec.md>` (or `<spec.trnspec>`) to emit a standard WebAssembly Component Model `.wit` world. Hierarchical namespaces like `compiler/sexpr_lexer` map directly to `package compiler:sexpr-lexer@0.1.0;`.
+Run `terrane wit <spec.trn.md>` to emit a standard WebAssembly Component Model `.wit` world. Hierarchical namespaces like `compiler/sexpr_lexer` map directly to `package compiler:sexpr-lexer@0.1.0;`.

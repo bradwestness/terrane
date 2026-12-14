@@ -1,4 +1,4 @@
-//! Executable Mermaid `stateDiagram-v2` parser for `.trnspec.md` `### State Machine` blocks.
+//! Executable Mermaid `stateDiagram-v2` parser for `.trn.md` `### State Machine` blocks.
 
 use crate::ast::{ExportSpec, StateMachineScenario, StateMachineTransition};
 use crate::markdown::is_valid_ident;

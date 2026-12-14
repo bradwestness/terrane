@@ -1,4 +1,4 @@
-//! Tokenizer for human-readable `.trnspec` files.
+//! Tokenizer for inline contract and property expressions in `.trn.md` files.
 
 use terrane_ir::Span;
 use thiserror::Error;

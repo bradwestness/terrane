@@ -1,4 +1,4 @@
-//! Executable Markdown (`.trnspec.md`) specification parser.
+//! Executable Markdown (`.trn.md`) specification parser.
 //!
 //! Renders cleanly on GitHub and in editors while parsing headings, capability rules,
 //! resource limits, `Given` / `Returns` contracts, Markdown example tables, `### Case` blocks,
@@ -39,7 +39,7 @@ struct MdParser {
     section: Section,
 }
 
-/// Parses an Executable Markdown (`.trnspec.md`) specification into a [`Spec`].
+/// Parses an Executable Markdown (`.trn.md`) specification into a [`Spec`].
 pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut parser = MdParser {

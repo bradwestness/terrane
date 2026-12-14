@@ -149,19 +149,17 @@ fn async_hedged_fetch_verifies_clock_cancellation_and_determinism() {
 }
 
 #[test]
-fn trnspec_files_verify_matching_examples() {
+fn trn_md_specs_verify_matching_examples() {
     for (spec_file, example_file) in [
-        ("ring_math.trnspec", "ring_math.trn"),
-        ("ring_math.trnspec.md", "ring_math.trn"),
-        ("arena_sum.trnspec", "arena_sum.trn"),
-        ("arena_sum.trnspec.md", "arena_sum.trn"),
-        ("hello_world.trnspec.md", "hello_world.trn"),
-        ("geometry.trnspec.md", "geometry.trn"),
-        ("std_demo.trnspec.md", "std_demo.trn"),
-        ("telemetry_sim.trnspec.md", "telemetry_sim.trn"),
-        ("order_fsm.trnspec.md", "order_fsm.trn"),
-        ("retry_broker.trnspec.md", "retry_broker.trn"),
-        ("async_hedged_fetch.trnspec.md", "async_hedged_fetch.trn"),
+        ("ring_math.trn.md", "ring_math.trn"),
+        ("arena_sum.trn.md", "arena_sum.trn"),
+        ("hello_world.trn.md", "hello_world.trn"),
+        ("geometry.trn.md", "geometry.trn"),
+        ("std_demo.trn.md", "std_demo.trn"),
+        ("telemetry_sim.trn.md", "telemetry_sim.trn"),
+        ("order_fsm.trn.md", "order_fsm.trn"),
+        ("retry_broker.trn.md", "retry_broker.trn"),
+        ("async_hedged_fetch.trn.md", "async_hedged_fetch.trn"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()

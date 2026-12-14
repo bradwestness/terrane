@@ -4,7 +4,7 @@
 use crate::ast::Spec;
 use crate::parse_spec;
 use crate::plate::PLATE_FILENAME;
-use crate::policy::{POLICY_FILENAME, POLICY_TRNSPEC_FILENAME, apply_policy_ceiling};
+use crate::policy::{POLICY_FILENAME, apply_policy_ceiling};
 use crate::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,8 +42,8 @@ pub struct DirectoryVerifyReport {
     pub results: Vec<SpecCheckEntry>,
 }
 
-/// Recursively verifies all `.trnspec.md` and `.trnspec` files under `specs_dir` against matching
-/// `.trn` modules under `src_dir`, automatically applying ancestor `_policy.trnspec.md` ceilings.
+/// Recursively verifies all `.trn.md` files under `specs_dir` against matching
+/// `.trn` modules under `src_dir`, automatically applying ancestor `_policy.trn.md` ceilings.
 ///
 /// # Errors
 /// Returns an error if either directory cannot be read, if no spec files are found under
@@ -58,7 +58,7 @@ pub fn verify_directory(
     spec_files.sort();
     if spec_files.is_empty() {
         return Err(format!(
-            "no .trnspec or .trnspec.md files found under '{}'",
+            "no .trn.md files found under '{}'",
             specs_dir.display()
         ));
     }
@@ -300,10 +300,7 @@ fn resolve_module_for_spec<'a>(
 
     if let Ok(rel) = spec_path.strip_prefix(specs_dir) {
         let rel_str = rel.to_string_lossy().replace('\\', "/");
-        let stem = rel_str
-            .strip_suffix(".trnspec.md")
-            .or_else(|| rel_str.strip_suffix(".trnspec"))
-            .unwrap_or(&rel_str);
+        let stem = rel_str.strip_suffix(".trn.md").unwrap_or(&rel_str);
         if let Some(entry) = index.by_rel_stem.get(stem) {
             return Ok(entry);
         }
@@ -337,17 +334,8 @@ fn ancestor_policy_paths(root: &Path, spec_path: &Path) -> Result<Vec<PathBuf>, 
     let mut policies = Vec::new();
     for dir in dirs {
         let md = dir.join(POLICY_FILENAME);
-        let dsl = dir.join(POLICY_TRNSPEC_FILENAME);
-        match (md.is_file(), dsl.is_file()) {
-            (true, true) => {
-                return Err(format!(
-                    "conflicting policy files in '{}': found both '{POLICY_FILENAME}' and '{POLICY_TRNSPEC_FILENAME}'",
-                    dir.display()
-                ));
-            }
-            (true, false) => policies.push(md),
-            (false, true) => policies.push(dsl),
-            (false, false) => {}
+        if md.is_file() {
+            policies.push(md);
         }
     }
     Ok(policies)
@@ -380,10 +368,10 @@ fn is_spec_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    if name == POLICY_FILENAME || name == POLICY_TRNSPEC_FILENAME || name == PLATE_FILENAME {
+    if name == POLICY_FILENAME || name == PLATE_FILENAME {
         return false;
     }
-    name.ends_with(".trnspec.md") || name.ends_with(".trnspec")
+    name.ends_with(".trn.md")
 }
 
 fn is_trn_file(path: &Path) -> bool {

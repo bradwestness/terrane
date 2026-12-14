@@ -1,4 +1,4 @@
-//! Executable Mermaid `sequenceDiagram` parser for `.trnspec.md`.
+//! Executable Mermaid `sequenceDiagram` parser for `.trn.md`.
 
 use crate::ast::{CaseValue, SequenceScenario, SequenceStep};
 use crate::markdown::is_valid_ident;

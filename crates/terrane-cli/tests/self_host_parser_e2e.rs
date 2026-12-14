@@ -1,5 +1,5 @@
 //! Stage 1B self-hosting parity test: proves `compiler/sexpr_parser.trn` with Z3 (52/52),
-//! verifies against `specs/compiler/sexpr_parser.trnspec.md`, compiles to `.wasm` + Cranelift AOT,
+//! verifies against `specs/compiler/sexpr_parser.trn.md`, compiles to `.wasm` + Cranelift AOT,
 //! chains `sexpr_lexer.wasm` -> `sexpr_parser.wasm`, and verifies 100% AST-for-AST equality
 //! (including exact spans and error diagnostics) with Stage-0 Rust across every `.trn` file
 //! in the repository—including parsing `sexpr_parser.trn` itself!
@@ -25,7 +25,7 @@ fn self_hosted_parser_proves_and_matches_stage0_ast_on_every_trn_including_itsel
     let parser_src =
         fs::read_to_string(repo_file("compiler/sexpr_parser.trn")).expect("read parser");
     let spec_src =
-        fs::read_to_string(repo_file("specs/compiler/sexpr_parser.trnspec.md")).expect("read spec");
+        fs::read_to_string(repo_file("specs/compiler/sexpr_parser.trn.md")).expect("read spec");
 
     let parser_module = parse_module(&parser_src).expect("parse parser");
     assert!(check_module(&parser_module).ok);
