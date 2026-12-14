@@ -70,7 +70,7 @@ fn parse_module_form(sexpr: &SExpr) -> Result<Module, ParseError> {
         return Err(syntax_err(span, "module requires a name"));
     }
     expect_keyword(&items[0], "module")?;
-    let name = expect_ident(&items[1], "module name")?.to_owned();
+    let name = expect_namespace(&items[1], "module name")?.to_owned();
     let mut functions = Vec::new();
     for item in &items[2..] {
         functions.push(parse_fn_form(item)?);
@@ -434,11 +434,47 @@ pub(crate) fn expect_keyword(sexpr: &SExpr, kw: &str) -> Result<(), ParseError> 
 
 pub(crate) fn expect_ident<'a>(sexpr: &'a SExpr, ctx: &str) -> Result<&'a str, ParseError> {
     let s = expect_atom_str(sexpr, ctx)?;
-    if s.is_empty() || s.starts_with('?') || s.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+    if !is_valid_segment(s) {
         return Err(syntax_err(
             sexpr.span(),
             format!("invalid identifier '{s}' for {ctx}"),
         ));
     }
     Ok(s)
+}
+
+pub(crate) fn expect_namespace<'a>(sexpr: &'a SExpr, ctx: &str) -> Result<&'a str, ParseError> {
+    let s = expect_atom_str(sexpr, ctx)?;
+    if s.is_empty() || !s.split('/').all(is_valid_segment) {
+        return Err(syntax_err(
+            sexpr.span(),
+            format!("invalid namespace '{s}' for {ctx}"),
+        ));
+    }
+    Ok(s)
+}
+
+pub(crate) fn expect_callee<'a>(sexpr: &'a SExpr, ctx: &str) -> Result<&'a str, ParseError> {
+    let s = expect_atom_str(sexpr, ctx)?;
+    let valid = if let Some((ns, fn_name)) = s.split_once("::") {
+        !ns.is_empty() && ns.split('/').all(is_valid_segment) && is_valid_segment(fn_name)
+    } else {
+        is_valid_segment(s)
+    };
+    if !valid {
+        return Err(syntax_err(
+            sexpr.span(),
+            format!("invalid callee '{s}' for {ctx}"),
+        ));
+    }
+    Ok(s)
+}
+
+fn is_valid_segment(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }

@@ -116,10 +116,10 @@ impl MdParser {
             return Err(md_err(line_no, "duplicate top-level '# <spec>' heading"));
         }
         let spec_name = title.trim().trim_matches('`');
-        if !is_valid_ident(spec_name) {
+        if !is_valid_namespace(spec_name) {
             return Err(md_err(
                 line_no,
-                format!("invalid spec name '{spec_name}' in '# ...' heading"),
+                format!("invalid spec namespace '{spec_name}' in '# ...' heading"),
             ));
         }
         self.name = Some(spec_name.to_owned());
@@ -285,6 +285,10 @@ fn is_table_separator(line: &str) -> bool {
             let c = cell.trim();
             !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':')
         })
+}
+
+pub(crate) fn is_valid_namespace(s: &str) -> bool {
+    !s.is_empty() && s.split('/').all(is_valid_ident)
 }
 
 pub(crate) fn is_valid_ident(s: &str) -> bool {

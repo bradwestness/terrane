@@ -1,5 +1,5 @@
 //! Stage 1A self-hosting parity test: proves `compiler/sexpr_lexer.trn` with Z3,
-//! verifies it against `specs/sexpr_lexer.trnspec.md`, compiles it to `.wasm` and Cranelift AOT,
+//! verifies it against `specs/compiler/sexpr_lexer.trnspec.md`, compiles it to `.wasm` and Cranelift AOT,
 //! and verifies 100% token-for-token parity with Stage-0 Rust on every `.trn` file in the repo
 //! (including lexing its own source code!).
 
@@ -22,7 +22,7 @@ fn repo_file(rel: &str) -> PathBuf {
 fn self_hosted_lexer_proves_and_matches_stage0_on_every_trn_including_itself() {
     let lexer_src = fs::read_to_string(repo_file("compiler/sexpr_lexer.trn")).expect("read lexer");
     let spec_src =
-        fs::read_to_string(repo_file("specs/sexpr_lexer.trnspec.md")).expect("read spec");
+        fs::read_to_string(repo_file("specs/compiler/sexpr_lexer.trnspec.md")).expect("read spec");
 
     let lexer_module = parse_module(&lexer_src).expect("parse lexer");
     assert!(check_module(&lexer_module).ok);

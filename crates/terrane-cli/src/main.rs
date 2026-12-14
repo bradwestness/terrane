@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use terrane_check::check_module;
 use terrane_ir::{GraphStore, Module, parse_module};
 use terrane_smt::{ObligationStatus, Z3Config, prove_module};
-use terrane_spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_spec};
+use terrane_spec::{
+    VerifyConfig, export_wit, parse_spec, verify_directory, verify_module_against_spec,
+};
 use terrane_wasm::{
     RunConfig, emit_wasm, lex_with_wasm, parse_sexprs_with_wasm, precompile_aot, run_wasm,
 };
@@ -88,11 +90,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Verify a Terrane module against a human-authored `.trnspec` boundary file.
+    /// Verify Terrane module(s) against `.trnspec` / `.trnspec.md` boundary file(s) or directories.
     Verify {
-        /// Path to a `.trnspec` specification file.
+        /// Path to a spec file (`.trnspec` / `.trnspec.md`) or a specs directory.
         spec: PathBuf,
-        /// Path to a `.trn` implementation module.
+        /// Path to a `.trn` implementation module or a source directory.
         file: PathBuf,
         /// Emit structured JSON output.
         #[arg(long)]
@@ -317,10 +319,6 @@ fn cmd_run(
 }
 
 fn cmd_verify(spec_path: &Path, file: &Path, json: bool, z3: String, seed: u64) -> Result<()> {
-    let spec_src = fs::read_to_string(spec_path)
-        .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
-    let spec = parse_spec(&spec_src)?;
-    let module = load_module(file)?;
     let cfg = VerifyConfig {
         z3: Z3Config {
             binary: z3,
@@ -328,6 +326,21 @@ fn cmd_verify(spec_path: &Path, file: &Path, json: bool, z3: String, seed: u64) 
         },
         property_seed: seed,
     };
+    if spec_path.is_dir() || file.is_dir() {
+        if !spec_path.is_dir() || !file.is_dir() {
+            bail!(
+                "mismatched paths: both '{}' and '{}' must be files, or both must be directories",
+                spec_path.display(),
+                file.display()
+            );
+        }
+        return cmd_verify_dir(spec_path, file, json, &cfg);
+    }
+
+    let spec_src = fs::read_to_string(spec_path)
+        .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
+    let spec = parse_spec(&spec_src)?;
+    let module = load_module(file)?;
     let report = verify_module_against_spec(&spec, &module, &cfg);
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -359,6 +372,47 @@ fn cmd_verify(spec_path: &Path, file: &Path, json: bool, z3: String, seed: u64) 
     }
     if !report.passed {
         bail!("spec verification failed");
+    }
+    Ok(())
+}
+
+fn cmd_verify_dir(specs_dir: &Path, src_dir: &Path, json: bool, cfg: &VerifyConfig) -> Result<()> {
+    let dir_report =
+        verify_directory(specs_dir, src_dir, cfg).map_err(|e| anyhow::anyhow!("{e}"))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&dir_report)?);
+    } else {
+        for entry in &dir_report.results {
+            let r = &entry.report;
+            let status = if r.passed { "OK" } else { "FAILED" };
+            println!(
+                "  [{status}] {} -> {} (proofs={}/{}, scenarios={}, wasm={}B, policies={})",
+                r.spec,
+                r.module,
+                r.obligations_proved,
+                r.obligations_total,
+                r.scenarios_passed,
+                r.wasm_bytes.unwrap_or(0),
+                entry.applied_policies.len()
+            );
+            for f in &r.failures {
+                eprintln!("    [{}] {}", f.stage, f.message);
+            }
+        }
+        println!(
+            "verify dir {}: {}/{} spec(s) passed ({} policy file(s) applied)",
+            if dir_report.passed { "ok" } else { "FAILED" },
+            dir_report
+                .results
+                .iter()
+                .filter(|r| r.report.passed)
+                .count(),
+            dir_report.specs_checked,
+            dir_report.policies_loaded
+        );
+    }
+    if !dir_report.passed {
+        bail!("directory spec verification failed");
     }
     Ok(())
 }

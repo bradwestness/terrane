@@ -13,7 +13,7 @@
 ;     out[base + 1] = span ((start << 32) | len for Atom; 0 for List)
 ;     out[base + 2] = first_child (-1 if none)
 ;     out[base + 3] = next_sibling (-1 if last)
-(module sexpr_parser
+(module compiler/sexpr_parser
   (fn token_kind
     (params (val meta i64))
     (eff)

@@ -5,7 +5,7 @@
 ;   out[1 + k * 2]   = (kind << 56) | (line << 28) | col
 ;                      where kind: 1 = '(', 2 = ')', 3 = atom
 ;   out[2 + k * 2]   = (start_byte << 32) | byte_len
-(module sexpr_lexer
+(module compiler/sexpr_lexer
   (fn is_delim
     (params (val ch i64))
     (eff)

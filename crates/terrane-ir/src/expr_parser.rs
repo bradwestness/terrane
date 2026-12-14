@@ -1,7 +1,7 @@
 //! Expression parser for Terrane prefix S-expressions.
 
 use crate::ast::{BinOp, Expr, HostOp, Span, UnOp};
-use crate::parser::{ParseError, expect_atom_str, expect_ident, syntax_err};
+use crate::parser::{ParseError, expect_atom_str, expect_callee, syntax_err};
 use crate::sexpr::SExpr;
 
 pub(crate) fn parse_expr(sexpr: &SExpr) -> Result<Expr, ParseError> {
@@ -79,7 +79,7 @@ fn parse_list_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
             if items.len() < 2 {
                 return Err(syntax_err(span, "(call <fn> args...) requires callee name"));
             }
-            let callee = expect_ident(&items[1], "callee")?.to_owned();
+            let callee = expect_callee(&items[1], "callee")?.to_owned();
             let args = items[2..]
                 .iter()
                 .map(parse_expr)

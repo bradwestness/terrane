@@ -6,14 +6,29 @@ Terrane avoids traditional package-manager failure modes (`node_modules` bloat, 
 
 ---
 
-## 1. Intra-Project Modules: Content-Addressed DAG
+## 1. Intra-Project Modules: Hierarchical Namespaces, Directory Policies & Content-Addressed DAG
 
-Inside a project, functions are not coupled to file paths or `import` headers:
+Inside a project, humans organize specs and implementations by **convention-over-configuration directory trees**, while the compiler identifies every function by its **BLAKE3 content hash**:
 
-- Every function's canonical identity is the **BLAKE3 hash** of its normalized AST (`#a3d95896`).
-- Namespaced identifiers (e.g., `math/clamp_add`) are mutable pointers in the project's semantic graph manifest—renaming a symbol never breaks callers or creates cross-file diff churn.
-- Circular dependencies are impossible by construction.
-- Multiple versions of a function (`#1111...` and `#2222...`) can safely coexist during incremental agent refactors without a "world-stopping" migration.
+- **Hierarchical namespaces (`a/b/c`):** Modules and specs declare slash-separated namespaces (`(module compiler/sexpr_lexer ...)`, `# compiler/sexpr_lexer`, `spec compiler/sexpr_lexer v1 { ... }`), and cross-namespace calls use `::` (`(call compiler/sexpr_lexer::pack_meta ...)`).
+- **Direct WIT mapping:** `terrane wit` maps `compiler/sexpr_lexer` cleanly to `package compiler:sexpr-lexer@0.1.0; world sexpr-lexer { ... }` (while single-segment names default to `package terrane:<name>@0.1.0;`).
+- **Monotonic directory policies (`_policy.trnspec.md` / `_policy.trnspec`):** Drop an optional `_policy.trnspec.md` into any spec directory to enforce capability and budget ceilings across the entire subtree:
+
+```markdown
+# compiler
+
+## Permissions
+- Only: `alloc`
+
+## Limits
+- Wasm size: <= 2 KB
+- Memory: <= 128 KB
+- Fuel: <= 10,000
+```
+
+- **Strict monotonic tightening:** Child policies and leaf specs inherit ancestor ceilings automatically and can only narrow them further—any attempt to widen an allowlist, enable a denied capability, or exceed an ancestor Wasm/memory/fuel ceiling fails verification immediately at the `policy` gate.
+- **Recursive convention verification:** Run `terrane verify specs/compiler compiler` to walk the spec tree, load ancestor `_policy.trnspec.md` ceilings, match each spec by exact module namespace or relative path stem, and verify every module in one pass.
+- **Content-addressed identity (`#blake3`):** Beneath the human namespace tree, every function's canonical identity is the BLAKE3 hash of its normalized AST (`#a3d95896`). Circular dependencies are impossible by construction, and multiple versions can safely coexist during incremental agent refactors.
 
 ---
 

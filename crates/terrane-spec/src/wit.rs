@@ -1,4 +1,6 @@
-//! Exports a `.trnspec` boundary specification as a standard WebAssembly Interface Types (`.wit`) world.
+//! Exports a `.trnspec` / `.trnspec.md` boundary specification as a standard
+//! WebAssembly Interface Types (`.wit`) world, mapping hierarchical namespaces
+//! (`compiler/sexpr/lexer`) cleanly to WIT `package compiler:sexpr-lexer@0.1.0;`.
 
 use crate::ast::Spec;
 use std::fmt::Write;
@@ -8,10 +10,10 @@ use terrane_ir::{Effect, Type};
 #[must_use]
 pub fn export_wit(spec: &Spec) -> String {
     let mut out = String::new();
-    let pkg_name = sanitize_wit_ident(&spec.name);
-    let _ = writeln!(out, "package terrane:{pkg_name}@0.1.0;\n");
+    let (wit_ns, wit_pkg) = split_wit_namespace(&spec.name);
+    let _ = writeln!(out, "package {wit_ns}:{wit_pkg}@0.1.0;\n");
 
-    let _ = writeln!(out, "world {pkg_name} {{");
+    let _ = writeln!(out, "world {wit_pkg} {{");
     for eff in &spec.capabilities.allow {
         if spec.capabilities.deny.contains(eff) {
             continue;
@@ -57,6 +59,20 @@ pub fn export_wit(spec: &Spec) -> String {
     out
 }
 
+fn split_wit_namespace(name: &str) -> (String, String) {
+    if let Some((first, rest)) = name.split_once('/') {
+        let ns = sanitize_wit_ident(first);
+        let pkg = rest
+            .split('/')
+            .map(sanitize_wit_ident)
+            .collect::<Vec<_>>()
+            .join("-");
+        (ns, pkg)
+    } else {
+        ("terrane".to_owned(), sanitize_wit_ident(name))
+    }
+}
+
 const fn wit_type(ty: Type) -> &'static str {
     match ty {
         Type::I32 => "s32",
@@ -70,5 +86,25 @@ const fn wit_type(ty: Type) -> &'static str {
 }
 
 fn sanitize_wit_ident(raw: &str) -> String {
-    raw.replace('_', "-")
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_dash = false;
+    for ch in raw.chars() {
+        if ch == '_' || ch == '-' {
+            if !out.is_empty() && !prev_dash {
+                out.push('-');
+                prev_dash = true;
+            }
+        } else {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "mod".to_owned()
+    } else {
+        out
+    }
 }

@@ -65,8 +65,7 @@ cargo run -- run examples/effect_logger.trn --fn emit_sample --args 3 --seed 42
 ```bash
 cargo run -- lex compiler/sexpr_lexer.trn
 cargo run -- parse compiler/sexpr_parser.trn
-cargo run -- verify specs/sexpr_lexer.trnspec.md compiler/sexpr_lexer.trn
-cargo run -- verify specs/sexpr_parser.trnspec.md compiler/sexpr_parser.trn
+cargo run -- verify specs/compiler compiler
 ```
 
-Compiles `sexpr_lexer.trn` (836B `.wasm`, 24/24 Z3 proofs) and `sexpr_parser.trn` (1,378B `.wasm`, 52/52 Z3 proofs) and chains them inside Wasmtime to lex and parse their own source code!
+Compiles `compiler/sexpr_lexer.trn` (836B `.wasm`, 24/24 Z3 proofs) and `compiler/sexpr_parser.trn` (1,378B `.wasm`, 52/52 Z3 proofs), verifies both recursively under `specs/compiler/_policy.trnspec.md`, and chains them inside Wasmtime to lex and parse their own source code!

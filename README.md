@@ -51,12 +51,12 @@ cargo run -- emit examples/ring_math.trn -o /tmp/ring_math.cwasm --aot
 # Execute deterministically in Wasmtime with fuel & capability trace
 cargo run -- run examples/ring_math.trn --fn clamp_add --args 7,8,10
 
-# Verify a module against an Executable Markdown (.trnspec.md) or .trnspec boundary
+# Verify a single module or an entire namespaced spec tree with `_policy.trnspec.md` ceilings
 cargo run -- verify specs/ring_math.trnspec.md examples/ring_math.trn
-cargo run -- verify specs/arena_sum.trnspec.md examples/arena_sum.trn
+cargo run -- verify specs/compiler compiler
 
 # Export a spec boundary as a WebAssembly Component Model .wit world
-cargo run -- wit specs/arena_sum.trnspec.md
+cargo run -- wit specs/compiler/sexpr_lexer.trnspec.md
 
 # Tokenize & parse using Terrane's two-stage self-hosted Wasm pipeline (sexpr_lexer.wasm -> sexpr_parser.wasm!)
 cargo run -- lex compiler/sexpr_lexer.trn

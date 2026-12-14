@@ -93,6 +93,24 @@ spec arena_sum v1 {
 5. **Deterministic Scenarios, Seeded Properties & Resource Budgets (`scenario` + `budget`):**
    - Executes every example and seeded property (always including range endpoints) inside Wasmtime and enforces `max_fuel` and `max_arena_bytes`.
 
+## Namespaces & Directory Policies (`_policy.trnspec.md`)
+
+Large repositories can organize specs into nested directories using slash-separated namespaces (`# compiler/sexpr_lexer` or `spec compiler/sexpr_lexer v1`) and drop an optional `_policy.trnspec.md` (or `_policy.trnspec`) into any directory to declare **monotonic capability and budget ceilings**:
+
+```markdown
+# compiler
+
+## Permissions
+- Only: `alloc`
+
+## Limits
+- Wasm size: <= 2 KB
+- Memory: <= 128 KB
+- Fuel: <= 10,000
+```
+
+When you run `terrane verify <specs-dir> <src-dir>` (for example, `terrane verify specs/compiler compiler`), Terrane walks `<specs-dir>` recursively, composes every ancestor `_policy.trnspec.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
+
 ## Exporting `.wit`
 
-Run `terrane wit <spec.trnspec.md>` (or `<spec.trnspec>`) to emit a standard WebAssembly Component Model `.wit` world.
+Run `terrane wit <spec.trnspec.md>` (or `<spec.trnspec>`) to emit a standard WebAssembly Component Model `.wit` world. Hierarchical namespaces like `compiler/sexpr_lexer` map directly to `package compiler:sexpr-lexer@0.1.0;`.
