@@ -6,7 +6,9 @@ use crate::expr_smt::{
 use crate::solver::SmtQuery;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
-use terrane_ir::{EnumDef, Expr, Function, Module, Span, Stmt, StructDef, Type, format_expr};
+use terrane_ir::{
+    ConstDef, EnumDef, Expr, Function, Module, Span, Stmt, StructDef, Type, format_expr,
+};
 
 /// Generates all SMT proof obligations for every function in `module`.
 #[must_use]
@@ -34,6 +36,8 @@ pub fn generate_subset_queries(
         .collect();
     let enums: BTreeMap<&str, &EnumDef> =
         module.enums.iter().map(|e| (e.name.as_str(), e)).collect();
+    let consts: BTreeMap<&str, &ConstDef> =
+        module.consts.iter().map(|c| (c.name.as_str(), c)).collect();
     let mut queries = Vec::new();
     for func in &module.functions {
         if let Some(filter) = targets
@@ -41,7 +45,7 @@ pub fn generate_subset_queries(
         {
             continue;
         }
-        let mut ctx = VcContext::new(func, &fns, &structs, &enums);
+        let mut ctx = VcContext::new(func, &fns, &structs, &enums, &consts);
         ctx.verify_function(func);
         queries.extend(ctx.queries);
     }
@@ -64,6 +68,7 @@ pub(crate) struct VcContext<'a> {
     pub(crate) fns: &'a BTreeMap<&'a str, &'a Function>,
     pub(crate) structs: &'a BTreeMap<&'a str, &'a StructDef>,
     pub(crate) enums: &'a BTreeMap<&'a str, &'a EnumDef>,
+    pub(crate) consts: &'a BTreeMap<&'a str, &'a ConstDef>,
     pub(crate) decls: Vec<(String, &'static str)>,
     pub(crate) declared: BTreeSet<String>,
     pub(crate) witness_symbols: Vec<(String, String)>,
@@ -78,12 +83,14 @@ impl<'a> VcContext<'a> {
         fns: &'a BTreeMap<&'a str, &'a Function>,
         structs: &'a BTreeMap<&'a str, &'a StructDef>,
         enums: &'a BTreeMap<&'a str, &'a EnumDef>,
+        consts: &'a BTreeMap<&'a str, &'a ConstDef>,
     ) -> Self {
         Self {
             func,
             fns,
             structs,
             enums,
+            consts,
             decls: Vec::new(),
             declared: BTreeSet::new(),
             witness_symbols: Vec::new(),

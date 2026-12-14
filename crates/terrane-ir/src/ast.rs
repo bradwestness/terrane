@@ -1,7 +1,9 @@
 //! Abstract syntax tree for Terrane's canonical prefix SSA/ANF IR.
 
 pub use crate::ops::{BinOp, HostOp, UnOp};
-pub use crate::types::{Effect, EnumDef, FieldDef, ParamMode, StructDef, Type, VariantDef};
+pub use crate::types::{
+    ConstDef, ConstVal, Effect, EnumDef, FieldDef, ParamMode, StructDef, Type, VariantDef,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -25,6 +27,9 @@ pub struct Module {
     /// Tagged union (sum type) definitions in the module.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enums: Vec<EnumDef>,
+    /// Compile-time module constant definitions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consts: Vec<ConstDef>,
     /// Functions defined in the module.
     pub functions: Vec<Function>,
 }

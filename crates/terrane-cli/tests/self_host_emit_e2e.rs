@@ -59,7 +59,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
         "ir_checker rejected wasm_emit.trn: {:?}",
         self_chk.diagnostics
     );
-    assert_eq!(self_chk.fn_count, 42);
+    assert_eq!(self_chk.fn_count, 43);
 
     let ring_src = fs::read_to_string(repo_file("examples/ring_math.trn")).expect("ring_math");
     let ring_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &ring_src)
@@ -258,6 +258,37 @@ fn self_hosted_wasm_emitter_compiles_enums_and_exhaustive_match() {
 }
 
 #[test]
+fn self_hosted_wasm_emitter_compiles_consts_and_hex_literals() {
+    let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
+
+    // Module-level `const` + `0x` hex literals (including negative hex, bool const, param shadowing)
+    let const_src = "(module const_hex_demo
+      (const MASK_U8 i64 0xFF)
+      (const NEG_STEP i64 -0x10)
+      (const ENABLED bool true)
+      (fn apply_mask
+        (params (val x i64))
+        (eff)
+        (ret i64)
+        (body
+          (if ENABLED
+            (then (ret (add (band x MASK_U8) NEG_STEP)))
+            (else (ret 0)))))
+      (fn shadow_mask
+        (params (val MASK_U8 i64))
+        (eff)
+        (ret i64)
+        (body (ret (add MASK_U8 0x0A)))))";
+    let const_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, const_src)
+        .expect("self-emit const_hex_demo")
+        .wasm_bytes;
+    let c1 = run_wasm(&const_wasm, "apply_mask", &[0x1234], &RunConfig::default()).expect("run");
+    assert_eq!(c1.return_value.as_deref(), Some("36")); // 0x34 (52) + (-16) = 36
+    let c2 = run_wasm(&const_wasm, "shadow_mask", &[100], &RunConfig::default()).expect("run");
+    assert_eq!(c2.return_value.as_deref(), Some("110"));
+}
+
+#[test]
 fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let lexer_src = fs::read_to_string(repo_file("compiler/sexpr_lexer.trn")).expect("lexer");
     let parser_src = fs::read_to_string(repo_file("compiler/sexpr_parser.trn")).expect("parser");
@@ -298,7 +329,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let s2_chk =
         check_module_with_wasm(&s2_lexer, &s2_parser, &s2_checker, &emitter_src).expect("s2 check");
     assert!(s2_chk.ok);
-    assert_eq!(s2_chk.fn_count, 42);
+    assert_eq!(s2_chk.fn_count, 43);
 
     // Stage 2 (Wasm, zero Rust compiler!) compiles all 5 compiler passes -> Stage 3
     let s3_lexer = emit_module_with_wasm(&s2_lexer, &s2_parser, &s2_emitter, &lexer_src)

@@ -12,8 +12,8 @@ pub mod sexpr;
 pub mod types;
 
 pub use ast::{
-    BinOp, Effect, EnumDef, Expr, FieldDef, Function, HostOp, MatchArm, MatchPattern, Module,
-    Param, ParamMode, Span, Stmt, StructDef, Type, UnOp, VariantDef,
+    BinOp, ConstDef, ConstVal, Effect, EnumDef, Expr, FieldDef, Function, HostOp, MatchArm,
+    MatchPattern, Module, Param, ParamMode, Span, Stmt, StructDef, Type, UnOp, VariantDef,
 };
 pub use graph::{GraphNode, GraphSnapshot, GraphStore, NodeHash, PatchSummary};
 pub use parser::{ParseError, parse_function, parse_module};

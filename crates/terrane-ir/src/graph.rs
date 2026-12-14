@@ -1,6 +1,6 @@
 //! BLAKE3 content-addressed semantic graph store for Terrane functions.
 
-use crate::ast::{EnumDef, Expr, Function, Module, Stmt, StructDef};
+use crate::ast::{ConstDef, EnumDef, Expr, Function, Module, Stmt, StructDef};
 use crate::printer::format_function;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -66,6 +66,7 @@ pub struct GraphStore {
     module_name: String,
     structs: Vec<StructDef>,
     enums: Vec<EnumDef>,
+    consts: Vec<ConstDef>,
     by_name: BTreeMap<String, NodeHash>,
     by_hash: BTreeMap<NodeHash, Function>,
 }
@@ -78,6 +79,7 @@ impl GraphStore {
             module_name: module_name.into(),
             structs: Vec::new(),
             enums: Vec::new(),
+            consts: Vec::new(),
             by_name: BTreeMap::new(),
             by_hash: BTreeMap::new(),
         }
@@ -97,6 +99,7 @@ impl GraphStore {
         self.module_name.clone_from(&module.name);
         self.structs.clone_from(&module.structs);
         self.enums.clone_from(&module.enums);
+        self.consts.clone_from(&module.consts);
         let mut changed = Vec::new();
         let mut unchanged = Vec::new();
         for func in &module.functions {
@@ -165,6 +168,7 @@ impl GraphStore {
             name: self.module_name.clone(),
             structs: self.structs.clone(),
             enums: self.enums.clone(),
+            consts: self.consts.clone(),
             functions,
         }
     }

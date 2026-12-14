@@ -23,14 +23,30 @@ Terrane's agent-facing IR uses a canonical prefix S-expression SSA/ANF wire form
 
 | Type | Representation | Notes |
 | :--- | :--- | :--- |
-| `i32` | Signed 32-bit integer | Explicit literals via `(i32 42)` |
-| `i64` | Signed 64-bit integer | Default integer literal |
+| `i32` | Signed 32-bit integer | Explicit literals via `(i32 42)` or `(i32 0x2A)` |
+| `i64` | Signed 64-bit integer | Decimal (`1_000_000`) or hex (`0xFFFF_FFFF`, `-0x10`) literals |
 | `f64` | IEEE-754 64-bit float | Decimal literals (`1.5`) |
 | `bool` | Boolean (`true`/`false`) | Lowered to Wasm `i32` (`0`/`1`) |
 | `unit` | Empty value (`unit`) | Zero Wasm return values |
 | `buf` | Linear-memory `i64` buffer handle | Packed `(ptr: u32 << 32) \| (len: u32)`; owned resource |
 | `bytes` | Linear-memory byte buffer handle | Packed `(ptr: u32 << 32) \| (len: u32)`; `alloc_bytes`, `load_u8`, `store_u8`, `copy_bytes`, `len`, string literals (`"..."`) |
 | `StructName` | Fixed-layout struct handle | `PascalCase` name declared via `(struct Name (field f ty) ...)`; 8-byte aligned slots, `(new ...)`, `(get ...)`, `(set_field ...)`; owned resource |
+
+## Module Constants (`const`) & Hex Literals
+
+Modules can declare zero-overhead compile-time scalar constants at top level alongside `struct`, `enum`, and `fn`:
+
+```lisp
+(module compiler/wasm_emit
+  (const MOD_INFO_WORDS i64 2048)
+  (const MASK_U32       i64 0xFFFF_FFFF)
+  (const FLAG_STRICT    bool true)
+  ...)
+```
+
+- Supported types: `i64`, `i32`, `f64`, and `bool` (decimal or `0x`/`0X` hex integer literals, with optional `_` digit separators).
+- Constants inline directly into Wasm constant instructions (`i64.const`/`i32.const`) and Z3 SMT literals with **zero runtime/Wasm overhead**, work inside `(req ...)` / `(ens ...)` / `(inv ...)` contracts, and are automatically inlined across linked Plates without name collisions.
+- Duplicate constants or collisions with struct/enum names fail with `E0120`; mutating a constant via `(set ...)` fails with `E0203`; parameters and `let` bindings shadow constants lexically.
 
 ## Structs, Bulk Memory Copy & Growable Arenas
 

@@ -1,7 +1,13 @@
 //! Pure IR rewriting and callee collection helpers for cross-plate linking.
 
-use std::collections::BTreeMap;
-use terrane_ir::{Expr, Function, MatchArm, Param, Stmt, Type};
+use std::collections::{BTreeMap, BTreeSet};
+use terrane_ir::{ConstVal, Expr, Function, MatchArm, MatchPattern, Param, Stmt, Type};
+
+struct RewriteCtx<'a> {
+    ns: &'a str,
+    smap: &'a BTreeMap<String, String>,
+    consts: &'a BTreeMap<String, ConstVal>,
+}
 
 /// Mangles a dependency struct name into a unique `PascalCase` identifier.
 pub(crate) fn mangle_struct_name(ns: &str, name: &str) -> String {
@@ -12,12 +18,32 @@ pub(crate) fn mangle_struct_name(ns: &str, name: &str) -> String {
     format!("Dep_{prefix}__{name}")
 }
 
-/// Rewrites a dependency function's name, intra-module calls, and struct references.
+/// Rewrites a dependency function's name, intra-module calls, struct/enum references, and constants.
 pub(crate) fn rewrite_dep_function(
     func: &Function,
     ns: &str,
     struct_map: &BTreeMap<String, String>,
+    consts: &BTreeMap<String, ConstVal>,
 ) -> Function {
+    let ctx = RewriteCtx {
+        ns,
+        smap: struct_map,
+        consts,
+    };
+    let mut shadowed: BTreeSet<String> = func.params.iter().map(|p| p.name.clone()).collect();
+    let requires = func
+        .requires
+        .iter()
+        .map(|e| rewrite_expr(e, &ctx, &shadowed))
+        .collect();
+    let mut ens_shadowed = shadowed.clone();
+    ens_shadowed.insert("result".to_owned());
+    let ensures = func
+        .ensures
+        .iter()
+        .map(|e| rewrite_expr(e, &ctx, &ens_shadowed))
+        .collect();
+    let body = rewrite_block(&func.body, &ctx, &mut shadowed);
     Function {
         name: format!("{ns}::{}", func.name),
         params: func
@@ -30,24 +56,30 @@ pub(crate) fn rewrite_dep_function(
             })
             .collect(),
         effects: func.effects.clone(),
-        requires: func
-            .requires
-            .iter()
-            .map(|e| rewrite_expr(e, ns, struct_map))
-            .collect(),
-        ensures: func
-            .ensures
-            .iter()
-            .map(|e| rewrite_expr(e, ns, struct_map))
-            .collect(),
+        requires,
+        ensures,
         ret: rewrite_type(&func.ret, struct_map),
-        body: func
-            .body
-            .iter()
-            .map(|s| rewrite_stmt(s, ns, struct_map))
-            .collect(),
+        body,
         span: func.span,
     }
+}
+
+fn rewrite_block(
+    stmts: &[Stmt],
+    ctx: &RewriteCtx<'_>,
+    shadowed: &mut BTreeSet<String>,
+) -> Vec<Stmt> {
+    let mut out = Vec::with_capacity(stmts.len());
+    for s in stmts {
+        out.push(rewrite_stmt(s, ctx, shadowed));
+        match s {
+            Stmt::Let { name, .. } | Stmt::LetMut { name, .. } => {
+                shadowed.insert(name.clone());
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 pub(crate) fn rewrite_type(ty: &Type, struct_map: &BTreeMap<String, String>) -> Type {
@@ -62,9 +94,12 @@ pub(crate) fn rewrite_type(ty: &Type, struct_map: &BTreeMap<String, String>) -> 
     }
 }
 
-fn rewrite_stmt(stmt: &Stmt, ns: &str, smap: &BTreeMap<String, String>) -> Stmt {
-    let re = |e: &Expr| rewrite_expr(e, ns, smap);
-    let rs = |list: &[Stmt]| list.iter().map(|s| rewrite_stmt(s, ns, smap)).collect();
+fn rewrite_stmt(stmt: &Stmt, ctx: &RewriteCtx<'_>, shadowed: &BTreeSet<String>) -> Stmt {
+    let re = |e: &Expr| rewrite_expr(e, ctx, shadowed);
+    let rb = |list: &[Stmt]| {
+        let mut inner = shadowed.clone();
+        rewrite_block(list, ctx, &mut inner)
+    };
     match stmt {
         Stmt::Let { name, value, span } => Stmt::Let {
             name: name.clone(),
@@ -84,7 +119,7 @@ fn rewrite_stmt(stmt: &Stmt, ns: &str, smap: &BTreeMap<String, String>) -> Stmt 
         Stmt::Store { .. }
         | Stmt::StoreU8 { .. }
         | Stmt::CopyBytes { .. }
-        | Stmt::SetField { .. } => rewrite_mem_stmt(stmt, ns, smap),
+        | Stmt::SetField { .. } => rewrite_mem_stmt(stmt, ctx, shadowed),
         Stmt::If {
             cond,
             then_branch,
@@ -92,8 +127,8 @@ fn rewrite_stmt(stmt: &Stmt, ns: &str, smap: &BTreeMap<String, String>) -> Stmt 
             span,
         } => Stmt::If {
             cond: re(cond),
-            then_branch: rs(then_branch),
-            else_branch: rs(else_branch),
+            then_branch: rb(then_branch),
+            else_branch: rb(else_branch),
             span: *span,
         },
         Stmt::Match {
@@ -104,10 +139,20 @@ fn rewrite_stmt(stmt: &Stmt, ns: &str, smap: &BTreeMap<String, String>) -> Stmt 
             scrutinee: re(scrutinee),
             arms: arms
                 .iter()
-                .map(|a| MatchArm {
-                    pattern: a.pattern.clone(),
-                    body: rs(&a.body),
-                    span: a.span,
+                .map(|a| {
+                    let mut inner = shadowed.clone();
+                    if let MatchPattern::Variant { bindings, .. } = &a.pattern {
+                        for b in bindings {
+                            if b != "_" {
+                                inner.insert(b.clone());
+                            }
+                        }
+                    }
+                    MatchArm {
+                        pattern: a.pattern.clone(),
+                        body: rewrite_block(&a.body, ctx, &mut inner),
+                        span: a.span,
+                    }
                 })
                 .collect(),
             span: *span,
@@ -120,7 +165,7 @@ fn rewrite_stmt(stmt: &Stmt, ns: &str, smap: &BTreeMap<String, String>) -> Stmt 
         } => Stmt::While {
             invariants: invariants.iter().map(&re).collect(),
             cond: re(cond),
-            body: rs(body),
+            body: rb(body),
             span: *span,
         },
         Stmt::Assert { pred, span } => Stmt::Assert {
@@ -140,8 +185,8 @@ fn rewrite_stmt(stmt: &Stmt, ns: &str, smap: &BTreeMap<String, String>) -> Stmt 
     }
 }
 
-fn rewrite_mem_stmt(stmt: &Stmt, ns: &str, smap: &BTreeMap<String, String>) -> Stmt {
-    let re = |e: &Expr| rewrite_expr(e, ns, smap);
+fn rewrite_mem_stmt(stmt: &Stmt, ctx: &RewriteCtx<'_>, shadowed: &BTreeSet<String>) -> Stmt {
+    let re = |e: &Expr| rewrite_expr(e, ctx, shadowed);
     match stmt {
         Stmt::Store {
             buf,
@@ -195,61 +240,70 @@ fn rewrite_mem_stmt(stmt: &Stmt, ns: &str, smap: &BTreeMap<String, String>) -> S
     }
 }
 
-fn rewrite_expr(expr: &Expr, ns: &str, smap: &BTreeMap<String, String>) -> Expr {
+fn rewrite_expr(expr: &Expr, ctx: &RewriteCtx<'_>, shadowed: &BTreeSet<String>) -> Expr {
+    let re = |e: &Expr| rewrite_expr(e, ctx, shadowed);
     match expr {
+        Expr::Var(name) => {
+            if !shadowed.contains(name)
+                && let Some(cval) = ctx.consts.get(name)
+            {
+                return cval.to_expr();
+            }
+            Expr::Var(name.clone())
+        }
         Expr::Unary { op, arg } => Expr::Unary {
             op: *op,
-            arg: Box::new(rewrite_expr(arg, ns, smap)),
+            arg: Box::new(re(arg)),
         },
         Expr::Binary { op, lhs, rhs } => Expr::Binary {
             op: *op,
-            lhs: Box::new(rewrite_expr(lhs, ns, smap)),
-            rhs: Box::new(rewrite_expr(rhs, ns, smap)),
+            lhs: Box::new(re(lhs)),
+            rhs: Box::new(re(rhs)),
         },
         Expr::Select {
             cond,
             then_val,
             else_val,
         } => Expr::Select {
-            cond: Box::new(rewrite_expr(cond, ns, smap)),
-            then_val: Box::new(rewrite_expr(then_val, ns, smap)),
-            else_val: Box::new(rewrite_expr(else_val, ns, smap)),
+            cond: Box::new(re(cond)),
+            then_val: Box::new(re(then_val)),
+            else_val: Box::new(re(else_val)),
         },
         Expr::Call { callee, args } => Expr::Call {
             callee: if callee.contains("::") {
                 callee.clone()
             } else {
-                format!("{ns}::{callee}")
+                format!("{}::{callee}", ctx.ns)
             },
-            args: args.iter().map(|a| rewrite_expr(a, ns, smap)).collect(),
+            args: args.iter().map(re).collect(),
         },
         Expr::Host { op, args } => Expr::Host {
             op: *op,
-            args: args.iter().map(|a| rewrite_expr(a, ns, smap)).collect(),
+            args: args.iter().map(re).collect(),
         },
         Expr::Alloc { count } => Expr::Alloc {
-            count: Box::new(rewrite_expr(count, ns, smap)),
+            count: Box::new(re(count)),
         },
         Expr::AllocBytes { count } => Expr::AllocBytes {
-            count: Box::new(rewrite_expr(count, ns, smap)),
+            count: Box::new(re(count)),
         },
         Expr::Load { buf, index } => Expr::Load {
-            buf: Box::new(rewrite_expr(buf, ns, smap)),
-            index: Box::new(rewrite_expr(index, ns, smap)),
+            buf: Box::new(re(buf)),
+            index: Box::new(re(index)),
         },
         Expr::LoadU8 { buf, index } => Expr::LoadU8 {
-            buf: Box::new(rewrite_expr(buf, ns, smap)),
-            index: Box::new(rewrite_expr(index, ns, smap)),
+            buf: Box::new(re(buf)),
+            index: Box::new(re(index)),
         },
         Expr::BufLen { buf } => Expr::BufLen {
-            buf: Box::new(rewrite_expr(buf, ns, smap)),
+            buf: Box::new(re(buf)),
         },
         Expr::NewStruct { name, args } => Expr::NewStruct {
-            name: smap.get(name).cloned().unwrap_or_else(|| name.clone()),
-            args: args.iter().map(|a| rewrite_expr(a, ns, smap)).collect(),
+            name: ctx.smap.get(name).cloned().unwrap_or_else(|| name.clone()),
+            args: args.iter().map(re).collect(),
         },
         Expr::GetField { target, field } => Expr::GetField {
-            target: Box::new(rewrite_expr(target, ns, smap)),
+            target: Box::new(re(target)),
             field: field.clone(),
         },
         Expr::MakeEnum {
@@ -257,19 +311,20 @@ fn rewrite_expr(expr: &Expr, ns: &str, smap: &BTreeMap<String, String>) -> Expr 
             variant,
             args,
         } => Expr::MakeEnum {
-            enum_name: smap
+            enum_name: ctx
+                .smap
                 .get(enum_name)
                 .cloned()
                 .unwrap_or_else(|| enum_name.clone()),
             variant: variant.clone(),
-            args: args.iter().map(|a| rewrite_expr(a, ns, smap)).collect(),
+            args: args.iter().map(re).collect(),
         },
         Expr::IsVariant { target, variant } => Expr::IsVariant {
-            target: Box::new(rewrite_expr(target, ns, smap)),
+            target: Box::new(re(target)),
             variant: variant.clone(),
         },
         Expr::EnumTag { target } => Expr::EnumTag {
-            target: Box::new(rewrite_expr(target, ns, smap)),
+            target: Box::new(re(target)),
         },
         other => other.clone(),
     }

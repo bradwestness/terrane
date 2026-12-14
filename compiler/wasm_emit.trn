@@ -12,6 +12,11 @@
 ;   - Section 10 (Code): locals + full Terrane IR expression/statement/control-flow/struct/bulk-memory lowering
 ;   - Section 11 (Data): static UTF-8 string literals at linear memory offset 16
 (module compiler/wasm_emit
+  (const MOD_INFO_WORDS i64 2048)
+  (const LOC_TBL_WORDS i64 1280)
+  (const MASK_U32 i64 0xFFFF_FFFF)
+  (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
+
   ; 53-bit positive polynomial rolling hash matching `compiler/ir_checker`.
   (fn hash_slice
     (params (ref src bytes) (val start i64) (val length i64))
@@ -27,11 +32,11 @@
         (inv (and (ge i 0) (le i length)))
         (lt i length)
         (let ch (load_u8 src (add start i)))
-        (set h (band (add (mul h 131) ch) 9007199254740991))
+        (set h (band (add (mul h 131) ch) HASH_MASK))
         (set i (add i 1)))
       (ret h)))
 
-  ; Parses an optional-sign decimal integer literal (allowing '_' separators) from `src`.
+  ; Parses an optional-sign decimal or `0x`/`0X` hex integer literal (ignoring `_` separators) from `src`.
   (fn parse_int
     (params (ref src bytes) (val start i64) (val length i64))
     (eff)
@@ -46,13 +51,31 @@
         (then
           (set neg 1)
           (set i 1)))
+      (let_mut is_hex 0)
+      (if (lt (add i 1) length)
+        (then
+          (let p0 (load_u8 src (add start i)))
+          (let p1 (load_u8 src (add start (add i 1))))
+          (if (and (eq p0 48) (or (eq p1 120) (eq p1 88)))
+            (then
+              (set is_hex 1)
+              (set i (add i 2))))))
       (let_mut acc 0)
       (while
         (inv (and (ge i 0) (le i length)))
         (lt i length)
         (let ch (load_u8 src (add start i)))
-        (if (and (ge ch 48) (le ch 57))
-          (then (set acc (add (mul acc 10) (sub ch 48)))))
+        (if (eq is_hex 1)
+          (then
+            (if (and (ge ch 48) (le ch 57))
+              (then (set acc (add (shl acc 4) (sub ch 48)))))
+            (if (and (ge ch 65) (le ch 70))
+              (then (set acc (add (shl acc 4) (add (sub ch 65) 10)))))
+            (if (and (ge ch 97) (le ch 102))
+              (then (set acc (add (shl acc 4) (add (sub ch 97) 10))))))
+          (else
+            (if (and (ge ch 48) (le ch 57))
+              (then (set acc (add (mul acc 10) (sub ch 48)))))))
         (set i (add i 1)))
       (if (eq neg 1)
         (then (ret (sub 0 acc)))
@@ -387,7 +410,7 @@
   (fn lookup_struct_id
     (params (ref mod_info buf) (val h i64) (val length i64))
     (eff)
-    (req (ge (len mod_info) 1536))
+    (req (ge (len mod_info) MOD_INFO_WORDS))
     (ret i64)
     (body
       (let_mut sc (load mod_info 8))
@@ -407,7 +430,7 @@
   (fn lookup_enum_id
     (params (ref mod_info buf) (val h i64) (val length i64))
     (eff)
-    (req (ge (len mod_info) 1536))
+    (req (ge (len mod_info) MOD_INFO_WORDS))
     (ret i64)
     (body
       (let_mut ec (load mod_info 10))
@@ -427,7 +450,7 @@
   (fn lookup_type_id
     (params (ref mod_info buf) (val h i64) (val length i64))
     (eff)
-    (req (ge (len mod_info) 1536))
+    (req (ge (len mod_info) MOD_INFO_WORDS))
     (ret i64)
     (body
       (let sid (call lookup_struct_id mod_info h length))
@@ -440,7 +463,7 @@
   (fn lookup_variant_slot
     (params (ref mod_info buf) (val eid i64) (val vh i64) (val vlen i64))
     (eff)
-    (req (ge (len mod_info) 1536))
+    (req (ge (len mod_info) MOD_INFO_WORDS))
     (ret i64)
     (body
       (if (or (lt eid 0) (ge eid 32)) (then (ret -1)))
@@ -461,11 +484,31 @@
         (set i (add i 1)))
       (ret -1)))
 
+  ; Looks up a module constant index (0..127) in `mod_info[1536..2048]`, or -1 if not found.
+  (fn lookup_const_idx
+    (params (ref mod_info buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len mod_info) MOD_INFO_WORDS))
+    (ret i64)
+    (body
+      (let_mut cc (load mod_info 13))
+      (if (lt cc 0) (then (set cc 0)))
+      (if (gt cc 128) (then (set cc 128)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cc)))
+        (lt i cc)
+        (let b (add 1536 (mul i 4)))
+        (if (and (eq (load mod_info b) h) (eq (load mod_info (add b 1)) length))
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
   ; Looks up `(field_idx << 20) | packed_type` for `field` on `sid` (-1 if not found).
   (fn lookup_field_info
     (params (ref mod_info buf) (val sid i64) (val fh i64) (val flen i64))
     (eff)
-    (req (ge (len mod_info) 1536))
+    (req (ge (len mod_info) MOD_INFO_WORDS))
     (ret i64)
     (body
       (if (or (lt sid 0) (ge sid 32)) (then (ret -1)))
@@ -489,7 +532,7 @@
   (fn lookup_local_idx
     (params (ref loc_tbl buf) (val h i64) (val length i64))
     (eff)
-    (req (ge (len loc_tbl) 1280))
+    (req (ge (len loc_tbl) LOC_TBL_WORDS))
     (ret i64)
     (body
       (let count (load loc_tbl 0))
@@ -510,7 +553,7 @@
   (fn lookup_local_wtype
     (params (ref loc_tbl buf) (val h i64) (val length i64))
     (eff)
-    (req (ge (len loc_tbl) 1280))
+    (req (ge (len loc_tbl) LOC_TBL_WORDS))
     (ret i64)
     (body
       (let idx (call lookup_local_idx loc_tbl h length))
@@ -522,7 +565,7 @@
   (fn lookup_local_struct
     (params (ref loc_tbl buf) (val h i64) (val length i64))
     (eff)
-    (req (ge (len loc_tbl) 1280))
+    (req (ge (len loc_tbl) LOC_TBL_WORDS))
     (ret i64)
     (body
       (let idx (call lookup_local_idx loc_tbl h length))
@@ -534,7 +577,7 @@
   (fn ensure_local
     (params (mut loc_tbl buf) (val h i64) (val length i64) (val wtype i64))
     (eff)
-    (req (ge (len loc_tbl) 1280))
+    (req (ge (len loc_tbl) LOC_TBL_WORDS))
     (ret i64)
     (body
       (let count (load loc_tbl 0))
@@ -567,10 +610,10 @@
     (req (and
       (ge node_count 0)
       (ge (len ast) (add 4 (mul node_count 4)))
-      (ge (len mod_info) 1536)
+      (ge (len mod_info) MOD_INFO_WORDS)
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) 1280)))
+      (ge (len loc_tbl) LOC_TBL_WORDS)))
     (ret i64)
     (body
       (if (or (lt nid 0) (ge nid node_count)) (then (ret -1)))
@@ -579,7 +622,7 @@
       (if (eq (shr_u meta 56) 3)
         (then
           (let span (load ast (add nb 1)))
-          (let length (band span 4294967295))
+          (let length (band span MASK_U32))
           (let h (call hash_slice src (shr_u span 32) length))
           (ret (call lookup_local_struct loc_tbl h length))))
       (let fc (load ast (add nb 2)))
@@ -587,20 +630,20 @@
       (let fb (add 4 (mul fc 4)))
       (let fspan (load ast (add fb 1)))
       (let arg1 (load ast (add fb 3)))
-      (let flen (band fspan 4294967295))
+      (let flen (band fspan MASK_U32))
       (let fh (call hash_slice src (shr_u fspan 32) flen))
       ; (new StructName ...)
       (if (and (eq flen 3) (eq fh 12098878731) (ge arg1 0) (lt arg1 node_count))
         (then
           (let sspan (load ast (add 5 (mul arg1 4))))
-          (let slen (band sspan 4294967295))
+          (let slen (band sspan MASK_U32))
           (let sh (call hash_slice src (shr_u sspan 32) slen))
           (ret (call lookup_struct_id mod_info sh slen))))
       ; (make EnumName Variant ...)
       (if (and (eq flen 4) (eq fh 1584950795555) (ge arg1 0) (lt arg1 node_count))
         (then
           (let espan (load ast (add 5 (mul arg1 4))))
-          (let elen (band espan 4294967295))
+          (let elen (band espan MASK_U32))
           (let eh (call hash_slice src (shr_u espan 32) elen))
           (let eid (call lookup_enum_id mod_info eh elen))
           (if (ge eid 0) (then (ret (add 32 eid))))))
@@ -608,7 +651,7 @@
       (if (and (eq flen 4) (eq fh 1584928314783) (ge arg1 0) (lt arg1 node_count))
         (then
           (let cspan (load ast (add 5 (mul arg1 4))))
-          (let clen (band cspan 4294967295))
+          (let clen (band cspan MASK_U32))
           (let ch (call hash_slice src (shr_u cspan 32) clen))
           (ret (call lookup_fn_struct fn_tbl fn_count ch clen))))
       ; (select cond a b)
@@ -624,7 +667,7 @@
             (then
               (let t_sid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))
               (let fld_span (load ast (add 5 (mul fld_id 4))))
-              (let fld_len (band fld_span 4294967295))
+              (let fld_len (band fld_span MASK_U32))
               (let fld_h (call hash_slice src (shr_u fld_span 32) fld_len))
               (let info (call lookup_field_info mod_info t_sid fld_h fld_len))
               (if (ge info 0)
@@ -638,10 +681,10 @@
     (req (and
       (ge node_count 0)
       (ge (len ast) (add 4 (mul node_count 4)))
-      (ge (len mod_info) 1536)
+      (ge (len mod_info) MOD_INFO_WORDS)
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) 1280)))
+      (ge (len loc_tbl) LOC_TBL_WORDS)))
     (ret i64)
     (body
       (if (or (lt nid 0) (ge nid node_count)) (then (ret 126)))
@@ -651,7 +694,7 @@
         (then
           (let span (load ast (add nb 1)))
           (let start (shr_u span 32))
-          (let length (band span 4294967295))
+          (let length (band span MASK_U32))
           (if (and (ge length 2) (ge start 0) (le (add start length) (len src)))
             (then
               (if (eq (load_u8 src start) 34)
@@ -663,13 +706,19 @@
             (then (ret 0)))
           (if (call is_int_literal src start length)
             (then (ret 126)))
-          (ret (call lookup_local_wtype loc_tbl h length))))
+          (let lidx (call lookup_local_idx loc_tbl h length))
+          (if (and (ge lidx 0) (lt lidx 250))
+            (then (ret (load loc_tbl (add 18 (mul lidx 3))))))
+          (let cidx (call lookup_const_idx mod_info h length))
+          (if (and (ge cidx 0) (lt cidx 128))
+            (then (ret (load mod_info (add 1538 (mul cidx 4))))))
+          (ret 126)))
       (let fc (load ast (add nb 2)))
       (if (or (lt fc 0) (ge fc node_count)) (then (ret 126)))
       (let fb (add 4 (mul fc 4)))
       (let fspan (load ast (add fb 1)))
       (let arg1 (load ast (add fb 3)))
-      (let flen (band fspan 4294967295))
+      (let flen (band fspan MASK_U32))
       (let fh (call hash_slice src (shr_u fspan 32) flen))
       ; Comparisons, boolean ops & `(is target Variant)` -> i32 (127)
       (if (or
@@ -683,7 +732,7 @@
       (if (and (eq flen 4) (eq fh 1584939796417) (ge arg1 0) (lt arg1 node_count))
         (then
           (let hspan (load ast (add 5 (mul arg1 4))))
-          (let hlen (band hspan 4294967295))
+          (let hlen (band hspan MASK_U32))
           (let hh (call hash_slice src (shr_u hspan 32) hlen))
           (if (or (and (eq hlen 12) (eq hh 5215548067070484)) (and (eq hlen 14) (eq hh 8488581980313712)))
             (then (ret 0)))
@@ -693,7 +742,7 @@
         (then
           (let cb (add 4 (mul arg1 4)))
           (let cspan (load ast (add cb 1)))
-          (let clen (band cspan 4294967295))
+          (let clen (band cspan MASK_U32))
           (let ch (call hash_slice src (shr_u cspan 32) clen))
           (ret (call lookup_fn_wtype fn_tbl fn_count ch clen))))
       ; (select cond a b) -> type of a
@@ -709,7 +758,7 @@
             (then
               (let t_sid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))
               (let fld_span (load ast (add 5 (mul fld_id 4))))
-              (let fld_len (band fld_span 4294967295))
+              (let fld_len (band fld_span MASK_U32))
               (let fld_h (call hash_slice src (shr_u fld_span 32) fld_len))
               (let info (call lookup_field_info mod_info t_sid fld_h fld_len))
               (if (ge info 0) (then (ret (band info 255))))))))
@@ -722,10 +771,10 @@
     (req (and
       (ge node_count 0)
       (ge (len ast) (add 4 (mul node_count 4)))
-      (ge (len mod_info) 1536)
+      (ge (len mod_info) MOD_INFO_WORDS)
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) 1280)))
+      (ge (len loc_tbl) LOC_TBL_WORDS)))
     (ret i64)
     (body
       (let_mut cur first_stmt)
@@ -742,7 +791,7 @@
             (let kb (add 4 (mul sc 4)))
             (let kspan (load ast (add kb 1)))
             (let a1 (load ast (add kb 3)))
-            (let klen (band kspan 4294967295))
+            (let klen (band kspan MASK_U32))
             (let kh (call hash_slice src (shr_u kspan 32) klen))
             ; (let x v) or (let_mut x v)
             (if (or (and (eq klen 3) (eq kh 12098844406)) (and (eq klen 7) (eq kh 5265016351054723)))
@@ -752,7 +801,7 @@
                     (let nb (add 4 (mul a1 4)))
                     (let nspan (load ast (add nb 1)))
                     (let val_id (load ast (add nb 3)))
-                    (let nlen (band nspan 4294967295))
+                    (let nlen (band nspan MASK_U32))
                     (let nh (call hash_slice src (shr_u nspan 32) nlen))
                     (let wt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl val_id))
                     (let sid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl val_id))
@@ -785,7 +834,7 @@
                           (if (and (eq (shr_u pmeta 56) 1) (ge pfc 0) (lt pfc node_count) (ge eid 0))
                             (then
                               (let vspan (load ast (add 5 (mul pfc 4))))
-                              (let vlen (band vspan 4294967295))
+                              (let vlen (band vspan MASK_U32))
                               (let vh (call hash_slice src (shr_u vspan 32) vlen))
                               (let vslot (call lookup_variant_slot mod_info eid vh vlen))
                               (if (and (ge vslot 0) (lt vslot 128))
@@ -801,7 +850,7 @@
                                     (inv (and (ge bi 0) (le bi nf)))
                                     (and (ge bn 0) (lt bn node_count) (lt bi nf))
                                     (let bspan (load ast (add 5 (mul bn 4))))
-                                    (let blen (band bspan 4294967295))
+                                    (let blen (band bspan MASK_U32))
                                     (let bh (call hash_slice src (shr_u bspan 32) blen))
                                     (if (not (and (eq blen 1) (eq bh 705006)))
                                       (then
@@ -852,7 +901,7 @@
                   (if (and (eq (shr_u (load ast wb) 56) 1) (ge wfc 0) (lt wfc node_count))
                     (then
                       (let ispan (load ast (add 5 (mul wfc 4))))
-                      (let ilen (band ispan 4294967295))
+                      (let ilen (band ispan MASK_U32))
                       (let ih (call hash_slice src (shr_u ispan 32) ilen))
                       (if (and (eq ilen 3) (eq ih 12098794104))
                         (then (set is_inv 1)))))
@@ -876,7 +925,7 @@
                   (if (and (eq (shr_u (load ast lb) 56) 1) (ge lfc 0) (lt lfc node_count))
                     (then
                       (let lspan (load ast (add 5 (mul lfc 4))))
-                      (let llen (band lspan 4294967295))
+                      (let llen (band lspan MASK_U32))
                       (let lh (call hash_slice src (shr_u lspan 32) llen))
                       (if (and (eq llen 4) (eq lh 1584926305911))
                         (then
@@ -893,13 +942,13 @@
     (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val buf_id i64) (val idx_id i64) (val elem_size i64) (mut out bytes) (val pos_in i64))
     (eff)
     (req (and
-      (ge (len mod_info) 1536)
+      (ge (len mod_info) MOD_INFO_WORDS)
       (ge node_count 0)
       (ge (len str_tbl) node_count)
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) 1280)
+      (ge (len loc_tbl) LOC_TBL_WORDS)
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
@@ -1012,7 +1061,7 @@
       (set pos (call write_u8 out pos 32))
       (set pos (call write_uleb out pos scratch_i64))
       (set pos (call write_u8 out pos 66))
-      (set pos (call write_sleb out pos 4294967295))
+      (set pos (call write_sleb out pos MASK_U32))
       (set pos (call write_u8 out pos 131))
       (set pos (call write_u8 out pos 132))
       (ret pos)))
@@ -1042,13 +1091,13 @@
     (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val count_id i64) (val elem_size i64) (mut out bytes) (val pos_in i64))
     (eff)
     (req (and
-      (ge (len mod_info) 1536)
+      (ge (len mod_info) MOD_INFO_WORDS)
       (ge node_count 0)
       (ge (len str_tbl) node_count)
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) 1280)
+      (ge (len loc_tbl) LOC_TBL_WORDS)
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
@@ -1113,13 +1162,13 @@
     (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val nid i64) (mut out bytes) (val pos_in i64))
     (eff)
     (req (and
-      (ge (len mod_info) 1536)
+      (ge (len mod_info) MOD_INFO_WORDS)
       (ge node_count 0)
       (ge (len str_tbl) node_count)
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) 1280)
+      (ge (len loc_tbl) LOC_TBL_WORDS)
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
@@ -1135,7 +1184,7 @@
         (then
           (let span (load ast (add nb 1)))
           (let start (shr_u span 32))
-          (let length (band span 4294967295))
+          (let length (band span MASK_U32))
           (if (and (ge length 2) (ge start 0) (le (add start length) (len src)))
             (then
               (if (eq (load_u8 src start) 34)
@@ -1164,6 +1213,16 @@
             (then
               (set pos (call write_u8 out pos 32))
               (ret (call write_uleb out pos lidx))))
+          (let cidx (call lookup_const_idx mod_info h length))
+          (if (and (ge cidx 0) (lt cidx 128))
+            (then
+              (let cb (add 1536 (mul cidx 4)))
+              (let cwt (load mod_info (add cb 2)))
+              (let cval (load mod_info (add cb 3)))
+              (if (eq cwt 127)
+                (then (set pos (call write_u8 out pos 65)))
+                (else (set pos (call write_u8 out pos 66))))
+              (ret (call write_sleb out pos cval))))
           (ret pos)))
 
       ; List expression
@@ -1172,7 +1231,7 @@
       (let fb (add 4 (mul fc 4)))
       (let fspan (load ast (add fb 1)))
       (let arg1 (load ast (add fb 3)))
-      (let flen (band fspan 4294967295))
+      (let flen (band fspan MASK_U32))
       (let fh (call hash_slice src (shr_u fspan 32) flen))
 
       ; (not x) -> x; i32.eqz (0x45)
@@ -1234,7 +1293,7 @@
         (then
           (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
           (set pos (call write_u8 out pos 66))
-          (set pos (call write_sleb out pos 4294967295))
+          (set pos (call write_sleb out pos MASK_U32))
           (ret (call write_u8 out pos 131))))
 
       ; (alloc n) / (alloc_bytes n)
@@ -1266,7 +1325,7 @@
         (then
           (let hspan (load ast (add 5 (mul arg1 4))))
           (let harg (load ast (add 7 (mul arg1 4))))
-          (let hlen (band hspan 4294967295))
+          (let hlen (band hspan MASK_U32))
           (let hh (call hash_slice src (shr_u hspan 32) hlen))
           (if (and (eq hlen 12) (eq hh 5215548067070484))
             (then
@@ -1345,7 +1404,7 @@
         (then
           (let cb (add 4 (mul arg1 4)))
           (let cspan (load ast (add cb 1)))
-          (let clen (band cspan 4294967295))
+          (let clen (band cspan MASK_U32))
           (let ch (call hash_slice src (shr_u cspan 32) clen))
           (let_mut a (load ast (add cb 3)))
           (let_mut g 0)
@@ -1369,11 +1428,11 @@
           (if (and (ge var_id 0) (lt var_id node_count))
             (then
               (let espan (load ast (add 5 (mul arg1 4))))
-              (let elen (band espan 4294967295))
+              (let elen (band espan MASK_U32))
               (let eh (call hash_slice src (shr_u espan 32) elen))
               (let eid (call lookup_enum_id mod_info eh elen))
               (let vspan (load ast (add 5 (mul var_id 4))))
-              (let vlen (band vspan 4294967295))
+              (let vlen (band vspan MASK_U32))
               (let vh (call hash_slice src (shr_u vspan 32) vlen))
               (let vslot (call lookup_variant_slot mod_info eid vh vlen))
               (if (and (ge eid 0) (lt eid 32) (ge vslot 0) (lt vslot 128))
@@ -1481,7 +1540,7 @@
                       (set pos (call write_u8 out pos 3))
                       (set pos (call write_u8 out pos 0))))
                   (let vspan (load ast (add 5 (mul var_id 4))))
-                  (let vlen (band vspan 4294967295))
+                  (let vlen (band vspan MASK_U32))
                   (let vh (call hash_slice src (shr_u vspan 32) vlen))
                   (let vslot (call lookup_variant_slot mod_info eid vh vlen))
                   (let_mut vtag 0)
@@ -1496,7 +1555,7 @@
       (if (and (eq flen 3) (eq fh 12098878731) (ge arg1 0) (lt arg1 node_count))
         (then
           (let sspan (load ast (add 5 (mul arg1 4))))
-          (let slen (band sspan 4294967295))
+          (let slen (band sspan MASK_U32))
           (let sh (call hash_slice src (shr_u sspan 32) slen))
           (let sid (call lookup_struct_id mod_info sh slen))
           (if (and (ge sid 0) (lt sid 32))
@@ -1550,7 +1609,7 @@
             (then
               (let t_sid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl arg1))
               (let fld_span (load ast (add 5 (mul fld_id 4))))
-              (let fld_len (band fld_span 4294967295))
+              (let fld_len (band fld_span MASK_U32))
               (let fld_h (call hash_slice src (shr_u fld_span 32) fld_len))
               (let info (call lookup_field_info mod_info t_sid fld_h fld_len))
               (if (ge info 0)
@@ -1583,13 +1642,13 @@
     (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val first_stmt i64) (mut out bytes) (val pos_in i64))
     (eff)
     (req (and
-      (ge (len mod_info) 1536)
+      (ge (len mod_info) MOD_INFO_WORDS)
       (ge node_count 0)
       (ge (len str_tbl) node_count)
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) 1280)
+      (ge (len loc_tbl) LOC_TBL_WORDS)
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
@@ -1611,13 +1670,13 @@
     (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val sid i64) (mut out bytes) (val pos_in i64))
     (eff)
     (req (and
-      (ge (len mod_info) 1536)
+      (ge (len mod_info) MOD_INFO_WORDS)
       (ge node_count 0)
       (ge (len str_tbl) node_count)
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) 1280)
+      (ge (len loc_tbl) LOC_TBL_WORDS)
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
@@ -1633,7 +1692,7 @@
       (let kb (add 4 (mul sc 4)))
       (let kspan (load ast (add kb 1)))
       (let a1 (load ast (add kb 3)))
-      (let klen (band kspan 4294967295))
+      (let klen (band kspan MASK_U32))
       (let kh (call hash_slice src (shr_u kspan 32) klen))
 
       ; (do <expr>) statement
@@ -1658,7 +1717,7 @@
             (then
               (let nspan (load ast (add 5 (mul a1 4))))
               (let val_id (load ast (add 7 (mul a1 4))))
-              (let nlen (band nspan 4294967295))
+              (let nlen (band nspan MASK_U32))
               (let nh (call hash_slice src (shr_u nspan 32) nlen))
               (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl val_id out pos))
               (let wt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl val_id))
@@ -1703,7 +1762,7 @@
               (let val_id (load ast (add 7 (mul fld_id 4))))
               (let t_sid (call infer_expr_struct src ast node_count mod_info fn_tbl fn_count loc_tbl a1))
               (let fld_span (load ast (add 5 (mul fld_id 4))))
-              (let fld_len (band fld_span 4294967295))
+              (let fld_len (band fld_span MASK_U32))
               (let fld_h (call hash_slice src (shr_u fld_span 32) fld_len))
               (let info (call lookup_field_info mod_info t_sid fld_h fld_len))
               (if (ge info 0)
@@ -1815,7 +1874,7 @@
             (if (and (eq (shr_u (load ast wb) 56) 1) (ge wfc 0) (lt wfc node_count))
               (then
                 (let ispan (load ast (add 5 (mul wfc 4))))
-                (let ilen (band ispan 4294967295))
+                (let ilen (band ispan MASK_U32))
                 (let ih (call hash_slice src (shr_u ispan 32) ilen))
                 (if (and (eq ilen 3) (eq ih 12098794104))
                   (then (set is_inv 1)))))
@@ -1844,7 +1903,7 @@
             (if (and (eq (shr_u (load ast lb) 56) 1) (ge lfc 0) (lt lfc node_count))
               (then
                 (let lspan (load ast (add 5 (mul lfc 4))))
-                (let llen (band lspan 4294967295))
+                (let llen (band lspan MASK_U32))
                 (let lh (call hash_slice src (shr_u lspan 32) llen))
                 (if (and (eq llen 5) (eq lh 207631514920248))
                   (then (set cond_id (load ast (add 7 (mul lfc 4))))))
@@ -1866,13 +1925,13 @@
     (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val cond_id i64) (val body_first i64) (mut out bytes) (val pos_in i64))
     (eff)
     (req (and
-      (ge (len mod_info) 1536)
+      (ge (len mod_info) MOD_INFO_WORDS)
       (ge node_count 0)
       (ge (len str_tbl) node_count)
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) 1280)
+      (ge (len loc_tbl) LOC_TBL_WORDS)
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
@@ -1912,13 +1971,13 @@
     (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val scrut_id i64) (mut out bytes) (val pos_in i64))
     (eff)
     (req (and
-      (ge (len mod_info) 1536)
+      (ge (len mod_info) MOD_INFO_WORDS)
       (ge node_count 0)
       (ge (len str_tbl) node_count)
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) 1280)
+      (ge (len loc_tbl) LOC_TBL_WORDS)
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
@@ -1980,7 +2039,7 @@
                 (let_mut is_wild 0)
                 (if (eq (shr_u pmeta 56) 3)
                   (then
-                    (let plen (band pspan 4294967295))
+                    (let plen (band pspan MASK_U32))
                     (let ph (call hash_slice src (shr_u pspan 32) plen))
                     (if (and (eq plen 1) (eq ph 705006))
                       (then (set is_wild 1)))))
@@ -1990,11 +2049,11 @@
                     (if (and (eq (shr_u pmeta 56) 1) (ge pfc 0) (lt pfc node_count))
                       (then
                         (let vspan (load ast (add 5 (mul pfc 4))))
-                        (let vlen (band vspan 4294967295))
+                        (let vlen (band vspan MASK_U32))
                         (let vh (call hash_slice src (shr_u vspan 32) vlen))
                         (set vslot (call lookup_variant_slot mod_info eid vh vlen)))
                       (else
-                        (let vlen (band pspan 4294967295))
+                        (let vlen (band pspan MASK_U32))
                         (let vh (call hash_slice src (shr_u pspan 32) vlen))
                         (set vslot (call lookup_variant_slot mod_info eid vh vlen))))))
                 (let is_last (or (lt next_arm 0) (eq is_wild 1)))
@@ -2026,7 +2085,7 @@
                       (inv (and (ge pos 0) (le pos (len out)) (ge bi 0) (le bi nf)))
                       (and (ge bn 0) (lt bn node_count) (lt bi nf))
                       (let bspan (load ast (add 5 (mul bn 4))))
-                      (let blen (band bspan 4294967295))
+                      (let blen (band bspan MASK_U32))
                       (let bh (call hash_slice src (shr_u bspan 32) blen))
                       (if (not (and (eq blen 1) (eq bh 705006)))
                         (then
@@ -2091,7 +2150,7 @@
           (then
             (let span (load ast (add nb 1)))
             (let start (shr_u span 32))
-            (let length (band span 4294967295))
+            (let length (band span MASK_U32))
             (if (and (ge length 2) (ge start 0) (le (add start length) src_len))
               (then
                 (if (eq (load_u8 src start) 34)
@@ -2125,7 +2184,7 @@
                       (set k (add k 1)))
                     (let dlen (sub dpos base_dpos))
                     (let off (add 16 base_dpos))
-                    (store str_tbl i (bor (shl off 32) (band dlen 4294967295)))))))))
+                    (store str_tbl i (bor (shl off 32) (band dlen MASK_U32)))))))))
         (set i (add i 1)))
       (ret dpos)))
 
@@ -2133,7 +2192,7 @@
   (fn scan_module_caps
     (params (ref src bytes) (ref ast buf) (val node_count i64) (mut mod_info buf))
     (eff)
-    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len mod_info) 1536)))
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len mod_info) MOD_INFO_WORDS)))
     (ret i64)
     (body
       (let src_len (len src))
@@ -2151,7 +2210,7 @@
           (then
             (let span (load ast (add nb 1)))
             (let start (shr_u span 32))
-            (let length (band span 4294967295))
+            (let length (band span MASK_U32))
             (if (and (ge length 2) (ge start 0) (le (add start length) src_len))
               (then
                 (if (eq (load_u8 src start) 34)
@@ -2206,13 +2265,13 @@
     (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val first_clause i64) (val ret_wtype i64) (mut fn_buf bytes) (mut code_sec bytes) (val cpos_in i64))
     (eff)
     (req (and
-      (ge (len mod_info) 1536)
+      (ge (len mod_info) MOD_INFO_WORDS)
       (ge node_count 0)
       (ge (len str_tbl) node_count)
       (ge (len ast) (add 4 (mul node_count 4)))
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
-      (ge (len loc_tbl) 1280)
+      (ge (len loc_tbl) LOC_TBL_WORDS)
       (ge cpos_in 0)
       (le cpos_in (len code_sec))))
     (ens (and (ge result 0) (le result (len code_sec))))
@@ -2240,7 +2299,7 @@
           (then
             (let kh_span (load ast (add 5 (mul cfc 4))))
             (let carg (load ast (add 7 (mul cfc 4))))
-            (let kh_len (band kh_span 4294967295))
+            (let kh_len (band kh_span MASK_U32))
             (let kh (call hash_slice src (shr_u kh_span 32) kh_len))
             (if (and (eq kh_len 6) (eq kh 177858592447719))
               (then
@@ -2261,13 +2320,13 @@
                           (if (and (ge ty_id 0) (lt ty_id node_count))
                             (then
                               (let tspan (load ast (add 5 (mul ty_id 4))))
-                              (let tlen (band tspan 4294967295))
+                              (let tlen (band tspan MASK_U32))
                               (let th (call hash_slice src (shr_u tspan 32) tlen))
                               (let wt (call type_wcode th tlen))
                               (let psid (call lookup_type_id mod_info th tlen))
                               (if (ne wt 0)
                                 (then
-                                  (let nlen (band nspan 4294967295))
+                                  (let nlen (band nspan MASK_U32))
                                   (let nh (call hash_slice src (shr_u nspan 32) nlen))
                                   (let li (call ensure_local loc_tbl nh nlen wt))
                                   (if (and (ge li 0) (lt li 250) (ge psid 0))
@@ -2351,13 +2410,14 @@
       (if (or (ne parse_status 0) (lt node_count 0) (lt ast_len (add 4 (mul node_count 4))) (lt top_node 0) (ge top_node node_count))
         (then (ret (alloc_bytes 0))))
 
-      (let mod_info (alloc 1536))
+      (let mod_info (alloc MOD_INFO_WORDS))
       (store mod_info 0 node_count)
       (store mod_info 8 0)
       (store mod_info 9 0)
       (store mod_info 10 0)
       (store mod_info 11 0)
       (store mod_info 12 0)
+      (store mod_info 13 0)
       (let imp_count (call scan_module_caps src ast node_count mod_info))
       (let data_sec (alloc_bytes 8192))
       (let str_tbl (alloc (add node_count 1)))
@@ -2370,23 +2430,24 @@
       (if (or (lt ns_node 0) (ge ns_node node_count)) (then (ret (alloc_bytes 0))))
       (let first_item (load ast (add 7 (mul ns_node 4))))
 
-      ; Pass 0: collect `(struct ...)` and `(enum ...)` definitions into `mod_info` and count `(fn ...)` items
+      ; Pass 0: collect `(struct ...)`, `(enum ...)`, and `(const ...)` definitions into `mod_info` and count `(fn ...)` items
       (let_mut fn_count 0)
       (let_mut sc 0)
       (let_mut ft 0)
       (let_mut ec 0)
       (let_mut vc 0)
       (let_mut vf 0)
+      (let_mut cc 0)
       (let_mut it first_item)
       (let_mut ig 0)
       (while
-        (inv (and (ge ig 0) (le ig node_count) (ge fn_count 0) (le fn_count ig) (ge sc 0) (le sc 32) (ge ft 0) (le ft 120) (ge ec 0) (le ec 32) (ge vc 0) (le vc 128) (ge vf 0) (le vf 256)))
+        (inv (and (ge ig 0) (le ig node_count) (ge fn_count 0) (le fn_count ig) (ge sc 0) (le sc 32) (ge ft 0) (le ft 120) (ge ec 0) (le ec 32) (ge vc 0) (le vc 128) (ge vf 0) (le vf 256) (ge cc 0) (le cc 128)))
         (and (ge it 0) (lt it node_count) (lt ig node_count))
         (let ifc (load ast (add 6 (mul it 4))))
         (if (and (ge ifc 0) (lt ifc node_count))
           (then
             (let ikspan (load ast (add 5 (mul ifc 4))))
-            (let iklen (band ikspan 4294967295))
+            (let iklen (band ikspan MASK_U32))
             (let ikh (call hash_slice src (shr_u ikspan 32) iklen))
             (if (and (eq iklen 2) (eq ikh 92356813))
               (then (set fn_count (add fn_count 1))))
@@ -2396,7 +2457,7 @@
                 (if (and (ge sname_id 0) (lt sname_id node_count))
                   (then
                     (let snspan (load ast (add 5 (mul sname_id 4))))
-                    (let snlen (band snspan 4294967295))
+                    (let snlen (band snspan MASK_U32))
                     (let snh (call hash_slice src (shr_u snspan 32) snlen))
                     (let first_f ft)
                     (let_mut nf 0)
@@ -2415,10 +2476,10 @@
                               (if (and (ge fty_id 0) (lt fty_id node_count))
                                 (then
                                   (let fmspan (load ast (add 5 (mul fnm_id 4))))
-                                  (let fmlen (band fmspan 4294967295))
+                                  (let fmlen (band fmspan MASK_U32))
                                   (let fmh (call hash_slice src (shr_u fmspan 32) fmlen))
                                   (let ftspan (load ast (add 5 (mul fty_id 4))))
-                                  (let ftlen (band ftspan 4294967295))
+                                  (let ftlen (band ftspan MASK_U32))
                                   (let fth (call hash_slice src (shr_u ftspan 32) ftlen))
                                   (let fwt (call type_wcode fth ftlen))
                                   (let fsid (call lookup_type_id mod_info fth ftlen))
@@ -2445,7 +2506,7 @@
                 (if (and (ge ename_id 0) (lt ename_id node_count))
                   (then
                     (let enspan (load ast (add 5 (mul ename_id 4))))
-                    (let enlen (band enspan 4294967295))
+                    (let enlen (band enspan MASK_U32))
                     (let enh (call hash_slice src (shr_u enspan 32) enlen))
                     (let first_v vc)
                     (let_mut nv 0)
@@ -2463,7 +2524,7 @@
                           (if (and (ge vnm_id 0) (lt vnm_id node_count))
                             (then
                               (let vnspan (load ast (add 5 (mul vnm_id 4))))
-                              (let vnlen (band vnspan 4294967295))
+                              (let vnlen (band vnspan MASK_U32))
                               (let vnh (call hash_slice src (shr_u vnspan 32) vnlen))
                               (let first_vf vf)
                               (let_mut ar 0)
@@ -2475,7 +2536,7 @@
                                 (if (lt vf 256)
                                   (then
                                     (let ftspan (load ast (add 5 (mul ft_it 4))))
-                                    (let ftlen (band ftspan 4294967295))
+                                    (let ftlen (band ftspan MASK_U32))
                                     (let fth (call hash_slice src (shr_u ftspan 32) ftlen))
                                     (let fwt (call type_wcode fth ftlen))
                                     (let ftid (call lookup_type_id mod_info fth ftlen))
@@ -2509,7 +2570,42 @@
                     (set ec (add ec 1))
                     (store mod_info 10 ec)
                     (store mod_info 11 vc)
-                    (if (eq has_pay 1) (then (store mod_info 12 1)))))))))
+                    (if (eq has_pay 1) (then (store mod_info 12 1)))))))
+            (if (and (eq iklen 5) (eq ikh 207625640745202) (lt cc 128))
+              (then
+                (let cname_id (load ast (add 7 (mul ifc 4))))
+                (if (and (ge cname_id 0) (lt cname_id node_count))
+                  (then
+                    (let cty_id (load ast (add 7 (mul cname_id 4))))
+                    (if (and (ge cty_id 0) (lt cty_id node_count))
+                      (then
+                        (let cval_id (load ast (add 7 (mul cty_id 4))))
+                        (if (and (ge cval_id 0) (lt cval_id node_count))
+                          (then
+                            (let cnspan (load ast (add 5 (mul cname_id 4))))
+                            (let cnlen (band cnspan MASK_U32))
+                            (let cnh (call hash_slice src (shr_u cnspan 32) cnlen))
+                            (let ctspan (load ast (add 5 (mul cty_id 4))))
+                            (let ctlen (band ctspan MASK_U32))
+                            (let cth (call hash_slice src (shr_u ctspan 32) ctlen))
+                            (let cwt (call type_wcode cth ctlen))
+                            (let cvspan (load ast (add 5 (mul cval_id 4))))
+                            (let cvstart (shr_u cvspan 32))
+                            (let cvlen (band cvspan MASK_U32))
+                            (let_mut cv 0)
+                            (if (and (eq ctlen 4) (eq cth 1584926307339))
+                              (then
+                                (let cvh (call hash_slice src cvstart cvlen))
+                                (if (and (eq cvlen 4) (eq cvh 1584966825239)) (then (set cv 1))))
+                              (else
+                                (set cv (call parse_int src cvstart cvlen))))
+                            (let cb (add 1536 (mul cc 4)))
+                            (store mod_info cb cnh)
+                            (store mod_info (add cb 1) cnlen)
+                            (store mod_info (add cb 2) cwt)
+                            (store mod_info (add cb 3) cv)
+                            (set cc (add cc 1))
+                            (store mod_info 13 cc)))))))))))
         (set it (load ast (add 7 (mul it 4))))
         (set ig (add ig 1)))
       (store mod_info 5 fn_count)
@@ -2519,7 +2615,7 @@
       (let fn_tbl (alloc (add (mul fn_count 5) 5)))
       (let fn_clauses (alloc (add fn_count 1)))
       (let fn_name_spans (alloc (add fn_count 1)))
-      (let loc_tbl (alloc 1280))
+      (let loc_tbl (alloc LOC_TBL_WORDS))
 
       ; Section scratch buffers (4 KB type/imp/fn/exp, 64 KB code, 32 KB single fn, 72 KB final)
       (let type_sec (alloc_bytes 4096))
@@ -2607,7 +2703,7 @@
         (if (and (ge ffc 0) (lt ffc node_count))
           (then
             (let fkspan (load ast (add 5 (mul ffc 4))))
-            (let fklen (band fkspan 4294967295))
+            (let fklen (band fkspan MASK_U32))
             (let fkh (call hash_slice src (shr_u fkspan 32) fklen))
             (if (and (eq fklen 2) (eq fkh 92356813))
               (then
@@ -2617,7 +2713,7 @@
                     (let nspan (load ast (add 5 (mul fname_id 4))))
                     (let first_cl (load ast (add 7 (mul fname_id 4))))
                     (let nstart (shr_u nspan 32))
-                    (let nlen (band nspan 4294967295))
+                    (let nlen (band nspan MASK_U32))
                     (let nh (call hash_slice src nstart nlen))
 
                     ; Scan clauses for (params ...) and (ret ...)
@@ -2635,7 +2731,7 @@
                         (then
                           (let kspan (load ast (add 5 (mul cfc 4))))
                           (let carg (load ast (add 7 (mul cfc 4))))
-                          (let klen (band kspan 4294967295))
+                          (let klen (band kspan MASK_U32))
                           (let kh (call hash_slice src (shr_u kspan 32) klen))
                           (if (and (eq klen 6) (eq kh 177858592447719))
                             (then
@@ -2655,7 +2751,7 @@
                                         (if (and (ge ty_id 0) (lt ty_id node_count))
                                           (then
                                             (let tspan (load ast (add 5 (mul ty_id 4))))
-                                            (let tlen (band tspan 4294967295))
+                                            (let tlen (band tspan MASK_U32))
                                             (let th (call hash_slice src (shr_u tspan 32) tlen))
                                             (let wt (call type_wcode th tlen))
                                             (if (and (ne wt 0) (lt pcnt 256))
@@ -2667,7 +2763,7 @@
                           (if (and (eq klen 3) (eq kh 12098947372) (ge carg 0) (lt carg node_count))
                             (then
                               (let rspan (load ast (add 5 (mul carg 4))))
-                              (let rlen (band rspan 4294967295))
+                              (let rlen (band rspan MASK_U32))
                               (let rh (call hash_slice src (shr_u rspan 32) rlen))
                               (set ret_wt (call type_wcode rh rlen))
                               (set ret_sid (call lookup_type_id mod_info rh rlen))))))

@@ -1,8 +1,8 @@
 # compiler/ir_checker
 
 Stage 1C self-hosted component: iterative, zero-recursion structural IR,
-capability/effect (including payload-enum `alloc`), structured-loop, and
-typed-hole checker consuming `(src: bytes, ast: buf)` from
+capability/effect (including payload-enum `alloc`), module-level `const`,
+structured-loop, and typed-hole checker consuming `(src: bytes, ast: buf)` from
 `compiler/sexpr_lexer` -> `compiler/sexpr_parser` and proved 100% bounds-safe by Z3.
 
 ## Permissions

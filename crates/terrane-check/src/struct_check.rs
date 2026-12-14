@@ -2,8 +2,44 @@
 
 use crate::checker::{Binding, Checker, StructSig};
 use crate::diag::{Diagnostic, Severity};
+use crate::enum_check::EnumSig;
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_ir::{Effect, Expr, Function, Module, Span, Type};
+
+pub(crate) fn collect_consts(
+    module: &Module,
+    structs: &BTreeMap<String, StructSig>,
+    enums: &BTreeMap<String, EnumSig>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> BTreeMap<String, Type> {
+    let mut consts = BTreeMap::new();
+    for c in &module.consts {
+        if consts.contains_key(&c.name) {
+            diagnostics.push(Diagnostic {
+                code: "E0120".to_owned(),
+                severity: Severity::Error,
+                function: c.name.clone(),
+                span: c.span,
+                message: format!("duplicate const definition '{}'", c.name),
+                help: "rename or remove the duplicate const".to_owned(),
+            });
+            continue;
+        }
+        if structs.contains_key(&c.name) || enums.contains_key(&c.name) {
+            diagnostics.push(Diagnostic {
+                code: "E0120".to_owned(),
+                severity: Severity::Error,
+                function: c.name.clone(),
+                span: c.span,
+                message: format!("const '{}' collides with a type of the same name", c.name),
+                help: "give module constants distinct names from structs and enums".to_owned(),
+            });
+            continue;
+        }
+        consts.insert(c.name.clone(), c.ty.clone());
+    }
+    consts
+}
 
 pub(crate) fn collect_structs(
     module: &Module,

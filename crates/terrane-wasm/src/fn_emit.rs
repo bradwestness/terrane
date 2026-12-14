@@ -4,7 +4,7 @@ use crate::emit::{EmitError, ModuleEmitCtx, val_type};
 use crate::mem_emit::{emit_bump_alloc_with_grow, emit_unpack_ptr, mem0};
 use crate::ops_emit::{binary_wasm_ins, infer_expr_type};
 use std::collections::BTreeMap;
-use terrane_ir::{BinOp, Expr, Function, Stmt, Type, UnOp};
+use terrane_ir::{BinOp, ConstVal, Expr, Function, Stmt, Type, UnOp};
 use wasm_encoder::{BlockType, Function as WasmFn, Instruction as Ins, ValType};
 
 pub(crate) fn emit_function(func: &Function, ctx: &ModuleEmitCtx) -> Result<WasmFn, EmitError> {
@@ -288,14 +288,22 @@ impl<'a> FnEmitter<'a> {
                 out.push(Ins::I64Const(handle));
             }
             Expr::Var(name) => {
-                let Some((idx, ty)) = self.locals.get(name) else {
+                if let Some((idx, ty)) = self.locals.get(name) {
+                    if val_type(ty).is_some() {
+                        out.push(Ins::LocalGet(*idx));
+                    }
+                } else if let Some(cval) = self.ctx.consts.get(name) {
+                    match *cval {
+                        ConstVal::I64(v) => out.push(Ins::I64Const(v)),
+                        ConstVal::I32(v) => out.push(Ins::I32Const(v)),
+                        ConstVal::F64(v) => out.push(Ins::F64Const(v.into())),
+                        ConstVal::Bool(b) => out.push(Ins::I32Const(i32::from(b))),
+                    }
+                } else {
                     return Err(EmitError::UnknownSymbol {
                         function: self.func.name.clone(),
                         name: name.clone(),
                     });
-                };
-                if val_type(ty).is_some() {
-                    out.push(Ins::LocalGet(*idx));
                 }
             }
             Expr::Hole(hole) => {

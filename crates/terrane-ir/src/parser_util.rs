@@ -1,9 +1,10 @@
 //! Shared S-expression expectation and struct-definition helpers for the IR parser.
 
 use crate::ast::{
-    EnumDef, FieldDef, MatchArm, MatchPattern, Span, Stmt, StructDef, Type, VariantDef,
+    ConstDef, ConstVal, EnumDef, FieldDef, MatchArm, MatchPattern, Span, Stmt, StructDef, Type,
+    VariantDef,
 };
-use crate::expr_parser::{parse_expr, parse_type};
+use crate::expr_parser::{parse_expr, parse_i32_literal, parse_i64_literal, parse_type};
 use crate::parser::{ParseError, parse_stmt, syntax_err};
 use crate::sexpr::SExpr;
 
@@ -81,6 +82,58 @@ pub(crate) fn parse_enum_form(items: &[SExpr], span: Span) -> Result<EnumDef, Pa
     Ok(EnumDef {
         name,
         variants,
+        span,
+    })
+}
+
+pub(crate) fn parse_const_form(items: &[SExpr], span: Span) -> Result<ConstDef, ParseError> {
+    if items.len() != 4 {
+        return Err(syntax_err(
+            span,
+            "(const <NAME> <type> <literal>) expects 3 arguments",
+        ));
+    }
+    let name = expect_ident(&items[1], "const name")?.to_owned();
+    let ty = parse_type(&items[2])?;
+    let raw = expect_atom_str(&items[3], "const literal")?;
+    let val_span = items[3].span();
+    let value =
+        match ty {
+            Type::I64 => ConstVal::I64(parse_i64_literal(raw).ok_or_else(|| {
+                syntax_err(val_span, format!("invalid i64 const literal '{raw}'"))
+            })?),
+            Type::I32 => ConstVal::I32(parse_i32_literal(raw).ok_or_else(|| {
+                syntax_err(val_span, format!("invalid i32 const literal '{raw}'"))
+            })?),
+            Type::F64 => ConstVal::F64(
+                raw.parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| {
+                        syntax_err(val_span, format!("invalid f64 const literal '{raw}'"))
+                    })?,
+            ),
+            Type::Bool => match raw {
+                "true" => ConstVal::Bool(true),
+                "false" => ConstVal::Bool(false),
+                _ => {
+                    return Err(syntax_err(
+                        val_span,
+                        format!("invalid bool const literal '{raw}'; expected 'true' or 'false'"),
+                    ));
+                }
+            },
+            _ => {
+                return Err(syntax_err(
+                    items[2].span(),
+                    format!("unsupported const type '{ty}'; expected i64, i32, f64, or bool"),
+                ));
+            }
+        };
+    Ok(ConstDef {
+        name,
+        ty,
+        value,
         span,
     })
 }

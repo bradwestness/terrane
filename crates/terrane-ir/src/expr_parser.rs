@@ -57,7 +57,7 @@ fn parse_atom_expr(text: &str, span: Span) -> Result<Expr, ParseError> {
     if let Some(hole) = text.strip_prefix('?') {
         return Ok(Expr::Hole(hole.to_owned()));
     }
-    if let Ok(v) = text.parse::<i64>() {
+    if let Some(v) = parse_i64_literal(text) {
         return Ok(Expr::Int(v));
     }
     if text.contains('.')
@@ -111,9 +111,9 @@ fn parse_list_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
                 return Err(syntax_err(span, "(i32 <lit>) expects 1 arg"));
             }
             let raw = expect_atom_str(&items[1], "i32 literal")?;
-            let val = raw
-                .parse::<i32>()
-                .map_err(|_| syntax_err(items[1].span(), format!("invalid i32 literal '{raw}'")))?;
+            let val = parse_i32_literal(raw).ok_or_else(|| {
+                syntax_err(items[1].span(), format!("invalid i32 literal '{raw}'"))
+            })?;
             Ok(Expr::Int32(val))
         }
         "hole" => {
@@ -357,4 +357,78 @@ fn parse_host_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
         .map(parse_expr)
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Expr::Host { op, args })
+}
+
+/// Parses a signed 64-bit integer literal in decimal or `0x`/`0X` hex (with optional `_` separators).
+pub(crate) fn parse_i64_literal(text: &str) -> Option<i64> {
+    let (neg, rest) = match text.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, text),
+    };
+    if let Some(hex) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
+        if !hex.chars().any(|c| c.is_ascii_hexdigit())
+            || !hex.chars().all(|c| c.is_ascii_hexdigit() || c == '_')
+        {
+            return None;
+        }
+        let clean: String = hex.chars().filter(|&c| c != '_').collect();
+        let u = u64::from_str_radix(&clean, 16).ok()?;
+        if neg {
+            if u > (1u64 << 63) {
+                return None;
+            }
+            Some(i64::from_le_bytes(0u64.wrapping_sub(u).to_le_bytes()))
+        } else {
+            Some(i64::from_le_bytes(u.to_le_bytes()))
+        }
+    } else {
+        if !rest.starts_with(|c: char| c.is_ascii_digit())
+            || !rest.chars().all(|c| c.is_ascii_digit() || c == '_')
+        {
+            return None;
+        }
+        let mut clean = String::with_capacity(text.len());
+        if neg {
+            clean.push('-');
+        }
+        clean.extend(rest.chars().filter(|&c| c != '_'));
+        clean.parse::<i64>().ok()
+    }
+}
+
+/// Parses a signed 32-bit integer literal in decimal or `0x`/`0X` hex (with optional `_` separators).
+pub(crate) fn parse_i32_literal(text: &str) -> Option<i32> {
+    let (neg, rest) = match text.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, text),
+    };
+    if let Some(hex) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
+        if !hex.chars().any(|c| c.is_ascii_hexdigit())
+            || !hex.chars().all(|c| c.is_ascii_hexdigit() || c == '_')
+        {
+            return None;
+        }
+        let clean: String = hex.chars().filter(|&c| c != '_').collect();
+        let u = u32::from_str_radix(&clean, 16).ok()?;
+        if neg {
+            if u > (1u32 << 31) {
+                return None;
+            }
+            Some(i32::from_le_bytes(0u32.wrapping_sub(u).to_le_bytes()))
+        } else {
+            Some(i32::from_le_bytes(u.to_le_bytes()))
+        }
+    } else {
+        if !rest.starts_with(|c: char| c.is_ascii_digit())
+            || !rest.chars().all(|c| c.is_ascii_digit() || c == '_')
+        {
+            return None;
+        }
+        let mut clean = String::with_capacity(text.len());
+        if neg {
+            clean.push('-');
+        }
+        clean.extend(rest.chars().filter(|&c| c != '_'));
+        clean.parse::<i32>().ok()
+    }
 }

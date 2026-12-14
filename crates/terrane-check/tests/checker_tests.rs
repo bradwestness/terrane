@@ -249,3 +249,64 @@ fn checks_unit_and_payload_enums_exhaustiveness_and_ownership() {
     assert!(r3.diagnostics.iter().any(|d| d.code == "E0301"));
     assert!(r3.diagnostics.iter().any(|d| d.code == "E0202"));
 }
+
+#[test]
+fn checks_module_consts_hex_literals_shadowing_and_errors() {
+    let valid = parse_module(
+        "(module const_ok
+           (const MASK i64 0xFFFF_FFFF)
+           (const NEG_HEX i64 -0x10)
+           (const FLAG bool true)
+           (const SMALL i32 0x2A)
+           (fn mask_val
+             (params (val x i64))
+             (eff)
+             (req (ge x NEG_HEX))
+             (ens (eq result (band x MASK)))
+             (ret i64)
+             (body (ret (band x MASK))))
+           (fn shadow_const
+             (params (val MASK i64))
+             (eff)
+             (ret i64)
+             (body (ret (add MASK 0x10))))
+           (fn flag_check
+             (params)
+             (eff)
+             (ret bool)
+             (body (ret FLAG)))
+           (fn small_i32
+             (params)
+             (eff)
+             (ret i32)
+             (body (ret SMALL))))",
+    )
+    .expect("parse valid consts");
+    let ok = check_module(&valid);
+    assert!(ok.ok, "valid const module failed: {ok:#?}");
+
+    // Duplicate const + const/struct collision -> E0120; mutating const -> E0203
+    let bad = parse_module(
+        "(module const_bad
+           (struct Foo (field x i64))
+           (const DUP i64 1)
+           (const DUP i64 2)
+           (const Foo i64 3)
+           (fn mutate
+             (params)
+             (eff)
+             (ret i64)
+             (body (set DUP 9) (ret DUP))))",
+    )
+    .expect("parse bad consts");
+    let r = check_module(&bad);
+    assert!(!r.ok);
+    assert!(
+        r.diagnostics.iter().filter(|d| d.code == "E0120").count() >= 2,
+        "expected >= 2 E0120 diagnostics, got: {r:#?}"
+    );
+    assert!(
+        r.diagnostics.iter().any(|d| d.code == "E0203"),
+        "expected E0203 when mutating const, got: {r:#?}"
+    );
+}
