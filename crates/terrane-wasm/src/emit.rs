@@ -1,8 +1,9 @@
 //! Module-level WebAssembly section layout, least-privilege imports, and `wasmparser` validation.
 
 use crate::fn_emit::emit_function;
+use crate::mem_emit::collect_string_data;
 use std::collections::{BTreeMap, BTreeSet};
-use terrane_ir::{Expr, HostOp, Module, Stmt, Type};
+use terrane_ir::{EnumDef, Expr, HostOp, Module, Stmt, Type};
 use thiserror::Error;
 use wasm_encoder::{
     CodeSection, ConstExpr, DataSection, EntityType, ExportKind, ExportSection, FunctionSection,
@@ -39,13 +40,14 @@ pub(crate) struct ModuleEmitCtx {
     pub(crate) fn_indices: BTreeMap<String, u32>,
     pub(crate) fn_types: BTreeMap<String, Type>,
     pub(crate) structs: BTreeMap<String, Vec<(String, Type)>>,
+    pub(crate) enums: BTreeMap<String, EnumDef>,
     pub(crate) string_handles: BTreeMap<String, i64>,
 }
 
 pub(crate) const fn val_type(ty: &Type) -> Option<ValType> {
     match ty {
         Type::I32 | Type::Bool => Some(ValType::I32),
-        Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_) => Some(ValType::I64),
+        Type::I64 | Type::Buf | Type::Bytes | Type::Named(_) => Some(ValType::I64),
         Type::F64 => Some(ValType::F64),
         Type::Unit => None,
     }
@@ -101,12 +103,18 @@ pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
     }
 
     let structs = build_struct_map(module);
+    let enums: BTreeMap<String, EnumDef> = module
+        .enums
+        .iter()
+        .map(|e| (e.name.clone(), e.clone()))
+        .collect();
 
     let ctx = ModuleEmitCtx {
         host_indices,
         fn_indices,
         fn_types,
         structs,
+        enums,
         string_handles,
     };
 
@@ -239,6 +247,16 @@ fn scan_stmt_hosts(stmt: &Stmt, out: &mut BTreeSet<HostOp>) {
                 scan_stmt_hosts(s, out);
             }
         }
+        Stmt::Match {
+            scrutinee, arms, ..
+        } => {
+            scan_expr_hosts(scrutinee, out);
+            for arm in arms {
+                for s in &arm.body {
+                    scan_stmt_hosts(s, out);
+                }
+            }
+        }
         Stmt::While { cond, body, .. } => {
             scan_expr_hosts(cond, out);
             for s in body {
@@ -279,7 +297,9 @@ fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
         | Expr::Alloc { count: arg }
         | Expr::AllocBytes { count: arg }
         | Expr::BufLen { buf: arg }
-        | Expr::GetField { target: arg, .. } => {
+        | Expr::GetField { target: arg, .. }
+        | Expr::IsVariant { target: arg, .. }
+        | Expr::EnumTag { target: arg } => {
             scan_expr_hosts(arg, out);
         }
         Expr::Binary { lhs, rhs, .. }
@@ -303,7 +323,7 @@ fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
             scan_expr_hosts(then_val, out);
             scan_expr_hosts(else_val, out);
         }
-        Expr::Call { args, .. } | Expr::NewStruct { args, .. } => {
+        Expr::Call { args, .. } | Expr::NewStruct { args, .. } | Expr::MakeEnum { args, .. } => {
             for a in args {
                 scan_expr_hosts(a, out);
             }
@@ -312,13 +332,24 @@ fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
     }
 }
 
+fn type_uses_memory(ty: &Type, module: &Module) -> bool {
+    match ty {
+        Type::Buf | Type::Bytes => true,
+        Type::Named(name) => module
+            .enums
+            .iter()
+            .find(|e| e.name == *name)
+            .is_none_or(EnumDef::has_payload),
+        _ => false,
+    }
+}
+
 fn module_uses_memory(module: &Module) -> bool {
     !module.structs.is_empty()
+        || module.enums.iter().any(EnumDef::has_payload)
         || module.functions.iter().any(|f| {
-            f.params
-                .iter()
-                .any(|p| matches!(p.ty, Type::Buf | Type::Bytes | Type::Struct(_)))
-                || matches!(f.ret, Type::Buf | Type::Bytes | Type::Struct(_))
+            f.params.iter().any(|p| type_uses_memory(&p.ty, module))
+                || type_uses_memory(&f.ret, module)
                 || stmts_use_memory(&f.body)
         })
 }
@@ -342,6 +373,9 @@ fn stmts_use_memory(stmts: &[Stmt]) -> bool {
         } => {
             expr_uses_memory(cond) || stmts_use_memory(then_branch) || stmts_use_memory(else_branch)
         }
+        Stmt::Match {
+            scrutinee, arms, ..
+        } => expr_uses_memory(scrutinee) || arms.iter().any(|a| stmts_use_memory(&a.body)),
         Stmt::While { cond, body, .. } => expr_uses_memory(cond) || stmts_use_memory(body),
         Stmt::Assert { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => false,
     })
@@ -357,124 +391,18 @@ fn expr_uses_memory(expr: &Expr) -> bool {
         | Expr::BufLen { .. }
         | Expr::NewStruct { .. }
         | Expr::GetField { .. } => true,
-        Expr::Unary { arg, .. } => expr_uses_memory(arg),
+        Expr::Unary { arg, .. }
+        | Expr::IsVariant { target: arg, .. }
+        | Expr::EnumTag { target: arg } => expr_uses_memory(arg),
         Expr::Binary { lhs, rhs, .. } => expr_uses_memory(lhs) || expr_uses_memory(rhs),
         Expr::Select {
             cond,
             then_val,
             else_val,
         } => expr_uses_memory(cond) || expr_uses_memory(then_val) || expr_uses_memory(else_val),
-        Expr::Call { args, .. } | Expr::Host { args, .. } => args.iter().any(expr_uses_memory),
+        Expr::Call { args, .. } | Expr::Host { args, .. } | Expr::MakeEnum { args, .. } => {
+            args.iter().any(expr_uses_memory)
+        }
         _ => false,
-    }
-}
-
-fn collect_string_data(module: &Module) -> (Vec<u8>, BTreeMap<String, i64>) {
-    let mut blob = Vec::new();
-    let mut handles = BTreeMap::new();
-    for f in &module.functions {
-        collect_stmt_strings(&f.body, &mut blob, &mut handles);
-    }
-    (blob, handles)
-}
-
-fn collect_stmt_strings(stmts: &[Stmt], blob: &mut Vec<u8>, handles: &mut BTreeMap<String, i64>) {
-    for stmt in stmts {
-        match stmt {
-            Stmt::Let { value, .. }
-            | Stmt::LetMut { value, .. }
-            | Stmt::Set { value, .. }
-            | Stmt::Ret { value, .. }
-            | Stmt::Expr { expr: value, .. } => collect_expr_strings(value, blob, handles),
-            Stmt::Store {
-                buf, index, value, ..
-            }
-            | Stmt::StoreU8 {
-                buf, index, value, ..
-            } => {
-                collect_expr_strings(buf, blob, handles);
-                collect_expr_strings(index, blob, handles);
-                collect_expr_strings(value, blob, handles);
-            }
-            Stmt::CopyBytes {
-                dst,
-                dst_off,
-                src,
-                src_off,
-                count,
-                ..
-            } => {
-                collect_expr_strings(dst, blob, handles);
-                collect_expr_strings(dst_off, blob, handles);
-                collect_expr_strings(src, blob, handles);
-                collect_expr_strings(src_off, blob, handles);
-                collect_expr_strings(count, blob, handles);
-            }
-            Stmt::SetField { target, value, .. } => {
-                collect_expr_strings(target, blob, handles);
-                collect_expr_strings(value, blob, handles);
-            }
-            Stmt::If {
-                cond,
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                collect_expr_strings(cond, blob, handles);
-                collect_stmt_strings(then_branch, blob, handles);
-                collect_stmt_strings(else_branch, blob, handles);
-            }
-            Stmt::While { cond, body, .. } => {
-                collect_expr_strings(cond, blob, handles);
-                collect_stmt_strings(body, blob, handles);
-            }
-            Stmt::Assert { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
-        }
-    }
-}
-
-fn collect_expr_strings(expr: &Expr, blob: &mut Vec<u8>, handles: &mut BTreeMap<String, i64>) {
-    match expr {
-        Expr::Str(s) => {
-            if !handles.contains_key(s) {
-                let offset = 16u64 + u64::try_from(blob.len()).unwrap_or(0);
-                let len = u64::try_from(s.len()).unwrap_or(0);
-                blob.extend_from_slice(s.as_bytes());
-                let packed = (offset << 32) | (len & 0xFFFF_FFFF);
-                handles.insert(s.clone(), i64::from_ne_bytes(packed.to_ne_bytes()));
-            }
-        }
-        Expr::Unary { arg, .. }
-        | Expr::Alloc { count: arg }
-        | Expr::AllocBytes { count: arg }
-        | Expr::BufLen { buf: arg }
-        | Expr::GetField { target: arg, .. } => collect_expr_strings(arg, blob, handles),
-        Expr::Binary { lhs, rhs, .. }
-        | Expr::Load {
-            buf: lhs,
-            index: rhs,
-        }
-        | Expr::LoadU8 {
-            buf: lhs,
-            index: rhs,
-        } => {
-            collect_expr_strings(lhs, blob, handles);
-            collect_expr_strings(rhs, blob, handles);
-        }
-        Expr::Select {
-            cond,
-            then_val,
-            else_val,
-        } => {
-            collect_expr_strings(cond, blob, handles);
-            collect_expr_strings(then_val, blob, handles);
-            collect_expr_strings(else_val, blob, handles);
-        }
-        Expr::Call { args, .. } | Expr::Host { args, .. } | Expr::NewStruct { args, .. } => {
-            for a in args {
-                collect_expr_strings(a, blob, handles);
-            }
-        }
-        _ => {}
     }
 }

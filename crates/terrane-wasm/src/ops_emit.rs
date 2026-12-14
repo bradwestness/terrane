@@ -25,23 +25,23 @@ pub(crate) const fn binary_wasm_ins(ty: &Type, op: BinOp) -> Ins<'static> {
         (Type::I32 | Type::Bool, BinOp::Le) => Ins::I32LeS,
         (Type::I32 | Type::Bool, BinOp::Gt) => Ins::I32GtS,
         (Type::I32 | Type::Bool, BinOp::Ge) => Ins::I32GeS,
-        (Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_), BinOp::Add) => Ins::I64Add,
-        (Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_), BinOp::Sub) => Ins::I64Sub,
-        (Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_), BinOp::Mul) => Ins::I64Mul,
-        (Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_), BinOp::Div) => Ins::I64DivS,
-        (Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_), BinOp::Rem) => Ins::I64RemS,
+        (Type::I64 | Type::Buf | Type::Bytes | Type::Named(_), BinOp::Add) => Ins::I64Add,
+        (Type::I64 | Type::Buf | Type::Bytes | Type::Named(_), BinOp::Sub) => Ins::I64Sub,
+        (Type::I64 | Type::Buf | Type::Bytes | Type::Named(_), BinOp::Mul) => Ins::I64Mul,
+        (Type::I64 | Type::Buf | Type::Bytes | Type::Named(_), BinOp::Div) => Ins::I64DivS,
+        (Type::I64 | Type::Buf | Type::Bytes | Type::Named(_), BinOp::Rem) => Ins::I64RemS,
         (Type::I64, BinOp::Band) => Ins::I64And,
         (Type::I64, BinOp::Bor) => Ins::I64Or,
         (Type::I64, BinOp::Bxor) => Ins::I64Xor,
         (Type::I64, BinOp::Shl) => Ins::I64Shl,
         (Type::I64, BinOp::Shr) => Ins::I64ShrS,
         (Type::I64, BinOp::ShrU) => Ins::I64ShrU,
-        (Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_), BinOp::Eq) => Ins::I64Eq,
-        (Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_), BinOp::Ne) => Ins::I64Ne,
-        (Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_), BinOp::Lt) => Ins::I64LtS,
-        (Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_), BinOp::Le) => Ins::I64LeS,
-        (Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_), BinOp::Gt) => Ins::I64GtS,
-        (Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_), BinOp::Ge) => Ins::I64GeS,
+        (Type::I64 | Type::Buf | Type::Bytes | Type::Named(_), BinOp::Eq) => Ins::I64Eq,
+        (Type::I64 | Type::Buf | Type::Bytes | Type::Named(_), BinOp::Ne) => Ins::I64Ne,
+        (Type::I64 | Type::Buf | Type::Bytes | Type::Named(_), BinOp::Lt) => Ins::I64LtS,
+        (Type::I64 | Type::Buf | Type::Bytes | Type::Named(_), BinOp::Le) => Ins::I64LeS,
+        (Type::I64 | Type::Buf | Type::Bytes | Type::Named(_), BinOp::Gt) => Ins::I64GtS,
+        (Type::I64 | Type::Buf | Type::Bytes | Type::Named(_), BinOp::Ge) => Ins::I64GeS,
         (Type::F64, BinOp::Add) => Ins::F64Add,
         (Type::F64, BinOp::Sub) => Ins::F64Sub,
         (Type::F64, BinOp::Mul) => Ins::F64Mul,
@@ -64,12 +64,14 @@ pub(crate) fn infer_expr_type(
     fn_name: &str,
 ) -> Result<Type, EmitError> {
     match expr {
-        Expr::Int(_) | Expr::Load { .. } | Expr::LoadU8 { .. } | Expr::BufLen { .. } => {
-            Ok(Type::I64)
-        }
+        Expr::Int(_)
+        | Expr::Load { .. }
+        | Expr::LoadU8 { .. }
+        | Expr::BufLen { .. }
+        | Expr::EnumTag { .. } => Ok(Type::I64),
         Expr::Int32(_) => Ok(Type::I32),
         Expr::Float(_) => Ok(Type::F64),
-        Expr::Bool(_) => Ok(Type::Bool),
+        Expr::Bool(_) | Expr::IsVariant { .. } => Ok(Type::Bool),
         Expr::Unit => Ok(Type::Unit),
         Expr::Str(_) | Expr::AllocBytes { .. } => Ok(Type::Bytes),
         Expr::Alloc { .. } => Ok(Type::Buf),
@@ -108,13 +110,14 @@ pub(crate) fn infer_expr_type(
                 })
         }
         Expr::Host { op, .. } => Ok(op.return_type()),
-        Expr::NewStruct { name, .. } => Ok(Type::Struct(name.clone())),
+        Expr::NewStruct { name, .. } => Ok(Type::Named(name.clone())),
         Expr::GetField { target, field } => {
-            let Type::Struct(sname) = infer_expr_type(target, locals, ctx, fn_name)? else {
+            let Type::Named(sname) = infer_expr_type(target, locals, ctx, fn_name)? else {
                 return Ok(Type::I64);
             };
             let (_, fty) = lookup_struct_field(ctx, fn_name, &sname, field)?;
             Ok(fty)
         }
+        Expr::MakeEnum { enum_name, .. } => Ok(Type::Named(enum_name.clone())),
     }
 }

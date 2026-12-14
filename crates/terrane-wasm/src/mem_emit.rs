@@ -1,7 +1,8 @@
 //! Linear-memory dynamic growth (`memory.grow`), bulk `memory.copy`, and fixed-layout struct lowering.
 
 use crate::emit::{EmitError, ModuleEmitCtx};
-use terrane_ir::Type;
+use std::collections::BTreeMap;
+use terrane_ir::{Expr, Module, Stmt, Type};
 use wasm_encoder::{BlockType, Instruction as Ins, MemArg, MemArgTarget};
 
 /// Emits a dynamic `memory.grow` guard ensuring linear memory covers `[0..new_ptr)`.
@@ -116,7 +117,7 @@ pub(crate) fn emit_field_load(ty: &Type, offset: u64, out: &mut Vec<Ins<'static>
     match ty {
         Type::I32 | Type::Bool => out.push(Ins::I32Load(mem0(2, offset))),
         Type::F64 => out.push(Ins::F64Load(mem0(3, offset))),
-        Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_) => {
+        Type::I64 | Type::Buf | Type::Bytes | Type::Named(_) => {
             out.push(Ins::I64Load(mem0(3, offset)));
         }
         Type::Unit => out.push(Ins::Drop),
@@ -128,9 +129,132 @@ pub(crate) fn emit_field_store(ty: &Type, offset: u64, out: &mut Vec<Ins<'static
     match ty {
         Type::I32 | Type::Bool => out.push(Ins::I32Store(mem0(2, offset))),
         Type::F64 => out.push(Ins::F64Store(mem0(3, offset))),
-        Type::I64 | Type::Buf | Type::Bytes | Type::Struct(_) => {
+        Type::I64 | Type::Buf | Type::Bytes | Type::Named(_) => {
             out.push(Ins::I64Store(mem0(3, offset)));
         }
         Type::Unit => out.push(Ins::Drop),
+    }
+}
+
+pub(crate) fn collect_string_data(module: &Module) -> (Vec<u8>, BTreeMap<String, i64>) {
+    let mut blob = Vec::new();
+    let mut handles = BTreeMap::new();
+    for f in &module.functions {
+        collect_stmt_strings(&f.body, &mut blob, &mut handles);
+    }
+    (blob, handles)
+}
+
+fn collect_stmt_strings(stmts: &[Stmt], blob: &mut Vec<u8>, handles: &mut BTreeMap<String, i64>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let { value, .. }
+            | Stmt::LetMut { value, .. }
+            | Stmt::Set { value, .. }
+            | Stmt::Ret { value, .. }
+            | Stmt::Expr { expr: value, .. } => collect_expr_strings(value, blob, handles),
+            Stmt::Store {
+                buf, index, value, ..
+            }
+            | Stmt::StoreU8 {
+                buf, index, value, ..
+            } => {
+                collect_expr_strings(buf, blob, handles);
+                collect_expr_strings(index, blob, handles);
+                collect_expr_strings(value, blob, handles);
+            }
+            Stmt::CopyBytes {
+                dst,
+                dst_off,
+                src,
+                src_off,
+                count,
+                ..
+            } => {
+                collect_expr_strings(dst, blob, handles);
+                collect_expr_strings(dst_off, blob, handles);
+                collect_expr_strings(src, blob, handles);
+                collect_expr_strings(src_off, blob, handles);
+                collect_expr_strings(count, blob, handles);
+            }
+            Stmt::SetField { target, value, .. } => {
+                collect_expr_strings(target, blob, handles);
+                collect_expr_strings(value, blob, handles);
+            }
+            Stmt::If {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_expr_strings(cond, blob, handles);
+                collect_stmt_strings(then_branch, blob, handles);
+                collect_stmt_strings(else_branch, blob, handles);
+            }
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                collect_expr_strings(scrutinee, blob, handles);
+                for arm in arms {
+                    collect_stmt_strings(&arm.body, blob, handles);
+                }
+            }
+            Stmt::While { cond, body, .. } => {
+                collect_expr_strings(cond, blob, handles);
+                collect_stmt_strings(body, blob, handles);
+            }
+            Stmt::Assert { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        }
+    }
+}
+
+fn collect_expr_strings(expr: &Expr, blob: &mut Vec<u8>, handles: &mut BTreeMap<String, i64>) {
+    match expr {
+        Expr::Str(s) => {
+            if !handles.contains_key(s) {
+                let offset = 16u64 + u64::try_from(blob.len()).unwrap_or(0);
+                let len = u64::try_from(s.len()).unwrap_or(0);
+                blob.extend_from_slice(s.as_bytes());
+                let packed = (offset << 32) | (len & 0xFFFF_FFFF);
+                handles.insert(s.clone(), i64::from_ne_bytes(packed.to_ne_bytes()));
+            }
+        }
+        Expr::Unary { arg, .. }
+        | Expr::Alloc { count: arg }
+        | Expr::AllocBytes { count: arg }
+        | Expr::BufLen { buf: arg }
+        | Expr::GetField { target: arg, .. }
+        | Expr::IsVariant { target: arg, .. }
+        | Expr::EnumTag { target: arg } => collect_expr_strings(arg, blob, handles),
+        Expr::Binary { lhs, rhs, .. }
+        | Expr::Load {
+            buf: lhs,
+            index: rhs,
+        }
+        | Expr::LoadU8 {
+            buf: lhs,
+            index: rhs,
+        } => {
+            collect_expr_strings(lhs, blob, handles);
+            collect_expr_strings(rhs, blob, handles);
+        }
+        Expr::Select {
+            cond,
+            then_val,
+            else_val,
+        } => {
+            collect_expr_strings(cond, blob, handles);
+            collect_expr_strings(then_val, blob, handles);
+            collect_expr_strings(else_val, blob, handles);
+        }
+        Expr::Call { args, .. }
+        | Expr::Host { args, .. }
+        | Expr::NewStruct { args, .. }
+        | Expr::MakeEnum { args, .. } => {
+            for a in args {
+                collect_expr_strings(a, blob, handles);
+            }
+        }
+        _ => {}
     }
 }

@@ -47,7 +47,16 @@ Terrane's agent-facing IR uses a canonical prefix S-expression SSA/ANF wire form
 (copy_bytes out 0 a 0 (len a))
 ```
 
-Linear-memory arenas start at **16 pages (1 MiB)** and automatically grow via Wasm **`memory.grow`** up to **1024 pages (64 MiB)** inside `alloc`, `alloc_bytes`, and `new`, trapping deterministically (`unreachable`) if the host rejects growth.
+Linear-memory arenas start at **16 pages (1 MiB)** and automatically grow via Wasm **`memory.grow`** up to **1024 pages (64 MiB)** inside `alloc`, `alloc_bytes`, `new`, and payload `make`, trapping deterministically (`unreachable`) if the host rejects growth.
+
+## Tagged Enums & Exhaustive `match`
+
+Modules can declare fixed-layout discriminated unions with `(enum Name (variant V0 ty...) ...)`:
+
+- **Unit-only enums** (all variants carry 0 payload fields, e.g., `(enum OrderState (variant Pending) (variant Paid))`) lower directly to zero-allocation `i64` discriminants (`0, 1, 2, ...`), are copyable `val` scalars, require zero `alloc` capability, and can appear in pure contracts.
+- **Payload-carrying enums** (e.g., `(enum ResultI64 (variant Ok i64) (variant Err i64))`) lower to fixed-layout linear-memory records `[tag, payload_0, ...]` (8-byte aligned slots, `(ptr << 32) | slot_count`), require `(eff alloc)` on `(make ...)`, and obey resource ownership (`mv`/`ref`/`mut`).
+- **Expressions:** `(make Enum Variant args...)` constructs a variant; `(is expr Variant)` tests the discriminant (`bool`, valid in contracts); `(tag expr)` extracts the 0-based `i64` discriminant.
+- **Exhaustive `match`:** `(match scrutinee (case (Variant b0 ...) stmts...) (case _ stmts...))` enforces compile-time exhaustiveness (`E0111`), rejects duplicate variant arms (`E0112`), rejects unreachable arms after `_` (`E0113`) and redundant wildcards (`E0114`), propagates read-only borrows from `ref` scrutinees, and narrows variant tags & payloads inside Z3 SMT proofs.
 
 ## Operators & Control Flow
 
@@ -73,7 +82,7 @@ Every function declares `(eff ...)`:
 | `io` | `(host io.write_i64 <i64>)`, `(host io.write_bytes <bytes>)` |
 | `clock` | `(host clock.now) -> i64` |
 | `rng` | `(host rng.next_i64) -> i64` |
-| `alloc` | `(alloc <count>) -> buf`, `(alloc_bytes <count>) -> bytes`, `(new <Struct> ...) -> Struct` |
+| `alloc` | `(alloc <count>) -> buf`, `(alloc_bytes <count>) -> bytes`, `(new <Struct> ...) -> Struct`, payload `(make <Enum> <Variant> ...) -> Enum` |
 
 Effects propagate transitively across calls (`E0301`). Contracts (`req`, `ens`, `inv`, `assert`) must be strictly pure (`E0302`).
 

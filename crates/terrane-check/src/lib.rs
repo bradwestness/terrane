@@ -3,6 +3,7 @@
 
 mod checker;
 pub mod diag;
+mod enum_check;
 mod expr_check;
 mod struct_check;
 

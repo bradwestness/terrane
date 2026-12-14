@@ -4,7 +4,7 @@
 //! comments) always format to the exact same byte string and produce the exact
 //! same BLAKE3 content hash.
 
-use crate::ast::{Expr, Function, Module, Stmt};
+use crate::ast::{Expr, Function, MatchArm, MatchPattern, Module, Stmt};
 use std::fmt::Write;
 
 /// Formats a module into its canonical S-expression representation.
@@ -16,6 +16,17 @@ pub fn format_module(module: &Module) -> String {
         let _ = write!(out, "  (struct {}", st.name);
         for f in &st.fields {
             let _ = write!(out, " (field {} {})", f.name, f.ty);
+        }
+        out.push_str(")\n");
+    }
+    for en in &module.enums {
+        let _ = write!(out, "  (enum {}", en.name);
+        for v in &en.variants {
+            let _ = write!(out, " (variant {}", v.name);
+            for ty in &v.fields {
+                let _ = write!(out, " {ty}");
+            }
+            out.push(')');
         }
         out.push_str(")\n");
     }
@@ -126,6 +137,22 @@ pub fn format_expr(expr: &Expr) -> String {
             s
         }
         Expr::GetField { target, field } => format!("(get {} {field})", format_expr(target)),
+        Expr::MakeEnum {
+            enum_name,
+            variant,
+            args,
+        } => {
+            let mut s = format!("(make {enum_name} {variant}");
+            for arg in args {
+                let _ = write!(s, " {}", format_expr(arg));
+            }
+            s.push(')');
+            s
+        }
+        Expr::IsVariant { target, variant } => {
+            format!("(is {} {variant})", format_expr(target))
+        }
+        Expr::EnumTag { target } => format!("(tag {})", format_expr(target)),
     }
 }
 
@@ -206,6 +233,9 @@ fn write_stmt(out: &mut String, stmt: &Stmt, indent: usize) {
             else_branch,
             ..
         } => write_if_stmt(out, cond, then_branch, else_branch, &pad, indent),
+        Stmt::Match {
+            scrutinee, arms, ..
+        } => write_match_stmt(out, scrutinee, arms, &pad, indent),
         Stmt::While {
             invariants,
             cond,
@@ -241,6 +271,35 @@ fn write_if_stmt(
     if !else_branch.is_empty() {
         let _ = writeln!(out, "{pad}  (else");
         for s in else_branch {
+            write_stmt(out, s, indent + 4);
+        }
+        let _ = writeln!(out, "{pad}  )");
+    }
+    let _ = writeln!(out, "{pad})");
+}
+
+fn write_match_stmt(
+    out: &mut String,
+    scrutinee: &Expr,
+    arms: &[MatchArm],
+    pad: &str,
+    indent: usize,
+) {
+    let _ = writeln!(out, "{pad}(match {}", format_expr(scrutinee));
+    for arm in arms {
+        match &arm.pattern {
+            MatchPattern::Wildcard => {
+                let _ = writeln!(out, "{pad}  (case _");
+            }
+            MatchPattern::Variant { variant, bindings } => {
+                let _ = write!(out, "{pad}  (case ({variant}");
+                for b in bindings {
+                    let _ = write!(out, " {b}");
+                }
+                out.push_str(")\n");
+            }
+        }
+        for s in &arm.body {
             write_stmt(out, s, indent + 4);
         }
         let _ = writeln!(out, "{pad}  )");

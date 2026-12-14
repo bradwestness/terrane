@@ -1,6 +1,7 @@
 //! Module, function, and statement checking (types, ownership/borrowing, and control flow).
 
 use crate::diag::{CheckReport, Diagnostic, HoleReport, Severity};
+use crate::enum_check::{EnumSig, collect_enums};
 use crate::struct_check::collect_structs;
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_ir::{Effect, Expr, Function, Module, ParamMode, Span, Stmt, Type};
@@ -26,6 +27,7 @@ pub(crate) struct StructSig {
 pub(crate) struct Checker {
     pub(crate) sigs: BTreeMap<String, FnSig>,
     pub(crate) structs: BTreeMap<String, StructSig>,
+    pub(crate) enums: BTreeMap<String, EnumSig>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) holes: Vec<HoleReport>,
     pub(crate) loop_depth: usize,
@@ -38,6 +40,7 @@ pub fn check_module(module: &Module) -> CheckReport {
     let mut sigs = BTreeMap::new();
     let mut diagnostics = Vec::new();
     let structs = collect_structs(module, &mut diagnostics);
+    let enums = collect_enums(module, &structs, &mut diagnostics);
 
     for func in &module.functions {
         if sigs.contains_key(&func.name) {
@@ -64,6 +67,7 @@ pub fn check_module(module: &Module) -> CheckReport {
     let mut checker = Checker {
         sigs,
         structs,
+        enums,
         diagnostics,
         holes: Vec::new(),
         loop_depth: 0,
@@ -74,6 +78,7 @@ pub fn check_module(module: &Module) -> CheckReport {
             checker.check_type_exists(&f.ty, &st.name, st.span);
         }
     }
+    checker.validate_enum_defs(module);
 
     for func in &module.functions {
         checker.check_function(func);
@@ -131,7 +136,7 @@ impl Checker {
         let mut env = BTreeMap::new();
         for p in &func.params {
             self.check_type_exists(&p.ty, &func.name, func.span);
-            if p.ty.is_resource() && p.mode == ParamMode::Val {
+            if self.is_resource_type(&p.ty) && p.mode == ParamMode::Val {
                 self.error(
                     "E0200",
                     &func.name,
@@ -213,7 +218,7 @@ impl Checker {
         }
     }
 
-    fn check_block(
+    pub(crate) fn check_block(
         &mut self,
         stmts: &[Stmt],
         func: &Function,
@@ -299,6 +304,11 @@ impl Checker {
                 else_branch,
                 span,
             } => self.check_if_stmt(cond, then_branch, else_branch, *span, func, env),
+            Stmt::Match {
+                scrutinee,
+                arms,
+                span,
+            } => self.check_match_stmt(scrutinee, arms, *span, func, env),
             Stmt::While {
                 invariants,
                 cond,
@@ -397,34 +407,6 @@ impl Checker {
                 &format!("remove ({kw}) or move it inside a while loop"),
             );
         }
-    }
-
-    fn check_store_stmt(
-        &mut self,
-        (buf, index, value): (&Expr, &Expr, &Expr),
-        buf_ty: &Type,
-        span: Span,
-        func: &Function,
-        env: &mut BTreeMap<String, Binding>,
-    ) {
-        if let Expr::Var(name) = buf
-            && let Some(binding) = env.get(name)
-            && !binding.can_mutate_buf
-        {
-            self.error(
-                "E0202",
-                &func.name,
-                span,
-                format!("cannot mutate shared 'ref' buffer '{name}'"),
-                "change parameter mode to (mut ...) or (mv ...) to store into this buffer",
-            );
-        }
-        let b_ty = self.check_expr(buf, Some(buf_ty.clone()), func, span, env, false);
-        self.expect_type(b_ty, buf_ty, func, span, "store buffer");
-        let i_ty = self.check_expr(index, Some(Type::I64), func, span, env, false);
-        self.expect_type(i_ty, &Type::I64, func, span, "store index");
-        let v_ty = self.check_expr(value, Some(Type::I64), func, span, env, false);
-        self.expect_type(v_ty, &Type::I64, func, span, "store value");
     }
 
     fn check_if_stmt(

@@ -1,0 +1,113 @@
+; Tier 1 standard library (`std/alloc/result`): tagged `OptionI64` and `ResultI64` sum types
+; with exhaustive `match` combinators and overflow-safe checked integer division.
+(module std/alloc/result
+  (enum OptionI64
+    (variant Some i64)
+    (variant None))
+
+  (enum ResultI64
+    (variant Ok i64)
+    (variant Err i64))
+
+  ; Constructs `OptionI64::Some(v)`.
+  (fn some
+    (params (val v i64))
+    (eff alloc)
+    (ens (is result Some))
+    (ret OptionI64)
+    (body (ret (make OptionI64 Some v))))
+
+  ; Constructs `OptionI64::None`.
+  (fn none
+    (params)
+    (eff alloc)
+    (ens (is result None))
+    (ret OptionI64)
+    (body (ret (make OptionI64 None))))
+
+  ; Returns `true` iff `opt` holds `Some`.
+  (fn option_is_some
+    (params (ref opt OptionI64))
+    (eff)
+    (ens (eq result (is opt Some)))
+    (ret bool)
+    (body (ret (is opt Some))))
+
+  ; Returns the inner `i64` for `Some(v)` or `fallback` for `None`.
+  (fn option_unwrap_or
+    (params (ref opt OptionI64) (val fallback i64))
+    (eff)
+    (ret i64)
+    (body
+      (match opt
+        (case (Some v) (ret v))
+        (case (None) (ret fallback)))))
+
+  ; Constructs `ResultI64::Ok(v)`.
+  (fn ok
+    (params (val v i64))
+    (eff alloc)
+    (ens (is result Ok))
+    (ret ResultI64)
+    (body (ret (make ResultI64 Ok v))))
+
+  ; Constructs `ResultI64::Err(code)`.
+  (fn err
+    (params (val code i64))
+    (eff alloc)
+    (ens (is result Err))
+    (ret ResultI64)
+    (body (ret (make ResultI64 Err code))))
+
+  ; Returns `true` iff `res` holds `Ok`.
+  (fn result_is_ok
+    (params (ref res ResultI64))
+    (eff)
+    (ens (eq result (is res Ok)))
+    (ret bool)
+    (body (ret (is res Ok))))
+
+  ; Returns the `Ok` payload or `fallback` on `Err`.
+  (fn result_unwrap_or
+    (params (ref res ResultI64) (val fallback i64))
+    (eff)
+    (ret i64)
+    (body
+      (match res
+        (case (Ok v) (ret v))
+        (case (Err _) (ret fallback)))))
+
+  ; Returns the `Err` error code or `fallback` on `Ok`.
+  (fn result_err_or
+    (params (ref res ResultI64) (val fallback i64))
+    (eff)
+    (ret i64)
+    (body
+      (match res
+        (case (Ok _) (ret fallback))
+        (case (Err code) (ret code)))))
+
+  ; Overflow- and divide-by-zero-safe division returning `ResultI64`:
+  ; `Err(1)` for division by zero, `Err(2)` for `i64::MIN / -1`, otherwise `Ok(a / b)`.
+  (fn checked_div
+    (params (val a i64) (val b i64))
+    (eff alloc)
+    (ens (implies (eq b 0) (is result Err)))
+    (ret ResultI64)
+    (body
+      (if (eq b 0)
+        (then (ret (make ResultI64 Err 1))))
+      (if (and (eq a -9223372036854775808) (eq b -1))
+        (then (ret (make ResultI64 Err 2))))
+      (ret (make ResultI64 Ok (div a b)))))
+
+  ; Self-test helper: evaluates `checked_div(a, b)` and returns `v` on `Ok(v)` or `-code` on `Err(code)`.
+  (fn checked_div_or_neg_err
+    (params (val a i64) (val b i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let r (call checked_div a b))
+      (match r
+        (case (Ok v) (ret v))
+        (case (Err code) (ret (sub 0 code)))))))

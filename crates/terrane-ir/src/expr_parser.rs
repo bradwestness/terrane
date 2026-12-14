@@ -17,18 +17,18 @@ pub(crate) fn parse_type(sexpr: &SExpr) -> Result<Type, ParseError> {
         other if other.starts_with(|c: char| c.is_ascii_uppercase()) => {
             let valid = other.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
             if valid {
-                Ok(Type::Struct(other.to_owned()))
+                Ok(Type::Named(other.to_owned()))
             } else {
                 Err(syntax_err(
                     sexpr.span(),
-                    format!("invalid struct type name '{other}'"),
+                    format!("invalid type name '{other}'"),
                 ))
             }
         }
         other => Err(syntax_err(
             sexpr.span(),
             format!(
-                "unknown type '{other}'; expected i32/i64/f64/bool/unit/buf/bytes or StructName"
+                "unknown type '{other}'; expected i32/i64/f64/bool/unit/buf/bytes or Struct/Enum name"
             ),
         )),
     }
@@ -194,6 +194,9 @@ fn parse_list_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
         }
         "new" => parse_new_struct(items, span),
         "get" => parse_get_field(items, span),
+        "make" => parse_make_enum(items, span),
+        "is" => parse_is_variant(items, span),
+        "tag" => parse_enum_tag(items, span),
         op => parse_binary(op, items, span),
     }
 }
@@ -220,6 +223,45 @@ fn parse_get_field(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
     Ok(Expr::GetField {
         target: Box::new(parse_expr(&items[1])?),
         field: expect_ident(&items[2], "field name")?.to_owned(),
+    })
+}
+
+fn parse_make_enum(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    if items.len() < 3 {
+        return Err(syntax_err(
+            span,
+            "(make <Enum> <Variant> args...) requires enum and variant names",
+        ));
+    }
+    let enum_name = expect_ident(&items[1], "enum name")?.to_owned();
+    let variant = expect_ident(&items[2], "variant name")?.to_owned();
+    let args = items[3..]
+        .iter()
+        .map(parse_expr)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Expr::MakeEnum {
+        enum_name,
+        variant,
+        args,
+    })
+}
+
+fn parse_is_variant(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    if items.len() != 3 {
+        return Err(syntax_err(span, "(is <target> <Variant>) expects 2 args"));
+    }
+    Ok(Expr::IsVariant {
+        target: Box::new(parse_expr(&items[1])?),
+        variant: expect_ident(&items[2], "variant name")?.to_owned(),
+    })
+}
+
+fn parse_enum_tag(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    if items.len() != 2 {
+        return Err(syntax_err(span, "(tag <target>) expects 1 arg"));
+    }
+    Ok(Expr::EnumTag {
+        target: Box::new(parse_expr(&items[1])?),
     })
 }
 

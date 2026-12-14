@@ -154,6 +154,30 @@ pub(crate) fn subst_vars(expr: &Expr, renames: &BTreeMap<String, String>) -> Exp
         Expr::BufLen { buf } => Expr::BufLen {
             buf: Box::new(subst_vars(buf, renames)),
         },
+        Expr::NewStruct { name, args } => Expr::NewStruct {
+            name: name.clone(),
+            args: args.iter().map(|a| subst_vars(a, renames)).collect(),
+        },
+        Expr::GetField { target, field } => Expr::GetField {
+            target: Box::new(subst_vars(target, renames)),
+            field: field.clone(),
+        },
+        Expr::MakeEnum {
+            enum_name,
+            variant,
+            args,
+        } => Expr::MakeEnum {
+            enum_name: enum_name.clone(),
+            variant: variant.clone(),
+            args: args.iter().map(|a| subst_vars(a, renames)).collect(),
+        },
+        Expr::IsVariant { target, variant } => Expr::IsVariant {
+            target: Box::new(subst_vars(target, renames)),
+            variant: variant.clone(),
+        },
+        Expr::EnumTag { target } => Expr::EnumTag {
+            target: Box::new(subst_vars(target, renames)),
+        },
         literal => literal.clone(),
     }
 }

@@ -304,4 +304,61 @@ mod tests {
         assert_eq!(res.arena_bytes_used, 24);
         assert!(res.fuel_consumed > 0);
     }
+
+    #[test]
+    fn emits_and_executes_unit_and_payload_enums_with_match_and_break() {
+        // 1. Unit-only enum: zero memory pages, 0 arena bytes
+        let unit_mod = parse_module(
+            "(module unit_enum_demo
+               (enum Phase (variant Init) (variant Run) (variant Done))
+               (fn step_until_done
+                 (params (val start Phase))
+                 (eff)
+                 (ret i64)
+                 (body
+                   (let_mut cur start)
+                   (let_mut steps 0)
+                   (while (not (is cur Done))
+                     (match cur
+                       (case (Init) (set cur (make Phase Run)))
+                       (case (Run) (set cur (make Phase Done)))
+                       (case (Done) (break)))
+                     (set steps (add steps 1)))
+                   (ret (add (mul steps 10) (tag cur))))))",
+        )
+        .expect("parse unit_enum_demo");
+        let unit_wasm = emit_wasm(&unit_mod).expect("emit unit enum wasm");
+        let r0 = run_wasm(&unit_wasm, "step_until_done", &[0], &RunConfig::default()).expect("run");
+        assert_eq!(r0.return_value.as_deref(), Some("22"));
+        assert_eq!(r0.arena_bytes_used, 0);
+
+        // 2. Multi-field payload enum
+        let pay_mod = parse_module(
+            "(module shape_demo
+               (enum Shape
+                 (variant Circle i64)
+                 (variant Rect i64 i64)
+                 (variant Empty))
+               (fn area_score
+                 (params (val kind i64) (val a i64) (val b i64))
+                 (eff alloc)
+                 (ret i64)
+                 (body
+                   (let_mut s (make Shape Empty))
+                   (if (eq kind 1) (then (set s (make Shape Circle a))))
+                   (if (eq kind 2) (then (set s (make Shape Rect a b))))
+                   (match s
+                     (case (Circle r) (ret (mul 3 (mul r r))))
+                     (case (Rect w h) (ret (mul w h)))
+                     (case (Empty) (ret 0))))))",
+        )
+        .expect("parse shape_demo");
+        let pay_wasm = emit_wasm(&pay_mod).expect("emit shape wasm");
+        let rc = run_wasm(&pay_wasm, "area_score", &[1, 4, 0], &RunConfig::default()).expect("c");
+        assert_eq!(rc.return_value.as_deref(), Some("48"));
+        let rr = run_wasm(&pay_wasm, "area_score", &[2, 6, 7], &RunConfig::default()).expect("r");
+        assert_eq!(rr.return_value.as_deref(), Some("42"));
+        let re = run_wasm(&pay_wasm, "area_score", &[0, 9, 9], &RunConfig::default()).expect("e");
+        assert_eq!(re.return_value.as_deref(), Some("0"));
+    }
 }

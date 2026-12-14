@@ -112,6 +112,25 @@ impl Checker {
             Expr::GetField { target, field } => {
                 self.check_get_field(target, field, ctx.func, ctx.span, ctx.pure_only, env)
             }
+            Expr::MakeEnum {
+                enum_name,
+                variant,
+                args,
+            } => self.check_make_enum(
+                enum_name,
+                variant,
+                args,
+                ctx.func,
+                ctx.span,
+                ctx.pure_only,
+                env,
+            ),
+            Expr::IsVariant { target, variant } => {
+                Some(self.check_is_variant(target, variant, ctx.func, ctx.span, ctx.pure_only, env))
+            }
+            Expr::EnumTag { target } => {
+                Some(self.check_enum_tag(target, ctx.func, ctx.span, ctx.pure_only, env))
+            }
         }
     }
 
@@ -373,7 +392,7 @@ impl Checker {
                 if mode == ParamMode::Mut
                     && env
                         .get(v)
-                        .is_some_and(|b| !b.can_mutate_buf && b.ty.is_resource())
+                        .is_some_and(|b| !b.can_mutate_buf && self.is_resource_type(&b.ty))
                 {
                     self.error(
                         "E0202",
@@ -383,7 +402,7 @@ impl Checker {
                         "require 'mut' or 'mv' on the caller's parameter",
                     );
                 }
-                if mode == ParamMode::Mv && expected_ty.is_resource() {
+                if mode == ParamMode::Mv && self.is_resource_type(expected_ty) {
                     to_move.push(v.clone());
                 }
             }

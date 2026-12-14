@@ -159,3 +159,93 @@ fn rejects_struct_ref_mutation_unknown_field_and_missing_alloc() {
     assert!(!r4.ok);
     assert!(r4.diagnostics.iter().any(|d| d.code == "E0202"));
 }
+
+#[test]
+fn checks_unit_and_payload_enums_exhaustiveness_and_ownership() {
+    let valid = parse_module(
+        "(module enum_ok
+           (enum Color (variant Red) (variant Green) (variant Blue))
+           (enum Res (variant Ok i64) (variant Err i64))
+           (fn code
+             (params (val c Color))
+             (eff)
+             (ret i64)
+             (body
+               (match c
+                 (case (Red) (ret 1))
+                 (case Green (ret 2))
+                 (case _ (ret 3)))))
+           (fn unwrap_or
+             (params (ref r Res) (val fallback i64))
+             (eff)
+             (ret i64)
+             (body
+               (match r
+                 (case (Ok v) (ret v))
+                 (case (Err _) (ret fallback)))))
+           (fn mk_ok
+             (params (val x i64))
+             (eff alloc)
+             (ret Res)
+             (body (ret (make Res Ok x)))))",
+    )
+    .expect("parse valid enum");
+    let ok = check_module(&valid);
+    assert!(ok.ok, "valid enum module failed: {ok:#?}");
+
+    // Non-exhaustive match -> E0111 listing missing variant
+    let non_exhaustive = parse_module(
+        "(module bad_match
+           (enum Color (variant Red) (variant Green) (variant Blue))
+           (fn f (params (val c Color)) (eff) (ret i64)
+             (body
+               (match c
+                 (case (Red) (ret 1))
+                 (case (Green) (ret 2))))))",
+    )
+    .expect("parse non-exhaustive");
+    let r1 = check_module(&non_exhaustive);
+    assert!(!r1.ok);
+    assert!(
+        r1.diagnostics
+            .iter()
+            .any(|d| d.code == "E0111" && d.message.contains("Blue")),
+        "expected E0111 missing Blue, got: {r1:#?}"
+    );
+
+    // Duplicate arm (E0112) + redundant wildcard (E0114) + unreachable after wildcard (E0113)
+    let dup_and_wild = parse_module(
+        "(module bad_arms
+           (enum Bin (variant A) (variant B))
+           (fn dup (params (val x Bin)) (eff) (ret i64)
+             (body (match x (case A (ret 1)) (case A (ret 2)) (case B (ret 3)))))
+           (fn red_wild (params (val x Bin)) (eff) (ret i64)
+             (body (match x (case A (ret 1)) (case B (ret 2)) (case _ (ret 0)))))
+           (fn after_wild (params (val x Bin)) (eff) (ret i64)
+             (body (match x (case _ (ret 0)) (case A (ret 1))))))",
+    )
+    .expect("parse dup/wild");
+    let r2 = check_module(&dup_and_wild);
+    assert!(!r2.ok);
+    assert!(r2.diagnostics.iter().any(|d| d.code == "E0112"));
+    assert!(r2.diagnostics.iter().any(|d| d.code == "E0114"));
+    assert!(r2.diagnostics.iter().any(|d| d.code == "E0113"));
+
+    // Payload enum without `alloc` -> E0301; mutating buf extracted from `ref` enum -> E0202
+    let bad_cap_and_ref = parse_module(
+        "(module bad_payload
+           (enum MaybeBuf (variant Some buf) (variant None))
+           (fn mk (params (mv b buf)) (eff) (ret MaybeBuf)
+             (body (ret (make MaybeBuf Some b))))
+           (fn mutate_ref (params (ref m MaybeBuf)) (eff) (ret unit)
+             (body
+               (match m
+                 (case (Some b) (store b 0 99) (ret unit))
+                 (case (None) (ret unit))))))",
+    )
+    .expect("parse bad_payload");
+    let r3 = check_module(&bad_cap_and_ref);
+    assert!(!r3.ok);
+    assert!(r3.diagnostics.iter().any(|d| d.code == "E0301"));
+    assert!(r3.diagnostics.iter().any(|d| d.code == "E0202"));
+}

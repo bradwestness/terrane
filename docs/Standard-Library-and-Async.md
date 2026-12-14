@@ -11,10 +11,10 @@ Every `std/` module is a normal namespaced Terrane component (`.trnspec.md` + `.
 | Tier | Namespaces | Allowed Effects (`eff`) | Capabilities & Guarantees |
 | :--- | :--- | :--- | :--- |
 | **Tier 0 — Core** *(Shipped)* | `std/core/*` (`hash`, `utf8`, `slice`, `fmt`) | `(eff)` *(pure)* | Zero heap allocation, zero I/O, 100% Z3 bounds-proved (`0 B` arena). Works identically in bare-metal AOT, Wasmtime, and browsers. |
-| **Tier 1 — Alloc** *(Shipped)* | `std/alloc/*` (`byte_buf`, `leb128`, `vec`, `map`) | `(eff alloc)` | Hardened Rust-like growable arena containers & codecs (`ByteBuf`, `VecI64`, `MapI64`). Zero ambient OS authority, 100% deterministic. |
+| **Tier 1 — Alloc** *(Shipped)* | `std/alloc/*` (`byte_buf`, `leb128`, `vec`, `map`, `result`) | `(eff alloc)` | Hardened Rust-like growable arena containers, tagged `OptionI64`/`ResultI64` & codecs (`ByteBuf`, `VecI64`, `MapI64`). Zero ambient OS authority, 100% deterministic. |
 | **Tier 2 — Host** *(Shipped + Expanding)* | `std/io/console`, `std/time/clock`, `std/rand/prng` *(shipped)*; `std/fs`, `std/net`, `std/http` *(next)* | `(eff io)`, `(eff clock)`, `(eff rng)`, `(eff alloc)`, `(eff async)` | Thin, capability-gated virtualized host plates (and WASI 0.2/0.3 wrappers) ready for deterministic simulation testing with zero bytecode rewriting. |
 
-All tiers are bundled under the **`std` meta-plate** (`specs/std/_plate.trnspec.md`, **11/11 modules, 240/240 Z3 proofs**), and consumers narrow access via **static capability attenuation** (`- std (allow: none)` exposes only `std/core`; `- std (allow: alloc)` adds `std/alloc`; `- std (allow: alloc, io, clock, rng)` unlocks host plates).
+All tiers are bundled under the **`std` meta-plate** (`specs/std/_plate.trnspec.md`, **12/12 terranes, 250/250 Z3 proofs**), and consumers narrow access via **static capability attenuation** (`- std (allow: none)` exposes only `std/core`; `- std (allow: alloc)` adds `std/alloc`; `- std (allow: alloc, io, clock, rng)` unlocks host plates).
 
 ### Why Stratified Beats a Monolithic BCL
 1. **Least-privilege by construction:** Importing `std/core/utf8` or `std/alloc/json` cannot silently pull in filesystem or network authority. A directory's `_policy.trnspec.md` (e.g., `Only: alloc`) statically forbids any module in that subtree from linking Tier-2 host capabilities.

@@ -4,6 +4,7 @@
 
 mod bridge;
 mod emit;
+mod enum_emit;
 mod fn_emit;
 mod mem_emit;
 mod ops_emit;

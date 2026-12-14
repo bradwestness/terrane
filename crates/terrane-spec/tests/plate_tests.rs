@@ -37,7 +37,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
         plate1.includes,
         vec!["std/core", "std/alloc", "std/io", "std/time", "std/rand"]
     );
-    assert_eq!(plate1.members.len(), 11);
+    assert_eq!(plate1.members.len(), 12);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -48,7 +48,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 11);
+    assert_eq!(report.specs_checked, 12);
     assert!(report.policies_loaded >= 6);
 }
 
@@ -340,4 +340,36 @@ fn transitive_plate_dep_resolves_std_io_to_std_core_automatically() {
             .contains("not provided by any declared dependency plate")),
         "expected undeclared dependency error, got: {err:#?}"
     );
+}
+
+#[test]
+fn links_and_executes_std_alloc_result_enums_across_plates() {
+    let cfg = repo_verify_cfg();
+    let spec = parse_spec(
+        "# div_client\n\
+         ## Permissions\n\
+         - Only: alloc\n\
+         ## Dependencies\n\
+         - `std/alloc` (allow: alloc)\n\
+         ## `safe_ratio(a: int, b: int, fallback: int) -> int`\n",
+    )
+    .expect("parse spec");
+    let module = parse_module(
+        "(module div_client
+           (fn safe_ratio (params (val a i64) (val b i64) (val fallback i64)) (eff alloc) (ret i64)
+             (body
+               (let r (call std/alloc/result::checked_div a b))
+               (ret (call std/alloc/result::result_unwrap_or r fallback)))))",
+    )
+    .expect("parse module");
+
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    assert!(report.passed, "div_client verify failed: {report:#?}");
+
+    let linked = resolve_and_link(&spec, &module, &cfg.plate_search_roots).expect("link");
+    let wasm = emit_wasm(&linked.module).expect("emit");
+    let ok = run_wasm(&wasm, "safe_ratio", &[42, 6, -1], &RunConfig::default()).expect("ok");
+    assert_eq!(ok.return_value.as_deref(), Some("7"));
+    let fb = run_wasm(&wasm, "safe_ratio", &[42, 0, -99], &RunConfig::default()).expect("fb");
+    assert_eq!(fb.return_value.as_deref(), Some("-99"));
 }

@@ -45,17 +45,46 @@ pub(crate) fn collect_structs(
 
 impl Checker {
     pub(crate) fn check_type_exists(&mut self, ty: &Type, func_name: &str, span: Span) {
-        if let Type::Struct(name) = ty
+        if let Type::Named(name) = ty
             && !self.structs.contains_key(name)
+            && !self.enums.contains_key(name)
         {
             self.error(
                 "E0106",
                 func_name,
                 span,
-                format!("unknown struct type '{name}'"),
-                "declare `(struct Name (field ...))` at module scope",
+                format!("unknown type '{name}'"),
+                "declare `(struct Name ...)` or `(enum Name ...)` at module scope",
             );
         }
+    }
+
+    pub(crate) fn check_store_stmt(
+        &mut self,
+        (buf, index, value): (&Expr, &Expr, &Expr),
+        buf_ty: &Type,
+        span: Span,
+        func: &Function,
+        env: &mut BTreeMap<String, Binding>,
+    ) {
+        if let Expr::Var(name) = buf
+            && let Some(binding) = env.get(name)
+            && !binding.can_mutate_buf
+        {
+            self.error(
+                "E0202",
+                &func.name,
+                span,
+                format!("cannot mutate shared 'ref' buffer '{name}'"),
+                "change parameter mode to (mut ...) or (mv ...) to store into this buffer",
+            );
+        }
+        let b_ty = self.check_expr(buf, Some(buf_ty.clone()), func, span, env, false);
+        self.expect_type(b_ty, buf_ty, func, span, "store buffer");
+        let i_ty = self.check_expr(index, Some(Type::I64), func, span, env, false);
+        self.expect_type(i_ty, &Type::I64, func, span, "store index");
+        let v_ty = self.check_expr(value, Some(Type::I64), func, span, env, false);
+        self.expect_type(v_ty, &Type::I64, func, span, "store value");
     }
 
     pub(crate) fn check_copy_bytes_stmt(
@@ -186,7 +215,7 @@ impl Checker {
                 &format!("field '{fname}' of '{name}'"),
             );
         }
-        Some(Type::Struct(name.to_owned()))
+        Some(Type::Named(name.to_owned()))
     }
 
     pub(crate) fn check_get_field(
@@ -210,7 +239,7 @@ impl Checker {
         span: Span,
     ) -> Option<Type> {
         let got = tgt_ty?;
-        let Type::Struct(sname) = got else {
+        let Type::Named(sname) = got else {
             self.error(
                 "E0102",
                 &func.name,

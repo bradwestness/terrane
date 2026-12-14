@@ -301,12 +301,12 @@ fn parse_md_type(raw: &str, line_no: usize) -> Result<Type, SpecParseError> {
         "buf" => Ok(Type::Buf),
         "bytes" => Ok(Type::Bytes),
         other if is_valid_ident(other) && other.as_bytes()[0].is_ascii_uppercase() => {
-            Ok(Type::Struct(other.to_owned()))
+            Ok(Type::Named(other.to_owned()))
         }
         other => Err(md_err(
             line_no,
             format!(
-                "unknown type '{other}'; expected int/i64/i32/f64/bool/unit/buf/bytes or Struct"
+                "unknown type '{other}'; expected int/i64/i32/f64/bool/unit/buf/bytes or Struct/Enum"
             ),
         )),
     }
