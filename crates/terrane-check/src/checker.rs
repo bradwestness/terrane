@@ -1,0 +1,420 @@
+//! Module, function, and statement checking (types, ownership/borrowing, and control flow).
+
+use crate::diag::{CheckReport, Diagnostic, HoleReport, Severity};
+use std::collections::{BTreeMap, BTreeSet};
+use terrane_ir::{Effect, Expr, Function, Module, ParamMode, Span, Stmt, Type};
+
+#[derive(Debug, Clone)]
+pub(crate) struct Binding {
+    pub(crate) ty: Type,
+    pub(crate) mutable: bool,
+    pub(crate) can_mutate_buf: bool,
+    pub(crate) moved: bool,
+}
+
+pub(crate) struct FnSig {
+    pub(crate) params: Vec<(ParamMode, Type)>,
+    pub(crate) effects: BTreeSet<Effect>,
+    pub(crate) ret: Type,
+}
+
+pub(crate) struct Checker {
+    pub(crate) sigs: BTreeMap<String, FnSig>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+    pub(crate) holes: Vec<HoleReport>,
+}
+
+/// Checks every function in `module` for type safety, ownership/aliasing discipline,
+/// capability/effect confinement, and return-path completeness.
+#[must_use]
+pub fn check_module(module: &Module) -> CheckReport {
+    let mut sigs = BTreeMap::new();
+    let mut diagnostics = Vec::new();
+
+    for func in &module.functions {
+        if sigs.contains_key(&func.name) {
+            diagnostics.push(Diagnostic {
+                code: "E0001".to_owned(),
+                severity: Severity::Error,
+                function: func.name.clone(),
+                span: func.span,
+                message: format!("duplicate function definition '{}'", func.name),
+                help: "rename or remove the duplicate function".to_owned(),
+            });
+            continue;
+        }
+        sigs.insert(
+            func.name.clone(),
+            FnSig {
+                params: func.params.iter().map(|p| (p.mode, p.ty)).collect(),
+                effects: func.effects.clone(),
+                ret: func.ret,
+            },
+        );
+    }
+
+    let mut checker = Checker {
+        sigs,
+        diagnostics,
+        holes: Vec::new(),
+    };
+
+    for func in &module.functions {
+        checker.check_function(func);
+    }
+
+    let ok = checker
+        .diagnostics
+        .iter()
+        .all(|d| d.severity != Severity::Error)
+        && checker.holes.is_empty();
+
+    CheckReport {
+        module: module.name.clone(),
+        ok,
+        diagnostics: checker.diagnostics,
+        holes: checker.holes,
+    }
+}
+
+impl Checker {
+    pub(crate) fn error(&mut self, code: &str, func: &str, span: Span, msg: String, help: &str) {
+        self.diagnostics.push(Diagnostic {
+            code: code.to_owned(),
+            severity: Severity::Error,
+            function: func.to_owned(),
+            span,
+            message: msg,
+            help: help.to_owned(),
+        });
+    }
+
+    pub(crate) fn expect_type(
+        &mut self,
+        actual: Option<Type>,
+        expected: Type,
+        func: &Function,
+        span: Span,
+        ctx: &str,
+    ) {
+        if let Some(got) = actual
+            && got != expected
+        {
+            self.error(
+                "E0102",
+                &func.name,
+                span,
+                format!("{ctx} type mismatch: expected '{expected}', got '{got}'"),
+                &format!("provide an expression of type '{expected}'"),
+            );
+        }
+    }
+
+    fn check_function(&mut self, func: &Function) {
+        let mut env = BTreeMap::new();
+        for p in &func.params {
+            if p.ty.is_resource() && p.mode == ParamMode::Val {
+                self.error(
+                    "E0200",
+                    &func.name,
+                    func.span,
+                    format!(
+                        "resource param '{}' of type '{}' cannot use mode 'val'",
+                        p.name, p.ty
+                    ),
+                    "use mode 'mv', 'mut', or 'ref' for buffer parameters",
+                );
+            }
+            if env.contains_key(&p.name) {
+                self.error(
+                    "E0002",
+                    &func.name,
+                    func.span,
+                    format!("duplicate parameter '{}'", p.name),
+                    "give every parameter a distinct name",
+                );
+            }
+            env.insert(
+                p.name.clone(),
+                Binding {
+                    ty: p.ty,
+                    mutable: p.mode == ParamMode::Mut,
+                    can_mutate_buf: matches!(p.mode, ParamMode::Mv | ParamMode::Mut),
+                    moved: false,
+                },
+            );
+        }
+
+        for req in &func.requires {
+            let mut contract_env = env.clone();
+            let ty = self.check_expr(
+                req,
+                Some(Type::Bool),
+                func,
+                func.span,
+                &mut contract_env,
+                true,
+            );
+            self.expect_type(ty, Type::Bool, func, func.span, "precondition (req)");
+        }
+
+        for ens in &func.ensures {
+            let mut contract_env = env.clone();
+            contract_env.insert(
+                "result".to_owned(),
+                Binding {
+                    ty: func.ret,
+                    mutable: false,
+                    can_mutate_buf: false,
+                    moved: false,
+                },
+            );
+            let ty = self.check_expr(
+                ens,
+                Some(Type::Bool),
+                func,
+                func.span,
+                &mut contract_env,
+                true,
+            );
+            self.expect_type(ty, Type::Bool, func, func.span, "postcondition (ens)");
+        }
+
+        let returns = self.check_block(&func.body, func, &mut env);
+        if !returns && func.ret != Type::Unit {
+            self.error(
+                "E0109",
+                &func.name,
+                func.span,
+                format!(
+                    "function '{}' may exit without returning '{}'",
+                    func.name, func.ret
+                ),
+                "add an explicit (ret <expr>) on every control-flow path",
+            );
+        }
+    }
+
+    fn check_block(
+        &mut self,
+        stmts: &[Stmt],
+        func: &Function,
+        env: &mut BTreeMap<String, Binding>,
+    ) -> bool {
+        let mut always_returns = false;
+        for stmt in stmts {
+            if self.check_stmt(stmt, func, env) {
+                always_returns = true;
+            }
+        }
+        always_returns
+    }
+
+    fn check_stmt(
+        &mut self,
+        stmt: &Stmt,
+        func: &Function,
+        env: &mut BTreeMap<String, Binding>,
+    ) -> bool {
+        match stmt {
+            Stmt::Let { name, value, span } => {
+                if let Some(ty) = self.check_expr(value, None, func, *span, env, false) {
+                    env.insert(
+                        name.clone(),
+                        Binding {
+                            ty,
+                            mutable: false,
+                            can_mutate_buf: true,
+                            moved: false,
+                        },
+                    );
+                }
+                false
+            }
+            Stmt::LetMut { name, value, span } => {
+                if let Some(ty) = self.check_expr(value, None, func, *span, env, false) {
+                    env.insert(
+                        name.clone(),
+                        Binding {
+                            ty,
+                            mutable: true,
+                            can_mutate_buf: true,
+                            moved: false,
+                        },
+                    );
+                }
+                false
+            }
+            Stmt::Set { name, value, span } => {
+                self.check_set_stmt(name, value, *span, func, env);
+                false
+            }
+            Stmt::Store {
+                buf,
+                index,
+                value,
+                span,
+            } => {
+                self.check_store_stmt(buf, index, value, *span, func, env);
+                false
+            }
+            Stmt::If {
+                cond,
+                then_branch,
+                else_branch,
+                span,
+            } => self.check_if_stmt(cond, then_branch, else_branch, *span, func, env),
+            Stmt::While {
+                invariants,
+                cond,
+                body,
+                span,
+            } => {
+                self.check_while_stmt(invariants, cond, body, *span, func, env);
+                false
+            }
+            Stmt::Assert { pred, span } => {
+                let ty = self.check_expr(pred, Some(Type::Bool), func, *span, env, true);
+                self.expect_type(ty, Type::Bool, func, *span, "assertion (assert)");
+                false
+            }
+            Stmt::Expr { expr, span } => {
+                let _ = self.check_expr(expr, None, func, *span, env, false);
+                false
+            }
+            Stmt::Ret { value, span } => {
+                let ty = self.check_expr(value, Some(func.ret), func, *span, env, false);
+                self.expect_type(ty, func.ret, func, *span, "return value");
+                true
+            }
+        }
+    }
+
+    fn check_set_stmt(
+        &mut self,
+        name: &str,
+        value: &Expr,
+        span: Span,
+        func: &Function,
+        env: &mut BTreeMap<String, Binding>,
+    ) {
+        let Some(existing) = env.get(name).cloned() else {
+            self.error(
+                "E0101",
+                &func.name,
+                span,
+                format!("cannot assign to undefined variable '{name}'"),
+                "declare it first with (let_mut ...) or a (mut ...) parameter",
+            );
+            return;
+        };
+        if !existing.mutable {
+            self.error(
+                "E0203",
+                &func.name,
+                span,
+                format!("cannot reassign immutable binding '{name}'"),
+                "use (let_mut ...) for mutable locals or (mut ...) for mutable parameters",
+            );
+        }
+        let val_ty = self.check_expr(value, Some(existing.ty), func, span, env, false);
+        self.expect_type(
+            val_ty,
+            existing.ty,
+            func,
+            span,
+            &format!("assignment to '{name}'"),
+        );
+        if let Some(binding) = env.get_mut(name) {
+            binding.moved = false;
+        }
+    }
+
+    fn check_store_stmt(
+        &mut self,
+        buf: &Expr,
+        index: &Expr,
+        value: &Expr,
+        span: Span,
+        func: &Function,
+        env: &mut BTreeMap<String, Binding>,
+    ) {
+        if let Expr::Var(name) = buf
+            && let Some(binding) = env.get(name)
+            && !binding.can_mutate_buf
+        {
+            self.error(
+                "E0202",
+                &func.name,
+                span,
+                format!("cannot mutate shared 'ref' buffer '{name}'"),
+                "change parameter mode to (mut ...) or (mv ...) to store into this buffer",
+            );
+        }
+        let b_ty = self.check_expr(buf, Some(Type::Buf), func, span, env, false);
+        self.expect_type(b_ty, Type::Buf, func, span, "store buffer");
+        let i_ty = self.check_expr(index, Some(Type::I64), func, span, env, false);
+        self.expect_type(i_ty, Type::I64, func, span, "store index");
+        let v_ty = self.check_expr(value, Some(Type::I64), func, span, env, false);
+        self.expect_type(v_ty, Type::I64, func, span, "store value");
+    }
+
+    fn check_if_stmt(
+        &mut self,
+        cond: &Expr,
+        then_branch: &[Stmt],
+        else_branch: &[Stmt],
+        span: Span,
+        func: &Function,
+        env: &mut BTreeMap<String, Binding>,
+    ) -> bool {
+        let c_ty = self.check_expr(cond, Some(Type::Bool), func, span, env, false);
+        self.expect_type(c_ty, Type::Bool, func, span, "if condition");
+
+        let mut then_env = env.clone();
+        let mut else_env = env.clone();
+        let then_ret = self.check_block(then_branch, func, &mut then_env);
+        let else_ret = self.check_block(else_branch, func, &mut else_env);
+
+        for (name, binding) in env.iter_mut() {
+            let moved_then = !then_ret && then_env.get(name).is_some_and(|b| b.moved);
+            let moved_else = !else_ret && else_env.get(name).is_some_and(|b| b.moved);
+            if moved_then || moved_else {
+                binding.moved = true;
+            }
+        }
+        then_ret && else_ret
+    }
+
+    fn check_while_stmt(
+        &mut self,
+        invariants: &[Expr],
+        cond: &Expr,
+        body: &[Stmt],
+        span: Span,
+        func: &Function,
+        env: &mut BTreeMap<String, Binding>,
+    ) {
+        for inv in invariants {
+            let mut inv_env = env.clone();
+            let ty = self.check_expr(inv, Some(Type::Bool), func, span, &mut inv_env, true);
+            self.expect_type(ty, Type::Bool, func, span, "while invariant (inv)");
+        }
+        let c_ty = self.check_expr(cond, Some(Type::Bool), func, span, env, false);
+        self.expect_type(c_ty, Type::Bool, func, span, "while condition");
+        let mut body_env = env.clone();
+        let _ = self.check_block(body, func, &mut body_env);
+        for (name, binding) in env.iter_mut() {
+            if body_env.get(name).is_some_and(|b| b.moved) {
+                self.error(
+                    "E0205",
+                    &func.name,
+                    span,
+                    format!("resource '{name}' moved inside while loop body"),
+                    "borrow with (mut ...) / (ref ...) or re-allocate inside the loop",
+                );
+                binding.moved = true;
+            }
+        }
+    }
+}

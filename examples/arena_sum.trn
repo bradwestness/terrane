@@ -1,0 +1,26 @@
+; Region-allocated linear memory arena with Z3-verified bounds and loop invariant.
+(module arena_sum
+  (fn fill_and_sum
+    (params (val n i64))
+    (eff alloc)
+    (req (and (ge n 0) (le n 1024)))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let buf (alloc n))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (lt i n)
+        (store buf i (add i 1))
+        (set i (add i 1)))
+      (let_mut j 0)
+      (let_mut total 0)
+      (while
+        (inv (and (ge j 0) (le j n) (ge total 0)))
+        (lt j n)
+        (let elem (load buf j))
+        (if (gt elem 0)
+          (then (set total (add total elem))))
+        (set j (add j 1)))
+      (ret total))))

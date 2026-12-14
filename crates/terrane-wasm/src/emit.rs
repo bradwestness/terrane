@@ -1,0 +1,277 @@
+//! Module-level WebAssembly section layout, least-privilege imports, and `wasmparser` validation.
+
+use crate::fn_emit::emit_function;
+use std::collections::{BTreeMap, BTreeSet};
+use terrane_ir::{Expr, HostOp, Module, Stmt, Type};
+use thiserror::Error;
+use wasm_encoder::{
+    CodeSection, ConstExpr, EntityType, ExportKind, ExportSection, FunctionSection, GlobalSection,
+    GlobalType, ImportSection, MemorySection, MemoryType, Module as WasmModule, TypeSection,
+    ValType,
+};
+
+/// Errors encountered during WebAssembly emission or validation.
+#[derive(Debug, Error)]
+pub enum EmitError {
+    /// Function contains an unresolved typed hole.
+    #[error("cannot emit Wasm for function '{function}' containing unresolved hole '?{hole}'")]
+    UnresolvedHole {
+        /// Function name.
+        function: String,
+        /// Hole name.
+        hole: String,
+    },
+    /// Unknown symbol referenced during lowering.
+    #[error("unknown symbol '{name}' in function '{function}'")]
+    UnknownSymbol {
+        /// Function name.
+        function: String,
+        /// Missing local or callee name.
+        name: String,
+    },
+    /// Emitted bytes failed `wasmparser` validation (internal compiler bug).
+    #[error("emitted WebAssembly failed validation: {0}")]
+    ValidationFailed(String),
+}
+
+pub(crate) struct ModuleEmitCtx {
+    pub(crate) host_indices: BTreeMap<HostOp, u32>,
+    pub(crate) fn_indices: BTreeMap<String, u32>,
+    pub(crate) fn_types: BTreeMap<String, Type>,
+}
+
+pub(crate) const fn val_type(ty: Type) -> Option<ValType> {
+    match ty {
+        Type::I32 | Type::Bool => Some(ValType::I32),
+        Type::I64 | Type::Buf => Some(ValType::I64),
+        Type::F64 => Some(ValType::F64),
+        Type::Unit => None,
+    }
+}
+
+/// Emits a validated standard WebAssembly binary (`.wasm`) for `module`.
+pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
+    let used_hosts = collect_used_hosts(module);
+    let uses_mem = module_uses_memory(module);
+
+    let mut wasm = WasmModule::new();
+    let mut types = TypeSection::new();
+    let mut imports = ImportSection::new();
+    let mut funcs = FunctionSection::new();
+    let mut exports = ExportSection::new();
+    let mut code = CodeSection::new();
+
+    let mut host_indices: BTreeMap<HostOp, u32> = BTreeMap::new();
+    let mut type_idx = 0u32;
+    let mut func_idx = 0u32;
+
+    for &op in &used_hosts {
+        let params: Vec<ValType> = op
+            .param_types()
+            .iter()
+            .filter_map(|&t| val_type(t))
+            .collect();
+        let results: Vec<ValType> = val_type(op.return_type()).into_iter().collect();
+        types.ty().function(params, results);
+        imports.import("env", op.canonical_name(), EntityType::Function(type_idx));
+        host_indices.insert(op, func_idx);
+        type_idx += 1;
+        func_idx += 1;
+    }
+
+    let mut fn_indices: BTreeMap<String, u32> = BTreeMap::new();
+    let mut fn_types: BTreeMap<String, Type> = BTreeMap::new();
+    for func in &module.functions {
+        let params: Vec<ValType> = func.params.iter().filter_map(|p| val_type(p.ty)).collect();
+        let results: Vec<ValType> = val_type(func.ret).into_iter().collect();
+        types.ty().function(params, results);
+        funcs.function(type_idx);
+        exports.export(&func.name, ExportKind::Func, func_idx);
+        fn_indices.insert(func.name.clone(), func_idx);
+        fn_types.insert(func.name.clone(), func.ret);
+        type_idx += 1;
+        func_idx += 1;
+    }
+
+    let ctx = ModuleEmitCtx {
+        host_indices,
+        fn_indices,
+        fn_types,
+    };
+
+    for func in &module.functions {
+        let wasm_fn = emit_function(func, &ctx)?;
+        code.function(&wasm_fn);
+    }
+
+    wasm.section(&types);
+    if !used_hosts.is_empty() {
+        wasm.section(&imports);
+    }
+    wasm.section(&funcs);
+
+    if uses_mem {
+        let mut memories = MemorySection::new();
+        memories.memory(MemoryType {
+            minimum: 16,
+            maximum: Some(256),
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+        wasm.section(&memories);
+
+        let mut globals = GlobalSection::new();
+        globals.global(
+            GlobalType {
+                val_type: ValType::I32,
+                mutable: true,
+                shared: false,
+            },
+            &ConstExpr::i32_const(16),
+        );
+        wasm.section(&globals);
+
+        exports.export("memory", ExportKind::Memory, 0);
+        exports.export("__terrane_heap_ptr", ExportKind::Global, 0);
+    }
+
+    wasm.section(&exports);
+    wasm.section(&code);
+
+    let bytes = wasm.finish();
+    wasmparser::Validator::new()
+        .validate_all(&bytes)
+        .map_err(|e| EmitError::ValidationFailed(e.to_string()))?;
+
+    Ok(bytes)
+}
+
+fn collect_used_hosts(module: &Module) -> BTreeSet<HostOp> {
+    let mut set = BTreeSet::new();
+    for f in &module.functions {
+        for s in &f.body {
+            scan_stmt_hosts(s, &mut set);
+        }
+    }
+    set
+}
+
+fn scan_stmt_hosts(stmt: &Stmt, out: &mut BTreeSet<HostOp>) {
+    match stmt {
+        Stmt::Let { value, .. }
+        | Stmt::LetMut { value, .. }
+        | Stmt::Set { value, .. }
+        | Stmt::Ret { value, .. } => scan_expr_hosts(value, out),
+        Stmt::Store {
+            buf, index, value, ..
+        } => {
+            scan_expr_hosts(buf, out);
+            scan_expr_hosts(index, out);
+            scan_expr_hosts(value, out);
+        }
+        Stmt::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            scan_expr_hosts(cond, out);
+            for s in then_branch {
+                scan_stmt_hosts(s, out);
+            }
+            for s in else_branch {
+                scan_stmt_hosts(s, out);
+            }
+        }
+        Stmt::While { cond, body, .. } => {
+            scan_expr_hosts(cond, out);
+            for s in body {
+                scan_stmt_hosts(s, out);
+            }
+        }
+        Stmt::Assert { .. } => {}
+        Stmt::Expr { expr, .. } => scan_expr_hosts(expr, out),
+    }
+}
+
+fn scan_expr_hosts(expr: &Expr, out: &mut BTreeSet<HostOp>) {
+    match expr {
+        Expr::Host { op, args } => {
+            out.insert(*op);
+            for a in args {
+                scan_expr_hosts(a, out);
+            }
+        }
+        Expr::Unary { arg, .. } | Expr::Alloc { count: arg } | Expr::BufLen { buf: arg } => {
+            scan_expr_hosts(arg, out);
+        }
+        Expr::Binary { lhs, rhs, .. }
+        | Expr::Load {
+            buf: lhs,
+            index: rhs,
+        } => {
+            scan_expr_hosts(lhs, out);
+            scan_expr_hosts(rhs, out);
+        }
+        Expr::Select {
+            cond,
+            then_val,
+            else_val,
+        } => {
+            scan_expr_hosts(cond, out);
+            scan_expr_hosts(then_val, out);
+            scan_expr_hosts(else_val, out);
+        }
+        Expr::Call { args, .. } => {
+            for a in args {
+                scan_expr_hosts(a, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn module_uses_memory(module: &Module) -> bool {
+    module.functions.iter().any(|f| {
+        f.params.iter().any(|p| p.ty == Type::Buf)
+            || f.ret == Type::Buf
+            || stmts_use_memory(&f.body)
+    })
+}
+
+fn stmts_use_memory(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::Store { .. } => true,
+        Stmt::Let { value, .. }
+        | Stmt::LetMut { value, .. }
+        | Stmt::Set { value, .. }
+        | Stmt::Ret { value, .. }
+        | Stmt::Expr { expr: value, .. } => expr_uses_memory(value),
+        Stmt::If {
+            cond,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            expr_uses_memory(cond) || stmts_use_memory(then_branch) || stmts_use_memory(else_branch)
+        }
+        Stmt::While { cond, body, .. } => expr_uses_memory(cond) || stmts_use_memory(body),
+        Stmt::Assert { .. } => false,
+    })
+}
+
+fn expr_uses_memory(expr: &Expr) -> bool {
+    match expr {
+        Expr::Alloc { .. } | Expr::Load { .. } | Expr::BufLen { .. } => true,
+        Expr::Unary { arg, .. } => expr_uses_memory(arg),
+        Expr::Binary { lhs, rhs, .. } => expr_uses_memory(lhs) || expr_uses_memory(rhs),
+        Expr::Select {
+            cond,
+            then_val,
+            else_val,
+        } => expr_uses_memory(cond) || expr_uses_memory(then_val) || expr_uses_memory(else_val),
+        Expr::Call { args, .. } | Expr::Host { args, .. } => args.iter().any(expr_uses_memory),
+        _ => false,
+    }
+}

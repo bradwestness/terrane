@@ -1,0 +1,204 @@
+//! Expression parser for Terrane prefix S-expressions.
+
+use crate::ast::{BinOp, Expr, HostOp, Span, UnOp};
+use crate::parser::{ParseError, expect_atom_str, expect_ident, syntax_err};
+use crate::sexpr::SExpr;
+
+pub(crate) fn parse_expr(sexpr: &SExpr) -> Result<Expr, ParseError> {
+    match sexpr {
+        SExpr::Atom(text, _) => Ok(parse_atom_expr(text)),
+        SExpr::List(items, span) => parse_list_expr(items, *span),
+    }
+}
+
+fn parse_atom_expr(text: &str) -> Expr {
+    if text == "true" {
+        return Expr::Bool(true);
+    }
+    if text == "false" {
+        return Expr::Bool(false);
+    }
+    if text == "unit" {
+        return Expr::Unit;
+    }
+    if let Some(hole) = text.strip_prefix('?') {
+        return Expr::Hole(hole.to_owned());
+    }
+    if let Ok(v) = text.parse::<i64>() {
+        return Expr::Int(v);
+    }
+    if text.contains('.')
+        && let Ok(v) = text.parse::<f64>()
+    {
+        return Expr::Float(v);
+    }
+    Expr::Var(text.to_owned())
+}
+
+fn parse_list_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    let head = expect_atom_str(
+        items
+            .first()
+            .ok_or_else(|| syntax_err(span, "empty expression"))?,
+        "expression operator",
+    )?;
+    match head {
+        "i32" => {
+            if items.len() != 2 {
+                return Err(syntax_err(span, "(i32 <lit>) expects 1 arg"));
+            }
+            let raw = expect_atom_str(&items[1], "i32 literal")?;
+            let val = raw
+                .parse::<i32>()
+                .map_err(|_| syntax_err(items[1].span(), format!("invalid i32 literal '{raw}'")))?;
+            Ok(Expr::Int32(val))
+        }
+        "hole" => {
+            if items.len() != 2 {
+                return Err(syntax_err(span, "(hole ?name) expects 1 arg"));
+            }
+            let raw = expect_atom_str(&items[1], "hole name")?;
+            let name = raw.strip_prefix('?').unwrap_or(raw).to_owned();
+            Ok(Expr::Hole(name))
+        }
+        "not" => parse_unary(UnOp::Not, items, span),
+        "neg" => parse_unary(UnOp::Neg, items, span),
+        "and" => parse_variadic_binop(BinOp::And, items, span),
+        "or" => parse_variadic_binop(BinOp::Or, items, span),
+        "select" => {
+            if items.len() != 4 {
+                return Err(syntax_err(span, "(select <cond> <t> <f>) expects 3 args"));
+            }
+            Ok(Expr::Select {
+                cond: Box::new(parse_expr(&items[1])?),
+                then_val: Box::new(parse_expr(&items[2])?),
+                else_val: Box::new(parse_expr(&items[3])?),
+            })
+        }
+        "call" => {
+            if items.len() < 2 {
+                return Err(syntax_err(span, "(call <fn> args...) requires callee name"));
+            }
+            let callee = expect_ident(&items[1], "callee")?.to_owned();
+            let args = items[2..]
+                .iter()
+                .map(parse_expr)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Expr::Call { callee, args })
+        }
+        "host" => parse_host_expr(items, span),
+        "alloc" => {
+            if items.len() != 2 {
+                return Err(syntax_err(span, "(alloc <count>) expects 1 arg"));
+            }
+            Ok(Expr::Alloc {
+                count: Box::new(parse_expr(&items[1])?),
+            })
+        }
+        "load" => {
+            if items.len() != 3 {
+                return Err(syntax_err(span, "(load <buf> <idx>) expects 2 args"));
+            }
+            Ok(Expr::Load {
+                buf: Box::new(parse_expr(&items[1])?),
+                index: Box::new(parse_expr(&items[2])?),
+            })
+        }
+        "len" => {
+            if items.len() != 2 {
+                return Err(syntax_err(span, "(len <buf>) expects 1 arg"));
+            }
+            Ok(Expr::BufLen {
+                buf: Box::new(parse_expr(&items[1])?),
+            })
+        }
+        op => parse_binary(op, items, span),
+    }
+}
+
+fn parse_unary(op: UnOp, items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    if items.len() != 2 {
+        return Err(syntax_err(span, format!("({op} <arg>) expects 1 arg")));
+    }
+    Ok(Expr::Unary {
+        op,
+        arg: Box::new(parse_expr(&items[1])?),
+    })
+}
+
+fn parse_variadic_binop(op: BinOp, items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    if items.len() < 3 {
+        return Err(syntax_err(
+            span,
+            format!("({op} ...) expects at least 2 args"),
+        ));
+    }
+    let mut acc = parse_expr(&items[1])?;
+    for arg in &items[2..] {
+        acc = Expr::Binary {
+            op,
+            lhs: Box::new(acc),
+            rhs: Box::new(parse_expr(arg)?),
+        };
+    }
+    Ok(acc)
+}
+
+fn parse_binary(head: &str, items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    let op = match head {
+        "add" => BinOp::Add,
+        "sub" => BinOp::Sub,
+        "mul" => BinOp::Mul,
+        "div" => BinOp::Div,
+        "rem" => BinOp::Rem,
+        "eq" => BinOp::Eq,
+        "ne" => BinOp::Ne,
+        "lt" => BinOp::Lt,
+        "le" => BinOp::Le,
+        "gt" => BinOp::Gt,
+        "ge" => BinOp::Ge,
+        "implies" => BinOp::Implies,
+        other => {
+            return Err(syntax_err(
+                span,
+                format!("unknown expression operator '{other}'"),
+            ));
+        }
+    };
+    if items.len() != 3 {
+        return Err(syntax_err(
+            span,
+            format!("({op} <lhs> <rhs>) expects 2 args"),
+        ));
+    }
+    Ok(Expr::Binary {
+        op,
+        lhs: Box::new(parse_expr(&items[1])?),
+        rhs: Box::new(parse_expr(&items[2])?),
+    })
+}
+
+fn parse_host_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
+    if items.len() < 2 {
+        return Err(syntax_err(
+            span,
+            "(host <cap.op> args...) requires operation name",
+        ));
+    }
+    let op = match expect_atom_str(&items[1], "host op")? {
+        "io.write_i64" => HostOp::IoWriteI64,
+        "clock.now" => HostOp::ClockNow,
+        "rng.next_i64" => HostOp::RngNextI64,
+        other => {
+            return Err(syntax_err(
+                items[1].span(),
+                format!("unknown host op '{other}'"),
+            ));
+        }
+    };
+    let args = items[2..]
+        .iter()
+        .map(parse_expr)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Expr::Host { op, args })
+}

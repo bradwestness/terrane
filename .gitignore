@@ -1,0 +1,6 @@
+/target
+**/*.rs.bk
+*.cwasm
+*.wasm
+*.swp
+.DS_Store

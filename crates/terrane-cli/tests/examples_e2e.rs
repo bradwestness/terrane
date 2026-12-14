@@ -1,0 +1,81 @@
+//! End-to-end tests verifying all `examples/*.trn` modules parse, type/effect check,
+//! prove cleanly with Z3, emit valid Wasm + Cranelift AOT, and run deterministically.
+
+use std::fs;
+use std::path::PathBuf;
+use terrane_check::check_module;
+use terrane_ir::{GraphStore, parse_module};
+use terrane_smt::{Z3Config, prove_module};
+use terrane_wasm::{RunConfig, emit_wasm, precompile_aot, run_wasm};
+
+fn example_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name)
+}
+
+#[test]
+fn ring_math_example_checks_proves_and_runs() {
+    let src = fs::read_to_string(example_path("ring_math.trn")).expect("read example");
+    let m = parse_module(&src).expect("parse");
+    assert!(check_module(&m).ok);
+
+    let snap = GraphStore::from_module(&m).snapshot();
+    assert_eq!(snap.nodes.len(), 3);
+
+    let proof = prove_module(&m, &Z3Config::default()).expect("z3");
+    assert!(proof.all_proved);
+    assert_eq!(proof.proved, 6);
+
+    let wasm = emit_wasm(&m).expect("emit");
+    let res = run_wasm(&wasm, "clamp_add", &[7, 8, 10], &RunConfig::default()).expect("run");
+    assert_eq!(res.return_value.as_deref(), Some("10"));
+
+    let abs_res = run_wasm(&wasm, "abs_i64", &[-42], &RunConfig::default()).expect("run");
+    assert_eq!(abs_res.return_value.as_deref(), Some("42"));
+
+    let div_res = run_wasm(&wasm, "safe_div", &[17, 5], &RunConfig::default()).expect("run");
+    assert_eq!(div_res.return_value.as_deref(), Some("3"));
+}
+
+#[test]
+fn arena_sum_example_proves_bounds_and_runs_aot() {
+    let src = fs::read_to_string(example_path("arena_sum.trn")).expect("read example");
+    let m = parse_module(&src).expect("parse");
+    assert!(check_module(&m).ok);
+
+    let proof = prove_module(&m, &Z3Config::default()).expect("z3");
+    assert!(proof.all_proved);
+    assert_eq!(proof.proved, 8);
+
+    let wasm = emit_wasm(&m).expect("emit");
+    let aot = precompile_aot(&wasm).expect("aot");
+    assert!(aot.len() > 16);
+
+    let res = run_wasm(&wasm, "fill_and_sum", &[10], &RunConfig::default()).expect("run");
+    assert_eq!(res.return_value.as_deref(), Some("55"));
+    assert_eq!(res.arena_bytes_used, 80);
+}
+
+#[test]
+fn effect_logger_example_is_bit_deterministic_for_same_seed() {
+    let src = fs::read_to_string(example_path("effect_logger.trn")).expect("read example");
+    let m = parse_module(&src).expect("parse");
+    assert!(check_module(&m).ok);
+
+    let proof = prove_module(&m, &Z3Config::default()).expect("z3");
+    assert!(proof.all_proved);
+
+    let wasm = emit_wasm(&m).expect("emit");
+    let cfg = RunConfig {
+        seed: 42,
+        ..RunConfig::default()
+    };
+    let r1 = run_wasm(&wasm, "emit_sample", &[3], &cfg).expect("run 1");
+    let r2 = run_wasm(&wasm, "emit_sample", &[3], &cfg).expect("run 2");
+    assert_eq!(r1, r2);
+    assert_eq!(r1.return_value.as_deref(), Some("3"));
+    assert_eq!(r1.clock_reads, 3);
+    assert_eq!(r1.rng_draws, 3);
+    assert_eq!(r1.io_log.len(), 6);
+}

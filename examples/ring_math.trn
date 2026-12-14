@@ -1,0 +1,32 @@
+; Pure verified arithmetic contracts proved statically by Z3 and compiled to Wasm.
+(module ring_math
+  (fn clamp_add
+    (params (val a i64) (val b i64) (val max i64))
+    (eff)
+    (req (and (ge a 0) (ge b 0) (gt max 0) (le a max) (le b max)))
+    (ens (and (ge result 0) (le result max)))
+    (ret i64)
+    (body
+      (let sum (add a b))
+      (if (gt sum max)
+        (then (ret max))
+        (else (ret sum)))))
+
+  (fn abs_i64
+    (params (val x i64))
+    (eff)
+    (ens (and (ge result 0) (or (eq result x) (eq result (neg x)))))
+    (ret i64)
+    (body
+      (if (lt x 0)
+        (then (ret (neg x)))
+        (else (ret x)))))
+
+  (fn safe_div
+    (params (val num i64) (val den i64))
+    (eff)
+    (req (gt den 0))
+    (ens (eq (add (mul result den) (rem num den)) num))
+    (ret i64)
+    (body
+      (ret (div num den)))))

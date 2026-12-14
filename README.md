@@ -1,0 +1,69 @@
+# Terrane
+
+**Terrane** is an experimental, agent-first systems programming language built for AI coding agents, verified by SMT contracts, and compiled directly to WebAssembly and bare-metal AOT native code—with an explicit roadmap toward **component-by-component self-hosting**.
+
+> In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like self-hosting WebAssembly components docking into a minimal capability host.
+
+## Design Pillars
+
+- **Canonical Prefix SSA/ANF IR (`terrane-ir`):** Zero operator-precedence ambiguity, zero whitespace sensitivity, and deterministic **BLAKE3 content-addressed hashing** for every function node in a queryable semantic DAG.
+- **Explicit Ownership Modes, Regions & Capabilities (`terrane-check`):** No ambient authority, no hidden allocations, no implicit conversions. Functions declare explicit parameter modes (`val`, `mv`, `mut`, `ref`), arena regions (`@arena`), and capability effect rows (`(eff)`, `(eff io clock)`), with typed holes (`(hole ?name)`) and structured JSON diagnostics.
+- **SMT Proof-Carrying Contracts (`terrane-smt`):** First-class preconditions (`req`), postconditions (`ens`), and inline assertions (`assert`) lowered to SMT-LIB2 and verified by **Z3**, returning machine-actionable **JSON counterexamples** on failure.
+- **Direct Wasm Emission & Bare-Metal AOT Execution (`terrane-wasm`):** Compiles verified modules directly to validated `.wasm` binaries (zero GC, bump-allocated linear memory arenas), runs them inside an embedded **Wasmtime** deterministic sandbox with **instruction fuel profiling** and virtualized capabilities, and supports **Cranelift AOT precompilation** (`.cwasm`).
+- **Compiler-as-Oracle MCP Server (`terrane mcp`):** Exposes the content-addressed graph store, checker, Z3 prover, Wasm emitter, and deterministic runner over **JSON-RPC 2.0 stdio MCP** so AI coding agents can patch, verify, prove, and benchmark Terrane modules directly.
+
+## Quick Example
+
+```lisp
+(module ring_math
+  (fn clamp_add
+    (params (val a i64) (val b i64) (val max i64))
+    (eff)
+    (req (and (ge a 0) (ge b 0) (gt max 0) (le a max) (le b max)))
+    (ens (and (ge result 0) (le result max)))
+    (ret i64)
+    (body
+      (let sum (add a b))
+      (if (gt sum max)
+        (then (ret max))
+        (else (ret sum))))))
+```
+
+## Quick Start
+
+Requires Rust 1.97+ (edition 2024) and [`z3`](https://github.com/Z3Prover/z3) on `PATH` for `prove` (optional if only running `check`/`emit`/`run`).
+
+```bash
+# Type, ownership, region, and capability check (structured JSON with --json)
+cargo run -- check examples/ring_math.trn
+
+# Prove all req/ens/assert contracts with Z3 (returns counterexamples on failure)
+cargo run -- prove examples/ring_math.trn
+
+# Inspect content-addressed BLAKE3 semantic DAG
+cargo run -- graph examples/ring_math.trn
+
+# Compile to validated WebAssembly (.wasm) or Cranelift AOT (.cwasm)
+cargo run -- emit examples/ring_math.trn -o /tmp/ring_math.wasm
+cargo run -- emit examples/ring_math.trn -o /tmp/ring_math.cwasm --aot
+
+# Execute deterministically in Wasmtime with fuel & capability trace
+cargo run -- run examples/ring_math.trn --fn clamp_add --args 7,8,10
+
+# Start the JSON-RPC 2.0 stdio MCP compiler oracle for coding agents
+cargo run -- mcp
+```
+
+## Architecture
+
+| Crate | Role |
+| :--- | :--- |
+| [`terrane-ir`](crates/terrane-ir) | Canonical S-expr SSA/ANF AST, parser, canonical printer, BLAKE3 content-addressed graph store |
+| [`terrane-check`](crates/terrane-check) | Type, ownership mode (`val`/`mv`/`mut`/`ref`), region, and capability checker + typed holes |
+| [`terrane-smt`](crates/terrane-smt) | SMT-LIB2 verification-condition generator + Z3 solver bridge with JSON counterexamples |
+| [`terrane-wasm`](crates/terrane-wasm) | Direct `.wasm` binary encoder, `wasmparser` validation, embedded Wasmtime deterministic runner & AOT precompiler |
+| [`terrane-cli`](crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `graph`, `emit`, `run`, `mcp`) |
+
+## License
+
+MIT — see [LICENSE](LICENSE).

@@ -1,0 +1,16 @@
+//! Core IR, S-expression parser, canonical formatter, and BLAKE3 content-addressed
+//! semantic graph store for the **Terrane** agent-first systems language.
+
+pub mod ast;
+mod expr_parser;
+pub mod graph;
+pub mod parser;
+pub mod printer;
+pub mod sexpr;
+
+pub use ast::{
+    BinOp, Effect, Expr, Function, HostOp, Module, Param, ParamMode, Span, Stmt, Type, UnOp,
+};
+pub use graph::{GraphNode, GraphSnapshot, GraphStore, NodeHash, PatchSummary};
+pub use parser::{ParseError, parse_function, parse_module};
+pub use printer::{format_expr, format_function, format_module};

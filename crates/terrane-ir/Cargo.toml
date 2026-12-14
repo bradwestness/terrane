@@ -1,0 +1,15 @@
+[package]
+name = "terrane-ir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Canonical SSA/ANF IR, S-expr parser, canonical printer, and BLAKE3 content-addressed graph store for Terrane"
+
+[dependencies]
+blake3.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

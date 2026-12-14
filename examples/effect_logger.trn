@@ -1,0 +1,19 @@
+; Capability-gated deterministic host effects (clock, rng, io) with zero ambient authority.
+(module effect_logger
+  (fn emit_sample
+    (params (val count i64))
+    (eff clock rng io)
+    (req (ge count 0))
+    (ens (eq result count))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i count)))
+        (lt i count)
+        (let ts (host clock.now))
+        (let r (host rng.next_i64))
+        (do (host io.write_i64 ts))
+        (do (host io.write_i64 r))
+        (set i (add i 1)))
+      (ret i))))

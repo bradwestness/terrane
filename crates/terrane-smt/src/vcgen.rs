@@ -1,0 +1,340 @@
+//! Symbolic path-sensitive verification-condition generator for Terrane functions & statements.
+
+use crate::expr_smt::{sanitize_ident, smt_sort};
+use crate::solver::SmtQuery;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+use terrane_ir::{Expr, Function, Module, Span, Stmt, Type, format_expr};
+
+/// Generates all SMT proof obligations for every function in `module`.
+#[must_use]
+pub fn generate_module_queries(module: &Module) -> Vec<SmtQuery> {
+    let fns: BTreeMap<&str, &Function> = module
+        .functions
+        .iter()
+        .map(|f| (f.name.as_str(), f))
+        .collect();
+    let mut queries = Vec::new();
+    for func in &module.functions {
+        let mut ctx = VcContext::new(func, &fns);
+        ctx.verify_function(func);
+        queries.extend(ctx.queries);
+    }
+    queries
+}
+
+#[derive(Clone)]
+pub(crate) struct SymState {
+    pub(crate) env: BTreeMap<String, String>,
+    pub(crate) buf_lens: BTreeMap<String, String>,
+    pub(crate) assumptions: Vec<String>,
+}
+
+pub(crate) struct VcContext<'a> {
+    pub(crate) func: &'a Function,
+    pub(crate) fns: &'a BTreeMap<&'a str, &'a Function>,
+    pub(crate) decls: Vec<(String, &'static str)>,
+    pub(crate) witness_symbols: Vec<(String, String)>,
+    fresh_counter: usize,
+    pub(crate) queries: Vec<SmtQuery>,
+}
+
+impl<'a> VcContext<'a> {
+    fn new(func: &'a Function, fns: &'a BTreeMap<&'a str, &'a Function>) -> Self {
+        Self {
+            func,
+            fns,
+            decls: Vec::new(),
+            witness_symbols: Vec::new(),
+            fresh_counter: 0,
+            queries: Vec::new(),
+        }
+    }
+
+    pub(crate) fn fresh(&mut self, prefix: &str, sort: &'static str) -> String {
+        self.fresh_counter += 1;
+        let sym = format!("{prefix}_{}", self.fresh_counter);
+        self.decls.push((sym.clone(), sort));
+        sym
+    }
+
+    fn verify_function(&mut self, func: &Function) {
+        let mut state = SymState {
+            env: BTreeMap::new(),
+            buf_lens: BTreeMap::new(),
+            assumptions: Vec::new(),
+        };
+
+        for p in &func.params {
+            let smt_name = format!("p_{}", sanitize_ident(&p.name));
+            let sort = smt_sort(p.ty);
+            self.decls.push((smt_name.clone(), sort));
+            self.witness_symbols
+                .push((p.name.clone(), smt_name.clone()));
+            state.env.insert(p.name.clone(), smt_name.clone());
+            if p.ty == Type::Buf {
+                let len_sym = format!("len_{}", sanitize_ident(&p.name));
+                self.decls.push((len_sym.clone(), "Int"));
+                self.witness_symbols
+                    .push((format!("len({})", p.name), len_sym.clone()));
+                state.assumptions.push(format!("(>= {len_sym} 0)"));
+                state.buf_lens.insert(smt_name, len_sym);
+            }
+        }
+
+        for req in &func.requires {
+            let req_smt = self.encode_expr(req, &mut state, func.span, false);
+            state.assumptions.push(req_smt);
+        }
+
+        let _ = self.walk_block(&func.body, &mut state);
+    }
+
+    pub(crate) fn emit_obligation(
+        &mut self,
+        kind: &str,
+        desc: String,
+        span: Span,
+        state: &SymState,
+        goal: &str,
+    ) {
+        let mut script = String::from("(set-logic ALL)\n");
+        for (sym, sort) in &self.decls {
+            let _ = writeln!(script, "(declare-const {sym} {sort})");
+        }
+        for asm in &state.assumptions {
+            let _ = writeln!(script, "(assert {asm})");
+        }
+        let _ = writeln!(script, "(assert (not {goal}))");
+        script.push_str("(check-sat)\n");
+
+        self.queries.push(SmtQuery {
+            function: self.func.name.clone(),
+            kind: kind.to_owned(),
+            description: desc,
+            span,
+            script,
+            witness_symbols: self.witness_symbols.clone(),
+        });
+    }
+
+    pub(crate) fn emit_buf_bounds_check(
+        &mut self,
+        buf_smt: &str,
+        idx_smt: &str,
+        span: Span,
+        state: &SymState,
+        op: &str,
+    ) {
+        let len_smt = state
+            .buf_lens
+            .get(buf_smt)
+            .cloned()
+            .unwrap_or_else(|| "0".to_owned());
+        let goal = format!("(and (>= {idx_smt} 0) (< {idx_smt} {len_smt}))");
+        self.emit_obligation(
+            "buf_bounds",
+            format!("{op} index in bounds: 0 <= idx < len"),
+            span,
+            state,
+            &goal,
+        );
+    }
+
+    fn walk_block(&mut self, stmts: &[Stmt], state: &mut SymState) -> bool {
+        for stmt in stmts {
+            if self.walk_stmt(stmt, state) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn walk_stmt(&mut self, stmt: &Stmt, state: &mut SymState) -> bool {
+        match stmt {
+            Stmt::Let { name, value, span }
+            | Stmt::LetMut { name, value, span }
+            | Stmt::Set { name, value, span } => {
+                let smt_val = self.encode_expr(value, state, *span, true);
+                state.env.insert(name.clone(), smt_val);
+                false
+            }
+            Stmt::Store {
+                buf,
+                index,
+                value,
+                span,
+            } => {
+                let b_smt = self.encode_expr(buf, state, *span, true);
+                let i_smt = self.encode_expr(index, state, *span, true);
+                let _ = self.encode_expr(value, state, *span, true);
+                self.emit_buf_bounds_check(&b_smt, &i_smt, *span, state, "store");
+                false
+            }
+            Stmt::If {
+                cond,
+                then_branch,
+                else_branch,
+                span,
+            } => {
+                let c_smt = self.encode_expr(cond, state, *span, true);
+                let mut then_state = state.clone();
+                then_state.assumptions.push(c_smt.clone());
+                let then_ret = self.walk_block(then_branch, &mut then_state);
+
+                let mut else_state = state.clone();
+                else_state.assumptions.push(format!("(not {c_smt})"));
+                let else_ret = self.walk_block(else_branch, &mut else_state);
+
+                match (then_ret, else_ret) {
+                    (true, true) => true,
+                    (true, false) => {
+                        *state = else_state;
+                        false
+                    }
+                    (false, true) => {
+                        *state = then_state;
+                        false
+                    }
+                    (false, false) => {
+                        self.merge_states(state, &c_smt, &then_state, &else_state);
+                        false
+                    }
+                }
+            }
+            Stmt::While {
+                invariants,
+                cond,
+                body,
+                span,
+            } => {
+                self.verify_while(invariants, cond, body, *span, state);
+                false
+            }
+            Stmt::Assert { pred, span } => {
+                let p_smt = self.encode_expr(pred, state, *span, false);
+                self.emit_obligation(
+                    "assert",
+                    format!("assert {}", format_expr(pred)),
+                    *span,
+                    state,
+                    &p_smt,
+                );
+                state.assumptions.push(p_smt);
+                false
+            }
+            Stmt::Expr { expr, span } => {
+                let _ = self.encode_expr(expr, state, *span, true);
+                false
+            }
+            Stmt::Ret { value, span } => {
+                let ret_smt = self.encode_expr(value, state, *span, true);
+                let mut post_state = state.clone();
+                post_state.env.insert("result".to_owned(), ret_smt);
+                for ens in &self.func.ensures {
+                    let ens_smt = self.encode_expr(ens, &mut post_state, *span, false);
+                    self.emit_obligation(
+                        "postcondition",
+                        format!("ensures {}", format_expr(ens)),
+                        *span,
+                        &post_state,
+                        &ens_smt,
+                    );
+                }
+                true
+            }
+        }
+    }
+
+    fn verify_while(
+        &mut self,
+        invariants: &[Expr],
+        cond: &Expr,
+        body: &[Stmt],
+        span: Span,
+        state: &mut SymState,
+    ) {
+        for inv in invariants {
+            let inv_smt = self.encode_expr(inv, state, span, false);
+            self.emit_obligation(
+                "loop_invariant_entry",
+                format!("loop invariant on entry: {}", format_expr(inv)),
+                span,
+                state,
+                &inv_smt,
+            );
+        }
+
+        let mut mutated = BTreeSet::new();
+        collect_mutated_vars(body, &mut mutated);
+        let mut havoc_state = state.clone();
+        for var in &mutated {
+            let sym = self.fresh(&format!("loop_{}", sanitize_ident(var)), "Int");
+            havoc_state.env.insert(var.clone(), sym);
+        }
+        for inv in invariants {
+            let inv_smt = self.encode_expr(inv, &mut havoc_state, span, false);
+            havoc_state.assumptions.push(inv_smt);
+        }
+
+        let cond_smt = self.encode_expr(cond, &mut havoc_state, span, true);
+        let mut step_state = havoc_state.clone();
+        step_state.assumptions.push(cond_smt.clone());
+        let exited = self.walk_block(body, &mut step_state);
+        if !exited {
+            for inv in invariants {
+                let inv_post = self.encode_expr(inv, &mut step_state, span, false);
+                self.emit_obligation(
+                    "loop_invariant_preserved",
+                    format!("loop invariant preserved: {}", format_expr(inv)),
+                    span,
+                    &step_state,
+                    &inv_post,
+                );
+            }
+        }
+
+        *state = havoc_state;
+        state.assumptions.push(format!("(not {cond_smt})"));
+    }
+
+    fn merge_states(
+        &mut self,
+        base: &mut SymState,
+        cond_smt: &str,
+        then_state: &SymState,
+        else_state: &SymState,
+    ) {
+        let keys: Vec<String> = base.env.keys().cloned().collect();
+        for k in keys {
+            if let (Some(t), Some(e)) = (then_state.env.get(&k), else_state.env.get(&k))
+                && t != e
+            {
+                let merged = self.fresh(&format!("phi_{}", sanitize_ident(&k)), "Int");
+                base.assumptions
+                    .push(format!("(= {merged} (ite {cond_smt} {t} {e}))"));
+                base.env.insert(k, merged);
+            }
+        }
+    }
+}
+
+fn collect_mutated_vars(stmts: &[Stmt], out: &mut BTreeSet<String>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Set { name, .. } => {
+                out.insert(name.clone());
+            }
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_mutated_vars(then_branch, out);
+                collect_mutated_vars(else_branch, out);
+            }
+            Stmt::While { body, .. } => collect_mutated_vars(body, out),
+            _ => {}
+        }
+    }
+}

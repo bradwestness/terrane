@@ -1,0 +1,18 @@
+[package]
+name = "terrane-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Direct WebAssembly binary encoder, validator, and embedded Wasmtime AOT/fuel runner for Terrane"
+
+[dependencies]
+serde.workspace = true
+terrane-ir.workspace = true
+thiserror.workspace = true
+wasm-encoder.workspace = true
+wasmparser.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true

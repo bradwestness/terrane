@@ -1,0 +1,24 @@
+[package]
+name = "terrane-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "CLI and JSON-RPC 2.0 MCP compiler oracle server for the Terrane language"
+
+[[bin]]
+name = "terrane"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+terrane-check.workspace = true
+terrane-ir.workspace = true
+terrane-smt.workspace = true
+terrane-wasm.workspace = true
+
+[lints]
+workspace = true
