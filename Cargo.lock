@@ -932,6 +932,7 @@ dependencies = [
  "terrane-check",
  "terrane-ir",
  "terrane-smt",
+ "terrane-spec",
  "terrane-wasm",
 ]
 
@@ -950,6 +951,18 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "terrane-ir",
+ "thiserror",
+]
+
+[[package]]
+name = "terrane-spec"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "terrane-check",
+ "terrane-ir",
+ "terrane-smt",
+ "terrane-wasm",
  "thiserror",
 ]
 

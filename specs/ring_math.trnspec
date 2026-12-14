@@ -1,0 +1,37 @@
+spec ring_math v1 {
+  capabilities {
+    allow: []
+    deny: [io, clock, rng, alloc]
+  }
+
+  export fn clamp_add(a: i64, b: i64, max: i64) -> i64
+    requires a >= 0 && b >= 0 && max > 0 && a <= max && b <= max
+    ensures  result >= 0 && result <= max
+
+  export fn abs_i64(x: i64) -> i64
+    ensures result >= 0 && (result == x || result == -x)
+
+  export fn safe_div(num: i64, den: i64) -> i64
+    requires den > 0
+    ensures  result * den + num % den == num
+
+  budget {
+    max_wasm_bytes:  1024
+    max_arena_bytes: 0
+    max_fuel:        500
+  }
+
+  scenarios {
+    assert clamp_add(7, 8, 10) == 10
+    assert clamp_add(3, 4, 10) == 7
+    assert abs_i64(-42) == 42
+    assert safe_div(17, 5) == 3
+
+    property(seeds: 50) forall n in 0..=100 {
+      clamp_add(n, n, 100) == if n + n > 100 { 100 } else { n + n }
+    }
+    property(seeds: 50) forall x in -1000..=1000 {
+      abs_i64(x) == if x < 0 { -x } else { x }
+    }
+  }
+}

@@ -12,7 +12,10 @@ Guidance for AI agents and contributors working in this repository.
 - `crates/terrane-check/` — Type, ownership mode (`val`/`mv`/`mut`/`ref`), region, and effect/capability checker with typed-hole queries and structured JSON diagnostics.
 - `crates/terrane-smt/` — Verification-condition generator emitting SMT-LIB2 and invoking `z3` for formal contract proofs and minimal JSON counterexamples.
 - `crates/terrane-wasm/` — Direct WebAssembly binary encoder (`wasm-encoder`), validator (`wasmparser`), and embedded `wasmtime` deterministic capability runner, fuel profiler, and Cranelift AOT precompiler.
+- `crates/terrane-spec/` — Human-readable `.trnspec` parser, `.wit` world exporter, and end-to-end verifier (capabilities, anti-cheat Z3 contracts, Wasm/fuel/arena budgets, scenarios & seeded properties).
 - `crates/terrane-cli/` — `terrane` CLI and JSON-RPC 2.0 stdio MCP compiler oracle server.
+- `specs/` — Human-readable `.trnspec` boundary specs verified against `examples/`.
+- `docs/` — User-facing documentation synced automatically to the GitHub Wiki via `.github/workflows/publish-wiki.yml`.
 - `examples/` — Sample `.trn` programs covering verified math, arena linear memory, and capability-gated host effects.
 - `scripts/check-file-sizes.sh` — Enforces a strict 500-line ceiling across all Rust source files.
 

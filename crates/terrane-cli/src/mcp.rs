@@ -8,6 +8,7 @@ use std::io::{self, BufRead, Write};
 use terrane_check::check_module;
 use terrane_ir::{GraphStore, parse_function, parse_module};
 use terrane_smt::{Z3Config, prove_module};
+use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{RunConfig, emit_wasm, run_wasm};
 
 #[derive(Debug, Deserialize)]
@@ -90,16 +91,23 @@ impl OracleState {
                 code: -32602,
                 message: "tools/call missing 'name'".to_owned(),
             })?;
-        let args = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
+        let args = match params.get("arguments") {
+            None | Some(Value::Null) => json!({}),
+            Some(v) if v.is_object() => v.clone(),
+            Some(_) => {
+                return Err(RpcError {
+                    code: -32602,
+                    message: "tools/call 'arguments' must be an object".to_owned(),
+                });
+            }
+        };
 
         let payload = match name {
             "terrane_graph_put" => self.tool_graph_put(&args),
             "terrane_graph_snapshot" => self.tool_graph_snapshot(),
             "terrane_check" => self.tool_check(),
             "terrane_prove" => self.tool_prove(&args),
+            "terrane_verify_spec" => self.tool_verify_spec(&args),
             "terrane_run" => self.tool_run(&args),
             other => {
                 return Err(RpcError {
@@ -128,8 +136,7 @@ impl OracleState {
             .get("source")
             .and_then(Value::as_str)
             .ok_or_else(|| "missing string argument 'source'".to_owned())?;
-        let trimmed = source.trim_start();
-        let summary = if trimmed.starts_with("(module") {
+        let summary = if is_module_source(source) {
             let m = parse_module(source).map_err(|e| e.to_string())?;
             self.graph.upsert_module(&m)
         } else {
@@ -150,16 +157,15 @@ impl OracleState {
     }
 
     fn tool_prove(&self, args: &Value) -> Result<Value, String> {
+        let binary = optional_str_arg(args, "z3", "z3")?.to_owned();
         let module = self.graph.to_module();
         let check = check_module(&module);
         if !check.ok {
-            return serde_json::to_value(check).map_err(|e| e.to_string());
+            let details = serde_json::to_string(&check).map_err(|e| e.to_string())?;
+            return Err(format!(
+                "module failed static check; cannot prove: {details}"
+            ));
         }
-        let binary = args
-            .get("z3")
-            .and_then(Value::as_str)
-            .unwrap_or("z3")
-            .to_owned();
         let report = prove_module(
             &module,
             &Z3Config {
@@ -171,23 +177,37 @@ impl OracleState {
         serde_json::to_value(report).map_err(|e| e.to_string())
     }
 
+    fn tool_verify_spec(&self, args: &Value) -> Result<Value, String> {
+        let spec_src = args
+            .get("spec")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "missing string argument 'spec'".to_owned())?;
+        let binary = optional_str_arg(args, "z3", "z3")?.to_owned();
+        let property_seed = optional_u64_arg(args, "seed", VerifyConfig::default().property_seed)?;
+        let spec = parse_spec(spec_src).map_err(|e| e.to_string())?;
+        let module = self.graph.to_module();
+        let report = verify_module_against_spec(
+            &spec,
+            &module,
+            &VerifyConfig {
+                z3: Z3Config {
+                    binary,
+                    ..Z3Config::default()
+                },
+                property_seed,
+            },
+        );
+        serde_json::to_value(report).map_err(|e| e.to_string())
+    }
+
     fn tool_run(&self, args: &Value) -> Result<Value, String> {
         let fn_name = args
             .get("function")
             .and_then(Value::as_str)
             .ok_or_else(|| "missing string argument 'function'".to_owned())?;
-        let fn_args: Vec<i64> = args
-            .get("args")
-            .and_then(Value::as_array)
-            .map_or_default(|arr| arr.iter().filter_map(Value::as_i64).collect());
-        let seed = args
-            .get("seed")
-            .and_then(Value::as_u64)
-            .unwrap_or(RunConfig::default().seed);
-        let fuel_limit = args
-            .get("fuel_limit")
-            .and_then(Value::as_u64)
-            .unwrap_or(RunConfig::default().fuel_limit);
+        let fn_args = optional_i64_array_arg(args, "args")?;
+        let seed = optional_u64_arg(args, "seed", RunConfig::default().seed)?;
+        let fuel_limit = optional_u64_arg(args, "fuel_limit", RunConfig::default().fuel_limit)?;
 
         let module = self.graph.to_module();
         let check = check_module(&module);
@@ -231,6 +251,19 @@ fn tool_catalog() -> Value {
                 "name": "terrane_prove",
                 "description": "Verify all req/ens/assert/div/bounds contracts with Z3 and return JSON counterexamples.",
                 "inputSchema": { "type": "object", "properties": { "z3": { "type": "string" } } }
+            },
+            {
+                "name": "terrane_verify_spec",
+                "description": "Verify the active semantic graph against a human-authored .trnspec boundary (capabilities, Z3 contracts, Wasm/fuel/arena budgets, and scenarios).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "spec": { "type": "string" },
+                        "z3": { "type": "string" },
+                        "seed": { "type": "integer" }
+                    },
+                    "required": ["spec"]
+                }
             },
             {
                 "name": "terrane_run",
@@ -283,63 +316,65 @@ pub fn serve_stdio() -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mcp_oracle_roundtrip_put_check_prove_run() {
-        let mut state = OracleState::new();
-        let src = "(module demo
-                     (fn inc
-                       (params (val x i64))
-                       (eff)
-                       (req (ge x 0))
-                       (ens (gt result x))
-                       (ret i64)
-                       (body (ret (add x 1)))))";
-
-        let put = state
-            .handle_request(RpcRequest {
-                jsonrpc: Some("2.0".to_owned()),
-                id: Some(json!(1)),
-                method: "tools/call".to_owned(),
-                params: json!({ "name": "terrane_graph_put", "arguments": { "source": src } }),
-            })
-            .expect("response");
-        assert!(put.error.is_none());
-
-        let prove = state
-            .handle_request(RpcRequest {
-                jsonrpc: Some("2.0".to_owned()),
-                id: Some(json!(2)),
-                method: "tools/call".to_owned(),
-                params: json!({ "name": "terrane_prove", "arguments": {} }),
-            })
-            .expect("response");
-        let text = prove.result.unwrap()["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let proof_json: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(proof_json["all_proved"], json!(true));
-
-        let run = state
-            .handle_request(RpcRequest {
-                jsonrpc: Some("2.0".to_owned()),
-                id: Some(json!(3)),
-                method: "tools/call".to_owned(),
-                params: json!({
-                    "name": "terrane_run",
-                    "arguments": { "function": "inc", "args": [41] }
-                }),
-            })
-            .expect("response");
-        let run_text = run.result.unwrap()["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let run_json: Value = serde_json::from_str(&run_text).unwrap();
-        assert_eq!(run_json["return_value"], json!("42"));
+fn skip_ws_and_comments(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        if let Some(rest) = s.strip_prefix(';') {
+            s = match rest.find('\n') {
+                Some(idx) => &rest[idx + 1..],
+                None => "",
+            };
+        } else {
+            return s;
+        }
     }
 }
+
+fn is_module_source(source: &str) -> bool {
+    let rest = skip_ws_and_comments(source);
+    let Some(after_paren) = rest.strip_prefix('(') else {
+        return false;
+    };
+    let head_start = skip_ws_and_comments(after_paren);
+    let end = head_start
+        .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ';'))
+        .unwrap_or(head_start.len());
+    &head_start[..end] == "module"
+}
+
+fn optional_str_arg<'a>(args: &'a Value, key: &str, default: &'a str) -> Result<&'a str, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v
+            .as_str()
+            .ok_or_else(|| format!("argument '{key}' must be a string")),
+    }
+}
+
+fn optional_u64_arg(args: &Value, key: &str, default: u64) -> Result<u64, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v
+            .as_u64()
+            .ok_or_else(|| format!("argument '{key}' must be a non-negative integer (u64)")),
+    }
+}
+
+fn optional_i64_array_arg(args: &Value, key: &str) -> Result<Vec<i64>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| {
+                item.as_i64()
+                    .ok_or_else(|| format!("argument '{key}[{idx}]' must be an i64 integer"))
+            })
+            .collect(),
+        Some(_) => Err(format!("argument '{key}' must be an array of i64 integers")),
+    }
+}
+
+#[cfg(test)]
+#[path = "mcp_tests.rs"]
+mod tests;

@@ -18,6 +18,7 @@ serde_json.workspace = true
 terrane-check.workspace = true
 terrane-ir.workspace = true
 terrane-smt.workspace = true
+terrane-spec.workspace = true
 terrane-wasm.workspace = true
 
 [lints]

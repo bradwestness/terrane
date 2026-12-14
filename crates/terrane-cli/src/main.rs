@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use terrane_check::check_module;
 use terrane_ir::{GraphStore, Module, parse_module};
 use terrane_smt::{ObligationStatus, Z3Config, prove_module};
+use terrane_spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_spec};
 use terrane_wasm::{RunConfig, emit_wasm, precompile_aot, run_wasm};
 
 #[derive(Parser)]
@@ -82,6 +83,27 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Verify a Terrane module against a human-authored `.trnspec` boundary file.
+    Verify {
+        /// Path to a `.trnspec` specification file.
+        spec: PathBuf,
+        /// Path to a `.trn` implementation module.
+        file: PathBuf,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+        /// Path or command name for the Z3 solver binary.
+        #[arg(long, default_value = "z3")]
+        z3: String,
+        /// Deterministic seed for property sampling.
+        #[arg(long, default_value_t = 0x7E44_A4E0_0000_0001)]
+        seed: u64,
+    },
+    /// Export a `.trnspec` boundary specification as a WebAssembly Interface Types (`.wit`) world.
+    Wit {
+        /// Path to a `.trnspec` specification file.
+        spec: PathBuf,
+    },
     /// Start the JSON-RPC 2.0 stdio MCP compiler oracle server for AI coding agents.
     Mcp,
 }
@@ -101,6 +123,14 @@ fn main() -> Result<()> {
             fuel,
             json,
         } => cmd_run(&file, &function, &args, seed, fuel, json),
+        Command::Verify {
+            spec,
+            file,
+            json,
+            z3,
+            seed,
+        } => cmd_verify(&spec, &file, json, z3, seed),
+        Command::Wit { spec } => cmd_wit(&spec),
         Command::Mcp => mcp::serve_stdio(),
     }
 }
@@ -260,6 +290,61 @@ fn cmd_run(
             result.io_log
         );
     }
+    Ok(())
+}
+
+fn cmd_verify(spec_path: &Path, file: &Path, json: bool, z3: String, seed: u64) -> Result<()> {
+    let spec_src = fs::read_to_string(spec_path)
+        .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
+    let spec = parse_spec(&spec_src)?;
+    let module = load_module(file)?;
+    let cfg = VerifyConfig {
+        z3: Z3Config {
+            binary: z3,
+            ..Z3Config::default()
+        },
+        property_seed: seed,
+    };
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else if report.passed {
+        println!(
+            "verify ok: '{}' satisfies spec '{}' (proofs={}/{}, scenarios={}, wasm={}B, peak_fuel={}, peak_arena={}B)",
+            report.module,
+            report.spec,
+            report.obligations_proved,
+            report.obligations_total,
+            report.scenarios_passed,
+            report.wasm_bytes.unwrap_or(0),
+            report.peak_fuel,
+            report.peak_arena_bytes
+        );
+    } else {
+        eprintln!(
+            "verify FAILED: '{}' violated spec '{}' ({} failure(s))",
+            report.module,
+            report.spec,
+            report.failures.len()
+        );
+        for f in &report.failures {
+            eprintln!("  [{}] {}", f.stage, f.message);
+            if let Some(w) = &f.witness {
+                eprintln!("    witness: {w:?}");
+            }
+        }
+    }
+    if !report.passed {
+        bail!("spec verification failed");
+    }
+    Ok(())
+}
+
+fn cmd_wit(spec_path: &Path) -> Result<()> {
+    let spec_src = fs::read_to_string(spec_path)
+        .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
+    let spec = parse_spec(&spec_src)?;
+    print!("{}", export_wit(&spec));
     Ok(())
 }
 
