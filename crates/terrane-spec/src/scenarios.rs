@@ -4,6 +4,7 @@ use crate::ast::{PropertyScenario, Scenario, Spec, TypedCallScenario};
 use crate::eval::eval_i64;
 use crate::markdown_cases::{resolve_case_stdout, resolve_case_value};
 use crate::mermaid_verify::verify_state_machine;
+use crate::simulate::run_simulate_scenario;
 use crate::verify::VerifyFailure;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -67,6 +68,20 @@ pub(crate) fn run_all_scenarios(
                     runner.wasm,
                     &runner.run_cfg,
                     &runner.spec.budget,
+                    runner.failures,
+                );
+                runner.passed += stats.passed;
+                runner.peak_fuel = runner.peak_fuel.max(stats.peak_fuel);
+                runner.peak_arena_bytes = runner.peak_arena_bytes.max(stats.peak_arena_bytes);
+            }
+            Scenario::Simulate(sim) => {
+                let stats = run_simulate_scenario(
+                    sim,
+                    runner.module,
+                    runner.wasm,
+                    &runner.run_cfg,
+                    &runner.spec.budget,
+                    runner.fixture_roots,
                     runner.failures,
                 );
                 runner.passed += stats.passed;
@@ -357,7 +372,12 @@ fn format_call_label(callee: &str, args: &[TypedVal]) -> String {
     format!("{callee}({})", rendered.join(", "))
 }
 
-fn typed_vals_match(actual: &TypedVal, expected: &TypedVal, ty: &Type, module: &Module) -> bool {
+pub(crate) fn typed_vals_match(
+    actual: &TypedVal,
+    expected: &TypedVal,
+    ty: &Type,
+    module: &Module,
+) -> bool {
     if actual == expected {
         return true;
     }

@@ -5,7 +5,7 @@
 //! properties into the exact same canonical [`Spec`] AST used by `.trnspec`.
 
 use crate::ast::{Budget, CapabilityPolicy, DepSpec, ExportSpec, PropertyScenario, Scenario, Spec};
-use crate::markdown_cases::{CaseBuilder, parse_const_bullet, substitute_expr_consts};
+use crate::markdown_cases::{CaseBuilder, parse_const_bullet, resolve_spec_constants};
 use crate::markdown_helpers::{
     apply_limit_bullet, apply_permission_bullet, md_err, parse_contract_bullet, parse_dep_bullet,
     parse_export_heading,
@@ -16,6 +16,7 @@ use crate::markdown_scenarios::{
     parse_table_header, parse_table_row,
 };
 use crate::parser::SpecParseError;
+use crate::simulate::{SimulateHeader, parse_simulate_bullet, parse_simulate_heading};
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_wasm::TypedVal;
 
@@ -38,6 +39,7 @@ enum ExportSub {
     },
     Case(Box<CaseBuilder>),
     StateMachine(Box<StateMachineBuilder>),
+    Simulate(SimulateHeader),
     Fuzz(FuzzHeader),
 }
 
@@ -105,7 +107,11 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         return Err(md_err(open_line, "unclosed fenced code block '```'"));
     }
     parser.flush_active_case()?;
-    parser.resolve_constants();
+    resolve_spec_constants(
+        &parser.constants,
+        &mut parser.exports,
+        &mut parser.scenarios,
+    );
 
     let spec_name = parser
         .name
@@ -188,38 +194,6 @@ impl MdParser {
             other => self.section = other,
         }
         Ok(())
-    }
-
-    fn resolve_constants(&mut self) {
-        if self.constants.is_empty() {
-            return;
-        }
-        for exp in &mut self.exports {
-            let mut shadowed: BTreeSet<String> =
-                exp.params.iter().map(|p| p.name.clone()).collect();
-            exp.requires = exp
-                .requires
-                .iter()
-                .map(|e| substitute_expr_consts(e, &self.constants, &shadowed))
-                .collect();
-            shadowed.insert("result".to_owned());
-            exp.ensures = exp
-                .ensures
-                .iter()
-                .map(|e| substitute_expr_consts(e, &self.constants, &shadowed))
-                .collect();
-        }
-        for sc in &mut self.scenarios {
-            if let Scenario::Property(prop) = sc {
-                let shadowed = BTreeSet::from([prop.var.clone()]);
-                prop.args = prop
-                    .args
-                    .iter()
-                    .map(|e| substitute_expr_consts(e, &self.constants, &shadowed))
-                    .collect();
-                prop.expected = substitute_expr_consts(&prop.expected, &self.constants, &shadowed);
-            }
-        }
     }
 
     fn process_line(&mut self, line: &str, line_no: usize) -> Result<(), SpecParseError> {
@@ -337,6 +311,13 @@ impl MdParser {
                 sub: ExportSub::StateMachine(Box::new(StateMachineBuilder::new(line_no))),
             };
             Ok(())
+        } else if heading.to_ascii_lowercase().starts_with("simulate") {
+            let sim = parse_simulate_heading(heading, line_no, &self.constants)?;
+            self.section = Section::Export {
+                idx,
+                sub: ExportSub::Simulate(sim),
+            };
+            Ok(())
         } else if heading.to_ascii_lowercase().starts_with("fuzz") {
             let fuzz = parse_fuzz_heading(heading, line_no, &self.constants)?;
             self.section = Section::Export {
@@ -348,7 +329,7 @@ impl MdParser {
             Err(md_err(
                 line_no,
                 format!(
-                    "unknown subsection '### {heading}'; expected '### Examples', '### Case', '### State Machine', or '### Fuzz (...)'"
+                    "unknown subsection '### {heading}'; expected '### Examples', '### Case', '### State Machine', '### Simulate (...)', or '### Fuzz (...)'"
                 ),
             ))
         }
@@ -459,6 +440,14 @@ impl MdParser {
             ExportSub::StateMachine(sm) => {
                 if let Some(bullet) = strip_bullet(line) {
                     sm.handle_bullet(bullet, line_no)?;
+                }
+                Ok(())
+            }
+            ExportSub::Simulate(sim_hdr) => {
+                if let Some(bullet) = strip_bullet(line) {
+                    let sim =
+                        parse_simulate_bullet(bullet, line_no, *sim_hdr, exp, &self.constants)?;
+                    self.scenarios.push(Scenario::Simulate(sim));
                 }
                 Ok(())
             }

@@ -172,6 +172,40 @@ pub struct StateMachineScenario {
     pub rejected_variant: Option<String>,
 }
 
+/// Comparison operator for a multi-seed `### Simulate` invariant check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SimulateOp {
+    /// Exact typed value equality (`==`).
+    Eq,
+    /// Typed value inequality (`!=`).
+    Ne,
+    /// Signed integer less-than (`<`).
+    Lt,
+    /// Signed integer less-than-or-equal (`<=`).
+    Le,
+    /// Signed integer greater-than (`>`).
+    Gt,
+    /// Signed integer greater-than-or-equal (`>=`).
+    Ge,
+}
+
+/// Multi-seed deterministic chaos simulation scenario (`### Simulate (N seeds)`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimulateScenario {
+    /// Exported function invoked across all seeds.
+    pub callee: String,
+    /// Number of sequential deterministic seeds to run (`seed_start .. seed_start + seeds`).
+    pub seeds: u32,
+    /// First deterministic seed (defaults to `1`).
+    pub seed_start: u64,
+    /// Typed arguments passed on every seed.
+    pub args: Vec<CaseValue>,
+    /// Invariant comparison operator.
+    pub op: SimulateOp,
+    /// Right-hand expected value / bound.
+    pub expected: CaseValue,
+}
+
 /// Executable acceptance check inside a `scenarios { ... }` block or Markdown table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Scenario {
@@ -188,6 +222,8 @@ pub enum Scenario {
     TypedCall(TypedCallScenario),
     /// Exhaustive closed-world Mermaid `stateDiagram-v2` FSM check over `|State| x |Event|`.
     StateMachine(StateMachineScenario),
+    /// Multi-seed deterministic chaos simulation (`### Simulate (N seeds)`).
+    Simulate(SimulateScenario),
     /// Quantified seeded property: `property(seeds: N) forall x in lo..=hi { f(...) == expr }`.
     Property(PropertyScenario),
 }
