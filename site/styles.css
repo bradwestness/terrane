@@ -499,6 +499,32 @@ code, pre, textarea.pg-editor {
 .pg-status-err { color: var(--danger); }
 .pg-stats { color: var(--muted); font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.8rem; }
 
+.pg-runner {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pg-runner-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.pg-runner-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
 .token-list {
   display: flex;
   flex-wrap: wrap;

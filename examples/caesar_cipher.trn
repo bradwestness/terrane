@@ -1,0 +1,55 @@
+; Practical UTF-8 byte-buffer text processing: Caesar cipher + word counter,
+; proved 100% memory-bounds-safe by Z3 and compiled to WebAssembly.
+(module caesar_cipher
+  ; Shifts ASCII letters A-Z and a-z by `shift` (0..=25), preserving all other bytes.
+  (fn shift_ascii
+    (params (ref src bytes) (val shift i64))
+    (eff alloc)
+    (req (and (ge shift 0) (le shift 25)))
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let out (alloc_bytes n))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (lt i n)
+        (let ch (load_u8 src i))
+        (let_mut res ch)
+        (if (and (ge ch 65) (le ch 90))
+          (then
+            (let off (rem (add (sub ch 65) shift) 26))
+            (set res (add 65 off))))
+        (if (and (ge ch 97) (le ch 122))
+          (then
+            (let off (rem (add (sub ch 97) shift) 26))
+            (set res (add 97 off))))
+        (store_u8 out i res)
+        (set i (add i 1)))
+      (ret out)))
+
+  ; Counts whitespace-delimited words in `src`.
+  (fn count_words
+    (params (ref src bytes))
+    (eff)
+    (ens (and (ge result 0) (le result (len src))))
+    (ret i64)
+    (body
+      (let n (len src))
+      (let_mut i 0)
+      (let_mut words 0)
+      (let_mut in_word 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge words 0) (le words i)))
+        (lt i n)
+        (let ch (load_u8 src i))
+        (let is_ws (or (eq ch 32) (eq ch 9) (eq ch 10) (eq ch 13)))
+        (if is_ws
+          (then (set in_word 0))
+          (else
+            (if (eq in_word 0)
+              (then
+                (set words (add words 1))
+                (set in_word 1)))))
+        (set i (add i 1)))
+      (ret words))))

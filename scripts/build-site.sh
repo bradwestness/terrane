@@ -35,6 +35,8 @@ cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane-cli "${CARGO_FLAGS[@]}
 "$BIN" emit "$ROOT/compiler/sexpr_lexer.trn" -o "$OUT/wasm/sexpr_lexer.wasm"
 "$BIN" emit "$ROOT/compiler/sexpr_parser.trn" -o "$OUT/wasm/sexpr_parser.wasm"
 "$BIN" emit "$ROOT/compiler/ir_checker.trn" -o "$OUT/wasm/ir_checker.wasm"
+"$BIN" emit "$ROOT/compiler/wasm_emit.trn" -o "$OUT/wasm/wasm_emit.wasm"
+"$BIN" emit "$ROOT/examples/caesar_cipher.trn" -o "$OUT/wasm/caesar_cipher.wasm"
 "$BIN" emit "$ROOT/examples/ring_math.trn" -o "$OUT/wasm/ring_math.wasm"
 "$BIN" emit "$ROOT/examples/arena_sum.trn" -o "$OUT/wasm/arena_sum.wasm"
 "$BIN" emit "$ROOT/examples/byte_scan.trn" -o "$OUT/wasm/byte_scan.wasm"
@@ -48,29 +50,69 @@ root = pathlib.Path(sys.argv[1])
 out_path = pathlib.Path(sys.argv[2])
 
 presets = {
-    "ring_math": {
-        "label": "ring_math.trn",
-        "source": (root / "examples/ring_math.trn").read_text(encoding="utf-8"),
-    },
-    "arena_sum": {
-        "label": "arena_sum.trn",
-        "source": (root / "examples/arena_sum.trn").read_text(encoding="utf-8"),
+    "caesar_cipher": {
+        "label": "caesar_cipher.trn (Hello World text cipher!)",
+        "source": (root / "examples/caesar_cipher.trn").read_text(encoding="utf-8"),
+        "defaultFn": "shift_ascii",
+        "mode": "bytes_i64",
+        "defaultText": "Hello, Terrane! Compiled to Wasm live in your browser.",
+        "defaultArgs": "13",
     },
     "byte_scan": {
-        "label": "byte_scan.trn",
+        "label": "byte_scan.trn (ASCII uppercase + paren count)",
         "source": (root / "examples/byte_scan.trn").read_text(encoding="utf-8"),
+        "defaultFn": "ascii_upper",
+        "mode": "bytes",
+        "defaultText": "Hello, Terrane! ; comments ignored",
+        "defaultArgs": "",
+    },
+    "effect_logger": {
+        "label": "effect_logger.trn (deterministic clock + rng + io)",
+        "source": (root / "examples/effect_logger.trn").read_text(encoding="utf-8"),
+        "defaultFn": "emit_sample",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "3",
+    },
+    "ring_math": {
+        "label": "ring_math.trn (Z3-proved clamp_add)",
+        "source": (root / "examples/ring_math.trn").read_text(encoding="utf-8"),
+        "defaultFn": "clamp_add",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "7, 8, 10",
+    },
+    "arena_sum": {
+        "label": "arena_sum.trn (linear-memory arena sum)",
+        "source": (root / "examples/arena_sum.trn").read_text(encoding="utf-8"),
+        "defaultFn": "fill_and_sum",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "100",
     },
     "sexpr_lexer": {
-        "label": "sexpr_lexer.trn (self-check!)",
+        "label": "sexpr_lexer.trn (self-compile the lexer!)",
         "source": (root / "compiler/sexpr_lexer.trn").read_text(encoding="utf-8"),
+        "defaultFn": "pack_span",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "10, 4",
     },
     "capability_error": {
-        "label": "capability_error.trn (caught live!)",
-        "source": "; Try adding `alloc` to `(eff)` below and watch ir_checker.wasm clear the diagnostic!\n(module demo/escape\n  (fn sneaky_alloc\n    (params (val n i64))\n    (eff)\n    (ret i64)\n    (body\n      (let buf (alloc n))\n      (break)\n      (ret (hole ?todo)))))\n",
+        "label": "capability_error.trn (caught live by ir_checker!)",
+        "source": "; Try adding `alloc` to `(eff)` below and watch ir_checker.wasm clear the error!\n(module demo/escape\n  (fn sneaky_alloc\n    (params (val n i64))\n    (eff)\n    (ret i64)\n    (body\n      (let buf (alloc n))\n      (break)\n      (ret (hole ?todo)))))\n",
+        "defaultFn": "",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "",
     },
     "syntax_error": {
-        "label": "syntax_error.trn",
-        "source": "; Try editing this! sexpr_parser.wasm catches unclosed lists with exact line:col\n(module broken\n  (fn demo\n    (params (val x i64))\n    (eff)\n    (ret i64)\n    (body (ret (add x 1)))\n",
+        "label": "syntax_error.trn (caught live by sexpr_parser!)",
+        "source": "; Try closing the paren! sexpr_parser.wasm catches unclosed lists with exact line:col\n(module broken\n  (fn demo\n    (params (val x i64))\n    (eff)\n    (ret i64)\n    (body (ret (add x 1)))\n",
+        "defaultFn": "",
+        "mode": "scalar",
+        "defaultText": "",
+        "defaultArgs": "",
     },
 }
 

@@ -5,7 +5,7 @@ mod self_host_cmd;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use self_host_cmd::{cmd_check_self_hosted, cmd_lex, cmd_parse};
+use self_host_cmd::{cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse};
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane_check::check_module;
@@ -69,6 +69,9 @@ enum Command {
         /// Emit Cranelift AOT native machine code (`.cwasm`) instead of portable `.wasm`.
         #[arg(long)]
         aot: bool,
+        /// Run the 4-stage self-hosted WebAssembly compiler pipeline (`sexpr_lexer` -> `sexpr_parser` -> `ir_checker` -> `wasm_emit`).
+        #[arg(long)]
+        self_hosted: bool,
     },
     /// Compile and run an exported function deterministically in embedded Wasmtime.
     Run {
@@ -147,7 +150,18 @@ fn main() -> Result<()> {
         }
         Command::Prove { file, json, z3 } => cmd_prove(&file, json, z3),
         Command::Graph { file, json } => cmd_graph(&file, json),
-        Command::Emit { file, out, aot } => cmd_emit(&file, &out, aot),
+        Command::Emit {
+            file,
+            out,
+            aot,
+            self_hosted,
+        } => {
+            if self_hosted {
+                cmd_emit_self_hosted(&file, &out, aot)
+            } else {
+                cmd_emit(&file, &out, aot)
+            }
+        }
         Command::Run {
             file,
             function,

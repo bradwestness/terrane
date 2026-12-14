@@ -9,7 +9,11 @@ import {
   runBytesWasm,
   runScalarWasm,
 } from "../wasm-host.js";
-import { checkModuleWithWasm, formatCheckReport } from "../wasm-check.js";
+import {
+  checkModuleWithWasm,
+  compileSourceWithWasm,
+  formatCheckReport,
+} from "../wasm-check.js";
 
 const DIST = new URL("../../site-dist/wasm/", import.meta.url);
 const REPO = new URL("../../", import.meta.url);
@@ -190,5 +194,70 @@ Deno.test("Stage 1C ir_checker.wasm checks itself and catches capability/loop/ho
   assert(
     codes.includes("E_UNRESOLVED_HOLE"),
     `missing E_UNRESOLVED_HOLE: ${codes}`,
+  );
+});
+
+Deno.test("Stage 2A wasm_emit.wasm compiles caesar_cipher.trn live and reaches Stage 2 parity in V8", async () => {
+  const lexer = await loadCompiled("sexpr_lexer");
+  const parser = await loadCompiled("sexpr_parser");
+  const checker = await loadCompiled("ir_checker");
+  const emitter = await loadCompiled("wasm_emit");
+
+  // 1. Live-compile caesar_cipher.trn in V8 and run ROT13 on "Hello, Terrane!"
+  const caesarSrc = await Deno.readTextFile(
+    new URL("examples/caesar_cipher.trn", REPO),
+  );
+  const compiled = await compileSourceWithWasm(
+    lexer.mod,
+    parser.mod,
+    checker.mod,
+    emitter.mod,
+    caesarSrc,
+  );
+  assert(compiled.ok && compiled.emitted, "caesar_cipher must compile cleanly");
+
+  const msg = new TextEncoder().encode("Hello, Terrane!");
+  const shifted = await runBytesWasm(compiled.emitted.mod, "shift_ascii", msg, {
+    extraArgs: [13],
+    outputKind: "bytes",
+  });
+  assertEquals(
+    new TextDecoder().decode(shifted.outputBytes),
+    "Uryyb, Greenar!",
+  );
+  const words = await runBytesWasm(compiled.emitted.mod, "count_words", msg, {
+    outputKind: "scalar",
+  });
+  assertEquals(words.returnI64, 2n);
+
+  // 2. Self-compile wasm_emit.trn inside V8 -> Stage 2 emitter, then verify Stage 2 compiles
+  //    caesar_cipher.trn to the EXACT same bytes as Stage 1!
+  const emitterSrc = await Deno.readTextFile(
+    new URL("compiler/wasm_emit.trn", REPO),
+  );
+  const stage2 = await compileSourceWithWasm(
+    lexer.mod,
+    parser.mod,
+    checker.mod,
+    emitter.mod,
+    emitterSrc,
+  );
+  assert(stage2.ok && stage2.emitted, "wasm_emit.trn must self-compile in V8");
+
+  const stage2Caesar = await compileSourceWithWasm(
+    lexer.mod,
+    parser.mod,
+    checker.mod,
+    stage2.emitted.mod,
+    caesarSrc,
+  );
+  assert(
+    stage2Caesar.ok && stage2Caesar.emitted,
+    "Stage 2 emitter must compile caesar_cipher",
+  );
+  assertEquals(
+    stage2Caesar.emitted.wasmBytes.join(","),
+    compiled.emitted.wasmBytes.join(","),
+    "Stage 1 and Stage 2 emit identical .wasm bytes in V8",
   );
 });

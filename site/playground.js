@@ -1,6 +1,6 @@
-// Interactive Browser Playground for Terrane (terrane.westness.cc).
-// Executes Terrane's real self-hosted .wasm compiler passes and Z3-verified
-// example .wasm binaries directly inside the browser's WebAssembly engine.
+// Interactive Browser Compiler & Playground for Terrane (terrane.westness.cc).
+// Chains all 4 self-hosted .wasm compiler passes (lexer -> parser -> checker -> emitter)
+// directly in the browser, then instantiates and executes the freshly compiled .wasm!
 
 import {
   compileWasm,
@@ -8,25 +8,24 @@ import {
   runBytesWasm,
   runScalarWasm,
 } from "./wasm-host.js";
-import { checkModuleWithWasm, formatCheckReport } from "./wasm-check.js";
+import { compileSourceWithWasm, formatCheckReport } from "./wasm-check.js";
 
 const FALLBACK_PRESETS = {
   ring_math: {
     label: "ring_math.trn",
-    source: `; Bounded addition proved by Z3
-(module ring_math
+    source: `(module ring_math
   (fn clamp_add
     (params (val a i64) (val b i64) (val max i64))
     (eff)
-    (req (and (ge a 0) (ge b 0) (gt max 0) (le a max) (le b max)))
-    (ens (and (ge result 0) (le result max)))
     (ret i64)
     (body
       (let sum (add a b))
-      (if (gt sum max)
-        (then (ret max))
-        (else (ret sum))))))
+      (if (gt sum max) (then (ret max)) (else (ret sum))))))
 `,
+    defaultFn: "clamp_add",
+    mode: "scalar",
+    defaultText: "",
+    defaultArgs: "7, 8, 10",
   },
 };
 
@@ -104,6 +103,125 @@ function initTabs() {
   }
 }
 
+function inferFnMode(fnName) {
+  if (fnName === "shift_ascii") {
+    return { kind: "bytes", out: "bytes", extra: 1 };
+  }
+  if (fnName === "ascii_upper") {
+    return { kind: "bytes", out: "bytes", extra: 0 };
+  }
+  if (fnName === "count_words" || fnName === "count_parens") {
+    return { kind: "bytes", out: "scalar", extra: 0 };
+  }
+  return { kind: "scalar", out: "scalar", extra: 0 };
+}
+
+function syncRunnerControls(run) {
+  const runner = byId("pg-runner");
+  const fnSel = byId("pg-exec-fn");
+  const dlBtn = byId("pg-download-btn");
+  if (!runner || !fnSel || !dlBtn) return;
+
+  if (!run.emitted) {
+    runner.hidden = true;
+    dlBtn.disabled = true;
+    return;
+  }
+
+  runner.hidden = false;
+  dlBtn.disabled = false;
+  const prev = fnSel.value;
+  fnSel.replaceChildren();
+  for (const name of run.emitted.exports) {
+    const opt = document.createElement("option");
+    opt.value = name;
+    opt.textContent = name;
+    fnSel.appendChild(opt);
+  }
+  if (run.emitted.exports.includes(prev)) {
+    fnSel.value = prev;
+  } else {
+    const presetKey = byId("pg-preset")?.value;
+    const defFn = presets[presetKey]?.defaultFn;
+    if (defFn && run.emitted.exports.includes(defFn)) {
+      fnSel.value = defFn;
+    }
+  }
+  syncRunnerInputVisibility();
+}
+
+function syncRunnerInputVisibility() {
+  const fnName = byId("pg-exec-fn")?.value ?? "";
+  const mode = inferFnMode(fnName);
+  const textWrap = byId("pg-exec-text-wrap");
+  const argsWrap = byId("pg-exec-args-wrap");
+  if (textWrap) textWrap.hidden = mode.kind !== "bytes";
+  if (argsWrap) argsWrap.hidden = mode.kind === "bytes" && mode.extra === 0;
+}
+
+function parseIntList(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  return trimmed.split(",").map((part) => {
+    const n = Number.parseInt(part.trim(), 10);
+    if (!Number.isFinite(n)) {
+      throw new Error(`Invalid integer argument '${part.trim()}'`);
+    }
+    return n;
+  });
+}
+
+async function runCompiledWasm() {
+  const out = byId("pg-exec-out");
+  const fnName = byId("pg-exec-fn")?.value ?? "";
+  if (!out || !lastPipelineResult?.run?.emitted || !fnName) return;
+
+  const { mod, wasmBytes } = lastPipelineResult.run.emitted;
+  const mode = inferFnMode(fnName);
+  const seed = parseIntInput("pg-exec-seed", 42);
+  try {
+    if (mode.kind === "bytes") {
+      const text = byId("pg-exec-text")?.value ?? "";
+      const extraArgs = mode.extra > 0
+        ? parseIntList(byId("pg-exec-args")?.value ?? "13")
+        : [];
+      const srcBytes = new TextEncoder().encode(text);
+      const res = await runBytesWasm(mod, fnName, srcBytes, {
+        extraArgs,
+        outputKind: mode.out,
+        hostOpts: { seed },
+      });
+      if (mode.out === "bytes") {
+        const decoded = new TextDecoder().decode(res.outputBytes);
+        out.textContent =
+          `${fnName}(...) => "${decoded}"  (self-compiled ${wasmBytes.byteLength}B .wasm · ${res.arenaBytesUsed}B arena · ${
+            res.elapsedMs.toFixed(2)
+          } ms)`;
+      } else {
+        out.textContent =
+          `${fnName}(...) => ${res.returnI64}  (self-compiled ${wasmBytes.byteLength}B .wasm · ${
+            res.elapsedMs.toFixed(2)
+          } ms)`;
+      }
+    } else {
+      const args = parseIntList(byId("pg-exec-args")?.value ?? "");
+      const res = await runScalarWasm(mod, fnName, args, { seed });
+      const ioPart = res.ioLog.length > 0
+        ? ` · io_log=[${res.ioLog.map((v) => v.toString()).join(", ")}]`
+        : "";
+      out.textContent = `${fnName}(${args.join(", ")}) => ${
+        res.returnValue ?? "unit"
+      }${ioPart}  (self-compiled ${wasmBytes.byteLength}B .wasm · ${res.arenaBytesUsed}B arena · ${
+        res.elapsedMs.toFixed(2)
+      } ms)`;
+    }
+  } catch (err) {
+    out.textContent = `Execution error: ${
+      err instanceof Error ? err.message : String(err)
+    }`;
+  }
+}
+
 function renderPipelineOutput(run, sizes) {
   const statusEl = byId("pg-status");
   const statsEl = byId("pg-stats");
@@ -112,37 +230,38 @@ function renderPipelineOutput(run, sizes) {
 
   outEl.replaceChildren();
   const sizeSummary =
-    `lex ${sizes.lexer}B + parse ${sizes.parser}B + check ${sizes.checker}B`;
+    `lex ${sizes.lexer}B + parse ${sizes.parser}B + check ${sizes.checker}B + emit ${sizes.emitter}B`;
 
   if (!run.parsed.ok) {
     statusEl.textContent = `Syntax error: ${run.parsed.error}`;
     statusEl.className = "pg-status pg-status-err";
     statsEl.textContent =
-      `${sizeSummary} · ${run.parsed.lex.tokens.length} tokens · ${
-        (run.parsed.lex.elapsedMs + run.parsed.parseElapsedMs).toFixed(2)
-      } ms`;
+      `${sizeSummary} · ${run.parsed.lex.tokens.length} tokens`;
     const pre = document.createElement("pre");
     pre.className = "pg-pre pg-pre-err";
     pre.textContent =
       `sexpr_parser.wasm rejected input:\n  ${run.parsed.error}\n\nTokens lexed before parse error: ${run.parsed.lex.tokens.length}`;
     outEl.appendChild(pre);
+    syncRunnerControls(run);
     return;
   }
 
   const check = run.check;
-  if (check.ok) {
+  if (run.emitted) {
     const effs = check.effects.length > 0 ? check.effects.join(", ") : "pure";
     statusEl.textContent =
-      `Check OK: ${check.fnCount} fn(s), effects=[${effs}], ${run.parsed.nodeCount} AST nodes`;
+      `Compiled ${run.emitted.wasmBytes.byteLength}B .wasm (${check.fnCount} fn, effects=[${effs}]) — ready to run live!`;
     statusEl.className = "pg-status pg-status-ok";
   } else {
     statusEl.textContent =
-      `Check FAILED: ${check.diagCount} diagnostic(s) (${check.fnCount} fn(s), ${run.parsed.nodeCount} AST nodes)`;
+      `Check FAILED: ${check.diagCount} diagnostic(s) — .wasm emission blocked`;
     statusEl.className = "pg-status pg-status-err";
   }
   statsEl.textContent =
-    `${sizeSummary} · ${run.parsed.lex.tokens.length} tokens · ${run.totalArenaBytes}B arena · ${
-      run.totalElapsedMs.toFixed(2)
+    `${sizeSummary} · ${run.parsed.lex.tokens.length} tokens · ${
+      run.totalElapsedMs.toFixed(
+        1,
+      )
     } ms`;
 
   if (activeOutputView === "tokens") {
@@ -153,19 +272,13 @@ function renderPipelineOutput(run, sizes) {
       const tok = run.parsed.lex.tokens[i];
       const chip = document.createElement("span");
       chip.className = `tok-chip tok-${tok.kind}`;
-      chip.title =
-        `${tok.kind} @ line ${tok.line}, col ${tok.col} (${tok.start}..${
-          tok.start + tok.len
-        })`;
-
+      chip.title = `${tok.kind} @ ${tok.line}:${tok.col}`;
       const textSpan = document.createElement("span");
       textSpan.className = "tok-text";
       textSpan.textContent = tok.text;
-
       const posSpan = document.createElement("span");
       posSpan.className = "tok-pos";
       posSpan.textContent = `${tok.line}:${tok.col}`;
-
       chip.append(textSpan, posSpan);
       list.appendChild(chip);
     }
@@ -184,9 +297,16 @@ function renderPipelineOutput(run, sizes) {
   } else {
     const pre = document.createElement("pre");
     pre.className = check.ok ? "pg-pre" : "pg-pre pg-pre-err";
-    pre.textContent = formatCheckReport(check);
+    const extra = run.emitted
+      ? `\nemitted    : ${run.emitted.wasmBytes.byteLength} bytes validated WebAssembly 1.0\nexports    : [${
+        run.emitted.exports.join(", ")
+      }]`
+      : "";
+    pre.textContent = formatCheckReport(check) + extra;
     outEl.appendChild(pre);
   }
+
+  syncRunnerControls(run);
 }
 
 async function runCompilerPipeline() {
@@ -195,15 +315,17 @@ async function runCompilerPipeline() {
   if (!editor || !statusEl) return;
   const seq = ++parseSeq;
   try {
-    const [lexer, parser, checker] = await Promise.all([
+    const [lexer, parser, checker, emitter] = await Promise.all([
       fetchWasm("sexpr_lexer"),
       fetchWasm("sexpr_parser"),
       fetchWasm("ir_checker"),
+      fetchWasm("wasm_emit"),
     ]);
-    const run = await checkModuleWithWasm(
+    const run = await compileSourceWithWasm(
       lexer.mod,
       parser.mod,
       checker.mod,
+      emitter.mod,
       editor.value,
     );
     if (seq !== parseSeq) return;
@@ -211,23 +333,32 @@ async function runCompilerPipeline() {
       lexer: lexer.bytes,
       parser: parser.bytes,
       checker: checker.bytes,
+      emitter: emitter.bytes,
     };
     lastPipelineResult = { run, sizes };
     renderPipelineOutput(run, sizes);
+    if (run.emitted) {
+      await runCompiledWasm();
+    }
   } catch (err) {
     if (seq !== parseSeq) return;
-    statusEl.textContent = `Runtime error: ${
+    statusEl.textContent = `Compiler error: ${
       err instanceof Error ? err.message : String(err)
     }`;
     statusEl.className = "pg-status pg-status-err";
   }
 }
 
+function applyPresetInputs(item) {
+  const textEl = byId("pg-exec-text");
+  const argsEl = byId("pg-exec-args");
+  if (textEl && item.defaultText !== undefined) textEl.value = item.defaultText;
+  if (argsEl && item.defaultArgs !== undefined) argsEl.value = item.defaultArgs;
+}
+
 function initCompilerPlayground() {
   const select = byId("pg-preset");
   const editor = byId("pg-source");
-  const runBtn = byId("pg-run-btn");
-  const viewBtns = document.querySelectorAll("[data-out-view]");
   if (!select || !editor) return;
 
   select.replaceChildren();
@@ -241,12 +372,14 @@ function initCompilerPlayground() {
   const firstKey = Object.keys(presets)[0];
   if (firstKey) {
     editor.value = presets[firstKey].source;
+    applyPresetInputs(presets[firstKey]);
   }
 
   select.addEventListener("change", () => {
     const chosen = presets[select.value];
     if (chosen) {
       editor.value = chosen.source;
+      applyPresetInputs(chosen);
       runCompilerPipeline();
     }
   });
@@ -256,27 +389,38 @@ function initCompilerPlayground() {
     clearTimeout(timer);
     timer = setTimeout(() => {
       runCompilerPipeline();
-    }, 140);
+    }, 180);
   });
 
-  runBtn?.addEventListener("click", () => {
-    runCompilerPipeline();
+  byId("pg-run-btn")?.addEventListener("click", runCompilerPipeline);
+  byId("pg-exec-btn")?.addEventListener("click", runCompiledWasm);
+  byId("pg-exec-fn")?.addEventListener("change", () => {
+    syncRunnerInputVisibility();
+    runCompiledWasm();
+  });
+  byId("pg-download-btn")?.addEventListener("click", () => {
+    const bytes = lastPipelineResult?.run?.emitted?.wasmBytes;
+    if (!bytes) return;
+    const blob = new Blob([bytes], { type: "application/wasm" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${byId("pg-preset")?.value || "terrane_module"}.wasm`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
-  for (const btn of viewBtns) {
+  for (const btn of document.querySelectorAll("[data-out-view]")) {
     btn.addEventListener("click", () => {
-      activeOutputView = btn.getAttribute("data-out-view") || "ast";
-      for (const b of viewBtns) {
+      activeOutputView = btn.getAttribute("data-out-view") || "check";
+      for (const b of document.querySelectorAll("[data-out-view]")) {
         b.classList.toggle(
           "active",
           b.getAttribute("data-out-view") === activeOutputView,
         );
       }
       if (lastPipelineResult) {
-        renderPipelineOutput(
-          lastPipelineResult.run,
-          lastPipelineResult.sizes,
-        );
+        renderPipelineOutput(lastPipelineResult.run, lastPipelineResult.sizes);
       }
     });
   }
@@ -289,10 +433,10 @@ function parseIntInput(id, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-async function runRingMathDemo() {
-  const out = byId("demo-ring-out");
-  if (!out) return;
-  try {
+async function runModuleSandboxDemos() {
+  const runRing = async () => {
+    const out = byId("demo-ring-out");
+    if (!out) return;
     const a = Math.max(0, parseIntInput("demo-ring-a", 7));
     const b = Math.max(0, parseIntInput("demo-ring-b", 8));
     const max = Math.max(1, parseIntInput("demo-ring-max", 10));
@@ -300,90 +444,53 @@ async function runRingMathDemo() {
     const res = await runScalarWasm(mod, "clamp_add", [a, b, max]);
     out.textContent =
       `clamp_add(${a}, ${b}, ${max}) = ${res.returnValue}  (${bytes}B .wasm · pure · ${
-        res.elapsedMs.toFixed(
-          2,
-        )
+        res.elapsedMs.toFixed(2)
       } ms)`;
-  } catch (err) {
-    out.textContent = `Error: ${
-      err instanceof Error ? err.message : String(err)
-    }`;
-  }
-}
-
-async function runArenaSumDemo() {
-  const out = byId("demo-arena-out");
-  if (!out) return;
-  try {
+  };
+  const runArena = async () => {
+    const out = byId("demo-arena-out");
+    if (!out) return;
     const n = Math.min(1024, Math.max(0, parseIntInput("demo-arena-n", 100)));
     const { mod, bytes } = await fetchWasm("arena_sum");
     const res = await runScalarWasm(mod, "fill_and_sum", [n]);
     out.textContent =
       `fill_and_sum(${n}) = ${res.returnValue}  (${bytes}B .wasm · ${res.arenaBytesUsed}B arena · ${
-        res.elapsedMs.toFixed(
-          2,
-        )
+        res.elapsedMs.toFixed(2)
       } ms)`;
-  } catch (err) {
-    out.textContent = `Error: ${
-      err instanceof Error ? err.message : String(err)
-    }`;
-  }
-}
-
-async function runByteScanDemo() {
-  const out = byId("demo-bytes-out");
-  const textEl = byId("demo-bytes-text");
-  if (!out || !textEl) return;
-  try {
-    const text = textEl.value;
+  };
+  const runBytes = async () => {
+    const out = byId("demo-bytes-out");
+    const textEl = byId("demo-bytes-text");
+    if (!out || !textEl) return;
     const { mod, bytes } = await fetchWasm("byte_scan");
-    const srcBytes = new TextEncoder().encode(text);
+    const srcBytes = new TextEncoder().encode(textEl.value);
     const upperRes = await runBytesWasm(mod, "ascii_upper", srcBytes, {
       outputKind: "bytes",
     });
     const parenRes = await runBytesWasm(mod, "count_parens", srcBytes, {
       outputKind: "scalar",
     });
-    const upperText = new TextDecoder().decode(upperRes.outputBytes);
-    out.textContent =
-      `ascii_upper -> "${upperText}" · count_parens=${parenRes.returnI64}  (${bytes}B .wasm · ${upperRes.arenaBytesUsed}B arena)`;
-  } catch (err) {
-    out.textContent = `Error: ${
-      err instanceof Error ? err.message : String(err)
-    }`;
-  }
-}
-
-async function runEffectLoggerDemo() {
-  const out = byId("demo-eff-out");
-  if (!out) return;
-  try {
+    out.textContent = `ascii_upper -> "${
+      new TextDecoder().decode(upperRes.outputBytes)
+    }" · count_parens=${parenRes.returnI64}  (${bytes}B .wasm · ${upperRes.arenaBytesUsed}B arena)`;
+  };
+  const runEff = async () => {
+    const out = byId("demo-eff-out");
+    if (!out) return;
     const count = Math.min(16, Math.max(1, parseIntInput("demo-eff-count", 3)));
     const seed = parseIntInput("demo-eff-seed", 42);
     const { mod, bytes } = await fetchWasm("effect_logger");
     const res = await runScalarWasm(mod, "emit_sample", [count], { seed });
-    const trace = res.ioLog.map((v) => v.toString()).join(", ");
-    out.textContent =
-      `seed=${seed} -> io_log=[${trace}]  (${bytes}B .wasm · clock=${res.clockReads} · rng=${res.rngDraws})`;
-  } catch (err) {
-    out.textContent = `Error: ${
-      err instanceof Error ? err.message : String(err)
-    }`;
-  }
-}
+    out.textContent = `seed=${seed} -> io_log=[${
+      res.ioLog.map((v) => v.toString()).join(", ")
+    }]  (${bytes}B .wasm · clock=${res.clockReads} · rng=${res.rngDraws})`;
+  };
 
-function initModuleDemos() {
-  byId("demo-ring-btn")?.addEventListener("click", runRingMathDemo);
-  byId("demo-arena-btn")?.addEventListener("click", runArenaSumDemo);
-  byId("demo-bytes-btn")?.addEventListener("click", runByteScanDemo);
-  byId("demo-eff-btn")?.addEventListener("click", runEffectLoggerDemo);
-
-  // Populate initial outputs once wasm modules are available.
-  runRingMathDemo();
-  runArenaSumDemo();
-  runByteScanDemo();
-  runEffectLoggerDemo();
+  byId("demo-ring-btn")?.addEventListener("click", runRing);
+  byId("demo-arena-btn")?.addEventListener("click", runArena);
+  byId("demo-bytes-btn")?.addEventListener("click", runBytes);
+  byId("demo-eff-btn")?.addEventListener("click", runEff);
+  await Promise.all([runRing(), runArena(), runBytes(), runEff()]);
 }
 
 async function boot() {
@@ -392,7 +499,7 @@ async function boot() {
   await loadPresets();
   initCompilerPlayground();
   await runCompilerPipeline();
-  initModuleDemos();
+  await runModuleSandboxDemos();
 }
 
 boot();
