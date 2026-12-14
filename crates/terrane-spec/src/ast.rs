@@ -1,0 +1,103 @@
+//! AST definitions for human-readable `.trnspec` boundary specifications.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use terrane_ir::{Effect, Expr, Type};
+
+/// A parsed `.trnspec` specification defining the human-audited boundary of a Terrane module.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Spec {
+    /// Target module/world name.
+    pub name: String,
+    /// Optional spec version tag (e.g. `v1`).
+    pub version: String,
+    /// Least-privilege capability allow/deny policy.
+    pub capabilities: CapabilityPolicy,
+    /// Exported function signatures and Z3-checked contracts.
+    pub exports: Vec<ExportSpec>,
+    /// Hard bare-metal Wasm/fuel/arena ceilings.
+    pub budget: Budget,
+    /// Executable acceptance assertions and seeded property checks.
+    pub scenarios: Vec<Scenario>,
+}
+
+/// Capability allowlist and denylist enforced across every function in a module.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapabilityPolicy {
+    /// Whether an explicit `allow: [...]` clause was specified.
+    pub has_allowlist: bool,
+    /// Explicitly allowed capabilities.
+    pub allow: BTreeSet<Effect>,
+    /// Explicitly denied capabilities.
+    pub deny: BTreeSet<Effect>,
+}
+
+/// Typed parameter declaration in a `.trnspec` export signature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParamSpec {
+    /// Parameter name.
+    pub name: String,
+    /// Parameter type.
+    pub ty: Type,
+}
+
+/// An exported function signature with spec-authoritative `requires` / `ensures` contracts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportSpec {
+    /// Exported function name.
+    pub name: String,
+    /// Parameters in declaration order.
+    pub params: Vec<ParamSpec>,
+    /// Return type.
+    pub ret: Type,
+    /// Preconditions assumed by the spec (never weaker than the spec requires).
+    pub requires: Vec<Expr>,
+    /// Postconditions proved against the implementation by Z3.
+    pub ensures: Vec<Expr>,
+}
+
+/// Hard resource ceilings verified against emitted Wasm and Wasmtime execution.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Budget {
+    /// Maximum permitted `.wasm` binary size in bytes.
+    pub max_wasm_bytes: Option<usize>,
+    /// Maximum permitted linear-memory arena bytes per invocation.
+    pub max_arena_bytes: Option<u32>,
+    /// Maximum permitted Wasm instruction fuel per invocation.
+    pub max_fuel: Option<u64>,
+}
+
+/// Seeded property test over an integer range `[lo, hi]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PropertyScenario {
+    /// Number of deterministic random samples (in addition to endpoints `lo` and `hi`).
+    pub seeds: u32,
+    /// Quantified integer variable name.
+    pub var: String,
+    /// Inclusive lower bound.
+    pub lo: i64,
+    /// Inclusive upper bound.
+    pub hi: i64,
+    /// Exported function name invoked in the property.
+    pub callee: String,
+    /// Argument expressions (may reference `var`).
+    pub args: Vec<Expr>,
+    /// Oracle expression producing the expected `i64` return value.
+    pub expected: Expr,
+}
+
+/// Executable acceptance check inside a `scenarios { ... }` block.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Scenario {
+    /// Concrete call assertion: `assert f(a, b) == expected`.
+    AssertEq {
+        /// Exported function name.
+        callee: String,
+        /// Constant integer arguments.
+        args: Vec<i64>,
+        /// Expected integer return value.
+        expected: i64,
+    },
+    /// Quantified seeded property: `property(seeds: N) forall x in lo..=hi { f(...) == expr }`.
+    Property(PropertyScenario),
+}

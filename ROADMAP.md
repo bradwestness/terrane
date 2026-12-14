@@ -5,7 +5,7 @@ Forward-looking priorities for **Terrane** on the path to component-by-component
 ## Now
 - **Compound data & arena structs:** Fixed-layout `struct` definitions, typed slices (`slice<T>`), byte buffers, and Z3-verified static bounds elision on linear memory loads/stores.
 - **Persistent content-addressed graph DB:** SQLite-backed DAG storage (`terrane.graph.db`) with incremental reverse-dependent re-verification and cached Z3 proof certificates by BLAKE3 hash.
-- **WIT spec boundary ingestion:** Parse `.wit` capability manifests directly and verify module imports/exports and effect rows against them.
+- **`.trnspec` ↔ `.wit` bidirectional import:** Parse external `.wit` component interfaces directly alongside `.trnspec` contracts and budgets.
 
 ## Next
 - **Stage 1 self-hosting — first Terrane-written compiler passes:**
