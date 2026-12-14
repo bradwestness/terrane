@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use terrane_check::check_module;
 use terrane_ir::Module;
 use terrane_smt::{ObligationStatus, Z3Config, prove_module, prove_module_subset};
-use terrane_wasm::emit_wasm;
+use terrane_wasm::emit_wasm_with_exports;
 
 /// Configuration for running [`verify_module_against_spec`].
 #[derive(Debug, Clone)]
@@ -186,7 +186,8 @@ fn emit_and_check_wasm_budget(
     spec: &Spec,
     failures: &mut Vec<VerifyFailure>,
 ) -> Option<Vec<u8>> {
-    let wasm = match emit_wasm(effective_module) {
+    let public_exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
+    let wasm = match emit_wasm_with_exports(effective_module, Some(&public_exports)) {
         Ok(bytes) => bytes,
         Err(e) => {
             failures.push(VerifyFailure {

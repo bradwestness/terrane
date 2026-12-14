@@ -184,8 +184,27 @@ impl Parser {
                     })
                 }
             }
-            _ => self.parse_primary(),
+            _ => self.parse_postfix(),
         }
+    }
+
+    fn parse_postfix(&mut self) -> Result<Expr, SpecParseError> {
+        let mut expr = self.parse_primary()?;
+        while self.peek().kind == TokenKind::Dot {
+            let dot_span = self.bump().span;
+            let tok = self.bump();
+            let TokenKind::Ident(field) = tok.kind else {
+                return Err(Self::err(
+                    dot_span,
+                    "expected field identifier after '.' in expression",
+                ));
+            };
+            expr = Expr::GetField {
+                target: Box::new(expr),
+                field,
+            };
+        }
+        Ok(expr)
     }
 
     fn parse_primary(&mut self) -> Result<Expr, SpecParseError> {

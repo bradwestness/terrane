@@ -12,6 +12,26 @@ Growable `ByteBuf` struct and bulk `memory.copy` byte-buffer helpers.
 
 ## Functions
 
+### `with_capacity(cap: int) -> ByteBuf`
+
+Allocates an empty growable `ByteBuf` with initial backing capacity `cap`.
+
+- Param `cap`: Initial byte capacity (`>= 0`).
+
+#### Contracts
+- Given `cap >= 0`
+
+### `append_bytes(b: ByteBuf, src: bytes) -> int`
+
+Appends `src` into `b` (auto-growing backing storage via bulk `memory.copy` as needed) and returns the new byte length.
+
+- Param `b`: Mutable `ByteBuf` target.
+- Param `src`: Byte slice to append.
+
+#### Contracts
+- Given `0 <= b.count <= len(b.data)`
+- Returns `result == b.count`
+
 ### `concat_three(a: bytes, b: bytes, c: bytes) -> bytes`
 
 Concatenates three byte slices into a single arena-allocated byte buffer using bulk `memory.copy`.

@@ -26,7 +26,7 @@ pub use bridge::{
     BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
     run_wasm_with_i64s,
 };
-pub use emit::{EmitError, emit_wasm};
+pub use emit::{EmitError, emit_wasm, emit_wasm_with_exports};
 pub use runtime::{RunConfig, RunResult, RuntimeError, precompile_aot, run_wasm};
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
 pub use self_host_check::{

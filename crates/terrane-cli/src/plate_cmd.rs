@@ -2,13 +2,14 @@
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane_check::check_module;
 use terrane_ir::{Module, parse_module};
 use terrane_smt::Z3Config;
 use terrane_spec::{VerifyConfig, load_plate, parse_spec, resolve_and_link, verify_directory};
-use terrane_wasm::{RunConfig, emit_wasm, precompile_aot, run_wasm};
+use terrane_wasm::{RunConfig, emit_wasm_with_exports, precompile_aot, run_wasm};
 
 #[derive(Subcommand)]
 pub(crate) enum PlateAction {
@@ -144,25 +145,29 @@ pub(crate) fn cmd_plate(action: PlateAction) -> Result<()> {
     }
 }
 
-pub(crate) fn load_module_maybe_linked(file: &Path, spec_path: Option<&Path>) -> Result<Module> {
+pub(crate) fn load_module_maybe_linked(
+    file: &Path,
+    spec_path: Option<&Path>,
+) -> Result<(Module, Option<BTreeSet<String>>)> {
     let src =
         fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
     let module = parse_module(&src).map_err(anyhow::Error::from)?;
     let Some(sp) = spec_path else {
-        return Ok(module);
+        return Ok((module, None));
     };
     let spec_src =
         fs::read_to_string(sp).with_context(|| format!("failed to read '{}'", sp.display()))?;
     let spec = parse_spec(&spec_src)?;
+    let public_exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
     if spec.deps.is_empty() {
-        return Ok(module);
+        return Ok((module, Some(public_exports)));
     }
     let linked = resolve_and_link(&spec, &module, &VerifyConfig::default().plate_search_roots)
         .map_err(|errs| {
             let msgs: Vec<String> = errs.into_iter().map(|e| e.message).collect();
             anyhow::anyhow!("dependency linking failed:\n  {}", msgs.join("\n  "))
         })?;
-    Ok(linked.module)
+    Ok((linked.module, Some(public_exports)))
 }
 
 pub(crate) fn cmd_emit_linked(
@@ -171,12 +176,12 @@ pub(crate) fn cmd_emit_linked(
     out: &Path,
     aot: bool,
 ) -> Result<()> {
-    let module = load_module_maybe_linked(file, spec)?;
+    let (module, public_exports) = load_module_maybe_linked(file, spec)?;
     let check = check_module(&module);
     if !check.ok {
         bail!("cannot emit Wasm for module with static check errors");
     }
-    let wasm = emit_wasm(&module)?;
+    let wasm = emit_wasm_with_exports(&module, public_exports.as_ref())?;
     let bytes = if aot { precompile_aot(&wasm)? } else { wasm };
     fs::write(out, &bytes)
         .with_context(|| format!("failed to write output '{}'", out.display()))?;
@@ -198,12 +203,12 @@ pub(crate) fn cmd_run_linked(
     fuel: u64,
     json: bool,
 ) -> Result<()> {
-    let module = load_module_maybe_linked(file, spec)?;
+    let (module, public_exports) = load_module_maybe_linked(file, spec)?;
     let check = check_module(&module);
     if !check.ok {
         bail!("cannot run module with static check errors");
     }
-    let wasm = emit_wasm(&module)?;
+    let wasm = emit_wasm_with_exports(&module, public_exports.as_ref())?;
     let cfg = RunConfig {
         seed,
         fuel_limit: fuel,

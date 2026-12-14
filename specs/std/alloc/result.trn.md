@@ -17,6 +17,60 @@ Hardened tagged sum types (`OptionI64` and `ResultI64`) with exhaustive `match` 
 
 ## Functions
 
+### `some(v: int) -> OptionI64`
+
+Wraps `v` in `OptionI64::Some(v)`.
+
+#### Contracts
+- Returns `is(result, Some)`
+
+### `none() -> OptionI64`
+
+Constructs an empty `OptionI64::None`.
+
+#### Contracts
+- Returns `is(result, None)`
+
+### `option_is_some(opt: OptionI64) -> bool`
+
+Returns `true` if `opt` is `Some(_)`.
+
+#### Contracts
+- Returns `result == is(opt, Some)`
+
+### `option_unwrap_or(opt: OptionI64, fallback: int) -> int`
+
+Unwraps `Some(v)` to `v`, or returns `fallback` when `opt` is `None`.
+
+### `ok(v: int) -> ResultI64`
+
+Wraps `v` in `ResultI64::Ok(v)`.
+
+#### Contracts
+- Returns `is(result, Ok)`
+
+### `err(code: int) -> ResultI64`
+
+Wraps `code` in `ResultI64::Err(code)`.
+
+#### Contracts
+- Returns `is(result, Err)`
+
+### `result_is_ok(res: ResultI64) -> bool`
+
+Returns `true` if `res` is `Ok(_)`.
+
+#### Contracts
+- Returns `result == is(res, Ok)`
+
+### `result_unwrap_or(res: ResultI64, fallback: int) -> int`
+
+Unwraps `Ok(v)` to `v`, or returns `fallback` when `res` is `Err(_)`.
+
+### `result_err_or(res: ResultI64, fallback: int) -> int`
+
+Extracts `Err(code)` as `code`, or returns `fallback` when `res` is `Ok(_)`.
+
 ### `checked_div(a: int, b: int) -> ResultI64`
 
 Performs checked signed 64-bit division, returning `Ok(a / b)` or `Err(ERR_DIV_ZERO)` / `Err(ERR_OVERFLOW)` without trapping.
@@ -38,7 +92,7 @@ Calls `checked_div(a, b)` and unwraps `Ok(v)` to `v` or maps `Err(code)` to `-co
 
 #### Examples
 | a | b | returns |
-| --- | --- | --- |
+|---|---|---|
 | 42 | 6 | 7 |
 | 100 | 0 | -1 |
 | I64_MIN | -1 | -2 |

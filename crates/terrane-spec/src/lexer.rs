@@ -19,6 +19,7 @@ pub(crate) enum TokenKind {
     FatArrow,
     DotDotEq,
     DotDot,
+    Dot,
     EqEq,
     BangEq,
     Lt,
@@ -143,6 +144,7 @@ fn match_punct(chars: &[char], i: usize) -> Option<(TokenKind, usize)> {
     match (c0, c1, c2) {
         ('.', Some('.'), Some('=')) => Some((TokenKind::DotDotEq, 3)),
         ('.', Some('.'), _) => Some((TokenKind::DotDot, 2)),
+        ('.', _, _) => Some((TokenKind::Dot, 1)),
         ('-', Some('>'), _) => Some((TokenKind::Arrow, 2)),
         ('=', Some('>'), _) => Some((TokenKind::FatArrow, 2)),
         ('=', Some('='), _) => Some((TokenKind::EqEq, 2)),
