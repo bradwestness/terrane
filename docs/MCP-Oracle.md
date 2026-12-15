@@ -16,7 +16,9 @@ terrane mcp
 | `terrane_graph_snapshot` | Inspect the current content-addressed DAG, root hash, effects, contracts, and call edges. |
 | `terrane_check` | Run type, ownership, region, and capability checks; returns structured diagnostics and typed-hole contexts (`expected_type`, `available_effects`, `bindings_in_scope`). |
 | `terrane_prove` | Run Z3 SMT verification on the active graph (optional `smt_mode`: `"int"`, `"checked"`, or `"bv64"`) and return per-obligation verdicts + concrete JSON counterexamples. |
+| `terrane_prove_fn` | Read a `.trn` file from disk and Z3-prove a single function (`function`) or subset (`functions`) using the BLAKE3 proof cache (optional `smt_mode`, `no_cache`). |
 | `terrane_verify_spec` | Verify the active graph against a human-authored `.trn.md` boundary (capabilities, anti-cheat Z3 contracts with optional `smt_mode`, Wasm/fuel/arena budgets, and scenarios). |
+| `terrane_verify_file` | Verify a `.trn.md` spec file on disk (auto-resolving `.trn/<stem>.trn` and Plate dependencies) and return structured JSON verification results. |
 | `terrane_run` | Compile the active graph to validated `.wasm` and execute an exported function deterministically in Wasmtime with fuel, arena, and capability trace metrics. |
 
 ## Typical Agent Loop

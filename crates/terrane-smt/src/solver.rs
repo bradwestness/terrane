@@ -12,6 +12,8 @@ pub struct Z3Config {
     pub binary: String,
     /// Per-query timeout in milliseconds.
     pub timeout_ms: u32,
+    /// Enable BLAKE3-keyed caching of `Proved` (`unsat`) verdicts (default: `true`).
+    pub use_cache: bool,
 }
 
 impl Default for Z3Config {
@@ -19,6 +21,7 @@ impl Default for Z3Config {
         Self {
             binary: "z3".to_owned(),
             timeout_ms: 2_000,
+            use_cache: true,
         }
     }
 }
@@ -49,8 +52,23 @@ pub struct SolverOutcome {
     pub counterexample: Option<BTreeMap<String, String>>,
 }
 
-/// Executes a single [`SmtQuery`] against Z3 via stdin/stdout.
+/// Executes a single [`SmtQuery`] against Z3 via stdin/stdout (with sound BLAKE3
+/// caching of `Proved` verdicts when enabled).
 pub fn run_z3_query(query: &SmtQuery, config: &Z3Config) -> Result<SolverOutcome, SmtError> {
+    let cache_key = if config.use_cache && !crate::cache::disabled_by_env() {
+        let ver = crate::cache::probe_z3_version(&config.binary)?;
+        let key = crate::cache::proof_cache_key(&ver, &query.script);
+        if crate::cache::is_proved_cached(key) {
+            return Ok(SolverOutcome {
+                status: ObligationStatus::Proved,
+                counterexample: None,
+            });
+        }
+        Some(key)
+    } else {
+        None
+    };
+
     let mut full_script = format!(
         "(set-option :timeout {})\n{}",
         config.timeout_ms, query.script
@@ -97,10 +115,15 @@ pub fn run_z3_query(query: &SmtQuery, config: &Z3Config) -> Result<SolverOutcome
     let first_line = stdout.lines().next().unwrap_or("").trim();
 
     match first_line {
-        "unsat" => Ok(SolverOutcome {
-            status: ObligationStatus::Proved,
-            counterexample: None,
-        }),
+        "unsat" => {
+            if let Some(key) = cache_key {
+                crate::cache::record_proved_cached(key);
+            }
+            Ok(SolverOutcome {
+                status: ObligationStatus::Proved,
+                counterexample: None,
+            })
+        }
         "sat" => {
             let model = parse_get_value(&stdout, &query.witness_symbols);
             Ok(SolverOutcome {

@@ -262,3 +262,41 @@ fn mcp_prove_supports_smt_mode_int_checked_bv64_and_rejects_invalid() {
     );
     assert!(bad_err, "invalid smt_mode must return isError=true");
 }
+
+#[test]
+fn mcp_file_backed_prove_fn_and_verify_file_tools() {
+    let mut state = OracleState::new();
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf();
+
+    let trn_path = root.join("plates/examples/.trn/ring_math.trn");
+    let (prove_rep, prove_err) = call_tool(
+        &mut state,
+        10,
+        "terrane_prove_fn",
+        &json!({
+            "path": trn_path.to_str().expect("utf8 path"),
+            "function": "clamp_add"
+        }),
+    );
+    assert!(!prove_err, "terrane_prove_fn failed: {prove_rep}");
+    assert_eq!(prove_rep["all_proved"], true);
+    let obs = prove_rep["obligations"].as_array().expect("obligations");
+    assert_ne!(obs.len(), 0);
+    assert!(obs.iter().all(|o| o["function"] == "clamp_add"));
+
+    let spec_path = root.join("plates/examples/ring_math.trn.md");
+    let (ver_rep, ver_err) = call_tool(
+        &mut state,
+        11,
+        "terrane_verify_file",
+        &json!({
+            "spec_path": spec_path.to_str().expect("utf8 spec path")
+        }),
+    );
+    assert!(!ver_err, "terrane_verify_file failed: {ver_rep}");
+    assert_eq!(ver_rep["passed"], true);
+}

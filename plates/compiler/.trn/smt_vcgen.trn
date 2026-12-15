@@ -3,10 +3,11 @@
 ; and emits a self-contained UTF-8 SMT-LIB2 query bundle (`bytes`) delimited by `;@@QUERY ` headers,
 ; proved 100% bounds-safe by Z3 and consumable directly by native `z3` or browser `z3.wasm`.
 (module compiler/smt_vcgen
-  (const ST_WORDS i64 7048)
+  (const ST_WORDS i64 9096)
   (const ST_TOTAL_VARIANTS i64 6398)
   (const ST_CONST_COUNT i64 6399)
-  (const ST_CONSTS_BASE i64 6400)
+  (const ST_CONSTS_BASE i64 7048)
+  (const MAX_CONSTS i64 512)
   (const ST_SMT_MODE i64 6912)
   (const ST_REAL_COUNT i64 6913)
   (const ST_REAL_BASE i64 6914)
@@ -298,7 +299,7 @@
       (let goal (call pool_sexpr1 st pool "not" both))
       (ret (call emit_obligation src st pool out kind span_meta goal))))
 
-  ; Looks up a module constant index (0..127) in `st[6400..6912]`, or -1 if not found.
+  ; Looks up a module constant index (0..MAX_CONSTS-1) in `st[ST_CONSTS_BASE..]`, or -1 if not found.
   (fn lookup_const
     (params (ref st buf) (val h i64) (val length i64))
     (eff)
@@ -307,7 +308,7 @@
     (body
       (let_mut cc (load st ST_CONST_COUNT))
       (if (lt cc 0) (then (set cc 0)))
-      (if (gt cc 128) (then (set cc 128)))
+      (if (gt cc MAX_CONSTS) (then (set cc MAX_CONSTS)))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i cc)))
@@ -1034,6 +1035,33 @@
           (ret n)))
       (ret -1)))
 
+  ; Pops a temporary short-circuit `guard` pushed at `base` and rewrites any extra
+  ; assumptions pushed after `base` (`base+1..end`) as `(=> guard extra)` starting at `base`.
+  (fn asm_guard_pop
+    (params (mut st buf) (mut pool bytes) (val base i64) (val guard i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut b base)
+      (if (lt b 0) (then (set b 0)))
+      (if (gt b 1024) (then (set b 1024)))
+      (let_mut end_n (load st 10))
+      (if (lt end_n 0) (then (set end_n 0)))
+      (if (gt end_n 1024) (then (set end_n 1024)))
+      (if (le end_n b) (then (ret 0)))
+      (let_mut k (add b 1))
+      (while
+        (inv (and (ge k (add b 1)) (le k end_n) (le end_n 1024) (ge b 0)))
+        (decreases (sub end_n k))
+        (lt k end_n)
+        (let raw_a (load st (add 3632 k)))
+        (let ga (call pool_sexpr2 st pool "=>" guard raw_a))
+        (store st (add 3632 (sub k 1)) ga)
+        (set k (add k 1)))
+      (store st 10 (sub end_n 1))
+      (ret 0)))
+
   ; Looks up a function entry index in `fn_tbl` (-1 if not found).
   (fn lookup_fn_slot
     (params (ref fn_tbl buf) (val fn_count i64) (val h i64) (val length i64))
@@ -1405,7 +1433,7 @@
 
           ; Module constant lookup (kind: 0=int, 1=bool, 2=bytes)
           (let cidx (call lookup_const st h length))
-          (if (and (ge cidx 0) (lt cidx 128))
+          (if (and (ge cidx 0) (lt cidx MAX_CONSTS))
             (then
               (let cb (add ST_CONSTS_BASE (mul cidx 4)))
               (let cval (load st (add cb 2)))
@@ -1472,7 +1500,7 @@
           (if (eq asort 2) (then (let _r (call real_expr_add st nh))))
           (ret nh)))
 
-      ; Variadic (and a b c...) / (or a b c...)
+      ; Variadic short-circuiting (and a b c...) / (or a b c...)
       (if (or (and (eq flen 3) (eq fh 12098656798)) (and (eq flen 2) (eq fh 92357996)))
         (then
           (if (or (lt arg1 0) (ge arg1 node_count))
@@ -1484,13 +1512,32 @@
             (inv (and (ge g 0) (le g node_count)))
             (decreases (sub node_count g))
             (and (ge cur 0) (lt cur node_count) (lt g node_count))
+            (let_mut guard acc)
+            (if (ne flen 3)
+              (then (set guard (call pool_sexpr1 st pool "not" acc))))
+            (let asm_base (load st 10))
+            (let _pa (call asm_push st guard))
             (let rhs (call encode_expr src ast node_count fn_tbl fn_count st pool out cur span_meta emit_checks))
+            (let _pp (call asm_guard_pop st pool asm_base guard))
             (if (eq flen 3)
               (then (set acc (call pool_sexpr2 st pool "and" acc rhs)))
               (else (set acc (call pool_sexpr2 st pool "or" acc rhs))))
             (set cur (load ast (add 7 (mul cur 4))))
             (set g (add g 1)))
           (ret acc)))
+
+      ; Short-circuiting (implies a b)
+      (if (and (eq flen 7) (eq fh 5250162098693846) (ge arg1 0) (lt arg1 node_count))
+        (then
+          (let b_id (load ast (add 7 (mul arg1 4))))
+          (if (and (ge b_id 0) (lt b_id node_count))
+            (then
+              (let lh (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
+              (let asm_base (load st 10))
+              (let _pa (call asm_push st lh))
+              (let rh (call encode_expr src ast node_count fn_tbl fn_count st pool out b_id span_meta emit_checks))
+              (let _pp (call asm_guard_pop st pool asm_base lh))
+              (ret (call pool_sexpr2 st pool "=>" lh rh))))))
 
       ; (select cond a b) -> (ite cond a b)
       (if (and (eq flen 6) (eq fh 177975495495145) (ge arg1 0) (lt arg1 node_count))
@@ -3662,7 +3709,7 @@
       (let_mut it first_item)
       (let_mut ig 0)
       (while
-        (inv (and (ge ig 0) (le ig node_count) (ge fn_count 0) (le fn_count ig) (ge sc 0) (le sc 32) (ge ft 0) (le ft 120) (ge ec 0) (le ec 32) (ge vt 0) (le vt 128) (ge ef 0) (le ef 256) (ge cc 0) (le cc 128)))
+        (inv (and (ge ig 0) (le ig node_count) (ge fn_count 0) (le fn_count ig) (ge sc 0) (le sc 32) (ge ft 0) (le ft 120) (ge ec 0) (le ec 32) (ge vt 0) (le vt 128) (ge ef 0) (le ef 256) (ge cc 0) (le cc MAX_CONSTS)))
         (decreases (sub node_count ig))
         (and (ge it 0) (lt it node_count) (lt ig node_count))
         (let ifc (load ast (add 6 (mul it 4))))
@@ -3785,7 +3832,7 @@
                     (set ec (add ec 1))
                     (store st 15 ec)
                     (store st ST_TOTAL_VARIANTS vt)))))
-            (if (and (eq iklen 5) (eq ikh 207625640745202) (lt cc 128))
+            (if (and (eq iklen 5) (eq ikh 207625640745202) (lt cc MAX_CONSTS))
               (then
                 (let cname_id (load ast (add 7 (mul ifc 4))))
                 (if (and (ge cname_id 0) (lt cname_id node_count))

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Compiler & Agent Ergonomics (`and`/`or`/`implies` short-circuiting, 512-const limit, BLAKE3 Z3 proof cache, `--fn` proving, and file-backed MCP tools):**
+  - Implemented true short-circuiting boolean control flow for `(and ...)`, `(or ...)`, and `(implies ...)` in both `plates/compiler/.trn/wasm_emit.trn` (Wasm `if (result i32)`) and `plates/compiler/.trn/smt_vcgen.trn` (path-conditioned obligation encoding with `asm_guard_pop`), so idioms like `(and (lt i (len s)) (eq (load_u8 s i) 65))` and `(and (ne d 0) (eq (div x d) 5))` both Z3-prove and execute without runtime traps.
+  - Raised the module `const` cap from `128` to `512` across `ir_checker.trn` (with `1,024`-slot lexical env), `smt_vcgen.trn`, and `wasm_emit.trn`, preserving the bit-exact `11 / 11` `Stage 2 == Stage 3` fixed point (`345.1 KB`).
+  - Added a sound BLAKE3-keyed Z3 `Proved` (`unsat`) verdict cache in `crates/terrane-smt/src/cache.rs` (scoped by Z3 `--version` + SMT-LIB2 script hash, opt-out via `--no-cache` or `TERRANE_NO_Z3_CACHE=1`), `--fn <name>` single-function proving on `terrane prove`, and file-backed MCP tools `terrane_prove_fn` and `terrane_verify_file` (`crates/terrane-cli/src/mcp_files.rs`).
 - **Human-Friendly `.trn.md` Ergonomics (`Profile:` presets, readable contracts, `## Behavior`, `pure`/`console`/`time`/`text` aliases, and inline example tables):**
   - Extended self-hosted `plates/compiler/.trn/spec_parser.trn` (`1,038 / 1,038` Z3 proofs), `spec_values.trn` (`1,147 / 1,147` Z3 proofs), and `orchestrator.trn` (`1,295 / 1,295` Z3 proofs, bit-exact `11 / 11` seeds at `326.1 KB`) with:
     - Named `## Limits` profiles (`- Profile: embedded | standard | heavy`) setting Wasm, Memory, Fuel, and `Overflow: checked` defaults in one line on `_plate.trn.md` (overridable per field).

@@ -109,7 +109,9 @@ impl OracleState {
             "terrane_graph_snapshot" => self.tool_graph_snapshot(),
             "terrane_check" => self.tool_check(),
             "terrane_prove" => self.tool_prove(&args),
+            "terrane_prove_fn" => crate::mcp_files::tool_prove_fn(&args),
             "terrane_verify_spec" => self.tool_verify_spec(&args),
+            "terrane_verify_file" => crate::mcp_files::tool_verify_file(&args),
             "terrane_run" => self.tool_run(&args),
             other => {
                 return Err(RpcError {
@@ -267,6 +269,22 @@ fn tool_catalog() -> Value {
                 }
             },
             {
+                "name": "terrane_prove_fn",
+                "description": "Read a .trn file from disk and Z3-prove a single function (or subset of functions) using the BLAKE3 proof cache.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string" },
+                        "function": { "type": "string" },
+                        "functions": { "type": "array", "items": { "type": "string" } },
+                        "z3": { "type": "string" },
+                        "smt_mode": { "type": "string", "enum": ["int", "checked", "bv64"] },
+                        "no_cache": { "type": "boolean" }
+                    },
+                    "required": ["path"]
+                }
+            },
+            {
                 "name": "terrane_verify_spec",
                 "description": "Verify the active semantic graph against a human-authored .trn.md boundary (capabilities, Z3 contracts, Wasm/fuel/arena budgets, and scenarios).",
                 "inputSchema": {
@@ -278,6 +296,21 @@ fn tool_catalog() -> Value {
                         "smt_mode": { "type": "string", "enum": ["int", "checked", "bv64"] }
                     },
                     "required": ["spec"]
+                }
+            },
+            {
+                "name": "terrane_verify_file",
+                "description": "Verify a .trn.md spec file on disk (auto-resolving .trn/<stem>.trn and Plate dependencies) and return structured JSON results.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "spec_path": { "type": "string" },
+                        "module_path": { "type": "string" },
+                        "z3": { "type": "string" },
+                        "seed": { "type": "integer" },
+                        "smt_mode": { "type": "string", "enum": ["int", "checked", "bv64"] }
+                    },
+                    "required": ["spec_path"]
                 }
             },
             {

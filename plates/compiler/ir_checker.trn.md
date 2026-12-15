@@ -1,12 +1,12 @@
 # compiler/ir_checker
 
-Full static semantic checker validating module structure, types, linear ownership (`val`/`mv`/`mut`/`ref`), exclusive & concurrent (`join`/`race`) aliasing, struct fields, enum exhaustiveness (`match`), `const` immutability, capability/effect boundaries (including pure-contract exclusion), structured loops, and typed holes over `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser`.
+Full static semantic checker validating module structure, types, linear ownership (`val`/`mv`/`mut`/`ref`), exclusive & concurrent (`join`/`race`) aliasing, struct fields, enum exhaustiveness (`match`), up to 512 `const` declarations & immutability (1024-slot lexical environment), capability/effect boundaries (including pure-contract exclusion), structured loops, and typed holes over `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser`.
 
 ## Permissions
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 28 KB
+- Wasm size: <= 32 KB
 - Memory: <= 512 KB
 - Fuel: <= 10,000
 

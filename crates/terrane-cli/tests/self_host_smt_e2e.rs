@@ -827,3 +827,121 @@ fn forall_slice_contracts_catch_off_by_one_bad_store_and_checker_errors() {
         "non-int forall bound must fail ir_checker"
     );
 }
+
+#[test]
+fn short_circuit_and_or_implies_prove_bounds_and_div_safety_and_execute_without_trapping() {
+    use terrane_wasm::{
+        OutputKind, RunConfig, emit_wasm, parse_module, run_wasm, run_wasm_with_bytes,
+    };
+
+    let src = "(module sc_test
+      (fn is_a_at
+        (params (ref s bytes) (val i i64))
+        (eff)
+        (ret bool)
+        (body
+          (ret (and (ge i 0) (lt i (len s)) (eq (load_u8 s i) 65)))))
+
+      (fn oob_or_a
+        (params (ref s bytes) (val i i64))
+        (eff)
+        (ret bool)
+        (body
+          (ret (or (lt i 0) (ge i (len s)) (eq (load_u8 s i) 65)))))
+
+      (fn in_bounds_implies_nonneg_byte
+        (params (ref s bytes) (val i i64))
+        (eff)
+        (ens result)
+        (ret bool)
+        (body
+          (ret (implies (and (ge i 0) (lt i (len s))) (ge (load_u8 s i) 0)))))
+
+      (fn safe_div_eq
+        (params (val x i64) (val d i64) (val target i64))
+        (eff)
+        (ret bool)
+        (body
+          (ret (and (ne d 0) (eq (div x d) target))))))";
+
+    let chk = check_source_self_hosted(src).expect("check");
+    assert!(chk.ok, "short-circuit module must pass checker: {chk:#?}");
+
+    let vcs = generate_vcs_for_source(src).expect("vcgen");
+    let proof = prove_smt_bundle("sc_test", &vcs.smt_bundle, &Z3Config::default()).expect("z3");
+    assert!(
+        proof.all_proved && proof.total > 0,
+        "short-circuit bounds/div/implies VCs must prove: {proof:#?}"
+    );
+
+    let m = parse_module(src).expect("parse");
+    let wasm = emit_wasm(&m).expect("emit");
+    let cfg = RunConfig::default();
+
+    // Out-of-bounds indices (-1 and len) must NOT trap at runtime thanks to Wasm short-circuiting.
+    let r1 = run_wasm_with_bytes(&wasm, "is_a_at", b"ABC", &[-1], OutputKind::Scalar, &cfg)
+        .expect("is_a_at(-1)");
+    assert_eq!(r1.return_i64, 0);
+    let r2 = run_wasm_with_bytes(&wasm, "is_a_at", b"ABC", &[0], OutputKind::Scalar, &cfg)
+        .expect("is_a_at(0)");
+    assert_eq!(r2.return_i64, 1);
+    let r3 = run_wasm_with_bytes(&wasm, "is_a_at", b"ABC", &[99], OutputKind::Scalar, &cfg)
+        .expect("is_a_at(99)");
+    assert_eq!(r3.return_i64, 0);
+
+    let o1 = run_wasm_with_bytes(&wasm, "oob_or_a", b"ABC", &[-1], OutputKind::Scalar, &cfg)
+        .expect("oob_or_a(-1)");
+    assert_eq!(o1.return_i64, 1);
+    let o2 = run_wasm_with_bytes(&wasm, "oob_or_a", b"ABC", &[1], OutputKind::Scalar, &cfg)
+        .expect("oob_or_a(1)");
+    assert_eq!(o2.return_i64, 0);
+    let o3 = run_wasm_with_bytes(&wasm, "oob_or_a", b"ABC", &[99], OutputKind::Scalar, &cfg)
+        .expect("oob_or_a(99)");
+    assert_eq!(o3.return_i64, 1);
+
+    let im1 = run_wasm_with_bytes(
+        &wasm,
+        "in_bounds_implies_nonneg_byte",
+        b"ABC",
+        &[99],
+        OutputKind::Scalar,
+        &cfg,
+    )
+    .expect("implies(99)");
+    assert_eq!(im1.return_i64, 1);
+
+    // Division by zero short-circuits cleanly without trapping.
+    let d0 = run_wasm(&wasm, "safe_div_eq", &[10, 0, 5], &cfg).expect("safe_div_eq(10, 0, 5)");
+    assert_eq!(d0.return_value.as_deref(), Some("0"));
+    let d1 = run_wasm(&wasm, "safe_div_eq", &[10, 2, 5], &cfg).expect("safe_div_eq(10, 2, 5)");
+    assert_eq!(d1.return_value.as_deref(), Some("1"));
+}
+
+#[test]
+fn module_with_200_consts_checks_proves_and_runs() {
+    use std::fmt::Write;
+    use terrane_wasm::{RunConfig, emit_wasm, parse_module, run_wasm};
+
+    let mut src = String::from("(module many_consts\n");
+    for i in 0..200 {
+        let _ = writeln!(src, "  (const C{i} i64 {i})");
+    }
+    src.push_str(
+        "  (fn sum_edges (params) (eff) (ens (eq result 199)) (ret i64) (body (ret (add C0 C199)))))\n",
+    );
+
+    let chk = check_source_self_hosted(&src).expect("check");
+    assert!(chk.ok, "200 consts must pass ir_checker: {chk:#?}");
+
+    let vcs = generate_vcs_for_source(&src).expect("vcgen");
+    let proof = prove_smt_bundle("many_consts", &vcs.smt_bundle, &Z3Config::default()).expect("z3");
+    assert!(
+        proof.all_proved && proof.total > 0,
+        "200 consts must prove: {proof:#?}"
+    );
+
+    let m = parse_module(&src).expect("parse");
+    let wasm = emit_wasm(&m).expect("emit");
+    let res = run_wasm(&wasm, "sum_edges", &[], &RunConfig::default()).expect("run");
+    assert_eq!(res.return_value.as_deref(), Some("199"));
+}
