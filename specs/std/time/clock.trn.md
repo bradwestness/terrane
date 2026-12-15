@@ -12,6 +12,7 @@ Virtualized deterministic monotonic clock and deadline checks.
 - Wasm size: <= 1 KB
 - Memory: <= 0 B
 - Fuel: <= 1,000
+- Overflow: checked
 
 ## Functions
 

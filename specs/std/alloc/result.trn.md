@@ -14,6 +14,7 @@ Hardened tagged sum types (`OptionI64` and `ResultI64`) with exhaustive `match` 
 - Wasm size: <= 2 KB
 - Memory: <= 4 KB
 - Fuel: <= 20,000
+- Overflow: checked
 
 ## Functions
 
@@ -85,6 +86,9 @@ Performs checked signed 64-bit division, returning `Ok(a / b)` or `Err(ERR_DIV_Z
 | 100 | 0 | Err(ERR_DIV_ZERO) |
 | I64_MIN | -1 | Err(ERR_OVERFLOW) |
 | -15 | 3 | Ok(-5) |
+
+#### Property (40 runs, `a` in `-1000..=1000`, `b` in `1..=100`)
+- `result_is_ok(checked_div(a, b))` == `true`
 
 ### `checked_div_or_neg_err(a: int, b: int) -> int`
 

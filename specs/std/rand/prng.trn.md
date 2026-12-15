@@ -13,6 +13,7 @@ Seeded deterministic PRNG primitives with Z3-proved range guarantees.
 - Wasm size: <= 1 KB
 - Memory: <= 0 B
 - Fuel: <= 1,000
+- Overflow: checked
 
 ## Functions
 
@@ -45,7 +46,7 @@ Draws a deterministic integer uniformly reduced into `[0, upper)`.
 Draws a deterministic integer in the half-open interval `[lo, hi)`.
 
 #### Contracts
-- Given `lo < hi`
+- Given `lo < hi && hi - lo <= 9223372036854775807`
 - Returns `lo <= result < hi`
 
 #### Examples

@@ -65,6 +65,7 @@
       (let_mut attempt 1)
       (while
         (inv (and (ge attempt 1) (le attempt max_attempts)))
+        (decreases (sub max_attempts attempt))
         (lt attempt max_attempts)
         (do (host async.sleep_ms backoff_ms))
         (if (host net.send sock data)

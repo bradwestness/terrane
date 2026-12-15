@@ -8,7 +8,7 @@
   (fn vec_new
     (params (val cap i64))
     (eff alloc)
-    (req (ge cap 0))
+    (req (and (ge cap 0) (le cap 16384)))
     (ens (and (eq (get result count) 0) (ge (len (get result data)) 0)))
     (ret VecI64)
     (body
@@ -45,17 +45,18 @@
   (fn grow_i64_buf
     (params (ref old buf) (val used i64) (val min_cap i64))
     (eff alloc)
-    (req (and (ge used 0) (le used (len old)) (ge min_cap used)))
+    (req (and (ge used 0) (le used (len old)) (ge min_cap used) (le min_cap 8388608)))
     (ens (ge (len result) min_cap))
     (ret buf)
     (body
-      (let doubled (mul (len old) 2))
+      (let doubled (select (gt (len old) 4194304) 8388608 (mul (len old) 2)))
       (let_mut next_cap (select (gt doubled 4) doubled 4))
       (if (lt next_cap min_cap) (then (set next_cap min_cap)))
       (let next (alloc next_cap))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i used)))
+        (decreases (sub used i))
         (lt i used)
         (store next i (load old i))
         (set i (add i 1)))
@@ -65,7 +66,7 @@
   (fn vec_push
     (params (mut v VecI64) (val item i64))
     (eff alloc)
-    (req (and (ge (get v count) 0) (le (get v count) (len (get v data)))))
+    (req (and (ge (get v count) 0) (le (get v count) (len (get v data))) (lt (get v count) 8388608)))
     (ens (eq result (add (get v count) 0)))
     (ret i64)
     (body
@@ -106,15 +107,20 @@
       (let_mut i 1)
       (while
         (inv (and (ge i 1) (le i (add n 1)) (ge (get v count) 0) (le (get v count) (len (get v data)))))
+        (decreases (sub (add n 1) i))
         (le i n)
-        (let _len (call vec_push v i))
+        (if (lt (get v count) 8388608)
+          (then (let _len (call vec_push v i))))
         (set i (add i 1)))
       (let_mut total 0)
       (let_mut k 0)
       (let cnt (get v count))
       (while
-        (inv (and (ge k 0) (le k cnt) (le cnt (len (get v data)))))
+        (inv (and (ge k 0) (le k cnt) (le cnt (len (get v data))) (ge total 0) (le total (mul k 1024))))
+        (decreases (sub cnt k))
         (lt k cnt)
-        (set total (add total (call vec_get v k)))
+        (let elem (call vec_get v k))
+        (if (and (ge elem 0) (le elem 1024))
+          (then (set total (add total elem))))
         (set k (add k 1)))
       (ret total))))

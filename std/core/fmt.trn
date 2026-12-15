@@ -20,6 +20,7 @@
       (let_mut g 0)
       (while
         (inv (and (ge p 1) (ge digits 1) (le digits 19) (ge g 0) (le g 18) (eq digits (add g 1))))
+        (decreases (sub 18 g))
         (and (lt g 18) (le p (div v 10)))
         (set p (mul p 10))
         (set digits (add digits 1))
@@ -61,6 +62,7 @@
       (let_mut g 0)
       (while
         (inv (and (ge div10 1) (ge g 0) (le g 18)))
+        (decreases (sub 18 g))
         (and (lt g 18) (le div10 (div v 10)))
         (set div10 (mul div10 10))
         (set g (add g 1)))
@@ -68,6 +70,7 @@
       (let_mut g2 0)
       (while
         (inv (and (ge pos pos_in) (le pos dlen) (ge div10 0) (ge g2 0) (le g2 20)))
+        (decreases (sub 20 g2))
         (and (gt div10 0) (lt g2 20))
         (let digit (div rem_v div10))
         (set rem_v (rem rem_v div10))
@@ -96,6 +99,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge pos pos_in) (le pos dlen) (ge i 0) (le i 16)))
+        (decreases (sub 16 i))
         (lt i 16)
         (let shift (mul (sub 15 i) 4))
         (let nib (band (shr_u v_in shift) 15))

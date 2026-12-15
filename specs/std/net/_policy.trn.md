@@ -9,3 +9,4 @@ Capability ceiling for `std/net`: `alloc`, `async`, and `net` only (no filesyste
 - Wasm size: <= 4 KB
 - Memory: <= 64 KB
 - Fuel: <= 20,000
+- Overflow: checked

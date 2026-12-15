@@ -9,6 +9,7 @@ Zero-allocation signed decimal and 64-bit hexadecimal formatting into caller-own
 - Wasm size: <= 2 KB
 - Memory: <= 0 B
 - Fuel: <= 10,000
+- Overflow: checked
 
 ## Functions
 

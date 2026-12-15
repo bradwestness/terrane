@@ -16,6 +16,10 @@
     (body
       (let cur (host clock.now))
       (if (lt cur start_ms) (then (ret 0)))
+      (if (lt start_ms 0)
+        (then
+          (if (gt cur (add 9223372036854775807 start_ms))
+            (then (ret 9223372036854775807)))))
       (ret (sub cur start_ms))))
 
   ; Returns true iff at least `timeout_ms` have elapsed since `start_ms`.

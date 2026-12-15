@@ -21,6 +21,7 @@ automatic call-graph tree-shaking, capability attenuation, and modular Z3 contra
 Wraps `msg` with a 2-byte framing header/trailer using `std/alloc/byte_buf`.
 
 #### Contracts
+- Given `len(msg) <= 67108862`
 - Returns `len(result) == len(msg) + 2`
 
 ### `encoded_uleb_size(v: int) -> int`

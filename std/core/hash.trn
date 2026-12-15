@@ -8,12 +8,13 @@
     (ret i64)
     (body
       (let src_len (len src))
-      (if (or (lt start 0) (lt length 0) (gt (add start length) src_len))
+      (if (or (lt start 0) (lt length 0) (gt start src_len) (gt length (sub src_len start)))
         (then (ret 0)))
       (let_mut h 5381)
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i length) (ge h 0) (le h 9007199254740991)))
+        (decreases (sub length i))
         (lt i length)
         (let ch (load_u8 src (add start i)))
         (set h (band (add (mul h 131) ch) 9007199254740991))
@@ -31,6 +32,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (let ch (load_u8 src i))
         (set h (mul (bxor h ch) 1099511628211))

@@ -4,13 +4,15 @@
   (fn bytes_eq
     (params (ref a bytes) (ref b bytes))
     (eff)
+    (ens (eq result (and (eq (len a) (len b)) (forall k 0 (len a) (eq (load_u8 a k) (load_u8 b k))))))
     (ret bool)
     (body
       (let la (len a))
       (if (ne la (len b)) (then (ret false)))
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i la)))
+        (inv (and (ge i 0) (le i la) (forall k 0 i (eq (load_u8 a k) (load_u8 b k)))))
+        (decreases (sub la i))
         (lt i la)
         (if (ne (load_u8 a i) (load_u8 b i))
           (then (ret false)))
@@ -21,13 +23,15 @@
   (fn starts_with
     (params (ref haystack bytes) (ref prefix bytes))
     (eff)
+    (ens (eq result (and (le (len prefix) (len haystack)) (forall k 0 (len prefix) (eq (load_u8 haystack k) (load_u8 prefix k))))))
     (ret bool)
     (body
       (let lp (len prefix))
       (if (gt lp (len haystack)) (then (ret false)))
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i lp)))
+        (inv (and (ge i 0) (le i lp) (forall k 0 i (eq (load_u8 haystack k) (load_u8 prefix k)))))
+        (decreases (sub lp i))
         (lt i lp)
         (if (ne (load_u8 haystack i) (load_u8 prefix i))
           (then (ret false)))
@@ -46,6 +50,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (if (eq (load_u8 src i) target)
           (then (ret i)))

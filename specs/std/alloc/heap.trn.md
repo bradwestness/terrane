@@ -14,6 +14,7 @@ memory safety.
 - Wasm size: <= 4 KB
 - Memory: <= 256 KB
 - Fuel: <= 750,000
+- Overflow: checked
 
 ## Functions
 
@@ -22,7 +23,7 @@ memory safety.
 Allocates an empty `MinHeapI64` with initial capacity at least `MIN_CAP` (4).
 
 #### Contracts
-- Given `cap >= 0`
+- Given `0 <= cap <= 8192`
 - Returns `result.count == 0 && len(result.keys) >= MIN_CAP && len(result.seqs) >= MIN_CAP && len(result.vals) >= MIN_CAP`
 
 ### `heap_len(h: MinHeapI64) -> int`
@@ -48,7 +49,7 @@ Returns the value associated with the minimum entry in non-empty `h`.
 Allocates a larger `buf` of length `>= min_cap` and copies the first `used` elements from `old`.
 
 #### Contracts
-- Given `0 <= used <= len(old) && min_cap >= used`
+- Given `0 <= used <= len(old) && used <= min_cap <= 8388608`
 - Returns `len(result) >= min_cap`
 
 ### `sift_up(ks: buf, ss: buf, vs: buf, start_idx: int) -> unit`
@@ -70,7 +71,7 @@ Restores the min-heap invariant downward from index `0` across `count` live entr
 Pushes `(key, val_in)` into `h` with a monotonic FIFO tie-breaking sequence number and returns the new entry count.
 
 #### Contracts
-- Given `h.count >= 0 && h.count <= len(h.keys) && h.count <= len(h.seqs) && h.count <= len(h.vals)`
+- Given `h.count >= 0 && h.count < 8388608 && h.count <= len(h.keys) && h.count <= len(h.seqs) && h.count <= len(h.vals)`
 - Returns `result == h.count && h.count >= 0 && h.count <= len(h.keys) && h.count <= len(h.seqs) && h.count <= len(h.vals)`
 
 ### `heap_pop_val(h: MinHeapI64) -> int`
@@ -97,6 +98,9 @@ Inserts all `(keys[i], vals[i])` pairs into a `MinHeapI64` and drains their valu
 | [30, 10, 20] | [1, 2, 3] | [2, 3, 1] |
 | [30, 10, 20, 10, 10] | [1, 2, 3, 4, 5] | [2, 4, 5, 3, 1] |
 | [5, 4, 3, 2, 1, 0, -1, -2] | [10, 20, 30, 40, 50, 60, 70, 80] | [80, 70, 60, 50, 40, 30, 20, 10] |
+
+#### Property (30 runs, `xs`: buf len `0..=16`, elem `-100..=100`)
+- `len(heap_drain_order(xs, xs))` == `len(xs)`
 
 ### `heap_sort_check_demo(n: int) -> int`
 

@@ -28,6 +28,7 @@ flowchart LR
 - Wasm size: <= 5 KB
 - Memory: <= 256 KB
 - Fuel: <= 120,000
+- Overflow: checked
 
 ## Functions
 
@@ -106,6 +107,9 @@ Schedules timer events at `delays[i]` with identifiers `ids[i]` in a `SimWorld` 
 | [25] | [7] | [7] |
 | [30, 10, 20, 10] | [1, 2, 3, 4] | [2, 4, 3, 1] |
 | [50, 0, 50, 0] | [10, 20, 30, 40] | [20, 40, 10, 30] |
+
+#### Property (30 runs, `ds`: buf len `0..=16`, elem `0..=100`)
+- `len(sim_timer_order_demo(ds, ds))` == `len(ds)`
 
 ### `sim_delivery_summary(n_msgs: int, min_lat: int, jitter: int, drop_pct: int, dup_pct: int) -> int`
 

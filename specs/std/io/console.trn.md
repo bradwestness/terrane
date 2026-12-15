@@ -13,6 +13,7 @@ built on zero-alloc `std/core/fmt` and virtualized `io.write_bytes`.
 - Wasm size: <= 2 KB
 - Memory: <= 64 KB
 - Fuel: <= 10,000
+- Overflow: checked
 
 ## Functions
 

@@ -26,7 +26,7 @@
   (fn next_range
     (params (val lo i64) (val hi i64))
     (eff rng)
-    (req (lt lo hi))
+    (req (and (lt lo hi) (le (sub hi lo) 9223372036854775807)))
     (ens (and (ge result lo) (lt result hi)))
     (ret i64)
     (body

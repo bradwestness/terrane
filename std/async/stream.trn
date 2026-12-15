@@ -74,6 +74,7 @@
       (let_mut attempt 1)
       (while
         (inv (and (ge attempt 1) (le attempt max_retries)))
+        (decreases (sub max_retries attempt))
         (and (lt attempt max_retries) (not (host chan.is_closed ch)))
         (do (host async.sleep_ms wait_ms))
         (if (host chan.send ch chunk)
@@ -92,6 +93,7 @@
       (let_mut moved 0)
       (while
         (inv (and (ge moved 0) (le moved max_items)))
+        (decreases (sub max_items moved))
         (and (lt moved max_items)
              (and (gt (host chan.len src) 0)
                   (not (host chan.is_closed dst))))
