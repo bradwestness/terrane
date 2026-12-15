@@ -1,44 +1,34 @@
 //! Executable Markdown (`.trn.md`) specification parser.
 //!
-//! Renders cleanly on GitHub and in editors while parsing headings, capability rules,
-//! resource limits, `Given` / `Returns` contracts, Markdown example tables, `### Case` blocks,
-//! executable Mermaid diagrams (`stateDiagram-v2`, `sequenceDiagram`, `flowchart`),
-//! `### Simulate` sweeps, and `### Fuzz` properties into the canonical [`Spec`] AST.
+//! Structural parsing (title, docstrings, `## Permissions`, `## Limits`, `## Dependencies`,
+//! exported function signatures, and fence/section validation) runs in Terrane's self-hosted
+//! `compiler/bootstrap/spec_parser.wasm`; this module hydrates inline contract expressions,
+//! typed scenario tables, `### Case` fixtures, Mermaid diagrams, `### Simulate`, and `### Fuzz`.
 
-use crate::ast::{Budget, CapabilityPolicy, DepSpec, ExportSpec, PropertyScenario, Scenario, Spec};
-use crate::markdown_cases::{CaseBuilder, parse_const_bullet, resolve_spec_constants};
-use crate::markdown_helpers::{
-    apply_limit_bullet, apply_permission_bullet, md_err, parse_contract_bullet,
-    parse_export_heading,
+use crate::ast::{
+    Budget, CapabilityPolicy, DepSpec, ExportSpec, ParamSpec, PropertyScenario, Scenario, Spec,
 };
+use crate::markdown_cases::{CaseBuilder, parse_const_bullet, resolve_spec_constants};
+use crate::markdown_helpers::{md_err, parse_contract_bullet, parse_md_type};
 use crate::markdown_mermaid::StateMachineBuilder;
 use crate::markdown_scenarios::{
     is_table_separator, parse_fuzz_bullet, parse_fuzz_heading, parse_table_header, parse_table_row,
 };
 use crate::markdown_sequence::SequenceBuilder;
 use crate::markdown_state::{
-    ExportSub, Section, append_doc_line, is_sequence_heading, join_doc_lines,
-    looks_like_export_sub, strip_bullet, trim_export_docs,
+    ExportSub, Section, is_sequence_heading, looks_like_export_sub, strip_bullet,
 };
-use crate::markdown_topology::{TopologyBuilder, parse_dep_bullet};
+use crate::markdown_topology::TopologyBuilder;
 use crate::parser::SpecParseError;
+use crate::policy::mask_to_effects;
 use crate::simulate::{parse_simulate_bullet, parse_simulate_heading};
 use std::collections::{BTreeMap, BTreeSet};
-use terrane_wasm::TypedVal;
+use terrane_wasm::{SelfHostSpecOutput, TypedVal, parse_markdown_spec_self_hosted};
 
 struct MdParser {
-    name: Option<String>,
-    doc_lines: Vec<String>,
-    capabilities: CapabilityPolicy,
-    has_only_permission: bool,
-    seen_sections: BTreeSet<&'static str>,
-    deps: Vec<DepSpec>,
-    seen_deps: BTreeSet<String>,
     constants: BTreeMap<String, TypedVal>,
-    budget: Budget,
-    seen_budget_fields: BTreeSet<&'static str>,
     exports: Vec<ExportSpec>,
-    seen_exports: BTreeSet<String>,
+    next_export: usize,
     scenarios: Vec<Scenario>,
     section: Section,
 }
@@ -46,19 +36,15 @@ struct MdParser {
 /// Parses an Executable Markdown (`.trn.md`) specification into a [`Spec`].
 pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let parsed = parse_markdown_spec_self_hosted(input)
+        .map_err(|e| md_err(1, format!("self-hosted spec_parser.wasm failed: {e}")))?
+        .map_err(|e| md_err(e.line.max(1), e.describe()))?;
+
+    let (deps, exports) = hydrate_header(&parsed)?;
     let mut parser = MdParser {
-        name: None,
-        doc_lines: Vec::new(),
-        capabilities: CapabilityPolicy::default(),
-        has_only_permission: false,
-        seen_sections: BTreeSet::new(),
-        deps: Vec::new(),
-        seen_deps: BTreeSet::new(),
         constants: BTreeMap::new(),
-        budget: Budget::default(),
-        seen_budget_fields: BTreeSet::new(),
-        exports: Vec::new(),
-        seen_exports: BTreeSet::new(),
+        exports,
+        next_export: 0,
         scenarios: Vec::new(),
         section: Section::Preamble,
     };
@@ -83,38 +69,102 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
             continue;
         }
         if line.is_empty() {
-            parser.note_blank_line();
             continue;
         }
         parser.process_line(line, line_no)?;
     }
 
-    if let Some(open_line) = fence_start_line {
-        return Err(md_err(open_line, "unclosed fenced code block '```'"));
-    }
     parser.flush_active_case()?;
-    trim_export_docs(&mut parser.exports);
     resolve_spec_constants(
         &parser.constants,
         &mut parser.exports,
         &mut parser.scenarios,
     );
 
-    let spec_name = parser
-        .name
-        .ok_or_else(|| md_err(1, "missing top-level '# <spec_name>' heading"))?;
-
     Ok(Spec {
-        name: spec_name,
+        name: parsed.name,
         version: "v1".to_owned(),
-        doc: join_doc_lines(&parser.doc_lines),
-        capabilities: parser.capabilities,
-        deps: parser.deps,
+        doc: parsed.doc,
+        capabilities: CapabilityPolicy {
+            has_allowlist: parsed.has_allowlist,
+            allow: mask_to_effects(parsed.allow_mask),
+            deny: mask_to_effects(parsed.deny_mask),
+        },
+        deps,
         constants: parser.constants,
         exports: parser.exports,
-        budget: parser.budget,
+        budget: Budget {
+            max_wasm_bytes: parsed.max_wasm_bytes,
+            max_arena_bytes: parsed.max_arena_bytes,
+            max_fuel: parsed.max_fuel,
+        },
         scenarios: parser.scenarios,
     })
+}
+
+fn hydrate_header(
+    parsed: &SelfHostSpecOutput,
+) -> Result<(Vec<DepSpec>, Vec<ExportSpec>), SpecParseError> {
+    let mut deps = Vec::with_capacity(parsed.deps.len());
+    let mut seen_deps = BTreeSet::new();
+    for d in &parsed.deps {
+        if !seen_deps.insert(d.plate.clone()) {
+            return Err(md_err(
+                1,
+                format!("duplicate dependency on plate '{}'", d.plate),
+            ));
+        }
+        let hash = match &d.hash {
+            Some(h) => {
+                let lc = h.to_ascii_lowercase();
+                if lc.len() < 8 || lc.len() > 64 || !lc.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(md_err(
+                        1,
+                        format!("invalid blake3 hash pin '{lc}'; expected 8..64 hex chars"),
+                    ));
+                }
+                Some(lc)
+            }
+            None => None,
+        };
+        deps.push(DepSpec {
+            plate: d.plate.clone(),
+            hash,
+            allow: d.allow_mask.map(mask_to_effects),
+        });
+    }
+
+    let mut exports = Vec::with_capacity(parsed.exports.len());
+    let mut seen_exports = BTreeSet::new();
+    for e in &parsed.exports {
+        if !seen_exports.insert(e.name.clone()) {
+            return Err(md_err(
+                1,
+                format!("duplicate exported function '{}'", e.name),
+            ));
+        }
+        let mut params = Vec::with_capacity(e.params.len());
+        let mut seen_params = BTreeSet::new();
+        for p in &e.params {
+            if !seen_params.insert(p.name.clone()) {
+                return Err(md_err(1, format!("duplicate parameter '{}'", p.name)));
+            }
+            params.push(ParamSpec {
+                name: p.name.clone(),
+                ty: parse_md_type(&p.ty, 1)?,
+                doc: None,
+            });
+        }
+        exports.push(ExportSpec {
+            name: e.name.clone(),
+            doc: e.doc.clone(),
+            params,
+            ret: parse_md_type(&e.ret, 1)?,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+        });
+    }
+    Ok((deps, exports))
 }
 
 impl MdParser {
@@ -124,33 +174,11 @@ impl MdParser {
         Ok(())
     }
 
-    fn note_blank_line(&mut self) {
-        match &mut self.section {
-            Section::Preamble if self.name.is_some() && !self.doc_lines.is_empty() => {
-                if self.doc_lines.last().is_some_and(|l| !l.is_empty()) {
-                    self.doc_lines.push(String::new());
-                }
-            }
-            Section::Export {
-                idx,
-                sub: ExportSub::Contracts,
-                ..
-            } => {
-                if let Some(doc) = self.exports[*idx].doc.as_mut()
-                    && !doc.is_empty()
-                    && !doc.ends_with('\n')
-                {
-                    doc.push('\n');
-                }
-            }
-            _ => {}
-        }
-    }
-
     fn process_line(&mut self, line: &str, line_no: usize) -> Result<(), SpecParseError> {
-        if let Some(title) = line.strip_prefix("# ") {
+        if line.starts_with("# ") {
             self.flush_active_case()?;
-            return self.handle_h1(title, line_no);
+            self.section = Section::Preamble;
+            return Ok(());
         }
         if let Some(h2) = line.strip_prefix("## ") {
             self.flush_active_case()?;
@@ -167,87 +195,44 @@ impl MdParser {
         self.handle_body_line(line, line_no)
     }
 
-    fn handle_h1(&mut self, title: &str, line_no: usize) -> Result<(), SpecParseError> {
-        if self.name.is_some() {
-            return Err(md_err(line_no, "duplicate top-level '# <spec>' heading"));
-        }
-        let spec_name = title.trim().trim_matches('`');
-        if !is_valid_namespace(spec_name) {
-            return Err(md_err(
-                line_no,
-                format!("invalid spec namespace '{spec_name}' in '# ...' heading"),
-            ));
-        }
-        self.name = Some(spec_name.to_owned());
-        self.section = Section::Preamble;
-        Ok(())
-    }
-
     fn handle_h2(&mut self, heading: &str, line_no: usize) -> Result<(), SpecParseError> {
         if heading.eq_ignore_ascii_case("permissions")
             || heading.eq_ignore_ascii_case("capabilities")
         {
-            if !self.seen_sections.insert("permissions") {
-                return Err(md_err(line_no, "duplicate '## Permissions' section"));
-            }
             self.section = Section::Permissions;
         } else if heading.eq_ignore_ascii_case("dependencies")
             || heading.eq_ignore_ascii_case("plates")
         {
-            if !self.seen_sections.insert("dependencies") {
-                return Err(md_err(line_no, "duplicate '## Dependencies' section"));
-            }
             self.section = Section::Dependencies;
         } else if heading.eq_ignore_ascii_case("constants")
             || heading.eq_ignore_ascii_case("consts")
         {
-            if !self.seen_sections.insert("constants") {
-                return Err(md_err(line_no, "duplicate '## Constants' section"));
-            }
             self.section = Section::Constants;
         } else if heading.eq_ignore_ascii_case("limits")
             || heading.eq_ignore_ascii_case("budget")
             || heading.eq_ignore_ascii_case("budgets")
         {
-            if !self.seen_sections.insert("limits") {
-                return Err(md_err(line_no, "duplicate '## Limits' section"));
-            }
             self.section = Section::Limits;
         } else if heading.eq_ignore_ascii_case("functions")
             || heading.eq_ignore_ascii_case("exports")
         {
-            if !self.seen_sections.insert("functions") {
-                return Err(md_err(line_no, "duplicate '## Functions' section"));
-            }
             self.section = Section::Functions;
         } else if heading.eq_ignore_ascii_case("topology") {
-            if !self.seen_sections.insert("topology") {
-                return Err(md_err(line_no, "duplicate '## Topology' section"));
-            }
             self.section = Section::Topology(Box::new(TopologyBuilder::new(line_no)));
         } else if is_sequence_heading(heading) {
             self.section = Section::Sequence(Box::new(SequenceBuilder::new(heading, line_no)));
         } else {
-            self.open_export_section(heading, line_no, false)?;
+            self.open_export_section(line_no, false)?;
         }
         Ok(())
     }
 
-    fn open_export_section(
-        &mut self,
-        heading: &str,
-        line_no: usize,
-        nested: bool,
-    ) -> Result<(), SpecParseError> {
-        let exp = parse_export_heading(heading, line_no)?;
-        if !self.seen_exports.insert(exp.name.clone()) {
-            return Err(md_err(
-                line_no,
-                format!("duplicate exported function '{}'", exp.name),
-            ));
+    fn open_export_section(&mut self, line_no: usize, nested: bool) -> Result<(), SpecParseError> {
+        if self.next_export >= self.exports.len() {
+            return Err(md_err(line_no, "unexpected function heading"));
         }
-        let idx = self.exports.len();
-        self.exports.push(exp);
+        let idx = self.next_export;
+        self.next_export += 1;
         self.section = Section::Export {
             idx,
             nested,
@@ -267,7 +252,7 @@ impl MdParser {
                         ),
                     ));
                 }
-                self.open_export_section(heading, line_no, true)
+                self.open_export_section(line_no, true)
             }
             Section::Export {
                 idx, nested: false, ..
@@ -337,51 +322,15 @@ impl MdParser {
 
     fn handle_body_line(&mut self, line: &str, line_no: usize) -> Result<(), SpecParseError> {
         match &mut self.section {
-            Section::Preamble => {
-                if self.name.is_some() {
-                    self.doc_lines.push(line.to_owned());
-                }
-                Ok(())
-            }
-            Section::Functions | Section::Topology(_) => Ok(()),
-            Section::Permissions => {
-                if let Some(bullet) = strip_bullet(line) {
-                    apply_permission_bullet(
-                        bullet,
-                        line_no,
-                        &mut self.capabilities,
-                        &mut self.has_only_permission,
-                    )?;
-                }
-                Ok(())
-            }
-            Section::Dependencies => {
-                if let Some(bullet) = strip_bullet(line) {
-                    let dep = parse_dep_bullet(bullet, line_no)?;
-                    if !self.seen_deps.insert(dep.plate.clone()) {
-                        return Err(md_err(
-                            line_no,
-                            format!("duplicate dependency on plate '{}'", dep.plate),
-                        ));
-                    }
-                    self.deps.push(dep);
-                }
-                Ok(())
-            }
+            Section::Preamble
+            | Section::Functions
+            | Section::Topology(_)
+            | Section::Permissions
+            | Section::Dependencies
+            | Section::Limits => Ok(()),
             Section::Constants => {
                 if let Some(bullet) = strip_bullet(line) {
                     parse_const_bullet(bullet, line_no, &mut self.constants)?;
-                }
-                Ok(())
-            }
-            Section::Limits => {
-                if let Some(bullet) = strip_bullet(line) {
-                    apply_limit_bullet(
-                        bullet,
-                        line_no,
-                        &mut self.budget,
-                        &mut self.seen_budget_fields,
-                    )?;
                 }
                 Ok(())
             }
@@ -408,8 +357,6 @@ impl MdParser {
             ExportSub::Contracts => {
                 if let Some(bullet) = strip_bullet(line) {
                     parse_contract_bullet(bullet, line_no, exp)?;
-                } else {
-                    append_doc_line(&mut exp.doc, line);
                 }
                 Ok(())
             }

@@ -115,12 +115,7 @@ impl ResolvedPlate {
 pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError> {
     let parsed = parse_markdown_spec_self_hosted(input)
         .map_err(|e| md_err(1, format!("self-hosted spec_parser.wasm failed: {e}")))?
-        .map_err(|e| {
-            md_err(
-                e.line.max(1),
-                format!("plate manifest parse error (code {})", e.code),
-            )
-        })?;
+        .map_err(|e| md_err(e.line.max(1), format!("plate manifest: {}", e.describe())))?;
     if !is_valid_namespace(&parsed.name) {
         return Err(md_err(
             1,

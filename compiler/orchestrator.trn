@@ -24,11 +24,13 @@
   (const SPEC_REC_STRIDE i64 6)
   (const REC_EXPORT i64 1)
   (const REC_PARAM i64 2)
+  (const REC_DOC i64 13)
   (const AST_HDR_LEN i64 4)
   (const AST_NODE_STRIDE i64 4)
   (const NODE_LIST i64 1)
   (const NODE_ATOM i64 3)
   (const JSON_CAP i64 256)
+  (const WIT_CAP i64 65536)
 
   ; Maps `ir_checker.wasm`'s effect bitmask (1=io, 2=clock, 4=rng, 8=alloc, 16=async)
   ; to `spec_parser.wasm` / `plate_linker.wasm`'s canonical mask (1=alloc, 2=io, 4=clock, 8=rng, 16=async).
@@ -465,6 +467,284 @@
       (let dc (load verdict 2))
       (set pos (call append_u64 tmp pos (select (ge dc 0) dc 0)))
       (set pos (call append_str tmp pos "}"))
+      (if (le pos 0)
+        (then
+          (let fb (alloc_bytes 2))
+          (store_u8 fb 0 123)
+          (store_u8 fb 1 125)
+          (ret fb)))
+      (let out (alloc_bytes pos))
+      (copy_bytes out 0 tmp 0 pos)
+      (ret out)))
+
+  ; Appends `src[s..e]` into `dst` at `pos` if valid and capacity permits.
+  (fn append_slice
+    (params (mut dst bytes) (val pos i64) (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len dst))))
+    (ens (and (ge result pos) (le result (len dst))))
+    (ret i64)
+    (body
+      (let slen (len src))
+      (if (or (lt s 0) (lt e s) (gt e slen)) (then (ret pos)))
+      (let n (sub e s))
+      (if (gt (add pos n) (len dst)) (then (ret pos)))
+      (copy_bytes dst pos src s n)
+      (ret (add pos n))))
+
+  ; Appends a WIT kebab-case identifier sanitized from `src[s..e]` (`_` & `/` -> `-`, lowercased, no leading/trailing/double `-`).
+  (fn append_wit_ident
+    (params (mut dst bytes) (val pos i64) (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len dst))))
+    (ens (and (ge result pos) (le result (len dst))))
+    (ret i64)
+    (body
+      (let slen (len src))
+      (let cap (len dst))
+      (if (or (lt s 0) (lt e s) (gt e slen)) (then (ret pos)))
+      (let_mut cur pos)
+      (let_mut wrote false)
+      (let_mut prev_dash false)
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e) (ge cur pos) (le cur cap)))
+        (lt i e)
+        (let ch (load_u8 src i))
+        (if (or (eq ch 95) (or (eq ch 45) (eq ch 47)))
+          (then
+            (if (and wrote (not prev_dash))
+              (then
+                (if (lt cur cap)
+                  (then
+                    (store_u8 dst cur 45)
+                    (set cur (add cur 1))
+                    (set prev_dash true))))))
+          (else
+            (if (or (and (ge ch 65) (le ch 90))
+                    (or (and (ge ch 97) (le ch 122)) (and (ge ch 48) (le ch 57))))
+              (then
+                (let lc (select (and (ge ch 65) (le ch 90)) (add ch 32) ch))
+                (if (lt cur cap)
+                  (then
+                    (store_u8 dst cur lc)
+                    (set cur (add cur 1))
+                    (set wrote true)
+                    (set prev_dash false)))))))
+        (set i (add i 1)))
+      (if (and prev_dash (gt cur pos))
+        (then (set cur (sub cur 1))))
+      (ret cur)))
+
+  ; Case-insensitive equality check between `src[s..e]` and lowercase ASCII literal `lit`.
+  (fn slice_eq_ci_lit
+    (params (ref src bytes) (val s i64) (val e i64) (ref lit bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let slen (len src))
+      (let ll (len lit))
+      (if (or (lt s 0) (lt e s) (gt e slen)) (then (ret false)))
+      (if (ne (sub e s) ll) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i ll)))
+        (lt i ll)
+        (let ch (load_u8 src (add s i)))
+        (let lc (select (and (ge ch 65) (le ch 90)) (add ch 32) ch))
+        (if (ne lc (load_u8 lit i)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Appends the WIT type name corresponding to a Terrane `.trn.md` type token `src[s..e]`.
+  (fn append_wit_type
+    (params (mut dst bytes) (val pos i64) (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len dst))))
+    (ens (and (ge result pos) (le result (len dst))))
+    (ret i64)
+    (body
+      (if (call slice_eq_ci_lit src s e "i32") (then (ret (call append_str dst pos "s32"))))
+      (if (or (call slice_eq_ci_lit src s e "i64") (call slice_eq_ci_lit src s e "int"))
+        (then (ret (call append_str dst pos "s64"))))
+      (if (or (call slice_eq_ci_lit src s e "f64") (call slice_eq_ci_lit src s e "float"))
+        (then (ret (call append_str dst pos "f64"))))
+      (if (call slice_eq_ci_lit src s e "bool") (then (ret (call append_str dst pos "bool"))))
+      (if (or (call slice_eq_ci_lit src s e "unit") (call slice_eq_ci_lit src s e "void"))
+        (then (ret (call append_str dst pos "tuple<>"))))
+      (if (or (call slice_eq_ci_lit src s e "buf") (call slice_eq_ci_lit src s e "buffer"))
+        (then (ret (call append_str dst pos "list<s64>"))))
+      (if (or (call slice_eq_ci_lit src s e "bytes")
+              (or (call slice_eq_ci_lit src s e "string") (call slice_eq_ci_lit src s e "str")))
+        (then (ret (call append_str dst pos "list<u8>"))))
+      (ret (call append_wit_ident dst pos src s e))))
+
+  ; Emits `///` WIT doc comments for `target_exp` (`-1` = module doc, `>= 0` = export doc).
+  (fn append_wit_docs
+    (params (mut dst bytes) (val pos i64) (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val target_exp i64) (val indented bool))
+    (eff)
+    (req (and (ge pos 0) (le pos (len dst)) (ge rec_count 0) (ge (len spec_buf) (add SPEC_HDR_LEN (mul rec_count SPEC_REC_STRIDE)))))
+    (ens (and (ge result pos) (le result (len dst))))
+    (ret i64)
+    (body
+      (let_mut last_nonempty -1)
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rec_count)))
+        (lt ri rec_count)
+        (let base (add SPEC_HDR_LEN (mul ri SPEC_REC_STRIDE)))
+        (if (and (eq (load spec_buf base) REC_DOC) (eq (load spec_buf (add base 1)) target_exp))
+          (then
+            (if (lt (load spec_buf (add base 2)) (load spec_buf (add base 3)))
+              (then (set last_nonempty ri)))))
+        (set ri (add ri 1)))
+      (if (lt last_nonempty 0) (then (ret pos)))
+      (let_mut cur pos)
+      (let_mut started false)
+      (let_mut pending_blank false)
+      (set ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rec_count) (ge cur pos) (le cur (len dst))))
+        (and (lt ri rec_count) (le ri last_nonempty))
+        (let base (add SPEC_HDR_LEN (mul ri SPEC_REC_STRIDE)))
+        (if (and (eq (load spec_buf base) REC_DOC) (eq (load spec_buf (add base 1)) target_exp))
+          (then
+            (let ds (load spec_buf (add base 2)))
+            (let de (load spec_buf (add base 3)))
+            (if (lt ds de)
+              (then
+                (if pending_blank
+                  (then
+                    (if indented (then (set cur (call append_str dst cur "  "))))
+                    (set cur (call append_str dst cur "///\n"))
+                    (set pending_blank false)))
+                (if indented (then (set cur (call append_str dst cur "  "))))
+                (set cur (call append_str dst cur "/// "))
+                (set cur (call append_slice dst cur src ds de))
+                (set cur (call append_str dst cur "\n"))
+                (set started true))
+              (else
+                (if started (then (set pending_blank true)))))))
+        (set ri (add ri 1)))
+      (ret cur)))
+
+  ; Emits a complete WebAssembly Component Model `.wit` world from `(spec_src, spec_buf)`.
+  (fn emit_wit
+    (params (ref spec_src bytes) (ref spec_buf buf))
+    (eff alloc)
+    (req (ge (len spec_buf) SPEC_HDR_LEN))
+    (ens (gt (len result) 0))
+    (ret bytes)
+    (body
+      (let tmp (alloc_bytes WIT_CAP))
+      (let_mut pos 0)
+      (let ns_s (load spec_buf 2))
+      (let ns_e (load spec_buf 3))
+      (let slen (len spec_src))
+      (let_mut slash -1)
+      (if (and (ge ns_s 0) (le ns_s ns_e) (le ns_e slen))
+        (then
+          (let_mut si ns_s)
+          (while
+            (inv (and (ge si ns_s) (le si ns_e)))
+            (lt si ns_e)
+            (if (eq (load_u8 spec_src si) 47)
+              (then
+                (set slash si)
+                (break)))
+            (set si (add si 1)))))
+
+      ; package <ns>:<pkg>@0.1.0;
+      (set pos (call append_str tmp pos "package "))
+      (if (ge slash 0)
+        (then
+          (set pos (call append_wit_ident tmp pos spec_src ns_s slash))
+          (set pos (call append_str tmp pos ":"))
+          (set pos (call append_wit_ident tmp pos spec_src (add slash 1) ns_e)))
+        (else
+          (set pos (call append_str tmp pos "terrane:"))
+          (set pos (call append_wit_ident tmp pos spec_src ns_s ns_e))))
+      (set pos (call append_str tmp pos "@0.1.0;\n\n"))
+
+      (let raw_recs (load spec_buf 8))
+      (let max_recs (div (sub (len spec_buf) SPEC_HDR_LEN) SPEC_REC_STRIDE))
+      (let_mut rec_count (select (gt raw_recs 0) raw_recs 0))
+      (if (gt rec_count max_recs) (then (set rec_count max_recs)))
+
+      ; Module-level /// doc comments
+      (set pos (call append_wit_docs tmp pos spec_src spec_buf rec_count -1 false))
+
+      ; world <pkg> {
+      (set pos (call append_str tmp pos "world "))
+      (if (ge slash 0)
+        (then (set pos (call append_wit_ident tmp pos spec_src (add slash 1) ns_e)))
+        (else (set pos (call append_wit_ident tmp pos spec_src ns_s ns_e))))
+      (set pos (call append_str tmp pos " {\n"))
+
+      ; Allowed capabilities not denied (in Effect enum order: Io=2, Clock=4, Rng=8, Alloc=1, Async=16)
+      (let cap_flags (load spec_buf 4))
+      (let allow_bits (band (shr_u cap_flags 1) CAP_MASK_6))
+      (let deny_bits (band (shr_u cap_flags 7) CAP_MASK_6))
+      (let eff_allow (band allow_bits (bxor CAP_MASK_6 deny_bits)))
+      (if (ne (band eff_allow 2) 0)
+        (then
+          (set pos (call append_str tmp pos "  import io-write-i64: func(value: s64);\n"))
+          (set pos (call append_str tmp pos "  import io-write-bytes: func(data: list<u8>);\n"))))
+      (if (ne (band eff_allow 4) 0)
+        (then (set pos (call append_str tmp pos "  import clock-now: func() -> s64;\n"))))
+      (if (ne (band eff_allow 8) 0)
+        (then (set pos (call append_str tmp pos "  import rng-next-i64: func() -> s64;\n"))))
+      (if (ne (band eff_allow 1) 0)
+        (then (set pos (call append_str tmp pos "  // capability: linear-memory arena allocation enabled\n"))))
+      (if (ne (band eff_allow 16) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: WASI 0.3 structured async enabled\n"))
+          (set pos (call append_str tmp pos "  import async-sleep-ms: func(ms: s64);\n"))
+          (set pos (call append_str tmp pos "  import async-yield: func();\n"))))
+
+      ; Exported functions in declaration order
+      (let_mut exp_idx 0)
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rec_count) (ge pos 0) (le pos WIT_CAP)))
+        (lt ri rec_count)
+        (let base (add SPEC_HDR_LEN (mul ri SPEC_REC_STRIDE)))
+        (if (eq (load spec_buf base) REC_EXPORT)
+          (then
+            (let fn_s (load spec_buf (add base 1)))
+            (let fn_e (load spec_buf (add base 2)))
+            (let ret_s (load spec_buf (add base 3)))
+            (let ret_e (load spec_buf (add base 4)))
+            (set pos (call append_wit_docs tmp pos spec_src spec_buf rec_count exp_idx true))
+            (set pos (call append_str tmp pos "  export "))
+            (set pos (call append_wit_ident tmp pos spec_src fn_s fn_e))
+            (set pos (call append_str tmp pos ": func("))
+            (let_mut p_seen 0)
+            (let_mut pi 0)
+            (while
+              (inv (and (ge pi 0) (le pi rec_count) (ge pos 0) (le pos WIT_CAP)))
+              (lt pi rec_count)
+              (let pbase (add SPEC_HDR_LEN (mul pi SPEC_REC_STRIDE)))
+              (if (and (eq (load spec_buf pbase) REC_PARAM)
+                       (eq (load spec_buf (add pbase 1)) exp_idx))
+                (then
+                  (if (gt p_seen 0) (then (set pos (call append_str tmp pos ", "))))
+                  (set pos (call append_wit_ident tmp pos spec_src (load spec_buf (add pbase 2)) (load spec_buf (add pbase 3))))
+                  (set pos (call append_str tmp pos ": "))
+                  (set pos (call append_wit_type tmp pos spec_src (load spec_buf (add pbase 4)) (load spec_buf (add pbase 5))))
+                  (set p_seen (add p_seen 1))))
+              (set pi (add pi 1)))
+            (set pos (call append_str tmp pos ")"))
+            (if (not (or (call slice_eq_ci_lit spec_src ret_s ret_e "unit")
+                         (call slice_eq_ci_lit spec_src ret_s ret_e "void")))
+              (then
+                (set pos (call append_str tmp pos " -> "))
+                (set pos (call append_wit_type tmp pos spec_src ret_s ret_e))))
+            (set pos (call append_str tmp pos ";\n"))
+            (set exp_idx (add exp_idx 1))))
+        (set ri (add ri 1)))
+
+      (set pos (call append_str tmp pos "}\n"))
       (if (le pos 0)
         (then
           (let fb (alloc_bytes 2))

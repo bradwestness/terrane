@@ -16,6 +16,7 @@ const REC_CONST: i64 = 5;
 const REC_INCLUDE: i64 = 6;
 const REC_MERMAID_EDGE: i64 = 11;
 const REC_MERMAID_TO: i64 = 12;
+const REC_DOC: i64 = 13;
 
 /// Parsed parameter from `compiler/spec_parser.wasm`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +40,8 @@ pub struct SelfHostSpecExport {
     pub requires_count: usize,
     /// Number of `Returns`/`Ensures` contracts.
     pub ensures_count: usize,
+    /// Optional Markdown prose docstring captured under this export.
+    pub doc: Option<String>,
 }
 
 /// Parsed `## Dependencies` entry from `compiler/spec_parser.wasm`.
@@ -68,6 +71,8 @@ pub struct SelfHostMermaidTransition {
 pub struct SelfHostSpecOutput {
     /// Top-level `# <namespace>` title.
     pub name: String,
+    /// Optional module-level Markdown prose docstring.
+    pub doc: Option<String>,
     /// Whether `Only:` or `Allow:` was declared.
     pub has_allowlist: bool,
     /// Allowed capability bitmask (`1=alloc, 2=io, 4=clock, 8=rng, 16=net, 32=fs`).
@@ -96,6 +101,8 @@ pub struct SelfHostSpecOutput {
     pub mermaid_transitions: Vec<SelfHostMermaidTransition>,
     /// Raw 16-word header emitted by `compiler/spec_parser.wasm` (for chaining into `plate_linker.wasm`).
     pub header_words: Vec<i64>,
+    /// Complete flat buffer emitted by `compiler/spec_parser.wasm` (for chaining into `orchestrator.wasm`).
+    pub raw_words: Vec<i64>,
     /// Exact Wasm instruction fuel consumed.
     pub fuel_consumed: u64,
     /// Arena bytes used by the self-hosted parser.
@@ -109,6 +116,32 @@ pub struct SelfHostSpecError {
     pub code: i64,
     /// 1-based line number where parsing failed.
     pub line: usize,
+}
+
+impl SelfHostSpecError {
+    /// Returns a concise human-readable description of this error code.
+    #[must_use]
+    pub const fn describe(&self) -> &'static str {
+        match self.code {
+            1 => "missing top-level '# <spec_name>' heading",
+            2 => "duplicate '# <spec_name>' heading",
+            3 => "invalid spec namespace",
+            4 => "unclosed fenced code block '```'",
+            5 => "duplicate Permissions, Limits, Dependencies, or Constants section",
+            6 => "invalid or conflicting Permissions directive",
+            7 => "invalid, duplicate, or out-of-range/overflow Limits directive",
+            8 => "invalid export signature or reserved parameter name 'result'",
+            9 => "invalid or misplaced subsection heading",
+            10 => "invalid contract bullet",
+            11 => "invalid Examples Markdown table",
+            12 => "invalid Mermaid stateDiagram-v2 block",
+            13 => "invalid Constants bullet",
+            14 => "invalid Dependencies or Includes bullet",
+            15 => "invalid Simulate section",
+            16 => "invalid Fuzz section",
+            _ => "spec parse error",
+        }
+    }
 }
 
 /// Runs the compiled `compiler/spec_parser.wasm` module on `src` and decodes its flat AST buffer.
@@ -159,6 +192,7 @@ pub fn parse_markdown_spec_with_wasm(
 
     Ok(Ok(SelfHostSpecOutput {
         name,
+        doc: decoded.module_doc,
         has_allowlist,
         allow_mask,
         deny_mask,
@@ -173,12 +207,14 @@ pub fn parse_markdown_spec_with_wasm(
         contract_count,
         mermaid_transitions: decoded.mermaid_transitions,
         header_words: words[..HEADER_LEN].to_vec(),
+        raw_words: words,
         fuel_consumed: run.fuel_consumed,
         arena_bytes_used: run.arena_bytes_used,
     }))
 }
 
 struct DecodedRecords {
+    module_doc: Option<String>,
     deps: Vec<SelfHostSpecDep>,
     includes: Vec<String>,
     constants: Vec<String>,
@@ -186,11 +222,37 @@ struct DecodedRecords {
     mermaid_transitions: Vec<SelfHostMermaidTransition>,
 }
 
+fn join_doc_lines(lines: &[String]) -> Option<String> {
+    let start = lines.iter().position(|l| !l.trim().is_empty())?;
+    let end = lines.iter().rposition(|l| !l.trim().is_empty())?;
+    let mut out = String::new();
+    let mut prev_blank = false;
+    for (idx, l) in lines[start..=end].iter().enumerate() {
+        let t = l.trim();
+        if t.is_empty() {
+            prev_blank = true;
+        } else {
+            if idx > 0 {
+                if prev_blank {
+                    out.push_str("\n\n");
+                } else {
+                    out.push(' ');
+                }
+            }
+            out.push_str(t);
+            prev_blank = false;
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
 fn decode_records(
     src: &str,
     words: &[i64],
     rec_count: usize,
 ) -> Result<DecodedRecords, RuntimeError> {
+    let mut module_doc_lines: Vec<String> = Vec::new();
+    let mut export_doc_lines: Vec<Vec<String>> = Vec::new();
     let mut deps = Vec::new();
     let mut includes = Vec::new();
     let mut constants = Vec::new();
@@ -226,8 +288,18 @@ fn decode_records(
                     ret: slice_str(src, w3, w4)?,
                     requires_count: 0,
                     ensures_count: 0,
+                    doc: None,
                 });
+                export_doc_lines.push(Vec::new());
             }
+            REC_DOC => push_doc_record(
+                src,
+                w1,
+                w2,
+                w3,
+                &mut module_doc_lines,
+                &mut export_doc_lines,
+            )?,
             REC_CONTRACT => {
                 if let Ok(ei) = usize::try_from(w1)
                     && let Some(exp) = exports.get_mut(ei)
@@ -239,20 +311,7 @@ fn decode_records(
                     }
                 }
             }
-            REC_DEP => {
-                let plate = slice_str(src, w1, w2)?;
-                let hash = if w4 > w3 {
-                    Some(slice_str(src, w3, w4)?)
-                } else {
-                    None
-                };
-                let allow_mask = if w5 >= 0 { u8::try_from(w5).ok() } else { None };
-                deps.push(SelfHostSpecDep {
-                    plate,
-                    hash,
-                    allow_mask,
-                });
-            }
+            REC_DEP => deps.push(decode_dep_record(src, w1, w2, w3, w4, w5)?),
             REC_CONST => constants.push(slice_str(src, w1, w2)?),
             REC_INCLUDE => includes.push(slice_str(src, w1, w2)?),
             REC_MERMAID_EDGE if w2 == 2 => {
@@ -271,12 +330,62 @@ fn decode_records(
         }
     }
 
+    for (exp, lines) in exports.iter_mut().zip(export_doc_lines.iter()) {
+        exp.doc = join_doc_lines(lines);
+    }
+
     Ok(DecodedRecords {
+        module_doc: join_doc_lines(&module_doc_lines),
         deps,
         includes,
         constants,
         exports,
         mermaid_transitions,
+    })
+}
+
+fn push_doc_record(
+    src: &str,
+    owner: i64,
+    start: i64,
+    end: i64,
+    module_doc_lines: &mut Vec<String>,
+    export_doc_lines: &mut [Vec<String>],
+) -> Result<(), RuntimeError> {
+    let line = if end > start {
+        slice_str(src, start, end)?
+    } else {
+        String::new()
+    };
+    if owner < 0 {
+        module_doc_lines.push(line);
+    } else if let Ok(ei) = usize::try_from(owner)
+        && let Some(slot) = export_doc_lines.get_mut(ei)
+    {
+        slot.push(line);
+    }
+    Ok(())
+}
+
+fn decode_dep_record(
+    src: &str,
+    w1: i64,
+    w2: i64,
+    w3: i64,
+    w4: i64,
+    w5: i64,
+) -> Result<SelfHostSpecDep, RuntimeError> {
+    let plate = slice_str(src, w1, w2)?;
+    let hash = if w4 > w3 {
+        Some(slice_str(src, w3, w4)?)
+    } else {
+        None
+    };
+    let allow_mask = if w5 >= 0 { u8::try_from(w5).ok() } else { None };
+    Ok(SelfHostSpecDep {
+        plate,
+        hash,
+        allow_mask,
     })
 }
 

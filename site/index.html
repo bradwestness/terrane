@@ -617,9 +617,10 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
           <h2>Self-hosted all the way down (8 / 8 compiler passes)</h2>
           <p class="section-lead">
             Every pass of Terrane's compiler is itself specified in <code>.trn.md</code>, proved by Z3, and compiled by
-            Terrane's own embedded fixed-point seeds (<code>118 KB</code> total, <code>Stage 2 == Stage 3</code> bit-exact).
-            Stage-0 Rust lexing, S-expr parsing, static checking (<code>terrane-check</code>), SMT VC generation,
-            WebAssembly codegen (<code>wasm-encoder</code>), policy ceilings, and <code>_plate.trn.md</code> parsing are all deleted.
+            Terrane's own embedded fixed-point seeds (<code>122 KB</code> total, <code>Stage 2 == Stage 3</code> bit-exact).
+            All <strong>8 / 8</strong> passes now run by default—Stage-0 Rust lexing, S-expr parsing, static checking (<code>terrane-check</code>),
+            SMT VC generation, WebAssembly codegen (<code>wasm-encoder</code>), <code>.trn.md</code> structural parsing,
+            policy ceilings, and <code>.wit</code> generation are all deleted.
           </p>
         </div>
 
@@ -653,14 +654,14 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
               <td>3</td>
               <td><code>compiler/ir_checker.trn</code> — Full type, linear ownership, aliasing, enum exhaustiveness, async &amp; capability checker</td>
               <td><code>alloc</code></td>
-              <td>25.0 KB</td>
+              <td>25.6 KB</td>
               <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
             </tr>
             <tr>
               <td>4</td>
               <td><code>compiler/smt_vcgen.trn</code> — Path-sensitive interprocedural SMT-LIB2 VC generator</td>
               <td><code>alloc</code></td>
-              <td>36.7 KB</td>
+              <td>37.5 KB</td>
               <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
             </tr>
             <tr>
@@ -672,10 +673,10 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
             </tr>
             <tr>
               <td>6</td>
-              <td><code>compiler/spec_parser.trn</code> — Executable Markdown (<code>.trn.md</code>) parser (100% parity across 48 specs)</td>
+              <td><code>compiler/spec_parser.trn</code> — Executable Markdown (<code>.trn.md</code>) parser, docstrings &amp; directives</td>
               <td><code>alloc</code></td>
-              <td>12.6 KB</td>
-              <td><span class="status-shipped">Default (Plates) · Shipped</span></td>
+              <td>12.9 KB</td>
+              <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
             </tr>
             <tr>
               <td>7</td>
@@ -686,10 +687,10 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
             </tr>
             <tr>
               <td>8</td>
-              <td><code>compiler/orchestrator.trn</code> — End-to-end 6-gate verify pipeline &amp; JSON verdict emitter</td>
+              <td><code>compiler/orchestrator.trn</code> — End-to-end verify pipeline, <code>.wit</code> emitter &amp; JSON verdict formatter</td>
               <td><code>alloc</code></td>
-              <td>4.2 KB</td>
-              <td><span class="status-shipped">Shipped</span></td>
+              <td>7.7 KB</td>
+              <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
             </tr>
           </tbody>
         </table>
