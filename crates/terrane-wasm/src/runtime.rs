@@ -2,13 +2,14 @@
 //! capabilities (`io`, `clock`, `rng`, `async`, `fs`, `http`, `db`), and Cranelift AOT precompilation.
 
 use crate::async_rt::{AsyncHostState, register_async_host_fns};
+use crate::bridge::instantiate_cached;
 use crate::chan_rt::{ChanHostState, register_chan_host_fns};
 use crate::db_rt::{DbHostState, register_db_host_fns};
 use crate::fs_rt::{FsHostState, register_fs_host_fns};
 pub use crate::host_config::{RunConfig, RunResult, RuntimeError};
 use crate::http_rt::{HttpHostState, register_http_host_fns};
 use crate::net_rt::{NetHostState, register_net_host_fns};
-use wasmtime::{Caller, Config, Engine, Linker, Module, Store, Val};
+use wasmtime::{Caller, Config, Engine, Linker, Val};
 
 pub(crate) struct VirtualHost {
     pub(crate) io_log: Vec<i64>,
@@ -86,22 +87,7 @@ pub fn run_wasm(
     raw_args: &[i64],
     run_cfg: &RunConfig,
 ) -> Result<RunResult, RuntimeError> {
-    let mut cfg = Config::new();
-    cfg.consume_fuel(true);
-    let engine = Engine::new(&cfg).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    let module =
-        Module::new(&engine, wasm_bytes).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    let linker = build_host_linker(&engine)?;
-
-    let mut store = Store::new(&engine, VirtualHost::new(run_cfg));
-    store
-        .set_fuel(run_cfg.fuel_limit)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    let instance = linker
-        .instantiate(&mut store, &module)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    let (mut store, instance) = instantiate_cached(wasm_bytes, run_cfg)?;
 
     let func = instance
         .get_func(&mut store, fn_name)

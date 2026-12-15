@@ -887,17 +887,29 @@
       (set pos (call write_u8 out pos 106))
       (ret pos)))
 
-  ; Emits bump allocation with dynamic `memory.grow` guard (count already in `scratch_i64`).
+  ; Emits checked bump allocation with 64 MiB unsigned count guard + dynamic `memory.grow` guard
+  ; (count already in `scratch_i64`). Traps on negative or >64 MiB counts before `i32.wrap_i64`.
   (fn emit_bump_alloc
     (params (val scratch_i64 i64) (val elem_size i64) (mut out bytes) (val pos_in i64))
     (eff)
-    (req (and (ge pos_in 0) (le pos_in (len out))))
+    (req (and (gt elem_size 0) (ge pos_in 0) (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
     (ret i64)
     (body
       (let scratch_ptr (add scratch_i64 1))
       (let scratch_end (add scratch_i64 2))
       (let_mut pos pos_in)
+      ; Guard: if (u64)scratch_i64 > (67108864 / elem_size) { unreachable }
+      (let max_count (div 67108864 elem_size))
+      (set pos (call write_u8 out pos 32))
+      (set pos (call write_uleb out pos scratch_i64))
+      (set pos (call write_u8 out pos 66))
+      (set pos (call write_sleb out pos max_count))
+      (set pos (call write_u8 out pos 86))
+      (set pos (call write_u8 out pos 4))
+      (set pos (call write_u8 out pos 64))
+      (set pos (call write_u8 out pos 0))
+      (set pos (call write_u8 out pos 11))
       ; global.get 0; local.tee scratch_ptr
       (set pos (call write_u8 out pos 35))
       (set pos (call write_uleb out pos 0))
@@ -1012,6 +1024,7 @@
       (ge fn_count 0)
       (ge (len fn_tbl) (mul fn_count 5))
       (ge (len loc_tbl) LOC_TBL_WORDS)
+      (gt elem_size 0)
       (ge pos_in 0)
       (le pos_in (len out))))
     (ens (and (ge result 0) (le result (len out))))
@@ -2887,6 +2900,134 @@
       (set cpos (call copy_bytes code_sec cpos fn_buf 0 body_end))
       (ret cpos)))
 
+  ; Emits a zero-local public export wrapper that checks all `(req ...)` preconditions at runtime
+  ; (trapping with `unreachable` on violation) before tail-forwarding to `target_fn_idx`.
+  (fn emit_req_wrapper
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val first_clause i64) (val target_fn_idx i64) (mut fn_buf bytes) (mut code_sec bytes) (val cpos_in i64))
+    (eff)
+    (req (and
+      (ge (len mod_info) MOD_INFO_WORDS)
+      (ge node_count 0)
+      (ge (len str_tbl) node_count)
+      (ge (len ast) (add 4 (mul node_count 4)))
+      (ge fn_count 0)
+      (ge (len fn_tbl) (mul fn_count 5))
+      (ge (len loc_tbl) LOC_TBL_WORDS)
+      (ge cpos_in 0)
+      (le cpos_in (len code_sec))))
+    (ens (and (ge result 0) (le result (len code_sec))))
+    (ret i64)
+    (body
+      (store loc_tbl 0 0)
+      (store loc_tbl 1 0)
+      (store loc_tbl 2 0)
+      (store loc_tbl 3 0)
+      (store loc_tbl 4 0)
+      (store loc_tbl 5 0)
+      (store loc_tbl 6 0)
+      (store loc_tbl 7 0)
+      (store loc_tbl 8 0)
+      (store loc_tbl 9 0)
+
+      ; Pass A: register params into loc_tbl (matching internal function parameter slots)
+      (let_mut cl first_clause)
+      (let_mut cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count)))
+        (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+        (let cb (add 4 (mul cl 4)))
+        (let cfc (load ast (add cb 2)))
+        (let cn (load ast (add cb 3)))
+        (if (and (eq (shr_u (load ast cb) 56) 1) (ge cfc 0) (lt cfc node_count))
+          (then
+            (let kh_span (load ast (add 5 (mul cfc 4))))
+            (let carg (load ast (add 7 (mul cfc 4))))
+            (let kh_len (band kh_span MASK_U32))
+            (let kh (call hash_slice src (shr_u kh_span 32) kh_len))
+            (if (and (eq kh_len 6) (eq kh 177858592447719))
+              (then
+                (let_mut pn carg)
+                (let_mut pg 0)
+                (while
+                  (inv (and (ge pg 0) (le pg node_count)))
+                  (and (ge pn 0) (lt pn node_count) (lt pg node_count))
+                  (let pfc (load ast (add 6 (mul pn 4))))
+                  (let pnext (load ast (add 7 (mul pn 4))))
+                  (if (and (ge pfc 0) (lt pfc node_count))
+                    (then
+                      (let name_id (load ast (add 7 (mul pfc 4))))
+                      (if (and (ge name_id 0) (lt name_id node_count))
+                        (then
+                          (let nspan (load ast (add 5 (mul name_id 4))))
+                          (let ty_id (load ast (add 7 (mul name_id 4))))
+                          (if (and (ge ty_id 0) (lt ty_id node_count))
+                            (then
+                              (let tspan (load ast (add 5 (mul ty_id 4))))
+                              (let tlen (band tspan MASK_U32))
+                              (let th (call hash_slice src (shr_u tspan 32) tlen))
+                              (let wt (call type_wcode th tlen))
+                              (let psid (call lookup_type_id mod_info th tlen))
+                              (if (ne wt 0)
+                                (then
+                                  (let nlen (band nspan MASK_U32))
+                                  (let nh (call hash_slice src (shr_u nspan 32) nlen))
+                                  (let li (call ensure_local loc_tbl nh nlen wt))
+                                  (if (and (ge li 0) (lt li MAX_LOCALS) (ge psid 0))
+                                    (then (store loc_tbl (add LOC_STRUCT_BASE li) psid)))))))))))
+                  (set pn pnext)
+                  (set pg (add pg 1)))))))
+        (set cl cn)
+        (set cg (add cg 1)))
+
+      (let param_count (load loc_tbl 0))
+      (store loc_tbl 1 param_count)
+
+      ; Pass B: emit sequential runtime precondition guards for every `(req <expr>)` clause
+      (let_mut body_end 0)
+      (set cl first_clause)
+      (set cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count) (ge body_end 0) (le body_end (len fn_buf))))
+        (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+        (let cb (add 4 (mul cl 4)))
+        (let cfc (load ast (add cb 2)))
+        (let cn (load ast (add cb 3)))
+        (if (and (eq (shr_u (load ast cb) 56) 1) (ge cfc 0) (lt cfc node_count))
+          (then
+            (let kh_span (load ast (add 5 (mul cfc 4))))
+            (let carg (load ast (add 7 (mul cfc 4))))
+            (let kh_len (band kh_span MASK_U32))
+            (let kh (call hash_slice src (shr_u kh_span 32) kh_len))
+            (if (and (eq kh_len 3) (eq kh 12098947369) (ge carg 0) (lt carg node_count))
+              (then
+                (set body_end (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl carg fn_buf body_end))
+                ; i32.eqz; if(void) unreachable end
+                (set body_end (call write_u8 fn_buf body_end 69))
+                (set body_end (call write_u8 fn_buf body_end 4))
+                (set body_end (call write_u8 fn_buf body_end 64))
+                (set body_end (call write_u8 fn_buf body_end 0))
+                (set body_end (call write_u8 fn_buf body_end 11))))))
+        (set cl cn)
+        (set cg (add cg 1)))
+
+      ; Pass C: forward all Wasm parameters to `target_fn_idx` and end
+      (let_mut pi 0)
+      (while
+        (inv (and (ge pi 0) (ge body_end 0) (le body_end (len fn_buf))))
+        (lt pi param_count)
+        (set body_end (call write_u8 fn_buf body_end 32))
+        (set body_end (call write_uleb fn_buf body_end pi))
+        (set pi (add pi 1)))
+      (set body_end (call write_u8 fn_buf body_end 16))
+      (set body_end (call write_uleb fn_buf body_end target_fn_idx))
+      (set body_end (call write_u8 fn_buf body_end 11))
+
+      ; Prepend 0 local declaration groups (`0x00`) and length-prefix into `code_sec`
+      (let_mut cpos (call write_uleb code_sec cpos_in (add 1 body_end)))
+      (set cpos (call write_u8 code_sec cpos 0))
+      (set cpos (call copy_bytes code_sec cpos fn_buf 0 body_end))
+      (ret cpos)))
+
   ; Top-level Stage-2A self-hosted WebAssembly binary emitter.
   ; Appends one Wasm host import type + import table entry, updating `pos_buf = [tpos, ipos, tidx]`.
   (fn emit_host_import_entry
@@ -3180,6 +3321,7 @@
       (let fn_tbl (alloc (add (mul fn_count 5) 5)))
       (let fn_clauses (alloc (add fn_count 1)))
       (let fn_name_spans (alloc (add fn_count 1)))
+      (let fn_has_req (alloc (add fn_count 1)))
       (let loc_tbl (alloc LOC_TBL_WORDS))
 
       ; Section scratch buffers (4 KB type/imp/fn/exp, 64 KB code, 32 KB single fn, dynamic final)
@@ -3190,14 +3332,12 @@
       (let code_sec (alloc_bytes 65536))
       (let fn_buf (alloc_bytes 32768))
 
-      ; Header counts for type, import, func, export, code sections
+      ; Header counts for type, import, export sections (`func_sec` & `code_sec` written after Pass 1)
       (let total_types (add imp_count fn_count))
       (let_mut tpos (call write_uleb type_sec 0 total_types))
       (let_mut ipos (call write_uleb imp_sec 0 imp_count))
-      (let_mut fpos (call write_uleb func_sec 0 fn_count))
       (let exp_count (add fn_count (select (eq uses_mem 1) 2 0)))
       (let_mut epos (call write_uleb exp_sec 0 exp_count))
-      (let_mut cpos (call write_uleb code_sec 0 fn_count))
 
       ; Emit host import types & import entries
       (let imp_pos (alloc 3))
@@ -3211,18 +3351,18 @@
       (if (or (lt ipos 0) (gt ipos 1024)) (then (set ipos 0)))
       (let_mut tidx (load imp_pos 2))
 
-      ; Pass 1 over defined functions: populate fn_tbl, type_sec, func_sec, exp_sec
+      ; Pass 1 over defined functions: populate fn_tbl, type_sec, fn_has_req
       (let ptypes_tmp (alloc_bytes 256))
       (let_mut cur_fn first_item)
       (let_mut fi 0)
+      (let_mut req_fn_count 0)
       (let_mut p1g 0)
       (while
         (inv (and
           (ge p1g 0) (le p1g node_count)
           (ge fi 0) (le fi fn_count)
-          (ge tpos 0) (le tpos 4096)
-          (ge fpos 0) (le fpos 1024)
-          (ge epos 0) (le epos 4096)))
+          (ge req_fn_count 0) (le req_fn_count fi)
+          (ge tpos 0) (le tpos 4096)))
         (and (ge cur_fn 0) (lt cur_fn node_count) (lt fi fn_count) (lt p1g node_count))
         (let ffc (load ast (add 6 (mul cur_fn 4))))
         (let fnext (load ast (add 7 (mul cur_fn 4))))
@@ -3242,10 +3382,11 @@
                     (let nlen (band nspan MASK_U32))
                     (let nh (call hash_slice src nstart nlen))
 
-                    ; Scan clauses for (params ...) and (ret ...)
+                    ; Scan clauses for (params ...), (ret ...), and (req ...)
                     (let_mut pcnt 0)
                     (let_mut ret_wt 0)
                     (let_mut ret_sid -1)
+                    (let_mut has_req 0)
                     (let_mut cl first_cl)
                     (let_mut cg 0)
                     (while
@@ -3286,6 +3427,8 @@
                                                 (set pcnt (add pcnt 1))))))))))
                                 (set pn pnext)
                                 (set pg (add pg 1)))))
+                          (if (and (eq klen 3) (eq kh 12098947369) (ge carg 0) (lt carg node_count))
+                            (then (set has_req 1)))
                           (if (and (eq klen 3) (eq kh 12098947372) (ge carg 0) (lt carg node_count))
                             (then
                               (let rspan (load ast (add 5 (mul carg 4))))
@@ -3304,6 +3447,8 @@
                     (store fn_tbl (add tb 4) ret_sid)
                     (store fn_clauses fi first_cl)
                     (store fn_name_spans fi nspan)
+                    (store fn_has_req fi has_req)
+                    (if (ne has_req 0) (then (set req_fn_count (add req_fn_count 1))))
 
                     ; Write function type: 0x60, pcnt, ptypes..., res_cnt, [ret_wt]
                     (set tpos (call write_u8 type_sec tpos 96))
@@ -3316,20 +3461,46 @@
                       (else
                         (set tpos (call write_u8 type_sec tpos 0))))
 
-                    ; Function section + Export section entries
-                    (set fpos (call write_uleb func_sec fpos tidx))
-                    (set epos (call write_name exp_sec epos src nstart nlen))
-                    (set epos (call write_u8 exp_sec epos 0))
-                    (set epos (call write_uleb exp_sec epos tidx))
                     (set tidx (add tidx 1))
                     (set fi (add fi 1))))))))
         (set cur_fn fnext)
         (set p1g (add p1g 1)))
 
+      ; Populate Function section (internal bodies + req wrappers) & Export section (routing req fns to wrappers)
+      (let total_defs (add fn_count req_fn_count))
+      (let_mut fpos (call write_uleb func_sec 0 total_defs))
+      (let_mut cpos (call write_uleb code_sec 0 total_defs))
+      (let_mut wrap_fidx (add imp_count fn_count))
+      (let_mut ei 0)
+      (while
+        (inv (and (ge ei 0) (le ei fn_count) (ge fpos 0) (le fpos 1024) (ge epos 0) (le epos 4096)))
+        (lt ei fn_count)
+        (let fn_tidx (load fn_tbl (add (mul ei 5) 2)))
+        (let nspan (load fn_name_spans ei))
+        (let nstart (shr_u nspan 32))
+        (let nlen (band nspan MASK_U32))
+        (set fpos (call write_uleb func_sec fpos fn_tidx))
+        (set epos (call write_name exp_sec epos src nstart nlen))
+        (set epos (call write_u8 exp_sec epos 0))
+        (if (ne (load fn_has_req ei) 0)
+          (then
+            (set epos (call write_uleb exp_sec epos wrap_fidx))
+            (set wrap_fidx (add wrap_fidx 1)))
+          (else
+            (set epos (call write_uleb exp_sec epos fn_tidx))))
+        (set ei (add ei 1)))
+      (let_mut wi 0)
+      (while
+        (inv (and (ge wi 0) (le wi fn_count) (ge fpos 0) (le fpos 1024)))
+        (lt wi fn_count)
+        (if (ne (load fn_has_req wi) 0)
+          (then (set fpos (call write_uleb func_sec fpos (load fn_tbl (add (mul wi 5) 2))))))
+        (set wi (add wi 1)))
+
       (if (eq uses_mem 1)
         (then (set epos (call write_mem_exports exp_sec epos))))
 
-      ; Pass 2 over defined functions: emit bytecode into `code_sec`
+      ; Pass 2 over defined functions: emit unguarded internal bodies into `code_sec`
       (let_mut ci 0)
       (while
         (inv (and (ge ci 0) (le ci fn_count) (ge cpos 0) (le cpos 65536)))
@@ -3338,6 +3509,18 @@
         (let ret_wt (load fn_tbl (add (mul ci 5) 3)))
         (set cpos (call emit_single_fn src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl first_cl ret_wt fn_buf code_sec cpos))
         (set ci (add ci 1)))
+
+      ; Pass 3 over `(req ...)` functions: emit runtime-guarded export wrapper bodies into `code_sec`
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri fn_count) (ge cpos 0) (le cpos 65536)))
+        (lt ri fn_count)
+        (if (ne (load fn_has_req ri) 0)
+          (then
+            (let first_cl (load fn_clauses ri))
+            (let target_idx (load fn_tbl (add (mul ri 5) 2)))
+            (set cpos (call emit_req_wrapper src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl first_cl target_idx fn_buf code_sec cpos))))
+        (set ri (add ri 1)))
 
       ; Assemble final `.wasm` binary into dynamically sized `work` then copy exact slice to `final_out`
       (let work_cap (add 256 (add tpos (add ipos (add fpos (add epos (add cpos data_len)))))))

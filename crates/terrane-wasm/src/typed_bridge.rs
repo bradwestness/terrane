@@ -3,13 +3,14 @@
 //! (unit and payload-carrying), and fixed-layout `struct` values.
 
 use crate::bridge::{
-    encode_i64_slice, read_packed_bytes, read_packed_i64s, unpack_handle, write_input_buf,
+    encode_i64_slice, instantiate_cached, read_packed_bytes, read_packed_i64s, unpack_handle,
+    write_input_buf,
 };
-use crate::runtime::{RunConfig, RuntimeError, VirtualHost, build_host_linker};
+use crate::runtime::{RunConfig, RuntimeError, VirtualHost};
 use crate::typed_val::{TypedRunResult, TypedVal};
 use std::collections::BTreeMap;
 use terrane_ir::{EnumDef, Module as IrModule, StructDef, Type};
-use wasmtime::{Config, Engine, Global, Memory, Module, Store, Val, ValType};
+use wasmtime::{Global, Memory, Store, Val, ValType};
 
 const MAX_DECODE_DEPTH: usize = 16;
 
@@ -42,20 +43,7 @@ pub fn run_wasm_typed(
         });
     }
 
-    let mut cfg = Config::new();
-    cfg.consume_fuel(true);
-    let engine = Engine::new(&cfg).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    let module =
-        Module::new(&engine, wasm_bytes).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    let linker = build_host_linker(&engine)?;
-
-    let mut store = Store::new(&engine, VirtualHost::new(run_cfg));
-    store
-        .set_fuel(run_cfg.fuel_limit)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    let instance = linker
-        .instantiate(&mut store, &module)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    let (mut store, instance) = instantiate_cached(wasm_bytes, run_cfg)?;
 
     let ctx = BridgeCtx {
         structs: module_ir
