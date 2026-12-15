@@ -4,3 +4,9 @@ Capability-confined virtualized TCP/UDP socket networking plate (`SimNet`) with 
 
 ## Permissions
 - Only: `alloc, async, net`
+
+## Limits
+- Wasm size: <= 4 KB
+- Memory: <= 64 KB
+- Fuel: <= 20,000
+- Overflow: checked

@@ -9,8 +9,7 @@ Terrane avoids traditional package-manager failure modes (`node_modules` bloat, 
 | Term | File / CLI | Meaning |
 | :--- | :--- | :--- |
 | **Terrane** *(module)* | `foo.trn` + `foo.trn.md` | Single verified implementation + human-audited fault-boundary spec |
-| **Plate** | `_plate.trn.md` / `terrane plate` | Capability-bounded bundle of terranes; recursively composes sub-plates via `## Includes` (a **meta-plate**) |
-| **Policy** | `_policy.trn.md` | Directory-wide monotonic capability and resource ceiling |
+| **Plate** | `_plate.trn.md` / `terrane plate` | Capability-bounded bundle of terranes enforcing directory-wide monotonic capability & resource ceilings; recursively composes sub-plates via `## Includes` (a **meta-plate**) |
 | **Dependency** | `## Dependencies` | Capability-attenuated plate import with optional `blake3:` Merkle pin |
 
 ---
@@ -22,7 +21,7 @@ Inside a Terrane repository, humans work in a top-level **`plates/`** tree (anal
 ```text
 my-service/
   plates/
-    _policy.trn.md          # optional workspace-wide ceiling
+    _plate.trn.md          # optional workspace-wide ceiling
     billing/
       _plate.trn.md
       ledger.trn.md         # human boundary spec
@@ -35,7 +34,7 @@ my-service/
 
 - **Hierarchical namespaces (`a/b/c`):** Modules and specs declare slash-separated namespaces (`(module compiler/sexpr_lexer ...)`, `# compiler/sexpr_lexer`), and cross-namespace calls use `::` (`(call std/alloc/vec::vec_new ...)`).
 - **Direct WIT mapping:** `terrane wit` maps `compiler/sexpr_lexer` cleanly to `package compiler:sexpr-lexer@0.1.0; world sexpr-lexer { ... }` (while single-segment names default to `package terrane:<name>@0.1.0;`).
-- **Monotonic directory policies (`_policy.trn.md`):** Drop an optional `_policy.trn.md` into any `plates/` directory to enforce capability and budget ceilings across the entire subtree:
+- **Monotonic directory policies (`_plate.trn.md`):** Drop an optional `_plate.trn.md` into any `plates/` directory to enforce capability and budget ceilings across the entire subtree:
 
 ```markdown
 # compiler
@@ -50,7 +49,7 @@ my-service/
 ```
 
 - **Strict monotonic tightening:** Child policies and leaf specs inherit ancestor ceilings automatically and can only narrow them further—any attempt to widen an allowlist, enable a denied capability, or exceed an ancestor Wasm/memory/fuel ceiling fails verification immediately at the `policy` gate.
-- **Recursive convention verification:** Run `terrane verify` (defaults to `plates/` ↔ `.trn/`), `terrane verify plates/compiler`, or `terrane verify plates/examples/arena_sum.trn.md` — Terrane resolves the companion `.trn/` path automatically, loads ancestor `_policy.trn.md` ceilings, and verifies every module in one pass.
+- **Recursive convention verification:** Run `terrane verify` (defaults to `plates/` ↔ `.trn/`), `terrane verify plates/compiler`, or `terrane verify plates/examples/arena_sum.trn.md` — Terrane resolves the companion `.trn/` path automatically, loads ancestor `_plate.trn.md` ceilings, and verifies every module in one pass.
 - **Content-addressed identity (`#blake3`):** Beneath the human namespace tree, every function's canonical identity is the BLAKE3 hash of its normalized AST (`#a3d95896`). Circular dependencies are impossible by construction, and multiple versions can safely coexist during incremental agent refactors.
 
 ---

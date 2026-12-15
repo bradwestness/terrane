@@ -4,3 +4,9 @@ Backpressured bounded async channels and WASI Preview 3 `stream<list<u8>>` primi
 
 ## Permissions
 - Only: `alloc, async`
+
+## Limits
+- Wasm size: <= 4 KB
+- Memory: <= 64 KB
+- Fuel: <= 20,000
+- Overflow: checked

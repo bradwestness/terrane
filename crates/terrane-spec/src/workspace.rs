@@ -4,7 +4,7 @@
 use crate::ast::Spec;
 use crate::parse_spec;
 use crate::plate::PLATE_FILENAME;
-use crate::policy::{POLICY_FILENAME, apply_policy_ceiling};
+use crate::policy::apply_policy_ceiling;
 use crate::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,7 +44,7 @@ pub struct DirectoryVerifyReport {
 }
 
 /// Recursively verifies all `.trn.md` files under `specs_dir` against matching
-/// `.trn` modules under `src_dir`, automatically applying ancestor `_policy.trn.md` ceilings.
+/// `.trn` modules under `src_dir`, automatically applying ancestor `_plate.trn.md` ceilings.
 ///
 /// # Errors
 /// Returns an error if either directory cannot be read, if no spec files are found under
@@ -335,7 +335,7 @@ fn ancestor_policy_paths(root: &Path, spec_path: &Path) -> Result<Vec<PathBuf>, 
 
     let mut policies = Vec::new();
     for dir in dirs {
-        let md = dir.join(POLICY_FILENAME);
+        let md = dir.join(PLATE_FILENAME);
         if md.is_file() {
             policies.push(md);
         }
@@ -370,7 +370,7 @@ fn is_spec_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    if name == POLICY_FILENAME || name == PLATE_FILENAME {
+    if name == PLATE_FILENAME {
         return false;
     }
     name.ends_with(".trn.md")

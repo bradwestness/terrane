@@ -1,6 +1,6 @@
 # compiler/spec_parser
 
-Parses Executable Markdown (`.trn.md`) specifications, `_policy.trn.md` ceilings, and `_plate.trn.md` manifests directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, contracts, example tables, `Case` bullets & fences, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, `Fuzz`, and `Property`).
+Parses Executable Markdown (`.trn.md`) specifications and `_plate.trn.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, contracts, example tables, `Case` bullets & fences, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, `Fuzz`, and `Property`).
 
 ## Permissions
 - Only: `alloc`

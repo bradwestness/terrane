@@ -4,7 +4,7 @@
 
 use crate::ast::CapabilityPolicy;
 use crate::plate::{PLATE_FILENAME, PlateManifest, parse_plate_manifest};
-use crate::policy::{POLICY_FILENAME, mask_to_effects};
+use crate::policy::mask_to_effects;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -240,12 +240,11 @@ fn collect_doc_inputs(
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if name == POLICY_FILENAME {
+        if name == PLATE_FILENAME {
             let (_, buf, pol_name) = parse_raw_spec(&path)?;
             let mut hdr = [0i64; 16];
             hdr.copy_from_slice(&buf[..16]);
             policies_by_dir.insert(dir.to_path_buf(), (pol_name, hdr));
-        } else if name == PLATE_FILENAME {
             plate_paths.push(path);
         } else if name.ends_with(".trn.md") {
             spec_paths.push(path);

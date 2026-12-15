@@ -22,3 +22,8 @@ Consumers attenuate capabilities via `allow: ...` (e.g. `- std (allow: none)` ex
 - `std/db`
 - `std/net`
 - `std/sim`
+
+## Limits
+- Wasm size: <= 8 KB
+- Memory: <= 512 KB
+- Fuel: <= 750,000

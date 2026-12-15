@@ -4,3 +4,9 @@ Virtualized capability-confined filesystem plate (`file` read/write/copy/delete/
 
 ## Permissions
 - Only: `alloc, fs`
+
+## Limits
+- Wasm size: <= 4 KB
+- Memory: <= 64 KB
+- Fuel: <= 20,000
+- Overflow: checked

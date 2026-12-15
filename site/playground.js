@@ -358,7 +358,7 @@ function renderSpecGate(sv, preset) {
   const capSummary = s.hasAllowlist
     ? `Only: ${s.allow.length > 0 ? s.allow.join(", ") : "none"}`
     : "unconstrained";
-  const polPart = preset?.policyPath ? " · _policy.trn.md OK" : "";
+  const polPart = preset?.policyPath ? " · _plate.trn.md OK" : "";
   const expPart = sv.exports
     ? `${sv.exports.matched}/${s.exportCount} exports`
     : `${s.exportCount} exports`;

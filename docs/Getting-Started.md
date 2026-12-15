@@ -77,4 +77,4 @@ cargo run -- verify plates/compiler
 cargo run --release -- bootstrap --check
 ```
 
-Verifies all 11 self-hosted compiler passes under `plates/compiler/_policy.trn.md` and confirms bit-exact `Stage 2 == Stage 3` self-compilation fixed-point convergence across every embedded seed in `.trn/compiler/bootstrap/`.
+Verifies all 11 self-hosted compiler passes under `plates/compiler/_plate.trn.md` and confirms bit-exact `Stage 2 == Stage 3` self-compilation fixed-point convergence across every embedded seed in `.trn/compiler/bootstrap/`.

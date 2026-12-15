@@ -1,14 +1,11 @@
-//! Monotonic capability and budget ceiling composition for directory-level `_policy.trn.md`
-//! files, backed by Terrane's self-hosted `compiler/bootstrap/plate_linker.wasm`.
+//! Monotonic capability and budget ceiling composition for directory-level `_plate.trn.md`
+//! manifests, backed by Terrane's self-hosted `compiler/bootstrap/plate_linker.wasm`.
 
 use crate::ast::{CapabilityPolicy, Spec};
 use crate::verify::VerifyFailure;
 use std::collections::BTreeSet;
 use terrane_ir::Effect;
 use terrane_wasm::apply_policy_ceiling_self_hosted;
-
-/// Reserved filename for directory-level capability and budget ceilings.
-pub const POLICY_FILENAME: &str = "_policy.trn.md";
 
 /// Encodes a set of Terrane [`Effect`]s into `plate_linker.wasm`'s 16-bit capability bitmask.
 #[must_use]

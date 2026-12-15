@@ -1,12 +1,12 @@
 # Standard Library (`std/`) & Structured Async Architecture
 
-Terrane deliberately avoids a monolithic, ambient-authority Base Class Library (BCL) and avoids ad-hoc detached threads or hidden runtime schedulers. Instead, standard library functionality and asynchronous concurrency are built directly on Terrane's **capability effect rows**, **monotonic `_policy.trn.md` ceilings**, and the **WebAssembly Component Model (WASI 0.2 / 0.3)**.
+Terrane deliberately avoids a monolithic, ambient-authority Base Class Library (BCL) and avoids ad-hoc detached threads or hidden runtime schedulers. Instead, standard library functionality and asynchronous concurrency are built directly on Terrane's **capability effect rows**, **monotonic `_plate.trn.md` ceilings**, and the **WebAssembly Component Model (WASI 0.2 / 0.3)**.
 
 ---
 
 ## 1. Capability-Stratified Standard Library (`std/`)
 
-Every `std/` module is a normal namespaced Terrane component (`plates/std/*.trn.md` + `.trn/std/*.trn`, or a hash-pinned polyglot `.wasm` component) stratified into three strict capability tiers enforced by `plates/std/_policy.trn.md`:
+Every `std/` module is a normal namespaced Terrane component (`plates/std/*.trn.md` + `.trn/std/*.trn`, or a hash-pinned polyglot `.wasm` component) stratified into three strict capability tiers enforced by `plates/std/_plate.trn.md`:
 
 | Tier | Namespaces | Allowed Effects (`eff`) | Capabilities & Guarantees |
 | :--- | :--- | :--- | :--- |
@@ -17,7 +17,7 @@ Every `std/` module is a normal namespaced Terrane component (`plates/std/*.trn.
 All tiers are bundled under the **`std` meta-plate** (`plates/std/_plate.trn.md`, **20/20 terranes, 855/855 Z3 proofs**), and consumers narrow access via **static capability attenuation** (`- std (allow: none)` exposes only `std/core`; `- std (allow: alloc)` adds `std/alloc`; `- std (allow: alloc, async)` unlocks `std/async`; `- std (allow: alloc, fs)` unlocks `std/fs`; `- std (allow: alloc, async, http)` unlocks `std/http`; `- std (allow: alloc, db)` unlocks `std/db`; `- std (allow: alloc, async, net)` unlocks `std/net`; `- std (allow: alloc, rng)` adds `std/sim/world`).
 
 ### Why Stratified Beats a Monolithic BCL
-1. **Least-privilege by construction:** Importing `std/core/utf8` or `std/alloc/json` cannot silently pull in filesystem or network authority. A directory's `_policy.trn.md` (e.g., `Only: alloc`) statically forbids any module in that subtree from linking Tier-2 host capabilities.
+1. **Least-privilege by construction:** Importing `std/core/utf8` or `std/alloc/json` cannot silently pull in filesystem or network authority. A directory's `_plate.trn.md` (e.g., `Only: alloc`) statically forbids any module in that subtree from linking Tier-2 host capabilities.
 2. **Tiny `.wasm` footprints:** Pure and arena modules tree-shake cleanly to hundreds of bytes rather than pulling in megabytes of runtime machinery.
 3. **Polyglot Wasm Component Escape Hatch:** Terrane does not need to reimplement Z3, SQLite, TLS, regex engines, or media codecs from scratch. Any language that compiles to a WebAssembly Component (Rust, C/C++, Zig, Go, MoonBit) can dock into Terrane via its `.wit` contract under the exact same capability attenuation rules.
 

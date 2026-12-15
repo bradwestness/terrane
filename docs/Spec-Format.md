@@ -49,12 +49,12 @@ Key readability conveniences in `.trn.md`:
 - `Only: alloc` (or `Only: none`, or `Only: async, clock, io, rng`) automatically allows listed capabilities (`alloc`, `io`, `clock`, `rng`, `async`) and denies everything else.
 - Type aliases: `int` (`i64`) and `float` (`f64`) alongside `i32`/`i64`/`f64`/`bool`/`unit`/`buf`.
 - Chained comparisons (`0 <= a <= max`), struct field access (`v.count`, `len(v.data)`), slice reads & quantifiers (`load(arr, i)`, `load_u8(buf, i)`, `forall(i, 0, len(result), load(result, i) == 0)`), and return shorthand (`Returns >= 0` → `result >= 0`).
-- Human byte units (`B`, `KB`, `MB`) and comma/underscore-formatted numbers (`60,000`), plus optional `- Overflow: checked | bv64 | int` under `## Limits` (enforced monotonically across `_policy.trn.md` ceilings).
+- Human byte units (`B`, `KB`, `MB`) and comma/underscore-formatted numbers (`60,000`), plus optional `- Overflow: checked | bv64 | int` under `## Limits` (enforced monotonically across `_plate.trn.md` ceilings).
 - Standard Markdown tables under `#### Examples`, integer ranges (`0..=1024` or `from 0 to 1024`) under `#### Fuzz`, and structured multi-variable corpus/mutation generators (`s: bytes len 0..=64`, `s: ascii len 0..=32`, `xs: buf len 0..=16, elem -50..=50`, `k in 0..=25`) with round-trip or differential rules (`decrypt(encrypt(s, k), k) == s`, `fast_sum(s) == ref_sum(s)`) under `#### Property`.
 
 ### Generating Rustdoc-Style API Docs (`terrane doc`)
 
-Run `terrane doc` on any specs directory to emit a self-contained, searchable static HTML documentation site (including Plate indexes, effective `_policy.trn.md` ceilings, capability/budget badges, function signatures, prose docs, parameter tables, Z3 contracts, examples, and live Mermaid diagrams):
+Run `terrane doc` on any specs directory to emit a self-contained, searchable static HTML documentation site (including Plate indexes, effective `_plate.trn.md` ceilings, capability/budget badges, function signatures, prose docs, parameter tables, Z3 contracts, examples, and live Mermaid diagrams):
 
 ```bash
 terrane doc specs -o ./api-docs
@@ -222,9 +222,9 @@ For side-effectful or distributed systems built on `std/sim/world` or `std/rand/
 5. **Deterministic Scenarios, Seeded Properties & Resource Budgets (`scenario` + `budget`):**
    - Executes every example and seeded property (always including range endpoints) inside Wasmtime and enforces `max_fuel` and `max_arena_bytes`.
 
-## Namespaces & Directory Policies (`_policy.trn.md`)
+## Namespaces & Directory Policies (`_plate.trn.md`)
 
-Large repositories can organize specs into nested directories using slash-separated namespaces (`# compiler/sexpr_lexer`) and drop an optional `_policy.trn.md` into any directory to declare **monotonic capability and budget ceilings**:
+Large repositories can organize specs into nested directories using slash-separated namespaces (`# compiler/sexpr_lexer`) and drop an optional `_plate.trn.md` into any directory to declare **monotonic capability and budget ceilings**:
 
 ```markdown
 # compiler
@@ -238,7 +238,7 @@ Large repositories can organize specs into nested directories using slash-separa
 - Fuel: <= 10,000
 ```
 
-When you run `terrane verify <plates-dir>` (for example, `terrane verify plates/compiler`, or simply `terrane verify` for the whole `plates/` tree), Terrane maps `plates/` to `.trn/` automatically, composes every ancestor `_policy.trn.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
+When you run `terrane verify <plates-dir>` (for example, `terrane verify plates/compiler`, or simply `terrane verify` for the whole `plates/` tree), Terrane maps `plates/` to `.trn/` automatically, composes every ancestor `_plate.trn.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
 
 ## Exporting `.wit`
 

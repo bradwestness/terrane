@@ -464,20 +464,20 @@ fn spec_overflow_directive_and_policy_ceiling_enforcement() {
     let policy = parse_spec("# demo\n## Limits\n- Overflow: checked\n").expect("policy");
     let child_unset = parse_spec("# demo/a\n## `f(x: int) -> int`\n").expect("child unset");
     let (eff_unset, viols_unset) =
-        apply_policy_ceiling(&policy, "demo/_policy.trn.md", &child_unset);
+        apply_policy_ceiling(&policy, "demo/_plate.trn.md", &child_unset);
     assert_eq!(viols_unset, []);
     assert_eq!(eff_unset.budget.smt_mode, Some(SmtMode::Checked));
 
     let child_int = parse_spec("# demo/a\n## Limits\n- Overflow: int\n## `f(x: int) -> int`\n")
         .expect("child int");
-    let (eff_int, viols_int) = apply_policy_ceiling(&policy, "demo/_policy.trn.md", &child_int);
+    let (eff_int, viols_int) = apply_policy_ceiling(&policy, "demo/_plate.trn.md", &child_int);
     assert_eq!(viols_int.len(), 1);
     assert_eq!(viols_int[0].stage, "policy");
     assert_eq!(eff_int.budget.smt_mode, Some(SmtMode::Checked));
 
     let child_bv = parse_spec("# demo/a\n## Limits\n- Overflow: bv64\n## `f(x: int) -> int`\n")
         .expect("child bv64");
-    let (eff_bv, viols_bv) = apply_policy_ceiling(&policy, "demo/_policy.trn.md", &child_bv);
+    let (eff_bv, viols_bv) = apply_policy_ceiling(&policy, "demo/_plate.trn.md", &child_bv);
     assert_eq!(viols_bv.len(), 1);
     assert_eq!(viols_bv[0].stage, "policy");
     assert_eq!(eff_bv.budget.smt_mode, Some(SmtMode::Checked));
