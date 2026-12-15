@@ -37,9 +37,10 @@ pub use bootstrap::{
     detect_plate_cycle_self_hosted, emit_doc_css_self_hosted, emit_wasm, emit_wasm_with_exports,
     emit_wit_self_hosted, export_wit_self_hosted, generate_vcs_for_module,
     generate_vcs_for_module_mode, generate_vcs_for_source, generate_vcs_for_source_mode,
-    lower_inline_expr_self_hosted, parse_function, parse_markdown_spec_self_hosted, parse_module,
-    parse_sexprs, render_doc_index_self_hosted, render_doc_module_self_hosted,
-    rewrite_dep_module_self_hosted, tree_shake_graph_self_hosted,
+    lower_inline_expr_self_hosted, parse_function, parse_markdown_spec_raw_self_hosted,
+    parse_markdown_spec_self_hosted, parse_module, parse_sexprs, render_doc_index_self_hosted,
+    render_doc_module_from_spec_self_hosted, rewrite_dep_module_self_hosted,
+    tree_shake_graph_self_hosted,
 };
 pub use bridge::{
     BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
@@ -78,8 +79,12 @@ pub use self_host_spec::{
     SelfHostSpecRecord, SelfHostTopologyEdge, parse_markdown_spec_with_wasm,
 };
 pub use self_host_values::{
-    eval_oracle_sexpr_self_hosted, parse_int_val_self_hosted, parse_value_tlv_self_hosted,
+    SelfHostContractDirective, SelfHostSimulateBullet, SelfHostSmBullet, SelfHostTableCol,
+    eval_oracle_sexpr_self_hosted, parse_contract_bullet_self_hosted, parse_int_val_self_hosted,
+    parse_simulate_bullet_self_hosted, parse_simulate_heading_self_hosted,
+    parse_sm_bullet_self_hosted, parse_table_header_self_hosted, parse_value_tlv_self_hosted,
     sample_range_self_hosted, split_table_row_self_hosted, split_top_level_self_hosted,
+    validate_sm_transitions_self_hosted,
 };
 pub use self_host_verify::{
     SelfHostBulletSplit, SelfHostFuzzGen, SelfHostFuzzVar, SelfHostPropertyHeader,

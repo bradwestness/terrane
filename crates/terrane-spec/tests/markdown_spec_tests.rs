@@ -972,9 +972,9 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
     assert!(xss_mod.contains("&lt;b&gt;bold&lt;/b&gt;"));
     assert!(xss_mod.contains("securityLevel:'strict'"));
 
-    // Malformed/truncated TLV streams must be rejected explicitly by doc_emit.wasm.
+    // Malformed/truncated inputs must be rejected explicitly by doc_emit.wasm.
     assert!(terrane_wasm::render_doc_index_self_hosted(&[1, 1, 255]).is_err());
-    assert!(terrane_wasm::render_doc_module_self_hosted(&[99]).is_err());
+    assert!(terrane_wasm::render_doc_module_from_spec_self_hosted(b"", &[], &[99]).is_err());
 
     let _ = std::fs::remove_dir_all(&out_dir);
 }

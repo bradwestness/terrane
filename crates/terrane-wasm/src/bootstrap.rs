@@ -3,7 +3,8 @@
 //! own `.wasm` compiler passes (zero Stage-0 Rust compiler logic).
 
 use crate::bridge::{
-    OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s, run_wasm_with_raw_bufs,
+    OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
+    run_wasm_with_bytes_i64s_and_bytes, run_wasm_with_raw_bufs,
 };
 use crate::runtime::{RunConfig, RuntimeError};
 use crate::self_host_check::{SelfHostCheckOutput, check_module_with_wasm};
@@ -219,20 +220,44 @@ pub fn render_doc_index_self_hosted(tlv: &[u8]) -> Result<String, RuntimeError> 
     decode_doc_utf8("render_index_html", run.output_bytes)
 }
 
-/// Renders a `terrane doc` module page from a TLV payload via embedded `doc_emit.wasm`.
-pub fn render_doc_module_self_hosted(tlv: &[u8]) -> Result<String, RuntimeError> {
-    let run = run_wasm_with_bytes(
-        BOOTSTRAP_DOC_EMIT_WASM,
-        "render_module_html",
-        tlv,
+/// Parses a `.trn.md` spec into the raw flat 6-word `spec_parser.wasm` buffer.
+pub fn parse_markdown_spec_raw_self_hosted(input: &str) -> Result<Vec<i64>, RuntimeError> {
+    run_wasm_with_bytes(
+        BOOTSTRAP_SPEC_PARSER_WASM,
+        "parse_spec_md",
+        input.as_bytes(),
         &[],
+        OutputKind::I64Buf,
+        &RunConfig {
+            fuel_limit: 50_000_000,
+            ..RunConfig::default()
+        },
+    )?
+    .output_i64s
+    .ok_or_else(|| RuntimeError::Wasmtime("spec_parser::parse_spec_md returned no buf".to_owned()))
+}
+
+/// Renders a `terrane doc` module page directly from raw `.trn.md` source bytes,
+/// `spec_parser.wasm`'s output buffer (with effective policy header words `4..8`),
+/// and a sidebar/policy metadata TLV stream via embedded `doc_emit.wasm`.
+pub fn render_doc_module_from_spec_self_hosted(
+    spec_src: &[u8],
+    spec_buf: &[i64],
+    meta_tlv: &[u8],
+) -> Result<String, RuntimeError> {
+    let run = run_wasm_with_bytes_i64s_and_bytes(
+        BOOTSTRAP_DOC_EMIT_WASM,
+        "render_module_from_spec",
+        spec_src,
+        spec_buf,
+        meta_tlv,
         OutputKind::Bytes,
         &RunConfig {
             fuel_limit: 50_000_000,
             ..RunConfig::default()
         },
     )?;
-    decode_doc_utf8("render_module_html", run.output_bytes)
+    decode_doc_utf8("render_module_from_spec", run.output_bytes)
 }
 
 fn decode_doc_utf8(fn_name: &str, bytes: Option<Vec<u8>>) -> Result<String, RuntimeError> {

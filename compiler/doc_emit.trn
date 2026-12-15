@@ -25,27 +25,30 @@
   (const TAG_GRID_CLOSE i64 10)
   (const TAG_MODS_OPEN i64 11)
 
-  ; Module page TLV tags
-  (const TAG_MOD_HEAD i64 20)
-  (const TAG_SIDE_FN i64 21)
-  (const TAG_SIDE_MODS_OPEN i64 22)
+  ; Module metadata TLV tags (sidebar modules & applied policy labels)
   (const TAG_SIDE_MOD i64 23)
-  (const TAG_MOD_MAIN i64 24)
-  (const TAG_PILLS_NEXT i64 25)
-  (const TAG_PILLS_CLOSE i64 26)
-  (const TAG_SEC_TABLE_OPEN i64 27)
-  (const TAG_TABLE_ROW2 i64 28)
-  (const TAG_TABLE_ROW3 i64 29)
-  (const TAG_TABLE_CLOSE i64 30)
-  (const TAG_MERMAID i64 31)
-  (const TAG_FNS_HEAD i64 32)
-  (const TAG_FN_START i64 33)
-  (const TAG_FN_PARAM i64 34)
-  (const TAG_FN_SIG_END i64 35)
-  (const TAG_LIST_OPEN i64 36)
-  (const TAG_LIST_ITEM i64 37)
-  (const TAG_LIST_CLOSE i64 38)
-  (const TAG_FN_END i64 39)
+  (const TAG_POLICY i64 24)
+
+  ; Spec parser buffer layout & record kinds
+  (const SPEC_HDR i64 16)
+  (const REC_EXPORT i64 1)
+  (const REC_PARAM i64 2)
+  (const REC_CONTRACT i64 3)
+  (const REC_DEP i64 4)
+  (const REC_CONST i64 5)
+  (const REC_EXAMPLE_ROW i64 7)
+  (const REC_CASE i64 8)
+  (const REC_FUZZ i64 9)
+  (const REC_SIMULATE i64 10)
+  (const REC_MERMAID_EDGE i64 11)
+  (const REC_MERMAID_TO i64 12)
+  (const REC_DOC i64 13)
+  (const REC_TOPO_ALIAS i64 14)
+  (const REC_TOPO_EDGE i64 15)
+  (const REC_SEQ_START i64 16)
+  (const REC_SEQ_CALL i64 18)
+  (const REC_SEQ_RESP i64 19)
+  (const REC_EXAMPLE_HDR i64 21)
 
   ; Inline Lucide SVG icons
   (const ICON_BOOK bytes "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20\"/></svg>")
@@ -491,240 +494,1056 @@
         (then (ret (alloc_bytes 1))))
       (ret (call trim_bytes out used))))
 
-  ; Handles module tags 4 and 20..=26 (header, sidebar, main intro, pills).
-  (fn handle_mod_tag_a
-    (params (val tag i64) (mut out bytes) (mut wr buf) (ref tlv bytes) (ref fbuf buf))
+  ; Safe HTML-escaped slice writer that checks bounds before invoking `w_esc`.
+  (fn w_esc_span
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (val s i64) (val e i64))
     (eff)
-    (req (and (ge (len wr) 2) (ge (len fbuf) 8)))
+    (req (ge (len wr) 2))
     (ret unit)
     (body
-      (if (eq tag TAG_CAP_PILL)
-        (then
-          (do (call emit_pill out wr tlv fbuf))
-          (ret unit)))
-      (if (eq tag TAG_MOD_HEAD)
-        (then
-          (do (call w_lit out wr "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"))
-          (do (call w_field out wr tlv fbuf 0))
-          (do (call w_lit out wr " — Terrane Docs</title><link rel=\"stylesheet\" href=\"../style.css\"></head><body><div class=\"layout\"><aside class=\"sidebar\"><a class=\"brand\" href=\"../index.html\">"))
-          (do (call w_lit out wr ICON_BOOK))
-          (do (call w_lit out wr " Terrane Docs</a>"))
-          (if (eq (call field_first tlv fbuf 1) 49)
-            (then (do (call w_lit out wr "<div class=\"side-h\">Functions</div><ul class=\"nav-list\">"))))
-          (ret unit)))
-      (if (eq tag TAG_SIDE_FN)
-        (then
-          (do (call w_lit out wr "<li><a href=\"#fn."))
-          (do (call w_field out wr tlv fbuf 0))
-          (do (call w_lit out wr "\">"))
-          (do (call w_field out wr tlv fbuf 0))
-          (do (call w_lit out wr "</a></li>"))
-          (ret unit)))
-      (if (eq tag TAG_SIDE_MODS_OPEN)
-        (then
-          (if (eq (call field_first tlv fbuf 0) 49)
-            (then (do (call w_lit out wr "</ul>"))))
-          (do (call w_lit out wr "<div class=\"side-h\">All Modules</div><ul class=\"nav-list\">"))
-          (ret unit)))
-      (if (eq tag TAG_SIDE_MOD)
-        (then
-          (do (call w_lit out wr "<li><a"))
-          (if (eq (call field_first tlv fbuf 2) 49)
-            (then (do (call w_lit out wr " class=\"active\""))))
-          (do (call w_lit out wr " href=\""))
-          (do (call w_field out wr tlv fbuf 0))
-          (do (call w_lit out wr ".html\">"))
-          (do (call w_field out wr tlv fbuf 1))
-          (do (call w_lit out wr "</a></li>"))
-          (ret unit)))
-      (if (eq tag TAG_MOD_MAIN)
-        (then
-          (do (call w_lit out wr "</ul></aside><main class=\"main\"><h1>"))
-          (do (call w_field out wr tlv fbuf 0))
-          (do (call w_lit out wr "</h1>"))
-          (if (call field_non_empty tlv fbuf 1)
-            (then
-              (do (call w_lit out wr "<p class=\"lead\">"))
-              (do (call w_field out wr tlv fbuf 1))
-              (do (call w_lit out wr "</p>"))))
-          (do (call w_lit out wr "<h2>"))
-          (do (call w_lit out wr ICON_SHIELD))
-          (do (call w_lit out wr " Permissions &amp; Limits</h2><div class=\"pills\">"))
-          (ret unit)))
-      (if (eq tag TAG_PILLS_NEXT)
-        (then
-          (do (call w_lit out wr "</div><div class=\"pills\">"))
-          (ret unit)))
-      (if (eq tag TAG_PILLS_CLOSE)
-        (then (do (call w_lit out wr "</div>"))))
+      (if (and (ge s 0) (and (le s e) (le e (len src))))
+        (then (do (call w_esc out wr src s e))))
       (ret unit)))
 
-  ; Handles module tags 27..=32 (tables, Mermaid diagrams, Functions heading).
-  (fn handle_mod_tag_b
-    (params (val tag i64) (mut out bytes) (mut wr buf) (ref tlv bytes) (ref fbuf buf))
-    (eff)
-    (req (and (ge (len wr) 2) (ge (len fbuf) 8)))
+  ; Writes a non-negative `i64` in base-10 ASCII into `out`.
+  (fn w_u64
+    (params (mut out bytes) (mut wr buf) (val v i64))
+    (eff alloc)
+    (req (and (ge (len wr) 2) (ge v 0)))
     (ret unit)
     (body
-      (if (eq tag TAG_SEC_TABLE_OPEN)
+      (if (eq v 0)
         (then
-          (let k (call field_first tlv fbuf 0))
-          (if (eq k 100)
-            (then (do (call w_lit out wr "<h2>Dependencies</h2><table><thead><tr><th>Plate</th><th>Attenuation</th><th>Hash Pin</th></tr></thead><tbody>")))
-            (else
-              (if (eq k 99)
-                (then (do (call w_lit out wr "<h2>Constants</h2><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody>")))
-                (else
-                  (if (eq k 112)
-                    (then (do (call w_lit out wr "<div class=\"sub-h\">Parameters</div><table><thead><tr><th>Name</th><th>Type</th><th>Description</th></tr></thead><tbody>")))
-                    (else (do (call w_lit out wr "<div class=\"sub-h\">Examples</div><table><thead><tr><th>Arguments</th><th>Returns</th></tr></thead><tbody>"))))))))
+          (do (call w_lit out wr "0"))
           (ret unit)))
-      (if (eq tag TAG_TABLE_ROW2)
-        (then
-          (do (call w_lit out wr "<tr><td><code>"))
-          (do (call w_field out wr tlv fbuf 0))
-          (do (call w_lit out wr "</code></td><td><code>"))
-          (do (call w_field out wr tlv fbuf 1))
-          (do (call w_lit out wr "</code></td></tr>"))
-          (ret unit)))
-      (if (eq tag TAG_TABLE_ROW3)
-        (then
-          (do (call w_lit out wr "<tr><td><code>"))
-          (do (call w_field out wr tlv fbuf 0))
-          (do (call w_lit out wr "</code></td><td><code>"))
-          (do (call w_field out wr tlv fbuf 1))
-          (do (call w_lit out wr "</code></td><td>"))
-          (if (eq (call field_first tlv fbuf 3) 49)
-            (then
-              (do (call w_lit out wr "<code>"))
-              (do (call w_field out wr tlv fbuf 2))
-              (do (call w_lit out wr "</code>")))
-            (else (do (call w_field out wr tlv fbuf 2))))
-          (do (call w_lit out wr "</td></tr>"))
-          (ret unit)))
-      (if (eq tag TAG_TABLE_CLOSE)
-        (then
-          (do (call w_lit out wr "</tbody></table>"))
-          (ret unit)))
-      (if (eq tag TAG_MERMAID)
-        (then
-          (let k (call field_first tlv fbuf 0))
-          (if (eq k 116)
-            (then (do (call w_lit out wr "<h2>Topology</h2><pre class=\"mermaid\">")))
-            (else
-              (if (eq k 115)
-                (then
-                  (do (call w_lit out wr "<h2>Sequence: "))
-                  (do (call w_field out wr tlv fbuf 1))
-                  (do (call w_lit out wr "</h2><pre class=\"mermaid\">")))
-                (else (do (call w_lit out wr "<div class=\"sub-h\">State Machine</div><pre class=\"mermaid\">"))))))
-          (do (call w_field out wr tlv fbuf 2))
-          (do (call w_lit out wr "</pre>"))
-          (ret unit)))
-      (if (eq tag TAG_FNS_HEAD)
-        (then (do (call w_lit out wr "<h2>Functions</h2>"))))
+      (let tmp (alloc_bytes 24))
+      (let_mut n 0)
+      (let_mut cur v)
+      (while
+        (inv (and (ge cur 0) (ge n 0) (le n 24)))
+        (decreases cur)
+        (and (gt cur 0) (lt n 24))
+        (let d (rem cur 10))
+        (store_u8 tmp n (add 48 d))
+        (set n (add n 1))
+        (set cur (div cur 10)))
+      (let_mut j n)
+      (while
+        (inv (and (ge j 0) (le j n) (le n 24)))
+        (decreases j)
+        (gt j 0)
+        (set j (sub j 1))
+        (let p (load wr 0))
+        (if (and (eq (load wr 1) 0) (and (ge p 0) (lt p (len out))))
+          (then
+            (store_u8 out p (load_u8 tmp j))
+            (store wr 0 (add p 1)))
+          (else (store wr 1 1))))
       (ret unit)))
 
-  ; Handles module tags 33..=39 (function cards, params, signatures, lists).
-  (fn handle_mod_tag_c
-    (params (val tag i64) (mut out bytes) (mut wr buf) (ref tlv bytes) (ref fbuf buf))
+  ; Writes a Mermaid node identifier from `src[s..e]`, replacing `/` with `__`.
+  (fn w_san_id
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (val s i64) (val e i64))
     (eff)
-    (req (and (ge (len wr) 2) (ge (len fbuf) 8)))
+    (req (ge (len wr) 2))
     (ret unit)
     (body
-      (if (eq tag TAG_FN_START)
-        (then
-          (do (call w_lit out wr "<section class=\"fn-card\" id=\"fn."))
-          (do (call w_field out wr tlv fbuf 0))
-          (do (call w_lit out wr "\"><pre class=\"sig\">fn <span class=\"fn-name\">"))
-          (do (call w_field out wr tlv fbuf 0))
-          (do (call w_lit out wr "</span>("))
-          (ret unit)))
-      (if (eq tag TAG_FN_PARAM)
-        (then
-          (if (ne (call field_first tlv fbuf 0) 49)
-            (then (do (call w_lit out wr ", "))))
-          (do (call w_field out wr tlv fbuf 1))
-          (do (call w_lit out wr ": <span class=\"ty\">"))
-          (do (call w_field out wr tlv fbuf 2))
-          (do (call w_lit out wr "</span>"))
-          (ret unit)))
-      (if (eq tag TAG_FN_SIG_END)
-        (then
-          (do (call w_lit out wr ") -&gt; <span class=\"ty\">"))
-          (do (call w_field out wr tlv fbuf 0))
-          (do (call w_lit out wr "</span></pre>"))
-          (if (call field_non_empty tlv fbuf 1)
-            (then
-              (do (call w_lit out wr "<p class=\"fn-doc\">"))
-              (do (call w_field out wr tlv fbuf 1))
-              (do (call w_lit out wr "</p>"))))
-          (ret unit)))
-      (if (eq tag TAG_LIST_OPEN)
-        (then
-          (let k (call field_first tlv fbuf 0))
-          (if (eq k 99)
-            (then (do (call w_lit out wr "<div class=\"sub-h\">Z3 Contracts</div><ul class=\"contract-list\">")))
-            (else
-              (if (eq k 102)
-                (then (do (call w_lit out wr "<div class=\"sub-h\">Property Fuzzing</div><ul class=\"contract-list\">")))
-                (else (do (call w_lit out wr "<div class=\"sub-h\">Chaos Simulation</div><ul class=\"contract-list\">"))))))
-          (ret unit)))
-      (if (eq tag TAG_LIST_ITEM)
-        (then
-          (let k (call field_first tlv fbuf 0))
-          (if (eq k 114)
-            (then (do (call w_lit out wr "<li><span class=\"kw-req\">Given</span><code>")))
-            (else
-              (if (eq k 101)
-                (then (do (call w_lit out wr "<li><span class=\"kw-ens\">Returns</span><code>")))
-                (else (do (call w_lit out wr "<li><code>"))))))
-          (do (call w_field out wr tlv fbuf 1))
-          (do (call w_lit out wr "</code></li>"))
-          (ret unit)))
-      (if (eq tag TAG_LIST_CLOSE)
-        (then
-          (do (call w_lit out wr "</ul>"))
-          (ret unit)))
-      (if (eq tag TAG_FN_END)
-        (then (do (call w_lit out wr "</section>"))))
+      (if (or (lt s 0) (or (gt s e) (gt e (len src)))) (then (ret unit)))
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e) (le e (len src))))
+        (decreases (sub e i))
+        (lt i e)
+        (let ch (load_u8 src i))
+        (if (eq ch 47)
+          (then (do (call w_lit out wr "__")))
+          (else (do (call w_esc out wr src i (add i 1)))))
+        (set i (add i 1)))
       (ret unit)))
 
-  ; Renders a complete module documentation page (`modules/<slug>.html`) from a TLV stream.
-  (fn render_module_html
-    (params (ref tlv bytes))
+  ; Returns true if `src[s1..e1]` equals `src[s2..e2]` byte-for-byte.
+  (fn spans_eq
+    (params (ref src bytes) (val s1 i64) (val e1 i64) (val s2 i64) (val e2 i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt s1 0) (or (gt s1 e1) (gt e1 (len src)))) (then (ret false)))
+      (if (or (lt s2 0) (or (gt s2 e2) (gt e2 (len src)))) (then (ret false)))
+      (let n1 (sub e1 s1))
+      (let n2 (sub e2 s2))
+      (if (ne n1 n2) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n1) (eq n1 (sub e1 s1)) (eq n1 (sub e2 s2))))
+        (decreases (sub n1 i))
+        (lt i n1)
+        (if (ne (load_u8 src (add s1 i)) (load_u8 src (add s2 i)))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Emits one capability pill if bit `bit_val` is set in `mask`.
+  (fn emit_eff_pill_bit
+    (params (mut out bytes) (mut wr buf) (val mask i64) (val bit_val i64) (ref label bytes))
+    (eff)
+    (req (and (ge (len wr) 2) (ge mask 0) (gt bit_val 0)))
+    (ret unit)
+    (body
+      (if (eq (rem (div mask bit_val) 2) 1)
+        (then
+          (do (call w_lit out wr "<span class=\"pill pill-cap\">"))
+          (do (call w_lit out wr label))
+          (do (call w_lit out wr "</span>"))))
+      (ret unit)))
+
+  ; Emits capability pills from `cap_flags` (`bit 0 = has_allowlist`, `bits 1..=9 = allow`).
+  (fn emit_cap_flags_pills
+    (params (mut out bytes) (mut wr buf) (val cap_flags i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (lt cap_flags 0)
+        (then
+          (do (call w_lit out wr "<span class=\"pill\">unrestricted</span>"))
+          (ret unit)))
+      (let has_allow (eq (rem cap_flags 2) 1))
+      (let allow_mask (rem (div cap_flags 2) 65536))
+      (if (and has_allow (eq allow_mask 0))
+        (then
+          (do (call w_lit out wr "<span class=\"pill pill-pure\">pure (no effects)</span>"))
+          (ret unit)))
+      (if (gt allow_mask 0)
+        (then
+          (do (call emit_eff_pill_bit out wr allow_mask 1 "alloc"))
+          (do (call emit_eff_pill_bit out wr allow_mask 16 "async"))
+          (do (call emit_eff_pill_bit out wr allow_mask 4 "clock"))
+          (do (call emit_eff_pill_bit out wr allow_mask 128 "db"))
+          (do (call emit_eff_pill_bit out wr allow_mask 32 "fs"))
+          (do (call emit_eff_pill_bit out wr allow_mask 64 "http"))
+          (do (call emit_eff_pill_bit out wr allow_mask 2 "io"))
+          (do (call emit_eff_pill_bit out wr allow_mask 256 "net"))
+          (do (call emit_eff_pill_bit out wr allow_mask 8 "rng"))
+          (ret unit)))
+      (do (call w_lit out wr "<span class=\"pill\">unrestricted</span>"))
+      (ret unit)))
+
+  ; Appends one comma-separated effect name if bit `bit_val` is set in `mask`.
+  (fn w_eff_item
+    (params (mut out bytes) (mut wr buf) (val mask i64) (val bit_val i64) (ref label bytes) (val first bool))
+    (eff)
+    (req (and (ge (len wr) 2) (ge mask 0) (gt bit_val 0)))
+    (ret bool)
+    (body
+      (if (eq (rem (div mask bit_val) 2) 1)
+        (then
+          (if (not first) (then (do (call w_lit out wr ", "))))
+          (do (call w_lit out wr label))
+          (ret false)))
+      (ret first)))
+
+  ; Writes comma-separated effect names from a 9-bit mask.
+  (fn w_eff_mask
+    (params (mut out bytes) (mut wr buf) (val mask i64))
+    (eff)
+    (req (and (ge (len wr) 2) (gt mask 0)))
+    (ret unit)
+    (body
+      (let_mut first true)
+      (set first (call w_eff_item out wr mask 1 "alloc" first))
+      (set first (call w_eff_item out wr mask 16 "async" first))
+      (set first (call w_eff_item out wr mask 4 "clock" first))
+      (set first (call w_eff_item out wr mask 128 "db" first))
+      (set first (call w_eff_item out wr mask 32 "fs" first))
+      (set first (call w_eff_item out wr mask 64 "http" first))
+      (set first (call w_eff_item out wr mask 2 "io" first))
+      (set first (call w_eff_item out wr mask 256 "net" first))
+      (set first (call w_eff_item out wr mask 8 "rng" first))
+      (ret unit)))
+
+  ; Returns true if any non-empty `REC_DOC` line exists for `owner_id` (`-1` = module, `>= 0` = export).
+  (fn has_doc_for
+    (params (ref spec_buf buf) (val rec_count i64) (val owner_id i64))
+    (eff)
+    (req (and (ge rec_count 0) (le rec_count 8192) (le (add SPEC_HDR (mul rec_count 6)) (len spec_buf))))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_DOC)
+                 (and (eq (load spec_buf (add base 1)) owner_id)
+                      (lt (load spec_buf (add base 2)) (load spec_buf (add base 3)))))
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Emits joined `REC_DOC` lines for `owner_id` wrapped in `<p class="..."></p>`.
+  (fn emit_doc_block
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val owner_id i64) (ref open_tag bytes))
+    (eff)
+    (req (and (ge (len wr) 2) (ge rec_count 0) (le rec_count 8192) (le (add SPEC_HDR (mul rec_count 6)) (len spec_buf))))
+    (ret unit)
+    (body
+      (if (not (call has_doc_for spec_buf rec_count owner_id)) (then (ret unit)))
+      (do (call w_lit out wr open_tag))
+      (let_mut started false)
+      (let_mut prev_blank false)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_DOC) (eq (load spec_buf (add base 1)) owner_id))
+          (then
+            (let s (load spec_buf (add base 2)))
+            (let e (load spec_buf (add base 3)))
+            (if (lt s e)
+              (then
+                (if started
+                  (then
+                    (if prev_blank
+                      (then (do (call w_lit out wr "\n\n")))
+                      (else (do (call w_lit out wr " "))))))
+                (do (call w_esc_span out wr src s e))
+                (set started true)
+                (set prev_blank false))
+              (else
+                (if started (then (set prev_blank true)))))))
+        (set i (add i 1)))
+      (do (call w_lit out wr "</p>"))
+      (ret unit)))
+
+  ; Trims ASCII spaces/tabs and optional matching outer backticks from `src[s..e]`, storing `(a, b)` in `span`.
+  (fn trim_ticks_span
+    (params (ref src bytes) (val s i64) (val e i64) (mut span buf))
+    (eff)
+    (req (and (ge (len span) 2) (ge s 0) (le s e) (le e (len src))))
+    (ret unit)
+    (body
+      (let_mut a s)
+      (let_mut b e)
+      (while
+        (inv (and (ge a s) (le a b) (le b e)))
+        (decreases (sub b a))
+        (lt a b)
+        (let ch (load_u8 src a))
+        (if (and (ne ch 32) (ne ch 9)) (then (break)))
+        (set a (add a 1)))
+      (while
+        (inv (and (ge a s) (le a b) (le b e)))
+        (decreases (sub b a))
+        (lt a b)
+        (let ch (load_u8 src (sub b 1)))
+        (if (and (ne ch 32) (ne ch 9)) (then (break)))
+        (set b (sub b 1)))
+      (if (ge (sub b a) 2)
+        (then
+          (if (and (eq (load_u8 src a) 96) (eq (load_u8 src (sub b 1)) 96))
+            (then
+              (set a (add a 1))
+              (set b (sub b 1))))))
+      (store span 0 a)
+      (store span 1 b)
+      (ret unit)))
+
+  ; Strips the leading contract keyword (`Given`/`Requires`/`Always returns`/`Returns`/`Ensures`) and optional `:`/backticks.
+  (fn strip_contract_body
+    (params (ref src bytes) (val s i64) (val e i64) (mut span buf))
+    (eff)
+    (req (and (ge (len span) 2) (ge s 0) (le s e) (le e (len src))))
+    (ret unit)
+    (body
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (let ch (load_u8 src i))
+        (if (or (eq ch 32) (or (eq ch 9) (eq ch 58))) (then (break)))
+        (set i (add i 1)))
+      ; Handle two-word `Always returns`
+      (if (gt (sub i s) 0)
+        (then
+          (let fc (load_u8 src s))
+          (if (or (eq fc 65) (eq fc 97))
+            (then
+              (while
+                (inv (and (ge i s) (le i e)))
+                (decreases (sub e i))
+                (lt i e)
+                (let ch (load_u8 src i))
+                (if (and (ne ch 32) (ne ch 9)) (then (break)))
+                (set i (add i 1)))
+              (while
+                (inv (and (ge i s) (le i e)))
+                (decreases (sub e i))
+                (lt i e)
+                (let ch (load_u8 src i))
+                (if (or (eq ch 32) (or (eq ch 9) (eq ch 58))) (then (break)))
+                (set i (add i 1)))))))
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (let ch (load_u8 src i))
+        (if (and (ne ch 32) (and (ne ch 9) (ne ch 58))) (then (break)))
+        (set i (add i 1)))
+      (do (call trim_ticks_span src i e span))
+      (ret unit)))
+
+  ; Resolves a Mermaid topology node alias via `REC_TOPO_ALIAS`, writing resolved `(s, e)` into `out_sp`.
+  (fn resolve_topo_alias
+    (params (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val s i64) (val e i64) (mut out_sp buf))
+    (eff)
+    (req (and (ge (len out_sp) 2) (ge rec_count 0) (le rec_count 8192) (le (add SPEC_HDR (mul rec_count 6)) (len spec_buf))))
+    (ret unit)
+    (body
+      (store out_sp 0 s)
+      (store out_sp 1 e)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (eq (load spec_buf base) REC_TOPO_ALIAS)
+          (then
+            (let as (load spec_buf (add base 1)))
+            (let ae (load spec_buf (add base 2)))
+            (if (call spans_eq src s e as ae)
+              (then
+                (store out_sp 0 (load spec_buf (add base 3)))
+                (store out_sp 1 (load spec_buf (add base 4)))
+                (ret unit)))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; Emits Dependencies, Constants, Topology, and Sequence sections for a module.
+  (fn emit_module_sections
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (ref spec_buf buf) (val rec_count i64) (mut sp buf))
+    (eff)
+    (req (and (ge (len wr) 2) (ge (len sp) 4) (ge rec_count 0) (le rec_count 8192) (le (add SPEC_HDR (mul rec_count 6)) (len spec_buf))))
+    (ret unit)
+    (body
+      ; 1. Dependencies
+      (let_mut has_dep false)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (if (eq (load spec_buf (add SPEC_HDR (mul i 6))) REC_DEP) (then (set has_dep true)))
+        (set i (add i 1)))
+      (if has_dep
+        (then
+          (do (call w_lit out wr "<h2>Dependencies</h2><table><thead><tr><th>Plate</th><th>Attenuation</th><th>Hash Pin</th></tr></thead><tbody>"))
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (if (eq (load spec_buf base) REC_DEP)
+              (then
+                (do (call w_lit out wr "<tr><td><code>"))
+                (do (call w_esc_span out wr src (load spec_buf (add base 1)) (load spec_buf (add base 2))))
+                (do (call w_lit out wr "</code></td><td><code>"))
+                (let amask (load spec_buf (add base 5)))
+                (if (lt amask 0)
+                  (then (do (call w_lit out wr "full plate")))
+                  (else
+                    (if (eq amask 0)
+                      (then (do (call w_lit out wr "none (pure)")))
+                      (else (do (call w_eff_mask out wr amask))))))
+                (do (call w_lit out wr "</code></td><td><code>"))
+                (let hs (load spec_buf (add base 3)))
+                (let he (load spec_buf (add base 4)))
+                (if (lt hs he)
+                  (then (do (call w_esc_span out wr src hs he)))
+                  (else (do (call w_lit out wr "—"))))
+                (do (call w_lit out wr "</code></td></tr>"))))
+            (set i (add i 1)))
+          (do (call w_lit out wr "</tbody></table>"))))
+
+      ; 2. Constants
+      (let_mut has_const false)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (if (eq (load spec_buf (add SPEC_HDR (mul i 6))) REC_CONST) (then (set has_const true)))
+        (set i (add i 1)))
+      (if has_const
+        (then
+          (do (call w_lit out wr "<h2>Constants</h2><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody>"))
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (if (eq (load spec_buf base) REC_CONST)
+              (then
+                (do (call w_lit out wr "<tr><td><code>"))
+                (do (call w_esc_span out wr src (load spec_buf (add base 1)) (load spec_buf (add base 2))))
+                (do (call w_lit out wr "</code></td><td><code>"))
+                (do (call w_esc_span out wr src (load spec_buf (add base 3)) (load spec_buf (add base 4))))
+                (do (call w_lit out wr "</code></td></tr>"))))
+            (set i (add i 1)))
+          (do (call w_lit out wr "</tbody></table>"))))
+
+      ; 3. Topology Mermaid
+      (let_mut has_topo false)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (if (eq (load spec_buf (add SPEC_HDR (mul i 6))) REC_TOPO_EDGE) (then (set has_topo true)))
+        (set i (add i 1)))
+      (if has_topo
+        (then
+          (do (call w_lit out wr "<h2>Topology</h2><pre class=\"mermaid\">flowchart LR\n"))
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (if (eq (load spec_buf base) REC_TOPO_EDGE)
+              (then
+                (do (call resolve_topo_alias src spec_buf rec_count (load spec_buf (add base 1)) (load spec_buf (add base 2)) sp))
+                (let fs (load sp 0))
+                (let fe (load sp 1))
+                (do (call resolve_topo_alias src spec_buf rec_count (load spec_buf (add base 3)) (load spec_buf (add base 4)) sp))
+                (let ts (load sp 0))
+                (let te (load sp 1))
+                (do (call w_lit out wr "  n_"))
+                (do (call w_san_id out wr src fs fe))
+                (do (call w_lit out wr "[&quot;"))
+                (do (call w_esc_span out wr src fs fe))
+                (do (call w_lit out wr "&quot;] --&gt;|"))
+                (let amask (load spec_buf (add base 5)))
+                (if (lt amask 0)
+                  (then (do (call w_lit out wr "all")))
+                  (else
+                    (if (eq amask 0)
+                      (then (do (call w_lit out wr "none")))
+                      (else (do (call w_eff_mask out wr amask))))))
+                (do (call w_lit out wr "| n_"))
+                (do (call w_san_id out wr src ts te))
+                (do (call w_lit out wr "[&quot;"))
+                (do (call w_esc_span out wr src ts te))
+                (do (call w_lit out wr "&quot;]\n"))))
+            (set i (add i 1)))
+          (do (call w_lit out wr "</pre>"))))
+
+      ; 4. Sequence Mermaid diagrams
+      (let_mut in_seq false)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (let kind (load spec_buf base))
+        (if (eq kind REC_SEQ_START)
+          (then
+            (if in_seq (then (do (call w_lit out wr "</pre>"))))
+            (do (call w_lit out wr "<h2>Sequence: "))
+            (let ls (load spec_buf (add base 1)))
+            (let le_ (load spec_buf (add base 2)))
+            (if (lt ls le_)
+              (then (do (call w_esc_span out wr src ls le_)))
+              (else (do (call w_lit out wr "Sequence"))))
+            (do (call w_lit out wr "</h2><pre class=\"mermaid\">sequenceDiagram\n"))
+            (set in_seq true)))
+        (if (and in_seq (eq kind REC_SEQ_CALL))
+          (then
+            (do (call w_lit out wr "  Client-&gt;&gt;Service: "))
+            (do (call w_esc_span out wr src (load spec_buf (add base 1)) (load spec_buf (add base 2))))
+            (do (call w_lit out wr "("))
+            (do (call w_esc_span out wr src (load spec_buf (add base 3)) (load spec_buf (add base 4))))
+            (do (call w_lit out wr ")\n"))))
+        (if (and in_seq (eq kind REC_SEQ_RESP))
+          (then
+            (let rs (load spec_buf (add base 1)))
+            (let re (load spec_buf (add base 2)))
+            (if (lt rs re)
+              (then
+                (do (call w_lit out wr "  Service--&gt;&gt;Client: "))
+                (do (call w_esc_span out wr src rs re))
+                (do (call w_lit out wr "\n"))))))
+        (set i (add i 1)))
+      (if in_seq (then (do (call w_lit out wr "</pre>"))))
+      (ret unit)))
+
+  ; Writes the description for parameter `src[ps..pe]` from export `ei`'s `Param` contract bullets, or `—`.
+  (fn emit_param_doc_cell
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val ei i64) (val ps i64) (val pe i64) (mut sp buf))
+    (eff)
+    (req (and (ge (len wr) 2) (ge (len sp) 4) (ge rec_count 0) (le rec_count 8192) (le (add SPEC_HDR (mul rec_count 6)) (len spec_buf))))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_CONTRACT)
+                 (and (eq (load spec_buf (add base 1)) ei)
+                      (eq (load spec_buf (add base 2)) 2)))
+          (then
+            (let bs (load spec_buf (add base 3)))
+            (let be (load spec_buf (add base 4)))
+            (if (and (ge bs 0) (and (le bs be) (le be (len src))))
+              (then
+                ; Skip `Param`/`Parameter` word then find `:`
+                (let_mut k bs)
+                (while
+                  (inv (and (ge k bs) (le k be)))
+                  (decreases (sub be k))
+                  (lt k be)
+                  (let ch (load_u8 src k))
+                  (if (or (eq ch 32) (eq ch 9)) (then (break)))
+                  (set k (add k 1)))
+                (let_mut colon k)
+                (while
+                  (inv (and (ge colon k) (le colon be)))
+                  (decreases (sub be colon))
+                  (lt colon be)
+                  (if (eq (load_u8 src colon) 58) (then (break)))
+                  (set colon (add colon 1)))
+                (if (lt colon be)
+                  (then
+                    (do (call trim_ticks_span src k colon sp))
+                    (if (call spans_eq src ps pe (load sp 0) (load sp 1))
+                      (then
+                        (let_mut ds (add colon 1))
+                        (while
+                          (inv (and (ge ds (add colon 1)) (le ds be)))
+                          (decreases (sub be ds))
+                          (lt ds be)
+                          (let ch (load_u8 src ds))
+                          (if (and (ne ch 32) (ne ch 9)) (then (break)))
+                          (set ds (add ds 1)))
+                        (do (call w_esc_span out wr src ds be))
+                        (ret unit)))))))))
+        (set i (add i 1)))
+      (do (call w_lit out wr "—"))
+      (ret unit)))
+
+  ; Emits one pipe-delimited Markdown table row as `<tr><th>...</th></tr>` or `<tr><td><code>...</code></td></tr>`.
+  (fn emit_md_row
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (val s i64) (val e i64) (val is_hdr bool))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (or (lt s 0) (or (ge s e) (gt e (len src)))) (then (ret unit)))
+      (let_mut a s)
+      (let_mut b e)
+      (if (and (lt a b) (eq (load_u8 src a) 124)) (then (set a (add a 1))))
+      (if (and (lt a b) (eq (load_u8 src (sub b 1)) 124)) (then (set b (sub b 1))))
+      (do (call w_lit out wr "<tr>"))
+      (let_mut pos a)
+      (let_mut in_q false)
+      (let_mut cur a)
+      (while
+        (inv (and (ge pos a) (le pos b) (ge cur a) (le cur pos)))
+        (decreases (sub b pos))
+        (lt pos b)
+        (let ch (load_u8 src pos))
+        (if (and (eq ch 92) (lt (add pos 1) b))
+          (then (set pos (add pos 2)))
+          (else
+            (if (eq ch 34) (then (set in_q (not in_q))))
+            (if (and (not in_q) (eq ch 124))
+              (then
+                (if is_hdr
+                  (then
+                    (do (call w_lit out wr "<th>"))
+                    (do (call w_esc out wr src cur pos))
+                    (do (call w_lit out wr "</th>")))
+                  (else
+                    (do (call w_lit out wr "<td><code>"))
+                    (do (call w_esc out wr src cur pos))
+                    (do (call w_lit out wr "</code></td>"))))
+                (set cur (add pos 1))))
+            (set pos (add pos 1)))))
+      (if is_hdr
+        (then
+          (do (call w_lit out wr "<th>"))
+          (do (call w_esc out wr src cur b))
+          (do (call w_lit out wr "</th>")))
+        (else
+          (do (call w_lit out wr "<td><code>"))
+          (do (call w_esc out wr src cur b))
+          (do (call w_lit out wr "</code></td>"))))
+      (do (call w_lit out wr "</tr>"))
+      (ret unit)))
+
+  ; Emits Examples, Property Fuzzing, Chaos Simulation, and State Machine blocks for export `ei`.
+  (fn emit_fn_scenarios
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val ei i64))
+    (eff)
+    (req (and (ge (len wr) 2) (ge rec_count 0) (le rec_count 8192) (le (add SPEC_HDR (mul rec_count 6)) (len spec_buf))))
+    (ret unit)
+    (body
+      ; Examples table
+      (let_mut has_ex false)
+      (let_mut hdr_idx -1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count) (ge hdr_idx -1) (lt hdr_idx rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (let k (load spec_buf base))
+        (if (and (eq k REC_EXAMPLE_HDR) (and (eq (load spec_buf (add base 1)) ei) (lt hdr_idx 0)))
+          (then (set hdr_idx i)))
+        (if (and (or (eq k REC_EXAMPLE_ROW) (eq k REC_CASE)) (eq (load spec_buf (add base 1)) ei))
+          (then (set has_ex true)))
+        (set i (add i 1)))
+      (if has_ex
+        (then
+          (do (call w_lit out wr "<div class=\"sub-h\">Examples</div><table><thead>"))
+          (if (ge hdr_idx 0)
+            (then
+              (let hb (add SPEC_HDR (mul hdr_idx 6)))
+              (do (call emit_md_row out wr src (load spec_buf (add hb 2)) (load spec_buf (add hb 3)) true)))
+            (else (do (call w_lit out wr "<tr><th>Case</th></tr>"))))
+          (do (call w_lit out wr "</thead><tbody>"))
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (let k (load spec_buf base))
+            (if (and (eq k REC_EXAMPLE_ROW) (eq (load spec_buf (add base 1)) ei))
+              (then (do (call emit_md_row out wr src (load spec_buf (add base 2)) (load spec_buf (add base 3)) false))))
+            (if (and (eq k REC_CASE) (eq (load spec_buf (add base 1)) ei))
+              (then
+                (do (call w_lit out wr "<tr><td><code>"))
+                (let cs (load spec_buf (add base 2)))
+                (let ce (load spec_buf (add base 3)))
+                (if (lt cs ce)
+                  (then (do (call w_esc_span out wr src cs ce)))
+                  (else (do (call w_lit out wr "case"))))
+                (do (call w_lit out wr "</code></td></tr>"))))
+            (set i (add i 1)))
+          (do (call w_lit out wr "</tbody></table>"))))
+
+      ; Property Fuzzing
+      (let_mut has_fuzz false)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_FUZZ) (eq (load spec_buf (add base 1)) ei))
+          (then (set has_fuzz true)))
+        (set i (add i 1)))
+      (if has_fuzz
+        (then
+          (do (call w_lit out wr "<div class=\"sub-h\">Property Fuzzing</div><ul class=\"contract-list\">"))
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (if (and (eq (load spec_buf base) REC_FUZZ) (eq (load spec_buf (add base 1)) ei))
+              (then
+                (do (call w_lit out wr "<li><code>"))
+                (do (call w_esc_span out wr src (load spec_buf (add base 3)) (load spec_buf (add base 4))))
+                (do (call w_lit out wr "</code></li>"))))
+            (set i (add i 1)))
+          (do (call w_lit out wr "</ul>"))))
+
+      ; Chaos Simulation
+      (let_mut has_sim false)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_SIMULATE) (eq (load spec_buf (add base 1)) ei))
+          (then (set has_sim true)))
+        (set i (add i 1)))
+      (if has_sim
+        (then
+          (do (call w_lit out wr "<div class=\"sub-h\">Chaos Simulation</div><ul class=\"contract-list\">"))
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (if (and (eq (load spec_buf base) REC_SIMULATE) (eq (load spec_buf (add base 1)) ei))
+              (then
+                (do (call w_lit out wr "<li><code>"))
+                (do (call w_esc_span out wr src (load spec_buf (add base 4)) (load spec_buf (add base 5))))
+                (do (call w_lit out wr "</code></li>"))))
+            (set i (add i 1)))
+          (do (call w_lit out wr "</ul>"))))
+
+      ; State Machine Mermaid
+      (let_mut has_sm false)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_MERMAID_EDGE) (eq (load spec_buf (add base 1)) ei))
+          (then (set has_sm true)))
+        (set i (add i 1)))
+      (if has_sm
+        (then
+          (do (call w_lit out wr "<div class=\"sub-h\">State Machine</div><pre class=\"mermaid\">stateDiagram-v2\n"))
+          (let_mut pend_fs -1)
+          (let_mut pend_fe -1)
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (let k (load spec_buf base))
+            (if (and (eq k REC_MERMAID_EDGE) (eq (load spec_buf (add base 1)) ei))
+              (then
+                (let ek (load spec_buf (add base 2)))
+                (let ns (load spec_buf (add base 3)))
+                (let ne (load spec_buf (add base 4)))
+                (if (eq ek 0)
+                  (then
+                    (do (call w_lit out wr "  [*] --&gt; "))
+                    (do (call w_esc_span out wr src ns ne))
+                    (do (call w_lit out wr "\n"))))
+                (if (eq ek 1)
+                  (then
+                    (do (call w_lit out wr "  "))
+                    (do (call w_esc_span out wr src ns ne))
+                    (do (call w_lit out wr " --&gt; [*]\n"))))
+                (if (eq ek 2)
+                  (then
+                    (set pend_fs ns)
+                    (set pend_fe ne)))))
+            (if (and (eq k REC_MERMAID_TO) (and (eq (load spec_buf (add base 1)) ei) (ge pend_fs 0)))
+              (then
+                (do (call w_lit out wr "  "))
+                (do (call w_esc_span out wr src pend_fs pend_fe))
+                (do (call w_lit out wr " --&gt; "))
+                (do (call w_esc_span out wr src (load spec_buf (add base 2)) (load spec_buf (add base 3))))
+                (do (call w_lit out wr " : "))
+                (do (call w_esc_span out wr src (load spec_buf (add base 4)) (load spec_buf (add base 5))))
+                (do (call w_lit out wr "\n"))
+                (set pend_fs -1)
+                (set pend_fe -1)))
+            (set i (add i 1)))
+          (do (call w_lit out wr "</pre>"))))
+      (ret unit)))
+
+  ; Emits a complete `<section class="fn-card">...</section>` for export `ei` at record index `exp_rec`.
+  (fn emit_fn_card
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val ei i64) (val exp_rec i64) (mut sp buf))
+    (eff)
+    (req (and (ge (len wr) 2) (ge (len sp) 4) (ge rec_count 0) (le rec_count 8192) (ge exp_rec 0) (lt exp_rec rec_count) (le (add SPEC_HDR (mul rec_count 6)) (len spec_buf))))
+    (ret unit)
+    (body
+      (let eb (add SPEC_HDR (mul exp_rec 6)))
+      (let fn_s (load spec_buf (add eb 1)))
+      (let fn_e (load spec_buf (add eb 2)))
+      (let rt_s (load spec_buf (add eb 3)))
+      (let rt_e (load spec_buf (add eb 4)))
+      (do (call w_lit out wr "<section class=\"fn-card\" id=\"fn."))
+      (do (call w_esc_span out wr src fn_s fn_e))
+      (do (call w_lit out wr "\"><pre class=\"sig\">fn <span class=\"fn-name\">"))
+      (do (call w_esc_span out wr src fn_s fn_e))
+      (do (call w_lit out wr "</span>("))
+      (let_mut first_p true)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_PARAM) (eq (load spec_buf (add base 1)) ei))
+          (then
+            (if (not first_p) (then (do (call w_lit out wr ", "))))
+            (set first_p false)
+            (do (call w_esc_span out wr src (load spec_buf (add base 2)) (load spec_buf (add base 3))))
+            (do (call w_lit out wr ": <span class=\"ty\">"))
+            (do (call w_esc_span out wr src (load spec_buf (add base 4)) (load spec_buf (add base 5))))
+            (do (call w_lit out wr "</span>"))))
+        (set i (add i 1)))
+      (do (call w_lit out wr ") -&gt; <span class=\"ty\">"))
+      (do (call w_esc_span out wr src rt_s rt_e))
+      (do (call w_lit out wr "</span></pre>"))
+      (do (call emit_doc_block out wr src spec_buf rec_count ei "<p class=\"fn-doc\">"))
+
+      ; Parameter docs table
+      (let_mut has_pdoc false)
+      (let_mut has_con false)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_CONTRACT) (eq (load spec_buf (add base 1)) ei))
+          (then
+            (let ck (load spec_buf (add base 2)))
+            (if (eq ck 2) (then (set has_pdoc true)) (else (set has_con true)))))
+        (set i (add i 1)))
+      (if has_pdoc
+        (then
+          (do (call w_lit out wr "<div class=\"sub-h\">Parameters</div><table><thead><tr><th>Name</th><th>Type</th><th>Description</th></tr></thead><tbody>"))
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (if (and (eq (load spec_buf base) REC_PARAM) (eq (load spec_buf (add base 1)) ei))
+              (then
+                (let ps (load spec_buf (add base 2)))
+                (let pe (load spec_buf (add base 3)))
+                (do (call w_lit out wr "<tr><td><code>"))
+                (do (call w_esc_span out wr src ps pe))
+                (do (call w_lit out wr "</code></td><td><code>"))
+                (do (call w_esc_span out wr src (load spec_buf (add base 4)) (load spec_buf (add base 5))))
+                (do (call w_lit out wr "</code></td><td>"))
+                (do (call emit_param_doc_cell out wr src spec_buf rec_count ei ps pe sp))
+                (do (call w_lit out wr "</td></tr>"))))
+            (set i (add i 1)))
+          (do (call w_lit out wr "</tbody></table>"))))
+
+      ; Z3 Contracts
+      (if has_con
+        (then
+          (do (call w_lit out wr "<div class=\"sub-h\">Z3 Contracts</div><ul class=\"contract-list\">"))
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (if (and (eq (load spec_buf base) REC_CONTRACT)
+                     (and (eq (load spec_buf (add base 1)) ei)
+                          (eq (load spec_buf (add base 2)) 0)))
+              (then
+                (let bs (load spec_buf (add base 3)))
+                (let be (load spec_buf (add base 4)))
+                (if (and (ge bs 0) (and (le bs be) (le be (len src))))
+                  (then
+                    (do (call strip_contract_body src bs be sp))
+                    (do (call w_lit out wr "<li><span class=\"kw-req\">Given</span><code>"))
+                    (do (call w_esc_span out wr src (load sp 0) (load sp 1)))
+                    (do (call w_lit out wr "</code></li>"))))))
+            (set i (add i 1)))
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (if (and (eq (load spec_buf base) REC_CONTRACT)
+                     (and (eq (load spec_buf (add base 1)) ei)
+                          (eq (load spec_buf (add base 2)) 1)))
+              (then
+                (let bs (load spec_buf (add base 3)))
+                (let be (load spec_buf (add base 4)))
+                (if (and (ge bs 0) (and (le bs be) (le be (len src))))
+                  (then
+                    (do (call strip_contract_body src bs be sp))
+                    (do (call w_lit out wr "<li><span class=\"kw-ens\">Returns</span><code>"))
+                    (do (call w_esc_span out wr src (load sp 0) (load sp 1)))
+                    (do (call w_lit out wr "</code></li>"))))))
+            (set i (add i 1)))
+          (do (call w_lit out wr "</ul>"))))
+
+      (do (call emit_fn_scenarios out wr src spec_buf rec_count ei))
+      (do (call w_lit out wr "</section>"))
+      (ret unit)))
+
+  ; Emits sidebar links (`want_tag = TAG_SIDE_MOD`) or policy pills (`want_tag = TAG_POLICY`) from `meta_tlv`.
+  ; Returns `1` if at least one matching record was emitted, `0` if none, or `-1` on malformed TLV.
+  (fn scan_meta_tlv
+    (params (mut out bytes) (mut wr buf) (ref meta_tlv bytes) (mut fbuf buf) (val want_tag i64))
+    (eff)
+    (req (and (ge (len wr) 2) (ge (len fbuf) 8)))
+    (ret i64)
+    (body
+      (let n (len meta_tlv))
+      (let_mut pos 0)
+      (let_mut found 0)
+      (while
+        (inv (and (ge pos 0) (le pos n)))
+        (decreases (sub n pos))
+        (le (add pos 2) n)
+        (let tag (load_u8 meta_tlv pos))
+        (let argc (load_u8 meta_tlv (add pos 1)))
+        (if (and (ne tag TAG_SIDE_MOD) (ne tag TAG_POLICY)) (then (ret -1)))
+        (let next (call read_tlv_fields meta_tlv (add pos 2) argc fbuf))
+        (if (lt next 0) (then (ret -1)))
+        (if (eq tag want_tag)
+          (then
+            (set found 1)
+            (if (eq tag TAG_SIDE_MOD)
+              (then
+                (do (call w_lit out wr "<li><a"))
+                (if (eq (call field_first meta_tlv fbuf 2) 49)
+                  (then (do (call w_lit out wr " class=\"active\""))))
+                (do (call w_lit out wr " href=\""))
+                (do (call w_field out wr meta_tlv fbuf 0))
+                (do (call w_lit out wr ".html\">"))
+                (do (call w_field out wr meta_tlv fbuf 1))
+                (do (call w_lit out wr "</a></li>"))))
+            (if (eq tag TAG_POLICY)
+              (then
+                (do (call w_lit out wr "<span class=\"pill pill-policy\">policy: "))
+                (do (call w_field out wr meta_tlv fbuf 0))
+                (do (call w_lit out wr "</span>"))))))
+        (set pos next))
+      (if (ne pos n) (then (ret -1)))
+      (ret found)))
+
+  ; Renders a module documentation page directly from `(spec_src, spec_buf, meta_tlv)`.
+  (fn render_module_from_spec
+    (params (ref spec_src bytes) (ref spec_buf buf) (ref meta_tlv bytes))
     (eff alloc)
     (ens (gt (len result) 0))
     (ret bytes)
     (body
-      (let n (len tlv))
-      (if (gt n 4190208) (then (ret (alloc_bytes 1))))
-      (let cap (add (mul n 16) 65536))
+      (if (lt (len spec_buf) SPEC_HDR) (then (ret (alloc_bytes 1))))
+      (if (ne (load spec_buf 0) 0) (then (ret (alloc_bytes 1))))
+      (let ns_s (load spec_buf 2))
+      (let ns_e (load spec_buf 3))
+      (if (or (lt ns_s 0) (or (ge ns_s ns_e) (gt ns_e (len spec_src)))) (then (ret (alloc_bytes 1))))
+      (let rec_count (load spec_buf 8))
+      (if (or (lt rec_count 0) (gt rec_count 8192)) (then (ret (alloc_bytes 1))))
+      (if (gt (add SPEC_HDR (mul rec_count 6)) (len spec_buf)) (then (ret (alloc_bytes 1))))
+      (let slen (len spec_src))
+      (let mlen (len meta_tlv))
+      (if (or (gt slen 1048576) (gt mlen 1048576)) (then (ret (alloc_bytes 1))))
+      (let cap (add (mul slen 16) (add (mul mlen 4) 131072)))
       (let out (alloc_bytes cap))
       (let wr (alloc 2))
       (store wr 0 0)
       (store wr 1 0)
       (let fbuf (alloc 8))
-      (let_mut pos 0)
+      (let sp (alloc 4))
+
+      ; Head + sidebar opener
+      (do (call w_lit out wr "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"))
+      (do (call w_esc_span out wr spec_src ns_s ns_e))
+      (do (call w_lit out wr " — Terrane Docs</title><link rel=\"stylesheet\" href=\"../style.css\"></head><body><div class=\"layout\"><aside class=\"sidebar\"><a class=\"brand\" href=\"../index.html\">"))
+      (do (call w_lit out wr ICON_BOOK))
+      (do (call w_lit out wr " Terrane Docs</a>"))
+
+      (let exp_count (load spec_buf 9))
+      (if (gt exp_count 0)
+        (then
+          (do (call w_lit out wr "<div class=\"side-h\">Functions</div><ul class=\"nav-list\">"))
+          (let_mut i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (if (eq (load spec_buf base) REC_EXPORT)
+              (then
+                (let fs (load spec_buf (add base 1)))
+                (let fe (load spec_buf (add base 2)))
+                (do (call w_lit out wr "<li><a href=\"#fn."))
+                (do (call w_esc_span out wr spec_src fs fe))
+                (do (call w_lit out wr "\">"))
+                (do (call w_esc_span out wr spec_src fs fe))
+                (do (call w_lit out wr "</a></li>"))))
+            (set i (add i 1)))
+          (do (call w_lit out wr "</ul>"))))
+
+      (do (call w_lit out wr "<div class=\"side-h\">All Modules</div><ul class=\"nav-list\">"))
+      (let side_ok (call scan_meta_tlv out wr meta_tlv fbuf TAG_SIDE_MOD))
+      (if (lt side_ok 0) (then (ret (alloc_bytes 1))))
+
+      ; Main heading, module doc, permissions & limits
+      (do (call w_lit out wr "</ul></aside><main class=\"main\"><h1>"))
+      (do (call w_esc_span out wr spec_src ns_s ns_e))
+      (do (call w_lit out wr "</h1>"))
+      (do (call emit_doc_block out wr spec_src spec_buf rec_count -1 "<p class=\"lead\">"))
+      (do (call w_lit out wr "<h2>"))
+      (do (call w_lit out wr ICON_SHIELD))
+      (do (call w_lit out wr " Permissions &amp; Limits</h2><div class=\"pills\">"))
+      (do (call emit_cap_flags_pills out wr (load spec_buf 4)))
+
+      (let lim_w (load spec_buf 5))
+      (let lim_a (load spec_buf 6))
+      (let lim_f (load spec_buf 7))
+      (let_mut has_pol false)
+      (let_mut ppos 0)
       (while
-        (inv (and (ge pos 0) (le pos n)))
-        (decreases (sub n pos))
-        (le (add pos 2) n)
-        (let tag (load_u8 tlv pos))
-        (let argc (load_u8 tlv (add pos 1)))
-        (let next (call read_tlv_fields tlv (add pos 2) argc fbuf))
-        (if (lt next 0)
-          (then
-            (store wr 1 1)
-            (break)))
-        (if (le tag 26)
-          (then (do (call handle_mod_tag_a tag out wr tlv fbuf)))
-          (else
-            (if (le tag 32)
-              (then (do (call handle_mod_tag_b tag out wr tlv fbuf)))
-              (else (do (call handle_mod_tag_c tag out wr tlv fbuf))))))
-        (set pos next))
-      (if (ne pos n) (then (store wr 1 1)))
+        (inv (and (ge ppos 0) (le ppos mlen)))
+        (decreases (sub mlen ppos))
+        (le (add ppos 2) mlen)
+        (let pt (load_u8 meta_tlv ppos))
+        (let pa (load_u8 meta_tlv (add ppos 1)))
+        (if (eq pt TAG_POLICY) (then (set has_pol true)))
+        (let pnext (call read_tlv_fields meta_tlv (add ppos 2) pa fbuf))
+        (if (lt pnext 0) (then (break)))
+        (set ppos pnext))
+      (if (or (ge lim_w 0) (or (ge lim_a 0) (or (ge lim_f 0) has_pol)))
+        (then
+          (do (call w_lit out wr "</div><div class=\"pills\">"))
+          (if (ge lim_w 0)
+            (then
+              (do (call w_lit out wr "<span class=\"pill pill-limit\">Wasm ≤ "))
+              (do (call w_u64 out wr lim_w))
+              (do (call w_lit out wr " B</span>"))))
+          (if (ge lim_a 0)
+            (then
+              (do (call w_lit out wr "<span class=\"pill pill-limit\">Memory ≤ "))
+              (do (call w_u64 out wr lim_a))
+              (do (call w_lit out wr " B</span>"))))
+          (if (ge lim_f 0)
+            (then
+              (do (call w_lit out wr "<span class=\"pill pill-limit\">Fuel ≤ "))
+              (do (call w_u64 out wr lim_f))
+              (do (call w_lit out wr "</span>"))))
+          (let pol_ok (call scan_meta_tlv out wr meta_tlv fbuf TAG_POLICY))
+          (if (lt pol_ok 0) (then (ret (alloc_bytes 1))))))
+      (do (call w_lit out wr "</div>"))
+
+      (do (call emit_module_sections out wr spec_src spec_buf rec_count sp))
+
+      (if (gt exp_count 0)
+        (then
+          (do (call w_lit out wr "<h2>Functions</h2>"))
+          (let_mut ei 0)
+          (let_mut i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count) (ge ei 0) (le ei i)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (if (eq (load spec_buf base) REC_EXPORT)
+              (then
+                (do (call emit_fn_card out wr spec_src spec_buf rec_count ei i sp))
+                (set ei (add ei 1))))
+            (set i (add i 1)))))
+
       (do (call w_lit out wr "</main></div>"))
       (do (call w_lit out wr MERMAID_SCRIPT))
       (do (call w_lit out wr "</body></html>"))
