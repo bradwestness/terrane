@@ -4,3 +4,8 @@ Pure, zero-allocation standard library primitives (`fmt`, `hash`, `parse`, `slic
 
 ## Permissions
 - Only: none
+
+## Limits
+- Wasm size: <= 4 KB
+- Memory: <= 0 B
+- Fuel: <= 50,000

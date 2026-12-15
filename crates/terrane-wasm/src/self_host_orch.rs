@@ -41,7 +41,7 @@ pub struct SelfHostVerifyOutput {
     pub fail_mask: u64,
     /// Bitmask of forbidden capabilities used by the module (`0` = clean).
     pub disallowed_caps: u8,
-    /// Number of ancestor `_policy.trn.md` ceiling violations.
+    /// Number of ancestor `_plate.trn.md` ceiling violations.
     pub policy_violations: usize,
     /// Number of spec exports matched with exact parameter arity.
     pub matched_exports: usize,
@@ -83,7 +83,7 @@ where
 }
 
 /// Runs the 8-pass self-hosted verification pipeline with an optional [`SmtMode`] override
-/// (defaulting to the effective mode composed from `_policy.trn.md` and `spec_src`).
+/// (defaulting to the effective mode composed from `_plate.trn.md` and `spec_src`).
 pub fn verify_with_self_hosted_pipeline_mode<F>(
     pipeline: &SelfHostPipeline,
     policy_srcs: &[&str],

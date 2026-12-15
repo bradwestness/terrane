@@ -1,7 +1,7 @@
 //! Stage 3C end-to-end tests for the 8-pass self-hosted verify/compile orchestrator
 //! (`compiler/orchestrator.trn` -> `orchestrator.wasm`), proving Path A zero-Rust self-hosting:
 //! 1. Stage 2 self-compiled `.wasm` binaries (all 8 passes) verify real examples and
-//!    verify `compiler/orchestrator.trn` itself under `specs/compiler/_policy.trn.md`.
+//!    verify `compiler/orchestrator.trn` itself under `plates/compiler/_plate.trn.md`.
 //! 2. All 6 verification gates catch violations (policy widening, capability escape,
 //!    missing export, arity mismatch, `result`-param anti-cheat, unproved Z3 bug, Wasm budget).
 
@@ -60,7 +60,7 @@ fn solve_bundle(name: &str, bundle: &str) -> Result<(usize, usize), RuntimeError
 fn self_hosted_stage2_pipeline_verifies_examples_and_itself_zero_rust() {
     let pipeline = build_stage2_pipeline();
     let compiler_policy =
-        fs::read_to_string(repo_file("plates/compiler/_policy.trn.md")).expect("compiler policy");
+        fs::read_to_string(repo_file("plates/compiler/_plate.trn.md")).expect("compiler policy");
 
     let cases: [(&str, &str, bool); 9] = [
         (
@@ -184,7 +184,7 @@ fn self_hosted_orchestrator_catches_all_six_gate_failures() {
     assert_eq!(r_bug.fail_mask & 32, 32);
     assert!(r_bug.obligations_proved < r_bug.obligations_total);
 
-    // 4. Ancestor `_policy.trn.md` widening violation -> GATE_SPEC_POLICY (1)
+    // 4. Ancestor `_plate.trn.md` widening violation -> GATE_SPEC_POLICY (1)
     let root_pol = "# root\n## Permissions\n- Only: none\n## Limits\n- Wasm size: <= 1 KB\n";
     let wide_spec = "# child\n## Permissions\n- Only: alloc\n## `id(x: int) -> int`\n";
     let ok_mod = "(module child (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))";

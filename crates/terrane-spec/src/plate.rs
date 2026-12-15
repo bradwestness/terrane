@@ -9,9 +9,7 @@ use crate::markdown::is_valid_namespace;
 use crate::markdown_helpers::md_err;
 use crate::parse_spec;
 use crate::parser::SpecParseError;
-use crate::policy::{
-    POLICY_FILENAME, apply_policy_ceiling, effects_to_mask, mask_to_effects, pack_cap_flags,
-};
+use crate::policy::{apply_policy_ceiling, effects_to_mask, mask_to_effects, pack_cap_flags};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -286,7 +284,7 @@ pub(crate) fn is_member_spec_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    if name == POLICY_FILENAME || name == PLATE_FILENAME {
+    if name == PLATE_FILENAME {
         return false;
     }
     name.ends_with(".trn.md")
@@ -302,7 +300,7 @@ fn load_plate_member(
     let mut spec = parse_spec(&spec_raw)
         .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
 
-    // Apply ancestor `_policy.trn.md` ceilings from `specs_root` down to `spec_path.parent()`.
+    // Apply ancestor `_plate.trn.md` ceilings from `specs_root` down to `spec_path.parent()`.
     for pol_path in ancestor_policies(specs_root, spec_path) {
         let pol_raw = fs::read_to_string(&pol_path)
             .map_err(|e| format!("failed to read '{}': {e}", pol_path.display()))?;
@@ -359,7 +357,7 @@ fn ancestor_policies(specs_root: &Path, spec_path: &Path) -> Vec<PathBuf> {
     dirs.reverse();
     let mut policies = Vec::new();
     for d in dirs {
-        let p = d.join(POLICY_FILENAME);
+        let p = d.join(PLATE_FILENAME);
         if p.is_file() {
             policies.push(p);
         }

@@ -98,7 +98,7 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
   ]);
   const stage3Mods = { specParserMod, plateLinkerMod, orchestratorMod };
 
-  const compilerPolicy = await readRepoFile("plates/compiler/_policy.trn.md");
+  const compilerPolicy = await readRepoFile("plates/compiler/_plate.trn.md");
   const pairs = [
     ["plates/examples/order_fsm.trn.md", ".trn/examples/order_fsm.trn", null],
     [
@@ -206,7 +206,7 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
   assertEquals(expFail.ok, false, "renamed export must fail");
   assertEquals(expFail.exports.missing, 1, "expected 1 missing export");
 
-  // Live edit 4: widening `sexpr_lexer.trn.md` past `_policy.trn.md` is caught by `plate_linker.wasm`!
+  // Live edit 4: widening `sexpr_lexer.trn.md` past `_plate.trn.md` is caught by `plate_linker.wasm`!
   const lexSpec = await readRepoFile("plates/compiler/sexpr_lexer.trn.md");
   const lexMod = await readRepoFile(".trn/compiler/sexpr_lexer.trn");
   const lexCompiled = await compileSourceWithWasm(
@@ -227,7 +227,7 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
     lexCompiled,
     { policyMd: compilerPolicy },
   );
-  assertEquals(polFail.ok, false, "widening past _policy.trn.md must fail");
+  assertEquals(polFail.ok, false, "widening past _plate.trn.md must fail");
   assert(
     polFail.policy && polFail.policy.violationCount > 0,
     "expected policy violation from plate_linker.wasm",

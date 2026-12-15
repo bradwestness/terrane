@@ -9,7 +9,7 @@ use crate::runtime::{RunConfig, RuntimeError, run_wasm};
 use crate::self_host_smt::SmtMode;
 use serde::{Deserialize, Serialize};
 
-/// Monotonic `_policy.trn.md` ceiling composition result from `plate_linker.wasm`.
+/// Monotonic `_plate.trn.md` ceiling composition result from `plate_linker.wasm`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfHostPolicyResult {
     /// Bitmask of policy violation categories (`0` = no violations).

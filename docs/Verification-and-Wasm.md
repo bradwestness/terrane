@@ -16,7 +16,7 @@ Terrane's self-hosted `.trn/compiler/bootstrap/smt_vcgen.wasm` lowers each funct
   - `int` *(default)*: Fast unbounded mathematical `Int` reasoning.
   - `checked` (`--overflow`): Constrains `i64`/`i32` parameters and buffer lengths (`<= 64 MiB`), emits `add_no_overflow`, `sub_no_overflow`, `mul_no_overflow`, `neg_no_overflow`, `div_no_overflow`, `rem_no_overflow`, and `alloc_size_bound` proof obligations, and returns concrete overflowing counterexamples.
   - `bv64`: Encodes integer arithmetic directly in pure SMT-LIB2 `(_ BitVec 64)` (zero `int2bv` overhead), matching WebAssembly `i64` two's-complement wrapping, truncating signed `bvsdiv`/`bvsrem`, `r & 63` masked shifts, `div_no_overflow` (`i64::MIN / -1`), and 64 MiB `alloc_size_bound` bit-for-bit, with signed decimal counterexample decoding.
-  - Directory `_policy.trn.md` ceilings enforce `- Overflow:` monotonically (child specs inherit parent policy automatically and cannot weaken `checked` or `bv64` back to `int`).
+  - Directory `_plate.trn.md` ceilings enforce `- Overflow:` monotonically (child specs inherit parent policy automatically and cannot weaken `checked` or `bv64` back to `int`).
 - **Inline assertions (`assert`):** Proved at the exact program point, then assumed for subsequent statements.
 
 When any obligation fails (`sat`), `terrane-smt` queries `(get-value ...)` and returns a structured JSON counterexample mapping parameter names to concrete failing inputs.

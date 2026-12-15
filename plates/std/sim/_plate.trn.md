@@ -4,3 +4,9 @@ Discrete-event simulation world (`world`) for deterministic simulation testing (
 
 ## Permissions
 - Only: `alloc, rng`
+
+## Limits
+- Wasm size: <= 6 KB
+- Memory: <= 256 KB
+- Fuel: <= 120,000
+- Overflow: checked

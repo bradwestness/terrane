@@ -1,7 +1,7 @@
 //! Stage 3A self-hosting parity test: proves `compiler/spec_parser.trn` with Z3 (532/532),
 //! verifies against `specs/compiler/spec_parser.trn.md`, compiles to `.wasm` + Cranelift AOT,
 //! and verifies 100% parity against Stage-0 Rust (`terrane-spec`) across EVERY `.trn.md` file
-//! in the entire repository (specs, `_policy.trn.md`, and `_plate.trn.md`), including
+//! in the entire repository (specs and `_plate.trn.md` manifests/ceilings), including
 //! parsing `specs/compiler/spec_parser.trn.md` itself!
 
 use std::collections::BTreeSet;

@@ -66,7 +66,7 @@ export function formatByteLimit(bytes) {
 }
 
 /**
- * Parses an Executable Markdown (`.trn.md`) spec or `_policy.trn.md` via `spec_parser.wasm`.
+ * Parses an Executable Markdown (`.trn.md`) spec or `_plate.trn.md` via `spec_parser.wasm`.
  * @param {WebAssembly.Module} specParserMod
  * @param {string} specMd
  */
@@ -136,7 +136,7 @@ export async function parseSpecWithWasm(specParserMod, specMd) {
 }
 
 /**
- * Composes an ancestor `_policy.trn.md` header onto a child spec header via `plate_linker.wasm`.
+ * Composes an ancestor `_plate.trn.md` header onto a child spec header via `plate_linker.wasm`.
  * @param {WebAssembly.Module} plateLinkerMod
  * @param {BigInt64Array} policyHeader
  * @param {BigInt64Array} childHeader
@@ -237,7 +237,7 @@ export async function verifySpecPipelineWithWasm(
   );
   elapsedMs += witOut.elapsedMs;
 
-  // Compose optional ancestor `_policy.trn.md` via `plate_linker.wasm::apply_policy_ceiling`
+  // Compose optional ancestor `_plate.trn.md` via `plate_linker.wasm::apply_policy_ceiling`
   let policyWords = new BigInt64Array([
     0n,
     0n,
@@ -402,8 +402,8 @@ function formatPolicyViolation(policyResult) {
     parts.push("exceeds policy Fuel ceiling");
   }
   return parts.length > 0
-    ? `_policy.trn.md violation: ${parts.join("; ")}`
-    : `_policy.trn.md ceiling violated (${policyResult.violationCount} violation(s))`;
+    ? `_plate.trn.md violation: ${parts.join("; ")}`
+    : `_plate.trn.md ceiling violated (${policyResult.violationCount} violation(s))`;
 }
 
 function buildSpecFailures(

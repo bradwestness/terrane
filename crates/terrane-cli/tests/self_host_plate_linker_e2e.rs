@@ -122,31 +122,28 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
     // 1. Real policy -> child chains across `specs/compiler/` and `specs/std/`.
     for (policy_rel, child_rel) in [
         (
-            "plates/compiler/_policy.trn.md",
+            "plates/compiler/_plate.trn.md",
             "plates/compiler/spec_parser.trn.md",
         ),
         (
-            "plates/compiler/_policy.trn.md",
+            "plates/compiler/_plate.trn.md",
             "plates/compiler/plate_linker.trn.md",
         ),
         (
-            "plates/compiler/_policy.trn.md",
+            "plates/compiler/_plate.trn.md",
             "plates/compiler/wasm_emit.trn.md",
         ),
+        ("plates/std/_plate.trn.md", "plates/std/core/_plate.trn.md"),
         (
-            "plates/std/_policy.trn.md",
-            "plates/std/core/_policy.trn.md",
-        ),
-        (
-            "plates/std/core/_policy.trn.md",
+            "plates/std/core/_plate.trn.md",
             "plates/std/core/parse.trn.md",
         ),
         (
-            "plates/std/alloc/_policy.trn.md",
+            "plates/std/alloc/_plate.trn.md",
             "plates/std/alloc/heap.trn.md",
         ),
         (
-            "plates/std/sim/_policy.trn.md",
+            "plates/std/sim/_plate.trn.md",
             "plates/std/sim/world.trn.md",
         ),
     ] {

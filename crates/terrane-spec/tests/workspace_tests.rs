@@ -1,5 +1,5 @@
 //! Tests for hierarchical namespaces (`a/b/c`), qualified callees (`a/b::fn`),
-//! WIT namespace mapping, monotonic `_policy.trn.md` ceilings, and recursive
+//! WIT namespace mapping, monotonic `_plate.trn.md` ceilings, and recursive
 //! convention-over-configuration directory verification.
 
 use std::fs;
@@ -160,7 +160,7 @@ fn policy_ceiling_tightens_monotonically_and_rejects_widening() {
 
     // 1. Child with omitted sections inherits policy allowlist and budgets.
     let sparse_child = parse_spec("# compiler/leaf\n\n## `f(x: int) -> int`\n").expect("sparse");
-    let (eff, violations) = apply_policy_ceiling(&policy, "_policy.trn.md", &sparse_child);
+    let (eff, violations) = apply_policy_ceiling(&policy, "_plate.trn.md", &sparse_child);
     assert!(
         violations.is_empty(),
         "unexpected violations: {violations:?}"
@@ -176,7 +176,7 @@ fn policy_ceiling_tightens_monotonically_and_rejects_widening() {
         parse_spec("# root\n\n## Permissions\n- Deny: `io`, `clock`\n").expect("deny policy");
     let io_child = parse_spec("# root/log\n\n## Permissions\n- Allow: `io`\n").expect("io child");
     let (eff_deny, deny_violations) =
-        apply_policy_ceiling(&deny_policy, "root/_policy.trn.md", &io_child);
+        apply_policy_ceiling(&deny_policy, "root/_plate.trn.md", &io_child);
     assert_eq!(deny_violations.len(), 1);
     assert_eq!(deny_violations[0].stage, "policy");
     assert!(eff_deny.capabilities.deny.contains(&Effect::Io));
@@ -198,7 +198,7 @@ fn policy_ceiling_tightens_monotonically_and_rejects_widening() {
 ",
     )
     .expect("tighter");
-    let (eff, violations) = apply_policy_ceiling(&policy, "_policy.trn.md", &tighter_child);
+    let (eff, violations) = apply_policy_ceiling(&policy, "_plate.trn.md", &tighter_child);
     assert!(
         violations.is_empty(),
         "unexpected violations: {violations:?}"
@@ -224,7 +224,7 @@ fn policy_ceiling_tightens_monotonically_and_rejects_widening() {
 ",
     )
     .expect("rogue");
-    let (eff, violations) = apply_policy_ceiling(&policy, "_policy.trn.md", &rogue_child);
+    let (eff, violations) = apply_policy_ceiling(&policy, "_plate.trn.md", &rogue_child);
     assert_eq!(
         violations.len(),
         5,
@@ -245,15 +245,15 @@ fn verify_directory_enforces_nested_policies_and_catches_violations() {
 
     // Root policy: pure or alloc, <= 2 KB wasm.
     tmp.write(
-        "specs/_policy.trn.md",
+        "specs/_plate.trn.md",
         "# root\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Wasm size: <= 2 KB\n",
     );
     // Subdir policy tightens to pure (Only: none), <= 1 KB wasm.
     tmp.write(
-        "specs/math/_policy.trn.md",
+        "specs/math/_plate.trn.md",
         "# math\n\n## Permissions\n- Only: none\n\n## Limits\n- Wasm size: <= 1 KB\n",
     );
-    // Valid pure spec that omits Permissions/Limits -> inherits math/_policy.trn.md!
+    // Valid pure spec that omits Permissions/Limits -> inherits math/_plate.trn.md!
     tmp.write(
         "specs/math/inc.trn.md",
         "# math/inc\n\n## `inc(x: int) -> int`\n- Given `0 <= x <= 100`\n- Returns `result == x + 1`\n\n### Examples\n| x | returns |\n| --- | --- |\n| 5 | 6 |\n",
@@ -312,12 +312,12 @@ fn verify_directory_enforces_nested_policies_and_catches_violations() {
 fn verify_directory_catches_child_policy_widening_parent_policy() {
     let tmp = TempDir::new("widen_pol");
     tmp.write(
-        "specs/_policy.trn.md",
+        "specs/_plate.trn.md",
         "# root\n\n## Permissions\n- Only: none\n\n## Limits\n- Wasm size: <= 1 KB\n",
     );
     // Child policy attempts to widen root policy!
     tmp.write(
-        "specs/sub/_policy.trn.md",
+        "specs/sub/_plate.trn.md",
         "# sub\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Wasm size: <= 4 KB\n",
     );
     // Leaf spec omits sections completely.
@@ -362,7 +362,7 @@ fn verify_directory_rejects_bad_policies_empty_dirs_and_ambiguity() {
     // 2. Policy file containing exports is rejected.
     let bad_pol = TempDir::new("bad_pol");
     bad_pol.write(
-        "specs/_policy.trn.md",
+        "specs/_plate.trn.md",
         "# root\n\n## `oops(x: int) -> int`\n",
     );
     bad_pol.write("specs/a.trn.md", "# a\n\n## `f(x: int) -> int`\n");
