@@ -1,7 +1,7 @@
 //! BLAKE3 content-addressed semantic graph store for Terrane functions.
 
-use crate::ast::{ConstDef, EnumDef, Expr, Function, Module, Stmt, StructDef};
-use crate::printer::format_function;
+use crate::ast::{ConstDef, EnumDef, Function, Module, StructDef};
+use crate::module_meta::format_function;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -181,14 +181,13 @@ impl GraphStore {
 
         for (name, hash) in &self.by_name {
             if let Some(func) = self.by_hash.get(hash) {
-                let callees = collect_callees(func);
-                for callee in &callees {
+                for callee in &func.callees {
                     incoming_map
                         .entry(callee.clone())
                         .or_default()
                         .insert(name.clone());
                 }
-                outgoing_map.insert(name.clone(), callees);
+                outgoing_map.insert(name.clone(), func.callees.clone());
             }
         }
 
@@ -206,7 +205,7 @@ impl GraphStore {
                     callees: outgoing_map.remove(name).unwrap_or_default(),
                     callers: incoming_map.remove(name).unwrap_or_default(),
                     effects: func.effects.iter().map(ToString::to_string).collect(),
-                    contract_count: func.requires.len() + func.ensures.len(),
+                    contract_count: func.contract_count,
                 });
             }
         }
@@ -223,8 +222,11 @@ impl GraphStore {
         let mut callers_map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for (name, hash) in &self.by_name {
             if let Some(func) = self.by_hash.get(hash) {
-                for callee in collect_callees(func) {
-                    callers_map.entry(callee).or_default().insert(name.clone());
+                for callee in &func.callees {
+                    callers_map
+                        .entry(callee.clone())
+                        .or_default()
+                        .insert(name.clone());
                 }
             }
         }
@@ -240,172 +242,5 @@ impl GraphStore {
             }
         }
         visited
-    }
-}
-
-fn collect_callees(func: &Function) -> BTreeSet<String> {
-    let mut set = BTreeSet::new();
-    for expr in &func.requires {
-        collect_expr_callees(expr, &mut set);
-    }
-    for expr in &func.ensures {
-        collect_expr_callees(expr, &mut set);
-    }
-    for stmt in &func.body {
-        collect_stmt_callees(stmt, &mut set);
-    }
-    set
-}
-
-fn collect_stmt_callees(stmt: &Stmt, out: &mut BTreeSet<String>) {
-    match stmt {
-        Stmt::Let { value, .. }
-        | Stmt::LetMut { value, .. }
-        | Stmt::Set { value, .. }
-        | Stmt::Ret { value, .. } => collect_expr_callees(value, out),
-        Stmt::Store {
-            buf, index, value, ..
-        }
-        | Stmt::StoreU8 {
-            buf, index, value, ..
-        } => {
-            collect_expr_callees(buf, out);
-            collect_expr_callees(index, out);
-            collect_expr_callees(value, out);
-        }
-        Stmt::Break { .. } | Stmt::Continue { .. } => {}
-        Stmt::If {
-            cond,
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            collect_expr_callees(cond, out);
-            for s in then_branch {
-                collect_stmt_callees(s, out);
-            }
-            for s in else_branch {
-                collect_stmt_callees(s, out);
-            }
-        }
-        Stmt::While {
-            invariants,
-            decreases,
-            cond,
-            body,
-            ..
-        } => {
-            for inv in invariants {
-                collect_expr_callees(inv, out);
-            }
-            if let Some(dec) = decreases {
-                collect_expr_callees(dec, out);
-            }
-            collect_expr_callees(cond, out);
-            for s in body {
-                collect_stmt_callees(s, out);
-            }
-        }
-        Stmt::Assert { pred, .. } => collect_expr_callees(pred, out),
-        Stmt::Expr { expr, .. } => collect_expr_callees(expr, out),
-        Stmt::CopyBytes {
-            dst,
-            dst_off,
-            src,
-            src_off,
-            count,
-            ..
-        } => {
-            collect_expr_callees(dst, out);
-            collect_expr_callees(dst_off, out);
-            collect_expr_callees(src, out);
-            collect_expr_callees(src_off, out);
-            collect_expr_callees(count, out);
-        }
-        Stmt::SetField { target, value, .. } => {
-            collect_expr_callees(target, out);
-            collect_expr_callees(value, out);
-        }
-        Stmt::Match {
-            scrutinee, arms, ..
-        } => {
-            collect_expr_callees(scrutinee, out);
-            for arm in arms {
-                for s in &arm.body {
-                    collect_stmt_callees(s, out);
-                }
-            }
-        }
-        Stmt::Scope { body, .. } => {
-            for s in body {
-                collect_stmt_callees(s, out);
-            }
-        }
-        Stmt::Join {
-            lhs_expr, rhs_expr, ..
-        } => {
-            collect_expr_callees(lhs_expr, out);
-            collect_expr_callees(rhs_expr, out);
-        }
-    }
-}
-
-fn collect_expr_callees(expr: &Expr, out: &mut BTreeSet<String>) {
-    match expr {
-        Expr::Call { callee, args } => {
-            out.insert(callee.clone());
-            for a in args {
-                collect_expr_callees(a, out);
-            }
-        }
-        Expr::Unary { arg, .. }
-        | Expr::Alloc { count: arg }
-        | Expr::AllocBytes { count: arg }
-        | Expr::BufLen { buf: arg }
-        | Expr::GetField { target: arg, .. }
-        | Expr::IsVariant { target: arg, .. }
-        | Expr::EnumTag { target: arg } => {
-            collect_expr_callees(arg, out);
-        }
-        Expr::Binary { lhs, rhs, .. }
-        | Expr::Race { lhs, rhs }
-        | Expr::Load {
-            buf: lhs,
-            index: rhs,
-        }
-        | Expr::LoadU8 {
-            buf: lhs,
-            index: rhs,
-        } => {
-            collect_expr_callees(lhs, out);
-            collect_expr_callees(rhs, out);
-        }
-        Expr::Select {
-            cond,
-            then_val,
-            else_val,
-        } => {
-            collect_expr_callees(cond, out);
-            collect_expr_callees(then_val, out);
-            collect_expr_callees(else_val, out);
-        }
-        Expr::ForAll { lo, hi, body, .. } => {
-            collect_expr_callees(lo, out);
-            collect_expr_callees(hi, out);
-            collect_expr_callees(body, out);
-        }
-        Expr::Host { args, .. } | Expr::NewStruct { args, .. } | Expr::MakeEnum { args, .. } => {
-            for a in args {
-                collect_expr_callees(a, out);
-            }
-        }
-        Expr::Int(_)
-        | Expr::Int32(_)
-        | Expr::Float(_)
-        | Expr::Bool(_)
-        | Expr::Unit
-        | Expr::Str(_)
-        | Expr::Var(_)
-        | Expr::Hole(_) => {}
     }
 }

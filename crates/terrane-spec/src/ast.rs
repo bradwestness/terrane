@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use terrane_ir::{Effect, Expr, Type};
+use terrane_ir::{Effect, SExpr, Type};
 use terrane_wasm::{SmtMode, TypedVal};
 
 /// A parsed `.trn.md` specification defining the human-audited boundary of a Terrane module.
@@ -81,9 +81,9 @@ pub struct ExportSpec {
     /// Return type.
     pub ret: Type,
     /// Preconditions assumed by the spec (never weaker than the spec requires).
-    pub requires: Vec<Expr>,
+    pub requires: Vec<SExpr>,
     /// Postconditions proved against the implementation by Z3.
-    pub ensures: Vec<Expr>,
+    pub ensures: Vec<SExpr>,
 }
 
 /// Hard resource ceilings verified against emitted Wasm and Wasmtime execution.
@@ -114,9 +114,9 @@ pub struct PropertyScenario {
     /// Exported function name invoked in the property.
     pub callee: String,
     /// Argument expressions (may reference `var`).
-    pub args: Vec<Expr>,
+    pub args: Vec<SExpr>,
     /// Oracle expression producing the expected `i64` return value.
-    pub expected: Expr,
+    pub expected: SExpr,
 }
 
 /// Either an inline typed value or a relative fixture file loaded as `bytes`.
@@ -319,11 +319,11 @@ pub struct AlgebraicPropertyScenario {
     /// Quantified variable generators (`int`, `bytes`, `ascii`, `buf`).
     pub vars: Vec<FuzzVar>,
     /// Left-hand expression (may compose exported Wasm function calls).
-    pub lhs: Expr,
+    pub lhs: SExpr,
     /// Comparison operator (`==`, `!=`, `<`, `<=`, `>`, `>=`).
     pub op: SimulateOp,
     /// Right-hand expression (may compose exported Wasm function calls).
-    pub rhs: Expr,
+    pub rhs: SExpr,
 }
 
 /// Executable acceptance check inside a `scenarios { ... }` block or Markdown table.

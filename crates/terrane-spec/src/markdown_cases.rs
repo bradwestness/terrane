@@ -10,7 +10,7 @@ use crate::markdown_values::{
 use crate::parser::SpecParseError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use terrane_ir::Expr;
+use terrane_ir::{SExpr, format_string_atom};
 use terrane_wasm::TypedVal;
 
 const RESERVED_CONST_NAMES: &[&str] = &[
@@ -281,90 +281,78 @@ pub(crate) fn resolve_spec_constants(
     }
 }
 
-/// Substitutes scalar/bytes spec constants into a contract or fuzz `Expr`, respecting `shadowed` names.
+/// Substitutes scalar/bytes spec constants into a contract or fuzz `SExpr`, respecting `shadowed` names.
 pub(crate) fn substitute_expr_consts(
-    expr: &Expr,
+    expr: &SExpr,
     consts: &BTreeMap<String, TypedVal>,
     shadowed: &BTreeSet<String>,
-) -> Expr {
+) -> SExpr {
     if consts.is_empty() {
         return expr.clone();
     }
-    let sub = |e: &Expr| substitute_expr_consts(e, consts, shadowed);
     match expr {
-        Expr::Var(name) => {
+        SExpr::Atom(name, sp) => {
             if !shadowed.contains(name)
                 && let Some(cval) = consts.get(name)
             {
                 match cval {
-                    TypedVal::I64(v) => return Expr::Int(*v),
-                    TypedVal::I32(v) => return Expr::Int32(*v),
-                    TypedVal::Bool(b) => return Expr::Bool(*b),
+                    TypedVal::I64(v) => return SExpr::Atom(v.to_string(), *sp),
+                    TypedVal::I32(v) => return SExpr::Atom(v.to_string(), *sp),
+                    TypedVal::Bool(b) => {
+                        return SExpr::Atom(if *b { "true" } else { "false" }.to_owned(), *sp);
+                    }
                     TypedVal::Bytes(b) => {
                         if let Ok(s) = std::str::from_utf8(b) {
-                            return Expr::Str(s.to_owned());
+                            return SExpr::Atom(format_string_atom(s), *sp);
                         }
                     }
                     _ => {}
                 }
             }
-            Expr::Var(name.clone())
+            expr.clone()
         }
-        Expr::Unary { op, arg } => Expr::Unary {
-            op: *op,
-            arg: Box::new(sub(arg)),
-        },
-        Expr::Binary { op, lhs, rhs } => Expr::Binary {
-            op: *op,
-            lhs: Box::new(sub(lhs)),
-            rhs: Box::new(sub(rhs)),
-        },
-        Expr::Select {
-            cond,
-            then_val,
-            else_val,
-        } => Expr::Select {
-            cond: Box::new(sub(cond)),
-            then_val: Box::new(sub(then_val)),
-            else_val: Box::new(sub(else_val)),
-        },
-        Expr::Call { callee, args } => Expr::Call {
-            callee: callee.clone(),
-            args: args.iter().map(sub).collect(),
-        },
-        Expr::BufLen { buf } => Expr::BufLen {
-            buf: Box::new(sub(buf)),
-        },
-        Expr::Load { buf, index } => Expr::Load {
-            buf: Box::new(sub(buf)),
-            index: Box::new(sub(index)),
-        },
-        Expr::LoadU8 { buf, index } => Expr::LoadU8 {
-            buf: Box::new(sub(buf)),
-            index: Box::new(sub(index)),
-        },
-        Expr::ForAll { var, lo, hi, body } => {
-            let mut inner_shadowed = shadowed.clone();
-            inner_shadowed.insert(var.clone());
-            Expr::ForAll {
-                var: var.clone(),
-                lo: Box::new(sub(lo)),
-                hi: Box::new(sub(hi)),
-                body: Box::new(substitute_expr_consts(body, consts, &inner_shadowed)),
+        SExpr::List(items, sp) => {
+            let Some(head) = items.first().and_then(SExpr::as_atom) else {
+                return expr.clone();
+            };
+            let mut out = Vec::with_capacity(items.len());
+            out.push(items[0].clone());
+            match head {
+                "forall" if items.len() == 5 => {
+                    out.push(items[1].clone());
+                    out.push(substitute_expr_consts(&items[2], consts, shadowed));
+                    out.push(substitute_expr_consts(&items[3], consts, shadowed));
+                    let mut inner_shadowed = shadowed.clone();
+                    if let Some(var) = items[1].as_atom() {
+                        inner_shadowed.insert(var.to_owned());
+                    }
+                    out.push(substitute_expr_consts(&items[4], consts, &inner_shadowed));
+                }
+                "call" | "new" | "host" if items.len() >= 2 => {
+                    out.push(items[1].clone());
+                    for arg in &items[2..] {
+                        out.push(substitute_expr_consts(arg, consts, shadowed));
+                    }
+                }
+                "make" if items.len() >= 3 => {
+                    out.push(items[1].clone());
+                    out.push(items[2].clone());
+                    for arg in &items[3..] {
+                        out.push(substitute_expr_consts(arg, consts, shadowed));
+                    }
+                }
+                "get" | "is" if items.len() == 3 => {
+                    out.push(substitute_expr_consts(&items[1], consts, shadowed));
+                    out.push(items[2].clone());
+                }
+                _ => {
+                    for arg in &items[1..] {
+                        out.push(substitute_expr_consts(arg, consts, shadowed));
+                    }
+                }
             }
+            SExpr::List(out, *sp)
         }
-        Expr::IsVariant { target, variant } => Expr::IsVariant {
-            target: Box::new(sub(target)),
-            variant: variant.clone(),
-        },
-        Expr::GetField { target, field } => Expr::GetField {
-            target: Box::new(sub(target)),
-            field: field.clone(),
-        },
-        Expr::EnumTag { target } => Expr::EnumTag {
-            target: Box::new(sub(target)),
-        },
-        other => other.clone(),
     }
 }
 

@@ -5,7 +5,7 @@ use crate::ast::{AlgebraicPropertyScenario, Budget, FuzzGen, SimulateOp};
 use crate::scenarios::{check_budget_limits, typed_vals_match};
 use crate::verify::VerifyFailure;
 use std::collections::BTreeMap;
-use terrane_ir::{BinOp, Expr, Module, Type, UnOp};
+use terrane_ir::{Module, SExpr, Type, parse_int_atom, unescape_string_atom};
 use terrane_wasm::{
     RunConfig, SelfHostFuzzGen, TypedVal, generate_fuzz_batch_self_hosted, run_wasm_typed,
 };
@@ -128,43 +128,58 @@ pub(crate) fn run_algebraic_property(
 }
 
 fn eval_prop_expr(
-    expr: &Expr,
+    expr: &SExpr,
     env: &BTreeMap<String, TypedVal>,
     ctx: &mut PropCtx<'_>,
 ) -> Result<TypedVal, String> {
     match expr {
-        Expr::Int(v) => Ok(TypedVal::I64(*v)),
-        Expr::Int32(v) => Ok(TypedVal::I32(*v)),
-        Expr::Bool(b) => Ok(TypedVal::Bool(*b)),
-        Expr::Unit => Ok(TypedVal::Unit),
-        Expr::Str(s) => Ok(TypedVal::Bytes(s.as_bytes().to_vec())),
-        Expr::Var(name) => eval_prop_var(name, env, ctx.module),
-        Expr::BufLen { .. }
-        | Expr::Load { .. }
-        | Expr::LoadU8 { .. }
-        | Expr::GetField { .. }
-        | Expr::IsVariant { .. }
-        | Expr::EnumTag { .. } => eval_prop_access(expr, env, ctx),
-        Expr::Unary { op, arg } => match (op, eval_prop_expr(arg, env, ctx)?) {
-            (UnOp::Not, TypedVal::Bool(b)) => Ok(TypedVal::Bool(!b)),
-            (UnOp::Neg, v) => as_i64(&v)?
-                .checked_neg()
-                .map(TypedVal::I64)
-                .ok_or_else(|| "integer negation overflow".to_owned()),
-            _ => Err(format!("invalid unary op '{op}' in property")),
-        },
-        Expr::Binary { op, lhs, rhs } => eval_prop_binary(*op, lhs, rhs, env, ctx),
-        Expr::Select {
-            cond,
-            then_val,
-            else_val,
-        } => match eval_prop_expr(cond, env, ctx)? {
-            TypedVal::Bool(true) => eval_prop_expr(then_val, env, ctx),
-            TypedVal::Bool(false) => eval_prop_expr(else_val, env, ctx),
-            other => Err(format!("if condition expects bool, got {other}")),
-        },
-        Expr::Call { callee, args } => eval_prop_call(callee, args, env, ctx),
-        other => Err(format!("unsupported expression '{other:?}' in property")),
+        SExpr::Atom(tok, _) => eval_prop_atom(tok, env, ctx.module),
+        SExpr::List(items, _) => {
+            let Some(head) = items.first().and_then(SExpr::as_atom) else {
+                return Err("empty list expression in property".to_owned());
+            };
+            let args = &items[1..];
+            match head {
+                "len" | "load" | "load_u8" | "get" | "is" | "tag" => {
+                    eval_prop_access(head, args, env, ctx)
+                }
+                "not" if args.len() == 1 => match eval_prop_expr(&args[0], env, ctx)? {
+                    TypedVal::Bool(b) => Ok(TypedVal::Bool(!b)),
+                    other => Err(format!("'not' expects bool, got {other}")),
+                },
+                "neg" if args.len() == 1 => as_i64(&eval_prop_expr(&args[0], env, ctx)?)?
+                    .checked_neg()
+                    .map(TypedVal::I64)
+                    .ok_or_else(|| "integer negation overflow".to_owned()),
+                "select" if args.len() == 3 => match eval_prop_expr(&args[0], env, ctx)? {
+                    TypedVal::Bool(true) => eval_prop_expr(&args[1], env, ctx),
+                    TypedVal::Bool(false) => eval_prop_expr(&args[2], env, ctx),
+                    other => Err(format!("if condition expects bool, got {other}")),
+                },
+                "call" if !args.is_empty() => {
+                    let callee = args[0]
+                        .as_atom()
+                        .ok_or_else(|| "call target must be an identifier".to_owned())?;
+                    eval_prop_call(callee, &args[1..], env, ctx)
+                }
+                _ => eval_prop_binary(head, args, env, ctx),
+            }
+        }
+    }
+}
+
+fn eval_prop_atom(
+    tok: &str,
+    env: &BTreeMap<String, TypedVal>,
+    module: &Module,
+) -> Result<TypedVal, String> {
+    match tok {
+        "true" => Ok(TypedVal::Bool(true)),
+        "false" => Ok(TypedVal::Bool(false)),
+        "unit" => Ok(TypedVal::Unit),
+        s if s.starts_with('"') => unescape_string_atom(s).map(TypedVal::Bytes),
+        s => parse_int_atom(s)
+            .map_or_else(|| eval_prop_var(s, env, module), |v| Ok(TypedVal::I64(v))),
     }
 }
 
@@ -186,12 +201,13 @@ fn eval_prop_var(
 }
 
 fn eval_prop_access(
-    expr: &Expr,
+    head: &str,
+    args: &[SExpr],
     env: &BTreeMap<String, TypedVal>,
     ctx: &mut PropCtx<'_>,
 ) -> Result<TypedVal, String> {
-    match expr {
-        Expr::BufLen { buf } => match eval_prop_expr(buf, env, ctx)? {
+    match (head, args) {
+        ("len", [buf]) => match eval_prop_expr(buf, env, ctx)? {
             TypedVal::Bytes(b) => Ok(TypedVal::I64(
                 i64::try_from(b.len()).map_err(|_| "bytes len overflow")?,
             )),
@@ -200,7 +216,7 @@ fn eval_prop_access(
             )),
             other => Err(format!("len() expects bytes or buf, got {other}")),
         },
-        Expr::Load { buf, index } => {
+        ("load", [buf, index]) => {
             let b = eval_prop_expr(buf, env, ctx)?;
             let idx = as_i64(&eval_prop_expr(index, env, ctx)?)?;
             match b {
@@ -212,7 +228,7 @@ fn eval_prop_access(
                 other => Err(format!("load() expects buf, got {other}")),
             }
         }
-        Expr::LoadU8 { buf, index } => {
+        ("load_u8", [buf, index]) => {
             let b = eval_prop_expr(buf, env, ctx)?;
             let idx = as_i64(&eval_prop_expr(index, env, ctx)?)?;
             match b {
@@ -224,31 +240,41 @@ fn eval_prop_access(
                 other => Err(format!("load_u8() expects bytes, got {other}")),
             }
         }
-        Expr::GetField { target, field } => match eval_prop_expr(target, env, ctx)? {
-            TypedVal::Struct { fields, .. } => fields
-                .into_iter()
-                .find(|(f, _)| f == field)
-                .map(|(_, v)| v)
-                .ok_or_else(|| format!("unknown struct field '{field}'")),
-            other => Err(format!("field access '.{field}' on non-struct {other}")),
-        },
-        Expr::IsVariant { target, variant } => match eval_prop_expr(target, env, ctx)? {
-            TypedVal::Enum { variant: v, .. } => Ok(TypedVal::Bool(v == *variant)),
-            other => Err(format!("is(_, {variant}) on non-enum {other}")),
-        },
-        Expr::EnumTag { target } => match eval_prop_expr(target, env, ctx)? {
+        ("get", [target, field_expr]) => {
+            let field = field_expr
+                .as_atom()
+                .ok_or_else(|| "field name must be an identifier".to_owned())?;
+            match eval_prop_expr(target, env, ctx)? {
+                TypedVal::Struct { fields, .. } => fields
+                    .into_iter()
+                    .find(|(f, _)| f == field)
+                    .map(|(_, v)| v)
+                    .ok_or_else(|| format!("unknown struct field '{field}'")),
+                other => Err(format!("field access '.{field}' on non-struct {other}")),
+            }
+        }
+        ("is", [target, variant_expr]) => {
+            let variant = variant_expr
+                .as_atom()
+                .ok_or_else(|| "variant name must be an identifier".to_owned())?;
+            match eval_prop_expr(target, env, ctx)? {
+                TypedVal::Enum { variant: v, .. } => Ok(TypedVal::Bool(v == variant)),
+                other => Err(format!("is(_, {variant}) on non-enum {other}")),
+            }
+        }
+        ("tag", [target]) => match eval_prop_expr(target, env, ctx)? {
             TypedVal::Enum { variant, .. } => lookup_enum_tag(ctx.module, &variant)
                 .map(TypedVal::I64)
                 .ok_or_else(|| format!("unknown enum variant '{variant}'")),
             other => Err(format!("tag() on non-enum {other}")),
         },
-        _ => unreachable!(),
+        _ => Err(format!("invalid arity for '{head}' in property")),
     }
 }
 
 fn eval_prop_call(
     callee: &str,
-    args: &[Expr],
+    args: &[SExpr],
     env: &BTreeMap<String, TypedVal>,
     ctx: &mut PropCtx<'_>,
 ) -> Result<TypedVal, String> {
@@ -281,51 +307,59 @@ fn eval_prop_call(
 }
 
 fn eval_prop_binary(
-    op: BinOp,
-    lhs: &Expr,
-    rhs: &Expr,
+    op: &str,
+    args: &[SExpr],
     env: &BTreeMap<String, TypedVal>,
     ctx: &mut PropCtx<'_>,
 ) -> Result<TypedVal, String> {
+    if (op == "and" || op == "or") && args.len() >= 2 {
+        let mut acc = as_bool(&eval_prop_expr(&args[0], env, ctx)?)?;
+        for arg in &args[1..] {
+            let v = as_bool(&eval_prop_expr(arg, env, ctx)?)?;
+            acc = if op == "and" { acc && v } else { acc || v };
+        }
+        return Ok(TypedVal::Bool(acc));
+    }
+    let [lhs, rhs] = args else {
+        return Err(format!("unsupported expression '({op} ...)' in property"));
+    };
     let lv = eval_prop_expr(lhs, env, ctx)?;
     let rv = eval_prop_expr(rhs, env, ctx)?;
     match op {
-        BinOp::Eq => Ok(TypedVal::Bool(compare_typed_vals(
+        "eq" => Ok(TypedVal::Bool(compare_typed_vals(
             &lv,
             SimulateOp::Eq,
             &rv,
             ctx.module,
         ))),
-        BinOp::Ne => Ok(TypedVal::Bool(compare_typed_vals(
+        "ne" => Ok(TypedVal::Bool(compare_typed_vals(
             &lv,
             SimulateOp::Ne,
             &rv,
             ctx.module,
         ))),
-        BinOp::And => Ok(TypedVal::Bool(as_bool(&lv)? && as_bool(&rv)?)),
-        BinOp::Or => Ok(TypedVal::Bool(as_bool(&lv)? || as_bool(&rv)?)),
-        BinOp::Implies => Ok(TypedVal::Bool(!as_bool(&lv)? || as_bool(&rv)?)),
-        BinOp::Lt => Ok(TypedVal::Bool(as_i64(&lv)? < as_i64(&rv)?)),
-        BinOp::Le => Ok(TypedVal::Bool(as_i64(&lv)? <= as_i64(&rv)?)),
-        BinOp::Gt => Ok(TypedVal::Bool(as_i64(&lv)? > as_i64(&rv)?)),
-        BinOp::Ge => Ok(TypedVal::Bool(as_i64(&lv)? >= as_i64(&rv)?)),
-        BinOp::Add => as_i64(&lv)?
+        "implies" => Ok(TypedVal::Bool(!as_bool(&lv)? || as_bool(&rv)?)),
+        "lt" => Ok(TypedVal::Bool(as_i64(&lv)? < as_i64(&rv)?)),
+        "le" => Ok(TypedVal::Bool(as_i64(&lv)? <= as_i64(&rv)?)),
+        "gt" => Ok(TypedVal::Bool(as_i64(&lv)? > as_i64(&rv)?)),
+        "ge" => Ok(TypedVal::Bool(as_i64(&lv)? >= as_i64(&rv)?)),
+        "add" => as_i64(&lv)?
             .checked_add(as_i64(&rv)?)
             .map(TypedVal::I64)
             .ok_or_else(|| "integer add overflow in property".to_owned()),
-        BinOp::Sub => as_i64(&lv)?
+        "sub" => as_i64(&lv)?
             .checked_sub(as_i64(&rv)?)
             .map(TypedVal::I64)
             .ok_or_else(|| "integer sub overflow in property".to_owned()),
-        BinOp::Mul => as_i64(&lv)?
+        "mul" => as_i64(&lv)?
             .checked_mul(as_i64(&rv)?)
             .map(TypedVal::I64)
             .ok_or_else(|| "integer mul overflow in property".to_owned()),
-        BinOp::Div => as_i64(&lv)?
+        "div" => as_i64(&lv)?
             .checked_div(as_i64(&rv)?)
             .map(TypedVal::I64)
             .ok_or_else(|| "integer div by zero/overflow in property".to_owned()),
-        BinOp::Rem => as_i64(&lv)?
+        "rem" => as_i64(&lv)?
             .checked_rem(as_i64(&rv)?)
             .map(TypedVal::I64)
             .ok_or_else(|| "integer rem by zero/overflow in property".to_owned()),

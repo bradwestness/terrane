@@ -3,7 +3,9 @@
 Forward-looking priorities for **Terrane** on the path to full self-hosting, mechanical zero-review-loop verification, verified standard libraries, and deterministic async systems. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Pillar 5 — Retire `terrane-ir`'s Stage-0 Rust AST, parser, and printer (`~2,400` Rust lines) & remaining `terrane-spec` orchestration (`11 / 11` self-hosted passes live):** With `compiler/spec_verify.wasm` (`1,476/1,476` Z3 proofs) retiring `req_bounds`, `property_gen`, `property_parse`, `verify_contracts`, and `subst_vars` (`-907` lines in `terrane-spec`), switch remaining `terrane-spec` callers (`linker`, `scenarios`, `simulate`, `mermaid_verify`, `docgen_tlv`) to raw `.trn` bytes + `sexpr_parser.wasm` metadata so `crates/terrane-ir/src/{parser,expr_parser,parser_util,printer,ast,ops}.rs` can be retired completely, leaving only the thin Wasmtime + Z3 + CLI/MCP host kernel in Rust.
+1. **Pillar 5 — Retire remaining `terrane-spec` Stage-0 Rust hydration, docgen TLV, and scenario/Mermaid planning (`~3,000+` Rust lines):** With `terrane-ir` down to `1,164` lines (metadata + canonical `SExpr` + BLAKE3 graph) and all `11 / 11` passes self-hosted (`17,861` Stage-0 Rust lines remaining), eliminate Rust re-serialization and orchestration in `terrane-spec`:
+   - Feed `spec_parser.wasm` output directly into `doc_emit.wasm` (retiring `docgen_tlv.rs`, `458` lines).
+   - Move `## Constants` substitution, `### Case` / table hydration, and FSM / Sequence / Topology / Property verification planning into self-hosted Terrane so Stage-0 Rust in `terrane-spec` shrinks to a thin Wasmtime `run_wasm_typed` + filesystem discovery runner.
 2. **OpenAPI 3.1 & JSON Schema export from `.trn.md` HTTP specs (`terrane openapi`):** Extend `terrane-spec` doc generation so capability-confined `std/http` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
 
 ## Next

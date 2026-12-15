@@ -75,59 +75,17 @@ pub struct VariantDef {
     pub fields: Vec<Type>,
 }
 
-/// Compile-time module constant definition: `(const NAME <type> <literal>)`.
-/// Inlined directly into constant instructions and SMT literals with zero runtime overhead.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Compile-time module constant metadata: `(const NAME <type> <literal>)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConstDef {
     /// Constant identifier (typically `UPPER_SNAKE_CASE`).
     pub name: String,
-    /// Scalar type of the constant (`i64`, `i32`, `f64`, or `bool`).
+    /// Type of the constant (`i64`, `i32`, `f64`, `bool`, or `bytes`).
     pub ty: Type,
-    /// Compile-time constant literal value.
-    pub value: ConstVal,
+    /// Canonical raw literal token as parsed from the `.trn` S-expression.
+    pub raw_value: String,
     /// Source span of the constant declaration.
     pub span: Span,
-}
-
-/// Scalar or static-byte literal value held by a [`ConstDef`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum ConstVal {
-    /// Signed 64-bit integer constant.
-    I64(i64),
-    /// Signed 32-bit integer constant.
-    I32(i32),
-    /// IEEE-754 64-bit floating-point constant.
-    F64(f64),
-    /// Boolean constant.
-    Bool(bool),
-    /// Static UTF-8 byte-slice constant (lowered to Wasm Section 11 Data).
-    Bytes(String),
-}
-
-impl ConstVal {
-    /// Returns the Terrane [`Type`] corresponding to this constant value.
-    #[must_use]
-    pub const fn ty(&self) -> Type {
-        match self {
-            Self::I64(_) => Type::I64,
-            Self::I32(_) => Type::I32,
-            Self::F64(_) => Type::F64,
-            Self::Bool(_) => Type::Bool,
-            Self::Bytes(_) => Type::Bytes,
-        }
-    }
-
-    /// Converts this constant value into its equivalent literal [`crate::ast::Expr`].
-    #[must_use]
-    pub fn to_expr(&self) -> crate::ast::Expr {
-        match self {
-            Self::I64(v) => crate::ast::Expr::Int(*v),
-            Self::I32(v) => crate::ast::Expr::Int32(*v),
-            Self::F64(v) => crate::ast::Expr::Float(*v),
-            Self::Bool(b) => crate::ast::Expr::Bool(*b),
-            Self::Bytes(s) => crate::ast::Expr::Str(s.clone()),
-        }
-    }
 }
 
 /// Ownership / passing mode for parameters and buffers.
