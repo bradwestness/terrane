@@ -1,12 +1,12 @@
 # compiler/smt_vcgen
 
-SMT-LIB2 Verification Condition (VC) generator supporting `const` declarations, hexadecimal literals, structs (including struct-field buffer-length tracking and `if`/`race` field merging), enums (`make`/`is`/`tag` with heterogeneous payload sorts and post-`if`/`match` tag & payload merging), exhaustive `match`, sort-preserving loop havoc, lexical `(scope ...)` shadowing, and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits self-contained UTF-8 SMT-LIB2 proof obligation scripts (`;@@QUERY ...`).
+SMT-LIB2 Verification Condition (VC) generator supporting unbounded mathematical `Int` (`mode = 0`), checked 64-bit signed overflow verification (`mode = 1`), and exact 64-bit two's-complement `(_ BitVec 64)` proof mode (`mode = 2`), alongside `const` declarations, hexadecimal & floating-point literals, structs (including struct-field buffer-length tracking and `if`/`race` field merging), enums (`make`/`is`/`tag` with heterogeneous payload sorts and post-`if`/`match` tag & payload merging), exhaustive `match`, sort-preserving loop havoc, lexical `(scope ...)` shadowing, and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits self-contained UTF-8 SMT-LIB2 proof obligation scripts (`;@@QUERY ...`).
 
 ## Permissions
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 40 KB
+- Wasm size: <= 44 KB
 - Memory: <= 512 KB
 - Fuel: <= 10,000
 
@@ -14,7 +14,15 @@ SMT-LIB2 Verification Condition (VC) generator supporting `const` declarations, 
 
 ### `generate_vcs(src: bytes, ast: buf) -> bytes`
 
-Lowers a parsed Terrane module into a stream of self-contained SMT-LIB2 verification queries (`;@@QUERY ...`) ready for Z3.
+Lowers a parsed Terrane module into a stream of self-contained SMT-LIB2 verification queries (`;@@QUERY ...`) using default mathematical `Int` semantics (`mode = 0`).
+
+### `generate_vcs_mode(src: bytes, ast: buf, mode: int) -> bytes`
+
+Lowers a parsed Terrane module into SMT-LIB2 verification queries under the requested arithmetic proof mode: `0` = unbounded mathematical `Int`, `1` = checked 64-bit signed overflow (`add`/`sub`/`mul`/`neg`/`div`/`rem` + 64 MiB `alloc` bounds), `2` = exact 64-bit two's-complement `(_ BitVec 64)` (wrapping arithmetic, truncating `bvsdiv`/`bvsrem`, masked shifts, `div_no_overflow`, and 64 MiB `alloc` bounds).
+
+#### Contracts
+- Given `0 <= mode <= 2`
+- Returns `len(result) >= 0`
 
 ### `sort_of_type(h: int, length: int) -> int`
 

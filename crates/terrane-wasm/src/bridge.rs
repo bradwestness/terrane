@@ -86,12 +86,34 @@ pub fn run_wasm_with_i64s(
 }
 
 /// Copies both `input_bytes` (`bytes`) and `input_i64s` (`buf`) into linear memory,
-/// invokes `fn_name(bytes_handle, buf_handle, extra_args...)`, and decodes the output.
+/// invokes `fn_name(bytes_handle, buf_handle)`, and decodes the output.
 pub fn run_wasm_with_bytes_and_i64s(
     wasm_bytes: &[u8],
     fn_name: &str,
     input_bytes: &[u8],
     input_i64s: &[i64],
+    output_kind: OutputKind,
+    run_cfg: &RunConfig,
+) -> Result<BytesRunResult, RuntimeError> {
+    run_wasm_with_bytes_i64s_and_args(
+        wasm_bytes,
+        fn_name,
+        input_bytes,
+        input_i64s,
+        &[],
+        output_kind,
+        run_cfg,
+    )
+}
+
+/// Copies both `input_bytes` (`bytes`) and `input_i64s` (`buf`) into linear memory,
+/// invokes `fn_name(bytes_handle, buf_handle, extra_args...)`, and decodes the output.
+pub fn run_wasm_with_bytes_i64s_and_args(
+    wasm_bytes: &[u8],
+    fn_name: &str,
+    input_bytes: &[u8],
+    input_i64s: &[i64],
+    extra_args: &[i64],
     output_kind: OutputKind,
     run_cfg: &RunConfig,
 ) -> Result<BytesRunResult, RuntimeError> {
@@ -105,7 +127,7 @@ pub fn run_wasm_with_bytes_and_i64s(
         fn_name,
         &[],
         &[(input_bytes, bytes_len), (&raw_i64s, i64_len)],
-        &[],
+        extra_args,
         output_kind,
         run_cfg,
     )

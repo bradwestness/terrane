@@ -3,6 +3,7 @@
 
 use crate::bridge::{OutputKind, run_wasm_with_prefix_and_i64_bufs};
 use crate::runtime::{RunConfig, RuntimeError, run_wasm};
+use crate::self_host_smt::SmtMode;
 use serde::{Deserialize, Serialize};
 
 /// Monotonic `_policy.trn.md` ceiling composition result from `plate_linker.wasm`.
@@ -26,9 +27,13 @@ pub struct SelfHostPolicyResult {
     pub effective_max_arena_bytes: Option<u32>,
     /// Tightened `max_fuel` ceiling (`None` if unset).
     pub effective_max_fuel: Option<u64>,
+    /// Tightened SMT arithmetic proof mode (`int`, `checked`, `bv64`).
+    pub effective_smt_mode: SmtMode,
+    /// Whether the tightened effective policy has an explicit SMT mode.
+    pub effective_smt_mode_explicit: bool,
     /// Bitmask of child capabilities that violated the ancestor policy.
     pub offending_cap_mask: u16,
-    /// Bitmask of budget fields (`1=wasm, 2=arena, 4=fuel`) that exceeded ancestor ceilings.
+    /// Bitmask of budget fields (`1=wasm, 2=arena, 4=fuel, 8=smt_mode`) that violated ancestor ceilings.
     pub offending_budget_mask: u8,
     /// Exact Wasm instruction fuel consumed.
     pub fuel_consumed: u64,
@@ -109,6 +114,8 @@ pub fn apply_policy_ceiling_with_wasm(
         effective_max_wasm_bytes: (words[3] >= 0).then(|| usize::try_from(words[3]).unwrap_or(0)),
         effective_max_arena_bytes: (words[4] >= 0).then(|| u32::try_from(words[4]).unwrap_or(0)),
         effective_max_fuel: (words[5] >= 0).then(|| u64::try_from(words[5]).unwrap_or(0)),
+        effective_smt_mode: SmtMode::from_bits(eff_u64 >> 33),
+        effective_smt_mode_explicit: ((eff_u64 >> 35) & 1) != 0,
         offending_cap_mask: u16::try_from(words[6]).unwrap_or(0),
         offending_budget_mask: u8::try_from(words[7]).unwrap_or(0),
         fuel_consumed: run.fuel_consumed,

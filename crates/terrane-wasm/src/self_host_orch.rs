@@ -4,9 +4,11 @@
 
 use crate::bridge::{
     OutputKind, encode_i64_slice, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
-    run_wasm_with_i64s, run_wasm_with_prefix_and_i64_bufs, run_wasm_with_raw_bufs,
+    run_wasm_with_bytes_i64s_and_args, run_wasm_with_i64s, run_wasm_with_prefix_and_i64_bufs,
+    run_wasm_with_raw_bufs,
 };
 use crate::runtime::{RunConfig, RuntimeError};
+use crate::self_host_smt::SmtMode;
 use serde::{Deserialize, Serialize};
 
 /// Bundle of all 8 self-hosted WebAssembly compiler passes for zero-Rust end-to-end verification.
@@ -72,6 +74,22 @@ pub fn verify_with_self_hosted_pipeline<F>(
     policy_srcs: &[&str],
     spec_src: &str,
     mod_src: &str,
+    run_z3: F,
+) -> Result<SelfHostVerifyOutput, RuntimeError>
+where
+    F: FnMut(&str) -> Result<(usize, usize), RuntimeError>,
+{
+    verify_with_self_hosted_pipeline_mode(pipeline, policy_srcs, spec_src, mod_src, None, run_z3)
+}
+
+/// Runs the 8-pass self-hosted verification pipeline with an optional [`SmtMode`] override
+/// (defaulting to the effective mode composed from `_policy.trn.md` and `spec_src`).
+pub fn verify_with_self_hosted_pipeline_mode<F>(
+    pipeline: &SelfHostPipeline,
+    policy_srcs: &[&str],
+    spec_src: &str,
+    mod_src: &str,
+    smt_mode_override: Option<SmtMode>,
     mut run_z3: F,
 ) -> Result<SelfHostVerifyOutput, RuntimeError>
 where
@@ -120,12 +138,15 @@ where
 
     // 4. Generate SMT-LIB2 VCs (`smt_vcgen.wasm`) + Z3 proof + Wasm emission (`wasm_emit.wasm`)
     let check_ok = chk_hdr[0] == 0 && chk_hdr[2] == 0 && chk_hdr[3] == 0;
+    let effective_mode = smt_mode_override
+        .unwrap_or_else(|| SmtMode::from_bits(u64::try_from(policy_res[2]).unwrap_or(0) >> 33));
     let (proved, total, wasm_bytes) = if check_ok {
-        let vc_run = run_wasm_with_bytes_and_i64s(
+        let vc_run = run_wasm_with_bytes_i64s_and_args(
             &pipeline.vcgen_wasm,
-            "generate_vcs",
+            "generate_vcs_mode",
             mod_src.as_bytes(),
             &ast_words,
+            &[effective_mode.as_i64()],
             OutputKind::Bytes,
             &cfg,
         )?;

@@ -8,7 +8,7 @@ use terrane_smt::Z3Config;
 use terrane_spec::{
     VerifyConfig, generate_api_docs, parse_spec, verify_directory, verify_module_against_spec,
 };
-use terrane_wasm::{export_wit_self_hosted, parse_module};
+use terrane_wasm::{SmtMode, export_wit_self_hosted, parse_module};
 
 fn load_module(path: &Path) -> Result<Module> {
     let src =
@@ -44,6 +44,7 @@ pub(crate) fn cmd_verify(
     json: bool,
     z3: String,
     seed: u64,
+    smt_mode: Option<SmtMode>,
 ) -> Result<()> {
     let cfg = VerifyConfig {
         z3: Z3Config {
@@ -51,6 +52,7 @@ pub(crate) fn cmd_verify(
             ..Z3Config::default()
         },
         property_seed: seed,
+        smt_mode,
         ..VerifyConfig::default()
     };
     if spec_path.is_dir() || file.is_dir() {

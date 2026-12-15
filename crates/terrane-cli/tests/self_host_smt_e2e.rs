@@ -8,9 +8,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
-use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+use terrane_spec::{VerifyConfig, apply_policy_ceiling, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
-    emit_wasm, generate_vcs_for_source, generate_vcs_with_wasm, parse_module, precompile_aot,
+    SmtMode, bootstrap_pipeline, emit_wasm, generate_vcs_for_source, generate_vcs_for_source_mode,
+    generate_vcs_with_wasm, parse_module, precompile_aot, verify_with_self_hosted_pipeline,
 };
 
 fn repo_file(rel: &str) -> PathBuf {
@@ -205,4 +206,278 @@ fn self_hosted_smt_vcgen_proves_consts_and_hex_literals() {
     let rep6 = prove_smt_bundle("const_smt", &vcs6.smt_bundle, &z3_cfg).expect("z3");
     assert!(rep6.all_proved, "expected const_smt to prove: {rep6:#?}");
     assert_eq!(rep6.proved, 2);
+}
+
+#[test]
+fn checked_mode_catches_overflow_and_alloc_bounds_and_proves_safe_bounded_math() {
+    let z3_cfg = Z3Config::default();
+
+    // 1. Unbounded add/sub/mul/neg/div/alloc all caught in Checked mode
+    let unsafe_ops = "(module unsafe_ops
+      (fn bad_add (params (val a i64) (val b i64)) (eff) (ret i64) (body (ret (add a b))))
+      (fn bad_sub (params (val a i64) (val b i64)) (eff) (ret i64) (body (ret (sub a b))))
+      (fn bad_mul (params (val a i64) (val b i64)) (eff) (ret i64) (body (ret (mul a b))))
+      (fn bad_neg (params (val x i64)) (eff) (ret i64) (body (ret (neg x))))
+      (fn bad_div (params (val a i64) (val b i64)) (eff) (req (ne b 0)) (ret i64) (body (ret (div a b))))
+      (fn bad_alloc (params (val n i64)) (eff alloc) (req (ge n 0)) (ret i64) (body (let b (alloc n)) (ret (len b)))))";
+    let vcs = generate_vcs_for_source_mode(unsafe_ops, SmtMode::Checked).expect("vcgen checked");
+    let rep = prove_smt_bundle("unsafe_ops", &vcs.smt_bundle, &z3_cfg).expect("z3");
+    assert!(!rep.all_proved);
+    for (func, expected_kind) in [
+        ("bad_add", "add_no_overflow"),
+        ("bad_sub", "sub_no_overflow"),
+        ("bad_mul", "mul_no_overflow"),
+        ("bad_neg", "neg_no_overflow"),
+        ("bad_div", "div_no_overflow"),
+        ("bad_alloc", "alloc_size_bound"),
+    ] {
+        let ob = rep
+            .obligations
+            .iter()
+            .find(|o| o.function == func && o.kind == expected_kind)
+            .unwrap_or_else(|| panic!("missing {func}/{expected_kind} in {rep:#?}"));
+        assert_eq!(
+            ob.status,
+            ObligationStatus::Counterexample,
+            "expected counterexample for {func}/{expected_kind}"
+        );
+    }
+    let add_ce = rep
+        .obligations
+        .iter()
+        .find(|o| o.function == "bad_add" && o.kind == "add_no_overflow")
+        .and_then(|o| o.counterexample.as_ref())
+        .expect("bad_add witness");
+    let a: i128 = add_ce["a"].parse().expect("a int");
+    let b: i128 = add_ce["b"].parse().expect("b int");
+    assert!(
+        a + b > i128::from(i64::MAX) || a + b < i128::from(i64::MIN),
+        "bad_add witness must actually overflow i64: a={a}, b={b}"
+    );
+
+    // 2. Properly bounded integer ops + f64 arithmetic prove cleanly in Checked mode
+    let safe_ops = "(module safe_ops
+      (fn safe_add
+        (params (val a i64) (val b i64))
+        (eff)
+        (req (and (ge a 0) (le a 1000) (ge b 0) (le b 1000)))
+        (ens (eq result (add a b)))
+        (ret i64)
+        (body (ret (add a b))))
+      (fn safe_neg
+        (params (val x i64))
+        (eff)
+        (req (gt x -9223372036854775808))
+        (ret i64)
+        (body (ret (neg x))))
+      (fn safe_div
+        (params (val a i64) (val b i64))
+        (eff)
+        (req (and (ne b 0) (not (and (eq a -9223372036854775808) (eq b -1)))))
+        (ret i64)
+        (body (ret (div a b))))
+      (fn safe_alloc
+        (params (val n i64))
+        (eff alloc)
+        (req (and (ge n 0) (le n 1024)))
+        (ens (eq result n))
+        (ret i64)
+        (body (let b (alloc n)) (ret (len b))))
+      (fn safe_f64
+        (params (val x f64) (val y f64))
+        (eff)
+        (req (and (ge x 0.0) (ge y 0.0)))
+        (ens (ge result 1.5))
+        (ret f64)
+        (body (ret (add (add x y) 1.5)))))";
+    let vcs_ok = generate_vcs_for_source_mode(safe_ops, SmtMode::Checked).expect("vcgen safe");
+    let rep_ok = prove_smt_bundle("safe_ops", &vcs_ok.smt_bundle, &z3_cfg).expect("z3 safe");
+    assert!(
+        rep_ok.all_proved,
+        "expected safe_ops to prove in checked mode: {rep_ok:#?}"
+    );
+}
+
+#[test]
+fn bv64_mode_proves_exact_twos_complement_wrapping_bitwise_and_truncating_div() {
+    let z3_cfg = Z3Config::default();
+
+    let bv_ok = "(module bv_ok
+      (fn wrap_max_plus_one
+        (params (val a i64))
+        (eff)
+        (req (eq a 9223372036854775807))
+        (ens (eq result -9223372036854775808))
+        (ret i64)
+        (body (ret (add a 1))))
+      (fn ring_cancel
+        (params (val a i64) (val b i64))
+        (eff)
+        (ens (eq result a))
+        (ret i64)
+        (body (ret (sub (add a b) b))))
+      (fn bitwise_add_identity
+        (params (val a i64) (val b i64))
+        (eff)
+        (ens (eq result (add a b)))
+        (ret i64)
+        (body (ret (add (bxor a b) (shl (band a b) 1)))))
+      (fn trunc_div_neg
+        (params)
+        (eff)
+        (ens (eq result -3))
+        (ret i64)
+        (body (ret (div -7 2))))
+      (fn trunc_rem_neg
+        (params)
+        (eff)
+        (ens (eq result -1))
+        (ret i64)
+        (body (ret (rem -7 2))))
+      (fn masked_shift64
+        (params (val x i64))
+        (eff)
+        (ens (eq result x))
+        (ret i64)
+        (body (ret (shl x 64))))
+      (fn bool_phi_and_loop
+        (params (val a i64) (val b i64))
+        (eff)
+        (req (and (ge a 0) (le a 10) (ge b 0) (le b 10)))
+        (ens (eq result (le a b)))
+        (ret bool)
+        (body
+          (let_mut ok (lt a b))
+          (if (eq a b) (then (set ok true)))
+          (ret ok))))";
+    let vcs = generate_vcs_for_source_mode(bv_ok, SmtMode::Bv64).expect("vcgen bv64");
+    let rep = prove_smt_bundle("bv_ok", &vcs.smt_bundle, &z3_cfg).expect("z3 bv64");
+    assert!(
+        rep.all_proved,
+        "expected bv_ok to prove in bv64 mode: {rep:#?}"
+    );
+}
+
+#[test]
+fn bv64_mode_catches_wrapping_overflow_div_min_and_alloc_bounds() {
+    let z3_cfg = Z3Config::default();
+
+    // Unchecked wrapping postcondition & INT64_MIN / -1 trap & oversized alloc_bytes caught with signed decimal witnesses
+    let bv_bad = "(module bv_bad
+      (fn bad_monotonic
+        (params (val a i64) (val b i64))
+        (eff)
+        (req (gt b 0))
+        (ens (gt result a))
+        (ret i64)
+        (body (ret (add a b))))
+      (fn bad_div
+        (params (val a i64) (val b i64))
+        (eff)
+        (req (ne b 0))
+        (ret i64)
+        (body (ret (div a b))))
+      (fn bad_alloc_bytes
+        (params (val n i64))
+        (eff alloc)
+        (req (ge n 0))
+        (ret i64)
+        (body (let b (alloc_bytes n)) (ret (len b)))))";
+    let vcs_bad = generate_vcs_for_source_mode(bv_bad, SmtMode::Bv64).expect("vcgen bv64 bad");
+    let rep_bad = prove_smt_bundle("bv_bad", &vcs_bad.smt_bundle, &z3_cfg).expect("z3 bv64 bad");
+    assert!(!rep_bad.all_proved);
+
+    let mono_ce = rep_bad
+        .obligations
+        .iter()
+        .find(|o| o.function == "bad_monotonic" && o.kind == "postcondition")
+        .and_then(|o| o.counterexample.as_ref())
+        .expect("bad_monotonic witness");
+    let a: i64 = mono_ce["a"].parse().expect("signed decimal a");
+    let b: i64 = mono_ce["b"].parse().expect("signed decimal b");
+    assert!(b > 0 && a.wrapping_add(b) <= a, "bad witness a={a}, b={b}");
+
+    let div_ce = rep_bad
+        .obligations
+        .iter()
+        .find(|o| o.function == "bad_div" && o.kind == "div_no_overflow")
+        .and_then(|o| o.counterexample.as_ref())
+        .expect("bad_div witness");
+    assert_eq!(
+        div_ce.get("a").map(String::as_str),
+        Some("-9223372036854775808")
+    );
+    assert_eq!(div_ce.get("b").map(String::as_str), Some("-1"));
+
+    assert!(rep_bad.obligations.iter().any(|o| {
+        o.function == "bad_alloc_bytes"
+            && o.kind == "alloc_size_bound"
+            && o.status == ObligationStatus::Counterexample
+    }));
+}
+
+#[test]
+fn spec_overflow_directive_and_policy_ceiling_enforcement() {
+    let checked_spec = parse_spec(
+        "# demo/add\n## Permissions\n- Only: none\n## Limits\n- Overflow: checked\n## `add2(a: int, b: int) -> int`\n",
+    )
+    .expect("parse checked spec");
+    assert_eq!(checked_spec.budget.smt_mode, Some(SmtMode::Checked));
+
+    let bad_mod_src = "(module demo/add
+      (fn add2 (params (val a i64) (val b i64)) (eff) (ret i64) (body (ret (add a b)))))";
+    let bad_mod = parse_module(bad_mod_src).expect("parse mod");
+    let rep = verify_module_against_spec(&checked_spec, &bad_mod, &VerifyConfig::default());
+    assert!(
+        !rep.passed,
+        "expected `- Overflow: checked` spec to reject unchecked add2"
+    );
+    assert!(
+        rep.failures
+            .iter()
+            .any(|f| f.stage == "proof" && f.message.contains("add_no_overflow")),
+        "expected add_no_overflow failure, got: {rep:#?}"
+    );
+
+    // 8-pass self-hosted pipeline also enforces `- Overflow: checked`
+    let pipeline = bootstrap_pipeline();
+    let z3_cfg = Z3Config::default();
+    let orch = verify_with_self_hosted_pipeline(
+        &pipeline,
+        &[],
+        "# demo/add\n## Permissions\n- Only: none\n## Limits\n- Overflow: checked\n## `add2(a: int, b: int) -> int`\n",
+        bad_mod_src,
+        |bundle| {
+            let r = prove_smt_bundle("demo/add", bundle, &z3_cfg)
+                .map_err(|e| terrane_wasm::RuntimeError::Wasmtime(e.to_string()))?;
+            Ok((r.proved, r.total))
+        },
+    )
+    .expect("8-pass orch");
+    assert!(
+        !orch.passed && orch.obligations_proved < orch.obligations_total,
+        "expected 8-pass self-hosted pipeline to catch checked overflow: {orch:#?}"
+    );
+
+    // Policy ceiling monotonicity: parent `- Overflow: checked` propagates to unset child, rejects weakening to `int` or `bv64`
+    let policy = parse_spec("# demo\n## Limits\n- Overflow: checked\n").expect("policy");
+    let child_unset = parse_spec("# demo/a\n## `f(x: int) -> int`\n").expect("child unset");
+    let (eff_unset, viols_unset) =
+        apply_policy_ceiling(&policy, "demo/_policy.trn.md", &child_unset);
+    assert_eq!(viols_unset, []);
+    assert_eq!(eff_unset.budget.smt_mode, Some(SmtMode::Checked));
+
+    let child_int = parse_spec("# demo/a\n## Limits\n- Overflow: int\n## `f(x: int) -> int`\n")
+        .expect("child int");
+    let (eff_int, viols_int) = apply_policy_ceiling(&policy, "demo/_policy.trn.md", &child_int);
+    assert_eq!(viols_int.len(), 1);
+    assert_eq!(viols_int[0].stage, "policy");
+    assert_eq!(eff_int.budget.smt_mode, Some(SmtMode::Checked));
+
+    let child_bv = parse_spec("# demo/a\n## Limits\n- Overflow: bv64\n## `f(x: int) -> int`\n")
+        .expect("child bv64");
+    let (eff_bv, viols_bv) = apply_policy_ceiling(&policy, "demo/_policy.trn.md", &child_bv);
+    assert_eq!(viols_bv.len(), 1);
+    assert_eq!(viols_bv[0].stage, "policy");
+    assert_eq!(eff_bv.budget.smt_mode, Some(SmtMode::Checked));
 }

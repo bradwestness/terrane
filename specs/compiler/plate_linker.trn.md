@@ -9,6 +9,9 @@ Composes monotonic `_policy.trn.md` capability and budget ceilings, verifies mod
 - `CAP_NONE_ONLY = 66977793`
 - `CAP_ALLOC_ONLY = 66846723`
 - `CAP_ALLOC_RNG_ONLY = 65798163`
+- `SMT_INT_EXPLICIT = 34359738368`
+- `SMT_CHECKED_EXPLICIT = 42949672960`
+- `SMT_BV64_EXPLICIT = 51539607552`
 - `STATUS_OK = 0`
 - `ERR_CAP_ATTENUATION = 1`
 - `ERR_INVALID_EDGE = 2`
@@ -54,6 +57,10 @@ Monotonically intersects a parent `_policy.trn.md` capability/budget ceiling ont
 | --- | --- | --- |
 | [0, 0, 0, 0, CAP_ALLOC_ONLY, 4096, 65536, 10000, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, CAP_NONE_ONLY, 2048, 0, 5000, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, CAP_NONE_ONLY, 2048, 0, 5000, 0, 0] |
 | [0, 0, 0, 0, CAP_ALLOC_ONLY, 2048, 65536, 5000, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, CAP_ALLOC_RNG_ONLY, 8192, 131072, 20000, 0, 0, 0, 0, 0, 0, 0, 0] | [29, 4, CAP_ALLOC_ONLY, 2048, 65536, 5000, 8, 7] |
+| [0, 0, 0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0] |
+| [0, 0, 0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, SMT_INT_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [32, 1, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 8] |
+| [0, 0, 0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, SMT_BV64_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [32, 1, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 8] |
+| [0, 0, 0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, SMT_BV64_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, SMT_BV64_EXPLICIT, -1, -1, -1, 0, 0] |
 
 ### `detect_plate_cycle(node_count: int, edges: buf) -> int`
 

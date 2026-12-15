@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_ir::{Effect, Expr, Type};
-use terrane_wasm::TypedVal;
+use terrane_wasm::{SmtMode, TypedVal};
 
 /// A parsed `.trn.md` specification defining the human-audited boundary of a Terrane module.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -95,6 +95,9 @@ pub struct Budget {
     pub max_arena_bytes: Option<u32>,
     /// Maximum permitted Wasm instruction fuel per invocation.
     pub max_fuel: Option<u64>,
+    /// Optional SMT arithmetic proof mode (`int`, `checked`, or `bv64`) from `- Overflow:`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smt_mode: Option<SmtMode>,
 }
 
 /// Seeded property test over an integer range `[lo, hi]`.

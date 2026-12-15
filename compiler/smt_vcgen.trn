@@ -7,6 +7,14 @@
   (const ST_TOTAL_VARIANTS i64 6398)
   (const ST_CONST_COUNT i64 6399)
   (const ST_CONSTS_BASE i64 6400)
+  (const ST_SMT_MODE i64 6912)
+  (const ST_REAL_COUNT i64 6913)
+  (const ST_REAL_BASE i64 6914)
+  (const MODE_INT i64 0)
+  (const MODE_CHECKED i64 1)
+  (const MODE_BV64 i64 2)
+  (const MAX_ALLOC_WORDS i64 8388608)
+  (const MAX_ALLOC_BYTES i64 67108864)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
 
@@ -132,13 +140,70 @@
         (then (ret (sub 0 acc)))
         (else (ret acc)))))
 
-  ; Interns a signed 64-bit integer as SMT-LIB2 (`N` or `(- N)`) in `pool`.
+  ; Returns true if `src[start..start+length]` is a decimal floating-point literal (contains '.').
+  (fn is_float_literal
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (not (call is_int_literal src start length))
+        (then (ret false)))
+      (let src_len (len src))
+      (if (or (lt start 0) (le length 0) (gt (add start length) src_len))
+        (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i length)))
+        (lt i length)
+        (if (eq (load_u8 src (add start i)) 46)
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Records a compound `Real` SMT handle in `st[ST_REAL_BASE..ST_WORDS]` so `sym_sort` returns 2.
+  (fn real_expr_add
+    (params (mut st buf) (val sym_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let rc (load st ST_REAL_COUNT))
+      (if (and (ge rc 0) (lt rc 126))
+        (then
+          (store st (add ST_REAL_BASE rc) sym_h)
+          (store st ST_REAL_COUNT (add rc 1))))
+      (ret sym_h)))
+
+  ; Interns `0` (`0` in Int/Checked mode, `(_ bv0 64)` in BV64 mode).
+  (fn pool_zero
+    (params (mut st buf) (mut pool bytes))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+        (then (ret (call pool_intern_str st pool "(_ bv0 64)"))))
+      (ret (call pool_intern_str st pool "0"))))
+
+  ; Interns a signed 64-bit integer as SMT-LIB2 (`N` / `(- N)` in Int/Checked, `(_ bvN 64)` / `(bvneg ...)` in BV64).
   (fn pool_int_handle
     (params (mut st buf) (mut pool bytes) (val v i64))
     (eff)
     (req (ge (len st) ST_WORDS))
     (ret i64)
     (body
+      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+        (then
+          (if (eq v -9223372036854775808)
+            (then (ret (call pool_intern_str st pool "(_ bv9223372036854775808 64)"))))
+          (if (lt v 0)
+            (then
+              (let p0 (load st 0))
+              (let _a (call pool_append_str st pool "(bvneg (_ bv"))
+              (let _n (call pool_append_u64 st pool (sub 0 v)))
+              (let end (call pool_append_str st pool " 64))"))
+              (ret (bor (shl p0 32) (band (select (ge end p0) (sub end p0) 0) MASK_U32)))))
+          (ret (call pool_u64_handle st pool v))))
       (if (eq v -9223372036854775808)
         (then (ret (call pool_intern_str st pool "(- 9223372036854775808)"))))
       (if (lt v 0)
@@ -149,6 +214,83 @@
           (let end (call pool_append_str st pool ")"))
           (ret (bor (shl p0 32) (band (select (ge end p0) (sub end p0) 0) MASK_U32)))))
       (ret (call pool_u64_handle st pool v))))
+
+  ; Compares two integer SMT handles using `<`/`<=`/`>`/`>=` (or `bvslt`/`bvsle`/`bvsgt`/`bvsge` in BV64 mode).
+  (fn pool_int_cmp
+    (params (mut st buf) (mut pool bytes) (val op_tag i64) (val l i64) (val r i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+        (then
+          (if (eq op_tag 14) (then (ret (call pool_sexpr2 st pool "bvslt" l r))))
+          (if (eq op_tag 15) (then (ret (call pool_sexpr2 st pool "bvsle" l r))))
+          (if (eq op_tag 16) (then (ret (call pool_sexpr2 st pool "bvsgt" l r))))
+          (ret (call pool_sexpr2 st pool "bvsge" l r))))
+      (if (eq op_tag 14) (then (ret (call pool_sexpr2 st pool "<" l r))))
+      (if (eq op_tag 15) (then (ret (call pool_sexpr2 st pool "<=" l r))))
+      (if (eq op_tag 16) (then (ret (call pool_sexpr2 st pool ">" l r))))
+      (ret (call pool_sexpr2 st pool ">=" l r))))
+
+  ; In Checked mode, pushes an `i64` signed range assumption on `sym_h`.
+  (fn emit_i64_range_asm
+    (params (mut st buf) (mut pool bytes) (val sym_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (ne (load st ST_SMT_MODE) MODE_CHECKED) (then (ret 0)))
+      (let lo (call pool_intern_str st pool "(- 9223372036854775808)"))
+      (let hi (call pool_intern_str st pool "9223372036854775807"))
+      (let g1 (call pool_sexpr2 st pool ">=" sym_h lo))
+      (let g2 (call pool_sexpr2 st pool "<=" sym_h hi))
+      (let rng (call pool_sexpr2 st pool "and" g1 g2))
+      (ret (call asm_push st rng))))
+
+  ; In Checked or BV64 mode, pushes an `i32` signed range assumption on `sym_h`.
+  (fn emit_i32_range_asm
+    (params (mut st buf) (mut pool bytes) (val sym_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (eq (load st ST_SMT_MODE) MODE_INT) (then (ret 0)))
+      (let lo (call pool_int_handle st pool -2147483648))
+      (let hi (call pool_int_handle st pool 2147483647))
+      (let g1 (call pool_int_cmp st pool 17 sym_h lo))
+      (let g2 (call pool_int_cmp st pool 15 sym_h hi))
+      (let rng (call pool_sexpr2 st pool "and" g1 g2))
+      (ret (call asm_push st rng))))
+
+  ; In Checked mode, emits a signed 64-bit overflow proof obligation on `expr_h`.
+  (fn emit_overflow_check
+    (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (ref kind bytes) (val span_meta i64) (val expr_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let lo (call pool_intern_str st pool "(- 9223372036854775808)"))
+      (let hi (call pool_intern_str st pool "9223372036854775807"))
+      (let g1 (call pool_sexpr2 st pool ">=" expr_h lo))
+      (let g2 (call pool_sexpr2 st pool "<=" expr_h hi))
+      (let goal (call pool_sexpr2 st pool "and" g1 g2))
+      (ret (call emit_obligation src st pool out kind span_meta goal))))
+
+  ; Emits `not (l == i64::MIN && r == -1)` in Checked or BV64 mode.
+  (fn emit_div_overflow_check
+    (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (ref kind bytes) (val span_meta i64) (val l_h i64) (val r_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let imin (call pool_int_handle st pool -9223372036854775808))
+      (let neg1 (call pool_int_handle st pool -1))
+      (let e1 (call pool_sexpr2 st pool "=" l_h imin))
+      (let e2 (call pool_sexpr2 st pool "=" r_h neg1))
+      (let both (call pool_sexpr2 st pool "and" e1 e2))
+      (let goal (call pool_sexpr1 st pool "not" both))
+      (ret (call emit_obligation src st pool out kind span_meta goal))))
 
   ; Looks up a module constant index (0..127) in `st[6400..6912]`, or -1 if not found.
   (fn lookup_const
@@ -492,11 +634,28 @@
             (let s (load st (add b 1)))
             (if (and (ge s 0) (le s 2)) (then (ret s)))))
         (set i (sub i 1)))
+      (let_mut rc (load st ST_REAL_COUNT))
+      (if (lt rc 0) (then (set rc 0)))
+      (if (gt rc 126) (then (set rc 126)))
+      (let_mut ri (sub rc 1))
+      (while
+        (inv (and (ge ri -1) (lt ri rc)))
+        (ge ri 0)
+        (if (eq (load st (add ST_REAL_BASE ri)) sym_h)
+          (then (ret 2)))
+        (set ri (sub ri 1)))
       (let off (shr_u sym_h 32))
       (let slen (band sym_h MASK_U32))
       (let plen (len pool))
       (if (and (ge off 0) (gt slen 0) (le (add off slen) plen))
         (then
+          (let_mut di 0)
+          (while
+            (inv (and (ge di 0) (le di slen)))
+            (lt di slen)
+            (if (eq (load_u8 pool (add off di)) 46)
+              (then (ret 2)))
+            (set di (add di 1)))
           (let c0 (load_u8 pool off))
           ; "true" (len 4, 't'=116) or "false" (len 5, 'f'=102)
           (if (or (and (eq slen 4) (eq c0 116)) (and (eq slen 5) (eq c0 102)))
@@ -512,7 +671,14 @@
                 (and (eq c1 110) (eq c2 111))
                 (and (eq c1 97) (eq c2 110))
                 (and (eq c1 111) (eq c2 114)))
-                (then (ret 1)))))))
+                (then (ret 1)))
+              ; BitVec signed comparisons: (bvslt ..), (bvsle ..), (bvsgt ..), (bvsge ..)
+              (if (and (ge slen 7) (eq c1 98) (eq c2 118))
+                (then
+                  (let c3 (load_u8 pool (add off 3)))
+                  (let c4 (load_u8 pool (add off 4)))
+                  (if (and (eq c3 115) (or (eq c4 108) (eq c4 103)))
+                    (then (ret 1)))))))))
       (ret 0)))
 
   ; Pushes a new lexical binding `(h, length) -> smt_h` onto `st`'s env table (`st[2352..3120]`).
@@ -767,7 +933,7 @@
         (set j (add j 1)))
       (ret -1)))
 
-  ; Interns a non-negative integer constant `n` into `pool` and returns its packed handle.
+  ; Interns a non-negative integer constant `n` into `pool` (`N` in Int/Checked, `(_ bvN 64)` in BV64).
   (fn pool_u64_handle
     (params (mut st buf) (mut pool bytes) (val n i64))
     (eff)
@@ -775,6 +941,13 @@
     (ret i64)
     (body
       (let p0 (load st 0))
+      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+        (then
+          (let _p (call pool_append_str st pool "(_ bv"))
+          (let _n (call pool_append_u64 st pool n))
+          (let p1 (call pool_append_str st pool " 64)"))
+          (let hlen (select (ge p1 p0) (sub p1 p0) 0))
+          (ret (bor (shl p0 32) (band hlen MASK_U32)))))
       (let p1 (call pool_append_u64 st pool n))
       (let hlen (select (ge p1 p0) (sub p1 p0) 0))
       (ret (bor (shl p0 32) (band hlen MASK_U32)))))
@@ -797,10 +970,10 @@
       (let _st (call fld_set st sym_h -1 tag_h))
       (if (gt vc 0)
         (then
-          (let z0 (call pool_intern_str st pool "0"))
+          (let z0 (call pool_zero st pool))
           (let vc_h (call pool_u64_handle st pool vc))
-          (let ge0 (call pool_sexpr2 st pool ">=" tag_h z0))
-          (let ltv (call pool_sexpr2 st pool "<" tag_h vc_h))
+          (let ge0 (call pool_int_cmp st pool 17 tag_h z0))
+          (let ltv (call pool_int_cmp st pool 14 tag_h vc_h))
           (let rng (call pool_sexpr2 st pool "and" ge0 ltv))
           (let _a (call asm_push st rng))))
       (ret tag_h)))
@@ -899,7 +1072,10 @@
       (set pos (call buf_write_bytes out pos "\n"))
 
       ; Prelude
-      (set pos (call buf_write_bytes out pos "(set-logic ALL)\n(define-fun s64_of_bv ((b (_ BitVec 64))) Int (ite (bvslt b (_ bv0 64)) (- (bv2int b) 18446744073709551616) (bv2int b)))\n"))
+      (let smt_mode (load st ST_SMT_MODE))
+      (if (eq smt_mode MODE_BV64)
+        (then (set pos (call buf_write_bytes out pos "(set-logic ALL)\n")))
+        (else (set pos (call buf_write_bytes out pos "(set-logic ALL)\n(define-fun s64_of_bv ((b (_ BitVec 64))) Int (ite (bvslt b (_ bv0 64)) (- (bv2int b) 18446744073709551616) (bv2int b)))\n"))))
 
       ; Declarations
       (let_mut dc (load st 3))
@@ -919,7 +1095,10 @@
           (else
             (if (eq sort_id 2)
               (then (set pos (call buf_write_bytes out pos " Real)\n")))
-              (else (set pos (call buf_write_bytes out pos " Int)\n"))))))
+              (else
+                (if (eq smt_mode MODE_BV64)
+                  (then (set pos (call buf_write_bytes out pos " (_ BitVec 64))\n")))
+                  (else (set pos (call buf_write_bytes out pos " Int)\n"))))))))
         (set di (add di 1)))
 
       ; Assumptions
@@ -954,8 +1133,12 @@
       (let found (call blen_get st buf_h))
       (if (ge found 0) (then (ret found)))
       (let len_sym (call pool_fresh st pool "buf_len" 0))
-      (let z0 (call pool_intern_str st pool "0"))
-      (let _a (call asm_push st (call pool_sexpr2 st pool ">=" len_sym z0)))
+      (let z0 (call pool_zero st pool))
+      (let _a (call asm_push st (call pool_int_cmp st pool 17 len_sym z0)))
+      (if (ne (load st ST_SMT_MODE) MODE_INT)
+        (then
+          (let cap_h (call pool_u64_handle st pool MAX_ALLOC_BYTES))
+          (let _ac (call asm_push st (call pool_int_cmp st pool 15 len_sym cap_h)))))
       (let _b (call blen_set st buf_h len_sym))
       (ret len_sym)))
 
@@ -966,10 +1149,10 @@
     (req (ge (len st) ST_WORDS))
     (ret i64)
     (body
-      (let zero_h (call pool_intern_str st pool "0"))
+      (let zero_h (call pool_zero st pool))
       (let len_h (call blen_get_or_init st pool buf_h))
-      (let ge0 (call pool_sexpr2 st pool ">=" idx_h zero_h))
-      (let lt_len (call pool_sexpr2 st pool "<" idx_h len_h))
+      (let ge0 (call pool_int_cmp st pool 17 idx_h zero_h))
+      (let lt_len (call pool_int_cmp st pool 14 idx_h len_h))
       (let goal (call pool_sexpr2 st pool "and" ge0 lt_len))
       (ret (call emit_obligation src st pool out "buf_bounds" span_meta goal))))
 
@@ -980,11 +1163,25 @@
     (req (ge (len st) ST_WORDS))
     (ret i64)
     (body
-      (let zero_h (call pool_intern_str st pool "0"))
+      (let zero_h (call pool_zero st pool))
       (let d_len (call blen_get_or_init st pool d_h))
       (let s_len (call blen_get_or_init st pool s_h))
-      (let g_cnt (call pool_sexpr2 st pool ">=" c_h zero_h))
+      (let g_cnt (call pool_int_cmp st pool 17 c_h zero_h))
       (let _o1 (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_cnt))
+      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+        (then
+          (let s_ge0 (call pool_int_cmp st pool 17 so_h zero_h))
+          (let s_in (call pool_int_cmp st pool 15 so_h s_len))
+          (let s_rem (call pool_sexpr2 st pool "bvsub" s_len so_h))
+          (let s_le (call pool_int_cmp st pool 15 c_h s_rem))
+          (let g_src (call pool_sexpr2 st pool "and" s_ge0 (call pool_sexpr2 st pool "and" s_in s_le)))
+          (let _o2 (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_src))
+          (let d_ge0 (call pool_int_cmp st pool 17 do_h zero_h))
+          (let d_in (call pool_int_cmp st pool 15 do_h d_len))
+          (let d_rem (call pool_sexpr2 st pool "bvsub" d_len do_h))
+          (let d_le (call pool_int_cmp st pool 15 c_h d_rem))
+          (let g_dst (call pool_sexpr2 st pool "and" d_ge0 (call pool_sexpr2 st pool "and" d_in d_le)))
+          (ret (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_dst))))
       (let s_ge0 (call pool_sexpr2 st pool ">=" so_h zero_h))
       (let s_end (call pool_sexpr2 st pool "+" so_h c_h))
       (let s_le (call pool_sexpr2 st pool "<=" s_end s_len))
@@ -1003,10 +1200,54 @@
     (req (ge (len st) ST_WORDS))
     (ret i64)
     (body
-      (if (eq tag 1) (then (ret (call pool_sexpr2 st pool "+" l r))))
-      (if (eq tag 2) (then (ret (call pool_sexpr2 st pool "-" l r))))
-      (if (eq tag 3) (then (ret (call pool_sexpr2 st pool "*" l r))))
-      (if (eq tag 4) (then (ret (call pool_sexpr2 st pool "div" l r))))
+      (let ls (call sym_sort st pool l))
+      (let rs (call sym_sort st pool r))
+      (let is_int_pair (and (eq ls 0) (eq rs 0)))
+      (let is_real_pair (or (eq ls 2) (eq rs 2)))
+      (if (and (eq (load st ST_SMT_MODE) MODE_BV64) is_int_pair)
+        (then
+          (if (eq tag 1) (then (ret (call pool_sexpr2 st pool "bvadd" l r))))
+          (if (eq tag 2) (then (ret (call pool_sexpr2 st pool "bvsub" l r))))
+          (if (eq tag 3) (then (ret (call pool_sexpr2 st pool "bvmul" l r))))
+          (if (eq tag 4) (then (ret (call pool_sexpr2 st pool "bvsdiv" l r))))
+          (if (eq tag 5) (then (ret (call pool_sexpr2 st pool "bvsrem" l r))))
+          (if (eq tag 6) (then (ret (call pool_sexpr2 st pool "bvand" l r))))
+          (if (eq tag 7) (then (ret (call pool_sexpr2 st pool "bvor" l r))))
+          (if (eq tag 8) (then (ret (call pool_sexpr2 st pool "bvxor" l r))))
+          (if (and (ge tag 9) (le tag 11))
+            (then
+              (let mask63 (call pool_intern_str st pool "(_ bv63 64)"))
+              (let sh (call pool_sexpr2 st pool "bvand" r mask63))
+              (if (eq tag 9) (then (ret (call pool_sexpr2 st pool "bvshl" l sh))))
+              (if (eq tag 10) (then (ret (call pool_sexpr2 st pool "bvashr" l sh))))
+              (ret (call pool_sexpr2 st pool "bvlshr" l sh))))
+          (if (eq tag 14) (then (ret (call pool_sexpr2 st pool "bvslt" l r))))
+          (if (eq tag 15) (then (ret (call pool_sexpr2 st pool "bvsle" l r))))
+          (if (eq tag 16) (then (ret (call pool_sexpr2 st pool "bvsgt" l r))))
+          (if (eq tag 17) (then (ret (call pool_sexpr2 st pool "bvsge" l r))))))
+      (if (eq tag 1)
+        (then
+          (let h (call pool_sexpr2 st pool "+" l r))
+          (if is_real_pair (then (let _r (call real_expr_add st h))))
+          (ret h)))
+      (if (eq tag 2)
+        (then
+          (let h (call pool_sexpr2 st pool "-" l r))
+          (if is_real_pair (then (let _r (call real_expr_add st h))))
+          (ret h)))
+      (if (eq tag 3)
+        (then
+          (let h (call pool_sexpr2 st pool "*" l r))
+          (if is_real_pair (then (let _r (call real_expr_add st h))))
+          (ret h)))
+      (if (eq tag 4)
+        (then
+          (if is_real_pair
+            (then
+              (let h (call pool_sexpr2 st pool "/" l r))
+              (let _r (call real_expr_add st h))
+              (ret h)))
+          (ret (call pool_sexpr2 st pool "div" l r))))
       (if (eq tag 5) (then (ret (call pool_sexpr2 st pool "mod" l r))))
       (if (eq tag 6) (then (ret (call pool_bv_binop st pool "bvand" l r))))
       (if (eq tag 7) (then (ret (call pool_bv_binop st pool "bvor" l r))))
@@ -1026,7 +1267,7 @@
       (if (eq tag 18) (then (ret (call pool_sexpr2 st pool "and" l r))))
       (if (eq tag 19) (then (ret (call pool_sexpr2 st pool "or" l r))))
       (if (eq tag 20) (then (ret (call pool_sexpr2 st pool "=>" l r))))
-      (ret (call pool_intern_str st pool "0"))))
+      (ret (call pool_zero st pool))))
 
   ; Encodes a Terrane expression AST node `nid` into an SMT-LIB2 handle in `pool`.
   (fn encode_expr
@@ -1041,7 +1282,7 @@
     (ret i64)
     (body
       (if (or (lt nid 0) (ge nid node_count))
-        (then (ret (call pool_intern_str st pool "0"))))
+        (then (ret (call pool_zero st pool))))
       (let nb (add 4 (mul nid 4)))
       (let meta (load ast nb))
 
@@ -1060,9 +1301,7 @@
                 (then
                   (let slen (call decoded_str_len src start length))
                   (let sym (call pool_fresh st pool "str_bytes" 0))
-                  (let lstart (load st 0))
-                  (let lend (call pool_append_u64 st pool slen))
-                  (let lh (bor (shl lstart 32) (band (select (ge lend lstart) (sub lend lstart) 0) MASK_U32)))
+                  (let lh (call pool_u64_handle st pool slen))
                   (let _b (call blen_set st sym lh))
                   (ret sym)))))
 
@@ -1072,7 +1311,33 @@
           (if (and (eq length 5) (eq h 207626492737354))
             (then (ret (call pool_intern_str st pool "false"))))
           (if (and (eq length 4) (eq h 1584969003129))
-            (then (ret (call pool_intern_str st pool "0"))))
+            (then (ret (call pool_zero st pool))))
+
+          ; Floating-point literal (decimal containing '.')
+          (if (call is_float_literal src start length)
+            (then
+              (let f0 (load st 0))
+              (let plen_f (len pool))
+              (if (and (ge start 0) (gt length 1) (le (add start length) src_len))
+                (then
+                  (if (eq (load_u8 src start) 45)
+                    (then
+                      (let _fn (call pool_append_str st pool "(- "))
+                      (let_mut f1 (load st 0))
+                      (if (and (ge f1 0) (le f1 plen_f))
+                        (then
+                          (set f1 (call buf_write_slice pool f1 src (add start 1) (sub length 1)))
+                          (store st 0 f1)))
+                      (let f2 (call pool_append_str st pool ")"))
+                      (let fh_r (bor (shl f0 32) (band (select (ge f2 f0) (sub f2 f0) 0) MASK_U32)))
+                      (ret (call real_expr_add st fh_r))))))
+              (let_mut f1 (load st 0))
+              (if (and (ge f1 0) (le f1 plen_f))
+                (then
+                  (set f1 (call buf_write_slice pool f1 src start length))
+                  (store st 0 f1)))
+              (let fh_r (bor (shl f0 32) (band (select (ge f1 f0) (sub f1 f0) 0) MASK_U32)))
+              (ret (call real_expr_add st fh_r))))
 
           ; Integer literal (decimal or `0x` hex; negative formatted as `(- N)` for SMT-LIB2)
           (if (call is_int_literal src start length)
@@ -1124,7 +1389,7 @@
       ; List expression
       (let fc (load ast (add nb 2)))
       (if (or (lt fc 0) (ge fc node_count))
-        (then (ret (call pool_intern_str st pool "0"))))
+        (then (ret (call pool_zero st pool))))
       (let fb (add 4 (mul fc 4)))
       (let fspan (load ast (add fb 1)))
       (let arg1 (load ast (add fb 3)))
@@ -1143,7 +1408,21 @@
       (if (and (eq flen 3) (eq fh 12098878715))
         (then
           (let a (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
-          (ret (call pool_sexpr1 st pool "-" a))))
+          (let asort (call sym_sort st pool a))
+          (let smode (load st ST_SMT_MODE))
+          (if (eq asort 0)
+            (then
+              (if (and (eq smode MODE_CHECKED) (eq emit_checks 1))
+                (then
+                  (let imin (call pool_intern_str st pool "(- 9223372036854775808)"))
+                  (let eqm (call pool_sexpr2 st pool "=" a imin))
+                  (let ok (call pool_sexpr1 st pool "not" eqm))
+                  (let _o (call emit_obligation src st pool out "neg_no_overflow" span_meta ok))))
+              (if (eq smode MODE_BV64)
+                (then (ret (call pool_sexpr1 st pool "bvneg" a))))))
+          (let nh (call pool_sexpr1 st pool "-" a))
+          (if (eq asort 2) (then (let _r (call real_expr_add st nh))))
+          (ret nh)))
 
       ; Variadic (and a b c...) / (or a b c...)
       (if (or (and (eq flen 3) (eq fh 12098656798)) (and (eq flen 2) (eq fh 92357996)))
@@ -1174,7 +1453,10 @@
               (let c_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
               (let a_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a_id span_meta emit_checks))
               (let b_h (call encode_expr src ast node_count fn_tbl fn_count st pool out b_id span_meta emit_checks))
-              (ret (call pool_sexpr3 st pool "ite" c_h a_h b_h))))))
+              (let ih (call pool_sexpr3 st pool "ite" c_h a_h b_h))
+              (if (or (eq (call sym_sort st pool a_h) 2) (eq (call sym_sort st pool b_h) 2))
+                (then (let _r (call real_expr_add st ih))))
+              (ret ih)))))
 
       ; (race lhs rhs) -> sound nondeterministic choice over both branches
       (if (and (eq flen 4) (eq fh 1584962034962) (ge arg1 0) (lt arg1 node_count))
@@ -1239,9 +1521,15 @@
           (let n_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
           (if (eq emit_checks 1)
             (then
-              (let zero_h (call pool_intern_str st pool "0"))
-              (let goal (call pool_sexpr2 st pool ">=" n_h zero_h))
-              (let _o (call emit_obligation src st pool out "alloc_non_negative" span_meta goal))))
+              (let zero_h (call pool_zero st pool))
+              (let goal (call pool_int_cmp st pool 17 n_h zero_h))
+              (let _o (call emit_obligation src st pool out "alloc_non_negative" span_meta goal))
+              (if (ne (load st ST_SMT_MODE) MODE_INT)
+                (then
+                  (let cap (select (eq flen 5) MAX_ALLOC_WORDS MAX_ALLOC_BYTES))
+                  (let cap_h (call pool_u64_handle st pool cap))
+                  (let goal2 (call pool_int_cmp st pool 15 n_h cap_h))
+                  (let _o2 (call emit_obligation src st pool out "alloc_size_bound" span_meta goal2))))))
           (let buf_sym (call pool_fresh st pool "buf" 0))
           (let _b (call blen_set st buf_sym n_h))
           (ret buf_sym)))
@@ -1254,7 +1542,9 @@
           (let i_h (call encode_expr src ast node_count fn_tbl fn_count st pool out idx_id span_meta emit_checks))
           (if (eq emit_checks 1)
             (then (let _o (call emit_buf_bounds src st pool out b_h i_h span_meta))))
-          (ret (call pool_fresh st pool "elem" 0))))
+          (let elem_sym (call pool_fresh st pool "elem" 0))
+          (let _er (call emit_i64_range_asm st pool elem_sym))
+          (ret elem_sym)))
 
       ; (load_u8 bytes idx) -> fresh byte in 0..=255
       (if (and (eq flen 7) (eq fh 5265396561452875) (ge arg1 0) (lt arg1 node_count))
@@ -1265,10 +1555,10 @@
           (if (eq emit_checks 1)
             (then (let _o (call emit_buf_bounds src st pool out b_h i_h span_meta))))
           (let byte_sym (call pool_fresh st pool "byte" 0))
-          (let z0 (call pool_intern_str st pool "0"))
-          (let z255 (call pool_intern_str st pool "255"))
-          (let g1 (call pool_sexpr2 st pool ">=" byte_sym z0))
-          (let g2 (call pool_sexpr2 st pool "<=" byte_sym z255))
+          (let z0 (call pool_zero st pool))
+          (let z255 (call pool_u64_handle st pool 255))
+          (let g1 (call pool_int_cmp st pool 17 byte_sym z0))
+          (let g2 (call pool_int_cmp st pool 15 byte_sym z255))
           (let rng (call pool_sexpr2 st pool "and" g1 g2))
           (let _a (call asm_push st rng))
           (ret byte_sym)))
@@ -1289,15 +1579,15 @@
             (let arg_h (call encode_expr src ast node_count fn_tbl fn_count st pool out ha span_meta emit_checks))
             (if (and is_sleep (eq hg 0) (eq emit_checks 1))
               (then
-                (let zero_h (call pool_intern_str st pool "0"))
-                (let goal (call pool_sexpr2 st pool ">=" arg_h zero_h))
+                (let zero_h (call pool_zero st pool))
+                (let goal (call pool_int_cmp st pool 17 arg_h zero_h))
                 (let _o (call emit_obligation src st pool out "async_sleep_non_negative" span_meta goal))))
             (if (and is_chan_new (eq hg 0) (eq emit_checks 1))
               (then
-                (let one_h (call pool_intern_str st pool "1"))
-                (let max_h (call pool_intern_str st pool "1024"))
-                (let g1 (call pool_sexpr2 st pool ">=" arg_h one_h))
-                (let g2 (call pool_sexpr2 st pool "<=" arg_h max_h))
+                (let one_h (call pool_u64_handle st pool 1))
+                (let max_h (call pool_u64_handle st pool 1024))
+                (let g1 (call pool_int_cmp st pool 17 arg_h one_h))
+                (let g2 (call pool_int_cmp st pool 15 arg_h max_h))
                 (let goal (call pool_sexpr2 st pool "and" g1 g2))
                 (let _o (call emit_obligation src st pool out "chan_cap_range" span_meta goal))))
             (set ha (load ast (add 7 (mul ha 4))))
@@ -1321,19 +1611,26 @@
             (then
               (let fbs (call pool_fresh st pool "host_bytes" 0))
               (let flen_sym (call pool_fresh st pool "host_len" 0))
-              (let z0 (call pool_intern_str st pool "0"))
-              (let nonneg (call pool_sexpr2 st pool ">=" flen_sym z0))
+              (let z0 (call pool_zero st pool))
+              (let nonneg (call pool_int_cmp st pool 17 flen_sym z0))
               (let _a (call asm_push st nonneg))
+              (if (ne (load st ST_SMT_MODE) MODE_INT)
+                (then
+                  (let cap_h (call pool_u64_handle st pool MAX_ALLOC_BYTES))
+                  (let _ac (call asm_push st (call pool_int_cmp st pool 15 flen_sym cap_h)))))
               (let _b (call blen_set st fbs flen_sym))
               (ret fbs)))
           (if (or is_chan_new (and (eq op_len 8) (eq op_h 8233067290329266)))
             (then
               (let nv (call pool_fresh st pool "chan_nonneg" 0))
-              (let z0 (call pool_intern_str st pool "0"))
-              (let nonneg (call pool_sexpr2 st pool ">=" nv z0))
+              (let z0 (call pool_zero st pool))
+              (let nonneg (call pool_int_cmp st pool 17 nv z0))
               (let _a (call asm_push st nonneg))
+              (let _ir (call emit_i64_range_asm st pool nv))
               (ret nv)))
-          (ret (call pool_fresh st pool "host_ret" 0))))
+          (let hret (call pool_fresh st pool "host_ret" 0))
+          (let _hr (call emit_i64_range_asm st pool hret))
+          (ret hret)))
 
       ; (call callee args...) -> check callee `req`, assume callee `ens`
       (if (and (eq flen 4) (eq fh 1584928314783) (ge arg1 0) (lt arg1 node_count))
@@ -1483,22 +1780,47 @@
           (let tgt_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
           (ret (call enum_tag_of st pool tgt_h))))
 
-      ; Binary ops (including div/rem non-zero check)
+      ; Binary ops (including div/rem non-zero and Checked/BV64 overflow obligations)
       (let btag (call binop_smt_tag fh flen))
       (if (and (gt btag 0) (ge arg1 0) (lt arg1 node_count))
         (then
           (let arg2 (load ast (add 7 (mul arg1 4))))
           (let l_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
           (let r_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg2 span_meta emit_checks))
-          (if (and (eq emit_checks 1) (or (eq btag 4) (eq btag 5)))
+          (let ls (call sym_sort st pool l_h))
+          (let rs (call sym_sort st pool r_h))
+          (let smode (load st ST_SMT_MODE))
+          (if (and (eq emit_checks 1) (eq ls 0) (eq rs 0))
             (then
-              (let z0 (call pool_intern_str st pool "0"))
-              (let eq0 (call pool_sexpr2 st pool "=" r_h z0))
-              (let nz (call pool_sexpr1 st pool "not" eq0))
-              (let _o (call emit_obligation src st pool out "div_non_zero" span_meta nz))))
+              (if (or (eq btag 4) (eq btag 5))
+                (then
+                  (let z0 (call pool_zero st pool))
+                  (let eq0 (call pool_sexpr2 st pool "=" r_h z0))
+                  (let nz (call pool_sexpr1 st pool "not" eq0))
+                  (let _o (call emit_obligation src st pool out "div_non_zero" span_meta nz))))
+              (if (and (eq btag 4) (ne smode MODE_INT))
+                (then (let _do (call emit_div_overflow_check src st pool out "div_no_overflow" span_meta l_h r_h))))
+              (if (and (eq btag 5) (eq smode MODE_CHECKED))
+                (then (let _ro (call emit_div_overflow_check src st pool out "rem_no_overflow" span_meta l_h r_h))))
+              (if (eq smode MODE_CHECKED)
+                (then
+                  (if (eq btag 1)
+                    (then
+                      (let res1 (call pool_sexpr2 st pool "+" l_h r_h))
+                      (let _o1 (call emit_overflow_check src st pool out "add_no_overflow" span_meta res1))))
+                  (if (eq btag 2)
+                    (then
+                      (let res2 (call pool_sexpr2 st pool "-" l_h r_h))
+                      (let _o2 (call emit_overflow_check src st pool out "sub_no_overflow" span_meta res2))))
+                  (if (eq btag 3)
+                    (then
+                      (let res3 (call pool_sexpr2 st pool "*" l_h r_h))
+                      (let _o3 (call emit_overflow_check src st pool out "mul_no_overflow" span_meta res3))))))))
           (ret (call encode_binop_tag st pool btag l_h r_h))))
 
-      (ret (call pool_fresh st pool "host_ret" 0))))
+      (let fbr (call pool_fresh st pool "host_ret" 0))
+      (let _fbr (call emit_i64_range_asm st pool fbr))
+      (ret fbr)))
 
   ; Encodes `(call callee args...)`, verifying callee preconditions and assuming callee postconditions.
   (fn encode_call
@@ -1546,6 +1868,8 @@
           (set ret_sort (band packed_ret 255))
           (set ret_enum (sub (shr_u packed_ret 8) 1))))
       (let ret_sym (call pool_fresh st pool "call" ret_sort))
+      (if (eq ret_sort 0)
+        (then (let _cr (call emit_i64_range_asm st pool ret_sym))))
       (if (ge ret_enum 0)
         (then (let _ie (call init_enum_sym st pool ret_sym ret_enum))))
 
@@ -1697,6 +2021,8 @@
                 (let old_sym (call env_get st nh nlen))
                 (let vsort (call sym_sort st pool old_sym))
                 (let sym (call pool_fresh st pool "loop" vsort))
+                (if (eq vsort 0)
+                  (then (let _lr (call emit_i64_range_asm st pool sym))))
                 (let _e (call env_set st nh nlen sym))))
             ; (set_field target field v)
             (if (and (eq klen 9) (eq kh 5358948269888168) (ge a1 0) (lt a1 node_count))
@@ -1715,6 +2041,8 @@
                         (let fh2 (call hash_slice src (shr_u fspan 32) flen2))
                         (let fsort (call struct_field_sort st fh2))
                         (let fsym (call pool_fresh st pool "loop_fld" fsort))
+                        (if (eq fsort 0)
+                          (then (let _fr (call emit_i64_range_asm st pool fsym))))
                         (let _fs (call fld_set st tgt_h fh2 fsym))))))))
             ; (if cond (then ...) [(else ...)])
             (if (and (eq klen 5) (eq kh 207628554371996) (ge a1 0) (lt a1 node_count))
@@ -2797,6 +3125,7 @@
       (store st 9 0)
       (store st 10 0)
       (store st 12 0)
+      (store st ST_REAL_COUNT 0)
 
       ; Pass 1: declare parameters, witness symbols, and buf/bytes `len >= 0` assumptions
       (let_mut body_first -1)
@@ -2834,6 +3163,8 @@
                           (let nh (call hash_slice src nstart nlen))
                           (let_mut sort_id 0)
                           (let_mut is_buf 0)
+                          (let_mut is_i64 0)
+                          (let_mut is_i32 0)
                           (let_mut enum_idx -1)
                           (if (and (ge ty_id 0) (lt ty_id node_count))
                             (then
@@ -2842,8 +3173,10 @@
                               (let th (call hash_slice src (shr_u tspan 32) tlen))
                               (set sort_id (call sort_of_type th tlen))
                               (set enum_idx (call lookup_enum st th tlen))
-                              (if (or (and (eq tlen 3) (eq th 12098674878)) (and (eq tlen 5) (eq th 207625368827322)))
-                                (then (set is_buf 1)))))
+                              (if (and (eq tlen 3) (eq th 12098786702)) (then (set is_i64 1)))
+                              (if (and (eq tlen 3) (eq th 12098786307)) (then (set is_i32 1)))
+                              (if (and (eq tlen 3) (eq th 12098674878)) (then (set is_buf 1)))
+                              (if (and (eq tlen 5) (eq th 207625368827322)) (then (set is_buf 2)))))
 
                           ; Build `p_<sanitized>` and display `<name>` in pool
                           (let u0 (load st 0))
@@ -2881,8 +3214,12 @@
                           (let _e (call env_set st nh nlen smt_h))
                           (if (ge enum_idx 0)
                             (then (let _ie (call init_enum_sym st pool smt_h enum_idx))))
+                          (if (eq is_i64 1)
+                            (then (let _ir64 (call emit_i64_range_asm st pool smt_h))))
+                          (if (eq is_i32 1)
+                            (then (let _ir32 (call emit_i32_range_asm st pool smt_h))))
 
-                          (if (eq is_buf 1)
+                          (if (gt is_buf 0)
                             (then
                               (let lu0 (load st 0))
                               (let _la (call pool_append_str st pool "len("))
@@ -2913,9 +3250,14 @@
                                   (store st wb2 luser_h)
                                   (store st (add wb2 1) lsmt_h)
                                   (store st 4 (add wc2 1))))
-                              (let z0 (call pool_intern_str st pool "0"))
-                              (let ge0 (call pool_sexpr2 st pool ">=" lsmt_h z0))
+                              (let z0 (call pool_zero st pool))
+                              (let ge0 (call pool_int_cmp st pool 17 lsmt_h z0))
                               (let _a (call asm_push st ge0))
+                              (if (ne (load st ST_SMT_MODE) MODE_INT)
+                                (then
+                                  (let bcap (select (eq is_buf 1) MAX_ALLOC_WORDS MAX_ALLOC_BYTES))
+                                  (let cap_h (call pool_u64_handle st pool bcap))
+                                  (let _ac (call asm_push st (call pool_int_cmp st pool 15 lsmt_h cap_h)))))
                               (let _bl (call blen_set st smt_h lsmt_h))))))))
                   (set pn pnext)
                   (set pg (add pg 1)))))
@@ -2949,11 +3291,21 @@
       (let _wb (call walk_block src ast node_count fn_tbl fn_count st pool out body_first))
       (ret 0)))
 
-  ; Top-level Stage-2B self-hosted SMT-LIB2 VC generator.
+  ; Top-level Stage-2B self-hosted SMT-LIB2 VC generator (default unbounded Int mode).
   ; Consumes `(src: bytes, ast: buf)` and returns UTF-8 `;@@QUERY ...` delimited SMT-LIB2 scripts.
   (fn generate_vcs
     (params (ref src bytes) (ref ast buf))
     (eff alloc)
+    (ret bytes)
+    (body
+      (ret (call generate_vcs_mode src ast MODE_INT))))
+
+  ; Mode-parameterized SMT-LIB2 VC generator (`mode`: 0=Int, 1=Checked 64-bit overflow, 2=BitVec 64).
+  (fn generate_vcs_mode
+    (params (ref src bytes) (ref ast buf) (val mode i64))
+    (eff alloc)
+    (req (and (ge mode 0) (le mode 2)))
+    (ens (ge (len result) 0))
     (ret bytes)
     (body
       (let ast_len (len ast))
@@ -2981,6 +3333,8 @@
       (store st 15 0)
       (store st ST_TOTAL_VARIANTS 0)
       (store st ST_CONST_COUNT 0)
+      (store st ST_SMT_MODE mode)
+      (store st ST_REAL_COUNT 0)
 
       ; Pass 0: collect `(struct ...)`, `(enum ...)`, and `(const ...)` definitions and count `(fn ...)` items
       (let_mut fn_count 0)

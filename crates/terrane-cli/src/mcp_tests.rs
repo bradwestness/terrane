@@ -211,3 +211,54 @@ fn mcp_prove_returns_is_error_when_static_check_fails() {
         "expected CheckReport details in error message, got: {err_msg}"
     );
 }
+
+#[test]
+fn mcp_prove_supports_smt_mode_int_checked_bv64_and_rejects_invalid() {
+    let mut state = OracleState::new();
+    let src = "(module arith
+      (fn ring_add_sub
+        (params (val a i64) (val b i64))
+        (eff)
+        (ens (eq result a))
+        (ret i64)
+        (body (ret (sub (add a b) b)))))";
+    let (_, put_err) = call_tool(
+        &mut state,
+        1,
+        "terrane_graph_put",
+        &json!({ "source": src }),
+    );
+    assert!(!put_err);
+
+    let (int_rep, int_err) = call_tool(
+        &mut state,
+        2,
+        "terrane_prove",
+        &json!({ "smt_mode": "int" }),
+    );
+    assert!(!int_err && int_rep["all_proved"] == true, "{int_rep}");
+
+    let (chk_rep, chk_err) = call_tool(
+        &mut state,
+        3,
+        "terrane_prove",
+        &json!({ "smt_mode": "checked" }),
+    );
+    assert!(!chk_err && chk_rep["all_proved"] == false, "{chk_rep}");
+
+    let (bv_rep, bv_err) = call_tool(
+        &mut state,
+        4,
+        "terrane_prove",
+        &json!({ "smt_mode": "bv64" }),
+    );
+    assert!(!bv_err && bv_rep["all_proved"] == true, "{bv_rep}");
+
+    let (_, bad_err) = call_tool(
+        &mut state,
+        5,
+        "terrane_prove",
+        &json!({ "smt_mode": "bogus" }),
+    );
+    assert!(bad_err, "invalid smt_mode must return isError=true");
+}

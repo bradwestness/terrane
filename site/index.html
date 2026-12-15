@@ -96,7 +96,7 @@
         </p>
 
         <div class="pill-row">
-          <span class="pill"><strong>10 / 10</strong> self-hosted passes in <code>.wasm</code> (<strong>197 KB</strong>)</span>
+          <span class="pill"><strong>10 / 10</strong> self-hosted passes in <code>.wasm</code> (<strong>203 KB</strong>)</span>
           <span class="pill"><strong>5,000+</strong> Z3 formal proofs</span>
           <span class="pill"><strong>41</strong> verified modules &amp; <strong>12</strong> plates</span>
           <span class="pill"><strong>Stage 2 == Stage 3</strong> bit-exact fixed point</span>
@@ -630,7 +630,7 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
           <h2>Five Pillars of Agentic Coding Confidence</h2>
           <p class="section-lead">
             Terrane is already <strong>self-hosted end to end</strong> (all <strong>10 / 10</strong> compiler, spec, linking,
-            docgen, and oracle passes run from <code>197 KB</code> of bit-exact <code>Stage 2 == Stage 3</code> fixed-point
+            docgen, and oracle passes run from <code>203 KB</code> of bit-exact <code>Stage 2 == Stage 3</code> fixed-point
             <code>.wasm</code> seeds). Rather than burning tokens on human or LLM code-review loops, Terrane closes every
             remaining soundness and specification gap mechanically:
           </p>
@@ -656,8 +656,8 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
             <tr>
               <td>2</td>
               <td><strong>Overflow &amp; <code>(_ BitVec 64)</code> Proof Mode</strong></td>
-              <td>Closes the Z3 mathematical-<code>Int</code> vs Wasm 64-bit wrapping-<code>i64</code> gap by proving arithmetic and allocation overflow freedom statically.</td>
-              <td><span class="status-planned">Next</span></td>
+              <td>Three SMT proof modes in <code>smt_vcgen.wasm</code> (<code>int</code>, <code>checked</code> 64-bit overflow + 64 MiB alloc obligations, and pure <code>(_ BitVec 64)</code> exact Wasm wrapping/truncating division/masked shifts), wired via <code>--overflow</code>/<code>--smt-mode</code>, MCP, <code>.trn.md</code> <code>- Overflow:</code>, and monotonic <code>_policy.trn.md</code> ceilings.</td>
+              <td><span class="status-shipped">Live</span></td>
             </tr>
             <tr>
               <td>3</td>

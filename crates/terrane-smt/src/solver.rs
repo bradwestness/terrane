@@ -166,5 +166,17 @@ fn normalize_smt_value(raw: &str) -> String {
     if let Some(inner) = s.strip_prefix("(- ").and_then(|v| v.strip_suffix(')')) {
         return format!("-{}", inner.trim());
     }
+    if let Some(hex) = s.strip_prefix("#x")
+        && hex.len() == 16
+        && let Ok(bits) = u64::from_str_radix(hex, 16)
+    {
+        return i64::from_ne_bytes(bits.to_ne_bytes()).to_string();
+    }
+    if let Some(bin) = s.strip_prefix("#b")
+        && bin.len() == 64
+        && let Ok(bits) = u64::from_str_radix(bin, 2)
+    {
+        return i64::from_ne_bytes(bits.to_ne_bytes()).to_string();
+    }
     s.to_owned()
 }

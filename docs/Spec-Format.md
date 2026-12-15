@@ -49,7 +49,7 @@ Key readability conveniences in `.trn.md`:
 - `Only: alloc` (or `Only: none`, or `Only: async, clock, io, rng`) automatically allows listed capabilities (`alloc`, `io`, `clock`, `rng`, `async`) and denies everything else.
 - Type aliases: `int` (`i64`) and `float` (`f64`) alongside `i32`/`i64`/`f64`/`bool`/`unit`/`buf`.
 - Chained comparisons (`0 <= a <= max`), struct field access (`v.count`, `len(v.data)`), and return shorthand (`Returns >= 0` → `result >= 0`).
-- Human byte units (`B`, `KB`, `MB`) and comma/underscore-formatted numbers (`60,000`).
+- Human byte units (`B`, `KB`, `MB`) and comma/underscore-formatted numbers (`60,000`), plus optional `- Overflow: checked | bv64 | int` under `## Limits` (enforced monotonically across `_policy.trn.md` ceilings).
 - Standard Markdown tables under `#### Examples` and readable ranges (`0..=1024` or `from 0 to 1024`) under `#### Fuzz`.
 
 ### Generating Rustdoc-Style API Docs (`terrane doc`)

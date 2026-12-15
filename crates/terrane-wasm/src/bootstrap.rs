@@ -14,7 +14,9 @@ use crate::self_host_link::{
 };
 use crate::self_host_orch::SelfHostPipeline;
 use crate::self_host_parse::{ParseRunOutput, parse_sexprs_with_wasm};
-use crate::self_host_smt::{SelfHostVcOutput, generate_vcs_with_wasm};
+use crate::self_host_smt::{
+    SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
+};
 use crate::self_host_spec::{SelfHostSpecError, SelfHostSpecOutput, parse_markdown_spec_with_wasm};
 use std::collections::BTreeSet;
 use terrane_ir::sexpr::SExprError;
@@ -312,7 +314,7 @@ pub fn check_module_self_hosted(module: &Module) -> Result<SelfHostCheckOutput, 
     check_source_self_hosted(&source)
 }
 
-/// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` using the embedded `smt_vcgen.wasm`.
+/// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` using the embedded `smt_vcgen.wasm` (default `Int` mode).
 pub fn generate_vcs_for_source(source: &str) -> Result<SelfHostVcOutput, RuntimeError> {
     generate_vcs_with_wasm(
         BOOTSTRAP_LEXER_WASM,
@@ -322,10 +324,32 @@ pub fn generate_vcs_for_source(source: &str) -> Result<SelfHostVcOutput, Runtime
     )
 }
 
-/// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle via `smt_vcgen.wasm`.
+/// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` under the requested [`SmtMode`].
+pub fn generate_vcs_for_source_mode(
+    source: &str,
+    mode: SmtMode,
+) -> Result<SelfHostVcOutput, RuntimeError> {
+    generate_vcs_with_wasm_mode(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_VCGEN_WASM,
+        source,
+        mode,
+    )
+}
+
+/// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle via `smt_vcgen.wasm` (default `Int` mode).
 pub fn generate_vcs_for_module(module: &Module) -> Result<SelfHostVcOutput, RuntimeError> {
+    generate_vcs_for_module_mode(module, SmtMode::Int)
+}
+
+/// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle under the requested [`SmtMode`].
+pub fn generate_vcs_for_module_mode(
+    module: &Module,
+    mode: SmtMode,
+) -> Result<SelfHostVcOutput, RuntimeError> {
     let source = format_module(module);
-    generate_vcs_for_source(&source)
+    generate_vcs_for_source_mode(&source, mode)
 }
 
 /// Compiles `module` into a validated `.wasm` binary using Terrane's embedded self-hosted

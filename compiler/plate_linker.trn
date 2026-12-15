@@ -4,6 +4,8 @@
 (module compiler/plate_linker
   (const CAP_MASK_16 i64 65535)
   (const CAP_HAS_ALLOWLIST i64 1)
+  (const SMT_MODE_MASK i64 3)
+  (const SMT_EXPLICIT_BIT i64 34359738368)
 
   ; Policy violation mask bits (`apply_policy_ceiling` out[0])
   (const VIOL_CAP_DENIED i64 1)
@@ -11,6 +13,7 @@
   (const VIOL_MAX_WASM i64 4)
   (const VIOL_MAX_ARENA i64 8)
   (const VIOL_MAX_FUEL i64 16)
+  (const VIOL_SMT_MODE i64 32)
 
   ; Tree-shaker status codes (`tree_shake_graph` out[0])
   (const STATUS_OK i64 0)
@@ -109,11 +112,31 @@
               (set eff_allow p_allow)))))
       (let keep_mask (band (bxor CAP_MASK_16 eff_deny) CAP_MASK_16))
       (set eff_allow (band eff_allow keep_mask))
-      (let eff_flags (bor (select eff_has_allow CAP_HAS_ALLOWLIST 0)
-                          (bor (shl eff_allow 1) (shl eff_deny 17))))
 
-      ; 3. Tighten resource budgets monotonically (wasm, arena, fuel).
+      ; 3. Tighten resource budgets monotonically (wasm, arena, fuel) & SMT overflow mode.
       (let_mut bad_budgets 0)
+      (let p_smt_mode (band (shr_u p_flags 33) SMT_MODE_MASK))
+      (let c_smt_mode (band (shr_u c_flags 33) SMT_MODE_MASK))
+      (let c_smt_exp (ne (band (shr_u c_flags 35) 1) 0))
+      (let_mut eff_smt_mode c_smt_mode)
+      (let_mut eff_smt_exp c_smt_exp)
+      (if (ne p_smt_mode 0)
+        (then
+          (if (not c_smt_exp)
+            (then
+              (set eff_smt_mode p_smt_mode)
+              (set eff_smt_exp true))
+            (else
+              (if (ne c_smt_mode p_smt_mode)
+                (then
+                  (set v_mask (bor v_mask VIOL_SMT_MODE))
+                  (set v_cnt (add v_cnt 1))
+                  (set bad_budgets (bor bad_budgets 8))
+                  (set eff_smt_mode p_smt_mode)
+                  (set eff_smt_exp true)))))))
+      (let smt_bits (bor (shl eff_smt_mode 33) (select eff_smt_exp SMT_EXPLICIT_BIT 0)))
+      (let eff_flags (bor (select eff_has_allow CAP_HAS_ALLOWLIST 0)
+                          (bor (shl eff_allow 1) (bor (shl eff_deny 17) smt_bits))))
       (let p_wasm (load policy_hdr 5))
       (let c_wasm (load child_hdr 5))
       (let_mut eff_wasm c_wasm)

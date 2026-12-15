@@ -76,7 +76,11 @@ pub(crate) fn pack_cap_flags(policy: &CapabilityPolicy) -> i64 {
 
 fn spec_to_linker_header(spec: &Spec) -> [i64; 16] {
     let mut hdr = [0i64; 16];
-    hdr[4] = pack_cap_flags(&spec.capabilities);
+    let smt_bits = match spec.budget.smt_mode {
+        Some(mode) => (mode.as_i64() << 33) | (1i64 << 35),
+        None => 0,
+    };
+    hdr[4] = pack_cap_flags(&spec.capabilities) | smt_bits;
     hdr[5] = spec
         .budget
         .max_wasm_bytes
@@ -146,6 +150,13 @@ pub fn apply_policy_ceiling(
             "spec max_fuel ({c_max}) exceeds ancestor policy '{policy_label}' ceiling ({p_max})"
         )));
     }
+    if (res.offending_budget_mask & 8) != 0
+        && let (Some(c_mode), Some(p_mode)) = (child.budget.smt_mode, policy.budget.smt_mode)
+    {
+        violations.push(policy_failure(format!(
+            "spec overflow mode '{c_mode}' conflicts with or weakens ancestor policy '{policy_label}' mode '{p_mode}'"
+        )));
+    }
 
     effective.capabilities.has_allowlist = res.effective_has_allowlist;
     effective.capabilities.allow = mask_to_effects(res.effective_allow_mask);
@@ -153,6 +164,9 @@ pub fn apply_policy_ceiling(
     effective.budget.max_wasm_bytes = res.effective_max_wasm_bytes;
     effective.budget.max_arena_bytes = res.effective_max_arena_bytes;
     effective.budget.max_fuel = res.effective_max_fuel;
+    effective.budget.smt_mode = res
+        .effective_smt_mode_explicit
+        .then_some(res.effective_smt_mode);
 
     (effective, violations)
 }
