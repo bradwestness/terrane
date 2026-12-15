@@ -27,9 +27,9 @@ fn build_stage2_pipeline() -> SelfHostPipeline {
         let src = fs::read_to_string(repo_file(rel)).expect("read s1 pass");
         emit_wasm(&parse_module(&src).expect("parse s1")).expect("emit s1")
     };
-    let s1_lex = emit_s1(".trn/compiler/sexpr_lexer.trn");
-    let s1_par = emit_s1(".trn/compiler/sexpr_parser.trn");
-    let s1_emit = emit_s1(".trn/compiler/wasm_emit.trn");
+    let s1_lex = emit_s1("plates/compiler/.trn/sexpr_lexer.trn");
+    let s1_par = emit_s1("plates/compiler/.trn/sexpr_parser.trn");
+    let s1_emit = emit_s1("plates/compiler/.trn/wasm_emit.trn");
 
     let emit_s2 = |rel: &str| {
         let src = fs::read_to_string(repo_file(rel)).expect("read s2 pass");
@@ -39,14 +39,14 @@ fn build_stage2_pipeline() -> SelfHostPipeline {
     };
 
     SelfHostPipeline {
-        lexer_wasm: emit_s2(".trn/compiler/sexpr_lexer.trn"),
-        parser_wasm: emit_s2(".trn/compiler/sexpr_parser.trn"),
-        checker_wasm: emit_s2(".trn/compiler/ir_checker.trn"),
-        vcgen_wasm: emit_s2(".trn/compiler/smt_vcgen.trn"),
-        emitter_wasm: emit_s2(".trn/compiler/wasm_emit.trn"),
-        spec_parser_wasm: emit_s2(".trn/compiler/spec_parser.trn"),
-        plate_linker_wasm: emit_s2(".trn/compiler/plate_linker.trn"),
-        orchestrator_wasm: emit_s2(".trn/compiler/orchestrator.trn"),
+        lexer_wasm: emit_s2("plates/compiler/.trn/sexpr_lexer.trn"),
+        parser_wasm: emit_s2("plates/compiler/.trn/sexpr_parser.trn"),
+        checker_wasm: emit_s2("plates/compiler/.trn/ir_checker.trn"),
+        vcgen_wasm: emit_s2("plates/compiler/.trn/smt_vcgen.trn"),
+        emitter_wasm: emit_s2("plates/compiler/.trn/wasm_emit.trn"),
+        spec_parser_wasm: emit_s2("plates/compiler/.trn/spec_parser.trn"),
+        plate_linker_wasm: emit_s2("plates/compiler/.trn/plate_linker.trn"),
+        orchestrator_wasm: emit_s2("plates/compiler/.trn/orchestrator.trn"),
     }
 }
 
@@ -65,47 +65,47 @@ fn self_hosted_stage2_pipeline_verifies_examples_and_itself_zero_rust() {
     let cases: [(&str, &str, bool); 9] = [
         (
             "plates/examples/ring_math.trn.md",
-            ".trn/examples/ring_math.trn",
+            "plates/examples/.trn/ring_math.trn",
             false,
         ),
         (
             "plates/examples/arena_sum.trn.md",
-            ".trn/examples/arena_sum.trn",
+            "plates/examples/.trn/arena_sum.trn",
             false,
         ),
         (
             "plates/examples/caesar_cipher.trn.md",
-            ".trn/examples/caesar_cipher.trn",
+            "plates/examples/.trn/caesar_cipher.trn",
             false,
         ),
         (
             "plates/examples/hello_world.trn.md",
-            ".trn/examples/hello_world.trn",
+            "plates/examples/.trn/hello_world.trn",
             false,
         ),
         (
             "plates/examples/geometry.trn.md",
-            ".trn/examples/geometry.trn",
+            "plates/examples/.trn/geometry.trn",
             false,
         ),
         (
             "plates/examples/order_fsm.trn.md",
-            ".trn/examples/order_fsm.trn",
+            "plates/examples/.trn/order_fsm.trn",
             false,
         ),
         (
             "plates/examples/async_hedged_fetch.trn.md",
-            ".trn/examples/async_hedged_fetch.trn",
+            "plates/examples/.trn/async_hedged_fetch.trn",
             false,
         ),
         (
             "plates/compiler/sexpr_lexer.trn.md",
-            ".trn/compiler/sexpr_lexer.trn",
+            "plates/compiler/.trn/sexpr_lexer.trn",
             true,
         ),
         (
             "plates/compiler/orchestrator.trn.md",
-            ".trn/compiler/orchestrator.trn",
+            "plates/compiler/.trn/orchestrator.trn",
             true,
         ),
     ];

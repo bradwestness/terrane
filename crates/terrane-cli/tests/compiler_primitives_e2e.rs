@@ -18,7 +18,8 @@ fn repo_file(rel: &str) -> PathBuf {
 
 #[test]
 fn byte_scan_example_proves_with_z3_and_bridges_bytes_across_wasm() {
-    let mod_src = fs::read_to_string(repo_file(".trn/examples/byte_scan.trn")).expect("read trn");
+    let mod_src =
+        fs::read_to_string(repo_file("plates/examples/.trn/byte_scan.trn")).expect("read trn");
     let spec_src = fs::read_to_string(repo_file("plates/examples/byte_scan.trn.md"))
         .expect("read .trn.md spec");
 

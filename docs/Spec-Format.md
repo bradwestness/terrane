@@ -117,8 +117,8 @@ Yvar gjb.
 
 ### Case: external fixture
 - `shift`: `0`
-- `src`: `@file(".trn/examples/hello_world.trn")`
-- `returns`: `@file(".trn/examples/hello_world.trn")`
+- `src`: `@file("examples/.trn/hello_world.trn")`
+- `returns`: `@file("examples/.trn/hello_world.trn")`
 ````
 
 ---
@@ -238,7 +238,7 @@ Large repositories can organize specs into nested directories using slash-separa
 - Fuel: <= 10,000
 ```
 
-When you run `terrane verify <plates-dir>` (for example, `terrane verify plates/compiler`, or simply `terrane verify` for the whole `plates/` tree), Terrane maps `plates/` to `.trn/` automatically, composes every ancestor `_plate.trn.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
+When you run `terrane verify <plates-dir>` (for example, `terrane verify plates/compiler`, or simply `terrane verify` for the whole `plates/` tree or a single-Plate root repo), Terrane resolves each spec's local `.trn/<name>.trn` implementation automatically, composes every ancestor `_plate.trn.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
 
 ## Exporting `.wit`
 

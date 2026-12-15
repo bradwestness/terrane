@@ -18,21 +18,21 @@ cargo test --workspace
 ### 1. Static Type, Ownership & Capability Check
 
 ```bash
-cargo run -- check .trn/examples/ring_math.trn
-cargo run -- check .trn/examples/ring_math.trn --json
+cargo run -- check plates/examples/.trn/ring_math.trn
+cargo run -- check plates/examples/.trn/ring_math.trn --json
 ```
 
 ### 2. Formal SMT Verification with Z3
 
 ```bash
-cargo run -- prove .trn/examples/arena_sum.trn
+cargo run -- prove plates/examples/.trn/arena_sum.trn
 ```
 
 Proves `alloc >= 0`, loop invariant entry & preservation, static `load`/`store` buffer bounds (`0 <= idx < len`), and function postconditions.
 
 ### 3. Verify Against a Human `.trn.md` Boundary
 
-Terrane uses a **convention-over-configuration `plates/` + `.trn/`** layout: human specs live in `plates/<path>.trn.md`, and checked-in agent implementations mirror them in `.trn/<path>.trn`. You can pass just the spec file, a directory, or no arguments at all:
+Terrane uses **standalone Plates with local `.trn/` folders**: each Plate holds its human `.trn.md` specs and `_plate.trn.md` manifest at the top level, with checked-in verified agent implementations hidden in `<plate>/.trn/<name>.trn`. You can pass just the spec file, a Plate directory, or no arguments at all:
 
 ```bash
 cargo run -- verify plates/examples/ring_math.trn.md
@@ -52,29 +52,29 @@ cargo run -- wit plates/examples/arena_sum.trn.md
 ### 5. Inspect the BLAKE3 Content-Addressed Graph
 
 ```bash
-cargo run -- graph .trn/examples/ring_math.trn
+cargo run -- graph plates/examples/.trn/ring_math.trn
 ```
 
 ### 6. Emit `.wasm` or Cranelift AOT (`.cwasm`) & Run Deterministically
 
 ```bash
-cargo run -- emit .trn/examples/arena_sum.trn -o /tmp/arena_sum.wasm
-cargo run -- emit .trn/examples/arena_sum.trn -o /tmp/arena_sum.cwasm --aot
-cargo run -- run .trn/examples/hello_world.trn --fn greet --args 3
-cargo run -- run .trn/examples/arena_sum.trn --fn fill_and_sum --args 10
-cargo run -- run .trn/examples/effect_logger.trn --fn emit_sample --args 3 --seed 42
+cargo run -- emit plates/examples/.trn/arena_sum.trn -o /tmp/arena_sum.wasm
+cargo run -- emit plates/examples/.trn/arena_sum.trn -o /tmp/arena_sum.cwasm --aot
+cargo run -- run plates/examples/.trn/hello_world.trn --fn greet --args 3
+cargo run -- run plates/examples/.trn/arena_sum.trn --fn fill_and_sum --args 10
+cargo run -- run plates/examples/.trn/effect_logger.trn --fn emit_sample --args 3 --seed 42
 ```
 
 ### 7. Run the 11-Pass Self-Hosted WebAssembly Compiler & Bootstrap Pipeline
 
 ```bash
-cargo run -- lex .trn/compiler/sexpr_lexer.trn
-cargo run -- parse .trn/compiler/sexpr_parser.trn
-cargo run -- check .trn/compiler/ir_checker.trn
-cargo run -- prove .trn/compiler/smt_vcgen.trn
-cargo run -- emit .trn/examples/hello_world.trn -o /tmp/hello.wasm
+cargo run -- lex plates/compiler/.trn/sexpr_lexer.trn
+cargo run -- parse plates/compiler/.trn/sexpr_parser.trn
+cargo run -- check plates/compiler/.trn/ir_checker.trn
+cargo run -- prove plates/compiler/.trn/smt_vcgen.trn
+cargo run -- emit plates/examples/.trn/hello_world.trn -o /tmp/hello.wasm
 cargo run -- verify plates/compiler
 cargo run --release -- bootstrap --check
 ```
 
-Verifies all 11 self-hosted compiler passes under `plates/compiler/_plate.trn.md` and confirms bit-exact `Stage 2 == Stage 3` self-compilation fixed-point convergence across every embedded seed in `.trn/compiler/bootstrap/`.
+Verifies all 11 self-hosted compiler passes under `plates/compiler/_plate.trn.md` and confirms bit-exact `Stage 2 == Stage 3` self-compilation fixed-point convergence across every embedded seed in `plates/compiler/.trn/bootstrap/`.

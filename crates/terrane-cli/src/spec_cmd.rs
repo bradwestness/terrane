@@ -2,11 +2,12 @@
 
 use anyhow::{Context, Result, bail};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use terrane_ir::{GraphStore, Module};
 use terrane_smt::Z3Config;
 use terrane_spec::{
-    VerifyConfig, generate_api_docs, parse_spec, verify_directory, verify_module_against_spec,
+    PLATE_FILENAME, VerifyConfig, generate_api_docs, parse_spec, resolve_spec_module_path,
+    verify_directory, verify_module_against_spec,
 };
 use terrane_wasm::{SmtMode, export_wit_self_hosted, parse_module};
 
@@ -16,41 +17,31 @@ fn load_module(path: &Path) -> Result<Module> {
     parse_module(&src).map_err(anyhow::Error::from)
 }
 
-/// Resolves the companion `.trn` file or directory for a `plates/` spec path by convention:
-/// `plates/<rel>.trn.md` -> `.trn/<rel>.trn`, `plates/<dir>` -> `.trn/<dir>`.
-pub(crate) fn resolve_trn_companion(spec: &Path) -> PathBuf {
-    let comps: Vec<Component<'_>> = spec.components().collect();
-    if let Some(plates_idx) = comps
-        .iter()
-        .rposition(|c| matches!(c, Component::Normal(os) if os.to_str() == Some("plates")))
-    {
-        let mut out = PathBuf::new();
-        for (idx, comp) in comps.iter().enumerate() {
-            if idx == plates_idx {
-                out.push(".trn");
-            } else {
-                out.push(comp.as_os_str());
-            }
-        }
-        return replace_trn_md_ext(out);
+/// Auto-detects the default plates root: `plates` in a multi-plate workspace, or `.` in a
+/// standalone single-plate repository whose root contains `_plate.trn.md`.
+pub(crate) fn default_plates_root() -> PathBuf {
+    let plates = PathBuf::from("plates");
+    if plates.is_dir() {
+        return plates;
     }
+    if Path::new(PLATE_FILENAME).is_file() {
+        return PathBuf::from(".");
+    }
+    plates
+}
+
+/// Resolves the companion `.trn` file or single-root plate directory for a spec path:
+/// `<dir>/<name>.trn.md` -> `<dir>/.trn/<name>.trn` (with sibling `<dir>/<name>.trn` fallback),
+/// and directories resolve to themselves (`plates/std` -> `plates/std`).
+pub(crate) fn resolve_trn_companion(spec: &Path) -> PathBuf {
     if spec
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.ends_with(".trn.md"))
     {
-        return replace_trn_md_ext(spec.to_path_buf());
+        return resolve_spec_module_path(spec);
     }
-    PathBuf::from(".trn")
-}
-
-fn replace_trn_md_ext(mut path: PathBuf) -> PathBuf {
-    if let Some(name) = path.file_name().and_then(|n| n.to_str())
-        && let Some(stem) = name.strip_suffix(".trn.md")
-    {
-        path.set_file_name(format!("{stem}.trn"));
-    }
-    path
+    spec.to_path_buf()
 }
 
 pub(crate) fn cmd_graph(file: &Path, json: bool) -> Result<()> {
@@ -227,26 +218,26 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn resolve_trn_companion_maps_plates_tree_to_dot_trn() {
+    fn resolve_trn_companion_maps_standalone_plates() {
         assert_eq!(
             resolve_trn_companion(Path::new("plates")),
-            Path::new(".trn")
+            Path::new("plates")
         );
         assert_eq!(
             resolve_trn_companion(Path::new("plates/std")),
-            Path::new(".trn/std")
+            Path::new("plates/std")
         );
         assert_eq!(
             resolve_trn_companion(Path::new("plates/examples/arena_sum.trn.md")),
-            Path::new(".trn/examples/arena_sum.trn")
+            Path::new("plates/examples/.trn/arena_sum.trn")
         );
         assert_eq!(
             resolve_trn_companion(Path::new("/repo/plates/compiler/ir_checker.trn.md")),
-            Path::new("/repo/.trn/compiler/ir_checker.trn")
+            Path::new("/repo/plates/compiler/.trn/ir_checker.trn")
         );
         assert_eq!(
             resolve_trn_companion(Path::new("custom/foo.trn.md")),
-            Path::new("custom/foo.trn")
+            Path::new("custom/.trn/foo.trn")
         );
     }
 }

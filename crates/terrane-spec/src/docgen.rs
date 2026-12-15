@@ -3,7 +3,7 @@
 //! `plate_linker.wasm`, and `doc_emit.wasm` (zero Stage-0 Rust `Spec` hydration or TLV re-encoding).
 
 use crate::ast::CapabilityPolicy;
-use crate::plate::{PLATE_FILENAME, PlateManifest, parse_plate_manifest};
+use crate::plate::{PLATE_FILENAME, PlateManifest, TRN_DIR_NAME, parse_plate_manifest};
 use crate::policy::mask_to_effects;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -231,7 +231,9 @@ fn collect_doc_inputs(
             .map_err(|e| format!("failed to inspect '{}': {e}", entry.path().display()))?;
         let path = entry.path();
         if ft.is_dir() {
-            collect_doc_inputs(&path, spec_paths, plate_paths, policies_by_dir)?;
+            if path.file_name().and_then(|n| n.to_str()) != Some(TRN_DIR_NAME) {
+                collect_doc_inputs(&path, spec_paths, plate_paths, policies_by_dir)?;
+            }
             continue;
         }
         if ft.is_symlink() {

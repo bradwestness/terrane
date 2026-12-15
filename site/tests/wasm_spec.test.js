@@ -22,7 +22,10 @@ function assertEquals(actual, expected, msg = "") {
 
 async function loadBootstrapMod(name) {
   const bytes = await Deno.readFile(
-    new URL(`../../.trn/compiler/bootstrap/${name}.wasm`, import.meta.url),
+    new URL(
+      `../../plates/compiler/.trn/bootstrap/${name}.wasm`,
+      import.meta.url,
+    ),
   );
   return await compileWasm(bytes);
 }
@@ -100,26 +103,34 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
 
   const compilerPolicy = await readRepoFile("plates/compiler/_plate.trn.md");
   const pairs = [
-    ["plates/examples/order_fsm.trn.md", ".trn/examples/order_fsm.trn", null],
+    [
+      "plates/examples/order_fsm.trn.md",
+      "plates/examples/.trn/order_fsm.trn",
+      null,
+    ],
     [
       "plates/examples/async_hedged_fetch.trn.md",
-      ".trn/examples/async_hedged_fetch.trn",
+      "plates/examples/.trn/async_hedged_fetch.trn",
       null,
     ],
     [
       "plates/examples/caesar_cipher.trn.md",
-      ".trn/examples/caesar_cipher.trn",
+      "plates/examples/.trn/caesar_cipher.trn",
       null,
     ],
-    ["plates/examples/geometry.trn.md", ".trn/examples/geometry.trn", null],
+    [
+      "plates/examples/geometry.trn.md",
+      "plates/examples/.trn/geometry.trn",
+      null,
+    ],
     [
       "plates/examples/hello_world.trn.md",
-      ".trn/examples/hello_world.trn",
+      "plates/examples/.trn/hello_world.trn",
       null,
     ],
     [
       "plates/compiler/sexpr_lexer.trn.md",
-      ".trn/compiler/sexpr_lexer.trn",
+      "plates/compiler/.trn/sexpr_lexer.trn",
       compilerPolicy,
     ],
   ];
@@ -160,7 +171,7 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
 
   // Live edit 1: tightening capabilities (`Only: alloc` -> `Only: none`) is caught!
   const orderSpec = await readRepoFile("plates/examples/order_fsm.trn.md");
-  const orderMod = await readRepoFile(".trn/examples/order_fsm.trn");
+  const orderMod = await readRepoFile("plates/examples/.trn/order_fsm.trn");
   const orderCompiled = await compileSourceWithWasm(
     lexerMod,
     parserMod,
@@ -208,7 +219,7 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
 
   // Live edit 4: widening `sexpr_lexer.trn.md` past `_plate.trn.md` is caught by `plate_linker.wasm`!
   const lexSpec = await readRepoFile("plates/compiler/sexpr_lexer.trn.md");
-  const lexMod = await readRepoFile(".trn/compiler/sexpr_lexer.trn");
+  const lexMod = await readRepoFile("plates/compiler/.trn/sexpr_lexer.trn");
   const lexCompiled = await compileSourceWithWasm(
     lexerMod,
     parserMod,

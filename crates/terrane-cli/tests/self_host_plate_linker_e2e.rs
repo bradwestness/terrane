@@ -95,12 +95,12 @@ fn assert_policy_parity(
 #[test]
 fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
     let root = repo_root();
-    let linker_src =
-        fs::read_to_string(root.join(".trn/compiler/plate_linker.trn")).expect("read plate_linker");
+    let linker_src = fs::read_to_string(root.join("plates/compiler/.trn/plate_linker.trn"))
+        .expect("read plate_linker");
     let linker_spec_src = fs::read_to_string(root.join("plates/compiler/plate_linker.trn.md"))
         .expect("read plate_linker spec");
-    let spec_parser_src =
-        fs::read_to_string(root.join(".trn/compiler/spec_parser.trn")).expect("read spec_parser");
+    let spec_parser_src = fs::read_to_string(root.join("plates/compiler/.trn/spec_parser.trn"))
+        .expect("read spec_parser");
 
     let module = parse_module(&linker_src).expect("parse plate_linker");
     assert!(check_module_self_hosted(&module).expect("check").ok);
@@ -183,8 +183,8 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
 #[test]
 fn self_hosted_plate_linker_detects_cycles_and_tree_shakes_with_attenuation() {
     let root = repo_root();
-    let linker_src =
-        fs::read_to_string(root.join(".trn/compiler/plate_linker.trn")).expect("read plate_linker");
+    let linker_src = fs::read_to_string(root.join("plates/compiler/.trn/plate_linker.trn"))
+        .expect("read plate_linker");
     let linker_wasm = emit_wasm(&parse_module(&linker_src).expect("parse")).expect("emit");
 
     // Real `std` meta-plate include graph (std -> core, alloc, io, time, rand, sim) is acyclic.

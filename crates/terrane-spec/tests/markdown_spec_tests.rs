@@ -353,7 +353,7 @@ line 2
     let spec = parse_spec(md).expect("parse const/case spec");
     let module = parse_module(trn).expect("parse module");
     let cfg = VerifyConfig {
-        plate_search_roots: vec![(tmp.clone(), tmp.clone())],
+        plate_search_roots: vec![tmp.clone()],
         ..VerifyConfig::default()
     };
     let report = verify_module_against_spec(&spec, &module, &cfg);
@@ -419,7 +419,7 @@ fn markdown_spec_rejects_unsafe_file_fixtures() {
 "#;
         let sym_spec = parse_spec(sym_md).expect("parse symlink spec");
         let sym_cfg = VerifyConfig {
-            plate_search_roots: vec![(inner.clone(), inner.clone())],
+            plate_search_roots: vec![inner.clone()],
             ..VerifyConfig::default()
         };
         let sym_rep = verify_module_against_spec(&sym_spec, &module, &sym_cfg);

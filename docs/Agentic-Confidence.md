@@ -12,12 +12,12 @@ Static type checking, linear ownership, capability confinement, and Z3 proofs al
 | **4. Structured `bytes`/Algebraic Fuzzing & Quantified Contracts** | Extends `.trn.md` with structured `bytes`, printable `ascii`, `buf` (with optional `elem` ranges), and multi-variable deterministic corpus/mutation fuzzing, round-trip & differential `#### Property` rules (e.g. `decrypt(encrypt(s, k), k) == s`, `fast(s) == ref(s)`), and contract-only `(forall <var> <lo> <hi> <body>)` Z3 slice invariants & postconditions backed by SMT-LIB2 Array theory (`select`/`store`) across `int`, `checked`, and `bv64` modes. | **Live** |
 | **5. Minimal Frozen Host Kernel & Typed WIT ABI** | Keeps all compiler, spec, linking, value/oracle, and docgen logic inside verified self-hosted `.wasm` passes and replaces hand-rolled host TLV decoders with typed WebAssembly Component Model WIT bindings. | **In Progress** |
 
-## Self-Hosted Architecture (`10 / 10` Fixed-Point Passes)
+## Self-Hosted Architecture (`11 / 11` Fixed-Point Passes)
 
-Terrane's compiler and verification toolchain is self-hosted: all **11** compiler passes live in `.trn/compiler/*.trn`, are governed by `plates/compiler/_plate.trn.md`, and run from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds in `.trn/compiler/bootstrap/` (`286 KB` total, `10,000+` combined Z3 proofs):
+Terrane's compiler and verification toolchain is self-hosted: all **11** compiler passes live in `plates/compiler/.trn/*.trn`, are governed by `plates/compiler/_plate.trn.md`, and run from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds in `plates/compiler/.trn/bootstrap/` (`286 KB` total, `10,000+` combined Z3 proofs):
 
 - **Core compiler:** `sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`
-- **Spec, Plate & tooling:** `spec_parser`, `spec_values`, `plate_linker`, `orchestrator`, `doc_emit`
+- **Spec, Plate & tooling:** `spec_parser`, `spec_values`, `spec_verify`, `plate_linker`, `orchestrator`, `doc_emit`
 
 Verify bit-exact self-compilation locally at any time:
 

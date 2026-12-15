@@ -6,7 +6,7 @@ Terrane deliberately avoids a monolithic, ambient-authority Base Class Library (
 
 ## 1. Capability-Stratified Standard Library (`std/`)
 
-Every `std/` module is a normal namespaced Terrane component (`plates/std/*.trn.md` + `.trn/std/*.trn`, or a hash-pinned polyglot `.wasm` component) stratified into three strict capability tiers enforced by `plates/std/_plate.trn.md`:
+Every `std/` module is a standalone Terrane Plate (`plates/std/<subplate>/*.trn.md` + `plates/std/<subplate>/.trn/*.trn`, or a hash-pinned polyglot `.wasm` component) stratified into three strict capability tiers enforced by `plates/std/_plate.trn.md`:
 
 | Tier | Namespaces | Allowed Effects (`eff`) | Capabilities & Guarantees |
 | :--- | :--- | :--- | :--- |
@@ -25,7 +25,7 @@ All tiers are bundled under the **`std` meta-plate** (`plates/std/_plate.trn.md`
 
 ## 2. Structured Async & Concurrency *(Shipped Core + WASI 0.3 Path)*
 
-Concurrency in Terrane is **explicit in the effect system**, **lexically structured**, **Z3-verified**, and **deterministically simulatable** out of the box (see `.trn/examples/async_hedged_fetch.trn` + `plates/examples/async_hedged_fetch.trn.md`: `25/25` Z3 proofs, `161` scenarios including `### Simulate (50 seeds)`, `894 B` `.wasm`, `0 B` arena).
+Concurrency in Terrane is **explicit in the effect system**, **lexically structured**, **Z3-verified**, and **deterministically simulatable** out of the box (see `plates/examples/async_hedged_fetch.trn.md` + `plates/examples/.trn/async_hedged_fetch.trn`: `25/25` Z3 proofs, `161` scenarios including `### Simulate (50 seeds)`, `894 B` `.wasm`, `0 B` arena).
 
 ### Explicit `async` Effect
 Functions that can suspend or fork structured tasks declare `async` alongside the host capabilities they use:
@@ -54,7 +54,7 @@ Terrane forbids detached "fire-and-forget" background tasks (`tokio::spawn` / `T
 - **`(join (let a <expr_a>) (let b <expr_b>))`:** Runs both branches concurrently with static data-race freedom (`E0204` rejects conflicting `mut`/`mv` aliasing across branches). In the deterministic virtual async runtime, branch start order is fuzzed by the simulation seed and virtual time advances by `max(dt_a, dt_b)`.
 - **`(race <expr_a> <expr_b>)`:** Runs both branches in isolated virtual-time & output snapshots, returns the faster branch (`min(dt_a, dt_b)`, with seeded tie-breaking), deterministically cancels and discards the slower branch's `io`/`stdout` (`RunResult.async_cancellations`), and is modeled in Z3 as a nondeterministic choice so postconditions must hold regardless of which branch wins.
 - **`(host async.sleep_ms <ms>)` & `(host async.yield)`:** Advances the active fiber's virtual clock (`Z3` statically proves `ms >= 0`) or yields cooperatively.
-- **`(host chan.new cap)` / `chan.send` / `chan.recv` / `chan.close` / `chan.len` / `chan.is_closed` (`std/async/stream`):** Backpressured bounded FIFO `stream<list<u8>>` channels with Z3-verified capacity (`1 <= cap <= 1024`), explicit backpressure rejection (`chan.send` returns `false` when full), half-close draining semantics, and WASI Preview 3 `.wit` ABI emission (`.trn/compiler/orchestrator.trn::emit_wit`).
+- **`(host chan.new cap)` / `chan.send` / `chan.recv` / `chan.close` / `chan.len` / `chan.is_closed` (`std/async/stream`):** Backpressured bounded FIFO `stream<list<u8>>` channels with Z3-verified capacity (`1 <= cap <= 1024`), explicit backpressure rejection (`chan.send` returns `false` when full), half-close draining semantics, and WASI Preview 3 `.wit` ABI emission (`plates/compiler/.trn/orchestrator.trn::emit_wit`).
 
 ---
 
@@ -79,4 +79,4 @@ As Terrane applications move up from low-level math and containers into real-wor
 2. **Domain & State-Machine Invariants (Z3-proved):** Proves algebraic and state-transition rules across every code path (`discount <= subtotal`, `total == subtotal - discount + tax >= 0`, bounded retry counts, valid status transitions).
 3. **Virtualized World Scenarios & Multi-Seed Chaos Simulation (`### Simulate`):** Drives the real compiled `.wasm` against virtualized `clock`/`rng`/`http`/`db` capabilities under deterministic fault injection (503s, timeouts, packet drops, duplicate deliveries), giving AI agents an instant, deterministic, single-seed-reproducible feedback loop even at the highest application layers.
 
-See `.trn/examples/telemetry_sim.trn` + `plates/examples/telemetry_sim.trn.md` (combining `std/alloc/vec`, `std/alloc/map`, `std/time/clock`, `std/rand/prng`, and `std/io/console`) and `.trn/examples/retry_broker.trn` + `plates/examples/retry_broker.trn.md` (idempotent at-least-once payment/webhook retry broker running inside `std/sim/world` and verified across **200 multi-seed chaos runs** via `### Simulate (50 seeds)`).
+See `plates/examples/telemetry_sim.trn.md` + `plates/examples/.trn/telemetry_sim.trn` (combining `std/alloc/vec`, `std/alloc/map`, `std/time/clock`, `std/rand/prng`, and `std/io/console`) and `plates/examples/retry_broker.trn.md` + `plates/examples/.trn/retry_broker.trn` (idempotent at-least-once payment/webhook retry broker running inside `std/sim/world` and verified across **200 multi-seed chaos runs** via `### Simulate (50 seeds)`).

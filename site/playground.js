@@ -26,7 +26,7 @@ const FALLBACK_PRESETS = {
   order_fsm: {
     label: "order_fsm.trn.md — Order Fulfillment Lifecycle",
     specPath: "plates/examples/order_fsm.trn.md",
-    modulePath: ".trn/examples/order_fsm.trn",
+    modulePath: "plates/examples/.trn/order_fsm.trn",
     spec:
       "# examples/order_fsm\n\nOrder lifecycle state machine.\n\n## Permissions\n- Only: `alloc`\n",
     source:

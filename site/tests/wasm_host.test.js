@@ -52,7 +52,7 @@ Deno.test("self-hosted sexpr_lexer.wasm + sexpr_parser.wasm parse sexpr_parser.t
   assert(parser.bytes <= 2048, `parser wasm too big: ${parser.bytes}`);
 
   const selfSrc = await Deno.readTextFile(
-    new URL(".trn/compiler/sexpr_parser.trn", REPO),
+    new URL("plates/compiler/.trn/sexpr_parser.trn", REPO),
   );
   const lexOut = await lexWithWasm(lexer.mod, selfSrc);
   assert(
@@ -154,7 +154,7 @@ Deno.test("Stage 1C ir_checker.wasm checks itself and catches capability/loop/ho
   assert(checker.bytes <= 32768, `checker wasm too big: ${checker.bytes}`);
 
   const selfSrc = await Deno.readTextFile(
-    new URL(".trn/compiler/ir_checker.trn", REPO),
+    new URL("plates/compiler/.trn/ir_checker.trn", REPO),
   );
   const selfRun = await checkModuleWithWasm(
     lexer.mod,
@@ -211,7 +211,7 @@ Deno.test("Stage 2A wasm_emit.wasm compiles caesar_cipher.trn live and reaches S
 
   // 1. Live-compile caesar_cipher.trn in V8 and run ROT13 on "Hello, Terrane!"
   const caesarSrc = await Deno.readTextFile(
-    new URL(".trn/examples/caesar_cipher.trn", REPO),
+    new URL("plates/examples/.trn/caesar_cipher.trn", REPO),
   );
   const compiled = await compileSourceWithWasm(
     lexer.mod,
@@ -239,7 +239,7 @@ Deno.test("Stage 2A wasm_emit.wasm compiles caesar_cipher.trn live and reaches S
   // 2. Self-compile wasm_emit.trn inside V8 -> Stage 2 emitter, then verify Stage 2 compiles
   //    caesar_cipher.trn to the EXACT same bytes as Stage 1!
   const emitterSrc = await Deno.readTextFile(
-    new URL(".trn/compiler/wasm_emit.trn", REPO),
+    new URL("plates/compiler/.trn/wasm_emit.trn", REPO),
   );
   const stage2 = await compileSourceWithWasm(
     lexer.mod,
@@ -269,7 +269,7 @@ Deno.test("Stage 2A wasm_emit.wasm compiles caesar_cipher.trn live and reaches S
 
   // 3. Live-compile hello_world.trn (UTF-8 string literals + io.write_bytes) in V8
   const helloSrc = await Deno.readTextFile(
-    new URL(".trn/examples/hello_world.trn", REPO),
+    new URL("plates/examples/.trn/hello_world.trn", REPO),
   );
   const compiledHello = await compileSourceWithWasm(
     lexer.mod,
@@ -303,7 +303,7 @@ Deno.test("Stage 2A wasm_emit.wasm compiles caesar_cipher.trn live and reaches S
 
   // 4. Live-compile geometry.trn (nested structs, set_field, memory.copy, memory.grow > 2 MiB) in V8
   const geomSrc = await Deno.readTextFile(
-    new URL(".trn/examples/geometry.trn", REPO),
+    new URL("plates/examples/.trn/geometry.trn", REPO),
   );
   const compiledGeom = await compileSourceWithWasm(
     lexer.mod,
@@ -349,7 +349,7 @@ Deno.test("Stage 2A wasm_emit.wasm compiles caesar_cipher.trn live and reaches S
 
   // 5. Live-compile order_fsm.trn (unit enums, payload enum, nested exhaustive match) in V8
   const fsmSrc = await Deno.readTextFile(
-    new URL(".trn/examples/order_fsm.trn", REPO),
+    new URL("plates/examples/.trn/order_fsm.trn", REPO),
   );
   const compiledFsm = await compileSourceWithWasm(
     lexer.mod,
@@ -383,7 +383,7 @@ Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models i
   assert(vcgen.bytes <= 49152, `smt_vcgen.wasm exceeds 48 KB: ${vcgen.bytes}`);
 
   const helloSrc = await Deno.readTextFile(
-    new URL(".trn/examples/hello_world.trn", REPO),
+    new URL("plates/examples/.trn/hello_world.trn", REPO),
   );
   const helloVcs = await generateVcsWithWasm(
     lexer.mod,
@@ -399,7 +399,7 @@ Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models i
   );
 
   const ringSrc = await Deno.readTextFile(
-    new URL(".trn/examples/ring_math.trn", REPO),
+    new URL("plates/examples/.trn/ring_math.trn", REPO),
   );
   const ringVcs = await generateVcsWithWasm(
     lexer.mod,
@@ -414,7 +414,7 @@ Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models i
   );
 
   const geomSrc = await Deno.readTextFile(
-    new URL(".trn/examples/geometry.trn", REPO),
+    new URL("plates/examples/.trn/geometry.trn", REPO),
   );
   const geomVcs = await generateVcsWithWasm(
     lexer.mod,
@@ -430,7 +430,7 @@ Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models i
   );
 
   const fsmSrc = await Deno.readTextFile(
-    new URL(".trn/examples/order_fsm.trn", REPO),
+    new URL("plates/examples/.trn/order_fsm.trn", REPO),
   );
   const fsmVcs = await generateVcsWithWasm(
     lexer.mod,

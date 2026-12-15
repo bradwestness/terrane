@@ -40,8 +40,9 @@ Read the full breakdown in the [Agentic Confidence wiki page](https://github.com
 Requires Rust 1.97+ (edition 2024) and [`z3`](https://github.com/Z3Prover/z3) on `PATH` for `prove`/`verify` (optional if only running `check`/`emit`/`run`).
 
 ```bash
-# Convention-over-configuration: human specs live in `plates/`, agent-verified `.trn` impls mirror in `.trn/`!
-# Verify a single spec, a directory tree, the entire repo, or a capability-bounded Plate:
+# Standalone Plates: each Plate holds its human `.trn.md` specs + `_plate.trn.md` manifest,
+# with verified agent `.trn` implementations hidden in a local `.trn/` subfolder!
+# Verify a single spec, a Plate directory, the entire repo, or a capability-bounded Plate:
 cargo run -- verify plates/examples/ring_math.trn.md
 cargo run -- verify --self-hosted plates/examples/async_hedged_fetch.trn.md
 cargo run -- verify plates/examples/std_demo.trn.md
@@ -51,14 +52,14 @@ cargo run -- plate inspect std
 cargo run -- plate verify std
 
 # Check, prove with Z3, compile to .wasm/.cwasm, and run — powered by Terrane's embedded
-# 11-pass self-hosted WebAssembly compiler (.trn/compiler/bootstrap/*.wasm) by default!
-cargo run -- check .trn/examples/ring_math.trn
-cargo run -- prove .trn/examples/async_hedged_fetch.trn
-cargo run -- emit .trn/examples/ring_math.trn -o /tmp/ring_math.wasm
-cargo run -- emit .trn/examples/ring_math.trn -o /tmp/ring_math.cwasm --aot
-cargo run -- run .trn/examples/hello_world.trn --fn greet --args 3
-cargo run -- run .trn/examples/ring_math.trn --fn clamp_add --args 7,8,10
-cargo run -- run .trn/examples/telemetry_sim.trn --spec plates/examples/telemetry_sim.trn.md --fn run_sim --args 12 --seed 42
+# 11-pass self-hosted WebAssembly compiler (plates/compiler/.trn/bootstrap/*.wasm) by default!
+cargo run -- check plates/examples/.trn/ring_math.trn
+cargo run -- prove plates/examples/.trn/async_hedged_fetch.trn
+cargo run -- emit plates/examples/.trn/ring_math.trn -o /tmp/ring_math.wasm
+cargo run -- emit plates/examples/.trn/ring_math.trn -o /tmp/ring_math.cwasm --aot
+cargo run -- run plates/examples/.trn/hello_world.trn --fn greet --args 3
+cargo run -- run plates/examples/.trn/ring_math.trn --fn clamp_add --args 7,8,10
+cargo run -- run plates/examples/.trn/telemetry_sim.trn --spec plates/examples/telemetry_sim.trn.md --fn run_sim --args 12 --seed 42
 
 # Verify bit-exact 3-stage self-hosted bootstrap across all 11 compiler passes
 cargo run --release -- bootstrap --check
@@ -75,8 +76,7 @@ cargo run -- mcp
 
 | Component | Role |
 | :--- | :--- |
-| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Human-authored Executable Markdown (`.trn.md`) specs and `_plate.trn.md` manifests / monotonic ceilings (`plates/std/`, `plates/compiler/`, `plates/examples/`) |
-| [`.trn/`](https://github.com/bradwestness/terrane/tree/main/.trn) | Checked-in, agent-authored `.trn` implementations mirroring `plates/` 1:1 — including **11 / 11** self-hosted compiler passes (`.trn/compiler/`, `286 KB` bit-exact fixed-point seeds in `.trn/compiler/bootstrap/`) and the **20 / 20** `std` meta-plate (`.trn/std/`, `855/855` Z3 proofs) |
+| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — **20 / 20** stdlib modules, `855/855` Z3 proofs; `plates/compiler/` — **11 / 11** self-hosted compiler passes + `286 KB` bit-exact fixed-point seeds in `plates/compiler/.trn/bootstrap/`; `plates/examples/`). Human `.trn.md` specs & `_plate.trn.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's hidden `.trn/` subfolder (`linguist-generated=true`) |
 | [`terrane-ir`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-ir) | Lightweight signature metadata, canonical `SExpr` types/formatting, and BLAKE3 semantic graph store |
 | [`terrane-smt`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-smt) | Minimal Z3 solver subprocess bridge with machine-readable JSON counterexamples |
 | [`terrane-wasm`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-wasm) | Embedded fixed-point `.wasm` seeds, `wasmparser` validation, Cranelift AOT precompiler, and deterministic Wasmtime capability sandbox (`io`, `clock`, `rng`, `async`/`SimChan`, `fs`, `http`, `db`, `net`) |
