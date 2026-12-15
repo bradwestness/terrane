@@ -1,23 +1,23 @@
-# Agentic Coding Confidence (The Five Pillars)
+# Agentic Coding Confidence
 
-Terrane's goal is **mechanical coding confidence**: letting humans author concise [`.trn.md` boundary specs](Spec-Format) and letting AI coding agents implement and iterate on canonical `.trn` modules—without relying on human line-by-line code review or expensive multi-round LLM-vs-LLM review loops.
+Terrane is designed so humans author and review concise Executable Markdown specs (`.trn.md`) while AI coding agents write the `.trn` implementations—**without relying on line-by-line human code review or multi-round LLM review loops**.
 
-Static type checking, linear ownership, capability confinement, and Z3 proofs already eliminate entire classes of bugs inside `.trn` (buffer overruns, use-after-move, data races, undeclared side effects, and missing match arms). The **Five Pillars of Mechanical Verification** systematically close every remaining gap between "proved in Z3" and "safe to ship in production":
+Instead of asking another LLM to guess whether an implementation is safe or matches its spec, Terrane enforces five mechanical verification pillars directly in its self-hosted compiler and runtime:
 
-| Pillar | What It Guarantees Mechanically | Status |
+| Pillar | Guarantee | Status |
 | :--- | :--- | :--- |
-| **1. Runtime `(req ...)` Export Guards & Checked Allocations** | Every exported Wasm function automatically validates its `(req ...)` preconditions at runtime (trapping with `unreachable` on violation while internal Z3-proved calls run at zero overhead). `alloc` / `alloc_bytes` enforce an unsigned 64 MiB count bound before `i32.wrap_i64` to eliminate negative or 32-bit-wrapping allocations. | **Live** |
-| **2. Overflow & `(_ BitVec 64)` Proof Mode** | Three SMT proof modes in self-hosted `smt_vcgen.wasm` (`int`, `checked` 64-bit signed overflow + 64 MiB `alloc` obligations, and pure `(_ BitVec 64)` exact Wasm two's-complement wrapping, truncating `bvsdiv`/`bvsrem`, masked shifts, and `div_no_overflow`), selectable via CLI (`--overflow` / `--smt-mode`), MCP (`smt_mode`), `.trn.md` (`- Overflow: checked \| bv64`), and monotonic `_plate.trn.md` ceilings. | **Live** |
-| **3. Loop Termination `(decreases ...)` & Extremal Budget Stress** | Proves loop termination in Z3 via pure integer `(decreases <expr>)` measures (`loop_decreases_non_negative` and `loop_decreases_strict` across bodies and `continue`, across `int`/`checked`/`bv64` modes) and auto-synthesizes worst-case boundary tuples from `.trn.md` `Given` bounds during `terrane verify` so `Fuel` and `Memory` ceilings hold at maximum scale, not just small examples. | **Live** |
-| **4. Structured `bytes`/Algebraic Fuzzing & Quantified Contracts** | Extends `.trn.md` with structured `bytes`, printable `ascii`, `buf` (with optional `elem` ranges), and multi-variable deterministic corpus/mutation fuzzing, round-trip & differential `#### Property` rules (e.g. `decrypt(encrypt(s, k), k) == s`, `fast(s) == ref(s)`), and contract-only `(forall <var> <lo> <hi> <body>)` Z3 slice invariants & postconditions backed by SMT-LIB2 Array theory (`select`/`store`) across `int`, `checked`, and `bv64` modes. | **Live** |
-| **5. Minimal Frozen Host Kernel & Typed WIT ABI** | Keeps all compiler, spec, linking, value/oracle, and docgen logic inside verified self-hosted `.wasm` passes and replaces hand-rolled host TLV decoders with typed WebAssembly Component Model WIT bindings. | **In Progress** |
+| **1. Runtime `(req ...)` Export Guards & Checked Allocations** | Exported Wasm functions automatically validate `(req ...)` preconditions at runtime (trapping via `unreachable` on bad host inputs, with zero overhead on Z3-proved internal calls). Every `alloc`/`alloc_bytes` enforces an unsigned 64 MiB count guard before `i32.wrap_i64`. | **Live** |
+| **2. Overflow & `(_ BitVec 64)` Proof Modes** | Self-hosted `smt_vcgen.wasm` supports three proof modes: `int` (unbounded integers), `checked` (`--overflow`, proving 64-bit signed arithmetic & 64 MiB allocation bounds), and pure `(_ BitVec 64)` (`bv64`, exact Wasm two's-complement wrapping, truncating `bvsdiv`/`bvsrem`, masked shifts, and `div_no_overflow`), selectable per CLI, MCP, `.trn.md` (`- Overflow:`), and monotonic `_plate.trn.md` ceilings. | **Live** |
+| **3. Loop Termination `(decreases ...)` & Extremal Budget Stress** | Pure integer `(decreases <expr>)` clauses prove total loop termination in Z3 across loop bodies and `continue` in all three proof modes. During `terrane verify`, extremal boundary tuples are synthesized automatically from `Given` domains so `Fuel` and `Memory` limits hold at worst-case scale. | **Live** |
+| **4. Structured `bytes`/Algebraic Fuzzing & Quantified Slice Contracts** | Multi-variable deterministic corpus/mutation generators (`bytes`, `ascii`, `buf`, `int`) verify round-trip and differential `#### Property` rules (`decrypt(encrypt(s, k), k) == s`) via self-hosted `orchestrator.wasm::eval_prop_step`, complemented by contract-only `(forall <var> <lo> <hi> <body>)` Z3 slice postconditions backed by SMT-LIB2 Array theory. | **Live** |
+| **5. Minimal Host Kernel & Post-Rust Self-Hosting** | All **11 / 11** compiler, spec, linking, verification, value/oracle, and docgen passes run self-hosted in `.wasm`, shrinking the safe-Rust host toward a minimal Wasmtime + Z3 kernel and typed WIT bindings (with self-hosted `plates/cli/` and native emission on the [Roadmap](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md)). | **In Progress** |
 
 ## Self-Hosted Architecture (`11 / 11` Fixed-Point Passes)
 
-Terrane's compiler and verification toolchain is self-hosted: all **11** compiler passes live in `plates/compiler/.trn/*.trn`, are governed by `plates/compiler/_plate.trn.md`, and run from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds in `plates/compiler/.trn/bootstrap/` (`286 KB` total, `10,000+` combined Z3 proofs):
+All **11** compiler and verification passes live in `plates/compiler/.trn/*.trn`, are governed by `plates/compiler/_plate.trn.md`, and execute from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds in `plates/compiler/.trn/bootstrap/` (**`324 KB` total**, **`10,000+` combined Z3 proofs**, **`100%` loops proved terminating**):
 
 - **Core compiler:** `sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`
-- **Spec, Plate & tooling:** `spec_parser`, `spec_values`, `spec_verify`, `plate_linker`, `orchestrator`, `doc_emit`
+- **Spec, Plate & verification tooling:** `spec_parser`, `spec_values`, `spec_verify`, `plate_linker`, `orchestrator`, `doc_emit`
 
 Verify bit-exact self-compilation locally at any time:
 
@@ -25,4 +25,4 @@ Verify bit-exact self-compilation locally at any time:
 cargo run --release -- bootstrap --check
 ```
 
-Only the thin safe-Rust host kernel (`unsafe_code = "forbid"`) remains in `crates/` to host Wasmtime's deterministic capability sandbox, invoke Z3, and serve the CLI / MCP interface—and it continues shrinking as remaining workspace and linking glue moves into self-hosted `.trn` passes.
+Only a thin safe-Rust host kernel (`unsafe_code = "forbid"`) remains in `crates/` to host Wasmtime's deterministic capability sandbox, invoke Z3, and serve the CLI / MCP interface.
