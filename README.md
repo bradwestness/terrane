@@ -1,19 +1,22 @@
 # Terrane
 
-**Terrane** is an experimental, agent-first systems programming language built for AI coding agents, verified by SMT contracts, and compiled directly to WebAssembly and bare-metal AOT native code—with an explicit roadmap toward **component-by-component self-hosting**.
+**Terrane** is an experimental, agent-first, self-hosted systems programming language built for **agentic coding confidence**: humans author concise Executable Markdown specs (`.trn.md`), AI coding agents write canonical `.trn` implementations, and Z3 formal proofs + runtime export guards + deterministic WebAssembly verification give you the confidence to ship bare-metal code without line-by-line code review or LLM review loops.
 
-Try the live in-browser WebAssembly compiler & playground at **[terrane.westness.cc](https://terrane.westness.cc)** (running Terrane's real 5-stage self-hosted compiler: `sexpr_lexer.wasm` → `sexpr_parser.wasm` → `ir_checker.wasm` → `smt_vcgen.wasm` → `wasm_emit.wasm` + live `z3.wasm` proofs directly in your browser with zero backend).
+Try the live in-browser WebAssembly compiler & playground at **[terrane.westness.cc](https://terrane.westness.cc)** (running Terrane's self-hosted `.wasm` compiler pipeline + live `z3.wasm` proofs directly in your browser with zero backend).
 
 > In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like self-hosting WebAssembly components docking into a minimal capability host.
 
-## Design Pillars
+## Five Pillars of Agentic Coding Confidence
 
-- **Canonical Prefix SSA/ANF IR (`terrane-ir`):** Zero operator-precedence ambiguity, zero whitespace sensitivity, and deterministic **BLAKE3 content-addressed hashing** for every function node in a queryable semantic DAG.
-- **Explicit Ownership Modes, Regions & Capabilities (`terrane-check`):** No ambient authority, no hidden allocations, no implicit conversions. Functions declare explicit parameter modes (`val`, `mv`, `mut`, `ref`), arena regions (`@arena`), and capability effect rows (`(eff)`, `(eff io clock)`), with typed holes (`(hole ?name)`) and structured JSON diagnostics.
-- **SMT Proof-Carrying Contracts (`terrane-smt`):** First-class preconditions (`req`), postconditions (`ens`), and inline assertions (`assert`) lowered to SMT-LIB2 and verified by **Z3**, returning machine-actionable **JSON counterexamples** on failure.
-- **Direct Wasm Emission & Bare-Metal AOT Execution (`terrane-wasm`):** Compiles verified modules directly to validated `.wasm` binaries (zero GC, bump-allocated linear memory arenas), runs them inside an embedded **Wasmtime** deterministic sandbox with **instruction fuel profiling** and virtualized capabilities, and supports **Cranelift AOT precompilation** (`.cwasm`).
-- **Human Spec Boundary & Verifier (`terrane-spec`):** Humans author and review **Executable Markdown (`.trn.md`)** boundary specs declaring capability permissions, `Given`/`Returns` contracts (enforced authoritatively against Z3 to prevent agent contract-cheating), Wasm/fuel/arena budgets, Markdown example tables, executable Mermaid diagrams, and simulation/fuzz sweeps—plus `.wit` world export.
-- **Compiler-as-Oracle MCP Server (`terrane mcp`):** Exposes the content-addressed graph store, checker, Z3 prover, `.trn.md` verifier, Wasm emitter, and deterministic runner over **JSON-RPC 2.0 stdio MCP** so AI coding agents can patch, verify, prove, and benchmark Terrane modules directly.
+Static type checking, linear ownership, capability confinement, and Z3 proofs already eliminate memory safety, data-race, and effect bugs inside `.trn`. Terrane closes every remaining verification gap mechanically:
+
+1. **Runtime `(req ...)` Export Guards & Checked Allocations *(Live)*:** Exported Wasm functions validate `(req ...)` preconditions at runtime (zero overhead on Z3-proved internal calls), and `alloc` / `alloc_bytes` enforce a 64 MiB unsigned count guard before `i32.wrap_i64`.
+2. **Overflow & `(_ BitVec 64)` Proof Mode *(Next)*:** Proves 64-bit arithmetic and allocation overflow freedom statically so Z3 and Wasm agree bit-for-bit.
+3. **Loop Termination `(decreases ...)` & Extremal Budget Stress *(Next)*:** Proves loop termination in Z3 and auto-synthesizes worst-case `(req ...)` boundary inputs to enforce `Fuel`/`Memory` limits at scale.
+4. **Structured `bytes`/Algebraic Fuzzing & Quantified Slice Contracts *(Next)*:** Corpus/mutation byte fuzzing, round-trip/differential `.trn.md` properties (`parse(format(x)) == Ok(x)`), and `forall` Z3 slice postconditions.
+5. **Minimal Frozen Host Kernel & Typed WIT ABI *(In Progress)*:** All **10 / 10** compiler, spec, docgen, and value/oracle passes run self-hosted from bit-exact `Stage 2 == Stage 3` `.wasm` seeds (`197 KB`), shrinking the safe-Rust host toward a minimal Wasmtime + Z3 kernel with typed Component Model WIT bindings.
+
+Read the full breakdown in the [Agentic Confidence wiki page](https://github.com/bradwestness/terrane/wiki/Agentic-Confidence).
 
 ## Quick Example
 
@@ -34,11 +37,11 @@ Try the live in-browser WebAssembly compiler & playground at **[terrane.westness
 
 ## Quick Start
 
-Requires Rust 1.97+ (edition 2024) and [`z3`](https://github.com/Z3Prover/z3) on `PATH` for `prove` (optional if only running `check`/`emit`/`run`).
+Requires Rust 1.97+ (edition 2024) and [`z3`](https://github.com/Z3Prover/z3) on `PATH` for `prove`/`verify` (optional if only running `check`/`emit`/`run`).
 
 ```bash
 # Check, prove with Z3, compile to .wasm/.cwasm, and run — powered by Terrane's embedded
-# 8-pass self-hosted WebAssembly compiler (compiler/bootstrap/*.wasm) by default!
+# 10-pass self-hosted WebAssembly compiler (compiler/bootstrap/*.wasm) by default!
 cargo run -- check examples/ring_math.trn
 cargo run -- prove examples/async_hedged_fetch.trn
 cargo run -- emit examples/ring_math.trn -o /tmp/ring_math.wasm
@@ -47,8 +50,8 @@ cargo run -- run examples/hello_world.trn --fn greet --args 3
 cargo run -- run examples/ring_math.trn --fn clamp_add --args 7,8,10
 cargo run -- run examples/telemetry_sim.trn --spec specs/telemetry_sim.trn.md --fn run_sim --args 12 --seed 42
 
-# Verify bit-exact self-hosted fixed-point bootstrap (zero Stage-0 Rust compiler logic!)
-cargo run -- bootstrap --check
+# Verify bit-exact 3-stage self-hosted bootstrap across all 10 compiler passes
+cargo run --release -- bootstrap --check
 
 # Verify a single module, a namespaced spec tree, or a capability-bounded Plate (meta-package)
 cargo run -- verify specs/ring_math.trn.md examples/ring_math.trn
@@ -62,32 +65,26 @@ cargo run -- plate verify std
 cargo run -- wit specs/compiler/sexpr_lexer.trn.md
 cargo run -- doc specs -o /tmp/terrane-api-docs
 
-# Inspect content-addressed BLAKE3 semantic DAG or raw lexer/parser outputs
-cargo run -- graph examples/ring_math.trn
-cargo run -- lex compiler/sexpr_lexer.trn
-cargo run -- parse compiler/sexpr_parser.trn
-
 # Start the JSON-RPC 2.0 stdio MCP compiler oracle for coding agents
 cargo run -- mcp
 ```
 
 ## Architecture
 
-| Crate | Role |
+| Component | Role |
 | :--- | :--- |
-| [`terrane-ir`](crates/terrane-ir) | Canonical S-expr SSA/ANF AST, parser, canonical printer, BLAKE3 content-addressed graph store |
-| [`terrane-check`](crates/terrane-check) | Type, ownership mode (`val`/`mv`/`mut`/`ref`), region, and capability checker + typed holes |
-| [`terrane-smt`](crates/terrane-smt) | SMT-LIB2 verification-condition generator + Z3 solver bridge with JSON counterexamples |
-| [`terrane-wasm`](crates/terrane-wasm) | Direct `.wasm` binary encoder, `wasmparser` validation, embedded Wasmtime deterministic runner & AOT precompiler |
-| [`terrane-spec`](crates/terrane-spec) | Executable Markdown (`.trn.md`) parser, Rustdoc-style HTML doc generator (`terrane doc`), documented `.wit` exporter, and full-stack capability/Z3/budget/scenario/Mermaid verifier |
-| [`terrane-cli`](crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `verify`, `doc`, `wit`, `plate`, `lex`, `parse`, `graph`, `emit`, `run`, `mcp`) |
-| [`compiler/`](compiler) | Self-hosted 8-pass compiler written in Terrane itself (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, `plate_linker`, `orchestrator` — 3,300+ Z3 proofs, Stage 2 == Stage 3 bit-exact fixed point!) |
-| [`std/`](std) | Standard library **Plate** (`std` meta-plate bundling pure `std/core`, arena `std/alloc`, virtualized host plates `std/io`, `std/time`, `std/rand`, and `std/sim/world` — 15/15 terranes, 454/454 Z3 proofs) |
+| [`compiler/`](https://github.com/bradwestness/terrane/tree/main/compiler) | **10 / 10** self-hosted compiler, spec, linking, value/oracle, and docgen passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, `spec_values`, `plate_linker`, `orchestrator`, `doc_emit` — `197 KB` total, `Stage 2 == Stage 3` bit-exact fixed point) |
+| [`std/`](https://github.com/bradwestness/terrane/tree/main/std) | Capability-stratified standard library **Plate** (`std/core`, `std/alloc`, `std/io`, `std/time`, `std/rand`, `std/sim`, `std/fs`, `std/http`, `std/db`, `std/async`, `std/net` — `20/20` terranes, `516/516` Z3 proofs) |
+| [`terrane-ir`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-ir) | Canonical S-expr SSA/ANF AST types, decoder, canonical printer, and BLAKE3 semantic graph store |
+| [`terrane-smt`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-smt) | Minimal Z3 solver subprocess bridge with machine-readable JSON counterexamples |
+| [`terrane-wasm`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-wasm) | Embedded fixed-point `.wasm` seeds, `wasmparser` validation, Cranelift AOT precompiler, and deterministic Wasmtime capability sandbox (`io`, `clock`, `rng`, `async`/`SimChan`, `fs`, `http`, `db`, `net`) |
+| [`terrane-spec`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-spec) | Executable Markdown (`.trn.md`) verifier, Plate linker, `.wit` exporter, and static HTML API doc generator (`terrane doc`) |
+| [`terrane-cli`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-cli) | `terrane` CLI (`check`, `prove`, `verify`, `doc`, `wit`, `plate`, `bootstrap`, `emit`, `run`, `graph`, `mcp`) |
 
 ## Documentation
 
-Full documentation lives in [`docs/`](docs/) and is automatically synced to the [GitHub Wiki](https://github.com/bradwestness/terrane/wiki).
+Full documentation lives in the [GitHub Wiki](https://github.com/bradwestness/terrane/wiki) (automatically synced from [`docs/`](https://github.com/bradwestness/terrane/tree/main/docs)) and generated API docs are published at [terrane.westness.cc/api/](https://terrane.westness.cc/api/).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/bradwestness/terrane/blob/main/LICENSE).

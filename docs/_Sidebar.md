@@ -8,7 +8,7 @@
 - [[Standard Library & Async|Standard-Library-and-Async]]
 - [[Verification & Wasm AOT|Verification-and-Wasm]]
 - [[MCP Compiler Oracle|MCP-Oracle]]
-- [[Self-Hosting Roadmap|Self-Hosting-Roadmap]]
+- [[Agentic Confidence (5 Pillars)|Agentic-Confidence]]
 
 ---
 
