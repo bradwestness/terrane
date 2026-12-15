@@ -79,7 +79,8 @@ Modules can declare fixed-layout discriminated unions with `(enum Name (variant 
 
 - **Arithmetic & Comparison:** `add`, `sub`, `mul`, `div`, `rem`, `neg`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `and`, `or`, `not`, `implies`, `select`.
 - **Bitwise & Shifts (integers):** `band`, `bor`, `bxor`, `shl`, `shr` (arithmetic), `shr_u` (logical). Verified in Z3 via 64-bit bit-vectors (`int2bv`/`bv2int`).
-- **Structured Loops:** `(while (inv <pred>) <cond> <stmts>...)` with `(break)` and `(continue)` (verified against enclosing loop invariants; rejected outside loops with `E0110`).
+- **Structured Loops & Termination:** `(while (inv <pred>) [(decreases <expr>)] <cond> <stmts>...)` with `(break)` and `(continue)` (verified against enclosing loop invariants; optional `(decreases <expr>)` proves total loop termination in Z3; rejected outside loops with `E0110`).
+- **Contract-Only Quantifiers:** `(forall <var> <lo> <hi> <body>)` inside `(req ...)`, `(ens ...)`, `(inv ...)`, and `(assert ...)` enables SMT Array-theory proofs over `buf` and `bytes` element contents.
 - **Structured Concurrency (`(eff async)`):**
   - `(scope <stmts>...)`: lexically scoped concurrency region (no detached tasks; inner `let` bindings stay scoped).
   - `(join (let a <expr_a>) (let b <expr_b>))`: concurrent fork-join with static data-race freedom (`E0204` forbids concurrent `mut`/`mv` aliasing across branches). Virtual time advances by `max(dt_a, dt_b)` with seeded branch-order fuzzing.
@@ -105,7 +106,11 @@ Every function declares `(eff ...)`:
 | `clock` | `(host clock.now) -> i64` |
 | `rng` | `(host rng.next_i64) -> i64` |
 | `alloc` | `(alloc <count>) -> buf`, `(alloc_bytes <count>) -> bytes`, `(new <Struct> ...) -> Struct`, payload `(make <Enum> <Variant> ...) -> Enum` |
-| `async` | `(scope ...)`, `(join ...)`, `(race ...)`, `(host async.sleep_ms <i64>) -> unit`, `(host async.yield) -> unit` |
+| `async` | `(scope ...)`, `(join ...)`, `(race ...)`, `(host async.sleep_ms <i64>)`, `(host async.yield)`, `(host chan.new/send/recv/close/len/is_closed ...)` |
+| `fs` | Virtualized path-confined filesystem (`fs.exists`, `fs.read`, `fs.write`, `fs.delete`) |
+| `http` | Virtualized host-allowlisted HTTP client (`http.get`, `http.post`, `http.last_status`) |
+| `db` | Virtualized prefix-confined KV/table store (`db.has`, `db.get`, `db.put`, `db.delete`) |
+| `net` | Virtualized address-confined TCP/UDP sockets (`net.connect`, `net.send`, `net.recv`, `net.close`) |
 
 Effects propagate transitively across calls (`E0301`). Contracts (`req`, `ens`, `inv`, `assert`) must be strictly pure (`E0302`).
 

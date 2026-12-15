@@ -1,8 +1,8 @@
 # Terrane
 
-**Terrane** is an experimental, agent-first, self-hosted systems programming language built for **agentic coding confidence**: humans author concise `.trn.md` boundary specs, AI agents write canonical `.trn` implementations, and Z3 formal proofs + runtime export guards + deterministic WebAssembly execution verify every boundary mechanically.
+**Terrane** is an experimental, agent-first, self-hosted systems programming language built for **agentic coding confidence**. Humans author Executable Markdown specs (`.trn.md`), AI agents write canonical `.trn` implementations inside each Plate's hidden `.trn/` folder, and Z3 formal proofs + runtime export guards + deterministic WebAssembly execution verify every boundary mechanically.
 
-> In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like self-hosting WebAssembly components docking into a minimal capability host.
+> In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like capability-confined WebAssembly modules docking into a minimal host kernel.
 
 ## Architecture Overview
 
@@ -18,19 +18,18 @@
 
 ## Core Principles
 
-1. **Human Specs, Agent Implementations:** Humans write and review Executable Markdown [`.trn.md` boundary files](Spec-Format) declaring capabilities, contracts, resource budgets, scenarios, and executable Mermaid diagrams—never implementation bodies.
-2. **Hyper-Local Explicitness:** Zero implicit coercions, zero ambient authority, zero hidden allocations. Every function signature declares its parameter modes (`val`/`mv`/`mut`/`ref`) and capability effects (`io`/`clock`/`rng`/`alloc`).
-3. **Proof-Carrying Code:** Preconditions (`req`), postconditions (`ens`), loop invariants (`inv`), inline assertions (`assert`), division-by-zero safety, and buffer bounds are verified by **Z3**, returning concrete JSON counterexamples on failure.
-4. **Bare-Metal Wasm & AOT:** Compiles directly to validated zero-GC WebAssembly binaries with bump-allocated linear memory arenas, deterministic Wasmtime fuel profiling, and Cranelift AOT precompilation (`.cwasm`).
-5. **Self-Hosted & Mechanical Confidence:** All 10 compiler, spec, docgen, and oracle passes run from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds, backed by the [[Five Pillars of Agentic Coding Confidence|Agentic-Confidence]] so shipping agent-written code never depends on LLM code-review loops.
+1. **Human Specs, Agent Implementations:** Humans write and review [[`.trn.md` boundary specs|Spec-Format]]—capabilities, contracts, resource budgets, examples, fuzz properties, and executable Mermaid diagrams—never `.trn` bodies.
+2. **Hyper-Local Explicitness:** Zero implicit coercions, zero ambient authority, zero hidden allocations. Every function declares parameter ownership (`val`/`mv`/`mut`/`ref`) and capability effects (`alloc`, `io`, `clock`, `rng`, `async`, `fs`, `http`, `db`, `net`).
+3. **Proof-Carrying Code:** Preconditions, postconditions, loop invariants, termination measures, quantified slice invariants, division safety, and buffer bounds are proved in **Z3** with structured JSON counterexamples.
+4. **Self-Hosted Mechanical Confidence:** All **11 / 11** compiler, spec, linking, verification, value/oracle, and docgen passes run from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds (`324 KB`), backed by the [[Five Pillars of Agentic Coding Confidence|Agentic-Confidence]].
 
-## Documentation
+## Reference Index
 
-- [[Getting Started|Getting-Started]] — Install prerequisites and run your first verified `.trn` + `.trn.md` workflow.
-- [[Language IR & Graph|Language-IR]] — Canonical prefix SSA/ANF syntax, types, ownership modes, effects, and BLAKE3 content addressing.
-- [[Human Spec Format (.trn.md)|Spec-Format]] — Writing `.trn.md` boundaries, anti-cheat contract verification, budgets, executable Mermaid diagrams, and `.wit` export.
-- [[Modules & Plates|Modules-and-Packages]] — Terranes (modules), Plates & meta-plates, capability-attenuated `## Dependencies`, BLAKE3 Merkle pins, and OCI distribution.
-- [[Standard Library & Async|Standard-Library-and-Async]] — Tiered `std` meta-plate (`std/core`, `std/alloc`, `std/io`, `std/time`, `std/rand`), structured concurrency, and three-layer DST specs.
-- [[Verification & Wasm AOT|Verification-and-Wasm]] — Z3 SMT encoding, counterexamples, Wasm linear memory arenas, fuel profiling, and AOT compilation.
+- [[Getting Started|Getting-Started]] — Install prerequisites and run your first verified workflow.
+- [[Human Spec Format (.trn.md)|Spec-Format]] — Authoring `.trn.md` boundaries, `_plate.trn.md` ceilings, executable Mermaid diagrams, and `.wit` export.
+- [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — Mechanical verification guarantees replacing code-review loops & the 11-pass self-hosted fixed point.
+- [[Modules & Plates|Modules-and-Packages]] — Standalone Plate layout (`plates/<name>/` + `.trn/`), BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.
+- [[Standard Library & Async|Standard-Library-and-Async]] — Capability-stratified `std` meta-plate (20 modules), structured `scope`/`join`/`race`/`SimChan`, and DST.
+- [[Verification & Wasm AOT|Verification-and-Wasm]] — Z3 SMT encoding (`int`/`checked`/`bv64` + Array theory), runtime export guards, Wasm linear arenas, and Cranelift AOT.
+- [[Language IR & Graph|Language-IR]] — Canonical prefix SSA/ANF syntax, ownership modes, effects, and BLAKE3 content addressing (for agents and compiler contributors).
 - [[MCP Compiler Oracle|MCP-Oracle]] — Connecting AI coding agents to `terrane mcp`.
-- [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — How Terrane's five mechanical verification pillars replace code-review loops, plus the 10-pass self-hosted fixed-point architecture.

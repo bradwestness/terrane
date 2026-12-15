@@ -55,7 +55,7 @@ my-service/
 
 ---
 
-## 2. Plates & Meta-Plates (`_plate.trn.md`) — Shipped!
+## 2. Plates & Meta-Plates (`_plate.trn.md`)
 
 Instead of forcing consumers to import dozens of individual `.wasm` files, Terrane groups verified modules into **Plates**—and a plate can recursively bundle sub-plates via `## Includes` (a **meta-plate**):
 
@@ -107,30 +107,7 @@ A consumer imports an entire plate or meta-plate in one line, optionally pinning
 
 ### Standard Library Meta-Plate (`std`)
 
-Terrane ships its verified `std` meta-plate at `plates/std/` (**855/855 Z3 proofs** across 20 terranes in 11 standalone sub-plates):
-
-- **`std/core`** (`Only: none` — strictly pure, zero allocation):
-  - `std/core/hash` (`rolling53`, `fnv1a64`, `mix53`)
-  - `std/core/utf8` (`is_ascii`, `is_valid_utf8`, `count_codepoints`)
-  - `std/core/slice` (`bytes_eq`, `starts_with`, `find_byte`)
-  - `std/core/fmt` (`i64_decimal_len`, `write_i64`, `write_hex64`)
-  - `std/core/parse` (`skip_ws`, `line_end`, `count_lines`, `parse_i64_at`, `parse_hex64_at`)
-- **`std/alloc`** (`Only: alloc` — growable structs, tagged enums & Wasm 2.0 `copy_bytes`):
-  - `std/alloc/byte_buf` (`ByteBuf`, `with_capacity`, `grow_slice`, `append_bytes`, `concat_three`, `repeat_byte`)
-  - `std/alloc/leb128` (`uleb_len`, `encode_uleb`, `encode_sleb`)
-  - `std/alloc/vec` (`VecI64`, `vec_new`, `vec_len`, `vec_get`, `vec_set`, `vec_push`, `vec_pop`)
-  - `std/alloc/map` (`MapI64`, `map_new`, `map_insert`, `map_get_or`, `map_remove`, power-of-two rehashing & tombstones)
-  - `std/alloc/heap` (`MinHeapI64`, FIFO-tie-breaking deterministic min-heap)
-  - `std/alloc/result` (`OptionI64`, `ResultI64`, `some`/`none`, `ok`/`err`, `option_unwrap_or`, `result_unwrap_or`, `checked_div`)
-- **`std/io`** (`Only: alloc, io`): `std/io/console` (`print`, `println`, `print_i64`, `println_i64`, `print_kv`)
-- **`std/time`** (`Only: clock`): `std/time/clock` (`now_ms`, `elapsed_ms`, `deadline_reached`)
-- **`std/rand`** (`Only: rng`): `std/rand/prng` (`next_i64`, `next_bounded`, `next_range`)
-- **`std/async`** (`Only: alloc, async`): `std/async/stream` (`open`, `send`, `recv`, `close`, `buffered`, `is_closed`, `is_drained`, `send_with_backpressure`, `pipe_n` over bounded backpressured `SimChan` / WASI 0.3 `stream<list<u8>>`)
-- **`std/fs`** (`Only: alloc, fs`): `std/fs/file` (`exists`, `read_bytes`, `write_bytes`, `delete`, `read_or_default`, `write_and_verify`, `copy_file`, `append_line` over virtualized `SimFs`)
-- **`std/http`** (`Only: alloc, async, http`): `std/http/client` (`get`, `post`, `last_status`, `is_ok`, `is_retryable`, `get_or_default`, `get_with_retry`, `race_get` over virtualized `SimHttp` with host allowlist confinement and virtual latency racing)
-- **`std/db`** (`Only: alloc, db`): `std/db/store` (`has`, `get`, `put`, `delete`, `get_or_default`, `put_if_absent`, `put_and_verify`, `compare_and_swap` over virtualized `SimDb` with tenant prefix confinement)
-- **`std/net`** (`Only: alloc, async, net`): `std/net/socket` (`connect`, `send`, `recv`, `close`, `request_reply`, `send_with_retry`, `race_connect` over virtualized `SimNet` with `host:port` allowlist confinement and DST packet-drop injection)
-- **`std/sim`** (`Only: alloc, rng`): `std/sim/world` (deterministic discrete-event simulation world)
+Terrane ships its verified `std` meta-plate at `plates/std/` (**855/855 Z3 proofs** across 20 terranes in 11 standalone sub-plates) stratified into `std/core`, `std/alloc`, and Tier-2 virtualized host/DST plates (`std/io`, `std/time`, `std/rand`, `std/async`, `std/fs`, `std/http`, `std/db`, `std/net`, `std/sim`). See [[Standard Library & Async|Standard-Library-and-Async]] for the full capability-stratified catalog.
 
 ---
 
@@ -139,25 +116,6 @@ Terrane ships its verified `std` meta-plate at `plates/std/` (**855/855 Z3 proof
 Because `.trn.md` exports standard **WebAssembly Interface Types (`.wit`)**, Terrane does not require a bespoke centralized package registry:
 
 - **Standard OCI Registries:** Wasm Components distribute natively over existing OCI registries (`ghcr.io`, Docker Hub, private registries) using Bytecode Alliance tooling (`wkg`).
-- **Polyglot Interop:** A Terrane module can import a Rust-compiled Wasm Component (e.g., `blake3.wasm` or `z3-bridge.wasm`) through the exact same `deps` boundary—and Rust, Go, Python, or JS hosts can import compiled Terrane packages directly.
+- **Polyglot Interop:** A Terrane module can import a Rust-compiled Wasm Component (e.g., `blake3.wasm` or `z3-bridge.wasm`) through the exact same `## Dependencies` boundary—and Rust, Go, Python, or JS hosts can import compiled Terrane packages directly.
 
----
-
-## 4. Alignment with Self-Hosting
-
-The package model is also Terrane's incremental self-hosting blueprint—each compiler pass is developed as an isolated package with a minimal capability grant:
-
-| Component Package | Allowed Capabilities | Boundary |
-| :--- | :--- | :--- |
-| `terrane-parse` | `[alloc]` | Source bytes → canonical AST |
-| `terrane-check` | `[alloc]` | AST → diagnostics & typed holes |
-| `terrane-smt` | `[alloc, z3]` | AST → SMT proof verdicts & counterexamples |
-| `terrane-emit` | `[alloc]` | Verified AST → `.wasm` binary bytes |
-
----
-
-## Staged Implementation Plan
-
-1. **Local Multi-Module Plates & `std` Meta-Plate:** **Shipped** (`_plate.trn.md`, `## Dependencies`, BLAKE3 Merkle pinning, capability attenuation, call-graph tree-shaking, modular Z3 proofs, `terrane plate inspect/verify`, and `std` bundling `std/core` + `std/alloc`).
-2. **Component Composition:** Link pre-compiled polyglot `.wasm` components + `.trn.md` boundaries via WIT / `wasm-compose` (zero diamond-dependency conflicts).
-3. **OCI Registry Fetch & Lockfile:** Pull hash-pinned Plates and Wasm Components from OCI registries (`ghcr.io` / `wkg`) with deterministic local caching.
+See [[Agentic Confidence|Agentic-Confidence]] for how Terrane's own 11-pass self-hosted compiler is structured as the `plates/compiler/` Plate under `Only: alloc`.

@@ -86,12 +86,8 @@ function initThemeToggle() {
   if (!btn) return;
   btn.addEventListener("click", () => {
     const root = document.documentElement;
-    const current = root.getAttribute("data-theme");
-    const prefersLight = globalThis.matchMedia?.(
-      "(prefers-color-scheme: light)",
-    ).matches;
-    const isLight = current === "light" || (!current && prefersLight);
-    const next = isLight ? "dark" : "light";
+    const isDark = root.getAttribute("data-theme") === "dark";
+    const next = isDark ? "light" : "dark";
     root.setAttribute("data-theme", next);
     try {
       localStorage.setItem("theme", next);
