@@ -935,6 +935,23 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
         .expect("read arena_sum.html");
     assert!(arena_html.contains("fill_and_sum"));
     assert!(arena_html.contains("Z3 Contracts"));
+    assert!(arena_html.contains("Examples"));
+    assert!(arena_html.contains("Property Fuzzing"));
+
+    // Verify Mermaid FSM, Topology, Dependencies, and Chaos Simulation sections render via doc_emit.wasm.
+    let fsm_html =
+        std::fs::read_to_string(out_dir.join("modules").join("examples__order_fsm.html"))
+            .expect("read examples__order_fsm.html");
+    assert!(fsm_html.contains("State Machine"));
+    assert!(fsm_html.contains("stateDiagram-v2"));
+    let sim_html =
+        std::fs::read_to_string(out_dir.join("modules").join("examples__telemetry_sim.html"))
+            .expect("read examples__telemetry_sim.html");
+    assert!(sim_html.contains("Dependencies"));
+    let retry_html =
+        std::fs::read_to_string(out_dir.join("modules").join("examples__retry_broker.html"))
+            .expect("read examples__retry_broker.html");
+    assert!(retry_html.contains("Chaos Simulation"));
 
     // Verify HTML escaping on untrusted docstrings prevents XSS.
     let xss_dir = out_dir.join("xss_specs");
@@ -954,6 +971,10 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
     assert!(xss_mod.contains("&lt;img src=x onerror=alert(2)&gt;"));
     assert!(xss_mod.contains("&lt;b&gt;bold&lt;/b&gt;"));
     assert!(xss_mod.contains("securityLevel:'strict'"));
+
+    // Malformed/truncated TLV streams must be rejected explicitly by doc_emit.wasm.
+    assert!(terrane_wasm::render_doc_index_self_hosted(&[1, 1, 255]).is_err());
+    assert!(terrane_wasm::render_doc_module_self_hosted(&[99]).is_err());
 
     let _ = std::fs::remove_dir_all(&out_dir);
 }

@@ -66,6 +66,11 @@
   (const REC_DOC i64 13)
   (const REC_TOPO_ALIAS i64 14)
   (const REC_TOPO_EDGE i64 15)
+  (const REC_SEQ_START i64 16)
+  (const REC_SEQ_SEED i64 17)
+  (const REC_SEQ_CALL i64 18)
+  (const REC_SEQ_RESP i64 19)
+  (const REC_SEQ_NOTE i64 20)
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -132,8 +137,8 @@
   (const CH_LOWER_Z i64 122)
   (const CH_PIPE i64 124)
 
-  ; Scratch state slots (`st[0..24]`)
-  (const ST_WORDS i64 24)
+  ; Scratch state slots (`st[0..36]`)
+  (const ST_WORDS i64 36)
   (const ST_SECTION i64 0)
   (const ST_SUB i64 1)
   (const ST_SEEN_SECS i64 2)
@@ -157,6 +162,14 @@
   (const ST_TMP0 i64 20)
   (const ST_TMP1 i64 21)
   (const ST_TOPO_LINE i64 22)
+  (const ST_SEQ_ACTIVE i64 23)
+  (const ST_SEQ_HAS i64 24)
+  (const ST_SEQ_HDR i64 25)
+  (const ST_SEQ_HAS_SEED i64 26)
+  (const ST_SEQ_LINE i64 27)
+  (const ST_SEQ_PENDING i64 28)
+  (const ST_SEQ_STEPS i64 29)
+  (const ST_SEQ_PART i64 30)
 
   ; Computes the word offset of record `idx` in the output buffer.
   (fn spec_record_offset
@@ -585,6 +598,7 @@
       (ret (bor mask last_bit))))
 
   ; Appends a 6-word record to `out` if capacity permits and increments `out[8]`.
+  ; When `len(out) > HEADER_LEN` (full parse mode) and capacity is exhausted, latches error 17.
   (fn emit_rec
     (params (mut out buf) (val kind i64) (val a i64) (val b i64) (val c i64) (val d i64) (val e i64))
     (eff)
@@ -602,7 +616,12 @@
           (store out (add off 3) c)
           (store out (add off 4) d)
           (store out (add off 5) e)
-          (store out 8 (add cnt 1))))
+          (store out 8 (add cnt 1)))
+        (else
+          (if (and (gt (len out) HEADER_LEN) (eq (load out 0) STATUS_OK))
+            (then
+              (store out 0 17)
+              (store out 1 1)))))
       (ret unit)))
 
   ; Sets an error status + 1-based line number in `out` and returns `code`.
@@ -926,6 +945,11 @@
     (body
       (let a (call trim_left src s e))
       (let b (call trim_right src a e))
+      (if (or (call slice_eq_ci src a b "sequence")
+              (or (call slice_starts_ci src a b "sequence:") (call slice_starts_ci src a b "sequence ")))
+        (then
+          (store st ST_SECTION SEC_SEQUENCE)
+          (ret (call enter_sequence src a b line_no st out))))
       (if (ge (call find_byte src a b CH_LPAREN) 0)
         (then (ret (call handle_export_heading src a b line_no st out))))
       (let seen (load st ST_SEEN_SECS))
@@ -975,11 +999,6 @@
           (store st ST_TOPO_HAS 0)
           (store st ST_TOPO_HDR 0)
           (store st ST_TOPO_LINE line_no)
-          (ret STATUS_OK)))
-      (if (or (call slice_eq_ci src a b "sequence")
-              (or (call slice_starts_ci src a b "sequence:") (call slice_starts_ci src a b "sequence ")))
-        (then
-          (store st ST_SECTION SEC_SEQUENCE)
           (ret STATUS_OK)))
       (store st ST_EXP_NESTED 0)
       (ret (call handle_export_heading src a b line_no st out))))
@@ -1051,7 +1070,7 @@
               (or (call slice_starts_ci src a b "sequence:") (call slice_starts_ci src a b "sequence ")))
         (then
           (store st ST_SUB SUB_SEQUENCE)
-          (ret STATUS_OK)))
+          (ret (call enter_sequence src a b line_no st out))))
       (if (call slice_starts_ci src a b "simulate")
         (then
           (let n (call parse_heading_count src a b))
@@ -1263,6 +1282,255 @@
       (do (call emit_rec out REC_TOPO_EDGE from_s from_e to_s to_e cap_mask))
       (ret STATUS_OK)))
 
+  ; Exact byte equality between two slices `src[s1..e1]` and `src[s2..e2]`.
+  (fn slice_eq_slices
+    (params (ref src bytes) (val s1 i64) (val e1 i64) (val s2 i64) (val e2 i64))
+    (eff)
+    (req (and (ge s1 0) (le s1 e1) (le e1 (len src)) (ge s2 0) (le s2 e2) (le e2 (len src))))
+    (ret bool)
+    (body
+      (let n1 (sub e1 s1))
+      (if (ne n1 (sub e2 s2)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n1)))
+        (lt i n1)
+        (if (ne (load_u8 src (add s1 i)) (load_u8 src (add s2 i)))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Validates that any previously active Sequence section had a ```mermaid sequenceDiagram block.
+  (fn close_active_seq
+    (params (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (if (ne (load st ST_SEQ_ACTIVE) 0)
+        (then
+          (store st ST_SEQ_ACTIVE 0)
+          (if (eq (load st ST_SEQ_HAS) 0)
+            (then (ret (call fail_at out ERR_BAD_MERMAID (load st ST_SEQ_LINE)))))))
+      (ret STATUS_OK)))
+
+  ; Starts a `## Sequence` or `### Sequence` section and emits `REC_SEQ_START`.
+  (fn enter_sequence
+    (params (ref src bytes) (val a i64) (val b i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge a 0) (le a b) (le b (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (let_mut lbl_s b)
+      (let_mut lbl_e b)
+      (if (gt (sub b a) 9)
+        (then
+          (set lbl_s (call unquote_left src (add a 9) b))
+          (set lbl_e (call unquote_right src lbl_s b))))
+      (do (call emit_rec out REC_SEQ_START lbl_s lbl_e line_no 0 0))
+      (store st ST_SEQ_ACTIVE 1)
+      (store st ST_SEQ_HAS 0)
+      (store st ST_SEQ_HDR 0)
+      (store st ST_SEQ_HAS_SEED 0)
+      (store st ST_SEQ_LINE line_no)
+      (store st ST_SEQ_PENDING 0)
+      (store st ST_SEQ_STEPS 0)
+      (ret STATUS_OK)))
+
+  ; Handles a `- Seed: <N>` bullet inside a Sequence section.
+  (fn handle_seq_bullet
+    (params (ref src bytes) (val bs i64) (val b i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge bs 0) (le bs b) (le b (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (let col (call find_byte src bs b CH_COLON))
+      (if (lt col 0) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let ks (call unquote_left src bs col))
+      (let ke (call unquote_right src ks col))
+      (if (not (call slice_eq_ci src ks ke "seed"))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (if (ne (load st ST_SEQ_HAS_SEED) 0)
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let vs (call trim_left src (add col 1) b))
+      (let ve (call trim_right src vs b))
+      (if (ge vs ve) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (store st ST_SEQ_HAS_SEED 1)
+      (do (call emit_rec out REC_SEQ_SEED vs ve line_no 0 0))
+      (ret STATUS_OK)))
+
+  ; Searches `src[s..e]` for a sequenceDiagram arrow (`-->>`, `-->`, `->>`, `->`).
+  ; Stores arrow length in `st[ST_TMP0]` and `is_resp` (`1` or `0`) in `st[ST_TMP1]`.
+  (fn find_seq_arrow
+    (params (ref src bytes) (val s i64) (val e i64) (mut st buf))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge (len st) ST_WORDS)))
+    (ens (and (ge result -1) (lt result e)))
+    (ret i64)
+    (body
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (le (add i 3) e)
+        (if (and (eq (load_u8 src i) CH_MINUS)
+                 (and (eq (load_u8 src (add i 1)) CH_MINUS) (eq (load_u8 src (add i 2)) CH_GT)))
+          (then
+            (store st ST_TMP1 1)
+            (store st ST_TMP0 3)
+            (if (le (add i 4) e)
+              (then
+                (if (eq (load_u8 src (add i 3)) CH_GT)
+                  (then (store st ST_TMP0 4)))))
+            (ret i)))
+        (set i (add i 1)))
+      (set i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (le (add i 2) e)
+        (if (and (eq (load_u8 src i) CH_MINUS) (eq (load_u8 src (add i 1)) CH_GT))
+          (then
+            (store st ST_TMP1 0)
+            (store st ST_TMP0 2)
+            (if (le (add i 3) e)
+              (then
+                (if (eq (load_u8 src (add i 2)) CH_GT)
+                  (then (store st ST_TMP0 3)))))
+            (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Handles `Note ...: stdout <val>` inside a sequenceDiagram fence.
+  (fn handle_seq_note
+    (params (ref src bytes) (val a i64) (val b i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge a 0) (le a b) (le b (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (let col (call find_byte src a b CH_COLON))
+      (if (lt col 0) (then (ret STATUS_OK)))
+      (let bs (call trim_left src (add col 1) b))
+      (let be (call trim_right src bs b))
+      (if (not (call slice_starts_ci src bs be "stdout"))
+        (then (ret STATUS_OK)))
+      (let r0 (call trim_left src (add bs 6) be))
+      (let_mut vs r0)
+      (if (lt r0 be)
+        (then
+          (if (eq (load_u8 src r0) CH_COLON)
+            (then (set vs (call trim_left src (add r0 1) be))))))
+      (let ve (call trim_right src vs be))
+      (if (or (ge vs ve) (and (eq (load st ST_SEQ_PENDING) 0) (eq (load st ST_SEQ_STEPS) 0)))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (do (call emit_rec out REC_SEQ_NOTE vs ve line_no 0 0))
+      (ret STATUS_OK)))
+
+  ; Validates and records a sequenceDiagram call (`from->>to: callee(args...)`).
+  (fn handle_seq_call
+    (params (ref src bytes) (val fs i64) (val fe i64) (val ts i64) (val te i64) (val ms i64) (val me i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge fs 0) (le fs fe) (le fe (len src)) (ge ts 0) (le ts te) (le te (len src)) (ge ms 0) (le ms me) (le me (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (if (ne (load st ST_SEQ_PENDING) 0)
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let cs (call unquote_left src ms me))
+      (let ce (call unquote_right src cs me))
+      (let lp (call find_byte src cs ce CH_LPAREN))
+      (if (or (lt lp 0) (le ce (add lp 1)))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (if (ne (load_u8 src (sub ce 1)) CH_RPAREN)
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let fn_s (call trim_left src cs lp))
+      (let fn_e (call trim_right src fn_s lp))
+      (if (not (call is_ident_slice src fn_s fn_e))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let arg_s (call trim_left src (add lp 1) (sub ce 1)))
+      (let arg_e (call trim_right src arg_s (sub ce 1)))
+      (store st ST_SEQ_PART fs)
+      (store st (add ST_SEQ_PART 1) fe)
+      (store st (add ST_SEQ_PART 2) ts)
+      (store st (add ST_SEQ_PART 3) te)
+      (store st ST_SEQ_PENDING 1)
+      (do (call emit_rec out REC_SEQ_CALL fn_s fn_e arg_s arg_e line_no))
+      (ret STATUS_OK)))
+
+  ; Validates and records a sequenceDiagram response (`to-->>from: expected`).
+  (fn handle_seq_resp
+    (params (ref src bytes) (val fs i64) (val fe i64) (val ts i64) (val te i64) (val ms i64) (val me i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge fs 0) (le fs fe) (le fe (len src)) (ge ts 0) (le ts te) (le te (len src)) (ge ms 0) (le ms me) (le me (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (if (or (eq (load st ST_SEQ_PENDING) 0) (ge ms me))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let rfs (load st ST_SEQ_PART))
+      (let rfe (load st (add ST_SEQ_PART 1)))
+      (let rts (load st (add ST_SEQ_PART 2)))
+      (let rte (load st (add ST_SEQ_PART 3)))
+      (if (or (lt rfs 0) (or (gt rfs rfe) (or (gt rfe (len src))
+              (or (lt rts 0) (or (gt rts rte) (gt rte (len src)))))))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (if (or (not (call slice_eq_slices src fs fe rts rte))
+              (not (call slice_eq_slices src ts te rfs rfe)))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let_mut rs ms)
+      (let_mut re me)
+      (if (or (call slice_eq_ci src ms me "_") (call slice_eq_ci src ms me "any"))
+        (then
+          (set rs 0)
+          (set re 0)))
+      (store st ST_SEQ_PENDING 0)
+      (store st ST_SEQ_STEPS (add (load st ST_SEQ_STEPS) 1))
+      (do (call emit_rec out REC_SEQ_RESP rs re line_no 0 0))
+      (ret STATUS_OK)))
+
+  ; Parses one line inside a ```mermaid sequenceDiagram block.
+  (fn handle_seq_line
+    (params (ref src bytes) (val s i64) (val e i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (let a (call trim_left src s e))
+      (let b (call trim_right src a e))
+      (if (ge a b) (then (ret STATUS_OK)))
+      (if (le (add a 2) b)
+        (then
+          (if (and (eq (load_u8 src a) CH_PCT) (eq (load_u8 src (add a 1)) CH_PCT))
+            (then (ret STATUS_OK)))))
+      (if (eq (load st ST_SEQ_HDR) 0)
+        (then
+          (if (call slice_eq_ci src a b "sequenceDiagram")
+            (then
+              (store st ST_SEQ_HDR 1)
+              (ret STATUS_OK)))
+          (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (if (or (call slice_starts_ci src a b "participant ")
+              (or (call slice_starts_ci src a b "actor ") (call slice_eq_ci src a b "autonumber")))
+        (then (ret STATUS_OK)))
+      (if (call slice_starts_ci src a b "note ")
+        (then (ret (call handle_seq_note src a b line_no st out))))
+      (let col (call find_byte src a b CH_COLON))
+      (if (lt col 0) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let arr (call find_seq_arrow src a col st))
+      (if (lt arr a) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let arr_len (load st ST_TMP0))
+      (let is_resp (load st ST_TMP1))
+      (let rhs_start (add arr arr_len))
+      (if (or (lt arr_len 2) (gt rhs_start col))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let fs (call trim_left src a arr))
+      (let fe (call trim_right src fs arr))
+      (let ts (call trim_left src rhs_start col))
+      (let te (call trim_right src ts col))
+      (if (or (not (call is_ident_slice src fs fe)) (not (call is_ident_slice src ts te)))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let ms (call trim_left src (add col 1) b))
+      (let me (call trim_right src ms b))
+      (if (ne is_resp 0)
+        (then (ret (call handle_seq_resp src fs fe ts te ms me line_no st out))))
+      (ret (call handle_seq_call src fs fe ts te ms me line_no st out))))
+
   ; Handles a body line inside `SEC_EXPORT`.
   (fn handle_export_body
     (params (ref src bytes) (val a i64) (val b i64) (val is_bul bool) (val bs i64) (val line_no i64) (mut st buf) (mut out buf))
@@ -1324,6 +1592,10 @@
               (do (call emit_rec out REC_SIMULATE exp_idx (load st ST_SIM_SEEDS) (load st ST_SIM_START) bs b))
               (store out 12 (add (load out 12) 1))))
           (ret STATUS_OK)))
+      (if (eq sub SUB_SEQUENCE)
+        (then
+          (if is_bul (then (ret (call handle_seq_bullet src bs b line_no st out))))
+          (ret STATUS_OK)))
       (if (eq sub SUB_FUZZ)
         (then
           (if is_bul
@@ -1344,6 +1616,8 @@
         (then
           (if (and (eq (load_u8 src a) CH_HASH) (eq (load_u8 src (add a 1)) CH_SPACE))
             (then
+              (let csq1 (call close_active_seq st out))
+              (if (ne csq1 STATUS_OK) (then (ret csq1)))
               (if (ne (load st ST_HAS_TITLE) 0) (then (ret (call fail_at out ERR_DUP_TITLE line_no))))
               (let ns (call unquote_left src (add a 2) b))
               (let ne_ (call unquote_right src ns b))
@@ -1358,20 +1632,29 @@
         (then
           (if (and (eq (load_u8 src a) CH_HASH)
                    (and (eq (load_u8 src (add a 1)) CH_HASH) (eq (load_u8 src (add a 2)) CH_SPACE)))
-            (then (ret (call handle_h2 src (add a 3) b line_no st out))))))
+            (then
+              (let csq2 (call close_active_seq st out))
+              (if (ne csq2 STATUS_OK) (then (ret csq2)))
+              (ret (call handle_h2 src (add a 3) b line_no st out))))))
       (if (le (add a 4) b)
         (then
           (if (and (eq (load_u8 src a) CH_HASH)
                    (and (eq (load_u8 src (add a 1)) CH_HASH)
                         (and (eq (load_u8 src (add a 2)) CH_HASH) (eq (load_u8 src (add a 3)) CH_SPACE))))
-            (then (ret (call handle_h3 src (add a 4) b line_no st out))))))
+            (then
+              (let csq3 (call close_active_seq st out))
+              (if (ne csq3 STATUS_OK) (then (ret csq3)))
+              (ret (call handle_h3 src (add a 4) b line_no st out))))))
       (if (le (add a 5) b)
         (then
           (if (and (eq (load_u8 src a) CH_HASH)
                    (and (eq (load_u8 src (add a 1)) CH_HASH)
                         (and (eq (load_u8 src (add a 2)) CH_HASH)
                              (and (eq (load_u8 src (add a 3)) CH_HASH) (eq (load_u8 src (add a 4)) CH_SPACE)))))
-            (then (ret (call handle_h4 src (add a 5) b line_no st out))))))
+            (then
+              (let csq4 (call close_active_seq st out))
+              (if (ne csq4 STATUS_OK) (then (ret csq4)))
+              (ret (call handle_h4 src (add a 5) b line_no st out))))))
       (let_mut is_bul false)
       (let_mut bs a)
       (if (le (add a 2) b)
@@ -1409,6 +1692,10 @@
                 (then (ret (call fail_at out ERR_BAD_DEP line_no))))
               (do (call emit_rec out REC_INCLUDE ps pe 0 0 line_no))
               (store out 13 (add (load out 13) 1))))
+          (ret STATUS_OK)))
+      (if (eq sec SEC_SEQUENCE)
+        (then
+          (if is_bul (then (ret (call handle_seq_bullet src bs b line_no st out))))
           (ret STATUS_OK)))
       (if (eq sec SEC_EXPORT)
         (then (ret (call handle_export_body src a b is_bul bs line_no st out))))
@@ -1517,10 +1804,16 @@
                         (break)))
                     (store st ST_TOPO_HAS 1)
                     (store out 12 (add (load out 12) 1))))
-                (let sec_cur (load st ST_SECTION))
-                (if (or (eq sec_cur SEC_SEQUENCE)
-                        (and (eq sec_cur SEC_EXPORT) (eq (load st ST_SUB) SUB_SEQUENCE)))
-                  (then (store out 12 (add (load out 12) 1))))
+                (if (eq fm_mode 3)
+                  (then
+                    (if (or (eq (load st ST_SEQ_HDR) 0)
+                            (or (ne (load st ST_SEQ_PENDING) 0) (eq (load st ST_SEQ_STEPS) 0)))
+                      (then
+                        (let _f (call fail_at out ERR_BAD_MERMAID line_no))
+                        (set failed true)
+                        (break)))
+                    (store st ST_SEQ_HAS 1)
+                    (store out 12 (add (load out 12) 1))))
                 (store st ST_IN_FENCE 0)
                 (store st ST_FENCE_MERMAID 0))
               (else
@@ -1558,7 +1851,30 @@
                         (set failed true)
                         (break)))
                     (store st ST_FENCE_MERMAID 2)
-                    (store st ST_TOPO_HDR 0))))))
+                    (store st ST_TOPO_HDR 0)))
+                (if (ne (load st ST_SEQ_ACTIVE) 0)
+                  (then
+                    (if (ne (load st ST_SEQ_HAS) 0)
+                      (then
+                        (let _f (call fail_at out ERR_BAD_MERMAID line_no))
+                        (set failed true)
+                        (break)))
+                    (let info_s (call trim_left src (add a 3) b))
+                    (let_mut info_e info_s)
+                    (while
+                      (inv (and (ge info_e info_s) (le info_e b)))
+                      (lt info_e b)
+                      (if (call is_ws (load_u8 src info_e)) (then (break)))
+                      (set info_e (add info_e 1)))
+                    (if (not (call slice_eq_ci src info_s info_e "mermaid"))
+                      (then
+                        (let _f (call fail_at out ERR_BAD_MERMAID line_no))
+                        (set failed true)
+                        (break)))
+                    (store st ST_FENCE_MERMAID 3)
+                    (store st ST_SEQ_HDR 0)
+                    (store st ST_SEQ_STEPS 0)
+                    (store st ST_SEQ_PENDING 0))))))
           (else
             (if (ne (load st ST_IN_FENCE) 0)
               (then
@@ -1576,18 +1892,27 @@
                     (if (ne rc STATUS_OK)
                       (then
                         (set failed true)
+                        (break)))))
+                (if (eq fm_in 3)
+                  (then
+                    (let rc (call handle_seq_line src pos le line_no st out))
+                    (if (ne rc STATUS_OK)
+                      (then
+                        (set failed true)
                         (break))))))
               (else
                 (if (lt a b)
                   (then
+                    (store st (add ST_SEQ_PART 4) 0)
                     (let rc (call process_line src a b line_no st out))
                     (if (ne rc STATUS_OK)
                       (then
                         (set failed true)
                         (break))))
                   (else
-                    (if (ne (load st ST_HAS_TITLE) 0)
+                    (if (and (ne (load st ST_HAS_TITLE) 0) (eq (load st (add ST_SEQ_PART 4)) 0))
                       (then
+                        (store st (add ST_SEQ_PART 4) 1)
                         (let bsec (load st ST_SECTION))
                         (if (eq bsec SEC_PREAMBLE)
                           (then (do (call emit_rec out REC_DOC -1 a a 0 0))))
@@ -1607,7 +1932,8 @@
                 (then (let _f (call fail_at out ERR_MISSING_TITLE 1)))
                 (else
                   (if (and (ne (band (load st ST_SEEN_SECS) 32) 0) (eq (load st ST_TOPO_HAS) 0))
-                    (then (let _f (call fail_at out ERR_BAD_MERMAID (load st ST_TOPO_LINE)))))))))))
+                    (then (let _f (call fail_at out ERR_BAD_MERMAID (load st ST_TOPO_LINE))))
+                    (else (let _c (call close_active_seq st out))))))))))
       (ret unit)))
 
   ; Parses an Executable Markdown (`.trn.md`) byte slice into the packed header + record `buf`.
@@ -1618,7 +1944,7 @@
     (ret buf)
     (body
       (let n (len src))
-      (let cap (add HEADER_LEN (mul (add (div n 4) 4) RECORD_STRIDE)))
+      (let cap (add HEADER_LEN (mul (add (div n 2) 16) RECORD_STRIDE)))
       (let out (alloc cap))
       (do (call parse_spec_into src out))
       (ret (call finalize_out out))))

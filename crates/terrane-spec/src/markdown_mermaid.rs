@@ -4,12 +4,18 @@
 //! `compiler/bootstrap/spec_parser.wasm`; this module attaches optional metadata bullets
 //! (`- Terminal check:`, `- Accepted:`, `- Rejected:`) and checks duplicate/terminal invariants.
 
-use crate::ast::{ExportSpec, StateMachineScenario, StateMachineTransition};
+use crate::ast::{
+    ExportSpec, Scenario, SequenceScenario, SequenceStep, StateMachineScenario,
+    StateMachineTransition,
+};
 use crate::markdown::is_valid_ident;
+use crate::markdown_cases::parse_seed_or_const;
 use crate::markdown_helpers::md_err;
+use crate::markdown_values::{parse_case_value, parse_stdout_case_value};
 use crate::parser::SpecParseError;
+use crate::simulate::split_top_level_commas;
 use std::collections::{BTreeMap, BTreeSet};
-use terrane_wasm::SelfHostSpecExport;
+use terrane_wasm::{SelfHostSequenceScenario, SelfHostSpecExport, TypedVal};
 
 #[derive(Debug, Clone)]
 pub(crate) struct StateMachineBuilder {
@@ -172,4 +178,49 @@ impl StateMachineBuilder {
             rejected_variant: self.rejected_variant,
         })
     }
+}
+
+pub(crate) fn hydrate_sequences(
+    raw_seqs: &[SelfHostSequenceScenario],
+    consts: &BTreeMap<String, TypedVal>,
+    scenarios: &mut Vec<Scenario>,
+) -> Result<(), SpecParseError> {
+    for raw in raw_seqs {
+        let seed = match &raw.seed_raw {
+            Some((s, line_no)) => Some(parse_seed_or_const(s, *line_no, consts)?),
+            None => None,
+        };
+        let mut steps = Vec::with_capacity(raw.steps.len());
+        for st in &raw.steps {
+            let raw_args = if st.args_raw.is_empty() {
+                Vec::new()
+            } else {
+                split_top_level_commas(&st.args_raw, st.line_no)?
+            };
+            let mut args = Vec::with_capacity(raw_args.len());
+            for a in &raw_args {
+                args.push(parse_case_value(a, st.line_no, consts)?);
+            }
+            let expected_return = match &st.expected_return_raw {
+                Some((r, ln)) => Some(parse_case_value(r, *ln, consts)?),
+                None => None,
+            };
+            let expected_stdout = match &st.expected_stdout_raw {
+                Some((r, ln)) => Some(parse_stdout_case_value(r, *ln, consts)?),
+                None => None,
+            };
+            steps.push(SequenceStep {
+                callee: st.callee.clone(),
+                args,
+                expected_return,
+                expected_stdout,
+            });
+        }
+        scenarios.push(Scenario::Sequence(SequenceScenario {
+            label: raw.label.clone(),
+            seed,
+            steps,
+        }));
+    }
+    Ok(())
 }

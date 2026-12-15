@@ -70,8 +70,34 @@ pub struct SelfHostTopologyEdge {
     pub from: String,
     /// Resolved target namespace or node identifier.
     pub to: String,
-    /// Optional 6-bit capability bitmask from `|...|` edge label (`None` if unlabeled).
+    /// Optional 16-bit capability bitmask from `|...|` edge label (`None` if unlabeled).
     pub allow_mask: Option<u16>,
+}
+
+/// Parsed Mermaid `sequenceDiagram` call/response step from `compiler/spec_parser.wasm`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfHostSequenceStep {
+    /// Exported callee function name.
+    pub callee: String,
+    /// Raw argument text inside `callee(...)`.
+    pub args_raw: String,
+    /// Optional expected return expression text + 1-based line number (`None` for `_`/`any`).
+    pub expected_return_raw: Option<(String, usize)>,
+    /// Optional `Note ...: stdout` expression text + 1-based line number.
+    pub expected_stdout_raw: Option<(String, usize)>,
+    /// 1-based line number of the call line.
+    pub line_no: usize,
+}
+
+/// Parsed Mermaid `sequenceDiagram` scenario from `compiler/spec_parser.wasm`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfHostSequenceScenario {
+    /// Optional heading label (e.g. `Sequence: call and stdout trace`).
+    pub label: Option<String>,
+    /// Optional raw `- Seed: <val>` text + 1-based line number.
+    pub seed_raw: Option<(String, usize)>,
+    /// Ordered call/response steps.
+    pub steps: Vec<SelfHostSequenceStep>,
 }
 
 /// Complete structured parse output returned by `compiler/spec_parser.wasm`.
@@ -109,6 +135,8 @@ pub struct SelfHostSpecOutput {
     pub mermaid_transitions: Vec<SelfHostMermaidTransition>,
     /// Parsed `## Topology` Mermaid `flowchart` edges (with node aliases resolved).
     pub topology_edges: Vec<SelfHostTopologyEdge>,
+    /// Parsed `## Sequence` / `### Sequence` Mermaid `sequenceDiagram` scenarios.
+    pub sequence_scenarios: Vec<SelfHostSequenceScenario>,
     /// Raw 16-word header emitted by `compiler/spec_parser.wasm` (for chaining into `plate_linker.wasm`).
     pub header_words: Vec<i64>,
     /// Complete flat buffer emitted by `compiler/spec_parser.wasm` (for chaining into `orchestrator.wasm`).
@@ -144,11 +172,12 @@ impl SelfHostSpecError {
             9 => "invalid or misplaced subsection heading",
             10 => "invalid contract bullet",
             11 => "invalid Examples Markdown table",
-            12 => "invalid Mermaid stateDiagram-v2 block",
+            12 => "invalid Mermaid block (stateDiagram-v2, flowchart, or sequenceDiagram)",
             13 => "invalid Constants bullet",
             14 => "invalid Dependencies or Includes bullet",
             15 => "invalid Simulate section",
             16 => "invalid Fuzz section",
+            17 => "spec record buffer capacity exceeded",
             _ => "spec parse error",
         }
     }
@@ -217,6 +246,7 @@ pub fn parse_markdown_spec_with_wasm(
         contract_count,
         mermaid_transitions: decoded.mermaid_transitions,
         topology_edges: decoded.topology_edges,
+        sequence_scenarios: decoded.sequence_scenarios,
         header_words: words[..HEADER_LEN].to_vec(),
         raw_words: words,
         fuel_consumed: run.fuel_consumed,

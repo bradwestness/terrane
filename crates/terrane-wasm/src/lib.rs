@@ -25,14 +25,15 @@ mod typed_bridge;
 mod typed_val;
 
 pub use bootstrap::{
-    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM,
+    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_DOC_EMIT_WASM, BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM,
     BOOTSTRAP_ORCHESTRATOR_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_PASSES,
     BOOTSTRAP_PLATE_LINKER_WASM, BOOTSTRAP_SPEC_PARSER_WASM, BOOTSTRAP_VCGEN_WASM, EmitError,
     ParseModuleError, apply_policy_ceiling_self_hosted, bootstrap_pipeline,
     check_module_caps_self_hosted, check_module_self_hosted, check_source_self_hosted,
-    detect_plate_cycle_self_hosted, emit_wasm, emit_wasm_with_exports, emit_wit_self_hosted,
-    export_wit_self_hosted, generate_vcs_for_module, generate_vcs_for_source, parse_function,
-    parse_markdown_spec_self_hosted, parse_module, parse_sexprs, tree_shake_graph_self_hosted,
+    detect_plate_cycle_self_hosted, emit_doc_css_self_hosted, emit_wasm, emit_wasm_with_exports,
+    emit_wit_self_hosted, export_wit_self_hosted, generate_vcs_for_module, generate_vcs_for_source,
+    parse_function, parse_markdown_spec_self_hosted, parse_module, parse_sexprs,
+    render_doc_index_self_hosted, render_doc_module_self_hosted, tree_shake_graph_self_hosted,
 };
 pub use bridge::{
     BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
@@ -59,8 +60,9 @@ pub use self_host_orch::{
 pub use self_host_parse::{ParseRunOutput, ParseSummary, parse_sexprs_with_wasm};
 pub use self_host_smt::{SelfHostVcOutput, generate_vcs_with_wasm};
 pub use self_host_spec::{
-    SelfHostMermaidTransition, SelfHostSpecDep, SelfHostSpecError, SelfHostSpecExport,
-    SelfHostSpecOutput, SelfHostSpecParam, SelfHostTopologyEdge, parse_markdown_spec_with_wasm,
+    SelfHostMermaidTransition, SelfHostSequenceScenario, SelfHostSequenceStep, SelfHostSpecDep,
+    SelfHostSpecError, SelfHostSpecExport, SelfHostSpecOutput, SelfHostSpecParam,
+    SelfHostTopologyEdge, parse_markdown_spec_with_wasm,
 };
 pub use typed_bridge::run_wasm_typed;
 pub use typed_val::{TypedRunResult, TypedVal};

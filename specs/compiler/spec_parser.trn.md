@@ -23,7 +23,7 @@ Parses Executable Markdown (`.trn.md`) specifications, `_policy.trn.md` ceilings
 ## Limits
 - Wasm size: <= 24 KB
 - Memory: <= 256 KB
-- Fuel: <= 10,000
+- Fuel: <= 25,000
 
 ## Functions
 
@@ -69,6 +69,18 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Topology\n```mermaid\nsequenceDiagram\n```\n" | ERR_BAD_MERMAID |
 | "# a\n## Topology\n```mermaid\nflowchart LR\n  a -->|lasers| b\n```\n" | ERR_BAD_MERMAID |
 | "# a\n## Topology\n" | ERR_BAD_MERMAID |
+| "# a\n## Sequence: ok\n- Seed: 7\n```mermaid\nsequenceDiagram\n  participant C\n  participant S\n  C->>S: f(1)\n  S-->>C: 2\n  Note right of S: stdout \"hi\"\n```\n" | STATUS_OK |
+| "# a\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Sequence\n```mermaid\nsequenceDiagram\n  B-->>A: 1\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  A-->>B: 1\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Sequence\n```mermaid\nsequenceDiagram\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Sequence\n```mermaid\nflowchart LR\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Sequence\n```text\nsequenceDiagram\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Sequence\n" | ERR_BAD_MERMAID |
+| "# a\n## Sequence\n```mermaid\nsequenceDiagram\n  Note right of S: stdout \"x\"\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Sequence\n- Unknown: 1\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  B-->>A: 1\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Sequence: login (happy path)\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  B-->>A: 1\n```\n" | STATUS_OK |
+| "# a\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  B-->>A:\n```\n" | ERR_BAD_MERMAID |
 
 #### Case: valid minimal executable spec
 - `src`:

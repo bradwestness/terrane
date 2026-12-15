@@ -2,7 +2,9 @@
 //! and high-level compilation / VC-generation entry points backed exclusively by Terrane's
 //! own `.wasm` compiler passes (zero Stage-0 Rust compiler logic).
 
-use crate::bridge::{OutputKind, run_wasm_with_bytes_and_i64s};
+use crate::bridge::{
+    OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s, run_wasm_with_raw_bufs,
+};
 use crate::runtime::{RunConfig, RuntimeError};
 use crate::self_host_check::{SelfHostCheckOutput, check_module_with_wasm};
 use crate::self_host_emit::emit_module_with_wasm;
@@ -46,9 +48,12 @@ pub const BOOTSTRAP_PLATE_LINKER_WASM: &[u8] =
 /// Fixed-point bootstrap `.wasm` for `compiler/orchestrator.trn`.
 pub const BOOTSTRAP_ORCHESTRATOR_WASM: &[u8] =
     include_bytes!("../../../compiler/bootstrap/orchestrator.wasm");
+/// Fixed-point bootstrap `.wasm` for `compiler/doc_emit.trn`.
+pub const BOOTSTRAP_DOC_EMIT_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/doc_emit.wasm");
 
-/// All 8 embedded fixed-point bootstrap passes in canonical pipeline order.
-pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 8] = [
+/// All 9 embedded fixed-point bootstrap passes in canonical pipeline order.
+pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 9] = [
     ("sexpr_lexer", BOOTSTRAP_LEXER_WASM),
     ("sexpr_parser", BOOTSTRAP_PARSER_WASM),
     ("ir_checker", BOOTSTRAP_CHECKER_WASM),
@@ -57,6 +62,7 @@ pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 8] = [
     ("spec_parser", BOOTSTRAP_SPEC_PARSER_WASM),
     ("plate_linker", BOOTSTRAP_PLATE_LINKER_WASM),
     ("orchestrator", BOOTSTRAP_ORCHESTRATOR_WASM),
+    ("doc_emit", BOOTSTRAP_DOC_EMIT_WASM),
 ];
 
 /// Errors encountered during self-hosted WebAssembly emission or export filtering.
@@ -138,6 +144,68 @@ pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
         ))
     })?;
     emit_wit_self_hosted(spec_md.as_bytes(), &parsed.raw_words)
+}
+
+/// Emits the static `style.css` stylesheet for `terrane doc` via embedded `doc_emit.wasm`.
+pub fn emit_doc_css_self_hosted() -> Result<String, RuntimeError> {
+    let run = run_wasm_with_raw_bufs(
+        BOOTSTRAP_DOC_EMIT_WASM,
+        "emit_doc_css",
+        &[],
+        &[],
+        &[],
+        OutputKind::Bytes,
+        &RunConfig {
+            fuel_limit: 2_000_000,
+            ..RunConfig::default()
+        },
+    )?;
+    decode_doc_utf8("emit_doc_css", run.output_bytes)
+}
+
+/// Renders the `terrane doc` `index.html` page from a TLV payload via embedded `doc_emit.wasm`.
+pub fn render_doc_index_self_hosted(tlv: &[u8]) -> Result<String, RuntimeError> {
+    let run = run_wasm_with_bytes(
+        BOOTSTRAP_DOC_EMIT_WASM,
+        "render_index_html",
+        tlv,
+        &[],
+        OutputKind::Bytes,
+        &RunConfig {
+            fuel_limit: 50_000_000,
+            ..RunConfig::default()
+        },
+    )?;
+    decode_doc_utf8("render_index_html", run.output_bytes)
+}
+
+/// Renders a `terrane doc` module page from a TLV payload via embedded `doc_emit.wasm`.
+pub fn render_doc_module_self_hosted(tlv: &[u8]) -> Result<String, RuntimeError> {
+    let run = run_wasm_with_bytes(
+        BOOTSTRAP_DOC_EMIT_WASM,
+        "render_module_html",
+        tlv,
+        &[],
+        OutputKind::Bytes,
+        &RunConfig {
+            fuel_limit: 50_000_000,
+            ..RunConfig::default()
+        },
+    )?;
+    decode_doc_utf8("render_module_html", run.output_bytes)
+}
+
+fn decode_doc_utf8(fn_name: &str, bytes: Option<Vec<u8>>) -> Result<String, RuntimeError> {
+    let raw = bytes
+        .ok_or_else(|| RuntimeError::Wasmtime(format!("doc_emit::{fn_name} returned no bytes")))?;
+    if raw.as_slice() == [0] {
+        return Err(RuntimeError::Wasmtime(format!(
+            "doc_emit::{fn_name} rejected malformed TLV or output buffer overflow"
+        )));
+    }
+    String::from_utf8(raw).map_err(|e| {
+        RuntimeError::Wasmtime(format!("doc_emit::{fn_name} returned invalid UTF-8: {e}"))
+    })
 }
 
 /// Checks `module_eff_mask` against packed `cap_flags` using embedded `plate_linker.wasm`.

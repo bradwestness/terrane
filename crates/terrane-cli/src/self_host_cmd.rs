@@ -412,14 +412,15 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
         }
     }
 
+    let pass_count = BOOTSTRAP_PASSES.len();
     let total_bytes: usize = stage2.iter().map(Vec::len).sum();
     if check_only {
         println!(
-            "bootstrap check ok: all 8 passes match embedded seeds bit-for-bit ({total_bytes} bytes total)"
+            "bootstrap check ok: all {pass_count} passes match embedded seeds bit-for-bit ({total_bytes} bytes total)"
         );
     } else {
         println!(
-            "bootstrap ok: wrote 8 fixed-point verified passes to {} ({total_bytes} bytes total)",
+            "bootstrap ok: wrote {pass_count} fixed-point verified passes to {} ({total_bytes} bytes total)",
             out_dir.display()
         );
     }

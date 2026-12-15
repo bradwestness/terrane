@@ -228,6 +228,26 @@ fn self_hosted_spec_parser_matches_stage0_rejection_on_malformed_specs() {
             "# a\n## `f(s: S, e: E) -> S`\n### State Machine\n```mermaid\nflowchart LR\nA --> B\n```\n",
             12,
         ),
+        (
+            "unanswered sequence call",
+            "# a\n## `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n```\n",
+            12,
+        ),
+        (
+            "mismatched sequence response",
+            "# a\n## `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  A-->>B: 1\n```\n",
+            12,
+        ),
+        (
+            "missing sequence fence",
+            "# a\n## `f() -> int`\n## Sequence: empty\n## Limits\n- Fuel: <= 100\n",
+            12,
+        ),
+        (
+            "empty sequence response",
+            "# a\n## `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  B-->>A:\n```\n",
+            12,
+        ),
     ] {
         assert!(parse_spec(bad).is_err(), "stage0 should reject {label}");
         let err = parse_markdown_spec_with_wasm(&wasm, bad)
@@ -238,4 +258,35 @@ fn self_hosted_spec_parser_matches_stage0_rejection_on_malformed_specs() {
             "wrong error code for {label}: {err:?}"
         );
     }
+
+    // Verify self-hosted sequenceDiagram decoding (label with parens, seed, blank-line resilience, wildcard, stdout).
+    let seq_md = format!(
+        "# seq_decode\n{}\n## `f(x: int) -> int`\n## Sequence: full trace (happy path)\n- Seed: 99\n```mermaid\nsequenceDiagram\n  participant C\n  participant S\n  C->>S: f(10)\n  S-->>C: 20\n  Note right of S: stdout \"ok\"\n  C->>S: f(0)\n  S-->>C: _\n```\n",
+        "\n".repeat(40)
+    );
+    let parsed = parse_markdown_spec_with_wasm(&wasm, &seq_md)
+        .expect("wasm run")
+        .expect("valid sequence spec");
+    assert_eq!(parsed.sequence_scenarios.len(), 1);
+    let seq = &parsed.sequence_scenarios[0];
+    assert_eq!(seq.label.as_deref(), Some("full trace (happy path)"));
+    assert_eq!(seq.seed_raw.as_ref().map(|(s, _)| s.as_str()), Some("99"));
+    assert_eq!(seq.steps.len(), 2);
+    assert_eq!(seq.steps[0].callee, "f");
+    assert_eq!(seq.steps[0].args_raw, "10");
+    assert_eq!(
+        seq.steps[0]
+            .expected_return_raw
+            .as_ref()
+            .map(|(s, _)| s.as_str()),
+        Some("20")
+    );
+    assert_eq!(
+        seq.steps[0]
+            .expected_stdout_raw
+            .as_ref()
+            .map(|(s, _)| s.as_str()),
+        Some("\"ok\"")
+    );
+    assert_eq!(seq.steps[1].expected_return_raw, None);
 }

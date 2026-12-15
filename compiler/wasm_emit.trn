@@ -2981,7 +2981,7 @@
       (store mod_info 12 0)
       (store mod_info 13 0)
       (let imp_count (call scan_module_caps src ast node_count mod_info))
-      (let data_sec (alloc_bytes 8192))
+      (let data_sec (alloc_bytes 32768))
       (let str_tbl (alloc (add node_count 1)))
       (let data_len (call collect_strings src ast node_count data_sec str_tbl))
 
@@ -3182,7 +3182,7 @@
       (let fn_name_spans (alloc (add fn_count 1)))
       (let loc_tbl (alloc LOC_TBL_WORDS))
 
-      ; Section scratch buffers (4 KB type/imp/fn/exp, 64 KB code, 32 KB single fn, 72 KB final)
+      ; Section scratch buffers (4 KB type/imp/fn/exp, 64 KB code, 32 KB single fn, dynamic final)
       (let type_sec (alloc_bytes 4096))
       (let imp_sec (alloc_bytes 1024))
       (let func_sec (alloc_bytes 1024))
@@ -3339,8 +3339,9 @@
         (set cpos (call emit_single_fn src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl first_cl ret_wt fn_buf code_sec cpos))
         (set ci (add ci 1)))
 
-      ; Assemble final `.wasm` binary into `work` then copy exact slice to `final_out`
-      (let work (alloc_bytes 73728))
+      ; Assemble final `.wasm` binary into dynamically sized `work` then copy exact slice to `final_out`
+      (let work_cap (add 256 (add tpos (add ipos (add fpos (add epos (add cpos data_len)))))))
+      (let work (alloc_bytes work_cap))
       ; Magic `\0asm` + version 1
       (let_mut wpos 0)
       (set wpos (call write_u8 work wpos 0))

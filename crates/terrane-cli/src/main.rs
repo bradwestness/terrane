@@ -123,7 +123,7 @@ enum Command {
         #[arg(long)]
         self_hosted: bool,
     },
-    /// Recompile all 8 self-hosted compiler passes using the embedded `.wasm` bootstrap compiler and verify bit-exact fixed-point convergence.
+    /// Recompile all 9 self-hosted compiler passes using the embedded `.wasm` bootstrap compiler and verify bit-exact fixed-point convergence.
     Bootstrap {
         /// Directory containing compiler `.trn` sources (default: `compiler`).
         #[arg(long, default_value = "compiler")]

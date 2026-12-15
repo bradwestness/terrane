@@ -5,9 +5,7 @@
 
 pub mod ast;
 pub mod docgen;
-mod docgen_assets;
-mod docgen_export;
-mod docgen_html;
+mod docgen_tlv;
 mod eval;
 mod expr_parser;
 mod lexer;
@@ -19,7 +17,6 @@ mod markdown_cases;
 mod markdown_helpers;
 mod markdown_mermaid;
 mod markdown_scenarios;
-mod markdown_sequence;
 mod markdown_state;
 mod markdown_values;
 mod mermaid_verify;

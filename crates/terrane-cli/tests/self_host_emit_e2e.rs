@@ -299,6 +299,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
         ("spec_parser", "compiler/spec_parser.trn"),
         ("plate_linker", "compiler/plate_linker.trn"),
         ("orchestrator", "compiler/orchestrator.trn"),
+        ("doc_emit", "compiler/doc_emit.trn"),
     ];
     let sources: Vec<(&str, String)> = passes
         .iter()
@@ -306,7 +307,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
         .collect();
     let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
 
-    // Stage 1 (Wasm) compiles all 8 compiler passes -> Stage 2
+    // Stage 1 (Wasm) compiles all 9 compiler passes -> Stage 2
     let s2: Vec<Vec<u8>> = sources
         .iter()
         .map(|(name, src)| {
@@ -343,7 +344,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
         0
     );
 
-    // Stage 2 (Wasm, zero Rust compiler!) compiles all 8 compiler passes -> Stage 3
+    // Stage 2 (Wasm, zero Rust compiler!) compiles all 9 compiler passes -> Stage 3
     for ((name, src), s2_bytes) in sources.iter().zip(s2.iter()) {
         let s3_bytes = emit_module_with_wasm(&s2[0], &s2[1], &s2[3], src)
             .unwrap_or_else(|e| panic!("s3 {name} emit failed: {e}"))
@@ -366,6 +367,7 @@ fn checked_in_bootstrap_seeds_self_compile_to_bit_exact_fixed_point() {
         ("spec_parser", "compiler/spec_parser.trn"),
         ("plate_linker", "compiler/plate_linker.trn"),
         ("orchestrator", "compiler/orchestrator.trn"),
+        ("doc_emit", "compiler/doc_emit.trn"),
     ];
     let seeds: Vec<Vec<u8>> = passes
         .iter()
@@ -375,7 +377,7 @@ fn checked_in_bootstrap_seeds_self_compile_to_bit_exact_fixed_point() {
         })
         .collect();
 
-    // Zero Stage-0 Rust: use the checked-in bootstrap seeds to compile all 8 compiler passes
+    // Zero Stage-0 Rust: use the checked-in bootstrap seeds to compile all 9 compiler passes
     // and assert bit-exact identity against every checked-in seed.
     for (idx, (name, rel)) in passes.iter().enumerate() {
         let src = fs::read_to_string(repo_file(rel)).expect(name);
