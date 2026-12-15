@@ -14,7 +14,7 @@ Static type checking, linear ownership, capability confinement, and Z3 proofs al
 2. **Overflow & `(_ BitVec 64)` Proof Mode *(Live)*:** Self-hosted `smt_vcgen.wasm` proves 64-bit signed overflow & 64 MiB `alloc` bounds (`checked` / `--overflow`) or exact WebAssembly two's-complement wrapping, truncating `bvsdiv`/`bvsrem`, and masked shifts in pure `(_ BitVec 64)` (`bv64`), configurable per CLI, MCP, `.trn.md` (`- Overflow:`), and monotonic `_policy.trn.md` ceilings.
 3. **Loop Termination `(decreases ...)` & Extremal Budget Stress *(Live)*:** Pure integer `(decreases <expr>)` clauses prove total loop termination in Z3 (across bodies and `continue` in `int`, `checked`, and `bv64` modes), and `terrane verify` automatically synthesizes worst-case `Given` boundary tuples to verify `Fuel`/`Memory` ceilings at maximum scale.
 4. **Structured `bytes`/Algebraic Fuzzing & Quantified Slice Contracts *(Live)*:** Multi-variable deterministic corpus/mutation generators (`bytes`, `ascii`, `buf`, `int`) with round-trip & differential `#### Property` rules (`decrypt(encrypt(s, k), k) == s`, `fast(s) == ref(s)`) plus contract-only `(forall ...)` Z3 slice invariants & postconditions backed by SMT-LIB2 Array theory (`select`/`store`) in `int`, `checked`, and `bv64` modes.
-5. **Minimal Frozen Host Kernel & Typed WIT ABI *(In Progress)*:** All **10 / 10** compiler, spec, docgen, and value/oracle passes run self-hosted from bit-exact `Stage 2 == Stage 3` `.wasm` seeds (`207 KB`), shrinking the safe-Rust host toward a minimal Wasmtime + Z3 kernel with typed Component Model WIT bindings.
+5. **Minimal Frozen Host Kernel & Typed WIT ABI *(In Progress)*:** All **10 / 10** compiler, spec, docgen, and value/oracle passes run self-hosted from bit-exact `Stage 2 == Stage 3` `.wasm` seeds (`208 KB`), shrinking the safe-Rust host toward a minimal Wasmtime + Z3 kernel with typed Component Model WIT bindings.
 
 Read the full breakdown in the [Agentic Confidence wiki page](https://github.com/bradwestness/terrane/wiki/Agentic-Confidence).
 
@@ -73,7 +73,7 @@ cargo run -- mcp
 
 | Component | Role |
 | :--- | :--- |
-| [`compiler/`](https://github.com/bradwestness/terrane/tree/main/compiler) | **10 / 10** self-hosted compiler, spec, linking, value/oracle, and docgen passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, `spec_values`, `plate_linker`, `orchestrator`, `doc_emit` — `207 KB` total, `Stage 2 == Stage 3` bit-exact fixed point) |
+| [`compiler/`](https://github.com/bradwestness/terrane/tree/main/compiler) | **10 / 10** self-hosted compiler, spec, linking, value/oracle, and docgen passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, `spec_values`, `plate_linker`, `orchestrator`, `doc_emit` — `208 KB` total, `Stage 2 == Stage 3` bit-exact fixed point) |
 | [`std/`](https://github.com/bradwestness/terrane/tree/main/std) | Capability-stratified standard library **Plate** (`std/core`, `std/alloc`, `std/io`, `std/time`, `std/rand`, `std/sim`, `std/fs`, `std/http`, `std/db`, `std/async`, `std/net` — `20/20` terranes, `516/516` Z3 proofs) |
 | [`terrane-ir`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-ir) | Canonical S-expr SSA/ANF AST types, decoder, canonical printer, and BLAKE3 semantic graph store |
 | [`terrane-smt`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-smt) | Minimal Z3 solver subprocess bridge with machine-readable JSON counterexamples |

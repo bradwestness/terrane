@@ -14,7 +14,7 @@ Static type checking, linear ownership, capability confinement, and Z3 proofs al
 
 ## Self-Hosted Architecture (`10 / 10` Fixed-Point Passes)
 
-Terrane's compiler and verification toolchain is self-hosted: all **10** compiler passes live in `compiler/*.trn`, are governed by `specs/compiler/_policy.trn.md`, and run from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds in `compiler/bootstrap/` (`207 KB` total, `5,100+` combined Z3 proofs):
+Terrane's compiler and verification toolchain is self-hosted: all **10** compiler passes live in `compiler/*.trn`, are governed by `specs/compiler/_policy.trn.md`, and run from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds in `compiler/bootstrap/` (`208 KB` total, `5,100+` combined Z3 proofs):
 
 - **Core compiler:** `sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`
 - **Spec, Plate & tooling:** `spec_parser`, `spec_values`, `plate_linker`, `orchestrator`, `doc_emit`

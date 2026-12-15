@@ -3,7 +3,7 @@
 ; and emits a self-contained UTF-8 SMT-LIB2 query bundle (`bytes`) delimited by `;@@QUERY ` headers,
 ; proved 100% bounds-safe by Z3 and consumable directly by native `z3` or browser `z3.wasm`.
 (module compiler/smt_vcgen
-  (const ST_WORDS i64 7040)
+  (const ST_WORDS i64 7048)
   (const ST_TOTAL_VARIANTS i64 6398)
   (const ST_CONST_COUNT i64 6399)
   (const ST_CONSTS_BASE i64 6400)
@@ -12,6 +12,7 @@
   (const ST_REAL_BASE i64 6914)
   (const ST_DEC_V0_STACK i64 6976)
   (const ST_DEC_EXPR_STACK i64 7008)
+  (const ST_TRACK_ARRAYS i64 7040)
   (const MODE_INT i64 0)
   (const MODE_CHECKED i64 1)
   (const MODE_BV64 i64 2)
@@ -1554,10 +1555,11 @@
                   (let _o2 (call emit_obligation src st pool out "alloc_size_bound" span_meta goal2))))))
           (let buf_sym (call pool_fresh st pool "buf" 0))
           (let _b (call blen_set st buf_sym n_h))
-          (let _ba (call barr_get_or_init st pool buf_sym))
+          (if (eq (load st ST_TRACK_ARRAYS) 1)
+            (then (let _ba (call barr_get_or_init st pool buf_sym))))
           (ret buf_sym)))
 
-      ; (load buf idx) -> (select arr idx)
+      ; (load buf idx) -> (select arr idx) when array contracts are active, else fresh scalar
       (if (and (eq flen 4) (eq fh 1584948786407) (ge arg1 0) (lt arg1 node_count))
         (then
           (let idx_id (load ast (add 7 (mul arg1 4))))
@@ -1565,13 +1567,18 @@
           (let i_h (call encode_expr src ast node_count fn_tbl fn_count st pool out idx_id span_meta emit_checks))
           (if (eq emit_checks 1)
             (then (let _o (call emit_buf_bounds src st pool out b_h i_h span_meta))))
-          (let arr_h (call barr_get_or_init st pool b_h))
-          (let elem_h (call pool_sexpr2 st pool "select" arr_h i_h))
+          (let_mut elem_h 0)
+          (if (eq (load st ST_TRACK_ARRAYS) 1)
+            (then
+              (let arr_h (call barr_get_or_init st pool b_h))
+              (set elem_h (call pool_sexpr2 st pool "select" arr_h i_h)))
+            (else
+              (set elem_h (call pool_fresh st pool "load" 0))))
           (if (eq emit_checks 1)
             (then (let _er (call emit_i64_range_asm st pool elem_h))))
           (ret elem_h)))
 
-      ; (load_u8 bytes idx) -> (select arr idx) with 0..=255 range on body loads
+      ; (load_u8 bytes idx) -> (select arr idx) when array contracts are active, else fresh scalar (0..=255)
       (if (and (eq flen 7) (eq fh 5265396561452875) (ge arg1 0) (lt arg1 node_count))
         (then
           (let idx_id (load ast (add 7 (mul arg1 4))))
@@ -1579,8 +1586,13 @@
           (let i_h (call encode_expr src ast node_count fn_tbl fn_count st pool out idx_id span_meta emit_checks))
           (if (eq emit_checks 1)
             (then (let _o (call emit_buf_bounds src st pool out b_h i_h span_meta))))
-          (let arr_h (call barr_get_or_init st pool b_h))
-          (let byte_h (call pool_sexpr2 st pool "select" arr_h i_h))
+          (let_mut byte_h 0)
+          (if (eq (load st ST_TRACK_ARRAYS) 1)
+            (then
+              (let arr_h (call barr_get_or_init st pool b_h))
+              (set byte_h (call pool_sexpr2 st pool "select" arr_h i_h)))
+            (else
+              (set byte_h (call pool_fresh st pool "byte" 0))))
           (if (eq emit_checks 1)
             (then
               (let z0 (call pool_zero st pool))
@@ -2112,7 +2124,8 @@
                           (then (let _fr (call emit_i64_range_asm st pool fsym))))
                         (let _fs (call fld_set st tgt_h fh2 fsym))))))))
             ; (store buf idx val) / (store_u8 bytes idx val) / (copy_bytes dst ...) -> havoc buffer array contents
-            (if (and (or (and (eq klen 5) (eq kh 207630364001408))
+            (if (and (eq (load st ST_TRACK_ARRAYS) 1)
+                     (or (and (eq klen 5) (eq kh 207630364001408))
                          (or (and (eq klen 8) (eq kh 872859103270382))
                              (and (eq klen 10) (eq kh 5350554302160622))))
                      (ge a1 0) (lt a1 node_count))
@@ -3044,11 +3057,13 @@
                   (let i_h (call encode_expr src ast node_count fn_tbl fn_count st pool out idx_id sm 1))
                   (let v_h (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
                   (let _o (call emit_buf_bounds src st pool out b_h i_h sm))
-                  (let old_arr (call barr_get_or_init st pool b_h))
-                  (let new_arr (call pool_fresh st pool "arr" 3))
-                  (let upd (call pool_sexpr3 st pool "store" old_arr i_h v_h))
-                  (let _ua (call asm_push st (call pool_sexpr2 st pool "=" new_arr upd)))
-                  (let _uf (call fld_set st b_h -3 new_arr))))))
+                  (if (eq (load st ST_TRACK_ARRAYS) 1)
+                    (then
+                      (let old_arr (call barr_get_or_init st pool b_h))
+                      (let new_arr (call pool_fresh st pool "arr" 3))
+                      (let upd (call pool_sexpr3 st pool "store" old_arr i_h v_h))
+                      (let _ua (call asm_push st (call pool_sexpr2 st pool "=" new_arr upd)))
+                      (let _uf (call fld_set st b_h -3 new_arr))))))))
           (ret 0)))
 
       ; (copy_bytes dst dst_off src src_off count)
@@ -3265,6 +3280,48 @@
       (let _e (call encode_expr src ast node_count fn_tbl fn_count st pool out sid sm 1))
       (ret 0)))
 
+  ; Returns 1 if any `(forall ...)` or contract (`req`/`ens`/`inv`/`assert`) `load`/`load_u8` appears in a sibling chain.
+  (fn ast_has_array_contract
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_node i64) (val in_contract i64) (val depth i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))))
+    (ret i64)
+    (body
+      (if (ge depth 32) (then (ret 0)))
+      (let_mut cur first_node)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count)))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (let cb (add 4 (mul cur 4)))
+        (let ckind (shr_u (load ast cb) 56))
+        (let cspan (load ast (add cb 1)))
+        (let cfc (load ast (add cb 2)))
+        (let cn (load ast (add cb 3)))
+        (if (eq ckind 3)
+          (then
+            (let clen (band cspan MASK_U32))
+            (let ch (call hash_slice src (shr_u cspan 32) clen))
+            (if (and (eq clen 6) (eq ch 177476920549965)) (then (ret 1)))
+            (if (and (eq in_contract 1)
+                     (or (and (eq clen 4) (eq ch 1584948786407))
+                         (and (eq clen 7) (eq ch 5265396561452875))))
+              (then (ret 1)))))
+        (if (and (eq ckind 1) (ge cfc 0) (lt cfc node_count))
+          (then
+            (let_mut next_ic in_contract)
+            (let fspan (load ast (add 5 (mul cfc 4))))
+            (let flen (band fspan MASK_U32))
+            (let fh (call hash_slice src (shr_u fspan 32) flen))
+            (if (or (and (eq flen 3) (or (eq fh 12098947369) (eq fh 12098725457) (eq fh 12098794104)))
+                    (and (eq flen 6) (eq fh 177285203418923)))
+              (then (set next_ic 1)))
+            (if (eq (call ast_has_array_contract src ast node_count cfc next_ic (add depth 1)) 1)
+              (then (ret 1)))))
+        (set cur cn)
+        (set g (add g 1)))
+      (ret 0)))
+
   ; Verifies a single `(fn ...)` definition, emitting all its SMT-LIB2 obligations into `out`.
   (fn verify_single_fn
     (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val fn_name_span i64) (val first_clause i64) (val fn_meta i64))
@@ -3290,6 +3347,7 @@
       (store st 10 0)
       (store st 12 0)
       (store st ST_REAL_COUNT 0)
+      (store st ST_TRACK_ARRAYS (call ast_has_array_contract src ast node_count first_clause 0 0))
 
       ; Pass 1: declare parameters, witness symbols, and buf/bytes `len >= 0` assumptions
       (let_mut body_first -1)
@@ -3423,7 +3481,8 @@
                                   (let cap_h (call pool_u64_handle st pool bcap))
                                   (let _ac (call asm_push st (call pool_int_cmp st pool 15 lsmt_h cap_h)))))
                               (let _bl (call blen_set st smt_h lsmt_h))
-                              (let _ba (call barr_get_or_init st pool smt_h))))))))
+                              (if (eq (load st ST_TRACK_ARRAYS) 1)
+                                (then (let _ba (call barr_get_or_init st pool smt_h))))))))))
                   (set pn pnext)
                   (set pg (add pg 1)))))
             (if (and (eq klen 4) (eq kh 1584926305911))
