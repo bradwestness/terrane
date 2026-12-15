@@ -1,16 +1,21 @@
 //! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trn.md`).
 
+use crate::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
+use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane_ir::Module;
 use terrane_smt::Z3Config;
-use terrane_spec::{VerifyConfig, load_plate, parse_spec, resolve_and_link, verify_directory};
+use terrane_spec::{
+    VerifyConfig, build_executable_plate, default_build_output_path, load_plate, parse_spec,
+    resolve_and_link, resolve_plate_target, run_executable_plate, verify_directory,
+};
 use terrane_wasm::{
-    RunConfig, check_module_self_hosted, emit_wasm_with_exports, parse_module, precompile_aot,
-    run_wasm,
+    RunConfig, TypedVal, check_module_self_hosted, emit_wasm_with_exports, parse_module,
+    precompile_aot, run_wasm,
 };
 
 #[derive(Subcommand)]
@@ -67,6 +72,9 @@ pub(crate) fn cmd_plate(action: PlateAction) -> Result<()> {
                     },
                 );
                 println!("permissions: {effs}");
+                if let Some(ep) = &summary.entrypoint {
+                    println!("entrypoint: {ep}");
+                }
                 if !summary.includes.is_empty() {
                     println!("includes: {}", summary.includes.join(", "));
                 }
@@ -227,4 +235,164 @@ pub(crate) fn cmd_run_linked(
         );
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+struct PlateBuildSummary {
+    plate: String,
+    entrypoint: String,
+    merkle_hash: String,
+    allowed_effects: Option<Vec<String>>,
+    out: String,
+    bytes: usize,
+    aot: bool,
+    verified: bool,
+}
+
+fn plate_search_roots(plates_root: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![plates_root.to_path_buf()];
+    let default_root = default_plates_root();
+    if !roots.contains(&default_root) {
+        roots.push(default_root);
+    }
+    for r in VerifyConfig::default().plate_search_roots {
+        if !roots.contains(&r) {
+            roots.push(r);
+        }
+    }
+    roots
+}
+
+pub(crate) fn cmd_build_plate(
+    target: Option<&Path>,
+    out: Option<&Path>,
+    aot: bool,
+    verify: bool,
+    z3: String,
+    json: bool,
+) -> Result<()> {
+    let default_root = default_plates_root();
+    let (plate_name, plates_root) =
+        resolve_plate_target(target, &default_root).map_err(anyhow::Error::msg)?;
+    let search_roots = plate_search_roots(&plates_root);
+    let built = build_executable_plate(&plate_name, &plates_root, &search_roots, None)
+        .map_err(anyhow::Error::msg)?;
+
+    if verify {
+        let cfg = VerifyConfig {
+            z3: Z3Config {
+                binary: z3,
+                ..Z3Config::default()
+            },
+            plate_search_roots: search_roots,
+            ..VerifyConfig::default()
+        };
+        let report = verify_directory(&built.plate_dir, &built.plate_dir, &cfg)
+            .map_err(anyhow::Error::msg)?;
+        if !report.passed {
+            bail!(
+                "plate verification failed before build for '{}'",
+                built.plate
+            );
+        }
+    }
+
+    let out_path = out.map_or_else(|| default_build_output_path(&built, aot), Path::to_path_buf);
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create '{}'", parent.display()))?;
+    }
+
+    let bytes = if aot {
+        precompile_aot(&built.wasm_bytes)?
+    } else {
+        built.wasm_bytes.clone()
+    };
+    fs::write(&out_path, &bytes)
+        .with_context(|| format!("failed to write '{}'", out_path.display()))?;
+
+    let summary = PlateBuildSummary {
+        plate: built.plate.clone(),
+        entrypoint: built.entrypoint.to_string(),
+        merkle_hash: built.merkle_hash.clone(),
+        allowed_effects: built.allowed_effects.clone(),
+        out: out_path.display().to_string(),
+        bytes: bytes.len(),
+        aot,
+        verified: verify,
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+    } else {
+        let kind = if aot { ".cwasm (AOT)" } else { ".wasm" };
+        let perms = format_permissions(summary.allowed_effects.as_deref());
+        println!(
+            "build ok: {} ({}) -> {} ({} B {kind}, permissions={perms})",
+            summary.plate, summary.entrypoint, summary.out, summary.bytes
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn cmd_run_plate(
+    target: Option<&Path>,
+    fn_override: Option<&str>,
+    comma_args: &str,
+    trailing_args: &[String],
+    seed: u64,
+    fuel: Option<u64>,
+    json: bool,
+) -> Result<()> {
+    let default_root = default_plates_root();
+    let (plate_name, plates_root) =
+        resolve_plate_target(target, &default_root).map_err(anyhow::Error::msg)?;
+    let search_roots = plate_search_roots(&plates_root);
+    let built = build_executable_plate(&plate_name, &plates_root, &search_roots, fn_override)
+        .map_err(anyhow::Error::msg)?;
+
+    let raw_args: Vec<String> = if !trailing_args.is_empty() {
+        trailing_args.to_vec()
+    } else if !comma_args.trim().is_empty() {
+        comma_args.split(',').map(|s| s.trim().to_owned()).collect()
+    } else {
+        Vec::new()
+    };
+
+    let res = run_executable_plate(&built, &raw_args, seed, fuel).map_err(anyhow::Error::msg)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&res)?);
+    } else {
+        if !res.stdout.is_empty() {
+            print!("{}", res.stdout);
+        }
+        if let Some(text) = &res.output_text {
+            print!("{text}");
+        } else if res.stdout.is_empty()
+            && !matches!(
+                res.return_value,
+                TypedVal::Unit | TypedVal::I64(0) | TypedVal::I32(0)
+            )
+        {
+            println!("{}", res.return_value);
+        }
+    }
+    if res.exit_code != 0 {
+        std::process::exit(res.exit_code);
+    }
+    Ok(())
+}
+
+fn format_permissions(effs: Option<&[String]>) -> String {
+    effs.map_or_else(
+        || "unconstrained".to_owned(),
+        |e| {
+            if e.is_empty() {
+                "none (pure)".to_owned()
+            } else {
+                e.join(", ")
+            }
+        },
+    )
 }

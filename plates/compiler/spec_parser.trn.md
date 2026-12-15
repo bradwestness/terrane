@@ -19,6 +19,7 @@ Parses Executable Markdown (`.trn.md`) specifications and `_plate.trn.md` Plate 
 - `ERR_BAD_EXPORT = 8`
 - `ERR_BAD_SUBSECTION = 9`
 - `ERR_BAD_MERMAID = 12`
+- `ERR_BAD_DEP = 14`
 
 ## Limits
 - Wasm size: <= 24 KB
@@ -88,6 +89,12 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Sequence\n- Unknown: 1\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  B-->>A: 1\n```\n" | ERR_BAD_MERMAID |
 | "# a\n## Sequence: login (happy path)\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  B-->>A: 1\n```\n" | STATUS_OK |
 | "# a\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  B-->>A:\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Entrypoint\n- `main`\n" | STATUS_OK |
+| "# a\n## Entrypoint\n- `app/main::run`\n" | STATUS_OK |
+| "# a\n## Entrypoint\n" | ERR_BAD_DEP |
+| "# a\n## Entrypoint\n- `main`\n- `other`\n" | ERR_BAD_DEP |
+| "# a\n## Entrypoint\n- `app/main::1bad`\n" | ERR_BAD_DEP |
+| "# a\n## Entrypoint\n- `main`\n## Entrypoint\n- `main`\n" | ERR_DUP_SECTION |
 
 #### Case: valid minimal executable spec
 - `src`:

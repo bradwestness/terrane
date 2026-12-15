@@ -50,6 +50,11 @@ An AI coding agent writes the verified implementation inside the Plate's hidden 
 Requires Rust 1.97+ (edition 2024) and [`z3`](https://github.com/Z3Prover/z3) on `PATH` for `prove`/`verify`.
 
 ```bash
+# Run or build an executable Plate (zero flags in single-Plate or multi-Plate workspaces)
+cargo run -- run
+cargo run -- run -- Alice
+cargo run -- build greeter --verify
+
 # Verify a single spec, a Plate directory, or the entire workspace
 cargo run -- verify plates/examples/ring_math.trn.md
 cargo run -- verify plates/compiler

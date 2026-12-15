@@ -9,6 +9,7 @@ use crate::markdown::is_valid_namespace;
 use crate::markdown_helpers::md_err;
 use crate::parse_spec;
 use crate::parser::SpecParseError;
+use crate::plate_discover::resolve_plate_entrypoint;
 use crate::policy::{apply_policy_ceiling, effects_to_mask, mask_to_effects, pack_cap_flags};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +23,27 @@ pub const PLATE_FILENAME: &str = "_plate.trn.md";
 
 /// Hidden subdirectory inside each standalone plate holding its verified `.trn` implementations.
 pub const TRN_DIR_NAME: &str = ".trn";
+
+/// Convention filename for an executable plate's default entrypoint specification.
+pub const MAIN_SPEC_FILENAME: &str = "main.trn.md";
+
+/// Convention function name exported by `main.trn.md` (or when `## Entrypoint` omits `::<fn>`).
+pub const MAIN_FUNCTION_NAME: &str = "main";
+
+/// Declared or convention entrypoint for an executable Plate (`<module>::<function>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlateEntrypoint {
+    /// Canonical module namespace inside the Plate (e.g. `greeter/main`).
+    pub module: String,
+    /// Exported function name to invoke (e.g. `main`).
+    pub function: String,
+}
+
+impl std::fmt::Display for PlateEntrypoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}::{}", self.module, self.function)
+    }
+}
 
 /// Resolves the companion `.trn` implementation path for a `.trn.md` spec file.
 ///
@@ -58,6 +80,8 @@ pub struct PlateManifest {
     pub budget: Budget,
     /// Sub-plates bundled into this plate (meta-plate aggregation).
     pub includes: Vec<String>,
+    /// Optional explicit `## Entrypoint` marking this plate as executable.
+    pub entrypoint: Option<PlateEntrypoint>,
 }
 
 /// A single verified module member inside a resolved plate.
@@ -84,12 +108,18 @@ pub struct PlateMember {
 pub struct ResolvedPlate {
     /// Plate namespace.
     pub name: String,
+    /// Root filesystem directory of this plate.
+    pub plate_dir: PathBuf,
     /// Optional explicit `_plate.trn.md` manifest path.
     pub manifest_path: Option<PathBuf>,
     /// Effective capability ceiling of the plate.
     pub capabilities: CapabilityPolicy,
+    /// Optional resource budget ceiling declared in `_plate.trn.md`.
+    pub budget: Budget,
     /// Direct sub-plates bundled by this plate.
     pub includes: Vec<String>,
+    /// Resolved executable entrypoint (explicit `## Entrypoint` or convention `main.trn.md::main`).
+    pub entrypoint: Option<PlateEntrypoint>,
     /// All leaf modules transitively belonging to this plate, keyed by module namespace.
     pub members: BTreeMap<String, PlateMember>,
     /// Deterministic BLAKE3 Merkle hash over sorted `(namespace, spec_hash, module_hash)`.
@@ -105,6 +135,9 @@ pub struct PlateSummary {
     pub merkle_hash: String,
     /// Direct bundled sub-plates (empty for leaf plates).
     pub includes: Vec<String>,
+    /// Optional executable entrypoint (`<module>::<function>`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entrypoint: Option<String>,
     /// Member module namespaces in deterministic order.
     pub members: Vec<String>,
     /// Effective allowed capabilities (`None` if unconstrained).
@@ -130,6 +163,7 @@ impl ResolvedPlate {
             name: self.name.clone(),
             merkle_hash: self.merkle_hash.clone(),
             includes: self.includes.clone(),
+            entrypoint: self.entrypoint.as_ref().map(ToString::to_string),
             members: self.members.keys().cloned().collect(),
             allowed_effects,
         }
@@ -174,6 +208,10 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
             smt_mode: parsed.smt_mode_explicit.then_some(parsed.smt_mode),
         },
         includes,
+        entrypoint: parsed.entrypoint.map(|e| PlateEntrypoint {
+            module: e.module,
+            function: e.function,
+        }),
     })
 }
 
@@ -233,27 +271,36 @@ fn load_plate_inner(
     };
 
     let manifest_file = plate_dir.join(PLATE_FILENAME);
-    let (manifest_path, capabilities, includes) = if manifest_file.is_file() {
-        let raw = fs::read_to_string(&manifest_file)
-            .map_err(|e| format!("failed to read '{}': {e}", manifest_file.display()))?;
-        let manifest = parse_plate_manifest(&raw)
-            .map_err(|e| format!("failed to parse '{}': {e}", manifest_file.display()))?;
-        if manifest.name != plate_name {
-            visiting.remove(plate_name);
-            return Err(format!(
-                "plate manifest '{}' declares '# {}' but lives at '{plate_name}'",
-                manifest_file.display(),
-                manifest.name
-            ));
-        }
-        (
-            Some(manifest_file),
-            manifest.capabilities,
-            manifest.includes,
-        )
-    } else {
-        (None, CapabilityPolicy::default(), Vec::new())
-    };
+    let (manifest_path, capabilities, budget, includes, manifest_entrypoint) =
+        if manifest_file.is_file() {
+            let raw = fs::read_to_string(&manifest_file)
+                .map_err(|e| format!("failed to read '{}': {e}", manifest_file.display()))?;
+            let manifest = parse_plate_manifest(&raw)
+                .map_err(|e| format!("failed to parse '{}': {e}", manifest_file.display()))?;
+            if manifest.name != plate_name {
+                visiting.remove(plate_name);
+                return Err(format!(
+                    "plate manifest '{}' declares '# {}' but lives at '{plate_name}'",
+                    manifest_file.display(),
+                    manifest.name
+                ));
+            }
+            (
+                Some(manifest_file),
+                manifest.capabilities,
+                manifest.budget,
+                manifest.includes,
+                manifest.entrypoint,
+            )
+        } else {
+            (
+                None,
+                CapabilityPolicy::default(),
+                Budget::default(),
+                Vec::new(),
+                None,
+            )
+        };
 
     let mut members: BTreeMap<String, PlateMember> = BTreeMap::new();
 
@@ -281,12 +328,21 @@ fn load_plate_inner(
         ));
     }
 
+    let entrypoint = resolve_plate_entrypoint(
+        plate_name,
+        &plate_dir,
+        manifest_entrypoint.as_ref(),
+        &members,
+    )?;
     let merkle_hash = compute_merkle_hash(plate_name, &members);
     Ok(ResolvedPlate {
         name: plate_name.to_owned(),
+        plate_dir,
         manifest_path,
         capabilities,
+        budget,
         includes,
+        entrypoint,
         members,
         merkle_hash,
     })
