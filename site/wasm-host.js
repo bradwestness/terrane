@@ -55,6 +55,126 @@ export function createVirtualHost(opts = {}) {
   let fsReads = 0;
   let fsWrites = 0;
 
+  /** @type {Map<string, { status: number, body: Uint8Array, latencyMs: bigint }>} */
+  const httpRoutes = new Map();
+  if (opts.httpRoutes) {
+    for (const [k, v] of Object.entries(opts.httpRoutes)) {
+      const status = typeof v === "object" && v !== null && "status" in v
+        ? Number(v.status)
+        : 200;
+      const rawBody = typeof v === "object" && v !== null && "body" in v
+        ? v.body
+        : v;
+      const body = rawBody instanceof Uint8Array
+        ? rawBody.slice()
+        : UTF8_ENC.encode(String(rawBody ?? ""));
+      const latencyMs = typeof v === "object" && v !== null && "latencyMs" in v
+        ? BigInt.asIntN(64, BigInt(v.latencyMs ?? 0))
+        : 0n;
+      httpRoutes.set(k, { status, body, latencyMs });
+    }
+  }
+  const httpAllowedHosts = new Set(
+    (opts.httpAllowedHosts ?? []).map((h) => String(h).toLowerCase()),
+  );
+  const httpReadOnly = Boolean(opts.httpReadOnly);
+  const httpOffline = Boolean(opts.httpOffline);
+  const httpMaxResponseBytes = opts.httpMaxResponseBytes ?? 1_048_576;
+  let httpLastStatus = 0n;
+  let httpRequests = 0;
+  let httpBlocked = 0;
+
+  /** @type {Map<string, Uint8Array>} */
+  const dbEntries = new Map();
+  if (opts.dbEntries) {
+    for (const [k, v] of Object.entries(opts.dbEntries)) {
+      const clean = sanitizeDbKey(k);
+      if (clean) {
+        dbEntries.set(
+          clean,
+          v instanceof Uint8Array ? v.slice() : UTF8_ENC.encode(String(v)),
+        );
+      }
+    }
+  }
+  const dbAllowedPrefixes = (opts.dbAllowedPrefixes ?? []).map((p) =>
+    String(p)
+  );
+  const dbReadOnly = Boolean(opts.dbReadOnly);
+  const dbOffline = Boolean(opts.dbOffline);
+  const dbMaxValueBytes = opts.dbMaxValueBytes ?? 1_048_576;
+  let dbReads = 0;
+  let dbWrites = 0;
+  let dbBlocked = 0;
+
+  function decodeStrictUtf8(bytes) {
+    try {
+      return UTF8_DEC.decode(bytes);
+    } catch {
+      return null;
+    }
+  }
+
+  function isDbPrefixAllowed(key) {
+    return dbAllowedPrefixes.length === 0 ||
+      dbAllowedPrefixes.some((p) => key.startsWith(p));
+  }
+
+  function dispatchHttp(method, urlHandle, opName) {
+    if (!attachedMemory || !attachedHeap) {
+      throw new Error(
+        `${opName} requires exported memory and __terrane_heap_ptr`,
+      );
+    }
+    const urlStr = decodeStrictUtf8(
+      readPackedBytes(attachedMemory, BigInt(urlHandle)),
+    );
+    httpRequests += 1;
+    const parsed = urlStr === null ? null : sanitizeHttpUrl(urlStr);
+    if (!parsed) {
+      httpBlocked += 1;
+      httpLastStatus = 400n;
+      return writeInputBuf(attachedMemory, attachedHeap, new Uint8Array(0), 0);
+    }
+    const [host, cleanUrl] = parsed;
+    if (httpOffline) {
+      httpBlocked += 1;
+      httpLastStatus = 503n;
+      return writeInputBuf(attachedMemory, attachedHeap, new Uint8Array(0), 0);
+    }
+    if (httpAllowedHosts.size > 0 && !httpAllowedHosts.has(host)) {
+      httpBlocked += 1;
+      httpLastStatus = 403n;
+      return writeInputBuf(attachedMemory, attachedHeap, new Uint8Array(0), 0);
+    }
+    if (method === "POST" && httpReadOnly) {
+      httpBlocked += 1;
+      httpLastStatus = 405n;
+      return writeInputBuf(attachedMemory, attachedHeap, new Uint8Array(0), 0);
+    }
+    const resp = httpRoutes.get(`${method} ${cleanUrl}`) ??
+      httpRoutes.get(cleanUrl);
+    if (!resp) {
+      httpLastStatus = 404n;
+      return writeInputBuf(attachedMemory, attachedHeap, new Uint8Array(0), 0);
+    }
+    if (resp.body.length > httpMaxResponseBytes) {
+      httpBlocked += 1;
+      httpLastStatus = 502n;
+      return writeInputBuf(attachedMemory, attachedHeap, new Uint8Array(0), 0);
+    }
+    httpLastStatus = BigInt(resp.status);
+    if (resp.latencyMs > 0n) {
+      clock = BigInt.asIntN(64, clock + resp.latencyMs);
+    }
+    return writeInputBuf(
+      attachedMemory,
+      attachedHeap,
+      resp.body,
+      resp.body.length,
+    );
+  }
+
   function nextSchedBit() {
     let x = schedRng;
     x = (x ^ (x >> 12n)) & MASK_64;
@@ -112,6 +232,7 @@ export function createVirtualHost(opts = {}) {
           baseClock: clock,
           baseIoLen: ioLog.length,
           baseStdoutLen: stdout.length,
+          baseHttpStatus: httpLastStatus,
           branch1: null,
         });
         return nextSchedBit();
@@ -125,8 +246,14 @@ export function createVirtualHost(opts = {}) {
         const io = ioLog.splice(frame.baseIoLen);
         const branchStdout = stdout.slice(frame.baseStdoutLen);
         stdout = stdout.slice(0, frame.baseStdoutLen);
-        frame.branch1 = { dt, io, stdout: branchStdout };
+        frame.branch1 = {
+          dt,
+          io,
+          stdout: branchStdout,
+          httpStatus: httpLastStatus,
+        };
         clock = frame.baseClock;
+        httpLastStatus = frame.baseHttpStatus;
       },
       "async.join_end"() {
         const frame = forks.pop();
@@ -137,16 +264,20 @@ export function createVirtualHost(opts = {}) {
           dt: clock - frame.baseClock,
           io: ioLog.splice(frame.baseIoLen),
           stdout: stdout.slice(frame.baseStdoutLen),
+          httpStatus: httpLastStatus,
         };
         stdout = stdout.slice(0, frame.baseStdoutLen);
-        const b1 = frame.branch1 ?? { dt: 0n, io: [], stdout: "" };
+        const b1 = frame.branch1 ??
+          { dt: 0n, io: [], stdout: "", httpStatus: frame.baseHttpStatus };
         clock = frame.baseClock + (b1.dt >= b2.dt ? b1.dt : b2.dt);
         if (b1.dt <= b2.dt) {
           ioLog.push(...b1.io, ...b2.io);
           stdout += b1.stdout + b2.stdout;
+          httpLastStatus = b2.httpStatus;
         } else {
           ioLog.push(...b2.io, ...b1.io);
           stdout += b2.stdout + b1.stdout;
+          httpLastStatus = b1.httpStatus;
         }
       },
       "async.race_end"(order) {
@@ -158,9 +289,11 @@ export function createVirtualHost(opts = {}) {
           dt: clock - frame.baseClock,
           io: ioLog.splice(frame.baseIoLen),
           stdout: stdout.slice(frame.baseStdoutLen),
+          httpStatus: httpLastStatus,
         };
         stdout = stdout.slice(0, frame.baseStdoutLen);
-        const b1 = frame.branch1 ?? { dt: 0n, io: [], stdout: "" };
+        const b1 = frame.branch1 ??
+          { dt: 0n, io: [], stdout: "", httpStatus: frame.baseHttpStatus };
         const lhs = order === 0 ? b1 : b2;
         const rhs = order === 0 ? b2 : b1;
         let lhsWins;
@@ -171,6 +304,7 @@ export function createVirtualHost(opts = {}) {
         clock = frame.baseClock + winner.dt;
         ioLog.push(...winner.io);
         stdout += winner.stdout;
+        httpLastStatus = winner.httpStatus;
         asyncCancellations += 1;
         return lhsWins ? 0 : 1;
       },
@@ -225,6 +359,89 @@ export function createVirtualHost(opts = {}) {
         fsWrites += 1;
         return 1;
       },
+      "http.get"(urlHandle) {
+        return dispatchHttp("GET", urlHandle, "http.get");
+      },
+      "http.post"(urlHandle, bodyHandle) {
+        if (!attachedMemory || !attachedHeap) {
+          throw new Error(
+            "http.post requires exported memory and __terrane_heap_ptr",
+          );
+        }
+        readPackedBytes(attachedMemory, BigInt(urlHandle));
+        readPackedBytes(attachedMemory, BigInt(bodyHandle));
+        return dispatchHttp("POST", urlHandle, "http.post");
+      },
+      "http.last_status"() {
+        return httpLastStatus;
+      },
+      "db.has"(keyHandle) {
+        if (!attachedMemory) return 0;
+        const keyStr = decodeStrictUtf8(
+          readPackedBytes(attachedMemory, BigInt(keyHandle)),
+        );
+        const clean = keyStr === null ? null : sanitizeDbKey(keyStr);
+        if (!clean || dbOffline || !isDbPrefixAllowed(clean)) {
+          dbBlocked += 1;
+          return 0;
+        }
+        return dbEntries.has(clean) ? 1 : 0;
+      },
+      "db.get"(keyHandle) {
+        if (!attachedMemory || !attachedHeap) {
+          throw new Error(
+            "db.get requires exported memory and __terrane_heap_ptr",
+          );
+        }
+        const keyStr = decodeStrictUtf8(
+          readPackedBytes(attachedMemory, BigInt(keyHandle)),
+        );
+        const clean = keyStr === null ? null : sanitizeDbKey(keyStr);
+        if (!clean || dbOffline || !isDbPrefixAllowed(clean)) {
+          dbBlocked += 1;
+          return writeInputBuf(
+            attachedMemory,
+            attachedHeap,
+            new Uint8Array(0),
+            0,
+          );
+        }
+        dbReads += 1;
+        const val = dbEntries.get(clean) ?? new Uint8Array(0);
+        return writeInputBuf(attachedMemory, attachedHeap, val, val.length);
+      },
+      "db.put"(keyHandle, valHandle) {
+        if (!attachedMemory) return 0;
+        const keyStr = decodeStrictUtf8(
+          readPackedBytes(attachedMemory, BigInt(keyHandle)),
+        );
+        const val = readPackedBytes(attachedMemory, BigInt(valHandle));
+        const clean = keyStr === null ? null : sanitizeDbKey(keyStr);
+        if (
+          !clean || dbOffline || dbReadOnly || !isDbPrefixAllowed(clean) ||
+          val.length > dbMaxValueBytes
+        ) {
+          dbBlocked += 1;
+          return 0;
+        }
+        dbWrites += 1;
+        dbEntries.set(clean, val);
+        return 1;
+      },
+      "db.delete"(keyHandle) {
+        if (!attachedMemory) return 0;
+        const keyStr = decodeStrictUtf8(
+          readPackedBytes(attachedMemory, BigInt(keyHandle)),
+        );
+        const clean = keyStr === null ? null : sanitizeDbKey(keyStr);
+        if (!clean || dbOffline || dbReadOnly || !isDbPrefixAllowed(clean)) {
+          dbBlocked += 1;
+          return 0;
+        }
+        if (!dbEntries.delete(clean)) return 0;
+        dbWrites += 1;
+        return 1;
+      },
     },
   };
 
@@ -250,6 +467,13 @@ export function createVirtualHost(opts = {}) {
         fsReads,
         fsWrites,
         fsFiles: Object.fromEntries(fsFiles.entries()),
+        httpRequests,
+        httpBlocked,
+        httpLastStatus: Number(httpLastStatus),
+        dbReads,
+        dbWrites,
+        dbBlocked,
+        dbEntries: Object.fromEntries(dbEntries.entries()),
       };
     },
   };
@@ -264,6 +488,66 @@ function sanitizeVfsPath(raw) {
   }
   for (const seg of raw.split("/")) {
     if (!seg || seg === "." || seg === "..") return null;
+  }
+  return raw;
+}
+
+function sanitizeHttpUrl(raw) {
+  if (!raw || raw.length > 512) return null;
+  for (let i = 0; i < raw.length; i += 1) {
+    const c = raw.charCodeAt(i);
+    if (c <= 0x20 || c === 0x7f) return null;
+  }
+  let rest = null;
+  if (raw.startsWith("https://")) rest = raw.slice(8);
+  else if (raw.startsWith("http://")) rest = raw.slice(7);
+  else return null;
+  const authEnd = rest.search(/[/?#]/);
+  const authority = authEnd === -1 ? rest : rest.slice(0, authEnd);
+  if (!authority || authority.includes("@") || authority.includes("\\")) {
+    return null;
+  }
+  let hostPart = authority;
+  let portPart = null;
+  let isIpv6 = false;
+  if (authority.startsWith("[")) {
+    isIpv6 = true;
+    const closeIdx = authority.indexOf("]");
+    if (closeIdx === -1) return null;
+    hostPart = authority.slice(1, closeIdx);
+    const tail = authority.slice(closeIdx + 1);
+    if (tail.length > 0) {
+      if (!tail.startsWith(":")) return null;
+      portPart = tail.slice(1);
+    }
+  } else {
+    const colonIdx = authority.indexOf(":");
+    if (colonIdx !== -1) {
+      hostPart = authority.slice(0, colonIdx);
+      portPart = authority.slice(colonIdx + 1);
+    }
+  }
+  if (portPart !== null) {
+    if (!/^[0-9]{1,5}$/.test(portPart)) return null;
+    const portNum = Number(portPart);
+    if (portNum < 1 || portNum > 65535) return null;
+  }
+  const hostRe = isIpv6 ? /^[0-9A-Fa-f:.]+$/ : /^[A-Za-z0-9.-]+$/;
+  if (!hostPart || !hostRe.test(hostPart)) return null;
+  return [hostPart.toLowerCase(), raw];
+}
+
+function sanitizeDbKey(raw) {
+  if (
+    !raw || raw.length > 256 || raw.startsWith(":") || raw.endsWith(":") ||
+    raw.startsWith("/") || raw.endsWith("/") || raw.includes("\\") ||
+    raw.includes("..")
+  ) {
+    return null;
+  }
+  for (let i = 0; i < raw.length; i += 1) {
+    const c = raw.charCodeAt(i);
+    if (c <= 0x20 || c === 0x7f) return null;
   }
   return raw;
 }

@@ -224,6 +224,10 @@ pub enum Effect {
     Async,
     /// Virtualized capability-confined filesystem (`fs.exists`, `fs.read_bytes`, `fs.write_bytes`, `fs.delete`).
     Fs,
+    /// Virtualized capability-confined HTTP client (`http.get`, `http.post`, `http.last_status`).
+    Http,
+    /// Virtualized capability-confined key-value/table database (`db.has`, `db.get`, `db.put`, `db.delete`).
+    Db,
 }
 
 impl fmt::Display for Effect {
@@ -235,6 +239,8 @@ impl fmt::Display for Effect {
             Self::Alloc => "alloc",
             Self::Async => "async",
             Self::Fs => "fs",
+            Self::Http => "http",
+            Self::Db => "db",
         };
         f.write_str(s)
     }

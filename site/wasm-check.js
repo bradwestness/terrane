@@ -52,6 +52,8 @@ function decodeEffectMask(mask) {
   if ((mask & 8n) !== 0n) out.push("alloc");
   if ((mask & 16n) !== 0n) out.push("async");
   if ((mask & 32n) !== 0n) out.push("fs");
+  if ((mask & 64n) !== 0n) out.push("http");
+  if ((mask & 128n) !== 0n) out.push("db");
   return out;
 }
 

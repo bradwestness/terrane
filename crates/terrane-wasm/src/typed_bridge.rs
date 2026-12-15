@@ -124,6 +124,12 @@ pub fn run_wasm_typed(
         fs_reads: host.fs_state.reads,
         fs_writes: host.fs_state.writes,
         fs_files: host.fs_state.files.clone(),
+        http_requests: host.http_state.requests,
+        http_blocked: host.http_state.blocked,
+        db_reads: host.db_state.reads,
+        db_writes: host.db_state.writes,
+        db_blocked: host.db_state.blocked,
+        db_entries: host.db_state.entries.clone(),
     })
 }
 

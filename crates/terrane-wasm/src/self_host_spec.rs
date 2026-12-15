@@ -189,8 +189,8 @@ pub fn parse_markdown_spec_with_wasm(
     let name = slice_str(src, words[2], words[3])?;
     let cap_flags = u64::try_from(words[4]).unwrap_or(0);
     let has_allowlist = (cap_flags & 1) != 0;
-    let allow_mask = u8::try_from((cap_flags >> 1) & 0x3F).unwrap_or(0);
-    let deny_mask = u8::try_from((cap_flags >> 7) & 0x3F).unwrap_or(0);
+    let allow_mask = u8::try_from((cap_flags >> 1) & 0xFF).unwrap_or(0);
+    let deny_mask = u8::try_from((cap_flags >> 9) & 0xFF).unwrap_or(0);
     let max_wasm_bytes = (words[5] >= 0).then(|| usize::try_from(words[5]).unwrap_or(0));
     let max_arena_bytes = (words[6] >= 0).then(|| u32::try_from(words[6]).unwrap_or(0));
     let max_fuel = (words[7] >= 0).then(|| u64::try_from(words[7]).unwrap_or(0));

@@ -338,6 +338,12 @@ fn decode_effect_mask(mask: i64) -> Vec<String> {
     if (mask & 32) != 0 {
         out.push("fs".to_owned());
     }
+    if (mask & 64) != 0 {
+        out.push("http".to_owned());
+    }
+    if (mask & 128) != 0 {
+        out.push("db".to_owned());
+    }
     out
 }
 

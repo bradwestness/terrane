@@ -9,12 +9,14 @@ struct BranchSnap {
     dt: i64,
     io: Vec<i64>,
     stdout: String,
+    http_status: i64,
 }
 
 struct ForkFrame {
     base_clock: i64,
     base_io_len: usize,
     base_stdout_len: usize,
+    base_http_status: i64,
     branch1: Option<BranchSnap>,
 }
 
@@ -78,6 +80,7 @@ impl VirtualHost {
             base_clock: self.clock,
             base_io_len: self.io_log.len(),
             base_stdout_len: self.stdout.len(),
+            base_http_status: self.http_state.last_status,
             branch1: None,
         });
         Ok(self.async_state.next_bit())
@@ -91,8 +94,15 @@ impl VirtualHost {
         let dt = self.clock.saturating_sub(frame.base_clock);
         let io = self.io_log.split_off(frame.base_io_len);
         let stdout = self.stdout.split_off(frame.base_stdout_len);
-        frame.branch1 = Some(BranchSnap { dt, io, stdout });
+        let http_status = self.http_state.last_status;
+        frame.branch1 = Some(BranchSnap {
+            dt,
+            io,
+            stdout,
+            http_status,
+        });
         self.clock = frame.base_clock;
+        self.http_state.last_status = frame.base_http_status;
         Ok(())
     }
 
@@ -106,6 +116,7 @@ impl VirtualHost {
             dt: self.clock.saturating_sub(frame.base_clock),
             io: self.io_log.split_off(frame.base_io_len),
             stdout: self.stdout.split_off(frame.base_stdout_len),
+            http_status: self.http_state.last_status,
         };
         let b1 = frame.branch1.unwrap_or_default();
         self.clock = frame.base_clock.saturating_add(b1.dt.max(b2.dt));
@@ -114,11 +125,13 @@ impl VirtualHost {
             self.io_log.extend(b2.io);
             self.stdout.push_str(&b1.stdout);
             self.stdout.push_str(&b2.stdout);
+            self.http_state.last_status = b2.http_status;
         } else {
             self.io_log.extend(b2.io);
             self.io_log.extend(b1.io);
             self.stdout.push_str(&b2.stdout);
             self.stdout.push_str(&b1.stdout);
+            self.http_state.last_status = b1.http_status;
         }
         Ok(())
     }
@@ -133,6 +146,7 @@ impl VirtualHost {
             dt: self.clock.saturating_sub(frame.base_clock),
             io: self.io_log.split_off(frame.base_io_len),
             stdout: self.stdout.split_off(frame.base_stdout_len),
+            http_status: self.http_state.last_status,
         };
         let b1 = frame.branch1.unwrap_or_default();
         let (lhs, rhs) = if order == 0 { (b1, b2) } else { (b2, b1) };
@@ -145,6 +159,7 @@ impl VirtualHost {
         self.clock = frame.base_clock.saturating_add(winner.dt);
         self.io_log.extend(winner.io);
         self.stdout.push_str(&winner.stdout);
+        self.http_state.last_status = winner.http_status;
         self.async_state.cancellations += 1;
         Ok(i32::from(!lhs_wins))
     }

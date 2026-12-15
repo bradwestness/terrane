@@ -4,7 +4,8 @@
 //! leading `/`, `\`, NUL, `.` / `..` traversal, and oversized paths), optional read-only mode,
 //! and per-file byte caps.
 
-use crate::runtime::{RunConfig, RuntimeError, VirtualHost};
+use crate::host_config::{RunConfig, RuntimeError};
+use crate::runtime::VirtualHost;
 use std::collections::BTreeMap;
 use wasmtime::{Caller, Linker, Val};
 
@@ -88,17 +89,17 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
             |mut caller: Caller<'_, VirtualHost>, path_handle: i64| -> wasmtime::Result<i64> {
                 let raw = read_guest_bytes(&mut caller, path_handle, "fs.read_bytes")?;
                 let Ok(path_str) = std::str::from_utf8(&raw) else {
-                    return alloc_guest_bytes(&mut caller, &[]);
+                    return alloc_guest_bytes(&mut caller, &[], "fs.read_bytes");
                 };
                 let Some(clean) = sanitize_vfs_path(path_str) else {
-                    return alloc_guest_bytes(&mut caller, &[]);
+                    return alloc_guest_bytes(&mut caller, &[], "fs.read_bytes");
                 };
                 let data = {
                     let fs = &mut caller.data_mut().fs_state;
                     fs.reads += 1;
                     fs.files.get(&clean).cloned().unwrap_or_default()
                 };
-                alloc_guest_bytes(&mut caller, &data)
+                alloc_guest_bytes(&mut caller, &data, "fs.read_bytes")
             },
         )
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
@@ -159,7 +160,7 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
     Ok(())
 }
 
-fn read_guest_bytes(
+pub(crate) fn read_guest_bytes(
     caller: &mut Caller<'_, VirtualHost>,
     handle: i64,
     op_name: &str,
@@ -185,17 +186,21 @@ fn read_guest_bytes(
     Ok(slice.to_vec())
 }
 
-fn alloc_guest_bytes(caller: &mut Caller<'_, VirtualHost>, data: &[u8]) -> wasmtime::Result<i64> {
+pub(crate) fn alloc_guest_bytes(
+    caller: &mut Caller<'_, VirtualHost>,
+    data: &[u8],
+    op_name: &str,
+) -> wasmtime::Result<i64> {
     let Some(wasmtime::Extern::Memory(mem)) = caller.get_export("memory") else {
-        return Err(wasmtime::Error::msg(
-            "fs.read_bytes requires exported linear memory",
-        ));
+        return Err(wasmtime::Error::msg(format!(
+            "{op_name} requires exported linear memory"
+        )));
     };
     let Some(wasmtime::Extern::Global(heap_global)) = caller.get_export("__terrane_heap_ptr")
     else {
-        return Err(wasmtime::Error::msg(
-            "fs.read_bytes requires exported '__terrane_heap_ptr'",
-        ));
+        return Err(wasmtime::Error::msg(format!(
+            "{op_name} requires exported '__terrane_heap_ptr'"
+        )));
     };
     let ptr_i32 = heap_global
         .get(&mut *caller)
@@ -206,27 +211,27 @@ fn alloc_guest_bytes(caller: &mut Caller<'_, VirtualHost>, data: &[u8]) -> wasmt
     let aligned_len = data.len().saturating_add(7) & !7usize;
     let next_ptr = ptr
         .checked_add(aligned_len)
-        .ok_or_else(|| wasmtime::Error::msg("fs.read_bytes arena pointer overflow"))?;
+        .ok_or_else(|| wasmtime::Error::msg(format!("{op_name} arena pointer overflow")))?;
     let cur_bytes = mem.data_size(&*caller);
     if next_ptr > cur_bytes {
         let extra_pages = u64::try_from((next_ptr - cur_bytes).div_ceil(65_536))
-            .map_err(|_| wasmtime::Error::msg("fs.read_bytes memory grow overflow"))?;
+            .map_err(|_| wasmtime::Error::msg(format!("{op_name} memory grow overflow")))?;
         mem.grow(&mut *caller, extra_pages)
-            .map_err(|e| wasmtime::Error::msg(format!("fs.read_bytes memory.grow failed: {e}")))?;
+            .map_err(|e| wasmtime::Error::msg(format!("{op_name} memory.grow failed: {e}")))?;
     }
     if !data.is_empty() {
         mem.write(&mut *caller, ptr, data)
-            .map_err(|e| wasmtime::Error::msg(format!("fs.read_bytes memory write failed: {e}")))?;
+            .map_err(|e| wasmtime::Error::msg(format!("{op_name} memory write failed: {e}")))?;
     }
     let next_i32 = i32::try_from(next_ptr)
-        .map_err(|_| wasmtime::Error::msg("fs.read_bytes arena exceeded 2 GiB"))?;
+        .map_err(|_| wasmtime::Error::msg(format!("{op_name} arena exceeded 2 GiB")))?;
     heap_global
         .set(&mut *caller, Val::I32(next_i32))
-        .map_err(|e| wasmtime::Error::msg(format!("fs.read_bytes heap update failed: {e}")))?;
-    let base_u64 =
-        u64::try_from(ptr).map_err(|_| wasmtime::Error::msg("fs.read_bytes ptr exceeds u64"))?;
+        .map_err(|e| wasmtime::Error::msg(format!("{op_name} heap update failed: {e}")))?;
+    let base_u64 = u64::try_from(ptr)
+        .map_err(|_| wasmtime::Error::msg(format!("{op_name} ptr exceeds u64")))?;
     let len_u64 = u64::try_from(data.len())
-        .map_err(|_| wasmtime::Error::msg("fs.read_bytes len exceeds u64"))?;
+        .map_err(|_| wasmtime::Error::msg(format!("{op_name} len exceeds u64")))?;
     Ok(i64::from_ne_bytes(
         ((base_u64 << 32) | len_u64).to_ne_bytes(),
     ))

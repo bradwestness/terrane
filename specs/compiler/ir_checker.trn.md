@@ -18,10 +18,10 @@ Validates a parsed Terrane module's structure, types, linear ownership, aliasing
 
 ### `effect_bit(h: int, length: int) -> int`
 
-Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`) and byte length to its capability bitmask.
+Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`, `http`, `db`) and byte length to its capability bitmask.
 
 #### Contracts
-- Returns `0 <= result <= 32`
+- Returns `0 <= result <= 128`
 
 #### Examples
 | h | length | returns |
@@ -32,14 +32,16 @@ Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`) a
 | 207625044966224 | 5 | 8 |
 | 207625060925823 | 5 | 16 |
 | 92356818 | 2 | 32 |
+| 1584939882349 | 4 | 64 |
+| 92356539 | 2 | 128 |
 | 0 | 0 | 0 |
 
 ### `host_op_effect_bit(h: int, length: int) -> int`
 
-Maps a hashed host intrinsic or structured-async form name (e.g. `io.write_bytes`, `clock.now`, `rng.next_i64`, `async.sleep_ms`, `fs.read_bytes`, `scope`, `join`, `race`) to its required effect bit.
+Maps a hashed host intrinsic or structured-async form name (e.g. `io.write_bytes`, `clock.now`, `rng.next_i64`, `async.sleep_ms`, `fs.read_bytes`, `http.get`, `db.get`, `scope`, `join`, `race`) to its required effect bit.
 
 #### Contracts
-- Returns `0 <= result <= 32`
+- Returns `0 <= result <= 128`
 
 #### Examples
 | h | length | returns |
@@ -58,6 +60,13 @@ Maps a hashed host intrinsic or structured-async form name (e.g. `io.write_bytes
 | 6857210659032054 | 13 | 32 |
 | 2937490396805435 | 14 | 32 |
 | 3674306156895383 | 9 | 32 |
+| 2597561702041113 | 8 | 64 |
+| 7014210562373513 | 9 | 64 |
+| 7541875047289818 | 16 | 64 |
+| 177395780320195 | 6 | 128 |
+| 177395780303559 | 6 | 128 |
+| 177395780460104 | 6 | 128 |
+| 8110018996129946 | 9 | 128 |
 | 12345 | 3 | 0 |
 
 ### `is_ident_start(ch: int) -> bool`

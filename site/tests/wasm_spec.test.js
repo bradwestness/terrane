@@ -1,4 +1,4 @@
-import { compileWasm, runBytesWasm } from "../wasm-host.js";
+import { compileWasm, runBytesWasm, runRawBufsWasm } from "../wasm-host.js";
 import { compileSourceWithWasm } from "../wasm-check.js";
 import {
   emitWitWithWasm,
@@ -273,4 +273,127 @@ Deno.test("Virtualized SimFs (Effect::Fs) compiles and executes deterministicall
   );
   assertEquals(dec.decode(escapeRun.outputBytes), "denied");
   assertEquals(escapeRun.fsWrites, 0);
+});
+
+Deno.test("Virtualized SimHttp & SimDb (Effect::Http, Effect::Db) and 8-bit WIT export work in browser V8 host", async () => {
+  const [
+    lexerMod,
+    parserMod,
+    checkerMod,
+    emitterMod,
+    specParserMod,
+    plateLinkerMod,
+    orchestratorMod,
+  ] = await Promise.all([
+    loadBootstrapMod("sexpr_lexer"),
+    loadBootstrapMod("sexpr_parser"),
+    loadBootstrapMod("ir_checker"),
+    loadBootstrapMod("wasm_emit"),
+    loadBootstrapMod("spec_parser"),
+    loadBootstrapMod("plate_linker"),
+    loadBootstrapMod("orchestrator"),
+  ]);
+
+  const specMd = `# edge_cache
+## Permissions
+- Only: alloc, http, db
+## Functions
+### \`fetch_and_cache(url: bytes, key: bytes) -> bytes\`
+`;
+  const modSrc = `(module edge_cache
+    (fn fetch_and_cache
+      (params (ref url bytes) (ref key bytes))
+      (eff alloc http db)
+      (ret bytes)
+      (body
+        (let body (host http.get url))
+        (if (ne (host http.last_status) 200)
+          (then (ret "http-err")))
+        (if (not (host db.put key body))
+          (then (ret "db-err")))
+        (ret (host db.get key)))))`;
+
+  const compiled = await compileSourceWithWasm(
+    lexerMod,
+    parserMod,
+    checkerMod,
+    emitterMod,
+    modSrc,
+  );
+  assert(compiled.ok && compiled.emitted, "edge_cache must compile");
+  assert(compiled.check.effects.includes("http"), "must detect http effect");
+  assert(compiled.check.effects.includes("db"), "must detect db effect");
+
+  const verified = await verifySpecPipelineWithWasm(
+    { specParserMod, plateLinkerMod, orchestratorMod },
+    specMd,
+    modSrc,
+    compiled,
+  );
+  assert(verified.ok, `8-bit pipeline failed: ${verified.failures.join("; ")}`);
+  assert(
+    verified.wit.includes("import http-get: func(url: list<u8>) -> list<u8>;"),
+    "WIT must export http-get",
+  );
+  assert(
+    verified.wit.includes(
+      "import db-put: func(key: list<u8>, value: list<u8>) -> bool;",
+    ),
+    "WIT must export db-put",
+  );
+
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const hostOpts = {
+    httpAllowedHosts: ["api.example.test"],
+    httpRoutes: {
+      "GET https://api.example.test/v1": {
+        status: 200,
+        body: "cached-ok",
+        latencyMs: 25,
+      },
+    },
+    dbAllowedPrefixes: ["cache:"],
+  };
+
+  const okRun = await runRawBufsWasm(
+    compiled.emitted.mod,
+    "fetch_and_cache",
+    [
+      [enc.encode("https://api.example.test/v1"), 27],
+      [enc.encode("cache:v1"), 8],
+    ],
+    { outputKind: "bytes", hostOpts },
+  );
+  assertEquals(dec.decode(okRun.outputBytes), "cached-ok");
+  assertEquals(okRun.httpRequests, 1);
+  assertEquals(okRun.httpBlocked, 0);
+  assertEquals(okRun.virtualElapsedMs, 25n);
+  assertEquals(okRun.dbWrites, 1);
+  assertEquals(okRun.dbReads, 1);
+
+  const blockedHost = await runRawBufsWasm(
+    compiled.emitted.mod,
+    "fetch_and_cache",
+    [
+      [enc.encode("https://evil.invalid/v1"), 23],
+      [enc.encode("cache:v1"), 8],
+    ],
+    { outputKind: "bytes", hostOpts },
+  );
+  assertEquals(dec.decode(blockedHost.outputBytes), "http-err");
+  assertEquals(blockedHost.httpBlocked, 1);
+  assertEquals(blockedHost.httpLastStatus, 403);
+
+  const blockedPrefix = await runRawBufsWasm(
+    compiled.emitted.mod,
+    "fetch_and_cache",
+    [
+      [enc.encode("https://api.example.test/v1"), 27],
+      [enc.encode("secret:v1"), 9],
+    ],
+    { outputKind: "bytes", hostOpts },
+  );
+  assertEquals(dec.decode(blockedPrefix.outputBytes), "db-err");
+  assertEquals(blockedPrefix.dbBlocked, 1);
 });

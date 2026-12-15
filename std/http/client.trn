@@ -1,0 +1,102 @@
+; Tier 2 standard library (`std/http/client`): capability-confined virtual HTTP client primitives
+; backed by deterministic `SimHttp` (`env.http.*`) and WASI 0.3 structured async concurrency.
+(module std/http/client
+  (const HTTP_OK_MIN i64 200)
+  (const HTTP_OK_MAX i64 300)
+  (const HTTP_TOO_MANY_REQUESTS i64 429)
+  (const HTTP_BAD_GATEWAY i64 502)
+  (const HTTP_SERVICE_UNAVAILABLE i64 503)
+  (const HTTP_GATEWAY_TIMEOUT i64 504)
+
+  ; Performs a virtualized HTTP GET request against `url`.
+  (fn get
+    (params (ref url bytes))
+    (eff http)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (ret (host http.get url))))
+
+  ; Performs a virtualized HTTP POST request to `url` with `body`.
+  (fn post
+    (params (ref url bytes) (ref body bytes))
+    (eff http)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (ret (host http.post url body))))
+
+  ; Returns the HTTP status code of the most recent `get` or `post` call.
+  (fn last_status
+    (params)
+    (eff http)
+    (ret i64)
+    (body
+      (ret (host http.last_status))))
+
+  ; Returns true iff `status` is in the 2xx success range.
+  (fn is_ok
+    (params (val status i64))
+    (eff)
+    (ens (eq result (and (ge status HTTP_OK_MIN) (lt status HTTP_OK_MAX))))
+    (ret bool)
+    (body
+      (ret (and (ge status HTTP_OK_MIN) (lt status HTTP_OK_MAX)))))
+
+  ; Returns true iff `status` is a transient retryable status (429, 502, 503, 504).
+  (fn is_retryable
+    (params (val status i64))
+    (eff)
+    (ens (eq result (or (eq status HTTP_TOO_MANY_REQUESTS)
+                        (or (eq status HTTP_BAD_GATEWAY)
+                            (or (eq status HTTP_SERVICE_UNAVAILABLE)
+                                (eq status HTTP_GATEWAY_TIMEOUT))))))
+    (ret bool)
+    (body
+      (ret (or (eq status HTTP_TOO_MANY_REQUESTS)
+               (or (eq status HTTP_BAD_GATEWAY)
+                   (or (eq status HTTP_SERVICE_UNAVAILABLE)
+                       (eq status HTTP_GATEWAY_TIMEOUT)))))))
+
+  ; Performs an HTTP GET against `url`; returns the response body on 2xx, else copies `fallback`.
+  (fn get_or_default
+    (params (ref url bytes) (ref fallback bytes))
+    (eff alloc http)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let resp (host http.get url))
+      (let status (host http.last_status))
+      (if (call is_ok status)
+        (then (ret resp)))
+      (let flen (len fallback))
+      (let out (alloc_bytes flen))
+      (copy_bytes out 0 fallback 0 flen)
+      (ret out)))
+
+  ; Fetches `url`, retrying on transient statuses (429/502/503/504) with virtual sleep backoff.
+  (fn get_with_retry
+    (params (ref url bytes) (val max_attempts i64) (val backoff_ms i64))
+    (eff async http)
+    (req (and (ge max_attempts 1) (le max_attempts 8) (ge backoff_ms 0) (le backoff_ms 10000)))
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let_mut resp (host http.get url))
+      (let_mut attempt 1)
+      (while
+        (inv (and (ge attempt 1) (le attempt max_attempts) (ge (len resp) 0)))
+        (and (lt attempt max_attempts) (call is_retryable (host http.last_status)))
+        (do (host async.sleep_ms backoff_ms))
+        (set resp (host http.get url))
+        (set attempt (add attempt 1)))
+      (ret resp)))
+
+  ; Concurrently races `primary_url` against `backup_url`, returning the faster response body.
+  (fn race_get
+    (params (ref primary_url bytes) (ref backup_url bytes))
+    (eff async http)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (ret (race (host http.get primary_url) (host http.get backup_url))))))
