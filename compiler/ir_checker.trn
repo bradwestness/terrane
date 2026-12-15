@@ -1513,7 +1513,16 @@
                     (let prev_ic (load st 13))
                     (store st 13 1)
                     (let _it (call check_expr src ast node_count st out (load ast (add 7 (mul wfc 4)))))
-                    (store st 13 prev_ic)))))
+                    (store st 13 prev_ic)))
+                (if (and (eq ilen 9) (eq ih 1357405092102696))
+                  (then
+                    (set is_inv 1)
+                    (let prev_ic (load st 13))
+                    (store st 13 1)
+                    (let dt (call check_expr src ast node_count st out (load ast (add 7 (mul wfc 4)))))
+                    (store st 13 prev_ic)
+                    (if (and (gt dt 0) (ne dt 1) (ne dt 2))
+                      (then (let _dc (call record_diag out 12 fm 0))))))))
             (if (eq is_inv 0)
               (then
                 (let ct (call check_expr src ast node_count st out wc))
@@ -1549,6 +1558,14 @@
                     (store st 13 1)
                     (let _it (call check_expr src ast node_count st out larg))
                     (store st 13 prev_ic)))
+                (if (and (eq llen 9) (eq lh 1357405092102696))
+                  (then
+                    (let prev_ic (load st 13))
+                    (store st 13 1)
+                    (let dt (call check_expr src ast node_count st out larg))
+                    (store st 13 prev_ic)
+                    (if (and (gt dt 0) (ne dt 1) (ne dt 2))
+                      (then (let _dc (call record_diag out 12 fm 0))))))
                 (if (and (eq llen 5) (eq lh 207631514920248))
                   (then
                     (let ct (call check_expr src ast node_count st out larg))

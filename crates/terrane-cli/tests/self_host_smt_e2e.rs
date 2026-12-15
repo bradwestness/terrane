@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, apply_policy_ceiling, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
-    SmtMode, bootstrap_pipeline, emit_wasm, generate_vcs_for_source, generate_vcs_for_source_mode,
-    generate_vcs_with_wasm, parse_module, precompile_aot, verify_with_self_hosted_pipeline,
+    RunConfig, SmtMode, bootstrap_pipeline, check_source_self_hosted, emit_wasm,
+    generate_vcs_for_source, generate_vcs_for_source_mode, generate_vcs_with_wasm, parse_module,
+    precompile_aot, run_wasm, verify_with_self_hosted_pipeline,
 };
 
 fn repo_file(rel: &str) -> PathBuf {
@@ -480,4 +481,173 @@ fn spec_overflow_directive_and_policy_ceiling_enforcement() {
     assert_eq!(viols_bv.len(), 1);
     assert_eq!(viols_bv[0].stage, "policy");
     assert_eq!(eff_bv.budget.smt_mode, Some(SmtMode::Checked));
+}
+
+#[test]
+fn loop_decreases_proves_termination_across_int_checked_bv64_and_runs_in_wasm() {
+    let z3_cfg = Z3Config::default();
+    let ok_src = "(module term_ok
+      (fn sum_to
+        (params (val n i64))
+        (eff)
+        (req (and (ge n 0) (le n 1000)))
+        (ens (ge result 0))
+        (ret i64)
+        (body
+          (let_mut i 0)
+          (let_mut acc 0)
+          (while
+            (inv (and (ge i 0) (le i n) (ge acc 0) (le acc (mul i 1000))))
+            (decreases (sub n i))
+            (lt i n)
+            (set acc (add acc i))
+            (set i (add i 1)))
+          (ret acc)))
+      (fn stride_two_with_continue
+        (params (val n i64))
+        (eff)
+        (req (and (ge n 0) (le n 1000)))
+        (ens (ge result 0))
+        (ret i64)
+        (body
+          (let_mut i 0)
+          (let_mut hits 0)
+          (while
+            (inv (and (ge i 0) (le i (add n 2)) (ge hits 0) (le hits i)))
+            (decreases (sub n i))
+            (lt i n)
+            (if (eq (rem i 2) 0)
+              (then
+                (set i (add i 1))
+                (continue)))
+            (set hits (add hits 1))
+            (set i (add i 2)))
+          (ret hits))))";
+
+    // Parse -> canonical format round-trip preserves `(decreases ...)`
+    let parsed = parse_module(ok_src).expect("parse term_ok");
+    let formatted = terrane_ir::format_module(&parsed);
+    assert!(formatted.contains("(decreases (sub n i))"));
+
+    // Static check passes
+    let chk = check_source_self_hosted(ok_src).expect("check term_ok");
+    assert!(chk.ok, "term_ok failed static check: {chk:#?}");
+
+    // Proves termination in Int, Checked, and BV64 modes
+    for mode in [SmtMode::Int, SmtMode::Checked, SmtMode::Bv64] {
+        let vcs = generate_vcs_for_source_mode(ok_src, mode).expect("vcgen term_ok");
+        let rep = prove_smt_bundle("term_ok", &vcs.smt_bundle, &z3_cfg).expect("z3 term_ok");
+        assert!(
+            rep.all_proved,
+            "expected term_ok to prove in {mode} mode: {rep:#?}"
+        );
+        assert!(
+            rep.obligations
+                .iter()
+                .any(|o| o.kind == "loop_decreases_non_negative")
+                && rep
+                    .obligations
+                    .iter()
+                    .any(|o| o.kind == "loop_decreases_strict"),
+            "expected termination obligations in {mode} mode"
+        );
+    }
+
+    // Emits valid Wasm with zero runtime overhead for `(decreases ...)` and runs accurately
+    let wasm = emit_wasm(&parsed).expect("emit term_ok");
+    let res = run_wasm(&wasm, "sum_to", &[10], &RunConfig::default()).expect("run sum_to");
+    assert_eq!(res.return_value.as_deref(), Some("45"));
+}
+
+#[test]
+fn loop_decreases_catches_stalling_loop_bad_continue_negative_measure_and_checker_errors() {
+    let z3_cfg = Z3Config::default();
+
+    // 1. Stalling loop (forgets to increment i) -> fails loop_decreases_strict
+    let stall_src = "(module stall
+      (fn inf
+        (params (val n i64))
+        (eff)
+        (req (ge n 0))
+        (ret i64)
+        (body
+          (let_mut i 0)
+          (while
+            (inv (and (ge i 0) (le i n)))
+            (decreases (sub n i))
+            (lt i n)
+            (set i i))
+          (ret i))))";
+    let rep1 = prove_smt_bundle(
+        "stall",
+        &generate_vcs_for_source(stall_src).expect("vc").smt_bundle,
+        &z3_cfg,
+    )
+    .expect("z3");
+    assert!(!rep1.all_proved);
+    assert!(rep1.obligations.iter().any(|o| {
+        o.kind == "loop_decreases_strict" && o.status == ObligationStatus::Counterexample
+    }));
+
+    // 2. Continue path skips decrement -> fails loop_decreases_strict
+    let bad_cont = "(module bad_cont
+      (fn skip_dec
+        (params (val n i64))
+        (eff)
+        (req (ge n 0))
+        (ret i64)
+        (body
+          (let_mut i 0)
+          (while
+            (inv (and (ge i 0) (le i n)))
+            (decreases (sub n i))
+            (lt i n)
+            (if (eq i 0) (then (continue)))
+            (set i (add i 1)))
+          (ret i))))";
+    let rep2 = prove_smt_bundle(
+        "bad_cont",
+        &generate_vcs_for_source(bad_cont).expect("vc").smt_bundle,
+        &z3_cfg,
+    )
+    .expect("z3");
+    assert!(!rep2.all_proved);
+    assert!(rep2.obligations.iter().any(|o| {
+        o.kind == "loop_decreases_strict" && o.status == ObligationStatus::Counterexample
+    }));
+
+    // 3. Negative measure on entering iteration -> fails loop_decreases_non_negative
+    let neg_measure = "(module neg_m
+      (fn bad_m
+        (params (val n i64))
+        (eff)
+        (req (ge n 1))
+        (ret i64)
+        (body
+          (let_mut i 0)
+          (while
+            (inv (and (ge i 0) (le i n)))
+            (decreases (sub i n))
+            (lt i n)
+            (set i (add i 1)))
+          (ret i))))";
+    let rep3 = prove_smt_bundle(
+        "neg_m",
+        &generate_vcs_for_source(neg_measure).expect("vc").smt_bundle,
+        &z3_cfg,
+    )
+    .expect("z3");
+    assert!(!rep3.all_proved);
+    assert!(rep3.obligations.iter().any(|o| {
+        o.kind == "loop_decreases_non_negative" && o.status == ObligationStatus::Counterexample
+    }));
+
+    // 4. Static checker rejects non-integer `(decreases true)` and effectful `(decreases (host ...))`
+    let bad_type = "(module bad_t (fn f (params (val n i64)) (eff) (ret i64) (body (while (decreases true) false (ret 0)) (ret n))))";
+    let chk_t = check_source_self_hosted(bad_type).expect("chk");
+    assert!(!chk_t.ok, "expected non-int decreases to fail checker");
+
+    let bad_eff = "(module bad_e (fn f (params (val n i64)) (eff rng) (ret i64) (body (while (decreases (host rng.next_i64)) false (ret 0)) (ret n))))";
+    let chk_e = check_source_self_hosted(bad_eff).expect("chk");
+    assert!(!chk_e.ok, "expected effectful decreases to fail checker");
 }

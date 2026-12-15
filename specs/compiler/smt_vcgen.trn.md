@@ -1,12 +1,12 @@
 # compiler/smt_vcgen
 
-SMT-LIB2 Verification Condition (VC) generator supporting unbounded mathematical `Int` (`mode = 0`), checked 64-bit signed overflow verification (`mode = 1`), and exact 64-bit two's-complement `(_ BitVec 64)` proof mode (`mode = 2`), alongside `const` declarations, hexadecimal & floating-point literals, structs (including struct-field buffer-length tracking and `if`/`race` field merging), enums (`make`/`is`/`tag` with heterogeneous payload sorts and post-`if`/`match` tag & payload merging), exhaustive `match`, sort-preserving loop havoc, lexical `(scope ...)` shadowing, and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits self-contained UTF-8 SMT-LIB2 proof obligation scripts (`;@@QUERY ...`).
+SMT-LIB2 Verification Condition (VC) generator supporting unbounded mathematical `Int` (`mode = 0`), checked 64-bit signed overflow verification (`mode = 1`), exact 64-bit two's-complement `(_ BitVec 64)` proof mode (`mode = 2`), and Z3 loop termination proofs via `(decreases <expr>)` (`loop_decreases_non_negative`, `loop_decreases_strict` across loop bodies and `continue`), alongside `const` declarations, hexadecimal & floating-point literals, structs (including struct-field buffer-length tracking and `if`/`race` field merging), enums (`make`/`is`/`tag` with heterogeneous payload sorts and post-`if`/`match` tag & payload merging), exhaustive `match`, sort-preserving loop havoc, lexical `(scope ...)` shadowing, and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits self-contained UTF-8 SMT-LIB2 proof obligation scripts (`;@@QUERY ...`).
 
 ## Permissions
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 44 KB
+- Wasm size: <= 48 KB
 - Memory: <= 512 KB
 - Fuel: <= 10,000
 

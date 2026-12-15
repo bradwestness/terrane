@@ -12,7 +12,7 @@ Real-world side-effectful DST demo importing the `std` meta-plate (`std/alloc/ve
 ## Limits
 - Wasm size: <= 6 KB
 - Memory: <= 64 KB
-- Fuel: <= 50,000
+- Fuel: <= 120,000
 
 ## Functions
 

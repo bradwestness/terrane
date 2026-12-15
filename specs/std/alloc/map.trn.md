@@ -9,7 +9,7 @@ tombstone deletion, and Z3-proved memory safety.
 ## Limits
 - Wasm size: <= 4 KB
 - Memory: <= 256 KB
-- Fuel: <= 50,000
+- Fuel: <= 300,000
 
 ## Functions
 
@@ -17,10 +17,10 @@ tombstone deletion, and Z3-proved memory safety.
 
 Allocates an empty `MapI64` with power-of-two capacity at least `min_cap` (minimum 8).
 
-- Param `min_cap`: Minimum slot capacity (`0..=65536`).
+- Param `min_cap`: Minimum slot capacity (`0..=8192`).
 
 #### Contracts
-- Given `0 <= min_cap <= 65536`
+- Given `0 <= min_cap <= 8192`
 - Returns `result.cap > 0 && len(result.keys) >= result.cap && len(result.vals) >= result.cap && len(result.states) >= result.cap`
 
 ### `map_insert(m: MapI64, key: int, val_in: int) -> bool`

@@ -164,10 +164,13 @@ pub enum Stmt {
         /// Source span.
         span: Span,
     },
-    /// Structured loop with optional SMT invariants: `(while (inv ...) cond body...)`.
+    /// Structured loop with optional SMT invariants and termination measure: `(while (inv ...) (decreases ...) cond body...)`.
     While {
         /// Loop invariant predicates.
         invariants: Vec<Expr>,
+        /// Optional non-negative strictly decreasing termination measure proved by Z3.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decreases: Option<Expr>,
         /// Boolean loop condition.
         cond: Expr,
         /// Loop body statements.

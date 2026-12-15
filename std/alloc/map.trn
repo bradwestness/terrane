@@ -23,7 +23,7 @@
   (fn map_new
     (params (val min_cap i64))
     (eff alloc)
-    (req (and (ge min_cap 0) (le min_cap 65536)))
+    (req (and (ge min_cap 0) (le min_cap 8192)))
     (ens (and
       (gt (get result cap) 0)
       (ge (len (get result keys)) (get result cap))

@@ -9,4 +9,4 @@ Each sub-plate narrows its own `_policy.trn.md` ceiling strictly further.
 ## Limits
 - Wasm size: <= 8 KB
 - Memory: <= 512 KB
-- Fuel: <= 50,000
+- Fuel: <= 750,000

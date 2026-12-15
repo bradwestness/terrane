@@ -71,12 +71,16 @@ fn collect_stmt_callees(stmt: &Stmt, out: &mut Vec<String>) {
         }
         Stmt::While {
             invariants,
+            decreases,
             cond,
             body,
             ..
         } => {
             for e in invariants {
                 collect_expr_callees(e, out);
+            }
+            if let Some(dec) = decreases {
+                collect_expr_callees(dec, out);
             }
             collect_expr_callees(cond, out);
             for s in body {

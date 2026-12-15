@@ -10,6 +10,8 @@
   (const ST_SMT_MODE i64 6912)
   (const ST_REAL_COUNT i64 6913)
   (const ST_REAL_BASE i64 6914)
+  (const ST_DEC_V0_STACK i64 6976)
+  (const ST_DEC_EXPR_STACK i64 7008)
   (const MODE_INT i64 0)
   (const MODE_CHECKED i64 1)
   (const MODE_BV64 i64 2)
@@ -160,7 +162,7 @@
         (set i (add i 1)))
       (ret false)))
 
-  ; Records a compound `Real` SMT handle in `st[ST_REAL_BASE..ST_WORDS]` so `sym_sort` returns 2.
+  ; Records a compound `Real` SMT handle in `st[ST_REAL_BASE..6976]` so `sym_sort` returns 2.
   (fn real_expr_add
     (params (mut st buf) (val sym_h i64))
     (eff)
@@ -168,7 +170,7 @@
     (ret i64)
     (body
       (let rc (load st ST_REAL_COUNT))
-      (if (and (ge rc 0) (lt rc 126))
+      (if (and (ge rc 0) (lt rc 62))
         (then
           (store st (add ST_REAL_BASE rc) sym_h)
           (store st ST_REAL_COUNT (add rc 1))))
@@ -636,7 +638,7 @@
         (set i (sub i 1)))
       (let_mut rc (load st ST_REAL_COUNT))
       (if (lt rc 0) (then (set rc 0)))
-      (if (gt rc 126) (then (set rc 126)))
+      (if (gt rc 62) (then (set rc 62)))
       (let_mut ri (sub rc 1))
       (while
         (inv (and (ge ri -1) (lt ri rc)))
@@ -2114,7 +2116,7 @@
                       (let ispan (load ast (add 5 (mul wfc 4))))
                       (let ilen (band ispan MASK_U32))
                       (let ih (call hash_slice src (shr_u ispan 32) ilen))
-                      (if (and (eq ilen 3) (eq ih 12098794104)) (then (set is_inv 1)))))
+                      (if (or (and (eq ilen 3) (eq ih 12098794104)) (and (eq ilen 9) (eq ih 1357405092102696))) (then (set is_inv 1)))))
                   (if (eq is_inv 0)
                     (then
                       (let _rw (call havoc_mutated_vars src ast node_count st pool wn))
@@ -2236,6 +2238,8 @@
             (let carg (load ast (add 7 (mul cfc 4))))
             (let klen (band kspan MASK_U32))
             (let kh (call hash_slice src (shr_u kspan 32) klen))
+            (if (and (eq klen 9) (eq kh 1357405092102696))
+              (then (set is_inv 1)))
             (if (and (eq klen 3) (eq kh 12098794104))
               (then
                 (set is_inv 1)
@@ -2249,6 +2253,35 @@
         (set cur cn)
         (set g (add g 1)))
       (ret 0)))
+
+  ; Finds the expression AST node inside any leading `(decreases <expr>)` clause, or -1 if absent.
+  (fn find_loop_decreases
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_clause i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))))
+    (ret i64)
+    (body
+      (let_mut cur first_clause)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count)))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (let cb (add 4 (mul cur 4)))
+        (let cfc (load ast (add cb 2)))
+        (let cn (load ast (add cb 3)))
+        (let_mut is_clause 0)
+        (if (and (eq (shr_u (load ast cb) 56) 1) (ge cfc 0) (lt cfc node_count))
+          (then
+            (let kspan (load ast (add 5 (mul cfc 4))))
+            (let carg (load ast (add 7 (mul cfc 4))))
+            (let klen (band kspan MASK_U32))
+            (let kh (call hash_slice src (shr_u kspan 32) klen))
+            (if (and (eq klen 3) (eq kh 12098794104)) (then (set is_clause 1)))
+            (if (and (eq klen 9) (eq kh 1357405092102696)) (then (ret carg)))))
+        (if (eq is_clause 0) (then (break)))
+        (set cur cn)
+        (set g (add g 1)))
+      (ret -1)))
 
   ; Walks a linked list of statements; returns 1 if control unconditionally exited (ret/break/continue).
   (fn walk_block
@@ -2806,19 +2839,35 @@
         (store havoc_env i (load st (add 2354 (mul i 3))))
         (set i (add i 1)))
 
-      ; 4. Step loop body under `cond_h` with `inv_head` pushed onto `inv_stack`
+      ; 4. Step loop body under `cond_h` with `inv_head` & `(decreases ...)` pushed onto loop stacks
       (let _ac (call asm_push st cond_h))
+      (let dec_expr (call find_loop_decreases src ast node_count inv_head))
+      (let_mut dec_v0 -1)
+      (if (and (ge dec_expr 0) (lt dec_expr node_count))
+        (then
+          (set dec_v0 (call encode_expr src ast node_count fn_tbl fn_count st pool out dec_expr span_meta 0))
+          (let z0 (call pool_zero st pool))
+          (let dec_nn (call pool_int_cmp st pool 17 dec_v0 z0))
+          (let _od0 (call emit_obligation src st pool out "loop_decreases_non_negative" span_meta dec_nn))))
       (let depth (load st 7))
       (if (and (ge depth 0) (lt depth 32))
         (then
           (store st (add 2320 depth) inv_head)
+          (store st (add ST_DEC_V0_STACK depth) dec_v0)
+          (store st (add ST_DEC_EXPR_STACK depth) dec_expr)
           (store st 7 (add depth 1))))
       (let exited (call walk_block src ast node_count fn_tbl fn_count st pool out body_first))
       (store st 7 depth)
 
-      ; 5. Prove invariants are preserved if body did not unconditionally exit
+      ; 5. Prove invariants are preserved and `(decreases ...)` strictly decreased if body did not unconditionally exit
       (if (eq exited 0)
-        (then (let _e2 (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head 2 span_meta))))
+        (then
+          (let _e2 (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head 2 span_meta))
+          (if (and (ge dec_expr 0) (lt dec_expr node_count) (ge dec_v0 0))
+            (then
+              (let dec_v1 (call encode_expr src ast node_count fn_tbl fn_count st pool out dec_expr span_meta 0))
+              (let dec_lt (call pool_int_cmp st pool 14 dec_v1 dec_v0))
+              (let _od1 (call emit_obligation src st pool out "loop_decreases_strict" span_meta dec_lt))))))
 
       ; 6. Restore havocked state and assume `(not cond)` if body has no direct `(break)`
       (store st 8 havoc_env_n)
@@ -2943,9 +2992,19 @@
           (let depth (load st 7))
           (if (and (gt depth 0) (le depth 32))
             (then
-              (let inv_head (load st (add 2319 depth)))
+              (let d_idx (sub depth 1))
+              (let inv_head (load st (add 2320 d_idx)))
               (let jmode (select (eq klen 5) 3 4))
-              (let _o (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head jmode sm))))
+              (let _o (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head jmode sm))
+              (if (eq klen 8)
+                (then
+                  (let dec_expr (load st (add ST_DEC_EXPR_STACK d_idx)))
+                  (let dec_v0 (load st (add ST_DEC_V0_STACK d_idx)))
+                  (if (and (ge dec_expr 0) (lt dec_expr node_count) (ge dec_v0 0))
+                    (then
+                      (let dec_v1 (call encode_expr src ast node_count fn_tbl fn_count st pool out dec_expr sm 0))
+                      (let dec_lt (call pool_int_cmp st pool 14 dec_v1 dec_v0))
+                      (let _odc (call emit_obligation src st pool out "loop_decreases_strict" sm dec_lt))))))))
           (ret 1)))
 
       ; (assert pred)
@@ -3014,7 +3073,7 @@
                 (let ispan (load ast (add 5 (mul wfc 4))))
                 (let ilen (band ispan MASK_U32))
                 (let ih (call hash_slice src (shr_u ispan 32) ilen))
-                (if (and (eq ilen 3) (eq ih 12098794104)) (then (set is_inv 1)))))
+                (if (or (and (eq ilen 3) (eq ih 12098794104)) (and (eq ilen 9) (eq ih 1357405092102696))) (then (set is_inv 1)))))
             (if (eq is_inv 0)
               (then
                 (set cond_id wc)

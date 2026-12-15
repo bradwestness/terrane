@@ -1,6 +1,7 @@
 //! Full-stack spec verifier: capabilities + signatures + Z3 contracts + Wasm/fuel/arena budgets + scenarios.
 
 use crate::ast::Spec;
+use crate::budget_stress::run_extremal_budget_stress;
 use crate::linker::resolve_and_link;
 use crate::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::scenarios::run_all_scenarios;
@@ -66,6 +67,9 @@ pub struct VerifyReport {
     pub obligations_total: usize,
     /// Number of scenario & property executions passed.
     pub scenarios_passed: usize,
+    /// Number of automatic extremal boundary budget stress probes passed.
+    #[serde(default)]
+    pub extremal_probes_passed: usize,
     /// Emitted `.wasm` size in bytes (when emission succeeded).
     pub wasm_bytes: Option<usize>,
     /// Peak Wasm instruction fuel observed across scenarios.
@@ -131,6 +135,7 @@ pub fn verify_module_against_spec(
             obligations_proved,
             obligations_total,
             scenarios_passed: 0,
+            extremal_probes_passed: 0,
             wasm_bytes: None,
             peak_fuel: 0,
             peak_arena_bytes: 0,
@@ -147,6 +152,7 @@ pub fn verify_module_against_spec(
             obligations_proved,
             obligations_total,
             scenarios_passed: 0,
+            extremal_probes_passed: 0,
             wasm_bytes: None,
             peak_fuel: 0,
             peak_arena_bytes: 0,
@@ -154,7 +160,7 @@ pub fn verify_module_against_spec(
         };
     };
 
-    // 6. Deterministic scenarios, seeded properties & fuel/arena budgets.
+    // 6. Deterministic scenarios, seeded properties & extremal boundary budget stress.
     let fixture_roots: Vec<PathBuf> = cfg
         .plate_search_roots
         .iter()
@@ -168,6 +174,7 @@ pub fn verify_module_against_spec(
         &fixture_roots,
         &mut failures,
     );
+    let stress = run_extremal_budget_stress(spec, &effective_module, &wasm, &mut failures);
 
     VerifyReport {
         spec: spec.name.clone(),
@@ -176,9 +183,10 @@ pub fn verify_module_against_spec(
         obligations_proved,
         obligations_total,
         scenarios_passed: metrics.passed,
+        extremal_probes_passed: stress.probes_passed,
         wasm_bytes: Some(wasm.len()),
-        peak_fuel: metrics.peak_fuel,
-        peak_arena_bytes: metrics.peak_arena_bytes,
+        peak_fuel: metrics.peak_fuel.max(stress.peak_fuel),
+        peak_arena_bytes: metrics.peak_arena_bytes.max(stress.peak_arena_bytes),
         failures,
     }
 }
@@ -254,6 +262,7 @@ fn failed_report(spec: &Spec, module: &Module, failures: Vec<VerifyFailure>) -> 
         obligations_proved: 0,
         obligations_total: 0,
         scenarios_passed: 0,
+        extremal_probes_passed: 0,
         wasm_bytes: None,
         peak_fuel: 0,
         peak_arena_bytes: 0,

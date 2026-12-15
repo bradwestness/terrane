@@ -2060,7 +2060,7 @@
                 (let ispan (load ast (add 5 (mul wfc 4))))
                 (let ilen (band ispan MASK_U32))
                 (let ih (call hash_slice src (shr_u ispan 32) ilen))
-                (if (and (eq ilen 3) (eq ih 12098794104))
+                (if (or (and (eq ilen 3) (eq ih 12098794104)) (and (eq ilen 9) (eq ih 1357405092102696)))
                   (then (set is_inv 1)))))
             (if (eq is_inv 0)
               (then

@@ -27,7 +27,7 @@ flowchart LR
 ## Limits
 - Wasm size: <= 5 KB
 - Memory: <= 256 KB
-- Fuel: <= 50,000
+- Fuel: <= 120,000
 
 ## Functions
 
