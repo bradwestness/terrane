@@ -1,6 +1,6 @@
 # compiler/spec_parser
 
-Parses Executable Markdown (`.trn.md`) specifications, `_policy.trn.md` ceilings, and `_plate.trn.md` manifests directly from UTF-8 bytes into a flat linear-memory AST buffer with zero-copy source spans.
+Parses Executable Markdown (`.trn.md`) specifications, `_policy.trn.md` ceilings, and `_plate.trn.md` manifests directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, contracts, example tables, `Case` bullets & fences, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, `Fuzz`, and `Property`).
 
 ## Permissions
 - Only: `alloc`
@@ -66,6 +66,7 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Sequence: demo\n```mermaid\nsequenceDiagram\n  C->>S: f()\n  S-->>C: 0\n```\n" | STATUS_OK |
 | "# a\n## Functions\n### `f(x: int) -> int`\n- Param `x`: n\n#### Examples\n" | STATUS_OK |
 | "# a\n## Functions\n### `f(s: bytes) -> bytes`\n#### Property (20 runs, `s`: bytes len `0..=32`)\n- `f(f(s))` == `s`\n" | STATUS_OK |
+| "# a\n## Functions\n### `f(s: bytes) -> int`\n#### Case: fenced\n- s:\n```text\nhi\n```\n- returns: 2\n" | STATUS_OK |
 | "# a\n## Permissions\n- Only: alloc\n- Allow: io\n" | ERR_BAD_PERMISSION |
 | "# a\n## Limits\n- Memory: <= 5000000000 B\n" | ERR_BAD_LIMIT |
 | "# a\n## `f(result: int) -> int`\n" | ERR_BAD_EXPORT |

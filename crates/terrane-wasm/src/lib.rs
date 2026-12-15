@@ -68,7 +68,7 @@ pub use self_host_smt::{
 pub use self_host_spec::{
     SelfHostMermaidTransition, SelfHostSequenceScenario, SelfHostSequenceStep, SelfHostSpecDep,
     SelfHostSpecError, SelfHostSpecExport, SelfHostSpecOutput, SelfHostSpecParam,
-    SelfHostTopologyEdge, parse_markdown_spec_with_wasm,
+    SelfHostSpecRecord, SelfHostTopologyEdge, parse_markdown_spec_with_wasm,
 };
 pub use self_host_values::{
     eval_oracle_sexpr_self_hosted, parse_int_val_self_hosted, parse_value_tlv_self_hosted,

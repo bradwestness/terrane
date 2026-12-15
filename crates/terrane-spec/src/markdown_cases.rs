@@ -33,19 +33,10 @@ pub(crate) struct CaseBuilder {
     expected_stdout: Option<CaseValue>,
     seed: Option<u64>,
     pending_fence: Option<(CaseTarget, usize)>,
-    fence_lines: Vec<String>,
-    in_fence: bool,
 }
 
 impl CaseBuilder {
-    pub(crate) fn new(heading: &str, start_line: usize, param_count: usize) -> Self {
-        let label = heading
-            .strip_prefix("Case:")
-            .or_else(|| heading.strip_prefix("case:"))
-            .or_else(|| heading.strip_prefix("Case "))
-            .or_else(|| heading.strip_prefix("case "))
-            .map(|s| s.trim().trim_matches('`').to_owned())
-            .filter(|s| !s.is_empty());
+    pub(crate) fn from_label(label: Option<String>, start_line: usize, param_count: usize) -> Self {
         Self {
             label,
             start_line,
@@ -54,39 +45,22 @@ impl CaseBuilder {
             expected_stdout: None,
             seed: None,
             pending_fence: None,
-            fence_lines: Vec::new(),
-            in_fence: false,
         }
     }
 
-    pub(crate) const fn is_capturing_fence(&self) -> bool {
-        self.in_fence
-    }
-
-    pub(crate) const fn wants_fence(&self) -> bool {
-        self.pending_fence.is_some()
-    }
-
-    pub(crate) fn open_fence(&mut self) {
-        self.in_fence = true;
-        self.fence_lines.clear();
-    }
-
-    pub(crate) fn push_fence_line(&mut self, raw_line: &str) {
-        self.fence_lines.push(raw_line.to_owned());
-    }
-
-    pub(crate) fn close_fence(&mut self, line_no: usize) -> Result<(), SpecParseError> {
-        self.in_fence = false;
+    pub(crate) fn apply_fence(
+        &mut self,
+        raw_body: &str,
+        line_no: usize,
+    ) -> Result<(), SpecParseError> {
         let Some((target, _)) = self.pending_fence.take() else {
             return Err(md_err(
                 line_no,
                 "unexpected fenced code block inside '### Case' without a preceding '- <field>:' bullet",
             ));
         };
-        let joined = self.fence_lines.join("\n");
-        self.fence_lines.clear();
-        let val = CaseValue::Val(TypedVal::Bytes(joined.into_bytes()));
+        let normalized = raw_body.lines().collect::<Vec<_>>().join("\n");
+        let val = CaseValue::Val(TypedVal::Bytes(normalized.into_bytes()));
         self.assign_target(target, val, line_no)
     }
 
@@ -236,32 +210,13 @@ pub(crate) fn parse_seed_or_const(
     parse_u64_num(trimmed, line_no)
 }
 
-/// Parses a `## Constants` bullet: `` - `NAME = value` `` or `` - `NAME`: `value` ``.
-pub(crate) fn parse_const_bullet(
-    bullet: &str,
+/// Hydrates a `## Constants` record emitted by `spec_parser.wasm`.
+pub(crate) fn parse_const_entry(
+    name: &str,
+    val_raw: &str,
     line_no: usize,
     consts: &mut BTreeMap<String, TypedVal>,
 ) -> Result<(), SpecParseError> {
-    let cleaned = bullet.trim();
-    let stripped = cleaned
-        .strip_prefix('`')
-        .and_then(|r| r.strip_suffix('`'))
-        .unwrap_or(cleaned);
-    let split = match (stripped.find('='), cleaned.find(':')) {
-        (Some(eq_i), Some(col_i)) if col_i < eq_i && !cleaned[..col_i].contains('"') => {
-            cleaned.split_once(':')
-        }
-        (Some(_), _) => stripped.split_once('='),
-        (None, Some(_)) => cleaned.split_once(':'),
-        (None, None) => None,
-    };
-    let Some((lhs, rhs)) = split else {
-        return Err(md_err(
-            line_no,
-            format!("constant bullet must use 'NAME = value' syntax, got '{bullet}'"),
-        ));
-    };
-    let name = lhs.trim().trim_matches('`');
     if !is_valid_ident(name) {
         return Err(md_err(line_no, format!("invalid constant name '{name}'")));
     }
@@ -277,7 +232,7 @@ pub(crate) fn parse_const_bullet(
     if consts.contains_key(name) {
         return Err(md_err(line_no, format!("duplicate constant '{name}'")));
     }
-    let val = parse_typed_val_with_consts(rhs.trim(), line_no, consts)?;
+    let val = parse_typed_val_with_consts(val_raw.trim(), line_no, consts)?;
     consts.insert(name.to_owned(), val);
     Ok(())
 }

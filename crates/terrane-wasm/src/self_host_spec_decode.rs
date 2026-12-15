@@ -4,7 +4,7 @@ use crate::runtime::RuntimeError;
 use crate::self_host_spec::{
     HEADER_LEN, RECORD_STRIDE, SelfHostMermaidTransition, SelfHostSequenceScenario,
     SelfHostSequenceStep, SelfHostSpecDep, SelfHostSpecExport, SelfHostSpecParam,
-    SelfHostTopologyEdge,
+    SelfHostSpecRecord, SelfHostTopologyEdge,
 };
 use std::collections::BTreeMap;
 
@@ -14,6 +14,10 @@ const REC_CONTRACT: i64 = 3;
 const REC_DEP: i64 = 4;
 const REC_CONST: i64 = 5;
 const REC_INCLUDE: i64 = 6;
+const REC_EXAMPLE_ROW: i64 = 7;
+const REC_CASE: i64 = 8;
+const REC_FUZZ: i64 = 9;
+const REC_SIMULATE: i64 = 10;
 const REC_MERMAID_EDGE: i64 = 11;
 const REC_MERMAID_TO: i64 = 12;
 const REC_DOC: i64 = 13;
@@ -24,6 +28,15 @@ const REC_SEQ_SEED: i64 = 17;
 const REC_SEQ_CALL: i64 = 18;
 const REC_SEQ_RESP: i64 = 19;
 const REC_SEQ_NOTE: i64 = 20;
+const REC_EXAMPLE_HDR: i64 = 21;
+const REC_CASE_BULLET: i64 = 22;
+const REC_CASE_FENCE: i64 = 23;
+const REC_SM_START: i64 = 24;
+const REC_SM_BULLET: i64 = 25;
+const REC_SM_FENCE: i64 = 26;
+const REC_SIM_HDR: i64 = 27;
+const REC_FUZZ_HDR: i64 = 28;
+const REC_TOPO_START: i64 = 29;
 
 pub(crate) struct DecodedRecords {
     pub(crate) module_doc: Option<String>,
@@ -34,6 +47,7 @@ pub(crate) struct DecodedRecords {
     pub(crate) mermaid_transitions: Vec<SelfHostMermaidTransition>,
     pub(crate) topology_edges: Vec<SelfHostTopologyEdge>,
     pub(crate) sequence_scenarios: Vec<SelfHostSequenceScenario>,
+    pub(crate) records: Vec<SelfHostSpecRecord>,
 }
 
 #[derive(Default)]
@@ -50,6 +64,7 @@ struct RecordAcc {
     topo_aliases: BTreeMap<String, String>,
     topology_edges: Vec<SelfHostTopologyEdge>,
     sequence_scenarios: Vec<SelfHostSequenceScenario>,
+    records: Vec<SelfHostSpecRecord>,
 }
 
 impl RecordAcc {
@@ -191,6 +206,77 @@ impl RecordAcc {
         }
         Ok(())
     }
+
+    fn push_body_record(&mut self, src: &str, kind: i64, w: [i64; 5]) -> Result<(), RuntimeError> {
+        let ei = usize::try_from(w[0]).unwrap_or(0);
+        let line_w3 = usize::try_from(w[3]).unwrap_or(1).max(1);
+        let line_w4 = usize::try_from(w[4]).unwrap_or(1).max(1);
+        let rec = match kind {
+            REC_EXAMPLE_HDR => SelfHostSpecRecord::ExampleHeader {
+                exp_idx: ei,
+                row: slice_str(src, w[1], w[2])?,
+                line: line_w3,
+            },
+            REC_EXAMPLE_ROW => SelfHostSpecRecord::ExampleRow {
+                exp_idx: ei,
+                row: slice_str(src, w[1], w[2])?,
+                line: line_w3,
+            },
+            REC_CASE => {
+                let raw_lbl = slice_str(src, w[1], w[2])?;
+                let trimmed = raw_lbl.trim().trim_matches('`').to_owned();
+                SelfHostSpecRecord::CaseStart {
+                    exp_idx: ei,
+                    label: (!trimmed.is_empty()).then_some(trimmed),
+                    line: line_w3,
+                }
+            }
+            REC_CASE_BULLET => SelfHostSpecRecord::CaseBullet {
+                exp_idx: ei,
+                bullet: slice_str(src, w[1], w[2])?,
+                line: line_w3,
+            },
+            REC_CASE_FENCE => SelfHostSpecRecord::CaseFence {
+                exp_idx: ei,
+                raw_body: slice_str(src, w[1], w[2])?,
+                line: line_w3,
+            },
+            REC_SM_START => SelfHostSpecRecord::StateMachineStart {
+                exp_idx: ei,
+                line: usize::try_from(w[1]).unwrap_or(1).max(1),
+            },
+            REC_SM_BULLET => SelfHostSpecRecord::StateMachineBullet {
+                exp_idx: ei,
+                bullet: slice_str(src, w[1], w[2])?,
+                line: line_w3,
+            },
+            REC_SM_FENCE => SelfHostSpecRecord::StateMachineFence { exp_idx: ei },
+            REC_SIM_HDR => SelfHostSpecRecord::SimulateHeader {
+                exp_idx: ei,
+                heading: slice_str(src, w[1], w[2])?,
+                line: line_w3,
+            },
+            REC_SIMULATE => SelfHostSpecRecord::SimulateBullet {
+                exp_idx: ei,
+                bullet: slice_str(src, w[3], w[4])?,
+                line: usize::try_from(w[2]).unwrap_or(1).max(1),
+            },
+            REC_FUZZ_HDR => SelfHostSpecRecord::FuzzHeader {
+                exp_idx: ei,
+                heading: slice_str(src, w[1], w[2])?,
+                line: line_w3,
+            },
+            REC_FUZZ => SelfHostSpecRecord::FuzzBullet {
+                exp_idx: ei,
+                bullet: slice_str(src, w[2], w[3])?,
+                line: line_w4,
+            },
+            REC_TOPO_START => SelfHostSpecRecord::TopologyStart,
+            _ => return Ok(()),
+        };
+        self.records.push(rec);
+        Ok(())
+    }
 }
 
 pub(crate) fn decode_records(
@@ -246,13 +332,27 @@ pub(crate) fn decode_records(
                 {
                     if w2 == 0 {
                         exp.requires_count += 1;
-                    } else {
+                    } else if w2 == 1 {
                         exp.ensures_count += 1;
                     }
+                    acc.records.push(SelfHostSpecRecord::Contract {
+                        exp_idx: ei,
+                        bullet: slice_str(src, w3, w4)?,
+                        line: usize::try_from(w5).unwrap_or(1).max(1),
+                    });
                 }
             }
             REC_DEP => acc.deps.push(decode_dep_record(src, w1, w2, w3, w4, w5)?),
-            REC_CONST => acc.constants.push(slice_str(src, w1, w2)?),
+            REC_CONST => {
+                let name = slice_str(src, w1, w2)?;
+                let value = slice_str(src, w3, w4)?;
+                acc.constants.push(name.clone());
+                acc.records.push(SelfHostSpecRecord::Const {
+                    name,
+                    value,
+                    line: usize::try_from(w5).unwrap_or(1).max(1),
+                });
+            }
             REC_INCLUDE => acc.includes.push(slice_str(src, w1, w2)?),
             REC_MERMAID_EDGE => acc.push_mermaid_edge(src, w1, w2, w3, w4)?,
             REC_MERMAID_TO => acc.push_mermaid_to(src, w2, w3, w4, w5)?,
@@ -264,7 +364,7 @@ pub(crate) fn decode_records(
             REC_SEQ_START | REC_SEQ_SEED | REC_SEQ_CALL | REC_SEQ_RESP | REC_SEQ_NOTE => {
                 acc.push_seq_record(src, kind, [w1, w2, w3, w4, w5])?;
             }
-            _ => {}
+            _ => acc.push_body_record(src, kind, [w1, w2, w3, w4, w5])?,
         }
     }
 
@@ -281,6 +381,7 @@ pub(crate) fn decode_records(
         mermaid_transitions: acc.mermaid_transitions,
         topology_edges: acc.topology_edges,
         sequence_scenarios: acc.sequence_scenarios,
+        records: acc.records,
     })
 }
 

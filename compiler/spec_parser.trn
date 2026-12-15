@@ -71,6 +71,9 @@
   (const REC_SEQ_CALL i64 18)
   (const REC_SEQ_RESP i64 19)
   (const REC_SEQ_NOTE i64 20)
+  ; Extended hydration record kinds (inline constants to stay within 128 module consts):
+  ;   21=REC_EXAMPLE_HDR, 22=REC_CASE_BULLET, 23=REC_CASE_FENCE, 24=REC_SM_START,
+  ;   25=REC_SM_BULLET, 26=REC_SM_FENCE, 27=REC_SIM_HDR, 28=REC_FUZZ_HDR, 29=REC_TOPO_START
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -152,7 +155,7 @@
   (const ST_MM_HDR i64 10)
   (const ST_MM_HAS i64 11)
   (const ST_SIM_SEEDS i64 12)
-  (const ST_SIM_START i64 13)
+  (const ST_CASE_FENCE_S i64 13)
   (const ST_FUZZ_SEEDS i64 14)
   (const ST_HAS_TITLE i64 15)
   (const ST_HAS_ONLY i64 16)
@@ -864,8 +867,16 @@
     (req (and (ge s 0) (le s e) (le e (len src)) (ge (len out) HEADER_LEN)))
     (ret i64)
     (body
-      (let a (call unquote_left src s e))
-      (let b (call unquote_right src a e))
+      (let_mut a (call trim_left src s e))
+      (let_mut b (call trim_right src a e))
+      (if (ge (sub b a) 2)
+        (then
+          (if (and (eq (load_u8 src a) CH_BACKTICK) (eq (load_u8 src (sub b 1)) CH_BACKTICK))
+            (then
+              (if (lt (call find_byte src (add a 1) (sub b 1) CH_BACKTICK) 0)
+                (then
+                  (set a (call trim_left src (add a 1) (sub b 1)))
+                  (set b (call trim_right src a (sub b 1)))))))))
       (let eq_pos (call find_byte src a b CH_EQ))
       (let col_pos (call find_byte src a b CH_COLON))
       (let_mut split -1)
@@ -877,8 +888,8 @@
       (let ne_ (call unquote_right src ns split))
       (if (not (call is_ident_slice src ns ne_))
         (then (ret (call fail_at out ERR_BAD_CONST line_no))))
-      (let vs (call trim_left src (add split 1) b))
-      (let ve (call trim_right src vs b))
+      (let vs (call unquote_left src (add split 1) b))
+      (let ve (call unquote_right src vs b))
       (if (ge vs ve) (then (ret (call fail_at out ERR_BAD_CONST line_no))))
       (do (call emit_rec out REC_CONST ns ne_ vs ve line_no))
       (store out 11 (add (load out 11) 1))
@@ -1016,6 +1027,7 @@
           (store st ST_TOPO_HAS 0)
           (store st ST_TOPO_HDR 0)
           (store st ST_TOPO_LINE line_no)
+          (do (call emit_rec out 29 line_no 0 0 0 0))
           (ret STATUS_OK)))
       (store st ST_EXP_NESTED 0)
       (ret (call handle_export_heading src a b line_no st out))))
@@ -1079,6 +1091,7 @@
       (if (or (call slice_eq_ci src a b "state machine")
               (or (call slice_eq_ci src a b "state diagram") (call slice_eq_ci src a b "fsm")))
         (then
+          (do (call emit_rec out 24 (load st ST_CUR_EXP) line_no 0 0 0))
           (store st ST_SUB SUB_STATE_MACHINE)
           (store st ST_MM_HDR 0)
           (store st ST_MM_HAS 0)
@@ -1092,14 +1105,15 @@
         (then
           (let n (call parse_heading_count src a b))
           (if (or (le n 0) (gt n 10000)) (then (ret (call fail_at out ERR_BAD_SIMULATE line_no))))
+          (do (call emit_rec out 27 (load st ST_CUR_EXP) a b line_no 0))
           (store st ST_SUB SUB_SIMULATE)
           (store st ST_SIM_SEEDS n)
-          (store st ST_SIM_START 1)
           (ret STATUS_OK)))
       (if (or (call slice_starts_ci src a b "fuzz") (call slice_starts_ci src a b "property"))
         (then
           (let n (call parse_heading_count src a b))
           (if (lt n 0) (then (ret (call fail_at out ERR_BAD_FUZZ line_no))))
+          (do (call emit_rec out 28 (load st ST_CUR_EXP) a b line_no 0))
           (store st ST_SUB SUB_FUZZ)
           (store st ST_FUZZ_SEEDS n)
           (ret STATUS_OK)))
@@ -1573,7 +1587,9 @@
                   (store out 14 (add (load out 14) 1))
                   (ret STATUS_OK)))
               (if (call slice_starts_ci src bs b "param")
-                (then (ret STATUS_OK)))
+                (then
+                  (do (call emit_rec out REC_CONTRACT exp_idx 2 bs b line_no))
+                  (ret STATUS_OK)))
               (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
           (do (call emit_rec out REC_DOC exp_idx a b 0 0))
           (ret STATUS_OK)))
@@ -1589,6 +1605,7 @@
                     (then
                       (let c (call count_table_cols src a b))
                       (if (eq c 0) (then (ret (call fail_at out ERR_BAD_TABLE line_no))))
+                      (do (call emit_rec out 21 exp_idx a b line_no c))
                       (store st ST_TBL_COLS c)
                       (ret STATUS_OK)))
                   (if (eq (load st ST_TBL_SEP) 0)
@@ -1602,11 +1619,21 @@
                   (do (call emit_rec out REC_EXAMPLE_ROW exp_idx a b line_no rc))
                   (store out 12 (add (load out 12) 1))))))
           (ret STATUS_OK)))
+      (if (eq sub SUB_CASE)
+        (then
+          (if is_bul
+            (then (do (call emit_rec out 22 exp_idx bs b line_no 0))))
+          (ret STATUS_OK)))
+      (if (eq sub SUB_STATE_MACHINE)
+        (then
+          (if is_bul
+            (then (do (call emit_rec out 25 exp_idx bs b line_no 0))))
+          (ret STATUS_OK)))
       (if (eq sub SUB_SIMULATE)
         (then
           (if is_bul
             (then
-              (do (call emit_rec out REC_SIMULATE exp_idx (load st ST_SIM_SEEDS) (load st ST_SIM_START) bs b))
+              (do (call emit_rec out REC_SIMULATE exp_idx (load st ST_SIM_SEEDS) line_no bs b))
               (store out 12 (add (load out 12) 1))))
           (ret STATUS_OK)))
       (if (eq sub SUB_SEQUENCE)
@@ -1811,7 +1838,13 @@
                         (set failed true)
                         (break)))
                     (store st ST_MM_HAS 1)
+                    (do (call emit_rec out 26 (load st ST_CUR_EXP) line_no 0 0 0))
                     (store out 12 (add (load out 12) 1))))
+                (if (eq fm_mode 4)
+                  (then
+                    (let cfs (load st ST_CASE_FENCE_S))
+                    (let cfe (select (ge pos cfs) pos cfs))
+                    (do (call emit_rec out 23 (load st ST_CUR_EXP) cfs cfe line_no 0))))
                 (if (eq fm_mode 2)
                   (then
                     (if (eq (load st ST_TOPO_HDR) 0)
@@ -1853,6 +1886,11 @@
                         (break)))
                     (store st ST_FENCE_MERMAID 1)
                     (store st ST_MM_HDR 0)))
+                (if (and (eq (load st ST_SECTION) SEC_EXPORT)
+                         (eq (load st ST_SUB) SUB_CASE))
+                  (then
+                    (store st ST_FENCE_MERMAID 4)
+                    (store st ST_CASE_FENCE_S (select (lt le n) (add le 1) n))))
                 (if (eq (load st ST_SECTION) SEC_TOPOLOGY)
                   (then
                     (if (ne (load st ST_TOPO_HAS) 0)
