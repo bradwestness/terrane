@@ -96,7 +96,7 @@
         </p>
 
         <div class="pill-row">
-          <span class="pill"><strong>10 / 10</strong> self-hosted passes in <code>.wasm</code> (<strong>204 KB</strong>)</span>
+          <span class="pill"><strong>10 / 10</strong> self-hosted passes in <code>.wasm</code> (<strong>207 KB</strong>)</span>
           <span class="pill"><strong>5,000+</strong> Z3 formal proofs</span>
           <span class="pill"><strong>41</strong> verified modules &amp; <strong>12</strong> plates</span>
           <span class="pill"><strong>Stage 2 == Stage 3</strong> bit-exact fixed point</span>
@@ -630,7 +630,7 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
           <h2>Five Pillars of Agentic Coding Confidence</h2>
           <p class="section-lead">
             Terrane is already <strong>self-hosted end to end</strong> (all <strong>10 / 10</strong> compiler, spec, linking,
-            docgen, and oracle passes run from <code>204 KB</code> of bit-exact <code>Stage 2 == Stage 3</code> fixed-point
+            docgen, and oracle passes run from <code>207 KB</code> of bit-exact <code>Stage 2 == Stage 3</code> fixed-point
             <code>.wasm</code> seeds). Rather than burning tokens on human or LLM code-review loops, Terrane closes every
             remaining soundness and specification gap mechanically:
           </p>
@@ -668,8 +668,8 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
             <tr>
               <td>4</td>
               <td><strong>Structured <code>bytes</code>/Algebraic Fuzzing &amp; Quantified Contracts</strong></td>
-              <td>Corpus/mutation byte fuzzing, round-trip &amp; differential <code>.trn.md</code> properties (<code>parse(format(x)) == Ok(x)</code>), and <code>forall</code> Z3 slice postconditions.</td>
-              <td><span class="status-planned">Next</span></td>
+              <td>Multi-variable <code>bytes</code>/<code>ascii</code>/<code>buf</code> corpus &amp; mutation fuzzing, round-trip &amp; differential <code>#### Property</code> rules (<code>decrypt(encrypt(s, k), k) == s</code>), and contract-only <code>(forall ...)</code> Z3 slice postconditions backed by SMT Array theory.</td>
+              <td><span class="status-shipped">Live</span></td>
             </tr>
             <tr>
               <td>5</td>

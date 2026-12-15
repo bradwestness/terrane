@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, apply_policy_ceiling, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
-    RunConfig, SmtMode, bootstrap_pipeline, check_source_self_hosted, emit_wasm,
+    RunConfig, SelfHostDiagCode, SmtMode, bootstrap_pipeline, check_source_self_hosted, emit_wasm,
     generate_vcs_for_source, generate_vcs_for_source_mode, generate_vcs_with_wasm, parse_module,
     precompile_aot, run_wasm, verify_with_self_hosted_pipeline,
 };
@@ -650,4 +650,179 @@ fn loop_decreases_catches_stalling_loop_bad_continue_negative_measure_and_checke
     let bad_eff = "(module bad_e (fn f (params (val n i64)) (eff rng) (ret i64) (body (while (decreases (host rng.next_i64)) false (ret 0)) (ret n))))";
     let chk_e = check_source_self_hosted(bad_eff).expect("chk");
     assert!(!chk_e.ok, "expected effectful decreases to fail checker");
+}
+
+#[test]
+fn forall_slice_contracts_prove_loop_fill_and_md_specs() {
+    let z3_cfg = Z3Config::default();
+
+    // 1. Verified `buf` fill loop with quantified invariant + postcondition + termination measure.
+    let fill_src = "(module fill_mod
+      (fn fill_val
+        (params (val n i64) (val v i64))
+        (eff alloc)
+        (req (and (ge n 0) (le n 64)))
+        (ens (and (eq (len result) n) (forall k 0 (len result) (eq (load result k) v))))
+        (ret buf)
+        (body
+          (let out (alloc n))
+          (let_mut i 0)
+          (while
+            (inv (and (ge i 0) (le i n) (forall k 0 i (eq (load out k) v))))
+            (decreases (sub n i))
+            (lt i n)
+            (store out i v)
+            (set i (add i 1)))
+          (ret out)))
+      (fn fill_byte
+        (params (val n i64) (val b i64))
+        (eff alloc)
+        (req (and (ge n 0) (le n 64) (ge b 0) (le b 255)))
+        (ens (and (eq (len result) n) (forall k 0 (len result) (eq (load_u8 result k) b))))
+        (ret bytes)
+        (body
+          (let out (alloc_bytes n))
+          (let_mut i 0)
+          (while
+            (inv (and (ge i 0) (le i n) (forall k 0 i (eq (load_u8 out k) b))))
+            (decreases (sub n i))
+            (lt i n)
+            (store_u8 out i b)
+            (set i (add i 1)))
+          (ret out))))";
+
+    assert!(
+        check_source_self_hosted(fill_src).expect("check").ok,
+        "valid forall module should pass ir_checker"
+    );
+
+    for mode in [SmtMode::Int, SmtMode::Bv64] {
+        let vc = generate_vcs_for_source_mode(fill_src, mode).expect("vcgen");
+        let rep = prove_smt_bundle("fill_mod", &vc.smt_bundle, &z3_cfg).expect("z3");
+        assert!(
+            rep.all_proved,
+            "expected forall buf/bytes fill to prove in {mode:?}: {rep:#?}"
+        );
+    }
+
+    // 2. End-to-end Executable Markdown `.trn.md` spec with `forall(i, 0, len(result), load(result, i) == 42)`.
+    let md_spec = parse_spec(
+        "# fill42\n\n## Permissions\n- Only: alloc\n\n## Limits\n- Fuel: <= 10,000\n\n## Functions\n### `make_42(n: int) -> buf`\n#### Contracts\n- Given `0 <= n <= 16`\n- Returns `len(result) == n && forall(i, 0, len(result), load(result, i) == 42)`\n#### Examples\n| n | returns |\n| --- | --- |\n| 0 | [] |\n| 3 | [42, 42, 42] |\n",
+    )
+    .expect("parse md_spec");
+    let md_mod = parse_module(
+        "(module fill42
+          (fn make_42
+            (params (val n i64))
+            (eff alloc)
+            (req (and (ge n 0) (le n 16)))
+            (ens (and (eq (len result) n) (forall i 0 (len result) (eq (load result i) 42))))
+            (ret buf)
+            (body
+              (let out (alloc n))
+              (let_mut i 0)
+              (while
+                (inv (and (ge i 0) (le i n) (forall k 0 i (eq (load out k) 42))))
+                (decreases (sub n i))
+                (lt i n)
+                (store out i 42)
+                (set i (add i 1)))
+              (ret out))))",
+    )
+    .expect("parse md_mod");
+    let vrep = verify_module_against_spec(&md_spec, &md_mod, &VerifyConfig::default());
+    assert!(
+        vrep.passed,
+        "expected .trn.md forall spec to verify end-to-end: {vrep:#?}"
+    );
+}
+
+#[test]
+fn forall_slice_contracts_catch_off_by_one_bad_store_and_checker_errors() {
+    let z3_cfg = Z3Config::default();
+
+    // 1. Off-by-one loop (`lt i (sub n 1)`) fails postcondition with Z3 counterexample.
+    let off_by_one = "(module obo
+      (fn bad_fill
+        (params (val n i64))
+        (eff alloc)
+        (req (and (ge n 1) (le n 64)))
+        (ens (forall k 0 (len result) (eq (load result k) 0)))
+        (ret buf)
+        (body
+          (let out (alloc n))
+          (let_mut i 0)
+          (while
+            (inv (and (ge i 0) (le i (sub n 1)) (forall k 0 i (eq (load out k) 0))))
+            (decreases (sub (sub n 1) i))
+            (lt i (sub n 1))
+            (store out i 0)
+            (set i (add i 1)))
+          (ret out))))";
+    let obo_rep = prove_smt_bundle(
+        "obo",
+        &generate_vcs_for_source(off_by_one).expect("vc").smt_bundle,
+        &z3_cfg,
+    )
+    .expect("z3");
+    assert!(
+        !obo_rep.all_proved,
+        "off-by-one loop must be caught by quantified postcondition"
+    );
+
+    // 4. Wrong value stored (`1` instead of `0`) fails invariant preservation.
+    let bad_val = "(module bad_v
+      (fn wrong_store
+        (params (val n i64))
+        (eff alloc)
+        (req (and (ge n 1) (le n 64)))
+        (ens (forall k 0 (len result) (eq (load result k) 0)))
+        (ret buf)
+        (body
+          (let out (alloc n))
+          (let_mut i 0)
+          (while
+            (inv (and (ge i 0) (le i n) (forall k 0 i (eq (load out k) 0))))
+            (decreases (sub n i))
+            (lt i n)
+            (store out i 1)
+            (set i (add i 1)))
+          (ret out))))";
+    let bv_rep = prove_smt_bundle(
+        "bad_v",
+        &generate_vcs_for_source(bad_val).expect("vc").smt_bundle,
+        &z3_cfg,
+    )
+    .expect("z3");
+    assert!(
+        !bv_rep.all_proved,
+        "storing wrong value must be caught by quantified loop invariant"
+    );
+
+    // 5. Static checker rejects `(forall ...)` inside executable body (`E0103`) and ill-typed bounds/body.
+    let body_forall = "(module bf (fn f (params (val n i64)) (eff) (ret bool) (body (ret (forall k 0 n (ge k 0))))))";
+    let chk_body = check_source_self_hosted(body_forall).expect("chk");
+    assert!(
+        !chk_body.ok,
+        "forall outside contracts must fail ir_checker"
+    );
+    assert!(
+        chk_body
+            .diagnostics
+            .iter()
+            .any(|d| d.code == SelfHostDiagCode::EInvalidOp),
+        "expected EInvalidOp for runtime forall, got: {chk_body:#?}"
+    );
+
+    let bad_body_ty = "(module bbt (fn f (params (val n i64)) (eff) (req (forall k 0 n k)) (ret i64) (body (ret n))))";
+    assert!(
+        !check_source_self_hosted(bad_body_ty).expect("chk").ok,
+        "non-bool forall body must fail ir_checker"
+    );
+
+    let bad_bound_ty = "(module bbt2 (fn f (params (val n i64)) (eff) (req (forall k true n (ge k 0))) (ret i64) (body (ret n))))";
+    assert!(
+        !check_source_self_hosted(bad_bound_ty).expect("chk").ok,
+        "non-int forall bound must fail ir_checker"
+    );
 }

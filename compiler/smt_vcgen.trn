@@ -613,13 +613,13 @@
       (let length (select (ge end start) (sub end start) 0))
       (ret (bor (shl start 32) (band length MASK_U32)))))
 
-  ; Infers the SMT sort (0=Int, 1=Bool, 2=Real) of an SMT handle `sym_h` from `decls`
+  ; Infers the SMT sort (0=Int, 1=Bool, 2=Real, 3=Array) of an SMT handle `sym_h` from `decls`
   ; or boolean literal/predicate syntax in `pool`.
   (fn sym_sort
     (params (ref st buf) (ref pool bytes) (val sym_h i64))
     (eff)
     (req (ge (len st) ST_WORDS))
-    (ens (and (ge result 0) (le result 2)))
+    (ens (and (ge result 0) (le result 3)))
     (ret i64)
     (body
       (if (lt sym_h 0) (then (ret 0)))
@@ -634,7 +634,7 @@
         (if (eq (load st b) sym_h)
           (then
             (let s (load st (add b 1)))
-            (if (and (ge s 0) (le s 2)) (then (ret s)))))
+            (if (and (ge s 0) (le s 3)) (then (ret s)))))
         (set i (sub i 1)))
       (let_mut rc (load st ST_REAL_COUNT))
       (if (lt rc 0) (then (set rc 0)))
@@ -672,7 +672,8 @@
               (if (or
                 (and (eq c1 110) (eq c2 111))
                 (and (eq c1 97) (eq c2 110))
-                (and (eq c1 111) (eq c2 114)))
+                (and (eq c1 111) (eq c2 114))
+                (and (eq c1 102) (eq c2 111)))
                 (then (ret 1)))
               ; BitVec signed comparisons: (bvslt ..), (bvsle ..), (bvsgt ..), (bvsge ..)
               (if (and (ge slen 7) (eq c1 98) (eq c2 118))
@@ -1098,9 +1099,15 @@
             (if (eq sort_id 2)
               (then (set pos (call buf_write_bytes out pos " Real)\n")))
               (else
-                (if (eq smt_mode MODE_BV64)
-                  (then (set pos (call buf_write_bytes out pos " (_ BitVec 64))\n")))
-                  (else (set pos (call buf_write_bytes out pos " Int)\n"))))))))
+                (if (eq sort_id 3)
+                  (then
+                    (if (eq smt_mode MODE_BV64)
+                      (then (set pos (call buf_write_bytes out pos " (Array (_ BitVec 64) (_ BitVec 64)))\n")))
+                      (else (set pos (call buf_write_bytes out pos " (Array Int Int))\n")))))
+                  (else
+                    (if (eq smt_mode MODE_BV64)
+                      (then (set pos (call buf_write_bytes out pos " (_ BitVec 64))\n")))
+                      (else (set pos (call buf_write_bytes out pos " Int)\n"))))))))))
         (set di (add di 1)))
 
       ; Assumptions
@@ -1143,6 +1150,19 @@
           (let _ac (call asm_push st (call pool_int_cmp st pool 15 len_sym cap_h)))))
       (let _b (call blen_set st buf_h len_sym))
       (ret len_sym)))
+
+  ; Looks up `buf_h`'s SMT array handle (fld key `-3`), or initializes a fresh `arr_N` (`sort 3`).
+  (fn barr_get_or_init
+    (params (mut st buf) (mut pool bytes) (val buf_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let found (call fld_get st buf_h -3))
+      (if (ge found 0) (then (ret found)))
+      (let arr_sym (call pool_fresh st pool "arr" 3))
+      (let _s (call fld_set st buf_h -3 arr_sym))
+      (ret arr_sym)))
 
   ; Emits a buffer bounds obligation `0 <= idx < len(buf)`.
   (fn emit_buf_bounds
@@ -1534,9 +1554,10 @@
                   (let _o2 (call emit_obligation src st pool out "alloc_size_bound" span_meta goal2))))))
           (let buf_sym (call pool_fresh st pool "buf" 0))
           (let _b (call blen_set st buf_sym n_h))
+          (let _ba (call barr_get_or_init st pool buf_sym))
           (ret buf_sym)))
 
-      ; (load buf idx)
+      ; (load buf idx) -> (select arr idx)
       (if (and (eq flen 4) (eq fh 1584948786407) (ge arg1 0) (lt arg1 node_count))
         (then
           (let idx_id (load ast (add 7 (mul arg1 4))))
@@ -1544,11 +1565,13 @@
           (let i_h (call encode_expr src ast node_count fn_tbl fn_count st pool out idx_id span_meta emit_checks))
           (if (eq emit_checks 1)
             (then (let _o (call emit_buf_bounds src st pool out b_h i_h span_meta))))
-          (let elem_sym (call pool_fresh st pool "elem" 0))
-          (let _er (call emit_i64_range_asm st pool elem_sym))
-          (ret elem_sym)))
+          (let arr_h (call barr_get_or_init st pool b_h))
+          (let elem_h (call pool_sexpr2 st pool "select" arr_h i_h))
+          (if (eq emit_checks 1)
+            (then (let _er (call emit_i64_range_asm st pool elem_h))))
+          (ret elem_h)))
 
-      ; (load_u8 bytes idx) -> fresh byte in 0..=255
+      ; (load_u8 bytes idx) -> (select arr idx) with 0..=255 range on body loads
       (if (and (eq flen 7) (eq fh 5265396561452875) (ge arg1 0) (lt arg1 node_count))
         (then
           (let idx_id (load ast (add 7 (mul arg1 4))))
@@ -1556,14 +1579,56 @@
           (let i_h (call encode_expr src ast node_count fn_tbl fn_count st pool out idx_id span_meta emit_checks))
           (if (eq emit_checks 1)
             (then (let _o (call emit_buf_bounds src st pool out b_h i_h span_meta))))
-          (let byte_sym (call pool_fresh st pool "byte" 0))
-          (let z0 (call pool_zero st pool))
-          (let z255 (call pool_u64_handle st pool 255))
-          (let g1 (call pool_int_cmp st pool 17 byte_sym z0))
-          (let g2 (call pool_int_cmp st pool 15 byte_sym z255))
-          (let rng (call pool_sexpr2 st pool "and" g1 g2))
-          (let _a (call asm_push st rng))
-          (ret byte_sym)))
+          (let arr_h (call barr_get_or_init st pool b_h))
+          (let byte_h (call pool_sexpr2 st pool "select" arr_h i_h))
+          (if (eq emit_checks 1)
+            (then
+              (let z0 (call pool_zero st pool))
+              (let z255 (call pool_u64_handle st pool 255))
+              (let g1 (call pool_int_cmp st pool 17 byte_h z0))
+              (let g2 (call pool_int_cmp st pool 15 byte_h z255))
+              (let rng (call pool_sexpr2 st pool "and" g1 g2))
+              (let _a (call asm_push st rng))))
+          (ret byte_h)))
+
+      ; (forall var lo hi body) -> (forall ((q_N <Int|BV64>)) (=> (and (<= lo q_N) (< q_N hi)) body))
+      (if (and (eq flen 6) (eq fh 177476920549965) (ge arg1 0) (lt arg1 node_count))
+        (then
+          (let lo_id (load ast (add 7 (mul arg1 4))))
+          (if (and (ge lo_id 0) (lt lo_id node_count))
+            (then
+              (let hi_id (load ast (add 7 (mul lo_id 4))))
+              (if (and (ge hi_id 0) (lt hi_id node_count))
+                (then
+                  (let body_id (load ast (add 7 (mul hi_id 4))))
+                  (let lo_h (call encode_expr src ast node_count fn_tbl fn_count st pool out lo_id span_meta 0))
+                  (let hi_h (call encode_expr src ast node_count fn_tbl fn_count st pool out hi_id span_meta 0))
+                  (let qid (load st 2))
+                  (store st 2 (add qid 1))
+                  (let q0 (load st 0))
+                  (let _qp (call pool_append_str st pool "q_"))
+                  (let q1 (call pool_append_u64 st pool qid))
+                  (let q_h (bor (shl q0 32) (band (select (ge q1 q0) (sub q1 q0) 0) MASK_U32)))
+                  (let vspan (load ast (add 5 (mul arg1 4))))
+                  (let vlen (band vspan MASK_U32))
+                  (let vh (call hash_slice src (shr_u vspan 32) vlen))
+                  (let saved_env (load st 8))
+                  (let _ep (call env_push st vh vlen q_h))
+                  (let body_h (call encode_expr src ast node_count fn_tbl fn_count st pool out body_id span_meta 0))
+                  (store st 8 saved_env)
+                  (let c1 (call pool_int_cmp st pool 15 lo_h q_h))
+                  (let c2 (call pool_int_cmp st pool 14 q_h hi_h))
+                  (let guard (call pool_sexpr2 st pool "and" c1 c2))
+                  (let imp (call pool_sexpr2 st pool "=>" guard body_h))
+                  (let f0 (load st 0))
+                  (let _f1 (call pool_append_str st pool "(forall (("))
+                  (let _f2 (call pool_append_handle st pool q_h))
+                  (if (eq (load st ST_SMT_MODE) MODE_BV64)
+                    (then (let _f3 (call pool_append_str st pool " (_ BitVec 64))) ")))
+                    (else (let _f3 (call pool_append_str st pool " Int)) "))))
+                  (let _f4 (call pool_append_handle st pool imp))
+                  (let f_end (call pool_append_str st pool ")"))
+                  (ret (bor (shl f0 32) (band (select (ge f_end f0) (sub f_end f0) 0) MASK_U32)))))))))
 
       ; (host <op> args...)
       (if (and (eq flen 4) (eq fh 1584939796417) (ge arg1 0) (lt arg1 node_count))
@@ -2046,6 +2111,20 @@
                         (if (eq fsort 0)
                           (then (let _fr (call emit_i64_range_asm st pool fsym))))
                         (let _fs (call fld_set st tgt_h fh2 fsym))))))))
+            ; (store buf idx val) / (store_u8 bytes idx val) / (copy_bytes dst ...) -> havoc buffer array contents
+            (if (and (or (and (eq klen 5) (eq kh 207630364001408))
+                         (or (and (eq klen 8) (eq kh 872859103270382))
+                             (and (eq klen 10) (eq kh 5350554302160622))))
+                     (ge a1 0) (lt a1 node_count))
+              (then
+                (let bspan (load ast (add 5 (mul a1 4))))
+                (let blen (band bspan MASK_U32))
+                (let bh (call hash_slice src (shr_u bspan 32) blen))
+                (let btgt (call env_get st bh blen))
+                (if (ge btgt 0)
+                  (then
+                    (let larr (call pool_fresh st pool "loop_arr" 3))
+                    (let _fa (call fld_set st btgt -3 larr))))))
             ; (if cond (then ...) [(else ...)])
             (if (and (eq klen 5) (eq kh 207628554371996) (ge a1 0) (lt a1 node_count))
               (then
@@ -2826,17 +2905,27 @@
       (let _e0 (call process_loop_invs src ast node_count fn_tbl fn_count st pool out inv_head 0 span_meta))
       (let cond_h (call encode_expr src ast node_count fn_tbl fn_count st pool out cond_id span_meta 1))
 
-      ; Snapshot havocked env + asm count for post-loop state
+      ; Snapshot havocked env + fld_tbl + asm count for post-loop state
       (let_mut havoc_env_n (load st 8))
       (if (lt havoc_env_n 0) (then (set havoc_env_n 0)))
       (if (gt havoc_env_n 256) (then (set havoc_env_n 256)))
+      (let_mut havoc_fld_n (load st 12))
+      (if (lt havoc_fld_n 0) (then (set havoc_fld_n 0)))
+      (if (gt havoc_fld_n 128) (then (set havoc_fld_n 128)))
       (let havoc_asm_n (load st 10))
       (let havoc_env (alloc (add havoc_env_n 1)))
+      (let havoc_fld (alloc (add havoc_fld_n 1)))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i havoc_env_n)))
         (lt i havoc_env_n)
         (store havoc_env i (load st (add 2354 (mul i 3))))
+        (set i (add i 1)))
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i havoc_fld_n)))
+        (lt i havoc_fld_n)
+        (store havoc_fld i (load st (add 4674 (mul i 3))))
         (set i (add i 1)))
 
       ; 4. Step loop body under `cond_h` with `inv_head` & `(decreases ...)` pushed onto loop stacks
@@ -2872,11 +2961,18 @@
       ; 6. Restore havocked state and assume `(not cond)` if body has no direct `(break)`
       (store st 8 havoc_env_n)
       (store st 10 havoc_asm_n)
+      (store st 12 havoc_fld_n)
       (set i 0)
       (while
         (inv (and (ge i 0) (le i havoc_env_n)))
         (lt i havoc_env_n)
         (store st (add 2354 (mul i 3)) (load havoc_env i))
+        (set i (add i 1)))
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i havoc_fld_n)))
+        (lt i havoc_fld_n)
+        (store st (add 4674 (mul i 3)) (load havoc_fld i))
         (set i (add i 1)))
       (if (eq (call body_has_break src ast node_count body_first) 0)
         (then
@@ -2946,8 +3042,13 @@
                   (let val_id (load ast (add 7 (mul idx_id 4))))
                   (let b_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a1 sm 1))
                   (let i_h (call encode_expr src ast node_count fn_tbl fn_count st pool out idx_id sm 1))
-                  (let _v (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
-                  (let _o (call emit_buf_bounds src st pool out b_h i_h sm))))))
+                  (let v_h (call encode_expr src ast node_count fn_tbl fn_count st pool out val_id sm 1))
+                  (let _o (call emit_buf_bounds src st pool out b_h i_h sm))
+                  (let old_arr (call barr_get_or_init st pool b_h))
+                  (let new_arr (call pool_fresh st pool "arr" 3))
+                  (let upd (call pool_sexpr3 st pool "store" old_arr i_h v_h))
+                  (let _ua (call asm_push st (call pool_sexpr2 st pool "=" new_arr upd)))
+                  (let _uf (call fld_set st b_h -3 new_arr))))))
           (ret 0)))
 
       ; (copy_bytes dst dst_off src src_off count)
@@ -2968,7 +3069,11 @@
                       (let s_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a3 sm 1))
                       (let so_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a4 sm 1))
                       (let c_h (call encode_expr src ast node_count fn_tbl fn_count st pool out a5 sm 1))
-                      (let _cb (call emit_copy_bounds src st pool out d_h do_h s_h so_h c_h sm))))))))
+                      (let _cb (call emit_copy_bounds src st pool out d_h do_h s_h so_h c_h sm))
+                      (if (ge (call fld_get st d_h -3) 0)
+                        (then
+                          (let carr (call pool_fresh st pool "arr" 3))
+                          (let _cf (call fld_set st d_h -3 carr))))))))))
           (ret 0)))
 
       ; (set_field target field value)
@@ -3317,7 +3422,8 @@
                                   (let bcap (select (eq is_buf 1) MAX_ALLOC_WORDS MAX_ALLOC_BYTES))
                                   (let cap_h (call pool_u64_handle st pool bcap))
                                   (let _ac (call asm_push st (call pool_int_cmp st pool 15 lsmt_h cap_h)))))
-                              (let _bl (call blen_set st smt_h lsmt_h))))))))
+                              (let _bl (call blen_set st smt_h lsmt_h))
+                              (let _ba (call barr_get_or_init st pool smt_h))))))))
                   (set pn pnext)
                   (set pg (add pg 1)))))
             (if (and (eq klen 4) (eq kh 1584926305911))

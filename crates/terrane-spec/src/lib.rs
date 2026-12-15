@@ -24,6 +24,9 @@ mod mermaid_verify_extra;
 pub mod parser;
 pub mod plate;
 pub mod policy;
+mod property_exec;
+mod property_gen;
+mod property_parse;
 mod req_bounds;
 mod scenarios;
 mod simulate;
@@ -33,9 +36,10 @@ pub mod wit;
 pub mod workspace;
 
 pub use ast::{
-    Budget, CapabilityPolicy, CaseValue, DepSpec, ExportSpec, ParamSpec, PropertyScenario,
-    Scenario, SequenceScenario, SequenceStep, SimulateOp, SimulateScenario, Spec,
-    StateMachineScenario, StateMachineTransition, TopologyDiagram, TopologyEdge, TypedCallScenario,
+    AlgebraicPropertyScenario, Budget, CapabilityPolicy, CaseValue, DepSpec, ExportSpec, FuzzGen,
+    FuzzVar, ParamSpec, PropertyScenario, Scenario, SequenceScenario, SequenceStep, SimulateOp,
+    SimulateScenario, Spec, StateMachineScenario, StateMachineTransition, TopologyDiagram,
+    TopologyEdge, TypedCallScenario,
 };
 pub use docgen::{DocGenReport, generate_api_docs};
 pub use linker::{LinkedProgram, resolve_and_link};

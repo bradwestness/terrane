@@ -373,6 +373,13 @@ fn encode_export_scenarios(
                     format_expr(&prop.expected)
                 ));
             }
+            Scenario::AlgebraicProperty(ap) => {
+                let lhs = format_expr(&ap.lhs);
+                let rhs = format_expr(&ap.rhs);
+                if lhs.contains(&exp.name) || rhs.contains(&exp.name) {
+                    props.push(format!("{} runs: {lhs} {:?} {rhs}", ap.seeds, ap.op));
+                }
+            }
             Scenario::Simulate(sim) if sim.callee == exp.name => {
                 let a = sim
                     .args

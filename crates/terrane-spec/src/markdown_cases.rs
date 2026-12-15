@@ -306,14 +306,22 @@ pub(crate) fn resolve_spec_constants(
             .collect();
     }
     for sc in scenarios {
-        if let Scenario::Property(prop) = sc {
-            let shadowed = BTreeSet::from([prop.var.clone()]);
-            prop.args = prop
-                .args
-                .iter()
-                .map(|e| substitute_expr_consts(e, constants, &shadowed))
-                .collect();
-            prop.expected = substitute_expr_consts(&prop.expected, constants, &shadowed);
+        match sc {
+            Scenario::Property(prop) => {
+                let shadowed = BTreeSet::from([prop.var.clone()]);
+                prop.args = prop
+                    .args
+                    .iter()
+                    .map(|e| substitute_expr_consts(e, constants, &shadowed))
+                    .collect();
+                prop.expected = substitute_expr_consts(&prop.expected, constants, &shadowed);
+            }
+            Scenario::AlgebraicProperty(ap) => {
+                let shadowed: BTreeSet<String> = ap.vars.iter().map(|v| v.name.clone()).collect();
+                ap.lhs = substitute_expr_consts(&ap.lhs, constants, &shadowed);
+                ap.rhs = substitute_expr_consts(&ap.rhs, constants, &shadowed);
+            }
+            _ => {}
         }
     }
 }
@@ -372,6 +380,24 @@ pub(crate) fn substitute_expr_consts(
         Expr::BufLen { buf } => Expr::BufLen {
             buf: Box::new(sub(buf)),
         },
+        Expr::Load { buf, index } => Expr::Load {
+            buf: Box::new(sub(buf)),
+            index: Box::new(sub(index)),
+        },
+        Expr::LoadU8 { buf, index } => Expr::LoadU8 {
+            buf: Box::new(sub(buf)),
+            index: Box::new(sub(index)),
+        },
+        Expr::ForAll { var, lo, hi, body } => {
+            let mut inner_shadowed = shadowed.clone();
+            inner_shadowed.insert(var.clone());
+            Expr::ForAll {
+                var: var.clone(),
+                lo: Box::new(sub(lo)),
+                hi: Box::new(sub(hi)),
+                body: Box::new(substitute_expr_consts(body, consts, &inner_shadowed)),
+            }
+        }
         Expr::IsVariant { target, variant } => Expr::IsVariant {
             target: Box::new(sub(target)),
             variant: variant.clone(),

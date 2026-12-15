@@ -5,6 +5,7 @@ use crate::eval::{eval_i64, sample_range};
 use crate::markdown_cases::{resolve_case_stdout, resolve_case_value};
 use crate::mermaid_verify::verify_state_machine;
 use crate::mermaid_verify_extra::{verify_sequence_scenario, verify_topology_diagram};
+use crate::property_exec::run_algebraic_property;
 use crate::simulate::run_simulate_scenario;
 use crate::verify::VerifyFailure;
 use std::collections::BTreeMap;
@@ -63,7 +64,7 @@ pub(crate) fn run_all_scenarios(
                 }
             }
             Scenario::StateMachine(fsm) => {
-                let stats = verify_state_machine(
+                let s = verify_state_machine(
                     fsm,
                     runner.module,
                     runner.wasm,
@@ -71,12 +72,10 @@ pub(crate) fn run_all_scenarios(
                     &runner.spec.budget,
                     runner.failures,
                 );
-                runner.passed += stats.passed;
-                runner.peak_fuel = runner.peak_fuel.max(stats.peak_fuel);
-                runner.peak_arena_bytes = runner.peak_arena_bytes.max(stats.peak_arena_bytes);
+                runner.record_stats(s.passed, s.peak_fuel, s.peak_arena_bytes);
             }
             Scenario::Sequence(seq) => {
-                let stats = verify_sequence_scenario(
+                let s = verify_sequence_scenario(
                     seq,
                     runner.module,
                     runner.wasm,
@@ -85,15 +84,13 @@ pub(crate) fn run_all_scenarios(
                     runner.fixture_roots,
                     runner.failures,
                 );
-                runner.passed += stats.passed;
-                runner.peak_fuel = runner.peak_fuel.max(stats.peak_fuel);
-                runner.peak_arena_bytes = runner.peak_arena_bytes.max(stats.peak_arena_bytes);
+                runner.record_stats(s.passed, s.peak_fuel, s.peak_arena_bytes);
             }
             Scenario::Topology(topo) => {
                 runner.passed += verify_topology_diagram(topo, runner.spec, runner.failures);
             }
             Scenario::Simulate(sim) => {
-                let stats = run_simulate_scenario(
+                let s = run_simulate_scenario(
                     sim,
                     runner.module,
                     runner.wasm,
@@ -102,11 +99,21 @@ pub(crate) fn run_all_scenarios(
                     runner.fixture_roots,
                     runner.failures,
                 );
-                runner.passed += stats.passed;
-                runner.peak_fuel = runner.peak_fuel.max(stats.peak_fuel);
-                runner.peak_arena_bytes = runner.peak_arena_bytes.max(stats.peak_arena_bytes);
+                runner.record_stats(s.passed, s.peak_fuel, s.peak_arena_bytes);
             }
             Scenario::Property(prop) => runner.run_property(prop),
+            Scenario::AlgebraicProperty(prop) => {
+                let s = run_algebraic_property(
+                    prop,
+                    runner.module,
+                    runner.wasm,
+                    &runner.run_cfg,
+                    &runner.spec.budget,
+                    runner.property_seed,
+                    runner.failures,
+                );
+                runner.record_stats(s.passed, s.peak_fuel, s.peak_arena_bytes);
+            }
         }
     }
 
@@ -131,6 +138,12 @@ struct ScenarioRunner<'a> {
 }
 
 impl ScenarioRunner<'_> {
+    fn record_stats(&mut self, passed: usize, peak_fuel: u64, peak_arena_bytes: u32) {
+        self.passed += passed;
+        self.peak_fuel = self.peak_fuel.max(peak_fuel);
+        self.peak_arena_bytes = self.peak_arena_bytes.max(peak_arena_bytes);
+    }
+
     fn run_property(&mut self, prop: &PropertyScenario) {
         let samples = match sample_range(prop.lo, prop.hi, prop.seeds, self.property_seed) {
             Ok(s) => s,

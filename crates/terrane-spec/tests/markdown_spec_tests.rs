@@ -1198,3 +1198,121 @@ fn extremal_budget_stress_handles_relational_and_bytes_length_bounds() {
         "expected bytes(len=512) memory budget failure, got: {rep_bytes:#?}"
     );
 }
+
+#[test]
+fn structured_bytes_ascii_buf_fuzzing_and_algebraic_properties() {
+    let spec_src = "\
+# codec_props
+
+## Permissions
+- Only: alloc
+
+## Limits
+- Fuel: <= 50,000
+
+## Functions
+### `xor_bytes(src: bytes, key: int) -> bytes`
+#### Contracts
+- Given `len(src) <= 64 && 0 <= key && key <= 255`
+- Returns `len(result) == len(src)`
+#### Property (30 runs, `s`: ascii len `0..=32`, `k` in `0..=25`)
+- `xor_bytes(xor_bytes(s, k), k)` == `s`
+- `len(xor_bytes(s, k))` == `len(s)`
+
+### `fast_sum(src: bytes) -> int`
+#### Contracts
+- Given `len(src) <= 64`
+- Returns `result >= 0`
+#### Property (25 runs, `s`: bytes len `0..=32`)
+- `fast_sum(s)` == `ref_sum(s)`
+- `fast_sum(s)` >= `0`
+
+### `ref_sum(src: bytes) -> int`
+#### Contracts
+- Given `len(src) <= 64`
+- Returns `result >= 0`
+
+### `negate_buf(xs: buf) -> buf`
+#### Contracts
+- Given `len(xs) <= 32`
+- Returns `len(result) == len(xs)`
+#### Property (20 runs, `xs`: buf len `0..=16`, elem `-50..=50`)
+- `negate_buf(negate_buf(xs))` == `xs`
+- `len(negate_buf(xs))` == `len(xs)`
+";
+    let spec = parse_spec(spec_src).expect("parse structured property spec");
+    let mod_src = "(module codec_props
+      (fn xor_bytes (params (ref src bytes) (val key i64)) (eff alloc)
+        (req (and (le (len src) 64) (ge key 0) (le key 255)))
+        (ens (eq (len result) (len src))) (ret bytes)
+        (body (let n (len src)) (let out (alloc_bytes n)) (let_mut i 0)
+          (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+            (store_u8 out i (bxor (load_u8 src i) key)) (set i (add i 1))) (ret out)))
+      (fn fast_sum (params (ref src bytes)) (eff)
+        (req (le (len src) 64)) (ens (ge result 0)) (ret i64)
+        (body (let n (len src)) (let_mut i 0) (let_mut acc 0)
+          (while (inv (and (ge i 0) (le i n) (ge acc 0))) (decreases (sub n i)) (lt i n)
+            (set acc (add acc (load_u8 src i))) (set i (add i 1))) (ret acc)))
+      (fn ref_sum (params (ref src bytes)) (eff)
+        (req (le (len src) 64)) (ens (ge result 0)) (ret i64)
+        (body (let n (len src)) (let_mut i n) (let_mut acc 0)
+          (while (inv (and (ge i 0) (le i n) (ge acc 0))) (decreases i) (gt i 0)
+            (set i (sub i 1)) (set acc (add acc (load_u8 src i)))) (ret acc)))
+      (fn negate_buf (params (ref xs buf)) (eff alloc)
+        (req (le (len xs) 32)) (ens (eq (len result) (len xs))) (ret buf)
+        (body (let n (len xs)) (let out (alloc n)) (let_mut i 0)
+          (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+            (store out i (sub 0 (load xs i))) (set i (add i 1))) (ret out))))";
+    let module = parse_module(mod_src).expect("parse codec_props module");
+    let rep = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(
+        rep.passed,
+        "expected all structured properties to pass: {rep:#?}"
+    );
+    assert_eq!(rep.scenarios_passed, 30 * 2 + 25 * 2 + 20 * 2);
+}
+
+#[test]
+fn structured_property_falsification_witness_and_invalid_generators() {
+    // 1. Buggy round-trip (decodes with `k + 1` instead of `k`) fails with exact input witness.
+    let bad_spec = parse_spec(
+        "# bad_rt\n## Permissions\n- Only: alloc\n## Functions\n### `xor_bytes(src: bytes, key: int) -> bytes`\n#### Contracts\n- Given `len(src) <= 64 && 0 <= key && key <= 254`\n#### Property (20 runs, `s`: ascii len `1..=16`, `k` in `1..=10`)\n- `xor_bytes(xor_bytes(s, k), k + 1)` == `s`\n",
+    )
+    .expect("parse bad_rt");
+    let bad_mod = parse_module(
+        "(module bad_rt
+          (fn xor_bytes (params (ref src bytes) (val key i64)) (eff alloc)
+            (req (and (le (len src) 64) (ge key 0) (le key 255))) (ret bytes)
+            (body (let n (len src)) (let out (alloc_bytes n)) (let_mut i 0)
+              (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+                (store_u8 out i (bxor (load_u8 src i) key)) (set i (add i 1))) (ret out))))",
+    )
+    .expect("parse bad_rt module");
+    let bad_rep = verify_module_against_spec(&bad_spec, &bad_mod, &VerifyConfig::default());
+    assert!(!bad_rep.passed, "broken round-trip must fail verification");
+    assert!(
+        bad_rep.failures.iter().any(|f| {
+            f.stage == "property"
+                && f.message.contains("property falsified")
+                && f.witness.as_ref().is_some_and(|w| {
+                    w.contains_key("s")
+                        && w.contains_key("k")
+                        && w.contains_key("lhs")
+                        && w.contains_key("rhs")
+                })
+        }),
+        "expected property falsification with full witness, got: {bad_rep:#?}"
+    );
+
+    // 2. Invalid generator syntax is rejected cleanly at parse time.
+    for bad_gen in [
+        "# bad1\n## `f(s: bytes) -> int`\n### Property (10 runs, `s`: bytes len `0..=5000`)\n- `f(s)` == `0`\n",
+        "# bad2\n## `f(s: bytes) -> int`\n### Property (10 runs, `s`: unknown len `0..=8`)\n- `f(s)` == `0`\n",
+        "# bad3\n## `f(s: bytes) -> int`\n### Property (10 runs, `s`: bytes len `10..=2`)\n- `f(s)` == `0`\n",
+    ] {
+        assert!(
+            parse_spec(bad_gen).is_err(),
+            "expected invalid property generator to fail parsing: {bad_gen}"
+        );
+    }
+}

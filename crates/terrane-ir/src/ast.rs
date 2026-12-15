@@ -360,6 +360,18 @@ pub enum Expr {
         /// Second competing branch expression.
         rhs: Box<Expr>,
     },
+    /// Quantified contract-only slice predicate: `(forall <var> <lo> <hi> <body>)`.
+    /// Holds iff for all integers `var` with `lo <= var < hi`, `body` evaluates to `true`.
+    ForAll {
+        /// Quantified integer index variable name.
+        var: String,
+        /// Inclusive lower bound expression (`i64`/`i32`).
+        lo: Box<Expr>,
+        /// Exclusive upper bound expression (`i64`/`i32`).
+        hi: Box<Expr>,
+        /// Boolean body predicate (may reference `var`).
+        body: Box<Expr>,
+    },
 }
 
 /// A single arm inside [`Stmt::Match`].

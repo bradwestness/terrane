@@ -144,6 +144,12 @@ pub fn format_expr(expr: &Expr) -> String {
             format!("(load_u8 {} {})", format_expr(buf), format_expr(index))
         }
         Expr::BufLen { buf } => format!("(len {})", format_expr(buf)),
+        Expr::ForAll { var, lo, hi, body } => format!(
+            "(forall {var} {} {} {})",
+            format_expr(lo),
+            format_expr(hi),
+            format_expr(body)
+        ),
         Expr::NewStruct { name, args } => {
             let mut s = format!("(new {name}");
             for arg in args {

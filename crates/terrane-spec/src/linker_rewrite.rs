@@ -329,6 +329,27 @@ fn rewrite_expr(expr: &Expr, ctx: &RewriteCtx<'_>, shadowed: &BTreeSet<String>) 
         Expr::BufLen { buf } => Expr::BufLen {
             buf: Box::new(re(buf)),
         },
+        Expr::NewStruct { .. }
+        | Expr::GetField { .. }
+        | Expr::MakeEnum { .. }
+        | Expr::IsVariant { .. }
+        | Expr::EnumTag { .. }
+        | Expr::ForAll { .. } => rewrite_adt_or_quantifier(expr, ctx, shadowed),
+        Expr::Race { lhs, rhs } => Expr::Race {
+            lhs: Box::new(re(lhs)),
+            rhs: Box::new(re(rhs)),
+        },
+        other => other.clone(),
+    }
+}
+
+fn rewrite_adt_or_quantifier(
+    expr: &Expr,
+    ctx: &RewriteCtx<'_>,
+    shadowed: &BTreeSet<String>,
+) -> Expr {
+    let re = |e: &Expr| rewrite_expr(e, ctx, shadowed);
+    match expr {
         Expr::NewStruct { name, args } => Expr::NewStruct {
             name: ctx.smap.get(name).cloned().unwrap_or_else(|| name.clone()),
             args: args.iter().map(re).collect(),
@@ -357,10 +378,16 @@ fn rewrite_expr(expr: &Expr, ctx: &RewriteCtx<'_>, shadowed: &BTreeSet<String>) 
         Expr::EnumTag { target } => Expr::EnumTag {
             target: Box::new(re(target)),
         },
-        Expr::Race { lhs, rhs } => Expr::Race {
-            lhs: Box::new(re(lhs)),
-            rhs: Box::new(re(rhs)),
-        },
-        other => other.clone(),
+        Expr::ForAll { var, lo, hi, body } => {
+            let mut inner_shadowed = shadowed.clone();
+            inner_shadowed.insert(var.clone());
+            Expr::ForAll {
+                var: var.clone(),
+                lo: Box::new(re(lo)),
+                hi: Box::new(re(hi)),
+                body: Box::new(rewrite_expr(body, ctx, &inner_shadowed)),
+            }
+        }
+        _ => unreachable!(),
     }
 }

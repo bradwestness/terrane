@@ -3,8 +3,9 @@
 use crate::ast::{ExportSpec, Scenario};
 use crate::markdown_cases::CaseBuilder;
 use crate::markdown_mermaid::StateMachineBuilder;
-use crate::markdown_scenarios::{FuzzHeader, TableSchema};
+use crate::markdown_scenarios::TableSchema;
 use crate::parser::SpecParseError;
+use crate::property_parse::PropertyHeader;
 use crate::simulate::SimulateHeader;
 use terrane_wasm::SelfHostSpecExport;
 
@@ -36,7 +37,7 @@ pub(crate) enum ExportSub {
     StateMachine(Box<StateMachineBuilder>),
     Sequence,
     Simulate(SimulateHeader),
-    Fuzz(FuzzHeader),
+    Fuzz(PropertyHeader),
 }
 
 impl Section {
@@ -124,6 +125,7 @@ pub(crate) fn looks_like_export_sub(heading: &str) -> bool {
         || is_sequence_heading(heading)
         || lc.starts_with("simulate")
         || lc.starts_with("fuzz")
+        || lc.starts_with("property")
 }
 
 pub(crate) fn is_sequence_heading(heading: &str) -> bool {
