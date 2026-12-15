@@ -6,7 +6,7 @@ use crate::parser_util::{
     expect_atom_str, expect_ident, expect_keyword, expect_list, expect_namespace, parse_const_form,
     parse_enum_form, parse_join_stmt, parse_match_stmt, parse_scope_stmt, parse_struct_form,
 };
-use crate::sexpr::{SExpr, SExprError, parse_sexprs};
+use crate::sexpr::{SExpr, SExprError};
 use std::collections::BTreeSet;
 use thiserror::Error;
 
@@ -36,9 +36,8 @@ pub(crate) fn syntax_err(span: Span, msg: impl Into<String>) -> ParseError {
     }
 }
 
-/// Parses a complete `(module <name> (fn ...) ...)` source string.
-pub fn parse_module(input: &str) -> Result<Module, ParseError> {
-    let forms = parse_sexprs(input)?;
+/// Parses a complete `(module <name> (fn ...) ...)` from self-hosted S-expression forms.
+pub fn parse_module_from_sexprs(forms: &[SExpr]) -> Result<Module, ParseError> {
     if forms.len() != 1 {
         let span = forms.first().map_or_else(Span::default, SExpr::span);
         return Err(syntax_err(
@@ -52,9 +51,8 @@ pub fn parse_module(input: &str) -> Result<Module, ParseError> {
     parse_module_form(&forms[0])
 }
 
-/// Parses a single standalone `(fn ...)` form (used for atomic graph-node patches).
-pub fn parse_function(input: &str) -> Result<Function, ParseError> {
-    let forms = parse_sexprs(input)?;
+/// Parses a single standalone `(fn ...)` form from self-hosted S-expression forms.
+pub fn parse_function_from_sexprs(forms: &[SExpr]) -> Result<Function, ParseError> {
     if forms.len() != 1 {
         let span = forms.first().map_or_else(Span::default, SExpr::span);
         return Err(syntax_err(

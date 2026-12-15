@@ -1,13 +1,12 @@
-//! `terrane` CLI and JSON-RPC 2.0 MCP compiler oracle server.
+//! `terrane` CLI and JSON-RPC 2.0 stdio MCP compiler oracle server.
 //!
-//! By default, `check`, `prove`, `emit`, `run`, `lex`, `parse`, and `bootstrap` execute
+//! All compiler passes (`lex`, `parse`, `check`, `prove`, `emit`, `run`, `bootstrap`) execute
 //! Terrane's embedded self-hosted WebAssembly compiler (`compiler/bootstrap/*.wasm`).
-//! Pass `--stage0` on any command to invoke the legacy Stage-0 Rust compiler instead.
 
 mod mcp;
 mod plate_cmd;
 mod self_host_cmd;
-mod stage0_cmd;
+mod spec_cmd;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -16,9 +15,7 @@ use self_host_cmd::{
     cmd_bootstrap, cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse,
     cmd_prove_self_hosted, cmd_run_self_hosted, cmd_verify_self_hosted,
 };
-use stage0_cmd::{
-    cmd_check_stage0, cmd_doc, cmd_graph, cmd_prove_stage0, cmd_verify, cmd_wit, parse_i64_args,
-};
+use spec_cmd::{cmd_doc, cmd_graph, cmd_verify, cmd_wit, parse_i64_args};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -34,21 +31,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Check a Terrane module (uses Terrane's self-hosted Wasm compiler by default).
+    /// Check a Terrane module with Terrane's self-hosted Wasm compiler.
     Check {
         /// Path to a `.trn` file.
         file: PathBuf,
         /// Emit structured JSON output.
         #[arg(long)]
         json: bool,
-        /// Use the legacy Stage-0 Rust checker instead of the self-hosted Wasm compiler.
-        #[arg(long)]
-        stage0: bool,
-        /// Accepted for backwards compatibility (self-hosted is now the default).
+        /// Accepted for backwards compatibility (self-hosted is the sole backend).
         #[arg(long, hide = true)]
         self_hosted: bool,
     },
-    /// Prove all `req`/`ens`/`assert`/bounds/div contracts with Z3 (self-hosted Wasm VC gen by default).
+    /// Prove all `req`/`ens`/`assert`/bounds/div contracts with Z3 via self-hosted `smt_vcgen.wasm`.
     Prove {
         /// Path to a `.trn` file.
         file: PathBuf,
@@ -58,10 +52,7 @@ enum Command {
         /// Path or command name for the Z3 solver binary.
         #[arg(long, default_value = "z3")]
         z3: String,
-        /// Use the legacy Stage-0 Rust VC generator instead of self-hosted `smt_vcgen.wasm`.
-        #[arg(long)]
-        stage0: bool,
-        /// Accepted for backwards compatibility (self-hosted is now the default).
+        /// Accepted for backwards compatibility (self-hosted is the sole backend).
         #[arg(long, hide = true)]
         self_hosted: bool,
     },
@@ -73,7 +64,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Compile a verified module to WebAssembly (`.wasm`) or Cranelift AOT (`.cwasm`) (self-hosted by default).
+    /// Compile a verified module to WebAssembly (`.wasm`) or Cranelift AOT (`.cwasm`).
     Emit {
         /// Path to a `.trn` file.
         file: PathBuf,
@@ -86,14 +77,11 @@ enum Command {
         /// Emit Cranelift AOT native machine code (`.cwasm`) instead of portable `.wasm`.
         #[arg(long)]
         aot: bool,
-        /// Use the legacy Stage-0 Rust Wasm emitter instead of self-hosted `wasm_emit.wasm`.
-        #[arg(long)]
-        stage0: bool,
-        /// Accepted for backwards compatibility (self-hosted is now the default).
+        /// Accepted for backwards compatibility (self-hosted is the sole backend).
         #[arg(long, hide = true)]
         self_hosted: bool,
     },
-    /// Compile and run an exported function deterministically in embedded Wasmtime (self-hosted by default).
+    /// Compile and run an exported function deterministically in embedded Wasmtime.
     Run {
         /// Path to a `.trn` file.
         file: PathBuf,
@@ -115,9 +103,6 @@ enum Command {
         /// Emit structured JSON output.
         #[arg(long)]
         json: bool,
-        /// Use the legacy Stage-0 Rust emitter instead of self-hosted `wasm_emit.wasm`.
-        #[arg(long)]
-        stage0: bool,
     },
     /// Verify Terrane module(s) against `.trn.md` boundary file(s) or directories.
     Verify {
@@ -197,38 +182,23 @@ fn main() -> Result<()> {
         Command::Check {
             file,
             json,
-            stage0,
             self_hosted: _,
-        } => {
-            if stage0 {
-                cmd_check_stage0(&file, json)
-            } else {
-                cmd_check_self_hosted(&file, json)
-            }
-        }
+        } => cmd_check_self_hosted(&file, json),
         Command::Prove {
             file,
             json,
             z3,
-            stage0,
             self_hosted: _,
-        } => {
-            if stage0 {
-                cmd_prove_stage0(&file, json, z3)
-            } else {
-                cmd_prove_self_hosted(&file, json, z3)
-            }
-        }
+        } => cmd_prove_self_hosted(&file, json, z3),
         Command::Graph { file, json } => cmd_graph(&file, json),
         Command::Emit {
             file,
             spec,
             out,
             aot,
-            stage0,
             self_hosted: _,
         } => {
-            if stage0 || spec.is_some() {
+            if spec.is_some() {
                 cmd_emit_linked(&file, spec.as_deref(), &out, aot)
             } else {
                 cmd_emit_self_hosted(&file, &out, aot)
@@ -242,10 +212,9 @@ fn main() -> Result<()> {
             seed,
             fuel,
             json,
-            stage0,
         } => {
             let parsed_args = parse_i64_args(&args)?;
-            if stage0 || spec.is_some() {
+            if spec.is_some() {
                 cmd_run_linked(
                     &file,
                     spec.as_deref(),

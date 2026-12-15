@@ -5,8 +5,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use terrane_ir::{Effect, parse_module};
+use terrane_ir::Effect;
 use terrane_spec::{VerifyConfig, apply_policy_ceiling, export_wit, parse_spec, verify_directory};
+use terrane_wasm::parse_module;
 
 static NEXT_TMP_ID: AtomicU64 = AtomicU64::new(1);
 

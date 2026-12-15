@@ -3,12 +3,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_ir::parse_module;
 use terrane_spec::{
     VerifyConfig, load_plate, parse_spec, resolve_and_link, verify_directory,
     verify_module_against_spec,
 };
-use terrane_wasm::{OutputKind, RunConfig, emit_wasm, run_wasm, run_wasm_with_bytes};
+use terrane_wasm::{OutputKind, RunConfig, emit_wasm, parse_module, run_wasm, run_wasm_with_bytes};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

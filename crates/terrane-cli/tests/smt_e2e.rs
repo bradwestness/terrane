@@ -1,6 +1,6 @@
-use terrane_ir::{Module, parse_module};
+use terrane_ir::Module;
 use terrane_smt::{ObligationStatus, ProofReport, Z3Config, prove_smt_bundle};
-use terrane_wasm::generate_vcs_for_module;
+use terrane_wasm::{generate_vcs_for_module, parse_module};
 
 fn prove_module(module: &Module, cfg: &Z3Config) -> Result<ProofReport, String> {
     let vcs = generate_vcs_for_module(module).map_err(|e| e.to_string())?;

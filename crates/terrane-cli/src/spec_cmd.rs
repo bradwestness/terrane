@@ -1,89 +1,20 @@
-//! Legacy Stage-0 Rust CLI command handlers (`--stage0`, `graph`, `verify`, `wit`, `doc`).
+//! Spec, graph, WIT, and API documentation CLI command handlers (`graph`, `verify`, `wit`, `doc`).
 
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::Path;
-use terrane_ir::{GraphStore, Module, parse_module};
-use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
+use terrane_ir::{GraphStore, Module};
+use terrane_smt::Z3Config;
 use terrane_spec::{
     VerifyConfig, export_wit, generate_api_docs, parse_spec, verify_directory,
     verify_module_against_spec,
 };
-use terrane_wasm::{check_module_self_hosted, generate_vcs_for_module};
+use terrane_wasm::parse_module;
 
 fn load_module(path: &Path) -> Result<Module> {
     let src =
         fs::read_to_string(path).with_context(|| format!("failed to read '{}'", path.display()))?;
     parse_module(&src).map_err(anyhow::Error::from)
-}
-
-pub(crate) fn cmd_check_stage0(file: &Path, json: bool) -> Result<()> {
-    let module = load_module(file)?;
-    let report = check_module_self_hosted(&module)?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
-    } else if report.ok {
-        println!(
-            "check ok: module '{}' ({} functions)",
-            module.name,
-            module.functions.len()
-        );
-    } else {
-        for d in &report.diagnostics {
-            eprintln!(
-                "[{}] ({}:{}:{}): {}",
-                d.code.code_str(),
-                file.display(),
-                d.span.line,
-                d.span.col,
-                d.message,
-            );
-        }
-    }
-    if !report.ok {
-        bail!("check failed");
-    }
-    Ok(())
-}
-
-pub(crate) fn cmd_prove_stage0(file: &Path, json: bool, z3: String) -> Result<()> {
-    let module = load_module(file)?;
-    let check = check_module_self_hosted(&module)?;
-    if !check.ok {
-        bail!("cannot prove module with static check errors (run `terrane check`)");
-    }
-    let cfg = Z3Config {
-        binary: z3,
-        ..Z3Config::default()
-    };
-    let vcs = generate_vcs_for_module(&module)?;
-    let report = prove_smt_bundle(&module.name, &vcs.smt_bundle, &cfg)?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
-    } else {
-        println!(
-            "prove {}: {}/{} obligations proved",
-            module.name, report.proved, report.total
-        );
-        for ob in &report.obligations {
-            let tag = match ob.status {
-                ObligationStatus::Proved => "PROVED",
-                ObligationStatus::Counterexample => "COUNTEREXAMPLE",
-                ObligationStatus::Unknown => "UNKNOWN",
-            };
-            println!(
-                "  [{tag}] {} ({}) - {}",
-                ob.function, ob.kind, ob.description
-            );
-            if let Some(ce) = &ob.counterexample {
-                println!("    witness: {ce:?}");
-            }
-        }
-    }
-    if !report.all_proved {
-        bail!("proof failed ({} obligation(s) unproved)", report.failed);
-    }
-    Ok(())
 }
 
 pub(crate) fn cmd_graph(file: &Path, json: bool) -> Result<()> {

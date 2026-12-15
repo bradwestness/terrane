@@ -280,8 +280,7 @@ const fn int_arg_to_f64_bits(v: i64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emit_wasm;
-    use terrane_ir::parse_module;
+    use crate::{emit_wasm, parse_module};
 
     #[test]
     fn emits_valid_wasm_and_runs_with_fuel_and_arena() {

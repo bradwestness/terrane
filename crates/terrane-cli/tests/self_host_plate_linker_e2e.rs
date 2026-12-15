@@ -7,13 +7,13 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_ir::{Effect, parse_module};
+use terrane_ir::Effect;
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, apply_policy_ceiling, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
     apply_policy_ceiling_with_wasm, check_module_caps_with_wasm, check_module_self_hosted,
     detect_plate_cycle_with_wasm, emit_wasm, generate_vcs_for_module,
-    parse_markdown_spec_with_wasm, precompile_aot, tree_shake_graph_with_wasm,
+    parse_markdown_spec_with_wasm, parse_module, precompile_aot, tree_shake_graph_with_wasm,
 };
 
 fn repo_root() -> PathBuf {

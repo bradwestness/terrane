@@ -3,12 +3,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_ir::{GraphStore, parse_module};
+use terrane_ir::GraphStore;
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
-    RunConfig, check_module_self_hosted, emit_wasm, generate_vcs_for_module, precompile_aot,
-    run_wasm,
+    RunConfig, check_module_self_hosted, emit_wasm, generate_vcs_for_module, parse_module,
+    precompile_aot, run_wasm,
 };
 
 fn prove_mod(m: &terrane_ir::Module) -> terrane_smt::ProofReport {

@@ -1,8 +1,8 @@
 //! Integration tests for `.trn.md` parsing, WIT export, capability enforcement,
 //! anti-cheat Z3 contract verification, budgets, and seeded property scenarios.
 
-use terrane_ir::parse_module;
 use terrane_spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_spec};
+use terrane_wasm::parse_module;
 
 #[test]
 fn verifies_valid_module_and_exports_wit() {

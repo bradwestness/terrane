@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_ir::{Module, parse_module};
+use terrane_ir::Module;
+use terrane_wasm::parse_module;
 
 /// Verification result for a single spec discovered during recursive directory verification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

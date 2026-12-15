@@ -5,10 +5,20 @@
 use crate::runtime::RuntimeError;
 use crate::self_host_check::{SelfHostCheckOutput, check_module_with_wasm};
 use crate::self_host_emit::emit_module_with_wasm;
+use crate::self_host_link::{
+    SelfHostPolicyResult, SelfHostTreeShakeOutput, apply_policy_ceiling_with_wasm,
+    check_module_caps_with_wasm, detect_plate_cycle_with_wasm, tree_shake_graph_with_wasm,
+};
 use crate::self_host_orch::SelfHostPipeline;
+use crate::self_host_parse::{ParseRunOutput, parse_sexprs_with_wasm};
 use crate::self_host_smt::{SelfHostVcOutput, generate_vcs_with_wasm};
+use crate::self_host_spec::{SelfHostSpecError, SelfHostSpecOutput, parse_markdown_spec_with_wasm};
 use std::collections::BTreeSet;
-use terrane_ir::{Module, format_module};
+use terrane_ir::sexpr::SExprError;
+use terrane_ir::{
+    Function, Module, ParseError, format_module, parse_function_from_sexprs,
+    parse_module_from_sexprs,
+};
 use thiserror::Error;
 
 /// Fixed-point bootstrap `.wasm` for `compiler/sexpr_lexer.trn`.
@@ -57,6 +67,81 @@ pub enum EmitError {
     /// Emitted or export-filtered WebAssembly failed `wasmparser` validation.
     #[error("emitted WebAssembly failed validation: {0}")]
     ValidationFailed(String),
+}
+
+/// Errors encountered during self-hosted S-expression lexing/parsing and IR decoding.
+#[derive(Debug, Error)]
+pub enum ParseModuleError {
+    /// Self-hosted `sexpr_lexer.wasm` / `sexpr_parser.wasm` runtime failure.
+    #[error("self-hosted parser runtime error: {0}")]
+    Runtime(#[from] RuntimeError),
+    /// Syntax or structural IR parse error.
+    #[error("{0}")]
+    Parse(#[from] ParseError),
+}
+
+/// Parses raw S-expression trees using Terrane's embedded `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
+pub fn parse_sexprs(source: &str) -> Result<Result<ParseRunOutput, SExprError>, RuntimeError> {
+    parse_sexprs_with_wasm(BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, source)
+}
+
+/// Parses a complete Terrane `(module ...)` using `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
+pub fn parse_module(source: &str) -> Result<Module, ParseModuleError> {
+    let parsed = parse_sexprs(source)?.map_err(ParseError::SExpr)?;
+    Ok(parse_module_from_sexprs(&parsed.exprs)?)
+}
+
+/// Parses a single standalone Terrane `(fn ...)` using `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
+pub fn parse_function(source: &str) -> Result<Function, ParseModuleError> {
+    let parsed = parse_sexprs(source)?.map_err(ParseError::SExpr)?;
+    Ok(parse_function_from_sexprs(&parsed.exprs)?)
+}
+
+/// Parses a `.trn.md` spec, policy, or plate manifest using embedded `spec_parser.wasm`.
+pub fn parse_markdown_spec_self_hosted(
+    source: &str,
+) -> Result<Result<SelfHostSpecOutput, SelfHostSpecError>, RuntimeError> {
+    parse_markdown_spec_with_wasm(BOOTSTRAP_SPEC_PARSER_WASM, source)
+}
+
+/// Checks `module_eff_mask` against packed `cap_flags` using embedded `plate_linker.wasm`.
+pub fn check_module_caps_self_hosted(
+    cap_flags: i64,
+    module_eff_mask: u8,
+) -> Result<u8, RuntimeError> {
+    check_module_caps_with_wasm(BOOTSTRAP_PLATE_LINKER_WASM, cap_flags, module_eff_mask)
+}
+
+/// Applies ancestor policy header onto child header using embedded `plate_linker.wasm`.
+pub fn apply_policy_ceiling_self_hosted(
+    policy_hdr: &[i64],
+    child_hdr: &[i64],
+) -> Result<SelfHostPolicyResult, RuntimeError> {
+    apply_policy_ceiling_with_wasm(BOOTSTRAP_PLATE_LINKER_WASM, policy_hdr, child_hdr)
+}
+
+/// Detects whether a Plate include graph has a cycle using embedded `plate_linker.wasm`.
+pub fn detect_plate_cycle_self_hosted(
+    node_count: usize,
+    edges: &[(usize, usize)],
+) -> Result<bool, RuntimeError> {
+    detect_plate_cycle_with_wasm(BOOTSTRAP_PLATE_LINKER_WASM, node_count, edges)
+}
+
+/// Runs capability-attenuated call-graph tree-shaking using embedded `plate_linker.wasm`.
+pub fn tree_shake_graph_self_hosted(
+    fn_count: usize,
+    local_count: usize,
+    fn_effs: &[u8],
+    edges: &[(usize, usize, Option<u8>)],
+) -> Result<SelfHostTreeShakeOutput, RuntimeError> {
+    tree_shake_graph_with_wasm(
+        BOOTSTRAP_PLATE_LINKER_WASM,
+        fn_count,
+        local_count,
+        fn_effs,
+        edges,
+    )
 }
 
 /// Builds a [`SelfHostPipeline`] backed by the 8 embedded fixed-point bootstrap seeds.

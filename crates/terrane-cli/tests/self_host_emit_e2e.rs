@@ -5,11 +5,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_ir::parse_module;
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
     OutputKind, RunConfig, check_module_caps_with_wasm, check_module_with_wasm,
-    emit_module_with_wasm, emit_wasm, lex_with_wasm, parse_markdown_spec_with_wasm,
+    emit_module_with_wasm, emit_wasm, lex_with_wasm, parse_markdown_spec_with_wasm, parse_module,
     parse_sexprs_with_wasm, precompile_aot, run_wasm, run_wasm_with_bytes,
 };
 

@@ -5,11 +5,12 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
-use terrane_ir::{GraphStore, parse_function, parse_module};
+use terrane_ir::GraphStore;
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
-    RunConfig, check_module_self_hosted, emit_wasm, generate_vcs_for_module, run_wasm,
+    RunConfig, check_module_self_hosted, emit_wasm, generate_vcs_for_module, parse_function,
+    parse_module, run_wasm,
 };
 
 #[derive(Debug, Deserialize)]

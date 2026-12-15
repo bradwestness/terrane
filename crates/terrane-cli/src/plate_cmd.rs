@@ -5,11 +5,12 @@ use clap::Subcommand;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_ir::{Module, parse_module};
+use terrane_ir::Module;
 use terrane_smt::Z3Config;
 use terrane_spec::{VerifyConfig, load_plate, parse_spec, resolve_and_link, verify_directory};
 use terrane_wasm::{
-    RunConfig, check_module_self_hosted, emit_wasm_with_exports, precompile_aot, run_wasm,
+    RunConfig, check_module_self_hosted, emit_wasm_with_exports, parse_module, precompile_aot,
+    run_wasm,
 };
 
 #[derive(Subcommand)]

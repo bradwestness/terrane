@@ -1,7 +1,7 @@
 //! Tests for the Executable Markdown (`.trn.md`) dialect and chained comparisons.
 
-use terrane_ir::parse_module;
 use terrane_spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_spec};
+use terrane_wasm::parse_module;
 
 #[test]
 fn markdown_spec_verifies_chained_comparisons_tables_fuzz_and_wit() {
