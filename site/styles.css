@@ -1803,6 +1803,17 @@ pre code {
   white-space: nowrap;
 }
 
+.pillar-sub {
+  margin-top: 0.3rem;
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+  line-height: 1.48;
+}
+
+.booktabs tbody td:nth-child(2) {
+  width: 36%;
+}
+
 .status-tag {
   display: inline-block;
   font-family: var(--font-sans);

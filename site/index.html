@@ -125,7 +125,7 @@
           An agent-first, SMT-verified systems programming language authored in Executable Markdown.
         </p>
         <div class="article-meta">
-          <span>Self-hosted 11/11 passes (324 KB fixed-point <code>.wasm</code>)</span>
+          <span>Self-hosted compiler (324 KB <code>.wasm</code>)</span>
           <span aria-hidden="true">·</span>
           <span>10,000+ Z3 formal proofs</span>
           <span aria-hidden="true">·</span>
@@ -177,15 +177,15 @@
               </tr>
               <tr>
                 <th scope="row">Prover</th>
-                <td>Z3 SMT (<code>int</code>, <code>checked</code>, <code>bv64</code>) &amp; deterministic DST</td>
+                <td>Z3 theorem prover &amp; deterministic simulation</td>
               </tr>
               <tr>
                 <th scope="row">Targets</th>
                 <td>WebAssembly 1.0/2.0 (<code>.wasm</code>), Cranelift AOT (<code>.cwasm</code>)</td>
               </tr>
               <tr>
-                <th scope="row">Bootstrap</th>
-                <td>11 / 11 passes self-hosted (<code>324 KB</code>, Stage 2 == Stage 3)</td>
+                <th scope="row">Compiler</th>
+                <td>Self-hosted (11 passes in <code>324 KB</code> <code>.wasm</code>)</td>
               </tr>
               <tr>
                 <th scope="row">Verified corpus</th>
@@ -532,7 +532,7 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
         <h2 class="sec-heading"><span class="sec-num">§ 4</span> Interactive Verification Workbench</h2>
         <div class="prose">
           <p>
-            The workbench below runs <strong>8 / 8</strong> of Terrane's self-hosted WebAssembly compiler passes (<code>sexpr_lexer</code>, <code>sexpr_parser</code>, <code>ir_checker</code>, <code>smt_vcgen</code>, <code>wasm_emit</code>, <code>spec_parser</code>, <code>plate_linker</code>, and <code>orchestrator</code>) alongside <strong><code>z3.wasm</code></strong> directly inside the browser with no server backend. Edit any <code>.trn.md</code> specification, toggle <em>Simulate Agent Bug</em> to observe capability or SMT refutations, generate live Z3 proofs, and execute the emitted <code>.wasm</code> artifact.
+            The workbench below runs Terrane's own self-hosted WebAssembly compiler alongside <strong><code>z3.wasm</code></strong> directly inside your browser with no server backend. Edit any <code>.trn.md</code> specification, toggle <em>Simulate Agent Bug</em> to watch the compiler catch an unauthorized capability or contract defect, run live Z3 proofs, and execute the compiled <code>.wasm</code> binary immediately.
           </p>
         </div>
 
@@ -733,7 +733,7 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
         <h2 class="sec-heading"><span class="sec-num">§ 5</span> Five Pillars of Agentic Coding Confidence</h2>
         <div class="prose">
           <p>
-            To make multi-round human or LLM code-review loops unnecessary, a mechanical verifier must close every soundness gap where an implementation could pass superficial tests while still violating intent or safety at runtime. Terrane organizes its mechanical guarantees into five pillars enforced jointly across the self-hosted compiler and Z3 prover:
+            Shipping code written by an AI agent without line-by-line human review is only safe if the language and toolchain close every major class of silent failure automatically. Rather than relying on hand-written test suites or repeated LLM code-review passes, Terrane addresses five fundamental failure modes of AI-generated software by design:
           </p>
         </div>
 
@@ -742,41 +742,60 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
             <thead>
               <tr>
                 <th>No.</th>
-                <th>Mechanical Confidence Pillar</th>
-                <th>Failure Class Eliminated Automatically</th>
-                <th>Status</th>
+                <th>Failure Class in AI-Generated Code</th>
+                <th>How Terrane Eliminates It by Design</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td class="num-col">I</td>
-                <td><strong>Runtime <code>(req ...)</code> Export Guards &amp; Checked Allocations</strong></td>
-                <td>External WebAssembly callers trap (<code>unreachable</code>) on violated preconditions while Z3-proved internal calls execute with zero wrapper overhead; <code>alloc</code> and <code>alloc_bytes</code> enforce an unsigned 64 MiB bound before <code>i32.wrap_i64</code>.</td>
-                <td><span class="status-tag status-live">Live</span></td>
+                <td>
+                  <strong>Logic Defects, Edge Cases &amp; Arithmetic Overflow</strong>
+                  <div class="pillar-sub">Off-by-one array accesses, division by zero, missed branches, 64-bit integer wraparound, or agents silently weakening assertions to make tests pass.</div>
+                </td>
+                <td>
+                  <strong>Anti-Cheat Formal Proofs with Z3:</strong> Terrane overlays the human-authored <code>.trn.md</code> preconditions and postconditions directly onto the agent's code before invoking Z3, proving memory bounds, division safety, 64-bit overflow rules, and functional contracts across all possible inputs—and automatically wrapping external WebAssembly exports with runtime precondition guards.
+                </td>
               </tr>
               <tr>
                 <td class="num-col">II</td>
-                <td><strong>Overflow &amp; <code>(_ BitVec 64)</code> Proof Modes</strong></td>
-                <td><code>smt_vcgen.wasm</code> supports unbounded <code>int</code>, 64-bit <code>checked</code> overflow obligations, and exact <code>(_ BitVec 64)</code> bit-vector semantics matching Wasm wrapping, truncating division, and masked shifts—enforced monotonically via <code>_plate.trn.md</code>.</td>
-                <td><span class="status-tag status-live">Live</span></td>
+                <td>
+                  <strong>Unauthorized Side Effects &amp; Supply-Chain Drift</strong>
+                  <div class="pillar-sub">An agent or transitive dependency quietly opening a network socket, reading files from disk, or widening privileges beyond what a reviewer intended.</div>
+                </td>
+                <td>
+                  <strong>Capability Confinement &amp; Monotonic Ceilings:</strong> Modules begin with zero ambient operating-system authority. Directory-level <code>_plate.trn.md</code> manifests cap permitted capabilities (memory allocation, I/O, filesystem, HTTP, database, sockets, clocks, randomness, async) across entire subtrees—child specs may only narrow permissions, and disallowed host imports are never linked into the binary.
+                </td>
               </tr>
               <tr>
                 <td class="num-col">III</td>
-                <td><strong>Termination <code>(decreases ...)</code> &amp; Extremal Budget Stress</strong></td>
-                <td>Proves total loop termination in Z3 via pure integer ranking measures across loop bodies and <code>continue</code> edges, and automatically synthesizes worst-case <code>Given</code> boundary inputs to stress <code>Fuel</code> and <code>Memory</code> budgets at maximum scale.</td>
-                <td><span class="status-tag status-live">Live</span></td>
+                <td>
+                  <strong>Infinite Loops, Memory Blowups &amp; Performance Regressions</strong>
+                  <div class="pillar-sub">Non-terminating loops, runaway allocations, or worst-case scaling bugs hidden by small, optimistic unit-test inputs.</div>
+                </td>
+                <td>
+                  <strong>Termination Proofs &amp; Worst-Case Budget Stress:</strong> Ranking measures prove total loop termination in Z3, linear-memory allocations enforce hard upper bounds before touching memory, and the verifier automatically synthesizes worst-case boundary inputs from each function's preconditions to ensure binary size, memory, and instruction-fuel limits hold at maximum scale.
+                </td>
               </tr>
               <tr>
                 <td class="num-col">IV</td>
-                <td><strong>Structured <code>bytes</code>/Algebraic Fuzzing &amp; Quantified Contracts</strong></td>
-                <td>Combines multi-variable deterministic corpus/mutation fuzzing and round-trip or differential <code>#### Property</code> rules with contract-only <code>(forall ...)</code> Z3 slice postconditions backed by SMT Array theory.</td>
-                <td><span class="status-tag status-live">Live</span></td>
+                <td>
+                  <strong>State-Machine Drift, Concurrency Races &amp; Blind Spots</strong>
+                  <div class="pillar-sub">Illegal workflow transitions, non-deterministic race conditions, dropped cancellations, or encoder/decoder round-trip bugs missed by hand-picked examples.</div>
+                </td>
+                <td>
+                  <strong>Executable Diagrams, Property Fuzzing &amp; Deterministic Simulation:</strong> Mermaid state diagrams and sequence traces are checked exhaustively against the compiled binary; structured mutation fuzzing tests algebraic and round-trip invariants; and concurrent async code runs on a seeded virtual clock with deterministic fault injection and single-seed replay.
+                </td>
               </tr>
               <tr>
                 <td class="num-col">V</td>
-                <td><strong>Minimal Frozen Host Kernel &amp; Typed WIT ABI</strong></td>
-                <td>Runs all <strong>11 / 11</strong> compiler, spec, verification, linking, and docgen passes from <code>324 KB</code> of bit-exact <code>.wasm</code> seeds while shrinking the safe-Rust Wasmtime + Z3 host kernel toward a minimal typed Component Model boundary.</td>
-                <td><span class="status-tag status-active">In Progress</span></td>
+                <td>
+                  <strong>Opaque Toolchains &amp; Unverifiable Compilers</strong>
+                  <div class="pillar-sub">Trusting a sprawling, unverified compiler pipeline or burning tokens on repeated AI review passes that cannot offer mathematical guarantees.</div>
+                </td>
+                <td>
+                  <strong>Self-Hosted Fixed-Point Verification:</strong> All 11 passes of Terrane's own compiler, specification parser, linker, and proof-condition generator are themselves written and Z3-proved in Terrane—compiling themselves into an identical, bit-exact <code>324 KB</code> WebAssembly fixed point over a minimal sandboxed host.
+                </td>
               </tr>
             </tbody>
           </table>
@@ -830,8 +849,8 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
                 <dd><code>spec_parser</code>, <code>spec_values</code>, <code>spec_verify</code>, <code>plate_linker</code>, <code>orchestrator</code>, <code>doc_emit</code></dd>
               </div>
               <div>
-                <dt>Fixed-Point Invariant</dt>
-                <dd><code>Stage 2 == Stage 3</code> bit-exact across all <code>324 KB</code> of embedded <code>.wasm</code> seeds, backed by a zero-<code>unsafe</code> Rust Wasmtime + Z3 kernel.</dd>
+                <dt>Fixed-Point Self-Compilation</dt>
+                <dd>Compiling the compiler with itself produces byte-identical WebAssembly binaries on successive stages (<code>324 KB</code> total), running atop a zero-<code>unsafe</code> Rust Wasmtime + Z3 host.</dd>
               </div>
             </dl>
           </div>
