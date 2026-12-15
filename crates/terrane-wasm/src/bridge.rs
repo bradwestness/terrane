@@ -2,7 +2,9 @@
 
 use crate::runtime::{RunConfig, RuntimeError, VirtualHost, build_host_linker};
 use serde::{Deserialize, Serialize};
-use wasmtime::{Config, Engine, Module, Store, Val};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use wasmtime::{Config, Engine, Linker, Module, Store, Val};
 
 /// How to interpret the return value of a bridged Wasm invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,26 +148,71 @@ pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
     raw
 }
 
-pub(crate) struct CompiledWasm {
+const MAX_CACHED_MODULES: usize = 64;
+
+struct SharedRuntime {
     engine: Engine,
-    module: Module,
-    linker: wasmtime::Linker<VirtualHost>,
+    linker: Linker<VirtualHost>,
+    modules: Mutex<HashMap<Vec<u8>, Module>>,
 }
 
-impl CompiledWasm {
-    pub(crate) fn compile(wasm_bytes: &[u8]) -> Result<Self, RuntimeError> {
+static SHARED_RUNTIME: OnceLock<Result<SharedRuntime, String>> = OnceLock::new();
+
+fn shared_runtime() -> Result<&'static SharedRuntime, RuntimeError> {
+    match SHARED_RUNTIME.get_or_init(|| {
         let mut cfg = Config::new();
         cfg.consume_fuel(true);
-        let engine = Engine::new(&cfg).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-        let module =
-            Module::new(&engine, wasm_bytes).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-        let linker = build_host_linker(&engine)?;
-        Ok(Self {
+        let engine = Engine::new(&cfg).map_err(|e| e.to_string())?;
+        let linker = build_host_linker(&engine).map_err(|e| e.to_string())?;
+        Ok(SharedRuntime {
             engine,
-            module,
             linker,
+            modules: Mutex::new(HashMap::new()),
         })
+    }) {
+        Ok(rt) => Ok(rt),
+        Err(msg) => Err(RuntimeError::Wasmtime(msg.clone())),
     }
+}
+
+/// Instantiates `wasm_bytes` in a fresh isolated `Store` using the process-wide compiled-module
+/// cache (sharing only immutable `Engine`/`Linker`/`Module`; every run gets a fresh `Store` & `Instance`).
+pub(crate) fn instantiate_cached(
+    wasm_bytes: &[u8],
+    run_cfg: &RunConfig,
+) -> Result<(Store<VirtualHost>, wasmtime::Instance), RuntimeError> {
+    let rt = shared_runtime()?;
+    let module = {
+        let guard = rt
+            .modules
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.get(wasm_bytes).cloned()
+    };
+    let module = if let Some(m) = module {
+        m
+    } else {
+        let compiled = Module::new(&rt.engine, wasm_bytes)
+            .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+        let mut guard = rt
+            .modules
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() >= MAX_CACHED_MODULES {
+            guard.clear();
+        }
+        guard.insert(wasm_bytes.to_vec(), compiled.clone());
+        compiled
+    };
+    let mut store = Store::new(&rt.engine, VirtualHost::new(run_cfg));
+    store
+        .set_fuel(run_cfg.fuel_limit)
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    let instance = rt
+        .linker
+        .instantiate(&mut store, &module)
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    Ok((store, instance))
 }
 
 pub(crate) fn run_wasm_with_raw_bufs(
@@ -177,36 +224,7 @@ pub(crate) fn run_wasm_with_raw_bufs(
     output_kind: OutputKind,
     run_cfg: &RunConfig,
 ) -> Result<BytesRunResult, RuntimeError> {
-    let compiled = CompiledWasm::compile(wasm_bytes)?;
-    run_compiled_with_raw_bufs(
-        &compiled,
-        fn_name,
-        prefix_args,
-        bufs,
-        extra_args,
-        output_kind,
-        run_cfg,
-    )
-}
-
-pub(crate) fn run_compiled_with_raw_bufs(
-    compiled: &CompiledWasm,
-    fn_name: &str,
-    prefix_args: &[i64],
-    bufs: &[(&[u8], u32)],
-    extra_args: &[i64],
-    output_kind: OutputKind,
-    run_cfg: &RunConfig,
-) -> Result<BytesRunResult, RuntimeError> {
-    let mut store = Store::new(&compiled.engine, VirtualHost::new(run_cfg));
-    store
-        .set_fuel(run_cfg.fuel_limit)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    let instance = compiled
-        .linker
-        .instantiate(&mut store, &compiled.module)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    let (mut store, instance) = instantiate_cached(wasm_bytes, run_cfg)?;
 
     let memory = instance
         .get_memory(&mut store, "memory")

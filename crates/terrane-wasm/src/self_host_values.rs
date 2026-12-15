@@ -3,11 +3,8 @@
 //! and deterministic xorshift64* range sampling).
 
 use crate::bootstrap::BOOTSTRAP_SPEC_VALUES_WASM;
-use crate::bridge::{BytesRunResult, CompiledWasm, OutputKind, run_compiled_with_raw_bufs};
+use crate::bridge::{BytesRunResult, OutputKind, run_wasm_with_raw_bufs};
 use crate::runtime::{RunConfig, RuntimeError};
-use std::sync::OnceLock;
-
-static SPEC_VALUES_MOD: OnceLock<Result<CompiledWasm, String>> = OnceLock::new();
 
 fn call_spec_values(
     fn_name: &str,
@@ -16,12 +13,6 @@ fn call_spec_values(
     extra: &[i64],
     kind: OutputKind,
 ) -> Result<BytesRunResult, RuntimeError> {
-    let compiled = match SPEC_VALUES_MOD.get_or_init(|| {
-        CompiledWasm::compile(BOOTSTRAP_SPEC_VALUES_WASM).map_err(|e| e.to_string())
-    }) {
-        Ok(m) => m,
-        Err(msg) => return Err(RuntimeError::Wasmtime(msg.clone())),
-    };
     let bufs: Vec<(&[u8], u32)> = inputs
         .iter()
         .map(|s| {
@@ -34,7 +25,15 @@ fn call_spec_values(
         fuel_limit: 50_000_000,
         ..RunConfig::default()
     };
-    run_compiled_with_raw_bufs(compiled, fn_name, prefix, &bufs, extra, kind, &cfg)
+    run_wasm_with_raw_bufs(
+        BOOTSTRAP_SPEC_VALUES_WASM,
+        fn_name,
+        prefix,
+        &bufs,
+        extra,
+        kind,
+        &cfg,
+    )
 }
 
 fn call_framed(
