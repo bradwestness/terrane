@@ -6,7 +6,7 @@ Direct WebAssembly 1.0/2.0 binary encoder supporting `const` declarations, hexad
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 36 KB
+- Wasm size: <= 40 KB
 - Memory: <= 512 KB
 - Fuel: <= 10,000
 

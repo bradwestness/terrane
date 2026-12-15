@@ -369,6 +369,13 @@ fn parse_host_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
         "fs.read_bytes" => HostOp::FsReadBytes,
         "fs.write_bytes" => HostOp::FsWriteBytes,
         "fs.delete" => HostOp::FsDelete,
+        "http.get" => HostOp::HttpGet,
+        "http.post" => HostOp::HttpPost,
+        "http.last_status" => HostOp::HttpLastStatus,
+        "db.has" => HostOp::DbHas,
+        "db.get" => HostOp::DbGet,
+        "db.put" => HostOp::DbPut,
+        "db.delete" => HostOp::DbDelete,
         other => {
             return Err(syntax_err(
                 items[1].span(),

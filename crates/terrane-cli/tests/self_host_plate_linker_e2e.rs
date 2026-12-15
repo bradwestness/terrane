@@ -33,6 +33,8 @@ fn effects_to_mask(effs: &BTreeSet<Effect>) -> u8 {
             Effect::Rng => 8,
             Effect::Async => 16,
             Effect::Fs => 32,
+            Effect::Http => 64,
+            Effect::Db => 128,
         };
     }
     mask

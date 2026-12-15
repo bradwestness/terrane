@@ -10,7 +10,7 @@ use terrane_wasm::apply_policy_ceiling_self_hosted;
 /// Reserved filename for directory-level capability and budget ceilings.
 pub const POLICY_FILENAME: &str = "_policy.trn.md";
 
-/// Encodes a set of Terrane [`Effect`]s into `plate_linker.wasm`'s 6-bit capability bitmask.
+/// Encodes a set of Terrane [`Effect`]s into `plate_linker.wasm`'s 8-bit capability bitmask.
 #[must_use]
 pub(crate) fn effects_to_mask(effs: &BTreeSet<Effect>) -> u8 {
     let mut mask = 0u8;
@@ -22,12 +22,14 @@ pub(crate) fn effects_to_mask(effs: &BTreeSet<Effect>) -> u8 {
             Effect::Rng => 8,
             Effect::Async => 16,
             Effect::Fs => 32,
+            Effect::Http => 64,
+            Effect::Db => 128,
         };
     }
     mask
 }
 
-/// Decodes `plate_linker.wasm`'s 6-bit capability bitmask into a sorted set of [`Effect`]s.
+/// Decodes `plate_linker.wasm`'s 8-bit capability bitmask into a sorted set of [`Effect`]s.
 #[must_use]
 pub(crate) fn mask_to_effects(mask: u8) -> BTreeSet<Effect> {
     let mut out = BTreeSet::new();
@@ -49,16 +51,23 @@ pub(crate) fn mask_to_effects(mask: u8) -> BTreeSet<Effect> {
     if (mask & 32) != 0 {
         out.insert(Effect::Fs);
     }
+    if (mask & 64) != 0 {
+        out.insert(Effect::Http);
+    }
+    if (mask & 128) != 0 {
+        out.insert(Effect::Db);
+    }
     out
 }
 
-/// Packs a [`CapabilityPolicy`] into `plate_linker.wasm`'s `cap_flags` word.
+/// Packs a [`CapabilityPolicy`] into `plate_linker.wasm`'s 8-bit `cap_flags` word
+/// (`has_allowlist | (allow << 1) | (deny << 9)`).
 #[must_use]
 pub(crate) fn pack_cap_flags(policy: &CapabilityPolicy) -> i64 {
     let has_allow = i64::from(policy.has_allowlist);
     let allow = i64::from(effects_to_mask(&policy.allow));
     let deny = i64::from(effects_to_mask(&policy.deny));
-    has_allow | (allow << 1) | (deny << 7)
+    has_allow | (allow << 1) | (deny << 9)
 }
 
 fn spec_to_linker_header(spec: &Spec) -> [i64; 16] {

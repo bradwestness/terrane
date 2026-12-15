@@ -12,7 +12,7 @@ pub struct SelfHostPolicyResult {
     pub violation_mask: u64,
     /// Exact number of policy violations (matches Stage-0 Rust `violations.len()`).
     pub violation_count: usize,
-    /// Tightened `cap_flags` word (`has_allowlist | (allow << 1) | (deny << 7)`).
+    /// Tightened `cap_flags` word (`has_allowlist | (allow << 1) | (deny << 9)`).
     pub effective_cap_flags: i64,
     /// Whether the tightened effective policy has an explicit allowlist.
     pub effective_has_allowlist: bool,
@@ -47,7 +47,7 @@ pub struct SelfHostTreeShakeOutput {
     pub disallowed_cap_mask: u8,
     /// Reachability flag per function (`0..fn_count`).
     pub reachable: Vec<bool>,
-    /// Tightest propagated 6-bit capability allow mask per function (`0..fn_count`).
+    /// Tightest propagated 8-bit capability allow mask per function (`0..fn_count`).
     pub effective_allow: Vec<u8>,
     /// Exact Wasm instruction fuel consumed.
     pub fuel_consumed: u64,
@@ -104,8 +104,8 @@ pub fn apply_policy_ceiling_with_wasm(
         violation_count: usize::try_from(words[1]).unwrap_or(0),
         effective_cap_flags: eff_flags,
         effective_has_allowlist: (eff_u64 & 1) != 0,
-        effective_allow_mask: u8::try_from((eff_u64 >> 1) & 0x3F).unwrap_or(0),
-        effective_deny_mask: u8::try_from((eff_u64 >> 7) & 0x3F).unwrap_or(0),
+        effective_allow_mask: u8::try_from((eff_u64 >> 1) & 0xFF).unwrap_or(0),
+        effective_deny_mask: u8::try_from((eff_u64 >> 9) & 0xFF).unwrap_or(0),
         effective_max_wasm_bytes: (words[3] >= 0).then(|| usize::try_from(words[3]).unwrap_or(0)),
         effective_max_arena_bytes: (words[4] >= 0).then(|| u32::try_from(words[4]).unwrap_or(0)),
         effective_max_fuel: (words[5] >= 0).then(|| u64::try_from(words[5]).unwrap_or(0)),

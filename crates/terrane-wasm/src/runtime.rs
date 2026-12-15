@@ -1,106 +1,12 @@
 //! Embedded Wasmtime deterministic sandbox, instruction fuel profiler, virtualized host
-//! capabilities (`io`, `clock`, `rng`), and Cranelift AOT precompilation.
+//! capabilities (`io`, `clock`, `rng`, `async`, `fs`, `http`, `db`), and Cranelift AOT precompilation.
 
 use crate::async_rt::{AsyncHostState, register_async_host_fns};
+use crate::db_rt::{DbHostState, register_db_host_fns};
 use crate::fs_rt::{FsHostState, register_fs_host_fns};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use thiserror::Error;
+pub use crate::host_config::{RunConfig, RunResult, RuntimeError};
+use crate::http_rt::{HttpHostState, register_http_host_fns};
 use wasmtime::{Caller, Config, Engine, Linker, Module, Store, Val};
-
-/// Runtime errors returned by the embedded Wasmtime host.
-#[derive(Debug, Error)]
-pub enum RuntimeError {
-    /// Wasmtime engine, compilation, instantiation, or trap error.
-    #[error("wasm runtime error: {0}")]
-    Wasmtime(String),
-    /// Requested export function was not found.
-    #[error("exported function '{0}' not found in Wasm module")]
-    MissingExport(String),
-    /// Argument count mismatch when invoking an export.
-    #[error("function '{name}' expects {expected} arg(s), got {actual}")]
-    ArityMismatch {
-        /// Exported function name.
-        name: String,
-        /// Expected parameter count.
-        expected: usize,
-        /// Supplied argument count.
-        actual: usize,
-    },
-}
-
-/// Configuration for deterministic Wasm execution and capability sandboxing.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RunConfig {
-    /// Deterministic PRNG seed for `rng.next_i64`.
-    pub seed: u64,
-    /// Starting virtual clock timestamp for `clock.now`.
-    pub start_clock: i64,
-    /// Virtual clock tick increment per `clock.now` call.
-    pub clock_step: i64,
-    /// Maximum Wasm instruction fuel budget before trapping.
-    pub fuel_limit: u64,
-    /// Pre-populated virtual filesystem files (`path -> bytes`) for `Effect::Fs`.
-    #[serde(default)]
-    pub fs_files: BTreeMap<String, Vec<u8>>,
-    /// When `true`, `fs.write_bytes` and `fs.delete` deterministically return `false`.
-    #[serde(default)]
-    pub fs_read_only: bool,
-    /// Maximum byte size permitted for any single `fs.write_bytes` file.
-    #[serde(default = "default_fs_max_file_bytes")]
-    pub fs_max_file_bytes: usize,
-}
-
-const fn default_fs_max_file_bytes() -> usize {
-    1_048_576
-}
-
-impl Default for RunConfig {
-    fn default() -> Self {
-        Self {
-            seed: 0x5EED_CAFE_1234_5678,
-            start_clock: 1_000,
-            clock_step: 10,
-            fuel_limit: 1_000_000,
-            fs_files: BTreeMap::new(),
-            fs_read_only: false,
-            fs_max_file_bytes: default_fs_max_file_bytes(),
-        }
-    }
-}
-
-/// Deterministic execution result and resource profile from running a Terrane Wasm module.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunResult {
-    /// Executed export function name.
-    pub function: String,
-    /// Return value formatted as a string (`None` for `unit`).
-    pub return_value: Option<String>,
-    /// Exact Wasm instructions (fuel) consumed.
-    pub fuel_consumed: u64,
-    /// Captured `io.write_i64` outputs in deterministic order.
-    pub io_log: Vec<i64>,
-    /// Captured UTF-8 text output from `io.write_bytes`.
-    pub stdout: String,
-    /// Number of `clock.now` calls made.
-    pub clock_reads: u64,
-    /// Number of `rng.next_i64` calls made.
-    pub rng_draws: u64,
-    /// Bytes bump-allocated in linear memory arena (0 if no arena used).
-    pub arena_bytes_used: u32,
-    /// Number of losing `(race ...)` branches deterministically cancelled.
-    #[serde(default)]
-    pub async_cancellations: u64,
-    /// Number of `fs.read_bytes` calls executed.
-    #[serde(default)]
-    pub fs_reads: u64,
-    /// Number of successful `fs.write_bytes` / `fs.delete` calls executed.
-    #[serde(default)]
-    pub fs_writes: u64,
-    /// Final deterministic virtual filesystem snapshot after execution.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub fs_files: BTreeMap<String, Vec<u8>>,
-}
 
 pub(crate) struct VirtualHost {
     pub(crate) io_log: Vec<i64>,
@@ -112,6 +18,8 @@ pub(crate) struct VirtualHost {
     rng_draws: u64,
     pub(crate) async_state: AsyncHostState,
     pub(crate) fs_state: FsHostState,
+    pub(crate) http_state: HttpHostState,
+    pub(crate) db_state: DbHostState,
 }
 
 impl VirtualHost {
@@ -131,6 +39,8 @@ impl VirtualHost {
             rng_draws: 0,
             async_state: AsyncHostState::new(seed),
             fs_state: FsHostState::new(cfg),
+            http_state: HttpHostState::new(cfg),
+            db_state: DbHostState::new(cfg),
         }
     }
 
@@ -247,6 +157,12 @@ pub fn run_wasm(
         fs_reads: host.fs_state.reads,
         fs_writes: host.fs_state.writes,
         fs_files: host.fs_state.files.clone(),
+        http_requests: host.http_state.requests,
+        http_blocked: host.http_state.blocked,
+        db_reads: host.db_state.reads,
+        db_writes: host.db_state.writes,
+        db_blocked: host.db_state.blocked,
+        db_entries: host.db_state.entries.clone(),
     })
 }
 
@@ -302,6 +218,8 @@ pub(crate) fn build_host_linker(engine: &Engine) -> Result<Linker<VirtualHost>, 
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
     register_async_host_fns(&mut linker)?;
     register_fs_host_fns(&mut linker)?;
+    register_http_host_fns(&mut linker)?;
+    register_db_host_fns(&mut linker)?;
     Ok(linker)
 }
 
@@ -486,5 +404,46 @@ mod tests {
         let shadow_wasm = emit_wasm(&shadow_mod).expect("emit scope_shadow_rt");
         let sh = run_wasm(&shadow_wasm, "keep_outer", &[], &cfg).expect("run keep_outer");
         assert_eq!(sh.return_value.as_deref(), Some("10"));
+    }
+
+    #[test]
+    fn http_race_preserves_winning_last_status_across_seeds() {
+        let m = parse_module(
+            "(module race_http_status
+               (fn race_status
+                 (params)
+                 (eff async http)
+                 (ret i64)
+                 (body
+                   (let _body (race
+                     (host http.get \"https://fast.test/ok\")
+                     (host http.get \"https://slow.test/err\")))
+                   (ret (host http.last_status)))))",
+        )
+        .expect("parse race_http_status");
+        let wasm = emit_wasm(&m).expect("emit");
+        let mut cfg = RunConfig::default();
+        cfg.http_routes.insert(
+            "GET https://fast.test/ok".to_owned(),
+            crate::SimHttpResponse::ok(b"ok".to_vec()).with_latency(10),
+        );
+        cfg.http_routes.insert(
+            "GET https://slow.test/err".to_owned(),
+            crate::SimHttpResponse::with_status(503, Vec::new()).with_latency(100),
+        );
+        for seed in 1u64..=10 {
+            let run = run_wasm(
+                &wasm,
+                "race_status",
+                &[],
+                &RunConfig {
+                    seed,
+                    ..cfg.clone()
+                },
+            )
+            .expect("run");
+            assert_eq!(run.return_value.as_deref(), Some("200"), "seed={seed}");
+            assert_eq!(run.async_cancellations, 1);
+        }
     }
 }

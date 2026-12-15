@@ -102,4 +102,22 @@ pub struct TypedRunResult {
     /// Final deterministic virtual filesystem snapshot after execution.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub fs_files: std::collections::BTreeMap<String, Vec<u8>>,
+    /// Number of `http.get` / `http.post` calls executed.
+    #[serde(default)]
+    pub http_requests: u64,
+    /// Number of blocked HTTP calls.
+    #[serde(default)]
+    pub http_blocked: u64,
+    /// Number of `db.get` calls executed.
+    #[serde(default)]
+    pub db_reads: u64,
+    /// Number of successful `db.put` / `db.delete` calls executed.
+    #[serde(default)]
+    pub db_writes: u64,
+    /// Number of blocked database operations.
+    #[serde(default)]
+    pub db_blocked: u64,
+    /// Final deterministic virtual database snapshot after execution.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub db_entries: std::collections::BTreeMap<String, Vec<u8>>,
 }

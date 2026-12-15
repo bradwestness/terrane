@@ -41,10 +41,12 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
             "std/time",
             "std/rand",
             "std/fs",
+            "std/http",
+            "std/db",
             "std/sim"
         ]
     );
-    assert_eq!(plate1.members.len(), 16);
+    assert_eq!(plate1.members.len(), 18);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -55,8 +57,8 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 16);
-    assert!(report.policies_loaded >= 7);
+    assert_eq!(report.specs_checked, 18);
+    assert!(report.policies_loaded >= 9);
 }
 
 #[test]
@@ -655,5 +657,300 @@ fn links_and_executes_std_fs_with_virtual_simfs_and_capability_attenuation() {
             .iter()
             .any(|f| f.message.contains("capability attenuation")),
         "expected capability attenuation failure, got: {denied_rep:#?}"
+    );
+}
+
+fn assert_attenuation_blocks(
+    spec_text: &str,
+    module: &terrane_ir::Module,
+    cfg: &VerifyConfig,
+    label: &str,
+) {
+    let denied_spec = parse_spec(spec_text).expect("parse denied spec");
+    let denied_rep = verify_module_against_spec(&denied_spec, module, cfg);
+    assert!(
+        !denied_rep.passed,
+        "attenuated allow: alloc must block {label}"
+    );
+    assert!(
+        denied_rep
+            .failures
+            .iter()
+            .any(|f| f.message.contains("capability attenuation")),
+        "expected capability attenuation failure for {label}, got: {denied_rep:#?}"
+    );
+}
+
+fn build_quote_fetcher_fixture(
+    cfg: &VerifyConfig,
+) -> (terrane_ir::Module, terrane_ir::Module, Vec<u8>, RunConfig) {
+    let spec_text = "# quote_fetcher\n\
+         ## Permissions\n\
+         - Only: alloc, async, http\n\
+         ## Dependencies\n\
+         - `std` (allow: alloc, async, http)\n\
+         ## Functions\n\
+         ### `fetch_fastest(primary: bytes, backup: bytes) -> bytes`\n\
+         #### Contracts\n\
+         - Returns `len(result) >= 0`\n\
+         ### `fetch_safe(url: bytes) -> bytes`\n\
+         #### Contracts\n\
+         - Returns `len(result) >= 0`\n\
+         ### `submit_order(url: bytes, body: bytes) -> int`\n";
+    let spec = parse_spec(spec_text).expect("parse spec");
+    let wit = terrane_spec::export_wit(&spec);
+    assert!(wit.contains("import http-get: func(url: list<u8>) -> list<u8>;"));
+    assert!(wit.contains("import http-post: func(url: list<u8>, body: list<u8>) -> list<u8>;"));
+    assert!(wit.contains("import http-last-status: func() -> s64;"));
+
+    let module = parse_module(
+        "(module quote_fetcher
+           (fn fetch_fastest
+             (params (ref primary bytes) (ref backup bytes))
+             (eff async http)
+             (ens (ge (len result) 0))
+             (ret bytes)
+             (body
+               (ret (call std/http/client::race_get primary backup))))
+           (fn fetch_safe
+             (params (ref url bytes))
+             (eff alloc http)
+             (ens (ge (len result) 0))
+             (ret bytes)
+             (body
+               (ret (call std/http/client::get_or_default url \"fallback\"))))
+           (fn submit_order
+             (params (ref url bytes) (ref body bytes))
+             (eff http)
+             (ret i64)
+             (body
+               (let _resp (call std/http/client::post url body))
+               (ret (call std/http/client::last_status)))))",
+    )
+    .expect("parse module");
+
+    let report = verify_module_against_spec(&spec, &module, cfg);
+    assert!(report.passed, "quote_fetcher verify failed: {report:#?}");
+
+    let linked = resolve_and_link(&spec, &module, &cfg.plate_search_roots).expect("link");
+    let wasm = emit_wasm(&linked.module).expect("emit wasm");
+
+    let mut run_cfg = RunConfig::default();
+    run_cfg
+        .http_allowed_hosts
+        .insert("api.primary.test".to_owned());
+    run_cfg
+        .http_allowed_hosts
+        .insert("api.backup.test".to_owned());
+    run_cfg.http_routes.insert(
+        "GET https://api.primary.test/quote".to_owned(),
+        terrane_wasm::SimHttpResponse::ok(b"primary-100".to_vec()).with_latency(120),
+    );
+    run_cfg.http_routes.insert(
+        "GET https://api.backup.test/quote".to_owned(),
+        terrane_wasm::SimHttpResponse::ok(b"backup-99".to_vec()).with_latency(15),
+    );
+    run_cfg.http_routes.insert(
+        "POST https://api.primary.test/orders".to_owned(),
+        terrane_wasm::SimHttpResponse::with_status(201, b"created".to_vec()),
+    );
+    (module, linked.module, wasm, run_cfg)
+}
+
+#[test]
+fn links_and_executes_std_http_with_virtual_simhttp_racing_confinement_and_attenuation() {
+    let cfg = repo_verify_cfg();
+    let (module, linked_mod, wasm, run_cfg) = build_quote_fetcher_fixture(&cfg);
+
+    // 1. Virtual latency racing: backup (15ms) deterministically beats primary (120ms).
+    let race_run = terrane_wasm::run_wasm_typed(
+        &wasm,
+        &linked_mod,
+        "fetch_fastest",
+        &[
+            terrane_wasm::TypedVal::Bytes(b"https://api.primary.test/quote".to_vec()),
+            terrane_wasm::TypedVal::Bytes(b"https://api.backup.test/quote".to_vec()),
+        ],
+        &run_cfg,
+    )
+    .expect("run race");
+    assert_eq!(
+        race_run.return_val,
+        terrane_wasm::TypedVal::Bytes(b"backup-99".to_vec())
+    );
+    assert_eq!(race_run.http_requests, 2);
+    assert_eq!(race_run.http_blocked, 0);
+
+    // 2. Host allowlist confinement blocks unlisted hosts with 403 -> fallback.
+    let blocked_run = terrane_wasm::run_wasm_typed(
+        &wasm,
+        &linked_mod,
+        "fetch_safe",
+        &[terrane_wasm::TypedVal::Bytes(
+            b"https://evil.invalid/steal".to_vec(),
+        )],
+        &run_cfg,
+    )
+    .expect("run blocked host");
+    assert_eq!(
+        blocked_run.return_val,
+        terrane_wasm::TypedVal::Bytes(b"fallback".to_vec())
+    );
+    assert_eq!(blocked_run.http_blocked, 1);
+
+    // 3. POST succeeds with 201 normally, returns 405 when http_read_only = true, and 503 offline.
+    let order_args = [
+        terrane_wasm::TypedVal::Bytes(b"https://api.primary.test/orders".to_vec()),
+        terrane_wasm::TypedVal::Bytes(b"{\"qty\":1}".to_vec()),
+    ];
+    let post_ok =
+        terrane_wasm::run_wasm_typed(&wasm, &linked_mod, "submit_order", &order_args, &run_cfg)
+            .expect("post ok");
+    assert_eq!(post_ok.return_val, terrane_wasm::TypedVal::I64(201));
+
+    let ro_cfg = RunConfig {
+        http_read_only: true,
+        ..run_cfg.clone()
+    };
+    let post_ro =
+        terrane_wasm::run_wasm_typed(&wasm, &linked_mod, "submit_order", &order_args, &ro_cfg)
+            .expect("post ro");
+    assert_eq!(post_ro.return_val, terrane_wasm::TypedVal::I64(405));
+    assert_eq!(post_ro.http_blocked, 1);
+
+    let offline_cfg = RunConfig {
+        http_offline: true,
+        ..run_cfg
+    };
+    let offline_run = terrane_wasm::run_wasm_typed(
+        &wasm,
+        &linked_mod,
+        "fetch_safe",
+        &[terrane_wasm::TypedVal::Bytes(
+            b"https://api.primary.test/quote".to_vec(),
+        )],
+        &offline_cfg,
+    )
+    .expect("offline run");
+    assert_eq!(
+        offline_run.return_val,
+        terrane_wasm::TypedVal::Bytes(b"fallback".to_vec())
+    );
+    assert_eq!(offline_run.http_blocked, 1);
+
+    // 4. Static capability attenuation: `- std (allow: alloc)` MUST reject calling `std/http/client`.
+    assert_attenuation_blocks(
+        "# no_http_client\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Functions\n### `fetch_safe(url: bytes) -> bytes`\n",
+        &module,
+        &cfg,
+        "std/http",
+    );
+}
+
+#[test]
+fn links_and_executes_std_db_with_virtual_simdb_prefix_confinement_cas_and_attenuation() {
+    let cfg = repo_verify_cfg();
+    let spec_text = "# tenant_ledger\n\
+         ## Permissions\n\
+         - Only: alloc, db\n\
+         ## Dependencies\n\
+         - `std` (allow: alloc, db)\n\
+         ## Functions\n\
+         ### `upsert_and_swap(key: bytes, init_v: bytes, next_v: bytes) -> bytes`\n\
+         #### Contracts\n\
+         - Returns `len(result) >= 0`\n";
+    let spec = parse_spec(spec_text).expect("parse spec");
+    let wit = terrane_spec::export_wit(&spec);
+    assert!(wit.contains("import db-has: func(key: list<u8>) -> bool;"));
+    assert!(wit.contains("import db-get: func(key: list<u8>) -> list<u8>;"));
+    assert!(wit.contains("import db-put: func(key: list<u8>, value: list<u8>) -> bool;"));
+    assert!(wit.contains("import db-delete: func(key: list<u8>) -> bool;"));
+
+    let module = parse_module(
+        "(module tenant_ledger
+           (fn upsert_and_swap
+             (params (ref key bytes) (ref init_v bytes) (ref next_v bytes))
+             (eff alloc db)
+             (ens (ge (len result) 0))
+             (ret bytes)
+             (body
+               (let _ins (call std/db/store::put_if_absent key init_v))
+               (let _swapped (call std/db/store::compare_and_swap key init_v next_v))
+               (ret (call std/db/store::get_or_default key \"denied\")))))",
+    )
+    .expect("parse module");
+
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    assert!(report.passed, "tenant_ledger verify failed: {report:#?}");
+
+    let linked = resolve_and_link(&spec, &module, &cfg.plate_search_roots).expect("link");
+    let wasm = emit_wasm(&linked.module).expect("emit wasm");
+
+    let mut run_cfg = RunConfig::default();
+    run_cfg.db_allowed_prefixes.insert("tenant_a:".to_owned());
+    let ok_args = [
+        terrane_wasm::TypedVal::Bytes(b"tenant_a:balance".to_vec()),
+        terrane_wasm::TypedVal::Bytes(b"100".to_vec()),
+        terrane_wasm::TypedVal::Bytes(b"250".to_vec()),
+    ];
+    let ok_run =
+        terrane_wasm::run_wasm_typed(&wasm, &linked.module, "upsert_and_swap", &ok_args, &run_cfg)
+            .expect("run allowed prefix");
+    assert_eq!(
+        ok_run.return_val,
+        terrane_wasm::TypedVal::Bytes(b"250".to_vec())
+    );
+    assert_eq!(
+        ok_run.db_entries.get("tenant_a:balance").map(Vec::as_slice),
+        Some(&b"250"[..])
+    );
+    assert_eq!(ok_run.db_writes, 2);
+    assert_eq!(ok_run.db_blocked, 0);
+
+    // Cross-tenant key and offline DST fault are deterministically blocked.
+    let cross_args = [
+        terrane_wasm::TypedVal::Bytes(b"tenant_b:balance".to_vec()),
+        terrane_wasm::TypedVal::Bytes(b"100".to_vec()),
+        terrane_wasm::TypedVal::Bytes(b"999".to_vec()),
+    ];
+    let cross_run = terrane_wasm::run_wasm_typed(
+        &wasm,
+        &linked.module,
+        "upsert_and_swap",
+        &cross_args,
+        &run_cfg,
+    )
+    .expect("run blocked prefix");
+    assert_eq!(
+        cross_run.return_val,
+        terrane_wasm::TypedVal::Bytes(b"denied".to_vec())
+    );
+    assert_eq!(cross_run.db_writes, 0);
+    assert!(cross_run.db_blocked >= 3);
+
+    let offline_cfg = RunConfig {
+        db_offline: true,
+        ..run_cfg
+    };
+    let offline_run = terrane_wasm::run_wasm_typed(
+        &wasm,
+        &linked.module,
+        "upsert_and_swap",
+        &ok_args,
+        &offline_cfg,
+    )
+    .expect("run offline db");
+    assert_eq!(
+        offline_run.return_val,
+        terrane_wasm::TypedVal::Bytes(b"denied".to_vec())
+    );
+    assert_eq!(offline_run.db_writes, 0);
+    assert!(offline_run.db_blocked >= 3);
+
+    assert_attenuation_blocks(
+        "# no_db_client\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Functions\n### `upsert_and_swap(key: bytes, init_v: bytes, next_v: bytes) -> bytes`\n",
+        &module,
+        &cfg,
+        "std/db",
     );
 }

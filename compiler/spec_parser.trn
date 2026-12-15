@@ -5,7 +5,7 @@
 ; Output `buf` header (`out[0..16]`):
 ;   0: status (0 = OK, >0 = error code)       1: err_line (1-based on error, 0 on OK)
 ;   2: name_start                              3: name_end
-;   4: cap_flags (bit0=has_allowlist, bits1..6=allow[alloc,io,clock,rng,async,fs], bits7..12=deny[...])
+;   4: cap_flags (bit0=has_allowlist, bits1..8=allow[alloc,io,clock,rng,async,fs,http,db], bits9..16=deny[...])
 ;   5: max_wasm_bytes (-1 if unset)            6: max_arena_bytes (-1 if unset)
 ;   7: max_fuel (-1 if unset)                  8: record_count
 ;   9: export_count                           10: dep_count
@@ -96,7 +96,9 @@
   (const CAP_RNG i64 8)
   (const CAP_ASYNC i64 16)
   (const CAP_FS i64 32)
-  (const ALL_CORE_CAPS i64 63)
+  (const CAP_HTTP i64 64)
+  (const CAP_DB i64 128)
+  (const ALL_CORE_CAPS i64 255)
 
   ; ASCII constants
   (const CH_TAB i64 9)
@@ -549,9 +551,11 @@
       (if (or (call slice_eq_ci src a b "rng") (call slice_eq_ci src a b "random")) (then (ret CAP_RNG)))
       (if (call slice_eq_ci src a b "async") (then (ret CAP_ASYNC)))
       (if (or (call slice_eq_ci src a b "fs") (call slice_eq_ci src a b "filesystem")) (then (ret CAP_FS)))
+      (if (or (call slice_eq_ci src a b "http") (call slice_eq_ci src a b "net")) (then (ret CAP_HTTP)))
+      (if (or (call slice_eq_ci src a b "db") (call slice_eq_ci src a b "database")) (then (ret CAP_DB)))
       (ret -1)))
 
-  ; Parses comma-separated capability list in `src[s..e]` into a 6-bit mask, or `-1` on error.
+  ; Parses comma-separated capability list in `src[s..e]` into an 8-bit mask, or `-1` on error.
   (fn parse_cap_list
     (params (ref src bytes) (val s i64) (val e i64))
     (eff)
@@ -691,7 +695,7 @@
                 (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
               (store st ST_HAS_ONLY 1)
               (let deny_bits (band (bxor ALL_CORE_CAPS mask) ALL_CORE_CAPS))
-              (store out 4 (bor cur (bor CAP_HAS_ALLOWLIST (bor (shl mask 1) (shl deny_bits 7)))))
+              (store out 4 (bor cur (bor CAP_HAS_ALLOWLIST (bor (shl mask 1) (shl deny_bits 9)))))
               (ret STATUS_OK)))
           (if (or (call slice_eq_ci src ks ke "allow") (call slice_eq_ci src ks ke "allows"))
             (then
@@ -703,7 +707,7 @@
                       (or (call slice_eq_ci src ks ke "forbid") (call slice_eq_ci src ks ke "forbids"))))
             (then
               (if (ne (load st ST_HAS_ONLY) 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
-              (store out 4 (bor cur (shl mask 7)))
+              (store out 4 (bor cur (shl mask 9)))
               (ret STATUS_OK)))
           (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
       (if (call slice_starts_ci src s e "no ")
@@ -711,7 +715,7 @@
           (if (ne (load st ST_HAS_ONLY) 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
           (let bit (call parse_cap_token src (add s 3) e))
           (if (lt bit 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
-          (store out 4 (bor (load out 4) (shl bit 7)))
+          (store out 4 (bor (load out 4) (shl bit 9)))
           (ret STATUS_OK)))
       (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
 

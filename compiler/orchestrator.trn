@@ -17,8 +17,7 @@
   (const GATE_ARENA_BUDGET i64 128)
 
   ; Bitmasks & layouts
-  (const CAP_MASK_5 i64 31)
-  (const CAP_MASK_6 i64 63)
+  (const CAP_MASK_8 i64 255)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const SPEC_HDR_LEN i64 16)
   (const SPEC_REC_STRIDE i64 6)
@@ -32,13 +31,13 @@
   (const JSON_CAP i64 256)
   (const WIT_CAP i64 65536)
 
-  ; Maps `ir_checker.wasm`'s effect bitmask (1=io, 2=clock, 4=rng, 8=alloc, 16=async, 32=fs)
-  ; to `spec_parser.wasm` / `plate_linker.wasm`'s canonical mask (1=alloc, 2=io, 4=clock, 8=rng, 16=async, 32=fs).
+  ; Maps `ir_checker.wasm`'s effect bitmask (1=io, 2=clock, 4=rng, 8=alloc, 16=async, 32=fs, 64=http, 128=db)
+  ; to `spec_parser.wasm` / `plate_linker.wasm`'s canonical mask (1=alloc, 2=io, 4=clock, 8=rng, 16=async, 32=fs, 64=http, 128=db).
   (fn map_checker_eff_mask
     (params (val checker_mask i64))
     (eff)
-    (req (and (ge checker_mask 0) (le checker_mask CAP_MASK_6)))
-    (ens (and (ge result 0) (le result CAP_MASK_6)))
+    (req (and (ge checker_mask 0) (le checker_mask CAP_MASK_8)))
+    (ens (and (ge result 0) (le result CAP_MASK_8)))
     (ret i64)
     (body
       (let_mut out 0)
@@ -48,25 +47,27 @@
       (if (ne (band checker_mask 4) 0) (then (set out (add out 8))))
       (if (ne (band checker_mask 16) 0) (then (set out (add out 16))))
       (if (ne (band checker_mask 32) 0) (then (set out (add out 32))))
+      (if (ne (band checker_mask 64) 0) (then (set out (add out 64))))
+      (if (ne (band checker_mask 128) 0) (then (set out (add out 128))))
       (ret out)))
 
-  ; Checks `mod_mask` against packed `cap_flags` (`has_allow | (allow << 1) | (deny << 7)`).
+  ; Checks `mod_mask` against packed `cap_flags` (`has_allow | (allow << 1) | (deny << 9)`).
   (fn check_caps_mask
     (params (val cap_flags i64) (val mod_mask i64))
     (eff)
-    (req (and (ge cap_flags 0) (ge mod_mask 0) (le mod_mask CAP_MASK_6)))
-    (ens (and (ge result 0) (le result CAP_MASK_6)))
+    (req (and (ge cap_flags 0) (ge mod_mask 0) (le mod_mask CAP_MASK_8)))
+    (ens (and (ge result 0) (le result CAP_MASK_8)))
     (ret i64)
     (body
       (let has_allow (band cap_flags 1))
-      (let allow_bits (band (shr_u cap_flags 1) CAP_MASK_6))
-      (let deny_bits (band (shr_u cap_flags 7) CAP_MASK_6))
+      (let allow_bits (band (shr_u cap_flags 1) CAP_MASK_8))
+      (let deny_bits (band (shr_u cap_flags 9) CAP_MASK_8))
       (let denied (band mod_mask deny_bits))
       (let_mut not_allowed 0)
       (if (ne has_allow 0)
-        (then (set not_allowed (band mod_mask (bxor CAP_MASK_6 allow_bits)))))
-      (let combined (band (bor denied not_allowed) CAP_MASK_6))
-      (if (or (lt combined 0) (gt combined CAP_MASK_6)) (then (ret CAP_MASK_6)))
+        (then (set not_allowed (band mod_mask (bxor CAP_MASK_8 allow_bits)))))
+      (let combined (band (bor denied not_allowed) CAP_MASK_8))
+      (if (or (lt combined 0) (gt combined CAP_MASK_8)) (then (ret CAP_MASK_8)))
       (ret combined)))
 
   ; Compares `a[sa..ea]` against `b[sb..eb]`.
@@ -347,9 +348,9 @@
 
       ; Gate 3: Capability boundary confinement
       (let eff_caps (load policy_res 2))
-      (let raw_mod_eff (band (load chk_hdr 4) CAP_MASK_6))
+      (let raw_mod_eff (band (load chk_hdr 4) CAP_MASK_8))
       (let_mut safe_eff raw_mod_eff)
-      (if (or (lt safe_eff 0) (gt safe_eff CAP_MASK_6)) (then (set safe_eff 0)))
+      (if (or (lt safe_eff 0) (gt safe_eff CAP_MASK_8)) (then (set safe_eff 0)))
       (let mod_cap_mask (call map_checker_eff_mask safe_eff))
       (let_mut safe_flags eff_caps)
       (if (lt safe_flags 0) (then (set safe_flags 0)))
@@ -682,11 +683,11 @@
         (else (set pos (call append_wit_ident tmp pos spec_src ns_s ns_e))))
       (set pos (call append_str tmp pos " {\n"))
 
-      ; Allowed capabilities not denied (in Effect enum order: Io=2, Clock=4, Rng=8, Alloc=1, Async=16)
+      ; Allowed capabilities not denied (in Effect enum order: Io=2, Clock=4, Rng=8, Alloc=1, Async=16, Fs=32, Http=64, Db=128)
       (let cap_flags (load spec_buf 4))
-      (let allow_bits (band (shr_u cap_flags 1) CAP_MASK_6))
-      (let deny_bits (band (shr_u cap_flags 7) CAP_MASK_6))
-      (let eff_allow (band allow_bits (bxor CAP_MASK_6 deny_bits)))
+      (let allow_bits (band (shr_u cap_flags 1) CAP_MASK_8))
+      (let deny_bits (band (shr_u cap_flags 9) CAP_MASK_8))
+      (let eff_allow (band allow_bits (bxor CAP_MASK_8 deny_bits)))
       (if (ne (band eff_allow 2) 0)
         (then
           (set pos (call append_str tmp pos "  import io-write-i64: func(value: s64);\n"))
@@ -709,6 +710,19 @@
           (set pos (call append_str tmp pos "  import fs-read-bytes: func(path: list<u8>) -> list<u8>;\n"))
           (set pos (call append_str tmp pos "  import fs-write-bytes: func(path: list<u8>, data: list<u8>) -> bool;\n"))
           (set pos (call append_str tmp pos "  import fs-delete: func(path: list<u8>) -> bool;\n"))))
+      (if (ne (band eff_allow 64) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: virtualized HTTP client (http) enabled\n"))
+          (set pos (call append_str tmp pos "  import http-get: func(url: list<u8>) -> list<u8>;\n"))
+          (set pos (call append_str tmp pos "  import http-post: func(url: list<u8>, body: list<u8>) -> list<u8>;\n"))
+          (set pos (call append_str tmp pos "  import http-last-status: func() -> s64;\n"))))
+      (if (ne (band eff_allow 128) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: virtualized database (db) enabled\n"))
+          (set pos (call append_str tmp pos "  import db-has: func(key: list<u8>) -> bool;\n"))
+          (set pos (call append_str tmp pos "  import db-get: func(key: list<u8>) -> list<u8>;\n"))
+          (set pos (call append_str tmp pos "  import db-put: func(key: list<u8>, value: list<u8>) -> bool;\n"))
+          (set pos (call append_str tmp pos "  import db-delete: func(key: list<u8>) -> bool;\n"))))
 
       ; Exported functions in declaration order
       (let_mut exp_idx 0)

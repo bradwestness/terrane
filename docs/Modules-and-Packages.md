@@ -112,6 +112,8 @@ Terrane ships its verified `std` meta-plate at `std/` + `specs/std/` (**474/474 
 - **`std/time`** (`Only: clock`): `std/time/clock` (`now_ms`, `elapsed_ms`, `deadline_reached`)
 - **`std/rand`** (`Only: rng`): `std/rand/prng` (`next_i64`, `next_bounded`, `next_range`)
 - **`std/fs`** (`Only: alloc, fs`): `std/fs/file` (`exists`, `read_bytes`, `write_bytes`, `delete`, `read_or_default`, `write_and_verify`, `copy_file`, `append_line` over virtualized `SimFs`)
+- **`std/http`** (`Only: alloc, async, http`): `std/http/client` (`get`, `post`, `last_status`, `is_ok`, `is_retryable`, `get_or_default`, `get_with_retry`, `race_get` over virtualized `SimHttp` with host allowlist confinement and virtual latency racing)
+- **`std/db`** (`Only: alloc, db`): `std/db/store` (`has`, `get`, `put`, `delete`, `get_or_default`, `put_if_absent`, `put_and_verify`, `compare_and_swap` over virtualized `SimDb` with tenant prefix confinement)
 - **`std/sim`** (`Only: alloc, rng`): `std/sim/world` (deterministic discrete-event simulation world)
 
 ---

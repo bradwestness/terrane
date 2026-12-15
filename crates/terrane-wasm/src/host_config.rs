@@ -1,0 +1,202 @@
+//! Configuration, virtualized host response types, execution results, and runtime errors
+//! for the embedded Wasmtime deterministic sandbox.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use thiserror::Error;
+
+/// Runtime errors returned by the embedded Wasmtime host.
+#[derive(Debug, Error)]
+pub enum RuntimeError {
+    /// Wasmtime engine, compilation, instantiation, or trap error.
+    #[error("wasm runtime error: {0}")]
+    Wasmtime(String),
+    /// Requested export function was not found.
+    #[error("exported function '{0}' not found in Wasm module")]
+    MissingExport(String),
+    /// Argument count mismatch when invoking an export.
+    #[error("function '{name}' expects {expected} arg(s), got {actual}")]
+    ArityMismatch {
+        /// Exported function name.
+        name: String,
+        /// Expected parameter count.
+        expected: usize,
+        /// Supplied argument count.
+        actual: usize,
+    },
+}
+
+/// Deterministic mock HTTP response configured for `SimHttp` (`Effect::Http`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimHttpResponse {
+    /// HTTP status code (e.g. `200`, `201`, `404`, `503`).
+    pub status: u16,
+    /// Response body bytes.
+    pub body: Vec<u8>,
+    /// Virtual latency in milliseconds added to the sandbox clock when this route is hit.
+    #[serde(default)]
+    pub latency_ms: i64,
+}
+
+impl SimHttpResponse {
+    /// Creates an HTTP `200 OK` response with zero virtual latency.
+    #[must_use]
+    pub fn ok(body: impl Into<Vec<u8>>) -> Self {
+        Self {
+            status: 200,
+            body: body.into(),
+            latency_ms: 0,
+        }
+    }
+
+    /// Creates a mock HTTP response with a custom status code and zero virtual latency.
+    #[must_use]
+    pub fn with_status(status: u16, body: impl Into<Vec<u8>>) -> Self {
+        Self {
+            status,
+            body: body.into(),
+            latency_ms: 0,
+        }
+    }
+
+    /// Sets the deterministic virtual latency (in ms) for this mock HTTP response.
+    #[must_use]
+    pub const fn with_latency(mut self, latency_ms: i64) -> Self {
+        self.latency_ms = latency_ms;
+        self
+    }
+}
+
+/// Configuration for deterministic Wasm execution and capability sandboxing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct RunConfig {
+    /// Deterministic PRNG seed for `rng.next_i64`.
+    pub seed: u64,
+    /// Starting virtual clock timestamp for `clock.now`.
+    pub start_clock: i64,
+    /// Virtual clock tick increment per `clock.now` call.
+    pub clock_step: i64,
+    /// Maximum Wasm instruction fuel budget before trapping.
+    pub fuel_limit: u64,
+    /// Pre-populated virtual filesystem files (`path -> bytes`) for `Effect::Fs`.
+    #[serde(default)]
+    pub fs_files: BTreeMap<String, Vec<u8>>,
+    /// When `true`, `fs.write_bytes` and `fs.delete` deterministically return `false`.
+    #[serde(default)]
+    pub fs_read_only: bool,
+    /// Maximum byte size permitted for any single `fs.write_bytes` file.
+    #[serde(default = "default_max_payload_bytes")]
+    pub fs_max_file_bytes: usize,
+    /// Deterministic mock HTTP routes keyed by `"GET https://..."`, `"POST https://..."`, or `"https://..."`.
+    #[serde(default)]
+    pub http_routes: BTreeMap<String, SimHttpResponse>,
+    /// Optional scoped host allowlist (lowercase hostnames, e.g. `"api.example.com"`).
+    /// When non-empty, requests to any other host return `403` and increment `http_blocked`.
+    #[serde(default)]
+    pub http_allowed_hosts: BTreeSet<String>,
+    /// When `true`, `http.post` is blocked with HTTP `405`.
+    #[serde(default)]
+    pub http_read_only: bool,
+    /// DST fault injection: when `true`, all HTTP requests fail with `503` and empty body.
+    #[serde(default)]
+    pub http_offline: bool,
+    /// Maximum byte size permitted for any HTTP response body.
+    #[serde(default = "default_max_payload_bytes")]
+    pub http_max_response_bytes: usize,
+    /// Pre-populated virtual database key-value entries (`key -> bytes`) for `Effect::Db`.
+    #[serde(default)]
+    pub db_entries: BTreeMap<String, Vec<u8>>,
+    /// Optional scoped key-prefix allowlist (e.g. `"orders:"`, `"tenant_a/"`).
+    /// When non-empty, operations outside these prefixes are blocked.
+    #[serde(default)]
+    pub db_allowed_prefixes: BTreeSet<String>,
+    /// When `true`, `db.put` and `db.delete` deterministically return `false`.
+    #[serde(default)]
+    pub db_read_only: bool,
+    /// DST fault injection: when `true`, all `SimDb` operations fail deterministically.
+    #[serde(default)]
+    pub db_offline: bool,
+    /// Maximum byte size permitted for any single `db.put` value.
+    #[serde(default = "default_max_payload_bytes")]
+    pub db_max_value_bytes: usize,
+}
+
+const fn default_max_payload_bytes() -> usize {
+    1_048_576
+}
+
+impl Default for RunConfig {
+    fn default() -> Self {
+        Self {
+            seed: 0x5EED_CAFE_1234_5678,
+            start_clock: 1_000,
+            clock_step: 10,
+            fuel_limit: 1_000_000,
+            fs_files: BTreeMap::new(),
+            fs_read_only: false,
+            fs_max_file_bytes: default_max_payload_bytes(),
+            http_routes: BTreeMap::new(),
+            http_allowed_hosts: BTreeSet::new(),
+            http_read_only: false,
+            http_offline: false,
+            http_max_response_bytes: default_max_payload_bytes(),
+            db_entries: BTreeMap::new(),
+            db_allowed_prefixes: BTreeSet::new(),
+            db_read_only: false,
+            db_offline: false,
+            db_max_value_bytes: default_max_payload_bytes(),
+        }
+    }
+}
+
+/// Deterministic execution result and resource profile from running a Terrane Wasm module.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunResult {
+    /// Executed export function name.
+    pub function: String,
+    /// Return value formatted as a string (`None` for `unit`).
+    pub return_value: Option<String>,
+    /// Exact Wasm instructions (fuel) consumed.
+    pub fuel_consumed: u64,
+    /// Captured `io.write_i64` outputs in deterministic order.
+    pub io_log: Vec<i64>,
+    /// Captured UTF-8 text output from `io.write_bytes`.
+    pub stdout: String,
+    /// Number of `clock.now` calls made.
+    pub clock_reads: u64,
+    /// Number of `rng.next_i64` calls made.
+    pub rng_draws: u64,
+    /// Bytes bump-allocated in linear memory arena (0 if no arena used).
+    pub arena_bytes_used: u32,
+    /// Number of losing `(race ...)` branches deterministically cancelled.
+    #[serde(default)]
+    pub async_cancellations: u64,
+    /// Number of `fs.read_bytes` calls executed.
+    #[serde(default)]
+    pub fs_reads: u64,
+    /// Number of successful `fs.write_bytes` / `fs.delete` calls executed.
+    #[serde(default)]
+    pub fs_writes: u64,
+    /// Final deterministic virtual filesystem snapshot after execution.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fs_files: BTreeMap<String, Vec<u8>>,
+    /// Number of `http.get` / `http.post` calls executed.
+    #[serde(default)]
+    pub http_requests: u64,
+    /// Number of HTTP requests blocked by confinement, read-only mode, or DST offline faults.
+    #[serde(default)]
+    pub http_blocked: u64,
+    /// Number of `db.get` calls executed.
+    #[serde(default)]
+    pub db_reads: u64,
+    /// Number of successful `db.put` / `db.delete` calls executed.
+    #[serde(default)]
+    pub db_writes: u64,
+    /// Number of database operations blocked by prefix confinement, read-only mode, or DST faults.
+    #[serde(default)]
+    pub db_blocked: u64,
+    /// Final deterministic virtual database snapshot after execution.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub db_entries: BTreeMap<String, Vec<u8>>,
+}

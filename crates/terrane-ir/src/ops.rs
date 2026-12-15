@@ -27,6 +27,20 @@ pub enum HostOp {
     FsWriteBytes,
     /// Delete a virtual filesystem path, returning `true` if removed. Requires `Effect::Fs`.
     FsDelete,
+    /// Perform a virtualized HTTP GET request, returning response body `bytes`. Requires `Effect::Http`.
+    HttpGet,
+    /// Perform a virtualized HTTP POST request with a `bytes` body, returning response body `bytes`. Requires `Effect::Http`.
+    HttpPost,
+    /// Return the HTTP status code (`i64`) of the most recent `http.get` or `http.post` call. Requires `Effect::Http`.
+    HttpLastStatus,
+    /// Check whether a virtual database key exists. Requires `Effect::Db`.
+    DbHas,
+    /// Read a virtual database value into a linear-memory `bytes` handle. Requires `Effect::Db`.
+    DbGet,
+    /// Write a `bytes` value to a virtual database key, returning `true` on success. Requires `Effect::Db`.
+    DbPut,
+    /// Delete a virtual database key, returning `true` if removed. Requires `Effect::Db`.
+    DbDelete,
 }
 
 impl HostOp {
@@ -39,6 +53,8 @@ impl HostOp {
             Self::RngNextI64 => Effect::Rng,
             Self::AsyncSleepMs | Self::AsyncYield => Effect::Async,
             Self::FsExists | Self::FsReadBytes | Self::FsWriteBytes | Self::FsDelete => Effect::Fs,
+            Self::HttpGet | Self::HttpPost | Self::HttpLastStatus => Effect::Http,
+            Self::DbHas | Self::DbGet | Self::DbPut | Self::DbDelete => Effect::Db,
         }
     }
 
@@ -56,6 +72,13 @@ impl HostOp {
             Self::FsReadBytes => "fs.read_bytes",
             Self::FsWriteBytes => "fs.write_bytes",
             Self::FsDelete => "fs.delete",
+            Self::HttpGet => "http.get",
+            Self::HttpPost => "http.post",
+            Self::HttpLastStatus => "http.last_status",
+            Self::DbHas => "db.has",
+            Self::DbGet => "db.get",
+            Self::DbPut => "db.put",
+            Self::DbDelete => "db.delete",
         }
     }
 
@@ -64,11 +87,16 @@ impl HostOp {
     pub const fn param_types(self) -> &'static [Type] {
         match self {
             Self::IoWriteI64 | Self::AsyncSleepMs => &[Type::I64],
-            Self::IoWriteBytes | Self::FsExists | Self::FsReadBytes | Self::FsDelete => {
-                &[Type::Bytes]
-            }
-            Self::FsWriteBytes => &[Type::Bytes, Type::Bytes],
-            Self::ClockNow | Self::RngNextI64 | Self::AsyncYield => &[],
+            Self::IoWriteBytes
+            | Self::FsExists
+            | Self::FsReadBytes
+            | Self::FsDelete
+            | Self::HttpGet
+            | Self::DbHas
+            | Self::DbGet
+            | Self::DbDelete => &[Type::Bytes],
+            Self::FsWriteBytes | Self::HttpPost | Self::DbPut => &[Type::Bytes, Type::Bytes],
+            Self::ClockNow | Self::RngNextI64 | Self::AsyncYield | Self::HttpLastStatus => &[],
         }
     }
 
@@ -79,9 +107,14 @@ impl HostOp {
             Self::IoWriteI64 | Self::IoWriteBytes | Self::AsyncSleepMs | Self::AsyncYield => {
                 Type::Unit
             }
-            Self::ClockNow | Self::RngNextI64 => Type::I64,
-            Self::FsExists | Self::FsWriteBytes | Self::FsDelete => Type::Bool,
-            Self::FsReadBytes => Type::Bytes,
+            Self::ClockNow | Self::RngNextI64 | Self::HttpLastStatus => Type::I64,
+            Self::FsExists
+            | Self::FsWriteBytes
+            | Self::FsDelete
+            | Self::DbHas
+            | Self::DbPut
+            | Self::DbDelete => Type::Bool,
+            Self::FsReadBytes | Self::HttpGet | Self::HttpPost | Self::DbGet => Type::Bytes,
         }
     }
 }

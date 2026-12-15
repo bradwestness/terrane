@@ -152,7 +152,7 @@
   (fn effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 32)))
+    (ens (and (ge result 0) (le result 128)))
     (ret i64)
     (body
       (if (and (eq length 2) (eq h 92357207)) (then (ret 1)))
@@ -161,12 +161,14 @@
       (if (and (eq length 5) (eq h 207625044966224)) (then (ret 8)))
       (if (and (eq length 5) (eq h 207625060925823)) (then (ret 16)))
       (if (and (eq length 2) (eq h 92356818)) (then (ret 32)))
+      (if (and (eq length 4) (eq h 1584939882349)) (then (ret 64)))
+      (if (and (eq length 2) (eq h 92356539)) (then (ret 128)))
       (ret 0)))
 
   (fn host_op_effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 32)))
+    (ens (and (ge result 0) (le result 128)))
     (ret i64)
     (body
       (if (and (eq length 12) (eq h 5215548067070484)) (then (ret 1)))
@@ -185,6 +187,13 @@
       (if (and (eq length 13) (eq h 6857210659032054)) (then (ret 32)))
       (if (and (eq length 14) (eq h 2937490396805435)) (then (ret 32)))
       (if (and (eq length 9) (eq h 3674306156895383)) (then (ret 32)))
+      (if (and (eq length 8) (eq h 2597561702041113)) (then (ret 64)))
+      (if (and (eq length 9) (eq h 7014210562373513)) (then (ret 64)))
+      (if (and (eq length 16) (eq h 7541875047289818)) (then (ret 64)))
+      (if (and (eq length 6) (eq h 177395780320195)) (then (ret 128)))
+      (if (and (eq length 6) (eq h 177395780303559)) (then (ret 128)))
+      (if (and (eq length 6) (eq h 177395780460104)) (then (ret 128)))
+      (if (and (eq length 9) (eq h 8110018996129946)) (then (ret 128)))
       (ret 0)))
 
   ; Maps a host op to its return type ID (2=i64, 4=bool, 5=unit, 7=bytes).
@@ -203,6 +212,13 @@
       (if (and (eq length 13) (eq h 6857210659032054)) (then (ret 7)))
       (if (and (eq length 14) (eq h 2937490396805435)) (then (ret 4)))
       (if (and (eq length 9) (eq h 3674306156895383)) (then (ret 4)))
+      (if (and (eq length 8) (eq h 2597561702041113)) (then (ret 7)))
+      (if (and (eq length 9) (eq h 7014210562373513)) (then (ret 7)))
+      (if (and (eq length 16) (eq h 7541875047289818)) (then (ret 2)))
+      (if (and (eq length 6) (eq h 177395780320195)) (then (ret 4)))
+      (if (and (eq length 6) (eq h 177395780303559)) (then (ret 7)))
+      (if (and (eq length 6) (eq h 177395780460104)) (then (ret 4)))
+      (if (and (eq length 9) (eq h 8110018996129946)) (then (ret 4)))
       (ret 0)))
 
   (fn is_struct_type_name

@@ -53,6 +53,7 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Permissions\n- Only: lasers\n" | ERR_BAD_PERMISSION |
 | "# a\n## Permissions\n- Only: alloc, async\n" | STATUS_OK |
 | "# a\n## Permissions\n- Only: alloc, fs\n" | STATUS_OK |
+| "# a\n## Permissions\n- Only: alloc, http, db\n" | STATUS_OK |
 | "# a\n## Limits\n- Frobs: <= 5\n" | ERR_BAD_LIMIT |
 | "# a\n### Examples\n" | ERR_BAD_SUBSECTION |
 | "# a\n## Topology\n```mermaid\nflowchart LR\n  a -->|none| b\n```\n" | STATUS_OK |

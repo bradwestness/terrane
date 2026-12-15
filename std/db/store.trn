@@ -1,0 +1,83 @@
+; Tier 2 standard library (`std/db/store`): capability-confined virtual database primitives
+; backed by deterministic `SimDb` (`env.db.*`) and pure `std/core/slice::bytes_eq`.
+(module std/db/store
+  ; Returns true iff `key` exists in the scoped virtual database.
+  (fn has
+    (params (ref key bytes))
+    (eff db)
+    (ret bool)
+    (body
+      (ret (host db.has key))))
+
+  ; Reads the value stored at `key` (empty slice if missing, invalid, or blocked).
+  (fn get
+    (params (ref key bytes))
+    (eff db)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (ret (host db.get key))))
+
+  ; Stores `val` at `key`, returning true on success.
+  (fn put
+    (params (ref key bytes) (ref val bytes))
+    (eff db)
+    (ret bool)
+    (body
+      (ret (host db.put key val))))
+
+  ; Deletes `key`, returning true iff a record existed and was removed.
+  (fn delete
+    (params (ref key bytes))
+    (eff db)
+    (ret bool)
+    (body
+      (ret (host db.delete key))))
+
+  ; Returns the value stored at `key` when present, otherwise copies and returns `fallback`.
+  (fn get_or_default
+    (params (ref key bytes) (ref fallback bytes))
+    (eff alloc db)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (host db.has key)
+        (then (ret (host db.get key))))
+      (let flen (len fallback))
+      (let out (alloc_bytes flen))
+      (copy_bytes out 0 fallback 0 flen)
+      (ret out)))
+
+  ; Inserts `key -> val` only if `key` is currently absent.
+  (fn put_if_absent
+    (params (ref key bytes) (ref val bytes))
+    (eff db)
+    (ret bool)
+    (body
+      (if (host db.has key)
+        (then (ret false)))
+      (ret (host db.put key val))))
+
+  ; Writes `key -> val`, reads it back, and verifies exact byte-for-byte equality.
+  (fn put_and_verify
+    (params (ref key bytes) (ref val bytes))
+    (eff db)
+    (ret bool)
+    (body
+      (if (not (host db.put key val))
+        (then (ret false)))
+      (let back (host db.get key))
+      (ret (call std/core/slice::bytes_eq val back))))
+
+  ; Updates `key` to `next_val` iff `key` exists and its current value equals `expected`.
+  (fn compare_and_swap
+    (params (ref key bytes) (ref expected bytes) (ref next_val bytes))
+    (eff db)
+    (ret bool)
+    (body
+      (if (not (host db.has key))
+        (then (ret false)))
+      (let cur (host db.get key))
+      (if (not (call std/core/slice::bytes_eq cur expected))
+        (then (ret false)))
+      (ret (host db.put key next_val)))))
