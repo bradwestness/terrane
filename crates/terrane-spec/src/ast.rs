@@ -265,6 +265,67 @@ pub struct SequenceScenario {
     pub steps: Vec<SequenceStep>,
 }
 
+/// Input domain generator for a structured `### Fuzz` or `### Property` variable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FuzzGen {
+    /// Signed integer in inclusive range `[lo, hi]`.
+    IntRange {
+        /// Inclusive lower bound.
+        lo: i64,
+        /// Inclusive upper bound.
+        hi: i64,
+    },
+    /// Arbitrary `bytes` slice with length in `[min_len, max_len]` (edge corpus + mutations).
+    Bytes {
+        /// Minimum byte length.
+        min_len: usize,
+        /// Maximum byte length.
+        max_len: usize,
+    },
+    /// Printable ASCII `bytes` (`0x20..=0x7E`) with length in `[min_len, max_len]`.
+    Ascii {
+        /// Minimum byte length.
+        min_len: usize,
+        /// Maximum byte length.
+        max_len: usize,
+    },
+    /// `buf` (`i64` slice) with length in `[min_len, max_len]` and elements in `[elem_lo, elem_hi]`.
+    Buf {
+        /// Minimum element count.
+        min_len: usize,
+        /// Maximum element count.
+        max_len: usize,
+        /// Inclusive minimum element value.
+        elem_lo: i64,
+        /// Inclusive maximum element value.
+        elem_hi: i64,
+    },
+}
+
+/// Named fuzz/property generator binding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FuzzVar {
+    /// Quantified variable name.
+    pub name: String,
+    /// Input generator domain.
+    pub generator: FuzzGen,
+}
+
+/// Structured algebraic, round-trip, or differential property (`#### Property` / `#### Fuzz`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AlgebraicPropertyScenario {
+    /// Number of deterministic seeded runs.
+    pub seeds: u32,
+    /// Quantified variable generators (`int`, `bytes`, `ascii`, `buf`).
+    pub vars: Vec<FuzzVar>,
+    /// Left-hand expression (may compose exported Wasm function calls).
+    pub lhs: Expr,
+    /// Comparison operator (`==`, `!=`, `<`, `<=`, `>`, `>=`).
+    pub op: SimulateOp,
+    /// Right-hand expression (may compose exported Wasm function calls).
+    pub rhs: Expr,
+}
+
 /// Executable acceptance check inside a `scenarios { ... }` block or Markdown table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Scenario {
@@ -289,4 +350,6 @@ pub enum Scenario {
     Simulate(SimulateScenario),
     /// Quantified seeded property: `property(seeds: N) forall x in lo..=hi { f(...) == expr }`.
     Property(PropertyScenario),
+    /// Structured `bytes`/`ascii`/`buf`/multi-var algebraic, round-trip, or differential property.
+    AlgebraicProperty(AlgebraicPropertyScenario),
 }

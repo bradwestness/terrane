@@ -1096,7 +1096,7 @@
           (store st ST_SIM_SEEDS n)
           (store st ST_SIM_START 1)
           (ret STATUS_OK)))
-      (if (call slice_starts_ci src a b "fuzz")
+      (if (or (call slice_starts_ci src a b "fuzz") (call slice_starts_ci src a b "property"))
         (then
           (let n (call parse_heading_count src a b))
           (if (lt n 0) (then (ret (call fail_at out ERR_BAD_FUZZ line_no))))

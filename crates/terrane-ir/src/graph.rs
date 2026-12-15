@@ -389,6 +389,11 @@ fn collect_expr_callees(expr: &Expr, out: &mut BTreeSet<String>) {
             collect_expr_callees(then_val, out);
             collect_expr_callees(else_val, out);
         }
+        Expr::ForAll { lo, hi, body, .. } => {
+            collect_expr_callees(lo, out);
+            collect_expr_callees(hi, out);
+            collect_expr_callees(body, out);
+        }
         Expr::Host { args, .. } | Expr::NewStruct { args, .. } | Expr::MakeEnum { args, .. } => {
             for a in args {
                 collect_expr_callees(a, out);

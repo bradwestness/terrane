@@ -6,20 +6,19 @@
 //! typed scenario tables, `### Case` fixtures, Mermaid diagrams, `### Simulate`, and `### Fuzz`.
 
 use crate::ast::{
-    Budget, CapabilityPolicy, DepSpec, ExportSpec, ParamSpec, PropertyScenario, Scenario, Spec,
-    TopologyDiagram, TopologyEdge,
+    Budget, CapabilityPolicy, DepSpec, ExportSpec, ParamSpec, Scenario, Spec, TopologyDiagram,
+    TopologyEdge,
 };
 use crate::markdown_cases::{CaseBuilder, parse_const_bullet, resolve_spec_constants};
 use crate::markdown_helpers::{md_err, parse_contract_bullet, parse_md_type};
 use crate::markdown_mermaid::{StateMachineBuilder, hydrate_sequences};
-use crate::markdown_scenarios::{
-    is_table_separator, parse_fuzz_bullet, parse_fuzz_heading, parse_table_header, parse_table_row,
-};
+use crate::markdown_scenarios::{is_table_separator, parse_table_header, parse_table_row};
 use crate::markdown_state::{
     ExportSub, Section, is_sequence_heading, looks_like_export_sub, strip_bullet,
 };
 use crate::parser::SpecParseError;
 use crate::policy::mask_to_effects;
+use crate::property_parse::{parse_property_bullet, parse_property_heading};
 use crate::simulate::{parse_simulate_bullet, parse_simulate_heading};
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_wasm::{
@@ -332,13 +331,15 @@ impl MdParser<'_> {
             ExportSub::Sequence
         } else if heading.to_ascii_lowercase().starts_with("simulate") {
             ExportSub::Simulate(parse_simulate_heading(heading, line_no, &self.constants)?)
-        } else if heading.to_ascii_lowercase().starts_with("fuzz") {
-            ExportSub::Fuzz(parse_fuzz_heading(heading, line_no, &self.constants)?)
+        } else if heading.to_ascii_lowercase().starts_with("fuzz")
+            || heading.to_ascii_lowercase().starts_with("property")
+        {
+            ExportSub::Fuzz(parse_property_heading(heading, line_no, &self.constants)?)
         } else {
             return Err(md_err(
                 line_no,
                 format!(
-                    "unknown subsection '{hashes} {heading}'; expected '{hashes} Examples', '{hashes} Case', '{hashes} State Machine', '{hashes} Sequence', '{hashes} Simulate (...)', or '{hashes} Fuzz (...)'"
+                    "unknown subsection '{hashes} {heading}'; expected '{hashes} Examples', '{hashes} Case', '{hashes} State Machine', '{hashes} Sequence', '{hashes} Simulate (...)', '{hashes} Fuzz (...)', or '{hashes} Property (...)'"
                 ),
             ));
         };
@@ -436,9 +437,8 @@ impl MdParser<'_> {
             }
             ExportSub::Fuzz(fuzz) => {
                 if let Some(bullet) = strip_bullet(line) {
-                    let prop: PropertyScenario =
-                        parse_fuzz_bullet(bullet, line_no, fuzz, &exp.name)?;
-                    self.scenarios.push(Scenario::Property(prop));
+                    let sc = parse_property_bullet(bullet, line_no, fuzz, &exp.name)?;
+                    self.scenarios.push(sc);
                 }
                 Ok(())
             }

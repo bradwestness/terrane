@@ -20,7 +20,7 @@ End-to-end verification, WIT export, and compilation orchestrator composing the 
 - `CAP_ALLOC_ONLY = 66846723`
 
 ## Limits
-- Wasm size: <= 20 KB
+- Wasm size: <= 22 KB
 - Memory: <= 256 KB
 - Fuel: <= 25,000
 
@@ -144,3 +144,6 @@ Lexes and parses a `.trn.md` inline contract or property expression into a canon
 | "is(res, Ok) && tag(res) == 0" | "(and (is res Ok) (eq (tag res) 0))" |
 | "clamp(x, 0, 1_000)" | "(call clamp x 0 1000)" |
 | "a.b.c" | "(get (get a b) c)" |
+| "load(arr, i) >= 0" | "(ge (load arr i) 0)" |
+| "load_u8(buf, i) == 65" | "(eq (load_u8 buf i) 65)" |
+| "forall(i, 0, len(arr), load(arr, i) == 0)" | "(forall i 0 (len arr) (eq (load arr i) 0))" |

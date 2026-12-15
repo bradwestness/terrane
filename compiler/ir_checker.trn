@@ -819,6 +819,37 @@
           (let _dh (call record_diag out 10 hmeta hspan))
           (ret 0)))
 
+      ; (forall var lo hi body) -> contract-only quantified slice predicate (bool)
+      (if (and (eq flen 6) (eq fh 177476920549965) (ge a1 0) (lt a1 node_count))
+        (then
+          (if (eq (load st 13) 0)
+            (then (let _do (call record_diag out 13 fm 0))))
+          (let lo_id (load ast (add 7 (mul a1 4))))
+          (if (and (ge lo_id 0) (lt lo_id node_count))
+            (then
+              (let hi_id (load ast (add 7 (mul lo_id 4))))
+              (if (and (ge hi_id 0) (lt hi_id node_count))
+                (then
+                  (let body_id (load ast (add 7 (mul hi_id 4))))
+                  (let lt1 (call check_expr src ast node_count st out lo_id))
+                  (if (and (gt lt1 0) (ne lt1 1) (ne lt1 2))
+                    (then (let _d1 (call record_diag out 12 fm 0))))
+                  (let ht1 (call check_expr src ast node_count st out hi_id))
+                  (if (and (gt ht1 0) (ne ht1 1) (ne ht1 2))
+                    (then (let _d2 (call record_diag out 12 fm 0))))
+                  (if (and (ge body_id 0) (lt body_id node_count))
+                    (then
+                      (let vspan (load ast (add 5 (mul a1 4))))
+                      (let vlen (band vspan MASK_U32))
+                      (let vh (call hash_slice src (shr_u vspan 32) vlen))
+                      (let saved_env (load st 7))
+                      (let _ep (call env_push st vh vlen 2 0))
+                      (let bt (call check_expr src ast node_count st out body_id))
+                      (store st 7 saved_env)
+                      (if (and (gt bt 0) (ne bt 4))
+                        (then (let _d3 (call record_diag out 12 fm 0))))))))))
+          (ret 4)))
+
       ; (neg x) / (bnot x) / (not x)
       (if (and (eq flen 3) (eq fh 12098878715) (ge a1 0) (lt a1 node_count))
         (then

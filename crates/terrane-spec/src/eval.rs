@@ -84,6 +84,16 @@ pub(crate) fn subst_vars(expr: &Expr, renames: &BTreeMap<String, String>) -> Exp
         Expr::EnumTag { target } => Expr::EnumTag {
             target: Box::new(subst_vars(target, renames)),
         },
+        Expr::ForAll { var, lo, hi, body } => {
+            let mut inner = renames.clone();
+            inner.remove(var.as_str());
+            Expr::ForAll {
+                var: var.clone(),
+                lo: Box::new(subst_vars(lo, renames)),
+                hi: Box::new(subst_vars(hi, renames)),
+                body: Box::new(subst_vars(body, &inner)),
+            }
+        }
         literal => literal.clone(),
     }
 }

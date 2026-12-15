@@ -126,6 +126,20 @@ fn parse_list_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
         }
         "not" => parse_unary(UnOp::Not, items, span),
         "neg" => parse_unary(UnOp::Neg, items, span),
+        "forall" => {
+            if items.len() != 5 {
+                return Err(syntax_err(
+                    span,
+                    "(forall <var> <lo> <hi> <body>) expects 4 args",
+                ));
+            }
+            Ok(Expr::ForAll {
+                var: expect_ident(&items[1], "forall bound variable")?.to_owned(),
+                lo: Box::new(parse_expr(&items[2])?),
+                hi: Box::new(parse_expr(&items[3])?),
+                body: Box::new(parse_expr(&items[4])?),
+            })
+        }
         "and" => parse_variadic_binop(BinOp::And, items, span),
         "or" => parse_variadic_binop(BinOp::Or, items, span),
         "select" => {

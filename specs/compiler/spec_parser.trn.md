@@ -65,6 +65,7 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Topology\n```mermaid\nflowchart LR\n  a -->|none| b\n```\n" | STATUS_OK |
 | "# a\n## Sequence: demo\n```mermaid\nsequenceDiagram\n  C->>S: f()\n  S-->>C: 0\n```\n" | STATUS_OK |
 | "# a\n## Functions\n### `f(x: int) -> int`\n- Param `x`: n\n#### Examples\n" | STATUS_OK |
+| "# a\n## Functions\n### `f(s: bytes) -> bytes`\n#### Property (20 runs, `s`: bytes len `0..=32`)\n- `f(f(s))` == `s`\n" | STATUS_OK |
 | "# a\n## Permissions\n- Only: alloc\n- Allow: io\n" | ERR_BAD_PERMISSION |
 | "# a\n## Limits\n- Memory: <= 5000000000 B\n" | ERR_BAD_LIMIT |
 | "# a\n## `f(result: int) -> int`\n" | ERR_BAD_EXPORT |
