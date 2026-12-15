@@ -1,18 +1,17 @@
-//! Spec-authoritative export signature validation and contract overlay (`req`/`ens`)
-//! preventing implementations from weakening or omitting `.trn.md` contracts.
+//! Spec-authoritative export signature validation and contract overlay (`req`/`ens`),
+//! backed exclusively by `compiler/bootstrap/spec_verify.wasm::overlay_spec_contracts`
+//! and `compiler/bootstrap/ir_checker.wasm`.
 
-use crate::ast::{ExportSpec, Spec};
-use crate::eval::subst_vars;
+use crate::ast::Spec;
 use crate::verify::VerifyFailure;
-use std::collections::{BTreeMap, BTreeSet};
-use terrane_ir::Module;
-use terrane_wasm::check_module_self_hosted;
+use terrane_ir::{Module, format_expr, format_module};
+use terrane_wasm::{check_source_self_hosted, overlay_spec_contracts_self_hosted};
 
-pub(crate) fn check_contracted_module(
-    contracted: &Module,
+pub(crate) fn check_contracted_source(
+    contracted_src: &str,
     failures: &mut Vec<VerifyFailure>,
 ) -> bool {
-    match check_module_self_hosted(contracted) {
+    match check_source_self_hosted(contracted_src) {
         Ok(check) if check.ok => true,
         Ok(check) => {
             for d in check.diagnostics {
@@ -42,123 +41,67 @@ pub(crate) fn overlay_spec_contracts(
     spec: &Spec,
     module: &Module,
     failures: &mut Vec<VerifyFailure>,
-) -> Option<Module> {
-    let mut cloned = module.clone();
-    let mut missing_or_mismatched = false;
-    let mut seen_exports = BTreeSet::new();
-
-    for exp in &spec.exports {
-        if !seen_exports.insert(exp.name.as_str()) {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!("duplicate export specification for function '{}'", exp.name),
-                witness: None,
-            });
-            missing_or_mismatched = true;
-            continue;
-        }
-        let Some(func) = cloned.functions.iter_mut().find(|f| f.name == exp.name) else {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!("missing required exported function '{}'", exp.name),
-                witness: None,
-            });
-            missing_or_mismatched = true;
-            continue;
-        };
-        if !matches_signature(exp, func, failures) {
-            missing_or_mismatched = true;
-            continue;
-        }
-        let mut renames = BTreeMap::new();
-        for (sp, mp) in exp.params.iter().zip(func.params.iter()) {
-            if sp.name != mp.name {
-                renames.insert(sp.name.clone(), mp.name.clone());
+) -> Option<String> {
+    let mod_src = format_module(module);
+    let exports_tlv = encode_exports_tlv(spec);
+    match overlay_spec_contracts_self_hosted(&mod_src, &exports_tlv) {
+        Ok(Ok(contracted_src)) => Some(contracted_src),
+        Ok(Err(msgs)) => {
+            for message in msgs {
+                failures.push(VerifyFailure {
+                    stage: "exports".to_owned(),
+                    message,
+                    witness: None,
+                });
             }
+            None
         }
-        func.requires = exp
-            .requires
-            .iter()
-            .map(|e| subst_vars(e, &renames))
-            .collect();
-        func.ensures = exp
-            .ensures
-            .iter()
-            .map(|e| subst_vars(e, &renames))
-            .collect();
-    }
-
-    if missing_or_mismatched {
-        None
-    } else {
-        Some(cloned)
+        Err(e) => {
+            failures.push(VerifyFailure {
+                stage: "exports".to_owned(),
+                message: format!("self-hosted contract overlay failed: {e}"),
+                witness: None,
+            });
+            None
+        }
     }
 }
 
-fn matches_signature(
-    exp: &ExportSpec,
-    func: &terrane_ir::Function,
-    failures: &mut Vec<VerifyFailure>,
-) -> bool {
-    let mut ok = true;
-    if func.params.len() != exp.params.len() {
-        failures.push(VerifyFailure {
-            stage: "exports".to_owned(),
-            message: format!(
-                "export '{}' expects {} param(s), implementation has {}",
-                exp.name,
-                exp.params.len(),
-                func.params.len()
-            ),
-            witness: None,
-        });
-        return false;
-    }
-    for (idx, (sp, mp)) in exp.params.iter().zip(func.params.iter()).enumerate() {
-        if sp.name == "result" {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!(
-                    "export '{}' param #{idx} cannot use reserved name 'result'",
-                    exp.name
-                ),
-                witness: None,
-            });
-            ok = false;
+fn push_u16_str(buf: &mut Vec<u8>, s: &str) {
+    let len = u16::try_from(s.len()).unwrap_or(u16::MAX);
+    buf.extend_from_slice(&len.to_le_bytes());
+    buf.extend_from_slice(&s.as_bytes()[..usize::from(len)]);
+}
+
+fn push_u32_str(buf: &mut Vec<u8>, s: &str) {
+    let len = u32::try_from(s.len()).unwrap_or(u32::MAX);
+    buf.extend_from_slice(&len.to_le_bytes());
+    buf.extend_from_slice(&s.as_bytes()[..len as usize]);
+}
+
+fn encode_exports_tlv(spec: &Spec) -> Vec<u8> {
+    let mut out = Vec::with_capacity(256 + spec.exports.len() * 128);
+    let ecnt = u32::try_from(spec.exports.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&ecnt.to_le_bytes());
+    for exp in &spec.exports {
+        push_u16_str(&mut out, &exp.name);
+        push_u16_str(&mut out, &exp.ret.to_string());
+        let pcnt = u16::try_from(exp.params.len()).unwrap_or(u16::MAX);
+        out.extend_from_slice(&pcnt.to_le_bytes());
+        for p in &exp.params {
+            push_u16_str(&mut out, &p.name);
+            push_u16_str(&mut out, &p.ty.to_string());
         }
-        if mp.name == "result" {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!(
-                    "export '{}' implementation param #{idx} cannot use reserved name 'result'",
-                    exp.name
-                ),
-                witness: None,
-            });
-            ok = false;
+        let rcnt = u16::try_from(exp.requires.len()).unwrap_or(u16::MAX);
+        out.extend_from_slice(&rcnt.to_le_bytes());
+        for req in &exp.requires {
+            push_u32_str(&mut out, &format_expr(req));
         }
-        if sp.ty != mp.ty {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!(
-                    "export '{}' param #{idx} ('{}') expects type '{}', implementation has '{}'",
-                    exp.name, sp.name, sp.ty, mp.ty
-                ),
-                witness: None,
-            });
-            ok = false;
+        let ens_count = u16::try_from(exp.ensures.len()).unwrap_or(u16::MAX);
+        out.extend_from_slice(&ens_count.to_le_bytes());
+        for ens in &exp.ensures {
+            push_u32_str(&mut out, &format_expr(ens));
         }
     }
-    if func.ret != exp.ret {
-        failures.push(VerifyFailure {
-            stage: "exports".to_owned(),
-            message: format!(
-                "export '{}' expects return type '{}', implementation has '{}'",
-                exp.name, exp.ret, func.ret
-            ),
-            witness: None,
-        });
-        ok = false;
-    }
-    ok
+    out
 }
