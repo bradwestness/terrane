@@ -8,7 +8,7 @@ use crate::expr_parser::parse_inline_expr;
 use crate::markdown_helpers::{extract_code_or_rest, md_err};
 use crate::parser::SpecParseError;
 use std::collections::BTreeMap;
-use terrane_ir::Expr;
+use terrane_ir::SExpr;
 use terrane_wasm::{
     SelfHostFuzzGen, TypedVal, parse_property_heading_self_hosted,
     split_property_bullet_self_hosted,
@@ -110,8 +110,10 @@ pub(crate) fn parse_property_bullet(
         && hdr.vars.len() == 1
         && let FuzzGen::IntRange { lo, hi } = hdr.vars[0].generator
         && op == SimulateOp::Eq
-        && let Expr::Call { callee, args } = &lhs
-        && callee == expected_callee
+        && let SExpr::List(items, _) = &lhs
+        && items.len() >= 2
+        && items[0].as_atom() == Some("call")
+        && items[1].as_atom() == Some(expected_callee)
         && !expr_has_call(&rhs, None)
     {
         return Ok(Scenario::Property(PropertyScenario {
@@ -119,8 +121,8 @@ pub(crate) fn parse_property_bullet(
             var: hdr.vars[0].name.clone(),
             lo,
             hi,
-            callee: callee.clone(),
-            args: args.clone(),
+            callee: expected_callee.to_owned(),
+            args: items[2..].to_vec(),
             expected: rhs,
         }));
     }
@@ -134,34 +136,18 @@ pub(crate) fn parse_property_bullet(
     }))
 }
 
-fn expr_has_call(expr: &Expr, target: Option<&str>) -> bool {
-    match expr {
-        Expr::Call { callee, args } => {
-            target.is_none_or(|t| callee == t) || args.iter().any(|a| expr_has_call(a, target))
-        }
-        Expr::Unary { arg, .. }
-        | Expr::BufLen { buf: arg }
-        | Expr::GetField { target: arg, .. }
-        | Expr::IsVariant { target: arg, .. }
-        | Expr::EnumTag { target: arg } => expr_has_call(arg, target),
-        Expr::Binary { lhs, rhs, .. }
-        | Expr::Load {
-            buf: lhs,
-            index: rhs,
-        }
-        | Expr::LoadU8 {
-            buf: lhs,
-            index: rhs,
-        } => expr_has_call(lhs, target) || expr_has_call(rhs, target),
-        Expr::Select {
-            cond,
-            then_val,
-            else_val,
-        } => {
-            expr_has_call(cond, target)
-                || expr_has_call(then_val, target)
-                || expr_has_call(else_val, target)
-        }
-        _ => false,
+fn expr_has_call(expr: &SExpr, target: Option<&str>) -> bool {
+    let SExpr::List(items, _) = expr else {
+        return false;
+    };
+    let Some(head) = items.first().and_then(SExpr::as_atom) else {
+        return false;
+    };
+    if head == "call" && items.len() >= 2 {
+        let callee_matches = items[1]
+            .as_atom()
+            .is_some_and(|c| target.is_none_or(|t| c == t));
+        return callee_matches || items[2..].iter().any(|a| expr_has_call(a, target));
     }
+    items[1..].iter().any(|a| expr_has_call(a, target))
 }

@@ -233,7 +233,7 @@ fn rewrite_and_prepare_member(ns: &str, member: &PlateMember) -> Result<Rewritte
     for func in &mut rewritten_mod.functions {
         let raw_name = func.name.clone();
         overlay_dep_spec_contracts(member, &raw_name, func);
-        func.name = format!("{ns}::{raw_name}");
+        func.set_name(format!("{ns}::{raw_name}"));
     }
     let pairs = collect_module_callees_self_hosted(&format_module(&rewritten_mod))
         .map_err(|e| format!("self-hosted plate_linker.wasm callee collection failed: {e}"))?;
@@ -488,11 +488,8 @@ fn format_effects(set: &BTreeSet<Effect>) -> String {
 
 fn overlay_dep_spec_contracts(member: &PlateMember, fname: &str, func: &mut Function) {
     if let Some(exp) = member.spec.exports.iter().find(|e| e.name == fname) {
-        if !exp.requires.is_empty() {
-            func.requires.clone_from(&exp.requires);
-        }
-        if !exp.ensures.is_empty() {
-            func.ensures.clone_from(&exp.ensures);
-        }
+        let reqs = (!exp.requires.is_empty()).then_some(exp.requires.as_slice());
+        let ens = (!exp.ensures.is_empty()).then_some(exp.ensures.as_slice());
+        func.replace_contracts(reqs, ens);
     }
 }
