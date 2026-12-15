@@ -65,7 +65,7 @@ Deno.test("self-hosted sexpr_lexer.wasm + sexpr_parser.wasm parse sexpr_parser.t
   assertEquals(parseOut.exprs.length, 1, "one top-level module form");
   assertEquals(
     parseOut.nodeCount,
-    698,
+    747,
     "exact AST node count matches Stage-0 Rust",
   );
 

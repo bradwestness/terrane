@@ -213,6 +213,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (let b (load_u8 src i))
         (if (gt b CH_SPACE) (then (break)))
@@ -232,6 +233,7 @@
       (let_mut i e)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub i s))
         (gt i s)
         (let b (load_u8 src (sub i 1)))
         (if (gt b CH_SPACE) (then (break)))
@@ -251,6 +253,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (let b (load_u8 src i))
         (if (or (eq b CH_BACKTICK) (or (eq b CH_SPACE) (or (eq b CH_TAB) (or (eq b CH_CR) (eq b CH_LF)))))
@@ -269,6 +272,7 @@
       (let_mut i e)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub i s))
         (gt i s)
         (let b (load_u8 src (sub i 1)))
         (if (or (eq b CH_BACKTICK) (or (eq b CH_SPACE) (or (eq b CH_TAB) (or (eq b CH_CR) (eq b CH_LF)))))
@@ -287,6 +291,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (let b (load_u8 src i))
         (if (or (eq b CH_DQUOTE) (or (eq b CH_BACKTICK) (or (eq b CH_SPACE) (or (eq b CH_TAB) (or (eq b CH_CR) (eq b CH_LF))))))
@@ -305,6 +310,7 @@
       (let_mut i e)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub i s))
         (gt i s)
         (let b (load_u8 src (sub i 1)))
         (if (or (eq b CH_DQUOTE) (or (eq b CH_BACKTICK) (or (eq b CH_SPACE) (or (eq b CH_TAB) (or (eq b CH_CR) (eq b CH_LF))))))
@@ -324,6 +330,7 @@
       (let_mut i s)
       (while
         (inv (and (ge seg_s s) (le seg_s i) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (if (eq (load_u8 src i) CH_COMMA)
           (then
@@ -356,6 +363,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i llen)))
+        (decreases (sub llen i))
         (lt i llen)
         (let ca (load_u8 src (add s i)))
         (let cb (load_u8 lit i))
@@ -380,6 +388,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i plen) (le (add s plen) e)))
+        (decreases (sub plen i))
         (lt i plen)
         (let ca (load_u8 src (add s i)))
         (let cb (load_u8 pfx i))
@@ -402,6 +411,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (if (eq (load_u8 src i) ch) (then (ret i)))
         (set i (add i 1)))
@@ -418,6 +428,7 @@
       (let_mut i e)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub i s))
         (gt i s)
         (set i (sub i 1))
         (if (eq (load_u8 src i) ch) (then (ret i))))
@@ -434,6 +445,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (le (add i 3) e)
         (if (and (eq (load_u8 src i) CH_MINUS)
                  (and (eq (load_u8 src (add i 1)) CH_MINUS)
@@ -453,6 +465,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (le (add i 2) e)
         (if (and (eq (load_u8 src i) CH_MINUS) (eq (load_u8 src (add i 1)) CH_GT))
           (then (ret i)))
@@ -474,6 +487,7 @@
       (let_mut i (add s 1))
       (while
         (inv (and (ge i (add s 1)) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (let c (load_u8 src i))
         (let ok (or (and (ge c CH_UPPER_A) (le c CH_UPPER_Z))
@@ -495,6 +509,7 @@
       (let_mut i s)
       (while
         (inv (and (ge seg_s s) (le seg_s i) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (if (eq (load_u8 src i) CH_SLASH)
           (then
@@ -523,6 +538,7 @@
       (let_mut digits 0)
       (while
         (inv (and (ge i s0) (le i e0) (ge acc 0) (ge digits 0)))
+        (decreases (sub e0 i))
         (lt i e0)
         (let b (load_u8 src i))
         (if (and (ge b CH_ZERO) (le b CH_NINE))
@@ -588,6 +604,7 @@
       (let_mut i a)
       (while
         (inv (and (ge seg_s a) (le seg_s i) (le i b)))
+        (decreases (sub b i))
         (lt i b)
         (if (eq (load_u8 src i) CH_COMMA)
           (then
@@ -660,6 +677,7 @@
       (let_mut i a)
       (while
         (inv (and (ge i a) (le i b) (ge cols 1)))
+        (decreases (sub b i))
         (lt i b)
         (let ch (load_u8 src i))
         (if in_str
@@ -688,6 +706,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (let ch (load_u8 src i))
         (if (eq ch CH_MINUS)
@@ -824,6 +843,7 @@
           (let_mut done false)
           (while
             (inv (and (ge seg_s inner_s) (le seg_s i) (le i inner_e)))
+            (decreases (sub inner_e i))
             (and (not done) (lt i inner_e))
             (if (eq (load_u8 src i) CH_COMMA)
               (then
@@ -928,6 +948,7 @@
           (let_mut i p_s)
           (while
             (inv (and (ge seg_s p_s) (le seg_s i) (le i p_e) (ge param_cnt 0)))
+            (decreases (sub p_e i))
             (lt i p_e)
             (if (eq (load_u8 src i) CH_COMMA)
               (then
@@ -1048,6 +1069,7 @@
       (let_mut digs 0)
       (while
         (inv (and (ge i i0) (le i rp) (ge acc 0) (ge digs 0)))
+        (decreases (sub rp i))
         (lt i rp)
         (let ch (load_u8 src i))
         (if (and (ge ch CH_ZERO) (le ch CH_NINE))
@@ -1325,6 +1347,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n1)))
+        (decreases (sub n1 i))
         (lt i n1)
         (if (ne (load_u8 src (add s1 i)) (load_u8 src (add s2 i)))
           (then (ret false)))
@@ -1402,6 +1425,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (le (add i 3) e)
         (if (and (eq (load_u8 src i) CH_MINUS)
                  (and (eq (load_u8 src (add i 1)) CH_MINUS) (eq (load_u8 src (add i 2)) CH_GT)))
@@ -1417,6 +1441,7 @@
       (set i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (le (add i 2) e)
         (if (and (eq (load_u8 src i) CH_MINUS) (eq (load_u8 src (add i 1)) CH_GT))
           (then
@@ -1766,6 +1791,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i total) (le total (len out))))
+        (decreases (sub total i))
         (lt i total)
         (store trimmed i (load out i))
         (set i (add i 1)))
@@ -1782,6 +1808,7 @@
       (let_mut zi 0)
       (while
         (inv (and (ge zi 0) (le zi HEADER_LEN)))
+        (decreases (sub HEADER_LEN zi))
         (lt zi HEADER_LEN)
         (store out zi 0)
         (set zi (add zi 1)))
@@ -1793,6 +1820,7 @@
       (let_mut si 0)
       (while
         (inv (and (ge si 0) (le si ST_WORDS)))
+        (decreases (sub ST_WORDS si))
         (lt si ST_WORDS)
         (store st si 0)
         (set si (add si 1)))
@@ -1809,10 +1837,12 @@
       (let_mut failed false)
       (while
         (inv (and (ge pos 0) (le pos n) (ge line_no 1)))
+        (decreases (sub n pos))
         (lt pos n)
         (let_mut le pos)
         (while
           (inv (and (ge le pos) (le le n)))
+          (decreases (sub n le))
           (lt le n)
           (if (eq (load_u8 src le) CH_LF) (then (break)))
           (set le (add le 1)))
@@ -1918,6 +1948,7 @@
                     (let_mut info_e info_s)
                     (while
                       (inv (and (ge info_e info_s) (le info_e b)))
+                      (decreases (sub b info_e))
                       (lt info_e b)
                       (if (call is_ws (load_u8 src info_e)) (then (break)))
                       (set info_e (add info_e 1)))

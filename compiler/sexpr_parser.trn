@@ -24,7 +24,7 @@
   (fn node_base
     (params (val id i64))
     (eff)
-    (req (ge id 0))
+    (req (and (ge id 0) (le id 2097151)))
     (ens (eq result (add 4 (mul id 4))))
     (ret i64)
     (body
@@ -45,7 +45,15 @@
           (store err_out 3 0)
           (ret err_out)))
       (let tok_count (load toks 0))
-      (if (or (lt tok_count 0) (lt tok_buf_len (add 1 (mul tok_count 2))))
+      (if (or (lt tok_count 0) (gt tok_count 2097150))
+        (then
+          (let err_out (alloc 4))
+          (store err_out 0 3)
+          (store err_out 1 0)
+          (store err_out 2 -1)
+          (store err_out 3 0)
+          (ret err_out)))
+      (if (lt tok_buf_len (add 1 (mul tok_count 2)))
         (then
           (let err_out (alloc 4))
           (store err_out 0 3)
@@ -69,6 +77,7 @@
           (ge k 0) (le k tok_count)
           (ge node_count 0) (le node_count k)
           (ge depth 0) (le depth k)))
+        (decreases (sub tok_count k))
         (lt k tok_count)
         (let meta (load toks (add 1 (mul k 2))))
         (let span (load toks (add 2 (mul k 2))))

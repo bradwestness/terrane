@@ -9,6 +9,7 @@ Renders Rustdoc-style static HTML and CSS API documentation (`terrane doc`) dire
 - Wasm size: <= 20 KB
 - Memory: <= 512 KB
 - Fuel: <= 25,000
+- Overflow: checked
 
 ## Functions
 
@@ -24,6 +25,7 @@ Returns the complete CSS stylesheet (`style.css`) used by `terrane doc` pages.
 HTML-escapes `&`, `<`, `>`, `"`, and `'` into entity references while preserving all other bytes verbatim.
 
 #### Contracts
+- Given `len(src) <= 11184810`
 - Returns `len(result) >= len(src)`
 
 #### Examples
@@ -33,6 +35,9 @@ HTML-escapes `&`, `<`, `>`, `"`, and `'` into entity references while preserving
 | "hello" | "hello" |
 | "<script>alert(1)</script>" | "&lt;script&gt;alert(1)&lt;/script&gt;" |
 | "a&b\"c'd" | "a&amp;b&quot;c&#39;d" |
+
+#### Property (30 runs, `s`: ascii len `0..=64`)
+- `len(escape_html(s))` >= `len(s)`
 
 ### `render_index_html(tlv: bytes) -> bytes`
 

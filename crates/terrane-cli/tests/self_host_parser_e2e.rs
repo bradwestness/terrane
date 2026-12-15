@@ -35,7 +35,7 @@ fn self_hosted_parser_proves_and_parses_every_trn_including_itself() {
     let proof =
         prove_smt_bundle(&parser_module.name, &vcs.smt_bundle, &Z3Config::default()).expect("z3");
     assert!(proof.all_proved, "Z3 proof failed: {proof:?}");
-    assert_eq!(proof.proved, 52);
+    assert_eq!(proof.proved, 60);
 
     let spec = parse_spec(&spec_src).expect("parse spec");
     let verify = verify_module_against_spec(&spec, &parser_module, &VerifyConfig::default());
