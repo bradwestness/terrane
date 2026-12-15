@@ -28,11 +28,11 @@ End-to-end verification, WIT export, and compilation orchestrator composing the 
 
 ### `map_checker_eff_mask(checker_mask: int) -> int`
 
-Translates an `ir_checker` effect bitmask (`io|clock|rng|alloc|async`) into the canonical `spec_parser` / `plate_linker` bit layout (`alloc|io|clock|rng|async`).
+Translates an `ir_checker` effect bitmask (`io|clock|rng|alloc|async|fs`) into the canonical `spec_parser` / `plate_linker` bit layout (`alloc|io|clock|rng|async|fs`).
 
 #### Contracts
-- Given `0 <= checker_mask <= 31`
-- Returns `0 <= result <= 31`
+- Given `0 <= checker_mask <= 63`
+- Returns `0 <= result <= 63`
 
 #### Examples
 | checker_mask | returns |
@@ -43,12 +43,14 @@ Translates an `ir_checker` effect bitmask (`io|clock|rng|alloc|async`) into the 
 | 4 | 8 |
 | 8 | 1 |
 | 16 | 16 |
+| 32 | 32 |
 | 9 | 3 |
 | 15 | 15 |
 | 31 | 31 |
+| 63 | 63 |
 
-#### Fuzz (32 runs, `m` in `0..=31`)
-- `map_checker_eff_mask(m)` == `(m / 8) % 2 + (m % 2) * 2 + ((m / 2) % 2) * 4 + ((m / 4) % 2) * 8 + ((m / 16) % 2) * 16`
+#### Fuzz (32 runs, `m` in `0..=63`)
+- `map_checker_eff_mask(m)` == `(m / 8) % 2 + (m % 2) * 2 + ((m / 2) % 2) * 4 + ((m / 4) % 2) * 8 + ((m / 16) % 2) * 16 + ((m / 32) % 2) * 32`
 
 ### `verify_exports(spec_src: bytes, spec_buf: buf, mod_src: bytes, ast: buf) -> buf`
 

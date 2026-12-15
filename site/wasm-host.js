@@ -35,6 +35,25 @@ export function createVirtualHost(opts = {}) {
   const forks = [];
   /** @type {WebAssembly.Memory | null} */
   let attachedMemory = null;
+  /** @type {WebAssembly.Global | null} */
+  let attachedHeap = null;
+  /** @type {Map<string, Uint8Array>} */
+  const fsFiles = new Map();
+  if (opts.fsFiles) {
+    for (const [k, v] of Object.entries(opts.fsFiles)) {
+      const clean = sanitizeVfsPath(k);
+      if (clean) {
+        fsFiles.set(
+          clean,
+          v instanceof Uint8Array ? v.slice() : UTF8_ENC.encode(String(v)),
+        );
+      }
+    }
+  }
+  const fsReadOnly = Boolean(opts.fsReadOnly);
+  const fsMaxFileBytes = opts.fsMaxFileBytes ?? 1_048_576;
+  let fsReads = 0;
+  let fsWrites = 0;
 
   function nextSchedBit() {
     let x = schedRng;
@@ -155,6 +174,57 @@ export function createVirtualHost(opts = {}) {
         asyncCancellations += 1;
         return lhsWins ? 0 : 1;
       },
+      "fs.exists"(pathHandle) {
+        if (!attachedMemory) return 0;
+        const clean = sanitizeVfsPath(
+          UTF8_LOSSY_DEC.decode(
+            readPackedBytes(attachedMemory, BigInt(pathHandle)),
+          ),
+        );
+        return clean && fsFiles.has(clean) ? 1 : 0;
+      },
+      "fs.read_bytes"(pathHandle) {
+        if (!attachedMemory || !attachedHeap) {
+          throw new Error(
+            "fs.read_bytes requires exported memory and __terrane_heap_ptr",
+          );
+        }
+        const clean = sanitizeVfsPath(
+          UTF8_LOSSY_DEC.decode(
+            readPackedBytes(attachedMemory, BigInt(pathHandle)),
+          ),
+        );
+        fsReads += 1;
+        const data = clean
+          ? (fsFiles.get(clean) ?? new Uint8Array(0))
+          : new Uint8Array(0);
+        return writeInputBuf(attachedMemory, attachedHeap, data, data.length);
+      },
+      "fs.write_bytes"(pathHandle, dataHandle) {
+        if (!attachedMemory || fsReadOnly) return 0;
+        const clean = sanitizeVfsPath(
+          UTF8_LOSSY_DEC.decode(
+            readPackedBytes(attachedMemory, BigInt(pathHandle)),
+          ),
+        );
+        if (!clean) return 0;
+        const data = readPackedBytes(attachedMemory, BigInt(dataHandle));
+        if (data.length > fsMaxFileBytes) return 0;
+        fsWrites += 1;
+        fsFiles.set(clean, data);
+        return 1;
+      },
+      "fs.delete"(pathHandle) {
+        if (!attachedMemory || fsReadOnly) return 0;
+        const clean = sanitizeVfsPath(
+          UTF8_LOSSY_DEC.decode(
+            readPackedBytes(attachedMemory, BigInt(pathHandle)),
+          ),
+        );
+        if (!clean || !fsFiles.delete(clean)) return 0;
+        fsWrites += 1;
+        return 1;
+      },
     },
   };
 
@@ -163,6 +233,10 @@ export function createVirtualHost(opts = {}) {
     /** @param {WebAssembly.Memory} mem */
     attachMemory(mem) {
       attachedMemory = mem;
+    },
+    /** @param {WebAssembly.Global} heap */
+    attachHeap(heap) {
+      attachedHeap = heap;
     },
     snapshot() {
       return {
@@ -173,9 +247,25 @@ export function createVirtualHost(opts = {}) {
         asyncYields,
         asyncCancellations,
         virtualElapsedMs: clock - startClock,
+        fsReads,
+        fsWrites,
+        fsFiles: Object.fromEntries(fsFiles.entries()),
       };
     },
   };
+}
+
+function sanitizeVfsPath(raw) {
+  if (
+    !raw || raw.length > 256 || raw.startsWith("/") || raw.endsWith("/") ||
+    raw.includes("\\") || raw.includes("\0")
+  ) {
+    return null;
+  }
+  for (const seg of raw.split("/")) {
+    if (!seg || seg === "." || seg === "..") return null;
+  }
+  return raw;
 }
 
 /**
@@ -198,6 +288,9 @@ export async function runScalarWasm(mod, fnName, args = [], hostOpts = {}) {
   const instance = await WebAssembly.instantiate(mod, host.imports);
   if (instance.exports.memory instanceof WebAssembly.Memory) {
     host.attachMemory(instance.exports.memory);
+  }
+  if (instance.exports.__terrane_heap_ptr instanceof WebAssembly.Global) {
+    host.attachHeap(instance.exports.__terrane_heap_ptr);
   }
   const fn = instance.exports[fnName];
   if (typeof fn !== "function") {
@@ -319,6 +412,7 @@ export async function runRawBufsWasm(mod, fnName, bufs, opts = {}) {
   if (!(heapGlobal instanceof WebAssembly.Global)) {
     throw new Error("Wasm module does not export '__terrane_heap_ptr'");
   }
+  host.attachHeap(heapGlobal);
   const fn = instance.exports[fnName];
   if (typeof fn !== "function") {
     throw new Error(`Exported function '${fnName}' not found`);

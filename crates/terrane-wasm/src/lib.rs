@@ -5,6 +5,7 @@
 mod async_rt;
 pub mod bootstrap;
 mod bridge;
+pub mod fs_rt;
 mod runtime;
 pub mod self_host;
 pub mod self_host_check;
@@ -32,6 +33,7 @@ pub use bridge::{
     BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
     run_wasm_with_i64s,
 };
+pub use fs_rt::sanitize_vfs_path;
 pub use runtime::{RunConfig, RunResult, RuntimeError, precompile_aot, run_wasm};
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
 pub use self_host_check::{

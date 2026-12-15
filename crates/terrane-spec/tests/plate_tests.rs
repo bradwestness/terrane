@@ -40,10 +40,11 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
             "std/io",
             "std/time",
             "std/rand",
+            "std/fs",
             "std/sim"
         ]
     );
-    assert_eq!(plate1.members.len(), 15);
+    assert_eq!(plate1.members.len(), 16);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -54,8 +55,8 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 15);
-    assert!(report.policies_loaded >= 6);
+    assert_eq!(report.specs_checked, 16);
+    assert!(report.policies_loaded >= 7);
 }
 
 #[test]
@@ -545,5 +546,114 @@ fn enforces_spec_driven_visibility_for_private_helpers_and_wasm_exports() {
     assert!(
         run_wasm(&wasm, "std/alloc/map::map_new", &[8], &RunConfig::default()).is_err(),
         "linked dependency functions must not be exported in Wasm"
+    );
+}
+
+#[test]
+fn links_and_executes_std_fs_with_virtual_simfs_and_capability_attenuation() {
+    let cfg = repo_verify_cfg();
+    let spec = parse_spec(
+        "# config_sync\n\
+         ## Permissions\n\
+         - Only: alloc, fs\n\
+         ## Dependencies\n\
+         - `std` (allow: alloc, fs)\n\
+         ## Functions\n\
+         ### `sync_config(path: bytes, entry: bytes) -> bytes`\n\
+         #### Contracts\n\
+         - Returns `len(result) >= 0`\n",
+    )
+    .expect("parse spec");
+    let module = parse_module(
+        "(module config_sync
+           (fn sync_config
+             (params (ref path bytes) (ref entry bytes))
+             (eff alloc fs)
+             (ens (ge (len result) 0))
+             (ret bytes)
+             (body
+               (let _ok (call std/fs/file::append_line path entry))
+               (let _cp (call std/fs/file::copy_file path \"backup.log\"))
+               (ret (call std/fs/file::read_or_default \"backup.log\" \"empty\")))))",
+    )
+    .expect("parse module");
+
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    assert!(report.passed, "config_sync verify failed: {report:#?}");
+
+    let linked = resolve_and_link(&spec, &module, &cfg.plate_search_roots).expect("link");
+    let wasm = emit_wasm(&linked.module).expect("emit wasm");
+
+    // Pre-populated virtual SimFs: appends a line, copies to backup.log, and returns updated contents.
+    let mut run_cfg = RunConfig::default();
+    run_cfg
+        .fs_files
+        .insert("app.log".to_owned(), b"init\n".to_vec());
+    let run = terrane_wasm::run_wasm_typed(
+        &wasm,
+        &linked.module,
+        "sync_config",
+        &[
+            terrane_wasm::TypedVal::Bytes(b"app.log".to_vec()),
+            terrane_wasm::TypedVal::Bytes(b"ready".to_vec()),
+        ],
+        &run_cfg,
+    )
+    .expect("run sync_config");
+    assert_eq!(
+        run.return_val,
+        terrane_wasm::TypedVal::Bytes(b"init\nready\n".to_vec())
+    );
+    assert_eq!(
+        run.fs_files.get("backup.log").map(Vec::as_slice),
+        Some(&b"init\nready\n"[..])
+    );
+    assert!(run.fs_reads >= 2);
+    assert!(run.fs_writes >= 2);
+
+    // Read-only virtual SimFs deterministically blocks writes & returns fallback.
+    let ro_cfg = RunConfig {
+        fs_read_only: true,
+        ..RunConfig::default()
+    };
+    let ro_run = terrane_wasm::run_wasm_typed(
+        &wasm,
+        &linked.module,
+        "sync_config",
+        &[
+            terrane_wasm::TypedVal::Bytes(b"app.log".to_vec()),
+            terrane_wasm::TypedVal::Bytes(b"blocked".to_vec()),
+        ],
+        &ro_cfg,
+    )
+    .expect("run read-only");
+    assert_eq!(
+        ro_run.return_val,
+        terrane_wasm::TypedVal::Bytes(b"empty".to_vec())
+    );
+    assert_eq!(ro_run.fs_writes, 0);
+
+    // Static capability attenuation: `- std (allow: alloc)` MUST reject calling `std/fs/file`.
+    let denied_spec = parse_spec(
+        "# no_fs_client\n\
+         ## Permissions\n\
+         - Only: alloc\n\
+         ## Dependencies\n\
+         - `std` (allow: alloc)\n\
+         ## Functions\n\
+         ### `sync_config(path: bytes, entry: bytes) -> bytes`\n",
+    )
+    .expect("parse denied spec");
+    let denied_rep = verify_module_against_spec(&denied_spec, &module, &cfg);
+    assert!(
+        !denied_rep.passed,
+        "attenuated allow: alloc must block std/fs"
+    );
+    assert!(
+        denied_rep
+            .failures
+            .iter()
+            .any(|f| f.message.contains("capability attenuation")),
+        "expected capability attenuation failure, got: {denied_rep:#?}"
     );
 }

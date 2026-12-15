@@ -152,7 +152,7 @@
   (fn effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 16)))
+    (ens (and (ge result 0) (le result 32)))
     (ret i64)
     (body
       (if (and (eq length 2) (eq h 92357207)) (then (ret 1)))
@@ -160,12 +160,13 @@
       (if (and (eq length 3) (eq h 12098948538)) (then (ret 4)))
       (if (and (eq length 5) (eq h 207625044966224)) (then (ret 8)))
       (if (and (eq length 5) (eq h 207625060925823)) (then (ret 16)))
+      (if (and (eq length 2) (eq h 92356818)) (then (ret 32)))
       (ret 0)))
 
   (fn host_op_effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 16)))
+    (ens (and (ge result 0) (le result 32)))
     (ret i64)
     (body
       (if (and (eq length 12) (eq h 5215548067070484)) (then (ret 1)))
@@ -180,9 +181,13 @@
       (if (and (eq length 5) (eq h 207630325783599)) (then (ret 16)))
       (if (and (eq length 4) (eq h 1584944291283)) (then (ret 16)))
       (if (and (eq length 4) (eq h 1584962034962)) (then (ret 16)))
+      (if (and (eq length 9) (eq h 3674350325379528)) (then (ret 32)))
+      (if (and (eq length 13) (eq h 6857210659032054)) (then (ret 32)))
+      (if (and (eq length 14) (eq h 2937490396805435)) (then (ret 32)))
+      (if (and (eq length 9) (eq h 3674306156895383)) (then (ret 32)))
       (ret 0)))
 
-  ; Maps a host op to its return type ID (2=i64, 5=unit).
+  ; Maps a host op to its return type ID (2=i64, 4=bool, 5=unit, 7=bytes).
   (fn host_op_ret_tid
     (params (val h i64) (val length i64))
     (eff)
@@ -194,6 +199,10 @@
       (if (and (eq length 12) (eq h 6379559233253083)) (then (ret 2)))
       (if (and (eq length 14) (eq h 1839627564808509)) (then (ret 5)))
       (if (and (eq length 11) (eq h 1565104370295650)) (then (ret 5)))
+      (if (and (eq length 9) (eq h 3674350325379528)) (then (ret 4)))
+      (if (and (eq length 13) (eq h 6857210659032054)) (then (ret 7)))
+      (if (and (eq length 14) (eq h 2937490396805435)) (then (ret 4)))
+      (if (and (eq length 9) (eq h 3674306156895383)) (then (ret 4)))
       (ret 0)))
 
   (fn is_struct_type_name

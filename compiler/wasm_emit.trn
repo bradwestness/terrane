@@ -807,6 +807,11 @@
             (and (eq hlen 14) (eq hh 1839627564808509))
             (and (eq hlen 11) (eq hh 1565104370295650)))
             (then (ret 0)))
+          (if (or
+            (and (eq hlen 9) (eq hh 3674350325379528))
+            (and (eq hlen 14) (eq hh 2937490396805435))
+            (and (eq hlen 9) (eq hh 3674306156895383)))
+            (then (ret 127)))
           (ret 126)))
       ; (race lhs rhs) -> type of lhs
       (if (and (eq flen 4) (eq fh 1584962034962) (ge arg1 0) (lt arg1 node_count))
@@ -1274,6 +1279,44 @@
           (if (and (eq hlen 11) (eq hh 1565104370295650))
             (then
               (let idx (load mod_info 2049))
+              (if (ge idx 0)
+                (then
+                  (set pos (call write_u8 out pos 16))
+                  (set pos (call write_uleb out pos idx))))
+              (ret pos)))
+          (if (and (eq hlen 9) (eq hh 3674350325379528))
+            (then
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
+              (let idx (load mod_info 2054))
+              (if (ge idx 0)
+                (then
+                  (set pos (call write_u8 out pos 16))
+                  (set pos (call write_uleb out pos idx))))
+              (ret pos)))
+          (if (and (eq hlen 13) (eq hh 6857210659032054))
+            (then
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
+              (let idx (load mod_info 2055))
+              (if (ge idx 0)
+                (then
+                  (set pos (call write_u8 out pos 16))
+                  (set pos (call write_uleb out pos idx))))
+              (ret pos)))
+          (if (and (eq hlen 14) (eq hh 2937490396805435) (ge harg 0) (lt harg node_count))
+            (then
+              (let harg2 (load ast (add 7 (mul harg 4))))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg2 out pos))
+              (let idx (load mod_info 2056))
+              (if (ge idx 0)
+                (then
+                  (set pos (call write_u8 out pos 16))
+                  (set pos (call write_uleb out pos idx))))
+              (ret pos)))
+          (if (and (eq hlen 9) (eq hh 3674306156895383))
+            (then
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
+              (let idx (load mod_info 2057))
               (if (ge idx 0)
                 (then
                   (set pos (call write_u8 out pos 16))
@@ -2276,6 +2319,10 @@
       (let_mut use_sleep 0)
       (let_mut use_yield 0)
       (let_mut use_fork 0)
+      (let_mut use_fs_exists 0)
+      (let_mut use_fs_read 0)
+      (let_mut use_fs_write 0)
+      (let_mut use_fs_delete 0)
       (let_mut use_mem 0)
       (let_mut i 0)
       (while
@@ -2303,6 +2350,22 @@
             (if (and (eq length 11) (eq h 1565104370295650)) (then (set use_yield 1)))
             (if (or (and (eq length 4) (eq h 1584944291283)) (and (eq length 4) (eq h 1584962034962)))
               (then (set use_fork 1)))
+            (if (and (eq length 9) (eq h 3674350325379528))
+              (then
+                (set use_fs_exists 1)
+                (set use_mem 1)))
+            (if (and (eq length 13) (eq h 6857210659032054))
+              (then
+                (set use_fs_read 1)
+                (set use_mem 1)))
+            (if (and (eq length 14) (eq h 2937490396805435))
+              (then
+                (set use_fs_write 1)
+                (set use_mem 1)))
+            (if (and (eq length 9) (eq h 3674306156895383))
+              (then
+                (set use_fs_delete 1)
+                (set use_mem 1)))
             (if (or
               (and (eq length 5) (eq h 207625044966224))
               (and (eq length 11) (eq h 2609150679696376))
@@ -2359,6 +2422,26 @@
           (store mod_info 2051 -1)
           (store mod_info 2052 -1)
           (store mod_info 2053 -1)))
+      (if (eq use_fs_exists 1)
+        (then
+          (store mod_info 2054 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2054 -1)))
+      (if (eq use_fs_read 1)
+        (then
+          (store mod_info 2055 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2055 -1)))
+      (if (eq use_fs_write 1)
+        (then
+          (store mod_info 2056 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2056 -1)))
+      (if (eq use_fs_delete 1)
+        (then
+          (store mod_info 2057 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2057 -1)))
       (store mod_info 6 imp)
       (ret imp)))
 
@@ -2899,6 +2982,59 @@
           (set tpos (call write_u8 type_sec tpos 127))
           (set ipos (call write_env_name imp_sec ipos))
           (set ipos (call write_str_name imp_sec ipos "async.race_end"))
+          (set ipos (call write_u8 imp_sec ipos 0))
+          (set ipos (call write_uleb imp_sec ipos tidx))
+          (set tidx (add tidx 1))))
+      (if (ge (load mod_info 2054) 0)
+        (then
+          ; fs.exists: (func (param i64) (result i32)) -> 0x60 0x01 0x7E 0x01 0x7F
+          (set tpos (call write_u8 type_sec tpos 96))
+          (set tpos (call write_u8 type_sec tpos 1))
+          (set tpos (call write_u8 type_sec tpos 126))
+          (set tpos (call write_u8 type_sec tpos 1))
+          (set tpos (call write_u8 type_sec tpos 127))
+          (set ipos (call write_env_name imp_sec ipos))
+          (set ipos (call write_str_name imp_sec ipos "fs.exists"))
+          (set ipos (call write_u8 imp_sec ipos 0))
+          (set ipos (call write_uleb imp_sec ipos tidx))
+          (set tidx (add tidx 1))))
+      (if (ge (load mod_info 2055) 0)
+        (then
+          ; fs.read_bytes: (func (param i64) (result i64)) -> 0x60 0x01 0x7E 0x01 0x7E
+          (set tpos (call write_u8 type_sec tpos 96))
+          (set tpos (call write_u8 type_sec tpos 1))
+          (set tpos (call write_u8 type_sec tpos 126))
+          (set tpos (call write_u8 type_sec tpos 1))
+          (set tpos (call write_u8 type_sec tpos 126))
+          (set ipos (call write_env_name imp_sec ipos))
+          (set ipos (call write_str_name imp_sec ipos "fs.read_bytes"))
+          (set ipos (call write_u8 imp_sec ipos 0))
+          (set ipos (call write_uleb imp_sec ipos tidx))
+          (set tidx (add tidx 1))))
+      (if (ge (load mod_info 2056) 0)
+        (then
+          ; fs.write_bytes: (func (param i64 i64) (result i32)) -> 0x60 0x02 0x7E 0x7E 0x01 0x7F
+          (set tpos (call write_u8 type_sec tpos 96))
+          (set tpos (call write_u8 type_sec tpos 2))
+          (set tpos (call write_u8 type_sec tpos 126))
+          (set tpos (call write_u8 type_sec tpos 126))
+          (set tpos (call write_u8 type_sec tpos 1))
+          (set tpos (call write_u8 type_sec tpos 127))
+          (set ipos (call write_env_name imp_sec ipos))
+          (set ipos (call write_str_name imp_sec ipos "fs.write_bytes"))
+          (set ipos (call write_u8 imp_sec ipos 0))
+          (set ipos (call write_uleb imp_sec ipos tidx))
+          (set tidx (add tidx 1))))
+      (if (ge (load mod_info 2057) 0)
+        (then
+          ; fs.delete: (func (param i64) (result i32)) -> 0x60 0x01 0x7E 0x01 0x7F
+          (set tpos (call write_u8 type_sec tpos 96))
+          (set tpos (call write_u8 type_sec tpos 1))
+          (set tpos (call write_u8 type_sec tpos 126))
+          (set tpos (call write_u8 type_sec tpos 1))
+          (set tpos (call write_u8 type_sec tpos 127))
+          (set ipos (call write_env_name imp_sec ipos))
+          (set ipos (call write_str_name imp_sec ipos "fs.delete"))
           (set ipos (call write_u8 imp_sec ipos 0))
           (set ipos (call write_uleb imp_sec ipos tidx))
           (set tidx (add tidx 1))))

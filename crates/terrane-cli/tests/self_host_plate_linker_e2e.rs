@@ -32,6 +32,7 @@ fn effects_to_mask(effs: &BTreeSet<Effect>) -> u8 {
             Effect::Clock => 4,
             Effect::Rng => 8,
             Effect::Async => 16,
+            Effect::Fs => 32,
         };
     }
     mask

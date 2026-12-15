@@ -113,13 +113,17 @@ pub fn run_wasm_typed(
         .get_fuel()
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
 
+    let host = store.data();
     Ok(TypedRunResult {
         function: fn_name.to_owned(),
         return_val,
         fuel_consumed: run_cfg.fuel_limit.saturating_sub(fuel_remaining),
-        io_log: store.data().io_log.clone(),
-        stdout: store.data().stdout.clone(),
+        io_log: host.io_log.clone(),
+        stdout: host.stdout.clone(),
         arena_bytes_used: heap_after.saturating_sub(heap_before),
+        fs_reads: host.fs_state.reads,
+        fs_writes: host.fs_state.writes,
+        fs_files: host.fs_state.files.clone(),
     })
 }
 
