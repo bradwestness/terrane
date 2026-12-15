@@ -59,7 +59,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
         "ir_checker rejected wasm_emit.trn: {:?}",
         self_chk.diagnostics
     );
-    assert_eq!(self_chk.fn_count, 47);
+    assert_eq!(self_chk.fn_count, 48);
 
     let ring_src = fs::read_to_string(repo_file("examples/ring_math.trn")).expect("ring_math");
     let ring_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &ring_src)
@@ -332,7 +332,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     assert_eq!(s2_parse.node_count, 698);
     let s2_chk = check_module_with_wasm(&s2[0], &s2[1], &s2[2], &sources[3].1).expect("s2 check");
     assert!(s2_chk.ok);
-    assert_eq!(s2_chk.fn_count, 47);
+    assert_eq!(s2_chk.fn_count, 48);
     let own_spec =
         fs::read_to_string(repo_file("specs/compiler/spec_parser.trn.md")).expect("own spec");
     let s2_spec = parse_markdown_spec_with_wasm(&s2[5], &own_spec)
@@ -457,4 +457,86 @@ fn self_hosted_wasm_emitter_compiles_and_executes_structured_async() {
             "seed={seed}"
         );
     }
+}
+
+#[test]
+fn runtime_export_req_guards_and_checked_alloc_trap_host_violations() {
+    let src = r"
+(module guard_demo
+  (fn add_bounded
+    (params (val a i64) (val b i64))
+    (eff)
+    (req (ge a 0))
+    (req (lt a 10))
+    (ret i64)
+    (body (ret (add a b))))
+
+  (fn make_buf_len
+    (params (val n i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let b (alloc n))
+      (ret (len b))))
+
+  (fn make_bytes_len
+    (params (val n i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let b (alloc_bytes n))
+      (ret (len b))))
+)
+";
+    let module = parse_module(src).expect("parse guard_demo");
+    let wasm = emit_wasm(&module).expect("emit guard_demo");
+    let cfg = RunConfig::default();
+
+    // Valid calls pass runtime `(req ...)` guards and checked `alloc`/`alloc_bytes`.
+    assert_eq!(
+        run_wasm(&wasm, "add_bounded", &[3, 4], &cfg)
+            .expect("valid add_bounded")
+            .return_value
+            .as_deref(),
+        Some("7")
+    );
+    assert_eq!(
+        run_wasm(&wasm, "make_buf_len", &[4], &cfg)
+            .expect("valid make_buf_len")
+            .return_value
+            .as_deref(),
+        Some("4")
+    );
+    assert_eq!(
+        run_wasm(&wasm, "make_bytes_len", &[16], &cfg)
+            .expect("valid make_bytes_len")
+            .return_value
+            .as_deref(),
+        Some("16")
+    );
+
+    // Violating any `(req ...)` directly at the Wasm export boundary must trap.
+    assert!(run_wasm(&wasm, "add_bounded", &[-1, 4], &cfg).is_err());
+    assert!(run_wasm(&wasm, "add_bounded", &[10, 4], &cfg).is_err());
+
+    // Negative or 32-bit-wrapping allocation counts must trap before `i32.wrap_i64`.
+    assert!(run_wasm(&wasm, "make_buf_len", &[-1], &cfg).is_err());
+    assert!(run_wasm(&wasm, "make_buf_len", &[0x2000_0000], &cfg).is_err());
+    assert!(run_wasm(&wasm, "make_bytes_len", &[-1], &cfg).is_err());
+    assert!(run_wasm(&wasm, "make_bytes_len", &[0x1000_0000], &cfg).is_err());
+
+    // Direct raw Wasm call to bootstrap `spec_values.wasm::sample_range` (bypassing Rust host checks)
+    // must trap on `lo > hi` and `count > 100_000` via its emitted `(req ...)` export wrapper.
+    let spec_values_wasm = terrane_wasm::BOOTSTRAP_SPEC_VALUES_WASM;
+    assert!(run_wasm(spec_values_wasm, "sample_range", &[10, 5, 3, 1], &cfg).is_err());
+    assert!(run_wasm(spec_values_wasm, "sample_range", &[0, 10, 100_001, 1], &cfg).is_err());
+    assert!(
+        run_wasm(
+            spec_values_wasm,
+            "sample_range",
+            &[0, 10, 0x2000_0000, 1],
+            &cfg
+        )
+        .is_err()
+    );
 }
