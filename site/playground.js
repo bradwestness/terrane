@@ -430,23 +430,30 @@ function renderPipelineGates(run, sizes) {
   }
 
   if (lastProofReport) {
-    if (lastProofReport.allProved) {
+    const total = lastProofReport.total ??
+      lastProofReport.results?.length ?? 0;
+    const allProved = lastProofReport.allProved ??
+      (lastProofReport.failed === 0);
+    if (allProved) {
       setGateState(
         "gate-prove",
         "pass",
-        `Z3 PROVED ${lastProofReport.proved}/${lastProofReport.total} obligations`,
+        `Z3 PROVED ${lastProofReport.proved}/${total} obligations in ${
+          (lastProofReport.elapsedMs ?? 0).toFixed(0)
+        } ms`,
       );
     } else {
-      const firstFail = lastProofReport.obligations.find((o) =>
-        o.status !== "proved"
-      );
-      const witness = firstFail?.counterexample
-        ? ` (${JSON.stringify(firstFail.counterexample)})`
+      const items = lastProofReport.results ??
+        lastProofReport.obligations ?? [];
+      const firstFail = items.find((o) => o.status !== "proved");
+      const witnessObj = firstFail?.witness ?? firstFail?.counterexample;
+      const witness = witnessObj && Object.keys(witnessObj).length > 0
+        ? ` (${JSON.stringify(witnessObj)})`
         : "";
       setGateState(
         "gate-prove",
         "fail",
-        `Z3 REFUTED ${lastProofReport.failed}/${lastProofReport.total}${witness}`,
+        `Z3 REFUTED ${lastProofReport.failed}/${total}${witness}`,
       );
     }
   } else if (vcCount > 0) {

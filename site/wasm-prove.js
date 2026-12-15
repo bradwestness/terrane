@@ -108,7 +108,7 @@ export function formatVcSummary(vcOut) {
       vcOut.vcgenElapsedMs.toFixed(2)
     } ms (${vcOut.vcgenArenaBytes}B arena)`,
     count > 0
-      ? `Click "Prove with Z3 (Wasm)" above to formally prove all ${count} obligation(s) in your browser.`
+      ? `Click "Prove Live with Z3" above to formally prove all ${count} obligation(s) in your browser.`
       : "No proof obligations (add `(req ...)`, `(ens ...)`, `(assert ...)`, `div`, or buffer ops).",
   ];
   if (count === 0) return header.join("\n");
@@ -218,6 +218,24 @@ export async function loadZ3Wasm(onStatus = () => {}) {
 }
 
 /**
+ * Builds a normalized Z3 proof report shared across the playground UI and orchestrator verdict.
+ */
+export function buildProofReport(results, elapsedMs) {
+  const proved = results.filter((r) => r.status === "proved").length;
+  const total = results.length;
+  const failed = total - proved;
+  return {
+    results,
+    obligations: results,
+    total,
+    proved,
+    failed,
+    allProved: failed === 0,
+    elapsedMs,
+  };
+}
+
+/**
  * Proves every SMT-LIB2 obligation in `queries` live inside the browser using `z3-built.wasm`.
  */
 export async function proveQueriesWithZ3(queries, onStatus = () => {}) {
@@ -273,12 +291,7 @@ export async function proveQueriesWithZ3(queries, onStatus = () => {}) {
       Mod._Z3_del_config(cfg);
     }
   }
-  return {
-    results,
-    proved: results.filter((r) => r.status === "proved").length,
-    failed: results.filter((r) => r.status !== "proved").length,
-    elapsedMs: performance.now() - t0,
-  };
+  return buildProofReport(results, performance.now() - t0);
 }
 
 /**

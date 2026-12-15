@@ -1518,8 +1518,13 @@ pre code {
 }
 
 .gate-card[data-state="running"],
-.gate-card[data-state="ready"] {
+.gate-card[data-state="ready"],
+.gate-card[data-state="warn"] {
   border-left-color: var(--ochre);
+}
+
+.gate-card[data-state="warn"] {
+  background: var(--ochre-soft);
 }
 
 .gate-card[data-state="blocked"] {

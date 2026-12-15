@@ -16,6 +16,8 @@ import {
   formatCheckReport,
 } from "../wasm-check.js";
 import {
+  buildProofReport,
+  formatProofReport,
   formatVcSummary,
   generateVcsWithWasm,
   parseZ3Model,
@@ -447,4 +449,39 @@ Deno.test("Stage 2B smt_vcgen.wasm generates SMT-LIB2 VCs and parses Z3 models i
   ]);
   assertEquals(parsedModel.x, "-1");
   assertEquals(parsedModel.b, "0");
+
+  // Proof report shape regression test (used by playground.js & wasm-spec.js)
+  const okReport = buildProofReport([
+    {
+      function: "apply_event_code",
+      kind: "ensures",
+      line: 10,
+      col: 5,
+      status: "proved",
+      witness: null,
+    },
+  ], 12.5);
+  assertEquals(okReport.total, 1);
+  assertEquals(okReport.proved, 1);
+  assertEquals(okReport.failed, 0);
+  assertEquals(okReport.allProved, true);
+  assertEquals(okReport.obligations.length, 1);
+  assert(formatProofReport(okReport).includes("1/1 obligations proved"));
+
+  const failReport = buildProofReport([
+    {
+      function: "apply_event_code",
+      kind: "ensures",
+      line: 10,
+      col: 5,
+      status: "counterexample",
+      witness: { state: "3", event: "3" },
+    },
+  ], 9.2);
+  assertEquals(failReport.total, 1);
+  assertEquals(failReport.proved, 0);
+  assertEquals(failReport.failed, 1);
+  assertEquals(failReport.allProved, false);
+  assertEquals(failReport.obligations[0].witness.state, "3");
+  assert(formatProofReport(failReport).includes("COUNTEREXAMPLE"));
 });
