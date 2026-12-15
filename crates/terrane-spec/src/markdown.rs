@@ -7,6 +7,7 @@
 
 use crate::ast::{
     Budget, CapabilityPolicy, DepSpec, ExportSpec, ParamSpec, PropertyScenario, Scenario, Spec,
+    TopologyDiagram, TopologyEdge,
 };
 use crate::markdown_cases::{CaseBuilder, parse_const_bullet, resolve_spec_constants};
 use crate::markdown_helpers::{md_err, parse_contract_bullet, parse_md_type};
@@ -18,18 +19,21 @@ use crate::markdown_sequence::SequenceBuilder;
 use crate::markdown_state::{
     ExportSub, Section, is_sequence_heading, looks_like_export_sub, strip_bullet,
 };
-use crate::markdown_topology::TopologyBuilder;
 use crate::parser::SpecParseError;
 use crate::policy::mask_to_effects;
 use crate::simulate::{parse_simulate_bullet, parse_simulate_heading};
 use std::collections::{BTreeMap, BTreeSet};
-use terrane_wasm::{SelfHostSpecOutput, TypedVal, parse_markdown_spec_self_hosted};
+use terrane_wasm::{
+    SelfHostSpecExport, SelfHostSpecOutput, TypedVal, parse_markdown_spec_self_hosted,
+};
 
-struct MdParser {
+struct MdParser<'a> {
     constants: BTreeMap<String, TypedVal>,
     exports: Vec<ExportSpec>,
+    parsed_exports: &'a [SelfHostSpecExport],
     next_export: usize,
     scenarios: Vec<Scenario>,
+    saw_topology: bool,
     section: Section,
 }
 
@@ -44,8 +48,10 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     let mut parser = MdParser {
         constants: BTreeMap::new(),
         exports,
+        parsed_exports: &parsed.exports,
         next_export: 0,
         scenarios: Vec::new(),
+        saw_topology: false,
         section: Section::Preamble,
     };
 
@@ -75,6 +81,20 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     }
 
     parser.flush_active_case()?;
+    if parser.saw_topology || !parsed.topology_edges.is_empty() {
+        let edges = parsed
+            .topology_edges
+            .iter()
+            .map(|e| TopologyEdge {
+                from: e.from.clone(),
+                to: e.to.clone(),
+                allow: e.allow_mask.map(mask_to_effects),
+            })
+            .collect();
+        parser
+            .scenarios
+            .push(Scenario::Topology(TopologyDiagram { edges }));
+    }
     resolve_spec_constants(
         &parser.constants,
         &mut parser.exports,
@@ -167,10 +187,11 @@ fn hydrate_header(
     Ok((deps, exports))
 }
 
-impl MdParser {
+impl MdParser<'_> {
     fn flush_active_case(&mut self) -> Result<(), SpecParseError> {
         let prev = std::mem::replace(&mut self.section, Section::Preamble);
-        self.section = prev.flush_pending(&self.exports, &mut self.scenarios)?;
+        self.section =
+            prev.flush_pending(&self.exports, self.parsed_exports, &mut self.scenarios)?;
         Ok(())
     }
 
@@ -218,7 +239,8 @@ impl MdParser {
         {
             self.section = Section::Functions;
         } else if heading.eq_ignore_ascii_case("topology") {
-            self.section = Section::Topology(Box::new(TopologyBuilder::new(line_no)));
+            self.saw_topology = true;
+            self.section = Section::Topology;
         } else if is_sequence_heading(heading) {
             self.section = Section::Sequence(Box::new(SequenceBuilder::new(heading, line_no)));
         } else {
@@ -324,7 +346,7 @@ impl MdParser {
         match &mut self.section {
             Section::Preamble
             | Section::Functions
-            | Section::Topology(_)
+            | Section::Topology
             | Section::Permissions
             | Section::Dependencies
             | Section::Limits => Ok(()),

@@ -3,20 +3,11 @@
 
 use crate::bridge::{OutputKind, run_wasm_with_bytes};
 use crate::runtime::{RunConfig, RuntimeError};
+use crate::self_host_spec_decode::{decode_records, slice_str};
 use serde::{Deserialize, Serialize};
 
-const HEADER_LEN: usize = 16;
-const RECORD_STRIDE: usize = 6;
-
-const REC_EXPORT: i64 = 1;
-const REC_PARAM: i64 = 2;
-const REC_CONTRACT: i64 = 3;
-const REC_DEP: i64 = 4;
-const REC_CONST: i64 = 5;
-const REC_INCLUDE: i64 = 6;
-const REC_MERMAID_EDGE: i64 = 11;
-const REC_MERMAID_TO: i64 = 12;
-const REC_DOC: i64 = 13;
+pub(crate) const HEADER_LEN: usize = 16;
+pub(crate) const RECORD_STRIDE: usize = 6;
 
 /// Parsed parameter from `compiler/spec_parser.wasm`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +33,12 @@ pub struct SelfHostSpecExport {
     pub ensures_count: usize,
     /// Optional Markdown prose docstring captured under this export.
     pub doc: Option<String>,
+    /// Initial states (`[*] --> S`) parsed from this export's `stateDiagram-v2` block.
+    pub mermaid_initial_states: Vec<String>,
+    /// Terminal states (`S --> [*]`) parsed from this export's `stateDiagram-v2` block.
+    pub mermaid_terminal_states: Vec<String>,
+    /// State transitions (`From --> To : Event`) parsed from this export's `stateDiagram-v2` block.
+    pub mermaid_transitions: Vec<SelfHostMermaidTransition>,
 }
 
 /// Parsed `## Dependencies` entry from `compiler/spec_parser.wasm`.
@@ -64,6 +61,17 @@ pub struct SelfHostMermaidTransition {
     pub to: String,
     /// Event label text.
     pub event: String,
+}
+
+/// Parsed Mermaid `flowchart` edge from `## Topology` in `compiler/spec_parser.wasm`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfHostTopologyEdge {
+    /// Resolved source namespace or node identifier.
+    pub from: String,
+    /// Resolved target namespace or node identifier.
+    pub to: String,
+    /// Optional 6-bit capability bitmask from `|...|` edge label (`None` if unlabeled).
+    pub allow_mask: Option<u8>,
 }
 
 /// Complete structured parse output returned by `compiler/spec_parser.wasm`.
@@ -99,6 +107,8 @@ pub struct SelfHostSpecOutput {
     pub contract_count: usize,
     /// Parsed Mermaid `stateDiagram-v2` transitions.
     pub mermaid_transitions: Vec<SelfHostMermaidTransition>,
+    /// Parsed `## Topology` Mermaid `flowchart` edges (with node aliases resolved).
+    pub topology_edges: Vec<SelfHostTopologyEdge>,
     /// Raw 16-word header emitted by `compiler/spec_parser.wasm` (for chaining into `plate_linker.wasm`).
     pub header_words: Vec<i64>,
     /// Complete flat buffer emitted by `compiler/spec_parser.wasm` (for chaining into `orchestrator.wasm`).
@@ -206,196 +216,10 @@ pub fn parse_markdown_spec_with_wasm(
         scenario_count,
         contract_count,
         mermaid_transitions: decoded.mermaid_transitions,
+        topology_edges: decoded.topology_edges,
         header_words: words[..HEADER_LEN].to_vec(),
         raw_words: words,
         fuel_consumed: run.fuel_consumed,
         arena_bytes_used: run.arena_bytes_used,
     }))
-}
-
-struct DecodedRecords {
-    module_doc: Option<String>,
-    deps: Vec<SelfHostSpecDep>,
-    includes: Vec<String>,
-    constants: Vec<String>,
-    exports: Vec<SelfHostSpecExport>,
-    mermaid_transitions: Vec<SelfHostMermaidTransition>,
-}
-
-fn join_doc_lines(lines: &[String]) -> Option<String> {
-    let start = lines.iter().position(|l| !l.trim().is_empty())?;
-    let end = lines.iter().rposition(|l| !l.trim().is_empty())?;
-    let mut out = String::new();
-    let mut prev_blank = false;
-    for (idx, l) in lines[start..=end].iter().enumerate() {
-        let t = l.trim();
-        if t.is_empty() {
-            prev_blank = true;
-        } else {
-            if idx > 0 {
-                if prev_blank {
-                    out.push_str("\n\n");
-                } else {
-                    out.push(' ');
-                }
-            }
-            out.push_str(t);
-            prev_blank = false;
-        }
-    }
-    if out.is_empty() { None } else { Some(out) }
-}
-
-fn decode_records(
-    src: &str,
-    words: &[i64],
-    rec_count: usize,
-) -> Result<DecodedRecords, RuntimeError> {
-    let mut module_doc_lines: Vec<String> = Vec::new();
-    let mut export_doc_lines: Vec<Vec<String>> = Vec::new();
-    let mut deps = Vec::new();
-    let mut includes = Vec::new();
-    let mut constants = Vec::new();
-    let mut exports: Vec<SelfHostSpecExport> = Vec::new();
-    let mut pending_params: Vec<SelfHostSpecParam> = Vec::new();
-    let mut mermaid_transitions = Vec::new();
-    let mut pending_mm_from: Option<String> = None;
-
-    for idx in 0..rec_count {
-        let base = HEADER_LEN + idx * RECORD_STRIDE;
-        if base + RECORD_STRIDE > words.len() {
-            break;
-        }
-        let (kind, w1, w2, w3, w4, w5) = (
-            words[base],
-            words[base + 1],
-            words[base + 2],
-            words[base + 3],
-            words[base + 4],
-            words[base + 5],
-        );
-        match kind {
-            REC_PARAM => {
-                pending_params.push(SelfHostSpecParam {
-                    name: slice_str(src, w2, w3)?,
-                    ty: slice_str(src, w4, w5)?,
-                });
-            }
-            REC_EXPORT => {
-                exports.push(SelfHostSpecExport {
-                    name: slice_str(src, w1, w2)?,
-                    params: std::mem::take(&mut pending_params),
-                    ret: slice_str(src, w3, w4)?,
-                    requires_count: 0,
-                    ensures_count: 0,
-                    doc: None,
-                });
-                export_doc_lines.push(Vec::new());
-            }
-            REC_DOC => push_doc_record(
-                src,
-                w1,
-                w2,
-                w3,
-                &mut module_doc_lines,
-                &mut export_doc_lines,
-            )?,
-            REC_CONTRACT => {
-                if let Ok(ei) = usize::try_from(w1)
-                    && let Some(exp) = exports.get_mut(ei)
-                {
-                    if w2 == 0 {
-                        exp.requires_count += 1;
-                    } else {
-                        exp.ensures_count += 1;
-                    }
-                }
-            }
-            REC_DEP => deps.push(decode_dep_record(src, w1, w2, w3, w4, w5)?),
-            REC_CONST => constants.push(slice_str(src, w1, w2)?),
-            REC_INCLUDE => includes.push(slice_str(src, w1, w2)?),
-            REC_MERMAID_EDGE if w2 == 2 => {
-                pending_mm_from = Some(slice_str(src, w3, w4)?);
-            }
-            REC_MERMAID_TO => {
-                if let Some(from) = pending_mm_from.take() {
-                    mermaid_transitions.push(SelfHostMermaidTransition {
-                        from,
-                        to: slice_str(src, w2, w3)?,
-                        event: slice_str(src, w4, w5)?,
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-
-    for (exp, lines) in exports.iter_mut().zip(export_doc_lines.iter()) {
-        exp.doc = join_doc_lines(lines);
-    }
-
-    Ok(DecodedRecords {
-        module_doc: join_doc_lines(&module_doc_lines),
-        deps,
-        includes,
-        constants,
-        exports,
-        mermaid_transitions,
-    })
-}
-
-fn push_doc_record(
-    src: &str,
-    owner: i64,
-    start: i64,
-    end: i64,
-    module_doc_lines: &mut Vec<String>,
-    export_doc_lines: &mut [Vec<String>],
-) -> Result<(), RuntimeError> {
-    let line = if end > start {
-        slice_str(src, start, end)?
-    } else {
-        String::new()
-    };
-    if owner < 0 {
-        module_doc_lines.push(line);
-    } else if let Ok(ei) = usize::try_from(owner)
-        && let Some(slot) = export_doc_lines.get_mut(ei)
-    {
-        slot.push(line);
-    }
-    Ok(())
-}
-
-fn decode_dep_record(
-    src: &str,
-    w1: i64,
-    w2: i64,
-    w3: i64,
-    w4: i64,
-    w5: i64,
-) -> Result<SelfHostSpecDep, RuntimeError> {
-    let plate = slice_str(src, w1, w2)?;
-    let hash = if w4 > w3 {
-        Some(slice_str(src, w3, w4)?)
-    } else {
-        None
-    };
-    let allow_mask = if w5 >= 0 { u8::try_from(w5).ok() } else { None };
-    Ok(SelfHostSpecDep {
-        plate,
-        hash,
-        allow_mask,
-    })
-}
-
-fn slice_str(src: &str, s: i64, e: i64) -> Result<String, RuntimeError> {
-    let start = usize::try_from(s)
-        .map_err(|_| RuntimeError::Wasmtime(format!("negative span start {s}")))?;
-    let end =
-        usize::try_from(e).map_err(|_| RuntimeError::Wasmtime(format!("negative span end {e}")))?;
-    let slice = src
-        .get(start..end)
-        .ok_or_else(|| RuntimeError::Wasmtime(format!("invalid UTF-8 span {start}..{end}")))?;
-    Ok(slice.to_owned())
 }

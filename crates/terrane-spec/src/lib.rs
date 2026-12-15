@@ -21,7 +21,6 @@ mod markdown_mermaid;
 mod markdown_scenarios;
 mod markdown_sequence;
 mod markdown_state;
-mod markdown_topology;
 mod markdown_values;
 mod mermaid_verify;
 mod mermaid_verify_extra;

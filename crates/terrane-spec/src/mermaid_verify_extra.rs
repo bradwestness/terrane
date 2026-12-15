@@ -2,12 +2,15 @@
 
 use crate::ast::{Budget, SequenceScenario, Spec, TopologyDiagram};
 use crate::markdown_cases::{resolve_case_stdout, resolve_case_value};
+use crate::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::scenarios::{check_budget_limits, typed_vals_match};
 use crate::verify::VerifyFailure;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use terrane_ir::{Module, Type};
-use terrane_wasm::{RunConfig, run_wasm_typed};
+use terrane_wasm::{
+    RunConfig, check_module_caps_self_hosted, detect_plate_cycle_self_hosted, run_wasm_typed,
+};
 
 pub(crate) struct ExtraMermaidStats {
     pub(crate) passed: usize,
@@ -168,19 +171,30 @@ pub(crate) fn verify_topology_diagram(
     let spec_basename = spec.name.rsplit('/').next().unwrap_or(&spec.name);
     let mut drawn_deps: BTreeSet<&str> = BTreeSet::new();
 
+    let cap_flags = pack_cap_flags(&spec.capabilities);
     for edge in &topo.edges {
         if let Some(edge_caps) = &edge.allow {
-            for eff in edge_caps {
-                if spec.capabilities.deny.contains(eff)
-                    || (spec.capabilities.has_allowlist && !spec.capabilities.allow.contains(eff))
-                {
+            let edge_mask = effects_to_mask(edge_caps);
+            match check_module_caps_self_hosted(cap_flags, edge_mask) {
+                Ok(0) => {}
+                Ok(bad_mask) => {
+                    for eff in mask_to_effects(bad_mask) {
+                        push_err(
+                            failures,
+                            "topology",
+                            format!(
+                                "topology edge '{} --> {}' grants capability '{eff}' forbidden by spec permissions",
+                                edge.from, edge.to
+                            ),
+                        );
+                        ok = false;
+                    }
+                }
+                Err(e) => {
                     push_err(
                         failures,
                         "topology",
-                        format!(
-                            "topology edge '{} --> {}' grants capability '{eff}' forbidden by spec permissions",
-                            edge.from, edge.to
-                        ),
+                        format!("self-hosted plate_linker.wasm cap check failed: {e}"),
                     );
                     ok = false;
                 }
@@ -241,37 +255,16 @@ pub(crate) fn verify_topology_diagram(
 }
 
 fn has_topology_cycle(topo: &TopologyDiagram) -> bool {
-    let mut nodes: BTreeSet<&str> = BTreeSet::new();
-    let mut adj: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let mut indeg: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut node_ids: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut edges = Vec::with_capacity(topo.edges.len());
     for edge in &topo.edges {
-        nodes.insert(edge.from.as_str());
-        nodes.insert(edge.to.as_str());
-        adj.entry(edge.from.as_str())
-            .or_default()
-            .push(edge.to.as_str());
-        *indeg.entry(edge.to.as_str()).or_insert(0) += 1;
-        indeg.entry(edge.from.as_str()).or_insert(0);
+        let next_u = node_ids.len();
+        let u = *node_ids.entry(edge.from.as_str()).or_insert(next_u);
+        let next_v = node_ids.len();
+        let v = *node_ids.entry(edge.to.as_str()).or_insert(next_v);
+        edges.push((u, v));
     }
-    let mut q: VecDeque<&str> = indeg
-        .iter()
-        .filter_map(|(&n, &d)| (d == 0).then_some(n))
-        .collect();
-    let mut visited = 0usize;
-    while let Some(u) = q.pop_front() {
-        visited += 1;
-        if let Some(neighbors) = adj.get(u) {
-            for &v in neighbors {
-                if let Some(deg) = indeg.get_mut(v) {
-                    *deg = deg.saturating_sub(1);
-                    if *deg == 0 {
-                        q.push_back(v);
-                    }
-                }
-            }
-        }
-    }
-    visited < nodes.len()
+    detect_plate_cycle_self_hosted(node_ids.len(), &edges).unwrap_or(true)
 }
 
 fn push_err(failures: &mut Vec<VerifyFailure>, stage: &str, message: String) {
