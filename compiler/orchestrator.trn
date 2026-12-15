@@ -630,6 +630,63 @@
         (set ri (add ri 1)))
       (ret cur)))
 
+  ; Appends Tier 0/1/core WASI capability imports (`io`, `clock`, `rng`, `alloc`, `async`) to `tmp`.
+  (fn append_wit_core_caps
+    (params (mut tmp bytes) (val pos_in i64) (val eff_allow i64))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in (len tmp))))
+    (ens (and (ge result 0) (le result (len tmp))))
+    (ret i64)
+    (body
+      (let_mut pos pos_in)
+      (if (ne (band eff_allow 2) 0)
+        (then
+          (set pos (call append_str tmp pos "  import io-write-i64: func(value: s64);\n"))
+          (set pos (call append_str tmp pos "  import io-write-bytes: func(data: list<u8>);\n"))))
+      (if (ne (band eff_allow 4) 0)
+        (then (set pos (call append_str tmp pos "  import clock-now: func() -> s64;\n"))))
+      (if (ne (band eff_allow 8) 0)
+        (then (set pos (call append_str tmp pos "  import rng-next-i64: func() -> s64;\n"))))
+      (if (ne (band eff_allow 1) 0)
+        (then (set pos (call append_str tmp pos "  // capability: linear-memory arena allocation enabled\n"))))
+      (if (ne (band eff_allow 16) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: WASI 0.3 structured async enabled\n"))
+          (set pos (call append_str tmp pos "  import async-sleep-ms: func(ms: s64);\n"))
+          (set pos (call append_str tmp pos "  import async-yield: func();\n"))))
+      (ret pos)))
+
+  ; Appends Tier 2 host capability imports (`fs`, `http`, `db`) to `tmp`.
+  (fn append_wit_host_caps
+    (params (mut tmp bytes) (val pos_in i64) (val eff_allow i64))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in (len tmp))))
+    (ens (and (ge result 0) (le result (len tmp))))
+    (ret i64)
+    (body
+      (let_mut pos pos_in)
+      (if (ne (band eff_allow 32) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: virtualized filesystem (fs) enabled\n"))
+          (set pos (call append_str tmp pos "  import fs-exists: func(path: list<u8>) -> bool;\n"))
+          (set pos (call append_str tmp pos "  import fs-read-bytes: func(path: list<u8>) -> list<u8>;\n"))
+          (set pos (call append_str tmp pos "  import fs-write-bytes: func(path: list<u8>, data: list<u8>) -> bool;\n"))
+          (set pos (call append_str tmp pos "  import fs-delete: func(path: list<u8>) -> bool;\n"))))
+      (if (ne (band eff_allow 64) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: virtualized HTTP client (http) enabled\n"))
+          (set pos (call append_str tmp pos "  import http-get: func(url: list<u8>) -> list<u8>;\n"))
+          (set pos (call append_str tmp pos "  import http-post: func(url: list<u8>, body: list<u8>) -> list<u8>;\n"))
+          (set pos (call append_str tmp pos "  import http-last-status: func() -> s64;\n"))))
+      (if (ne (band eff_allow 128) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: virtualized database (db) enabled\n"))
+          (set pos (call append_str tmp pos "  import db-has: func(key: list<u8>) -> bool;\n"))
+          (set pos (call append_str tmp pos "  import db-get: func(key: list<u8>) -> list<u8>;\n"))
+          (set pos (call append_str tmp pos "  import db-put: func(key: list<u8>, value: list<u8>) -> bool;\n"))
+          (set pos (call append_str tmp pos "  import db-delete: func(key: list<u8>) -> bool;\n"))))
+      (ret pos)))
+
   ; Emits a complete WebAssembly Component Model `.wit` world from `(spec_src, spec_buf)`.
   (fn emit_wit
     (params (ref spec_src bytes) (ref spec_buf buf))
@@ -688,41 +745,8 @@
       (let allow_bits (band (shr_u cap_flags 1) CAP_MASK_8))
       (let deny_bits (band (shr_u cap_flags 9) CAP_MASK_8))
       (let eff_allow (band allow_bits (bxor CAP_MASK_8 deny_bits)))
-      (if (ne (band eff_allow 2) 0)
-        (then
-          (set pos (call append_str tmp pos "  import io-write-i64: func(value: s64);\n"))
-          (set pos (call append_str tmp pos "  import io-write-bytes: func(data: list<u8>);\n"))))
-      (if (ne (band eff_allow 4) 0)
-        (then (set pos (call append_str tmp pos "  import clock-now: func() -> s64;\n"))))
-      (if (ne (band eff_allow 8) 0)
-        (then (set pos (call append_str tmp pos "  import rng-next-i64: func() -> s64;\n"))))
-      (if (ne (band eff_allow 1) 0)
-        (then (set pos (call append_str tmp pos "  // capability: linear-memory arena allocation enabled\n"))))
-      (if (ne (band eff_allow 16) 0)
-        (then
-          (set pos (call append_str tmp pos "  // capability: WASI 0.3 structured async enabled\n"))
-          (set pos (call append_str tmp pos "  import async-sleep-ms: func(ms: s64);\n"))
-          (set pos (call append_str tmp pos "  import async-yield: func();\n"))))
-      (if (ne (band eff_allow 32) 0)
-        (then
-          (set pos (call append_str tmp pos "  // capability: virtualized filesystem (fs) enabled\n"))
-          (set pos (call append_str tmp pos "  import fs-exists: func(path: list<u8>) -> bool;\n"))
-          (set pos (call append_str tmp pos "  import fs-read-bytes: func(path: list<u8>) -> list<u8>;\n"))
-          (set pos (call append_str tmp pos "  import fs-write-bytes: func(path: list<u8>, data: list<u8>) -> bool;\n"))
-          (set pos (call append_str tmp pos "  import fs-delete: func(path: list<u8>) -> bool;\n"))))
-      (if (ne (band eff_allow 64) 0)
-        (then
-          (set pos (call append_str tmp pos "  // capability: virtualized HTTP client (http) enabled\n"))
-          (set pos (call append_str tmp pos "  import http-get: func(url: list<u8>) -> list<u8>;\n"))
-          (set pos (call append_str tmp pos "  import http-post: func(url: list<u8>, body: list<u8>) -> list<u8>;\n"))
-          (set pos (call append_str tmp pos "  import http-last-status: func() -> s64;\n"))))
-      (if (ne (band eff_allow 128) 0)
-        (then
-          (set pos (call append_str tmp pos "  // capability: virtualized database (db) enabled\n"))
-          (set pos (call append_str tmp pos "  import db-has: func(key: list<u8>) -> bool;\n"))
-          (set pos (call append_str tmp pos "  import db-get: func(key: list<u8>) -> list<u8>;\n"))
-          (set pos (call append_str tmp pos "  import db-put: func(key: list<u8>, value: list<u8>) -> bool;\n"))
-          (set pos (call append_str tmp pos "  import db-delete: func(key: list<u8>) -> bool;\n"))))
+      (set pos (call append_wit_core_caps tmp pos eff_allow))
+      (set pos (call append_wit_host_caps tmp pos eff_allow))
 
       ; Exported functions in declaration order
       (let_mut exp_idx 0)
