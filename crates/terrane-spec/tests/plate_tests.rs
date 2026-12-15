@@ -551,6 +551,22 @@ fn enforces_spec_driven_visibility_for_private_helpers_and_wasm_exports() {
         run_wasm(&wasm, "std/alloc/map::map_new", &[8], &RunConfig::default()).is_err(),
         "linked dependency functions must not be exported in Wasm"
     );
+
+    // ULEB32 length-prefixed allowlist framing must resist newline delimiter injection.
+    let mut injected = std::collections::BTreeSet::new();
+    injected.insert("roundtrip\nadd_one_private".to_owned());
+    let injected_wasm = terrane_wasm::emit_wasm_with_exports(&linked.module, Some(&injected))
+        .expect("emit with newline allowlist");
+    assert!(run_wasm(&injected_wasm, "roundtrip", &[7, 42], &RunConfig::default()).is_err());
+    assert!(
+        run_wasm(
+            &injected_wasm,
+            "add_one_private",
+            &[5],
+            &RunConfig::default()
+        )
+        .is_err()
+    );
 }
 
 #[test]

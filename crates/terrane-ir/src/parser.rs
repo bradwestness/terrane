@@ -1,6 +1,6 @@
 //! S-expression to Terrane IR parser (modules, functions, clauses, and statements).
 
-use crate::ast::{Effect, Function, Module, Param, ParamMode, Span, Stmt};
+use crate::ast::{Effect, Expr, Function, Module, Param, ParamMode, Span, Stmt};
 use crate::expr_parser::{parse_expr, parse_type};
 use crate::parser_util::{
     expect_atom_str, expect_ident, expect_keyword, expect_list, expect_namespace, parse_const_form,
@@ -34,6 +34,11 @@ pub(crate) fn syntax_err(span: Span, msg: impl Into<String>) -> ParseError {
         col: span.col,
         message: msg.into(),
     }
+}
+
+/// Parses a single pre-parsed S-expression into a Terrane IR [`Expr`].
+pub fn parse_expr_from_sexpr(sexpr: &SExpr) -> Result<Expr, ParseError> {
+    parse_expr(sexpr)
 }
 
 /// Parses a complete `(module <name> (fn ...) ...)` from self-hosted S-expression forms.

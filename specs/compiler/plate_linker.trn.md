@@ -89,3 +89,18 @@ Computes the minimal reachable function set from `0..local_count` while enforcin
 | 4 | 1 | [0, 0, 1, 0] | [0, 1, 0, 2, 3, -1] | [STATUS_OK, 1, -1, 0, 1, 1, 0, 0, 65535, 0, 65535, 65535] |
 | 3 | 1 | [0, 0, 1] | [0, 1, 0, 1, 2, -1] | [ERR_CAP_ATTENUATION, 2, 2, 1, 1, 1, 1, 65535, 0, 0] |
 | 3 | 1 | [1, 0, 1] | [0, 1, 1, 1, 2, -1] | [STATUS_OK, 2, -1, 0, 1, 1, 1, 65535, 1, 1] |
+
+### `filter_wasm_exports(wasm: bytes, allow_names: bytes) -> bytes`
+
+Filters Section 7 (Export Section) of a WebAssembly 1.0 binary so only non-function exports (`memory`, `__arena_ptr`, etc.) and function exports (`kind == 0`) matching a ULEB32 length-prefixed entry (`[uleb32(len)][utf8 bytes]...`) in `allow_names` remain. Returns empty `bytes` if the input header, sections, duplicate Section 7, export kind (`> 3`), allowlist framing, or LEB128 integers are malformed.
+
+#### Contracts
+- Returns `len(result) <= len(wasm) + 16`
+
+#### Examples
+| wasm | allow_names | returns |
+| --- | --- | --- |
+| "" | "" | "" |
+| "bad" | "\x01f" | "" |
+| "\0asm\x01\0\0\0" | "" | "\0asm\x01\0\0\0" |
+| "\0asm\x01\0\0\0\x07\x01\0\x07\x01\0" | "" | "" |
