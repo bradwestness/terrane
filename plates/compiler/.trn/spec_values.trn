@@ -1888,9 +1888,10 @@
     (body
       (let n (len bullet))
       (let sp (alloc 2))
-      ; 1. Given / Requires
+      ; 1. Given / Requires / Assumes
       (let_mut p (call match_directive_kw bullet "given"))
       (if (lt p 0) (then (set p (call match_directive_kw bullet "requires"))))
+      (if (lt p 0) (then (set p (call match_directive_kw bullet "assumes"))))
       (if (ge p 0)
         (then
           (do (call strip_one_tick_pair bullet p n sp))
@@ -1907,10 +1908,12 @@
           (do (call w_slice out wr bullet a b))
           (ret out)))
 
-      ; 2. Always returns / Returns / Ensures
+      ; 2. Always returns / Returns / Ensures / Guarantees / Always
       (set p (call match_directive_kw bullet "always returns"))
       (if (lt p 0) (then (set p (call match_directive_kw bullet "returns"))))
       (if (lt p 0) (then (set p (call match_directive_kw bullet "ensures"))))
+      (if (lt p 0) (then (set p (call match_directive_kw bullet "guarantees"))))
+      (if (lt p 0) (then (set p (call match_directive_kw bullet "always"))))
       (if (ge p 0)
         (then
           (do (call strip_one_tick_pair bullet p n sp))

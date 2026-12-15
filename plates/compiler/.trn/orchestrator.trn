@@ -639,10 +639,12 @@
       (if (call slice_eq_ci_lit src s e "bool") (then (ret (call append_str dst pos "bool"))))
       (if (or (call slice_eq_ci_lit src s e "unit") (call slice_eq_ci_lit src s e "void"))
         (then (ret (call append_str dst pos "tuple<>"))))
-      (if (or (call slice_eq_ci_lit src s e "buf") (call slice_eq_ci_lit src s e "buffer"))
+      (if (or (call slice_eq_ci_lit src s e "buf")
+              (or (call slice_eq_ci_lit src s e "buffer") (call slice_eq_ci_lit src s e "list")))
         (then (ret (call append_str dst pos "list<s64>"))))
       (if (or (call slice_eq_ci_lit src s e "bytes")
-              (or (call slice_eq_ci_lit src s e "string") (call slice_eq_ci_lit src s e "str")))
+              (or (call slice_eq_ci_lit src s e "string")
+                  (or (call slice_eq_ci_lit src s e "str") (call slice_eq_ci_lit src s e "text"))))
         (then (ret (call append_str dst pos "list<u8>"))))
       (ret (call append_wit_ident dst pos src s e))))
 
@@ -1039,7 +1041,18 @@
                 (then (set i (add i 1)))
                 (else (break))))
             (let off (mul cnt 3))
-            (store toks off TK_IDENT)
+            (let_mut id_tk TK_IDENT)
+            (let_mut prev_dot false)
+            (if (gt cnt 0)
+              (then (set prev_dot (eq (load toks (mul (sub cnt 1) 3)) TK_DOT))))
+            (if (not prev_dot)
+              (then
+                (let id_len (sub i s))
+                (if (and (eq id_len 3) (call ex_slice_eq src s i "and")) (then (set id_tk TK_ANDAND)))
+                (if (and (eq id_len 2) (call ex_slice_eq src s i "or")) (then (set id_tk TK_OROR)))
+                (if (and (eq id_len 3) (call ex_slice_eq src s i "not")) (then (set id_tk TK_BANG)))
+                (if (and (eq id_len 7) (call ex_slice_eq src s i "implies")) (then (set id_tk TK_FATARROW)))))
+            (store toks off id_tk)
             (store toks (add off 1) s)
             (store toks (add off 2) i)
             (set cnt (add cnt 1))
@@ -1103,6 +1116,31 @@
       (store nodes (add off 3) c)
       (store st 2 (add id 1))
       (ret id)))
+
+  ; Returns true iff the current token is `TK_IDENT` matching keyword `kw`.
+  (fn ex_peek_kw
+    (params (ref src bytes) (ref toks buf) (ref st buf) (ref kw bytes))
+    (eff)
+    (req (ge (len st) 7))
+    (ret bool)
+    (body
+      (let p (load st 0))
+      (let cnt (load st 1))
+      (let klen (len kw))
+      (if (and (ge p 0) (lt p cnt) (gt klen 0))
+        (then
+          (let off (mul p 3))
+          (if (le (add off 3) (len toks))
+            (then
+              (if (eq (load toks off) TK_IDENT)
+                (then
+                  (let s (load toks (add off 1)))
+                  (let e (load toks (add off 2)))
+                  (if (and (eq (sub e s) klen) (ge s 0) (le e (len src)))
+                    (then
+                      (if (eq (load_u8 src s) (load_u8 kw 0))
+                        (then (ret (call ex_slice_eq src s e kw))))))))))))
+      (ret false)))
 
   ; Maps a comparison token kind to `EX_OP_*`, or `0` if not a comparison operator.
   (fn ex_cmp_op
@@ -1398,7 +1436,38 @@
     (body
       (let first (call ex_parse_add src toks nodes st depth))
       (if (lt first 0) (then (ret -1)))
-      (let op0 (call ex_cmp_op (call ex_peek toks st)))
+      (let ctk (call ex_peek toks st))
+      (if (eq ctk TK_IDENT)
+        (then
+          (if (call ex_peek_kw src toks st "is")
+            (then
+              (do (call ex_bump st))
+              (let neg (eq (call ex_peek toks st) TK_BANG))
+              (if neg (then (do (call ex_bump st))))
+              (let vp (load st 0))
+              (if (or (ne (call ex_peek toks st) TK_IDENT) (lt vp 0) (gt (add (mul vp 3) 3) (len toks)))
+                (then (store st 4 1) (ret -1)))
+              (let vs (load toks (add (mul vp 3) 1)))
+              (let ve (load toks (add (mul vp 3) 2)))
+              (do (call ex_bump st))
+              (let iv (call ex_mk_node nodes st EX_ISVAR first vs ve))
+              (if (lt iv 0) (then (ret -1)))
+              (if neg (then (ret (call ex_mk_node nodes st EX_UNARY 1 iv 0))))
+              (ret iv)))
+          (if (call ex_peek_kw src toks st "between")
+            (then
+              (do (call ex_bump st))
+              (let lo (call ex_parse_add src toks nodes st depth))
+              (if (or (lt lo 0) (ne (call ex_peek toks st) TK_ANDAND))
+                (then (store st 4 1) (ret -1)))
+              (do (call ex_bump st))
+              (let hi (call ex_parse_add src toks nodes st depth))
+              (if (lt hi 0) (then (ret -1)))
+              (let c1 (call ex_mk_node nodes st EX_BINARY EX_OP_LE lo first))
+              (let c2 (call ex_mk_node nodes st EX_BINARY EX_OP_LE first hi))
+              (if (or (lt c1 0) (lt c2 0)) (then (ret -1)))
+              (ret (call ex_mk_node nodes st EX_BINARY EX_OP_AND c1 c2))))))
+      (let op0 (call ex_cmp_op ctk))
       (if (eq op0 0) (then (ret first)))
       (do (call ex_bump st))
       (let_mut prev_rhs (call ex_parse_add src toks nodes st depth))

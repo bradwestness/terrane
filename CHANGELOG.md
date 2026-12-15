@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Human-Friendly `.trn.md` Ergonomics (`Profile:` presets, readable contracts, `## Behavior`, `pure`/`console`/`time`/`text` aliases, and inline example tables):**
+  - Extended self-hosted `plates/compiler/.trn/spec_parser.trn` (`1,038 / 1,038` Z3 proofs), `spec_values.trn` (`1,147 / 1,147` Z3 proofs), and `orchestrator.trn` (`1,295 / 1,295` Z3 proofs, bit-exact `11 / 11` seeds at `326.1 KB`) with:
+    - Named `## Limits` profiles (`- Profile: embedded | standard | heavy`) setting Wasm, Memory, Fuel, and `Overflow: checked` defaults in one line on `_plate.trn.md` (overridable per field).
+    - Human-friendly capability aliases (`pure` → `none`, `console` → `alloc, io`, `time` → `clock`), type aliases (`text` → `bytes`, `list` → `buf`), and `## Behavior` as an alias for `## Functions`.
+    - Readable contract directives (`Assumes`, `Guarantees`, `Always`) and deterministic English expression lowering (`and`, `or`, `not`, `implies`, `x between lo and hi`, `state is Variant`, `state is not Variant`) plus headerless inline example tables directly under `### \`fn(...)\``.
+  - Modernized `plates/greeter/`, `README.md`, `site/index.html` Exhibit 1, `site/markdown-render.js`, and `docs/Spec-Format.md` to showcase the cleaner behavior-first style.
 - **Executable Plates & Convention Entrypoints (`main.trn.md` / `## Entrypoint`, `terrane run`, `terrane build`, and runtime Wasmtime capability sandboxing):**
   - Extended self-hosted `plates/compiler/.trn/spec_parser.trn` (`1,005 / 1,005` Z3 proofs, `82` scenarios, `21.7 KB`, bit-exact `11 / 11` fixed-point seeds at `324.3 KB`) to parse `## Entrypoint` (`- <module>` or `- <module>::<fn>`, rejecting duplicate sections and empty/malformed/multiple bullets) and decode `SelfHostEntrypoint` in `terrane-wasm`.
   - Added hard Wasmtime instantiation-time capability sandboxing (`crates/terrane-wasm/src/sandbox.rs`, `RunConfig::allowed_effects_mask`, `RuntimeError::CapabilityDenied`) so `_plate.trn.md` `## Permissions` directly defines the runtime sandbox—disallowed host imports are never registered and instantiation fails immediately.

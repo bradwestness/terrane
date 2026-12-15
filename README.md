@@ -8,42 +8,36 @@ Read the monograph and try the live in-browser WebAssembly compiler + `z3.wasm` 
 
 ## Quick Example
 
-Humans write and review `.trn.md` specifications like [`plates/examples/ring_math.trn.md`](https://github.com/bradwestness/terrane/blob/main/plates/examples/ring_math.trn.md)—never raw `.trn` S-expressions:
+Humans write and review readable Executable Markdown specs like [`plates/greeter/main.trn.md`](https://github.com/bradwestness/terrane/blob/main/plates/greeter/main.trn.md)—never raw `.trn` S-expressions:
 
 ````markdown
-# ring_math
+# greeter/main
 
-Pure integer arithmetic primitives with zero side effects and zero linear-memory allocation.
+Greets the supplied name (or `"Terrane"` when invoked with no arguments) on the console.
 
 ## Permissions
-- Only: none
+- Only: `console`
 
-## Limits
-- Wasm size: <= 1 KB
-- Memory: <= 0 B
-- Fuel: <= 500
+## Dependencies
+- `std` (allow: `console`)
 
-## Functions
+## Behavior
 
-### `clamp_add(a: int, b: int, max: int) -> int`
+### `main(args: text) -> int`
 
-#### Contracts
-- Given `0 <= a <= max`
-- Given `0 <= b <= max`
-- Given `max > 0`
-- Returns `0 <= result <= max`
+Prints `"Hello, <name>!\n"` using the supplied argument (or `"Terrane"` when empty)
+and returns exit code `0`.
 
-#### Examples
-| a | b | max | returns |
-| --- | --- | --- | --- |
-| 7 | 8 | 10 | 10 |
-| 3 | 4 | 10 | 7 |
+- Guarantees `result == 0`
 
-#### Fuzz (50 runs, `n` in `0..=100`)
-- `clamp_add(n, n, 100)` == `if n + n > 100 { 100 } else { n + n }`
+| args | returns | stdout |
+| --- | --- | --- |
+| "" | 0 | "Hello, Terrane!\n" |
+| "Alice" | 0 | "Hello, Alice!\n" |
+| "World" | 0 | "Hello, World!\n" |
 ````
 
-An AI coding agent writes the verified implementation inside the Plate's hidden `.trn/` subfolder (`plates/examples/.trn/ring_math.trn`, collapsed in PR diffs via `linguist-generated=true`). Running `terrane verify` overlays your contracts, proves every obligation with Z3, enforces capability and resource ceilings, runs the examples and fuzz sweeps in Wasmtime, and emits a validated 213-byte `.wasm` binary.
+An AI coding agent writes the verified implementation inside the Plate's hidden `.trn/` subfolder (`plates/greeter/.trn/main.trn`, collapsed in PR diffs via `linguist-generated=true`), while `plates/greeter/_plate.trn.md` enforces its capability sandbox (`Only: console`) and resource profile (`Profile: embedded`). Running `terrane verify plates/greeter` proves the contract in Z3, verifies every example in Wasmtime, and emits a **231-byte** `.wasm` binary you can execute immediately with `terrane run -- Alice`.
 
 ## Quick Start
 

@@ -69,8 +69,8 @@ fn type_matches(spec_ty: &Type, raw: &str) -> bool {
         Type::F64 => raw == "f64" || raw == "float",
         Type::Bool => raw == "bool",
         Type::Unit => raw == "unit",
-        Type::Buf => raw == "buf",
-        Type::Bytes => raw == "bytes",
+        Type::Buf => matches!(raw, "buf" | "buffer" | "list"),
+        Type::Bytes => matches!(raw, "bytes" | "string" | "str" | "text"),
         Type::Named(n) => raw == n,
     }
 }

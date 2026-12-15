@@ -179,6 +179,9 @@ Classifies a `.trn.md` contract bullet into `[1, 1, expr...]` (`Given`/`Requires
 | "Given `x >= 0`" | b"\x01\x01x >= 0" |
 | "Returns `>= 0`" | b"\x01\x02result >= 0" |
 | "Always returns `result == x`" | b"\x01\x02result == x" |
+| "Assumes `x > 0`" | b"\x01\x01x > 0" |
+| "Guarantees `result >= 0`" | b"\x01\x02result >= 0" |
+| "Always `result == 0`" | b"\x01\x02result == 0" |
 | "Param `x`: non-negative input" | b"\x01\x03\x01\x00\x00\x00x\x12\x00\x00\x00non-negative input" |
 | "Bogus directive" | b"\x00unrecognized contract bullet" |
 

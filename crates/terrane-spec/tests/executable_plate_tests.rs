@@ -158,3 +158,56 @@ fn runtime_capability_sandbox_blocks_disallowed_wasm_imports() {
     let ok = run_wasm(&wasm, "ping", &[42], &allowed_cfg).expect("io allowed");
     assert_eq!(ok.io_log, vec![42]);
 }
+
+#[test]
+fn human_ergonomic_spec_syntax_verifies_with_z3_and_profiles() {
+    use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+    use terrane_wasm::SmtMode;
+
+    let spec_md = r"# clamp_demo
+
+Human-friendly behavior spec with named profile, English contracts, and inline table.
+
+## Permissions
+- Only: `pure`
+
+## Limits
+- Profile: `standard`
+- Overflow: `bv64`
+
+## Behavior
+
+### `clamp_add(a: int, b: int, max: int) -> int`
+Adds `a` and `b`, clamping at `max`.
+- Assumes `a between 0 and max and b between 0 and max and max > 0`
+- Guarantees `result between 0 and max`
+
+| a | b | max | returns |
+| - | - | --- | ------- |
+| 3 | 4 | 10  | 7       |
+| 8 | 7 | 10  | 10      |
+";
+    let spec = parse_spec(spec_md).expect("parse ergonomic spec");
+    assert_eq!(spec.budget.max_wasm_bytes, Some(65_536));
+    assert_eq!(spec.budget.max_arena_bytes, Some(1_048_576));
+    assert_eq!(spec.budget.max_fuel, Some(1_000_000));
+    assert_eq!(spec.budget.smt_mode, Some(SmtMode::Bv64));
+    assert_eq!(spec.exports.len(), 1);
+    assert_eq!(spec.scenarios.len(), 2);
+
+    let module_src = "(module clamp_demo
+      (fn clamp_add
+        (params (val a i64) (val b i64) (val max i64))
+        (eff)
+        (req (and (le 0 a) (le a max) (le 0 b) (le b max) (gt max 0)))
+        (ens (and (le 0 result) (le result max)))
+        (ret i64)
+        (body
+          (if (gt a (sub max b))
+            (then (ret max))
+            (else (ret (add a b)))))))";
+    let module = parse_module(module_src).expect("parse module");
+    let report = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(report.passed, "failures: {:?}", report.failures);
+    assert_eq!(report.scenarios_passed, 2);
+}

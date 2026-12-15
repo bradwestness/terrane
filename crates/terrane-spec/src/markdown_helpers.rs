@@ -46,8 +46,8 @@ pub(crate) fn parse_md_type(raw: &str, line_no: usize) -> Result<Type, SpecParse
         "f64" | "float" => Ok(Type::F64),
         "bool" => Ok(Type::Bool),
         "unit" | "void" => Ok(Type::Unit),
-        "buf" | "buffer" => Ok(Type::Buf),
-        "bytes" | "string" | "str" => Ok(Type::Bytes),
+        "buf" | "buffer" | "list" => Ok(Type::Buf),
+        "bytes" | "string" | "str" | "text" => Ok(Type::Bytes),
         other if is_valid_ident(other) && other.as_bytes()[0].is_ascii_uppercase() => {
             Ok(Type::Named(other.to_owned()))
         }

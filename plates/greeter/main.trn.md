@@ -1,33 +1,23 @@
 # greeter/main
 
-Executable Plate entrypoint greeting the supplied target name (or `"Terrane"` when invoked
-with no arguments) over `std/io/console`.
+Greets the supplied name (or `"Terrane"` when invoked with no arguments) on the console.
 
 ## Permissions
-- Only: `alloc, io`
+- Only: `console`
 
 ## Dependencies
-- `std` (allow: `alloc, io`)
+- `std` (allow: `console`)
 
-## Limits
-- Wasm size: <= 4 KB
-- Memory: <= 4 KB
-- Fuel: <= 10,000
-- Overflow: checked
+## Behavior
 
-## Functions
+### `main(args: text) -> int`
 
-### `main(args: bytes) -> int`
-
-Prints `"Hello, <name>!\n"` using the first argument (or `"Terrane"` when `args` is empty)
+Prints `"Hello, <name>!\n"` using the supplied argument (or `"Terrane"` when empty)
 and returns exit code `0`.
 
-- Param `args`: Newline-separated CLI arguments forwarded by `terrane run -- <args...>`.
+- Param `args`: Optional name forwarded by `terrane run -- <name>`.
+- Guarantees `result == 0`
 
-#### Contracts
-- Returns `result == 0`
-
-#### Examples
 | args | returns | stdout |
 | --- | --- | --- |
 | "" | 0 | "Hello, Terrane!\n" |

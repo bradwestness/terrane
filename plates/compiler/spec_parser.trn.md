@@ -95,6 +95,13 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Entrypoint\n- `main`\n- `other`\n" | ERR_BAD_DEP |
 | "# a\n## Entrypoint\n- `app/main::1bad`\n" | ERR_BAD_DEP |
 | "# a\n## Entrypoint\n- `main`\n## Entrypoint\n- `main`\n" | ERR_DUP_SECTION |
+| "# a\n## Permissions\n- Only: pure\n" | STATUS_OK |
+| "# a\n## Permissions\n- Only: console, time\n" | STATUS_OK |
+| "# a\n## Limits\n- Profile: embedded\n" | STATUS_OK |
+| "# a\n## Limits\n- Profile: standard\n- Overflow: bv64\n" | STATUS_OK |
+| "# a\n## Limits\n- Profile: heavy\n" | STATUS_OK |
+| "# a\n## Limits\n- Profile: bogus\n" | ERR_BAD_LIMIT |
+| "# a\n## Behavior\n### `f(x: int) -> int`\n- Assumes `x >= 0`\n- Guarantees `result >= 0`\n| x | returns |\n| - | - |\n| 1 | 1 |\n" | STATUS_OK |
 
 #### Case: valid minimal executable spec
 - `src`:

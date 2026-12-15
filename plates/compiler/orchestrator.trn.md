@@ -147,6 +147,9 @@ Lexes and parses a `.trn.md` inline contract or property expression into a canon
 | "load(arr, i) >= 0" | "(ge (load arr i) 0)" |
 | "load_u8(buf, i) == 65" | "(eq (load_u8 buf i) 65)" |
 | "forall(i, 0, len(arr), load(arr, i) == 0)" | "(forall i 0 (len arr) (eq (load arr i) 0))" |
+| "a between 0 and max and b between 0 and max" | "(and (and (le 0 a) (le a max)) (and (le 0 b) (le b max)))" |
+| "state is Shipped implies result < 0" | "(implies (is state Shipped) (lt result 0))" |
+| "state is not Shipped or not flag" | "(or (not (is state Shipped)) (not flag))" |
 
 ### `eval_prop_step(expr_src: bytes, env_tlv: bytes, call_cache_tlv: bytes, meta_tlv: bytes) -> bytes`
 
