@@ -51,6 +51,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
         (lt i length)
         (let ch (load_u8 src (add start i)))
         (set h (band (add (mul h 131) ch) HASH_MASK))
@@ -90,6 +91,7 @@
       (let_mut i 1)
       (while
         (inv (and (ge i 1) (le i length)))
+        (decreases (sub length i))
         (lt i length)
         (let ch (load_u8 src (add start i)))
         (if (not (call is_ident_cont ch))
@@ -109,6 +111,7 @@
       (let_mut seg_len 0)
       (while
         (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
         (lt i length)
         (let ch (load_u8 src (add start i)))
         (if (eq ch 47)
@@ -136,6 +139,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
         (lt (add i 1) length)
         (if (and (eq (load_u8 src (add start i)) 58) (eq (load_u8 src (add start (add i 1))) 58))
           (then
@@ -313,6 +317,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (let b (add 16 (mul i 4)))
         (if (and (eq (load st b) h) (eq (load st (add b 1)) length))
@@ -333,6 +338,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (let b (add 912 (mul i 5)))
         (if (and (eq (load st b) h) (eq (load st (add b 1)) length))
@@ -387,6 +393,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i nf)))
+        (decreases (sub nf i))
         (lt i nf)
         (let fb (add 144 (mul (add ff i) 3)))
         (if (and (eq (load st fb) fh) (eq (load st (add fb 1)) flen))
@@ -411,6 +418,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i nv)))
+        (decreases (sub nv i))
         (lt i nv)
         (let vb (add 1072 (mul (add fv i) 5)))
         (if (and (eq (load st vb) vh) (eq (load st (add vb 1)) vlen))
@@ -431,6 +439,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (let b (add 2352 (mul i 6)))
         (if (and (eq (load st b) fh) (eq (load st (add b 1)) flen))
@@ -473,6 +482,7 @@
       (let_mut i (sub n 1))
       (while
         (inv (and (ge i -1) (lt i n)))
+        (decreases i)
         (ge i 0)
         (let b (add 5936 (mul i 5)))
         (if (and (eq (load st b) vh) (eq (load st (add b 1)) vlen))
@@ -511,6 +521,7 @@
       (let_mut g 0)
       (while
         (inv (and (ge g 0) (le g 32)))
+        (decreases (sub 32 g))
         (and (ge cur 0) (lt cur node_count) (lt g 32))
         (let nb (add 4 (mul cur 4)))
         (let nm (load ast nb))
@@ -570,6 +581,7 @@
       (let_mut i s1)
       (while
         (inv (and (ge i s1) (le i 128)))
+        (decreases (sub 128 i))
         (lt i e1)
         (let ib (add 7216 (mul i 3)))
         (let ih (load st ib))
@@ -578,6 +590,7 @@
         (let_mut j s2)
         (while
           (inv (and (ge j s2) (le j 128)))
+          (decreases (sub 128 j))
           (lt j e2)
           (let jb (add 7216 (mul j 3)))
           (let jh (load st jb))
@@ -629,6 +642,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
         (lt i length)
         (if (eq (load_u8 src (add start i)) 46) (then (ret 3)))
         (set i (add i 1)))
@@ -701,6 +715,7 @@
       (let_mut ag 0)
       (while
         (inv (and (ge ai 0) (ge ag 0) (le ag node_count) (ge seen 0) (le seen 32)))
+        (decreases (sub node_count ag))
         (and (ge arg 0) (lt arg node_count) (lt ag node_count))
         (let atid (call check_expr src ast node_count st out arg))
         (if (lt ai np)
@@ -722,6 +737,7 @@
                 (let_mut si 0)
                 (while
                   (inv (and (ge si 0) (le si seen)))
+                  (decreases (sub seen si))
                   (lt si seen)
                   (if (and (eq (load call_rh si) rh) (eq (load call_rl si) rlen) (or (ne is_ex 0) (ne (load call_ex si) 0)))
                     (then (let _da (call record_diag out 28 meta 0))))
@@ -942,6 +958,7 @@
           (let_mut ag 0)
           (while
             (inv (and (ge ai 0) (ge ag 0) (le ag node_count)))
+            (decreases (sub node_count ag))
             (and (ge cur 0) (lt cur node_count) (lt ag node_count))
             (let atid (call check_expr src ast node_count st out cur))
             (if (lt ai nf)
@@ -1013,6 +1030,7 @@
                   (let_mut ag 0)
                   (while
                     (inv (and (ge ai 0) (ge ag 0) (le ag node_count)))
+                    (decreases (sub node_count ag))
                     (and (ge cur 0) (lt cur node_count) (lt ag node_count))
                     (let atid (call check_expr src ast node_count st out cur))
                     (if (lt ai vn)
@@ -1058,6 +1076,7 @@
           (let_mut hg 0)
           (while
             (inv (and (ge hg 0) (le hg node_count)))
+            (decreases (sub node_count hg))
             (and (ge cur 0) (lt cur node_count) (lt hg node_count))
             (let _at (call check_expr src ast node_count st out cur))
             (set cur (load ast (add 7 (mul cur 4))))
@@ -1096,6 +1115,7 @@
           (let_mut bg 0)
           (while
             (inv (and (ge bg 0) (le bg node_count)))
+            (decreases (sub node_count bg))
             (and (ge cur 0) (lt cur node_count) (lt bg node_count))
             (let tk (call check_expr src ast node_count st out cur))
             (if (eq bk 5)
@@ -1124,6 +1144,7 @@
           (let_mut hg 0)
           (while
             (inv (and (ge hg 0) (le hg node_count)))
+            (decreases (sub node_count hg))
             (and (ge cur 0) (lt cur node_count) (lt hg node_count))
             (let _at (call check_expr src ast node_count st out cur))
             (set cur (load ast (add 7 (mul cur 4))))
@@ -1145,6 +1166,7 @@
       (let_mut did_ret 0)
       (while
         (inv (and (ge g 0) (le g node_count)))
+        (decreases (sub node_count g))
         (and (ge cur 0) (lt cur node_count) (lt g node_count))
         (let sret (call check_stmt src ast node_count st out cur))
         (if (ne sret 0) (then (set did_ret 1)))
@@ -1194,6 +1216,7 @@
       (let_mut mi 0)
       (while
         (inv (and (ge mi 0) (le mi sn)))
+        (decreases (sub sn mi))
         (lt mi sn)
         (let mv0 (load st (add 5940 (mul mi 5))))
         (store base_mv mi mv0)
@@ -1207,6 +1230,7 @@
       (let_mut ag 0)
       (while
         (inv (and (ge ag 0) (le ag node_count) (ge covered 0)))
+        (decreases (sub node_count ag))
         (and (ge arm 0) (lt arm node_count) (lt ag node_count))
         (let ameta (load ast (add 4 (mul arm 4))))
         (let afc (load ast (add 6 (mul arm 4))))
@@ -1269,6 +1293,7 @@
                                 (let_mut bg 0)
                                 (while
                                   (inv (and (ge bi 0) (ge bg 0) (le bg node_count)))
+                                  (decreases (sub node_count bg))
                                   (and (ge bn 0) (lt bn node_count) (lt bg node_count))
                                   (let bspan (load ast (add 5 (mul bn 4))))
                                   (let blen (band bspan MASK_U32))
@@ -1292,6 +1317,7 @@
                 (set mi 0)
                 (while
                   (inv (and (ge mi 0) (le mi sn)))
+                  (decreases (sub sn mi))
                   (lt mi sn)
                   (if (eq arm_ret 0)
                     (then (store merged_mv mi (bor (load merged_mv mi) (load st (add 5940 (mul mi 5)))))))
@@ -1304,6 +1330,7 @@
       (set mi 0)
       (while
         (inv (and (ge mi 0) (le mi sn)))
+        (decreases (sub sn mi))
         (lt mi sn)
         (store st (add 5940 (mul mi 5)) (load merged_mv mi))
         (set mi (add mi 1)))
@@ -1315,6 +1342,7 @@
           (let_mut vi 0)
           (while
             (inv (and (ge vi 0) (le vi nv)))
+            (decreases (sub nv vi))
             (lt vi nv)
             (if (and (lt vi 128) (eq (load seen_v vi) 0))
               (then
@@ -1411,6 +1439,7 @@
           (let_mut ci 0)
           (while
             (inv (and (ge ci 0) (le ci 5)))
+            (decreases (sub 5 ci))
             (and (ge cur 0) (lt cur node_count) (lt ci 5))
             (let _ct (call check_expr src ast node_count st out cur))
             (set cur (load ast (add 7 (mul cur 4))))
@@ -1488,6 +1517,7 @@
           (let_mut mi 0)
           (while
             (inv (and (ge mi 0) (le mi sn)))
+            (decreases (sub sn mi))
             (lt mi sn)
             (store base_mv mi (load st (add 5940 (mul mi 5))))
             (set mi (add mi 1)))
@@ -1502,6 +1532,7 @@
               (set mi 0)
               (while
                 (inv (and (ge mi 0) (le mi sn)))
+                (decreases (sub sn mi))
                 (lt mi sn)
                 (store then_mv mi (select (ne r_then 0) (load base_mv mi) (load st (add 5940 (mul mi 5)))))
                 (store st (add 5940 (mul mi 5)) (load base_mv mi))
@@ -1515,6 +1546,7 @@
               (set mi 0)
               (while
                 (inv (and (ge mi 0) (le mi sn)))
+                (decreases (sub sn mi))
                 (lt mi sn)
                 (let else_mv (select (ne r_else 0) (load base_mv mi) (load st (add 5940 (mul mi 5)))))
                 (let merged (bor (load then_mv mi) else_mv))
@@ -1529,6 +1561,7 @@
           (let_mut wg 0)
           (while
             (inv (and (ge wg 0) (le wg node_count)))
+            (decreases (sub node_count wg))
             (and (ge wc 0) (lt wc node_count) (lt wg node_count))
             (let wfc (load ast (add 6 (mul wc 4))))
             (let wn (load ast (add 7 (mul wc 4))))
@@ -1574,6 +1607,7 @@
           (let_mut lg 0)
           (while
             (inv (and (ge lg 0) (le lg node_count)))
+            (decreases (sub node_count lg))
             (and (ge lc 0) (lt lc node_count) (lt lg node_count))
             (let lfc (load ast (add 6 (mul lc 4))))
             (let ln (load ast (add 7 (mul lc 4))))
@@ -1685,6 +1719,7 @@
       (let_mut g 0)
       (while
         (inv (and (ge g 0) (le g node_count)))
+        (decreases (sub node_count g))
         (and (ge it 0) (lt it node_count) (lt g node_count))
         (let ib (add 4 (mul it 4)))
         (let im (load ast ib))
@@ -1758,6 +1793,7 @@
       (let_mut g 0)
       (while
         (inv (and (ge g 0) (le g node_count)))
+        (decreases (sub node_count g))
         (and (ge it 0) (lt it node_count) (lt g node_count))
         (let ib (add 4 (mul it 4)))
         (let im (load ast ib))
@@ -1786,6 +1822,7 @@
                     (let_mut fg 0)
                     (while
                       (inv (and (ge fg 0) (le fg node_count) (ge nf 0)))
+                      (decreases (sub node_count fg))
                       (and (ge fc 0) (lt fc node_count) (lt fg node_count))
                       (let ffc (load ast (add 6 (mul fc 4))))
                       (if (and (ge ffc 0) (lt ffc node_count))
@@ -1827,6 +1864,7 @@
                     (let_mut vg 0)
                     (while
                       (inv (and (ge vg 0) (le vg node_count) (ge nv 0)))
+                      (decreases (sub node_count vg))
                       (and (ge vc 0) (lt vc node_count) (lt vg node_count))
                       (let vfc (load ast (add 6 (mul vc 4))))
                       (if (and (ge vfc 0) (lt vfc node_count))
@@ -1842,6 +1880,7 @@
                               (let_mut tg 0)
                               (while
                                 (inv (and (ge tg 0) (le tg node_count) (ge vnf 0)))
+                                (decreases (sub node_count tg))
                                 (and (ge cur_t 0) (lt cur_t node_count) (lt tg node_count))
                                 (let ts (load ast (add 5 (mul cur_t 4))))
                                 (let ttid (call resolve_type st (call hash_slice src (shr_u ts 32) (band ts MASK_U32)) (band ts MASK_U32)))
@@ -1898,6 +1937,7 @@
                     (let_mut ci 0)
                     (while
                       (inv (and (ge ci 0) (le ci cc)))
+                      (decreases (sub cc ci))
                       (lt ci cc)
                       (let cb (add 1968 (mul ci 3)))
                       (if (and (eq (load st cb) ch) (eq (load st (add cb 1)) clen))
@@ -1936,6 +1976,7 @@
                 (let_mut cg 0)
                 (while
                   (inv (and (ge cg 0) (le cg node_count) (ge np 0)))
+                  (decreases (sub node_count cg))
                   (and (ge cl 0) (lt cl node_count) (lt cg node_count))
                   (let cfc (load ast (add 6 (mul cl 4))))
                   (if (and (eq (shr_u (load ast (add 4 (mul cl 4))) 56) 1) (ge cfc 0) (lt cfc node_count))
@@ -1951,6 +1992,7 @@
                           (let_mut pg 0)
                           (while
                             (inv (and (ge pg 0) (le pg node_count) (ge np 0)))
+                            (decreases (sub node_count pg))
                             (and (ge pn 0) (lt pn node_count) (lt pg node_count))
                             (let pm (load ast (add 4 (mul pn 4))))
                             (let pfc (load ast (add 6 (mul pn 4))))
@@ -1993,6 +2035,7 @@
                           (let_mut eg 0)
                           (while
                             (inv (and (ge eg 0) (le eg node_count)))
+                            (decreases (sub node_count eg))
                             (and (ge en 0) (lt en node_count) (lt eg node_count))
                             (let em (load ast (add 4 (mul en 4))))
                             (let es (load ast (add 5 (mul en 4))))
@@ -2060,6 +2103,7 @@
       (let_mut g 0)
       (while
         (inv (and (ge g 0) (le g node_count) (ge fidx 0)))
+        (decreases (sub node_count g))
         (and (ge it 0) (lt it node_count) (lt g node_count))
         (let ib (add 4 (mul it 4)))
         (let ic (load ast (add ib 2)))
@@ -2089,6 +2133,7 @@
                 (let_mut ci 0)
                 (while
                   (inv (and (ge ci 0) (le ci cc)))
+                  (decreases (sub cc ci))
                   (lt ci cc)
                   (let cb (add 1968 (mul ci 3)))
                   (let ctid (load st (add cb 2)))
@@ -2104,6 +2149,7 @@
                 (let_mut cg 0)
                 (while
                   (inv (and (ge cg 0) (le cg node_count)))
+                  (decreases (sub node_count cg))
                   (and (ge cl 0) (lt cl node_count) (lt cg node_count))
                   (let cfc (load ast (add 6 (mul cl 4))))
                   (if (and (eq (shr_u (load ast (add 4 (mul cl 4))) 56) 1) (ge cfc 0) (lt cfc node_count))
@@ -2118,6 +2164,7 @@
                           (let_mut pg 0)
                           (while
                             (inv (and (ge pg 0) (le pg node_count)))
+                            (decreases (sub node_count pg))
                             (and (ge pn 0) (lt pn node_count) (lt pg node_count))
                             (let pm (load ast (add 4 (mul pn 4))))
                             (let pfc (load ast (add 6 (mul pn 4))))
@@ -2154,6 +2201,7 @@
                 (set cg 0)
                 (while
                   (inv (and (ge cg 0) (le cg node_count)))
+                  (decreases (sub node_count cg))
                   (and (ge cl 0) (lt cl node_count) (lt cg node_count))
                   (let cfc (load ast (add 6 (mul cl 4))))
                   (if (and (eq (shr_u (load ast (add 4 (mul cl 4))) 56) 1) (ge cfc 0) (lt cfc node_count))

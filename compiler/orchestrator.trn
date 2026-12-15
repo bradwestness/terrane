@@ -140,6 +140,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (if (ne (load_u8 a (add sa i)) (load_u8 b (add sb i)))
           (then (ret false)))
@@ -224,7 +225,8 @@
       (let_mut cheats 0)
       (let_mut steps 0)
       (while
-        (inv (and (ge arity 0) (ge cheats 0) (ge steps 0)))
+        (inv (and (ge arity 0) (ge cheats 0) (ge steps 0) (le steps 64)))
+        (decreases (sub 64 steps))
         (and (ge cl 0) (lt steps 64))
         (if (eq (call ast_kind ast cl) NODE_LIST)
           (then
@@ -234,7 +236,8 @@
                 (let_mut p (call ast_next_sib ast ck))
                 (let_mut psteps 0)
                 (while
-                  (inv (and (ge arity 0) (ge cheats 0) (ge psteps 0)))
+                  (inv (and (ge arity 0) (ge cheats 0) (ge psteps 0) (le psteps 64)))
+                  (decreases (sub 64 psteps))
                   (and (ge p 0) (lt psteps 64))
                   (set arity (add arity 1))
                   (if (eq (call ast_kind ast p) NODE_LIST)
@@ -266,7 +269,8 @@
       (let_mut item (call ast_next_sib ast m_nm))
       (let_mut steps 0)
       (while
-        (inv (ge steps 0))
+        (inv (and (ge steps 0) (le steps 512)))
+        (decreases (sub 512 steps))
         (and (ge item 0) (lt steps 512))
         (if (eq (call ast_kind ast item) NODE_LIST)
           (then
@@ -295,6 +299,7 @@
       (let_mut j 0)
       (while
         (inv (and (ge j 0) (le j r_idx)))
+        (decreases (sub r_idx j))
         (lt j r_idx)
         (let off (add SPEC_HDR_LEN (mul j SPEC_REC_STRIDE)))
         (if (le (add off SPEC_REC_STRIDE) (len spec_buf))
@@ -327,7 +332,8 @@
       (let_mut dups 0)
       (let_mut r 0)
       (while
-        (inv (and (ge r 0) (ge matched 0) (ge missing 0) (ge arity_err 0) (ge res_cheats 0) (ge dups 0)))
+        (inv (and (ge r 0) (le r 256) (ge matched 0) (ge missing 0) (ge arity_err 0) (ge res_cheats 0) (ge dups 0)))
+        (decreases (sub 256 r))
         (and (lt r rec_count) (lt r 256))
         (let off (add SPEC_HDR_LEN (mul r SPEC_REC_STRIDE)))
         (if (le (add off SPEC_REC_STRIDE) (len spec_buf))
@@ -482,6 +488,7 @@
       (let_mut digits 0)
       (while
         (inv (and (ge n 0) (ge digits 0) (le digits 20)))
+        (decreases (sub 20 digits))
         (and (gt n 0) (lt digits 20))
         (set n (div n 10))
         (set digits (add digits 1)))
@@ -490,6 +497,7 @@
       (let_mut i (sub digits 1))
       (while
         (inv (and (ge i -1) (lt i digits) (ge rem_v 0)))
+        (decreases i)
         (ge i 0)
         (let d (rem rem_v 10))
         (store_u8 dst (add pos i) (add 48 d))
@@ -566,6 +574,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e) (ge cur pos) (le cur cap)))
+        (decreases (sub e i))
         (lt i e)
         (let ch (load_u8 src i))
         (if (or (eq ch 95) (or (eq ch 45) (eq ch 47)))
@@ -606,6 +615,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i ll)))
+        (decreases (sub ll i))
         (lt i ll)
         (let ch (load_u8 src (add s i)))
         (let lc (select (and (ge ch 65) (le ch 90)) (add ch 32) ch))
@@ -648,6 +658,7 @@
       (let_mut ri 0)
       (while
         (inv (and (ge ri 0) (le ri rec_count)))
+        (decreases (sub rec_count ri))
         (lt ri rec_count)
         (let base (add SPEC_HDR_LEN (mul ri SPEC_REC_STRIDE)))
         (if (and (eq (load spec_buf base) REC_DOC) (eq (load spec_buf (add base 1)) target_exp))
@@ -662,6 +673,7 @@
       (set ri 0)
       (while
         (inv (and (ge ri 0) (le ri rec_count) (ge cur pos) (le cur (len dst))))
+        (decreases (sub rec_count ri))
         (and (lt ri rec_count) (le ri last_nonempty))
         (let base (add SPEC_HDR_LEN (mul ri SPEC_REC_STRIDE)))
         (if (and (eq (load spec_buf base) REC_DOC) (eq (load spec_buf (add base 1)) target_exp))
@@ -774,6 +786,7 @@
           (let_mut si ns_s)
           (while
             (inv (and (ge si ns_s) (le si ns_e)))
+            (decreases (sub ns_e si))
             (lt si ns_e)
             (if (eq (load_u8 spec_src si) 47)
               (then
@@ -821,6 +834,7 @@
       (let_mut ri 0)
       (while
         (inv (and (ge ri 0) (le ri rec_count) (ge pos 0) (le pos WIT_CAP)))
+        (decreases (sub rec_count ri))
         (lt ri rec_count)
         (let base (add SPEC_HDR_LEN (mul ri SPEC_REC_STRIDE)))
         (if (eq (load spec_buf base) REC_EXPORT)
@@ -837,6 +851,7 @@
             (let_mut pi 0)
             (while
               (inv (and (ge pi 0) (le pi rec_count) (ge pos 0) (le pos WIT_CAP)))
+              (decreases (sub rec_count pi))
               (lt pi rec_count)
               (let pbase (add SPEC_HDR_LEN (mul pi SPEC_REC_STRIDE)))
               (if (and (eq (load spec_buf pbase) REC_PARAM)
@@ -883,6 +898,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i llen)))
+        (decreases (sub llen i))
         (lt i llen)
         (if (ne (load_u8 src (add s i)) (load_u8 lit i)) (then (ret false)))
         (set i (add i 1)))
@@ -938,6 +954,7 @@
       (let_mut cnt 0)
       (while
         (inv (and (ge i 0) (le i n) (ge cnt 0) (lt cnt max_toks)))
+        (decreases (sub n i))
         (lt i n)
         (let c0 (load_u8 src i))
         (if (or (eq c0 32) (or (eq c0 9) (or (eq c0 10) (eq c0 13))))
@@ -948,9 +965,11 @@
           (then
             (if (eq (load_u8 src (add i 1)) 47)
               (then
+                (let c_s i)
                 (set i (add i 2))
                 (while
-                  (inv (and (ge i 0) (le i n)))
+                  (inv (and (ge i 0) (gt i c_s) (le i n)))
+                  (decreases (sub n i))
                   (lt i n)
                   (if (eq (load_u8 src i) 10) (then (break)))
                   (set i (add i 1)))
@@ -981,9 +1000,11 @@
         (if (and (ge c0 48) (le c0 57))
           (then
             (let s i)
-            (let_mut acc 0)
+            (let_mut acc (sub c0 48))
+            (set i (add i 1))
             (while
-              (inv (and (ge i s) (le i n) (ge acc 0)))
+              (inv (and (gt i s) (le i n) (ge acc 0)))
+              (decreases (sub n i))
               (lt i n)
               (let ch (load_u8 src i))
               (if (and (ge ch 48) (le ch 57))
@@ -1008,7 +1029,8 @@
             (let s i)
             (set i (add i 1))
             (while
-              (inv (and (ge i s) (le i n)))
+              (inv (and (gt i s) (le i n)))
+              (decreases (sub n i))
               (lt i n)
               (let ch (load_u8 src i))
               (if (or (and (ge ch 65) (le ch 90))
@@ -1180,6 +1202,7 @@
               (let tlim (load st 1))
               (while
                 (inv (and (ge argc 0) (ge guard 0)))
+                (decreases (sub tlim guard))
                 (and (ne (call ex_peek toks st) TK_RPAREN) (lt guard tlim))
                 (let a (call ex_parse_implies src toks nodes st (add depth 1)))
                 (if (lt a 0) (then (ret -1)))
@@ -1265,6 +1288,7 @@
       (let tlim (load st 1))
       (while
         (inv (ge guard 0))
+        (decreases (sub tlim guard))
         (and (eq (call ex_peek toks st) TK_DOT) (lt guard tlim))
         (do (call ex_bump st))
         (let p (load st 0))
@@ -1321,6 +1345,7 @@
       (let tlim (load st 1))
       (while
         (inv (ge guard 0))
+        (decreases (sub tlim guard))
         (lt guard tlim)
         (let tk (call ex_peek toks st))
         (let_mut op 0)
@@ -1349,6 +1374,7 @@
       (let tlim (load st 1))
       (while
         (inv (ge guard 0))
+        (decreases (sub tlim guard))
         (lt guard tlim)
         (let tk (call ex_peek toks st))
         (let_mut op 0)
@@ -1383,6 +1409,7 @@
       (let tlim (load st 1))
       (while
         (inv (ge guard 0))
+        (decreases (sub tlim guard))
         (lt guard tlim)
         (let nop (call ex_cmp_op (call ex_peek toks st)))
         (if (eq nop 0) (then (break)))
@@ -1410,6 +1437,7 @@
       (let tlim (load st 1))
       (while
         (inv (ge guard 0))
+        (decreases (sub tlim guard))
         (and (eq (call ex_peek toks st) TK_ANDAND) (lt guard tlim))
         (do (call ex_bump st))
         (let rhs (call ex_parse_cmp src toks nodes st depth))
@@ -1432,6 +1460,7 @@
       (let tlim (load st 1))
       (while
         (inv (ge guard 0))
+        (decreases (sub tlim guard))
         (and (eq (call ex_peek toks st) TK_OROR) (lt guard tlim))
         (do (call ex_bump st))
         (let rhs (call ex_parse_and src toks nodes st depth))
@@ -1454,6 +1483,7 @@
       (let tlim (load st 1))
       (while
         (inv (ge guard 0))
+        (decreases (sub tlim guard))
         (and (eq (call ex_peek toks st) TK_FATARROW) (lt guard tlim))
         (do (call ex_bump st))
         (let rhs (call ex_parse_or src toks nodes st depth))
@@ -1495,6 +1525,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (let ch (load_u8 src i))
         (if (or (not strip_us) (ne ch 95))
@@ -1637,6 +1668,7 @@
           (let_mut fg 0)
           (while
             (inv (and (ge fg 0) (le fg 4)))
+            (decreases (sub 4 fg))
             (and (ge cur 0) (le (add (mul cur 4) 3) (len nodes)) (lt fg 4))
             (do (call ex_w_lit out st " "))
             (do (call ex_emit_node src nodes (load nodes (add (mul cur 4) 1)) out st (add depth 1)))
@@ -1653,6 +1685,7 @@
           (let nlim (load st 2))
           (while
             (inv (ge guard 0))
+            (decreases (sub nlim guard))
             (and (ge cur 0) (lt guard nlim))
             (let coff (mul cur 4))
             (if (gt (add coff 3) (len nodes))

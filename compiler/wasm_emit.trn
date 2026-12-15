@@ -32,6 +32,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
         (lt i length)
         (let ch (load_u8 src (add start i)))
         (set h (band (add (mul h 131) ch) HASH_MASK))
@@ -65,6 +66,7 @@
       (let_mut acc 0)
       (while
         (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
         (lt i length)
         (let ch (load_u8 src (add start i)))
         (if (eq is_hex 1)
@@ -160,6 +162,7 @@
       (let_mut steps 0)
       (while
         (inv (and (ge pos 0) (le pos cap) (ge steps 0) (le steps 10)))
+        (decreases (sub 10 steps))
         (lt steps 10)
         (let low7 (band v 127))
         (set v (shr_u v 7))
@@ -186,6 +189,7 @@
       (let_mut steps 0)
       (while
         (inv (and (ge pos 0) (le pos cap) (ge steps 0) (le steps 10)))
+        (decreases (sub 10 steps))
         (lt steps 10)
         (let low7 (band v 127))
         (set v (shr v 7))
@@ -379,6 +383,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i fn_count)))
+        (decreases (sub fn_count i))
         (lt i fn_count)
         (let b (mul i 5))
         (if (and (eq (load fn_tbl b) h) (eq (load fn_tbl (add b 1)) length))
@@ -396,6 +401,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i fn_count)))
+        (decreases (sub fn_count i))
         (lt i fn_count)
         (let b (mul i 5))
         (if (and (eq (load fn_tbl b) h) (eq (load fn_tbl (add b 1)) length))
@@ -413,6 +419,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i fn_count)))
+        (decreases (sub fn_count i))
         (lt i fn_count)
         (let b (mul i 5))
         (if (and (eq (load fn_tbl b) h) (eq (load fn_tbl (add b 1)) length))
@@ -433,6 +440,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i sc)))
+        (decreases (sub sc i))
         (lt i sc)
         (let b (add 16 (mul i 4)))
         (if (and (eq (load mod_info b) h) (eq (load mod_info (add b 1)) length))
@@ -453,6 +461,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i ec)))
+        (decreases (sub ec i))
         (lt i ec)
         (let b (add 512 (mul i 6)))
         (if (and (eq (load mod_info b) h) (eq (load mod_info (add b 1)) length))
@@ -490,6 +499,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i num_v)))
+        (decreases (sub num_v i))
         (lt i num_v)
         (let slot (add first_v i))
         (let vb (add 704 (mul slot 4)))
@@ -511,6 +521,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i cc)))
+        (decreases (sub cc i))
         (lt i cc)
         (let b (add 1536 (mul i 4)))
         (if (and (eq (load mod_info b) h) (eq (load mod_info (add b 1)) length))
@@ -535,6 +546,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i num_f)))
+        (decreases (sub num_f i))
         (lt i num_f)
         (let fb (add 144 (mul (add first_f i) 3)))
         (if (and (eq (load mod_info fb) fh) (eq (load mod_info (add fb 1)) flen))
@@ -556,6 +568,7 @@
       (let_mut i (sub n 1))
       (while
         (inv (and (ge i -1) (lt i n)))
+        (decreases i)
         (ge i 0)
         (let b (add 16 (mul i 3)))
         (if (and (eq (load loc_tbl b) h) (eq (load loc_tbl (add b 1)) length))
@@ -601,6 +614,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (let b (add 16 (mul i 3)))
         (if (and (eq (load loc_tbl b) h) (eq (load loc_tbl (add b 1)) length) (eq (load loc_tbl (add b 2)) wtype))
@@ -656,6 +670,7 @@
       (let_mut i start)
       (while
         (inv (and (ge i start) (le i MAX_LOCALS)))
+        (decreases (sub MAX_LOCALS i))
         (lt i end_n)
         (let b (add 16 (mul i 3)))
         (store loc_tbl b -1)
@@ -1186,6 +1201,7 @@
               (let_mut g 0)
               (while
                 (inv (and (ge pos 0) (le pos (len out)) (ge g 0) (le g node_count)))
+                (decreases (sub node_count g))
                 (and (ge cur 0) (lt cur node_count) (lt g node_count))
                 (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos))
                 (set pos (call write_u8 out pos op_byte))
@@ -1567,6 +1583,7 @@
           (let_mut g 0)
           (while
             (inv (and (ge pos 0) (le pos (len out)) (ge g 0) (le g node_count)))
+            (decreases (sub node_count g))
             (and (ge a 0) (lt a node_count) (lt g node_count))
             (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a out pos))
             (set a (load ast (add 7 (mul a 4))))
@@ -1640,6 +1657,7 @@
                       (let_mut fi 0)
                       (while
                         (inv (and (ge pos 0) (le pos (len out)) (ge fi 0) (le fi nf)))
+                        (decreases (sub nf fi))
                         (and (ge a 0) (lt a node_count) (lt fi nf))
                         (let fwt (band (load mod_info (add 1216 (add ff fi))) 255))
                         (set pos (call write_u8 out pos 32))
@@ -1741,6 +1759,7 @@
               (let_mut fi 0)
               (while
                 (inv (and (ge pos 0) (le pos (len out)) (ge fi 0) (le fi num_f)))
+                (decreases (sub num_f fi))
                 (and (ge a 0) (lt a node_count) (lt fi num_f))
                 (let fwt (band (load mod_info (add 146 (mul (add first_f fi) 3))) 255))
                 (set pos (call write_u8 out pos 32))
@@ -1817,6 +1836,7 @@
       (let_mut guard 0)
       (while
         (inv (and (ge pos 0) (le pos (len out)) (ge guard 0) (le guard node_count)))
+        (decreases (sub node_count guard))
         (and (ge cur 0) (lt cur node_count) (lt guard node_count))
         (set pos (call emit_stmt src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos))
         (set cur (load ast (add 7 (mul cur 4))))
@@ -2050,6 +2070,7 @@
           (let_mut wg 0)
           (while
             (inv (and (ge wg 0) (le wg node_count)))
+            (decreases (sub node_count wg))
             (and (ge wcur 0) (lt wcur node_count) (lt wg node_count))
             (let wb (add 4 (mul wcur 4)))
             (let wfc (load ast (add wb 2)))
@@ -2080,6 +2101,7 @@
           (let_mut lg 0)
           (while
             (inv (and (ge lg 0) (le lg node_count)))
+            (decreases (sub node_count lg))
             (and (ge lcur 0) (lt lcur node_count) (lt lg node_count))
             (let lb (add 4 (mul lcur 4)))
             (let lfc (load ast (add lb 2)))
@@ -2254,6 +2276,7 @@
       (let_mut ag 0)
       (while
         (inv (and (ge pos 0) (le pos (len out)) (ge ag 0) (le ag node_count) (ge open_ifs 0) (le open_ifs ag)))
+        (decreases (sub node_count ag))
         (and (ge arm 0) (lt arm node_count) (lt ag node_count))
         (let afc (load ast (add 6 (mul arm 4))))
         (let next_arm (load ast (add 7 (mul arm 4))))
@@ -2316,6 +2339,7 @@
                     (let_mut bi 0)
                     (while
                       (inv (and (ge pos 0) (le pos (len out)) (ge bi 0) (le bi nf)))
+                      (decreases (sub nf bi))
                       (and (ge bn 0) (lt bn node_count) (lt bi nf))
                       (let bspan (load ast (add 5 (mul bn 4))))
                       (let blen (band bspan MASK_U32))
@@ -2353,6 +2377,7 @@
 
       (while
         (inv (and (ge pos 0) (le pos (len out)) (ge open_ifs 0)))
+        (decreases open_ifs)
         (gt open_ifs 0)
         (set pos (call write_u8 out pos 11))
         (store loc_tbl 2 (sub (load loc_tbl 2) 1))
@@ -2378,6 +2403,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i node_count) (ge dpos 0) (le dpos dcap)))
+        (decreases (sub node_count i))
         (lt i node_count)
         (let nb (add 4 (mul i 4)))
         (if (eq (shr_u (load ast nb) 56) 3)
@@ -2394,6 +2420,7 @@
                     (let_mut k 1)
                     (while
                       (inv (and (ge k 1) (le k inner_end) (ge dpos 0) (le dpos dcap)))
+                      (decreases (sub inner_end k))
                       (lt k inner_end)
                       (let ch (load_u8 src (add start k)))
                       (if (and (eq ch 92) (lt (add k 1) inner_end))
@@ -2462,6 +2489,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i node_count)))
+        (decreases (sub node_count i))
         (lt i node_count)
         (let nb (add 4 (mul i 4)))
         (if (eq (shr_u (load ast nb) 56) 3)
@@ -2750,6 +2778,7 @@
       (let_mut cg 0)
       (while
         (inv (and (ge cg 0) (le cg node_count)))
+        (decreases (sub node_count cg))
         (and (ge cl 0) (lt cl node_count) (lt cg node_count))
         (let cb (add 4 (mul cl 4)))
         (let cfc (load ast (add cb 2)))
@@ -2766,6 +2795,7 @@
                 (let_mut pg 0)
                 (while
                   (inv (and (ge pg 0) (le pg node_count)))
+                  (decreases (sub node_count pg))
                   (and (ge pn 0) (lt pn node_count) (lt pg node_count))
                   (let pfc (load ast (add 6 (mul pn 4))))
                   (let pnext (load ast (add 7 (mul pn 4))))
@@ -2829,6 +2859,7 @@
           (let_mut ad 0)
           (while
             (inv (and (ge ad 0) (le ad 4)))
+            (decreases (sub 4 ad))
             (lt ad 4)
             (let base_tag (add 16 (mul ad 5)))
             (let _a0 (call ensure_local loc_tbl 0 base_tag 127))
@@ -2853,6 +2884,7 @@
       (let_mut ci 0)
       (while
         (inv (and (ge ci 0) (le ci extra) (ge groups 0) (le groups ci)))
+        (decreases (sub extra ci))
         (lt ci extra)
         (let slot (add param_count ci))
         (if (and (ge slot 0) (lt slot MAX_LOCALS))
@@ -2869,6 +2901,7 @@
       (let_mut li 0)
       (while
         (inv (and (ge hdr_end 0) (le hdr_end (len fn_buf)) (ge li 0) (le li extra)))
+        (decreases (sub extra li))
         (lt li extra)
         (let slot (add param_count li))
         (if (and (ge slot 0) (lt slot MAX_LOCALS))
@@ -2878,6 +2911,7 @@
             (let_mut nj (add li 1))
             (while
               (inv (and (ge nj (add li 1)) (le nj extra) (eq run_len (sub nj li))))
+              (decreases (sub extra nj))
               (lt nj extra)
               (let nslot (add param_count nj))
               (if (and (ge nslot 0) (lt nslot MAX_LOCALS))
@@ -2934,6 +2968,7 @@
       (let_mut cg 0)
       (while
         (inv (and (ge cg 0) (le cg node_count)))
+        (decreases (sub node_count cg))
         (and (ge cl 0) (lt cl node_count) (lt cg node_count))
         (let cb (add 4 (mul cl 4)))
         (let cfc (load ast (add cb 2)))
@@ -2950,6 +2985,7 @@
                 (let_mut pg 0)
                 (while
                   (inv (and (ge pg 0) (le pg node_count)))
+                  (decreases (sub node_count pg))
                   (and (ge pn 0) (lt pn node_count) (lt pg node_count))
                   (let pfc (load ast (add 6 (mul pn 4))))
                   (let pnext (load ast (add 7 (mul pn 4))))
@@ -2988,6 +3024,7 @@
       (set cg 0)
       (while
         (inv (and (ge cg 0) (le cg node_count) (ge body_end 0) (le body_end (len fn_buf))))
+        (decreases (sub node_count cg))
         (and (ge cl 0) (lt cl node_count) (lt cg node_count))
         (let cb (add 4 (mul cl 4)))
         (let cfc (load ast (add cb 2)))
@@ -3014,6 +3051,7 @@
       (let_mut pi 0)
       (while
         (inv (and (ge pi 0) (ge body_end 0) (le body_end (len fn_buf))))
+        (decreases (sub param_count pi))
         (lt pi param_count)
         (set body_end (call write_u8 fn_buf body_end 32))
         (set body_end (call write_uleb fn_buf body_end pi))
@@ -3145,6 +3183,7 @@
       (let_mut ig 0)
       (while
         (inv (and (ge ig 0) (le ig node_count) (ge fn_count 0) (le fn_count ig) (ge sc 0) (le sc 32) (ge ft 0) (le ft 120) (ge ec 0) (le ec 32) (ge vc 0) (le vc 128) (ge vf 0) (le vf 256) (ge cc 0) (le cc 128)))
+        (decreases (sub node_count ig))
         (and (ge it 0) (lt it node_count) (lt ig node_count))
         (let ifc (load ast (add 6 (mul it 4))))
         (if (and (ge ifc 0) (lt ifc node_count))
@@ -3168,6 +3207,7 @@
                     (let_mut fg 0)
                     (while
                       (inv (and (ge fg 0) (le fg node_count) (ge ft 0) (le ft 120) (ge nf 0) (le nf fg)))
+                      (decreases (sub node_count fg))
                       (and (ge fn_it 0) (lt fn_it node_count) (lt fg node_count))
                       (let ffc (load ast (add 6 (mul fn_it 4))))
                       (if (and (ge ffc 0) (lt ffc node_count) (lt ft 120))
@@ -3219,6 +3259,7 @@
                     (let_mut vg 0)
                     (while
                       (inv (and (ge vg 0) (le vg node_count) (ge vc 0) (le vc 128) (ge vf 0) (le vf 256) (ge nv 0) (le nv vg) (ge max_ar 0)))
+                      (decreases (sub node_count vg))
                       (and (ge vn_it 0) (lt vn_it node_count) (lt vg node_count))
                       (let vfc (load ast (add 6 (mul vn_it 4))))
                       (if (and (ge vfc 0) (lt vfc node_count) (lt vc 128))
@@ -3235,6 +3276,7 @@
                               (let_mut fg 0)
                               (while
                                 (inv (and (ge fg 0) (le fg node_count) (ge vf 0) (le vf 256) (ge ar 0) (le ar fg)))
+                                (decreases (sub node_count fg))
                                 (and (ge ft_it 0) (lt ft_it node_count) (lt fg node_count))
                                 (if (lt vf 256)
                                   (then
@@ -3363,6 +3405,7 @@
           (ge fi 0) (le fi fn_count)
           (ge req_fn_count 0) (le req_fn_count fi)
           (ge tpos 0) (le tpos 4096)))
+        (decreases (sub node_count p1g))
         (and (ge cur_fn 0) (lt cur_fn node_count) (lt fi fn_count) (lt p1g node_count))
         (let ffc (load ast (add 6 (mul cur_fn 4))))
         (let fnext (load ast (add 7 (mul cur_fn 4))))
@@ -3391,6 +3434,7 @@
                     (let_mut cg 0)
                     (while
                       (inv (and (ge cg 0) (le cg node_count) (ge pcnt 0) (le pcnt 256)))
+                      (decreases (sub node_count cg))
                       (and (ge cl 0) (lt cl node_count) (lt cg node_count))
                       (let cfc (load ast (add 6 (mul cl 4))))
                       (let cn (load ast (add 7 (mul cl 4))))
@@ -3406,6 +3450,7 @@
                               (let_mut pg 0)
                               (while
                                 (inv (and (ge pg 0) (le pg node_count) (ge pcnt 0) (le pcnt 256)))
+                                (decreases (sub node_count pg))
                                 (and (ge pn 0) (lt pn node_count) (lt pg node_count))
                                 (let pfc (load ast (add 6 (mul pn 4))))
                                 (let pnext (load ast (add 7 (mul pn 4))))
@@ -3474,6 +3519,7 @@
       (let_mut ei 0)
       (while
         (inv (and (ge ei 0) (le ei fn_count) (ge fpos 0) (le fpos 1024) (ge epos 0) (le epos 4096)))
+        (decreases (sub fn_count ei))
         (lt ei fn_count)
         (let fn_tidx (load fn_tbl (add (mul ei 5) 2)))
         (let nspan (load fn_name_spans ei))
@@ -3492,6 +3538,7 @@
       (let_mut wi 0)
       (while
         (inv (and (ge wi 0) (le wi fn_count) (ge fpos 0) (le fpos 1024)))
+        (decreases (sub fn_count wi))
         (lt wi fn_count)
         (if (ne (load fn_has_req wi) 0)
           (then (set fpos (call write_uleb func_sec fpos (load fn_tbl (add (mul wi 5) 2))))))
@@ -3504,6 +3551,7 @@
       (let_mut ci 0)
       (while
         (inv (and (ge ci 0) (le ci fn_count) (ge cpos 0) (le cpos 65536)))
+        (decreases (sub fn_count ci))
         (lt ci fn_count)
         (let first_cl (load fn_clauses ci))
         (let ret_wt (load fn_tbl (add (mul ci 5) 3)))
@@ -3514,6 +3562,7 @@
       (let_mut ri 0)
       (while
         (inv (and (ge ri 0) (le ri fn_count) (ge cpos 0) (le cpos 65536)))
+        (decreases (sub fn_count ri))
         (lt ri fn_count)
         (if (ne (load fn_has_req ri) 0)
           (then

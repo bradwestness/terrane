@@ -32,7 +32,7 @@ fn self_hosted_lexer_proves_and_lexes_every_trn_including_itself() {
     let proof =
         prove_smt_bundle(&lexer_module.name, &vcs.smt_bundle, &Z3Config::default()).expect("z3");
     assert!(proof.all_proved, "Z3 proof failed: {proof:?}");
-    assert_eq!(proof.proved, 32);
+    assert_eq!(proof.proved, 46);
 
     let spec = parse_spec(&spec_src).expect("parse spec");
     let verify = verify_module_against_spec(&spec, &lexer_module, &VerifyConfig::default());

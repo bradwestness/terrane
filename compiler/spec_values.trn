@@ -229,6 +229,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (if (call is_ws (load_u8 src i))
           (then (set i (add i 1)))
@@ -245,6 +246,7 @@
       (let_mut i e)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub i s))
         (gt i s)
         (if (call is_ws (load_u8 src (sub i 1)))
           (then (set i (sub i 1)))
@@ -303,6 +305,7 @@
       (let_mut i (add s 1))
       (while
         (inv (and (ge i (add s 1)) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (if (not (call is_ident_cont (load_u8 src i))) (then (ret false)))
         (set i (add i 1)))
@@ -319,6 +322,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (if (ne (load_u8 src (add s i)) (load_u8 lit i)) (then (ret false)))
         (set i (add i 1)))
@@ -335,6 +339,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (if (ne (load_u8 src (add s i)) (load_u8 lit i)) (then (ret false)))
         (set i (add i 1)))
@@ -349,6 +354,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (let b0 (load_u8 data i))
         (if (lt b0 128)
@@ -410,6 +416,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e) (ge seg_s s) (le seg_s i)))
+        (decreases (sub e i))
         (lt i e)
         (let c (load_u8 data i))
         (if (eq c 0) (then (ret false)))
@@ -459,6 +466,7 @@
               (let_mut acc 0)
               (while
                 (inv (and (ge i s) (le i e)))
+                (decreases (sub e i))
                 (lt i e)
                 (let c (load_u8 src i))
                 (if (eq c CH_UNDER)
@@ -486,6 +494,7 @@
       (let_mut acc 0)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (let c (load_u8 src i))
         (if (or (eq c CH_UNDER) (eq c CH_COMMA))
@@ -583,6 +592,7 @@
       (let_mut i a)
       (while
         (inv (and (ge i a) (le i b) (ge clen 0) (le clen (sub i a)) (ge depth 0)))
+        (decreases (sub b i))
         (lt i b)
         (let c (load_u8 line i))
         (if in_quote
@@ -675,6 +685,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n) (ge seg_s 0) (le seg_s i) (ge depth 0) (le depth 64)))
+        (decreases (sub n i))
         (lt i n)
         (let c (load_u8 src i))
         (if in_quote
@@ -751,6 +762,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i inner_end)))
+        (decreases (sub inner_end i))
         (lt i inner_end)
         (let c (load_u8 src i))
         (if (eq c CH_BSLASH)
@@ -812,6 +824,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e) (ge depth 0)))
+        (decreases (sub e i))
         (lt i e)
         (let c (load_u8 src i))
         (if in_quote
@@ -852,6 +865,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e) (ge depth 0) (le depth 64)))
+        (decreases (sub e i))
         (lt i e)
         (let c (load_u8 src i))
         (if in_quote
@@ -903,6 +917,7 @@
           (let_mut cur inner_s)
           (while
             (inv (and (ge cur inner_s) (le cur inner_e)))
+            (decreases (sub inner_e cur))
             (lt cur inner_e)
             (let next (call next_top_comma src cur inner_e itmp))
             (if (lt next 0) (then (ret VERR_DELIM_UNBAL)))
@@ -1059,6 +1074,7 @@
                   (let_mut cur inner_s)
                   (while
                     (inv (and (ge cur inner_s) (le cur inner_e)))
+                    (decreases (sub inner_e cur))
                     (lt cur inner_e)
                     (let next (call next_top_comma src cur inner_e itmp))
                     (if (lt next 0) (then (ret VERR_DELIM_UNBAL)))
@@ -1103,6 +1119,7 @@
                   (let_mut cur inner_s)
                   (while
                     (inv (and (ge cur inner_s) (le cur inner_e)))
+                    (decreases (sub inner_e cur))
                     (lt cur inner_e)
                     (let next (call next_top_comma src cur inner_e itmp))
                     (if (lt next 0) (then (ret VERR_DELIM_UNBAL)))
@@ -1197,6 +1214,7 @@
           (set i (add i 1))
           (while
             (inv (and (ge i 0) (le i n)))
+            (decreases (sub n i))
             (lt i n)
             (let c (load_u8 expr i))
             (if (eq c CH_BSLASH)
@@ -1218,6 +1236,7 @@
           (set i (add i 1))
           (while
             (inv (and (ge i 0) (le i n) (ge depth 0)))
+            (decreases (sub n i))
             (and (lt i n) (gt depth 0))
             (let c (load_u8 expr i))
             (if in_str
@@ -1245,6 +1264,7 @@
       (if (eq first CH_RPAREN) (then (ret false)))
       (while
         (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (if (call is_atom_stop (load_u8 expr i)) (then (break)))
         (set i (add i 1)))
@@ -1406,6 +1426,7 @@
           (let_mut op_e op_s)
           (while
             (inv (and (ge op_e op_s) (le op_e n)))
+            (decreases (sub n op_e))
             (lt op_e n)
             (if (call is_atom_stop (load_u8 expr op_e)) (then (break)))
             (set op_e (add op_e 1)))
@@ -1421,6 +1442,7 @@
               (let_mut a_e a_s)
               (while
                 (inv (and (ge a_e a_s) (le a_e n)))
+                (decreases (sub n a_e))
                 (lt a_e n)
                 (if (call is_atom_stop (load_u8 expr a_e)) (then (break)))
                 (set a_e (add a_e 1)))
@@ -1534,6 +1556,7 @@
       (let_mut t_e i)
       (while
         (inv (and (ge t_e i) (le t_e n)))
+        (decreases (sub n t_e))
         (lt t_e n)
         (if (call is_atom_stop (load_u8 expr t_e)) (then (break)))
         (set t_e (add t_e 1)))
@@ -1654,6 +1677,7 @@
       (let_mut k 0)
       (while
         (inv (and (ge k 0) (le k count) (eq idx (add (select (eq lo hi) 1 2) k))))
+        (decreases (sub count k))
         (lt k count)
         (set state (bxor state (shr_u state 12)))
         (set state (bxor state (shl state 25)))

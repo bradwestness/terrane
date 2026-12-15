@@ -73,10 +73,13 @@
       (if (ne (load wr 1) 0) (then (ret unit)))
       (let p (load wr 0))
       (let n (len lit))
-      (if (and (ge p 0) (le (add p n) (len out)))
+      (if (and (ge p 0) (le p (len out)))
         (then
-          (copy_bytes out p lit 0 n)
-          (store wr 0 (add p n)))
+          (if (le n (sub (len out) p))
+            (then
+              (copy_bytes out p lit 0 n)
+              (store wr 0 (add p n)))
+            (else (store wr 1 1))))
         (else (store wr 1 1)))
       (ret unit)))
 
@@ -90,6 +93,7 @@
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
         (lt i e)
         (if (ne (load wr 1) 0) (then (ret unit)))
         (let ch (load_u8 src i))
@@ -160,12 +164,13 @@
     (params (ref tlv bytes) (val pos i64) (val argc i64) (mut fbuf buf))
     (eff)
     (req (and (ge pos 0) (le pos (len tlv)) (ge (len fbuf) 8)))
-    (ens (and (ge result -1) (le result (len tlv))))
+    (ens (and (ge result -1) (le result (len tlv)) (implies (ge result 0) (ge result pos))))
     (ret i64)
     (body
       (let_mut zi 0)
       (while
         (inv (and (ge zi 0) (le zi 8)))
+        (decreases (sub 8 zi))
         (lt zi 8)
         (store fbuf zi 0)
         (set zi (add zi 1)))
@@ -175,6 +180,7 @@
       (let_mut fi 0)
       (while
         (inv (and (ge fi 0) (le fi argc) (ge cur pos) (le cur n)))
+        (decreases (sub argc fi))
         (lt fi argc)
         (if (gt (add cur 4) n) (then (ret -1)))
         (let flen (call read_u32_le tlv cur))
@@ -284,6 +290,7 @@
   (fn escape_html
     (params (ref src bytes))
     (eff alloc)
+    (req (le (len src) 11184810))
     (ens (ge (len result) (len src)))
     (ret bytes)
     (body
@@ -293,6 +300,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n) (ge pos i) (le pos (mul i 6))))
+        (decreases (sub n i))
         (lt i n)
         (let ch (load_u8 src i))
         (if (eq ch CH_AMP)
@@ -444,6 +452,7 @@
     (ret bytes)
     (body
       (let n (len tlv))
+      (if (gt n 4190208) (then (ret (alloc_bytes 1))))
       (let cap (add (mul n 16) 65536))
       (let out (alloc_bytes cap))
       (let wr (alloc 2))
@@ -460,6 +469,7 @@
       (let_mut pos 0)
       (while
         (inv (and (ge pos 0) (le pos n)))
+        (decreases (sub n pos))
         (le (add pos 2) n)
         (let tag (load_u8 tlv pos))
         (let argc (load_u8 tlv (add pos 1)))
@@ -688,6 +698,7 @@
     (ret bytes)
     (body
       (let n (len tlv))
+      (if (gt n 4190208) (then (ret (alloc_bytes 1))))
       (let cap (add (mul n 16) 65536))
       (let out (alloc_bytes cap))
       (let wr (alloc 2))
@@ -697,6 +708,7 @@
       (let_mut pos 0)
       (while
         (inv (and (ge pos 0) (le pos n)))
+        (decreases (sub n pos))
         (le (add pos 2) n)
         (let tag (load_u8 tlv pos))
         (let argc (load_u8 tlv (add pos 1)))

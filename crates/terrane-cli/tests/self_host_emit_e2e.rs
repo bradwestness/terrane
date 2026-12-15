@@ -329,7 +329,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let s2_parse = parse_sexprs_with_wasm(&s2[0], &s2[1], &sources[1].1)
         .expect("s2 parse")
         .expect("s2 parse ok");
-    assert_eq!(s2_parse.node_count, 698);
+    assert_eq!(s2_parse.node_count, 747);
     let s2_chk = check_module_with_wasm(&s2[0], &s2[1], &s2[2], &sources[3].1).expect("s2 check");
     assert!(s2_chk.ok);
     assert_eq!(s2_chk.fn_count, 48);

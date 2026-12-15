@@ -38,6 +38,7 @@
   (fn tokenize
     (params (ref src bytes))
     (eff alloc)
+    (req (le (len src) 4194303))
     (ret buf)
     (body
       (let n (len src))
@@ -47,7 +48,8 @@
       (let_mut col 1)
       (let_mut count 0)
       (while
-        (inv (and (ge i 0) (le i n) (ge count 0) (le count i) (ge line 1) (ge col 1)))
+        (inv (and (ge i 0) (le i n) (ge count 0) (le count i) (ge line 1) (le line (add i 1)) (ge col 1) (le col (add i 1))))
+        (decreases (sub n i))
         (lt i n)
         (let ch (load_u8 src i))
         (if (eq ch 10)
@@ -63,10 +65,12 @@
             (continue)))
         (if (eq ch 59)
           (then
+            (let comment_start i)
             (set i (add i 1))
             (set col (add col 1))
             (while
-              (inv (and (ge i 0) (le i n) (ge count 0) (le count i) (ge line 1) (ge col 1)))
+              (inv (and (ge i 0) (le i n) (gt i comment_start) (ge count 0) (le count i) (ge line 1) (le line (add i 1)) (ge col 1) (le col (add i 1))))
+              (decreases (sub n i))
               (lt i n)
               (let c2 (load_u8 src i))
               (set i (add i 1))
@@ -104,7 +108,8 @@
             (set i (add i 1))
             (set col (add col 1))
             (while
-              (inv (and (ge i 0) (le i n) (ge start 0) (lt start i) (ge count 0) (le count start) (ge line 1) (ge col 1)))
+              (inv (and (ge i 0) (le i n) (ge start 0) (lt start i) (ge count 0) (le count start) (ge line 1) (le line (add i 1)) (ge col 1) (le col (add i 1))))
+              (decreases (sub n i))
               (lt i n)
               (let c2 (load_u8 src i))
               (set i (add i 1))
@@ -139,7 +144,8 @@
         (set i (add i 1))
         (set col (add col 1))
         (while
-          (inv (and (ge i 0) (le i n) (ge start 0) (lt start i) (ge count 0) (le count start) (ge line 1) (ge col 1)))
+          (inv (and (ge i 0) (le i n) (ge start 0) (lt start i) (ge count 0) (le count start) (ge line 1) (le line (add i 1)) (ge col 1) (le col (add i 1))))
+          (decreases (sub n i))
           (lt i n)
           (let next_ch (load_u8 src i))
           (if (call is_delim next_ch)

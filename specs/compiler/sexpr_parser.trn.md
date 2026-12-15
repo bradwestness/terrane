@@ -9,6 +9,7 @@ Iterative, zero-recursion S-expression tree parser that consumes the packed toke
 - Wasm size: <= 2 KB
 - Memory: <= 128 KB
 - Fuel: <= 10,000
+- Overflow: checked
 
 ## Functions
 
@@ -21,7 +22,7 @@ Parses a packed token buffer from `compiler/sexpr_lexer` into a flat-arena S-exp
 Returns the starting word offset in the flat AST buffer for node `id`.
 
 #### Contracts
-- Given `id >= 0`
+- Given `0 <= id <= 2097151`
 - Returns `result == 4 + id * 4`
 
 #### Examples
