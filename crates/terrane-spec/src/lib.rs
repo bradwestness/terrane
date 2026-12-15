@@ -6,15 +6,12 @@
 pub mod ast;
 mod budget_stress;
 pub mod docgen;
-mod docgen_tlv;
 mod eval;
 mod expr_parser;
 pub mod linker;
 pub mod markdown;
 mod markdown_cases;
 mod markdown_helpers;
-mod markdown_mermaid;
-mod markdown_scenarios;
 mod markdown_values;
 mod mermaid_verify;
 mod mermaid_verify_extra;

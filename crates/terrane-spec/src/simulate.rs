@@ -1,18 +1,19 @@
 //! Multi-seed deterministic chaos simulation (`### Simulate (N seeds)`) parser and verifier.
 
 use crate::ast::{Budget, ExportSpec, SimulateOp, SimulateScenario};
-use crate::markdown_cases::{parse_seed_or_const, resolve_case_value};
+use crate::markdown_cases::resolve_case_value;
 use crate::markdown_helpers::md_err;
-use crate::markdown_values::{parse_case_value, split_top_level_commas};
+use crate::markdown_values::parse_case_value;
 use crate::parser::SpecParseError;
 use crate::scenarios::{check_budget_limits, typed_vals_match};
 use crate::verify::VerifyFailure;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use terrane_ir::{Module, Type};
-use terrane_wasm::{RunConfig, TypedVal, run_wasm_typed};
-
-const MAX_SIMULATE_SEEDS: u32 = 10_000;
+use terrane_wasm::{
+    RunConfig, TypedVal, parse_simulate_bullet_self_hosted, parse_simulate_heading_self_hosted,
+    run_wasm_typed,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SimulateHeader {
@@ -31,63 +32,17 @@ pub(crate) fn parse_simulate_heading(
     line_no: usize,
     consts: &BTreeMap<String, TypedVal>,
 ) -> Result<SimulateHeader, SpecParseError> {
-    let Some(open) = heading.find('(') else {
-        return Err(md_err(
-            line_no,
-            "Simulate heading must be '### Simulate (<N> seeds)' or '### Simulate (<N> seeds, seed_start: <S>)'",
-        ));
-    };
-    let Some(close) = heading.rfind(')') else {
-        return Err(md_err(line_no, "unclosed '(' in Simulate heading"));
-    };
-    if close < open {
-        return Err(md_err(line_no, "malformed parentheses in Simulate heading"));
-    }
-    let inner = heading[open + 1..close].trim();
-    let mut parts = inner.split(',');
-    let seeds_part = parts
-        .next()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| md_err(line_no, "missing seed count in Simulate heading"))?;
-    let count_tok = seeds_part
-        .split_whitespace()
-        .next()
-        .ok_or_else(|| md_err(line_no, "missing seed count in Simulate heading"))?;
-    let seeds_u64 = parse_seed_or_const(count_tok, line_no, consts)?;
-    let seeds = u32::try_from(seeds_u64)
-        .ok()
-        .filter(|&n| (1..=MAX_SIMULATE_SEEDS).contains(&n))
-        .ok_or_else(|| {
-            md_err(
-                line_no,
-                format!("Simulate seed count must be in 1..={MAX_SIMULATE_SEEDS}, got {seeds_u64}"),
-            )
-        })?;
-
-    let mut seed_start = 1u64;
-    for opt in parts {
-        let opt = opt.trim();
-        if opt.is_empty() {
-            continue;
-        }
-        let Some((k, v)) = opt.split_once(':').or_else(|| opt.split_once('=')) else {
-            return Err(md_err(
-                line_no,
-                format!("unrecognized Simulate option '{opt}'; expected 'seed_start: <N>'"),
-            ));
-        };
-        let key = k.trim().to_ascii_lowercase();
-        if key == "seed_start" || key == "start" || key == "seed" {
-            seed_start = parse_seed_or_const(v, line_no, consts)?;
-        } else {
-            return Err(md_err(
-                line_no,
-                format!("unknown Simulate option '{key}'; expected 'seed_start'"),
-            ));
-        }
-    }
-
+    let int_consts: Vec<(&str, i64)> = consts
+        .iter()
+        .filter_map(|(k, v)| match v {
+            TypedVal::I64(n) => Some((k.as_str(), *n)),
+            TypedVal::I32(n) => Some((k.as_str(), i64::from(*n))),
+            _ => None,
+        })
+        .collect();
+    let (seeds, seed_start) = parse_simulate_heading_self_hosted(heading, &int_consts)
+        .map_err(|e| md_err(line_no, format!("self-hosted Simulate heading failed: {e}")))?
+        .map_err(|msg| md_err(line_no, msg))?;
     Ok(SimulateHeader { seeds, seed_start })
 }
 
@@ -98,58 +53,34 @@ pub(crate) fn parse_simulate_bullet(
     exp: &ExportSpec,
     consts: &BTreeMap<String, TypedVal>,
 ) -> Result<SimulateScenario, SpecParseError> {
-    let Some((lhs_raw, op, rhs_raw)) = split_top_level_cmp(bullet) else {
-        return Err(md_err(
-            line_no,
-            "Simulate rule must be '`fn(args...)` <op> `expected`' where <op> is ==, !=, <, <=, >, or >=",
-        ));
+    let parsed = parse_simulate_bullet_self_hosted(bullet, &exp.name)
+        .map_err(|e| md_err(line_no, format!("self-hosted Simulate bullet failed: {e}")))?
+        .map_err(|msg| md_err(line_no, msg))?;
+    let op = match parsed.op_tag {
+        1 => SimulateOp::Eq,
+        2 => SimulateOp::Ne,
+        3 => SimulateOp::Lt,
+        4 => SimulateOp::Le,
+        5 => SimulateOp::Gt,
+        6 => SimulateOp::Ge,
+        t => return Err(md_err(line_no, format!("unknown Simulate op tag {t}"))),
     };
-    let lhs = lhs_raw.trim().trim_matches('`').trim();
-    let Some(open) = lhs.find('(') else {
+    if parsed.args.len() != exp.params.len() {
         return Err(md_err(
             line_no,
             format!(
-                "left side of Simulate rule must be a function call `fn(args...)`, got '{lhs}'"
-            ),
-        ));
-    };
-    if !lhs.ends_with(')') {
-        return Err(md_err(
-            line_no,
-            format!("unclosed '(' in Simulate call '{lhs}'"),
-        ));
-    }
-    let callee = lhs[..open].trim();
-    if callee != exp.name {
-        return Err(md_err(
-            line_no,
-            format!(
-                "Simulate rule calls '{callee}', which does not match enclosing function '{}'",
-                exp.name
-            ),
-        ));
-    }
-    let args_inner = lhs[open + 1..lhs.len() - 1].trim();
-    let raw_args = if args_inner.is_empty() {
-        Vec::new()
-    } else {
-        split_top_level_commas(args_inner, line_no)?
-    };
-    if raw_args.len() != exp.params.len() {
-        return Err(md_err(
-            line_no,
-            format!(
-                "Simulate call '{callee}' passed {} arg(s), expected {}",
-                raw_args.len(),
+                "Simulate call '{}' passed {} arg(s), expected {}",
+                exp.name,
+                parsed.args.len(),
                 exp.params.len()
             ),
         ));
     }
-    let mut args = Vec::with_capacity(raw_args.len());
-    for raw in &raw_args {
+    let mut args = Vec::with_capacity(parsed.args.len());
+    for raw in &parsed.args {
         args.push(parse_case_value(raw, line_no, consts)?);
     }
-    let expected = parse_case_value(rhs_raw.trim(), line_no, consts)?;
+    let expected = parse_case_value(&parsed.rhs, line_no, consts)?;
     Ok(SimulateScenario {
         callee: exp.name.clone(),
         seeds: hdr.seeds,
@@ -340,64 +271,6 @@ const fn as_i64(v: &TypedVal) -> Option<i64> {
     match v {
         TypedVal::I64(n) => Some(*n),
         TypedVal::I32(n) => Some(*n as i64),
-        _ => None,
-    }
-}
-
-fn split_top_level_cmp(s: &str) -> Option<(&str, SimulateOp, &str)> {
-    split_cmp_pass(s, true).or_else(|| split_cmp_pass(s, false))
-}
-
-fn split_cmp_pass(s: &str, respect_ticks: bool) -> Option<(&str, SimulateOp, &str)> {
-    let bytes = s.as_bytes();
-    let mut depth = 0usize;
-    let mut in_ticks = false;
-    let mut in_str = false;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_str {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
-                in_str = false;
-            }
-            i += 1;
-            continue;
-        }
-        if respect_ticks && b == b'`' {
-            in_ticks = !in_ticks;
-            i += 1;
-            continue;
-        }
-        if !in_ticks {
-            match b {
-                b'"' => in_str = true,
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-                _ if depth == 0 => {
-                    if let Some((op, len)) = match_cmp_op(&bytes[i..]) {
-                        return Some((&s[..i], op, &s[i + len..]));
-                    }
-                }
-                _ => {}
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-fn match_cmp_op(rest: &[u8]) -> Option<(SimulateOp, usize)> {
-    match rest {
-        [b'=', b'=', ..] => Some((SimulateOp::Eq, 2)),
-        [b'!', b'=', ..] => Some((SimulateOp::Ne, 2)),
-        [b'<', b'=', ..] => Some((SimulateOp::Le, 2)),
-        [b'>', b'=', ..] => Some((SimulateOp::Ge, 2)),
-        [b'<', ..] => Some((SimulateOp::Lt, 1)),
-        [b'>', ..] => Some((SimulateOp::Gt, 1)),
         _ => None,
     }
 }

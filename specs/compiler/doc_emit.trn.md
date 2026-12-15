@@ -6,7 +6,7 @@ Renders Rustdoc-style static HTML and CSS API documentation (`terrane doc`) dire
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 20 KB
+- Wasm size: <= 32 KB
 - Memory: <= 512 KB
 - Fuel: <= 25,000
 - Overflow: checked
@@ -46,9 +46,9 @@ Renders the searchable `index.html` landing page (sidebar, Lucide SVG icons, Pla
 #### Contracts
 - Returns `len(result) > 0`
 
-### `render_module_html(tlv: bytes) -> bytes`
+### `render_module_from_spec(spec_src: bytes, spec_buf: buf, meta_tlv: bytes) -> bytes`
 
-Renders a module documentation page (`modules/<slug>.html`) including sidebar navigation, permissions, limits, dependencies, constants, Mermaid diagrams, and function cards from a TLV-encoded module stream.
+Renders a module documentation page (`modules/<slug>.html`) directly from raw `.trn.md` source bytes, `spec_parser.wasm`'s flat 6-word record buffer (with effective policy-composed header words `4..8`), and a compact sidebar/policy metadata TLV stream.
 
 #### Contracts
 - Returns `len(result) > 0`

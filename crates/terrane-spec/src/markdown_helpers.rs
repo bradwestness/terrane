@@ -1,13 +1,24 @@
-//! Contract-bullet and type-token helpers for Executable Markdown (`.trn.md`) specs.
-//!
-//! Structural headings, permissions, limits, dependencies, and export signatures are parsed
-//! directly by Terrane's self-hosted `compiler/bootstrap/spec_parser.wasm`.
+//! Thin `.trn.md` hydration adapters backed by `compiler/bootstrap/spec_values.wasm`
+//! (`parse_contract_bullet`, `parse_table_header`, `parse_sm_bullet`, `validate_sm_transitions`).
 
-use crate::ast::ExportSpec;
+use crate::ast::{
+    CaseValue, ExportSpec, Scenario, SequenceScenario, SequenceStep, StateMachineScenario,
+    StateMachineTransition, TypedCallScenario,
+};
 use crate::expr_parser::parse_inline_expr;
 use crate::markdown::is_valid_ident;
+use crate::markdown_cases::parse_seed_or_const;
+use crate::markdown_values::{
+    parse_case_value, parse_stdout_case_value, split_table_cells, split_top_level_commas,
+};
 use crate::parser::SpecParseError;
+use std::collections::BTreeMap;
 use terrane_ir::Type;
+use terrane_wasm::{
+    SelfHostContractDirective, SelfHostSequenceScenario, SelfHostSmBullet, SelfHostSpecExport,
+    SelfHostTableCol, TypedVal, parse_contract_bullet_self_hosted, parse_sm_bullet_self_hosted,
+    parse_table_header_self_hosted, validate_sm_transitions_self_hosted,
+};
 
 pub(crate) fn md_err(line: usize, msg: impl Into<String>) -> SpecParseError {
     SpecParseError {
@@ -49,98 +60,6 @@ pub(crate) fn parse_md_type(raw: &str, line_no: usize) -> Result<Type, SpecParse
     }
 }
 
-pub(crate) fn parse_contract_bullet(
-    bullet: &str,
-    line_no: usize,
-    exp: &mut ExportSpec,
-) -> Result<(), SpecParseError> {
-    if let Some(rest) = strip_directive_prefix(bullet, &["given", "requires"]) {
-        let expr_str = extract_code_or_rest(rest);
-        if expr_str.is_empty() {
-            return Err(md_err(
-                line_no,
-                "empty precondition in 'Given'/'Requires' bullet",
-            ));
-        }
-        exp.requires.push(parse_inline_expr(expr_str, line_no)?);
-        return Ok(());
-    }
-    if let Some(rest) = strip_directive_prefix(bullet, &["always returns", "returns", "ensures"]) {
-        let raw_expr = extract_code_or_rest(rest);
-        if raw_expr.is_empty() {
-            return Err(md_err(
-                line_no,
-                "empty postcondition in 'Returns'/'Ensures' bullet",
-            ));
-        }
-        let expr_owned = if starts_with_cmp_op(raw_expr) {
-            format!("result {raw_expr}")
-        } else {
-            raw_expr.to_owned()
-        };
-        exp.ensures.push(parse_inline_expr(&expr_owned, line_no)?);
-        return Ok(());
-    }
-    if let Some(rest) = strip_directive_prefix(bullet, &["param", "parameter"]) {
-        let Some((raw_name, raw_desc)) = rest.split_once(':') else {
-            return Err(md_err(
-                line_no,
-                "parameter doc bullet must be 'Param `name`: <description>'",
-            ));
-        };
-        let pname = raw_name.trim().trim_matches('`').trim();
-        let desc = raw_desc.trim();
-        if desc.is_empty() {
-            return Err(md_err(
-                line_no,
-                format!("empty description for parameter '{pname}'"),
-            ));
-        }
-        let Some(param) = exp.params.iter_mut().find(|p| p.name == pname) else {
-            return Err(md_err(
-                line_no,
-                format!(
-                    "unknown parameter '{pname}' in Param bullet for '{}'",
-                    exp.name
-                ),
-            ));
-        };
-        param.doc = Some(desc.to_owned());
-        return Ok(());
-    }
-    Err(md_err(
-        line_no,
-        format!(
-            "unrecognized contract bullet '{bullet}'; expected 'Given ...', 'Requires ...', 'Returns ...', 'Always returns ...', 'Ensures ...', or 'Param `name`: ...'"
-        ),
-    ))
-}
-
-fn strip_directive_prefix<'a>(bullet: &'a str, keywords: &[&str]) -> Option<&'a str> {
-    let lower = bullet.to_ascii_lowercase();
-    for kw in keywords {
-        if let Some(after) = lower.strip_prefix(kw) {
-            let first = after.chars().next();
-            if matches!(first, Some(' ' | '\t' | ':')) {
-                let rest = bullet[kw.len()..].trim_start();
-                let rest = rest.strip_prefix(':').unwrap_or(rest).trim();
-                return Some(rest);
-            }
-        }
-    }
-    None
-}
-
-fn starts_with_cmp_op(s: &str) -> bool {
-    let t = s.trim_start();
-    t.starts_with(">=")
-        || t.starts_with("<=")
-        || t.starts_with("==")
-        || t.starts_with("!=")
-        || t.starts_with('>')
-        || t.starts_with('<')
-}
-
 pub(crate) fn extract_code_or_rest(s: &str) -> &str {
     let t = s.trim();
     if let Some(inner) = t.strip_prefix('`').and_then(|v| v.strip_suffix('`')) {
@@ -148,4 +67,227 @@ pub(crate) fn extract_code_or_rest(s: &str) -> &str {
     } else {
         t
     }
+}
+
+pub(crate) fn parse_contract_bullet(
+    bullet: &str,
+    line_no: usize,
+    exp: &mut ExportSpec,
+) -> Result<(), SpecParseError> {
+    let dir = parse_contract_bullet_self_hosted(bullet)
+        .map_err(|e| md_err(line_no, format!("self-hosted contract bullet failed: {e}")))?
+        .map_err(|msg| md_err(line_no, msg))?;
+    match dir {
+        SelfHostContractDirective::Requires(expr) => {
+            exp.requires.push(parse_inline_expr(&expr, line_no)?);
+        }
+        SelfHostContractDirective::Ensures(expr) => {
+            exp.ensures.push(parse_inline_expr(&expr, line_no)?);
+        }
+        SelfHostContractDirective::ParamDoc { name, desc } => {
+            let Some(param) = exp.params.iter_mut().find(|p| p.name == name) else {
+                return Err(md_err(
+                    line_no,
+                    format!(
+                        "unknown parameter '{name}' in Param bullet for '{}'",
+                        exp.name
+                    ),
+                ));
+            };
+            param.doc = Some(desc);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_table_header(
+    line: &str,
+    line_no: usize,
+    exp: &ExportSpec,
+) -> Result<Vec<SelfHostTableCol>, SpecParseError> {
+    let names: Vec<&str> = exp.params.iter().map(|p| p.name.as_str()).collect();
+    parse_table_header_self_hosted(line, &names)
+        .map_err(|e| md_err(line_no, format!("self-hosted table header failed: {e}")))?
+        .map_err(|msg| md_err(line_no, msg))
+}
+
+pub(crate) fn parse_table_row(
+    line: &str,
+    line_no: usize,
+    exp: &ExportSpec,
+    columns: &[SelfHostTableCol],
+    consts: &BTreeMap<String, TypedVal>,
+) -> Result<Scenario, SpecParseError> {
+    let cols = split_table_cells(line, line_no)?;
+    if cols.len() != columns.len() {
+        return Err(md_err(
+            line_no,
+            format!(
+                "example row for '{}' has {} column(s), expected {}",
+                exp.name,
+                cols.len(),
+                columns.len()
+            ),
+        ));
+    }
+    let mut args = vec![CaseValue::Val(TypedVal::Unit); exp.params.len()];
+    let mut expected_return = None;
+    let mut expected_stdout = None;
+    let mut seed = None;
+    for (cell, kind) in cols.iter().zip(columns.iter()) {
+        match *kind {
+            SelfHostTableCol::Param(idx) => args[idx] = parse_case_value(cell, line_no, consts)?,
+            SelfHostTableCol::Seed => seed = Some(parse_seed_or_const(cell, line_no, consts)?),
+            SelfHostTableCol::Returns => {
+                expected_return = Some(parse_case_value(cell, line_no, consts)?);
+            }
+            SelfHostTableCol::Stdout => {
+                expected_stdout = Some(parse_stdout_case_value(cell, line_no, consts)?);
+            }
+        }
+    }
+    Ok(Scenario::TypedCall(TypedCallScenario {
+        callee: exp.name.clone(),
+        label: None,
+        args,
+        expected_return,
+        expected_stdout,
+        seed,
+    }))
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct StateMachineBuilder {
+    start_line: usize,
+    terminal_check: Option<String>,
+    accepted_variant: Option<String>,
+    rejected_variant: Option<String>,
+    has_diagram: bool,
+}
+
+impl StateMachineBuilder {
+    pub(crate) const fn new(start_line: usize) -> Self {
+        Self {
+            start_line,
+            terminal_check: None,
+            accepted_variant: None,
+            rejected_variant: None,
+            has_diagram: false,
+        }
+    }
+
+    pub(crate) const fn mark_diagram(&mut self) {
+        self.has_diagram = true;
+    }
+
+    pub(crate) fn handle_bullet(
+        &mut self,
+        bullet: &str,
+        line_no: usize,
+    ) -> Result<(), SpecParseError> {
+        let parsed = parse_sm_bullet_self_hosted(bullet)
+            .map_err(|e| md_err(line_no, format!("self-hosted SM bullet failed: {e}")))?
+            .map_err(|msg| md_err(line_no, msg))?;
+        let (slot, label) = match parsed {
+            SelfHostSmBullet::TerminalCheck(v) => (&mut self.terminal_check, ("Terminal check", v)),
+            SelfHostSmBullet::Accepted(v) => (&mut self.accepted_variant, ("Accepted", v)),
+            SelfHostSmBullet::Rejected(v) => (&mut self.rejected_variant, ("Rejected", v)),
+        };
+        if slot.is_some() {
+            return Err(md_err(
+                line_no,
+                format!("duplicate '{}' in '### State Machine'", label.0),
+            ));
+        }
+        *slot = Some(label.1);
+        Ok(())
+    }
+
+    pub(crate) fn finish(
+        self,
+        exp: &ExportSpec,
+        parsed_exp: &SelfHostSpecExport,
+    ) -> Result<StateMachineScenario, SpecParseError> {
+        let terms: Vec<&str> = parsed_exp
+            .mermaid_terminal_states
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let edges: Vec<(&str, &str, &str)> = parsed_exp
+            .mermaid_transitions
+            .iter()
+            .map(|t| (t.from.as_str(), t.to.as_str(), t.event.as_str()))
+            .collect();
+        let expanded =
+            validate_sm_transitions_self_hosted(exp.params.len(), self.has_diagram, &terms, &edges)
+                .map_err(|e| {
+                    md_err(
+                        self.start_line,
+                        format!("self-hosted SM verify failed: {e}"),
+                    )
+                })?
+                .map_err(|msg| md_err(self.start_line, msg))?;
+        let transitions = expanded
+            .into_iter()
+            .map(|t| StateMachineTransition {
+                from: t.from,
+                event: t.event,
+                to: t.to,
+            })
+            .collect();
+        Ok(StateMachineScenario {
+            callee: exp.name.clone(),
+            initial_states: parsed_exp.mermaid_initial_states.clone(),
+            terminal_states: parsed_exp.mermaid_terminal_states.clone(),
+            transitions,
+            terminal_check: self.terminal_check,
+            accepted_variant: self.accepted_variant,
+            rejected_variant: self.rejected_variant,
+        })
+    }
+}
+
+pub(crate) fn hydrate_sequences(
+    raw_seqs: &[SelfHostSequenceScenario],
+    consts: &BTreeMap<String, TypedVal>,
+    scenarios: &mut Vec<Scenario>,
+) -> Result<(), SpecParseError> {
+    for raw in raw_seqs {
+        let seed = match &raw.seed_raw {
+            Some((s, line_no)) => Some(parse_seed_or_const(s, *line_no, consts)?),
+            None => None,
+        };
+        let mut steps = Vec::with_capacity(raw.steps.len());
+        for st in &raw.steps {
+            let raw_args = if st.args_raw.is_empty() {
+                Vec::new()
+            } else {
+                split_top_level_commas(&st.args_raw, st.line_no)?
+            };
+            let mut args = Vec::with_capacity(raw_args.len());
+            for a in &raw_args {
+                args.push(parse_case_value(a, st.line_no, consts)?);
+            }
+            let expected_return = match &st.expected_return_raw {
+                Some((r, ln)) => Some(parse_case_value(r, *ln, consts)?),
+                None => None,
+            };
+            let expected_stdout = match &st.expected_stdout_raw {
+                Some((r, ln)) => Some(parse_stdout_case_value(r, *ln, consts)?),
+                None => None,
+            };
+            steps.push(SequenceStep {
+                callee: st.callee.clone(),
+                args,
+                expected_return,
+                expected_stdout,
+            });
+        }
+        scenarios.push(Scenario::Sequence(SequenceScenario {
+            label: raw.label.clone(),
+            seed,
+            steps,
+        }));
+    }
+    Ok(())
 }

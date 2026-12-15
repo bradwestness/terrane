@@ -11,16 +11,18 @@ use crate::ast::{
     TopologyEdge,
 };
 use crate::markdown_cases::{CaseBuilder, parse_const_entry, resolve_spec_constants};
-use crate::markdown_helpers::{md_err, parse_contract_bullet, parse_md_type};
-use crate::markdown_mermaid::{StateMachineBuilder, hydrate_sequences};
-use crate::markdown_scenarios::{TableSchema, parse_table_header, parse_table_row};
+use crate::markdown_helpers::{
+    StateMachineBuilder, hydrate_sequences, md_err, parse_contract_bullet, parse_md_type,
+    parse_table_header, parse_table_row,
+};
 use crate::parser::SpecParseError;
 use crate::policy::mask_to_effects;
 use crate::property_parse::{PropertyHeader, parse_property_bullet, parse_property_heading};
 use crate::simulate::{SimulateHeader, parse_simulate_bullet, parse_simulate_heading};
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_wasm::{
-    SelfHostSpecOutput, SelfHostSpecRecord, TypedVal, parse_markdown_spec_self_hosted,
+    SelfHostSpecOutput, SelfHostSpecRecord, SelfHostTableCol, TypedVal,
+    parse_markdown_spec_self_hosted,
 };
 
 enum PendingBlock {
@@ -41,7 +43,7 @@ struct Hydrator<'a> {
     exports: Vec<ExportSpec>,
     scenarios: Vec<Scenario>,
     saw_topology: bool,
-    active_table: Option<(usize, TableSchema)>,
+    active_table: Option<(usize, Vec<SelfHostTableCol>)>,
     active_sim: Option<(usize, SimulateHeader)>,
     active_fuzz: Option<(usize, PropertyHeader)>,
     pending: PendingBlock,

@@ -19,7 +19,7 @@ Parses Executable Markdown (`.trn.md`) table rows, top-level comma lists, and ty
 - `TAG_FILE = 9`
 
 ## Limits
-- Wasm size: <= 20 KB
+- Wasm size: <= 36 KB
 - Memory: <= 256 KB
 - Fuel: <= 25,000
 
@@ -165,3 +165,83 @@ Generates deterministic range boundary samples (`lo`, `hi` if `hi != lo`) follow
 | 0 | 10 | 0 | 1 | [0, 10] |
 | -10 | 10 | 0 | 0 | [-10, 10] |
 | 0 | 100 | 3 | 1 | [0, 100, 70, 97, 69] |
+
+### `parse_contract_bullet(bullet: bytes) -> bytes`
+
+Classifies a `.trn.md` contract bullet into `[1, 1, expr...]` (`Given`/`Requires`), `[1, 2, expr...]` (`Returns`/`Always returns`/`Ensures`, prepending `result ` when starting with a comparison operator), or `[1, 3, u32_le name_len, name..., u32_le desc_len, desc...]` (`Param`/`Parameter`), returning `[0, utf8 error]` on invalid or empty input.
+
+#### Contracts
+- Returns `len(result) > 0`
+
+#### Examples
+| bullet | returns |
+| --- | --- |
+| "Given `x >= 0`" | b"\x01\x01x >= 0" |
+| "Returns `>= 0`" | b"\x01\x02result >= 0" |
+| "Always returns `result == x`" | b"\x01\x02result == x" |
+| "Param `x`: non-negative input" | b"\x01\x03\x01\x00\x00\x00x\x12\x00\x00\x00non-negative input" |
+| "Bogus directive" | b"\x00unrecognized contract bullet" |
+
+### `parse_table_header(row: bytes, params_tlv: bytes) -> bytes`
+
+Splits a Markdown example table header row and validates columns against the enclosing export's parameter list (`[u32_le count]([u32_le len][name])*`), returning `[1, u32_le col_count, (kind: u8, param_idx: u16_le)*]` (`1=Param`, `2=Returns`, `3=Stdout`, `4=Seed`) or `[0, utf8 error]`.
+
+#### Contracts
+- Returns `len(result) > 0`
+
+#### Examples
+| row | params_tlv | returns |
+| --- | --- | --- |
+| "| a | b | returns |" | b"\x02\x00\x00\x00\x01\x00\x00\x00a\x01\x00\x00\x00b" | b"\x01\x03\x00\x00\x00\x01\x00\x00\x01\x01\x00\x02\x00\x00" |
+| "| a | stdout | seed |" | b"\x01\x00\x00\x00\x01\x00\x00\x00a" | b"\x01\x03\x00\x00\x00\x01\x00\x00\x03\x00\x00\x04\x00\x00" |
+
+### `parse_simulate_heading(heading: bytes, consts_tlv: bytes) -> bytes`
+
+Parses a `Simulate (<N> seeds[, seed_start: <S>])` heading with integer constant lookup (`[u32_le count]([u16_le len][name][i64_le val])*`), returning `[1, u32_le seeds, u64_le seed_start]` or `[0, utf8 error]`.
+
+#### Contracts
+- Returns `len(result) > 0`
+
+#### Examples
+| heading | consts_tlv | returns |
+| --- | --- | --- |
+| "Simulate (25 seeds)" | b"\x00\x00\x00\x00" | b"\x01\x19\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00" |
+| "Simulate (10 seeds, seed_start: 7)" | b"\x00\x00\x00\x00" | b"\x01\x0a\x00\x00\x00\x07\x00\x00\x00\x00\x00\x00\x00" |
+
+### `parse_simulate_bullet(bullet: bytes, expected_callee: bytes) -> bytes`
+
+Splits a `Simulate` rule bullet `` `fn(args...)` <op> `expected` `` on its top-level comparison operator, verifies `callee == expected_callee`, splits top-level comma arguments, and returns `[1, op_tag: u8, u32_le argc, ([u32_le len][arg])*, u32_le rhs_len, rhs]` or `[0, utf8 error]`.
+
+#### Contracts
+- Returns `len(result) > 0`
+
+#### Examples
+| bullet | expected_callee | returns |
+| --- | --- | --- |
+| "`run(1, 2)` >= `0`" | "run" | b"\x01\x06\x02\x00\x00\x00\x01\x00\x00\x001\x01\x00\x00\x002\x01\x00\x00\x000" |
+
+### `parse_sm_bullet(bullet: bytes) -> bytes`
+
+Parses a `### State Machine` metadata bullet (`- Terminal check: <fn>`, `- Accepted: <Variant>`, or `- Rejected: <Variant>`), returning `[1, kind: u8, ident...]` (`1=terminal_check`, `2=accepted`, `3=rejected`) or `[0, utf8 error]`.
+
+#### Contracts
+- Returns `len(result) > 0`
+
+#### Examples
+| bullet | returns |
+| --- | --- |
+| "Terminal check: `is_done`" | b"\x01\x01is_done" |
+| "Accepted: Ok" | b"\x01\x02Ok" |
+| "Rejected: Err" | b"\x01\x03Err" |
+
+### `validate_sm_transitions(param_count: int, has_diagram: bool, terms_tlv: bytes, edges_tlv: bytes) -> bytes`
+
+Validates a `### State Machine` block (diagram present, 2-parameter signature, comma-split event expansion, duplicate/nondeterministic `(from, event)` rejection, and terminal-state outgoing-edge rejection), returning `[1, u32_le count, ([u32_le fl][from][u32_le el][event][u32_le tl][to])*]` or `[0, utf8 error]`.
+
+#### Contracts
+- Returns `len(result) > 0`
+
+#### Examples
+| param_count | has_diagram | terms_tlv | edges_tlv | returns |
+| --- | --- | --- | --- | --- |
+| 2 | true | b"\x01\x00\x00\x00\x04\x00\x00\x00Done" | b"\x01\x00\x00\x00\x04\x00\x00\x00Open\x04\x00\x00\x00Done\x05\x00\x00\x00Close" | b"\x01\x01\x00\x00\x00\x04\x00\x00\x00Open\x05\x00\x00\x00Close\x04\x00\x00\x00Done" |
