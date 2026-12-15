@@ -5,7 +5,7 @@ use crate::budget_stress::run_extremal_budget_stress;
 use crate::linker::resolve_and_link;
 use crate::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::scenarios::run_all_scenarios;
-use crate::verify_contracts::{check_contracted_module, overlay_spec_contracts};
+use crate::verify_contracts::{check_contracted_source, overlay_spec_contracts};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -13,7 +13,7 @@ use terrane_ir::Module;
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle_subset};
 use terrane_wasm::{
     SmtMode, check_module_caps_self_hosted, check_module_self_hosted, emit_wasm_with_exports,
-    generate_vcs_for_module_mode,
+    generate_vcs_for_source_mode,
 };
 
 /// Configuration for running [`verify_module_against_spec`].
@@ -106,11 +106,11 @@ pub fn verify_module_against_spec(
     check_capabilities(spec, &effective_module, &mut failures);
 
     // 3. Export signatures & spec-authoritative contract overlay (prevents agent contract cheating).
-    let Some(contracted_module) = overlay_spec_contracts(spec, &effective_module, &mut failures)
+    let Some(contracted_src) = overlay_spec_contracts(spec, &effective_module, &mut failures)
     else {
         return failed_report(spec, module, failures);
     };
-    if !check_contracted_module(&contracted_module, &mut failures) {
+    if !check_contracted_source(&contracted_src, &mut failures) {
         return failed_report(spec, module, failures);
     }
 
@@ -120,7 +120,8 @@ pub fn verify_module_against_spec(
         .or(spec.budget.smt_mode)
         .unwrap_or(SmtMode::Int);
     let (obligations_proved, obligations_total) = run_proof_gate(
-        &contracted_module,
+        &effective_module.name,
+        &contracted_src,
         proof_targets.as_ref(),
         &cfg.z3,
         effective_smt_mode,
@@ -319,13 +320,14 @@ fn check_capabilities(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFai
 }
 
 fn run_proof_gate(
-    module: &Module,
+    module_name: &str,
+    contracted_src: &str,
     targets: Option<&BTreeSet<String>>,
     z3_cfg: &Z3Config,
     smt_mode: SmtMode,
     failures: &mut Vec<VerifyFailure>,
 ) -> (usize, usize) {
-    let vcs = match generate_vcs_for_module_mode(module, smt_mode) {
+    let vcs = match generate_vcs_for_source_mode(contracted_src, smt_mode) {
         Ok(out) => out,
         Err(e) => {
             failures.push(VerifyFailure {
@@ -336,7 +338,7 @@ fn run_proof_gate(
             return (0, 0);
         }
     };
-    let result = prove_smt_bundle_subset(&module.name, &vcs.smt_bundle, targets, z3_cfg);
+    let result = prove_smt_bundle_subset(module_name, &vcs.smt_bundle, targets, z3_cfg);
     match result {
         Ok(report) => {
             for ob in report.obligations {

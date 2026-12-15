@@ -301,6 +301,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
         ("orchestrator", "compiler/orchestrator.trn"),
         ("doc_emit", "compiler/doc_emit.trn"),
         ("spec_values", "compiler/spec_values.trn"),
+        ("spec_verify", "compiler/spec_verify.trn"),
     ];
     let sources: Vec<(&str, String)> = passes
         .iter()
@@ -370,6 +371,7 @@ fn checked_in_bootstrap_seeds_self_compile_to_bit_exact_fixed_point() {
         ("orchestrator", "compiler/orchestrator.trn"),
         ("doc_emit", "compiler/doc_emit.trn"),
         ("spec_values", "compiler/spec_values.trn"),
+        ("spec_verify", "compiler/spec_verify.trn"),
     ];
     let seeds: Vec<Vec<u8>> = passes
         .iter()

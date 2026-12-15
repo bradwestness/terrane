@@ -1,0 +1,2879 @@
+; Stage 4 self-hosted component (`compiler/spec_verify`):
+; Self-hosted `.trn.md` verification analysis pass:
+;   1. `parse_property_heading` — parses `Fuzz (...)` / `Property (...)` headings + consts
+;   2. `split_property_bullet`  — splits property rules on top-level relops
+;   3. `generate_fuzz_batch`    — deterministic XorShift64 boundary + corpus-mutated fuzz generator
+;   4. `synthesize_extremal_corners` — `Given` domain extraction, relational propagation, corner synthesis & checked eval
+;   5. `overlay_spec_contracts` — export signature validation + capture-avoiding `(req)`/`(ens)` AST splicing
+(module compiler/spec_verify
+  (const STATUS_OK i64 0)
+  (const STATUS_ERR i64 1)
+
+  (const CH_TAB i64 9)
+  (const CH_LF i64 10)
+  (const CH_CR i64 13)
+  (const CH_SPACE i64 32)
+  (const CH_BANG i64 33)
+  (const CH_DQUOTE i64 34)
+  (const CH_LPAREN i64 40)
+  (const CH_RPAREN i64 41)
+  (const CH_COMMA i64 44)
+  (const CH_MINUS i64 45)
+  (const CH_DOT i64 46)
+  (const CH_0 i64 48)
+  (const CH_9 i64 57)
+  (const CH_COLON i64 58)
+  (const CH_LT i64 60)
+  (const CH_EQ i64 61)
+  (const CH_GT i64 62)
+  (const CH_LBRACK i64 91)
+  (const CH_BSLASH i64 92)
+  (const CH_RBRACK i64 93)
+  (const CH_UNDER i64 95)
+  (const CH_BTICK i64 96)
+  (const CH_LBRACE i64 123)
+  (const CH_RBRACE i64 125)
+
+  (const OP_EQ i64 1)
+  (const OP_NE i64 2)
+  (const OP_LT i64 3)
+  (const OP_LE i64 4)
+  (const OP_GT i64 5)
+  (const OP_GE i64 6)
+
+  (const GEN_INT i64 1)
+  (const GEN_BYTES i64 2)
+  (const GEN_ASCII i64 3)
+  (const GEN_BUF i64 4)
+
+  (const TY_OTHER i64 0)
+  (const TY_I64 i64 1)
+  (const TY_I32 i64 2)
+  (const TY_BOOL i64 3)
+  (const TY_BYTES i64 4)
+  (const TY_BUF i64 5)
+
+  (const MAX_FUZZ_SEEDS i64 100000)
+  (const MAX_FUZZ_SLICE_LEN i64 4096)
+  (const MAX_CORNERS i64 16)
+  (const MAX_SYNTH_BUF_LEN i64 65536)
+  (const I64_MAX i64 9223372036854775807)
+  (const I64_MIN i64 -9223372036854775808)
+  (const I32_MIN i64 -2147483648)
+  (const I32_MAX i64 2147483647)
+  (const MASK_U32 i64 4294967295)
+  (const XORSHIFT_DEF i64 -7046029254386353131)
+  (const XORSHIFT_MUL i64 2685821657736338717)
+
+  (const EDGE_ASCII bytes "09AZaz\"'\\!@# ~")
+
+  (fn edge_byte_at
+    (params (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (let m (rem idx 10))
+      (if (eq m 0) (then (ret 0)))
+      (if (eq m 1) (then (ret 1)))
+      (if (eq m 2) (then (ret 10)))
+      (if (eq m 3) (then (ret 32)))
+      (if (eq m 4) (then (ret 34)))
+      (if (eq m 5) (then (ret 92)))
+      (if (eq m 6) (then (ret 126)))
+      (if (eq m 7) (then (ret 127)))
+      (if (eq m 8) (then (ret 128)))
+      (ret 255)))
+
+  ; ============================================================================
+  ; Low-level writer, reader, ASCII, and integer parsing helpers
+  ; ============================================================================
+
+  (fn w_u8
+    (params (mut out bytes) (mut wr buf) (val b i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (ne (load wr 1) 0) (then (ret unit)))
+      (let p (load wr 0))
+      (if (and (ge p 0) (lt p (len out)))
+        (then
+          (store_u8 out p (band b 255))
+          (store wr 0 (add p 1)))
+        (else (store wr 1 1)))
+      (ret unit)))
+
+  (fn w_u16_le
+    (params (mut out bytes) (mut wr buf) (val v i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (do (call w_u8 out wr (band v 255)))
+      (do (call w_u8 out wr (band (shr_u v 8) 255)))
+      (ret unit)))
+
+  (fn w_u32_le
+    (params (mut out bytes) (mut wr buf) (val v i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (do (call w_u8 out wr (band v 255)))
+      (do (call w_u8 out wr (band (shr_u v 8) 255)))
+      (do (call w_u8 out wr (band (shr_u v 16) 255)))
+      (do (call w_u8 out wr (band (shr_u v 24) 255)))
+      (ret unit)))
+
+  (fn w_i64_le
+    (params (mut out bytes) (mut wr buf) (val v i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (do (call w_u32_le out wr (band v MASK_U32)))
+      (do (call w_u32_le out wr (band (shr_u v 32) MASK_U32)))
+      (ret unit)))
+
+  (fn w_slice
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge (len wr) 2) (ge s 0) (le s e) (le e (len src))))
+    (ret unit)
+    (body
+      (if (ne (load wr 1) 0) (then (ret unit)))
+      (let p (load wr 0))
+      (let n (sub e s))
+      (if (and (ge p 0) (le (add p n) (len out)))
+        (then
+          (if (gt n 0) (then (copy_bytes out p src s n)))
+          (store wr 0 (add p n)))
+        (else (store wr 1 1)))
+      (ret unit)))
+
+  (fn w_lit
+    (params (mut out bytes) (mut wr buf) (ref lit bytes))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (do (call w_slice out wr lit 0 (len lit)))
+      (ret unit)))
+
+  (fn w_i64_dec
+    (params (mut out bytes) (mut wr buf) (val v_in i64))
+    (eff alloc)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (eq v_in 0)
+        (then
+          (do (call w_u8 out wr CH_0))
+          (ret unit)))
+      (if (eq v_in I64_MIN)
+        (then
+          (do (call w_lit out wr "-9223372036854775808"))
+          (ret unit)))
+      (let_mut v v_in)
+      (if (lt v 0)
+        (then
+          (do (call w_u8 out wr CH_MINUS))
+          (set v (sub 0 v))))
+      (let tmp (alloc_bytes 24))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k 20) (ge v 0)))
+        (decreases (sub 20 k))
+        (and (gt v 0) (lt k 20))
+        (store_u8 tmp k (add CH_0 (rem v 10)))
+        (set v (div v 10))
+        (set k (add k 1)))
+      (let_mut j (sub k 1))
+      (while
+        (inv (and (ge j -1) (lt j k)))
+        (decreases (add j 1))
+        (ge j 0)
+        (do (call w_u8 out wr (load_u8 tmp j)))
+        (set j (sub j 1)))
+      (ret unit)))
+
+  (fn trim_out
+    (params (ref out bytes) (val used i64))
+    (eff alloc)
+    (req (and (ge used 0) (le used (len out))))
+    (ens (eq (len result) used))
+    (ret bytes)
+    (body
+      (let res (alloc_bytes used))
+      (if (gt used 0) (then (copy_bytes res 0 out 0 used)))
+      (ret res)))
+
+  (fn mk_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len msg))
+      (let out (alloc_bytes (add 1 n)))
+      (store_u8 out 0 STATUS_ERR)
+      (if (gt n 0) (then (copy_bytes out 1 msg 0 n)))
+      (ret out)))
+
+  (fn r_u16_le
+    (params (ref src bytes) (val p i64))
+    (eff)
+    (req (and (ge p 0) (le (add p 2) (len src))))
+    (ens (and (ge result 0) (le result 65535)))
+    (ret i64)
+    (body
+      (ret (bor (load_u8 src p) (shl (load_u8 src (add p 1)) 8)))))
+
+  (fn r_u32_le
+    (params (ref src bytes) (val p i64))
+    (eff)
+    (req (and (ge p 0) (le (add p 4) (len src))))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let b0 (load_u8 src p))
+      (let b1 (load_u8 src (add p 1)))
+      (let b2 (load_u8 src (add p 2)))
+      (let b3 (load_u8 src (add p 3)))
+      (ret (add b0 (add (mul b1 256) (add (mul b2 65536) (mul b3 16777216)))))))
+
+  (fn r_i64_le
+    (params (ref src bytes) (val p i64))
+    (eff)
+    (req (and (ge p 0) (le (add p 8) (len src))))
+    (ret i64)
+    (body
+      (let lo (call r_u32_le src p))
+      (let hi (call r_u32_le src (add p 4)))
+      (ret (bor lo (shl hi 32)))))
+
+  (fn is_ws
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (eq c CH_SPACE) (or (eq c CH_TAB) (or (eq c CH_LF) (eq c CH_CR)))))))
+
+  (fn to_lower
+    (params (val c i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge c 65) (le c 90)) (then (ret (add c 32))))
+      (ret c)))
+
+  (fn trim_left
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge result s) (le result e)))
+    (ret i64)
+    (body
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (if (call is_ws (load_u8 src i))
+          (then (set i (add i 1)))
+          (else (break))))
+      (ret i)))
+
+  (fn trim_right
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge result s) (le result e)))
+    (ret i64)
+    (body
+      (let_mut i e)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub i s))
+        (gt i s)
+        (if (call is_ws (load_u8 src (sub i 1)))
+          (then (set i (sub i 1)))
+          (else (break))))
+      (ret i)))
+
+  (fn strip_ticks_l
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge result s) (le result e)))
+    (ret i64)
+    (body
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (if (eq (load_u8 src i) CH_BTICK)
+          (then (set i (add i 1)))
+          (else (break))))
+      (ret i)))
+
+  (fn strip_ticks_r
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge result s) (le result e)))
+    (ret i64)
+    (body
+      (let_mut i e)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub i s))
+        (gt i s)
+        (if (eq (load_u8 src (sub i 1)) CH_BTICK)
+          (then (set i (sub i 1)))
+          (else (break))))
+      (ret i)))
+
+  (fn slice_eq
+    (params (ref a bytes) (val sa i64) (val ea i64) (ref b bytes) (val sb i64) (val eb i64))
+    (eff)
+    (req (and (ge sa 0) (le sa ea) (le ea (len a)) (ge sb 0) (le sb eb) (le eb (len b))))
+    (ret bool)
+    (body
+      (let n (sub ea sa))
+      (if (ne n (sub eb sb)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (ne (load_u8 a (add sa i)) (load_u8 b (add sb i))) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn slice_eq_lit
+    (params (ref src bytes) (val s i64) (val e i64) (ref lit bytes))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (ret (call slice_eq src s e lit 0 (len lit)))))
+
+  (fn slice_eq_ci_lit
+    (params (ref src bytes) (val s i64) (val e i64) (ref lit bytes))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let n (sub e s))
+      (if (ne n (len lit)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (ne (call to_lower (load_u8 src (add s i))) (load_u8 lit i)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn slice_starts_ci_lit
+    (params (ref src bytes) (val s i64) (val e i64) (ref lit bytes))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let n (len lit))
+      (if (lt (sub e s) n) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (ne (call to_lower (load_u8 src (add s i))) (load_u8 lit i)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_ident_start
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 65) (le c 90)) (or (and (ge c 97) (le c 122)) (eq c CH_UNDER))))))
+
+  (fn is_ident_cont
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (call is_ident_start c) (and (ge c CH_0) (le c CH_9))))))
+
+  (fn is_valid_ident
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (if (ge s e) (then (ret false)))
+      (if (not (call is_ident_start (load_u8 src s))) (then (ret false)))
+      (let_mut i (add s 1))
+      (while
+        (inv (and (ge i (add s 1)) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (if (not (call is_ident_cont (load_u8 src i))) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn hex_digit
+    (params (val c i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge c CH_0) (le c CH_9)) (then (ret (sub c CH_0))))
+      (if (and (ge c 65) (le c 70)) (then (ret (add 10 (sub c 65)))))
+      (if (and (ge c 97) (le c 102)) (then (ret (add 10 (sub c 97)))))
+      (ret -1)))
+
+  ; Parses signed decimal or 0x hex i64 (allowing `_` and `,`) into `out_val[0]`. Returns true on success.
+  (fn parse_i64_lit
+    (params (ref src bytes) (val s_in i64) (val e_in i64) (mut out_val buf))
+    (eff)
+    (req (and (ge s_in 0) (le s_in e_in) (le e_in (len src)) (ge (len out_val) 1)))
+    (ret bool)
+    (body
+      (let s0 (call trim_left src s_in e_in))
+      (let e0 (call trim_right src s0 e_in))
+      (let s (call strip_ticks_l src s0 e0))
+      (let e (call strip_ticks_r src s e0))
+      (if (ge s e) (then (ret false)))
+      (let_mut neg false)
+      (let_mut i s)
+      (if (eq (load_u8 src i) CH_MINUS)
+        (then
+          (set neg true)
+          (set i (add i 1))
+          (if (ge i e) (then (ret false)))))
+      ; Hex: 0x / 0X
+      (if (and (le (add i 2) e) (eq (load_u8 src i) CH_0))
+        (then
+          (let c1 (load_u8 src (add i 1)))
+          (if (or (eq c1 120) (eq c1 88))
+            (then
+              (set i (add i 2))
+              (if (ge i e) (then (ret false)))
+              (let_mut has_d false)
+              (let_mut sig 0)
+              (let_mut acc 0)
+              (while
+                (inv (and (ge i s) (le i e)))
+                (decreases (sub e i))
+                (lt i e)
+                (let c (load_u8 src i))
+                (if (or (eq c CH_UNDER) (eq c CH_COMMA))
+                  (then (set i (add i 1)))
+                  (else
+                    (let d (call hex_digit c))
+                    (if (lt d 0) (then (ret false)))
+                    (set has_d true)
+                    (if (or (ne acc 0) (ne d 0))
+                      (then
+                        (set sig (add sig 1))
+                        (if (gt sig 16) (then (ret false)))))
+                    (set acc (bor (shl acc 4) d))
+                    (set i (add i 1)))))
+              (if (not has_d) (then (ret false)))
+              (if neg
+                (then
+                  (if (eq acc I64_MIN)
+                    (then (store out_val 0 I64_MIN) (ret true)))
+                  (if (lt acc 0) (then (ret false)))
+                  (store out_val 0 (sub 0 acc))
+                  (ret true)))
+              (store out_val 0 acc)
+              (ret true)))))
+      ; Decimal
+      (if (not (and (ge (load_u8 src i) CH_0) (le (load_u8 src i) CH_9))) (then (ret false)))
+      (let_mut acc 0)
+      (let_mut digits 0)
+      (while
+        (inv (and (ge i s) (le i e) (ge digits 0)))
+        (decreases (sub e i))
+        (lt i e)
+        (let c (load_u8 src i))
+        (if (or (eq c CH_UNDER) (eq c CH_COMMA))
+          (then (set i (add i 1)))
+          (else
+            (if (or (lt c CH_0) (gt c CH_9)) (then (ret false)))
+            (let d (sub c CH_0))
+            (if neg
+              (then
+                (if (lt acc -922337203685477580) (then (ret false)))
+                (if (and (eq acc -922337203685477580) (gt d 8)) (then (ret false)))
+                (set acc (sub (mul acc 10) d)))
+              (else
+                (if (gt acc 922337203685477580) (then (ret false)))
+                (if (and (eq acc 922337203685477580) (gt d 7)) (then (ret false)))
+                (set acc (add (mul acc 10) d))))
+            (set digits (add digits 1))
+            (set i (add i 1)))))
+      (if (eq digits 0) (then (ret false)))
+      (store out_val 0 acc)
+      (ret true)))
+
+  ; Looks up `src[s..e]` in `consts_tlv` ([u32 count][u16 nlen][name][i64 val]*), else parses integer literal.
+  (fn parse_i64_or_const
+    (params (ref src bytes) (val s_in i64) (val e_in i64) (ref consts bytes) (mut out_val buf))
+    (eff)
+    (req (and (ge s_in 0) (le s_in e_in) (le e_in (len src)) (ge (len out_val) 1)))
+    (ret bool)
+    (body
+      (let s0 (call trim_left src s_in e_in))
+      (let e0 (call trim_right src s0 e_in))
+      (let s (call strip_ticks_l src s0 e0))
+      (let e (call strip_ticks_r src s e0))
+      (if (ge s e) (then (ret false)))
+      (let clen (len consts))
+      (if (ge clen 4)
+        (then
+          (let cnt (call r_u32_le consts 0))
+          (let_mut pos 4)
+          (let_mut k 0)
+          (while
+            (inv (and (ge k 0) (le k cnt) (ge pos 4) (le pos clen)))
+            (decreases (sub cnt k))
+            (and (lt k cnt) (le (add pos 2) clen))
+            (let nlen (call r_u16_le consts pos))
+            (let ns (add pos 2))
+            (let ne (add ns nlen))
+            (if (gt (add ne 8) clen) (then (break)))
+            (if (call slice_eq src s e consts ns ne)
+              (then
+                (store out_val 0 (call r_i64_le consts ne))
+                (ret true)))
+            (set pos (add ne 8))
+            (set k (add k 1)))))
+      (ret (call parse_i64_lit src s e out_val))))
+
+  ; Parses `<lo>..=<hi>` or `<lo>..<hi>` into `out_pair[0..2]`. Returns true on success.
+  (fn parse_range_tok
+    (params (ref src bytes) (val s_in i64) (val e_in i64) (ref consts bytes) (mut out_pair buf))
+    (eff)
+    (req (and (ge s_in 0) (le s_in e_in) (le e_in (len src)) (ge (len out_pair) 3)))
+    (ret bool)
+    (body
+      (let s0 (call trim_left src s_in e_in))
+      (let e0 (call trim_right src s0 e_in))
+      (let s (call strip_ticks_l src s0 e0))
+      (let e (call strip_ticks_r src s e0))
+      (let_mut dot_pos -1)
+      (let_mut is_incl false)
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (le (add i 2) e)
+        (if (and (eq (load_u8 src i) CH_DOT) (eq (load_u8 src (add i 1)) CH_DOT))
+          (then
+            (set dot_pos i)
+            (if (lt (add i 2) e)
+              (then
+                (if (eq (load_u8 src (add i 2)) CH_EQ)
+                  (then (set is_incl true)))))
+            (break)))
+        (set i (add i 1)))
+      (if (lt dot_pos 0) (then (ret false)))
+      (let rhs_s (select is_incl (add dot_pos 3) (add dot_pos 2)))
+      (if (or (lt dot_pos s) (gt rhs_s e)) (then (ret false)))
+      (if (not (call parse_i64_or_const src s dot_pos consts out_pair)) (then (ret false)))
+      (let lo (load out_pair 0))
+      (if (not (call parse_i64_or_const src rhs_s e consts out_pair)) (then (ret false)))
+      (let hi_raw (load out_pair 0))
+      (let_mut hi hi_raw)
+      (if (not is_incl)
+        (then
+          (if (eq hi_raw I64_MIN) (then (ret false)))
+          (set hi (sub hi_raw 1))))
+      (store out_pair 0 lo)
+      (store out_pair 1 hi)
+      (ret true)))
+
+  ; Splits `src[s..e]` on whitespace into up to 8 `(start, end)` token spans in `toks[0..16]`. Returns count.
+  (fn split_ws_spans
+    (params (ref src bytes) (val s i64) (val e i64) (mut toks buf))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge (len toks) 16)))
+    (ens (and (ge result 0) (le result 8)))
+    (ret i64)
+    (body
+      (let_mut i s)
+      (let_mut cnt 0)
+      (while
+        (inv (and (ge i s) (le i e) (ge cnt 0) (le cnt 8)))
+        (decreases (sub e i))
+        (lt i e)
+        (let a (call trim_left src i e))
+        (if (ge a e) (then (break)))
+        (let_mut b (add a 1))
+        (while
+          (inv (and (gt b a) (le b e)))
+          (decreases (sub e b))
+          (lt b e)
+          (if (call is_ws (load_u8 src b)) (then (break)))
+          (set b (add b 1)))
+        (if (lt cnt 8)
+          (then
+            (store toks (mul cnt 2) a)
+            (store toks (add (mul cnt 2) 1) b)
+            (set cnt (add cnt 1))))
+        (set i b))
+      (ret cnt)))
+
+  ; ============================================================================
+  ; Export 1: `parse_property_heading(heading, consts_tlv)`
+  ; ============================================================================
+
+  (fn parse_property_heading
+    (params (ref heading bytes) (ref consts_tlv bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len heading))
+      (let is_prop (call slice_starts_ci_lit heading 0 n "property"))
+      ; Find first '(' and last ')'
+      (let_mut open_p -1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (or (eq open_p -1) (and (ge open_p 0) (lt open_p n)))))
+        (decreases (sub n i))
+        (lt i n)
+        (if (eq (load_u8 heading i) CH_LPAREN)
+          (then (set open_p i) (break)))
+        (set i (add i 1)))
+      (if (lt open_p 0)
+        (then (ret (call mk_err "Fuzz/Property heading must include '(<N> runs, <var spec>, ...)'"))))
+      (let_mut close_p -1)
+      (set i (sub n 1))
+      (while
+        (inv (and (ge i -1) (lt i n) (or (eq close_p -1) (and (ge close_p 0) (lt close_p n)))))
+        (decreases (add i 1))
+        (ge i 0)
+        (if (eq (load_u8 heading i) CH_RPAREN)
+          (then (set close_p i) (break)))
+        (set i (sub i 1)))
+      (if (lt close_p 0)
+        (then (ret (call mk_err "unclosed '(' in Fuzz/Property heading"))))
+      (if (lt close_p open_p)
+        (then (ret (call mk_err "malformed parentheses in Fuzz/Property heading"))))
+      (if (eq close_p open_p)
+        (then (ret (call mk_err "empty Fuzz/Property heading"))))
+      (let in_s (call trim_left heading (add open_p 1) close_p))
+      (let in_e (call trim_right heading in_s close_p))
+
+      ; Split inner by top-level ',' into up to 32 segments
+      (let segs (alloc 64))
+      (let_mut seg_cnt 0)
+      (let_mut seg_s in_s)
+      (let_mut depth 0)
+      (let_mut in_str false)
+      (set i in_s)
+      (while
+        (inv (and (ge i in_s) (le i in_e) (ge seg_s in_s) (le seg_s i) (ge seg_cnt 0) (le seg_cnt 32) (ge depth 0)))
+        (decreases (sub in_e i))
+        (lt i in_e)
+        (let c (load_u8 heading i))
+        (if in_str
+          (then
+            (if (and (eq c CH_BSLASH) (lt (add i 1) in_e))
+              (then (set i (add i 2)))
+              (else
+                (if (eq c CH_DQUOTE) (then (set in_str false)))
+                (set i (add i 1)))))
+          (else
+            (if (eq c CH_DQUOTE)
+              (then (set in_str true))
+              (else
+                (if (or (eq c CH_LPAREN) (or (eq c CH_LBRACK) (eq c CH_LBRACE)))
+                  (then (set depth (add depth 1)))
+                  (else
+                    (if (or (eq c CH_RPAREN) (or (eq c CH_RBRACK) (eq c CH_RBRACE)))
+                      (then (if (gt depth 0) (then (set depth (sub depth 1)))))
+                      (else
+                        (if (and (eq c CH_COMMA) (eq depth 0))
+                          (then
+                            (if (ge seg_cnt 32) (then (ret (call mk_err "too many variables in Fuzz/Property heading"))))
+                            (store segs (mul seg_cnt 2) seg_s)
+                            (store segs (add (mul seg_cnt 2) 1) i)
+                            (set seg_cnt (add seg_cnt 1))
+                            (set seg_s (add i 1))))))))))
+            (set i (add i 1)))))
+      (if (or in_str (ne depth 0))
+        (then (ret (call mk_err "unbalanced delimiters in Fuzz/Property heading"))))
+      (if (ge seg_cnt 32)
+        (then (ret (call mk_err "too many variables in Fuzz/Property heading"))))
+      (store segs (mul seg_cnt 2) seg_s)
+      (store segs (add (mul seg_cnt 2) 1) in_e)
+      (set seg_cnt (add seg_cnt 1))
+      (if (lt seg_cnt 2)
+        (then (ret (call mk_err "Fuzz/Property heading must separate run count and variable generator(s) with ','"))))
+
+      ; Parse runs count from seg 0
+      (let s0_raw (load segs 0))
+      (let e0_raw (load segs 1))
+      (if (or (lt s0_raw 0) (gt e0_raw n) (gt s0_raw e0_raw))
+        (then (ret (call mk_err "invalid run count segment"))))
+      (let p0_s (call trim_left heading s0_raw e0_raw))
+      (let p0_e (call trim_right heading p0_s e0_raw))
+      (let toks (alloc 16))
+      (let p0_toks (call split_ws_spans heading p0_s p0_e toks))
+      (if (eq p0_toks 0)
+        (then (ret (call mk_err "missing run count in Fuzz/Property heading"))))
+      (let num_tmp (alloc 4))
+      (let rt_s (load toks 0))
+      (let rt_e (load toks 1))
+      (if (or (lt rt_s 0) (gt rt_e n) (gt rt_s rt_e))
+        (then (ret (call mk_err "invalid run count token"))))
+      (if (not (call parse_i64_lit heading rt_s rt_e num_tmp))
+        (then (ret (call mk_err "invalid run count in Fuzz/Property heading"))))
+      (let seeds (load num_tmp 0))
+      (if (or (lt seeds 0) (gt seeds MAX_FUZZ_SEEDS))
+        (then (ret (call mk_err "Fuzz/Property run count must be <= 100000"))))
+
+      ; Parsed vars table: up to 32 vars, 8 words each:
+      ; [name_s, name_e, kind, lo_or_min, hi_or_max, elem_lo, elem_hi, 0]
+      (let vtbl (alloc 256))
+      (let_mut vcnt 0)
+      (let_mut si 1)
+      (while
+        (inv (and (ge si 1) (le si seg_cnt) (ge vcnt 0) (le vcnt 32)))
+        (decreases (sub seg_cnt si))
+        (lt si seg_cnt)
+        (let rs (load segs (mul si 2)))
+        (let re (load segs (add (mul si 2) 1)))
+        (if (or (lt rs 0) (gt re n) (gt rs re))
+          (then (ret (call mk_err "internal segment bounds error"))))
+        (let a (call trim_left heading rs re))
+        (let b (call trim_right heading a re))
+        ; Check `elem <lo..=hi>` attaching to previous Buf var
+        (let_mut handled_elem false)
+        (if (and (gt vcnt 0) (call slice_starts_ci_lit heading a b "elem "))
+          (then
+            (let prev_off (mul (sub vcnt 1) 8))
+            (if (eq (load vtbl (add prev_off 2)) GEN_BUF)
+              (then
+                (if (gt (add a 5) b)
+                  (then (ret (call mk_err "invalid buf elem range in Fuzz/Property heading"))))
+                (if (not (call parse_range_tok heading (add a 5) b consts_tlv num_tmp))
+                  (then (ret (call mk_err "invalid buf elem range in Fuzz/Property heading"))))
+                (let elo (load num_tmp 0))
+                (let ehi (load num_tmp 1))
+                (if (gt elo ehi)
+                  (then (ret (call mk_err "empty buf elem range in Fuzz/Property heading"))))
+                (store vtbl (add prev_off 5) elo)
+                (store vtbl (add prev_off 6) ehi)
+                (set handled_elem true)))))
+        (if (not handled_elem)
+          (then
+            (if (ge vcnt 32)
+              (then (ret (call mk_err "too many variables in Fuzz/Property heading"))))
+            (let vo (mul vcnt 8))
+            ; Check for ':' -> typed generator
+            (let_mut col_p -1)
+            (let_mut ci a)
+            (while
+              (inv (and (ge ci a) (le ci b) (or (eq col_p -1) (and (ge col_p a) (lt col_p b)))))
+              (decreases (sub b ci))
+              (lt ci b)
+              (if (eq (load_u8 heading ci) CH_COLON)
+                (then (set col_p ci) (break)))
+              (set ci (add ci 1)))
+            (if (ge col_p 0)
+              (then
+                (if (or (lt col_p a) (ge col_p b)) (then (ret (call mk_err "invalid colon position"))))
+                (let ns0 (call trim_left heading a col_p))
+                (let ne0 (call trim_right heading ns0 col_p))
+                (let ns (call strip_ticks_l heading ns0 ne0))
+                (let ne (call strip_ticks_r heading ns ne0))
+                (if (not (call is_valid_ident heading ns ne))
+                  (then (ret (call mk_err "invalid variable name in Fuzz/Property heading"))))
+                (let spec_s (call trim_left heading (add col_p 1) b))
+                (let spec_e (call trim_right heading spec_s b))
+                (let tc (call split_ws_spans heading spec_s spec_e toks))
+                (if (lt tc 2)
+                  (then (ret (call mk_err "expected 'bytes|ascii|buf len `<lo>..=<hi>`'"))))
+                (let k0_s (load toks 0))
+                (let k0_e (load toks 1))
+                (if (or (lt k0_s 0) (gt k0_e n) (gt k0_s k0_e)) (then (ret (call mk_err "invalid generator"))))
+                (let ks (call strip_ticks_l heading k0_s k0_e))
+                (let ke (call strip_ticks_r heading ks k0_e))
+                (let_mut r_s 0)
+                (let_mut r_e 0)
+                (if (eq tc 3)
+                  (then
+                    (let t1s (load toks 2))
+                    (let t1e (load toks 3))
+                    (if (or (lt t1s 0) (gt t1e n) (gt t1s t1e)) (then (ret (call mk_err "invalid generator"))))
+                    (if (not (call slice_eq_ci_lit heading t1s t1e "len"))
+                      (then (ret (call mk_err "expected 'len' before slice length range"))))
+                    (set r_s (load toks 4))
+                    (set r_e (load toks 5)))
+                  (else
+                    (if (eq tc 2)
+                      (then
+                        (set r_s (load toks 2))
+                        (set r_e (load toks 3)))
+                      (else (ret (call mk_err "expected 'bytes|ascii|buf len `<lo>..=<hi>`'"))))))
+                (if (or (lt r_s 0) (gt r_e n) (gt r_s r_e)) (then (ret (call mk_err "invalid slice range"))))
+                (if (not (call parse_range_tok heading r_s r_e consts_tlv num_tmp))
+                  (then (ret (call mk_err "expected '<lo>..=<hi>' or '<lo>..<hi>' for slice length"))))
+                (let lo (load num_tmp 0))
+                (let hi (load num_tmp 1))
+                (if (or (lt lo 0) (gt lo hi))
+                  (then (ret (call mk_err "invalid slice length range"))))
+                (if (gt hi MAX_FUZZ_SLICE_LEN)
+                  (then (ret (call mk_err "fuzz slice max length exceeds cap 4096"))))
+                (let_mut gkind 0)
+                (if (call slice_eq_ci_lit heading ks ke "bytes") (then (set gkind GEN_BYTES)))
+                (if (call slice_eq_ci_lit heading ks ke "ascii") (then (set gkind GEN_ASCII)))
+                (if (call slice_eq_ci_lit heading ks ke "buf") (then (set gkind GEN_BUF)))
+                (if (eq gkind 0)
+                  (then (ret (call mk_err "unknown fuzz generator type; expected bytes, ascii, or buf"))))
+                (store vtbl vo ns)
+                (store vtbl (add vo 1) ne)
+                (store vtbl (add vo 2) gkind)
+                (store vtbl (add vo 3) lo)
+                (store vtbl (add vo 4) hi)
+                (store vtbl (add vo 5) -1000)
+                (store vtbl (add vo 6) 1000)
+                (set vcnt (add vcnt 1)))
+              (else
+                ; Integer range: `<var> in <lo>..=<hi>` or `<var> from <lo> to <hi>`
+                (let tc (call split_ws_spans heading a b toks))
+                (if (lt tc 3)
+                  (then (ret (call mk_err "variable generator must be '`<var>` in `<lo>..=<hi>`', '`<var>` from <lo> to <hi>', or '`<var>`: bytes|ascii|buf len `<lo>..=<hi>`'"))))
+                (let v0s (load toks 0))
+                (let v0e (load toks 1))
+                (if (or (lt v0s 0) (gt v0e n) (gt v0s v0e)) (then (ret (call mk_err "invalid variable"))))
+                (let ns (call strip_ticks_l heading v0s v0e))
+                (let ne (call strip_ticks_r heading ns v0e))
+                (if (not (call is_valid_ident heading ns ne))
+                  (then (ret (call mk_err "invalid fuzz variable name"))))
+                (let k1s (load toks 2))
+                (let k1e (load toks 3))
+                (if (or (lt k1s 0) (gt k1e n) (gt k1s k1e)) (then (ret (call mk_err "invalid fuzz range"))))
+                (let_mut lo 0)
+                (let_mut hi 0)
+                (if (and (eq tc 3) (call slice_eq_ci_lit heading k1s k1e "in"))
+                  (then
+                    (let t2s (load toks 4))
+                    (let t2e (load toks 5))
+                    (if (or (lt t2s 0) (gt t2e n) (gt t2s t2e)) (then (ret (call mk_err "invalid fuzz range"))))
+                    (if (not (call parse_range_tok heading t2s t2e consts_tlv num_tmp))
+                      (then (ret (call mk_err "expected '<lo>..=<hi>' or '<lo>..<hi>' in Fuzz/Property heading"))))
+                    (set lo (load num_tmp 0))
+                    (set hi (load num_tmp 1)))
+                  (else
+                    (if (eq tc 5)
+                      (then
+                        (let k3s (load toks 6))
+                        (let k3e (load toks 7))
+                        (if (or (lt k3s 0) (gt k3e n) (gt k3s k3e)) (then (ret (call mk_err "invalid fuzz range"))))
+                        (if (not (and (call slice_eq_ci_lit heading k1s k1e "from")
+                                      (call slice_eq_ci_lit heading k3s k3e "to")))
+                          (then (ret (call mk_err "unrecognized fuzz range"))))
+                        (let t2s (load toks 4))
+                        (let t2e (load toks 5))
+                        (let t4s (load toks 8))
+                        (let t4e (load toks 9))
+                        (if (or (lt t2s 0) (gt t2e n) (gt t2s t2e) (lt t4s 0) (gt t4e n) (gt t4s t4e))
+                          (then (ret (call mk_err "invalid fuzz range"))))
+                        (if (not (call parse_i64_or_const heading t2s t2e consts_tlv num_tmp))
+                          (then (ret (call mk_err "invalid integer in Fuzz/Property heading"))))
+                        (set lo (load num_tmp 0))
+                        (if (not (call parse_i64_or_const heading t4s t4e consts_tlv num_tmp))
+                          (then (ret (call mk_err "invalid integer in Fuzz/Property heading"))))
+                        (set hi (load num_tmp 0)))
+                      (else (ret (call mk_err "unrecognized fuzz range"))))))
+                (if (gt lo hi)
+                  (then (ret (call mk_err "empty fuzz range"))))
+                (store vtbl vo ns)
+                (store vtbl (add vo 1) ne)
+                (store vtbl (add vo 2) GEN_INT)
+                (store vtbl (add vo 3) lo)
+                (store vtbl (add vo 4) hi)
+                (store vtbl (add vo 5) 0)
+                (store vtbl (add vo 6) 0)
+                (set vcnt (add vcnt 1))))))
+        (set si (add si 1)))
+
+      (if (eq vcnt 0)
+        (then (ret (call mk_err "Fuzz/Property heading must declare at least one variable generator"))))
+
+      ; Serialize TLV response
+      (let out (alloc_bytes (add 64 (add n (mul vcnt 32)))))
+      (let wr (alloc 2))
+      (store wr 0 0)
+      (store wr 1 0)
+      (do (call w_u8 out wr STATUS_OK))
+      (do (call w_u8 out wr (select is_prop 1 0)))
+      (do (call w_u32_le out wr seeds))
+      (do (call w_u32_le out wr vcnt))
+      (let_mut vi 0)
+      (while
+        (inv (and (ge vi 0) (le vi vcnt)))
+        (decreases (sub vcnt vi))
+        (lt vi vcnt)
+        (let vo (mul vi 8))
+        (let ns (load vtbl vo))
+        (let ne (load vtbl (add vo 1)))
+        (let gk (load vtbl (add vo 2)))
+        (if (and (ge ns 0) (le ns ne) (le ne n))
+          (then
+            (do (call w_u16_le out wr (sub ne ns)))
+            (do (call w_slice out wr heading ns ne))))
+        (do (call w_u8 out wr gk))
+        (if (eq gk GEN_INT)
+          (then
+            (do (call w_i64_le out wr (load vtbl (add vo 3))))
+            (do (call w_i64_le out wr (load vtbl (add vo 4)))))
+          (else
+            (do (call w_u32_le out wr (load vtbl (add vo 3))))
+            (do (call w_u32_le out wr (load vtbl (add vo 4))))
+            (if (eq gk GEN_BUF)
+              (then
+                (do (call w_i64_le out wr (load vtbl (add vo 5))))
+                (do (call w_i64_le out wr (load vtbl (add vo 6))))))))
+        (set vi (add vi 1)))
+      (let used (load wr 0))
+      (if (or (ne (load wr 1) 0) (le used 0) (gt used (len out)))
+        (then (ret (call mk_err "heading serialization overflow"))))
+      (ret (call trim_out out used))))
+
+  ; ============================================================================
+  ; Export 2: `split_property_bullet(bullet)`
+  ; ============================================================================
+
+  (fn split_relop_pass
+    (params (ref s bytes) (val respect_ticks bool) (mut out buf))
+    (eff)
+    (req (ge (len out) 5))
+    (ret bool)
+    (body
+      (let n (len s))
+      (let_mut depth 0)
+      (let_mut in_ticks false)
+      (let_mut in_str false)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge depth 0)))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (load_u8 s i))
+        (if in_str
+          (then
+            (if (and (eq b CH_BSLASH) (lt (add i 1) n))
+              (then (set i (add i 2)))
+              (else
+                (if (eq b CH_DQUOTE) (then (set in_str false)))
+                (set i (add i 1)))))
+          (else
+            (if (and respect_ticks (eq b CH_BTICK))
+              (then
+                (set in_ticks (not in_ticks))
+                (set i (add i 1)))
+              (else
+                (if (not in_ticks)
+                  (then
+                    (if (eq b CH_DQUOTE)
+                      (then (set in_str true))
+                      (else
+                        (if (or (eq b CH_LPAREN) (or (eq b CH_LBRACK) (eq b CH_LBRACE)))
+                          (then (set depth (add depth 1)))
+                          (else
+                            (if (or (eq b CH_RPAREN) (or (eq b CH_RBRACK) (eq b CH_RBRACE)))
+                              (then (if (gt depth 0) (then (set depth (sub depth 1)))))
+                              (else
+                                (if (eq depth 0)
+                                  (then
+                                    (let_mut nxt -1)
+                                    (if (lt (add i 1) n) (then (set nxt (load_u8 s (add i 1)))))
+                                    (let_mut op 0)
+                                    (let_mut olen 0)
+                                    (if (and (eq b CH_EQ) (eq nxt CH_EQ)) (then (set op OP_EQ) (set olen 2)))
+                                    (if (and (eq b CH_BANG) (eq nxt CH_EQ)) (then (set op OP_NE) (set olen 2)))
+                                    (if (and (eq b CH_LT) (eq nxt CH_EQ)) (then (set op OP_LE) (set olen 2)))
+                                    (if (and (eq b CH_GT) (eq nxt CH_EQ)) (then (set op OP_GE) (set olen 2)))
+                                    (if (and (eq op 0) (eq b CH_LT)) (then (set op OP_LT) (set olen 1)))
+                                    (if (and (eq op 0) (eq b CH_GT)) (then (set op OP_GT) (set olen 1)))
+                                    (if (ne op 0)
+                                      (then
+                                        (store out 0 op)
+                                        (store out 1 0)
+                                        (store out 2 i)
+                                        (store out 3 (add i olen))
+                                        (store out 4 n)
+                                        (ret true)))))))))))))
+                (set i (add i 1)))))))
+      (ret false)))
+
+  (fn split_property_bullet
+    (params (ref bullet bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let res (alloc 5))
+      (let_mut ok (call split_relop_pass bullet true res))
+      (if (not ok)
+        (then (set ok (call split_relop_pass bullet false res))))
+      (if (not ok)
+        (then (ret (call mk_err "Fuzz/Property rule must be '`<lhs>` ==|!=|<|<=|>|>= `<rhs>`'"))))
+      (let out (alloc_bytes 18))
+      (let wr (alloc 2))
+      (store wr 0 0)
+      (store wr 1 0)
+      (do (call w_u8 out wr STATUS_OK))
+      (do (call w_u8 out wr (load res 0)))
+      (do (call w_u32_le out wr (load res 1)))
+      (do (call w_u32_le out wr (load res 2)))
+      (do (call w_u32_le out wr (load res 3)))
+      (do (call w_u32_le out wr (load res 4)))
+      (ret out)))
+
+  ; ============================================================================
+  ; Export 3: `generate_fuzz_batch(vars_tlv, seeds, base_seed)`
+  ; ============================================================================
+
+  (fn u64_ge
+    (params (val a i64) (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (let min_i64 (shl 1 63))
+      (ret (ge (bxor a min_i64) (bxor b min_i64)))))
+
+  (fn u64_rem
+    (params (val a i64) (val b i64))
+    (eff)
+    (req (ne b 0))
+    (ret i64)
+    (body
+      (if (lt b 0)
+        (then (ret (select (call u64_ge a b) (sub a b) a))))
+      (if (ge a 0) (then (ret (rem a b))))
+      (let max_i64 (sub (shl 1 63) 1))
+      (let r1 (rem (band a max_i64) b))
+      (let r2_raw (add (rem max_i64 b) 1))
+      (let r2 (select (eq r2_raw b) 0 r2_raw))
+      (if (eq r2 0) (then (ret r1)))
+      (let need (sub b r2))
+      (ret (select (ge r1 need) (sub r1 need) (add r1 r2)))))
+
+  (fn xs_next
+    (params (mut rng buf))
+    (eff)
+    (req (ge (len rng) 1))
+    (ret i64)
+    (body
+      (let_mut x (load rng 0))
+      (set x (bxor x (shr_u x 12)))
+      (set x (bxor x (shl x 25)))
+      (set x (bxor x (shr_u x 27)))
+      (store rng 0 x)
+      (ret (mul x XORSHIFT_MUL))))
+
+  (fn xs_range_i64
+    (params (mut rng buf) (val lo i64) (val hi i64))
+    (eff)
+    (req (ge (len rng) 1))
+    (ret i64)
+    (body
+      (if (ge lo hi) (then (ret lo)))
+      (let span (sub hi lo))
+      (let r (call xs_next rng))
+      (if (eq span -1) (then (ret r)))
+      (let span1 (add span 1))
+      (if (eq span1 0) (then (ret r)))
+      (let off (call u64_rem r span1))
+      (ret (add lo off))))
+
+  (fn xs_range_usize
+    (params (mut rng buf) (val lo i64) (val hi i64))
+    (eff)
+    (req (and (ge (len rng) 1) (ge lo 0) (le lo hi)))
+    (ens (and (ge result lo) (le result hi)))
+    (ret i64)
+    (body
+      (if (ge lo hi) (then (ret lo)))
+      (let span (add (sub hi lo) 1))
+      (let off (call u64_rem (call xs_next rng) span))
+      (if (or (lt off 0) (ge off span)) (then (ret lo)))
+      (ret (add lo off))))
+
+  (fn generate_fuzz_batch
+    (params (ref vars_tlv bytes) (val seeds i64) (val base_seed i64))
+    (eff alloc)
+    (req (and (ge seeds 0) (le seeds MAX_FUZZ_SEEDS)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let vlen (len vars_tlv))
+      (if (lt vlen 4) (then (ret (call mk_err "truncated vars_tlv"))))
+      (let vcnt (call r_u32_le vars_tlv 0))
+      (if (or (lt vcnt 0) (gt vcnt 32)) (then (ret (call mk_err "invalid fuzz variable count"))))
+      ; Decode vars into vtbl: 5 words/var [kind, lo/min, hi/max, elem_lo, elem_hi]
+      (let vtbl (alloc 160))
+      (let_mut p 4)
+      (let_mut max_run_bytes 0)
+      (let_mut vi 0)
+      (while
+        (inv (and (ge vi 0) (le vi vcnt) (ge p 4) (le p vlen) (ge max_run_bytes 0)))
+        (decreases (sub vcnt vi))
+        (lt vi vcnt)
+        (if (ge p vlen) (then (ret (call mk_err "truncated var kind"))))
+        (let gk (load_u8 vars_tlv p))
+        (set p (add p 1))
+        (let vo (mul vi 5))
+        (store vtbl vo gk)
+        (if (eq gk GEN_INT)
+          (then
+            (if (gt (add p 16) vlen) (then (ret (call mk_err "truncated int range"))))
+            (store vtbl (add vo 1) (call r_i64_le vars_tlv p))
+            (store vtbl (add vo 2) (call r_i64_le vars_tlv (add p 8)))
+            (set p (add p 16))
+            (set max_run_bytes (add max_run_bytes 9)))
+          (else
+            (if (or (eq gk GEN_BYTES) (eq gk GEN_ASCII))
+              (then
+                (if (gt (add p 8) vlen) (then (ret (call mk_err "truncated bytes range"))))
+                (let mn (call r_u32_le vars_tlv p))
+                (let mx (call r_u32_le vars_tlv (add p 4)))
+                (if (or (lt mn 0) (gt mn mx) (gt mx MAX_FUZZ_SLICE_LEN))
+                  (then (ret (call mk_err "invalid bytes len range"))))
+                (store vtbl (add vo 1) mn)
+                (store vtbl (add vo 2) mx)
+                (set p (add p 8))
+                (set max_run_bytes (add max_run_bytes (add 5 mx))))
+              (else
+                (if (eq gk GEN_BUF)
+                  (then
+                    (if (gt (add p 24) vlen) (then (ret (call mk_err "truncated buf range"))))
+                    (let mn (call r_u32_le vars_tlv p))
+                    (let mx (call r_u32_le vars_tlv (add p 4)))
+                    (if (or (lt mn 0) (gt mn mx) (gt mx MAX_FUZZ_SLICE_LEN))
+                      (then (ret (call mk_err "invalid buf len range"))))
+                    (store vtbl (add vo 1) mn)
+                    (store vtbl (add vo 2) mx)
+                    (store vtbl (add vo 3) (call r_i64_le vars_tlv (add p 8)))
+                    (store vtbl (add vo 4) (call r_i64_le vars_tlv (add p 16)))
+                    (set p (add p 24))
+                    (set max_run_bytes (add max_run_bytes (add 5 (mul mx 8)))))
+                  (else (ret (call mk_err "unknown var kind"))))))))
+        (set vi (add vi 1)))
+
+      (let cap_raw (add 16 (mul seeds max_run_bytes)))
+      (if (gt cap_raw 33554432) (then (ret (call mk_err "fuzz batch output exceeds 32 MiB cap"))))
+      (let out (alloc_bytes cap_raw))
+      (let wr (alloc 2))
+      (store wr 0 0)
+      (store wr 1 0)
+      (do (call w_u8 out wr STATUS_OK))
+      (do (call w_u32_le out wr seeds))
+
+      (let rng (alloc 1))
+      (store rng 0 (select (eq base_seed 0) XORSHIFT_DEF base_seed))
+
+      ; Rolling 16-entry corpus per var (tracks byte offsets in `out` where each Bytes/Ascii payload lives):
+      ; corp_cnt[vi] = 0..=16; corp_meta[(vi * 16 + slot) * 2 + 0] = off in `out` (-1 if not Bytes), +1 = len
+      (let corp_cnt (alloc 32))
+      (let corp_meta (alloc 1024))
+      (let_mut ci 0)
+      (while
+        (inv (and (ge ci 0) (le ci 32)))
+        (decreases (sub 32 ci))
+        (lt ci 32)
+        (store corp_cnt ci 0)
+        (set ci (add ci 1)))
+
+      (let_mut run_idx 0)
+      (while
+        (inv (and (ge run_idx 0) (le run_idx seeds)))
+        (decreases (sub seeds run_idx))
+        (lt run_idx seeds)
+        (set vi 0)
+        (while
+          (inv (and (ge vi 0) (le vi vcnt)))
+          (decreases (sub vcnt vi))
+          (lt vi vcnt)
+          (let vo (mul vi 5))
+          (let gk (load vtbl vo))
+          (let a1 (load vtbl (add vo 1)))
+          (let a2 (load vtbl (add vo 2)))
+          (let cc (load corp_cnt vi))
+          (if (eq gk GEN_INT)
+            (then
+              (let_mut val_i 0)
+              (if (eq run_idx 0)
+                (then (set val_i a1))
+                (else
+                  (if (eq run_idx 1)
+                    (then (set val_i a2))
+                    (else
+                      (if (and (eq run_idx 2) (lt a1 0) (gt a2 0))
+                        (then (set val_i 0))
+                        (else (set val_i (call xs_range_i64 rng a1 a2))))))))
+              (do (call w_u8 out wr 1))
+              (do (call w_i64_le out wr val_i))
+              (if (and (ge cc 0) (lt cc 16))
+                (then
+                  (let cm (mul (add (mul vi 16) cc) 2))
+                  (store corp_meta cm -1)
+                  (store corp_meta (add cm 1) 0)
+                  (store corp_cnt vi (add cc 1)))))
+            (else
+              (if (or (eq gk GEN_BYTES) (eq gk GEN_ASCII))
+                (then
+                  (let is_asc (eq gk GEN_ASCII))
+                  (let mn (select (ge a1 0) a1 0))
+                  (let mx (select (and (ge a2 mn) (le a2 MAX_FUZZ_SLICE_LEN)) a2 mn))
+                  (do (call w_u8 out wr 2))
+                  (let_mut blen 0)
+                  (let_mut payload_off 0)
+                  (if (eq run_idx 0)
+                    (then
+                      (set blen mn)
+                      (do (call w_u32_le out wr blen))
+                      (set payload_off (load wr 0))
+                      (let fb (select is_asc 97 0))
+                      (let_mut k 0)
+                      (while
+                        (inv (and (ge k 0) (le k blen)))
+                        (decreases (sub blen k))
+                        (lt k blen)
+                        (do (call w_u8 out wr fb))
+                        (set k (add k 1))))
+                    (else
+                      (if (eq run_idx 1)
+                        (then
+                          (set blen mx)
+                          (do (call w_u32_le out wr blen))
+                          (set payload_off (load wr 0))
+                          (let fb (select is_asc 90 255))
+                          (let_mut k 0)
+                          (while
+                            (inv (and (ge k 0) (le k blen)))
+                            (decreases (sub blen k))
+                            (lt k blen)
+                            (do (call w_u8 out wr fb))
+                            (set k (add k 1))))
+                        (else
+                          (if (eq run_idx 2)
+                            (then
+                              (let elen (select is_asc (len EDGE_ASCII) 10))
+                              (let want (select (gt elen mn) elen mn))
+                              (set blen (select (lt mx want) mx want))
+                              (do (call w_u32_le out wr blen))
+                              (set payload_off (load wr 0))
+                              (let_mut k 0)
+                              (while
+                                (inv (and (ge k 0) (le k blen)))
+                                (decreases (sub blen k))
+                                (lt k blen)
+                                (if is_asc
+                                  (then (do (call w_u8 out wr (load_u8 EDGE_ASCII (rem k (len EDGE_ASCII))))))
+                                  (else (do (call w_u8 out wr (call edge_byte_at k)))))
+                                (set k (add k 1))))
+                            (else
+                              ; Corpus mutation (50% when corpus non-empty) else random
+                              (let_mut mutated false)
+                              (if (and (gt cc 0) (le cc 16))
+                                (then
+                                  (if (eq (band (call xs_next rng) 1) 0)
+                                    (then
+                                      (let cidx (call u64_rem (call xs_next rng) cc))
+                                      (if (and (ge cidx 0) (lt cidx cc))
+                                        (then
+                                          (let cm (mul (add (mul vi 16) cidx) 2))
+                                          (let soff (load corp_meta cm))
+                                          (let slen (load corp_meta (add cm 1)))
+                                          (if (and (ge soff 0) (gt slen 0) (le (add soff slen) (len out)))
+                                            (then
+                                              (set blen slen)
+                                              (do (call w_u32_le out wr blen))
+                                              (set payload_off (load wr 0))
+                                              (let mpos (call u64_rem (call xs_next rng) slen))
+                                              (let mval (select is_asc (add 32 (call u64_rem (call xs_next rng) 95)) (band (call xs_next rng) 7)))
+                                              (let_mut k 0)
+                                              (while
+                                                (inv (and (ge k 0) (le k slen)))
+                                                (decreases (sub slen k))
+                                                (lt k slen)
+                                                (let orig (load_u8 out (add soff k)))
+                                                (if (eq k mpos)
+                                                  (then
+                                                    (if is_asc
+                                                      (then (do (call w_u8 out wr mval)))
+                                                      (else (do (call w_u8 out wr (bxor orig (shl 1 mval)))))))
+                                                  (else (do (call w_u8 out wr orig))))
+                                                (set k (add k 1)))
+                                              (set mutated true)))))))))
+                              (if (not mutated)
+                                (then
+                                  (set blen (call xs_range_usize rng mn mx))
+                                  (do (call w_u32_le out wr blen))
+                                  (set payload_off (load wr 0))
+                                  (let_mut k 0)
+                                  (while
+                                    (inv (and (ge k 0) (le k blen)))
+                                    (decreases (sub blen k))
+                                    (lt k blen)
+                                    (if is_asc
+                                      (then (do (call w_u8 out wr (add 32 (call u64_rem (call xs_next rng) 95)))))
+                                      (else (do (call w_u8 out wr (band (call xs_next rng) 255)))))
+                                    (set k (add k 1)))))))))))
+                  (if (and (ge cc 0) (lt cc 16))
+                    (then
+                      (let cm (mul (add (mul vi 16) cc) 2))
+                      (store corp_meta cm payload_off)
+                      (store corp_meta (add cm 1) blen)
+                      (store corp_cnt vi (add cc 1)))))
+                (else
+                  ; GEN_BUF
+                  (let mn (select (ge a1 0) a1 0))
+                  (let mx (select (and (ge a2 mn) (le a2 MAX_FUZZ_SLICE_LEN)) a2 mn))
+                  (let elo (load vtbl (add vo 3)))
+                  (let ehi (load vtbl (add vo 4)))
+                  (do (call w_u8 out wr 3))
+                  (if (eq run_idx 0)
+                    (then
+                      (do (call w_u32_le out wr mn))
+                      (let_mut k 0)
+                      (while
+                        (inv (and (ge k 0) (le k mn)))
+                        (decreases (sub mn k))
+                        (lt k mn)
+                        (do (call w_i64_le out wr elo))
+                        (set k (add k 1))))
+                    (else
+                      (if (eq run_idx 1)
+                        (then
+                          (do (call w_u32_le out wr mx))
+                          (let_mut k 0)
+                          (while
+                            (inv (and (ge k 0) (le k mx)))
+                            (decreases (sub mx k))
+                            (lt k mx)
+                            (do (call w_i64_le out wr ehi))
+                            (set k (add k 1))))
+                        (else
+                          (if (eq run_idx 2)
+                            (then
+                              (let c4 (select (lt mx 4) mx 4))
+                              (let blen (select (gt mn c4) mn c4))
+                              (let_mut mid 0)
+                              (if (lt mid elo) (then (set mid elo)))
+                              (if (gt mid ehi) (then (set mid ehi)))
+                              (do (call w_u32_le out wr blen))
+                              (let_mut k 0)
+                              (while
+                                (inv (and (ge k 0) (le k blen)))
+                                (decreases (sub blen k))
+                                (lt k blen)
+                                (let m3 (rem k 3))
+                                (let ev (select (eq m3 0) elo (select (eq m3 1) mid ehi)))
+                                (do (call w_i64_le out wr ev))
+                                (set k (add k 1))))
+                            (else
+                              (let blen (call xs_range_usize rng mn mx))
+                              (do (call w_u32_le out wr blen))
+                              (let_mut k 0)
+                              (while
+                                (inv (and (ge k 0) (le k blen)))
+                                (decreases (sub blen k))
+                                (lt k blen)
+                                (do (call w_i64_le out wr (call xs_range_i64 rng elo ehi)))
+                                (set k (add k 1)))))))))
+                  (if (and (ge cc 0) (lt cc 16))
+                    (then
+                      (let cm (mul (add (mul vi 16) cc) 2))
+                      (store corp_meta cm -1)
+                      (store corp_meta (add cm 1) 0)
+                      (store corp_cnt vi (add cc 1))))))))
+          (set vi (add vi 1)))
+        (set run_idx (add run_idx 1)))
+
+      (let used (load wr 0))
+      (if (or (ne (load wr 1) 0) (le used 0) (gt used (len out)))
+        (then (ret (call mk_err "fuzz batch serialization overflow"))))
+      (ret (call trim_out out used))))
+
+  ; ============================================================================
+  ; Export 4: `synthesize_extremal_corners(params_tlv, req_src, req_ast)`
+  ; ============================================================================
+
+  (fn sat_add
+    (params (val a i64) (val b i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (gt b 0) (gt a (sub I64_MAX b))) (then (ret I64_MAX)))
+      (if (and (lt b 0) (lt a (sub I64_MIN b))) (then (ret I64_MIN)))
+      (ret (add a b))))
+
+  (fn sat_sub
+    (params (val a i64) (val b i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (lt b 0) (gt a (add I64_MAX b))) (then (ret I64_MAX)))
+      (if (and (gt b 0) (lt a (add I64_MIN b))) (then (ret I64_MIN)))
+      (ret (sub a b))))
+
+  ; Atom text span helper: returns true if `nid` is an atom (kind == 3) matching `lit`.
+  (fn ast_atom_eq
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (ref lit bytes))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))))
+    (ret bool)
+    (body
+      (if (or (lt nid 0) (ge nid node_count)) (then (ret false)))
+      (let meta (load ast (add 4 (mul nid 4))))
+      (if (ne (shr_u meta 56) 3) (then (ret false)))
+      (let span (load ast (add 5 (mul nid 4))))
+      (let s (shr_u span 32))
+      (let l (band span MASK_U32))
+      (if (or (lt s 0) (lt l 0) (gt (add s l) (len src))) (then (ret false)))
+      (ret (call slice_eq_lit src s (add s l) lit))))
+
+  ; Finds param index in `ptbl` (`[name_s, name_e, ty_tag]`, 3 words/param) matching atom `nid`, else -1.
+  (fn find_param_atom
+    (params (ref psrc bytes) (ref ptbl buf) (val pcnt i64) (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64))
+    (eff)
+    (req (and (ge pcnt 0) (le pcnt 32) (ge (len ptbl) (mul pcnt 3)) (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))))
+    (ens (and (ge result -1) (lt result pcnt)))
+    (ret i64)
+    (body
+      (if (or (lt nid 0) (ge nid node_count)) (then (ret -1)))
+      (let meta (load ast (add 4 (mul nid 4))))
+      (if (ne (shr_u meta 56) 3) (then (ret -1)))
+      (let span (load ast (add 5 (mul nid 4))))
+      (let s (shr_u span 32))
+      (let l (band span MASK_U32))
+      (if (or (lt s 0) (lt l 0) (gt (add s l) (len src))) (then (ret -1)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i pcnt)))
+        (decreases (sub pcnt i))
+        (lt i pcnt)
+        (let ps (load ptbl (mul i 3)))
+        (let pe (load ptbl (add (mul i 3) 1)))
+        (if (and (ge ps 0) (le ps pe) (le pe (len psrc)))
+          (then
+            (if (call slice_eq src s (add s l) psrc ps pe) (then (ret i)))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Maps AST node `nid` to a domain slot `0..pcnt-1` (param `x` for scalar or `(len b)` for bytes/buf), or `-1`.
+  (fn ast_bound_slot
+    (params (ref psrc bytes) (ref ptbl buf) (val pcnt i64) (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64))
+    (eff)
+    (req (and (ge pcnt 0) (le pcnt 32) (ge (len ptbl) (mul pcnt 3)) (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))))
+    (ens (and (ge result -1) (lt result pcnt)))
+    (ret i64)
+    (body
+      (if (or (lt nid 0) (ge nid node_count)) (then (ret -1)))
+      (let kind (shr_u (load ast (add 4 (mul nid 4))) 56))
+      (if (eq kind 3)
+        (then
+          (let pi (call find_param_atom psrc ptbl pcnt src ast node_count nid))
+          (if (lt pi 0) (then (ret -1)))
+          (let ty (load ptbl (add (mul pi 3) 2)))
+          (if (or (eq ty TY_I64) (eq ty TY_I32)) (then (ret pi)))
+          (ret -1)))
+      (if (eq kind 1)
+        (then
+          (let fc (load ast (add 6 (mul nid 4))))
+          (if (or (lt fc 0) (ge fc node_count)) (then (ret -1)))
+          (if (not (call ast_atom_eq src ast node_count fc "len")) (then (ret -1)))
+          (let a1 (load ast (add 7 (mul fc 4))))
+          (let pi (call find_param_atom psrc ptbl pcnt src ast node_count a1))
+          (if (lt pi 0) (then (ret -1)))
+          (let ty (load ptbl (add (mul pi 3) 2)))
+          (if (or (eq ty TY_BYTES) (eq ty TY_BUF)) (then (ret pi)))))
+      (ret -1)))
+
+  ; Extracts constant integer from AST node `nid` (`123` or `(neg 123)`). Writes `out[0]` and returns true.
+  (fn ast_const_int
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64) (mut out buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len out) 1)))
+    (ret bool)
+    (body
+      (if (or (gt depth 16) (lt nid 0) (ge nid node_count)) (then (ret false)))
+      (let kind (shr_u (load ast (add 4 (mul nid 4))) 56))
+      (if (eq kind 3)
+        (then
+          (let span (load ast (add 5 (mul nid 4))))
+          (let s (shr_u span 32))
+          (let l (band span MASK_U32))
+          (if (or (lt s 0) (lt l 0) (gt (add s l) (len src))) (then (ret false)))
+          (ret (call parse_i64_lit src s (add s l) out))))
+      (if (eq kind 1)
+        (then
+          (let fc (load ast (add 6 (mul nid 4))))
+          (if (and (ge fc 0) (lt fc node_count) (call ast_atom_eq src ast node_count fc "neg"))
+            (then
+              (let a1 (load ast (add 7 (mul fc 4))))
+              (if (call ast_const_int src ast node_count a1 (add depth 1) out)
+                (then
+                  (let v (load out 0))
+                  (if (eq v I64_MIN) (then (ret false)))
+                  (store out 0 (sub 0 v))
+                  (ret true)))))))
+      (ret false)))
+
+  ; Domain table `dom`: 4 words/slot [has_lo, lo, has_hi, hi]
+  (fn dom_tighten_lo
+    (params (mut dom buf) (val slot i64) (val v i64))
+    (eff)
+    (req (and (ge slot 0) (le (add (mul slot 4) 4) (len dom))))
+    (ret unit)
+    (body
+      (let b (mul slot 4))
+      (if (eq (load dom b) 0)
+        (then
+          (store dom b 1)
+          (store dom (add b 1) v))
+        (else
+          (let cur (load dom (add b 1)))
+          (if (gt v cur) (then (store dom (add b 1) v)))))
+      (ret unit)))
+
+  (fn dom_tighten_hi
+    (params (mut dom buf) (val slot i64) (val v i64))
+    (eff)
+    (req (and (ge slot 0) (le (add (mul slot 4) 4) (len dom))))
+    (ret unit)
+    (body
+      (let b (mul slot 4))
+      (if (eq (load dom (add b 2)) 0)
+        (then
+          (store dom (add b 2) 1)
+          (store dom (add b 3) v))
+        (else
+          (let cur (load dom (add b 3)))
+          (if (lt v cur) (then (store dom (add b 3) v)))))
+      (ret unit)))
+
+  (fn apply_const_bound
+    (params (mut dom buf) (val slot i64) (val op i64) (val c i64))
+    (eff)
+    (req (and (ge slot 0) (le (add (mul slot 4) 4) (len dom))))
+    (ret unit)
+    (body
+      (if (eq op OP_EQ) (then (do (call dom_tighten_lo dom slot c)) (do (call dom_tighten_hi dom slot c))))
+      (if (eq op OP_GE) (then (do (call dom_tighten_lo dom slot c))))
+      (if (eq op OP_GT) (then (do (call dom_tighten_lo dom slot (call sat_add c 1)))))
+      (if (eq op OP_LE) (then (do (call dom_tighten_hi dom slot c))))
+      (if (eq op OP_LT) (then (do (call dom_tighten_hi dom slot (call sat_sub c 1)))))
+      (ret unit)))
+
+  (fn cmp_op_of
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))))
+    (ret i64)
+    (body
+      (if (call ast_atom_eq src ast node_count nid "eq") (then (ret OP_EQ)))
+      (if (call ast_atom_eq src ast node_count nid "lt") (then (ret OP_LT)))
+      (if (call ast_atom_eq src ast node_count nid "le") (then (ret OP_LE)))
+      (if (call ast_atom_eq src ast node_count nid "gt") (then (ret OP_GT)))
+      (if (call ast_atom_eq src ast node_count nid "ge") (then (ret OP_GE)))
+      (ret 0)))
+
+  (fn flip_cmp
+    (params (val op i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (eq op OP_EQ) (then (ret OP_EQ)))
+      (if (eq op OP_LT) (then (ret OP_GT)))
+      (if (eq op OP_LE) (then (ret OP_GE)))
+      (if (eq op OP_GT) (then (ret OP_LT)))
+      (if (eq op OP_GE) (then (ret OP_LE)))
+      (ret 0)))
+
+  ; Extracts constant and relational bounds from `nid` into `dom` and `rels` (4 words/rel: [kind(1=Le,2=Eq), lhs, rhs, delta], count in `rel_cnt[0]`).
+  (fn extract_req_bounds
+    (params (ref psrc bytes) (ref ptbl buf) (val pcnt i64) (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64) (mut dom buf) (mut rels buf) (mut rel_cnt buf) (mut tmp buf))
+    (eff)
+    (req (and (ge pcnt 0) (le pcnt 32) (ge (len ptbl) (mul pcnt 3)) (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len dom) (mul pcnt 4)) (ge (len rels) 256) (ge (len rel_cnt) 1) (ge (len tmp) 1)))
+    (ret unit)
+    (body
+      (if (or (gt depth 32) (lt nid 0) (ge nid node_count)) (then (ret unit)))
+      (if (ne (shr_u (load ast (add 4 (mul nid 4))) 56) 1) (then (ret unit)))
+      (let fc (load ast (add 6 (mul nid 4))))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "and")
+        (then
+          (let_mut arg (load ast (add 7 (mul fc 4))))
+          (let_mut g 0)
+          (while
+            (inv (and (ge g 0) (le g node_count)))
+            (decreases (sub node_count g))
+            (and (ge arg 0) (lt arg node_count) (lt g node_count))
+            (do (call extract_req_bounds psrc ptbl pcnt src ast node_count arg (add depth 1) dom rels rel_cnt tmp))
+            (set arg (load ast (add 7 (mul arg 4))))
+            (set g (add g 1)))
+          (ret unit)))
+      (let op (call cmp_op_of src ast node_count fc))
+      (if (eq op 0) (then (ret unit)))
+      (let a1 (load ast (add 7 (mul fc 4))))
+      (if (or (lt a1 0) (ge a1 node_count)) (then (ret unit)))
+      (let a2 (load ast (add 7 (mul a1 4))))
+      (if (or (lt a2 0) (ge a2 node_count)) (then (ret unit)))
+      (let s1 (call ast_bound_slot psrc ptbl pcnt src ast node_count a1))
+      (let s2 (call ast_bound_slot psrc ptbl pcnt src ast node_count a2))
+      (if (and (ge s1 0) (call ast_const_int src ast node_count a2 0 tmp))
+        (then
+          (do (call apply_const_bound dom s1 op (load tmp 0)))
+          (ret unit)))
+      (if (and (ge s2 0) (call ast_const_int src ast node_count a1 0 tmp))
+        (then
+          (do (call apply_const_bound dom s2 (call flip_cmp op) (load tmp 0)))
+          (ret unit)))
+      (if (and (ge s1 0) (ge s2 0))
+        (then
+          (let rc (load rel_cnt 0))
+          (if (and (ge rc 0) (lt rc 64))
+            (then
+              (let ro (mul rc 4))
+              (if (eq op OP_LE) (then (store rels ro 1) (store rels (add ro 1) s1) (store rels (add ro 2) s2) (store rels (add ro 3) 0) (store rel_cnt 0 (add rc 1))))
+              (if (eq op OP_LT) (then (store rels ro 1) (store rels (add ro 1) s1) (store rels (add ro 2) s2) (store rels (add ro 3) 1) (store rel_cnt 0 (add rc 1))))
+              (if (eq op OP_GE) (then (store rels ro 1) (store rels (add ro 1) s2) (store rels (add ro 2) s1) (store rels (add ro 3) 0) (store rel_cnt 0 (add rc 1))))
+              (if (eq op OP_GT) (then (store rels ro 1) (store rels (add ro 1) s2) (store rels (add ro 2) s1) (store rels (add ro 3) 1) (store rel_cnt 0 (add rc 1))))
+              (if (eq op OP_EQ) (then (store rels ro 2) (store rels (add ro 1) s1) (store rels (add ro 2) s2) (store rels (add ro 3) 0) (store rel_cnt 0 (add rc 1))))))))
+      (ret unit)))
+
+  ; Checked concrete evaluator for `req` AST on a candidate tuple `vals[0..pcnt]`.
+  ; Writes `res[0] = kind (0=err, 1=Int, 2=Bool)`, `res[1] = value (0/1 for Bool)`.
+  (fn eval_req_node
+    (params (ref psrc bytes) (ref ptbl buf) (val pcnt i64) (ref vals buf) (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64) (mut res buf))
+    (eff)
+    (req (and (ge pcnt 0) (le pcnt 32) (ge (len ptbl) (mul pcnt 3)) (ge (len vals) pcnt) (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len res) 2)))
+    (ret unit)
+    (body
+      (store res 0 0)
+      (if (or (gt depth 32) (lt nid 0) (ge nid node_count)) (then (ret unit)))
+      (let kind (shr_u (load ast (add 4 (mul nid 4))) 56))
+      (if (eq kind 3)
+        (then
+          (if (call ast_atom_eq src ast node_count nid "true") (then (store res 0 2) (store res 1 1) (ret unit)))
+          (if (call ast_atom_eq src ast node_count nid "false") (then (store res 0 2) (store res 1 0) (ret unit)))
+          (let pi (call find_param_atom psrc ptbl pcnt src ast node_count nid))
+          (if (ge pi 0)
+            (then
+              (let ty (load ptbl (add (mul pi 3) 2)))
+              (if (or (eq ty TY_I64) (eq ty TY_I32))
+                (then (store res 0 1) (store res 1 (load vals pi)) (ret unit)))
+              (if (eq ty TY_BOOL)
+                (then (store res 0 2) (store res 1 (load vals pi)) (ret unit)))
+              (ret unit)))
+          (if (call ast_const_int src ast node_count nid 0 res)
+            (then (let v (load res 0)) (store res 0 1) (store res 1 v)))
+          (ret unit)))
+      (if (ne kind 1) (then (ret unit)))
+      (let fc (load ast (add 6 (mul nid 4))))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret unit)))
+      (let a1 (load ast (add 7 (mul fc 4))))
+      (if (or (lt a1 0) (ge a1 node_count)) (then (ret unit)))
+
+      ; (len b)
+      (if (call ast_atom_eq src ast node_count fc "len")
+        (then
+          (let pi (call find_param_atom psrc ptbl pcnt src ast node_count a1))
+          (if (ge pi 0)
+            (then
+              (let ty (load ptbl (add (mul pi 3) 2)))
+              (if (or (eq ty TY_BYTES) (eq ty TY_BUF))
+                (then (store res 0 1) (store res 1 (load vals pi))))))
+          (ret unit)))
+
+      ; (not x) / (neg x)
+      (if (call ast_atom_eq src ast node_count fc "not")
+        (then
+          (do (call eval_req_node psrc ptbl pcnt vals src ast node_count a1 (add depth 1) res))
+          (if (eq (load res 0) 2)
+            (then (store res 1 (select (eq (load res 1) 0) 1 0)))
+            (else (store res 0 0)))
+          (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "neg")
+        (then
+          (do (call eval_req_node psrc ptbl pcnt vals src ast node_count a1 (add depth 1) res))
+          (if (and (eq (load res 0) 1) (ne (load res 1) I64_MIN))
+            (then (store res 1 (sub 0 (load res 1))))
+            (else (store res 0 0)))
+          (ret unit)))
+
+      ; (select cond t e) — lazy
+      (if (call ast_atom_eq src ast node_count fc "select")
+        (then
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (or (lt a2 0) (ge a2 node_count)) (then (ret unit)))
+          (let a3 (load ast (add 7 (mul a2 4))))
+          (if (or (lt a3 0) (ge a3 node_count)) (then (ret unit)))
+          (do (call eval_req_node psrc ptbl pcnt vals src ast node_count a1 (add depth 1) res))
+          (if (ne (load res 0) 2) (then (store res 0 0) (ret unit)))
+          (let cv (load res 1))
+          (if (ne cv 0)
+            (then (do (call eval_req_node psrc ptbl pcnt vals src ast node_count a2 (add depth 1) res)))
+            (else (do (call eval_req_node psrc ptbl pcnt vals src ast node_count a3 (add depth 1) res))))
+          (ret unit)))
+
+      ; Variadic (and ...) / (or ...)
+      (if (call ast_atom_eq src ast node_count fc "and")
+        (then
+          (let_mut cur a1)
+          (let_mut g 0)
+          (let_mut all_true 1)
+          (while
+            (inv (and (ge g 0) (le g node_count)))
+            (decreases (sub node_count g))
+            (and (ge cur 0) (lt cur node_count) (lt g node_count))
+            (do (call eval_req_node psrc ptbl pcnt vals src ast node_count cur (add depth 1) res))
+            (if (ne (load res 0) 2) (then (store res 0 0) (ret unit)))
+            (if (eq (load res 1) 0) (then (set all_true 0)))
+            (set cur (load ast (add 7 (mul cur 4))))
+            (set g (add g 1)))
+          (store res 0 2)
+          (store res 1 all_true)
+          (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "or")
+        (then
+          (let_mut cur a1)
+          (let_mut g 0)
+          (let_mut any_true 0)
+          (while
+            (inv (and (ge g 0) (le g node_count)))
+            (decreases (sub node_count g))
+            (and (ge cur 0) (lt cur node_count) (lt g node_count))
+            (do (call eval_req_node psrc ptbl pcnt vals src ast node_count cur (add depth 1) res))
+            (if (ne (load res 0) 2) (then (store res 0 0) (ret unit)))
+            (if (ne (load res 1) 0) (then (set any_true 1)))
+            (set cur (load ast (add 7 (mul cur 4))))
+            (set g (add g 1)))
+          (store res 0 2)
+          (store res 1 any_true)
+          (ret unit)))
+
+      ; Binary ops
+      (let a2 (load ast (add 7 (mul a1 4))))
+      (if (or (lt a2 0) (ge a2 node_count)) (then (ret unit)))
+      (do (call eval_req_node psrc ptbl pcnt vals src ast node_count a1 (add depth 1) res))
+      (let lk (load res 0))
+      (let lv (load res 1))
+      (if (eq lk 0) (then (ret unit)))
+      (do (call eval_req_node psrc ptbl pcnt vals src ast node_count a2 (add depth 1) res))
+      (let rk (load res 0))
+      (let rv (load res 1))
+      (if (ne lk rk) (then (store res 0 0) (ret unit)))
+
+      (if (eq lk 2)
+        (then
+          (if (call ast_atom_eq src ast node_count fc "implies") (then (store res 0 2) (store res 1 (select (or (eq lv 0) (ne rv 0)) 1 0)) (ret unit)))
+          (if (call ast_atom_eq src ast node_count fc "eq") (then (store res 0 2) (store res 1 (select (eq lv rv) 1 0)) (ret unit)))
+          (if (call ast_atom_eq src ast node_count fc "ne") (then (store res 0 2) (store res 1 (select (ne lv rv) 1 0)) (ret unit)))
+          (store res 0 0)
+          (ret unit)))
+
+      ; Integer binary ops (checked arithmetic)
+      (if (call ast_atom_eq src ast node_count fc "eq") (then (store res 0 2) (store res 1 (select (eq lv rv) 1 0)) (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "ne") (then (store res 0 2) (store res 1 (select (ne lv rv) 1 0)) (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "lt") (then (store res 0 2) (store res 1 (select (lt lv rv) 1 0)) (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "le") (then (store res 0 2) (store res 1 (select (le lv rv) 1 0)) (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "gt") (then (store res 0 2) (store res 1 (select (gt lv rv) 1 0)) (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "ge") (then (store res 0 2) (store res 1 (select (ge lv rv) 1 0)) (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "add")
+        (then
+          (if (or (and (gt rv 0) (gt lv (sub I64_MAX rv))) (and (lt rv 0) (lt lv (sub I64_MIN rv))))
+            (then (store res 0 0) (ret unit)))
+          (store res 0 1) (store res 1 (add lv rv)) (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "sub")
+        (then
+          (if (or (and (lt rv 0) (gt lv (add I64_MAX rv))) (and (gt rv 0) (lt lv (add I64_MIN rv))))
+            (then (store res 0 0) (ret unit)))
+          (store res 0 1) (store res 1 (sub lv rv)) (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "mul")
+        (then
+          (let prod (mul lv rv))
+          (if (ne lv 0)
+            (then
+              (if (or (and (eq lv -1) (eq rv I64_MIN)) (and (eq rv -1) (eq lv I64_MIN)))
+                (then (store res 0 0) (ret unit)))
+              (if (ne (div prod lv) rv)
+                (then (store res 0 0) (ret unit)))))
+          (store res 0 1) (store res 1 prod) (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "div")
+        (then
+          (if (or (eq rv 0) (and (eq lv I64_MIN) (eq rv -1))) (then (store res 0 0) (ret unit)))
+          (store res 0 1) (store res 1 (div lv rv)) (ret unit)))
+      (if (call ast_atom_eq src ast node_count fc "rem")
+        (then
+          (if (or (eq rv 0) (and (eq lv I64_MIN) (eq rv -1))) (then (store res 0 0) (ret unit)))
+          (store res 0 1) (store res 1 (rem lv rv)) (ret unit)))
+      (store res 0 0)
+      (ret unit)))
+
+  (fn corner_row_eq
+    (params (ref rows buf) (val r1 i64) (val r2 i64) (val pcnt i64))
+    (eff)
+    (req (and (ge r1 0) (ge r2 0) (ge pcnt 0) (le (mul (add r1 1) pcnt) (len rows)) (le (mul (add r2 1) pcnt) (len rows))))
+    (ret bool)
+    (body
+      (let b1 (mul r1 pcnt))
+      (let b2 (mul r2 pcnt))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k pcnt)))
+        (decreases (sub pcnt k))
+        (lt k pcnt)
+        (if (ne (load rows (add b1 k)) (load rows (add b2 k))) (then (ret false)))
+        (set k (add k 1)))
+      (ret true)))
+
+  (fn synthesize_extremal_corners
+    (params (ref params_tlv bytes) (ref req_src bytes) (ref req_ast buf))
+    (eff alloc)
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body
+      (let empty (alloc_bytes 5))
+      (store_u8 empty 0 STATUS_OK)
+      (store_u8 empty 1 0)
+      (store_u8 empty 2 0)
+      (store_u8 empty 3 0)
+      (store_u8 empty 4 0)
+      (let plen (len params_tlv))
+      (if (or (lt plen 4) (lt (len req_ast) 4)) (then (ret empty)))
+      (if (ne (load req_ast 0) 0) (then (ret empty)))
+      (let node_count (load req_ast 1))
+      (let root (load req_ast 2))
+      (if (or (lt node_count 1) (lt root 0) (ge root node_count) (lt (len req_ast) (add 4 (mul node_count 4))))
+        (then (ret empty)))
+      (let pcnt (call r_u32_le params_tlv 0))
+      (if (or (lt pcnt 1) (gt pcnt 32)) (then (ret empty)))
+
+      ; Decode params into ptbl (3 words/param: [ns, ne, ty]) & init dom (4 words/param)
+      (let ptbl (alloc (mul pcnt 3)))
+      (let dom (alloc (mul pcnt 4)))
+      (let_mut pos 4)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i pcnt) (ge pos 4) (le pos plen)))
+        (decreases (sub pcnt i))
+        (lt i pcnt)
+        (if (gt (add pos 2) plen) (then (ret empty)))
+        (let nlen (call r_u16_le params_tlv pos))
+        (let ns (add pos 2))
+        (let ne (add ns nlen))
+        (if (gt (add ne 1) plen) (then (ret empty)))
+        (let ty (load_u8 params_tlv ne))
+        (if (eq ty TY_OTHER) (then (ret empty)))
+        (store ptbl (mul i 3) ns)
+        (store ptbl (add (mul i 3) 1) ne)
+        (store ptbl (add (mul i 3) 2) ty)
+        (let db (mul i 4))
+        (if (or (eq ty TY_BYTES) (eq ty TY_BUF))
+          (then
+            (store dom db 1)
+            (store dom (add db 1) 0)
+            (store dom (add db 2) 0)
+            (store dom (add db 3) 0))
+          (else
+            (store dom db 0)
+            (store dom (add db 1) 0)
+            (store dom (add db 2) 0)
+            (store dom (add db 3) 0)))
+        (set pos (add ne 1))
+        (set i (add i 1)))
+
+      ; Extract bounds & run 8-pass transitive relational propagation
+      (let rels (alloc 256))
+      (let rel_cnt (alloc 1))
+      (store rel_cnt 0 0)
+      (let tmp (alloc 2))
+      (do (call extract_req_bounds params_tlv ptbl pcnt req_src req_ast node_count root 0 dom rels rel_cnt tmp))
+      (let_mut rc (load rel_cnt 0))
+      (if (lt rc 0) (then (set rc 0)))
+      (if (gt rc 64) (then (set rc 64)))
+      (let_mut pass 0)
+      (while
+        (inv (and (ge pass 0) (le pass 8)))
+        (decreases (sub 8 pass))
+        (lt pass 8)
+        (let_mut ri 0)
+        (while
+          (inv (and (ge ri 0) (le ri rc)))
+          (decreases (sub rc ri))
+          (lt ri rc)
+          (let ro (mul ri 4))
+          (let rk (load rels ro))
+          (let ls (load rels (add ro 1)))
+          (let rs (load rels (add ro 2)))
+          (let delta (load rels (add ro 3)))
+          (if (and (ge ls 0) (lt ls pcnt) (ge rs 0) (lt rs pcnt))
+            (then
+              (let lb (mul ls 4))
+              (let rb (mul rs 4))
+              (if (eq rk 1)
+                (then
+                  (if (ne (load dom lb) 0)
+                    (then (do (call dom_tighten_lo dom rs (call sat_add (load dom (add lb 1)) delta)))))
+                  (if (ne (load dom (add rb 2)) 0)
+                    (then (do (call dom_tighten_hi dom ls (call sat_sub (load dom (add rb 3)) delta))))))
+                (else
+                  (if (eq rk 2)
+                    (then
+                      (let l_hlo (load dom lb))
+                      (let l_lo (load dom (add lb 1)))
+                      (let l_hhi (load dom (add lb 2)))
+                      (let l_hi (load dom (add lb 3)))
+                      (let r_hlo (load dom rb))
+                      (let r_lo (load dom (add rb 1)))
+                      (let r_hhi (load dom (add rb 2)))
+                      (let r_hi (load dom (add rb 3)))
+                      (if (ne l_hlo 0) (then (do (call dom_tighten_lo dom rs l_lo))))
+                      (if (ne l_hhi 0) (then (do (call dom_tighten_hi dom rs l_hi))))
+                      (if (ne r_hlo 0) (then (do (call dom_tighten_lo dom ls r_lo))))
+                      (if (ne r_hhi 0) (then (do (call dom_tighten_hi dom ls r_hi))))))))))
+          (set ri (add ri 1)))
+        (set pass (add pass 1)))
+
+      ; Build per-param candidate pairs: cands[i*3 + 0] = count (1 or 2), +1 = c0, +2 = c1
+      (let cands (alloc (mul pcnt 3)))
+      (let_mut total 1)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i pcnt) (ge total 1)))
+        (decreases (sub pcnt i))
+        (lt i pcnt)
+        (let ty (load ptbl (add (mul i 3) 2)))
+        (let db (mul i 4))
+        (let cb (mul i 3))
+        (if (eq ty TY_BOOL)
+          (then
+            (store cands cb 2)
+            (store cands (add cb 1) 0)
+            (store cands (add cb 2) 1))
+          (else
+            (if (or (eq (load dom db) 0) (eq (load dom (add db 2)) 0))
+              (then (ret empty)))
+            (let_mut lo (load dom (add db 1)))
+            (let_mut hi (load dom (add db 3)))
+            (if (eq ty TY_I32)
+              (then
+                (if (lt lo I32_MIN) (then (set lo I32_MIN)))
+                (if (gt lo I32_MAX) (then (set lo I32_MAX)))
+                (if (lt hi I32_MIN) (then (set hi I32_MIN)))
+                (if (gt hi I32_MAX) (then (set hi I32_MAX)))))
+            (if (or (eq ty TY_BYTES) (eq ty TY_BUF))
+              (then
+                (if (lt lo 0) (then (set lo 0)))
+                (if (gt hi MAX_SYNTH_BUF_LEN) (then (ret empty)))))
+            (if (gt lo hi) (then (ret empty)))
+            (if (eq lo hi)
+              (then
+                (store cands cb 1)
+                (store cands (add cb 1) lo)
+                (store cands (add cb 2) lo))
+              (else
+                (store cands cb 2)
+                (store cands (add cb 1) lo)
+                (store cands (add cb 2) hi)))))
+        (let cc (load cands cb))
+        (if (and (ge cc 1) (le total MAX_CORNERS)) (then (set total (mul total cc))))
+        (set i (add i 1)))
+
+      ; Combine up to MAX_CORNERS (16) raw corner rows into `raw_rows` (16 * pcnt words)
+      (let raw_rows (alloc (mul MAX_CORNERS pcnt)))
+      (let_mut raw_cnt 0)
+      (if (le total MAX_CORNERS)
+        (then
+          ; Exact Cartesian product
+          (let_mut r 0)
+          (while
+            (inv (and (ge r 0) (le r total) (le total MAX_CORNERS)))
+            (decreases (sub total r))
+            (lt r total)
+            (let_mut rem_idx r)
+            (let_mut pi (sub pcnt 1))
+            (while
+              (inv (and (ge pi -1) (lt pi pcnt) (ge rem_idx 0)))
+              (decreases (add pi 1))
+              (ge pi 0)
+              (let cc (load cands (mul pi 3)))
+              (let pick (select (eq cc 2) (rem rem_idx 2) 0))
+              (if (eq cc 2) (then (set rem_idx (div rem_idx 2))))
+              (let cv (load cands (add (mul pi 3) (add 1 pick))))
+              (store raw_rows (add (mul r pcnt) pi) cv)
+              (set pi (sub pi 1)))
+            (set r (add r 1)))
+          (set raw_cnt total))
+        (else
+          ; mins, maxs, then per-param flip_hi / flip_lo (deduped up to 16)
+          (let_mut pi 0)
+          (while
+            (inv (and (ge pi 0) (le pi pcnt)))
+            (decreases (sub pcnt pi))
+            (lt pi pcnt)
+            (store raw_rows pi (load cands (add (mul pi 3) 1)))
+            (store raw_rows (add pcnt pi) (load cands (add (mul pi 3) 2)))
+            (set pi (add pi 1)))
+          (set raw_cnt 2)
+          (set pi 0)
+          (while
+            (inv (and (ge pi 0) (le pi pcnt) (ge raw_cnt 2) (le raw_cnt MAX_CORNERS)))
+            (decreases (sub pcnt pi))
+            (and (lt pi pcnt) (lt raw_cnt MAX_CORNERS))
+            (if (gt (load cands (mul pi 3)) 1)
+              (then
+                ; Try flip_hi (mins with pi -> hi)
+                (let dst_hi (mul raw_cnt pcnt))
+                (let_mut k 0)
+                (while
+                  (inv (and (ge k 0) (le k pcnt)))
+                  (decreases (sub pcnt k))
+                  (lt k pcnt)
+                  (store raw_rows (add dst_hi k) (load raw_rows k))
+                  (set k (add k 1)))
+                (store raw_rows (add dst_hi pi) (load cands (add (mul pi 3) 2)))
+                (let_mut dup false)
+                (set k 0)
+                (while
+                  (inv (and (ge k 0) (le k raw_cnt)))
+                  (decreases (sub raw_cnt k))
+                  (lt k raw_cnt)
+                  (if (call corner_row_eq raw_rows k raw_cnt pcnt) (then (set dup true) (break)))
+                  (set k (add k 1)))
+                (if (not dup) (then (set raw_cnt (add raw_cnt 1))))
+                ; Try flip_lo (maxs with pi -> lo)
+                (if (lt raw_cnt MAX_CORNERS)
+                  (then
+                    (let dst_lo (mul raw_cnt pcnt))
+                    (set k 0)
+                    (while
+                      (inv (and (ge k 0) (le k pcnt)))
+                      (decreases (sub pcnt k))
+                      (lt k pcnt)
+                      (store raw_rows (add dst_lo k) (load raw_rows (add pcnt k)))
+                      (set k (add k 1)))
+                    (store raw_rows (add dst_lo pi) (load cands (add (mul pi 3) 1)))
+                    (set dup false)
+                    (set k 0)
+                    (while
+                      (inv (and (ge k 0) (le k raw_cnt)))
+                      (decreases (sub raw_cnt k))
+                      (lt k raw_cnt)
+                      (if (call corner_row_eq raw_rows k raw_cnt pcnt) (then (set dup true) (break)))
+                      (set k (add k 1)))
+                    (if (not dup) (then (set raw_cnt (add raw_cnt 1))))))))
+            (set pi (add pi 1)))))
+
+      ; Filter raw corners by evaluating `req` AST
+      (let out (alloc_bytes (add 5 (mul (mul MAX_CORNERS pcnt) 8))))
+      (let wr (alloc 2))
+      (store wr 0 5)
+      (store wr 1 0)
+      (let row_buf (alloc pcnt))
+      (let_mut valid_cnt 0)
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri raw_cnt) (le raw_cnt MAX_CORNERS) (ge valid_cnt 0) (le valid_cnt ri)))
+        (decreases (sub raw_cnt ri))
+        (lt ri raw_cnt)
+        (let base (mul ri pcnt))
+        (let_mut k 0)
+        (while
+          (inv (and (ge k 0) (le k pcnt)))
+          (decreases (sub pcnt k))
+          (lt k pcnt)
+          (store row_buf k (load raw_rows (add base k)))
+          (set k (add k 1)))
+        (do (call eval_req_node params_tlv ptbl pcnt row_buf req_src req_ast node_count root 0 tmp))
+        (if (ne (load tmp 0) 2) (then (ret empty)))
+        (if (ne (load tmp 1) 0)
+          (then
+            (set k 0)
+            (while
+              (inv (and (ge k 0) (le k pcnt)))
+              (decreases (sub pcnt k))
+              (lt k pcnt)
+              (do (call w_i64_le out wr (load row_buf k)))
+              (set k (add k 1)))
+            (set valid_cnt (add valid_cnt 1))))
+        (set ri (add ri 1)))
+      (let used (load wr 0))
+      (if (or (ne (load wr 1) 0) (lt used 5) (gt used (len out))) (then (ret empty)))
+      (store_u8 out 0 STATUS_OK)
+      (store_u8 out 1 (band valid_cnt 255))
+      (store_u8 out 2 (band (shr_u valid_cnt 8) 255))
+      (store_u8 out 3 (band (shr_u valid_cnt 16) 255))
+      (store_u8 out 4 (band (shr_u valid_cnt 24) 255))
+      (ret (call trim_out out used))))
+
+  ; ============================================================================
+  ; Export 5: `overlay_spec_contracts(mod_src, mod_ast, exports_tlv)`
+  ; ============================================================================
+
+  ; Emits an entire AST subtree verbatim from `src` into `(out, wr)`.
+  (fn emit_ast_verbatim
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64) (mut out bytes) (mut wr buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len wr) 2)))
+    (ret unit)
+    (body
+      (if (or (gt depth 128) (lt nid 0) (ge nid node_count)) (then (ret unit)))
+      (let meta (load ast (add 4 (mul nid 4))))
+      (let kind (shr_u meta 56))
+      (if (eq kind 3)
+        (then
+          (let span (load ast (add 5 (mul nid 4))))
+          (let s (shr_u span 32))
+          (let l (band span MASK_U32))
+          (if (and (ge s 0) (ge l 0) (le (add s l) (len src)))
+            (then (do (call w_slice out wr src s (add s l)))))
+          (ret unit)))
+      (if (eq kind 1)
+        (then
+          (do (call w_u8 out wr CH_LPAREN))
+          (let_mut cur (load ast (add 6 (mul nid 4))))
+          (let_mut first true)
+          (let_mut g 0)
+          (while
+            (inv (and (ge g 0) (le g node_count)))
+            (decreases (sub node_count g))
+            (and (ge cur 0) (lt cur node_count) (lt g node_count))
+            (if (not first) (then (do (call w_u8 out wr CH_SPACE))))
+            (set first false)
+            (do (call emit_ast_verbatim src ast node_count cur (add depth 1) out wr))
+            (set cur (load ast (add 7 (mul cur 4))))
+            (set g (add g 1)))
+          (do (call w_u8 out wr CH_RPAREN))))
+      (ret unit)))
+
+  (fn is_sexpr_stop
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (call is_ws c) (or (eq c CH_LPAREN) (or (eq c CH_RPAREN) (eq c CH_DQUOTE)))))))
+
+  ; Checks whether `src[s..e]` is shadowed in `shad[0..shad_cnt*2]` (spans into `src`).
+  (fn is_shadowed
+    (params (ref src bytes) (val s i64) (val e i64) (ref shad buf) (val shad_cnt i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge shad_cnt 0) (le shad_cnt 16) (ge (len shad) 32)))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i shad_cnt)))
+        (decreases (sub shad_cnt i))
+        (lt i shad_cnt)
+        (let ss (load shad (mul i 2)))
+        (let se (load shad (add (mul i 2) 1)))
+        (if (and (ge ss 0) (le ss se) (le se (len src)))
+          (then
+            (if (call slice_eq src s e src ss se) (then (ret true)))))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Capture-avoiding S-expression parameter renamer.
+  ; `renames` has `rcnt` entries, 4 words each: [spec_s, spec_e (in `exp_tlv`), impl_s, impl_e (in `mod_src`)].
+  ; Advances cursor `cur[0]` in `sexpr` and writes substituted S-expr into `(out, wr)`.
+  (fn subst_sexpr_item
+    (params (ref sexpr bytes) (mut cur buf) (val depth i64) (ref exp_tlv bytes) (ref mod_src bytes) (ref renames buf) (val rcnt i64) (mut shad buf) (val shad_cnt i64) (mut out bytes) (mut wr buf))
+    (eff)
+    (req (and (ge (len cur) 1) (ge rcnt 0) (le rcnt 32) (ge (len renames) (mul rcnt 4)) (ge shad_cnt 0) (le shad_cnt 16) (ge (len shad) 32) (ge (len wr) 2)))
+    (ret unit)
+    (body
+      (if (gt depth 64) (then (ret unit)))
+      (let n (len sexpr))
+      (let p0 (load cur 0))
+      (if (or (lt p0 0) (ge p0 n)) (then (ret unit)))
+      (let p (call trim_left sexpr p0 n))
+      (store cur 0 p)
+      (if (ge p n) (then (ret unit)))
+      (let c (load_u8 sexpr p))
+      ; String literal: copy verbatim
+      (if (eq c CH_DQUOTE)
+        (then
+          (let_mut i (add p 1))
+          (while
+            (inv (and (ge i (add p 1)) (le i n)))
+            (decreases (sub n i))
+            (lt i n)
+            (let ch (load_u8 sexpr i))
+            (if (and (eq ch CH_BSLASH) (lt (add i 1) n))
+              (then (set i (add i 2)))
+              (else
+                (set i (add i 1))
+                (if (eq ch CH_DQUOTE) (then (break))))))
+          (do (call w_slice out wr sexpr p i))
+          (store cur 0 i)
+          (ret unit)))
+      ; List: (head args...)
+      (if (eq c CH_LPAREN)
+        (then
+          (do (call w_u8 out wr CH_LPAREN))
+          (let hs (call trim_left sexpr (add p 1) n))
+          (let_mut he hs)
+          (while
+            (inv (and (ge he hs) (le he n)))
+            (decreases (sub n he))
+            (lt he n)
+            (if (call is_sexpr_stop (load_u8 sexpr he)) (then (break)))
+            (set he (add he 1)))
+          (do (call w_slice out wr sexpr hs he))
+          (store cur 0 he)
+          (let is_get (or (call slice_eq_lit sexpr hs he "get") (call slice_eq_lit sexpr hs he "is")))
+          (let is_call (or (call slice_eq_lit sexpr hs he "call") (or (call slice_eq_lit sexpr hs he "new") (call slice_eq_lit sexpr hs he "host"))))
+          (let is_make (call slice_eq_lit sexpr hs he "make"))
+          (let is_forall (call slice_eq_lit sexpr hs he "forall"))
+          (let_mut fa_s 0)
+          (let_mut fa_e 0)
+          (let_mut arg_idx 0)
+          (let_mut g 0)
+          (while
+            (inv (and (ge g 0) (le g n)))
+            (decreases (sub n g))
+            (lt g n)
+            (let cp (load cur 0))
+            (if (or (lt cp 0) (ge cp n)) (then (break)))
+            (let ap (call trim_left sexpr cp n))
+            (store cur 0 ap)
+            (if (ge ap n) (then (break)))
+            (if (eq (load_u8 sexpr ap) CH_RPAREN)
+              (then
+                (store cur 0 (add ap 1))
+                (break)))
+            (do (call w_u8 out wr CH_SPACE))
+            ; Determine whether this argument is literal (unrenamed) or bound
+            (let lit_arg (or
+              (and is_get (eq arg_idx 1))
+              (and is_call (eq arg_idx 0))
+              (and is_make (or (eq arg_idx 0) (eq arg_idx 1)))
+              (and is_forall (eq arg_idx 0))))
+            (if lit_arg
+              (then
+                (let_mut ae ap)
+                (while
+                  (inv (and (ge ae ap) (le ae n)))
+                  (decreases (sub n ae))
+                  (lt ae n)
+                  (if (call is_sexpr_stop (load_u8 sexpr ae)) (then (break)))
+                  (set ae (add ae 1)))
+                (do (call w_slice out wr sexpr ap ae))
+                (if (and is_forall (eq arg_idx 0))
+                  (then (set fa_s ap) (set fa_e ae)))
+                (store cur 0 ae))
+              (else
+                (if (and is_forall (eq arg_idx 3) (lt shad_cnt 16))
+                  (then
+                    (store shad (mul shad_cnt 2) fa_s)
+                    (store shad (add (mul shad_cnt 2) 1) fa_e)
+                    (do (call subst_sexpr_item sexpr cur (add depth 1) exp_tlv mod_src renames rcnt shad (add shad_cnt 1) out wr)))
+                  (else
+                    (do (call subst_sexpr_item sexpr cur (add depth 1) exp_tlv mod_src renames rcnt shad shad_cnt out wr))))))
+            (set arg_idx (add arg_idx 1))
+            (set g (add g 1)))
+          (do (call w_u8 out wr CH_RPAREN))
+          (ret unit)))
+      ; Atom: check shadow & renames
+      (let_mut ae p)
+      (while
+        (inv (and (ge ae p) (le ae n)))
+        (decreases (sub n ae))
+        (lt ae n)
+        (if (call is_sexpr_stop (load_u8 sexpr ae)) (then (break)))
+        (set ae (add ae 1)))
+      (store cur 0 ae)
+      (let_mut renamed false)
+      (if (not (call is_shadowed sexpr p ae shad shad_cnt))
+        (then
+          (let_mut ri 0)
+          (while
+            (inv (and (ge ri 0) (le ri rcnt)))
+            (decreases (sub rcnt ri))
+            (lt ri rcnt)
+            (let ro (mul ri 4))
+            (let ss (load renames ro))
+            (let se (load renames (add ro 1)))
+            (let is_p (load renames (add ro 2)))
+            (let ie_p (load renames (add ro 3)))
+            (if (and (ge ss 0) (le ss se) (le se (len exp_tlv)) (ge is_p 0) (le is_p ie_p) (le ie_p (len mod_src)))
+              (then
+                (if (call slice_eq sexpr p ae exp_tlv ss se)
+                  (then
+                    (do (call w_slice out wr mod_src is_p ie_p))
+                    (set renamed true)
+                    (break)))))
+            (set ri (add ri 1)))))
+      (if (not renamed)
+        (then (do (call w_slice out wr sexpr p ae))))
+      (ret unit)))
+
+  ; Appends a length-prefixed error message into `(err_out, err_wr)` and increments `err_cnt[0]`.
+  (fn push_err_msg
+    (params (mut err_out bytes) (mut err_wr buf) (mut err_cnt buf) (ref msg bytes))
+    (eff)
+    (req (and (ge (len err_wr) 2) (ge (len err_cnt) 1)))
+    (ret unit)
+    (body
+      (do (call w_u32_le err_out err_wr (len msg)))
+      (do (call w_lit err_out err_wr msg))
+      (store err_cnt 0 (add (load err_cnt 0) 1))
+      (ret unit)))
+
+  ; Extracts param `(name_s, name_e, ty_s, ty_e)` spans (4 words/param) and `ret (ty_s, ty_e)` from an AST `(fn ...)` node.
+  ; Returns param count (`0..=32`) and stores `ret_s, ret_e` in `ret_span[0..2]` (`-1, -1` if absent).
+  (fn inspect_ast_fn
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val fn_nid i64) (mut mp_spans buf) (mut ret_span buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len mp_spans) 128) (ge (len ret_span) 2)))
+    (ens (and (ge result 0) (le result 32)))
+    (ret i64)
+    (body
+      (store ret_span 0 -1)
+      (store ret_span 1 -1)
+      (if (or (lt fn_nid 0) (ge fn_nid node_count)) (then (ret 0)))
+      (let fc (load ast (add 6 (mul fn_nid 4))))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret 0)))
+      (let fname_id (load ast (add 7 (mul fc 4))))
+      (if (or (lt fname_id 0) (ge fname_id node_count)) (then (ret 0)))
+      (let_mut cl (load ast (add 7 (mul fname_id 4))))
+      (let_mut mpc 0)
+      (let_mut cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count) (ge mpc 0) (le mpc 32)))
+        (decreases (sub node_count cg))
+        (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+        (let cfc (load ast (add 6 (mul cl 4))))
+        (if (and (ge cfc 0) (lt cfc node_count))
+          (then
+            (if (call ast_atom_eq src ast node_count cfc "params")
+              (then
+                (let_mut pn (load ast (add 7 (mul cfc 4))))
+                (let_mut pg 0)
+                (while
+                  (inv (and (ge pg 0) (le pg node_count) (ge mpc 0) (le mpc 32)))
+                  (decreases (sub node_count pg))
+                  (and (ge pn 0) (lt pn node_count) (lt pg node_count))
+                  (let pfc (load ast (add 6 (mul pn 4))))
+                  (if (and (ge pfc 0) (lt pfc node_count))
+                    (then
+                      (let nm_id (load ast (add 7 (mul pfc 4))))
+                      (if (and (ge nm_id 0) (lt nm_id node_count))
+                        (then
+                          (let ty_id (load ast (add 7 (mul nm_id 4))))
+                          (if (and (ge ty_id 0) (lt ty_id node_count) (lt mpc 32))
+                            (then
+                              (let ns_w (load ast (add 5 (mul nm_id 4))))
+                              (let ts_w (load ast (add 5 (mul ty_id 4))))
+                              (let ns (shr_u ns_w 32))
+                              (let nl (band ns_w MASK_U32))
+                              (let ts (shr_u ts_w 32))
+                              (let tl (band ts_w MASK_U32))
+                              (store mp_spans (mul mpc 4) ns)
+                              (store mp_spans (add (mul mpc 4) 1) (add ns nl))
+                              (store mp_spans (add (mul mpc 4) 2) ts)
+                              (store mp_spans (add (mul mpc 4) 3) (add ts tl))
+                              (set mpc (add mpc 1))))))))
+                  (set pn (load ast (add 7 (mul pn 4))))
+                  (set pg (add pg 1)))))
+            (if (call ast_atom_eq src ast node_count cfc "ret")
+              (then
+                (let rid (load ast (add 7 (mul cfc 4))))
+                (if (and (ge rid 0) (lt rid node_count))
+                  (then
+                    (let rs_w (load ast (add 5 (mul rid 4))))
+                    (let rs (shr_u rs_w 32))
+                    (let rl (band rs_w MASK_U32))
+                    (store ret_span 0 rs)
+                    (store ret_span 1 (add rs rl))))))))
+        (set cl (load ast (add 7 (mul cl 4))))
+        (set cg (add cg 1)))
+      (ret mpc)))
+
+  (fn overlay_spec_contracts
+    (params (ref mod_src bytes) (ref mod_ast buf) (ref exports_tlv bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let mlen (len mod_src))
+      (let elen (len exports_tlv))
+      (let err_out (alloc_bytes 16384))
+      (let err_wr (alloc 2))
+      (store err_wr 0 5)
+      (store err_wr 1 0)
+      (let err_cnt (alloc 1))
+      (store err_cnt 0 0)
+
+      (if (or (lt (len mod_ast) 4) (lt elen 4))
+        (then (ret (call mk_err "invalid module AST or exports_tlv"))))
+      (if (ne (load mod_ast 0) 0)
+        (then (ret (call mk_err "invalid module AST status"))))
+      (let node_count (load mod_ast 1))
+      (let mod_root (load mod_ast 2))
+      (if (or (lt node_count 1) (lt mod_root 0) (ge mod_root node_count) (lt (len mod_ast) (add 4 (mul node_count 4))))
+        (then (ret (call mk_err "malformed module AST"))))
+      (let mod_kw (load mod_ast (add 6 (mul mod_root 4))))
+      (if (or (lt mod_kw 0) (ge mod_kw node_count))
+        (then (ret (call mk_err "empty module root"))))
+      (let mod_ns (load mod_ast (add 7 (mul mod_kw 4))))
+      (if (or (lt mod_ns 0) (ge mod_ns node_count))
+        (then (ret (call mk_err "missing module name"))))
+      (let first_item (load mod_ast (add 7 (mul mod_ns 4))))
+
+      ; Index all top-level `(fn <name> ...)` in `mod_ast`: up to 256 fns, 3 words each [nid, name_s, name_e]
+      (let fn_tbl (alloc 768))
+      (let_mut fn_cnt 0)
+      (let_mut cur first_item)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count) (ge fn_cnt 0) (le fn_cnt 256)))
+        (decreases (sub node_count g))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (if (eq (shr_u (load mod_ast (add 4 (mul cur 4))) 56) 1)
+          (then
+            (let ifc (load mod_ast (add 6 (mul cur 4))))
+            (if (and (ge ifc 0) (lt ifc node_count) (call ast_atom_eq mod_src mod_ast node_count ifc "fn"))
+              (then
+                (let nid_nm (load mod_ast (add 7 (mul ifc 4))))
+                (if (and (ge nid_nm 0) (lt nid_nm node_count) (lt fn_cnt 256))
+                  (then
+                    (let sw (load mod_ast (add 5 (mul nid_nm 4))))
+                    (let ns (shr_u sw 32))
+                    (let nl (band sw MASK_U32))
+                    (store fn_tbl (mul fn_cnt 3) cur)
+                    (store fn_tbl (add (mul fn_cnt 3) 1) ns)
+                    (store fn_tbl (add (mul fn_cnt 3) 2) (add ns nl))
+                    (set fn_cnt (add fn_cnt 1))))))))
+        (set cur (load mod_ast (add 7 (mul cur 4))))
+        (set g (add g 1)))
+
+      ; Parse `exports_tlv` index table: up to 128 exports, 8 words each:
+      ; [name_s, name_e, ret_s, ret_e, params_off, pcnt, reqs_off, fn_nid]
+      ; plus `exp_extra` 4 words/export: [rcnt, ens_off, ecnt, 0]
+      (let exp_cnt (call r_u32_le exports_tlv 0))
+      (if (or (lt exp_cnt 0) (gt exp_cnt 128))
+        (then (ret (call mk_err "invalid export count in exports_tlv"))))
+      (let etbl (alloc 1024))
+      (let eext (alloc 512))
+      (let mp_spans (alloc 128))
+      (let ret_span (alloc 2))
+      (let msg_buf (alloc_bytes 512))
+      (let msg_wr (alloc 2))
+
+      (let_mut pos 4)
+      (let_mut ei 0)
+      (while
+        (inv (and (ge ei 0) (le ei exp_cnt) (ge pos 4) (le pos elen)))
+        (decreases (sub exp_cnt ei))
+        (lt ei exp_cnt)
+        (if (gt (add pos 2) elen) (then (ret (call mk_err "truncated export name"))))
+        (let nlen (call r_u16_le exports_tlv pos))
+        (let ns (add pos 2))
+        (let ne (add ns nlen))
+        (if (gt (add ne 2) elen) (then (ret (call mk_err "truncated export ret"))))
+        (let rlen (call r_u16_le exports_tlv ne))
+        (let rs (add ne 2))
+        (let re (add rs rlen))
+        (if (gt (add re 2) elen) (then (ret (call mk_err "truncated export param count"))))
+        (let spc (call r_u16_le exports_tlv re))
+        (let p_off (add re 2))
+        (set pos p_off)
+        ; Skip params to locate reqs
+        (let_mut pi 0)
+        (while
+          (inv (and (ge pi 0) (le pi spc) (ge pos p_off) (le pos elen)))
+          (decreases (sub spc pi))
+          (lt pi spc)
+          (if (gt (add pos 2) elen) (then (ret (call mk_err "truncated spec param name"))))
+          (let pnl (call r_u16_le exports_tlv pos))
+          (set pos (add (add pos 2) pnl))
+          (if (gt (add pos 2) elen) (then (ret (call mk_err "truncated spec param type"))))
+          (let ptl (call r_u16_le exports_tlv pos))
+          (set pos (add (add pos 2) ptl))
+          (if (gt pos elen) (then (ret (call mk_err "truncated spec param"))))
+          (set pi (add pi 1)))
+        (if (gt (add pos 2) elen) (then (ret (call mk_err "truncated req count"))))
+        (let rcnt (call r_u16_le exports_tlv pos))
+        (let reqs_off (add pos 2))
+        (set pos reqs_off)
+        (let_mut ri 0)
+        (while
+          (inv (and (ge ri 0) (le ri rcnt) (ge pos reqs_off) (le pos elen)))
+          (decreases (sub rcnt ri))
+          (lt ri rcnt)
+          (if (gt (add pos 4) elen) (then (ret (call mk_err "truncated req len"))))
+          (let rl (call r_u32_le exports_tlv pos))
+          (set pos (add (add pos 4) rl))
+          (if (gt pos elen) (then (ret (call mk_err "truncated req body"))))
+          (set ri (add ri 1)))
+        (if (gt (add pos 2) elen) (then (ret (call mk_err "truncated ens count"))))
+        (let ecnt (call r_u16_le exports_tlv pos))
+        (let ens_off (add pos 2))
+        (set pos ens_off)
+        (let_mut eni 0)
+        (while
+          (inv (and (ge eni 0) (le eni ecnt) (ge pos ens_off) (le pos elen)))
+          (decreases (sub ecnt eni))
+          (lt eni ecnt)
+          (if (gt (add pos 4) elen) (then (ret (call mk_err "truncated ens len"))))
+          (let el2 (call r_u32_le exports_tlv pos))
+          (set pos (add (add pos 4) el2))
+          (if (gt pos elen) (then (ret (call mk_err "truncated ens body"))))
+          (set eni (add eni 1)))
+
+        ; Check duplicate export
+        (let_mut is_dup false)
+        (let_mut prev 0)
+        (while
+          (inv (and (ge prev 0) (le prev ei)))
+          (decreases (sub ei prev))
+          (lt prev ei)
+          (let pns (load etbl (mul prev 8)))
+          (let pne (load etbl (add (mul prev 8) 1)))
+          (if (and (ge pns 0) (le pns pne) (le pne elen))
+            (then
+              (if (call slice_eq exports_tlv ns ne exports_tlv pns pne)
+                (then (set is_dup true) (break)))))
+          (set prev (add prev 1)))
+
+        (let_mut matched_nid -1)
+        (if is_dup
+          (then
+            (store msg_wr 0 0) (store msg_wr 1 0)
+            (do (call w_lit msg_buf msg_wr "duplicate export specification for function '"))
+            (do (call w_slice msg_buf msg_wr exports_tlv ns ne))
+            (do (call w_lit msg_buf msg_wr "'"))
+            (let ml (load msg_wr 0))
+            (if (and (gt ml 0) (le ml (len msg_buf)))
+              (then (do (call push_err_msg err_out err_wr err_cnt (call trim_out msg_buf ml))))))
+          (else
+            ; Find matching fn in fn_tbl
+            (let_mut fi 0)
+            (while
+              (inv (and (ge fi 0) (le fi fn_cnt)))
+              (decreases (sub fn_cnt fi))
+              (lt fi fn_cnt)
+              (let fns (load fn_tbl (add (mul fi 3) 1)))
+              (let fne (load fn_tbl (add (mul fi 3) 2)))
+              (if (and (ge fns 0) (le fns fne) (le fne mlen))
+                (then
+                  (if (call slice_eq exports_tlv ns ne mod_src fns fne)
+                    (then (set matched_nid (load fn_tbl (mul fi 3))) (break)))))
+              (set fi (add fi 1)))
+            (if (lt matched_nid 0)
+              (then
+                (store msg_wr 0 0) (store msg_wr 1 0)
+                (do (call w_lit msg_buf msg_wr "missing required exported function '"))
+                (do (call w_slice msg_buf msg_wr exports_tlv ns ne))
+                (do (call w_lit msg_buf msg_wr "'"))
+                (let ml (load msg_wr 0))
+                (if (and (gt ml 0) (le ml (len msg_buf)))
+                  (then (do (call push_err_msg err_out err_wr err_cnt (call trim_out msg_buf ml))))))
+              (else
+                ; Validate signature against AST fn
+                (let mpc (call inspect_ast_fn mod_src mod_ast node_count matched_nid mp_spans ret_span))
+                (if (ne mpc spc)
+                  (then
+                    (store msg_wr 0 0) (store msg_wr 1 0)
+                    (do (call w_lit msg_buf msg_wr "export '"))
+                    (do (call w_slice msg_buf msg_wr exports_tlv ns ne))
+                    (do (call w_lit msg_buf msg_wr "' expects "))
+                    (do (call w_i64_dec msg_buf msg_wr spc))
+                    (do (call w_lit msg_buf msg_wr " param(s), implementation has "))
+                    (do (call w_i64_dec msg_buf msg_wr mpc))
+                    (let ml (load msg_wr 0))
+                    (if (and (gt ml 0) (le ml (len msg_buf)))
+                      (then (do (call push_err_msg err_out err_wr err_cnt (call trim_out msg_buf ml))))))
+                  (else
+                    ; Check each param name != "result" and param types match
+                    (let_mut sp_p p_off)
+                    (let_mut idx 0)
+                    (while
+                      (inv (and (ge idx 0) (le idx spc) (ge sp_p p_off) (le sp_p elen)))
+                      (decreases (sub spc idx))
+                      (and (lt idx spc) (lt idx 32))
+                      (if (gt (add sp_p 2) elen) (then (break)))
+                      (let pnl (call r_u16_le exports_tlv sp_p))
+                      (let spns (add sp_p 2))
+                      (let spne (add spns pnl))
+                      (if (gt (add spne 2) elen) (then (break)))
+                      (let ptl (call r_u16_le exports_tlv spne))
+                      (let spts (add spne 2))
+                      (let spte (add spts ptl))
+                      (if (gt spte elen) (then (break)))
+                      (set sp_p spte)
+                      (let mpns (load mp_spans (mul idx 4)))
+                      (let mpne (load mp_spans (add (mul idx 4) 1)))
+                      (let mpts (load mp_spans (add (mul idx 4) 2)))
+                      (let mpte (load mp_spans (add (mul idx 4) 3)))
+                      (if (call slice_eq_lit exports_tlv spns spne "result")
+                        (then
+                          (store msg_wr 0 0) (store msg_wr 1 0)
+                          (do (call w_lit msg_buf msg_wr "export '"))
+                          (do (call w_slice msg_buf msg_wr exports_tlv ns ne))
+                          (do (call w_lit msg_buf msg_wr "' param #"))
+                          (do (call w_i64_dec msg_buf msg_wr idx))
+                          (do (call w_lit msg_buf msg_wr " cannot use reserved name 'result'"))
+                          (let ml (load msg_wr 0))
+                          (if (and (gt ml 0) (le ml (len msg_buf)))
+                            (then (do (call push_err_msg err_out err_wr err_cnt (call trim_out msg_buf ml)))))))
+                      (if (and (ge mpns 0) (le mpns mpne) (le mpne mlen))
+                        (then
+                          (if (call slice_eq_lit mod_src mpns mpne "result")
+                            (then
+                              (store msg_wr 0 0) (store msg_wr 1 0)
+                              (do (call w_lit msg_buf msg_wr "export '"))
+                              (do (call w_slice msg_buf msg_wr exports_tlv ns ne))
+                              (do (call w_lit msg_buf msg_wr "' implementation param #"))
+                              (do (call w_i64_dec msg_buf msg_wr idx))
+                              (do (call w_lit msg_buf msg_wr " cannot use reserved name 'result'"))
+                              (let ml (load msg_wr 0))
+                              (if (and (gt ml 0) (le ml (len msg_buf)))
+                                (then (do (call push_err_msg err_out err_wr err_cnt (call trim_out msg_buf ml)))))))))
+                      (if (and (ge mpts 0) (le mpts mpte) (le mpte mlen))
+                        (then
+                          (if (not (call slice_eq exports_tlv spts spte mod_src mpts mpte))
+                            (then
+                              (store msg_wr 0 0) (store msg_wr 1 0)
+                              (do (call w_lit msg_buf msg_wr "export '"))
+                              (do (call w_slice msg_buf msg_wr exports_tlv ns ne))
+                              (do (call w_lit msg_buf msg_wr "' param #"))
+                              (do (call w_i64_dec msg_buf msg_wr idx))
+                              (do (call w_lit msg_buf msg_wr " ('"))
+                              (do (call w_slice msg_buf msg_wr exports_tlv spns spne))
+                              (do (call w_lit msg_buf msg_wr "') expects type '"))
+                              (do (call w_slice msg_buf msg_wr exports_tlv spts spte))
+                              (do (call w_lit msg_buf msg_wr "', implementation has '"))
+                              (do (call w_slice msg_buf msg_wr mod_src mpts mpte))
+                              (do (call w_lit msg_buf msg_wr "'"))
+                              (let ml (load msg_wr 0))
+                              (if (and (gt ml 0) (le ml (len msg_buf)))
+                                (then (do (call push_err_msg err_out err_wr err_cnt (call trim_out msg_buf ml)))))))))
+                      (set idx (add idx 1)))
+                    ; Check return type
+                    (let mrs (load ret_span 0))
+                    (let mre (load ret_span 1))
+                    (let_mut ret_ok false)
+                    (if (and (ge mrs 0) (le mrs mre) (le mre mlen))
+                      (then (set ret_ok (call slice_eq exports_tlv rs re mod_src mrs mre)))
+                      (else (set ret_ok (call slice_eq_lit exports_tlv rs re "unit"))))
+                    (if (not ret_ok)
+                      (then
+                        (store msg_wr 0 0) (store msg_wr 1 0)
+                        (do (call w_lit msg_buf msg_wr "export '"))
+                        (do (call w_slice msg_buf msg_wr exports_tlv ns ne))
+                        (do (call w_lit msg_buf msg_wr "' expects return type '"))
+                        (do (call w_slice msg_buf msg_wr exports_tlv rs re))
+                        (do (call w_lit msg_buf msg_wr "', implementation has '"))
+                        (if (and (ge mrs 0) (le mrs mre) (le mre mlen))
+                          (then (do (call w_slice msg_buf msg_wr mod_src mrs mre)))
+                          (else (do (call w_lit msg_buf msg_wr "unit"))))
+                        (do (call w_lit msg_buf msg_wr "'"))
+                        (let ml (load msg_wr 0))
+                        (if (and (gt ml 0) (le ml (len msg_buf)))
+                          (then (do (call push_err_msg err_out err_wr err_cnt (call trim_out msg_buf ml)))))))))))))
+
+        (let eo (mul ei 8))
+        (store etbl eo ns)
+        (store etbl (add eo 1) ne)
+        (store etbl (add eo 2) rs)
+        (store etbl (add eo 3) re)
+        (store etbl (add eo 4) p_off)
+        (store etbl (add eo 5) spc)
+        (store etbl (add eo 6) reqs_off)
+        (store etbl (add eo 7) matched_nid)
+        (let xo (mul ei 4))
+        (store eext xo rcnt)
+        (store eext (add xo 1) ens_off)
+        (store eext (add xo 2) ecnt)
+        (set ei (add ei 1)))
+
+      ; If any signature/export errors occurred, return [1, u32 err_cnt, ...]
+      (let ec_tot (load err_cnt 0))
+      (if (gt ec_tot 0)
+        (then
+          (let eused (load err_wr 0))
+          (if (or (ne (load err_wr 1) 0) (lt eused 5) (gt eused (len err_out)))
+            (then (ret (call mk_err "export validation error overflow"))))
+          (store_u8 err_out 0 STATUS_ERR)
+          (store_u8 err_out 1 (band ec_tot 255))
+          (store_u8 err_out 2 (band (shr_u ec_tot 8) 255))
+          (store_u8 err_out 3 (band (shr_u ec_tot 16) 255))
+          (store_u8 err_out 4 (band (shr_u ec_tot 24) 255))
+          (ret (call trim_out err_out eused))))
+
+      ; Rewrite module with spec-authoritative (req ...) and (ens ...) clauses
+      (let out_cap (add (mul mlen 2) (add (mul elen 4) 4096)))
+      (let out (alloc_bytes out_cap))
+      (let wr (alloc 2))
+      (store wr 0 0)
+      (store wr 1 0)
+      (do (call w_u8 out wr STATUS_OK))
+      (do (call w_lit out wr "(module "))
+      (do (call emit_ast_verbatim mod_src mod_ast node_count mod_ns 0 out wr))
+
+      (let renames (alloc 128))
+      (let shad (alloc 32))
+      (let scur (alloc 1))
+      (set cur first_item)
+      (set g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count)))
+        (decreases (sub node_count g))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (do (call w_u8 out wr CH_LF))
+        ; Check if `cur` is a matched exported fn
+        (let_mut match_ei -1)
+        (let_mut k 0)
+        (while
+          (inv (and (ge k 0) (le k exp_cnt) (ge match_ei -1) (lt match_ei exp_cnt)))
+          (decreases (sub exp_cnt k))
+          (lt k exp_cnt)
+          (if (eq (load etbl (add (mul k 8) 7)) cur)
+            (then (set match_ei k) (break)))
+          (set k (add k 1)))
+        (if (lt match_ei 0)
+          (then
+            (do (call emit_ast_verbatim mod_src mod_ast node_count cur 0 out wr)))
+          (else
+            ; Build rename table for `match_ei`
+            (let eo (mul match_ei 8))
+            (let xo (mul match_ei 4))
+            (let p_off (load etbl (add eo 4)))
+            (let_mut spc (load etbl (add eo 5)))
+            (if (lt spc 0) (then (set spc 0)))
+            (let reqs_off (load etbl (add eo 6)))
+            (let_mut rcnt_e (load eext xo))
+            (if (lt rcnt_e 0) (then (set rcnt_e 0)))
+            (let ens_off (load eext (add xo 1)))
+            (let_mut ecnt_e (load eext (add xo 2)))
+            (if (lt ecnt_e 0) (then (set ecnt_e 0)))
+            (let mpc (call inspect_ast_fn mod_src mod_ast node_count cur mp_spans ret_span))
+            (let_mut ren_cnt 0)
+            (let_mut sp_p p_off)
+            (let_mut pi 0)
+            (while
+              (inv (and (ge pi 0) (le pi spc) (ge ren_cnt 0) (le ren_cnt 32)))
+              (decreases (sub spc pi))
+              (and (lt pi spc) (lt pi mpc) (lt pi 32) (ge sp_p 0) (le (add sp_p 2) elen))
+              (let pnl (call r_u16_le exports_tlv sp_p))
+              (let spns (add sp_p 2))
+              (let spne (add spns pnl))
+              (if (gt (add spne 2) elen) (then (break)))
+              (let ptl (call r_u16_le exports_tlv spne))
+              (set sp_p (add (add spne 2) ptl))
+              (let mpns (load mp_spans (mul pi 4)))
+              (let mpne (load mp_spans (add (mul pi 4) 1)))
+              (if (and (ge mpns 0) (le mpns mpne) (le mpne mlen) (lt ren_cnt 32))
+                (then
+                  (if (not (call slice_eq exports_tlv spns spne mod_src mpns mpne))
+                    (then
+                      (let ro (mul ren_cnt 4))
+                      (store renames ro spns)
+                      (store renames (add ro 1) spne)
+                      (store renames (add ro 2) mpns)
+                      (store renames (add ro 3) mpne)
+                      (set ren_cnt (add ren_cnt 1))))))
+              (set pi (add pi 1)))
+
+            ; Emit `(fn <name>` + non-req/ens clauses + spliced spec req/ens before `(ret ...)`/`(body ...)`
+            (let ifc (load mod_ast (add 6 (mul cur 4))))
+            (let_mut fnm -1)
+            (if (and (ge ifc 0) (lt ifc node_count))
+              (then (set fnm (load mod_ast (add 7 (mul ifc 4))))))
+            (do (call w_lit out wr "(fn "))
+            (if (and (ge fnm 0) (lt fnm node_count))
+              (then (do (call emit_ast_verbatim mod_src mod_ast node_count fnm 0 out wr))))
+            (let_mut cl -1)
+            (if (and (ge fnm 0) (lt fnm node_count))
+              (then (set cl (load mod_ast (add 7 (mul fnm 4))))))
+            (let_mut spliced false)
+            (let_mut cg 0)
+            (while
+              (inv (and (ge cg 0) (le cg node_count)))
+              (decreases (sub node_count cg))
+              (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+              (let cfc (load mod_ast (add 6 (mul cl 4))))
+              (let is_old_c (or (call ast_atom_eq mod_src mod_ast node_count cfc "req")
+                                (call ast_atom_eq mod_src mod_ast node_count cfc "ens")))
+              (if (not is_old_c)
+                (then
+                  (if (and (not spliced)
+                           (or (call ast_atom_eq mod_src mod_ast node_count cfc "ret")
+                               (call ast_atom_eq mod_src mod_ast node_count cfc "body")))
+                    (then
+                      (set spliced true)
+                      ; Emit spec reqs
+                      (let_mut rp reqs_off)
+                      (let_mut ri 0)
+                      (while
+                        (inv (and (ge ri 0) (le ri rcnt_e)))
+                        (decreases (sub rcnt_e ri))
+                        (and (lt ri rcnt_e) (ge rp 0) (le (add rp 4) elen))
+                        (let rl (call r_u32_le exports_tlv rp))
+                        (let rs (add rp 4))
+                        (let re (add rs rl))
+                        (if (gt re elen) (then (break)))
+                        (do (call w_lit out wr " (req "))
+                        (if (eq ren_cnt 0)
+                          (then (do (call w_slice out wr exports_tlv rs re)))
+                          (else
+                            (let slice_copy (alloc_bytes rl))
+                            (if (gt rl 0) (then (copy_bytes slice_copy 0 exports_tlv rs rl)))
+                            (store scur 0 0)
+                            (do (call subst_sexpr_item slice_copy scur 0 exports_tlv mod_src renames ren_cnt shad 0 out wr))))
+                        (do (call w_u8 out wr CH_RPAREN))
+                        (set rp re)
+                        (set ri (add ri 1)))
+                      ; Emit spec ens
+                      (let_mut ep ens_off)
+                      (let_mut eni 0)
+                      (while
+                        (inv (and (ge eni 0) (le eni ecnt_e)))
+                        (decreases (sub ecnt_e eni))
+                        (and (lt eni ecnt_e) (ge ep 0) (le (add ep 4) elen))
+                        (let el2 (call r_u32_le exports_tlv ep))
+                        (let es (add ep 4))
+                        (let ee (add es el2))
+                        (if (gt ee elen) (then (break)))
+                        (do (call w_lit out wr " (ens "))
+                        (if (eq ren_cnt 0)
+                          (then (do (call w_slice out wr exports_tlv es ee)))
+                          (else
+                            (let slice_copy (alloc_bytes el2))
+                            (if (gt el2 0) (then (copy_bytes slice_copy 0 exports_tlv es el2)))
+                            (store scur 0 0)
+                            (do (call subst_sexpr_item slice_copy scur 0 exports_tlv mod_src renames ren_cnt shad 0 out wr))))
+                        (do (call w_u8 out wr CH_RPAREN))
+                        (set ep ee)
+                        (set eni (add eni 1)))))
+                  (do (call w_u8 out wr CH_SPACE))
+                  (do (call emit_ast_verbatim mod_src mod_ast node_count cl 0 out wr))))
+              (set cl (load mod_ast (add 7 (mul cl 4))))
+              (set cg (add cg 1)))
+            (do (call w_u8 out wr CH_RPAREN))))
+        (set cur (load mod_ast (add 7 (mul cur 4))))
+        (set g (add g 1)))
+
+      (do (call w_u8 out wr CH_RPAREN))
+      (let used (load wr 0))
+      (if (or (ne (load wr 1) 0) (le used 1) (gt used (len out)))
+        (then (ret (call mk_err "contract overlay output buffer overflow"))))
+      (ret (call trim_out out used)))))

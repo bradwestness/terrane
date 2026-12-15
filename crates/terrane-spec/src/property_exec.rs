@@ -1,13 +1,14 @@
 //! Algebraic, round-trip, and differential property runner for
 //! `Scenario::AlgebraicProperty` (`#### Property` and structured `bytes`/`ascii`/`buf` `#### Fuzz`).
 
-use crate::ast::{AlgebraicPropertyScenario, Budget, SimulateOp};
-use crate::property_gen::{XorShift64, generate_value};
+use crate::ast::{AlgebraicPropertyScenario, Budget, FuzzGen, SimulateOp};
 use crate::scenarios::{check_budget_limits, typed_vals_match};
 use crate::verify::VerifyFailure;
 use std::collections::BTreeMap;
 use terrane_ir::{BinOp, Expr, Module, Type, UnOp};
-use terrane_wasm::{RunConfig, TypedVal, run_wasm_typed};
+use terrane_wasm::{
+    RunConfig, SelfHostFuzzGen, TypedVal, generate_fuzz_batch_self_hosted, run_wasm_typed,
+};
 
 /// Metrics collected from running an [`AlgebraicPropertyScenario`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -36,8 +37,41 @@ pub(crate) fn run_algebraic_property(
     property_seed: u64,
     failures: &mut Vec<VerifyFailure>,
 ) -> PropertyRunStats {
-    let mut rng = XorShift64::new(property_seed ^ 0xA16E_B4A1_C000_0001);
-    let mut corpus: Vec<Vec<TypedVal>> = vec![Vec::new(); prop.vars.len()];
+    let gens: Vec<SelfHostFuzzGen> = prop
+        .vars
+        .iter()
+        .map(|v| match v.generator {
+            FuzzGen::IntRange { lo, hi } => SelfHostFuzzGen::IntRange { lo, hi },
+            FuzzGen::Bytes { min_len, max_len } => SelfHostFuzzGen::Bytes { min_len, max_len },
+            FuzzGen::Ascii { min_len, max_len } => SelfHostFuzzGen::Ascii { min_len, max_len },
+            FuzzGen::Buf {
+                min_len,
+                max_len,
+                elem_lo,
+                elem_hi,
+            } => SelfHostFuzzGen::Buf {
+                min_len,
+                max_len,
+                elem_lo,
+                elem_hi,
+            },
+        })
+        .collect();
+    let batch = match generate_fuzz_batch_self_hosted(
+        &gens,
+        prop.seeds,
+        property_seed ^ 0xA16E_B4A1_C000_0001,
+    ) {
+        Ok(b) => b,
+        Err(e) => {
+            failures.push(VerifyFailure {
+                stage: "property".to_owned(),
+                message: format!("self-hosted fuzz batch generator failed: {e}"),
+                witness: None,
+            });
+            return PropertyRunStats::default();
+        }
+    };
     let mut ctx = PropCtx {
         module,
         wasm,
@@ -47,13 +81,9 @@ pub(crate) fn run_algebraic_property(
         failures,
     };
 
-    for run_idx in 0..prop.seeds {
+    for (run_idx, row) in batch.into_iter().enumerate() {
         let mut env: BTreeMap<String, TypedVal> = BTreeMap::new();
-        for (vi, var) in prop.vars.iter().enumerate() {
-            let val = generate_value(&var.generator, run_idx, &corpus[vi], &mut rng);
-            if corpus[vi].len() < 16 {
-                corpus[vi].push(val.clone());
-            }
+        for (var, val) in prop.vars.iter().zip(row) {
             env.insert(var.name.clone(), val);
         }
 

@@ -1,23 +1,14 @@
 //! Automatic extremal boundary budget stress testing.
 //!
-//! Whenever a `.trn.md` spec declares `Fuel` or `Memory` budgets, this module synthesizes
-//! worst-case boundary tuples from each exported function's `Given` (`requires`) bounds and
-//! executes them in Wasmtime to ensure `Fuel` and `Memory` ceilings hold at maximum scale.
+//! Domain extraction, transitive relational bound propagation, corner combination, and checked
+//! predicate filtering run inside `compiler/bootstrap/spec_verify.wasm`; this thin host harness
+//! executes the returned extremal tuples in Wasmtime to enforce `Fuel` and `Memory` budgets.
 
 use crate::ast::{ExportSpec, Spec};
-use crate::req_bounds::{
-    BoundKey, Domain, eval_all_requires, extract_bounds, propagate_relational_bounds,
-};
 use crate::verify::VerifyFailure;
 use std::collections::BTreeMap;
-use terrane_ir::{Module, Type};
-use terrane_wasm::{RunConfig, TypedVal, run_wasm_typed};
-
-/// Maximum number of extremal corner tuples executed per export.
-const MAX_CORNERS_PER_EXPORT: usize = 16;
-
-/// Maximum synthesized `bytes` / `buf` length during automatic extremal stress probing.
-const MAX_SYNTH_BUFFER_LEN: i64 = 65_536;
+use terrane_ir::{Module, Type, format_expr};
+use terrane_wasm::{RunConfig, TypedVal, run_wasm_typed, synthesize_extremal_corners_self_hosted};
 
 /// Telemetry collected from automatic extremal boundary budget probes.
 #[derive(Debug, Clone, Copy, Default)]
@@ -70,148 +61,61 @@ pub(crate) fn run_extremal_budget_stress(
     metrics
 }
 
+fn type_tag(ty: &Type) -> u8 {
+    match ty {
+        Type::I64 => 1,
+        Type::I32 => 2,
+        Type::Bool => 3,
+        Type::Bytes => 4,
+        Type::Buf => 5,
+        _ => 0,
+    }
+}
+
 fn synthesize_extremal_corners(exp: &ExportSpec) -> Option<Vec<Vec<TypedVal>>> {
     if exp.params.is_empty() || exp.requires.is_empty() {
         return None;
     }
-    let mut domains: BTreeMap<BoundKey, Domain> = BTreeMap::new();
-    for p in &exp.params {
-        match p.ty {
-            Type::I64 | Type::I32 => {
-                domains.insert(BoundKey::Var(p.name.clone()), Domain::default());
-            }
-            Type::Bytes | Type::Buf => {
-                let mut d = Domain::default();
-                d.tighten_lo(0);
-                domains.insert(BoundKey::Len(p.name.clone()), d);
-            }
-            Type::Bool => {}
-            _ => return None,
-        }
-    }
-
-    let mut rels = Vec::new();
-    for req in &exp.requires {
-        extract_bounds(req, &mut domains, &mut rels);
-    }
-    propagate_relational_bounds(&mut domains, &rels);
-
-    let mut per_param: Vec<Vec<TypedVal>> = Vec::with_capacity(exp.params.len());
-    for p in &exp.params {
-        per_param.push(candidates_for_param(&p.name, &p.ty, &domains)?);
-    }
-
-    let raw_corners = combine_corners(&per_param);
-    let mut valid = Vec::new();
-    for tuple in raw_corners {
-        match eval_all_requires(exp, &tuple) {
-            Some(true) => valid.push(tuple),
-            Some(false) => {}
-            None => return None,
-        }
-    }
-    (!valid.is_empty()).then_some(valid)
-}
-
-fn candidates_for_param(
-    name: &str,
-    ty: &Type,
-    domains: &BTreeMap<BoundKey, Domain>,
-) -> Option<Vec<TypedVal>> {
-    match ty {
-        Type::Bool => Some(vec![TypedVal::Bool(false), TypedVal::Bool(true)]),
-        Type::I64 => {
-            let d = domains.get(&BoundKey::Var(name.to_owned()))?;
-            let (lo, hi) = (d.lo?, d.hi?);
-            if lo > hi {
-                return None;
-            }
-            Some(if lo == hi {
-                vec![TypedVal::I64(lo)]
-            } else {
-                vec![TypedVal::I64(lo), TypedVal::I64(hi)]
-            })
-        }
-        Type::I32 => {
-            let d = domains.get(&BoundKey::Var(name.to_owned()))?;
-            let lo = d.lo?.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
-            let hi = d.hi?.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
-            if lo > hi {
-                return None;
-            }
-            let (lo32, hi32) = (i32::try_from(lo).ok()?, i32::try_from(hi).ok()?);
-            Some(if lo32 == hi32 {
-                vec![TypedVal::I32(lo32)]
-            } else {
-                vec![TypedVal::I32(lo32), TypedVal::I32(hi32)]
-            })
-        }
-        Type::Bytes | Type::Buf => {
-            let d = domains.get(&BoundKey::Len(name.to_owned()))?;
-            let lo = d.lo?.max(0);
-            let hi = d.hi?;
-            if lo > hi || hi > MAX_SYNTH_BUFFER_LEN {
-                return None;
-            }
-            let (lo_len, hi_len) = (usize::try_from(lo).ok()?, usize::try_from(hi).ok()?);
-            let mk = |n| match ty {
-                Type::Bytes => TypedVal::Bytes(vec![0u8; n]),
-                _ => TypedVal::Buf(vec![0i64; n]),
-            };
-            Some(if lo_len == hi_len {
-                vec![mk(lo_len)]
-            } else {
-                vec![mk(lo_len), mk(hi_len)]
-            })
-        }
-        _ => None,
-    }
-}
-
-fn combine_corners(per_param: &[Vec<TypedVal>]) -> Vec<Vec<TypedVal>> {
-    let total: usize = per_param
+    let params: Vec<(&str, u8)> = exp
+        .params
         .iter()
-        .try_fold(1usize, |acc, v| acc.checked_mul(v.len()))
-        .unwrap_or(usize::MAX);
-    if total <= MAX_CORNERS_PER_EXPORT {
-        let mut acc = vec![Vec::with_capacity(per_param.len())];
-        for vals in per_param {
-            let mut next = Vec::with_capacity(acc.len() * vals.len());
-            for prefix in &acc {
-                for v in vals {
-                    let mut row = prefix.clone();
-                    row.push(v.clone());
-                    next.push(row);
-                }
-            }
-            acc = next;
-        }
-        return acc;
+        .map(|p| (p.name.as_str(), type_tag(&p.ty)))
+        .collect();
+    if params.iter().any(|(_, t)| *t == 0) {
+        return None;
     }
-
-    let mins: Vec<TypedVal> = per_param.iter().map(|v| v[0].clone()).collect();
-    let maxs: Vec<TypedVal> = per_param.iter().map(|v| v[v.len() - 1].clone()).collect();
-    let mut out = vec![mins.clone(), maxs.clone()];
-    for (idx, vals) in per_param.iter().enumerate() {
-        if out.len() >= MAX_CORNERS_PER_EXPORT {
-            break;
+    let req_sexpr = if exp.requires.len() == 1 {
+        format_expr(&exp.requires[0])
+    } else {
+        let mut s = String::from("(and");
+        for req in &exp.requires {
+            s.push(' ');
+            s.push_str(&format_expr(req));
         }
-        if vals.len() > 1 {
-            let mut flip_hi = mins.clone();
-            flip_hi[idx] = vals[vals.len() - 1].clone();
-            if !out.contains(&flip_hi) {
-                out.push(flip_hi);
-            }
-            if out.len() < MAX_CORNERS_PER_EXPORT {
-                let mut flip_lo = maxs.clone();
-                flip_lo[idx] = vals[0].clone();
-                if !out.contains(&flip_lo) {
-                    out.push(flip_lo);
-                }
-            }
-        }
+        s.push(')');
+        s
+    };
+    let rows = synthesize_extremal_corners_self_hosted(&params, &req_sexpr).ok()?;
+    if rows.is_empty() {
+        return None;
     }
-    out
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut vals = Vec::with_capacity(exp.params.len());
+        for (p, &v) in exp.params.iter().zip(row.iter()) {
+            let tv = match p.ty {
+                Type::I64 => TypedVal::I64(v),
+                Type::I32 => TypedVal::I32(i32::try_from(v).ok()?),
+                Type::Bool => TypedVal::Bool(v != 0),
+                Type::Bytes => TypedVal::Bytes(vec![0u8; usize::try_from(v).ok()?]),
+                Type::Buf => TypedVal::Buf(vec![0i64; usize::try_from(v).ok()?]),
+                _ => return None,
+            };
+            vals.push(tv);
+        }
+        out.push(vals);
+    }
+    Some(out)
 }
 
 fn execute_extremal_probe(
