@@ -19,6 +19,14 @@ pub enum HostOp {
     AsyncSleepMs,
     /// Cooperatively yield the current virtual fiber. Requires `Effect::Async`.
     AsyncYield,
+    /// Check whether a virtual filesystem path exists. Requires `Effect::Fs`.
+    FsExists,
+    /// Read a virtual filesystem file into a linear-memory `bytes` handle. Requires `Effect::Fs`.
+    FsReadBytes,
+    /// Write `bytes` to a virtual filesystem path, returning `true` on success. Requires `Effect::Fs`.
+    FsWriteBytes,
+    /// Delete a virtual filesystem path, returning `true` if removed. Requires `Effect::Fs`.
+    FsDelete,
 }
 
 impl HostOp {
@@ -30,6 +38,7 @@ impl HostOp {
             Self::ClockNow => Effect::Clock,
             Self::RngNextI64 => Effect::Rng,
             Self::AsyncSleepMs | Self::AsyncYield => Effect::Async,
+            Self::FsExists | Self::FsReadBytes | Self::FsWriteBytes | Self::FsDelete => Effect::Fs,
         }
     }
 
@@ -43,6 +52,10 @@ impl HostOp {
             Self::RngNextI64 => "rng.next_i64",
             Self::AsyncSleepMs => "async.sleep_ms",
             Self::AsyncYield => "async.yield",
+            Self::FsExists => "fs.exists",
+            Self::FsReadBytes => "fs.read_bytes",
+            Self::FsWriteBytes => "fs.write_bytes",
+            Self::FsDelete => "fs.delete",
         }
     }
 
@@ -51,7 +64,10 @@ impl HostOp {
     pub const fn param_types(self) -> &'static [Type] {
         match self {
             Self::IoWriteI64 | Self::AsyncSleepMs => &[Type::I64],
-            Self::IoWriteBytes => &[Type::Bytes],
+            Self::IoWriteBytes | Self::FsExists | Self::FsReadBytes | Self::FsDelete => {
+                &[Type::Bytes]
+            }
+            Self::FsWriteBytes => &[Type::Bytes, Type::Bytes],
             Self::ClockNow | Self::RngNextI64 | Self::AsyncYield => &[],
         }
     }
@@ -64,6 +80,8 @@ impl HostOp {
                 Type::Unit
             }
             Self::ClockNow | Self::RngNextI64 => Type::I64,
+            Self::FsExists | Self::FsWriteBytes | Self::FsDelete => Type::Bool,
+            Self::FsReadBytes => Type::Bytes,
         }
     }
 }

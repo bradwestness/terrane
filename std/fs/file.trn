@@ -1,0 +1,94 @@
+; Tier 2 standard library (`std/fs/file`): capability-confined virtual filesystem primitives
+; backed by deterministic `SimFs` (`env.fs.*`) and pure `std/core/slice::bytes_eq`.
+(module std/fs/file
+  (const CH_LF i64 10)
+
+  ; Returns true iff `path` exists in the virtual filesystem.
+  (fn exists
+    (params (ref path bytes))
+    (eff fs)
+    (ret bool)
+    (body
+      (ret (host fs.exists path))))
+
+  ; Reads all bytes from `path` (empty slice if missing or invalid).
+  (fn read_bytes
+    (params (ref path bytes))
+    (eff fs)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (ret (host fs.read_bytes path))))
+
+  ; Writes `data` to `path`, returning true on success.
+  (fn write_bytes
+    (params (ref path bytes) (ref data bytes))
+    (eff fs)
+    (ret bool)
+    (body
+      (ret (host fs.write_bytes path data))))
+
+  ; Deletes `path`, returning true iff a file was removed.
+  (fn delete
+    (params (ref path bytes))
+    (eff fs)
+    (ret bool)
+    (body
+      (ret (host fs.delete path))))
+
+  ; Returns the contents of `path` if present, otherwise copies and returns `fallback`.
+  (fn read_or_default
+    (params (ref path bytes) (ref fallback bytes))
+    (eff alloc fs)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (host fs.exists path)
+        (then (ret (host fs.read_bytes path))))
+      (let flen (len fallback))
+      (let out (alloc_bytes flen))
+      (copy_bytes out 0 fallback 0 flen)
+      (ret out)))
+
+  ; Writes `data` to `path`, reads it back, and verifies exact byte-for-byte equality.
+  (fn write_and_verify
+    (params (ref path bytes) (ref data bytes))
+    (eff fs)
+    (ret bool)
+    (body
+      (if (not (host fs.write_bytes path data))
+        (then (ret false)))
+      (let back (host fs.read_bytes path))
+      (ret (call std/core/slice::bytes_eq data back))))
+
+  ; Copies `src` to `dst` if `src` exists, returning true iff written.
+  (fn copy_file
+    (params (ref src bytes) (ref dst bytes))
+    (eff fs)
+    (ret bool)
+    (body
+      (if (not (host fs.exists src))
+        (then (ret false)))
+      (let data (host fs.read_bytes src))
+      (ret (host fs.write_bytes dst data))))
+
+  ; Appends `line` + `\n` to `path` (creating the file if absent).
+  (fn append_line
+    (params (ref path bytes) (ref line bytes))
+    (eff alloc fs)
+    (ret bool)
+    (body
+      (let llen (len line))
+      (if (host fs.exists path)
+        (then
+          (let prev (host fs.read_bytes path))
+          (let plen (len prev))
+          (let out (alloc_bytes (add (add plen llen) 1)))
+          (copy_bytes out 0 prev 0 plen)
+          (copy_bytes out plen line 0 llen)
+          (store_u8 out (add plen llen) CH_LF)
+          (ret (host fs.write_bytes path out))))
+      (let out (alloc_bytes (add llen 1)))
+      (copy_bytes out 0 line 0 llen)
+      (store_u8 out llen CH_LF)
+      (ret (host fs.write_bytes path out)))))

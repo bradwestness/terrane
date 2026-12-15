@@ -222,6 +222,8 @@ pub enum Effect {
     Alloc,
     /// Structured concurrency and virtual async timers (`async.sleep_ms`, `async.yield`, `scope`, `join`, `race`).
     Async,
+    /// Virtualized capability-confined filesystem (`fs.exists`, `fs.read_bytes`, `fs.write_bytes`, `fs.delete`).
+    Fs,
 }
 
 impl fmt::Display for Effect {
@@ -232,6 +234,7 @@ impl fmt::Display for Effect {
             Self::Rng => "rng",
             Self::Alloc => "alloc",
             Self::Async => "async",
+            Self::Fs => "fs",
         };
         f.write_str(s)
     }

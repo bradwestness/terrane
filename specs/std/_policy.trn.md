@@ -4,7 +4,7 @@ Directory-wide capability and resource ceiling for the Terrane standard library 
 Each sub-plate narrows its own `_policy.trn.md` ceiling strictly further.
 
 ## Permissions
-- Only: `alloc, io, clock, rng`
+- Only: `alloc, io, clock, rng, fs`
 
 ## Limits
 - Wasm size: <= 8 KB

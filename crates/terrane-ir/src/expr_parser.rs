@@ -365,6 +365,10 @@ fn parse_host_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
         "rng.next_i64" => HostOp::RngNextI64,
         "async.sleep_ms" => HostOp::AsyncSleepMs,
         "async.yield" => HostOp::AsyncYield,
+        "fs.exists" => HostOp::FsExists,
+        "fs.read_bytes" => HostOp::FsReadBytes,
+        "fs.write_bytes" => HostOp::FsWriteBytes,
+        "fs.delete" => HostOp::FsDelete,
         other => {
             return Err(syntax_err(
                 items[1].span(),

@@ -216,10 +216,11 @@ fn parse_effects(items: &[SExpr]) -> Result<BTreeSet<Effect>, ParseError> {
             "rng" => Effect::Rng,
             "alloc" => Effect::Alloc,
             "async" => Effect::Async,
+            "fs" => Effect::Fs,
             other => {
                 return Err(syntax_err(
                     item.span(),
-                    format!("unknown effect '{other}'; expected io/clock/rng/alloc/async"),
+                    format!("unknown effect '{other}'; expected io/clock/rng/alloc/async/fs"),
                 ));
             }
         };

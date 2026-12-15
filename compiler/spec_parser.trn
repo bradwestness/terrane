@@ -96,7 +96,7 @@
   (const CAP_RNG i64 8)
   (const CAP_ASYNC i64 16)
   (const CAP_FS i64 32)
-  (const ALL_CORE_CAPS i64 31)
+  (const ALL_CORE_CAPS i64 63)
 
   ; ASCII constants
   (const CH_TAB i64 9)
@@ -1246,7 +1246,7 @@
               (let p2 (call find_byte src (add rhs0 1) b CH_PIPE))
               (if (lt p2 0) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
               (let m (call parse_cap_list src (add rhs0 1) p2))
-              (if (or (lt m 0) (ne (band m CAP_FS) 0))
+              (if (lt m 0)
                 (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
               (set cap_mask m)
               (set rhs_s (call trim_left src (add p2 1) b))))))

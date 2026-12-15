@@ -1293,6 +1293,19 @@
                 (let _o (call emit_obligation src st pool out "async_sleep_non_negative" span_meta goal))))
             (set ha (load ast (add 7 (mul ha 4))))
             (set hg (add hg 1)))
+          (if (or (and (eq op_len 9) (eq op_h 3674350325379528))
+                  (or (and (eq op_len 14) (eq op_h 2937490396805435))
+                      (and (eq op_len 9) (eq op_h 3674306156895383))))
+            (then (ret (call pool_fresh st pool "fs_ok" 1))))
+          (if (and (eq op_len 13) (eq op_h 6857210659032054))
+            (then
+              (let fbs (call pool_fresh st pool "fs_bytes" 0))
+              (let flen_sym (call pool_fresh st pool "fs_len" 0))
+              (let z0 (call pool_intern_str st pool "0"))
+              (let nonneg (call pool_sexpr2 st pool ">=" flen_sym z0))
+              (let _a (call asm_push st nonneg))
+              (let _b (call blen_set st fbs flen_sym))
+              (ret fbs)))
           (ret (call pool_fresh st pool "host_ret" 0))))
 
       ; (call callee args...) -> check callee `req`, assume callee `ens`

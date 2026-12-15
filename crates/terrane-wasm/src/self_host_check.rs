@@ -335,6 +335,9 @@ fn decode_effect_mask(mask: i64) -> Vec<String> {
     if (mask & 16) != 0 {
         out.push("async".to_owned());
     }
+    if (mask & 32) != 0 {
+        out.push("fs".to_owned());
+    }
     out
 }
 

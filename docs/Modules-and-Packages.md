@@ -93,22 +93,26 @@ A consumer imports an entire plate or meta-plate in one line, optionally pinning
 
 ### Standard Library Meta-Plate (`std`)
 
-Terrane ships its verified `std` meta-plate at `std/` + `specs/std/` (**250/250 Z3 proofs** across 12 terranes in 5 sub-plates):
+Terrane ships its verified `std` meta-plate at `std/` + `specs/std/` (**474/474 Z3 proofs** across 16 terranes in 7 sub-plates):
 
 - **`std/core`** (`Only: none` — strictly pure, zero allocation):
   - `std/core/hash` (`rolling53`, `fnv1a64`, `mix53`)
   - `std/core/utf8` (`is_ascii`, `is_valid_utf8`, `count_codepoints`)
   - `std/core/slice` (`bytes_eq`, `starts_with`, `find_byte`)
   - `std/core/fmt` (`i64_decimal_len`, `write_i64`, `write_hex64`)
+  - `std/core/parse` (`skip_ws`, `line_end`, `count_lines`, `parse_i64_at`, `parse_hex64_at`)
 - **`std/alloc`** (`Only: alloc` — growable structs, tagged enums & Wasm 2.0 `copy_bytes`):
   - `std/alloc/byte_buf` (`ByteBuf`, `with_capacity`, `grow_slice`, `append_bytes`, `concat_three`, `repeat_byte`)
   - `std/alloc/leb128` (`uleb_len`, `encode_uleb`, `encode_sleb`)
   - `std/alloc/vec` (`VecI64`, `vec_new`, `vec_len`, `vec_get`, `vec_set`, `vec_push`, `vec_pop`)
   - `std/alloc/map` (`MapI64`, `map_new`, `map_insert`, `map_get_or`, `map_remove`, power-of-two rehashing & tombstones)
+  - `std/alloc/heap` (`MinHeapI64`, FIFO-tie-breaking deterministic min-heap)
   - `std/alloc/result` (`OptionI64`, `ResultI64`, `some`/`none`, `ok`/`err`, `option_unwrap_or`, `result_unwrap_or`, `checked_div`)
 - **`std/io`** (`Only: alloc, io`): `std/io/console` (`print`, `println`, `print_i64`, `println_i64`, `print_kv`)
 - **`std/time`** (`Only: clock`): `std/time/clock` (`now_ms`, `elapsed_ms`, `deadline_reached`)
 - **`std/rand`** (`Only: rng`): `std/rand/prng` (`next_i64`, `next_bounded`, `next_range`)
+- **`std/fs`** (`Only: alloc, fs`): `std/fs/file` (`exists`, `read_bytes`, `write_bytes`, `delete`, `read_or_default`, `write_and_verify`, `copy_file`, `append_line` over virtualized `SimFs`)
+- **`std/sim`** (`Only: alloc, rng`): `std/sim/world` (deterministic discrete-event simulation world)
 
 ---
 

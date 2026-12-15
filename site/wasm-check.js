@@ -51,6 +51,7 @@ function decodeEffectMask(mask) {
   if ((mask & 4n) !== 0n) out.push("rng");
   if ((mask & 8n) !== 0n) out.push("alloc");
   if ((mask & 16n) !== 0n) out.push("async");
+  if ((mask & 32n) !== 0n) out.push("fs");
   return out;
 }
 

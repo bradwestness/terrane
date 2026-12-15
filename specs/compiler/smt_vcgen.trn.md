@@ -6,7 +6,7 @@ SMT-LIB2 Verification Condition (VC) generator supporting `const` declarations, 
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 36 KB
+- Wasm size: <= 40 KB
 - Memory: <= 512 KB
 - Fuel: <= 10,000
 

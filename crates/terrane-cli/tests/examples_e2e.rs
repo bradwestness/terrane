@@ -126,6 +126,7 @@ fn async_hedged_fetch_verifies_clock_cancellation_and_determinism() {
         start_clock: 1_000,
         clock_step: 0,
         fuel_limit: 1_000_000,
+        ..RunConfig::default()
     };
 
     // fetch_with_timeout: fast worker wins and cancels timeout branch (only payload in io_log)

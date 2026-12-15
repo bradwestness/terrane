@@ -2,7 +2,9 @@
 //! capabilities (`io`, `clock`, `rng`), and Cranelift AOT precompilation.
 
 use crate::async_rt::{AsyncHostState, register_async_host_fns};
+use crate::fs_rt::{FsHostState, register_fs_host_fns};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use thiserror::Error;
 use wasmtime::{Caller, Config, Engine, Linker, Module, Store, Val};
 
@@ -38,6 +40,19 @@ pub struct RunConfig {
     pub clock_step: i64,
     /// Maximum Wasm instruction fuel budget before trapping.
     pub fuel_limit: u64,
+    /// Pre-populated virtual filesystem files (`path -> bytes`) for `Effect::Fs`.
+    #[serde(default)]
+    pub fs_files: BTreeMap<String, Vec<u8>>,
+    /// When `true`, `fs.write_bytes` and `fs.delete` deterministically return `false`.
+    #[serde(default)]
+    pub fs_read_only: bool,
+    /// Maximum byte size permitted for any single `fs.write_bytes` file.
+    #[serde(default = "default_fs_max_file_bytes")]
+    pub fs_max_file_bytes: usize,
+}
+
+const fn default_fs_max_file_bytes() -> usize {
+    1_048_576
 }
 
 impl Default for RunConfig {
@@ -47,6 +62,9 @@ impl Default for RunConfig {
             start_clock: 1_000,
             clock_step: 10,
             fuel_limit: 1_000_000,
+            fs_files: BTreeMap::new(),
+            fs_read_only: false,
+            fs_max_file_bytes: default_fs_max_file_bytes(),
         }
     }
 }
@@ -73,6 +91,15 @@ pub struct RunResult {
     /// Number of losing `(race ...)` branches deterministically cancelled.
     #[serde(default)]
     pub async_cancellations: u64,
+    /// Number of `fs.read_bytes` calls executed.
+    #[serde(default)]
+    pub fs_reads: u64,
+    /// Number of successful `fs.write_bytes` / `fs.delete` calls executed.
+    #[serde(default)]
+    pub fs_writes: u64,
+    /// Final deterministic virtual filesystem snapshot after execution.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fs_files: BTreeMap<String, Vec<u8>>,
 }
 
 pub(crate) struct VirtualHost {
@@ -84,6 +111,7 @@ pub(crate) struct VirtualHost {
     rng_state: u64,
     rng_draws: u64,
     pub(crate) async_state: AsyncHostState,
+    pub(crate) fs_state: FsHostState,
 }
 
 impl VirtualHost {
@@ -102,6 +130,7 @@ impl VirtualHost {
             rng_state: seed,
             rng_draws: 0,
             async_state: AsyncHostState::new(seed),
+            fs_state: FsHostState::new(cfg),
         }
     }
 
@@ -215,6 +244,9 @@ pub fn run_wasm(
         rng_draws: host.rng_draws,
         arena_bytes_used,
         async_cancellations: host.async_state.cancellations,
+        fs_reads: host.fs_state.reads,
+        fs_writes: host.fs_state.writes,
+        fs_files: host.fs_state.files.clone(),
     })
 }
 
@@ -269,6 +301,7 @@ pub(crate) fn build_host_linker(engine: &Engine) -> Result<Linker<VirtualHost>, 
         )
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
     register_async_host_fns(&mut linker)?;
+    register_fs_host_fns(&mut linker)?;
     Ok(linker)
 }
 
@@ -414,6 +447,7 @@ mod tests {
             start_clock: 1_000,
             clock_step: 0,
             fuel_limit: 1_000_000,
+            ..RunConfig::default()
         };
 
         // Join advances virtual clock by max(30, 80) == 80, logs completion order [101, 202, 303]

@@ -93,4 +93,13 @@ pub struct TypedRunResult {
     pub stdout: String,
     /// Linear-memory bytes bump-allocated by the guest call (excluding host arg marshalling).
     pub arena_bytes_used: u32,
+    /// Number of `fs.read_bytes` calls executed.
+    #[serde(default)]
+    pub fs_reads: u64,
+    /// Number of successful `fs.write_bytes` / `fs.delete` calls executed.
+    #[serde(default)]
+    pub fs_writes: u64,
+    /// Final deterministic virtual filesystem snapshot after execution.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fs_files: std::collections::BTreeMap<String, Vec<u8>>,
 }

@@ -1,4 +1,4 @@
-import { compileWasm } from "../wasm-host.js";
+import { compileWasm, runBytesWasm } from "../wasm-host.js";
 import { compileSourceWithWasm } from "../wasm-check.js";
 import {
   emitWitWithWasm,
@@ -224,4 +224,53 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
     polFail.policy && polFail.policy.violationCount > 0,
     "expected policy violation from plate_linker.wasm",
   );
+});
+
+Deno.test("Virtualized SimFs (Effect::Fs) compiles and executes deterministically in browser V8 host", async () => {
+  const [lexerMod, parserMod, checkerMod, emitterMod] = await Promise.all([
+    loadBootstrapMod("sexpr_lexer"),
+    loadBootstrapMod("sexpr_parser"),
+    loadBootstrapMod("ir_checker"),
+    loadBootstrapMod("wasm_emit"),
+  ]);
+  const src = `(module fs_v8_demo
+    (fn write_and_read
+      (params (ref path bytes))
+      (eff fs)
+      (ret bytes)
+      (body
+        (if (not (host fs.write_bytes path "hello-vfs"))
+          (then (ret "denied")))
+        (ret (host fs.read_bytes path)))))`;
+
+  const compiled = await compileSourceWithWasm(
+    lexerMod,
+    parserMod,
+    checkerMod,
+    emitterMod,
+    src,
+  );
+  assert(compiled.ok && compiled.emitted, "fs_v8_demo must compile");
+  assert(compiled.check.effects.includes("fs"), "must detect fs effect");
+
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const okRun = await runBytesWasm(
+    compiled.emitted.mod,
+    "write_and_read",
+    enc.encode("cfg/app.txt"),
+    { outputKind: "bytes" },
+  );
+  assertEquals(dec.decode(okRun.outputBytes), "hello-vfs");
+  assertEquals(okRun.fsWrites, 1);
+  assertEquals(okRun.fsReads, 1);
+
+  const escapeRun = await runBytesWasm(
+    compiled.emitted.mod,
+    "write_and_read",
+    enc.encode("../etc/passwd"),
+    { outputKind: "bytes" },
+  );
+  assertEquals(dec.decode(escapeRun.outputBytes), "denied");
+  assertEquals(escapeRun.fsWrites, 0);
 });
