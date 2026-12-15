@@ -907,7 +907,7 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
         .expect("crates")
         .parent()
         .expect("repo root")
-        .join("specs");
+        .join("plates");
     let out_dir = std::env::temp_dir().join(format!(
         "terrane-docgen-test-{}-{}",
         std::process::id(),

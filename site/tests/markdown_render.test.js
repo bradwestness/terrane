@@ -19,7 +19,9 @@ function assertEquals(actual, expected, msg = "") {
 }
 
 Deno.test("renderSpecMarkdown renders real order_fsm.trn.md with SVG state machine and tables", async () => {
-  const md = await Deno.readTextFile(new URL("specs/order_fsm.trn.md", REPO));
+  const md = await Deno.readTextFile(
+    new URL("plates/examples/order_fsm.trn.md", REPO),
+  );
   const meta = extractSpecMeta(md);
   assertEquals(meta.name, "examples/order_fsm");
   assert(meta.permissions.some((p) => p.includes("alloc")), "alloc permission");

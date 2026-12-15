@@ -411,8 +411,8 @@ fn verify_directory_rejects_bad_policies_empty_dirs_and_ambiguity() {
 fn verify_directory_verifies_real_compiler_tree_under_policy() {
     let root = repo_root();
     let report = verify_directory(
-        &root.join("specs/compiler"),
-        &root.join("compiler"),
+        &root.join("plates/compiler"),
+        &root.join(".trn/compiler"),
         &VerifyConfig::default(),
     )
     .expect("verify specs/compiler against compiler/");

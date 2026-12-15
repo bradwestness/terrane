@@ -63,7 +63,7 @@ terrane doc specs -o ./api-docs
 Every `.trn.md` spec also exports documented WebAssembly Interface Types (`/// ...` comments) via:
 
 ```bash
-terrane wit specs/arena_sum.trn.md
+terrane wit plates/examples/arena_sum.trn.md
 ```
 
 ### Rich Typed `### Examples` Tables
@@ -117,8 +117,8 @@ Yvar gjb.
 
 ### Case: external fixture
 - `shift`: `0`
-- `src`: `@file("examples/hello_world.trn")`
-- `returns`: `@file("examples/hello_world.trn")`
+- `src`: `@file(".trn/examples/hello_world.trn")`
+- `returns`: `@file(".trn/examples/hello_world.trn")`
 ````
 
 ---
@@ -238,7 +238,7 @@ Large repositories can organize specs into nested directories using slash-separa
 - Fuel: <= 10,000
 ```
 
-When you run `terrane verify <specs-dir> <src-dir>` (for example, `terrane verify specs/compiler compiler`), Terrane walks `<specs-dir>` recursively, composes every ancestor `_policy.trn.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
+When you run `terrane verify <plates-dir>` (for example, `terrane verify plates/compiler`, or simply `terrane verify` for the whole `plates/` tree), Terrane maps `plates/` to `.trn/` automatically, composes every ancestor `_policy.trn.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
 
 ## Exporting `.wit`
 

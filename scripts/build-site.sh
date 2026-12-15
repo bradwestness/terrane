@@ -38,24 +38,24 @@ fi
 
 cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane-cli "${CARGO_FLAGS[@]}"
 
-"$BIN" emit "$ROOT/compiler/sexpr_lexer.trn" -o "$OUT/wasm/sexpr_lexer.wasm"
-"$BIN" emit "$ROOT/compiler/sexpr_parser.trn" -o "$OUT/wasm/sexpr_parser.wasm"
-"$BIN" emit "$ROOT/compiler/ir_checker.trn" -o "$OUT/wasm/ir_checker.wasm"
-"$BIN" emit "$ROOT/compiler/smt_vcgen.trn" -o "$OUT/wasm/smt_vcgen.wasm"
-"$BIN" emit "$ROOT/compiler/wasm_emit.trn" -o "$OUT/wasm/wasm_emit.wasm"
-"$BIN" emit "$ROOT/compiler/spec_parser.trn" -o "$OUT/wasm/spec_parser.wasm"
-"$BIN" emit "$ROOT/compiler/plate_linker.trn" -o "$OUT/wasm/plate_linker.wasm"
-"$BIN" emit "$ROOT/compiler/orchestrator.trn" -o "$OUT/wasm/orchestrator.wasm"
-"$BIN" emit "$ROOT/examples/order_fsm.trn" -o "$OUT/wasm/order_fsm.wasm"
-"$BIN" emit "$ROOT/examples/async_hedged_fetch.trn" -o "$OUT/wasm/async_hedged_fetch.wasm"
-"$BIN" emit "$ROOT/examples/hello_world.trn" -o "$OUT/wasm/hello_world.wasm"
-"$BIN" emit "$ROOT/examples/geometry.trn" -o "$OUT/wasm/geometry.wasm"
-"$BIN" emit "$ROOT/examples/caesar_cipher.trn" -o "$OUT/wasm/caesar_cipher.wasm"
-"$BIN" emit "$ROOT/examples/ring_math.trn" -o "$OUT/wasm/ring_math.wasm"
-"$BIN" emit "$ROOT/examples/arena_sum.trn" -o "$OUT/wasm/arena_sum.wasm"
-"$BIN" emit "$ROOT/examples/byte_scan.trn" -o "$OUT/wasm/byte_scan.wasm"
-"$BIN" emit "$ROOT/examples/effect_logger.trn" -o "$OUT/wasm/effect_logger.wasm"
-"$BIN" doc "$ROOT/specs" -o "$OUT/api"
+"$BIN" emit "$ROOT/.trn/compiler/sexpr_lexer.trn" -o "$OUT/wasm/sexpr_lexer.wasm"
+"$BIN" emit "$ROOT/.trn/compiler/sexpr_parser.trn" -o "$OUT/wasm/sexpr_parser.wasm"
+"$BIN" emit "$ROOT/.trn/compiler/ir_checker.trn" -o "$OUT/wasm/ir_checker.wasm"
+"$BIN" emit "$ROOT/.trn/compiler/smt_vcgen.trn" -o "$OUT/wasm/smt_vcgen.wasm"
+"$BIN" emit "$ROOT/.trn/compiler/wasm_emit.trn" -o "$OUT/wasm/wasm_emit.wasm"
+"$BIN" emit "$ROOT/.trn/compiler/spec_parser.trn" -o "$OUT/wasm/spec_parser.wasm"
+"$BIN" emit "$ROOT/.trn/compiler/plate_linker.trn" -o "$OUT/wasm/plate_linker.wasm"
+"$BIN" emit "$ROOT/.trn/compiler/orchestrator.trn" -o "$OUT/wasm/orchestrator.wasm"
+"$BIN" emit "$ROOT/.trn/examples/order_fsm.trn" -o "$OUT/wasm/order_fsm.wasm"
+"$BIN" emit "$ROOT/.trn/examples/async_hedged_fetch.trn" -o "$OUT/wasm/async_hedged_fetch.wasm"
+"$BIN" emit "$ROOT/.trn/examples/hello_world.trn" -o "$OUT/wasm/hello_world.wasm"
+"$BIN" emit "$ROOT/.trn/examples/geometry.trn" -o "$OUT/wasm/geometry.wasm"
+"$BIN" emit "$ROOT/.trn/examples/caesar_cipher.trn" -o "$OUT/wasm/caesar_cipher.wasm"
+"$BIN" emit "$ROOT/.trn/examples/ring_math.trn" -o "$OUT/wasm/ring_math.wasm"
+"$BIN" emit "$ROOT/.trn/examples/arena_sum.trn" -o "$OUT/wasm/arena_sum.wasm"
+"$BIN" emit "$ROOT/.trn/examples/byte_scan.trn" -o "$OUT/wasm/byte_scan.wasm"
+"$BIN" emit "$ROOT/.trn/examples/effect_logger.trn" -o "$OUT/wasm/effect_logger.wasm"
+"$BIN" doc "$ROOT/plates" -o "$OUT/api"
 
 # Generate spec-first live presets JSON directly from repository .trn.md specs and .trn modules
 python3 - "$ROOT" "$OUT/presets.json" <<'PY'
@@ -67,10 +67,10 @@ out_path = pathlib.Path(sys.argv[2])
 presets = {
     "order_fsm": {
         "label": "order_fsm.trn.md — Order Fulfillment & Payment Lifecycle (FSM + Z3)",
-        "specPath": "specs/order_fsm.trn.md",
-        "modulePath": "examples/order_fsm.trn",
-        "spec": (root / "specs/order_fsm.trn.md").read_text(encoding="utf-8"),
-        "source": (root / "examples/order_fsm.trn").read_text(encoding="utf-8"),
+        "specPath": "plates/examples/order_fsm.trn.md",
+        "modulePath": ".trn/examples/order_fsm.trn",
+        "spec": (root / "plates/examples/order_fsm.trn.md").read_text(encoding="utf-8"),
+        "source": (root / ".trn/examples/order_fsm.trn").read_text(encoding="utf-8"),
         "bugKind": "z3",
         "bugTitle": "Agent accidentally allowed cancelling a Shipped order",
         "bugExplanation": "The spec's contract guarantees `tag(state) >= 3 => result < 0`: terminal orders (Shipped, Cancelled, Refunded) can never transition. Suppose an agent adds a buggy shortcut allowing `Shipped -> Cancelled`. Click 'Prove Live with Z3' to watch Z3 refute it with the exact failing state & event—without reading `.trn`.",
@@ -127,10 +127,10 @@ presets = {
     },
     "async_hedged_fetch": {
         "label": "async_hedged_fetch.trn.md — Hedged Multi-Region RPC & Timeout Cancellation (async)",
-        "specPath": "specs/async_hedged_fetch.trn.md",
-        "modulePath": "examples/async_hedged_fetch.trn",
-        "spec": (root / "specs/async_hedged_fetch.trn.md").read_text(encoding="utf-8"),
-        "source": (root / "examples/async_hedged_fetch.trn").read_text(encoding="utf-8"),
+        "specPath": "plates/examples/async_hedged_fetch.trn.md",
+        "modulePath": ".trn/examples/async_hedged_fetch.trn",
+        "spec": (root / "plates/examples/async_hedged_fetch.trn.md").read_text(encoding="utf-8"),
+        "source": (root / ".trn/examples/async_hedged_fetch.trn").read_text(encoding="utf-8"),
         "bugKind": "z3",
         "bugTitle": "Agent violated timeout SLA postcondition & slept negative ms",
         "bugExplanation": "The spec requires `fetch_with_timeout` to return either `payload` or `TIMEOUT_CODE (-1)` and forbids negative sleep durations. Click 'Prove Live with Z3' to watch Z3 catch both violations with concrete counterexamples.",
@@ -155,10 +155,10 @@ presets = {
     },
     "caesar_cipher": {
         "label": "caesar_cipher.trn.md — Bounds-Proved UTF-8 Text Processor (alloc)",
-        "specPath": "specs/caesar_cipher.trn.md",
-        "modulePath": "examples/caesar_cipher.trn",
-        "spec": (root / "specs/caesar_cipher.trn.md").read_text(encoding="utf-8"),
-        "source": (root / "examples/caesar_cipher.trn").read_text(encoding="utf-8"),
+        "specPath": "plates/examples/caesar_cipher.trn.md",
+        "modulePath": ".trn/examples/caesar_cipher.trn",
+        "spec": (root / "plates/examples/caesar_cipher.trn.md").read_text(encoding="utf-8"),
+        "source": (root / ".trn/examples/caesar_cipher.trn").read_text(encoding="utf-8"),
         "bugKind": "z3",
         "bugTitle": "Agent introduced an off-by-one buffer read",
         "bugExplanation": "An off-by-one loop condition (`le i n` instead of `lt i n`) reads past the end of `src`. Watch Z3 prove the out-of-bounds access with a concrete `buf_bounds` counterexample before a single byte of `.wasm` ships.",
@@ -188,10 +188,10 @@ presets = {
     },
     "geometry": {
         "label": "geometry.trn.md — Bounding Boxes, Structs & Growable Arenas (alloc)",
-        "specPath": "specs/geometry.trn.md",
-        "modulePath": "examples/geometry.trn",
-        "spec": (root / "specs/geometry.trn.md").read_text(encoding="utf-8"),
-        "source": (root / "examples/geometry.trn").read_text(encoding="utf-8"),
+        "specPath": "plates/examples/geometry.trn.md",
+        "modulePath": ".trn/examples/geometry.trn",
+        "spec": (root / "plates/examples/geometry.trn.md").read_text(encoding="utf-8"),
+        "source": (root / ".trn/examples/geometry.trn").read_text(encoding="utf-8"),
         "bugKind": "checker",
         "bugTitle": "Agent omitted `alloc` capability when constructing structs",
         "bugExplanation": "Zero ambient authority: allocating structs or linear-memory buffers without declaring `alloc` in `(eff ...)` is statically rejected by `ir_checker.wasm` before `.wasm` emission.",
@@ -213,10 +213,10 @@ presets = {
     },
     "hello_world": {
         "label": "hello_world.trn.md — Least-Privilege UTF-8 Console Logger (Only: io)",
-        "specPath": "specs/hello_world.trn.md",
-        "modulePath": "examples/hello_world.trn",
-        "spec": (root / "specs/hello_world.trn.md").read_text(encoding="utf-8"),
-        "source": (root / "examples/hello_world.trn").read_text(encoding="utf-8"),
+        "specPath": "plates/examples/hello_world.trn.md",
+        "modulePath": ".trn/examples/hello_world.trn",
+        "spec": (root / "plates/examples/hello_world.trn.md").read_text(encoding="utf-8"),
+        "source": (root / ".trn/examples/hello_world.trn").read_text(encoding="utf-8"),
         "bugKind": "checker",
         "bugTitle": "Agent tried to sneak an undeclared `alloc` + unresolved `?todo` hole",
         "bugExplanation": "The spec restricts permissions to `Only: io`. Watch `ir_checker.wasm` immediately block `.wasm` emission when the agent tries to allocate memory without declaring `alloc` or leaves an unresolved hole.",
@@ -239,12 +239,12 @@ presets = {
     },
     "sexpr_lexer": {
         "label": "compiler/sexpr_lexer.trn.md — Self-Compile Terrane's Own Lexer! (+ _policy.trn.md)",
-        "specPath": "specs/compiler/sexpr_lexer.trn.md",
-        "modulePath": "compiler/sexpr_lexer.trn",
-        "policyPath": "specs/compiler/_policy.trn.md",
-        "policy": (root / "specs/compiler/_policy.trn.md").read_text(encoding="utf-8"),
-        "spec": (root / "specs/compiler/sexpr_lexer.trn.md").read_text(encoding="utf-8"),
-        "source": (root / "compiler/sexpr_lexer.trn").read_text(encoding="utf-8"),
+        "specPath": "plates/compiler/sexpr_lexer.trn.md",
+        "modulePath": ".trn/compiler/sexpr_lexer.trn",
+        "policyPath": "plates/compiler/_policy.trn.md",
+        "policy": (root / "plates/compiler/_policy.trn.md").read_text(encoding="utf-8"),
+        "spec": (root / "plates/compiler/sexpr_lexer.trn.md").read_text(encoding="utf-8"),
+        "source": (root / ".trn/compiler/sexpr_lexer.trn").read_text(encoding="utf-8"),
         "bugKind": "z3",
         "bugTitle": "Agent broke `pack_span` bit-packing contract",
         "bugExplanation": "Even Terrane's own self-hosted compiler passes are governed by `.trn.md` specs. If an agent breaks `pack_span`'s contract, Z3 catches it immediately.",

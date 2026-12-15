@@ -15,7 +15,7 @@ use self_host_cmd::{
     cmd_bootstrap, cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse,
     cmd_prove_self_hosted, cmd_run_self_hosted, cmd_verify_self_hosted,
 };
-use spec_cmd::{cmd_doc, cmd_graph, cmd_verify, cmd_wit, parse_i64_args};
+use spec_cmd::{cmd_doc, cmd_graph, cmd_verify, cmd_wit, parse_i64_args, resolve_trn_companion};
 use std::path::PathBuf;
 use terrane_wasm::SmtMode;
 
@@ -113,10 +113,11 @@ enum Command {
     },
     /// Verify Terrane module(s) against `.trn.md` boundary file(s) or directories.
     Verify {
-        /// Path to a `.trn.md` spec file or a specs directory.
+        /// Path to a `.trn.md` spec file or plates directory (default: `plates`).
+        #[arg(default_value = "plates")]
         spec: PathBuf,
-        /// Path to a `.trn` implementation module or a source directory.
-        file: PathBuf,
+        /// Optional path to a `.trn` module or directory (inferred via `plates/` -> `.trn/` when omitted).
+        file: Option<PathBuf>,
         /// Emit structured JSON output.
         #[arg(long)]
         json: bool,
@@ -136,13 +137,13 @@ enum Command {
         #[arg(long)]
         self_hosted: bool,
     },
-    /// Recompile all 10 self-hosted compiler passes using the embedded `.wasm` bootstrap compiler and verify bit-exact fixed-point convergence.
+    /// Recompile all 11 self-hosted compiler passes using the embedded `.wasm` bootstrap compiler and verify bit-exact fixed-point convergence.
     Bootstrap {
-        /// Directory containing compiler `.trn` sources (default: `compiler`).
-        #[arg(long, default_value = "compiler")]
+        /// Directory containing compiler `.trn` sources (default: `.trn/compiler`).
+        #[arg(long, default_value = ".trn/compiler")]
         compiler_dir: PathBuf,
-        /// Output directory for refreshed `.wasm` seeds (default: `compiler/bootstrap`).
-        #[arg(short, long, default_value = "compiler/bootstrap")]
+        /// Output directory for refreshed `.wasm` seeds (default: `.trn/compiler/bootstrap`).
+        #[arg(short, long, default_value = ".trn/compiler/bootstrap")]
         out: PathBuf,
         /// Verify that fresh self-compiled outputs match the embedded seeds bit-for-bit without writing files.
         #[arg(long)]
@@ -155,8 +156,9 @@ enum Command {
     },
     /// Generate a Rustdoc-style static HTML API documentation site from `.trn.md` specs.
     Doc {
-        /// Root directory containing `.trn.md` specifications, policies, and Plate manifests.
-        specs_dir: PathBuf,
+        /// Root directory containing `.trn.md` specifications, policies, and Plate manifests (default: `plates`).
+        #[arg(default_value = "plates")]
+        plates_dir: PathBuf,
         /// Output directory for generated HTML & CSS files.
         #[arg(short, long)]
         out: PathBuf,
@@ -265,10 +267,11 @@ fn main() -> Result<()> {
             } else {
                 smt_mode
             };
+            let target = file.unwrap_or_else(|| resolve_trn_companion(&spec));
             if self_hosted {
-                cmd_verify_self_hosted(&spec, &file, json, z3, mode_override)
+                cmd_verify_self_hosted(&spec, &target, json, z3, mode_override)
             } else {
-                cmd_verify(&spec, &file, json, z3, seed, mode_override)
+                cmd_verify(&spec, &target, json, z3, seed, mode_override)
             }
         }
         Command::Bootstrap {
@@ -278,10 +281,10 @@ fn main() -> Result<()> {
         } => cmd_bootstrap(&compiler_dir, &out, check),
         Command::Wit { spec } => cmd_wit(&spec),
         Command::Doc {
-            specs_dir,
+            plates_dir,
             out,
             json,
-        } => cmd_doc(&specs_dir, &out, json),
+        } => cmd_doc(&plates_dir, &out, json),
         Command::Lex { file, json } => cmd_lex(&file, json),
         Command::Parse { file, json } => cmd_parse(&file, json),
         Command::Plate { action } => cmd_plate(action),

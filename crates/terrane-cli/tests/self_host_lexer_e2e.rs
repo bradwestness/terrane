@@ -21,9 +21,10 @@ fn repo_file(rel: &str) -> PathBuf {
 
 #[test]
 fn self_hosted_lexer_proves_and_lexes_every_trn_including_itself() {
-    let lexer_src = fs::read_to_string(repo_file("compiler/sexpr_lexer.trn")).expect("read lexer");
+    let lexer_src =
+        fs::read_to_string(repo_file(".trn/compiler/sexpr_lexer.trn")).expect("read lexer");
     let spec_src =
-        fs::read_to_string(repo_file("specs/compiler/sexpr_lexer.trn.md")).expect("read spec");
+        fs::read_to_string(repo_file("plates/compiler/sexpr_lexer.trn.md")).expect("read spec");
 
     let lexer_module = parse_module(&lexer_src).expect("parse lexer");
     assert!(check_module_self_hosted(&lexer_module).expect("check").ok);
@@ -55,13 +56,13 @@ fn self_hosted_lexer_proves_and_lexes_every_trn_including_itself() {
 
     // Freshly compiled lexer matches embedded fixed-point bootstrap seed token-for-token on corpus.
     for rel in [
-        "examples/ring_math.trn",
-        "examples/arena_sum.trn",
-        "examples/effect_logger.trn",
-        "examples/byte_scan.trn",
-        "examples/caesar_cipher.trn",
-        "examples/hello_world.trn",
-        "compiler/sexpr_lexer.trn",
+        ".trn/examples/ring_math.trn",
+        ".trn/examples/arena_sum.trn",
+        ".trn/examples/effect_logger.trn",
+        ".trn/examples/byte_scan.trn",
+        ".trn/examples/caesar_cipher.trn",
+        ".trn/examples/hello_world.trn",
+        ".trn/compiler/sexpr_lexer.trn",
     ] {
         let src = fs::read_to_string(repo_file(rel)).expect("read sample");
         let fresh = lex_with_wasm(&lexer_wasm, &src).expect("run freshly compiled lexer");

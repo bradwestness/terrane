@@ -28,39 +28,39 @@ use terrane_ir::{
 };
 use thiserror::Error;
 
-/// Fixed-point bootstrap `.wasm` for `compiler/sexpr_lexer.trn`.
+/// Fixed-point bootstrap `.wasm` for `.trn/compiler/sexpr_lexer.trn`.
 pub const BOOTSTRAP_LEXER_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/sexpr_lexer.wasm");
-/// Fixed-point bootstrap `.wasm` for `compiler/sexpr_parser.trn`.
+    include_bytes!("../../../.trn/compiler/bootstrap/sexpr_lexer.wasm");
+/// Fixed-point bootstrap `.wasm` for `.trn/compiler/sexpr_parser.trn`.
 pub const BOOTSTRAP_PARSER_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/sexpr_parser.wasm");
-/// Fixed-point bootstrap `.wasm` for `compiler/ir_checker.trn`.
+    include_bytes!("../../../.trn/compiler/bootstrap/sexpr_parser.wasm");
+/// Fixed-point bootstrap `.wasm` for `.trn/compiler/ir_checker.trn`.
 pub const BOOTSTRAP_CHECKER_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/ir_checker.wasm");
-/// Fixed-point bootstrap `.wasm` for `compiler/smt_vcgen.trn`.
+    include_bytes!("../../../.trn/compiler/bootstrap/ir_checker.wasm");
+/// Fixed-point bootstrap `.wasm` for `.trn/compiler/smt_vcgen.trn`.
 pub const BOOTSTRAP_VCGEN_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/smt_vcgen.wasm");
-/// Fixed-point bootstrap `.wasm` for `compiler/wasm_emit.trn`.
+    include_bytes!("../../../.trn/compiler/bootstrap/smt_vcgen.wasm");
+/// Fixed-point bootstrap `.wasm` for `.trn/compiler/wasm_emit.trn`.
 pub const BOOTSTRAP_EMITTER_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/wasm_emit.wasm");
-/// Fixed-point bootstrap `.wasm` for `compiler/spec_parser.trn`.
+    include_bytes!("../../../.trn/compiler/bootstrap/wasm_emit.wasm");
+/// Fixed-point bootstrap `.wasm` for `.trn/compiler/spec_parser.trn`.
 pub const BOOTSTRAP_SPEC_PARSER_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/spec_parser.wasm");
-/// Fixed-point bootstrap `.wasm` for `compiler/plate_linker.trn`.
+    include_bytes!("../../../.trn/compiler/bootstrap/spec_parser.wasm");
+/// Fixed-point bootstrap `.wasm` for `.trn/compiler/plate_linker.trn`.
 pub const BOOTSTRAP_PLATE_LINKER_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/plate_linker.wasm");
-/// Fixed-point bootstrap `.wasm` for `compiler/orchestrator.trn`.
+    include_bytes!("../../../.trn/compiler/bootstrap/plate_linker.wasm");
+/// Fixed-point bootstrap `.wasm` for `.trn/compiler/orchestrator.trn`.
 pub const BOOTSTRAP_ORCHESTRATOR_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/orchestrator.wasm");
-/// Fixed-point bootstrap `.wasm` for `compiler/doc_emit.trn`.
+    include_bytes!("../../../.trn/compiler/bootstrap/orchestrator.wasm");
+/// Fixed-point bootstrap `.wasm` for `.trn/compiler/doc_emit.trn`.
 pub const BOOTSTRAP_DOC_EMIT_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/doc_emit.wasm");
-/// Fixed-point bootstrap `.wasm` for `compiler/spec_values.trn`.
+    include_bytes!("../../../.trn/compiler/bootstrap/doc_emit.wasm");
+/// Fixed-point bootstrap `.wasm` for `.trn/compiler/spec_values.trn`.
 pub const BOOTSTRAP_SPEC_VALUES_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/spec_values.wasm");
-/// Fixed-point bootstrap `.wasm` for `compiler/spec_verify.trn`.
+    include_bytes!("../../../.trn/compiler/bootstrap/spec_values.wasm");
+/// Fixed-point bootstrap `.wasm` for `.trn/compiler/spec_verify.trn`.
 pub const BOOTSTRAP_SPEC_VERIFY_WASM: &[u8] =
-    include_bytes!("../../../compiler/bootstrap/spec_verify.wasm");
+    include_bytes!("../../../.trn/compiler/bootstrap/spec_verify.wasm");
 
 /// All 11 embedded fixed-point bootstrap passes in canonical pipeline order.
 pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 11] = [

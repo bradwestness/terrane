@@ -23,13 +23,14 @@ fn repo_file(rel: &str) -> PathBuf {
 
 #[test]
 fn self_hosted_checker_proves_and_matches_stage0_on_every_trn_including_itself() {
-    let lexer_src = fs::read_to_string(repo_file("compiler/sexpr_lexer.trn")).expect("read lexer");
+    let lexer_src =
+        fs::read_to_string(repo_file(".trn/compiler/sexpr_lexer.trn")).expect("read lexer");
     let parser_src =
-        fs::read_to_string(repo_file("compiler/sexpr_parser.trn")).expect("read parser");
+        fs::read_to_string(repo_file(".trn/compiler/sexpr_parser.trn")).expect("read parser");
     let checker_src =
-        fs::read_to_string(repo_file("compiler/ir_checker.trn")).expect("read checker");
+        fs::read_to_string(repo_file(".trn/compiler/ir_checker.trn")).expect("read checker");
     let spec_src =
-        fs::read_to_string(repo_file("specs/compiler/ir_checker.trn.md")).expect("read spec");
+        fs::read_to_string(repo_file("plates/compiler/ir_checker.trn.md")).expect("read spec");
 
     let lexer_mod = parse_module(&lexer_src).expect("parse lexer");
     let parser_mod = parse_module(&parser_src).expect("parse parser");
@@ -54,16 +55,16 @@ fn self_hosted_checker_proves_and_matches_stage0_on_every_trn_including_itself()
     assert!(aot.len() > 100);
 
     let corpus = [
-        "examples/ring_math.trn",
-        "examples/arena_sum.trn",
-        "examples/effect_logger.trn",
-        "examples/byte_scan.trn",
-        "examples/order_fsm.trn",
-        "examples/async_hedged_fetch.trn",
-        "std/alloc/result.trn",
-        "compiler/sexpr_lexer.trn",
-        "compiler/sexpr_parser.trn",
-        "compiler/ir_checker.trn",
+        ".trn/examples/ring_math.trn",
+        ".trn/examples/arena_sum.trn",
+        ".trn/examples/effect_logger.trn",
+        ".trn/examples/byte_scan.trn",
+        ".trn/examples/order_fsm.trn",
+        ".trn/examples/async_hedged_fetch.trn",
+        ".trn/std/alloc/result.trn",
+        ".trn/compiler/sexpr_lexer.trn",
+        ".trn/compiler/sexpr_parser.trn",
+        ".trn/compiler/ir_checker.trn",
     ];
 
     for rel in corpus {
@@ -100,18 +101,24 @@ fn self_hosted_checker_proves_and_matches_stage0_on_every_trn_including_itself()
 #[test]
 fn self_hosted_checker_catches_capabilities_loops_holes_and_structure_errors() {
     let lexer_wasm = emit_wasm(
-        &parse_module(&fs::read_to_string(repo_file("compiler/sexpr_lexer.trn")).expect("lexer"))
-            .expect("parse lexer"),
+        &parse_module(
+            &fs::read_to_string(repo_file(".trn/compiler/sexpr_lexer.trn")).expect("lexer"),
+        )
+        .expect("parse lexer"),
     )
     .expect("emit lexer");
     let parser_wasm = emit_wasm(
-        &parse_module(&fs::read_to_string(repo_file("compiler/sexpr_parser.trn")).expect("parser"))
-            .expect("parse parser"),
+        &parse_module(
+            &fs::read_to_string(repo_file(".trn/compiler/sexpr_parser.trn")).expect("parser"),
+        )
+        .expect("parse parser"),
     )
     .expect("emit parser");
     let checker_wasm = emit_wasm(
-        &parse_module(&fs::read_to_string(repo_file("compiler/ir_checker.trn")).expect("checker"))
-            .expect("parse checker"),
+        &parse_module(
+            &fs::read_to_string(repo_file(".trn/compiler/ir_checker.trn")).expect("checker"),
+        )
+        .expect("parse checker"),
     )
     .expect("emit checker");
 

@@ -27,9 +27,9 @@ fn build_stage2_pipeline() -> SelfHostPipeline {
         let src = fs::read_to_string(repo_file(rel)).expect("read s1 pass");
         emit_wasm(&parse_module(&src).expect("parse s1")).expect("emit s1")
     };
-    let s1_lex = emit_s1("compiler/sexpr_lexer.trn");
-    let s1_par = emit_s1("compiler/sexpr_parser.trn");
-    let s1_emit = emit_s1("compiler/wasm_emit.trn");
+    let s1_lex = emit_s1(".trn/compiler/sexpr_lexer.trn");
+    let s1_par = emit_s1(".trn/compiler/sexpr_parser.trn");
+    let s1_emit = emit_s1(".trn/compiler/wasm_emit.trn");
 
     let emit_s2 = |rel: &str| {
         let src = fs::read_to_string(repo_file(rel)).expect("read s2 pass");
@@ -39,14 +39,14 @@ fn build_stage2_pipeline() -> SelfHostPipeline {
     };
 
     SelfHostPipeline {
-        lexer_wasm: emit_s2("compiler/sexpr_lexer.trn"),
-        parser_wasm: emit_s2("compiler/sexpr_parser.trn"),
-        checker_wasm: emit_s2("compiler/ir_checker.trn"),
-        vcgen_wasm: emit_s2("compiler/smt_vcgen.trn"),
-        emitter_wasm: emit_s2("compiler/wasm_emit.trn"),
-        spec_parser_wasm: emit_s2("compiler/spec_parser.trn"),
-        plate_linker_wasm: emit_s2("compiler/plate_linker.trn"),
-        orchestrator_wasm: emit_s2("compiler/orchestrator.trn"),
+        lexer_wasm: emit_s2(".trn/compiler/sexpr_lexer.trn"),
+        parser_wasm: emit_s2(".trn/compiler/sexpr_parser.trn"),
+        checker_wasm: emit_s2(".trn/compiler/ir_checker.trn"),
+        vcgen_wasm: emit_s2(".trn/compiler/smt_vcgen.trn"),
+        emitter_wasm: emit_s2(".trn/compiler/wasm_emit.trn"),
+        spec_parser_wasm: emit_s2(".trn/compiler/spec_parser.trn"),
+        plate_linker_wasm: emit_s2(".trn/compiler/plate_linker.trn"),
+        orchestrator_wasm: emit_s2(".trn/compiler/orchestrator.trn"),
     }
 }
 
@@ -60,36 +60,52 @@ fn solve_bundle(name: &str, bundle: &str) -> Result<(usize, usize), RuntimeError
 fn self_hosted_stage2_pipeline_verifies_examples_and_itself_zero_rust() {
     let pipeline = build_stage2_pipeline();
     let compiler_policy =
-        fs::read_to_string(repo_file("specs/compiler/_policy.trn.md")).expect("compiler policy");
+        fs::read_to_string(repo_file("plates/compiler/_policy.trn.md")).expect("compiler policy");
 
     let cases: [(&str, &str, bool); 9] = [
-        ("specs/ring_math.trn.md", "examples/ring_math.trn", false),
-        ("specs/arena_sum.trn.md", "examples/arena_sum.trn", false),
         (
-            "specs/caesar_cipher.trn.md",
-            "examples/caesar_cipher.trn",
+            "plates/examples/ring_math.trn.md",
+            ".trn/examples/ring_math.trn",
             false,
         ),
         (
-            "specs/hello_world.trn.md",
-            "examples/hello_world.trn",
-            false,
-        ),
-        ("specs/geometry.trn.md", "examples/geometry.trn", false),
-        ("specs/order_fsm.trn.md", "examples/order_fsm.trn", false),
-        (
-            "specs/async_hedged_fetch.trn.md",
-            "examples/async_hedged_fetch.trn",
+            "plates/examples/arena_sum.trn.md",
+            ".trn/examples/arena_sum.trn",
             false,
         ),
         (
-            "specs/compiler/sexpr_lexer.trn.md",
-            "compiler/sexpr_lexer.trn",
+            "plates/examples/caesar_cipher.trn.md",
+            ".trn/examples/caesar_cipher.trn",
+            false,
+        ),
+        (
+            "plates/examples/hello_world.trn.md",
+            ".trn/examples/hello_world.trn",
+            false,
+        ),
+        (
+            "plates/examples/geometry.trn.md",
+            ".trn/examples/geometry.trn",
+            false,
+        ),
+        (
+            "plates/examples/order_fsm.trn.md",
+            ".trn/examples/order_fsm.trn",
+            false,
+        ),
+        (
+            "plates/examples/async_hedged_fetch.trn.md",
+            ".trn/examples/async_hedged_fetch.trn",
+            false,
+        ),
+        (
+            "plates/compiler/sexpr_lexer.trn.md",
+            ".trn/compiler/sexpr_lexer.trn",
             true,
         ),
         (
-            "specs/compiler/orchestrator.trn.md",
-            "compiler/orchestrator.trn",
+            "plates/compiler/orchestrator.trn.md",
+            ".trn/compiler/orchestrator.trn",
             true,
         ),
     ];

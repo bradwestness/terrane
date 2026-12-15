@@ -2,7 +2,7 @@
 
 ## Z3 SMT Verification (`smt_vcgen.wasm` + `terrane-smt`)
 
-Terrane's self-hosted `compiler/bootstrap/smt_vcgen.wasm` lowers each function into path-sensitive, interprocedural SMT-LIB2 verification conditions and `terrane-smt` solves each obligation independently via `z3 -in -smt2`:
+Terrane's self-hosted `.trn/compiler/bootstrap/smt_vcgen.wasm` lowers each function into path-sensitive, interprocedural SMT-LIB2 verification conditions and `terrane-smt` solves each obligation independently via `z3 -in -smt2`:
 
 - **Postconditions (`ens`):** Verified at every `(ret ...)` path under the function's preconditions and branch guards.
 - **Call-site preconditions (`req`):** Verified before every `(call callee ...)`, after which the callee's `ens` clauses are assumed for the return value.
@@ -23,7 +23,7 @@ When any obligation fails (`sat`), `terrane-smt` queries `(get-value ...)` and r
 
 ## Direct WebAssembly Emission (`wasm_emit.wasm`)
 
-- Terrane's self-hosted `compiler/bootstrap/wasm_emit.wasm` directly emits compact, zero-GC WebAssembly 1.0/2.0 binaries validated by `wasmparser::Validator`.
+- Terrane's self-hosted `.trn/compiler/bootstrap/wasm_emit.wasm` directly emits compact, zero-GC WebAssembly 1.0/2.0 binaries validated by `wasmparser::Validator`.
 - **Automatic runtime `(req ...)` export guards:** Every exported function with `(req ...)` clauses automatically routes external/host calls through a zero-local runtime precondition wrapper (`unreachable` on violation), while Z3-proved intra-module calls target the unguarded internal body at zero overhead.
 - **Checked bump-allocated linear memory arenas:** Modules using `buf`/`bytes`/structs/payload enums emit a growable linear memory (1–64 MiB) plus global `__terrane_heap_ptr` (starting at byte 16), packing buffer handles as `(ptr << 32) | len` in `i64`. Every `alloc`/`alloc_bytes` enforces an unsigned 64 MiB count guard (`i64.gt_u`) before `i32.wrap_i64` to trap negative or 32-bit-wrapping counts before linear memory is touched.
 - **Least-privilege imports & spec-driven visibility:** Pure modules emit **zero** host imports, only invoked host ops are imported from `"env"`, and `plate_linker.wasm::filter_wasm_exports` strips private helper functions from Section 7 so only `.trn.md`-declared functions are exported.

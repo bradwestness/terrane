@@ -22,11 +22,12 @@ fn repo_file(rel: &str) -> PathBuf {
 
 #[test]
 fn self_hosted_parser_proves_and_parses_every_trn_including_itself() {
-    let lexer_src = fs::read_to_string(repo_file("compiler/sexpr_lexer.trn")).expect("read lexer");
+    let lexer_src =
+        fs::read_to_string(repo_file(".trn/compiler/sexpr_lexer.trn")).expect("read lexer");
     let parser_src =
-        fs::read_to_string(repo_file("compiler/sexpr_parser.trn")).expect("read parser");
+        fs::read_to_string(repo_file(".trn/compiler/sexpr_parser.trn")).expect("read parser");
     let spec_src =
-        fs::read_to_string(repo_file("specs/compiler/sexpr_parser.trn.md")).expect("read spec");
+        fs::read_to_string(repo_file("plates/compiler/sexpr_parser.trn.md")).expect("read spec");
 
     let parser_module = parse_module(&parser_src).expect("parse parser");
     assert!(check_module_self_hosted(&parser_module).expect("check").ok);
@@ -48,14 +49,14 @@ fn self_hosted_parser_proves_and_parses_every_trn_including_itself() {
 
     // Full two-stage Wasm pipeline on corpus: matches embedded bootstrap seed + canonical round-trip!
     for rel in [
-        "examples/ring_math.trn",
-        "examples/arena_sum.trn",
-        "examples/effect_logger.trn",
-        "examples/byte_scan.trn",
-        "examples/caesar_cipher.trn",
-        "examples/hello_world.trn",
-        "compiler/sexpr_lexer.trn",
-        "compiler/sexpr_parser.trn",
+        ".trn/examples/ring_math.trn",
+        ".trn/examples/arena_sum.trn",
+        ".trn/examples/effect_logger.trn",
+        ".trn/examples/byte_scan.trn",
+        ".trn/examples/caesar_cipher.trn",
+        ".trn/examples/hello_world.trn",
+        ".trn/compiler/sexpr_lexer.trn",
+        ".trn/compiler/sexpr_parser.trn",
     ] {
         let src = fs::read_to_string(repo_file(rel)).expect("read sample");
         let fresh = parse_sexprs_with_wasm(&lexer_wasm, &parser_wasm, &src)

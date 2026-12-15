@@ -19,12 +19,12 @@ pub(crate) enum PlateAction {
     Inspect {
         /// Plate namespace (e.g., `std`, `std/core`, `std/alloc`).
         name: String,
-        /// Root directory containing plate specs (default: `specs`).
-        #[arg(long, default_value = "specs")]
-        specs_dir: PathBuf,
-        /// Root directory containing plate `.trn` sources (default: `.`).
-        #[arg(long, default_value = ".")]
-        src_dir: PathBuf,
+        /// Root directory containing plate specs (default: `plates`).
+        #[arg(long, alias = "specs-dir", default_value = "plates")]
+        plates_dir: PathBuf,
+        /// Root directory containing plate `.trn` implementations (default: `.trn`).
+        #[arg(long, alias = "src-dir", default_value = ".trn")]
+        trn_dir: PathBuf,
         /// Emit structured JSON summary.
         #[arg(long)]
         json: bool,
@@ -33,12 +33,12 @@ pub(crate) enum PlateAction {
     Verify {
         /// Plate namespace (e.g., `std`, `std/core`, `std/alloc`).
         name: String,
-        /// Root directory containing plate specs (default: `specs`).
-        #[arg(long, default_value = "specs")]
-        specs_dir: PathBuf,
-        /// Root directory containing plate `.trn` sources (default: `.`).
-        #[arg(long, default_value = ".")]
-        src_dir: PathBuf,
+        /// Root directory containing plate specs (default: `plates`).
+        #[arg(long, alias = "specs-dir", default_value = "plates")]
+        plates_dir: PathBuf,
+        /// Root directory containing plate `.trn` implementations (default: `.trn`).
+        #[arg(long, alias = "src-dir", default_value = ".trn")]
+        trn_dir: PathBuf,
         /// Path or command name for the Z3 solver binary.
         #[arg(long, default_value = "z3")]
         z3: String,
@@ -52,11 +52,11 @@ pub(crate) fn cmd_plate(action: PlateAction) -> Result<()> {
     match action {
         PlateAction::Inspect {
             name,
-            specs_dir,
-            src_dir,
+            plates_dir,
+            trn_dir,
             json,
         } => {
-            let plate = load_plate(&name, &specs_dir, &src_dir).map_err(anyhow::Error::msg)?;
+            let plate = load_plate(&name, &plates_dir, &trn_dir).map_err(anyhow::Error::msg)?;
             let summary = plate.summary();
             if json {
                 println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -91,21 +91,21 @@ pub(crate) fn cmd_plate(action: PlateAction) -> Result<()> {
         }
         PlateAction::Verify {
             name,
-            specs_dir,
-            src_dir,
+            plates_dir,
+            trn_dir,
             z3,
             json,
         } => {
             // First validate the plate manifest, includes, capability ceiling, and Merkle hash.
-            let plate = load_plate(&name, &specs_dir, &src_dir).map_err(anyhow::Error::msg)?;
-            let plate_specs = specs_dir.join(&name);
-            let plate_src = src_dir.join(&name);
+            let plate = load_plate(&name, &plates_dir, &trn_dir).map_err(anyhow::Error::msg)?;
+            let plate_specs = plates_dir.join(&name);
+            let plate_src = trn_dir.join(&name);
             let cfg = VerifyConfig {
                 z3: Z3Config {
                     binary: z3,
                     ..Z3Config::default()
                 },
-                plate_search_roots: vec![(specs_dir, src_dir)],
+                plate_search_roots: vec![(plates_dir, trn_dir)],
                 ..VerifyConfig::default()
             };
             let report =
