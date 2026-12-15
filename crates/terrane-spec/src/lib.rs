@@ -14,7 +14,6 @@ mod markdown_cases;
 mod markdown_helpers;
 mod markdown_values;
 mod mermaid_verify;
-mod mermaid_verify_extra;
 pub mod parser;
 pub mod plate;
 pub mod policy;

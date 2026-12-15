@@ -1,6 +1,6 @@
 # compiler/orchestrator
 
-End-to-end verification, WIT export, and compilation orchestrator composing the seven compiler passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, and `plate_linker`) to check specs, enforce budgets and capabilities, emit `.wit` worlds, and format JSON verdicts.
+End-to-end verification, WIT export, algebraic property evaluation, and compilation orchestrator composing Terrane's self-hosted compiler passes to check specs, enforce budgets and capabilities, emit `.wit` worlds, evaluate resumable algebraic properties, and format JSON verdicts.
 
 ## Permissions
 - Only: `alloc`
@@ -20,7 +20,7 @@ End-to-end verification, WIT export, and compilation orchestrator composing the 
 - `CAP_ALLOC_ONLY = 66846723`
 
 ## Limits
-- Wasm size: <= 22 KB
+- Wasm size: <= 44 KB
 - Memory: <= 256 KB
 - Fuel: <= 25,000
 
@@ -147,3 +147,36 @@ Lexes and parses a `.trn.md` inline contract or property expression into a canon
 | "load(arr, i) >= 0" | "(ge (load arr i) 0)" |
 | "load_u8(buf, i) == 65" | "(eq (load_u8 buf i) 65)" |
 | "forall(i, 0, len(arr), load(arr, i) == 0)" | "(forall i 0 (len arr) (eq (load arr i) 0))" |
+
+### `eval_prop_step(expr_src: bytes, env_tlv: bytes, call_cache_tlv: bytes, meta_tlv: bytes) -> bytes`
+
+Evaluates a canonical Terrane algebraic property S-expression against `env_tlv` (variable bindings), `call_cache_tlv` (completed left-to-right Wasm function call return values), and `meta_tlv` (declared module function names and enum variant/arity/tag metadata). Returns `[0x01]<TypedVal TLV>` when complete, `[0x02][callee_len:u32][callee][nargs:u32][arg_tlv...]` when a Wasm function call must be executed by the host, or `[0x00]<utf8 error>` on runtime/type/overflow error.
+
+#### Contracts
+- Returns `len(result) > 0`
+
+#### Examples
+| expr_src | env_tlv | call_cache_tlv | meta_tlv | returns |
+| --- | --- | --- | --- | --- |
+| "(add 2 3)" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x01\x05\x00\x00\x00\x00\x00\x00\x00" |
+| "(not false)" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x02\x01" |
+| "(len \"abc\")" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x01\x03\x00\x00\x00\x00\x00\x00\x00" |
+| "(call f 7)" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00" | b"\x01\x00\x00\x00\x01\x00\x00\x00f\x00\x00\x00\x00" | b"\x02\x01\x00\x00\x00f\x01\x00\x00\x00\x01\x07\x00\x00\x00\x00\x00\x00\x00" |
+| "(call f 7)" | b"\x00\x00\x00\x00" | b"\x01\x00\x00\x00\x01\x09\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x00\x00\x00\x01\x00\x00\x00f\x00\x00\x00\x00" | b"\x01\x01\x09\x00\x00\x00\x00\x00\x00\x00" |
+
+### `compare_prop_vals(op_code: int, lhs_tlv: bytes, rhs_tlv: bytes, meta_tlv: bytes) -> int`
+
+Compares two canonical `TypedVal` TLV values under `op_code` (`0=Eq`, `1=Ne`, `2=Lt`, `3=Le`, `4=Gt`, `5=Ge`), supporting structural `Bytes`/`Buf`/`Struct`/`Enum` equality, order-independent struct field matching, and `Bool`/`Enum`-tag vs `Int` matching via `meta_tlv`. Returns `1` if the relation holds, `0` otherwise.
+
+#### Contracts
+- Given `0 <= op_code <= 5`
+- Returns `0 <= result <= 1`
+
+#### Examples
+| op_code | lhs_tlv | rhs_tlv | meta_tlv | returns |
+| --- | --- | --- | --- | --- |
+| 0 | b"\x01\x05\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x05\x00\x00\x00\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | 1 |
+| 2 | b"\x01\x03\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x05\x00\x00\x00\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | 1 |
+| 2 | b"\x01\x05\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x03\x00\x00\x00\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | 0 |
+| 0 | b"\x04\x02\x00\x00\x00hi" | b"\x04\x02\x00\x00\x00hi" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | 1 |
+| 1 | b"\x04\x02\x00\x00\x00hi" | b"\x04\x02\x00\x00\x00no" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | 1 |
