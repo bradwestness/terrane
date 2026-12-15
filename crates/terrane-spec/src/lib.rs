@@ -10,8 +10,6 @@ mod docgen_tlv;
 mod eval;
 mod expr_parser;
 pub mod linker;
-mod linker_callees;
-mod linker_rewrite;
 pub mod markdown;
 mod markdown_cases;
 mod markdown_helpers;

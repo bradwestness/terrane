@@ -10,7 +10,8 @@ use crate::self_host_check::{SelfHostCheckOutput, check_module_with_wasm};
 use crate::self_host_emit::emit_module_with_wasm;
 use crate::self_host_link::{
     SelfHostPolicyResult, SelfHostTreeShakeOutput, apply_policy_ceiling_with_wasm,
-    check_module_caps_with_wasm, detect_plate_cycle_with_wasm, tree_shake_graph_with_wasm,
+    check_module_caps_with_wasm, collect_module_callees_with_wasm, detect_plate_cycle_with_wasm,
+    rewrite_dep_module_with_wasm, tree_shake_graph_with_wasm,
 };
 use crate::self_host_orch::SelfHostPipeline;
 use crate::self_host_parse::{ParseRunOutput, parse_sexprs_with_wasm};
@@ -280,6 +281,29 @@ pub fn tree_shake_graph_self_hosted(
         local_count,
         fn_effs,
         edges,
+    )
+}
+
+/// Collects `(fn_name, callee_name)` pairs from `source` using embedded `plate_linker.wasm`.
+pub fn collect_module_callees_self_hosted(
+    source: &str,
+) -> Result<Vec<(String, String)>, RuntimeError> {
+    collect_module_callees_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_PLATE_LINKER_WASM,
+        source,
+    )
+}
+
+/// Rewrites a dependency `.trn` module under namespace `ns` using embedded `plate_linker.wasm`.
+pub fn rewrite_dep_module_self_hosted(source: &str, ns: &str) -> Result<String, RuntimeError> {
+    rewrite_dep_module_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_PLATE_LINKER_WASM,
+        source,
+        ns,
     )
 }
 

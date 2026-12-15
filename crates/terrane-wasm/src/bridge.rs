@@ -133,6 +133,37 @@ pub fn run_wasm_with_bytes_i64s_and_args(
     )
 }
 
+pub(crate) fn run_wasm_with_bytes_i64s_and_bytes(
+    wasm_bytes: &[u8],
+    fn_name: &str,
+    first_bytes: &[u8],
+    input_i64s: &[i64],
+    second_bytes: &[u8],
+    output_kind: OutputKind,
+    run_cfg: &RunConfig,
+) -> Result<BytesRunResult, RuntimeError> {
+    let len1 = u32::try_from(first_bytes.len())
+        .map_err(|_| RuntimeError::Wasmtime("input byte slice exceeds u32 length".to_owned()))?;
+    let i64_len = u32::try_from(input_i64s.len())
+        .map_err(|_| RuntimeError::Wasmtime("input i64 slice exceeds u32 length".to_owned()))?;
+    let len2 = u32::try_from(second_bytes.len())
+        .map_err(|_| RuntimeError::Wasmtime("input byte slice exceeds u32 length".to_owned()))?;
+    let raw_i64s = encode_i64_slice(input_i64s);
+    run_wasm_with_raw_bufs(
+        wasm_bytes,
+        fn_name,
+        &[],
+        &[
+            (first_bytes, len1),
+            (&raw_i64s, i64_len),
+            (second_bytes, len2),
+        ],
+        &[],
+        output_kind,
+        run_cfg,
+    )
+}
+
 pub(crate) fn run_wasm_with_prefix_and_i64_bufs(
     wasm_bytes: &[u8],
     fn_name: &str,
