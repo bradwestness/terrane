@@ -206,6 +206,7 @@ export async function checkModuleWithWasm(
     effects,
     contractCount,
     diagnostics,
+    rawHeader: words.slice(0, 6),
     arenaBytesUsed: checkRes.arenaBytesUsed,
     elapsedMs: checkRes.elapsedMs,
   };

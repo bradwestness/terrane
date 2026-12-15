@@ -734,6 +734,34 @@ code, pre, textarea.pg-editor {
   color: var(--accent-secondary);
 }
 .spec-pill-fn { background: var(--code-bg); color: var(--muted); }
+.spec-pill-policy {
+  background: color-mix(in srgb, var(--accent-warm) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent-warm) 42%, transparent);
+  color: var(--accent-warm);
+}
+.spec-pill-err {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  color: var(--danger);
+}
+.pg-spec-reset {
+  border-color: color-mix(in srgb, var(--accent-warm) 45%, var(--border));
+  color: var(--accent-warm);
+}
+.pg-spec-editor {
+  width: 100%;
+  min-height: 460px;
+  max-height: 610px;
+  padding: 16px 18px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  background: var(--code-bg);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
 
 /* Rendered .trn.md Spec Typography */
 .md-spec-body {

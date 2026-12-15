@@ -71,6 +71,18 @@ export function syncRunnerControls(run, preset) {
     return;
   }
 
+  if (run.specVerify && !run.specVerify.ok) {
+    runner.hidden = true;
+    if (blockedEl) {
+      blockedEl.hidden = false;
+      blockedEl.textContent = `Execution blocked by Spec/Policy gate: ${
+        run.specVerify.failures[0] ?? "boundary check failed"
+      }`;
+    }
+    dlBtn.disabled = true;
+    return;
+  }
+
   runner.hidden = false;
   if (blockedEl) blockedEl.hidden = true;
   dlBtn.disabled = false;
