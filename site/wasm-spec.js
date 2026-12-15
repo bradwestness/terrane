@@ -33,8 +33,8 @@ const SPEC_ERROR_MESSAGES = {
 };
 
 /**
- * Decodes an 8-bit `spec_parser` / `plate_linker` capability bitmask into effect names.
- * Bit layout: 1=alloc, 2=io, 4=clock, 8=rng, 16=async, 32=fs, 64=http, 128=db.
+ * Decodes a 16-bit `spec_parser` / `plate_linker` capability bitmask into effect names.
+ * Bit layout: 1=alloc, 2=io, 4=clock, 8=rng, 16=async, 32=fs, 64=http, 128=db, 256=net.
  * @param {number} mask
  */
 export function decodeSpecCapMask(mask) {
@@ -47,6 +47,7 @@ export function decodeSpecCapMask(mask) {
   if ((mask & 32) !== 0) out.push("fs");
   if ((mask & 64) !== 0) out.push("http");
   if ((mask & 128) !== 0) out.push("db");
+  if ((mask & 256) !== 0) out.push("net");
   return out;
 }
 
@@ -101,8 +102,8 @@ export async function parseSpecWithWasm(specParserMod, specMd) {
   const name = UTF8_DEC.decode(srcBytes.subarray(nameStart, nameEnd));
   const capFlags = BigInt.asUintN(64, words[4]);
   const hasAllowlist = (capFlags & 1n) !== 0n;
-  const allowMask = Number((capFlags >> 1n) & 0xffn);
-  const denyMask = Number((capFlags >> 9n) & 0xffn);
+  const allowMask = Number((capFlags >> 1n) & 0xffffn);
+  const denyMask = Number((capFlags >> 17n) & 0xffffn);
 
   const maxWasmBytes = words[5] >= 0n ? Number(words[5]) : null;
   const maxArenaBytes = words[6] >= 0n ? Number(words[6]) : null;

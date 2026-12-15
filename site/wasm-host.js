@@ -107,6 +107,42 @@ export function createVirtualHost(opts = {}) {
   let dbWrites = 0;
   let dbBlocked = 0;
 
+  /** @type {Array<{ cap: number, closed: boolean, queue: Uint8Array[] }>} */
+  const channels = [];
+  const chanMaxChunkBytes = opts.chanMaxChunkBytes ?? 1_048_576;
+  let chanSends = 0;
+  let chanRecvs = 0;
+  let chanBackpressure = 0;
+
+  /** @type {Map<string, { replies: Uint8Array[], latencyMs: bigint, echo: boolean, dropEvery: number }>} */
+  const netPeers = new Map();
+  if (opts.netPeers) {
+    for (const [k, v] of Object.entries(opts.netPeers)) {
+      const replies = (v.replies ?? []).map((r) =>
+        r instanceof Uint8Array ? r.slice() : UTF8_ENC.encode(String(r))
+      );
+      const latencyMs = BigInt.asIntN(64, BigInt(v.latencyMs ?? 0));
+      netPeers.set(k.toLowerCase(), {
+        replies,
+        latencyMs,
+        echo: Boolean(v.echo),
+        dropEvery: Number(v.dropEvery ?? 0),
+      });
+    }
+  }
+  const netAllowedAddrs = new Set(
+    (opts.netAllowedAddrs ?? []).map((a) => String(a).toLowerCase()),
+  );
+  const netOffline = Boolean(opts.netOffline);
+  const netMaxFrameBytes = opts.netMaxFrameBytes ?? 1_048_576;
+  /** @type {Array<{ addr: string, closed: boolean, sendAttempts: number, replyCursor: number, inbox: Uint8Array[] }>} */
+  const sockets = [];
+  let netConnects = 0;
+  let netSends = 0;
+  let netRecvs = 0;
+  let netDrops = 0;
+  let netBlocked = 0;
+
   function decodeStrictUtf8(bytes) {
     try {
       return UTF8_DEC.decode(bytes);
@@ -442,6 +478,182 @@ export function createVirtualHost(opts = {}) {
         dbWrites += 1;
         return 1;
       },
+      "chan.new"(cap) {
+        const capNum = Number(BigInt.asIntN(64, BigInt(cap)));
+        if (!Number.isInteger(capNum) || capNum < 1 || capNum > 1024) {
+          throw new Error(`chan.new capacity must be in 1..=1024, got ${cap}`);
+        }
+        if (channels.length >= 256) {
+          throw new Error("chan.new exceeded maximum channel limit (256)");
+        }
+        const id = BigInt(channels.length);
+        channels.push({ cap: capNum, closed: false, queue: [] });
+        return id;
+      },
+      "chan.send"(ch, dataHandle) {
+        if (!attachedMemory) return 0;
+        const data = readPackedBytes(attachedMemory, BigInt(dataHandle));
+        if (data.length > chanMaxChunkBytes) {
+          chanBackpressure += 1;
+          return 0;
+        }
+        const idx = Number(BigInt.asIntN(64, BigInt(ch)));
+        const c = idx >= 0 && idx < channels.length ? channels[idx] : null;
+        if (!c) return 0;
+        if (c.closed || c.queue.length >= c.cap) {
+          chanBackpressure += 1;
+          return 0;
+        }
+        c.queue.push(data);
+        chanSends += 1;
+        return 1;
+      },
+      "chan.recv"(ch) {
+        if (!attachedMemory || !attachedHeap) {
+          throw new Error(
+            "chan.recv requires exported memory and __terrane_heap_ptr",
+          );
+        }
+        const idx = Number(BigInt.asIntN(64, BigInt(ch)));
+        const c = idx >= 0 && idx < channels.length ? channels[idx] : null;
+        const chunk = c && c.queue.length > 0 ? c.queue.shift() : null;
+        if (chunk) {
+          chanRecvs += 1;
+          return writeInputBuf(
+            attachedMemory,
+            attachedHeap,
+            chunk,
+            chunk.length,
+          );
+        }
+        return writeInputBuf(
+          attachedMemory,
+          attachedHeap,
+          new Uint8Array(0),
+          0,
+        );
+      },
+      "chan.close"(ch) {
+        const idx = Number(BigInt.asIntN(64, BigInt(ch)));
+        if (idx >= 0 && idx < channels.length) {
+          channels[idx].closed = true;
+        }
+      },
+      "chan.len"(ch) {
+        const idx = Number(BigInt.asIntN(64, BigInt(ch)));
+        const c = idx >= 0 && idx < channels.length ? channels[idx] : null;
+        return BigInt(c ? c.queue.length : 0);
+      },
+      "chan.is_closed"(ch) {
+        const idx = Number(BigInt.asIntN(64, BigInt(ch)));
+        const c = idx >= 0 && idx < channels.length ? channels[idx] : null;
+        return !c || c.closed ? 1 : 0;
+      },
+      "net.connect"(addrHandle) {
+        if (!attachedMemory) return -1n;
+        const addrStr = decodeStrictUtf8(
+          readPackedBytes(attachedMemory, BigInt(addrHandle)),
+        );
+        const parsed = addrStr === null ? null : sanitizeNetAddr(addrStr);
+        if (!parsed) {
+          netBlocked += 1;
+          return -1n;
+        }
+        const [host, , cleanAddr] = parsed;
+        const allowed = netAllowedAddrs.size === 0 ||
+          netAllowedAddrs.has(cleanAddr) || netAllowedAddrs.has(host);
+        if (netOffline || !allowed || sockets.length >= 256) {
+          netBlocked += 1;
+          return -1n;
+        }
+        const peer = netPeers.get(cleanAddr);
+        if (peer && peer.latencyMs > 0n) {
+          clock = BigInt.asIntN(64, clock + peer.latencyMs);
+        }
+        const id = BigInt(sockets.length);
+        sockets.push({
+          addr: cleanAddr,
+          closed: false,
+          sendAttempts: 0,
+          replyCursor: 0,
+          inbox: [],
+        });
+        netConnects += 1;
+        return id;
+      },
+      "net.send"(sock, dataHandle) {
+        if (!attachedMemory) return 0;
+        const data = readPackedBytes(attachedMemory, BigInt(dataHandle));
+        const idx = Number(BigInt.asIntN(64, BigInt(sock)));
+        const s = idx >= 0 && idx < sockets.length ? sockets[idx] : null;
+        if (
+          netOffline || !s || s.closed || data.length > netMaxFrameBytes
+        ) {
+          netBlocked += 1;
+          return 0;
+        }
+        s.sendAttempts += 1;
+        const peer = netPeers.get(s.addr);
+        if (
+          peer && peer.dropEvery > 0 && s.sendAttempts % peer.dropEvery === 0
+        ) {
+          netDrops += 1;
+          return 0;
+        }
+        if (peer) {
+          if (peer.latencyMs > 0n) {
+            clock = BigInt.asIntN(64, clock + peer.latencyMs);
+          }
+          if (s.replyCursor < peer.replies.length) {
+            s.inbox.push(peer.replies[s.replyCursor].slice());
+            s.replyCursor += 1;
+          } else if (peer.echo) {
+            s.inbox.push(data.slice());
+          }
+        }
+        netSends += 1;
+        return 1;
+      },
+      "net.recv"(sock) {
+        if (!attachedMemory || !attachedHeap) {
+          throw new Error(
+            "net.recv requires exported memory and __terrane_heap_ptr",
+          );
+        }
+        if (netOffline) {
+          netBlocked += 1;
+          return writeInputBuf(
+            attachedMemory,
+            attachedHeap,
+            new Uint8Array(0),
+            0,
+          );
+        }
+        const idx = Number(BigInt.asIntN(64, BigInt(sock)));
+        const s = idx >= 0 && idx < sockets.length ? sockets[idx] : null;
+        if (s && !s.closed && s.inbox.length > 0) {
+          const frame = s.inbox.shift();
+          netRecvs += 1;
+          return writeInputBuf(
+            attachedMemory,
+            attachedHeap,
+            frame,
+            frame.length,
+          );
+        }
+        return writeInputBuf(
+          attachedMemory,
+          attachedHeap,
+          new Uint8Array(0),
+          0,
+        );
+      },
+      "net.close"(sock) {
+        const idx = Number(BigInt.asIntN(64, BigInt(sock)));
+        if (idx >= 0 && idx < sockets.length) {
+          sockets[idx].closed = true;
+        }
+      },
     },
   };
 
@@ -474,6 +686,14 @@ export function createVirtualHost(opts = {}) {
         dbWrites,
         dbBlocked,
         dbEntries: Object.fromEntries(dbEntries.entries()),
+        chanSends,
+        chanRecvs,
+        chanBackpressure,
+        netConnects,
+        netSends,
+        netRecvs,
+        netDrops,
+        netBlocked,
       };
     },
   };
@@ -550,6 +770,37 @@ function sanitizeDbKey(raw) {
     if (c <= 0x20 || c === 0x7f) return null;
   }
   return raw;
+}
+
+function sanitizeNetAddr(raw) {
+  if (!raw || raw.length > 256) return null;
+  for (let i = 0; i < raw.length; i += 1) {
+    const c = raw.charCodeAt(i);
+    if (c <= 0x20 || c === 0x7f) return null;
+  }
+  let hostPart = "";
+  let portStr = "";
+  let isIpv6 = false;
+  if (raw.startsWith("[")) {
+    isIpv6 = true;
+    const closeIdx = raw.indexOf("]");
+    if (closeIdx === -1 || raw[closeIdx + 1] !== ":") return null;
+    hostPart = raw.slice(1, closeIdx);
+    portStr = raw.slice(closeIdx + 2);
+  } else {
+    const colonIdx = raw.indexOf(":");
+    if (colonIdx === -1 || raw.indexOf(":", colonIdx + 1) !== -1) return null;
+    hostPart = raw.slice(0, colonIdx);
+    portStr = raw.slice(colonIdx + 1);
+  }
+  if (!/^[0-9]{1,5}$/.test(portStr)) return null;
+  const port = Number(portStr);
+  if (port < 1 || port > 65535) return null;
+  const hostRe = isIpv6 ? /^[0-9A-Fa-f:.]+$/ : /^[A-Za-z0-9.-]+$/;
+  if (!hostPart || !hostRe.test(hostPart)) return null;
+  const hostLc = hostPart.toLowerCase();
+  const normalized = isIpv6 ? `[${hostLc}]:${port}` : `${hostLc}:${port}`;
+  return [hostLc, port, normalized];
 }
 
 /**

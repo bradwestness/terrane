@@ -54,6 +54,7 @@ function decodeEffectMask(mask) {
   if ((mask & 32n) !== 0n) out.push("fs");
   if ((mask & 64n) !== 0n) out.push("http");
   if ((mask & 128n) !== 0n) out.push("db");
+  if ((mask & 256n) !== 0n) out.push("net");
   return out;
 }
 

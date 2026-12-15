@@ -6,9 +6,9 @@ Composes monotonic `_policy.trn.md` capability and budget ceilings, verifies mod
 - Only: `alloc`
 
 ## Constants
-- `CAP_NONE_ONLY = 130561`
-- `CAP_ALLOC_ONLY = 130051`
-- `CAP_ALLOC_RNG_ONLY = 125971`
+- `CAP_NONE_ONLY = 66977793`
+- `CAP_ALLOC_ONLY = 66846723`
+- `CAP_ALLOC_RNG_ONLY = 65798163`
 - `STATUS_OK = 0`
 - `ERR_CAP_ATTENUATION = 1`
 - `ERR_INVALID_EDGE = 2`
@@ -26,8 +26,8 @@ Computes the bitmask of forbidden effects used by a module (`0` if all used effe
 
 #### Contracts
 - Given `cap_flags >= 0`
-- Given `0 <= module_eff_mask <= 255`
-- Returns `0 <= result <= 255`
+- Given `0 <= module_eff_mask <= 65535`
+- Returns `0 <= result <= 65535`
 
 #### Examples
 | cap_flags | module_eff_mask | returns |
@@ -86,6 +86,6 @@ Computes the minimal reachable function set from `0..local_count` while enforcin
 #### Examples
 | fn_count | local_count | fn_effs | edges | returns |
 | --- | --- | --- | --- | --- |
-| 4 | 1 | [0, 0, 1, 0] | [0, 1, 0, 2, 3, -1] | [STATUS_OK, 1, -1, 0, 1, 1, 0, 0, 255, 0, 255, 255] |
-| 3 | 1 | [0, 0, 1] | [0, 1, 0, 1, 2, -1] | [ERR_CAP_ATTENUATION, 2, 2, 1, 1, 1, 1, 255, 0, 0] |
-| 3 | 1 | [1, 0, 1] | [0, 1, 1, 1, 2, -1] | [STATUS_OK, 2, -1, 0, 1, 1, 1, 255, 1, 1] |
+| 4 | 1 | [0, 0, 1, 0] | [0, 1, 0, 2, 3, -1] | [STATUS_OK, 1, -1, 0, 1, 1, 0, 0, 65535, 0, 65535, 65535] |
+| 3 | 1 | [0, 0, 1] | [0, 1, 0, 1, 2, -1] | [ERR_CAP_ATTENUATION, 2, 2, 1, 1, 1, 1, 65535, 0, 0] |
+| 3 | 1 | [1, 0, 1] | [0, 1, 1, 1, 2, -1] | [STATUS_OK, 2, -1, 0, 1, 1, 1, 65535, 1, 1] |

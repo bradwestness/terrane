@@ -16,8 +16,8 @@ End-to-end verification, WIT export, and compilation orchestrator composing the 
 - `GATE_WASM_BUDGET = 32`
 - `GATE_FUEL_BUDGET = 64`
 - `GATE_ARENA_BUDGET = 128`
-- `CAP_NONE_ONLY = 130561`
-- `CAP_ALLOC_ONLY = 130051`
+- `CAP_NONE_ONLY = 66977793`
+- `CAP_ALLOC_ONLY = 66846723`
 
 ## Limits
 - Wasm size: <= 12 KB
@@ -28,11 +28,11 @@ End-to-end verification, WIT export, and compilation orchestrator composing the 
 
 ### `map_checker_eff_mask(checker_mask: int) -> int`
 
-Translates an `ir_checker` effect bitmask (`io|clock|rng|alloc|async|fs|http|db`) into the canonical `spec_parser` / `plate_linker` bit layout (`alloc|io|clock|rng|async|fs|http|db`).
+Translates an `ir_checker` effect bitmask (`io|clock|rng|alloc|async|fs|http|db|net`) into the canonical `spec_parser` / `plate_linker` 16-bit layout (`alloc|io|clock|rng|async|fs|http|db|net`).
 
 #### Contracts
-- Given `0 <= checker_mask <= 255`
-- Returns `0 <= result <= 255`
+- Given `0 <= checker_mask <= 65535`
+- Returns `0 <= result <= 65535`
 
 #### Examples
 | checker_mask | returns |
@@ -46,14 +46,15 @@ Translates an `ir_checker` effect bitmask (`io|clock|rng|alloc|async|fs|http|db`
 | 32 | 32 |
 | 64 | 64 |
 | 128 | 128 |
+| 256 | 256 |
 | 9 | 3 |
 | 15 | 15 |
 | 31 | 31 |
 | 63 | 63 |
-| 255 | 255 |
+| 511 | 511 |
 
-#### Fuzz (32 runs, `m` in `0..=255`)
-- `map_checker_eff_mask(m)` == `(m / 8) % 2 + (m % 2) * 2 + ((m / 2) % 2) * 4 + ((m / 4) % 2) * 8 + ((m / 16) % 2) * 16 + ((m / 32) % 2) * 32 + ((m / 64) % 2) * 64 + ((m / 128) % 2) * 128`
+#### Fuzz (32 runs, `m` in `0..=511`)
+- `map_checker_eff_mask(m)` == `(m / 8) % 2 + (m % 2) * 2 + ((m / 2) % 2) * 4 + ((m / 4) % 2) * 8 + (m / 16) * 16`
 
 ### `verify_exports(spec_src: bytes, spec_buf: buf, mod_src: bytes, ast: buf) -> buf`
 

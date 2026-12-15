@@ -397,3 +397,120 @@ Deno.test("Virtualized SimHttp & SimDb (Effect::Http, Effect::Db) and 8-bit WIT 
   assertEquals(dec.decode(blockedPrefix.outputBytes), "db-err");
   assertEquals(blockedPrefix.dbBlocked, 1);
 });
+
+Deno.test("Bounded SimChan (stream<list<u8>>) and virtualized SimNet (Effect::Net) execute deterministically in V8", async () => {
+  const [
+    lexerMod,
+    parserMod,
+    checkerMod,
+    emitterMod,
+    specParserMod,
+    plateLinkerMod,
+    orchestratorMod,
+  ] = await Promise.all([
+    loadBootstrapMod("sexpr_lexer"),
+    loadBootstrapMod("sexpr_parser"),
+    loadBootstrapMod("ir_checker"),
+    loadBootstrapMod("wasm_emit"),
+    loadBootstrapMod("spec_parser"),
+    loadBootstrapMod("plate_linker"),
+    loadBootstrapMod("orchestrator"),
+  ]);
+
+  const specMd = `# stream_net_bridge
+## Permissions
+- Only: alloc, async, net
+## Functions
+### \`bridge(addr: bytes, msg: bytes) -> bytes\`
+`;
+  const modSrc = `(module stream_net_bridge
+    (fn bridge
+      (params (ref addr bytes) (ref msg bytes))
+      (eff alloc async net)
+      (ret bytes)
+      (body
+        (let ch (host chan.new 1))
+        (let _ok1 (host chan.send ch msg))
+        (let _bp (host chan.send ch "overflow"))
+        (do (host chan.close ch))
+        (let frame (host chan.recv ch))
+        (let sock (host net.connect addr))
+        (if (lt sock 0)
+          (then (ret "net-blocked")))
+        (if (not (host net.send sock frame))
+          (then
+            (do (host net.close sock))
+            (ret "net-drop")))
+        (let reply (host net.recv sock))
+        (do (host net.close sock))
+        (ret reply))))`;
+
+  const compiled = await compileSourceWithWasm(
+    lexerMod,
+    parserMod,
+    checkerMod,
+    emitterMod,
+    modSrc,
+  );
+  assert(compiled.ok && compiled.emitted, "stream_net_bridge must compile");
+  assert(compiled.check.effects.includes("async"), "must detect async effect");
+  assert(compiled.check.effects.includes("net"), "must detect net effect");
+
+  const verified = await verifySpecPipelineWithWasm(
+    { specParserMod, plateLinkerMod, orchestratorMod },
+    specMd,
+    modSrc,
+    compiled,
+  );
+  assert(
+    verified.ok,
+    `16-bit pipeline failed: ${verified.failures.join("; ")}`,
+  );
+  assert(
+    verified.wit.includes("import chan-new: func(cap: s64) -> s64;"),
+    "WIT must export chan-new",
+  );
+  assert(
+    verified.wit.includes("import net-connect: func(addr: list<u8>) -> s64;"),
+    "WIT must export net-connect",
+  );
+
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const hostOpts = {
+    netAllowedAddrs: ["echo.internal:7000"],
+    netPeers: {
+      "echo.internal:7000": { echo: true, latencyMs: 12 },
+    },
+  };
+
+  const okRun = await runRawBufsWasm(
+    compiled.emitted.mod,
+    "bridge",
+    [
+      [enc.encode("echo.internal:7000"), 18],
+      [enc.encode("hello-wasi03"), 12],
+    ],
+    { outputKind: "bytes", hostOpts },
+  );
+  assertEquals(dec.decode(okRun.outputBytes), "hello-wasi03");
+  assertEquals(okRun.chanSends, 1);
+  assertEquals(okRun.chanRecvs, 1);
+  assertEquals(okRun.chanBackpressure, 1);
+  assertEquals(okRun.netConnects, 1);
+  assertEquals(okRun.netSends, 1);
+  assertEquals(okRun.netRecvs, 1);
+  assertEquals(okRun.virtualElapsedMs, 24n);
+
+  const blocked = await runRawBufsWasm(
+    compiled.emitted.mod,
+    "bridge",
+    [
+      [enc.encode("evil.invalid:443"), 16],
+      [enc.encode("hi"), 2],
+    ],
+    { outputKind: "bytes", hostOpts },
+  );
+  assertEquals(dec.decode(blocked.outputBytes), "net-blocked");
+  assertEquals(blocked.netBlocked, 1);
+});

@@ -17,7 +17,7 @@
   (const GATE_ARENA_BUDGET i64 128)
 
   ; Bitmasks & layouts
-  (const CAP_MASK_8 i64 255)
+  (const CAP_MASK_16 i64 65535)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const SPEC_HDR_LEN i64 16)
   (const SPEC_REC_STRIDE i64 6)
@@ -31,43 +31,40 @@
   (const JSON_CAP i64 256)
   (const WIT_CAP i64 65536)
 
-  ; Maps `ir_checker.wasm`'s effect bitmask (1=io, 2=clock, 4=rng, 8=alloc, 16=async, 32=fs, 64=http, 128=db)
-  ; to `spec_parser.wasm` / `plate_linker.wasm`'s canonical mask (1=alloc, 2=io, 4=clock, 8=rng, 16=async, 32=fs, 64=http, 128=db).
+  ; Maps `ir_checker.wasm`'s effect bitmask (1=io, 2=clock, 4=rng, 8=alloc, 16=async, 32=fs, 64=http, 128=db, 256=net)
+  ; to `spec_parser.wasm` / `plate_linker.wasm`'s canonical 16-bit mask (1=alloc, 2=io, 4=clock, 8=rng, 16+=identical).
   (fn map_checker_eff_mask
     (params (val checker_mask i64))
     (eff)
-    (req (and (ge checker_mask 0) (le checker_mask CAP_MASK_8)))
-    (ens (and (ge result 0) (le result CAP_MASK_8)))
+    (req (and (ge checker_mask 0) (le checker_mask CAP_MASK_16)))
+    (ens (and (ge result 0) (le result CAP_MASK_16)))
     (ret i64)
     (body
-      (let_mut out 0)
-      (if (ne (band checker_mask 8) 0) (then (set out (add out 1))))
-      (if (ne (band checker_mask 1) 0) (then (set out (add out 2))))
-      (if (ne (band checker_mask 2) 0) (then (set out (add out 4))))
-      (if (ne (band checker_mask 4) 0) (then (set out (add out 8))))
-      (if (ne (band checker_mask 16) 0) (then (set out (add out 16))))
-      (if (ne (band checker_mask 32) 0) (then (set out (add out 32))))
-      (if (ne (band checker_mask 64) 0) (then (set out (add out 64))))
-      (if (ne (band checker_mask 128) 0) (then (set out (add out 128))))
-      (ret out)))
+      (let hi (mul (div checker_mask 16) 16))
+      (let_mut lo 0)
+      (if (ne (band checker_mask 8) 0) (then (set lo (add lo 1))))
+      (if (ne (band checker_mask 1) 0) (then (set lo (add lo 2))))
+      (if (ne (band checker_mask 2) 0) (then (set lo (add lo 4))))
+      (if (ne (band checker_mask 4) 0) (then (set lo (add lo 8))))
+      (ret (add hi lo))))
 
-  ; Checks `mod_mask` against packed `cap_flags` (`has_allow | (allow << 1) | (deny << 9)`).
+  ; Checks `mod_mask` against packed `cap_flags` (`has_allow | (allow << 1) | (deny << 17)`).
   (fn check_caps_mask
     (params (val cap_flags i64) (val mod_mask i64))
     (eff)
-    (req (and (ge cap_flags 0) (ge mod_mask 0) (le mod_mask CAP_MASK_8)))
-    (ens (and (ge result 0) (le result CAP_MASK_8)))
+    (req (and (ge cap_flags 0) (ge mod_mask 0) (le mod_mask CAP_MASK_16)))
+    (ens (and (ge result 0) (le result CAP_MASK_16)))
     (ret i64)
     (body
       (let has_allow (band cap_flags 1))
-      (let allow_bits (band (shr_u cap_flags 1) CAP_MASK_8))
-      (let deny_bits (band (shr_u cap_flags 9) CAP_MASK_8))
+      (let allow_bits (band (shr_u cap_flags 1) CAP_MASK_16))
+      (let deny_bits (band (shr_u cap_flags 17) CAP_MASK_16))
       (let denied (band mod_mask deny_bits))
       (let_mut not_allowed 0)
       (if (ne has_allow 0)
-        (then (set not_allowed (band mod_mask (bxor CAP_MASK_8 allow_bits)))))
-      (let combined (band (bor denied not_allowed) CAP_MASK_8))
-      (if (or (lt combined 0) (gt combined CAP_MASK_8)) (then (ret CAP_MASK_8)))
+        (then (set not_allowed (band mod_mask (bxor CAP_MASK_16 allow_bits)))))
+      (let combined (band (bor denied not_allowed) CAP_MASK_16))
+      (if (or (lt combined 0) (gt combined CAP_MASK_16)) (then (ret CAP_MASK_16)))
       (ret combined)))
 
   ; Compares `a[sa..ea]` against `b[sb..eb]`.
@@ -348,9 +345,9 @@
 
       ; Gate 3: Capability boundary confinement
       (let eff_caps (load policy_res 2))
-      (let raw_mod_eff (band (load chk_hdr 4) CAP_MASK_8))
+      (let raw_mod_eff (band (load chk_hdr 4) CAP_MASK_16))
       (let_mut safe_eff raw_mod_eff)
-      (if (or (lt safe_eff 0) (gt safe_eff CAP_MASK_8)) (then (set safe_eff 0)))
+      (if (or (lt safe_eff 0) (gt safe_eff CAP_MASK_16)) (then (set safe_eff 0)))
       (let mod_cap_mask (call map_checker_eff_mask safe_eff))
       (let_mut safe_flags eff_caps)
       (if (lt safe_flags 0) (then (set safe_flags 0)))
@@ -651,12 +648,18 @@
         (then (set pos (call append_str tmp pos "  // capability: linear-memory arena allocation enabled\n"))))
       (if (ne (band eff_allow 16) 0)
         (then
-          (set pos (call append_str tmp pos "  // capability: WASI 0.3 structured async enabled\n"))
+          (set pos (call append_str tmp pos "  // capability: WASI 0.3 structured async & stream<list<u8>> ABI enabled\n"))
           (set pos (call append_str tmp pos "  import async-sleep-ms: func(ms: s64);\n"))
-          (set pos (call append_str tmp pos "  import async-yield: func();\n"))))
+          (set pos (call append_str tmp pos "  import async-yield: func();\n"))
+          (set pos (call append_str tmp pos "  import chan-new: func(cap: s64) -> s64;\n"))
+          (set pos (call append_str tmp pos "  import chan-send: func(ch: s64, chunk: list<u8>) -> bool;\n"))
+          (set pos (call append_str tmp pos "  import chan-recv: func(ch: s64) -> list<u8>;\n"))
+          (set pos (call append_str tmp pos "  import chan-close: func(ch: s64);\n"))
+          (set pos (call append_str tmp pos "  import chan-len: func(ch: s64) -> s64;\n"))
+          (set pos (call append_str tmp pos "  import chan-is-closed: func(ch: s64) -> bool;\n"))))
       (ret pos)))
 
-  ; Appends Tier 2 host capability imports (`fs`, `http`, `db`) to `tmp`.
+  ; Appends Tier 2 host capability imports (`fs`, `http`, `db`, `net`) to `tmp`.
   (fn append_wit_host_caps
     (params (mut tmp bytes) (val pos_in i64) (val eff_allow i64))
     (eff)
@@ -685,6 +688,13 @@
           (set pos (call append_str tmp pos "  import db-get: func(key: list<u8>) -> list<u8>;\n"))
           (set pos (call append_str tmp pos "  import db-put: func(key: list<u8>, value: list<u8>) -> bool;\n"))
           (set pos (call append_str tmp pos "  import db-delete: func(key: list<u8>) -> bool;\n"))))
+      (if (ne (band eff_allow 256) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: virtualized sockets (net) enabled\n"))
+          (set pos (call append_str tmp pos "  import net-connect: func(addr: list<u8>) -> s64;\n"))
+          (set pos (call append_str tmp pos "  import net-send: func(sock: s64, data: list<u8>) -> bool;\n"))
+          (set pos (call append_str tmp pos "  import net-recv: func(sock: s64) -> list<u8>;\n"))
+          (set pos (call append_str tmp pos "  import net-close: func(sock: s64);\n"))))
       (ret pos)))
 
   ; Emits a complete WebAssembly Component Model `.wit` world from `(spec_src, spec_buf)`.
@@ -740,11 +750,11 @@
         (else (set pos (call append_wit_ident tmp pos spec_src ns_s ns_e))))
       (set pos (call append_str tmp pos " {\n"))
 
-      ; Allowed capabilities not denied (in Effect enum order: Io=2, Clock=4, Rng=8, Alloc=1, Async=16, Fs=32, Http=64, Db=128)
+      ; Allowed capabilities not denied (in Effect enum order: Io=2, Clock=4, Rng=8, Alloc=1, Async=16, Fs=32, Http=64, Db=128, Net=256)
       (let cap_flags (load spec_buf 4))
-      (let allow_bits (band (shr_u cap_flags 1) CAP_MASK_8))
-      (let deny_bits (band (shr_u cap_flags 9) CAP_MASK_8))
-      (let eff_allow (band allow_bits (bxor CAP_MASK_8 deny_bits)))
+      (let allow_bits (band (shr_u cap_flags 1) CAP_MASK_16))
+      (let deny_bits (band (shr_u cap_flags 17) CAP_MASK_16))
+      (let eff_allow (band allow_bits (bxor CAP_MASK_16 deny_bits)))
       (set pos (call append_wit_core_caps tmp pos eff_allow))
       (set pos (call append_wit_host_caps tmp pos eff_allow))
 

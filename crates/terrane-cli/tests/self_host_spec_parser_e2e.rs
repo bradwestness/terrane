@@ -44,8 +44,8 @@ fn collect_trn_md_specs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn effects_to_mask(effs: &BTreeSet<Effect>) -> u8 {
-    let mut mask = 0u8;
+fn effects_to_mask(effs: &BTreeSet<Effect>) -> u16 {
+    let mut mask = 0u16;
     for e in effs {
         mask |= match e {
             Effect::Alloc => 1,
@@ -56,6 +56,7 @@ fn effects_to_mask(effs: &BTreeSet<Effect>) -> u8 {
             Effect::Fs => 32,
             Effect::Http => 64,
             Effect::Db => 128,
+            Effect::Net => 256,
         };
     }
     mask

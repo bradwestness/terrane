@@ -49,7 +49,7 @@ pub struct SelfHostSpecDep {
     /// Optional `blake3:` hex prefix.
     pub hash: Option<String>,
     /// Optional capability allow bitmask (`None` if unconstrained).
-    pub allow_mask: Option<u8>,
+    pub allow_mask: Option<u16>,
 }
 
 /// Parsed Mermaid `stateDiagram-v2` transition from `compiler/spec_parser.wasm`.
@@ -71,7 +71,7 @@ pub struct SelfHostTopologyEdge {
     /// Resolved target namespace or node identifier.
     pub to: String,
     /// Optional 6-bit capability bitmask from `|...|` edge label (`None` if unlabeled).
-    pub allow_mask: Option<u8>,
+    pub allow_mask: Option<u16>,
 }
 
 /// Complete structured parse output returned by `compiler/spec_parser.wasm`.
@@ -83,10 +83,10 @@ pub struct SelfHostSpecOutput {
     pub doc: Option<String>,
     /// Whether `Only:` or `Allow:` was declared.
     pub has_allowlist: bool,
-    /// Allowed capability bitmask (`1=alloc, 2=io, 4=clock, 8=rng, 16=net, 32=fs`).
-    pub allow_mask: u8,
-    /// Denied capability bitmask (`1=alloc, 2=io, 4=clock, 8=rng, 16=net, 32=fs`).
-    pub deny_mask: u8,
+    /// Allowed capability bitmask (`1=alloc, 2=io, 4=clock, 8=rng, 16=async, 32=fs, 64=http, 128=db, 256=net`).
+    pub allow_mask: u16,
+    /// Denied capability bitmask (`1=alloc, 2=io, 4=clock, 8=rng, 16=async, 32=fs, 64=http, 128=db, 256=net`).
+    pub deny_mask: u16,
     /// Optional `Wasm size` limit in bytes.
     pub max_wasm_bytes: Option<usize>,
     /// Optional `Memory` / `Arena` limit in bytes.
@@ -189,8 +189,8 @@ pub fn parse_markdown_spec_with_wasm(
     let name = slice_str(src, words[2], words[3])?;
     let cap_flags = u64::try_from(words[4]).unwrap_or(0);
     let has_allowlist = (cap_flags & 1) != 0;
-    let allow_mask = u8::try_from((cap_flags >> 1) & 0xFF).unwrap_or(0);
-    let deny_mask = u8::try_from((cap_flags >> 9) & 0xFF).unwrap_or(0);
+    let allow_mask = u16::try_from((cap_flags >> 1) & 0xFFFF).unwrap_or(0);
+    let deny_mask = u16::try_from((cap_flags >> 17) & 0xFFFF).unwrap_or(0);
     let max_wasm_bytes = (words[5] >= 0).then(|| usize::try_from(words[5]).unwrap_or(0));
     let max_arena_bytes = (words[6] >= 0).then(|| u32::try_from(words[6]).unwrap_or(0));
     let max_fuel = (words[7] >= 0).then(|| u64::try_from(words[7]).unwrap_or(0));

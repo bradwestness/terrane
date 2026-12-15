@@ -120,4 +120,28 @@ pub struct TypedRunResult {
     /// Final deterministic virtual database snapshot after execution.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub db_entries: std::collections::BTreeMap<String, Vec<u8>>,
+    /// Number of successful `chan.send` stream pushes executed.
+    #[serde(default)]
+    pub chan_sends: u64,
+    /// Number of successful `chan.recv` stream pops executed.
+    #[serde(default)]
+    pub chan_recvs: u64,
+    /// Number of backpressure/closed/oversized rejections on `chan.send`.
+    #[serde(default)]
+    pub chan_backpressure: u64,
+    /// Number of successful `net.connect` calls executed.
+    #[serde(default)]
+    pub net_connects: u64,
+    /// Number of delivered `net.send` frames.
+    #[serde(default)]
+    pub net_sends: u64,
+    /// Number of received `net.recv` frames.
+    #[serde(default)]
+    pub net_recvs: u64,
+    /// Number of `net.send` frames dropped by deterministic DST fault injection.
+    #[serde(default)]
+    pub net_drops: u64,
+    /// Number of `SimNet` calls blocked by address confinement or offline mode.
+    #[serde(default)]
+    pub net_blocked: u64,
 }

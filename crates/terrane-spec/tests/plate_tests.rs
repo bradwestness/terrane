@@ -40,13 +40,15 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
             "std/io",
             "std/time",
             "std/rand",
+            "std/async",
             "std/fs",
             "std/http",
             "std/db",
+            "std/net",
             "std/sim"
         ]
     );
-    assert_eq!(plate1.members.len(), 18);
+    assert_eq!(plate1.members.len(), 20);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -57,8 +59,8 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 18);
-    assert!(report.policies_loaded >= 9);
+    assert_eq!(report.specs_checked, 20);
+    assert!(report.policies_loaded >= 11);
 }
 
 #[test]
@@ -952,5 +954,227 @@ fn links_and_executes_std_db_with_virtual_simdb_prefix_confinement_cas_and_atten
         &module,
         &cfg,
         "std/db",
+    );
+}
+
+#[test]
+fn links_and_executes_std_async_stream_with_backpressure_pipe_and_wit() {
+    let cfg = repo_verify_cfg();
+    let spec_text = "# stream_pipeline\n\
+         ## Permissions\n\
+         - Only: alloc, async\n\
+         ## Dependencies\n\
+         - `std` (allow: alloc, async)\n\
+         ## Functions\n\
+         ### `pump_bounded(first: bytes, second: bytes, third: bytes) -> bytes`\n\
+         #### Contracts\n\
+         - Returns `len(result) >= 0`\n";
+    let spec = parse_spec(spec_text).expect("parse spec");
+    let wit = terrane_spec::export_wit(&spec);
+    assert!(wit.contains("WASI 0.3 structured async & stream<list<u8>> ABI enabled"));
+    assert!(wit.contains("import chan-new: func(cap: s64) -> s64;"));
+    assert!(wit.contains("import chan-send: func(ch: s64, chunk: list<u8>) -> bool;"));
+    assert!(wit.contains("import chan-recv: func(ch: s64) -> list<u8>;"));
+
+    let module = parse_module(
+        "(module stream_pipeline
+           (fn pump_bounded
+             (params (ref first bytes) (ref second bytes) (ref third bytes))
+             (eff alloc async)
+             (ens (ge (len result) 0))
+             (ret bytes)
+             (body
+               (let src (call std/async/stream::open 2))
+               (let dst (call std/async/stream::open 2))
+               (let _s1 (call std/async/stream::send src first))
+               (let _s2 (call std/async/stream::send src second))
+               ; 3rd send into cap=2 channel hits backpressure and returns false!
+               (let _bp (call std/async/stream::send_with_backpressure src third 2 5))
+               (do (call std/async/stream::close src))
+               (let moved (call std/async/stream::pipe_n src dst 4))
+               (if (or (ne moved 2) (not (call std/async/stream::is_drained src)))
+                 (then (ret \"bad-pipe\")))
+               (let _head (call std/async/stream::recv dst))
+               (ret (call std/async/stream::recv dst)))))",
+    )
+    .expect("parse module");
+
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    assert!(report.passed, "stream_pipeline verify failed: {report:#?}");
+
+    let linked = resolve_and_link(&spec, &module, &cfg.plate_search_roots).expect("link");
+    let wasm = emit_wasm(&linked.module).expect("emit wasm");
+    let run = terrane_wasm::run_wasm_typed(
+        &wasm,
+        &linked.module,
+        "pump_bounded",
+        &[
+            terrane_wasm::TypedVal::Bytes(b"chunk-1".to_vec()),
+            terrane_wasm::TypedVal::Bytes(b"chunk-2".to_vec()),
+            terrane_wasm::TypedVal::Bytes(b"chunk-3-dropped".to_vec()),
+        ],
+        &RunConfig::default(),
+    )
+    .expect("run pump_bounded");
+    assert_eq!(
+        run.return_val,
+        terrane_wasm::TypedVal::Bytes(b"chunk-2".to_vec())
+    );
+    assert_eq!(run.chan_sends, 4);
+    assert_eq!(run.chan_recvs, 4);
+    assert_eq!(run.chan_backpressure, 2);
+
+    assert_attenuation_blocks(
+        "# no_async_stream\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Functions\n### `pump_bounded(first: bytes, second: bytes, third: bytes) -> bytes`\n",
+        &module,
+        &cfg,
+        "std/async",
+    );
+}
+
+fn build_rpc_client_fixture(
+    cfg: &VerifyConfig,
+) -> (terrane_ir::Module, terrane_ir::Module, Vec<u8>, RunConfig) {
+    let spec_text = "# rpc_client\n\
+         ## Permissions\n\
+         - Only: alloc, async, net\n\
+         ## Dependencies\n\
+         - `std` (allow: alloc, async, net)\n\
+         ## Functions\n\
+         ### `ping_retry(addr: bytes, payload: bytes) -> bytes`\n\
+         #### Contracts\n\
+         - Returns `len(result) >= 0`\n\
+         ### `fastest_peer(a: bytes, b: bytes) -> int`\n";
+    let spec = parse_spec(spec_text).expect("parse spec");
+    let wit = terrane_spec::export_wit(&spec);
+    assert!(wit.contains("import net-connect: func(addr: list<u8>) -> s64;"));
+    assert!(wit.contains("import net-send: func(sock: s64, data: list<u8>) -> bool;"));
+    assert!(wit.contains("import net-recv: func(sock: s64) -> list<u8>;"));
+
+    let module = parse_module(
+        "(module rpc_client
+           (fn ping_retry
+             (params (ref addr bytes) (ref payload bytes))
+             (eff alloc async net)
+             (ens (ge (len result) 0))
+             (ret bytes)
+             (body
+               (let sock (call std/net/socket::connect addr))
+               (if (lt sock 0)
+                 (then (ret \"blocked\")))
+               (if (not (call std/net/socket::send_with_retry sock payload 3 10))
+                 (then
+                   (do (call std/net/socket::close sock))
+                   (ret \"dropped\")))
+               (let reply (call std/net/socket::recv sock))
+               (do (call std/net/socket::close sock))
+               (ret reply)))
+           (fn fastest_peer
+             (params (ref a bytes) (ref b bytes))
+             (eff async net)
+             (ret i64)
+             (body
+               (ret (call std/net/socket::race_connect a b)))))",
+    )
+    .expect("parse module");
+
+    let report = verify_module_against_spec(&spec, &module, cfg);
+    assert!(report.passed, "rpc_client verify failed: {report:#?}");
+
+    let linked = resolve_and_link(&spec, &module, &cfg.plate_search_roots).expect("link");
+    let wasm = emit_wasm(&linked.module).expect("emit wasm");
+
+    let mut run_cfg = RunConfig::default();
+    run_cfg
+        .net_allowed_addrs
+        .insert("rpc.internal:9000".to_owned());
+    run_cfg
+        .net_allowed_addrs
+        .insert("fast.internal:9000".to_owned());
+    run_cfg.net_peers.insert(
+        "rpc.internal:9000".to_owned(),
+        terrane_wasm::SimNetPeer::with_replies(vec![b"PONG-OK".to_vec()]).with_latency(80),
+    );
+    run_cfg.net_peers.insert(
+        "fast.internal:9000".to_owned(),
+        terrane_wasm::SimNetPeer::echo().with_latency(10),
+    );
+    (module, linked.module, wasm, run_cfg)
+}
+
+#[test]
+fn links_and_executes_std_net_with_simnet_drops_racing_confinement_and_attenuation() {
+    let cfg = repo_verify_cfg();
+    let (module, linked_mod, wasm, run_cfg) = build_rpc_client_fixture(&cfg);
+
+    let ping_args = [
+        terrane_wasm::TypedVal::Bytes(b"rpc.internal:9000".to_vec()),
+        terrane_wasm::TypedVal::Bytes(b"PING".to_vec()),
+    ];
+    let ok_run =
+        terrane_wasm::run_wasm_typed(&wasm, &linked_mod, "ping_retry", &ping_args, &run_cfg)
+            .expect("run ping_retry");
+    assert_eq!(
+        ok_run.return_val,
+        terrane_wasm::TypedVal::Bytes(b"PONG-OK".to_vec())
+    );
+    assert_eq!(ok_run.net_connects, 1);
+    assert_eq!(ok_run.net_sends, 1);
+    assert_eq!(ok_run.net_recvs, 1);
+
+    // Structured async racing connects to both peers and returns the lower-latency handle.
+    let race_run = terrane_wasm::run_wasm_typed(
+        &wasm,
+        &linked_mod,
+        "fastest_peer",
+        &[
+            terrane_wasm::TypedVal::Bytes(b"rpc.internal:9000".to_vec()),
+            terrane_wasm::TypedVal::Bytes(b"fast.internal:9000".to_vec()),
+        ],
+        &run_cfg,
+    )
+    .expect("run race_connect");
+    assert!(matches!(race_run.return_val, terrane_wasm::TypedVal::I64(h) if h >= 0));
+    assert_eq!(race_run.net_connects, 2);
+
+    // Allowlist confinement blocks unlisted peer address.
+    let blocked = terrane_wasm::run_wasm_typed(
+        &wasm,
+        &linked_mod,
+        "ping_retry",
+        &[
+            terrane_wasm::TypedVal::Bytes(b"evil.invalid:443".to_vec()),
+            terrane_wasm::TypedVal::Bytes(b"PING".to_vec()),
+        ],
+        &run_cfg,
+    )
+    .expect("run blocked");
+    assert_eq!(
+        blocked.return_val,
+        terrane_wasm::TypedVal::Bytes(b"blocked".to_vec())
+    );
+    assert_eq!(blocked.net_blocked, 1);
+
+    // Deterministic packet drop fault (`drop_every = 1`) exhausts retries cleanly.
+    let mut drop_cfg = run_cfg;
+    drop_cfg.net_peers.insert(
+        "rpc.internal:9000".to_owned(),
+        terrane_wasm::SimNetPeer::echo().with_drop_every(1),
+    );
+    let dropped =
+        terrane_wasm::run_wasm_typed(&wasm, &linked_mod, "ping_retry", &ping_args, &drop_cfg)
+            .expect("run drop");
+    assert_eq!(
+        dropped.return_val,
+        terrane_wasm::TypedVal::Bytes(b"dropped".to_vec())
+    );
+    assert_eq!(dropped.net_drops, 3);
+
+    // Static capability attenuation blocks std/net under allow: alloc.
+    assert_attenuation_blocks(
+        "# no_net_client\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Functions\n### `ping_retry(addr: bytes, payload: bytes) -> bytes`\n",
+        &module,
+        &cfg,
+        "std/net",
     );
 }

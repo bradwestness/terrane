@@ -1,0 +1,102 @@
+; Tier 2 standard library (`std/async/stream`): bounded backpressured async channel/stream
+; primitives backed by deterministic `SimChan` (`env.chan.*`) and WASI 0.3 `stream<list<u8>>`.
+(module std/async/stream
+  ; Allocates a bounded FIFO byte-chunk stream channel with capacity `1 <= cap <= 1024`.
+  (fn open
+    (params (val cap i64))
+    (eff async)
+    (req (and (ge cap 1) (le cap 1024)))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (ret (host chan.new cap))))
+
+  ; Attempts to push `chunk` into `ch`, returning false on backpressure or closed handle.
+  (fn send
+    (params (val ch i64) (ref chunk bytes))
+    (eff async)
+    (ret bool)
+    (body
+      (ret (host chan.send ch chunk))))
+
+  ; Pops the next FIFO byte chunk from `ch` (empty slice if empty or invalid).
+  (fn recv
+    (params (val ch i64))
+    (eff async)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (ret (host chan.recv ch))))
+
+  ; Half-closes `ch` so future sends fail while buffered chunks can still drain.
+  (fn close
+    (params (val ch i64))
+    (eff async)
+    (ret unit)
+    (body
+      (do (host chan.close ch))
+      (ret unit)))
+
+  ; Returns the current buffered chunk count in `ch`.
+  (fn buffered
+    (params (val ch i64))
+    (eff async)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (ret (host chan.len ch))))
+
+  ; Returns true iff `ch` is closed or invalid.
+  (fn is_closed
+    (params (val ch i64))
+    (eff async)
+    (ret bool)
+    (body
+      (ret (host chan.is_closed ch))))
+
+  ; Returns true iff `ch` is closed and has zero buffered chunks left.
+  (fn is_drained
+    (params (val ch i64))
+    (eff async)
+    (ret bool)
+    (body
+      (ret (and (host chan.is_closed ch) (eq (host chan.len ch) 0)))))
+
+  ; Retries sending `chunk` on backpressure up to `max_retries` times with virtual sleep backoff.
+  (fn send_with_backpressure
+    (params (val ch i64) (ref chunk bytes) (val max_retries i64) (val wait_ms i64))
+    (eff async)
+    (req (and (ge max_retries 1) (le max_retries 8) (ge wait_ms 0) (le wait_ms 10000)))
+    (ret bool)
+    (body
+      (if (host chan.send ch chunk)
+        (then (ret true)))
+      (let_mut attempt 1)
+      (while
+        (inv (and (ge attempt 1) (le attempt max_retries)))
+        (and (lt attempt max_retries) (not (host chan.is_closed ch)))
+        (do (host async.sleep_ms wait_ms))
+        (if (host chan.send ch chunk)
+          (then (ret true)))
+        (set attempt (add attempt 1)))
+      (ret false)))
+
+  ; Pumps up to `max_items` buffered chunks from `src` to `dst`, stopping on empty or backpressure.
+  (fn pipe_n
+    (params (val src i64) (val dst i64) (val max_items i64))
+    (eff async)
+    (req (and (ge max_items 0) (le max_items 1024)))
+    (ens (and (ge result 0) (le result max_items)))
+    (ret i64)
+    (body
+      (let_mut moved 0)
+      (while
+        (inv (and (ge moved 0) (le moved max_items)))
+        (and (lt moved max_items)
+             (and (gt (host chan.len src) 0)
+                  (not (host chan.is_closed dst))))
+        (let chunk (host chan.recv src))
+        (if (not (host chan.send dst chunk))
+          (then (break)))
+        (set moved (add moved 1)))
+      (ret moved))))

@@ -12,14 +12,14 @@ pub struct SelfHostPolicyResult {
     pub violation_mask: u64,
     /// Exact number of policy violations (matches Stage-0 Rust `violations.len()`).
     pub violation_count: usize,
-    /// Tightened `cap_flags` word (`has_allowlist | (allow << 1) | (deny << 9)`).
+    /// Tightened `cap_flags` word (`has_allowlist | (allow << 1) | (deny << 17)`).
     pub effective_cap_flags: i64,
     /// Whether the tightened effective policy has an explicit allowlist.
     pub effective_has_allowlist: bool,
     /// Tightened effective allowed capability bitmask.
-    pub effective_allow_mask: u8,
+    pub effective_allow_mask: u16,
     /// Tightened effective denied capability bitmask.
-    pub effective_deny_mask: u8,
+    pub effective_deny_mask: u16,
     /// Tightened `max_wasm_bytes` ceiling (`None` if unset).
     pub effective_max_wasm_bytes: Option<usize>,
     /// Tightened `max_arena_bytes` ceiling (`None` if unset).
@@ -27,7 +27,7 @@ pub struct SelfHostPolicyResult {
     /// Tightened `max_fuel` ceiling (`None` if unset).
     pub effective_max_fuel: Option<u64>,
     /// Bitmask of child capabilities that violated the ancestor policy.
-    pub offending_cap_mask: u8,
+    pub offending_cap_mask: u16,
     /// Bitmask of budget fields (`1=wasm, 2=arena, 4=fuel`) that exceeded ancestor ceilings.
     pub offending_budget_mask: u8,
     /// Exact Wasm instruction fuel consumed.
@@ -44,11 +44,11 @@ pub struct SelfHostTreeShakeOutput {
     /// First dependency function ID violating capability attenuation (`None` on OK).
     pub violating_fn: Option<usize>,
     /// Bitmask of forbidden capabilities on `violating_fn`.
-    pub disallowed_cap_mask: u8,
+    pub disallowed_cap_mask: u16,
     /// Reachability flag per function (`0..fn_count`).
     pub reachable: Vec<bool>,
-    /// Tightest propagated 8-bit capability allow mask per function (`0..fn_count`).
-    pub effective_allow: Vec<u8>,
+    /// Tightest propagated 16-bit capability allow mask per function (`0..fn_count`).
+    pub effective_allow: Vec<u16>,
     /// Exact Wasm instruction fuel consumed.
     pub fuel_consumed: u64,
 }
@@ -58,8 +58,8 @@ pub struct SelfHostTreeShakeOutput {
 pub fn check_module_caps_with_wasm(
     plate_linker_wasm: &[u8],
     cap_flags: i64,
-    module_eff_mask: u8,
-) -> Result<u8, RuntimeError> {
+    module_eff_mask: u16,
+) -> Result<u16, RuntimeError> {
     let run = run_wasm(
         plate_linker_wasm,
         "check_module_caps",
@@ -69,7 +69,7 @@ pub fn check_module_caps_with_wasm(
     let val = run
         .return_value
         .as_deref()
-        .and_then(|s| s.parse::<u8>().ok())
+        .and_then(|s| s.parse::<u16>().ok())
         .ok_or_else(|| RuntimeError::Wasmtime("invalid check_module_caps return".to_owned()))?;
     Ok(val)
 }
@@ -104,12 +104,12 @@ pub fn apply_policy_ceiling_with_wasm(
         violation_count: usize::try_from(words[1]).unwrap_or(0),
         effective_cap_flags: eff_flags,
         effective_has_allowlist: (eff_u64 & 1) != 0,
-        effective_allow_mask: u8::try_from((eff_u64 >> 1) & 0xFF).unwrap_or(0),
-        effective_deny_mask: u8::try_from((eff_u64 >> 9) & 0xFF).unwrap_or(0),
+        effective_allow_mask: u16::try_from((eff_u64 >> 1) & 0xFFFF).unwrap_or(0),
+        effective_deny_mask: u16::try_from((eff_u64 >> 17) & 0xFFFF).unwrap_or(0),
         effective_max_wasm_bytes: (words[3] >= 0).then(|| usize::try_from(words[3]).unwrap_or(0)),
         effective_max_arena_bytes: (words[4] >= 0).then(|| u32::try_from(words[4]).unwrap_or(0)),
         effective_max_fuel: (words[5] >= 0).then(|| u64::try_from(words[5]).unwrap_or(0)),
-        offending_cap_mask: u8::try_from(words[6]).unwrap_or(0),
+        offending_cap_mask: u16::try_from(words[6]).unwrap_or(0),
         offending_budget_mask: u8::try_from(words[7]).unwrap_or(0),
         fuel_consumed: run.fuel_consumed,
     })
@@ -150,8 +150,8 @@ pub fn tree_shake_graph_with_wasm(
     plate_linker_wasm: &[u8],
     fn_count: usize,
     local_count: usize,
-    fn_effs: &[u8],
-    edges: &[(usize, usize, Option<u8>)],
+    fn_effs: &[u16],
+    edges: &[(usize, usize, Option<u16>)],
 ) -> Result<SelfHostTreeShakeOutput, RuntimeError> {
     let fc = i64::try_from(fn_count)
         .map_err(|_| RuntimeError::Wasmtime("fn_count exceeds i64".to_owned()))?;
@@ -191,13 +191,13 @@ pub fn tree_shake_graph_with_wasm(
     let reachable = words[4..4 + fn_count].iter().map(|&w| w != 0).collect();
     let effective_allow = words[4 + fn_count..expected_len]
         .iter()
-        .map(|&w| u8::try_from(w).unwrap_or(0))
+        .map(|&w| u16::try_from(w).unwrap_or(0))
         .collect();
     Ok(SelfHostTreeShakeOutput {
         status: words[0],
         reachable_dep_count: usize::try_from(words[1]).unwrap_or(0),
         violating_fn: (words[2] >= 0).then(|| usize::try_from(words[2]).unwrap_or(0)),
-        disallowed_cap_mask: u8::try_from(words[3]).unwrap_or(0),
+        disallowed_cap_mask: u16::try_from(words[3]).unwrap_or(0),
         reachable,
         effective_allow,
         fuel_consumed: run.fuel_consumed,

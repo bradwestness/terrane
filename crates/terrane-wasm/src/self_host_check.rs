@@ -344,6 +344,9 @@ fn decode_effect_mask(mask: i64) -> Vec<String> {
     if (mask & 128) != 0 {
         out.push("db".to_owned());
     }
+    if (mask & 256) != 0 {
+        out.push("net".to_owned());
+    }
     out
 }
 

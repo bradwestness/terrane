@@ -67,6 +67,61 @@ impl SimHttpResponse {
     }
 }
 
+/// Deterministic mock TCP/UDP peer endpoint configured for `SimNet` (`Effect::Net`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimNetPeer {
+    /// Ordered scripted replies enqueued into the socket inbox on each delivered `net.send`.
+    #[serde(default)]
+    pub replies: Vec<Vec<u8>>,
+    /// Virtual latency in milliseconds added to the sandbox clock on connect/send.
+    #[serde(default)]
+    pub latency_ms: i64,
+    /// When `true` and `replies` are exhausted, echoes sent frames back into the socket inbox.
+    #[serde(default)]
+    pub echo: bool,
+    /// Deterministic DST packet-drop interval (`N > 0` drops every `N`-th `net.send` attempt).
+    #[serde(default)]
+    pub drop_every: u64,
+}
+
+impl SimNetPeer {
+    /// Creates an echo peer with zero latency and zero packet drops.
+    #[must_use]
+    pub const fn echo() -> Self {
+        Self {
+            replies: Vec::new(),
+            latency_ms: 0,
+            echo: true,
+            drop_every: 0,
+        }
+    }
+
+    /// Creates a peer with scripted ordered replies.
+    #[must_use]
+    pub const fn with_replies(replies: Vec<Vec<u8>>) -> Self {
+        Self {
+            replies,
+            latency_ms: 0,
+            echo: false,
+            drop_every: 0,
+        }
+    }
+
+    /// Sets deterministic virtual latency (in ms) for connect and send operations.
+    #[must_use]
+    pub const fn with_latency(mut self, latency_ms: i64) -> Self {
+        self.latency_ms = latency_ms;
+        self
+    }
+
+    /// Configures deterministic packet-drop fault injection (drops every `n`-th send attempt).
+    #[must_use]
+    pub const fn with_drop_every(mut self, n: u64) -> Self {
+        self.drop_every = n;
+        self
+    }
+}
+
 /// Configuration for deterministic Wasm execution and capability sandboxing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(clippy::struct_excessive_bools)]
@@ -120,6 +175,22 @@ pub struct RunConfig {
     /// Maximum byte size permitted for any single `db.put` value.
     #[serde(default = "default_max_payload_bytes")]
     pub db_max_value_bytes: usize,
+    /// Maximum byte size permitted for any single `chan.send` stream chunk.
+    #[serde(default = "default_max_payload_bytes")]
+    pub chan_max_chunk_bytes: usize,
+    /// Deterministic mock network peers keyed by `"host:port"` for `Effect::Net`.
+    #[serde(default)]
+    pub net_peers: BTreeMap<String, SimNetPeer>,
+    /// Optional scoped network address allowlist (`"host:port"` or `"host"`).
+    /// When non-empty, `net.connect` rejects unlisted addresses with `-1`.
+    #[serde(default)]
+    pub net_allowed_addrs: BTreeSet<String>,
+    /// DST fault injection: when `true`, all `SimNet` operations fail deterministically.
+    #[serde(default)]
+    pub net_offline: bool,
+    /// Maximum byte size permitted for any single `net.send` frame.
+    #[serde(default = "default_max_payload_bytes")]
+    pub net_max_frame_bytes: usize,
 }
 
 const fn default_max_payload_bytes() -> usize {
@@ -146,6 +217,11 @@ impl Default for RunConfig {
             db_read_only: false,
             db_offline: false,
             db_max_value_bytes: default_max_payload_bytes(),
+            chan_max_chunk_bytes: default_max_payload_bytes(),
+            net_peers: BTreeMap::new(),
+            net_allowed_addrs: BTreeSet::new(),
+            net_offline: false,
+            net_max_frame_bytes: default_max_payload_bytes(),
         }
     }
 }
@@ -199,4 +275,28 @@ pub struct RunResult {
     /// Final deterministic virtual database snapshot after execution.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub db_entries: BTreeMap<String, Vec<u8>>,
+    /// Number of successful `chan.send` stream pushes executed.
+    #[serde(default)]
+    pub chan_sends: u64,
+    /// Number of successful `chan.recv` stream pops executed.
+    #[serde(default)]
+    pub chan_recvs: u64,
+    /// Number of backpressure/closed/oversized rejections on `chan.send`.
+    #[serde(default)]
+    pub chan_backpressure: u64,
+    /// Number of successful `net.connect` calls executed.
+    #[serde(default)]
+    pub net_connects: u64,
+    /// Number of delivered `net.send` frames.
+    #[serde(default)]
+    pub net_sends: u64,
+    /// Number of received `net.recv` frames.
+    #[serde(default)]
+    pub net_recvs: u64,
+    /// Number of `net.send` frames dropped by deterministic DST fault injection.
+    #[serde(default)]
+    pub net_drops: u64,
+    /// Number of `SimNet` calls blocked by address confinement, invalid address, or offline mode.
+    #[serde(default)]
+    pub net_blocked: u64,
 }

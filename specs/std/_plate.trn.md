@@ -3,12 +3,12 @@
 Terrane standard library meta-plate bundling:
 - Pure zero-allocation primitives (`std/core`: `Only: none`)
 - Growable arena containers & codecs (`std/alloc`: `Only: alloc`)
-- Virtualized host & simulation plates (`std/io`, `std/time`, `std/rand`, `std/fs`, `std/http`, `std/db`, `std/sim`)
+- Virtualized host, stream & simulation plates (`std/io`, `std/time`, `std/rand`, `std/async`, `std/fs`, `std/http`, `std/db`, `std/net`, `std/sim`)
 
 Consumers attenuate capabilities via `allow: ...` (e.g. `- std (allow: none)` exposes only `std/core`).
 
 ## Permissions
-- Only: `alloc, io, clock, rng, async, fs, http, db`
+- Only: `alloc, io, clock, rng, async, fs, http, db, net`
 
 ## Includes
 - `std/core`
@@ -16,7 +16,9 @@ Consumers attenuate capabilities via `allow: ...` (e.g. `- std (allow: none)` ex
 - `std/io`
 - `std/time`
 - `std/rand`
+- `std/async`
 - `std/fs`
 - `std/http`
 - `std/db`
+- `std/net`
 - `std/sim`

@@ -805,7 +805,9 @@
             (and (eq hlen 12) (eq hh 5215548067070484))
             (and (eq hlen 14) (eq hh 8488581980313712))
             (and (eq hlen 14) (eq hh 1839627564808509))
-            (and (eq hlen 11) (eq hh 1565104370295650)))
+            (and (eq hlen 11) (eq hh 1565104370295650))
+            (and (eq hlen 10) (eq hh 740256838602989))
+            (and (eq hlen 9) (eq hh 4051603880848718)))
             (then (ret 0)))
           (if (or
             (and (eq hlen 9) (eq hh 3674350325379528))
@@ -813,7 +815,10 @@
             (and (eq hlen 9) (eq hh 3674306156895383))
             (and (eq hlen 6) (eq hh 177395780320195))
             (and (eq hlen 6) (eq hh 177395780460104))
-            (and (eq hlen 9) (eq hh 8110018996129946)))
+            (and (eq hlen 9) (eq hh 8110018996129946))
+            (and (eq hlen 9) (eq hh 6675103734692535))
+            (and (eq hlen 14) (eq hh 6979577074317786))
+            (and (eq hlen 8) (eq hh 6494109454372098)))
             (then (ret 127)))
           (ret 126)))
       ; (race lhs rhs) -> type of lhs
@@ -1386,6 +1391,37 @@
             (then
               (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
               (let idx (load mod_info 2064))
+              (if (ge idx 0)
+                (then
+                  (set pos (call write_u8 out pos 16))
+                  (set pos (call write_uleb out pos idx))))
+              (ret pos)))
+          (let_mut ext_slot -1)
+          (let_mut ext_arity 1)
+          (if (and (eq hlen 8) (eq hh 8233067290363597)) (then (set ext_slot 2065)))
+          (if (and (eq hlen 9) (eq hh 6675103734692535))
+            (then
+              (set ext_slot 2066)
+              (set ext_arity 2)))
+          (if (and (eq hlen 9) (eq hh 6675103732443021)) (then (set ext_slot 2067)))
+          (if (and (eq hlen 10) (eq hh 740256838602989)) (then (set ext_slot 2068)))
+          (if (and (eq hlen 8) (eq hh 8233067290329266)) (then (set ext_slot 2069)))
+          (if (and (eq hlen 14) (eq hh 6979577074317786)) (then (set ext_slot 2070)))
+          (if (and (eq hlen 11) (eq hh 3003267331874012)) (then (set ext_slot 2071)))
+          (if (and (eq hlen 8) (eq hh 6494109454372098))
+            (then
+              (set ext_slot 2072)
+              (set ext_arity 2)))
+          (if (and (eq hlen 8) (eq hh 6494109452122584)) (then (set ext_slot 2073)))
+          (if (and (eq hlen 9) (eq hh 4051603880848718)) (then (set ext_slot 2074)))
+          (if (and (ge ext_slot 2065) (le ext_slot 2074))
+            (then
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
+              (if (and (eq ext_arity 2) (ge harg 0) (lt harg node_count))
+                (then
+                  (let harg2 (load ast (add 7 (mul harg 4))))
+                  (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg2 out pos))))
+              (let idx (load mod_info ext_slot))
               (if (ge idx 0)
                 (then
                   (set pos (call write_u8 out pos 16))
@@ -2399,6 +2435,16 @@
       (let_mut use_db_get 0)
       (let_mut use_db_put 0)
       (let_mut use_db_delete 0)
+      (let_mut use_chan_new 0)
+      (let_mut use_chan_send 0)
+      (let_mut use_chan_recv 0)
+      (let_mut use_chan_close 0)
+      (let_mut use_chan_len 0)
+      (let_mut use_chan_closed 0)
+      (let_mut use_net_conn 0)
+      (let_mut use_net_send 0)
+      (let_mut use_net_recv 0)
+      (let_mut use_net_close 0)
       (let_mut use_mem 0)
       (let_mut i 0)
       (while
@@ -2468,6 +2514,31 @@
               (then
                 (set use_db_delete 1)
                 (set use_mem 1)))
+            (if (and (eq length 8) (eq h 8233067290363597)) (then (set use_chan_new 1)))
+            (if (and (eq length 9) (eq h 6675103734692535))
+              (then
+                (set use_chan_send 1)
+                (set use_mem 1)))
+            (if (and (eq length 9) (eq h 6675103732443021))
+              (then
+                (set use_chan_recv 1)
+                (set use_mem 1)))
+            (if (and (eq length 10) (eq h 740256838602989)) (then (set use_chan_close 1)))
+            (if (and (eq length 8) (eq h 8233067290329266)) (then (set use_chan_len 1)))
+            (if (and (eq length 14) (eq h 6979577074317786)) (then (set use_chan_closed 1)))
+            (if (and (eq length 11) (eq h 3003267331874012))
+              (then
+                (set use_net_conn 1)
+                (set use_mem 1)))
+            (if (and (eq length 8) (eq h 6494109454372098))
+              (then
+                (set use_net_send 1)
+                (set use_mem 1)))
+            (if (and (eq length 8) (eq h 6494109452122584))
+              (then
+                (set use_net_recv 1)
+                (set use_mem 1)))
+            (if (and (eq length 9) (eq h 4051603880848718)) (then (set use_net_close 1)))
             (if (or
               (and (eq length 5) (eq h 207625044966224))
               (and (eq length 11) (eq h 2609150679696376))
@@ -2579,6 +2650,56 @@
           (store mod_info 2064 imp)
           (set imp (add imp 1)))
         (else (store mod_info 2064 -1)))
+      (if (eq use_chan_new 1)
+        (then
+          (store mod_info 2065 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2065 -1)))
+      (if (eq use_chan_send 1)
+        (then
+          (store mod_info 2066 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2066 -1)))
+      (if (eq use_chan_recv 1)
+        (then
+          (store mod_info 2067 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2067 -1)))
+      (if (eq use_chan_close 1)
+        (then
+          (store mod_info 2068 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2068 -1)))
+      (if (eq use_chan_len 1)
+        (then
+          (store mod_info 2069 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2069 -1)))
+      (if (eq use_chan_closed 1)
+        (then
+          (store mod_info 2070 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2070 -1)))
+      (if (eq use_net_conn 1)
+        (then
+          (store mod_info 2071 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2071 -1)))
+      (if (eq use_net_send 1)
+        (then
+          (store mod_info 2072 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2072 -1)))
+      (if (eq use_net_recv 1)
+        (then
+          (store mod_info 2073 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2073 -1)))
+      (if (eq use_net_close 1)
+        (then
+          (store mod_info 2074 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2074 -1)))
       (store mod_info 6 imp)
       (ret imp)))
 
@@ -2825,6 +2946,16 @@
       (if (ge (load mod_info 2062) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "db.get" 1 126 0 1 126))))
       (if (ge (load mod_info 2063) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "db.put" 2 126 126 1 127))))
       (if (ge (load mod_info 2064) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "db.delete" 1 126 0 1 127))))
+      (if (ge (load mod_info 2065) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "chan.new" 1 126 0 1 126))))
+      (if (ge (load mod_info 2066) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "chan.send" 2 126 126 1 127))))
+      (if (ge (load mod_info 2067) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "chan.recv" 1 126 0 1 126))))
+      (if (ge (load mod_info 2068) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "chan.close" 1 126 0 0 0))))
+      (if (ge (load mod_info 2069) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "chan.len" 1 126 0 1 126))))
+      (if (ge (load mod_info 2070) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "chan.is_closed" 1 126 0 1 127))))
+      (if (ge (load mod_info 2071) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.connect" 1 126 0 1 126))))
+      (if (ge (load mod_info 2072) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.send" 2 126 126 1 127))))
+      (if (ge (load mod_info 2073) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.recv" 1 126 0 1 126))))
+      (if (ge (load mod_info 2074) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.close" 1 126 0 0 0))))
       (ret unit)))
 
   ; Compiles `(src: bytes, ast: buf)` into a complete validated `.wasm` binary (`bytes`).

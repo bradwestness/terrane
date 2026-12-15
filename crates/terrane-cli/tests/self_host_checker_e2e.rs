@@ -163,7 +163,7 @@ fn self_hosted_checker_catches_capabilities_loops_holes_and_structure_errors() {
         ),
         (
             "unknown effect",
-            "(module bad (fn f (params) (eff net) (ret i64) (body (ret 0))))",
+            "(module bad (fn f (params) (eff lasers) (ret i64) (body (ret 0))))",
             SelfHostDiagCode::EUnknownEffect,
         ),
     ];

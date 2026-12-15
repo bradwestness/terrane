@@ -1,0 +1,81 @@
+; Tier 2 standard library (`std/net/socket`): capability-confined virtualized TCP/UDP socket
+; primitives backed by deterministic `SimNet` (`env.net.*`) and structured async concurrency.
+(module std/net/socket
+  ; Opens a virtual socket connection to `addr` (`host:port`), returning handle >= 0 or -1.
+  (fn connect
+    (params (ref addr bytes))
+    (eff net)
+    (ret i64)
+    (body
+      (ret (host net.connect addr))))
+
+  ; Sends a byte frame on open socket `sock`, returning true iff delivered.
+  (fn send
+    (params (val sock i64) (ref data bytes))
+    (eff net)
+    (ret bool)
+    (body
+      (ret (host net.send sock data))))
+
+  ; Receives the next queued inbound byte frame from `sock` (empty if none available).
+  (fn recv
+    (params (val sock i64))
+    (eff net)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (ret (host net.recv sock))))
+
+  ; Closes virtual socket `sock`.
+  (fn close
+    (params (val sock i64))
+    (eff net)
+    (ret unit)
+    (body
+      (do (host net.close sock))
+      (ret unit)))
+
+  ; Connects to `addr`, sends `payload`, reads one reply frame, closes the socket, and returns reply.
+  (fn request_reply
+    (params (ref addr bytes) (ref payload bytes))
+    (eff alloc net)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let sock (host net.connect addr))
+      (if (lt sock 0)
+        (then (ret (alloc_bytes 0))))
+      (if (not (host net.send sock payload))
+        (then
+          (do (host net.close sock))
+          (ret (alloc_bytes 0))))
+      (let reply (host net.recv sock))
+      (do (host net.close sock))
+      (ret reply)))
+
+  ; Sends `data` on `sock`, retrying up to `max_attempts` times with virtual sleep backoff on drops.
+  (fn send_with_retry
+    (params (val sock i64) (ref data bytes) (val max_attempts i64) (val backoff_ms i64))
+    (eff async net)
+    (req (and (ge max_attempts 1) (le max_attempts 8) (ge backoff_ms 0) (le backoff_ms 10000)))
+    (ret bool)
+    (body
+      (if (host net.send sock data)
+        (then (ret true)))
+      (let_mut attempt 1)
+      (while
+        (inv (and (ge attempt 1) (le attempt max_attempts)))
+        (lt attempt max_attempts)
+        (do (host async.sleep_ms backoff_ms))
+        (if (host net.send sock data)
+          (then (ret true)))
+        (set attempt (add attempt 1)))
+      (ret false)))
+
+  ; Concurrently races connections to `primary_addr` and `backup_addr`, returning the faster handle.
+  (fn race_connect
+    (params (ref primary_addr bytes) (ref backup_addr bytes))
+    (eff async net)
+    (ret i64)
+    (body
+      (ret (race (host net.connect primary_addr) (host net.connect backup_addr))))))

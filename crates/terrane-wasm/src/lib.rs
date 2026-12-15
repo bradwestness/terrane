@@ -5,10 +5,12 @@
 mod async_rt;
 pub mod bootstrap;
 mod bridge;
+pub mod chan_rt;
 pub mod db_rt;
 pub mod fs_rt;
 mod host_config;
 pub mod http_rt;
+pub mod net_rt;
 mod runtime;
 pub mod self_host;
 pub mod self_host_check;
@@ -38,8 +40,9 @@ pub use bridge::{
 };
 pub use db_rt::sanitize_db_key;
 pub use fs_rt::sanitize_vfs_path;
-pub use host_config::{RunConfig, RunResult, RuntimeError, SimHttpResponse};
+pub use host_config::{RunConfig, RunResult, RuntimeError, SimHttpResponse, SimNetPeer};
 pub use http_rt::sanitize_http_url;
+pub use net_rt::sanitize_net_addr;
 pub use runtime::{precompile_aot, run_wasm};
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
 pub use self_host_check::{
