@@ -1768,7 +1768,7 @@
       (let b1 (load_u8 src (add p 1)))
       (let b2 (load_u8 src (add p 2)))
       (let b3 (load_u8 src (add p 3)))
-      (ret (bor (bor b0 (shl b1 8)) (bor (shl b2 16) (shl b3 24))))))
+      (ret (add (add b0 (mul b1 256)) (add (mul b2 65536) (mul b3 16777216))))))
 
   (fn pr_read_i64
     (params (ref src bytes) (val p i64))
