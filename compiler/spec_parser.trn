@@ -64,6 +64,8 @@
   (const REC_MERMAID_EDGE i64 11)
   (const REC_MERMAID_TO i64 12)
   (const REC_DOC i64 13)
+  (const REC_TOPO_ALIAS i64 14)
+  (const REC_TOPO_EDGE i64 15)
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -147,6 +149,11 @@
   (const ST_HAS_TITLE i64 15)
   (const ST_HAS_ONLY i64 16)
   (const ST_EXP_NESTED i64 17)
+  (const ST_TOPO_HAS i64 18)
+  (const ST_TOPO_HDR i64 19)
+  (const ST_TMP0 i64 20)
+  (const ST_TMP1 i64 21)
+  (const ST_TOPO_LINE i64 22)
 
   ; Computes the word offset of record `idx` in the output buffer.
   (fn spec_record_offset
@@ -249,6 +256,73 @@
           (then (set i (sub i 1)))
           (else (break))))
       (ret i)))
+
+  ; Strips outer whitespace, backticks, and double quotes on the left (for flowchart node labels).
+  (fn unquote_node_left
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge result s) (le result e)))
+    (ret i64)
+    (body
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (lt i e)
+        (let b (load_u8 src i))
+        (if (or (eq b CH_DQUOTE) (or (eq b CH_BACKTICK) (or (eq b CH_SPACE) (or (eq b CH_TAB) (or (eq b CH_CR) (eq b CH_LF))))))
+          (then (set i (add i 1)))
+          (else (break))))
+      (ret i)))
+
+  ; Strips outer whitespace, backticks, and double quotes on the right (for flowchart node labels).
+  (fn unquote_node_right
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge result s) (le result e)))
+    (ret i64)
+    (body
+      (let_mut i e)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (gt i s)
+        (let b (load_u8 src (sub i 1)))
+        (if (or (eq b CH_DQUOTE) (or (eq b CH_BACKTICK) (or (eq b CH_SPACE) (or (eq b CH_TAB) (or (eq b CH_CR) (eq b CH_LF))))))
+          (then (set i (sub i 1)))
+          (else (break))))
+      (ret i)))
+
+  ; Validates comma-separated non-empty identifier list (e.g. Mermaid transition events).
+  (fn is_valid_event_list
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let_mut any false)
+      (let_mut seg_s s)
+      (let_mut i s)
+      (while
+        (inv (and (ge seg_s s) (le seg_s i) (le i e)))
+        (lt i e)
+        (if (eq (load_u8 src i) CH_COMMA)
+          (then
+            (let ts (call trim_left src seg_s i))
+            (let te (call trim_right src ts i))
+            (if (lt ts te)
+              (then
+                (if (not (call is_ident_slice src ts te)) (then (ret false)))
+                (set any true)))
+            (set seg_s (add i 1))))
+        (set i (add i 1)))
+      (let ls (call trim_left src seg_s e))
+      (let le (call trim_right src ls e))
+      (if (lt ls le)
+        (then
+          (if (not (call is_ident_slice src ls le)) (then (ret false)))
+          (set any true)))
+      (ret any)))
 
   ; Case-insensitive equality between `src[s..e]` and ASCII literal `lit`.
   (fn slice_eq_ci
@@ -892,6 +966,9 @@
           (if (ne (band seen 32) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 32))
           (store st ST_SECTION SEC_TOPOLOGY)
+          (store st ST_TOPO_HAS 0)
+          (store st ST_TOPO_HDR 0)
+          (store st ST_TOPO_LINE line_no)
           (ret STATUS_OK)))
       (if (or (call slice_eq_ci src a b "sequence")
               (or (call slice_starts_ci src a b "sequence:") (call slice_starts_ci src a b "sequence ")))
@@ -1040,7 +1117,15 @@
               (store st ST_MM_HDR 1)
               (ret STATUS_OK)))
           (ret (call fail_at out ERR_BAD_MERMAID line_no))))
-      (if (call slice_starts_ci src a b "direction ") (then (ret STATUS_OK)))
+      (if (call slice_starts_ci src a b "direction ")
+        (then
+          (let ds (call trim_left src (add a 10) b))
+          (let de (call trim_right src ds b))
+          (if (or (call slice_eq_ci src ds de "LR")
+                  (or (call slice_eq_ci src ds de "RL")
+                      (or (call slice_eq_ci src ds de "TB") (call slice_eq_ci src ds de "BT"))))
+            (then (ret STATUS_OK)))
+          (ret (call fail_at out ERR_BAD_MERMAID line_no))))
       (let arr (call find_arrow3 src a b))
       (if (lt arr 0) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
       (let fs (call trim_left src a arr))
@@ -1065,10 +1150,111 @@
       (if (not (call is_ident_slice src ts te)) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
       (let ev_s (call trim_left src (add col 1) re))
       (let ev_e (call trim_right src ev_s re))
-      (if (ge ev_s ev_e) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (if (not (call is_valid_event_list src ev_s ev_e))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
       (do (call emit_rec out REC_MERMAID_EDGE exp_idx 2 fs fe line_no))
       (do (call emit_rec out REC_MERMAID_TO exp_idx ts te ev_s ev_e))
       (store out 15 (add (load out 15) 1))
+      (ret STATUS_OK)))
+
+  ; Parses a flowchart node ref (`id["ns"]` or `ns`) in `src[s..e]`.
+  ; Stores resolved span in `st[ST_TMP0..=ST_TMP1]` and emits `REC_TOPO_ALIAS` when bracketed.
+  (fn parse_topo_node
+    (params (ref src bytes) (val s i64) (val e i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret bool)
+    (body
+      (let a (call trim_left src s e))
+      (let b (call trim_right src a e))
+      (if (ge a b) (then (ret false)))
+      (let lb (call find_byte src a b CH_LBRACK))
+      (if (ge lb 0)
+        (then
+          (let id_s (call trim_left src a lb))
+          (let id_e (call trim_right src id_s lb))
+          (if (not (call is_ident_slice src id_s id_e)) (then (ret false)))
+          (if (lt (add lb 1) b)
+            (then
+              (if (ne (load_u8 src (sub b 1)) CH_RBRACK) (then (ret false)))
+              (let lbl_s (call unquote_node_left src (add lb 1) (sub b 1)))
+              (let lbl_e (call unquote_node_right src lbl_s (sub b 1)))
+              (if (not (call is_namespace_slice src lbl_s lbl_e)) (then (ret false)))
+              (do (call emit_rec out REC_TOPO_ALIAS id_s id_e lbl_s lbl_e line_no))
+              (store st ST_TMP0 lbl_s)
+              (store st ST_TMP1 lbl_e)
+              (ret true)))
+          (ret false)))
+      (let cs (call unquote_node_left src a b))
+      (let ce (call unquote_node_right src cs b))
+      (if (not (call is_namespace_slice src cs ce)) (then (ret false)))
+      (store st ST_TMP0 cs)
+      (store st ST_TMP1 ce)
+      (ret true)))
+
+  ; Parses one non-empty line inside a `## Topology` ```mermaid flowchart block.
+  (fn handle_topology_line
+    (params (ref src bytes) (val s i64) (val e i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (let a (call trim_left src s e))
+      (let b (call trim_right src a e))
+      (if (ge a b) (then (ret STATUS_OK)))
+      (if (le (add a 2) b)
+        (then
+          (if (and (eq (load_u8 src a) CH_PCT) (eq (load_u8 src (add a 1)) CH_PCT))
+            (then (ret STATUS_OK)))))
+      (if (eq (load st ST_TOPO_HDR) 0)
+        (then
+          (let_mut dir_start -1)
+          (if (call slice_starts_ci src a b "flowchart ")
+            (then (set dir_start (add a 10)))
+            (else
+              (if (call slice_starts_ci src a b "graph ")
+                (then (set dir_start (add a 6))))))
+          (if (or (lt dir_start 0) (gt dir_start b))
+            (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+          (let ds (call trim_left src dir_start b))
+          (let de (call trim_right src ds b))
+          (if (or (call slice_eq_ci src ds de "LR")
+                  (or (call slice_eq_ci src ds de "RL")
+                      (or (call slice_eq_ci src ds de "TB")
+                          (or (call slice_eq_ci src ds de "TD") (call slice_eq_ci src ds de "BT")))))
+            (then
+              (store st ST_TOPO_HDR 1)
+              (ret STATUS_OK)))
+          (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let arr (call find_arrow3 src a b))
+      (if (lt arr 0)
+        (then
+          (if (not (call parse_topo_node src a b line_no st out))
+            (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+          (ret STATUS_OK)))
+      (if (not (call parse_topo_node src a arr line_no st out))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let from_s (load st ST_TMP0))
+      (let from_e (load st ST_TMP1))
+      (let rhs0 (call trim_left src (add arr 3) b))
+      (let_mut cap_mask -1)
+      (let_mut rhs_s rhs0)
+      (if (lt rhs0 b)
+        (then
+          (if (eq (load_u8 src rhs0) CH_PIPE)
+            (then
+              (let p2 (call find_byte src (add rhs0 1) b CH_PIPE))
+              (if (lt p2 0) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+              (let m (call parse_cap_list src (add rhs0 1) p2))
+              (if (or (lt m 0) (ne (band m CAP_FS) 0))
+                (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+              (set cap_mask m)
+              (set rhs_s (call trim_left src (add p2 1) b))))))
+      (if (not (call parse_topo_node src rhs_s b line_no st out))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let to_s (load st ST_TMP0))
+      (let to_e (load st ST_TMP1))
+      (do (call emit_rec out REC_TOPO_EDGE from_s from_e to_s to_e cap_mask))
       (ret STATUS_OK)))
 
   ; Handles a body line inside `SEC_EXPORT`.
@@ -1306,7 +1492,8 @@
           (then
             (if (ne (load st ST_IN_FENCE) 0)
               (then
-                (if (ne (load st ST_FENCE_MERMAID) 0)
+                (let fm_mode (load st ST_FENCE_MERMAID))
+                (if (eq fm_mode 1)
                   (then
                     (if (eq (load st ST_MM_HDR) 0)
                       (then
@@ -1315,10 +1502,18 @@
                         (break)))
                     (store st ST_MM_HAS 1)
                     (store out 12 (add (load out 12) 1))))
+                (if (eq fm_mode 2)
+                  (then
+                    (if (eq (load st ST_TOPO_HDR) 0)
+                      (then
+                        (let _f (call fail_at out ERR_BAD_MERMAID line_no))
+                        (set failed true)
+                        (break)))
+                    (store st ST_TOPO_HAS 1)
+                    (store out 12 (add (load out 12) 1))))
                 (let sec_cur (load st ST_SECTION))
-                (if (or (eq sec_cur SEC_TOPOLOGY)
-                        (or (eq sec_cur SEC_SEQUENCE)
-                            (and (eq sec_cur SEC_EXPORT) (eq (load st ST_SUB) SUB_SEQUENCE))))
+                (if (or (eq sec_cur SEC_SEQUENCE)
+                        (and (eq sec_cur SEC_EXPORT) (eq (load st ST_SUB) SUB_SEQUENCE)))
                   (then (store out 12 (add (load out 12) 1))))
                 (store st ST_IN_FENCE 0)
                 (store st ST_FENCE_MERMAID 0))
@@ -1328,6 +1523,11 @@
                 (if (and (eq (load st ST_SECTION) SEC_EXPORT)
                          (eq (load st ST_SUB) SUB_STATE_MACHINE))
                   (then
+                    (if (ne (load st ST_MM_HAS) 0)
+                      (then
+                        (let _f (call fail_at out ERR_BAD_MERMAID line_no))
+                        (set failed true)
+                        (break)))
                     (let info_s (call trim_left src (add a 3) b))
                     (let info_e (call trim_right src info_s b))
                     (if (not (call slice_eq_ci src info_s info_e "mermaid"))
@@ -1336,13 +1536,37 @@
                         (set failed true)
                         (break)))
                     (store st ST_FENCE_MERMAID 1)
-                    (store st ST_MM_HDR 0))))))
+                    (store st ST_MM_HDR 0)))
+                (if (eq (load st ST_SECTION) SEC_TOPOLOGY)
+                  (then
+                    (if (ne (load st ST_TOPO_HAS) 0)
+                      (then
+                        (let _f (call fail_at out ERR_BAD_MERMAID line_no))
+                        (set failed true)
+                        (break)))
+                    (let info_s (call trim_left src (add a 3) b))
+                    (let info_e (call trim_right src info_s b))
+                    (if (not (call slice_eq_ci src info_s info_e "mermaid"))
+                      (then
+                        (let _f (call fail_at out ERR_BAD_MERMAID line_no))
+                        (set failed true)
+                        (break)))
+                    (store st ST_FENCE_MERMAID 2)
+                    (store st ST_TOPO_HDR 0))))))
           (else
             (if (ne (load st ST_IN_FENCE) 0)
               (then
-                (if (ne (load st ST_FENCE_MERMAID) 0)
+                (let fm_in (load st ST_FENCE_MERMAID))
+                (if (eq fm_in 1)
                   (then
                     (let rc (call handle_mermaid_line src pos le line_no st out))
+                    (if (ne rc STATUS_OK)
+                      (then
+                        (set failed true)
+                        (break)))))
+                (if (eq fm_in 2)
+                  (then
+                    (let rc (call handle_topology_line src pos le line_no st out))
                     (if (ne rc STATUS_OK)
                       (then
                         (set failed true)
@@ -1374,7 +1598,10 @@
             (then (let _f (call fail_at out ERR_UNCLOSED_FENCE (load st ST_FENCE_LINE))))
             (else
               (if (eq (load st ST_HAS_TITLE) 0)
-                (then (let _f (call fail_at out ERR_MISSING_TITLE 1))))))))
+                (then (let _f (call fail_at out ERR_MISSING_TITLE 1)))
+                (else
+                  (if (and (ne (band (load st ST_SEEN_SECS) 32) 0) (eq (load st ST_TOPO_HAS) 0))
+                    (then (let _f (call fail_at out ERR_BAD_MERMAID (load st ST_TOPO_LINE)))))))))))
       (ret unit)))
 
   ; Parses an Executable Markdown (`.trn.md`) byte slice into the packed header + record `buf`.

@@ -5,7 +5,7 @@ Forward-looking priorities for **Terrane** on the path to full self-hosting, ver
 ## Now
 1. **Browser 8-pass spec verification (`terrane.westness.cc`):** Wire `spec_parser.wasm`, `plate_linker.wasm`, and `orchestrator.wasm` directly into the spec-first playground so editing a `.trn.md` spec in the browser live-verifies permissions, budgets, `.wit` export, and policies end-to-end in Wasm.
 2. **Tier 2 Async WASI Host Plates (`std/fs`, `std/net`, `std/http`, `std/db`) + `stream<T>` / `chan<T>`:** Thin, capability-gated `(eff async)` WIT plates over WASI 0.2/0.3 with host/path/table confinement (`http(api.stripe.com)`, `db(orders)`), backpressured `stream<T>` / bounded `chan<T>`, and virtualized DST mocks (see [Standard Library & Async](docs/Standard-Library-and-Async.md)).
-3. **Shrink remaining Stage-0 Rust verification glue (`crates/*/src/*.rs` now `17.9K` lines with all `8 / 8` compiler passes live defaults):** Move inline `.trn.md` contract/scenario/Mermaid verification orchestration and Plate link rewriting onto self-hosted `.wasm` passes so only the thin Wasmtime + Z3 host runner remains in Rust.
+3. **Shrink remaining Stage-0 Rust verification glue (`crates/*/src/*.rs` now `17.7K` lines with all `8 / 8` compiler passes live defaults):** Move remaining inline `.trn.md` contract/scenario/sequence hydration, canonical `.trn` printing, and Plate AST link rewriting onto self-hosted `.wasm` passes so only the thin Wasmtime + Z3 host runner remains in Rust.
 
 ## Next
 - **OpenAPI 3.1 & JSON Schema export from `.trn.md` HTTP specs (`terrane openapi`):** Extend `terrane-spec` doc generation so capability-confined `std/http` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.

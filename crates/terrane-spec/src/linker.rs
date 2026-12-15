@@ -10,10 +10,12 @@ use crate::ast::{DepSpec, Spec};
 use crate::linker_callees::collect_fn_callees;
 use crate::linker_rewrite::{mangle_struct_name, rewrite_dep_function, rewrite_type};
 use crate::plate::{PlateMember, PlateSummary, ResolvedPlate, discover_plate};
+use crate::policy::{effects_to_mask, mask_to_effects};
 use crate::verify::VerifyFailure;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use terrane_ir::{Effect, EnumDef, FieldDef, Function, Module, StructDef, VariantDef};
+use terrane_wasm::check_module_caps_self_hosted;
 
 /// Output of linking a consumer module against its declared plate dependencies.
 #[derive(Debug, Clone)]
@@ -362,13 +364,21 @@ fn check_attenuation(
     failures: &mut Vec<VerifyFailure>,
 ) {
     if let Some(allowed) = allow {
-        for &eff in &raw_fn.effects {
-            if !allowed.contains(&eff) {
-                failures.push(dep_fail(format!(
-                    "capability attenuation violation: '{qname}' requires '{eff}', which is not permitted by dependency '{plate_name}' (allow: {})",
-                    format_effects(allowed)
-                )));
+        let cap_flags = 1i64 | (i64::from(effects_to_mask(allowed)) << 1);
+        let fn_mask = effects_to_mask(&raw_fn.effects);
+        match check_module_caps_self_hosted(cap_flags, fn_mask) {
+            Ok(0) => {}
+            Ok(bad_mask) => {
+                for eff in mask_to_effects(bad_mask) {
+                    failures.push(dep_fail(format!(
+                        "capability attenuation violation: '{qname}' requires '{eff}', which is not permitted by dependency '{plate_name}' (allow: {})",
+                        format_effects(allowed)
+                    )));
+                }
             }
+            Err(e) => failures.push(dep_fail(format!(
+                "self-hosted plate_linker.wasm cap check failed: {e}"
+            ))),
         }
     }
 }

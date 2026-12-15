@@ -14,6 +14,7 @@ pub mod self_host_orch;
 pub mod self_host_parse;
 pub mod self_host_smt;
 pub mod self_host_spec;
+mod self_host_spec_decode;
 mod typed_bridge;
 mod typed_val;
 
@@ -48,7 +49,7 @@ pub use self_host_parse::{ParseRunOutput, ParseSummary, parse_sexprs_with_wasm};
 pub use self_host_smt::{SelfHostVcOutput, generate_vcs_with_wasm};
 pub use self_host_spec::{
     SelfHostMermaidTransition, SelfHostSpecDep, SelfHostSpecError, SelfHostSpecExport,
-    SelfHostSpecOutput, SelfHostSpecParam, parse_markdown_spec_with_wasm,
+    SelfHostSpecOutput, SelfHostSpecParam, SelfHostTopologyEdge, parse_markdown_spec_with_wasm,
 };
 pub use typed_bridge::run_wasm_typed;
 pub use typed_val::{TypedRunResult, TypedVal};

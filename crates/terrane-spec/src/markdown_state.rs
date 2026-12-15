@@ -5,11 +5,10 @@ use crate::markdown_cases::CaseBuilder;
 use crate::markdown_mermaid::StateMachineBuilder;
 use crate::markdown_scenarios::{FuzzHeader, TableSchema};
 use crate::markdown_sequence::SequenceBuilder;
-use crate::markdown_topology::TopologyBuilder;
 use crate::parser::SpecParseError;
 use crate::simulate::SimulateHeader;
 use std::collections::BTreeMap;
-use terrane_wasm::TypedVal;
+use terrane_wasm::{SelfHostSpecExport, TypedVal};
 
 #[derive(Debug, Clone)]
 pub(crate) enum Section {
@@ -19,7 +18,7 @@ pub(crate) enum Section {
     Constants,
     Limits,
     Functions,
-    Topology(Box<TopologyBuilder>),
+    Topology,
     Sequence(Box<SequenceBuilder>),
     Export {
         idx: usize,
@@ -45,11 +44,10 @@ pub(crate) enum ExportSub {
 impl Section {
     pub(crate) fn open_fence(&mut self, info: &str, line_no: usize) -> Result<(), SpecParseError> {
         match self {
-            Self::Topology(tb) => tb.open_fence(info, line_no)?,
             Self::Sequence(sb) => sb.open_fence(info, line_no)?,
             Self::Export { sub, .. } => match sub {
                 ExportSub::Case(cb) if cb.wants_fence() => cb.open_fence(),
-                ExportSub::StateMachine(sm) => sm.open_fence(info, line_no)?,
+                ExportSub::StateMachine(sm) => sm.mark_diagram(),
                 ExportSub::Sequence(sb) => sb.open_fence(info, line_no)?,
                 _ => {}
             },
@@ -60,13 +58,9 @@ impl Section {
 
     pub(crate) fn push_fence_line(&mut self, raw_line: &str) {
         match self {
-            Self::Topology(tb) if tb.is_capturing_fence() => tb.push_fence_line(raw_line),
             Self::Sequence(sb) if sb.is_capturing_fence() => sb.push_fence_line(raw_line),
             Self::Export { sub, .. } => match sub {
                 ExportSub::Case(cb) if cb.is_capturing_fence() => cb.push_fence_line(raw_line),
-                ExportSub::StateMachine(sm) if sm.is_capturing_fence() => {
-                    sm.push_fence_line(raw_line);
-                }
                 ExportSub::Sequence(sb) if sb.is_capturing_fence() => sb.push_fence_line(raw_line),
                 _ => {}
             },
@@ -80,15 +74,11 @@ impl Section {
         consts: &BTreeMap<String, TypedVal>,
     ) -> Result<(), SpecParseError> {
         match self {
-            Self::Topology(tb) if tb.is_capturing_fence() => return tb.close_fence(line_no),
             Self::Sequence(sb) if sb.is_capturing_fence() => {
                 return sb.close_fence(line_no, consts);
             }
             Self::Export { sub, .. } => match sub {
                 ExportSub::Case(cb) if cb.is_capturing_fence() => return cb.close_fence(line_no),
-                ExportSub::StateMachine(sm) if sm.is_capturing_fence() => {
-                    return sm.close_fence(line_no);
-                }
                 ExportSub::Sequence(sb) if sb.is_capturing_fence() => {
                     return sb.close_fence(line_no, consts);
                 }
@@ -102,13 +92,10 @@ impl Section {
     pub(crate) fn flush_pending(
         self,
         exports: &[ExportSpec],
+        parsed_exports: &[SelfHostSpecExport],
         scenarios: &mut Vec<Scenario>,
     ) -> Result<Self, SpecParseError> {
         match self {
-            Self::Topology(tb) => {
-                scenarios.push(Scenario::Topology(tb.finish()?));
-                Ok(Self::Preamble)
-            }
             Self::Sequence(sb) => {
                 scenarios.push(Scenario::Sequence(sb.finish()?));
                 Ok(Self::Preamble)
@@ -130,7 +117,9 @@ impl Section {
                 nested,
                 sub: ExportSub::StateMachine(sm),
             } => {
-                scenarios.push(Scenario::StateMachine(sm.finish(&exports[idx])?));
+                scenarios.push(Scenario::StateMachine(
+                    sm.finish(&exports[idx], &parsed_exports[idx])?,
+                ));
                 Ok(Self::Export {
                     idx,
                     nested,

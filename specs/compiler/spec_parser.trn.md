@@ -60,6 +60,12 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Permissions\n- Only: alloc\n- Allow: io\n" | ERR_BAD_PERMISSION |
 | "# a\n## Limits\n- Memory: <= 5000000000 B\n" | ERR_BAD_LIMIT |
 | "# a\n## `f(result: int) -> int`\n" | ERR_BAD_EXPORT |
+| "# a\n## `f(s:S,e:E)->R`\n### FSM\n```mermaid\nstateDiagram-v2\ndirection UP\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## `f(s:S,e:E)->R`\n### FSM\n```mermaid\nstateDiagram-v2\nA-->B:1bad\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Topology\n```mermaid\nflowchart LR\nw[\"a/b\"]-->|alloc|l[\"c\"]\n```\n" | STATUS_OK |
+| "# a\n## Topology\n```mermaid\nsequenceDiagram\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Topology\n```mermaid\nflowchart LR\n  a -->|lasers| b\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Topology\n" | ERR_BAD_MERMAID |
 
 #### Case: valid minimal executable spec
 - `src`:

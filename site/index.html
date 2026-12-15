@@ -617,7 +617,7 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
           <h2>Self-hosted all the way down (8 / 8 compiler passes)</h2>
           <p class="section-lead">
             Every pass of Terrane's compiler is itself specified in <code>.trn.md</code>, proved by Z3, and compiled by
-            Terrane's own embedded fixed-point seeds (<code>122 KB</code> total, <code>Stage 2 == Stage 3</code> bit-exact).
+            Terrane's own embedded fixed-point seeds (<code>124 KB</code> total, <code>Stage 2 == Stage 3</code> bit-exact).
             All <strong>8 / 8</strong> passes now run by default—Stage-0 Rust lexing, S-expr parsing, static checking (<code>terrane-check</code>),
             SMT VC generation, WebAssembly codegen (<code>wasm-encoder</code>), <code>.trn.md</code> structural parsing,
             policy ceilings, and <code>.wit</code> generation are all deleted.
@@ -673,9 +673,9 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
             </tr>
             <tr>
               <td>6</td>
-              <td><code>compiler/spec_parser.trn</code> — Executable Markdown (<code>.trn.md</code>) parser, docstrings &amp; directives</td>
+              <td><code>compiler/spec_parser.trn</code> — Executable Markdown (<code>.trn.md</code>) parser, docstrings, directives &amp; Mermaid diagrams</td>
               <td><code>alloc</code></td>
-              <td>12.9 KB</td>
+              <td>15.0 KB</td>
               <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
             </tr>
             <tr>
