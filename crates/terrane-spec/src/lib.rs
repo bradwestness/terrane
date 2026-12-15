@@ -8,7 +8,6 @@ pub mod docgen;
 mod docgen_tlv;
 mod eval;
 mod expr_parser;
-mod lexer;
 pub mod linker;
 mod linker_callees;
 mod linker_rewrite;

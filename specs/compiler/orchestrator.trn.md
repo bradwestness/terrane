@@ -20,9 +20,9 @@ End-to-end verification, WIT export, and compilation orchestrator composing the 
 - `CAP_ALLOC_ONLY = 66846723`
 
 ## Limits
-- Wasm size: <= 12 KB
-- Memory: <= 128 KB
-- Fuel: <= 10,000
+- Wasm size: <= 20 KB
+- Memory: <= 256 KB
+- Fuel: <= 25,000
 
 ## Functions
 
@@ -124,3 +124,23 @@ Formats a parsed `.trn.md` specification (`spec_src`, `spec_buf` from `spec_pars
 | --- | --- | --- |
 | "# a\n" | [0, 0, 2, 3, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | "package terrane:a@0.1.0;\n\nworld a {\n}\n" |
 | "# math/ring_math\n" | [0, 0, 2, 16, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | "package math:ring-math@0.1.0;\n\nworld ring-math {\n}\n" |
+
+### `lower_inline_expr(src: bytes) -> bytes`
+
+Lexes and parses a `.trn.md` inline contract or property expression into a canonical Terrane prefix S-expression (supporting `=>`, `||`, `&&`, chained comparisons, arithmetic, unary `!`/`-`, postfix `.field`, `if c { a } else { b }`, `len`, `tag`, `is`, and function calls). Returns a NUL-prefixed error message on invalid syntax.
+
+#### Contracts
+- Returns `len(result) > 0`
+
+#### Examples
+| src | returns |
+| --- | --- |
+| "0 <= n <= 1024" | "(and (le 0 n) (le n 1024))" |
+| "a + b * 2" | "(add a (mul b 2))" |
+| "!flag && x != -5" | "(and (not flag) (ne x -5))" |
+| "a => b || c" | "(implies a (or b c))" |
+| "if x > 0 { x } else { -x }" | "(select (gt x 0) x (neg x))" |
+| "len(buf) >= 1 && r.len == 4" | "(and (ge (len buf) 1) (eq (get r len) 4))" |
+| "is(res, Ok) && tag(res) == 0" | "(and (is res Ok) (eq (tag res) 0))" |
+| "clamp(x, 0, 1_000)" | "(call clamp x 0 1000)" |
+| "a.b.c" | "(get (get a b) c)" |

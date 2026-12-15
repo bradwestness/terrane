@@ -107,7 +107,7 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
     let vcs = generate_vcs_for_module(&module).expect("vcgen");
     let proof = prove_smt_bundle(&module.name, &vcs.smt_bundle, &Z3Config::default()).expect("z3");
     assert!(proof.all_proved, "Z3 proof failed: {proof:?}");
-    assert_eq!(proof.proved, 89);
+    assert_eq!(proof.proved, 200);
 
     let spec = parse_spec(&linker_spec_src).expect("parse spec");
     let verify = verify_module_against_spec(&spec, &module, &VerifyConfig::default());

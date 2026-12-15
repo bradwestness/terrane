@@ -978,3 +978,59 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
 
     let _ = std::fs::remove_dir_all(&out_dir);
 }
+
+#[test]
+fn self_hosted_inline_expr_lowering_handles_edge_cases_and_long_chains() {
+    for (expr, expected) in [
+        ("-0", "0"),
+        ("0_0", "0"),
+        ("--5", "5"),
+        ("-(x)", "(neg x)"),
+        ("1_", "1"),
+        ("f()", "(call f)"),
+        ("f(a,)", "(call f a)"),
+        ("f(x).a.b", "(get (get (call f x) a) b)"),
+        ("(a).b", "(get a b)"),
+        ("add(1, 2)", "(call add 1 2)"),
+        ("a.true", "(get a true)"),
+        ("1 + 2 // trailing comment\n", "(add 1 2)"),
+    ] {
+        let out = terrane_wasm::lower_inline_expr_self_hosted(expr)
+            .expect("wasm run")
+            .unwrap_or_else(|e| panic!("expected '{expr}' to lower cleanly, got error: {e}"));
+        assert_eq!(out, expected, "mismatch for '{expr}'");
+    }
+
+    // 70-operator left-associative chains must parse & emit without hitting depth caps.
+    let long_add = vec!["a"; 71].join(" + ");
+    let lowered_add = terrane_wasm::lower_inline_expr_self_hosted(&long_add)
+        .expect("wasm run")
+        .expect("70-op + chain must lower");
+    assert!(lowered_add.starts_with("(add "));
+
+    let long_conj = vec!["c"; 71].join(" && ");
+    let lowered_conj = terrane_wasm::lower_inline_expr_self_hosted(&long_conj)
+        .expect("wasm run")
+        .expect("70-op && chain must lower");
+    assert!(lowered_conj.starts_with("(and "));
+
+    // Invalid inputs must fail cleanly.
+    for bad in [
+        "",
+        "   // comment only",
+        "9223372036854775808",
+        "is(x, 123)",
+        "is(x, true)",
+        "a.123",
+        "(a + b",
+        "if x { 1 } else { 2",
+        "a b",
+        "true()",
+    ] {
+        let res = terrane_wasm::lower_inline_expr_self_hosted(bad).expect("wasm run");
+        assert!(
+            res.is_err(),
+            "expected '{bad}' to be rejected, got: {res:?}"
+        );
+    }
+}

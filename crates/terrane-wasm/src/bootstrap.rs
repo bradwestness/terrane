@@ -146,6 +146,35 @@ pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
     emit_wit_self_hosted(spec_md.as_bytes(), &parsed.raw_words)
 }
 
+/// Lowers a `.trn.md` inline contract/property expression into a canonical Terrane prefix
+/// S-expression via embedded `orchestrator.wasm::lower_inline_expr`.
+pub fn lower_inline_expr_self_hosted(input: &str) -> Result<Result<String, String>, RuntimeError> {
+    let run = run_wasm_with_bytes(
+        BOOTSTRAP_ORCHESTRATOR_WASM,
+        "lower_inline_expr",
+        input.as_bytes(),
+        &[],
+        OutputKind::Bytes,
+        &RunConfig {
+            fuel_limit: 5_000_000,
+            ..RunConfig::default()
+        },
+    )?;
+    let bytes = run.output_bytes.ok_or_else(|| {
+        RuntimeError::Wasmtime("orchestrator::lower_inline_expr returned no bytes".to_owned())
+    })?;
+    if bytes.first() == Some(&0) {
+        let msg = String::from_utf8_lossy(&bytes[1..]).into_owned();
+        return Ok(Err(msg));
+    }
+    let sexpr = String::from_utf8(bytes).map_err(|e| {
+        RuntimeError::Wasmtime(format!(
+            "orchestrator::lower_inline_expr returned invalid UTF-8: {e}"
+        ))
+    })?;
+    Ok(Ok(sexpr))
+}
+
 /// Emits the static `style.css` stylesheet for `terrane doc` via embedded `doc_emit.wasm`.
 pub fn emit_doc_css_self_hosted() -> Result<String, RuntimeError> {
     let run = run_wasm_with_raw_bufs(
@@ -324,122 +353,53 @@ pub fn emit_wasm_with_exports(
     }
 }
 
-/// Filters function exports (kind `0x00`) in a validated WebAssembly 1.0 module's Export Section
-/// (section ID `7`) while preserving all non-function exports (`memory`, `__arena_ptr`, etc.).
+/// Filters function exports (kind `0x00`) in a WebAssembly 1.0 module's Export Section
+/// (section ID `7`) via Terrane's self-hosted `compiler/bootstrap/plate_linker.wasm::filter_wasm_exports`,
+/// preserving all non-function exports (`memory`, `__arena_ptr`, etc.).
 fn filter_wasm_func_exports(
     wasm: &[u8],
     allowed_funcs: &BTreeSet<String>,
 ) -> Result<Vec<u8>, EmitError> {
-    if wasm.len() < 8 || &wasm[..4] != b"\0asm" {
-        return Err(EmitError::ValidationFailed(
-            "invalid WebAssembly header".to_owned(),
-        ));
-    }
-
-    let mut out = Vec::with_capacity(wasm.len());
-    out.extend_from_slice(&wasm[..8]);
-    let mut pos = 8usize;
-
-    while pos < wasm.len() {
-        let sec_start = pos;
-        let sec_id = wasm[pos];
-        pos += 1;
-        let sec_len = read_uleb128(wasm, &mut pos)? as usize;
-        let payload_end = pos
-            .checked_add(sec_len)
-            .filter(|&e| e <= wasm.len())
-            .ok_or_else(|| EmitError::ValidationFailed("truncated Wasm section".to_owned()))?;
-
-        if sec_id != 7 {
-            out.extend_from_slice(&wasm[sec_start..payload_end]);
-            pos = payload_end;
-            continue;
-        }
-
-        let kept = collect_kept_exports(&wasm[pos..payload_end], allowed_funcs)?;
-        if !kept.is_empty() {
-            let mut payload = Vec::new();
-            write_uleb128(&mut payload, u32::try_from(kept.len()).unwrap_or(u32::MAX));
-            for raw_entry in kept {
-                payload.extend_from_slice(raw_entry);
+    let mut allow_buf = Vec::new();
+    for name in allowed_funcs {
+        let mut nlen = u32::try_from(name.len()).map_err(|_| {
+            EmitError::ValidationFailed("export name exceeds u32 length".to_owned())
+        })?;
+        loop {
+            let mut b = (nlen & 0x7F) as u8;
+            nlen >>= 7;
+            if nlen != 0 {
+                b |= 0x80;
             }
-            out.push(7);
-            write_uleb128(&mut out, u32::try_from(payload.len()).unwrap_or(u32::MAX));
-            out.extend_from_slice(&payload);
+            allow_buf.push(b);
+            if nlen == 0 {
+                break;
+            }
         }
-        pos = payload_end;
+        allow_buf.extend_from_slice(name.as_bytes());
     }
-
+    let wasm_len = u32::try_from(wasm.len())
+        .map_err(|_| EmitError::ValidationFailed("Wasm module exceeds u32 length".to_owned()))?;
+    let allow_len = u32::try_from(allow_buf.len())
+        .map_err(|_| EmitError::ValidationFailed("allowlist exceeds u32 length".to_owned()))?;
+    let run = run_wasm_with_raw_bufs(
+        BOOTSTRAP_PLATE_LINKER_WASM,
+        "filter_wasm_exports",
+        &[],
+        &[(wasm, wasm_len), (&allow_buf, allow_len)],
+        &[],
+        OutputKind::Bytes,
+        &RunConfig {
+            fuel_limit: 50_000_000,
+            ..RunConfig::default()
+        },
+    )?;
+    let out = run
+        .output_bytes
+        .filter(|b| !b.is_empty())
+        .ok_or_else(|| EmitError::ValidationFailed("malformed WebAssembly binary".to_owned()))?;
     wasmparser::Validator::new()
         .validate_all(&out)
         .map_err(|e| EmitError::ValidationFailed(e.to_string()))?;
     Ok(out)
-}
-
-fn collect_kept_exports<'a>(
-    section: &'a [u8],
-    allowed_funcs: &BTreeSet<String>,
-) -> Result<Vec<&'a [u8]>, EmitError> {
-    let mut pos = 0usize;
-    let count = read_uleb128(section, &mut pos)?;
-    let mut kept = Vec::with_capacity(count as usize);
-
-    for _ in 0..count {
-        let entry_start = pos;
-        let name_len = read_uleb128(section, &mut pos)? as usize;
-        let name_end = pos
-            .checked_add(name_len)
-            .filter(|&e| e <= section.len())
-            .ok_or_else(|| EmitError::ValidationFailed("truncated export name".to_owned()))?;
-        let name = std::str::from_utf8(&section[pos..name_end])
-            .map_err(|e| EmitError::ValidationFailed(e.to_string()))?;
-        pos = name_end;
-
-        let kind = *section
-            .get(pos)
-            .ok_or_else(|| EmitError::ValidationFailed("truncated export kind".to_owned()))?;
-        pos += 1;
-        let _index = read_uleb128(section, &mut pos)?;
-
-        if kind != 0x00 || allowed_funcs.contains(name) {
-            kept.push(&section[entry_start..pos]);
-        }
-    }
-
-    Ok(kept)
-}
-
-fn read_uleb128(bytes: &[u8], pos: &mut usize) -> Result<u32, EmitError> {
-    let mut result = 0u32;
-    let mut shift = 0u32;
-    loop {
-        let byte = *bytes
-            .get(*pos)
-            .ok_or_else(|| EmitError::ValidationFailed("truncated LEB128 integer".to_owned()))?;
-        *pos += 1;
-        result |= u32::from(byte & 0x7F) << shift;
-        if (byte & 0x80) == 0 {
-            return Ok(result);
-        }
-        shift += 7;
-        if shift >= 35 {
-            return Err(EmitError::ValidationFailed(
-                "LEB128 integer overflow".to_owned(),
-            ));
-        }
-    }
-}
-
-fn write_uleb128(out: &mut Vec<u8>, mut value: u32) {
-    loop {
-        let mut byte = (value & 0x7F) as u8;
-        value >>= 7;
-        if value != 0 {
-            byte |= 0x80;
-        }
-        out.push(byte);
-        if value == 0 {
-            break;
-        }
-    }
 }
