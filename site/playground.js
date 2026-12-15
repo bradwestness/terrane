@@ -12,6 +12,7 @@ import {
   generateVcsFromAst,
   proveQueriesWithZ3,
 } from "./wasm-prove.js";
+import { formatByteLimit, verifySpecPipelineWithWasm } from "./wasm-spec.js";
 import { extractSpecMeta, renderSpecMarkdown } from "./markdown-render.js";
 import { initFlywheel } from "./flywheel.js";
 import {
@@ -47,9 +48,10 @@ const FALLBACK_PRESETS = {
 /** @type {Record<string, { mod: WebAssembly.Module, bytes: number }>} */
 const wasmCache = {};
 let presets = FALLBACK_PRESETS;
-let activeSpecView = "rendered";
+let activeSpecView = "rendered"; // "rendered" | "edit" | "wit"
 let activeAgentMode = "verified"; // "verified" | "buggy"
-let activeHoodView = "ir"; // "ir" | "check" | "smt" | "ast" | "tokens"
+let activeHoodView = "ir"; // "ir" | "verdict" | "check" | "smt" | "ast" | "tokens"
+let activeSpecText = "";
 let lastPipelineResult = null;
 let lastProofReport = null;
 let parseSeq = 0;
@@ -104,31 +106,59 @@ function getCurrentPreset() {
   return (key && presets[key]) || Object.values(presets)[0];
 }
 
-function renderSpecPane(preset) {
-  const pathEl = byId("pg-spec-path");
+function renderSpecPills(specMd, specVerify, preset) {
   const pillsEl = byId("pg-spec-pills");
-  const renderedEl = byId("pg-spec-rendered");
-  const rawEl = byId("pg-spec-raw");
-  const modPathEl = byId("pg-module-path");
-  if (!preset) return;
+  if (!pillsEl) return;
+  pillsEl.replaceChildren();
 
-  if (pathEl) pathEl.textContent = preset.specPath || preset.label;
-  if (modPathEl) modPathEl.textContent = preset.modulePath || "agent.trn";
-
-  const specMd = preset.spec || "";
-  if (renderedEl) {
-    renderedEl.innerHTML = renderSpecMarkdown(specMd);
-    renderedEl.hidden = activeSpecView !== "rendered";
-  }
-  if (rawEl) {
-    rawEl.textContent = specMd;
-    rawEl.hidden = activeSpecView !== "raw";
-  }
-
-  if (pillsEl) {
+  const badges = [];
+  if (specVerify?.spec) {
+    const s = specVerify.spec;
+    if (!s.ok) {
+      badges.push({ text: `spec error: ${s.error}`, cls: "spec-pill-err" });
+    } else {
+      const capText = s.hasAllowlist
+        ? `Only: ${s.allow.length > 0 ? s.allow.join(", ") : "none"}`
+        : s.deny.length > 0
+        ? `Deny: ${s.deny.join(", ")}`
+        : "unconstrained";
+      badges.push({ text: capText, cls: "spec-pill-cap" });
+      if (s.maxWasmBytes !== null) {
+        badges.push({
+          text: `Wasm <= ${formatByteLimit(s.maxWasmBytes)}`,
+          cls: "spec-pill-limit",
+        });
+      }
+      if (s.maxArenaBytes !== null) {
+        badges.push({
+          text: `Memory <= ${formatByteLimit(s.maxArenaBytes)}`,
+          cls: "spec-pill-limit",
+        });
+      }
+      if (s.maxFuel !== null) {
+        badges.push({
+          text: `Fuel <= ${s.maxFuel.toLocaleString("en-US")}`,
+          cls: "spec-pill-limit",
+        });
+      }
+      badges.push({
+        text: `${s.exportCount} fn${
+          s.exportCount === 1 ? "" : "s"
+        } · ${s.contractCount} contracts`,
+        cls: "spec-pill-fn",
+      });
+      if (preset?.policyPath) {
+        badges.push({
+          text: `policy: ${preset.policyPath}`,
+          cls: specVerify.policy?.violationCount > 0
+            ? "spec-pill-err"
+            : "spec-pill-policy",
+        });
+      }
+    }
+  } else {
     const meta = extractSpecMeta(specMd);
-    pillsEl.replaceChildren();
-    const badges = [
+    badges.push(
       ...meta.permissions.map((p) => ({ text: p, cls: "spec-pill-cap" })),
       ...meta.limits.slice(0, 2).map((l) => ({
         text: l,
@@ -140,14 +170,54 @@ function renderSpecPane(preset) {
         }`,
         cls: "spec-pill-fn",
       },
-    ];
-    for (const b of badges) {
-      const span = document.createElement("span");
-      span.className = `spec-pill ${b.cls}`;
-      span.textContent = b.text;
-      pillsEl.appendChild(span);
+    );
+  }
+
+  for (const b of badges) {
+    const span = document.createElement("span");
+    span.className = `spec-pill ${b.cls}`;
+    span.textContent = b.text;
+    pillsEl.appendChild(span);
+  }
+}
+
+function renderSpecPane(preset, specVerify = null) {
+  const pathEl = byId("pg-spec-path");
+  const renderedEl = byId("pg-spec-rendered");
+  const specEditor = byId("pg-spec-editor");
+  const witEl = byId("pg-spec-wit");
+  const resetBtn = byId("pg-spec-reset");
+  const modPathEl = byId("pg-module-path");
+  if (!preset) return;
+
+  if (pathEl) pathEl.textContent = preset.specPath || preset.label;
+  if (modPathEl) modPathEl.textContent = preset.modulePath || "agent.trn";
+
+  const specMd = activeSpecText;
+  const isDirty = specMd !== (preset.spec || "");
+  if (resetBtn) resetBtn.hidden = !isDirty;
+
+  if (renderedEl) {
+    renderedEl.innerHTML = renderSpecMarkdown(specMd);
+    renderedEl.hidden = activeSpecView !== "rendered";
+  }
+  if (specEditor) {
+    if (specEditor.value !== specMd) specEditor.value = specMd;
+    specEditor.hidden = activeSpecView !== "edit";
+  }
+  if (witEl) {
+    witEl.hidden = activeSpecView !== "wit";
+    if (specVerify?.wit) {
+      witEl.textContent = specVerify.wit;
+    } else if (specVerify?.spec && !specVerify.spec.ok) {
+      witEl.textContent =
+        `// orchestrator.wasm::emit_wit unavailable: ${specVerify.spec.error}`;
+    } else {
+      witEl.textContent = "// Generating .wit via orchestrator.wasm...";
     }
   }
+
+  renderSpecPills(specMd, specVerify, preset);
 }
 
 function renderBugBanner(preset) {
@@ -216,7 +286,26 @@ function renderHoodContent() {
   }
 
   const pre = document.createElement("pre");
-  if (activeHoodView === "ast") {
+  if (activeHoodView === "verdict") {
+    pre.className = run.specVerify?.ok ? "pg-pre" : "pg-pre pg-pre-err";
+    if (run.specVerify?.verdictJson) {
+      try {
+        pre.textContent = JSON.stringify(
+          JSON.parse(run.specVerify.verdictJson),
+          null,
+          2,
+        );
+      } catch {
+        pre.textContent = run.specVerify.verdictJson;
+      }
+    } else if (run.specVerify?.failures?.length) {
+      pre.textContent = `orchestrator.wasm verdict unavailable:\n  ${
+        run.specVerify.failures.join("\n  ")
+      }`;
+    } else {
+      pre.textContent = "orchestrator.wasm verdict not yet available.";
+    }
+  } else if (activeHoodView === "ast") {
     pre.className = "pg-pre";
     pre.textContent = formatAstTree(run.parsed);
   } else if (activeHoodView === "smt") {
@@ -252,14 +341,53 @@ function renderProofPanel(report, statusText = null, isErr = false) {
   box.textContent = formatProofReport(report);
 }
 
+function renderSpecGate(sv, preset) {
+  if (!sv) {
+    setGateState("gate-spec", "running", "Running spec_parser.wasm...");
+    return;
+  }
+  if (!sv.spec.ok) {
+    setGateState("gate-spec", "fail", `Spec syntax error: ${sv.spec.error}`);
+    return;
+  }
+  if (!sv.ok) {
+    setGateState("gate-spec", "fail", sv.failures[0] ?? "Boundary violation");
+    return;
+  }
+  const s = sv.spec;
+  const capSummary = s.hasAllowlist
+    ? `Only: ${s.allow.length > 0 ? s.allow.join(", ") : "none"}`
+    : "unconstrained";
+  const polPart = preset?.policyPath ? " · _policy.trn.md OK" : "";
+  const expPart = sv.exports
+    ? `${sv.exports.matched}/${s.exportCount} exports`
+    : `${s.exportCount} exports`;
+  const budPart = s.maxWasmBytes !== null && sv.verdict
+    ? ` · ${sv.verdict.wasmBytes} B <= ${formatByteLimit(s.maxWasmBytes)}`
+    : "";
+  setGateState(
+    "gate-spec",
+    "pass",
+    `${s.name} · ${capSummary} · ${expPart}${budPart}${polPart}`,
+  );
+}
+
 function renderPipelineGates(run, sizes) {
   const statsEl = byId("pg-stats");
   const proveBtn = byId("pg-prove-btn");
-  const sizeSummary =
-    `Self-hosted browser compiler: lex ${sizes.lexer}B + parse ${sizes.parser}B + check ${sizes.checker}B + vcgen ${sizes.vcgen}B + emit ${sizes.emitter}B`;
+  const preset = getCurrentPreset();
+  const totalCompilerBytes = sizes.lexer + sizes.parser + sizes.checker +
+    sizes.vcgen + sizes.emitter + sizes.specParser + sizes.plateLinker +
+    sizes.orchestrator;
+  const sizeSummary = `8 / 8 self-hosted browser passes (${
+    (totalCompilerBytes / 1000).toFixed(1)
+  } KB .wasm total)`;
 
   const vcCount = run.vcs?.queries?.length ?? 0;
   if (proveBtn) proveBtn.disabled = !run.vcs?.ok || vcCount === 0;
+
+  renderSpecPane(preset, run.specVerify);
+  renderSpecGate(run.specVerify, preset);
 
   if (!run.parsed.ok) {
     setGateState("gate-parse", "fail", `Syntax error: ${run.parsed.error}`);
@@ -268,7 +396,7 @@ function renderPipelineGates(run, sizes) {
     setGateState("gate-emit", "blocked", "No .wasm emitted");
     if (statsEl) statsEl.textContent = sizeSummary;
     renderProofPanel(null);
-    syncRunnerControls(run, getCurrentPreset());
+    syncRunnerControls(run, preset);
     renderHoodContent();
     return;
   }
@@ -350,12 +478,25 @@ function renderPipelineGates(run, sizes) {
   }
 
   if (statsEl) {
-    statsEl.textContent = `${sizeSummary} · compiled in ${
-      run.totalElapsedMs.toFixed(1)
+    const totalMs = run.totalElapsedMs + (run.specVerify?.elapsedMs ?? 0);
+    statsEl.textContent = `${sizeSummary} · verified & compiled in ${
+      totalMs.toFixed(1)
     } ms`;
   }
-  if (check.ok && !lastProofReport) renderProofPanel(null);
-  syncRunnerControls(run, getCurrentPreset());
+  if (check.ok && !lastProofReport) {
+    if (run.specVerify && !run.specVerify.ok) {
+      renderProofPanel(
+        null,
+        `Spec/Policy boundary gate rejected build:\n  ${
+          run.specVerify.failures.join("\n  ")
+        }`,
+        true,
+      );
+    } else {
+      renderProofPanel(null);
+    }
+  }
+  syncRunnerControls(run, preset);
   renderHoodContent();
 }
 
@@ -378,6 +519,17 @@ async function runLiveZ3Proofs() {
       renderProofPanel(null, msg, false);
     });
     lastProofReport = report;
+    // Refresh orchestrator.wasm JSON verdict with live Z3 proof counts
+    if (lastPipelineResult?.mods) {
+      const preset = getCurrentPreset();
+      lastPipelineResult.run.specVerify = await verifySpecPipelineWithWasm(
+        lastPipelineResult.mods,
+        activeSpecText,
+        byId("pg-source")?.value ?? "",
+        lastPipelineResult.run,
+        { policyMd: preset?.policy ?? null, proofReport: report },
+      );
+    }
     renderPipelineGates(lastPipelineResult.run, lastPipelineResult.sizes);
     renderProofPanel(report);
   } catch (err) {
@@ -394,15 +546,28 @@ async function runCompilerPipeline() {
   const editor = byId("pg-source");
   if (!editor) return;
   const source = editor.value;
+  const preset = getCurrentPreset();
   lastProofReport = null;
 
   try {
-    const [lexer, parser, checker, vcgen, emitter] = await Promise.all([
+    const [
+      lexer,
+      parser,
+      checker,
+      vcgen,
+      emitter,
+      specParser,
+      plateLinker,
+      orchestrator,
+    ] = await Promise.all([
       fetchWasm("sexpr_lexer"),
       fetchWasm("sexpr_parser"),
       fetchWasm("ir_checker"),
       fetchWasm("smt_vcgen"),
       fetchWasm("wasm_emit"),
+      fetchWasm("spec_parser"),
+      fetchWasm("plate_linker"),
+      fetchWasm("orchestrator"),
     ]);
     if (seq !== parseSeq) return;
 
@@ -414,8 +579,21 @@ async function runCompilerPipeline() {
       source,
     );
     run.vcs = run.parsed.ok
-      ? await generateVcsFromAst(vcgen.mod, source, run.parsed.astWords)
+      ? await generateVcsFromAst(vcgen.mod, source, run.parsed)
       : null;
+
+    const stage3Mods = {
+      specParserMod: specParser.mod,
+      plateLinkerMod: plateLinker.mod,
+      orchestratorMod: orchestrator.mod,
+    };
+    run.specVerify = await verifySpecPipelineWithWasm(
+      stage3Mods,
+      activeSpecText,
+      source,
+      run,
+      { policyMd: preset?.policy ?? null },
+    );
     if (seq !== parseSeq) return;
 
     const sizes = {
@@ -424,17 +602,20 @@ async function runCompilerPipeline() {
       checker: checker.bytes,
       vcgen: vcgen.bytes,
       emitter: emitter.bytes,
+      specParser: specParser.bytes,
+      plateLinker: plateLinker.bytes,
+      orchestrator: orchestrator.bytes,
     };
-    lastPipelineResult = { run, sizes };
+    lastPipelineResult = { run, sizes, mods: stage3Mods };
     renderPipelineGates(run, sizes);
 
-    if (run.emitted) {
+    if (run.emitted && run.specVerify.ok) {
       await runCompiledWasm(run.emitted);
     }
   } catch (err) {
     if (seq !== parseSeq) return;
     setGateState(
-      "gate-parse",
+      "gate-spec",
       "fail",
       err instanceof Error ? err.message : String(err),
     );
@@ -455,8 +636,9 @@ function applyPreset(key) {
   if (!preset || !editor) return;
 
   activeAgentMode = "verified";
+  activeSpecText = preset.spec || "";
   syncAgentModeButtons();
-  renderSpecPane(preset);
+  renderSpecPane(preset, null);
   renderBugBanner(preset);
 
   editor.value = preset.source;
@@ -510,9 +692,29 @@ function initPlaygroundControls() {
           b.getAttribute("data-spec-view") === activeSpecView,
         );
       }
-      renderSpecPane(getCurrentPreset());
+      renderSpecPane(getCurrentPreset(), lastPipelineResult?.run?.specVerify);
     });
   }
+
+  let specDebounceTimer = null;
+  const specEditor = byId("pg-spec-editor");
+  specEditor?.addEventListener("input", () => {
+    activeSpecText = specEditor.value;
+    const resetBtn = byId("pg-spec-reset");
+    if (resetBtn) {
+      resetBtn.hidden = activeSpecText === (getCurrentPreset()?.spec || "");
+    }
+    clearTimeout(specDebounceTimer);
+    specDebounceTimer = setTimeout(() => runCompilerPipeline(), 180);
+  });
+
+  byId("pg-spec-reset")?.addEventListener("click", () => {
+    const preset = getCurrentPreset();
+    if (!preset) return;
+    activeSpecText = preset.spec || "";
+    renderSpecPane(preset, null);
+    runCompilerPipeline();
+  });
 
   for (const btn of document.querySelectorAll("[data-agent-mode]")) {
     btn.addEventListener("click", () => {

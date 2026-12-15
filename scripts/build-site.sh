@@ -15,6 +15,7 @@ cp "$ROOT/site/styles.css" "$OUT/"
 cp "$ROOT/site/wasm-host.js" "$OUT/"
 cp "$ROOT/site/wasm-check.js" "$OUT/"
 cp "$ROOT/site/wasm-prove.js" "$OUT/"
+cp "$ROOT/site/wasm-spec.js" "$OUT/"
 cp "$ROOT/site/markdown-render.js" "$OUT/"
 cp "$ROOT/site/flywheel.js" "$OUT/"
 cp "$ROOT/site/wasm-runner.js" "$OUT/"
@@ -237,9 +238,11 @@ presets = {
         "argHint": "greet(times) writes static UTF-8 data to stdout 1..10 times with zero heap allocation",
     },
     "sexpr_lexer": {
-        "label": "compiler/sexpr_lexer.trn.md — Self-Compile Terrane's Own Lexer!",
+        "label": "compiler/sexpr_lexer.trn.md — Self-Compile Terrane's Own Lexer! (+ _policy.trn.md)",
         "specPath": "specs/compiler/sexpr_lexer.trn.md",
         "modulePath": "compiler/sexpr_lexer.trn",
+        "policyPath": "specs/compiler/_policy.trn.md",
+        "policy": (root / "specs/compiler/_policy.trn.md").read_text(encoding="utf-8"),
         "spec": (root / "specs/compiler/sexpr_lexer.trn.md").read_text(encoding="utf-8"),
         "source": (root / "compiler/sexpr_lexer.trn").read_text(encoding="utf-8"),
         "bugKind": "z3",

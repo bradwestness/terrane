@@ -296,7 +296,7 @@ export async function runBytesAndI64sWasm(
   );
 }
 
-function encodeI64Slice(inputI64s) {
+export function encodeI64Slice(inputI64s) {
   const buf = new ArrayBuffer(inputI64s.length * 8);
   const view = new DataView(buf);
   for (let i = 0; i < inputI64s.length; i += 1) {
@@ -305,7 +305,7 @@ function encodeI64Slice(inputI64s) {
   return new Uint8Array(buf);
 }
 
-async function runRawBufsWasm(mod, fnName, bufs, opts) {
+export async function runRawBufsWasm(mod, fnName, bufs, opts = {}) {
   const host = createVirtualHost(opts.hostOpts);
   const instance = await WebAssembly.instantiate(mod, host.imports);
   const memory = instance.exports.memory;

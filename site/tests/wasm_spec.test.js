@@ -1,0 +1,227 @@
+import { compileWasm } from "../wasm-host.js";
+import { compileSourceWithWasm } from "../wasm-check.js";
+import {
+  emitWitWithWasm,
+  parseSpecWithWasm,
+  verifySpecPipelineWithWasm,
+} from "../wasm-spec.js";
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(`Assertion failed: ${msg}`);
+}
+
+function assertEquals(actual, expected, msg = "") {
+  if (actual !== expected) {
+    throw new Error(
+      `Assertion failed${
+        msg ? ` (${msg})` : ""
+      }: expected ${expected}, got ${actual}`,
+    );
+  }
+}
+
+async function loadBootstrapMod(name) {
+  const bytes = await Deno.readFile(
+    new URL(`../../compiler/bootstrap/${name}.wasm`, import.meta.url),
+  );
+  return await compileWasm(bytes);
+}
+
+async function readRepoFile(relPath) {
+  return await Deno.readTextFile(new URL(`../../${relPath}`, import.meta.url));
+}
+
+Deno.test("Stage 3A spec_parser.wasm parses real .trn.md specs and rejects errors in V8", async () => {
+  const specParserMod = await loadBootstrapMod("spec_parser");
+  const orderMd = await readRepoFile("specs/order_fsm.trn.md");
+  const parsed = await parseSpecWithWasm(specParserMod, orderMd);
+
+  assertEquals(parsed.ok, true, "order_fsm.trn.md must parse");
+  assertEquals(parsed.name, "examples/order_fsm");
+  assertEquals(parsed.hasAllowlist, true);
+  assertEquals(parsed.allow.join(","), "alloc");
+  assertEquals(parsed.exportCount, 3);
+  assert(parsed.maxWasmBytes === 2048, `maxWasmBytes=${parsed.maxWasmBytes}`);
+
+  const bad = await parseSpecWithWasm(
+    specParserMod,
+    "# broken\n## Permissions\n- Only: lasers\n",
+  );
+  assertEquals(bad.ok, false, "unknown capability must fail");
+  assertEquals(bad.code, 6);
+  assertEquals(bad.line, 3);
+});
+
+Deno.test("Stage 3C orchestrator.wasm::emit_wit generates documented .wit worlds in V8", async () => {
+  const [specParserMod, orchestratorMod] = await Promise.all([
+    loadBootstrapMod("spec_parser"),
+    loadBootstrapMod("orchestrator"),
+  ]);
+  const orderMd = await readRepoFile("specs/order_fsm.trn.md");
+  const parsed = await parseSpecWithWasm(specParserMod, orderMd);
+  assertEquals(parsed.ok, true);
+
+  const { wit } = await emitWitWithWasm(
+    orchestratorMod,
+    orderMd,
+    parsed.rawWords,
+  );
+  assert(
+    wit.includes("package examples:order-fsm@0.1.0;"),
+    `missing package header in:\n${wit}`,
+  );
+  assert(wit.includes("world order-fsm {"), "missing world header");
+  assert(wit.includes("/// "), "missing /// doc comments in WIT");
+  assert(
+    wit.includes("export apply-event-code: func("),
+    "missing apply-event-code export",
+  );
+});
+
+Deno.test("Full 8-pass browser pipeline verifies all playground presets and catches live spec edits", async () => {
+  const [
+    lexerMod,
+    parserMod,
+    checkerMod,
+    emitterMod,
+    specParserMod,
+    plateLinkerMod,
+    orchestratorMod,
+  ] = await Promise.all([
+    loadBootstrapMod("sexpr_lexer"),
+    loadBootstrapMod("sexpr_parser"),
+    loadBootstrapMod("ir_checker"),
+    loadBootstrapMod("wasm_emit"),
+    loadBootstrapMod("spec_parser"),
+    loadBootstrapMod("plate_linker"),
+    loadBootstrapMod("orchestrator"),
+  ]);
+  const stage3Mods = { specParserMod, plateLinkerMod, orchestratorMod };
+
+  const compilerPolicy = await readRepoFile("specs/compiler/_policy.trn.md");
+  const pairs = [
+    ["specs/order_fsm.trn.md", "examples/order_fsm.trn", null],
+    [
+      "specs/async_hedged_fetch.trn.md",
+      "examples/async_hedged_fetch.trn",
+      null,
+    ],
+    ["specs/caesar_cipher.trn.md", "examples/caesar_cipher.trn", null],
+    ["specs/geometry.trn.md", "examples/geometry.trn", null],
+    ["specs/hello_world.trn.md", "examples/hello_world.trn", null],
+    [
+      "specs/compiler/sexpr_lexer.trn.md",
+      "compiler/sexpr_lexer.trn",
+      compilerPolicy,
+    ],
+  ];
+
+  for (const [specPath, modPath, policyMd] of pairs) {
+    const [specMd, modSrc] = await Promise.all([
+      readRepoFile(specPath),
+      readRepoFile(modPath),
+    ]);
+    const compiled = await compileSourceWithWasm(
+      lexerMod,
+      parserMod,
+      checkerMod,
+      emitterMod,
+      modSrc,
+    );
+    assert(compiled.ok && compiled.emitted, `${modPath} must compile`);
+
+    const sv = await verifySpecPipelineWithWasm(
+      stage3Mods,
+      specMd,
+      modSrc,
+      compiled,
+      { policyMd },
+    );
+    assert(
+      sv.ok,
+      `${specPath} failed 8-pass verification: ${sv.failures.join("; ")}`,
+    );
+    assert(sv.wit && sv.wit.includes("world "), `${specPath} must emit WIT`);
+    assert(
+      sv.verdict.wasmBytes > 0,
+      `${specPath} verdict.wasmBytes must be > 0`,
+    );
+    const parsedJson = JSON.parse(sv.verdictJson);
+    assertEquals(parsedJson.passed, true, `${specPath} JSON verdict passed`);
+  }
+
+  // Live edit 1: tightening capabilities (`Only: alloc` -> `Only: none`) is caught!
+  const orderSpec = await readRepoFile("specs/order_fsm.trn.md");
+  const orderMod = await readRepoFile("examples/order_fsm.trn");
+  const orderCompiled = await compileSourceWithWasm(
+    lexerMod,
+    parserMod,
+    checkerMod,
+    emitterMod,
+    orderMod,
+  );
+  const tighterCaps = orderSpec.replace("- Only: `alloc`", "- Only: `none`");
+  const capFail = await verifySpecPipelineWithWasm(
+    stage3Mods,
+    tighterCaps,
+    orderMod,
+    orderCompiled,
+  );
+  assertEquals(capFail.ok, false, "tightened Only: none must reject alloc");
+  assert(
+    capFail.verdict.disallowedCaps.includes("alloc"),
+    `expected alloc disallowed, got ${capFail.verdict.disallowedCaps}`,
+  );
+
+  // Live edit 2: tightening Wasm size budget (`2 KB` -> `100 B`) is caught!
+  const tighterBudget = orderSpec.replace(
+    "Wasm size: <= 2 KB",
+    "Wasm size: <= 100 B",
+  );
+  const budgetFail = await verifySpecPipelineWithWasm(
+    stage3Mods,
+    tighterBudget,
+    orderMod,
+    orderCompiled,
+  );
+  assertEquals(budgetFail.ok, false, "100 B budget must reject 1548 B wasm");
+  assert(budgetFail.verdict.budgetErrors > 0, "expected budgetErrors > 0");
+
+  // Live edit 3: renaming an exported function in `.trn.md` is caught!
+  const missingFn = orderSpec.replace("is_terminal(", "is_done(");
+  const expFail = await verifySpecPipelineWithWasm(
+    stage3Mods,
+    missingFn,
+    orderMod,
+    orderCompiled,
+  );
+  assertEquals(expFail.ok, false, "renamed export must fail");
+  assertEquals(expFail.exports.missing, 1, "expected 1 missing export");
+
+  // Live edit 4: widening `sexpr_lexer.trn.md` past `_policy.trn.md` is caught by `plate_linker.wasm`!
+  const lexSpec = await readRepoFile("specs/compiler/sexpr_lexer.trn.md");
+  const lexMod = await readRepoFile("compiler/sexpr_lexer.trn");
+  const lexCompiled = await compileSourceWithWasm(
+    lexerMod,
+    parserMod,
+    checkerMod,
+    emitterMod,
+    lexMod,
+  );
+  const widenedSpec = lexSpec.replace(
+    "- Only: `alloc`",
+    "- Only: `alloc, io`",
+  );
+  const polFail = await verifySpecPipelineWithWasm(
+    stage3Mods,
+    widenedSpec,
+    lexMod,
+    lexCompiled,
+    { policyMd: compilerPolicy },
+  );
+  assertEquals(polFail.ok, false, "widening past _policy.trn.md must fail");
+  assert(
+    polFail.policy && polFail.policy.violationCount > 0,
+    "expected policy violation from plate_linker.wasm",
+  );
+});

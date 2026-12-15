@@ -352,9 +352,10 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
           <p class="eyebrow">Live In-Browser Verification</p>
           <h2>Spec-First WebAssembly Playground</h2>
           <p class="section-lead">
-            Start from a real business-logic <strong><code>.trn.md</code> spec</strong>—not raw compiler IR.
-            Watch Terrane's self-hosted <code>.wasm</code> compiler verify the agent's implementation, prove contracts live with
-            <strong><code>z3.wasm</code></strong>, catch simulated agent bugs automatically, and execute the compiled binary right in your browser.
+            Start from—and edit—a real business-logic <strong><code>.trn.md</code> spec</strong>, not raw compiler IR.
+            Watch all <strong>8 / 8</strong> self-hosted <code>.wasm</code> compiler passes parse your spec, enforce capabilities,
+            policies, and budgets, generate <code>.wit</code>, prove contracts live with <strong><code>z3.wasm</code></strong>,
+            and execute the verified binary right in your browser.
           </p>
         </div>
 
@@ -402,12 +403,15 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
                 </div>
                 <div class="pg-view-toggle">
                   <button class="pg-view-btn active" type="button" data-spec-view="rendered">Rendered</button>
-                  <button class="pg-view-btn" type="button" data-spec-view="raw">Raw .trn.md</button>
+                  <button class="pg-view-btn" type="button" data-spec-view="edit">Edit .trn.md</button>
+                  <button class="pg-view-btn" type="button" data-spec-view="wit">Generated .wit</button>
+                  <button id="pg-spec-reset" class="pg-view-btn pg-spec-reset" type="button" hidden>Reset</button>
                 </div>
               </div>
               <div id="pg-spec-pills" class="spec-pill-bar"></div>
               <div id="pg-spec-rendered" class="md-spec-body"></div>
-              <pre id="pg-spec-raw" class="pg-raw-spec" hidden></pre>
+              <textarea id="pg-spec-editor" class="pg-spec-editor" spellcheck="false" hidden aria-label="Editable Terrane .trn.md specification"></textarea>
+              <pre id="pg-spec-wit" class="pg-raw-spec" hidden></pre>
             </div>
 
             <!-- Stage 2 & 3: Automated Verification Gate + Live Wasm Execution -->
@@ -425,6 +429,14 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
               </div>
 
               <div class="gate-list">
+                <div id="gate-spec" class="gate-card" data-state="running">
+                  <div class="gate-head">
+                    <strong>Spec, Policy &amp; Boundary</strong>
+                    <code>spec_parser + plate_linker + orchestrator.wasm</code>
+                  </div>
+                  <div id="gate-spec-detail" class="gate-detail">Loading self-hosted spec verifier...</div>
+                </div>
+
                 <div id="gate-parse" class="gate-card" data-state="running">
                   <div class="gate-head">
                     <strong>Lex &amp; Parse</strong>
@@ -507,6 +519,7 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
               <div class="pg-hood-bar">
                 <div class="pg-view-toggle">
                   <button class="pg-view-btn active" type="button" data-hood-view="ir">Agent .trn IR</button>
+                  <button class="pg-view-btn" type="button" data-hood-view="verdict">Verdict JSON</button>
                   <button class="pg-view-btn" type="button" data-hood-view="check">Check Report</button>
                   <button class="pg-view-btn" type="button" data-hood-view="smt">SMT-LIB2 VCs</button>
                   <button class="pg-view-btn" type="button" data-hood-view="ast">AST Tree</button>
