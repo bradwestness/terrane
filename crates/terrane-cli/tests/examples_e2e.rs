@@ -3,11 +3,13 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_check::check_module;
 use terrane_ir::{GraphStore, parse_module};
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
-use terrane_wasm::{RunConfig, emit_wasm, generate_vcs_for_module, precompile_aot, run_wasm};
+use terrane_wasm::{
+    RunConfig, check_module_self_hosted, emit_wasm, generate_vcs_for_module, precompile_aot,
+    run_wasm,
+};
 
 fn prove_mod(m: &terrane_ir::Module) -> terrane_smt::ProofReport {
     let vcs = generate_vcs_for_module(m).expect("vcgen");
@@ -30,7 +32,7 @@ fn spec_path(name: &str) -> PathBuf {
 fn ring_math_example_checks_proves_and_runs() {
     let src = fs::read_to_string(example_path("ring_math.trn")).expect("read example");
     let m = parse_module(&src).expect("parse");
-    assert!(check_module(&m).ok);
+    assert!(check_module_self_hosted(&m).expect("check").ok);
 
     let snap = GraphStore::from_module(&m).snapshot();
     assert_eq!(snap.nodes.len(), 3);
@@ -54,7 +56,7 @@ fn ring_math_example_checks_proves_and_runs() {
 fn arena_sum_example_proves_bounds_and_runs_aot() {
     let src = fs::read_to_string(example_path("arena_sum.trn")).expect("read example");
     let m = parse_module(&src).expect("parse");
-    assert!(check_module(&m).ok);
+    assert!(check_module_self_hosted(&m).expect("check").ok);
 
     let proof = prove_mod(&m);
     assert!(proof.all_proved);
@@ -73,7 +75,7 @@ fn arena_sum_example_proves_bounds_and_runs_aot() {
 fn effect_logger_example_is_bit_deterministic_for_same_seed() {
     let src = fs::read_to_string(example_path("effect_logger.trn")).expect("read example");
     let m = parse_module(&src).expect("parse");
-    assert!(check_module(&m).ok);
+    assert!(check_module_self_hosted(&m).expect("check").ok);
 
     let proof = prove_mod(&m);
     assert!(proof.all_proved);
@@ -96,7 +98,7 @@ fn effect_logger_example_is_bit_deterministic_for_same_seed() {
 fn hello_world_example_emits_utf8_stdout_and_verifies_spec() {
     let src = fs::read_to_string(example_path("hello_world.trn")).expect("read hello");
     let m = parse_module(&src).expect("parse hello");
-    assert!(check_module(&m).ok);
+    assert!(check_module_self_hosted(&m).expect("check").ok);
 
     let proof = prove_mod(&m);
     assert!(proof.all_proved);
@@ -112,7 +114,7 @@ fn hello_world_example_emits_utf8_stdout_and_verifies_spec() {
 fn async_hedged_fetch_verifies_clock_cancellation_and_determinism() {
     let src = fs::read_to_string(example_path("async_hedged_fetch.trn")).expect("read async");
     let m = parse_module(&src).expect("parse async");
-    assert!(check_module(&m).ok);
+    assert!(check_module_self_hosted(&m).expect("check").ok);
 
     let proof = prove_mod(&m);
     assert!(proof.all_proved, "async Z3 proof failed: {proof:#?}");

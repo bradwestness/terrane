@@ -84,6 +84,12 @@ pub fn check_source_self_hosted(source: &str) -> Result<SelfHostCheckOutput, Run
     )
 }
 
+/// Formats `module` canonically and runs the embedded self-hosted 3-pass checker.
+pub fn check_module_self_hosted(module: &Module) -> Result<SelfHostCheckOutput, RuntimeError> {
+    let source = format_module(module);
+    check_source_self_hosted(&source)
+}
+
 /// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` using the embedded `smt_vcgen.wasm`.
 pub fn generate_vcs_for_source(source: &str) -> Result<SelfHostVcOutput, RuntimeError> {
     generate_vcs_with_wasm(

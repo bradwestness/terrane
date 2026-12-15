@@ -7,10 +7,9 @@ use crate::scenarios::run_all_scenarios;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use terrane_check::check_module;
 use terrane_ir::Module;
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle_subset};
-use terrane_wasm::{emit_wasm_with_exports, generate_vcs_for_module};
+use terrane_wasm::{check_module_self_hosted, emit_wasm_with_exports, generate_vcs_for_module};
 
 /// Configuration for running [`verify_module_against_spec`].
 #[derive(Debug, Clone)]
@@ -101,16 +100,29 @@ pub fn verify_module_against_spec(
         return failed_report(spec, module, failures);
     };
 
-    let spec_contract_check = check_module(&contracted_module);
-    if !spec_contract_check.ok {
-        for d in spec_contract_check.diagnostics {
+    match check_module_self_hosted(&contracted_module) {
+        Ok(spec_contract_check) if spec_contract_check.ok => {}
+        Ok(spec_contract_check) => {
+            for d in spec_contract_check.diagnostics {
+                failures.push(VerifyFailure {
+                    stage: "exports".to_owned(),
+                    message: format!(
+                        "spec contract error ({}:{}): {}",
+                        d.span.line, d.span.col, d.message
+                    ),
+                    witness: None,
+                });
+            }
+            return failed_report(spec, module, failures);
+        }
+        Err(e) => {
             failures.push(VerifyFailure {
                 stage: "exports".to_owned(),
-                message: format!("spec contract error in '{}': {}", d.function, d.message),
+                message: format!("spec contract check failed: {e}"),
                 witness: None,
             });
+            return failed_report(spec, module, failures);
         }
-        return failed_report(spec, module, failures);
     }
 
     // 4. Z3 SMT proof verification (modular over local functions when linked against verified plates).
@@ -214,24 +226,34 @@ fn emit_and_check_wasm_budget(
 }
 
 fn run_static_check(module: &Module, failures: &mut Vec<VerifyFailure>) -> bool {
-    let check = check_module(module);
-    if !check.ok {
-        for d in check.diagnostics {
-            failures.push(VerifyFailure {
-                stage: "check".to_owned(),
-                message: format!("[{}] {}: {}", d.code, d.function, d.message),
-                witness: None,
-            });
+    match check_module_self_hosted(module) {
+        Ok(check) => {
+            if !check.ok {
+                for d in check.diagnostics {
+                    failures.push(VerifyFailure {
+                        stage: "check".to_owned(),
+                        message: format!(
+                            "[{}] ({}:{}): {}",
+                            d.code.code_str(),
+                            d.span.line,
+                            d.span.col,
+                            d.message
+                        ),
+                        witness: None,
+                    });
+                }
+            }
+            check.ok
         }
-        for h in check.holes {
+        Err(e) => {
             failures.push(VerifyFailure {
                 stage: "check".to_owned(),
-                message: format!("unresolved typed hole '?{}' in '{}'", h.name, h.function),
+                message: format!("self-hosted checker failed: {e}"),
                 witness: None,
             });
+            false
         }
     }
-    check.ok
 }
 
 fn failed_report(spec: &Spec, module: &Module, failures: Vec<VerifyFailure>) -> VerifyReport {

@@ -2,7 +2,6 @@
 resolver = "3"
 members = [
   "crates/terrane-ir",
-  "crates/terrane-check",
   "crates/terrane-smt",
   "crates/terrane-wasm",
   "crates/terrane-spec",
@@ -25,7 +24,6 @@ thiserror = "2"
 wasmparser = "0.264"
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std"] }
 terrane-ir = { path = "crates/terrane-ir" }
-terrane-check = { path = "crates/terrane-check" }
 terrane-smt = { path = "crates/terrane-smt" }
 terrane-wasm = { path = "crates/terrane-wasm" }
 terrane-spec = { path = "crates/terrane-spec" }
@@ -40,3 +38,10 @@ cognitive_complexity = "warn"
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
+
+# Optimize Wasmtime & Cranelift even in debug builds so `cargo test` runs self-hosted
+# `.wasm` compiler passes near native speed without affecting workspace debug symbols.
+[profile.dev.package.wasmtime]
+opt-level = 2
+[profile.dev.package.cranelift-codegen]
+opt-level = 2

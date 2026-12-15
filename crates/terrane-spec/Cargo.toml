@@ -9,7 +9,6 @@ description = "Executable Markdown (.trn.md) parser, WIT exporter, and full-stac
 [dependencies]
 blake3.workspace = true
 serde.workspace = true
-terrane-check.workspace = true
 terrane-ir.workspace = true
 terrane-smt.workspace = true
 terrane-wasm.workspace = true

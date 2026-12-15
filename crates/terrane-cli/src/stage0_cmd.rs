@@ -3,14 +3,13 @@
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::Path;
-use terrane_check::check_module;
 use terrane_ir::{GraphStore, Module, parse_module};
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
 use terrane_spec::{
     VerifyConfig, export_wit, generate_api_docs, parse_spec, verify_directory,
     verify_module_against_spec,
 };
-use terrane_wasm::generate_vcs_for_module;
+use terrane_wasm::{check_module_self_hosted, generate_vcs_for_module};
 
 fn load_module(path: &Path) -> Result<Module> {
     let src =
@@ -20,7 +19,7 @@ fn load_module(path: &Path) -> Result<Module> {
 
 pub(crate) fn cmd_check_stage0(file: &Path, json: bool) -> Result<()> {
     let module = load_module(file)?;
-    let report = check_module(&module);
+    let report = check_module_self_hosted(&module)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else if report.ok {
@@ -32,20 +31,12 @@ pub(crate) fn cmd_check_stage0(file: &Path, json: bool) -> Result<()> {
     } else {
         for d in &report.diagnostics {
             eprintln!(
-                "[{}] {} ({}:{}:{}): {}\n  help: {}",
-                d.code,
-                d.function,
+                "[{}] ({}:{}:{}): {}",
+                d.code.code_str(),
                 file.display(),
                 d.span.line,
                 d.span.col,
                 d.message,
-                d.help
-            );
-        }
-        for h in &report.holes {
-            eprintln!(
-                "[HOLE] ?{} in {} (expected: {:?}, effects: {:?})",
-                h.name, h.function, h.expected_type, h.available_effects
             );
         }
     }
@@ -57,7 +48,7 @@ pub(crate) fn cmd_check_stage0(file: &Path, json: bool) -> Result<()> {
 
 pub(crate) fn cmd_prove_stage0(file: &Path, json: bool, z3: String) -> Result<()> {
     let module = load_module(file)?;
-    let check = check_module(&module);
+    let check = check_module_self_hosted(&module)?;
     if !check.ok {
         bail!("cannot prove module with static check errors (run `terrane check`)");
     }

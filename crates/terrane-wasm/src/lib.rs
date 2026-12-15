@@ -21,8 +21,8 @@ pub use bootstrap::{
     BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM,
     BOOTSTRAP_ORCHESTRATOR_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_PASSES,
     BOOTSTRAP_PLATE_LINKER_WASM, BOOTSTRAP_SPEC_PARSER_WASM, BOOTSTRAP_VCGEN_WASM, EmitError,
-    bootstrap_pipeline, check_source_self_hosted, emit_wasm, emit_wasm_with_exports,
-    generate_vcs_for_module, generate_vcs_for_source,
+    bootstrap_pipeline, check_module_self_hosted, check_source_self_hosted, emit_wasm,
+    emit_wasm_with_exports, generate_vcs_for_module, generate_vcs_for_source,
 };
 pub use bridge::{
     BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,

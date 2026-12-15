@@ -5,13 +5,13 @@
 
 use std::fs;
 use std::path::PathBuf;
-use terrane_check::check_module;
 use terrane_ir::parse_module;
 use terrane_ir::sexpr::{RawToken, tokenize_stage0};
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
-    LexTokenKind, emit_wasm, generate_vcs_for_module, lex_with_wasm, precompile_aot,
+    LexTokenKind, check_module_self_hosted, emit_wasm, generate_vcs_for_module, lex_with_wasm,
+    precompile_aot,
 };
 
 fn repo_file(rel: &str) -> PathBuf {
@@ -27,7 +27,7 @@ fn self_hosted_lexer_proves_and_matches_stage0_on_every_trn_including_itself() {
         fs::read_to_string(repo_file("specs/compiler/sexpr_lexer.trn.md")).expect("read spec");
 
     let lexer_module = parse_module(&lexer_src).expect("parse lexer");
-    assert!(check_module(&lexer_module).ok);
+    assert!(check_module_self_hosted(&lexer_module).expect("check").ok);
 
     let vcs = generate_vcs_for_module(&lexer_module).expect("vcgen");
     let proof =

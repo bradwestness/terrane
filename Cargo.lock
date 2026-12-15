@@ -914,14 +914,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "terrane-check"
-version = "0.1.0"
-dependencies = [
- "serde",
- "terrane-ir",
-]
-
-[[package]]
 name = "terrane-cli"
 version = "0.1.0"
 dependencies = [
@@ -929,7 +921,6 @@ dependencies = [
  "clap",
  "serde",
  "serde_json",
- "terrane-check",
  "terrane-ir",
  "terrane-smt",
  "terrane-spec",
@@ -960,7 +951,6 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "serde",
- "terrane-check",
  "terrane-ir",
  "terrane-smt",
  "terrane-wasm",

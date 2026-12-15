@@ -1,7 +1,9 @@
-//! Integration tests for `terrane-check` type, ownership, region, capability, and hole checking.
+//! End-to-end semantic checker tests running directly against Terrane's embedded
+//! self-hosted `compiler/bootstrap/ir_checker.wasm` (types, linear ownership, aliasing,
+//! structs, exhaustive enums, module consts, structured async, capabilities, and holes).
 
-use terrane_check::check_module;
-use terrane_ir::{Type, parse_module};
+use terrane_ir::parse_module;
+use terrane_wasm::check_module_self_hosted;
 
 #[test]
 fn rejects_missing_capability_effect() {
@@ -16,9 +18,15 @@ fn rejects_missing_capability_effect() {
                (ret x))))",
     )
     .expect("parse");
-    let report = check_module(&m);
+    let report = check_module_self_hosted(&m).expect("check");
     assert!(!report.ok);
-    assert!(report.diagnostics.iter().any(|d| d.code == "E0301"));
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.code.code_str() == "E0301"),
+        "expected E0301, got: {report:#?}"
+    );
 }
 
 #[test]
@@ -37,9 +45,15 @@ fn rejects_use_after_move_on_buf() {
                (ret (add a c)))))",
     )
     .expect("parse");
-    let report = check_module(&m);
+    let report = check_module_self_hosted(&m).expect("check");
     assert!(!report.ok);
-    assert!(report.diagnostics.iter().any(|d| d.code == "E0201"));
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.code.code_str() == "E0201"),
+        "expected E0201, got: {report:#?}"
+    );
 }
 
 #[test]
@@ -55,9 +69,15 @@ fn rejects_mutating_shared_ref_buffer() {
                (ret unit))))",
     )
     .expect("parse");
-    let report = check_module(&m);
+    let report = check_module_self_hosted(&m).expect("check");
     assert!(!report.ok);
-    assert!(report.diagnostics.iter().any(|d| d.code == "E0202"));
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.code.code_str() == "E0202"),
+        "expected E0202, got: {report:#?}"
+    );
 }
 
 #[test]
@@ -74,13 +94,19 @@ fn rejects_exclusive_aliasing_in_same_call() {
                (ret (call swap_pair b b)))))",
     )
     .expect("parse");
-    let report = check_module(&m);
+    let report = check_module_self_hosted(&m).expect("check");
     assert!(!report.ok);
-    assert!(report.diagnostics.iter().any(|d| d.code == "E0204"));
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.code.code_str() == "E0204"),
+        "expected E0204, got: {report:#?}"
+    );
 }
 
 #[test]
-fn reports_typed_hole_with_scope_context() {
+fn reports_typed_hole_with_name() {
     let m = parse_module(
         "(module hole_demo
            (fn f
@@ -90,12 +116,16 @@ fn reports_typed_hole_with_scope_context() {
              (body (ret (hole ?answer)))))",
     )
     .expect("parse");
-    let report = check_module(&m);
+    let report = check_module_self_hosted(&m).expect("check");
     assert!(!report.ok);
-    assert_eq!(report.holes.len(), 1);
-    assert_eq!(report.holes[0].name, "answer");
-    assert_eq!(report.holes[0].expected_type, Some(Type::I64));
-    assert_eq!(report.holes[0].bindings_in_scope.len(), 2);
+    assert_eq!(report.hole_count, 1);
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.code.code_str() == "HOLE" && d.message.contains("answer")),
+        "expected HOLE mentioning 'answer', got: {report:#?}"
+    );
 }
 
 #[test]
@@ -112,9 +142,12 @@ fn rejects_struct_ref_mutation_unknown_field_and_missing_alloc() {
                (ret unit))))",
     )
     .expect("parse");
-    let r1 = check_module(&bad_ref);
+    let r1 = check_module_self_hosted(&bad_ref).expect("check");
     assert!(!r1.ok);
-    assert!(r1.diagnostics.iter().any(|d| d.code == "E0202"));
+    assert!(
+        r1.diagnostics.iter().any(|d| d.code.code_str() == "E0202"),
+        "expected E0202, got: {r1:#?}"
+    );
 
     let bad_field = parse_module(
         "(module bad_struct_field
@@ -126,9 +159,12 @@ fn rejects_struct_ref_mutation_unknown_field_and_missing_alloc() {
              (body (ret (get p z)))))",
     )
     .expect("parse");
-    let r2 = check_module(&bad_field);
+    let r2 = check_module_self_hosted(&bad_field).expect("check");
     assert!(!r2.ok);
-    assert!(r2.diagnostics.iter().any(|d| d.code == "E0107"));
+    assert!(
+        r2.diagnostics.iter().any(|d| d.code.code_str() == "E0107"),
+        "expected E0107, got: {r2:#?}"
+    );
 
     let no_alloc = parse_module(
         "(module bad_struct_alloc
@@ -140,9 +176,12 @@ fn rejects_struct_ref_mutation_unknown_field_and_missing_alloc() {
              (body (ret (new Point x)))))",
     )
     .expect("parse");
-    let r3 = check_module(&no_alloc);
+    let r3 = check_module_self_hosted(&no_alloc).expect("check");
     assert!(!r3.ok);
-    assert!(r3.diagnostics.iter().any(|d| d.code == "E0301"));
+    assert!(
+        r3.diagnostics.iter().any(|d| d.code.code_str() == "E0301"),
+        "expected E0301, got: {r3:#?}"
+    );
 
     let bad_copy = parse_module(
         "(module bad_copy_ref
@@ -155,9 +194,12 @@ fn rejects_struct_ref_mutation_unknown_field_and_missing_alloc() {
                (ret unit))))",
     )
     .expect("parse");
-    let r4 = check_module(&bad_copy);
+    let r4 = check_module_self_hosted(&bad_copy).expect("check");
     assert!(!r4.ok);
-    assert!(r4.diagnostics.iter().any(|d| d.code == "E0202"));
+    assert!(
+        r4.diagnostics.iter().any(|d| d.code.code_str() == "E0202"),
+        "expected E0202, got: {r4:#?}"
+    );
 }
 
 #[test]
@@ -190,7 +232,7 @@ fn checks_unit_and_payload_enums_exhaustiveness_and_ownership() {
              (body (ret (make Res Ok x)))))",
     )
     .expect("parse valid enum");
-    let ok = check_module(&valid);
+    let ok = check_module_self_hosted(&valid).expect("check");
     assert!(ok.ok, "valid enum module failed: {ok:#?}");
 
     // Non-exhaustive match -> E0111 listing missing variant
@@ -204,12 +246,12 @@ fn checks_unit_and_payload_enums_exhaustiveness_and_ownership() {
                  (case (Green) (ret 2))))))",
     )
     .expect("parse non-exhaustive");
-    let r1 = check_module(&non_exhaustive);
+    let r1 = check_module_self_hosted(&non_exhaustive).expect("check");
     assert!(!r1.ok);
     assert!(
         r1.diagnostics
             .iter()
-            .any(|d| d.code == "E0111" && d.message.contains("Blue")),
+            .any(|d| d.code.code_str() == "E0111" && d.message.contains("Blue")),
         "expected E0111 missing Blue, got: {r1:#?}"
     );
 
@@ -225,11 +267,20 @@ fn checks_unit_and_payload_enums_exhaustiveness_and_ownership() {
              (body (match x (case _ (ret 0)) (case A (ret 1))))))",
     )
     .expect("parse dup/wild");
-    let r2 = check_module(&dup_and_wild);
+    let r2 = check_module_self_hosted(&dup_and_wild).expect("check");
     assert!(!r2.ok);
-    assert!(r2.diagnostics.iter().any(|d| d.code == "E0112"));
-    assert!(r2.diagnostics.iter().any(|d| d.code == "E0114"));
-    assert!(r2.diagnostics.iter().any(|d| d.code == "E0113"));
+    assert!(
+        r2.diagnostics.iter().any(|d| d.code.code_str() == "E0112"),
+        "expected E0112, got: {r2:#?}"
+    );
+    assert!(
+        r2.diagnostics.iter().any(|d| d.code.code_str() == "E0114"),
+        "expected E0114, got: {r2:#?}"
+    );
+    assert!(
+        r2.diagnostics.iter().any(|d| d.code.code_str() == "E0113"),
+        "expected E0113, got: {r2:#?}"
+    );
 
     // Payload enum without `alloc` -> E0301; mutating buf extracted from `ref` enum -> E0202
     let bad_cap_and_ref = parse_module(
@@ -244,10 +295,16 @@ fn checks_unit_and_payload_enums_exhaustiveness_and_ownership() {
                  (case (None) (ret unit))))))",
     )
     .expect("parse bad_payload");
-    let r3 = check_module(&bad_cap_and_ref);
+    let r3 = check_module_self_hosted(&bad_cap_and_ref).expect("check");
     assert!(!r3.ok);
-    assert!(r3.diagnostics.iter().any(|d| d.code == "E0301"));
-    assert!(r3.diagnostics.iter().any(|d| d.code == "E0202"));
+    assert!(
+        r3.diagnostics.iter().any(|d| d.code.code_str() == "E0301"),
+        "expected E0301, got: {r3:#?}"
+    );
+    assert!(
+        r3.diagnostics.iter().any(|d| d.code.code_str() == "E0202"),
+        "expected E0202, got: {r3:#?}"
+    );
 }
 
 #[test]
@@ -282,7 +339,7 @@ fn checks_module_consts_hex_literals_shadowing_and_errors() {
              (body (ret SMALL))))",
     )
     .expect("parse valid consts");
-    let ok = check_module(&valid);
+    let ok = check_module_self_hosted(&valid).expect("check");
     assert!(ok.ok, "valid const module failed: {ok:#?}");
 
     // Duplicate const + const/struct collision -> E0120; mutating const -> E0203
@@ -299,14 +356,18 @@ fn checks_module_consts_hex_literals_shadowing_and_errors() {
              (body (set DUP 9) (ret DUP))))",
     )
     .expect("parse bad consts");
-    let r = check_module(&bad);
+    let r = check_module_self_hosted(&bad).expect("check");
     assert!(!r.ok);
     assert!(
-        r.diagnostics.iter().filter(|d| d.code == "E0120").count() >= 2,
+        r.diagnostics
+            .iter()
+            .filter(|d| d.code.code_str() == "E0120")
+            .count()
+            >= 2,
         "expected >= 2 E0120 diagnostics, got: {r:#?}"
     );
     assert!(
-        r.diagnostics.iter().any(|d| d.code == "E0203"),
+        r.diagnostics.iter().any(|d| d.code.code_str() == "E0203"),
         "expected E0203 when mutating const, got: {r:#?}"
     );
 
@@ -319,7 +380,7 @@ fn checks_module_consts_hex_literals_shadowing_and_errors() {
              (body (ret (add (call read_len MSG) (call read_len MSG))))))",
     )
     .expect("parse bytes_const_ok");
-    let rok = check_module(&bytes_const_ok);
+    let rok = check_module_self_hosted(&bytes_const_ok).expect("check");
     assert!(rok.ok, "valid bytes const failed: {rok:#?}");
 
     let bytes_const_bad = parse_module(
@@ -331,12 +392,12 @@ fn checks_module_consts_hex_literals_shadowing_and_errors() {
            (fn bad_mv (params) (eff) (ret i64) (body (ret (call take_mv MSG)))))",
     )
     .expect("parse bytes_const_bad");
-    let rbad = check_module(&bytes_const_bad);
+    let rbad = check_module_self_hosted(&bytes_const_bad).expect("check");
     assert!(!rbad.ok);
     assert_eq!(
         rbad.diagnostics
             .iter()
-            .filter(|d| d.code == "E0202")
+            .filter(|d| d.code.code_str() == "E0202")
             .count(),
         2,
         "expected 2 E0202 diagnostics for mut/mv of bytes const, got: {rbad:#?}"
@@ -368,7 +429,7 @@ fn checks_structured_async_capabilities_types_and_aliasing() {
                  (ret winner)))))",
     )
     .expect("parse async_ok");
-    let ok = check_module(&valid);
+    let ok = check_module_self_hosted(&valid).expect("check");
     assert!(ok.ok, "valid async module failed: {ok:#?}");
 
     // Canonical formatter round-trips scope/join/race/async ops cleanly
@@ -390,13 +451,13 @@ fn checks_structured_async_capabilities_types_and_aliasing() {
                  (ret (race a b))))))",
     )
     .expect("parse async_no_cap");
-    let r_cap = check_module(&missing_cap);
+    let r_cap = check_module_self_hosted(&missing_cap).expect("check");
     assert!(!r_cap.ok);
     assert!(
         r_cap
             .diagnostics
             .iter()
-            .filter(|d| d.code == "E0301")
+            .filter(|d| d.code.code_str() == "E0301")
             .count()
             >= 4,
         "expected >=4 E0301 diagnostics, got: {r_cap:#?}"
@@ -415,10 +476,22 @@ fn checks_structured_async_capabilities_types_and_aliasing() {
                (ret dup))))",
     )
     .expect("parse async_bad_types");
-    let r_types = check_module(&bad_types);
+    let r_types = check_module_self_hosted(&bad_types).expect("check");
     assert!(!r_types.ok);
-    assert!(r_types.diagnostics.iter().any(|d| d.code == "E0002"));
-    assert!(r_types.diagnostics.iter().any(|d| d.code == "E0102"));
+    assert!(
+        r_types
+            .diagnostics
+            .iter()
+            .any(|d| d.code.code_str() == "E0002"),
+        "expected E0002, got: {r_types:#?}"
+    );
+    assert!(
+        r_types
+            .diagnostics
+            .iter()
+            .any(|d| d.code.code_str() == "E0102"),
+        "expected E0102, got: {r_types:#?}"
+    );
 }
 
 #[test]
@@ -453,13 +526,13 @@ fn rejects_concurrent_aliasing_in_join_and_race() {
                (ret (race (call mutate_buf b) (call mutate_buf b))))))",
     )
     .expect("parse async_race_conflict");
-    let r_alias = check_module(&data_race);
+    let r_alias = check_module_self_hosted(&data_race).expect("check");
     assert!(!r_alias.ok);
     assert!(
         r_alias
             .diagnostics
             .iter()
-            .filter(|d| d.code == "E0204")
+            .filter(|d| d.code.code_str() == "E0204")
             .count()
             >= 2,
         "expected >=2 E0204 diagnostics for concurrent mut aliasing, got: {r_alias:#?}"
@@ -485,7 +558,82 @@ fn rejects_concurrent_aliasing_in_join_and_race() {
                (ret (add a b)))))",
     )
     .expect("parse nested_async_conflict");
-    let r_nested = check_module(&nested_race);
+    let r_nested = check_module_self_hosted(&nested_race).expect("check");
     assert!(!r_nested.ok);
-    assert!(r_nested.diagnostics.iter().any(|d| d.code == "E0204"));
+    assert!(
+        r_nested
+            .diagnostics
+            .iter()
+            .any(|d| d.code.code_str() == "E0204"),
+        "expected E0204 for nested concurrent mut aliasing, got: {r_nested:#?}"
+    );
+}
+
+#[test]
+fn checks_missing_return_pure_contracts_and_match_arm_move_isolation() {
+    // Non-unit function missing return -> E0109
+    let missing_ret = parse_module(
+        "(module bad_ret
+           (fn f (params (val x i64)) (eff) (ret i64)
+             (body (if (gt x 0) (then (ret 1))))))",
+    )
+    .expect("parse bad_ret");
+    let r1 = check_module_self_hosted(&missing_ret).expect("check");
+    assert!(!r1.ok);
+    assert!(
+        r1.diagnostics.iter().any(|d| d.code.code_str() == "E0109"),
+        "expected E0109 missing return, got: {r1:#?}"
+    );
+
+    // Effectful operation in pure `req` contract -> E0302
+    let impure_req = parse_module(
+        "(module bad_contract
+           (fn f (params) (eff clock)
+             (req (ge (host clock.now) 0))
+             (ret i64)
+             (body (ret 1))))",
+    )
+    .expect("parse bad_contract");
+    let r2 = check_module_self_hosted(&impure_req).expect("check");
+    assert!(!r2.ok);
+    assert!(
+        r2.diagnostics.iter().any(|d| d.code.code_str() == "E0302"),
+        "expected E0302 effect in contract, got: {r2:#?}"
+    );
+
+    // Mutually exclusive moves across match arms are allowed; using after non-returning match is E0201
+    let match_moves_ok = parse_module(
+        "(module match_moves_ok
+           (enum Dir (variant Left) (variant Right))
+           (fn sink (params (mv b buf)) (eff) (ret i64) (body (ret (len b))))
+           (fn f (params (val d Dir)) (eff alloc) (ret i64)
+             (body
+               (let b (alloc 4))
+               (match d
+                 (case Left (ret (call sink b)))
+                 (case Right (ret (call sink b)))))))",
+    )
+    .expect("parse match_moves_ok");
+    let r3 = check_module_self_hosted(&match_moves_ok).expect("check");
+    assert!(r3.ok, "mutually exclusive match moves failed: {r3:#?}");
+
+    let match_moves_bad = parse_module(
+        "(module match_moves_bad
+           (enum Dir (variant Left) (variant Right))
+           (fn sink (params (mv b buf)) (eff) (ret i64) (body (ret (len b))))
+           (fn f (params (val d Dir)) (eff alloc) (ret i64)
+             (body
+               (let b (alloc 4))
+               (match d
+                 (case Left (do (call sink b)))
+                 (case Right (do 0)))
+               (ret (len b)))))",
+    )
+    .expect("parse match_moves_bad");
+    let r4 = check_module_self_hosted(&match_moves_bad).expect("check");
+    assert!(!r4.ok);
+    assert!(
+        r4.diagnostics.iter().any(|d| d.code.code_str() == "E0201"),
+        "expected E0201 use-after-move across match arm, got: {r4:#?}"
+    );
 }

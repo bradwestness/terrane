@@ -1,20 +1,20 @@
 # compiler/ir_checker
 
-Iterative, zero-recursion structural IR checker validating capabilities and effects (including payload-enum `alloc`), module-level `const` declarations, structured loops, and typed holes over `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser`.
+Full static semantic checker validating module structure, types, linear ownership (`val`/`mv`/`mut`/`ref`), exclusive & concurrent (`join`/`race`) aliasing, struct fields, enum exhaustiveness (`match`), `const` immutability, capability/effect boundaries (including pure-contract exclusion), structured loops, and typed holes over `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser`.
 
 ## Permissions
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 8 KB
-- Memory: <= 128 KB
+- Wasm size: <= 28 KB
+- Memory: <= 512 KB
 - Fuel: <= 10,000
 
 ## Functions
 
 ### `check_module(src: bytes, ast: buf) -> buf`
 
-Validates a parsed Terrane module's structure, effects/capabilities, constants, loops, and typed holes, returning a structured diagnostic summary buffer.
+Validates a parsed Terrane module's structure, types, linear ownership, aliasing, enum exhaustiveness, capabilities/effects, constants, loops, and typed holes, returning a structured diagnostic summary buffer.
 
 ### `effect_bit(h: int, length: int) -> int`
 
