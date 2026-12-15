@@ -1,8 +1,8 @@
-//! `## Constants`, multi-line `### Case` blocks, and spec-constant expression substitution
-//! for Executable Markdown (`.trn.md`).
+//! `## Constants`, multi-line `### Case` blocks, and capture-avoiding spec-constant
+//! substitution backed by Terrane's self-hosted `plate_linker.wasm`
+//! (`validate_const_name`, `parse_case_bullet`, `substitute_sexpr_consts`).
 
 use crate::ast::{CaseValue, ExportSpec, Scenario, TypedCallScenario};
-use crate::markdown::is_valid_ident;
 use crate::markdown_helpers::{md_err, parse_u64_num};
 use crate::markdown_values::{
     parse_case_value, parse_int_or_const, parse_stdout_case_value, parse_typed_val_with_consts,
@@ -10,19 +10,11 @@ use crate::markdown_values::{
 use crate::parser::SpecParseError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use terrane_ir::{SExpr, format_string_atom};
-use terrane_wasm::TypedVal;
-
-const RESERVED_CONST_NAMES: &[&str] = &[
-    "true", "false", "unit", "result", "returns", "stdout", "seed",
-];
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum CaseTarget {
-    Param(usize),
-    Returns,
-    Stdout,
-}
+use terrane_ir::{SExpr, format_sexpr, format_string_atom};
+use terrane_wasm::{
+    SelfHostCaseTarget, TypedVal, parse_case_bullet_self_hosted, parse_sexprs,
+    substitute_sexpr_consts_self_hosted, validate_const_name_self_hosted,
+};
 
 #[derive(Debug, Clone)]
 pub(crate) struct CaseBuilder {
@@ -32,7 +24,7 @@ pub(crate) struct CaseBuilder {
     expected_return: Option<CaseValue>,
     expected_stdout: Option<CaseValue>,
     seed: Option<u64>,
-    pending_fence: Option<(CaseTarget, usize)>,
+    pending_fence: Option<(SelfHostCaseTarget, usize)>,
 }
 
 impl CaseBuilder {
@@ -77,81 +69,63 @@ impl CaseBuilder {
                 "expected fenced code block '```' after empty '- <field>:' bullet in '### Case'",
             ));
         }
-        let Some((lhs, rhs)) = bullet.split_once(':') else {
-            return Err(md_err(
-                line_no,
-                format!("'### Case' bullet must use '- <field>: <value>' syntax, got '{bullet}'"),
-            ));
-        };
-        let key = lhs.trim().trim_matches('`');
-        let val_str = rhs.trim();
+        let param_names: Vec<&str> = exp.params.iter().map(|p| p.name.as_str()).collect();
+        let (target, val_str) = parse_case_bullet_self_hosted(bullet, &param_names)
+            .map_err(|e| {
+                md_err(
+                    line_no,
+                    format!("self-hosted case bullet parser failed: {e}"),
+                )
+            })?
+            .map_err(|msg| md_err(line_no, msg))?;
 
-        if key.eq_ignore_ascii_case("seed")
-            && !exp
-                .params
-                .iter()
-                .any(|p| p.name.eq_ignore_ascii_case("seed"))
-        {
+        if target == SelfHostCaseTarget::Seed {
             if self.seed.is_some() {
                 return Err(md_err(line_no, "duplicate 'seed' field in '### Case'"));
             }
-            let s = parse_seed_or_const(val_str, line_no, consts)?;
-            self.seed = Some(s);
+            self.seed = Some(parse_seed_or_const(&val_str, line_no, consts)?);
             return Ok(());
         }
-
-        let target = if key.eq_ignore_ascii_case("returns") || key.eq_ignore_ascii_case("result") {
-            CaseTarget::Returns
-        } else if key.eq_ignore_ascii_case("stdout") {
-            CaseTarget::Stdout
-        } else if let Some(idx) = exp.params.iter().position(|p| p.name == key) {
-            CaseTarget::Param(idx)
-        } else {
-            return Err(md_err(
-                line_no,
-                format!("unknown field '{key}' in '### Case' for '{}'", exp.name),
-            ));
-        };
-
         if val_str.is_empty() {
             self.pending_fence = Some((target, line_no));
             return Ok(());
         }
-
         let parsed = match target {
-            CaseTarget::Stdout => parse_stdout_case_value(val_str, line_no, consts)?,
-            CaseTarget::Param(_) | CaseTarget::Returns => {
-                parse_case_value(val_str, line_no, consts)?
+            SelfHostCaseTarget::Stdout => parse_stdout_case_value(&val_str, line_no, consts)?,
+            SelfHostCaseTarget::Param(_) | SelfHostCaseTarget::Returns => {
+                parse_case_value(&val_str, line_no, consts)?
             }
+            SelfHostCaseTarget::Seed => unreachable!(),
         };
         self.assign_target(target, parsed, line_no)
     }
 
     fn assign_target(
         &mut self,
-        target: CaseTarget,
+        target: SelfHostCaseTarget,
         val: CaseValue,
         line_no: usize,
     ) -> Result<(), SpecParseError> {
         match target {
-            CaseTarget::Param(idx) => {
+            SelfHostCaseTarget::Param(idx) => {
                 if self.args[idx].is_some() {
                     return Err(md_err(line_no, "duplicate parameter field in '### Case'"));
                 }
                 self.args[idx] = Some(val);
             }
-            CaseTarget::Returns => {
+            SelfHostCaseTarget::Returns => {
                 if self.expected_return.is_some() {
                     return Err(md_err(line_no, "duplicate 'returns' field in '### Case'"));
                 }
                 self.expected_return = Some(val);
             }
-            CaseTarget::Stdout => {
+            SelfHostCaseTarget::Stdout => {
                 if self.expected_stdout.is_some() {
                     return Err(md_err(line_no, "duplicate 'stdout' field in '### Case'"));
                 }
                 self.expected_stdout = Some(val);
             }
+            SelfHostCaseTarget::Seed => {}
         }
         Ok(())
     }
@@ -217,17 +191,17 @@ pub(crate) fn parse_const_entry(
     line_no: usize,
     consts: &mut BTreeMap<String, TypedVal>,
 ) -> Result<(), SpecParseError> {
-    if !is_valid_ident(name) {
-        return Err(md_err(line_no, format!("invalid constant name '{name}'")));
-    }
-    if RESERVED_CONST_NAMES
-        .iter()
-        .any(|r| r.eq_ignore_ascii_case(name))
+    match validate_const_name_self_hosted(name)
+        .map_err(|e| md_err(line_no, format!("self-hosted const validator failed: {e}")))?
     {
-        return Err(md_err(
-            line_no,
-            format!("constant name '{name}' is reserved"),
-        ));
+        0 => {}
+        1 => return Err(md_err(line_no, format!("invalid constant name '{name}'"))),
+        _ => {
+            return Err(md_err(
+                line_no,
+                format!("constant name '{name}' is reserved"),
+            ));
+        }
     }
     if consts.contains_key(name) {
         return Err(md_err(line_no, format!("duplicate constant '{name}'")));
@@ -237,123 +211,78 @@ pub(crate) fn parse_const_entry(
     Ok(())
 }
 
-/// Substitutes declared `## Constants` into export contracts and `### Fuzz` scenarios.
+/// Substitutes declared `## Constants` into export contracts and `### Fuzz` scenarios
+/// via `plate_linker.wasm::substitute_sexpr_consts`.
 pub(crate) fn resolve_spec_constants(
     constants: &BTreeMap<String, TypedVal>,
     exports: &mut [ExportSpec],
     scenarios: &mut [Scenario],
 ) {
-    if constants.is_empty() {
+    let pairs: Vec<(&str, String)> = constants
+        .iter()
+        .filter_map(|(k, v)| match v {
+            TypedVal::I64(n) => Some((k.as_str(), n.to_string())),
+            TypedVal::I32(n) => Some((k.as_str(), n.to_string())),
+            TypedVal::Bool(b) => Some((k.as_str(), if *b { "true" } else { "false" }.to_owned())),
+            TypedVal::Bytes(b) => std::str::from_utf8(b)
+                .ok()
+                .map(|s| (k.as_str(), format_string_atom(s))),
+            _ => None,
+        })
+        .collect();
+    if pairs.is_empty() {
         return;
     }
     for exp in exports {
-        let mut shadowed: BTreeSet<String> = exp.params.iter().map(|p| p.name.clone()).collect();
+        let mut shadowed: BTreeSet<&str> = exp.params.iter().map(|p| p.name.as_str()).collect();
+        let req_shad: Vec<&str> = shadowed.iter().copied().collect();
         exp.requires = exp
             .requires
             .iter()
-            .map(|e| substitute_expr_consts(e, constants, &shadowed))
+            .map(|e| subst_sexpr(e, &pairs, &req_shad))
             .collect();
-        shadowed.insert("result".to_owned());
+        shadowed.insert("result");
+        let ens_shad: Vec<&str> = shadowed.into_iter().collect();
         exp.ensures = exp
             .ensures
             .iter()
-            .map(|e| substitute_expr_consts(e, constants, &shadowed))
+            .map(|e| subst_sexpr(e, &pairs, &ens_shad))
             .collect();
     }
     for sc in scenarios {
         match sc {
             Scenario::Property(prop) => {
-                let shadowed = BTreeSet::from([prop.var.clone()]);
+                let shad = [prop.var.as_str()];
                 prop.args = prop
                     .args
                     .iter()
-                    .map(|e| substitute_expr_consts(e, constants, &shadowed))
+                    .map(|e| subst_sexpr(e, &pairs, &shad))
                     .collect();
-                prop.expected = substitute_expr_consts(&prop.expected, constants, &shadowed);
+                prop.expected = subst_sexpr(&prop.expected, &pairs, &shad);
             }
             Scenario::AlgebraicProperty(ap) => {
-                let shadowed: BTreeSet<String> = ap.vars.iter().map(|v| v.name.clone()).collect();
-                ap.lhs = substitute_expr_consts(&ap.lhs, constants, &shadowed);
-                ap.rhs = substitute_expr_consts(&ap.rhs, constants, &shadowed);
+                let shad: Vec<&str> = ap.vars.iter().map(|v| v.name.as_str()).collect();
+                ap.lhs = subst_sexpr(&ap.lhs, &pairs, &shad);
+                ap.rhs = subst_sexpr(&ap.rhs, &pairs, &shad);
             }
             _ => {}
         }
     }
 }
 
-/// Substitutes scalar/bytes spec constants into a contract or fuzz `SExpr`, respecting `shadowed` names.
-pub(crate) fn substitute_expr_consts(
-    expr: &SExpr,
-    consts: &BTreeMap<String, TypedVal>,
-    shadowed: &BTreeSet<String>,
-) -> SExpr {
-    if consts.is_empty() {
+fn subst_sexpr(expr: &SExpr, pairs: &[(&str, String)], shadowed: &[&str]) -> SExpr {
+    let src = format_sexpr(expr);
+    let Ok(rewritten) = substitute_sexpr_consts_self_hosted(&src, pairs, shadowed) else {
+        return expr.clone();
+    };
+    if rewritten == src {
         return expr.clone();
     }
-    match expr {
-        SExpr::Atom(name, sp) => {
-            if !shadowed.contains(name)
-                && let Some(cval) = consts.get(name)
-            {
-                match cval {
-                    TypedVal::I64(v) => return SExpr::Atom(v.to_string(), *sp),
-                    TypedVal::I32(v) => return SExpr::Atom(v.to_string(), *sp),
-                    TypedVal::Bool(b) => {
-                        return SExpr::Atom(if *b { "true" } else { "false" }.to_owned(), *sp);
-                    }
-                    TypedVal::Bytes(b) => {
-                        if let Ok(s) = std::str::from_utf8(b) {
-                            return SExpr::Atom(format_string_atom(s), *sp);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            expr.clone()
-        }
-        SExpr::List(items, sp) => {
-            let Some(head) = items.first().and_then(SExpr::as_atom) else {
-                return expr.clone();
-            };
-            let mut out = Vec::with_capacity(items.len());
-            out.push(items[0].clone());
-            match head {
-                "forall" if items.len() == 5 => {
-                    out.push(items[1].clone());
-                    out.push(substitute_expr_consts(&items[2], consts, shadowed));
-                    out.push(substitute_expr_consts(&items[3], consts, shadowed));
-                    let mut inner_shadowed = shadowed.clone();
-                    if let Some(var) = items[1].as_atom() {
-                        inner_shadowed.insert(var.to_owned());
-                    }
-                    out.push(substitute_expr_consts(&items[4], consts, &inner_shadowed));
-                }
-                "call" | "new" | "host" if items.len() >= 2 => {
-                    out.push(items[1].clone());
-                    for arg in &items[2..] {
-                        out.push(substitute_expr_consts(arg, consts, shadowed));
-                    }
-                }
-                "make" if items.len() >= 3 => {
-                    out.push(items[1].clone());
-                    out.push(items[2].clone());
-                    for arg in &items[3..] {
-                        out.push(substitute_expr_consts(arg, consts, shadowed));
-                    }
-                }
-                "get" | "is" if items.len() == 3 => {
-                    out.push(substitute_expr_consts(&items[1], consts, shadowed));
-                    out.push(items[2].clone());
-                }
-                _ => {
-                    for arg in &items[1..] {
-                        out.push(substitute_expr_consts(arg, consts, shadowed));
-                    }
-                }
-            }
-            SExpr::List(out, *sp)
-        }
-    }
+    parse_sexprs(&rewritten)
+        .ok()
+        .and_then(Result::ok)
+        .and_then(|mut out| (out.exprs.len() == 1).then(|| out.exprs.remove(0)))
+        .unwrap_or_else(|| expr.clone())
 }
 
 pub(crate) fn resolve_case_value(cv: &CaseValue, roots: &[PathBuf]) -> Result<TypedVal, String> {

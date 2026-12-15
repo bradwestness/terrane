@@ -1,6 +1,6 @@
 # compiler/plate_linker
 
-Composes monotonic `_plate.trn.md` capability and budget ceilings, verifies module capability boundaries, detects Plate include cycles, performs capability-attenuated call-graph tree-shaking, filters Wasm export sections, collects module call-graph callees, and rewrites dependency IR modules for cross-plate linking.
+Composes monotonic `_plate.trn.md` capability and budget ceilings, verifies module capability boundaries, detects Plate include cycles, performs capability-attenuated call-graph tree-shaking, filters Wasm export sections, collects module call-graph callees, rewrites dependency IR modules for cross-plate linking, validates `.trn.md` constants & `### Case` bullets, performs capture-avoiding S-expression constant substitution, and verifies Mermaid `## Topology` flowcharts and `### State Machine` verification plans.
 
 ## Permissions
 - Only: `alloc`
@@ -17,8 +17,8 @@ Composes monotonic `_plate.trn.md` capability and budget ceilings, verifies modu
 - `ERR_INVALID_EDGE = 2`
 
 ## Limits
-- Wasm size: <= 24 KB
-- Memory: <= 128 KB
+- Wasm size: <= 42 KB
+- Memory: <= 256 KB
 - Fuel: <= 25,000
 
 ## Functions
@@ -137,3 +137,80 @@ Rewrites a parsed dependency `.trn` module for cross-plate linking under namespa
 | --- | --- | --- | --- |
 | "" | [] | "a/b" | "" |
 | "(module m)" | [1, 0, 0, 0] | "a/b" | "" |
+
+### `validate_const_name(name: bytes) -> int`
+
+Validates a `.trn.md` `## Constants` identifier. Returns `0` when valid and non-reserved, `1` when not a valid identifier (`[A-Za-z_][A-Za-z0-9_]*`), and `2` when ASCII-case-insensitively matching a reserved keyword (`true`, `false`, `unit`, `result`, `returns`, `stdout`, `seed`).
+
+#### Contracts
+- Returns `0 <= result <= 2`
+
+#### Examples
+| name | returns |
+| --- | --- |
+| "MAX_LEN" | 0 |
+| "_k0" | 0 |
+| "" | 1 |
+| "9bad" | 1 |
+| "a-b" | 1 |
+| "true" | 2 |
+| "RESULT" | 2 |
+| "Seed" | 2 |
+
+### `parse_case_bullet(bullet: bytes, param_names: bytes) -> bytes`
+
+Parses a `### Case` bullet `- <field>: <value>` against newline-delimited `param_names`. Returns `[0x01][target_tag:u8][param_idx:u16_le][trimmed_value_bytes]` (where `target_tag` is `0=Seed`, `1=Returns`, `2=Stdout`, `3=Param`), or `[0x00]<utf8 error>` on missing colon or unknown field.
+
+#### Contracts
+- Returns `len(result) > 0`
+
+#### Examples
+| bullet | param_names | returns |
+| --- | --- | --- |
+| "`x`: 42" | "x\ny" | b"\x01\x03\x00\x0042" |
+| "y: \"hi\"" | "x\ny" | b"\x01\x03\x01\x00\"hi\"" |
+| "returns: 7" | "x\ny" | b"\x01\x01\x00\x007" |
+| "stdout: " | "x" | b"\x01\x02\x00\x00" |
+| "seed: 99" | "x" | b"\x01\x00\x00\x0099" |
+| "seed: 99" | "seed" | b"\x01\x03\x00\x0099" |
+| "no_colon" | "x" | b"\x00'### Case' bullet must use '- <field>: <value>' syntax" |
+| "bogus: 1" | "x" | b"\x00unknown field 'bogus' in '### Case'" |
+
+### `substitute_sexpr_consts(expr_src: bytes, consts_tlv: bytes, shadowed_tlv: bytes) -> bytes`
+
+Performs capture-avoiding `## Constants` substitution on a canonical Terrane S-expression. `consts_tlv` encodes `[u32_le name_len][name][u32_le repl_len][repl]...` and `shadowed_tlv` encodes `[u32_le name_len][name]...`. Preserves list heads, string literals, `call`/`new`/`host`/`make`/`get`/`is` non-value slots, and lexical shadowing introduced by `(forall <var> <lo> <hi> <body>)`.
+
+#### Contracts
+- Returns `len(result) >= 0`
+
+#### Examples
+| expr_src | consts_tlv | shadowed_tlv | returns |
+| --- | --- | --- | --- |
+| "(add x MAX)" | b"\x03\x00\x00\x00MAX\x02\x00\x00\x0010" | b"\x01\x00\x00\x00x" | "(add x 10)" |
+| "(forall MAX 0 MAX (lt MAX 5))" | b"\x03\x00\x00\x00MAX\x02\x00\x00\x0010" | "" | "(forall MAX 0 10 (lt MAX 5))" |
+| "(get r MAX)" | b"\x03\x00\x00\x00MAX\x02\x00\x00\x0010" | "" | "(get r MAX)" |
+| "(call MAX MAX)" | b"\x03\x00\x00\x00MAX\x02\x00\x00\x0010" | "" | "(call MAX 10)" |
+
+### `verify_topology_edges(input: bytes) -> bytes`
+
+Verifies a closed-world Mermaid `flowchart` (`## Topology`) against spec capability permissions, declared `## Dependencies`, and acyclicity (using `check_module_caps` and `detect_plate_cycle`). Returns `[u32_le err_count]` followed by `[u32_le msg_len][utf8 msg]` error records (`0` errors indicates success).
+
+#### Contracts
+- Returns `len(result) >= 4`
+
+#### Examples
+| input | returns |
+| --- | --- |
+| b"\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00app\x00\x00\x00\x00\x00\x00\x00\x00" | b"\x00\x00\x00\x00" |
+
+### `plan_fsm_verification(input: bytes) -> bytes`
+
+Validates a Mermaid `stateDiagram-v2` specification against a module's enum definitions and transition function signature (2 unit-enum params, diagram state/event names, and `IntCode`/`DirectState`/`TaggedResult` return mode) and returns either `[0x00][u32_le err_count][len+msg...]` or `[0x01][state_enum_idx:u32][event_enum_idx:u32][ret_mode:u8][acc_len+acc][has_rej][rej_len+rej][cell_count:u32][cells...]`.
+
+#### Contracts
+- Returns `len(result) > 0`
+
+#### Examples
+| input | returns |
+| --- | --- |
+| "" | b"\x00\x01\x00\x00\x00\x14\x00\x00\x00malformed FSM input!" |

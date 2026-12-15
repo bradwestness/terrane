@@ -3,8 +3,9 @@
 use crate::ast::{PropertyScenario, Scenario, Spec, TypedCallScenario};
 use crate::eval::{eval_i64, sample_range};
 use crate::markdown_cases::{resolve_case_stdout, resolve_case_value};
-use crate::mermaid_verify::verify_state_machine;
-use crate::mermaid_verify_extra::{verify_sequence_scenario, verify_topology_diagram};
+use crate::mermaid_verify::{
+    verify_sequence_scenario, verify_state_machine, verify_topology_diagram,
+};
 use crate::property_exec::run_algebraic_property;
 use crate::simulate::run_simulate_scenario;
 use crate::verify::VerifyFailure;

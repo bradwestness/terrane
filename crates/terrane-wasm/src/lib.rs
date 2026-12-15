@@ -19,6 +19,7 @@ pub mod self_host_emit;
 pub mod self_host_link;
 pub mod self_host_orch;
 pub mod self_host_parse;
+pub mod self_host_prop;
 pub mod self_host_smt;
 pub mod self_host_spec;
 mod self_host_spec_decode;
@@ -70,6 +71,13 @@ pub use self_host_orch::{
     verify_with_self_hosted_pipeline_mode,
 };
 pub use self_host_parse::{ParseRunOutput, ParseSummary, parse_sexprs_with_wasm};
+pub use self_host_prop::{
+    SelfHostCaseTarget, SelfHostFsmPlan, SelfHostFsmRetMode, SelfHostPropStep,
+    compare_prop_vals_self_hosted, decode_typed_val_tlv, encode_typed_val_tlv,
+    eval_prop_step_self_hosted, parse_case_bullet_self_hosted, plan_fsm_verification_self_hosted,
+    substitute_sexpr_consts_self_hosted, validate_const_name_self_hosted,
+    verify_topology_edges_self_hosted,
+};
 pub use self_host_smt::{
     SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
 };
