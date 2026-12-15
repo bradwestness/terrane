@@ -1,0 +1,28 @@
+# Agentic Coding Confidence (The Five Pillars)
+
+Terrane's goal is **mechanical coding confidence**: letting humans author concise [`.trn.md` boundary specs](Spec-Format) and letting AI coding agents implement and iterate on canonical `.trn` modules—without relying on human line-by-line code review or expensive multi-round LLM-vs-LLM review loops.
+
+Static type checking, linear ownership, capability confinement, and Z3 proofs already eliminate entire classes of bugs inside `.trn` (buffer overruns, use-after-move, data races, undeclared side effects, and missing match arms). The **Five Pillars of Mechanical Verification** systematically close every remaining gap between "proved in Z3" and "safe to ship in production":
+
+| Pillar | What It Guarantees Mechanically | Status |
+| :--- | :--- | :--- |
+| **1. Runtime `(req ...)` Export Guards & Checked Allocations** | Every exported Wasm function automatically validates its `(req ...)` preconditions at runtime (trapping with `unreachable` on violation while internal Z3-proved calls run at zero overhead). `alloc` / `alloc_bytes` enforce an unsigned 64 MiB count bound before `i32.wrap_i64` to eliminate negative or 32-bit-wrapping allocations. | **Live** |
+| **2. Overflow & `(_ BitVec 64)` Proof Mode** | Closes the gap between unbounded mathematical `Int` in Z3 and 64-bit two's-complement wrapping arithmetic in WebAssembly by proving arithmetic and allocation overflow freedom statically. | **Next** |
+| **3. Loop Termination `(decreases ...)` & Extremal Budget Stress** | Proves loop termination in Z3 via decreasing measures and auto-synthesizes worst-case boundary inputs from `(req ...)` bounds during `terrane verify` so `Fuel` and `Memory` budgets hold at maximum scale, not just small examples. | **Next** |
+| **4. Structured `bytes`/Algebraic Fuzzing & Quantified Contracts** | Extends `.trn.md` beyond single-`i64` range fuzzing to corpus/mutation byte & structured fuzzing, round-trip/differential `#### Property` rules (e.g. `parse(format(x)) == Ok(x)`), and `forall` Z3 slice postconditions. | **Next** |
+| **5. Minimal Frozen Host Kernel & Typed WIT ABI** | Keeps all compiler, spec, linking, value/oracle, and docgen logic inside verified self-hosted `.wasm` passes and replaces hand-rolled host TLV decoders with typed WebAssembly Component Model WIT bindings. | **In Progress** |
+
+## Self-Hosted Architecture (`10 / 10` Fixed-Point Passes)
+
+Terrane's compiler and verification toolchain is self-hosted: all **10** compiler passes live in `compiler/*.trn`, are governed by `specs/compiler/_policy.trn.md`, and run from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds in `compiler/bootstrap/` (`197 KB` total, `5,000+` combined Z3 proofs):
+
+- **Core compiler:** `sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`
+- **Spec, Plate & tooling:** `spec_parser`, `spec_values`, `plate_linker`, `orchestrator`, `doc_emit`
+
+Verify bit-exact self-compilation locally at any time:
+
+```bash
+cargo run --release -- bootstrap --check
+```
+
+Only the thin safe-Rust host kernel (`unsafe_code = "forbid"`) remains in `crates/` to host Wasmtime's deterministic capability sandbox, invoke Z3, and serve the CLI / MCP interface—and it continues shrinking as remaining workspace and linking glue moves into self-hosted `.trn` passes.

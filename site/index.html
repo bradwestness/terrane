@@ -70,7 +70,7 @@
         <a href="#flywheel">How It Works</a>
         <a href="#playground">Playground</a>
         <a href="#pillars">Why Trust It</a>
-        <a href="#self-hosting">Self-Hosting</a>
+        <a href="#confidence">Five Pillars</a>
         <a href="api/index.html">API Docs</a>
         <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
         <a href="https://github.com/bradwestness/terrane">GitHub</a>
@@ -96,9 +96,9 @@
         </p>
 
         <div class="pill-row">
-          <span class="pill"><strong>8 / 8</strong> self-hosted compiler passes in <code>.wasm</code> (<strong>118 KB</strong>)</span>
-          <span class="pill"><strong>4,000+</strong> Z3 formal proofs</span>
-          <span class="pill"><strong>34</strong> verified modules &amp; <strong>7</strong> plates</span>
+          <span class="pill"><strong>10 / 10</strong> self-hosted passes in <code>.wasm</code> (<strong>197 KB</strong>)</span>
+          <span class="pill"><strong>5,000+</strong> Z3 formal proofs</span>
+          <span class="pill"><strong>41</strong> verified modules &amp; <strong>12</strong> plates</span>
           <span class="pill"><strong>Stage 2 == Stage 3</strong> bit-exact fixed point</span>
         </div>
 
@@ -622,18 +622,17 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
       </div>
     </section>
 
-    <!-- Self-Hosting Status -->
-    <section id="self-hosting" class="section">
+    <!-- Five Pillars of Agentic Coding Confidence -->
+    <section id="confidence" class="section">
       <div class="container">
         <div class="section-intro">
-          <p class="eyebrow">Dogfooding At Scale</p>
-          <h2>Self-hosted all the way down (8 / 8 compiler passes)</h2>
+          <p class="eyebrow">Zero-Review-Loop Architecture</p>
+          <h2>Five Pillars of Agentic Coding Confidence</h2>
           <p class="section-lead">
-            Every pass of Terrane's compiler is itself specified in <code>.trn.md</code>, proved by Z3, and compiled by
-            Terrane's own embedded fixed-point seeds (<code>124 KB</code> total, <code>Stage 2 == Stage 3</code> bit-exact).
-            All <strong>8 / 8</strong> passes now run by default—Stage-0 Rust lexing, S-expr parsing, static checking (<code>terrane-check</code>),
-            SMT VC generation, WebAssembly codegen (<code>wasm-encoder</code>), <code>.trn.md</code> structural parsing,
-            policy ceilings, and <code>.wit</code> generation are all deleted.
+            Terrane is already <strong>self-hosted end to end</strong> (all <strong>10 / 10</strong> compiler, spec, linking,
+            docgen, and oracle passes run from <code>197 KB</code> of bit-exact <code>Stage 2 == Stage 3</code> fixed-point
+            <code>.wasm</code> seeds). Rather than burning tokens on human or LLM code-review loops, Terrane closes every
+            remaining soundness and specification gap mechanically:
           </p>
         </div>
 
@@ -641,69 +640,42 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
         <table class="stage-table">
           <thead>
             <tr>
-              <th>Pass</th>
-              <th>Self-Hosted Component</th>
-              <th>Capabilities</th>
-              <th>Fixed-Point <code>.wasm</code></th>
+              <th>#</th>
+              <th>Mechanical Confidence Pillar</th>
+              <th>What It Eliminates Automatically</th>
               <th>Status</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td>1</td>
-              <td><code>compiler/sexpr_lexer.trn</code> — UTF-8 S-expr, hex &amp; string lexer</td>
-              <td><code>alloc</code></td>
-              <td>1.1 KB</td>
-              <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
+              <td><strong>Runtime <code>(req ...)</code> Export Guards &amp; Checked Allocations</strong></td>
+              <td>Every exported Wasm function traps (<code>unreachable</code>) on violated preconditions (zero overhead on Z3-proved internal calls), and <code>alloc</code>/<code>alloc_bytes</code> enforce a 64 MiB unsigned bound before <code>i32.wrap_i64</code>.</td>
+              <td><span class="status-shipped">Live</span></td>
             </tr>
             <tr>
               <td>2</td>
-              <td><code>compiler/sexpr_parser.trn</code> — Zero-recursion flat-arena AST parser</td>
-              <td><code>alloc</code></td>
-              <td>1.6 KB</td>
-              <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
+              <td><strong>Overflow &amp; <code>(_ BitVec 64)</code> Proof Mode</strong></td>
+              <td>Closes the Z3 mathematical-<code>Int</code> vs Wasm 64-bit wrapping-<code>i64</code> gap by proving arithmetic and allocation overflow freedom statically.</td>
+              <td><span class="status-planned">Next</span></td>
             </tr>
             <tr>
               <td>3</td>
-              <td><code>compiler/ir_checker.trn</code> — Full type, linear ownership, aliasing, enum exhaustiveness, async &amp; capability checker</td>
-              <td><code>alloc</code></td>
-              <td>25.6 KB</td>
-              <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
+              <td><strong>Termination <code>(decreases ...)</code> &amp; Extremal Budget Stress</strong></td>
+              <td>Proves loop termination in Z3 and auto-synthesizes worst-case <code>(req ...)</code> boundary inputs so <code>Fuel</code> and <code>Memory</code> budgets hold at maximum scale, not just small examples.</td>
+              <td><span class="status-planned">Next</span></td>
             </tr>
             <tr>
               <td>4</td>
-              <td><code>compiler/smt_vcgen.trn</code> — Path-sensitive interprocedural SMT-LIB2 VC generator</td>
-              <td><code>alloc</code></td>
-              <td>37.5 KB</td>
-              <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
+              <td><strong>Structured <code>bytes</code>/Algebraic Fuzzing &amp; Quantified Contracts</strong></td>
+              <td>Corpus/mutation byte fuzzing, round-trip &amp; differential <code>.trn.md</code> properties (<code>parse(format(x)) == Ok(x)</code>), and <code>forall</code> Z3 slice postconditions.</td>
+              <td><span class="status-planned">Next</span></td>
             </tr>
             <tr>
               <td>5</td>
-              <td><code>compiler/wasm_emit.trn</code> — Direct Wasm 2.0 encoder (RLE locals, lexical scopes, <code>memory.copy</code>, async)</td>
-              <td><code>alloc</code></td>
-              <td>33.0 KB</td>
-              <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
-            </tr>
-            <tr>
-              <td>6</td>
-              <td><code>compiler/spec_parser.trn</code> — Executable Markdown (<code>.trn.md</code>) parser, docstrings, directives &amp; Mermaid diagrams</td>
-              <td><code>alloc</code></td>
-              <td>15.0 KB</td>
-              <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
-            </tr>
-            <tr>
-              <td>7</td>
-              <td><code>compiler/plate_linker.trn</code> — Policy ceiling composer, cycle detector &amp; capability tree-shaker</td>
-              <td><code>alloc</code></td>
-              <td>2.8 KB</td>
-              <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
-            </tr>
-            <tr>
-              <td>8</td>
-              <td><code>compiler/orchestrator.trn</code> — End-to-end verify pipeline, <code>.wit</code> emitter &amp; JSON verdict formatter</td>
-              <td><code>alloc</code></td>
-              <td>7.7 KB</td>
-              <td><span class="status-shipped">Default · Stage-0 Deleted</span></td>
+              <td><strong>Minimal Frozen Host Kernel &amp; Typed WIT ABI</strong></td>
+              <td>Keeps all 10/10 passes self-hosted in <code>.wasm</code> while shrinking the safe-Rust Wasmtime + Z3 host and replacing custom binary TLV glue with typed Component Model WIT bindings.</td>
+              <td><span class="status-active">In Progress</span></td>
             </tr>
           </tbody>
         </table>
@@ -724,7 +696,7 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
 # Verify a business-logic spec (Z3 proofs + Mermaid FSM + deterministic scenarios)
 cargo run --release -- verify specs/order_fsm.trn.md examples/order_fsm.trn
 
-# Verify bit-exact 3-stage self-hosted bootstrap across all 8 compiler passes
+# Verify bit-exact 3-stage self-hosted bootstrap across all 10 compiler passes
 cargo run --release -- bootstrap --check
 
 # Start the JSON-RPC 2.0 stdio MCP compiler oracle for your AI coding agent

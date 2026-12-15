@@ -1,6 +1,6 @@
 # Terrane
 
-**Terrane** is an experimental, agent-first systems programming language built for AI coding agents, verified by Z3 SMT contracts, and compiled directly to WebAssembly and bare-metal AOT native code—with a roadmap toward **component-by-component self-hosting**.
+**Terrane** is an experimental, agent-first, self-hosted systems programming language built for **agentic coding confidence**: humans author concise `.trn.md` boundary specs, AI agents write canonical `.trn` implementations, and Z3 formal proofs + runtime export guards + deterministic WebAssembly execution verify every boundary mechanically.
 
 > In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like self-hosting WebAssembly components docking into a minimal capability host.
 
@@ -22,7 +22,7 @@
 2. **Hyper-Local Explicitness:** Zero implicit coercions, zero ambient authority, zero hidden allocations. Every function signature declares its parameter modes (`val`/`mv`/`mut`/`ref`) and capability effects (`io`/`clock`/`rng`/`alloc`).
 3. **Proof-Carrying Code:** Preconditions (`req`), postconditions (`ens`), loop invariants (`inv`), inline assertions (`assert`), division-by-zero safety, and buffer bounds are verified by **Z3**, returning concrete JSON counterexamples on failure.
 4. **Bare-Metal Wasm & AOT:** Compiles directly to validated zero-GC WebAssembly binaries with bump-allocated linear memory arenas, deterministic Wasmtime fuel profiling, and Cranelift AOT precompilation (`.cwasm`).
-5. **Component-by-Component Self-Hosting:** Designed with a tiny canonical core so compiler passes can be rewritten in Terrane itself and swapped in as WebAssembly components.
+5. **Self-Hosted & Mechanical Confidence:** All 10 compiler, spec, docgen, and oracle passes run from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds, backed by the [[Five Pillars of Agentic Coding Confidence|Agentic-Confidence]] so shipping agent-written code never depends on LLM code-review loops.
 
 ## Documentation
 
@@ -33,4 +33,4 @@
 - [[Standard Library & Async|Standard-Library-and-Async]] — Tiered `std` meta-plate (`std/core`, `std/alloc`, `std/io`, `std/time`, `std/rand`), structured concurrency, and three-layer DST specs.
 - [[Verification & Wasm AOT|Verification-and-Wasm]] — Z3 SMT encoding, counterexamples, Wasm linear memory arenas, fuel profiling, and AOT compilation.
 - [[MCP Compiler Oracle|MCP-Oracle]] — Connecting AI coding agents to `terrane mcp`.
-- [[Self-Hosting Roadmap|Self-Hosting-Roadmap]] — Stage 0 → Stage 3 fixed-point bootstrapping plan.
+- [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — How Terrane's five mechanical verification pillars replace code-review loops, plus the 10-pass self-hosted fixed-point architecture.

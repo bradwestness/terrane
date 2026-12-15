@@ -1128,14 +1128,27 @@ textarea.pg-editor.pg-editor-unlocked { color: var(--text); background: var(--co
   border-radius: 4px;
   font-size: 0.85em;
 }
-.status-shipped {
+.status-shipped,
+.status-active,
+.status-planned {
   display: inline-block;
   padding: 2px 9px;
   border-radius: 999px;
   font-size: 0.76rem;
   font-weight: 600;
+  white-space: nowrap;
+}
+.status-shipped {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
+}
+.status-active {
+  background: color-mix(in srgb, var(--blue, #58a6ff) 16%, transparent);
+  color: var(--blue, #58a6ff);
+}
+.status-planned {
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+  color: var(--muted);
 }
 
 /* Code Box & Footer */
