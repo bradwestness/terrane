@@ -3,7 +3,7 @@
 Forward-looking priorities for **Terrane** on the path to full self-hosting, verified standard libraries, and deterministic async systems. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Shrink remaining Stage-0 Rust verification & workspace/Plate orchestration (`crates/*/src/*.rs`, `18,701` lines remaining with all `9 / 9` compiler & docgen passes live defaults):** Leverage shipped `std/fs` (`SimFs`), `std/http` (`SimHttp`), `std/db` (`SimDb`), `std/async` (`SimChan`), and `std/net` (`SimNet`) host plates to move workspace/Plate orchestration, scenario/case value hydration, and remaining CLI glue onto self-hosted `.wasm` passes so only the thin Wasmtime + Z3 host kernel remains in Rust.
+1. **Shrink remaining Stage-0 Rust verification & workspace/Plate orchestration (`crates/*/src/*.rs`, `18,613` lines remaining with all `10 / 10` compiler, docgen & value/oracle passes live defaults):** Retire the duplicate Rust `.trn.md` second-pass scanner (`markdown.rs` + `markdown_state.rs` onto `spec_parser.wasm`), self-host cross-plate IR rewriting & callee collection (`linker_rewrite.rs` + `linker_callees.rs` onto `plate_linker.wasm`), and leverage shipped `std/fs` (`SimFs`), `std/http` (`SimHttp`), `std/db` (`SimDb`), `std/async` (`SimChan`), and `std/net` (`SimNet`) host plates to move workspace/Plate orchestration onto self-hosted `.wasm` passes so only the thin Wasmtime + Z3 host kernel remains in Rust.
 2. **OpenAPI 3.1 & JSON Schema export from `.trn.md` HTTP specs (`terrane openapi`):** Extend `terrane-spec` doc generation so capability-confined `std/http` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
 
 ## Next

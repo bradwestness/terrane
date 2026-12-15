@@ -146,6 +146,28 @@ pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
     raw
 }
 
+pub(crate) struct CompiledWasm {
+    engine: Engine,
+    module: Module,
+    linker: wasmtime::Linker<VirtualHost>,
+}
+
+impl CompiledWasm {
+    pub(crate) fn compile(wasm_bytes: &[u8]) -> Result<Self, RuntimeError> {
+        let mut cfg = Config::new();
+        cfg.consume_fuel(true);
+        let engine = Engine::new(&cfg).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+        let module =
+            Module::new(&engine, wasm_bytes).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+        let linker = build_host_linker(&engine)?;
+        Ok(Self {
+            engine,
+            module,
+            linker,
+        })
+    }
+}
+
 pub(crate) fn run_wasm_with_raw_bufs(
     wasm_bytes: &[u8],
     fn_name: &str,
@@ -155,21 +177,35 @@ pub(crate) fn run_wasm_with_raw_bufs(
     output_kind: OutputKind,
     run_cfg: &RunConfig,
 ) -> Result<BytesRunResult, RuntimeError> {
-    let mut cfg = Config::new();
-    cfg.consume_fuel(true);
-    let engine = Engine::new(&cfg).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    let module =
-        Module::new(&engine, wasm_bytes).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    let compiled = CompiledWasm::compile(wasm_bytes)?;
+    run_compiled_with_raw_bufs(
+        &compiled,
+        fn_name,
+        prefix_args,
+        bufs,
+        extra_args,
+        output_kind,
+        run_cfg,
+    )
+}
 
-    let linker = build_host_linker(&engine)?;
-
-    let mut store = Store::new(&engine, VirtualHost::new(run_cfg));
+pub(crate) fn run_compiled_with_raw_bufs(
+    compiled: &CompiledWasm,
+    fn_name: &str,
+    prefix_args: &[i64],
+    bufs: &[(&[u8], u32)],
+    extra_args: &[i64],
+    output_kind: OutputKind,
+    run_cfg: &RunConfig,
+) -> Result<BytesRunResult, RuntimeError> {
+    let mut store = Store::new(&compiled.engine, VirtualHost::new(run_cfg));
     store
         .set_fuel(run_cfg.fuel_limit)
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
 
-    let instance = linker
-        .instantiate(&mut store, &module)
+    let instance = compiled
+        .linker
+        .instantiate(&mut store, &compiled.module)
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
 
     let memory = instance
@@ -209,7 +245,9 @@ pub(crate) fn run_wasm_with_raw_bufs(
     let mut wasm_args = Vec::with_capacity(actual_arity);
     for (pt, &v) in ty.params().zip(prefix_args.iter()) {
         let val = match pt {
-            wasmtime::ValType::I32 => Val::I32(i32::try_from(v).unwrap_or(0)),
+            wasmtime::ValType::I32 => Val::I32(i32::try_from(v).map_err(|_| {
+                RuntimeError::Wasmtime(format!("i32 prefix argument {v} out of range"))
+            })?),
             _ => Val::I64(v),
         };
         wasm_args.push(val);
@@ -222,10 +260,13 @@ pub(crate) fn run_wasm_with_raw_bufs(
         .skip(prefix_args.len() + bufs.len())
         .zip(extra_args.iter())
     {
-        let val = match pt {
-            wasmtime::ValType::I32 => Val::I32(i32::try_from(v).unwrap_or(0)),
-            _ => Val::I64(v),
-        };
+        let val =
+            match pt {
+                wasmtime::ValType::I32 => Val::I32(i32::try_from(v).map_err(|_| {
+                    RuntimeError::Wasmtime(format!("i32 argument {v} out of range"))
+                })?),
+                _ => Val::I64(v),
+            };
         wasm_args.push(val);
     }
 

@@ -1034,3 +1034,39 @@ fn self_hosted_inline_expr_lowering_handles_edge_cases_and_long_chains() {
         );
     }
 }
+
+#[test]
+fn fuzz_run_cap_and_sampler_errors_fail_verification_explicitly() {
+    let over_cap = "# too_many_fuzz\n\n## `id(x: int) -> int`\n\n### Fuzz (100001 runs, `x` in `0..=10`)\n- `id(x)` == `x`\n";
+    assert!(
+        parse_spec(over_cap).is_err(),
+        "Fuzz run count > 100_000 must fail at parse time"
+    );
+
+    // Programmatic invalid PropertyScenario (`lo > hi`) must fail verification rather than silently passing.
+    let mut spec = parse_spec(
+        "# bad_prop\n\n## Permissions\n- Only: none\n\n## `id(x: int) -> int`\n\n### Fuzz (5 runs, `x` in `0..=10`)\n- `id(x)` == `x`\n",
+    )
+    .expect("parse valid spec");
+    if let terrane_spec::Scenario::Property(p) = &mut spec.scenarios[0] {
+        p.lo = 10;
+        p.hi = 5;
+    }
+    let module = parse_module(
+        "(module bad_prop (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))",
+    )
+    .expect("parse module");
+    let report = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(
+        !report.passed,
+        "invalid property range must fail verification"
+    );
+    assert!(
+        report
+            .failures
+            .iter()
+            .any(|f| f.stage == "scenario" && f.message.contains("sampling failed")),
+        "expected sampling failure diagnostic, got: {:#?}",
+        report.failures
+    );
+}
