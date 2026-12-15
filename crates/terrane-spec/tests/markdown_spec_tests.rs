@@ -1070,3 +1070,131 @@ fn fuzz_run_cap_and_sampler_errors_fail_verification_explicitly() {
         report.failures
     );
 }
+
+#[test]
+fn extremal_budget_stress_catches_worst_case_fuel_and_memory_blowups() {
+    // 1. Small examples (n=0, n=5) pass Fuel <= 1,000, but extremal n=500 blows the fuel budget.
+    let fuel_spec = parse_spec(
+        "# stress_fuel\n## Permissions\n- Only: none\n## Limits\n- Fuel: <= 1,000\n## Functions\n### `sum_to(n: int) -> int`\n#### Contracts\n- Given `0 <= n <= 500`\n- Returns `result >= 0`\n#### Examples\n| n | returns |\n| --- | --- |\n| 0 | 0 |\n| 5 | 10 |\n",
+    )
+    .expect("parse fuel_spec");
+    let fuel_mod = parse_module(
+        "(module stress_fuel
+          (fn sum_to
+            (params (val n i64))
+            (eff)
+            (req (and (ge n 0) (le n 500)))
+            (ens (ge result 0))
+            (ret i64)
+            (body
+              (let_mut i 0)
+              (let_mut acc 0)
+              (while
+                (inv (and (ge i 0) (le i n) (ge acc 0)))
+                (decreases (sub n i))
+                (lt i n)
+                (set acc (add acc i))
+                (set i (add i 1)))
+              (ret acc))))",
+    )
+    .expect("parse fuel_mod");
+    let rep_fuel = verify_module_against_spec(&fuel_spec, &fuel_mod, &VerifyConfig::default());
+    assert!(!rep_fuel.passed);
+    assert!(
+        rep_fuel.failures.iter().any(|f| {
+            f.stage == "budget"
+                && f.message.contains("exceeding budget max_fuel")
+                && f.witness
+                    .as_ref()
+                    .and_then(|w| w.get("n"))
+                    .map(String::as_str)
+                    == Some("500")
+        }),
+        "expected extremal fuel failure at n=500, got: {rep_fuel:#?}"
+    );
+
+    // 2. Small example (n=4 -> 32B) passes Memory <= 2 KB, but extremal n=512 (4096B) blows Memory.
+    let mem_spec = parse_spec(
+        "# stress_mem\n## Permissions\n- Only: alloc\n## Limits\n- Memory: <= 2 KB\n## Functions\n### `alloc_n(n: int) -> int`\n#### Contracts\n- Given `0 <= n <= 512`\n- Returns `result == n`\n#### Examples\n| n | returns |\n| --- | --- |\n| 4 | 4 |\n",
+    )
+    .expect("parse mem_spec");
+    let mem_mod = parse_module(
+        "(module stress_mem
+          (fn alloc_n
+            (params (val n i64))
+            (eff alloc)
+            (req (and (ge n 0) (le n 512)))
+            (ens (eq result n))
+            (ret i64)
+            (body (let b (alloc n)) (ret (len b)))))",
+    )
+    .expect("parse mem_mod");
+    let rep_mem = verify_module_against_spec(&mem_spec, &mem_mod, &VerifyConfig::default());
+    assert!(!rep_mem.passed);
+    assert!(
+        rep_mem.failures.iter().any(|f| {
+            f.stage == "budget"
+                && f.message.contains("exceeding budget max_arena_bytes")
+                && f.witness
+                    .as_ref()
+                    .and_then(|w| w.get("n"))
+                    .map(String::as_str)
+                    == Some("512")
+        }),
+        "expected extremal memory failure at n=512, got: {rep_mem:#?}"
+    );
+}
+
+#[test]
+fn extremal_budget_stress_handles_relational_and_bytes_length_bounds() {
+    // 3. Relational bounds `0 <= a <= b <= 100` skip invalid (100, 0) and probe valid 3 corners.
+    let rel_spec = parse_spec(
+        "# stress_rel\n## Permissions\n- Only: none\n## Limits\n- Fuel: <= 10,000\n## Functions\n### `span_len(a: int, b: int) -> int`\n#### Contracts\n- Given `0 <= a && a <= b && b <= 100`\n- Returns `result >= 0`\n#### Examples\n| a | b | returns |\n| --- | --- | --- |\n| 2 | 5 | 3 |\n",
+    )
+    .expect("parse rel_spec");
+    let rel_mod = parse_module(
+        "(module stress_rel
+          (fn span_len
+            (params (val a i64) (val b i64))
+            (eff)
+            (req (and (ge a 0) (le a b) (le b 100)))
+            (ens (ge result 0))
+            (ret i64)
+            (body (ret (sub b a)))))",
+    )
+    .expect("parse rel_mod");
+    let rep_rel = verify_module_against_spec(&rel_spec, &rel_mod, &VerifyConfig::default());
+    assert!(rep_rel.passed, "expected rel_spec to pass: {rep_rel:#?}");
+    assert_eq!(rep_rel.extremal_probes_passed, 3);
+
+    // 4. Bytes parameter length bound `len(src) <= 512` triggers Memory <= 256 B failure at len=512.
+    let bytes_spec = parse_spec(
+        "# stress_bytes\n## Permissions\n- Only: alloc\n## Limits\n- Memory: <= 256 B\n## Functions\n### `clone_len(src: bytes) -> int`\n#### Contracts\n- Given `len(src) <= 512`\n- Returns `result == len(src)`\n#### Examples\n| src | returns |\n| --- | --- |\n| \"hi\" | 2 |\n",
+    )
+    .expect("parse bytes_spec");
+    let bytes_mod = parse_module(
+        "(module stress_bytes
+          (fn clone_len
+            (params (ref src bytes))
+            (eff alloc)
+            (req (le (len src) 512))
+            (ens (eq result (len src)))
+            (ret i64)
+            (body (let out (alloc_bytes (len src))) (ret (len out)))))",
+    )
+    .expect("parse bytes_mod");
+    let rep_bytes = verify_module_against_spec(&bytes_spec, &bytes_mod, &VerifyConfig::default());
+    assert!(!rep_bytes.passed);
+    assert!(
+        rep_bytes.failures.iter().any(|f| {
+            f.stage == "budget"
+                && f.message.contains("exceeding budget max_arena_bytes")
+                && f.witness
+                    .as_ref()
+                    .and_then(|w| w.get("src"))
+                    .map(String::as_str)
+                    == Some("bytes(len=512)")
+        }),
+        "expected bytes(len=512) memory budget failure, got: {rep_bytes:#?}"
+    );
+}

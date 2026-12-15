@@ -419,16 +419,33 @@ fn parse_while_stmt(items: &[SExpr], span: Span) -> Result<Stmt, ParseError> {
     }
     let mut idx = 1usize;
     let mut invariants = Vec::new();
+    let mut decreases = None;
     while idx < items.len() {
         if let SExpr::List(sub, sub_span) = &items[idx]
-            && matches!(sub.first(), Some(SExpr::Atom(k, _)) if k == "inv")
+            && let Some(SExpr::Atom(k, _)) = sub.first()
         {
-            if sub.len() != 2 {
-                return Err(syntax_err(*sub_span, "(inv <pred>) expects 1 arg"));
+            if k == "inv" {
+                if sub.len() != 2 {
+                    return Err(syntax_err(*sub_span, "(inv <pred>) expects 1 arg"));
+                }
+                invariants.push(parse_expr(&sub[1])?);
+                idx += 1;
+                continue;
             }
-            invariants.push(parse_expr(&sub[1])?);
-            idx += 1;
-            continue;
+            if k == "decreases" {
+                if sub.len() != 2 {
+                    return Err(syntax_err(*sub_span, "(decreases <expr>) expects 1 arg"));
+                }
+                if decreases.is_some() {
+                    return Err(syntax_err(
+                        *sub_span,
+                        "duplicate (decreases <expr>) clause on loop",
+                    ));
+                }
+                decreases = Some(parse_expr(&sub[1])?);
+                idx += 1;
+                continue;
+            }
         }
         break;
     }
@@ -442,6 +459,7 @@ fn parse_while_stmt(items: &[SExpr], span: Span) -> Result<Stmt, ParseError> {
     }
     Ok(Stmt::While {
         invariants,
+        decreases,
         cond,
         body,
         span,

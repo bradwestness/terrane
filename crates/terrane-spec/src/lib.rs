@@ -4,6 +4,7 @@
 //! deterministic scenarios, and executable Mermaid diagrams.
 
 pub mod ast;
+mod budget_stress;
 pub mod docgen;
 mod docgen_tlv;
 mod eval;
@@ -23,6 +24,7 @@ mod mermaid_verify_extra;
 pub mod parser;
 pub mod plate;
 pub mod policy;
+mod req_bounds;
 mod scenarios;
 mod simulate;
 pub mod verify;

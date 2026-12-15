@@ -151,11 +151,13 @@ fn rewrite_stmt(stmt: &Stmt, ctx: &RewriteCtx<'_>, shadowed: &BTreeSet<String>) 
         },
         Stmt::While {
             invariants,
+            decreases,
             cond,
             body,
             span,
         } => Stmt::While {
             invariants: invariants.iter().map(&re).collect(),
+            decreases: decreases.as_ref().map(&re),
             cond: re(cond),
             body: rb(body),
             span: *span,

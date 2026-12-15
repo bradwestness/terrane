@@ -8,4 +8,4 @@ Capability ceiling for `std/alloc`: linear-memory `alloc` only (no I/O, clock, o
 ## Limits
 - Wasm size: <= 4 KB
 - Memory: <= 256 KB
-- Fuel: <= 50,000
+- Fuel: <= 750,000

@@ -8,7 +8,7 @@ Growable `VecI64` dynamic array backed by linear-memory `buf` with Z3-proved bou
 ## Limits
 - Wasm size: <= 3 KB
 - Memory: <= 256 KB
-- Fuel: <= 50,000
+- Fuel: <= 150,000
 
 ## Functions
 

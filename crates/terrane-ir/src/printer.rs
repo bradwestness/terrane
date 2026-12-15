@@ -206,10 +206,19 @@ fn write_stmt(out: &mut String, stmt: &Stmt, indent: usize) {
         } => write_match_stmt(out, scrutinee, arms, &pad, indent),
         Stmt::While {
             invariants,
+            decreases,
             cond,
             body,
             ..
-        } => write_while_stmt(out, invariants, cond, body, &pad, indent),
+        } => write_while_stmt(
+            out,
+            invariants,
+            decreases.as_ref(),
+            cond,
+            body,
+            &pad,
+            indent,
+        ),
         Stmt::Scope { body, .. } => {
             let _ = writeln!(out, "{pad}(scope");
             for s in body {
@@ -358,6 +367,7 @@ fn write_match_stmt(
 fn write_while_stmt(
     out: &mut String,
     invariants: &[Expr],
+    decreases: Option<&Expr>,
     cond: &Expr,
     body: &[Stmt],
     pad: &str,
@@ -366,6 +376,9 @@ fn write_while_stmt(
     let _ = writeln!(out, "{pad}(while");
     for inv in invariants {
         let _ = writeln!(out, "{pad}  (inv {})", format_expr(inv));
+    }
+    if let Some(dec) = decreases {
+        let _ = writeln!(out, "{pad}  (decreases {})", format_expr(dec));
     }
     let _ = writeln!(out, "{pad}  {}", format_expr(cond));
     for s in body {

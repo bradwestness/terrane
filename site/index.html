@@ -96,7 +96,7 @@
         </p>
 
         <div class="pill-row">
-          <span class="pill"><strong>10 / 10</strong> self-hosted passes in <code>.wasm</code> (<strong>203 KB</strong>)</span>
+          <span class="pill"><strong>10 / 10</strong> self-hosted passes in <code>.wasm</code> (<strong>204 KB</strong>)</span>
           <span class="pill"><strong>5,000+</strong> Z3 formal proofs</span>
           <span class="pill"><strong>41</strong> verified modules &amp; <strong>12</strong> plates</span>
           <span class="pill"><strong>Stage 2 == Stage 3</strong> bit-exact fixed point</span>
@@ -630,7 +630,7 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
           <h2>Five Pillars of Agentic Coding Confidence</h2>
           <p class="section-lead">
             Terrane is already <strong>self-hosted end to end</strong> (all <strong>10 / 10</strong> compiler, spec, linking,
-            docgen, and oracle passes run from <code>203 KB</code> of bit-exact <code>Stage 2 == Stage 3</code> fixed-point
+            docgen, and oracle passes run from <code>204 KB</code> of bit-exact <code>Stage 2 == Stage 3</code> fixed-point
             <code>.wasm</code> seeds). Rather than burning tokens on human or LLM code-review loops, Terrane closes every
             remaining soundness and specification gap mechanically:
           </p>
@@ -662,8 +662,8 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
             <tr>
               <td>3</td>
               <td><strong>Termination <code>(decreases ...)</code> &amp; Extremal Budget Stress</strong></td>
-              <td>Proves loop termination in Z3 and auto-synthesizes worst-case <code>(req ...)</code> boundary inputs so <code>Fuel</code> and <code>Memory</code> budgets hold at maximum scale, not just small examples.</td>
-              <td><span class="status-planned">Next</span></td>
+              <td>Proves loop termination in Z3 via pure integer <code>(decreases ...)</code> measures (<code>loop_decreases_non_negative</code> + <code>loop_decreases_strict</code> across bodies and <code>continue</code>) and auto-synthesizes worst-case <code>Given</code> boundary inputs during <code>terrane verify</code> so <code>Fuel</code> and <code>Memory</code> budgets hold at maximum scale.</td>
+              <td><span class="status-shipped">Live</span></td>
             </tr>
             <tr>
               <td>4</td>

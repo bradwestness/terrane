@@ -8,7 +8,8 @@ Terrane's self-hosted `compiler/bootstrap/smt_vcgen.wasm` lowers each function i
 - **Call-site preconditions (`req`):** Verified before every `(call callee ...)`, after which the callee's `ens` clauses are assumed for the return value.
 - **Division/remainder safety (`div_non_zero`):** Every `(div a b)` / `(rem a b)` proves `b != 0`.
 - **Linear-memory safety (`alloc_non_negative`, `buf_bounds`, `copy_bytes_bounds`):** Every `(alloc n)` / `(alloc_bytes n)` proves `n >= 0`, every `(load buf i)` / `(store buf i v)` proves `0 <= i < len(buf)`, and bulk `copy_bytes` proves source and destination ranges.
-- **Loop invariants (`loop_invariant_entry`, `loop_invariant_preserved`):** Verifies base case on entry and inductive preservation across a havoc'd iteration over mutated loop variables.
+- **Loop invariants & termination (`loop_invariant_entry`, `loop_invariant_preserved`, `loop_decreases_non_negative`, `loop_decreases_strict`):** Verifies base case on entry and inductive preservation across a havoc'd iteration over mutated loop variables; optional pure integer `(decreases <expr>)` clauses prove total loop termination in Z3 (`v0 >= 0` on entry and `v1 < v0` across the body and every `continue` path, in `int`, `checked`, and `bv64` modes).
+- **Extremal boundary budget stress:** Whenever a `.trn.md` spec declares `Fuel:` or `Memory:` limits, `terrane verify` extracts finite `[lo, hi]` scalar and `len(buf)`/`len(bytes)` domains (including transitive relational bounds) from `Given` preconditions, filters valid extremal corner tuples, and executes them in Wasmtime to catch worst-case fuel or memory blowups automatically.
 - **Async & capability bounds:** Proves `async.sleep_ms >= 0`, `1 <= chan.new <= 1024`, and sound nondeterministic `(race ...)` branch merges.
 - **Arithmetic proof modes (`--smt-mode <int|checked|bv64>` / `--overflow` / `.trn.md` `- Overflow:`):**
   - `int` *(default)*: Fast unbounded mathematical `Int` reasoning.

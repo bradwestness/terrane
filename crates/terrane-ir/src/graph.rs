@@ -290,12 +290,16 @@ fn collect_stmt_callees(stmt: &Stmt, out: &mut BTreeSet<String>) {
         }
         Stmt::While {
             invariants,
+            decreases,
             cond,
             body,
             ..
         } => {
             for inv in invariants {
                 collect_expr_callees(inv, out);
+            }
+            if let Some(dec) = decreases {
+                collect_expr_callees(dec, out);
             }
             collect_expr_callees(cond, out);
             for s in body {

@@ -270,6 +270,7 @@ fn missing_module_entry(
             obligations_proved: 0,
             obligations_total: 0,
             scenarios_passed: 0,
+            extremal_probes_passed: 0,
             wasm_bytes: None,
             peak_fuel: 0,
             peak_arena_bytes: 0,
