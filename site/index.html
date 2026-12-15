@@ -66,19 +66,19 @@
         <img src="assets/icon.png" alt="Terrane" width="28" height="28" />
         <span>Terrane</span>
       </a>
-      <nav class="nav">
+      <nav class="nav" aria-label="Primary">
         <a href="#flywheel">How It Works</a>
-        <a href="#playground">Spec Playground</a>
+        <a href="#playground">Playground</a>
         <a href="#pillars">Why Trust It</a>
         <a href="#self-hosting">Self-Hosting</a>
         <a href="api/index.html">API Docs</a>
         <a href="https://github.com/bradwestness/terrane/wiki">Wiki</a>
         <a href="https://github.com/bradwestness/terrane">GitHub</a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle color theme">
-          <svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
-          <svg class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-        </button>
       </nav>
+      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle color theme">
+        <svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        <svg class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      </button>
     </div>
   </header>
 
@@ -96,8 +96,8 @@
         </p>
 
         <div class="pill-row">
-          <span class="pill"><strong>8 / 8</strong> self-hosted compiler passes in <code>.wasm</code> (<strong>98 KB</strong>)</span>
-          <span class="pill"><strong>3,300+</strong> Z3 formal proofs</span>
+          <span class="pill"><strong>8 / 8</strong> self-hosted compiler passes in <code>.wasm</code> (<strong>118 KB</strong>)</span>
+          <span class="pill"><strong>4,000+</strong> Z3 formal proofs</span>
           <span class="pill"><strong>34</strong> verified modules &amp; <strong>7</strong> plates</span>
           <span class="pill"><strong>Stage 2 == Stage 3</strong> bit-exact fixed point</span>
         </div>
@@ -119,23 +119,26 @@
       </div>
     </section>
 
-    <!-- Scroll-Driven Agent Inner-Loop Flywheel -->
-    <section id="flywheel" class="section section-alt">
+    <!-- Scroll-Driven Agent Inner-Loop Flywheel (Pinned Scrollytelling) -->
+    <section id="flywheel" class="section section-alt fw-section">
       <div class="container">
         <div class="section-intro">
           <p class="eyebrow">The Verification Flywheel</p>
           <h2>How an AI agent proves code you never have to review</h2>
           <p class="section-lead">
-            Scroll through the inner loop below. Instead of asking humans to spot subtle edge cases in 1,000-line AI diffs,
+            Scroll through the inner loop below (or tap any stage). Instead of asking humans to spot subtle edge cases in 1,000-line AI diffs,
             Terrane turns the compiler and Z3 solver into an <strong>MCP oracle</strong> that forces the agent to prove every
             contract, capability limit, and state transition before anything compiles.
           </p>
         </div>
+      </div>
 
-        <div class="fw-grid">
-          <div class="fw-sticky">
-            <div class="fw-dial-card">
-              <svg class="fw-svg" viewBox="0 0 420 420" role="img" aria-label="Terrane Agent Inner-Loop Flywheel">
+      <div id="fw-runway" class="fw-runway">
+        <div id="fw-stage" class="fw-stage">
+          <div class="container fw-stage-inner">
+            <div class="fw-dial-col">
+              <div class="fw-dial-card">
+                <svg class="fw-svg" viewBox="0 0 420 420" role="img" aria-label="Terrane Agent Inner-Loop Flywheel">
                 <defs>
                   <linearGradient id="fw-grad" x1="0%" y1="0%" x2="100%" y2="100%">
                     <stop offset="0%" stop-color="var(--accent)" />
@@ -187,7 +190,7 @@
                   <circle class="fw-node-ring" r="27" />
                   <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></g>
                 </g>
-                <text class="fw-node-label" x="355" y="127" text-anchor="middle">2. MCP Put</text>
+                <text class="fw-node-label" x="364" y="120" text-anchor="middle">2. MCP Put</text>
 
                 <g class="fw-node" data-fw-node="2" tabindex="0" role="button" aria-label="Step 3: Static Oracle" aria-pressed="false" transform="translate(299, 333)">
                   <circle class="fw-node-ring" r="27" />
@@ -205,30 +208,34 @@
                   <circle class="fw-node-ring" r="27" />
                   <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></g>
                 </g>
-                <text class="fw-node-label" x="65" y="127" text-anchor="middle">5. Ship .wasm</text>
+                <text class="fw-node-label" x="56" y="120" text-anchor="middle">5. Ship .wasm</text>
               </svg>
 
-              <div class="fw-controls">
-                <button id="fw-prev" class="btn btn-secondary btn-sm" type="button" aria-label="Previous step">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-                  <span>Prev</span>
-                </button>
-                <div class="fw-dots" aria-label="Flywheel steps">
-                  <button class="fw-dot active" data-fw-dot="0" type="button" aria-label="Step 1"></button>
-                  <button class="fw-dot" data-fw-dot="1" type="button" aria-label="Step 2"></button>
-                  <button class="fw-dot" data-fw-dot="2" type="button" aria-label="Step 3"></button>
-                  <button class="fw-dot" data-fw-dot="3" type="button" aria-label="Step 4"></button>
-                  <button class="fw-dot" data-fw-dot="4" type="button" aria-label="Step 5"></button>
+                <div class="fw-controls">
+                  <button id="fw-prev" class="btn btn-secondary btn-sm" type="button" aria-label="Previous step">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+                    <span>Prev</span>
+                  </button>
+                  <div class="fw-dots" aria-label="Flywheel steps">
+                    <button class="fw-dot active" data-fw-dot="0" type="button" aria-label="Step 1"></button>
+                    <button class="fw-dot" data-fw-dot="1" type="button" aria-label="Step 2"></button>
+                    <button class="fw-dot" data-fw-dot="2" type="button" aria-label="Step 3"></button>
+                    <button class="fw-dot" data-fw-dot="3" type="button" aria-label="Step 4"></button>
+                    <button class="fw-dot" data-fw-dot="4" type="button" aria-label="Step 5"></button>
+                  </div>
+                  <button id="fw-next" class="btn btn-secondary btn-sm" type="button" aria-label="Next step">
+                    <span>Next</span>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                  </button>
                 </div>
-                <button id="fw-next" class="btn btn-secondary btn-sm" type="button" aria-label="Next step">
-                  <span>Next</span>
-                  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-                </button>
+                <div class="fw-scroll-rail" aria-hidden="true">
+                  <div id="fw-progress-bar" class="fw-scroll-fill"></div>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div class="fw-steps">
+            <div class="fw-deck-col">
+              <div class="fw-deck" aria-live="polite">
             <article class="fw-card active" data-fw-step="0">
               <div class="fw-card-head">
                 <span class="fw-step-tag">01 · Human Boundary</span>
@@ -331,6 +338,8 @@ stateDiagram-v2
 order_fsm.wasm   1,548 bytes   0 ambient caps   88/88 FSM checks
 async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
             </article>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -614,6 +623,7 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
           </p>
         </div>
 
+        <div class="table-scroll">
         <table class="stage-table">
           <thead>
             <tr>
@@ -683,6 +693,7 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
             </tr>
           </tbody>
         </table>
+        </div>
       </div>
     </section>
 

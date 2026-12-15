@@ -1,6 +1,7 @@
-// Scroll-driven & interactive Agent Inner-Loop Flywheel controller.
-// Smoothly animates the sticky SVG flywheel arc, orbiting indicator, active node glow,
-// and center MCP hub as the user scrolls through the 5 workflow stages (or clicks steps).
+// Pinned Scrollytelling & Interactive Agent Inner-Loop Flywheel controller.
+// Keeps the flywheel dial + active narrative card locked in the viewport across both
+// mobile and desktop while scrolling down scrubs through all 5 stages (or tapping
+// Next / Prev / nodes / dots glides smoothly to that stage without losing the dial).
 
 const STEP_META = [
   {
@@ -8,7 +9,6 @@ const STEP_META = [
     label: "Human Spec",
     tool: ".trn.md",
     caption: "Define what, never how",
-    accent: "var(--accent)",
     innerLoop: false,
   },
   {
@@ -16,7 +16,6 @@ const STEP_META = [
     label: "Agent Patch",
     tool: "terrane_graph_put",
     caption: "Agent writes canonical .trn",
-    accent: "var(--accent-secondary)",
     innerLoop: true,
   },
   {
@@ -24,7 +23,6 @@ const STEP_META = [
     label: "Static Oracle",
     tool: "terrane_check",
     caption: "Types, ownership & caps",
-    accent: "var(--accent-secondary)",
     innerLoop: true,
   },
   {
@@ -32,7 +30,6 @@ const STEP_META = [
     label: "Z3 Proof Loop",
     tool: "terrane_prove",
     caption: "Counterexample -> auto-fix",
-    accent: "var(--accent-warm)",
     innerLoop: true,
   },
   {
@@ -40,7 +37,6 @@ const STEP_META = [
     label: "Verified Wasm",
     tool: "terrane_run",
     caption: "Ship without reading .trn",
-    accent: "var(--accent)",
     innerLoop: false,
   },
 ];
@@ -49,9 +45,53 @@ const STEP_META = [
 const ORBIT_RADIUS = 152;
 const ORBIT_CIRC = 2 * Math.PI * ORBIT_RADIUS;
 
+/**
+ * Pure scrollytelling progress calculation for a pinned sticky stage inside a tall runway.
+ * Returns normalized scroll progress `progress` in [0, 1], active step index `step` in
+ * [0, stepCount - 1], and whether sticky runway scrolling is active (`pinnedRunway`).
+ */
+export function computeScrollyState(
+  runwayTop,
+  runwayHeight,
+  stageHeight,
+  stickyTop,
+  stepCount = STEP_META.length,
+) {
+  const maxStep = Math.max(1, stepCount - 1);
+  const scrollable = runwayHeight - stageHeight;
+  if (scrollable <= 4) {
+    return { progress: 0, step: 0, pinnedRunway: false };
+  }
+  const raw = (stickyTop - runwayTop) / scrollable;
+  const progress = Math.max(0, Math.min(1, raw));
+  const step = Math.max(0, Math.min(maxStep, Math.round(progress * maxStep)));
+  return { progress, step, pinnedRunway: true };
+}
+
+/**
+ * Computes the document `scrollY` that centers step `idx` cleanly inside the pinned
+ * scrollytelling runway so the sticky stage never leaves the viewport.
+ */
+export function targetScrollYForStep(
+  idx,
+  runwayDocTop,
+  runwayHeight,
+  stageHeight,
+  stickyTop,
+  stepCount = STEP_META.length,
+) {
+  const maxStep = Math.max(1, stepCount - 1);
+  const clamped = Math.max(0, Math.min(maxStep, idx));
+  const scrollable = Math.max(0, runwayHeight - stageHeight);
+  const frac = clamped / maxStep;
+  return Math.round(runwayDocTop - stickyTop + frac * scrollable);
+}
+
 export function initFlywheel() {
   const section = document.getElementById("flywheel");
-  if (!section) return;
+  const runway = document.getElementById("fw-runway");
+  const stage = document.getElementById("fw-stage");
+  if (!section || !runway || !stage) return;
 
   const cards = Array.from(section.querySelectorAll("[data-fw-step]"));
   const nodes = Array.from(section.querySelectorAll("[data-fw-node]"));
@@ -59,12 +99,14 @@ export function initFlywheel() {
   const arc = document.getElementById("fw-progress-arc");
   const rotor = document.getElementById("fw-rotor");
   const innerArc = document.getElementById("fw-inner-loop");
+  const progressBar = document.getElementById("fw-progress-bar");
   const hubStep = document.getElementById("fw-hub-step");
   const hubTitle = document.getElementById("fw-hub-title");
   const hubTool = document.getElementById("fw-hub-tool");
   const hubCaption = document.getElementById("fw-hub-caption");
   const prevBtn = document.getElementById("fw-prev");
   const nextBtn = document.getElementById("fw-next");
+  const topbar = document.querySelector(".topbar");
 
   if (cards.length === 0) return;
 
@@ -74,15 +116,24 @@ export function initFlywheel() {
     arc.setAttribute("stroke-dasharray", `${ORBIT_CIRC.toFixed(1)}`);
   }
 
-  function applyStep(idx, scrollFrac = null) {
-    const clamped = Math.max(0, Math.min(STEP_META.length - 1, idx));
+  function getStickyTop() {
+    const h = topbar ? Math.round(topbar.getBoundingClientRect().height) : 58;
+    document.documentElement.style.setProperty("--topbar-h", `${h}px`);
+    return h;
+  }
+
+  function applyStep(idx, progressFrac = null) {
+    const maxStep = STEP_META.length - 1;
+    const clamped = Math.max(0, Math.min(maxStep, idx));
     activeIndex = clamped;
     const meta = STEP_META[clamped];
 
     for (let i = 0; i < cards.length; i += 1) {
       const isCurrent = i === clamped;
       cards[i].classList.toggle("active", isCurrent);
-      cards[i].classList.toggle("completed", i < clamped);
+      cards[i].classList.toggle("past", i < clamped);
+      cards[i].classList.toggle("future", i > clamped);
+      cards[i].setAttribute("aria-hidden", String(!isCurrent));
     }
 
     for (let i = 0; i < nodes.length; i += 1) {
@@ -97,18 +148,22 @@ export function initFlywheel() {
       dots[i].setAttribute("aria-current", i === clamped ? "step" : "false");
     }
 
-    const progress = scrollFrac !== null
-      ? Math.max(0.08, Math.min(1, scrollFrac))
-      : (clamped + 1) / STEP_META.length;
+    const p = progressFrac !== null
+      ? Math.max(0, Math.min(1, progressFrac))
+      : clamped / maxStep;
 
+    // Arc fills from 20% (Step 1) to 100% (Step 5); rotor orbits 0deg -> 288deg (72deg per node).
+    const arcFill = 0.2 + p * 0.8;
     if (arc) {
-      const offset = ORBIT_CIRC * (1 - progress);
+      const offset = ORBIT_CIRC * (1 - arcFill);
       arc.style.strokeDashoffset = `${offset.toFixed(1)}`;
     }
     if (rotor) {
-      // Node angles are -90deg (top), -18deg, 54deg, 126deg, 198deg (72deg apart).
-      const deg = scrollFrac !== null ? scrollFrac * 288 : clamped * 72;
+      const deg = p * 288;
       rotor.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+    }
+    if (progressBar) {
+      progressBar.style.transform = `scaleX(${arcFill.toFixed(4)})`;
     }
     if (innerArc) {
       innerArc.classList.toggle("pulse", meta.innerLoop);
@@ -120,72 +175,76 @@ export function initFlywheel() {
     if (hubCaption) hubCaption.textContent = meta.caption;
 
     if (prevBtn) prevBtn.disabled = clamped === 0;
-    if (nextBtn) nextBtn.disabled = clamped === STEP_META.length - 1;
+    if (nextBtn) nextBtn.disabled = clamped === maxStep;
   }
 
-  function scrollToStep(idx) {
-    const clamped = Math.max(0, Math.min(cards.length - 1, idx));
-    applyStep(clamped);
+  function goToStep(idx) {
+    const maxStep = STEP_META.length - 1;
+    const clamped = Math.max(0, Math.min(maxStep, idx));
+    const stickyTop = getStickyTop();
+    const runwayRect = runway.getBoundingClientRect();
+    const runwayHeight = runway.offsetHeight;
+    const stageHeight = stage.offsetHeight;
+
+    // When reduced-motion or ultra-short viewport disables sticky runway, switch in place without scrolling.
+    if (runwayHeight - stageHeight <= 4) {
+      applyStep(clamped);
+      return;
+    }
+
+    const runwayDocTop = (globalThis.scrollY || 0) + runwayRect.top;
+    const targetY = targetScrollYForStep(
+      clamped,
+      runwayDocTop,
+      runwayHeight,
+      stageHeight,
+      stickyTop,
+      STEP_META.length,
+    );
     const reduced = globalThis.matchMedia?.(
       "(prefers-reduced-motion: reduce)",
     ).matches;
-    cards[clamped].scrollIntoView({
+
+    applyStep(clamped, clamped / maxStep);
+    globalThis.scrollTo({
+      top: Math.max(0, targetY),
       behavior: reduced ? "auto" : "smooth",
-      block: "center",
     });
   }
 
-  // Click handlers on SVG nodes, step dots, cards, and Prev/Next buttons
   for (const node of nodes) {
     const idx = Number.parseInt(node.getAttribute("data-fw-node") ?? "0", 10);
-    node.addEventListener("click", () => scrollToStep(idx));
+    node.addEventListener("click", () => goToStep(idx));
     node.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        scrollToStep(idx);
+        goToStep(idx);
       }
     });
   }
   for (const dot of dots) {
     const idx = Number.parseInt(dot.getAttribute("data-fw-dot") ?? "0", 10);
-    dot.addEventListener("click", () => scrollToStep(idx));
+    dot.addEventListener("click", () => goToStep(idx));
   }
-  for (const card of cards) {
-    const idx = Number.parseInt(card.getAttribute("data-fw-step") ?? "0", 10);
-    card.addEventListener("click", () => applyStep(idx));
-  }
-  prevBtn?.addEventListener("click", () => scrollToStep(activeIndex - 1));
-  nextBtn?.addEventListener("click", () => scrollToStep(activeIndex + 1));
+  prevBtn?.addEventListener("click", () => goToStep(activeIndex - 1));
+  nextBtn?.addEventListener("click", () => goToStep(activeIndex + 1));
 
-  // Scroll-driven interpolation across the 5 narrative cards
+  // Scroll-driven scrubbing across the pinned runway
   let rafPending = false;
   function updateFromScroll() {
     rafPending = false;
-    const vh = globalThis.innerHeight || 800;
-    const focusY = vh * 0.42;
-
-    let closest = 0;
-    let bestDist = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < cards.length; i += 1) {
-      const rect = cards[i].getBoundingClientRect();
-      const center = rect.top + rect.height * 0.5;
-      const dist = Math.abs(center - focusY);
-      if (dist < bestDist) {
-        bestDist = dist;
-        closest = i;
-      }
+    const stickyTop = getStickyTop();
+    const rect = runway.getBoundingClientRect();
+    const state = computeScrollyState(
+      rect.top,
+      runway.offsetHeight,
+      stage.offsetHeight,
+      stickyTop,
+      STEP_META.length,
+    );
+    if (state.pinnedRunway) {
+      applyStep(state.step, state.progress);
     }
-
-    const firstTop = cards[0].getBoundingClientRect().top +
-      cards[0].getBoundingClientRect().height * 0.5;
-    const lastTop = cards[cards.length - 1].getBoundingClientRect().top +
-      cards[cards.length - 1].getBoundingClientRect().height * 0.5;
-    const span = Math.max(1, lastTop - firstTop);
-    const rawFrac = (focusY - firstTop) / span;
-    const clampedFrac = Math.max(0, Math.min(1, rawFrac));
-
-    // Map 0..1 scroll progress to arc 0.2..1.0 and rotor 0..288deg
-    applyStep(closest, 0.2 + clampedFrac * 0.8);
   }
 
   function onScroll() {
@@ -197,5 +256,6 @@ export function initFlywheel() {
 
   globalThis.addEventListener("scroll", onScroll, { passive: true });
   globalThis.addEventListener("resize", onScroll, { passive: true });
-  applyStep(0);
+  getStickyTop();
+  applyStep(0, 0);
 }
