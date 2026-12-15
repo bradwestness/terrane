@@ -602,4 +602,1011 @@
         (set pos payload_end))
       (let final_out (alloc_bytes wpos))
       (copy_bytes final_out 0 out 0 wpos)
+      (ret final_out)))
+
+  ; ============================================================================
+  ; Self-hosted cross-plate callee collector & dependency IR rewriter
+  ; (replaces Stage-0 Rust `linker_callees.rs` and `linker_rewrite.rs`)
+  ; ============================================================================
+
+  ; Checks exact byte equality of `src[s..s+l]` against ASCII literal `lit`.
+  (fn slice_eq_lit
+    (params (ref src bytes) (val s i64) (val l i64) (ref lit bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len src))
+      (let m (len lit))
+      (if (or (ne l m) (lt s 0) (lt l 0) (gt (add s l) n)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i m)))
+        (lt i m)
+        (if (ne (load_u8 src (add s i)) (load_u8 lit i)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Checks exact byte equality between two slices `src[s1..s1+l1]` and `src[s2..s2+l2]`.
+  (fn slices_eq
+    (params (ref src bytes) (val s1 i64) (val l1 i64) (val s2 i64) (val l2 i64))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len src))
+      (if (or (ne l1 l2) (lt s1 0) (lt s2 0) (lt l1 0) (gt (add s1 l1) n) (gt (add s2 l2) n))
+        (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i l1)))
+        (lt i l1)
+        (if (ne (load_u8 src (add s1 i)) (load_u8 src (add s2 i))) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Returns true if `src[s..s+l]` contains "::".
+  (fn slice_has_qual
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len src))
+      (if (or (lt s 0) (lt l 2) (gt (add s l) n)) (then (ret false)))
+      (let lim (sub l 1))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i lim)))
+        (lt i lim)
+        (if (and (eq (load_u8 src (add s i)) 58) (eq (load_u8 src (add (add s i) 1)) 58))
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Appends single byte `b` to `out` at `st[0]` (sets `st[0] = -1` on overflow).
+  (fn rw_byte
+    (params (mut out bytes) (mut st buf) (val b i64))
+    (eff)
+    (req (ge (len st) 4))
+    (ret unit)
+    (body
+      (let p (load st 0))
+      (if (or (lt p 0) (ge p (len out)))
+        (then (store st 0 -1))
+        (else
+          (store_u8 out p b)
+          (store st 0 (add p 1))))
+      (ret unit)))
+
+  ; Appends slice `src[s..s+l]` to `out` at `st[0]` (`copy_bytes`).
+  (fn rw_slice
+    (params (mut out bytes) (mut st buf) (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (req (ge (len st) 4))
+    (ret unit)
+    (body
+      (let p (load st 0))
+      (let n (len src))
+      (let cap (len out))
+      (if (or (lt p 0) (lt s 0) (lt l 0) (gt (add s l) n) (gt l (sub cap p)))
+        (then (store st 0 -1))
+        (else
+          (if (gt l 0) (then (copy_bytes out p src s l)))
+          (store st 0 (add p l))))
+      (ret unit)))
+
+  ; Appends literal bytes `lit` to `out` at `st[0]`.
+  (fn rw_lit
+    (params (mut out bytes) (mut st buf) (ref lit bytes))
+    (eff)
+    (req (ge (len st) 4))
+    (ret unit)
+    (body
+      (do (call rw_slice out st lit 0 (len lit)))
+      (ret unit)))
+
+  ; Writes mangled dependency type name `Dep_<ns_alnum>__<src[s..s+l]>`.
+  (fn rw_mangled
+    (params (mut out bytes) (mut st buf) (ref ns bytes) (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (req (ge (len st) 4))
+    (ret unit)
+    (body
+      (do (call rw_lit out st "Dep_"))
+      (let nlen (len ns))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i nlen)))
+        (lt i nlen)
+        (let c (load_u8 ns i))
+        (let is_alnum (or (and (ge c 48) (le c 57))
+                          (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122)))))
+        (do (call rw_byte out st (select is_alnum c 95)))
+        (set i (add i 1)))
+      (do (call rw_lit out st "__"))
+      (do (call rw_slice out st src s l))
+      (ret unit)))
+
+  ; Looks up atom `src[s..s+l]` in `types_tbl` (`[s, l]` pairs, count in `st[1]`).
+  (fn is_local_type
+    (params (ref src bytes) (ref tbl buf) (val count i64) (val s i64) (val l i64))
+    (eff)
+    (req (and (ge count 0) (ge (len tbl) (mul count 2))))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i count)))
+        (lt i count)
+        (if (call slices_eq src s l (load tbl (mul i 2)) (load tbl (add (mul i 2) 1)))
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Returns index (`0..count-1`) of `src[s..s+l]` in `consts_tbl` (`[ns, nl, vs, vl]`), or -1.
+  (fn find_local_const
+    (params (ref src bytes) (ref tbl buf) (val count i64) (val s i64) (val l i64))
+    (eff)
+    (req (and (ge count 0) (ge (len tbl) (mul count 4))))
+    (ens (and (ge result -1) (lt result count)))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i count)))
+        (lt i count)
+        (let b (mul i 4))
+        (if (call slices_eq src s l (load tbl b) (load tbl (add b 1)))
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Returns true if `src[s..s+l]` is lexically shadowed in `shad[0..shad_len*2]` or is `"result"` in `ens`.
+  (fn is_shadowed
+    (params (ref src bytes) (ref shad buf) (val shad_len i64) (val shad_result i64) (val s i64) (val l i64))
+    (eff)
+    (req (and (ge shad_len 0) (ge (len shad) (mul shad_len 2))))
+    (ret bool)
+    (body
+      (if (and (ne shad_result 0) (call slice_eq_lit src s l "result")) (then (ret true)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i shad_len)))
+        (lt i shad_len)
+        (if (call slices_eq src s l (load shad (mul i 2)) (load shad (add (mul i 2) 1)))
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Pushes `(s, l)` onto `shad` if within capacity (`len(shad)/2`), returning new `shad_len`.
+  (fn shad_push
+    (params (mut shad buf) (val shad_len i64) (val s i64) (val l i64))
+    (eff)
+    (req (and (ge shad_len 0) (le shad_len 256) (ge (len shad) 512)))
+    (ens (and (ge result shad_len) (le result 256)))
+    (ret i64)
+    (body
+      (if (lt shad_len 256)
+        (then
+          (store shad (mul shad_len 2) s)
+          (store shad (add (mul shad_len 2) 1) l)
+          (ret (add shad_len 1))))
+      (ret 256)))
+
+  ; Emits a type atom, mangling it if it refers to a local `struct` or `enum`.
+  (fn rw_type_node
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (ref ns bytes) (ref types_tbl buf) (val types_cnt i64) (mut out bytes) (mut st buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge types_cnt 0) (ge (len types_tbl) (mul types_cnt 2)) (ge (len st) 4)))
+    (ret unit)
+    (body
+      (if (or (lt nid 0) (ge nid node_count)) (then (ret unit)))
+      (let span (load ast (add 5 (mul nid 4))))
+      (let s (shr_u span 32))
+      (let l (band span 0xFFFF_FFFF))
+      (if (call is_local_type src types_tbl types_cnt s l)
+        (then (do (call rw_mangled out st ns src s l)))
+        (else (do (call rw_slice out st src s l))))
+      (ret unit)))
+
+  ; Emits any AST node verbatim (used for `(eff ...)` and match patterns).
+  (fn rw_verbatim
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (mut out bytes) (mut st buf) (val depth i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) 4)))
+    (ret unit)
+    (body
+      (if (or (lt nid 0) (ge nid node_count) (ge depth 64)) (then (ret unit)))
+      (let b (add 4 (mul nid 4)))
+      (let kind (shr_u (load ast b) 56))
+      (if (eq kind 3)
+        (then
+          (let span (load ast (add b 1)))
+          (do (call rw_slice out st src (shr_u span 32) (band span 0xFFFF_FFFF)))
+          (ret unit)))
+      (do (call rw_byte out st 40))
+      (let_mut cur (load ast (add b 2)))
+      (let_mut first true)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count)))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (if (not first) (then (do (call rw_byte out st 32))))
+        (set first false)
+        (do (call rw_verbatim src ast node_count cur out st (add depth 1)))
+        (set cur (load ast (add 7 (mul cur 4))))
+        (set g (add g 1)))
+      (do (call rw_byte out st 41))
+      (ret unit)))
+
+  ; Rewrites an expression AST node: qualifies local `(call ...)`, mangles `(new ...)`/`(make ...)`,
+  ; inlines non-shadowed `(const ...)` atoms, and respects `(forall var ...)` binding scope.
+  (fn rw_expr
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (ref ns bytes) (ref types_tbl buf) (val types_cnt i64) (ref consts_tbl buf) (val consts_cnt i64) (mut shad buf) (val shad_len i64) (val shad_res i64) (mut out bytes) (mut st buf) (val depth i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
+              (ge types_cnt 0) (ge (len types_tbl) (mul types_cnt 2))
+              (ge consts_cnt 0) (ge (len consts_tbl) (mul consts_cnt 4))
+              (ge shad_len 0) (le shad_len 256) (ge (len shad) 512) (ge (len st) 4)))
+    (ret unit)
+    (body
+      (if (or (lt nid 0) (ge nid node_count) (ge depth 64)) (then (ret unit)))
+      (let b (add 4 (mul nid 4)))
+      (let kind (shr_u (load ast b) 56))
+      (if (eq kind 3)
+        (then
+          (let span (load ast (add b 1)))
+          (let s (shr_u span 32))
+          (let l (band span 0xFFFF_FFFF))
+          (if (not (call is_shadowed src shad shad_len shad_res s l))
+            (then
+              (let ci (call find_local_const src consts_tbl consts_cnt s l))
+              (if (ge ci 0)
+                (then
+                  (let cb (mul ci 4))
+                  (do (call rw_slice out st src (load consts_tbl (add cb 2)) (load consts_tbl (add cb 3))))
+                  (ret unit)))))
+          (do (call rw_slice out st src s l))
+          (ret unit)))
+      (let fc (load ast (add b 2)))
+      (if (or (lt fc 0) (ge fc node_count))
+        (then
+          (do (call rw_lit out st "()"))
+          (ret unit)))
+      (let hspan (load ast (add 5 (mul fc 4))))
+      (let hs (shr_u hspan 32))
+      (let hl (band hspan 0xFFFF_FFFF))
+      (let a1 (load ast (add 7 (mul fc 4))))
+      (do (call rw_byte out st 40))
+      (do (call rw_slice out st src hs hl))
+
+      ; (call callee args...)
+      (if (and (call slice_eq_lit src hs hl "call") (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call rw_byte out st 32))
+          (let cspan (load ast (add 5 (mul a1 4))))
+          (let cs (shr_u cspan 32))
+          (let cl (band cspan 0xFFFF_FFFF))
+          (if (not (call slice_has_qual src cs cl))
+            (then
+              (do (call rw_slice out st ns 0 (len ns)))
+              (do (call rw_lit out st "::"))))
+          (do (call rw_slice out st src cs cl))
+          (let_mut cur (load ast (add 7 (mul a1 4))))
+          (let_mut g 0)
+          (while
+            (inv (and (ge g 0) (le g node_count)))
+            (and (ge cur 0) (lt cur node_count) (lt g node_count))
+            (do (call rw_byte out st 32))
+            (do (call rw_expr src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st (add depth 1)))
+            (set cur (load ast (add 7 (mul cur 4))))
+            (set g (add g 1)))
+          (do (call rw_byte out st 41))
+          (ret unit)))
+
+      ; (new StructName args...)
+      (if (and (call slice_eq_lit src hs hl "new") (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call rw_byte out st 32))
+          (do (call rw_type_node src ast node_count a1 ns types_tbl types_cnt out st))
+          (let_mut cur (load ast (add 7 (mul a1 4))))
+          (let_mut g 0)
+          (while
+            (inv (and (ge g 0) (le g node_count)))
+            (and (ge cur 0) (lt cur node_count) (lt g node_count))
+            (do (call rw_byte out st 32))
+            (do (call rw_expr src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st (add depth 1)))
+            (set cur (load ast (add 7 (mul cur 4))))
+            (set g (add g 1)))
+          (do (call rw_byte out st 41))
+          (ret unit)))
+
+      ; (make EnumName Variant args...)
+      (if (and (call slice_eq_lit src hs hl "make") (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call rw_byte out st 32))
+          (do (call rw_type_node src ast node_count a1 ns types_tbl types_cnt out st))
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (and (ge a2 0) (lt a2 node_count))
+            (then
+              (do (call rw_byte out st 32))
+              (do (call rw_verbatim src ast node_count a2 out st (add depth 1)))
+              (let_mut cur (load ast (add 7 (mul a2 4))))
+              (let_mut g 0)
+              (while
+                (inv (and (ge g 0) (le g node_count)))
+                (and (ge cur 0) (lt cur node_count) (lt g node_count))
+                (do (call rw_byte out st 32))
+                (do (call rw_expr src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st (add depth 1)))
+                (set cur (load ast (add 7 (mul cur 4))))
+                (set g (add g 1)))))
+          (do (call rw_byte out st 41))
+          (ret unit)))
+
+      ; (get target field) / (is target Variant)
+      (if (and (or (call slice_eq_lit src hs hl "get") (call slice_eq_lit src hs hl "is")) (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call rw_byte out st 32))
+          (do (call rw_expr src ast node_count a1 ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st (add depth 1)))
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (and (ge a2 0) (lt a2 node_count))
+            (then
+              (do (call rw_byte out st 32))
+              (do (call rw_verbatim src ast node_count a2 out st (add depth 1)))))
+          (do (call rw_byte out st 41))
+          (ret unit)))
+
+      ; (host op args...)
+      (if (and (call slice_eq_lit src hs hl "host") (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call rw_byte out st 32))
+          (do (call rw_verbatim src ast node_count a1 out st (add depth 1)))
+          (let_mut cur (load ast (add 7 (mul a1 4))))
+          (let_mut g 0)
+          (while
+            (inv (and (ge g 0) (le g node_count)))
+            (and (ge cur 0) (lt cur node_count) (lt g node_count))
+            (do (call rw_byte out st 32))
+            (do (call rw_expr src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st (add depth 1)))
+            (set cur (load ast (add 7 (mul cur 4))))
+            (set g (add g 1)))
+          (do (call rw_byte out st 41))
+          (ret unit)))
+
+      ; (forall var lo hi body)
+      (if (and (call slice_eq_lit src hs hl "forall") (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call rw_byte out st 32))
+          (let vspan (load ast (add 5 (mul a1 4))))
+          (let vs (shr_u vspan 32))
+          (let vl (band vspan 0xFFFF_FFFF))
+          (do (call rw_slice out st src vs vl))
+          (let lo_id (load ast (add 7 (mul a1 4))))
+          (if (and (ge lo_id 0) (lt lo_id node_count))
+            (then
+              (do (call rw_byte out st 32))
+              (do (call rw_expr src ast node_count lo_id ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st (add depth 1)))
+              (let hi_id (load ast (add 7 (mul lo_id 4))))
+              (if (and (ge hi_id 0) (lt hi_id node_count))
+                (then
+                  (do (call rw_byte out st 32))
+                  (do (call rw_expr src ast node_count hi_id ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st (add depth 1)))
+                  (let body_id (load ast (add 7 (mul hi_id 4))))
+                  (if (and (ge body_id 0) (lt body_id node_count))
+                    (then
+                      (let inner_shad (call shad_push shad shad_len vs vl))
+                      (do (call rw_byte out st 32))
+                      (do (call rw_expr src ast node_count body_id ns types_tbl types_cnt consts_tbl consts_cnt shad inner_shad shad_res out st (add depth 1)))))))))
+          (do (call rw_byte out st 41))
+          (ret unit)))
+
+      ; Generic expression list: rewrite every argument expression.
+      (let_mut cur a1)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count)))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (do (call rw_byte out st 32))
+        (do (call rw_expr src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len shad_res out st (add depth 1)))
+        (set cur (load ast (add 7 (mul cur 4))))
+        (set g (add g 1)))
+      (do (call rw_byte out st 41))
+      (ret unit)))
+
+  ; Rewrites a sequence of statements starting at `first_stmt`, tracking block-local `let`/`let_mut`/`join` shadowing.
+  (fn rw_block
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_stmt i64) (ref ns bytes) (ref types_tbl buf) (val types_cnt i64) (ref consts_tbl buf) (val consts_cnt i64) (mut shad buf) (val shad_len_in i64) (mut out bytes) (mut st buf) (val depth i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
+              (ge types_cnt 0) (ge (len types_tbl) (mul types_cnt 2))
+              (ge consts_cnt 0) (ge (len consts_tbl) (mul consts_cnt 4))
+              (ge shad_len_in 0) (le shad_len_in 256) (ge (len shad) 512) (ge (len st) 4)))
+    (ret unit)
+    (body
+      (if (ge depth 64) (then (ret unit)))
+      (let_mut shad_len shad_len_in)
+      (let_mut cur first_stmt)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count) (ge shad_len 0) (le shad_len 256)))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (do (call rw_byte out st 32))
+        (let next_shad (call rw_stmt src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len out st (add depth 1)))
+        (set shad_len next_shad)
+        (set cur (load ast (add 7 (mul cur 4))))
+        (set g (add g 1)))
+      (ret unit)))
+
+  ; Rewrites one statement node and returns the updated lexical shadow count `shad_len`.
+  (fn rw_stmt
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val sid i64) (ref ns bytes) (ref types_tbl buf) (val types_cnt i64) (ref consts_tbl buf) (val consts_cnt i64) (mut shad buf) (val shad_len i64) (mut out bytes) (mut st buf) (val depth i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
+              (ge types_cnt 0) (ge (len types_tbl) (mul types_cnt 2))
+              (ge consts_cnt 0) (ge (len consts_tbl) (mul consts_cnt 4))
+              (ge shad_len 0) (le shad_len 256) (ge (len shad) 512) (ge (len st) 4)))
+    (ens (and (ge result 0) (le result 256)))
+    (ret i64)
+    (body
+      (if (or (lt sid 0) (ge sid node_count) (ge depth 64)) (then (ret shad_len)))
+      (let fc (load ast (add 6 (mul sid 4))))
+      (if (or (lt fc 0) (ge fc node_count))
+        (then
+          (do (call rw_verbatim src ast node_count sid out st depth))
+          (ret shad_len)))
+      (let hspan (load ast (add 5 (mul fc 4))))
+      (let hs (shr_u hspan 32))
+      (let hl (band hspan 0xFFFF_FFFF))
+      (let a1 (load ast (add 7 (mul fc 4))))
+      (do (call rw_byte out st 40))
+      (do (call rw_slice out st src hs hl))
+
+      ; (let name val) / (let_mut name val) / (set name val)
+      (if (and (or (call slice_eq_lit src hs hl "let")
+                   (or (call slice_eq_lit src hs hl "let_mut") (call slice_eq_lit src hs hl "set")))
+               (ge a1 0) (lt a1 node_count))
+        (then
+          (let nspan (load ast (add 5 (mul a1 4))))
+          (let ns_s (shr_u nspan 32))
+          (let ns_l (band nspan 0xFFFF_FFFF))
+          (do (call rw_byte out st 32))
+          (do (call rw_slice out st src ns_s ns_l))
+          (let val_id (load ast (add 7 (mul a1 4))))
+          (if (and (ge val_id 0) (lt val_id node_count))
+            (then
+              (do (call rw_byte out st 32))
+              (do (call rw_expr src ast node_count val_id ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))))
+          (do (call rw_byte out st 41))
+          (if (not (call slice_eq_lit src hs hl "set"))
+            (then (ret (call shad_push shad shad_len ns_s ns_l))))
+          (ret shad_len)))
+
+      ; (set_field target field val)
+      (if (and (call slice_eq_lit src hs hl "set_field") (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call rw_byte out st 32))
+          (do (call rw_expr src ast node_count a1 ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (and (ge a2 0) (lt a2 node_count))
+            (then
+              (do (call rw_byte out st 32))
+              (do (call rw_verbatim src ast node_count a2 out st (add depth 1)))
+              (let a3 (load ast (add 7 (mul a2 4))))
+              (if (and (ge a3 0) (lt a3 node_count))
+                (then
+                  (do (call rw_byte out st 32))
+                  (do (call rw_expr src ast node_count a3 ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))))))
+          (do (call rw_byte out st 41))
+          (ret shad_len)))
+
+      ; (if cond (then ...) [(else ...)])
+      (if (and (call slice_eq_lit src hs hl "if") (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call rw_byte out st 32))
+          (do (call rw_expr src ast node_count a1 ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))
+          (let_mut br (load ast (add 7 (mul a1 4))))
+          (let_mut bg 0)
+          (while
+            (inv (and (ge bg 0) (le bg 4)))
+            (and (ge br 0) (lt br node_count) (lt bg 4))
+            (let bfc (load ast (add 6 (mul br 4))))
+            (if (and (ge bfc 0) (lt bfc node_count))
+              (then
+                (do (call rw_lit out st " ("))
+                (let bspan (load ast (add 5 (mul bfc 4))))
+                (do (call rw_slice out st src (shr_u bspan 32) (band bspan 0xFFFF_FFFF)))
+                (do (call rw_block src ast node_count (load ast (add 7 (mul bfc 4))) ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len out st (add depth 1)))
+                (do (call rw_byte out st 41))))
+            (set br (load ast (add 7 (mul br 4))))
+            (set bg (add bg 1)))
+          (do (call rw_byte out st 41))
+          (ret shad_len)))
+
+      ; (while (inv e)* [(decreases e)] cond stmts...)
+      (if (and (call slice_eq_lit src hs hl "while") (ge a1 0) (lt a1 node_count))
+        (then
+          (let_mut cur a1)
+          (let_mut g 0)
+          (while
+            (inv (and (ge g 0) (le g node_count)))
+            (and (ge cur 0) (lt cur node_count) (lt g node_count))
+            (let ckind (shr_u (load ast (add 4 (mul cur 4))) 56))
+            (let cfc (load ast (add 6 (mul cur 4))))
+            (let_mut is_clause false)
+            (if (and (eq ckind 1) (ge cfc 0) (lt cfc node_count))
+              (then
+                (let kspan (load ast (add 5 (mul cfc 4))))
+                (let ks (shr_u kspan 32))
+                (let kl (band kspan 0xFFFF_FFFF))
+                (if (or (call slice_eq_lit src ks kl "inv") (call slice_eq_lit src ks kl "decreases"))
+                  (then
+                    (set is_clause true)
+                    (do (call rw_lit out st " ("))
+                    (do (call rw_slice out st src ks kl))
+                    (let ce (load ast (add 7 (mul cfc 4))))
+                    (if (and (ge ce 0) (lt ce node_count))
+                      (then
+                        (do (call rw_byte out st 32))
+                        (do (call rw_expr src ast node_count ce ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))))
+                    (do (call rw_byte out st 41))))))
+            (if (not is_clause) (then (break)))
+            (set cur (load ast (add 7 (mul cur 4))))
+            (set g (add g 1)))
+          (if (and (ge cur 0) (lt cur node_count))
+            (then
+              (do (call rw_byte out st 32))
+              (do (call rw_expr src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))
+              (do (call rw_block src ast node_count (load ast (add 7 (mul cur 4))) ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len out st (add depth 1)))))
+          (do (call rw_byte out st 41))
+          (ret shad_len)))
+
+      ; (scope stmts...)
+      (if (call slice_eq_lit src hs hl "scope")
+        (then
+          (do (call rw_block src ast node_count a1 ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len out st (add depth 1)))
+          (do (call rw_byte out st 41))
+          (ret shad_len)))
+
+      ; (join (n1 e1) (n2 e2))
+      (if (and (call slice_eq_lit src hs hl "join") (ge a1 0) (lt a1 node_count))
+        (then
+          (let_mut out_shad shad_len)
+          (let_mut jcur a1)
+          (let_mut jg 0)
+          (while
+            (inv (and (ge jg 0) (le jg 2) (ge out_shad 0) (le out_shad 256)))
+            (and (ge jcur 0) (lt jcur node_count) (lt jg 2))
+            (let jfc (load ast (add 6 (mul jcur 4))))
+            (if (and (ge jfc 0) (lt jfc node_count))
+              (then
+                (let nspan (load ast (add 5 (mul jfc 4))))
+                (let js (shr_u nspan 32))
+                (let jl (band nspan 0xFFFF_FFFF))
+                (do (call rw_lit out st " ("))
+                (do (call rw_slice out st src js jl))
+                (let je (load ast (add 7 (mul jfc 4))))
+                (if (and (ge je 0) (lt je node_count))
+                  (then
+                    (do (call rw_byte out st 32))
+                    (do (call rw_expr src ast node_count je ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))))
+                (do (call rw_byte out st 41))
+                (set out_shad (call shad_push shad out_shad js jl))))
+            (set jcur (load ast (add 7 (mul jcur 4))))
+            (set jg (add jg 1)))
+          (do (call rw_byte out st 41))
+          (ret out_shad)))
+
+      ; (match scrutinee (case pat body...) ...)
+      (if (and (call slice_eq_lit src hs hl "match") (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call rw_byte out st 32))
+          (do (call rw_expr src ast node_count a1 ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))
+          (let_mut arm (load ast (add 7 (mul a1 4))))
+          (let_mut mg 0)
+          (while
+            (inv (and (ge mg 0) (le mg node_count)))
+            (and (ge arm 0) (lt arm node_count) (lt mg node_count))
+            (let afc (load ast (add 6 (mul arm 4))))
+            (if (and (ge afc 0) (lt afc node_count))
+              (then
+                (let pat_id (load ast (add 7 (mul afc 4))))
+                (do (call rw_lit out st " (case"))
+                (if (and (ge pat_id 0) (lt pat_id node_count))
+                  (then
+                    (do (call rw_byte out st 32))
+                    (do (call rw_verbatim src ast node_count pat_id out st (add depth 1)))
+                    (let_mut arm_shad shad_len)
+                    (if (eq (shr_u (load ast (add 4 (mul pat_id 4))) 56) 1)
+                      (then
+                        (let pfc (load ast (add 6 (mul pat_id 4))))
+                        (if (and (ge pfc 0) (lt pfc node_count))
+                          (then
+                            (let_mut pb (load ast (add 7 (mul pfc 4))))
+                            (let_mut pg 0)
+                            (while
+                              (inv (and (ge pg 0) (le pg node_count) (ge arm_shad 0) (le arm_shad 256)))
+                              (and (ge pb 0) (lt pb node_count) (lt pg node_count))
+                              (let pspan (load ast (add 5 (mul pb 4))))
+                              (set arm_shad (call shad_push shad arm_shad (shr_u pspan 32) (band pspan 0xFFFF_FFFF)))
+                              (set pb (load ast (add 7 (mul pb 4))))
+                              (set pg (add pg 1)))))))
+                    (do (call rw_block src ast node_count (load ast (add 7 (mul pat_id 4))) ns types_tbl types_cnt consts_tbl consts_cnt shad arm_shad out st (add depth 1)))))
+                (do (call rw_byte out st 41))))
+            (set arm (load ast (add 7 (mul arm 4))))
+            (set mg (add mg 1)))
+          (do (call rw_byte out st 41))
+          (ret shad_len)))
+
+      ; All remaining statements (`ret`, `assert`, `do`, `store`, `store_u8`, `copy_bytes`, `break`, `continue`)
+      (let_mut cur a1)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count)))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (do (call rw_byte out st 32))
+        (do (call rw_expr src ast node_count cur ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))
+        (set cur (load ast (add 7 (mul cur 4))))
+        (set g (add g 1)))
+      (do (call rw_byte out st 41))
+      (ret shad_len)))
+
+  ; Rewrites one `(fn name clauses...)` top-level definition into `out`.
+  (fn rw_fn_item
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val fn_fc i64) (ref ns bytes) (ref types_tbl buf) (val types_cnt i64) (ref consts_tbl buf) (val consts_cnt i64) (mut shad buf) (mut out bytes) (mut st buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))
+              (ge types_cnt 0) (ge (len types_tbl) (mul types_cnt 2))
+              (ge consts_cnt 0) (ge (len consts_tbl) (mul consts_cnt 4))
+              (ge (len shad) 512) (ge (len st) 4)))
+    (ret unit)
+    (body
+      (if (or (lt fn_fc 0) (ge fn_fc node_count)) (then (ret unit)))
+      (let name_id (load ast (add 7 (mul fn_fc 4))))
+      (if (or (lt name_id 0) (ge name_id node_count)) (then (ret unit)))
+      (let nspan (load ast (add 5 (mul name_id 4))))
+      (do (call rw_lit out st "  (fn "))
+      (do (call rw_slice out st src (shr_u nspan 32) (band nspan 0xFFFF_FFFF)))
+
+      ; Pass 1: collect parameter names into `shad[0..param_shad*2]`
+      (let first_cl (load ast (add 7 (mul name_id 4))))
+      (let_mut param_shad 0)
+      (let_mut cl first_cl)
+      (let_mut cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count) (ge param_shad 0) (le param_shad 256)))
+        (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+        (let cfc (load ast (add 6 (mul cl 4))))
+        (if (and (ge cfc 0) (lt cfc node_count))
+          (then
+            (let kspan (load ast (add 5 (mul cfc 4))))
+            (if (call slice_eq_lit src (shr_u kspan 32) (band kspan 0xFFFF_FFFF) "params")
+              (then
+                (let_mut pn (load ast (add 7 (mul cfc 4))))
+                (let_mut pg 0)
+                (while
+                  (inv (and (ge pg 0) (le pg node_count) (ge param_shad 0) (le param_shad 256)))
+                  (and (ge pn 0) (lt pn node_count) (lt pg node_count))
+                  (let pfc (load ast (add 6 (mul pn 4))))
+                  (if (and (ge pfc 0) (lt pfc node_count))
+                    (then
+                      (let pnm (load ast (add 7 (mul pfc 4))))
+                      (if (and (ge pnm 0) (lt pnm node_count))
+                        (then
+                          (let pspan (load ast (add 5 (mul pnm 4))))
+                          (set param_shad (call shad_push shad param_shad (shr_u pspan 32) (band pspan 0xFFFF_FFFF)))))))
+                  (set pn (load ast (add 7 (mul pn 4))))
+                  (set pg (add pg 1)))))))
+        (set cl (load ast (add 7 (mul cl 4))))
+        (set cg (add cg 1)))
+
+      ; Pass 2: emit every clause
+      (set cl first_cl)
+      (set cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count)))
+        (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+        (let cfc (load ast (add 6 (mul cl 4))))
+        (if (and (ge cfc 0) (lt cfc node_count))
+          (then
+            (let kspan (load ast (add 5 (mul cfc 4))))
+            (let ks (shr_u kspan 32))
+            (let kl (band kspan 0xFFFF_FFFF))
+            (let carg (load ast (add 7 (mul cfc 4))))
+            (if (call slice_eq_lit src ks kl "params")
+              (then
+                (do (call rw_lit out st " (params"))
+                (let_mut pn carg)
+                (let_mut pg 0)
+                (while
+                  (inv (and (ge pg 0) (le pg node_count)))
+                  (and (ge pn 0) (lt pn node_count) (lt pg node_count))
+                  (let pfc (load ast (add 6 (mul pn 4))))
+                  (if (and (ge pfc 0) (lt pfc node_count))
+                    (then
+                      (let pnm (load ast (add 7 (mul pfc 4))))
+                      (if (and (ge pnm 0) (lt pnm node_count))
+                        (then
+                          (let pty (load ast (add 7 (mul pnm 4))))
+                          (let mspan (load ast (add 5 (mul pfc 4))))
+                          (let pnspan (load ast (add 5 (mul pnm 4))))
+                          (do (call rw_lit out st " ("))
+                          (do (call rw_slice out st src (shr_u mspan 32) (band mspan 0xFFFF_FFFF)))
+                          (do (call rw_byte out st 32))
+                          (do (call rw_slice out st src (shr_u pnspan 32) (band pnspan 0xFFFF_FFFF)))
+                          (if (and (ge pty 0) (lt pty node_count))
+                            (then
+                              (do (call rw_byte out st 32))
+                              (do (call rw_type_node src ast node_count pty ns types_tbl types_cnt out st))))
+                          (do (call rw_byte out st 41))))))
+                  (set pn (load ast (add 7 (mul pn 4))))
+                  (set pg (add pg 1)))
+                (do (call rw_byte out st 41)))
+              (else
+                (if (call slice_eq_lit src ks kl "eff")
+                  (then
+                    (do (call rw_byte out st 32))
+                    (do (call rw_verbatim src ast node_count cl out st 0)))
+                  (else
+                    (if (or (call slice_eq_lit src ks kl "req") (call slice_eq_lit src ks kl "ens"))
+                      (then
+                        (let is_ens (select (call slice_eq_lit src ks kl "ens") 1 0))
+                        (do (call rw_lit out st " ("))
+                        (do (call rw_slice out st src ks kl))
+                        (if (and (ge carg 0) (lt carg node_count))
+                          (then
+                            (do (call rw_byte out st 32))
+                            (do (call rw_expr src ast node_count carg ns types_tbl types_cnt consts_tbl consts_cnt shad param_shad is_ens out st 0))))
+                        (do (call rw_byte out st 41)))
+                      (else
+                        (if (call slice_eq_lit src ks kl "ret")
+                          (then
+                            (do (call rw_lit out st " (ret "))
+                            (do (call rw_type_node src ast node_count carg ns types_tbl types_cnt out st))
+                            (do (call rw_byte out st 41)))
+                          (else
+                            (if (call slice_eq_lit src ks kl "body")
+                              (then
+                                (do (call rw_lit out st " (body"))
+                                (do (call rw_block src ast node_count carg ns types_tbl types_cnt consts_tbl consts_cnt shad param_shad out st 0))
+                                (do (call rw_byte out st 41))))))))))))))
+        (set cl (load ast (add 7 (mul cl 4))))
+        (set cg (add cg 1)))
+      (do (call rw_lit out st ")\n"))
+      (ret unit)))
+
+  ; Collects every `(call <callee> ...)` inside each `(fn <name> ...)` of a parsed module AST,
+  ; returning UTF-8 `fn_name\tcallee_name\n` lines.
+  (fn collect_module_callees
+    (params (ref src bytes) (ref ast buf))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (lt (len ast) 4) (then (ret (alloc_bytes 0))))
+      (if (ne (load ast 0) 0) (then (ret (alloc_bytes 0))))
+      (let node_count (load ast 1))
+      (let root (load ast 2))
+      (if (or (lt node_count 1) (lt root 0) (ge root node_count)) (then (ret (alloc_bytes 0))))
+      (if (lt (len ast) (add 4 (mul node_count 4))) (then (ret (alloc_bytes 0))))
+      (let mod_fc (load ast (add 6 (mul root 4))))
+      (if (or (lt mod_fc 0) (ge mod_fc node_count)) (then (ret (alloc_bytes 0))))
+      (let mod_ns (load ast (add 7 (mul mod_fc 4))))
+      (if (or (lt mod_ns 0) (ge mod_ns node_count)) (then (ret (alloc_bytes 0))))
+
+      (let scaled (add (mul (len src) 2) 256))
+      (let_mut out_cap (select (gt scaled 256) scaled 256))
+      (if (gt out_cap 4194304) (then (set out_cap 4194304)))
+      (let out (alloc_bytes out_cap))
+      (let st (alloc 4))
+      (store st 0 0)
+
+      (let_mut item (load ast (add 7 (mul mod_ns 4))))
+      (let_mut ig 0)
+      (while
+        (inv (and (ge ig 0) (le ig node_count)))
+        (and (ge item 0) (lt item node_count) (lt ig node_count))
+        (let ib (add 4 (mul item 4)))
+        (let ifc (load ast (add ib 2)))
+        (let inext (load ast (add ib 3)))
+        (if (and (eq (shr_u (load ast ib) 56) 1) (ge ifc 0) (lt ifc node_count))
+          (then
+            (let hspan (load ast (add 5 (mul ifc 4))))
+            (if (call slice_eq_lit src (shr_u hspan 32) (band hspan 0xFFFF_FFFF) "fn")
+              (then
+                (let name_id (load ast (add 7 (mul ifc 4))))
+                (if (and (ge name_id 0) (lt name_id node_count))
+                  (then
+                    (let nspan (load ast (add 5 (mul name_id 4))))
+                    (let fns (shr_u nspan 32))
+                    (let fnl (band nspan 0xFFFF_FFFF))
+                    (let fn_end (select (and (ge inext 0) (le inext node_count)) inext node_count))
+                    (let_mut id item)
+                    (while
+                      (inv (and (ge id 0) (le id node_count)))
+                      (and (lt id fn_end) (lt id node_count))
+                      (let nb (add 4 (mul id 4)))
+                      (if (eq (shr_u (load ast nb) 56) 1)
+                        (then
+                          (let nfc (load ast (add nb 2)))
+                          (if (and (ge nfc 0) (lt nfc node_count))
+                            (then
+                              (let cspan (load ast (add 5 (mul nfc 4))))
+                              (if (call slice_eq_lit src (shr_u cspan 32) (band cspan 0xFFFF_FFFF) "call")
+                                (then
+                                  (let cal (load ast (add 7 (mul nfc 4))))
+                                  (if (and (ge cal 0) (lt cal node_count))
+                                    (then
+                                      (let cals (load ast (add 5 (mul cal 4))))
+                                      (do (call rw_slice out st src fns fnl))
+                                      (do (call rw_byte out st 9))
+                                      (do (call rw_slice out st src (shr_u cals 32) (band cals 0xFFFF_FFFF)))
+                                      (do (call rw_byte out st 10))))))))))
+                      (set id (add id 1)))))))))
+        (set item inext)
+        (set ig (add ig 1)))
+
+      (let pos (load st 0))
+      (if (or (le pos 0) (gt pos out_cap)) (then (ret (alloc_bytes 0))))
+      (let final_out (alloc_bytes pos))
+      (copy_bytes final_out 0 out 0 pos)
+      (ret final_out)))
+
+  ; Rewrites a dependency `.trn` module for cross-plate linking under namespace `ns`.
+  (fn rewrite_dep_module
+    (params (ref src bytes) (ref ast buf) (ref ns bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (lt (len ast) 4) (then (ret (alloc_bytes 0))))
+      (if (ne (load ast 0) 0) (then (ret (alloc_bytes 0))))
+      (let node_count (load ast 1))
+      (let root (load ast 2))
+      (if (or (lt node_count 1) (lt root 0) (ge root node_count)) (then (ret (alloc_bytes 0))))
+      (if (lt (len ast) (add 4 (mul node_count 4))) (then (ret (alloc_bytes 0))))
+      (let mod_fc (load ast (add 6 (mul root 4))))
+      (if (or (lt mod_fc 0) (ge mod_fc node_count)) (then (ret (alloc_bytes 0))))
+      (let mod_ns (load ast (add 7 (mul mod_fc 4))))
+      (if (or (lt mod_ns 0) (ge mod_ns node_count)) (then (ret (alloc_bytes 0))))
+
+      ; Pass 0: collect local struct/enum names (cap 64) and module consts (cap 128)
+      (let types_tbl (alloc 128))
+      (let consts_tbl (alloc 512))
+      (let_mut types_cnt 0)
+      (let_mut consts_cnt 0)
+      (let first_item (load ast (add 7 (mul mod_ns 4))))
+      (let_mut item first_item)
+      (let_mut ig 0)
+      (while
+        (inv (and (ge ig 0) (le ig node_count) (ge types_cnt 0) (le types_cnt 64) (ge consts_cnt 0) (le consts_cnt 128)))
+        (and (ge item 0) (lt item node_count) (lt ig node_count))
+        (let ib (add 4 (mul item 4)))
+        (let ifc (load ast (add ib 2)))
+        (let inext (load ast (add ib 3)))
+        (if (and (eq (shr_u (load ast ib) 56) 1) (ge ifc 0) (lt ifc node_count))
+          (then
+            (let hspan (load ast (add 5 (mul ifc 4))))
+            (let hs (shr_u hspan 32))
+            (let hl (band hspan 0xFFFF_FFFF))
+            (let a1 (load ast (add 7 (mul ifc 4))))
+            (if (and (or (call slice_eq_lit src hs hl "struct") (call slice_eq_lit src hs hl "enum"))
+                     (ge a1 0) (lt a1 node_count) (lt types_cnt 64))
+              (then
+                (let tspan (load ast (add 5 (mul a1 4))))
+                (store types_tbl (mul types_cnt 2) (shr_u tspan 32))
+                (store types_tbl (add (mul types_cnt 2) 1) (band tspan 0xFFFF_FFFF))
+                (set types_cnt (add types_cnt 1))))
+            (if (and (call slice_eq_lit src hs hl "const") (ge a1 0) (lt a1 node_count) (lt consts_cnt 128))
+              (then
+                (let a2 (load ast (add 7 (mul a1 4))))
+                (if (and (ge a2 0) (lt a2 node_count))
+                  (then
+                    (let a3 (load ast (add 7 (mul a2 4))))
+                    (if (and (ge a3 0) (lt a3 node_count))
+                      (then
+                        (let nspan (load ast (add 5 (mul a1 4))))
+                        (let vspan (load ast (add 5 (mul a3 4))))
+                        (let cb (mul consts_cnt 4))
+                        (store consts_tbl cb (shr_u nspan 32))
+                        (store consts_tbl (add cb 1) (band nspan 0xFFFF_FFFF))
+                        (store consts_tbl (add cb 2) (shr_u vspan 32))
+                        (store consts_tbl (add cb 3) (band vspan 0xFFFF_FFFF))
+                        (set consts_cnt (add consts_cnt 1))))))))))
+        (set item inext)
+        (set ig (add ig 1)))
+
+      (let scaled (add (add (mul (len src) 4) (mul (len ns) 64)) 1024))
+      (let_mut out_cap (select (gt scaled 1024) scaled 1024))
+      (if (gt out_cap 8388608) (then (set out_cap 8388608)))
+      (let out (alloc_bytes out_cap))
+      (let st (alloc 4))
+      (store st 0 0)
+      (let shad (alloc 512))
+
+      (do (call rw_lit out st "(module "))
+      (do (call rw_slice out st ns 0 (len ns)))
+      (do (call rw_byte out st 10))
+
+      ; Pass 1: emit rewritten structs, enums, and functions (omitting inlined consts)
+      (set item first_item)
+      (set ig 0)
+      (while
+        (inv (and (ge ig 0) (le ig node_count)))
+        (and (ge item 0) (lt item node_count) (lt ig node_count))
+        (let ib (add 4 (mul item 4)))
+        (let ifc (load ast (add ib 2)))
+        (let inext (load ast (add ib 3)))
+        (if (and (eq (shr_u (load ast ib) 56) 1) (ge ifc 0) (lt ifc node_count))
+          (then
+            (let hspan (load ast (add 5 (mul ifc 4))))
+            (let hs (shr_u hspan 32))
+            (let hl (band hspan 0xFFFF_FFFF))
+            (let a1 (load ast (add 7 (mul ifc 4))))
+            (if (and (call slice_eq_lit src hs hl "struct") (ge a1 0) (lt a1 node_count))
+              (then
+                (do (call rw_lit out st "  (struct "))
+                (do (call rw_type_node src ast node_count a1 ns types_tbl types_cnt out st))
+                (let_mut fld (load ast (add 7 (mul a1 4))))
+                (let_mut fg 0)
+                (while
+                  (inv (and (ge fg 0) (le fg node_count)))
+                  (and (ge fld 0) (lt fld node_count) (lt fg node_count))
+                  (let ffc (load ast (add 6 (mul fld 4))))
+                  (if (and (ge ffc 0) (lt ffc node_count))
+                    (then
+                      (let fnm (load ast (add 7 (mul ffc 4))))
+                      (if (and (ge fnm 0) (lt fnm node_count))
+                        (then
+                          (let fty (load ast (add 7 (mul fnm 4))))
+                          (let fnspan (load ast (add 5 (mul fnm 4))))
+                          (do (call rw_lit out st " (field "))
+                          (do (call rw_slice out st src (shr_u fnspan 32) (band fnspan 0xFFFF_FFFF)))
+                          (if (and (ge fty 0) (lt fty node_count))
+                            (then
+                              (do (call rw_byte out st 32))
+                              (do (call rw_type_node src ast node_count fty ns types_tbl types_cnt out st))))
+                          (do (call rw_byte out st 41))))))
+                  (set fld (load ast (add 7 (mul fld 4))))
+                  (set fg (add fg 1)))
+                (do (call rw_lit out st ")\n"))))
+            (if (and (call slice_eq_lit src hs hl "enum") (ge a1 0) (lt a1 node_count))
+              (then
+                (do (call rw_lit out st "  (enum "))
+                (do (call rw_type_node src ast node_count a1 ns types_tbl types_cnt out st))
+                (let_mut var (load ast (add 7 (mul a1 4))))
+                (let_mut vg 0)
+                (while
+                  (inv (and (ge vg 0) (le vg node_count)))
+                  (and (ge var 0) (lt var node_count) (lt vg node_count))
+                  (let vfc (load ast (add 6 (mul var 4))))
+                  (if (and (ge vfc 0) (lt vfc node_count))
+                    (then
+                      (let vnm (load ast (add 7 (mul vfc 4))))
+                      (if (and (ge vnm 0) (lt vnm node_count))
+                        (then
+                          (let vnspan (load ast (add 5 (mul vnm 4))))
+                          (do (call rw_lit out st " (variant "))
+                          (do (call rw_slice out st src (shr_u vnspan 32) (band vnspan 0xFFFF_FFFF)))
+                          (let_mut vty (load ast (add 7 (mul vnm 4))))
+                          (let_mut tg 0)
+                          (while
+                            (inv (and (ge tg 0) (le tg node_count)))
+                            (and (ge vty 0) (lt vty node_count) (lt tg node_count))
+                            (do (call rw_byte out st 32))
+                            (do (call rw_type_node src ast node_count vty ns types_tbl types_cnt out st))
+                            (set vty (load ast (add 7 (mul vty 4))))
+                            (set tg (add tg 1)))
+                          (do (call rw_byte out st 41))))))
+                  (set var (load ast (add 7 (mul var 4))))
+                  (set vg (add vg 1)))
+                (do (call rw_lit out st ")\n"))))
+            (if (call slice_eq_lit src hs hl "fn")
+              (then
+                (do (call rw_fn_item src ast node_count ifc ns types_tbl types_cnt consts_tbl consts_cnt shad out st))))))
+        (set item inext)
+        (set ig (add ig 1)))
+
+      (do (call rw_lit out st ")\n"))
+      (let pos (load st 0))
+      (if (or (le pos 0) (gt pos out_cap)) (then (ret (alloc_bytes 0))))
+      (let final_out (alloc_bytes pos))
+      (copy_bytes final_out 0 out 0 pos)
       (ret final_out))))

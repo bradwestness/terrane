@@ -1,7 +1,10 @@
 //! Host bridge for the Stage 3B self-hosted policy ceiling & Plate call-graph tree-shaker
 //! (`compiler/plate_linker.trn` -> `plate_linker.wasm`).
 
-use crate::bridge::{OutputKind, run_wasm_with_prefix_and_i64_bufs};
+use crate::bridge::{
+    OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
+    run_wasm_with_bytes_i64s_and_bytes, run_wasm_with_i64s, run_wasm_with_prefix_and_i64_bufs,
+};
 use crate::runtime::{RunConfig, RuntimeError, run_wasm};
 use crate::self_host_smt::SmtMode;
 use serde::{Deserialize, Serialize};
@@ -208,5 +211,110 @@ pub fn tree_shake_graph_with_wasm(
         reachable,
         effective_allow,
         fuel_consumed: run.fuel_consumed,
+    })
+}
+
+fn lex_and_parse_ast(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    source: &str,
+) -> Result<Vec<i64>, RuntimeError> {
+    let cfg = RunConfig {
+        fuel_limit: 50_000_000,
+        ..RunConfig::default()
+    };
+    let lex = run_wasm_with_bytes(
+        lexer_wasm,
+        "tokenize",
+        source.as_bytes(),
+        &[],
+        OutputKind::I64Buf,
+        &cfg,
+    )?;
+    let toks = lex.output_i64s.ok_or_else(|| {
+        RuntimeError::Wasmtime("sexpr_lexer.wasm returned no token buffer".to_owned())
+    })?;
+    let parsed = run_wasm_with_i64s(
+        parser_wasm,
+        "parse_tokens",
+        &toks,
+        &[],
+        OutputKind::I64Buf,
+        &cfg,
+    )?;
+    parsed.output_i64s.ok_or_else(|| {
+        RuntimeError::Wasmtime("sexpr_parser.wasm returned no AST buffer".to_owned())
+    })
+}
+
+/// Collects `(fn_name, callee_name)` pairs from `source` using `sexpr_lexer` -> `sexpr_parser` ->
+/// `plate_linker.wasm::collect_module_callees`.
+pub fn collect_module_callees_with_wasm(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    plate_linker_wasm: &[u8],
+    source: &str,
+) -> Result<Vec<(String, String)>, RuntimeError> {
+    let ast = lex_and_parse_ast(lexer_wasm, parser_wasm, source)?;
+    let cfg = RunConfig {
+        fuel_limit: 50_000_000,
+        ..RunConfig::default()
+    };
+    let run = run_wasm_with_bytes_and_i64s(
+        plate_linker_wasm,
+        "collect_module_callees",
+        source.as_bytes(),
+        &ast,
+        OutputKind::Bytes,
+        &cfg,
+    )?;
+    let raw = run.output_bytes.unwrap_or_default();
+    let text = String::from_utf8(raw).map_err(|e| {
+        RuntimeError::Wasmtime(format!(
+            "plate_linker::collect_module_callees returned invalid UTF-8: {e}"
+        ))
+    })?;
+    let mut pairs = Vec::new();
+    for line in text.lines() {
+        if let Some((caller, callee)) = line.split_once('\t') {
+            pairs.push((caller.to_owned(), callee.to_owned()));
+        }
+    }
+    Ok(pairs)
+}
+
+/// Rewrites a dependency `.trn` module under namespace `ns` using `sexpr_lexer` -> `sexpr_parser`
+/// -> `plate_linker.wasm::rewrite_dep_module`.
+pub fn rewrite_dep_module_with_wasm(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    plate_linker_wasm: &[u8],
+    source: &str,
+    ns: &str,
+) -> Result<String, RuntimeError> {
+    let ast = lex_and_parse_ast(lexer_wasm, parser_wasm, source)?;
+    let cfg = RunConfig {
+        fuel_limit: 50_000_000,
+        ..RunConfig::default()
+    };
+    let run = run_wasm_with_bytes_i64s_and_bytes(
+        plate_linker_wasm,
+        "rewrite_dep_module",
+        source.as_bytes(),
+        &ast,
+        ns.as_bytes(),
+        OutputKind::Bytes,
+        &cfg,
+    )?;
+    let raw = run.output_bytes.unwrap_or_default();
+    if raw.is_empty() {
+        return Err(RuntimeError::Wasmtime(format!(
+            "plate_linker::rewrite_dep_module returned empty output for '{ns}'"
+        )));
+    }
+    String::from_utf8(raw).map_err(|e| {
+        RuntimeError::Wasmtime(format!(
+            "plate_linker::rewrite_dep_module returned invalid UTF-8: {e}"
+        ))
     })
 }

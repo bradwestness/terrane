@@ -7,15 +7,16 @@
 //! dependency functions & structs into a single linked `Module`.
 
 use crate::ast::{DepSpec, Spec};
-use crate::linker_callees::collect_fn_callees;
-use crate::linker_rewrite::{mangle_struct_name, rewrite_dep_function, rewrite_type};
 use crate::plate::{PlateMember, PlateSummary, ResolvedPlate, discover_plate};
 use crate::policy::{effects_to_mask, mask_to_effects};
 use crate::verify::VerifyFailure;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
-use terrane_ir::{Effect, EnumDef, FieldDef, Function, Module, StructDef, VariantDef};
-use terrane_wasm::check_module_caps_self_hosted;
+use terrane_ir::{Effect, EnumDef, Function, Module, StructDef, format_module};
+use terrane_wasm::{
+    check_module_caps_self_hosted, collect_module_callees_self_hosted, parse_module,
+    rewrite_dep_module_self_hosted,
+};
 
 /// Output of linking a consumer module against its declared plate dependencies.
 #[derive(Debug, Clone)]
@@ -219,29 +220,129 @@ struct CallEdge {
     cross_module: bool,
 }
 
-fn enqueue_root_callees(
-    module: &Module,
-    catalog: &PlateCatalog,
-    queue: &mut VecDeque<CallEdge>,
-    failures: &mut Vec<VerifyFailure>,
-) {
-    for func in &module.functions {
-        for callee in collect_fn_callees(func) {
+struct RewrittenMember {
+    module: Module,
+    callees_by_fn: BTreeMap<String, Vec<String>>,
+}
+
+fn rewrite_and_prepare_member(ns: &str, member: &PlateMember) -> Result<RewrittenMember, String> {
+    let rewritten_src = rewrite_dep_module_self_hosted(&format_module(&member.module), ns)
+        .map_err(|e| format!("self-hosted plate_linker.wasm IR rewrite failed for '{ns}': {e}"))?;
+    let mut rewritten_mod = parse_module(&rewritten_src)
+        .map_err(|e| format!("failed to parse rewritten dependency module '{ns}': {e}"))?;
+    for func in &mut rewritten_mod.functions {
+        let raw_name = func.name.clone();
+        overlay_dep_spec_contracts(member, &raw_name, func);
+        func.name = format!("{ns}::{raw_name}");
+    }
+    let pairs = collect_module_callees_self_hosted(&format_module(&rewritten_mod))
+        .map_err(|e| format!("self-hosted plate_linker.wasm callee collection failed: {e}"))?;
+    let mut callees_by_fn: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (caller, callee) in pairs {
+        callees_by_fn.entry(caller).or_default().push(callee);
+    }
+    Ok(RewrittenMember {
+        module: rewritten_mod,
+        callees_by_fn,
+    })
+}
+
+#[derive(Default)]
+struct ShakeState {
+    queue: VecDeque<CallEdge>,
+    rewritten: BTreeMap<(String, String), RewrittenMember>,
+    structs: BTreeMap<String, StructDef>,
+    enums: BTreeMap<String, EnumDef>,
+    failures: Vec<VerifyFailure>,
+}
+
+impl ShakeState {
+    fn enqueue_roots(&mut self, module: &Module, catalog: &PlateCatalog) {
+        let pairs = match collect_module_callees_self_hosted(&format_module(module)) {
+            Ok(p) => p,
+            Err(e) => {
+                self.failures.push(dep_fail(format!(
+                    "self-hosted plate_linker.wasm callee collection failed: {e}"
+                )));
+                return;
+            }
+        };
+        for (_, callee) in pairs {
             let Some((ns, _)) = callee.rsplit_once("::") else {
                 continue;
             };
             let Some((plate_name, allow)) = catalog.direct_members.get(ns) else {
-                failures.push(dep_fail(format!(
+                self.failures.push(dep_fail(format!(
                     "unresolved qualified call '{callee}': module '{ns}' is not provided by any declared dependency plate"
                 )));
                 continue;
             };
-            queue.push_back(CallEdge {
+            self.queue.push_back(CallEdge {
                 qname: callee,
                 plate_name: plate_name.clone(),
                 allow: allow.clone(),
                 cross_module: true,
             });
+        }
+    }
+    fn get_or_rewrite(
+        &mut self,
+        plate: &str,
+        ns: &str,
+        member: &PlateMember,
+    ) -> Option<&RewrittenMember> {
+        let key = (plate.to_owned(), ns.to_owned());
+        if !self.rewritten.contains_key(&key) {
+            match rewrite_and_prepare_member(ns, member) {
+                Ok(rw) => {
+                    for st in &rw.module.structs {
+                        self.structs
+                            .entry(st.name.clone())
+                            .or_insert_with(|| st.clone());
+                    }
+                    for en in &rw.module.enums {
+                        self.enums
+                            .entry(en.name.clone())
+                            .or_insert_with(|| en.clone());
+                    }
+                    self.rewritten.insert(key.clone(), rw);
+                }
+                Err(msg) => {
+                    self.failures.push(dep_fail(msg));
+                    return None;
+                }
+            }
+        }
+        self.rewritten.get(&key)
+    }
+
+    fn enqueue_callees(
+        &mut self,
+        edge: &CallEdge,
+        ns: &str,
+        member: &PlateMember,
+        callees: &[String],
+        catalog: &PlateCatalog,
+    ) {
+        for callee in callees {
+            let Some((callee_ns, _)) = callee.rsplit_once("::") else {
+                continue;
+            };
+            if let Some((target_plate, target_allow)) =
+                catalog.resolve_callee(&edge.plate_name, member, edge.allow.as_ref(), callee_ns)
+            {
+                self.queue.push_back(CallEdge {
+                    qname: callee.clone(),
+                    plate_name: target_plate,
+                    allow: target_allow,
+                    cross_module: callee_ns != ns,
+                });
+            } else {
+                self.failures.push(dep_fail(format!(
+                    "unresolved transitive call '{callee}' from '{}': module '{callee_ns}' is not declared in '{ns}' dependencies",
+                    edge.qname
+                )));
+            }
         }
     }
 }
@@ -250,18 +351,15 @@ fn tree_shake_dependencies(
     module: &Module,
     catalog: &PlateCatalog,
 ) -> Result<TreeShaken, Vec<VerifyFailure>> {
-    let mut failures = Vec::new();
-    let mut queue: VecDeque<CallEdge> = VecDeque::new();
+    let mut state = ShakeState::default();
     let mut visited_edges: BTreeSet<(String, Option<BTreeSet<Effect>>)> = BTreeSet::new();
     let mut emitted: BTreeSet<String> = BTreeSet::new();
     let mut imported_fns = Vec::new();
     let mut imported_names = Vec::new();
-    let mut imported_structs: BTreeMap<String, StructDef> = BTreeMap::new();
-    let mut imported_enums: BTreeMap<String, EnumDef> = BTreeMap::new();
 
-    enqueue_root_callees(module, catalog, &mut queue, &mut failures);
+    state.enqueue_roots(module, catalog);
 
-    while let Some(edge) = queue.pop_front() {
+    while let Some(edge) = state.queue.pop_front() {
         let Some((ns, fname)) = edge.qname.rsplit_once("::") else {
             continue;
         };
@@ -270,21 +368,21 @@ fn tree_shake_dependencies(
             .get(&edge.plate_name)
             .and_then(|p| p.members.get(ns))
         else {
-            failures.push(dep_fail(format!(
+            state.failures.push(dep_fail(format!(
                 "unresolved qualified call '{}': module '{ns}' not found in plate '{}'",
                 edge.qname, edge.plate_name
             )));
             continue;
         };
         let Some(raw_fn) = member.module.functions.iter().find(|f| f.name == fname) else {
-            failures.push(dep_fail(format!(
+            state.failures.push(dep_fail(format!(
                 "function '{fname}' not found in dependency module '{ns}' (plate '{}')",
                 edge.plate_name
             )));
             continue;
         };
         if edge.cross_module && !member.spec.exports.iter().any(|e| e.name == fname) {
-            failures.push(dep_fail(format!(
+            state.failures.push(dep_fail(format!(
                 "visibility violation: function '{fname}' in module '{ns}' (plate '{}') is private (not exported in '{ns}.trn.md')",
                 edge.plate_name
             )));
@@ -299,44 +397,30 @@ fn tree_shake_dependencies(
             raw_fn,
             &edge.plate_name,
             edge.allow.as_ref(),
-            &mut failures,
+            &mut state.failures,
         );
-        let type_map = import_member_types(
-            ns,
-            &member.module,
-            &mut imported_structs,
-            &mut imported_enums,
-        );
-        let const_map: BTreeMap<String, terrane_ir::ConstVal> = member
+        let Some(rw) = state.get_or_rewrite(&edge.plate_name, ns, member) else {
+            continue;
+        };
+        let Some(linked_fn) = rw
             .module
-            .consts
+            .functions
             .iter()
-            .map(|c| (c.name.clone(), c.value.clone()))
-            .collect();
-        let mut linked_fn = rewrite_dep_function(raw_fn, ns, &type_map, &const_map);
-        overlay_dep_spec_contracts(member, fname, &mut linked_fn);
-
-        for callee in collect_fn_callees(&linked_fn) {
-            let Some((callee_ns, _)) = callee.rsplit_once("::") else {
-                continue;
-            };
-            let cross_module = callee_ns != ns;
-            if let Some((target_plate, target_allow)) =
-                catalog.resolve_callee(&edge.plate_name, member, edge.allow.as_ref(), callee_ns)
-            {
-                queue.push_back(CallEdge {
-                    qname: callee,
-                    plate_name: target_plate,
-                    allow: target_allow,
-                    cross_module,
-                });
-            } else {
-                failures.push(dep_fail(format!(
-                    "unresolved transitive call '{callee}' from '{}': module '{callee_ns}' is not declared in '{ns}' dependencies",
-                    edge.qname
-                )));
-            }
-        }
+            .find(|f| f.name == edge.qname)
+            .cloned()
+        else {
+            state.failures.push(dep_fail(format!(
+                "rewritten dependency module '{ns}' missing function '{}'",
+                edge.qname
+            )));
+            continue;
+        };
+        let callees = rw
+            .callees_by_fn
+            .get(&edge.qname)
+            .cloned()
+            .unwrap_or_default();
+        state.enqueue_callees(&edge, ns, member, &callees, catalog);
 
         if emitted.insert(edge.qname.clone()) {
             imported_names.push(edge.qname);
@@ -344,15 +428,15 @@ fn tree_shake_dependencies(
         }
     }
 
-    if failures.is_empty() {
+    if state.failures.is_empty() {
         Ok(TreeShaken {
-            structs: imported_structs.into_values().collect(),
-            enums: imported_enums.into_values().collect(),
+            structs: state.structs.into_values().collect(),
+            enums: state.enums.into_values().collect(),
             functions: imported_fns,
             names: imported_names,
         })
     } else {
-        Err(failures)
+        Err(state.failures)
     }
 }
 
@@ -381,61 +465,6 @@ fn check_attenuation(
             ))),
         }
     }
-}
-
-fn import_member_types(
-    ns: &str,
-    dep_mod: &Module,
-    imported_structs: &mut BTreeMap<String, StructDef>,
-    imported_enums: &mut BTreeMap<String, EnumDef>,
-) -> BTreeMap<String, String> {
-    let mut type_map: BTreeMap<String, String> = dep_mod
-        .structs
-        .iter()
-        .map(|s| (s.name.clone(), mangle_struct_name(ns, &s.name)))
-        .collect();
-    for en in &dep_mod.enums {
-        type_map.insert(en.name.clone(), mangle_struct_name(ns, &en.name));
-    }
-    for st in &dep_mod.structs {
-        let mangled = type_map[&st.name].clone();
-        imported_structs
-            .entry(mangled.clone())
-            .or_insert_with(|| StructDef {
-                name: mangled,
-                fields: st
-                    .fields
-                    .iter()
-                    .map(|f| FieldDef {
-                        name: f.name.clone(),
-                        ty: rewrite_type(&f.ty, &type_map),
-                    })
-                    .collect(),
-                span: st.span,
-            });
-    }
-    for en in &dep_mod.enums {
-        let mangled = type_map[&en.name].clone();
-        imported_enums
-            .entry(mangled.clone())
-            .or_insert_with(|| EnumDef {
-                name: mangled,
-                variants: en
-                    .variants
-                    .iter()
-                    .map(|v| VariantDef {
-                        name: v.name.clone(),
-                        fields: v
-                            .fields
-                            .iter()
-                            .map(|t| rewrite_type(t, &type_map))
-                            .collect(),
-                    })
-                    .collect(),
-                span: en.span,
-            });
-    }
-    type_map
 }
 
 fn dep_fail(message: String) -> VerifyFailure {

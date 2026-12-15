@@ -1,6 +1,6 @@
 # compiler/plate_linker
 
-Composes monotonic `_policy.trn.md` capability and budget ceilings, verifies module capability boundaries, detects Plate include cycles, and performs capability-attenuated call-graph tree-shaking.
+Composes monotonic `_policy.trn.md` capability and budget ceilings, verifies module capability boundaries, detects Plate include cycles, performs capability-attenuated call-graph tree-shaking, filters Wasm export sections, collects module call-graph callees, and rewrites dependency IR modules for cross-plate linking.
 
 ## Permissions
 - Only: `alloc`
@@ -17,9 +17,9 @@ Composes monotonic `_policy.trn.md` capability and budget ceilings, verifies mod
 - `ERR_INVALID_EDGE = 2`
 
 ## Limits
-- Wasm size: <= 8 KB
+- Wasm size: <= 24 KB
 - Memory: <= 128 KB
-- Fuel: <= 10,000
+- Fuel: <= 25,000
 
 ## Functions
 
@@ -111,3 +111,29 @@ Filters Section 7 (Export Section) of a WebAssembly 1.0 binary so only non-funct
 | "bad" | "\x01f" | "" |
 | "\0asm\x01\0\0\0" | "" | "\0asm\x01\0\0\0" |
 | "\0asm\x01\0\0\0\x07\x01\0\x07\x01\0" | "" | "" |
+
+### `collect_module_callees(src: bytes, ast: buf) -> bytes`
+
+Scans a parsed `.trn` module AST (`sexpr_lexer` -> `sexpr_parser`) and returns newline-delimited `fn_name\tcallee_name\n` edges for every `(call <callee> ...)` inside each `(fn ...)` definition (contracts, invariants, termination measures, and body). Returns empty `bytes` if `ast` is malformed or empty.
+
+#### Contracts
+- Returns `len(result) >= 0`
+
+#### Examples
+| src | ast | returns |
+| --- | --- | --- |
+| "" | [] | "" |
+| "(module m)" | [1, 0, 0, 0] | "" |
+
+### `rewrite_dep_module(src: bytes, ast: buf, ns: bytes) -> bytes`
+
+Rewrites a parsed dependency `.trn` module for cross-plate linking under namespace `ns`: mangles local `struct`/`enum` names (`Dep_<ns>__<Name>`) and field/param/return/constructor references, qualifies intra-module `(call ...)` targets with `<ns>::`, and inlines module `(const ...)` literals while respecting lexical shadowing (`params`, `result` in `ens`, `let`/`let_mut`/`join`, `match` bindings, and `forall` binders). Returns empty `bytes` if `ast` is malformed or output exceeds bounds.
+
+#### Contracts
+- Returns `len(result) >= 0`
+
+#### Examples
+| src | ast | ns | returns |
+| --- | --- | --- | --- |
+| "" | [] | "a/b" | "" |
+| "(module m)" | [1, 0, 0, 0] | "a/b" | "" |

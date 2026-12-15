@@ -107,7 +107,7 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
     let vcs = generate_vcs_for_module(&module).expect("vcgen");
     let proof = prove_smt_bundle(&module.name, &vcs.smt_bundle, &Z3Config::default()).expect("z3");
     assert!(proof.all_proved, "Z3 proof failed: {proof:?}");
-    assert_eq!(proof.proved, 200);
+    assert_eq!(proof.proved, 660);
 
     let spec = parse_spec(&linker_spec_src).expect("parse spec");
     let verify = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
@@ -232,4 +232,51 @@ fn self_hosted_plate_linker_detects_cycles_and_tree_shakes_with_attenuation() {
     assert_eq!(bad_shake.status, 1);
     assert_eq!(bad_shake.violating_fn, Some(2));
     assert_eq!(bad_shake.disallowed_cap_mask, 1);
+}
+
+#[test]
+fn self_hosted_plate_linker_collects_callees_and_rewrites_consts_types_with_shadowing() {
+    let src = "(module demo/dep
+      (struct Box (field val i64))
+      (enum Opt (variant None) (variant Some Box))
+      (const K i64 42)
+      (const k i64 99)
+      (fn helper (params (val x i64)) (eff) (ret i64) (body (ret (add x K))))
+      (fn shadow_demo
+        (params (val K i64) (ref xs buf))
+        (eff alloc)
+        (req (forall k 0 (len xs) (ge (load xs k) 0)))
+        (ens (ge result 0))
+        (ret i64)
+        (body
+          (let b (new Box K))
+          (let o (make Opt Some b))
+          (match o
+            (case (Some k) (ret (call helper (get k val))))
+            (case None (ret (call other/mod::fallback k)))))))";
+
+    let callees = terrane_wasm::collect_module_callees_self_hosted(src).expect("callees");
+    assert_eq!(
+        callees,
+        vec![
+            ("shadow_demo".to_owned(), "helper".to_owned()),
+            ("shadow_demo".to_owned(), "other/mod::fallback".to_owned()),
+        ]
+    );
+
+    let rewritten = terrane_wasm::rewrite_dep_module_self_hosted(src, "demo/dep").expect("rewrite");
+    assert!(rewritten.contains("(struct Dep_demo_dep__Box"));
+    assert!(
+        rewritten
+            .contains("(enum Dep_demo_dep__Opt (variant None) (variant Some Dep_demo_dep__Box))")
+    );
+    assert!(!rewritten.contains("(const "));
+    // `helper` inlines `K -> 42`; `shadow_demo` preserves shadowed param `K`, forall `k`, and match binding `k`,
+    // while inlining unshadowed `k -> 99` in the `None` arm and qualifying intra-module `helper`!
+    assert!(rewritten.contains("(ret (add x 42))"));
+    assert!(rewritten.contains("(let b (new Dep_demo_dep__Box K))"));
+    assert!(rewritten.contains("(forall k 0 (len xs) (ge (load xs k) 0))"));
+    assert!(rewritten.contains("(call demo/dep::helper (get k val))"));
+    assert!(rewritten.contains("(call other/mod::fallback 99)"));
+    terrane_wasm::parse_module(&rewritten).expect("rewritten module must parse cleanly");
 }
