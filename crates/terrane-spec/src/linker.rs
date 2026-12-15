@@ -69,7 +69,7 @@ impl PlateCatalog {
 pub fn resolve_and_link(
     spec: &Spec,
     module: &Module,
-    search_roots: &[(PathBuf, PathBuf)],
+    search_roots: &[PathBuf],
 ) -> Result<LinkedProgram, Vec<VerifyFailure>> {
     let local_functions: BTreeSet<String> =
         module.functions.iter().map(|f| f.name.clone()).collect();
@@ -121,7 +121,7 @@ fn verify_plate_hash(dep: &DepSpec, plate: &ResolvedPlate, failures: &mut Vec<Ve
 
 fn load_and_verify_plates(
     deps: &[DepSpec],
-    search_roots: &[(PathBuf, PathBuf)],
+    search_roots: &[PathBuf],
 ) -> Result<Vec<(DepSpec, ResolvedPlate)>, Vec<VerifyFailure>> {
     let mut failures = Vec::new();
     let mut loaded = Vec::with_capacity(deps.len());
@@ -155,7 +155,7 @@ fn intersect_allow(
 
 fn build_plate_catalog(
     loaded: Vec<(DepSpec, ResolvedPlate)>,
-    search_roots: &[(PathBuf, PathBuf)],
+    search_roots: &[PathBuf],
 ) -> Result<PlateCatalog, Vec<VerifyFailure>> {
     let mut plates: BTreeMap<String, ResolvedPlate> = BTreeMap::new();
     let mut direct_members: BTreeMap<String, (String, Option<BTreeSet<Effect>>)> = BTreeMap::new();

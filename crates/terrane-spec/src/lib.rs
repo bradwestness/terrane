@@ -38,8 +38,8 @@ pub use linker::{LinkedProgram, resolve_and_link};
 pub use markdown::parse_markdown_spec;
 pub use parser::SpecParseError;
 pub use plate::{
-    PLATE_FILENAME, PlateManifest, PlateMember, PlateSummary, ResolvedPlate, discover_plate,
-    load_plate, parse_plate_manifest,
+    PLATE_FILENAME, PlateManifest, PlateMember, PlateSummary, ResolvedPlate, TRN_DIR_NAME,
+    discover_plate, load_plate, parse_plate_manifest, resolve_spec_module_path,
 };
 pub use policy::apply_policy_ceiling;
 pub use verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};

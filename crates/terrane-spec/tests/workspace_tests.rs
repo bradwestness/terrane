@@ -412,10 +412,10 @@ fn verify_directory_verifies_real_compiler_tree_under_policy() {
     let root = repo_root();
     let report = verify_directory(
         &root.join("plates/compiler"),
-        &root.join(".trn/compiler"),
+        &root.join("plates/compiler"),
         &VerifyConfig::default(),
     )
-    .expect("verify specs/compiler against compiler/");
+    .expect("verify plates/compiler standalone plate");
     assert!(
         report.passed,
         "expected compiler specs to pass: {report:#?}"

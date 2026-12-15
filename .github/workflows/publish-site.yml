@@ -7,7 +7,6 @@ on:
       - 'site/**'
       - 'assets/**'
       - 'plates/**'
-      - '.trn/**'
       - 'crates/**'
       - 'scripts/build-site.sh'
       - '.github/workflows/publish-site.yml'

@@ -21,7 +21,7 @@ fn repo_root() -> PathBuf {
 fn repo_verify_cfg() -> VerifyConfig {
     let root = repo_root();
     VerifyConfig {
-        plate_search_roots: vec![(root.join("plates"), root.join(".trn"))],
+        plate_search_roots: vec![root.join("plates")],
         ..VerifyConfig::default()
     }
 }
@@ -29,10 +29,8 @@ fn repo_verify_cfg() -> VerifyConfig {
 #[test]
 fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     let root = repo_root();
-    let plate1 =
-        load_plate("std", &root.join("plates"), &root.join(".trn")).expect("load std plate");
-    let plate2 =
-        load_plate("std", &root.join("plates"), &root.join(".trn")).expect("reload std plate");
+    let plate1 = load_plate("std", &root.join("plates")).expect("load std plate");
+    let plate2 = load_plate("std", &root.join("plates")).expect("reload std plate");
     assert_eq!(plate1.name, "std");
     assert_eq!(
         plate1.includes,
@@ -56,7 +54,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
 
     let report = verify_directory(
         &root.join("plates/std"),
-        &root.join(".trn/std"),
+        &root.join("plates/std"),
         &repo_verify_cfg(),
     )
     .expect("verify specs/std");
@@ -69,7 +67,8 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
 fn std_demo_links_tree_shakes_proves_modularly_and_executes() {
     let root = repo_root();
     let spec_src = fs::read_to_string(root.join("plates/examples/std_demo.trn.md")).expect("spec");
-    let mod_src = fs::read_to_string(root.join(".trn/examples/std_demo.trn")).expect("module");
+    let mod_src =
+        fs::read_to_string(root.join("plates/examples/.trn/std_demo.trn")).expect("module");
     let spec = parse_spec(&spec_src).expect("parse spec");
     let module = parse_module(&mod_src).expect("parse module");
     let cfg = repo_verify_cfg();
@@ -193,7 +192,7 @@ fn capability_attenuation_allows_pure_core_and_blocks_alloc_from_std_meta_plate(
 fn blake3_merkle_hash_pin_accepts_exact_prefix_and_rejects_mismatch() {
     let root = repo_root();
     let cfg = repo_verify_cfg();
-    let std_plate = load_plate("std", &root.join("plates"), &root.join(".trn")).expect("load std");
+    let std_plate = load_plate("std", &root.join("plates")).expect("load std");
     let good_prefix = &std_plate.merkle_hash[..12];
 
     let mod_ir = parse_module(
@@ -241,7 +240,7 @@ fn detects_cyclic_plate_includes() {
     )
     .expect("write b");
 
-    let err = load_plate("a", &tmp.join("specs"), &tmp).expect_err("must reject cycle");
+    let err = load_plate("a", &tmp.join("specs")).expect_err("must reject cycle");
     assert!(
         err.contains("cyclic plate include"),
         "expected cycle error, got: {err}"
@@ -250,11 +249,51 @@ fn detects_cyclic_plate_includes() {
 }
 
 #[test]
+fn standalone_root_plate_loads_and_verifies_without_plates_wrapper() {
+    let tmp = std::env::temp_dir().join(format!("terrane_standalone_plate_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join(".trn")).expect("mkdir .trn");
+    fs::write(
+        tmp.join("_plate.trn.md"),
+        "# solo\n## Permissions\n- Only: none\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        tmp.join("math.trn.md"),
+        "# solo/math\n## Permissions\n- Only: none\n## `inc(x: int) -> int`\n- Ensures: `result == x + 1`\n",
+    )
+    .expect("write spec");
+    fs::write(
+        tmp.join(".trn/math.trn"),
+        "(module solo/math (fn inc (params (val x i64)) (eff) (ens (eq result (add x 1))) (ret i64) (body (ret (add x 1)))))",
+    )
+    .expect("write trn");
+
+    let plate = load_plate("solo", &tmp).expect("load standalone root plate");
+    assert_eq!(plate.name, "solo");
+    assert!(plate.members.contains_key("solo/math"));
+
+    let cfg = VerifyConfig {
+        plate_search_roots: vec![tmp.clone()],
+        ..VerifyConfig::default()
+    };
+    let report = verify_directory(&tmp, &tmp, &cfg).expect("verify standalone root plate");
+    let _ = fs::remove_dir_all(&tmp);
+    assert!(
+        report.passed,
+        "expected standalone plate to pass: {report:#?}"
+    );
+    assert_eq!(report.specs_checked, 1);
+    assert_eq!(report.policies_loaded, 1);
+}
+
+#[test]
 fn telemetry_sim_uses_full_std_plate_and_is_bit_deterministic_for_same_seed() {
     let root = repo_root();
     let spec_src =
         fs::read_to_string(root.join("plates/examples/telemetry_sim.trn.md")).expect("spec");
-    let mod_src = fs::read_to_string(root.join(".trn/examples/telemetry_sim.trn")).expect("module");
+    let mod_src =
+        fs::read_to_string(root.join("plates/examples/.trn/telemetry_sim.trn")).expect("module");
     let spec = parse_spec(&spec_src).expect("parse spec");
     let module = parse_module(&mod_src).expect("parse module");
     let cfg = repo_verify_cfg();

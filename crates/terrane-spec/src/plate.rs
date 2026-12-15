@@ -17,8 +17,35 @@ use std::path::{Path, PathBuf};
 use terrane_ir::{Module, format_module};
 use terrane_wasm::{check_module_caps_self_hosted, parse_markdown_spec_self_hosted, parse_module};
 
-/// Convention filename for a plate or meta-plate manifest inside a specs directory.
+/// Convention filename for a plate or meta-plate manifest inside a plate directory.
 pub const PLATE_FILENAME: &str = "_plate.trn.md";
+
+/// Hidden subdirectory inside each standalone plate holding its verified `.trn` implementations.
+pub const TRN_DIR_NAME: &str = ".trn";
+
+/// Resolves the companion `.trn` implementation path for a `.trn.md` spec file.
+///
+/// Prefers the standalone-plate convention `<dir>/.trn/<name>.trn`, falling back to a sibling
+/// `<dir>/<name>.trn` only if the sibling exists and the `.trn/` file does not.
+#[must_use]
+pub fn resolve_spec_module_path(spec_path: &Path) -> PathBuf {
+    let dir = spec_path.parent().unwrap_or_else(|| Path::new(""));
+    let stem = spec_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(".trn.md"))
+        .unwrap_or("module");
+    let trn_name = format!("{stem}.trn");
+    let primary = dir.join(TRN_DIR_NAME).join(&trn_name);
+    if primary.is_file() {
+        return primary;
+    }
+    let sibling = dir.join(&trn_name);
+    if sibling.is_file() {
+        return sibling;
+    }
+    primary
+}
 
 /// Parsed `_plate.trn.md` manifest declaring a plate's capability ceiling and bundled sub-plates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,18 +177,17 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
     })
 }
 
-/// Searches `search_roots` (`(specs_root, src_root)` pairs) to locate and resolve `plate_name`.
-pub fn discover_plate(
-    plate_name: &str,
-    search_roots: &[(PathBuf, PathBuf)],
-) -> Result<ResolvedPlate, String> {
+/// Searches `search_roots` to locate and resolve `plate_name`.
+///
+/// Each root may be a multi-plate directory (containing `<root>/<plate_name>/`) or a
+/// standalone single-plate root directory whose `_plate.trn.md` declares `# <plate_name>`.
+pub fn discover_plate(plate_name: &str, search_roots: &[PathBuf]) -> Result<ResolvedPlate, String> {
     if !is_valid_namespace(plate_name) {
         return Err(format!("invalid plate namespace '{plate_name}'"));
     }
-    for (specs_root, src_root) in search_roots {
-        let candidate_specs = specs_root.join(plate_name);
-        if candidate_specs.is_dir() {
-            return load_plate(plate_name, specs_root, src_root);
+    for root in search_roots {
+        if root.join(plate_name).is_dir() || is_matching_root_plate(root, plate_name) {
+            return load_plate(plate_name, root);
         }
     }
     Err(format!(
@@ -169,20 +195,23 @@ pub fn discover_plate(
     ))
 }
 
-/// Resolves a plate (and any recursively included sub-plates) under `(specs_root, src_root)`.
-pub fn load_plate(
-    plate_name: &str,
-    specs_root: &Path,
-    src_root: &Path,
-) -> Result<ResolvedPlate, String> {
+fn is_matching_root_plate(root: &Path, plate_name: &str) -> bool {
+    let manifest = root.join(PLATE_FILENAME);
+    let Ok(raw) = fs::read_to_string(&manifest) else {
+        return false;
+    };
+    parse_plate_manifest(&raw).is_ok_and(|m| m.name == plate_name)
+}
+
+/// Resolves a standalone plate (and any recursively included sub-plates) under `plates_root`.
+pub fn load_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlate, String> {
     let mut visiting = BTreeSet::new();
-    load_plate_inner(plate_name, specs_root, src_root, &mut visiting)
+    load_plate_inner(plate_name, plates_root, &mut visiting)
 }
 
 fn load_plate_inner(
     plate_name: &str,
-    specs_root: &Path,
-    src_root: &Path,
+    plates_root: &Path,
     visiting: &mut BTreeSet<String>,
 ) -> Result<ResolvedPlate, String> {
     if !visiting.insert(plate_name.to_owned()) {
@@ -191,16 +220,19 @@ fn load_plate_inner(
         ));
     }
 
-    let plate_specs_dir = specs_root.join(plate_name);
-    if !plate_specs_dir.is_dir() {
+    let plate_dir = if plates_root.join(plate_name).is_dir() {
+        plates_root.join(plate_name)
+    } else if is_matching_root_plate(plates_root, plate_name) {
+        plates_root.to_path_buf()
+    } else {
         visiting.remove(plate_name);
         return Err(format!(
-            "plate '{plate_name}' specs directory '{}' does not exist",
-            plate_specs_dir.display()
+            "plate '{plate_name}' directory '{}' does not exist",
+            plates_root.join(plate_name).display()
         ));
-    }
+    };
 
-    let manifest_file = plate_specs_dir.join(PLATE_FILENAME);
+    let manifest_file = plate_dir.join(PLATE_FILENAME);
     let (manifest_path, capabilities, includes) = if manifest_file.is_file() {
         let raw = fs::read_to_string(&manifest_file)
             .map_err(|e| format!("failed to read '{}': {e}", manifest_file.display()))?;
@@ -227,7 +259,7 @@ fn load_plate_inner(
 
     // 1. Recursively include any bundled sub-plates declared in `## Includes`.
     for sub_name in &includes {
-        let sub = load_plate_inner(sub_name, specs_root, src_root, visiting)?;
+        let sub = load_plate_inner(sub_name, plates_root, visiting)?;
         for (ns, member) in sub.members {
             enforce_plate_ceiling(plate_name, &capabilities, &member)?;
             members.insert(ns, member);
@@ -235,9 +267,9 @@ fn load_plate_inner(
     }
 
     // 2. Load any direct `.trn.md` modules inside this plate directory.
-    let direct_specs = collect_plate_specs(&plate_specs_dir, includes.is_empty())?;
+    let direct_specs = collect_plate_specs(&plate_dir, includes.is_empty())?;
     for spec_path in direct_specs {
-        let member = load_plate_member(specs_root, src_root, &spec_path)?;
+        let member = load_plate_member(plates_root, &spec_path)?;
         enforce_plate_ceiling(plate_name, &capabilities, &member)?;
         members.insert(member.namespace.clone(), member);
     }
@@ -269,7 +301,7 @@ fn collect_plate_specs(dir: &Path, recursive: bool) -> Result<Vec<PathBuf>, Stri
             .map_err(|e| format!("dir entry error in '{}': {e}", dir.display()))?
             .path();
         if path.is_dir() {
-            if recursive {
+            if recursive && path.file_name().and_then(|n| n.to_str()) != Some(TRN_DIR_NAME) {
                 out.extend(collect_plate_specs(&path, true)?);
             }
         } else if is_member_spec_file(&path) {
@@ -290,18 +322,14 @@ pub(crate) fn is_member_spec_file(path: &Path) -> bool {
     name.ends_with(".trn.md")
 }
 
-fn load_plate_member(
-    specs_root: &Path,
-    src_root: &Path,
-    spec_path: &Path,
-) -> Result<PlateMember, String> {
+fn load_plate_member(plates_root: &Path, spec_path: &Path) -> Result<PlateMember, String> {
     let spec_raw = fs::read_to_string(spec_path)
         .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
     let mut spec = parse_spec(&spec_raw)
         .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
 
-    // Apply ancestor `_plate.trn.md` ceilings from `specs_root` down to `spec_path.parent()`.
-    for pol_path in ancestor_policies(specs_root, spec_path) {
+    // Apply ancestor `_plate.trn.md` ceilings from `plates_root` down to `spec_path.parent()`.
+    for pol_path in ancestor_policies(plates_root, spec_path) {
         let pol_raw = fs::read_to_string(&pol_path)
             .map_err(|e| format!("failed to read '{}': {e}", pol_path.display()))?;
         let pol = parse_spec(&pol_raw)
@@ -317,8 +345,7 @@ fn load_plate_member(
         spec = tightened;
     }
 
-    let rel_mod = format!("{}.trn", spec.name);
-    let module_path = src_root.join(&rel_mod);
+    let module_path = resolve_spec_module_path(spec_path);
     let mod_raw = fs::read_to_string(&module_path).map_err(|e| {
         format!(
             "plate member '{}' missing implementation '{}': {e}",

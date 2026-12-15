@@ -3,7 +3,7 @@
 
 use crate::ast::Spec;
 use crate::parse_spec;
-use crate::plate::PLATE_FILENAME;
+use crate::plate::{PLATE_FILENAME, TRN_DIR_NAME};
 use crate::policy::apply_policy_ceiling;
 use crate::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use serde::{Deserialize, Serialize};
@@ -114,18 +114,24 @@ fn build_module_index(src_dir: &Path, trn_files: &[PathBuf]) -> Result<ModuleInd
         let module =
             parse_module(&src).map_err(|e| format!("failed to parse '{}': {e}", path.display()))?;
 
-        if let Some(stem) = path
-            .strip_prefix(src_dir)
-            .ok()
-            .and_then(|p| p.with_extension("").to_str().map(|s| s.replace('\\', "/")))
-        {
-            by_rel_stem.insert(
-                stem,
-                ModuleEntry {
-                    path: path.clone(),
-                    module: module.clone(),
-                },
-            );
+        if let Ok(rel) = path.strip_prefix(src_dir) {
+            let normalized: PathBuf = rel
+                .components()
+                .filter(|c| c.as_os_str() != TRN_DIR_NAME)
+                .collect();
+            if let Some(stem) = normalized
+                .with_extension("")
+                .to_str()
+                .map(|s| s.replace('\\', "/"))
+            {
+                by_rel_stem.insert(
+                    stem,
+                    ModuleEntry {
+                        path: path.clone(),
+                        module: module.clone(),
+                    },
+                );
+            }
         }
         by_module_name
             .entry(module.name.clone())

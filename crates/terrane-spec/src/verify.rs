@@ -23,8 +23,8 @@ pub struct VerifyConfig {
     pub z3: Z3Config,
     /// Deterministic seed used to sample `property(seeds: N)` ranges.
     pub property_seed: u64,
-    /// `(specs_root, src_root)` search roots used to resolve `## Dependencies` plates.
-    pub plate_search_roots: Vec<(PathBuf, PathBuf)>,
+    /// Search root directories used to resolve `## Dependencies` plates and `@file(...)` fixtures.
+    pub plate_search_roots: Vec<PathBuf>,
     /// Optional SMT arithmetic proof mode override (`None` uses the spec's `- Overflow:` setting).
     pub smt_mode: Option<SmtMode>,
 }
@@ -34,7 +34,7 @@ impl Default for VerifyConfig {
         Self {
             z3: Z3Config::default(),
             property_seed: 0x7E44_A4E0_0000_0001,
-            plate_search_roots: vec![(PathBuf::from("plates"), PathBuf::from(".trn"))],
+            plate_search_roots: vec![PathBuf::from("plates")],
             smt_mode: None,
         }
     }
@@ -162,17 +162,12 @@ pub fn verify_module_against_spec(
     };
 
     // 6. Deterministic scenarios, seeded properties & extremal boundary budget stress.
-    let fixture_roots: Vec<PathBuf> = cfg
-        .plate_search_roots
-        .iter()
-        .map(|(_, src_root)| src_root.clone())
-        .collect();
     let metrics = run_all_scenarios(
         spec,
         &effective_module,
         &wasm,
         cfg.property_seed,
-        &fixture_roots,
+        &cfg.plate_search_roots,
         &mut failures,
     );
     let stress = run_extremal_budget_stress(spec, &effective_module, &wasm, &mut failures);

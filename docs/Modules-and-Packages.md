@@ -14,23 +14,24 @@ Terrane avoids traditional package-manager failure modes (`node_modules` bloat, 
 
 ---
 
-## 1. Intra-Project Layout: `plates/` + `.trn/`, Hierarchical Namespaces & Directory Policies
+## 1. Standalone Plates Layout: `plates/` + Local `.trn/`, Hierarchical Namespaces & Directory Policies
 
-Inside a Terrane repository, humans work in a top-level **`plates/`** tree (analogous to Rust's `crates/`), while checked-in agent implementations mirror it 1:1 inside a hidden **`.trn/`** tree (marked `linguist-generated=true` in `.gitattributes` so human PR diffs focus on `.trn.md` boundaries):
+Inside a Terrane workspace, each **Plate** is a completely self-contained directory under `plates/` (or at the repo root for a single-Plate project): human-authored `_plate.trn.md` manifests and `<name>.trn.md` boundary specs sit cleanly at the top level, while checked-in, Z3-verified `.trn` implementations live in a local hidden `.trn/` subfolder (`**/.trn/**/*.trn linguist-generated=true` in `.gitattributes` so human PR diffs focus on `.trn.md` boundaries):
 
 ```text
 my-service/
   plates/
-    _plate.trn.md          # optional workspace-wide ceiling
+    _plate.trn.md           # optional workspace-wide ceiling
     billing/
-      _plate.trn.md
+      _plate.trn.md         # Plate manifest & monotonic capability/budget ceiling
       ledger.trn.md         # human boundary spec
       vat.trn.md
-  .trn/
-    billing/
-      ledger.trn            # checked-in, Z3-verified agent impl
-      vat.trn
+      .trn/
+        ledger.trn          # checked-in, Z3-verified agent impl
+        vat.trn
 ```
+
+*(A single-Plate repository doesn't even need a `plates/` wrapper: place `_plate.trn.md`, `ledger.trn.md`, and `.trn/ledger.trn` directly at the repo root and `terrane verify` / `terrane doc` auto-detect it.)*
 
 - **Hierarchical namespaces (`a/b/c`):** Modules and specs declare slash-separated namespaces (`(module compiler/sexpr_lexer ...)`, `# compiler/sexpr_lexer`), and cross-namespace calls use `::` (`(call std/alloc/vec::vec_new ...)`).
 - **Direct WIT mapping:** `terrane wit` maps `compiler/sexpr_lexer` cleanly to `package compiler:sexpr-lexer@0.1.0; world sexpr-lexer { ... }` (while single-segment names default to `package terrane:<name>@0.1.0;`).
@@ -49,7 +50,7 @@ my-service/
 ```
 
 - **Strict monotonic tightening:** Child policies and leaf specs inherit ancestor ceilings automatically and can only narrow them further—any attempt to widen an allowlist, enable a denied capability, or exceed an ancestor Wasm/memory/fuel ceiling fails verification immediately at the `policy` gate.
-- **Recursive convention verification:** Run `terrane verify` (defaults to `plates/` ↔ `.trn/`), `terrane verify plates/compiler`, or `terrane verify plates/examples/arena_sum.trn.md` — Terrane resolves the companion `.trn/` path automatically, loads ancestor `_plate.trn.md` ceilings, and verifies every module in one pass.
+- **Recursive convention verification:** Run `terrane verify` (defaults to `plates/`, or `.` for a single-Plate repo), `terrane verify plates/compiler`, or `terrane verify plates/examples/arena_sum.trn.md` — Terrane resolves `<dir>/.trn/<name>.trn` automatically, loads ancestor `_plate.trn.md` ceilings, and verifies every module in one pass.
 - **Content-addressed identity (`#blake3`):** Beneath the human namespace tree, every function's canonical identity is the BLAKE3 hash of its normalized AST (`#a3d95896`). Circular dependencies are impossible by construction, and multiple versions can safely coexist during incremental agent refactors.
 
 ---
@@ -100,13 +101,13 @@ A consumer imports an entire plate or meta-plate in one line, optionally pinning
 
 - **Static Capability Attenuation:** Even though the `std` meta-plate includes both `std/core` (`Only: none`) and `std/alloc` (`Only: alloc`), importing `- \`std\` (allow: none)` lets a module call pure `std/core/hash::mix53` or `std/core/utf8::is_valid_utf8` while **statically rejecting** any call into `std/alloc` at verification time (`dependencies` gate).
 - **Spec-Driven Visibility:** Cross-Plate calls (`ns::fn`) may only target functions declared under `## Functions` in the dependency's `<ns>.trn.md` spec; internal helpers (e.g., `std/alloc/map::hash_key`, `std/alloc/map::map_rehash`, `std/alloc/heap::entry_less`) remain private to their module and are omitted from spec-compiled `.wasm` export tables.
-- **Automatic Call-Graph Tree-Shaking:** `terrane-spec::linker` performs a deterministic BFS from the consumer's functions and links **only** the transitively reachable dependency functions & structs (for example, `.trn/examples/std_demo.trn` imports all of `std` yet strips unused functions to emit a tiny `.wasm` binary).
+- **Automatic Call-Graph Tree-Shaking:** `terrane-spec::linker` performs a deterministic BFS from the consumer's functions and links **only** the transitively reachable dependency functions & structs (for example, `plates/examples/.trn/std_demo.trn` imports all of `std` yet strips unused functions to emit a tiny `.wasm` binary).
 - **Modular Z3 Verification:** Consumer functions are proved against imported modules' audited `.trn.md` `requires`/`ensures` contracts without re-proving the plate's internal implementations.
 - **BLAKE3 Merkle Pinning:** Any drift or tampering inside any module of a pinned plate changes its Merkle root and immediately fails verification.
 
 ### Standard Library Meta-Plate (`std`)
 
-Terrane ships its verified `std` meta-plate at `plates/std/` + `.trn/std/` (**855/855 Z3 proofs** across 20 terranes in 11 sub-plates):
+Terrane ships its verified `std` meta-plate at `plates/std/` (**855/855 Z3 proofs** across 20 terranes in 11 standalone sub-plates):
 
 - **`std/core`** (`Only: none` — strictly pure, zero allocation):
   - `std/core/hash` (`rolling53`, `fnv1a64`, `mix53`)
