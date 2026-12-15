@@ -2,7 +2,8 @@
 //! and high-level compilation / VC-generation entry points backed exclusively by Terrane's
 //! own `.wasm` compiler passes (zero Stage-0 Rust compiler logic).
 
-use crate::runtime::RuntimeError;
+use crate::bridge::{OutputKind, run_wasm_with_bytes_and_i64s};
+use crate::runtime::{RunConfig, RuntimeError};
 use crate::self_host_check::{SelfHostCheckOutput, check_module_with_wasm};
 use crate::self_host_emit::emit_module_with_wasm;
 use crate::self_host_link::{
@@ -102,6 +103,41 @@ pub fn parse_markdown_spec_self_hosted(
     source: &str,
 ) -> Result<Result<SelfHostSpecOutput, SelfHostSpecError>, RuntimeError> {
     parse_markdown_spec_with_wasm(BOOTSTRAP_SPEC_PARSER_WASM, source)
+}
+
+/// Emits a `.wit` package + world string using embedded `orchestrator.wasm::emit_wit`.
+pub fn emit_wit_self_hosted(spec_src: &[u8], spec_buf: &[i64]) -> Result<String, RuntimeError> {
+    let run = run_wasm_with_bytes_and_i64s(
+        BOOTSTRAP_ORCHESTRATOR_WASM,
+        "emit_wit",
+        spec_src,
+        spec_buf,
+        OutputKind::Bytes,
+        &RunConfig {
+            fuel_limit: 5_000_000,
+            ..RunConfig::default()
+        },
+    )?;
+    let bytes = run.output_bytes.ok_or_else(|| {
+        RuntimeError::Wasmtime("orchestrator::emit_wit returned no bytes".to_owned())
+    })?;
+    String::from_utf8(bytes).map_err(|e| {
+        RuntimeError::Wasmtime(format!(
+            "orchestrator::emit_wit returned invalid UTF-8: {e}"
+        ))
+    })
+}
+
+/// Parses `.trn.md` source via `spec_parser.wasm` and emits its `.wit` world via `orchestrator.wasm`.
+pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
+    let parsed = parse_markdown_spec_self_hosted(spec_md)?.map_err(|e| {
+        RuntimeError::Wasmtime(format!(
+            "spec parse error at line {}: {}",
+            e.line,
+            e.describe()
+        ))
+    })?;
+    emit_wit_self_hosted(spec_md.as_bytes(), &parsed.raw_words)
 }
 
 /// Checks `module_eff_mask` against packed `cap_flags` using embedded `plate_linker.wasm`.

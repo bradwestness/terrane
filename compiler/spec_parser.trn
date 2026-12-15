@@ -63,6 +63,7 @@
   (const REC_SIMULATE i64 10)
   (const REC_MERMAID_EDGE i64 11)
   (const REC_MERMAID_TO i64 12)
+  (const REC_DOC i64 13)
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -612,24 +613,28 @@
           (let cur (load out 4))
           (if (call slice_eq_ci src ks ke "only")
             (then
-              (if (ne (load st ST_HAS_ONLY) 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
+              (if (or (ne (load st ST_HAS_ONLY) 0) (ne cur 0))
+                (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
               (store st ST_HAS_ONLY 1)
               (let deny_bits (band (bxor ALL_CORE_CAPS mask) ALL_CORE_CAPS))
               (store out 4 (bor cur (bor CAP_HAS_ALLOWLIST (bor (shl mask 1) (shl deny_bits 7)))))
               (ret STATUS_OK)))
           (if (or (call slice_eq_ci src ks ke "allow") (call slice_eq_ci src ks ke "allows"))
             (then
+              (if (ne (load st ST_HAS_ONLY) 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
               (store out 4 (bor cur (bor CAP_HAS_ALLOWLIST (shl mask 1))))
               (ret STATUS_OK)))
           (if (or (call slice_eq_ci src ks ke "deny")
                   (or (call slice_eq_ci src ks ke "denies")
                       (or (call slice_eq_ci src ks ke "forbid") (call slice_eq_ci src ks ke "forbids"))))
             (then
+              (if (ne (load st ST_HAS_ONLY) 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
               (store out 4 (bor cur (shl mask 7)))
               (ret STATUS_OK)))
           (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
       (if (call slice_starts_ci src s e "no ")
         (then
+          (if (ne (load st ST_HAS_ONLY) 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
           (let bit (call parse_cap_token src (add s 3) e))
           (if (lt bit 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
           (store out 4 (bor (load out 4) (shl bit 7)))
@@ -660,7 +665,8 @@
       (if (or (call slice_eq_ci src ks ke "memory")
               (or (call slice_eq_ci src ks ke "arena") (call slice_eq_ci src ks ke "arena memory")))
         (then
-          (if (ne (band seen 2) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
+          (if (or (ne (band seen 2) 0) (gt lim 0xFFFF_FFFF))
+            (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (store st ST_SEEN_LIMITS (bor seen 2))
           (store out 6 lim)
           (ret STATUS_OK)))
@@ -805,7 +811,8 @@
                 (let pts (call trim_left src (add col 1) i))
                 (let pte (call trim_right src pts i))
                 (if (or (not (call is_ident_slice src pns pne))
-                        (not (call is_ident_slice src pts pte)))
+                        (or (not (call is_ident_slice src pts pte))
+                            (call slice_eq_ci src pns pne "result")))
                   (then (ret (call fail_at out ERR_BAD_EXPORT line_no))))
                 (do (call emit_rec out REC_PARAM exp_idx pns pne pts pte))
                 (set param_cnt (add param_cnt 1))
@@ -818,7 +825,8 @@
           (let pts_l (call trim_left src (add col_last 1) p_e))
           (let pte_l (call trim_right src pts_l p_e))
           (if (or (not (call is_ident_slice src pns_l pne_l))
-                  (not (call is_ident_slice src pts_l pte_l)))
+                  (or (not (call is_ident_slice src pts_l pte_l))
+                      (call slice_eq_ci src pns_l pne_l "result")))
             (then (ret (call fail_at out ERR_BAD_EXPORT line_no))))
           (do (call emit_rec out REC_PARAM exp_idx pns_l pne_l pts_l pte_l))
           (set param_cnt (add param_cnt 1))))
@@ -1090,6 +1098,7 @@
               (if (call slice_starts_ci src bs b "param")
                 (then (ret STATUS_OK)))
               (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+          (do (call emit_rec out REC_DOC exp_idx a b 0 0))
           (ret STATUS_OK)))
       (if (eq sub SUB_EXAMPLES)
         (then
@@ -1211,6 +1220,8 @@
           (ret STATUS_OK)))
       (if (eq sec SEC_EXPORT)
         (then (ret (call handle_export_body src a b is_bul bs line_no st out))))
+      (if (and (eq sec SEC_PREAMBLE) (ne (load st ST_HAS_TITLE) 0))
+        (then (do (call emit_rec out REC_DOC -1 a b 0 0))))
       (ret STATUS_OK)))
 
   ; Copies the active slice (`16 + rec_count * 6` words) of `out` into a tightly sized `buf`.
@@ -1343,7 +1354,15 @@
                     (if (ne rc STATUS_OK)
                       (then
                         (set failed true)
-                        (break)))))))))
+                        (break))))
+                  (else
+                    (if (ne (load st ST_HAS_TITLE) 0)
+                      (then
+                        (let bsec (load st ST_SECTION))
+                        (if (eq bsec SEC_PREAMBLE)
+                          (then (do (call emit_rec out REC_DOC -1 a a 0 0))))
+                        (if (and (eq bsec SEC_EXPORT) (eq (load st ST_SUB) SUB_CONTRACTS))
+                          (then (do (call emit_rec out REC_DOC (load st ST_CUR_EXP) a a 0 0))))))))))))
         (if (lt le n)
           (then (set pos (add le 1)))
           (else (set pos n)))

@@ -6,10 +6,9 @@ use std::path::Path;
 use terrane_ir::{GraphStore, Module};
 use terrane_smt::Z3Config;
 use terrane_spec::{
-    VerifyConfig, export_wit, generate_api_docs, parse_spec, verify_directory,
-    verify_module_against_spec,
+    VerifyConfig, generate_api_docs, parse_spec, verify_directory, verify_module_against_spec,
 };
-use terrane_wasm::parse_module;
+use terrane_wasm::{export_wit_self_hosted, parse_module};
 
 fn load_module(path: &Path) -> Result<Module> {
     let src =
@@ -148,8 +147,7 @@ fn cmd_verify_dir(specs_dir: &Path, src_dir: &Path, json: bool, cfg: &VerifyConf
 pub(crate) fn cmd_wit(spec_path: &Path) -> Result<()> {
     let spec_src = fs::read_to_string(spec_path)
         .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
-    let spec = parse_spec(&spec_src)?;
-    print!("{}", export_wit(&spec));
+    print!("{}", export_wit_self_hosted(&spec_src)?);
     Ok(())
 }
 

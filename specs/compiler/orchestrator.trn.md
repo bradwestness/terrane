@@ -1,6 +1,6 @@
 # compiler/orchestrator
 
-End-to-end verification and compilation orchestrator composing the seven compiler passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, and `plate_linker`) to check specs, enforce budgets and capabilities, and format JSON verdicts.
+End-to-end verification, WIT export, and compilation orchestrator composing the seven compiler passes (`sexpr_lexer`, `sexpr_parser`, `ir_checker`, `smt_vcgen`, `wasm_emit`, `spec_parser`, and `plate_linker`) to check specs, enforce budgets and capabilities, emit `.wit` worlds, and format JSON verdicts.
 
 ## Permissions
 - Only: `alloc`
@@ -104,3 +104,17 @@ Formats the 8-word orchestrator verdict buffer into a compact, machine-readable 
 | --- | --- | --- | --- | --- |
 | [1, 0, 0, 0, 0, 0, 0, 0] | 6 | 6 | 145 | "{\"passed\":true,\"fail_mask\":0,\"proved\":6,\"total\":6,\"wasm_bytes\":145,\"disallowed_caps\":0}" |
 | [0, 20, 2, 0, 0, 0, 0, 0] | 2 | 3 | 512 | "{\"passed\":false,\"fail_mask\":20,\"proved\":2,\"total\":3,\"wasm_bytes\":512,\"disallowed_caps\":2}" |
+
+### `emit_wit(spec_src: bytes, spec_buf: buf) -> bytes`
+
+Formats a parsed `.trn.md` specification (`spec_src`, `spec_buf` from `spec_parser.wasm`) into a WebAssembly Component Model `.wit` package and world definition with `///` doc comments, capability imports, and exported function signatures.
+
+#### Contracts
+- Given `len(spec_buf) >= 16`
+- Returns `len(result) > 0`
+
+#### Examples
+| spec_src | spec_buf | returns |
+| --- | --- | --- |
+| "# a\n" | [0, 0, 2, 3, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | "package terrane:a@0.1.0;\n\nworld a {\n}\n" |
+| "# math/ring_math\n" | [0, 0, 2, 16, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | "package math:ring-math@0.1.0;\n\nworld ring-math {\n}\n" |

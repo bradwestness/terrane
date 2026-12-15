@@ -169,57 +169,6 @@ pub(crate) fn looks_like_export_sub(heading: &str) -> bool {
         || lc.starts_with("fuzz")
 }
 
-pub(crate) fn join_doc_lines(lines: &[String]) -> Option<String> {
-    let mut trimmed = lines;
-    while trimmed.first().is_some_and(String::is_empty) {
-        trimmed = &trimmed[1..];
-    }
-    while trimmed.last().is_some_and(String::is_empty) {
-        trimmed = &trimmed[..trimmed.len() - 1];
-    }
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut out = String::new();
-    for (i, line) in trimmed.iter().enumerate() {
-        if i > 0 {
-            if line.is_empty() || trimmed[i - 1].is_empty() {
-                out.push('\n');
-            } else {
-                out.push(' ');
-            }
-        }
-        out.push_str(line);
-    }
-    let s = out.trim().to_owned();
-    if s.is_empty() { None } else { Some(s) }
-}
-
-pub(crate) fn append_doc_line(doc: &mut Option<String>, line: &str) {
-    let buf = doc.get_or_insert_with(String::new);
-    if !buf.is_empty() {
-        if buf.ends_with('\n') {
-            buf.push('\n');
-        } else {
-            buf.push(' ');
-        }
-    }
-    buf.push_str(line);
-}
-
-pub(crate) fn trim_export_docs(exports: &mut [ExportSpec]) {
-    for exp in exports {
-        if let Some(d) = exp.doc.as_mut() {
-            let trimmed = d.trim();
-            if trimmed.is_empty() {
-                exp.doc = None;
-            } else if trimmed.len() != d.len() {
-                *d = trimmed.to_owned();
-            }
-        }
-    }
-}
-
 pub(crate) fn is_sequence_heading(heading: &str) -> bool {
     heading.eq_ignore_ascii_case("sequence")
         || heading.to_ascii_lowercase().starts_with("sequence:")

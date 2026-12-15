@@ -1,8 +1,8 @@
 //! Executable Mermaid `flowchart` parser for `.trn.md` `## Topology` sections.
 
-use crate::ast::{DepSpec, TopologyDiagram, TopologyEdge};
+use crate::ast::{TopologyDiagram, TopologyEdge};
 use crate::markdown::{is_valid_ident, is_valid_namespace};
-use crate::markdown_helpers::{md_err, parse_effect_items};
+use crate::markdown_helpers::md_err;
 use crate::parser::SpecParseError;
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_ir::Effect;
@@ -196,110 +196,4 @@ fn parse_edge_caps(raw: &str, line_no: usize) -> Result<BTreeSet<Effect>, SpecPa
         set.insert(eff);
     }
     Ok(set)
-}
-
-pub(crate) fn parse_dep_bullet(bullet: &str, line_no: usize) -> Result<DepSpec, SpecParseError> {
-    let trimmed = bullet.trim();
-    let (raw_name, opts) = if let Some(open) = trimmed.find('(') {
-        let close = trimmed.rfind(')').ok_or_else(|| {
-            md_err(
-                line_no,
-                "unclosed '(' in dependency bullet; expected `plate (allow: ...)`",
-            )
-        })?;
-        if close < open || !trimmed[close + 1..].trim().is_empty() {
-            return Err(md_err(line_no, "unexpected trailing text after ')' in dep"));
-        }
-        (
-            trimmed[..open].trim(),
-            Some(trimmed[open + 1..close].trim()),
-        )
-    } else {
-        (trimmed, None)
-    };
-
-    let plate = raw_name.trim_matches('`').trim();
-    if !is_valid_namespace(plate) {
-        return Err(md_err(
-            line_no,
-            format!("invalid plate namespace '{plate}' in dependency bullet"),
-        ));
-    }
-
-    let mut hash: Option<String> = None;
-    let mut allow: Option<BTreeSet<Effect>> = None;
-
-    if let Some(opt_str) = opts
-        && !opt_str.is_empty()
-    {
-        for part in split_dep_clauses(opt_str) {
-            let clause = part.trim().trim_matches('`').trim();
-            if clause.is_empty() {
-                continue;
-            }
-            if let Some(hex) = clause
-                .strip_prefix("blake3:")
-                .or_else(|| clause.strip_prefix("hash:"))
-            {
-                let h = hex.trim().trim_matches('`').trim().to_ascii_lowercase();
-                if h.len() < 8 || h.len() > 64 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
-                    return Err(md_err(
-                        line_no,
-                        format!("invalid blake3 hash pin '{h}'; expected 8..64 hex chars"),
-                    ));
-                }
-                if hash.replace(h).is_some() {
-                    return Err(md_err(line_no, "duplicate blake3 hash pin on dependency"));
-                }
-            } else if let Some(raw_allow) = strip_ci_prefix(clause, "allow:") {
-                if allow.is_some() {
-                    return Err(md_err(line_no, "duplicate 'allow:' clause on dependency"));
-                }
-                let cleaned = raw_allow
-                    .trim()
-                    .trim_start_matches('[')
-                    .trim_end_matches(']')
-                    .trim();
-                allow = Some(parse_effect_items(cleaned, line_no)?);
-            } else {
-                return Err(md_err(
-                    line_no,
-                    format!(
-                        "unknown dependency option '{clause}'; expected 'blake3:...' or 'allow: ...'"
-                    ),
-                ));
-            }
-        }
-    }
-
-    Ok(DepSpec {
-        plate: plate.to_owned(),
-        hash,
-        allow,
-    })
-}
-
-fn strip_ci_prefix<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&s[prefix.len()..])
-    } else {
-        None
-    }
-}
-
-/// Splits top-level dependency options while keeping `allow: io, clock` grouped together.
-fn split_dep_clauses(s: &str) -> Vec<&str> {
-    let lower = s.to_ascii_lowercase();
-    if let Some(idx) = lower.find("allow:") {
-        let before = s[..idx].trim().trim_end_matches(',').trim();
-        let after = s[idx..].trim();
-        let mut out = Vec::new();
-        if !before.is_empty() {
-            out.push(before);
-        }
-        out.push(after);
-        out
-    } else {
-        s.split(',').collect()
-    }
 }

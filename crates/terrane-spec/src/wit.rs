@@ -1,134 +1,69 @@
-//! Exports a `.trn.md` boundary specification as a standard
-//! WebAssembly Interface Types (`.wit`) world, mapping hierarchical namespaces
-//! (`compiler/sexpr/lexer`) cleanly to WIT `package compiler:sexpr-lexer@0.1.0;`.
+//! Exports a `.trn.md` boundary specification as a standard WebAssembly Interface Types (`.wit`)
+//! world, backed exclusively by Terrane's self-hosted `compiler/bootstrap/orchestrator.wasm::emit_wit`.
 
 use crate::ast::Spec;
-use std::fmt::Write;
-use terrane_ir::{Effect, Type};
+use crate::policy::pack_cap_flags;
+use terrane_wasm::emit_wit_self_hosted;
 
-/// Formats `spec` as a WebAssembly Component Model `.wit` package + world definition.
-#[must_use]
-pub fn export_wit(spec: &Spec) -> String {
-    let mut out = String::new();
-    let (wit_ns, wit_pkg) = split_wit_namespace(&spec.name);
-    let _ = writeln!(out, "package {wit_ns}:{wit_pkg}@0.1.0;\n");
+const REC_EXPORT: i64 = 1;
+const REC_PARAM: i64 = 2;
+const REC_DOC: i64 = 13;
 
-    if let Some(doc) = &spec.doc {
-        write_wit_doc(&mut out, "", doc);
-    }
-    let _ = writeln!(out, "world {wit_pkg} {{");
-    for eff in &spec.capabilities.allow {
-        if spec.capabilities.deny.contains(eff) {
-            continue;
-        }
-        match eff {
-            Effect::Io => {
-                let _ = writeln!(out, "  import io-write-i64: func(value: s64);");
-                let _ = writeln!(out, "  import io-write-bytes: func(data: list<u8>);");
-            }
-            Effect::Clock => {
-                let _ = writeln!(out, "  import clock-now: func() -> s64;");
-            }
-            Effect::Rng => {
-                let _ = writeln!(out, "  import rng-next-i64: func() -> s64;");
-            }
-            Effect::Alloc => {
-                let _ = writeln!(
-                    out,
-                    "  // capability: linear-memory arena allocation enabled"
-                );
-            }
-            Effect::Async => {
-                let _ = writeln!(out, "  // capability: WASI 0.3 structured async enabled");
-                let _ = writeln!(out, "  import async-sleep-ms: func(ms: s64);");
-                let _ = writeln!(out, "  import async-yield: func();");
-            }
-        }
-    }
-
-    for exp in &spec.exports {
-        if let Some(doc) = &exp.doc {
-            write_wit_doc(&mut out, "  ", doc);
-        }
-        let fn_name = sanitize_wit_ident(&exp.name);
-        let params: Vec<String> = exp
-            .params
-            .iter()
-            .map(|p| format!("{}: {}", sanitize_wit_ident(&p.name), wit_type(&p.ty)))
-            .collect();
-        if exp.ret == Type::Unit {
-            let _ = writeln!(out, "  export {fn_name}: func({});", params.join(", "));
-        } else {
-            let _ = writeln!(
-                out,
-                "  export {fn_name}: func({}) -> {};",
-                params.join(", "),
-                wit_type(&exp.ret)
-            );
-        }
-    }
-    out.push_str("}\n");
-    out
+fn push_span(buf: &mut Vec<u8>, s: &str) -> (i64, i64) {
+    let start = i64::try_from(buf.len()).unwrap_or(0);
+    buf.extend_from_slice(s.as_bytes());
+    let end = i64::try_from(buf.len()).unwrap_or(start);
+    (start, end)
 }
 
-fn write_wit_doc(out: &mut String, indent: &str, doc: &str) {
+fn push_doc_records(src: &mut Vec<u8>, words: &mut Vec<i64>, exp_idx: i64, doc: &str) {
     for line in doc.lines() {
         let t = line.trim();
-        if t.is_empty() {
-            let _ = writeln!(out, "{indent}///");
+        let (s, e) = if t.is_empty() {
+            (0, 0)
         } else {
-            let _ = writeln!(out, "{indent}/// {t}");
+            push_span(src, t)
+        };
+        words.extend_from_slice(&[REC_DOC, exp_idx, s, e, 0, 0]);
+    }
+}
+
+/// Formats `spec` as a WebAssembly Component Model `.wit` package + world definition
+/// via Terrane's self-hosted `compiler/bootstrap/orchestrator.wasm::emit_wit`.
+#[must_use]
+pub fn export_wit(spec: &Spec) -> String {
+    let mut src = Vec::new();
+    let (ns_s, ns_e) = push_span(&mut src, &spec.name);
+    let mut words = vec![0i64; 16];
+    words[2] = ns_s;
+    words[3] = ns_e;
+    words[4] = pack_cap_flags(&spec.capabilities);
+    words[5] = -1;
+    words[6] = -1;
+    words[7] = -1;
+
+    if let Some(doc) = &spec.doc {
+        push_doc_records(&mut src, &mut words, -1, doc);
+    }
+
+    for (idx, exp) in spec.exports.iter().enumerate() {
+        let exp_idx = i64::try_from(idx).unwrap_or(0);
+        for p in &exp.params {
+            let (pns, pne) = push_span(&mut src, &p.name);
+            let (pts, pte) = push_span(&mut src, &p.ty.to_string());
+            words.extend_from_slice(&[REC_PARAM, exp_idx, pns, pne, pts, pte]);
+        }
+        let (fns, fne) = push_span(&mut src, &exp.name);
+        let (rts, rte) = push_span(&mut src, &exp.ret.to_string());
+        let pcnt = i64::try_from(exp.params.len()).unwrap_or(0);
+        words.extend_from_slice(&[REC_EXPORT, fns, fne, rts, rte, pcnt]);
+        if let Some(doc) = &exp.doc {
+            push_doc_records(&mut src, &mut words, exp_idx, doc);
         }
     }
-}
 
-fn split_wit_namespace(name: &str) -> (String, String) {
-    if let Some((first, rest)) = name.split_once('/') {
-        let ns = sanitize_wit_ident(first);
-        let pkg = rest
-            .split('/')
-            .map(sanitize_wit_ident)
-            .collect::<Vec<_>>()
-            .join("-");
-        (ns, pkg)
-    } else {
-        ("terrane".to_owned(), sanitize_wit_ident(name))
-    }
-}
+    words[8] = i64::try_from((words.len() - 16) / 6).unwrap_or(0);
+    words[9] = i64::try_from(spec.exports.len()).unwrap_or(0);
 
-fn wit_type(ty: &Type) -> String {
-    match ty {
-        Type::I32 => "s32".to_owned(),
-        Type::I64 => "s64".to_owned(),
-        Type::F64 => "f64".to_owned(),
-        Type::Bool => "bool".to_owned(),
-        Type::Unit => "tuple<>".to_owned(),
-        Type::Buf => "list<s64>".to_owned(),
-        Type::Bytes => "list<u8>".to_owned(),
-        Type::Named(name) => sanitize_wit_ident(name),
-    }
-}
-
-fn sanitize_wit_ident(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut prev_dash = false;
-    for ch in raw.chars() {
-        if ch == '_' || ch == '-' {
-            if !out.is_empty() && !prev_dash {
-                out.push('-');
-                prev_dash = true;
-            }
-        } else {
-            out.push(ch.to_ascii_lowercase());
-            prev_dash = false;
-        }
-    }
-    while out.ends_with('-') {
-        out.pop();
-    }
-    if out.is_empty() {
-        "mod".to_owned()
-    } else {
-        out
-    }
+    emit_wit_self_hosted(&src, &words).unwrap_or_default()
 }
