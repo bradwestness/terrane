@@ -1828,11 +1828,11 @@
   (fn corner_row_eq
     (params (ref rows buf) (val r1 i64) (val r2 i64) (val pcnt i64))
     (eff)
-    (req (and (ge r1 0) (ge r2 0) (ge pcnt 0) (le (mul (add r1 1) pcnt) (len rows)) (le (mul (add r2 1) pcnt) (len rows))))
+    (req (and (ge r1 0) (lt r1 16) (ge r2 0) (lt r2 16) (ge pcnt 0) (le pcnt 32) (ge (len rows) 512)))
     (ret bool)
     (body
-      (let b1 (mul r1 pcnt))
-      (let b2 (mul r2 pcnt))
+      (let b1 (mul r1 32))
+      (let b2 (mul r2 32))
       (let_mut k 0)
       (while
         (inv (and (ge k 0) (le k pcnt)))
@@ -1995,8 +1995,8 @@
         (if (and (ge cc 1) (le total MAX_CORNERS)) (then (set total (mul total cc))))
         (set i (add i 1)))
 
-      ; Combine up to MAX_CORNERS (16) raw corner rows into `raw_rows` (16 * pcnt words)
-      (let raw_rows (alloc (mul MAX_CORNERS pcnt)))
+      ; Combine up to MAX_CORNERS (16) raw corner rows into `raw_rows` (16 * 32 constant-stride words)
+      (let raw_rows (alloc 512))
       (let_mut raw_cnt 0)
       (if (le total MAX_CORNERS)
         (then
@@ -2016,7 +2016,7 @@
               (let pick (select (eq cc 2) (rem rem_idx 2) 0))
               (if (eq cc 2) (then (set rem_idx (div rem_idx 2))))
               (let cv (load cands (add (mul pi 3) (add 1 pick))))
-              (store raw_rows (add (mul r pcnt) pi) cv)
+              (store raw_rows (add (mul r 32) pi) cv)
               (set pi (sub pi 1)))
             (set r (add r 1)))
           (set raw_cnt total))
@@ -2028,7 +2028,7 @@
             (decreases (sub pcnt pi))
             (lt pi pcnt)
             (store raw_rows pi (load cands (add (mul pi 3) 1)))
-            (store raw_rows (add pcnt pi) (load cands (add (mul pi 3) 2)))
+            (store raw_rows (add 32 pi) (load cands (add (mul pi 3) 2)))
             (set pi (add pi 1)))
           (set raw_cnt 2)
           (set pi 0)
@@ -2039,7 +2039,7 @@
             (if (gt (load cands (mul pi 3)) 1)
               (then
                 ; Try flip_hi (mins with pi -> hi)
-                (let dst_hi (mul raw_cnt pcnt))
+                (let dst_hi (mul raw_cnt 32))
                 (let_mut k 0)
                 (while
                   (inv (and (ge k 0) (le k pcnt)))
@@ -2060,13 +2060,13 @@
                 ; Try flip_lo (maxs with pi -> lo)
                 (if (lt raw_cnt MAX_CORNERS)
                   (then
-                    (let dst_lo (mul raw_cnt pcnt))
+                    (let dst_lo (mul raw_cnt 32))
                     (set k 0)
                     (while
                       (inv (and (ge k 0) (le k pcnt)))
                       (decreases (sub pcnt k))
                       (lt k pcnt)
-                      (store raw_rows (add dst_lo k) (load raw_rows (add pcnt k)))
+                      (store raw_rows (add dst_lo k) (load raw_rows (add 32 k)))
                       (set k (add k 1)))
                     (store raw_rows (add dst_lo pi) (load cands (add (mul pi 3) 1)))
                     (set dup false)
@@ -2081,7 +2081,7 @@
             (set pi (add pi 1)))))
 
       ; Filter raw corners by evaluating `req` AST
-      (let out (alloc_bytes (add 5 (mul (mul MAX_CORNERS pcnt) 8))))
+      (let out (alloc_bytes 4101))
       (let wr (alloc 2))
       (store wr 0 5)
       (store wr 1 0)
@@ -2092,7 +2092,7 @@
         (inv (and (ge ri 0) (le ri raw_cnt) (le raw_cnt MAX_CORNERS) (ge valid_cnt 0) (le valid_cnt ri)))
         (decreases (sub raw_cnt ri))
         (lt ri raw_cnt)
-        (let base (mul ri pcnt))
+        (let base (mul ri 32))
         (let_mut k 0)
         (while
           (inv (and (ge k 0) (le k pcnt)))
