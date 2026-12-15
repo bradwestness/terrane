@@ -479,6 +479,17 @@ pre code {
   color: var(--ink);
 }
 
+.ency-bullets {
+  margin: 0 0 1.15rem;
+  padding-left: 1.35rem;
+  color: var(--ink);
+}
+
+.ency-bullets li {
+  margin-bottom: 0.55rem;
+  line-height: 1.62;
+}
+
 .lead-para::first-letter {
   float: left;
   font-family: var(--font-serif);

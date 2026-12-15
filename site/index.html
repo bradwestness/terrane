@@ -94,7 +94,7 @@
           <li><a href="#flywheel"><span class="toc-num">3</span> Specification-to-Proof Cycle</a></li>
           <li><a href="#playground"><span class="toc-num">4</span> Verification Workbench</a></li>
           <li><a href="#confidence"><span class="toc-num">5</span> Five Pillars of Confidence</a></li>
-          <li><a href="#architecture"><span class="toc-num">6</span> Plates &amp; Self-Hosting</a></li>
+          <li><a href="#architecture"><span class="toc-num">6</span> WebAssembly &amp; Plates</a></li>
           <li><a href="#try-locally"><span class="toc-num">7</span> Local CLI &amp; MCP Oracle</a></li>
           <li><a href="#references"><span class="toc-num">8</span> References</a></li>
         </ol>
@@ -145,7 +145,7 @@
           <li><a href="#flywheel"><span class="toc-num">3</span> Specification-to-Proof Cycle</a></li>
           <li><a href="#playground"><span class="toc-num">4</span> Interactive Verification Workbench</a></li>
           <li><a href="#confidence"><span class="toc-num">5</span> Five Pillars of Confidence</a></li>
-          <li><a href="#architecture"><span class="toc-num">6</span> Standalone Plates &amp; Self-Hosting</a></li>
+          <li><a href="#architecture"><span class="toc-num">6</span> WebAssembly Design, Plates &amp; Bare-Metal Interop</a></li>
           <li><a href="#try-locally"><span class="toc-num">7</span> Local CLI &amp; MCP Oracle</a></li>
           <li><a href="#references"><span class="toc-num">8</span> References &amp; Further Reading</a></li>
         </ol>
@@ -783,12 +783,23 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
         </div>
       </section>
 
-      <!-- Section 6: Standalone Plates & Self-Hosting -->
+      <!-- Section 6: WebAssembly Design, Plates & Bare-Metal Interop -->
       <section id="architecture" class="article-section">
-        <h2 class="sec-heading"><span class="sec-num">§ 6</span> Standalone Plates &amp; Self-Hosted Architecture</h2>
+        <h2 class="sec-heading"><span class="sec-num">§ 6</span> WebAssembly Design, Plates &amp; Bare-Metal Interop</h2>
         <div class="prose">
           <p>
-            A Terrane workspace organizes code into <strong>standalone Plates</strong> under <code>plates/</code> (or directly at the repository root for a single-Plate project). Each Plate places its human-authored <code>_plate.trn.md</code> manifest and <code>&lt;name&gt;.trn.md</code> boundary specifications at the top level while tucking verified agent implementations inside a local hidden <code>.trn/</code> directory. Capability ceilings and arithmetic overflow modes declared in <code>_plate.trn.md</code> propagate downward monotonically—child modules may narrow permissions or budgets, never widen them.
+            Terrane targets <strong>WebAssembly</strong> (<code>.wasm</code>)<sup class="cite"><a href="#ref-wasm">[4]</a></sup> as its primary compilation artifact rather than treating it as a browser-only afterthought. The self-hosted <code>wasm_emit.wasm</code> backend emits compact WebAssembly 1.0/2.0 directly—with <strong>no garbage collector</strong>, no ambient operating-system syscalls, and no hidden runtime scheduler. Pure modules (such as <code>std/core</code>) emit zero host imports and allocate <code>0 B</code> of linear memory; stateful modules use deterministic linear-memory bump arenas with Z3-proved bounds checks and zero-overhead intra-module calls. Ahead-of-time compilation via <strong>Cranelift AOT</strong> (<code>terrane emit --aot</code> &rarr; <code>.cwasm</code>)<sup class="cite"><a href="#ref-cranelift">[5]</a></sup> lowers the same verified bytecode directly to native x86-64 or ARM64 machine code, achieving low- or zero-allocation bare-metal performance while preserving hardware-enforced memory and capability isolation.
+          </p>
+          <p>
+            <strong>Polyglot Interop Without Package Managers or Diamond Dependencies.</strong> Because every <code>.trn.md</code> specification maps directly to standard <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, emitted by <code>terrane wit</code>),<sup class="cite"><a href="#ref-wit">[7]</a></sup> a Terrane Plate can import and compose WebAssembly Components compiled from Rust, C, C++, Zig, Go, or Python—and vice versa—across a typed, memory-isolated boundary with no fragile C <strong>Foreign Function Interface</strong> (<strong>FFI</strong>) glue. Just as importantly, this architecture obviates traditional mutable package registries, install-time build scripts, and <strong>diamond-dependency conflicts</strong>:
+          </p>
+          <ul class="ency-bullets">
+            <li><strong>Zero global version collisions:</strong> Under the WebAssembly Component Model and Terrane's BLAKE3 content-addressed graph,<sup class="cite"><a href="#ref-blake3">[6]</a></sup> each linked component encapsulates its own private linear memory and transitive dependencies. Two Plates depending on different versions of a shared library compose side by side without a global semver SAT solver.</li>
+            <li><strong>Capability attenuation &amp; call-graph tree-shaking:</strong> Importing a Plate via <code>## Dependencies</code> can pin its BLAKE3 Merkle root and statically narrow its permissions (for example, <code>- std (allow: none)</code> exposes only pure <code>std/core</code> functions), while <code>plate_linker.wasm</code> links only transitively reachable functions into the final binary.</li>
+            <li><strong>Standard OCI distribution:</strong> Rather than operating a bespoke centralized package registry, compiled Wasm Components and Merkle-pinned Plates distribute natively as artifacts over existing <strong>Open Container Initiative</strong> (<strong>OCI</strong>) registries.<sup class="cite"><a href="#ref-oci">[11]</a></sup></li>
+          </ul>
+          <p>
+            Inside a repository, code is organized into <strong>standalone Plates</strong> under <code>plates/</code> (or directly at the repository root for a single-Plate project). Each Plate places its human-authored <code>_plate.trn.md</code> manifest and <code>&lt;name&gt;.trn.md</code> boundary specifications at the top level while tucking verified agent implementations inside a local hidden <code>.trn/</code> directory. Capability ceilings and arithmetic overflow modes declared in <code>_plate.trn.md</code> propagate downward monotonically—child modules may narrow permissions or budgets, never widen them.
           </p>
         </div>
 
@@ -870,6 +881,7 @@ cargo run --release -- mcp</code></pre>
           <li id="ref-dst">Will Wilson, <em>&ldquo;Testing Distributed Systems w/ Deterministic Simulation&rdquo;</em> (FoundationDB, Strange Loop 2014); <a href="https://antithesis.com/resources/deterministic_simulation_testing/">Deterministic Simulation Testing overview</a>.</li>
           <li id="ref-smtlib">Clark Barrett, Pascal Fontaine, &amp; Cesare Tinelli, <a href="https://smt-lib.org/"><em>The SMT-LIB Standard</em></a> (Version 2.6).</li>
           <li id="ref-mcp">Anthropic &amp; Open-Source Contributors, <a href="https://modelcontextprotocol.io/specification">Model Context Protocol (MCP) Specification</a>.</li>
+          <li id="ref-oci">Open Container Initiative, <a href="https://github.com/opencontainers/distribution-spec">OCI Distribution Specification</a> (standard artifact registries for Wasm Components).</li>
         </ol>
 
         <h3 class="ref-subhead">Terrane Documentation &amp; Indexes</h3>
