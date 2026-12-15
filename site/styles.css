@@ -1871,20 +1871,112 @@ pre code {
 }
 
 /* ==========================================================================
+   Inline Citations & Z3 Proof Outcomes
+   ========================================================================== */
+
+.cite {
+  font-family: var(--font-sans);
+  font-size: 0.7em;
+  line-height: 0;
+  margin-left: 0.1em;
+}
+
+.cite a {
+  text-decoration: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cite a:hover {
+  text-decoration: underline;
+}
+
+.z3-outcomes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 1.15rem 0 0;
+}
+
+.z3-outcome {
+  background: var(--paper-surface);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--rule-strong);
+  border-radius: var(--radius);
+  padding: 0.9rem 1.05rem;
+}
+
+.z3-outcome-unsat {
+  border-left-color: var(--sage);
+}
+
+.z3-outcome-sat {
+  border-left-color: var(--crimson);
+}
+
+.z3-outcome-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-bottom: 0.45rem;
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.z3-outcome-unsat .z3-outcome-head code {
+  background: var(--sage-soft);
+  border-color: rgba(47, 93, 73, 0.3);
+  color: var(--sage);
+}
+
+.z3-outcome-sat .z3-outcome-head code {
+  background: var(--crimson-soft);
+  border-color: rgba(153, 46, 41, 0.35);
+  color: var(--crimson);
+}
+
+.z3-outcome p {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.54;
+  color: var(--ink-secondary);
+}
+
+/* ==========================================================================
    References & Colophon Footer
    ========================================================================== */
 
-.ref-list {
-  margin: 0.75rem 0 0;
-  padding-left: 1.45rem;
-  max-width: 72ch;
-  font-size: 0.95rem;
-  line-height: 1.6;
+.ref-subhead {
+  margin: 1.25rem 0 0.5rem;
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
 }
 
-.ref-list li {
-  margin-bottom: 0.5rem;
+.ref-list,
+.doc-ref-list {
+  margin: 0.45rem 0 0;
+  padding-left: 1.5rem;
+  max-width: 74ch;
+  font-size: 0.92rem;
+  line-height: 1.58;
+}
+
+.ref-list li,
+.doc-ref-list li {
+  margin-bottom: 0.48rem;
   color: var(--ink-secondary);
+}
+
+.ref-list li:target {
+  background: var(--accent-soft);
+  border-radius: 3px;
+  padding: 0.12rem 0.35rem;
 }
 
 .footer {
@@ -1963,7 +2055,8 @@ pre code {
     border-bottom: 1px solid var(--rule);
   }
 
-  .arch-grid {
+  .arch-grid,
+  .z3-outcomes {
     grid-template-columns: minmax(0, 1fr);
   }
 }

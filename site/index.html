@@ -90,12 +90,13 @@
         <div class="toc-heading">Contents</div>
         <ol class="toc-list">
           <li><a href="#overview"><span class="toc-num">1</span> Overview &amp; Etymology</a></li>
-          <li><a href="#flywheel"><span class="toc-num">2</span> Specification-to-Proof Cycle</a></li>
-          <li><a href="#playground"><span class="toc-num">3</span> Verification Workbench</a></li>
-          <li><a href="#confidence"><span class="toc-num">4</span> Five Pillars of Confidence</a></li>
-          <li><a href="#architecture"><span class="toc-num">5</span> Plates &amp; Self-Hosting</a></li>
-          <li><a href="#try-locally"><span class="toc-num">6</span> Local CLI &amp; MCP Oracle</a></li>
-          <li><a href="#references"><span class="toc-num">7</span> References</a></li>
+          <li><a href="#z3-verification"><span class="toc-num">2</span> Formal Verification with Z3</a></li>
+          <li><a href="#flywheel"><span class="toc-num">3</span> Specification-to-Proof Cycle</a></li>
+          <li><a href="#playground"><span class="toc-num">4</span> Verification Workbench</a></li>
+          <li><a href="#confidence"><span class="toc-num">5</span> Five Pillars of Confidence</a></li>
+          <li><a href="#architecture"><span class="toc-num">6</span> Plates &amp; Self-Hosting</a></li>
+          <li><a href="#try-locally"><span class="toc-num">7</span> Local CLI &amp; MCP Oracle</a></li>
+          <li><a href="#references"><span class="toc-num">8</span> References</a></li>
         </ol>
         <div class="toc-links">
           <div class="toc-subheading">External Indexes</div>
@@ -140,12 +141,13 @@
         </summary>
         <ol class="toc-list">
           <li><a href="#overview"><span class="toc-num">1</span> Overview &amp; Etymology</a></li>
-          <li><a href="#flywheel"><span class="toc-num">2</span> Specification-to-Proof Cycle</a></li>
-          <li><a href="#playground"><span class="toc-num">3</span> Interactive Verification Workbench</a></li>
-          <li><a href="#confidence"><span class="toc-num">4</span> Five Pillars of Confidence</a></li>
-          <li><a href="#architecture"><span class="toc-num">5</span> Standalone Plates &amp; Self-Hosting</a></li>
-          <li><a href="#try-locally"><span class="toc-num">6</span> Local CLI &amp; MCP Oracle</a></li>
-          <li><a href="#references"><span class="toc-num">7</span> References &amp; Further Reading</a></li>
+          <li><a href="#z3-verification"><span class="toc-num">2</span> Formal Verification with Z3</a></li>
+          <li><a href="#flywheel"><span class="toc-num">3</span> Specification-to-Proof Cycle</a></li>
+          <li><a href="#playground"><span class="toc-num">4</span> Interactive Verification Workbench</a></li>
+          <li><a href="#confidence"><span class="toc-num">5</span> Five Pillars of Confidence</a></li>
+          <li><a href="#architecture"><span class="toc-num">6</span> Standalone Plates &amp; Self-Hosting</a></li>
+          <li><a href="#try-locally"><span class="toc-num">7</span> Local CLI &amp; MCP Oracle</a></li>
+          <li><a href="#references"><span class="toc-num">8</span> References &amp; Further Reading</a></li>
         </ol>
       </details>
 
@@ -212,10 +214,10 @@
             <strong>Terrane</strong> is an experimental, agent-first systems programming language built around a strict division of labor between human authors and AI coding agents. Rather than asking engineers to inspect thousands of lines of agent-generated implementation code, Terrane elevates concise <strong>Executable Markdown specifications</strong> (<code>.trn.md</code>) to the sole human-authored source of truth.
           </p>
           <p>
-            Within a Terrane repository, human contributors declare <em>what</em> a module must satisfy: its permitted host capabilities, WebAssembly binary and memory ceilings, function signatures, formal preconditions and postconditions, Mermaid state diagrams, and seeded test scenarios. Autonomous coding agents synthesize canonical SSA/ANF intermediate representation (<code>.trn</code>) inside hidden local <code>.trn/</code> directories—marked <code>linguist-generated=true</code> in pull requests—while the compiler overlays the human specification onto the agent's code and proves every obligation mechanically with Z3 before emitting validated zero-GC WebAssembly or bare-metal Cranelift AOT machine code.
+            Within a Terrane repository, human contributors declare <em>what</em> a module must satisfy: its permitted host capabilities, WebAssembly<sup class="cite"><a href="#ref-wasm">[4]</a></sup> binary and memory ceilings, function signatures, formal preconditions and postconditions, Mermaid state diagrams, and seeded test scenarios. Autonomous coding agents synthesize a canonical <strong>Intermediate Representation</strong> (<strong>IR</strong>, stored as <code>.trn</code>) in <strong>Static Single Assignment</strong> (<strong>SSA</strong>—each variable is assigned once)<sup class="cite"><a href="#ref-ssa">[2]</a></sup> and <strong>A-Normal Form</strong> (<strong>ANF</strong>—every intermediate subexpression is bound explicitly, eliminating operator-precedence ambiguity)<sup class="cite"><a href="#ref-anf">[3]</a></sup> inside hidden local <code>.trn/</code> directories marked <code>linguist-generated=true</code> in pull requests. Before emitting validated zero-GC WebAssembly or bare-metal <strong>Ahead-of-Time</strong> (<strong>AOT</strong>) machine code via Cranelift,<sup class="cite"><a href="#ref-cranelift">[5]</a></sup> the compiler overlays the human specification onto the agent's IR and proves every obligation mechanically with the <strong>Z3</strong> <strong>Satisfiability Modulo Theories</strong> (<strong>SMT</strong>) solver<sup class="cite"><a href="#ref-z3">[1]</a></sup> alongside <strong>Deterministic Simulation Testing</strong> (<strong>DST</strong>).<sup class="cite"><a href="#ref-dst">[8]</a></sup>
           </p>
           <p>
-            <strong>Etymology.</strong> In structural geology, a <em>terrane</em> is a fault-bounded crustal fragment with a distinct internal history that accretes onto a larger tectonic <em>plate</em> along explicit fault boundaries. In Terrane, each verified module (a <em>terrane</em>) accretes into a capability-bounded, BLAKE3-Merkle-pinned bundle (a <em>Plate</em>, governed by <code>_plate.trn.md</code>) whose cross-boundary interactions are enforced statically by <code>.trn.md</code> contracts and WebAssembly Interface Types (<code>.wit</code>).
+            <strong>Etymology.</strong> In structural geology, a <em>terrane</em> is a fault-bounded crustal fragment with a distinct internal history that accretes onto a larger tectonic <em>plate</em> along explicit fault boundaries. In Terrane, each verified module (a <em>terrane</em>) accretes into a capability-bounded bundle (a <em>Plate</em>, governed by <code>_plate.trn.md</code>) pinned by a deterministic Merkle root computed with the <strong>BLAKE3</strong> cryptographic hash function,<sup class="cite"><a href="#ref-blake3">[6]</a></sup> with cross-boundary interfaces enforced statically by <code>.trn.md</code> contracts and <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, <code>.wit</code>).<sup class="cite"><a href="#ref-wit">[7]</a></sup>
           </p>
         </div>
 
@@ -254,12 +256,64 @@ Adds `a` and `b` saturating at `max`.
         </figure>
       </section>
 
-      <!-- Section 2: Specification-to-Proof Cycle (Interactive Engraved Plate) -->
-      <section id="flywheel" class="article-section">
-        <h2 class="sec-heading"><span class="sec-num">§ 2</span> The Specification-to-Proof Cycle</h2>
+      <!-- Section 2: Formal Verification with Z3 -->
+      <section id="z3-verification" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 2</span> Formal Verification with Z3</h2>
         <div class="prose">
           <p>
-            Traditional AI-assisted programming shifts the bottleneck from code generation to code review: engineers spend more time auditing subtle edge cases in unfamiliar diffs than specifying intent. Terrane replaces post-hoc human or LLM review loops with a closed mechanical oracle exposed over the <strong>Model Context Protocol</strong> (<code>terrane mcp</code>). Whenever an agent introduces an undeclared capability, an off-by-one buffer index, or an illegal state transition, the compiler returns a machine-readable diagnostic or concrete Z3 counterexample witness so the agent converges before a human ever inspects the result.
+            <strong>Z3</strong> is an open-source <strong>Satisfiability Modulo Theories</strong> (<strong>SMT</strong>) theorem prover developed at Microsoft Research.<sup class="cite"><a href="#ref-z3">[1]</a></sup> Whereas a conventional test suite checks a handful of chosen sample inputs, an SMT solver reasons symbolically over mathematical theories—unbounded integer arithmetic, fixed-width 64-bit bit-vectors, Boolean logic, and functional arrays—to determine whether <em>any</em> input in the entire domain can violate a logical property.
+          </p>
+          <p>
+            During verification, Terrane's self-hosted <code>smt_vcgen.wasm</code> pass translates each function's control-flow paths, branch guards, loop invariants, buffer-index checks, division-by-zero guards, and human-authored <code>Given</code>/<code>Returns</code> contracts into standard <strong>SMT-LIB2</strong><sup class="cite"><a href="#ref-smtlib">[9]</a></sup> verification conditions. To prove that a postcondition <em>Q</em> always holds whenever preconditions <em>P</em> hold, Terrane asks Z3 whether the <em>negation</em> (<em>P</em> &and; &not;<em>Q</em>) is satisfiable:
+          </p>
+        </div>
+
+        <div class="z3-outcomes">
+          <div class="z3-outcome z3-outcome-unsat">
+            <div class="z3-outcome-head">
+              <code>unsat</code>
+              <span>Mathematically Proved</span>
+            </div>
+            <p>
+              No assignment to the inputs can satisfy <em>P</em> &and; &not;<em>Q</em>. The contract holds universally across all valid inputs—including 64-bit overflow boundaries and loop termination measures—without needing to enumerate test cases.
+            </p>
+          </div>
+          <div class="z3-outcome z3-outcome-sat">
+            <div class="z3-outcome-head">
+              <code>sat</code>
+              <span>Refuted with Concrete Witness</span>
+            </div>
+            <p>
+              Z3 has constructed an exact counterexample model (for instance, <code>state = 3 (Shipped)</code>, <code>event = 3 (Cancel)</code>) that satisfies <em>P</em> while breaking <em>Q</em>. Terrane hands that JSON witness directly back to the coding agent so it can fix the defect automatically.
+            </p>
+          </div>
+        </div>
+
+        <figure class="exhibit">
+          <figcaption class="exhibit-caption">
+            <span class="exhibit-label">Exhibit 2</span>
+            <span>Simplified SMT-LIB2 verification condition generated by <code>smt_vcgen.wasm</code> for the <code>clamp_add</code> contract in Exhibit 1.</span>
+          </figcaption>
+          <pre class="code-plate"><code>; 1. Declare symbolic integer parameters &amp; assume human `Given` preconditions
+(declare-const a Int) (declare-const b Int) (declare-const max Int)
+(assert (and (&gt;= a 0) (&gt;= b 0) (&gt; max 0) (&lt;= a max) (&lt;= b max)))
+
+; 2. Encode the SSA branch path (`sum = a + b`; `if sum &gt; max then max else sum`)
+(define-fun sum () Int (+ a b))
+(define-fun result () Int (ite (&gt; sum max) max sum))
+
+; 3. Negate the human `Returns` postcondition and ask Z3 for a counterexample
+(assert (not (and (&gt;= result 0) (&lt;= result max))))
+(check-sat)  ; =&gt; unsat  (no counterexample exists for any integers a, b, max)</code></pre>
+        </figure>
+      </section>
+
+      <!-- Section 3: Specification-to-Proof Cycle (Interactive Engraved Plate) -->
+      <section id="flywheel" class="article-section">
+        <h2 class="sec-heading"><span class="sec-num">§ 3</span> The Specification-to-Proof Cycle</h2>
+        <div class="prose">
+          <p>
+            Traditional AI-assisted programming shifts the bottleneck from code generation to code review: engineers spend more time auditing subtle edge cases in unfamiliar diffs than specifying intent. Terrane replaces post-hoc human or LLM review loops with a closed mechanical oracle exposed over the <strong>Model Context Protocol</strong> (<strong>MCP</strong>—an open JSON-RPC 2.0 interface for tool-using agents, served by <code>terrane mcp</code>).<sup class="cite"><a href="#ref-mcp">[10]</a></sup> Each function in the agent's IR is stored in a BLAKE3 content-addressed <strong>Directed Acyclic Graph</strong> (<strong>DAG</strong>—a dependency graph guaranteed cycle-free by construction). Whenever an agent introduces an undeclared capability, an off-by-one buffer index, or an illegal <strong>Finite-State Machine</strong> (<strong>FSM</strong>) transition, the compiler returns a structured diagnostic or concrete Z3 counterexample witness so the agent converges before a human ever inspects the result.
           </p>
         </div>
 
@@ -473,9 +527,9 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
         </figure>
       </section>
 
-      <!-- Section 3: Interactive Verification Workbench -->
+      <!-- Section 4: Interactive Verification Workbench -->
       <section id="playground" class="article-section">
-        <h2 class="sec-heading"><span class="sec-num">§ 3</span> Interactive Verification Workbench</h2>
+        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Interactive Verification Workbench</h2>
         <div class="prose">
           <p>
             The workbench below runs <strong>8 / 8</strong> of Terrane's self-hosted WebAssembly compiler passes (<code>sexpr_lexer</code>, <code>sexpr_parser</code>, <code>ir_checker</code>, <code>smt_vcgen</code>, <code>wasm_emit</code>, <code>spec_parser</code>, <code>plate_linker</code>, and <code>orchestrator</code>) alongside <strong><code>z3.wasm</code></strong> directly inside the browser with no server backend. Edit any <code>.trn.md</code> specification, toggle <em>Simulate Agent Bug</em> to observe capability or SMT refutations, generate live Z3 proofs, and execute the emitted <code>.wasm</code> artifact.
@@ -674,9 +728,9 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
         </figure>
       </section>
 
-      <!-- Section 4: Five Pillars of Agentic Coding Confidence -->
+      <!-- Section 5: Five Pillars of Agentic Coding Confidence -->
       <section id="confidence" class="article-section">
-        <h2 class="sec-heading"><span class="sec-num">§ 4</span> Five Pillars of Agentic Coding Confidence</h2>
+        <h2 class="sec-heading"><span class="sec-num">§ 5</span> Five Pillars of Agentic Coding Confidence</h2>
         <div class="prose">
           <p>
             To make multi-round human or LLM code-review loops unnecessary, a mechanical verifier must close every soundness gap where an implementation could pass superficial tests while still violating intent or safety at runtime. Terrane organizes its mechanical guarantees into five pillars enforced jointly across the self-hosted compiler and Z3 prover:
@@ -729,9 +783,9 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
         </div>
       </section>
 
-      <!-- Section 5: Standalone Plates & Self-Hosting -->
+      <!-- Section 6: Standalone Plates & Self-Hosting -->
       <section id="architecture" class="article-section">
-        <h2 class="sec-heading"><span class="sec-num">§ 5</span> Standalone Plates &amp; Self-Hosted Architecture</h2>
+        <h2 class="sec-heading"><span class="sec-num">§ 6</span> Standalone Plates &amp; Self-Hosted Architecture</h2>
         <div class="prose">
           <p>
             A Terrane workspace organizes code into <strong>standalone Plates</strong> under <code>plates/</code> (or directly at the repository root for a single-Plate project). Each Plate places its human-authored <code>_plate.trn.md</code> manifest and <code>&lt;name&gt;.trn.md</code> boundary specifications at the top level while tucking verified agent implementations inside a local hidden <code>.trn/</code> directory. Capability ceilings and arithmetic overflow modes declared in <code>_plate.trn.md</code> propagate downward monotonically—child modules may narrow permissions or budgets, never widen them.
@@ -773,9 +827,9 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
         </div>
       </section>
 
-      <!-- Section 6: Local Verification & MCP -->
+      <!-- Section 7: Local Verification & MCP -->
       <section id="try-locally" class="article-section">
-        <h2 class="sec-heading"><span class="sec-num">§ 6</span> Local Verification &amp; MCP Oracle</h2>
+        <h2 class="sec-heading"><span class="sec-num">§ 7</span> Local Verification &amp; MCP Oracle</h2>
         <div class="prose">
           <p>
             The command-line toolchain requires Rust (Edition 2024) and Z3 on <code>PATH</code>. Verification, three-stage bootstrap auditing, and the stdio MCP compiler server all invoke the same embedded self-hosted WebAssembly passes used in Plate II above.
@@ -800,10 +854,26 @@ cargo run --release -- mcp</code></pre>
         </div>
       </section>
 
-      <!-- Section 7: References -->
+      <!-- Section 8: References -->
       <section id="references" class="article-section">
-        <h2 class="sec-heading"><span class="sec-num">§ 7</span> References &amp; Further Reading</h2>
+        <h2 class="sec-heading"><span class="sec-num">§ 8</span> References &amp; Further Reading</h2>
+
+        <h3 class="ref-subhead">Primary Technical &amp; Academic References</h3>
         <ol class="ref-list">
+          <li id="ref-z3">Leonardo de Moura &amp; Nikolaj Bjørner, <em>&ldquo;Z3: An Efficient SMT Solver,&rdquo;</em> in <em>Tools and Algorithms for the Construction and Analysis of Systems (TACAS 2008)</em>, LNCS 4963, pp. 337–340; <a href="https://github.com/Z3Prover/z3">Z3 Theorem Prover (Microsoft Research)</a>.</li>
+          <li id="ref-ssa">Ron Cytron, Jeanne Ferrante, Barry K. Rosen, Mark N. Wegman, &amp; F. Kenneth Zadeck, <em>&ldquo;Efficiently Computing Static Single Assignment Form and the Control Dependence Graph,&rdquo;</em> <em>ACM Transactions on Programming Languages and Systems (TOPLAS)</em> 13(4), 1991, pp. 451–490.</li>
+          <li id="ref-anf">Cormac Flanagan, Amr Sabry, Bruce F. Duba, &amp; Matthias Felleisen, <em>&ldquo;The Essence of Compiling with Continuations&rdquo;</em> (A-Normal Form), <em>ACM SIGPLAN PLDI 1993</em>, pp. 237–247.</li>
+          <li id="ref-wasm">Andreas Haas et al., <em>&ldquo;Bringing the Web up to Speed with WebAssembly,&rdquo;</em> <em>ACM SIGPLAN PLDI 2017</em>, pp. 185–200; <a href="https://webassembly.github.io/spec/core/">W3C WebAssembly Core Specification</a>.</li>
+          <li id="ref-cranelift">Bytecode Alliance, <a href="https://cranelift.dev/">Cranelift Code Generator</a> and <a href="https://wasmtime.dev/">Wasmtime WebAssembly Runtime</a>.</li>
+          <li id="ref-blake3">Jack O'Connor, Jean-Philippe Aumasson, Samuel Neves, &amp; Zooko Wilcox-O'Hearn, <a href="https://github.com/BLAKE3-team/BLAKE3-specs/blob/master/blake3.pdf"><em>&ldquo;BLAKE3: One Function, Fast Everywhere&rdquo;</em></a> (2020).</li>
+          <li id="ref-wit">Bytecode Alliance, <a href="https://component-model.bytecodealliance.org/design/wit.html">The WebAssembly Component Model &amp; WIT (WebAssembly Interface Types)</a>.</li>
+          <li id="ref-dst">Will Wilson, <em>&ldquo;Testing Distributed Systems w/ Deterministic Simulation&rdquo;</em> (FoundationDB, Strange Loop 2014); <a href="https://antithesis.com/resources/deterministic_simulation_testing/">Deterministic Simulation Testing overview</a>.</li>
+          <li id="ref-smtlib">Clark Barrett, Pascal Fontaine, &amp; Cesare Tinelli, <a href="https://smt-lib.org/"><em>The SMT-LIB Standard</em></a> (Version 2.6).</li>
+          <li id="ref-mcp">Anthropic &amp; Open-Source Contributors, <a href="https://modelcontextprotocol.io/specification">Model Context Protocol (MCP) Specification</a>.</li>
+        </ol>
+
+        <h3 class="ref-subhead">Terrane Documentation &amp; Indexes</h3>
+        <ul class="doc-ref-list">
           <li><a href="api/index.html">Terrane Generated API Reference</a> — Searchable documentation generated directly from all verified <code>.trn.md</code> specifications via <code>doc_emit.wasm</code>.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Spec-Format">Executable Markdown Specification Format (<code>.trn.md</code>)</a> — Complete syntax for permissions, budgets, quantified contracts, Mermaid diagrams, and chaos simulation.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Agentic-Confidence">Agentic Coding Confidence (Five Pillars)</a> — Detailed architecture of Terrane's mechanical verification guarantees and 11-pass self-hosting.</li>
@@ -812,7 +882,7 @@ cargo run --release -- mcp</code></pre>
           <li><a href="https://github.com/bradwestness/terrane/wiki/MCP-Oracle">MCP Compiler Oracle (<code>terrane mcp</code>)</a> — JSON-RPC 2.0 stdio protocol for autonomous agent synthesis and proof iteration.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Language-IR">Language IR &amp; Semantic Graph</a> — Reference for the canonical SSA/ANF S-expression wire format (<code>.trn</code>).</li>
           <li><a href="https://github.com/bradwestness/terrane/blob/main/ROADMAP.md">Project Roadmap</a> &amp; <a href="https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md">Changelog</a> — Active post-Rust self-hosting trajectory and release history.</li>
-        </ol>
+        </ul>
       </section>
 
       <footer class="footer">
