@@ -9,6 +9,7 @@ Growable `VecI64` dynamic array backed by linear-memory `buf` with Z3-proved bou
 - Wasm size: <= 3 KB
 - Memory: <= 256 KB
 - Fuel: <= 150,000
+- Overflow: checked
 
 ## Functions
 
@@ -19,7 +20,7 @@ Allocates an empty `VecI64` with initial capacity `cap` (minimum backing capacit
 - Param `cap`: Requested initial element capacity (`>= 0`).
 
 #### Contracts
-- Given `cap >= 0`
+- Given `0 <= cap <= 16384`
 - Returns `result.count == 0 && len(result.data) >= 0`
 
 ### `vec_len(v: VecI64) -> int`
@@ -45,7 +46,7 @@ Writes `val_in` into `v[idx]` in place with statically proved bounds.
 Appends `item` to `v` (doubling backing capacity on demand) and returns the new length.
 
 #### Contracts
-- Given `0 <= v.count <= len(v.data)`
+- Given `0 <= v.count <= len(v.data) && v.count < 8388608`
 - Returns `result == v.count`
 
 ### `vec_pop(v: VecI64) -> int`
@@ -69,3 +70,6 @@ Pushes `1..=n` into a growable `VecI64` (triggering capacity doubling) and retur
 | 1 | 1 |
 | 10 | 55 |
 | 100 | 5050 |
+
+#### Property (30 runs, `n` in `0..=64`)
+- `vec_sum_demo(n)` == `(n * (n + 1)) / 2`

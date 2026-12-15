@@ -58,6 +58,7 @@
       (let_mut i pos)
       (while
         (inv (and (ge i pos) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (if (call is_ws (load_u8 src i))
           (then (set i (add i 1)))
@@ -76,6 +77,7 @@
       (let_mut i pos)
       (while
         (inv (and (ge i pos) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (if (eq (load_u8 src i) ASCII_LF)
           (then (break)))
@@ -96,6 +98,7 @@
       (let_mut lines 0)
       (while
         (inv (and (ge i 0) (le i limit) (ge lines 0) (le lines i)))
+        (decreases (sub limit i))
         (lt i limit)
         (if (eq (load_u8 src i) ASCII_LF)
           (then (set lines (add lines 1))))
@@ -115,6 +118,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i plen) (le (add pos plen) n)))
+        (decreases (sub plen i))
         (lt i plen)
         (if (ne (load_u8 src (add pos i)) (load_u8 prefix i))
           (then (ret false)))
@@ -144,7 +148,9 @@
       (let_mut acc 0)
       (let_mut digits 0)
       (while
-        (inv (and (ge i pos) (le i n) (ge digits 0)))
+        (inv (and (ge i pos) (le i n) (ge digits 0) (le digits i)
+                  (implies neg (le acc 0)) (implies (not neg) (ge acc 0))))
+        (decreases (sub n i))
         (lt i n)
         (let b (load_u8 src i))
         (if (or (lt b ASCII_ZERO) (gt b ASCII_NINE))
@@ -188,7 +194,9 @@
       (let_mut acc 0)
       (let_mut digits 0)
       (while
-        (inv (and (ge i pos) (le i n) (ge digits 0)))
+        (inv (and (ge i pos) (le i n) (ge digits 0) (le digits i)
+                  (implies neg (le acc 0)) (implies (not neg) (ge acc 0))))
+        (decreases (sub n i))
         (lt i n)
         (let b (load_u8 src i))
         (if (or (lt b ASCII_ZERO) (gt b ASCII_NINE))
@@ -229,7 +237,8 @@
             (then (set i (add i 2))))))
       (let_mut digits 0)
       (while
-        (inv (and (ge i pos) (le i n) (ge digits 0)))
+        (inv (and (ge i pos) (le i n) (ge digits 0) (le digits MAX_HEX_DIGITS)))
+        (decreases (sub n i))
         (lt i n)
         (let nib (call hex_nibble (load_u8 src i)))
         (if (lt nib 0) (then (break)))
@@ -258,7 +267,8 @@
       (let_mut acc 0)
       (let_mut digits 0)
       (while
-        (inv (and (ge i pos) (le i n) (ge digits 0)))
+        (inv (and (ge i pos) (le i n) (ge digits 0) (le digits MAX_HEX_DIGITS)))
+        (decreases (sub n i))
         (lt i n)
         (let nib (call hex_nibble (load_u8 src i)))
         (if (lt nib 0) (then (break)))

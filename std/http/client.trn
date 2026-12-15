@@ -86,6 +86,7 @@
       (let_mut attempt 1)
       (while
         (inv (and (ge attempt 1) (le attempt max_attempts) (ge (len resp) 0)))
+        (decreases (sub max_attempts attempt))
         (and (lt attempt max_attempts) (call is_retryable (host http.last_status)))
         (do (host async.sleep_ms backoff_ms))
         (set resp (host http.get url))

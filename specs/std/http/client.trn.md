@@ -9,6 +9,7 @@ Capability-confined virtual HTTP client primitives (`get`, `post`, `last_status`
 - Wasm size: <= 4 KB
 - Memory: <= 64 KB
 - Fuel: <= 20,000
+- Overflow: checked
 
 ## Functions
 

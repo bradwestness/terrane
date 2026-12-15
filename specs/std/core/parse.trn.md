@@ -16,6 +16,7 @@ parsing primitives over `bytes`.
 - Wasm size: <= 3 KB
 - Memory: <= 0 B
 - Fuel: <= 20,000
+- Overflow: checked
 
 ## Functions
 

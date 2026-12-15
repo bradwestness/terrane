@@ -34,7 +34,8 @@
       (let_mut cap 8)
       (let_mut g 0)
       (while
-        (inv (and (ge cap 8) (ge g 0) (le g 16)))
+        (inv (and (ge cap 8) (le cap 16384) (ge g 0) (le g 16)))
+        (decreases (sub 16 g))
         (and (lt cap min_cap) (lt g 16))
         (set cap (mul cap 2))
         (set g (add g 1)))
@@ -44,6 +45,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i cap)))
+        (decreases (sub cap i))
         (lt i cap)
         (store states i 0)
         (set i (add i 1)))
@@ -64,6 +66,7 @@
       (let_mut probe 0)
       (while
         (inv (and (ge probe 0) (le probe cap) (ge first_tomb -1) (lt first_tomb cap)))
+        (decreases (sub cap probe))
         (lt probe cap)
         (let idx (rem (add start probe) cap))
         (let_mut slot idx)
@@ -112,14 +115,17 @@
     (ret unit)
     (body
       (let old_cap (get m cap))
+      (if (gt old_cap 8388608) (then (ret unit)))
       (let live (get m count))
-      (let new_cap (select (ge (mul (add live 1) 2) old_cap) (mul old_cap 2) old_cap))
+      (let grown_cap (select (le old_cap 4194304) (mul old_cap 2) old_cap))
+      (let new_cap (select (ge (mul (add live 1) 2) old_cap) grown_cap old_cap))
       (let new_keys (alloc new_cap))
       (let new_vals (alloc new_cap))
       (let new_states (alloc new_cap))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i new_cap)))
+        (decreases (sub new_cap i))
         (lt i new_cap)
         (store new_states i 0)
         (set i (add i 1)))
@@ -129,6 +135,7 @@
       (let_mut j 0)
       (while
         (inv (and (ge j 0) (le j old_cap)))
+        (decreases (sub old_cap j))
         (lt j old_cap)
         (if (eq (load old_states j) 1)
           (then
@@ -186,6 +193,7 @@
       (let_mut probe 0)
       (while
         (inv (and (ge probe 0) (le probe cap)))
+        (decreases (sub cap probe))
         (lt probe cap)
         (let idx (rem (add start probe) cap))
         (let_mut slot idx)
@@ -216,6 +224,7 @@
       (let_mut probe 0)
       (while
         (inv (and (ge probe 0) (le probe cap)))
+        (decreases (sub cap probe))
         (lt probe cap)
         (let idx (rem (add start probe) cap))
         (let_mut slot idx)
@@ -248,6 +257,7 @@
           (ge (len (get m keys)) (get m cap))
           (ge (len (get m vals)) (get m cap))
           (ge (len (get m states)) (get m cap))))
+        (decreases (sub (add n 1) i))
         (le i n)
         (let _a (call map_insert m i (mul i 10)))
         (set i (add i 1)))
@@ -255,10 +265,12 @@
       (while
         (inv (and
           (ge i 2)
+          (le i (add n 2))
           (gt (get m cap) 0)
           (ge (len (get m keys)) (get m cap))
           (ge (len (get m vals)) (get m cap))
           (ge (len (get m states)) (get m cap))))
+        (decreases (sub (add n 2) i))
         (le i n)
         (let _r (call map_remove m i))
         (set i (add i 2)))
@@ -272,6 +284,7 @@
           (ge (len (get m keys)) (get m cap))
           (ge (len (get m vals)) (get m cap))
           (ge (len (get m states)) (get m cap))))
+        (decreases (sub (add n 1) i))
         (le i n)
         (set sum (add sum (call map_get_or m i 0)))
         (set i (add i 1)))

@@ -6,6 +6,7 @@
   (fn frame_message
     (params (ref msg bytes))
     (eff alloc)
+    (req (le (len msg) 67108862))
     (ens (eq (len result) (add (len msg) 2)))
     (ret bytes)
     (body

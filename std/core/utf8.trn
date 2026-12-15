@@ -4,12 +4,14 @@
   (fn is_ascii
     (params (ref src bytes))
     (eff)
+    (ens (eq result (forall k 0 (len src) (lt (load_u8 src k) 128))))
     (ret bool)
     (body
       (let n (len src))
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i n)))
+        (inv (and (ge i 0) (le i n) (forall k 0 i (lt (load_u8 src k) 128))))
+        (decreases (sub n i))
         (lt i n)
         (if (ge (load_u8 src i) 128)
           (then (ret false)))
@@ -26,6 +28,7 @@
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
         (lt i n)
         (let b0 (load_u8 src i))
         (if (lt b0 128)
@@ -78,6 +81,7 @@
       (let_mut count 0)
       (while
         (inv (and (ge i 0) (le i n) (ge count 0) (le count i)))
+        (decreases (sub n i))
         (lt i n)
         (let b (load_u8 src i))
         (if (ne (band b 192) 128)

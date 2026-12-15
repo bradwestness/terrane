@@ -9,3 +9,4 @@ Capability ceiling for `std/async`: `alloc` and `async` only (no filesystem, HTT
 - Wasm size: <= 4 KB
 - Memory: <= 64 KB
 - Fuel: <= 20,000
+- Overflow: checked

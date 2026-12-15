@@ -10,6 +10,7 @@ tombstone deletion, and Z3-proved memory safety.
 - Wasm size: <= 4 KB
 - Memory: <= 256 KB
 - Fuel: <= 300,000
+- Overflow: bv64
 
 ## Functions
 

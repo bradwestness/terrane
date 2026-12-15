@@ -8,7 +8,7 @@
   (fn with_capacity
     (params (val cap i64))
     (eff alloc)
-    (req (ge cap 0))
+    (req (and (ge cap 0) (le cap 65536)))
     (ret ByteBuf)
     (body
       (let data (alloc_bytes cap))
@@ -18,11 +18,11 @@
   (fn grow_slice
     (params (ref old bytes) (val used i64) (val min_cap i64))
     (eff alloc)
-    (req (and (ge used 0) (le used (len old)) (ge min_cap used)))
+    (req (and (ge used 0) (le used (len old)) (ge min_cap used) (le min_cap 67108864)))
     (ens (ge (len result) min_cap))
     (ret bytes)
     (body
-      (let doubled (mul (len old) 2))
+      (let doubled (select (gt (len old) 33554432) 67108864 (mul (len old) 2)))
       (let_mut next_cap (select (gt doubled 16) doubled 16))
       (if (lt next_cap min_cap)
         (then (set next_cap min_cap)))
@@ -34,7 +34,7 @@
   (fn append_bytes
     (params (mut b ByteBuf) (ref src bytes))
     (eff alloc)
-    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data))) (le (add (get b count) (len src)) 67108864)))
     (ens (eq result (add (get b count) 0)))
     (ret i64)
     (body
@@ -58,6 +58,7 @@
   (fn concat_three
     (params (ref a bytes) (ref b bytes) (ref c bytes))
     (eff alloc)
+    (req (le (add (add (len a) (len b)) (len c)) 67108864))
     (ens (eq (len result) (add (add (len a) (len b)) (len c))))
     (ret bytes)
     (body
@@ -76,14 +77,15 @@
     (params (val byte i64) (val count i64))
     (eff alloc)
     (req (and (ge count 0) (le count 65536)))
-    (ens (eq (len result) count))
+    (ens (and (eq (len result) count) (implies (and (ge byte 0) (le byte 255)) (forall k 0 count (eq (load_u8 result k) byte)))))
     (ret bytes)
     (body
       (let out (alloc_bytes count))
-      (let bval (band byte 255))
+      (let bval (select (and (ge byte 0) (le byte 255)) byte (band byte 255)))
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i count)))
+        (inv (and (ge i 0) (le i count) (forall k 0 i (eq (load_u8 out k) bval))))
+        (decreases (sub count i))
         (lt i count)
         (store_u8 out i bval)
         (set i (add i 1)))

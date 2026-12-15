@@ -5,6 +5,29 @@
   (const PCT_MAX i64 100)
   (const ERR_CLOCK_REGRESSED i64 -1)
   (const ERR_COUNT_MISMATCH i64 -2)
+  (const I64_MAX i64 9223372036854775807)
+  (const I64_MIN i64 -9223372036854775808)
+
+  (fn sat_inc
+    (params (val x i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge x I64_MIN) (lt x I64_MAX))
+        (then (ret (add x 1))))
+      (ret x)))
+
+  (fn sat_add
+    (params (val a i64) (val b i64))
+    (eff)
+    (req (and (ge a 0) (ge b 0)))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (gt b I64_MAX) (then (ret I64_MAX)))
+      (if (gt a (sub I64_MAX b))
+        (then (ret I64_MAX)))
+      (ret (add a b))))
 
   (struct SimWorld
     (field q_keys buf)
@@ -114,6 +137,7 @@
       (let now (get w now_ms))
       (let deliver_at (select (ge at_ms now) at_ms now))
       (let n (get w q_count))
+      (if (ge n 8388608) (then (ret n)))
       (let need (add n 1))
       (let seq (get w next_seq))
       (let cur_k (get w q_keys))
@@ -132,8 +156,8 @@
           (set_field w q_seqs gs)
           (set_field w q_vals gv)
           (set_field w q_count need)
-          (set_field w next_seq (add seq 1))
-          (set_field w scheduled (add (get w scheduled) 1))
+          (set_field w next_seq (call sat_inc seq))
+          (set_field w scheduled (call sat_inc (get w scheduled)))
           (ret need))
         (else
           (store cur_k n deliver_at)
@@ -141,8 +165,8 @@
           (store cur_v n event_id)
           (do (call std/alloc/heap::sift_up cur_k cur_s cur_v n))
           (set_field w q_count need)
-          (set_field w next_seq (add seq 1))
-          (set_field w scheduled (add (get w scheduled) 1))
+          (set_field w next_seq (call sat_inc seq))
+          (set_field w scheduled (call sat_inc (get w scheduled)))
           (ret need)))))
 
   ; Sends `event_id` through the chaotic network (drop, latency jitter, optional duplicate).
@@ -176,14 +200,15 @@
           (let drop_roll (call std/rand/prng::next_bounded PCT_MAX))
           (if (lt drop_roll dp)
             (then
-              (set_field w dropped (add (get w dropped) 1))
+              (set_field w dropped (call sat_inc (get w dropped)))
               (ret 0)))))
       (let jit (get w jitter_ms))
       (let_mut extra 0)
-      (if (gt jit 0)
+      (if (and (gt jit 0) (lt jit I64_MAX))
         (then
           (set extra (call std/rand/prng::next_bounded (add jit 1)))))
-      (let deliver_at (add (add (get w now_ms) (get w min_lat_ms)) extra))
+      (let base_t (call sat_add (get w now_ms) (get w min_lat_ms)))
+      (let deliver_at (call sat_add base_t extra))
       (let _c1 (call world_schedule_at w deliver_at event_id))
       (let dup (get w dup_pct))
       (if (gt dup 0)
@@ -192,12 +217,13 @@
           (if (lt dup_roll dup)
             (then
               (let_mut extra2 0)
-              (if (gt jit 0)
+              (if (and (gt jit 0) (lt jit I64_MAX))
                 (then
                   (set extra2 (call std/rand/prng::next_bounded (add jit 1)))))
-              (let dup_at (add (add deliver_at 1) extra2))
+              (let dup_base (call sat_add deliver_at 1))
+              (let dup_at (call sat_add dup_base extra2))
               (let _c2 (call world_schedule_at w dup_at event_id))
-              (set_field w duplicated (add (get w duplicated) 1))
+              (set_field w duplicated (call sat_inc (get w duplicated)))
               (ret 2)))))
       (ret 1)))
 
@@ -234,7 +260,7 @@
         (then (set_field w now_ms ts)))
       (let last (sub n 1))
       (set_field w q_count last)
-      (set_field w delivered (add (get w delivered) 1))
+      (set_field w delivered (call sat_inc (get w delivered)))
       (if (gt last 0)
         (then
           (store ks 0 (load ks last))
@@ -265,6 +291,7 @@
           (le (get w q_count) (len (get w q_keys)))
           (le (get w q_count) (len (get w q_seqs)))
           (le (get w q_count) (len (get w q_vals)))))
+        (decreases (sub n i))
         (lt i n)
         (let _cnt (call world_schedule_at w (load delays i) (load ids i)))
         (set i (add i 1)))
@@ -281,6 +308,7 @@
           (le (get w q_count) (len (get w q_keys)))
           (le (get w q_count) (len (get w q_seqs)))
           (le (get w q_count) (len (get w q_vals)))))
+        (decreases (sub n j))
         (lt j n)
         (store out j (call world_step_or w 0))
         (set j (add j 1)))
@@ -317,6 +345,7 @@
           (le (get w q_count) (len (get w q_keys)))
           (le (get w q_count) (len (get w q_seqs)))
           (le (get w q_count) (len (get w q_vals)))))
+        (decreases (sub n_msgs i))
         (lt i n_msgs)
         (let _sent (call world_send w i))
         (set i (add i 1)))
@@ -326,6 +355,7 @@
         (inv (and
           (ge prev_now 0)
           (ge guard 0)
+          (le guard 256)
           (ge (get w q_count) 0)
           (ge (get w now_ms) 0)
           (ge (get w min_lat_ms) 0)
@@ -333,6 +363,7 @@
           (le (get w q_count) (len (get w q_keys)))
           (le (get w q_count) (len (get w q_seqs)))
           (le (get w q_count) (len (get w q_vals)))))
+        (decreases (sub 256 guard))
         (and (gt (get w q_count) 0) (lt guard 256))
         (let _ev (call world_step_or w -1))
         (let cur_now (get w now_ms))

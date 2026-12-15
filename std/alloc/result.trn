@@ -114,4 +114,7 @@
       (let r (call checked_div a b))
       (match r
         (case (Ok v) (ret v))
-        (case (Err code) (ret (sub 0 code)))))))
+        (case (Err code)
+          (if (and (gt code I64_MIN) (le code 9223372036854775807))
+            (then (ret (sub 0 code)))
+            (else (ret -2))))))))

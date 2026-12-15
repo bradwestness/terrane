@@ -79,10 +79,14 @@
     (ret bool)
     (body
       (let llen (len line))
+      (if (ge llen 67108864)
+        (then (ret false)))
       (if (host fs.exists path)
         (then
           (let prev (host fs.read_bytes path))
           (let plen (len prev))
+          (if (gt plen (sub 67108863 llen))
+            (then (ret false)))
           (let out (alloc_bytes (add (add plen llen) 1)))
           (copy_bytes out 0 prev 0 plen)
           (copy_bytes out plen line 0 llen)
