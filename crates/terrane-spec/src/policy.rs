@@ -1,15 +1,79 @@
 //! Monotonic capability and budget ceiling composition for directory-level `_policy.trn.md`
-//! files.
+//! files, backed by Terrane's self-hosted `compiler/bootstrap/plate_linker.wasm`.
 
-use crate::ast::{Budget, CapabilityPolicy, Spec};
+use crate::ast::{CapabilityPolicy, Spec};
 use crate::verify::VerifyFailure;
+use std::collections::BTreeSet;
+use terrane_ir::Effect;
+use terrane_wasm::apply_policy_ceiling_self_hosted;
 
 /// Reserved filename for directory-level capability and budget ceilings.
 pub const POLICY_FILENAME: &str = "_policy.trn.md";
 
-/// Applies an ancestor policy ceiling onto `child`, returning the tightened effective [`Spec`]
-/// and any monotonic policy violation failures (e.g. a child attempting to widen capabilities
-/// or budgets forbidden by an ancestor policy).
+/// Encodes a set of Terrane [`Effect`]s into `plate_linker.wasm`'s 6-bit capability bitmask.
+#[must_use]
+pub(crate) fn effects_to_mask(effs: &BTreeSet<Effect>) -> u8 {
+    let mut mask = 0u8;
+    for e in effs {
+        mask |= match e {
+            Effect::Alloc => 1,
+            Effect::Io => 2,
+            Effect::Clock => 4,
+            Effect::Rng => 8,
+            Effect::Async => 16,
+        };
+    }
+    mask
+}
+
+/// Decodes `plate_linker.wasm`'s 6-bit capability bitmask into a sorted set of [`Effect`]s.
+#[must_use]
+pub(crate) fn mask_to_effects(mask: u8) -> BTreeSet<Effect> {
+    let mut out = BTreeSet::new();
+    if (mask & 1) != 0 {
+        out.insert(Effect::Alloc);
+    }
+    if (mask & 2) != 0 {
+        out.insert(Effect::Io);
+    }
+    if (mask & 4) != 0 {
+        out.insert(Effect::Clock);
+    }
+    if (mask & 8) != 0 {
+        out.insert(Effect::Rng);
+    }
+    if (mask & 16) != 0 {
+        out.insert(Effect::Async);
+    }
+    out
+}
+
+/// Packs a [`CapabilityPolicy`] into `plate_linker.wasm`'s `cap_flags` word.
+#[must_use]
+pub(crate) fn pack_cap_flags(policy: &CapabilityPolicy) -> i64 {
+    let has_allow = i64::from(policy.has_allowlist);
+    let allow = i64::from(effects_to_mask(&policy.allow));
+    let deny = i64::from(effects_to_mask(&policy.deny));
+    has_allow | (allow << 1) | (deny << 7)
+}
+
+fn spec_to_linker_header(spec: &Spec) -> [i64; 16] {
+    let mut hdr = [0i64; 16];
+    hdr[4] = pack_cap_flags(&spec.capabilities);
+    hdr[5] = spec
+        .budget
+        .max_wasm_bytes
+        .map_or(-1, |v| i64::try_from(v).unwrap_or(i64::MAX));
+    hdr[6] = spec.budget.max_arena_bytes.map_or(-1, i64::from);
+    hdr[7] = spec
+        .budget
+        .max_fuel
+        .map_or(-1, |v| i64::try_from(v).unwrap_or(i64::MAX));
+    hdr
+}
+
+/// Applies an ancestor policy ceiling onto `child` using `compiler/bootstrap/plate_linker.wasm`,
+/// returning the tightened effective [`Spec`] and any monotonic policy violation failures.
 #[must_use]
 pub fn apply_policy_ceiling(
     policy: &Spec,
@@ -19,103 +83,61 @@ pub fn apply_policy_ceiling(
     let mut violations = Vec::new();
     let mut effective = child.clone();
 
-    enforce_cap_ceiling(
-        &policy.capabilities,
-        policy_label,
-        &child.capabilities,
-        &mut effective.capabilities,
-        &mut violations,
-    );
-    enforce_budget_ceiling(
-        &policy.budget,
-        policy_label,
-        &child.budget,
-        &mut effective.budget,
-        &mut violations,
-    );
+    let policy_hdr = spec_to_linker_header(policy);
+    let child_hdr = spec_to_linker_header(child);
+    let res = match apply_policy_ceiling_self_hosted(&policy_hdr, &child_hdr) {
+        Ok(r) => r,
+        Err(e) => {
+            violations.push(policy_failure(format!(
+                "self-hosted plate_linker.wasm failed: {e}"
+            )));
+            return (effective, violations);
+        }
+    };
 
-    (effective, violations)
-}
-
-fn enforce_cap_ceiling(
-    policy: &CapabilityPolicy,
-    policy_label: &str,
-    child: &CapabilityPolicy,
-    effective: &mut CapabilityPolicy,
-    violations: &mut Vec<VerifyFailure>,
-) {
-    for eff in &child.allow {
-        if policy.deny.contains(eff) {
+    for eff in mask_to_effects(res.offending_cap_mask) {
+        if policy.capabilities.deny.contains(&eff) {
             violations.push(policy_failure(format!(
                 "spec allows capability '{eff}' which is denied by ancestor policy '{policy_label}'"
             )));
-        } else if policy.has_allowlist && !policy.allow.contains(eff) {
+        } else {
             violations.push(policy_failure(format!(
                 "spec allows capability '{eff}' which exceeds allowlist of ancestor policy '{policy_label}'"
             )));
         }
     }
-
-    effective.deny.extend(policy.deny.iter().copied());
-    if policy.has_allowlist {
-        if effective.has_allowlist {
-            effective.allow.retain(|e| policy.allow.contains(e));
-        } else {
-            effective.has_allowlist = true;
-            effective.allow.clone_from(&policy.allow);
-        }
-    }
-    effective.allow.retain(|e| !effective.deny.contains(e));
-}
-
-fn enforce_budget_ceiling(
-    policy: &Budget,
-    policy_label: &str,
-    child: &Budget,
-    effective: &mut Budget,
-    violations: &mut Vec<VerifyFailure>,
-) {
-    effective.max_wasm_bytes = clamp_budget(
-        "max_wasm_bytes",
-        policy.max_wasm_bytes,
-        child.max_wasm_bytes,
-        policy_label,
-        violations,
-    );
-    effective.max_arena_bytes = clamp_budget(
-        "max_arena_bytes",
-        policy.max_arena_bytes,
-        child.max_arena_bytes,
-        policy_label,
-        violations,
-    );
-    effective.max_fuel = clamp_budget(
-        "max_fuel",
-        policy.max_fuel,
-        child.max_fuel,
-        policy_label,
-        violations,
-    );
-}
-
-fn clamp_budget<T: Copy + Ord + std::fmt::Display>(
-    field: &str,
-    policy_max: Option<T>,
-    child_max: Option<T>,
-    policy_label: &str,
-    violations: &mut Vec<VerifyFailure>,
-) -> Option<T> {
-    let Some(p_max) = policy_max else {
-        return child_max;
-    };
-    if let Some(c_max) = child_max
-        && c_max > p_max
+    if (res.offending_budget_mask & 1) != 0
+        && let (Some(c_max), Some(p_max)) =
+            (child.budget.max_wasm_bytes, policy.budget.max_wasm_bytes)
     {
         violations.push(policy_failure(format!(
-            "spec {field} ({c_max}) exceeds ancestor policy '{policy_label}' ceiling ({p_max})"
+            "spec max_wasm_bytes ({c_max}) exceeds ancestor policy '{policy_label}' ceiling ({p_max})"
         )));
     }
-    Some(child_max.map_or(p_max, |c| c.min(p_max)))
+    if (res.offending_budget_mask & 2) != 0
+        && let (Some(c_max), Some(p_max)) =
+            (child.budget.max_arena_bytes, policy.budget.max_arena_bytes)
+    {
+        violations.push(policy_failure(format!(
+            "spec max_arena_bytes ({c_max}) exceeds ancestor policy '{policy_label}' ceiling ({p_max})"
+        )));
+    }
+    if (res.offending_budget_mask & 4) != 0
+        && let (Some(c_max), Some(p_max)) = (child.budget.max_fuel, policy.budget.max_fuel)
+    {
+        violations.push(policy_failure(format!(
+            "spec max_fuel ({c_max}) exceeds ancestor policy '{policy_label}' ceiling ({p_max})"
+        )));
+    }
+
+    effective.capabilities.has_allowlist = res.effective_has_allowlist;
+    effective.capabilities.allow = mask_to_effects(res.effective_allow_mask);
+    effective.capabilities.deny = mask_to_effects(res.effective_deny_mask);
+    effective.budget.max_wasm_bytes = res.effective_max_wasm_bytes;
+    effective.budget.max_arena_bytes = res.effective_max_arena_bytes;
+    effective.budget.max_fuel = res.effective_max_fuel;
+
+    (effective, violations)
 }
 
 fn policy_failure(message: String) -> VerifyFailure {

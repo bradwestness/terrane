@@ -3,13 +3,17 @@
 use crate::ast::{ExportSpec, Spec};
 use crate::eval::subst_vars;
 use crate::linker::resolve_and_link;
+use crate::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::scenarios::run_all_scenarios;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use terrane_ir::Module;
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle_subset};
-use terrane_wasm::{check_module_self_hosted, emit_wasm_with_exports, generate_vcs_for_module};
+use terrane_wasm::{
+    check_module_caps_self_hosted, check_module_self_hosted, emit_wasm_with_exports,
+    generate_vcs_for_module,
+};
 
 /// Configuration for running [`verify_module_against_spec`].
 #[derive(Debug, Clone)]
@@ -282,27 +286,39 @@ fn check_capabilities(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFai
         }
     }
 
+    let cap_flags = pack_cap_flags(&spec.capabilities);
     for func in &module.functions {
-        for eff in &func.effects {
-            if spec.capabilities.deny.contains(eff) {
-                failures.push(VerifyFailure {
-                    stage: "capabilities".to_owned(),
-                    message: format!(
-                        "function '{}' uses capability '{eff}' which is explicitly denied by spec",
-                        func.name
-                    ),
-                    witness: None,
-                });
-            } else if spec.capabilities.has_allowlist && !spec.capabilities.allow.contains(eff) {
-                failures.push(VerifyFailure {
-                    stage: "capabilities".to_owned(),
-                    message: format!(
-                        "function '{}' uses capability '{eff}' which is outside spec allowlist",
-                        func.name
-                    ),
-                    witness: None,
-                });
+        let fn_mask = effects_to_mask(&func.effects);
+        if fn_mask == 0 {
+            continue;
+        }
+        match check_module_caps_self_hosted(cap_flags, fn_mask) {
+            Ok(0) => {}
+            Ok(bad_mask) => {
+                for eff in mask_to_effects(bad_mask) {
+                    let msg = if spec.capabilities.deny.contains(&eff) {
+                        format!(
+                            "function '{}' uses capability '{eff}' which is explicitly denied by spec",
+                            func.name
+                        )
+                    } else {
+                        format!(
+                            "function '{}' uses capability '{eff}' which is outside spec allowlist",
+                            func.name
+                        )
+                    };
+                    failures.push(VerifyFailure {
+                        stage: "capabilities".to_owned(),
+                        message: msg,
+                        witness: None,
+                    });
+                }
             }
+            Err(e) => failures.push(VerifyFailure {
+                stage: "capabilities".to_owned(),
+                message: format!("self-hosted plate_linker.wasm cap check failed: {e}"),
+                witness: None,
+            }),
         }
     }
 }

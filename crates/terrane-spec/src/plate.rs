@@ -6,15 +6,18 @@
 
 use crate::ast::{Budget, CapabilityPolicy, Spec};
 use crate::markdown::is_valid_namespace;
-use crate::markdown_helpers::{apply_limit_bullet, apply_permission_bullet, md_err};
+use crate::markdown_helpers::md_err;
 use crate::parse_spec;
 use crate::parser::SpecParseError;
-use crate::policy::{POLICY_FILENAME, apply_policy_ceiling};
+use crate::policy::{
+    POLICY_FILENAME, apply_policy_ceiling, effects_to_mask, mask_to_effects, pack_cap_flags,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_ir::{Module, format_module, parse_module};
+use terrane_ir::{Module, format_module};
+use terrane_wasm::{check_module_caps_self_hosted, parse_markdown_spec_self_hosted, parse_module};
 
 /// Convention filename for a plate or meta-plate manifest inside a specs directory.
 pub const PLATE_FILENAME: &str = "_plate.trn.md";
@@ -108,106 +111,47 @@ impl ResolvedPlate {
     }
 }
 
-/// Parses a `_plate.trn.md` manifest file.
+/// Parses a `_plate.trn.md` manifest file using Terrane's self-hosted `spec_parser.wasm`.
 pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError> {
-    #[derive(Clone, Copy)]
-    enum Sec {
-        Preamble,
-        Permissions,
-        Limits,
-        Includes,
+    let parsed = parse_markdown_spec_self_hosted(input)
+        .map_err(|e| md_err(1, format!("self-hosted spec_parser.wasm failed: {e}")))?
+        .map_err(|e| {
+            md_err(
+                e.line.max(1),
+                format!("plate manifest parse error (code {})", e.code),
+            )
+        })?;
+    if !is_valid_namespace(&parsed.name) {
+        return Err(md_err(
+            1,
+            format!("invalid plate namespace '{}'", parsed.name),
+        ));
     }
-
-    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-    let mut name: Option<String> = None;
-    let mut capabilities = CapabilityPolicy::default();
-    let mut has_only = false;
-    let mut budget = Budget::default();
-    let mut seen_limits = BTreeSet::new();
     let mut includes = Vec::new();
     let mut seen_includes = BTreeSet::new();
-    let mut sec = Sec::Preamble;
-    let mut in_fence = false;
-
-    for (idx, raw) in input.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = raw.trim();
-        if line.starts_with("```") {
-            in_fence = !in_fence;
-            continue;
+    for sub in parsed.includes {
+        if !is_valid_namespace(&sub) {
+            return Err(md_err(
+                1,
+                format!("invalid included sub-plate namespace '{sub}'"),
+            ));
         }
-        if in_fence || line.is_empty() {
-            continue;
-        }
-        if let Some(h1) = line.strip_prefix("# ") {
-            if name.is_some() {
-                return Err(md_err(line_no, "duplicate '# <plate>' heading"));
-            }
-            let n = h1.trim().trim_matches('`');
-            if !is_valid_namespace(n) {
-                return Err(md_err(line_no, format!("invalid plate namespace '{n}'")));
-            }
-            name = Some(n.to_owned());
-            sec = Sec::Preamble;
-            continue;
-        }
-        if let Some(h2) = line.strip_prefix("## ") {
-            let h = h2.trim();
-            sec = if h.eq_ignore_ascii_case("permissions") || h.eq_ignore_ascii_case("capabilities")
-            {
-                Sec::Permissions
-            } else if h.eq_ignore_ascii_case("limits") || h.eq_ignore_ascii_case("budget") {
-                Sec::Limits
-            } else if h.eq_ignore_ascii_case("includes")
-                || h.eq_ignore_ascii_case("bundles")
-                || h.eq_ignore_ascii_case("plates")
-            {
-                Sec::Includes
-            } else {
-                return Err(md_err(
-                    line_no,
-                    format!(
-                        "unknown section '## {h}' in _plate.trn.md; expected Permissions/Limits/Includes"
-                    ),
-                ));
-            };
-            continue;
-        }
-        let Some(bullet) = line
-            .strip_prefix("- ")
-            .or_else(|| line.strip_prefix("* "))
-            .map(str::trim)
-        else {
-            continue;
-        };
-        match sec {
-            Sec::Preamble => {}
-            Sec::Permissions => {
-                apply_permission_bullet(bullet, line_no, &mut capabilities, &mut has_only)?;
-            }
-            Sec::Limits => {
-                apply_limit_bullet(bullet, line_no, &mut budget, &mut seen_limits)?;
-            }
-            Sec::Includes => {
-                let sub = bullet.trim_matches('`').trim();
-                if !is_valid_namespace(sub) {
-                    return Err(md_err(
-                        line_no,
-                        format!("invalid included sub-plate namespace '{sub}'"),
-                    ));
-                }
-                if seen_includes.insert(sub.to_owned()) {
-                    includes.push(sub.to_owned());
-                }
-            }
+        if seen_includes.insert(sub.clone()) {
+            includes.push(sub);
         }
     }
-
-    let plate_name = name.ok_or_else(|| md_err(1, "missing '# <plate>' heading"))?;
     Ok(PlateManifest {
-        name: plate_name,
-        capabilities,
-        budget,
+        name: parsed.name,
+        capabilities: CapabilityPolicy {
+            has_allowlist: parsed.has_allowlist,
+            allow: mask_to_effects(parsed.allow_mask),
+            deny: mask_to_effects(parsed.deny_mask),
+        },
+        budget: Budget {
+            max_wasm_bytes: parsed.max_wasm_bytes,
+            max_arena_bytes: parsed.max_arena_bytes,
+            max_fuel: parsed.max_fuel,
+        },
         includes,
     })
 }
@@ -432,16 +376,19 @@ fn enforce_plate_ceiling(
     ceiling: &CapabilityPolicy,
     member: &PlateMember,
 ) -> Result<(), String> {
+    let cap_flags = pack_cap_flags(ceiling);
     for func in &member.module.functions {
-        for &eff in &func.effects {
-            if ceiling.deny.contains(&eff)
-                || (ceiling.has_allowlist && !ceiling.allow.contains(&eff))
-            {
-                return Err(format!(
-                    "plate '{plate_name}' ceiling denies capability '{eff}' used by '{}::{}'",
-                    member.namespace, func.name
-                ));
-            }
+        let fn_mask = effects_to_mask(&func.effects);
+        if fn_mask == 0 {
+            continue;
+        }
+        let bad = check_module_caps_self_hosted(cap_flags, fn_mask)
+            .map_err(|e| format!("self-hosted plate_linker.wasm cap check failed: {e}"))?;
+        if let Some(eff) = mask_to_effects(bad).into_iter().next() {
+            return Err(format!(
+                "plate '{plate_name}' ceiling denies capability '{eff}' used by '{}::{}'",
+                member.namespace, func.name
+            ));
         }
     }
     Ok(())

@@ -7,10 +7,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_ir::parse_module;
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_wasm::{
-    RuntimeError, SelfHostPipeline, emit_module_with_wasm, emit_wasm,
+    RuntimeError, SelfHostPipeline, emit_module_with_wasm, emit_wasm, parse_module,
     verify_with_self_hosted_pipeline,
 };
 

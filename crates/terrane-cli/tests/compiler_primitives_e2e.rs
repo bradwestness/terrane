@@ -3,12 +3,11 @@
 
 use std::fs;
 use std::path::PathBuf;
-use terrane_ir::parse_module;
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
     OutputKind, RunConfig, check_module_self_hosted, emit_wasm, generate_vcs_for_module,
-    run_wasm_with_bytes,
+    parse_module, run_wasm_with_bytes,
 };
 
 fn repo_file(rel: &str) -> PathBuf {

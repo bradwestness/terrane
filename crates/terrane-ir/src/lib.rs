@@ -16,5 +16,5 @@ pub use ast::{
     MatchPattern, Module, Param, ParamMode, Span, Stmt, StructDef, Type, UnOp, VariantDef,
 };
 pub use graph::{GraphNode, GraphSnapshot, GraphStore, NodeHash, PatchSummary};
-pub use parser::{ParseError, parse_function, parse_module};
+pub use parser::{ParseError, parse_function_from_sexprs, parse_module_from_sexprs};
 pub use printer::{format_expr, format_function, format_module};

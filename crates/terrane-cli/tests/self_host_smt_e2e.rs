@@ -7,10 +7,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_ir::parse_module;
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
-use terrane_wasm::{emit_wasm, generate_vcs_for_source, generate_vcs_with_wasm, precompile_aot};
+use terrane_wasm::{
+    emit_wasm, generate_vcs_for_source, generate_vcs_with_wasm, parse_module, precompile_aot,
+};
 
 fn repo_file(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -2,8 +2,7 @@
 //! self-hosted `compiler/bootstrap/ir_checker.wasm` (types, linear ownership, aliasing,
 //! structs, exhaustive enums, module consts, structured async, capabilities, and holes).
 
-use terrane_ir::parse_module;
-use terrane_wasm::check_module_self_hosted;
+use terrane_wasm::{check_module_self_hosted, parse_module};
 
 #[test]
 fn rejects_missing_capability_effect() {

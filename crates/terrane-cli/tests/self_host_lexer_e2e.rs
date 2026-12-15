@@ -1,17 +1,16 @@
-//! Stage 1A self-hosting parity test: proves `compiler/sexpr_lexer.trn` with Z3,
+//! Self-hosted lexer verification test: proves `compiler/sexpr_lexer.trn` with Z3,
 //! verifies it against `specs/compiler/sexpr_lexer.trn.md`, compiles it to `.wasm` and Cranelift AOT,
-//! and verifies 100% token-for-token parity with Stage-0 Rust on every `.trn` file in the repo
-//! (including lexing its own source code!).
+//! and verifies deterministic lexing, spans, comments, string escapes, and bootstrap parity
+//! across the repository corpus (including lexing its own source code!).
 
 use std::fs;
 use std::path::PathBuf;
-use terrane_ir::parse_module;
-use terrane_ir::sexpr::{RawToken, tokenize_stage0};
+use terrane_ir::Span;
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
-    LexTokenKind, check_module_self_hosted, emit_wasm, generate_vcs_for_module, lex_with_wasm,
-    precompile_aot,
+    BOOTSTRAP_LEXER_WASM, LexTokenKind, check_module_self_hosted, emit_wasm,
+    generate_vcs_for_module, lex_with_wasm, parse_module, precompile_aot,
 };
 
 fn repo_file(rel: &str) -> PathBuf {
@@ -21,7 +20,7 @@ fn repo_file(rel: &str) -> PathBuf {
 }
 
 #[test]
-fn self_hosted_lexer_proves_and_matches_stage0_on_every_trn_including_itself() {
+fn self_hosted_lexer_proves_and_lexes_every_trn_including_itself() {
     let lexer_src = fs::read_to_string(repo_file("compiler/sexpr_lexer.trn")).expect("read lexer");
     let spec_src =
         fs::read_to_string(repo_file("specs/compiler/sexpr_lexer.trn.md")).expect("read spec");
@@ -43,7 +42,18 @@ fn self_hosted_lexer_proves_and_matches_stage0_on_every_trn_including_itself() {
     let aot = precompile_aot(&lexer_wasm).expect("precompile lexer aot");
     assert!(aot.len() > 64);
 
-    // Run our Terrane-compiled Wasm lexer on EVERY .trn file in the repo, including itself!
+    // Exact token + span check on comments, strings, escapes, and nested lists.
+    let sample = "; header\n(fn hi \"a\\nb\") ; tail\n";
+    let lexed = lex_with_wasm(&lexer_wasm, sample).expect("lex sample");
+    assert_eq!(lexed.tokens.len(), 5);
+    assert_eq!(lexed.tokens[0].kind, LexTokenKind::LParen);
+    assert_eq!(lexed.tokens[0].span, Span { line: 2, col: 1 });
+    assert_eq!(lexed.tokens[1].text, "fn");
+    assert_eq!(lexed.tokens[2].text, "hi");
+    assert_eq!(lexed.tokens[3].text, "\"a\\nb\"");
+    assert_eq!(lexed.tokens[4].kind, LexTokenKind::RParen);
+
+    // Freshly compiled lexer matches embedded fixed-point bootstrap seed token-for-token on corpus.
     for rel in [
         "examples/ring_math.trn",
         "examples/arena_sum.trn",
@@ -54,33 +64,9 @@ fn self_hosted_lexer_proves_and_matches_stage0_on_every_trn_including_itself() {
         "compiler/sexpr_lexer.trn",
     ] {
         let src = fs::read_to_string(repo_file(rel)).expect("read sample");
-        let rust_tokens = tokenize_stage0(&src);
-        let wasm_out = lex_with_wasm(&lexer_wasm, &src).expect("run self-hosted lexer");
-
-        assert_eq!(
-            wasm_out.tokens.len(),
-            rust_tokens.len(),
-            "token count mismatch on {rel}"
-        );
-
-        for (idx, (wt, rt)) in wasm_out.tokens.iter().zip(rust_tokens.iter()).enumerate() {
-            match rt {
-                RawToken::LParen(span) => {
-                    assert_eq!(wt.kind, LexTokenKind::LParen, "{rel} token #{idx}");
-                    assert_eq!(wt.text, "(", "{rel} token #{idx}");
-                    assert_eq!(wt.span, *span, "{rel} token #{idx} span");
-                }
-                RawToken::RParen(span) => {
-                    assert_eq!(wt.kind, LexTokenKind::RParen, "{rel} token #{idx}");
-                    assert_eq!(wt.text, ")", "{rel} token #{idx}");
-                    assert_eq!(wt.span, *span, "{rel} token #{idx} span");
-                }
-                RawToken::Atom(text, span) => {
-                    assert_eq!(wt.kind, LexTokenKind::Atom, "{rel} token #{idx}");
-                    assert_eq!(&wt.text, text, "{rel} token #{idx} text");
-                    assert_eq!(wt.span, *span, "{rel} token #{idx} span");
-                }
-            }
-        }
+        let fresh = lex_with_wasm(&lexer_wasm, &src).expect("run freshly compiled lexer");
+        let seed = lex_with_wasm(BOOTSTRAP_LEXER_WASM, &src).expect("run seed lexer");
+        assert!(!fresh.tokens.is_empty(), "empty tokens on {rel}");
+        assert_eq!(fresh.tokens, seed.tokens, "seed parity mismatch on {rel}");
     }
 }
