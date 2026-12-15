@@ -1,38 +1,50 @@
-//! Executable Markdown (`.trn.md`) specification parser.
+//! Single-pass Executable Markdown (`.trn.md`) specification hydrator.
 //!
-//! Structural parsing (title, docstrings, `## Permissions`, `## Limits`, `## Dependencies`,
-//! exported function signatures, and fence/section validation) runs in Terrane's self-hosted
-//! `compiler/bootstrap/spec_parser.wasm`; this module hydrates inline contract expressions,
-//! typed scenario tables, `### Case` fixtures, Mermaid diagrams, `### Simulate`, and `### Fuzz`.
+//! All structural Markdown scanning (headings, fences, permissions, limits, dependencies,
+//! constants, contracts, example tables, `Case` bullets/fences, Mermaid `stateDiagram-v2` /
+//! `flowchart` / `sequenceDiagram`, `Simulate`, `Fuzz`, and `Property`) runs exclusively in
+//! Terrane's self-hosted `compiler/bootstrap/spec_parser.wasm`. This module hydrates the
+//! emitted flat record stream into the canonical [`Spec`] AST.
 
 use crate::ast::{
     Budget, CapabilityPolicy, DepSpec, ExportSpec, ParamSpec, Scenario, Spec, TopologyDiagram,
     TopologyEdge,
 };
-use crate::markdown_cases::{CaseBuilder, parse_const_bullet, resolve_spec_constants};
+use crate::markdown_cases::{CaseBuilder, parse_const_entry, resolve_spec_constants};
 use crate::markdown_helpers::{md_err, parse_contract_bullet, parse_md_type};
 use crate::markdown_mermaid::{StateMachineBuilder, hydrate_sequences};
-use crate::markdown_scenarios::{is_table_separator, parse_table_header, parse_table_row};
-use crate::markdown_state::{
-    ExportSub, Section, is_sequence_heading, looks_like_export_sub, strip_bullet,
-};
+use crate::markdown_scenarios::{TableSchema, parse_table_header, parse_table_row};
 use crate::parser::SpecParseError;
 use crate::policy::mask_to_effects;
-use crate::property_parse::{parse_property_bullet, parse_property_heading};
-use crate::simulate::{parse_simulate_bullet, parse_simulate_heading};
+use crate::property_parse::{PropertyHeader, parse_property_bullet, parse_property_heading};
+use crate::simulate::{SimulateHeader, parse_simulate_bullet, parse_simulate_heading};
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_wasm::{
-    SelfHostSpecExport, SelfHostSpecOutput, TypedVal, parse_markdown_spec_self_hosted,
+    SelfHostSpecOutput, SelfHostSpecRecord, TypedVal, parse_markdown_spec_self_hosted,
 };
 
-struct MdParser<'a> {
+enum PendingBlock {
+    None,
+    Case {
+        exp_idx: usize,
+        builder: Box<CaseBuilder>,
+    },
+    StateMachine {
+        exp_idx: usize,
+        builder: Box<StateMachineBuilder>,
+    },
+}
+
+struct Hydrator<'a> {
+    parsed: &'a SelfHostSpecOutput,
     constants: BTreeMap<String, TypedVal>,
     exports: Vec<ExportSpec>,
-    parsed_exports: &'a [SelfHostSpecExport],
-    next_export: usize,
     scenarios: Vec<Scenario>,
     saw_topology: bool,
-    section: Section,
+    active_table: Option<(usize, TableSchema)>,
+    active_sim: Option<(usize, SimulateHeader)>,
+    active_fuzz: Option<(usize, PropertyHeader)>,
+    pending: PendingBlock,
 }
 
 /// Parses an Executable Markdown (`.trn.md`) specification into a [`Spec`].
@@ -43,42 +55,32 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         .map_err(|e| md_err(e.line.max(1), e.describe()))?;
 
     let (deps, exports) = hydrate_header(&parsed)?;
-    let mut parser = MdParser {
+    let mut h = Hydrator {
+        parsed: &parsed,
         constants: BTreeMap::new(),
         exports,
-        parsed_exports: &parsed.exports,
-        next_export: 0,
         scenarios: Vec::new(),
         saw_topology: false,
-        section: Section::Preamble,
+        active_table: None,
+        active_sim: None,
+        active_fuzz: None,
+        pending: PendingBlock::None,
     };
 
-    let mut fence_start_line: Option<usize> = None;
-    for (zero_idx, raw_line) in input.lines().enumerate() {
-        let line_no = zero_idx + 1;
-        let line = raw_line.trim();
-        if line.starts_with("```") {
-            if fence_start_line.is_some() {
-                fence_start_line = None;
-                parser.section.close_fence(line_no)?;
-            } else {
-                fence_start_line = Some(line_no);
-                parser.section.open_fence();
-            }
-            continue;
-        }
-        if fence_start_line.is_some() {
-            parser.section.push_fence_line(raw_line);
-            continue;
-        }
-        if line.is_empty() {
-            continue;
-        }
-        parser.process_line(line, line_no)?;
+    for rec in &parsed.records {
+        h.apply_record(rec)?;
     }
+    h.flush_pending()?;
 
-    parser.flush_active_case()?;
-    if parser.saw_topology || !parsed.topology_edges.is_empty() {
+    let Hydrator {
+        constants,
+        mut exports,
+        mut scenarios,
+        saw_topology,
+        ..
+    } = h;
+
+    if saw_topology || !parsed.topology_edges.is_empty() {
         let edges = parsed
             .topology_edges
             .iter()
@@ -88,20 +90,10 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
                 allow: e.allow_mask.map(mask_to_effects),
             })
             .collect();
-        parser
-            .scenarios
-            .push(Scenario::Topology(TopologyDiagram { edges }));
+        scenarios.push(Scenario::Topology(TopologyDiagram { edges }));
     }
-    hydrate_sequences(
-        &parsed.sequence_scenarios,
-        &parser.constants,
-        &mut parser.scenarios,
-    )?;
-    resolve_spec_constants(
-        &parser.constants,
-        &mut parser.exports,
-        &mut parser.scenarios,
-    );
+    hydrate_sequences(&parsed.sequence_scenarios, &constants, &mut scenarios)?;
+    resolve_spec_constants(&constants, &mut exports, &mut scenarios);
 
     Ok(Spec {
         name: parsed.name,
@@ -113,16 +105,189 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
             deny: mask_to_effects(parsed.deny_mask),
         },
         deps,
-        constants: parser.constants,
-        exports: parser.exports,
+        constants,
+        exports,
         budget: Budget {
             max_wasm_bytes: parsed.max_wasm_bytes,
             max_arena_bytes: parsed.max_arena_bytes,
             max_fuel: parsed.max_fuel,
             smt_mode: parsed.smt_mode_explicit.then_some(parsed.smt_mode),
         },
-        scenarios: parser.scenarios,
+        scenarios,
     })
+}
+
+impl Hydrator<'_> {
+    fn flush_pending(&mut self) -> Result<(), SpecParseError> {
+        match std::mem::replace(&mut self.pending, PendingBlock::None) {
+            PendingBlock::None => Ok(()),
+            PendingBlock::Case { exp_idx, builder } => {
+                self.scenarios
+                    .push(Scenario::TypedCall(builder.finish(&self.exports[exp_idx])?));
+                Ok(())
+            }
+            PendingBlock::StateMachine { exp_idx, builder } => {
+                self.scenarios.push(Scenario::StateMachine(
+                    builder.finish(&self.exports[exp_idx], &self.parsed.exports[exp_idx])?,
+                ));
+                Ok(())
+            }
+        }
+    }
+
+    fn apply_record(&mut self, rec: &SelfHostSpecRecord) -> Result<(), SpecParseError> {
+        match rec {
+            SelfHostSpecRecord::CaseBullet {
+                exp_idx,
+                bullet,
+                line,
+            } => {
+                if let PendingBlock::Case { builder, .. } = &mut self.pending {
+                    builder.handle_bullet(
+                        bullet,
+                        *line,
+                        &self.exports[*exp_idx],
+                        &self.constants,
+                    )?;
+                }
+                return Ok(());
+            }
+            SelfHostSpecRecord::CaseFence { raw_body, line, .. } => {
+                if let PendingBlock::Case { builder, .. } = &mut self.pending {
+                    builder.apply_fence(raw_body, *line)?;
+                }
+                return Ok(());
+            }
+            SelfHostSpecRecord::StateMachineBullet { bullet, line, .. } => {
+                if let PendingBlock::StateMachine { builder, .. } = &mut self.pending {
+                    builder.handle_bullet(bullet, *line)?;
+                }
+                return Ok(());
+            }
+            SelfHostSpecRecord::StateMachineFence { .. } => {
+                if let PendingBlock::StateMachine { builder, .. } = &mut self.pending {
+                    builder.mark_diagram();
+                }
+                return Ok(());
+            }
+            _ => self.flush_pending()?,
+        }
+        self.apply_top_record(rec)
+    }
+
+    fn apply_top_record(&mut self, rec: &SelfHostSpecRecord) -> Result<(), SpecParseError> {
+        match rec {
+            SelfHostSpecRecord::Const { name, value, line } => {
+                parse_const_entry(name, value, *line, &mut self.constants)
+            }
+            SelfHostSpecRecord::Contract {
+                exp_idx,
+                bullet,
+                line,
+            } => parse_contract_bullet(bullet, *line, &mut self.exports[*exp_idx]),
+            SelfHostSpecRecord::ExampleHeader { exp_idx, row, line } => {
+                let schema = parse_table_header(row, *line, &self.exports[*exp_idx])?;
+                self.active_table = Some((*exp_idx, schema));
+                Ok(())
+            }
+            SelfHostSpecRecord::ExampleRow { exp_idx, row, line } => {
+                if let Some((tbl_exp, schema)) = &self.active_table
+                    && *tbl_exp == *exp_idx
+                {
+                    let sc = parse_table_row(
+                        row,
+                        *line,
+                        &self.exports[*exp_idx],
+                        schema,
+                        &self.constants,
+                    )?;
+                    self.scenarios.push(sc);
+                }
+                Ok(())
+            }
+            SelfHostSpecRecord::TopologyStart => {
+                self.saw_topology = true;
+                Ok(())
+            }
+            _ => self.apply_scenario_record(rec),
+        }
+    }
+
+    fn apply_scenario_record(&mut self, rec: &SelfHostSpecRecord) -> Result<(), SpecParseError> {
+        match rec {
+            SelfHostSpecRecord::CaseStart {
+                exp_idx,
+                label,
+                line,
+            } => {
+                let param_count = self.exports[*exp_idx].params.len();
+                self.pending = PendingBlock::Case {
+                    exp_idx: *exp_idx,
+                    builder: Box::new(CaseBuilder::from_label(label.clone(), *line, param_count)),
+                };
+                Ok(())
+            }
+            SelfHostSpecRecord::StateMachineStart { exp_idx, line } => {
+                self.pending = PendingBlock::StateMachine {
+                    exp_idx: *exp_idx,
+                    builder: Box::new(StateMachineBuilder::new(*line)),
+                };
+                Ok(())
+            }
+            SelfHostSpecRecord::SimulateHeader {
+                exp_idx,
+                heading,
+                line,
+            } => {
+                let hdr = parse_simulate_heading(heading, *line, &self.constants)?;
+                self.active_sim = Some((*exp_idx, hdr));
+                Ok(())
+            }
+            SelfHostSpecRecord::SimulateBullet {
+                exp_idx,
+                bullet,
+                line,
+            } => {
+                if let Some((sim_exp, hdr)) = self.active_sim
+                    && sim_exp == *exp_idx
+                {
+                    let sim = parse_simulate_bullet(
+                        bullet,
+                        *line,
+                        hdr,
+                        &self.exports[*exp_idx],
+                        &self.constants,
+                    )?;
+                    self.scenarios.push(Scenario::Simulate(sim));
+                }
+                Ok(())
+            }
+            SelfHostSpecRecord::FuzzHeader {
+                exp_idx,
+                heading,
+                line,
+            } => {
+                let hdr = parse_property_heading(heading, *line, &self.constants)?;
+                self.active_fuzz = Some((*exp_idx, hdr));
+                Ok(())
+            }
+            SelfHostSpecRecord::FuzzBullet {
+                exp_idx,
+                bullet,
+                line,
+            } => {
+                if let Some((f_exp, hdr)) = &self.active_fuzz
+                    && *f_exp == *exp_idx
+                {
+                    let sc =
+                        parse_property_bullet(bullet, *line, hdr, &self.exports[*exp_idx].name)?;
+                    self.scenarios.push(sc);
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 fn hydrate_header(
@@ -188,262 +353,6 @@ fn hydrate_header(
         });
     }
     Ok((deps, exports))
-}
-
-impl MdParser<'_> {
-    fn flush_active_case(&mut self) -> Result<(), SpecParseError> {
-        let prev = std::mem::replace(&mut self.section, Section::Preamble);
-        self.section =
-            prev.flush_pending(&self.exports, self.parsed_exports, &mut self.scenarios)?;
-        Ok(())
-    }
-
-    fn process_line(&mut self, line: &str, line_no: usize) -> Result<(), SpecParseError> {
-        if line.starts_with("# ") {
-            self.flush_active_case()?;
-            self.section = Section::Preamble;
-            return Ok(());
-        }
-        if let Some(h2) = line.strip_prefix("## ") {
-            self.flush_active_case()?;
-            return self.handle_h2(h2.trim(), line_no);
-        }
-        if let Some(h3) = line.strip_prefix("### ") {
-            self.flush_active_case()?;
-            return self.handle_h3(h3.trim(), line_no);
-        }
-        if let Some(h4) = line.strip_prefix("#### ") {
-            self.flush_active_case()?;
-            return self.handle_h4(h4.trim(), line_no);
-        }
-        self.handle_body_line(line, line_no)
-    }
-
-    fn handle_h2(&mut self, heading: &str, line_no: usize) -> Result<(), SpecParseError> {
-        if heading.eq_ignore_ascii_case("permissions")
-            || heading.eq_ignore_ascii_case("capabilities")
-        {
-            self.section = Section::Permissions;
-        } else if heading.eq_ignore_ascii_case("dependencies")
-            || heading.eq_ignore_ascii_case("plates")
-        {
-            self.section = Section::Dependencies;
-        } else if heading.eq_ignore_ascii_case("constants")
-            || heading.eq_ignore_ascii_case("consts")
-        {
-            self.section = Section::Constants;
-        } else if heading.eq_ignore_ascii_case("limits")
-            || heading.eq_ignore_ascii_case("budget")
-            || heading.eq_ignore_ascii_case("budgets")
-        {
-            self.section = Section::Limits;
-        } else if heading.eq_ignore_ascii_case("functions")
-            || heading.eq_ignore_ascii_case("exports")
-        {
-            self.section = Section::Functions;
-        } else if heading.eq_ignore_ascii_case("topology") {
-            self.saw_topology = true;
-            self.section = Section::Topology;
-        } else if is_sequence_heading(heading) {
-            self.section = Section::Sequence;
-        } else {
-            self.open_export_section(line_no, false)?;
-        }
-        Ok(())
-    }
-
-    fn open_export_section(&mut self, line_no: usize, nested: bool) -> Result<(), SpecParseError> {
-        if self.next_export >= self.exports.len() {
-            return Err(md_err(line_no, "unexpected function heading"));
-        }
-        let idx = self.next_export;
-        self.next_export += 1;
-        self.section = Section::Export {
-            idx,
-            nested,
-            sub: ExportSub::Contracts,
-        };
-        Ok(())
-    }
-
-    fn handle_h3(&mut self, heading: &str, line_no: usize) -> Result<(), SpecParseError> {
-        match self.section {
-            Section::Functions | Section::Export { nested: true, .. } => {
-                if looks_like_export_sub(heading) {
-                    return Err(md_err(
-                        line_no,
-                        format!(
-                            "use '#### {heading}' for subsections inside '### fn(...)' under '## Functions'"
-                        ),
-                    ));
-                }
-                self.open_export_section(line_no, true)
-            }
-            Section::Export {
-                idx, nested: false, ..
-            } => self.enter_export_sub(idx, false, heading, line_no, "###"),
-            _ => Err(md_err(
-                line_no,
-                "'###' heading must appear inside '## Functions' or a function '## ...' section",
-            )),
-        }
-    }
-
-    fn handle_h4(&mut self, heading: &str, line_no: usize) -> Result<(), SpecParseError> {
-        match self.section {
-            Section::Export {
-                idx, nested: true, ..
-            } => self.enter_export_sub(idx, true, heading, line_no, "####"),
-            _ => Err(md_err(
-                line_no,
-                "'####' subsection must appear inside a '### fn(...)' section under '## Functions'",
-            )),
-        }
-    }
-
-    fn enter_export_sub(
-        &mut self,
-        idx: usize,
-        nested: bool,
-        heading: &str,
-        line_no: usize,
-        hashes: &str,
-    ) -> Result<(), SpecParseError> {
-        let sub = if heading.eq_ignore_ascii_case("contracts") {
-            ExportSub::Contracts
-        } else if heading.eq_ignore_ascii_case("examples") {
-            ExportSub::Examples {
-                schema: None,
-                sep_seen: false,
-            }
-        } else if heading.eq_ignore_ascii_case("case")
-            || heading.to_ascii_lowercase().starts_with("case:")
-            || heading.to_ascii_lowercase().starts_with("case ")
-        {
-            let param_count = self.exports[idx].params.len();
-            ExportSub::Case(Box::new(CaseBuilder::new(heading, line_no, param_count)))
-        } else if heading.eq_ignore_ascii_case("state machine")
-            || heading.eq_ignore_ascii_case("state diagram")
-            || heading.eq_ignore_ascii_case("fsm")
-        {
-            ExportSub::StateMachine(Box::new(StateMachineBuilder::new(line_no)))
-        } else if is_sequence_heading(heading) {
-            ExportSub::Sequence
-        } else if heading.to_ascii_lowercase().starts_with("simulate") {
-            ExportSub::Simulate(parse_simulate_heading(heading, line_no, &self.constants)?)
-        } else if heading.to_ascii_lowercase().starts_with("fuzz")
-            || heading.to_ascii_lowercase().starts_with("property")
-        {
-            ExportSub::Fuzz(parse_property_heading(heading, line_no, &self.constants)?)
-        } else {
-            return Err(md_err(
-                line_no,
-                format!(
-                    "unknown subsection '{hashes} {heading}'; expected '{hashes} Examples', '{hashes} Case', '{hashes} State Machine', '{hashes} Sequence', '{hashes} Simulate (...)', '{hashes} Fuzz (...)', or '{hashes} Property (...)'"
-                ),
-            ));
-        };
-        self.section = Section::Export { idx, nested, sub };
-        Ok(())
-    }
-
-    fn handle_body_line(&mut self, line: &str, line_no: usize) -> Result<(), SpecParseError> {
-        match &mut self.section {
-            Section::Preamble
-            | Section::Functions
-            | Section::Topology
-            | Section::Sequence
-            | Section::Permissions
-            | Section::Dependencies
-            | Section::Limits => Ok(()),
-            Section::Constants => {
-                if let Some(bullet) = strip_bullet(line) {
-                    parse_const_bullet(bullet, line_no, &mut self.constants)?;
-                }
-                Ok(())
-            }
-            Section::Export { .. } => self.handle_export_body_line(line, line_no),
-        }
-    }
-
-    fn handle_export_body_line(
-        &mut self,
-        line: &str,
-        line_no: usize,
-    ) -> Result<(), SpecParseError> {
-        let Section::Export { idx, sub, .. } = &mut self.section else {
-            return Ok(());
-        };
-        let exp = &mut self.exports[*idx];
-        match sub {
-            ExportSub::Contracts => {
-                if let Some(bullet) = strip_bullet(line) {
-                    parse_contract_bullet(bullet, line_no, exp)?;
-                }
-                Ok(())
-            }
-            ExportSub::Examples { schema, sep_seen } => {
-                if strip_bullet(line).is_some() {
-                    return Err(md_err(
-                        line_no,
-                        "unexpected bullet under '### Examples'; use a Markdown table '| col | returns |'",
-                    ));
-                }
-                if line.starts_with('|') {
-                    if let Some(tbl_schema) = schema.as_ref() {
-                        if *sep_seen {
-                            self.scenarios.push(parse_table_row(
-                                line,
-                                line_no,
-                                exp,
-                                tbl_schema,
-                                &self.constants,
-                            )?);
-                        } else {
-                            if !is_table_separator(line) {
-                                return Err(md_err(
-                                    line_no,
-                                    "expected Markdown table separator row (| --- | ... |)",
-                                ));
-                            }
-                            *sep_seen = true;
-                        }
-                    } else {
-                        *schema = Some(parse_table_header(line, line_no, exp)?);
-                    }
-                }
-                Ok(())
-            }
-            ExportSub::Case(cb) => {
-                if let Some(bullet) = strip_bullet(line) {
-                    cb.handle_bullet(bullet, line_no, exp, &self.constants)?;
-                }
-                Ok(())
-            }
-            ExportSub::StateMachine(sm) => {
-                if let Some(bullet) = strip_bullet(line) {
-                    sm.handle_bullet(bullet, line_no)?;
-                }
-                Ok(())
-            }
-            ExportSub::Sequence => Ok(()),
-            ExportSub::Simulate(sim_hdr) => {
-                if let Some(bullet) = strip_bullet(line) {
-                    let sim =
-                        parse_simulate_bullet(bullet, line_no, *sim_hdr, exp, &self.constants)?;
-                    self.scenarios.push(Scenario::Simulate(sim));
-                }
-                Ok(())
-            }
-            ExportSub::Fuzz(fuzz) => {
-                if let Some(bullet) = strip_bullet(line) {
-                    let sc = parse_property_bullet(bullet, line_no, fuzz, &exp.name)?;
-                    self.scenarios.push(sc);
-                }
-                Ok(())
-            }
-        }
-    }
 }
 
 pub(crate) fn is_valid_namespace(s: &str) -> bool {
