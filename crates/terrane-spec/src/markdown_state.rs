@@ -4,11 +4,9 @@ use crate::ast::{ExportSpec, Scenario};
 use crate::markdown_cases::CaseBuilder;
 use crate::markdown_mermaid::StateMachineBuilder;
 use crate::markdown_scenarios::{FuzzHeader, TableSchema};
-use crate::markdown_sequence::SequenceBuilder;
 use crate::parser::SpecParseError;
 use crate::simulate::SimulateHeader;
-use std::collections::BTreeMap;
-use terrane_wasm::{SelfHostSpecExport, TypedVal};
+use terrane_wasm::SelfHostSpecExport;
 
 #[derive(Debug, Clone)]
 pub(crate) enum Section {
@@ -19,7 +17,7 @@ pub(crate) enum Section {
     Limits,
     Functions,
     Topology,
-    Sequence(Box<SequenceBuilder>),
+    Sequence,
     Export {
         idx: usize,
         nested: bool,
@@ -36,55 +34,41 @@ pub(crate) enum ExportSub {
     },
     Case(Box<CaseBuilder>),
     StateMachine(Box<StateMachineBuilder>),
-    Sequence(Box<SequenceBuilder>),
+    Sequence,
     Simulate(SimulateHeader),
     Fuzz(FuzzHeader),
 }
 
 impl Section {
-    pub(crate) fn open_fence(&mut self, info: &str, line_no: usize) -> Result<(), SpecParseError> {
-        match self {
-            Self::Sequence(sb) => sb.open_fence(info, line_no)?,
-            Self::Export { sub, .. } => match sub {
+    pub(crate) fn open_fence(&mut self) {
+        if let Self::Export { sub, .. } = self {
+            match sub {
                 ExportSub::Case(cb) if cb.wants_fence() => cb.open_fence(),
                 ExportSub::StateMachine(sm) => sm.mark_diagram(),
-                ExportSub::Sequence(sb) => sb.open_fence(info, line_no)?,
                 _ => {}
-            },
-            _ => {}
+            }
         }
-        Ok(())
     }
 
     pub(crate) fn push_fence_line(&mut self, raw_line: &str) {
-        match self {
-            Self::Sequence(sb) if sb.is_capturing_fence() => sb.push_fence_line(raw_line),
-            Self::Export { sub, .. } => match sub {
-                ExportSub::Case(cb) if cb.is_capturing_fence() => cb.push_fence_line(raw_line),
-                ExportSub::Sequence(sb) if sb.is_capturing_fence() => sb.push_fence_line(raw_line),
-                _ => {}
-            },
-            _ => {}
+        if let Self::Export {
+            sub: ExportSub::Case(cb),
+            ..
+        } = self
+            && cb.is_capturing_fence()
+        {
+            cb.push_fence_line(raw_line);
         }
     }
 
-    pub(crate) fn close_fence(
-        &mut self,
-        line_no: usize,
-        consts: &BTreeMap<String, TypedVal>,
-    ) -> Result<(), SpecParseError> {
-        match self {
-            Self::Sequence(sb) if sb.is_capturing_fence() => {
-                return sb.close_fence(line_no, consts);
-            }
-            Self::Export { sub, .. } => match sub {
-                ExportSub::Case(cb) if cb.is_capturing_fence() => return cb.close_fence(line_no),
-                ExportSub::Sequence(sb) if sb.is_capturing_fence() => {
-                    return sb.close_fence(line_no, consts);
-                }
-                _ => {}
-            },
-            _ => {}
+    pub(crate) fn close_fence(&mut self, line_no: usize) -> Result<(), SpecParseError> {
+        if let Self::Export {
+            sub: ExportSub::Case(cb),
+            ..
+        } = self
+            && cb.is_capturing_fence()
+        {
+            return cb.close_fence(line_no);
         }
         Ok(())
     }
@@ -96,10 +80,6 @@ impl Section {
         scenarios: &mut Vec<Scenario>,
     ) -> Result<Self, SpecParseError> {
         match self {
-            Self::Sequence(sb) => {
-                scenarios.push(Scenario::Sequence(sb.finish()?));
-                Ok(Self::Preamble)
-            }
             Self::Export {
                 idx,
                 nested,
@@ -120,18 +100,6 @@ impl Section {
                 scenarios.push(Scenario::StateMachine(
                     sm.finish(&exports[idx], &parsed_exports[idx])?,
                 ));
-                Ok(Self::Export {
-                    idx,
-                    nested,
-                    sub: ExportSub::Contracts,
-                })
-            }
-            Self::Export {
-                idx,
-                nested,
-                sub: ExportSub::Sequence(sb),
-            } => {
-                scenarios.push(Scenario::Sequence(sb.finish()?));
                 Ok(Self::Export {
                     idx,
                     nested,

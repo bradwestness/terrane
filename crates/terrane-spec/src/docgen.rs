@@ -3,8 +3,7 @@
 //! `_plate.trn.md` manifests.
 
 use crate::ast::Spec;
-use crate::docgen_assets::DOC_STYLE_CSS;
-use crate::docgen_html::{render_index_html, render_module_html};
+use crate::docgen_tlv::{encode_index_tlv, encode_module_tlv};
 use crate::parse_spec;
 use crate::plate::{PLATE_FILENAME, PlateManifest, parse_plate_manifest};
 use crate::policy::{POLICY_FILENAME, apply_policy_ceiling};
@@ -12,6 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use terrane_wasm::{
+    emit_doc_css_self_hosted, render_doc_index_self_hosted, render_doc_module_self_hosted,
+};
 
 /// Summary returned after generating a static HTML API documentation site.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,17 +93,27 @@ pub fn generate_api_docs(specs_dir: &Path, out_dir: &Path) -> Result<DocGenRepor
     fs::create_dir_all(&modules_dir)
         .map_err(|e| format!("failed to create '{}': {e}", modules_dir.display()))?;
 
-    fs::write(out_dir.join("style.css"), DOC_STYLE_CSS)
+    let css = emit_doc_css_self_hosted()
+        .map_err(|e| format!("self-hosted doc_emit.wasm CSS failed: {e}"))?;
+    fs::write(out_dir.join("style.css"), css)
         .map_err(|e| format!("failed to write style.css: {e}"))?;
 
-    let index_html = render_index_html(&plates, &modules);
+    let index_tlv = encode_index_tlv(&plates, &modules)?;
+    let index_html = render_doc_index_self_hosted(&index_tlv)
+        .map_err(|e| format!("self-hosted doc_emit.wasm index render failed: {e}"))?;
     fs::write(out_dir.join("index.html"), index_html)
         .map_err(|e| format!("failed to write index.html: {e}"))?;
 
     let mut functions_documented = 0usize;
     for m in &modules {
         functions_documented += m.spec.exports.len();
-        let html = render_module_html(m, &modules);
+        let mod_tlv = encode_module_tlv(m, &modules)?;
+        let html = render_doc_module_self_hosted(&mod_tlv).map_err(|e| {
+            format!(
+                "self-hosted doc_emit.wasm render '{}' failed: {e}",
+                m.spec.name
+            )
+        })?;
         let target = modules_dir.join(format!("{}.html", m.slug));
         fs::write(&target, html)
             .map_err(|e| format!("failed to write '{}': {e}", target.display()))?;

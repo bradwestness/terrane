@@ -11,11 +11,10 @@ use crate::ast::{
 };
 use crate::markdown_cases::{CaseBuilder, parse_const_bullet, resolve_spec_constants};
 use crate::markdown_helpers::{md_err, parse_contract_bullet, parse_md_type};
-use crate::markdown_mermaid::StateMachineBuilder;
+use crate::markdown_mermaid::{StateMachineBuilder, hydrate_sequences};
 use crate::markdown_scenarios::{
     is_table_separator, parse_fuzz_bullet, parse_fuzz_heading, parse_table_header, parse_table_row,
 };
-use crate::markdown_sequence::SequenceBuilder;
 use crate::markdown_state::{
     ExportSub, Section, is_sequence_heading, looks_like_export_sub, strip_bullet,
 };
@@ -62,11 +61,10 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         if line.starts_with("```") {
             if fence_start_line.is_some() {
                 fence_start_line = None;
-                parser.section.close_fence(line_no, &parser.constants)?;
+                parser.section.close_fence(line_no)?;
             } else {
                 fence_start_line = Some(line_no);
-                let info = line.strip_prefix("```").unwrap_or("").trim();
-                parser.section.open_fence(info, line_no)?;
+                parser.section.open_fence();
             }
             continue;
         }
@@ -95,6 +93,11 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
             .scenarios
             .push(Scenario::Topology(TopologyDiagram { edges }));
     }
+    hydrate_sequences(
+        &parsed.sequence_scenarios,
+        &parser.constants,
+        &mut parser.scenarios,
+    )?;
     resolve_spec_constants(
         &parser.constants,
         &mut parser.exports,
@@ -242,7 +245,7 @@ impl MdParser<'_> {
             self.saw_topology = true;
             self.section = Section::Topology;
         } else if is_sequence_heading(heading) {
-            self.section = Section::Sequence(Box::new(SequenceBuilder::new(heading, line_no)));
+            self.section = Section::Sequence;
         } else {
             self.open_export_section(line_no, false)?;
         }
@@ -325,7 +328,7 @@ impl MdParser<'_> {
         {
             ExportSub::StateMachine(Box::new(StateMachineBuilder::new(line_no)))
         } else if is_sequence_heading(heading) {
-            ExportSub::Sequence(Box::new(SequenceBuilder::new(heading, line_no)))
+            ExportSub::Sequence
         } else if heading.to_ascii_lowercase().starts_with("simulate") {
             ExportSub::Simulate(parse_simulate_heading(heading, line_no, &self.constants)?)
         } else if heading.to_ascii_lowercase().starts_with("fuzz") {
@@ -347,18 +350,13 @@ impl MdParser<'_> {
             Section::Preamble
             | Section::Functions
             | Section::Topology
+            | Section::Sequence
             | Section::Permissions
             | Section::Dependencies
             | Section::Limits => Ok(()),
             Section::Constants => {
                 if let Some(bullet) = strip_bullet(line) {
                     parse_const_bullet(bullet, line_no, &mut self.constants)?;
-                }
-                Ok(())
-            }
-            Section::Sequence(sb) => {
-                if let Some(bullet) = strip_bullet(line) {
-                    sb.handle_bullet(bullet, line_no, &self.constants)?;
                 }
                 Ok(())
             }
@@ -426,12 +424,7 @@ impl MdParser<'_> {
                 }
                 Ok(())
             }
-            ExportSub::Sequence(sb) => {
-                if let Some(bullet) = strip_bullet(line) {
-                    sb.handle_bullet(bullet, line_no, &self.constants)?;
-                }
-                Ok(())
-            }
+            ExportSub::Sequence => Ok(()),
             ExportSub::Simulate(sim_hdr) => {
                 if let Some(bullet) = strip_bullet(line) {
                     let sim =

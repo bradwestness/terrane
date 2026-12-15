@@ -2,8 +2,9 @@
 
 use crate::runtime::RuntimeError;
 use crate::self_host_spec::{
-    HEADER_LEN, RECORD_STRIDE, SelfHostMermaidTransition, SelfHostSpecDep, SelfHostSpecExport,
-    SelfHostSpecParam, SelfHostTopologyEdge,
+    HEADER_LEN, RECORD_STRIDE, SelfHostMermaidTransition, SelfHostSequenceScenario,
+    SelfHostSequenceStep, SelfHostSpecDep, SelfHostSpecExport, SelfHostSpecParam,
+    SelfHostTopologyEdge,
 };
 use std::collections::BTreeMap;
 
@@ -18,6 +19,11 @@ const REC_MERMAID_TO: i64 = 12;
 const REC_DOC: i64 = 13;
 const REC_TOPO_ALIAS: i64 = 14;
 const REC_TOPO_EDGE: i64 = 15;
+const REC_SEQ_START: i64 = 16;
+const REC_SEQ_SEED: i64 = 17;
+const REC_SEQ_CALL: i64 = 18;
+const REC_SEQ_RESP: i64 = 19;
+const REC_SEQ_NOTE: i64 = 20;
 
 pub(crate) struct DecodedRecords {
     pub(crate) module_doc: Option<String>,
@@ -27,6 +33,7 @@ pub(crate) struct DecodedRecords {
     pub(crate) exports: Vec<SelfHostSpecExport>,
     pub(crate) mermaid_transitions: Vec<SelfHostMermaidTransition>,
     pub(crate) topology_edges: Vec<SelfHostTopologyEdge>,
+    pub(crate) sequence_scenarios: Vec<SelfHostSequenceScenario>,
 }
 
 #[derive(Default)]
@@ -42,6 +49,7 @@ struct RecordAcc {
     pending_mm_from: Option<(usize, String)>,
     topo_aliases: BTreeMap<String, String>,
     topology_edges: Vec<SelfHostTopologyEdge>,
+    sequence_scenarios: Vec<SelfHostSequenceScenario>,
 }
 
 impl RecordAcc {
@@ -129,6 +137,60 @@ impl RecordAcc {
         });
         Ok(())
     }
+
+    fn push_seq_record(&mut self, src: &str, kind: i64, w: [i64; 5]) -> Result<(), RuntimeError> {
+        let line = usize::try_from(w[2]).unwrap_or(1).max(1);
+        match kind {
+            REC_SEQ_START => {
+                let label = (w[1] > w[0])
+                    .then(|| slice_str(src, w[0], w[1]))
+                    .transpose()?;
+                self.sequence_scenarios.push(SelfHostSequenceScenario {
+                    label,
+                    seed_raw: None,
+                    steps: Vec::new(),
+                });
+            }
+            REC_SEQ_SEED => {
+                if let Some(seq) = self.sequence_scenarios.last_mut() {
+                    seq.seed_raw = Some((slice_str(src, w[0], w[1])?, line));
+                }
+            }
+            REC_SEQ_CALL => {
+                if let Some(seq) = self.sequence_scenarios.last_mut() {
+                    let call_line = usize::try_from(w[4]).unwrap_or(1).max(1);
+                    seq.steps.push(SelfHostSequenceStep {
+                        callee: slice_str(src, w[0], w[1])?,
+                        args_raw: slice_str(src, w[2], w[3])?,
+                        expected_return_raw: None,
+                        expected_stdout_raw: None,
+                        line_no: call_line,
+                    });
+                }
+            }
+            REC_SEQ_RESP => {
+                if let Some(step) = self
+                    .sequence_scenarios
+                    .last_mut()
+                    .and_then(|s| s.steps.last_mut())
+                    && w[1] > w[0]
+                {
+                    step.expected_return_raw = Some((slice_str(src, w[0], w[1])?, line));
+                }
+            }
+            REC_SEQ_NOTE => {
+                if let Some(step) = self
+                    .sequence_scenarios
+                    .last_mut()
+                    .and_then(|s| s.steps.last_mut())
+                {
+                    step.expected_stdout_raw = Some((slice_str(src, w[0], w[1])?, line));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn decode_records(
@@ -199,6 +261,9 @@ pub(crate) fn decode_records(
                     .insert(slice_str(src, w1, w2)?, slice_str(src, w3, w4)?);
             }
             REC_TOPO_EDGE => acc.push_topo_edge(src, w1, w2, w3, w4, w5)?,
+            REC_SEQ_START | REC_SEQ_SEED | REC_SEQ_CALL | REC_SEQ_RESP | REC_SEQ_NOTE => {
+                acc.push_seq_record(src, kind, [w1, w2, w3, w4, w5])?;
+            }
             _ => {}
         }
     }
@@ -215,6 +280,7 @@ pub(crate) fn decode_records(
         exports: acc.exports,
         mermaid_transitions: acc.mermaid_transitions,
         topology_edges: acc.topology_edges,
+        sequence_scenarios: acc.sequence_scenarios,
     })
 }
 

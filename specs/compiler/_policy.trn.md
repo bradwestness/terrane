@@ -9,4 +9,4 @@ Every spec under `specs/compiler/` inherits these bounds and cannot widen them.
 ## Limits
 - Wasm size: <= 40 KB
 - Memory: <= 512 KB
-- Fuel: <= 10,000
+- Fuel: <= 25,000

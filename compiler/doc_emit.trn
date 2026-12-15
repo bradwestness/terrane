@@ -1,0 +1,722 @@
+; Self-hosted Rustdoc-style static HTML & CSS documentation emitter (`terrane doc`).
+; Consumes compact TLV-encoded spec/plate streams and emits strictly HTML-escaped
+; HTML5 + inline Lucide SVG + CSS + search/Mermaid scripts, proved 100% bounds-safe by Z3.
+;
+; TLV record format:
+;   [tag: u8] [argc: u8 (0..=4)] ([len: u32_le] [utf8 bytes: len]) * argc
+(module compiler/doc_emit
+  ; ASCII bytes for HTML escaping
+  (const CH_DQUOTE i64 34)
+  (const CH_AMP i64 38)
+  (const CH_SQUOTE i64 39)
+  (const CH_LT i64 60)
+  (const CH_GT i64 62)
+
+  ; Shared & index TLV tags
+  (const TAG_IDX_META i64 1)
+  (const TAG_NAV_MOD i64 2)
+  (const TAG_PLATE_START i64 3)
+  (const TAG_CAP_PILL i64 4)
+  (const TAG_PLATE_END i64 5)
+  (const TAG_MOD_CARD_START i64 6)
+  (const TAG_MOD_CARD_END i64 7)
+  (const TAG_IDX_BODY i64 8)
+  (const TAG_PLATES_OPEN i64 9)
+  (const TAG_GRID_CLOSE i64 10)
+  (const TAG_MODS_OPEN i64 11)
+
+  ; Module page TLV tags
+  (const TAG_MOD_HEAD i64 20)
+  (const TAG_SIDE_FN i64 21)
+  (const TAG_SIDE_MODS_OPEN i64 22)
+  (const TAG_SIDE_MOD i64 23)
+  (const TAG_MOD_MAIN i64 24)
+  (const TAG_PILLS_NEXT i64 25)
+  (const TAG_PILLS_CLOSE i64 26)
+  (const TAG_SEC_TABLE_OPEN i64 27)
+  (const TAG_TABLE_ROW2 i64 28)
+  (const TAG_TABLE_ROW3 i64 29)
+  (const TAG_TABLE_CLOSE i64 30)
+  (const TAG_MERMAID i64 31)
+  (const TAG_FNS_HEAD i64 32)
+  (const TAG_FN_START i64 33)
+  (const TAG_FN_PARAM i64 34)
+  (const TAG_FN_SIG_END i64 35)
+  (const TAG_LIST_OPEN i64 36)
+  (const TAG_LIST_ITEM i64 37)
+  (const TAG_LIST_CLOSE i64 38)
+  (const TAG_FN_END i64 39)
+
+  ; Inline Lucide SVG icons
+  (const ICON_BOOK bytes "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20\"/></svg>")
+  (const ICON_LAYERS bytes "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z\"/><path d=\"m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65\"/><path d=\"m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65\"/></svg>")
+  (const ICON_SHIELD bytes "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/></svg>")
+  (const ICON_SEARCH bytes "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg>")
+
+  ; Static CSS chunks
+  (const CSS_PART1 bytes ":root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--fg:#e6edf3;--muted:#8b949e;--accent:#3fb950;--blue:#58a6ff;--purple:#bc8cff;--amber:#d29922;--code-bg:#0a0e14}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}\na{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}\ncode,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}\n.layout{display:grid;grid-template-columns:270px minmax(0,1fr);min-height:100vh}\n.sidebar{background:var(--panel);border-right:1px solid var(--border);padding:20px 16px;position:sticky;top:0;height:100vh;overflow-y:auto}\n.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px;color:var(--fg);margin-bottom:16px}\n.brand-badge{background:rgba(63,185,80,.15);color:var(--accent);border:1px solid rgba(63,185,80,.35);padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600}\n")
+  (const CSS_PART2 bytes ".search-box{display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 10px;margin-bottom:16px;color:var(--muted)}\n.search-box input{background:transparent;border:0;outline:0;color:var(--fg);width:100%;font-size:13px}\n.side-h{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:14px 0 6px}\n.nav-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}\n.nav-list a{display:block;padding:4px 8px;border-radius:6px;color:var(--fg);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.nav-list a:hover,.nav-list a.active{background:rgba(88,166,255,.12);color:var(--blue);text-decoration:none}\n.main{padding:32px 44px;max-width:1020px;width:100%}\nh1{font-size:28px;margin:0 0 8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}\nh2{font-size:18px;margin:28px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px}\nh3{font-size:15px;margin:0 0 8px}\n.lead{color:#c9d1d9;margin:0 0 18px}\n")
+  (const CSS_PART3 bytes ".pills{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 18px}\n.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:12px;border:1px solid var(--border);background:var(--panel);color:var(--fg)}\n.pill-pure{border-color:rgba(63,185,80,.4);color:var(--accent);background:rgba(63,185,80,.1)}\n.pill-cap{border-color:rgba(88,166,255,.4);color:var(--blue);background:rgba(88,166,255,.1)}\n.pill-limit{border-color:rgba(210,153,34,.4);color:var(--amber);background:rgba(210,153,34,.08)}\n.pill-policy{border-color:rgba(188,140,255,.4);color:var(--purple);background:rgba(188,140,255,.1)}\n.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}\n.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px}\n.card p{margin:6px 0 0;color:var(--muted);font-size:13px}\n.fn-card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px 18px;margin-bottom:16px}\n.sig{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:10px 14px;overflow-x:auto;color:#d2a8ff;margin:0 0 10px}\n")
+  (const CSS_PART4 bytes ".sig .fn-name{color:#79c0ff;font-weight:700}.sig .ty{color:#3fb950}\n.fn-doc{margin:0 0 12px;color:#c9d1d9}\n.sub-h{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 0 6px}\ntable{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 12px}\nth,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}\nth{background:rgba(255,255,255,.03);color:var(--muted);font-weight:600}\n.contract-list{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:5px}\n.contract-list li{background:var(--code-bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:13px}\n.kw-req{color:var(--amber);font-weight:600;margin-right:6px}.kw-ens{color:var(--accent);font-weight:600;margin-right:6px}\npre.mermaid{background:#0b1017;border:1px solid var(--border);border-radius:8px;padding:14px;overflow-x:auto}\n@media(max-width:860px){.layout{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--border)}.main{padding:20px}}")
+
+  ; Client-side search & Mermaid loader scripts
+  (const SEARCH_SCRIPT bytes "<script>\nconst q=document.getElementById('q');\nif(q){\n  document.addEventListener('keydown',e=>{if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus();}});\n  q.addEventListener('input',()=>{\n    const needle=q.value.trim().toLowerCase();\n    document.querySelectorAll('[data-search]').forEach(el=>{\n      el.style.display=!needle||el.dataset.search.includes(needle)?'':'none';\n    });\n  });\n}\n</script>")
+  (const MERMAID_SCRIPT bytes "<script type=\"module\">\nif(document.querySelector('pre.mermaid')){\n  const m=await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');\n  m.default.initialize({startOnLoad:true,theme:'dark',securityLevel:'strict'});\n}\n</script>")
+
+  ; Appends raw literal bytes `lit` into `out` at cursor `wr[0]`, latching `wr[1] = 1` on overflow.
+  (fn w_lit
+    (params (mut out bytes) (mut wr buf) (ref lit bytes))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (ne (load wr 1) 0) (then (ret unit)))
+      (let p (load wr 0))
+      (let n (len lit))
+      (if (and (ge p 0) (le (add p n) (len out)))
+        (then
+          (copy_bytes out p lit 0 n)
+          (store wr 0 (add p n)))
+        (else (store wr 1 1)))
+      (ret unit)))
+
+  ; Appends HTML-escaped `src[s..e]` into `out` at cursor `wr[0]`, latching `wr[1] = 1` on overflow.
+  (fn w_esc
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge (len wr) 2) (ge s 0) (le s e) (le e (len src))))
+    (ret unit)
+    (body
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (lt i e)
+        (if (ne (load wr 1) 0) (then (ret unit)))
+        (let ch (load_u8 src i))
+        (if (eq ch CH_AMP)
+          (then (do (call w_lit out wr "&amp;")))
+          (else
+            (if (eq ch CH_LT)
+              (then (do (call w_lit out wr "&lt;")))
+              (else
+                (if (eq ch CH_GT)
+                  (then (do (call w_lit out wr "&gt;")))
+                  (else
+                    (if (eq ch CH_DQUOTE)
+                      (then (do (call w_lit out wr "&quot;")))
+                      (else
+                        (if (eq ch CH_SQUOTE)
+                          (then (do (call w_lit out wr "&#39;")))
+                          (else
+                            (let p (load wr 0))
+                            (if (and (ge p 0) (lt p (len out)))
+                              (then
+                                (store_u8 out p ch)
+                                (store wr 0 (add p 1)))
+                              (else (store wr 1 1)))))))))))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; Returns the first byte of slice `src[s..e]`, or `-1` if empty.
+  (fn first_byte
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret i64)
+    (body
+      (if (lt s e) (then (ret (load_u8 src s))))
+      (ret -1)))
+
+  ; Copies `out[0..used]` into a tightly sized `bytes` buffer.
+  (fn trim_bytes
+    (params (ref out bytes) (val used i64))
+    (eff alloc)
+    (req (and (ge used 0) (le used (len out))))
+    (ens (eq (len result) used))
+    (ret bytes)
+    (body
+      (let res (alloc_bytes used))
+      (if (gt used 0)
+        (then (copy_bytes res 0 out 0 used)))
+      (ret res)))
+
+  ; Reads a little-endian unsigned 32-bit integer at `src[off..off+4]`.
+  (fn read_u32_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 4) (len src))))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let b0 (load_u8 src off))
+      (let b1 (load_u8 src (add off 1)))
+      (let b2 (load_u8 src (add off 2)))
+      (let b3 (load_u8 src (add off 3)))
+      (ret (add b0 (add (mul b1 256) (add (mul b2 65536) (mul b3 16777216)))))))
+
+  ; Parses `argc` length-prefixed TLV fields starting at `tlv[pos..]` into `fbuf[0..8]`.
+  ; Returns the next byte offset after the record, or `-1` on truncation/invalid argc.
+  (fn read_tlv_fields
+    (params (ref tlv bytes) (val pos i64) (val argc i64) (mut fbuf buf))
+    (eff)
+    (req (and (ge pos 0) (le pos (len tlv)) (ge (len fbuf) 8)))
+    (ens (and (ge result -1) (le result (len tlv))))
+    (ret i64)
+    (body
+      (let_mut zi 0)
+      (while
+        (inv (and (ge zi 0) (le zi 8)))
+        (lt zi 8)
+        (store fbuf zi 0)
+        (set zi (add zi 1)))
+      (if (or (lt argc 0) (gt argc 4)) (then (ret -1)))
+      (let n (len tlv))
+      (let_mut cur pos)
+      (let_mut fi 0)
+      (while
+        (inv (and (ge fi 0) (le fi argc) (ge cur pos) (le cur n)))
+        (lt fi argc)
+        (if (gt (add cur 4) n) (then (ret -1)))
+        (let flen (call read_u32_le tlv cur))
+        (let fs (add cur 4))
+        (if (gt flen (sub n fs)) (then (ret -1)))
+        (let fe (add fs flen))
+        (store fbuf (mul fi 2) fs)
+        (store fbuf (add (mul fi 2) 1) fe)
+        (set cur fe)
+        (set fi (add fi 1)))
+      (ret cur)))
+
+  ; Writes HTML-escaped field `idx` (`0..=3`) from `fbuf` if valid within `tlv`.
+  (fn w_field
+    (params (mut out bytes) (mut wr buf) (ref tlv bytes) (ref fbuf buf) (val idx i64))
+    (eff)
+    (req (and (ge (len wr) 2) (ge (len fbuf) 8) (ge idx 0) (lt idx 4)))
+    (ret unit)
+    (body
+      (let s (load fbuf (mul idx 2)))
+      (let e (load fbuf (add (mul idx 2) 1)))
+      (if (and (ge s 0) (and (le s e) (le e (len tlv))))
+        (then (do (call w_esc out wr tlv s e))))
+      (ret unit)))
+
+  ; Returns true iff field `idx` in `fbuf` is non-empty.
+  (fn field_non_empty
+    (params (ref tlv bytes) (ref fbuf buf) (val idx i64))
+    (eff)
+    (req (and (ge (len fbuf) 8) (ge idx 0) (lt idx 4)))
+    (ret bool)
+    (body
+      (let s (load fbuf (mul idx 2)))
+      (let e (load fbuf (add (mul idx 2) 1)))
+      (ret (and (ge s 0) (and (lt s e) (le e (len tlv)))))))
+
+  ; Returns the first byte of field `idx`, or `-1`.
+  (fn field_first
+    (params (ref tlv bytes) (ref fbuf buf) (val idx i64))
+    (eff)
+    (req (and (ge (len fbuf) 8) (ge idx 0) (lt idx 4)))
+    (ret i64)
+    (body
+      (let s (load fbuf (mul idx 2)))
+      (let e (load fbuf (add (mul idx 2) 1)))
+      (if (and (ge s 0) (and (lt s e) (le e (len tlv))))
+        (then (ret (call first_byte tlv s e))))
+      (ret -1)))
+
+  ; Writes `<span class="pill ...">{label}</span>` from `fbuf` (`0=kind`, `1=label`).
+  (fn emit_pill
+    (params (mut out bytes) (mut wr buf) (ref tlv bytes) (ref fbuf buf))
+    (eff)
+    (req (and (ge (len wr) 2) (ge (len fbuf) 8)))
+    (ret unit)
+    (body
+      (let k (call field_first tlv fbuf 0))
+      (if (eq k 112)
+        (then (do (call w_lit out wr "<span class=\"pill pill-pure\">")))
+        (else
+          (if (eq k 99)
+            (then (do (call w_lit out wr "<span class=\"pill pill-cap\">")))
+            (else
+              (if (eq k 108)
+                (then (do (call w_lit out wr "<span class=\"pill pill-limit\">")))
+                (else
+                  (if (eq k 111)
+                    (then (do (call w_lit out wr "<span class=\"pill pill-policy\">")))
+                    (else (do (call w_lit out wr "<span class=\"pill\">"))))))))))
+      (do (call w_field out wr tlv fbuf 1))
+      (do (call w_lit out wr "</span>"))
+      (ret unit)))
+
+  ; Writes the standard HTML5 `<head>` opener with literal title & stylesheet path.
+  (fn emit_head_lit
+    (params (mut out bytes) (mut wr buf) (ref title bytes) (ref css bytes))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (do (call w_lit out wr "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"))
+      (do (call w_lit out wr title))
+      (do (call w_lit out wr "</title><link rel=\"stylesheet\" href=\""))
+      (do (call w_lit out wr css))
+      (do (call w_lit out wr "\"></head><body>"))
+      (ret unit)))
+
+  ; Returns the complete static CSS stylesheet for `terrane doc`.
+  (fn emit_doc_css
+    (params)
+    (eff alloc)
+    (ens (gt (len result) 0))
+    (ret bytes)
+    (body
+      (let total (add (len CSS_PART1) (add (len CSS_PART2) (add (len CSS_PART3) (len CSS_PART4)))))
+      (let out (alloc_bytes total))
+      (let wr (alloc 2))
+      (store wr 0 0)
+      (store wr 1 0)
+      (do (call w_lit out wr CSS_PART1))
+      (do (call w_lit out wr CSS_PART2))
+      (do (call w_lit out wr CSS_PART3))
+      (do (call w_lit out wr CSS_PART4))
+      (ret out)))
+
+  ; HTML-escapes `&`, `<`, `>`, `"`, `'` into entity references.
+  (fn escape_html
+    (params (ref src bytes))
+    (eff alloc)
+    (ens (ge (len result) (len src)))
+    (ret bytes)
+    (body
+      (let n (len src))
+      (let out (alloc_bytes (mul n 6)))
+      (let_mut pos 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge pos i) (le pos (mul i 6))))
+        (lt i n)
+        (let ch (load_u8 src i))
+        (if (eq ch CH_AMP)
+          (then
+            (copy_bytes out pos "&amp;" 0 5)
+            (set pos (add pos 5)))
+          (else
+            (if (eq ch CH_LT)
+              (then
+                (copy_bytes out pos "&lt;" 0 4)
+                (set pos (add pos 4)))
+              (else
+                (if (eq ch CH_GT)
+                  (then
+                    (copy_bytes out pos "&gt;" 0 4)
+                    (set pos (add pos 4)))
+                  (else
+                    (if (eq ch CH_DQUOTE)
+                      (then
+                        (copy_bytes out pos "&quot;" 0 6)
+                        (set pos (add pos 6)))
+                      (else
+                        (if (eq ch CH_SQUOTE)
+                          (then
+                            (copy_bytes out pos "&#39;" 0 5)
+                            (set pos (add pos 5)))
+                          (else
+                            (store_u8 out pos ch)
+                            (set pos (add pos 1))))))))))))
+        (set i (add i 1)))
+      (ret (call trim_bytes out pos))))
+
+  ; Handles index tags 1..=5.
+  (fn handle_idx_tag_a
+    (params (val tag i64) (mut out bytes) (mut wr buf) (ref tlv bytes) (ref fbuf buf) (mut meta buf))
+    (eff)
+    (req (and (ge (len wr) 2) (ge (len fbuf) 8) (ge (len meta) 6)))
+    (ret unit)
+    (body
+      (if (eq tag TAG_IDX_META)
+        (then
+          (store meta 0 (load fbuf 0))
+          (store meta 1 (load fbuf 1))
+          (store meta 2 (load fbuf 2))
+          (store meta 3 (load fbuf 3))
+          (store meta 4 (load fbuf 4))
+          (store meta 5 (load fbuf 5))
+          (ret unit)))
+      (if (eq tag TAG_NAV_MOD)
+        (then
+          (do (call w_lit out wr "<li><a href=\"modules/"))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr ".html\">"))
+          (do (call w_field out wr tlv fbuf 1))
+          (do (call w_lit out wr "</a></li>"))
+          (ret unit)))
+      (if (eq tag TAG_PLATE_START)
+        (then
+          (do (call w_lit out wr "<div class=\"card\" data-search=\""))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr "\"><h3><code>"))
+          (do (call w_field out wr tlv fbuf 1))
+          (do (call w_lit out wr "</code></h3><div class=\"pills\">"))
+          (ret unit)))
+      (if (eq tag TAG_CAP_PILL)
+        (then
+          (do (call emit_pill out wr tlv fbuf))
+          (ret unit)))
+      (if (eq tag TAG_PLATE_END)
+        (then
+          (do (call w_lit out wr "</div>"))
+          (if (call field_non_empty tlv fbuf 0)
+            (then
+              (do (call w_lit out wr "<p>Includes: <code>"))
+              (do (call w_field out wr tlv fbuf 0))
+              (do (call w_lit out wr "</code></p>"))))
+          (do (call w_lit out wr "</div>"))
+          (ret unit)))
+      (ret unit)))
+
+  ; Handles index tags 6..=11.
+  (fn handle_idx_tag_b
+    (params (val tag i64) (mut out bytes) (mut wr buf) (ref tlv bytes) (ref fbuf buf) (ref meta buf))
+    (eff)
+    (req (and (ge (len wr) 2) (ge (len fbuf) 8) (ge (len meta) 6)))
+    (ret unit)
+    (body
+      (if (eq tag TAG_IDX_BODY)
+        (then
+          (do (call w_lit out wr "</ul></aside><main class=\"main\"><h1>Terrane API Reference</h1><p class=\"lead\">Generated directly from Executable Markdown (<code>.trn.md</code>) boundary specs — "))
+          (let s0 (load meta 0))
+          (let e0 (load meta 1))
+          (if (and (ge s0 0) (and (le s0 e0) (le e0 (len tlv)))) (then (do (call w_esc out wr tlv s0 e0))))
+          (do (call w_lit out wr " modules, "))
+          (let s1 (load meta 2))
+          (let e1 (load meta 3))
+          (if (and (ge s1 0) (and (le s1 e1) (le e1 (len tlv)))) (then (do (call w_esc out wr tlv s1 e1))))
+          (do (call w_lit out wr " Plates, and "))
+          (let s2 (load meta 4))
+          (let e2 (load meta 5))
+          (if (and (ge s2 0) (and (le s2 e2) (le e2 (len tlv)))) (then (do (call w_esc out wr tlv s2 e2))))
+          (do (call w_lit out wr " verified functions.</p>"))
+          (ret unit)))
+      (if (eq tag TAG_PLATES_OPEN)
+        (then
+          (do (call w_lit out wr "<h2>"))
+          (do (call w_lit out wr ICON_LAYERS))
+          (do (call w_lit out wr " Plates</h2><div class=\"grid\">"))
+          (ret unit)))
+      (if (eq tag TAG_GRID_CLOSE)
+        (then
+          (do (call w_lit out wr "</div>"))
+          (ret unit)))
+      (if (eq tag TAG_MODS_OPEN)
+        (then
+          (do (call w_lit out wr "<h2>"))
+          (do (call w_lit out wr ICON_BOOK))
+          (do (call w_lit out wr " Modules</h2><div class=\"grid\">"))
+          (ret unit)))
+      (if (eq tag TAG_MOD_CARD_START)
+        (then
+          (do (call w_lit out wr "<div class=\"card\" data-search=\""))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr "\"><h3><a href=\"modules/"))
+          (do (call w_field out wr tlv fbuf 1))
+          (do (call w_lit out wr ".html\"><code>"))
+          (do (call w_field out wr tlv fbuf 2))
+          (do (call w_lit out wr "</code></a></h3>"))
+          (if (call field_non_empty tlv fbuf 3)
+            (then
+              (do (call w_lit out wr "<p>"))
+              (do (call w_field out wr tlv fbuf 3))
+              (do (call w_lit out wr "</p>"))))
+          (do (call w_lit out wr "<div class=\"pills\">"))
+          (ret unit)))
+      (if (eq tag TAG_MOD_CARD_END)
+        (then
+          (do (call w_lit out wr "</div><p>"))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr " exported function(s)</p></div>"))
+          (ret unit)))
+      (ret unit)))
+
+  ; Renders the searchable `index.html` landing page from a TLV stream.
+  (fn render_index_html
+    (params (ref tlv bytes))
+    (eff alloc)
+    (ens (gt (len result) 0))
+    (ret bytes)
+    (body
+      (let n (len tlv))
+      (let cap (add (mul n 16) 65536))
+      (let out (alloc_bytes cap))
+      (let wr (alloc 2))
+      (store wr 0 0)
+      (store wr 1 0)
+      (let fbuf (alloc 8))
+      (let meta (alloc 6))
+      (do (call emit_head_lit out wr "Terrane API Documentation" "style.css"))
+      (do (call w_lit out wr "<div class=\"layout\"><aside class=\"sidebar\"><a class=\"brand\" href=\"index.html\">"))
+      (do (call w_lit out wr ICON_BOOK))
+      (do (call w_lit out wr " Terrane Docs <span class=\"brand-badge\">.trn.md</span></a><label class=\"search-box\">"))
+      (do (call w_lit out wr ICON_SEARCH))
+      (do (call w_lit out wr "<input id=\"q\" type=\"search\" placeholder=\"Filter modules &amp; functions (/)\"></label><div class=\"side-h\">Modules</div><ul class=\"nav-list\">"))
+      (let_mut pos 0)
+      (while
+        (inv (and (ge pos 0) (le pos n)))
+        (le (add pos 2) n)
+        (let tag (load_u8 tlv pos))
+        (let argc (load_u8 tlv (add pos 1)))
+        (let next (call read_tlv_fields tlv (add pos 2) argc fbuf))
+        (if (lt next 0)
+          (then
+            (store wr 1 1)
+            (break)))
+        (if (le tag 5)
+          (then (do (call handle_idx_tag_a tag out wr tlv fbuf meta)))
+          (else (do (call handle_idx_tag_b tag out wr tlv fbuf meta))))
+        (set pos next))
+      (if (ne pos n) (then (store wr 1 1)))
+      (do (call w_lit out wr "</main></div>"))
+      (do (call w_lit out wr SEARCH_SCRIPT))
+      (do (call w_lit out wr "</body></html>"))
+      (let used (load wr 0))
+      (if (or (ne (load wr 1) 0) (or (le used 0) (gt used cap)))
+        (then (ret (alloc_bytes 1))))
+      (ret (call trim_bytes out used))))
+
+  ; Handles module tags 4 and 20..=26 (header, sidebar, main intro, pills).
+  (fn handle_mod_tag_a
+    (params (val tag i64) (mut out bytes) (mut wr buf) (ref tlv bytes) (ref fbuf buf))
+    (eff)
+    (req (and (ge (len wr) 2) (ge (len fbuf) 8)))
+    (ret unit)
+    (body
+      (if (eq tag TAG_CAP_PILL)
+        (then
+          (do (call emit_pill out wr tlv fbuf))
+          (ret unit)))
+      (if (eq tag TAG_MOD_HEAD)
+        (then
+          (do (call w_lit out wr "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr " — Terrane Docs</title><link rel=\"stylesheet\" href=\"../style.css\"></head><body><div class=\"layout\"><aside class=\"sidebar\"><a class=\"brand\" href=\"../index.html\">"))
+          (do (call w_lit out wr ICON_BOOK))
+          (do (call w_lit out wr " Terrane Docs</a>"))
+          (if (eq (call field_first tlv fbuf 1) 49)
+            (then (do (call w_lit out wr "<div class=\"side-h\">Functions</div><ul class=\"nav-list\">"))))
+          (ret unit)))
+      (if (eq tag TAG_SIDE_FN)
+        (then
+          (do (call w_lit out wr "<li><a href=\"#fn."))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr "\">"))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr "</a></li>"))
+          (ret unit)))
+      (if (eq tag TAG_SIDE_MODS_OPEN)
+        (then
+          (if (eq (call field_first tlv fbuf 0) 49)
+            (then (do (call w_lit out wr "</ul>"))))
+          (do (call w_lit out wr "<div class=\"side-h\">All Modules</div><ul class=\"nav-list\">"))
+          (ret unit)))
+      (if (eq tag TAG_SIDE_MOD)
+        (then
+          (do (call w_lit out wr "<li><a"))
+          (if (eq (call field_first tlv fbuf 2) 49)
+            (then (do (call w_lit out wr " class=\"active\""))))
+          (do (call w_lit out wr " href=\""))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr ".html\">"))
+          (do (call w_field out wr tlv fbuf 1))
+          (do (call w_lit out wr "</a></li>"))
+          (ret unit)))
+      (if (eq tag TAG_MOD_MAIN)
+        (then
+          (do (call w_lit out wr "</ul></aside><main class=\"main\"><h1>"))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr "</h1>"))
+          (if (call field_non_empty tlv fbuf 1)
+            (then
+              (do (call w_lit out wr "<p class=\"lead\">"))
+              (do (call w_field out wr tlv fbuf 1))
+              (do (call w_lit out wr "</p>"))))
+          (do (call w_lit out wr "<h2>"))
+          (do (call w_lit out wr ICON_SHIELD))
+          (do (call w_lit out wr " Permissions &amp; Limits</h2><div class=\"pills\">"))
+          (ret unit)))
+      (if (eq tag TAG_PILLS_NEXT)
+        (then
+          (do (call w_lit out wr "</div><div class=\"pills\">"))
+          (ret unit)))
+      (if (eq tag TAG_PILLS_CLOSE)
+        (then (do (call w_lit out wr "</div>"))))
+      (ret unit)))
+
+  ; Handles module tags 27..=32 (tables, Mermaid diagrams, Functions heading).
+  (fn handle_mod_tag_b
+    (params (val tag i64) (mut out bytes) (mut wr buf) (ref tlv bytes) (ref fbuf buf))
+    (eff)
+    (req (and (ge (len wr) 2) (ge (len fbuf) 8)))
+    (ret unit)
+    (body
+      (if (eq tag TAG_SEC_TABLE_OPEN)
+        (then
+          (let k (call field_first tlv fbuf 0))
+          (if (eq k 100)
+            (then (do (call w_lit out wr "<h2>Dependencies</h2><table><thead><tr><th>Plate</th><th>Attenuation</th><th>Hash Pin</th></tr></thead><tbody>")))
+            (else
+              (if (eq k 99)
+                (then (do (call w_lit out wr "<h2>Constants</h2><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody>")))
+                (else
+                  (if (eq k 112)
+                    (then (do (call w_lit out wr "<div class=\"sub-h\">Parameters</div><table><thead><tr><th>Name</th><th>Type</th><th>Description</th></tr></thead><tbody>")))
+                    (else (do (call w_lit out wr "<div class=\"sub-h\">Examples</div><table><thead><tr><th>Arguments</th><th>Returns</th></tr></thead><tbody>"))))))))
+          (ret unit)))
+      (if (eq tag TAG_TABLE_ROW2)
+        (then
+          (do (call w_lit out wr "<tr><td><code>"))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr "</code></td><td><code>"))
+          (do (call w_field out wr tlv fbuf 1))
+          (do (call w_lit out wr "</code></td></tr>"))
+          (ret unit)))
+      (if (eq tag TAG_TABLE_ROW3)
+        (then
+          (do (call w_lit out wr "<tr><td><code>"))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr "</code></td><td><code>"))
+          (do (call w_field out wr tlv fbuf 1))
+          (do (call w_lit out wr "</code></td><td>"))
+          (if (eq (call field_first tlv fbuf 3) 49)
+            (then
+              (do (call w_lit out wr "<code>"))
+              (do (call w_field out wr tlv fbuf 2))
+              (do (call w_lit out wr "</code>")))
+            (else (do (call w_field out wr tlv fbuf 2))))
+          (do (call w_lit out wr "</td></tr>"))
+          (ret unit)))
+      (if (eq tag TAG_TABLE_CLOSE)
+        (then
+          (do (call w_lit out wr "</tbody></table>"))
+          (ret unit)))
+      (if (eq tag TAG_MERMAID)
+        (then
+          (let k (call field_first tlv fbuf 0))
+          (if (eq k 116)
+            (then (do (call w_lit out wr "<h2>Topology</h2><pre class=\"mermaid\">")))
+            (else
+              (if (eq k 115)
+                (then
+                  (do (call w_lit out wr "<h2>Sequence: "))
+                  (do (call w_field out wr tlv fbuf 1))
+                  (do (call w_lit out wr "</h2><pre class=\"mermaid\">")))
+                (else (do (call w_lit out wr "<div class=\"sub-h\">State Machine</div><pre class=\"mermaid\">"))))))
+          (do (call w_field out wr tlv fbuf 2))
+          (do (call w_lit out wr "</pre>"))
+          (ret unit)))
+      (if (eq tag TAG_FNS_HEAD)
+        (then (do (call w_lit out wr "<h2>Functions</h2>"))))
+      (ret unit)))
+
+  ; Handles module tags 33..=39 (function cards, params, signatures, lists).
+  (fn handle_mod_tag_c
+    (params (val tag i64) (mut out bytes) (mut wr buf) (ref tlv bytes) (ref fbuf buf))
+    (eff)
+    (req (and (ge (len wr) 2) (ge (len fbuf) 8)))
+    (ret unit)
+    (body
+      (if (eq tag TAG_FN_START)
+        (then
+          (do (call w_lit out wr "<section class=\"fn-card\" id=\"fn."))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr "\"><pre class=\"sig\">fn <span class=\"fn-name\">"))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr "</span>("))
+          (ret unit)))
+      (if (eq tag TAG_FN_PARAM)
+        (then
+          (if (ne (call field_first tlv fbuf 0) 49)
+            (then (do (call w_lit out wr ", "))))
+          (do (call w_field out wr tlv fbuf 1))
+          (do (call w_lit out wr ": <span class=\"ty\">"))
+          (do (call w_field out wr tlv fbuf 2))
+          (do (call w_lit out wr "</span>"))
+          (ret unit)))
+      (if (eq tag TAG_FN_SIG_END)
+        (then
+          (do (call w_lit out wr ") -&gt; <span class=\"ty\">"))
+          (do (call w_field out wr tlv fbuf 0))
+          (do (call w_lit out wr "</span></pre>"))
+          (if (call field_non_empty tlv fbuf 1)
+            (then
+              (do (call w_lit out wr "<p class=\"fn-doc\">"))
+              (do (call w_field out wr tlv fbuf 1))
+              (do (call w_lit out wr "</p>"))))
+          (ret unit)))
+      (if (eq tag TAG_LIST_OPEN)
+        (then
+          (let k (call field_first tlv fbuf 0))
+          (if (eq k 99)
+            (then (do (call w_lit out wr "<div class=\"sub-h\">Z3 Contracts</div><ul class=\"contract-list\">")))
+            (else
+              (if (eq k 102)
+                (then (do (call w_lit out wr "<div class=\"sub-h\">Property Fuzzing</div><ul class=\"contract-list\">")))
+                (else (do (call w_lit out wr "<div class=\"sub-h\">Chaos Simulation</div><ul class=\"contract-list\">"))))))
+          (ret unit)))
+      (if (eq tag TAG_LIST_ITEM)
+        (then
+          (let k (call field_first tlv fbuf 0))
+          (if (eq k 114)
+            (then (do (call w_lit out wr "<li><span class=\"kw-req\">Given</span><code>")))
+            (else
+              (if (eq k 101)
+                (then (do (call w_lit out wr "<li><span class=\"kw-ens\">Returns</span><code>")))
+                (else (do (call w_lit out wr "<li><code>"))))))
+          (do (call w_field out wr tlv fbuf 1))
+          (do (call w_lit out wr "</code></li>"))
+          (ret unit)))
+      (if (eq tag TAG_LIST_CLOSE)
+        (then
+          (do (call w_lit out wr "</ul>"))
+          (ret unit)))
+      (if (eq tag TAG_FN_END)
+        (then (do (call w_lit out wr "</section>"))))
+      (ret unit)))
+
+  ; Renders a complete module documentation page (`modules/<slug>.html`) from a TLV stream.
+  (fn render_module_html
+    (params (ref tlv bytes))
+    (eff alloc)
+    (ens (gt (len result) 0))
+    (ret bytes)
+    (body
+      (let n (len tlv))
+      (let cap (add (mul n 16) 65536))
+      (let out (alloc_bytes cap))
+      (let wr (alloc 2))
+      (store wr 0 0)
+      (store wr 1 0)
+      (let fbuf (alloc 8))
+      (let_mut pos 0)
+      (while
+        (inv (and (ge pos 0) (le pos n)))
+        (le (add pos 2) n)
+        (let tag (load_u8 tlv pos))
+        (let argc (load_u8 tlv (add pos 1)))
+        (let next (call read_tlv_fields tlv (add pos 2) argc fbuf))
+        (if (lt next 0)
+          (then
+            (store wr 1 1)
+            (break)))
+        (if (le tag 26)
+          (then (do (call handle_mod_tag_a tag out wr tlv fbuf)))
+          (else
+            (if (le tag 32)
+              (then (do (call handle_mod_tag_b tag out wr tlv fbuf)))
+              (else (do (call handle_mod_tag_c tag out wr tlv fbuf))))))
+        (set pos next))
+      (if (ne pos n) (then (store wr 1 1)))
+      (do (call w_lit out wr "</main></div>"))
+      (do (call w_lit out wr MERMAID_SCRIPT))
+      (do (call w_lit out wr "</body></html>"))
+      (let used (load wr 0))
+      (if (or (ne (load wr 1) 0) (or (le used 0) (gt used cap)))
+        (then (ret (alloc_bytes 1))))
+      (ret (call trim_bytes out used)))))
