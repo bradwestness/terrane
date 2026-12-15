@@ -1,18 +1,18 @@
 //! Full-stack spec verifier: capabilities + signatures + Z3 contracts + Wasm/fuel/arena budgets + scenarios.
 
-use crate::ast::{ExportSpec, Spec};
-use crate::eval::subst_vars;
+use crate::ast::Spec;
 use crate::linker::resolve_and_link;
 use crate::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::scenarios::run_all_scenarios;
+use crate::verify_contracts::{check_contracted_module, overlay_spec_contracts};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use terrane_ir::Module;
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle_subset};
 use terrane_wasm::{
-    check_module_caps_self_hosted, check_module_self_hosted, emit_wasm_with_exports,
-    generate_vcs_for_module,
+    SmtMode, check_module_caps_self_hosted, check_module_self_hosted, emit_wasm_with_exports,
+    generate_vcs_for_module_mode,
 };
 
 /// Configuration for running [`verify_module_against_spec`].
@@ -24,6 +24,8 @@ pub struct VerifyConfig {
     pub property_seed: u64,
     /// `(specs_root, src_root)` search roots used to resolve `## Dependencies` plates.
     pub plate_search_roots: Vec<(PathBuf, PathBuf)>,
+    /// Optional SMT arithmetic proof mode override (`None` uses the spec's `- Overflow:` setting).
+    pub smt_mode: Option<SmtMode>,
 }
 
 impl Default for VerifyConfig {
@@ -32,6 +34,7 @@ impl Default for VerifyConfig {
             z3: Z3Config::default(),
             property_seed: 0x7E44_A4E0_0000_0001,
             plate_search_roots: vec![(PathBuf::from("specs"), PathBuf::from("."))],
+            smt_mode: None,
         }
     }
 }
@@ -103,37 +106,20 @@ pub fn verify_module_against_spec(
     else {
         return failed_report(spec, module, failures);
     };
-
-    match check_module_self_hosted(&contracted_module) {
-        Ok(spec_contract_check) if spec_contract_check.ok => {}
-        Ok(spec_contract_check) => {
-            for d in spec_contract_check.diagnostics {
-                failures.push(VerifyFailure {
-                    stage: "exports".to_owned(),
-                    message: format!(
-                        "spec contract error ({}:{}): {}",
-                        d.span.line, d.span.col, d.message
-                    ),
-                    witness: None,
-                });
-            }
-            return failed_report(spec, module, failures);
-        }
-        Err(e) => {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!("spec contract check failed: {e}"),
-                witness: None,
-            });
-            return failed_report(spec, module, failures);
-        }
+    if !check_contracted_module(&contracted_module, &mut failures) {
+        return failed_report(spec, module, failures);
     }
 
     // 4. Z3 SMT proof verification (modular over local functions when linked against verified plates).
+    let effective_smt_mode = cfg
+        .smt_mode
+        .or(spec.budget.smt_mode)
+        .unwrap_or(SmtMode::Int);
     let (obligations_proved, obligations_total) = run_proof_gate(
         &contracted_module,
         proof_targets.as_ref(),
         &cfg.z3,
+        effective_smt_mode,
         &mut failures,
     );
 
@@ -323,138 +309,14 @@ fn check_capabilities(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFai
     }
 }
 
-fn overlay_spec_contracts(
-    spec: &Spec,
-    module: &Module,
-    failures: &mut Vec<VerifyFailure>,
-) -> Option<Module> {
-    let mut cloned = module.clone();
-    let mut missing_or_mismatched = false;
-    let mut seen_exports = BTreeSet::new();
-
-    for exp in &spec.exports {
-        if !seen_exports.insert(exp.name.as_str()) {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!("duplicate export specification for function '{}'", exp.name),
-                witness: None,
-            });
-            missing_or_mismatched = true;
-            continue;
-        }
-        let Some(func) = cloned.functions.iter_mut().find(|f| f.name == exp.name) else {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!("missing required exported function '{}'", exp.name),
-                witness: None,
-            });
-            missing_or_mismatched = true;
-            continue;
-        };
-        if !matches_signature(exp, func, failures) {
-            missing_or_mismatched = true;
-            continue;
-        }
-        let mut renames = BTreeMap::new();
-        for (sp, mp) in exp.params.iter().zip(func.params.iter()) {
-            if sp.name != mp.name {
-                renames.insert(sp.name.clone(), mp.name.clone());
-            }
-        }
-        func.requires = exp
-            .requires
-            .iter()
-            .map(|e| subst_vars(e, &renames))
-            .collect();
-        func.ensures = exp
-            .ensures
-            .iter()
-            .map(|e| subst_vars(e, &renames))
-            .collect();
-    }
-
-    if missing_or_mismatched {
-        None
-    } else {
-        Some(cloned)
-    }
-}
-
-fn matches_signature(
-    exp: &ExportSpec,
-    func: &terrane_ir::Function,
-    failures: &mut Vec<VerifyFailure>,
-) -> bool {
-    let mut ok = true;
-    if func.params.len() != exp.params.len() {
-        failures.push(VerifyFailure {
-            stage: "exports".to_owned(),
-            message: format!(
-                "export '{}' expects {} param(s), implementation has {}",
-                exp.name,
-                exp.params.len(),
-                func.params.len()
-            ),
-            witness: None,
-        });
-        return false;
-    }
-    for (idx, (sp, mp)) in exp.params.iter().zip(func.params.iter()).enumerate() {
-        if sp.name == "result" {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!(
-                    "export '{}' param #{idx} cannot use reserved name 'result'",
-                    exp.name
-                ),
-                witness: None,
-            });
-            ok = false;
-        }
-        if mp.name == "result" {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!(
-                    "export '{}' implementation param #{idx} cannot use reserved name 'result'",
-                    exp.name
-                ),
-                witness: None,
-            });
-            ok = false;
-        }
-        if sp.ty != mp.ty {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!(
-                    "export '{}' param #{idx} ('{}') expects type '{}', implementation has '{}'",
-                    exp.name, sp.name, sp.ty, mp.ty
-                ),
-                witness: None,
-            });
-            ok = false;
-        }
-    }
-    if func.ret != exp.ret {
-        failures.push(VerifyFailure {
-            stage: "exports".to_owned(),
-            message: format!(
-                "export '{}' expects return type '{}', implementation has '{}'",
-                exp.name, exp.ret, func.ret
-            ),
-            witness: None,
-        });
-        ok = false;
-    }
-    ok
-}
-
 fn run_proof_gate(
     module: &Module,
     targets: Option<&BTreeSet<String>>,
     z3_cfg: &Z3Config,
+    smt_mode: SmtMode,
     failures: &mut Vec<VerifyFailure>,
 ) -> (usize, usize) {
-    let vcs = match generate_vcs_for_module(module) {
+    let vcs = match generate_vcs_for_module_mode(module, smt_mode) {
         Ok(out) => out,
         Err(e) => {
             failures.push(VerifyFailure {

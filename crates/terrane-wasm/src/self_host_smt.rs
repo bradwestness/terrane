@@ -2,10 +2,74 @@
 //! `source` → `sexpr_lexer.wasm` → `sexpr_parser.wasm` → `smt_vcgen.wasm` → `;@@QUERY` SMT-LIB2 bundle.
 
 use crate::bridge::{
-    OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s, run_wasm_with_i64s,
+    OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_i64s_and_args, run_wasm_with_i64s,
 };
 use crate::runtime::{RunConfig, RuntimeError};
 use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::str::FromStr;
+
+/// Arithmetic proof mode used by `compiler/smt_vcgen.wasm`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmtMode {
+    /// Unbounded mathematical `Int` arithmetic (default, fastest).
+    #[default]
+    Int = 0,
+    /// Checked 64-bit signed arithmetic: emits Z3 overflow proof obligations on `add`/`sub`/`mul`/`neg`/`div`/`rem` and 64 MiB `alloc` bounds.
+    Checked = 1,
+    /// Exact 64-bit two's-complement `(_ BitVec 64)` arithmetic matching WebAssembly `i64` wrapping, truncating `bvsdiv`/`bvsrem`, masked shifts, `div_no_overflow`, and 64 MiB `alloc` bounds.
+    Bv64 = 2,
+}
+
+impl SmtMode {
+    /// Returns the numeric mode tag passed to `smt_vcgen.wasm::generate_vcs_mode`.
+    #[must_use]
+    pub const fn as_i64(self) -> i64 {
+        self as i64
+    }
+
+    /// Decodes a 2-bit packed mode tag (`0 = Int`, `1 = Checked`, `2 = Bv64`).
+    #[must_use]
+    pub const fn from_bits(bits: u64) -> Self {
+        match bits & 3 {
+            1 => Self::Checked,
+            2 => Self::Bv64,
+            _ => Self::Int,
+        }
+    }
+
+    /// Returns the canonical lowercase CLI/spec name (`"int"`, `"checked"`, `"bv64"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Int => "int",
+            Self::Checked => "checked",
+            Self::Bv64 => "bv64",
+        }
+    }
+}
+
+impl fmt::Display for SmtMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for SmtMode {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "int" | "unbounded" => Ok(Self::Int),
+            "checked" => Ok(Self::Checked),
+            "bv64" | "wrapping" => Ok(Self::Bv64),
+            other => Err(format!(
+                "invalid SMT proof mode '{other}'; expected 'int', 'checked', or 'bv64'"
+            )),
+        }
+    }
+}
 
 /// Complete output and telemetry from running the self-hosted SMT-LIB2 VC generator pipeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,12 +91,23 @@ pub struct SelfHostVcOutput {
 }
 
 /// Runs Terrane's self-hosted SMT-LIB2 VC generator pipeline
-/// (`sexpr_lexer.wasm` → `sexpr_parser.wasm` → `smt_vcgen.wasm`) on `source`.
+/// (`sexpr_lexer.wasm` → `sexpr_parser.wasm` → `smt_vcgen.wasm`) on `source` in default `Int` mode.
 pub fn generate_vcs_with_wasm(
     lexer_wasm: &[u8],
     parser_wasm: &[u8],
     vcgen_wasm: &[u8],
     source: &str,
+) -> Result<SelfHostVcOutput, RuntimeError> {
+    generate_vcs_with_wasm_mode(lexer_wasm, parser_wasm, vcgen_wasm, source, SmtMode::Int)
+}
+
+/// Runs Terrane's self-hosted SMT-LIB2 VC generator pipeline on `source` under the requested [`SmtMode`].
+pub fn generate_vcs_with_wasm_mode(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    vcgen_wasm: &[u8],
+    source: &str,
+    mode: SmtMode,
 ) -> Result<SelfHostVcOutput, RuntimeError> {
     let run_cfg = RunConfig {
         fuel_limit: 200_000_000,
@@ -63,11 +138,12 @@ pub fn generate_vcs_with_wasm(
         RuntimeError::Wasmtime("sexpr_parser.wasm did not return AST buffer".to_owned())
     })?;
 
-    let vc_res = run_wasm_with_bytes_and_i64s(
+    let vc_res = run_wasm_with_bytes_i64s_and_args(
         vcgen_wasm,
-        "generate_vcs",
+        "generate_vcs_mode",
         source.as_bytes(),
         &ast_words,
+        &[mode.as_i64()],
         OutputKind::Bytes,
         &run_cfg,
     )?;

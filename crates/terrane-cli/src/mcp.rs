@@ -9,8 +9,8 @@ use terrane_ir::GraphStore;
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
-    RunConfig, check_module_self_hosted, emit_wasm, generate_vcs_for_module, parse_function,
-    parse_module, run_wasm,
+    RunConfig, SmtMode, check_module_self_hosted, emit_wasm, generate_vcs_for_module_mode,
+    parse_function, parse_module, run_wasm,
 };
 
 #[derive(Debug, Deserialize)]
@@ -160,6 +160,7 @@ impl OracleState {
 
     fn tool_prove(&self, args: &Value) -> Result<Value, String> {
         let binary = optional_str_arg(args, "z3", "z3")?.to_owned();
+        let smt_mode = optional_smt_mode_arg(args)?.unwrap_or(SmtMode::Int);
         let module = self.graph.to_module();
         let check = check_module_self_hosted(&module).map_err(|e| e.to_string())?;
         if !check.ok {
@@ -168,7 +169,7 @@ impl OracleState {
                 "module failed static check; cannot prove: {details}"
             ));
         }
-        let vcs = generate_vcs_for_module(&module).map_err(|e| e.to_string())?;
+        let vcs = generate_vcs_for_module_mode(&module, smt_mode).map_err(|e| e.to_string())?;
         let report = prove_smt_bundle(
             &module.name,
             &vcs.smt_bundle,
@@ -188,6 +189,7 @@ impl OracleState {
             .ok_or_else(|| "missing string argument 'spec'".to_owned())?;
         let binary = optional_str_arg(args, "z3", "z3")?.to_owned();
         let property_seed = optional_u64_arg(args, "seed", VerifyConfig::default().property_seed)?;
+        let smt_mode = optional_smt_mode_arg(args)?;
         let spec = parse_spec(spec_src).map_err(|e| e.to_string())?;
         let module = self.graph.to_module();
         let report = verify_module_against_spec(
@@ -199,6 +201,7 @@ impl OracleState {
                     ..Z3Config::default()
                 },
                 property_seed,
+                smt_mode,
                 ..VerifyConfig::default()
             },
         );
@@ -254,8 +257,14 @@ fn tool_catalog() -> Value {
             },
             {
                 "name": "terrane_prove",
-                "description": "Verify all req/ens/assert/div/bounds contracts with Z3 and return JSON counterexamples.",
-                "inputSchema": { "type": "object", "properties": { "z3": { "type": "string" } } }
+                "description": "Verify all req/ens/assert/div/bounds contracts with Z3 (optionally in checked overflow or bv64 mode) and return JSON counterexamples.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "z3": { "type": "string" },
+                        "smt_mode": { "type": "string", "enum": ["int", "checked", "bv64"] }
+                    }
+                }
             },
             {
                 "name": "terrane_verify_spec",
@@ -265,7 +274,8 @@ fn tool_catalog() -> Value {
                     "properties": {
                         "spec": { "type": "string" },
                         "z3": { "type": "string" },
-                        "seed": { "type": "integer" }
+                        "seed": { "type": "integer" },
+                        "smt_mode": { "type": "string", "enum": ["int", "checked", "bv64"] }
                     },
                     "required": ["spec"]
                 }
@@ -345,6 +355,17 @@ fn is_module_source(source: &str) -> bool {
         .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ';'))
         .unwrap_or(head_start.len());
     &head_start[..end] == "module"
+}
+
+fn optional_smt_mode_arg(args: &Value) -> Result<Option<SmtMode>, String> {
+    match args.get("smt_mode") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_str()
+            .ok_or_else(|| "argument 'smt_mode' must be a string".to_owned())?
+            .parse::<SmtMode>()
+            .map(Some),
+    }
 }
 
 fn optional_str_arg<'a>(args: &'a Value, key: &str, default: &'a str) -> Result<&'a str, String> {

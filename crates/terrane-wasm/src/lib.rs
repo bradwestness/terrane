@@ -33,13 +33,14 @@ pub use bootstrap::{
     bootstrap_pipeline, check_module_caps_self_hosted, check_module_self_hosted,
     check_source_self_hosted, detect_plate_cycle_self_hosted, emit_doc_css_self_hosted, emit_wasm,
     emit_wasm_with_exports, emit_wit_self_hosted, export_wit_self_hosted, generate_vcs_for_module,
-    generate_vcs_for_source, lower_inline_expr_self_hosted, parse_function,
-    parse_markdown_spec_self_hosted, parse_module, parse_sexprs, render_doc_index_self_hosted,
-    render_doc_module_self_hosted, tree_shake_graph_self_hosted,
+    generate_vcs_for_module_mode, generate_vcs_for_source, generate_vcs_for_source_mode,
+    lower_inline_expr_self_hosted, parse_function, parse_markdown_spec_self_hosted, parse_module,
+    parse_sexprs, render_doc_index_self_hosted, render_doc_module_self_hosted,
+    tree_shake_graph_self_hosted,
 };
 pub use bridge::{
     BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
-    run_wasm_with_i64s,
+    run_wasm_with_bytes_i64s_and_args, run_wasm_with_i64s,
 };
 pub use db_rt::sanitize_db_key;
 pub use fs_rt::sanitize_vfs_path;
@@ -58,9 +59,12 @@ pub use self_host_link::{
 };
 pub use self_host_orch::{
     SelfHostPipeline, SelfHostVerifyOutput, verify_with_self_hosted_pipeline,
+    verify_with_self_hosted_pipeline_mode,
 };
 pub use self_host_parse::{ParseRunOutput, ParseSummary, parse_sexprs_with_wasm};
-pub use self_host_smt::{SelfHostVcOutput, generate_vcs_with_wasm};
+pub use self_host_smt::{
+    SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
+};
 pub use self_host_spec::{
     SelfHostMermaidTransition, SelfHostSequenceScenario, SelfHostSequenceStep, SelfHostSpecDep,
     SelfHostSpecError, SelfHostSpecExport, SelfHostSpecOutput, SelfHostSpecParam,

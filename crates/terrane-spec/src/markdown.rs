@@ -120,6 +120,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
             max_wasm_bytes: parsed.max_wasm_bytes,
             max_arena_bytes: parsed.max_arena_bytes,
             max_fuel: parsed.max_fuel,
+            smt_mode: parsed.smt_mode_explicit.then_some(parsed.smt_mode),
         },
         scenarios: parser.scenarios,
     })

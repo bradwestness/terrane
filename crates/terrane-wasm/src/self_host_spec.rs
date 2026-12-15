@@ -3,6 +3,7 @@
 
 use crate::bridge::{OutputKind, run_wasm_with_bytes};
 use crate::runtime::{RunConfig, RuntimeError};
+use crate::self_host_smt::SmtMode;
 use crate::self_host_spec_decode::{decode_records, slice_str};
 use serde::{Deserialize, Serialize};
 
@@ -119,6 +120,10 @@ pub struct SelfHostSpecOutput {
     pub max_arena_bytes: Option<u32>,
     /// Optional `Fuel` limit.
     pub max_fuel: Option<u64>,
+    /// Arithmetic SMT proof mode declared in `## Limits` (`int`, `checked`, or `bv64`).
+    pub smt_mode: SmtMode,
+    /// Whether `- Overflow:` was explicitly declared in `## Limits`.
+    pub smt_mode_explicit: bool,
     /// Declared `## Dependencies`.
     pub deps: Vec<SelfHostSpecDep>,
     /// Declared `## Includes` (for `_plate.trn.md` manifests).
@@ -220,6 +225,8 @@ pub fn parse_markdown_spec_with_wasm(
     let has_allowlist = (cap_flags & 1) != 0;
     let allow_mask = u16::try_from((cap_flags >> 1) & 0xFFFF).unwrap_or(0);
     let deny_mask = u16::try_from((cap_flags >> 17) & 0xFFFF).unwrap_or(0);
+    let smt_mode = SmtMode::from_bits(cap_flags >> 33);
+    let smt_mode_explicit = ((cap_flags >> 35) & 1) != 0;
     let max_wasm_bytes = (words[5] >= 0).then(|| usize::try_from(words[5]).unwrap_or(0));
     let max_arena_bytes = (words[6] >= 0).then(|| u32::try_from(words[6]).unwrap_or(0));
     let max_fuel = (words[7] >= 0).then(|| u64::try_from(words[7]).unwrap_or(0));
@@ -238,6 +245,8 @@ pub fn parse_markdown_spec_with_wasm(
         max_wasm_bytes,
         max_arena_bytes,
         max_fuel,
+        smt_mode,
+        smt_mode_explicit,
         deps: decoded.deps,
         includes: decoded.includes,
         constants: decoded.constants,

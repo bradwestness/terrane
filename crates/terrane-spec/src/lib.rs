@@ -26,6 +26,7 @@ pub mod policy;
 mod scenarios;
 mod simulate;
 pub mod verify;
+mod verify_contracts;
 pub mod wit;
 pub mod workspace;
 

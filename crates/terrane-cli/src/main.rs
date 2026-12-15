@@ -17,6 +17,7 @@ use self_host_cmd::{
 };
 use spec_cmd::{cmd_doc, cmd_graph, cmd_verify, cmd_wit, parse_i64_args};
 use std::path::PathBuf;
+use terrane_wasm::SmtMode;
 
 #[derive(Parser)]
 #[command(
@@ -52,6 +53,12 @@ enum Command {
         /// Path or command name for the Z3 solver binary.
         #[arg(long, default_value = "z3")]
         z3: String,
+        /// Arithmetic SMT proof mode (`int`, `checked`, or `bv64`).
+        #[arg(long)]
+        smt_mode: Option<SmtMode>,
+        /// Shorthand for `--smt-mode checked` (prove 64-bit overflow & 64 MiB alloc safety).
+        #[arg(long, conflicts_with = "smt_mode")]
+        overflow: bool,
         /// Accepted for backwards compatibility (self-hosted is the sole backend).
         #[arg(long, hide = true)]
         self_hosted: bool,
@@ -119,6 +126,12 @@ enum Command {
         /// Deterministic seed for property sampling.
         #[arg(long, default_value_t = 0x7E44_A4E0_0000_0001)]
         seed: u64,
+        /// Override SMT arithmetic proof mode (`int`, `checked`, or `bv64`).
+        #[arg(long)]
+        smt_mode: Option<SmtMode>,
+        /// Shorthand for `--smt-mode checked` (prove 64-bit overflow & 64 MiB alloc safety).
+        #[arg(long, conflicts_with = "smt_mode")]
+        overflow: bool,
         /// Run the 8-pass self-hosted WebAssembly verification pipeline (zero Stage-0 Rust compiler logic).
         #[arg(long)]
         self_hosted: bool,
@@ -188,8 +201,17 @@ fn main() -> Result<()> {
             file,
             json,
             z3,
+            smt_mode,
+            overflow,
             self_hosted: _,
-        } => cmd_prove_self_hosted(&file, json, z3),
+        } => {
+            let mode = if overflow {
+                SmtMode::Checked
+            } else {
+                smt_mode.unwrap_or(SmtMode::Int)
+            };
+            cmd_prove_self_hosted(&file, json, z3, mode)
+        }
         Command::Graph { file, json } => cmd_graph(&file, json),
         Command::Emit {
             file,
@@ -234,12 +256,19 @@ fn main() -> Result<()> {
             json,
             z3,
             seed,
+            smt_mode,
+            overflow,
             self_hosted,
         } => {
-            if self_hosted {
-                cmd_verify_self_hosted(&spec, &file, json, z3)
+            let mode_override = if overflow {
+                Some(SmtMode::Checked)
             } else {
-                cmd_verify(&spec, &file, json, z3, seed)
+                smt_mode
+            };
+            if self_hosted {
+                cmd_verify_self_hosted(&spec, &file, json, z3, mode_override)
+            } else {
+                cmd_verify(&spec, &file, json, z3, seed, mode_override)
             }
         }
         Command::Bootstrap {

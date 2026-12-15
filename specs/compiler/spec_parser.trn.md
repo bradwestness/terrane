@@ -56,6 +56,11 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Permissions\n- Only: alloc, http, db\n" | STATUS_OK |
 | "# a\n## Permissions\n- Only: alloc, async, net\n" | STATUS_OK |
 | "# a\n## Limits\n- Frobs: <= 5\n" | ERR_BAD_LIMIT |
+| "# a\n## Limits\n- Overflow: checked\n" | STATUS_OK |
+| "# a\n## Limits\n- Overflow: bv64\n" | STATUS_OK |
+| "# a\n## Limits\n- Overflow: int\n" | STATUS_OK |
+| "# a\n## Limits\n- Overflow: bogus\n" | ERR_BAD_LIMIT |
+| "# a\n## Limits\n- Overflow: checked\n- Overflow: bv64\n" | ERR_BAD_LIMIT |
 | "# a\n### Examples\n" | ERR_BAD_SUBSECTION |
 | "# a\n## Topology\n```mermaid\nflowchart LR\n  a -->|none| b\n```\n" | STATUS_OK |
 | "# a\n## Sequence: demo\n```mermaid\nsequenceDiagram\n  C->>S: f()\n  S-->>C: 0\n```\n" | STATUS_OK |

@@ -10,10 +10,10 @@ use std::path::Path;
 use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
 use terrane_wasm::{
     BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM,
-    BOOTSTRAP_PASSES, BOOTSTRAP_VCGEN_WASM, RunConfig, RuntimeError, SelfHostCheckOutput,
-    bootstrap_pipeline, check_module_with_wasm, emit_module_with_wasm, generate_vcs_with_wasm,
+    BOOTSTRAP_PASSES, BOOTSTRAP_VCGEN_WASM, RunConfig, RuntimeError, SelfHostCheckOutput, SmtMode,
+    bootstrap_pipeline, check_module_with_wasm, emit_module_with_wasm, generate_vcs_with_wasm_mode,
     lex_with_wasm, parse_sexprs_with_wasm, precompile_aot, run_wasm,
-    verify_with_self_hosted_pipeline,
+    verify_with_self_hosted_pipeline_mode,
 };
 
 pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
@@ -198,7 +198,12 @@ pub(crate) fn cmd_run_self_hosted(
     Ok(())
 }
 
-pub(crate) fn cmd_prove_self_hosted(file: &Path, json: bool, z3: String) -> Result<()> {
+pub(crate) fn cmd_prove_self_hosted(
+    file: &Path,
+    json: bool,
+    z3: String,
+    smt_mode: SmtMode,
+) -> Result<()> {
     let source =
         fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
     let check = check_module_with_wasm(
@@ -215,11 +220,12 @@ pub(crate) fn cmd_prove_self_hosted(file: &Path, json: bool, z3: String) -> Resu
         );
     }
 
-    let vcs = generate_vcs_with_wasm(
+    let vcs = generate_vcs_with_wasm_mode(
         BOOTSTRAP_LEXER_WASM,
         BOOTSTRAP_PARSER_WASM,
         BOOTSTRAP_VCGEN_WASM,
         &source,
+        smt_mode,
     )?;
     let mod_name = file
         .file_stem()
@@ -268,6 +274,7 @@ pub(crate) fn cmd_verify_self_hosted(
     mod_path: &Path,
     json: bool,
     z3: String,
+    smt_mode: Option<SmtMode>,
 ) -> Result<()> {
     let spec_src = fs::read_to_string(spec_path)
         .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
@@ -307,12 +314,18 @@ pub(crate) fn cmd_verify_self_hosted(
         ..Z3Config::default()
     };
 
-    let out =
-        verify_with_self_hosted_pipeline(&pipeline, &policy_refs, &spec_src, &mod_src, |bundle| {
+    let out = verify_with_self_hosted_pipeline_mode(
+        &pipeline,
+        &policy_refs,
+        &spec_src,
+        &mod_src,
+        smt_mode,
+        |bundle| {
             let rep = prove_smt_bundle(mod_name, bundle, &cfg)
                 .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
             Ok((rep.proved, rep.total))
-        })?;
+        },
+    )?;
 
     if json {
         println!("{}", out.verdict_json);
