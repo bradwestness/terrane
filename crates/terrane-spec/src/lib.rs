@@ -7,6 +7,7 @@ pub mod ast;
 mod budget_stress;
 pub mod docgen;
 mod eval;
+pub mod executable;
 mod expr_parser;
 pub mod linker;
 pub mod markdown;
@@ -16,6 +17,7 @@ mod markdown_values;
 mod mermaid_verify;
 pub mod parser;
 pub mod plate;
+mod plate_discover;
 pub mod policy;
 mod property_exec;
 mod property_parse;
@@ -33,13 +35,19 @@ pub use ast::{
     TopologyEdge, TypedCallScenario,
 };
 pub use docgen::{DocGenReport, generate_api_docs};
+pub use executable::{
+    PlateBuildResult, PlateExecResult, build_executable_plate, default_build_output_path,
+    run_executable_plate,
+};
 pub use linker::{LinkedProgram, resolve_and_link};
 pub use markdown::parse_markdown_spec;
 pub use parser::SpecParseError;
 pub use plate::{
-    PLATE_FILENAME, PlateManifest, PlateMember, PlateSummary, ResolvedPlate, TRN_DIR_NAME,
-    discover_plate, load_plate, parse_plate_manifest, resolve_spec_module_path,
+    MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, PlateManifest,
+    PlateMember, PlateSummary, ResolvedPlate, TRN_DIR_NAME, discover_plate, load_plate,
+    parse_plate_manifest, resolve_spec_module_path,
 };
+pub use plate_discover::resolve_plate_target;
 pub use policy::apply_policy_ceiling;
 pub use verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 pub use wit::export_wit;

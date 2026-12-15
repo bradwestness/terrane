@@ -87,6 +87,25 @@ terrane plate inspect std
 terrane plate verify std
 ```
 
+### Executable Plates (`main.trn.md` & `## Entrypoint`)
+
+Any standalone Plate becomes directly runnable and buildable with zero extra configuration when it either:
+1. Contains a root `main.trn.md` exporting `main` (convention, e.g., `plates/greeter/main.trn.md`), or
+2. Declares an explicit `## Entrypoint` in `_plate.trn.md` (`- \`app/cli::run\`` or `- \`runner\`` defaulting to `::main`).
+
+`_plate.trn.md` `## Permissions` and `## Limits` directly define the runtime Wasmtime sandbox—disallowed host imports are never even registered at instantiation time:
+
+```bash
+# Run the sole executable Plate (or single-Plate root repo), forwarding CLI args
+terrane run
+terrane run -- Alice
+terrane run greeter -- World
+
+# Build to <plate>/.trn/build/<name>.wasm (or native Cranelift AOT .cwasm)
+terrane build greeter --verify
+terrane build greeter --aot
+```
+
 ### Importing Plates with Capability Attenuation (`## Dependencies`)
 
 A consumer imports an entire plate or meta-plate in one line, optionally pinning its BLAKE3 Merkle root and clamping the capabilities it is willing to delegate (`allow: ...`):

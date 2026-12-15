@@ -12,6 +12,7 @@ mod host_config;
 pub mod http_rt;
 pub mod net_rt;
 mod runtime;
+mod sandbox;
 pub mod self_host;
 pub mod self_host_check;
 pub mod self_host_contracts;
@@ -82,8 +83,8 @@ pub use self_host_smt::{
     SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
 };
 pub use self_host_spec::{
-    SelfHostMermaidTransition, SelfHostSequenceScenario, SelfHostSequenceStep, SelfHostSpecDep,
-    SelfHostSpecError, SelfHostSpecExport, SelfHostSpecOutput, SelfHostSpecParam,
+    SelfHostEntrypoint, SelfHostMermaidTransition, SelfHostSequenceScenario, SelfHostSequenceStep,
+    SelfHostSpecDep, SelfHostSpecError, SelfHostSpecExport, SelfHostSpecOutput, SelfHostSpecParam,
     SelfHostSpecRecord, SelfHostTopologyEdge, parse_markdown_spec_with_wasm,
 };
 pub use self_host_values::{

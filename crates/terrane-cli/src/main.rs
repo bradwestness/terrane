@@ -8,9 +8,11 @@ mod plate_cmd;
 mod self_host_cmd;
 mod spec_cmd;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use plate_cmd::{PlateAction, cmd_emit_linked, cmd_plate, cmd_run_linked};
+use plate_cmd::{
+    PlateAction, cmd_build_plate, cmd_emit_linked, cmd_plate, cmd_run_linked, cmd_run_plate,
+};
 use self_host_cmd::{
     cmd_bootstrap, cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse,
     cmd_prove_self_hosted, cmd_run_self_hosted, cmd_verify_self_hosted,
@@ -91,28 +93,51 @@ enum Command {
         #[arg(long, hide = true)]
         self_hosted: bool,
     },
-    /// Compile and run an exported function deterministically in embedded Wasmtime.
+    /// Build an executable Plate (`main.trn.md` or `## Entrypoint`) to capability-confined `.wasm` or Cranelift AOT (`.cwasm`).
+    Build {
+        /// Plate name or directory path (default: single-Plate root `.`, or sole executable Plate under `plates/`).
+        target: Option<PathBuf>,
+        /// Optional output binary path (default: `<plate>/.trn/build/<name>.wasm` or `.cwasm`).
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Emit Cranelift AOT native machine code (`.cwasm`) instead of portable `.wasm`.
+        #[arg(long)]
+        aot: bool,
+        /// Run full Z3 proof & scenario verification on the Plate before writing the output binary.
+        #[arg(long)]
+        verify: bool,
+        /// Path or command name for the Z3 solver binary (used with `--verify`).
+        #[arg(long, default_value = "z3")]
+        z3: String,
+        /// Emit structured JSON summary.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run an executable Plate (`terrane run [plate] [-- args...]`) or a single `.trn` export (`terrane run <file.trn> --fn <name>`).
     Run {
-        /// Path to a `.trn` file.
-        file: PathBuf,
-        /// Optional `.trn.md` spec file to resolve & tree-shake `## Dependencies` plates.
+        /// Plate name/directory, or path to a `.trn` file (default: single-Plate root `.`, or sole executable Plate under `plates/`).
+        target: Option<PathBuf>,
+        /// Optional `.trn.md` spec file to resolve & tree-shake `## Dependencies` plates (single `.trn` file mode).
         #[arg(long)]
         spec: Option<PathBuf>,
-        /// Exported function name to invoke.
+        /// Exported function name to invoke (required for single `.trn` files; inferred from `main.trn.md` / `## Entrypoint` for Plates).
         #[arg(long = "fn")]
-        function: String,
-        /// Comma-separated integer arguments (e.g. `7,8,10`).
+        function: Option<String>,
+        /// Comma-separated arguments (e.g. `7,8,10`).
         #[arg(long, default_value = "")]
         args: String,
         /// Deterministic seed for `rng.next_i64`.
         #[arg(long, default_value_t = 0x5EED_CAFE_1234_5678)]
         seed: u64,
-        /// Instruction fuel limit.
-        #[arg(long, default_value_t = 1_000_000)]
-        fuel: u64,
+        /// Instruction fuel limit (default: `1,000,000`, capped by `_plate.trn.md` `Fuel` limit for Plates).
+        #[arg(long)]
+        fuel: Option<u64>,
         /// Emit structured JSON output.
         #[arg(long)]
         json: bool,
+        /// Trailing arguments forwarded to an executable Plate (`terrane run [plate] -- arg1 arg2`).
+        #[arg(last = true)]
+        plate_args: Vec<String>,
     },
     /// Verify Terrane module(s) against `.trn.md` boundary file(s) or directories.
     Verify {
@@ -229,30 +254,33 @@ fn main() -> Result<()> {
                 cmd_emit_self_hosted(&file, &out, aot)
             }
         }
+        Command::Build {
+            target,
+            out,
+            aot,
+            verify,
+            z3,
+            json,
+        } => cmd_build_plate(target.as_deref(), out.as_deref(), aot, verify, z3, json),
         Command::Run {
-            file,
+            target,
             spec,
             function,
             args,
             seed,
             fuel,
             json,
-        } => {
-            let parsed_args = parse_i64_args(&args)?;
-            if spec.is_some() {
-                cmd_run_linked(
-                    &file,
-                    spec.as_deref(),
-                    &function,
-                    &parsed_args,
-                    seed,
-                    fuel,
-                    json,
-                )
-            } else {
-                cmd_run_self_hosted(&file, &function, &parsed_args, seed, fuel, json)
-            }
-        }
+            plate_args,
+        } => dispatch_run(
+            target.as_deref(),
+            spec.as_deref(),
+            function.as_deref(),
+            &args,
+            &plate_args,
+            seed,
+            fuel,
+            json,
+        ),
         Command::Verify {
             spec,
             file,
@@ -263,17 +291,13 @@ fn main() -> Result<()> {
             overflow,
             self_hosted,
         } => {
-            let mode_override = if overflow {
-                Some(SmtMode::Checked)
-            } else {
-                smt_mode
-            };
+            let mode = overflow.then_some(SmtMode::Checked).or(smt_mode);
             let spec_path = spec.unwrap_or_else(default_plates_root);
             let target = file.unwrap_or_else(|| resolve_trn_companion(&spec_path));
             if self_hosted {
-                cmd_verify_self_hosted(&spec_path, &target, json, z3, mode_override)
+                cmd_verify_self_hosted(&spec_path, &target, json, z3, mode)
             } else {
-                cmd_verify(&spec_path, &target, json, z3, seed, mode_override)
+                cmd_verify(&spec_path, &target, json, z3, seed, mode)
             }
         }
         Command::Bootstrap {
@@ -291,5 +315,35 @@ fn main() -> Result<()> {
         Command::Parse { file, json } => cmd_parse(&file, json),
         Command::Plate { action } => cmd_plate(action),
         Command::Mcp => mcp::serve_stdio(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_run(
+    target: Option<&std::path::Path>,
+    spec: Option<&std::path::Path>,
+    function: Option<&str>,
+    args: &str,
+    plate_args: &[String],
+    seed: u64,
+    fuel: Option<u64>,
+    json: bool,
+) -> Result<()> {
+    if let Some(file) = target
+        && file.extension().and_then(|e| e.to_str()) == Some("trn")
+        && file.is_file()
+    {
+        let Some(fn_name) = function else {
+            bail!("--fn <FUNCTION> is required when running a raw '.trn' file");
+        };
+        let parsed_args = parse_i64_args(args)?;
+        let fuel_limit = fuel.unwrap_or(1_000_000);
+        if spec.is_some() {
+            cmd_run_linked(file, spec, fn_name, &parsed_args, seed, fuel_limit, json)
+        } else {
+            cmd_run_self_hosted(file, fn_name, &parsed_args, seed, fuel_limit, json)
+        }
+    } else {
+        cmd_run_plate(target, function, args, plate_args, seed, fuel, json)
     }
 }

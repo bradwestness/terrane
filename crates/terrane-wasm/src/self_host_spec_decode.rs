@@ -2,9 +2,9 @@
 
 use crate::runtime::RuntimeError;
 use crate::self_host_spec::{
-    HEADER_LEN, RECORD_STRIDE, SelfHostMermaidTransition, SelfHostSequenceScenario,
-    SelfHostSequenceStep, SelfHostSpecDep, SelfHostSpecExport, SelfHostSpecParam,
-    SelfHostSpecRecord, SelfHostTopologyEdge,
+    HEADER_LEN, RECORD_STRIDE, SelfHostEntrypoint, SelfHostMermaidTransition,
+    SelfHostSequenceScenario, SelfHostSequenceStep, SelfHostSpecDep, SelfHostSpecExport,
+    SelfHostSpecParam, SelfHostSpecRecord, SelfHostTopologyEdge,
 };
 use std::collections::BTreeMap;
 
@@ -37,11 +37,13 @@ const REC_SM_FENCE: i64 = 26;
 const REC_SIM_HDR: i64 = 27;
 const REC_FUZZ_HDR: i64 = 28;
 const REC_TOPO_START: i64 = 29;
+const REC_ENTRYPOINT: i64 = 30;
 
 pub(crate) struct DecodedRecords {
     pub(crate) module_doc: Option<String>,
     pub(crate) deps: Vec<SelfHostSpecDep>,
     pub(crate) includes: Vec<String>,
+    pub(crate) entrypoint: Option<SelfHostEntrypoint>,
     pub(crate) constants: Vec<String>,
     pub(crate) exports: Vec<SelfHostSpecExport>,
     pub(crate) mermaid_transitions: Vec<SelfHostMermaidTransition>,
@@ -56,6 +58,7 @@ struct RecordAcc {
     export_doc_lines: Vec<Vec<String>>,
     deps: Vec<SelfHostSpecDep>,
     includes: Vec<String>,
+    entrypoint: Option<SelfHostEntrypoint>,
     constants: Vec<String>,
     exports: Vec<SelfHostSpecExport>,
     pending_params: Vec<SelfHostSpecParam>,
@@ -354,6 +357,9 @@ pub(crate) fn decode_records(
                 });
             }
             REC_INCLUDE => acc.includes.push(slice_str(src, w1, w2)?),
+            REC_ENTRYPOINT => {
+                acc.entrypoint = Some(decode_entrypoint_record(src, w1, w2, w3, w4)?);
+            }
             REC_MERMAID_EDGE => acc.push_mermaid_edge(src, w1, w2, w3, w4)?,
             REC_MERMAID_TO => acc.push_mermaid_to(src, w2, w3, w4, w5)?,
             REC_TOPO_ALIAS => {
@@ -376,6 +382,7 @@ pub(crate) fn decode_records(
         module_doc: join_doc_lines(&acc.module_doc_lines),
         deps: acc.deps,
         includes: acc.includes,
+        entrypoint: acc.entrypoint,
         constants: acc.constants,
         exports: acc.exports,
         mermaid_transitions: acc.mermaid_transitions,
@@ -430,6 +437,23 @@ fn push_doc_record(
         slot.push(line);
     }
     Ok(())
+}
+
+fn decode_entrypoint_record(
+    src: &str,
+    w1: i64,
+    w2: i64,
+    w3: i64,
+    w4: i64,
+) -> Result<SelfHostEntrypoint, RuntimeError> {
+    Ok(SelfHostEntrypoint {
+        module: slice_str(src, w1, w2)?,
+        function: if w4 > w3 {
+            slice_str(src, w3, w4)?
+        } else {
+            "main".to_owned()
+        },
+    })
 }
 
 fn decode_dep_record(

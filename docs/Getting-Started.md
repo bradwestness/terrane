@@ -55,9 +55,16 @@ cargo run -- wit plates/examples/arena_sum.trn.md
 cargo run -- graph plates/examples/.trn/ring_math.trn
 ```
 
-### 6. Emit `.wasm` or Cranelift AOT (`.cwasm`) & Run Deterministically
+### 6. Run & Build Executable Plates (or Emit Individual Modules)
 
 ```bash
+# Zero-flag executable Plate execution (convention `main.trn.md` or `_plate.trn.md` `## Entrypoint`)
+cargo run -- run
+cargo run -- run -- Alice
+cargo run -- build greeter --verify
+cargo run -- build greeter --aot
+
+# Or emit/run individual `.trn` files directly
 cargo run -- emit plates/examples/.trn/arena_sum.trn -o /tmp/arena_sum.wasm
 cargo run -- emit plates/examples/.trn/arena_sum.trn -o /tmp/arena_sum.cwasm --aot
 cargo run -- run plates/examples/.trn/hello_world.trn --fn greet --args 3

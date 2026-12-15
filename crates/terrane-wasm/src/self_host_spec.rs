@@ -42,6 +42,15 @@ pub struct SelfHostSpecExport {
     pub mermaid_transitions: Vec<SelfHostMermaidTransition>,
 }
 
+/// Parsed `## Entrypoint` directive from `compiler/spec_parser.wasm` (`<module>` or `<module>::<fn>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfHostEntrypoint {
+    /// Target module namespace (e.g. `main` or `app/main`).
+    pub module: String,
+    /// Target exported function name (defaults to `main` when omitted in `_plate.trn.md`).
+    pub function: String,
+}
+
 /// Parsed `## Dependencies` entry from `compiler/spec_parser.wasm`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfHostSpecDep {
@@ -255,6 +264,8 @@ pub struct SelfHostSpecOutput {
     pub deps: Vec<SelfHostSpecDep>,
     /// Declared `## Includes` (for `_plate.trn.md` manifests).
     pub includes: Vec<String>,
+    /// Optional explicit `## Entrypoint` (for executable `_plate.trn.md` manifests).
+    pub entrypoint: Option<SelfHostEntrypoint>,
     /// Declared `## Constants` names.
     pub constants: Vec<String>,
     /// Exported function signatures and contract counts.
@@ -308,7 +319,7 @@ impl SelfHostSpecError {
             11 => "invalid Examples Markdown table",
             12 => "invalid Mermaid block (stateDiagram-v2, flowchart, or sequenceDiagram)",
             13 => "invalid Constants bullet",
-            14 => "invalid Dependencies or Includes bullet",
+            14 => "invalid Dependencies, Includes, or Entrypoint bullet",
             15 => "invalid Simulate section",
             16 => "invalid Fuzz section",
             17 => "spec record buffer capacity exceeded",
@@ -378,6 +389,7 @@ pub fn parse_markdown_spec_with_wasm(
         smt_mode_explicit,
         deps: decoded.deps,
         includes: decoded.includes,
+        entrypoint: decoded.entrypoint,
         constants: decoded.constants,
         exports: decoded.exports,
         scenario_count,

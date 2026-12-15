@@ -1,5 +1,6 @@
 /target
 /site-dist
+**/.trn/build/
 **/*.rs.bk
 *.cwasm
 *.wasm

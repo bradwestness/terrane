@@ -1,15 +1,15 @@
 //! Embedded Wasmtime deterministic sandbox, instruction fuel profiler, virtualized host
 //! capabilities (`io`, `clock`, `rng`, `async`, `fs`, `http`, `db`), and Cranelift AOT precompilation.
 
-use crate::async_rt::{AsyncHostState, register_async_host_fns};
+use crate::async_rt::AsyncHostState;
 use crate::bridge::instantiate_cached;
-use crate::chan_rt::{ChanHostState, register_chan_host_fns};
-use crate::db_rt::{DbHostState, register_db_host_fns};
-use crate::fs_rt::{FsHostState, register_fs_host_fns};
+use crate::chan_rt::ChanHostState;
+use crate::db_rt::DbHostState;
+use crate::fs_rt::FsHostState;
 pub use crate::host_config::{RunConfig, RunResult, RuntimeError};
-use crate::http_rt::{HttpHostState, register_http_host_fns};
-use crate::net_rt::{NetHostState, register_net_host_fns};
-use wasmtime::{Caller, Config, Engine, Linker, Val};
+use crate::http_rt::HttpHostState;
+use crate::net_rt::NetHostState;
+use wasmtime::{Config, Engine, Val};
 
 pub(crate) struct VirtualHost {
     pub(crate) io_log: Vec<i64>,
@@ -164,65 +164,6 @@ pub fn run_wasm(
         net_drops: host.net_state.drops,
         net_blocked: host.net_state.blocked,
     })
-}
-
-pub(crate) fn build_host_linker(engine: &Engine) -> Result<Linker<VirtualHost>, RuntimeError> {
-    let mut linker: Linker<VirtualHost> = Linker::new(engine);
-    linker
-        .func_wrap(
-            "env",
-            "io.write_i64",
-            |mut caller: Caller<'_, VirtualHost>, v: i64| {
-                caller.data_mut().io_log.push(v);
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap(
-            "env",
-            "io.write_bytes",
-            |mut caller: Caller<'_, VirtualHost>, handle: i64| -> wasmtime::Result<()> {
-                let bits = u64::from_ne_bytes(handle.to_ne_bytes());
-                let ptr = usize::try_from(bits >> 32).unwrap_or(usize::MAX);
-                let len = usize::try_from(bits & 0xFFFF_FFFF).unwrap_or(usize::MAX);
-                let Some(wasmtime::Extern::Memory(mem)) = caller.get_export("memory") else {
-                    return Err(wasmtime::Error::msg(
-                        "io.write_bytes called on module without exported linear memory",
-                    ));
-                };
-                let end = ptr
-                    .checked_add(len)
-                    .ok_or_else(|| wasmtime::Error::msg("io.write_bytes handle overflow"))?;
-                let slice = mem.data(&caller).get(ptr..end).ok_or_else(|| {
-                    wasmtime::Error::msg(format!(
-                        "io.write_bytes handle ({ptr}..{end}) out of linear memory bounds"
-                    ))
-                })?;
-                let text = String::from_utf8_lossy(slice).into_owned();
-                caller.data_mut().stdout.push_str(&text);
-                Ok(())
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap("env", "clock.now", |mut caller: Caller<'_, VirtualHost>| {
-            caller.data_mut().tick_clock()
-        })
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap(
-            "env",
-            "rng.next_i64",
-            |mut caller: Caller<'_, VirtualHost>| caller.data_mut().next_rng(),
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    register_async_host_fns(&mut linker)?;
-    register_chan_host_fns(&mut linker)?;
-    register_fs_host_fns(&mut linker)?;
-    register_http_host_fns(&mut linker)?;
-    register_db_host_fns(&mut linker)?;
-    register_net_host_fns(&mut linker)?;
-    Ok(linker)
 }
 
 #[allow(clippy::cast_precision_loss)]

@@ -24,6 +24,14 @@ pub enum RuntimeError {
         /// Supplied argument count.
         actual: usize,
     },
+    /// Wasm module attempted to import a host capability forbidden by the sandbox mask.
+    #[error("sandbox denied capability '{capability}' required by Wasm import '{import}'")]
+    CapabilityDenied {
+        /// Capability name (e.g. `io`, `fs`, `http`, `net`).
+        capability: String,
+        /// Wasm import identifier (`module::name`).
+        import: String,
+    },
 }
 
 /// Deterministic mock HTTP response configured for `SimHttp` (`Effect::Http`).
@@ -191,6 +199,11 @@ pub struct RunConfig {
     /// Maximum byte size permitted for any single `net.send` frame.
     #[serde(default = "default_max_payload_bytes")]
     pub net_max_frame_bytes: usize,
+    /// Optional 16-bit capability allowlist enforced at Wasmtime instantiation time
+    /// (`1=alloc, 2=io, 4=clock, 8=rng, 16=async, 32=fs, 64=http, 128=db, 256=net`).
+    /// When `Some(mask)`, host imports outside `mask` are never registered and instantiation fails.
+    #[serde(default)]
+    pub allowed_effects_mask: Option<u16>,
 }
 
 const fn default_max_payload_bytes() -> usize {
@@ -222,6 +235,7 @@ impl Default for RunConfig {
             net_allowed_addrs: BTreeSet::new(),
             net_offline: false,
             net_max_frame_bytes: default_max_payload_bytes(),
+            allowed_effects_mask: None,
         }
     }
 }

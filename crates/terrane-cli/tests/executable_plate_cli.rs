@@ -1,0 +1,186 @@
+//! End-to-end CLI tests for `terrane run [plate] [-- args...]`, `terrane build [plate]`,
+//! `terrane plate inspect`, single-Plate root repos, and legacy single-`.trn` compatibility.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn terrane_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_terrane")
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("canonical repo root")
+}
+
+fn unique_temp_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "terrane_cli_exec_{label}_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn cli_zero_flag_run_and_build_in_multi_plate_workspace() {
+    let root = repo_root();
+
+    let out = Command::new(terrane_bin())
+        .current_dir(&root)
+        .args(["run"])
+        .output()
+        .expect("run zero-arg");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, Terrane!\n");
+
+    let out_arg = Command::new(terrane_bin())
+        .current_dir(&root)
+        .args(["run", "--", "Alice"])
+        .output()
+        .expect("run zero-plate with arg");
+    assert!(out_arg.status.success());
+    assert_eq!(String::from_utf8_lossy(&out_arg.stdout), "Hello, Alice!\n");
+
+    let out_named = Command::new(terrane_bin())
+        .current_dir(&root)
+        .args(["run", "greeter", "--", "World"])
+        .output()
+        .expect("run named plate");
+    assert!(out_named.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out_named.stdout),
+        "Hello, World!\n"
+    );
+
+    let out_inspect = Command::new(terrane_bin())
+        .current_dir(&root)
+        .args(["plate", "inspect", "greeter"])
+        .output()
+        .expect("plate inspect greeter");
+    assert!(out_inspect.status.success());
+    assert!(
+        String::from_utf8_lossy(&out_inspect.stdout).contains("entrypoint: greeter/main::main")
+    );
+
+    let tmp = unique_temp_dir("build_out");
+    let wasm_out = tmp.join("greeter.wasm");
+    let build = Command::new(terrane_bin())
+        .current_dir(&root)
+        .args([
+            "build",
+            "greeter",
+            "--verify",
+            "-o",
+            wasm_out.to_str().expect("utf8 path"),
+        ])
+        .output()
+        .expect("terrane build --verify");
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(wasm_out.is_file() && fs::metadata(&wasm_out).expect("meta").len() > 32);
+
+    let aot_out = tmp.join("greeter.cwasm");
+    let build_aot = Command::new(terrane_bin())
+        .current_dir(&root)
+        .args([
+            "build",
+            "greeter",
+            "--aot",
+            "-o",
+            aot_out.to_str().expect("utf8 path"),
+        ])
+        .output()
+        .expect("terrane build --aot");
+    assert!(
+        build_aot.status.success(),
+        "aot build failed: {}",
+        String::from_utf8_lossy(&build_aot.stderr)
+    );
+    assert!(aot_out.is_file() && fs::metadata(&aot_out).expect("meta").len() > 64);
+
+    fs::remove_dir_all(&tmp).ok();
+}
+
+#[test]
+fn cli_zero_flag_run_and_build_in_single_plate_root_repo() {
+    let dir = unique_temp_dir("single_root");
+    fs::create_dir_all(dir.join(".trn")).expect("mkdir .trn");
+    fs::write(
+        dir.join("_plate.trn.md"),
+        "# solo\n\n## Permissions\n- Only: io\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        dir.join("main.trn.md"),
+        "# solo/main\n\n## Permissions\n- Only: io\n\n## Functions\n\n### `main() -> int`\n- Returns `result == 0`\n",
+    )
+    .expect("write main spec");
+    fs::write(
+        dir.join(".trn/main.trn"),
+        "(module solo/main\n  (const MSG bytes \"Solo OK\\n\")\n  (fn main\n    (params)\n    (eff io)\n    (ens (eq result 0))\n    (ret i64)\n    (body\n      (do (host io.write_bytes MSG))\n      (ret 0))))\n",
+    )
+    .expect("write main trn");
+
+    let run = Command::new(terrane_bin())
+        .current_dir(&dir)
+        .args(["run"])
+        .output()
+        .expect("single-plate run");
+    assert!(
+        run.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "Solo OK\n");
+
+    let build = Command::new(terrane_bin())
+        .current_dir(&dir)
+        .args(["build"])
+        .output()
+        .expect("single-plate build");
+    assert!(
+        build.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(dir.join(".trn/build/solo.wasm").is_file());
+
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn cli_legacy_single_trn_file_run_stays_compatible() {
+    let root = repo_root();
+    let out = Command::new(terrane_bin())
+        .current_dir(&root)
+        .args([
+            "run",
+            "plates/examples/.trn/hello_world.trn",
+            "--fn",
+            "greet",
+            "--args",
+            "3",
+        ])
+        .output()
+        .expect("legacy single-file run");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("result=3"));
+}

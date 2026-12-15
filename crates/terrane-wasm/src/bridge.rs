@@ -1,6 +1,7 @@
 //! Host ↔ WebAssembly linear-memory byte and `i64` buffer bridge for self-hosting components.
 
-use crate::runtime::{RunConfig, RuntimeError, VirtualHost, build_host_linker};
+use crate::runtime::{RunConfig, RuntimeError, VirtualHost};
+use crate::sandbox::{build_host_linker_for_mask, verify_module_imports};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -216,7 +217,7 @@ fn shared_runtime() -> Result<&'static SharedRuntime, RuntimeError> {
         let mut cfg = Config::new();
         cfg.consume_fuel(true);
         let engine = Engine::new(&cfg).map_err(|e| e.to_string())?;
-        let linker = build_host_linker(&engine).map_err(|e| e.to_string())?;
+        let linker = build_host_linker_for_mask(&engine, None).map_err(|e| e.to_string())?;
         Ok(SharedRuntime {
             engine,
             linker,
@@ -261,10 +262,16 @@ pub(crate) fn instantiate_cached(
     store
         .set_fuel(run_cfg.fuel_limit)
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    let instance = rt
-        .linker
-        .instantiate(&mut store, &module)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    let instance = if let Some(mask) = run_cfg.allowed_effects_mask {
+        verify_module_imports(&module, mask)?;
+        build_host_linker_for_mask(&rt.engine, Some(mask))?
+            .instantiate(&mut store, &module)
+            .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?
+    } else {
+        rt.linker
+            .instantiate(&mut store, &module)
+            .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?
+    };
     Ok((store, instance))
 }
 
