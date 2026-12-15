@@ -150,9 +150,9 @@ fn assert_spec_parity(rel: &Path, text: &str, sh: &SelfHostSpecOutput) {
 #[test]
 fn self_hosted_spec_parser_proves_and_matches_stage0_on_every_trn_md() {
     let root = repo_root();
-    let src = fs::read_to_string(root.join("compiler/spec_parser.trn")).expect("read module");
+    let src = fs::read_to_string(root.join(".trn/compiler/spec_parser.trn")).expect("read module");
     let spec_src =
-        fs::read_to_string(root.join("specs/compiler/spec_parser.trn.md")).expect("read spec");
+        fs::read_to_string(root.join("plates/compiler/spec_parser.trn.md")).expect("read spec");
 
     let module = parse_module(&src).expect("parse module");
     assert!(check_module_self_hosted(&module).expect("check").ok);
@@ -176,7 +176,7 @@ fn self_hosted_spec_parser_proves_and_matches_stage0_on_every_trn_md() {
     assert!(aot.len() > 64);
 
     let mut files = Vec::new();
-    collect_trn_md_specs(&root.join("specs"), &mut files);
+    collect_trn_md_specs(&root.join("plates"), &mut files);
     assert!(
         files.len() >= 45,
         "expected >= 45 specs, found {}",
@@ -210,7 +210,7 @@ fn self_hosted_spec_parser_proves_and_matches_stage0_on_every_trn_md() {
 #[test]
 fn self_hosted_spec_parser_matches_stage0_rejection_on_malformed_specs() {
     let root = repo_root();
-    let src = fs::read_to_string(root.join("compiler/spec_parser.trn")).expect("read module");
+    let src = fs::read_to_string(root.join(".trn/compiler/spec_parser.trn")).expect("read module");
     let wasm = emit_wasm(&parse_module(&src).expect("parse")).expect("emit");
 
     for (label, bad, expected_code) in [

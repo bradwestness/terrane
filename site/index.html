@@ -239,7 +239,7 @@
             <article class="fw-card active" data-fw-step="0">
               <div class="fw-card-head">
                 <span class="fw-step-tag">01 · Human Boundary</span>
-                <span class="fw-mcp-badge">specs/order_fsm.trn.md</span>
+                <span class="fw-mcp-badge">plates/examples/order_fsm.trn.md</span>
               </div>
               <h3>You specify <em>what</em> the system must do—never <em>how</em></h3>
               <p>
@@ -399,7 +399,7 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
                 <div class="pg-pane-title">
                   <span class="stage-num">1</span>
                   <span>Human Spec</span>
-                  <code id="pg-spec-path">specs/order_fsm.trn.md</code>
+                  <code id="pg-spec-path">plates/examples/order_fsm.trn.md</code>
                 </div>
                 <div class="pg-view-toggle">
                   <button class="pg-view-btn active" type="button" data-spec-view="rendered">Rendered</button>
@@ -510,7 +510,7 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
             <summary class="pg-hood-summary">
               <div class="pg-hood-summary-left">
                 <svg class="pg-hood-chevron" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-                <span>Peek Under the Hood: Agent-Synthesized <code>.trn</code> IR (<code id="pg-module-path">examples/order_fsm.trn</code>)</span>
+                <span>Peek Under the Hood: Agent-Synthesized <code>.trn</code> IR (<code id="pg-module-path">.trn/examples/order_fsm.trn</code>)</span>
               </div>
               <span class="pg-hood-note">You never have to read or write this</span>
             </summary>
@@ -694,7 +694,7 @@ async_hedged.wasm  1,193 bytes  50-seed chaos   25/25 Z3 proofs</code></pre>
           <pre><code>git clone https://github.com/bradwestness/terrane.git &amp;&amp; cd terrane
 
 # Verify a business-logic spec (Z3 proofs + Mermaid FSM + deterministic scenarios)
-cargo run --release -- verify specs/order_fsm.trn.md examples/order_fsm.trn
+cargo run --release -- verify plates/examples/order_fsm.trn.md
 
 # Verify bit-exact 3-stage self-hosted bootstrap across all 10 compiler passes
 cargo run --release -- bootstrap --check

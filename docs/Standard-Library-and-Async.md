@@ -6,7 +6,7 @@ Terrane deliberately avoids a monolithic, ambient-authority Base Class Library (
 
 ## 1. Capability-Stratified Standard Library (`std/`)
 
-Every `std/` module is a normal namespaced Terrane component (`.trn.md` + `.trn`, or a hash-pinned polyglot `.wasm` component) stratified into three strict capability tiers enforced by `specs/std/_policy.trn.md`:
+Every `std/` module is a normal namespaced Terrane component (`plates/std/*.trn.md` + `.trn/std/*.trn`, or a hash-pinned polyglot `.wasm` component) stratified into three strict capability tiers enforced by `plates/std/_policy.trn.md`:
 
 | Tier | Namespaces | Allowed Effects (`eff`) | Capabilities & Guarantees |
 | :--- | :--- | :--- | :--- |
@@ -14,7 +14,7 @@ Every `std/` module is a normal namespaced Terrane component (`.trn.md` + `.trn`
 | **Tier 1 — Alloc** *(Shipped)* | `std/alloc/*` (`byte_buf`, `heap`, `leb128`, `map`, `result`, `vec`) | `(eff alloc)` | Hardened Rust-like growable arena containers, deterministic FIFO-tie-breaking `MinHeapI64`, tagged `OptionI64`/`ResultI64` & codecs (`ByteBuf`, `VecI64`, `MapI64`). Zero ambient OS authority, 100% deterministic. |
 | **Tier 2 — Host & DST** *(Shipped)* | `std/io/console`, `std/time/clock`, `std/rand/prng`, `std/async/stream`, `std/fs/file`, `std/http/client`, `std/db/store`, `std/net/socket`, `std/sim/world` | `(eff io)`, `(eff clock)`, `(eff rng)`, `(eff async)`, `(eff fs)`, `(eff http)`, `(eff db)`, `(eff net)`, `(eff alloc)` | Complete capability-gated virtualized host plates (`SimChan` backpressured bounded `stream<list<u8>>` channels, `SimFs` path-confined filesystem, `SimHttp` host-allowlisted HTTP client with virtual latency & retry/race, `SimDb` prefix-confined KV/table store with CAS, `SimNet` address-confined TCP/UDP sockets with packet-drop DST faults, console I/O, clock, PRNG) plus the Terrane-native `std/sim/world` discrete-event DST engine with zero bytecode rewriting. |
 
-All tiers are bundled under the **`std` meta-plate** (`specs/std/_plate.trn.md`, **20/20 terranes, 516/516 Z3 proofs**), and consumers narrow access via **static capability attenuation** (`- std (allow: none)` exposes only `std/core`; `- std (allow: alloc)` adds `std/alloc`; `- std (allow: alloc, async)` unlocks `std/async`; `- std (allow: alloc, fs)` unlocks `std/fs`; `- std (allow: alloc, async, http)` unlocks `std/http`; `- std (allow: alloc, db)` unlocks `std/db`; `- std (allow: alloc, async, net)` unlocks `std/net`; `- std (allow: alloc, rng)` adds `std/sim/world`).
+All tiers are bundled under the **`std` meta-plate** (`plates/std/_plate.trn.md`, **20/20 terranes, 855/855 Z3 proofs**), and consumers narrow access via **static capability attenuation** (`- std (allow: none)` exposes only `std/core`; `- std (allow: alloc)` adds `std/alloc`; `- std (allow: alloc, async)` unlocks `std/async`; `- std (allow: alloc, fs)` unlocks `std/fs`; `- std (allow: alloc, async, http)` unlocks `std/http`; `- std (allow: alloc, db)` unlocks `std/db`; `- std (allow: alloc, async, net)` unlocks `std/net`; `- std (allow: alloc, rng)` adds `std/sim/world`).
 
 ### Why Stratified Beats a Monolithic BCL
 1. **Least-privilege by construction:** Importing `std/core/utf8` or `std/alloc/json` cannot silently pull in filesystem or network authority. A directory's `_policy.trn.md` (e.g., `Only: alloc`) statically forbids any module in that subtree from linking Tier-2 host capabilities.
@@ -25,7 +25,7 @@ All tiers are bundled under the **`std` meta-plate** (`specs/std/_plate.trn.md`,
 
 ## 2. Structured Async & Concurrency *(Shipped Core + WASI 0.3 Path)*
 
-Concurrency in Terrane is **explicit in the effect system**, **lexically structured**, **Z3-verified**, and **deterministically simulatable** out of the box (see `examples/async_hedged_fetch.trn` + `specs/async_hedged_fetch.trn.md`: `25/25` Z3 proofs, `161` scenarios including `### Simulate (50 seeds)`, `894 B` `.wasm`, `0 B` arena).
+Concurrency in Terrane is **explicit in the effect system**, **lexically structured**, **Z3-verified**, and **deterministically simulatable** out of the box (see `.trn/examples/async_hedged_fetch.trn` + `plates/examples/async_hedged_fetch.trn.md`: `25/25` Z3 proofs, `161` scenarios including `### Simulate (50 seeds)`, `894 B` `.wasm`, `0 B` arena).
 
 ### Explicit `async` Effect
 Functions that can suspend or fork structured tasks declare `async` alongside the host capabilities they use:
@@ -54,7 +54,7 @@ Terrane forbids detached "fire-and-forget" background tasks (`tokio::spawn` / `T
 - **`(join (let a <expr_a>) (let b <expr_b>))`:** Runs both branches concurrently with static data-race freedom (`E0204` rejects conflicting `mut`/`mv` aliasing across branches). In the deterministic virtual async runtime, branch start order is fuzzed by the simulation seed and virtual time advances by `max(dt_a, dt_b)`.
 - **`(race <expr_a> <expr_b>)`:** Runs both branches in isolated virtual-time & output snapshots, returns the faster branch (`min(dt_a, dt_b)`, with seeded tie-breaking), deterministically cancels and discards the slower branch's `io`/`stdout` (`RunResult.async_cancellations`), and is modeled in Z3 as a nondeterministic choice so postconditions must hold regardless of which branch wins.
 - **`(host async.sleep_ms <ms>)` & `(host async.yield)`:** Advances the active fiber's virtual clock (`Z3` statically proves `ms >= 0`) or yields cooperatively.
-- **`(host chan.new cap)` / `chan.send` / `chan.recv` / `chan.close` / `chan.len` / `chan.is_closed` (`std/async/stream`):** Backpressured bounded FIFO `stream<list<u8>>` channels with Z3-verified capacity (`1 <= cap <= 1024`), explicit backpressure rejection (`chan.send` returns `false` when full), half-close draining semantics, and WASI Preview 3 `.wit` ABI emission (`compiler/orchestrator.trn::emit_wit`).
+- **`(host chan.new cap)` / `chan.send` / `chan.recv` / `chan.close` / `chan.len` / `chan.is_closed` (`std/async/stream`):** Backpressured bounded FIFO `stream<list<u8>>` channels with Z3-verified capacity (`1 <= cap <= 1024`), explicit backpressure rejection (`chan.send` returns `false` when full), half-close draining semantics, and WASI Preview 3 `.wit` ABI emission (`.trn/compiler/orchestrator.trn::emit_wit`).
 
 ---
 
@@ -79,4 +79,4 @@ As Terrane applications move up from low-level math and containers into real-wor
 2. **Domain & State-Machine Invariants (Z3-proved):** Proves algebraic and state-transition rules across every code path (`discount <= subtotal`, `total == subtotal - discount + tax >= 0`, bounded retry counts, valid status transitions).
 3. **Virtualized World Scenarios & Multi-Seed Chaos Simulation (`### Simulate`):** Drives the real compiled `.wasm` against virtualized `clock`/`rng`/`http`/`db` capabilities under deterministic fault injection (503s, timeouts, packet drops, duplicate deliveries), giving AI agents an instant, deterministic, single-seed-reproducible feedback loop even at the highest application layers.
 
-See `examples/telemetry_sim.trn` + `specs/telemetry_sim.trn.md` (combining `std/alloc/vec`, `std/alloc/map`, `std/time/clock`, `std/rand/prng`, and `std/io/console`) and `examples/retry_broker.trn` + `specs/retry_broker.trn.md` (idempotent at-least-once payment/webhook retry broker running inside `std/sim/world` and verified across **200 multi-seed chaos runs** via `### Simulate (50 seeds)`).
+See `.trn/examples/telemetry_sim.trn` + `plates/examples/telemetry_sim.trn.md` (combining `std/alloc/vec`, `std/alloc/map`, `std/time/clock`, `std/rand/prng`, and `std/io/console`) and `.trn/examples/retry_broker.trn` + `plates/examples/retry_broker.trn.md` (idempotent at-least-once payment/webhook retry broker running inside `std/sim/world` and verified across **200 multi-seed chaos runs** via `### Simulate (50 seeds)`).

@@ -27,18 +27,19 @@ fn load_stage1_pipeline() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
         emit_wasm(&parse_module(&src).expect("parse compiler src")).expect("emit stage1")
     };
     (
-        emit_file("compiler/sexpr_lexer.trn"),
-        emit_file("compiler/sexpr_parser.trn"),
-        emit_file("compiler/ir_checker.trn"),
-        emit_file("compiler/wasm_emit.trn"),
+        emit_file(".trn/compiler/sexpr_lexer.trn"),
+        emit_file(".trn/compiler/sexpr_parser.trn"),
+        emit_file(".trn/compiler/ir_checker.trn"),
+        emit_file(".trn/compiler/wasm_emit.trn"),
     )
 }
 
 #[test]
 fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
-    let emitter_src = fs::read_to_string(repo_file("compiler/wasm_emit.trn")).expect("emitter");
+    let emitter_src =
+        fs::read_to_string(repo_file(".trn/compiler/wasm_emit.trn")).expect("emitter");
     let spec_src =
-        fs::read_to_string(repo_file("specs/compiler/wasm_emit.trn.md")).expect("emitter spec");
+        fs::read_to_string(repo_file("plates/compiler/wasm_emit.trn.md")).expect("emitter spec");
 
     let emitter_mod = parse_module(&emitter_src).expect("parse emitter");
     let spec = parse_spec(&spec_src).expect("parse spec");
@@ -61,21 +62,23 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
     );
     assert_eq!(self_chk.fn_count, 48);
 
-    let ring_src = fs::read_to_string(repo_file("examples/ring_math.trn")).expect("ring_math");
+    let ring_src = fs::read_to_string(repo_file(".trn/examples/ring_math.trn")).expect("ring_math");
     let ring_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &ring_src)
         .expect("self-emit ring_math")
         .wasm_bytes;
     let r = run_wasm(&ring_wasm, "clamp_add", &[7, 8, 10], &RunConfig::default()).expect("run");
     assert_eq!(r.return_value.as_deref(), Some("10"));
 
-    let arena_src = fs::read_to_string(repo_file("examples/arena_sum.trn")).expect("arena_sum");
+    let arena_src =
+        fs::read_to_string(repo_file(".trn/examples/arena_sum.trn")).expect("arena_sum");
     let arena_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &arena_src)
         .expect("self-emit arena_sum")
         .wasm_bytes;
     let a = run_wasm(&arena_wasm, "fill_and_sum", &[10], &RunConfig::default()).expect("run");
     assert_eq!(a.return_value.as_deref(), Some("55"));
 
-    let caesar_src = fs::read_to_string(repo_file("examples/caesar_cipher.trn")).expect("caesar");
+    let caesar_src =
+        fs::read_to_string(repo_file(".trn/examples/caesar_cipher.trn")).expect("caesar");
     let caesar_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &caesar_src)
         .expect("self-emit caesar")
         .wasm_bytes;
@@ -93,7 +96,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
         Some(b"Uryyb, Greenar!".as_slice())
     );
 
-    let eff_src = fs::read_to_string(repo_file("examples/effect_logger.trn")).expect("eff");
+    let eff_src = fs::read_to_string(repo_file(".trn/examples/effect_logger.trn")).expect("eff");
     let eff_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &eff_src)
         .expect("self-emit effect_logger")
         .wasm_bytes;
@@ -112,7 +115,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
     assert_eq!(e_self.io_log, e_rust.io_log);
 
     // Self-compile and run hello_world.trn (UTF-8 string literals + io.write_bytes)
-    let hello_src = fs::read_to_string(repo_file("examples/hello_world.trn")).expect("hello");
+    let hello_src = fs::read_to_string(repo_file(".trn/examples/hello_world.trn")).expect("hello");
     let hello_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &hello_src)
         .expect("self-emit hello_world")
         .wasm_bytes;
@@ -135,7 +138,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
 #[test]
 fn self_hosted_wasm_emitter_compiles_structs_copy_bytes_and_memory_grow() {
     let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
-    let geom_src = fs::read_to_string(repo_file("examples/geometry.trn")).expect("geometry");
+    let geom_src = fs::read_to_string(repo_file(".trn/examples/geometry.trn")).expect("geometry");
     let geom_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &geom_src)
         .expect("self-emit geometry")
         .wasm_bytes;
@@ -171,7 +174,7 @@ fn self_hosted_wasm_emitter_compiles_enums_and_exhaustive_match() {
     let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
 
     // 1. Order FSM: unit enums (`OrderState`, `OrderEvent`) + payload enum (`TransitionResult`) + nested `match`
-    let fsm_src = fs::read_to_string(repo_file("examples/order_fsm.trn")).expect("order_fsm");
+    let fsm_src = fs::read_to_string(repo_file(".trn/examples/order_fsm.trn")).expect("order_fsm");
     let fsm_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &fsm_src)
         .expect("self-emit order_fsm")
         .wasm_bytes;
@@ -227,7 +230,7 @@ fn self_hosted_wasm_emitter_compiles_enums_and_exhaustive_match() {
     assert_eq!(t1.return_value.as_deref(), Some("1"));
 
     // 2. std/alloc/result: `OptionI64`, `ResultI64`, `i64::MIN / -1` overflow guard
-    let res_src = fs::read_to_string(repo_file("std/alloc/result.trn")).expect("result");
+    let res_src = fs::read_to_string(repo_file(".trn/std/alloc/result.trn")).expect("result");
     let res_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &res_src)
         .expect("self-emit result")
         .wasm_bytes;
@@ -291,17 +294,17 @@ fn self_hosted_wasm_emitter_compiles_consts_and_hex_literals() {
 #[test]
 fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     let passes = [
-        ("lexer", "compiler/sexpr_lexer.trn"),
-        ("parser", "compiler/sexpr_parser.trn"),
-        ("checker", "compiler/ir_checker.trn"),
-        ("emitter", "compiler/wasm_emit.trn"),
-        ("vcgen", "compiler/smt_vcgen.trn"),
-        ("spec_parser", "compiler/spec_parser.trn"),
-        ("plate_linker", "compiler/plate_linker.trn"),
-        ("orchestrator", "compiler/orchestrator.trn"),
-        ("doc_emit", "compiler/doc_emit.trn"),
-        ("spec_values", "compiler/spec_values.trn"),
-        ("spec_verify", "compiler/spec_verify.trn"),
+        ("lexer", ".trn/compiler/sexpr_lexer.trn"),
+        ("parser", ".trn/compiler/sexpr_parser.trn"),
+        ("checker", ".trn/compiler/ir_checker.trn"),
+        ("emitter", ".trn/compiler/wasm_emit.trn"),
+        ("vcgen", ".trn/compiler/smt_vcgen.trn"),
+        ("spec_parser", ".trn/compiler/spec_parser.trn"),
+        ("plate_linker", ".trn/compiler/plate_linker.trn"),
+        ("orchestrator", ".trn/compiler/orchestrator.trn"),
+        ("doc_emit", ".trn/compiler/doc_emit.trn"),
+        ("spec_values", ".trn/compiler/spec_values.trn"),
+        ("spec_verify", ".trn/compiler/spec_verify.trn"),
     ];
     let sources: Vec<(&str, String)> = passes
         .iter()
@@ -335,7 +338,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     assert!(s2_chk.ok);
     assert_eq!(s2_chk.fn_count, 48);
     let own_spec =
-        fs::read_to_string(repo_file("specs/compiler/spec_parser.trn.md")).expect("own spec");
+        fs::read_to_string(repo_file("plates/compiler/spec_parser.trn.md")).expect("own spec");
     let s2_spec = parse_markdown_spec_with_wasm(&s2[5], &own_spec)
         .expect("s2 spec run")
         .expect("s2 spec parse ok");
@@ -361,22 +364,22 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
 #[test]
 fn checked_in_bootstrap_seeds_self_compile_to_bit_exact_fixed_point() {
     let passes = [
-        ("sexpr_lexer", "compiler/sexpr_lexer.trn"),
-        ("sexpr_parser", "compiler/sexpr_parser.trn"),
-        ("ir_checker", "compiler/ir_checker.trn"),
-        ("smt_vcgen", "compiler/smt_vcgen.trn"),
-        ("wasm_emit", "compiler/wasm_emit.trn"),
-        ("spec_parser", "compiler/spec_parser.trn"),
-        ("plate_linker", "compiler/plate_linker.trn"),
-        ("orchestrator", "compiler/orchestrator.trn"),
-        ("doc_emit", "compiler/doc_emit.trn"),
-        ("spec_values", "compiler/spec_values.trn"),
-        ("spec_verify", "compiler/spec_verify.trn"),
+        ("sexpr_lexer", ".trn/compiler/sexpr_lexer.trn"),
+        ("sexpr_parser", ".trn/compiler/sexpr_parser.trn"),
+        ("ir_checker", ".trn/compiler/ir_checker.trn"),
+        ("smt_vcgen", ".trn/compiler/smt_vcgen.trn"),
+        ("wasm_emit", ".trn/compiler/wasm_emit.trn"),
+        ("spec_parser", ".trn/compiler/spec_parser.trn"),
+        ("plate_linker", ".trn/compiler/plate_linker.trn"),
+        ("orchestrator", ".trn/compiler/orchestrator.trn"),
+        ("doc_emit", ".trn/compiler/doc_emit.trn"),
+        ("spec_values", ".trn/compiler/spec_values.trn"),
+        ("spec_verify", ".trn/compiler/spec_verify.trn"),
     ];
     let seeds: Vec<Vec<u8>> = passes
         .iter()
         .map(|(name, _)| {
-            fs::read(repo_file(&format!("compiler/bootstrap/{name}.wasm")))
+            fs::read(repo_file(&format!(".trn/compiler/bootstrap/{name}.wasm")))
                 .unwrap_or_else(|e| panic!("missing bootstrap seed '{name}.wasm': {e}"))
         })
         .collect();
@@ -406,7 +409,7 @@ fn checked_in_bootstrap_seeds_self_compile_to_bit_exact_fixed_point() {
 fn self_hosted_wasm_emitter_compiles_and_executes_structured_async() {
     let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
     let async_src =
-        fs::read_to_string(repo_file("examples/async_hedged_fetch.trn")).expect("read async");
+        fs::read_to_string(repo_file(".trn/examples/async_hedged_fetch.trn")).expect("read async");
     let self_wasm = emit_module_with_wasm(&s1_lexer, &s1_parser, &s1_emitter, &async_src)
         .expect("self-emit async_hedged_fetch")
         .wasm_bytes;

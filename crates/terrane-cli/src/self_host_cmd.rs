@@ -288,7 +288,10 @@ pub(crate) fn cmd_verify_self_hosted(
         if pol.is_file() {
             policy_paths.push(pol);
         }
-        if dir.file_name().and_then(|n| n.to_str()) == Some("specs") {
+        if matches!(
+            dir.file_name().and_then(|n| n.to_str()),
+            Some("plates" | "specs")
+        ) {
             break;
         }
         cur = dir.parent();

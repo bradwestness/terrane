@@ -18,13 +18,13 @@ fn prove_mod(m: &terrane_ir::Module) -> terrane_smt::ProofReport {
 
 fn example_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
+        .join("../../.trn/examples")
         .join(name)
 }
 
 fn spec_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../specs")
+        .join("../../plates/examples")
         .join(name)
 }
 
@@ -175,7 +175,7 @@ fn trn_md_specs_verify_matching_examples() {
             .parent()
             .expect("repo");
         let cfg = VerifyConfig {
-            plate_search_roots: vec![(root.join("specs"), root.to_path_buf())],
+            plate_search_roots: vec![(root.join("plates"), root.join(".trn"))],
             ..VerifyConfig::default()
         };
         let spec_src = fs::read_to_string(spec_path(spec_file)).expect("read spec");

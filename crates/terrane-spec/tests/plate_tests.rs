@@ -21,7 +21,7 @@ fn repo_root() -> PathBuf {
 fn repo_verify_cfg() -> VerifyConfig {
     let root = repo_root();
     VerifyConfig {
-        plate_search_roots: vec![(root.join("specs"), root)],
+        plate_search_roots: vec![(root.join("plates"), root.join(".trn"))],
         ..VerifyConfig::default()
     }
 }
@@ -29,8 +29,10 @@ fn repo_verify_cfg() -> VerifyConfig {
 #[test]
 fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     let root = repo_root();
-    let plate1 = load_plate("std", &root.join("specs"), &root).expect("load std plate");
-    let plate2 = load_plate("std", &root.join("specs"), &root).expect("reload std plate");
+    let plate1 =
+        load_plate("std", &root.join("plates"), &root.join(".trn")).expect("load std plate");
+    let plate2 =
+        load_plate("std", &root.join("plates"), &root.join(".trn")).expect("reload std plate");
     assert_eq!(plate1.name, "std");
     assert_eq!(
         plate1.includes,
@@ -53,8 +55,8 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     assert_eq!(plate1.merkle_hash.len(), 64);
 
     let report = verify_directory(
-        &root.join("specs/std"),
-        &root.join("std"),
+        &root.join("plates/std"),
+        &root.join(".trn/std"),
         &repo_verify_cfg(),
     )
     .expect("verify specs/std");
@@ -66,8 +68,8 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
 #[test]
 fn std_demo_links_tree_shakes_proves_modularly_and_executes() {
     let root = repo_root();
-    let spec_src = fs::read_to_string(root.join("specs/std_demo.trn.md")).expect("spec");
-    let mod_src = fs::read_to_string(root.join("examples/std_demo.trn")).expect("module");
+    let spec_src = fs::read_to_string(root.join("plates/examples/std_demo.trn.md")).expect("spec");
+    let mod_src = fs::read_to_string(root.join(".trn/examples/std_demo.trn")).expect("module");
     let spec = parse_spec(&spec_src).expect("parse spec");
     let module = parse_module(&mod_src).expect("parse module");
     let cfg = repo_verify_cfg();
@@ -191,7 +193,7 @@ fn capability_attenuation_allows_pure_core_and_blocks_alloc_from_std_meta_plate(
 fn blake3_merkle_hash_pin_accepts_exact_prefix_and_rejects_mismatch() {
     let root = repo_root();
     let cfg = repo_verify_cfg();
-    let std_plate = load_plate("std", &root.join("specs"), &root).expect("load std");
+    let std_plate = load_plate("std", &root.join("plates"), &root.join(".trn")).expect("load std");
     let good_prefix = &std_plate.merkle_hash[..12];
 
     let mod_ir = parse_module(
@@ -250,8 +252,9 @@ fn detects_cyclic_plate_includes() {
 #[test]
 fn telemetry_sim_uses_full_std_plate_and_is_bit_deterministic_for_same_seed() {
     let root = repo_root();
-    let spec_src = fs::read_to_string(root.join("specs/telemetry_sim.trn.md")).expect("spec");
-    let mod_src = fs::read_to_string(root.join("examples/telemetry_sim.trn")).expect("module");
+    let spec_src =
+        fs::read_to_string(root.join("plates/examples/telemetry_sim.trn.md")).expect("spec");
+    let mod_src = fs::read_to_string(root.join(".trn/examples/telemetry_sim.trn")).expect("module");
     let spec = parse_spec(&spec_src).expect("parse spec");
     let module = parse_module(&mod_src).expect("parse module");
     let cfg = repo_verify_cfg();

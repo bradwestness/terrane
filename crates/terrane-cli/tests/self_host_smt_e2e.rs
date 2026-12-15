@@ -30,16 +30,16 @@ fn load_vcgen_pipeline() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         emit_wasm(&parse_module(&src).expect("parse compiler src")).expect("emit stage1")
     };
     (
-        emit_file("compiler/sexpr_lexer.trn"),
-        emit_file("compiler/sexpr_parser.trn"),
-        emit_file("compiler/smt_vcgen.trn"),
+        emit_file(".trn/compiler/sexpr_lexer.trn"),
+        emit_file(".trn/compiler/sexpr_parser.trn"),
+        emit_file(".trn/compiler/smt_vcgen.trn"),
     )
 }
 
 #[test]
 fn self_hosted_smt_vcgen_proves_examples_and_compiler_passes_with_stage0_parity() {
-    let vcgen_src = fs::read_to_string(repo_file("compiler/smt_vcgen.trn")).expect("vcgen");
-    let spec_src = fs::read_to_string(repo_file("specs/compiler/smt_vcgen.trn.md")).expect("spec");
+    let vcgen_src = fs::read_to_string(repo_file(".trn/compiler/smt_vcgen.trn")).expect("vcgen");
+    let spec_src = fs::read_to_string(repo_file("plates/compiler/smt_vcgen.trn.md")).expect("spec");
 
     let vcgen_mod = parse_module(&vcgen_src).expect("parse vcgen");
     let spec = parse_spec(&spec_src).expect("parse spec");
@@ -55,15 +55,15 @@ fn self_hosted_smt_vcgen_proves_examples_and_compiler_passes_with_stage0_parity(
 
     let z3_cfg = Z3Config::default();
     for rel in [
-        "examples/hello_world.trn",
-        "examples/geometry.trn",
-        "examples/ring_math.trn",
-        "examples/arena_sum.trn",
-        "examples/caesar_cipher.trn",
-        "examples/order_fsm.trn",
-        "std/alloc/result.trn",
-        "compiler/sexpr_lexer.trn",
-        "compiler/sexpr_parser.trn",
+        ".trn/examples/hello_world.trn",
+        ".trn/examples/geometry.trn",
+        ".trn/examples/ring_math.trn",
+        ".trn/examples/arena_sum.trn",
+        ".trn/examples/caesar_cipher.trn",
+        ".trn/examples/order_fsm.trn",
+        ".trn/std/alloc/result.trn",
+        ".trn/compiler/sexpr_lexer.trn",
+        ".trn/compiler/sexpr_parser.trn",
     ] {
         let src = fs::read_to_string(repo_file(rel)).expect("read sample");
         let seed_vcs = generate_vcs_for_source(&src).expect("bootstrap seed vcgen");

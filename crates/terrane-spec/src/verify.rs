@@ -34,7 +34,7 @@ impl Default for VerifyConfig {
         Self {
             z3: Z3Config::default(),
             property_seed: 0x7E44_A4E0_0000_0001,
-            plate_search_roots: vec![(PathBuf::from("specs"), PathBuf::from("."))],
+            plate_search_roots: vec![(PathBuf::from("plates"), PathBuf::from(".trn"))],
             smt_mode: None,
         }
     }
