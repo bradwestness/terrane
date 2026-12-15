@@ -151,7 +151,7 @@ Deno.test("Stage 1C ir_checker.wasm checks itself and catches capability/loop/ho
   const lexer = await loadCompiled("sexpr_lexer");
   const parser = await loadCompiled("sexpr_parser");
   const checker = await loadCompiled("ir_checker");
-  assert(checker.bytes <= 12288, `checker wasm too big: ${checker.bytes}`);
+  assert(checker.bytes <= 28672, `checker wasm too big: ${checker.bytes}`);
 
   const selfSrc = await Deno.readTextFile(
     new URL("compiler/ir_checker.trn", REPO),
@@ -168,7 +168,7 @@ Deno.test("Stage 1C ir_checker.wasm checks itself and catches capability/loop/ho
       JSON.stringify(selfRun.check?.diagnostics)
     }`,
   );
-  assertEquals(selfRun.check.fnCount, 21, "ir_checker has 21 functions");
+  assertEquals(selfRun.check.fnCount, 38, "ir_checker has 38 functions");
   assertEquals(selfRun.check.effects.join(","), "alloc");
   assert(formatCheckReport(selfRun.check).includes("OK (0 diagnostics)"));
 

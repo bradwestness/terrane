@@ -6,12 +6,14 @@
 
 use std::fs;
 use std::path::PathBuf;
-use terrane_check::check_module;
 use terrane_ir::parse_module;
 use terrane_ir::sexpr::{SExprError, parse_sexprs};
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
-use terrane_wasm::{emit_wasm, generate_vcs_for_module, parse_sexprs_with_wasm, precompile_aot};
+use terrane_wasm::{
+    check_module_self_hosted, emit_wasm, generate_vcs_for_module, parse_sexprs_with_wasm,
+    precompile_aot,
+};
 
 fn repo_file(rel: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -28,7 +30,7 @@ fn self_hosted_parser_proves_and_matches_stage0_ast_on_every_trn_including_itsel
         fs::read_to_string(repo_file("specs/compiler/sexpr_parser.trn.md")).expect("read spec");
 
     let parser_module = parse_module(&parser_src).expect("parse parser");
-    assert!(check_module(&parser_module).ok);
+    assert!(check_module_self_hosted(&parser_module).expect("check").ok);
 
     let vcs = generate_vcs_for_module(&parser_module).expect("vcgen");
     let proof =

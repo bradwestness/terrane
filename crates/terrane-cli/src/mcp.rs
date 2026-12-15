@@ -5,11 +5,12 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
-use terrane_check::check_module;
 use terrane_ir::{GraphStore, parse_function, parse_module};
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
-use terrane_wasm::{RunConfig, emit_wasm, generate_vcs_for_module, run_wasm};
+use terrane_wasm::{
+    RunConfig, check_module_self_hosted, emit_wasm, generate_vcs_for_module, run_wasm,
+};
 
 #[derive(Debug, Deserialize)]
 struct RpcRequest {
@@ -152,14 +153,14 @@ impl OracleState {
 
     fn tool_check(&self) -> Result<Value, String> {
         let module = self.graph.to_module();
-        let report = check_module(&module);
+        let report = check_module_self_hosted(&module).map_err(|e| e.to_string())?;
         serde_json::to_value(report).map_err(|e| e.to_string())
     }
 
     fn tool_prove(&self, args: &Value) -> Result<Value, String> {
         let binary = optional_str_arg(args, "z3", "z3")?.to_owned();
         let module = self.graph.to_module();
-        let check = check_module(&module);
+        let check = check_module_self_hosted(&module).map_err(|e| e.to_string())?;
         if !check.ok {
             let details = serde_json::to_string(&check).map_err(|e| e.to_string())?;
             return Err(format!(
@@ -213,7 +214,7 @@ impl OracleState {
         let fuel_limit = optional_u64_arg(args, "fuel_limit", RunConfig::default().fuel_limit)?;
 
         let module = self.graph.to_module();
-        let check = check_module(&module);
+        let check = check_module_self_hosted(&module).map_err(|e| e.to_string())?;
         if !check.ok {
             return Err("module failed static check; run terrane_check first".to_owned());
         }

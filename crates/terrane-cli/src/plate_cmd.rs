@@ -5,11 +5,12 @@ use clap::Subcommand;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_check::check_module;
 use terrane_ir::{Module, parse_module};
 use terrane_smt::Z3Config;
 use terrane_spec::{VerifyConfig, load_plate, parse_spec, resolve_and_link, verify_directory};
-use terrane_wasm::{RunConfig, emit_wasm_with_exports, precompile_aot, run_wasm};
+use terrane_wasm::{
+    RunConfig, check_module_self_hosted, emit_wasm_with_exports, precompile_aot, run_wasm,
+};
 
 #[derive(Subcommand)]
 pub(crate) enum PlateAction {
@@ -177,7 +178,7 @@ pub(crate) fn cmd_emit_linked(
     aot: bool,
 ) -> Result<()> {
     let (module, public_exports) = load_module_maybe_linked(file, spec)?;
-    let check = check_module(&module);
+    let check = check_module_self_hosted(&module)?;
     if !check.ok {
         bail!("cannot emit Wasm for module with static check errors");
     }
@@ -204,7 +205,7 @@ pub(crate) fn cmd_run_linked(
     json: bool,
 ) -> Result<()> {
     let (module, public_exports) = load_module_maybe_linked(file, spec)?;
-    let check = check_module(&module);
+    let check = check_module_self_hosted(&module)?;
     if !check.ok {
         bail!("cannot run module with static check errors");
     }

@@ -7,15 +7,14 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_check::check_module;
 use terrane_ir::{Effect, Type, parse_module};
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{
     PLATE_FILENAME, VerifyConfig, parse_plate_manifest, parse_spec, verify_module_against_spec,
 };
 use terrane_wasm::{
-    SelfHostSpecOutput, emit_wasm, generate_vcs_for_module, parse_markdown_spec_with_wasm,
-    precompile_aot,
+    SelfHostSpecOutput, check_module_self_hosted, emit_wasm, generate_vcs_for_module,
+    parse_markdown_spec_with_wasm, precompile_aot,
 };
 
 fn repo_root() -> PathBuf {
@@ -152,7 +151,7 @@ fn self_hosted_spec_parser_proves_and_matches_stage0_on_every_trn_md() {
         fs::read_to_string(root.join("specs/compiler/spec_parser.trn.md")).expect("read spec");
 
     let module = parse_module(&src).expect("parse module");
-    assert!(check_module(&module).ok);
+    assert!(check_module_self_hosted(&module).expect("check").ok);
 
     let vcs = generate_vcs_for_module(&module).expect("vcgen");
     let proof = prove_smt_bundle(&module.name, &vcs.smt_bundle, &Z3Config::default()).expect("z3");

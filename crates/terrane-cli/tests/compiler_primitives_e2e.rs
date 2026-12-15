@@ -3,12 +3,12 @@
 
 use std::fs;
 use std::path::PathBuf;
-use terrane_check::check_module;
 use terrane_ir::parse_module;
 use terrane_smt::{Z3Config, prove_smt_bundle};
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{
-    OutputKind, RunConfig, emit_wasm, generate_vcs_for_module, run_wasm_with_bytes,
+    OutputKind, RunConfig, check_module_self_hosted, emit_wasm, generate_vcs_for_module,
+    run_wasm_with_bytes,
 };
 
 fn repo_file(rel: &str) -> PathBuf {
@@ -24,7 +24,7 @@ fn byte_scan_example_proves_with_z3_and_bridges_bytes_across_wasm() {
         fs::read_to_string(repo_file("specs/byte_scan.trn.md")).expect("read .trn.md spec");
 
     let module = parse_module(&mod_src).expect("parse module");
-    let check = check_module(&module);
+    let check = check_module_self_hosted(&module).expect("check");
     assert!(check.ok, "check failed: {:?}", check.diagnostics);
 
     let vcs = generate_vcs_for_module(&module).expect("vcgen");
@@ -77,13 +77,13 @@ fn checker_rejects_break_and_continue_outside_loops() {
                (ret 0))))",
     )
     .expect("parse");
-    let report = check_module(&bad);
+    let report = check_module_self_hosted(&bad).expect("check");
     assert!(!report.ok);
     assert_eq!(
         report
             .diagnostics
             .iter()
-            .filter(|d| d.code == "E0110")
+            .filter(|d| d.code.code_str() == "E0110")
             .count(),
         2
     );
@@ -111,7 +111,7 @@ fn host_bridge_reads_i64_buf_output_from_wasm() {
     )
     .expect("parse");
 
-    assert!(check_module(&m).ok);
+    assert!(check_module_self_hosted(&m).expect("check").ok);
     let vcs = generate_vcs_for_module(&m).expect("vcgen");
     assert!(
         prove_smt_bundle(&m.name, &vcs.smt_bundle, &Z3Config::default())

@@ -7,7 +7,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane_check::check_module;
 use terrane_ir::parse_module;
 use terrane_spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane_wasm::{SelfHostDiagCode, check_module_with_wasm, emit_wasm, precompile_aot};
@@ -69,8 +68,6 @@ fn self_hosted_checker_proves_and_matches_stage0_on_every_trn_including_itself()
     for rel in corpus {
         let src = fs::read_to_string(repo_file(rel)).expect("read corpus file");
         let stage0_mod = parse_module(&src).expect("stage0 parse");
-        let stage0_check = check_module(&stage0_mod);
-        assert!(stage0_check.ok, "stage0 check failed on {rel}");
 
         let stage1c = check_module_with_wasm(&lexer_wasm, &parser_wasm, &checker_wasm, &src)
             .expect("stage1c check");

@@ -1,4 +1,4 @@
-// Stage 1C Self-Hosted IR & Capability Checker Bridge (`ir_checker.wasm`).
+// Self-Hosted Semantic IR & Capability Checker Bridge (`ir_checker.wasm`).
 // Chains `sexpr_lexer.wasm` -> `sexpr_parser.wasm` -> `ir_checker.wasm` directly in V8/browser.
 
 import {
@@ -9,6 +9,7 @@ import {
 } from "./wasm-host.js";
 
 const UTF8_ENC = new TextEncoder();
+const UTF8_DEC = new TextDecoder();
 
 const DIAG_CODES = {
   1: "E_NOT_MODULE",
@@ -21,6 +22,26 @@ const DIAG_CODES = {
   8: "E_MISSING_EFFECT",
   9: "E_BREAK_OUTSIDE_LOOP",
   10: "E_UNRESOLVED_HOLE",
+  11: "E0101",
+  12: "E0102",
+  13: "E0103",
+  14: "E0104",
+  15: "E0105",
+  16: "E0106",
+  17: "E0107",
+  18: "E0108",
+  19: "E0109",
+  20: "E0111",
+  21: "E0112",
+  22: "E0113",
+  23: "E0114",
+  24: "E0120",
+  25: "E0201",
+  26: "E0202",
+  27: "E0203",
+  28: "E0204",
+  29: "E0302",
+  30: "E0002",
 };
 
 function decodeEffectMask(mask) {
@@ -29,10 +50,24 @@ function decodeEffectMask(mask) {
   if ((mask & 2n) !== 0n) out.push("clock");
   if ((mask & 4n) !== 0n) out.push("rng");
   if ((mask & 8n) !== 0n) out.push("alloc");
+  if ((mask & 16n) !== 0n) out.push("async");
   return out;
 }
 
-function formatDiagMessage(codeNum, detail) {
+function slicePackedSpan(srcBytes, packed) {
+  if (packed <= 0n) return null;
+  const start = Number(packed >> 32n);
+  const len = Number(packed & 0xffffffffn);
+  if (len <= 0 || start < 0 || start + len > srcBytes.length) return null;
+  return UTF8_DEC.decode(srcBytes.subarray(start, start + len));
+}
+
+function formatEffectNames(mask) {
+  const names = decodeEffectMask(mask);
+  return names.length > 0 ? names.join(", ") : "unknown";
+}
+
+function formatDiagMessage(codeNum, detail, srcBytes) {
   switch (codeNum) {
     case 1:
       return "expected single top-level `(module <ns> ...)`";
@@ -48,22 +83,64 @@ function formatDiagMessage(codeNum, detail) {
       return "missing or unknown return type in `(ret ...)`";
     case 7:
       return "function is missing required `(body ...)`";
-    case 8: {
-      const eff = detail === 1n
-        ? "io"
-        : detail === 2n
-        ? "clock"
-        : detail === 4n
-        ? "rng"
-        : detail === 8n
-        ? "alloc"
-        : "unknown";
-      return `operation requires undeclared capability '${eff}'`;
-    }
+    case 8:
+      return `operation requires undeclared capability '${
+        formatEffectNames(detail)
+      }'`;
     case 9:
       return "`(break)` or `(continue)` used outside a loop";
-    case 10:
-      return "unresolved typed hole `?name` in body";
+    case 10: {
+      const hole = slicePackedSpan(srcBytes, detail);
+      return hole
+        ? `unresolved typed hole '${hole}' in body`
+        : "unresolved typed hole `?name` in body";
+    }
+    case 11:
+      return "undefined variable or constant";
+    case 12:
+      return "type mismatch";
+    case 13:
+      return "invalid operand type for operator";
+    case 14:
+      return "call to undefined function";
+    case 15:
+      return "wrong number of arguments, fields, or bindings";
+    case 16:
+      return "unknown named struct or enum type";
+    case 17:
+      return "unknown struct field";
+    case 18:
+      return "unknown enum variant";
+    case 19:
+      return "function body does not return on all control-flow paths";
+    case 20: {
+      const variant = slicePackedSpan(srcBytes, detail);
+      return variant
+        ? `non-exhaustive match: missing variant '${variant}'`
+        : "non-exhaustive match: missing enum variant";
+    }
+    case 21:
+      return "duplicate variant arm in `(match ...)`";
+    case 22:
+      return "unreachable match arm after wildcard `_`";
+    case 23:
+      return "redundant wildcard `_` arm: all enum variants are already covered";
+    case 24:
+      return "duplicate or colliding module `(const ...)`";
+    case 25:
+      return "use of linear value after move";
+    case 26:
+      return "cannot pass `ref` borrow or `const bytes` as `mut`/`mv`";
+    case 27:
+      return "cannot assign with `(set ...)` to immutable binding or `const`";
+    case 28:
+      return "exclusive aliasing or concurrent `join`/`race` conflict";
+    case 29:
+      return `effectful operation ('${
+        formatEffectNames(detail)
+      }') is forbidden inside pure contract`;
+    case 30:
+      return "duplicate binding, type, field, or variant declaration";
     default:
       return `unknown diagnostic code ${codeNum}`;
   }
@@ -116,7 +193,7 @@ export async function checkModuleWithWasm(
       code: DIAG_CODES[codeNum] ?? `E_UNKNOWN_${codeNum}`,
       line: span.line,
       col: span.col,
-      message: formatDiagMessage(codeNum, detail),
+      message: formatDiagMessage(codeNum, detail, srcBytes),
       detail,
     });
   }
@@ -144,7 +221,7 @@ export async function checkModuleWithWasm(
 }
 
 /**
- * Formats a Stage-1C check result as readable diagnostic text for the browser panel.
+ * Formats a self-hosted check result as readable diagnostic text for the browser panel.
  */
 export function formatCheckReport(check) {
   const effList = check.effects.length > 0 ? check.effects.join(", ") : "pure";

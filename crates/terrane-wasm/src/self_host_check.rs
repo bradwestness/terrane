@@ -1,4 +1,4 @@
-//! Host runner for Terrane's 3-stage Stage-1C self-hosted WebAssembly compiler pipeline:
+//! Host runner for Terrane's 3-stage self-hosted WebAssembly compiler pipeline:
 //! `sexpr_lexer.wasm` → `sexpr_parser.wasm` → `ir_checker.wasm`.
 
 use crate::bridge::{
@@ -32,6 +32,85 @@ pub enum SelfHostDiagCode {
     EBreakOutsideLoop,
     /// Unresolved `?name` typed hole present in function body.
     EUnresolvedHole,
+    /// Undefined variable or constant (`E0101`).
+    EUndefinedVar,
+    /// Type mismatch (`E0102`).
+    ETypeMismatch,
+    /// Invalid operator operand types (`E0103`).
+    EInvalidOp,
+    /// Call to undefined function (`E0104`).
+    EUndefinedFn,
+    /// Wrong argument, field, or pattern binding count (`E0105`).
+    EWrongArity,
+    /// Unknown named struct or enum type (`E0106`).
+    EUnknownType,
+    /// Unknown struct field name (`E0107`).
+    EUnknownField,
+    /// Unknown enum variant name (`E0108`).
+    EUnknownVariant,
+    /// Function body does not return on all control-flow paths (`E0109`).
+    EMissingReturn,
+    /// Non-exhaustive `(match ...)` missing at least one enum variant (`E0111`).
+    ENonExhaustiveMatch,
+    /// Duplicate variant arm in `(match ...)` (`E0112`).
+    EDuplicateMatchArm,
+    /// Unreachable arm after wildcard `_` in `(match ...)` (`E0113`).
+    EUnreachableMatchArm,
+    /// Redundant wildcard `_` arm when all variants are already covered (`E0114`).
+    ERedundantWildcard,
+    /// Duplicate or colliding module-level `(const ...)` (`E0120`).
+    EDuplicateConst,
+    /// Use of a linear resource after move (`E0201`).
+    EUseAfterMove,
+    /// Illegal `mut` or `mv` pass of a `ref` borrow or `const bytes` (`E0202`).
+    ERefBorrowViolation,
+    /// Assignment `(set ...)` to an immutable binding or `const` (`E0203`).
+    ESetImmutable,
+    /// Exclusive aliasing in the same call or concurrent `join`/`race` data race (`E0204`).
+    EAliasingConflict,
+    /// Effectful operation invoked inside a pure `req`/`ens`/`inv` contract (`E0302`).
+    EEffectInContract,
+    /// Duplicate binding, struct/enum, field, or variant declaration (`E0002`).
+    EDuplicateDecl,
+}
+
+impl SelfHostDiagCode {
+    /// Returns the stable Terrane error code string (e.g. `"E0102"`, `"E0204"`, `"E0301"`, `"HOLE"`).
+    #[must_use]
+    pub const fn code_str(self) -> &'static str {
+        match self {
+            Self::ENotModule
+            | Self::EInvalidNamespace
+            | Self::EInvalidFn
+            | Self::EInvalidParam
+            | Self::EUnknownEffect
+            | Self::EInvalidRet
+            | Self::EMissingBody => "E0001",
+            Self::EDuplicateDecl => "E0002",
+            Self::EMissingEffect => "E0301",
+            Self::EEffectInContract => "E0302",
+            Self::EBreakOutsideLoop => "E0110",
+            Self::EUnresolvedHole => "HOLE",
+            Self::EUndefinedVar => "E0101",
+            Self::ETypeMismatch => "E0102",
+            Self::EInvalidOp => "E0103",
+            Self::EUndefinedFn => "E0104",
+            Self::EWrongArity => "E0105",
+            Self::EUnknownType => "E0106",
+            Self::EUnknownField => "E0107",
+            Self::EUnknownVariant => "E0108",
+            Self::EMissingReturn => "E0109",
+            Self::ENonExhaustiveMatch => "E0111",
+            Self::EDuplicateMatchArm => "E0112",
+            Self::EUnreachableMatchArm => "E0113",
+            Self::ERedundantWildcard => "E0114",
+            Self::EDuplicateConst => "E0120",
+            Self::EUseAfterMove => "E0201",
+            Self::ERefBorrowViolation => "E0202",
+            Self::ESetImmutable => "E0203",
+            Self::EAliasingConflict => "E0204",
+        }
+    }
 }
 
 /// Structured diagnostic decoded from `ir_checker.wasm`.
@@ -43,7 +122,7 @@ pub struct SelfHostDiagnostic {
     pub span: Span,
     /// Human-readable message decoded from `(code, detail)`.
     pub message: String,
-    /// Raw `detail` payload (e.g. missing capability bit or function index).
+    /// Raw `detail` payload (e.g. missing capability bit or source span).
     pub detail: i64,
 }
 
@@ -58,7 +137,7 @@ pub struct SelfHostCheckOutput {
     pub diag_count: usize,
     /// Number of `?name` typed holes detected.
     pub hole_count: usize,
-    /// Union of capabilities declared across the module (`io`, `clock`, `rng`, `alloc`).
+    /// Union of capabilities declared across the module (`io`, `clock`, `rng`, `alloc`, `async`).
     pub effects: Vec<String>,
     /// Total `req` + `ens` + `assert` contracts found in the module.
     pub contract_count: usize,
@@ -156,7 +235,7 @@ pub fn check_module_with_wasm(
         diagnostics.push(SelfHostDiagnostic {
             code,
             span,
-            message: format_diag_message(code, detail),
+            message: format_diag_message(code, detail, source),
             detail,
         });
     }
@@ -187,6 +266,20 @@ fn decode_span(meta_word: i64) -> Span {
     Span { line, col }
 }
 
+fn slice_packed_span(source: &str, packed: i64) -> Option<&str> {
+    if packed <= 0 {
+        return None;
+    }
+    let bits = u64::from_ne_bytes(packed.to_ne_bytes());
+    let start = usize::try_from(bits >> 32).ok()?;
+    let len = usize::try_from(bits & 0xFFFF_FFFF).ok()?;
+    if len == 0 {
+        return None;
+    }
+    let end = start.checked_add(len)?;
+    std::str::from_utf8(source.as_bytes().get(start..end)?).ok()
+}
+
 fn decode_diag_code(raw: i64) -> Result<SelfHostDiagCode, RuntimeError> {
     match raw {
         1 => Ok(SelfHostDiagCode::ENotModule),
@@ -199,6 +292,26 @@ fn decode_diag_code(raw: i64) -> Result<SelfHostDiagCode, RuntimeError> {
         8 => Ok(SelfHostDiagCode::EMissingEffect),
         9 => Ok(SelfHostDiagCode::EBreakOutsideLoop),
         10 => Ok(SelfHostDiagCode::EUnresolvedHole),
+        11 => Ok(SelfHostDiagCode::EUndefinedVar),
+        12 => Ok(SelfHostDiagCode::ETypeMismatch),
+        13 => Ok(SelfHostDiagCode::EInvalidOp),
+        14 => Ok(SelfHostDiagCode::EUndefinedFn),
+        15 => Ok(SelfHostDiagCode::EWrongArity),
+        16 => Ok(SelfHostDiagCode::EUnknownType),
+        17 => Ok(SelfHostDiagCode::EUnknownField),
+        18 => Ok(SelfHostDiagCode::EUnknownVariant),
+        19 => Ok(SelfHostDiagCode::EMissingReturn),
+        20 => Ok(SelfHostDiagCode::ENonExhaustiveMatch),
+        21 => Ok(SelfHostDiagCode::EDuplicateMatchArm),
+        22 => Ok(SelfHostDiagCode::EUnreachableMatchArm),
+        23 => Ok(SelfHostDiagCode::ERedundantWildcard),
+        24 => Ok(SelfHostDiagCode::EDuplicateConst),
+        25 => Ok(SelfHostDiagCode::EUseAfterMove),
+        26 => Ok(SelfHostDiagCode::ERefBorrowViolation),
+        27 => Ok(SelfHostDiagCode::ESetImmutable),
+        28 => Ok(SelfHostDiagCode::EAliasingConflict),
+        29 => Ok(SelfHostDiagCode::EEffectInContract),
+        30 => Ok(SelfHostDiagCode::EDuplicateDecl),
         other => Err(RuntimeError::Wasmtime(format!(
             "unknown diagnostic code {other} from ir_checker.wasm"
         ))),
@@ -225,7 +338,16 @@ fn decode_effect_mask(mask: i64) -> Vec<String> {
     out
 }
 
-fn format_diag_message(code: SelfHostDiagCode, detail: i64) -> String {
+fn format_effect_names(mask: i64) -> String {
+    let names = decode_effect_mask(mask);
+    if names.is_empty() {
+        "unknown".to_owned()
+    } else {
+        names.join(", ")
+    }
+}
+
+fn format_diag_message(code: SelfHostDiagCode, detail: i64, source: &str) -> String {
     match code {
         SelfHostDiagCode::ENotModule => "expected single top-level `(module <ns> ...)`".to_owned(),
         SelfHostDiagCode::EInvalidNamespace => "invalid module namespace".to_owned(),
@@ -237,19 +359,63 @@ fn format_diag_message(code: SelfHostDiagCode, detail: i64) -> String {
         SelfHostDiagCode::EInvalidRet => "missing or invalid return type in `(ret ...)`".to_owned(),
         SelfHostDiagCode::EMissingBody => "function is missing required `(body ...)`".to_owned(),
         SelfHostDiagCode::EMissingEffect => {
-            let eff = match detail {
-                1 => "io",
-                2 => "clock",
-                4 => "rng",
-                8 => "alloc",
-                16 => "async",
-                _ => "unknown",
-            };
-            format!("operation requires undeclared capability '{eff}'")
+            format!(
+                "operation requires undeclared capability '{}'",
+                format_effect_names(detail)
+            )
         }
         SelfHostDiagCode::EBreakOutsideLoop => {
             "`(break)` or `(continue)` used outside a loop".to_owned()
         }
-        SelfHostDiagCode::EUnresolvedHole => "unresolved typed hole `?name` in body".to_owned(),
+        SelfHostDiagCode::EUnresolvedHole => match slice_packed_span(source, detail) {
+            Some(hole) => format!("unresolved typed hole '{hole}' in body"),
+            None => "unresolved typed hole `?name` in body".to_owned(),
+        },
+        SelfHostDiagCode::EUndefinedVar => "undefined variable or constant".to_owned(),
+        SelfHostDiagCode::ETypeMismatch => "type mismatch".to_owned(),
+        SelfHostDiagCode::EInvalidOp => "invalid operand type for operator".to_owned(),
+        SelfHostDiagCode::EUndefinedFn => "call to undefined function".to_owned(),
+        SelfHostDiagCode::EWrongArity => {
+            "wrong number of arguments, fields, or bindings".to_owned()
+        }
+        SelfHostDiagCode::EUnknownType => "unknown named struct or enum type".to_owned(),
+        SelfHostDiagCode::EUnknownField => "unknown struct field".to_owned(),
+        SelfHostDiagCode::EUnknownVariant => "unknown enum variant".to_owned(),
+        SelfHostDiagCode::EMissingReturn => {
+            "function body does not return on all control-flow paths".to_owned()
+        }
+        SelfHostDiagCode::ENonExhaustiveMatch => match slice_packed_span(source, detail) {
+            Some(variant) => format!("non-exhaustive match: missing variant '{variant}'"),
+            None => "non-exhaustive match: missing enum variant".to_owned(),
+        },
+        SelfHostDiagCode::EDuplicateMatchArm => "duplicate variant arm in `(match ...)`".to_owned(),
+        SelfHostDiagCode::EUnreachableMatchArm => {
+            "unreachable match arm after wildcard `_`".to_owned()
+        }
+        SelfHostDiagCode::ERedundantWildcard => {
+            "redundant wildcard `_` arm: all enum variants are already covered".to_owned()
+        }
+        SelfHostDiagCode::EDuplicateConst => {
+            "duplicate or colliding module `(const ...)`".to_owned()
+        }
+        SelfHostDiagCode::EUseAfterMove => "use of linear value after move".to_owned(),
+        SelfHostDiagCode::ERefBorrowViolation => {
+            "cannot pass `ref` borrow or `const bytes` as `mut`/`mv`".to_owned()
+        }
+        SelfHostDiagCode::ESetImmutable => {
+            "cannot assign with `(set ...)` to immutable binding or `const`".to_owned()
+        }
+        SelfHostDiagCode::EAliasingConflict => {
+            "exclusive aliasing or concurrent `join`/`race` conflict".to_owned()
+        }
+        SelfHostDiagCode::EEffectInContract => {
+            format!(
+                "effectful operation ('{}') is forbidden inside pure contract",
+                format_effect_names(detail)
+            )
+        }
+        SelfHostDiagCode::EDuplicateDecl => {
+            "duplicate binding, type, field, or variant declaration".to_owned()
+        }
     }
 }
