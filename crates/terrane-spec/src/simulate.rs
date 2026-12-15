@@ -3,7 +3,7 @@
 use crate::ast::{Budget, ExportSpec, SimulateOp, SimulateScenario};
 use crate::markdown_cases::{parse_seed_or_const, resolve_case_value};
 use crate::markdown_helpers::md_err;
-use crate::markdown_values::parse_case_value;
+use crate::markdown_values::{parse_case_value, split_top_level_commas};
 use crate::parser::SpecParseError;
 use crate::scenarios::{check_budget_limits, typed_vals_match};
 use crate::verify::VerifyFailure;
@@ -400,49 +400,4 @@ fn match_cmp_op(rest: &[u8]) -> Option<(SimulateOp, usize)> {
         [b'>', ..] => Some((SimulateOp::Gt, 1)),
         _ => None,
     }
-}
-
-pub(crate) fn split_top_level_commas(
-    s: &str,
-    line_no: usize,
-) -> Result<Vec<String>, SpecParseError> {
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    let mut depth = 0usize;
-    let mut in_str = false;
-    let bytes = s.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_str {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
-                in_str = false;
-            }
-            i += 1;
-            continue;
-        }
-        match b {
-            b'"' => in_str = true,
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => {
-                out.push(s[start..i].trim().to_owned());
-                start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    if in_str || depth != 0 {
-        return Err(md_err(
-            line_no,
-            format!("unclosed delimiter in Simulate args '{s}'"),
-        ));
-    }
-    out.push(s[start..].trim().to_owned());
-    Ok(out)
 }

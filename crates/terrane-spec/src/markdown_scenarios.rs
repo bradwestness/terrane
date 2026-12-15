@@ -217,8 +217,10 @@ pub(crate) fn parse_fuzz_heading(
         .next()
         .ok_or_else(|| md_err(line_no, "missing run count in Fuzz heading"))?;
     let seeds_u64 = parse_u64_num(runs_num, line_no)?;
-    let seeds =
-        u32::try_from(seeds_u64).map_err(|_| md_err(line_no, "Fuzz run count exceeds u32"))?;
+    let seeds = u32::try_from(seeds_u64)
+        .ok()
+        .filter(|&n| n <= 100_000)
+        .ok_or_else(|| md_err(line_no, "Fuzz run count must be <= 100000"))?;
 
     let range_tokens: Vec<&str> = range_part.split_whitespace().collect();
     if range_tokens.len() < 3 {

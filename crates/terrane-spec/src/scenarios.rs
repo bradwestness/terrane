@@ -132,13 +132,22 @@ struct ScenarioRunner<'a> {
 
 impl ScenarioRunner<'_> {
     fn run_property(&mut self, prop: &PropertyScenario) {
-        let samples = sample_range(prop.lo, prop.hi, prop.seeds, self.property_seed);
-        let mut env = BTreeMap::new();
+        let samples = match sample_range(prop.lo, prop.hi, prop.seeds, self.property_seed) {
+            Ok(s) => s,
+            Err(e) => {
+                self.failures.push(VerifyFailure {
+                    stage: "scenario".to_owned(),
+                    message: format!("property range sampling failed: {e}"),
+                    witness: None,
+                });
+                return;
+            }
+        };
         for val in samples {
-            env.insert(prop.var.clone(), val);
+            let binding = Some((prop.var.as_str(), val));
             let mut evaluated_args = Vec::with_capacity(prop.args.len());
             for arg_expr in &prop.args {
-                match eval_i64(arg_expr, &env) {
+                match eval_i64(arg_expr, binding) {
                     Ok(v) => evaluated_args.push(v),
                     Err(e) => {
                         self.failures.push(VerifyFailure {
@@ -150,7 +159,7 @@ impl ScenarioRunner<'_> {
                     }
                 }
             }
-            let expected = match eval_i64(&prop.expected, &env) {
+            let expected = match eval_i64(&prop.expected, binding) {
                 Ok(v) => v,
                 Err(e) => {
                     self.failures.push(VerifyFailure {

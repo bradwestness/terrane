@@ -51,9 +51,12 @@ pub const BOOTSTRAP_ORCHESTRATOR_WASM: &[u8] =
 /// Fixed-point bootstrap `.wasm` for `compiler/doc_emit.trn`.
 pub const BOOTSTRAP_DOC_EMIT_WASM: &[u8] =
     include_bytes!("../../../compiler/bootstrap/doc_emit.wasm");
+/// Fixed-point bootstrap `.wasm` for `compiler/spec_values.trn`.
+pub const BOOTSTRAP_SPEC_VALUES_WASM: &[u8] =
+    include_bytes!("../../../compiler/bootstrap/spec_values.wasm");
 
-/// All 9 embedded fixed-point bootstrap passes in canonical pipeline order.
-pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 9] = [
+/// All 10 embedded fixed-point bootstrap passes in canonical pipeline order.
+pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 10] = [
     ("sexpr_lexer", BOOTSTRAP_LEXER_WASM),
     ("sexpr_parser", BOOTSTRAP_PARSER_WASM),
     ("ir_checker", BOOTSTRAP_CHECKER_WASM),
@@ -63,6 +66,7 @@ pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 9] = [
     ("plate_linker", BOOTSTRAP_PLATE_LINKER_WASM),
     ("orchestrator", BOOTSTRAP_ORCHESTRATOR_WASM),
     ("doc_emit", BOOTSTRAP_DOC_EMIT_WASM),
+    ("spec_values", BOOTSTRAP_SPEC_VALUES_WASM),
 ];
 
 /// Errors encountered during self-hosted WebAssembly emission or export filtering.

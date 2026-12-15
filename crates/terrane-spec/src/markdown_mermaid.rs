@@ -11,9 +11,8 @@ use crate::ast::{
 use crate::markdown::is_valid_ident;
 use crate::markdown_cases::parse_seed_or_const;
 use crate::markdown_helpers::md_err;
-use crate::markdown_values::{parse_case_value, parse_stdout_case_value};
+use crate::markdown_values::{parse_case_value, parse_stdout_case_value, split_top_level_commas};
 use crate::parser::SpecParseError;
-use crate::simulate::split_top_level_commas;
 use std::collections::{BTreeMap, BTreeSet};
 use terrane_wasm::{SelfHostSequenceScenario, SelfHostSpecExport, TypedVal};
 
