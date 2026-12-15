@@ -5,9 +5,10 @@
 //! with **zero Stage-0 Rust compiler logic** in the execution path.
 
 use anyhow::{Context, Result, bail};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle};
+use terrane_smt::{ObligationStatus, Z3Config, prove_smt_bundle, prove_smt_bundle_subset};
 use terrane_wasm::{
     BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM,
     BOOTSTRAP_PASSES, BOOTSTRAP_VCGEN_WASM, RunConfig, RuntimeError, SelfHostCheckOutput, SmtMode,
@@ -203,6 +204,8 @@ pub(crate) fn cmd_prove_self_hosted(
     json: bool,
     z3: String,
     smt_mode: SmtMode,
+    fn_filter: &[String],
+    no_cache: bool,
 ) -> Result<()> {
     let source =
         fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
@@ -233,9 +236,15 @@ pub(crate) fn cmd_prove_self_hosted(
         .unwrap_or("module");
     let cfg = Z3Config {
         binary: z3,
+        use_cache: !no_cache,
         ..Z3Config::default()
     };
-    let report = prove_smt_bundle(mod_name, &vcs.smt_bundle, &cfg)?;
+    let targets: BTreeSet<String> = fn_filter.iter().cloned().collect();
+    let report = if targets.is_empty() {
+        prove_smt_bundle(mod_name, &vcs.smt_bundle, &cfg)?
+    } else {
+        prove_smt_bundle_subset(mod_name, &vcs.smt_bundle, Some(&targets), &cfg)?
+    };
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {

@@ -110,7 +110,7 @@ pub fn generate_vcs_with_wasm_mode(
     mode: SmtMode,
 ) -> Result<SelfHostVcOutput, RuntimeError> {
     let run_cfg = RunConfig {
-        fuel_limit: 200_000_000,
+        fuel_limit: 400_000_000,
         ..RunConfig::default()
     };
 

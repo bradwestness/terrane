@@ -4,6 +4,7 @@
 //! Terrane's embedded self-hosted WebAssembly compiler (`compiler/bootstrap/*.wasm`).
 
 mod mcp;
+mod mcp_files;
 mod plate_cmd;
 mod self_host_cmd;
 mod spec_cmd;
@@ -64,6 +65,12 @@ enum Command {
         /// Shorthand for `--smt-mode checked` (prove 64-bit overflow & 64 MiB alloc safety).
         #[arg(long, conflicts_with = "smt_mode")]
         overflow: bool,
+        /// Restrict Z3 proving to one or more specific function names (repeatable).
+        #[arg(long = "fn")]
+        fn_filter: Vec<String>,
+        /// Disable the BLAKE3 Z3 `Proved` verdict cache for this run.
+        #[arg(long)]
+        no_cache: bool,
         /// Accepted for backwards compatibility (self-hosted is the sole backend).
         #[arg(long, hide = true)]
         self_hosted: bool,
@@ -231,6 +238,8 @@ fn main() -> Result<()> {
             z3,
             smt_mode,
             overflow,
+            fn_filter,
+            no_cache,
             self_hosted: _,
         } => {
             let mode = if overflow {
@@ -238,7 +247,7 @@ fn main() -> Result<()> {
             } else {
                 smt_mode.unwrap_or(SmtMode::Int)
             };
-            cmd_prove_self_hosted(&file, json, z3, mode)
+            cmd_prove_self_hosted(&file, json, z3, mode, &fn_filter, no_cache)
         }
         Command::Graph { file, json } => cmd_graph(&file, json),
         Command::Emit {

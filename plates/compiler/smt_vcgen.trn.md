@@ -1,12 +1,12 @@
 # compiler/smt_vcgen
 
-SMT-LIB2 Verification Condition (VC) generator supporting unbounded mathematical `Int` (`mode = 0`), checked 64-bit signed overflow verification (`mode = 1`), exact 64-bit two's-complement `(_ BitVec 64)` proof mode (`mode = 2`), Z3 loop termination proofs via `(decreases <expr>)`, and SMT Array theory with quantified `(forall <var> <lo> <hi> <body>)` slice contracts (`load`/`load_u8`/`store`/`store_u8`), alongside `const` declarations, hexadecimal & floating-point literals, structs (including struct-field buffer-length tracking and `if`/`race` field merging), enums (`make`/`is`/`tag` with heterogeneous payload sorts and post-`if`/`match` tag & payload merging), exhaustive `match`, sort-preserving loop havoc, lexical `(scope ...)` shadowing, and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits self-contained UTF-8 SMT-LIB2 proof obligation scripts (`;@@QUERY ...`).
+SMT-LIB2 Verification Condition (VC) generator supporting unbounded mathematical `Int` (`mode = 0`), checked 64-bit signed overflow verification (`mode = 1`), exact 64-bit two's-complement `(_ BitVec 64)` proof mode (`mode = 2`), path-conditioned short-circuiting `(and ...)`, `(or ...)`, and `(implies ...)` verification, Z3 loop termination proofs via `(decreases <expr>)`, and SMT Array theory with quantified `(forall <var> <lo> <hi> <body>)` slice contracts (`load`/`load_u8`/`store`/`store_u8`), alongside up to 512 `const` declarations, hexadecimal & floating-point literals, structs (including struct-field buffer-length tracking and `if`/`race` field merging), enums (`make`/`is`/`tag` with heterogeneous payload sorts and post-`if`/`match` tag & payload merging), exhaustive `match`, sort-preserving loop havoc, lexical `(scope ...)` shadowing, and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits self-contained UTF-8 SMT-LIB2 proof obligation scripts (`;@@QUERY ...`).
 
 ## Permissions
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 48 KB
+- Wasm size: <= 56 KB
 - Memory: <= 512 KB
 - Fuel: <= 10,000
 

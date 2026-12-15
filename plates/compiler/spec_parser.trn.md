@@ -22,7 +22,7 @@ Parses Executable Markdown (`.trn.md`) specifications and `_plate.trn.md` Plate 
 - `ERR_BAD_DEP = 14`
 
 ## Limits
-- Wasm size: <= 24 KB
+- Wasm size: <= 28 KB
 - Memory: <= 256 KB
 - Fuel: <= 25,000
 

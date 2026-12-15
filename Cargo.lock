@@ -940,6 +940,7 @@ dependencies = [
 name = "terrane-smt"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "serde",
  "terrane-ir",
  "thiserror",

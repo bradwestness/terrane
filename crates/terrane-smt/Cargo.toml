@@ -7,6 +7,7 @@ repository.workspace = true
 description = "SMT-LIB2 verification-condition generator and Z3 solver bridge for Terrane contracts"
 
 [dependencies]
+blake3.workspace = true
 serde.workspace = true
 terrane-ir.workspace = true
 thiserror.workspace = true

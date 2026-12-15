@@ -12,7 +12,9 @@
 ;   - Section 10 (Code): locals + full Terrane IR expression/statement/control-flow/struct/bulk-memory lowering
 ;   - Section 11 (Data): static UTF-8 string literals at linear memory offset 16
 (module compiler/wasm_emit
-  (const MOD_INFO_WORDS i64 2080)
+  (const MOD_INFO_WORDS i64 4128)
+  (const CONSTS_BASE i64 2080)
+  (const MAX_CONSTS i64 512)
   (const LOC_TBL_WORDS i64 2560)
   (const MAX_LOCALS i64 512)
   (const LOC_STRUCT_BASE i64 1600)
@@ -508,7 +510,7 @@
         (set i (add i 1)))
       (ret -1)))
 
-  ; Looks up a module constant index (0..127) in `mod_info[1536..2048]`, or -1 if not found.
+  ; Looks up a module constant index (0..MAX_CONSTS-1) in `mod_info[CONSTS_BASE..]`, or -1 if not found.
   (fn lookup_const_idx
     (params (ref mod_info buf) (val h i64) (val length i64))
     (eff)
@@ -517,13 +519,13 @@
     (body
       (let_mut cc (load mod_info 13))
       (if (lt cc 0) (then (set cc 0)))
-      (if (gt cc 128) (then (set cc 128)))
+      (if (gt cc MAX_CONSTS) (then (set cc MAX_CONSTS)))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i cc)))
         (decreases (sub cc i))
         (lt i cc)
-        (let b (add 1536 (mul i 4)))
+        (let b (add CONSTS_BASE (mul i 4)))
         (if (and (eq (load mod_info b) h) (eq (load mod_info (add b 1)) length))
           (then (ret i)))
         (set i (add i 1)))
@@ -788,8 +790,8 @@
           (if (and (ge lidx 0) (lt lidx MAX_LOCALS))
             (then (ret (load loc_tbl (add 18 (mul lidx 3))))))
           (let cidx (call lookup_const_idx mod_info h length))
-          (if (and (ge cidx 0) (lt cidx 128))
-            (then (ret (load mod_info (add 1538 (mul cidx 4))))))
+          (if (and (ge cidx 0) (lt cidx MAX_CONSTS))
+            (then (ret (load mod_info (add (add CONSTS_BASE 2) (mul cidx 4))))))
           (ret 126)))
       (let fc (load ast (add nb 2)))
       (if (or (lt fc 0) (ge fc node_count)) (then (ret 126)))
@@ -1156,9 +1158,9 @@
               (set pos (call write_u8 out pos 32))
               (ret (call write_uleb out pos lidx))))
           (let cidx (call lookup_const_idx mod_info h length))
-          (if (and (ge cidx 0) (lt cidx 128))
+          (if (and (ge cidx 0) (lt cidx MAX_CONSTS))
             (then
-              (let cb (add 1536 (mul cidx 4)))
+              (let cb (add CONSTS_BASE (mul cidx 4)))
               (let cwt (load mod_info (add cb 2)))
               (let cval (load mod_info (add cb 3)))
               (if (eq cwt 127)
@@ -1190,10 +1192,12 @@
           (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
           (ret (call write_u8 out pos 125))))
 
-      ; (and a b c...) / (or a b c...) — supports variadic 2+ operands!
+      ; Short-circuiting (and a b c...) / (or a b c...) — supports variadic 2+ operands!
+      ; (and a b) -> a; if (result i32) { b } else { i32.const 0 } end
+      ; (or  a b) -> a; if (result i32) { i32.const 1 } else { b } end
       (if (or (and (eq flen 3) (eq fh 12098656798)) (and (eq flen 2) (eq fh 92357996)))
         (then
-          (let op_byte (select (eq flen 3) 113 114))
+          (let is_and (eq flen 3))
           (if (and (ge arg1 0) (lt arg1 node_count))
             (then
               (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
@@ -1203,20 +1207,36 @@
                 (inv (and (ge pos 0) (le pos (len out)) (ge g 0) (le g node_count)))
                 (decreases (sub node_count g))
                 (and (ge cur 0) (lt cur node_count) (lt g node_count))
-                (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos))
-                (set pos (call write_u8 out pos op_byte))
+                (set pos (call write_u8 out pos 4))
+                (set pos (call write_u8 out pos 127))
+                (if is_and
+                  (then
+                    (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos))
+                    (set pos (call write_u8 out pos 5))
+                    (set pos (call write_u8 out pos 65))
+                    (set pos (call write_u8 out pos 0)))
+                  (else
+                    (set pos (call write_u8 out pos 65))
+                    (set pos (call write_u8 out pos 1))
+                    (set pos (call write_u8 out pos 5))
+                    (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cur out pos))))
+                (set pos (call write_u8 out pos 11))
                 (set cur (load ast (add 7 (mul cur 4))))
                 (set g (add g 1)))))
           (ret pos)))
 
-      ; (implies a b) -> a; i32.eqz; b; i32.or
+      ; Short-circuiting (implies a b) -> a; if (result i32) { b } else { i32.const 1 } end
       (if (and (eq flen 7) (eq fh 5250162098693846) (ge arg1 0) (lt arg1 node_count))
         (then
           (let arg2 (load ast (add 7 (mul arg1 4))))
           (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
-          (set pos (call write_u8 out pos 69))
+          (set pos (call write_u8 out pos 4))
+          (set pos (call write_u8 out pos 127))
           (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg2 out pos))
-          (ret (call write_u8 out pos 114))))
+          (set pos (call write_u8 out pos 5))
+          (set pos (call write_u8 out pos 65))
+          (set pos (call write_u8 out pos 1))
+          (ret (call write_u8 out pos 11))))
 
       ; (select cond a b) -> a; b; cond; select (0x1B)
       (if (and (eq flen 6) (eq fh 177975495495145) (ge arg1 0) (lt arg1 node_count))
@@ -3182,7 +3202,7 @@
       (let_mut it first_item)
       (let_mut ig 0)
       (while
-        (inv (and (ge ig 0) (le ig node_count) (ge fn_count 0) (le fn_count ig) (ge sc 0) (le sc 32) (ge ft 0) (le ft 120) (ge ec 0) (le ec 32) (ge vc 0) (le vc 128) (ge vf 0) (le vf 256) (ge cc 0) (le cc 128)))
+        (inv (and (ge ig 0) (le ig node_count) (ge fn_count 0) (le fn_count ig) (ge sc 0) (le sc 32) (ge ft 0) (le ft 120) (ge ec 0) (le ec 32) (ge vc 0) (le vc 128) (ge vf 0) (le vf 256) (ge cc 0) (le cc MAX_CONSTS)))
         (decreases (sub node_count ig))
         (and (ge it 0) (lt it node_count) (lt ig node_count))
         (let ifc (load ast (add 6 (mul it 4))))
@@ -3316,7 +3336,7 @@
                     (store mod_info 10 ec)
                     (store mod_info 11 vc)
                     (if (eq has_pay 1) (then (store mod_info 12 1)))))))
-            (if (and (eq iklen 5) (eq ikh 207625640745202) (lt cc 128))
+            (if (and (eq iklen 5) (eq ikh 207625640745202) (lt cc MAX_CONSTS))
               (then
                 (let cname_id (load ast (add 7 (mul ifc 4))))
                 (if (and (ge cname_id 0) (lt cname_id node_count))
@@ -3347,7 +3367,7 @@
                                     (if (and (eq cvlen 4) (eq cvh 1584966825239)) (then (set cv 1))))
                                   (else
                                     (set cv (call parse_int src cvstart cvlen))))))
-                            (let cb (add 1536 (mul cc 4)))
+                            (let cb (add CONSTS_BASE (mul cc 4)))
                             (store mod_info cb cnh)
                             (store mod_info (add cb 1) cnlen)
                             (store mod_info (add cb 2) cwt)

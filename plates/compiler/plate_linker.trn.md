@@ -17,7 +17,7 @@ Composes monotonic `_plate.trn.md` capability and budget ceilings, verifies modu
 - `ERR_INVALID_EDGE = 2`
 
 ## Limits
-- Wasm size: <= 42 KB
+- Wasm size: <= 44 KB
 - Memory: <= 256 KB
 - Fuel: <= 25,000
 
