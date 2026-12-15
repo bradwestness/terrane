@@ -113,14 +113,31 @@ pub fn run_wasm_typed(
         .get_fuel()
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
 
-    let host = store.data();
-    Ok(TypedRunResult {
+    let fuel_consumed = run_cfg.fuel_limit.saturating_sub(fuel_remaining);
+    let arena_bytes_used = heap_after.saturating_sub(heap_before);
+    Ok(build_typed_run_result(
+        fn_name,
+        return_val,
+        fuel_consumed,
+        arena_bytes_used,
+        store.data(),
+    ))
+}
+
+fn build_typed_run_result(
+    fn_name: &str,
+    return_val: TypedVal,
+    fuel_consumed: u64,
+    arena_bytes_used: u32,
+    host: &VirtualHost,
+) -> TypedRunResult {
+    TypedRunResult {
         function: fn_name.to_owned(),
         return_val,
-        fuel_consumed: run_cfg.fuel_limit.saturating_sub(fuel_remaining),
+        fuel_consumed,
         io_log: host.io_log.clone(),
         stdout: host.stdout.clone(),
-        arena_bytes_used: heap_after.saturating_sub(heap_before),
+        arena_bytes_used,
         fs_reads: host.fs_state.reads,
         fs_writes: host.fs_state.writes,
         fs_files: host.fs_state.files.clone(),
@@ -130,7 +147,15 @@ pub fn run_wasm_typed(
         db_writes: host.db_state.writes,
         db_blocked: host.db_state.blocked,
         db_entries: host.db_state.entries.clone(),
-    })
+        chan_sends: host.chan_state.sends,
+        chan_recvs: host.chan_state.recvs,
+        chan_backpressure: host.chan_state.backpressure_events,
+        net_connects: host.net_state.connects,
+        net_sends: host.net_state.sends,
+        net_recvs: host.net_state.recvs,
+        net_drops: host.net_state.drops,
+        net_blocked: host.net_state.blocked,
+    }
 }
 
 fn low_i32(v: i64) -> i32 {

@@ -376,6 +376,16 @@ fn parse_host_expr(items: &[SExpr], span: Span) -> Result<Expr, ParseError> {
         "db.get" => HostOp::DbGet,
         "db.put" => HostOp::DbPut,
         "db.delete" => HostOp::DbDelete,
+        "chan.new" => HostOp::ChanNew,
+        "chan.send" => HostOp::ChanSend,
+        "chan.recv" => HostOp::ChanRecv,
+        "chan.close" => HostOp::ChanClose,
+        "chan.len" => HostOp::ChanLen,
+        "chan.is_closed" => HostOp::ChanIsClosed,
+        "net.connect" => HostOp::NetConnect,
+        "net.send" => HostOp::NetSend,
+        "net.recv" => HostOp::NetRecv,
+        "net.close" => HostOp::NetClose,
         other => {
             return Err(syntax_err(
                 items[1].span(),

@@ -117,7 +117,11 @@ impl RecordAcc {
             .cloned()
             .unwrap_or(raw_from);
         let to = self.topo_aliases.get(&raw_to).cloned().unwrap_or(raw_to);
-        let allow_mask = if w5 >= 0 { u8::try_from(w5).ok() } else { None };
+        let allow_mask = if w5 >= 0 {
+            u16::try_from(w5).ok()
+        } else {
+            None
+        };
         self.topology_edges.push(SelfHostTopologyEdge {
             from,
             to,
@@ -275,7 +279,11 @@ fn decode_dep_record(
     } else {
         None
     };
-    let allow_mask = if w5 >= 0 { u8::try_from(w5).ok() } else { None };
+    let allow_mask = if w5 >= 0 {
+        u16::try_from(w5).ok()
+    } else {
+        None
+    };
     Ok(SelfHostSpecDep {
         plate,
         hash,

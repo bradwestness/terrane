@@ -2,10 +2,12 @@
 //! capabilities (`io`, `clock`, `rng`, `async`, `fs`, `http`, `db`), and Cranelift AOT precompilation.
 
 use crate::async_rt::{AsyncHostState, register_async_host_fns};
+use crate::chan_rt::{ChanHostState, register_chan_host_fns};
 use crate::db_rt::{DbHostState, register_db_host_fns};
 use crate::fs_rt::{FsHostState, register_fs_host_fns};
 pub use crate::host_config::{RunConfig, RunResult, RuntimeError};
 use crate::http_rt::{HttpHostState, register_http_host_fns};
+use crate::net_rt::{NetHostState, register_net_host_fns};
 use wasmtime::{Caller, Config, Engine, Linker, Module, Store, Val};
 
 pub(crate) struct VirtualHost {
@@ -17,9 +19,11 @@ pub(crate) struct VirtualHost {
     rng_state: u64,
     rng_draws: u64,
     pub(crate) async_state: AsyncHostState,
+    pub(crate) chan_state: ChanHostState,
     pub(crate) fs_state: FsHostState,
     pub(crate) http_state: HttpHostState,
     pub(crate) db_state: DbHostState,
+    pub(crate) net_state: NetHostState,
 }
 
 impl VirtualHost {
@@ -38,9 +42,11 @@ impl VirtualHost {
             rng_state: seed,
             rng_draws: 0,
             async_state: AsyncHostState::new(seed),
+            chan_state: ChanHostState::new(cfg),
             fs_state: FsHostState::new(cfg),
             http_state: HttpHostState::new(cfg),
             db_state: DbHostState::new(cfg),
+            net_state: NetHostState::new(cfg),
         }
     }
 
@@ -163,6 +169,14 @@ pub fn run_wasm(
         db_writes: host.db_state.writes,
         db_blocked: host.db_state.blocked,
         db_entries: host.db_state.entries.clone(),
+        chan_sends: host.chan_state.sends,
+        chan_recvs: host.chan_state.recvs,
+        chan_backpressure: host.chan_state.backpressure_events,
+        net_connects: host.net_state.connects,
+        net_sends: host.net_state.sends,
+        net_recvs: host.net_state.recvs,
+        net_drops: host.net_state.drops,
+        net_blocked: host.net_state.blocked,
     })
 }
 
@@ -217,9 +231,11 @@ pub(crate) fn build_host_linker(engine: &Engine) -> Result<Linker<VirtualHost>, 
         )
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
     register_async_host_fns(&mut linker)?;
+    register_chan_host_fns(&mut linker)?;
     register_fs_host_fns(&mut linker)?;
     register_http_host_fns(&mut linker)?;
     register_db_host_fns(&mut linker)?;
+    register_net_host_fns(&mut linker)?;
     Ok(linker)
 }
 

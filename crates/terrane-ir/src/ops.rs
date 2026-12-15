@@ -41,6 +41,26 @@ pub enum HostOp {
     DbPut,
     /// Delete a virtual database key, returning `true` if removed. Requires `Effect::Db`.
     DbDelete,
+    /// Allocate a bounded backpressured async channel/stream with capacity `cap >= 1`. Requires `Effect::Async`.
+    ChanNew,
+    /// Enqueue a `bytes` chunk into a bounded channel, returning `false` on backpressure/closed. Requires `Effect::Async`.
+    ChanSend,
+    /// Dequeue the next FIFO `bytes` chunk from a bounded channel (empty if none ready). Requires `Effect::Async`.
+    ChanRecv,
+    /// Close a bounded channel so future sends fail while buffered items still drain. Requires `Effect::Async`.
+    ChanClose,
+    /// Return the current buffered item count in a bounded channel. Requires `Effect::Async`.
+    ChanLen,
+    /// Return `true` iff a bounded channel has been closed (or handle is invalid). Requires `Effect::Async`.
+    ChanIsClosed,
+    /// Open a virtualized network socket to `host:port`, returning handle `>= 0` or `-1`. Requires `Effect::Net`.
+    NetConnect,
+    /// Send a `bytes` frame on an open virtual socket, returning `true` on delivery. Requires `Effect::Net`.
+    NetSend,
+    /// Receive the next queued inbound `bytes` frame on an open virtual socket. Requires `Effect::Net`.
+    NetRecv,
+    /// Close an open virtual network socket. Requires `Effect::Net`.
+    NetClose,
 }
 
 impl HostOp {
@@ -51,10 +71,18 @@ impl HostOp {
             Self::IoWriteI64 | Self::IoWriteBytes => Effect::Io,
             Self::ClockNow => Effect::Clock,
             Self::RngNextI64 => Effect::Rng,
-            Self::AsyncSleepMs | Self::AsyncYield => Effect::Async,
+            Self::AsyncSleepMs
+            | Self::AsyncYield
+            | Self::ChanNew
+            | Self::ChanSend
+            | Self::ChanRecv
+            | Self::ChanClose
+            | Self::ChanLen
+            | Self::ChanIsClosed => Effect::Async,
             Self::FsExists | Self::FsReadBytes | Self::FsWriteBytes | Self::FsDelete => Effect::Fs,
             Self::HttpGet | Self::HttpPost | Self::HttpLastStatus => Effect::Http,
             Self::DbHas | Self::DbGet | Self::DbPut | Self::DbDelete => Effect::Db,
+            Self::NetConnect | Self::NetSend | Self::NetRecv | Self::NetClose => Effect::Net,
         }
     }
 
@@ -79,6 +107,16 @@ impl HostOp {
             Self::DbGet => "db.get",
             Self::DbPut => "db.put",
             Self::DbDelete => "db.delete",
+            Self::ChanNew => "chan.new",
+            Self::ChanSend => "chan.send",
+            Self::ChanRecv => "chan.recv",
+            Self::ChanClose => "chan.close",
+            Self::ChanLen => "chan.len",
+            Self::ChanIsClosed => "chan.is_closed",
+            Self::NetConnect => "net.connect",
+            Self::NetSend => "net.send",
+            Self::NetRecv => "net.recv",
+            Self::NetClose => "net.close",
         }
     }
 
@@ -86,7 +124,15 @@ impl HostOp {
     #[must_use]
     pub const fn param_types(self) -> &'static [Type] {
         match self {
-            Self::IoWriteI64 | Self::AsyncSleepMs => &[Type::I64],
+            Self::IoWriteI64
+            | Self::AsyncSleepMs
+            | Self::ChanNew
+            | Self::ChanRecv
+            | Self::ChanClose
+            | Self::ChanLen
+            | Self::ChanIsClosed
+            | Self::NetRecv
+            | Self::NetClose => &[Type::I64],
             Self::IoWriteBytes
             | Self::FsExists
             | Self::FsReadBytes
@@ -94,8 +140,10 @@ impl HostOp {
             | Self::HttpGet
             | Self::DbHas
             | Self::DbGet
-            | Self::DbDelete => &[Type::Bytes],
+            | Self::DbDelete
+            | Self::NetConnect => &[Type::Bytes],
             Self::FsWriteBytes | Self::HttpPost | Self::DbPut => &[Type::Bytes, Type::Bytes],
+            Self::ChanSend | Self::NetSend => &[Type::I64, Type::Bytes],
             Self::ClockNow | Self::RngNextI64 | Self::AsyncYield | Self::HttpLastStatus => &[],
         }
     }
@@ -104,17 +152,33 @@ impl HostOp {
     #[must_use]
     pub const fn return_type(self) -> Type {
         match self {
-            Self::IoWriteI64 | Self::IoWriteBytes | Self::AsyncSleepMs | Self::AsyncYield => {
-                Type::Unit
-            }
-            Self::ClockNow | Self::RngNextI64 | Self::HttpLastStatus => Type::I64,
+            Self::IoWriteI64
+            | Self::IoWriteBytes
+            | Self::AsyncSleepMs
+            | Self::AsyncYield
+            | Self::ChanClose
+            | Self::NetClose => Type::Unit,
+            Self::ClockNow
+            | Self::RngNextI64
+            | Self::HttpLastStatus
+            | Self::ChanNew
+            | Self::ChanLen
+            | Self::NetConnect => Type::I64,
             Self::FsExists
             | Self::FsWriteBytes
             | Self::FsDelete
             | Self::DbHas
             | Self::DbPut
-            | Self::DbDelete => Type::Bool,
-            Self::FsReadBytes | Self::HttpGet | Self::HttpPost | Self::DbGet => Type::Bytes,
+            | Self::DbDelete
+            | Self::ChanSend
+            | Self::ChanIsClosed
+            | Self::NetSend => Type::Bool,
+            Self::FsReadBytes
+            | Self::HttpGet
+            | Self::HttpPost
+            | Self::DbGet
+            | Self::ChanRecv
+            | Self::NetRecv => Type::Bytes,
         }
     }
 }

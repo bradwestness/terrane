@@ -143,8 +143,8 @@ pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
 /// Checks `module_eff_mask` against packed `cap_flags` using embedded `plate_linker.wasm`.
 pub fn check_module_caps_self_hosted(
     cap_flags: i64,
-    module_eff_mask: u8,
-) -> Result<u8, RuntimeError> {
+    module_eff_mask: u16,
+) -> Result<u16, RuntimeError> {
     check_module_caps_with_wasm(BOOTSTRAP_PLATE_LINKER_WASM, cap_flags, module_eff_mask)
 }
 
@@ -168,8 +168,8 @@ pub fn detect_plate_cycle_self_hosted(
 pub fn tree_shake_graph_self_hosted(
     fn_count: usize,
     local_count: usize,
-    fn_effs: &[u8],
-    edges: &[(usize, usize, Option<u8>)],
+    fn_effs: &[u16],
+    edges: &[(usize, usize, Option<u16>)],
 ) -> Result<SelfHostTreeShakeOutput, RuntimeError> {
     tree_shake_graph_with_wasm(
         BOOTSTRAP_PLATE_LINKER_WASM,

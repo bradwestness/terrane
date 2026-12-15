@@ -228,6 +228,8 @@ pub enum Effect {
     Http,
     /// Virtualized capability-confined key-value/table database (`db.has`, `db.get`, `db.put`, `db.delete`).
     Db,
+    /// Virtualized capability-confined TCP/UDP socket networking (`net.connect`, `net.send`, `net.recv`, `net.close`).
+    Net,
 }
 
 impl fmt::Display for Effect {
@@ -241,6 +243,7 @@ impl fmt::Display for Effect {
             Self::Fs => "fs",
             Self::Http => "http",
             Self::Db => "db",
+            Self::Net => "net",
         };
         f.write_str(s)
     }
