@@ -59,6 +59,7 @@ body {
   background: var(--bg);
   color: var(--text);
   line-height: 1.6;
+  overflow-x: clip;
 }
 
 a {
@@ -90,19 +91,20 @@ code, pre, textarea.pg-editor {
 
 .topbar-inner {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 58px;
-  padding-top: 8px;
-  padding-bottom: 8px;
+  min-height: 56px;
+  padding-top: 6px;
+  padding-bottom: 6px;
 }
 
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
+  flex-shrink: 0;
   font-weight: 700;
   font-size: 1.05rem;
   color: var(--text);
@@ -112,18 +114,25 @@ code, pre, textarea.pg-editor {
 
 .nav {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 18px;
   font-size: 0.9rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  min-width: 0;
+  padding: 2px 0;
 }
-.nav a { color: var(--muted); text-decoration: none; font-weight: 500; }
+.nav::-webkit-scrollbar { display: none; }
+.nav a { color: var(--muted); text-decoration: none; font-weight: 500; white-space: nowrap; }
 .nav a:hover { color: var(--text); }
 
 .theme-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   width: 34px;
   height: 34px;
   border-radius: 8px;
@@ -264,32 +273,57 @@ code, pre, textarea.pg-editor {
 }
 
 /* =========================================================
-   Scroll-Driven Agent Inner-Loop Flywheel
+   Pinned Scrollytelling Agent Inner-Loop Flywheel
    ========================================================= */
-.fw-grid {
-  display: grid;
-  grid-template-columns: minmax(320px, 430px) 1fr;
-  gap: 36px;
-  align-items: start;
+.fw-section {
+  padding-bottom: 0;
+}
+.fw-section .section-intro {
+  margin-bottom: 12px;
 }
 
-.fw-sticky {
+.fw-runway {
+  position: relative;
+  height: 360vh;
+}
+
+.fw-stage {
   position: sticky;
-  top: 84px;
+  top: var(--topbar-h, 56px);
+  height: calc(100dvh - var(--topbar-h, 56px));
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding: 18px 0 28px;
+}
+
+.fw-stage-inner {
+  display: grid;
+  grid-template-columns: minmax(320px, 430px) minmax(0, 1fr);
+  gap: 36px;
+  align-items: center;
+  width: 100%;
+}
+
+.fw-dial-col,
+.fw-deck-col {
+  min-width: 0;
 }
 
 .fw-dial-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
-  padding: 20px 18px 16px;
+  padding: 18px 18px 14px;
   box-shadow: 0 12px 32px color-mix(in srgb, #000 18%, transparent);
 }
 
 .fw-svg {
   width: 100%;
+  max-height: min(390px, 56dvh);
   height: auto;
   display: block;
+  margin: 0 auto;
 }
 
 .fw-orbit-bg {
@@ -358,7 +392,7 @@ code, pre, textarea.pg-editor {
 }
 .fw-hub-caption {
   fill: var(--muted);
-  font-size: 11px;
+  font-size: 9.8px;
 }
 
 .fw-node {
@@ -416,28 +450,61 @@ code, pre, textarea.pg-editor {
 }
 .fw-dot.active { width: 24px; background: var(--accent); }
 
-.fw-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
+.fw-scroll-rail {
+  margin-top: 10px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.fw-scroll-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--accent-secondary), var(--accent-warm));
+  transform-origin: left center;
+  transform: scaleX(0.2);
+  transition: transform 180ms ease-out;
+}
+
+.fw-deck {
+  display: grid;
+  position: relative;
 }
 
 .fw-card {
+  grid-area: 1 / 1;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 22px 24px;
-  cursor: pointer;
-  opacity: 0.62;
-  transform: translateY(2px);
-  transition: opacity 220ms ease, border-color 220ms ease, box-shadow 220ms ease, transform 220ms ease;
+  padding: 24px 26px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(18px) scale(0.985);
+  transition:
+    opacity 260ms ease,
+    transform 260ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease,
+    visibility 0s linear 260ms;
 }
-.fw-card.completed { opacity: 0.84; }
+.fw-card.past {
+  transform: translateY(-18px) scale(0.985);
+}
 .fw-card.active {
   opacity: 1;
-  transform: translateY(0);
+  visibility: visible;
+  pointer-events: auto;
+  z-index: 2;
+  transform: translateY(0) scale(1);
   border-color: var(--accent);
-  box-shadow: 0 10px 28px color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--accent) 14%, transparent);
+  transition:
+    opacity 260ms ease,
+    transform 260ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease,
+    visibility 0s linear 0s;
 }
 .fw-card-head {
   display: flex;
@@ -999,13 +1066,19 @@ textarea.pg-editor.pg-editor-unlocked { color: var(--text); background: var(--co
 }
 
 /* Self-Hosting Table */
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
 .stage-table {
   width: 100%;
+  min-width: 640px;
   border-collapse: collapse;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  overflow: hidden;
   font-size: 0.88rem;
 }
 .stage-table th, .stage-table td {
@@ -1079,9 +1152,91 @@ textarea.pg-editor.pg-editor-unlocked { color: var(--text); background: var(--co
 
 /* Responsive */
 @media (max-width: 920px) {
-  .fw-grid { grid-template-columns: 1fr; }
-  .fw-sticky { position: static; }
+  .container { padding: 0 16px; }
+  .section { padding: 44px 0; }
+  .hero { padding: 38px 0 34px; }
+  .hero-logo { width: 84px; height: 84px; margin-bottom: 14px; }
+  .subtitle { font-size: 0.96rem; }
+
+  .nav {
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+    padding-right: 18px;
+  }
+  .fw-section { padding-bottom: 0; }
+  .fw-runway { height: 340vh; }
+  .fw-stage {
+    align-items: stretch;
+    padding: 10px 0 14px;
+  }
+  .fw-stage-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+  }
+  .fw-dial-col { flex: 0 0 auto; width: 100%; }
+  .fw-dial-card {
+    width: 100%;
+    padding: 10px 12px 8px;
+    border-radius: 14px;
+  }
+  .fw-svg {
+    width: auto;
+    max-width: 100%;
+    max-height: min(230px, 31dvh);
+  }
+  .fw-controls {
+    margin-top: 6px;
+    padding-top: 8px;
+  }
+  .fw-scroll-rail { margin-top: 6px; }
+
+  .fw-deck-col {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .fw-deck {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+  }
+  .fw-card {
+    padding: 14px 15px;
+    max-height: 100%;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .fw-card h3 { font-size: 1.02rem; margin-bottom: 6px; }
+  .fw-card p { font-size: 0.86rem; line-height: 1.48; margin-bottom: 10px; }
+  .fw-code { font-size: 0.74rem; padding: 9px 11px; line-height: 1.42; }
+
   .pg-workflow { grid-template-columns: 1fr; }
   .pg-stage-spec { border-right: none; border-bottom: 1px solid var(--border); }
-  .md-spec-body, .pg-raw-spec { max-height: 460px; }
+  .md-spec-body, .pg-raw-spec { max-height: 440px; }
+  .pg-toolbar { padding: 12px 14px; }
+  .pg-controls-grow { flex: 1 1 100%; }
+  .pg-select-wide { max-width: none; width: 100%; }
+  .pg-seg { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+  .pg-seg-btn { justify-content: center; padding: 8px 8px; font-size: 0.78rem; }
+}
+
+@media (max-width: 520px) {
+  .nav { gap: 14px; font-size: 0.84rem; }
+  .cta-row .btn { width: 100%; justify-content: center; }
+  .fw-svg { max-height: min(210px, 29dvh); }
+}
+
+/* Graceful non-sticky fallback for reduced motion or ultra-short landscape screens */
+@media (prefers-reduced-motion: reduce), (max-height: 540px) {
+  .fw-runway { height: auto; }
+  .fw-stage {
+    position: static;
+    height: auto;
+    overflow: visible;
+    padding-bottom: 44px;
+  }
+  .fw-card { max-height: none; overflow: visible; }
 }
