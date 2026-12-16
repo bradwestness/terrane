@@ -75,4 +75,14 @@ fn graph_tracks_transitive_invalidation() {
     assert!(patch.invalidated.contains("leaf"));
     assert!(patch.invalidated.contains("mid"));
     assert!(patch.invalidated.contains("top"));
+
+    let snap = store.snapshot();
+    assert_eq!(snap.root_hash.0.len(), 16);
+    let mid_node = snap
+        .nodes
+        .iter()
+        .find(|n| n.name == "mid")
+        .expect("mid node");
+    assert!(mid_node.callers.contains("top"));
+    assert!(mid_node.callees.contains("leaf"));
 }

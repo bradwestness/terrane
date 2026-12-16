@@ -56,3 +56,27 @@ Resolves `plate_name` inside the capability-confined filesystem root and returns
 | "" | b"\x01invalid plate namespace ''" |
 | "123bad" | b"\x01invalid plate namespace '123bad'" |
 | "missing" | b"\x01plate 'missing' directory 'missing' does not exist" |
+
+### `compute_runtime_sandbox_mask(cap_flags: int) -> int`
+
+Derives the Wasmtime runtime capability allowlist bitmask (`0..=511`) from packed `cap_flags` (`has_allowlist | (allow << 1) | (deny << 17)`), or `-1` when unconstrained.
+
+- Returns `result == -1 or (0 <= result <= 511)`
+
+| cap_flags | returns |
+| --- | --- |
+| 0 | -1 |
+| 1 | 0 |
+| 7 | 3 |
+| 262144 | 509 |
+| 262151 | 1 |
+
+### `discover_executable_plates() -> bytes`
+
+Scans the mounted plates root once via `std/fs/file::list_files`, resolves every candidate plate directory containing `_plate.trn.md` or `main.trn.md`, and returns `[0, u32 count, (u32-str name)...]` in sorted lexicographic order.
+
+- Returns `len(result) >= 5`
+
+| returns |
+| --- |
+| b"\x00\x00\x00\x00\x00" |

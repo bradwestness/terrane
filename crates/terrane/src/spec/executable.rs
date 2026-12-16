@@ -7,20 +7,21 @@
 use crate::ir::{Module, Type};
 use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::linker::resolve_and_link;
+use crate::spec::parse_spec;
 use crate::spec::plate::{
     MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, TRN_DIR_NAME,
-    load_plate,
 };
+use crate::spec::plate_plan::inspect_plate;
 use crate::spec::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::wasm::{
-    RunConfig, TypedVal, check_module_caps_self_hosted, check_module_self_hosted,
-    emit_wasm_with_exports, run_wasm_typed,
+    BOOTSTRAP_CLI_WASM, RunConfig, TypedVal, check_module_caps_self_hosted,
+    check_module_self_hosted, emit_wasm_with_exports, parse_module, run_wasm, run_wasm_typed,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-const ALL_CORE_CAPS_MASK: u16 = 511;
 const DEFAULT_RUN_FUEL: u64 = 1_000_000;
 
 /// Compiled, linked, capability-checked executable Plate ready to write or run.
@@ -92,32 +93,31 @@ pub fn default_build_output_path(built: &PlateBuildResult, aot: bool) -> PathBuf
         .join(format!("{leaf}.{ext}"))
 }
 
-/// Builds, links, capability-checks, and emits a validated `.wasm` binary for an executable Plate.
-pub fn build_executable_plate(
-    plate_name: &str,
+fn load_entrypoint_member(
+    plan: &crate::spec::plate_plan::ResolvedPlatePlan,
     plates_root: &Path,
-    search_roots: &[PathBuf],
-    fn_override: Option<&str>,
-) -> Result<PlateBuildResult, String> {
-    let plate = load_plate(plate_name, plates_root)?;
-    let mut entrypoint = plate.entrypoint.clone().ok_or_else(|| {
-        format!(
-            "plate '{}' is not executable: add '{}' exporting '{}' or declare '## Entrypoint' in '{}'",
-            plate.name, MAIN_SPEC_FILENAME, MAIN_FUNCTION_NAME, PLATE_FILENAME
-        )
-    })?;
-    if let Some(fn_name) = fn_override {
-        fn_name.clone_into(&mut entrypoint.function);
-    }
+    entrypoint: &PlateEntrypoint,
+) -> Result<(crate::spec::ast::Spec, Module), String> {
+    let member_meta = plan
+        .members
+        .iter()
+        .find(|m| m.namespace == entrypoint.module)
+        .ok_or_else(|| {
+            format!(
+                "plate '{}' missing entrypoint module '{}'",
+                plan.name, entrypoint.module
+            )
+        })?;
+    let spec_path = plates_root.join(&member_meta.spec_rel);
+    let mod_path = plates_root.join(&member_meta.module_rel);
+    let spec_src = fs::read_to_string(&spec_path)
+        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
+    let mut member_spec = parse_spec(&spec_src)
+        .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
+    member_spec.capabilities = member_meta.capabilities.clone();
+    member_spec.budget = member_meta.budget.clone();
 
-    let member = plate.members.get(&entrypoint.module).ok_or_else(|| {
-        format!(
-            "plate '{}' missing entrypoint module '{}'",
-            plate.name, entrypoint.module
-        )
-    })?;
-    if !member
-        .spec
+    if !member_spec
         .exports
         .iter()
         .any(|e| e.name == entrypoint.function)
@@ -125,9 +125,36 @@ pub fn build_executable_plate(
         return Err(format!(
             "entrypoint function '{}' is not exported by '{}'",
             entrypoint.function,
-            member.spec_path.display()
+            spec_path.display()
         ));
     }
+
+    let mod_src = fs::read_to_string(&mod_path)
+        .map_err(|e| format!("failed to read '{}': {e}", mod_path.display()))?;
+    let member_module = parse_module(&mod_src)
+        .map_err(|e| format!("failed to parse '{}': {e}", mod_path.display()))?;
+    Ok((member_spec, member_module))
+}
+
+/// Builds, links, capability-checks, and emits a validated `.wasm` binary for an executable Plate.
+pub fn build_executable_plate(
+    plate_name: &str,
+    plates_root: &Path,
+    search_roots: &[PathBuf],
+    fn_override: Option<&str>,
+) -> Result<PlateBuildResult, String> {
+    let plan = inspect_plate(plate_name, plates_root)?;
+    let mut entrypoint = plan.entrypoint.clone().ok_or_else(|| {
+        format!(
+            "plate '{}' is not executable: add '{}' exporting '{}' or declare '## Entrypoint' in '{}'",
+            plan.name, MAIN_SPEC_FILENAME, MAIN_FUNCTION_NAME, PLATE_FILENAME
+        )
+    })?;
+    if let Some(fn_name) = fn_override {
+        fn_name.clone_into(&mut entrypoint.function);
+    }
+
+    let (member_spec, member_module) = load_entrypoint_member(&plan, plates_root, &entrypoint)?;
 
     let mut effective_roots = Vec::with_capacity(search_roots.len() + 1);
     effective_roots.push(plates_root.to_path_buf());
@@ -137,10 +164,10 @@ pub fn build_executable_plate(
         }
     }
 
-    let linked_module = if member.spec.deps.is_empty() {
-        member.module.clone()
+    let linked_module = if member_spec.deps.is_empty() {
+        member_module
     } else {
-        resolve_and_link(&member.spec, &member.module, &effective_roots)
+        resolve_and_link(&member_spec, &member_module, &effective_roots)
             .map_err(|errs| {
                 let msgs: Vec<String> = errs.into_iter().map(|e| e.message).collect();
                 format!("dependency linking failed:\n  {}", msgs.join("\n  "))
@@ -148,7 +175,7 @@ pub fn build_executable_plate(
             .module
     };
 
-    enforce_effective_caps(&member.spec.capabilities, &linked_module)?;
+    enforce_effective_caps(&member_spec.capabilities, &linked_module)?;
 
     let check = check_module_self_hosted(&linked_module)
         .map_err(|e| format!("self-hosted ir_checker.wasm failed: {e}"))?;
@@ -160,17 +187,17 @@ pub fn build_executable_plate(
             .collect();
         return Err(format!(
             "static check failed for executable plate '{}':\n  {}",
-            plate.name,
+            plan.name,
             msgs.join("\n  ")
         ));
     }
 
     let public_exports: BTreeSet<String> =
-        member.spec.exports.iter().map(|e| e.name.clone()).collect();
+        member_spec.exports.iter().map(|e| e.name.clone()).collect();
     let wasm_bytes = emit_wasm_with_exports(&linked_module, Some(&public_exports))
         .map_err(|e| format!("Wasm emission failed: {e}"))?;
 
-    if let Some(max_wasm) = member.spec.budget.max_wasm_bytes
+    if let Some(max_wasm) = member_spec.budget.max_wasm_bytes
         && wasm_bytes.len() > max_wasm
     {
         return Err(format!(
@@ -180,16 +207,21 @@ pub fn build_executable_plate(
     }
 
     let (allowed_effects, allowed_effects_mask) =
-        compute_runtime_sandbox(&member.spec.capabilities);
+        compute_runtime_sandbox_self_hosted(&member_spec.capabilities)?;
+    let plate_dir = if plan.is_root {
+        plates_root.to_path_buf()
+    } else {
+        plates_root.join(&plan.name)
+    };
 
     Ok(PlateBuildResult {
-        plate: plate.name,
-        plate_dir: plate.plate_dir,
+        plate: plan.name,
+        plate_dir,
         entrypoint,
-        merkle_hash: plate.merkle_hash,
+        merkle_hash: plan.merkle_hash,
         allowed_effects,
         allowed_effects_mask,
-        budget: member.spec.budget.clone(),
+        budget: member_spec.budget,
         module: linked_module,
         wasm_bytes,
     })
@@ -296,25 +328,31 @@ fn enforce_effective_caps(policy: &CapabilityPolicy, module: &Module) -> Result<
     Ok(())
 }
 
-fn compute_runtime_sandbox(policy: &CapabilityPolicy) -> (Option<Vec<String>>, Option<u16>) {
-    let deny_mask = effects_to_mask(&policy.deny);
-    if policy.has_allowlist {
-        let mask = effects_to_mask(&policy.allow) & !deny_mask;
-        let names = mask_to_effects(mask)
-            .into_iter()
-            .map(|e| e.to_string())
-            .collect();
-        (Some(names), Some(mask))
-    } else if deny_mask != 0 {
-        let mask = ALL_CORE_CAPS_MASK & !deny_mask;
-        let names = mask_to_effects(mask)
-            .into_iter()
-            .map(|e| e.to_string())
-            .collect();
-        (Some(names), Some(mask))
-    } else {
-        (None, None)
+fn compute_runtime_sandbox_self_hosted(
+    policy: &CapabilityPolicy,
+) -> Result<(Option<Vec<String>>, Option<u16>), String> {
+    let cap_flags = pack_cap_flags(policy);
+    let run = run_wasm(
+        BOOTSTRAP_CLI_WASM,
+        "compute_runtime_sandbox_mask",
+        &[cap_flags],
+        &RunConfig::default(),
+    )
+    .map_err(|e| format!("self-hosted cli.wasm::compute_runtime_sandbox_mask failed: {e}"))?;
+    let raw = run
+        .return_value
+        .as_deref()
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(-1);
+    if raw < 0 {
+        return Ok((None, None));
     }
+    let mask = u16::try_from(raw).unwrap_or(0);
+    let names = mask_to_effects(mask)
+        .into_iter()
+        .map(|e| e.to_string())
+        .collect();
+    Ok((Some(names), Some(mask)))
 }
 
 fn parse_entrypoint_args(

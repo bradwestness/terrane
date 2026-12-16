@@ -1349,4 +1349,223 @@
     (ret bytes)
     (body
       (ret (call resolve_plate_at "" plate_name))))
+
+  ; Derives the Wasmtime runtime capability sandbox mask (`0..=511`) from packed `cap_flags`,
+  ; or `-1` when unconstrained (no allowlist and no deny bits).
+  (fn compute_runtime_sandbox_mask
+    (params (val cap_flags i64))
+    (eff)
+    (ens (or (eq result -1) (and (ge result 0) (le result 511))))
+    (ret i64)
+    (body
+      (let has_allow (band cap_flags 1))
+      (let allow (band (shr_u cap_flags 1) 511))
+      (let deny (band (shr_u cap_flags 17) 511))
+      (let not_deny (bxor deny 511))
+      (if (ne has_allow 0)
+        (then (ret (band allow not_deny))))
+      (if (ne deny 0)
+        (then (ret (band 511 not_deny))))
+      (ret -1)))
+
+  ; Checks whether `src[s..e]` ends with `/_plate.trn.md` or `/main.trn.md`, returning the
+  ; directory prefix end offset (`> s`), or `-1` otherwise.
+  (fn exec_candidate_dir_end
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (or (eq result -1) (and (gt result s) (lt result e))))
+    (ret i64)
+    (body
+      (let n (sub e s))
+      (if (and (gt n 14) (call std/core/cursor::slices_eq src (sub e 14) 14 "/_plate.trn.md" 0 14))
+        (then (ret (sub e 14))))
+      (if (and (gt n 12) (call std/core/cursor::slices_eq src (sub e 12) 12 "/main.trn.md" 0 12))
+        (then (ret (sub e 12))))
+      (ret -1)))
+
+  ; Inspects a `resolve_plate` TLV payload and returns `true` iff `status == 0` and `has_ep == 1`.
+  (fn tlv_has_entrypoint
+    (params (ref raw bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len raw))
+      (if (or (lt n 45) (ne (load_u8 raw 0) 0)) (then (ret false)))
+      (let pn (call std/core/cursor::read_u32_le raw 1))
+      (if (or (lt pn 0) (gt pn (sub n 45))) (then (ret false)))
+      (let off (add 39 pn))
+      (if (gt off (sub n 4)) (then (ret false)))
+      (let mn (call std/core/cursor::read_u32_le raw off))
+      (let ep_off (add (add off 4) mn))
+      (if (or (lt mn 0) (lt ep_off 0) (ge ep_off n)) (then (ret false)))
+      (ret (eq (load_u8 raw ep_off) 1))))
+
+  ; Compares two slices `a[as..as+an]` and `b[bs..bs+bn]` lexicographically (`< 0`, `0`, `> 0`).
+  (fn cmp_slices_lex
+    (params (ref a bytes) (val as_ i64) (val an i64) (ref b bytes) (val bs i64) (val bn i64))
+    (eff)
+    (req (and (ge as_ 0) (ge an 0) (le as_ (len a)) (le an (sub (len a) as_))
+              (ge bs 0) (ge bn 0) (le bs (len b)) (le bn (sub (len b) bs))))
+    (ret i64)
+    (body
+      (let lim (select (lt an bn) an bn))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i lim)))
+        (decreases (sub lim i))
+        (lt i lim)
+        (let ca (load_u8 a (add as_ i)))
+        (let cb (load_u8 b (add bs i)))
+        (if (ne ca cb) (then (ret (sub ca cb))))
+        (set i (add i 1)))
+      (ret (sub an bn))))
+
+  ; Discovers all executable plates under the mounted plates root in sorted lexicographic order.
+  (fn discover_executable_plates
+    (params)
+    (eff alloc fs)
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body
+      (let files (call std/fs/file::list_files ""))
+      (let flen (len files))
+      (let cands (alloc 512)) ; up to 256 candidates: [s, n] in `files`
+      (let_mut ccnt 0)
+
+      ; Extract unique non-hidden directory prefixes containing `_plate.trn.md` or `main.trn.md`
+      (let_mut ls 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i flen) (ge ls 0) (le ls i) (ge ccnt 0) (le ccnt 256)))
+        (decreases (sub flen i))
+        (lt i flen)
+        (if (eq (load_u8 files i) 10)
+          (then
+            (if (and (gt i ls) (not (call is_hidden_trn_path files ls i)))
+              (then
+                (let de (call exec_candidate_dir_end files ls i))
+                (if (and (gt de ls) (le (sub de ls) 256) (lt ccnt 256))
+                  (then
+                    (let dn (sub de ls))
+                    (let_mut seen false)
+                    (let_mut j 0)
+                    (while
+                      (inv (and (ge j 0) (le j ccnt)))
+                      (decreases (sub ccnt j))
+                      (lt j ccnt)
+                      (if (call std/core/cursor::slices_eq files (load cands (mul j 2)) (load cands (add (mul j 2) 1)) files ls dn)
+                        (then (set seen true) (break)))
+                      (set j (add j 1)))
+                    (if (not seen)
+                      (then
+                        (store cands (mul ccnt 2) ls)
+                        (store cands (add (mul ccnt 2) 1) dn)
+                        (set ccnt (add ccnt 1))))))))
+            (set ls (add i 1))))
+        (set i (add i 1)))
+      (if (and (gt flen ls) (not (call is_hidden_trn_path files ls flen)))
+        (then
+          (let de (call exec_candidate_dir_end files ls flen))
+          (if (and (gt de ls) (le (sub de ls) 256) (lt ccnt 256))
+            (then
+              (let dn (sub de ls))
+              (let_mut seen false)
+              (let_mut j 0)
+              (while
+                (inv (and (ge j 0) (le j ccnt)))
+                (decreases (sub ccnt j))
+                (lt j ccnt)
+                (if (call std/core/cursor::slices_eq files (load cands (mul j 2)) (load cands (add (mul j 2) 1)) files ls dn)
+                  (then (set seen true) (break)))
+                (set j (add j 1)))
+              (if (not seen)
+                (then
+                  (store cands (mul ccnt 2) ls)
+                  (store cands (add (mul ccnt 2) 1) dn)
+                  (set ccnt (add ccnt 1))))))))
+
+      ; Resolve each candidate in-process and retain only plates with a valid entrypoint
+      (let execs (alloc 512))
+      (let_mut ecnt 0)
+      (let_mut ci 0)
+      (while
+        (inv (and (ge ci 0) (le ci ccnt) (ge ecnt 0) (le ecnt ci)))
+        (decreases (sub ccnt ci))
+        (lt ci ccnt)
+        (let cs (load cands (mul ci 2)))
+        (let cn (load cands (add (mul ci 2) 1)))
+        (if (and (ge cs 0) (gt cn 0) (le cn 256) (le cs flen) (le cn (sub flen cs)))
+          (then
+            (let cname (call copy_slice files cs cn))
+            (if (le (len cname) 256)
+              (then
+                (let plan (call resolve_plate cname))
+                (if (call tlv_has_entrypoint plan)
+                  (then
+                    (store execs (mul ecnt 2) cs)
+                    (store execs (add (mul ecnt 2) 1) cn)
+                    (set ecnt (add ecnt 1))))))))
+        (set ci (add ci 1)))
+
+      ; Insertion-sort executable plate indices lexicographically
+      (let order (alloc 256))
+      (let_mut oi 0)
+      (while
+        (inv (and (ge oi 0) (le oi ecnt)))
+        (decreases (sub ecnt oi))
+        (lt oi ecnt)
+        (store order oi oi)
+        (set oi (add oi 1)))
+      (let_mut si 1)
+      (while
+        (inv (and (ge si 1) (le si (select (gt ecnt 0) ecnt 1))))
+        (decreases (sub (select (gt ecnt 0) ecnt 1) si))
+        (lt si ecnt)
+        (let key (load order si))
+        (let_mut k si)
+        (while
+          (inv (and (ge k 0) (le k si)))
+          (decreases k)
+          (gt k 0)
+          (let prev (load order (sub k 1)))
+          (if (or (lt prev 0) (ge prev ecnt) (lt key 0) (ge key ecnt)) (then (break)))
+          (let ps (load execs (mul prev 2)))
+          (let pn (load execs (add (mul prev 2) 1)))
+          (let ks (load execs (mul key 2)))
+          (let kn (load execs (add (mul key 2) 1)))
+          (if (or (lt ps 0) (lt pn 0) (gt ps flen) (gt pn (sub flen ps))
+                  (lt ks 0) (lt kn 0) (gt ks flen) (gt kn (sub flen ks)))
+            (then (break)))
+          (if (le (call cmp_slices_lex files ps pn files ks kn) 0) (then (break)))
+          (store order k prev)
+          (set k (sub k 1)))
+        (store order k key)
+        (set si (add si 1)))
+
+      ; Serialize `[0, u32 ecnt, (u32-str name)...]`
+      (let out (call std/alloc/str_buf::str_buf_new 256))
+      (do (call sb_u8 out 0))
+      (do (call sb_u32 out ecnt))
+      (set oi 0)
+      (while
+        (inv (and (ge oi 0) (le oi ecnt) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub ecnt oi))
+        (lt oi ecnt)
+        (let idx (load order oi))
+        (if (and (ge idx 0) (lt idx ecnt))
+          (then
+            (do (call sb_u32_slice out files (load execs (mul idx 2)) (load execs (add (mul idx 2) 1))))))
+        (set oi (add oi 1)))
+      (let fin (call std/alloc/str_buf::str_buf_finish out))
+      (if (lt (len fin) 5)
+        (then
+          (let empty (alloc_bytes 5))
+          (store_u8 empty 0 0)
+          (store_u8 empty 1 0)
+          (store_u8 empty 2 0)
+          (store_u8 empty 3 0)
+          (store_u8 empty 4 0)
+          (ret empty)))
+      (ret fin)))
 )

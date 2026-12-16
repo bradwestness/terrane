@@ -127,3 +127,28 @@ Discovers `.trn.md` specs and `.trn` modules across confined `specs/` and `src/`
 
 - Given `len(specs_label) <= 2048 and len(src_label) <= 2048`
 - Returns `len(result) >= 1`
+
+### `graph_node_hash(canonical_fn: bytes) -> bytes`
+
+Computes the 16-hex-char BLAKE3-256 content hash of a canonical Terrane function IR string via `cli/workspace/graph`.
+
+- Returns `len(result) == 16`
+
+### `graph_analyze(req_tlv: bytes) -> bytes`
+
+Computes the BLAKE3 module root hash, sorted reverse caller lists, and transitive reverse-caller invalidation set via `cli/workspace/graph`.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
+
+### `compute_runtime_sandbox_mask(cap_flags: int) -> int`
+
+Derives the Wasmtime runtime capability sandbox mask (`0..=511`) from packed `cap_flags`, or `-1` when unconstrained, via `cli/plate/resolver`.
+
+- Returns `result == -1 or (0 <= result <= 511)`
+
+### `discover_executable_plates() -> bytes`
+
+Discovers all executable Plates under the mounted plates root in sorted lexicographic order via `cli/plate/resolver`.
+
+- Returns `len(result) >= 5`
