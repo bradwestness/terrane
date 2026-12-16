@@ -1,5 +1,5 @@
 // Spec-First Interactive Browser Playground for Terrane (terrane.westness.cc).
-// Leads with the human-authored `.trn.md` Executable Markdown spec, chains Terrane's
+// Leads with the human-authored `.trn.md` VerifiedMark spec, chains Terrane's
 // self-hosted `.wasm` compiler passes + live browser `z3.wasm` proofs behind the scenes,
 // tucks agent-synthesized `.trn` IR inside an optional "Under the Hood" drawer, and
 // executes the verified `.wasm` binary directly in the browser—zero backend.

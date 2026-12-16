@@ -103,6 +103,7 @@ struct RawFields {
     host: Option<String>,
     port: Option<u16>,
     profile: Option<LintProfile>,
+    logo: Option<PathBuf>,
 }
 
 impl RawFields {
@@ -161,6 +162,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
                     other => bail!("invalid --profile '{other}'"),
                 });
             }
+            30 => f.logo = Some(PathBuf::from(val)),
             other => bail!("unknown CLI TLV tag {other}"),
         }
     }
@@ -247,6 +249,7 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
         10 => Command::Doc {
             plates_dir: pos.next().map(PathBuf::from),
             out: f.out.context("missing --out")?,
+            logo: f.logo,
             json,
         },
         11 => Command::Lex {

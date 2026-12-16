@@ -161,13 +161,13 @@
 
   ; Exported self-hosted static HTML API documentation generator (`terrane doc`).
   (fn generate_docs
-    (params (ref in_prefix bytes) (ref out_prefix bytes) (ref version bytes))
+    (params (ref in_prefix bytes) (ref out_prefix bytes) (ref version bytes) (ref logo_name bytes))
     (eff alloc fs)
-    (req (and (le (len in_prefix) 256) (le (len out_prefix) 256) (le (len version) 64)))
+    (req (and (le (len in_prefix) 256) (le (len out_prefix) 256) (le (len version) 64) (le (len logo_name) 64)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/doc/generator::generate_docs in_prefix out_prefix version))))
+      (ret (call cli/doc/generator::generate_docs in_prefix out_prefix version logo_name))))
 
   ; Exported self-hosted Plate resolver, policy composer, and BLAKE3 Merkle engine.
   (fn resolve_plate

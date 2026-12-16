@@ -974,8 +974,29 @@
       (if (lt split 0) (then (ret (call fail_at out ERR_BAD_CONST line_no))))
       (let ns (call unquote_left src a split))
       (let ne_ (call unquote_right src ns split))
-      (if (not (call is_ident_slice src ns ne_))
+      (if (or (not (call is_ident_slice src ns ne_))
+              (call slice_eq_ci src ns ne_ "result"))
         (then (ret (call fail_at out ERR_BAD_CONST line_no))))
+      (let rc (load out 8))
+      (if (and (gt rc 0) (le rc 8192))
+        (then
+          (let_mut ci 0)
+          (while
+            (inv (and (ge ci 0) (le ci rc)))
+            (decreases (sub rc ci))
+            (lt ci rc)
+            (let base (add HEADER_LEN (mul ci RECORD_STRIDE)))
+            (if (le (add base RECORD_STRIDE) (len out))
+              (then
+                (if (eq (load out base) REC_CONST)
+                  (then
+                    (let ps (load out (add base 1)))
+                    (let pe (load out (add base 2)))
+                    (if (and (ge ps 0) (le ps pe) (le pe (len src)))
+                      (then
+                        (if (call slice_eq_slices src ps pe ns ne_)
+                          (then (ret (call fail_at out ERR_BAD_CONST line_no))))))))))
+            (set ci (add ci 1)))))
       (let vs (call unquote_left src (add split 1) b))
       (let ve (call unquote_right src vs b))
       (if (ge vs ve) (then (ret (call fail_at out ERR_BAD_CONST line_no))))
@@ -2413,10 +2434,20 @@
     (ens (ge (len result) HEADER_LEN))
     (ret buf)
     (body
-      (let out (alloc HEADER_LEN))
+      (let n (len src))
+      (let cap (add HEADER_LEN (mul (add (div n 2) 16) RECORD_STRIDE)))
+      (let out (alloc cap))
       (let cm (select core_only 1 0))
       (do (call parse_spec_into src out cm))
-      (ret out)))
+      (let hdr (alloc HEADER_LEN))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i HEADER_LEN)))
+        (decreases (sub HEADER_LEN i))
+        (lt i HEADER_LEN)
+        (store hdr i (load out i))
+        (set i (add i 1)))
+      (ret hdr)))
 
   ; Portable VerifiedMark linter returning only the status code (`0` = OK, `>0` = error code).
   (fn lint_spec_status

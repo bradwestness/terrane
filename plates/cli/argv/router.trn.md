@@ -75,3 +75,5 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"openapi\x00orders_api" | "0.1.0" | 0 |
 | b"openapi\x00orders_api\x00-o\x00openapi.json" | "0.1.0" | 0 |
 | b"openapi\x00--bogus" | "0.1.0" | 2 |
+| b"doc\x00plates\x00-o\x00api-docs\x00--logo\x00assets/icon.png" | "0.1.0" | 0 |
+| b"check\x00a.trn\x00--logo\x00icon.png" | "0.1.0" | 2 |

@@ -41,7 +41,7 @@ pub use ast::{
     Spec, SpecParseError, StateMachineScenario, StateMachineTransition, StatefulScenario,
     TopologyDiagram, TopologyEdge, TypeInvariant, TypedCallScenario,
 };
-pub use docgen::{DocGenReport, generate_api_docs};
+pub use docgen::{DocGenReport, generate_api_docs, generate_api_docs_with_logo};
 pub use executable::{
     PlateBuildResult, PlateExecResult, build_executable_plate, default_build_output_path,
     run_executable_plate, run_executable_plate_with_config,

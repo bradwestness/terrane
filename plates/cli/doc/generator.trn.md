@@ -30,13 +30,14 @@ Converts a hierarchical module namespace into a filesystem-safe HTML filename sl
 | "a.b c" | "a-b-c" |
 | "" | "" |
 
-### `generate_docs(in_prefix: bytes, out_prefix: bytes, version: bytes) -> bytes`
+### `generate_docs(in_prefix: bytes, out_prefix: bytes, version: bytes, logo_name: bytes) -> bytes`
 
-Walks `in_prefix` in the capability-confined filesystem, generates `style.css`, `index.html`, and per-module `modules/<slug>.html` pages under `out_prefix` (embedding optional `version` in the `.doc-footer` via `TAG_VERSION = 25`), and returns `[0, u32_le(modules), u32_le(plates), u32_le(functions)]` on success or `[1, utf8_error...]` on failure.
+Walks `in_prefix` in the capability-confined filesystem, generates `style.css`, `index.html`, and per-Terrane `modules/<slug>.html` pages under `out_prefix` (embedding optional `version` via `TAG_VERSION = 25` and optional `logo_name` via `TAG_LOGO = 26`), and returns `[0, u32_le(modules), u32_le(plates), u32_le(functions)]` on success or `[1, utf8_error...]` on failure.
 
-- Given `len(in_prefix) <= 256 and len(out_prefix) <= 256 and len(version) <= 64`
+- Given `len(in_prefix) <= 256 and len(out_prefix) <= 256 and len(version) <= 64 and len(logo_name) <= 64`
 - Returns `len(result) >= 1`
 
-| in_prefix | out_prefix | version | returns |
-| --- | --- | --- | --- |
-| "empty" | "out" | "0.1.0" | b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" |
+| in_prefix | out_prefix | version | logo_name | returns |
+| --- | --- | --- | --- | --- |
+| "empty" | "out" | "0.1.0" | "" | b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" |
+| "empty" | "out" | "0.1.0" | "logo.png" | b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" |

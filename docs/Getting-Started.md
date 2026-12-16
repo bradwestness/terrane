@@ -55,7 +55,7 @@ cargo run -- wit plates/examples/arena_sum.trn.md
 cargo run -- graph plates/examples/.trn/ring_math.trn
 ```
 
-### 6. Run & Build Executable Plates (or Emit Individual Modules)
+### 6. Run & Build Executable Plates (or Emit Individual Terranes)
 
 ```bash
 # Zero-flag executable Plate execution (convention `main.trn.md` or `_plate.trn.md` `## Entrypoint`)

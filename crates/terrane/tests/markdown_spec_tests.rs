@@ -921,6 +921,8 @@ fn assert_doc_footer_and_links(html: &str, version_badge: &str) {
     assert!(html.contains(version_badge));
     assert!(html.contains("https://terrane.westness.cc/"));
     assert!(html.contains("https://github.com/bradwestness/terrane/wiki"));
+    assert!(html.contains("id=\"theme-toggle\""));
+    assert!(html.contains("data-theme"));
 }
 
 #[test]
@@ -1014,6 +1016,66 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
     // Malformed/truncated inputs must be rejected explicitly by doc_emit.wasm.
     assert!(terrane::wasm::render_doc_index_self_hosted(&[1, 1, 255]).is_err());
     assert!(terrane::wasm::render_doc_module_from_spec_self_hosted(b"", &[], &[99]).is_err());
+
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[test]
+fn docgen_supports_custom_logo_theme_toggle_scrollbars_and_terrane_terminology() {
+    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates")
+        .parent()
+        .expect("repo root")
+        .to_path_buf();
+    let specs_dir = repo_root.join("plates").join("greeter");
+    let logo_src = repo_root.join("assets").join("icon.png");
+    let out_dir = std::env::temp_dir().join(format!(
+        "terrane-docgen-logo-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("time")
+            .as_nanos()
+    ));
+
+    terrane::spec::generate_api_docs_with_logo(&specs_dir, &out_dir, Some(&logo_src))
+        .expect("generate api docs with logo");
+
+    // Logo copied to `<out_dir>/logo.png` and wired into both index and Terrane pages.
+    let copied_logo = out_dir.join("logo.png");
+    assert!(copied_logo.is_file());
+    assert_eq!(
+        std::fs::read(&copied_logo).expect("read copied logo"),
+        std::fs::read(&logo_src).expect("read source logo")
+    );
+
+    let index = std::fs::read_to_string(out_dir.join("index.html")).expect("read index.html");
+    assert!(index.contains("<link rel=\"icon\" href=\"logo.png\">"));
+    assert!(index.contains("class=\"brand-logo\" src=\"logo.png\""));
+    assert!(index.contains("Terranes,") && index.contains("Filter terranes &amp; functions"));
+    assert!(index.contains("<div class=\"side-h\">Terranes</div>"));
+
+    let main_html = std::fs::read_to_string(out_dir.join("modules").join("greeter__main.html"))
+        .expect("read greeter__main.html");
+    assert!(main_html.contains("<link rel=\"icon\" href=\"../logo.png\">"));
+    assert!(main_html.contains("class=\"brand-logo\" src=\"../logo.png\""));
+    assert!(main_html.contains("<div class=\"side-h\">All Terranes</div>"));
+
+    let css = std::fs::read_to_string(out_dir.join("style.css")).expect("read style.css");
+    assert!(css.contains("[data-theme=\"light\"]"));
+    assert!(css.contains("prefers-color-scheme:light"));
+    assert!(css.contains("scrollbar-width:thin"));
+    assert!(css.contains("::-webkit-scrollbar-thumb"));
+
+    // Missing logo file fails cleanly.
+    let missing_err = terrane::spec::generate_api_docs_with_logo(
+        &specs_dir,
+        &out_dir,
+        Some(&out_dir.join("does-not-exist.png")),
+    )
+    .expect_err("expected missing logo error");
+    assert!(missing_err.contains("failed to read logo"));
 
     let _ = std::fs::remove_dir_all(&out_dir);
 }

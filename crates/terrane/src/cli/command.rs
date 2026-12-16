@@ -80,6 +80,7 @@ pub(crate) enum Command {
     Doc {
         plates_dir: Option<PathBuf>,
         out: PathBuf,
+        logo: Option<PathBuf>,
         json: bool,
     },
     Lex {
