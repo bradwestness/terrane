@@ -18,7 +18,7 @@ impl Default for Z3Config {
     fn default() -> Self {
         Self {
             binary: "z3".to_owned(),
-            timeout_ms: 2_000,
+            timeout_ms: 5_000,
             use_cache: true,
         }
     }
