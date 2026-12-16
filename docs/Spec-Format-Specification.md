@@ -43,7 +43,7 @@ All 11 compiler, spec, linking, verification, value-oracle, and docgen passes ar
 - **Verification (`terrane verify` / `terrane mcp`):** Runs `spec_parser.wasm` -> `plate_linker.wasm` -> `ir_checker.wasm` -> `spec_verify.wasm` (anti-cheat contract & `## Invariants` overlay) -> `smt_vcgen.wasm` + Z3 -> `wasm_emit.wasm` (with runtime export precondition guards) -> `spec_values.wasm` + Wasmtime deterministic execution.
 - **Native Test Runner (`terrane test`):** Discovers `<plate>/tests/*.trn.md`, executes zero-argument `## Tests` exports, and verifies `## Expect Failure` negative proofs/capability rejections.
 - **HTTP Serving (`terrane serve`):** Serves `## Routes` over a zero-extra-dependency HTTP/1.1 bridge with per-request Wasmtime sandboxing, `headers: bytes` / `body: bytes` / `query: bytes` binding, and transactional `SimDb` persistence.
-- **Exports & Native AOT:** `terrane wit` (documented `.wit`), `terrane doc` (static HTML API reference via `doc_emit.wasm`), and `terrane emit --aot` / `terrane build` (Cranelift `.cwasm` AOT).
+- **Exports & Native AOT:** `terrane wit` (documented `.wit`), `terrane openapi` (OpenAPI 3.1.0 + JSON Schema 2020-12 from `## Routes`, contracts, and scenarios via `doc_emit.wasm`), `terrane doc` (static HTML API reference via `doc_emit.wasm`), and `terrane emit --aot` / `terrane build --aot --release` (Cranelift `.cwasm` AOT).
 - **Deterministic Simulation Hosts:** Virtualized `SimFs`, `SimHttp`, `SimDb`, `SimNet`, `SimChan`, virtual clock, and seeded PRNG backing `#### Simulate` with zero bytecode rewriting.
 
 ---

@@ -14,6 +14,7 @@ mod guest_mem;
 mod host_config;
 pub mod http_rt;
 pub mod net_rt;
+pub mod openapi;
 mod runtime;
 mod sandbox;
 pub mod seed_override;
@@ -65,6 +66,7 @@ pub use host_config::{
 };
 pub use http_rt::sanitize_http_url;
 pub use net_rt::sanitize_net_addr;
+pub use openapi::{emit_openapi_json_self_hosted, export_openapi_self_hosted};
 pub use runtime::{precompile_aot, precompile_aot_release, run_wasm};
 pub use seed_override::with_bootstrap_override;
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};

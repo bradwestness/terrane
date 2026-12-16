@@ -72,3 +72,6 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"serve\x00orders_api\x00--release\x00--port\x008080" | "0.1.0" | 0 |
 | b"verify\x00plates\x00--release" | "0.1.0" | 2 |
 | b"test\x00plates\x00--release" | "0.1.0" | 2 |
+| b"openapi\x00orders_api" | "0.1.0" | 0 |
+| b"openapi\x00orders_api\x00-o\x00openapi.json" | "0.1.0" | 0 |
+| b"openapi\x00--bogus" | "0.1.0" | 2 |

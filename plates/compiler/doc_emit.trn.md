@@ -1,12 +1,12 @@
 # compiler/doc_emit
 
-Renders Rustdoc-style static HTML and CSS API documentation (`terrane doc`) directly from compact TLV-encoded spec/plate streams, with Z3-verified bounds safety and strict HTML escaping.
+Renders Rustdoc-style static HTML/CSS API documentation (`terrane doc`) and OpenAPI 3.1 + JSON Schema 2020-12 documents (`terrane openapi`) directly from parsed `.trn.md` spec streams, with Z3-verified bounds safety and strict HTML/JSON escaping.
 
 ## Dependencies
 - `std` (allow: `pure`)
 
 ## Limits
-- Wasm size: <= 32 KB
+- Wasm size: <= 48 KB
 - Overflow: checked
 
 ## Behavior
@@ -45,3 +45,13 @@ Renders the searchable `index.html` landing page (sidebar, Lucide SVG icons, Pla
 Renders a module documentation page (`modules/<slug>.html`) directly from raw `.trn.md` source bytes, `spec_parser.wasm`'s flat 6-word record buffer (with effective policy-composed header words `4..8`), and a compact sidebar/policy metadata TLV stream.
 
 - Returns `len(result) > 0`
+
+### `emit_openapi_json(spec_src: bytes, spec_buf: buf) -> bytes`
+
+Emits an OpenAPI 3.1.0 + JSON Schema 2020-12 JSON document directly from raw `.trn.md` source bytes and `spec_parser.wasm`'s flat 6-word record buffer (`## Routes`, `## Behavior` docstrings/params/contracts, `#### Scenario:` request bodies & HTTP status codes, `## Permissions`, and `## Limits`). Returns empty bytes if `spec_buf` is invalid or declares zero `## Routes`.
+
+- Returns `len(result) >= 0`
+
+| spec_src | spec_buf | returns |
+| --- | --- | --- |
+| "# empty\n" | [0, 0, 2, 7, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | "" |

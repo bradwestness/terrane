@@ -2,6 +2,7 @@
 //! executing CLI argument routing (`parse_argv`) and JSON-RPC 2.0 / MCP framing (`mcp_route_line`,
 //! `mcp_wrap_tool_result`) inside Wasmtime with zero `clap` or manual JSON-RPC boilerplate.
 
+pub(crate) use crate::cli::command::{CliOutcome, Command};
 use crate::cli::init_cmd::InitMode;
 use crate::cli::lint_cmd::LintProfile;
 use crate::cli::plate_cmd::PlateAction;
@@ -13,130 +14,6 @@ use terrane::wasm::{
 
 const DEFAULT_RUN_SEED: u64 = 0x5EED_CAFE_1234_5678;
 const DEFAULT_VERIFY_SEED: u64 = 0x7E44_A4E0_0000_0001;
-
-pub(crate) enum CliOutcome {
-    Command(Command),
-    Print(String),
-    UsageError(String),
-}
-
-pub(crate) enum Command {
-    Check {
-        file: PathBuf,
-        json: bool,
-    },
-    Prove {
-        file: PathBuf,
-        json: bool,
-        z3: String,
-        smt_mode: Option<SmtMode>,
-        overflow: bool,
-        fn_filter: Vec<String>,
-        no_cache: bool,
-    },
-    Graph {
-        file: PathBuf,
-        json: bool,
-    },
-    Emit {
-        file: PathBuf,
-        spec: Option<PathBuf>,
-        out: PathBuf,
-        aot: bool,
-        release: bool,
-    },
-    Build {
-        target: Option<PathBuf>,
-        out: Option<PathBuf>,
-        aot: bool,
-        release: bool,
-        verify: bool,
-        z3: String,
-        json: bool,
-    },
-    Run {
-        target: Option<PathBuf>,
-        spec: Option<PathBuf>,
-        function: Option<String>,
-        args: String,
-        seed: u64,
-        fuel: Option<u64>,
-        json: bool,
-        plate_args: Vec<String>,
-        fs_root: Option<PathBuf>,
-        fs_read_only: bool,
-        release: bool,
-    },
-    Verify {
-        spec: Option<PathBuf>,
-        file: Option<PathBuf>,
-        json: bool,
-        z3: String,
-        seed: u64,
-        smt_mode: Option<SmtMode>,
-        overflow: bool,
-        self_hosted: bool,
-    },
-    Bootstrap {
-        compiler_dir: PathBuf,
-        out: PathBuf,
-        check: bool,
-    },
-    Wit {
-        spec: PathBuf,
-    },
-    Doc {
-        plates_dir: Option<PathBuf>,
-        out: PathBuf,
-        json: bool,
-    },
-    Lex {
-        file: PathBuf,
-        json: bool,
-    },
-    Parse {
-        file: PathBuf,
-        json: bool,
-    },
-    Plate {
-        action: PlateAction,
-    },
-    Mcp,
-    Init {
-        name: Option<String>,
-        mode: InitMode,
-        force: bool,
-        json: bool,
-    },
-    StdList {
-        filter: Option<String>,
-        plates_dir: Option<PathBuf>,
-        json: bool,
-    },
-    Test {
-        target: Option<PathBuf>,
-        filter: Option<String>,
-        plates_dir: Option<PathBuf>,
-        z3: String,
-        seed: u64,
-        json: bool,
-    },
-    Serve {
-        target: Option<PathBuf>,
-        host: Option<String>,
-        port: Option<u16>,
-        verify: bool,
-        z3: String,
-        fs_root: Option<PathBuf>,
-        fs_read_only: bool,
-        release: bool,
-    },
-    Lint {
-        paths: Vec<PathBuf>,
-        profile: LintProfile,
-        json: bool,
-    },
-}
 
 pub(crate) fn cli_run_cfg() -> RunConfig {
     RunConfig {
@@ -390,7 +267,7 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
             ),
         },
         15 => Command::Mcp,
-        16..=20 => build_ext_command(cmd_id, &mut pos, f, z3, json, verify, fs_read_only),
+        16..=21 => build_ext_command(cmd_id, &mut pos, f, z3, json, verify, fs_read_only),
         other => bail!("unknown command id {other}"),
     })
 }
@@ -443,10 +320,14 @@ fn build_ext_command(
                 release,
             }
         }
-        _ => Command::Lint {
+        20 => Command::Lint {
             paths: pos.map(PathBuf::from).collect(),
             profile: f.profile.unwrap_or(LintProfile::Wasm),
             json,
+        },
+        _ => Command::OpenApi {
+            target: pos.next().map(PathBuf::from),
+            out: f.out,
         },
     }
 }
