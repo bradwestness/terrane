@@ -27,7 +27,7 @@
 
 - [[Getting Started|Getting-Started]] — Install prerequisites and run your first verified workflow.
 - [[Human Spec Format (.trn.md)|Spec-Format]] — Authoring `.trn.md` boundaries, `_plate.trn.md` ceilings, executable Mermaid diagrams, and `.wit` export.
-- [[Spec Format Reference (Draft v0.1)|Spec-Format-Specification]] — Normative open-standard specification separating the Core behavioral spec from the Terrane WebAssembly Profile.
+- [[Terrane VerifiedMark Profile|Spec-Format-Specification]] — Normative `terrane-wasm/0.1` Profile extending [VerifiedMark Core `v0.1`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md).
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — Mechanical verification guarantees replacing code-review loops & the 11-pass self-hosted fixed point.
 - [[Modules & Plates|Modules-and-Packages]] — Standalone Plate layout (`plates/<name>/` + `.trn/`), BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.
 - [[Standard Library & Async|Standard-Library-and-Async]] — Capability-stratified `std` meta-plate (40 modules), structured `scope`/`join`/`race`/`SimChan`, and DST.
