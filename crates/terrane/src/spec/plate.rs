@@ -1,17 +1,20 @@
 //! Terrane **Plates** — capability-bounded packages and recursive meta-package bundles
 //! (`_plate.trn.md`) with deterministic BLAKE3 Merkle roots.
 //!
-//! A *plate* can hold `.trn` modules directly (e.g. `std/core`), bundle sub-plates via
-//! `## Includes` (e.g. `std` bundling `std/core` + `std/alloc`), or both.
+//! Plate discovery, recursive `## Includes` cycle detection, ancestor `_plate.trn.md`
+//! policy ceiling composition, capability enforcement, executable `## Entrypoint` resolution,
+//! and canonical `terrane-plate-v1` BLAKE3 Merkle hashing are all executed inside Terrane's
+//! self-hosted `plates/cli/.trn/bootstrap/cli.wasm` (`cli/plate/resolver`, bridged by
+//! [`crate::spec::plate_plan`]).
 
-use crate::ir::{Module, format_module};
+use crate::ir::Module;
 use crate::spec::ast::{Budget, CapabilityPolicy, Spec, SpecParseError};
 use crate::spec::markdown::is_valid_namespace;
 use crate::spec::markdown_helpers::md_err;
 use crate::spec::parse_spec;
-use crate::spec::plate_discover::resolve_plate_entrypoint;
-use crate::spec::policy::{apply_policy_chain, effects_to_mask, mask_to_effects, pack_cap_flags};
-use crate::wasm::{check_module_caps_self_hosted, parse_markdown_spec_self_hosted, parse_module};
+use crate::spec::plate_plan::inspect_plate;
+use crate::spec::policy::mask_to_effects;
+use crate::wasm::{parse_markdown_spec_self_hosted, parse_module};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -143,28 +146,23 @@ pub struct PlateSummary {
     pub allowed_effects: Option<Vec<String>>,
 }
 
+pub(crate) fn allowed_effects_summary(policy: &CapabilityPolicy) -> Option<Vec<String>> {
+    policy
+        .has_allowlist
+        .then(|| policy.allow.iter().map(ToString::to_string).collect())
+}
+
 impl ResolvedPlate {
     /// Builds a compact JSON-friendly summary of this resolved plate.
     #[must_use]
     pub fn summary(&self) -> PlateSummary {
-        let allowed_effects = if self.capabilities.has_allowlist {
-            Some(
-                self.capabilities
-                    .allow
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-            )
-        } else {
-            None
-        };
         PlateSummary {
             name: self.name.clone(),
             merkle_hash: self.merkle_hash.clone(),
             includes: self.includes.clone(),
             entrypoint: self.entrypoint.as_ref().map(ToString::to_string),
             members: self.members.keys().cloned().collect(),
-            allowed_effects,
+            allowed_effects: allowed_effects_summary(&self.capabilities),
         }
     }
 }
@@ -242,247 +240,49 @@ fn is_matching_root_plate(root: &Path, plate_name: &str) -> bool {
 
 /// Resolves a standalone plate (and any recursively included sub-plates) under `plates_root`.
 pub fn load_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlate, String> {
-    let mut visiting = BTreeSet::new();
-    load_plate_inner(plate_name, plates_root, &mut visiting)
-}
-
-fn load_plate_inner(
-    plate_name: &str,
-    plates_root: &Path,
-    visiting: &mut BTreeSet<String>,
-) -> Result<ResolvedPlate, String> {
-    if !visiting.insert(plate_name.to_owned()) {
-        return Err(format!(
-            "cyclic plate include detected involving '{plate_name}'"
-        ));
-    }
-
-    let plate_dir = if plates_root.join(plate_name).is_dir() {
-        plates_root.join(plate_name)
-    } else if is_matching_root_plate(plates_root, plate_name) {
+    let plan = inspect_plate(plate_name, plates_root)?;
+    let plate_dir = if plan.is_root {
         plates_root.to_path_buf()
     } else {
-        visiting.remove(plate_name);
-        return Err(format!(
-            "plate '{plate_name}' directory '{}' does not exist",
-            plates_root.join(plate_name).display()
-        ));
+        plates_root.join(plate_name)
     };
-
-    let manifest_file = plate_dir.join(PLATE_FILENAME);
-    let (manifest_path, capabilities, budget, includes, manifest_entrypoint) =
-        if manifest_file.is_file() {
-            let raw = fs::read_to_string(&manifest_file)
-                .map_err(|e| format!("failed to read '{}': {e}", manifest_file.display()))?;
-            let manifest = parse_plate_manifest(&raw)
-                .map_err(|e| format!("failed to parse '{}': {e}", manifest_file.display()))?;
-            if manifest.name != plate_name {
-                visiting.remove(plate_name);
-                return Err(format!(
-                    "plate manifest '{}' declares '# {}' but lives at '{plate_name}'",
-                    manifest_file.display(),
-                    manifest.name
-                ));
-            }
-            (
-                Some(manifest_file),
-                manifest.capabilities,
-                manifest.budget,
-                manifest.includes,
-                manifest.entrypoint,
-            )
-        } else {
-            (
-                None,
-                CapabilityPolicy::default(),
-                Budget::default(),
-                Vec::new(),
-                None,
-            )
-        };
-
-    let mut members: BTreeMap<String, PlateMember> = BTreeMap::new();
-
-    // 1. Recursively include any bundled sub-plates declared in `## Includes`.
-    for sub_name in &includes {
-        let sub = load_plate_inner(sub_name, plates_root, visiting)?;
-        for (ns, member) in sub.members {
-            enforce_plate_ceiling(plate_name, &capabilities, &member)?;
-            members.insert(ns, member);
-        }
+    let manifest_path = plan.has_manifest.then(|| plate_dir.join(PLATE_FILENAME));
+    let mut members = BTreeMap::new();
+    for m in plan.members {
+        let spec_path = plates_root.join(&m.spec_rel);
+        let module_path = plates_root.join(&m.module_rel);
+        let spec_raw = fs::read_to_string(&spec_path)
+            .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
+        let mut spec = parse_spec(&spec_raw)
+            .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
+        spec.capabilities = m.capabilities;
+        spec.budget = m.budget;
+        let mod_raw = fs::read_to_string(&module_path)
+            .map_err(|e| format!("failed to read '{}': {e}", module_path.display()))?;
+        let module = parse_module(&mod_raw)
+            .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
+        members.insert(
+            m.namespace.clone(),
+            PlateMember {
+                namespace: m.namespace,
+                spec_path,
+                module_path,
+                spec,
+                module,
+                spec_hash: m.spec_hash,
+                module_hash: m.module_hash,
+            },
+        );
     }
-
-    // 2. Load any direct `.trn.md` modules inside this plate directory.
-    let direct_specs = collect_plate_specs(&plate_dir, includes.is_empty())?;
-    for spec_path in direct_specs {
-        let member = load_plate_member(plates_root, &spec_path)?;
-        enforce_plate_ceiling(plate_name, &capabilities, &member)?;
-        members.insert(member.namespace.clone(), member);
-    }
-
-    visiting.remove(plate_name);
-    if members.is_empty() {
-        return Err(format!(
-            "plate '{plate_name}' contains no verified modules or sub-plates"
-        ));
-    }
-
-    let entrypoint = resolve_plate_entrypoint(
-        plate_name,
-        &plate_dir,
-        manifest_entrypoint.as_ref(),
-        &members,
-    )?;
-    let merkle_hash = compute_merkle_hash(plate_name, &members);
     Ok(ResolvedPlate {
-        name: plate_name.to_owned(),
+        name: plan.name,
         plate_dir,
         manifest_path,
-        capabilities,
-        budget,
-        includes,
-        entrypoint,
+        capabilities: plan.capabilities,
+        budget: plan.budget,
+        includes: plan.includes,
+        entrypoint: plan.entrypoint,
         members,
-        merkle_hash,
+        merkle_hash: plan.merkle_hash,
     })
-}
-
-fn collect_plate_specs(dir: &Path, recursive: bool) -> Result<Vec<PathBuf>, String> {
-    let mut out = Vec::new();
-    let entries =
-        fs::read_dir(dir).map_err(|e| format!("failed to read '{}': {e}", dir.display()))?;
-    for entry in entries {
-        let path = entry
-            .map_err(|e| format!("dir entry error in '{}': {e}", dir.display()))?
-            .path();
-        if path.is_dir() {
-            if recursive && path.file_name().and_then(|n| n.to_str()) != Some(TRN_DIR_NAME) {
-                out.extend(collect_plate_specs(&path, true)?);
-            }
-        } else if is_member_spec_file(&path) {
-            out.push(path);
-        }
-    }
-    out.sort();
-    Ok(out)
-}
-
-pub(crate) fn is_member_spec_file(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    if name == PLATE_FILENAME {
-        return false;
-    }
-    name.ends_with(".trn.md")
-}
-
-fn load_plate_member(plates_root: &Path, spec_path: &Path) -> Result<PlateMember, String> {
-    let spec_raw = fs::read_to_string(spec_path)
-        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
-    let mut spec = parse_spec(&spec_raw)
-        .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
-
-    // Compose ancestor `_plate.trn.md` ceilings outermost -> innermost, then apply onto `spec`.
-    let mut ancestors = Vec::new();
-    for pol_path in ancestor_policies(plates_root, spec_path) {
-        let pol_raw = fs::read_to_string(&pol_path)
-            .map_err(|e| format!("failed to read '{}': {e}", pol_path.display()))?;
-        let pol = parse_spec(&pol_raw)
-            .map_err(|e| format!("failed to parse '{}': {e}", pol_path.display()))?;
-        ancestors.push((pol_path.display().to_string(), pol));
-    }
-    let (tightened, pol_failures) = apply_policy_chain(&ancestors, &spec);
-    if let Some(first) = pol_failures.first() {
-        return Err(format!(
-            "policy violated by '{}': {}",
-            spec.name, first.message
-        ));
-    }
-    spec = tightened;
-
-    let module_path = resolve_spec_module_path(spec_path);
-    let mod_raw = fs::read_to_string(&module_path).map_err(|e| {
-        format!(
-            "plate member '{}' missing implementation '{}': {e}",
-            spec.name,
-            module_path.display()
-        )
-    })?;
-    let module = parse_module(&mod_raw)
-        .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
-
-    let spec_hash = blake3::hash(spec_raw.as_bytes()).to_hex().to_string();
-    let canonical_ir = format_module(&module);
-    let module_hash = blake3::hash(canonical_ir.as_bytes()).to_hex().to_string();
-
-    Ok(PlateMember {
-        namespace: spec.name.clone(),
-        spec_path: spec_path.to_path_buf(),
-        module_path,
-        spec,
-        module,
-        spec_hash,
-        module_hash,
-    })
-}
-
-fn ancestor_policies(specs_root: &Path, spec_path: &Path) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    let mut cur = spec_path.parent();
-    while let Some(d) = cur {
-        dirs.push(d.to_path_buf());
-        if d == specs_root {
-            break;
-        }
-        cur = d.parent();
-    }
-    dirs.reverse();
-    let mut policies = Vec::new();
-    for d in dirs {
-        let p = d.join(PLATE_FILENAME);
-        if p.is_file() {
-            policies.push(p);
-        }
-    }
-    policies
-}
-
-fn enforce_plate_ceiling(
-    plate_name: &str,
-    ceiling: &CapabilityPolicy,
-    member: &PlateMember,
-) -> Result<(), String> {
-    let cap_flags = pack_cap_flags(ceiling);
-    for func in &member.module.functions {
-        let fn_mask = effects_to_mask(&func.effects);
-        if fn_mask == 0 {
-            continue;
-        }
-        let bad = check_module_caps_self_hosted(cap_flags, fn_mask)
-            .map_err(|e| format!("self-hosted plate_linker.wasm cap check failed: {e}"))?;
-        if let Some(eff) = mask_to_effects(bad).into_iter().next() {
-            return Err(format!(
-                "plate '{plate_name}' ceiling denies capability '{eff}' used by '{}::{}'",
-                member.namespace, func.name
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn compute_merkle_hash(plate_name: &str, members: &BTreeMap<String, PlateMember>) -> String {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(b"terrane-plate-v1\n");
-    hasher.update(plate_name.as_bytes());
-    hasher.update(b"\n");
-    for (ns, m) in members {
-        hasher.update(ns.as_bytes());
-        hasher.update(b":");
-        hasher.update(m.spec_hash.as_bytes());
-        hasher.update(b":");
-        hasher.update(m.module_hash.as_bytes());
-        hasher.update(b"\n");
-    }
-    hasher.finalize().to_hex().to_string()
 }

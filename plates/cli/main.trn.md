@@ -9,6 +9,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `cli/mcp` (allow: `alloc`)
 - `cli/workspace` (allow: `alloc`)
 - `cli/doc` (allow: `alloc, fs`)
+- `cli/plate` (allow: `alloc, fs`)
 
 ## Limits
 - Overflow: checked
@@ -104,4 +105,11 @@ Formats the multi-line `terrane plate inspect` output.
 Generates complete Rustdoc-style static HTML & CSS API documentation from `.trn.md` specs under `in_prefix` into `out_prefix` via `cli/doc/generator`.
 
 - Given `len(in_prefix) <= 256 and len(out_prefix) <= 256`
+- Returns `len(result) >= 1`
+
+### `resolve_plate(plate_name: bytes) -> bytes`
+
+Resolves a Plate directory (or matching root `_plate.trn.md`), recursively loads `## Includes` with cycle detection, composes ancestor policy ceilings, resolves executable `## Entrypoint`s, and computes the canonical `terrane-plate-v1` BLAKE3 Merkle hash.
+
+- Given `len(plate_name) <= 256`
 - Returns `len(result) >= 1`

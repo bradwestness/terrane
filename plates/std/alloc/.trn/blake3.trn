@@ -1,0 +1,360 @@
+; Tier 1 standard library (`std/alloc/blake3`): RFC-exact BLAKE3-256 cryptographic hash
+; supporting single-block, single-chunk, and arbitrary multi-chunk Merkle trees.
+(module std/alloc/blake3
+  (const MASK32 i64 0xFFFF_FFFF)
+  (const CHUNK_START i64 1)
+  (const CHUNK_END i64 2)
+  (const PARENT i64 4)
+  (const ROOT i64 8)
+  (const HEX_DIGITS bytes "0123456789abcdef")
+
+  ; 32-bit right rotation on low 32 bits of `x` by `n` (`1..31`).
+  (fn rotr32
+    (params (val x i64) (val n i64))
+    (eff)
+    (ret i64)
+    (body
+      (let u (band x MASK32))
+      (ret (band (bor (shr_u u n) (shl u (sub 32 n))) MASK32))))
+
+  ; Loads the 8 BLAKE3 IV words into `dst[off..off+8]`.
+  (fn load_iv
+    (params (mut dst buf) (val off i64))
+    (eff)
+    (req (and (ge (len dst) 8) (ge off 0) (le off (sub (len dst) 8))))
+    (ret unit)
+    (body
+      (store dst off 0x6A09E667)
+      (store dst (add off 1) 0xBB67AE85)
+      (store dst (add off 2) 0x3C6EF372)
+      (store dst (add off 3) 0xA54FF53A)
+      (store dst (add off 4) 0x510E527F)
+      (store dst (add off 5) 0x9B05688C)
+      (store dst (add off 6) 0x1F83D9AB)
+      (store dst (add off 7) 0x5BE0CD19)
+      (ret unit)))
+
+  ; BLAKE3 quarter-round `G` operating in-place on `v[a], v[b], v[c], v[d]`.
+  (fn g_mix
+    (params (mut v buf) (val a i64) (val b i64) (val c i64) (val d i64) (val mx i64) (val my i64))
+    (eff)
+    (req (and (ge (len v) 16)
+              (ge a 0) (lt a 16) (ge b 0) (lt b 16)
+              (ge c 0) (lt c 16) (ge d 0) (lt d 16)))
+    (ret unit)
+    (body
+      (let va1 (band (add (add (load v a) (load v b)) mx) MASK32))
+      (store v a va1)
+      (let vd1 (call rotr32 (bxor (load v d) va1) 16))
+      (store v d vd1)
+      (let vc1 (band (add (load v c) vd1) MASK32))
+      (store v c vc1)
+      (let vb1 (call rotr32 (bxor (load v b) vc1) 12))
+      (store v b vb1)
+      (let va2 (band (add (add va1 vb1) my) MASK32))
+      (store v a va2)
+      (let vd2 (call rotr32 (bxor vd1 va2) 8))
+      (store v d vd2)
+      (let vc2 (band (add vc1 vd2) MASK32))
+      (store v c vc2)
+      (let vb2 (call rotr32 (bxor vb1 vc2) 7))
+      (store v b vb2)
+      (ret unit)))
+
+  ; Applies one BLAKE3 round (4 column mixes + 4 diagonal mixes).
+  (fn do_round
+    (params (mut v buf) (ref m buf))
+    (eff)
+    (req (and (ge (len v) 16) (ge (len m) 16)))
+    (ret unit)
+    (body
+      (do (call g_mix v 0 4 8 12 (load m 0) (load m 1)))
+      (do (call g_mix v 1 5 9 13 (load m 2) (load m 3)))
+      (do (call g_mix v 2 6 10 14 (load m 4) (load m 5)))
+      (do (call g_mix v 3 7 11 15 (load m 6) (load m 7)))
+      (do (call g_mix v 0 5 10 15 (load m 8) (load m 9)))
+      (do (call g_mix v 1 6 11 12 (load m 10) (load m 11)))
+      (do (call g_mix v 2 7 8 13 (load m 12) (load m 13)))
+      (do (call g_mix v 3 4 9 14 (load m 14) (load m 15)))
+      (ret unit)))
+
+  ; Permutes the 16 message words in-place using scratch buffer `tmp[0..16]`.
+  (fn permute_msg
+    (params (mut m buf) (mut tmp buf))
+    (eff)
+    (req (and (ge (len m) 16) (ge (len tmp) 16)))
+    (ret unit)
+    (body
+      (store tmp 0 (load m 2))
+      (store tmp 1 (load m 6))
+      (store tmp 2 (load m 3))
+      (store tmp 3 (load m 10))
+      (store tmp 4 (load m 7))
+      (store tmp 5 (load m 0))
+      (store tmp 6 (load m 4))
+      (store tmp 7 (load m 13))
+      (store tmp 8 (load m 1))
+      (store tmp 9 (load m 11))
+      (store tmp 10 (load m 12))
+      (store tmp 11 (load m 5))
+      (store tmp 12 (load m 9))
+      (store tmp 13 (load m 14))
+      (store tmp 14 (load m 15))
+      (store tmp 15 (load m 8))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 16)))
+        (decreases (sub 16 i))
+        (lt i 16)
+        (store m i (load tmp i))
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; BLAKE3 compression function updating `cv[0..8]` in-place with the 8 output CV words.
+  ; Uses caller-provided scratch buffers `v[0..16]`, `m[0..16]`, `tmp[0..16]`.
+  (fn compress8
+    (params
+      (mut cv buf) (ref block_words buf) (val counter i64) (val block_len i64) (val flags i64)
+      (mut v buf) (mut m buf) (mut tmp buf))
+    (eff)
+    (req (and (ge (len cv) 8) (ge (len block_words) 16)
+              (ge (len v) 16) (ge (len m) 16) (ge (len tmp) 16)))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 8)))
+        (decreases (sub 8 i))
+        (lt i 8)
+        (store v i (load cv i))
+        (set i (add i 1)))
+      (store v 8 0x6A09E667)
+      (store v 9 0xBB67AE85)
+      (store v 10 0x3C6EF372)
+      (store v 11 0xA54FF53A)
+      (store v 12 (band counter MASK32))
+      (store v 13 (band (shr_u counter 32) MASK32))
+      (store v 14 (band block_len MASK32))
+      (store v 15 (band flags MASK32))
+
+      (let_mut j 0)
+      (while
+        (inv (and (ge j 0) (le j 16)))
+        (decreases (sub 16 j))
+        (lt j 16)
+        (store m j (load block_words j))
+        (set j (add j 1)))
+
+      (let_mut r 0)
+      (while
+        (inv (and (ge r 0) (le r 7)))
+        (decreases (sub 7 r))
+        (lt r 7)
+        (do (call do_round v m))
+        (if (lt r 6)
+          (then (do (call permute_msg m tmp))))
+        (set r (add r 1)))
+
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k 8)))
+        (decreases (sub 8 k))
+        (lt k 8)
+        (store cv k (band (bxor (load v k) (load v (add k 8))) MASK32))
+        (set k (add k 1)))
+      (ret unit)))
+
+  ; Loads up to 64 bytes from `data[off..off+blen]` into 16 little-endian u32 words in `bw[0..16]`.
+  (fn load_block_words
+    (params (ref data bytes) (val off i64) (val blen i64) (mut bw buf))
+    (eff)
+    (req (and (ge (len bw) 16) (ge off 0) (ge blen 0) (le blen 64) (le off (len data)) (le blen (sub (len data) off))))
+    (ret unit)
+    (body
+      (let_mut wi 0)
+      (while
+        (inv (and (ge wi 0) (le wi 16)))
+        (decreases (sub 16 wi))
+        (lt wi 16)
+        (let base (mul wi 4))
+        (let_mut w 0)
+        (if (lt base blen)
+          (then (set w (bor w (load_u8 data (add off base))))))
+        (if (lt (add base 1) blen)
+          (then (set w (bor w (shl (load_u8 data (add off (add base 1))) 8)))))
+        (if (lt (add base 2) blen)
+          (then (set w (bor w (shl (load_u8 data (add off (add base 2))) 16)))))
+        (if (lt (add base 3) blen)
+          (then (set w (bor w (shl (load_u8 data (add off (add base 3))) 24)))))
+        (store bw wi w)
+        (set wi (add wi 1)))
+      (ret unit)))
+
+  ; Hashes one full 1024-byte chunk at `data[off..off+1024]` with counter `chunk_idx`,
+  ; storing its 8-word chaining value in `out_cv[0..8]`.
+  (fn hash_full_chunk
+    (params
+      (ref data bytes) (val off i64) (val chunk_idx i64)
+      (mut out_cv buf) (mut bw buf) (mut v buf) (mut m buf) (mut tmp buf))
+    (eff)
+    (req (and (ge (len data) 1024) (ge off 0) (le off (sub (len data) 1024))
+              (ge (len out_cv) 8) (ge (len bw) 16)
+              (ge (len v) 16) (ge (len m) 16) (ge (len tmp) 16)))
+    (ret unit)
+    (body
+      (do (call load_iv out_cv 0))
+      (let_mut b 0)
+      (while
+        (inv (and (ge b 0) (le b 16)))
+        (decreases (sub 16 b))
+        (lt b 16)
+        (do (call load_block_words data (add off (mul b 64)) 64 bw))
+        (let_mut fl 0)
+        (if (eq b 0) (then (set fl (bor fl CHUNK_START))))
+        (if (eq b 15) (then (set fl (bor fl CHUNK_END))))
+        (do (call compress8 out_cv bw chunk_idx 64 fl v m tmp))
+        (set b (add b 1)))
+      (ret unit)))
+
+  ; Copies `src[s_off..s_off+8]` into `dst[d_off..d_off+8]`.
+  (fn copy_cv8
+    (params (mut dst buf) (val d_off i64) (ref src buf) (val s_off i64))
+    (eff)
+    (req (and (ge (len dst) 8) (ge d_off 0) (le d_off (sub (len dst) 8))
+              (ge (len src) 8) (ge s_off 0) (le s_off (sub (len src) 8))))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 8)))
+        (decreases (sub 8 i))
+        (lt i 8)
+        (store dst (add d_off i) (load src (add s_off i)))
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; Computes the 32-byte BLAKE3-256 digest of `data`.
+  (fn blake3_digest
+    (params (ref data bytes))
+    (eff alloc)
+    (ens (eq (len result) 32))
+    (ret bytes)
+    (body
+      (let n (len data))
+      (let iv (alloc 8))
+      (do (call load_iv iv 0))
+      (let cv (alloc 8))
+      (let bw (alloc 16))
+      (let v (alloc 16))
+      (let m (alloc 16))
+      (let tmp (alloc 16))
+      ; Stack of up to 54 pending subtree CVs (54 * 8 = 432 words)
+      (let stack (alloc 432))
+      (let_mut sp 0)
+      (let_mut off 0)
+      (let_mut chunk_idx 0)
+
+      ; 1. Empty input: single empty root block
+      (if (eq n 0)
+        (then
+          (do (call load_iv cv 0))
+          (do (call load_block_words data 0 0 bw))
+          (do (call compress8 cv bw 0 0 (bor (bor CHUNK_START CHUNK_END) ROOT) v m tmp)))
+        (else
+          ; 2. Process all complete 1024-byte chunks that are strictly before the final chunk
+          (while
+            (inv (and (ge off 0) (le off n) (ge sp 0) (le sp 54) (ge chunk_idx 0) (le chunk_idx off)))
+            (decreases (sub n off))
+            (gt (sub n off) 1024)
+            (do (call hash_full_chunk data off chunk_idx cv bw v m tmp))
+            (set off (add off 1024))
+            (set chunk_idx (add chunk_idx 1))
+            (let_mut total chunk_idx)
+            (while
+              (inv (and (ge sp 0) (le sp 54) (ge total 0) (le total chunk_idx)))
+              (decreases total)
+              (and (gt sp 0) (gt total 0) (eq (band total 1) 0))
+              (set sp (sub sp 1))
+              (do (call copy_cv8 bw 0 stack (mul sp 8)))
+              (do (call copy_cv8 bw 8 cv 0))
+              (do (call load_iv cv 0))
+              (do (call compress8 cv bw 0 64 PARENT v m tmp))
+              (set total (shr_u total 1)))
+            (if (lt sp 54)
+              (then
+                (do (call copy_cv8 stack (mul sp 8) cv 0))
+                (set sp (add sp 1)))))
+
+          ; 3. Final chunk (`1..=1024` bytes starting at `off`)
+          (do (call load_iv cv 0))
+          (let_mut blk_idx 0)
+          (while
+            (inv (and (ge off 0) (le off n) (ge blk_idx 0) (le blk_idx off)))
+            (decreases (sub n off))
+            (gt (sub n off) 64)
+            (do (call load_block_words data off 64 bw))
+            (let fl (select (eq blk_idx 0) CHUNK_START 0))
+            (do (call compress8 cv bw chunk_idx 64 fl v m tmp))
+            (set off (add off 64))
+            (set blk_idx (add blk_idx 1)))
+
+          ; Last block of final chunk (`1..=64` bytes)
+          (let rem (sub n off))
+          (if (and (ge rem 0) (le rem 64))
+            (then
+              (do (call load_block_words data off rem bw))
+              (let_mut lfl (bor (select (eq blk_idx 0) CHUNK_START 0) CHUNK_END))
+              (if (eq sp 0)
+                (then
+                  (do (call compress8 cv bw chunk_idx rem (bor lfl ROOT) v m tmp)))
+                (else
+                  (do (call compress8 cv bw chunk_idx rem lfl v m tmp))
+                  (while
+                    (inv (and (ge sp 0) (le sp 54)))
+                    (decreases sp)
+                    (gt sp 0)
+                    (set sp (sub sp 1))
+                    (do (call copy_cv8 bw 0 stack (mul sp 8)))
+                    (do (call copy_cv8 bw 8 cv 0))
+                    (let pfl (select (eq sp 0) (bor PARENT ROOT) PARENT))
+                    (do (call load_iv cv 0))
+                    (do (call compress8 cv bw 0 64 pfl v m tmp)))))))))
+
+      ; Serialize `cv[0..8]` as 32 little-endian bytes
+      (let out (alloc_bytes 32))
+      (let_mut wi 0)
+      (while
+        (inv (and (ge wi 0) (le wi 8)))
+        (decreases (sub 8 wi))
+        (lt wi 8)
+        (let w (load cv wi))
+        (let b (mul wi 4))
+        (store_u8 out b (band w 255))
+        (store_u8 out (add b 1) (band (shr_u w 8) 255))
+        (store_u8 out (add b 2) (band (shr_u w 16) 255))
+        (store_u8 out (add b 3) (band (shr_u w 24) 255))
+        (set wi (add wi 1)))
+      (ret out)))
+
+  ; Computes the 64-byte lowercase hexadecimal BLAKE3-256 digest of `data`.
+  (fn blake3_hex
+    (params (ref data bytes))
+    (eff alloc)
+    (ens (eq (len result) 64))
+    (ret bytes)
+    (body
+      (let dig (call blake3_digest data))
+      (let out (alloc_bytes 64))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 32)))
+        (decreases (sub 32 i))
+        (lt i 32)
+        (let b (load_u8 dig i))
+        (let hi (band (shr_u b 4) 15))
+        (let lo (band b 15))
+        (store_u8 out (mul i 2) (load_u8 HEX_DIGITS hi))
+        (store_u8 out (add (mul i 2) 1) (load_u8 HEX_DIGITS lo))
+        (set i (add i 1)))
+      (ret out)))
+)

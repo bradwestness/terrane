@@ -50,7 +50,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
             "std/sim"
         ]
     );
-    assert_eq!(plate1.members.len(), 25);
+    assert_eq!(plate1.members.len(), 26);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -61,7 +61,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 25);
+    assert_eq!(report.specs_checked, 26);
     assert!(report.policies_loaded >= 11);
 }
 
@@ -1313,4 +1313,64 @@ Composes `std/core/cursor`, `std/alloc/str_buf`, `std/alloc/deque`, `std/alloc/s
         report.passed,
         "high-level std composition failed verification: {report:#?}"
     );
+}
+
+#[test]
+fn std_alloc_blake3_matches_rust_blake3_across_multi_chunk_inputs() {
+    let root = repo_root();
+    let mod_src =
+        fs::read_to_string(root.join("plates/std/alloc/.trn/blake3.trn")).expect("read blake3.trn");
+    let module = parse_module(&mod_src).expect("parse blake3.trn");
+    let wasm = emit_wasm(&module).expect("emit blake3 wasm");
+
+    for &len in &[0usize, 1, 3, 63, 64, 65, 1023, 1024, 1025, 2048, 3000, 7777] {
+        let input: Vec<u8> = (0..len).map(|i| u8::try_from(i % 251).unwrap()).collect();
+        let expected = blake3::hash(&input).to_hex().to_string();
+        let cfg = RunConfig {
+            fuel_limit: 50_000_000,
+            ..RunConfig::default()
+        };
+        let run = run_wasm_with_bytes(&wasm, "blake3_hex", &input, &[], OutputKind::Bytes, &cfg)
+            .expect("run blake3_hex");
+        let got = String::from_utf8(run.output_bytes.expect("hex bytes")).expect("utf8");
+        assert_eq!(got, expected, "BLAKE3 mismatch for input length {len}");
+    }
+}
+
+#[test]
+fn self_hosted_plate_merkle_matches_rust_blake3_reference() {
+    let root = repo_root();
+    let plates_dir = root.join("plates");
+    for plate_name in ["std", "cli", "greeter"] {
+        let plate = load_plate(plate_name, &plates_dir).expect("load plate");
+        let mut expected_merkle = blake3::Hasher::new();
+        expected_merkle.update(b"terrane-plate-v1\n");
+        expected_merkle.update(plate_name.as_bytes());
+        expected_merkle.update(b"\n");
+        for (ns, m) in &plate.members {
+            let spec_raw = fs::read(&m.spec_path).expect("read spec");
+            let expected_spec_hash = blake3::hash(&spec_raw).to_hex().to_string();
+            assert_eq!(
+                m.spec_hash, expected_spec_hash,
+                "spec_hash mismatch for {ns}"
+            );
+            let canonical_ir = terrane::ir::format_module(&m.module);
+            let expected_mod_hash = blake3::hash(canonical_ir.as_bytes()).to_hex().to_string();
+            assert_eq!(
+                m.module_hash, expected_mod_hash,
+                "module_hash mismatch for {ns}"
+            );
+            expected_merkle.update(ns.as_bytes());
+            expected_merkle.update(b":");
+            expected_merkle.update(expected_spec_hash.as_bytes());
+            expected_merkle.update(b":");
+            expected_merkle.update(expected_mod_hash.as_bytes());
+            expected_merkle.update(b"\n");
+        }
+        assert_eq!(
+            plate.merkle_hash,
+            expected_merkle.finalize().to_hex().to_string(),
+            "Merkle root mismatch for plate '{plate_name}'"
+        );
+    }
 }

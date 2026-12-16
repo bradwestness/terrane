@@ -167,4 +167,14 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/doc/generator::generate_docs in_prefix out_prefix)))))
+      (ret (call cli/doc/generator::generate_docs in_prefix out_prefix))))
+
+  ; Exported self-hosted Plate resolver, policy composer, and BLAKE3 Merkle engine.
+  (fn resolve_plate
+    (params (ref plate_name bytes))
+    (eff alloc fs)
+    (req (le (len plate_name) 256))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/plate/resolver::resolve_plate plate_name)))))
