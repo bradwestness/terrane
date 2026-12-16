@@ -1,0 +1,127 @@
+; Pure zero-allocation deterministic sorting (`sort_i64` heapsort), `lower_bound`,
+; `binary_search`, and Z3-proved `is_sorted` over `buf`.
+(module std/core/sort
+  (fn is_sorted
+    (params (ref xs buf))
+    (eff)
+    (ens (eq result (or (le (len xs) 1) (forall k 0 (sub (len xs) 1) (le (load xs k) (load xs (add k 1)))))))
+    (ret bool)
+    (body
+      (let n (len xs))
+      (if (le n 1) (then (ret true)))
+      (let lim (sub n 1))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i lim) (forall k 0 i (le (load xs k) (load xs (add k 1))))))
+        (decreases (sub lim i))
+        (lt i lim)
+        (if (gt (load xs i) (load xs (add i 1)))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn lower_bound
+    (params (ref xs buf) (val target i64))
+    (eff)
+    (req (le (len xs) 1073741824))
+    (ens (and (ge result 0) (le result (len xs))))
+    (ret i64)
+    (body
+      (let n (len xs))
+      (let_mut lo 0)
+      (let_mut hi n)
+      (while
+        (inv (and (ge lo 0) (le lo hi) (le hi n)))
+        (decreases (sub hi lo))
+        (lt lo hi)
+        (let mid (add lo (div (sub hi lo) 2)))
+        (if (lt (load xs mid) target)
+          (then (set lo (add mid 1)))
+          (else (set hi mid))))
+      (ret lo)))
+
+  (fn binary_search
+    (params (ref xs buf) (val target i64))
+    (eff)
+    (req (le (len xs) 1073741824))
+    (ens (and (ge result -1) (lt result (len xs)) (implies (ge result 0) (eq (load xs result) target))))
+    (ret i64)
+    (body
+      (let idx (call lower_bound xs target))
+      (if (and (lt idx (len xs)) (eq (load xs idx) target))
+        (then (ret idx)))
+      (ret -1)))
+
+  ; Restores max-heap invariant downward from `root` within prefix `xs[0..end]`.
+  (fn sift_down_max
+    (params (mut xs buf) (val root i64) (val end i64))
+    (eff)
+    (req (and (ge root 0) (le end (len xs)) (le (len xs) 1073741824) (lt root end)))
+    (ret unit)
+    (body
+      (let_mut i root)
+      (while
+        (inv (and (ge i 0) (lt i end)))
+        (decreases (sub end i))
+        (lt i end)
+        (let left (add (mul i 2) 1))
+        (if (ge left end) (then (break)))
+        (let_mut largest left)
+        (let right (add left 1))
+        (if (and (lt right end) (gt (load xs right) (load xs largest)))
+          (then (set largest right)))
+        (if (ge (load xs i) (load xs largest)) (then (break)))
+        (let tmp (load xs i))
+        (store xs i (load xs largest))
+        (store xs largest tmp)
+        (set i largest))
+      (ret unit)))
+
+  (fn sort_i64
+    (params (mut xs buf))
+    (eff)
+    (req (le (len xs) 1073741824))
+    (ret unit)
+    (body
+      (let n (len xs))
+      (if (le n 1) (then (ret unit)))
+      ; Floyd bottom-up max-heap construction
+      (let_mut start (div n 2))
+      (while
+        (inv (and (ge start 0) (le start n)))
+        (decreases start)
+        (gt start 0)
+        (set start (sub start 1))
+        (do (call sift_down_max xs start n)))
+      ; Extract max repeatedly into suffix
+      (let_mut end (sub n 1))
+      (while
+        (inv (and (ge end 0) (lt end n)))
+        (decreases end)
+        (gt end 0)
+        (let top (load xs 0))
+        (store xs 0 (load xs end))
+        (store xs end top)
+        (do (call sift_down_max xs 0 end))
+        (set end (sub end 1)))
+      (ret unit)))
+
+  (fn sort_and_verify
+    (params (mut xs buf))
+    (eff)
+    (req (le (len xs) 64))
+    (ret bool)
+    (body
+      (do (call sort_i64 xs))
+      (if (not (call is_sorted xs)) (then (ret false)))
+      (let n (len xs))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let found (call binary_search xs (load xs i)))
+        (if (lt found 0) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+)
