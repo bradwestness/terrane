@@ -7,8 +7,8 @@ use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
 use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::seed_override::{
-    PASS_CHECKER, PASS_EMITTER, PASS_LEXER, PASS_PARSER, PASS_PLATE_LINKER, PASS_SPEC_VERIFY,
-    PASS_VCGEN, active_seed,
+    PASS_CHECKER, PASS_EMITTER, PASS_IR_OPT, PASS_LEXER, PASS_PARSER, PASS_PLATE_LINKER,
+    PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
 };
 use crate::wasm::self_host_check::{SelfHostCheckOutput, decode_check_words};
 use crate::wasm::self_host_orch::CLI_VERIFY_CAP_MASK;
@@ -181,6 +181,10 @@ fn mount_compile_verify_seeds(
         );
     }
     if req.do_emit {
+        fs_files.insert(
+            "seed/ir_opt.wasm".to_owned(),
+            active_seed(PASS_IR_OPT).into_owned(),
+        );
         fs_files.insert(
             "seed/wasm_emit.wasm".to_owned(),
             active_seed(PASS_EMITTER).into_owned(),

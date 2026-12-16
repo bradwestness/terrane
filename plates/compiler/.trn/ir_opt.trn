@@ -1,0 +1,2520 @@
+; Stage-2C self-hosted IR optimization pass (`compiler/ir_opt`).
+; Consumes `(src: bytes, ast: buf)` from `sexpr_lexer` + `sexpr_parser` (after `ir_checker` and Z3)
+; and emits semantics-preserving optimized `.trn` source bytes prior to `compiler/wasm_emit`:
+;   1. 64-bit constant folding & `(const ...)` / immutable-`let` constant propagation
+;   2. Algebraic identities, constant control-flow folding, & power-of-two multiply -> shift
+;   3. Hygienic bottom-up pure leaf helper inlining (statement-position + `if`-condition single-expr)
+;   4. Scalar replacement of aggregates (SRA) for small non-escaping local value structs (`<= 8` fields)
+(module compiler/ir_opt
+  (const MASK_U32 i64 0xFFFF_FFFF)
+  (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
+  (const I64_MIN i64 -9223372036854775808)
+
+  ; Table capacities & layout inside `st` (`buf`)
+  (const MAX_CONSTS i64 512)
+  (const MAX_STRUCTS i64 64)
+  (const MAX_FNS i64 256)
+  (const MAX_SHADOW i64 512)
+  (const MAX_SRA i64 32)
+  (const MAX_REN i64 512)
+  (const MAX_DEPTH i64 40)
+  (const MAX_INL_NODES i64 200)
+  (const MAX_BRANCH_INL_NODES i64 32)
+  (const MAX_ALLOC_INL_NODES i64 20)
+  (const MAX_INL_BUDGET i64 2400)
+
+  ; State header offsets in `st` (words `0..15`):
+  ;   0: const_cnt    1: struct_cnt   2: fn_cnt       3: shadow_cnt
+  ;   4: sra_cnt      5: ren_cnt      6: inl_uid      7: inl_budget
+  ;   8: cur_fn_eff   9: cur_fn_h    10: cur_fn_len  11: cur_uid
+  ;  12: sra_uid     13: inl_depth
+  (const CONSTS_BASE i64 16)       ; 512 * 4 = 2048 -> ends 2064
+  (const STRUCTS_BASE i64 2064)    ; 64 * 20 = 1280 -> ends 3344
+  (const FNS_BASE i64 3344)        ; 256 * 8 = 2048 -> ends 5392
+  (const SHADOW_BASE i64 5392)     ; 512 * 2 = 1024 -> ends 6416
+  (const SRA_BASE i64 6416)        ; 32 * 5  = 160  -> ends 6576
+  (const REN_BASE i64 6576)        ; 512 * 5 = 2560 -> ends 9136
+  (const SCAN_STK_BASE i64 9136)   ; 256 words      -> ends 9392
+  (const TMP_ARGS_BASE i64 9392)   ; 16 * 5  = 80   -> ends 9472
+  (const CALL_CNT_BASE i64 9472)   ; 256 words      -> ends 9728
+  (const ST_WORDS i64 9760)
+
+  ; Keyword hashes (matching `compiler/wasm_emit` / `compiler/ir_checker`)
+  (const H_MODULE          i64 177746945847461)
+  (const H_STRUCT          i64 177979926757082)
+  (const H_FIELD           i64 207626510601037)
+  (const H_CONST           i64 207625640745202)
+  (const H_FN              i64 92356813)
+  (const H_PARAMS          i64 177858592447719)
+  (const H_EFF             i64 12098724396)
+  (const H_RET             i64 12098947372)
+  (const H_BODY            i64 1584926305911)
+  (const H_I64             i64 12098786702)
+  (const H_BOOL            i64 1584926307339)
+  (const H_ALLOC           i64 207625044966224)
+  (const H_LET             i64 12098844406)
+  (const H_LET_MUT         i64 5265016351054723)
+  (const H_SET             i64 12098964533)
+  (const H_DO              i64 92356552)
+  (const H_IF              i64 92357198)
+  (const H_THEN            i64 1584966651542)
+  (const H_ELIF            i64 1584932999337)
+  (const H_ELSE            i64 1584933000646)
+  (const H_WHILE           i64 207631514920248)
+  (const H_INV             i64 12098794104)
+  (const H_DECREASES       i64 1357405092102696)
+  (const H_MATCH           i64 207628554371996)
+  (const H_CASE            i64 1584928315693)
+  (const H_ASSERT          i64 177285203418923)
+  (const H_CALL            i64 1584928314783)
+  (const H_NEW             i64 12098878731)
+  (const H_GET             i64 12098758601)
+  (const H_SET_FIELD       i64 5358948269888168)
+  (const H_SELECT          i64 177975495495145)
+  (const H_TRUE            i64 1584966825239)
+  (const H_FALSE           i64 207626492737354)
+  (const H_UNIT            i64 1584969003129)
+  (const H_ADD             i64 12098655488)
+  (const H_SUB             i64 12098966611)
+  (const H_MUL             i64 12098863655)
+  (const H_DIV             i64 12098707644)
+  (const H_REM             i64 12098947365)
+  (const H_BAND            i64 1584926066946)
+  (const H_BOR             i64 12098674104)
+  (const H_BXOR            i64 1584926461794)
+  (const H_SHL             i64 12098964918)
+  (const H_SHR             i64 12098964924)
+  (const H_SHR_U           i64 207630337073326)
+  (const H_NEG             i64 12098878715)
+  (const H_NOT             i64 12098880038)
+  (const H_EQ              i64 92356685)
+  (const H_NE              i64 92357852)
+  (const H_LT              i64 92357605)
+  (const H_LE              i64 92357590)
+  (const H_GT              i64 92356950)
+  (const H_GE              i64 92356935)
+  (const H_AND             i64 12098656798)
+  (const H_OR              i64 92357996)
+  (const H_IMPLIES         i64 5250162098693846)
+  (const H_HOST            i64 1584939796417)
+  (const H_SCOPE           i64 207630325783599)
+  (const H_JOIN            i64 1584944291283)
+  (const H_RACE            i64 1584962034962)
+  (const H_ARENA_SCOPE     i64 1763877732144027)
+  (const H_ALLOC_BYTES     i64 2609150679696376)
+  (const H_MAKE            i64 1584950795555)
+  (const H_IS              i64 92357211)
+  (const H__               i64 705006)
+
+  ; Returns `k` (`1..=62`) when `v == (1 << k)`, or `-1` otherwise.
+  (fn pow2_shift
+    (params (val v i64))
+    (eff)
+    (ens (or (eq result -1) (and (ge result 1) (le result 62) (eq (shl 1 result) v))))
+    (ret i64)
+    (body
+      (if (lt v 2) (then (ret -1)))
+      (let_mut k 1)
+      (while
+        (inv (and (ge k 1) (le k 63)))
+        (decreases (sub 63 k))
+        (le k 62)
+        (if (eq (shl 1 k) v) (then (ret k)))
+        (set k (add k 1)))
+      (ret -1)))
+
+  ; 53-bit polynomial rolling hash matching `compiler/wasm_emit`.
+  (fn hash_slice
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret i64)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (lt length 0) (gt (add start length) src_len)) (then (ret 0)))
+      (let_mut h 5381)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
+        (lt i length)
+        (set h (band (add (mul h 131) (load_u8 src (add start i))) HASH_MASK))
+        (set i (add i 1)))
+      (ret h)))
+
+  ; Parses decimal or `0x`/`0X` hex integer literal (ignoring `_`), matching `wasm_emit::parse_int`.
+  (fn parse_int
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret i64)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (le length 0) (gt (add start length) src_len)) (then (ret 0)))
+      (let_mut i 0)
+      (let_mut neg 0)
+      (if (eq (load_u8 src start) 45)
+        (then
+          (set neg 1)
+          (set i 1)))
+      (let_mut is_hex 0)
+      (if (lt (add i 1) length)
+        (then
+          (let p0 (load_u8 src (add start i)))
+          (let p1 (load_u8 src (add start (add i 1))))
+          (if (and (eq p0 48) (or (eq p1 120) (eq p1 88)))
+            (then
+              (set is_hex 1)
+              (set i (add i 2))))))
+      (let_mut acc 0)
+      (while
+        (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
+        (lt i length)
+        (let ch (load_u8 src (add start i)))
+        (if (eq is_hex 1)
+          (then
+            (if (and (ge ch 48) (le ch 57))
+              (then (set acc (add (shl acc 4) (sub ch 48))))
+              (elif (and (ge ch 65) (le ch 70))
+                (set acc (add (shl acc 4) (add (sub ch 65) 10))))
+              (elif (and (ge ch 97) (le ch 102))
+                (set acc (add (shl acc 4) (add (sub ch 97) 10))))))
+          (else
+            (if (and (ge ch 48) (le ch 57))
+              (then (set acc (add (mul acc 10) (sub ch 48)))))))
+        (set i (add i 1)))
+      (if (eq neg 1) (then (ret (sub 0 acc))))
+      (ret acc)))
+
+  ; Returns `true` if `src[start..start+length]` is a decimal or hex integer literal.
+  (fn is_int_literal
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret bool)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (le length 0) (gt (add start length) src_len)) (then (ret false)))
+      (let c0 (load_u8 src start))
+      (if (and (ge c0 48) (le c0 57)) (then (ret true)))
+      (if (and (eq c0 45) (gt length 1))
+        (then
+          (let c1 (load_u8 src (add start 1)))
+          (ret (and (ge c1 48) (le c1 57)))))
+      (ret false)))
+
+  ; --- Output writer helpers (`wr[0]=pos`, `wr[1]=overflow_flag`) ---
+
+  (fn w_u8
+    (params (mut out bytes) (mut wr buf) (val b i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (ne (load wr 1) 0) (then (ret unit)))
+      (let p (load wr 0))
+      (if (and (ge p 0) (lt p (len out)))
+        (then
+          (store_u8 out p b)
+          (store wr 0 (add p 1)))
+        (else (store wr 1 1)))
+      (ret unit)))
+
+  (fn w_lit
+    (params (mut out bytes) (mut wr buf) (ref lit bytes))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (ne (load wr 1) 0) (then (ret unit)))
+      (let p (load wr 0))
+      (let n (len lit))
+      (if (and (ge p 0) (le p (len out)) (le n (sub (len out) p)))
+        (then
+          (if (gt n 0) (then (copy_bytes out p lit 0 n)))
+          (store wr 0 (add p n)))
+        (else (store wr 1 1)))
+      (ret unit)))
+
+  (fn w_slice
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (val s i64) (val n i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (ne (load wr 1) 0) (then (ret unit)))
+      (if (or (lt s 0) (lt n 0) (gt s (len src)) (gt n (sub (len src) s))) (then (ret unit)))
+      (let p (load wr 0))
+      (if (and (ge p 0) (le p (len out)) (le n (sub (len out) p)))
+        (then
+          (if (gt n 0) (then (copy_bytes out p src s n)))
+          (store wr 0 (add p n)))
+        (else (store wr 1 1)))
+      (ret unit)))
+
+  ; Writes signed base-10 `i64` into `out` (including `I64_MIN`).
+  (fn w_i64
+    (params (mut out bytes) (mut wr buf) (val v i64))
+    (eff alloc)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (eq v I64_MIN)
+        (then
+          (do (call w_lit out wr "-9223372036854775808"))
+          (ret unit)))
+      (if (eq v 0)
+        (then
+          (do (call w_u8 out wr 48))
+          (ret unit)))
+      (let_mut cur v)
+      (if (lt cur 0)
+        (then
+          (do (call w_u8 out wr 45))
+          (set cur (sub 0 cur))))
+      (let tmp (alloc_bytes 24))
+      (let_mut n 0)
+      (while
+        (inv (and (ge cur 0) (ge n 0) (le n 24)))
+        (decreases cur)
+        (and (gt cur 0) (lt n 24))
+        (store_u8 tmp n (add 48 (rem cur 10)))
+        (set cur (div cur 10))
+        (set n (add n 1)))
+      (let_mut i (sub n 1))
+      (while
+        (inv (and (ge i -1) (lt i n)))
+        (decreases (add i 1))
+        (ge i 0)
+        (do (call w_u8 out wr (load_u8 tmp i)))
+        (set i (sub i 1)))
+      (ret unit)))
+
+  ; Emits a raw AST subtree verbatim (recursively reconstructing lists since list spans hold only `(`).
+  (fn w_node_raw_d
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64) (mut out bytes) (mut wr buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len wr) 2) (ge depth 0)))
+    (ret unit)
+    (body
+      (if (or (lt nid 0) (ge nid node_count) (ge depth 64)) (then (ret unit)))
+      (let nb (add 4 (mul nid 4)))
+      (if (eq (shr_u (load ast nb) 56) 3)
+        (then
+          (let span (load ast (add nb 1)))
+          (do (call w_slice out wr src (shr_u span 32) (band span MASK_U32)))
+          (ret unit)))
+      (do (call w_u8 out wr 40))
+      (let_mut ch (load ast (add nb 2)))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count)))
+        (decreases (sub node_count g))
+        (and (ge ch 0) (lt ch node_count) (lt g node_count))
+        (if (gt g 0) (then (do (call w_u8 out wr 32))))
+        (do (call w_node_raw_d src ast node_count ch (add depth 1) out wr))
+        (set ch (load ast (add 7 (mul ch 4))))
+        (set g (add g 1)))
+      (do (call w_u8 out wr 41))
+      (ret unit)))
+
+  ; Copies a raw AST node subtree verbatim from `(src, ast)`.
+  (fn w_node_raw
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (mut out bytes) (mut wr buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len wr) 2)))
+    (ret unit)
+    (body
+      (do (call w_node_raw_d src ast node_count nid 0 out wr))
+      (ret unit)))
+
+  ; --- Table lookup helpers ---
+
+  (fn lookup_const
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 0))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_CONSTS) (then (set n MAX_CONSTS)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (add CONSTS_BASE (mul i 4)))
+        (if (and (eq (load st b) h) (eq (load st (add b 1)) length)) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn lookup_struct
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 1))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_STRUCTS) (then (set n MAX_STRUCTS)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (add STRUCTS_BASE (mul i 20)))
+        (if (and (eq (load st b) h) (eq (load st (add b 1)) length)) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn lookup_struct_field
+    (params (ref src bytes) (ref st buf) (val sid i64) (val fh i64) (val flen i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (or (lt sid 0) (ge sid MAX_STRUCTS)) (then (ret -1)))
+      (let sb (add STRUCTS_BASE (mul sid 20)))
+      (let_mut nf (load st (add sb 2)))
+      (if (lt nf 0) (then (set nf 0)))
+      (if (gt nf 8) (then (set nf 8)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i nf)))
+        (decreases (sub nf i))
+        (lt i nf)
+        (let fs (load st (add sb (add 4 (mul i 2)))))
+        (let fl (load st (add sb (add 5 (mul i 2)))))
+        (if (and (eq fl flen) (eq (call hash_slice src fs fl) fh)) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn lookup_fn
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 2))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_FNS) (then (set n MAX_FNS)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (add FNS_BASE (mul i 8)))
+        (if (and (eq (load st b) h) (eq (load st (add b 1)) length)) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn is_shadowed
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret bool)
+    (body
+      (let_mut n (load st 3))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_SHADOW) (then (set n MAX_SHADOW)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (add SHADOW_BASE (mul i 2)))
+        (if (and (eq (load st b) h) (eq (load st (add b 1)) length)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn add_shadow
+    (params (mut st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret unit)
+    (body
+      (let n (load st 3))
+      (if (and (ge n 0) (lt n MAX_SHADOW))
+        (then
+          (let b (add SHADOW_BASE (mul n 2)))
+          (store st b h)
+          (store st (add b 1) length)
+          (store st 3 (add n 1))))
+      (ret unit)))
+
+  (fn lookup_sra
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 4))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_SRA) (then (set n MAX_SRA)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (add SRA_BASE (mul i 5)))
+        (if (and (ge (load st (add b 2)) 0) (eq (load st b) h) (eq (load st (add b 1)) length))
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Searches `REN_BASE` top-down for `(h, length)`, returning entry index or `-1`.
+  (fn lookup_ren
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 5))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_REN) (then (set n MAX_REN)))
+      (let_mut i (sub n 1))
+      (while
+        (inv (and (ge i -1) (lt i n)))
+        (decreases (add i 1))
+        (ge i 0)
+        (let b (add REN_BASE (mul i 5)))
+        (if (and (eq (load st b) h) (eq (load st (add b 1)) length)) (then (ret i)))
+        (set i (sub i 1)))
+      (ret -1)))
+
+  (fn push_ren
+    (params (mut st buf) (val h i64) (val length i64) (val kind i64) (val v0 i64) (val v1 i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret unit)
+    (body
+      (let n (load st 5))
+      (if (and (ge n 0) (lt n MAX_REN))
+        (then
+          (let b (add REN_BASE (mul n 5)))
+          (store st b h)
+          (store st (add b 1) length)
+          (store st (add b 2) kind)
+          (store st (add b 3) v0)
+          (store st (add b 4) v1)
+          (store st 5 (add n 1))))
+      (ret unit)))
+
+  ; Emits a renamed local identifier: `__in<uid>_<name>` if `uid > 0`, else `<name>`.
+  (fn w_prefixed
+    (params (ref src bytes) (val s i64) (val length i64) (val uid i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (gt uid 0)
+        (then
+          (do (call w_lit out wr "__in"))
+          (do (call w_i64 out wr uid))
+          (do (call w_u8 out wr 95))))
+      (do (call w_slice out wr src s length))
+      (ret unit)))
+
+  ; Emits an SRA scalarized field local name: `__sr<sra_id>_<field>`.
+  (fn w_sra_field
+    (params (ref src bytes) (ref st buf) (val sra_idx i64) (val fidx i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (and (ge (len st) ST_WORDS) (ge (len wr) 2)))
+    (ret unit)
+    (body
+      (if (or (lt sra_idx 0) (ge sra_idx MAX_SRA) (lt fidx 0) (ge fidx 8)) (then (ret unit)))
+      (let sb (add SRA_BASE (mul sra_idx 5)))
+      (let sid (load st (add sb 2)))
+      (let uid (load st (add sb 3)))
+      (if (or (lt sid 0) (ge sid MAX_STRUCTS)) (then (ret unit)))
+      (let stb (add STRUCTS_BASE (mul sid 20)))
+      (let fs (load st (add stb (add 4 (mul fidx 2)))))
+      (let fl (load st (add stb (add 5 (mul fidx 2)))))
+      (do (call w_lit out wr "__sr"))
+      (do (call w_i64 out wr uid))
+      (do (call w_u8 out wr 95))
+      (do (call w_slice out wr src fs fl))
+      (ret unit)))
+
+  ; --- Purity, constant evaluation & AST analysis helpers ---
+
+  ; Returns `true` if expression `nid` is guaranteed side-effect-free and trap-free (safe to drop).
+  (fn is_pure_expr
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (val depth i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge depth 0)))
+    (ret bool)
+    (body
+      (if (or (lt nid 0) (ge nid node_count) (ge depth 16)) (then (ret false)))
+      (let nb (add 4 (mul nid 4)))
+      (if (eq (shr_u (load ast nb) 56) 3) (then (ret true)))
+      (let fc (load ast (add nb 2)))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret false)))
+      (let fspan (load ast (add 5 (mul fc 4))))
+      (let flen (band fspan MASK_U32))
+      (let fh (call hash_slice src (shr_u fspan 32) flen))
+      (let a1 (load ast (add 7 (mul fc 4))))
+      ; Pure unary/binary/select ops (excluding div/rem which can trap on 0, calls, alloc, host, mem)
+      (let is_un (or (and (eq flen 3) (eq fh H_NEG)) (and (eq flen 3) (eq fh H_NOT))))
+      (if is_un (then (ret (call is_pure_expr src ast node_count a1 (add depth 1)))))
+      (let is_bin (or
+        (and (eq flen 3) (eq fh H_ADD))
+        (or (and (eq flen 3) (eq fh H_SUB))
+        (or (and (eq flen 3) (eq fh H_MUL))
+        (or (and (eq flen 4) (eq fh H_BAND))
+        (or (and (eq flen 3) (eq fh H_BOR))
+        (or (and (eq flen 4) (eq fh H_BXOR))
+        (or (and (eq flen 3) (eq fh H_SHL))
+        (or (and (eq flen 3) (eq fh H_SHR))
+        (or (and (eq flen 5) (eq fh H_SHR_U))
+        (or (and (eq flen 2) (eq fh H_EQ))
+        (or (and (eq flen 2) (eq fh H_NE))
+        (or (and (eq flen 2) (eq fh H_LT))
+        (or (and (eq flen 2) (eq fh H_LE))
+        (or (and (eq flen 2) (eq fh H_GT))
+        (or (and (eq flen 2) (eq fh H_GE))
+        (or (and (eq flen 3) (eq fh H_AND))
+        (or (and (eq flen 2) (eq fh H_OR))
+            (and (eq flen 7) (eq fh H_IMPLIES))))))))))))))))))))
+      (if (and is_bin (ge a1 0) (lt a1 node_count))
+        (then
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (ret (and (call is_pure_expr src ast node_count a1 (add depth 1))
+                    (call is_pure_expr src ast node_count a2 (add depth 1))))))
+      (if (and (eq flen 6) (eq fh H_SELECT) (ge a1 0) (lt a1 node_count))
+        (then
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (and (ge a2 0) (lt a2 node_count))
+            (then
+              (let a3 (load ast (add 7 (mul a2 4))))
+              (ret (and (call is_pure_expr src ast node_count a1 (add depth 1))
+                        (and (call is_pure_expr src ast node_count a2 (add depth 1))
+                             (call is_pure_expr src ast node_count a3 (add depth 1)))))))))
+      (ret false)))
+
+  ; Evaluates expression `nid` to a compile-time constant into `res[0]=kind (0=none,1=i64,2=bool), res[1]=val`.
+  (fn eval_const
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref st buf) (val nid i64) (val depth i64) (mut res buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len res) 2) (ge depth 0)))
+    (ret unit)
+    (body
+      (store res 0 0)
+      (store res 1 0)
+      (if (or (lt nid 0) (ge nid node_count) (ge depth 24)) (then (ret unit)))
+      (let nb (add 4 (mul nid 4)))
+      (let kind (shr_u (load ast nb) 56))
+      (if (eq kind 3)
+        (then
+          (let span (load ast (add nb 1)))
+          (let s (shr_u span 32))
+          (let l (band span MASK_U32))
+          (if (and (ge l 2) (ge s 0) (le (add s l) (len src)) (eq (load_u8 src s) 34))
+            (then (ret unit)))
+          (if (call is_int_literal src s l)
+            (then
+              (store res 0 1)
+              (store res 1 (call parse_int src s l))
+              (ret unit)))
+          (let h (call hash_slice src s l))
+          (if (and (eq l 4) (eq h H_TRUE))
+            (then
+              (store res 0 2)
+              (store res 1 1)
+              (ret unit)))
+          (if (and (eq l 5) (eq h H_FALSE))
+            (then
+              (store res 0 2)
+              (store res 1 0)
+              (ret unit)))
+          ; Check rename / constant local environment first
+          (let ridx (call lookup_ren st h l))
+          (if (and (ge ridx 0) (lt ridx MAX_REN))
+            (then
+              (let rb (add REN_BASE (mul ridx 5)))
+              (let rk (load st (add rb 2)))
+              (if (or (eq rk 1) (eq rk 2))
+                (then
+                  (store res 0 rk)
+                  (store res 1 (load st (add rb 3)))))
+              (ret unit)))
+          ; Check unshadowed module-level `(const ...)`
+          (if (not (call is_shadowed st h l))
+            (then
+              (let cidx (call lookup_const st h l))
+              (if (and (ge cidx 0) (lt cidx MAX_CONSTS))
+                (then
+                  (let cb (add CONSTS_BASE (mul cidx 4)))
+                  (store res 0 (load st (add cb 2)))
+                  (store res 1 (load st (add cb 3)))))))
+          (ret unit)))
+
+      ; List expression
+      (let fc (load ast (add nb 2)))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret unit)))
+      (let fspan (load ast (add 5 (mul fc 4))))
+      (let flen (band fspan MASK_U32))
+      (let fh (call hash_slice src (shr_u fspan 32) flen))
+      (let a1 (load ast (add 7 (mul fc 4))))
+      (if (or (lt a1 0) (ge a1 node_count)) (then (ret unit)))
+
+      ; Unary: (neg x), (not x)
+      (if (and (eq flen 3) (eq fh H_NEG))
+        (then
+          (do (call eval_const src ast node_count st a1 (add depth 1) res))
+          (if (eq (load res 0) 1)
+            (then (store res 1 (sub 0 (load res 1))))
+            (else (store res 0 0)))
+          (ret unit)))
+      (if (and (eq flen 3) (eq fh H_NOT))
+        (then
+          (do (call eval_const src ast node_count st a1 (add depth 1) res))
+          (if (eq (load res 0) 2)
+            (then (store res 1 (select (eq (load res 1) 0) 1 0)))
+            (else (store res 0 0)))
+          (ret unit)))
+
+      (let a2 (load ast (add 7 (mul a1 4))))
+      (if (or (lt a2 0) (ge a2 node_count)) (then (ret unit)))
+
+      ; (select cond a b)
+      (if (and (eq flen 6) (eq fh H_SELECT))
+        (then
+          (let a3 (load ast (add 7 (mul a2 4))))
+          (if (and (ge a3 0) (lt a3 node_count))
+            (then
+              (do (call eval_const src ast node_count st a1 (add depth 1) res))
+              (if (eq (load res 0) 2)
+                (then
+                  (let cval (load res 1))
+                  (let drop_n (select (ne cval 0) a3 a2))
+                  (let keep_n (select (ne cval 0) a2 a3))
+                  (if (call is_pure_expr src ast node_count drop_n 0)
+                    (then (do (call eval_const src ast node_count st keep_n (add depth 1) res)))
+                    (else (store res 0 0))))
+                (else (store res 0 0)))))
+          (ret unit)))
+
+      ; Evaluate LHS
+      (do (call eval_const src ast node_count st a1 (add depth 1) res))
+      (let lk (load res 0))
+      (let lv (load res 1))
+      (if (eq lk 0) (then (ret unit)))
+      ; Short-circuit boolean folding on known LHS
+      (if (and (eq lk 2) (eq flen 3) (eq fh H_AND) (eq lv 0))
+        (then
+          (store res 0 2)
+          (store res 1 0)
+          (ret unit)))
+      (if (and (eq lk 2) (eq flen 2) (eq fh H_OR) (ne lv 0))
+        (then
+          (store res 0 2)
+          (store res 1 1)
+          (ret unit)))
+      (if (and (eq lk 2) (eq flen 7) (eq fh H_IMPLIES) (eq lv 0))
+        (then
+          (store res 0 2)
+          (store res 1 1)
+          (ret unit)))
+
+      ; Evaluate RHS
+      (do (call eval_const src ast node_count st a2 (add depth 1) res))
+      (let rk (load res 0))
+      (let rv (load res 1))
+      (store res 0 0)
+      (if (ne lk rk) (then (ret unit)))
+
+      ; Boolean binary ops
+      (if (eq lk 2)
+        (then
+          (if (and (eq flen 3) (eq fh H_AND))
+            (then
+              (store res 0 2)
+              (store res 1 (select (and (ne lv 0) (ne rv 0)) 1 0))
+              (ret unit)))
+          (if (and (eq flen 2) (eq fh H_OR))
+            (then
+              (store res 0 2)
+              (store res 1 (select (or (ne lv 0) (ne rv 0)) 1 0))
+              (ret unit)))
+          (if (and (eq flen 7) (eq fh H_IMPLIES))
+            (then
+              (store res 0 2)
+              (store res 1 (select (or (eq lv 0) (ne rv 0)) 1 0))
+              (ret unit)))
+          (if (and (eq flen 2) (eq fh H_EQ))
+            (then
+              (store res 0 2)
+              (store res 1 (select (eq lv rv) 1 0))
+              (ret unit)))
+          (if (and (eq flen 2) (eq fh H_NE))
+            (then
+              (store res 0 2)
+              (store res 1 (select (ne lv rv) 1 0))
+              (ret unit)))
+          (ret unit)))
+
+      ; Integer (`i64`) binary ops
+      (if (eq lk 1)
+        (then
+          (if (and (eq flen 3) (eq fh H_ADD)) (then (store res 0 1) (store res 1 (add lv rv)) (ret unit)))
+          (if (and (eq flen 3) (eq fh H_SUB)) (then (store res 0 1) (store res 1 (sub lv rv)) (ret unit)))
+          (if (and (eq flen 3) (eq fh H_MUL)) (then (store res 0 1) (store res 1 (mul lv rv)) (ret unit)))
+          (if (and (eq flen 3) (eq fh H_DIV))
+            (then
+              (if (and (ne rv 0) (not (and (eq lv I64_MIN) (eq rv -1))))
+                (then (store res 0 1) (store res 1 (div lv rv))))
+              (ret unit)))
+          (if (and (eq flen 3) (eq fh H_REM))
+            (then
+              (if (and (ne rv 0) (not (and (eq lv I64_MIN) (eq rv -1))))
+                (then (store res 0 1) (store res 1 (rem lv rv))))
+              (ret unit)))
+          (if (and (eq flen 4) (eq fh H_BAND)) (then (store res 0 1) (store res 1 (band lv rv)) (ret unit)))
+          (if (and (eq flen 3) (eq fh H_BOR)) (then (store res 0 1) (store res 1 (bor lv rv)) (ret unit)))
+          (if (and (eq flen 4) (eq fh H_BXOR)) (then (store res 0 1) (store res 1 (bxor lv rv)) (ret unit)))
+          (if (and (eq flen 3) (eq fh H_SHL)) (then (store res 0 1) (store res 1 (shl lv (band rv 63))) (ret unit)))
+          (if (and (eq flen 3) (eq fh H_SHR)) (then (store res 0 1) (store res 1 (shr lv (band rv 63))) (ret unit)))
+          (if (and (eq flen 5) (eq fh H_SHR_U)) (then (store res 0 1) (store res 1 (shr_u lv (band rv 63))) (ret unit)))
+          (if (and (eq flen 2) (eq fh H_EQ)) (then (store res 0 2) (store res 1 (select (eq lv rv) 1 0)) (ret unit)))
+          (if (and (eq flen 2) (eq fh H_NE)) (then (store res 0 2) (store res 1 (select (ne lv rv) 1 0)) (ret unit)))
+          (if (and (eq flen 2) (eq fh H_LT)) (then (store res 0 2) (store res 1 (select (lt lv rv) 1 0)) (ret unit)))
+          (if (and (eq flen 2) (eq fh H_LE)) (then (store res 0 2) (store res 1 (select (le lv rv) 1 0)) (ret unit)))
+          (if (and (eq flen 2) (eq fh H_GT)) (then (store res 0 2) (store res 1 (select (gt lv rv) 1 0)) (ret unit)))
+          (if (and (eq flen 2) (eq fh H_GE)) (then (store res 0 2) (store res 1 (select (ge lv rv) 1 0)) (ret unit)))))
+      (ret unit)))
+
+  ; --- Module Pass 0: collect consts, structs, and inlineable functions ---
+
+  ; Walks subtree `root` counting AST nodes, checking for any `(ret ...)`,
+  ; control-flow branches (`if`), disqualifying forms (`while`/`match`/`scope`/`join`/`arena_scope`),
+  ; and direct recursion to `(fn_h, fn_len)`.
+  ; Packs result: `(nodes << 3) | (has_if << 2) | (has_ret << 1) | has_disqual`.
+  (fn scan_subtree_stats
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val root i64) (val fn_h i64) (val fn_len i64) (mut st buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS)))
+    (ret i64)
+    (body
+      (if (or (lt root 0) (ge root node_count)) (then (ret 0)))
+      (let_mut sp 1)
+      (store st SCAN_STK_BASE root)
+      (let_mut cnt 0)
+      (let_mut has_if 0)
+      (let_mut has_ret 0)
+      (let_mut has_disqual 0)
+      (let_mut steps 0)
+      (while
+        (inv (and (ge sp 0) (le sp 256) (ge steps 0) (le steps node_count)))
+        (decreases (sub node_count steps))
+        (and (gt sp 0) (lt steps node_count))
+        (set sp (sub sp 1))
+        (let nid (load st (add SCAN_STK_BASE sp)))
+        (set steps (add steps 1))
+        (if (and (ge nid 0) (lt nid node_count))
+          (then
+            (set cnt (add cnt 1))
+            (let nb (add 4 (mul nid 4)))
+            (if (eq (shr_u (load ast nb) 56) 1)
+              (then
+                (let fc (load ast (add nb 2)))
+                (if (and (ge fc 0) (lt fc node_count))
+                  (then
+                    (let fcb (add 4 (mul fc 4)))
+                    (let fspan (load ast (add fcb 1)))
+                    (let flen (band fspan MASK_U32))
+                    (let fh (call hash_slice src (shr_u fspan 32) flen))
+                    (let a1 (load ast (add fcb 3)))
+                    (if (and (eq flen 3) (eq fh H_RET)) (then (set has_ret 1)))
+                    (if (and (eq flen 2) (eq fh H_IF)) (then (set has_if 1)))
+                    (if (or (and (eq flen 5) (eq fh H_WHILE))
+                            (and (eq flen 5) (eq fh H_MATCH))
+                            (and (eq flen 5) (eq fh H_SCOPE))
+                            (and (eq flen 4) (eq fh H_JOIN))
+                            (and (eq flen 11) (eq fh H_ARENA_SCOPE)))
+                      (then (set has_disqual 1)))
+                    (if (and (eq flen 4) (eq fh H_CALL) (ge a1 0) (lt a1 node_count))
+                      (then
+                        (let cspan (load ast (add 5 (mul a1 4))))
+                        (let clen (band cspan MASK_U32))
+                        (if (and (eq clen fn_len) (eq (call hash_slice src (shr_u cspan 32) clen) fn_h))
+                          (then (set has_disqual 1)))))
+                    ; Push all children onto stack
+                    (let_mut ch a1)
+                    (let_mut cg 0)
+                    (while
+                      (inv (and (ge sp 0) (le sp 256) (ge cg 0) (le cg node_count)))
+                      (decreases (sub node_count cg))
+                      (and (ge ch 0) (lt ch node_count) (lt cg node_count) (lt sp 256))
+                      (store st (add SCAN_STK_BASE sp) ch)
+                      (set sp (add sp 1))
+                      (set ch (load ast (add 7 (mul ch 4))))
+                      (set cg (add cg 1))))))))))
+      (ret (bor (shl cnt 3) (bor (shl has_if 2) (bor (shl has_ret 1) has_disqual))))))
+
+  ; Analyzes a `(fn ...)` AST node and registers it in `FNS_BASE`.
+  (fn register_fn
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val fn_node i64) (mut st buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS)))
+    (ret unit)
+    (body
+      (let fidx (load st 2))
+      (if (or (lt fidx 0) (ge fidx MAX_FNS)) (then (ret unit)))
+      (if (or (lt fn_node 0) (ge fn_node node_count)) (then (ret unit)))
+      (let fc (load ast (add 6 (mul fn_node 4))))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret unit)))
+      (let name_n (load ast (add 7 (mul fc 4))))
+      (if (or (lt name_n 0) (ge name_n node_count)) (then (ret unit)))
+      (let nspan (load ast (add 5 (mul name_n 4))))
+      (let nlen (band nspan MASK_U32))
+      (let nh (call hash_slice src (shr_u nspan 32) nlen))
+
+      (let_mut params_n -1)
+      (let_mut body_n -1)
+      (let_mut eff_mask 0)
+      (let_mut pcnt 0)
+      (let_mut cl (load ast (add 7 (mul name_n 4))))
+      (let_mut cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count)))
+        (decreases (sub node_count cg))
+        (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+        (let cb (add 4 (mul cl 4)))
+        (let cfc (load ast (add cb 2)))
+        (if (and (eq (shr_u (load ast cb) 56) 1) (ge cfc 0) (lt cfc node_count))
+          (then
+            (let kspan (load ast (add 5 (mul cfc 4))))
+            (let klen (band kspan MASK_U32))
+            (let kh (call hash_slice src (shr_u kspan 32) klen))
+            (let carg (load ast (add 7 (mul cfc 4))))
+            (if (and (eq klen 6) (eq kh H_PARAMS))
+              (then
+                (set params_n carg)
+                (let_mut pn carg)
+                (let_mut pg 0)
+                (while
+                  (inv (and (ge pg 0) (le pg node_count)))
+                  (decreases (sub node_count pg))
+                  (and (ge pn 0) (lt pn node_count) (lt pg node_count))
+                  (set pcnt (add pcnt 1))
+                  (set pn (load ast (add 7 (mul pn 4))))
+                  (set pg (add pg 1)))))
+            (if (and (eq klen 3) (eq kh H_EFF))
+              (then
+                (let_mut en carg)
+                (let_mut eg 0)
+                (while
+                  (inv (and (ge eg 0) (le eg node_count)))
+                  (decreases (sub node_count eg))
+                  (and (ge en 0) (lt en node_count) (lt eg node_count))
+                  (let espan (load ast (add 5 (mul en 4))))
+                  (let elen (band espan MASK_U32))
+                  (let eh (call hash_slice src (shr_u espan 32) elen))
+                  (if (and (eq elen 5) (eq eh H_ALLOC))
+                    (then (set eff_mask (bor eff_mask 1)))
+                    (else (set eff_mask (bor eff_mask 2))))
+                  (set en (load ast (add 7 (mul en 4))))
+                  (set eg (add eg 1)))))
+            (if (and (eq klen 4) (eq kh H_BODY))
+              (then (set body_n carg)))))
+        (set cl (load ast (add cb 3)))
+        (set cg (add cg 1)))
+
+      ; Determine inline eligibility:
+      ;   - eff_mask == 0 (pure) or eff_mask == 1 (alloc-only tiny constructor)
+      ;   - pcnt <= 12
+      ;   - single-exit: ONLY final top-level statement in `body_n` is `(ret ...)`
+      ;   - non-recursive & within node budget
+      (let_mut total_nodes 0)
+      (let_mut any_if 0)
+      (let_mut ok_inline 1)
+      (let_mut stmt_cnt 0)
+      (let_mut last_is_ret 0)
+      (if (or (gt eff_mask 1) (gt pcnt 12) (lt body_n 0) (ge body_n node_count))
+        (then (set ok_inline 0))
+        (else
+          (let_mut sn body_n)
+          (let_mut sg 0)
+          (while
+            (inv (and (ge sg 0) (le sg node_count)))
+            (decreases (sub node_count sg))
+            (and (ge sn 0) (lt sn node_count) (lt sg node_count))
+            (let next_sn (load ast (add 7 (mul sn 4))))
+            (let sfc (load ast (add 6 (mul sn 4))))
+            (let_mut is_top_ret 0)
+            (if (and (ge sfc 0) (lt sfc node_count))
+              (then
+                (let kspan (load ast (add 5 (mul sfc 4))))
+                (let klen (band kspan MASK_U32))
+                (let kh (call hash_slice src (shr_u kspan 32) klen))
+                (if (and (eq klen 3) (eq kh H_RET)) (then (set is_top_ret 1)))))
+            (let stats (call scan_subtree_stats src ast node_count sn nh nlen st))
+            (let snodes (shr_u stats 3))
+            (let has_if (band (shr_u stats 2) 1))
+            (let has_ret (band (shr_u stats 1) 1))
+            (let has_disqual (band stats 1))
+            (set total_nodes (add total_nodes snodes))
+            (if (ne has_if 0) (then (set any_if 1)))
+            (if (ne has_disqual 0) (then (set ok_inline 0)))
+            (if (ge next_sn 0)
+              (then
+                ; Non-final statement must NOT contain any `ret`
+                (if (ne has_ret 0) (then (set ok_inline 0))))
+              (else
+                ; Final statement must be a top-level `(ret ...)`
+                (set last_is_ret is_top_ret)))
+            (set stmt_cnt (add stmt_cnt 1))
+            (set sn next_sn)
+            (set sg (add sg 1)))))
+      (if (eq last_is_ret 0) (then (set ok_inline 0)))
+      (let pure_cap (select (eq any_if 0) MAX_INL_NODES MAX_BRANCH_INL_NODES))
+      (let max_n (select (eq eff_mask 0) pure_cap MAX_ALLOC_INL_NODES))
+      (if (or (le total_nodes 0) (gt total_nodes max_n)) (then (set ok_inline 0)))
+      (let_mut flags 0)
+      (if (eq ok_inline 1)
+        (then
+          (set flags 1)
+          (if (and (eq eff_mask 0) (eq stmt_cnt 1) (eq any_if 0))
+            (then (set flags 3)))
+          (if (ne any_if 0)
+            (then (set flags (bor flags 4))))))
+
+      (let b (add FNS_BASE (mul fidx 8)))
+      (store st b nh)
+      (store st (add b 1) nlen)
+      (store st (add b 2) params_n)
+      (store st (add b 3) body_n)
+      (store st (add b 4) eff_mask)
+      (store st (add b 5) pcnt)
+      (store st (add b 6) total_nodes)
+      (store st (add b 7) flags)
+      (store st 2 (add fidx 1))
+      (ret unit)))
+
+  ; Pass 0: collects `(const ...)`, `(struct ...)`, and `(fn ...)` metadata across module items.
+  (fn scan_module
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_item i64) (mut st buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS)))
+    (ret unit)
+    (body
+      (let_mut cur first_item)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count)))
+        (decreases (sub node_count g))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (let cb (add 4 (mul cur 4)))
+        (let fc (load ast (add cb 2)))
+        (if (and (eq (shr_u (load ast cb) 56) 1) (ge fc 0) (lt fc node_count))
+          (then
+            (let fspan (load ast (add 5 (mul fc 4))))
+            (let flen (band fspan MASK_U32))
+            (let fh (call hash_slice src (shr_u fspan 32) flen))
+            (let a1 (load ast (add 7 (mul fc 4))))
+            ; (const NAME i64|bool VAL)
+            (if (and (eq flen 5) (eq fh H_CONST) (ge a1 0) (lt a1 node_count))
+              (then
+                (let a2 (load ast (add 7 (mul a1 4))))
+                (if (and (ge a2 0) (lt a2 node_count))
+                  (then
+                    (let a3 (load ast (add 7 (mul a2 4))))
+                    (if (and (ge a3 0) (lt a3 node_count))
+                      (then
+                        (let cidx (load st 0))
+                        (if (and (ge cidx 0) (lt cidx MAX_CONSTS))
+                          (then
+                            (let nspan (load ast (add 5 (mul a1 4))))
+                            (let nlen (band nspan MASK_U32))
+                            (let nh (call hash_slice src (shr_u nspan 32) nlen))
+                            (let tspan (load ast (add 5 (mul a2 4))))
+                            (let tlen (band tspan MASK_U32))
+                            (let th (call hash_slice src (shr_u tspan 32) tlen))
+                            (let vspan (load ast (add 5 (mul a3 4))))
+                            (let vs (shr_u vspan 32))
+                            (let vl (band vspan MASK_U32))
+                            (if (and (eq tlen 3) (eq th H_I64) (call is_int_literal src vs vl))
+                              (then
+                                (let b (add CONSTS_BASE (mul cidx 4)))
+                                (store st b nh)
+                                (store st (add b 1) nlen)
+                                (store st (add b 2) 1)
+                                (store st (add b 3) (call parse_int src vs vl))
+                                (store st 0 (add cidx 1))))
+                            (if (and (eq tlen 4) (eq th H_BOOL))
+                              (then
+                                (let vh (call hash_slice src vs vl))
+                                (let_mut bv -1)
+                                (if (and (eq vl 4) (eq vh H_TRUE)) (then (set bv 1)))
+                                (if (and (eq vl 5) (eq vh H_FALSE)) (then (set bv 0)))
+                                (if (ge bv 0)
+                                  (then
+                                    (let b (add CONSTS_BASE (mul cidx 4)))
+                                    (store st b nh)
+                                    (store st (add b 1) nlen)
+                                    (store st (add b 2) 2)
+                                    (store st (add b 3) bv)
+                                    (store st 0 (add cidx 1))))))))))))))
+            ; (struct Name (field f0 ty0) ...)
+            (if (and (eq flen 6) (eq fh H_STRUCT) (ge a1 0) (lt a1 node_count))
+              (then
+                (let sid (load st 1))
+                (if (and (ge sid 0) (lt sid MAX_STRUCTS))
+                  (then
+                    (let sspan (load ast (add 5 (mul a1 4))))
+                    (let slen (band sspan MASK_U32))
+                    (let sh (call hash_slice src (shr_u sspan 32) slen))
+                    (let sb (add STRUCTS_BASE (mul sid 20)))
+                    (store st sb sh)
+                    (store st (add sb 1) slen)
+                    (let_mut nf 0)
+                    (let_mut overflow_f 0)
+                    (let_mut fn_it (load ast (add 7 (mul a1 4))))
+                    (let_mut fg 0)
+                    (while
+                      (inv (and (ge fg 0) (le fg node_count) (ge nf 0) (le nf 8)))
+                      (decreases (sub node_count fg))
+                      (and (ge fn_it 0) (lt fn_it node_count) (lt fg node_count))
+                      (let ffc (load ast (add 6 (mul fn_it 4))))
+                      (if (and (ge ffc 0) (lt ffc node_count))
+                        (then
+                          (let fname (load ast (add 7 (mul ffc 4))))
+                          (if (and (ge fname 0) (lt fname node_count))
+                            (then
+                              (if (lt nf 8)
+                                (then
+                                  (let flspan (load ast (add 5 (mul fname 4))))
+                                  (store st (add sb (add 4 (mul nf 2))) (shr_u flspan 32))
+                                  (store st (add sb (add 5 (mul nf 2))) (band flspan MASK_U32))
+                                  (set nf (add nf 1)))
+                                (else (set overflow_f 1)))))))
+                      (set fn_it (load ast (add 7 (mul fn_it 4))))
+                      (set fg (add fg 1)))
+                    (if (and (gt nf 0) (eq overflow_f 0))
+                      (then
+                        (store st (add sb 2) nf)
+                        (store st (add sb 3) 0)
+                        (store st 1 (add sid 1))))))))
+            ; (fn name ...)
+            (if (and (eq flen 2) (eq fh H_FN))
+              (then (do (call register_fn src ast node_count cur st))))))
+        (set cur (load ast (add cb 3)))
+        (set g (add g 1)))
+
+      ; Count direct `(call fn ...)` sites across the flat AST to prevent multi-call code bloat
+      (let_mut nid 0)
+      (while
+        (inv (and (ge nid 0) (le nid node_count)))
+        (decreases (sub node_count nid))
+        (lt nid node_count)
+        (let nb (add 4 (mul nid 4)))
+        (if (eq (shr_u (load ast nb) 56) 1)
+          (then
+            (let fc (load ast (add nb 2)))
+            (if (and (ge fc 0) (lt fc node_count))
+              (then
+                (let fsp (load ast (add 5 (mul fc 4))))
+                (let fl (band fsp MASK_U32))
+                (if (and (eq fl 4) (eq (call hash_slice src (shr_u fsp 32) fl) H_CALL))
+                  (then
+                    (let ca1 (load ast (add 7 (mul fc 4))))
+                    (if (and (ge ca1 0) (lt ca1 node_count))
+                      (then
+                        (let csp (load ast (add 5 (mul ca1 4))))
+                        (let cl (band csp MASK_U32))
+                        (let fi (call lookup_fn st (call hash_slice src (shr_u csp 32) cl) cl))
+                        (if (and (ge fi 0) (lt fi MAX_FNS))
+                          (then
+                            (let ci (add CALL_CNT_BASE fi))
+                            (store st ci (add (load st ci) 1))))))))))))
+        (set nid (add nid 1)))
+
+      ; Gate inlining by `(nodes, call_count, branching)` so hot kernels inline without bloating Wasm budgets
+      (let_mut fcnt (load st 2))
+      (if (lt fcnt 0) (then (set fcnt 0)))
+      (if (gt fcnt MAX_FNS) (then (set fcnt MAX_FNS)))
+      (let_mut fi 0)
+      (while
+        (inv (and (ge fi 0) (le fi fcnt)))
+        (decreases (sub fcnt fi))
+        (lt fi fcnt)
+        (let fb (add FNS_BASE (mul fi 8)))
+        (let flags (load st (add fb 7)))
+        (if (ne (band flags 1) 0)
+          (then
+            (let nodes (load st (add fb 6)))
+            (let calls (load st (add CALL_CNT_BASE fi)))
+            (let is_tiny_expr (and (ne (band flags 2) 0) (le nodes 28)))
+            (let has_branch (ne (band flags 4) 0))
+            (if (not is_tiny_expr)
+              (then
+                (let max_calls (select has_branch 4 12))
+                (let max_cost (select has_branch 96 1800))
+                (if (or (gt calls max_calls) (gt (mul nodes calls) max_cost))
+                  (then (store st (add fb 7) 0)))))))
+        (set fi (add fi 1)))
+      (ret unit)))
+
+  ; --- Per-function shadow & non-escaping struct (SRA) analysis ---
+
+  ; Collects all param, `let`, `let_mut`, and `match` pattern names in a function into `SHADOW_BASE`,
+  ; and collects candidate non-escaping `(let v (new StructName ...))` bindings into `SRA_BASE`.
+  (fn analyze_fn_locals
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val params_n i64) (val body_n i64) (mut st buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS)))
+    (ret unit)
+    (body
+      (store st 3 0)
+      (store st 4 0)
+      ; 1. Params shadow module consts
+      (let_mut pn params_n)
+      (let_mut pg 0)
+      (while
+        (inv (and (ge pg 0) (le pg node_count)))
+        (decreases (sub node_count pg))
+        (and (ge pn 0) (lt pn node_count) (lt pg node_count))
+        (let pfc (load ast (add 6 (mul pn 4))))
+        (if (and (ge pfc 0) (lt pfc node_count))
+          (then
+            (let name_n (load ast (add 7 (mul pfc 4))))
+            (if (and (ge name_n 0) (lt name_n node_count))
+              (then
+                (let nspan (load ast (add 5 (mul name_n 4))))
+                (let nl (band nspan MASK_U32))
+                (do (call add_shadow st (call hash_slice src (shr_u nspan 32) nl) nl))))))
+        (set pn (load ast (add 7 (mul pn 4))))
+        (set pg (add pg 1)))
+
+      ; 2. Walk body collecting shadows (`let`, `let_mut`, `case` binders) and SRA candidates
+      (if (or (lt body_n 0) (ge body_n node_count)) (then (ret unit)))
+      (let_mut sp 0)
+      (let_mut sn body_n)
+      (let_mut sg 0)
+      (while
+        (inv (and (ge sp 0) (le sp 256) (ge sg 0) (le sg node_count)))
+        (decreases (sub node_count sg))
+        (and (ge sn 0) (lt sn node_count) (lt sg node_count) (lt sp 256))
+        (store st (add SCAN_STK_BASE sp) sn)
+        (set sp (add sp 1))
+        (set sn (load ast (add 7 (mul sn 4))))
+        (set sg (add sg 1)))
+      (let_mut steps 0)
+      (while
+        (inv (and (ge sp 0) (le sp 256) (ge steps 0) (le steps node_count)))
+        (decreases (sub node_count steps))
+        (and (gt sp 0) (lt steps node_count))
+        (set sp (sub sp 1))
+        (let nid (load st (add SCAN_STK_BASE sp)))
+        (set steps (add steps 1))
+        (if (and (ge nid 0) (lt nid node_count))
+          (then
+            (let nb (add 4 (mul nid 4)))
+            (if (eq (shr_u (load ast nb) 56) 1)
+              (then
+                (let fc (load ast (add nb 2)))
+                (if (and (ge fc 0) (lt fc node_count))
+                  (then
+                    (let fspan (load ast (add 5 (mul fc 4))))
+                    (let flen (band fspan MASK_U32))
+                    (let fh (call hash_slice src (shr_u fspan 32) flen))
+                    (let a1 (load ast (add 7 (mul fc 4))))
+                    ; (let x val) / (let_mut x val)
+                    (if (and (or (and (eq flen 3) (eq fh H_LET)) (and (eq flen 7) (eq fh H_LET_MUT)))
+                             (ge a1 0) (lt a1 node_count))
+                      (then
+                        (let nspan (load ast (add 5 (mul a1 4))))
+                        (let nl (band nspan MASK_U32))
+                        (let nh (call hash_slice src (shr_u nspan 32) nl))
+                        (let already (call is_shadowed st nh nl))
+                        (do (call add_shadow st nh nl))
+                        (if already
+                          (then
+                            ; Duplicate / shadowed name cannot be SRA-scalarized
+                            (let ex (call lookup_sra st nh nl))
+                            (if (and (ge ex 0) (lt ex MAX_SRA))
+                              (then (store st (add (add SRA_BASE (mul ex 5)) 2) -1))))
+                          (else
+                            (if (and (eq flen 3) (eq fh H_LET))
+                              (then
+                                (let val_n (load ast (add 7 (mul a1 4))))
+                                (if (and (ge val_n 0) (lt val_n node_count))
+                                  (then
+                                    (let vb (add 4 (mul val_n 4)))
+                                    (if (eq (shr_u (load ast vb) 56) 1)
+                                      (then
+                                        (let vfc (load ast (add vb 2)))
+                                        (if (and (ge vfc 0) (lt vfc node_count))
+                                          (then
+                                            (let vspan (load ast (add 5 (mul vfc 4))))
+                                            (let vl (band vspan MASK_U32))
+                                            (let vh (call hash_slice src (shr_u vspan 32) vl))
+                                            (if (and (eq vl 3) (eq vh H_NEW))
+                                              (then
+                                                (let sn_id (load ast (add 7 (mul vfc 4))))
+                                                (if (and (ge sn_id 0) (lt sn_id node_count))
+                                                  (then
+                                                    (let sspan (load ast (add 5 (mul sn_id 4))))
+                                                    (let sl (band sspan MASK_U32))
+                                                    (let sid (call lookup_struct st (call hash_slice src (shr_u sspan 32) sl) sl))
+                                                    (let sc (load st 4))
+                                                    (if (and (ge sid 0) (lt sid MAX_STRUCTS) (ge sc 0) (lt sc MAX_SRA))
+                                                      (then
+                                                        ; Verify arity matches struct field count
+                                                        (let nf (load st (add (add STRUCTS_BASE (mul sid 20)) 2)))
+                                                        (let_mut ac 0)
+                                                        (let_mut an (load ast (add 7 (mul sn_id 4))))
+                                                        (let_mut ag 0)
+                                                        (while
+                                                          (inv (and (ge ag 0) (le ag node_count)))
+                                                          (decreases (sub node_count ag))
+                                                          (and (ge an 0) (lt an node_count) (lt ag node_count))
+                                                          (set ac (add ac 1))
+                                                          (set an (load ast (add 7 (mul an 4))))
+                                                          (set ag (add ag 1)))
+                                                        (if (eq ac nf)
+                                                          (then
+                                                            (let uid (add (load st 12) 1))
+                                                            (store st 12 uid)
+                                                            (let b (add SRA_BASE (mul sc 5)))
+                                                            (store st b nh)
+                                                            (store st (add b 1) nl)
+                                                            (store st (add b 2) sid)
+                                                            (store st (add b 3) uid)
+                                                            (store st (add b 4) nid)
+                                                            (store st 4 (add sc 1))))))))))))))))))))))
+                    ; (case (Variant b0 b1) ...) pattern binders
+                    (if (and (eq flen 4) (eq fh H_CASE) (ge a1 0) (lt a1 node_count))
+                      (then
+                        (let pb (add 4 (mul a1 4)))
+                        (if (eq (shr_u (load ast pb) 56) 1)
+                          (then
+                            (let vnode (load ast (add pb 2)))
+                            (if (and (ge vnode 0) (lt vnode node_count))
+                              (then
+                                (let_mut bn (load ast (add 7 (mul vnode 4))))
+                                (let_mut bg 0)
+                                (while
+                                  (inv (and (ge bg 0) (le bg node_count)))
+                                  (decreases (sub node_count bg))
+                                  (and (ge bn 0) (lt bn node_count) (lt bg node_count))
+                                  (let bspan (load ast (add 5 (mul bn 4))))
+                                  (let bl (band bspan MASK_U32))
+                                  (let bh (call hash_slice src (shr_u bspan 32) bl))
+                                  (if (not (and (eq bl 1) (eq bh H__)))
+                                    (then
+                                      (do (call add_shadow st bh bl))
+                                      (let ex (call lookup_sra st bh bl))
+                                      (if (and (ge ex 0) (lt ex MAX_SRA))
+                                        (then (store st (add (add SRA_BASE (mul ex 5)) 2) -1)))))
+                                  (set bn (load ast (add 7 (mul bn 4))))
+                                  (set bg (add bg 1)))))))))
+                    ; Push children
+                    (let_mut ch a1)
+                    (let_mut cg 0)
+                    (while
+                      (inv (and (ge sp 0) (le sp 256) (ge cg 0) (le cg node_count)))
+                      (decreases (sub node_count cg))
+                      (and (ge ch 0) (lt ch node_count) (lt cg node_count) (lt sp 256))
+                      (store st (add SCAN_STK_BASE sp) ch)
+                      (set sp (add sp 1))
+                      (set ch (load ast (add 7 (mul ch 4))))
+                      (set cg (add cg 1))))))))))
+
+      ; 3. Escape check: disqualify any SRA candidate referenced outside `(get v fld)` / `(set_field v fld val)`
+      (if (le (load st 4) 0) (then (ret unit)))
+      (set sp 0)
+      (set sn body_n)
+      (set sg 0)
+      (while
+        (inv (and (ge sp 0) (le sp 256) (ge sg 0) (le sg node_count)))
+        (decreases (sub node_count sg))
+        (and (ge sn 0) (lt sn node_count) (lt sg node_count) (lt sp 256))
+        (store st (add SCAN_STK_BASE sp) sn)
+        (set sp (add sp 1))
+        (set sn (load ast (add 7 (mul sn 4))))
+        (set sg (add sg 1)))
+      (set steps 0)
+      (while
+        (inv (and (ge sp 0) (le sp 256) (ge steps 0) (le steps node_count)))
+        (decreases (sub node_count steps))
+        (and (gt sp 0) (lt steps node_count))
+        (set sp (sub sp 1))
+        (let nid (load st (add SCAN_STK_BASE sp)))
+        (set steps (add steps 1))
+        (if (and (ge nid 0) (lt nid node_count))
+          (then
+            (let nb (add 4 (mul nid 4)))
+            (let kind (shr_u (load ast nb) 56))
+            (if (eq kind 3)
+              (then
+                ; Raw atom occurrence -> escapes!
+                (let aspan (load ast (add nb 1)))
+                (let al (band aspan MASK_U32))
+                (let sidx (call lookup_sra st (call hash_slice src (shr_u aspan 32) al) al))
+                (if (and (ge sidx 0) (lt sidx MAX_SRA))
+                  (then (store st (add (add SRA_BASE (mul sidx 5)) 2) -1))))
+              (else
+                (let fc (load ast (add nb 2)))
+                (if (and (ge fc 0) (lt fc node_count))
+                  (then
+                    (let fspan (load ast (add 5 (mul fc 4))))
+                    (let flen (band fspan MASK_U32))
+                    (let fh (call hash_slice src (shr_u fspan 32) flen))
+                    (let a1 (load ast (add 7 (mul fc 4))))
+                    ; Skip `a1` for the candidate's own `(let v (new ...))`
+                    (let_mut start_ch a1)
+                    (if (and (eq flen 3) (eq fh H_LET) (ge a1 0) (lt a1 node_count))
+                      (then
+                        (let nspan (load ast (add 5 (mul a1 4))))
+                        (let nl (band nspan MASK_U32))
+                        (let sidx (call lookup_sra st (call hash_slice src (shr_u nspan 32) nl) nl))
+                        (if (and (ge sidx 0) (lt sidx MAX_SRA))
+                          (then
+                            (if (eq (load st (add (add SRA_BASE (mul sidx 5)) 4)) nid)
+                              (then (set start_ch (load ast (add 7 (mul a1 4))))))))))
+                    ; Skip `v` and `fld` for `(get v fld)` when `v` is an SRA candidate & `fld` is valid
+                    (if (and (eq flen 3) (eq fh H_GET) (ge a1 0) (lt a1 node_count))
+                      (then
+                        (let fld_n (load ast (add 7 (mul a1 4))))
+                        (if (and (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3) (ge fld_n 0) (lt fld_n node_count))
+                          (then
+                            (let vspan (load ast (add 5 (mul a1 4))))
+                            (let vl (band vspan MASK_U32))
+                            (let sidx (call lookup_sra st (call hash_slice src (shr_u vspan 32) vl) vl))
+                            (if (and (ge sidx 0) (lt sidx MAX_SRA))
+                              (then
+                                (let sid (load st (add (add SRA_BASE (mul sidx 5)) 2)))
+                                (let fsp (load ast (add 5 (mul fld_n 4))))
+                                (let fl2 (band fsp MASK_U32))
+                                (if (ge (call lookup_struct_field src st sid (call hash_slice src (shr_u fsp 32) fl2) fl2) 0)
+                                  (then (set start_ch -1))
+                                  (else (store st (add (add SRA_BASE (mul sidx 5)) 2) -1)))))))))
+                    ; Skip `v` and `fld` (but still check `val`!) for `(set_field v fld val)`
+                    (if (and (eq flen 9) (eq fh H_SET_FIELD) (ge a1 0) (lt a1 node_count))
+                      (then
+                        (let fld_n (load ast (add 7 (mul a1 4))))
+                        (if (and (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3) (ge fld_n 0) (lt fld_n node_count))
+                          (then
+                            (let vspan (load ast (add 5 (mul a1 4))))
+                            (let vl (band vspan MASK_U32))
+                            (let sidx (call lookup_sra st (call hash_slice src (shr_u vspan 32) vl) vl))
+                            (if (and (ge sidx 0) (lt sidx MAX_SRA))
+                              (then
+                                (let sid (load st (add (add SRA_BASE (mul sidx 5)) 2)))
+                                (let fsp (load ast (add 5 (mul fld_n 4))))
+                                (let fl2 (band fsp MASK_U32))
+                                (if (ge (call lookup_struct_field src st sid (call hash_slice src (shr_u fsp 32) fl2) fl2) 0)
+                                  (then (set start_ch (load ast (add 7 (mul fld_n 4)))))
+                                  (else (store st (add (add SRA_BASE (mul sidx 5)) 2) -1)))))))))
+                    ; Skip `inv`, `decreases`, `assert` (proof-only clauses do not cause runtime escape!)
+                    (if (or (and (eq flen 3) (eq fh H_INV))
+                            (or (and (eq flen 9) (eq fh H_DECREASES))
+                                (and (eq flen 6) (eq fh H_ASSERT))))
+                      (then (set start_ch -1)))
+                    ; Push remaining children
+                    (let_mut ch start_ch)
+                    (let_mut cg 0)
+                    (while
+                      (inv (and (ge sp 0) (le sp 256) (ge cg 0) (le cg node_count)))
+                      (decreases (sub node_count cg))
+                      (and (ge ch 0) (lt ch node_count) (lt cg node_count) (lt sp 256))
+                      (store st (add SCAN_STK_BASE sp) ch)
+                      (set sp (add sp 1))
+                      (set ch (load ast (add 7 (mul ch 4))))
+                      (set cg (add cg 1))))))))))
+      (ret unit)))
+
+  ; --- Optimized expression emitter ---
+
+  ; Emits a constant `(kind, val)` (`1 = i64`, `2 = bool`).
+  (fn w_const_val
+    (params (val kind i64) (val v i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (eq kind 1)
+        (then (do (call w_i64 out wr v)))
+        (elif (eq kind 2)
+          (if (ne v 0)
+            (then (do (call w_lit out wr "true")))
+            (else (do (call w_lit out wr "false"))))))
+      (ret unit)))
+
+  ; Emits optimized expression `nid` into `out`.
+  (fn emit_opt_expr
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (val nid i64) (val depth i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len wr) 2) (ge depth 0)))
+    (ret unit)
+    (body
+      (if (or (lt nid 0) (ge nid node_count)) (then (ret unit)))
+      (if (ge depth MAX_DEPTH)
+        (then
+          (do (call w_node_raw src ast node_count nid out wr))
+          (ret unit)))
+
+      ; 1. Constant folding check
+      (let cres (alloc 2))
+      (do (call eval_const src ast node_count st nid 0 cres))
+      (if (ne (load cres 0) 0)
+        (then
+          (do (call w_const_val (load cres 0) (load cres 1) out wr))
+          (ret unit)))
+
+      (let nb (add 4 (mul nid 4)))
+      (let kind (shr_u (load ast nb) 56))
+      ; 2. Atom (possibly renamed in `REN_BASE`)
+      (if (eq kind 3)
+        (then
+          (let span (load ast (add nb 1)))
+          (let s (shr_u span 32))
+          (let l (band span MASK_U32))
+          (if (and (ge l 2) (ge s 0) (le (add s l) (len src)) (eq (load_u8 src s) 34))
+            (then
+              (do (call w_slice out wr src s l))
+              (ret unit)))
+          (let h (call hash_slice src s l))
+          (let ridx (call lookup_ren st h l))
+          (if (and (ge ridx 0) (lt ridx MAX_REN))
+            (then
+              (let rb (add REN_BASE (mul ridx 5)))
+              (let rk (load st (add rb 2)))
+              (let rv0 (load st (add rb 3)))
+              (let rv1 (load st (add rb 4)))
+              (if (or (eq rk 1) (eq rk 2))
+                (then (do (call w_const_val rk rv0 out wr)))
+                (elif (eq rk 3)
+                  (do (call w_slice out wr src rv0 rv1)))
+                (elif (eq rk 4)
+                  (do (call w_prefixed src rv0 (shr_u rv1 32) (band rv1 MASK_U32) out wr)))
+                (else (do (call w_slice out wr src s l))))
+              (ret unit)))
+          (do (call w_slice out wr src s l))
+          (ret unit)))
+
+      ; 3. List expression
+      (let fc (load ast (add nb 2)))
+      (if (or (lt fc 0) (ge fc node_count))
+        (then
+          (do (call w_node_raw src ast node_count nid out wr))
+          (ret unit)))
+      (let fspan (load ast (add 5 (mul fc 4))))
+      (let fs (shr_u fspan 32))
+      (let flen (band fspan MASK_U32))
+      (let fh (call hash_slice src fs flen))
+      (let a1 (load ast (add 7 (mul fc 4))))
+
+      ; 3a. SRA `(get v field)` -> `__sr<uid>_<field>`
+      (if (and (eq flen 3) (eq fh H_GET) (eq (load st 11) 0) (ge a1 0) (lt a1 node_count))
+        (then
+          (let fld_n (load ast (add 7 (mul a1 4))))
+          (if (and (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3) (ge fld_n 0) (lt fld_n node_count))
+            (then
+              (let vspan (load ast (add 5 (mul a1 4))))
+              (let vl (band vspan MASK_U32))
+              (let sidx (call lookup_sra st (call hash_slice src (shr_u vspan 32) vl) vl))
+              (if (and (ge sidx 0) (lt sidx MAX_SRA))
+                (then
+                  (let sid (load st (add (add SRA_BASE (mul sidx 5)) 2)))
+                  (let fsp (load ast (add 5 (mul fld_n 4))))
+                  (let fl2 (band fsp MASK_U32))
+                  (let fidx (call lookup_struct_field src st sid (call hash_slice src (shr_u fsp 32) fl2) fl2))
+                  (if (ge fidx 0)
+                    (then
+                      (do (call w_sra_field src st sidx fidx out wr))
+                      (ret unit)))))))))
+
+      ; 3b. `(not (not x))` -> `x`
+      (if (and (eq flen 3) (eq fh H_NOT) (ge a1 0) (lt a1 node_count))
+        (then
+          (let a1b (add 4 (mul a1 4)))
+          (if (eq (shr_u (load ast a1b) 56) 1)
+            (then
+              (let inner_fc (load ast (add a1b 2)))
+              (if (and (ge inner_fc 0) (lt inner_fc node_count))
+                (then
+                  (let ispan (load ast (add 5 (mul inner_fc 4))))
+                  (let il (band ispan MASK_U32))
+                  (if (and (eq il 3) (eq (call hash_slice src (shr_u ispan 32) il) H_NOT))
+                    (then
+                      (let inner_x (load ast (add 7 (mul inner_fc 4))))
+                      (do (call emit_opt_expr src ast node_count st inner_x (add depth 1) out wr))
+                      (ret unit)))))))))
+
+      ; 3c. `(select cond a b)` with constant cond
+      (if (and (eq flen 6) (eq fh H_SELECT) (ge a1 0) (lt a1 node_count))
+        (then
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (and (ge a2 0) (lt a2 node_count))
+            (then
+              (let a3 (load ast (add 7 (mul a2 4))))
+              (if (and (ge a3 0) (lt a3 node_count))
+                (then
+                  (do (call eval_const src ast node_count st a1 0 cres))
+                  (if (eq (load cres 0) 2)
+                    (then
+                      (let cval (load cres 1))
+                      (let keep_n (select (ne cval 0) a2 a3))
+                      (let drop_n (select (ne cval 0) a3 a2))
+                      (if (call is_pure_expr src ast node_count drop_n 0)
+                        (then
+                          (do (call emit_opt_expr src ast node_count st keep_n (add depth 1) out wr))
+                          (ret unit)))))))))))
+
+      ; 3d. Binary algebraic identities & power-of-two multiply strength reduction
+      (if (and (ge a1 0) (lt a1 node_count))
+        (then
+          (let a2 (load ast (add 7 (mul a1 4))))
+          (if (and (ge a2 0) (lt a2 node_count))
+            (then
+              (let lres (alloc 2))
+              (let rres (alloc 2))
+              (do (call eval_const src ast node_count st a1 0 lres))
+              (do (call eval_const src ast node_count st a2 0 rres))
+              (let lk (load lres 0))
+              (let lv (load lres 1))
+              (let rk (load rres 0))
+              (let rv (load rres 1))
+              ; (add x 0) / (add 0 x)
+              (if (and (eq flen 3) (eq fh H_ADD))
+                (then
+                  (if (and (eq rk 1) (eq rv 0))
+                    (then (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr)) (ret unit)))
+                  (if (and (eq lk 1) (eq lv 0))
+                    (then (do (call emit_opt_expr src ast node_count st a2 (add depth 1) out wr)) (ret unit)))))
+              ; (sub x 0)
+              (if (and (eq flen 3) (eq fh H_SUB) (eq rk 1) (eq rv 0))
+                (then (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr)) (ret unit)))
+              ; (mul x 1), (mul 1 x), (mul x 2^k) -> (shl x k)
+              (if (and (eq flen 3) (eq fh H_MUL))
+                (then
+                  (if (and (eq rk 1) (eq rv 1))
+                    (then (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr)) (ret unit)))
+                  (if (and (eq lk 1) (eq lv 1))
+                    (then (do (call emit_opt_expr src ast node_count st a2 (add depth 1) out wr)) (ret unit)))
+                  (if (eq rk 1)
+                    (then
+                      (let sh (call pow2_shift rv))
+                      (if (ge sh 1)
+                        (then
+                          (do (call w_lit out wr "(shl "))
+                          (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr))
+                          (do (call w_u8 out wr 32))
+                          (do (call w_i64 out wr sh))
+                          (do (call w_u8 out wr 41))
+                          (ret unit)))))
+                  (if (eq lk 1)
+                    (then
+                      (let sh (call pow2_shift lv))
+                      (if (ge sh 1)
+                        (then
+                          (do (call w_lit out wr "(shl "))
+                          (do (call emit_opt_expr src ast node_count st a2 (add depth 1) out wr))
+                          (do (call w_u8 out wr 32))
+                          (do (call w_i64 out wr sh))
+                          (do (call w_u8 out wr 41))
+                          (ret unit)))))))
+              ; (div x 1)
+              (if (and (eq flen 3) (eq fh H_DIV) (eq rk 1) (eq rv 1))
+                (then (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr)) (ret unit)))
+              ; (bor x 0) / (bor 0 x) / (bxor x 0) / (bxor 0 x)
+              (if (or (and (eq flen 3) (eq fh H_BOR)) (and (eq flen 4) (eq fh H_BXOR)))
+                (then
+                  (if (and (eq rk 1) (eq rv 0))
+                    (then (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr)) (ret unit)))
+                  (if (and (eq lk 1) (eq lv 0))
+                    (then (do (call emit_opt_expr src ast node_count st a2 (add depth 1) out wr)) (ret unit)))))
+              ; (shl x 0) / (shr x 0) / (shr_u x 0)
+              (if (and (eq rk 1) (eq rv 0)
+                       (or (and (eq flen 3) (eq fh H_SHL))
+                           (or (and (eq flen 3) (eq fh H_SHR))
+                               (and (eq flen 5) (eq fh H_SHR_U)))))
+                (then (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr)) (ret unit)))
+              ; (and true x) / (and x true) / (or false x) / (or x false)
+              (if (and (eq flen 3) (eq fh H_AND))
+                (then
+                  (if (and (eq lk 2) (ne lv 0))
+                    (then (do (call emit_opt_expr src ast node_count st a2 (add depth 1) out wr)) (ret unit)))
+                  (if (and (eq rk 2) (ne rv 0))
+                    (then (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr)) (ret unit)))))
+              (if (and (eq flen 2) (eq fh H_OR))
+                (then
+                  (if (and (eq lk 2) (eq lv 0))
+                    (then (do (call emit_opt_expr src ast node_count st a2 (add depth 1) out wr)) (ret unit)))
+                  (if (and (eq rk 2) (eq rv 0))
+                    (then (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr)) (ret unit)))))))))
+
+      ; 3e. Generic list expression: preserve non-expr literal head tags (`call`, `new`, `make`, `get`, `is`, `host`)
+      (do (call w_u8 out wr 40))
+      (do (call w_slice out wr src fs flen))
+      (let_mut raw_arg1 0)
+      (let_mut raw_arg2 0)
+      (if (or (and (eq flen 4) (eq fh H_CALL))
+              (or (and (eq flen 3) (eq fh H_NEW))
+                  (or (and (eq flen 4) (eq fh H_HOST))
+                      (and (eq flen 4) (eq fh H_MAKE)))))
+        (then (set raw_arg1 1)))
+      (if (or (and (eq flen 4) (eq fh H_MAKE))
+              (or (and (eq flen 3) (eq fh H_GET))
+                  (and (eq flen 2) (eq fh H_IS))))
+        (then (set raw_arg2 1)))
+      (let_mut ch a1)
+      (let_mut ci 0)
+      (let_mut cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count)))
+        (decreases (sub node_count cg))
+        (and (ge ch 0) (lt ch node_count) (lt cg node_count))
+        (do (call w_u8 out wr 32))
+        (if (or (and (eq ci 0) (eq raw_arg1 1)) (and (eq ci 1) (eq raw_arg2 1)))
+          (then (do (call w_node_raw src ast node_count ch out wr)))
+          (else (do (call emit_opt_expr src ast node_count st ch (add depth 1) out wr))))
+        (set ch (load ast (add 7 (mul ch 4))))
+        (set ci (add ci 1))
+        (set cg (add cg 1)))
+      (do (call w_u8 out wr 41))
+      (ret unit)))
+
+  ; --- Hygienic pure leaf helper inlining ---
+
+  ; Returns `fn_idx` if `call_node` is `(call f args...)` eligible to inline here, else `-1`.
+  (fn find_inlineable_call
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref st buf) (val call_node i64) (val require_single_expr i64))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS)))
+    (ret i64)
+    (body
+      (if (ge (load st 13) 3) (then (ret -1)))
+      (if (or (lt call_node 0) (ge call_node node_count)) (then (ret -1)))
+      (let nb (add 4 (mul call_node 4)))
+      (if (ne (shr_u (load ast nb) 56) 1) (then (ret -1)))
+      (let fc (load ast (add nb 2)))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret -1)))
+      (let fspan (load ast (add 5 (mul fc 4))))
+      (let flen (band fspan MASK_U32))
+      (if (or (ne flen 4) (ne (call hash_slice src (shr_u fspan 32) flen) H_CALL)) (then (ret -1)))
+      (let cname (load ast (add 7 (mul fc 4))))
+      (if (or (lt cname 0) (ge cname node_count)) (then (ret -1)))
+      (let cspan (load ast (add 5 (mul cname 4))))
+      (let clen (band cspan MASK_U32))
+      (let ch (call hash_slice src (shr_u cspan 32) clen))
+      ; Never inline self
+      (if (and (eq clen (load st 10)) (eq ch (load st 9))) (then (ret -1)))
+      (let fidx (call lookup_fn st ch clen))
+      (if (or (lt fidx 0) (ge fidx MAX_FNS)) (then (ret -1)))
+      (let fb (add FNS_BASE (mul fidx 8)))
+      (let flags (load st (add fb 7)))
+      (if (eq (band flags 1) 0) (then (ret -1)))
+      (if (and (ne require_single_expr 0) (eq (band flags 2) 0)) (then (ret -1)))
+      ; Callee requiring `alloc` can only inline into caller that already has `alloc`
+      (let ceff (load st (add fb 4)))
+      (if (and (ne (band ceff 1) 0) (eq (band (load st 8) 1) 0)) (then (ret -1)))
+      ; Enforce per-function expansion budget
+      (let cnodes (load st (add fb 6)))
+      (if (gt cnodes (load st 7)) (then (ret -1)))
+      ; Check arity matches
+      (let pcnt (load st (add fb 5)))
+      (let_mut ac 0)
+      (let_mut an (load ast (add 7 (mul cname 4))))
+      (let_mut ag 0)
+      (while
+        (inv (and (ge ag 0) (le ag node_count)))
+        (decreases (sub node_count ag))
+        (and (ge an 0) (lt an node_count) (lt ag node_count))
+        (set ac (add ac 1))
+        (set an (load ast (add 7 (mul an 4))))
+        (set ag (add ag 1)))
+      (if (ne ac pcnt) (then (ret -1)))
+      (ret fidx)))
+
+  ; Binds callee params for `call_node` -> `fidx`, emitting `(let __in<uid>_p <arg>)` for non-trivial args
+  ; and pushing all param bindings onto `REN_BASE`. Returns the fresh `uid`.
+  (fn bind_inline_args
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (val call_node i64) (val fidx i64) (val depth i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len wr) 2) (ge depth 0)))
+    (ret i64)
+    (body
+      (let uid (add (load st 6) 1))
+      (store st 6 uid)
+      (if (or (lt fidx 0) (ge fidx MAX_FNS) (lt call_node 0) (ge call_node node_count)) (then (ret uid)))
+      (let fb (add FNS_BASE (mul fidx 8)))
+      (let params_n (load st (add fb 2)))
+      (let pcnt (load st (add fb 5)))
+      (let fc (load ast (add 6 (mul call_node 4))))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret uid)))
+      (let cname (load ast (add 7 (mul fc 4))))
+      (if (or (lt cname 0) (ge cname node_count)) (then (ret uid)))
+      (let cres (alloc 2))
+
+      ; Phase A: evaluate & emit argument bindings in CALLER scope, staging in `TMP_ARGS_BASE`
+      (let_mut pn params_n)
+      (let_mut an (load ast (add 7 (mul cname 4))))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 16)))
+        (decreases (sub 16 i))
+        (and (lt i pcnt) (lt i 16) (ge pn 0) (lt pn node_count) (ge an 0) (lt an node_count))
+        (let pfc (load ast (add 6 (mul pn 4))))
+        (let_mut pname_n -1)
+        (if (and (ge pfc 0) (lt pfc node_count))
+          (then (set pname_n (load ast (add 7 (mul pfc 4))))))
+        (if (and (ge pname_n 0) (lt pname_n node_count))
+          (then
+            (let pspan (load ast (add 5 (mul pname_n 4))))
+            (let ps (shr_u pspan 32))
+            (let pl (band pspan MASK_U32))
+            (let ph (call hash_slice src ps pl))
+            (let tb (add TMP_ARGS_BASE (mul i 5)))
+            (store st tb ph)
+            (store st (add tb 1) pl)
+            ; Try constant evaluation first
+            (do (call eval_const src ast node_count st an 0 cres))
+            (if (ne (load cres 0) 0)
+              (then
+                (store st (add tb 2) (load cres 0))
+                (store st (add tb 3) (load cres 1))
+                (store st (add tb 4) 0))
+              (else
+                ; Check if arg is a simple non-literal variable atom (zero-copy alias!)
+                (let ab (add 4 (mul an 4)))
+                (let_mut aliased 0)
+                (if (eq (shr_u (load ast ab) 56) 3)
+                  (then
+                    (let aspan (load ast (add ab 1)))
+                    (let as_ (shr_u aspan 32))
+                    (let al (band aspan MASK_U32))
+                    (if (and (gt al 0) (ge as_ 0) (le (add as_ al) (len src))
+                             (ne (load_u8 src as_) 34)
+                             (not (call is_int_literal src as_ al)))
+                      (then
+                        (let ah (call hash_slice src as_ al))
+                        (if (and (not (and (eq al 4) (eq ah H_UNIT)))
+                                 (not (and (eq al 4) (eq ah H_TRUE)))
+                                 (not (and (eq al 5) (eq ah H_FALSE))))
+                          (then
+                            (let ridx (call lookup_ren st ah al))
+                            (if (and (ge ridx 0) (lt ridx MAX_REN))
+                              (then
+                                (let rb (add REN_BASE (mul ridx 5)))
+                                (store st (add tb 2) (load st (add rb 2)))
+                                (store st (add tb 3) (load st (add rb 3)))
+                                (store st (add tb 4) (load st (add rb 4))))
+                              (else
+                                (store st (add tb 2) 3)
+                                (store st (add tb 3) as_)
+                                (store st (add tb 4) al)))
+                            (set aliased 1)))))))
+                (if (eq aliased 0)
+                  (then
+                    (do (call w_lit out wr "(let "))
+                    (do (call w_prefixed src ps pl uid out wr))
+                    (do (call w_u8 out wr 32))
+                    (do (call emit_opt_expr src ast node_count st an (add depth 1) out wr))
+                    (do (call w_lit out wr ") "))
+                    (store st (add tb 2) 4)
+                    (store st (add tb 3) ps)
+                    (store st (add tb 4) (bor (shl pl 32) uid))))))))
+        (set pn (load ast (add 7 (mul pn 4))))
+        (set an (load ast (add 7 (mul an 4))))
+        (set i (add i 1)))
+
+      ; Phase B: commit all `i` staged param bindings onto `REN_BASE`
+      (let_mut j 0)
+      (while
+        (inv (and (ge j 0) (le j i)))
+        (decreases (sub i j))
+        (lt j i)
+        (let tb (add TMP_ARGS_BASE (mul j 5)))
+        (do (call push_ren st (load st tb) (load st (add tb 1)) (load st (add tb 2)) (load st (add tb 3)) (load st (add tb 4))))
+        (set j (add j 1)))
+      (ret uid)))
+
+  ; Inlines statement-position `call_node` (`fidx`) with target mode:
+  ;   target_kind: 0 = do, 1 = ret, 2 = let, 3 = let_mut, 4 = set
+  ;   target_node: target variable atom AST node (for kind 2..4)
+  (fn emit_inlined_stmt_call
+    (params
+      (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf)
+      (val call_node i64) (val fidx i64) (val target_kind i64) (val target_node i64)
+      (val depth i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len wr) 2) (ge depth 0)))
+    (ret unit)
+    (body
+      (if (or (lt fidx 0) (ge fidx MAX_FNS)) (then (ret unit)))
+      (let fb (add FNS_BASE (mul fidx 8)))
+      (let body_n (load st (add fb 3)))
+      (let cnodes (load st (add fb 6)))
+      (store st 7 (sub (load st 7) cnodes))
+
+      (let saved_ren (load st 5))
+      (let saved_uid (load st 11))
+      (let saved_depth (load st 13))
+      (let uid (call bind_inline_args src ast node_count st call_node fidx depth out wr))
+      (store st 11 uid)
+      (store st 13 (add saved_depth 1))
+
+      ; Emit all non-final statements, then rewrite the final `(ret expr)` into caller target
+      (let_mut sn body_n)
+      (let_mut sg 0)
+      (while
+        (inv (and (ge sg 0) (le sg node_count)))
+        (decreases (sub node_count sg))
+        (and (ge sn 0) (lt sn node_count) (lt sg node_count))
+        (let next_sn (load ast (add 7 (mul sn 4))))
+        (if (ge next_sn 0)
+          (then
+            (do (call emit_opt_stmt src ast node_count st sn (add depth 1) out wr))
+            (do (call w_u8 out wr 32)))
+          (else
+            ; Final statement is `(ret expr)`
+            (let sfc (load ast (add 6 (mul sn 4))))
+            (let_mut ret_expr -1)
+            (if (and (ge sfc 0) (lt sfc node_count))
+              (then (set ret_expr (load ast (add 7 (mul sfc 4))))))
+            (if (eq target_kind 1)
+              (then
+                (do (call w_lit out wr "(ret "))
+                (do (call emit_opt_expr src ast node_count st ret_expr (add depth 1) out wr))
+                (do (call w_u8 out wr 41)))
+              (elif (or (eq target_kind 2) (or (eq target_kind 3) (eq target_kind 4)))
+                (if (and (ge target_node 0) (lt target_node node_count))
+                  (then
+                    (let tspan (load ast (add 5 (mul target_node 4))))
+                    (let ts (shr_u tspan 32))
+                    (let tl (band tspan MASK_U32))
+                    (if (eq target_kind 2) (then (do (call w_lit out wr "(let ")))
+                      (elif (eq target_kind 3) (do (call w_lit out wr "(let_mut ")))
+                      (else (do (call w_lit out wr "(set "))))
+                    (do (call w_prefixed src ts tl saved_uid out wr))
+                    (do (call w_u8 out wr 32))
+                    (do (call emit_opt_expr src ast node_count st ret_expr (add depth 1) out wr))
+                    (do (call w_u8 out wr 41)))))
+              (else
+                ; target_kind == 0 (`do`): drop pure unit return
+                (if (and (ge ret_expr 0) (lt ret_expr node_count))
+                  (then
+                    (let rspan (load ast (add 5 (mul ret_expr 4))))
+                    (let rl (band rspan MASK_U32))
+                    (let is_unit (and (eq (shr_u (load ast (add 4 (mul ret_expr 4))) 56) 3)
+                                      (eq rl 4)
+                                      (eq (call hash_slice src (shr_u rspan 32) rl) H_UNIT)))
+                    (if (not is_unit)
+                      (then
+                        (do (call w_lit out wr "(do "))
+                        (do (call emit_opt_expr src ast node_count st ret_expr (add depth 1) out wr))
+                        (do (call w_u8 out wr 41))))))))))
+        (set sn next_sn)
+        (set sg (add sg 1)))
+
+      ; Restore caller's inline frame & register target binding in caller scope if needed
+      (store st 5 saved_ren)
+      (store st 11 saved_uid)
+      (store st 13 saved_depth)
+      (if (and (or (eq target_kind 2) (eq target_kind 3)) (ge target_node 0) (lt target_node node_count))
+        (then
+          (let tspan (load ast (add 5 (mul target_node 4))))
+          (let ts (shr_u tspan 32))
+          (let tl (band tspan MASK_U32))
+          (let th (call hash_slice src ts tl))
+          (if (gt saved_uid 0)
+            (then (do (call push_ren st th tl 4 ts (bor (shl tl 32) saved_uid))))
+            (else (do (call push_ren st th tl 3 ts tl))))))
+      (ret unit)))
+
+  ; --- Optimized statement & statement-list emitters ---
+
+  (fn emit_opt_stmt_list
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (val first_stmt i64) (val depth i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len wr) 2) (ge depth 0)))
+    (ret unit)
+    (body
+      (let saved_ren (load st 5))
+      (let_mut cur first_stmt)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count)))
+        (decreases (sub node_count g))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (if (gt g 0) (then (do (call w_u8 out wr 32))))
+        (do (call emit_opt_stmt src ast node_count st cur depth out wr))
+        (set cur (load ast (add 7 (mul cur 4))))
+        (set g (add g 1)))
+      (store st 5 saved_ren)
+      (ret unit)))
+
+  (fn emit_opt_stmt
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (val sid i64) (val depth i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len wr) 2) (ge depth 0)))
+    (ret unit)
+    (body
+      (if (or (lt sid 0) (ge sid node_count)) (then (ret unit)))
+      (if (ge depth MAX_DEPTH)
+        (then
+          (do (call w_node_raw src ast node_count sid out wr))
+          (ret unit)))
+      (let sb (add 4 (mul sid 4)))
+      (if (ne (shr_u (load ast sb) 56) 1)
+        (then
+          (do (call w_node_raw src ast node_count sid out wr))
+          (ret unit)))
+      (let fc (load ast (add sb 2)))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret unit)))
+      (let kspan (load ast (add 5 (mul fc 4))))
+      (let ks (shr_u kspan 32))
+      (let klen (band kspan MASK_U32))
+      (let kh (call hash_slice src ks klen))
+      (let a1 (load ast (add 7 (mul fc 4))))
+      (let cur_uid (load st 11))
+
+      ; Proof-only `(assert ...)` / `(inv ...)` / `(decreases ...)` -> omit (wasm_emit ignores them)
+      (if (or (and (eq klen 6) (eq kh H_ASSERT))
+              (or (and (eq klen 3) (eq kh H_INV))
+                  (and (eq klen 9) (eq kh H_DECREASES))))
+        (then (ret unit)))
+
+      ; (let x val) / (let_mut x val)
+      (if (and (or (and (eq klen 3) (eq kh H_LET)) (and (eq klen 7) (eq kh H_LET_MUT)))
+               (ge a1 0) (lt a1 node_count))
+        (then
+          (let val_n (load ast (add 7 (mul a1 4))))
+          (let nspan (load ast (add 5 (mul a1 4))))
+          (let ns (shr_u nspan 32))
+          (let nl (band nspan MASK_U32))
+          (let nh (call hash_slice src ns nl))
+          (let is_let (and (eq klen 3) (eq kh H_LET)))
+
+          ; Check SRA scalarization for non-escaping `(let v (new StructName a0 ...))`
+          (if (and is_let (eq cur_uid 0))
+            (then
+              (let sidx (call lookup_sra st nh nl))
+              (if (and (ge sidx 0) (lt sidx MAX_SRA))
+                (then
+                  (if (eq (load st (add (add SRA_BASE (mul sidx 5)) 4)) sid)
+                    (then
+                      (if (and (ge val_n 0) (lt val_n node_count))
+                        (then
+                          (let vfc (load ast (add 6 (mul val_n 4))))
+                          (let_mut sn_id -1)
+                          (if (and (ge vfc 0) (lt vfc node_count))
+                            (then (set sn_id (load ast (add 7 (mul vfc 4))))))
+                          (let_mut an -1)
+                          (if (and (ge sn_id 0) (lt sn_id node_count))
+                            (then (set an (load ast (add 7 (mul sn_id 4))))))
+                          (let_mut fi 0)
+                          (while
+                            (inv (and (ge fi 0) (le fi 8)))
+                            (decreases (sub 8 fi))
+                            (and (ge an 0) (lt an node_count) (lt fi 8))
+                            (if (gt fi 0) (then (do (call w_u8 out wr 32))))
+                            (do (call w_lit out wr "(let_mut "))
+                            (do (call w_sra_field src st sidx fi out wr))
+                            (do (call w_u8 out wr 32))
+                            (do (call emit_opt_expr src ast node_count st an (add depth 1) out wr))
+                            (do (call w_u8 out wr 41))
+                            (set an (load ast (add 7 (mul an 4))))
+                            (set fi (add fi 1)))
+                          (ret unit)))))))))
+
+          ; Check inlining `(let x (call f ...))` / `(let_mut x (call f ...))`
+          (let fidx (call find_inlineable_call src ast node_count st val_n 0))
+          (if (ge fidx 0)
+            (then
+              (do (call emit_inlined_stmt_call src ast node_count st val_n fidx (select is_let 2 3) a1 depth out wr))
+              (ret unit)))
+
+          ; Regular `(let x <opt val>)` / `(let_mut x <opt val>)`
+          (let cres (alloc 2))
+          (if is_let (then (do (call eval_const src ast node_count st val_n 0 cres))) (else (store cres 0 0)))
+          (do (call w_u8 out wr 40))
+          (do (call w_slice out wr src ks klen))
+          (do (call w_u8 out wr 32))
+          (do (call w_prefixed src ns nl cur_uid out wr))
+          (do (call w_u8 out wr 32))
+          (if (ne (load cres 0) 0)
+            (then (do (call w_const_val (load cres 0) (load cres 1) out wr)))
+            (else (do (call emit_opt_expr src ast node_count st val_n (add depth 1) out wr))))
+          (do (call w_u8 out wr 41))
+          ; Record binding in `REN_BASE`
+          (if (ne (load cres 0) 0)
+            (then (do (call push_ren st nh nl (load cres 0) (load cres 1) 0)))
+            (elif (gt cur_uid 0)
+              (do (call push_ren st nh nl 4 ns (bor (shl nl 32) cur_uid))))
+            (else (do (call push_ren st nh nl 3 ns nl))))
+          (ret unit)))
+
+      ; (set x val)
+      (if (and (eq klen 3) (eq kh H_SET) (ge a1 0) (lt a1 node_count))
+        (then
+          (let val_n (load ast (add 7 (mul a1 4))))
+          (let fidx (call find_inlineable_call src ast node_count st val_n 0))
+          (if (ge fidx 0)
+            (then
+              (do (call emit_inlined_stmt_call src ast node_count st val_n fidx 4 a1 depth out wr))
+              (ret unit)))
+          (let nspan (load ast (add 5 (mul a1 4))))
+          (let ns (shr_u nspan 32))
+          (let nl (band nspan MASK_U32))
+          (let nh (call hash_slice src ns nl))
+          (do (call w_lit out wr "(set "))
+          (let ridx (call lookup_ren st nh nl))
+          (if (and (ge ridx 0) (lt ridx MAX_REN))
+            (then
+              (let rb (add REN_BASE (mul ridx 5)))
+              (let rk (load st (add rb 2)))
+              (let rv0 (load st (add rb 3)))
+              (let rv1 (load st (add rb 4)))
+              (if (eq rk 4)
+                (then (do (call w_prefixed src rv0 (shr_u rv1 32) (band rv1 MASK_U32) out wr)))
+                (elif (eq rk 3)
+                  (do (call w_slice out wr src rv0 rv1)))
+                (else (do (call w_slice out wr src ns nl)))))
+            (else (do (call w_slice out wr src ns nl))))
+          (do (call w_u8 out wr 32))
+          (do (call emit_opt_expr src ast node_count st val_n (add depth 1) out wr))
+          (do (call w_u8 out wr 41))
+          (ret unit)))
+
+      ; (set_field target field val) -> `(set __sr<uid>_<field> val)` when SRA'd
+      (if (and (eq klen 9) (eq kh H_SET_FIELD) (ge a1 0) (lt a1 node_count))
+        (then
+          (let fld_n (load ast (add 7 (mul a1 4))))
+          (if (and (ge fld_n 0) (lt fld_n node_count))
+            (then
+              (let val_n (load ast (add 7 (mul fld_n 4))))
+              (if (and (eq cur_uid 0) (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 3))
+                (then
+                  (let vspan (load ast (add 5 (mul a1 4))))
+                  (let vl (band vspan MASK_U32))
+                  (let sidx (call lookup_sra st (call hash_slice src (shr_u vspan 32) vl) vl))
+                  (if (and (ge sidx 0) (lt sidx MAX_SRA))
+                    (then
+                      (let sid_s (load st (add (add SRA_BASE (mul sidx 5)) 2)))
+                      (let fsp (load ast (add 5 (mul fld_n 4))))
+                      (let fl2 (band fsp MASK_U32))
+                      (let fidx_s (call lookup_struct_field src st sid_s (call hash_slice src (shr_u fsp 32) fl2) fl2))
+                      (if (ge fidx_s 0)
+                        (then
+                          (do (call w_lit out wr "(set "))
+                          (do (call w_sra_field src st sidx fidx_s out wr))
+                          (do (call w_u8 out wr 32))
+                          (do (call emit_opt_expr src ast node_count st val_n (add depth 1) out wr))
+                          (do (call w_u8 out wr 41))
+                          (ret unit)))))))
+              (do (call w_lit out wr "(set_field "))
+              (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr))
+              (do (call w_u8 out wr 32))
+              (do (call w_node_raw src ast node_count fld_n out wr))
+              (do (call w_u8 out wr 32))
+              (do (call emit_opt_expr src ast node_count st val_n (add depth 1) out wr))
+              (do (call w_u8 out wr 41))
+              (ret unit)))))
+
+      ; (do expr)
+      (if (and (eq klen 2) (eq kh H_DO) (ge a1 0) (lt a1 node_count))
+        (then
+          (let fidx (call find_inlineable_call src ast node_count st a1 0))
+          (if (ge fidx 0)
+            (then
+              (do (call emit_inlined_stmt_call src ast node_count st a1 fidx 0 -1 depth out wr))
+              (ret unit)))
+          (do (call w_lit out wr "(do "))
+          (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr))
+          (do (call w_u8 out wr 41))
+          (ret unit)))
+
+      ; (ret expr)
+      (if (and (eq klen 3) (eq kh H_RET) (ge a1 0) (lt a1 node_count))
+        (then
+          (let fidx (call find_inlineable_call src ast node_count st a1 0))
+          (if (ge fidx 0)
+            (then
+              (do (call emit_inlined_stmt_call src ast node_count st a1 fidx 1 -1 depth out wr))
+              (ret unit)))
+          (do (call w_lit out wr "(ret "))
+          (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr))
+          (do (call w_u8 out wr 41))
+          (ret unit)))
+
+      ; (if cond (then ...) (elif ...)* (else ...))
+      (if (and (eq klen 2) (eq kh H_IF) (ge a1 0) (lt a1 node_count))
+        (then
+          (let cres (alloc 2))
+          (do (call eval_const src ast node_count st a1 0 cres))
+          (let br1 (load ast (add 7 (mul a1 4))))
+          ; Constant `if true` -> emit `then` body directly
+          (if (and (eq (load cres 0) 2) (ne (load cres 1) 0) (ge br1 0) (lt br1 node_count))
+            (then
+              (let b1c (load ast (add 6 (mul br1 4))))
+              (if (and (ge b1c 0) (lt b1c node_count))
+                (then (do (call emit_opt_stmt_list src ast node_count st (load ast (add 7 (mul b1c 4))) (add depth 1) out wr))))
+              (ret unit)))
+          ; Constant `if false` with simple `(else ...)` and no `elif` -> emit `else` body directly
+          (if (and (eq (load cres 0) 2) (eq (load cres 1) 0) (ge br1 0) (lt br1 node_count))
+            (then
+              (let br2 (load ast (add 7 (mul br1 4))))
+              (if (lt br2 0) (then (ret unit)))
+              (if (lt br2 node_count)
+                (then
+                  (let b2c (load ast (add 6 (mul br2 4))))
+                  (if (and (ge b2c 0) (lt b2c node_count))
+                    (then
+                      (let b2s (load ast (add 5 (mul b2c 4))))
+                      (let b2l (band b2s MASK_U32))
+                      (if (and (eq b2l 4) (eq (call hash_slice src (shr_u b2s 32) b2l) H_ELSE))
+                        (then
+                          (do (call emit_opt_stmt_list src ast node_count st (load ast (add 7 (mul b2c 4))) (add depth 1) out wr))
+                          (ret unit)))))))))
+
+          ; Single-expression helper inlining in `if` condition: `(if (call f ...))` or `(if (not (call f ...)))`
+          (let_mut cond_call a1)
+          (let_mut cond_neg 0)
+          (if (eq (shr_u (load ast (add 4 (mul a1 4))) 56) 1)
+            (then
+              (let cfc (load ast (add 6 (mul a1 4))))
+              (if (and (ge cfc 0) (lt cfc node_count))
+                (then
+                  (let csp (load ast (add 5 (mul cfc 4))))
+                  (let cl2 (band csp MASK_U32))
+                  (if (and (eq cl2 3) (eq (call hash_slice src (shr_u csp 32) cl2) H_NOT))
+                    (then
+                      (set cond_call (load ast (add 7 (mul cfc 4))))
+                      (set cond_neg 1)))))))
+          (let cfidx (call find_inlineable_call src ast node_count st cond_call 1))
+          (if (and (ge cfidx 0) (lt cfidx MAX_FNS))
+            (then
+              (let cfb (add FNS_BASE (mul cfidx 8)))
+              (let cbody (load st (add cfb 3)))
+              (store st 7 (sub (load st 7) (load st (add cfb 6))))
+              (let saved_ren (load st 5))
+              (let saved_uid (load st 11))
+              (let saved_d (load st 13))
+              (let uid (call bind_inline_args src ast node_count st cond_call cfidx depth out wr))
+              (store st 11 uid)
+              (store st 13 (add saved_d 1))
+              (let_mut rfc -1)
+              (if (and (ge cbody 0) (lt cbody node_count))
+                (then (set rfc (load ast (add 6 (mul cbody 4))))))
+              (let_mut rexpr -1)
+              (if (and (ge rfc 0) (lt rfc node_count))
+                (then (set rexpr (load ast (add 7 (mul rfc 4))))))
+              (do (call w_lit out wr "(if "))
+              (if (eq cond_neg 1) (then (do (call w_lit out wr "(not "))))
+              (do (call emit_opt_expr src ast node_count st rexpr (add depth 1) out wr))
+              (if (eq cond_neg 1) (then (do (call w_u8 out wr 41))))
+              (store st 5 saved_ren)
+              (store st 11 saved_uid)
+              (store st 13 saved_d))
+            (else
+              (do (call w_lit out wr "(if "))
+              (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr))))
+
+          ; Emit branches `(then ...)`, `(elif c ...)`, `(else ...)`
+          (let_mut br br1)
+          (let_mut bg 0)
+          (while
+            (inv (and (ge bg 0) (le bg node_count)))
+            (decreases (sub node_count bg))
+            (and (ge br 0) (lt br node_count) (lt bg node_count))
+            (let bfc (load ast (add 6 (mul br 4))))
+            (if (and (ge bfc 0) (lt bfc node_count))
+              (then
+                (let bsp (load ast (add 5 (mul bfc 4))))
+                (let bs (shr_u bsp 32))
+                (let bl (band bsp MASK_U32))
+                (let bh (call hash_slice src bs bl))
+                (let ba1 (load ast (add 7 (mul bfc 4))))
+                (do (call w_lit out wr " ("))
+                (do (call w_slice out wr src bs bl))
+                (if (and (eq bl 4) (eq bh H_ELIF) (ge ba1 0) (lt ba1 node_count))
+                  (then
+                    (do (call w_u8 out wr 32))
+                    (do (call emit_opt_expr src ast node_count st ba1 (add depth 1) out wr))
+                    (let rest_s (load ast (add 7 (mul ba1 4))))
+                    (if (ge rest_s 0)
+                      (then
+                        (do (call w_u8 out wr 32))
+                        (do (call emit_opt_stmt_list src ast node_count st rest_s (add depth 1) out wr)))))
+                  (else
+                    (if (ge ba1 0)
+                      (then
+                        (do (call w_u8 out wr 32))
+                        (do (call emit_opt_stmt_list src ast node_count st ba1 (add depth 1) out wr))))))
+                (do (call w_u8 out wr 41))))
+            (set br (load ast (add 7 (mul br 4))))
+            (set bg (add bg 1)))
+          (do (call w_u8 out wr 41))
+          (ret unit)))
+
+      ; (while (inv ...)* (decreases ...)? cond body...)
+      (if (and (eq klen 5) (eq kh H_WHILE) (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call w_lit out wr "(while "))
+          (let_mut ch a1)
+          (let_mut cg 0)
+          (while
+            (inv (and (ge cg 0) (le cg node_count)))
+            (decreases (sub node_count cg))
+            (and (ge ch 0) (lt ch node_count) (lt cg node_count))
+            (let cb (add 4 (mul ch 4)))
+            (let_mut skip 0)
+            (if (eq (shr_u (load ast cb) 56) 1)
+              (then
+                (let cfc (load ast (add cb 2)))
+                (if (and (ge cfc 0) (lt cfc node_count))
+                  (then
+                    (let csp (load ast (add 5 (mul cfc 4))))
+                    (let cl2 (band csp MASK_U32))
+                    (let chh (call hash_slice src (shr_u csp 32) cl2))
+                    (if (or (and (eq cl2 3) (eq chh H_INV)) (and (eq cl2 9) (eq chh H_DECREASES)))
+                      (then (set skip 1)))))))
+            (if (eq skip 0) (then (break)))
+            (set ch (load ast (add cb 3)))
+            (set cg (add cg 1)))
+          (if (and (ge ch 0) (lt ch node_count))
+            (then
+              (do (call emit_opt_expr src ast node_count st ch (add depth 1) out wr))
+              (let body_s (load ast (add 7 (mul ch 4))))
+              (if (ge body_s 0)
+                (then
+                  (do (call w_u8 out wr 32))
+                  (do (call emit_opt_stmt_list src ast node_count st body_s (add depth 1) out wr))))))
+          (do (call w_u8 out wr 41))
+          (ret unit)))
+
+      ; (match scrut (case pat body...) ...)
+      (if (and (eq klen 5) (eq kh H_MATCH) (ge a1 0) (lt a1 node_count))
+        (then
+          (do (call w_lit out wr "(match "))
+          (do (call emit_opt_expr src ast node_count st a1 (add depth 1) out wr))
+          (let_mut arm (load ast (add 7 (mul a1 4))))
+          (let_mut ag 0)
+          (while
+            (inv (and (ge ag 0) (le ag node_count)))
+            (decreases (sub node_count ag))
+            (and (ge arm 0) (lt arm node_count) (lt ag node_count))
+            (let afc (load ast (add 6 (mul arm 4))))
+            (if (and (ge afc 0) (lt afc node_count))
+              (then
+                (let pat (load ast (add 7 (mul afc 4))))
+                (if (and (ge pat 0) (lt pat node_count))
+                  (then
+                    (let saved_ren (load st 5))
+                    (do (call w_lit out wr " (case "))
+                    (do (call w_node_raw src ast node_count pat out wr))
+                    ; Shadow pattern binders in `REN_BASE`
+                    (let pb (add 4 (mul pat 4)))
+                    (if (eq (shr_u (load ast pb) 56) 1)
+                      (then
+                        (let vnode (load ast (add pb 2)))
+                        (if (and (ge vnode 0) (lt vnode node_count))
+                          (then
+                            (let_mut bn (load ast (add 7 (mul vnode 4))))
+                            (let_mut bg 0)
+                            (while
+                              (inv (and (ge bg 0) (le bg node_count)))
+                              (decreases (sub node_count bg))
+                              (and (ge bn 0) (lt bn node_count) (lt bg node_count))
+                              (let bsp (load ast (add 5 (mul bn 4))))
+                              (let bs (shr_u bsp 32))
+                              (let bl (band bsp MASK_U32))
+                              (let bh (call hash_slice src bs bl))
+                              (if (not (and (eq bl 1) (eq bh H__)))
+                                (then (do (call push_ren st bh bl 3 bs bl))))
+                              (set bn (load ast (add 7 (mul bn 4))))
+                              (set bg (add bg 1)))))))
+                    (let abody (load ast (add 7 (mul pat 4))))
+                    (if (ge abody 0)
+                      (then
+                        (do (call w_u8 out wr 32))
+                        (do (call emit_opt_stmt_list src ast node_count st abody (add depth 1) out wr))))
+                    (do (call w_u8 out wr 41))
+                    (store st 5 saved_ren)))))
+            (set arm (load ast (add 7 (mul arm 4))))
+            (set ag (add ag 1)))
+          (do (call w_u8 out wr 41))
+          (ret unit)))
+
+      ; (scope ...) / (arena_scope ...) / (join s1 s2)
+      (if (or (and (eq klen 5) (eq kh H_SCOPE))
+              (or (and (eq klen 11) (eq kh H_ARENA_SCOPE))
+                  (and (eq klen 4) (eq kh H_JOIN))))
+        (then
+          (do (call w_u8 out wr 40))
+          (do (call w_slice out wr src ks klen))
+          (if (ge a1 0)
+            (then
+              (do (call w_u8 out wr 32))
+              (do (call emit_opt_stmt_list src ast node_count st a1 (add depth 1) out wr))))
+          (do (call w_u8 out wr 41))
+          (ret unit)))
+
+      ; Generic statement (`store`, `store_u8`, `copy_bytes`, `break`, `continue`, ...)
+      (do (call w_u8 out wr 40))
+      (do (call w_slice out wr src ks klen))
+      (let_mut ch a1)
+      (let_mut cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count)))
+        (decreases (sub node_count cg))
+        (and (ge ch 0) (lt ch node_count) (lt cg node_count))
+        (do (call w_u8 out wr 32))
+        (do (call emit_opt_expr src ast node_count st ch (add depth 1) out wr))
+        (set ch (load ast (add 7 (mul ch 4))))
+        (set cg (add cg 1)))
+      (do (call w_u8 out wr 41))
+      (ret unit)))
+
+  ; Emits an optimized `(fn ...)` preserving `(params)`, `(eff)`, `(req)`, `(ens)`, `(ret)` verbatim
+  ; and optimizing `(body ...)`.
+  (fn emit_opt_fn
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (val fn_node i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len wr) 2)))
+    (ret unit)
+    (body
+      (if (or (lt fn_node 0) (ge fn_node node_count)) (then (ret unit)))
+      (let fc (load ast (add 6 (mul fn_node 4))))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret unit)))
+      (let name_n (load ast (add 7 (mul fc 4))))
+      (if (or (lt name_n 0) (ge name_n node_count)) (then (ret unit)))
+      (let nspan (load ast (add 5 (mul name_n 4))))
+      (let ns (shr_u nspan 32))
+      (let nl (band nspan MASK_U32))
+      (let nh (call hash_slice src ns nl))
+      (let fidx (call lookup_fn st nh nl))
+      (let_mut params_n -1)
+      (let_mut body_n -1)
+      (let_mut ceff 0)
+      (if (and (ge fidx 0) (lt fidx MAX_FNS))
+        (then
+          (let fb (add FNS_BASE (mul fidx 8)))
+          (set params_n (load st (add fb 2)))
+          (set body_n (load st (add fb 3)))
+          (set ceff (load st (add fb 4)))))
+
+      (store st 5 0)
+      (store st 7 MAX_INL_BUDGET)
+      (store st 8 ceff)
+      (store st 9 nh)
+      (store st 10 nl)
+      (store st 11 0)
+      (store st 13 0)
+      (do (call analyze_fn_locals src ast node_count params_n body_n st))
+
+      (do (call w_lit out wr "\n  (fn "))
+      (do (call w_slice out wr src ns nl))
+      (let_mut cl (load ast (add 7 (mul name_n 4))))
+      (let_mut cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count)))
+        (decreases (sub node_count cg))
+        (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+        (let cb (add 4 (mul cl 4)))
+        (let cfc (load ast (add cb 2)))
+        (let_mut is_body 0)
+        (if (and (eq (shr_u (load ast cb) 56) 1) (ge cfc 0) (lt cfc node_count))
+          (then
+            (let ksp (load ast (add 5 (mul cfc 4))))
+            (let kl (band ksp MASK_U32))
+            (if (and (eq kl 4) (eq (call hash_slice src (shr_u ksp 32) kl) H_BODY))
+              (then (set is_body 1)))))
+        (if (eq is_body 1)
+          (then
+            (do (call w_lit out wr "\n    (body\n      "))
+            (if (ge body_n 0)
+              (then (do (call emit_opt_stmt_list src ast node_count st body_n 0 out wr))))
+            (do (call w_u8 out wr 41)))
+          (else
+            (do (call w_lit out wr "\n    "))
+            (do (call w_node_raw src ast node_count cl out wr))))
+        (set cl (load ast (add cb 3)))
+        (set cg (add cg 1)))
+      (do (call w_u8 out wr 41))
+      (ret unit)))
+
+  ; Copies `out[0..used]` into an exact-sized `bytes` buffer.
+  (fn trim_out
+    (params (ref out bytes) (val used i64))
+    (eff alloc)
+    (req (and (ge used 0) (le used (len out))))
+    (ens (eq (len result) used))
+    (ret bytes)
+    (body
+      (let res (alloc_bytes used))
+      (if (gt used 0) (then (copy_bytes res 0 out 0 used)))
+      (ret res)))
+
+  ; Optimizes a parsed Terrane `(module ...)` AST into optimized canonical `.trn` source bytes.
+  (fn optimize_ir
+    (params (ref src bytes) (ref ast buf))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let slen (len src))
+      (if (or (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret src)))
+      (let node_count (load ast 1))
+      (let root_id (load ast 2))
+      (if (or (le node_count 0) (gt node_count 262144)) (then (ret src)))
+      (if (lt (len ast) (add 4 (mul node_count 4))) (then (ret src)))
+      (if (or (lt root_id 0) (ge root_id node_count)) (then (ret src)))
+      (let rb (add 4 (mul root_id 4)))
+      (if (ne (shr_u (load ast rb) 56) 1) (then (ret src)))
+      (let mfc (load ast (add rb 2)))
+      (if (or (lt mfc 0) (ge mfc node_count)) (then (ret src)))
+      (let mspan (load ast (add 5 (mul mfc 4))))
+      (let mlen (band mspan MASK_U32))
+      (if (or (ne mlen 6) (ne (call hash_slice src (shr_u mspan 32) mlen) H_MODULE)) (then (ret src)))
+      (let mod_name (load ast (add 7 (mul mfc 4))))
+      (if (or (lt mod_name 0) (ge mod_name node_count)) (then (ret src)))
+      (let first_item (load ast (add 7 (mul mod_name 4))))
+
+      (let st (alloc ST_WORDS))
+      (do (call scan_module src ast node_count first_item st))
+
+      (let_mut cap (add (mul slen 4) 131072))
+      (if (gt cap 8388608) (then (set cap 8388608)))
+      (if (lt cap 131072) (then (set cap 131072)))
+      (let out (alloc_bytes cap))
+      (let wr (alloc 2))
+      (store wr 0 0)
+      (store wr 1 0)
+
+      (do (call w_lit out wr "(module "))
+      (do (call w_node_raw src ast node_count mod_name out wr))
+
+      (let_mut cur first_item)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count)))
+        (decreases (sub node_count g))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (let cb (add 4 (mul cur 4)))
+        (let cfc (load ast (add cb 2)))
+        (let_mut is_fn 0)
+        (if (and (eq (shr_u (load ast cb) 56) 1) (ge cfc 0) (lt cfc node_count))
+          (then
+            (let ksp (load ast (add 5 (mul cfc 4))))
+            (let kl (band ksp MASK_U32))
+            (if (and (eq kl 2) (eq (call hash_slice src (shr_u ksp 32) kl) H_FN))
+              (then (set is_fn 1)))))
+        (if (eq is_fn 1)
+          (then (do (call emit_opt_fn src ast node_count st cur out wr)))
+          (else
+            (do (call w_lit out wr "\n  "))
+            (do (call w_node_raw src ast node_count cur out wr))))
+        (set cur (load ast (add cb 3)))
+        (set g (add g 1)))
+
+      (do (call w_lit out wr "\n)\n"))
+      (let used (load wr 0))
+      (if (or (ne (load wr 1) 0) (le used 0) (gt used cap))
+        (then (ret src)))
+      (ret (call trim_out out used))))
+)

@@ -23,6 +23,50 @@ pub struct SelfHostEmitOutput {
     pub emitter_wasm_bytes: usize,
 }
 
+/// Runs Terrane's self-hosted IR optimizer pass (`sexpr_lexer.wasm` → `sexpr_parser.wasm` →
+/// `ir_opt.wasm::optimize_ir`) on `source`, returning semantics-preserving optimized `.trn` source.
+pub fn optimize_ir_with_wasm(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    ir_opt_wasm: &[u8],
+    source: &str,
+) -> Result<String, RuntimeError> {
+    let run_cfg = RunConfig {
+        fuel_limit: 200_000_000,
+        ..RunConfig::default()
+    };
+    let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
+    let opt_res = run_wasm_with_bytes_and_i64s(
+        ir_opt_wasm,
+        "optimize_ir",
+        source.as_bytes(),
+        &raw.ast_words,
+        OutputKind::Bytes,
+        &run_cfg,
+    )?;
+    let opt_bytes = opt_res.output_bytes.ok_or_else(|| {
+        RuntimeError::Wasmtime("ir_opt.wasm did not return optimized source bytes".to_owned())
+    })?;
+    if opt_bytes.is_empty() {
+        return Ok(source.to_owned());
+    }
+    String::from_utf8(opt_bytes)
+        .map_err(|e| RuntimeError::Wasmtime(format!("ir_opt.wasm returned non-UTF-8 source: {e}")))
+}
+
+/// Compiles Terrane `source` into an optimized, validated `.wasm` binary using Terrane's
+/// self-hosted compiler pipeline (`sexpr_lexer` → `sexpr_parser` → `ir_opt` → `wasm_emit`).
+pub fn emit_module_optimized_with_wasm(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    ir_opt_wasm: &[u8],
+    emitter_wasm: &[u8],
+    source: &str,
+) -> Result<SelfHostEmitOutput, RuntimeError> {
+    let opt_src = optimize_ir_with_wasm(lexer_wasm, parser_wasm, ir_opt_wasm, source)?;
+    emit_module_with_wasm(lexer_wasm, parser_wasm, emitter_wasm, &opt_src)
+}
+
 /// Compiles Terrane `source` into a validated `.wasm` binary using Terrane's self-hosted
 /// WebAssembly compiler pipeline (`sexpr_lexer.wasm` → `sexpr_parser.wasm` → `wasm_emit.wasm`).
 pub fn emit_module_with_wasm(

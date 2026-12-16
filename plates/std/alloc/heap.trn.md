@@ -8,7 +8,7 @@ memory safety.
 - `MIN_CAP = 4`
 
 ## Limits
-- Wasm size: <= 4 KB
+- Wasm size: <= 5 KB
 - Overflow: checked
 
 ## Behavior

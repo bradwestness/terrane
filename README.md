@@ -58,7 +58,7 @@ cargo run -- verify
 cargo run -- plate inspect std
 cargo run -- plate verify std
 
-# Confirm bit-exact 3-stage self-hosted fixed point across all 11 compiler passes (324 KB)
+# Confirm bit-exact 3-stage self-hosted fixed point across all 12 compiler passes (415 KB)
 cargo run --release -- bootstrap --check
 
 # Export a .wit interface or generate searchable static HTML API docs
@@ -75,7 +75,7 @@ See [Getting Started](https://github.com/bradwestness/terrane/wiki/Getting-Start
 
 | Component | Role |
 | :--- | :--- |
-| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 25 stdlib modules, `1,331/1,331` Z3 proofs; `plates/compiler/` — **11 / 11** self-hosted compiler passes + `345 KB` bit-exact fixed-point seeds in `plates/compiler/.trn/bootstrap/`; `plates/cli/` — self-hosted CLI/MCP router & formatter + `28.4 KB` `cli.wasm` seed; `plates/greeter/` & `plates/examples/`). Human `.trn.md` specs and `_plate.trn.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
+| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 25 stdlib Terranes; `plates/compiler/` — **12 / 12** self-hosted compiler & optimizer passes + `415 KB` bit-exact fixed-point seeds in `plates/compiler/.trn/bootstrap/`; `plates/cli/` — self-hosted CLI/MCP router, verifier & formatter + `cli.wasm` seed; `plates/greeter/` & `plates/examples/`). Human `.trn.md` specs and `_plate.trn.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
 | [`crates/terrane`](https://github.com/bradwestness/terrane/tree/main/crates/terrane) | Single minimal safe-Rust native host kernel (`ir`, `smt`, `wasm`, `spec`, `cli` — 7 external dependencies total): Wasmtime + Cranelift sandbox & host-FS backend, Z3 solver bridge + proof cache, Executable Markdown verification harness, and thin CLI/MCP driver executing `cli.wasm` |
 
 ## Documentation
@@ -86,7 +86,7 @@ See [Getting Started](https://github.com/bradwestness/terrane/wiki/Getting-Start
 | [API Reference](https://terrane.westness.cc/api/) | Generated Rustdoc-style API documentation for all Plates and modules |
 | [Human Spec Format (`.trn.md`)](https://github.com/bradwestness/terrane/wiki/Spec-Format) | Permissions, limits, contracts, quantifiers, tables, fuzzing, Mermaid diagrams, and `_plate.trn.md` ceilings |
 | [Terrane VerifiedMark Conformance](https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification) | Implementing [VerifiedMark Core `v0.1`](https://github.com/bradwestness/verifiedmark) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) |
-| [Agentic Confidence (5 Pillars)](https://github.com/bradwestness/terrane/wiki/Agentic-Confidence) | Mechanical verification guarantees replacing code-review loops & the `11/11` self-hosted compiler |
+| [Agentic Confidence (5 Pillars)](https://github.com/bradwestness/terrane/wiki/Agentic-Confidence) | Mechanical verification guarantees replacing code-review loops & the `12/12` self-hosted compiler |
 | [Modules & Plates](https://github.com/bradwestness/terrane/wiki/Modules-and-Packages) | Standalone Plate layout, BLAKE3 Merkle pinning, capability attenuation, and tree-shaking |
 | [Standard Library & Async](https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async) | Capability-stratified `std` meta-plate, structured `scope`/`join`/`race`, and deterministic simulation |
 | [Verification & Wasm AOT](https://github.com/bradwestness/terrane/wiki/Verification-and-Wasm) | Z3 SMT encoding (`int`/`checked`/`bv64` + Array theory), runtime export guards, and Wasmtime/Cranelift |

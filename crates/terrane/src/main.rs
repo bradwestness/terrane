@@ -2,7 +2,7 @@
 //!
 //! CLI argument routing, flag validation, help/version formatting, and JSON-RPC 2.0 / MCP
 //! protocol framing all execute Terrane's embedded self-hosted `plates/cli` WebAssembly
-//! binary (`plates/cli/.trn/bootstrap/cli.wasm`), and all 11 compiler passes execute
+//! binary (`plates/cli/.trn/bootstrap/cli.wasm`), and all 12 compiler passes execute
 //! `plates/compiler/.trn/bootstrap/*.wasm`.
 
 mod cli;

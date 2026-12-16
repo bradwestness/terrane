@@ -13,11 +13,11 @@ use crate::wasm::bridge::{
 };
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::seed_override::{
-    PASS_CHECKER, PASS_DOC_EMIT, PASS_EMITTER, PASS_LEXER, PASS_ORCHESTRATOR, PASS_PARSER,
-    PASS_PLATE_LINKER, PASS_SPEC_PARSER, PASS_VCGEN, active_seed,
+    PASS_CHECKER, PASS_DOC_EMIT, PASS_EMITTER, PASS_IR_OPT, PASS_LEXER, PASS_ORCHESTRATOR,
+    PASS_PARSER, PASS_PLATE_LINKER, PASS_SPEC_PARSER, PASS_VCGEN, active_seed,
 };
 use crate::wasm::self_host_check::{SelfHostCheckOutput, check_module_with_wasm};
-use crate::wasm::self_host_emit::emit_module_with_wasm;
+use crate::wasm::self_host_emit::{emit_module_optimized_with_wasm, optimize_ir_with_wasm};
 use crate::wasm::self_host_link::{
     SelfHostPolicyResult, SelfHostTreeShakeOutput, apply_policy_ceiling_with_wasm,
     check_module_caps_with_wasm, collect_module_callees_with_wasm, detect_plate_cycle_with_wasm,
@@ -34,58 +34,13 @@ use crate::wasm::self_host_spec::{
 use std::collections::BTreeSet;
 use thiserror::Error;
 
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/sexpr_lexer.trn`.
-pub const BOOTSTRAP_LEXER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/sexpr_lexer.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/sexpr_parser.trn`.
-pub const BOOTSTRAP_PARSER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/sexpr_parser.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/ir_checker.trn`.
-pub const BOOTSTRAP_CHECKER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/ir_checker.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/smt_vcgen.trn`.
-pub const BOOTSTRAP_VCGEN_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/smt_vcgen.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/wasm_emit.trn`.
-pub const BOOTSTRAP_EMITTER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/wasm_emit.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/spec_parser.trn`.
-pub const BOOTSTRAP_SPEC_PARSER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/spec_parser.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/plate_linker.trn`.
-pub const BOOTSTRAP_PLATE_LINKER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/plate_linker.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/orchestrator.trn`.
-pub const BOOTSTRAP_ORCHESTRATOR_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/orchestrator.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/doc_emit.trn`.
-pub const BOOTSTRAP_DOC_EMIT_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/doc_emit.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/spec_values.trn`.
-pub const BOOTSTRAP_SPEC_VALUES_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/spec_values.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/spec_verify.trn`.
-pub const BOOTSTRAP_SPEC_VERIFY_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/spec_verify.wasm");
-
-/// Fixed-point bootstrap `.wasm` for `plates/cli/` (`cli/main` + `cli/argv` + `cli/mcp` + `cli/workspace` + `cli/doc`).
-pub const BOOTSTRAP_CLI_WASM: &[u8] =
-    include_bytes!("../../../../plates/cli/.trn/bootstrap/cli.wasm");
-
-/// All 11 embedded fixed-point bootstrap passes in canonical pipeline order.
-pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 11] = [
-    ("sexpr_lexer", BOOTSTRAP_LEXER_WASM),
-    ("sexpr_parser", BOOTSTRAP_PARSER_WASM),
-    ("ir_checker", BOOTSTRAP_CHECKER_WASM),
-    ("smt_vcgen", BOOTSTRAP_VCGEN_WASM),
-    ("wasm_emit", BOOTSTRAP_EMITTER_WASM),
-    ("spec_parser", BOOTSTRAP_SPEC_PARSER_WASM),
-    ("plate_linker", BOOTSTRAP_PLATE_LINKER_WASM),
-    ("orchestrator", BOOTSTRAP_ORCHESTRATOR_WASM),
-    ("doc_emit", BOOTSTRAP_DOC_EMIT_WASM),
-    ("spec_values", BOOTSTRAP_SPEC_VALUES_WASM),
-    ("spec_verify", BOOTSTRAP_SPEC_VERIFY_WASM),
-];
+pub use crate::wasm::seeds::{
+    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_CLI_WASM, BOOTSTRAP_DOC_EMIT_WASM, BOOTSTRAP_EMITTER_WASM,
+    BOOTSTRAP_IR_OPT_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_ORCHESTRATOR_WASM,
+    BOOTSTRAP_PARSER_WASM, BOOTSTRAP_PASSES, BOOTSTRAP_PLATE_LINKER_WASM,
+    BOOTSTRAP_SPEC_PARSER_WASM, BOOTSTRAP_SPEC_VALUES_WASM, BOOTSTRAP_SPEC_VERIFY_WASM,
+    BOOTSTRAP_VCGEN_WASM,
+};
 
 /// Errors encountered during self-hosted WebAssembly emission or export filtering.
 #[derive(Debug, Error)]
@@ -415,14 +370,24 @@ pub fn generate_vcs_for_module_mode(
     generate_vcs_for_source_mode(&source, mode)
 }
 
-/// Compiles `module` into a validated `.wasm` binary using Terrane's embedded self-hosted
-/// `wasm_emit.wasm` compiler, exporting every function in `module`.
+/// Optimizes Terrane IR `source` using Terrane's embedded self-hosted `ir_opt.wasm` pass.
+pub fn optimize_ir_self_hosted(source: &str) -> Result<String, RuntimeError> {
+    optimize_ir_with_wasm(
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
+        &active_seed(PASS_IR_OPT),
+        source,
+    )
+}
+
+/// Compiles `module` into an optimized, validated `.wasm` binary using Terrane's embedded
+/// self-hosted `ir_opt.wasm` → `wasm_emit.wasm` compiler, exporting every function in `module`.
 pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
     emit_wasm_with_exports(module, None)
 }
 
-/// Compiles `module` into a validated `.wasm` binary using Terrane's embedded self-hosted
-/// `wasm_emit.wasm` compiler.
+/// Compiles `module` into an optimized, validated `.wasm` binary using Terrane's embedded
+/// self-hosted `ir_opt.wasm` → `wasm_emit.wasm` compiler.
 ///
 /// When `public_exports` is `Some(allow)`, only function exports whose names appear in `allow`
 /// remain in the WebAssembly Export Section (non-function exports such as `memory` and
@@ -432,9 +397,10 @@ pub fn emit_wasm_with_exports(
     public_exports: Option<&BTreeSet<String>>,
 ) -> Result<Vec<u8>, EmitError> {
     let source = format_module(module);
-    let emitted = emit_module_with_wasm(
+    let emitted = emit_module_optimized_with_wasm(
         &active_seed(PASS_LEXER),
         &active_seed(PASS_PARSER),
+        &active_seed(PASS_IR_OPT),
         &active_seed(PASS_EMITTER),
         &source,
     )?;

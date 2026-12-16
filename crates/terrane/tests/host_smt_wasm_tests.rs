@@ -446,7 +446,7 @@ fn self_hosted_cli_wasm_run_bootstrap_check_passes_bit_exact() {
     let msg = std::str::from_utf8(msg_bytes).expect("utf8");
     assert_eq!(status, 0, "self-hosted bootstrap check failed: {msg}");
     assert!(
-        msg.contains("bootstrap check ok: all 11 passes match embedded seeds bit-for-bit"),
+        msg.contains("bootstrap check ok: all 12 passes match embedded seeds bit-for-bit"),
         "unexpected summary: {msg}"
     );
     assert!(
