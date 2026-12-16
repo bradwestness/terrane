@@ -49,6 +49,8 @@
   (const REC_SEQ_CALL i64 18)
   (const REC_SEQ_RESP i64 19)
   (const REC_EXAMPLE_HDR i64 21)
+  (const REC_ROUTE i64 34)
+  (const REC_SCENARIO_BULLET i64 38)
 
   ; Inline Lucide SVG icons
   (const ICON_BOOK bytes "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20\"/></svg>")
@@ -1507,4 +1509,944 @@
       (let used (load wr 0))
       (if (or (ne (load wr 1) 0) (or (le used 0) (gt used cap)))
         (then (ret (alloc_bytes 1))))
+      (ret (call trim_bytes out used))))
+
+  ; ---------------------------------------------------------------------------
+  ; OpenAPI 3.1.0 + JSON Schema 2020-12 emitter (`terrane openapi`)
+  ; ---------------------------------------------------------------------------
+
+  ; Writes a single byte `ch` into `out` at cursor `wr[0]`, latching `wr[1] = 1` on overflow.
+  (fn w_byte
+    (params (mut out bytes) (mut wr buf) (val ch i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (ne (load wr 1) 0) (then (ret unit)))
+      (let p (load wr 0))
+      (if (and (ge p 0) (lt p (len out)))
+        (then
+          (store_u8 out p ch)
+          (store wr 0 (add p 1)))
+        (else (store wr 1 1)))
+      (ret unit)))
+
+  ; Maps nibble `0..=15` to lowercase ASCII hex byte.
+  (fn hex_digit
+    (params (val nib i64))
+    (eff)
+    (req (and (ge nib 0) (le nib 15)))
+    (ret i64)
+    (body
+      (if (lt nib 10) (then (ret (add 48 nib))))
+      (ret (add 87 nib))))
+
+  ; Appends RFC 8259 JSON-escaped bytes from `src[s..e]` (without surrounding quotes).
+  (fn w_json_esc
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge (len wr) 2) (ge s 0) (le s e) (le e (len src))))
+    (ret unit)
+    (body
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (if (ne (load wr 1) 0) (then (ret unit)))
+        (let ch (load_u8 src i))
+        (if (eq ch 34)
+          (then (do (call w_lit out wr "\\\"")))
+          (elif (eq ch 92)
+            (do (call w_lit out wr "\\\\")))
+          (elif (eq ch 10)
+            (do (call w_lit out wr "\\n")))
+          (elif (eq ch 13)
+            (do (call w_lit out wr "\\r")))
+          (elif (eq ch 9)
+            (do (call w_lit out wr "\\t")))
+          (elif (lt ch 32)
+            (do (call w_lit out wr "\\u00"))
+            (do (call w_byte out wr (call hex_digit (div ch 16))))
+            (do (call w_byte out wr (call hex_digit (rem ch 16)))))
+          (else (do (call w_byte out wr ch))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; Writes a route path `src[s..e]` converting `:param` segments into OpenAPI `{param}` templates.
+  (fn w_openapi_path
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge (len wr) 2) (ge s 0) (le s e) (le e (len src))))
+    (ret unit)
+    (body
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (if (ne (load wr 1) 0) (then (ret unit)))
+        (let ch (load_u8 src i))
+        (if (and (eq ch 58) (or (eq i s) (eq (load_u8 src (sub i 1)) 47)))
+          (then
+            (let i0 i)
+            (do (call w_byte out wr 123))
+            (set i (add i 1))
+            (while
+              (inv (and (gt i i0) (ge i s) (le i e)))
+              (decreases (sub e i))
+              (lt i e)
+              (let pc (load_u8 src i))
+              (if (eq pc 47) (then (break)))
+              (do (call w_byte out wr pc))
+              (set i (add i 1)))
+            (do (call w_byte out wr 125)))
+          (else
+            (do (call w_byte out wr ch))
+            (set i (add i 1)))))
+      (ret unit)))
+
+  ; Writes lowercase OpenAPI HTTP method name for `spec_parser` method_id `1..=7`.
+  (fn w_http_method
+    (params (mut out bytes) (mut wr buf) (val mid i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (eq mid 1) (then (do (call w_lit out wr "get")))
+        (elif (eq mid 2) (do (call w_lit out wr "post")))
+        (elif (eq mid 3) (do (call w_lit out wr "put")))
+        (elif (eq mid 4) (do (call w_lit out wr "patch")))
+        (elif (eq mid 5) (do (call w_lit out wr "delete")))
+        (elif (eq mid 6) (do (call w_lit out wr "head")))
+        (else (do (call w_lit out wr "options"))))
+      (ret unit)))
+
+  ; Writes RFC 9110 reason phrase for HTTP status `code`.
+  (fn w_status_desc
+    (params (mut out bytes) (mut wr buf) (val code i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (eq code 200) (then (do (call w_lit out wr "OK")))
+        (elif (eq code 201) (do (call w_lit out wr "Created")))
+        (elif (eq code 202) (do (call w_lit out wr "Accepted")))
+        (elif (eq code 204) (do (call w_lit out wr "No Content")))
+        (elif (eq code 303) (do (call w_lit out wr "See Other")))
+        (elif (eq code 400) (do (call w_lit out wr "Bad Request")))
+        (elif (eq code 401) (do (call w_lit out wr "Unauthorized")))
+        (elif (eq code 402) (do (call w_lit out wr "Payment Required")))
+        (elif (eq code 403) (do (call w_lit out wr "Forbidden")))
+        (elif (eq code 404) (do (call w_lit out wr "Not Found")))
+        (elif (eq code 405) (do (call w_lit out wr "Method Not Allowed")))
+        (elif (eq code 409) (do (call w_lit out wr "Conflict")))
+        (elif (eq code 422) (do (call w_lit out wr "Unprocessable Content")))
+        (elif (eq code 500) (do (call w_lit out wr "Internal Server Error")))
+        (elif (eq code 503) (do (call w_lit out wr "Service Unavailable")))
+        (else (do (call w_lit out wr "Response"))))
+      (ret unit)))
+
+  ; Finds the 0-based export index matching handler name `src[fn_s..fn_e]`, or `-1`.
+  (fn find_export_by_name
+    (params (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val fn_s i64) (val fn_e i64))
+    (eff)
+    (req (and (ge rec_count 0) (le rec_count 8192) (ge (len spec_buf) (add SPEC_HDR (mul rec_count 6)))
+              (ge fn_s 0) (le fn_s fn_e) (le fn_e (len src))))
+    (ret i64)
+    (body
+      (let_mut ei 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count) (ge ei 0) (le ei i)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (eq (load spec_buf base) REC_EXPORT)
+          (then
+            (let es (load spec_buf (add base 1)))
+            (let ee (load spec_buf (add base 2)))
+            (if (and (ge es 0) (and (le es ee) (le ee (len src))))
+              (then
+                (if (call spans_eq src es ee fn_s fn_e)
+                  (then (ret ei)))))
+            (set ei (add ei 1))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Returns true iff export `exp_idx` declares a parameter whose name equals literal `pname`.
+  (fn has_param_named
+    (params (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val exp_idx i64) (ref pname bytes))
+    (eff)
+    (req (and (ge rec_count 0) (le rec_count 8192) (ge (len spec_buf) (add SPEC_HDR (mul rec_count 6)))))
+    (ret bool)
+    (body
+      (if (lt exp_idx 0) (then (ret false)))
+      (let plen (len pname))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_PARAM) (eq (load spec_buf (add base 1)) exp_idx))
+          (then
+            (let ps (load spec_buf (add base 2)))
+            (let pe (load spec_buf (add base 3)))
+            (if (and (ge ps 0) (and (le ps pe) (le pe (len src))))
+              (then
+                (if (call std/core/cursor::slices_eq src ps (sub pe ps) pname 0 plen)
+                  (then (ret true)))))))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Parses non-negative decimal integer from `src[s..e]` (capped at 1_000_000_000), or `-1`.
+  (fn parse_pos_int
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret i64)
+    (body
+      (if (ge s e) (then (ret -1)))
+      (let_mut acc 0)
+      (let_mut i s)
+      (let_mut saw 0)
+      (while
+        (inv (and (ge i s) (le i e) (ge acc 0) (le acc 1000000000)))
+        (decreases (sub e i))
+        (lt i e)
+        (let ch (load_u8 src i))
+        (if (and (ge ch 48) (le ch 57))
+          (then
+            (let d (sub ch 48))
+            (if (gt acc 99999999) (then (ret -1)))
+            (set acc (add (mul acc 10) d))
+            (set saw 1)
+            (set i (add i 1)))
+          (elif (eq ch 95)
+            (set i (add i 1)))
+          (else (break))))
+      (if (eq saw 0) (then (ret -1)))
+      (ret acc)))
+
+  ; Searches `Given` contracts of `exp_idx` for `len(<name>) <= <N>` and returns `N`, or `-1`.
+  (fn find_max_len_for
+    (params (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val exp_idx i64) (val ns i64) (val ne i64))
+    (eff)
+    (req (and (ge rec_count 0) (le rec_count 8192) (ge (len spec_buf) (add SPEC_HDR (mul rec_count 6)))
+              (ge ns 0) (le ns ne) (le ne (len src))))
+    (ret i64)
+    (body
+      (if (or (lt exp_idx 0) (ge ns ne)) (then (ret -1)))
+      (let nlen (sub ne ns))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_CONTRACT)
+                 (and (eq (load spec_buf (add base 1)) exp_idx) (eq (load spec_buf (add base 2)) 0)))
+          (then
+            (let cs (load spec_buf (add base 3)))
+            (let ce (load spec_buf (add base 4)))
+            (if (and (ge cs 0) (and (lt cs ce) (le ce (len src))))
+              (then
+                (let_mut k cs)
+                (while
+                  (inv (and (ge k cs) (le k ce)))
+                  (decreases (sub ce k))
+                  (le (add k 4) ce)
+                  (if (call std/core/cursor::slices_eq src k 4 "len(" 0 4)
+                    (then
+                      (let ps (add k 4))
+                      (if (and (le nlen (sub ce ps))
+                               (call spans_eq src ps (add ps nlen) ns ne))
+                        (then
+                          (let_mut q (add ps nlen))
+                          (if (and (lt q ce) (eq (load_u8 src q) 41))
+                            (then
+                              (set q (add q 1))
+                              (while
+                                (inv (and (ge q cs) (le q ce)))
+                                (decreases (sub ce q))
+                                (and (lt q ce) (eq (load_u8 src q) 32))
+                                (set q (add q 1)))
+                              (if (and (le 2 (sub ce q))
+                                       (call std/core/cursor::slices_eq src q 2 "<=" 0 2))
+                                (then
+                                  (set q (add q 2))
+                                  (while
+                                    (inv (and (ge q cs) (le q ce)))
+                                    (decreases (sub ce q))
+                                    (and (lt q ce) (eq (load_u8 src q) 32))
+                                    (set q (add q 1)))
+                                  (let v (call parse_pos_int src q ce))
+                                  (if (ge v 0) (then (ret v)))))))))))
+                  (set k (add k 1)))))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Emits concatenated `REC_DOC` lines for `target_exp` (`-1` = module, `>= 0` = export) as a
+  ; JSON-escaped string (without quotes).
+  (fn emit_doc_json_str
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val target_exp i64))
+    (eff)
+    (req (and (ge (len wr) 2) (ge rec_count 0) (le rec_count 8192) (ge (len spec_buf) (add SPEC_HDR (mul rec_count 6)))))
+    (ret unit)
+    (body
+      (let_mut first true)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_DOC) (eq (load spec_buf (add base 1)) target_exp))
+          (then
+            (let ds (load spec_buf (add base 2)))
+            (let de (load spec_buf (add base 3)))
+            (if (and (ge ds 0) (and (lt ds de) (le de (len src))))
+              (then
+                (if (not first) (then (do (call w_byte out wr 32))))
+                (do (call w_json_esc out wr src ds de))
+                (set first false)))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; Scans `REC_SCENARIO_BULLET` lines of `exp_idx` for `When <fn>('{"..."}')` JSON object example.
+  ; Stores `[json_s, json_e]` into `span_out[0..2]` and returns true if found.
+  (fn find_scenario_json_body
+    (params (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val exp_idx i64) (val fn_s i64) (val fn_e i64) (mut span_out buf))
+    (eff)
+    (req (and (ge rec_count 0) (le rec_count 8192) (ge (len spec_buf) (add SPEC_HDR (mul rec_count 6)))
+              (ge fn_s 0) (le fn_s fn_e) (le fn_e (len src)) (ge (len span_out) 2)))
+    (ret bool)
+    (body
+      (if (lt exp_idx 0) (then (ret false)))
+      (let fn_len (sub fn_e fn_s))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_SCENARIO_BULLET) (eq (load spec_buf (add base 1)) exp_idx))
+          (then
+            (let bs (load spec_buf (add base 2)))
+            (let be (load spec_buf (add base 3)))
+            (if (and (ge bs 0) (and (lt bs be) (le be (len src))))
+              (then
+                (if (and (le 5 (sub be bs)) (call std/core/cursor::slices_eq src bs 5 "When " 0 5))
+                  (then
+                    (let_mut p (add bs 5))
+                    (while
+                      (inv (and (ge p bs) (le p be)))
+                      (decreases (sub be p))
+                      (and (lt p be) (or (eq (load_u8 src p) 32) (eq (load_u8 src p) 96)))
+                      (set p (add p 1)))
+                    (if (and (le fn_len (sub be p)) (call spans_eq src p (add p fn_len) fn_s fn_e))
+                      (then
+                        (set p (add p fn_len))
+                        (if (and (le 3 (sub be p))
+                                 (and (eq (load_u8 src p) 40)
+                                      (and (eq (load_u8 src (add p 1)) 39)
+                                           (eq (load_u8 src (add p 2)) 123))))
+                          (then
+                            (let js (add p 2))
+                            (let_mut je js)
+                            (while
+                              (inv (and (ge je js) (le je be)))
+                              (decreases (sub be je))
+                              (lt je be)
+                              (if (eq (load_u8 src je) 39) (then (break)))
+                              (set je (add je 1)))
+                            (if (and (lt je be) (gt je (add js 1)) (eq (load_u8 src (sub je 1)) 125))
+                              (then
+                                (store span_out 0 js)
+                                (store span_out 1 je)
+                                (ret true)))))))))))))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Advances past one JSON value starting at `src[p..je]`, returning the end index and
+  ; storing its JSON Schema type tag (`1=string, 2=integer, 3=number, 4=boolean, 5=null, 6=array, 7=object, 0=unknown`)
+  ; in `tag_out[0]`.
+  (fn skip_json_val
+    (params (ref src bytes) (val p i64) (val je i64) (mut tag_out buf))
+    (eff)
+    (req (and (ge p 0) (le p je) (le je (len src)) (ge (len tag_out) 1)))
+    (ens (and (ge result p) (le result je)))
+    (ret i64)
+    (body
+      (store tag_out 0 0)
+      (if (ge p je) (then (ret p)))
+      (let c0 (load_u8 src p))
+      (if (eq c0 34)
+        (then
+          (store tag_out 0 1)
+          (let_mut i (add p 1))
+          (let_mut esc false)
+          (while
+            (inv (and (ge i (add p 1)) (le i je)))
+            (decreases (sub je i))
+            (lt i je)
+            (let ch (load_u8 src i))
+            (if esc
+              (then (set esc false))
+              (elif (eq ch 92) (set esc true))
+              (elif (eq ch 34) (ret (add i 1))))
+            (set i (add i 1)))
+          (ret je)))
+      (if (or (eq c0 123) (eq c0 91))
+        (then
+          (store tag_out 0 (select (eq c0 123) 7 6))
+          (let_mut depth 0)
+          (let_mut in_s false)
+          (let_mut esc false)
+          (let_mut i p)
+          (while
+            (inv (and (ge i p) (le i je) (ge depth 0) (le depth (sub i p))))
+            (decreases (sub je i))
+            (lt i je)
+            (let ch (load_u8 src i))
+            (if in_s
+              (then
+                (if esc (then (set esc false))
+                  (elif (eq ch 92) (set esc true))
+                  (elif (eq ch 34) (set in_s false))))
+              (else
+                (if (eq ch 34) (then (set in_s true))
+                  (elif (or (eq ch 123) (eq ch 91)) (set depth (add depth 1)))
+                  (elif (or (eq ch 125) (eq ch 93))
+                    (if (le depth 1) (then (ret (add i 1))))
+                    (set depth (sub depth 1))))))
+            (set i (add i 1)))
+          (ret je)))
+      (if (or (eq c0 116) (eq c0 102)) (then (store tag_out 0 4))
+        (elif (eq c0 110) (store tag_out 0 5))
+        (elif (or (eq c0 45) (and (ge c0 48) (le c0 57))) (store tag_out 0 2)))
+      (let_mut i p)
+      (while
+        (inv (and (ge i p) (le i je)))
+        (decreases (sub je i))
+        (lt i je)
+        (let ch (load_u8 src i))
+        (if (or (eq ch 44) (or (eq ch 125) (or (eq ch 93) (eq ch 32))))
+          (then (break)))
+        (if (and (eq (load tag_out 0) 2) (or (eq ch 46) (or (eq ch 101) (eq ch 69))))
+          (then (store tag_out 0 3)))
+        (set i (add i 1)))
+      (ret i)))
+
+  ; Emits a JSON Schema 2020-12 object inferred from flat JSON object literal `src[js..je]`.
+  (fn emit_inferred_json_schema
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (val js i64) (val je i64))
+    (eff alloc)
+    (req (and (ge (len wr) 2) (ge js 0) (le js je) (le je (len src))))
+    (ret unit)
+    (body
+      (let kstarts (alloc 32))
+      (let kends (alloc 32))
+      (let ktags (alloc 32))
+      (let tag_out (alloc 1))
+      (let_mut nkeys 0)
+      (let_mut i (select (lt js je) (add js 1) je))
+      (while
+        (inv (and (ge i js) (le i je) (ge nkeys 0) (le nkeys 32)))
+        (decreases (sub je i))
+        (and (lt i je) (lt nkeys 32))
+        (let ch (load_u8 src i))
+        (if (or (eq ch 32) (or (eq ch 44) (or (eq ch 9) (or (eq ch 10) (eq ch 13)))))
+          (then (set i (add i 1)) (continue)))
+        (if (eq ch 125) (then (break)))
+        (if (ne ch 34) (then (break)))
+        (let i0 i)
+        (let ks (add i 1))
+        (let_mut ke ks)
+        (while
+          (inv (and (ge ke ks) (le ke je)))
+          (decreases (sub je ke))
+          (lt ke je)
+          (if (eq (load_u8 src ke) 34) (then (break)))
+          (set ke (add ke 1)))
+        (if (ge ke je) (then (break)))
+        (set i (add ke 1))
+        (while
+          (inv (and (gt i i0) (ge i js) (le i je)))
+          (decreases (sub je i))
+          (and (lt i je) (or (eq (load_u8 src i) 32) (eq (load_u8 src i) 58)))
+          (set i (add i 1)))
+        (if (ge i je) (then (break)))
+        (let v_end (call skip_json_val src i je tag_out))
+        (if (le v_end i) (then (break)))
+        (store kstarts nkeys ks)
+        (store kends nkeys ke)
+        (store ktags nkeys (load tag_out 0))
+        (set nkeys (add nkeys 1))
+        (set i v_end))
+
+      (do (call w_lit out wr "{\"type\":\"object\""))
+      (if (gt nkeys 0)
+        (then
+          (do (call w_lit out wr ",\"properties\":{"))
+          (let_mut k 0)
+          (while
+            (inv (and (ge k 0) (le k nkeys)))
+            (decreases (sub nkeys k))
+            (lt k nkeys)
+            (if (gt k 0) (then (do (call w_byte out wr 44))))
+            (let ks (load kstarts k))
+            (let ke (load kends k))
+            (let kt (load ktags k))
+            (do (call w_byte out wr 34))
+            (if (and (ge ks 0) (and (le ks ke) (le ke (len src))))
+              (then (do (call w_json_esc out wr src ks ke))))
+            (do (call w_lit out wr "\":{\"type\":\""))
+            (if (eq kt 1) (then (do (call w_lit out wr "string")))
+              (elif (eq kt 2) (do (call w_lit out wr "integer")))
+              (elif (eq kt 3) (do (call w_lit out wr "number")))
+              (elif (eq kt 4) (do (call w_lit out wr "boolean")))
+              (elif (eq kt 5) (do (call w_lit out wr "null")))
+              (elif (eq kt 6) (do (call w_lit out wr "array")))
+              (else (do (call w_lit out wr "object"))))
+            (do (call w_lit out wr "\"}"))
+            (set k (add k 1)))
+          (do (call w_lit out wr "},\"required\":["))
+          (let_mut rk 0)
+          (while
+            (inv (and (ge rk 0) (le rk nkeys)))
+            (decreases (sub nkeys rk))
+            (lt rk nkeys)
+            (if (gt rk 0) (then (do (call w_byte out wr 44))))
+            (let ks (load kstarts rk))
+            (let ke (load kends rk))
+            (do (call w_byte out wr 34))
+            (if (and (ge ks 0) (and (le ks ke) (le ke (len src))))
+              (then (do (call w_json_esc out wr src ks ke))))
+            (do (call w_byte out wr 34))
+            (set rk (add rk 1)))
+          (do (call w_byte out wr 93))))
+      (do (call w_byte out wr 125))
+      (ret unit)))
+
+  ; Collects unique HTTP status codes from `Then status == <NNN>` scenario bullets belonging to
+  ; `When <fn>(...)` steps of `exp_idx` (ignoring sibling handler steps in multi-step scenarios).
+  (fn collect_status_codes
+    (params (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val exp_idx i64) (val fn_s i64) (val fn_e i64) (mut codes buf))
+    (eff)
+    (req (and (ge rec_count 0) (le rec_count 8192) (ge (len spec_buf) (add SPEC_HDR (mul rec_count 6)))
+              (ge fn_s 0) (le fn_s fn_e) (le fn_e (len src)) (ge (len codes) 16)))
+    (ens (and (ge result 0) (le result 16)))
+    (ret i64)
+    (body
+      (if (lt exp_idx 0) (then (ret 0)))
+      (let fn_len (sub fn_e fn_s))
+      (let_mut active_fn true)
+      (let_mut cnt 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count) (ge cnt 0) (le cnt 16)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (let base (add SPEC_HDR (mul i 6)))
+        (if (and (eq (load spec_buf base) REC_SCENARIO_BULLET) (eq (load spec_buf (add base 1)) exp_idx))
+          (then
+            (let bs (load spec_buf (add base 2)))
+            (let be (load spec_buf (add base 3)))
+            (if (and (ge bs 0) (and (lt bs be) (le be (len src))))
+              (then
+                (if (and (le 5 (sub be bs)) (call std/core/cursor::slices_eq src bs 5 "When " 0 5))
+                  (then
+                    (let_mut wp (add bs 5))
+                    (while
+                      (inv (and (ge wp bs) (le wp be)))
+                      (decreases (sub be wp))
+                      (and (lt wp be) (or (eq (load_u8 src wp) 32) (eq (load_u8 src wp) 96)))
+                      (set wp (add wp 1)))
+                    (let_mut matched false)
+                    (if (and (le fn_len (sub be wp)) (call spans_eq src wp (add wp fn_len) fn_s fn_e))
+                      (then
+                        (let after (add wp fn_len))
+                        (if (and (lt after be) (eq (load_u8 src after) 40))
+                          (then (set matched true)))))
+                    (set active_fn matched))
+                  (else
+                    (if active_fn
+                      (then
+                        (let_mut k bs)
+                        (while
+                          (inv (and (ge k bs) (le k be) (ge cnt 0) (le cnt 16)))
+                          (decreases (sub be k))
+                          (le (add k 8) be)
+                          (if (call std/core/cursor::slices_eq src k 8 "status ==" 0 8)
+                            (then
+                              (let_mut p (add k 8))
+                              (while
+                                (inv (and (ge p bs) (le p be)))
+                                (decreases (sub be p))
+                                (and (lt p be) (or (eq (load_u8 src p) 32) (eq (load_u8 src p) 61)))
+                                (set p (add p 1)))
+                              (let code (call parse_pos_int src p be))
+                              (if (and (ge code 100) (le code 599))
+                                (then
+                                  (let_mut dup false)
+                                  (let_mut j 0)
+                                  (while
+                                    (inv (and (ge j 0) (le j cnt)))
+                                    (decreases (sub cnt j))
+                                    (lt j cnt)
+                                    (if (eq (load codes j) code) (then (set dup true)))
+                                    (set j (add j 1)))
+                                  (if (and (not dup) (lt cnt 16))
+                                    (then
+                                      (store codes cnt code)
+                                      (set cnt (add cnt 1))))))
+                              (break)))
+                          (set k (add k 1)))))))))))
+        (set i (add i 1)))
+      (ret cnt)))
+
+  ; Emits OpenAPI `"parameters":[...]` if route path has `:param` segments or handler takes `query`.
+  (fn emit_op_params
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val ps i64) (val pe i64) (val exp_idx i64))
+    (eff alloc)
+    (req (and (ge (len wr) 2) (ge rec_count 0) (le rec_count 8192)
+              (ge (len spec_buf) (add SPEC_HDR (mul rec_count 6)))
+              (ge ps 0) (le ps pe) (le pe (len src))))
+    (ret unit)
+    (body
+      (let has_query (call has_param_named src spec_buf rec_count exp_idx "query"))
+      (let_mut opened false)
+      (let_mut i ps)
+      (while
+        (inv (and (ge i ps) (le i pe)))
+        (decreases (sub pe i))
+        (lt i pe)
+        (if (and (eq (load_u8 src i) 58) (or (eq i ps) (eq (load_u8 src (sub i 1)) 47)))
+          (then
+            (let ns (add i 1))
+            (let_mut ne ns)
+            (while
+              (inv (and (ge ne ns) (le ne pe)))
+              (decreases (sub pe ne))
+              (lt ne pe)
+              (if (eq (load_u8 src ne) 47) (then (break)))
+              (set ne (add ne 1)))
+            (if (lt ns ne)
+              (then
+                (if (not opened)
+                  (then (do (call w_lit out wr ",\"parameters\":[")) (set opened true))
+                  (else (do (call w_byte out wr 44))))
+                (do (call w_lit out wr "{\"name\":\""))
+                (do (call w_json_esc out wr src ns ne))
+                (do (call w_lit out wr "\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\""))
+                (let ml (call find_max_len_for src spec_buf rec_count exp_idx ns ne))
+                (if (ge ml 0)
+                  (then
+                    (do (call w_lit out wr ",\"maxLength\":"))
+                    (do (call w_u64 out wr ml))))
+                (do (call w_lit out wr "}}"))))
+            (set i ne))
+          (else (set i (add i 1)))))
+      (if has_query
+        (then
+          (if (not opened)
+            (then (do (call w_lit out wr ",\"parameters\":[")) (set opened true))
+            (else (do (call w_byte out wr 44))))
+          (do (call w_lit out wr "{\"name\":\"query\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"string\"}}"))))
+      (if opened (then (do (call w_byte out wr 93))))
+      (ret unit)))
+
+  ; Emits one OpenAPI 3.1 Operation object for route `(ps..pe, fn_s..fn_e)`.
+  (fn emit_openapi_op
+    (params (mut out bytes) (mut wr buf) (ref src bytes) (ref spec_buf buf) (val rec_count i64) (val ps i64) (val pe i64) (val fn_s i64) (val fn_e i64))
+    (eff alloc)
+    (req (and (ge (len wr) 2) (ge rec_count 0) (le rec_count 8192)
+              (ge (len spec_buf) (add SPEC_HDR (mul rec_count 6)))
+              (ge ps 0) (le ps pe) (le pe (len src))
+              (ge fn_s 0) (le fn_s fn_e) (le fn_e (len src))))
+    (ret unit)
+    (body
+      (let exp_idx (call find_export_by_name src spec_buf rec_count fn_s fn_e))
+      (do (call w_lit out wr "{\"operationId\":\""))
+      (do (call w_json_esc out wr src fn_s fn_e))
+      (do (call w_lit out wr "\",\"description\":\""))
+      (do (call emit_doc_json_str out wr src spec_buf rec_count exp_idx))
+      (do (call w_byte out wr 34))
+      (do (call emit_op_params out wr src spec_buf rec_count ps pe exp_idx))
+
+      ; Optional requestBody when handler takes `body: bytes`
+      (if (call has_param_named src spec_buf rec_count exp_idx "body")
+        (then
+          (let jspan (alloc 2))
+          (let has_ex (call find_scenario_json_body src spec_buf rec_count exp_idx fn_s fn_e jspan))
+          (do (call w_lit out wr ",\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":"))
+          (if has_ex
+            (then
+              (do (call w_lit out wr "{\"$ref\":\"#/components/schemas/"))
+              (do (call w_json_esc out wr src fn_s fn_e))
+              (do (call w_lit out wr "_request\"}")))
+            (else (do (call w_lit out wr "{\"type\":\"string\"}"))))
+          (do (call w_lit out wr "}}}"))))
+
+      ; Responses from `Then status == <NNN>` scenario assertions (defaulting to 200 OK)
+      (let codes (alloc 16))
+      (let_mut ncodes (call collect_status_codes src spec_buf rec_count exp_idx fn_s fn_e codes))
+      (if (eq ncodes 0)
+        (then
+          (store codes 0 200)
+          (set ncodes 1)))
+      (do (call w_lit out wr ",\"responses\":{"))
+      (let_mut ci 0)
+      (while
+        (inv (and (ge ci 0) (le ci ncodes)))
+        (decreases (sub ncodes ci))
+        (lt ci ncodes)
+        (if (gt ci 0) (then (do (call w_byte out wr 44))))
+        (let code (load codes ci))
+        (do (call w_byte out wr 34))
+        (if (ge code 0) (then (do (call w_u64 out wr code))))
+        (do (call w_lit out wr "\":{\"description\":\""))
+        (do (call w_status_desc out wr code))
+        (do (call w_byte out wr 34))
+        (if (ne code 204)
+          (then
+            (if (ge code 400)
+              (then (do (call w_lit out wr ",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/ErrorResponse\"}}}")))
+              (else (do (call w_lit out wr ",\"content\":{\"application/json\":{\"schema\":{\"type\":\"object\"}}}"))))))
+        (do (call w_byte out wr 125))
+        (set ci (add ci 1)))
+      (do (call w_byte out wr 125))
+
+      ; Optional `x-terrane-contracts` array from Z3-verified `Given`/`When`/`Returns` clauses
+      (let_mut c_open false)
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rec_count)))
+        (decreases (sub rec_count ri))
+        (lt ri rec_count)
+        (let base (add SPEC_HDR (mul ri 6)))
+        (if (and (eq (load spec_buf base) REC_CONTRACT)
+                 (and (eq (load spec_buf (add base 1)) exp_idx)
+                      (lt (load spec_buf (add base 2)) 2)))
+          (then
+            (let cs (load spec_buf (add base 3)))
+            (let ce (load spec_buf (add base 4)))
+            (if (and (ge cs 0) (and (lt cs ce) (le ce (len src))))
+              (then
+                (if (not c_open)
+                  (then (do (call w_lit out wr ",\"x-terrane-contracts\":[")) (set c_open true))
+                  (else (do (call w_byte out wr 44))))
+                (do (call w_byte out wr 34))
+                (do (call w_json_esc out wr src cs ce))
+                (do (call w_byte out wr 34))))))
+        (set ri (add ri 1)))
+      (if c_open (then (do (call w_byte out wr 93))))
+      (if (call has_param_named src spec_buf rec_count exp_idx "headers")
+        (then (do (call w_lit out wr ",\"x-terrane-reads-headers\":true"))))
+      (do (call w_byte out wr 125))
+      (ret unit)))
+
+  ; Emits `"x-terrane-permissions":[...]` from `spec_buf[4]` capability flags.
+  (fn emit_openapi_caps
+    (params (mut out bytes) (mut wr buf) (val cap_flags i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (do (call w_lit out wr ",\"x-terrane-permissions\":["))
+      (let has_allow (band cap_flags 1))
+      (let allow_m (band (shr_u cap_flags 1) 65535))
+      (if (and (ne has_allow 0) (eq allow_m 0))
+        (then (do (call w_lit out wr "\"pure\"")))
+        (else
+          (let_mut first 1)
+          (if (ne (band allow_m 1) 0) (then (do (call w_lit out wr "\"alloc\"")) (set first 0)))
+          (if (ne (band allow_m 2) 0) (then (if (eq first 0) (then (do (call w_byte out wr 44)))) (do (call w_lit out wr "\"io\"")) (set first 0)))
+          (if (ne (band allow_m 4) 0) (then (if (eq first 0) (then (do (call w_byte out wr 44)))) (do (call w_lit out wr "\"clock\"")) (set first 0)))
+          (if (ne (band allow_m 8) 0) (then (if (eq first 0) (then (do (call w_byte out wr 44)))) (do (call w_lit out wr "\"rng\"")) (set first 0)))
+          (if (ne (band allow_m 16) 0) (then (if (eq first 0) (then (do (call w_byte out wr 44)))) (do (call w_lit out wr "\"async\"")) (set first 0)))
+          (if (ne (band allow_m 32) 0) (then (if (eq first 0) (then (do (call w_byte out wr 44)))) (do (call w_lit out wr "\"fs\"")) (set first 0)))
+          (if (ne (band allow_m 64) 0) (then (if (eq first 0) (then (do (call w_byte out wr 44)))) (do (call w_lit out wr "\"http\"")) (set first 0)))
+          (if (ne (band allow_m 128) 0) (then (if (eq first 0) (then (do (call w_byte out wr 44)))) (do (call w_lit out wr "\"db\"")) (set first 0)))
+          (if (ne (band allow_m 256) 0) (then (if (eq first 0) (then (do (call w_byte out wr 44)))) (do (call w_lit out wr "\"net\"")) (set first 0)))))
+      (do (call w_byte out wr 93))
+      (ret unit)))
+
+  ; Emits an OpenAPI 3.1.0 + JSON Schema 2020-12 JSON document from `(spec_src, spec_buf)`.
+  ; Returns empty bytes if `spec_buf` is invalid or declares zero `## Routes`.
+  (fn emit_openapi_json
+    (params (ref spec_src bytes) (ref spec_buf buf))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (lt (len spec_buf) SPEC_HDR) (then (ret (alloc_bytes 0))))
+      (if (ne (load spec_buf 0) 0) (then (ret (alloc_bytes 0))))
+      (let ns_s (load spec_buf 2))
+      (let ns_e (load spec_buf 3))
+      (if (or (lt ns_s 0) (or (ge ns_s ns_e) (gt ns_e (len spec_src)))) (then (ret (alloc_bytes 0))))
+      (let rec_count (load spec_buf 8))
+      (if (or (lt rec_count 0) (gt rec_count 8192)) (then (ret (alloc_bytes 0))))
+      (if (gt (add SPEC_HDR (mul rec_count 6)) (len spec_buf)) (then (ret (alloc_bytes 0))))
+      (let slen (len spec_src))
+      (if (gt slen 1048576) (then (ret (alloc_bytes 0))))
+
+      ; Collect route record indices (up to 128 routes)
+      (let r_idxs (alloc 128))
+      (let_mut nroutes 0)
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rec_count) (ge nroutes 0) (le nroutes 128)))
+        (decreases (sub rec_count ri))
+        (lt ri rec_count)
+        (let base (add SPEC_HDR (mul ri 6)))
+        (if (and (eq (load spec_buf base) REC_ROUTE) (lt nroutes 128))
+          (then
+            (store r_idxs nroutes ri)
+            (set nroutes (add nroutes 1))))
+        (set ri (add ri 1)))
+      (if (eq nroutes 0) (then (ret (alloc_bytes 0))))
+
+      (let cap (add (mul slen 16) 65536))
+      (let out (alloc_bytes cap))
+      (let wr (alloc 2))
+      (store wr 0 0)
+      (store wr 1 0)
+
+      ; OpenAPI 3.1.0 header + info
+      (do (call w_lit out wr "{\"openapi\":\"3.1.0\",\"jsonSchemaDialect\":\"https://spec.openapis.org/oas/3.1/dialect/base\",\"info\":{\"title\":\""))
+      (do (call w_json_esc out wr spec_src ns_s ns_e))
+      (do (call w_lit out wr "\",\"version\":\"0.1.0\",\"description\":\""))
+      (do (call emit_doc_json_str out wr spec_src spec_buf rec_count -1))
+      (do (call w_byte out wr 34))
+      (do (call emit_openapi_caps out wr (load spec_buf 4)))
+
+      ; Optional `x-terrane-limits`
+      (let lim_w (load spec_buf 5))
+      (let lim_a (load spec_buf 6))
+      (let lim_f (load spec_buf 7))
+      (if (or (ge lim_w 0) (or (ge lim_a 0) (ge lim_f 0)))
+        (then
+          (do (call w_lit out wr ",\"x-terrane-limits\":{"))
+          (let_mut lf 1)
+          (if (ge lim_w 0) (then (do (call w_lit out wr "\"max_wasm_bytes\":")) (do (call w_u64 out wr lim_w)) (set lf 0)))
+          (if (ge lim_a 0) (then (if (eq lf 0) (then (do (call w_byte out wr 44)))) (do (call w_lit out wr "\"max_arena_bytes\":")) (do (call w_u64 out wr lim_a)) (set lf 0)))
+          (if (ge lim_f 0) (then (if (eq lf 0) (then (do (call w_byte out wr 44)))) (do (call w_lit out wr "\"max_fuel\":")) (do (call w_u64 out wr lim_f))))
+          (do (call w_byte out wr 125))))
+      (do (call w_lit out wr "},\"paths\":{"))
+
+      ; Group routes by path so multiple methods on the same path share one Path Item object
+      (let done (alloc 128))
+      (let_mut zi 0)
+      (while
+        (inv (and (ge zi 0) (le zi nroutes)))
+        (decreases (sub nroutes zi))
+        (lt zi nroutes)
+        (store done zi 0)
+        (set zi (add zi 1)))
+
+      (let_mut first_path true)
+      (let_mut pi 0)
+      (while
+        (inv (and (ge pi 0) (le pi nroutes)))
+        (decreases (sub nroutes pi))
+        (lt pi nroutes)
+        (if (eq (load done pi) 0)
+          (then
+            (let rrec (load r_idxs pi))
+            (if (and (ge rrec 0) (lt rrec rec_count))
+              (then
+                (let rbase (add SPEC_HDR (mul rrec 6)))
+                (let ps (load spec_buf (add rbase 2)))
+                (let pe (load spec_buf (add rbase 3)))
+                (if (and (ge ps 0) (and (lt ps pe) (le pe slen)))
+                  (then
+                    (if (not first_path) (then (do (call w_byte out wr 44))))
+                    (set first_path false)
+                    (do (call w_byte out wr 34))
+                    (do (call w_openapi_path out wr spec_src ps pe))
+                    (do (call w_lit out wr "\":{"))
+                    (let_mut first_m true)
+                    (let_mut pj pi)
+                    (while
+                      (inv (and (ge pj pi) (le pj nroutes)))
+                      (decreases (sub nroutes pj))
+                      (lt pj nroutes)
+                      (if (eq (load done pj) 0)
+                        (then
+                          (let rrec2 (load r_idxs pj))
+                          (if (and (ge rrec2 0) (lt rrec2 rec_count))
+                            (then
+                              (let rb2 (add SPEC_HDR (mul rrec2 6)))
+                              (let ps2 (load spec_buf (add rb2 2)))
+                              (let pe2 (load spec_buf (add rb2 3)))
+                              (let fn_s (load spec_buf (add rb2 4)))
+                              (let fn_e (load spec_buf (add rb2 5)))
+                              (if (and (ge ps2 0) (and (lt ps2 pe2) (le pe2 slen))
+                                       (and (ge fn_s 0) (and (lt fn_s fn_e) (le fn_e slen))))
+                                (then
+                                  (if (call spans_eq spec_src ps pe ps2 pe2)
+                                    (then
+                                      (store done pj 1)
+                                      (if (not first_m) (then (do (call w_byte out wr 44))))
+                                      (set first_m false)
+                                      (do (call w_byte out wr 34))
+                                      (do (call w_http_method out wr (load spec_buf (add rb2 1))))
+                                      (do (call w_lit out wr "\":"))
+                                      (do (call emit_openapi_op out wr spec_src spec_buf rec_count ps2 pe2 fn_s fn_e))))))))))
+                      (set pj (add pj 1)))
+                    (do (call w_byte out wr 125))))))))
+        (set pi (add pi 1)))
+
+      ; Components -> JSON Schema 2020-12 definitions (`ErrorResponse` + inferred `<handler>_request` schemas)
+      (do (call w_lit out wr "},\"components\":{\"schemas\":{\"ErrorResponse\":{\"type\":\"object\",\"properties\":{\"error\":{\"type\":\"string\"}},\"required\":[\"error\"]}"))
+      (let jspan (alloc 2))
+      (let seen_sch (alloc 128))
+      (let_mut nsch 0)
+      (let_mut si 0)
+      (while
+        (inv (and (ge si 0) (le si nroutes) (ge nsch 0) (le nsch 128)))
+        (decreases (sub nroutes si))
+        (lt si nroutes)
+        (let rrec (load r_idxs si))
+        (if (and (ge rrec 0) (lt rrec rec_count))
+          (then
+            (let rb (add SPEC_HDR (mul rrec 6)))
+            (let fn_s (load spec_buf (add rb 4)))
+            (let fn_e (load spec_buf (add rb 5)))
+            (if (and (ge fn_s 0) (and (lt fn_s fn_e) (le fn_e slen)))
+              (then
+                (let exp_idx (call find_export_by_name spec_src spec_buf rec_count fn_s fn_e))
+                (let_mut dup_s false)
+                (let_mut sj 0)
+                (while
+                  (inv (and (ge sj 0) (le sj nsch)))
+                  (decreases (sub nsch sj))
+                  (lt sj nsch)
+                  (if (eq (load seen_sch sj) exp_idx) (then (set dup_s true)))
+                  (set sj (add sj 1)))
+                (if (and (not dup_s) (ge exp_idx 0) (call has_param_named spec_src spec_buf rec_count exp_idx "body"))
+                  (then
+                    (if (call find_scenario_json_body spec_src spec_buf rec_count exp_idx fn_s fn_e jspan)
+                      (then
+                        (let js (load jspan 0))
+                        (let je (load jspan 1))
+                        (if (and (ge js 0) (and (lt js je) (le je slen)))
+                          (then
+                            (if (lt nsch 128)
+                              (then
+                                (store seen_sch nsch exp_idx)
+                                (set nsch (add nsch 1))))
+                            (do (call w_lit out wr ",\""))
+                            (do (call w_json_esc out wr spec_src fn_s fn_e))
+                            (do (call w_lit out wr "_request\":"))
+                            (do (call emit_inferred_json_schema out wr spec_src js je))))))))))))
+        (set si (add si 1)))
+      (do (call w_lit out wr "}}}"))
+
+      (let used (load wr 0))
+      (if (or (ne (load wr 1) 0) (or (le used 0) (gt used cap)))
+        (then (ret (alloc_bytes 0))))
       (ret (call trim_bytes out used)))))

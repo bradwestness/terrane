@@ -13,6 +13,7 @@ use cli::cli_bridge::{CliOutcome, Command, parse_cli_argv};
 use cli::init_cmd::{cmd_init, cmd_std_list};
 use cli::lint_cmd::cmd_lint;
 use cli::mcp;
+use cli::openapi_cmd::cmd_openapi;
 use cli::plate_cmd::{cmd_build_plate, cmd_emit_linked, cmd_plate, cmd_run_linked, cmd_run_plate};
 use cli::self_host_cmd::{
     cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse, cmd_prove_self_hosted,
@@ -197,6 +198,7 @@ fn dispatch_workspace_command(command: Command) -> Result<()> {
             profile,
             json,
         } => cmd_lint(&paths, profile, json),
+        Command::OpenApi { target, out } => cmd_openapi(target.as_deref(), out.as_deref()),
         _ => unreachable!("handled by dispatch_command"),
     }
 }
