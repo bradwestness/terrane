@@ -2,6 +2,11 @@
 
 Bounded backpressured async channel/stream primitives (`open`, `send`, `recv`, `close`, `buffered`, `is_closed`, `is_drained`, `send_with_backpressure`, `pipe_n`) backed by deterministic `SimChan` (`env.chan.*`) and WASI Preview 3 `stream<list<u8>>` semantics.
 
+## Limits
+- Wasm size: <= 4 KB
+- Memory: <= 64 KB
+- Fuel: <= 20,000
+
 ## Behavior
 
 ### `open(cap: int) -> int`

@@ -1,0 +1,133 @@
+; Latest-value broadcast channel (`WatchChannel`, `WatchReceiver`) with monotonic versioning.
+(module std/async/watch
+  (const MAX_VERSION i64 1000000000000)
+
+  (struct WatchChannel
+    (field value i64)
+    (field version i64)
+    (field closed bool))
+
+  (struct WatchReceiver
+    (field last_seen i64))
+
+  (fn watch_new
+    (params (val initial i64))
+    (eff alloc)
+    (ens (and (eq (get result value) initial) (eq (get result version) 1) (eq (get result closed) false)))
+    (ret WatchChannel)
+    (body
+      (ret (new WatchChannel initial 1 false))))
+
+  (fn watch_subscribe
+    (params (ref ch WatchChannel))
+    (eff alloc)
+    (req (ge (get ch version) 0))
+    (ens (eq (get result last_seen) 0))
+    (ret WatchReceiver)
+    (body
+      (ret (new WatchReceiver 0))))
+
+  (fn watch_subscribe_current
+    (params (ref ch WatchChannel))
+    (eff alloc)
+    (req (ge (get ch version) 0))
+    (ens (eq (get result last_seen) (get ch version)))
+    (ret WatchReceiver)
+    (body
+      (ret (new WatchReceiver (get ch version)))))
+
+  (fn watch_send
+    (params (mut ch WatchChannel) (val next_val i64))
+    (eff)
+    (req (ge (get ch version) 0))
+    (ens (ge (get ch version) 0))
+    (ret bool)
+    (body
+      (if (or (get ch closed) (ge (get ch version) MAX_VERSION))
+        (then (ret false)))
+      (set_field ch value next_val)
+      (set_field ch version (add (get ch version) 1))
+      (ret true)))
+
+  (fn watch_send_if_modified
+    (params (mut ch WatchChannel) (val next_val i64))
+    (eff)
+    (req (ge (get ch version) 0))
+    (ens (ge (get ch version) 0))
+    (ret bool)
+    (body
+      (if (or (get ch closed) (eq (get ch value) next_val) (ge (get ch version) MAX_VERSION))
+        (then (ret false)))
+      (set_field ch value next_val)
+      (set_field ch version (add (get ch version) 1))
+      (ret true)))
+
+  (fn watch_close
+    (params (mut ch WatchChannel))
+    (eff)
+    (req (ge (get ch version) 0))
+    (ens (and (eq (get ch closed) true) (ge (get ch version) 0)))
+    (ret unit)
+    (body
+      (set_field ch closed true)
+      (ret unit)))
+
+  (fn watch_has_changed
+    (params (ref ch WatchChannel) (ref rx WatchReceiver))
+    (eff)
+    (req (and (ge (get ch version) 0) (ge (get rx last_seen) 0)))
+    (ret bool)
+    (body
+      (ret (ne (get ch version) (get rx last_seen)))))
+
+  (fn watch_borrow
+    (params (ref ch WatchChannel) (mut rx WatchReceiver))
+    (eff)
+    (req (and (ge (get ch version) 0) (ge (get rx last_seen) 0)))
+    (ens (and (eq result (get ch value)) (eq (get rx last_seen) (get ch version))))
+    (ret i64)
+    (body
+      (set_field rx last_seen (get ch version))
+      (ret (get ch value))))
+
+  (fn watch_wait_changed
+    (params (ref ch WatchChannel) (ref rx WatchReceiver) (val max_polls i64) (val wait_ms i64))
+    (eff async)
+    (req (and (ge (get ch version) 0) (ge (get rx last_seen) 0)
+              (ge max_polls 1) (le max_polls 16) (ge wait_ms 0) (le wait_ms 10000)))
+    (ret bool)
+    (body
+      (if (ne (get ch version) (get rx last_seen)) (then (ret true)))
+      (let_mut p 1)
+      (while
+        (inv (and (ge p 1) (le p max_polls)))
+        (decreases (sub max_polls p))
+        (and (lt p max_polls) (not (get ch closed)))
+        (do (host async.sleep_ms wait_ms))
+        (if (ne (get ch version) (get rx last_seen)) (then (ret true)))
+        (set p (add p 1)))
+      (ret (ne (get ch version) (get rx last_seen)))))
+
+  (fn watch_demo
+    (params (val updates i64))
+    (eff alloc)
+    (req (and (ge updates 0) (le updates 64)))
+    (ret i64)
+    (body
+      (let_mut ch (call watch_new 100))
+      (let_mut rx (call watch_subscribe ch))
+      (let _init (call watch_borrow ch rx))
+      ; Sending duplicate value should not bump version
+      (if (call watch_send_if_modified ch 100) (then (ret -1)))
+      (let_mut i 1)
+      (while
+        (inv (and (ge i 1) (le i (add updates 1)) (ge (get ch version) 0) (ge (get rx last_seen) 0)))
+        (decreases (sub (add updates 1) i))
+        (le i updates)
+        (let _ok (call watch_send ch (add 100 i)))
+        (set i (add i 1)))
+      (do (call watch_close ch))
+      ; Closed channel rejects further sends
+      (if (call watch_send ch 999) (then (ret -1)))
+      (ret (call watch_borrow ch rx))))
+)

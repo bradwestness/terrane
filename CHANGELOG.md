@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Verified `std/async` Concurrency & Synchronization Bundle (`36` `std` modules total, `+222` Z3 `- Overflow: checked` proofs, `+140` scenarios):**
+  - `plates/std/async/watch.trn.md` (`37 / 37` Z3 proofs, `24` scenarios, `1,542 B` Wasm): latest-value broadcast channel (`WatchChannel` / `WatchReceiver`) with monotonic versioning, `watch_send_if_modified` deduplication, and cooperative `async.sleep_ms` polling.
+  - `plates/std/async/oneshot.trn.md` (`21 / 21` Z3 proofs, `23` scenarios, `1,163 B` Wasm): single-use request/reply channel (`Oneshot`) with Z3-proved at-most-once state transitions (`Pending → Sent → Received` / `Closed`).
+  - `plates/std/async/once.trn.md` (`6 / 6` Z3 proofs, `23` scenarios, `504 B` Wasm): write-once lazy initialization cell (`OnceCellI64`) with Z3-proved permanent immutability after first set.
+  - `plates/std/async/ring_buf.trn.md` (`55 / 55` Z3 proofs, `24` scenarios, `3,357 B` Wasm): fixed-capacity zero-reallocation SPSC ring buffer (`SpscRingI64`) with explicit backpressure, half-close draining, and cooperative backoff.
+  - `plates/std/async/semaphore.trn.md` (`35 / 35` Z3 proofs, `23` scenarios, `1,393 B` Wasm): cooperative async counting `Semaphore` with Z3-proved permit conservation (`0 <= available <= max_permits`).
+  - `plates/std/async/mutex.trn.md` (`68 / 68` Z3 proofs, `23` scenarios, `2,638 B` Wasm): cooperative `AsyncMutexI64` and `AsyncRwLockI64` guards with Z3-proved readers-writer mutual exclusion (`writer_owner == 0 or readers == 0`) and compile-time lock-held preconditions on `mutex_get_locked` / `mutex_set_locked` / `rwlock_read_val` / `rwlock_write_val` (verified to reject unlocked access via Z3 in `plate_tests.rs`).
 - **Verified `std` Data Structures Bundle (`30` `std` modules total, `+1,043` Z3 proofs, `+131` scenarios):**
   - `plates/std/core/sort.trn.md` (`std/core/sort`, pure `0 B` arena, `- Overflow: checked`, `71 / 71` Z3 proofs, `52` scenarios, `1,132 B` Wasm): zero-allocation in-place $O(N \log N)$ heapsort (`sort_i64`), $O(\log N)$ `lower_bound` & `binary_search`, and Z3-proved `is_sorted`.
   - `plates/std/alloc/bitset.trn.md` (`std/alloc/bitset`, `- Overflow: bv64`, `96 / 96` Z3 proofs, `30` scenarios, `3,118 B` Wasm): 64-bit word-packed `BitSet` with branchless SWAR `popcount64`, `bitset_next_set`, and in-place `bitset_union_in_place` / `bitset_intersect_in_place`.

@@ -1,0 +1,116 @@
+; Cooperative async counting Semaphore with Z3-proved permit conservation.
+(module std/async/semaphore
+  (const MAX_PERMITS i64 65536)
+
+  (struct Semaphore
+    (field available i64)
+    (field max_permits i64)
+    (field closed bool))
+
+  (fn sem_new
+    (params (val permits i64))
+    (eff alloc)
+    (req (and (ge permits 1) (le permits MAX_PERMITS)))
+    (ens (and (eq (get result available) permits)
+              (eq (get result max_permits) permits)
+              (eq (get result closed) false)
+              (ge (get result max_permits) 1) (le (get result max_permits) MAX_PERMITS)
+              (ge (get result available) 0) (le (get result available) (get result max_permits))))
+    (ret Semaphore)
+    (body
+      (ret (new Semaphore permits permits false))))
+
+  (fn sem_available
+    (params (ref s Semaphore))
+    (eff)
+    (req (and (ge (get s max_permits) 1) (le (get s max_permits) MAX_PERMITS)
+              (ge (get s available) 0) (le (get s available) (get s max_permits))))
+    (ens (and (ge result 0) (le result (get s max_permits))))
+    (ret i64)
+    (body
+      (ret (get s available))))
+
+  (fn sem_close
+    (params (mut s Semaphore))
+    (eff)
+    (req (and (ge (get s max_permits) 1) (le (get s max_permits) MAX_PERMITS)
+              (ge (get s available) 0) (le (get s available) (get s max_permits))))
+    (ens (and (eq (get s closed) true)
+              (ge (get s max_permits) 1) (le (get s max_permits) MAX_PERMITS)
+              (ge (get s available) 0) (le (get s available) (get s max_permits))))
+    (ret unit)
+    (body
+      (set_field s closed true)
+      (ret unit)))
+
+  (fn sem_try_acquire
+    (params (mut s Semaphore) (val count i64))
+    (eff)
+    (req (and (ge count 1) (le count MAX_PERMITS)
+              (ge (get s max_permits) 1) (le (get s max_permits) MAX_PERMITS)
+              (ge (get s available) 0) (le (get s available) (get s max_permits))))
+    (ens (and (ge (get s max_permits) 1) (le (get s max_permits) MAX_PERMITS)
+              (ge (get s available) 0) (le (get s available) (get s max_permits))))
+    (ret bool)
+    (body
+      (if (or (get s closed) (lt (get s available) count)) (then (ret false)))
+      (set_field s available (sub (get s available) count))
+      (ret true)))
+
+  (fn sem_acquire_with_backoff
+    (params (mut s Semaphore) (val count i64) (val max_retries i64) (val wait_ms i64))
+    (eff async)
+    (req (and (ge count 1) (le count MAX_PERMITS)
+              (ge max_retries 1) (le max_retries 16) (ge wait_ms 0) (le wait_ms 10000)
+              (ge (get s max_permits) 1) (le (get s max_permits) MAX_PERMITS)
+              (ge (get s available) 0) (le (get s available) (get s max_permits))))
+    (ens (and (ge (get s max_permits) 1) (le (get s max_permits) MAX_PERMITS)
+              (ge (get s available) 0) (le (get s available) (get s max_permits))))
+    (ret bool)
+    (body
+      (if (call sem_try_acquire s count) (then (ret true)))
+      (let_mut a 1)
+      (while
+        (inv (and (ge a 1) (le a max_retries)
+                  (ge (get s max_permits) 1) (le (get s max_permits) MAX_PERMITS)
+                  (ge (get s available) 0) (le (get s available) (get s max_permits))))
+        (decreases (sub max_retries a))
+        (and (lt a max_retries) (not (get s closed)))
+        (do (host async.sleep_ms wait_ms))
+        (if (call sem_try_acquire s count) (then (ret true)))
+        (set a (add a 1)))
+      (ret false)))
+
+  (fn sem_release
+    (params (mut s Semaphore) (val count i64))
+    (eff)
+    (req (and (ge count 0) (le count MAX_PERMITS)
+              (ge (get s max_permits) 1) (le (get s max_permits) MAX_PERMITS)
+              (ge (get s available) 0) (le (get s available) (get s max_permits))))
+    (ens (and (ge result 0) (le result (get s max_permits))
+              (ge (get s max_permits) 1) (le (get s max_permits) MAX_PERMITS)
+              (ge (get s available) 0) (le (get s available) (get s max_permits))))
+    (ret i64)
+    (body
+      (let cap (get s max_permits))
+      (let room (sub cap (get s available)))
+      (let add_n (select (gt count room) room count))
+      (let next (add (get s available) add_n))
+      (set_field s available next)
+      (ret next)))
+
+  (fn sem_demo
+    (params (val max_p i64) (val req_a i64) (val req_b i64))
+    (eff alloc)
+    (req (and (ge max_p 1) (le max_p 64) (ge req_a 1) (le req_a max_p) (ge req_b 1) (le req_b max_p)))
+    (ens (and (ge result 0) (le result max_p)))
+    (ret i64)
+    (body
+      (let_mut s (call sem_new max_p))
+      (let ok_a (call sem_try_acquire s req_a))
+      (if (not ok_a) (then (ret 0)))
+      (let _ok_b (call sem_try_acquire s req_b))
+      (let avail (call sem_release s req_a))
+      (if (gt avail max_p) (then (ret max_p)))
+      (ret avail)))
+)
