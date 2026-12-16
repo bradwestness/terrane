@@ -2,7 +2,6 @@
 
 use crate::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
-use clap::Subcommand;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fs;
@@ -18,31 +17,16 @@ use terrane_wasm::{
     precompile_aot, run_wasm,
 };
 
-#[derive(Subcommand)]
 pub(crate) enum PlateAction {
-    /// Inspect a plate or meta-plate, listing bundled sub-plates, member modules, capability ceiling, and BLAKE3 Merkle root.
     Inspect {
-        /// Plate namespace (e.g., `std`, `std/core`, `std/alloc`).
         name: String,
-        /// Root directory containing standalone plates (default: `plates`).
-        #[arg(long, alias = "specs-dir", default_value = "plates")]
         plates_dir: PathBuf,
-        /// Emit structured JSON summary.
-        #[arg(long)]
         json: bool,
     },
-    /// Verify every module and policy ceiling inside a plate (and all bundled sub-plates).
     Verify {
-        /// Plate namespace (e.g., `std`, `std/core`, `std/alloc`).
         name: String,
-        /// Root directory containing standalone plates (default: `plates`).
-        #[arg(long, alias = "specs-dir", default_value = "plates")]
         plates_dir: PathBuf,
-        /// Path or command name for the Z3 solver binary.
-        #[arg(long, default_value = "z3")]
         z3: String,
-        /// Emit structured JSON output.
-        #[arg(long)]
         json: bool,
     },
 }

@@ -32,25 +32,46 @@ fn unique_temp_dir(label: &str) -> PathBuf {
 fn cli_zero_flag_run_and_build_in_multi_plate_workspace() {
     let root = repo_root();
 
-    let out = Command::new(terrane_bin())
+    // Workspace has two executable Plates (`cli` and `greeter`), so ambiguous zero-arg `terrane run`
+    // cleanly prompts the user to pick one, while named Plates run with zero flags.
+    let ambig = Command::new(terrane_bin())
         .current_dir(&root)
         .args(["run"])
         .output()
-        .expect("run zero-arg");
+        .expect("run ambiguous multi-plate");
+    assert!(!ambig.status.success());
+    let ambig_err = String::from_utf8_lossy(&ambig.stderr);
     assert!(
-        out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
+        ambig_err.contains("cli") && ambig_err.contains("greeter"),
+        "expected ambiguity message naming cli and greeter, got: {ambig_err}"
     );
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "Hello, Terrane!\n");
 
-    let out_arg = Command::new(terrane_bin())
+    let out_cli = Command::new(terrane_bin())
         .current_dir(&root)
-        .args(["run", "--", "Alice"])
+        .args(["run", "cli", "--", "--version"])
         .output()
-        .expect("run zero-plate with arg");
-    assert!(out_arg.status.success());
-    assert_eq!(String::from_utf8_lossy(&out_arg.stdout), "Hello, Alice!\n");
+        .expect("run cli executable plate");
+    assert!(
+        out_cli.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_cli.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out_cli.stdout), "terrane 0.1.0\n");
+
+    let out_default = Command::new(terrane_bin())
+        .current_dir(&root)
+        .args(["run", "greeter"])
+        .output()
+        .expect("run greeter default");
+    assert!(
+        out_default.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_default.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out_default.stdout),
+        "Hello, Terrane!\n"
+    );
 
     let out_named = Command::new(terrane_bin())
         .current_dir(&root)

@@ -1,0 +1,390 @@
+; Self-hosted JSON-RPC 2.0 & MCP compiler-oracle protocol engine.
+; Built on `std/core/cursor`, `std/alloc/str_buf`, and `std/alloc/str_map`.
+(module cli/mcp/proto
+  ; Action tags
+  (const ACT_IGNORE i64 0)
+  (const ACT_RESPOND i64 1)
+  (const ACT_DISPATCH i64 2)
+
+  ; Tool IDs (1..=8)
+  (const TOOL_GRAPH_PUT i64 1)
+  (const TOOL_GRAPH_SNAPSHOT i64 2)
+  (const TOOL_CHECK i64 3)
+  (const TOOL_PROVE i64 4)
+  (const TOOL_PROVE_FN i64 5)
+  (const TOOL_VERIFY_SPEC i64 6)
+  (const TOOL_VERIFY_FILE i64 7)
+  (const TOOL_RUN i64 8)
+
+  (const TOOLS_CATALOG_JSON bytes "{\"tools\":[{\"name\":\"terrane_graph_put\",\"description\":\"Upsert a Terrane (module ...) or single (fn ...) node into the BLAKE3 semantic graph.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"}},\"required\":[\"source\"]}},{\"name\":\"terrane_graph_snapshot\",\"description\":\"Inspect the current content-addressed semantic graph DAG and BLAKE3 hashes.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"terrane_check\",\"description\":\"Run static type, ownership, region, capability checks and report typed holes.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"terrane_prove\",\"description\":\"Verify all req/ens/assert/div/bounds contracts with Z3 (optionally in checked overflow or bv64 mode) and return JSON counterexamples.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"z3\":{\"type\":\"string\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]}}}},{\"name\":\"terrane_prove_fn\",\"description\":\"Read a .trn file from disk and Z3-prove a single function (or subset of functions) using the BLAKE3 proof cache.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"function\":{\"type\":\"string\"},\"functions\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"z3\":{\"type\":\"string\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]},\"no_cache\":{\"type\":\"boolean\"}},\"required\":[\"path\"]}},{\"name\":\"terrane_verify_spec\",\"description\":\"Verify the active semantic graph against a human-authored .trn.md boundary (capabilities, Z3 contracts, Wasm/fuel/arena budgets, and scenarios).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"string\"},\"z3\":{\"type\":\"string\"},\"seed\":{\"type\":\"integer\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]}},\"required\":[\"spec\"]}},{\"name\":\"terrane_verify_file\",\"description\":\"Verify a .trn.md spec file on disk (auto-resolving .trn/<stem>.trn and Plate dependencies) and return structured JSON results.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec_path\":{\"type\":\"string\"},\"module_path\":{\"type\":\"string\"},\"z3\":{\"type\":\"string\"},\"seed\":{\"type\":\"integer\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]}},\"required\":[\"spec_path\"]}},{\"name\":\"terrane_run\",\"description\":\"Compile the active graph to Wasm and run an export deterministically in Wasmtime with fuel & arena profiling.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"function\":{\"type\":\"string\"},\"args\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"seed\":{\"type\":\"integer\"},\"fuel_limit\":{\"type\":\"integer\"}},\"required\":[\"function\"]}}]}")
+
+  ; Copies `src[s..s+l]` into a fresh `bytes` buffer.
+  (fn slice_copy
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff alloc)
+    (req (and (ge s 0) (ge l 0) (le l 1048576) (le s (len src)) (le l (sub (len src) s))))
+    (ens (eq (len result) l))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes l))
+      (if (gt l 0)
+        (then (copy_bytes out 0 src s l)))
+      (ret out)))
+
+  ; Advances past a JSON string starting at `pos` (`src[pos] == '"'`), returning the index right
+  ; after the closing quote, or -1 if malformed/unterminated.
+  (fn json_skip_string
+    (params (ref src bytes) (val pos i64) (val end i64))
+    (eff)
+    (req (and (ge pos 0) (le pos end) (le end (len src))))
+    (ens (or (eq result -1) (and (gt result pos) (le result end))))
+    (ret i64)
+    (body
+      (if (or (ge pos end) (ne (load_u8 src pos) 34))
+        (then (ret -1)))
+      (let_mut i (add pos 1))
+      (while
+        (inv (and (ge i (add pos 1)) (le i end)))
+        (decreases (sub end i))
+        (lt i end)
+        (let c (load_u8 src i))
+        (if (eq c 34)
+          (then (ret (add i 1))))
+        (if (eq c 92)
+          (then
+            (if (ge (add i 1) end) (then (ret -1)))
+            (set i (add i 2)))
+          (else
+            (if (lt c 32) (then (ret -1)))
+            (set i (add i 1)))))
+      (ret -1)))
+
+  ; Advances past any single JSON value starting at `pos` within `[pos, end)`.
+  ; Returns the exclusive end offset of the value, or -1 if malformed.
+  (fn json_skip_value
+    (params (ref src bytes) (val pos_in i64) (val end i64))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in end) (le end (len src))))
+    (ens (or (eq result -1) (and (gt result pos_in) (le result end))))
+    (ret i64)
+    (body
+      (let pos (call std/core/cursor::trim_start src pos_in end))
+      (if (ge pos end) (then (ret -1)))
+      (let c0 (load_u8 src pos))
+      ; String
+      (if (eq c0 34)
+        (then (ret (call json_skip_string src pos end))))
+      ; Object or Array (balanced scan with quote awareness)
+      (if (or (eq c0 123) (eq c0 91))
+        (then
+          (let_mut depth 1)
+          (let_mut i (add pos 1))
+          (while
+            (inv (and (ge i (add pos 1)) (le i end) (ge depth 0) (le depth (sub i pos))))
+            (decreases (sub end i))
+            (and (lt i end) (gt depth 0))
+            (let c (load_u8 src i))
+            (if (eq c 34)
+              (then
+                (let next_i (call json_skip_string src i end))
+                (if (lt next_i 0) (then (ret -1)))
+                (set i next_i))
+              (else
+                (if (or (eq c 123) (eq c 91))
+                  (then (set depth (add depth 1)))
+                  (else
+                    (if (or (eq c 125) (eq c 93))
+                      (then (set depth (sub depth 1))))))
+                (set i (add i 1)))))
+          (if (ne depth 0) (then (ret -1)))
+          (ret i)))
+      ; Primitive (number / true / false / null)
+      (let_mut j pos)
+      (while
+        (inv (and (ge j pos) (le j end)))
+        (decreases (sub end j))
+        (lt j end)
+        (let c (load_u8 src j))
+        (if (or (eq c 44) (eq c 125) (eq c 93) (eq c 32) (eq c 9) (eq c 10) (eq c 13))
+          (then (break)))
+        (set j (add j 1)))
+      (if (eq j pos) (then (ret -1)))
+      (ret j)))
+
+  ; Scans top-level fields of a JSON object `src[obj_start..obj_end)` looking for a single
+  ; field `key` (unquoted ASCII). Writes `(val_start, val_end)` into `out_span[0..2]` and
+  ; returns `1` if found, `0` if valid object without `key`, or `-1` if malformed JSON.
+  (fn json_obj_find
+    (params (ref src bytes) (val obj_start i64) (val obj_end i64) (ref key bytes) (mut out_span buf))
+    (eff)
+    (req (and (ge obj_start 0) (le obj_start obj_end) (le obj_end (len src)) (ge (len out_span) 2)))
+    (ens (and (ge result -1) (le result 1)))
+    (ret i64)
+    (body
+      (let p0 (call std/core/cursor::trim_start src obj_start obj_end))
+      (if (or (ge p0 obj_end) (ne (load_u8 src p0) 123))
+        (then (ret -1)))
+      (let_mut pos (call std/core/cursor::trim_start src (add p0 1) obj_end))
+      (if (ge pos obj_end) (then (ret -1)))
+      (if (eq (load_u8 src pos) 125)
+        (then
+          (let tail (call std/core/cursor::trim_start src (add pos 1) obj_end))
+          (if (ne tail obj_end) (then (ret -1)))
+          (ret 0)))
+      (let_mut found 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge pos obj_start) (le pos obj_end) (ge g 0) (le g 4096) (ge found 0) (le found 1)))
+        (decreases (sub 4096 g))
+        (and (lt pos obj_end) (lt g 4096))
+        (let ks pos)
+        (let ke (call json_skip_string src ks obj_end))
+        (if (lt ke 0) (then (ret -1)))
+        (let after_k (call std/core/cursor::trim_start src ke obj_end))
+        (if (or (ge after_k obj_end) (ne (load_u8 src after_k) 58))
+          (then (ret -1)))
+        (let vs (call std/core/cursor::trim_start src (add after_k 1) obj_end))
+        (let ve (call json_skip_value src vs obj_end))
+        (if (lt ve 0) (then (ret -1)))
+        ; Compare unquoted key bytes (`ks+1 .. ke-1`) with `key`
+        (let inner_len (sub (sub ke ks) 2))
+        (if (and (ge inner_len 0) (call std/core/cursor::slices_eq src (add ks 1) inner_len key 0 (len key)))
+          (then
+            (store out_span 0 vs)
+            (store out_span 1 ve)
+            (set found 1)))
+        (let after_v (call std/core/cursor::trim_start src ve obj_end))
+        (if (ge after_v obj_end) (then (ret -1)))
+        (let sep (load_u8 src after_v))
+        (if (eq sep 125)
+          (then
+            (let tail (call std/core/cursor::trim_start src (add after_v 1) obj_end))
+            (if (ne tail obj_end) (then (ret -1)))
+            (ret found)))
+        (if (ne sep 44) (then (ret -1)))
+        (set pos (call std/core/cursor::trim_start src (add after_v 1) obj_end))
+        (set g (add g 1)))
+      (ret -1)))
+
+  ; Emits a JSON-RPC 2.0 error response prefixed with `ACT_RESPOND`.
+  (fn make_rpc_error
+    (params (ref id_src bytes) (val id_s i64) (val id_l i64) (val code i64) (ref msg_a bytes) (ref msg_src bytes) (val ms i64) (val ml i64) (ref msg_b bytes))
+    (eff alloc)
+    (req (and (ge id_s 0) (ge id_l 0) (le id_l 256) (le id_s (len id_src)) (le id_l (sub (len id_src) id_s)) (le (len msg_a) 256) (le (len msg_b) 256) (ge ms 0) (ge ml 0) (le ml 256) (le ms (len msg_src)) (le ml (sub (len msg_src) ms))))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let mb (call std/alloc/str_buf::str_buf_new 128))
+      (let _m1 (call std/alloc/str_buf::str_buf_push_bytes mb msg_a))
+      (if (gt ml 0)
+        (then (let _m2 (call std/alloc/str_buf::str_buf_push_slice mb msg_src ms ml))))
+      (let _m3 (call std/alloc/str_buf::str_buf_push_bytes mb msg_b))
+      (let msg (call std/alloc/str_buf::str_buf_finish mb))
+
+      (let sb (call std/alloc/str_buf::str_buf_new 256))
+      (let _0 (call std/alloc/str_buf::str_buf_push_u8 sb ACT_RESPOND))
+      (let _1 (call std/alloc/str_buf::str_buf_push_bytes sb "{\"jsonrpc\":\"2.0\",\"id\":"))
+      (if (gt id_l 0)
+        (then (let _2 (call std/alloc/str_buf::str_buf_push_slice sb id_src id_s id_l)))
+        (else (let _2n (call std/alloc/str_buf::str_buf_push_bytes sb "null"))))
+      (let _3 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"error\":{\"code\":"))
+      (let _4 (call std/alloc/str_buf::str_buf_push_i64 sb code))
+      (let _5 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"message\":"))
+      (let _6 (call std/alloc/str_buf::str_buf_push_json_str sb msg))
+      (let _7 (call std/alloc/str_buf::str_buf_push_bytes sb "}}"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; Builds the 8-tool MCP dispatch lookup map (`tool_name -> tool_id`).
+  (fn build_tool_map
+    (params)
+    (eff alloc)
+    (ens (and (gt (get result cap) 0) (ge (len (get result offs)) (get result cap)) (ge (len (get result lens)) (get result cap)) (ge (len (get result hashes)) (get result cap)) (ge (len (get result vals)) (get result cap)) (ge (len (get result states)) (get result cap))))
+    (ret Dep_std_alloc_str_map__StrMapI64)
+    (body
+      (let m (call std/alloc/str_map::str_map_new 16))
+      (let _1 (call std/alloc/str_map::str_map_insert m "terrane_graph_put" TOOL_GRAPH_PUT))
+      (let _2 (call std/alloc/str_map::str_map_insert m "terrane_graph_snapshot" TOOL_GRAPH_SNAPSHOT))
+      (let _3 (call std/alloc/str_map::str_map_insert m "terrane_check" TOOL_CHECK))
+      (let _4 (call std/alloc/str_map::str_map_insert m "terrane_prove" TOOL_PROVE))
+      (let _5 (call std/alloc/str_map::str_map_insert m "terrane_prove_fn" TOOL_PROVE_FN))
+      (let _6 (call std/alloc/str_map::str_map_insert m "terrane_verify_spec" TOOL_VERIFY_SPEC))
+      (let _7 (call std/alloc/str_map::str_map_insert m "terrane_verify_file" TOOL_VERIFY_FILE))
+      (let _8 (call std/alloc/str_map::str_map_insert m "terrane_run" TOOL_RUN))
+      (ret m)))
+
+  ; Routes one JSON-RPC 2.0 request line into `ACT_IGNORE`, `ACT_RESPOND`, or `ACT_DISPATCH`.
+  (fn mcp_route_line
+    (params (ref line bytes) (ref version bytes))
+    (eff alloc)
+    (req (and (le (len line) 1048576) (le (len version) 64)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len line))
+      (let span (alloc 2))
+      (let id_st (call json_obj_find line 0 n "id" span))
+      (if (lt id_st 0)
+        (then (ret (call make_rpc_error line 0 0 -32700 "invalid JSON-RPC request" line 0 0 ""))))
+      ; Notification (no `id`, or `"id": null` when treated as absent — check absence first)
+      (if (eq id_st 0)
+        (then
+          (let ign (alloc_bytes 1))
+          (store_u8 ign 0 ACT_IGNORE)
+          (ret ign)))
+
+      (let id_s (load span 0))
+      (let id_e (load span 1))
+      (if (or (lt id_s 0) (lt id_e id_s) (gt id_e n) (gt (sub id_e id_s) 256))
+        (then (ret (call make_rpc_error line 0 0 -32700 "invalid JSON-RPC request" line 0 0 ""))))
+      (let id_l (sub id_e id_s))
+      ; JSON-RPC notifications with `"id": null` are also ignored to match `req.id?` semantics
+      (if (call std/core/cursor::slices_eq line id_s id_l "null" 0 4)
+        (then
+          (let ign2 (alloc_bytes 1))
+          (store_u8 ign2 0 ACT_IGNORE)
+          (ret ign2)))
+
+      (let m_st (call json_obj_find line 0 n "method" span))
+      (if (le m_st 0)
+        (then (ret (call make_rpc_error line id_s id_l -32700 "invalid JSON-RPC request" line 0 0 ""))))
+      (let ms (load span 0))
+      (let me (load span 1))
+      (if (or (lt ms 0) (gt ms n) (lt me ms) (gt me n) (lt (sub me ms) 2) (ne (load_u8 line ms) 34) (ne (load_u8 line (sub me 1)) 34))
+        (then (ret (call make_rpc_error line id_s id_l -32700 "invalid JSON-RPC request" line 0 0 ""))))
+      (let m_inner_s (add ms 1))
+      (let m_inner_l (sub (sub me ms) 2))
+
+      ; 1. "initialize"
+      (if (call std/core/cursor::slices_eq line m_inner_s m_inner_l "initialize" 0 10)
+        (then
+          (let sb (call std/alloc/str_buf::str_buf_new 256))
+          (let _0 (call std/alloc/str_buf::str_buf_push_u8 sb ACT_RESPOND))
+          (let _1 (call std/alloc/str_buf::str_buf_push_bytes sb "{\"jsonrpc\":\"2.0\",\"id\":"))
+          (let _2 (call std/alloc/str_buf::str_buf_push_slice sb line id_s id_l))
+          (let _3 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"terrane-oracle\",\"version\":"))
+          (let _4 (call std/alloc/str_buf::str_buf_push_json_str sb version))
+          (let _5 (call std/alloc/str_buf::str_buf_push_bytes sb "}}}"))
+          (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+      ; 2. "tools/list"
+      (if (call std/core/cursor::slices_eq line m_inner_s m_inner_l "tools/list" 0 10)
+        (then
+          (let sb (call std/alloc/str_buf::str_buf_new 2048))
+          (let _0 (call std/alloc/str_buf::str_buf_push_u8 sb ACT_RESPOND))
+          (let _1 (call std/alloc/str_buf::str_buf_push_bytes sb "{\"jsonrpc\":\"2.0\",\"id\":"))
+          (let _2 (call std/alloc/str_buf::str_buf_push_slice sb line id_s id_l))
+          (let _3 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"result\":"))
+          (let _4 (call std/alloc/str_buf::str_buf_push_bytes sb TOOLS_CATALOG_JSON))
+          (let _5 (call std/alloc/str_buf::str_buf_push_u8 sb 125))
+          (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+      ; 3. "tools/call"
+      (if (call std/core/cursor::slices_eq line m_inner_s m_inner_l "tools/call" 0 10)
+        (then
+          (let p_st (call json_obj_find line 0 n "params" span))
+          (if (le p_st 0)
+            (then (ret (call make_rpc_error line id_s id_l -32602 "tools/call missing 'name'" line 0 0 ""))))
+          (let ps (load span 0))
+          (let pe (load span 1))
+          (if (or (lt ps 0) (lt pe ps) (gt pe n))
+            (then (ret (call make_rpc_error line id_s id_l -32602 "tools/call missing 'name'" line 0 0 ""))))
+
+          (let nm_st (call json_obj_find line ps pe "name" span))
+          (if (le nm_st 0)
+            (then (ret (call make_rpc_error line id_s id_l -32602 "tools/call missing 'name'" line 0 0 ""))))
+          (let ns (load span 0))
+          (let ne (load span 1))
+          (if (or (lt ns 0) (gt ns pe) (lt ne ns) (gt ne pe) (lt (sub ne ns) 2) (ne (load_u8 line ns) 34) (ne (load_u8 line (sub ne 1)) 34))
+            (then (ret (call make_rpc_error line id_s id_l -32602 "tools/call missing 'name'" line 0 0 ""))))
+          (let t_s (add ns 1))
+          (let t_l (sub (sub ne ns) 2))
+          (if (gt t_l 128)
+            (then (ret (call make_rpc_error line id_s id_l -32602 "unknown tool" line 0 0 ""))))
+
+          (let_mut args_s 0)
+          (let_mut args_l 0)
+          (let_mut use_empty_args 1)
+          (let arg_st (call json_obj_find line ps pe "arguments" span))
+          (if (eq arg_st 1)
+            (then
+              (let as0 (load span 0))
+              (let ae0 (load span 1))
+              (if (or (lt as0 0) (lt ae0 as0) (gt ae0 pe))
+                (then (ret (call make_rpc_error line id_s id_l -32602 "tools/call 'arguments' must be an object" line 0 0 ""))))
+              (let al0 (sub ae0 as0))
+              (if (not (call std/core/cursor::slices_eq line as0 al0 "null" 0 4))
+                (then
+                  (if (or (lt al0 2) (ne (load_u8 line as0) 123))
+                    (then (ret (call make_rpc_error line id_s id_l -32602 "tools/call 'arguments' must be an object" line 0 0 ""))))
+                  (set args_s as0)
+                  (set args_l al0)
+                  (set use_empty_args 0)))))
+
+          (let tmap (call build_tool_map))
+          (let tname (call slice_copy line t_s t_l))
+          (let tid (call std/alloc/str_map::str_map_get_or tmap tname 0))
+          (if (eq tid 0)
+            (then (ret (call make_rpc_error line id_s id_l -32602 "unknown tool '" line t_s t_l "'"))))
+
+          ; Emit `[ACT_DISPATCH, tid, id_len_u32le, id_raw, args_len_u32le, args_raw]`
+          (let out (call std/alloc/str_buf::str_buf_new 256))
+          (let _d0 (call std/alloc/str_buf::str_buf_push_u8 out ACT_DISPATCH))
+          (let _d1 (call std/alloc/str_buf::str_buf_push_u8 out tid))
+          (let _d2 (call std/alloc/str_buf::str_buf_push_u32_le out id_l))
+          (let _d3 (call std/alloc/str_buf::str_buf_push_slice out line id_s id_l))
+          (if (eq use_empty_args 1)
+            (then
+              (let _d4 (call std/alloc/str_buf::str_buf_push_u32_le out 2))
+              (let _d5 (call std/alloc/str_buf::str_buf_push_bytes out "{}")))
+            (else
+              (let _d4b (call std/alloc/str_buf::str_buf_push_u32_le out args_l))
+              (let _d5b (call std/alloc/str_buf::str_buf_push_slice out line args_s args_l))))
+          (ret (call std/alloc/str_buf::str_buf_finish out))))
+
+      ; 4. Unknown method (-32601)
+      (let err_l (select (le m_inner_l 200) m_inner_l 200))
+      (ret (call make_rpc_error line id_s id_l -32601 "unknown method '" line m_inner_s err_l "'"))))
+
+  ; Wraps a tool result payload into a complete JSON-RPC 2.0 MCP response envelope.
+  (fn mcp_wrap_tool_result
+    (params (ref id_raw bytes) (ref payload_text bytes) (val is_error bool))
+    (eff alloc)
+    (req (and (le (len id_raw) 256) (le (len payload_text) 1048576)))
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 256))
+      (let _1 (call std/alloc/str_buf::str_buf_push_bytes sb "{\"jsonrpc\":\"2.0\",\"id\":"))
+      (if (gt (len id_raw) 0)
+        (then (let _2 (call std/alloc/str_buf::str_buf_push_bytes sb id_raw)))
+        (else (let _2n (call std/alloc/str_buf::str_buf_push_bytes sb "null"))))
+      (let _3 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":"))
+      (if is_error
+        (then
+          (let eb (call std/alloc/str_buf::str_buf_new 128))
+          (let _e1 (call std/alloc/str_buf::str_buf_push_bytes eb "{\"error\":"))
+          (let _e2 (call std/alloc/str_buf::str_buf_push_json_str eb payload_text))
+          (let _e3 (call std/alloc/str_buf::str_buf_push_u8 eb 125))
+          (let err_json (call std/alloc/str_buf::str_buf_finish eb))
+          (if (le (len err_json) 1048576)
+            (then (let _4e (call std/alloc/str_buf::str_buf_push_json_str sb err_json)))
+            (else (let _4f (call std/alloc/str_buf::str_buf_push_bytes sb "\"error payload too large\"")))))
+        (else
+          (let _4o (call std/alloc/str_buf::str_buf_push_json_str sb payload_text))))
+      (if is_error
+        (then (let _5e (call std/alloc/str_buf::str_buf_push_bytes sb "}],\"isError\":true}}")))
+        (else (let _5o (call std/alloc/str_buf::str_buf_push_bytes sb "}],\"isError\":false}}"))))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; Convenience export returning only the action byte (`0` = ignore, `1` = respond, `2` = dispatch).
+  (fn mcp_route_status
+    (params (ref line bytes) (ref version bytes))
+    (eff alloc)
+    (req (and (le (len line) 1048576) (le (len version) 64)))
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body
+      (let res (call mcp_route_line line version))
+      (let st (load_u8 res 0))
+      (if (gt st 2) (then (ret 1)))
+      (ret st))))
