@@ -159,15 +159,15 @@ fn async_hedged_fetch_verifies_clock_cancellation_and_determinism() {
 #[test]
 fn trn_md_specs_verify_matching_examples() {
     for (spec_file, example_file) in [
-        ("ring_math.trn.md", "ring_math.trn"),
-        ("arena_sum.trn.md", "arena_sum.trn"),
-        ("hello_world.trn.md", "hello_world.trn"),
-        ("geometry.trn.md", "geometry.trn"),
-        ("std_demo.trn.md", "std_demo.trn"),
-        ("telemetry_sim.trn.md", "telemetry_sim.trn"),
-        ("order_fsm.trn.md", "order_fsm.trn"),
-        ("retry_broker.trn.md", "retry_broker.trn"),
-        ("async_hedged_fetch.trn.md", "async_hedged_fetch.trn"),
+        ("ring_math.trn.v.md", "ring_math.trn"),
+        ("arena_sum.trn.v.md", "arena_sum.trn"),
+        ("hello_world.trn.v.md", "hello_world.trn"),
+        ("geometry.trn.v.md", "geometry.trn"),
+        ("std_demo.trn.v.md", "std_demo.trn"),
+        ("telemetry_sim.trn.v.md", "telemetry_sim.trn"),
+        ("order_fsm.trn.v.md", "order_fsm.trn"),
+        ("retry_broker.trn.v.md", "retry_broker.trn"),
+        ("async_hedged_fetch.trn.v.md", "async_hedged_fetch.trn"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()

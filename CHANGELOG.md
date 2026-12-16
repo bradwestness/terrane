@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Adopted VerifiedMark `*.trn.v.md` Specification Suffix:** Migrated all 133 Terrane specifications and Plate manifests (`*.trn.v.md`, `_plate.trn.v.md`), vendored `tests/conformance/verifiedmark/` fixtures (`*.v.md` / `*.wasm.v.md`), self-hosted `plates/cli/` & `plates/compiler/` passes (with fresh bit-exact `Stage 2 == Stage 3` compiler and `cli.wasm` seeds), Stage-0 Rust host kernel, `terrane lint` (`*.v.md`), docs, and playground site to the canonical VerifiedMark `*.v.md` / `*.<ext>.v.md` convention.
+
 ### Added
 - **Self-Hosted IR Optimizer Pass (`compiler/ir_opt`) & `wasm_emit` Codegen Optimizations (`12 / 12` Fixed-Point Passes):**
   - Added self-hosted pass #12, `plates/compiler/ir_opt` (`1,012 / 1,012` Z3 proofs, `52` scenarios, `29,733 B` Wasm; `12 / 12` bit-exact `Stage 2 == Stage 3` seeds at `415,883 B`), running between Z3 proof verification and `compiler/wasm_emit`: 64-bit wrapping constant folding & `(const ...)` / immutable-`let` propagation with lexical shadow tracking, algebraic identities & power-of-two multiply strength reduction (`(mul x 2^k) -> (shl x k)`), constant control-flow folding, call-count- and loop-aware hygienic bottom-up pure leaf helper inlining (up to depth 3, including single-expression `if`-condition inlining), and scalar replacement of small non-escaping local value structs (`<= 8` fields, eliminating linear-memory allocation while preserving escaping structs and `(req ...)` export guards).

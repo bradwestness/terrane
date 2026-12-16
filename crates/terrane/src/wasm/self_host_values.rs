@@ -1,5 +1,5 @@
 //! Host bridge for Terrane's self-hosted `compiler/bootstrap/spec_values.wasm` pass
-//! (`.trn.md` table/list splitting, typed value TLV parsing, property oracle evaluation,
+//! (`.trn.v.md` table/list splitting, typed value TLV parsing, property oracle evaluation,
 //! and deterministic xorshift64* range sampling).
 
 use crate::wasm::bridge::{OutputKind, run_wasm_with_raw_bufs};
@@ -84,7 +84,7 @@ pub fn parse_int_val_self_hosted(raw: &str) -> Result<Option<i64>, RuntimeError>
     Ok((words[0] != 0).then_some(words[1]))
 }
 
-/// Parses a `.trn.md` typed scenario value into a TLV byte stream via `spec_values.wasm::parse_value_tlv`.
+/// Parses a `.trn.v.md` typed scenario value into a TLV byte stream via `spec_values.wasm::parse_value_tlv`.
 pub fn parse_value_tlv_self_hosted(raw: &str) -> Result<Result<Vec<u8>, String>, RuntimeError> {
     call_framed("parse_value_tlv", &[], &[raw.as_bytes()], &[])
 }
@@ -143,7 +143,7 @@ pub fn sample_range_self_hosted(
     .ok_or_else(|| RuntimeError::Wasmtime("spec_values::sample_range returned no buf".to_owned()))
 }
 
-/// Classified `.trn.md` contract bullet returned by `spec_values.wasm::parse_contract_bullet`.
+/// Classified `.trn.v.md` contract bullet returned by `spec_values.wasm::parse_contract_bullet`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelfHostContractDirective {
     /// `Given` / `Requires` precondition expression text.
@@ -194,7 +194,7 @@ pub enum SelfHostSmBullet {
     Rejected(String),
 }
 
-/// Classifies a `.trn.md` contract bullet via `spec_values.wasm::parse_contract_bullet`.
+/// Classifies a `.trn.v.md` contract bullet via `spec_values.wasm::parse_contract_bullet`.
 pub fn parse_contract_bullet_self_hosted(
     bullet: &str,
 ) -> Result<Result<SelfHostContractDirective, String>, RuntimeError> {

@@ -1,7 +1,7 @@
 //! Terrane **Plates** — capability-bounded packages and recursive meta-package bundles
-//! (`_plate.trn.md`) with deterministic BLAKE3 Merkle roots.
+//! (`_plate.trn.v.md`) with deterministic BLAKE3 Merkle roots.
 //!
-//! Plate discovery, recursive `## Includes` cycle detection, ancestor `_plate.trn.md`
+//! Plate discovery, recursive `## Includes` cycle detection, ancestor `_plate.trn.v.md`
 //! policy ceiling composition, capability enforcement, executable `## Entrypoint` resolution,
 //! and canonical `terrane-plate-v1` BLAKE3 Merkle hashing are all executed inside Terrane's
 //! self-hosted `plates/cli/.trn/bootstrap/cli.wasm` (`cli/plate/resolver`, bridged by
@@ -21,15 +21,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Convention filename for a plate or meta-plate manifest inside a plate directory.
-pub const PLATE_FILENAME: &str = "_plate.trn.md";
+pub const PLATE_FILENAME: &str = "_plate.trn.v.md";
 
 /// Hidden subdirectory inside each standalone plate holding its verified `.trn` implementations.
 pub const TRN_DIR_NAME: &str = ".trn";
 
 /// Convention filename for an executable plate's default entrypoint specification.
-pub const MAIN_SPEC_FILENAME: &str = "main.trn.md";
+pub const MAIN_SPEC_FILENAME: &str = "main.trn.v.md";
 
-/// Convention function name exported by `main.trn.md` (or when `## Entrypoint` omits `::<fn>`).
+/// Convention function name exported by `main.trn.v.md` (or when `## Entrypoint` omits `::<fn>`).
 pub const MAIN_FUNCTION_NAME: &str = "main";
 
 /// Declared or convention entrypoint for an executable Plate (`<module>::<function>`).
@@ -47,7 +47,7 @@ impl std::fmt::Display for PlateEntrypoint {
     }
 }
 
-/// Resolves the companion `.trn` implementation path for a `.trn.md` spec file.
+/// Resolves the companion `.trn` implementation path for a `.trn.v.md` spec file.
 ///
 /// Prefers the standalone-plate convention `<dir>/.trn/<name>.trn`, falling back to a sibling
 /// `<dir>/<name>.trn` only if the sibling exists and the `.trn/` file does not.
@@ -57,7 +57,7 @@ pub fn resolve_spec_module_path(spec_path: &Path) -> PathBuf {
     let stem = spec_path
         .file_name()
         .and_then(|n| n.to_str())
-        .and_then(|n| n.strip_suffix(".trn.md"))
+        .and_then(|n| n.strip_suffix(".trn.v.md"))
         .unwrap_or("module");
     let trn_name = format!("{stem}.trn");
     let primary = dir.join(TRN_DIR_NAME).join(&trn_name);
@@ -71,7 +71,7 @@ pub fn resolve_spec_module_path(spec_path: &Path) -> PathBuf {
     primary
 }
 
-/// Parsed `_plate.trn.md` manifest declaring a plate's capability ceiling and bundled sub-plates.
+/// Parsed `_plate.trn.v.md` manifest declaring a plate's capability ceiling and bundled sub-plates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlateManifest {
     /// Plate namespace (e.g. `std`, `std/core`, `std/alloc`).
@@ -115,15 +115,15 @@ pub struct ResolvedPlate {
     pub name: String,
     /// Root filesystem directory of this plate.
     pub plate_dir: PathBuf,
-    /// Optional explicit `_plate.trn.md` manifest path.
+    /// Optional explicit `_plate.trn.v.md` manifest path.
     pub manifest_path: Option<PathBuf>,
     /// Effective capability ceiling of the plate.
     pub capabilities: CapabilityPolicy,
-    /// Optional resource budget ceiling declared in `_plate.trn.md`.
+    /// Optional resource budget ceiling declared in `_plate.trn.v.md`.
     pub budget: Budget,
     /// Direct sub-plates bundled by this plate.
     pub includes: Vec<String>,
-    /// Resolved executable entrypoint (explicit `## Entrypoint` or convention `main.trn.md::main`).
+    /// Resolved executable entrypoint (explicit `## Entrypoint` or convention `main.trn.v.md::main`).
     pub entrypoint: Option<PlateEntrypoint>,
     /// All leaf modules transitively belonging to this plate, keyed by module namespace.
     pub members: BTreeMap<String, PlateMember>,
@@ -170,7 +170,7 @@ impl ResolvedPlate {
     }
 }
 
-/// Parses a `_plate.trn.md` manifest file using Terrane's self-hosted `spec_parser.wasm`.
+/// Parses a `_plate.trn.v.md` manifest file using Terrane's self-hosted `spec_parser.wasm`.
 pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError> {
     let parsed = parse_markdown_spec_self_hosted(input)
         .map_err(|e| md_err(1, format!("self-hosted spec_parser.wasm failed: {e}")))?
@@ -241,7 +241,7 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
 /// Searches `search_roots` to locate and resolve `plate_name`.
 ///
 /// Each root may be a multi-plate directory (containing `<root>/<plate_name>/`) or a
-/// standalone single-plate root directory whose `_plate.trn.md` declares `# <plate_name>`.
+/// standalone single-plate root directory whose `_plate.trn.v.md` declares `# <plate_name>`.
 pub fn discover_plate(plate_name: &str, search_roots: &[PathBuf]) -> Result<ResolvedPlate, String> {
     if !is_valid_namespace(plate_name) {
         return Err(format!("invalid plate namespace '{plate_name}'"));

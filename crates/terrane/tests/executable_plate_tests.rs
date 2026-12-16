@@ -1,5 +1,5 @@
 //! Integration tests for Executable Plates & Convention Entrypoints
-//! (`main.trn.md` / `## Entrypoint`, capability-confined runtime sandboxing, and budgets).
+//! (`main.trn.v.md` / `## Entrypoint`, capability-confined runtime sandboxing, and budgets).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -65,12 +65,12 @@ fn explicit_entrypoint_and_single_plate_root_repo_work() {
     let root = unique_temp_dir("explicit_ep");
     fs::create_dir_all(root.join(".trn")).expect("mkdir .trn");
     fs::write(
-        root.join("_plate.trn.md"),
+        root.join("_plate.trn.v.md"),
         "# calc\n\n## Permissions\n- Only: pure\n\n## Entrypoint\n- `calc/cli::run`\n\n## Limits\n- Fuel: <= 5,000\n",
     )
     .expect("write manifest");
     fs::write(
-        root.join("cli.trn.md"),
+        root.join("cli.trn.v.md"),
         "# calc/cli\n\n## Permissions\n- Only: pure\n\n## Behavior\n\n### `run(a: int, b: int) -> int`\n- Returns `result == a + b`\n",
     )
     .expect("write spec");

@@ -73,7 +73,7 @@ pub(crate) fn tool_prove_fn(args: &Value) -> Result<Value, String> {
     serde_json::to_value(report).map_err(|e| e.to_string())
 }
 
-/// Verifies a `.trn.md` spec file on disk (auto-resolving `<dir>/.trn/<stem>.trn` when
+/// Verifies a `.trn.v.md` spec file on disk (auto-resolving `<dir>/.trn/<stem>.trn` when
 /// `module_path` is omitted) with Plate dependency linking.
 pub(crate) fn tool_verify_file(args: &Value) -> Result<Value, String> {
     let spec_str = args

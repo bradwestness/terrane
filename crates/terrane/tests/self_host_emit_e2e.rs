@@ -1,5 +1,5 @@
 //! Stage 2A self-hosting & fixed-point bootstrap tests:
-//! 1. Proves `compiler/wasm_emit.trn` (720/720 Z3 obligations) and verifies `specs/compiler/wasm_emit.trn.md`.
+//! 1. Proves `compiler/wasm_emit.trn` (720/720 Z3 obligations) and verifies `specs/compiler/wasm_emit.trn.v.md`.
 //! 2. Uses Stage 1 `wasm_emit.wasm` to compile examples and verifies exact runtime parity with Stage-0 Rust.
 //! 3. Fixed-point bootstrap: Stage 1 compiles Stage 2, Stage 2 compiles Stage 3, and asserts `stage2 == stage3` bit-for-bit.
 
@@ -42,7 +42,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
     let emitter_src =
         fs::read_to_string(repo_file("plates/compiler/.trn/wasm_emit.trn")).expect("emitter");
     let spec_src =
-        fs::read_to_string(repo_file("plates/compiler/wasm_emit.trn.md")).expect("emitter spec");
+        fs::read_to_string(repo_file("plates/compiler/wasm_emit.trn.v.md")).expect("emitter spec");
 
     let emitter_mod = parse_module(&emitter_src).expect("parse emitter");
     let spec = parse_spec(&spec_src).expect("parse spec");
@@ -352,7 +352,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     assert!(s2_chk.ok);
     assert_eq!(s2_chk.fn_count, 52);
     let own_spec =
-        fs::read_to_string(repo_file("plates/compiler/spec_parser.trn.md")).expect("own spec");
+        fs::read_to_string(repo_file("plates/compiler/spec_parser.trn.v.md")).expect("own spec");
     let s2_spec = parse_markdown_spec_with_wasm(&s2[5], &own_spec)
         .expect("s2 spec run")
         .expect("s2 spec parse ok");
@@ -565,7 +565,7 @@ fn runtime_export_req_guards_and_checked_alloc_trap_host_violations() {
 
 #[test]
 fn resolve_linked_trn_source_links_std_compiler_pass_and_override_restores_seeds() {
-    // 1. `doc_emit.trn` links `std/core/cursor` automatically via sibling `doc_emit.trn.md`.
+    // 1. `doc_emit.trn` links `std/core/cursor` automatically via sibling `doc_emit.trn.v.md`.
     let linked_doc = resolve_linked_trn_source(&repo_file("plates/compiler/.trn/doc_emit.trn"))
         .expect("link doc_emit");
     assert!(

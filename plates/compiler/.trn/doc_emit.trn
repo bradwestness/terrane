@@ -448,7 +448,7 @@
     (body
       (if (eq tag TAG_IDX_BODY)
         (then
-          (do (call w_lit out wr "</ul></aside><main class=\"main\"><h1>Terrane API Reference</h1><p class=\"lead\">Generated directly from VerifiedMark (<code>.trn.md</code>) boundary specs — "))
+          (do (call w_lit out wr "</ul></aside><main class=\"main\"><h1>Terrane API Reference</h1><p class=\"lead\">Generated directly from VerifiedMark (<code>.trn.v.md</code>) boundary specs — "))
           (let s0 (load meta 0))
           (let e0 (load meta 1))
           (if (and (ge s0 0) (and (le s0 e0) (le e0 (len tlv)))) (then (do (call w_esc out wr tlv s0 e0))))
@@ -527,7 +527,7 @@
       (do (call emit_head_lit out wr "Terrane API Documentation" "style.css" tlv logo_s logo_e))
       (do (call w_lit out wr "<div class=\"layout\"><aside class=\"sidebar\"><div class=\"sidebar-head\"><a class=\"brand\" href=\"index.html\">"))
       (do (call emit_brand_icon out wr "" tlv logo_s logo_e))
-      (do (call w_lit out wr " Terrane Docs <span class=\"brand-badge\">.trn.md</span></a>"))
+      (do (call w_lit out wr " Terrane Docs <span class=\"brand-badge\">.trn.v.md</span></a>"))
       (do (call w_lit out wr THEME_TOGGLE_BTN))
       (do (call w_lit out wr "</div><a class=\"site-link\" href=\"https://terrane.westness.cc/\">"))
       (do (call w_lit out wr ICON_ARROW_LEFT))

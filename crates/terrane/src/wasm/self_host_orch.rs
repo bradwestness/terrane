@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 const VERIFY_PROTO_V1: u8 = 1;
 
-/// Least-privilege capability mask matching `plates/cli/_plate.trn.md` (`alloc | io | fs | smt | wasm`).
+/// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` (`alloc | io | fs | smt | wasm`).
 pub(crate) const CLI_VERIFY_CAP_MASK: u16 = 1 | 2 | 32 | 512 | 1024;
 
 /// Bundle of all 8 self-hosted WebAssembly compiler passes for zero-Rust end-to-end verification.
@@ -49,7 +49,7 @@ pub struct SelfHostVerifyOutput {
     pub fail_mask: u64,
     /// Bitmask of forbidden capabilities used by the module (`0` = clean).
     pub disallowed_caps: u8,
-    /// Number of ancestor `_plate.trn.md` ceiling violations.
+    /// Number of ancestor `_plate.trn.v.md` ceiling violations.
     pub policy_violations: usize,
     /// Number of spec exports matched with exact parameter arity.
     pub matched_exports: usize,

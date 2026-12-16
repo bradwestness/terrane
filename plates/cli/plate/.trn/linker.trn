@@ -1,7 +1,7 @@
 ; Self-hosted capability-attenuated cross-plate dependency linker & call-graph tree-shaker.
 ; Resolves direct and transitive `## Dependencies` plates across capability-confined filesystem
 ; roots, verifies BLAKE3 Merkle hash pins, enforces visibility and monotonic capability
-; attenuation, overlays `.trn.md` contracts + `## Invariants`, rewrites dependency namespaces,
+; attenuation, overlays `.trn.v.md` contracts + `## Invariants`, rewrites dependency namespaces,
 ; and merges only transitively reachable functions, structs, and enums into a linked `.trn` module.
 (module cli/plate/linker
   (const MASK32 i64 4294967295)
@@ -226,7 +226,7 @@
         (set i (add i 1)))
       (ret unit)))
 
-  ; Maps `.trn.md` type aliases (`int` -> `i64`, `text` -> `bytes`, `list` -> `buf`).
+  ; Maps `.trn.v.md` type aliases (`int` -> `i64`, `text` -> `bytes`, `list` -> `buf`).
   (fn map_spec_ty
     (params (ref src bytes) (val s i64) (val n i64))
     (eff alloc)
@@ -809,7 +809,7 @@
       (do (call std/alloc/str_buf::str_buf_push_u8 sb 41))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
-  ; Checks whether `root_prefix` hosts `plate_name` (either `<root>/<plate>` dir or matching `_plate.trn.md`).
+  ; Checks whether `root_prefix` hosts `plate_name` (either `<root>/<plate>` dir or matching `_plate.trn.v.md`).
   (fn root_has_plate
     (params (ref root_prefix bytes) (ref plate_name bytes))
     (eff alloc fs)
@@ -820,10 +820,10 @@
       (if (gt (len listing) 0) (then (ret true)))
       (let sp_sb (call std/alloc/str_buf::str_buf_new 128))
       (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb sub_dir))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb ".trn.md"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sp_sb ".trn.v.md"))
       (if (call std/fs/file::exists (call std/alloc/str_buf::str_buf_finish sp_sb))
         (then (ret true)))
-      (let mp (call join2 root_prefix "_plate.trn.md"))
+      (let mp (call join2 root_prefix "_plate.trn.v.md"))
       (if (not (call std/fs/file::exists mp)) (then (ret false)))
       (let raw (call strip_bom (call std/fs/file::read_bytes mp)))
       (let sb (call compiler/spec_parser::parse_spec_md raw))
@@ -931,7 +931,7 @@
       (ret -1)))
 
   ; Ingests a successful `resolve_plate_at` TLV (`plan`, starting with status byte `0`) into the catalog,
-  ; parsing each member's `.trn.md` for `REC_DEP` and `REC_EXPORT` and enqueuing sub-deps on `pend_q`.
+  ; parsing each member's `.trn.v.md` for `REC_DEP` and `REC_EXPORT` and enqueuing sub-deps on `pend_q`.
   ; Returns the new `plate_idx` (`>= 0`) or `-1` if capacity exceeded/malformed.
   (fn ingest_plate_plan
     (params
@@ -1071,7 +1071,7 @@
         (if (gt 36 (sub plen pos)) (then (break)))
         (set pos (add pos 36))
 
-        ; Parse member `.trn.md` for `REC_EXPORT` and `REC_DEP`
+        ; Parse member `.trn.v.md` for `REC_EXPORT` and `REC_DEP`
         (let cur_mi (load cat_mem_cnt_b 0))
         (if (and (ge cur_mi 0) (lt cur_mi MAX_CAT_MEMS))
           (then
@@ -1178,7 +1178,7 @@
       (ret pcnt)))
 
   ; Rewrites & qualifies one dependency member (`spec_rel`, `mod_rel`, `ns`):
-  ; overlays `.trn.md` contracts + `## Invariants`, rewrites types/consts/intra-module calls,
+  ; overlays `.trn.v.md` contracts + `## Invariants`, rewrites types/consts/intra-module calls,
   ; qualifies `(fn <ns>::<name> ...)`, collects callees, and extracts shaken struct/enum definitions.
   (fn prepare_rewritten_member
     (params
@@ -1214,7 +1214,7 @@
 
       (let fn_eff_tbl (call collect_fn_eff_table mod_raw mast))
 
-      ; 1. Overlay dep `.trn.md` contracts (with `## Constants` + `## Invariants`) BEFORE rewriting
+      ; 1. Overlay dep `.trn.v.md` contracts (with `## Constants` + `## Invariants`) BEFORE rewriting
       (let_mut contracted mod_raw)
       (let_mut c_ast mast)
       (let spec_clean (call strip_bom (call std/fs/file::read_bytes spec_rel)))
@@ -2072,7 +2072,7 @@
                         (do (call std/alloc/str_buf::str_buf_push_bytes msb pname))
                         (do (call std/alloc/str_buf::str_buf_push_bytes msb "') is private (not exported in '"))
                         (do (call std/alloc/str_buf::str_buf_push_bytes msb ns))
-                        (do (call std/alloc/str_buf::str_buf_push_bytes msb ".trn.md')"))
+                        (do (call std/alloc/str_buf::str_buf_push_bytes msb ".trn.v.md')"))
                         (do (call push_err err_spans err_cnt err_sb (call std/alloc/str_buf::str_buf_finish msb))))
                       (else
                         (let_mut seen 0)

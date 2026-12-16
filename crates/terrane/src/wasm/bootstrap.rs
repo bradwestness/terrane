@@ -81,7 +81,7 @@ pub fn parse_function(source: &str) -> Result<Function, ParseModuleError> {
     Ok(parse_function_from_sexprs(&parsed.exprs)?)
 }
 
-/// Parses a `.trn.md` spec, policy, or plate manifest using embedded `spec_parser.wasm`.
+/// Parses a `.trn.v.md` spec, policy, or plate manifest using embedded `spec_parser.wasm`.
 pub fn parse_markdown_spec_self_hosted(
     source: &str,
 ) -> Result<Result<SelfHostSpecOutput, SelfHostSpecError>, RuntimeError> {
@@ -111,7 +111,7 @@ pub fn emit_wit_self_hosted(spec_src: &[u8], spec_buf: &[i64]) -> Result<String,
     })
 }
 
-/// Parses `.trn.md` source via `spec_parser.wasm` and emits its `.wit` world via `orchestrator.wasm`.
+/// Parses `.trn.v.md` source via `spec_parser.wasm` and emits its `.wit` world via `orchestrator.wasm`.
 pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
     let parsed = parse_markdown_spec_self_hosted(spec_md)?.map_err(|e| {
         RuntimeError::Wasmtime(format!(
@@ -123,7 +123,7 @@ pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
     emit_wit_self_hosted(spec_md.as_bytes(), &parsed.raw_words)
 }
 
-/// Lowers a `.trn.md` inline contract/property expression into a canonical Terrane prefix
+/// Lowers a `.trn.v.md` inline contract/property expression into a canonical Terrane prefix
 /// S-expression via embedded `orchestrator.wasm::lower_inline_expr`.
 pub fn lower_inline_expr_self_hosted(input: &str) -> Result<Result<String, String>, RuntimeError> {
     let run = run_wasm_with_bytes(
@@ -185,7 +185,7 @@ pub fn render_doc_index_self_hosted(tlv: &[u8]) -> Result<String, RuntimeError> 
     decode_doc_utf8("render_index_html", run.output_bytes)
 }
 
-/// Parses a `.trn.md` spec into the raw flat 6-word `spec_parser.wasm` buffer.
+/// Parses a `.trn.v.md` spec into the raw flat 6-word `spec_parser.wasm` buffer.
 pub fn parse_markdown_spec_raw_self_hosted(input: &str) -> Result<Vec<i64>, RuntimeError> {
     run_wasm_with_bytes(
         &active_seed(PASS_SPEC_PARSER),
@@ -202,7 +202,7 @@ pub fn parse_markdown_spec_raw_self_hosted(input: &str) -> Result<Vec<i64>, Runt
     .ok_or_else(|| RuntimeError::Wasmtime("spec_parser::parse_spec_md returned no buf".to_owned()))
 }
 
-/// Renders a `terrane doc` module page directly from raw `.trn.md` source bytes,
+/// Renders a `terrane doc` module page directly from raw `.trn.v.md` source bytes,
 /// `spec_parser.wasm`'s output buffer (with effective policy header words `4..8`),
 /// and a sidebar/policy metadata TLV stream via embedded `doc_emit.wasm`.
 pub fn render_doc_module_from_spec_self_hosted(

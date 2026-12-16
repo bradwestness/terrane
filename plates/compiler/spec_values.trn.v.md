@@ -1,6 +1,6 @@
 # compiler/spec_values
 
-Parses Executable Markdown (`.trn.md`) table rows, top-level comma lists, and typed scenario value literals (`int`, `bool`, `unit`, `bytes`/`string`, `buf`, `struct`, `enum`, `@file(...)`, and constant identifiers) into compact TLV streams, and evaluates deterministic property fuzz ranges and pure S-expression oracles.
+Parses Executable Markdown (`.trn.v.md`) table rows, top-level comma lists, and typed scenario value literals (`int`, `bool`, `unit`, `bytes`/`string`, `buf`, `struct`, `enum`, `@file(...)`, and constant identifiers) into compact TLV streams, and evaluates deterministic property fuzz ranges and pure S-expression oracles.
 
 ## Constants
 - `STATUS_ERR = 0`
@@ -84,9 +84,9 @@ Strips outer whitespace and matching backticks and parses a signed 64-bit decima
 
 ### `parse_value_tlv(raw: bytes) -> bytes`
 
-Parses a single `.trn.md` typed scenario value (`@file("rel/path")`, `"..."`, `'...'` single-quoted UTF-8, `b"..."`, `[...]`, `true`, `false`, `unit`, signed 64-bit decimal/hex int, `Struct { k: v }`, `Variant(v...)`, or constant/unit-variant identifier) into `[0x01]<tlv>` or `[0x00]<utf8 error>`.
+Parses a single `.trn.v.md` typed scenario value (`@file("rel/path")`, `"..."`, `'...'` single-quoted UTF-8, `b"..."`, `[...]`, `true`, `false`, `unit`, signed 64-bit decimal/hex int, `Struct { k: v }`, `Variant(v...)`, or constant/unit-variant identifier) into `[0x01]<tlv>` or `[0x00]<utf8 error>`.
 
-- Param `raw`: Raw `.trn.md` value cell or case-field bytes.
+- Param `raw`: Raw `.trn.v.md` value cell or case-field bytes.
 
 - Returns `len(result) > 0`
 
@@ -156,7 +156,7 @@ Generates deterministic range boundary samples (`lo`, `hi` if `hi != lo`) follow
 
 ### `parse_contract_bullet(bullet: bytes) -> bytes`
 
-Classifies a canonical `.trn.md` contract bullet into `[1, 1, expr...]` (`Given`), `[1, 2, expr...]` (`Returns` or `When <cond>, returns <post>`, prepending `result ` when starting with a comparison operator), or `[1, 3, u32_le name_len, name..., u32_le desc_len, desc...]` (`Param`), returning `[0, utf8 error]` on invalid, retired, or empty input.
+Classifies a canonical `.trn.v.md` contract bullet into `[1, 1, expr...]` (`Given`), `[1, 2, expr...]` (`Returns` or `When <cond>, returns <post>`, prepending `result ` when starting with a comparison operator), or `[1, 3, u32_le name_len, name..., u32_le desc_len, desc...]` (`Param`), returning `[0, utf8 error]` on invalid, retired, or empty input.
 
 - Returns `len(result) > 0`
 

@@ -1,7 +1,7 @@
 //! CLI handler for `terrane openapi [target] [-o <path>]`.
 //!
-//! Resolves either a standalone `.trn.md` spec file or an HTTP API Plate declaring `## Routes`,
-//! composes ancestor `_plate.trn.md` capability and limit ceilings into `spec_parser.wasm`'s
+//! Resolves either a standalone `.trn.v.md` spec file or an HTTP API Plate declaring `## Routes`,
+//! composes ancestor `_plate.trn.v.md` capability and limit ceilings into `spec_parser.wasm`'s
 //! header words, and invokes self-hosted `doc_emit.wasm::emit_openapi_json` to emit a validated,
 //! pretty-printed `OpenAPI` 3.1.0 + JSON Schema 2020-12 document.
 
@@ -23,7 +23,7 @@ pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<(
         .context("self-hosted spec_parser.wasm failed")?
         .map_err(|e| anyhow::anyhow!("spec parse error at line {}: {}", e.line, e.describe()))?;
 
-    // Compose ancestor `_plate.trn.md` capability & limit ceilings into header words `4..8`.
+    // Compose ancestor `_plate.trn.v.md` capability & limit ceilings into header words `4..8`.
     let spec_ast = parse_spec(&raw)?;
     let (effective, _) = apply_ancestor_plate_ceilings(&spec_path, &spec_ast);
     if parsed.raw_words.len() >= 8 {
@@ -101,7 +101,7 @@ fn resolve_routes_spec_path(target: Option<&Path>) -> Result<PathBuf> {
         ),
         1 => Ok(matches.remove(0)),
         n => bail!(
-            "plate '{}' has {n} modules declaring '## Routes'; pass a specific .trn.md file",
+            "plate '{}' has {n} modules declaring '## Routes'; pass a specific .trn.v.md file",
             plan.name
         ),
     }

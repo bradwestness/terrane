@@ -1,6 +1,6 @@
 # compiler/doc_emit
 
-Renders Rustdoc-style static HTML/CSS API documentation (`terrane doc`) and OpenAPI 3.1 + JSON Schema 2020-12 documents (`terrane openapi`) directly from parsed `.trn.md` spec streams, with Z3-verified bounds safety and strict HTML/JSON escaping.
+Renders Rustdoc-style static HTML/CSS API documentation (`terrane doc`) and OpenAPI 3.1 + JSON Schema 2020-12 documents (`terrane openapi`) directly from parsed `.trn.v.md` spec streams, with Z3-verified bounds safety and strict HTML/JSON escaping.
 
 ## Dependencies
 - `std` (allow: `pure`)
@@ -42,13 +42,13 @@ Renders the searchable `index.html` landing page (sidebar with optional logo, li
 
 ### `render_module_from_spec(spec_src: bytes, spec_buf: buf, meta_tlv: bytes) -> bytes`
 
-Renders a Terrane documentation page (`modules/<slug>.html`) directly from raw `.trn.md` source bytes, `spec_parser.wasm`'s flat 6-word record buffer (with effective policy-composed header words `4..8`), and a compact sidebar/policy/version/logo metadata TLV stream (supporting optional `TAG_VERSION = 25` and `TAG_LOGO = 26`).
+Renders a Terrane documentation page (`modules/<slug>.html`) directly from raw `.trn.v.md` source bytes, `spec_parser.wasm`'s flat 6-word record buffer (with effective policy-composed header words `4..8`), and a compact sidebar/policy/version/logo metadata TLV stream (supporting optional `TAG_VERSION = 25` and `TAG_LOGO = 26`).
 
 - Returns `len(result) > 0`
 
 ### `emit_openapi_json(spec_src: bytes, spec_buf: buf) -> bytes`
 
-Emits an OpenAPI 3.1.0 + JSON Schema 2020-12 JSON document directly from raw `.trn.md` source bytes and `spec_parser.wasm`'s flat 6-word record buffer (`## Routes`, `## Behavior` docstrings/params/contracts, `#### Scenario:` request bodies & HTTP status codes, `## Permissions`, and `## Limits`). Returns empty bytes if `spec_buf` is invalid or declares zero `## Routes`.
+Emits an OpenAPI 3.1.0 + JSON Schema 2020-12 JSON document directly from raw `.trn.v.md` source bytes and `spec_parser.wasm`'s flat 6-word record buffer (`## Routes`, `## Behavior` docstrings/params/contracts, `#### Scenario:` request bodies & HTTP status codes, `## Permissions`, and `## Limits`). Returns empty bytes if `spec_buf` is invalid or declares zero `## Routes`.
 
 - Returns `len(result) >= 0`
 

@@ -129,7 +129,7 @@ impl BindResolver<'_> {
             self.failures.push(fail(
                 "dependencies",
                 format!(
-                    "unbound interface '{dep_name}'; add '- `{dep_name}` = `<impl>`' under '## Bindings' in '_plate.trn.md' or this spec"
+                    "unbound interface '{dep_name}'; add '- `{dep_name}` = `<impl>`' under '## Bindings' in '_plate.trn.v.md' or this spec"
                 ),
             ));
             return;
@@ -161,7 +161,7 @@ impl BindResolver<'_> {
                 continue;
             };
             if p.is_file()
-                && name.ends_with(".trn.md")
+                && name.ends_with(".trn.v.md")
                 && name != PLATE_FILENAME
                 && let Ok(raw) = fs::read_to_string(&p)
                 && let Ok(mspec) = parse_spec(&raw)
@@ -212,7 +212,7 @@ impl BindResolver<'_> {
             self.failures.push(fail(
                 "dependencies",
                 format!(
-                    "unbound interface '{iface_ns}'; add '- `{iface_ns}` = `<impl>`' under '## Bindings' in '_plate.trn.md' or this spec"
+                    "unbound interface '{iface_ns}'; add '- `{iface_ns}` = `<impl>`' under '## Bindings' in '_plate.trn.v.md' or this spec"
                 ),
             ));
         }
@@ -232,7 +232,7 @@ impl BindResolver<'_> {
             self.failures.push(fail(
                 "dependencies",
                 format!(
-                    "binding '{iface_ns}' = '{target_ns}' failed: target spec '{target_ns}.trn.md' not found"
+                    "binding '{iface_ns}' = '{target_ns}' failed: target spec '{target_ns}.trn.v.md' not found"
                 ),
             ));
             return;
@@ -311,7 +311,7 @@ impl BindResolver<'_> {
         } else {
             String::new()
         };
-        let spec_key = format!("{prefix}{iface_ns}.trn.md");
+        let spec_key = format!("{prefix}{iface_ns}.trn.v.md");
         let trn_key = format!("{prefix}{}", interface_trn_rel(iface_ns));
 
         let overlay_spec_src = synthesize_overlay_spec(iface_raw, &target_eff.deps);
@@ -382,7 +382,7 @@ fn interface_trn_rel(iface_ns: &str) -> String {
 }
 
 fn find_single_module_spec(ns: &str, unique_roots: &[PathBuf]) -> Option<(usize, PathBuf)> {
-    let rel = format!("{ns}.trn.md");
+    let rel = format!("{ns}.trn.v.md");
     for (idx, root) in unique_roots.iter().enumerate() {
         let cand = root.join(&rel);
         if cand.is_file() {
@@ -410,7 +410,7 @@ fn find_dir_plate(ns: &str, unique_roots: &[PathBuf]) -> Option<(usize, PathBuf)
     None
 }
 
-/// Collects ancestor `_plate.trn.md` `## Bindings` (innermost first, without overwriting keys
+/// Collects ancestor `_plate.trn.v.md` `## Bindings` (innermost first, without overwriting keys
 /// already present in `out`).
 pub(crate) fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<String, String>) {
     let Some(start_dir) = spec_path.parent() else {

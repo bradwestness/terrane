@@ -2,7 +2,7 @@
 
 - [[Home]]
 - [[Getting Started|Getting-Started]]
-- [[Human Spec Format (.trn.md)|Spec-Format]]
+- [[Human Spec Format (.trn.v.md)|Spec-Format]]
 - [[Terrane VerifiedMark Profile|Spec-Format-Specification]]
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]]
 - [[Terranes & Plates|Modules-and-Packages]]

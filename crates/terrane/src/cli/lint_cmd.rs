@@ -142,12 +142,9 @@ fn walk_md_dir(dir: &Path, trn_md: &mut Vec<PathBuf>, any_md: &mut Vec<PathBuf>)
                 walk_md_dir(&p, trn_md, any_md)?;
             }
         } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-            if name.ends_with(".trn.md") {
+            if name.ends_with(".trn.v.md") {
                 trn_md.push(p);
-            } else if Path::new(name)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-            {
+            } else if name.ends_with(".v.md") {
                 any_md.push(p);
             }
         }

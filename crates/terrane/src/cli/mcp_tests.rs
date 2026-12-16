@@ -336,7 +336,7 @@ fn mcp_file_backed_prove_fn_and_verify_file_tools() {
     assert_ne!(obs.len(), 0);
     assert!(obs.iter().all(|o| o["function"] == "clamp_add"));
 
-    let spec_path = root.join("plates/examples/ring_math.trn.md");
+    let spec_path = root.join("plates/examples/ring_math.trn.v.md");
     let (ver_rep, ver_err) = call_tool(
         &mut state,
         11,

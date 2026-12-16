@@ -1,4 +1,4 @@
-//! AST definitions for Executable Markdown (`.trn.md`) boundary specifications.
+//! AST definitions for Executable Markdown (`.trn.v.md`) boundary specifications.
 
 use crate::ir::{Effect, SExpr, Type};
 pub use crate::wasm::{FuzzGen, FuzzVar};
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
-/// Error returned while parsing a `.trn.md` specification document.
+/// Error returned while parsing a `.trn.v.md` specification document.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[error("spec parse error at {line}:{col}: {message}")]
 pub struct SpecParseError {
@@ -19,7 +19,7 @@ pub struct SpecParseError {
     pub message: String,
 }
 
-/// A parsed `.trn.md` specification defining the human-audited boundary of a Terrane module.
+/// A parsed `.trn.v.md` specification defining the human-audited boundary of a Terrane module.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spec {
     /// Target module/world name.
@@ -75,7 +75,7 @@ pub struct RouteSpec {
     pub handler: String,
 }
 
-/// Negative test expectation declared under `## Expect Failure` in a `.trn.md` test spec.
+/// Negative test expectation declared under `## Expect Failure` in a `.trn.v.md` test spec.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExpectFailure {
     /// Expected failure stage (`check`, `capabilities`, `dependencies`, `proof`, `budget`, `scenario`, `export`).
@@ -119,7 +119,7 @@ pub struct TypeInvariant {
     pub expr: SExpr,
 }
 
-/// Typed parameter declaration in a `.trn.md` export signature.
+/// Typed parameter declaration in a `.trn.v.md` export signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParamSpec {
     /// Parameter name.

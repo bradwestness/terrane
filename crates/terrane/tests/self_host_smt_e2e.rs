@@ -1,5 +1,5 @@
 //! Stage 2B self-hosting E2E tests for `compiler/smt_vcgen.trn` (`smt_vcgen.wasm`):
-//! 1. Verifies `compiler/smt_vcgen.trn` against `specs/compiler/smt_vcgen.trn.md` and AOT compiles it.
+//! 1. Verifies `compiler/smt_vcgen.trn` against `specs/compiler/smt_vcgen.trn.v.md` and AOT compiles it.
 //! 2. Runs `sexpr_lexer.wasm` -> `sexpr_parser.wasm` -> `smt_vcgen.wasm` -> Z3 on real examples &
 //!    self-hosted compiler passes, asserting exact obligation count parity with Stage-0 Rust.
 //! 3. Verifies `smt_vcgen.wasm` catches buggy contracts, division by zero, and out-of-bounds loads
@@ -40,7 +40,8 @@ fn load_vcgen_pipeline() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
 fn self_hosted_smt_vcgen_proves_examples_and_compiler_passes_with_stage0_parity() {
     let vcgen_src =
         fs::read_to_string(repo_file("plates/compiler/.trn/smt_vcgen.trn")).expect("vcgen");
-    let spec_src = fs::read_to_string(repo_file("plates/compiler/smt_vcgen.trn.md")).expect("spec");
+    let spec_src =
+        fs::read_to_string(repo_file("plates/compiler/smt_vcgen.trn.v.md")).expect("spec");
 
     let vcgen_mod = parse_module(&vcgen_src).expect("parse vcgen");
     let spec = parse_spec(&spec_src).expect("parse spec");
@@ -462,14 +463,14 @@ fn spec_overflow_directive_and_policy_ceiling_enforcement() {
     let child_unset =
         parse_spec("# demo/a\n## Behavior\n### `f(x: int) -> int`\n").expect("child unset");
     let (eff_unset, viols_unset) =
-        apply_policy_ceiling(&policy, "demo/_plate.trn.md", &child_unset);
+        apply_policy_ceiling(&policy, "demo/_plate.trn.v.md", &child_unset);
     assert_eq!(viols_unset, []);
     assert_eq!(eff_unset.budget.smt_mode, Some(SmtMode::Checked));
 
     let child_int =
         parse_spec("# demo/a\n## Limits\n- Overflow: int\n## Behavior\n### `f(x: int) -> int`\n")
             .expect("child int");
-    let (eff_int, viols_int) = apply_policy_ceiling(&policy, "demo/_plate.trn.md", &child_int);
+    let (eff_int, viols_int) = apply_policy_ceiling(&policy, "demo/_plate.trn.v.md", &child_int);
     assert_eq!(viols_int.len(), 1);
     assert_eq!(viols_int[0].stage, "policy");
     assert_eq!(eff_int.budget.smt_mode, Some(SmtMode::Checked));
@@ -477,7 +478,7 @@ fn spec_overflow_directive_and_policy_ceiling_enforcement() {
     let child_bv =
         parse_spec("# demo/a\n## Limits\n- Overflow: bv64\n## Behavior\n### `f(x: int) -> int`\n")
             .expect("child bv64");
-    let (eff_bv, viols_bv) = apply_policy_ceiling(&policy, "demo/_plate.trn.md", &child_bv);
+    let (eff_bv, viols_bv) = apply_policy_ceiling(&policy, "demo/_plate.trn.v.md", &child_bv);
     assert_eq!(viols_bv.len(), 1);
     assert_eq!(viols_bv[0].stage, "policy");
     assert_eq!(eff_bv.budget.smt_mode, Some(SmtMode::Checked));
@@ -705,7 +706,7 @@ fn forall_slice_contracts_prove_loop_fill_and_md_specs() {
         );
     }
 
-    // 2. End-to-end Executable Markdown `.trn.md` spec with `forall(i, 0, len(result), load(result, i) == 42)`.
+    // 2. End-to-end Executable Markdown `.trn.v.md` spec with `forall(i, 0, len(result), load(result, i) == 42)`.
     let md_spec = parse_spec(
         "# fill42\n\n## Permissions\n- Only: alloc\n\n## Limits\n- Fuel: <= 10,000\n\n## Behavior\n### `make_42(n: int) -> buf`\n- Given `0 <= n <= 16`\n- Returns `len(result) == n and forall(i, 0, len(result), load(result, i) == 42)`\n| n | returns |\n| --- | --- |\n| 0 | [] |\n| 3 | [42, 42, 42] |\n",
     )
@@ -733,7 +734,7 @@ fn forall_slice_contracts_prove_loop_fill_and_md_specs() {
     let vrep = verify_module_against_spec(&md_spec, &md_mod, &VerifyConfig::default());
     assert!(
         vrep.passed,
-        "expected .trn.md forall spec to verify end-to-end: {vrep:#?}"
+        "expected .trn.v.md forall spec to verify end-to-end: {vrep:#?}"
     );
 }
 

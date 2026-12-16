@@ -2,7 +2,7 @@
 
 Orders JSON HTTP API handlers (`health`, `create_order`, `get_order`, `pay_order`,
 `delete_order`) backed by `std/json`, `std/http/server`, capability-confined `std/db`,
-and the pluggable `payments/gateway` interface (bound at compile time via `_plate.trn.md`).
+and the pluggable `payments/gateway` interface (bound at compile time via `_plate.trn.v.md`).
 
 ## Dependencies
 - `std/core` (allow: `pure`)

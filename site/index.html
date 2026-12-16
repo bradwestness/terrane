@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
   <title>Terrane — Agent-First, SMT-Verified Systems Language</title>
-  <meta name="description" content="Terrane is an agent-first systems programming language where humans author VerifiedMark specifications (.trn.md), AI agents synthesize canonical IR via MCP, and Z3 formal proofs plus deterministic WebAssembly testing verify correctness." />
+  <meta name="description" content="Terrane is an agent-first systems programming language where humans author VerifiedMark specifications (.trn.v.md), AI agents synthesize canonical IR via MCP, and Z3 formal proofs plus deterministic WebAssembly testing verify correctness." />
   <meta name="author" content="Brad Westness" />
   <link rel="canonical" href="https://terrane.westness.cc/" />
   <meta name="theme-color" content="#f9f6ee" media="(prefers-color-scheme: light)" />
@@ -15,7 +15,7 @@
   <meta property="og:site_name" content="Terrane" />
   <meta property="og:locale" content="en_US" />
   <meta property="og:title" content="Terrane — Agent-First, SMT-Verified Systems Language" />
-  <meta property="og:description" content="Write VerifiedMark specs (.trn.md) defining capabilities, contracts, and budgets. Let AI agents synthesize canonical .trn IR while Z3 formal proofs and deterministic WebAssembly verification guarantee correctness." />
+  <meta property="og:description" content="Write VerifiedMark specs (.trn.v.md) defining capabilities, contracts, and budgets. Let AI agents synthesize canonical .trn IR while Z3 formal proofs and deterministic WebAssembly verification guarantee correctness." />
   <meta property="og:url" content="https://terrane.westness.cc/" />
   <meta property="og:image" content="https://terrane.westness.cc/assets/logo.png" />
   <meta property="og:image:type" content="image/png" />
@@ -24,7 +24,7 @@
 
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:title" content="Terrane — Agent-First, SMT-Verified Systems Language" />
-  <meta name="twitter:description" content="Author .trn.md specs, let agents iterate against Z3 + MCP, and run verified zero-GC WebAssembly live in your browser." />
+  <meta name="twitter:description" content="Author .trn.v.md specs, let agents iterate against Z3 + MCP, and run verified zero-GC WebAssembly live in your browser." />
   <meta name="twitter:image" content="https://terrane.westness.cc/assets/logo.png" />
 
   <link rel="icon" href="assets/icon.png" type="image/png" />
@@ -169,7 +169,7 @@
               </tr>
               <tr>
                 <th scope="row">Human surface</th>
-                <td><a href="https://verifiedmark.westness.cc/">VerifiedMark</a> (<code>.trn.md</code>)</td>
+                <td><a href="https://verifiedmark.westness.cc/">VerifiedMark</a> (<code>.trn.v.md</code>)</td>
               </tr>
               <tr>
                 <th scope="row">Agent IR</th>
@@ -211,19 +211,19 @@
 
         <div class="prose-flow">
           <p class="lead-para">
-            <strong>Terrane</strong> is an experimental, agent-first systems programming language built around a strict division of labor between human authors and AI coding agents. Rather than asking engineers to inspect thousands of lines of agent-generated implementation code, Terrane elevates concise <strong><a href="https://verifiedmark.westness.cc/">VerifiedMark</a> specifications</strong> (<code>.trn.md</code>, implementing <code>verifiedmark-wasm/0.1</code>) to the sole human-authored source of truth.
+            <strong>Terrane</strong> is an experimental, agent-first systems programming language built around a strict division of labor between human authors and AI coding agents. Rather than asking engineers to inspect thousands of lines of agent-generated implementation code, Terrane elevates concise <strong><a href="https://verifiedmark.westness.cc/">VerifiedMark</a> specifications</strong> (<code>.trn.v.md</code>, implementing <code>verifiedmark-wasm/0.1</code>) to the sole human-authored source of truth.
           </p>
           <p>
             Within a Terrane repository, human contributors declare <em>what</em> a module must satisfy: its permitted host capabilities, WebAssembly<sup class="cite"><a href="#ref-wasm">[4]</a></sup> binary and memory ceilings, function signatures, formal preconditions and postconditions, Mermaid state diagrams, and seeded test scenarios. Autonomous coding agents synthesize a canonical <strong>Intermediate Representation</strong> (<strong>IR</strong>, stored as <code>.trn</code>) in <strong>Static Single Assignment</strong> (<strong>SSA</strong>—each variable is assigned once)<sup class="cite"><a href="#ref-ssa">[2]</a></sup> and <strong>A-Normal Form</strong> (<strong>ANF</strong>—every intermediate subexpression is bound explicitly, eliminating operator-precedence ambiguity)<sup class="cite"><a href="#ref-anf">[3]</a></sup> inside hidden local <code>.trn/</code> directories marked <code>linguist-generated=true</code> in pull requests. Before emitting validated zero-GC WebAssembly or bare-metal <strong>Ahead-of-Time</strong> (<strong>AOT</strong>) machine code via Cranelift,<sup class="cite"><a href="#ref-cranelift">[5]</a></sup> the compiler overlays the human specification onto the agent's IR and proves every obligation mechanically with the <strong>Z3</strong> <strong>Satisfiability Modulo Theories</strong> (<strong>SMT</strong>) solver<sup class="cite"><a href="#ref-z3">[1]</a></sup> alongside <strong>Deterministic Simulation Testing</strong> (<strong>DST</strong>).<sup class="cite"><a href="#ref-dst">[8]</a></sup>
           </p>
           <p>
-            <strong>Etymology.</strong> In structural geology, a <em>terrane</em> is a fault-bounded crustal fragment with a distinct internal history that accretes onto a larger tectonic <em>plate</em> along explicit fault boundaries. In Terrane, each verified module (a <em>terrane</em>) accretes into a capability-bounded bundle (a <em>Plate</em>, governed by <code>_plate.trn.md</code>) pinned by a deterministic Merkle root computed with the <strong>BLAKE3</strong> cryptographic hash function,<sup class="cite"><a href="#ref-blake3">[6]</a></sup> with cross-boundary interfaces enforced statically by <code>.trn.md</code> contracts and <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, <code>.wit</code>).<sup class="cite"><a href="#ref-wit">[7]</a></sup>
+            <strong>Etymology.</strong> In structural geology, a <em>terrane</em> is a fault-bounded crustal fragment with a distinct internal history that accretes onto a larger tectonic <em>plate</em> along explicit fault boundaries. In Terrane, each verified module (a <em>terrane</em>) accretes into a capability-bounded bundle (a <em>Plate</em>, governed by <code>_plate.trn.v.md</code>) pinned by a deterministic Merkle root computed with the <strong>BLAKE3</strong> cryptographic hash function,<sup class="cite"><a href="#ref-blake3">[6]</a></sup> with cross-boundary interfaces enforced statically by <code>.trn.v.md</code> contracts and <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, <code>.wit</code>).<sup class="cite"><a href="#ref-wit">[7]</a></sup>
           </p>
         </div>
 
         <figure id="fig-terrane-strata" class="geo-figure">
           <div class="geo-plate">
-            <svg class="geo-svg" viewBox="0 0 820 326" role="img" aria-label="Fig. 1: Stratigraphic cross-section of a Terrane module showing human-authored .trn.md crust, the Z3 verification fault seam, hidden .trn IR lithosphere, and validated WebAssembly bedrock">
+            <svg class="geo-svg" viewBox="0 0 820 326" role="img" aria-label="Fig. 1: Stratigraphic cross-section of a Terrane module showing human-authored .trn.v.md crust, the Z3 verification fault seam, hidden .trn IR lithosphere, and validated WebAssembly bedrock">
               <defs>
                 <pattern id="pat-sandstone" width="12" height="12" patternUnits="userSpaceOnUse">
                   <circle cx="3" cy="3" r="0.8" fill="var(--ink-muted)" opacity="0.38" />
@@ -250,11 +250,11 @@
               <line class="geo-ink-muted" x1="630" y1="30" x2="758" y2="30" stroke-width="0.75" />
               <text class="geo-label-serif" x="765" y="34" font-size="13" font-weight="600">A&prime;</text>
 
-              <!-- Stratum 1: Human-Authored Surface Crust (.trn.md) -->
+              <!-- Stratum 1: Human-Authored Surface Crust (.trn.v.md) -->
               <path class="geo-stratum-crust" d="M 44 64 Q 145 50 260 60 T 465 56 Q 515 54 552 62 L 552 118 L 44 118 Z" />
               <path fill="url(#pat-sandstone)" d="M 44 64 Q 145 50 260 60 T 465 56 Q 515 54 552 62 L 552 118 L 44 118 Z" />
               <text class="geo-label-serif" x="64" y="84" font-size="14" font-weight="600">Surface Outcrop: VerifiedMark Spec</text>
-              <text class="geo-label-mono-muted" x="64" y="103">.trn.md  ·  Permissions · Contracts (Given/When/Returns) · Mermaid · Fuzz</text>
+              <text class="geo-label-mono-muted" x="64" y="103">.trn.v.md  ·  Permissions · Contracts (Given/When/Returns) · Mermaid · Fuzz</text>
 
               <!-- Thrust Fault Seam: Mechanical Verification Unconformity -->
               <rect class="geo-stratum-accent" x="44" y="118" width="508" height="32" />
@@ -302,21 +302,21 @@
             </svg>
           </div>
           <div class="geo-legend" aria-label="Geological legend for Figure 1">
-            <span class="geo-legend-item"><span class="geo-swatch geo-swatch-crust"></span><span>Surface specification (<code>.trn.md</code>)</span></span>
+            <span class="geo-legend-item"><span class="geo-swatch geo-swatch-crust"></span><span>Surface specification (<code>.trn.v.md</code>)</span></span>
             <span class="geo-legend-item"><span class="geo-swatch geo-swatch-fault"></span><span>Mechanical verification seam (Z3 + policy)</span></span>
             <span class="geo-legend-item"><span class="geo-swatch geo-swatch-ir"></span><span>Hidden agent IR (<code>.trn/</code>)</span></span>
             <span class="geo-legend-item"><span class="geo-swatch geo-swatch-bedrock"></span><span>Validated binary bedrock (<code>.wasm</code> / <code>.cwasm</code>)</span></span>
           </div>
           <figcaption class="geo-figcaption">
             <span class="geo-fig-num">Fig. 1</span>
-            Stratigraphic cross-section (A&ndash;A&prime;) of a Terrane module. Human authors work strictly on the exposed <code>.trn.md</code> crust; a mechanical verification fault seals the boundary so agent-synthesized subsurface IR cannot weaken contracts or leak ambient OS authority into the compiled WebAssembly bedrock.
+            Stratigraphic cross-section (A&ndash;A&prime;) of a Terrane module. Human authors work strictly on the exposed <code>.trn.v.md</code> crust; a mechanical verification fault seals the boundary so agent-synthesized subsurface IR cannot weaken contracts or leak ambient OS authority into the compiled WebAssembly bedrock.
           </figcaption>
         </figure>
 
         <figure class="exhibit">
           <figcaption class="exhibit-caption">
             <span class="exhibit-label">Exhibit 1</span>
-            <span>A complete human-authored VerifiedMark specification (<code>plates/greeter/main.trn.md</code>). Low-level resource limits are optional (inherited from Plate profiles like <code>Profile: embedded</code>), and the agent's hidden <code>.trn</code> implementation is never reviewed by hand.</span>
+            <span>A complete human-authored VerifiedMark specification (<code>plates/greeter/main.trn.v.md</code>). Low-level resource limits are optional (inherited from Plate profiles like <code>Profile: embedded</code>), and the agent's hidden <code>.trn</code> implementation is never reviewed by hand.</span>
           </figcaption>
           <pre class="code-plate"><code># greeter/main
 
@@ -440,7 +440,7 @@ and returns exit code `0`.
               <rect class="geo-box" x="28" y="56" width="124" height="86" rx="3" />
               <text class="geo-label-caps" x="90" y="74" text-anchor="middle">Stage I</text>
               <text class="geo-label-serif" x="90" y="94" text-anchor="middle" font-size="13.5" font-weight="600">Human Spec</text>
-              <text class="geo-label-mono-muted" x="90" y="113" text-anchor="middle">.trn.md</text>
+              <text class="geo-label-mono-muted" x="90" y="113" text-anchor="middle">.trn.v.md</text>
               <text class="geo-label-italic" x="90" y="130" text-anchor="middle" font-size="11">Intent &amp; ceilings</text>
 
               <!-- Arrow I -> II -->
@@ -498,7 +498,7 @@ and returns exit code `0`.
           </div>
 
           <ol class="geo-key-list">
-            <li><span class="geo-key-num">I.</span> <span class="geo-key-head">Human Spec</span> (<code>.trn.md</code>): Author permissions, contracts, Mermaid FSMs, and fuzz rules—never implementation bodies.</li>
+            <li><span class="geo-key-num">I.</span> <span class="geo-key-head">Human Spec</span> (<code>.trn.v.md</code>): Author permissions, contracts, Mermaid FSMs, and fuzz rules—never implementation bodies.</li>
             <li><span class="geo-key-num">II.</span> <span class="geo-key-head">Agent Patch</span> (<code>terrane_graph_put</code>): Coding agent upserts canonical SSA/ANF IR into the BLAKE3 semantic DAG.</li>
             <li><span class="geo-key-num">III.</span> <span class="geo-key-head">Static Oracle</span> (<code>terrane_check</code>): Verifies linear ownership, exhaustive matches, typed holes, and zero ambient authority.</li>
             <li><span class="geo-key-num">IV.</span> <span class="geo-key-head">Z3 Proof Gate</span> (<code>terrane_verify_spec</code>): Overlays spec contracts onto IR; any <code>sat</code> counterexample subducts straight back to Stage II.</li>
@@ -517,7 +517,7 @@ and returns exit code `0`.
         <h2 class="sec-heading"><span class="sec-num">§ 4</span> Interactive Verification Workbench</h2>
         <div class="prose">
           <p>
-            The workbench below runs Terrane's own self-hosted WebAssembly compiler alongside <strong><code>z3.wasm</code></strong> directly inside your browser with no server backend. Edit any <code>.trn.md</code> specification, toggle <em>Simulate Agent Bug</em> to watch the compiler catch an unauthorized capability or contract defect, run live Z3 proofs, and execute the compiled <code>.wasm</code> binary immediately.
+            The workbench below runs Terrane's own self-hosted WebAssembly compiler alongside <strong><code>z3.wasm</code></strong> directly inside your browser with no server backend. Edit any <code>.trn.v.md</code> specification, toggle <em>Simulate Agent Bug</em> to watch the compiler catch an unauthorized capability or contract defect, run live Z3 proofs, and execute the compiled <code>.wasm</code> binary immediately.
           </p>
         </div>
 
@@ -567,18 +567,18 @@ and returns exit code `0`.
                   <div class="pg-pane-title">
                     <span class="stage-num">1</span>
                     <span>Human Spec</span>
-                    <code id="pg-spec-path">plates/examples/order_fsm.trn.md</code>
+                    <code id="pg-spec-path">plates/examples/order_fsm.trn.v.md</code>
                   </div>
                   <div class="pg-view-toggle">
                     <button class="pg-view-btn active" type="button" data-spec-view="rendered">Rendered</button>
-                    <button class="pg-view-btn" type="button" data-spec-view="edit">Edit .trn.md</button>
+                    <button class="pg-view-btn" type="button" data-spec-view="edit">Edit .trn.v.md</button>
                     <button class="pg-view-btn" type="button" data-spec-view="wit">Generated .wit</button>
                     <button id="pg-spec-reset" class="pg-view-btn pg-spec-reset" type="button" hidden>Reset</button>
                   </div>
                 </div>
                 <div id="pg-spec-pills" class="spec-pill-bar"></div>
                 <div id="pg-spec-rendered" class="md-spec-body"></div>
-                <textarea id="pg-spec-editor" class="pg-spec-editor" spellcheck="false" hidden aria-label="Editable Terrane .trn.md specification"></textarea>
+                <textarea id="pg-spec-editor" class="pg-spec-editor" spellcheck="false" hidden aria-label="Editable Terrane .trn.v.md specification"></textarea>
                 <pre id="pg-spec-wit" class="pg-raw-spec" hidden></pre>
               </div>
 
@@ -739,7 +739,7 @@ and returns exit code `0`.
                   <div class="pillar-sub">Off-by-one array accesses, division by zero, missed branches, 64-bit integer wraparound, or agents silently weakening assertions to make tests pass.</div>
                 </td>
                 <td>
-                  <strong>Anti-Cheat Formal Proofs with Z3:</strong> Terrane overlays the human-authored <code>.trn.md</code> preconditions and postconditions directly onto the agent's code before invoking Z3, proving memory bounds, division safety, 64-bit overflow rules, and functional contracts across all possible inputs—and automatically wrapping external WebAssembly exports with runtime precondition guards.
+                  <strong>Anti-Cheat Formal Proofs with Z3:</strong> Terrane overlays the human-authored <code>.trn.v.md</code> preconditions and postconditions directly onto the agent's code before invoking Z3, proving memory bounds, division safety, 64-bit overflow rules, and functional contracts across all possible inputs—and automatically wrapping external WebAssembly exports with runtime precondition guards.
                 </td>
               </tr>
               <tr>
@@ -749,7 +749,7 @@ and returns exit code `0`.
                   <div class="pillar-sub">An agent or transitive dependency quietly opening a network socket, reading files from disk, or widening privileges beyond what a reviewer intended.</div>
                 </td>
                 <td>
-                  <strong>Capability Confinement &amp; Monotonic Ceilings:</strong> Terranes begin with zero ambient operating-system authority. Directory-level <code>_plate.trn.md</code> manifests cap permitted capabilities (memory allocation, I/O, filesystem, HTTP, database, sockets, clocks, randomness, async) across entire subtrees—child specs may only narrow permissions, and disallowed host imports are never linked into the binary.
+                  <strong>Capability Confinement &amp; Monotonic Ceilings:</strong> Terranes begin with zero ambient operating-system authority. Directory-level <code>_plate.trn.v.md</code> manifests cap permitted capabilities (memory allocation, I/O, filesystem, HTTP, database, sockets, clocks, randomness, async) across entire subtrees—child specs may only narrow permissions, and disallowed host imports are never linked into the binary.
                 </td>
               </tr>
               <tr>
@@ -795,7 +795,7 @@ and returns exit code `0`.
             Terrane targets <strong>WebAssembly</strong> (<code>.wasm</code>)<sup class="cite"><a href="#ref-wasm">[4]</a></sup> as its primary compilation artifact rather than treating it as a browser-only afterthought. The self-hosted <code>wasm_emit.wasm</code> backend emits compact WebAssembly 1.0/2.0 directly—with <strong>no garbage collector</strong>, no ambient operating-system syscalls, and no hidden runtime scheduler. Pure modules (such as <code>std/core</code>) emit zero host imports and allocate <code>0 B</code> of linear memory; stateful modules use deterministic linear-memory bump arenas with Z3-proved bounds checks and zero-overhead intra-module calls. Ahead-of-time compilation via <strong>Cranelift AOT</strong> (<code>terrane emit --aot</code> &rarr; <code>.cwasm</code>)<sup class="cite"><a href="#ref-cranelift">[5]</a></sup> lowers the same verified bytecode directly to native x86-64 or ARM64 machine code, achieving low- or zero-allocation bare-metal performance while preserving hardware-enforced memory and capability isolation.
           </p>
           <p>
-            <strong>Polyglot Interop Without Package Managers or Diamond Dependencies.</strong> Because every <code>.trn.md</code> specification maps directly to standard <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, emitted by <code>terrane wit</code>),<sup class="cite"><a href="#ref-wit">[7]</a></sup> a Terrane Plate can import and compose WebAssembly Components compiled from Rust, C, C++, Zig, Go, or Python—and vice versa—across a typed, memory-isolated boundary with no fragile C <strong>Foreign Function Interface</strong> (<strong>FFI</strong>) glue. Just as importantly, this architecture obviates traditional mutable package registries, install-time build scripts, and <strong>diamond-dependency conflicts</strong>:
+            <strong>Polyglot Interop Without Package Managers or Diamond Dependencies.</strong> Because every <code>.trn.v.md</code> specification maps directly to standard <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, emitted by <code>terrane wit</code>),<sup class="cite"><a href="#ref-wit">[7]</a></sup> a Terrane Plate can import and compose WebAssembly Components compiled from Rust, C, C++, Zig, Go, or Python—and vice versa—across a typed, memory-isolated boundary with no fragile C <strong>Foreign Function Interface</strong> (<strong>FFI</strong>) glue. Just as importantly, this architecture obviates traditional mutable package registries, install-time build scripts, and <strong>diamond-dependency conflicts</strong>:
           </p>
           <ul class="ency-bullets">
             <li><strong>Zero global version collisions:</strong> Under the WebAssembly Component Model and Terrane's BLAKE3 content-addressed graph,<sup class="cite"><a href="#ref-blake3">[6]</a></sup> each linked component encapsulates its own private linear memory and transitive dependencies. Two Plates depending on different versions of a shared library compose side by side without a global semver SAT solver.</li>
@@ -803,7 +803,7 @@ and returns exit code `0`.
             <li><strong>Standard OCI distribution:</strong> Rather than operating a bespoke centralized package registry, compiled Wasm Components and Merkle-pinned Plates distribute natively as artifacts over existing <strong>Open Container Initiative</strong> (<strong>OCI</strong>) registries.<sup class="cite"><a href="#ref-oci">[11]</a></sup></li>
           </ul>
           <p>
-            Inside a repository, code is organized into <strong>standalone Plates</strong> under <code>plates/</code> (or directly at the repository root for a single-Plate project). Each Plate places its human-authored <code>_plate.trn.md</code> manifest and <code>&lt;name&gt;.trn.md</code> boundary specifications at the top level while tucking verified agent implementations inside a local hidden <code>.trn/</code> directory. Capability ceilings and arithmetic overflow modes declared in <code>_plate.trn.md</code> propagate downward monotonically—child modules may narrow permissions or budgets, never widen them.
+            Inside a repository, code is organized into <strong>standalone Plates</strong> under <code>plates/</code> (or directly at the repository root for a single-Plate project). Each Plate places its human-authored <code>_plate.trn.v.md</code> manifest and <code>&lt;name&gt;.trn.v.md</code> boundary specifications at the top level while tucking verified agent implementations inside a local hidden <code>.trn/</code> directory. Capability ceilings and arithmetic overflow modes declared in <code>_plate.trn.v.md</code> propagate downward monotonically—child modules may narrow permissions or budgets, never widen them.
           </p>
         </div>
 
@@ -839,7 +839,7 @@ and returns exit code `0`.
               <rect class="geo-stratum-crust" x="28" y="54" width="206" height="162" rx="2" />
               <rect class="geo-stratum-accent" x="28" y="54" width="206" height="34" rx="2" />
               <text class="geo-label-accent" x="131" y="75" text-anchor="middle">App Plate (orders_api / htmx)</text>
-              <text class="geo-label-mono" x="42" y="109">_plate.trn.md</text>
+              <text class="geo-label-mono" x="42" y="109">_plate.trn.v.md</text>
               <text class="geo-label-mono-muted" x="42" y="125">Only: alloc, db, http</text>
               <line class="geo-ink-muted" x1="40" y1="136" x2="222" y2="136" stroke-width="0.7" stroke-dasharray="2 3" />
               <text class="geo-label-mono-muted" x="42" y="154">blake3: 9c4f21a8...</text>
@@ -913,12 +913,12 @@ and returns exit code `0`.
             <pre class="code-plate code-compact"><code>my-service/
   plates/
     billing/
-      _plate.trn.md   # capability &amp; budget ceiling
-      ledger.trn.md   # human boundary spec
+      _plate.trn.v.md   # capability &amp; budget ceiling
+      ledger.trn.v.md   # human boundary spec
       .trn/
         ledger.trn    # verified IR (hidden in PRs)</code></pre>
             <p class="arch-note">
-              Setting <code>**/.trn/**/*.trn linguist-generated=true</code> in <code>.gitattributes</code> keeps human code reviews focused exclusively on <code>.trn.md</code> contracts and Mermaid diagrams.
+              Setting <code>**/.trn/**/*.trn linguist-generated=true</code> in <code>.gitattributes</code> keeps human code reviews focused exclusively on <code>.trn.v.md</code> contracts and Mermaid diagrams.
             </p>
           </div>
 
@@ -959,7 +959,7 @@ and returns exit code `0`.
           <pre class="code-plate"><code>git clone https://github.com/bradwestness/terrane.git &amp;&amp; cd terrane
 
 # Verify a business-logic spec (Z3 proofs + Mermaid FSM + deterministic scenarios)
-cargo run --release -- verify plates/examples/order_fsm.trn.md
+cargo run --release -- verify plates/examples/order_fsm.trn.v.md
 
 # Confirm bit-exact Stage 2 == Stage 3 self-compilation across all 12 passes
 cargo run --release -- bootstrap --check
@@ -990,12 +990,12 @@ cargo run --release -- mcp</code></pre>
 
         <h3 class="ref-subhead">Terrane Documentation &amp; Indexes</h3>
         <ul class="doc-ref-list">
-          <li><a href="api/index.html">Terrane Generated API Reference</a> — Searchable documentation generated directly from all verified <code>.trn.md</code> specifications via <code>doc_emit.wasm</code>.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Spec-Format">VerifiedMark Specification Guide (<code>.trn.md</code>)</a> — Complete syntax for permissions, budgets, quantified contracts, Mermaid diagrams, and chaos simulation.</li>
+          <li><a href="api/index.html">Terrane Generated API Reference</a> — Searchable documentation generated directly from all verified <code>.trn.v.md</code> specifications via <code>doc_emit.wasm</code>.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Spec-Format">VerifiedMark Specification Guide (<code>.trn.v.md</code>)</a> — Complete syntax for permissions, budgets, quantified contracts, Mermaid diagrams, and chaos simulation.</li>
           <li><a href="https://verifiedmark.westness.cc/">VerifiedMark Core (<code>v0.1</code>)</a> &amp; <a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md">WebAssembly Profile (<code>verifiedmark-wasm/0.1</code>)</a> — Open, tool-agnostic standard for mechanically verifiable Markdown specifications shared across ecosystems.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification">Terrane VerifiedMark Conformance &amp; Bindings</a> — Terrane's file layout, self-hosting capabilities, CLI/MCP pipeline, and Cranelift AOT bindings.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Agentic-Confidence">Agentic Coding Confidence (Five Pillars)</a> — Detailed architecture of Terrane's mechanical verification guarantees and 11-pass self-hosting.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Modules-and-Packages">Terranes &amp; Plates Architecture</a> — Standalone Plate layout, <code>_plate.trn.md</code> monotonic ceilings, BLAKE3 Merkle pinning, and WIT interop.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Modules-and-Packages">Terranes &amp; Plates Architecture</a> — Standalone Plate layout, <code>_plate.trn.v.md</code> monotonic ceilings, BLAKE3 Merkle pinning, and WIT interop.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async">Standard Library &amp; Structured Async</a> — Capability-stratified <code>std</code> meta-plate (40 Terranes across 13 sub-plates) and zero-rewrite deterministic simulation testing.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/MCP-Oracle">MCP Compiler Oracle (<code>terrane mcp</code>)</a> — JSON-RPC 2.0 stdio protocol for autonomous agent synthesis and proof iteration.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Language-IR">Language IR &amp; Semantic Graph</a> — Reference for the canonical SSA/ANF S-expression wire format (<code>.trn</code>).</li>

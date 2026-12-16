@@ -15,7 +15,7 @@ pub(crate) const RECORD_STRIDE: usize = 6;
 pub struct SelfHostSpecParam {
     /// Parameter name.
     pub name: String,
-    /// Parameter type token as written in `.trn.md`.
+    /// Parameter type token as written in `.trn.v.md`.
     pub ty: String,
 }
 
@@ -26,7 +26,7 @@ pub struct SelfHostSpecExport {
     pub name: String,
     /// Declared parameters in order.
     pub params: Vec<SelfHostSpecParam>,
-    /// Return type token as written in `.trn.md`.
+    /// Return type token as written in `.trn.v.md`.
     pub ret: String,
     /// Number of `Given`/`Requires` contracts.
     pub requires_count: usize,
@@ -47,7 +47,7 @@ pub struct SelfHostSpecExport {
 pub struct SelfHostEntrypoint {
     /// Target module namespace (e.g. `main` or `app/main`).
     pub module: String,
-    /// Target exported function name (defaults to `main` when omitted in `_plate.trn.md`).
+    /// Target exported function name (defaults to `main` when omitted in `_plate.trn.v.md`).
     pub function: String,
 }
 
@@ -320,9 +320,9 @@ pub struct SelfHostSpecOutput {
     pub smt_mode_explicit: bool,
     /// Declared `## Dependencies`.
     pub deps: Vec<SelfHostSpecDep>,
-    /// Declared `## Includes` (for `_plate.trn.md` manifests).
+    /// Declared `## Includes` (for `_plate.trn.v.md` manifests).
     pub includes: Vec<String>,
-    /// Optional explicit `## Entrypoint` (for executable `_plate.trn.md` manifests).
+    /// Optional explicit `## Entrypoint` (for executable `_plate.trn.v.md` manifests).
     pub entrypoint: Option<SelfHostEntrypoint>,
     /// Declared `## Constants` names.
     pub constants: Vec<String>,

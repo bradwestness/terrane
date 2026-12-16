@@ -1,4 +1,4 @@
-//! End-to-end tests for native Terrane Plate test suites (`<plate>/tests/*.trn.md`,
+//! End-to-end tests for native Terrane Plate test suites (`<plate>/tests/*.trn.v.md`,
 //! `## Tests`, `## Expect Failure`, and `terrane test [path] [--filter] [--json]`).
 
 use std::fs;
@@ -74,7 +74,7 @@ fn terrane_test_fails_when_expect_failure_unexpectedly_passes() {
     fs::create_dir_all(&trn_dir).expect("mkdir");
 
     fs::write(
-        tests_dir.join("unexpected_pass.trn.md"),
+        tests_dir.join("unexpected_pass.trn.v.md"),
         "# demo/tests/unexpected_pass\n\
          ## Permissions\n\
          - Only: `pure`\n\

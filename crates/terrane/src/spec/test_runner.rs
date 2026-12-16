@@ -1,4 +1,4 @@
-//! Native Terrane Plate test runner (`<plate>/tests/*.trn.md` and `## Tests` suites).
+//! Native Terrane Plate test runner (`<plate>/tests/*.trn.v.md` and `## Tests` suites).
 //!
 //! Discovers test specifications under `tests/` directories (excluded from production Plate
 //! resolution, Merkle roots, API docs, and production `.wasm` binaries), auto-executes zero-arg
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 /// Structured result of running a single Terrane test specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestSpecReport {
-    /// Display path of the test `.trn.md` file.
+    /// Display path of the test `.trn.v.md` file.
     pub spec_path: String,
     /// Spec/module namespace declared in the `# <name>` heading.
     pub spec: String,
@@ -59,7 +59,7 @@ pub struct TestSuiteReport {
     pub results: Vec<TestSpecReport>,
 }
 
-/// Discovers all `**/tests/*.trn.md` test specs under `root` (or `[root]` if `root` is a single file).
+/// Discovers all `**/tests/*.trn.v.md` test specs under `root` (or `[root]` if `root` is a single file).
 pub fn discover_test_specs(root: &Path) -> Result<Vec<PathBuf>> {
     if root.is_file() {
         return Ok(vec![root.to_path_buf()]);
@@ -91,7 +91,7 @@ fn collect_tests_recursive(dir: &Path, in_tests_dir: bool, out: &mut Vec<PathBuf
                 continue;
             }
             collect_tests_recursive(&path, in_tests_dir || name == "tests", out)?;
-        } else if in_tests_dir && name.ends_with(".trn.md") && name != PLATE_FILENAME {
+        } else if in_tests_dir && name.ends_with(".trn.v.md") && name != PLATE_FILENAME {
             out.push(path);
         }
     }
@@ -268,7 +268,7 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
     let mut spec = parse_spec(&raw_spec)
         .with_context(|| format!("failed to parse test spec '{}'", spec_path.display()))?;
 
-    // Only apply a `_plate.trn.md` living directly inside the `tests/` directory itself
+    // Only apply a `_plate.trn.v.md` living directly inside the `tests/` directory itself
     // (never the production parent plate's capability ceiling, so `pure` plates can have
     // `alloc`-enabled test harnesses).
     if let Some(dir) = spec_path.parent() {

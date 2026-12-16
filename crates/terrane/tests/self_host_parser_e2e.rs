@@ -1,5 +1,5 @@
 //! Self-hosted S-expression parser verification test: proves `compiler/sexpr_parser.trn` with Z3 (52/52),
-//! verifies against `specs/compiler/sexpr_parser.trn.md`, compiles to `.wasm` + Cranelift AOT,
+//! verifies against `specs/compiler/sexpr_parser.trn.v.md`, compiles to `.wasm` + Cranelift AOT,
 //! chains `sexpr_lexer.wasm` -> `sexpr_parser.wasm`, and verifies exact AST round-trips,
 //! error spans, and bootstrap seed parity across the repository corpus—including parsing itself!
 
@@ -27,7 +27,7 @@ fn self_hosted_parser_proves_and_parses_every_trn_including_itself() {
     let parser_src = fs::read_to_string(repo_file("plates/compiler/.trn/sexpr_parser.trn"))
         .expect("read parser");
     let spec_src =
-        fs::read_to_string(repo_file("plates/compiler/sexpr_parser.trn.md")).expect("read spec");
+        fs::read_to_string(repo_file("plates/compiler/sexpr_parser.trn.v.md")).expect("read spec");
 
     let parser_module = parse_module(&parser_src).expect("parse parser");
     assert!(check_module_self_hosted(&parser_module).expect("check").ok);

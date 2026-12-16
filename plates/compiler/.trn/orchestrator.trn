@@ -627,7 +627,7 @@
         (set i (add i 1)))
       (ret true)))
 
-  ; Appends the WIT type name corresponding to a Terrane `.trn.md` type token `src[s..e]`.
+  ; Appends the WIT type name corresponding to a Terrane `.trn.v.md` type token `src[s..e]`.
   (fn append_wit_type
     (params (mut dst bytes) (val pos i64) (ref src bytes) (val s i64) (val e i64))
     (eff)
@@ -898,7 +898,7 @@
       (copy_bytes out 0 tmp 0 pos)
       (ret out)))
 
-  ; --- Self-hosted `.trn.md` inline expression lexer, parser, and S-expr emitter ---
+  ; --- Self-hosted `.trn.v.md` inline expression lexer, parser, and S-expr emitter ---
 
   ; Exact byte equality between `src[s..e]` and literal `lit`.
   (fn ex_slice_eq
@@ -1892,7 +1892,7 @@
       (if (gt mlen 0) (then (copy_bytes res 1 msg 0 mlen)))
       (ret res)))
 
-  ; Lowers a `.trn.md` inline contract/property expression into a canonical Terrane prefix S-expression.
+  ; Lowers a `.trn.v.md` inline contract/property expression into a canonical Terrane prefix S-expression.
   ; Returns a NUL-prefixed error message (`"\0..."`) on lex, parse, or overflow error.
   (fn lower_inline_expr
     (params (ref src bytes))

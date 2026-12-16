@@ -1,4 +1,4 @@
-; Self-hosted Executable Markdown (`.trn.md`) value/table/list parser and
+; Self-hosted Executable Markdown (`.trn.v.md`) value/table/list parser and
 ; deterministic property-oracle evaluator + PRNG range sampler.
 ;
 ; Binary output framing for byte-returning entry points:
@@ -1694,7 +1694,7 @@
       (ret out)))
 
   ; ============================================================================
-  ; `.trn.md` contract, table-header, simulate, and state-machine parsers
+  ; `.trn.v.md` contract, table-header, simulate, and state-machine parsers
   ; ============================================================================
 
   (fn to_lower_ascii

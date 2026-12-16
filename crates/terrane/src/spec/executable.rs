@@ -1,8 +1,8 @@
-//! Executable Plates & convention entrypoints (`main.trn.md` / `## Entrypoint`).
+//! Executable Plates & convention entrypoints (`main.trn.v.md` / `## Entrypoint`).
 //!
 //! Promotes standalone Plates from library bundles to capability-confined runnable
 //! WebAssembly & Cranelift AOT executables whose runtime sandbox is derived directly
-//! from `_plate.trn.md` `## Permissions` and `## Limits`.
+//! from `_plate.trn.v.md` `## Permissions` and `## Limits`.
 
 use crate::ir::{Module, Type, format_module};
 use crate::spec::ast::{Budget, CapabilityPolicy};
@@ -40,7 +40,7 @@ pub struct PlateBuildResult {
     pub allowed_effects: Option<Vec<String>>,
     /// Runtime capability allowlist bitmask enforced by Wasmtime (`None` if unconstrained).
     pub allowed_effects_mask: Option<u16>,
-    /// Effective resource budget ceiling (tightened by `_plate.trn.md`).
+    /// Effective resource budget ceiling (tightened by `_plate.trn.v.md`).
     pub budget: Budget,
     /// Linked, tree-shaken IR module for typed execution marshalling.
     pub module: Module,
@@ -241,7 +241,7 @@ pub fn build_executable_plate(
     })
 }
 
-/// Executes a built executable Plate inside its `_plate.trn.md`-derived Wasmtime sandbox.
+/// Executes a built executable Plate inside its `_plate.trn.v.md`-derived Wasmtime sandbox.
 pub fn run_executable_plate(
     built: &PlateBuildResult,
     raw_args: &[String],
@@ -258,7 +258,7 @@ pub fn run_executable_plate(
 
 /// Executes a built executable Plate using caller-supplied host capability configuration
 /// (such as confined `fs_host_root` / `fs_read_only`), still bounded strictly by the Plate's
-/// `_plate.trn.md` permissions, fuel, and arena ceilings.
+/// `_plate.trn.v.md` permissions, fuel, and arena ceilings.
 pub fn run_executable_plate_with_config(
     built: &PlateBuildResult,
     raw_args: &[String],

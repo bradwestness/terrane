@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use terrane::spec::EMBEDDED_STD_SPECS;
 use terrane::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_raw_args};
 
-/// Least-privilege capability mask matching `plates/cli/_plate.trn.md` with `smt`/`wasm` disabled
+/// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` with `smt`/`wasm` disabled
 /// dynamically via `smt_offline`/`wasm_exec_offline`.
 const CLI_FS_CAP_MASK: u16 = 1 | 2 | 32 | 512 | 1024;
 
@@ -91,9 +91,9 @@ fn decode_created_paths(payload: &[u8]) -> Result<Vec<String>> {
 /// Project skeleton mode for `terrane init`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InitMode {
-    /// Single-Plate executable application (`_plate.trn.md` + `main.trn.md`).
+    /// Single-Plate executable application (`_plate.trn.v.md` + `main.trn.v.md`).
     App,
-    /// Single-Plate pure library (`_plate.trn.md` + `lib.trn.md`).
+    /// Single-Plate pure library (`_plate.trn.v.md` + `lib.trn.v.md`).
     Lib,
     /// Multi-Plate workspace (`plates/<name>/`).
     Workspace,

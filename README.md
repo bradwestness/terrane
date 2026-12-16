@@ -1,6 +1,6 @@
 # Terrane
 
-**Terrane** is an experimental, agent-first, self-hosted systems programming language built for **agentic coding confidence**. Humans author concise **Executable Markdown specifications (`.trn.md`)** declaring capabilities, contracts, resource limits, and executable examples/diagrams. AI coding agents synthesize the hidden canonical `.trn` implementations, and **Z3 formal proofs + runtime export guards + deterministic WebAssembly verification** let you ship bare-metal code without code-reviewing the implementation.
+**Terrane** is an experimental, agent-first, self-hosted systems programming language built for **agentic coding confidence**. Humans author concise **Executable Markdown specifications (`.trn.v.md`)** declaring capabilities, contracts, resource limits, and executable examples/diagrams. AI coding agents synthesize the hidden canonical `.trn` implementations, and **Z3 formal proofs + runtime export guards + deterministic WebAssembly verification** let you ship bare-metal code without code-reviewing the implementation.
 
 Read the monograph and try the live in-browser WebAssembly compiler + `z3.wasm` workbench at **[terrane.westness.cc](https://terrane.westness.cc)** (zero backend).
 
@@ -8,7 +8,7 @@ Read the monograph and try the live in-browser WebAssembly compiler + `z3.wasm` 
 
 ## Quick Example
 
-Humans write and review readable Executable Markdown specs like [`plates/greeter/main.trn.md`](https://github.com/bradwestness/terrane/blob/main/plates/greeter/main.trn.md)—never raw `.trn` S-expressions:
+Humans write and review readable Executable Markdown specs like [`plates/greeter/main.trn.v.md`](https://github.com/bradwestness/terrane/blob/main/plates/greeter/main.trn.v.md)—never raw `.trn` S-expressions:
 
 ````markdown
 # greeter/main
@@ -37,7 +37,7 @@ and returns exit code `0`.
 | "World" | 0 | "Hello, World!\n" |
 ````
 
-An AI coding agent writes the verified implementation inside the Plate's hidden `.trn/` subfolder (`plates/greeter/.trn/main.trn`, collapsed in PR diffs via `linguist-generated=true`), while `plates/greeter/_plate.trn.md` enforces its capability sandbox (`Only: console`) and resource profile (`Profile: embedded`). Running `terrane verify plates/greeter` proves the contract in Z3, verifies every example in Wasmtime, and emits a **231-byte** `.wasm` binary you can execute immediately with `terrane run -- Alice`.
+An AI coding agent writes the verified implementation inside the Plate's hidden `.trn/` subfolder (`plates/greeter/.trn/main.trn`, collapsed in PR diffs via `linguist-generated=true`), while `plates/greeter/_plate.trn.v.md` enforces its capability sandbox (`Only: console`) and resource profile (`Profile: embedded`). Running `terrane verify plates/greeter` proves the contract in Z3, verifies every example in Wasmtime, and emits a **231-byte** `.wasm` binary you can execute immediately with `terrane run -- Alice`.
 
 ## Quick Start
 
@@ -50,7 +50,7 @@ cargo run -- run -- Alice
 cargo run -- build greeter --verify
 
 # Verify a single spec, a Plate directory, or the entire workspace
-cargo run -- verify plates/examples/ring_math.trn.md
+cargo run -- verify plates/examples/ring_math.trn.v.md
 cargo run -- verify plates/compiler
 cargo run -- verify
 
@@ -62,7 +62,7 @@ cargo run -- plate verify std
 cargo run --release -- bootstrap --check
 
 # Export a .wit interface or generate searchable static HTML API docs
-cargo run -- wit plates/compiler/sexpr_lexer.trn.md
+cargo run -- wit plates/compiler/sexpr_lexer.trn.v.md
 cargo run -- doc -o /tmp/terrane-api-docs
 
 # Start the JSON-RPC 2.0 stdio MCP compiler oracle for AI coding agents
@@ -75,7 +75,7 @@ See [Getting Started](https://github.com/bradwestness/terrane/wiki/Getting-Start
 
 | Component | Role |
 | :--- | :--- |
-| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 25 stdlib Terranes; `plates/compiler/` — **12 / 12** self-hosted compiler & optimizer passes + `415 KB` bit-exact fixed-point seeds in `plates/compiler/.trn/bootstrap/`; `plates/cli/` — self-hosted CLI/MCP router, verifier & formatter + `cli.wasm` seed; `plates/greeter/` & `plates/examples/`). Human `.trn.md` specs and `_plate.trn.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
+| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 25 stdlib Terranes; `plates/compiler/` — **12 / 12** self-hosted compiler & optimizer passes + `415 KB` bit-exact fixed-point seeds in `plates/compiler/.trn/bootstrap/`; `plates/cli/` — self-hosted CLI/MCP router, verifier & formatter + `cli.wasm` seed; `plates/greeter/` & `plates/examples/`). Human `.trn.v.md` specs and `_plate.trn.v.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
 | [`crates/terrane`](https://github.com/bradwestness/terrane/tree/main/crates/terrane) | Single minimal safe-Rust native host kernel (`ir`, `smt`, `wasm`, `spec`, `cli` — 7 external dependencies total): Wasmtime + Cranelift sandbox & host-FS backend, Z3 solver bridge + proof cache, Executable Markdown verification harness, and thin CLI/MCP driver executing `cli.wasm` |
 
 ## Documentation
@@ -84,7 +84,7 @@ See [Getting Started](https://github.com/bradwestness/terrane/wiki/Getting-Start
 | :--- | :--- |
 | [terrane.westness.cc](https://terrane.westness.cc) | Encyclopedia overview & live in-browser WebAssembly + `z3.wasm` workbench |
 | [API Reference](https://terrane.westness.cc/api/) | Generated Rustdoc-style API documentation for all Plates and modules |
-| [Human Spec Format (`.trn.md`)](https://github.com/bradwestness/terrane/wiki/Spec-Format) | Permissions, limits, contracts, quantifiers, tables, fuzzing, Mermaid diagrams, and `_plate.trn.md` ceilings |
+| [Human Spec Format (`.trn.v.md`)](https://github.com/bradwestness/terrane/wiki/Spec-Format) | Permissions, limits, contracts, quantifiers, tables, fuzzing, Mermaid diagrams, and `_plate.trn.v.md` ceilings |
 | [Terrane VerifiedMark Conformance](https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification) | Implementing [VerifiedMark Core `v0.1`](https://github.com/bradwestness/verifiedmark) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) |
 | [Agentic Confidence (5 Pillars)](https://github.com/bradwestness/terrane/wiki/Agentic-Confidence) | Mechanical verification guarantees replacing code-review loops & the `12/12` self-hosted compiler |
 | [Modules & Plates](https://github.com/bradwestness/terrane/wiki/Modules-and-Packages) | Standalone Plate layout, BLAKE3 Merkle pinning, capability attenuation, and tree-shaking |

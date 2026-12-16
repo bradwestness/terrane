@@ -1,5 +1,5 @@
 // Spec-First Interactive Browser Playground for Terrane (terrane.westness.cc).
-// Leads with the human-authored `.trn.md` VerifiedMark spec, chains Terrane's
+// Leads with the human-authored `.trn.v.md` VerifiedMark spec, chains Terrane's
 // self-hosted `.wasm` compiler passes + live browser `z3.wasm` proofs behind the scenes,
 // tucks agent-synthesized `.trn` IR inside an optional "Under the Hood" drawer, and
 // executes the verified `.wasm` binary directly in the browser—zero backend.
@@ -23,8 +23,8 @@ import {
 
 const FALLBACK_PRESETS = {
   order_fsm: {
-    label: "order_fsm.trn.md — Order Fulfillment Lifecycle",
-    specPath: "plates/examples/order_fsm.trn.md",
+    label: "order_fsm.trn.v.md — Order Fulfillment Lifecycle",
+    specPath: "plates/examples/order_fsm.trn.v.md",
     modulePath: "plates/examples/.trn/order_fsm.trn",
     spec:
       "# examples/order_fsm\n\nOrder lifecycle state machine.\n\n## Permissions\n- Only: `alloc`\n",
@@ -353,7 +353,7 @@ function renderSpecGate(sv, preset) {
   const capSummary = s.hasAllowlist
     ? `Only: ${s.allow.length > 0 ? s.allow.join(", ") : "none"}`
     : "unconstrained";
-  const polPart = preset?.policyPath ? " · _plate.trn.md OK" : "";
+  const polPart = preset?.policyPath ? " · _plate.trn.v.md OK" : "";
   const expPart = sv.exports
     ? `${sv.exports.matched}/${s.exportCount} exports`
     : `${s.exportCount} exports`;

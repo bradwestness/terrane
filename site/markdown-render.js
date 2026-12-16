@@ -1,4 +1,4 @@
-// Zero-dependency, XSS-safe Markdown renderer tailored for Terrane `.trn.md` specs.
+// Zero-dependency, XSS-safe Markdown renderer tailored for Terrane `.trn.v.md` specs.
 // Pure functions so it runs identically in browsers and Deno unit tests.
 
 /**
@@ -37,7 +37,7 @@ export function renderInline(text) {
 }
 
 /**
- * Extracts key structured metadata from a `.trn.md` spec for badges & pipeline cards.
+ * Extracts key structured metadata from a `.trn.v.md` spec for badges & pipeline cards.
  * @param {string} markdown
  * @returns {{ name: string, permissions: string[], limits: string[], functions: string[] }}
  */
@@ -345,7 +345,7 @@ function renderMermaidBlock(codeLines) {
 }
 
 /**
- * Renders a Terrane `.trn.md` VerifiedMark document into clean, sanitized HTML.
+ * Renders a Terrane `.trn.v.md` VerifiedMark document into clean, sanitized HTML.
  * @param {string} markdown
  * @returns {string}
  */

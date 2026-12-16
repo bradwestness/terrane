@@ -113,11 +113,11 @@ Fetches exchange rate from mocked HTTP endpoint and caches it in `db["rate"]`.
 fn setup_di_workspace(root: &Path) {
     // 1. Dedicated interface Plate (`billing_iface/gateway`) — spec-only, NO `.trn` file!
     write_file(
-        &root.join("billing_iface/_plate.trn.md"),
+        &root.join("billing_iface/_plate.trn.v.md"),
         "# billing_iface\n\n## Permissions\n- Only: `alloc`\n",
     );
     write_file(
-        &root.join("billing_iface/gateway.trn.md"),
+        &root.join("billing_iface/gateway.trn.v.md"),
         r"# billing_iface/gateway
 
 ## Permissions
@@ -142,11 +142,11 @@ Charges `cents`. Must reject non-positive amounts.
     //    - `buggy_gateway`: violates Z3 contract (returns true when cents == 0)
     //    - `http_gateway`: widens capabilities (uses `http` outside interface `Only: alloc`)
     write_file(
-        &root.join("billing_impl/_plate.trn.md"),
+        &root.join("billing_impl/_plate.trn.v.md"),
         "# billing_impl\n\n## Permissions\n- Only: `alloc, http`\n",
     );
     write_file(
-        &root.join("billing_impl/good_gateway.trn.md"),
+        &root.join("billing_impl/good_gateway.trn.v.md"),
         "# billing_impl/good_gateway\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `charge(cents: int) -> bool`\n\n- Returns `(cents <= 0) => (result == false)`\n",
     );
     write_file(
@@ -154,7 +154,7 @@ Charges `cents`. Must reject non-positive amounts.
         "(module billing_impl/good_gateway\n  (fn charge (params (val cents i64)) (eff alloc) (ens (implies (le cents 0) (eq result false))) (ret bool) (body (ret (gt cents 0)))))\n",
     );
     write_file(
-        &root.join("billing_impl/declining_gateway.trn.md"),
+        &root.join("billing_impl/declining_gateway.trn.v.md"),
         "# billing_impl/declining_gateway\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `charge(cents: int) -> bool`\n\n- Returns `result == false`\n",
     );
     write_file(
@@ -162,7 +162,7 @@ Charges `cents`. Must reject non-positive amounts.
         "(module billing_impl/declining_gateway\n  (fn charge (params (val cents i64)) (eff alloc) (ens (eq result false)) (ret bool) (body (ret false))))\n",
     );
     write_file(
-        &root.join("billing_impl/buggy_gateway.trn.md"),
+        &root.join("billing_impl/buggy_gateway.trn.v.md"),
         "# billing_impl/buggy_gateway\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `charge(cents: int) -> bool`\n",
     );
     write_file(
@@ -170,7 +170,7 @@ Charges `cents`. Must reject non-positive amounts.
         "(module billing_impl/buggy_gateway\n  (fn charge (params (val cents i64)) (eff alloc) (ret bool) (body (ret (ge cents 0)))))\n",
     );
     write_file(
-        &root.join("billing_impl/http_gateway.trn.md"),
+        &root.join("billing_impl/http_gateway.trn.v.md"),
         "# billing_impl/http_gateway\n\n## Permissions\n- Only: `alloc, http`\n\n## Behavior\n\n### `charge(cents: int) -> bool`\n\n- Returns `(cents <= 0) => (result == false)`\n",
     );
     write_file(
@@ -180,11 +180,11 @@ Charges `cents`. Must reject non-positive amounts.
 
     // 3. Consumer Plate (`checkout`) depends ONLY on `billing_iface` (never `billing_impl`).
     write_file(
-        &root.join("checkout/_plate.trn.md"),
+        &root.join("checkout/_plate.trn.v.md"),
         "# checkout\n\n## Permissions\n- Only: `alloc`\n\n## Bindings\n- `billing_iface/gateway` = `billing_impl/good_gateway`\n",
     );
     write_file(
-        &root.join("checkout/service.trn.md"),
+        &root.join("checkout/service.trn.v.md"),
         r"# checkout/service
 
 ## Dependencies
@@ -218,8 +218,8 @@ fn compile_time_di_verifies_happy_path_overrides_and_rejects_subtyping_violation
         ..VerifyConfig::default()
     };
 
-    // 1. Happy path: consumer inherits binding from `checkout/_plate.trn.md` and proves + executes!
-    let spec_path = root.join("checkout/service.trn.md");
+    // 1. Happy path: consumer inherits binding from `checkout/_plate.trn.v.md` and proves + executes!
+    let spec_path = root.join("checkout/service.trn.v.md");
     let raw_spec = fs::read_to_string(&spec_path).expect("read spec");
     let parsed = parse_spec(&raw_spec).expect("parse spec");
     let (eff_spec, pol_viols) = apply_ancestor_plate_ceilings(&spec_path, &parsed);

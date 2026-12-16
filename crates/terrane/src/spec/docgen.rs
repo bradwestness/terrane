@@ -15,9 +15,9 @@ use std::path::Path;
 pub struct DocGenReport {
     /// Output directory where HTML & CSS files were written.
     pub out_dir: String,
-    /// Number of `.trn.md` module specs documented.
+    /// Number of `.trn.v.md` module specs documented.
     pub modules_documented: usize,
-    /// Number of `_plate.trn.md` manifests indexed.
+    /// Number of `_plate.trn.v.md` manifests indexed.
     pub plates_indexed: usize,
     /// Total exported functions documented across all modules.
     pub functions_documented: usize,
@@ -157,7 +157,7 @@ fn mount_spec_files(
         if path
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with(".trn.md"))
+            .is_some_and(|n| n.ends_with(".trn.v.md"))
             && let Ok(rel) = path.strip_prefix(root)
             && let Some(rel_str) = rel.to_str()
         {

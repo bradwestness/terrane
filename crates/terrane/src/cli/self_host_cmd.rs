@@ -328,7 +328,7 @@ pub(crate) fn cmd_verify_self_hosted(
     let mut policy_paths = Vec::new();
     let mut cur = spec_path.parent();
     while let Some(dir) = cur {
-        let pol = dir.join("_plate.trn.md");
+        let pol = dir.join("_plate.trn.v.md");
         if pol.is_file() {
             policy_paths.push(pol);
         }

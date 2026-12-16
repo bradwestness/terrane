@@ -185,8 +185,8 @@
     (req (and (ge s 0) (le s e) (le e (len src))))
     (ret bool)
     (body
-      (if (lt (sub e s) 7) (then (ret false)))
-      (ret (call std/core/cursor::slices_eq src (sub e 7) 7 ".trn.md" 0 7))))
+      (if (lt (sub e s) 9) (then (ret false)))
+      (ret (call std/core/cursor::slices_eq src (sub e 9) 9 ".trn.v.md" 0 9))))
 
   (fn is_plate_path
     (params (ref src bytes) (val s i64) (val e i64))
@@ -195,9 +195,9 @@
     (ret bool)
     (body
       (let n (sub e s))
-      (if (and (eq n 13) (call std/core/cursor::slices_eq src s 13 "_plate.trn.md" 0 13))
+      (if (and (eq n 15) (call std/core/cursor::slices_eq src s 15 "_plate.trn.v.md" 0 15))
         (then (ret true)))
-      (if (and (ge n 14) (call std/core/cursor::slices_eq src (sub e 14) 14 "/_plate.trn.md" 0 14))
+      (if (and (ge n 16) (call std/core/cursor::slices_eq src (sub e 16) 16 "/_plate.trn.v.md" 0 16))
         (then (ret true)))
       (ret false)))
 
@@ -400,7 +400,7 @@
       (let dir_e (call parent_dir_end spec_path 0 n))
       (let has_dir (or (gt dir_e 0) (and (gt n 0) (eq (load_u8 spec_path 0) 47))))
       (let stem_s (select has_dir (add dir_e 1) 0))
-      (let stem_e (select (and (ge n 7) (ge (sub n 7) stem_s)) (sub n 7) n))
+      (let stem_e (select (and (ge n 9) (ge (sub n 9) stem_s)) (sub n 9) n))
       (let primary_sb (call std/alloc/str_buf::str_buf_new 128))
       (if has_dir
         (then
@@ -423,7 +423,7 @@
       (if (call std/fs/file::exists sib) (then (ret sib)))
       (ret primary)))
 
-  ; Composes ancestor `_plate.trn.md` ceilings from root downwards onto `eff_hdr[0..16]`.
+  ; Composes ancestor `_plate.trn.v.md` ceilings from root downwards onto `eff_hdr[0..16]`.
   ; Returns empty bytes on success or `[1, err...]` on policy violation / parse error.
   (fn apply_ancestors_for_spec
     (params (ref root_prefix bytes) (ref spec_path bytes) (ref ns bytes) (mut eff_hdr buf))
@@ -433,16 +433,16 @@
     (body
       (let n (len spec_path))
       (let dir_e (call parent_dir_end spec_path 0 n))
-      ; Build list of ancestor `_plate.trn.md` paths outermost -> innermost
-      ; First check root `_plate.trn.md` when unprefixed (`root_prefix` non-empty is checked as segment 0)
+      ; Build list of ancestor `_plate.trn.v.md` paths outermost -> innermost
+      ; First check root `_plate.trn.v.md` when unprefixed (`root_prefix` non-empty is checked as segment 0)
       (let composed (alloc 16))
       (let_mut has_comp 0)
-      (if (and (eq (len root_prefix) 0) (call std/fs/file::exists "_plate.trn.md"))
+      (if (and (eq (len root_prefix) 0) (call std/fs/file::exists "_plate.trn.v.md"))
         (then
-          (let praw (call strip_bom (call std/fs/file::read_bytes "_plate.trn.md")))
+          (let praw (call strip_bom (call std/fs/file::read_bytes "_plate.trn.v.md")))
           (let pbuf (call compiler/spec_parser::parse_spec_md praw))
           (if (ne (load pbuf 0) 0)
-            (then (ret (call err_bytes "failed to parse '_plate.trn.md'"))))
+            (then (ret (call err_bytes "failed to parse '_plate.trn.v.md'"))))
           (let_mut k 0)
           (while
             (inv (and (ge k 0) (le k 16)))
@@ -471,7 +471,7 @@
               (set seg_e (add seg_e 1)))
             (let ppath_sb (call std/alloc/str_buf::str_buf_new 128))
             (do (call std/alloc/str_buf::str_buf_push_slice ppath_sb spec_path 0 seg_e))
-            (do (call std/alloc/str_buf::str_buf_push_bytes ppath_sb "/_plate.trn.md"))
+            (do (call std/alloc/str_buf::str_buf_push_bytes ppath_sb "/_plate.trn.v.md"))
             (let ppath (call std/alloc/str_buf::str_buf_finish ppath_sb))
             (if (call std/fs/file::exists ppath)
               (then
@@ -542,7 +542,7 @@
         (set i (add i 1)))
       (ret (alloc_bytes 0))))
 
-  ; Loads one member `.trn.md` + `.trn` and appends/overwrites its record in `mem_meta`.
+  ; Loads one member `.trn.v.md` + `.trn` and appends/overwrites its record in `mem_meta`.
   ; Returns empty bytes on success or `[1, err...]` on failure.
   (fn load_one_member
     (params
@@ -570,7 +570,7 @@
           (set ns_n (sub ns_e0 ns_s0))))
       (let ns (call copy_slice spec_clean ns_s ns_n))
 
-      ; Compose ancestor `_plate.trn.md` policy ceilings
+      ; Compose ancestor `_plate.trn.v.md` policy ceilings
       (let eff_hdr (alloc 16))
       (let_mut k 0)
       (while
@@ -775,20 +775,20 @@
         (then (ret (call err_prefix_mid_suffix "cyclic plate include detected involving '" cur_name "'"))))
 
       ; Locate plate directory: subdir `<root_prefix>/<cur_name>`, single-module
-      ; `<root_prefix>/<cur_name>.trn.md`, or matching root `_plate.trn.md`.
+      ; `<root_prefix>/<cur_name>.trn.v.md`, or matching root `_plate.trn.v.md`.
       (let sub_dir (call join2 root_prefix cur_name))
       (let sub_listing (call std/fs/file::list_files sub_dir))
-      (let root_manifest (call join2 root_prefix "_plate.trn.md"))
+      (let root_manifest (call join2 root_prefix "_plate.trn.v.md"))
       (let_mut is_root 0)
       (let_mut plate_dir sub_dir)
       (let_mut listing sub_listing)
       (if (eq (len sub_listing) 0)
         (then
-          ; Support single-module Plate targets (`<root_prefix>/<cur_name>.trn.md`), e.g. scoped
+          ; Support single-module Plate targets (`<root_prefix>/<cur_name>.trn.v.md`), e.g. scoped
           ; interface dependencies like `payments/gateway`.
           (let single_sb (call std/alloc/str_buf::str_buf_new 128))
           (do (call std/alloc/str_buf::str_buf_push_bytes single_sb sub_dir))
-          (do (call std/alloc/str_buf::str_buf_push_bytes single_sb ".trn.md"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes single_sb ".trn.v.md"))
           (let single_spec (call std/alloc/str_buf::str_buf_finish single_sb))
           (if (call std/fs/file::exists single_spec)
             (then
@@ -847,8 +847,8 @@
       (store visit_spans (mul depth 2) vs)
       (store visit_spans (add (mul depth 2) 1) (len cur_name))
 
-      ; Parse `_plate.trn.md` manifest if present
-      (let manifest_path (call join2 plate_dir "_plate.trn.md"))
+      ; Parse `_plate.trn.v.md` manifest if present
+      (let manifest_path (call join2 plate_dir "_plate.trn.v.md"))
       (let_mut has_manifest 0)
       (let_mut cap_flags 0)
       (let local_inc_spans (alloc (mul MAX_INCLUDES 2)))
@@ -986,7 +986,7 @@
         (if (gt (len rerr) 0) (then (ret rerr)))
         (set ii (add ii 1)))
 
-      ; 2. Load direct `.trn.md` modules inside `plate_dir`
+      ; 2. Load direct `.trn.v.md` modules inside `plate_dir`
       (let llen (len listing))
       (let recursive (eq inc_cnt 0))
       (let dir_len (len plate_dir))
@@ -1161,7 +1161,7 @@
       (let order (alloc MAX_MEMBERS))
       (do (call sort_members order mem_count mem_meta text))
 
-      ; Resolve executable entrypoint (explicit `## Entrypoint` or convention `<dir>/main.trn.md::main`)
+      ; Resolve executable entrypoint (explicit `## Entrypoint` or convention `<dir>/main.trn.v.md::main`)
       (let is_root (load top_meta 1))
       (let_mut has_ep 0)
       (let_mut ep_mod_s 0)
@@ -1224,7 +1224,7 @@
           (set ep_fn_b ep_fn_raw))
         (else
           (let base_dir (select (eq is_root 1) root_prefix (call join2 root_prefix plate_name)))
-          (let main_rel (call join2 base_dir "main.trn.md"))
+          (let main_rel (call join2 base_dir "main.trn.v.md"))
           (let_mut ei 0)
           (while
             (inv (and (ge ei 0) (le ei mem_count)))
@@ -1345,7 +1345,7 @@
         (then (ret (band 2047 not_deny))))
       (ret -1)))
 
-  ; Checks whether `src[s..e]` ends with `/_plate.trn.md` or `/main.trn.md`, returning the
+  ; Checks whether `src[s..e]` ends with `/_plate.trn.v.md` or `/main.trn.v.md`, returning the
   ; directory prefix end offset (`> s`), or `-1` otherwise.
   (fn exec_candidate_dir_end
     (params (ref src bytes) (val s i64) (val e i64))
@@ -1355,10 +1355,10 @@
     (ret i64)
     (body
       (let n (sub e s))
-      (if (and (gt n 14) (call std/core/cursor::slices_eq src (sub e 14) 14 "/_plate.trn.md" 0 14))
+      (if (and (gt n 16) (call std/core/cursor::slices_eq src (sub e 16) 16 "/_plate.trn.v.md" 0 16))
+        (then (ret (sub e 16))))
+      (if (and (gt n 14) (call std/core/cursor::slices_eq src (sub e 14) 14 "/main.trn.v.md" 0 14))
         (then (ret (sub e 14))))
-      (if (and (gt n 12) (call std/core/cursor::slices_eq src (sub e 12) 12 "/main.trn.md" 0 12))
-        (then (ret (sub e 12))))
       (ret -1)))
 
   ; Inspects a `resolve_plate` TLV payload and returns `true` iff `status == 0` and `has_ep == 1`.
@@ -1410,7 +1410,7 @@
       (let cands (alloc 512)) ; up to 256 candidates: [s, n] in `files`
       (let_mut ccnt 0)
 
-      ; Extract unique non-hidden directory prefixes containing `_plate.trn.md` or `main.trn.md`
+      ; Extract unique non-hidden directory prefixes containing `_plate.trn.v.md` or `main.trn.v.md`
       (let_mut ls 0)
       (let_mut i 0)
       (while

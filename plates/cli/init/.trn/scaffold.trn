@@ -16,7 +16,7 @@
 
   (const CI_YML_BODY bytes "name: CI\n\non:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n  verify:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: Install Z3\n        run: sudo apt-get update && sudo apt-get install -y z3\n      - name: Verify Terrane specs\n        run: terrane verify\n")
 
-  (const AGENTS_MD_BODY bytes "# AGENTS.md\n\nThis repository uses **Terrane** (spec-first, Z3-verified, capability-confined WebAssembly).\n\n## Layout (Convention Over Configuration)\n- `_plate.trn.md` — Plate manifest, capability ceiling (`## Permissions`), and resource ceilings (`## Limits`).\n- `<module>.trn.md` — Human-authored behavioral spec (types, contracts, Mermaid diagrams, tables, fuzz).\n- `.trn/<module>.trn` — Agent-authored Terrane SSA/ANF implementation (collapsed in GitHub diffs via `.gitattributes`).\n- `tests/<suite>.trn.md` — Native Plate test suites (`## Tests`, `## Expect Failure`), excluded from production `.wasm` and Merkle hashes.\n\n## Spec-First Workflow\n1. **Update `.trn.md` first** before editing `.trn/*.trn` whenever behavior, permissions, or contracts change.\n2. **Query the verified standard library first** instead of re-implementing parsers, maps, sets, sorting, hashing, JSON, or I/O:\n   - CLI: `terrane std list` (or `terrane std list json` / `--json`)\n   - MCP: `terrane_std_catalog` (configured in `.mcp.json`)\n3. **Iterate against the mechanical verification oracle** until every gate passes:\n   - `terrane verify` — checks types, ownership, capabilities, Z3 proofs, Wasm/memory/fuel budgets, and scenarios\n   - `terrane test` — runs Plate test suites under `tests/*.trn.md` (including `## Expect Failure` negative tests)\n   - `terrane prove <file> --fn <name> --overflow` — fast single-function Z3 proof loop\n   - `terrane build` / `terrane run` — compile and execute capability-confined Wasm/AOT binaries\n4. **Never weaken `.trn.md` contracts or widen `_plate.trn.md` permissions** just to make verification pass.\n")
+  (const AGENTS_MD_BODY bytes "# AGENTS.md\n\nThis repository uses **Terrane** (spec-first, Z3-verified, capability-confined WebAssembly).\n\n## Layout (Convention Over Configuration)\n- `_plate.trn.v.md` — Plate manifest, capability ceiling (`## Permissions`), and resource ceilings (`## Limits`).\n- `<module>.trn.v.md` — Human-authored behavioral spec (types, contracts, Mermaid diagrams, tables, fuzz).\n- `.trn/<module>.trn` — Agent-authored Terrane SSA/ANF implementation (collapsed in GitHub diffs via `.gitattributes`).\n- `tests/<suite>.trn.v.md` — Native Plate test suites (`## Tests`, `## Expect Failure`), excluded from production `.wasm` and Merkle hashes.\n\n## Spec-First Workflow\n1. **Update `.trn.v.md` first** before editing `.trn/*.trn` whenever behavior, permissions, or contracts change.\n2. **Query the verified standard library first** instead of re-implementing parsers, maps, sets, sorting, hashing, JSON, or I/O:\n   - CLI: `terrane std list` (or `terrane std list json` / `--json`)\n   - MCP: `terrane_std_catalog` (configured in `.mcp.json`)\n3. **Iterate against the mechanical verification oracle** until every gate passes:\n   - `terrane verify` — checks types, ownership, capabilities, Z3 proofs, Wasm/memory/fuel budgets, and scenarios\n   - `terrane test` — runs Plate test suites under `tests/*.trn.v.md` (including `## Expect Failure` negative tests)\n   - `terrane prove <file> --fn <name> --overflow` — fast single-function Z3 proof loop\n   - `terrane build` / `terrane run` — compile and execute capability-confined Wasm/AOT binaries\n4. **Never weaken `.trn.v.md` contracts or widen `_plate.trn.v.md` permissions** just to make verification pass.\n")
 
   (fn is_lower_alpha
     (params (val c i64))
@@ -241,9 +241,9 @@
           (let pmd (call build_lib_plate_md ident))
           (let lmd (call build_lib_md ident))
           (let ltrn (call build_lib_trn ident))
-          (let e7 (call write_scaffold_file "_plate.trn.md" pmd force rec_sb rec_cnt))
+          (let e7 (call write_scaffold_file "_plate.trn.v.md" pmd force rec_sb rec_cnt))
           (if (gt (len e7) 0) (then (ret e7)))
-          (let e8 (call write_scaffold_file "lib.trn.md" lmd force rec_sb rec_cnt))
+          (let e8 (call write_scaffold_file "lib.trn.v.md" lmd force rec_sb rec_cnt))
           (if (gt (len e8) 0) (then (ret e8)))
           (let e9 (call write_scaffold_file ".trn/lib.trn" ltrn force rec_sb rec_cnt))
           (if (gt (len e9) 0) (then (ret e9))))
@@ -256,8 +256,8 @@
           (let pmd (call build_app_plate_md ident))
           (let mmd (call build_app_main_md ident))
           (let mtrn (call build_app_main_trn ident))
-          (let p_plate (call join2 pfx "_plate.trn.md"))
-          (let p_main_md (call join2 pfx "main.trn.md"))
+          (let p_plate (call join2 pfx "_plate.trn.v.md"))
+          (let p_main_md (call join2 pfx "main.trn.v.md"))
           (let p_main_trn (call join2 pfx ".trn/main.trn"))
           (let e7 (call write_scaffold_file p_plate pmd force rec_sb rec_cnt))
           (if (gt (len e7) 0) (then (ret e7)))

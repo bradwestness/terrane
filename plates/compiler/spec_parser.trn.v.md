@@ -1,6 +1,6 @@
 # compiler/spec_parser
 
-Parses VerifiedMark / Terrane (`.trn.md`) specifications, spec-only interfaces (`## Interface`), compile-time DI bindings (`## Bindings`), HTTP route tables (`## Routes`), test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `Scenario` stateful host fixtures, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
+Parses VerifiedMark / Terrane (`.trn.v.md`) specifications, spec-only interfaces (`## Interface`), compile-time DI bindings (`## Bindings`), HTTP route tables (`## Routes`), test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.v.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `Scenario` stateful host fixtures, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
 
 ## Constants
 - `HEADER_LEN = 16`
@@ -27,7 +27,7 @@ Parses VerifiedMark / Terrane (`.trn.md`) specifications, spec-only interfaces (
 
 ### `parse_spec_md(src: bytes) -> buf`
 
-Parses an Executable Markdown `.trn.md` document into a flat linear-memory header + 6-word record table with zero-copy source spans.
+Parses an Executable Markdown `.trn.v.md` document into a flat linear-memory header + 6-word record table with zero-copy source spans.
 
 - Returns `len(result) >= HEADER_LEN`
 

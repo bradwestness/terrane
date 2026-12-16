@@ -1,7 +1,7 @@
 ; Self-hosted recursive directory verification planner:
-; discovers `.trn.md` specs and `.trn` modules across confined `specs/` and `src/` mounts,
+; discovers `.trn.v.md` specs and `.trn` modules across confined `specs/` and `src/` mounts,
 ; indexes `(module <name>)` headers & normalized relative stems, validates and composes
-; ancestor `_plate.trn.md` policy chains, and resolves spec-to-module bindings.
+; ancestor `_plate.trn.v.md` policy chains, and resolves spec-to-module bindings.
 (module cli/workspace/planner
   (const MAX_BUF i64 67108864)
   (const MAX_LEX_BYTES i64 4194303)
@@ -111,8 +111,8 @@
     (req (and (ge s 0) (le s e) (le e (len src))))
     (ret bool)
     (body
-      (if (lt (sub e s) 7) (then (ret false)))
-      (ret (call std/core/cursor::slices_eq src (sub e 7) 7 ".trn.md" 0 7))))
+      (if (lt (sub e s) 9) (then (ret false)))
+      (ret (call std/core/cursor::slices_eq src (sub e 9) 9 ".trn.v.md" 0 9))))
 
   (fn ends_with_trn
     (params (ref src bytes) (val s i64) (val e i64))
@@ -130,9 +130,9 @@
     (ret bool)
     (body
       (let n (sub e s))
-      (if (and (eq n 13) (call std/core/cursor::slices_eq src s 13 "_plate.trn.md" 0 13))
+      (if (and (eq n 15) (call std/core/cursor::slices_eq src s 15 "_plate.trn.v.md" 0 15))
         (then (ret true)))
-      (if (and (ge n 14) (call std/core/cursor::slices_eq src (sub e 14) 14 "/_plate.trn.md" 0 14))
+      (if (and (ge n 16) (call std/core/cursor::slices_eq src (sub e 16) 16 "/_plate.trn.v.md" 0 16))
         (then (ret true)))
       (ret false)))
 
@@ -521,7 +521,7 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      ; 1. List and filter `.trn.md` spec files under `specs/`
+      ; 1. List and filter `.trn.v.md` spec files under `specs/`
       (let specs_raw (call std/fs/file::list_files "specs"))
       (let sr_len (len specs_raw))
       (let spec_spans (alloc (mul MAX_SPECS 2)))
@@ -560,7 +560,7 @@
       (if (eq spec_cnt 0)
         (then
           (let em (call std/alloc/str_buf::str_buf_new 256))
-          (do (call std/alloc/str_buf::str_buf_push_bytes em "no .trn.md files found under '"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes em "no .trn.v.md files found under '"))
           (do (call std/alloc/str_buf::str_buf_push_bytes em specs_label))
           (do (call std/alloc/str_buf::str_buf_push_u8 em 39))
           (ret (call mk_err (call std/alloc/str_buf::str_buf_finish em)))))
@@ -702,14 +702,14 @@
         (let applied_sb (call std/alloc/str_buf::str_buf_new 128))
         (let fail_sb (call std/alloc/str_buf::str_buf_new 256))
 
-        ; Root `_plate.trn.md`
-        (if (call std/fs/file::exists "specs/_plate.trn.md")
+        ; Root `_plate.trn.v.md`
+        (if (call std/fs/file::exists "specs/_plate.trn.v.md")
           (then
-            (let pidx (call load_or_get_policy specs_label "_plate.trn.md" pol_pool pol_meta pol_cnt_buf err_sb))
+            (let pidx (call load_or_get_policy specs_label "_plate.trn.v.md" pol_pool pol_meta pol_cnt_buf err_sb))
             (if (lt pidx 0) (then (ret (call mk_err (call std/alloc/str_buf::str_buf_finish err_sb)))))
-            (do (call apply_one_ancestor specs_label "_plate.trn.md" pidx pol_meta has_pol comp_hdr comp_label_sb applied_sb applied_cnt fail_sb fail_cnt))))
+            (do (call apply_one_ancestor specs_label "_plate.trn.v.md" pidx pol_meta has_pol comp_hdr comp_label_sb applied_sb applied_cnt fail_sb fail_cnt))))
 
-        ; Nested ancestor `_plate.trn.md` directories (outermost -> innermost)
+        ; Nested ancestor `_plate.trn.v.md` directories (outermost -> innermost)
         (let_mut k 0)
         (while
           (inv (and (ge k 0) (le k srn)
@@ -724,7 +724,7 @@
             (then
               (let prel_sb (call std/alloc/str_buf::str_buf_new 256))
               (do (call std/alloc/str_buf::str_buf_push_slice prel_sb specs_raw srs k))
-              (do (call std/alloc/str_buf::str_buf_push_bytes prel_sb "/_plate.trn.md"))
+              (do (call std/alloc/str_buf::str_buf_push_bytes prel_sb "/_plate.trn.v.md"))
               (let prel (call std/alloc/str_buf::str_buf_finish prel_sb))
               (let pvfs_sb (call std/alloc/str_buf::str_buf_new 256))
               (do (call std/alloc/str_buf::str_buf_push_bytes pvfs_sb "specs/"))
@@ -792,8 +792,8 @@
             (do (call std/alloc/str_buf::str_buf_push_u8 msb 41))
             (do (call push_failure_tlv fail_sb fail_cnt "workspace" (call std/alloc/str_buf::str_buf_finish msb))))
           (else
-            ; Fallback by normalized relative stem (spec_rel without `.trn.md`)
-            (let sstem_n (select (ge srn 7) (sub srn 7) srn))
+            ; Fallback by normalized relative stem (spec_rel without `.trn.v.md`)
+            (let sstem_n (select (ge srn 9) (sub srn 9) srn))
             (set mi 0)
             (while
               (inv (and (ge mi 0) (le mi trn_raw_cnt) (ge resolved_idx -1) (lt resolved_idx trn_raw_cnt)))

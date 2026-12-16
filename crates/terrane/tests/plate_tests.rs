@@ -1,4 +1,4 @@
-//! Integration tests for Terrane **Plates** (`_plate.trn.md`), capability attenuation,
+//! Integration tests for Terrane **Plates** (`_plate.trn.v.md`), capability attenuation,
 //! BLAKE3 Merkle hash pinning, call-graph tree-shaking, and the `std` meta-plate.
 
 use std::fs;
@@ -70,7 +70,8 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
 #[test]
 fn std_demo_links_tree_shakes_proves_modularly_and_executes() {
     let root = repo_root();
-    let spec_src = fs::read_to_string(root.join("plates/examples/std_demo.trn.md")).expect("spec");
+    let spec_src =
+        fs::read_to_string(root.join("plates/examples/std_demo.trn.v.md")).expect("spec");
     let mod_src =
         fs::read_to_string(root.join("plates/examples/.trn/std_demo.trn")).expect("module");
     let spec = parse_spec(&spec_src).expect("parse spec");
@@ -236,12 +237,12 @@ fn detects_cyclic_plate_includes() {
     fs::create_dir_all(tmp.join("specs/a")).expect("mkdir a");
     fs::create_dir_all(tmp.join("specs/b")).expect("mkdir b");
     fs::write(
-        tmp.join("specs/a/_plate.trn.md"),
+        tmp.join("specs/a/_plate.trn.v.md"),
         "# a\n## Permissions\n- Only: pure\n## Includes\n- `b`\n",
     )
     .expect("write a");
     fs::write(
-        tmp.join("specs/b/_plate.trn.md"),
+        tmp.join("specs/b/_plate.trn.v.md"),
         "# b\n## Permissions\n- Only: pure\n## Includes\n- `a`\n",
     )
     .expect("write b");
@@ -260,12 +261,12 @@ fn standalone_root_plate_loads_and_verifies_without_plates_wrapper() {
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(tmp.join(".trn")).expect("mkdir .trn");
     fs::write(
-        tmp.join("_plate.trn.md"),
+        tmp.join("_plate.trn.v.md"),
         "# solo\n## Permissions\n- Only: pure\n",
     )
     .expect("write manifest");
     fs::write(
-        tmp.join("math.trn.md"),
+        tmp.join("math.trn.v.md"),
         "# solo/math\n## Permissions\n- Only: pure\n## Behavior\n### `inc(x: int) -> int`\n- Returns `result == x + 1`\n",
     )
     .expect("write spec");
@@ -297,7 +298,7 @@ fn standalone_root_plate_loads_and_verifies_without_plates_wrapper() {
 fn telemetry_sim_uses_full_std_plate_and_is_bit_deterministic_for_same_seed() {
     let root = repo_root();
     let spec_src =
-        fs::read_to_string(root.join("plates/examples/telemetry_sim.trn.md")).expect("spec");
+        fs::read_to_string(root.join("plates/examples/telemetry_sim.trn.v.md")).expect("spec");
     let mod_src =
         fs::read_to_string(root.join("plates/examples/.trn/telemetry_sim.trn")).expect("module");
     let spec = parse_spec(&spec_src).expect("parse spec");
@@ -449,7 +450,7 @@ fn enforces_spec_driven_visibility_for_private_helpers_and_wasm_exports() {
     );
 
     // 2. Legitimate consumer calling public `std/alloc/map` APIs + its own private helper:
-    //    links cleanly, verifies, and emits ONLY `.trn.md`-listed functions into Wasm exports.
+    //    links cleanly, verifies, and emits ONLY `.trn.v.md`-listed functions into Wasm exports.
     let good_spec = parse_spec(
         r"
 # clean_client

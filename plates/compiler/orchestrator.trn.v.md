@@ -104,7 +104,7 @@ Formats the 8-word orchestrator verdict buffer into a compact, machine-readable 
 
 ### `emit_wit(spec_src: bytes, spec_buf: buf) -> bytes`
 
-Formats a parsed `.trn.md` specification (`spec_src`, `spec_buf` from `spec_parser.wasm`) into a WebAssembly Component Model `.wit` package and world definition with `///` doc comments, capability imports, and exported function signatures.
+Formats a parsed `.trn.v.md` specification (`spec_src`, `spec_buf` from `spec_parser.wasm`) into a WebAssembly Component Model `.wit` package and world definition with `///` doc comments, capability imports, and exported function signatures.
 
 - Given `len(spec_buf) >= 16`
 - Returns `len(result) > 0`
@@ -116,7 +116,7 @@ Formats a parsed `.trn.md` specification (`spec_src`, `spec_buf` from `spec_pars
 
 ### `lower_inline_expr(src: bytes) -> bytes`
 
-Lexes and parses a `.trn.md` inline contract or property expression into a canonical Terrane prefix S-expression (supporting `=>`, `||`, `&&`, chained comparisons, arithmetic, unary `!`/`-`, postfix `.field`, struct literals `Type { k: v }`, `if c { a } else { b }`, `len`, `tag`, `is`, `old`, `forall`, and function calls). Returns a NUL-prefixed error message on invalid syntax.
+Lexes and parses a `.trn.v.md` inline contract or property expression into a canonical Terrane prefix S-expression (supporting `=>`, `||`, `&&`, chained comparisons, arithmetic, unary `!`/`-`, postfix `.field`, struct literals `Type { k: v }`, `if c { a } else { b }`, `len`, `tag`, `is`, `old`, `forall`, and function calls). Returns a NUL-prefixed error message on invalid syntax.
 
 - Returns `len(result) > 0`
 

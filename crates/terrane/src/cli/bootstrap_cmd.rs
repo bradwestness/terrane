@@ -13,7 +13,7 @@ use terrane::wasm::{
     BOOTSTRAP_CLI_WASM, BOOTSTRAP_PASSES, OutputKind, RunConfig, run_wasm_with_raw_args,
 };
 
-/// Least-privilege capability mask matching `plates/cli/_plate.trn.md` (`alloc | io | fs | smt | wasm`).
+/// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` (`alloc | io | fs | smt | wasm`).
 const BOOTSTRAP_CAP_MASK: u16 = 1 | 2 | 32 | 512 | 1024;
 
 /// Self-compiles all 12 compiler passes in `compiler_dir` through 3 full stages via
@@ -38,7 +38,7 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
         fs_host_mounts.insert("r0".to_owned(), plates_dir.to_path_buf());
     }
     let bootstrap_cli = compiler_dir == Path::new("plates/compiler/.trn")
-        && plates_dir.join("cli/_plate.trn.md").is_file();
+        && plates_dir.join("cli/_plate.trn.v.md").is_file();
 
     let mut fs_files = BTreeMap::new();
     for (name, bytes) in BOOTSTRAP_PASSES {

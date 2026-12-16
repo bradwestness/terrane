@@ -1,5 +1,5 @@
-; Stage 3A self-hosted component: Executable Markdown (`.trn.md`) parser written in Terrane.
-; Parses specs, `_policy.trn.md` ceilings, and `_plate.trn.md` manifests directly from
+; Stage 3A self-hosted component: Executable Markdown (`.trn.v.md`) parser written in Terrane.
+; Parses specs, `_policy.trn.v.md` ceilings, and `_plate.trn.v.md` manifests directly from
 ; UTF-8 bytes into a flat `i64` arena buffer with zero-copy source spans, proved 100% bounds-safe by Z3.
 ;
 ; Output `buf` header (`out[0..16]`):
@@ -2405,7 +2405,7 @@
                         (else (let _c (call close_active_seq st out))))))))))))
       (ret unit)))
 
-  ; Parses an Executable Markdown (`.trn.md`) byte slice into the packed header + record `buf`.
+  ; Parses an Executable Markdown (`.trn.v.md`) byte slice into the packed header + record `buf`.
   (fn parse_spec_md
     (params (ref src bytes))
     (eff alloc)

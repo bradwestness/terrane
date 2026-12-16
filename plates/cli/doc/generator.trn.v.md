@@ -1,7 +1,7 @@
 # cli/doc/generator
 
-Self-hosted static HTML API documentation generator (`terrane doc`). Discovers `_plate.trn.md`
-manifests and `*.trn.md` specs under `in_prefix` via `std/fs/file`, parses every spec via
+Self-hosted static HTML API documentation generator (`terrane doc`). Discovers `_plate.trn.v.md`
+manifests and `*.trn.v.md` specs under `in_prefix` via `std/fs/file`, parses every spec via
 `compiler/spec_parser`, composes ancestor Plate capability/budget ceilings via
 `compiler/plate_linker`, renders `style.css`, `index.html`, and `modules/<slug>.html` via
 `compiler/doc_emit`, and writes all output files under `out_prefix`.

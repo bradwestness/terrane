@@ -1,7 +1,7 @@
 # std/tests/reject_private_helper
 
 Negative visibility test: calling an internal helper (`std/core/parse::hex_nibble`) that is
-not exported in `std/core/parse.trn.md` must be rejected by the Plate linker.
+not exported in `std/core/parse.trn.v.md` must be rejected by the Plate linker.
 
 ## Permissions
 - Only: `pure`

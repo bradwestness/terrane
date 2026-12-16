@@ -1,4 +1,4 @@
-//! Single-pass Executable Markdown (`.trn.md`) specification hydrator.
+//! Single-pass Executable Markdown (`.trn.v.md`) specification hydrator.
 //!
 //! All structural Markdown scanning (headings, fences, permissions, limits, dependencies,
 //! constants, contracts, example tables, `Case` bullets/fences, Mermaid `stateDiagram-v2` /
@@ -60,7 +60,7 @@ struct Hydrator<'a> {
     pending: PendingBlock,
 }
 
-/// Parses an Executable Markdown (`.trn.md`) specification into a [`Spec`].
+/// Parses an Executable Markdown (`.trn.v.md`) specification into a [`Spec`].
 pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let parsed = parse_markdown_spec_self_hosted(input)

@@ -1,5 +1,5 @@
 //! Executable scenario, stateful host fixture, property/fuzz, simulation, and Mermaid diagram
-//! AST definitions for `.trn.md` boundary specifications.
+//! AST definitions for `.trn.v.md` boundary specifications.
 
 use crate::ir::{Effect, SExpr};
 use crate::wasm::{FuzzVar, TypedVal};
@@ -34,7 +34,7 @@ pub enum CaseValue {
     FileBytes(String),
 }
 
-/// Rich typed call scenario from a `.trn.md` `### Examples` table or `### Case` block.
+/// Rich typed call scenario from a `.trn.v.md` `### Examples` table or `### Case` block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypedCallScenario {
     /// Exported function name.

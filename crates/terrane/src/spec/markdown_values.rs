@@ -1,4 +1,4 @@
-//! Self-hosted `.trn.md` table-row splitter and typed value TLV decoder.
+//! Self-hosted `.trn.v.md` table-row splitter and typed value TLV decoder.
 //!
 //! Lexing, delimiter/escape tracking, integer/hex parsing, `@file(...)` path validation,
 //! and nested `buf`/`struct`/`enum` parsing execute in `compiler/bootstrap/spec_values.wasm`;
@@ -47,7 +47,7 @@ fn fetch_tlv(raw: &str, line_no: usize) -> Result<Vec<u8>, SpecParseError> {
         .map_err(|msg| md_err(line_no, msg))
 }
 
-/// Parses a single `.trn.md` value cell or `### Case` field value, supporting `@file("...")`
+/// Parses a single `.trn.v.md` value cell or `### Case` field value, supporting `@file("...")`
 /// relative fixture paths and spec-level `## Constants` substitution.
 pub(crate) fn parse_case_value(
     raw: &str,
@@ -124,7 +124,7 @@ pub(crate) fn parse_stdout_case_value(
     Ok(res)
 }
 
-/// Parses a single `.trn.md` example cell into a [`TypedVal`], resolving `## Constants`.
+/// Parses a single `.trn.v.md` example cell into a [`TypedVal`], resolving `## Constants`.
 pub(crate) fn parse_typed_val_with_consts(
     raw: &str,
     line_no: usize,

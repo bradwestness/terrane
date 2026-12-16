@@ -1,4 +1,4 @@
-//! Exports a `.trn.md` boundary specification as a standard WebAssembly Interface Types (`.wit`)
+//! Exports a `.trn.v.md` boundary specification as a standard WebAssembly Interface Types (`.wit`)
 //! world, backed exclusively by Terrane's self-hosted `compiler/bootstrap/orchestrator.wasm::emit_wit`.
 
 use crate::spec::ast::Spec;

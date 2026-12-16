@@ -1,13 +1,13 @@
 # Terrane
 
-**Terrane** is an experimental, agent-first, self-hosted systems programming language built for **agentic coding confidence**. Humans author Executable Markdown specs (`.trn.md`), AI agents write canonical `.trn` implementations inside each Plate's hidden `.trn/` folder, and Z3 formal proofs + runtime export guards + deterministic WebAssembly execution verify every boundary mechanically.
+**Terrane** is an experimental, agent-first, self-hosted systems programming language built for **agentic coding confidence**. Humans author Executable Markdown specs (`.trn.v.md`), AI agents write canonical `.trn` implementations inside each Plate's hidden `.trn/` folder, and Z3 formal proofs + runtime export guards + deterministic WebAssembly execution verify every boundary mechanically.
 
 > In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like capability-confined WebAssembly modules docking into a minimal host kernel.
 
 ## Architecture Overview
 
 ```text
-  [ Human ]  ──►  .trn.md Boundary (capabilities + contracts + budgets + scenarios)
+  [ Human ]  ──►  .trn.v.md Boundary (capabilities + contracts + budgets + scenarios)
                        │
                        ▼
   [ Agent ]  ◄──►  BLAKE3 Semantic Graph + MCP Compiler Oracle (JSON + Typed Holes)
@@ -18,7 +18,7 @@
 
 ## Core Principles
 
-1. **Human Specs, Agent Implementations:** Humans write and review [[`.trn.md` boundary specs|Spec-Format]]—capabilities, contracts, resource budgets, examples, fuzz properties, and executable Mermaid diagrams—never `.trn` bodies.
+1. **Human Specs, Agent Implementations:** Humans write and review [[`.trn.v.md` boundary specs|Spec-Format]]—capabilities, contracts, resource budgets, examples, fuzz properties, and executable Mermaid diagrams—never `.trn` bodies.
 2. **Hyper-Local Explicitness:** Zero implicit coercions, zero ambient authority, zero hidden allocations. Every function declares parameter ownership (`val`/`mv`/`mut`/`ref`) and capability effects (`alloc`, `io`, `clock`, `rng`, `async`, `fs`, `http`, `db`, `net`).
 3. **Proof-Carrying Code:** Preconditions, postconditions, loop invariants, termination measures, quantified slice invariants, division safety, and buffer bounds are proved in **Z3** with structured JSON counterexamples.
 4. **Self-Hosted Mechanical Confidence:** All **12 / 12** compiler, optimizer, spec, linking, verification, value/oracle, and docgen passes run from bit-exact `Stage 2 == Stage 3` fixed-point `.wasm` seeds (`415 KB`), backed by the [[Five Pillars of Agentic Coding Confidence|Agentic-Confidence]].
@@ -26,7 +26,7 @@
 ## Reference Index
 
 - [[Getting Started|Getting-Started]] — Install prerequisites and run your first verified workflow.
-- [[Human Spec Format (.trn.md)|Spec-Format]] — Authoring `.trn.md` boundaries, `_plate.trn.md` ceilings, executable Mermaid diagrams, and `.wit` export.
+- [[Human Spec Format (.trn.v.md)|Spec-Format]] — Authoring `.trn.v.md` boundaries, `_plate.trn.v.md` ceilings, executable Mermaid diagrams, and `.wit` export.
 - [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] — How Terrane implements [VerifiedMark Core `v0.1`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md).
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — Mechanical verification guarantees replacing code-review loops & the 12-pass self-hosted fixed point.
 - [[Terranes & Plates|Modules-and-Packages]] — Standalone Plate layout (`plates/<name>/` + `.trn/`), BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.

@@ -1,6 +1,6 @@
 # compiler/plate_linker
 
-Composes monotonic `_plate.trn.md` capability and budget ceilings, verifies module capability boundaries, detects Plate include cycles, performs capability-attenuated call-graph tree-shaking, filters Wasm export sections, collects module call-graph callees, rewrites dependency IR modules for cross-plate linking, validates `.trn.md` constants & `### Case` bullets, performs capture-avoiding S-expression constant substitution, and verifies Mermaid `## Topology` flowcharts and `### State Machine` verification plans.
+Composes monotonic `_plate.trn.v.md` capability and budget ceilings, verifies module capability boundaries, detects Plate include cycles, performs capability-attenuated call-graph tree-shaking, filters Wasm export sections, collects module call-graph callees, rewrites dependency IR modules for cross-plate linking, validates `.trn.v.md` constants & `### Case` bullets, performs capture-avoiding S-expression constant substitution, and verifies Mermaid `## Topology` flowcharts and `### State Machine` verification plans.
 
 ## Constants
 - `CAP_NONE_ONLY = 66977793`
@@ -39,7 +39,7 @@ Computes the bitmask of forbidden effects used by a module (`0` if all used effe
 
 ### `apply_policy_ceiling(policy_hdr: buf, child_hdr: buf) -> buf`
 
-Monotonically intersects a parent `_plate.trn.md` capability/budget ceiling onto a child spec header, reporting any violations.
+Monotonically intersects a parent `_plate.trn.v.md` capability/budget ceiling onto a child spec header, reporting any violations.
 
 - Given `len(policy_hdr) >= 16`
 - Given `len(child_hdr) >= 16`
@@ -122,7 +122,7 @@ Rewrites a parsed dependency `.trn` module for cross-plate linking under namespa
 
 ### `validate_const_name(name: bytes) -> int`
 
-Validates a `.trn.md` `## Constants` identifier. Returns `0` when valid and non-reserved, `1` when not a valid identifier (`[A-Za-z_][A-Za-z0-9_]*`), and `2` when ASCII-case-insensitively matching a reserved keyword (`true`, `false`, `unit`, `result`, `returns`, `stdout`, `seed`).
+Validates a `.trn.v.md` `## Constants` identifier. Returns `0` when valid and non-reserved, `1` when not a valid identifier (`[A-Za-z_][A-Za-z0-9_]*`), and `2` when ASCII-case-insensitively matching a reserved keyword (`true`, `false`, `unit`, `result`, `returns`, `stdout`, `seed`).
 
 - Returns `0 <= result <= 2`
 

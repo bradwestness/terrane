@@ -1,4 +1,4 @@
-//! Host bridges for self-hosted `.trn.md` constant/case/substitution helpers, Mermaid
+//! Host bridges for self-hosted `.trn.v.md` constant/case/substitution helpers, Mermaid
 //! topology & FSM verification planners (`plate_linker.wasm`), and resumable algebraic
 //! property evaluation (`orchestrator.wasm`).
 
@@ -76,7 +76,7 @@ pub enum SelfHostPropStep {
     Error(String),
 }
 
-/// Validates a `.trn.md` `## Constants` name via `plate_linker.wasm::validate_const_name`.
+/// Validates a `.trn.v.md` `## Constants` name via `plate_linker.wasm::validate_const_name`.
 /// Returns `0` (valid), `1` (invalid identifier), or `2` (reserved keyword).
 pub fn validate_const_name_self_hosted(name: &str) -> Result<i64, RuntimeError> {
     Ok(run_wasm_with_bytes(

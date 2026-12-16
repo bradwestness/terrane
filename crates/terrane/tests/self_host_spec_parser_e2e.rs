@@ -1,8 +1,8 @@
 //! Stage 3A self-hosting parity test: proves `compiler/spec_parser.trn` with Z3 (532/532),
-//! verifies against `specs/compiler/spec_parser.trn.md`, compiles to `.wasm` + Cranelift AOT,
-//! and verifies 100% parity against Stage-0 Rust (`terrane::spec`) across EVERY `.trn.md` file
-//! in the entire repository (specs and `_plate.trn.md` manifests/ceilings), including
-//! parsing `specs/compiler/spec_parser.trn.md` itself!
+//! verifies against `specs/compiler/spec_parser.trn.v.md`, compiles to `.wasm` + Cranelift AOT,
+//! and verifies 100% parity against Stage-0 Rust (`terrane::spec`) across EVERY `.trn.v.md` file
+//! in the entire repository (specs and `_plate.trn.v.md` manifests/ceilings), including
+//! parsing `specs/compiler/spec_parser.trn.v.md` itself!
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -37,7 +37,7 @@ fn collect_trn_md_specs(dir: &Path, out: &mut Vec<PathBuf>) {
         } else if p
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with(".trn.md"))
+            .is_some_and(|n| n.ends_with(".trn.v.md"))
         {
             out.push(p);
         }
@@ -155,7 +155,7 @@ fn self_hosted_spec_parser_proves_and_matches_stage0_on_every_trn_md() {
     let src =
         fs::read_to_string(root.join("plates/compiler/.trn/spec_parser.trn")).expect("read module");
     let spec_src =
-        fs::read_to_string(root.join("plates/compiler/spec_parser.trn.md")).expect("read spec");
+        fs::read_to_string(root.join("plates/compiler/spec_parser.trn.v.md")).expect("read spec");
 
     let module = parse_module(&src).expect("parse module");
     assert!(check_module_self_hosted(&module).expect("check").ok);

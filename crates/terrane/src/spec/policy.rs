@@ -1,4 +1,4 @@
-//! Monotonic capability and budget ceiling composition for directory-level `_plate.trn.md`
+//! Monotonic capability and budget ceiling composition for directory-level `_plate.trn.v.md`
 //! manifests, backed by Terrane's self-hosted `compiler/bootstrap/plate_linker.wasm`.
 
 use crate::ir::Effect;
@@ -193,7 +193,7 @@ fn policy_failure(message: String) -> VerifyFailure {
     }
 }
 
-/// Composes an outermost -> innermost chain of ancestor `_plate.trn.md` specs into a single
+/// Composes an outermost -> innermost chain of ancestor `_plate.trn.v.md` specs into a single
 /// effective ancestor ceiling, then applies it onto `leaf`.
 ///
 /// Composing ancestors first ensures a leaf spec that omits `## Permissions` inherits its
@@ -221,7 +221,7 @@ pub(crate) fn apply_policy_chain(
     (effective, violations)
 }
 
-/// Applies all ancestor `_plate.trn.md` manifests (outermost -> innermost) above `spec_path`
+/// Applies all ancestor `_plate.trn.v.md` manifests (outermost -> innermost) above `spec_path`
 /// onto `spec`, returning the tightened effective spec and any monotonic ceiling violations.
 #[must_use]
 pub fn apply_ancestor_plate_ceilings(
