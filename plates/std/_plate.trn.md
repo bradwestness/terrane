@@ -24,6 +24,6 @@ Consumers attenuate capabilities via `allow: ...` (e.g. `- std (allow: pure)` ex
 - `std/sim`
 
 ## Limits
-- Wasm size: <= 8 KB
+- Wasm size: <= 20 KB
 - Memory: <= 512 KB
 - Fuel: <= 750,000

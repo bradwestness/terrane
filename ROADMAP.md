@@ -3,10 +3,11 @@
 Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Shrink the Single Native Host Kernel (`crates/terrane/`) & Self-Hosted Bootstrap/Markdown Drivers:**
-   - Extend `plates/cli/` (which already owns CLI argument/flag routing, help/version output, companion path resolution, CLI summary formatting, the JSON-RPC 2.0 / 8-tool MCP protocol engine, the complete `terrane doc` static HTML site generator, Plate resolution/policy composition/BLAKE3 Merkle hashing/executable discovery/sandbox masks, full capability-attenuated cross-plate dependency linking & tree-shaking, recursive workspace verification planning, and the BLAKE3 semantic graph engine in `plates/cli/.trn/bootstrap/cli.wasm`) with self-hosted bootstrap/build orchestration and consolidated `.trn.md` hydration.
-   - Continue retiring redundant Stage-0 Rust marshaling and AST plumbing inside `crates/terrane/src/spec/` and `crates/terrane/src/wasm/` toward a ~3–5k line minimal safe-Rust native host kernel (Wasmtime + OS capability hooks `io`/`fs`/`http`/`net`/`proc` + parallel Z3 solver pool).
-2. **OpenAPI 3.1 & JSON Schema export from `.trn.md` HTTP specs (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `std/http` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
+1. **Verified `std/async` Concurrency & Synchronization Primitives:**
+   - Add deterministic, DST-compatible cooperative async building blocks to `plates/std/async/`: `watch` (latest-value broadcast channel), `oneshot` (single-use request/reply channel), `ring_buf` (bounded SPSC ring buffer with backpressure), `once` (lazy one-time initialization cell), and cooperative `semaphore`/`mutex` guards for multi-step `http`/`db`/`fs` transactions across `async.yield` points.
+2. **Self-Hosted `cli.wasm` Verify & Bootstrap Orchestrator (`(host smt.solve)` + `(host wasm.exec)`):**
+   - Expose minimal `(host smt.solve)` and `(host wasm.exec)` capabilities so `plates/cli/` drives `terrane verify`, `terrane build`, and `terrane bootstrap` directly inside `cli.wasm`, shrinking the Stage-0 Rust host kernel (`crates/terrane/`) down to a minimal Wasmtime + OS/Z3 FFI layer (~1.5–2k lines).
+3. **OpenAPI 3.1 & JSON Schema export from `.trn.md` HTTP specs (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `std/http` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
 
 ## Next
 - **Release-Mode Performance & Native-Class Codegen:**

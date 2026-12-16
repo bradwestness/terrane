@@ -50,7 +50,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
             "std/sim"
         ]
     );
-    assert_eq!(plate1.members.len(), 26);
+    assert_eq!(plate1.members.len(), 30);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -61,7 +61,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 26);
+    assert_eq!(report.specs_checked, 30);
     assert!(report.policies_loaded >= 11);
 }
 
@@ -1373,4 +1373,84 @@ fn self_hosted_plate_merkle_matches_rust_blake3_reference() {
             "Merkle root mismatch for plate '{plate_name}'"
         );
     }
+}
+
+#[test]
+fn links_and_executes_btree_clock_cache_bitset_and_sort_together() {
+    let cfg = repo_verify_cfg();
+    let spec = parse_spec(
+        r"# app/ds_combo
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std` (allow: `alloc`)
+
+## Limits
+- Wasm size: <= 48 KB
+- Fuel: <= 1,000,000
+
+## Behavior
+
+### `combo_check() -> int`
+
+Composes `std/core/sort`, `std/alloc/bitset`, `std/alloc/clock_cache`, and `std/alloc/btree_map` across a single linked Plate module.
+
+| returns |
+| --- |
+| 100 |
+",
+    )
+    .expect("parse combo spec");
+
+    let module = parse_module(
+        "(module app/ds_combo
+           (fn combo_check
+             (params)
+             (eff alloc)
+             (ret i64)
+             (body
+               (let arr (alloc 5))
+               (store arr 0 40)
+               (store arr 1 10)
+               (store arr 2 50)
+               (store arr 3 20)
+               (store arr 4 30)
+               (do (call std/core/sort::sort_i64 arr))
+               (let idx30 (call std/core/sort::binary_search arr 30))
+               (if (ne idx30 2) (then (ret 1)))
+
+               (let_mut bs (call std/alloc/bitset::bitset_new 128))
+               (let _s1 (call std/alloc/bitset::bitset_set bs 3))
+               (let _s2 (call std/alloc/bitset::bitset_set bs 67))
+               (if (ne (call std/alloc/bitset::bitset_count bs) 2) (then (ret 2)))
+               (if (ne (call std/alloc/bitset::bitset_next_set bs 4) 67) (then (ret 3)))
+
+               (let_mut cc (call std/alloc/clock_cache::clock_cache_new 3))
+               (let _p0 (call std/alloc/clock_cache::clock_cache_put cc 1 100))
+               (let _p1 (call std/alloc/clock_cache::clock_cache_put cc 2 200))
+               (let _p2 (call std/alloc/clock_cache::clock_cache_put cc 3 300))
+               ; Touch key 1 so it gets a CLOCK second chance
+               (let v1 (call std/alloc/clock_cache::clock_cache_get_or cc 1 -1))
+               (let _p3 (call std/alloc/clock_cache::clock_cache_put cc 4 400))
+               (if (or (ne v1 100) (ne (call std/alloc/clock_cache::clock_cache_len cc) 3)) (then (ret 4)))
+
+               (let_mut bt (call std/alloc/btree_map::btree_new 4))
+               (let _b1 (call std/alloc/btree_map::btree_insert bt 50 5))
+               (let _b2 (call std/alloc/btree_map::btree_insert bt 10 1))
+               (let _b3 (call std/alloc/btree_map::btree_insert bt 30 3))
+               (let out (alloc 4))
+               (let rcnt (call std/alloc/btree_map::btree_range_keys bt 10 50 out))
+               (if (or (ne rcnt 3) (ne (load out 0) 10) (ne (load out 1) 30) (ne (load out 2) 50))
+                 (then (ret 5)))
+               (if (not (call std/alloc/btree_map::btree_remove bt 30)) (then (ret 6)))
+               (if (ne (call std/alloc/btree_map::btree_len bt) 2) (then (ret 7)))
+               (ret 100))))",
+    )
+    .expect("parse combo module");
+
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    assert!(report.passed, "combo_check failed: {report:#?}");
+    assert_eq!(report.scenarios_passed, 1);
 }
