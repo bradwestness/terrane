@@ -717,288 +717,302 @@ pre code {
 }
 
 /* ==========================================================================
-   Plate I: Engraved Interactive Flywheel
+   Geological Textbook Figures (Engraved Plate Cross-Sections)
    ========================================================================== */
 
 .plate-figure {
-  margin: 1.35rem 0 0;
+  margin: 1.45rem 0 0;
   background: var(--paper-elevated);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
   overflow: hidden;
 }
 
-/* Natural height: clean click/Prev/Next interaction without scroll-hijacking */
-.fw-runway {
-  height: auto;
-}
-
-.fw-stage {
-  position: static;
-  padding: 1.35rem;
+.geo-figure {
+  margin: 1.55rem 0 1.65rem;
   background: var(--paper-elevated);
-}
-
-.fw-stage-inner {
-  display: grid;
-  grid-template-columns: minmax(270px, 340px) minmax(0, 1fr);
-  gap: 1.5rem;
-  align-items: center;
-}
-
-.fw-dial-card {
-  background: var(--paper-surface);
-  border: 1px solid var(--rule);
+  border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
-  padding: 0.85rem 0.85rem 0.7rem;
+  overflow: hidden;
 }
 
-.fw-svg {
+.geo-plate {
+  padding: 1.15rem 1.25rem 0.95rem;
+  background:
+    radial-gradient(circle at 18% 12%, var(--ochre-soft), transparent 58%),
+    var(--paper-elevated);
+}
+
+.geo-svg {
   display: block;
   width: 100%;
-  max-width: 310px;
   height: auto;
-  margin: 0 auto;
+  overflow: visible;
 }
 
-.fw-orbit-outer {
-  stroke: var(--rule);
-  stroke-width: 1;
-  stroke-dasharray: 2 4;
-}
-
-.fw-orbit-bg {
-  stroke: var(--rule);
-  stroke-width: 5;
-}
-
-.fw-inner-ring {
+.geo-frame {
+  fill: none;
   stroke: var(--rule-strong);
-  stroke-width: 1.25;
-  stroke-dasharray: 4 5;
-  opacity: 0.55;
-  transition: stroke 0.25s ease, opacity 0.25s ease;
+  stroke-width: 1;
 }
 
-.fw-inner-ring.pulse {
+.geo-frame-inner {
+  fill: none;
+  stroke: var(--rule);
+  stroke-width: 0.75;
+}
+
+.geo-ink {
+  stroke: var(--ink);
+  fill: none;
+}
+
+.geo-ink-muted {
+  stroke: var(--ink-muted);
+  fill: none;
+}
+
+.geo-accent-line {
   stroke: var(--accent);
-  opacity: 0.9;
+  fill: none;
 }
 
-.fw-orbit-progress {
-  stroke-width: 5;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.35s ease;
+.geo-sage-line {
+  stroke: var(--sage);
+  fill: none;
 }
 
-.fw-rotor {
-  transform-origin: 210px 210px;
-  transition: transform 0.35s ease;
+.geo-slate-line {
+  stroke: var(--slate);
+  fill: none;
 }
 
-.fw-rotor-halo {
+.geo-ochre-line {
+  stroke: var(--ochre);
+  fill: none;
+}
+
+.geo-stratum-crust {
+  fill: var(--paper-surface);
+  stroke: var(--ink);
+  stroke-width: 1.2;
+}
+
+.geo-stratum-ir {
+  fill: var(--ochre-soft);
+  stroke: var(--ink-secondary);
+  stroke-width: 1.1;
+}
+
+.geo-stratum-bedrock {
+  fill: var(--slate-soft);
+  stroke: var(--ink);
+  stroke-width: 1.2;
+}
+
+.geo-stratum-sage {
+  fill: var(--sage-soft);
+  stroke: var(--sage);
+  stroke-width: 1.15;
+}
+
+.geo-stratum-accent {
   fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 1.15;
 }
 
-.fw-rotor-dot {
-  fill: var(--accent);
-}
-
-.fw-hub-bg {
+.geo-box {
   fill: var(--paper-elevated);
   stroke: var(--rule-strong);
+  stroke-width: 1.1;
+}
+
+.geo-box-accent {
+  fill: var(--paper-elevated);
+  stroke: var(--accent);
+  stroke-width: 1.35;
+}
+
+.geo-box-sage {
+  fill: var(--paper-elevated);
+  stroke: var(--sage);
+  stroke-width: 1.35;
+}
+
+.geo-box-slate {
+  fill: var(--paper-elevated);
+  stroke: var(--slate);
   stroke-width: 1.25;
 }
 
-.fw-hub-step {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  fill: var(--ink-muted);
-  letter-spacing: 0.08em;
-}
-
-.fw-hub-title {
+.geo-label-serif {
   font-family: var(--font-serif);
-  font-size: 17px;
-  font-weight: 600;
   fill: var(--ink);
 }
 
-.fw-hub-pill {
-  fill: var(--paper-code);
-  stroke: var(--rule);
-  stroke-width: 1;
+.geo-label-italic {
+  font-family: var(--font-serif);
+  font-style: italic;
+  fill: var(--ink-secondary);
 }
 
-.fw-hub-tool {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  fill: var(--accent);
-}
-
-.fw-hub-caption {
+.geo-label-caps {
   font-family: var(--font-sans);
-  font-size: 10.5px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   fill: var(--ink-muted);
 }
 
-.fw-node {
-  cursor: pointer;
-  color: var(--ink-secondary);
-  outline: none;
-}
-
-.fw-node-ring {
-  fill: var(--paper-elevated);
-  stroke: var(--rule-strong);
-  stroke-width: 1.6;
-  transition: fill 0.2s ease, stroke 0.2s ease;
-}
-
-.fw-node:hover .fw-node-ring,
-.fw-node:focus-visible .fw-node-ring {
-  stroke: var(--accent);
-}
-
-.fw-node.completed .fw-node-ring {
-  fill: var(--sage-soft);
-  stroke: var(--sage);
-}
-
-.fw-node.completed {
-  color: var(--sage);
-}
-
-.fw-node.active .fw-node-ring {
-  fill: var(--accent);
-  stroke: var(--accent);
-}
-
-.fw-node.active {
-  color: #fdfbf6;
-}
-
-.fw-node-label {
+.geo-label-accent {
   font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 500;
-  fill: var(--ink-secondary);
-  pointer-events: none;
-}
-
-.fw-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  margin-top: 0.65rem;
-}
-
-.fw-dots {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.fw-dot {
-  width: 8px;
-  height: 8px;
-  padding: 0;
-  border-radius: 999px;
-  border: 1px solid var(--rule-strong);
-  background: var(--paper-elevated);
-  cursor: pointer;
-  transition: background-color 0.2s ease, width 0.2s ease, border-color 0.2s ease;
-}
-
-.fw-dot.active {
-  width: 20px;
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-.fw-scroll-rail {
-  height: 3px;
-  background: var(--rule);
-  border-radius: 2px;
-  margin-top: 0.65rem;
-  overflow: hidden;
-}
-
-.fw-scroll-fill {
-  height: 100%;
-  width: 100%;
-  background: var(--accent);
-  transform-origin: left center;
-  transition: transform 0.3s ease;
-}
-
-.fw-card {
-  display: none;
-}
-
-.fw-card.active {
-  display: block;
-}
-
-.fw-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  margin-bottom: 0.6rem;
-}
-
-.fw-step-tag {
-  font-family: var(--font-sans);
-  font-size: 0.72rem;
+  font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--accent);
+  fill: var(--accent);
 }
 
-.fw-mcp-badge {
+.geo-label-sage {
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  fill: var(--sage);
+}
+
+.geo-label-mono {
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 10.5px;
+  fill: var(--ink);
+}
+
+.geo-label-mono-muted {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  fill: var(--ink-secondary);
+}
+
+.geo-leader {
+  stroke: var(--ink-muted);
+  stroke-width: 0.9;
+  stroke-dasharray: 2 2.5;
+  fill: none;
+}
+
+.geo-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem 1.35rem;
+  padding: 0.65rem 1.25rem;
+  border-top: 1px solid var(--rule);
+  background: var(--paper-surface);
+  font-family: var(--font-sans);
+  font-size: 0.77rem;
   color: var(--ink-secondary);
-  background: var(--paper-code);
-  border: 1px solid var(--rule);
-  border-radius: 3px;
-  padding: 0.15rem 0.45rem;
 }
 
-.fw-card h3 {
-  margin: 0 0 0.55rem;
-  font-family: var(--font-serif);
-  font-size: 1.32rem;
-  font-weight: 500;
-  line-height: 1.28;
-  color: var(--ink);
+.geo-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
 }
 
-.fw-card p {
-  margin: 0 0 0.9rem;
-  font-size: 0.96rem;
-  color: var(--ink-secondary);
-  line-height: 1.58;
+.geo-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid var(--ink-secondary);
+  flex-shrink: 0;
 }
 
-.fw-code {
+.geo-swatch-crust {
+  background: var(--paper-surface);
+}
+
+.geo-swatch-fault {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  border-style: dashed;
+}
+
+.geo-swatch-ir {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--ochre-soft),
+    var(--ochre-soft) 3px,
+    transparent 3px,
+    transparent 6px
+  );
+  border-color: var(--ochre);
+}
+
+.geo-swatch-bedrock {
+  background: var(--slate-soft);
+  border-color: var(--slate);
+}
+
+.geo-swatch-sage {
+  background: var(--sage-soft);
+  border-color: var(--sage);
+}
+
+.geo-key-list {
   margin: 0;
-  padding: 0.85rem 1rem;
-  background: var(--paper-code);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-sm);
-  font-size: 0.79rem;
-  line-height: 1.55;
-  overflow-x: auto;
+  padding: 0.85rem 1.25rem 1rem;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+  background: var(--paper-elevated);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.75rem 1.25rem;
+  font-size: 0.88rem;
+  line-height: 1.48;
+}
+
+.geo-key-list li {
+  color: var(--ink-secondary);
+}
+
+.geo-key-num {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  color: var(--accent);
+  margin-right: 0.3rem;
+}
+
+.geo-key-head {
+  font-family: var(--font-serif);
+  font-weight: 600;
   color: var(--ink);
+}
+
+.geo-figcaption {
+  padding: 0.78rem 1.25rem 0.9rem;
+  border-top: 1px solid var(--rule);
+  background: var(--paper-surface);
+  font-family: var(--font-serif);
+  font-size: 0.93rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.geo-fig-num {
+  font-family: var(--font-sans);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-right: 0.55rem;
 }
 
 /* ==========================================================================
-   Plate II: Interactive Verification Workbench
+   Plate I: Interactive Verification Workbench
    ========================================================================== */
 
 .pg-shell {
@@ -2064,10 +2078,6 @@ pre code {
     margin: 0 0 1.4rem;
   }
 
-  .fw-stage-inner {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .pg-workflow {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2114,8 +2124,15 @@ pre code {
     padding: 1.15rem 0.85rem 3rem;
   }
 
-  .fw-stage {
-    padding: 0.85rem;
+  .geo-plate {
+    padding: 0.75rem 0.65rem;
+  }
+
+  .geo-figcaption,
+  .geo-legend,
+  .geo-key-list {
+    padding-left: 0.85rem;
+    padding-right: 0.85rem;
   }
 
   .pg-runner-row label {

@@ -3,6 +3,7 @@
 - [[Home]]
 - [[Getting Started|Getting-Started]]
 - [[Human Spec Format (.trn.md)|Spec-Format]]
+- [[Spec Format Reference (Draft v0.1)|Spec-Format-Specification]]
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]]
 - [[Modules & Plates|Modules-and-Packages]]
 - [[Standard Library & Async|Standard-Library-and-Async]]

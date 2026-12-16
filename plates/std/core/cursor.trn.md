@@ -16,6 +16,7 @@ trimming (`trim_start`, `trim_end`), and bounded byte/substring search (`index_o
 Decodes an unsigned 16-bit little-endian integer from `src[pos..pos+2]`, or returns `-1` if out of bounds.
 
 - Returns `-1 <= result <= 65535`
+- When `0 <= pos and pos + 2 <= len(src)`, returns `result >= 0`
 
 | src | pos | returns |
 | --- | --- | --- |
@@ -31,6 +32,7 @@ Decodes an unsigned 16-bit little-endian integer from `src[pos..pos+2]`, or retu
 Decodes an unsigned 32-bit little-endian integer from `src[pos..pos+4]`, or returns `-1` if out of bounds.
 
 - Returns `-1 <= result <= 4294967295`
+- When `0 <= pos and pos + 4 <= len(src)`, returns `result >= 0`
 
 | src | pos | returns |
 | --- | --- | --- |
