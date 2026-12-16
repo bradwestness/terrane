@@ -85,6 +85,7 @@ See [Getting Started](https://github.com/bradwestness/terrane/wiki/Getting-Start
 | [terrane.westness.cc](https://terrane.westness.cc) | Encyclopedia overview & live in-browser WebAssembly + `z3.wasm` workbench |
 | [API Reference](https://terrane.westness.cc/api/) | Generated Rustdoc-style API documentation for all Plates and modules |
 | [Human Spec Format (`.trn.md`)](https://github.com/bradwestness/terrane/wiki/Spec-Format) | Permissions, limits, contracts, quantifiers, tables, fuzzing, Mermaid diagrams, and `_plate.trn.md` ceilings |
+| [Terrane VerifiedMark Profile (`terrane-wasm/0.1`)](https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification) | Normative extension profile on top of the open [VerifiedMark Core `v0.1`](https://github.com/bradwestness/verifiedmark) standard |
 | [Agentic Confidence (5 Pillars)](https://github.com/bradwestness/terrane/wiki/Agentic-Confidence) | Mechanical verification guarantees replacing code-review loops & the `11/11` self-hosted compiler |
 | [Modules & Plates](https://github.com/bradwestness/terrane/wiki/Modules-and-Packages) | Standalone Plate layout, BLAKE3 Merkle pinning, capability attenuation, and tree-shaking |
 | [Standard Library & Async](https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async) | Capability-stratified `std` meta-plate, structured `scope`/`join`/`race`, and deterministic simulation |
