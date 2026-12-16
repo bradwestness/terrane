@@ -785,3 +785,54 @@ fn z3_reclaims_dead_early_return_branch_struct_mutations() {
         "post-if code must see original b.n == 10, not dead-branch 99: {rep_bad:#?}"
     );
 }
+
+#[test]
+fn z3_proves_nested_bitwise_laws_and_rejects_false_claims_in_checked_mode() {
+    let ok_mod = parse_module(
+        "(module bitwise_checked_ok
+           (fn mask_idempotent
+             (params (val n i64) (val mask i64))
+             (eff)
+             (ens (eq (band result mask) result))
+             (ret i64)
+             (body (ret (band n mask))))
+           (fn de_morgan
+             (params (val a i64) (val b i64))
+             (eff)
+             (ens (eq result (band (bxor a -1) (bxor b -1))))
+             (ret i64)
+             (body (ret (bxor (bor a b) -1))))
+           (fn xor_roundtrip_masked
+             (params (val a i64) (val k i64))
+             (eff)
+             (ens (eq (bxor result k) (band a 255)))
+             (ret i64)
+             (body (ret (bxor (band a 255) k)))))",
+    )
+    .expect("parse bitwise_checked_ok");
+    let rep_ok = prove_module(&ok_mod, &Z3Config::default()).expect("prove bitwise_checked_ok");
+    assert!(
+        rep_ok.all_proved,
+        "nested bitwise laws must prove in Checked mode via bijective s64_of_bv cancellation: {rep_ok:#?}"
+    );
+
+    let bad_mod = parse_module(
+        "(module bitwise_checked_bad
+           (fn bad_mask
+             (params (val a i64) (val b i64))
+             (eff)
+             (ens (eq (bor a b) (band a b)))
+             (ret i64)
+             (body (ret (band a b)))))",
+    )
+    .expect("parse bitwise_checked_bad");
+    let rep_bad = prove_module(&bad_mod, &Z3Config::default()).expect("prove bitwise_checked_bad");
+    assert!(!rep_bad.all_proved);
+    assert!(
+        rep_bad
+            .obligations
+            .iter()
+            .any(|o| o.function == "bad_mask" && o.status == ObligationStatus::Counterexample),
+        "false bitwise equality must produce a counterexample in Checked mode: {rep_bad:#?}"
+    );
+}

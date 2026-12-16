@@ -616,7 +616,64 @@
       (let length (select (ge end start) (sub end start) 0))
       (ret (bor (shl start 32) (band length MASK_U32)))))
 
-  ; Builds `(s64_of_bv (<bvop> ((_ int2bv 64) <a>) ((_ int2bv 64) <b>)))` in `pool`.
+  ; If `h` in `pool` is a well-balanced `(s64_of_bv <inner>)` term, returns the packed handle of `<inner>`, else -1.
+  ; Sound because `s64_of_bv : (_ BitVec 64) -> Int` is bijective on `[-2^63, 2^63-1]` and
+  ; `((_ int2bv 64) (s64_of_bv x)) == x` holds for every 64-bit bitvector `x`.
+  (fn unwrap_s64_of_bv
+    (params (ref pool bytes) (val h i64))
+    (eff)
+    (ret i64)
+    (body
+      (let off (shr_u h 32))
+      (let slen (band h MASK_U32))
+      (let plen (len pool))
+      (if (or (le slen 12) (lt off 0) (gt off plen) (gt slen (sub plen off)))
+        (then (ret -1)))
+      (if (or (ne (load_u8 pool off) 40)
+              (ne (load_u8 pool (add off 1)) 115)
+              (ne (load_u8 pool (add off 2)) 54)
+              (ne (load_u8 pool (add off 3)) 52)
+              (ne (load_u8 pool (add off 4)) 95)
+              (ne (load_u8 pool (add off 5)) 111)
+              (ne (load_u8 pool (add off 6)) 102)
+              (ne (load_u8 pool (add off 7)) 95)
+              (ne (load_u8 pool (add off 8)) 98)
+              (ne (load_u8 pool (add off 9)) 118)
+              (ne (load_u8 pool (add off 10)) 32)
+              (ne (load_u8 pool (add off (sub slen 1))) 41))
+        (then (ret -1)))
+      (let last (sub slen 1))
+      (let_mut depth 1)
+      (let_mut i 1)
+      (while
+        (inv (and (ge i 1) (le i last) (ge depth 0)))
+        (decreases (sub last i))
+        (lt i last)
+        (let ch (load_u8 pool (add off i)))
+        (if (eq ch 40) (then (set depth (add depth 1))))
+        (if (eq ch 41) (then (set depth (sub depth 1))))
+        (if (le depth 0) (then (ret -1)))
+        (set i (add i 1)))
+      (if (ne depth 1) (then (ret -1)))
+      (let ioff (add off 11))
+      (let ilen (sub slen 12))
+      (ret (bor (shl ioff 32) (band ilen MASK_U32)))))
+
+  ; Appends `h` as a `(_ BitVec 64)` argument in `pool`, collapsing `((_ int2bv 64) (s64_of_bv x))` -> `x`.
+  (fn pool_append_bv_arg
+    (params (mut st buf) (mut pool bytes) (val h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let inner (call unwrap_s64_of_bv pool h))
+      (if (ge inner 0)
+        (then (ret (call pool_append_handle st pool inner))))
+      (let _1 (call pool_append_str st pool "((_ int2bv 64) "))
+      (let _2 (call pool_append_handle st pool h))
+      (ret (call pool_append_str st pool ")"))))
+
+  ; Builds `(s64_of_bv (<bvop> <bv(a)> <bv(b)>))` in `pool`, collapsing nested `int2bv(s64_of_bv(...))`.
   (fn pool_bv_binop
     (params (mut st buf) (mut pool bytes) (ref bvop bytes) (val a i64) (val b i64))
     (eff)
@@ -626,11 +683,11 @@
       (let start (load st 0))
       (let _1 (call pool_append_str st pool "(s64_of_bv ("))
       (let _2 (call pool_append_str st pool bvop))
-      (let _3 (call pool_append_str st pool " ((_ int2bv 64) "))
-      (let _4 (call pool_append_handle st pool a))
-      (let _5 (call pool_append_str st pool ") ((_ int2bv 64) "))
-      (let _6 (call pool_append_handle st pool b))
-      (let end (call pool_append_str st pool ")))"))
+      (let _3 (call pool_append_str st pool " "))
+      (let _4 (call pool_append_bv_arg st pool a))
+      (let _5 (call pool_append_str st pool " "))
+      (let _6 (call pool_append_bv_arg st pool b))
+      (let end (call pool_append_str st pool "))"))
       (let length (select (ge end start) (sub end start) 0))
       (ret (bor (shl start 32) (band length MASK_U32)))))
 
@@ -1447,9 +1504,21 @@
       (if (eq tag 9) (then (ret (call pool_bv_binop st pool "bvshl" l r))))
       (if (eq tag 10) (then (ret (call pool_bv_binop st pool "bvashr" l r))))
       (if (eq tag 11) (then (ret (call pool_bv_binop st pool "bvlshr" l r))))
-      (if (eq tag 12) (then (ret (call pool_sexpr2 st pool "=" l r))))
+      (if (eq tag 12)
+        (then
+          (let il (call unwrap_s64_of_bv pool l))
+          (let ir (call unwrap_s64_of_bv pool r))
+          (if (and (ge il 0) (ge ir 0))
+            (then (ret (call pool_sexpr2 st pool "=" il ir))))
+          (ret (call pool_sexpr2 st pool "=" l r))))
       (if (eq tag 13)
         (then
+          (let il (call unwrap_s64_of_bv pool l))
+          (let ir (call unwrap_s64_of_bv pool r))
+          (if (and (ge il 0) (ge ir 0))
+            (then
+              (let beq_h (call pool_sexpr2 st pool "=" il ir))
+              (ret (call pool_sexpr1 st pool "not" beq_h))))
           (let eq_h (call pool_sexpr2 st pool "=" l r))
           (ret (call pool_sexpr1 st pool "not" eq_h))))
       (if (eq tag 14) (then (ret (call pool_sexpr2 st pool "<" l r))))
