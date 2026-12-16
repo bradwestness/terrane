@@ -101,8 +101,8 @@
   (fn emit_tlv
     (params (mut sb std/alloc/str_buf::StrBuf) (val tag i64) (ref src bytes) (val start i64) (val length i64))
     (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data))) (le (add (get sb count) (add length 5)) 67108864) (ge start 0) (ge length 0) (le (add start length) (len src))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data))) (ge start 0) (ge length 0) (le (add start length) (len src))))
+    (ens (and (ge (get sb count) 0) (ge (get sb count) (old (get sb count))) (le (get sb count) (len (get sb data)))))
     (ret unit)
     (body
       (let _t (call std/alloc/str_buf::str_buf_push_u8 sb tag))
@@ -414,7 +414,7 @@
       (let_mut has_workspace 0)
       (let_mut after_dashdash 0)
       (while
-        (inv (and (ge idx 0) (le idx ntoks) (ge pos_count 0) (le pos_count 512) (ge (get out count) 0) (le (get out count) (len (get out data))) (le (get out count) 60000000)))
+        (inv (and (ge idx 0) (le idx ntoks) (ge pos_count 0) (le pos_count 512) (ge (get out count) 1) (le (get out count) (len (get out data)))))
         (decreases (sub ntoks idx))
         (lt idx ntoks)
         (let ts (load starts idx))

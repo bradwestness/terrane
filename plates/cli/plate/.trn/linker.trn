@@ -704,7 +704,7 @@
 
       (let base_exports (call std/alloc/str_buf::str_buf_finish out))
       (if (eq inv_cnt 0) (then (ret base_exports)))
-      (let inv_hdr_sb (call std/alloc/str_buf::str_buf_new (add 8 (get inv_body_sb count))))
+      (let inv_hdr_sb (call std/alloc/str_buf::str_buf_new 256))
       (do (call std/alloc/str_buf::str_buf_push_u32_le inv_hdr_sb inv_cnt))
       (do (call std/alloc/str_buf::str_buf_push_slice inv_hdr_sb (get inv_body_sb data) 0 (get inv_body_sb count)))
       (let invs_tlv (call std/alloc/str_buf::str_buf_finish inv_hdr_sb))

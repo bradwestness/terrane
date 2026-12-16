@@ -23,7 +23,8 @@
   (fn once_set
     (params (mut c OnceCellI64) (val val_in i64))
     (eff)
-    (ens (eq (get c initialized) true))
+    (ens (and (eq (get c initialized) true)
+              (eq (get c value) (select (old (get c initialized)) (old (get c value)) val_in))))
     (ret bool)
     (body
       (if (get c initialized) (then (ret false)))
@@ -43,7 +44,9 @@
   (fn once_get_or_init
     (params (mut c OnceCellI64) (val fallback_val i64))
     (eff)
-    (ens (and (eq (get c initialized) true) (eq result (get c value))))
+    (ens (and (eq (get c initialized) true)
+              (eq (get c value) (select (old (get c initialized)) (old (get c value)) fallback_val))
+              (eq result (get c value))))
     (ret i64)
     (body
       (if (not (get c initialized))

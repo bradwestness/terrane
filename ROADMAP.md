@@ -3,7 +3,9 @@
 Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Verified `std/html` (Maud/HTMX-style HTML Templating & Route Composition):** Auto-escaping, Z3-verified `HtmlBuilder` (`plates/std/html/`) with XSS-safe text/attribute encoding, declarative HTMX helpers (`hx-get`/`hx-post`/`hx-target`/`hx-swap`/`hx-swap-oob`), and `std/http/server` HTML response helpers—enabling zero-Node, capability-confined MASH-style web apps straight out of `std`.
+1. **Verified `std/html` (Maud/HTMX-style HTML Templating) & `std/http/server` Upgrades:**
+   - Auto-escaping, Z3-verified `HtmlBuilder` (`plates/std/html/`) with XSS-safe text/attribute encoding, `html_safe_href` (`javascript:`/`data:` URI rejection), and declarative HTMX helpers (`hx-get`/`hx-post`/`hx-target`/`hx-swap`/`hx-swap-oob`).
+   - `std/http/server` upgrades: `html_response` / `ok_html`, `application/x-www-form-urlencoded` `form_param` decoder, custom response headers (`HX-Trigger`, `HX-Redirect`, `Location`, `Cache-Control`) in the response envelope & `terrane serve`, and request header binding—enabling zero-Node, capability-confined MASH-style web apps straight out of `std`.
 2. **Stateful `#### Scenario:` Fixtures & Compile-Time DI (`## Bindings`):**
    - Declarative `Given db[...]` / `Given http ...` / `Given fs[...]` setup and post-state assertions in `.trn.md` backed directly by the existing deterministic `SimDb`, `SimHttp`, and `SimFs` engines (zero mock classes or glue code).
    - Spec-only Interface Plates (`## Bindings`) allowing high-level feature Plates to depend on contract-only `.trn.md` interfaces (e.g., `payments/gateway`) verified modularly by Z3, with concrete implementations wired in the top-level `_plate.trn.md` (`payments/gateway = payments/stripe`) at link/component-composition time.

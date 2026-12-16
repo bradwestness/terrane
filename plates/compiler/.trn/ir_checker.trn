@@ -859,6 +859,17 @@
           (let _dh (call record_diag out 10 hmeta hspan))
           (ret 0)))
 
+      ; (old expr) -> contract-only pre-state evaluation preserving the type of `expr`
+      (if (and (eq flen 3) (eq fh 12098896790))
+        (then
+          (if (eq (load st 13) 0)
+            (then (let _do (call record_diag out 13 fm 0))))
+          (if (or (lt a1 0) (ge a1 node_count) (ge (load ast (add 7 (mul a1 4))) 0))
+            (then
+              (let _da (call record_diag out 13 fm 0))
+              (ret 0)))
+          (ret (call check_expr src ast node_count st out a1))))
+
       ; (forall var lo hi body) -> contract-only quantified slice predicate (bool)
       (if (and (eq flen 6) (eq fh 177476920549965) (ge a1 0) (lt a1 node_count))
         (then

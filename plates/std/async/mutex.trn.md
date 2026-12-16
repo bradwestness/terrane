@@ -25,6 +25,7 @@ Returns `true` iff `m` is currently held by an owner.
 Acquires `m` for `owner > 0` iff currently unlocked, returning `true` on acquisition.
 
 - Given `owner > 0`
+- Returns `m.value == old(m.value)`
 - When `result == true`, returns `m.locked == true and m.owner_id == owner`
 
 ### `mutex_lock_with_backoff(m: AsyncMutexI64, owner: int, max_retries: int, wait_ms: int) -> bool`
@@ -53,6 +54,7 @@ Updates the guarded payload of `m`. Z3 statically requires `m.locked and m.owner
 Releases `m` iff currently held by `owner`, returning `true` on release.
 
 - Given `owner > 0`
+- Returns `m.value == old(m.value)`
 
 ### `rwlock_new(initial: int) -> AsyncRwLockI64`
 
@@ -64,6 +66,7 @@ Allocates an unlocked `AsyncRwLockI64` guarding `initial`.
 
 Acquires a shared reader guard iff no writer holds `rw` (`rw.writer_owner == 0`) and reader count is below `65536`.
 
+- Returns `rw.value == old(rw.value)`
 - When `result == true`, returns `rw.readers > 0 and rw.writer_owner == 0`
 
 ### `rwlock_read_val(rw: AsyncRwLockI64) -> int`
@@ -77,11 +80,15 @@ Reads the guarded payload of `rw`. Z3 statically requires an active reader (`rw.
 
 Releases one shared reader guard, returning `true` iff a reader was active.
 
+- Returns `rw.value == old(rw.value)`
+
 ### `rwlock_try_write(rw: AsyncRwLockI64, owner: int) -> bool`
 
 Acquires the exclusive writer guard for `owner > 0` iff `rw.readers == 0 and rw.writer_owner == 0`.
 
 - Given `owner > 0`
+- Returns `rw.value == old(rw.value)`
+- When `old(rw.readers) == 0 and old(rw.writer_owner) == 0`, returns `result == true`
 - When `result == true`, returns `rw.writer_owner == owner and rw.readers == 0`
 
 ### `rwlock_write_val(rw: AsyncRwLockI64, owner: int, next_val: int) -> unit`
@@ -96,6 +103,7 @@ Updates the guarded payload of `rw`. Z3 statically requires exclusive write owne
 Releases the exclusive writer guard iff held by `owner`.
 
 - Given `owner > 0`
+- Returns `rw.value == old(rw.value)`
 
 ### `mutex_rwlock_demo(initial: int, delta: int) -> int`
 

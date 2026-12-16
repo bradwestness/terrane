@@ -388,3 +388,141 @@ fn z3_preserves_scope_shadowing_and_merges_raced_struct_fields() {
     );
     assert!(rep_ss.proved >= 4);
 }
+
+#[test]
+fn z3_proves_old_prestate_framing_across_mut_calls_and_loops() {
+    let sound_old = parse_module(
+        "(module sound_old_framing
+           (struct Counter (field count i64) (field tag i64))
+           (fn bump
+             (params (mut c Counter) (val delta i64))
+             (eff)
+             (req (and (ge (get c count) 0) (ge delta 0)))
+             (ens (and (eq (get c count) (add (old (get c count)) delta))
+                       (eq (get c tag) (old (get c tag)))))
+             (ret unit)
+             (body
+               (set_field c count (add (get c count) delta))
+               (ret unit)))
+           (fn caller_ok
+             (params (val n i64))
+             (eff alloc)
+             (req (and (ge n 0) (le n 10)))
+             (ens (eq result (add n 3)))
+             (ret i64)
+             (body
+               (let c (new Counter 0 42))
+               (do (call bump c 1))
+               (do (call bump c 2))
+               (let_mut i 0)
+               (while
+                 (inv (and (ge i 0) (le i n) (eq (get c count) (add i 3)) (eq (get c tag) 42)))
+                 (decreases (sub n i))
+                 (lt i n)
+                 (do (call bump c 1))
+                 (set i (add i 1)))
+               (assert (eq (get c tag) 42))
+               (ret (get c count)))))",
+    )
+    .expect("parse sound_old");
+    let rep_ok = prove_module(&sound_old, &Z3Config::default()).expect("prove sound_old");
+    assert!(rep_ok.all_proved, "sound_old failed: {rep_ok:#?}");
+}
+
+#[test]
+fn z3_rejects_vacuous_mut_call_and_bad_old_contracts() {
+    // 1. Negative (vacuous contradiction regression): calling `mut` fn that sets `x >= 1`
+    // on a struct initialized with `x == 0` MUST NOT introduce `0 == 0 && 0 >= 1` (`false`),
+    // so asserting `false`, stale `x == 0`, or unframed `y == 7` MUST be rejected by Z3!
+    let vacuous_regression = parse_module(
+        "(module vacuous_mut_call_regression
+           (struct Box (field x i64) (field y i64))
+           (fn set_pos
+             (params (mut b Box))
+             (eff)
+             (ens (ge (get b x) 1))
+             (ret unit)
+             (body
+               (set_field b x 1)
+               (ret unit)))
+           (fn reject_stale_x
+             (params)
+             (eff alloc)
+             (ret i64)
+             (body
+               (let b (new Box 0 7))
+               (do (call set_pos b))
+               (assert (eq (get b x) 0))
+               (ret (get b x))))
+           (fn reject_unframed_y
+             (params)
+             (eff alloc)
+             (ret i64)
+             (body
+               (let b (new Box 0 7))
+               (do (call set_pos b))
+               (assert (eq (get b y) 7))
+               (ret (get b y))))
+           (fn reject_false_after_mut_call
+             (params)
+             (eff alloc)
+             (ret i64)
+             (body
+               (let b (new Box 0 7))
+               (do (call set_pos b))
+               (assert false)
+               (ret (get b x)))))",
+    )
+    .expect("parse vacuous_regression");
+    let rep_vac =
+        prove_module(&vacuous_regression, &Z3Config::default()).expect("prove vacuous_regression");
+    assert!(!rep_vac.all_proved);
+    let failed_asserts = rep_vac
+        .obligations
+        .iter()
+        .filter(|o| {
+            o.function.starts_with("reject_")
+                && o.kind == "assert"
+                && o.status == ObligationStatus::Counterexample
+        })
+        .count();
+    assert_eq!(
+        failed_asserts, 3,
+        "all 3 bogus asserts (stale x==0, unframed y==7, false) must be rejected: {rep_vac:#?}"
+    );
+
+    // 3. Negative: wrong `old(...)` postcondition must fail with a counterexample.
+    let bad_old = parse_module(
+        "(module bad_old_post
+           (struct S (field v i64))
+           (fn noop_claims_inc
+             (params (mut s S))
+             (eff)
+             (ens (eq (get s v) (add (old (get s v)) 1)))
+             (ret unit)
+             (body (ret unit))))",
+    )
+    .expect("parse bad_old");
+    let rep_bad = prove_module(&bad_old, &Z3Config::default()).expect("prove bad_old");
+    assert!(!rep_bad.all_proved);
+    assert!(
+        rep_bad
+            .obligations
+            .iter()
+            .any(|o| o.kind == "postcondition" && o.status == ObligationStatus::Counterexample)
+    );
+
+    // 4. Static checker rejects `(old ...)` outside contracts.
+    let old_in_body = parse_module(
+        "(module bad_old_in_body
+           (fn f (params (val x i64)) (eff) (ret i64)
+             (body (ret (old x)))))",
+    )
+    .expect("parse bad_old_in_body");
+    let check_res =
+        terrane::wasm::check_module_self_hosted(&old_in_body).expect("self-hosted ir_checker runs");
+    assert!(
+        !check_res.ok && check_res.diag_count > 0,
+        "ir_checker must reject `(old ...)` outside contracts: {check_res:#?}"
+    );
+}

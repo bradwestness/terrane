@@ -45,12 +45,12 @@ fn terrane_test_runs_all_native_plate_test_suites_and_supports_filter() {
         "expected >= 45 native tests, got {tests_passed}"
     );
 
-    // `--filter json` runs only the std/json test suite.
+    // `--filter json_suite` runs only the std/json positive test suite.
     let filt = Command::new(terrane_bin())
-        .args(["test", "plates", "--filter", "json", "--json"])
+        .args(["test", "plates", "--filter", "json_suite", "--json"])
         .current_dir(repo_root())
         .output()
-        .expect("run terrane test --filter json");
+        .expect("run terrane test --filter json_suite");
     assert!(filt.status.success(), "filtered terrane test failed");
     let fjson: serde_json::Value =
         serde_json::from_slice(&filt.stdout).expect("parse filtered JSON");

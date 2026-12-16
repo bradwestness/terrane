@@ -24,7 +24,7 @@
     (params (mut b StrBuf) (val need i64))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data))) (ge need (get b count)) (le need MAX_BYTES)))
-    (ens (and (ge (len (get b data)) need) (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (ge (len (get b data)) need) (ge (get b count) 0) (le (get b count) (len (get b data))) (eq (get b count) (old (get b count)))))
     (ret unit)
     (body
       (let cur (get b data))
@@ -46,7 +46,7 @@
     (params (mut b StrBuf) (val byte i64))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
-    (ens (and (eq result (get b count)) (ge result 1) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge result 1) (ge (get b count) (old (get b count))) (le (get b count) (add (old (get b count)) 1)) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (let used (get b count))
@@ -63,7 +63,7 @@
     (params (mut b StrBuf) (ref src bytes))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
-    (ens (and (eq result (get b count)) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge (get b count) (old (get b count))) (implies (le (add (old (get b count)) (len src)) MAX_BYTES) (eq (get b count) (add (old (get b count)) (len src)))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (let add_len (len src))
@@ -82,7 +82,7 @@
     (params (mut b StrBuf) (ref src bytes) (val start i64) (val length i64))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
-    (ens (and (eq result (get b count)) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (let used (get b count))
@@ -101,7 +101,7 @@
     (params (mut b StrBuf) (val value i64))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
-    (ens (and (eq result (get b count)) (ge result 2) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge result 2) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (let used (get b count))
@@ -119,7 +119,7 @@
     (params (mut b StrBuf) (val value i64))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
-    (ens (and (eq result (get b count)) (ge result 4) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge result 4) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (let used (get b count))
@@ -139,7 +139,7 @@
     (params (mut b StrBuf) (val value i64))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
-    (ens (and (eq result (get b count)) (ge result 8) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge result 8) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (let used (get b count))
@@ -163,7 +163,7 @@
     (params (mut b StrBuf) (ref src bytes))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
-    (ens (and (eq result (get b count)) (ge result 2) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge result 2) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (let n (select (le (len src) 65535) (len src) 65535))
@@ -176,7 +176,7 @@
     (params (mut b StrBuf) (ref src bytes))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
-    (ens (and (eq result (get b count)) (ge result 4) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge result 4) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (let _l (call str_buf_push_u32_le b (len src)))
@@ -188,7 +188,7 @@
     (params (mut b StrBuf) (ref src bytes) (val start i64) (val length i64))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
-    (ens (and (eq result (get b count)) (ge result 4) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge result 4) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (if (or (lt start 0) (le length 0) (gt start (len src)) (gt length (sub (len src) start)))
@@ -202,14 +202,14 @@
     (params (mut b StrBuf) (val value i64))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
-    (ens (and (eq result (get b count)) (ge result 1) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge result 1) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (let_mut v (select (ge value 0) value 0))
       (let_mut g 0)
       (let_mut wrote 0)
       (while
-        (inv (and (ge g 0) (le g 10) (ge v 0) (ge (get b count) wrote) (ge (get b count) 0) (le (get b count) (len (get b data)))
+        (inv (and (ge g 0) (le g 10) (ge v 0) (ge (get b count) wrote) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))
                   (implies (gt g 0) (ge wrote 1))))
         (decreases (sub 10 g))
         (lt g 10)
@@ -230,7 +230,7 @@
     (params (mut b StrBuf) (val value i64))
     (eff alloc)
     (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
-    (ens (and (eq result (get b count)) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (let used (get b count))
@@ -242,17 +242,20 @@
       (set_field b count end_pos)
       (ret end_pos)))
 
-  ; Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping.
+  ; Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping (no-op if cap exceeded).
   (fn str_buf_push_json_str
     (params (mut b StrBuf) (ref src bytes))
     (eff alloc)
-    (req (and (ge (get b count) 0) (le (get b count) (len (get b data))) (le (len src) 1048576) (le (add (add (get b count) (mul (len src) 6)) 2) MAX_BYTES)))
-    (ens (and (eq result (get b count)) (ge result (add (len src) 2))))
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
     (ret i64)
     (body
       (let slen (len src))
       (let used (get b count))
-      (let max_need (add (add used (mul slen 6)) 2))
+      (if (gt slen 1048576) (then (ret used)))
+      (let worst (add (mul slen 6) 2))
+      (if (gt used (sub MAX_BYTES worst)) (then (ret used)))
+      (let max_need (add used worst))
       (do (call ensure_cap b max_need))
       (let dst (get b data))
       (let_mut pos used)

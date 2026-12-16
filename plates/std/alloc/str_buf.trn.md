@@ -28,74 +28,73 @@ Allocates an empty growable `StrBuf` with initial byte capacity `cap`.
 
 Appends the low 8 bits of `byte` to `b` (auto-growing backing storage if needed, no-op at the 64 MiB cap) and returns the new length.
 
-- Returns `result == b.count and result >= 1`
+- Returns `result == b.count and result >= 1 and old(b.count) <= b.count <= old(b.count) + 1`
 
 ### `str_buf_push_bytes(b: StrBuf, src: bytes) -> int`
 
 Appends all bytes of `src` to `b` via bulk `memory.copy` (no-op if adding `src` would exceed 64 MiB) and returns the new length.
 
-- Returns `result == b.count`
+- Returns `result == b.count and b.count >= old(b.count) and (old(b.count) + len(src) <= 67108864 implies b.count == old(b.count) + len(src))`
 
 ### `str_buf_push_slice(b: StrBuf, src: bytes, start: int, length: int) -> int`
 
 Appends `src[start..start+length]` to `b` (no-op if out of bounds or exceeding 64 MiB) and returns the new length.
 
-- Returns `result == b.count`
+- Returns `result == b.count and b.count >= old(b.count)`
 
 ### `str_buf_push_u16_le(b: StrBuf, value: int) -> int`
 
 Appends the low 16 bits of `value` in little-endian byte order and returns the new length.
 
-- Returns `result == b.count and result >= 2`
+- Returns `result == b.count and result >= 2 and b.count >= old(b.count)`
 
 ### `str_buf_push_u32_le(b: StrBuf, value: int) -> int`
 
 Appends the low 32 bits of `value` in little-endian byte order and returns the new length.
 
-- Returns `result == b.count and result >= 4`
+- Returns `result == b.count and result >= 4 and b.count >= old(b.count)`
 
 ### `str_buf_push_i64_le(b: StrBuf, value: int) -> int`
 
 Appends all 64 bits of `value` in little-endian byte order and returns the new length.
 
-- Returns `result == b.count and result >= 8`
+- Returns `result == b.count and result >= 8 and b.count >= old(b.count)`
 
 ### `str_buf_push_u16_bytes(b: StrBuf, src: bytes) -> int`
 
 Appends a `u16_le` length prefix followed by `src` (clamping length to 65535 if needed) and returns the new length.
 
-- Returns `result == b.count and result >= 2`
+- Returns `result == b.count and result >= 2 and b.count >= old(b.count)`
 
 ### `str_buf_push_u32_bytes(b: StrBuf, src: bytes) -> int`
 
 Appends a `u32_le` length prefix followed by `src` and returns the new length.
 
-- Returns `result == b.count and result >= 4`
+- Returns `result == b.count and result >= 4 and b.count >= old(b.count)`
 
 ### `str_buf_push_u32_slice(b: StrBuf, src: bytes, start: int, length: int) -> int`
 
 Appends a `u32_le` length prefix followed by `src[start..start+length]` (writes a `0` length prefix if the slice is empty or out of bounds) and returns the new length.
 
-- Returns `result == b.count and result >= 4`
+- Returns `result == b.count and result >= 4 and b.count >= old(b.count)`
 
 ### `str_buf_push_uleb128(b: StrBuf, value: int) -> int`
 
 Appends the unsigned LEB128 encoding of `max(0, value)` and returns the new length.
 
-- Returns `result == b.count and result >= 1`
+- Returns `result == b.count and result >= 1 and b.count >= old(b.count)`
 
 ### `str_buf_push_i64(b: StrBuf, value: int) -> int`
 
 Formats signed 64-bit `value` in base 10 via `std/core/fmt::write_i64` into `b` and returns the new length.
 
-- Returns `result == b.count`
+- Returns `result == b.count and b.count >= old(b.count)`
 
 ### `str_buf_push_json_str(b: StrBuf, src: bytes) -> int`
 
-Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00XX` for control bytes `< 0x20`).
+Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00XX` for control bytes `< 0x20`; no-op if `len(src) > 1 MiB` or the 64 MiB buffer cap would be exceeded).
 
-- Given `len(src) <= 1048576 and b.count + len(src) * 6 + 2 <= 67108864`
-- Returns `result == b.count and result >= len(src) + 2`
+- Returns `result == b.count and b.count >= old(b.count)`
 
 ### `str_buf_finish(b: StrBuf) -> bytes`
 

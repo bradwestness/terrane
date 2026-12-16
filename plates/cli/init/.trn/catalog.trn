@@ -83,23 +83,6 @@
       (copy_bytes out 0 src s l)
       (ret out)))
 
-  (fn push_json_safe
-    (params (mut out std/alloc/str_buf::StrBuf) (ref s bytes))
-    (eff alloc)
-    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
-    (ret unit)
-    (body
-      (let sl (len s))
-      (let oc (get out count))
-      (if (and (le sl 1048576) (le oc 60000000))
-        (then
-          (if (le (add (add oc (mul sl 6)) 2) 67108864)
-            (then
-              (do (call std/alloc/str_buf::str_buf_push_json_str out s))
-              (ret unit)))))
-      (do (call std/alloc/str_buf::str_buf_push_bytes out "\"\""))))
-
   ; Normalizes internal whitespace/newlines in a doc summary slice into single spaces.
   (fn normalize_summary
     (params (ref src bytes) (val s i64) (val e i64))
@@ -300,11 +283,11 @@
         (then
           (if (gt idx 0) (then (do (call std/alloc/str_buf::str_buf_push_u8 out 44))))
           (do (call std/alloc/str_buf::str_buf_push_bytes out "{\"module\":"))
-          (do (call push_json_safe out mod_name))
+          (do (call std/alloc/str_buf::str_buf_push_json_str out mod_name))
           (do (call std/alloc/str_buf::str_buf_push_bytes out ",\"permissions\":"))
-          (do (call push_json_safe out perms))
+          (do (call std/alloc/str_buf::str_buf_push_json_str out perms))
           (do (call std/alloc/str_buf::str_buf_push_bytes out ",\"summary\":"))
-          (do (call push_json_safe out summary))
+          (do (call std/alloc/str_buf::str_buf_push_json_str out summary))
           (do (call std/alloc/str_buf::str_buf_push_bytes out ",\"exports\":["))
           (let_mut ei 0)
           (while
@@ -315,7 +298,7 @@
             (let ssb (call std/alloc/str_buf::str_buf_new 64))
             (do (call format_export_sig raw exp_meta ei param_meta ssb))
             (let sig (call std/alloc/str_buf::str_buf_finish ssb))
-            (do (call push_json_safe out sig))
+            (do (call std/alloc/str_buf::str_buf_push_json_str out sig))
             (set ei (add ei 1)))
           (do (call std/alloc/str_buf::str_buf_push_bytes out "]}")))
         (else

@@ -35,37 +35,32 @@ Response wire format: `[status: u16_le][ct_len: u16_le][content_type][body_len: 
 
 ### `response(status: int, content_type: bytes, body: bytes) -> bytes`
 
-Encodes an HTTP response envelope `[u16_le status][u16_le ct_len][content_type][u32_le body_len][body]`.
+Encodes an HTTP response envelope `[u16_le status][u16_le ct_len][content_type][u32_le body_len][body]` (clamping out-of-range status to `500`, `content_type` to `256 B`, and `body` to `4 MiB`).
 
-- Given `100 <= status <= 599 and len(content_type) <= 256 and len(body) <= 4194304`
-- Returns `len(result) == 8 + len(content_type) + len(body)`
+- Returns `len(result) >= 8`
 
 ### `json_response(status: int, json_body: bytes) -> bytes`
 
-Encodes an `application/json` HTTP response with the given `status` and `json_body`.
+Encodes an `application/json` HTTP response with the given `status` and `json_body` (returning `500` if `json_body` exceeds `4 MiB`).
 
-- Given `100 <= status <= 599 and len(json_body) <= 4194304`
 - Returns `len(result) >= 24`
 
 ### `text_response(status: int, text_body: bytes) -> bytes`
 
-Encodes a `text/plain; charset=utf-8` HTTP response with the given `status` and `text_body`.
+Encodes a `text/plain; charset=utf-8` HTTP response with the given `status` and `text_body` (clamping body to `4 MiB`).
 
-- Given `100 <= status <= 599 and len(text_body) <= 4194304`
 - Returns `len(result) >= 32`
 
 ### `ok_json(json_body: bytes) -> bytes`
 
 Encodes a `200 OK` `application/json` response.
 
-- Given `len(json_body) <= 4194304`
 - Returns `len(result) >= 24`
 
 ### `created_json(json_body: bytes) -> bytes`
 
 Encodes a `201 Created` `application/json` response.
 
-- Given `len(json_body) <= 4194304`
 - Returns `len(result) >= 24`
 
 ### `no_content() -> bytes`
@@ -76,30 +71,26 @@ Encodes a `204 No Content` empty response.
 
 ### `error_json(status: int, message: bytes) -> bytes`
 
-Encodes an `application/json` error response `{"error":"<RFC 8259 escaped message>"}`.
+Encodes an `application/json` error response `{"error":"<RFC 8259 escaped message>"}` (truncating `message` to `512 B` and clamping non-4xx/5xx status to `500`).
 
-- Given `400 <= status <= 599 and len(message) <= 512`
 - Returns `len(result) >= 24`
 
 ### `bad_request(message: bytes) -> bytes`
 
 Encodes a `400 Bad Request` JSON error response.
 
-- Given `len(message) <= 512`
 - Returns `len(result) >= 24`
 
 ### `not_found(message: bytes) -> bytes`
 
 Encodes a `404 Not Found` JSON error response.
 
-- Given `len(message) <= 512`
 - Returns `len(result) >= 24`
 
 ### `conflict(message: bytes) -> bytes`
 
 Encodes a `409 Conflict` JSON error response.
 
-- Given `len(message) <= 512`
 - Returns `len(result) >= 24`
 
 ### `response_status(resp: bytes) -> int`
