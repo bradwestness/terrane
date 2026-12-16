@@ -38,10 +38,11 @@ pub fn generate_api_docs(specs_dir: &Path, out_dir: &Path) -> Result<DocGenRepor
         fs_files,
         ..RunConfig::default()
     };
+    let version = env!("CARGO_PKG_VERSION").as_bytes();
     let run = run_wasm_with_bytes_slices(
         BOOTSTRAP_CLI_WASM,
         "generate_docs",
-        &[b"in", b"out"],
+        &[b"in", b"out", version],
         &[],
         OutputKind::Bytes,
         &cfg,

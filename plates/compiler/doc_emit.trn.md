@@ -36,13 +36,13 @@ HTML-escapes `&`, `<`, `>`, `"`, and `'` into entity references while preserving
 
 ### `render_index_html(tlv: bytes) -> bytes`
 
-Renders the searchable `index.html` landing page (sidebar, Lucide SVG icons, Plate cards, Module cards, and filter script) from a TLV-encoded index stream.
+Renders the searchable `index.html` landing page (sidebar with project-site link, Lucide SVG icons, Plate cards, Module cards, filter script, and versioned footer) from a TLV-encoded index stream (supporting optional `TAG_VERSION = 25`).
 
 - Returns `len(result) > 0`
 
 ### `render_module_from_spec(spec_src: bytes, spec_buf: buf, meta_tlv: bytes) -> bytes`
 
-Renders a module documentation page (`modules/<slug>.html`) directly from raw `.trn.md` source bytes, `spec_parser.wasm`'s flat 6-word record buffer (with effective policy-composed header words `4..8`), and a compact sidebar/policy metadata TLV stream.
+Renders a module documentation page (`modules/<slug>.html`) directly from raw `.trn.md` source bytes, `spec_parser.wasm`'s flat 6-word record buffer (with effective policy-composed header words `4..8`), and a compact sidebar/policy/version metadata TLV stream (supporting optional `TAG_VERSION = 25`).
 
 - Returns `len(result) > 0`
 

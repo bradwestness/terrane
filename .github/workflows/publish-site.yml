@@ -4,12 +4,15 @@ on:
   push:
     branches: [main]
     paths:
+      - 'Cargo.toml'
       - 'site/**'
       - 'assets/**'
       - 'plates/**'
       - 'crates/**'
       - 'scripts/build-site.sh'
       - '.github/workflows/publish-site.yml'
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
