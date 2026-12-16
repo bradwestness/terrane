@@ -1,7 +1,7 @@
 //! Self-hosted 3-stage fixed-point bootstrap (`terrane bootstrap [--check]`).
 //!
 //! Thin native mount/I/O driver invoking `plates/cli/.trn/bootstrap/cli.wasm::run_bootstrap`
-//! (`cli/bootstrap/driver`), which drives all 11 compiler passes through Stage 1 → Stage 2 →
+//! (`cli/bootstrap/driver`), which drives all 12 compiler passes through Stage 1 → Stage 2 →
 //! Stage 3 fixed-point convergence and 1-step `plates/cli` recompilation via `(host wasm.exec ...)`
 //! and capability-confined `std/fs/file`.
 
@@ -16,7 +16,7 @@ use terrane::wasm::{
 /// Least-privilege capability mask matching `plates/cli/_plate.trn.md` (`alloc | io | fs | smt | wasm`).
 const BOOTSTRAP_CAP_MASK: u16 = 1 | 2 | 32 | 512 | 1024;
 
-/// Self-compiles all 11 compiler passes in `compiler_dir` through 3 full stages via
+/// Self-compiles all 12 compiler passes in `compiler_dir` through 3 full stages via
 /// `cli.wasm::run_bootstrap`, verifies `Stage 2 == Stage 3` fixed-point convergence, and either
 /// checks bit-exact equality against the embedded seeds (`check_only`) or writes them to
 /// `out_dir` + `plates/cli/.trn/bootstrap/cli.wasm`.

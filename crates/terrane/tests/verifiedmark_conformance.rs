@@ -276,14 +276,22 @@ fn terrane_lint_cli_checks_valid_wasm_and_invalid_verifiedmark_corpora() {
     );
 }
 
+fn read_conformance_fixture(root: &Path, stem: &str) -> String {
+    let vmd = root.join(format!("{stem}.v.md"));
+    if vmd.exists() {
+        return fs::read_to_string(&vmd).unwrap_or_else(|e| panic!("read {}: {e}", vmd.display()));
+    }
+    let md = root.join(format!("{stem}.md"));
+    fs::read_to_string(&md).unwrap_or_else(|e| panic!("read {}: {e}", md.display()))
+}
+
 #[test]
 fn verifiedmark_core_fixtures_verify_end_to_end_with_z3_and_struct_fuzz() {
     let root = resolve_conformance_root();
 
-    // 1. `01_pure_contracts.md` verified verbatim against a pure Terrane implementation.
-    let refund_spec_text =
-        fs::read_to_string(root.join("valid/01_pure_contracts.md")).expect("read refund fixture");
-    let refund_spec = parse_spec(&refund_spec_text).expect("parse 01_pure_contracts.md");
+    // 1. `01_pure_contracts.(v.)md` verified verbatim against a pure Terrane implementation.
+    let refund_spec_text = read_conformance_fixture(&root, "valid/01_pure_contracts");
+    let refund_spec = parse_spec(&refund_spec_text).expect("parse 01_pure_contracts");
     let refund_mod = parse_module(
         "(module Orders/RefundRules
            (fn can_refund
@@ -298,18 +306,17 @@ fn verifiedmark_core_fixtures_verify_end_to_end_with_z3_and_struct_fuzz() {
         verify_module_against_spec(&refund_spec, &refund_mod, &VerifyConfig::default());
     assert!(
         refund_rep.passed,
-        "Orders/RefundRules must satisfy 01_pure_contracts.md verbatim: {:?}",
+        "Orders/RefundRules must satisfy 01_pure_contracts verbatim: {:?}",
         refund_rep.failures
     );
     assert_eq!(refund_rep.scenarios_passed, 3);
 
-    // 2. `02_invariants_and_fuzz.md` (with `alloc` for Terrane's arena-backed structs):
+    // 2. `02_invariants_and_fuzz.(v.)md` (with `alloc` for Terrane's arena-backed structs):
     // proves `## Constants`, `## Invariants`, table cases, AND live struct-literal `#### Fuzz`
     // (`increment(Counter { value: v }, d).value >= v`).
-    let counter_spec_text = fs::read_to_string(root.join("valid/02_invariants_and_fuzz.md"))
-        .expect("read counter fixture")
+    let counter_spec_text = read_conformance_fixture(&root, "valid/02_invariants_and_fuzz")
         .replace("- Only: `pure`", "- Only: `alloc`");
-    let counter_spec = parse_spec(&counter_spec_text).expect("parse 02_invariants_and_fuzz.md");
+    let counter_spec = parse_spec(&counter_spec_text).expect("parse 02_invariants_and_fuzz");
     let counter_mod = parse_module(
         "(module Core/Counter
            (struct Counter (field value i64))

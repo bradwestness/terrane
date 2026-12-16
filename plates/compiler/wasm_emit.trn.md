@@ -1,9 +1,9 @@
 # compiler/wasm_emit
 
-Direct WebAssembly 1.0/2.0 binary encoder supporting up to 512 `const` declarations, hexadecimal literals, short-circuiting `(and ...)`, `(or ...)`, and `(implies ...)` boolean control flow, structs, bulk `memory.copy`, checked bump allocation with dynamic `memory.grow`, unit and payload enums, nested exhaustive `match`, lexical block-scoped local shadowing, run-length-encoded Wasm local declarations, automatic runtime `(req ...)` precondition entry-guard wrappers on exported functions (with zero overhead on Z3-proved internal calls), and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`, `async.yield`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits a validated `.wasm` binary (`bytes`).
+Direct WebAssembly 1.0/2.0 binary encoder supporting up to 512 `const` declarations, hexadecimal literals, short-circuiting `(and ...)`, `(or ...)`, and `(implies ...)` boolean control flow, structs, bulk `memory.copy`, checked bump allocation with dynamic `memory.grow`, unit and payload enums, nested exhaustive `match`, lexical block-scoped local shadowing, run-length-encoded Wasm local declarations, hoisted `i32` handle base pointers for `buf`/`bytes`/struct locals, constant-index `memarg` offset folding, automatic runtime `(req ...)` precondition entry-guard wrappers on exported functions (with zero overhead on Z3-proved internal calls), and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`, `async.yield`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits a validated `.wasm` binary (`bytes`).
 
 ## Limits
-- Wasm size: <= 48 KB
+- Wasm size: <= 56 KB
 - Fuel: <= 10,000
 
 ## Behavior

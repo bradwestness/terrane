@@ -1,0 +1,194 @@
+; Native Terrane anti-regression test suite for `compiler/ir_opt` and `compiler/wasm_emit`.
+(module compiler/tests/optimizer_suite
+  (fn opt_src
+    (params (ref src bytes))
+    (eff alloc)
+    (req (le (len src) 4194303))
+    (ret bytes)
+    (body
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (ret (call compiler/ir_opt::optimize_ir src ast))))
+
+  (fn emit_src
+    (params (ref src bytes))
+    (eff alloc)
+    (req (le (len src) 4194303))
+    (ret bytes)
+    (body
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (ret (call compiler/wasm_emit::emit_module src ast))))
+
+  ; Returns first byte offset of `needle` in `haystack[start..end]`, or -1.
+  (fn find_in_range
+    (params (ref hay bytes) (val start i64) (val end i64) (ref needle bytes))
+    (eff)
+    (req (ge start 0))
+    (req (le start end))
+    (req (le end (len hay)))
+    (ens (and (ge result -1) (le result end)))
+    (ret i64)
+    (body
+      (let nlen (len needle))
+      (if (eq nlen 0) (then (ret start)))
+      (let span (sub end start))
+      (if (lt span nlen) (then (ret -1)))
+      (let limit (add start (sub span nlen)))
+      (let_mut i start)
+      (while
+        (inv (and (ge i start) (le i (add limit 1))))
+        (decreases (sub (add limit 1) i))
+        (le i limit)
+        (let_mut j 0)
+        (let_mut ok true)
+        (while
+          (inv (and (ge j 0) (le j nlen)))
+          (decreases (sub nlen j))
+          (and ok (lt j nlen))
+          (if (ne (load_u8 hay (add i j)) (load_u8 needle j))
+            (then (set ok false)))
+          (set j (add j 1)))
+        (if ok (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn contains
+    (params (ref hay bytes) (ref needle bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (ge (call find_in_range hay 0 (len hay) needle) 0))))
+
+  (fn contains_seq3
+    (params (ref hay bytes) (val b0 i64) (val b1 i64) (val b2 i64))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len hay))
+      (if (lt n 3) (then (ret false)))
+      (let limit (sub n 3))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i (add limit 1))))
+        (decreases (sub (add limit 1) i))
+        (le i limit)
+        (if (and (eq (load_u8 hay i) b0)
+                 (eq (load_u8 hay (add i 1)) b1)
+                 (eq (load_u8 hay (add i 2)) b2))
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn count_seq4
+    (params (ref hay bytes) (val b0 i64) (val b1 i64) (val b2 i64) (val b3 i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len hay))
+      (if (lt n 4) (then (ret 0)))
+      (let limit (sub n 4))
+      (let_mut i 0)
+      (let_mut cnt 0)
+      (while
+        (inv (and (ge i 0) (le i (add limit 1)) (ge cnt 0) (le cnt i)))
+        (decreases (sub (add limit 1) i))
+        (le i limit)
+        (if (and (eq (load_u8 hay i) b0)
+                 (eq (load_u8 hay (add i 1)) b1)
+                 (eq (load_u8 hay (add i 2)) b2)
+                 (eq (load_u8 hay (add i 3)) b3))
+          (then (set cnt (add cnt 1))))
+        (set i (add i 1)))
+      (ret cnt)))
+
+  (fn test_const_fold_and_strength_reduce
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "(module t (const C i64 8) (fn f (params (val n i64)) (eff) (ret i64) (body (let k (add C 8)) (let x (mul n k)) (let y (add x 0)) (let z (mul y 1)) (if (lt 2 5) (then (ret z)) (else (ret 999))))))")
+      (let out (call opt_src src))
+      (if (eq (len out) 0) (then (ret false)))
+      ; Propagated `C + 8 = 16` must strength-reduce `(mul n k)` -> `(shl n 4)`
+      (if (not (call contains out "(shl n 4)")) (then (ret false)))
+      ; Constant false branch (`999`) must be eliminated
+      (if (call contains out "999") (then (ret false)))
+      ; Algebraic identities `(add ... 0)` and `(mul ... 1)` must not remain
+      (if (call contains out "(add x 0)") (then (ret false)))
+      (if (call contains out "(mul y 1)") (then (ret false)))
+      (ret true)))
+
+  (fn test_two_level_leaf_inlining
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "(module t (fn add_one (params (val x i64)) (eff) (ret i64) (body (ret (add x 1)))) (fn is_pos (params (val v i64)) (eff) (ret bool) (body (ret (gt v 0)))) (fn double_inc (params (val y i64)) (eff) (ret i64) (body (let a (call add_one y)) (ret (add a a)))) (fn pipeline (params (val n i64)) (eff) (ret i64) (body (if (call is_pos n) (then (let r (call double_inc n)) (ret r))) (ret 0))))")
+      (let out (call opt_src src))
+      (let ppos (call find_in_range out 0 (len out) "(fn pipeline"))
+      (if (lt ppos 0) (then (ret false)))
+      ; Inside `pipeline`, all three pure leaf calls (`is_pos`, `double_inc`, and transitive `add_one`) must be inlined
+      (if (ge (call find_in_range out ppos (len out) "(call is_pos") 0) (then (ret false)))
+      (if (ge (call find_in_range out ppos (len out) "(call double_inc") 0) (then (ret false)))
+      (if (ge (call find_in_range out ppos (len out) "(call add_one") 0) (then (ret false)))
+      ; Exported helper definitions themselves must remain present
+      (if (not (call contains out "(fn add_one")) (then (ret false)))
+      (if (not (call contains out "(fn double_inc")) (then (ret false)))
+      (ret true)))
+
+  (fn test_struct_sra_and_escape_safety
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "(module t (struct Pt (field x i64) (field y i64)) (fn non_escaping (params (val a i64) (val b i64)) (eff alloc) (ret i64) (body (let p (new Pt a b)) (set_field p x (add (get p x) 1)) (ret (add (get p x) (get p y))))) (fn escaping (params (val a i64) (val b i64)) (eff alloc) (ret Pt) (body (let q (new Pt a b)) (ret q))))")
+      (let out (call opt_src src))
+      (let npos (call find_in_range out 0 (len out) "(fn non_escaping"))
+      (let epos (call find_in_range out 0 (len out) "(fn escaping"))
+      (if (or (lt npos 0) (lt epos 0) (ge npos epos)) (then (ret false)))
+      ; `non_escaping` must have ZERO `(new Pt`, `(get `, or `(set_field `
+      (if (ge (call find_in_range out npos epos "(new Pt") 0) (then (ret false)))
+      (if (ge (call find_in_range out npos epos "(get ") 0) (then (ret false)))
+      (if (ge (call find_in_range out npos epos "(set_field ") 0) (then (ret false)))
+      ; `escaping` must preserve `(new Pt` since `q` escapes via `(ret q)`
+      (if (lt (call find_in_range out epos (len out) "(new Pt") 0) (then (ret false)))
+      (ret true)))
+
+  (fn test_req_guard_preserved
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "(module t (fn clamped (params (val x i64)) (eff) (req (ge x 0)) (ret i64) (body (ret (add x 1)))))")
+      (let out (call opt_src src))
+      (if (not (call contains out "(req (ge x 0))")) (then (ret false)))
+      (ret true)))
+
+  (fn test_wasm_emit_memarg_folding
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "(module t (fn rw (params (mut b buf)) (eff) (req (ge (len b) 5)) (ret i64) (body (store b 3 7) (ret (load b 4)))))")
+      (let wasm (call emit_src src))
+      (if (lt (len wasm) 8) (then (ret false)))
+      ; `(store b 3 7)` -> `i64.store align=3 offset=24` (`0x37 0x03 0x18`)
+      (if (not (call contains_seq3 wasm 55 3 24)) (then (ret false)))
+      ; `(load b 4)` -> `i64.load align=3 offset=32` (`0x29 0x03 0x20`)
+      (if (not (call contains_seq3 wasm 41 3 32)) (then (ret false)))
+      (ret true)))
+
+  (fn test_wasm_emit_base_ptr_hoisting
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "(module t (fn sum4 (params (ref b buf)) (eff) (req (ge (len b) 4)) (ret i64) (body (let a0 (load b 0)) (let a1 (load b 1)) (let a2 (load b 2)) (let a3 (load b 3)) (ret (add (add a0 a1) (add a2 a3))))))")
+      (let wasm (call emit_src src))
+      (if (lt (len wasm) 8) (then (ret false)))
+      ; `(handle >> 32) as i32` encodes as `i64.const 32 (0x42 0x20); i64.shr_u (0x88); i32.wrap_i64 (0xA7)`
+      ; With base-pointer hoisting enabled, 4 loads from `b` must emit at most 1 extraction, not 4.
+      (let shifts (call count_seq4 wasm 66 32 136 167))
+      (if (ne shifts 1) (then (ret false)))
+      (ret true))))

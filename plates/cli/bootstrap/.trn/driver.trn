@@ -1,6 +1,6 @@
 ; Self-hosted 3-stage, 2-tier fixed-point compiler bootstrap orchestrator (`terrane bootstrap [--check]`).
 (module cli/bootstrap/driver
-  (const PASS_COUNT i64 11)
+  (const PASS_COUNT i64 12)
   (const CORE_PASS_COUNT i64 5)
 
   ; `wasm.exec` TLV protocol constants
@@ -36,6 +36,7 @@
         (elif (eq idx 8) (ret "doc_emit"))
         (elif (eq idx 9) (ret "spec_values"))
         (elif (eq idx 10) (ret "spec_verify"))
+        (elif (eq idx 11) (ret "ir_opt"))
         (else (ret "")))))
 
   ; --- Low-level StrBuf & binary codec helpers ---
@@ -956,13 +957,13 @@
       (do (call std/alloc/str_buf::str_buf_push_u8 sum 0))
       (if check_only
         (then
-          (do (call std/alloc/str_buf::str_buf_push_bytes sum "bootstrap check ok: all 11 passes match embedded seeds bit-for-bit ("))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sum "bootstrap check ok: all 12 passes match embedded seeds bit-for-bit ("))
           (do (call std/alloc/str_buf::str_buf_push_i64 sum total_bytes))
           (do (call std/alloc/str_buf::str_buf_push_bytes sum " bytes total; cli.wasm="))
           (do (call std/alloc/str_buf::str_buf_push_i64 sum cli_bytes_total))
           (do (call std/alloc/str_buf::str_buf_push_bytes sum "B)")))
         (else
-          (do (call std/alloc/str_buf::str_buf_push_bytes sum "bootstrap ok: wrote 11 fixed-point verified passes to "))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sum "bootstrap ok: wrote 12 fixed-point verified passes to "))
           (do (call std/alloc/str_buf::str_buf_push_bytes sum out_label))
           (do (call std/alloc/str_buf::str_buf_push_bytes sum " ("))
           (do (call std/alloc/str_buf::str_buf_push_i64 sum total_bytes))

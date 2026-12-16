@@ -1,4 +1,4 @@
-//! Scoped thread-local override for Terrane's 11 self-hosted bootstrap `.wasm` seeds.
+//! Scoped thread-local override for Terrane's 12 self-hosted bootstrap `.wasm` seeds.
 //!
 //! Enables 1-step `terrane bootstrap` (including syntax-changing compiler updates) by letting
 //! downstream steps such as `plates/cli` linking execute against freshly compiled Stage-3 seeds
@@ -30,6 +30,8 @@ pub(crate) const PASS_DOC_EMIT: usize = 8;
 pub(crate) const PASS_SPEC_VALUES: usize = 9;
 /// Pass index for `spec_verify.wasm`.
 pub(crate) const PASS_SPEC_VERIFY: usize = 10;
+/// Pass index for `ir_opt.wasm`.
+pub(crate) const PASS_IR_OPT: usize = 11;
 
 thread_local! {
     static ACTIVE_OVERRIDE: RefCell<Option<Vec<Vec<u8>>>> = const { RefCell::new(None) };

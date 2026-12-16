@@ -1,0 +1,41 @@
+# compiler/ir_opt
+
+Self-hosted IR optimization pass consuming `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` (after static checking and Z3 verification) and emitting semantics-preserving optimized Terrane IR (`bytes`) prior to `compiler/wasm_emit`. Performs 64-bit constant folding & `(const ...)` / immutable-`let` propagation, algebraic identities & power-of-two multiply strength reduction (`(mul x 2^k) -> (shl x k)`), constant control-flow folding, call-count- and loop-aware hygienic pure leaf helper inlining (bottom-up up to depth 3, including single-expression `if`-condition inlining), and scalar replacement of small non-escaping local value structs (`<= 8` fields).
+
+## Limits
+- Wasm size: <= 48 KB
+
+## Behavior
+
+### `pow2_shift(v: int) -> int`
+
+Returns the exact shift amount `k` (`1 <= k <= 62`) when `v == (1 << k)` is a positive power of two greater than `1`, or `-1` otherwise.
+
+- Returns `result == -1 or (result >= 1 and result <= 62 and v >= 2)`
+
+| v | returns |
+| --- | --- |
+| -8 | -1 |
+| 0 | -1 |
+| 1 | -1 |
+| 2 | 1 |
+| 3 | -1 |
+| 4 | 2 |
+| 8 | 3 |
+| 16 | 4 |
+| 1024 | 10 |
+| 1025 | -1 |
+| 4611686018427387904 | 62 |
+
+#### Fuzz (40 runs, `v`: int(-1000..=100000))
+- `pow2_shift(v) == -1 or (pow2_shift(v) >= 1 and pow2_shift(v) <= 62)`
+
+### `optimize_ir(src: bytes, ast: buf) -> bytes`
+
+Optimizes a parsed Terrane `(module ...)` AST into semantics-preserving canonical `.trn` source bytes ready for `compiler/wasm_emit`, preserving all exported function `(req ...)` guards and returning `src` unchanged if `ast` is invalid or empty.
+
+- Returns `len(result) >= 0`
+
+| src | ast | returns |
+| --- | --- | --- |
+| "" | [1, 0, -1, 0] | "" |

@@ -185,11 +185,11 @@
               </tr>
               <tr>
                 <th scope="row">Compiler</th>
-                <td>Self-hosted (11 passes in <code>405 KB</code> <code>.wasm</code>)</td>
+                <td>Self-hosted (12 passes in <code>415 KB</code> <code>.wasm</code>)</td>
               </tr>
               <tr>
                 <th scope="row">Verified corpus</th>
-                <td>81 Terranes · 28 Plates · 22 native test suites</td>
+                <td>82 Terranes · 28 Plates · 23 native test suites</td>
               </tr>
               <tr>
                 <th scope="row">License</th>
@@ -779,7 +779,7 @@ and returns exit code `0`.
                   <div class="pillar-sub">Trusting a sprawling, unverified compiler pipeline or burning tokens on repeated AI review passes that cannot offer mathematical guarantees.</div>
                 </td>
                 <td>
-                  <strong>Self-Hosted Fixed-Point Verification:</strong> All 11 passes of Terrane's own compiler, specification parser, linker, and proof-condition generator are themselves written and Z3-proved in Terrane—compiling themselves into an identical, bit-exact <code>379 KB</code> WebAssembly fixed point over a minimal sandboxed host.
+                  <strong>Self-Hosted Fixed-Point Verification:</strong> All 12 passes of Terrane's own compiler, IR optimizer, specification parser, linker, and proof-condition generator are themselves written and Z3-proved in Terrane—compiling themselves into an identical, bit-exact <code>415 KB</code> WebAssembly fixed point over a minimal sandboxed host.
                 </td>
               </tr>
             </tbody>
@@ -961,7 +961,7 @@ and returns exit code `0`.
 # Verify a business-logic spec (Z3 proofs + Mermaid FSM + deterministic scenarios)
 cargo run --release -- verify plates/examples/order_fsm.trn.md
 
-# Confirm bit-exact Stage 2 == Stage 3 self-compilation across all 11 passes
+# Confirm bit-exact Stage 2 == Stage 3 self-compilation across all 12 passes
 cargo run --release -- bootstrap --check
 
 # Start the JSON-RPC 2.0 stdio MCP compiler oracle for an AI coding agent

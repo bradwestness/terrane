@@ -1,7 +1,7 @@
 # cli/bootstrap/driver
 
 Self-hosted 3-stage, 2-tier fixed-point compiler bootstrap orchestrator for `terrane bootstrap [--check]`.
-Compiles the 5 core IR/codegen passes with embedded seeds (Round 1), compiles all 11 compiler passes
+Compiles the 5 core IR/codegen passes with embedded seeds (Round 1), compiles all 12 compiler passes
 with Stage-1 (Round 2), verifies bit-exact `Stage 2 == Stage 3` convergence (Round 3), optionally
 compiles and export-filters `plates/cli` with the fresh Stage-3 compiler passes, and either verifies
 bit-exact equality against embedded `seed/*.wasm` files (`check_only`) or writes verified seeds to `out/`.
@@ -17,7 +17,7 @@ bit-exact equality against embedded `seed/*.wasm` files (`check_only`) or writes
 
 ### `pass_name(idx: int) -> bytes`
 
-Returns the canonical module stem of compiler bootstrap pass `idx` (`0..=10`), or empty bytes if out of range.
+Returns the canonical module stem of compiler bootstrap pass `idx` (`0..=11`), or empty bytes if out of range.
 
 - Returns `len(result) <= 16`
 
@@ -34,8 +34,9 @@ Returns the canonical module stem of compiler bootstrap pass `idx` (`0..=10`), o
 | 8 | "doc_emit" |
 | 9 | "spec_values" |
 | 10 | "spec_verify" |
+| 11 | "ir_opt" |
 | -1 | "" |
-| 11 | "" |
+| 12 | "" |
 
 ### `run_bootstrap(check_only: bool, bootstrap_cli: bool, has_r0: bool, out_label: bytes) -> bytes`
 
