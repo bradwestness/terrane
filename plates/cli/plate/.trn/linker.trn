@@ -401,6 +401,55 @@
       (ret false)))
 
   ; Canonical S-expression formatter over `sexpr_parser` AST nodes.
+  ; Emits an atom, rewriting qualified cross-plate `ns::PascalType` references into `Dep_<mangled>__<Type>`.
+  (fn emit_atom_rewrite_types
+    (params (ref src bytes) (val s i64) (val l i64) (mut sb Dep_std_alloc_str_buf__StrBuf))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let slen (len src))
+      (if (or (lt s 0) (lt l 4) (gt s slen) (gt l (sub slen s)))
+        (then
+          (do (call sb_slice sb src s l))
+          (ret unit)))
+      (if (eq (load_u8 src s) 34)
+        (then
+          (do (call sb_slice sb src s l))
+          (ret unit)))
+      (let_mut sep -1)
+      (let lim (sub l 2))
+      (let_mut i 1)
+      (while
+        (inv (and (ge i 1) (le i lim) (ge sep -1) (lt sep lim)))
+        (decreases (sub lim i))
+        (lt i lim)
+        (if (and (eq (load_u8 src (add s i)) 58) (eq (load_u8 src (add s (add i 1))) 58))
+          (then
+            (let c (load_u8 src (add s (add i 2))))
+            (if (and (ge c 65) (le c 90)) (then (set sep i)))
+            (break)))
+        (set i (add i 1)))
+      (if (and (gt sep 0) (lt sep lim))
+        (then
+          (do (call sb_bytes sb "Dep_"))
+          (let_mut k 0)
+          (while
+            (inv (and (ge k 0) (le k sep) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+            (decreases (sub sep k))
+            (lt k sep)
+            (let ch (load_u8 src (add s k)))
+            (let is_alnum (or (and (ge ch 48) (le ch 57))
+                              (or (and (ge ch 65) (le ch 90)) (and (ge ch 97) (le ch 122)))))
+            (do (call sb_u8 sb (select is_alnum ch 95)))
+            (set k (add k 1)))
+          (do (call sb_bytes sb "__"))
+          (do (call sb_slice sb src (add (add s sep) 2) (sub lim sep)))
+          (ret unit)))
+      (do (call sb_slice sb src s l))
+      (ret unit)))
+
   (fn emit_sexpr
     (params (ref src bytes) (ref ast buf) (val node_count i64) (val idx i64) (val depth i64) (mut sb Dep_std_alloc_str_buf__StrBuf))
     (eff alloc)
@@ -430,7 +479,7 @@
           (do (call sb_u8 sb 41)))
         (else
           (let sp (load ast (add b 1)))
-          (do (call sb_slice sb src (shr_u sp 32) (band sp MASK32)))))
+          (do (call emit_atom_rewrite_types src (shr_u sp 32) (band sp MASK32) sb))))
       (ret unit)))
 
   ; Emits `\n`-delimited `fname\t<eff_mask>` lines for every `(fn <name> ...)` in `ast`.

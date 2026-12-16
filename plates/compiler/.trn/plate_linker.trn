@@ -815,7 +815,53 @@
           (ret (add shad_len 1))))
       (ret 256)))
 
-  ; Emits a type atom, mangling it if it refers to a local `struct` or `enum`.
+  ; Returns relative offset of `::` in `src[s..s+l]` when followed by an ASCII uppercase type name (`A..=Z`), or -1.
+  (fn find_qual_type_sep
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (ret i64)
+    (body
+      (let slen (len src))
+      (if (or (lt s 0) (lt l 4) (gt s slen) (gt l (sub slen s))) (then (ret -1)))
+      (if (eq (load_u8 src s) 34) (then (ret -1)))
+      (let_mut i 1)
+      (while
+        (inv (and (ge i 1) (le i l)))
+        (decreases (sub l i))
+        (lt (add i 2) l)
+        (if (and (eq (load_u8 src (add s i)) 58) (eq (load_u8 src (add s (add i 1))) 58))
+          (then
+            (let c (load_u8 src (add s (add i 2))))
+            (if (and (ge c 65) (le c 90)) (then (ret i)))
+            (ret -1)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Writes mangled qualified dependency type `Dep_<src[ns_s..ns_s+ns_l]>__<src[ty_s..ty_s+ty_l]>`.
+  (fn rw_mangled_qual
+    (params (mut out bytes) (mut st buf) (ref src bytes) (val ns_s i64) (val ns_l i64) (val ty_s i64) (val ty_l i64))
+    (eff)
+    (req (ge (len st) 4))
+    (ret unit)
+    (body
+      (let slen (len src))
+      (if (or (lt ns_s 0) (lt ns_l 0) (gt ns_s slen) (gt ns_l (sub slen ns_s))) (then (ret unit)))
+      (do (call rw_lit out st "Dep_"))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i ns_l)))
+        (decreases (sub ns_l i))
+        (lt i ns_l)
+        (let c (load_u8 src (add ns_s i)))
+        (let is_alnum (or (and (ge c 48) (le c 57))
+                          (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122)))))
+        (do (call rw_byte out st (select is_alnum c 95)))
+        (set i (add i 1)))
+      (do (call rw_lit out st "__"))
+      (do (call rw_slice out st src ty_s ty_l))
+      (ret unit)))
+
+  ; Emits a type atom, mangling local `struct`/`enum` types and qualified `ns::Type` references.
   (fn rw_type_node
     (params (ref src bytes) (ref ast buf) (val node_count i64) (val nid i64) (ref ns bytes) (ref types_tbl buf) (val types_cnt i64) (mut out bytes) (mut st buf))
     (eff)
@@ -828,7 +874,11 @@
       (let l (band span 0xFFFF_FFFF))
       (if (call is_local_type src types_tbl types_cnt s l)
         (then (do (call rw_mangled out st ns src s l)))
-        (else (do (call rw_slice out st src s l))))
+        (else
+          (let qsep (call find_qual_type_sep src s l))
+          (if (and (gt qsep 0) (lt (add qsep 2) l))
+            (then (do (call rw_mangled_qual out st src s qsep (add s (add qsep 2)) (sub (sub l qsep) 2))))
+            (else (do (call rw_slice out st src s l))))))
       (ret unit)))
 
   ; Emits any AST node verbatim (used for `(eff ...)` and match patterns).
@@ -1200,8 +1250,8 @@
           (do (call rw_byte out st 41))
           (ret shad_len)))
 
-      ; (scope stmts...)
-      (if (call slice_eq_lit src hs hl "scope")
+      ; (scope stmts...) / (arena_scope stmts...)
+      (if (or (call slice_eq_lit src hs hl "scope") (call slice_eq_lit src hs hl "arena_scope"))
         (then
           (do (call rw_block src ast node_count a1 ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len out st (add depth 1)))
           (do (call rw_byte out st 41))
@@ -1519,8 +1569,8 @@
       (let mod_ns (load ast (add 7 (mul mod_fc 4))))
       (if (or (lt mod_ns 0) (ge mod_ns node_count)) (then (ret (alloc_bytes 0))))
 
-      ; Pass 0: collect local struct/enum names (cap 64) and module consts (cap 512)
-      (let types_tbl (alloc 128))
+      ; Pass 0: collect local struct/enum names (cap 256) and module consts (cap 512)
+      (let types_tbl (alloc 512))
       (let consts_tbl (alloc 2048))
       (let_mut types_cnt 0)
       (let_mut consts_cnt 0)
@@ -1528,7 +1578,7 @@
       (let_mut item first_item)
       (let_mut ig 0)
       (while
-        (inv (and (ge ig 0) (le ig node_count) (ge types_cnt 0) (le types_cnt 64) (ge consts_cnt 0) (le consts_cnt 512)))
+        (inv (and (ge ig 0) (le ig node_count) (ge types_cnt 0) (le types_cnt 256) (ge consts_cnt 0) (le consts_cnt 512)))
         (decreases (sub node_count ig))
         (and (ge item 0) (lt item node_count) (lt ig node_count))
         (let ib (add 4 (mul item 4)))
@@ -1541,7 +1591,7 @@
             (let hl (band hspan 0xFFFF_FFFF))
             (let a1 (load ast (add 7 (mul ifc 4))))
             (if (and (or (call slice_eq_lit src hs hl "struct") (call slice_eq_lit src hs hl "enum"))
-                     (ge a1 0) (lt a1 node_count) (lt types_cnt 64))
+                     (ge a1 0) (lt a1 node_count) (lt types_cnt 256))
               (then
                 (let tspan (load ast (add 5 (mul a1 4))))
                 (store types_tbl (mul types_cnt 2) (shr_u tspan 32))

@@ -72,6 +72,10 @@ pub enum SelfHostDiagCode {
     EEffectInContract,
     /// Duplicate binding, struct/enum, field, or variant declaration (`E0002`).
     EDuplicateDecl,
+    /// Value, outer-struct mutation, or control-flow escapes an `(arena_scope ...)` block (`E0205`).
+    EArenaEscape,
+    /// Compiler fixed table capacity exceeded (`E0003`).
+    ECapacityExceeded,
 }
 
 impl SelfHostDiagCode {
@@ -87,6 +91,8 @@ impl SelfHostDiagCode {
             | Self::EInvalidRet
             | Self::EMissingBody => "E0001",
             Self::EDuplicateDecl => "E0002",
+            Self::EArenaEscape => "E0205",
+            Self::ECapacityExceeded => "E0003",
             Self::EMissingEffect => "E0301",
             Self::EEffectInContract => "E0302",
             Self::EBreakOutsideLoop => "E0110",
@@ -312,6 +318,8 @@ fn decode_diag_code(raw: i64) -> Result<SelfHostDiagCode, RuntimeError> {
         28 => Ok(SelfHostDiagCode::EAliasingConflict),
         29 => Ok(SelfHostDiagCode::EEffectInContract),
         30 => Ok(SelfHostDiagCode::EDuplicateDecl),
+        31 => Ok(SelfHostDiagCode::EArenaEscape),
+        32 => Ok(SelfHostDiagCode::ECapacityExceeded),
         other => Err(RuntimeError::Wasmtime(format!(
             "unknown diagnostic code {other} from ir_checker.wasm"
         ))),
@@ -434,6 +442,21 @@ fn format_diag_message(code: SelfHostDiagCode, detail: i64, source: &str) -> Str
         }
         SelfHostDiagCode::EDuplicateDecl => {
             "duplicate binding, type, field, or variant declaration".to_owned()
+        }
+        SelfHostDiagCode::EArenaEscape => {
+            "cannot escape `(arena_scope ...)` via return, outer loop jump, or mutating outer resources/structs".to_owned()
+        }
+        SelfHostDiagCode::ECapacityExceeded => {
+            let table = match detail {
+                1 => "functions (max 1024)",
+                2 => "parameters (max 4096)",
+                3 => "constants (max 1024)",
+                4 => "structs (max 32)",
+                5 => "enums (max 32)",
+                6 => "locals (max 1024)",
+                _ => "symbol table",
+            };
+            format!("compiler capacity exceeded for {table}")
         }
     }
 }

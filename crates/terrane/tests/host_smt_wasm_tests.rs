@@ -446,4 +446,9 @@ fn self_hosted_cli_wasm_run_bootstrap_check_passes_bit_exact() {
         msg.contains("bootstrap check ok: all 11 passes match embedded seeds bit-for-bit"),
         "unexpected summary: {msg}"
     );
+    assert!(
+        run.arena_bytes_used < 16 * 1024 * 1024,
+        "arena_scope must keep self-hosted bootstrap final arena well under 16 MB, got {} B",
+        run.arena_bytes_used
+    );
 }
