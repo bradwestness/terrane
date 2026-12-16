@@ -2053,7 +2053,7 @@
       (if (and (eq klen 5) (eq kh 207628554371996) (ge a1 0) (lt a1 node_count))
         (then (ret (call emit_match src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))))
 
-      ; (if cond (then ...) [(else ...)])
+      ; (if cond (then ...) (elif cond2 ...)* [(else ...)])
       (if (and (eq klen 2) (eq kh 92357198) (ge a1 0) (lt a1 node_count))
         (then
           (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
@@ -2061,6 +2061,7 @@
           (set pos (call write_u8 out pos 4))
           (set pos (call write_u8 out pos 64))
           (store loc_tbl 2 (add (load loc_tbl 2) 1))
+          (let_mut open_ifs 1)
           (let br1 (load ast (add 7 (mul a1 4))))
           (if (and (ge br1 0) (lt br1 node_count))
             (then
@@ -2069,17 +2070,48 @@
                 (then
                   (let b1_first (load ast (add 7 (mul b1c 4))))
                   (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b1_first out pos))))
-              (let br2 (load ast (add 7 (mul br1 4))))
-              (if (and (ge br2 0) (lt br2 node_count))
-                (then
-                  (let b2c (load ast (add 6 (mul br2 4))))
-                  (if (and (ge b2c 0) (lt b2c node_count))
-                    (then
-                      (set pos (call write_u8 out pos 5))
-                      (let b2_first (load ast (add 7 (mul b2c 4))))
-                      (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b2_first out pos))))))))
-          (store loc_tbl 2 (sub (load loc_tbl 2) 1))
-          (ret (call write_u8 out pos 11))))
+              (let_mut cur_br (load ast (add 7 (mul br1 4))))
+              (let_mut bg 0)
+              (while
+                (inv (and (ge pos 0) (le pos (len out)) (ge open_ifs 1) (ge bg 0) (le bg node_count)))
+                (decreases (sub node_count bg))
+                (and (ge cur_br 0) (lt cur_br node_count) (lt bg node_count))
+                (let bk (load ast (add 6 (mul cur_br 4))))
+                (if (and (ge bk 0) (lt bk node_count))
+                  (then
+                    (let bk_span (load ast (add 5 (mul bk 4))))
+                    (let bk_len (band bk_span MASK_U32))
+                    (let bk_h (call hash_slice src (shr_u bk_span 32) bk_len))
+                    (if (and (eq bk_len 4) (eq bk_h 1584932999337))
+                      (then
+                        ; (elif cond body...) -> else; cond; if void; body...
+                        (set pos (call write_u8 out pos 5))
+                        (let ec (load ast (add 7 (mul bk 4))))
+                        (if (and (ge ec 0) (lt ec node_count))
+                          (then
+                            (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl ec out pos))
+                            (set pos (call write_u8 out pos 4))
+                            (set pos (call write_u8 out pos 64))
+                            (store loc_tbl 2 (add (load loc_tbl 2) 1))
+                            (set open_ifs (add open_ifs 1))
+                            (let eb (load ast (add 7 (mul ec 4))))
+                            (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl eb out pos)))))
+                      (else
+                        ; (else body...) -> else; body...
+                        (set pos (call write_u8 out pos 5))
+                        (let b2_first (load ast (add 7 (mul bk 4))))
+                        (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl b2_first out pos))
+                        (break)))))
+                (set cur_br (load ast (add 7 (mul cur_br 4))))
+                (set bg (add bg 1)))))
+          (while
+            (inv (and (ge pos 0) (le pos (len out)) (ge open_ifs 0)))
+            (decreases open_ifs)
+            (gt open_ifs 0)
+            (store loc_tbl 2 (sub (load loc_tbl 2) 1))
+            (set pos (call write_u8 out pos 11))
+            (set open_ifs (sub open_ifs 1)))
+          (ret pos)))
 
       ; (while [(inv ...)] cond body...)
       (if (and (eq klen 5) (eq kh 207631514920248) (ge a1 0) (lt a1 node_count))

@@ -2,9 +2,9 @@
 //! topology & FSM verification planners (`plate_linker.wasm`), and resumable algebraic
 //! property evaluation (`orchestrator.wasm`).
 
-use crate::wasm::bootstrap::{BOOTSTRAP_ORCHESTRATOR_WASM, BOOTSTRAP_PLATE_LINKER_WASM};
 use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes, run_wasm_with_raw_bufs};
 use crate::wasm::runtime::RuntimeError;
+use crate::wasm::seed_override::{PASS_ORCHESTRATOR, PASS_PLATE_LINKER, active_seed};
 use crate::wasm::tlv::{
     TlvReader, TlvWriter, call_wasm_bytes, pass_cfg, split_status_frame, u32_len,
 };
@@ -80,7 +80,7 @@ pub enum SelfHostPropStep {
 /// Returns `0` (valid), `1` (invalid identifier), or `2` (reserved keyword).
 pub fn validate_const_name_self_hosted(name: &str) -> Result<i64, RuntimeError> {
     Ok(run_wasm_with_bytes(
-        BOOTSTRAP_PLATE_LINKER_WASM,
+        &active_seed(PASS_PLATE_LINKER),
         "validate_const_name",
         name.as_bytes(),
         &[],
@@ -97,7 +97,7 @@ pub fn parse_case_bullet_self_hosted(
 ) -> Result<Result<(SelfHostCaseTarget, String), String>, RuntimeError> {
     let joined = param_names.join("\n");
     let raw = call_wasm_bytes(
-        BOOTSTRAP_PLATE_LINKER_WASM,
+        &active_seed(PASS_PLATE_LINKER),
         "parse_case_bullet",
         &[],
         &[bullet.as_bytes(), joined.as_bytes()],
@@ -145,7 +145,7 @@ pub fn substitute_sexpr_consts_self_hosted(
     let ctlv = cw.into_vec();
     let stlv = sw.into_vec();
     let raw = call_wasm_bytes(
-        BOOTSTRAP_PLATE_LINKER_WASM,
+        &active_seed(PASS_PLATE_LINKER),
         "substitute_sexpr_consts",
         &[],
         &[expr_src.as_bytes(), &ctlv, &stlv],
@@ -158,7 +158,7 @@ pub fn substitute_sexpr_consts_self_hosted(
 /// Verifies a closed-world Mermaid `flowchart` (`## Topology`) via `plate_linker.wasm::verify_topology_edges`.
 pub fn verify_topology_edges_self_hosted(input: &[u8]) -> Result<Vec<String>, RuntimeError> {
     let raw = call_wasm_bytes(
-        BOOTSTRAP_PLATE_LINKER_WASM,
+        &active_seed(PASS_PLATE_LINKER),
         "verify_topology_edges",
         &[],
         &[input],
@@ -172,7 +172,7 @@ pub fn plan_fsm_verification_self_hosted(
     input: &[u8],
 ) -> Result<Result<SelfHostFsmPlan, Vec<String>>, RuntimeError> {
     let raw = call_wasm_bytes(
-        BOOTSTRAP_PLATE_LINKER_WASM,
+        &active_seed(PASS_PLATE_LINKER),
         "plan_fsm_verification",
         &[],
         &[input],
@@ -347,7 +347,7 @@ pub fn eval_prop_step_self_hosted(
     meta_tlv: &[u8],
 ) -> Result<SelfHostPropStep, RuntimeError> {
     let raw = call_wasm_bytes(
-        BOOTSTRAP_ORCHESTRATOR_WASM,
+        &active_seed(PASS_ORCHESTRATOR),
         "eval_prop_step",
         &[],
         &[expr_src.as_bytes(), env_tlv, cache_tlv, meta_tlv],
@@ -388,7 +388,7 @@ pub fn compare_prop_vals_self_hosted(
     meta_tlv: &[u8],
 ) -> Result<bool, RuntimeError> {
     let res = run_wasm_with_raw_bufs(
-        BOOTSTRAP_ORCHESTRATOR_WASM,
+        &active_seed(PASS_ORCHESTRATOR),
         "compare_prop_vals",
         &[op_code],
         &[

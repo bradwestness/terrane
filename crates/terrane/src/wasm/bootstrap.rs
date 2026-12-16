@@ -12,6 +12,10 @@ use crate::wasm::bridge::{
     run_wasm_with_bytes_i64s_and_bytes, run_wasm_with_raw_bufs,
 };
 use crate::wasm::runtime::{RunConfig, RuntimeError};
+use crate::wasm::seed_override::{
+    PASS_CHECKER, PASS_DOC_EMIT, PASS_EMITTER, PASS_LEXER, PASS_ORCHESTRATOR, PASS_PARSER,
+    PASS_PLATE_LINKER, PASS_SPEC_PARSER, PASS_VCGEN, active_seed,
+};
 use crate::wasm::self_host_check::{SelfHostCheckOutput, check_module_with_wasm};
 use crate::wasm::self_host_emit::emit_module_with_wasm;
 use crate::wasm::self_host_link::{
@@ -103,7 +107,7 @@ pub enum ParseModuleError {
 
 /// Parses raw S-expression trees using Terrane's embedded `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
 pub fn parse_sexprs(source: &str) -> Result<Result<ParseRunOutput, SExprError>, RuntimeError> {
-    parse_sexprs_with_wasm(BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, source)
+    parse_sexprs_with_wasm(&active_seed(PASS_LEXER), &active_seed(PASS_PARSER), source)
 }
 
 /// Parses a complete Terrane `(module ...)` using `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
@@ -122,13 +126,13 @@ pub fn parse_function(source: &str) -> Result<Function, ParseModuleError> {
 pub fn parse_markdown_spec_self_hosted(
     source: &str,
 ) -> Result<Result<SelfHostSpecOutput, SelfHostSpecError>, RuntimeError> {
-    parse_markdown_spec_with_wasm(BOOTSTRAP_SPEC_PARSER_WASM, source)
+    parse_markdown_spec_with_wasm(&active_seed(PASS_SPEC_PARSER), source)
 }
 
 /// Emits a `.wit` package + world string using embedded `orchestrator.wasm::emit_wit`.
 pub fn emit_wit_self_hosted(spec_src: &[u8], spec_buf: &[i64]) -> Result<String, RuntimeError> {
     let run = run_wasm_with_bytes_and_i64s(
-        BOOTSTRAP_ORCHESTRATOR_WASM,
+        &active_seed(PASS_ORCHESTRATOR),
         "emit_wit",
         spec_src,
         spec_buf,
@@ -164,7 +168,7 @@ pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
 /// S-expression via embedded `orchestrator.wasm::lower_inline_expr`.
 pub fn lower_inline_expr_self_hosted(input: &str) -> Result<Result<String, String>, RuntimeError> {
     let run = run_wasm_with_bytes(
-        BOOTSTRAP_ORCHESTRATOR_WASM,
+        &active_seed(PASS_ORCHESTRATOR),
         "lower_inline_expr",
         input.as_bytes(),
         &[],
@@ -192,7 +196,7 @@ pub fn lower_inline_expr_self_hosted(input: &str) -> Result<Result<String, Strin
 /// Emits the static `style.css` stylesheet for `terrane doc` via embedded `doc_emit.wasm`.
 pub fn emit_doc_css_self_hosted() -> Result<String, RuntimeError> {
     let run = run_wasm_with_raw_bufs(
-        BOOTSTRAP_DOC_EMIT_WASM,
+        &active_seed(PASS_DOC_EMIT),
         "emit_doc_css",
         &[],
         &[],
@@ -209,7 +213,7 @@ pub fn emit_doc_css_self_hosted() -> Result<String, RuntimeError> {
 /// Renders the `terrane doc` `index.html` page from a TLV payload via embedded `doc_emit.wasm`.
 pub fn render_doc_index_self_hosted(tlv: &[u8]) -> Result<String, RuntimeError> {
     let run = run_wasm_with_bytes(
-        BOOTSTRAP_DOC_EMIT_WASM,
+        &active_seed(PASS_DOC_EMIT),
         "render_index_html",
         tlv,
         &[],
@@ -225,7 +229,7 @@ pub fn render_doc_index_self_hosted(tlv: &[u8]) -> Result<String, RuntimeError> 
 /// Parses a `.trn.md` spec into the raw flat 6-word `spec_parser.wasm` buffer.
 pub fn parse_markdown_spec_raw_self_hosted(input: &str) -> Result<Vec<i64>, RuntimeError> {
     run_wasm_with_bytes(
-        BOOTSTRAP_SPEC_PARSER_WASM,
+        &active_seed(PASS_SPEC_PARSER),
         "parse_spec_md",
         input.as_bytes(),
         &[],
@@ -248,7 +252,7 @@ pub fn render_doc_module_from_spec_self_hosted(
     meta_tlv: &[u8],
 ) -> Result<String, RuntimeError> {
     let run = run_wasm_with_bytes_i64s_and_bytes(
-        BOOTSTRAP_DOC_EMIT_WASM,
+        &active_seed(PASS_DOC_EMIT),
         "render_module_from_spec",
         spec_src,
         spec_buf,
@@ -280,7 +284,7 @@ pub fn check_module_caps_self_hosted(
     cap_flags: i64,
     module_eff_mask: u16,
 ) -> Result<u16, RuntimeError> {
-    check_module_caps_with_wasm(BOOTSTRAP_PLATE_LINKER_WASM, cap_flags, module_eff_mask)
+    check_module_caps_with_wasm(&active_seed(PASS_PLATE_LINKER), cap_flags, module_eff_mask)
 }
 
 /// Applies ancestor policy header onto child header using embedded `plate_linker.wasm`.
@@ -288,7 +292,7 @@ pub fn apply_policy_ceiling_self_hosted(
     policy_hdr: &[i64],
     child_hdr: &[i64],
 ) -> Result<SelfHostPolicyResult, RuntimeError> {
-    apply_policy_ceiling_with_wasm(BOOTSTRAP_PLATE_LINKER_WASM, policy_hdr, child_hdr)
+    apply_policy_ceiling_with_wasm(&active_seed(PASS_PLATE_LINKER), policy_hdr, child_hdr)
 }
 
 /// Detects whether a Plate include graph has a cycle using embedded `plate_linker.wasm`.
@@ -296,7 +300,7 @@ pub fn detect_plate_cycle_self_hosted(
     node_count: usize,
     edges: &[(usize, usize)],
 ) -> Result<bool, RuntimeError> {
-    detect_plate_cycle_with_wasm(BOOTSTRAP_PLATE_LINKER_WASM, node_count, edges)
+    detect_plate_cycle_with_wasm(&active_seed(PASS_PLATE_LINKER), node_count, edges)
 }
 
 /// Runs capability-attenuated call-graph tree-shaking using embedded `plate_linker.wasm`.
@@ -307,7 +311,7 @@ pub fn tree_shake_graph_self_hosted(
     edges: &[(usize, usize, Option<u16>)],
 ) -> Result<SelfHostTreeShakeOutput, RuntimeError> {
     tree_shake_graph_with_wasm(
-        BOOTSTRAP_PLATE_LINKER_WASM,
+        &active_seed(PASS_PLATE_LINKER),
         fn_count,
         local_count,
         fn_effs,
@@ -320,9 +324,9 @@ pub fn collect_module_callees_self_hosted(
     source: &str,
 ) -> Result<Vec<(String, String)>, RuntimeError> {
     collect_module_callees_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_PLATE_LINKER_WASM,
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
+        &active_seed(PASS_PLATE_LINKER),
         source,
     )
 }
@@ -330,9 +334,9 @@ pub fn collect_module_callees_self_hosted(
 /// Rewrites a dependency `.trn` module under namespace `ns` using embedded `plate_linker.wasm`.
 pub fn rewrite_dep_module_self_hosted(source: &str, ns: &str) -> Result<String, RuntimeError> {
     rewrite_dep_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_PLATE_LINKER_WASM,
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
+        &active_seed(PASS_PLATE_LINKER),
         source,
         ns,
     )
@@ -342,23 +346,23 @@ pub fn rewrite_dep_module_self_hosted(source: &str, ns: &str) -> Result<String, 
 #[must_use]
 pub fn bootstrap_pipeline() -> SelfHostPipeline {
     SelfHostPipeline {
-        lexer_wasm: BOOTSTRAP_LEXER_WASM.to_vec(),
-        parser_wasm: BOOTSTRAP_PARSER_WASM.to_vec(),
-        checker_wasm: BOOTSTRAP_CHECKER_WASM.to_vec(),
-        vcgen_wasm: BOOTSTRAP_VCGEN_WASM.to_vec(),
-        emitter_wasm: BOOTSTRAP_EMITTER_WASM.to_vec(),
-        spec_parser_wasm: BOOTSTRAP_SPEC_PARSER_WASM.to_vec(),
-        plate_linker_wasm: BOOTSTRAP_PLATE_LINKER_WASM.to_vec(),
-        orchestrator_wasm: BOOTSTRAP_ORCHESTRATOR_WASM.to_vec(),
+        lexer_wasm: active_seed(PASS_LEXER).into_owned(),
+        parser_wasm: active_seed(PASS_PARSER).into_owned(),
+        checker_wasm: active_seed(PASS_CHECKER).into_owned(),
+        vcgen_wasm: active_seed(PASS_VCGEN).into_owned(),
+        emitter_wasm: active_seed(PASS_EMITTER).into_owned(),
+        spec_parser_wasm: active_seed(PASS_SPEC_PARSER).into_owned(),
+        plate_linker_wasm: active_seed(PASS_PLATE_LINKER).into_owned(),
+        orchestrator_wasm: active_seed(PASS_ORCHESTRATOR).into_owned(),
     }
 }
 
 /// Runs the embedded self-hosted 3-pass checker (`sexpr_lexer` → `sexpr_parser` → `ir_checker`).
 pub fn check_source_self_hosted(source: &str) -> Result<SelfHostCheckOutput, RuntimeError> {
     check_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_CHECKER_WASM,
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
+        &active_seed(PASS_CHECKER),
         source,
     )
 }
@@ -372,9 +376,9 @@ pub fn check_module_self_hosted(module: &Module) -> Result<SelfHostCheckOutput, 
 /// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` using the embedded `smt_vcgen.wasm` (default `Int` mode).
 pub fn generate_vcs_for_source(source: &str) -> Result<SelfHostVcOutput, RuntimeError> {
     generate_vcs_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_VCGEN_WASM,
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
+        &active_seed(PASS_VCGEN),
         source,
     )
 }
@@ -385,9 +389,9 @@ pub fn generate_vcs_for_source_mode(
     mode: SmtMode,
 ) -> Result<SelfHostVcOutput, RuntimeError> {
     generate_vcs_with_wasm_mode(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_VCGEN_WASM,
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
+        &active_seed(PASS_VCGEN),
         source,
         mode,
     )
@@ -425,9 +429,9 @@ pub fn emit_wasm_with_exports(
 ) -> Result<Vec<u8>, EmitError> {
     let source = format_module(module);
     let emitted = emit_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_EMITTER_WASM,
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
+        &active_seed(PASS_EMITTER),
         &source,
     )?;
     match public_exports {
@@ -466,7 +470,7 @@ fn filter_wasm_func_exports(
     let allow_len = u32::try_from(allow_buf.len())
         .map_err(|_| EmitError::ValidationFailed("allowlist exceeds u32 length".to_owned()))?;
     let run = run_wasm_with_raw_bufs(
-        BOOTSTRAP_PLATE_LINKER_WASM,
+        &active_seed(PASS_PLATE_LINKER),
         "filter_wasm_exports",
         &[],
         &[(wasm, wasm_len), (&allow_buf, allow_len)],

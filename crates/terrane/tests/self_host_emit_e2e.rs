@@ -5,11 +5,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+use terrane::spec::{
+    VerifyConfig, parse_spec, resolve_linked_trn_source, verify_module_against_spec,
+};
 use terrane::wasm::{
-    OutputKind, RunConfig, check_module_caps_with_wasm, check_module_with_wasm,
-    emit_module_with_wasm, emit_wasm, lex_with_wasm, parse_markdown_spec_with_wasm, parse_module,
-    parse_sexprs_with_wasm, precompile_aot, run_wasm, run_wasm_with_bytes,
+    BOOTSTRAP_PASSES, OutputKind, RunConfig, check_module_caps_with_wasm, check_module_with_wasm,
+    check_source_self_hosted, emit_module_with_wasm, emit_wasm, lex_with_wasm,
+    parse_markdown_spec_with_wasm, parse_module, parse_sexprs_with_wasm, precompile_aot, run_wasm,
+    run_wasm_with_bytes, with_bootstrap_override,
 };
 
 fn repo_file(rel: &str) -> PathBuf {
@@ -314,7 +317,12 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     ];
     let sources: Vec<(&str, String)> = passes
         .iter()
-        .map(|&(name, rel)| (name, fs::read_to_string(repo_file(rel)).expect(name)))
+        .map(|&(name, rel)| {
+            (
+                name,
+                resolve_linked_trn_source(&repo_file(rel)).expect(name),
+            )
+        })
         .collect();
     let (s1_lexer, s1_parser, _s1_checker, s1_emitter) = load_stage1_pipeline();
 
@@ -392,10 +400,10 @@ fn checked_in_bootstrap_seeds_self_compile_to_bit_exact_fixed_point() {
         })
         .collect();
 
-    // Zero Stage-0 Rust: use the checked-in bootstrap seeds to compile all 10 compiler passes
+    // Zero Stage-0 Rust: use the checked-in bootstrap seeds to compile all 11 compiler passes
     // and assert bit-exact identity against every checked-in seed.
     for (idx, (name, rel)) in passes.iter().enumerate() {
-        let src = fs::read_to_string(repo_file(rel)).expect(name);
+        let src = resolve_linked_trn_source(&repo_file(rel)).expect(name);
         let chk = check_module_with_wasm(&seeds[0], &seeds[1], &seeds[2], &src)
             .unwrap_or_else(|e| panic!("bootstrap check error on '{name}': {e}"));
         assert!(
@@ -552,4 +560,43 @@ fn runtime_export_req_guards_and_checked_alloc_trap_host_violations() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn resolve_linked_trn_source_links_std_compiler_pass_and_override_restores_seeds() {
+    // 1. `doc_emit.trn` links `std/core/cursor` automatically via sibling `doc_emit.trn.md`.
+    let linked_doc = resolve_linked_trn_source(&repo_file("plates/compiler/.trn/doc_emit.trn"))
+        .expect("link doc_emit");
+    assert!(
+        linked_doc.contains("(fn std/core/cursor::read_u32_le"),
+        "expected tree-shaken std/core/cursor::read_u32_le in linked doc_emit"
+    );
+    assert!(
+        linked_doc.contains("(fn std/core/cursor::trim_start"),
+        "expected tree-shaken std/core/cursor::trim_start in linked doc_emit"
+    );
+    assert!(
+        !linked_doc.contains("(fn std/core/cursor::read_u16_le"),
+        "unused std/core/cursor::read_u16_le must be tree-shaken out"
+    );
+
+    // Unlinked pass returns its raw source verbatim.
+    let raw_lex =
+        fs::read_to_string(repo_file("plates/compiler/.trn/sexpr_lexer.trn")).expect("read lexer");
+    let resolved_lex =
+        resolve_linked_trn_source(&repo_file("plates/compiler/.trn/sexpr_lexer.trn"))
+            .expect("resolve lexer");
+    assert_eq!(resolved_lex, raw_lex);
+
+    // 2. `with_bootstrap_override` routes self-hosted calls through the override and restores on exit.
+    let trivial = "(module ok (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))";
+    let mut bad_seeds: Vec<Vec<u8>> = BOOTSTRAP_PASSES.iter().map(|(_, b)| b.to_vec()).collect();
+    bad_seeds[2] = vec![0x00, 0x61, 0x73, 0x6d]; // truncated invalid checker seed
+    let err_inside = with_bootstrap_override(&bad_seeds, || check_source_self_hosted(trivial));
+    assert!(
+        err_inside.is_err(),
+        "override with invalid checker seed must fail inside scope"
+    );
+    let ok_after = check_source_self_hosted(trivial).expect("default seeds restored after scope");
+    assert!(ok_after.ok);
 }

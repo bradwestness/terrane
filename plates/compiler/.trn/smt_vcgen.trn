@@ -2247,20 +2247,24 @@
                   (set mg (add mg 1)))))
             (if (and (eq klen 2) (eq kh 92357198) (ge a1 0) (lt a1 node_count))
               (then
-                (let br1 (load ast (add 7 (mul a1 4))))
-                (if (and (ge br1 0) (lt br1 node_count))
-                  (then
-                    (let b1c (load ast (add 6 (mul br1 4))))
-                    (if (and (ge b1c 0) (lt b1c node_count))
-                      (then
-                        (let _r1 (call havoc_mutated_vars src ast node_count st pool (load ast (add 7 (mul b1c 4)))))))
-                    (let br2 (load ast (add 7 (mul br1 4))))
-                    (if (and (ge br2 0) (lt br2 node_count))
-                      (then
-                        (let b2c (load ast (add 6 (mul br2 4))))
-                        (if (and (ge b2c 0) (lt b2c node_count))
-                          (then
-                            (let _r2 (call havoc_mutated_vars src ast node_count st pool (load ast (add 7 (mul b2c 4)))))))))))))
+                (let_mut br (load ast (add 7 (mul a1 4))))
+                (let_mut bg 0)
+                (while
+                  (inv (and (ge bg 0) (le bg node_count)))
+                  (decreases (sub node_count bg))
+                  (and (ge br 0) (lt br node_count) (lt bg node_count))
+                  (let bc (load ast (add 6 (mul br 4))))
+                  (if (and (ge bc 0) (lt bc node_count))
+                    (then
+                      (let bspan (load ast (add 5 (mul bc 4))))
+                      (let blen (band bspan MASK_U32))
+                      (let bh (call hash_slice src (shr_u bspan 32) blen))
+                      (let_mut bfirst (load ast (add 7 (mul bc 4))))
+                      (if (and (eq blen 4) (eq bh 1584932999337) (ge bfirst 0) (lt bfirst node_count))
+                        (then (set bfirst (load ast (add 7 (mul bfirst 4))))))
+                      (let _r1 (call havoc_mutated_vars src ast node_count st pool bfirst))))
+                  (set br (load ast (add 7 (mul br 4))))
+                  (set bg (add bg 1)))))
             ; (match scrutinee (case pat body...) ...)
             (if (and (eq klen 5) (eq kh 207628554371996) (ge a1 0) (lt a1 node_count))
               (then
@@ -2376,22 +2380,25 @@
                   (set mg (add mg 1)))))
             (if (and (eq klen 2) (eq kh 92357198) (ge a1 0) (lt a1 node_count))
               (then
-                (let br1 (load ast (add 7 (mul a1 4))))
-                (if (and (ge br1 0) (lt br1 node_count))
-                  (then
-                    (let b1c (load ast (add 6 (mul br1 4))))
-                    (if (and (ge b1c 0) (lt b1c node_count))
-                      (then
-                        (if (eq (call body_has_break src ast node_count (load ast (add 7 (mul b1c 4)))) 1)
-                          (then (ret 1)))))
-                    (let br2 (load ast (add 7 (mul br1 4))))
-                    (if (and (ge br2 0) (lt br2 node_count))
-                      (then
-                        (let b2c (load ast (add 6 (mul br2 4))))
-                        (if (and (ge b2c 0) (lt b2c node_count))
-                          (then
-                            (if (eq (call body_has_break src ast node_count (load ast (add 7 (mul b2c 4)))) 1)
-                              (then (ret 1)))))))))))))
+                (let_mut br (load ast (add 7 (mul a1 4))))
+                (let_mut bg 0)
+                (while
+                  (inv (and (ge bg 0) (le bg node_count)))
+                  (decreases (sub node_count bg))
+                  (and (ge br 0) (lt br node_count) (lt bg node_count))
+                  (let bc (load ast (add 6 (mul br 4))))
+                  (if (and (ge bc 0) (lt bc node_count))
+                    (then
+                      (let bspan (load ast (add 5 (mul bc 4))))
+                      (let blen (band bspan MASK_U32))
+                      (let bh (call hash_slice src (shr_u bspan 32) blen))
+                      (let_mut bfirst (load ast (add 7 (mul bc 4))))
+                      (if (and (eq blen 4) (eq bh 1584932999337) (ge bfirst 0) (lt bfirst node_count))
+                        (then (set bfirst (load ast (add 7 (mul bfirst 4))))))
+                      (if (eq (call body_has_break src ast node_count bfirst) 1)
+                        (then (ret 1)))))
+                  (set br (load ast (add 7 (mul br 4))))
+                  (set bg (add bg 1)))))))
         (set cur sn)
         (set g (add g 1)))
       (ret 0)))
@@ -2495,9 +2502,9 @@
         (set g (add g 1)))
       (ret 0)))
 
-  ; Walks an `(if cond (then ...) [(else ...)])` with branch-local assumption guards and phi merges.
-  (fn walk_if
-    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val cond_id i64) (val span_meta i64))
+  ; Walks one arm of an `(if cond (then ...) (elif cond2 ...)* [(else ...)])` chain recursively.
+  (fn walk_if_chain
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val cond_id i64) (val then_first i64) (val next_br i64) (val span_meta i64))
     (eff alloc)
     (req (and
       (ge node_count 0)
@@ -2510,22 +2517,6 @@
       (if (or (lt cond_id 0) (ge cond_id node_count)) (then (ret 0)))
       (let c_h (call encode_expr src ast node_count fn_tbl fn_count st pool out cond_id span_meta 1))
       (let not_c (call pool_sexpr1 st pool "not" c_h))
-
-      ; Locate then/else branch statement heads
-      (let_mut then_first -1)
-      (let_mut else_first -1)
-      (let br1 (load ast (add 7 (mul cond_id 4))))
-      (if (and (ge br1 0) (lt br1 node_count))
-        (then
-          (let b1c (load ast (add 6 (mul br1 4))))
-          (if (and (ge b1c 0) (lt b1c node_count))
-            (then (set then_first (load ast (add 7 (mul b1c 4))))))
-          (let br2 (load ast (add 7 (mul br1 4))))
-          (if (and (ge br2 0) (lt br2 node_count))
-            (then
-              (let b2c (load ast (add 6 (mul br2 4))))
-              (if (and (ge b2c 0) (lt b2c node_count))
-                (then (set else_first (load ast (add 7 (mul b2c 4))))))))))
 
       ; Snapshot base env + asm count
       (let_mut saved_env_n (load st 8))
@@ -2608,7 +2599,25 @@
         (store st (add 4674 (mul i 3)) (load base_fld i))
         (set i (add i 1)))
       (let _ac2 (call asm_push st not_c))
-      (let else_ret (call walk_block src ast node_count fn_tbl fn_count st pool out else_first))
+      (let_mut else_ret 0)
+      (if (and (ge next_br 0) (lt next_br node_count))
+        (then
+          (let b2c (load ast (add 6 (mul next_br 4))))
+          (if (and (ge b2c 0) (lt b2c node_count))
+            (then
+              (let b2span (load ast (add 5 (mul b2c 4))))
+              (let b2len (band b2span MASK_U32))
+              (let b2h (call hash_slice src (shr_u b2span 32) b2len))
+              (if (and (eq b2len 4) (eq b2h 1584932999337))
+                (then
+                  (let ec (load ast (add 7 (mul b2c 4))))
+                  (if (and (ge ec 0) (lt ec node_count))
+                    (then
+                      (let eb (load ast (add 7 (mul ec 4))))
+                      (let en (load ast (add 7 (mul next_br 4))))
+                      (set else_ret (call walk_if_chain src ast node_count fn_tbl fn_count st pool out ec eb en span_meta)))))
+                (else
+                  (set else_ret (call walk_block src ast node_count fn_tbl fn_count st pool out (load ast (add 7 (mul b2c 4)))))))))))
 
       ; Join (then_ret, else_ret)
       (if (and (eq then_ret 1) (eq else_ret 1)) (then (ret 1)))
@@ -3299,9 +3308,19 @@
             (set cg (add cg 1)))
           (ret 1)))
 
-      ; (if cond (then ...) [(else ...)])
-      (if (and (eq klen 2) (eq kh 92357198))
-        (then (ret (call walk_if src ast node_count fn_tbl fn_count st pool out a1 sm))))
+      ; (if cond (then ...) (elif cond2 ...)* [(else ...)])
+      (if (and (eq klen 2) (eq kh 92357198) (ge a1 0) (lt a1 node_count))
+        (then
+          (let br1 (load ast (add 7 (mul a1 4))))
+          (let_mut then_first -1)
+          (let_mut next_br -1)
+          (if (and (ge br1 0) (lt br1 node_count))
+            (then
+              (let b1c (load ast (add 6 (mul br1 4))))
+              (if (and (ge b1c 0) (lt b1c node_count))
+                (then (set then_first (load ast (add 7 (mul b1c 4))))))
+              (set next_br (load ast (add 7 (mul br1 4))))))
+          (ret (call walk_if_chain src ast node_count fn_tbl fn_count st pool out a1 then_first next_br sm))))
 
       ; (match scrutinee (case pat body...) ...)
       (if (and (eq klen 5) (eq kh 207628554371996))

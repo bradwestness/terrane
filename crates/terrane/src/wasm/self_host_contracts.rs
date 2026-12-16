@@ -1,11 +1,9 @@
 //! Host bridge for `spec_verify.wasm` extremal boundary synthesis and spec-authoritative
 //! contract overlay (`synthesize_extremal_corners`, `overlay_spec_contracts`).
 
-use crate::wasm::bootstrap::{
-    BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_SPEC_VERIFY_WASM,
-};
 use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes_i64s_and_bytes, run_wasm_with_raw_bufs};
 use crate::wasm::runtime::RuntimeError;
+use crate::wasm::seed_override::{PASS_LEXER, PASS_PARSER, PASS_SPEC_VERIFY, active_seed};
 use crate::wasm::self_host_parse::lex_and_parse_raw;
 use crate::wasm::tlv::{TlvReader, TlvWriter, pass_cfg, u32_len};
 
@@ -26,8 +24,8 @@ pub fn synthesize_extremal_corners_self_hosted(
     }
     let params_tlv = pw.into_vec();
     let ast = lex_and_parse_raw(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
         req_sexpr,
         &pass_cfg(),
     )?
@@ -38,7 +36,7 @@ pub fn synthesize_extremal_corners_self_hosted(
     }
     let ast_bytes = aw.into_vec();
     let raw = run_wasm_with_raw_bufs(
-        BOOTSTRAP_SPEC_VERIFY_WASM,
+        &active_seed(PASS_SPEC_VERIFY),
         "synthesize_extremal_corners",
         &[],
         &[
@@ -85,14 +83,14 @@ pub fn overlay_spec_contracts_self_hosted(
     exports_tlv: &[u8],
 ) -> Result<Result<String, Vec<String>>, RuntimeError> {
     let ast = lex_and_parse_raw(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
         mod_src,
         &pass_cfg(),
     )?
     .ast_words;
     let raw = run_wasm_with_bytes_i64s_and_bytes(
-        BOOTSTRAP_SPEC_VERIFY_WASM,
+        &active_seed(PASS_SPEC_VERIFY),
         "overlay_spec_contracts",
         mod_src.as_bytes(),
         &ast,

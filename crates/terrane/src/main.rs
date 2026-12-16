@@ -8,12 +8,13 @@
 mod cli;
 
 use anyhow::{Result, bail};
+use cli::bootstrap_cmd::cmd_bootstrap;
 use cli::cli_bridge::{CliOutcome, Command, parse_cli_argv};
 use cli::mcp;
 use cli::plate_cmd::{cmd_build_plate, cmd_emit_linked, cmd_plate, cmd_run_linked, cmd_run_plate};
 use cli::self_host_cmd::{
-    cmd_bootstrap, cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse,
-    cmd_prove_self_hosted, cmd_run_self_hosted, cmd_verify_self_hosted,
+    cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse, cmd_prove_self_hosted,
+    cmd_run_self_hosted, cmd_verify_self_hosted,
 };
 use cli::spec_cmd::{
     cmd_doc, cmd_graph, cmd_verify, cmd_wit, default_plates_root, parse_i64_args,

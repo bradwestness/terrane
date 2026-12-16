@@ -1,8 +1,8 @@
 //! Host bridge for `spec_verify.wasm` property & fuzzing passes
 //! (`parse_property_heading`, `split_property_bullet`, `generate_fuzz_batch`).
 
-use crate::wasm::bootstrap::BOOTSTRAP_SPEC_VERIFY_WASM;
 use crate::wasm::runtime::RuntimeError;
+use crate::wasm::seed_override::{PASS_SPEC_VERIFY, active_seed};
 use crate::wasm::tlv::{TlvReader, TlvWriter, call_wasm_bytes, split_status_frame};
 use crate::wasm::typed_val::TypedVal;
 use serde::{Deserialize, Serialize};
@@ -124,7 +124,7 @@ pub fn parse_property_heading_self_hosted(
     w.push_int_consts(int_consts);
     let consts_tlv = w.into_vec();
     let raw = call_wasm_bytes(
-        BOOTSTRAP_SPEC_VERIFY_WASM,
+        &active_seed(PASS_SPEC_VERIFY),
         "parse_property_heading",
         &[],
         &[heading.as_bytes(), &consts_tlv],
@@ -155,7 +155,7 @@ pub fn split_property_bullet_self_hosted(
     bullet: &str,
 ) -> Result<Result<SelfHostBulletSplit, String>, RuntimeError> {
     let raw = call_wasm_bytes(
-        BOOTSTRAP_SPEC_VERIFY_WASM,
+        &active_seed(PASS_SPEC_VERIFY),
         "split_property_bullet",
         &[],
         &[bullet.as_bytes()],
@@ -241,7 +241,7 @@ pub fn generate_fuzz_batch_self_hosted(
     let vars_tlv = encode_fuzz_gens(gens);
     let seed_i64 = i64::from_ne_bytes(base_seed.to_ne_bytes());
     let raw = call_wasm_bytes(
-        BOOTSTRAP_SPEC_VERIFY_WASM,
+        &active_seed(PASS_SPEC_VERIFY),
         "generate_fuzz_batch",
         &[],
         &[&vars_tlv],

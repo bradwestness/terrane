@@ -102,25 +102,21 @@
         (let ch (load_u8 src i))
         (if (eq ch CH_AMP)
           (then (do (call w_lit out wr "&amp;")))
+          (elif (eq ch CH_LT)
+            (do (call w_lit out wr "&lt;")))
+          (elif (eq ch CH_GT)
+            (do (call w_lit out wr "&gt;")))
+          (elif (eq ch CH_DQUOTE)
+            (do (call w_lit out wr "&quot;")))
+          (elif (eq ch CH_SQUOTE)
+            (do (call w_lit out wr "&#39;")))
           (else
-            (if (eq ch CH_LT)
-              (then (do (call w_lit out wr "&lt;")))
-              (else
-                (if (eq ch CH_GT)
-                  (then (do (call w_lit out wr "&gt;")))
-                  (else
-                    (if (eq ch CH_DQUOTE)
-                      (then (do (call w_lit out wr "&quot;")))
-                      (else
-                        (if (eq ch CH_SQUOTE)
-                          (then (do (call w_lit out wr "&#39;")))
-                          (else
-                            (let p (load wr 0))
-                            (if (and (ge p 0) (lt p (len out)))
-                              (then
-                                (store_u8 out p ch)
-                                (store wr 0 (add p 1)))
-                              (else (store wr 1 1)))))))))))))
+            (let p (load wr 0))
+            (if (and (ge p 0) (lt p (len out)))
+              (then
+                (store_u8 out p ch)
+                (store wr 0 (add p 1)))
+              (else (store wr 1 1)))))
         (set i (add i 1)))
       (ret unit)))
 
@@ -147,20 +143,6 @@
         (then (copy_bytes res 0 out 0 used)))
       (ret res)))
 
-  ; Reads a little-endian unsigned 32-bit integer at `src[off..off+4]`.
-  (fn read_u32_le
-    (params (ref src bytes) (val off i64))
-    (eff)
-    (req (and (ge off 0) (le (add off 4) (len src))))
-    (ens (ge result 0))
-    (ret i64)
-    (body
-      (let b0 (load_u8 src off))
-      (let b1 (load_u8 src (add off 1)))
-      (let b2 (load_u8 src (add off 2)))
-      (let b3 (load_u8 src (add off 3)))
-      (ret (add b0 (add (mul b1 256) (add (mul b2 65536) (mul b3 16777216)))))))
-
   ; Parses `argc` length-prefixed TLV fields starting at `tlv[pos..]` into `fbuf[0..8]`.
   ; Returns the next byte offset after the record, or `-1` on truncation/invalid argc.
   (fn read_tlv_fields
@@ -186,7 +168,8 @@
         (decreases (sub argc fi))
         (lt fi argc)
         (if (gt (add cur 4) n) (then (ret -1)))
-        (let flen (call read_u32_le tlv cur))
+        (let flen (call std/core/cursor::read_u32_le tlv cur))
+        (if (lt flen 0) (then (ret -1)))
         (let fs (add cur 4))
         (if (gt flen (sub n fs)) (then (ret -1)))
         (let fe (add fs flen))
@@ -243,16 +226,13 @@
       (let k (call field_first tlv fbuf 0))
       (if (eq k 112)
         (then (do (call w_lit out wr "<span class=\"pill pill-pure\">")))
-        (else
-          (if (eq k 99)
-            (then (do (call w_lit out wr "<span class=\"pill pill-cap\">")))
-            (else
-              (if (eq k 108)
-                (then (do (call w_lit out wr "<span class=\"pill pill-limit\">")))
-                (else
-                  (if (eq k 111)
-                    (then (do (call w_lit out wr "<span class=\"pill pill-policy\">")))
-                    (else (do (call w_lit out wr "<span class=\"pill\">"))))))))))
+        (elif (eq k 99)
+          (do (call w_lit out wr "<span class=\"pill pill-cap\">")))
+        (elif (eq k 108)
+          (do (call w_lit out wr "<span class=\"pill pill-limit\">")))
+        (elif (eq k 111)
+          (do (call w_lit out wr "<span class=\"pill pill-policy\">")))
+        (else (do (call w_lit out wr "<span class=\"pill\">"))))
       (do (call w_field out wr tlv fbuf 1))
       (do (call w_lit out wr "</span>"))
       (ret unit)))
@@ -310,29 +290,21 @@
           (then
             (copy_bytes out pos "&amp;" 0 5)
             (set pos (add pos 5)))
+          (elif (eq ch CH_LT)
+            (copy_bytes out pos "&lt;" 0 4)
+            (set pos (add pos 4)))
+          (elif (eq ch CH_GT)
+            (copy_bytes out pos "&gt;" 0 4)
+            (set pos (add pos 4)))
+          (elif (eq ch CH_DQUOTE)
+            (copy_bytes out pos "&quot;" 0 6)
+            (set pos (add pos 6)))
+          (elif (eq ch CH_SQUOTE)
+            (copy_bytes out pos "&#39;" 0 5)
+            (set pos (add pos 5)))
           (else
-            (if (eq ch CH_LT)
-              (then
-                (copy_bytes out pos "&lt;" 0 4)
-                (set pos (add pos 4)))
-              (else
-                (if (eq ch CH_GT)
-                  (then
-                    (copy_bytes out pos "&gt;" 0 4)
-                    (set pos (add pos 4)))
-                  (else
-                    (if (eq ch CH_DQUOTE)
-                      (then
-                        (copy_bytes out pos "&quot;" 0 6)
-                        (set pos (add pos 6)))
-                      (else
-                        (if (eq ch CH_SQUOTE)
-                          (then
-                            (copy_bytes out pos "&#39;" 0 5)
-                            (set pos (add pos 5)))
-                          (else
-                            (store_u8 out pos ch)
-                            (set pos (add pos 1))))))))))))
+            (store_u8 out pos ch)
+            (set pos (add pos 1))))
         (set i (add i 1)))
       (ret (call trim_bytes out pos))))
 
@@ -569,18 +541,7 @@
     (body
       (if (or (lt s1 0) (or (gt s1 e1) (gt e1 (len src)))) (then (ret false)))
       (if (or (lt s2 0) (or (gt s2 e2) (gt e2 (len src)))) (then (ret false)))
-      (let n1 (sub e1 s1))
-      (let n2 (sub e2 s2))
-      (if (ne n1 n2) (then (ret false)))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i n1) (eq n1 (sub e1 s1)) (eq n1 (sub e2 s2))))
-        (decreases (sub n1 i))
-        (lt i n1)
-        (if (ne (load_u8 src (add s1 i)) (load_u8 src (add s2 i)))
-          (then (ret false)))
-        (set i (add i 1)))
-      (ret true)))
+      (ret (call std/core/cursor::slices_eq src s1 (sub e1 s1) src s2 (sub e2 s2)))))
 
   ; Emits one capability pill if bit `bit_val` is set in `mask`.
   (fn emit_eff_pill_bit
@@ -718,29 +679,15 @@
       (do (call w_lit out wr "</p>"))
       (ret unit)))
 
-  ; Trims ASCII spaces/tabs and optional matching outer backticks from `src[s..e]`, storing `(a, b)` in `span`.
+  ; Trims ASCII whitespace and optional matching outer backticks from `src[s..e]`, storing `(a, b)` in `span`.
   (fn trim_ticks_span
     (params (ref src bytes) (val s i64) (val e i64) (mut span buf))
     (eff)
     (req (and (ge (len span) 2) (ge s 0) (le s e) (le e (len src))))
     (ret unit)
     (body
-      (let_mut a s)
-      (let_mut b e)
-      (while
-        (inv (and (ge a s) (le a b) (le b e)))
-        (decreases (sub b a))
-        (lt a b)
-        (let ch (load_u8 src a))
-        (if (and (ne ch 32) (ne ch 9)) (then (break)))
-        (set a (add a 1)))
-      (while
-        (inv (and (ge a s) (le a b) (le b e)))
-        (decreases (sub b a))
-        (lt a b)
-        (let ch (load_u8 src (sub b 1)))
-        (if (and (ne ch 32) (ne ch 9)) (then (break)))
-        (set b (sub b 1)))
+      (let_mut a (call std/core/cursor::trim_start src s e))
+      (let_mut b (call std/core/cursor::trim_end src a e))
       (if (ge (sub b a) 2)
         (then
           (if (and (eq (load_u8 src a) 96) (eq (load_u8 src (sub b 1)) 96))
