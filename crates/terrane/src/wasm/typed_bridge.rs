@@ -131,6 +131,7 @@ fn build_typed_run_result(
         fs_files: host.fs_state.files.clone(),
         http_requests: host.http_state.requests,
         http_blocked: host.http_state.blocked,
+        http_log: host.http_state.request_log.clone(),
         db_reads: host.db_state.reads,
         db_writes: host.db_state.writes,
         db_blocked: host.db_state.blocked,

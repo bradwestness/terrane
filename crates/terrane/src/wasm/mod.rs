@@ -58,7 +58,9 @@ pub use bridge::{
 };
 pub use db_rt::sanitize_db_key;
 pub use fs_rt::sanitize_vfs_path;
-pub use host_config::{RunConfig, RunResult, RuntimeError, SimHttpResponse, SimNetPeer};
+pub use host_config::{
+    RunConfig, RunResult, RuntimeError, SimHttpRequest, SimHttpResponse, SimNetPeer,
+};
 pub use http_rt::sanitize_http_url;
 pub use net_rt::sanitize_net_addr;
 pub use runtime::{precompile_aot, run_wasm};

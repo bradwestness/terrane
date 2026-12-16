@@ -132,7 +132,10 @@ fn covered_callees(spec: &Spec) -> BTreeSet<String> {
                 set.insert(c.callee.clone());
             }
             Scenario::Stateful(s) => {
-                set.insert(s.callee.clone());
+                set.insert(s.owner.clone());
+                for step in &s.steps {
+                    set.insert(step.callee.clone());
+                }
             }
             Scenario::StateMachine(sm) => {
                 set.insert(sm.callee.clone());

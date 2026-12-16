@@ -777,6 +777,31 @@
       ; Locate plate directory: subdir `<root_prefix>/<cur_name>` or matching root `_plate.trn.md`
       (let sub_dir (call join2 root_prefix cur_name))
       (let sub_listing (call std/fs/file::list_files sub_dir))
+      ; Support single-module Plate targets (`<root_prefix>/<cur_name>.trn.md`), e.g. scoped
+      ; interface dependencies like `payments/gateway`.
+      (let single_sb (call std/alloc/str_buf::str_buf_new 128))
+      (do (call std/alloc/str_buf::str_buf_push_bytes single_sb sub_dir))
+      (do (call std/alloc/str_buf::str_buf_push_bytes single_sb ".trn.md"))
+      (let single_spec (call std/alloc/str_buf::str_buf_finish single_sb))
+      (if (and (eq (len sub_listing) 0) (call std/fs/file::exists single_spec))
+        (then
+          (let merr (call load_one_member root_prefix single_spec mem_meta mem_cnt_buf text_sb))
+          (if (gt (len merr) 0) (then (ret merr)))
+          (if (eq is_top 1)
+            (then
+              (store top_meta 0 0)
+              (store top_meta 1 0)
+              (store top_meta 2 0)
+              (store top_meta 3 0)
+              (let mcnt (load mem_cnt_buf 0))
+              (if (and (gt mcnt 0) (le mcnt MAX_MEMBERS))
+                (then
+                  (let mb (mul (sub mcnt 1) MEM_STRIDE))
+                  (store top_hdr 4 (load mem_meta (add mb 12)))
+                  (store top_hdr 5 (load mem_meta (add mb 13)))
+                  (store top_hdr 6 (load mem_meta (add mb 14)))
+                  (store top_hdr 7 (load mem_meta (add mb 15)))))))
+          (ret (alloc_bytes 0))))
       (let root_manifest (call join2 root_prefix "_plate.trn.md"))
       (let_mut is_root 0)
       (let_mut plate_dir sub_dir)

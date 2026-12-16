@@ -24,6 +24,7 @@
   (const CH_CR i64 13)
   (const CH_SPACE i64 32)
   (const CH_DQUOTE i64 34)
+  (const CH_SQUOTE i64 39)
   (const CH_LPAREN i64 40)
   (const CH_RPAREN i64 41)
   (const CH_COMMA i64 44)
@@ -586,7 +587,7 @@
       (let cell (alloc_bytes (add span 1)))
       (let_mut clen 0)
       (let_mut count 0)
-      (let_mut in_quote false)
+      (let_mut quote_ch 0)
       (let_mut in_btick false)
       (let_mut depth 0)
       (let_mut i a)
@@ -595,7 +596,7 @@
         (decreases (sub b i))
         (lt i b)
         (let c (load_u8 line i))
-        (if in_quote
+        (if (ne quote_ch 0)
           (then
             (store_u8 cell clen c)
             (set clen (add clen 1))
@@ -608,7 +609,7 @@
                     (set clen (add clen 1))
                     (set i (add i 1)))))
               (else
-                (if (eq c CH_DQUOTE) (then (set in_quote false))))))
+                (if (eq c quote_ch) (then (set quote_ch 0))))))
           (else
             (if in_btick
               (then
@@ -634,8 +635,8 @@
                         (set clen 0)
                         (set i (add i 1)))
                       (else
-                        (if (eq c CH_DQUOTE)
-                          (then (set in_quote true))
+                        (if (or (eq c CH_DQUOTE) (eq c CH_SQUOTE))
+                          (then (set quote_ch c))
                           (else
                             (if (eq c CH_BTICK)
                               (then (set in_btick true))
@@ -649,7 +650,7 @@
                         (store_u8 cell clen c)
                         (set clen (add clen 1))
                         (set i (add i 1)))))))))))
-      (if in_quote
+      (if (ne quote_ch 0)
         (then (ret (call make_err "unterminated string literal in table row"))))
       (if in_btick
         (then (ret (call make_err "unterminated backtick span in table row"))))
@@ -679,7 +680,7 @@
       (do (call w_u32_le out wr 0))
       (let_mut seg_s 0)
       (let_mut count 0)
-      (let_mut in_quote false)
+      (let_mut quote_ch 0)
       (let_mut depth 0)
       (let dstack (alloc 64))
       (let_mut i 0)
@@ -688,7 +689,7 @@
         (decreases (sub n i))
         (lt i n)
         (let c (load_u8 src i))
-        (if in_quote
+        (if (ne quote_ch 0)
           (then
             (if (eq c CH_BSLASH)
               (then
@@ -696,7 +697,7 @@
                   (then (set i (add i 2)))
                   (else (set i n))))
               (else
-                (if (eq c CH_DQUOTE) (then (set in_quote false)))
+                (if (eq c quote_ch) (then (set quote_ch 0)))
                 (set i (add i 1)))))
           (else
             (if (and (eq c delim) (eq depth 0))
@@ -708,8 +709,8 @@
                 (set seg_s (add i 1))
                 (set i (add i 1)))
               (else
-                (if (eq c CH_DQUOTE)
-                  (then (set in_quote true))
+                (if (or (eq c CH_DQUOTE) (eq c CH_SQUOTE))
+                  (then (set quote_ch c))
                   (else
                     (if (or (eq c CH_LPAREN) (or (eq c CH_LBRACK) (eq c CH_LBRACE)))
                       (then
@@ -728,7 +729,7 @@
                               (then (ret (call make_err "unbalanced delimiters in value"))))
                             (set depth (sub depth 1))))))))
                 (set i (add i 1)))))))
-      (if in_quote
+      (if (ne quote_ch 0)
         (then (ret (call make_err "unterminated string literal in value"))))
       (if (ne depth 0)
         (then (ret (call make_err "unbalanced delimiters in value"))))
@@ -751,13 +752,13 @@
   ; ============================================================================
 
   (fn decode_byte_string
-    (params (ref src bytes) (val s i64) (val e i64) (mut out bytes) (mut wr buf))
+    (params (ref src bytes) (val s i64) (val e i64) (val quote_ch i64) (mut out bytes) (mut wr buf))
     (eff)
     (req (and (ge s 0) (le s e) (le e (len src)) (ge (len wr) 2)))
     (ret i64)
     (body
       (if (ge s e) (then (ret VERR_STR_UNTERM)))
-      (if (ne (load_u8 src (sub e 1)) CH_DQUOTE) (then (ret VERR_STR_UNTERM)))
+      (if (ne (load_u8 src (sub e 1)) quote_ch) (then (ret VERR_STR_UNTERM)))
       (let inner_end (sub e 1))
       (let_mut i s)
       (while
@@ -789,7 +790,7 @@
                             (do (call w_u8 out wr 0))
                             (set i (add i 2)))
                           (else
-                            (if (or (eq esc CH_BSLASH) (or (eq esc CH_DQUOTE) (eq esc CH_PIPE)))
+                            (if (or (eq esc CH_BSLASH) (or (eq esc CH_DQUOTE) (or (eq esc CH_SQUOTE) (eq esc CH_PIPE))))
                               (then
                                 (do (call w_u8 out wr esc))
                                 (set i (add i 2)))
@@ -804,7 +805,7 @@
                                     (set i (add i 4)))
                                   (else (ret VERR_STR_ESC))))))))))))))
           (else
-            (if (eq c CH_DQUOTE) (then (ret VERR_STR_UNTERM)))
+            (if (eq c quote_ch) (then (ret VERR_STR_UNTERM)))
             (do (call w_u8 out wr c))
             (set i (add i 1)))))
       (if (ne (load wr 1) 0) (then (ret VERR_OVERFLOW)))
@@ -819,7 +820,7 @@
     (ens (or (eq result -1) (and (ge result s) (lt result e))))
     (ret i64)
     (body
-      (let_mut in_quote false)
+      (let_mut quote_ch 0)
       (let_mut depth 0)
       (let_mut i s)
       (while
@@ -827,7 +828,7 @@
         (decreases (sub e i))
         (lt i e)
         (let c (load_u8 src i))
-        (if in_quote
+        (if (ne quote_ch 0)
           (then
             (if (eq c CH_BSLASH)
               (then
@@ -835,12 +836,12 @@
                   (then (set i (add i 2)))
                   (else (set i e))))
               (else
-                (if (eq c CH_DQUOTE) (then (set in_quote false)))
+                (if (eq c quote_ch) (then (set quote_ch 0)))
                 (set i (add i 1)))))
           (else
             (if (and (eq c target) (eq depth 0)) (then (ret i)))
-            (if (eq c CH_DQUOTE)
-              (then (set in_quote true))
+            (if (or (eq c CH_DQUOTE) (eq c CH_SQUOTE))
+              (then (set quote_ch c))
               (else
                 (if (or (eq c CH_LPAREN) (or (eq c CH_LBRACK) (eq c CH_LBRACE)))
                   (then (set depth (add depth 1)))
@@ -860,7 +861,7 @@
     (ens (or (eq result -1) (and (ge result s) (le result e))))
     (ret i64)
     (body
-      (let_mut in_quote false)
+      (let_mut quote_ch 0)
       (let_mut depth 0)
       (let_mut i s)
       (while
@@ -868,7 +869,7 @@
         (decreases (sub e i))
         (lt i e)
         (let c (load_u8 src i))
-        (if in_quote
+        (if (ne quote_ch 0)
           (then
             (if (eq c CH_BSLASH)
               (then
@@ -876,12 +877,12 @@
                   (then (set i (add i 2)))
                   (else (set i e))))
               (else
-                (if (eq c CH_DQUOTE) (then (set in_quote false)))
+                (if (eq c quote_ch) (then (set quote_ch 0)))
                 (set i (add i 1)))))
           (else
             (if (and (eq c CH_COMMA) (eq depth 0)) (then (ret i)))
-            (if (eq c CH_DQUOTE)
-              (then (set in_quote true))
+            (if (or (eq c CH_DQUOTE) (eq c CH_SQUOTE))
+              (then (set quote_ch c))
               (else
                 (if (or (eq c CH_LPAREN) (or (eq c CH_LBRACK) (eq c CH_LBRACE)))
                   (then
@@ -897,7 +898,7 @@
                         (if (ne top c) (then (ret -1)))
                         (set depth (sub depth 1))))))))
             (set i (add i 1)))))
-      (if (or in_quote (ne depth 0)) (then (ret -1)))
+      (if (or (ne quote_ch 0) (ne depth 0)) (then (ret -1)))
       (ret e)))
 
   (fn parse_buf_items
@@ -983,7 +984,7 @@
           (let len_pos (load wr 0))
           (do (call w_u32_le out wr 0))
           (let path_s (load wr 0))
-          (let serr (call decode_byte_string src (add fa 1) fb out wr))
+          (let serr (call decode_byte_string src (add fa 1) fb CH_DQUOTE out wr))
           (if (ne serr VERR_NONE) (then (ret serr)))
           (let path_e (load wr 0))
           (if (or (lt path_s 0) (gt path_s path_e) (gt path_e (len out)))
@@ -992,7 +993,7 @@
           (if (not (call is_safe_rel_path out path_s path_e)) (then (ret VERR_FILE_PATH)))
           (do (call patch_u32_le out len_pos (sub path_e path_s)))
           (ret VERR_NONE)))
-      ; 2. b"..." or "..." byte/string literal
+      ; 2. b"...", "...", or '...' byte/string literal
       (if (le (add a 2) b)
         (then
           (if (and (eq (load_u8 src a) CH_b) (eq (load_u8 src (add a 1)) CH_DQUOTE))
@@ -1002,18 +1003,19 @@
               (let len_pos (load wr 0))
               (do (call w_u32_le out wr 0))
               (let data_s (load wr 0))
-              (let serr (call decode_byte_string src (add a 2) b out wr))
+              (let serr (call decode_byte_string src (add a 2) b CH_DQUOTE out wr))
               (if (ne serr VERR_NONE) (then (ret serr)))
               (do (call patch_u32_le out len_pos (sub (load wr 0) data_s)))
               (ret VERR_NONE)))))
-      (if (eq (load_u8 src a) CH_DQUOTE)
+      (if (or (eq (load_u8 src a) CH_DQUOTE) (eq (load_u8 src a) CH_SQUOTE))
         (then
+          (let qch (load_u8 src a))
           (do (call w_u8 out wr TAG_BYTES))
           (do (call w_u8 out wr 0))
           (let len_pos (load wr 0))
           (do (call w_u32_le out wr 0))
           (let data_s (load wr 0))
-          (let serr (call decode_byte_string src (add a 1) b out wr))
+          (let serr (call decode_byte_string src (add a 1) b qch out wr))
           (if (ne serr VERR_NONE) (then (ret serr)))
           (do (call patch_u32_le out len_pos (sub (load wr 0) data_s)))
           (ret VERR_NONE)))

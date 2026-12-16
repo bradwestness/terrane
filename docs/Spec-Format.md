@@ -74,7 +74,7 @@ Inline Markdown example tables directly under `### \`fn(...)\`` support quote- a
 | :--- | :--- | :--- |
 | `int` / `i32` / `i64` | Decimal or `0x`/`-0x` hex (with `_`/`,` separators) | `42`, `-10`, `0xFFFF_FFFF` |
 | `bool` | Boolean literal | `true`, `false` |
-| `bytes` | UTF-8 string (`"..."`) or raw bytes (`b"..."`) with `\n`, `\r`, `\t`, `\0`, `\"`, `\|`, `\xNN` | `"Hello, Terrane!\n"`, `"a|b"`, `b"\xFF\xFE"` |
+| `bytes` | UTF-8 string (`"..."` or `'...'` single-quoted with unescaped `"`) or raw bytes (`b"..."`) with `\n`, `\r`, `\t`, `\0`, `\"`, `\'`, `\|`, `\xNN` | `"Hello!\n"`, `'{"id":"ord-1"}'`, `b"\xFF\xFE"` |
 | `buf` | Bracketed `i64` array | `[]`, `[10, 20, 0x0A]` |
 | `enum` (unit or payload) | Variant name or `Variant(args...)` | `Pending`, `Applied(Authorized)`, `Ok(7)`, `Err(2)` |
 | `struct` | Named or anonymous record | `Point { x: 1, y: 2 }`, `{ x: 0, y: 0 }` |
@@ -225,18 +225,23 @@ For capability-confined modules interacting with deterministic `SimDb`, `SimFs`,
 ```markdown
 ### `pay_order(id: bytes) -> bytes`
 
-#### Scenario: charges gateway and marks order paid
-- Given `db["order:ord-1"] = "{\"id\":\"ord-1\",\"cents\":2500,\"paid\":false}"`
+#### Scenario: full create, pay, double-pay conflict, and delete lifecycle
+- Given `db["order:ord-1"] is absent`
+- When `create_order('{"id":"ord-1","cents":2500}')`
+- Then `status == 201`
 - When `pay_order("ord-1")`
 - Then `status == 200`
-- Then `returns contains "\"paid\":true"`
-- Then `db["order:ord-1"] == "{\"id\":\"ord-1\",\"cents\":2500,\"paid\":true}"`
+- Then `returns contains '"paid":true'`
+- Then `db["order:ord-1"] == '{"id":"ord-1","cents":2500,"paid":true}'`
+- When `pay_order("ord-1")`
+- Then `status == 409`
 ```
 
 Supported clauses (per [VerifiedMark Core Level 2](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + [WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)):
 - **Setup (`- Given ...`):** `db["k"] = "bytes"`, `db["k"] is absent`, `fs["path"] = "bytes"`, `http METHOD "url" -> <status> "body"`, `seed = N`.
-- **Invocation (`- When ...`):** `<fn>(args...)` (exactly one per scenario, matching the enclosing export).
-- **Assertions (`- Then ...`):** `returns == <val>`, `returns contains "bytes"`, `status == <u16>` (HTTP response envelope shorthand), `stdout == "text"`, `db["k"] == "bytes"`, `db["k"] is absent`, `fs["path"] == "bytes"`, `fs["path"] is absent`.
+- **Invocation (`- When ...`):** `<fn>(args...)` (one or more sequential steps per scenario, sharing a single persistent `SimDb`/`SimFs`/`SimHttp` state and invoking any export of the module).
+- **Assertions (`- Then ...`):** `returns == <val>`, `returns contains "bytes"`, `status == <u16>` (HTTP response envelope shorthand), `stdout == "text"`, `db["k"] == "bytes"`, `db["k"] is absent`, `fs["path"] == "bytes"`, `fs["path"] is absent`, `http METHOD "url" was called`, `http METHOD "url" was called with "body"`, `http METHOD "url" was not called`.
+- **Single-quoted strings (`'...'`):** UTF-8 literals where `"` requires no escaping, keeping inline JSON and HTML payloads readable.
 
 ## Spec-Only Interfaces (`## Interface`) & Compile-Time DI (`## Bindings`)
 

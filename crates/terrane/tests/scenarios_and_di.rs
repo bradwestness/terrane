@@ -367,3 +367,145 @@ fn orders_api_http_server_uses_bound_payment_gateway() {
     assert_eq!(g2.status, 200);
     assert!(String::from_utf8_lossy(&g2.body).contains("\"paid\":false"));
 }
+
+#[test]
+fn multi_step_scenarios_verify_sim_http_request_log_and_single_quoted_json() {
+    let spec_src = r#"# demo/webhook_service
+
+## Permissions
+- Only: `alloc, db, http`
+
+## Behavior
+
+### `dispatch_order(payload: bytes) -> bool`
+
+Posts `payload` to the billing webhook once and caches `db["sent"] = "yes"`; skips duplicate sends.
+
+#### Scenario: sends webhook once with single-quoted JSON and skips second call
+- Given `http POST "https://hooks.test/charge" -> 200 '{"ok":true}'`
+- Given `http GET "https://hooks.test/unused" -> 200 "no"`
+- Given `db["sent"] is absent`
+- When `dispatch_order('{"id":"ord-7","cents":500}')`
+- Then `returns == true`
+- Then `db["sent"] == "yes"`
+- Then `http POST "https://hooks.test/charge" was called`
+- Then `http POST "https://hooks.test/charge" was called with '{"id":"ord-7","cents":500}'`
+- Then `http GET "https://hooks.test/unused" was not called`
+- When `dispatch_order('{"id":"ord-7","cents":500}')`
+- Then `returns == false`
+"#;
+
+    let mod_src = r#"(module demo/webhook_service
+  (fn dispatch_order
+    (params (ref payload bytes))
+    (eff alloc db http)
+    (ret bool)
+    (body
+      (if (host db.has "sent") (then (ret false)))
+      (let _resp (host http.post "https://hooks.test/charge" payload))
+      (do (host db.put "sent" "yes"))
+      (ret true))))
+"#;
+
+    let spec = parse_spec(spec_src).expect("parse spec");
+    let module = parse_module(mod_src).expect("parse module");
+    let rep = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(rep.passed, "expected pass, got: {:?}", rep.failures);
+    assert_eq!(rep.scenarios_passed, 1);
+
+    // Negative check: mismatched HTTP body fails cleanly at stage "scenario".
+    let bad_body = spec_src.replace(
+        r#"was called with '{"id":"ord-7","cents":500}'"#,
+        r#"was called with '{"id":"wrong"}'"#,
+    );
+    let bad_rep = verify_module_against_spec(
+        &parse_spec(&bad_body).expect("parse bad_body"),
+        &module,
+        &VerifyConfig::default(),
+    );
+    assert!(!bad_rep.passed);
+    assert!(
+        bad_rep
+            .failures
+            .iter()
+            .any(|f| f.stage == "scenario" && f.message.contains("to be called with")),
+        "expected HTTP body mismatch, got: {:?}",
+        bad_rep.failures
+    );
+
+    // Negative check: `was not called` fails when the endpoint WAS called.
+    let bad_not_called = spec_src.replace(
+        r#"Then `http POST "https://hooks.test/charge" was called`"#,
+        r#"Then `http POST "https://hooks.test/charge" was not called`"#,
+    );
+    let bad_nc_rep = verify_module_against_spec(
+        &parse_spec(&bad_not_called).expect("parse bad_not_called"),
+        &module,
+        &VerifyConfig::default(),
+    );
+    assert!(!bad_nc_rep.passed);
+    assert!(
+        bad_nc_rep
+            .failures
+            .iter()
+            .any(|f| f.stage == "scenario" && f.message.contains("not to be called")),
+        "expected HTTP not-called failure, got: {:?}",
+        bad_nc_rep.failures
+    );
+}
+
+#[test]
+fn single_module_scoped_dependency_isolates_sibling_modules() {
+    let plates_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plates");
+    let cfg = VerifyConfig {
+        plate_search_roots: vec![plates_root],
+        ..VerifyConfig::default()
+    };
+
+    // Spec depends ONLY on single-module interface `payments/gateway` (not directory `payments`),
+    // bound to `payments/stub_gateway`.
+    let spec_src = r"# demo/scoped_dep
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `payments/gateway` (allow: `alloc`)
+
+## Bindings
+- `payments/gateway` = `payments/stub_gateway`
+
+## Behavior
+
+### `run_charge(cents: int) -> bool`
+
+| cents | returns |
+| --- | --- |
+| 500 | true |
+| 0 | false |
+";
+    let ok_mod = parse_module(
+        "(module demo/scoped_dep\n  (fn run_charge (params (val cents i64)) (eff alloc) (ret bool) (body (ret (call payments/gateway::charge_order \"ord-1\" cents)))))\n",
+    )
+    .expect("parse ok_mod");
+    let spec = parse_spec(spec_src).expect("parse scoped spec");
+    let ok_rep = verify_module_against_spec(&spec, &ok_mod, &cfg);
+    assert!(
+        ok_rep.passed,
+        "scoped interface dep failed: {:?}",
+        ok_rep.failures
+    );
+
+    // Attempting to bypass the interface and call sibling `payments/stub_gateway` directly fails!
+    let bypass_mod = parse_module(
+        "(module demo/scoped_dep\n  (fn run_charge (params (val cents i64)) (eff alloc) (ret bool) (body (ret (call payments/stub_gateway::charge_order \"ord-1\" cents)))))\n",
+    )
+    .expect("parse bypass_mod");
+    let bad_rep = verify_module_against_spec(&spec, &bypass_mod, &cfg);
+    assert!(!bad_rep.passed, "expected sibling bypass to be rejected");
+    assert!(
+        bad_rep.failures.iter().any(|f| f.stage == "dependencies"),
+        "expected dependencies stage failure, got: {:?}",
+        bad_rep.failures
+    );
+}

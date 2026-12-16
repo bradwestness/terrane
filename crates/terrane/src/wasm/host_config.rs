@@ -35,6 +35,17 @@ pub enum RuntimeError {
     },
 }
 
+/// Recorded outbound virtual HTTP request dispatched via `SimHttp` (`Effect::Http`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimHttpRequest {
+    /// Uppercase HTTP method (`GET`, `POST`, etc.).
+    pub method: String,
+    /// Sanitized request URL.
+    pub url: String,
+    /// Raw request body bytes (empty for `GET`).
+    pub body: Vec<u8>,
+}
+
 /// Deterministic mock HTTP response configured for `SimHttp` (`Effect::Http`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimHttpResponse {

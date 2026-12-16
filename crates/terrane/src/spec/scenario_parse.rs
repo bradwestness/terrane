@@ -1,7 +1,9 @@
-//! Parser for stateful host fixture scenarios (`#### Scenario:`) with `Given` / `When` / `Then`.
+//! Parser for stateful host fixture scenarios (`#### Scenario:`) supporting single- and
+//! multi-step `Given` / `When` / `Then` chains over `SimDb`, `SimFs`, and `SimHttp`.
 
 use crate::spec::ast::{
-    CaseValue, ExportSpec, ScenarioAssert, ScenarioSetup, SpecParseError, StatefulScenario,
+    CaseValue, ExportSpec, ScenarioAssert, ScenarioSetup, ScenarioStep, SpecParseError,
+    StatefulScenario,
 };
 use crate::spec::markdown_helpers::{md_err, parse_u64_num};
 use crate::spec::markdown_values::{
@@ -16,8 +18,7 @@ pub(crate) struct StatefulScenarioBuilder {
     label: Option<String>,
     start_line: usize,
     givens: Vec<ScenarioSetup>,
-    when_args: Option<Vec<CaseValue>>,
-    assertions: Vec<ScenarioAssert>,
+    steps: Vec<ScenarioStep>,
 }
 
 impl StatefulScenarioBuilder {
@@ -26,8 +27,7 @@ impl StatefulScenarioBuilder {
             label,
             start_line,
             givens: Vec::new(),
-            when_args: None,
-            assertions: Vec::new(),
+            steps: Vec::new(),
         }
     }
 
@@ -35,30 +35,42 @@ impl StatefulScenarioBuilder {
         &mut self,
         bullet: &str,
         line_no: usize,
-        exp: &ExportSpec,
+        exports: &[ExportSpec],
+        _owner_idx: usize,
         consts: &BTreeMap<String, TypedVal>,
     ) -> Result<(), SpecParseError> {
         let trimmed = bullet.trim();
         if let Some(rest) = strip_kw(trimmed, "Given") {
+            if !self.steps.is_empty() {
+                return Err(md_err(
+                    line_no,
+                    "'- Given' bullets must appear before the first '- When' step in '#### Scenario:'",
+                ));
+            }
             let clause = unwrap_backticks(rest);
             self.givens
                 .push(parse_given_clause(clause, line_no, consts)?);
             return Ok(());
         }
         if let Some(rest) = strip_kw(trimmed, "When") {
-            if self.when_args.is_some() {
-                return Err(md_err(
-                    line_no,
-                    "duplicate '- When' bullet in '#### Scenario:' (expected exactly one)",
-                ));
-            }
             let clause = unwrap_backticks(rest);
-            self.when_args = Some(parse_when_clause(clause, line_no, exp, consts)?);
+            let (callee, args) = parse_when_clause(clause, line_no, exports, consts)?;
+            self.steps.push(ScenarioStep {
+                callee,
+                args,
+                assertions: Vec::new(),
+            });
             return Ok(());
         }
         if let Some(rest) = strip_kw(trimmed, "Then") {
+            let Some(step) = self.steps.last_mut() else {
+                return Err(md_err(
+                    line_no,
+                    "'- Then' assertion must follow a '- When' step in '#### Scenario:'",
+                ));
+            };
             let clause = unwrap_backticks(rest);
-            self.assertions
+            step.assertions
                 .push(parse_then_clause(clause, line_no, consts)?);
             return Ok(());
         }
@@ -71,24 +83,23 @@ impl StatefulScenarioBuilder {
     }
 
     pub(crate) fn finish(self, exp: &ExportSpec) -> Result<StatefulScenario, SpecParseError> {
-        let Some(args) = self.when_args else {
+        if self.steps.is_empty() {
             return Err(md_err(
                 self.start_line,
-                "'#### Scenario:' requires a '- When `<fn>(...)`' bullet",
+                "'#### Scenario:' requires at least one '- When `<fn>(...)`' bullet",
             ));
-        };
-        if self.assertions.is_empty() {
+        }
+        if !self.steps.iter().any(|s| !s.assertions.is_empty()) {
             return Err(md_err(
                 self.start_line,
                 "'#### Scenario:' requires at least one '- Then ...' assertion",
             ));
         }
         Ok(StatefulScenario {
-            callee: exp.name.clone(),
+            owner: exp.name.clone(),
             label: self.label,
             givens: self.givens,
-            args,
-            assertions: self.assertions,
+            steps: self.steps,
         })
     }
 }
@@ -135,7 +146,7 @@ fn parse_string_val(
     String::from_utf8(bytes).map_err(|_| md_err(line_no, format!("{ctx} must be valid UTF-8")))
 }
 
-/// Parses `prefix["<key>"]<tail>` and returns `(key, tail.trim())`.
+/// Parses `prefix["<key>"]<tail>` or `prefix['<key>']<tail>` and returns `(key, tail.trim())`.
 fn parse_indexed_target<'a>(
     s: &'a str,
     prefix: &str,
@@ -145,20 +156,20 @@ fn parse_indexed_target<'a>(
     let Some(after_open) = s.strip_prefix(prefix).and_then(|r| r.strip_prefix('[')) else {
         return Ok(None);
     };
-    let mut in_str = false;
+    let mut quote_ch: u8 = 0;
     let mut esc = false;
     let mut close_idx = None;
     for (idx, b) in after_open.bytes().enumerate() {
-        if in_str {
+        if quote_ch != 0 {
             if esc {
                 esc = false;
             } else if b == b'\\' {
                 esc = true;
-            } else if b == b'"' {
-                in_str = false;
+            } else if b == quote_ch {
+                quote_ch = 0;
             }
-        } else if b == b'"' {
-            in_str = true;
+        } else if b == b'"' || b == b'\'' {
+            quote_ch = b;
         } else if b == b']' {
             close_idx = Some(idx);
             break;
@@ -246,20 +257,7 @@ fn parse_http_mock(
             "invalid Given http mock; expected 'http METHOD \"url\" -> <status> \"<body>\"'",
         ));
     };
-    let Some((method_raw, url_raw)) = lhs.trim().split_once(char::is_whitespace) else {
-        return Err(md_err(
-            line_no,
-            "invalid Given http mock; expected 'METHOD \"url\"'",
-        ));
-    };
-    let method = method_raw.trim().to_ascii_uppercase();
-    if !matches!(method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
-        return Err(md_err(
-            line_no,
-            format!("unsupported HTTP method '{method}' in Given http mock"),
-        ));
-    }
-    let url = parse_string_val(url_raw.trim(), line_no, consts, "Given http URL")?;
+    let (method, url) = parse_http_method_url(lhs.trim(), line_no, consts, "Given http mock")?;
     let rhs = rhs.trim();
     let (status_raw, body_raw) = match rhs.split_once(char::is_whitespace) {
         Some((s, b)) => (s.trim(), b.trim()),
@@ -273,6 +271,29 @@ fn parse_http_mock(
         status,
         body,
     })
+}
+
+fn parse_http_method_url(
+    raw: &str,
+    line_no: usize,
+    consts: &BTreeMap<String, TypedVal>,
+    ctx: &str,
+) -> Result<(String, String), SpecParseError> {
+    let Some((method_raw, url_raw)) = raw.split_once(char::is_whitespace) else {
+        return Err(md_err(
+            line_no,
+            format!("invalid {ctx}; expected 'METHOD \"url\"'"),
+        ));
+    };
+    let method = method_raw.trim().to_ascii_uppercase();
+    if !matches!(method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+        return Err(md_err(
+            line_no,
+            format!("unsupported HTTP method '{method}' in {ctx}"),
+        ));
+    }
+    let url = parse_string_val(url_raw.trim(), line_no, consts, &format!("{ctx} URL"))?;
+    Ok((method, url))
 }
 
 fn parse_status_code(raw: &str, line_no: usize) -> Result<u16, SpecParseError> {
@@ -291,16 +312,13 @@ fn parse_status_code(raw: &str, line_no: usize) -> Result<u16, SpecParseError> {
 fn parse_when_clause(
     clause: &str,
     line_no: usize,
-    exp: &ExportSpec,
+    exports: &[ExportSpec],
     consts: &BTreeMap<String, TypedVal>,
-) -> Result<Vec<CaseValue>, SpecParseError> {
+) -> Result<(String, Vec<CaseValue>), SpecParseError> {
     let Some(open) = clause.find('(') else {
         return Err(md_err(
             line_no,
-            format!(
-                "invalid When clause '{clause}'; expected '{}(...)'",
-                exp.name
-            ),
+            format!("invalid When clause '{clause}'; expected '<fn>(...)'"),
         ));
     };
     if !clause.ends_with(')') {
@@ -310,15 +328,12 @@ fn parse_when_clause(
         ));
     }
     let callee = clause[..open].trim();
-    if callee != exp.name {
+    let Some(exp) = exports.iter().find(|e| e.name == callee) else {
         return Err(md_err(
             line_no,
-            format!(
-                "When clause invokes '{callee}', but enclosing export is '{}'",
-                exp.name
-            ),
+            format!("When clause invokes unknown export '{callee}'"),
         ));
-    }
+    };
     let inner = clause[open + 1..clause.len() - 1].trim();
     let mut args = Vec::new();
     if !inner.is_empty() {
@@ -337,7 +352,7 @@ fn parse_when_clause(
             ),
         ));
     }
-    Ok(args)
+    Ok((exp.name.clone(), args))
 }
 
 fn parse_then_clause(
@@ -375,6 +390,12 @@ fn parse_then_clause(
             ),
         ));
     }
+    if let Some(rest) = clause
+        .strip_prefix("http")
+        .filter(|r| r.starts_with(char::is_whitespace))
+    {
+        return parse_then_http(rest.trim(), line_no, consts);
+    }
     if let Some(val_raw) = clause
         .strip_prefix("status")
         .and_then(|r| r.trim_start().strip_prefix("=="))
@@ -411,7 +432,33 @@ fn parse_then_clause(
     Err(md_err(
         line_no,
         format!(
-            "invalid Then assertion '{clause}'; expected returns == ..., returns contains ..., status == N, stdout == ..., db[...] == .../is absent, or fs[...] == .../is absent"
+            "invalid Then assertion '{clause}'; expected returns ==/contains, status == N, stdout ==, db[...], fs[...], or http METHOD \"url\" was called/was called with .../was not called"
+        ),
+    ))
+}
+
+fn parse_then_http(
+    rest: &str,
+    line_no: usize,
+    consts: &BTreeMap<String, TypedVal>,
+) -> Result<ScenarioAssert, SpecParseError> {
+    if let Some((lhs, body_raw)) = rest.split_once(" was called with ") {
+        let (method, url) = parse_http_method_url(lhs.trim(), line_no, consts, "Then http")?;
+        let body = parse_bytes_val(body_raw.trim(), line_no, consts, "Then http request body")?;
+        return Ok(ScenarioAssert::HttpCalledWith { method, url, body });
+    }
+    if let Some(lhs) = rest.strip_suffix(" was called") {
+        let (method, url) = parse_http_method_url(lhs.trim(), line_no, consts, "Then http")?;
+        return Ok(ScenarioAssert::HttpCalled { method, url });
+    }
+    if let Some(lhs) = rest.strip_suffix(" was not called") {
+        let (method, url) = parse_http_method_url(lhs.trim(), line_no, consts, "Then http")?;
+        return Ok(ScenarioAssert::HttpNotCalled { method, url });
+    }
+    Err(md_err(
+        line_no,
+        format!(
+            "invalid Then http assertion 'http {rest}'; expected 'http METHOD \"url\" was called', 'was called with \"...\"', or 'was not called'"
         ),
     ))
 }
