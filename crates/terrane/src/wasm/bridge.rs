@@ -315,7 +315,7 @@ pub(crate) fn instantiate_cached(
         m
     } else {
         let compiled = Module::new(&rt.engine, wasm_bytes)
-            .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+            .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
         let mut guard = cache_map
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -328,7 +328,7 @@ pub(crate) fn instantiate_cached(
     let mut store = Store::new(&rt.engine, VirtualHost::new(run_cfg));
     store
         .set_fuel(run_cfg.fuel_limit)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
     let instance = if let Some(mask) = run_cfg.allowed_effects_mask {
         verify_module_imports(&module, mask)?;
         build_host_linker_for_mask(&rt.engine, Some(mask))?
@@ -417,7 +417,7 @@ pub(crate) fn run_wasm_with_raw_bufs(
 
     let mut results = vec![Val::I64(0); ty.results().len()];
     func.call(&mut store, &wasm_args, &mut results)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
 
     let return_i64 = match results.first() {
         Some(Val::I64(v)) => *v,
@@ -433,7 +433,7 @@ pub(crate) fn run_wasm_with_raw_bufs(
 
     let fuel_remaining = store
         .get_fuel()
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
     let arena_bytes_used = heap_global
         .get(&mut store)
         .i32()

@@ -177,4 +177,14 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/plate/resolver::resolve_plate plate_name)))))
+      (ret (call cli/plate/resolver::resolve_plate plate_name))))
+
+  ; Exported self-hosted capability-attenuated cross-plate dependency linker & tree-shaker.
+  (fn link_module
+    (params (ref req_tlv bytes))
+    (eff alloc fs)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/plate/linker::link_module req_tlv)))))

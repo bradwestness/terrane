@@ -9,6 +9,7 @@ mod bridge_mem;
 pub mod chan_rt;
 pub mod db_rt;
 pub mod fs_rt;
+mod guest_mem;
 mod host_config;
 pub mod http_rt;
 pub mod net_rt;

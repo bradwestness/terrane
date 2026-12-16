@@ -156,6 +156,10 @@ pub struct RunConfig {
     /// confinement (`None` uses the deterministic in-memory `SimFs` map).
     #[serde(default)]
     pub fs_host_root: Option<PathBuf>,
+    /// Optional named multi-root host directory mounts (`prefix -> host_dir`) under strict
+    /// path & symlink confinement (e.g. `r0 -> /path/a`, `r1 -> /path/b`).
+    #[serde(default)]
+    pub fs_host_mounts: BTreeMap<String, PathBuf>,
     /// Deterministic mock HTTP routes keyed by `"GET https://..."`, `"POST https://..."`, or `"https://..."`.
     #[serde(default)]
     pub http_routes: BTreeMap<String, SimHttpResponse>,
@@ -226,6 +230,7 @@ impl Default for RunConfig {
             fs_read_only: false,
             fs_max_file_bytes: default_max_payload_bytes(),
             fs_host_root: None,
+            fs_host_mounts: BTreeMap::new(),
             http_routes: BTreeMap::new(),
             http_allowed_hosts: BTreeSet::new(),
             http_read_only: false,
