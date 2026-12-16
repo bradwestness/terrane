@@ -244,4 +244,24 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/bootstrap/driver::run_bootstrap check_only bootstrap_cli has_r0 out_label)))))
+      (ret (call cli/bootstrap/driver::run_bootstrap check_only bootstrap_cli has_r0 out_label))))
+
+  ; Exported self-hosted 8-pass verification pipeline orchestrator.
+  (fn run_verify_pipeline
+    (params (ref req_tlv bytes))
+    (eff alloc fs smt wasm)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/driver::run_verify_pipeline req_tlv))))
+
+  ; Exported unified self-hosted check / overlay / prove / emit orchestrator.
+  (fn run_compile_verify
+    (params (ref req_tlv bytes))
+    (eff alloc fs smt wasm)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/driver::run_compile_verify req_tlv)))))

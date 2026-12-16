@@ -1,18 +1,25 @@
 //! Full-stack spec verifier: capabilities + signatures + Z3 contracts + Wasm/fuel/arena budgets + scenarios.
+//!
+//! Stages 1, 3, 4, and 5 (static check, invariant expansion, contract overlay, Z3 proof gate,
+//! and export-filtered Wasm emission) execute in a single self-hosted `cli.wasm::run_compile_verify`
+//! invocation, leaving Stage-0 Rust with only capability checks and typed scenario/fuzz execution.
 
 use crate::ir::{Module, format_module};
-use crate::smt::{ObligationStatus, Z3Config, prove_smt_bundle_subset};
+use crate::smt::{ObligationStatus, ProofReport, Z3Config};
 use crate::spec::ast::Spec;
 use crate::spec::budget_stress::run_extremal_budget_stress;
 use crate::spec::linker::resolve_and_link;
 use crate::spec::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::spec::scenarios::run_all_scenarios;
-use crate::spec::verify_contracts::{check_contracted_source, expand_and_overlay_spec_contracts};
+use crate::spec::verify_contracts::{
+    encode_exports_tlv, encode_invariants_tlv, hydrate_expanded_requires,
+};
 use crate::wasm::{
-    SmtMode, check_module_caps_self_hosted, check_source_self_hosted, emit_wasm_with_exports,
-    format_source_snippet, generate_vcs_for_source_mode,
+    CompileVerifyOutcome, CompileVerifyRequest, SelfHostCheckOutput, SmtMode,
+    check_module_caps_self_hosted, format_source_snippet, run_compile_verify_self_hosted,
 };
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -87,8 +94,6 @@ pub fn verify_module_against_spec(
     module: &Module,
     cfg: &VerifyConfig,
 ) -> VerifyReport {
-    let mut failures = Vec::new();
-
     // 0. Resolve & tree-shake any declared `## Dependencies` plates with capability attenuation.
     let (effective_module, proof_targets) = if spec.deps.is_empty() {
         (module.clone(), None)
@@ -99,59 +104,78 @@ pub fn verify_module_against_spec(
         }
     };
 
-    // 1. Static type / ownership / effect check.
+    let mut cap_failures = Vec::new();
+    check_capabilities(spec, &effective_module, &mut cap_failures);
+
+    // 1–5. Single self-hosted `cli.wasm::run_compile_verify` pass:
+    //      static check + invariant expansion + contract overlay + Z3 proof + Wasm emission.
     let formatted_src = format_module(&effective_module);
-    let check_ok = run_static_check(&formatted_src, &mut failures);
-
-    // 2. Capability boundary gate.
-    check_capabilities(spec, &effective_module, &mut failures);
-
-    // Short-circuit before contract overlay & Z3 proofs when static checking fails,
-    // avoiding slow and noisy secondary solver errors on ill-typed IR.
-    if !check_ok {
-        return failed_report(spec, module, failures);
-    }
-
-    // 3. Expand module-level `## Invariants` and overlay spec-authoritative contracts.
-    let Some((expanded_spec, contracted_src)) =
-        expand_and_overlay_spec_contracts(spec, &formatted_src, &mut failures)
-    else {
-        return failed_report(spec, module, failures);
-    };
-    if contracted_src != formatted_src && !check_contracted_source(&contracted_src, &mut failures) {
-        return failed_report(spec, module, failures);
-    }
-
-    // 4. Z3 SMT proof verification (modular over local functions when linked against verified plates).
+    let invs_tlv = (!spec.invariants.is_empty()).then(|| encode_invariants_tlv(spec));
+    let exports_tlv = encode_exports_tlv(spec);
+    let public_exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
     let effective_smt_mode = cfg
         .smt_mode
         .or(spec.budget.smt_mode)
         .unwrap_or(SmtMode::Int);
-    let (obligations_proved, obligations_total) = run_proof_gate(
-        &effective_module.name,
-        &contracted_src,
-        proof_targets.as_ref(),
-        &cfg.z3,
-        effective_smt_mode,
-        &mut failures,
-    );
 
-    // 5. Wasm emission + binary size budget.
-    let Some(wasm) = emit_and_check_wasm_budget(&effective_module, spec, &mut failures) else {
-        return VerifyReport {
-            spec: spec.name.clone(),
-            module: module.name.clone(),
-            passed: false,
-            obligations_proved,
-            obligations_total,
-            scenarios_passed: 0,
-            extremal_probes_passed: 0,
-            wasm_bytes: None,
-            peak_fuel: 0,
-            peak_arena_bytes: 0,
-            failures,
-        };
+    let driver_req = CompileVerifyRequest {
+        module_name: &effective_module.name,
+        mod_src: &formatted_src,
+        do_overlay: true,
+        do_prove: true,
+        do_emit: true,
+        invs_tlv: invs_tlv.as_deref(),
+        exports_tlv: Some(&exports_tlv),
+        filter_exports: Some(&public_exports),
+        smt_mode: effective_smt_mode,
+        proof_targets: proof_targets.as_ref(),
+        z3: Some(&cfg.z3),
     };
+
+    let mut failures = Vec::new();
+    let compiled = match run_compile_verify_self_hosted(&driver_req) {
+        Ok(out) => out,
+        Err(e) => {
+            failures.push(VerifyFailure {
+                stage: "check".to_owned(),
+                message: format!("self-hosted cli.wasm verification driver failed: {e}"),
+                witness: None,
+            });
+            failures.extend(cap_failures);
+            return failed_report(spec, module, failures);
+        }
+    };
+
+    if !apply_driver_outcome(
+        &compiled.outcome,
+        &compiled.check,
+        cap_failures,
+        &mut failures,
+    ) {
+        return failed_report(spec, module, failures);
+    }
+
+    let expanded_spec = match compiled.expanded_exports_tlv.as_deref() {
+        Some(tlv) => Cow::Owned(hydrate_expanded_requires(spec, tlv)),
+        None => Cow::Borrowed(spec),
+    };
+    let proof_src = compiled.contracted_src.as_deref().unwrap_or(&formatted_src);
+    let (obligations_proved, obligations_total) =
+        collect_proof_failures(compiled.smt_report, proof_src, &mut failures);
+
+    let wasm = compiled.wasm_bytes;
+    if let Some(max_bytes) = spec.budget.max_wasm_bytes
+        && wasm.len() > max_bytes
+    {
+        failures.push(VerifyFailure {
+            stage: "budget".to_owned(),
+            message: format!(
+                "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max_bytes}",
+                wasm.len()
+            ),
+            witness: None,
+        });
+    }
 
     // 6. Deterministic scenarios, seeded properties & extremal boundary budget stress.
     let metrics = run_all_scenarios(
@@ -180,70 +204,111 @@ pub fn verify_module_against_spec(
     }
 }
 
-fn emit_and_check_wasm_budget(
-    effective_module: &Module,
-    spec: &Spec,
+fn apply_driver_outcome(
+    outcome: &CompileVerifyOutcome,
+    check: &SelfHostCheckOutput,
+    cap_failures: Vec<VerifyFailure>,
     failures: &mut Vec<VerifyFailure>,
-) -> Option<Vec<u8>> {
-    let public_exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
-    let wasm = match emit_wasm_with_exports(effective_module, Some(&public_exports)) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            failures.push(VerifyFailure {
-                stage: "wasm".to_owned(),
-                message: e.to_string(),
-                witness: None,
-            });
-            return None;
+) -> bool {
+    match outcome {
+        CompileVerifyOutcome::CheckFailed => {
+            push_check_failures(check, "check", None, failures);
+            failures.extend(cap_failures);
+            false
         }
-    };
-    if let Some(max_bytes) = spec.budget.max_wasm_bytes
-        && wasm.len() > max_bytes
-    {
-        failures.push(VerifyFailure {
-            stage: "budget".to_owned(),
-            message: format!(
-                "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max_bytes}",
-                wasm.len()
+        CompileVerifyOutcome::OverlayFailed(msgs) => {
+            failures.extend(cap_failures);
+            for message in msgs {
+                failures.push(VerifyFailure {
+                    stage: "exports".to_owned(),
+                    message: message.clone(),
+                    witness: None,
+                });
+            }
+            false
+        }
+        CompileVerifyOutcome::ContractCheckFailed(c_check) => {
+            failures.extend(cap_failures);
+            push_check_failures(c_check, "exports", Some("spec contract error"), failures);
+            false
+        }
+        CompileVerifyOutcome::Ok => {
+            failures.extend(cap_failures);
+            true
+        }
+    }
+}
+
+fn push_check_failures(
+    check: &SelfHostCheckOutput,
+    stage: &str,
+    prefix: Option<&str>,
+    failures: &mut Vec<VerifyFailure>,
+) {
+    for d in &check.diagnostics {
+        let mut message = match prefix {
+            Some(p) => format!("{p} ({}:{}): {}", d.span.line, d.span.col, d.message),
+            None => format!(
+                "[{}] ({}:{}): {}",
+                d.code.code_str(),
+                d.span.line,
+                d.span.col,
+                d.message
             ),
+        };
+        if let Some(snippet) = &d.snippet {
+            message.push('\n');
+            message.push_str(snippet);
+        }
+        failures.push(VerifyFailure {
+            stage: stage.to_owned(),
+            message,
             witness: None,
         });
     }
-    Some(wasm)
 }
 
-fn run_static_check(formatted_src: &str, failures: &mut Vec<VerifyFailure>) -> bool {
-    match check_source_self_hosted(formatted_src) {
-        Ok(check) => {
-            if !check.ok {
-                for d in check.diagnostics {
-                    let mut message = format!(
-                        "[{}] ({}:{}): {}",
-                        d.code.code_str(),
-                        d.span.line,
-                        d.span.col,
-                        d.message
-                    );
-                    if let Some(snippet) = d.snippet {
+fn collect_proof_failures(
+    smt_report: Option<Result<ProofReport, String>>,
+    proof_src: &str,
+    failures: &mut Vec<VerifyFailure>,
+) -> (usize, usize) {
+    let Some(res) = smt_report else {
+        failures.push(VerifyFailure {
+            stage: "proof".to_owned(),
+            message: "self-hosted verification driver returned no SMT report".to_owned(),
+            witness: None,
+        });
+        return (0, 0);
+    };
+    match res {
+        Ok(report) => {
+            for ob in report.obligations {
+                if ob.status != ObligationStatus::Proved {
+                    let mut message =
+                        format!("{} ({}) failed: {}", ob.function, ob.kind, ob.description);
+                    if let Some(snippet) =
+                        format_source_snippet(proof_src, ob.span.line, ob.span.col)
+                    {
                         message.push('\n');
                         message.push_str(&snippet);
                     }
                     failures.push(VerifyFailure {
-                        stage: "check".to_owned(),
+                        stage: "proof".to_owned(),
                         message,
-                        witness: None,
+                        witness: ob.counterexample,
                     });
                 }
             }
-            check.ok
+            (report.proved, report.total)
         }
-        Err(e) => {
+        Err(msg) => {
             failures.push(VerifyFailure {
-                stage: "check".to_owned(),
-                message: format!("self-hosted checker failed: {e}"),
+                stage: "proof".to_owned(),
+                message: msg,
                 witness: None,
             });
-            false
+            (0, 0)
         }
     }
 }
@@ -308,58 +373,6 @@ fn check_capabilities(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFai
                 message: format!("self-hosted plate_linker.wasm cap check failed: {e}"),
                 witness: None,
             }),
-        }
-    }
-}
-
-fn run_proof_gate(
-    module_name: &str,
-    contracted_src: &str,
-    targets: Option<&BTreeSet<String>>,
-    z3_cfg: &Z3Config,
-    smt_mode: SmtMode,
-    failures: &mut Vec<VerifyFailure>,
-) -> (usize, usize) {
-    let vcs = match generate_vcs_for_source_mode(contracted_src, smt_mode) {
-        Ok(out) => out,
-        Err(e) => {
-            failures.push(VerifyFailure {
-                stage: "proof".to_owned(),
-                message: e.to_string(),
-                witness: None,
-            });
-            return (0, 0);
-        }
-    };
-    let result = prove_smt_bundle_subset(module_name, &vcs.smt_bundle, targets, z3_cfg);
-    match result {
-        Ok(report) => {
-            for ob in report.obligations {
-                if ob.status != ObligationStatus::Proved {
-                    let mut message =
-                        format!("{} ({}) failed: {}", ob.function, ob.kind, ob.description);
-                    if let Some(snippet) =
-                        format_source_snippet(contracted_src, ob.span.line, ob.span.col)
-                    {
-                        message.push('\n');
-                        message.push_str(&snippet);
-                    }
-                    failures.push(VerifyFailure {
-                        stage: "proof".to_owned(),
-                        message,
-                        witness: ob.counterexample,
-                    });
-                }
-            }
-            (report.proved, report.total)
-        }
-        Err(e) => {
-            failures.push(VerifyFailure {
-                stage: "proof".to_owned(),
-                message: e.to_string(),
-                witness: None,
-            });
-            (0, 0)
         }
     }
 }

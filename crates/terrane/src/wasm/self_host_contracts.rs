@@ -1,7 +1,10 @@
-//! Host bridge for `spec_verify.wasm` extremal boundary synthesis and spec-authoritative
-//! contract overlay (`synthesize_extremal_corners`, `overlay_spec_contracts`).
+//! Host bridge for `spec_verify.wasm` extremal boundary synthesis
+//! (`synthesize_extremal_corners`).
+//!
+//! Spec-authoritative invariant expansion (`expand_spec_invariants`) and contract overlay
+//! (`overlay_spec_contracts`) now execute directly inside `cli.wasm::run_compile_verify`.
 
-use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes_i64s_and_bytes, run_wasm_with_raw_bufs};
+use crate::wasm::bridge::{OutputKind, run_wasm_with_raw_bufs};
 use crate::wasm::runtime::RuntimeError;
 use crate::wasm::seed_override::{PASS_LEXER, PASS_PARSER, PASS_SPEC_VERIFY, active_seed};
 use crate::wasm::self_host_parse::lex_and_parse_raw;
@@ -71,126 +74,4 @@ pub fn synthesize_extremal_corners_self_hosted(
         rows.push(row);
     }
     Ok(rows)
-}
-
-/// Validates export signatures and overlays spec-authoritative `(req)`/`(ens)` clauses directly
-/// onto `mod_src` via `spec_verify.wasm::overlay_spec_contracts`.
-///
-/// Returns `Ok(Ok(contracted_src))` on success, or `Ok(Err(export_error_messages))` when one or
-/// more export signature/duplicate/missing-function errors are detected.
-pub fn overlay_spec_contracts_self_hosted(
-    mod_src: &str,
-    exports_tlv: &[u8],
-) -> Result<Result<String, Vec<String>>, RuntimeError> {
-    let ast = lex_and_parse_raw(
-        &active_seed(PASS_LEXER),
-        &active_seed(PASS_PARSER),
-        mod_src,
-        &pass_cfg(),
-    )?
-    .ast_words;
-    let raw = run_wasm_with_bytes_i64s_and_bytes(
-        &active_seed(PASS_SPEC_VERIFY),
-        "overlay_spec_contracts",
-        mod_src.as_bytes(),
-        &ast,
-        exports_tlv,
-        OutputKind::Bytes,
-        &pass_cfg(),
-    )?
-    .output_bytes
-    .ok_or_else(|| {
-        RuntimeError::Wasmtime("spec_verify::overlay_spec_contracts returned no bytes".to_owned())
-    })?;
-
-    let Some((&tag, rest)) = raw.split_first() else {
-        return Err(RuntimeError::Wasmtime(
-            "spec_verify::overlay_spec_contracts empty output".to_owned(),
-        ));
-    };
-    if tag == 0 {
-        let src = String::from_utf8(rest.to_vec()).map_err(|e| {
-            RuntimeError::Wasmtime(format!(
-                "spec_verify::overlay_spec_contracts bad UTF-8: {e}"
-            ))
-        })?;
-        return Ok(Ok(src));
-    }
-    if tag == 1 {
-        let mut r = TlvReader::new(rest, "overlay_spec_contracts");
-        if let Ok(msgs) = r.read_str_list()
-            && r.expect_eof().is_ok()
-            && !msgs.is_empty()
-        {
-            return Ok(Err(msgs));
-        }
-        return Ok(Err(vec![String::from_utf8_lossy(rest).into_owned()]));
-    }
-    Err(RuntimeError::Wasmtime(format!(
-        "spec_verify::overlay_spec_contracts bad status {tag}"
-    )))
-}
-
-/// Validates and expands module-level `## Invariants` onto `exports_tlv` via
-/// `spec_verify.wasm::expand_spec_invariants`.
-///
-/// Returns `Ok(Ok(expanded_exports_tlv))` on success, or `Ok(Err(messages))` when any
-/// invariant references an unknown struct.
-pub fn expand_spec_invariants_self_hosted(
-    mod_src: &str,
-    invs_tlv: &[u8],
-    exports_tlv: &[u8],
-) -> Result<Result<Vec<u8>, Vec<String>>, RuntimeError> {
-    let ast = lex_and_parse_raw(
-        &active_seed(PASS_LEXER),
-        &active_seed(PASS_PARSER),
-        mod_src,
-        &pass_cfg(),
-    )?
-    .ast_words;
-    let mut aw = TlvWriter::with_capacity(ast.len() * 8);
-    for &w in &ast {
-        aw.push_i64(w);
-    }
-    let ast_bytes = aw.into_vec();
-    let raw = run_wasm_with_raw_bufs(
-        &active_seed(PASS_SPEC_VERIFY),
-        "expand_spec_invariants",
-        &[],
-        &[
-            (mod_src.as_bytes(), u32_len(mod_src.len(), "mod_src")?),
-            (&ast_bytes, u32_len(ast.len(), "mod_ast")?),
-            (invs_tlv, u32_len(invs_tlv.len(), "invs_tlv")?),
-            (exports_tlv, u32_len(exports_tlv.len(), "exports_tlv")?),
-        ],
-        &[],
-        OutputKind::Bytes,
-        &pass_cfg(),
-    )?
-    .output_bytes
-    .ok_or_else(|| {
-        RuntimeError::Wasmtime("spec_verify::expand_spec_invariants returned no bytes".to_owned())
-    })?;
-
-    let Some((&tag, rest)) = raw.split_first() else {
-        return Err(RuntimeError::Wasmtime(
-            "spec_verify::expand_spec_invariants empty output".to_owned(),
-        ));
-    };
-    if tag == 0 {
-        return Ok(Ok(rest.to_vec()));
-    }
-    if tag == 1 {
-        let mut r = TlvReader::new(rest, "expand_spec_invariants");
-        if let Ok(msgs) = r.read_str_list()
-            && r.expect_eof().is_ok()
-            && !msgs.is_empty()
-        {
-            return Ok(Err(msgs));
-        }
-        return Ok(Err(vec![String::from_utf8_lossy(rest).into_owned()]));
-    }
-    Err(RuntimeError::Wasmtime(format!(
-        "spec_verify::expand_spec_invariants bad status {tag}"
-    )))
 }

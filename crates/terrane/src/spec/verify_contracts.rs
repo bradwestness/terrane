@@ -1,114 +1,12 @@
-//! Spec-authoritative export signature validation, struct invariant expansion, and contract
-//! overlay (`req`/`ens`), backed exclusively by `compiler/bootstrap/spec_verify.wasm`
-//! (`expand_spec_invariants`, `overlay_spec_contracts`) and `compiler/bootstrap/ir_checker.wasm`.
+//! Spec-authoritative export/invariant TLV serialization and post-expansion hydration helpers
+//! for `cli.wasm::run_compile_verify` (`spec_verify.wasm::{expand_spec_invariants, overlay_spec_contracts}`).
 
 use crate::ir::format_expr;
 use crate::spec::ast::Spec;
-use crate::spec::verify::VerifyFailure;
+use crate::wasm::parse_sexprs;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{
-    check_source_self_hosted, expand_spec_invariants_self_hosted,
-    overlay_spec_contracts_self_hosted, parse_sexprs,
-};
-use std::borrow::Cow;
 
-pub(crate) fn check_contracted_source(
-    contracted_src: &str,
-    failures: &mut Vec<VerifyFailure>,
-) -> bool {
-    match check_source_self_hosted(contracted_src) {
-        Ok(check) if check.ok => true,
-        Ok(check) => {
-            for d in check.diagnostics {
-                let mut message = format!(
-                    "spec contract error ({}:{}): {}",
-                    d.span.line, d.span.col, d.message
-                );
-                if let Some(snippet) = d.snippet {
-                    message.push('\n');
-                    message.push_str(&snippet);
-                }
-                failures.push(VerifyFailure {
-                    stage: "exports".to_owned(),
-                    message,
-                    witness: None,
-                });
-            }
-            false
-        }
-        Err(e) => {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!("spec contract check failed: {e}"),
-                witness: None,
-            });
-            false
-        }
-    }
-}
-
-/// Expands module-level `## Invariants` and overlays spec-authoritative `(req)`/`(ens)` clauses
-/// onto `mod_src` via `spec_verify.wasm::{expand_spec_invariants, overlay_spec_contracts}`.
-pub(crate) fn expand_and_overlay_spec_contracts<'a>(
-    spec: &'a Spec,
-    mod_src: &str,
-    failures: &mut Vec<VerifyFailure>,
-) -> Option<(Cow<'a, Spec>, String)> {
-    let base_exports_tlv = encode_exports_tlv(spec);
-    let (expanded_spec, effective_exports_tlv) = if spec.invariants.is_empty() {
-        (Cow::Borrowed(spec), base_exports_tlv)
-    } else {
-        let invs_tlv = encode_invariants_tlv(spec);
-        let expanded_tlv =
-            match expand_spec_invariants_self_hosted(mod_src, &invs_tlv, &base_exports_tlv) {
-                Ok(Ok(tlv)) => tlv,
-                Ok(Err(msgs)) => {
-                    for message in msgs {
-                        failures.push(VerifyFailure {
-                            stage: "exports".to_owned(),
-                            message,
-                            witness: None,
-                        });
-                    }
-                    return None;
-                }
-                Err(e) => {
-                    failures.push(VerifyFailure {
-                        stage: "exports".to_owned(),
-                        message: format!("self-hosted invariant expansion failed: {e}"),
-                        witness: None,
-                    });
-                    return None;
-                }
-            };
-        let hydrated = hydrate_expanded_requires(spec, &expanded_tlv);
-        (Cow::Owned(hydrated), expanded_tlv)
-    };
-
-    match overlay_spec_contracts_self_hosted(mod_src, &effective_exports_tlv) {
-        Ok(Ok(contracted_src)) => Some((expanded_spec, contracted_src)),
-        Ok(Err(msgs)) => {
-            for message in msgs {
-                failures.push(VerifyFailure {
-                    stage: "exports".to_owned(),
-                    message,
-                    witness: None,
-                });
-            }
-            None
-        }
-        Err(e) => {
-            failures.push(VerifyFailure {
-                stage: "exports".to_owned(),
-                message: format!("self-hosted contract overlay failed: {e}"),
-                witness: None,
-            });
-            None
-        }
-    }
-}
-
-fn encode_invariants_tlv(spec: &Spec) -> Vec<u8> {
+pub(crate) fn encode_invariants_tlv(spec: &Spec) -> Vec<u8> {
     let mut w = TlvWriter::with_capacity(64 + spec.invariants.len() * 64);
     w.push_u32(spec.invariants.len());
     for inv in &spec.invariants {
@@ -118,7 +16,7 @@ fn encode_invariants_tlv(spec: &Spec) -> Vec<u8> {
     w.into_vec()
 }
 
-fn encode_exports_tlv(spec: &Spec) -> Vec<u8> {
+pub(crate) fn encode_exports_tlv(spec: &Spec) -> Vec<u8> {
     let mut w = TlvWriter::with_capacity(256 + spec.exports.len() * 128);
     w.push_u32(spec.exports.len());
     for exp in &spec.exports {
@@ -141,7 +39,7 @@ fn encode_exports_tlv(spec: &Spec) -> Vec<u8> {
     w.into_vec()
 }
 
-fn hydrate_expanded_requires(spec: &Spec, expanded_tlv: &[u8]) -> Spec {
+pub(crate) fn hydrate_expanded_requires(spec: &Spec, expanded_tlv: &[u8]) -> Spec {
     let mut out = spec.clone();
     let mut r = TlvReader::new(expanded_tlv, "expanded_exports_tlv");
     let Ok(exp_cnt) = r.read_u32() else {

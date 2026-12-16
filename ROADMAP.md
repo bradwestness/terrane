@@ -3,8 +3,9 @@
 Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Self-Hosted `cli.wasm` Verify, Prove & Build Orchestrator (Phase 2B):**
-   - Build `plates/cli/verify/` on top of `(host smt.solve)` + `(host wasm.exec)` + `cli/plate/linker` so `cli.wasm` drives `terrane check`, `terrane prove`, `terrane emit`, `terrane build`, and `terrane verify` end-to-end inside WebAssembly, shrinking Stage-0 Rust orchestration (`verify.rs`, `self_host_cmd.rs`, `executable.rs`) down to a minimal Wasmtime + OS/Z3 FFI layer (~1.5–2k lines).
+1. **Idiomatic Project Scaffolding (`terrane init`) & Discoverable `std` Catalog (`terrane std list` / MCP `terrane_std_catalog`):**
+   - Add `terrane init [name] [--lib | --workspace]` (implemented in self-hosted `cli.wasm`) to scaffold convention-over-configuration Terrane repos: `_plate.trn.md`, `main.trn.md`, `.trn/main.trn`, `.gitattributes` (`linguist-generated=true` for `**/.trn/**/*.trn` and `**/.trn/**/*.wasm`), `.gitignore`, `.editorconfig`, `.github/workflows/ci.yml` (`terrane verify`), `.mcp.json`, and a Terrane-tailored `AGENTS.md` encoding the spec-first workflow, `std` library catalog, and verification oracle loop.
+   - Add `terrane std list` and an MCP `terrane_std_catalog` tool so coding agents can query verified `std/` modules, exported signatures, and required capabilities without scanning disk or re-implementing standard data structures.
 2. **OpenAPI 3.1 & JSON Schema export from `.trn.md` HTTP specs (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `std/http` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
 
 ## Next

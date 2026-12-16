@@ -4,7 +4,7 @@
 //! WebAssembly & Cranelift AOT executables whose runtime sandbox is derived directly
 //! from `_plate.trn.md` `## Permissions` and `## Limits`.
 
-use crate::ir::{Module, Type};
+use crate::ir::{Module, Type, format_module};
 use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::linker::resolve_and_link;
 use crate::spec::parse_spec;
@@ -14,8 +14,9 @@ use crate::spec::plate::{
 use crate::spec::plate_plan::inspect_plate;
 use crate::spec::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, RunConfig, TypedVal, check_module_caps_self_hosted,
-    check_module_self_hosted, emit_wasm_with_exports, parse_module, run_wasm, run_wasm_typed,
+    BOOTSTRAP_CLI_WASM, CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, TypedVal,
+    check_module_caps_self_hosted, parse_module, run_compile_verify_self_hosted, run_wasm,
+    run_wasm_typed,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -177,10 +178,26 @@ pub fn build_executable_plate(
 
     enforce_effective_caps(&member_spec.capabilities, &linked_module)?;
 
-    let check = check_module_self_hosted(&linked_module)
-        .map_err(|e| format!("self-hosted ir_checker.wasm failed: {e}"))?;
-    if !check.ok {
-        let msgs: Vec<String> = check
+    let public_exports: BTreeSet<String> =
+        member_spec.exports.iter().map(|e| e.name.clone()).collect();
+    let formatted_src = format_module(&linked_module);
+    let built_out = run_compile_verify_self_hosted(&CompileVerifyRequest {
+        module_name: &linked_module.name,
+        mod_src: &formatted_src,
+        do_overlay: false,
+        do_prove: false,
+        do_emit: true,
+        invs_tlv: None,
+        exports_tlv: None,
+        filter_exports: Some(&public_exports),
+        smt_mode: SmtMode::Int,
+        proof_targets: None,
+        z3: None,
+    })
+    .map_err(|e| format!("self-hosted cli.wasm build failed: {e}"))?;
+    if built_out.outcome == CompileVerifyOutcome::CheckFailed {
+        let msgs: Vec<String> = built_out
+            .check
             .diagnostics
             .iter()
             .map(|d| format!("{:?}: {}", d.code, d.message))
@@ -191,11 +208,7 @@ pub fn build_executable_plate(
             msgs.join("\n  ")
         ));
     }
-
-    let public_exports: BTreeSet<String> =
-        member_spec.exports.iter().map(|e| e.name.clone()).collect();
-    let wasm_bytes = emit_wasm_with_exports(&linked_module, Some(&public_exports))
-        .map_err(|e| format!("Wasm emission failed: {e}"))?;
+    let wasm_bytes = built_out.wasm_bytes;
 
     if let Some(max_wasm) = member_spec.budget.max_wasm_bytes
         && wasm_bytes.len() > max_wasm

@@ -209,6 +209,25 @@ pub fn check_module_with_wasm(
     let words = check_res.output_i64s.ok_or_else(|| {
         RuntimeError::Wasmtime("ir_checker.wasm did not return report buffer".to_owned())
     })?;
+    decode_check_words(
+        source,
+        &words,
+        (raw.lex_fuel, raw.parse_fuel, check_res.fuel_consumed),
+        raw.total_arena_bytes
+            .saturating_add(check_res.arena_bytes_used),
+        checker_wasm.len(),
+    )
+}
+
+/// Decodes raw little-endian `i64` words produced by `ir_checker.wasm::check_module`
+/// into a structured [`SelfHostCheckOutput`].
+pub(crate) fn decode_check_words(
+    source: &str,
+    words: &[i64],
+    fuels: (u64, u64, u64),
+    total_arena_bytes: u32,
+    checker_wasm_bytes: usize,
+) -> Result<SelfHostCheckOutput, RuntimeError> {
     if words.len() < 6 {
         return Err(RuntimeError::Wasmtime(
             "ir_checker.wasm returned truncated report header".to_owned(),
@@ -255,13 +274,11 @@ pub fn check_module_with_wasm(
         effects: decode_effect_mask(eff_mask),
         contract_count,
         diagnostics,
-        lex_fuel: raw.lex_fuel,
-        parse_fuel: raw.parse_fuel,
-        check_fuel: check_res.fuel_consumed,
-        total_arena_bytes: raw
-            .total_arena_bytes
-            .saturating_add(check_res.arena_bytes_used),
-        checker_wasm_bytes: checker_wasm.len(),
+        lex_fuel: fuels.0,
+        parse_fuel: fuels.1,
+        check_fuel: fuels.2,
+        total_arena_bytes,
+        checker_wasm_bytes,
     })
 }
 

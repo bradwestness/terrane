@@ -211,9 +211,13 @@ impl TlvWriter {
     }
 
     pub(crate) fn push_u32_str(&mut self, s: &str) {
-        let len = u32::try_from(s.len()).unwrap_or(u32::MAX);
+        self.push_u32_bytes(s.as_bytes());
+    }
+
+    pub(crate) fn push_u32_bytes(&mut self, bytes: &[u8]) {
+        let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
         self.0.extend_from_slice(&len.to_le_bytes());
-        self.0.extend_from_slice(&s.as_bytes()[..len as usize]);
+        self.0.extend_from_slice(&bytes[..len as usize]);
     }
 
     pub(crate) fn push_raw(&mut self, bytes: &[u8]) {
