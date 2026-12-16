@@ -50,7 +50,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
             "std/sim"
         ]
     );
-    assert_eq!(plate1.members.len(), 30);
+    assert_eq!(plate1.members.len(), 36);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -61,7 +61,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 30);
+    assert_eq!(report.specs_checked, 36);
     assert!(report.policies_loaded >= 11);
 }
 
@@ -1453,4 +1453,125 @@ Composes `std/core/sort`, `std/alloc/bitset`, `std/alloc/clock_cache`, and `std/
     let report = verify_module_against_spec(&spec, &module, &cfg);
     assert!(report.passed, "combo_check failed: {report:#?}");
     assert_eq!(report.scenarios_passed, 1);
+}
+
+#[test]
+fn links_and_executes_std_async_concurrency_primitives_and_rejects_unlocked_access() {
+    let cfg = repo_verify_cfg();
+    let spec = parse_spec(
+        r"# app/async_sync_combo
+
+## Permissions
+- Only: `alloc, async`
+
+## Dependencies
+- `std` (allow: `alloc, async`)
+
+## Limits
+- Wasm size: <= 32 KB
+- Fuel: <= 100,000
+
+## Behavior
+
+### `sync_combo() -> int`
+
+Composes `watch`, `oneshot`, `once`, `ring_buf`, `semaphore`, and `mutex`/`rwlock` across one linked Plate module.
+
+| returns |
+| --- |
+| 200 |
+",
+    )
+    .expect("parse async sync combo spec");
+
+    let module = parse_module(
+        "(module app/async_sync_combo
+           (fn sync_combo
+             (params)
+             (eff alloc async)
+             (ret i64)
+             (body
+               (let_mut w (call std/async/watch::watch_new 10))
+               (let_mut rx (call std/async/watch::watch_subscribe w))
+               (let _w1 (call std/async/watch::watch_send w 25))
+               (if (ne (call std/async/watch::watch_borrow w rx) 25) (then (ret 1)))
+
+               (let_mut os (call std/async/oneshot::oneshot_new))
+               (let _os1 (call std/async/oneshot::oneshot_send os 77))
+               (if (ne (call std/async/oneshot::oneshot_try_recv_or os -1) 77) (then (ret 2)))
+
+               (let_mut oc (call std/async/once::once_new))
+               (let _oc1 (call std/async/once::once_set oc 55))
+               (let _oc2 (call std/async/once::once_set oc 99))
+               (if (ne (call std/async/once::once_get_or oc -1) 55) (then (ret 3)))
+
+               (let_mut rb (call std/async/ring_buf::ring_new 4))
+               (let _rb1 (call std/async/ring_buf::ring_try_push rb 11))
+               (let _rb2 (call std/async/ring_buf::ring_try_push rb 22))
+               (if (ne (call std/async/ring_buf::ring_try_pop_or rb -1) 11) (then (ret 4)))
+
+               (let_mut sem (call std/async/semaphore::sem_new 3))
+               (if (not (call std/async/semaphore::sem_try_acquire sem 2)) (then (ret 5)))
+               (if (call std/async/semaphore::sem_try_acquire sem 2) (then (ret 6)))
+               (let _rel (call std/async/semaphore::sem_release sem 2))
+
+               (let_mut mtx (call std/async/mutex::mutex_new 40))
+               (if (call std/async/mutex::mutex_try_lock mtx 1)
+                 (then
+                   (let v (call std/async/mutex::mutex_get_locked mtx 1))
+                   (do (call std/async/mutex::mutex_set_locked mtx 1 (add v 2)))
+                   (let _u (call std/async/mutex::mutex_unlock mtx 1))))
+               (let_mut rw (call std/async/mutex::rwlock_new 9))
+               (if (call std/async/mutex::rwlock_try_write rw 5)
+                 (then
+                   (do (call std/async/mutex::rwlock_write_val rw 5 200))
+                   (let _wu (call std/async/mutex::rwlock_write_unlock rw 5))))
+               (if (call std/async/mutex::rwlock_try_read rw)
+                 (then
+                   (let out (call std/async/mutex::rwlock_read_val rw))
+                   (let _ru (call std/async/mutex::rwlock_read_unlock rw))
+                   (ret out)))
+               (ret 0))))",
+    )
+    .expect("parse async sync combo module");
+
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    assert!(report.passed, "sync_combo failed: {report:#?}");
+    assert_eq!(report.scenarios_passed, 1);
+
+    // Negative check: calling `mutex_set_locked` without acquiring the mutex must fail Z3 proof!
+    let bad_spec = parse_spec(
+        r"# app/bad_lock
+
+## Permissions
+- Only: `alloc, async`
+
+## Dependencies
+- `std` (allow: `alloc, async`)
+
+## Behavior
+
+### `racy_write() -> int`
+",
+    )
+    .expect("parse bad_lock spec");
+    let bad_mod = parse_module(
+        "(module app/bad_lock
+           (fn racy_write
+             (params)
+             (eff alloc)
+             (ret i64)
+             (body
+               (let_mut mtx (call std/async/mutex::mutex_new 0))
+               (do (call std/async/mutex::mutex_set_locked mtx 1 99))
+               (ret 0))))",
+    )
+    .expect("parse bad_lock module");
+    let bad_report = verify_module_against_spec(&bad_spec, &bad_mod, &cfg);
+    assert!(!bad_report.passed, "unlocked mutex write must be rejected");
+    assert!(
+        bad_report.failures.iter().any(|f| f.stage == "proof"),
+        "expected Z3 proof failure for unlocked mutex access, got: {:#?}",
+        bad_report.failures
+    );
 }

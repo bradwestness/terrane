@@ -1,0 +1,65 @@
+; Write-once lazy initialization cell (`OnceCellI64`) with Z3-proved immutability after init.
+(module std/async/once
+  (struct OnceCellI64
+    (field initialized bool)
+    (field value i64))
+
+  (fn once_new
+    (params)
+    (eff alloc)
+    (ens (eq (get result initialized) false))
+    (ret OnceCellI64)
+    (body
+      (ret (new OnceCellI64 false 0))))
+
+  (fn once_is_set
+    (params (ref c OnceCellI64))
+    (eff)
+    (ens (eq result (get c initialized)))
+    (ret bool)
+    (body
+      (ret (get c initialized))))
+
+  (fn once_set
+    (params (mut c OnceCellI64) (val val_in i64))
+    (eff)
+    (ens (eq (get c initialized) true))
+    (ret bool)
+    (body
+      (if (get c initialized) (then (ret false)))
+      (set_field c value val_in)
+      (set_field c initialized true)
+      (ret true)))
+
+  (fn once_get_or
+    (params (ref c OnceCellI64) (val default_val i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (get c initialized)
+        (then (ret (get c value)))
+        (else (ret default_val)))))
+
+  (fn once_get_or_init
+    (params (mut c OnceCellI64) (val fallback_val i64))
+    (eff)
+    (ens (and (eq (get c initialized) true) (eq result (get c value))))
+    (ret i64)
+    (body
+      (if (not (get c initialized))
+        (then
+          (set_field c value fallback_val)
+          (set_field c initialized true)))
+      (ret (get c value))))
+
+  (fn once_demo
+    (params (val first i64) (val second i64))
+    (eff alloc)
+    (ens (eq result first))
+    (ret i64)
+    (body
+      (let_mut c (call once_new))
+      (let _ok1 (call once_set c first))
+      (let _ok2 (call once_set c second))
+      (ret (call once_get_or_init c second))))
+)

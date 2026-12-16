@@ -1,0 +1,224 @@
+; Cooperative async Mutex and RwLock with Z3-proved owner-guarded access and readers-writer exclusion.
+(module std/async/mutex
+  (const MAX_READERS i64 65536)
+
+  (struct AsyncMutexI64
+    (field locked bool)
+    (field owner_id i64)
+    (field value i64))
+
+  (struct AsyncRwLockI64
+    (field readers i64)
+    (field writer_owner i64)
+    (field value i64))
+
+  (fn mutex_new
+    (params (val initial i64))
+    (eff alloc)
+    (ens (and (eq (get result locked) false) (eq (get result owner_id) 0) (eq (get result value) initial)))
+    (ret AsyncMutexI64)
+    (body
+      (ret (new AsyncMutexI64 false 0 initial))))
+
+  (fn mutex_is_locked
+    (params (ref m AsyncMutexI64))
+    (eff)
+    (req (and (ge (get m owner_id) 0) (or (get m locked) (eq (get m owner_id) 0))))
+    (ret bool)
+    (body
+      (ret (get m locked))))
+
+  (fn mutex_try_lock
+    (params (mut m AsyncMutexI64) (val owner i64))
+    (eff)
+    (req (and (gt owner 0) (ge (get m owner_id) 0) (or (get m locked) (eq (get m owner_id) 0))))
+    (ens (and (ge (get m owner_id) 0) (or (get m locked) (eq (get m owner_id) 0))
+              (implies (eq result true) (and (eq (get m locked) true) (eq (get m owner_id) owner)))))
+    (ret bool)
+    (body
+      (if (get m locked) (then (ret false)))
+      (set_field m locked true)
+      (set_field m owner_id owner)
+      (ret true)))
+
+  (fn mutex_lock_with_backoff
+    (params (mut m AsyncMutexI64) (val owner i64) (val max_retries i64) (val wait_ms i64))
+    (eff async)
+    (req (and (gt owner 0) (ge max_retries 1) (le max_retries 16) (ge wait_ms 0) (le wait_ms 10000)
+              (ge (get m owner_id) 0) (or (get m locked) (eq (get m owner_id) 0))))
+    (ens (and (ge (get m owner_id) 0) (or (get m locked) (eq (get m owner_id) 0))
+              (implies (eq result true) (and (eq (get m locked) true) (eq (get m owner_id) owner)))))
+    (ret bool)
+    (body
+      (if (call mutex_try_lock m owner) (then (ret true)))
+      (let_mut a 1)
+      (while
+        (inv (and (ge a 1) (le a max_retries)
+                  (ge (get m owner_id) 0) (or (get m locked) (eq (get m owner_id) 0))))
+        (decreases (sub max_retries a))
+        (lt a max_retries)
+        (do (host async.sleep_ms wait_ms))
+        (if (call mutex_try_lock m owner) (then (ret true)))
+        (set a (add a 1)))
+      (ret false)))
+
+  (fn mutex_get_locked
+    (params (ref m AsyncMutexI64) (val owner i64))
+    (eff)
+    (req (and (gt owner 0) (eq (get m locked) true) (eq (get m owner_id) owner)
+              (ge (get m owner_id) 0) (or (get m locked) (eq (get m owner_id) 0))))
+    (ens (eq result (get m value)))
+    (ret i64)
+    (body
+      (ret (get m value))))
+
+  (fn mutex_set_locked
+    (params (mut m AsyncMutexI64) (val owner i64) (val next_val i64))
+    (eff)
+    (req (and (gt owner 0) (eq (get m locked) true) (eq (get m owner_id) owner)
+              (ge (get m owner_id) 0) (or (get m locked) (eq (get m owner_id) 0))))
+    (ens (and (eq (get m locked) true) (eq (get m owner_id) owner) (eq (get m value) next_val)
+              (ge (get m owner_id) 0) (or (get m locked) (eq (get m owner_id) 0))))
+    (ret unit)
+    (body
+      (set_field m value next_val)
+      (ret unit)))
+
+  (fn mutex_unlock
+    (params (mut m AsyncMutexI64) (val owner i64))
+    (eff)
+    (req (and (gt owner 0) (ge (get m owner_id) 0) (or (get m locked) (eq (get m owner_id) 0))))
+    (ens (and (ge (get m owner_id) 0) (or (get m locked) (eq (get m owner_id) 0))))
+    (ret bool)
+    (body
+      (if (or (not (get m locked)) (ne (get m owner_id) owner)) (then (ret false)))
+      (set_field m locked false)
+      (set_field m owner_id 0)
+      (ret true)))
+
+  (fn rwlock_new
+    (params (val initial i64))
+    (eff alloc)
+    (ens (and (eq (get result readers) 0) (eq (get result writer_owner) 0) (eq (get result value) initial)))
+    (ret AsyncRwLockI64)
+    (body
+      (ret (new AsyncRwLockI64 0 0 initial))))
+
+  (fn rwlock_try_read
+    (params (mut rw AsyncRwLockI64))
+    (eff)
+    (req (and (ge (get rw readers) 0) (le (get rw readers) MAX_READERS)
+              (ge (get rw writer_owner) 0)
+              (or (eq (get rw writer_owner) 0) (eq (get rw readers) 0))))
+    (ens (and (ge (get rw readers) 0) (le (get rw readers) MAX_READERS)
+              (ge (get rw writer_owner) 0)
+              (or (eq (get rw writer_owner) 0) (eq (get rw readers) 0))
+              (implies (eq result true) (and (gt (get rw readers) 0) (eq (get rw writer_owner) 0)))))
+    (ret bool)
+    (body
+      (if (or (ne (get rw writer_owner) 0) (ge (get rw readers) MAX_READERS)) (then (ret false)))
+      (set_field rw readers (add (get rw readers) 1))
+      (ret true)))
+
+  (fn rwlock_read_val
+    (params (ref rw AsyncRwLockI64))
+    (eff)
+    (req (and (gt (get rw readers) 0) (le (get rw readers) MAX_READERS)
+              (ge (get rw writer_owner) 0)
+              (or (eq (get rw writer_owner) 0) (eq (get rw readers) 0))))
+    (ens (eq result (get rw value)))
+    (ret i64)
+    (body
+      (ret (get rw value))))
+
+  (fn rwlock_read_unlock
+    (params (mut rw AsyncRwLockI64))
+    (eff)
+    (req (and (ge (get rw readers) 0) (le (get rw readers) MAX_READERS)
+              (ge (get rw writer_owner) 0)
+              (or (eq (get rw writer_owner) 0) (eq (get rw readers) 0))))
+    (ens (and (ge (get rw readers) 0) (le (get rw readers) MAX_READERS)
+              (ge (get rw writer_owner) 0)
+              (or (eq (get rw writer_owner) 0) (eq (get rw readers) 0))))
+    (ret bool)
+    (body
+      (if (le (get rw readers) 0) (then (ret false)))
+      (set_field rw readers (sub (get rw readers) 1))
+      (ret true)))
+
+  (fn rwlock_try_write
+    (params (mut rw AsyncRwLockI64) (val owner i64))
+    (eff)
+    (req (and (gt owner 0)
+              (ge (get rw readers) 0) (le (get rw readers) MAX_READERS)
+              (ge (get rw writer_owner) 0)
+              (or (eq (get rw writer_owner) 0) (eq (get rw readers) 0))))
+    (ens (and (ge (get rw readers) 0) (le (get rw readers) MAX_READERS)
+              (ge (get rw writer_owner) 0)
+              (or (eq (get rw writer_owner) 0) (eq (get rw readers) 0))
+              (implies (eq result true) (and (eq (get rw writer_owner) owner) (eq (get rw readers) 0)))))
+    (ret bool)
+    (body
+      (if (or (ne (get rw readers) 0) (ne (get rw writer_owner) 0)) (then (ret false)))
+      (set_field rw writer_owner owner)
+      (ret true)))
+
+  (fn rwlock_write_val
+    (params (mut rw AsyncRwLockI64) (val owner i64) (val next_val i64))
+    (eff)
+    (req (and (gt owner 0) (eq (get rw writer_owner) owner) (eq (get rw readers) 0)
+              (ge (get rw readers) 0) (le (get rw readers) MAX_READERS)
+              (ge (get rw writer_owner) 0)
+              (or (eq (get rw writer_owner) 0) (eq (get rw readers) 0))))
+    (ens (and (eq (get rw writer_owner) owner) (eq (get rw readers) 0) (eq (get rw value) next_val)
+              (ge (get rw readers) 0) (le (get rw readers) MAX_READERS)
+              (ge (get rw writer_owner) 0)
+              (or (eq (get rw writer_owner) 0) (eq (get rw readers) 0))))
+    (ret unit)
+    (body
+      (set_field rw value next_val)
+      (ret unit)))
+
+  (fn rwlock_write_unlock
+    (params (mut rw AsyncRwLockI64) (val owner i64))
+    (eff)
+    (req (and (gt owner 0)
+              (ge (get rw readers) 0) (le (get rw readers) MAX_READERS)
+              (ge (get rw writer_owner) 0)
+              (or (eq (get rw writer_owner) 0) (eq (get rw readers) 0))))
+    (ens (and (ge (get rw readers) 0) (le (get rw readers) MAX_READERS)
+              (ge (get rw writer_owner) 0)
+              (or (eq (get rw writer_owner) 0) (eq (get rw readers) 0))))
+    (ret bool)
+    (body
+      (if (ne (get rw writer_owner) owner) (then (ret false)))
+      (set_field rw writer_owner 0)
+      (ret true)))
+
+  (fn mutex_rwlock_demo
+    (params (val initial i64) (val delta i64))
+    (eff alloc)
+    (req (and (ge initial -1000000) (le initial 1000000) (ge delta -1000000) (le delta 1000000)))
+    (ens (eq result (add initial delta)))
+    (ret i64)
+    (body
+      (let_mut m (call mutex_new initial))
+      (if (call mutex_try_lock m 1)
+        (then
+          ; Owner 2 cannot steal lock; owner 1 reads & mutates safely
+          (let cur (call mutex_get_locked m 1))
+          (do (call mutex_set_locked m 1 (add cur delta)))
+          (let _u (call mutex_unlock m 1))))
+
+      (let_mut rw (call rwlock_new initial))
+      (let_mut out (add initial delta))
+      (if (call rwlock_try_write rw 7)
+        (then
+          (do (call rwlock_write_val rw 7 (add initial delta)))
+          (let _wu (call rwlock_write_unlock rw 7))))
+      (if (call rwlock_try_read rw)
+        (then
+          (set out (call rwlock_read_val rw))
+          (let _ru (call rwlock_read_unlock rw))))
+      (ret out)))
+)

@@ -1,0 +1,110 @@
+; Single-use request/reply channel (`Oneshot`) enforcing at-most-once delivery.
+(module std/async/oneshot
+  (const ST_PENDING i64 0)
+  (const ST_SENT i64 1)
+  (const ST_RECEIVED i64 2)
+  (const ST_CLOSED i64 3)
+
+  (struct Oneshot
+    (field state i64)
+    (field value i64))
+
+  (fn oneshot_new
+    (params)
+    (eff alloc)
+    (ens (eq (get result state) ST_PENDING))
+    (ret Oneshot)
+    (body
+      (ret (new Oneshot ST_PENDING 0))))
+
+  (fn oneshot_send
+    (params (mut o Oneshot) (val val_in i64))
+    (eff)
+    (req (and (ge (get o state) 0) (le (get o state) 3)))
+    (ens (and (ge (get o state) 0) (le (get o state) 3)))
+    (ret bool)
+    (body
+      (if (ne (get o state) ST_PENDING) (then (ret false)))
+      (set_field o value val_in)
+      (set_field o state ST_SENT)
+      (ret true)))
+
+  (fn oneshot_close
+    (params (mut o Oneshot))
+    (eff)
+    (req (and (ge (get o state) 0) (le (get o state) 3)))
+    (ens (and (ge (get o state) 0) (le (get o state) 3)))
+    (ret bool)
+    (body
+      (if (ne (get o state) ST_PENDING) (then (ret false)))
+      (set_field o state ST_CLOSED)
+      (ret true)))
+
+  (fn oneshot_is_ready
+    (params (ref o Oneshot))
+    (eff)
+    (req (and (ge (get o state) 0) (le (get o state) 3)))
+    (ret bool)
+    (body
+      (ret (eq (get o state) ST_SENT))))
+
+  (fn oneshot_is_closed
+    (params (ref o Oneshot))
+    (eff)
+    (req (and (ge (get o state) 0) (le (get o state) 3)))
+    (ret bool)
+    (body
+      (ret (eq (get o state) ST_CLOSED))))
+
+  (fn oneshot_try_recv_or
+    (params (mut o Oneshot) (val default_val i64))
+    (eff)
+    (req (and (ge (get o state) 0) (le (get o state) 3)))
+    (ens (and (ge (get o state) 0) (le (get o state) 3)))
+    (ret i64)
+    (body
+      (if (ne (get o state) ST_SENT) (then (ret default_val)))
+      (set_field o state ST_RECEIVED)
+      (ret (get o value))))
+
+  (fn oneshot_wait_or
+    (params (mut o Oneshot) (val default_val i64) (val max_polls i64) (val wait_ms i64))
+    (eff async)
+    (req (and (ge (get o state) 0) (le (get o state) 3)
+              (ge max_polls 1) (le max_polls 16) (ge wait_ms 0) (le wait_ms 10000)))
+    (ens (and (ge (get o state) 0) (le (get o state) 3)))
+    (ret i64)
+    (body
+      (if (eq (get o state) ST_SENT)
+        (then
+          (set_field o state ST_RECEIVED)
+          (ret (get o value))))
+      (let_mut p 1)
+      (while
+        (inv (and (ge p 1) (le p max_polls) (ge (get o state) 0) (le (get o state) 3)))
+        (decreases (sub max_polls p))
+        (and (lt p max_polls) (eq (get o state) ST_PENDING))
+        (do (host async.sleep_ms wait_ms))
+        (if (eq (get o state) ST_SENT)
+          (then
+            (set_field o state ST_RECEIVED)
+            (ret (get o value))))
+        (set p (add p 1)))
+      (ret default_val)))
+
+  (fn oneshot_demo
+    (params (val val_in i64))
+    (eff alloc)
+    (req (and (ge val_in -1000000) (le val_in 1000000)))
+    (ret i64)
+    (body
+      (let_mut o (call oneshot_new))
+      (if (not (call oneshot_send o val_in)) (then (ret -9999999)))
+      ; Second send must fail
+      (if (call oneshot_send o 0) (then (ret -9999999)))
+      (let got (call oneshot_try_recv_or o -9999999))
+      ; Second receive must return default (at-most-once)
+      (let second (call oneshot_try_recv_or o 1234567))
+      (if (ne second 1234567) (then (ret -9999999)))
+      (ret got)))
+)
