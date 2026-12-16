@@ -3,12 +3,11 @@
 pub(crate) use crate::wasm::bridge_mem::{
     read_packed_bytes, read_packed_i64s, unpack_handle, write_input_buf,
 };
-use crate::wasm::runtime::{RunConfig, RuntimeError, VirtualHost};
-use crate::wasm::sandbox::{build_host_linker_for_mask, verify_module_imports};
+use crate::wasm::engine::{instantiate_cached, read_fuel_consumed};
+use crate::wasm::runtime::{RunConfig, RuntimeError};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Mutex, OnceLock};
-use wasmtime::{Config, Engine, Linker, Module, Store, Val};
+use std::collections::BTreeMap;
+use wasmtime::Val;
 
 /// How to interpret the return value of a bridged Wasm invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,93 +254,6 @@ pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
     raw
 }
 
-const MAX_CACHED_MODULES: usize = 256;
-
-struct SharedRuntime {
-    engine: Engine,
-    linker: Linker<VirtualHost>,
-    pinned_keys: std::collections::HashSet<[u8; 32]>,
-    pinned_modules: Mutex<HashMap<[u8; 32], Module>>,
-    modules: Mutex<HashMap<[u8; 32], Module>>,
-}
-
-static SHARED_RUNTIME: OnceLock<Result<SharedRuntime, String>> = OnceLock::new();
-
-fn shared_runtime() -> Result<&'static SharedRuntime, RuntimeError> {
-    match SHARED_RUNTIME.get_or_init(|| {
-        let mut cfg = Config::new();
-        cfg.consume_fuel(true);
-        let engine = Engine::new(&cfg).map_err(|e| e.to_string())?;
-        let linker = build_host_linker_for_mask(&engine, None).map_err(|e| e.to_string())?;
-        let mut pinned_keys: std::collections::HashSet<[u8; 32]> = crate::wasm::BOOTSTRAP_PASSES
-            .iter()
-            .map(|(_, bytes)| *blake3::hash(bytes).as_bytes())
-            .collect();
-        pinned_keys.insert(*blake3::hash(crate::wasm::BOOTSTRAP_CLI_WASM).as_bytes());
-        Ok(SharedRuntime {
-            engine,
-            linker,
-            pinned_keys,
-            pinned_modules: Mutex::new(HashMap::new()),
-            modules: Mutex::new(HashMap::new()),
-        })
-    }) {
-        Ok(rt) => Ok(rt),
-        Err(msg) => Err(RuntimeError::Wasmtime(msg.clone())),
-    }
-}
-
-/// Instantiates `wasm_bytes` in a fresh isolated `Store` using the process-wide compiled-module
-/// cache (sharing only immutable `Engine`/`Linker`/`Module`; every run gets a fresh `Store` & `Instance`).
-pub(crate) fn instantiate_cached(
-    wasm_bytes: &[u8],
-    run_cfg: &RunConfig,
-) -> Result<(Store<VirtualHost>, wasmtime::Instance), RuntimeError> {
-    let rt = shared_runtime()?;
-    let key = *blake3::hash(wasm_bytes).as_bytes();
-    let is_pinned = rt.pinned_keys.contains(&key);
-    let cache_map = if is_pinned {
-        &rt.pinned_modules
-    } else {
-        &rt.modules
-    };
-    let module = {
-        let guard = cache_map
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.get(&key).cloned()
-    };
-    let module = if let Some(m) = module {
-        m
-    } else {
-        let compiled = Module::new(&rt.engine, wasm_bytes)
-            .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
-        let mut guard = cache_map
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !is_pinned && guard.len() >= MAX_CACHED_MODULES {
-            guard.clear();
-        }
-        guard.insert(key, compiled.clone());
-        compiled
-    };
-    let mut store = Store::new(&rt.engine, VirtualHost::new(run_cfg));
-    store
-        .set_fuel(run_cfg.fuel_limit)
-        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
-    let instance = if let Some(mask) = run_cfg.allowed_effects_mask {
-        verify_module_imports(&module, mask)?;
-        build_host_linker_for_mask(&rt.engine, Some(mask))?
-            .instantiate(&mut store, &module)
-            .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?
-    } else {
-        rt.linker
-            .instantiate(&mut store, &module)
-            .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?
-    };
-    Ok((store, instance))
-}
-
 pub(crate) fn run_wasm_with_raw_bufs(
     wasm_bytes: &[u8],
     fn_name: &str,
@@ -431,9 +343,7 @@ pub(crate) fn run_wasm_with_raw_bufs(
         OutputKind::I64Buf => (None, Some(read_packed_i64s(&store, memory, return_i64)?)),
     };
 
-    let fuel_remaining = store
-        .get_fuel()
-        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+    let fuel_consumed = read_fuel_consumed(&store, run_cfg)?;
     let arena_bytes_used = heap_global
         .get(&mut store)
         .i32()
@@ -445,7 +355,7 @@ pub(crate) fn run_wasm_with_raw_bufs(
         return_i64,
         output_bytes,
         output_i64s,
-        fuel_consumed: run_cfg.fuel_limit.saturating_sub(fuel_remaining),
+        fuel_consumed,
         io_log: store.data().io_log.clone(),
         arena_bytes_used,
         fs_files: store.data().fs_state.files.clone(),

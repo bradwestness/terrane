@@ -15,7 +15,7 @@ use terrane::spec::{
 };
 use terrane::wasm::{
     CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, TypedVal, parse_module,
-    precompile_aot, run_compile_verify_self_hosted, run_wasm,
+    precompile_aot, precompile_aot_release, run_compile_verify_self_hosted, run_wasm,
 };
 
 pub(crate) enum PlateAction {
@@ -163,6 +163,7 @@ pub(crate) fn cmd_emit_linked(
     spec: Option<&Path>,
     out: &Path,
     aot: bool,
+    release: bool,
 ) -> Result<()> {
     let (module, public_exports) = load_module_maybe_linked(file, spec)?;
     let src = format_module(&module);
@@ -183,18 +184,27 @@ pub(crate) fn cmd_emit_linked(
         bail!("cannot emit Wasm for module with static check errors");
     }
     let wasm = compiled.wasm_bytes;
-    let bytes = if aot { precompile_aot(&wasm)? } else { wasm };
+    let bytes = if aot {
+        if release {
+            precompile_aot_release(&wasm)?
+        } else {
+            precompile_aot(&wasm)?
+        }
+    } else {
+        wasm
+    };
     fs::write(out, &bytes)
         .with_context(|| format!("failed to write output '{}'", out.display()))?;
-    let kind = if aot {
-        "Cranelift AOT (.cwasm)"
-    } else {
-        "WebAssembly (.wasm)"
+    let kind = match (aot, release) {
+        (true, true) => "Cranelift AOT release (.cwasm)",
+        (true, false) => "Cranelift AOT (.cwasm)",
+        (false, _) => "WebAssembly (.wasm)",
     };
     println!("emitted {kind}: {} ({} bytes)", out.display(), bytes.len());
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_run_linked(
     file: &Path,
     spec: Option<&Path>,
@@ -202,6 +212,7 @@ pub(crate) fn cmd_run_linked(
     args: &[i64],
     seed: u64,
     fuel: u64,
+    release: bool,
     json: bool,
 ) -> Result<()> {
     let (module, public_exports) = load_module_maybe_linked(file, spec)?;
@@ -225,6 +236,7 @@ pub(crate) fn cmd_run_linked(
     let cfg = RunConfig {
         seed,
         fuel_limit: fuel,
+        release,
         ..RunConfig::default()
     };
     let result = run_wasm(&compiled.wasm_bytes, function, args, &cfg)?;
@@ -254,6 +266,7 @@ struct PlateBuildSummary {
     out: String,
     bytes: usize,
     aot: bool,
+    release: bool,
     verified: bool,
 }
 
@@ -271,10 +284,12 @@ fn plate_search_roots(plates_root: &Path) -> Vec<PathBuf> {
     roots
 }
 
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub(crate) fn cmd_build_plate(
     target: Option<&Path>,
     out: Option<&Path>,
     aot: bool,
+    release: bool,
     verify: bool,
     z3: String,
     json: bool,
@@ -314,7 +329,11 @@ pub(crate) fn cmd_build_plate(
     }
 
     let bytes = if aot {
-        precompile_aot(&built.wasm_bytes)?
+        if release {
+            precompile_aot_release(&built.wasm_bytes)?
+        } else {
+            precompile_aot(&built.wasm_bytes)?
+        }
     } else {
         built.wasm_bytes.clone()
     };
@@ -329,12 +348,17 @@ pub(crate) fn cmd_build_plate(
         out: out_path.display().to_string(),
         bytes: bytes.len(),
         aot,
+        release,
         verified: verify,
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
-        let kind = if aot { ".cwasm (AOT)" } else { ".wasm" };
+        let kind = match (aot, release) {
+            (true, true) => ".cwasm (AOT release)",
+            (true, false) => ".cwasm (AOT)",
+            (false, _) => ".wasm",
+        };
         let perms = format_permissions(summary.allowed_effects.as_deref());
         println!(
             "build ok: {} ({}) -> {} ({} B {kind}, permissions={perms})",
@@ -355,6 +379,7 @@ pub(crate) fn cmd_run_plate(
     json: bool,
     fs_root: Option<&Path>,
     fs_read_only: bool,
+    release: bool,
 ) -> Result<()> {
     let default_root = default_plates_root();
     let (plate_name, plates_root) =
@@ -374,6 +399,7 @@ pub(crate) fn cmd_run_plate(
     let base_cfg = RunConfig {
         seed,
         fuel_limit: fuel.unwrap_or(1_000_000),
+        release,
         fs_host_root: fs_root.map(Path::to_path_buf),
         fs_read_only,
         ..RunConfig::default()

@@ -43,11 +43,13 @@ pub(crate) enum Command {
         spec: Option<PathBuf>,
         out: PathBuf,
         aot: bool,
+        release: bool,
     },
     Build {
         target: Option<PathBuf>,
         out: Option<PathBuf>,
         aot: bool,
+        release: bool,
         verify: bool,
         z3: String,
         json: bool,
@@ -63,6 +65,7 @@ pub(crate) enum Command {
         plate_args: Vec<String>,
         fs_root: Option<PathBuf>,
         fs_read_only: bool,
+        release: bool,
     },
     Verify {
         spec: Option<PathBuf>,
@@ -126,6 +129,7 @@ pub(crate) enum Command {
         z3: String,
         fs_root: Option<PathBuf>,
         fs_read_only: bool,
+        release: bool,
     },
     Lint {
         paths: Vec<PathBuf>,
@@ -242,7 +246,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
         let val = read_len_prefixed_str(body, &mut pos)?;
         match tag {
             1 => f.pos.push(val),
-            2..=9 | 22..=24 => f.flags |= 1u32 << u32::from(tag),
+            2..=9 | 22..=24 | 29 => f.flags |= 1u32 << u32::from(tag),
             10 => f.z3 = Some(val),
             11 => f.smt_mode = Some(val.parse::<SmtMode>().map_err(anyhow::Error::msg)?),
             12 => f.fns.push(val),
@@ -303,6 +307,7 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
         f.has(8),
         f.has(9),
     );
+    let release = f.has(29);
     let mut pos = std::mem::take(&mut f.pos).into_iter();
     let z3 = f.z3.take().unwrap_or_else(|| "z3".to_owned());
     Ok(match cmd_id {
@@ -328,16 +333,18 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
             spec: f.spec,
             out: f.out.context("missing --out")?,
             aot,
+            release,
         },
         5 => Command::Build {
             target: pos.next().map(PathBuf::from),
             out: f.out,
             aot,
+            release,
             verify,
             z3,
             json,
         },
-        6 => build_run_command(&mut pos, f, json, fs_read_only),
+        6 => build_run_command(&mut pos, f, json, fs_read_only, release),
         7 => Command::Verify {
             spec: pos.next().map(PathBuf::from),
             file: pos.next().map(PathBuf::from),
@@ -423,15 +430,19 @@ fn build_ext_command(
             seed: f.seed.unwrap_or(DEFAULT_VERIFY_SEED),
             json,
         },
-        19 => Command::Serve {
-            target: pos.next().map(PathBuf::from),
-            host: f.host,
-            port: f.port,
-            verify,
-            z3,
-            fs_root: f.fs_root,
-            fs_read_only,
-        },
+        19 => {
+            let release = f.has(29);
+            Command::Serve {
+                target: pos.next().map(PathBuf::from),
+                host: f.host,
+                port: f.port,
+                verify,
+                z3,
+                fs_root: f.fs_root,
+                fs_read_only,
+                release,
+            }
+        }
         _ => Command::Lint {
             paths: pos.map(PathBuf::from).collect(),
             profile: f.profile.unwrap_or(LintProfile::Wasm),
@@ -445,6 +456,7 @@ fn build_run_command(
     f: RawFields,
     json: bool,
     fs_read_only: bool,
+    release: bool,
 ) -> Command {
     Command::Run {
         target: pos.next().map(PathBuf::from),
@@ -457,6 +469,7 @@ fn build_run_command(
         plate_args: f.plate_args,
         fs_root: f.fs_root,
         fs_read_only,
+        release,
     }
 }
 

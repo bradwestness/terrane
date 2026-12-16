@@ -4,9 +4,9 @@
 
 use crate::ir::{EnumDef, Module as IrModule, StructDef, Type};
 use crate::wasm::bridge::{
-    encode_i64_slice, instantiate_cached, read_packed_bytes, read_packed_i64s, unpack_handle,
-    write_input_buf,
+    encode_i64_slice, read_packed_bytes, read_packed_i64s, unpack_handle, write_input_buf,
 };
+use crate::wasm::engine::{instantiate_cached, read_fuel_consumed};
 use crate::wasm::runtime::{RunConfig, RuntimeError, VirtualHost};
 use crate::wasm::typed_val::{TypedRunResult, TypedVal};
 use std::collections::BTreeMap;
@@ -87,7 +87,7 @@ pub fn run_wasm_typed(
         .collect();
 
     func.call(&mut store, &wasm_args, &mut results)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
 
     let raw_ret = match results.first() {
         Some(Val::I64(v)) => *v,
@@ -97,11 +97,7 @@ pub fn run_wasm_typed(
     let return_val = unmarshal_slot_i64(raw_ret, &ir_fn.ret, &ctx, &store, 0)?;
 
     let heap_after = read_heap_ptr(&ctx, &mut store);
-    let fuel_remaining = store
-        .get_fuel()
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    let fuel_consumed = run_cfg.fuel_limit.saturating_sub(fuel_remaining);
+    let fuel_consumed = read_fuel_consumed(&store, run_cfg)?;
     let arena_bytes_used = heap_after.saturating_sub(heap_before);
     Ok(build_typed_run_result(
         fn_name,

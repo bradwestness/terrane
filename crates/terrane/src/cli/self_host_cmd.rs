@@ -15,7 +15,8 @@ use terrane::wasm::{
     BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_VCGEN_WASM,
     CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SelfHostCheckOutput, SmtMode,
     bootstrap_pipeline, lex_with_wasm, parse_sexprs_with_wasm, precompile_aot,
-    run_compile_verify_self_hosted, run_wasm, verify_with_self_hosted_pipeline_mode,
+    precompile_aot_release, run_compile_verify_self_hosted, run_wasm,
+    verify_with_self_hosted_pipeline_mode,
 };
 
 pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
@@ -123,7 +124,12 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn cmd_emit_self_hosted(file: &Path, out: &Path, aot: bool) -> Result<()> {
+pub(crate) fn cmd_emit_self_hosted(
+    file: &Path,
+    out: &Path,
+    aot: bool,
+    release: bool,
+) -> Result<()> {
     let source = terrane::spec::resolve_linked_trn_source(file)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", file.display()))?;
@@ -148,16 +154,20 @@ pub(crate) fn cmd_emit_self_hosted(file: &Path, out: &Path, aot: bool) -> Result
         );
     }
     let bytes = if aot {
-        precompile_aot(&compiled.wasm_bytes)?
+        if release {
+            precompile_aot_release(&compiled.wasm_bytes)?
+        } else {
+            precompile_aot(&compiled.wasm_bytes)?
+        }
     } else {
         compiled.wasm_bytes
     };
     fs::write(out, &bytes)
         .with_context(|| format!("failed to write output '{}'", out.display()))?;
-    let kind = if aot {
-        "Cranelift AOT (.cwasm)"
-    } else {
-        "WebAssembly (.wasm)"
+    let kind = match (aot, release) {
+        (true, true) => "Cranelift AOT release (.cwasm)",
+        (true, false) => "Cranelift AOT (.cwasm)",
+        (false, _) => "WebAssembly (.wasm)",
     };
     println!(
         "self-hosted emit ok ({kind}): {} ({} bytes; emitter={}B, fuel={}, arena={}B)",
@@ -176,6 +186,7 @@ pub(crate) fn cmd_run_self_hosted(
     args: &[i64],
     seed: u64,
     fuel: u64,
+    release: bool,
     json: bool,
 ) -> Result<()> {
     let source = terrane::spec::resolve_linked_trn_source(file)
@@ -204,6 +215,7 @@ pub(crate) fn cmd_run_self_hosted(
     let cfg = RunConfig {
         seed,
         fuel_limit: fuel,
+        release,
         ..RunConfig::default()
     };
     let result = run_wasm(&compiled.wasm_bytes, function, args, &cfg)?;

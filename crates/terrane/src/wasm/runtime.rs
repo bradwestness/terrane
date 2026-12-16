@@ -2,16 +2,16 @@
 //! capabilities (`io`, `clock`, `rng`, `async`, `fs`, `http`, `db`), and Cranelift AOT precompilation.
 
 use crate::wasm::async_rt::AsyncHostState;
-use crate::wasm::bridge::instantiate_cached;
 use crate::wasm::chan_rt::ChanHostState;
 use crate::wasm::db_rt::DbHostState;
+use crate::wasm::engine::{EngineMode, instantiate_cached, read_fuel_consumed, shared_runtime};
 use crate::wasm::fs_rt::FsHostState;
 pub use crate::wasm::host_config::{RunConfig, RunResult, RuntimeError};
 use crate::wasm::http_rt::HttpHostState;
 use crate::wasm::net_rt::NetHostState;
 use crate::wasm::smt_rt::SmtHostState;
 use crate::wasm::wasm_exec_rt::WasmExecHostState;
-use wasmtime::{Config, Engine, Val};
+use wasmtime::Val;
 
 pub(crate) struct VirtualHost {
     pub(crate) io_log: Vec<i64>,
@@ -76,12 +76,19 @@ impl VirtualHost {
     }
 }
 
-/// Precompiles a `.wasm` binary to native Cranelift AOT machine code (`.cwasm`).
+/// Precompiles a `.wasm` binary to native Cranelift AOT machine code (`.cwasm`) with fuel metering.
 pub fn precompile_aot(wasm_bytes: &[u8]) -> Result<Vec<u8>, RuntimeError> {
-    let mut cfg = Config::new();
-    cfg.consume_fuel(true);
-    let engine = Engine::new(&cfg).map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    engine
+    shared_runtime(EngineMode::DebugFuel)?
+        .engine
+        .precompile_module(wasm_bytes)
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))
+}
+
+/// Precompiles a `.wasm` binary to speed-optimized Cranelift AOT machine code (`.cwasm`)
+/// with fuel metering and epoch checks disabled (`OptLevel::Speed`).
+pub fn precompile_aot_release(wasm_bytes: &[u8]) -> Result<Vec<u8>, RuntimeError> {
+    shared_runtime(EngineMode::ReleaseFast)?
+        .engine
         .precompile_module(wasm_bytes)
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))
 }
@@ -121,12 +128,9 @@ pub fn run_wasm(
 
     let mut results = vec![Val::I64(0); ty.results().len()];
     func.call(&mut store, &wasm_args, &mut results)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
 
-    let fuel_remaining = store
-        .get_fuel()
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    let fuel_consumed = run_cfg.fuel_limit.saturating_sub(fuel_remaining);
+    let fuel_consumed = read_fuel_consumed(&store, run_cfg)?;
 
     let arena_bytes_used = instance
         .get_global(&mut store, "__terrane_heap_ptr")
