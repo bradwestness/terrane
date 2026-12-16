@@ -169,7 +169,7 @@
   (fn build_cmd_map
     (params)
     (eff alloc)
-    (ens (and (gt (get result cap) 0) (ge (len (get result offs)) (get result cap)) (ge (len (get result lens)) (get result cap)) (ge (len (get result hashes)) (get result cap)) (ge (len (get result vals)) (get result cap)) (ge (len (get result states)) (get result cap))))
+    (ens (and (gt (get result cap) 0) (ge (len (get result offs)) (get result cap)) (ge (len (get result lens)) (get result cap)) (ge (len (get result hashes)) (get result cap)) (ge (len (get result vals)) (get result cap)) (ge (len (get result states)) (get result cap)) (ge (get result arena_len) 0) (le (get result arena_len) (len (get result arena)))))
     (ret Dep_std_alloc_str_map__StrMapI64)
     (body
       (let m (call std/alloc/str_map::str_map_new 32))
@@ -202,7 +202,7 @@
   (fn build_flag_map
     (params)
     (eff alloc)
-    (ens (and (gt (get result cap) 0) (ge (len (get result offs)) (get result cap)) (ge (len (get result lens)) (get result cap)) (ge (len (get result hashes)) (get result cap)) (ge (len (get result vals)) (get result cap)) (ge (len (get result states)) (get result cap))))
+    (ens (and (gt (get result cap) 0) (ge (len (get result offs)) (get result cap)) (ge (len (get result lens)) (get result cap)) (ge (len (get result hashes)) (get result cap)) (ge (len (get result vals)) (get result cap)) (ge (len (get result states)) (get result cap)) (ge (get result arena_len) 0) (le (get result arena_len) (len (get result arena)))))
     (ret Dep_std_alloc_str_map__StrMapI64)
     (body
       (let m (call std/alloc/str_map::str_map_new 64))

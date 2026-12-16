@@ -107,21 +107,19 @@ function renderListItem(item, section) {
       renderInline(rest)
     }</li>`;
   }
-  if (
-    section === "contracts" ||
-    /^(Given|When|Then|Requires|Assumes|Returns|Ensures|Guarantees|Always)\s/i
-      .test(
-        trimmed,
-      )
-  ) {
-    const match = trimmed.match(
-      /^(Given|When|Then|Requires|Assumes|Returns|Ensures|Guarantees|Always)\s+(.+)$/i,
-    );
+  if (section === "invariants") {
+    const invMatch = trimmed.match(/^`([^`]+)`:\s*(.+)$/);
+    if (invMatch) {
+      return `<li class="md-contract-item"><span class="md-tag md-tag-pre">${
+        escapeHtml(invMatch[1])
+      }</span> ${renderInline(invMatch[2])}</li>`;
+    }
+  }
+  if (/^(Given|When|Returns)\s/i.test(trimmed)) {
+    const match = trimmed.match(/^(Given|When|Returns)\s+(.+)$/i);
     if (match) {
       const kw = match[1].toLowerCase();
-      const cls = kw === "given" || kw === "requires" || kw === "assumes"
-        ? "md-tag-pre"
-        : "md-tag-post";
+      const cls = kw === "given" ? "md-tag-pre" : "md-tag-post";
       return `<li class="md-contract-item"><span class="md-tag ${cls}">${
         escapeHtml(match[1])
       }</span> ${renderInline(match[2])}</li>`;

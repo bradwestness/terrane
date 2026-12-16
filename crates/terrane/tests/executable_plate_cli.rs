@@ -147,7 +147,7 @@ fn cli_zero_flag_run_and_build_in_single_plate_root_repo() {
     .expect("write manifest");
     fs::write(
         dir.join("main.trn.md"),
-        "# solo/main\n\n## Permissions\n- Only: io\n\n## Functions\n\n### `main() -> int`\n- Returns `result == 0`\n",
+        "# solo/main\n\n## Permissions\n- Only: io\n\n## Behavior\n\n### `main() -> int`\n- Returns `result == 0`\n",
     )
     .expect("write main spec");
     fs::write(

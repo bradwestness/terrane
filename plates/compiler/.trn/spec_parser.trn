@@ -1024,29 +1024,26 @@
         (then
           (store st ST_SECTION SEC_SEQUENCE)
           (ret (call enter_sequence src a b line_no st out))))
-      (if (ge (call find_byte src a b CH_LPAREN) 0)
-        (then (ret (call handle_export_heading src a b line_no st out))))
       (let seen (load st ST_SEEN_SECS))
-      (if (or (call slice_eq_ci src a b "permissions") (call slice_eq_ci src a b "capabilities"))
+      (if (call slice_eq_ci src a b "permissions")
         (then
           (if (ne (band seen 1) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 1))
           (store st ST_SECTION SEC_PERMISSIONS)
           (ret STATUS_OK)))
-      (if (or (call slice_eq_ci src a b "dependencies") (call slice_eq_ci src a b "plates"))
+      (if (call slice_eq_ci src a b "dependencies")
         (then
           (if (ne (band seen 2) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 2))
           (store st ST_SECTION SEC_DEPS)
           (ret STATUS_OK)))
-      (if (or (call slice_eq_ci src a b "constants") (call slice_eq_ci src a b "consts"))
+      (if (call slice_eq_ci src a b "constants")
         (then
           (if (ne (band seen 4) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 4))
           (store st ST_SECTION SEC_CONSTANTS)
           (ret STATUS_OK)))
-      (if (or (call slice_eq_ci src a b "limits")
-              (or (call slice_eq_ci src a b "budget") (call slice_eq_ci src a b "budgets")))
+      (if (call slice_eq_ci src a b "limits")
         (then
           (if (ne (band seen 8) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 8))
@@ -1072,9 +1069,7 @@
           (store st 36 0)
           (store st 37 line_no)
           (ret STATUS_OK)))
-      (if (or (call slice_eq_ci src a b "functions")
-              (or (call slice_eq_ci src a b "exports")
-                  (or (call slice_eq_ci src a b "behavior") (call slice_eq_ci src a b "behaviour"))))
+      (if (call slice_eq_ci src a b "behavior")
         (then
           (if (ne (band seen 64) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 64))
@@ -1091,8 +1086,7 @@
           (store st ST_TOPO_LINE line_no)
           (do (call emit_rec out 29 line_no 0 0 0 0))
           (ret STATUS_OK)))
-      (store st ST_EXP_NESTED 0)
-      (ret (call handle_export_heading src a b line_no st out))))
+      (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
 
   ; Parses first positive integer inside `(` ... `)` of a `### Fuzz` / `### Simulate` heading.
   (fn parse_heading_count
@@ -1123,7 +1117,7 @@
       (if (eq digs 0) (then (ret -1)))
       (ret acc)))
 
-  ; Handles a function subsection heading (`###` under `## fn`, or `####` under `### fn`).
+  ; Handles a canonical `####` subsection heading inside a `### fn(...)` export under `## Behavior`.
   (fn handle_export_sub
     (params (ref src bytes) (val s i64) (val e i64) (val line_no i64) (mut st buf) (mut out buf))
     (eff)
@@ -1132,16 +1126,6 @@
     (body
       (let a (call trim_left src s e))
       (let b (call trim_right src a e))
-      (if (call slice_eq_ci src a b "contracts")
-        (then
-          (store st ST_SUB SUB_CONTRACTS)
-          (ret STATUS_OK)))
-      (if (call slice_eq_ci src a b "examples")
-        (then
-          (store st ST_SUB SUB_EXAMPLES)
-          (store st ST_TBL_COLS 0)
-          (store st ST_TBL_SEP 0)
-          (ret STATUS_OK)))
       (if (or (call slice_eq_ci src a b "case")
               (or (call slice_starts_ci src a b "case:") (call slice_starts_ci src a b "case ")))
         (then
@@ -1151,8 +1135,7 @@
           (store out 12 (add (load out 12) 1))
           (store st ST_SUB SUB_CASE)
           (ret STATUS_OK)))
-      (if (or (call slice_eq_ci src a b "state machine")
-              (or (call slice_eq_ci src a b "state diagram") (call slice_eq_ci src a b "fsm")))
+      (if (call slice_eq_ci src a b "state machine")
         (then
           (do (call emit_rec out 24 (load st ST_CUR_EXP) line_no 0 0 0))
           (store st ST_SUB SUB_STATE_MACHINE)
@@ -1172,7 +1155,7 @@
           (store st ST_SUB SUB_SIMULATE)
           (store st ST_SIM_SEEDS n)
           (ret STATUS_OK)))
-      (if (or (call slice_starts_ci src a b "fuzz") (call slice_starts_ci src a b "property"))
+      (if (call slice_starts_ci src a b "fuzz")
         (then
           (let n (call parse_heading_count src a b))
           (if (lt n 0) (then (ret (call fail_at out ERR_BAD_FUZZ line_no))))
@@ -1182,8 +1165,7 @@
           (ret STATUS_OK)))
       (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
 
-  ; Handles a `### <heading>` line: either an exported function inside `## Functions`,
-  ; or a subsection inside a top-level `## fn(...)` export.
+  ; Handles a `### <heading>` line: an exported function inside `## Behavior`.
   (fn handle_h3
     (params (ref src bytes) (val s i64) (val e i64) (val line_no i64) (mut st buf) (mut out buf))
     (eff)
@@ -1199,8 +1181,6 @@
           (let rc (call handle_export_heading src a b line_no st out))
           (if (eq rc STATUS_OK) (then (store st ST_EXP_NESTED 1)))
           (ret rc)))
-      (if (eq sec SEC_EXPORT)
-        (then (ret (call handle_export_sub src s e line_no st out))))
       (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
 
   ; Handles a `#### <subsection>` heading inside a `### fn(...)` export under `## Functions`.
@@ -1652,23 +1632,19 @@
         (then
           (if is_bul
             (then
-              (if (or (call slice_starts_ci src bs b "given")
-                      (or (call slice_starts_ci src bs b "requires") (call slice_starts_ci src bs b "assumes")))
+              (if (call slice_starts_ci src bs b "given")
                 (then
                   (do (call emit_rec out REC_CONTRACT exp_idx 0 bs b line_no))
                   (store out 14 (add (load out 14) 1))
                   (ret STATUS_OK)))
-              (if (or (call slice_starts_ci src bs b "then")
-                      (or (call slice_starts_ci src bs b "when")
-                          (or (call slice_starts_ci src bs b "returns")
-                              (or (call slice_starts_ci src bs b "ensures")
-                                  (or (call slice_starts_ci src bs b "always returns")
-                                      (or (call slice_starts_ci src bs b "guarantees") (call slice_starts_ci src bs b "always")))))))
+              (if (or (call slice_starts_ci src bs b "returns")
+                      (call slice_starts_ci src bs b "when"))
                 (then
                   (do (call emit_rec out REC_CONTRACT exp_idx 1 bs b line_no))
                   (store out 14 (add (load out 14) 1))
                   (ret STATUS_OK)))
-              (if (call slice_starts_ci src bs b "param")
+              (if (and (call slice_starts_ci src bs b "param")
+                       (not (call slice_starts_ci src bs b "parameter")))
                 (then
                   (do (call emit_rec out REC_CONTRACT exp_idx 2 bs b line_no))
                   (ret STATUS_OK)))

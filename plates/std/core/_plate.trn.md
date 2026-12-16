@@ -3,7 +3,7 @@
 Pure, zero-allocation standard library primitives (`cursor`, `fmt`, `hash`, `parse`, `slice`, `utf8`).
 
 ## Permissions
-- Only: none
+- Only: `pure`
 
 ## Limits
 - Wasm size: <= 4 KB

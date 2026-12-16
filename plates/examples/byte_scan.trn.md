@@ -11,7 +11,7 @@ unsigned LEB128 bit-packing (`band`/`bor`/`shr_u`), and linear-memory byte trans
 - Memory: <= 1 KB
 - Fuel: <= 20,000
 
-## Functions
+## Behavior
 
 ### `leb128_len(value: int) -> int`
 
@@ -19,11 +19,9 @@ Computes the exact encoded byte length of a non-negative integer in unsigned LEB
 
 - Param `value`: Non-negative 64-bit integer to measure.
 
-#### Contracts
 - Given `value >= 0`
 - Returns `1 <= result <= 10`
 
-#### Examples
 | value | returns |
 | --- | --- |
 | 0 | 1 |

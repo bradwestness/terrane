@@ -4,29 +4,21 @@ Self-hosted JSON-RPC 2.0 & MCP protocol parser, `initialize`/`tools/list` handle
 `tools/call` validator & TLV dispatcher, and response envelope serializer built on
 `std/core/cursor`, `std/alloc/str_buf`, and `std/alloc/str_map`.
 
-## Permissions
-- Only: `alloc`
-
 ## Dependencies
 - `std` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 16 KB
-- Memory: <= 512 KB
-- Fuel: <= 200,000
 - Overflow: checked
 
-## Functions
+## Behavior
 
 ### `mcp_route_line(line: bytes, version: bytes) -> bytes`
 
 Parses a JSON-RPC 2.0 request line and returns a tagged action buffer (`out[0] == 0` to ignore a notification without `id`, `out[0] == 1` with a complete JSON-RPC 2.0 response line in `out[1..]`, or `out[0] == 2` with `[tool_id: u8, id_len: u32_le, id_raw, args_len: u32_le, args_raw]` for host tool dispatch).
 
-#### Contracts
-- Given `len(line) <= 1048576 && len(version) <= 64`
+- Given `len(line) <= 1048576 and len(version) <= 64`
 - Returns `len(result) >= 1`
 
-#### Examples
 | line | version | returns |
 | --- | --- | --- |
 | "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}" | "0.1.0" | b"\x00" |
@@ -40,11 +32,9 @@ Parses a JSON-RPC 2.0 request line and returns a tagged action buffer (`out[0] =
 
 Serializes a JSON-RPC 2.0 MCP `tools/call` response envelope (`isError: false` emits `payload_text` directly; `isError: true` wraps `{"error": ...}`).
 
-#### Contracts
-- Given `len(id_raw) <= 256 && len(payload_text) <= 1048576`
+- Given `len(id_raw) <= 256 and len(payload_text) <= 1048576`
 - Returns `len(result) >= 16`
 
-#### Examples
 | id_raw | payload_text | is_error | returns |
 | --- | --- | --- | --- |
 | "1" | "{\"ok\":true}" | false | "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true}\"}],\"isError\":false}}" |
@@ -54,11 +44,9 @@ Serializes a JSON-RPC 2.0 MCP `tools/call` response envelope (`isError: false` e
 
 Returns the action tag (`0` = ignore, `1` = respond directly, `2` = dispatch tool call) of `mcp_route_line`.
 
-#### Contracts
-- Given `len(line) <= 1048576 && len(version) <= 64`
+- Given `len(line) <= 1048576 and len(version) <= 64`
 - Returns `0 <= result <= 2`
 
-#### Examples
 | line | version | returns |
 | --- | --- | --- |
 | "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}" | "0.1.0" | 1 |

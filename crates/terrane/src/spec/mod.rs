@@ -44,7 +44,7 @@ pub use plate::{
     parse_plate_manifest, resolve_spec_module_path,
 };
 pub use plate_discover::resolve_plate_target;
-pub use policy::apply_policy_ceiling;
+pub use policy::{apply_ancestor_plate_ceilings, apply_policy_ceiling};
 pub use verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 pub use wit::export_wit;
 pub use workspace::{DirectoryVerifyReport, SpecCheckEntry, verify_directory};

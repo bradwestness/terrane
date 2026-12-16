@@ -135,14 +135,15 @@ fn std_demo_links_tree_shakes_proves_modularly_and_executes() {
 fn capability_attenuation_allows_pure_core_and_blocks_alloc_from_std_meta_plate() {
     let cfg = repo_verify_cfg();
 
-    // Importing `std` with `allow: none` permits pure `std/core/hash::mix53`!
+    // Importing `std` with `allow: pure` permits pure `std/core/hash::mix53`!
     let ok_spec = parse_spec(
         "# pure_consumer
 ## Permissions
-- Only: none
+- Only: pure
 ## Dependencies
-- `std` (allow: none)
-## `h(x: int) -> int`
+- `std` (allow: pure)
+## Behavior
+### `h(x: int) -> int`
 - Returns `0 <= result <= 9007199254740991`
 ",
     )
@@ -160,14 +161,15 @@ fn capability_attenuation_allows_pure_core_and_blocks_alloc_from_std_meta_plate(
     let ok_rep = verify_module_against_spec(&ok_spec, &ok_mod, &cfg);
     assert!(ok_rep.passed, "pure std/core call should pass: {ok_rep:#?}");
 
-    // Same `std` import with `allow: none` MUST reject calling `std/alloc/leb128::encode_uleb`!
+    // Same `std` import with `allow: pure` MUST reject calling `std/alloc/leb128::encode_uleb`!
     let bad_spec = parse_spec(
         "# sneaky_consumer
 ## Permissions
 - Only: `alloc`
 ## Dependencies
-- `std` (allow: none)
-## `f(v: int) -> int`
+- `std` (allow: pure)
+## Behavior
+### `f(v: int) -> int`
 ",
     )
     .expect("parse bad spec");
@@ -205,13 +207,13 @@ fn blake3_merkle_hash_pin_accepts_exact_prefix_and_rejects_mismatch() {
     .expect("parse");
 
     let good_spec = parse_spec(&format!(
-        "# pinned\n## Permissions\n- Only: none\n## Dependencies\n- `std` (`blake3:{good_prefix}`, allow: none)\n## `h(x: int) -> int`\n"
+        "# pinned\n## Permissions\n- Only: pure\n## Dependencies\n- `std` (`blake3:{good_prefix}`, allow: pure)\n## Behavior\n### `h(x: int) -> int`\n"
     ))
     .expect("good spec");
     assert!(verify_module_against_spec(&good_spec, &mod_ir, &cfg).passed);
 
     let bad_spec = parse_spec(
-        "# pinned\n## Permissions\n- Only: none\n## Dependencies\n- `std` (`blake3:deadbeef0000`, allow: none)\n## `h(x: int) -> int`\n",
+        "# pinned\n## Permissions\n- Only: pure\n## Dependencies\n- `std` (`blake3:deadbeef0000`, allow: pure)\n## Behavior\n### `h(x: int) -> int`\n",
     )
     .expect("bad spec");
     let bad_rep = verify_module_against_spec(&bad_spec, &mod_ir, &cfg);
@@ -233,12 +235,12 @@ fn detects_cyclic_plate_includes() {
     fs::create_dir_all(tmp.join("specs/b")).expect("mkdir b");
     fs::write(
         tmp.join("specs/a/_plate.trn.md"),
-        "# a\n## Permissions\n- Only: none\n## Includes\n- `b`\n",
+        "# a\n## Permissions\n- Only: pure\n## Includes\n- `b`\n",
     )
     .expect("write a");
     fs::write(
         tmp.join("specs/b/_plate.trn.md"),
-        "# b\n## Permissions\n- Only: none\n## Includes\n- `a`\n",
+        "# b\n## Permissions\n- Only: pure\n## Includes\n- `a`\n",
     )
     .expect("write b");
 
@@ -257,12 +259,12 @@ fn standalone_root_plate_loads_and_verifies_without_plates_wrapper() {
     fs::create_dir_all(tmp.join(".trn")).expect("mkdir .trn");
     fs::write(
         tmp.join("_plate.trn.md"),
-        "# solo\n## Permissions\n- Only: none\n",
+        "# solo\n## Permissions\n- Only: pure\n",
     )
     .expect("write manifest");
     fs::write(
         tmp.join("math.trn.md"),
-        "# solo/math\n## Permissions\n- Only: none\n## `inc(x: int) -> int`\n- Ensures: `result == x + 1`\n",
+        "# solo/math\n## Permissions\n- Only: pure\n## Behavior\n### `inc(x: int) -> int`\n- Returns `result == x + 1`\n",
     )
     .expect("write spec");
     fs::write(
@@ -352,7 +354,8 @@ fn transitive_plate_dep_resolves_std_io_to_std_core_automatically() {
          - Only: alloc, io\n\
          ## Dependencies\n\
          - `std/io` (allow: alloc, io)\n\
-         ## `greet(n: int) -> int`\n",
+         ## Behavior\n\
+         ### `greet(n: int) -> int`\n",
     )
     .expect("parse spec");
     let module = parse_module(
@@ -406,7 +409,8 @@ fn links_and_executes_std_alloc_result_enums_across_plates() {
          - Only: alloc\n\
          ## Dependencies\n\
          - `std/alloc` (allow: alloc)\n\
-         ## `safe_ratio(a: int, b: int, fallback: int) -> int`\n",
+         ## Behavior\n\
+         ### `safe_ratio(a: int, b: int, fallback: int) -> int`\n",
     )
     .expect("parse spec");
     let module = parse_module(
@@ -442,9 +446,10 @@ fn links_and_executes_std_parse_and_heap_across_plates() {
 ## Dependencies
 - `std` (allow: `alloc`)
 
-## `schedule_from_text(src: bytes) -> buf`
+## Behavior
 
-### Examples
+### `schedule_from_text(src: bytes) -> buf`
+
 | src | returns |
 | --- | --- |
 | "30 10 20 10" | [1, 3, 2, 0] |
@@ -502,7 +507,7 @@ fn enforces_spec_driven_visibility_for_private_helpers_and_wasm_exports() {
 ## Dependencies
 - `std/alloc` (allow: `alloc`)
 
-## Functions
+## Behavior
 
 ### `poke(k: int) -> int`
 ",
@@ -543,11 +548,10 @@ fn enforces_spec_driven_visibility_for_private_helpers_and_wasm_exports() {
 ## Dependencies
 - `std/alloc` (allow: `alloc`)
 
-## Functions
+## Behavior
 
 ### `roundtrip(k: int, v: int) -> int`
 
-#### Examples
 | k | v | returns |
 | --- | --- | --- |
 | 7 | 42 | 43 |
@@ -622,9 +626,8 @@ fn links_and_executes_std_fs_with_virtual_simfs_and_capability_attenuation() {
          - Only: alloc, fs\n\
          ## Dependencies\n\
          - `std` (allow: alloc, fs)\n\
-         ## Functions\n\
+         ## Behavior\n\
          ### `sync_config(path: bytes, entry: bytes) -> bytes`\n\
-         #### Contracts\n\
          - Returns `len(result) >= 0`\n",
     )
     .expect("parse spec");
@@ -704,7 +707,7 @@ fn links_and_executes_std_fs_with_virtual_simfs_and_capability_attenuation() {
          - Only: alloc\n\
          ## Dependencies\n\
          - `std` (allow: alloc)\n\
-         ## Functions\n\
+         ## Behavior\n\
          ### `sync_config(path: bytes, entry: bytes) -> bytes`\n",
     )
     .expect("parse denied spec");
@@ -751,12 +754,10 @@ fn build_quote_fetcher_fixture(
          - Only: alloc, async, http\n\
          ## Dependencies\n\
          - `std` (allow: alloc, async, http)\n\
-         ## Functions\n\
+         ## Behavior\n\
          ### `fetch_fastest(primary: bytes, backup: bytes) -> bytes`\n\
-         #### Contracts\n\
          - Returns `len(result) >= 0`\n\
          ### `fetch_safe(url: bytes) -> bytes`\n\
-         #### Contracts\n\
          - Returns `len(result) >= 0`\n\
          ### `submit_order(url: bytes, body: bytes) -> int`\n";
     let spec = parse_spec(spec_text).expect("parse spec");
@@ -902,7 +903,7 @@ fn links_and_executes_std_http_with_virtual_simhttp_racing_confinement_and_atten
 
     // 4. Static capability attenuation: `- std (allow: alloc)` MUST reject calling `std/http/client`.
     assert_attenuation_blocks(
-        "# no_http_client\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Functions\n### `fetch_safe(url: bytes) -> bytes`\n",
+        "# no_http_client\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Behavior\n### `fetch_safe(url: bytes) -> bytes`\n",
         &module,
         &cfg,
         "std/http",
@@ -917,9 +918,8 @@ fn links_and_executes_std_db_with_virtual_simdb_prefix_confinement_cas_and_atten
          - Only: alloc, db\n\
          ## Dependencies\n\
          - `std` (allow: alloc, db)\n\
-         ## Functions\n\
+         ## Behavior\n\
          ### `upsert_and_swap(key: bytes, init_v: bytes, next_v: bytes) -> bytes`\n\
-         #### Contracts\n\
          - Returns `len(result) >= 0`\n";
     let spec = parse_spec(spec_text).expect("parse spec");
     let wit = terrane::spec::export_wit(&spec);
@@ -1010,7 +1010,7 @@ fn links_and_executes_std_db_with_virtual_simdb_prefix_confinement_cas_and_atten
     assert!(offline_run.db_blocked >= 3);
 
     assert_attenuation_blocks(
-        "# no_db_client\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Functions\n### `upsert_and_swap(key: bytes, init_v: bytes, next_v: bytes) -> bytes`\n",
+        "# no_db_client\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Behavior\n### `upsert_and_swap(key: bytes, init_v: bytes, next_v: bytes) -> bytes`\n",
         &module,
         &cfg,
         "std/db",
@@ -1025,9 +1025,8 @@ fn links_and_executes_std_async_stream_with_backpressure_pipe_and_wit() {
          - Only: alloc, async\n\
          ## Dependencies\n\
          - `std` (allow: alloc, async)\n\
-         ## Functions\n\
+         ## Behavior\n\
          ### `pump_bounded(first: bytes, second: bytes, third: bytes) -> bytes`\n\
-         #### Contracts\n\
          - Returns `len(result) >= 0`\n";
     let spec = parse_spec(spec_text).expect("parse spec");
     let wit = terrane::spec::export_wit(&spec);
@@ -1085,7 +1084,7 @@ fn links_and_executes_std_async_stream_with_backpressure_pipe_and_wit() {
     assert_eq!(run.chan_backpressure, 2);
 
     assert_attenuation_blocks(
-        "# no_async_stream\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Functions\n### `pump_bounded(first: bytes, second: bytes, third: bytes) -> bytes`\n",
+        "# no_async_stream\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Behavior\n### `pump_bounded(first: bytes, second: bytes, third: bytes) -> bytes`\n",
         &module,
         &cfg,
         "std/async",
@@ -1100,9 +1099,8 @@ fn build_rpc_client_fixture(
          - Only: alloc, async, net\n\
          ## Dependencies\n\
          - `std` (allow: alloc, async, net)\n\
-         ## Functions\n\
+         ## Behavior\n\
          ### `ping_retry(addr: bytes, payload: bytes) -> bytes`\n\
-         #### Contracts\n\
          - Returns `len(result) >= 0`\n\
          ### `fastest_peer(a: bytes, b: bytes) -> int`\n";
     let spec = parse_spec(spec_text).expect("parse spec");
@@ -1232,7 +1230,7 @@ fn links_and_executes_std_net_with_simnet_drops_racing_confinement_and_attenuati
 
     // Static capability attenuation blocks std/net under allow: alloc.
     assert_attenuation_blocks(
-        "# no_net_client\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Functions\n### `ping_retry(addr: bytes, payload: bytes) -> bytes`\n",
+        "# no_net_client\n## Permissions\n- Only: alloc\n## Dependencies\n- `std` (allow: alloc)\n## Behavior\n### `ping_retry(addr: bytes, payload: bytes) -> bytes`\n",
         &module,
         &cfg,
         "std/net",
@@ -1255,13 +1253,11 @@ Composes `std/core/cursor`, `std/alloc/str_buf`, `std/alloc/deque`, `std/alloc/s
 - Memory: <= 256 KB
 - Fuel: <= 100,000
 
-## Functions
+## Behavior
 
 ### `route_and_format(cmd: bytes) -> bytes`
-#### Contracts
 - Given `len(cmd) <= 64`
 
-#### Examples
 | cmd | returns |
 | --- | --- |
 | \"  check  \" | \"{\\\"cmd\\\":\\\"check\\\",\\\"id\\\":1,\\\"unique\\\":2,\\\"front\\\":10}\" |

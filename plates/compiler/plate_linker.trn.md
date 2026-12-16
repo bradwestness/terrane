@@ -2,9 +2,6 @@
 
 Composes monotonic `_plate.trn.md` capability and budget ceilings, verifies module capability boundaries, detects Plate include cycles, performs capability-attenuated call-graph tree-shaking, filters Wasm export sections, collects module call-graph callees, rewrites dependency IR modules for cross-plate linking, validates `.trn.md` constants & `### Case` bullets, performs capture-avoiding S-expression constant substitution, and verifies Mermaid `## Topology` flowcharts and `### State Machine` verification plans.
 
-## Permissions
-- Only: `alloc`
-
 ## Constants
 - `CAP_NONE_ONLY = 66977793`
 - `CAP_ALLOC_ONLY = 66846723`
@@ -19,20 +16,17 @@ Composes monotonic `_plate.trn.md` capability and budget ceilings, verifies modu
 ## Limits
 - Wasm size: <= 44 KB
 - Memory: <= 256 KB
-- Fuel: <= 25,000
 
-## Functions
+## Behavior
 
 ### `check_module_caps(cap_flags: int, module_eff_mask: int) -> int`
 
 Computes the bitmask of forbidden effects used by a module (`0` if all used effects are allowed by `cap_flags`).
 
-#### Contracts
 - Given `cap_flags >= 0`
 - Given `0 <= module_eff_mask <= 65535`
 - Returns `0 <= result <= 65535`
 
-#### Examples
 | cap_flags | module_eff_mask | returns |
 | --- | --- | --- |
 | 0 | 15 | 0 |
@@ -47,12 +41,10 @@ Computes the bitmask of forbidden effects used by a module (`0` if all used effe
 
 Monotonically intersects a parent `_plate.trn.md` capability/budget ceiling onto a child spec header, reporting any violations.
 
-#### Contracts
 - Given `len(policy_hdr) >= 16`
 - Given `len(child_hdr) >= 16`
 - Returns `len(result) == 8`
 
-#### Examples
 | policy_hdr | child_hdr | returns |
 | --- | --- | --- |
 | [0, 0, 0, 0, CAP_ALLOC_ONLY, 4096, 65536, 10000, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, CAP_NONE_ONLY, 2048, 0, 5000, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, CAP_NONE_ONLY, 2048, 0, 5000, 0, 0] |
@@ -66,11 +58,9 @@ Monotonically intersects a parent `_plate.trn.md` capability/budget ceiling onto
 
 Runs cycle detection over a directed Plate include graph, returning `1` if a cycle exists and `0` if acyclic.
 
-#### Contracts
 - Given `0 <= node_count <= 256`
 - Returns `0 <= result <= 1`
 
-#### Examples
 | node_count | edges | returns |
 | --- | --- | --- |
 | 0 | [] | 0 |
@@ -84,13 +74,11 @@ Runs cycle detection over a directed Plate include graph, returning `1` if a cyc
 
 Computes the minimal reachable function set from `0..local_count` while enforcing capability attenuation masks along every call edge.
 
-#### Contracts
 - Given `0 <= local_count <= fn_count`
 - Given `fn_count <= 256`
 - Given `len(fn_effs) >= fn_count`
 - Returns `len(result) == 4 + fn_count * 2`
 
-#### Examples
 | fn_count | local_count | fn_effs | edges | returns |
 | --- | --- | --- | --- | --- |
 | 4 | 1 | [0, 0, 1, 0] | [0, 1, 0, 2, 3, -1] | [STATUS_OK, 1, -1, 0, 1, 1, 0, 0, 65535, 0, 65535, 65535] |
@@ -101,10 +89,8 @@ Computes the minimal reachable function set from `0..local_count` while enforcin
 
 Filters Section 7 (Export Section) of a WebAssembly 1.0 binary so only non-function exports (`memory`, `__arena_ptr`, etc.) and function exports (`kind == 0`) matching a ULEB32 length-prefixed entry (`[uleb32(len)][utf8 bytes]...`) in `allow_names` remain. Returns empty `bytes` if the input header, sections, duplicate Section 7, export kind (`> 3`), allowlist framing, or LEB128 integers are malformed.
 
-#### Contracts
 - Returns `len(result) <= len(wasm) + 16`
 
-#### Examples
 | wasm | allow_names | returns |
 | --- | --- | --- |
 | "" | "" | "" |
@@ -116,10 +102,8 @@ Filters Section 7 (Export Section) of a WebAssembly 1.0 binary so only non-funct
 
 Scans a parsed `.trn` module AST (`sexpr_lexer` -> `sexpr_parser`) and returns newline-delimited `fn_name\tcallee_name\n` edges for every `(call <callee> ...)` inside each `(fn ...)` definition (contracts, invariants, termination measures, and body). Returns empty `bytes` if `ast` is malformed or empty.
 
-#### Contracts
 - Returns `len(result) >= 0`
 
-#### Examples
 | src | ast | returns |
 | --- | --- | --- |
 | "" | [] | "" |
@@ -129,10 +113,8 @@ Scans a parsed `.trn` module AST (`sexpr_lexer` -> `sexpr_parser`) and returns n
 
 Rewrites a parsed dependency `.trn` module for cross-plate linking under namespace `ns`: mangles local `struct`/`enum` names (`Dep_<ns>__<Name>`) and field/param/return/constructor references, qualifies intra-module `(call ...)` targets with `<ns>::`, and inlines module `(const ...)` literals while respecting lexical shadowing (`params`, `result` in `ens`, `let`/`let_mut`/`join`, `match` bindings, and `forall` binders). Returns empty `bytes` if `ast` is malformed or output exceeds bounds.
 
-#### Contracts
 - Returns `len(result) >= 0`
 
-#### Examples
 | src | ast | ns | returns |
 | --- | --- | --- | --- |
 | "" | [] | "a/b" | "" |
@@ -142,10 +124,8 @@ Rewrites a parsed dependency `.trn` module for cross-plate linking under namespa
 
 Validates a `.trn.md` `## Constants` identifier. Returns `0` when valid and non-reserved, `1` when not a valid identifier (`[A-Za-z_][A-Za-z0-9_]*`), and `2` when ASCII-case-insensitively matching a reserved keyword (`true`, `false`, `unit`, `result`, `returns`, `stdout`, `seed`).
 
-#### Contracts
 - Returns `0 <= result <= 2`
 
-#### Examples
 | name | returns |
 | --- | --- |
 | "MAX_LEN" | 0 |
@@ -161,10 +141,8 @@ Validates a `.trn.md` `## Constants` identifier. Returns `0` when valid and non-
 
 Parses a `### Case` bullet `- <field>: <value>` against newline-delimited `param_names`. Returns `[0x01][target_tag:u8][param_idx:u16_le][trimmed_value_bytes]` (where `target_tag` is `0=Seed`, `1=Returns`, `2=Stdout`, `3=Param`), or `[0x00]<utf8 error>` on missing colon or unknown field.
 
-#### Contracts
 - Returns `len(result) > 0`
 
-#### Examples
 | bullet | param_names | returns |
 | --- | --- | --- |
 | "`x`: 42" | "x\ny" | b"\x01\x03\x00\x0042" |
@@ -180,10 +158,8 @@ Parses a `### Case` bullet `- <field>: <value>` against newline-delimited `param
 
 Performs capture-avoiding `## Constants` substitution on a canonical Terrane S-expression. `consts_tlv` encodes `[u32_le name_len][name][u32_le repl_len][repl]...` and `shadowed_tlv` encodes `[u32_le name_len][name]...`. Preserves list heads, string literals, `call`/`new`/`host`/`make`/`get`/`is` non-value slots, and lexical shadowing introduced by `(forall <var> <lo> <hi> <body>)`.
 
-#### Contracts
 - Returns `len(result) >= 0`
 
-#### Examples
 | expr_src | consts_tlv | shadowed_tlv | returns |
 | --- | --- | --- | --- |
 | "(add x MAX)" | b"\x03\x00\x00\x00MAX\x02\x00\x00\x0010" | b"\x01\x00\x00\x00x" | "(add x 10)" |
@@ -195,10 +171,8 @@ Performs capture-avoiding `## Constants` substitution on a canonical Terrane S-e
 
 Verifies a closed-world Mermaid `flowchart` (`## Topology`) against spec capability permissions, declared `## Dependencies`, and acyclicity (using `check_module_caps` and `detect_plate_cycle`). Returns `[u32_le err_count]` followed by `[u32_le msg_len][utf8 msg]` error records (`0` errors indicates success).
 
-#### Contracts
 - Returns `len(result) >= 4`
 
-#### Examples
 | input | returns |
 | --- | --- |
 | b"\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00app\x00\x00\x00\x00\x00\x00\x00\x00" | b"\x00\x00\x00\x00" |
@@ -207,10 +181,8 @@ Verifies a closed-world Mermaid `flowchart` (`## Topology`) against spec capabil
 
 Validates a Mermaid `stateDiagram-v2` specification against a module's enum definitions and transition function signature (2 unit-enum params, diagram state/event names, and `IntCode`/`DirectState`/`TaggedResult` return mode) and returns either `[0x00][u32_le err_count][len+msg...]` or `[0x01][state_enum_idx:u32][event_enum_idx:u32][ret_mode:u8][acc_len+acc][has_rej][rej_len+rej][cell_count:u32][cells...]`.
 
-#### Contracts
 - Returns `len(result) > 0`
 
-#### Examples
 | input | returns |
 | --- | --- |
 | "" | b"\x00\x01\x00\x00\x00\x14\x00\x00\x00malformed FSM input!" |

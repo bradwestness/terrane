@@ -243,7 +243,7 @@ Greets the supplied name (or `"Terrane"` when invoked with no arguments) on the 
 Prints `"Hello, &lt;name&gt;!\n"` using the supplied argument (or `"Terrane"` when empty)
 and returns exit code `0`.
 
-- Guarantees `result == 0`
+- Returns `result == 0`
 
 | args | returns | stdout |
 | --- | --- | --- |
@@ -264,7 +264,7 @@ and returns exit code `0`.
             <strong>Z3</strong> is an open-source <strong>Satisfiability Modulo Theories</strong> (<strong>SMT</strong>) theorem prover developed at Microsoft Research.<sup class="cite"><a href="#ref-z3">[1]</a></sup> Whereas a conventional test suite checks a handful of chosen sample inputs, an SMT solver reasons symbolically over mathematical theories—unbounded integer arithmetic, fixed-width 64-bit bit-vectors, Boolean logic, and functional arrays—to determine whether <em>any</em> input in the entire domain can violate a logical property.
           </p>
           <p>
-            During verification, Terrane's self-hosted <code>smt_vcgen.wasm</code> pass translates each function's control-flow paths, branch guards, loop invariants, buffer-index checks, division-by-zero guards, and human-authored <code>Given</code>/<code>Returns</code> contracts into standard <strong>SMT-LIB2</strong><sup class="cite"><a href="#ref-smtlib">[9]</a></sup> verification conditions. To prove that a postcondition <em>Q</em> always holds whenever preconditions <em>P</em> hold, Terrane asks Z3 whether the <em>negation</em> (<em>P</em> &and; &not;<em>Q</em>) is satisfiable:
+            During verification, Terrane's self-hosted <code>smt_vcgen.wasm</code> pass translates each function's control-flow paths, branch guards, loop invariants, buffer-index checks, division-by-zero guards, and human-authored <code>Given</code>/<code>When</code>/<code>Returns</code> contracts into standard <strong>SMT-LIB2</strong><sup class="cite"><a href="#ref-smtlib">[9]</a></sup> verification conditions. To prove that a postcondition <em>Q</em> always holds whenever preconditions <em>P</em> hold, Terrane asks Z3 whether the <em>negation</em> (<em>P</em> &and; &not;<em>Q</em>) is satisfiable:
           </p>
         </div>
 
@@ -439,8 +439,10 @@ and returns exit code `0`.
                       <pre class="fw-code"><code>## Permissions
 - Only: `alloc`
 
+## Behavior
+
 ### `apply_event_code(state: OrderState, event: OrderEvent) -&gt; int`
-- Returns: `tag(state) &gt;= 3 =&gt; result &lt; 0`
+- When `tag(state) &gt;= 3`, returns `result &lt; 0`
 
 ```mermaid
 stateDiagram-v2

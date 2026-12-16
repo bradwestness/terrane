@@ -166,7 +166,7 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
     // 3. Direct module capability check chained from `spec_parser.wasm` header.
     let core_spec = parse_markdown_spec_with_wasm(
         &spec_parser_wasm,
-        &fs::read_to_string(root.join("plates/std/core/parse.trn.md")).expect("read"),
+        &fs::read_to_string(root.join("plates/std/core/_plate.trn.md")).expect("read"),
     )
     .expect("run")
     .expect("parse");

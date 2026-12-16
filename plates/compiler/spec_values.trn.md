@@ -2,9 +2,6 @@
 
 Parses Executable Markdown (`.trn.md`) table rows, top-level comma lists, and typed scenario value literals (`int`, `bool`, `unit`, `bytes`/`string`, `buf`, `struct`, `enum`, `@file(...)`, and constant identifiers) into compact TLV streams, and evaluates deterministic property fuzz ranges and pure S-expression oracles.
 
-## Permissions
-- Only: `alloc`
-
 ## Constants
 - `STATUS_ERR = 0`
 - `STATUS_OK = 1`
@@ -21,9 +18,8 @@ Parses Executable Markdown (`.trn.md`) table rows, top-level comma lists, and ty
 ## Limits
 - Wasm size: <= 36 KB
 - Memory: <= 256 KB
-- Fuel: <= 25,000
 
-## Functions
+## Behavior
 
 ### `split_table_row(line: bytes) -> bytes`
 
@@ -31,10 +27,8 @@ Splits a Markdown table row `| a | b | c |` into trimmed cell strings while resp
 
 - Param `line`: Raw Markdown table line bytes.
 
-#### Contracts
 - Returns `len(result) > 0`
 
-#### Examples
 | line | returns |
 | --- | --- |
 | "| a | b |" | b"\x01\x02\x00\x00\x00\x01\x00\x00\x00a\x01\x00\x00\x00b" |
@@ -51,11 +45,9 @@ Splits `src` on ASCII byte `delim` at nesting depth 0 outside `"..."` strings an
 - Param `delim`: ASCII delimiter byte (`0..=127`, e.g. `44` for `,`).
 - Param `keep_empty_tail`: Whether to retain an empty trailing item after a final delimiter.
 
-#### Contracts
 - Given `0 <= delim <= 127`
 - Returns `len(result) > 0`
 
-#### Examples
 | src | delim | keep_empty_tail | returns |
 | --- | --- | --- | --- |
 | "1, 2, 3" | 44 | false | b"\x01\x03\x00\x00\x00\x01\x00\x00\x001\x01\x00\x00\x002\x01\x00\x00\x003" |
@@ -72,10 +64,8 @@ Strips outer whitespace and matching backticks and parses a signed 64-bit decima
 
 - Param `raw`: Raw integer token bytes.
 
-#### Contracts
 - Returns `len(result) == 2`
 
-#### Examples
 | raw | returns |
 | --- | --- |
 | "42" | [1, 42] |
@@ -96,10 +86,8 @@ Parses a single `.trn.md` typed scenario value (`@file("rel/path")`, `"..."`, `b
 
 - Param `raw`: Raw `.trn.md` value cell or case-field bytes.
 
-#### Contracts
 - Returns `len(result) > 0`
 
-#### Examples
 | raw | returns |
 | --- | --- |
 | "42" | b"\x01\x01\x2a\x00\x00\x00\x00\x00\x00\x00" |
@@ -128,10 +116,8 @@ Evaluates a canonical Terrane prefix S-expression property oracle with single bo
 - Param `var_name`: Bound fuzz variable name.
 - Param `var_val`: Signed 64-bit value bound to `var_name`.
 
-#### Contracts
 - Returns `len(result) > 0`
 
-#### Examples
 | expr | var_name | var_val | returns |
 | --- | --- | --- | --- |
 | "(add (mul x 2) 1)" | "x" | 5 | b"\x01\x0b\x00\x00\x00\x00\x00\x00\x00" |
@@ -153,12 +139,10 @@ Generates deterministic range boundary samples (`lo`, `hi` if `hi != lo`) follow
 - Param `count`: Number of pseudo-random samples to append (`0..=100000`).
 - Param `seed`: 64-bit PRNG seed (`0` uses the golden-ratio default seed).
 
-#### Contracts
 - Given `lo <= hi`
 - Given `0 <= count <= 100000`
 - Returns `len(result) == (if lo == hi { 1 + count } else { 2 + count })`
 
-#### Examples
 | lo | hi | count | seed | returns |
 | --- | --- | --- | --- | --- |
 | 5 | 5 | 3 | 1 | [5, 5, 5, 5] |
@@ -168,35 +152,33 @@ Generates deterministic range boundary samples (`lo`, `hi` if `hi != lo`) follow
 
 ### `parse_contract_bullet(bullet: bytes) -> bytes`
 
-Classifies a `.trn.md` contract bullet into `[1, 1, expr...]` (`Given`/`Requires`), `[1, 2, expr...]` (`Returns`/`Always returns`/`Ensures`, prepending `result ` when starting with a comparison operator), or `[1, 3, u32_le name_len, name..., u32_le desc_len, desc...]` (`Param`/`Parameter`), returning `[0, utf8 error]` on invalid or empty input.
+Classifies a canonical `.trn.md` contract bullet into `[1, 1, expr...]` (`Given`), `[1, 2, expr...]` (`Returns` or `When <cond>, returns <post>`, prepending `result ` when starting with a comparison operator), or `[1, 3, u32_le name_len, name..., u32_le desc_len, desc...]` (`Param`), returning `[0, utf8 error]` on invalid, retired, or empty input.
 
-#### Contracts
 - Returns `len(result) > 0`
 
-#### Examples
 | bullet | returns |
 | --- | --- |
 | "Given `x >= 0`" | b"\x01\x01x >= 0" |
+| "Returns `result >= 0`" | b"\x01\x02result >= 0" |
 | "Returns `>= 0`" | b"\x01\x02result >= 0" |
-| "Then `result >= 0`" | b"\x01\x02result >= 0" |
-| "Then `>= 0`" | b"\x01\x02result >= 0" |
-| "When `x > 0`, then `result > 0`" | b"\x01\x02(x > 0) implies (result > 0)" |
-| "When `tag(s) >= 3` then `result is Rejected`" | b"\x01\x02(tag(s) >= 3) implies (result is Rejected)" |
-| "Always returns `result == x`" | b"\x01\x02result == x" |
-| "Assumes `x > 0`" | b"\x01\x01x > 0" |
-| "Guarantees `result >= 0`" | b"\x01\x02result >= 0" |
-| "Always `result == 0`" | b"\x01\x02result == 0" |
+| "When `x > 0`, returns `result > 0`" | b"\x01\x02(x > 0) implies (result > 0)" |
+| "When `tag(s) >= 3`, returns `result is Rejected`" | b"\x01\x02(tag(s) >= 3) implies (result is Rejected)" |
+| "When `x > 0`, returns `>= 0`" | b"\x01\x02(x > 0) implies (result >= 0)" |
 | "Param `x`: non-negative input" | b"\x01\x03\x01\x00\x00\x00x\x12\x00\x00\x00non-negative input" |
+| "Then `>= 0`" | b"\x00unrecognized contract bullet" |
+| "Always returns `result == x`" | b"\x00unrecognized contract bullet" |
+| "Assumes `x > 0`" | b"\x00unrecognized contract bullet" |
+| "Guarantees `result >= 0`" | b"\x00unrecognized contract bullet" |
+| "Always `result == 0`" | b"\x00unrecognized contract bullet" |
+| "Parameter `x`: legacy" | b"\x00unrecognized contract bullet" |
 | "Bogus directive" | b"\x00unrecognized contract bullet" |
 
 ### `parse_table_header(row: bytes, params_tlv: bytes) -> bytes`
 
 Splits a Markdown example table header row and validates columns against the enclosing export's parameter list (`[u32_le count]([u32_le len][name])*`), returning `[1, u32_le col_count, (kind: u8, param_idx: u16_le)*]` (`1=Param`, `2=Returns`, `3=Stdout`, `4=Seed`) or `[0, utf8 error]`.
 
-#### Contracts
 - Returns `len(result) > 0`
 
-#### Examples
 | row | params_tlv | returns |
 | --- | --- | --- |
 | "| a | b | returns |" | b"\x02\x00\x00\x00\x01\x00\x00\x00a\x01\x00\x00\x00b" | b"\x01\x03\x00\x00\x00\x01\x00\x00\x01\x01\x00\x02\x00\x00" |
@@ -206,10 +188,8 @@ Splits a Markdown example table header row and validates columns against the enc
 
 Parses a `Simulate (<N> seeds[, seed_start: <S>])` heading with integer constant lookup (`[u32_le count]([u16_le len][name][i64_le val])*`), returning `[1, u32_le seeds, u64_le seed_start]` or `[0, utf8 error]`.
 
-#### Contracts
 - Returns `len(result) > 0`
 
-#### Examples
 | heading | consts_tlv | returns |
 | --- | --- | --- |
 | "Simulate (25 seeds)" | b"\x00\x00\x00\x00" | b"\x01\x19\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00" |
@@ -217,24 +197,21 @@ Parses a `Simulate (<N> seeds[, seed_start: <S>])` heading with integer constant
 
 ### `parse_simulate_bullet(bullet: bytes, expected_callee: bytes) -> bytes`
 
-Splits a `Simulate` rule bullet `` `fn(args...)` <op> `expected` `` on its top-level comparison operator, verifies `callee == expected_callee`, splits top-level comma arguments, and returns `[1, op_tag: u8, u32_le argc, ([u32_le len][arg])*, u32_le rhs_len, rhs]` or `[0, utf8 error]`.
+Splits a canonical single-backtick `Simulate` rule bullet `` `fn(args...) <op> expected` `` on its top-level comparison operator, verifies `callee == expected_callee`, splits top-level comma arguments, and returns `[1, op_tag: u8, u32_le argc, ([u32_le len][arg])*, u32_le rhs_len, rhs]` or `[0, utf8 error]`.
 
-#### Contracts
 - Returns `len(result) > 0`
 
-#### Examples
 | bullet | expected_callee | returns |
 | --- | --- | --- |
-| "`run(1, 2)` >= `0`" | "run" | b"\x01\x06\x02\x00\x00\x00\x01\x00\x00\x001\x01\x00\x00\x002\x01\x00\x00\x000" |
+| "`run(1, 2) >= 0`" | "run" | b"\x01\x06\x02\x00\x00\x00\x01\x00\x00\x001\x01\x00\x00\x002\x01\x00\x00\x000" |
+| "`run(1, 2)` >= `0`" | "run" | b"\x00Simulate rule must be wrapped in single backticks '`fn(args...) <op> expected`'" |
 
 ### `parse_sm_bullet(bullet: bytes) -> bytes`
 
 Parses a `### State Machine` metadata bullet (`- Terminal check: <fn>`, `- Accepted: <Variant>`, or `- Rejected: <Variant>`), returning `[1, kind: u8, ident...]` (`1=terminal_check`, `2=accepted`, `3=rejected`) or `[0, utf8 error]`.
 
-#### Contracts
 - Returns `len(result) > 0`
 
-#### Examples
 | bullet | returns |
 | --- | --- |
 | "Terminal check: `is_done`" | b"\x01\x01is_done" |
@@ -245,10 +222,8 @@ Parses a `### State Machine` metadata bullet (`- Terminal check: <fn>`, `- Accep
 
 Validates a `### State Machine` block (diagram present, 2-parameter signature, comma-split event expansion, duplicate/nondeterministic `(from, event)` rejection, and terminal-state outgoing-edge rejection), returning `[1, u32_le count, ([u32_le fl][from][u32_le el][event][u32_le tl][to])*]` or `[0, utf8 error]`.
 
-#### Contracts
 - Returns `len(result) > 0`
 
-#### Examples
 | param_count | has_diagram | terms_tlv | edges_tlv | returns |
 | --- | --- | --- | --- | --- |
 | 2 | true | b"\x01\x00\x00\x00\x04\x00\x00\x00Done" | b"\x01\x00\x00\x00\x04\x00\x00\x00Open\x04\x00\x00\x00Done\x05\x00\x00\x00Close" | b"\x01\x01\x00\x00\x00\x04\x00\x00\x00Open\x05\x00\x00\x00Close\x04\x00\x00\x00Done" |

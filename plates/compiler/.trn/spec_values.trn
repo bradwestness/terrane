@@ -1923,31 +1923,31 @@
                               (else
                                 (if (eq depth 0)
                                   (then
-                                    ; Match `,` followed by whitespace + `then` + ws/colon
+                                    ; Match `,` followed by whitespace + `returns` + ws/colon
                                     (if (eq c CH_COMMA)
                                       (then
                                         (let tw (call trim_left bullet (add i 1) n))
-                                        (if (and (le (add tw 5) n) (call slice_eq_ci bullet tw (add tw 4) "then"))
+                                        (if (and (le (add tw 8) n) (call slice_eq_ci bullet tw (add tw 7) "returns"))
                                           (then
-                                            (let ch4 (load_u8 bullet (add tw 4)))
-                                            (if (or (eq ch4 CH_SPACE) (or (eq ch4 CH_TAB) (eq ch4 CH_COLON)))
+                                            (let ch7 (load_u8 bullet (add tw 7)))
+                                            (if (or (eq ch7 CH_SPACE) (or (eq ch7 CH_TAB) (eq ch7 CH_COLON)))
                                               (then
-                                                (let_mut rp (call trim_left bullet (add tw 4) n))
+                                                (let_mut rp (call trim_left bullet (add tw 7) n))
                                                 (if (and (lt rp n) (eq (load_u8 bullet rp) CH_COLON))
                                                   (then (set rp (call trim_left bullet (add rp 1) n))))
                                                 (store sp 0 i)
                                                 (store sp 1 rp)
                                                 (ret true)))))))
-                                    ; Match whitespace + `then` + ws/colon
+                                    ; Match whitespace + `returns` + ws/colon
                                     (if (or (eq c CH_SPACE) (eq c CH_TAB))
                                       (then
                                         (let tw2 (call trim_left bullet i n))
-                                        (if (and (le (add tw2 5) n) (call slice_eq_ci bullet tw2 (add tw2 4) "then"))
+                                        (if (and (le (add tw2 8) n) (call slice_eq_ci bullet tw2 (add tw2 7) "returns"))
                                           (then
-                                            (let ch4b (load_u8 bullet (add tw2 4)))
-                                            (if (or (eq ch4b CH_SPACE) (or (eq ch4b CH_TAB) (eq ch4b CH_COLON)))
+                                            (let ch7b (load_u8 bullet (add tw2 7)))
+                                            (if (or (eq ch7b CH_SPACE) (or (eq ch7b CH_TAB) (eq ch7b CH_COLON)))
                                               (then
-                                                (let_mut rp2 (call trim_left bullet (add tw2 4) n))
+                                                (let_mut rp2 (call trim_left bullet (add tw2 7) n))
                                                 (if (and (lt rp2 n) (eq (load_u8 bullet rp2) CH_COLON))
                                                   (then (set rp2 (call trim_left bullet (add rp2 1) n))))
                                                 (store sp 0 i)
@@ -1964,10 +1964,8 @@
     (body
       (let n (len bullet))
       (let sp (alloc 2))
-      ; 1. Given / Requires / Assumes
+      ; 1. Given
       (let_mut p (call match_directive_kw bullet "given"))
-      (if (lt p 0) (then (set p (call match_directive_kw bullet "requires"))))
-      (if (lt p 0) (then (set p (call match_directive_kw bullet "assumes"))))
       (if (ge p 0)
         (then
           (do (call strip_one_tick_pair bullet p n sp))
@@ -1984,16 +1982,16 @@
           (do (call w_slice out wr bullet a b))
           (ret out)))
 
-      ; 1b. When `<cond>`, then `<post>` -> Ensures `(<cond>) implies (<post>)`
+      ; 1b. When `<cond>`, returns `<post>` -> Ensures `(<cond>) implies (<post>)`
       (set p (call match_directive_kw bullet "when"))
       (if (ge p 0)
         (then
           (if (not (call find_when_then_sep bullet p n sp))
-            (then (ret (call make_err "expected 'When `<cond>`, then `<post>`' in contract bullet"))))
+            (then (ret (call make_err "expected 'When `<cond>`, returns `<post>`' in contract bullet"))))
           (let sep_s (load sp 0))
           (let rhs_s (load sp 1))
           (if (or (lt sep_s p) (or (gt sep_s n) (or (lt rhs_s sep_s) (gt rhs_s n))))
-            (then (ret (call make_err "malformed 'When ..., then ...' contract bullet"))))
+            (then (ret (call make_err "malformed 'When ..., returns ...' contract bullet"))))
           (do (call strip_one_tick_pair bullet p sep_s sp))
           (let ca (load sp 0))
           (let cb (load sp 1))
@@ -2001,9 +1999,9 @@
           (let pa (load sp 0))
           (let pb (load sp 1))
           (if (or (lt ca 0) (or (ge ca cb) (gt cb n)))
-            (then (ret (call make_err "empty condition in 'When ..., then ...' bullet"))))
+            (then (ret (call make_err "empty condition in 'When ..., returns ...' bullet"))))
           (if (or (lt pa 0) (or (ge pa pb) (gt pb n)))
-            (then (ret (call make_err "empty postcondition in 'When ..., then ...' bullet"))))
+            (then (ret (call make_err "empty postcondition in 'When ..., returns ...' bullet"))))
           (let needs_res_w (call starts_with_cmp_op_sv bullet pa pb))
           (let extra_w (select needs_res_w 7 0))
           ; Output: [STATUS_OK, 2, "(", cond, ") implies (", [result ], post, ")"]
@@ -2023,20 +2021,15 @@
           (do (call w_slice out wr ")" 0 1))
           (ret out)))
 
-      ; 2. Then / Always returns / Returns / Ensures / Guarantees / Always
-      (set p (call match_directive_kw bullet "then"))
-      (if (lt p 0) (then (set p (call match_directive_kw bullet "always returns"))))
-      (if (lt p 0) (then (set p (call match_directive_kw bullet "returns"))))
-      (if (lt p 0) (then (set p (call match_directive_kw bullet "ensures"))))
-      (if (lt p 0) (then (set p (call match_directive_kw bullet "guarantees"))))
-      (if (lt p 0) (then (set p (call match_directive_kw bullet "always"))))
+      ; 2. Returns
+      (set p (call match_directive_kw bullet "returns"))
       (if (ge p 0)
         (then
           (do (call strip_one_tick_pair bullet p n sp))
           (let a (load sp 0))
           (let b (load sp 1))
           (if (or (lt a 0) (or (ge a b) (gt b n)))
-            (then (ret (call make_err "empty postcondition in 'Then' bullet"))))
+            (then (ret (call make_err "empty postcondition in 'Returns' bullet"))))
           (let needs_res (call starts_with_cmp_op_sv bullet a b))
           (let extra (select needs_res 7 0))
           (let out (alloc_bytes (add (add (sub b a) 2) extra)))
@@ -2049,9 +2042,8 @@
           (do (call w_slice out wr bullet a b))
           (ret out)))
 
-      ; 3. Param / Parameter
-      (set p (call match_directive_kw bullet "parameter"))
-      (if (lt p 0) (then (set p (call match_directive_kw bullet "param"))))
+      ; 3. Param
+      (set p (call match_directive_kw bullet "param"))
       (if (ge p 0)
         (then
           (let_mut colon p)
@@ -2410,30 +2402,48 @@
                 (set i (add i 1)))))))
       (ret false)))
 
-  ; Splits `` `fn(args...)` <op> `expected` `` into `[1, op_tag, u32 argc, args..., u32 rhs_len, rhs]`.
+  ; Splits canonical single-backtick `` `fn(args...) <op> expected` `` into `[1, op_tag, u32 argc, args..., u32 rhs_len, rhs]`.
   (fn parse_simulate_bullet
     (params (ref bullet bytes) (ref expected_callee bytes))
     (eff alloc)
     (ens (gt (len result) 0))
     (ret bytes)
     (body
-      (let n (len bullet))
+      (let bn (len bullet))
+      (let ta (call trim_left bullet 0 bn))
+      (let tb (call trim_right bullet ta bn))
+      (let_mut single_tick false)
+      (if (and (ge (sub tb ta) 3)
+               (and (eq (load_u8 bullet ta) CH_BTICK) (eq (load_u8 bullet (sub tb 1)) CH_BTICK)))
+        (then
+          (set single_tick true)
+          (let_mut ti (add ta 1))
+          (while
+            (inv (and (ge ti (add ta 1)) (le ti (sub tb 1))))
+            (decreases (sub (sub tb 1) ti))
+            (lt ti (sub tb 1))
+            (if (eq (load_u8 bullet ti) CH_BTICK)
+              (then (set single_tick false) (break)))
+            (set ti (add ti 1)))))
+      (if (not single_tick)
+        (then (ret (call make_err "Simulate rule must be wrapped in single backticks '`fn(args...) <op> expected`'"))))
+      (let inner_len (sub (sub tb 1) (add ta 1)))
+      (let inner (alloc_bytes inner_len))
+      (copy_bytes inner 0 bullet (add ta 1) inner_len)
+      (let n (len inner))
       (let opb (alloc 3))
-      (let_mut found (call find_cmp_pass bullet true opb))
-      (if (not found) (then (set found (call find_cmp_pass bullet false opb))))
+      (let found (call find_cmp_pass inner false opb))
       (if (not found)
-        (then (ret (call make_err "Simulate rule must be '`fn(args...)` <op> `expected`'"))))
+        (then (ret (call make_err "Simulate rule must be '`fn(args...) <op> expected`'"))))
       (let op_tag (load opb 0))
       (let op_pos (load opb 1))
       (let op_len (load opb 2))
       (if (or (lt op_pos 0) (or (lt op_len 1) (gt (add op_pos op_len) n)))
         (then (ret (call make_err "invalid Simulate operator span"))))
 
-      (let sp (alloc 2))
-      (do (call strip_outer_ticks bullet 0 op_pos sp))
-      (let la (load sp 0))
-      (let lb (load sp 1))
-      (if (or (lt la 0) (or (ge la lb) (gt lb n)))
+      (let la (call trim_left inner 0 op_pos))
+      (let lb (call trim_right inner la op_pos))
+      (if (ge la lb)
         (then (ret (call make_err "empty LHS in Simulate rule"))))
       (let_mut open -1)
       (let_mut i la)
@@ -2441,26 +2451,25 @@
         (inv (and (ge i la) (le i lb) (ge open -1) (lt open lb)))
         (decreases (sub lb i))
         (lt i lb)
-        (if (eq (load_u8 bullet i) CH_LPAREN)
+        (if (eq (load_u8 inner i) CH_LPAREN)
           (then (set open i) (break)))
         (set i (add i 1)))
       (if (lt open 0)
         (then (ret (call make_err "left side of Simulate rule must be a function call `fn(args...)`"))))
-      (if (ne (load_u8 bullet (sub lb 1)) CH_RPAREN)
+      (if (ne (load_u8 inner (sub lb 1)) CH_RPAREN)
         (then (ret (call make_err "unclosed '(' in Simulate call"))))
       (if (or (lt open la) (ge open (sub lb 1)))
         (then (ret (call make_err "malformed '(' in Simulate call"))))
-      (let ca (call trim_left bullet la open))
-      (let cb (call trim_right bullet ca open))
-      (if (not (call slices_eq bullet ca cb expected_callee 0 (len expected_callee)))
+      (let ca (call trim_left inner la open))
+      (let cb (call trim_right inner ca open))
+      (if (not (call slices_eq inner ca cb expected_callee 0 (len expected_callee)))
         (then (ret (call make_err "Simulate rule callee does not match enclosing function"))))
 
-      (let args_s (call trim_left bullet (add open 1) (sub lb 1)))
-      (let args_e (call trim_right bullet args_s (sub lb 1)))
-      (do (call strip_one_tick_pair bullet (add op_pos op_len) n sp))
-      (let ra (load sp 0))
-      (let rb (load sp 1))
-      (if (or (lt ra 0) (or (gt ra rb) (gt rb n)))
+      (let args_s (call trim_left inner (add open 1) (sub lb 1)))
+      (let args_e (call trim_right inner args_s (sub lb 1)))
+      (let ra (call trim_left inner (add op_pos op_len) n))
+      (let rb (call trim_right inner ra n))
+      (if (ge ra rb)
         (then (ret (call make_err "invalid RHS span in Simulate rule"))))
 
       (if (ge args_s args_e)
@@ -2472,11 +2481,11 @@
           (do (call w_u8 out wr STATUS_OK))
           (do (call w_u8 out wr op_tag))
           (do (call w_u32_le out wr 0))
-          (do (call w_len_slice out wr bullet ra rb))
+          (do (call w_len_slice out wr inner ra rb))
           (ret out)))
 
       (let arg_slice (alloc_bytes (sub args_e args_s)))
-      (copy_bytes arg_slice 0 bullet args_s (sub args_e args_s))
+      (copy_bytes arg_slice 0 inner args_s (sub args_e args_s))
       (let split (call split_top_level arg_slice CH_COMMA true))
       (if (eq (load_u8 split 0) STATUS_ERR) (then (ret split)))
       (let slen (len split))
@@ -2489,7 +2498,7 @@
       (do (call w_u8 out wr STATUS_OK))
       (do (call w_u8 out wr op_tag))
       (do (call w_slice out wr split 1 slen))
-      (do (call w_len_slice out wr bullet ra rb))
+      (do (call w_len_slice out wr inner ra rb))
       (ret out)))
 
   ; Parses `- Terminal check: <fn>`, `- Accepted: <Variant>`, or `- Rejected: <Variant>`.

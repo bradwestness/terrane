@@ -28,7 +28,7 @@ Greets the supplied name (or `"Terrane"` when invoked with no arguments) on the 
 Prints `"Hello, <name>!\n"` using the supplied argument (or `"Terrane"` when empty)
 and returns exit code `0`.
 
-- Guarantees `result == 0`
+- Returns `result == 0`
 
 | args | returns | stdout |
 | --- | --- | --- |

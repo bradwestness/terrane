@@ -4,25 +4,18 @@ Pure, zero-allocation byte-slice cursor helpers: little-endian integer decoding 
 `read_u32_le`), sub-slice equality (`slices_eq`), ASCII whitespace trimming (`trim_start`,
 `trim_end`), and bounded byte/substring search (`index_of_byte`, `index_of_slice`).
 
-## Permissions
-- Only: none
-
 ## Limits
-- Wasm size: <= 4 KB
-- Memory: <= 0 B
 - Fuel: <= 20,000
 - Overflow: checked
 
-## Functions
+## Behavior
 
 ### `read_u16_le(src: bytes, pos: int) -> int`
 
 Decodes an unsigned 16-bit little-endian integer from `src[pos..pos+2]`, or returns `-1` if out of bounds.
 
-#### Contracts
 - Returns `-1 <= result <= 65535`
 
-#### Examples
 | src | pos | returns |
 | --- | --- | --- |
 | b"\x34\x12" | 0 | 4660 |
@@ -36,10 +29,8 @@ Decodes an unsigned 16-bit little-endian integer from `src[pos..pos+2]`, or retu
 
 Decodes an unsigned 32-bit little-endian integer from `src[pos..pos+4]`, or returns `-1` if out of bounds.
 
-#### Contracts
 - Returns `-1 <= result <= 4294967295`
 
-#### Examples
 | src | pos | returns |
 | --- | --- | --- |
 | b"\x78\x56\x34\x12" | 0 | 305419896 |
@@ -52,7 +43,6 @@ Decodes an unsigned 32-bit little-endian integer from `src[pos..pos+4]`, or retu
 
 Returns `true` if `a[a_start..a_start+a_len]` and `b[b_start..b_start+b_len]` are both in-bounds, equal in length, and byte-identical.
 
-#### Examples
 | a | a_start | a_len | b | b_start | b_len | returns |
 | --- | --- | --- | --- | --- | --- | --- |
 | "hello world" | 6 | 5 | "world!" | 0 | 5 | true |
@@ -62,18 +52,16 @@ Returns `true` if `a[a_start..a_start+a_len]` and `b[b_start..b_start+b_len]` ar
 | "abc" | 2 | 2 | "abc" | 0 | 2 | false |
 | "" | 0 | 0 | "xyz" | 3 | 0 | true |
 
-#### Property (25 runs, `s`: bytes len `0..=32`)
-- `slices_eq(s, 0, len(s), s, 0, len(s))` == `true`
+#### Fuzz (25 runs, `s`: bytes(0..=32))
+- `slices_eq(s, 0, len(s), s, 0, len(s))`
 
 ### `trim_start(src: bytes, start: int, end: int) -> int`
 
 Advances `start` past ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) within `src[start..end)`.
 
-#### Contracts
 - Given `0 <= start <= end <= len(src)`
 - Returns `start <= result <= end`
 
-#### Examples
 | src | start | end | returns |
 | --- | --- | --- | --- |
 | "  \t\nhi  " | 0 | 8 | 4 |
@@ -85,11 +73,9 @@ Advances `start` past ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) within `s
 
 Retreats `end` past trailing ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) within `src[start..end)`.
 
-#### Contracts
 - Given `0 <= start <= end <= len(src)`
 - Returns `start <= result <= end`
 
-#### Examples
 | src | start | end | returns |
 | --- | --- | --- | --- |
 | "  hi \r\n" | 0 | 7 | 4 |
@@ -101,11 +87,9 @@ Retreats `end` past trailing ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) wi
 
 Returns the first index in `[start, end)` whose byte equals `needle`, or `-1` if absent.
 
-#### Contracts
 - Given `0 <= start <= end <= len(src)`
-- Returns `result == -1 || (start <= result && result < end)`
+- Returns `result == -1 or (start <= result and result < end)`
 
-#### Examples
 | src | start | end | needle | returns |
 | --- | --- | --- | --- | --- |
 | "alpha:beta:gamma" | 0 | 16 | 58 | 5 |
@@ -117,11 +101,9 @@ Returns the first index in `[start, end)` whose byte equals `needle`, or `-1` if
 
 Returns the first index `>= start` where `needle` appears in `haystack`, or `-1` if absent.
 
-#### Contracts
 - Given `0 <= start <= len(haystack)`
-- Returns `result == -1 || (start <= result && result + len(needle) <= len(haystack))`
+- Returns `result == -1 or (start <= result and result + len(needle) <= len(haystack))`
 
-#### Examples
 | haystack | start | needle | returns |
 | --- | --- | --- | --- |
 | "terrane-std-cursor" | 0 | "std" | 8 |
@@ -130,5 +112,5 @@ Returns the first index `>= start` where `needle` appears in `haystack`, or `-1`
 | "abc" | 2 | "" | 2 |
 | "hi" | 0 | "hello" | -1 |
 
-#### Property (25 runs, `s`: bytes len `0..=24`)
-- `index_of_slice(s, 0, s)` == `0`
+#### Fuzz (25 runs, `s`: bytes(0..=24))
+- `index_of_slice(s, 0, s) == 0`

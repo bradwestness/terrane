@@ -19,7 +19,7 @@ and nested hedged tail-latency requests (`min(dt)` winner with deterministic los
 - Memory: <= 64 KB
 - Fuel: <= 10,000
 
-## Functions
+## Behavior
 
 ### `fetch_with_timeout(latency_ms: int, timeout_ms: int, payload: int) -> int`
 
@@ -29,13 +29,11 @@ Races a simulated network fetch against a timeout deadline, returning `payload` 
 - Param `timeout_ms`: Caller timeout budget in virtual milliseconds.
 - Param `payload`: Non-negative response payload returned when the fetch wins the race.
 
-#### Contracts
 - Given `0 <= latency_ms <= MAX_LATENCY_MS`
 - Given `0 <= timeout_ms <= MAX_LATENCY_MS`
 - Given `payload >= 0`
-- Returns `result == payload || result == TIMEOUT_CODE`
+- Returns `result == payload or result == TIMEOUT_CODE`
 
-#### Examples
 | latency_ms | timeout_ms | payload | returns |
 | --- | --- | --- | --- |
 | 20 | 100 | 42 | 42 |
@@ -52,14 +50,12 @@ Runs two simulated RPCs concurrently with structured `join` (advancing virtual t
 - Param `a_val`: Response value produced by branch A.
 - Param `b_val`: Response value produced by branch B.
 
-#### Contracts
 - Given `0 <= a_ms <= MAX_LATENCY_MS`
 - Given `0 <= b_ms <= MAX_LATENCY_MS`
 - Given `0 <= a_val <= 10000`
 - Given `0 <= b_val <= 10000`
 - Returns `result == a_val + b_val`
 
-#### Examples
 | a_ms | b_ms | a_val | b_val | returns |
 | --- | --- | --- | --- | --- |
 | 30 | 80 | 10 | 32 | 42 |
@@ -75,17 +71,16 @@ Issues a primary request and, after `hedge_delay_ms`, fires a staggered backup r
 - Param `hedge_delay_ms`: Delay before launching the backup replica.
 - Param `timeout_ms`: Overall request deadline in virtual milliseconds.
 
-#### Contracts
 - Given `0 <= base_ms <= 200`
 - Given `0 <= jitter_ms <= 200`
 - Given `0 <= hedge_delay_ms <= 100`
 - Given `1 <= timeout_ms <= MAX_LATENCY_MS`
-- Returns `result == PRIMARY_ID || result == BACKUP_ID || result == TIMEOUT_CODE`
+- Returns `result == PRIMARY_ID or result == BACKUP_ID or result == TIMEOUT_CODE`
 
 #### Simulate (50 seeds, seed_start: 500)
-- `hedged_request(20, 40, 15, 250)` >= `PRIMARY_ID`
-- `hedged_request(100, 100, 50, 10)` == `TIMEOUT_CODE`
-- `hedged_request(30, 80, 20, 90)` >= `TIMEOUT_CODE`
+- `hedged_request(20, 40, 15, 250) >= PRIMARY_ID`
+- `hedged_request(100, 100, 50, 10) == TIMEOUT_CODE`
+- `hedged_request(30, 80, 20, 90) >= TIMEOUT_CODE`
 
 #### Sequence: hedged fetch and fanout
 - Seed: `500`

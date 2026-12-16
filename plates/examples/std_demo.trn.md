@@ -14,13 +14,12 @@ automatic call-graph tree-shaking, capability attenuation, and modular Z3 contra
 - Memory: <= 64 KB
 - Fuel: <= 10,000
 
-## Functions
+## Behavior
 
 ### `frame_message(msg: bytes) -> bytes`
 
 Wraps `msg` with a 2-byte framing header/trailer using `std/alloc/byte_buf`.
 
-#### Contracts
 - Given `len(msg) <= 67108862`
 - Returns `len(result) == len(msg) + 2`
 
@@ -28,10 +27,8 @@ Wraps `msg` with a 2-byte framing header/trailer using `std/alloc/byte_buf`.
 
 Computes the ULEB128 encoded byte length of `v` via `std/alloc/leb128`.
 
-#### Contracts
 - Returns `1 <= result <= 10`
 
-#### Examples
 | v | returns |
 | --- | --- |
 | 0 | 1 |
@@ -43,10 +40,8 @@ Computes the ULEB128 encoded byte length of `v` via `std/alloc/leb128`.
 
 Computes a deterministic 53-bit salted hash via `std/core/hash`.
 
-#### Contracts
 - Returns `0 <= result <= 9007199254740991`
 
-#### Examples
 | x | salt | returns |
 | --- | --- | --- |
 | 0 | 0 | 0 |

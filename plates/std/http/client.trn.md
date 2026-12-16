@@ -2,16 +2,7 @@
 
 Capability-confined virtual HTTP client primitives (`get`, `post`, `last_status`, `is_ok`, `is_retryable`, `get_or_default`, `get_with_retry`, `race_get`) backed by deterministic `SimHttp` (`env.http.*`) with host-allowlist confinement, URL sanitization, virtual clock latency, and DST fault injection.
 
-## Permissions
-- Only: `alloc, async, http`
-
-## Limits
-- Wasm size: <= 4 KB
-- Memory: <= 64 KB
-- Fuel: <= 20,000
-- Overflow: checked
-
-## Functions
+## Behavior
 
 ### `get(url: bytes) -> bytes`
 
@@ -19,10 +10,8 @@ Performs a virtualized HTTP GET request against `url`, returning the response bo
 
 - Param `url`: Target `http://` or `https://` URL.
 
-#### Contracts
 - Returns `len(result) >= 0`
 
-#### Examples
 | url | returns |
 | --- | --- |
 | "https://example.invalid/missing" | "" |
@@ -35,10 +24,8 @@ Performs a virtualized HTTP POST request to `url` with `body`, returning the res
 - Param `url`: Target `http://` or `https://` URL.
 - Param `body`: Request payload bytes.
 
-#### Contracts
 - Returns `len(result) >= 0`
 
-#### Examples
 | url | body | returns |
 | --- | --- | --- |
 | "https://example.invalid/submit" | "payload" | "" |
@@ -48,7 +35,6 @@ Performs a virtualized HTTP POST request to `url` with `body`, returning the res
 
 Returns the HTTP status code of the most recent `get` or `post` call in this sandbox (`0` if no request has been made yet).
 
-#### Examples
 | returns |
 | --- |
 | 0 |
@@ -59,10 +45,8 @@ Returns `true` iff `status` is a 2xx HTTP success code (`200 <= status <= 299`).
 
 - Param `status`: HTTP status code.
 
-#### Contracts
-- Returns `result == (200 <= status && status < 300)`
+- Returns `result == (200 <= status and status < 300)`
 
-#### Examples
 | status | returns |
 | --- | --- |
 | 200 | true |
@@ -79,10 +63,8 @@ Returns `true` iff `status` represents a transient retryable HTTP condition (`42
 
 - Param `status`: HTTP status code.
 
-#### Contracts
-- Returns `result == (status == 429 || status == 502 || status == 503 || status == 504)`
+- Returns `result == (status == 429 or status == 502 or status == 503 or status == 504)`
 
-#### Examples
 | status | returns |
 | --- | --- |
 | 200 | false |
@@ -101,10 +83,8 @@ Performs an HTTP GET against `url`; returns the response body when `last_status`
 - Param `url`: Target `http://` or `https://` URL.
 - Param `fallback`: Fallback payload returned on non-2xx status.
 
-#### Contracts
 - Returns `len(result) >= 0`
 
-#### Examples
 | url | fallback | returns |
 | --- | --- | --- |
 | "https://example.invalid/missing" | "offline-default" | "offline-default" |
@@ -118,12 +98,10 @@ Fetches `url`, retrying up to `max_attempts` times with `backoff_ms` virtual mil
 - Param `max_attempts`: Maximum total attempts (`1 <= max_attempts <= 8`).
 - Param `backoff_ms`: Virtual sleep delay between retries (`0 <= backoff_ms <= 10000`).
 
-#### Contracts
 - Given `1 <= max_attempts <= 8`
 - Given `0 <= backoff_ms <= 10000`
 - Returns `len(result) >= 0`
 
-#### Examples
 | url | max_attempts | backoff_ms | returns |
 | --- | --- | --- | --- |
 | "https://example.invalid/missing" | 3 | 50 | "" |
@@ -135,10 +113,8 @@ Concurrently races `primary_url` against `backup_url` via structured `(race ...)
 - Param `primary_url`: Primary endpoint URL.
 - Param `backup_url`: Backup endpoint URL.
 
-#### Contracts
 - Returns `len(result) >= 0`
 
-#### Examples
 | primary_url | backup_url | returns |
 | --- | --- | --- |
 | "https://a.invalid/1" | "https://b.invalid/2" | "" |

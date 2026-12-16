@@ -3,9 +3,6 @@
 Pure, zero-allocation ASCII whitespace, line, prefix, signed decimal, and 64-bit hexadecimal
 parsing primitives over `bytes`.
 
-## Permissions
-- Only: none
-
 ## Constants
 - `NO_PARSE = -1`
 - `FALLBACK = -999`
@@ -14,21 +11,18 @@ parsing primitives over `bytes`.
 
 ## Limits
 - Wasm size: <= 3 KB
-- Memory: <= 0 B
 - Fuel: <= 20,000
 - Overflow: checked
 
-## Functions
+## Behavior
 
 ### `skip_ws(src: bytes, pos: int) -> int`
 
 Advances `pos` past any contiguous ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) in `src`.
 
-#### Contracts
 - Given `0 <= pos <= len(src)`
 - Returns `pos <= result <= len(src)`
 
-#### Examples
 | src | pos | returns |
 | --- | --- | --- |
 | "" | 0 | 0 |
@@ -41,11 +35,9 @@ Advances `pos` past any contiguous ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n
 
 Scans forward from `pos` to the next `'\n'` byte or end of `src`.
 
-#### Contracts
 - Given `0 <= pos <= len(src)`
 - Returns `pos <= result <= len(src)`
 
-#### Examples
 | src | pos | returns |
 | --- | --- | --- |
 | "" | 0 | 0 |
@@ -58,10 +50,8 @@ Scans forward from `pos` to the next `'\n'` byte or end of `src`.
 
 Counts logical lines in `src` (treating an optional trailing newline as ending the final line).
 
-#### Contracts
 - Returns `0 <= result <= len(src)`
 
-#### Examples
 | src | returns |
 | --- | --- |
 | "" | 0 |
@@ -84,10 +74,8 @@ gamma = 3
 
 Returns `true` if `src[pos..]` begins with `prefix`.
 
-#### Contracts
 - Given `0 <= pos <= len(src)`
 
-#### Examples
 | src | pos | prefix | returns |
 | --- | --- | --- | --- |
 | "terrane" | 0 | "ter" | true |
@@ -100,11 +88,9 @@ Returns `true` if `src[pos..]` begins with `prefix`.
 
 Parses an optional sign and decimal digits at `src[pos..]` with overflow checks, returning the exclusive end index or `NO_PARSE` (`-1`).
 
-#### Contracts
 - Given `0 <= pos <= len(src)`
 - Returns `NO_PARSE <= result <= len(src)`
 
-#### Examples
 | src | pos | returns |
 | --- | --- | --- |
 | "0" | 0 | 1 |
@@ -122,10 +108,8 @@ Parses an optional sign and decimal digits at `src[pos..]` with overflow checks,
 
 Parses a signed 64-bit decimal integer at `src[pos..]`, returning `fallback` on syntax error or overflow.
 
-#### Contracts
 - Given `0 <= pos <= len(src)`
 
-#### Examples
 | src | pos | fallback | returns |
 | --- | --- | --- | --- |
 | "0" | 0 | FALLBACK | 0 |
@@ -143,11 +127,9 @@ Parses a signed 64-bit decimal integer at `src[pos..]`, returning `fallback` on 
 
 Parses a 64-bit hexadecimal integer (with optional `0x`/`0X` prefix) at `src[pos..]`, returning the exclusive end index or `NO_PARSE` (`-1`).
 
-#### Contracts
 - Given `0 <= pos <= len(src)`
 - Returns `NO_PARSE <= result <= len(src)`
 
-#### Examples
 | src | pos | returns |
 | --- | --- | --- |
 | "0xFF;" | 0 | 4 |
@@ -163,10 +145,8 @@ Parses a 64-bit hexadecimal integer (with optional `0x`/`0X` prefix) at `src[pos
 
 Parses a 64-bit hexadecimal integer at `src[pos..]`, returning `fallback` on invalid syntax or overflow.
 
-#### Contracts
 - Given `0 <= pos <= len(src)`
 
-#### Examples
 | src | pos | fallback | returns |
 | --- | --- | --- | --- |
 | "0xFF;" | 0 | FALLBACK | 0xFF |

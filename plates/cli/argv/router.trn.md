@@ -4,29 +4,21 @@ Self-hosted `terrane` CLI argument parser, flag validator, help/version formatte
 binary TLV command planner built on `std/core/cursor`, `std/alloc/str_buf`, and
 `std/alloc/str_map`.
 
-## Permissions
-- Only: `alloc`
-
 ## Dependencies
 - `std` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 16 KB
-- Memory: <= 512 KB
-- Fuel: <= 200,000
 - Overflow: checked
 
-## Functions
+## Behavior
 
 ### `parse_argv(argv_nul: bytes, version: bytes) -> bytes`
 
 Parses NUL-delimited CLI arguments (`arg1\0arg2\0...`, without `argv[0]`) into a tagged binary response (`out[0] == 0` for a valid TLV command plan `[cmd_id, tag, len_u32_le, payload...]`, `out[0] == 1` for `--help`/`--version` text, or `out[0] == 2` for usage/flag validation errors).
 
-#### Contracts
-- Given `len(argv_nul) <= 65536 && len(version) <= 64`
+- Given `len(argv_nul) <= 65536 and len(version) <= 64`
 - Returns `len(result) >= 1`
 
-#### Examples
 | argv_nul | version | returns |
 | --- | --- | --- |
 | "--version" | "0.1.0" | b"\x01terrane 0.1.0\n" |
@@ -43,11 +35,9 @@ Parses NUL-delimited CLI arguments (`arg1\0arg2\0...`, without `argv[0]`) into a
 
 Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = usage error) of `parse_argv`.
 
-#### Contracts
-- Given `len(argv_nul) <= 65536 && len(version) <= 64`
+- Given `len(argv_nul) <= 65536 and len(version) <= 64`
 - Returns `0 <= result <= 2`
 
-#### Examples
 | argv_nul | version | returns |
 | --- | --- | --- |
 | "" | "0.1.0" | 2 |

@@ -11,7 +11,7 @@ proved 100% bounds-safe by Z3.
 - Memory: <= 64 KB
 - Fuel: <= 10,000
 
-## Functions
+## Behavior
 
 ### `shift_ascii(src: bytes, shift: int) -> bytes`
 
@@ -20,10 +20,8 @@ Shifts ASCII letters in `src` forward by `shift` positions modulo 26 while prese
 - Param `src`: Input UTF-8 byte slice to transform.
 - Param `shift`: Alphabet rotation offset (`0..=25`).
 
-#### Contracts
 - Given `0 <= shift <= 25`
 
-#### Examples
 | src | shift | returns |
 | --- | --- | --- |
 | "Hello, Terrane!" | 13 | "Uryyb, Greenar!" |
@@ -50,10 +48,8 @@ Counts whitespace-delimited words in `src` in a single allocation-free linear pa
 
 - Param `src`: Input byte slice to scan.
 
-#### Contracts
-- Returns `>= 0`
+- Returns `result >= 0`
 
-#### Examples
 | src | returns |
 | --- | --- |
 | "" | 0 |

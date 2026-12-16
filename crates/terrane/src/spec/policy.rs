@@ -175,3 +175,65 @@ fn policy_failure(message: String) -> VerifyFailure {
         witness: None,
     }
 }
+
+/// Composes an outermost -> innermost chain of ancestor `_plate.trn.md` specs into a single
+/// effective ancestor ceiling, then applies it onto `leaf`.
+///
+/// Composing ancestors first ensures a leaf spec that omits `## Permissions` inherits its
+/// immediate Plate's narrowed allowlist rather than transiently inheriting a broader grandparent
+/// meta-plate allowlist.
+#[must_use]
+pub(crate) fn apply_policy_chain(
+    ancestors: &[(String, Spec)],
+    leaf: &Spec,
+) -> (Spec, Vec<VerifyFailure>) {
+    let Some((_, first)) = ancestors.first() else {
+        return (leaf.clone(), Vec::new());
+    };
+    let mut violations = Vec::new();
+    let mut composed = first.clone();
+    let mut composed_label = ancestors[0].0.clone();
+    for (label, child_pol) in &ancestors[1..] {
+        let (next, viols) = apply_policy_ceiling(&composed, &composed_label, child_pol);
+        violations.extend(viols);
+        composed = next;
+        composed_label.clone_from(label);
+    }
+    let (effective, leaf_viols) = apply_policy_ceiling(&composed, &composed_label, leaf);
+    violations.extend(leaf_viols);
+    (effective, violations)
+}
+
+/// Applies all ancestor `_plate.trn.md` manifests (outermost -> innermost) above `spec_path`
+/// onto `spec`, returning the tightened effective spec and any monotonic ceiling violations.
+#[must_use]
+pub fn apply_ancestor_plate_ceilings(
+    spec_path: &std::path::Path,
+    spec: &Spec,
+) -> (Spec, Vec<VerifyFailure>) {
+    let Some(start_dir) = spec_path.parent() else {
+        return (spec.clone(), Vec::new());
+    };
+    let mut chain = Vec::new();
+    let mut cur = Some(start_dir);
+    while let Some(dir) = cur {
+        let candidate = dir.join(crate::spec::plate::PLATE_FILENAME);
+        if candidate.is_file() {
+            chain.push(candidate);
+        }
+        cur = dir.parent();
+        if cur.is_some_and(|p| p.as_os_str().is_empty()) {
+            break;
+        }
+    }
+    chain.reverse();
+    let mut ancestors = Vec::new();
+    for plate_path in chain {
+        if let Ok(raw) = std::fs::read_to_string(&plate_path)
+            && let Ok(pol) = crate::spec::markdown::parse_markdown_spec(&raw)
+        {
+            ancestors.push((plate_path.display().to_string(), pol));
+        }
+    }
+    apply_policy_chain(&ancestors, spec)
+}

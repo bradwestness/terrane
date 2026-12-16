@@ -14,7 +14,7 @@ Real-world side-effectful DST demo importing the `std` meta-plate (`std/alloc/ve
 - Memory: <= 64 KB
 - Fuel: <= 120,000
 
-## Functions
+## Behavior
 
 ### `run_sim(samples: int) -> int`
 
@@ -22,11 +22,9 @@ Draws `samples` deterministic telemetry readings, buckets them into a hash map, 
 
 - Param `samples`: Number of simulated samples to record (`0..=256`).
 
-#### Contracts
 - Given `0 <= samples <= 256`
 - Returns `result == samples`
 
-#### Examples
 | samples | returns |
 | --- | --- |
 | 0 | 0 |

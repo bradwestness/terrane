@@ -169,7 +169,7 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
     assertEquals(parsedJson.passed, true, `${specPath} JSON verdict passed`);
   }
 
-  // Live edit 1: tightening capabilities (`Only: alloc` -> `Only: none`) is caught!
+  // Live edit 1: tightening capabilities (`Only: alloc` -> `Only: pure`) is caught!
   const orderSpec = await readRepoFile("plates/examples/order_fsm.trn.md");
   const orderMod = await readRepoFile("plates/examples/.trn/order_fsm.trn");
   const orderCompiled = await compileSourceWithWasm(
@@ -179,14 +179,14 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
     emitterMod,
     orderMod,
   );
-  const tighterCaps = orderSpec.replace("- Only: `alloc`", "- Only: `none`");
+  const tighterCaps = orderSpec.replace("- Only: `alloc`", "- Only: `pure`");
   const capFail = await verifySpecPipelineWithWasm(
     stage3Mods,
     tighterCaps,
     orderMod,
     orderCompiled,
   );
-  assertEquals(capFail.ok, false, "tightened Only: none must reject alloc");
+  assertEquals(capFail.ok, false, "tightened Only: pure must reject alloc");
   assert(
     capFail.verdict.disallowedCaps.includes("alloc"),
     `expected alloc disallowed, got ${capFail.verdict.disallowedCaps}`,
@@ -228,8 +228,8 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
     lexMod,
   );
   const widenedSpec = lexSpec.replace(
-    "- Only: `alloc`",
-    "- Only: `alloc, io`",
+    "## Limits",
+    "## Permissions\n- Only: `alloc, io`\n\n## Limits",
   );
   const polFail = await verifySpecPipelineWithWasm(
     stage3Mods,
@@ -316,7 +316,7 @@ Deno.test("Virtualized SimHttp & SimDb (Effect::Http, Effect::Db) and 8-bit WIT 
   const specMd = `# edge_cache
 ## Permissions
 - Only: alloc, http, db
-## Functions
+## Behavior
 ### \`fetch_and_cache(url: bytes, key: bytes) -> bytes\`
 `;
   const modSrc = `(module edge_cache
@@ -439,7 +439,7 @@ Deno.test("Bounded SimChan (stream<list<u8>>) and virtualized SimNet (Effect::Ne
   const specMd = `# stream_net_bridge
 ## Permissions
 - Only: alloc, async, net
-## Functions
+## Behavior
 ### \`bridge(addr: bytes, msg: bytes) -> bytes\`
 `;
   const modSrc = `(module stream_net_bridge

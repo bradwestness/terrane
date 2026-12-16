@@ -15,7 +15,7 @@ and the least-privilege `io.write_bytes` host capability.
 - Memory: <= 64 KB
 - Fuel: <= 10,000
 
-## Functions
+## Behavior
 
 ### `greet(times: int) -> int`
 
@@ -23,11 +23,9 @@ Writes `GREETING` to host `stdout` `times` times and returns the number of greet
 
 - Param `times`: Number of times to emit the greeting (`1..=MAX_TIMES`).
 
-#### Contracts
 - Given `1 <= times <= MAX_TIMES`
 - Returns `result == times`
 
-#### Examples
 | times | returns | stdout |
 | --- | --- | --- |
 | 1 | 1 | GREETING |
@@ -37,7 +35,6 @@ Writes `GREETING` to host `stdout` `times` times and returns the number of greet
 
 Returns the static UTF-8 `GREETING` banner slice directly from Wasm linear-memory data.
 
-#### Examples
 | returns |
 | --- |
 | GREETING |

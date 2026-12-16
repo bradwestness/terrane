@@ -82,7 +82,9 @@ fn parses_hierarchical_namespaces_and_qualified_callees_across_dialects() {
 ## Permissions
 - Only: `alloc`
 
-## `tokenize(x: int) -> int`
+## Behavior
+
+### `tokenize(x: int) -> int`
 ",
     )
     .expect("parse namespaced markdown spec");
@@ -99,7 +101,7 @@ fn parses_hierarchical_namespaces_and_qualified_callees_across_dialects() {
 
     // Multi-segment namespace + WIT mapping.
     let billing_spec = parse_spec(
-        "# billing/ledger/vat\n\n## Permissions\n- Only: none\n\n## `calc(a: i64) -> i64`\n",
+        "# billing/ledger/vat\n\n## Permissions\n- Only: pure\n\n## Behavior\n\n### `calc(a: i64) -> i64`\n",
     )
     .expect("parse namespaced .trn.md");
     assert_eq!(billing_spec.name, "billing/ledger/vat");
@@ -107,7 +109,8 @@ fn parses_hierarchical_namespaces_and_qualified_callees_across_dialects() {
     assert!(billing_wit.contains("package billing:ledger-vat@0.1.0;"));
 
     // Backward-compatible single-segment WIT mapping.
-    let flat_spec = parse_spec("# arena_sum\n\n## `sum(n: int) -> int`\n").expect("flat spec");
+    let flat_spec =
+        parse_spec("# arena_sum\n\n## Behavior\n\n### `sum(n: int) -> int`\n").expect("flat spec");
     assert!(export_wit(&flat_spec).contains("package terrane:arena-sum@0.1.0;"));
 }
 
@@ -159,7 +162,8 @@ fn policy_ceiling_tightens_monotonically_and_rejects_widening() {
     .expect("parse policy");
 
     // 1. Child with omitted sections inherits policy allowlist and budgets.
-    let sparse_child = parse_spec("# compiler/leaf\n\n## `f(x: int) -> int`\n").expect("sparse");
+    let sparse_child =
+        parse_spec("# compiler/leaf\n\n## Behavior\n\n### `f(x: int) -> int`\n").expect("sparse");
     let (eff, violations) = apply_policy_ceiling(&policy, "_plate.trn.md", &sparse_child);
     assert!(
         violations.is_empty(),
@@ -187,14 +191,16 @@ fn policy_ceiling_tightens_monotonically_and_rejects_widening() {
         r"# compiler/strict
 
 ## Permissions
-- Only: none
+- Only: pure
 
 ## Limits
 - Wasm size: <= 1 KB
 - Memory: <= 16 KB
 - Fuel: <= 1,000
 
-## `f(x: int) -> int`
+## Behavior
+
+### `f(x: int) -> int`
 ",
     )
     .expect("tighter");
@@ -220,7 +226,9 @@ fn policy_ceiling_tightens_monotonically_and_rejects_widening() {
 - Memory: <= 256 KB
 - Fuel: <= 20,000
 
-## `f(x: int) -> int`
+## Behavior
+
+### `f(x: int) -> int`
 ",
     )
     .expect("rogue");
@@ -248,15 +256,15 @@ fn verify_directory_enforces_nested_policies_and_catches_violations() {
         "specs/_plate.trn.md",
         "# root\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Wasm size: <= 2 KB\n",
     );
-    // Subdir policy tightens to pure (Only: none), <= 1 KB wasm.
+    // Subdir policy tightens to pure (Only: pure), <= 1 KB wasm.
     tmp.write(
         "specs/math/_plate.trn.md",
-        "# math\n\n## Permissions\n- Only: none\n\n## Limits\n- Wasm size: <= 1 KB\n",
+        "# math\n\n## Permissions\n- Only: pure\n\n## Limits\n- Wasm size: <= 1 KB\n",
     );
     // Valid pure spec that omits Permissions/Limits -> inherits math/_plate.trn.md!
     tmp.write(
         "specs/math/inc.trn.md",
-        "# math/inc\n\n## `inc(x: int) -> int`\n- Given `0 <= x <= 100`\n- Returns `result == x + 1`\n\n### Examples\n| x | returns |\n| --- | --- |\n| 5 | 6 |\n",
+        "# math/inc\n\n## Behavior\n\n### `inc(x: int) -> int`\n- Given `0 <= x <= 100`\n- Returns `result == x + 1`\n\n| x | returns |\n| --- | --- |\n| 5 | 6 |\n",
     );
     tmp.write(
         "src/math/inc.trn",
@@ -277,7 +285,7 @@ fn verify_directory_enforces_nested_policies_and_catches_violations() {
     // Now add a rogue module under math/ that uses `alloc` (forbidden by inherited math/_policy).
     tmp.write(
         "specs/math/leaky.trn.md",
-        "# math/leaky\n\n## `mk(n: int) -> int`\n",
+        "# math/leaky\n\n## Behavior\n\n### `mk(n: int) -> int`\n",
     );
     tmp.write(
         "src/math/leaky.trn",
@@ -313,7 +321,7 @@ fn verify_directory_catches_child_policy_widening_parent_policy() {
     let tmp = TempDir::new("widen_pol");
     tmp.write(
         "specs/_plate.trn.md",
-        "# root\n\n## Permissions\n- Only: none\n\n## Limits\n- Wasm size: <= 1 KB\n",
+        "# root\n\n## Permissions\n- Only: pure\n\n## Limits\n- Wasm size: <= 1 KB\n",
     );
     // Child policy attempts to widen root policy!
     tmp.write(
@@ -323,7 +331,7 @@ fn verify_directory_catches_child_policy_widening_parent_policy() {
     // Leaf spec omits sections completely.
     tmp.write(
         "specs/sub/id.trn.md",
-        "# sub/id\n\n## `id(x: int) -> int`\n",
+        "# sub/id\n\n## Behavior\n\n### `id(x: int) -> int`\n",
     );
     tmp.write(
         "src/sub/id.trn",
@@ -363,9 +371,12 @@ fn verify_directory_rejects_bad_policies_empty_dirs_and_ambiguity() {
     let bad_pol = TempDir::new("bad_pol");
     bad_pol.write(
         "specs/_plate.trn.md",
-        "# root\n\n## `oops(x: int) -> int`\n",
+        "# root\n\n## Behavior\n\n### `oops(x: int) -> int`\n",
     );
-    bad_pol.write("specs/a.trn.md", "# a\n\n## `f(x: int) -> int`\n");
+    bad_pol.write(
+        "specs/a.trn.md",
+        "# a\n\n## Behavior\n\n### `f(x: int) -> int`\n",
+    );
     bad_pol.write(
         "src/a.trn",
         "(module a (fn f (params (val x i64)) (eff) (ret i64) (body (ret x))))",
@@ -380,7 +391,10 @@ fn verify_directory_rejects_bad_policies_empty_dirs_and_ambiguity() {
 
     // 4. Ambiguous duplicate module names fail cleanly.
     let ambig = TempDir::new("ambig");
-    ambig.write("specs/dup.trn.md", "# dup\n\n## `f(x: int) -> int`\n");
+    ambig.write(
+        "specs/dup.trn.md",
+        "# dup\n\n## Behavior\n\n### `f(x: int) -> int`\n",
+    );
     ambig.write(
         "src/one/dup.trn",
         "(module dup (fn f (params (val x i64)) (eff) (ret i64) (body (ret x))))",

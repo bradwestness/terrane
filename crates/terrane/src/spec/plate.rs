@@ -10,7 +10,7 @@ use crate::spec::markdown::is_valid_namespace;
 use crate::spec::markdown_helpers::md_err;
 use crate::spec::parse_spec;
 use crate::spec::plate_discover::resolve_plate_entrypoint;
-use crate::spec::policy::{apply_policy_ceiling, effects_to_mask, mask_to_effects, pack_cap_flags};
+use crate::spec::policy::{apply_policy_chain, effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::wasm::{check_module_caps_self_hosted, parse_markdown_spec_self_hosted, parse_module};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -383,22 +383,23 @@ fn load_plate_member(plates_root: &Path, spec_path: &Path) -> Result<PlateMember
     let mut spec = parse_spec(&spec_raw)
         .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
 
-    // Apply ancestor `_plate.trn.md` ceilings from `plates_root` down to `spec_path.parent()`.
+    // Compose ancestor `_plate.trn.md` ceilings outermost -> innermost, then apply onto `spec`.
+    let mut ancestors = Vec::new();
     for pol_path in ancestor_policies(plates_root, spec_path) {
         let pol_raw = fs::read_to_string(&pol_path)
             .map_err(|e| format!("failed to read '{}': {e}", pol_path.display()))?;
         let pol = parse_spec(&pol_raw)
             .map_err(|e| format!("failed to parse '{}': {e}", pol_path.display()))?;
-        let label = pol_path.display().to_string();
-        let (tightened, pol_failures) = apply_policy_ceiling(&pol, &label, &spec);
-        if let Some(first) = pol_failures.first() {
-            return Err(format!(
-                "policy '{}' violated by '{}': {}",
-                label, spec.name, first.message
-            ));
-        }
-        spec = tightened;
+        ancestors.push((pol_path.display().to_string(), pol));
     }
+    let (tightened, pol_failures) = apply_policy_chain(&ancestors, &spec);
+    if let Some(first) = pol_failures.first() {
+        return Err(format!(
+            "policy violated by '{}': {}",
+            spec.name, first.message
+        ));
+    }
+    spec = tightened;
 
     let module_path = resolve_spec_module_path(spec_path);
     let mod_raw = fs::read_to_string(&module_path).map_err(|e| {

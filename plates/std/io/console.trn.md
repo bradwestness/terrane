@@ -3,25 +3,18 @@
 UTF-8 console output primitives (`print`, `println`, `print_i64`, `println_i64`, `print_kv`)
 built on zero-alloc `std/core/fmt` and virtualized `io.write_bytes`.
 
-## Permissions
-- Only: `alloc, io`
-
 ## Dependencies
-- `std/core` (allow: none)
+- `std/core` (allow: `pure`)
 
 ## Limits
 - Wasm size: <= 2 KB
-- Memory: <= 64 KB
-- Fuel: <= 10,000
-- Overflow: checked
 
-## Functions
+## Behavior
 
 ### `print(msg: bytes) -> unit`
 
 Writes UTF-8 bytes `msg` directly to `stdout` without a trailing newline.
 
-#### Examples
 | msg | stdout |
 | --- | --- |
 | "" | "" |
@@ -31,7 +24,6 @@ Writes UTF-8 bytes `msg` directly to `stdout` without a trailing newline.
 
 Writes UTF-8 bytes `msg` followed by a newline (`\n`) to `stdout`.
 
-#### Examples
 | msg | stdout |
 | --- | --- |
 | "" | "\n" |
@@ -41,7 +33,6 @@ Writes UTF-8 bytes `msg` followed by a newline (`\n`) to `stdout`.
 
 Formats signed 64-bit integer `v` in decimal and writes it to `stdout`.
 
-#### Examples
 | v | stdout |
 | --- | --- |
 | 0 | "0" |
@@ -52,7 +43,6 @@ Formats signed 64-bit integer `v` in decimal and writes it to `stdout`.
 
 Formats signed 64-bit integer `v` in decimal followed by a newline (`\n`) and writes it to `stdout`.
 
-#### Examples
 | v | stdout |
 | --- | --- |
 | 0 | "0\n" |
@@ -62,7 +52,6 @@ Formats signed 64-bit integer `v` in decimal followed by a newline (`\n`) and wr
 
 Writes a formatted `label=value\n` telemetry line to `stdout`.
 
-#### Examples
 | label | v | stdout |
 | --- | --- | --- |
 | "samples" | 12 | "samples=12\n" |

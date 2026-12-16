@@ -10,7 +10,7 @@ Order lifecycle state machine combining zero-allocation unit enums (`OrderState`
 - Memory: <= 4 KB
 - Fuel: <= 10,000
 
-## Functions
+## Behavior
 
 ### `is_terminal(state: OrderState) -> bool`
 
@@ -18,10 +18,8 @@ Returns `true` if `state` is a terminal order state (`Shipped`, `Cancelled`, or 
 
 - Param `state`: Current order lifecycle state.
 
-#### Contracts
-- Returns: `result == (tag(state) >= 3)`
+- Returns `result == (tag(state) >= 3)`
 
-#### Examples
 | state | returns |
 | --- | --- |
 | Pending | false |
@@ -38,8 +36,7 @@ Applies `event` to `state` according to the closed-world order lifecycle diagram
 - Param `state`: Current order lifecycle state.
 - Param `event`: Incoming order transition event.
 
-#### Contracts
-- Returns: `tag(state) >= 3 => is(result, Rejected)`
+- When `tag(state) >= 3`, returns `result is Rejected`
 
 #### State Machine
 - Terminal check: `is_terminal`
@@ -58,7 +55,6 @@ stateDiagram-v2
     Refunded --> [*]
 ```
 
-#### Examples
 | state | event | returns |
 | --- | --- | --- |
 | Pending | Authorize | Applied(Authorized) |
@@ -74,8 +70,7 @@ stateDiagram-v2
 
 Applies `event` to `state` and returns a positive status code for accepted transitions or a negative error code (`-1` terminal, `-2` invalid) for rejections.
 
-#### Contracts
-- Returns: `tag(state) >= 3 => result < 0`
+- When `tag(state) >= 3`, returns `result < 0`
 
 #### State Machine
 ```mermaid
@@ -92,7 +87,6 @@ stateDiagram-v2
     Refunded --> [*]
 ```
 
-#### Examples
 | state | event | returns |
 | --- | --- | --- |
 | Pending | Authorize | 1 |

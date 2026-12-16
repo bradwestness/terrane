@@ -2,15 +2,11 @@
 
 Direct WebAssembly 1.0/2.0 binary encoder supporting up to 512 `const` declarations, hexadecimal literals, short-circuiting `(and ...)`, `(or ...)`, and `(implies ...)` boolean control flow, structs, bulk `memory.copy`, checked bump allocation with dynamic `memory.grow`, unit and payload enums, nested exhaustive `match`, lexical block-scoped local shadowing, run-length-encoded Wasm local declarations, automatic runtime `(req ...)` precondition entry-guard wrappers on exported functions (with zero overhead on Z3-proved internal calls), and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`, `async.yield`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits a validated `.wasm` binary (`bytes`).
 
-## Permissions
-- Only: `alloc`
-
 ## Limits
 - Wasm size: <= 48 KB
-- Memory: <= 512 KB
 - Fuel: <= 10,000
 
-## Functions
+## Behavior
 
 ### `emit_module(src: bytes, ast: buf) -> bytes`
 
@@ -20,7 +16,6 @@ Compiles a parsed Terrane module directly into a validated WebAssembly 1.0/2.0 b
 
 Maps a hashed Terrane IR value type name to its WebAssembly binary type encoding byte (`0x7F` i32, `0x7E` i64, `0` unit).
 
-#### Examples
 | h | length | returns |
 | --- | --- | --- |
 | 12098786307 | 3 | 127 |
@@ -32,7 +27,6 @@ Maps a hashed Terrane IR value type name to its WebAssembly binary type encoding
 
 Maps a hashed Terrane binary operator and operand WebAssembly value type to its Wasm opcode byte.
 
-#### Examples
 | h | length | lhs_wtype | returns |
 | --- | --- | --- | --- |
 | 12098655488 | 3 | 126 | 124 |

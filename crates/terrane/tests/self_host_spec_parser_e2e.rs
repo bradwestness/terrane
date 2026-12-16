@@ -216,38 +216,39 @@ fn self_hosted_spec_parser_matches_stage0_rejection_on_malformed_specs() {
     let wasm = emit_wasm(&parse_module(&src).expect("parse")).expect("emit");
 
     for (label, bad, expected_code) in [
-        ("missing title", "## Permissions\n- Only: none\n", 1),
+        ("missing title", "## Permissions\n- Only: pure\n", 1),
         ("dup title", "# a\n# b\n", 2),
         ("bad namespace", "# 9bad\n", 3),
         ("unclosed fence", "# a\n```text\nhello", 4),
         ("dup section", "# a\n## Permissions\n## Permissions\n", 5),
         ("bad cap", "# a\n## Permissions\n- Only: telepathy\n", 6),
         ("bad limit", "# a\n## Limits\n- Bandwidth: <= 5 KB\n", 7),
-        ("bad export", "# a\n## not_a_signature\n", 8),
+        ("bad export", "# a\n## Behavior\n### not_a_signature\n", 8),
+        ("retired section", "# a\n## Functions\n", 9),
         ("bad subsection", "# a\n### Examples\n", 9),
         (
             "bad mermaid",
-            "# a\n## `f(s: S, e: E) -> S`\n### State Machine\n```mermaid\nflowchart LR\nA --> B\n```\n",
+            "# a\n## Behavior\n### `f(s: S, e: E) -> S`\n#### State Machine\n```mermaid\nflowchart LR\nA --> B\n```\n",
             12,
         ),
         (
             "unanswered sequence call",
-            "# a\n## `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n```\n",
+            "# a\n## Behavior\n### `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n```\n",
             12,
         ),
         (
             "mismatched sequence response",
-            "# a\n## `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  A-->>B: 1\n```\n",
+            "# a\n## Behavior\n### `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  A-->>B: 1\n```\n",
             12,
         ),
         (
             "missing sequence fence",
-            "# a\n## `f() -> int`\n## Sequence: empty\n## Limits\n- Fuel: <= 100\n",
+            "# a\n## Behavior\n### `f() -> int`\n## Sequence: empty\n## Limits\n- Fuel: <= 100\n",
             12,
         ),
         (
             "empty sequence response",
-            "# a\n## `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  B-->>A:\n```\n",
+            "# a\n## Behavior\n### `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\n  A->>B: f()\n  B-->>A:\n```\n",
             12,
         ),
     ] {
@@ -263,7 +264,7 @@ fn self_hosted_spec_parser_matches_stage0_rejection_on_malformed_specs() {
 
     // Verify self-hosted sequenceDiagram decoding (label with parens, seed, blank-line resilience, wildcard, stdout).
     let seq_md = format!(
-        "# seq_decode\n{}\n## `f(x: int) -> int`\n## Sequence: full trace (happy path)\n- Seed: 99\n```mermaid\nsequenceDiagram\n  participant C\n  participant S\n  C->>S: f(10)\n  S-->>C: 20\n  Note right of S: stdout \"ok\"\n  C->>S: f(0)\n  S-->>C: _\n```\n",
+        "# seq_decode\n{}\n## Behavior\n### `f(x: int) -> int`\n## Sequence: full trace (happy path)\n- Seed: 99\n```mermaid\nsequenceDiagram\n  participant C\n  participant S\n  C->>S: f(10)\n  S-->>C: 20\n  Note right of S: stdout \"ok\"\n  C->>S: f(0)\n  S-->>C: _\n```\n",
         "\n".repeat(40)
     );
     let parsed = parse_markdown_spec_with_wasm(&wasm, &seq_md)
