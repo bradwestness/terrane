@@ -1,0 +1,8 @@
+{
+  "files.associations": {
+    "*.trn": "scheme"
+  },
+  "search.exclude": {
+    "**/.trn": true
+  }
+}

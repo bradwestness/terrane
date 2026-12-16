@@ -41,13 +41,14 @@ fn terrane_init_app_verifies_runs_and_guards_overwrites() {
         serde_json::from_slice(&init.stdout).expect("valid init JSON output");
     assert_eq!(parsed["project"], "hello-app");
     assert_eq!(parsed["mode"], "app");
-    assert_eq!(parsed["files"].as_array().expect("files").len(), 9);
+    assert_eq!(parsed["files"].as_array().expect("files").len(), 10);
 
     for rel in [
         ".gitattributes",
         ".gitignore",
         ".editorconfig",
         ".mcp.json",
+        ".vscode/settings.json",
         ".github/workflows/ci.yml",
         "AGENTS.md",
         "_plate.trn.md",
@@ -56,6 +57,13 @@ fn terrane_init_app_verifies_runs_and_guards_overwrites() {
     ] {
         assert!(proj.join(rel).is_file(), "missing scaffolded file {rel}");
     }
+
+    let vscode_raw =
+        fs::read_to_string(proj.join(".vscode/settings.json")).expect("read .vscode/settings.json");
+    let vscode: serde_json::Value =
+        serde_json::from_str(&vscode_raw).expect("valid .vscode/settings.json");
+    assert_eq!(vscode["files.associations"]["*.trn"], "scheme");
+    assert_eq!(vscode["search.exclude"]["**/.trn"], true);
 
     // Re-running without --force must refuse to overwrite.
     let dup = Command::new(terrane_bin())
