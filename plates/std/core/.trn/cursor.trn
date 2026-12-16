@@ -1,0 +1,133 @@
+; Tier 0 standard library (`std/core/cursor`): pure, zero-allocation byte-slice cursor,
+; little-endian integer decoding, sub-slice equality, ASCII trimming, and bounded search.
+(module std/core/cursor
+  (fn is_ascii_ws
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (eq c 32) (eq c 9) (eq c 10) (eq c 13)))))
+
+  ; Decodes unsigned 16-bit little-endian integer at `src[pos..pos+2]`, or -1 if out of bounds.
+  (fn read_u16_le
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (ens (and (ge result -1) (le result 65535)))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt pos 0) (gt pos (sub n 2)))
+        (then (ret -1)))
+      (let b0 (load_u8 src pos))
+      (let b1 (load_u8 src (add pos 1)))
+      (ret (add b0 (mul b1 256)))))
+
+  ; Decodes unsigned 32-bit little-endian integer at `src[pos..pos+4]`, or -1 if out of bounds.
+  (fn read_u32_le
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (ens (and (ge result -1) (le result 4294967295)))
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt pos 0) (gt pos (sub n 4)))
+        (then (ret -1)))
+      (let b0 (load_u8 src pos))
+      (let b1 (load_u8 src (add pos 1)))
+      (let b2 (load_u8 src (add pos 2)))
+      (let b3 (load_u8 src (add pos 3)))
+      (ret (add (add b0 (mul b1 256)) (add (mul b2 65536) (mul b3 16777216))))))
+
+  ; Compares `a[a_start..a_start+a_len]` with `b[b_start..b_start+b_len]` without allocating.
+  (fn slices_eq
+    (params (ref a bytes) (val a_start i64) (val a_len i64) (ref b bytes) (val b_start i64) (val b_len i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (ne a_len b_len) (lt a_len 0) (lt a_start 0) (lt b_start 0))
+        (then (ret false)))
+      (if (or (gt a_start (sub (len a) a_len)) (gt b_start (sub (len b) b_len)))
+        (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i a_len)))
+        (decreases (sub a_len i))
+        (lt i a_len)
+        (if (ne (load_u8 a (add a_start i)) (load_u8 b (add b_start i)))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Advances `start` past ASCII whitespace within `[start, end)`.
+  (fn trim_start
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (and (ge result start) (le result end)))
+    (ret i64)
+    (body
+      (let_mut i start)
+      (while
+        (inv (and (ge i start) (le i end)))
+        (decreases (sub end i))
+        (and (lt i end) (call is_ascii_ws (load_u8 src i)))
+        (set i (add i 1)))
+      (ret i)))
+
+  ; Retreats `end` past trailing ASCII whitespace within `[start, end)`.
+  (fn trim_end
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (and (ge result start) (le result end)))
+    (ret i64)
+    (body
+      (let_mut j end)
+      (while
+        (inv (and (ge j start) (le j end)))
+        (decreases (sub j start))
+        (and (gt j start) (call is_ascii_ws (load_u8 src (sub j 1))))
+        (set j (sub j 1)))
+      (ret j)))
+
+  ; Finds first occurrence of `needle` in `src[start..end)`, or -1 if absent.
+  (fn index_of_byte
+    (params (ref src bytes) (val start i64) (val end i64) (val needle i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (or (eq result -1) (and (ge result start) (lt result end))))
+    (ret i64)
+    (body
+      (let_mut i start)
+      (while
+        (inv (and (ge i start) (le i end)))
+        (decreases (sub end i))
+        (lt i end)
+        (if (eq (load_u8 src i) needle)
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Finds first index `>= start` where `needle` occurs in `haystack`, or -1 if absent.
+  (fn index_of_slice
+    (params (ref haystack bytes) (val start i64) (ref needle bytes))
+    (eff)
+    (req (and (ge start 0) (le start (len haystack))))
+    (ens (or (eq result -1) (and (ge result start) (le (add result (len needle)) (len haystack)))))
+    (ret i64)
+    (body
+      (let hlen (len haystack))
+      (let nlen (len needle))
+      (if (eq nlen 0) (then (ret start)))
+      (if (gt nlen (sub hlen start)) (then (ret -1)))
+      (let last (sub hlen nlen))
+      (let first_b (load_u8 needle 0))
+      (let_mut pos start)
+      (while
+        (inv (and (ge pos start) (le pos (add last 1))))
+        (decreases (sub (add last 1) pos))
+        (le pos last)
+        (if (and (eq (load_u8 haystack pos) first_b) (call slices_eq haystack pos nlen needle 0 nlen))
+          (then (ret pos)))
+        (set pos (add pos 1)))
+      (ret -1))))

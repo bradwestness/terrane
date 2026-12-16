@@ -48,7 +48,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
             "std/sim"
         ]
     );
-    assert_eq!(plate1.members.len(), 20);
+    assert_eq!(plate1.members.len(), 25);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -59,7 +59,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 20);
+    assert_eq!(report.specs_checked, 25);
     assert!(report.policies_loaded >= 11);
 }
 
@@ -1234,5 +1234,85 @@ fn links_and_executes_std_net_with_simnet_drops_racing_confinement_and_attenuati
         &module,
         &cfg,
         "std/net",
+    );
+}
+
+#[test]
+fn links_and_executes_high_level_std_data_structures_together() {
+    let spec_src = "# cli_router_demo
+Composes `std/core/cursor`, `std/alloc/str_buf`, `std/alloc/deque`, `std/alloc/set`, and `std/alloc/str_map` under `allow: alloc`.
+
+## Permissions
+- Only: alloc
+
+## Dependencies
+- `std` (allow: alloc)
+
+## Limits
+- Wasm size: <= 16 KB
+- Memory: <= 256 KB
+- Fuel: <= 100,000
+
+## Functions
+
+### `route_and_format(cmd: bytes) -> bytes`
+#### Contracts
+- Given `len(cmd) <= 64`
+
+#### Examples
+| cmd | returns |
+| --- | --- |
+| \"  check  \" | \"{\\\"cmd\\\":\\\"check\\\",\\\"id\\\":1,\\\"unique\\\":2,\\\"front\\\":10}\" |
+| \"prove\" | \"{\\\"cmd\\\":\\\"prove\\\",\\\"id\\\":2,\\\"unique\\\":2,\\\"front\\\":10}\" |
+| \"unknown\" | \"{\\\"cmd\\\":\\\"unknown\\\",\\\"id\\\":-1,\\\"unique\\\":2,\\\"front\\\":10}\" |
+";
+    let mod_src = "(module cli_router_demo
+      (fn route_and_format
+        (params (ref cmd bytes))
+        (eff alloc)
+        (req (le (len cmd) 64))
+        (ret bytes)
+        (body
+          (let clen (len cmd))
+          (let t0 (call std/core/cursor::trim_start cmd 0 clen))
+          (let t1 (call std/core/cursor::trim_end cmd t0 clen))
+          (let tlen (sub t1 t0))
+          (let trimmed (alloc_bytes tlen))
+          (copy_bytes trimmed 0 cmd t0 tlen)
+
+          (let routes (call std/alloc/str_map::str_map_new 8))
+          (let _r1 (call std/alloc/str_map::str_map_insert routes \"check\" 1))
+          (let _r2 (call std/alloc/str_map::str_map_insert routes \"prove\" 2))
+          (let id (call std/alloc/str_map::str_map_get_or routes trimmed -1))
+
+          (let seen (call std/alloc/set::set_new 8))
+          (let _s1 (call std/alloc/set::set_insert seen 1))
+          (let _s2 (call std/alloc/set::set_insert seen 2))
+          (let _s3 (call std/alloc/set::set_insert seen 1))
+          (let uniq (call std/alloc/set::set_len seen))
+
+          (let q (call std/alloc/deque::deque_new 8))
+          (let _q1 (call std/alloc/deque::deque_push_back q 20))
+          (let _q2 (call std/alloc/deque::deque_push_front q 10))
+          (let front (call std/alloc/deque::deque_pop_front_or q -1))
+
+          (let sb (call std/alloc/str_buf::str_buf_new 64))
+          (let _b1 (call std/alloc/str_buf::str_buf_push_bytes sb \"{\\\"cmd\\\":\"))
+          (let _b2 (call std/alloc/str_buf::str_buf_push_json_str sb trimmed))
+          (let _b3 (call std/alloc/str_buf::str_buf_push_bytes sb \",\\\"id\\\":\"))
+          (let _b4 (call std/alloc/str_buf::str_buf_push_i64 sb id))
+          (let _b5 (call std/alloc/str_buf::str_buf_push_bytes sb \",\\\"unique\\\":\"))
+          (let _b6 (call std/alloc/str_buf::str_buf_push_i64 sb uniq))
+          (let _b7 (call std/alloc/str_buf::str_buf_push_bytes sb \",\\\"front\\\":\"))
+          (let _b8 (call std/alloc/str_buf::str_buf_push_i64 sb front))
+          (let _b9 (call std/alloc/str_buf::str_buf_push_u8 sb 125))
+          (ret (call std/alloc/str_buf::str_buf_finish sb)))))";
+
+    let spec = parse_spec(spec_src).expect("parse spec");
+    let module = parse_module(mod_src).expect("parse module");
+    let report = verify_module_against_spec(&spec, &module, &repo_verify_cfg());
+    assert!(
+        report.passed,
+        "high-level std composition failed verification: {report:#?}"
     );
 }

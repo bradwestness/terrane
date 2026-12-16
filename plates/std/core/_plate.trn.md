@@ -1,6 +1,6 @@
 # std/core
 
-Pure, zero-allocation standard library primitives (`fmt`, `hash`, `parse`, `slice`, `utf8`).
+Pure, zero-allocation standard library primitives (`cursor`, `fmt`, `hash`, `parse`, `slice`, `utf8`).
 
 ## Permissions
 - Only: none

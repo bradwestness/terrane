@@ -1,0 +1,187 @@
+; Tier 1 standard library (`std/alloc/deque`): growable circular ring-buffer `DequeI64`
+; with O(1) amortized push/pop at both ends and Z3-proved checked arithmetic.
+(module std/alloc/deque
+  (struct DequeI64
+    (field data buf)
+    (field head i64)
+    (field count i64)
+    (field cap i64))
+
+  ; Allocates an empty `DequeI64` with capacity at least `min_cap` (minimum 8).
+  (fn deque_new
+    (params (val min_cap i64))
+    (eff alloc)
+    (req (and (ge min_cap 0) (le min_cap 8192)))
+    (ens (and (ge (get result cap) 8) (le (get result cap) 16384) (ge (len (get result data)) (get result cap)) (eq (get result head) 0) (eq (get result count) 0)))
+    (ret DequeI64)
+    (body
+      (let_mut cap 8)
+      (let_mut g 0)
+      (while
+        (inv (and (ge cap 8) (le cap 16384) (ge g 0) (le g 11)))
+        (decreases (sub 11 g))
+        (and (lt cap min_cap) (lt g 11) (le cap 8192))
+        (set cap (mul cap 2))
+        (set g (add g 1)))
+      (let data (alloc cap))
+      (ret (new DequeI64 data 0 0 cap))))
+
+  ; Returns the logical element count of `d`.
+  (fn deque_len
+    (params (ref d DequeI64))
+    (eff)
+    (req (and (ge (get d count) 0) (le (get d count) (get d cap))))
+    (ens (eq result (get d count)))
+    (ret i64)
+    (body
+      (ret (get d count))))
+
+  ; Doubles `d`'s backing ring buffer and linearizes elements into `[0..count)` with `head = 0`.
+  (fn deque_grow
+    (params (mut d DequeI64))
+    (eff alloc)
+    (req (and (ge (get d cap) 8) (le (get d cap) 4194304) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
+    (ens (and (ge (get d cap) 16) (le (get d cap) 8388608) (ge (len (get d data)) (get d cap)) (eq (get d head) 0) (lt (get d count) (get d cap))))
+    (ret unit)
+    (body
+      (let old_cap (get d cap))
+      (let new_cap (mul old_cap 2))
+      (let old_data (get d data))
+      (let old_head (get d head))
+      (let cnt (get d count))
+      (let next_data (alloc new_cap))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let raw (add old_head i))
+        (let src_idx (select (ge raw old_cap) (sub raw old_cap) raw))
+        (store next_data i (load old_data src_idx))
+        (set i (add i 1)))
+      (set_field d data next_data)
+      (set_field d head 0)
+      (set_field d cap new_cap)
+      (ret unit)))
+
+  ; Appends `value` to the back of `d`.
+  (fn deque_push_back
+    (params (mut d DequeI64) (val value i64))
+    (eff alloc)
+    (req (and (ge (get d cap) 8) (le (get d cap) 4194304) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
+    (ens (and (eq result (get d count)) (ge (get d count) 0) (le (get d count) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (len (get d data)) (get d cap))))
+    (ret i64)
+    (body
+      (if (eq (get d count) (get d cap))
+        (then (do (call deque_grow d))))
+      (let cap (get d cap))
+      (let head (get d head))
+      (let cnt (get d count))
+      (let raw (add head cnt))
+      (let slot (select (ge raw cap) (sub raw cap) raw))
+      (let data (get d data))
+      (store data slot value)
+      (let next_cnt (add cnt 1))
+      (set_field d count next_cnt)
+      (ret next_cnt)))
+
+  ; Prepends `value` to the front of `d`.
+  (fn deque_push_front
+    (params (mut d DequeI64) (val value i64))
+    (eff alloc)
+    (req (and (ge (get d cap) 8) (le (get d cap) 4194304) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
+    (ens (and (eq result (get d count)) (ge (get d count) 0) (le (get d count) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (len (get d data)) (get d cap))))
+    (ret i64)
+    (body
+      (if (eq (get d count) (get d cap))
+        (then (do (call deque_grow d))))
+      (let cap (get d cap))
+      (let head (get d head))
+      (let prev (select (gt head 0) (sub head 1) (sub cap 1)))
+      (let data (get d data))
+      (store data prev value)
+      (set_field d head prev)
+      (let next_cnt (add (get d count) 1))
+      (set_field d count next_cnt)
+      (ret next_cnt)))
+
+  ; Pops and returns the front element of `d`, or returns `fallback` if empty.
+  (fn deque_pop_front_or
+    (params (mut d DequeI64) (val fallback i64))
+    (eff)
+    (req (and (ge (get d cap) 8) (le (get d cap) 8388608) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
+    (ens (and (ge (get d count) 0) (le (get d count) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap))))
+    (ret i64)
+    (body
+      (let cnt (get d count))
+      (if (eq cnt 0) (then (ret fallback)))
+      (let cap (get d cap))
+      (let head (get d head))
+      (let val_out (load (get d data) head))
+      (let nh (add head 1))
+      (let next_head (select (ge nh cap) 0 nh))
+      (set_field d head next_head)
+      (set_field d count (sub cnt 1))
+      (ret val_out)))
+
+  ; Pops and returns the back element of `d`, or returns `fallback` if empty.
+  (fn deque_pop_back_or
+    (params (mut d DequeI64) (val fallback i64))
+    (eff)
+    (req (and (ge (get d cap) 8) (le (get d cap) 8388608) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
+    (ens (and (ge (get d count) 0) (le (get d count) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap))))
+    (ret i64)
+    (body
+      (let cnt (get d count))
+      (if (eq cnt 0) (then (ret fallback)))
+      (let cap (get d cap))
+      (let head (get d head))
+      (let last (sub cnt 1))
+      (let raw (add head last))
+      (let slot (select (ge raw cap) (sub raw cap) raw))
+      (let val_out (load (get d data) slot))
+      (set_field d count last)
+      (ret val_out)))
+
+  ; Peeks the front element of `d` without removing it, or returns `fallback` if empty.
+  (fn deque_peek_front_or
+    (params (ref d DequeI64) (val fallback i64))
+    (eff)
+    (req (and (ge (get d cap) 8) (le (get d cap) 8388608) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
+    (ret i64)
+    (body
+      (if (eq (get d count) 0) (then (ret fallback)))
+      (ret (load (get d data) (get d head)))))
+
+  ; Exercises wrap-around, alternating front/back pushes, dynamic growth, and pops.
+  (fn deque_roundtrip_demo
+    (params (val n i64))
+    (eff alloc)
+    (req (and (ge n 0) (le n 128)))
+    (ret i64)
+    (body
+      (let d (call deque_new 8))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge (get d cap) 8) (le (get d cap) 4194304) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
+        (decreases (sub n i))
+        (lt i n)
+        (if (eq (rem i 2) 0)
+          (then (let _1 (call deque_push_back d i)))
+          (else (let _2 (call deque_push_front d i))))
+        (if (gt (get d cap) 4194304) (then (break)))
+        (set i (add i 1)))
+      (let_mut sum 0)
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k n) (ge sum 0) (le sum (mul k 128)) (ge (get d cap) 8) (le (get d cap) 8388608) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
+        (decreases (sub n k))
+        (lt k n)
+        (let_mut v 0)
+        (if (eq (rem k 2) 0)
+          (then (set v (call deque_pop_front_or d 0)))
+          (else (set v (call deque_pop_back_or d 0))))
+        (if (and (ge v 0) (le v 128))
+          (then (set sum (add sum v))))
+        (set k (add k 1)))
+      (ret sum))))
