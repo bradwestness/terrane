@@ -62,3 +62,7 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"serve\x00orders_api\x00--port\x008080\x00--verify" | "0.1.0" | 0 |
 | b"serve\x00--host\x00127.0.0.1\x00--port\x000" | "0.1.0" | 0 |
 | b"serve\x00--bogus" | "0.1.0" | 2 |
+| b"lint\x00plates\x00--profile\x00wasm\x00--json" | "0.1.0" | 0 |
+| b"lint\x00conformance/valid\x00--profile\x00core" | "0.1.0" | 0 |
+| b"lint\x00a.md\x00--profile\x00bogus" | "0.1.0" | 2 |
+| b"lint\x00--bogus" | "0.1.0" | 2 |

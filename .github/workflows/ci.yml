@@ -21,6 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Checkout VerifiedMark conformance corpus
+        uses: actions/checkout@v7
+        with:
+          repository: bradwestness/verifiedmark
+          path: _verifiedmark
+
       - name: Install Z3 solver
         run: sudo apt-get update && sudo apt-get install -y z3
 
@@ -47,4 +53,12 @@ jobs:
         run: cargo doc --no-deps --workspace --lib
 
       - name: Test
+        env:
+          VERIFIEDMARK_CONFORMANCE_DIR: ${{ github.workspace }}/_verifiedmark/conformance
         run: cargo test --workspace
+
+      - name: VerifiedMark portable linter check
+        run: |
+          cargo run --release --bin terrane -- lint plates --profile wasm
+          cargo run --release --bin terrane -- lint _verifiedmark/conformance/valid --profile core
+          cargo run --release --bin terrane -- lint _verifiedmark/conformance/profiles/wasm --profile wasm

@@ -31,6 +31,7 @@ mod self_host_spec_decode;
 pub mod self_host_values;
 pub mod self_host_verify;
 mod smt_rt;
+pub mod spec_lint;
 pub(crate) mod tlv;
 mod typed_bridge;
 mod typed_val;
@@ -112,6 +113,9 @@ pub use self_host_verify::{
     FuzzGen, FuzzVar, SelfHostBulletSplit, SelfHostFuzzGen, SelfHostFuzzVar,
     SelfHostPropertyHeader, generate_fuzz_batch_self_hosted, parse_property_heading_self_hosted,
     split_property_bullet_self_hosted,
+};
+pub use spec_lint::{
+    SelfHostLintSummary, lint_markdown_spec_self_hosted, lint_markdown_spec_with_wasm,
 };
 pub use typed_bridge::run_wasm_typed;
 pub use typed_val::{TypedRunResult, TypedVal};

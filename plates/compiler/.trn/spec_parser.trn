@@ -149,8 +149,9 @@
   (const CH_LOWER_Z i64 122)
   (const CH_PIPE i64 124)
 
-  ; Scratch state slots (`st[0..38]`; 36=entry_count, 37=entry_line)
-  (const ST_WORDS i64 38)
+  ; Scratch state slots (`st[0..39]`; 36=entry_count, 37=entry_line, 38=core_only)
+  (const ST_WORDS i64 39)
+  (const ST_CORE_ONLY i64 38)
   (const ST_SECTION i64 0)
   (const ST_SUB i64 1)
   (const ST_SEEN_SECS i64 2)
@@ -768,6 +769,8 @@
           (let ke (call unquote_right src ks col))
           (let mask (call parse_cap_list src (add col 1) e))
           (if (lt mask 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
+          (if (and (ne (load st ST_CORE_ONLY) 0) (ne (band mask 1536) 0))
+            (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
           (let cur (load out 4))
           (if (call slice_eq_ci src ks ke "only")
             (then
@@ -795,6 +798,8 @@
           (if (ne (load st ST_HAS_ONLY) 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
           (let bit (call parse_cap_token src (add s 3) e))
           (if (lt bit 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
+          (if (and (ne (load st ST_CORE_ONLY) 0) (ne (band bit 1536) 0))
+            (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
           (store out 4 (bor (load out 4) (shl bit 17)))
           (ret STATUS_OK)))
       (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
@@ -813,6 +818,7 @@
       (let seen (load st ST_SEEN_LIMITS))
       (if (or (call slice_eq_ci src ks ke "profile") (call slice_eq_ci src ks ke "preset"))
         (then
+          (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (if (ne (band seen 16) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (let vs (call unquote_left src (add col 1) e))
           (let ve (call unquote_right src vs e))
@@ -845,11 +851,14 @@
           (if (call slice_eq_ci src vs ve "checked")
             (then (set smt_mode 1)))
           (if (or (call slice_eq_ci src vs ve "bv64") (call slice_eq_ci src vs ve "wrapping"))
-            (then (set smt_mode 2)))
+            (then
+              (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
+              (set smt_mode 2)))
           (if (lt smt_mode 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (store st ST_SEEN_LIMITS (bor seen 8))
           (store out 4 (bor (band (load out 4) 0x1_FFFF_FFFF) (bor (shl smt_mode 33) (shl 1 35))))
           (ret STATUS_OK)))
+      (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
       (let lim (call parse_byte_limit src (add col 1) e))
       (if (lt lim 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
       (if (or (call slice_eq_ci src ks ke "wasm size")
@@ -1067,6 +1076,7 @@
           (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "dependencies")
         (then
+          (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
           (if (ne (band seen 2) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 2))
           (store st ST_SECTION SEC_DEPS)
@@ -1085,6 +1095,7 @@
           (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "includes")
         (then
+          (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
           (if (ne (band seen 16) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 16))
           (store st ST_SECTION SEC_INCLUDES)
@@ -1097,6 +1108,7 @@
           (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "entrypoint")
         (then
+          (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
           (if (ne (band seen 128) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 128))
           (store st ST_SECTION 10)
@@ -1140,6 +1152,7 @@
           (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "routes")
         (then
+          (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_SUBSECTION line_no))))
           (if (ne (band seen 1024) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 1024))
           (store st ST_SECTION 13)
@@ -1789,6 +1802,91 @@
           (ret STATUS_OK)))
       (ret STATUS_OK)))
 
+  ; Returns true iff `src[ps..pe]` is an unsafe `@file("...")` path (empty, absolute,
+  ; contains backslash/colon/NUL, or contains any `..` path component).
+  (fn is_unsafe_file_path
+    (params (ref src bytes) (val ps i64) (val pe i64))
+    (eff)
+    (req (and (ge ps 0) (le ps pe) (le pe (len src))))
+    (ret bool)
+    (body
+      (if (ge ps pe) (then (ret true)))
+      (if (eq (load_u8 src ps) CH_SLASH) (then (ret true)))
+      (let_mut seg_s ps)
+      (let_mut i ps)
+      (while
+        (inv (and (ge seg_s ps) (le seg_s i) (le i pe)))
+        (decreases (sub pe i))
+        (lt i pe)
+        (let ch (load_u8 src i))
+        (if (or (eq ch 0) (or (eq ch CH_BSLASH) (eq ch CH_COLON)))
+          (then (ret true)))
+        (if (eq ch CH_SLASH)
+          (then
+            (if (and (eq (sub i seg_s) 2)
+                     (and (eq (load_u8 src seg_s) 46) (eq (load_u8 src (add seg_s 1)) 46)))
+              (then (ret true)))
+            (set seg_s (add i 1))))
+        (set i (add i 1)))
+      (if (and (eq (sub pe seg_s) 2)
+               (and (eq (load_u8 src seg_s) 46) (eq (load_u8 src (add seg_s 1)) 46)))
+        (then (ret true)))
+      (ret false)))
+
+  ; Scans non-fenced line `src[a..b]` for unquoted `@file("...")` references with unsafe paths.
+  (fn has_unsafe_file_ref
+    (params (ref src bytes) (val a i64) (val b i64))
+    (eff)
+    (req (and (ge a 0) (le a b) (le b (len src))))
+    (ret bool)
+    (body
+      (let_mut i a)
+      (let_mut q 0)
+      (let_mut esc false)
+      (while
+        (inv (and (ge i a) (le i b)))
+        (decreases (sub b i))
+        (lt i b)
+        (let ch (load_u8 src i))
+        (if (ne q 0)
+          (then
+            (if esc
+              (then (set esc false))
+              (else
+                (if (eq ch CH_BSLASH)
+                  (then (set esc true))
+                  (else (if (eq ch q) (then (set q 0)))))))
+            (set i (add i 1))
+            (continue)))
+        (if (or (eq ch CH_DQUOTE) (eq ch 39))
+          (then
+            (set q ch)
+            (set i (add i 1))
+            (continue)))
+        (if (and (eq ch 64) (le (add i 7) b))
+          (then
+            (if (and (eq (load_u8 src (add i 1)) 102)
+                     (and (eq (load_u8 src (add i 2)) 105)
+                          (and (eq (load_u8 src (add i 3)) 108)
+                               (and (eq (load_u8 src (add i 4)) 101)
+                                    (and (eq (load_u8 src (add i 5)) CH_LPAREN)
+                                         (eq (load_u8 src (add i 6)) CH_DQUOTE))))))
+              (then
+                (let ps (add i 7))
+                (let_mut pe ps)
+                (while
+                  (inv (and (ge pe ps) (le pe b)))
+                  (decreases (sub b pe))
+                  (lt pe b)
+                  (if (eq (load_u8 src pe) CH_DQUOTE) (then (break)))
+                  (set pe (add pe 1)))
+                (if (ge pe b) (then (ret true)))
+                (if (call is_unsafe_file_path src ps pe) (then (ret true)))
+                (set i (add pe 1))
+                (continue)))))
+        (set i (add i 1)))
+      (ret false)))
+
   ; Dispatches a single non-fence, non-empty trimmed line `src[a..b]`.
   (fn process_line
     (params (ref src bytes) (val a i64) (val b i64) (val line_no i64) (mut st buf) (mut out buf))
@@ -1796,6 +1894,8 @@
     (req (and (ge a 0) (le a b) (le b (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
     (ret i64)
     (body
+      (if (call has_unsafe_file_ref src a b)
+        (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
       (if (le (add a 2) b)
         (then
           (if (and (eq (load_u8 src a) CH_HASH) (eq (load_u8 src (add a 1)) CH_SPACE))
@@ -2057,7 +2157,7 @@
 
   ; Parses `src` into pre-allocated `out` (`len(out) >= HEADER_LEN`).
   (fn parse_spec_into
-    (params (ref src bytes) (mut out buf))
+    (params (ref src bytes) (mut out buf) (val core_only i64))
     (eff alloc)
     (req (ge (len out) HEADER_LEN))
     (ret unit)
@@ -2082,6 +2182,7 @@
         (lt si ST_WORDS)
         (store st si 0)
         (set si (add si 1)))
+      (store st ST_CORE_ONLY core_only)
 
       ; Skip optional UTF-8 BOM (0xEF 0xBB 0xBF).
       (let_mut pos 0)
@@ -2293,7 +2394,7 @@
       (let n (len src))
       (let cap (add HEADER_LEN (mul (add (div n 2) 16) RECORD_STRIDE)))
       (let out (alloc cap))
-      (do (call parse_spec_into src out))
+      (do (call parse_spec_into src out 0))
       (ret (call finalize_out out))))
 
   ; Convenience wrapper returning only the parse status code (`0` = OK, `>0` = error code).
@@ -2303,8 +2404,28 @@
     (ens (ge result 0))
     (ret i64)
     (body
+      (ret (call lint_spec_status src false))))
+
+  ; Portable VerifiedMark linter returning the 16-word diagnostic header (`out[0]=status`, `out[1]=line`).
+  (fn lint_spec_md
+    (params (ref src bytes) (val core_only bool))
+    (eff alloc)
+    (ens (ge (len result) HEADER_LEN))
+    (ret buf)
+    (body
       (let out (alloc HEADER_LEN))
-      (do (call parse_spec_into src out))
+      (let cm (select core_only 1 0))
+      (do (call parse_spec_into src out cm))
+      (ret out)))
+
+  ; Portable VerifiedMark linter returning only the status code (`0` = OK, `>0` = error code).
+  (fn lint_spec_status
+    (params (ref src bytes) (val core_only bool))
+    (eff alloc)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let out (call lint_spec_md src core_only))
       (let code (load out 0))
       (if (lt code 0) (then (ret 0)))
       (ret code))))

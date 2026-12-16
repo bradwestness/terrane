@@ -11,6 +11,7 @@ use anyhow::{Result, bail};
 use cli::bootstrap_cmd::cmd_bootstrap;
 use cli::cli_bridge::{CliOutcome, Command, parse_cli_argv};
 use cli::init_cmd::{cmd_init, cmd_std_list};
+use cli::lint_cmd::cmd_lint;
 use cli::mcp;
 use cli::plate_cmd::{cmd_build_plate, cmd_emit_linked, cmd_plate, cmd_run_linked, cmd_run_plate};
 use cli::self_host_cmd::{
@@ -177,6 +178,11 @@ fn dispatch_workspace_command(command: Command) -> Result<()> {
             fs_root.as_deref(),
             fs_read_only,
         ),
+        Command::Lint {
+            paths,
+            profile,
+            json,
+        } => cmd_lint(&paths, profile, json),
         _ => unreachable!("handled by dispatch_command"),
     }
 }

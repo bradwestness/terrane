@@ -357,7 +357,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
         .expect("s2 spec run")
         .expect("s2 spec parse ok");
     assert_eq!(s2_spec.name, "compiler/spec_parser");
-    assert_eq!(s2_spec.exports.len(), 4);
+    assert_eq!(s2_spec.exports.len(), 6);
     assert_eq!(
         check_module_caps_with_wasm(&s2[6], s2_spec.header_words[4], 1).expect("s2 cap check"),
         0
