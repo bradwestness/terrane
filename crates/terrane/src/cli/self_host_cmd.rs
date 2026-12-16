@@ -14,9 +14,9 @@ use terrane::smt::{ObligationStatus, Z3Config};
 use terrane::wasm::{
     BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_VCGEN_WASM,
     CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SelfHostCheckOutput, SmtMode,
-    bootstrap_pipeline, lex_with_wasm, parse_sexprs_with_wasm, precompile_aot,
-    precompile_aot_release, run_compile_verify_self_hosted, run_wasm,
-    verify_with_self_hosted_pipeline_mode,
+    bootstrap_pipeline, emit_component, lex_with_wasm, parse_module, parse_sexprs_with_wasm,
+    precompile_aot, precompile_aot_release, precompile_component_aot,
+    run_compile_verify_self_hosted, run_wasm, verify_with_self_hosted_pipeline_mode,
 };
 
 pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
@@ -124,9 +124,11 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::fn_params_excessive_bools)]
 pub(crate) fn cmd_emit_self_hosted(
     file: &Path,
     out: &Path,
+    component: bool,
     aot: bool,
     release: bool,
 ) -> Result<()> {
@@ -153,21 +155,32 @@ pub(crate) fn cmd_emit_self_hosted(
             compiled.check.diag_count
         );
     }
-    let bytes = if aot {
-        if release {
-            precompile_aot_release(&compiled.wasm_bytes)?
-        } else {
-            precompile_aot(&compiled.wasm_bytes)?
-        }
+    let wasm = if component {
+        let module = parse_module(&source).map_err(anyhow::Error::from)?;
+        emit_component(&compiled.wasm_bytes, &module)?
     } else {
         compiled.wasm_bytes
     };
+    let bytes = if aot {
+        if component {
+            precompile_component_aot(&wasm, release)?
+        } else if release {
+            precompile_aot_release(&wasm)?
+        } else {
+            precompile_aot(&wasm)?
+        }
+    } else {
+        wasm
+    };
     fs::write(out, &bytes)
         .with_context(|| format!("failed to write output '{}'", out.display()))?;
-    let kind = match (aot, release) {
-        (true, true) => "Cranelift AOT release (.cwasm)",
-        (true, false) => "Cranelift AOT (.cwasm)",
-        (false, _) => "WebAssembly (.wasm)",
+    let kind = match (component, aot, release) {
+        (true, true, true) => "WebAssembly Component AOT release (.cwasm)",
+        (true, true, false) => "WebAssembly Component AOT (.cwasm)",
+        (true, false, _) => "WebAssembly Component (.wasm)",
+        (false, true, true) => "Cranelift AOT release (.cwasm)",
+        (false, true, false) => "Cranelift AOT (.cwasm)",
+        (false, false, _) => "WebAssembly (.wasm)",
     };
     println!(
         "self-hosted emit ok ({kind}): {} ({} bytes; emitter={}B, fuel={}, arena={}B)",

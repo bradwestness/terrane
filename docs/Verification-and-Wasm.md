@@ -38,4 +38,27 @@ When any obligation fails (`sat`), `terrane::smt` queries `(get-value ...)` and 
   - `terrane verify` and `terrane test` reject `--release` so `- Fuel:` budgets and deterministic instruction profiling can never be bypassed.
   - Benchmark Terrane Debug vs. Release vs. native `rustc -O` locally with `cargo run --release --example bench_release`.
 
+## WebAssembly Component Model & Shared-Nothing Composition
+
+Any verified Terrane module or executable Plate can be emitted as a standards-compliant, `wasmparser`-validated WebAssembly Component Model binary (`\0asm\x0d\x00\x01\x00`) with Canonical ABI lifting/lowering and typed WIT bindings (zero bespoke TLV framing):
+
+```bash
+# Build an executable Plate or emit a single module as a WebAssembly Component
+terrane build greeter --component -o greeter.component.wasm
+terrane emit plates/examples/.trn/order_fsm.trn --component -o order_fsm.component.wasm
+
+# Precompile a Component to native Cranelift AOT machine code
+terrane build greeter --component --aot --release -o greeter.cwasm
+
+# Run any Component .wasm directly (auto-detected via \0asm\x0d\x00\x01\x00)
+terrane run greeter.component.wasm -- Alice
+
+# Compose standalone Components with isolated linear memories (zero diamond-dep conflicts)
+terrane plate compose app.component.wasm --dep clock=fake_clock.component.wasm -o composed.wasm
+```
+
+- **Full Terrane Type Coverage:** Maps `i64`/`i32`/`bool`/`unit` to WIT `s64`/`s32`/`bool`/void, `bytes`/`buf` to `list<u8>`/`list<s64>`, pure multi-value and arena `struct`s to WIT `record`s, unit `enum`s to WIT `enum`s, and payload `enum`s (including multi-field variants) to WIT `variant`s.
+- **Typed Capability Attenuation:** Host capabilities (`io`, `clock`, `rng`, `async`, `fs`, `http`, `db`, `net`) lower to standard kebab-case WIT imports matching `terrane wit`, enforced by `allowed_effects_mask` before instantiation.
+- **Zero Diamond-Dependency Conflicts:** `terrane plate compose` embeds each provider as a nested Component (Section 4) with its own isolated linear memory and arena, enabling capability virtualization, conflicting transitive versions, and polyglot WIT interop.
+
 See [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] for the full mechanical verification architecture.

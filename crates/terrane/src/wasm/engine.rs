@@ -36,6 +36,7 @@ static EPOCH_TICKER_STARTED: OnceLock<()> = OnceLock::new();
 
 fn build_runtime(mode: EngineMode) -> Result<SharedRuntime, String> {
     let mut cfg = Config::new();
+    cfg.wasm_component_model(true);
     match mode {
         EngineMode::DebugFuel => {
             cfg.consume_fuel(true);
