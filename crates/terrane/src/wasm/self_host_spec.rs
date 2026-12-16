@@ -4,7 +4,7 @@
 use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::self_host_smt::SmtMode;
-use crate::wasm::self_host_spec_decode::{decode_records, slice_str};
+use crate::wasm::self_host_spec_decode::decode_records;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const HEADER_LEN: usize = 16;
@@ -264,6 +264,35 @@ pub enum SelfHostSpecRecord {
         /// Target exported handler function name.
         handler: String,
     },
+    /// `## Interface` section marker (identifies a spec-only interface contract).
+    InterfaceSection,
+    /// `## Bindings` entry (`iface = target`).
+    Binding {
+        /// Interface namespace being bound (e.g. `payments/gateway`).
+        iface: String,
+        /// Concrete implementation namespace (e.g. `payments/stub_gateway`).
+        target: String,
+        /// 1-based source line number.
+        line: usize,
+    },
+    /// `#### Scenario: <label>` block start.
+    ScenarioStart {
+        /// Enclosing export index.
+        exp_idx: usize,
+        /// Optional human-readable scenario label.
+        label: Option<String>,
+        /// 1-based source line number.
+        line: usize,
+    },
+    /// Bullet inside `#### Scenario:`.
+    ScenarioBullet {
+        /// Enclosing export index.
+        exp_idx: usize,
+        /// Raw bullet text (without leading `- `).
+        bullet: String,
+        /// 1-based source line number.
+        line: usize,
+    },
 }
 
 /// Complete structured parse output returned by `compiler/spec_parser.wasm`.
@@ -339,7 +368,9 @@ impl SelfHostSpecError {
             2 => "duplicate '# <spec_name>' heading",
             3 => "invalid spec namespace",
             4 => "unclosed fenced code block '```'",
-            5 => "duplicate Permissions, Limits, Dependencies, or Constants section",
+            5 => {
+                "duplicate or conflicting Permissions, Limits, Dependencies, Constants, Bindings, or Behavior/Interface/Tests section"
+            }
             6 => "invalid or conflicting Permissions directive",
             7 => "invalid, duplicate, or out-of-range/overflow Limits directive",
             8 => "invalid export signature or reserved parameter name 'result'",
@@ -348,7 +379,7 @@ impl SelfHostSpecError {
             11 => "invalid Examples Markdown table",
             12 => "invalid Mermaid block (stateDiagram-v2, flowchart, or sequenceDiagram)",
             13 => "invalid Constants bullet",
-            14 => "invalid Dependencies, Includes, or Entrypoint bullet",
+            14 => "invalid Dependencies, Includes, Entrypoint, or Bindings bullet",
             15 => "invalid Simulate section",
             16 => "invalid Fuzz section",
             17 => "spec record buffer capacity exceeded",
@@ -432,4 +463,35 @@ pub fn parse_markdown_spec_with_wasm(
         fuel_consumed: run.fuel_consumed,
         arena_bytes_used: run.arena_bytes_used,
     }))
+}
+
+pub(crate) fn join_doc_lines(lines: &[String]) -> Option<String> {
+    let start = lines.iter().position(|l| !l.trim().is_empty())?;
+    let end = lines.iter().rposition(|l| !l.trim().is_empty())?;
+    let mut out = String::new();
+    let mut prev_blank = false;
+    for (idx, l) in lines[start..=end].iter().enumerate() {
+        let t = l.trim();
+        if t.is_empty() {
+            prev_blank = true;
+        } else {
+            if idx > 0 {
+                out.push_str(if prev_blank { "\n\n" } else { " " });
+            }
+            out.push_str(t);
+            prev_blank = false;
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+pub(crate) fn slice_str(src: &str, s: i64, e: i64) -> Result<String, RuntimeError> {
+    let start = usize::try_from(s)
+        .map_err(|_| RuntimeError::Wasmtime(format!("negative span start {s}")))?;
+    let end =
+        usize::try_from(e).map_err(|_| RuntimeError::Wasmtime(format!("negative span end {e}")))?;
+    let slice = src
+        .get(start..end)
+        .ok_or_else(|| RuntimeError::Wasmtime(format!("invalid UTF-8 span {start}..{end}")))?;
+    Ok(slice.to_owned())
 }

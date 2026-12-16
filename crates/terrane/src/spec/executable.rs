@@ -117,6 +117,7 @@ fn load_entrypoint_member(
         .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
     member_spec.capabilities = member_meta.capabilities.clone();
     member_spec.budget = member_meta.budget.clone();
+    crate::spec::bindings::collect_ancestor_bindings(&spec_path, &mut member_spec.bindings);
 
     if !member_spec
         .exports

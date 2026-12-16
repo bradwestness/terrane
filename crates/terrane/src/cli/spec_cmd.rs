@@ -105,8 +105,12 @@ pub(crate) fn cmd_verify(
         .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
     let parsed_spec = parse_spec(&spec_src)?;
     let (spec, policy_viols) = apply_ancestor_plate_ceilings(spec_path, &parsed_spec);
-    let module = load_module(file)?;
-    let mut report = verify_module_against_spec(&spec, &module, &cfg);
+    let mut report = if spec.is_interface {
+        verify_interface_spec_file(&spec, file)
+    } else {
+        let module = load_module(file)?;
+        verify_module_against_spec(&spec, &module, &cfg)
+    };
     if !policy_viols.is_empty() {
         report.passed = false;
         report.failures.extend(policy_viols);
@@ -155,6 +159,37 @@ pub(crate) fn cmd_verify(
         bail!("spec verification failed");
     }
     Ok(())
+}
+
+fn verify_interface_spec_file(
+    spec: &terrane::spec::Spec,
+    file: &Path,
+) -> terrane::spec::VerifyReport {
+    let mut failures = Vec::new();
+    if file.is_file() {
+        failures.push(terrane::spec::VerifyFailure {
+            stage: "interface".to_owned(),
+            message: format!(
+                "interface spec '{}' must not have a companion .trn implementation ({})",
+                spec.name,
+                file.display()
+            ),
+            witness: None,
+        });
+    }
+    terrane::spec::VerifyReport {
+        spec: spec.name.clone(),
+        module: "<interface>".to_owned(),
+        passed: failures.is_empty(),
+        obligations_proved: 0,
+        obligations_total: 0,
+        scenarios_passed: 0,
+        extremal_probes_passed: 0,
+        wasm_bytes: None,
+        peak_fuel: 0,
+        peak_arena_bytes: 0,
+        failures,
+    }
 }
 
 fn cmd_verify_dir(specs_dir: &Path, src_dir: &Path, json: bool, cfg: &VerifyConfig) -> Result<()> {

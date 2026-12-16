@@ -6,6 +6,9 @@ with Z3 (`- Overflow: checked`) and served via `terrane serve orders_api`.
 ## Permissions
 - Only: `alloc, db`
 
+## Bindings
+- `payments/gateway` = `payments/stub_gateway`
+
 ## Limits
 - Wasm size: <= 48 KB
 - Memory: <= 512 KB

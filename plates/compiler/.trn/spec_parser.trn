@@ -78,7 +78,11 @@
   ;   31=REC_INVARIANT  ([31, ty_s, ty_e, expr_s, expr_e, line_no]),
   ;   32=REC_EXPECT_FAIL([32, kind(0=stage,1=contains), val_s, val_e, line_no, 0]),
   ;   33=REC_TESTS_SEC  ([33, line_no, 0, 0, 0, 0]),
-  ;   34=REC_ROUTE      ([34, method_id(1..=7), path_s, path_e, fn_s, fn_e])
+  ;   34=REC_ROUTE      ([34, method_id(1..=7), path_s, path_e, fn_s, fn_e]),
+  ;   35=REC_INTERFACE_SEC ([35, line_no, 0, 0, 0, 0]),
+  ;   36=REC_BINDING       ([36, iface_s, iface_e, impl_s, impl_e, line_no]),
+  ;   37=REC_SCENARIO      ([37, exp_idx, label_s, label_e, line_no, 0]),
+  ;   38=REC_SCENARIO_BULLET ([38, exp_idx, bullet_s, bullet_e, line_no, 0])
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -1114,6 +1118,20 @@
           (store st ST_EXP_NESTED 0)
           (do (call emit_rec out 33 line_no 0 0 0 0))
           (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "interface")
+        (then
+          (if (ne (band seen 64) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 64))
+          (store st ST_SECTION SEC_FUNCTIONS)
+          (store st ST_EXP_NESTED 0)
+          (do (call emit_rec out 35 line_no 0 0 0 0))
+          (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "bindings")
+        (then
+          (if (ne (band seen 2048) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 2048))
+          (store st ST_SECTION 14)
+          (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "expect failure")
         (then
           (if (ne (band seen 512) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
@@ -1184,6 +1202,15 @@
           (do (call emit_rec out REC_CASE (load st ST_CUR_EXP) lbl_s b line_no 0))
           (store out 12 (add (load out 12) 1))
           (store st ST_SUB SUB_CASE)
+          (ret STATUS_OK)))
+      (if (or (call slice_eq_ci src a b "scenario")
+              (or (call slice_starts_ci src a b "scenario:") (call slice_starts_ci src a b "scenario ")))
+        (then
+          (let_mut lbl_s b)
+          (if (gt (sub b a) 9) (then (set lbl_s (call trim_left src (add a 9) b))))
+          (do (call emit_rec out 37 (load st ST_CUR_EXP) lbl_s b line_no 0))
+          (store out 12 (add (load out 12) 1))
+          (store st ST_SUB 7)
           (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "state machine")
         (then
@@ -1732,6 +1759,11 @@
           (if is_bul
             (then (do (call emit_rec out 22 exp_idx bs b line_no 0))))
           (ret STATUS_OK)))
+      (if (eq sub 7)
+        (then
+          (if is_bul
+            (then (do (call emit_rec out 38 exp_idx bs b line_no 0))))
+          (ret STATUS_OK)))
       (if (eq sub SUB_STATE_MACHINE)
         (then
           (if is_bul
@@ -1971,6 +2003,22 @@
               (if (or (ge rs re) (not (call is_ident_slice src rs re)))
                 (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
               (do (call emit_rec out 34 mid ps pe rs re))))
+          (ret STATUS_OK)))
+      (if (eq sec 14)
+        (then
+          (if is_bul
+            (then
+              (let eqp (call find_byte src bs b CH_EQ))
+              (if (or (lt eqp bs) (ge (add eqp 1) b))
+                (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+              (let ls (call unquote_left src bs eqp))
+              (let le (call unquote_right src ls eqp))
+              (let rs (call unquote_left src (add eqp 1) b))
+              (let re (call unquote_right src rs b))
+              (if (or (not (call is_namespace_slice src ls le))
+                      (not (call is_namespace_slice src rs re)))
+                (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+              (do (call emit_rec out 36 ls le rs re line_no))))
           (ret STATUS_OK)))
       (if (eq sec SEC_SEQUENCE)
         (then

@@ -3,21 +3,22 @@
 
 use crate::ir::{SExpr, Type};
 use crate::spec::ast::{
-    CaseValue, ExportSpec, Scenario, SequenceScenario, SequenceStep, SpecParseError,
-    StateMachineScenario, StateMachineTransition, TypedCallScenario,
+    CaseValue, DepSpec, ExportSpec, ParamSpec, Scenario, SequenceScenario, SequenceStep,
+    SpecParseError, StateMachineScenario, StateMachineTransition, TypedCallScenario,
 };
 use crate::spec::markdown::is_valid_ident;
 use crate::spec::markdown_cases::parse_seed_or_const;
 use crate::spec::markdown_values::{
     parse_case_value, parse_stdout_case_value, split_table_cells, split_top_level_commas,
 };
+use crate::spec::policy::mask_to_effects;
 use crate::wasm::{
     SelfHostContractDirective, SelfHostSequenceScenario, SelfHostSmBullet, SelfHostSpecExport,
-    SelfHostTableCol, TypedVal, lower_inline_expr_self_hosted, parse_contract_bullet_self_hosted,
-    parse_sexprs, parse_sm_bullet_self_hosted, parse_table_header_self_hosted,
-    validate_sm_transitions_self_hosted,
+    SelfHostSpecOutput, SelfHostTableCol, TypedVal, lower_inline_expr_self_hosted,
+    parse_contract_bullet_self_hosted, parse_sexprs, parse_sm_bullet_self_hosted,
+    parse_table_header_self_hosted, validate_sm_transitions_self_hosted,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn md_err(line: usize, msg: impl Into<String>) -> SpecParseError {
     SpecParseError {
@@ -343,4 +344,69 @@ pub(crate) fn hydrate_sequences(
         }));
     }
     Ok(())
+}
+
+pub(crate) fn hydrate_header(
+    parsed: &SelfHostSpecOutput,
+) -> Result<(Vec<DepSpec>, Vec<ExportSpec>), SpecParseError> {
+    let mut deps = Vec::with_capacity(parsed.deps.len());
+    let mut seen_deps = BTreeSet::new();
+    for d in &parsed.deps {
+        if !seen_deps.insert(d.plate.clone()) {
+            return Err(md_err(
+                1,
+                format!("duplicate dependency on plate '{}'", d.plate),
+            ));
+        }
+        let hash = match &d.hash {
+            Some(h) => {
+                let lc = h.to_ascii_lowercase();
+                if lc.len() < 8 || lc.len() > 64 || !lc.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(md_err(
+                        1,
+                        format!("invalid blake3 hash pin '{lc}'; expected 8..64 hex chars"),
+                    ));
+                }
+                Some(lc)
+            }
+            None => None,
+        };
+        deps.push(DepSpec {
+            plate: d.plate.clone(),
+            hash,
+            allow: d.allow_mask.map(mask_to_effects),
+        });
+    }
+
+    let mut exports = Vec::with_capacity(parsed.exports.len());
+    let mut seen_exports = BTreeSet::new();
+    for e in &parsed.exports {
+        if !seen_exports.insert(e.name.clone()) {
+            return Err(md_err(
+                1,
+                format!("duplicate exported function '{}'", e.name),
+            ));
+        }
+        let mut params = Vec::with_capacity(e.params.len());
+        let mut seen_params = BTreeSet::new();
+        for p in &e.params {
+            if !seen_params.insert(p.name.clone()) {
+                return Err(md_err(1, format!("duplicate parameter '{}'", p.name)));
+            }
+            params.push(ParamSpec {
+                name: p.name.clone(),
+                ty: parse_md_type(&p.ty, 1)?,
+                doc: None,
+            });
+        }
+        exports.push(ExportSpec {
+            name: e.name.clone(),
+            doc: e.doc.clone(),
+            params,
+            ret: parse_md_type(&e.ret, 1)?,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+        });
+    }
+    Ok((deps, exports))
 }

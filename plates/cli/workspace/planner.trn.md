@@ -4,8 +4,9 @@ Self-hosted recursive directory verification planner: discovers `.trn.md` specs 
 modules across confined `specs/` and `src/` mounts, indexes declared `(module <name>)` names
 and normalized relative stems (stripping `.trn/` segments), loads and validates ancestor
 `_plate.trn.md` policy chains, composes monotonic capability and budget ceilings via
-`compiler/plate_linker::apply_policy_ceiling`, and resolves each spec to its target module
-with ambiguity and missing-module diagnostics.
+`compiler/plate_linker::apply_policy_ceiling`, allows spec-only `## Interface` specs without a
+`.trn` file (flagging forbidden implementations at stage `interface`), and resolves each spec
+to its target module with ambiguity and missing-module diagnostics.
 
 ## Permissions
 - Only: `alloc, fs`

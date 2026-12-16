@@ -3,6 +3,7 @@
 //! (`cli/workspace/planner`).
 
 use crate::spec::ast::{Budget, CapabilityPolicy};
+use crate::spec::bindings::collect_ancestor_bindings;
 use crate::spec::parse_spec;
 use crate::spec::policy::mask_to_effects;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
@@ -237,32 +238,25 @@ fn verify_one_planned(
         .collect();
 
     let Some(mod_rel) = &planned.module_rel else {
-        return Ok(SpecCheckEntry {
-            spec_path: spec_path.display().to_string(),
-            module_path: None,
-            applied_policies,
-            report: VerifyReport {
-                spec: planned.spec_name.clone(),
-                module: "<missing>".to_owned(),
-                passed: false,
-                obligations_proved: 0,
-                obligations_total: 0,
-                scenarios_passed: 0,
-                extremal_probes_passed: 0,
-                wasm_bytes: None,
-                peak_fuel: 0,
-                peak_arena_bytes: 0,
-                failures: planned.failures.clone(),
-            },
-        });
+        return Ok(missing_module_entry(&spec_path, planned, applied_policies));
     };
 
     let spec_src = fs::read_to_string(&spec_path)
         .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
     let mut effective_spec = parse_spec(&spec_src)
         .map_err(|e| format!("failed to parse spec '{}': {e}", spec_path.display()))?;
+    if effective_spec.is_interface {
+        return Ok(forbidden_interface_impl_entry(
+            &spec_path,
+            &src_dir.join(mod_rel),
+            &effective_spec.name,
+            planned,
+            applied_policies,
+        ));
+    }
     effective_spec.capabilities = planned.capabilities.clone();
     effective_spec.budget = planned.budget.clone();
+    collect_ancestor_bindings(&spec_path, &mut effective_spec.bindings);
 
     let module_path = src_dir.join(mod_rel);
     let mod_src = fs::read_to_string(&module_path)
@@ -300,4 +294,75 @@ fn verify_one_planned(
         applied_policies,
         report,
     })
+}
+
+fn missing_module_entry(
+    spec_path: &Path,
+    planned: &PlannedSpec,
+    applied_policies: Vec<String>,
+) -> SpecCheckEntry {
+    let is_iface = fs::read_to_string(spec_path)
+        .ok()
+        .and_then(|s| parse_spec(&s).ok())
+        .is_some_and(|sp| sp.is_interface);
+    let passed = is_iface && planned.failures.is_empty();
+    SpecCheckEntry {
+        spec_path: spec_path.display().to_string(),
+        module_path: None,
+        applied_policies,
+        report: VerifyReport {
+            spec: planned.spec_name.clone(),
+            module: if is_iface {
+                "<interface>".to_owned()
+            } else {
+                "<missing>".to_owned()
+            },
+            passed,
+            obligations_proved: 0,
+            obligations_total: 0,
+            scenarios_passed: 0,
+            extremal_probes_passed: 0,
+            wasm_bytes: None,
+            peak_fuel: 0,
+            peak_arena_bytes: 0,
+            failures: planned.failures.clone(),
+        },
+    }
+}
+
+fn forbidden_interface_impl_entry(
+    spec_path: &Path,
+    mod_path: &Path,
+    spec_name: &str,
+    planned: &PlannedSpec,
+    applied_policies: Vec<String>,
+) -> SpecCheckEntry {
+    let mut failures = planned.failures.clone();
+    if !failures.iter().any(|f| f.stage == "interface") {
+        failures.push(VerifyFailure {
+            stage: "interface".to_owned(),
+            message: format!(
+                "interface spec '{spec_name}' must not have a companion .trn implementation"
+            ),
+            witness: None,
+        });
+    }
+    SpecCheckEntry {
+        spec_path: spec_path.display().to_string(),
+        module_path: Some(mod_path.display().to_string()),
+        applied_policies,
+        report: VerifyReport {
+            spec: spec_name.to_owned(),
+            module: "<interface>".to_owned(),
+            passed: false,
+            obligations_proved: 0,
+            obligations_total: 0,
+            scenarios_passed: 0,
+            extremal_probes_passed: 0,
+            wasm_bytes: None,
+            peak_fuel: 0,
+            peak_arena_bytes: 0,
+            failures,
+        },
+    }
 }

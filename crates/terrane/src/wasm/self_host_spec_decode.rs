@@ -4,7 +4,7 @@ use crate::wasm::runtime::RuntimeError;
 use crate::wasm::self_host_spec::{
     HEADER_LEN, RECORD_STRIDE, SelfHostEntrypoint, SelfHostMermaidTransition,
     SelfHostSequenceScenario, SelfHostSequenceStep, SelfHostSpecDep, SelfHostSpecExport,
-    SelfHostSpecParam, SelfHostSpecRecord, SelfHostTopologyEdge,
+    SelfHostSpecParam, SelfHostSpecRecord, SelfHostTopologyEdge, join_doc_lines, slice_str,
 };
 use std::collections::BTreeMap;
 
@@ -41,6 +41,11 @@ const REC_ENTRYPOINT: i64 = 30;
 const REC_INVARIANT: i64 = 31;
 const REC_EXPECT_FAIL: i64 = 32;
 const REC_TESTS_SEC: i64 = 33;
+const REC_ROUTE: i64 = 34;
+const REC_INTERFACE_SEC: i64 = 35;
+const REC_BINDING: i64 = 36;
+const REC_SCENARIO: i64 = 37;
+const REC_SCENARIO_BULLET: i64 = 38;
 const ROUTE_METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
 pub(crate) struct DecodedRecords {
@@ -75,19 +80,12 @@ struct RecordAcc {
 }
 
 impl RecordAcc {
-    fn push_mermaid_edge(
-        &mut self,
-        src: &str,
-        w1: i64,
-        w2: i64,
-        w3: i64,
-        w4: i64,
-    ) -> Result<(), RuntimeError> {
-        let Ok(ei) = usize::try_from(w1) else {
+    fn push_mermaid_edge(&mut self, src: &str, w: [i64; 4]) -> Result<(), RuntimeError> {
+        let Ok(ei) = usize::try_from(w[0]) else {
             return Ok(());
         };
-        let node = slice_str(src, w3, w4)?;
-        match w2 {
+        let node = slice_str(src, w[2], w[3])?;
+        match w[1] {
             0 => {
                 if let Some(exp) = self.exports.get_mut(ei)
                     && !exp.mermaid_initial_states.contains(&node)
@@ -108,19 +106,12 @@ impl RecordAcc {
         Ok(())
     }
 
-    fn push_mermaid_to(
-        &mut self,
-        src: &str,
-        w2: i64,
-        w3: i64,
-        w4: i64,
-        w5: i64,
-    ) -> Result<(), RuntimeError> {
+    fn push_mermaid_to(&mut self, src: &str, w: [i64; 4]) -> Result<(), RuntimeError> {
         if let Some((ei, from)) = self.pending_mm_from.take() {
             let tr = SelfHostMermaidTransition {
                 from,
-                to: slice_str(src, w2, w3)?,
-                event: slice_str(src, w4, w5)?,
+                to: slice_str(src, w[0], w[1])?,
+                event: slice_str(src, w[2], w[3])?,
             };
             if let Some(exp) = self.exports.get_mut(ei) {
                 exp.mermaid_transitions.push(tr.clone());
@@ -130,28 +121,16 @@ impl RecordAcc {
         Ok(())
     }
 
-    fn push_topo_edge(
-        &mut self,
-        src: &str,
-        w1: i64,
-        w2: i64,
-        w3: i64,
-        w4: i64,
-        w5: i64,
-    ) -> Result<(), RuntimeError> {
-        let raw_from = slice_str(src, w1, w2)?;
-        let raw_to = slice_str(src, w3, w4)?;
+    fn push_topo_edge(&mut self, src: &str, w: [i64; 5]) -> Result<(), RuntimeError> {
+        let raw_from = slice_str(src, w[0], w[1])?;
+        let raw_to = slice_str(src, w[2], w[3])?;
         let from = self
             .topo_aliases
             .get(&raw_from)
             .cloned()
             .unwrap_or(raw_from);
         let to = self.topo_aliases.get(&raw_to).cloned().unwrap_or(raw_to);
-        let allow_mask = if w5 >= 0 {
-            u16::try_from(w5).ok()
-        } else {
-            None
-        };
+        let allow_mask = (w[4] >= 0).then(|| u16::try_from(w[4]).ok()).flatten();
         self.topology_edges.push(SelfHostTopologyEdge {
             from,
             to,
@@ -284,13 +263,24 @@ impl RecordAcc {
                 line: line_w4,
             },
             REC_TOPO_START => SelfHostSpecRecord::TopologyStart,
+            _ => return self.push_ext_record(src, kind, w),
+        };
+        self.records.push(rec);
+        Ok(())
+    }
+
+    fn push_ext_record(&mut self, src: &str, kind: i64, w: [i64; 5]) -> Result<(), RuntimeError> {
+        let ei = usize::try_from(w[0]).unwrap_or(0);
+        let line_w3 = usize::try_from(w[3]).unwrap_or(1).max(1);
+        let line_w4 = usize::try_from(w[4]).unwrap_or(1).max(1);
+        let rec = match kind {
             REC_EXPECT_FAIL => SelfHostSpecRecord::ExpectFailure {
                 is_contains: w[0] == 1,
                 value: slice_str(src, w[1], w[2])?,
                 line: line_w3,
             },
             REC_TESTS_SEC => SelfHostSpecRecord::TestsSection,
-            34 => SelfHostSpecRecord::Route {
+            REC_ROUTE => SelfHostSpecRecord::Route {
                 method: ROUTE_METHODS
                     .get(usize::try_from(w[0].saturating_sub(1)).unwrap_or(6))
                     .copied()
@@ -298,6 +288,28 @@ impl RecordAcc {
                     .to_owned(),
                 path: slice_str(src, w[1], w[2])?,
                 handler: slice_str(src, w[3], w[4])?,
+            },
+            REC_INTERFACE_SEC => SelfHostSpecRecord::InterfaceSection,
+            REC_BINDING => SelfHostSpecRecord::Binding {
+                iface: slice_str(src, w[0], w[1])?,
+                target: slice_str(src, w[2], w[3])?,
+                line: line_w4,
+            },
+            REC_SCENARIO => {
+                let trimmed = slice_str(src, w[1], w[2])?
+                    .trim()
+                    .trim_matches('`')
+                    .to_owned();
+                SelfHostSpecRecord::ScenarioStart {
+                    exp_idx: ei,
+                    label: (!trimmed.is_empty()).then_some(trimmed),
+                    line: line_w3,
+                }
+            }
+            REC_SCENARIO_BULLET => SelfHostSpecRecord::ScenarioBullet {
+                exp_idx: ei,
+                bullet: slice_str(src, w[1], w[2])?,
+                line: line_w3,
             },
             _ => return Ok(()),
         };
@@ -384,13 +396,13 @@ pub(crate) fn decode_records(
             REC_ENTRYPOINT => {
                 acc.entrypoint = Some(decode_entrypoint_record(src, [w1, w2, w3, w4])?);
             }
-            REC_MERMAID_EDGE => acc.push_mermaid_edge(src, w1, w2, w3, w4)?,
-            REC_MERMAID_TO => acc.push_mermaid_to(src, w2, w3, w4, w5)?,
+            REC_MERMAID_EDGE => acc.push_mermaid_edge(src, [w1, w2, w3, w4])?,
+            REC_MERMAID_TO => acc.push_mermaid_to(src, [w2, w3, w4, w5])?,
             REC_TOPO_ALIAS => {
                 acc.topo_aliases
                     .insert(slice_str(src, w1, w2)?, slice_str(src, w3, w4)?);
             }
-            REC_TOPO_EDGE => acc.push_topo_edge(src, w1, w2, w3, w4, w5)?,
+            REC_TOPO_EDGE => acc.push_topo_edge(src, [w1, w2, w3, w4, w5])?,
             REC_SEQ_START | REC_SEQ_SEED | REC_SEQ_CALL | REC_SEQ_RESP | REC_SEQ_NOTE => {
                 acc.push_seq_record(src, kind, [w1, w2, w3, w4, w5])?;
             }
@@ -414,26 +426,6 @@ pub(crate) fn decode_records(
         sequence_scenarios: acc.sequence_scenarios,
         records: acc.records,
     })
-}
-
-fn join_doc_lines(lines: &[String]) -> Option<String> {
-    let start = lines.iter().position(|l| !l.trim().is_empty())?;
-    let end = lines.iter().rposition(|l| !l.trim().is_empty())?;
-    let mut out = String::new();
-    let mut prev_blank = false;
-    for (idx, l) in lines[start..=end].iter().enumerate() {
-        let t = l.trim();
-        if t.is_empty() {
-            prev_blank = true;
-        } else {
-            if idx > 0 {
-                out.push_str(if prev_blank { "\n\n" } else { " " });
-            }
-            out.push_str(t);
-            prev_blank = false;
-        }
-    }
-    if out.is_empty() { None } else { Some(out) }
 }
 
 fn push_doc_record(
@@ -478,15 +470,4 @@ fn decode_dep_record(src: &str, w: [i64; 5]) -> Result<SelfHostSpecDep, RuntimeE
             .transpose()?,
         allow_mask: (w[4] >= 0).then(|| u16::try_from(w[4]).ok()).flatten(),
     })
-}
-
-pub(crate) fn slice_str(src: &str, s: i64, e: i64) -> Result<String, RuntimeError> {
-    let start = usize::try_from(s)
-        .map_err(|_| RuntimeError::Wasmtime(format!("negative span start {s}")))?;
-    let end =
-        usize::try_from(e).map_err(|_| RuntimeError::Wasmtime(format!("negative span end {e}")))?;
-    let slice = src
-        .get(start..end)
-        .ok_or_else(|| RuntimeError::Wasmtime(format!("invalid UTF-8 span {start}..{end}")))?;
-    Ok(slice.to_owned())
 }

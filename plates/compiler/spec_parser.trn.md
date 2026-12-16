@@ -1,6 +1,6 @@
 # compiler/spec_parser
 
-Parses Executable Markdown (`.trn.md`) specifications, HTTP route tables (`## Routes`), test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
+Parses VerifiedMark / Terrane (`.trn.md`) specifications, spec-only interfaces (`## Interface`), compile-time DI bindings (`## Bindings`), HTTP route tables (`## Routes`), test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `Scenario` stateful host fixtures, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
 
 ## Constants
 - `HEADER_LEN = 16`
@@ -123,6 +123,12 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# api/bad\n## Routes\n- `BREW /coffee` -> `brew`\n" | ERR_BAD_CONTRACT |
 | "# api/bad\n## Routes\n- `GET orders` -> `list`\n" | ERR_BAD_CONTRACT |
 | "# api/bad\n## Routes\n## Routes\n" | ERR_DUP_SECTION |
+| "# payments/gateway\n## Permissions\n- Only: alloc\n## Interface\n### `charge_order(id: bytes, cents: int) -> bool`\n- Given `cents > 0`\n" | STATUS_OK |
+| "# payments/bad\n## Behavior\n### `a() -> int`\n## Interface\n### `b() -> int`\n" | ERR_DUP_SECTION |
+| "# orders_api\n## Bindings\n- `payments/gateway` = `payments/stub_gateway`\n" | STATUS_OK |
+| "# orders_api\n## Bindings\n- `payments/gateway`\n" | ERR_BAD_DEP |
+| "# orders_api\n## Bindings\n## Bindings\n" | ERR_DUP_SECTION |
+| "# orders_api/api\n## Behavior\n### `pay(id: bytes) -> bytes`\n#### Scenario: happy path\n- Given `db[\"k\"] = \"v\"`\n- When `pay(\"1\")`\n- Then `status == 200`\n" | STATUS_OK |
 
 #### Case: valid minimal executable spec
 - `src`:

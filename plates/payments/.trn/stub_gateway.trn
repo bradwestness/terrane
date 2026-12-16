@@ -1,0 +1,17 @@
+; Deterministic in-memory stub payment gateway implementing `payments/gateway`.
+(module payments/stub_gateway
+  (const MAX_CENTS i64 1000000)
+
+  (fn charge_order
+    (params (ref order_id bytes) (val cents i64))
+    (eff alloc)
+    (req (le (len order_id) 64))
+    (ens (implies (or (eq (len order_id) 0) (le cents 0)) (eq result false)))
+    (ens (implies (gt cents MAX_CENTS) (eq result false)))
+    (ret bool)
+    (body
+      (if (or (eq (len order_id) 0) (le cents 0))
+        (then (ret false)))
+      (if (gt cents MAX_CENTS)
+        (then (ret false)))
+      (ret true))))

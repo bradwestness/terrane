@@ -4,6 +4,8 @@
 //! deterministic scenarios, and executable Mermaid diagrams.
 
 pub mod ast;
+mod binding_proof;
+mod bindings;
 mod budget_stress;
 pub mod docgen;
 pub mod executable;
@@ -21,6 +23,8 @@ pub mod plate_plan;
 pub mod policy;
 mod property_exec;
 mod property_parse;
+mod scenario_exec;
+mod scenario_parse;
 mod scenarios;
 mod simulate;
 pub mod test_runner;
@@ -31,10 +35,10 @@ pub mod workspace;
 
 pub use ast::{
     AlgebraicPropertyScenario, Budget, CapabilityPolicy, CaseValue, DepSpec, ExpectFailure,
-    ExportSpec, FuzzGen, FuzzVar, ParamSpec, PropertyScenario, RouteSpec, Scenario,
-    SequenceScenario, SequenceStep, SimulateOp, SimulateScenario, Spec, SpecParseError,
-    StateMachineScenario, StateMachineTransition, TopologyDiagram, TopologyEdge, TypeInvariant,
-    TypedCallScenario,
+    ExportSpec, FuzzGen, FuzzVar, ParamSpec, PropertyScenario, RouteSpec, Scenario, ScenarioAssert,
+    ScenarioSetup, SequenceScenario, SequenceStep, SimulateOp, SimulateScenario, Spec,
+    SpecParseError, StateMachineScenario, StateMachineTransition, StatefulScenario,
+    TopologyDiagram, TopologyEdge, TypeInvariant, TypedCallScenario,
 };
 pub use docgen::{DocGenReport, generate_api_docs};
 pub use executable::{

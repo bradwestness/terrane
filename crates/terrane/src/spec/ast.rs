@@ -50,6 +50,12 @@ pub struct Spec {
     /// `true` when the spec uses `## Tests` instead of `## Behavior`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_test_spec: bool,
+    /// `true` when the spec declares a spec-only `## Interface` (no `.trn` implementation).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_interface: bool,
+    /// Compile-time DI bindings (`interface -> implementation`) from `## Bindings` (and ancestors).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bindings: BTreeMap<String, String>,
     /// Optional `## Expect Failure` contract for negative verification tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect_failure: Option<ExpectFailure>,
@@ -353,6 +359,97 @@ pub struct AlgebraicPropertyScenario {
     pub rhs: SExpr,
 }
 
+/// Host state setup directive (`- Given ...`) inside a `#### Scenario:` block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScenarioSetup {
+    /// Seed a virtual database key (`db["k"] = "bytes"`).
+    DbSet {
+        /// Virtual database key.
+        key: String,
+        /// Initial value bytes.
+        value: Vec<u8>,
+    },
+    /// Ensure a virtual database key is absent (`db["k"] is absent`).
+    DbAbsent {
+        /// Virtual database key.
+        key: String,
+    },
+    /// Seed a virtual filesystem file (`fs["path"] = "bytes"`).
+    FsSet {
+        /// Virtual filesystem path.
+        path: String,
+        /// Initial file content bytes.
+        value: Vec<u8>,
+    },
+    /// Register a mocked HTTP route (`http METHOD "url" -> status "body"`).
+    HttpMock {
+        /// HTTP method (e.g. `GET`, `POST`).
+        method: String,
+        /// Target URL.
+        url: String,
+        /// HTTP response status code.
+        status: u16,
+        /// HTTP response body bytes.
+        body: Vec<u8>,
+    },
+    /// Set deterministic RNG/clock seed (`seed = N`).
+    Seed(u64),
+}
+
+/// Post-execution assertion (`- Then ...`) inside a `#### Scenario:` block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScenarioAssert {
+    /// Exact typed return value equality (`returns == v`).
+    ReturnsEq(CaseValue),
+    /// Byte-substring containment on a `bytes` return value (`returns contains "..."`).
+    ReturnsContains(Vec<u8>),
+    /// HTTP response envelope status assertion (`status == 201`, Wasm Profile shorthand).
+    StatusEq(u16),
+    /// Captured UTF-8 `stdout` equality (`stdout == "..."`).
+    StdoutEq(String),
+    /// Post-invocation virtual database key equality (`db["k"] == "bytes"`).
+    DbEq {
+        /// Virtual database key.
+        key: String,
+        /// Expected byte value.
+        value: Vec<u8>,
+    },
+    /// Post-invocation virtual database key absence (`db["k"] is absent`).
+    DbAbsent {
+        /// Virtual database key.
+        key: String,
+    },
+    /// Post-invocation virtual filesystem file equality (`fs["path"] == "bytes"`).
+    FsEq {
+        /// Virtual filesystem path.
+        path: String,
+        /// Expected file content bytes.
+        value: Vec<u8>,
+    },
+    /// Post-invocation virtual filesystem file absence (`fs["path"] is absent`).
+    FsAbsent {
+        /// Virtual filesystem path.
+        path: String,
+    },
+}
+
+/// Stateful host fixture scenario (`#### Scenario: <label>`) with `Given` / `When` / `Then` clauses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatefulScenario {
+    /// Exported function invoked by `- When fn(...)`.
+    pub callee: String,
+    /// Optional human-readable scenario label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Virtual host state setup directives (`db`, `fs`, `http`, `seed`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub givens: Vec<ScenarioSetup>,
+    /// Typed invocation arguments in parameter declaration order.
+    pub args: Vec<CaseValue>,
+    /// Post-invocation return, HTTP status, stdout, DB, and FS assertions.
+    pub assertions: Vec<ScenarioAssert>,
+}
+
 /// Executable acceptance check inside a `scenarios { ... }` block or Markdown table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Scenario {
@@ -367,6 +464,8 @@ pub enum Scenario {
     },
     /// Rich typed call assertion supporting `bytes`, `buf`, `bool`, `enum`, `struct`, `seed`, and `stdout`.
     TypedCall(TypedCallScenario),
+    /// Stateful host fixture scenario (`#### Scenario:`) over `SimDb`, `SimFs`, and `SimHttp`.
+    Stateful(StatefulScenario),
     /// Exhaustive closed-world Mermaid `stateDiagram-v2` FSM check over `|State| x |Event|`.
     StateMachine(StateMachineScenario),
     /// Multi-step executable Mermaid `sequenceDiagram` interaction trace.

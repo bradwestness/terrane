@@ -84,6 +84,9 @@ pub struct PlateManifest {
     pub includes: Vec<String>,
     /// Optional explicit `## Entrypoint` marking this plate as executable.
     pub entrypoint: Option<PlateEntrypoint>,
+    /// Compile-time DI interface bindings declared under `## Bindings`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bindings: BTreeMap<String, String>,
 }
 
 /// A single verified module member inside a resolved plate.
@@ -191,6 +194,28 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
             includes.push(sub);
         }
     }
+    let mut bindings = BTreeMap::new();
+    for rec in &parsed.records {
+        if let crate::wasm::SelfHostSpecRecord::Binding {
+            iface,
+            target,
+            line,
+        } = rec
+        {
+            if !is_valid_namespace(iface) || !is_valid_namespace(target) {
+                return Err(md_err(
+                    *line,
+                    format!("invalid binding '{iface}' = '{target}'"),
+                ));
+            }
+            if bindings.insert(iface.clone(), target.clone()).is_some() {
+                return Err(md_err(
+                    *line,
+                    format!("duplicate binding for interface '{iface}'"),
+                ));
+            }
+        }
+    }
     Ok(PlateManifest {
         name: parsed.name,
         capabilities: CapabilityPolicy {
@@ -209,6 +234,7 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
             module: e.module,
             function: e.function,
         }),
+        bindings,
     })
 }
 
@@ -257,6 +283,7 @@ pub fn load_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlate,
             .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
         spec.capabilities = m.capabilities;
         spec.budget = m.budget;
+        crate::spec::bindings::collect_ancestor_bindings(&spec_path, &mut spec.bindings);
         let mod_raw = fs::read_to_string(&module_path)
             .map_err(|e| format!("failed to read '{}': {e}", module_path.display()))?;
         let module = parse_module(&mod_raw)

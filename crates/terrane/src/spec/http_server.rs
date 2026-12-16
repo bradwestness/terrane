@@ -7,6 +7,7 @@
 use crate::ir::{Module, Type, format_module};
 use crate::smt::Z3Config;
 use crate::spec::ast::{Budget, RouteSpec, Spec};
+use crate::spec::bindings::collect_ancestor_bindings;
 use crate::spec::http_wire::{
     HttpResponse, decode_response_envelope, json_error_response, match_route_pattern,
     percent_decode, read_http_request, validate_routes, write_http_response,
@@ -428,6 +429,7 @@ fn load_routes_member(
         }
         spec.capabilities = m.capabilities.clone();
         spec.budget = m.budget.clone();
+        collect_ancestor_bindings(&spec_path, &mut spec.bindings);
         let mod_src = fs::read_to_string(&mod_path)
             .with_context(|| format!("failed to read '{}'", mod_path.display()))?;
         let module = parse_module(&mod_src)

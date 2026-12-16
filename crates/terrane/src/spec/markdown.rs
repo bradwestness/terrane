@@ -7,22 +7,23 @@
 //! emitted flat record stream into the canonical [`Spec`] AST.
 
 use crate::spec::ast::{
-    Budget, CapabilityPolicy, DepSpec, ExpectFailure, ExportSpec, ParamSpec, RouteSpec, Scenario,
-    Spec, SpecParseError, TopologyDiagram, TopologyEdge, TypeInvariant,
+    Budget, CapabilityPolicy, ExpectFailure, ExportSpec, RouteSpec, Scenario, Spec, SpecParseError,
+    TopologyDiagram, TopologyEdge, TypeInvariant,
 };
 use crate::spec::markdown_cases::{CaseBuilder, parse_const_entry, resolve_spec_constants};
 use crate::spec::markdown_helpers::{
-    StateMachineBuilder, hydrate_sequences, md_err, parse_contract_bullet, parse_inline_expr,
-    parse_md_type, parse_table_header, parse_table_row,
+    StateMachineBuilder, hydrate_header, hydrate_sequences, md_err, parse_contract_bullet,
+    parse_inline_expr, parse_table_header, parse_table_row,
 };
 use crate::spec::policy::mask_to_effects;
 use crate::spec::property_parse::{PropertyHeader, parse_property_bullet, parse_property_heading};
+use crate::spec::scenario_parse::StatefulScenarioBuilder;
 use crate::spec::simulate::{SimulateHeader, parse_simulate_bullet, parse_simulate_heading};
 use crate::wasm::{
     SelfHostSpecOutput, SelfHostSpecRecord, SelfHostTableCol, TypedVal,
     parse_markdown_spec_self_hosted,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 enum PendingBlock {
     None,
@@ -34,6 +35,10 @@ enum PendingBlock {
         exp_idx: usize,
         builder: Box<StateMachineBuilder>,
     },
+    StatefulScenario {
+        exp_idx: usize,
+        builder: Box<StatefulScenarioBuilder>,
+    },
 }
 
 struct Hydrator<'a> {
@@ -44,6 +49,8 @@ struct Hydrator<'a> {
     scenarios: Vec<Scenario>,
     saw_topology: bool,
     is_test_spec: bool,
+    is_interface: bool,
+    bindings: BTreeMap<String, String>,
     expect_stage: Option<(String, usize)>,
     expect_contains: Option<(String, usize)>,
     routes: Vec<RouteSpec>,
@@ -69,6 +76,8 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         scenarios: Vec::new(),
         saw_topology: false,
         is_test_spec: false,
+        is_interface: false,
+        bindings: BTreeMap::new(),
         expect_stage: None,
         expect_contains: None,
         routes: Vec::new(),
@@ -90,6 +99,8 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         mut scenarios,
         saw_topology,
         is_test_spec,
+        is_interface,
+        bindings,
         expect_stage,
         expect_contains,
         routes,
@@ -146,6 +157,8 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         },
         scenarios,
         is_test_spec,
+        is_interface,
+        bindings,
         expect_failure,
         routes,
     })
@@ -164,6 +177,11 @@ impl Hydrator<'_> {
                 self.scenarios.push(Scenario::StateMachine(
                     builder.finish(&self.exports[exp_idx], &self.parsed.exports[exp_idx])?,
                 ));
+                Ok(())
+            }
+            PendingBlock::StatefulScenario { exp_idx, builder } => {
+                self.scenarios
+                    .push(Scenario::Stateful(builder.finish(&self.exports[exp_idx])?));
                 Ok(())
             }
         }
@@ -201,6 +219,21 @@ impl Hydrator<'_> {
             SelfHostSpecRecord::StateMachineFence { .. } => {
                 if let PendingBlock::StateMachine { builder, .. } = &mut self.pending {
                     builder.mark_diagram();
+                }
+                return Ok(());
+            }
+            SelfHostSpecRecord::ScenarioBullet {
+                exp_idx,
+                bullet,
+                line,
+            } => {
+                if let PendingBlock::StatefulScenario { builder, .. } = &mut self.pending {
+                    builder.handle_bullet(
+                        bullet,
+                        *line,
+                        &self.exports[*exp_idx],
+                        &self.constants,
+                    )?;
                 }
                 return Ok(());
             }
@@ -258,6 +291,27 @@ impl Hydrator<'_> {
                 self.is_test_spec = true;
                 Ok(())
             }
+            SelfHostSpecRecord::InterfaceSection => {
+                self.is_interface = true;
+                Ok(())
+            }
+            SelfHostSpecRecord::Binding {
+                iface,
+                target,
+                line,
+            } => {
+                if self
+                    .bindings
+                    .insert(iface.clone(), target.clone())
+                    .is_some()
+                {
+                    return Err(md_err(
+                        *line,
+                        format!("duplicate binding for interface '{iface}'"),
+                    ));
+                }
+                Ok(())
+            }
             SelfHostSpecRecord::Route {
                 method,
                 path,
@@ -274,36 +328,44 @@ impl Hydrator<'_> {
                 is_contains,
                 value,
                 line,
-            } => {
-                if *is_contains {
-                    self.expect_contains = Some((value.clone(), *line));
-                } else {
-                    let stage = value.to_ascii_lowercase();
-                    if !matches!(
-                        stage.as_str(),
-                        "check"
-                            | "capabilities"
-                            | "dependencies"
-                            | "proof"
-                            | "budget"
-                            | "scenario"
-                            | "export"
-                            | "exports"
-                            | "routes"
-                    ) {
-                        return Err(md_err(
-                            *line,
-                            format!(
-                                "invalid Expect Failure stage '{value}' (expected check, capabilities, dependencies, proof, budget, scenario, exports, or routes)"
-                            ),
-                        ));
-                    }
-                    self.expect_stage = Some((stage, *line));
-                }
-                Ok(())
-            }
+            } => self.apply_expect_failure(*is_contains, value, *line),
             _ => self.apply_scenario_record(rec),
         }
+    }
+
+    fn apply_expect_failure(
+        &mut self,
+        is_contains: bool,
+        value: &str,
+        line: usize,
+    ) -> Result<(), SpecParseError> {
+        if is_contains {
+            self.expect_contains = Some((value.to_owned(), line));
+            return Ok(());
+        }
+        let stage = value.to_ascii_lowercase();
+        if !matches!(
+            stage.as_str(),
+            "check"
+                | "capabilities"
+                | "dependencies"
+                | "proof"
+                | "budget"
+                | "scenario"
+                | "export"
+                | "exports"
+                | "routes"
+                | "interface"
+        ) {
+            return Err(md_err(
+                line,
+                format!(
+                    "invalid Expect Failure stage '{value}' (expected check, capabilities, dependencies, proof, budget, scenario, exports, routes, or interface)"
+                ),
+            ));
+        }
+        self.expect_stage = Some((stage, line));
+        Ok(())
     }
 
     fn apply_scenario_record(&mut self, rec: &SelfHostSpecRecord) -> Result<(), SpecParseError> {
@@ -324,6 +386,17 @@ impl Hydrator<'_> {
                 self.pending = PendingBlock::StateMachine {
                     exp_idx: *exp_idx,
                     builder: Box::new(StateMachineBuilder::new(*line)),
+                };
+                Ok(())
+            }
+            SelfHostSpecRecord::ScenarioStart {
+                exp_idx,
+                label,
+                line,
+            } => {
+                self.pending = PendingBlock::StatefulScenario {
+                    exp_idx: *exp_idx,
+                    builder: Box::new(StatefulScenarioBuilder::from_label(label.clone(), *line)),
                 };
                 Ok(())
             }
@@ -381,71 +454,6 @@ impl Hydrator<'_> {
             _ => Ok(()),
         }
     }
-}
-
-fn hydrate_header(
-    parsed: &SelfHostSpecOutput,
-) -> Result<(Vec<DepSpec>, Vec<ExportSpec>), SpecParseError> {
-    let mut deps = Vec::with_capacity(parsed.deps.len());
-    let mut seen_deps = BTreeSet::new();
-    for d in &parsed.deps {
-        if !seen_deps.insert(d.plate.clone()) {
-            return Err(md_err(
-                1,
-                format!("duplicate dependency on plate '{}'", d.plate),
-            ));
-        }
-        let hash = match &d.hash {
-            Some(h) => {
-                let lc = h.to_ascii_lowercase();
-                if lc.len() < 8 || lc.len() > 64 || !lc.chars().all(|c| c.is_ascii_hexdigit()) {
-                    return Err(md_err(
-                        1,
-                        format!("invalid blake3 hash pin '{lc}'; expected 8..64 hex chars"),
-                    ));
-                }
-                Some(lc)
-            }
-            None => None,
-        };
-        deps.push(DepSpec {
-            plate: d.plate.clone(),
-            hash,
-            allow: d.allow_mask.map(mask_to_effects),
-        });
-    }
-
-    let mut exports = Vec::with_capacity(parsed.exports.len());
-    let mut seen_exports = BTreeSet::new();
-    for e in &parsed.exports {
-        if !seen_exports.insert(e.name.clone()) {
-            return Err(md_err(
-                1,
-                format!("duplicate exported function '{}'", e.name),
-            ));
-        }
-        let mut params = Vec::with_capacity(e.params.len());
-        let mut seen_params = BTreeSet::new();
-        for p in &e.params {
-            if !seen_params.insert(p.name.clone()) {
-                return Err(md_err(1, format!("duplicate parameter '{}'", p.name)));
-            }
-            params.push(ParamSpec {
-                name: p.name.clone(),
-                ty: parse_md_type(&p.ty, 1)?,
-                doc: None,
-            });
-        }
-        exports.push(ExportSpec {
-            name: e.name.clone(),
-            doc: e.doc.clone(),
-            params,
-            ret: parse_md_type(&e.ret, 1)?,
-            requires: Vec::new(),
-            ensures: Vec::new(),
-        });
-    }
-    Ok((deps, exports))
 }
 
 pub(crate) fn is_valid_namespace(s: &str) -> bool {

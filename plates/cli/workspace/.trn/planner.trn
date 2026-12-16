@@ -10,8 +10,31 @@
   (const MAX_POLS i64 128)
   (const SPEC_HDR i64 16)
   (const REC_STRIDE i64 6)
+  (const REC_INTERFACE_SEC i64 35)
   (const MASK32 i64 0xFFFF_FFFF)
   (const MASK16 i64 0xFFFF)
+
+  (fn spec_has_interface
+    (params (ref sbuf buf))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len sbuf))
+      (if (lt n SPEC_HDR) (then (ret false)))
+      (let max_rc (div (sub n SPEC_HDR) REC_STRIDE))
+      (let rc0 (load sbuf 8))
+      (let rc1 (select (lt rc0 0) 0 rc0))
+      (let rc (select (gt rc1 max_rc) max_rc rc1))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rc)))
+        (decreases (sub rc ri))
+        (lt ri rc)
+        (let rbase (add SPEC_HDR (mul ri REC_STRIDE)))
+        (if (gt (add rbase REC_STRIDE) n) (then (break)))
+        (if (eq (load sbuf rbase) REC_INTERFACE_SEC) (then (ret true)))
+        (set ri (add ri 1)))
+      (ret false)))
 
   (fn copy_slice
     (params (ref src bytes) (val s i64) (val n i64))
@@ -782,13 +805,22 @@
               (set mi (add mi 1)))
             (if (lt resolved_idx 0)
               (then
-                (let msb (call std/alloc/str_buf::str_buf_new 256))
-                (do (call std/alloc/str_buf::str_buf_push_bytes msb "no matching .trn module found for spec '"))
-                (do (call std/alloc/str_buf::str_buf_push_bytes msb sname))
-                (do (call std/alloc/str_buf::str_buf_push_bytes msb "' ("))
-                (do (call push_display_path msb specs_label specs_raw srs srn))
-                (do (call std/alloc/str_buf::str_buf_push_u8 msb 41))
-                (do (call push_failure_tlv fail_sb fail_cnt "workspace" (call std/alloc/str_buf::str_buf_finish msb)))))))
+                (if (not (call spec_has_interface sbuf))
+                  (then
+                    (let msb (call std/alloc/str_buf::str_buf_new 256))
+                    (do (call std/alloc/str_buf::str_buf_push_bytes msb "no matching .trn module found for spec '"))
+                    (do (call std/alloc/str_buf::str_buf_push_bytes msb sname))
+                    (do (call std/alloc/str_buf::str_buf_push_bytes msb "' ("))
+                    (do (call push_display_path msb specs_label specs_raw srs srn))
+                    (do (call std/alloc/str_buf::str_buf_push_u8 msb 41))
+                    (do (call push_failure_tlv fail_sb fail_cnt "workspace" (call std/alloc/str_buf::str_buf_finish msb)))))))))
+        (if (and (ge resolved_idx 0) (call spec_has_interface sbuf))
+          (then
+            (let msb (call std/alloc/str_buf::str_buf_new 256))
+            (do (call std/alloc/str_buf::str_buf_push_bytes msb "interface spec '"))
+            (do (call std/alloc/str_buf::str_buf_push_bytes msb sname))
+            (do (call std/alloc/str_buf::str_buf_push_bytes msb "' must not have a companion .trn implementation"))
+            (do (call push_failure_tlv fail_sb fail_cnt "interface" (call std/alloc/str_buf::str_buf_finish msb)))))
 
         ; Emit TLV entry
         (do (call std/alloc/str_buf::str_buf_push_u32_slice entries_sb specs_raw srs srn))
