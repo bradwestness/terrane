@@ -41,7 +41,7 @@
   ; --- Low-level StrBuf & binary codec helpers ---
 
   (fn sb_u8
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val b i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (val b i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -51,7 +51,7 @@
         (then (let _ok (call std/alloc/str_buf::str_buf_push_u8 sb (band b 255)))))))
 
   (fn sb_u32
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (val v i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -63,7 +63,7 @@
       (do (call sb_u8 sb (band (shr_u v 24) 255)))))
 
   (fn sb_i64
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (val v i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -73,7 +73,7 @@
       (do (call sb_u32 sb (shr_u v 32)))))
 
   (fn sb_bytes
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes))
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref src bytes))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -84,7 +84,7 @@
         (then (let _ok (call std/alloc/str_buf::str_buf_push_bytes sb src))))))
 
   (fn sb_slice
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref src bytes) (val s i64) (val n i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -97,7 +97,7 @@
           (let _ok (call std/alloc/str_buf::str_buf_push_bytes sb tmp))))))
 
   (fn sb_u32_bytes
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes))
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref src bytes))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -107,7 +107,7 @@
       (do (call sb_bytes sb src))))
 
   (fn sb_uleb
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v_in i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (val v_in i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -129,7 +129,7 @@
         (set g (add g 1)))))
 
   (fn sb_dec
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val n_in i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (val n_in i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -267,7 +267,7 @@
   ; --- Packed blob pool helpers (stores N variable-length byte blobs in one StrBuf + meta buf) ---
 
   (fn pool_put
-    (params (mut pool Dep_std_alloc_str_buf__StrBuf) (mut meta buf) (val idx i64) (ref item bytes))
+    (params (mut pool std/alloc/str_buf::StrBuf) (mut meta buf) (val idx i64) (ref item bytes))
     (eff alloc)
     (req (and (ge idx 0) (lt idx PASS_COUNT) (ge (len meta) (mul PASS_COUNT 2))
               (ge (get pool count) 0) (le (get pool count) (len (get pool data)))))
@@ -281,14 +281,18 @@
       (store meta (add (mul idx 2) 1) written)))
 
   (fn pool_get
-    (params (ref pool Dep_std_alloc_str_buf__StrBuf) (ref meta buf) (val idx i64))
-    (eff alloc)
+    (params (ref pool std/alloc/str_buf::StrBuf) (ref meta buf) (val idx i64))
+    (eff)
     (req (and (ge idx 0) (lt idx PASS_COUNT) (ge (len meta) (mul PASS_COUNT 2))))
     (ret bytes)
     (body
       (let off (load meta (mul idx 2)))
       (let length (load meta (add (mul idx 2) 1)))
-      (ret (call slice_bytes (get pool data) off length))))
+      (let d (get pool data))
+      (let dlen (len d))
+      (if (or (lt off 0) (lt length 0) (gt off dlen) (gt length (sub dlen off)))
+        (then (ret "")))
+      (ret (subslice_bytes d off length))))
 
   ; --- Zero-copy `(host wasm.exec ...)` direct-alloc request builders ---
 
@@ -722,7 +726,7 @@
   ; Self-compiles `plates/cli` using freshly verified Stage-3 compiler passes (`stage2[0..11]`).
   ; Returns `[0][u32le cli_wasm_len]` on success or `[1][err_msg]` on failure.
   (fn bootstrap_cli_plate
-    (params (ref stage2_pool Dep_std_alloc_str_buf__StrBuf) (ref stage2_meta buf) (val check_only bool))
+    (params (ref stage2_pool std/alloc/str_buf::StrBuf) (ref stage2_meta buf) (val check_only bool))
     (eff alloc fs wasm)
     (req (ge (len stage2_meta) (mul PASS_COUNT 2)))
     (ens (ge (len result) 1))
@@ -827,7 +831,13 @@
       (let seed_emit (call std/fs/file::read_bytes "seed/wasm_emit.wasm"))
       (let seed_spec (call std/fs/file::read_bytes "seed/spec_parser.wasm"))
 
-      ; 1. Load & link all 11 compiler pass sources
+      ; Reusable scratch output/error buffers for `(arena_scope ...)` pass compilations & linking
+      (let scratch_wasm (alloc_bytes 262144))
+      (let scratch_err (alloc_bytes 1024))
+      (let_mut scratch_len 0)
+      (let_mut scratch_ok true)
+
+      ; 1. Load & link all 11 compiler pass sources (reclaiming dependency-linking scratch via `arena_scope`)
       (let src_pool (call std/alloc/str_buf::str_buf_new 65536))
       (let src_meta (alloc (mul PASS_COUNT 2)))
       (let_mut i 0)
@@ -841,20 +851,54 @@
         (if (not (call std/fs/file::exists src_path))
           (then (ret (call err_msg3 "failed to load compiler pass '" src_path "'"))))
         (let raw_src (call std/fs/file::read_bytes src_path))
-        (let_mut eff_src raw_src)
+        (let_mut linked_in_scratch false)
         (if has_r0
           (then
             (let spec_path (call path_join3 "r0/compiler/" name ".trn.md"))
             (if (call std/fs/file::exists spec_path)
               (then
-                (let sp_src (call std/fs/file::read_bytes spec_path))
-                (let sp_res (call parse_spec_raw_wasm seed_spec sp_src))
-                (if (ne (load_u8 sp_res 0) 0) (then (ret sp_res)))
-                (let sp_raw (call slice_bytes sp_res 1 (sub (len sp_res) 1)))
-                (let lnk_res (call link_with_spec_deps raw_src sp_src sp_raw))
-                (if (ne (load_u8 lnk_res 0) 0) (then (ret lnk_res)))
-                (set eff_src (call slice_bytes lnk_res 1 (sub (len lnk_res) 1)))))))
-        (do (call pool_put src_pool src_meta i eff_src))
+                (set scratch_ok true)
+                (set scratch_len 0)
+                (arena_scope
+                  (let sp_src (call std/fs/file::read_bytes spec_path))
+                  (let sp_res (call parse_spec_raw_wasm seed_spec sp_src))
+                  (if (ne (load_u8 sp_res 0) 0)
+                    (then
+                      (set scratch_ok false)
+                      (let elen (sub (len sp_res) 1))
+                      (let clen (select (le elen 1024) elen 1024))
+                      (if (gt clen 0) (then (copy_bytes scratch_err 0 sp_res 1 clen)))
+                      (set scratch_len clen))
+                    (else
+                      (let sp_raw (subslice_bytes sp_res 1 (sub (len sp_res) 1)))
+                      (let lnk_res (call link_with_spec_deps raw_src sp_src sp_raw))
+                      (let llen (sub (len lnk_res) 1))
+                      (if (ne (load_u8 lnk_res 0) 0)
+                        (then
+                          (set scratch_ok false)
+                          (let clen (select (le llen 1024) llen 1024))
+                          (if (gt clen 0) (then (copy_bytes scratch_err 0 lnk_res 1 clen)))
+                          (set scratch_len clen))
+                        (else
+                          (if (le llen 262144)
+                            (then
+                              (if (gt llen 0) (then (copy_bytes scratch_wasm 0 lnk_res 1 llen)))
+                              (set scratch_len llen)
+                              (set linked_in_scratch true))
+                            (else
+                              (set scratch_ok false)
+                              (let omsg "linked compiler pass exceeds 256 KB scratch buffer")
+                              (copy_bytes scratch_err 0 omsg 0 (len omsg))
+                              (set scratch_len (len omsg)))))))))
+                (if (not scratch_ok)
+                  (then
+                    (let safe_el (select (and (ge scratch_len 0) (le scratch_len 1024)) scratch_len 0))
+                    (ret (call err_wrap (subslice_bytes scratch_err 0 safe_el)))))))))
+        (if linked_in_scratch
+          (then
+            (let safe_sl (select (and (ge scratch_len 0) (le scratch_len 262144)) scratch_len 0))
+            (do (call pool_put src_pool src_meta i (subslice_bytes scratch_wasm 0 safe_sl))))
+          (else (do (call pool_put src_pool src_meta i raw_src))))
         (set i (add i 1)))
 
       ; 2. Round 1 (core passes 0..5): compile with embedded seeds -> stage1_core
@@ -868,10 +912,33 @@
         (lt i CORE_PASS_COUNT)
         (let name (call pass_name i))
         (let src (call pool_get src_pool src_meta i))
-        (let em (call check_and_emit_pass seed_lex seed_parse seed_chk seed_emit src "bootstrap" "round-1 self-compile" name))
-        (if (ne (load_u8 em 0) 0) (then (ret em)))
-        (let wb (call slice_bytes em 1 (sub (len em) 1)))
-        (do (call pool_put s1_pool s1_meta i wb))
+        (set scratch_ok true)
+        (set scratch_len 0)
+        (arena_scope
+          (let em (call check_and_emit_pass seed_lex seed_parse seed_chk seed_emit src "bootstrap" "round-1 self-compile" name))
+          (let elen (sub (len em) 1))
+          (if (ne (load_u8 em 0) 0)
+            (then
+              (set scratch_ok false)
+              (let clen (select (le elen 1024) elen 1024))
+              (if (gt clen 0) (then (copy_bytes scratch_err 0 em 1 clen)))
+              (set scratch_len clen))
+            (else
+              (if (le elen 262144)
+                (then
+                  (if (gt elen 0) (then (copy_bytes scratch_wasm 0 em 1 elen)))
+                  (set scratch_len elen))
+                (else
+                  (set scratch_ok false)
+                  (let omsg "emitted compiler pass exceeds 256 KB scratch buffer")
+                  (copy_bytes scratch_err 0 omsg 0 (len omsg))
+                  (set scratch_len (len omsg)))))))
+        (if (not scratch_ok)
+          (then
+            (let safe_el (select (and (ge scratch_len 0) (le scratch_len 1024)) scratch_len 0))
+            (ret (call err_wrap (subslice_bytes scratch_err 0 safe_el)))))
+        (let safe_wl (select (and (ge scratch_len 0) (le scratch_len 262144)) scratch_len 0))
+        (do (call pool_put s1_pool s1_meta i (subslice_bytes scratch_wasm 0 safe_wl)))
         (set i (add i 1)))
 
       ; 3. Round 2 (all 11 passes): check & compile with Stage-1 core compiler -> stage2
@@ -891,12 +958,34 @@
         (lt i PASS_COUNT)
         (let name (call pass_name i))
         (let src (call pool_get src_pool src_meta i))
-        (let em (call check_and_emit_pass s1_lex s1_parse s1_chk s1_emit src "stage-1" "round-2 self-compile" name))
-        (if (ne (load_u8 em 0) 0) (then (ret em)))
-        (let wb (call slice_bytes em 1 (sub (len em) 1)))
-        (let wlen (len wb))
-        (if (le wlen 8388608) (then (set total_bytes (add total_bytes wlen))))
-        (do (call pool_put s2_pool s2_meta i wb))
+        (set scratch_ok true)
+        (set scratch_len 0)
+        (arena_scope
+          (let em (call check_and_emit_pass s1_lex s1_parse s1_chk s1_emit src "stage-1" "round-2 self-compile" name))
+          (let elen (sub (len em) 1))
+          (if (ne (load_u8 em 0) 0)
+            (then
+              (set scratch_ok false)
+              (let clen (select (le elen 1024) elen 1024))
+              (if (gt clen 0) (then (copy_bytes scratch_err 0 em 1 clen)))
+              (set scratch_len clen))
+            (else
+              (if (le elen 262144)
+                (then
+                  (if (gt elen 0) (then (copy_bytes scratch_wasm 0 em 1 elen)))
+                  (set scratch_len elen))
+                (else
+                  (set scratch_ok false)
+                  (let omsg "emitted compiler pass exceeds 256 KB scratch buffer")
+                  (copy_bytes scratch_err 0 omsg 0 (len omsg))
+                  (set scratch_len (len omsg)))))))
+        (if (not scratch_ok)
+          (then
+            (let safe_el (select (and (ge scratch_len 0) (le scratch_len 1024)) scratch_len 0))
+            (ret (call err_wrap (subslice_bytes scratch_err 0 safe_el)))))
+        (let safe_wl (select (and (ge scratch_len 0) (le scratch_len 262144)) scratch_len 0))
+        (set total_bytes (add total_bytes safe_wl))
+        (do (call pool_put s2_pool s2_meta i (subslice_bytes scratch_wasm 0 safe_wl)))
         (set i (add i 1)))
 
       ; 4. Round 3 (all 11 passes): compile with Stage-2 compiler -> verify bit-exact Stage 2 == Stage 3!
@@ -911,9 +1000,33 @@
         (let name (call pass_name i))
         (let src (call pool_get src_pool src_meta i))
         (let s2_wb (call pool_get s2_pool s2_meta i))
-        (let em3 (call emit_pass_src s2_lex s2_parse s2_emit src "round-3 fixed-point compile" name))
-        (if (ne (load_u8 em3 0) 0) (then (ret em3)))
-        (let s3_wb (call slice_bytes em3 1 (sub (len em3) 1)))
+        (set scratch_ok true)
+        (set scratch_len 0)
+        (arena_scope
+          (let em3 (call emit_pass_src s2_lex s2_parse s2_emit src "round-3 fixed-point compile" name))
+          (let elen (sub (len em3) 1))
+          (if (ne (load_u8 em3 0) 0)
+            (then
+              (set scratch_ok false)
+              (let clen (select (le elen 1024) elen 1024))
+              (if (gt clen 0) (then (copy_bytes scratch_err 0 em3 1 clen)))
+              (set scratch_len clen))
+            (else
+              (if (le elen 262144)
+                (then
+                  (if (gt elen 0) (then (copy_bytes scratch_wasm 0 em3 1 elen)))
+                  (set scratch_len elen))
+                (else
+                  (set scratch_ok false)
+                  (let omsg "emitted compiler pass exceeds 256 KB scratch buffer")
+                  (copy_bytes scratch_err 0 omsg 0 (len omsg))
+                  (set scratch_len (len omsg)))))))
+        (if (not scratch_ok)
+          (then
+            (let safe_el (select (and (ge scratch_len 0) (le scratch_len 1024)) scratch_len 0))
+            (ret (call err_wrap (subslice_bytes scratch_err 0 safe_el)))))
+        (let safe_wl (select (and (ge scratch_len 0) (le scratch_len 262144)) scratch_len 0))
+        (let s3_wb (subslice_bytes scratch_wasm 0 safe_wl))
         (if (not (call bytes_eq s3_wb s2_wb))
           (then
             (let sb (call std/alloc/str_buf::str_buf_new 192))
@@ -963,14 +1076,28 @@
               (then (ret (call err_msg3 "failed to write '" opath "'"))))
             (set i (add i 1)))))
 
-      ; 6. 1-step `plates/cli` bootstrap using freshly verified Stage-3 seeds
+      ; 6. 1-step `plates/cli` bootstrap using freshly verified Stage-3 seeds (reclaiming all linking/compile scratch)
       (let_mut cli_bytes_total 0)
       (if (and bootstrap_cli has_r0)
         (then
-          (let cres (call bootstrap_cli_plate s2_pool s2_meta check_only))
-          (if (ne (load_u8 cres 0) 0) (then (ret cres)))
-          (if (ge (len cres) 5)
-            (then (set cli_bytes_total (call std/core/cursor::read_u32_le cres 1))))))
+          (set scratch_ok true)
+          (set scratch_len 0)
+          (arena_scope
+            (let cres (call bootstrap_cli_plate s2_pool s2_meta check_only))
+            (if (ne (load_u8 cres 0) 0)
+              (then
+                (set scratch_ok false)
+                (let elen (sub (len cres) 1))
+                (let clen (select (le elen 1024) elen 1024))
+                (if (gt clen 0) (then (copy_bytes scratch_err 0 cres 1 clen)))
+                (set scratch_len clen))
+              (else
+                (if (ge (len cres) 5)
+                  (then (set cli_bytes_total (call std/core/cursor::read_u32_le cres 1)))))))
+          (if (not scratch_ok)
+            (then
+              (let safe_el (select (and (ge scratch_len 0) (le scratch_len 1024)) scratch_len 0))
+              (ret (call err_wrap (subslice_bytes scratch_err 0 safe_el)))))))
 
       ; 7. Format final status summary line
       (let sum (call std/alloc/str_buf::str_buf_new 256))

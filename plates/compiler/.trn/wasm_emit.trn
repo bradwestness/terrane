@@ -1283,6 +1283,26 @@
           (set pos (call write_u8 out pos 0))
           (ret (call write_u8 out pos 0))))
 
+      ; (subslice_bytes b off len) / (subslice_buf b off len) -> ((new_ptr as u64) << 32) | (len & 0xFFFFFFFF)
+      (if (and (or (and (eq flen 14) (eq fh 2253870253162655)) (and (eq flen 12) (eq fh 299304087491771))) (ge arg1 0) (lt arg1 node_count))
+        (then
+          (let off_id (load ast (add 7 (mul arg1 4))))
+          (if (and (ge off_id 0) (lt off_id node_count))
+            (then
+              (let len_id (load ast (add 7 (mul off_id 4))))
+              (let esize (select (eq flen 14) 1 8))
+              (set pos (call emit_buf_addr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 off_id esize out pos))
+              (set pos (call write_u8 out pos 173))
+              (set pos (call write_u8 out pos 66))
+              (set pos (call write_sleb out pos 32))
+              (set pos (call write_u8 out pos 134))
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl len_id out pos))
+              (set pos (call write_u8 out pos 66))
+              (set pos (call write_sleb out pos MASK_U32))
+              (set pos (call write_u8 out pos 131))
+              (ret (call write_u8 out pos 132))))
+          (ret pos)))
+
       ; Host ops: (host io.write_i64 v), (host io.write_bytes b), (host clock.now), (host rng.next_i64)
       (if (and (eq flen 4) (eq fh 1584939796417) (ge arg1 0) (lt arg1 node_count))
         (then
@@ -2189,6 +2209,24 @@
       (if (and (eq klen 5) (eq kh 207630325783599))
         (then (ret (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))))
 
+      ; (arena_scope s1 s2 ...) -> save global 0 (__terrane_heap_ptr), run body, restore global 0
+      (if (and (eq klen 11) (eq kh 1763877732144027))
+        (then
+          (let depth (load loc_tbl 10))
+          (let safe_d (select (lt depth 0) 0 (select (gt depth 3) 3 depth)))
+          (let save_loc (add (load loc_tbl 11) safe_d))
+          (set pos (call write_u8 out pos 35))
+          (set pos (call write_uleb out pos 0))
+          (set pos (call write_u8 out pos 33))
+          (set pos (call write_uleb out pos save_loc))
+          (store loc_tbl 10 (add depth 1))
+          (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))
+          (store loc_tbl 10 depth)
+          (set pos (call write_u8 out pos 32))
+          (set pos (call write_uleb out pos save_loc))
+          (set pos (call write_u8 out pos 36))
+          (ret (call write_uleb out pos 0))))
+
       ; (join (let x e1) (let y e2))
       (if (and (eq klen 4) (eq kh 1584944291283) (ge a1 0) (lt a1 node_count))
         (then
@@ -2554,6 +2592,7 @@
       (let_mut use_net_close 0)
       (let_mut use_smt_solve 0)
       (let_mut use_wasm_exec 0)
+      (let_mut use_arena_scope 0)
       (let_mut use_mem 0)
       (let_mut i 0)
       (while
@@ -2661,6 +2700,12 @@
               (then
                 (set use_wasm_exec 1)
                 (set use_mem 1)))
+            (if (and (eq length 11) (eq h 1763877732144027))
+              (then
+                (set use_arena_scope 1)
+                (set use_mem 1)))
+            (if (or (and (eq length 14) (eq h 2253870253162655)) (and (eq length 12) (eq h 299304087491771)))
+              (then (set use_mem 1)))
             (if (or
               (and (eq length 5) (eq h 207625044966224))
               (and (eq length 11) (eq h 2609150679696376))
@@ -2837,6 +2882,7 @@
           (store mod_info 2077 imp)
           (set imp (add imp 1)))
         (else (store mod_info 2077 -1)))
+      (store mod_info 2078 use_arena_scope)
       (store mod_info 6 imp)
       (ret imp)))
 
@@ -2867,6 +2913,8 @@
       (store loc_tbl 7 0)
       (store loc_tbl 8 0)
       (store loc_tbl 9 0)
+      (store loc_tbl 10 0)
+      (store loc_tbl 11 0)
 
       ; Pass A: register params and locate (body ...)
       (let_mut body_first -1)
@@ -2948,6 +2996,14 @@
           (let _m5 (call ensure_local loc_tbl 0 13 126))
           (let _m6 (call ensure_local loc_tbl 0 14 126))
           (let _m7 (call ensure_local loc_tbl 0 15 126))))
+      ; When the module uses `arena_scope`, reserve 4 nested i32 heap-checkpoint locals
+      (if (eq (load mod_info 2078) 1)
+        (then
+          (store loc_tbl 11 (load loc_tbl 0))
+          (let _a0 (call ensure_local loc_tbl 0 40 127))
+          (let _a1 (call ensure_local loc_tbl 0 41 127))
+          (let _a2 (call ensure_local loc_tbl 0 42 127))
+          (let _a3 (call ensure_local loc_tbl 0 43 127))))
       ; When the module uses `join`/`race`, reserve 4 depths * 5 async scratch locals
       (if (ge (load mod_info 2050) 0)
         (then
@@ -3058,6 +3114,8 @@
       (store loc_tbl 7 0)
       (store loc_tbl 8 0)
       (store loc_tbl 9 0)
+      (store loc_tbl 10 0)
+      (store loc_tbl 11 0)
 
       ; Pass A: register params into loc_tbl (matching internal function parameter slots)
       (let_mut cl first_clause)

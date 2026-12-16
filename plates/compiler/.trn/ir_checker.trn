@@ -30,11 +30,14 @@
 ;      25 = E0201 (use-after-move) 26 = E0202 (mut/mv of ref/const)
 ;      27 = E0203 (set immutable) 28 = E0204 (aliasing/data race conflict)
 ;      29 = E0302 (effect in contract) 30 = E0002 (dup binding/decl)
+;      31 = E0205 (arena_scope escape) 32 = E0003 (compiler table capacity exceeded)
 ;     out[6 + d * 3 + 1] = meta ((kind << 56) | (line << 28) | col)
 ;     out[6 + d * 3 + 2] = detail
 (module compiler/ir_checker
   (const OUT_WORDS i64 198)
-  (const ST_WORDS i64 24880)
+  (const ST_WORDS i64 24882)
+  (const ST_ARENA_ENV_FLOOR i64 24880)
+  (const ST_ARENA_LOOP_FLOOR i64 24881)
   (const MAX_FNS i64 1024)
   (const PARAMS_BASE i64 8496)
   (const MAX_PARAMS i64 4096)
@@ -765,13 +768,17 @@
                     (store call_rl seen rlen)
                     (store call_ex seen is_ex)
                     (set seen (add seen 1))))
-                ; Check ref/const_bytes passed as mut/mv (E0202) and mark linear mv as moved
+                ; Check ref/const_bytes passed as mut/mv (E0202), arena_scope outer-struct mut (E0205), and mark linear mv as moved
                 (let slot (call env_find st rh rlen))
                 (if (and (ge slot 0) (lt slot MAX_ENV))
                   (then
                     (let vmode (load st (add ENV_MODE_BASE (mul slot 5))))
+                    (let vtid (load st (add ENV_BASE (add (mul slot 5) 2))))
                     (if (and (ne is_ex 0) (or (eq vmode 3) (eq vmode 7)))
                       (then (let _dm2 (call record_diag out 26 meta 0))))
+                    (let afloor (load st ST_ARENA_ENV_FLOOR))
+                    (if (and (ge afloor 0) (lt slot afloor) (eq pmode 2) (ge vtid 100) (call is_resource_type st vtid))
+                      (then (let _da2 (call record_diag out 31 meta 0))))
                     (if (and (eq pmode 1) (eq rv arg) (call is_resource_type st ptid))
                       (then (store st (add ENV_MV_BASE (mul slot 5)) 1)))))))))
         (set ai (add ai 1))
@@ -951,6 +958,34 @@
               (if (and (gt it 0) (ne it 2))
                 (then (let _d2 (call record_diag out 12 fm 0))))))
           (ret 2)))
+
+      ; (subslice_bytes b off len) / (subslice_buf b off len) -> pure zero-copy borrowed slice
+      (if (or (and (eq flen 14) (eq fh 2253870253162655)) (and (eq flen 12) (eq fh 299304087491771)))
+        (then
+          (let expect_b (select (eq flen 14) 7 6))
+          (if (and (ge a1 0) (lt a1 node_count))
+            (then
+              (let a2 (load ast (add 7 (mul a1 4))))
+              (let bt (call check_expr src ast node_count st out a1))
+              (if (and (gt bt 0) (ne bt expect_b))
+                (then (let _d1 (call record_diag out 12 fm 0))))
+              (if (and (ge a2 0) (lt a2 node_count))
+                (then
+                  (let a3 (load ast (add 7 (mul a2 4))))
+                  (let ot (call check_expr src ast node_count st out a2))
+                  (if (and (gt ot 0) (ne ot 2))
+                    (then (let _d2 (call record_diag out 12 fm 0))))
+                  (if (and (ge a3 0) (lt a3 node_count))
+                    (then
+                      (let lt2 (call check_expr src ast node_count st out a3))
+                      (if (and (gt lt2 0) (ne lt2 2))
+                        (then (let _d3 (call record_diag out 12 fm 0))))
+                      (if (ge (load ast (add 7 (mul a3 4))) 0)
+                        (then (let _da (call record_diag out 15 fm 0)))))
+                    (else (let _da (call record_diag out 15 fm 0)))))
+                (else (let _da (call record_diag out 15 fm 0)))))
+            (else (let _da (call record_diag out 15 fm 0))))
+          (ret expect_b)))
 
       ; (new StructName args...)
       (if (and (eq flen 3) (eq fh 12098878731) (ge a1 0) (lt a1 node_count))
@@ -1464,8 +1499,24 @@
               (let vt (call check_expr src ast node_count st out val_id))
               (let is_res (call is_resource_type st vt))
               (let is_mut (eq klen 7))
-              (let mode (select is_res 1 (select is_mut 4 5)))
-              (let _ep (call env_push st nh nlen vt mode))))
+              ; Borrowed subslices always bind as immutable `ref` (mode 3) so they cannot mutate or alias-escape.
+              (let_mut is_subslice 0)
+              (if (and (ge val_id 0) (lt val_id node_count))
+                (then
+                  (let vb (add 4 (mul val_id 4)))
+                  (if (eq (shr_u (load ast vb) 56) 1)
+                    (then
+                      (let vfc (load ast (add vb 2)))
+                      (if (and (ge vfc 0) (lt vfc node_count))
+                        (then
+                          (let vsp (load ast (add 5 (mul vfc 4))))
+                          (let vl (band vsp MASK_U32))
+                          (let vh (call hash_slice src (shr_u vsp 32) vl))
+                          (if (or (and (eq vl 14) (eq vh 2253870253162655)) (and (eq vl 12) (eq vh 299304087491771)))
+                            (then (set is_subslice 1)))))))))
+              (let mode (select (ne is_subslice 0) 3 (select is_res 1 (select is_mut 4 5))))
+              (if (lt (call env_push st nh nlen vt mode) 0)
+                (then (let _dcap (call record_diag out 32 fm 6))))))
           (ret 0)))
 
       ; (set x v)
@@ -1487,6 +1538,9 @@
                   (let emode (load st (add eb 3)))
                   (if (or (eq emode 0) (eq emode 5) (eq emode 6) (eq emode 7))
                     (then (let _di (call record_diag out 27 fm 0))))
+                  (let afloor (load st ST_ARENA_ENV_FLOOR))
+                  (if (and (ge afloor 0) (lt slot afloor) (call is_resource_type st etid))
+                    (then (let _da (call record_diag out 31 fm 0))))
                   (if (and (gt vt 0) (gt etid 0) (ne vt etid))
                     (then (let _dt (call record_diag out 12 fm 0))))
                   (store st (add eb 4) 0)))))
@@ -1531,6 +1585,18 @@
           (let fld_id (load ast (add 7 (mul a1 4))))
           (let tt (call check_expr src ast node_count st out a1))
           (let _cm (call check_mutable_target src ast node_count st out a1 fm))
+          (let afloor (load st ST_ARENA_ENV_FLOOR))
+          (if (ge afloor 0)
+            (then
+              (let rv (call root_var_node src ast node_count a1))
+              (if (and (ge rv 0) (lt rv node_count))
+                (then
+                  (let rspan (load ast (add 5 (mul rv 4))))
+                  (let rlen (band rspan MASK_U32))
+                  (let rh (call hash_slice src (shr_u rspan 32) rlen))
+                  (let rslot (call env_find st rh rlen))
+                  (if (and (ge rslot 0) (lt rslot afloor))
+                    (then (let _dae (call record_diag out 31 fm 0))))))))
           (if (and (ge fld_id 0) (lt fld_id node_count))
             (then
               (let val_id (load ast (add 7 (mul fld_id 4))))
@@ -1551,6 +1617,8 @@
       ; (ret expr)
       (if (and (eq klen 3) (eq kh 12098947372))
         (then
+          (if (ge (load st ST_ARENA_ENV_FLOOR) 0)
+            (then (let _dae (call record_diag out 31 fm 0))))
           (let rt (call check_expr src ast node_count st out a1))
           (let expect_r (load st 10))
           (if (and (gt rt 0) (gt expect_r 0) (ne rt expect_r))
@@ -1580,6 +1648,8 @@
         (then
           (if (eq (load st 12) 0)
             (then (let _db (call record_diag out 9 fm (load st 11)))))
+          (if (and (ge (load st ST_ARENA_ENV_FLOOR) 0) (le (load st 12) (load st ST_ARENA_LOOP_FLOOR)))
+            (then (let _dae (call record_diag out 31 fm 0))))
           (ret 0)))
 
       ; (if cond (then ...) (elif cond2 ...)* [(else ...)])
@@ -1697,6 +1767,19 @@
           (let _re (call require_effect st out 16 fm))
           (ret (call check_stmt_list src ast node_count st out a1))))
 
+      ; (arena_scope s1 s2 ...) -> saves & restores `__terrane_heap_ptr`; forbids resource/control-flow escape
+      (if (and (eq klen 11) (eq kh 1763877732144027))
+        (then
+          (let prev_ef (load st ST_ARENA_ENV_FLOOR))
+          (let prev_lf (load st ST_ARENA_LOOP_FLOOR))
+          (if (lt prev_ef 0)
+            (then (store st ST_ARENA_ENV_FLOOR (load st 7))))
+          (store st ST_ARENA_LOOP_FLOOR (load st 12))
+          (let _ar (call check_stmt_list src ast node_count st out a1))
+          (store st ST_ARENA_ENV_FLOOR prev_ef)
+          (store st ST_ARENA_LOOP_FLOOR prev_lf)
+          (ret 0)))
+
       ; (join (let x e1) (let y e2))
       (if (and (eq klen 4) (eq kh 1584944291283) (ge a1 0) (lt a1 node_count))
         (then
@@ -1795,7 +1878,8 @@
                             (store st (add sb 1) slen)
                             (store st (add sb 2) 0)
                             (store st (add sb 3) 0)
-                            (store st 1 (add sc 1))))))))))
+                            (store st 1 (add sc 1)))
+                          (else (let _dcap (call record_diag out 32 sm 4))))))))))
             ; (enum Name ...)
             (if (and (eq klen 4) (eq kh 1584933035238) (ge arg 0) (lt arg node_count))
               (then
@@ -1819,7 +1903,8 @@
                             (store st (add eb 2) 0)
                             (store st (add eb 3) 0)
                             (store st (add eb 4) 0)
-                            (store st 3 (add ec 1))))))))))))
+                            (store st 3 (add ec 1)))
+                          (else (let _dcap (call record_diag out 32 em 5))))))))))))
         (set it inext)
         (set g (add g 1)))
       (ret 0)))
@@ -1994,7 +2079,8 @@
                             (store st cb ch)
                             (store st (add cb 1) clen)
                             (store st (add cb 2) ctid)
-                            (store st 6 (add cc 1))))))))))
+                            (store st 6 (add cc 1)))
+                          (else (let _dcap (call record_diag out 32 cm 3))))))))))
 
             ; (fn name (params ...) (eff ...) (ret ...) (body ...))
             (if (and (eq klen 2) (eq kh 92356813) (ge arg 0) (lt arg node_count))
@@ -2067,7 +2153,8 @@
                                 (store st pb (select (ge pmode 0) pmode 0))
                                 (store st (add pb 1) ptid)
                                 (store st 8 (add ptot 1))
-                                (set np (add np 1))))
+                                (set np (add np 1)))
+                              (else (let _dcap (call record_diag out 32 pm 2))))
                             (set pn (load ast (add 7 (mul pn 4))))
                             (set pg (add pg 1)))))
                       ; (eff ...)
@@ -2120,7 +2207,8 @@
                     (store st (add fb 3) np)
                     (store st (add fb 4) feff)
                     (store st (add fb 5) fret)
-                    (store st 0 (add fidx 1))))))
+                    (store st 0 (add fidx 1)))
+                  (else (let _dcap (call record_diag out 32 fm 1))))))
 
             ; Reject unrecognized top-level items
             (if (not (or
@@ -2167,6 +2255,8 @@
                 (store st 13 0)
                 (store st 14 0)
                 (store st 15 0)
+                (store st ST_ARENA_ENV_FLOOR -1)
+                (store st ST_ARENA_LOOP_FLOOR 0)
 
                 ; Seed `env` with all module-level `const` bindings (mode 7=const_bytes, 6=const_scalar)
                 (let_mut cc (load st 6))
