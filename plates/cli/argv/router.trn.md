@@ -56,3 +56,6 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"init\x00demo\x00--lib\x00--workspace" | "0.1.0" | 2 |
 | b"std\x00list\x00alloc\x00--json" | "0.1.0" | 0 |
 | b"std\x00bogus" | "0.1.0" | 2 |
+| b"test" | "0.1.0" | 0 |
+| b"test\x00plates\x00--filter\x00json\x00--json" | "0.1.0" | 0 |
+| b"test\x00--bogus" | "0.1.0" | 2 |

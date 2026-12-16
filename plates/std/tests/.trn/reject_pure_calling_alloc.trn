@@ -1,0 +1,9 @@
+; Negative test: `allow: pure` attenuation rejects calling `std/alloc`.
+(module std/tests/reject_pure_calling_alloc
+  (fn bad_alloc_call
+    (params)
+    (eff)
+    (ret i64)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 16))
+      (ret (get sb count)))))

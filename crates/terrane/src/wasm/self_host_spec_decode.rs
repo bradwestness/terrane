@@ -39,6 +39,8 @@ const REC_FUZZ_HDR: i64 = 28;
 const REC_TOPO_START: i64 = 29;
 const REC_ENTRYPOINT: i64 = 30;
 const REC_INVARIANT: i64 = 31;
+const REC_EXPECT_FAIL: i64 = 32;
+const REC_TESTS_SEC: i64 = 33;
 
 pub(crate) struct DecodedRecords {
     pub(crate) module_doc: Option<String>,
@@ -281,6 +283,12 @@ impl RecordAcc {
                 line: line_w4,
             },
             REC_TOPO_START => SelfHostSpecRecord::TopologyStart,
+            REC_EXPECT_FAIL => SelfHostSpecRecord::ExpectFailure {
+                is_contains: w[0] == 1,
+                value: slice_str(src, w[1], w[2])?,
+                line: line_w3,
+            },
+            REC_TESTS_SEC => SelfHostSpecRecord::TestsSection,
             _ => return Ok(()),
         };
         self.records.push(rec);
@@ -468,21 +476,10 @@ fn decode_dep_record(
     w4: i64,
     w5: i64,
 ) -> Result<SelfHostSpecDep, RuntimeError> {
-    let plate = slice_str(src, w1, w2)?;
-    let hash = if w4 > w3 {
-        Some(slice_str(src, w3, w4)?)
-    } else {
-        None
-    };
-    let allow_mask = if w5 >= 0 {
-        u16::try_from(w5).ok()
-    } else {
-        None
-    };
     Ok(SelfHostSpecDep {
-        plate,
-        hash,
-        allow_mask,
+        plate: slice_str(src, w1, w2)?,
+        hash: (w4 > w3).then(|| slice_str(src, w3, w4)).transpose()?,
+        allow_mask: (w5 >= 0).then(|| u16::try_from(w5).ok()).flatten(),
     })
 }
 

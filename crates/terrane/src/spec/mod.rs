@@ -21,16 +21,17 @@ mod property_exec;
 mod property_parse;
 mod scenarios;
 mod simulate;
+pub mod test_runner;
 pub mod verify;
 mod verify_contracts;
 pub mod wit;
 pub mod workspace;
 
 pub use ast::{
-    AlgebraicPropertyScenario, Budget, CapabilityPolicy, CaseValue, DepSpec, ExportSpec, FuzzGen,
-    FuzzVar, ParamSpec, PropertyScenario, Scenario, SequenceScenario, SequenceStep, SimulateOp,
-    SimulateScenario, Spec, SpecParseError, StateMachineScenario, StateMachineTransition,
-    TopologyDiagram, TopologyEdge, TypeInvariant, TypedCallScenario,
+    AlgebraicPropertyScenario, Budget, CapabilityPolicy, CaseValue, DepSpec, ExpectFailure,
+    ExportSpec, FuzzGen, FuzzVar, ParamSpec, PropertyScenario, Scenario, SequenceScenario,
+    SequenceStep, SimulateOp, SimulateScenario, Spec, SpecParseError, StateMachineScenario,
+    StateMachineTransition, TopologyDiagram, TopologyEdge, TypeInvariant, TypedCallScenario,
 };
 pub use docgen::{DocGenReport, generate_api_docs};
 pub use executable::{
@@ -47,6 +48,9 @@ pub use plate::{
 pub use plate_discover::{resolve_linked_trn_source, resolve_plate_target};
 pub use plate_plan::{PlateMemberMetadata, ResolvedPlatePlan, inspect_plate};
 pub use policy::{apply_ancestor_plate_ceilings, apply_policy_ceiling};
+pub use test_runner::{
+    TestSpecReport, TestSuiteReport, discover_test_specs, run_test_spec, run_test_suite,
+};
 pub use verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 pub use wit::export_wit;
 pub use workspace::{DirectoryVerifyReport, SpecCheckEntry, verify_directory};

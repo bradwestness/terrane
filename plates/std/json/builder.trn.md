@@ -94,18 +94,3 @@ Emits `"key":null` in an object.
 Returns the tightly sized serialized JSON byte slice accumulated in `b`.
 
 - Returns `len(result) == b.count`
-
-### `json_order_demo(order_id: int, status: bytes, paid: bool) -> bytes`
-
-Serializes a sample order JSON object `{"id":<order_id>,"status":"<status>","paid":<paid>,"tags":["v1",200]}` using `JsonBuilder`.
-
-- Given `len(status) <= 128`
-- Returns `len(result) >= 1`
-
-| order_id | status | paid | returns |
-| --- | --- | --- | --- |
-| 42 | "captured" | true | "{\"id\":42,\"status\":\"captured\",\"paid\":true,\"tags\":[\"v1\",200]}" |
-| 0 | "a\"b" | false | "{\"id\":0,\"status\":\"a\\\"b\",\"paid\":false,\"tags\":[\"v1\",200]}" |
-
-#### Fuzz (25 runs, `id`: int(-1000..=1000), `s`: ascii(0..=24))
-- `len(json_order_demo(id, s, true)) >= len(s) + 35`

@@ -1,0 +1,8 @@
+; Negative test: `allow: alloc` rejects `std/db/store`.
+(module std/db/tests/reject_db_attenuation
+  (fn try_get_without_db
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret (call std/db/store::get "orders:1")))))

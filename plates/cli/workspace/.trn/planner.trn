@@ -63,6 +63,25 @@
       (do (call std/alloc/str_buf::str_buf_push_slice sb rel rs rn))
       (ret unit)))
 
+  (fn is_tests_path
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let n (sub e s))
+      (if (and (ge n 6) (call std/core/cursor::slices_eq src s 6 "tests/" 0 6))
+        (then (ret true)))
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (le (add i 7) e)
+        (if (call std/core/cursor::slices_eq src i 7 "/tests/" 0 7)
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
   (fn ends_with_trn_md
     (params (ref src bytes) (val s i64) (val e i64))
     (eff)
@@ -496,6 +515,7 @@
                      (call std/core/cursor::slices_eq specs_raw ls 6 "specs/" 0 6)
                      (call ends_with_trn_md specs_raw (add ls 6) i)
                      (not (call is_plate_path specs_raw (add ls 6) i))
+                     (not (call is_tests_path specs_raw (add ls 6) i))
                      (lt spec_cnt MAX_SPECS))
               (then
                 (store spec_spans (mul spec_cnt 2) (add ls 6))
@@ -507,6 +527,7 @@
                (call std/core/cursor::slices_eq specs_raw ls 6 "specs/" 0 6)
                (call ends_with_trn_md specs_raw (add ls 6) sr_len)
                (not (call is_plate_path specs_raw (add ls 6) sr_len))
+               (not (call is_tests_path specs_raw (add ls 6) sr_len))
                (lt spec_cnt MAX_SPECS))
         (then
           (store spec_spans (mul spec_cnt 2) (add ls 6))
@@ -537,6 +558,7 @@
             (if (and (gt (sub i ls) 4)
                      (call std/core/cursor::slices_eq src_raw ls 4 "src/" 0 4)
                      (call ends_with_trn src_raw (add ls 4) i)
+                     (not (call is_tests_path src_raw (add ls 4) i))
                      (lt trn_raw_cnt MAX_TRNS))
               (then
                 (store trn_spans (mul trn_raw_cnt 2) (add ls 4))
@@ -547,6 +569,7 @@
       (if (and (gt (sub tr_len ls) 4)
                (call std/core/cursor::slices_eq src_raw ls 4 "src/" 0 4)
                (call ends_with_trn src_raw (add ls 4) tr_len)
+               (not (call is_tests_path src_raw (add ls 4) tr_len))
                (lt trn_raw_cnt MAX_TRNS))
         (then
           (store trn_spans (mul trn_raw_cnt 2) (add ls 4))

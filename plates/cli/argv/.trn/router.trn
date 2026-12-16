@@ -6,7 +6,7 @@
   (const STATUS_PRINT i64 1)
   (const STATUS_ERR i64 2)
 
-  ; Command IDs (1..=17) and group sentinels (100..=101)
+  ; Command IDs (1..=18) and group sentinels (100..=101)
   (const CMD_CHECK i64 1)
   (const CMD_PROVE i64 2)
   (const CMD_GRAPH i64 3)
@@ -24,6 +24,7 @@
   (const CMD_MCP i64 15)
   (const CMD_INIT i64 16)
   (const CMD_STD_LIST i64 17)
+  (const CMD_TEST i64 18)
   (const CMD_PLATE_GROUP i64 100)
   (const CMD_STD_GROUP i64 101)
 
@@ -52,9 +53,10 @@
   (const TAG_LIB i64 22)
   (const TAG_WORKSPACE i64 23)
   (const TAG_FORCE i64 24)
+  (const TAG_FILTER i64 25)
 
   ; Allowance bitmasks `(1 << cmd_id)`
-  (const M_JSON i64 228590)
+  (const M_JSON i64 490734)
   (const M_SELF_HOSTED i64 150)
   (const M_OVERFLOW i64 132)
   (const M_NO_CACHE i64 4)
@@ -63,19 +65,20 @@
   (const M_CHECK i64 256)
   (const M_FS_RO i64 64)
   (const M_FS_ROOT i64 64)
-  (const M_Z3 i64 16548)
+  (const M_Z3 i64 278692)
   (const M_SMT_MODE i64 132)
   (const M_FN i64 68)
   (const M_SPEC i64 80)
   (const M_OUT i64 1328)
   (const M_ARGS i64 64)
-  (const M_SEED i64 192)
+  (const M_SEED i64 262336)
   (const M_FUEL i64 64)
   (const M_COMPILER_DIR i64 256)
-  (const M_PLATES_DIR i64 155648)
+  (const M_PLATES_DIR i64 417792)
   (const M_INIT_ONLY i64 65536)
+  (const M_TEST_ONLY i64 262144)
 
-  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ modules, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify module(s) against .trn.md boundary specs\n  run [target]           Run an executable Plate or a single .trn export (--fn)\n  build [target]         Build an executable Plate to .wasm or Cranelift AOT (.cwasm)\n  emit <file> -o <out>   Compile a verified module to .wasm or .cwasm\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.md boundary as a .wit world\n  doc [dir] -o <out>     Generate static HTML API documentation from .trn.md specs\n  plate <inspect|verify> Inspect or verify standalone Terrane Plates\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ modules, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify module(s) against .trn.md boundary specs\n  test [path]            Run Plate test suites under tests/*.trn.md (--filter, --seed, --json)\n  run [target]           Run an executable Plate or a single .trn export (--fn)\n  build [target]         Build an executable Plate to .wasm or Cranelift AOT (.cwasm)\n  emit <file> -o <out>   Compile a verified module to .wasm or .cwasm\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.md boundary as a .wit world\n  doc [dir] -o <out>     Generate static HTML API documentation from .trn.md specs\n  plate <inspect|verify> Inspect or verify standalone Terrane Plates\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
 
   ; Copies `src[start..start+length]` into a fresh `bytes` slice.
   (fn slice_copy
@@ -196,6 +199,7 @@
       (let _14 (call std/alloc/str_map::str_map_insert m "mcp" CMD_MCP))
       (let _15 (call std/alloc/str_map::str_map_insert m "init" CMD_INIT))
       (let _16 (call std/alloc/str_map::str_map_insert m "std" CMD_STD_GROUP))
+      (let _17 (call std/alloc/str_map::str_map_insert m "test" CMD_TEST))
       (ret m)))
 
   ; Packs `(takes_val << 32) | (tag << 24) | allowed_mask` for the flag lookup table.
@@ -239,6 +243,7 @@
       (let _22 (call std/alloc/str_map::str_map_insert m "--lib" (call pack_flag 0 TAG_LIB M_INIT_ONLY)))
       (let _23 (call std/alloc/str_map::str_map_insert m "--workspace" (call pack_flag 0 TAG_WORKSPACE M_INIT_ONLY)))
       (let _24 (call std/alloc/str_map::str_map_insert m "--force" (call pack_flag 0 TAG_FORCE M_INIT_ONLY)))
+      (let _25 (call std/alloc/str_map::str_map_insert m "--filter" (call pack_flag 1 TAG_FILTER M_TEST_ONLY)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.
@@ -385,7 +390,7 @@
             (else (ret (call make_err_slice "error: unknown std subcommand '" argv_nul s1 l1 "' (expected list)\n"))))
           (set idx 2)))
 
-      (if (or (lt cmd_id 1) (gt cmd_id 17))
+      (if (or (lt cmd_id 1) (gt cmd_id 18))
         (then (ret (call make_err "error: internal command id out of range\n"))))
 
       (let cbit (call cmd_bit cmd_id))

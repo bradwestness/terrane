@@ -244,6 +244,17 @@ pub enum SelfHostSpecRecord {
     },
     /// `## Topology` section marker.
     TopologyStart,
+    /// `## Expect Failure` directive (`Stage:` or `Contains:`).
+    ExpectFailure {
+        /// `false` for `Stage:`, `true` for `Contains:`.
+        is_contains: bool,
+        /// Unquoted directive value.
+        value: String,
+        /// 1-based source line number.
+        line: usize,
+    },
+    /// `## Tests` section marker (identifies a test suite spec).
+    TestsSection,
 }
 
 /// Complete structured parse output returned by `compiler/spec_parser.wasm`.

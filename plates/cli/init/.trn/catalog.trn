@@ -342,6 +342,25 @@
               (do (call std/alloc/str_buf::str_buf_push_u8 out 10))))))
       (ret true)))
 
+  (fn is_tests_path
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let n (sub e s))
+      (if (and (ge n 6) (call std/core/cursor::slices_eq src s 6 "tests/" 0 6))
+        (then (ret true)))
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (le (add i 7) e)
+        (if (call std/core/cursor::slices_eq src i 7 "/tests/" 0 7)
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
   (fn list_std_catalog
     (params (ref filter bytes) (val json bool))
     (eff alloc fs)
@@ -365,7 +384,8 @@
         (let plen (sub end pos))
         (if (and (gt plen 7)
                  (call ends_with listing pos plen ".trn.md")
-                 (not (call ends_with listing pos plen "_plate.trn.md")))
+                 (not (call ends_with listing pos plen "_plate.trn.md"))
+                 (not (call is_tests_path listing pos end)))
           (then
             (let rel (call copy_slice listing pos plen))
             (if (call emit_module_entry rel filter json count body_sb)

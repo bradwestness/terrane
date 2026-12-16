@@ -214,6 +214,24 @@ fn terrane_std_list_works_from_isolated_dir_via_embedded_fallback_and_filters() 
             .any(|m| m["module"] == "std/alloc/btree_map" && m["permissions"] == "alloc"),
         "expected std/alloc/btree_map [alloc] in catalog"
     );
+    assert!(
+        modules
+            .iter()
+            .any(|m| m["module"] == "std/json/parser" && m["permissions"] == "alloc"),
+        "expected std/json/parser [alloc] in catalog"
+    );
+    assert!(
+        modules
+            .iter()
+            .any(|m| m["module"] == "std/json/builder" && m["permissions"] == "alloc"),
+        "expected std/json/builder [alloc] in catalog"
+    );
+    assert!(
+        !modules
+            .iter()
+            .any(|m| { m["module"].as_str().is_some_and(|n| n.contains("/tests/")) }),
+        "tests/ suites must never appear in terrane std list catalog"
+    );
 
     // Filtered plain-text output.
     let filtered = Command::new(terrane_bin())

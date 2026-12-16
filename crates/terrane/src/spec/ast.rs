@@ -47,6 +47,22 @@ pub struct Spec {
     pub budget: Budget,
     /// Executable acceptance assertions and seeded property checks.
     pub scenarios: Vec<Scenario>,
+    /// `true` when the spec uses `## Tests` instead of `## Behavior`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_test_spec: bool,
+    /// Optional `## Expect Failure` contract for negative verification tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_failure: Option<ExpectFailure>,
+}
+
+/// Negative test expectation declared under `## Expect Failure` in a `.trn.md` test spec.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExpectFailure {
+    /// Expected failure stage (`check`, `capabilities`, `dependencies`, `proof`, `budget`, `scenario`, `export`).
+    pub stage: String,
+    /// Optional case-sensitive substring expected in the failure message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contains: Option<String>,
 }
 
 /// Capability allowlist and denylist enforced across every function in a module.

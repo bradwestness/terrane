@@ -75,7 +75,9 @@
   ;   21=REC_EXAMPLE_HDR, 22=REC_CASE_BULLET, 23=REC_CASE_FENCE, 24=REC_SM_START,
   ;   25=REC_SM_BULLET, 26=REC_SM_FENCE, 27=REC_SIM_HDR, 28=REC_FUZZ_HDR, 29=REC_TOPO_START,
   ;   30=REC_ENTRYPOINT ([30, mod_s, mod_e, fn_s, fn_e, line_no]),
-  ;   31=REC_INVARIANT  ([31, ty_s, ty_e, expr_s, expr_e, line_no])
+  ;   31=REC_INVARIANT  ([31, ty_s, ty_e, expr_s, expr_e, line_no]),
+  ;   32=REC_EXPECT_FAIL([32, kind(0=stage,1=contains), val_s, val_e, line_no, 0]),
+  ;   33=REC_TESTS_SEC  ([33, line_no, 0, 0, 0, 0])
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -1078,6 +1080,20 @@
           (store st ST_SECTION SEC_FUNCTIONS)
           (store st ST_EXP_NESTED 0)
           (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "tests")
+        (then
+          (if (ne (band seen 64) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 64))
+          (store st ST_SECTION SEC_FUNCTIONS)
+          (store st ST_EXP_NESTED 0)
+          (do (call emit_rec out 33 line_no 0 0 0 0))
+          (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "expect failure")
+        (then
+          (if (ne (band seen 512) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 512))
+          (store st ST_SECTION 12)
+          (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "topology")
         (then
           (if (ne (band seen 32) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
@@ -1852,6 +1868,29 @@
                       (set ee (call trim_right src es (sub ee 1)))))))
               (if (ge es ee) (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
               (do (call emit_rec out 31 ts te es ee line_no))))
+          (ret STATUS_OK)))
+      (if (eq sec 12)
+        (then
+          (if is_bul
+            (then
+              (let col (call find_byte src bs b CH_COLON))
+              (if (lt col 0) (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (let ks (call trim_left src bs col))
+              (let ke (call trim_right src ks col))
+              (let_mut vs (call trim_left src (add col 1) b))
+              (let_mut ve (call trim_right src vs b))
+              (if (ge (sub ve vs) 2)
+                (then
+                  (if (and (eq (load_u8 src vs) CH_BACKTICK) (eq (load_u8 src (sub ve 1)) CH_BACKTICK))
+                    (then
+                      (set vs (call trim_left src (add vs 1) (sub ve 1)))
+                      (set ve (call trim_right src vs (sub ve 1)))))))
+              (if (ge vs ve) (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (if (call slice_eq_ci src ks ke "stage")
+                (then (do (call emit_rec out 32 0 vs ve line_no 0)))
+                (elif (call slice_eq_ci src ks ke "contains")
+                  (do (call emit_rec out 32 1 vs ve line_no 0)))
+                (else (ret (call fail_at out ERR_BAD_CONTRACT line_no))))))
           (ret STATUS_OK)))
       (if (eq sec SEC_SEQUENCE)
         (then

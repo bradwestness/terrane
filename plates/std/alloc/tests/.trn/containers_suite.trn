@@ -1,0 +1,91 @@
+; Native Terrane integration suite for `std/alloc` containers & `std/core` algorithms.
+(module std/alloc/tests/containers_suite
+  (fn safe_ratio
+    (params (val a i64) (val b i64) (val fallback i64))
+    (eff alloc)
+    (ret i64)
+    (body
+      (let r (call std/alloc/result::checked_div a b))
+      (ret (call std/alloc/result::result_unwrap_or r fallback))))
+
+  (fn route_and_format
+    (params (ref cmd bytes))
+    (eff alloc)
+    (req (le (len cmd) 64))
+    (ret bytes)
+    (body
+      (let clen (len cmd))
+      (let t0 (call std/core/cursor::trim_start cmd 0 clen))
+      (let t1 (call std/core/cursor::trim_end cmd t0 clen))
+      (let tlen (sub t1 t0))
+      (let trimmed (alloc_bytes tlen))
+      (copy_bytes trimmed 0 cmd t0 tlen)
+
+      (let routes (call std/alloc/str_map::str_map_new 8))
+      (let _r1 (call std/alloc/str_map::str_map_insert routes "check" 1))
+      (let _r2 (call std/alloc/str_map::str_map_insert routes "prove" 2))
+      (let id (call std/alloc/str_map::str_map_get_or routes trimmed -1))
+
+      (let seen (call std/alloc/set::set_new 8))
+      (let _s1 (call std/alloc/set::set_insert seen 1))
+      (let _s2 (call std/alloc/set::set_insert seen 2))
+      (let _s3 (call std/alloc/set::set_insert seen 1))
+      (let uniq (call std/alloc/set::set_len seen))
+
+      (let q (call std/alloc/deque::deque_new 8))
+      (let _q1 (call std/alloc/deque::deque_push_back q 20))
+      (let _q2 (call std/alloc/deque::deque_push_front q 10))
+      (let front (call std/alloc/deque::deque_pop_front_or q -1))
+
+      (let sb (call std/alloc/str_buf::str_buf_new 64))
+      (let _b1 (call std/alloc/str_buf::str_buf_push_bytes sb "{\"cmd\":"))
+      (let _b2 (call std/alloc/str_buf::str_buf_push_json_str sb trimmed))
+      (let _b3 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"id\":"))
+      (let _b4 (call std/alloc/str_buf::str_buf_push_i64 sb id))
+      (let _b5 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"unique\":"))
+      (let _b6 (call std/alloc/str_buf::str_buf_push_i64 sb uniq))
+      (let _b7 (call std/alloc/str_buf::str_buf_push_bytes sb ",\"front\":"))
+      (let _b8 (call std/alloc/str_buf::str_buf_push_i64 sb front))
+      (let _b9 (call std/alloc/str_buf::str_buf_push_u8 sb 125))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn test_btree_clock_cache_bitset_and_sort
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let arr (alloc 5))
+      (store arr 0 40)
+      (store arr 1 10)
+      (store arr 2 50)
+      (store arr 3 20)
+      (store arr 4 30)
+      (do (call std/core/sort::sort_i64 arr))
+      (let idx30 (call std/core/sort::binary_search arr 30))
+      (if (ne idx30 2) (then (ret false)))
+
+      (let_mut bs (call std/alloc/bitset::bitset_new 128))
+      (let _s1 (call std/alloc/bitset::bitset_set bs 3))
+      (let _s2 (call std/alloc/bitset::bitset_set bs 67))
+      (if (ne (call std/alloc/bitset::bitset_count bs) 2) (then (ret false)))
+      (if (ne (call std/alloc/bitset::bitset_next_set bs 4) 67) (then (ret false)))
+
+      (let_mut cc (call std/alloc/clock_cache::clock_cache_new 3))
+      (let _p0 (call std/alloc/clock_cache::clock_cache_put cc 1 100))
+      (let _p1 (call std/alloc/clock_cache::clock_cache_put cc 2 200))
+      (let _p2 (call std/alloc/clock_cache::clock_cache_put cc 3 300))
+      (let v1 (call std/alloc/clock_cache::clock_cache_get_or cc 1 -1))
+      (let _p3 (call std/alloc/clock_cache::clock_cache_put cc 4 400))
+      (if (or (ne v1 100) (ne (call std/alloc/clock_cache::clock_cache_len cc) 3)) (then (ret false)))
+
+      (let_mut bt (call std/alloc/btree_map::btree_new 4))
+      (let _b1 (call std/alloc/btree_map::btree_insert bt 50 5))
+      (let _b2 (call std/alloc/btree_map::btree_insert bt 10 1))
+      (let _b3 (call std/alloc/btree_map::btree_insert bt 30 3))
+      (let out (alloc 4))
+      (let rcnt (call std/alloc/btree_map::btree_range_keys bt 10 50 out))
+      (if (or (ne rcnt 3) (ne (load out 0) 10) (ne (load out 1) 30) (ne (load out 2) 50))
+        (then (ret false)))
+      (if (not (call std/alloc/btree_map::btree_remove bt 30)) (then (ret false)))
+      (if (ne (call std/alloc/btree_map::btree_len bt) 2) (then (ret false)))
+      (ret true))))

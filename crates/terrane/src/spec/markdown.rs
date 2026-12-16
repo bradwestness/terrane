@@ -7,8 +7,8 @@
 //! emitted flat record stream into the canonical [`Spec`] AST.
 
 use crate::spec::ast::{
-    Budget, CapabilityPolicy, DepSpec, ExportSpec, ParamSpec, Scenario, Spec, SpecParseError,
-    TopologyDiagram, TopologyEdge, TypeInvariant,
+    Budget, CapabilityPolicy, DepSpec, ExpectFailure, ExportSpec, ParamSpec, Scenario, Spec,
+    SpecParseError, TopologyDiagram, TopologyEdge, TypeInvariant,
 };
 use crate::spec::markdown_cases::{CaseBuilder, parse_const_entry, resolve_spec_constants};
 use crate::spec::markdown_helpers::{
@@ -43,6 +43,9 @@ struct Hydrator<'a> {
     exports: Vec<ExportSpec>,
     scenarios: Vec<Scenario>,
     saw_topology: bool,
+    is_test_spec: bool,
+    expect_stage: Option<(String, usize)>,
+    expect_contains: Option<(String, usize)>,
     active_table: Option<(usize, Vec<SelfHostTableCol>)>,
     active_sim: Option<(usize, SimulateHeader)>,
     active_fuzz: Option<(usize, PropertyHeader)>,
@@ -64,6 +67,9 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         exports,
         scenarios: Vec::new(),
         saw_topology: false,
+        is_test_spec: false,
+        expect_stage: None,
+        expect_contains: None,
         active_table: None,
         active_sim: None,
         active_fuzz: None,
@@ -81,8 +87,25 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         mut exports,
         mut scenarios,
         saw_topology,
+        is_test_spec,
+        expect_stage,
+        expect_contains,
         ..
     } = h;
+
+    let expect_failure = match (expect_stage, expect_contains) {
+        (Some((stage, _)), contains) => Some(ExpectFailure {
+            stage,
+            contains: contains.map(|(c, _)| c),
+        }),
+        (None, Some((_, line))) => {
+            return Err(md_err(
+                line,
+                "## Expect Failure requires a '- Stage: <stage>' bullet",
+            ));
+        }
+        (None, None) => None,
+    };
 
     if saw_topology || !parsed.topology_edges.is_empty() {
         let edges = parsed
@@ -119,6 +142,8 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
             smt_mode: parsed.smt_mode_explicit.then_some(parsed.smt_mode),
         },
         scenarios,
+        is_test_spec,
+        expect_failure,
     })
 }
 
@@ -223,6 +248,40 @@ impl Hydrator<'_> {
             }
             SelfHostSpecRecord::TopologyStart => {
                 self.saw_topology = true;
+                Ok(())
+            }
+            SelfHostSpecRecord::TestsSection => {
+                self.is_test_spec = true;
+                Ok(())
+            }
+            SelfHostSpecRecord::ExpectFailure {
+                is_contains,
+                value,
+                line,
+            } => {
+                if *is_contains {
+                    self.expect_contains = Some((value.clone(), *line));
+                } else {
+                    let stage = value.to_ascii_lowercase();
+                    if !matches!(
+                        stage.as_str(),
+                        "check"
+                            | "capabilities"
+                            | "dependencies"
+                            | "proof"
+                            | "budget"
+                            | "scenario"
+                            | "export"
+                    ) {
+                        return Err(md_err(
+                            *line,
+                            format!(
+                                "invalid Expect Failure stage '{value}' (expected check, capabilities, dependencies, proof, budget, scenario, or export)"
+                            ),
+                        ));
+                    }
+                    self.expect_stage = Some((stage, *line));
+                }
                 Ok(())
             }
             _ => self.apply_scenario_record(rec),

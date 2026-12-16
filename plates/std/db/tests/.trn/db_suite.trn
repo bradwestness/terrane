@@ -1,0 +1,24 @@
+; Native Terrane integration suite for `std/db/store` on deterministic `SimDb`.
+(module std/db/tests/db_suite
+  (fn test_simdb_crud_cas_and_sanitization
+    (params)
+    (eff alloc db)
+    (ret bool)
+    (body
+      (if (call std/db/store::has "orders:1001") (then (ret false)))
+      (if (not (call std/db/store::put_if_absent "orders:1001" "pending")) (then (ret false)))
+      (if (call std/db/store::put_if_absent "orders:1001" "duplicate") (then (ret false)))
+      (let v0 (call std/db/store::get "orders:1001"))
+      (if (not (call std/core/cursor::bytes_eq v0 "pending")) (then (ret false)))
+      ; CAS succeeds on matching expected value, fails on stale expected value
+      (if (call std/db/store::compare_and_swap "orders:1001" "wrong" "paid") (then (ret false)))
+      (if (not (call std/db/store::compare_and_swap "orders:1001" "pending" "paid")) (then (ret false)))
+      (let v1 (call std/db/store::get_or_default "orders:1001" "none"))
+      (if (not (call std/core/cursor::bytes_eq v1 "paid")) (then (ret false)))
+      (if (not (call std/db/store::delete "orders:1001")) (then (ret false)))
+      (let v2 (call std/db/store::get_or_default "orders:1001" "gone"))
+      (if (not (call std/core/cursor::bytes_eq v2 "gone")) (then (ret false)))
+      ; Invalid keys must be rejected
+      (if (call std/db/store::put "../escape" "bad") (then (ret false)))
+      (if (call std/db/store::put ":bad" "bad") (then (ret false)))
+      (ret true))))
