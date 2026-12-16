@@ -523,6 +523,31 @@
         (set i (add i 1)))
       (ret (call is_ident_slice src seg_s e))))
 
+  ; Validates an export type token: plain identifier `[A-Za-z_][A-Za-z0-9_]*` or
+  ; qualified cross-plate type `<ns>::<PascalType>` (e.g. `std/html/builder::HtmlBuilder`).
+  (fn is_type_slice
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (if (call is_ident_slice src s e) (then (ret true)))
+      (if (lt (sub e s) 4) (then (ret false)))
+      (let_mut i (add s 1))
+      (let lim (sub e 2))
+      (while
+        (inv (and (ge i (add s 1)) (le i lim)))
+        (decreases (sub lim i))
+        (lt i lim)
+        (if (and (eq (load_u8 src i) CH_COLON) (eq (load_u8 src (add i 1)) CH_COLON))
+          (then
+            (let ts (add i 2))
+            (let c0 (load_u8 src ts))
+            (if (or (lt c0 CH_UPPER_A) (gt c0 CH_UPPER_Z)) (then (ret false)))
+            (ret (and (call is_namespace_slice src s i) (call is_ident_slice src ts e)))))
+        (set i (add i 1)))
+      (ret false)))
+
   ; Parses a non-negative integer with optional `,`/`_` separators and optional `B`/`KB`/`MB` suffix.
   ; Returns `-1` on invalid syntax.
   (fn parse_byte_limit
@@ -966,7 +991,7 @@
       (if (lt arr 0) (then (ret (call fail_at out ERR_BAD_EXPORT line_no))))
       (let ret_s (call trim_left src (add arr 2) b))
       (let ret_e (call trim_right src ret_s b))
-      (if (not (call is_ident_slice src ret_s ret_e))
+      (if (not (call is_type_slice src ret_s ret_e))
         (then (ret (call fail_at out ERR_BAD_EXPORT line_no))))
       (let exp_idx (load out 9))
       (let p_s (call trim_left src (add lp 1) rp))
@@ -989,7 +1014,7 @@
                 (let pts (call trim_left src (add col 1) i))
                 (let pte (call trim_right src pts i))
                 (if (or (not (call is_ident_slice src pns pne))
-                        (or (not (call is_ident_slice src pts pte))
+                        (or (not (call is_type_slice src pts pte))
                             (call slice_eq_ci src pns pne "result")))
                   (then (ret (call fail_at out ERR_BAD_EXPORT line_no))))
                 (do (call emit_rec out REC_PARAM exp_idx pns pne pts pte))
@@ -1003,7 +1028,7 @@
           (let pts_l (call trim_left src (add col_last 1) p_e))
           (let pte_l (call trim_right src pts_l p_e))
           (if (or (not (call is_ident_slice src pns_l pne_l))
-                  (or (not (call is_ident_slice src pts_l pte_l))
+                  (or (not (call is_type_slice src pts_l pte_l))
                       (call slice_eq_ci src pns_l pne_l "result")))
             (then (ret (call fail_at out ERR_BAD_EXPORT line_no))))
           (do (call emit_rec out REC_PARAM exp_idx pns_l pne_l pts_l pte_l))

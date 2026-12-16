@@ -3,15 +3,21 @@
 
 use crate::ir::format_expr;
 use crate::spec::ast::Spec;
+use crate::spec::markdown_helpers::canonical_dep_type_name;
 use crate::wasm::parse_sexprs;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 
-pub(crate) fn encode_invariants_tlv(spec: &Spec) -> Vec<u8> {
-    let mut w = TlvWriter::with_capacity(64 + spec.invariants.len() * 64);
-    w.push_u32(spec.invariants.len());
+pub(crate) fn encode_invariants_tlv(spec: &Spec, inherited: &[(String, String)]) -> Vec<u8> {
+    let total = spec.invariants.len() + inherited.len();
+    let mut w = TlvWriter::with_capacity(64 + total * 64);
+    w.push_u32(total);
     for inv in &spec.invariants {
-        w.push_u16_str(&inv.type_name);
+        w.push_u16_str(&canonical_dep_type_name(&inv.type_name));
         w.push_u32_str(&format_expr(&inv.expr));
+    }
+    for (type_name, expr_sexpr) in inherited {
+        w.push_u16_str(type_name);
+        w.push_u32_str(expr_sexpr);
     }
     w.into_vec()
 }
@@ -21,11 +27,13 @@ pub(crate) fn encode_exports_tlv(spec: &Spec) -> Vec<u8> {
     w.push_u32(spec.exports.len());
     for exp in &spec.exports {
         w.push_u16_str(&exp.name);
-        w.push_u16_str(&exp.ret.to_string());
+        let ret_s = exp.ret.to_string();
+        w.push_u16_str(&canonical_dep_type_name(&ret_s));
         w.push_u16(exp.params.len());
         for p in &exp.params {
             w.push_u16_str(&p.name);
-            w.push_u16_str(&p.ty.to_string());
+            let ty_s = p.ty.to_string();
+            w.push_u16_str(&canonical_dep_type_name(&ty_s));
         }
         w.push_u16(exp.requires.len());
         for req in &exp.requires {

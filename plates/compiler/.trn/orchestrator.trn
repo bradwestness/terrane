@@ -578,7 +578,7 @@
         (decreases (sub e i))
         (lt i e)
         (let ch (load_u8 src i))
-        (if (or (eq ch 95) (or (eq ch 45) (eq ch 47)))
+        (if (or (eq ch 95) (or (eq ch 45) (or (eq ch 47) (eq ch 58))))
           (then
             (if (and wrote (not prev_dash))
               (then

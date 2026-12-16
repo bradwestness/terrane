@@ -29,6 +29,8 @@ pub struct LinkedProgram {
     pub imported_functions: Vec<String>,
     /// Summaries (including BLAKE3 Merkle roots) of all resolved direct plates.
     pub resolved_plates: Vec<PlateSummary>,
+    /// Mangled struct invariants `(Dep_<ns>__<Struct>, lowered_sexpr)` inherited from linked dependencies.
+    pub inherited_invariants: Vec<(String, String)>,
 }
 
 /// Resolves all plates declared in `spec.deps`, enforces BLAKE3 pins & capability attenuation,
@@ -47,6 +49,7 @@ pub fn resolve_and_link(
             local_functions,
             imported_functions: Vec::new(),
             resolved_plates: Vec::new(),
+            inherited_invariants: Vec::new(),
         });
     }
 
@@ -187,11 +190,25 @@ fn decode_link_response(
         });
     }
 
+    let mut inherited_invariants = Vec::new();
+    if r.remaining() >= 4 {
+        let inv_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
+        inherited_invariants.reserve(inv_cnt);
+        for _ in 0..inv_cnt {
+            let ty = r
+                .read_u16_str()
+                .map_err(|e| vec![dep_fail(e.to_string())])?;
+            let expr = r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?;
+            inherited_invariants.push((ty, expr));
+        }
+    }
+
     Ok(LinkedProgram {
         module,
         local_functions,
         imported_functions,
         resolved_plates,
+        inherited_invariants,
     })
 }
 

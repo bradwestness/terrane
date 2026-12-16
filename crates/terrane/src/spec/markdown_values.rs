@@ -6,7 +6,7 @@
 
 use crate::ir::{Module, Type};
 use crate::spec::ast::{CaseValue, SpecParseError};
-use crate::spec::markdown_helpers::md_err;
+use crate::spec::markdown_helpers::{canonical_dep_type_name, md_err};
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{
     TypedVal, parse_int_val_self_hosted, parse_value_tlv_self_hosted, split_table_row_self_hosted,
@@ -253,11 +253,13 @@ pub(crate) fn typed_vals_match(
         (TypedVal::I32(a), TypedVal::I64(b)) => i64::from(*a) == *b,
         (TypedVal::Bool(a), TypedVal::I64(b)) => i64::from(*a) == *b,
         (TypedVal::Enum { variant, fields }, TypedVal::I64(tag)) if fields.is_empty() => {
-            if let Type::Named(ename) = ty
-                && let Some(en) = module.enums.iter().find(|e| e.name == *ename)
-                && let Some((idx, _)) = en.variant_index(variant)
-            {
-                return i64::try_from(idx).ok() == Some(*tag);
+            if let Type::Named(ename) = ty {
+                let canon = canonical_dep_type_name(ename);
+                if let Some(en) = module.enums.iter().find(|e| e.name == canon)
+                    && let Some((idx, _)) = en.variant_index(variant)
+                {
+                    return i64::try_from(idx).ok() == Some(*tag);
+                }
             }
             false
         }
@@ -275,12 +277,15 @@ pub(crate) fn typed_vals_match(
                 return false;
             }
             let field_tys: Vec<Type> = match ty {
-                Type::Named(ename) => module
-                    .enums
-                    .iter()
-                    .find(|e| e.name == *ename)
-                    .and_then(|en| en.variant_index(av))
-                    .map_or_default(|(_, v)| v.fields.clone()),
+                Type::Named(ename) => {
+                    let canon = canonical_dep_type_name(ename);
+                    module
+                        .enums
+                        .iter()
+                        .find(|e| e.name == canon)
+                        .and_then(|en| en.variant_index(av))
+                        .map_or_default(|(_, v)| v.fields.clone())
+                }
                 _ => Vec::new(),
             };
             af.iter().zip(ef.iter()).enumerate().all(|(i, (a, e))| {
@@ -309,7 +314,10 @@ pub(crate) fn typed_vals_match(
             let expected_map: BTreeMap<&str, &TypedVal> =
                 ef.iter().map(|(k, v)| (k.as_str(), v)).collect();
             let struct_def = match ty {
-                Type::Named(sname) => module.structs.iter().find(|s| s.name == *sname),
+                Type::Named(sname) => {
+                    let canon = canonical_dep_type_name(sname);
+                    module.structs.iter().find(|s| s.name == canon)
+                }
                 _ => None,
             };
             af.iter().all(|(k, av)| {

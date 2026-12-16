@@ -1,0 +1,38 @@
+; Native test proving cross-plate `ns::Type` exports and inherited `## Invariants` on exports + internal helpers.
+(module std/alloc/tests/cross_plate_invariants_suite
+  ; Private helper taking an imported `StrBuf` with zero manual invariant boilerplate.
+  (fn append_two_bangs
+    (params (mut sb std/alloc/str_buf::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb 33))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb 33))
+      (ret unit)))
+
+  (fn append_bang
+    (params (mut sb std/alloc/str_buf::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb 33))
+      (ret unit)))
+
+  (fn test_cross_plate_append
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 8))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "hi"))
+      (do (call append_bang sb))
+      (do (call append_two_bangs sb))
+      (let out (call std/alloc/str_buf::str_buf_finish sb))
+      (if (ne (len out) 5) (then (ret false)))
+      (if (ne (load_u8 out 0) 104) (then (ret false)))
+      (if (ne (load_u8 out 1) 105) (then (ret false)))
+      (if (ne (load_u8 out 2) 33) (then (ret false)))
+      (if (ne (load_u8 out 3) 33) (then (ret false)))
+      (if (ne (load_u8 out 4) 33) (then (ret false)))
+      (ret true)))
+)

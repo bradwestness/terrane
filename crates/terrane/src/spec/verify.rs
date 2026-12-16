@@ -96,14 +96,11 @@ pub fn verify_module_against_spec(
     cfg: &VerifyConfig,
 ) -> VerifyReport {
     // 0. Resolve & tree-shake any declared `## Dependencies` plates with capability attenuation.
-    let (effective_module, proof_targets) = if spec.deps.is_empty() {
-        (module.clone(), None)
-    } else {
-        match resolve_and_link(spec, module, &cfg.plate_search_roots) {
-            Ok(linked) => (linked.module, Some(linked.local_functions)),
+    let (effective_module, proof_targets, inherited_invariants) =
+        match prepare_effective_module(spec, module, &cfg.plate_search_roots) {
+            Ok(prepared) => prepared,
             Err(dep_failures) => return failed_report(spec, module, dep_failures),
-        }
-    };
+        };
 
     let mut cap_failures = Vec::new();
     check_capabilities(spec, &effective_module, &mut cap_failures);
@@ -114,7 +111,8 @@ pub fn verify_module_against_spec(
     // 1–5. Single self-hosted `cli.wasm::run_compile_verify` pass:
     //      static check + invariant expansion + contract overlay + Z3 proof + Wasm emission.
     let formatted_src = format_module(&effective_module);
-    let invs_tlv = (!spec.invariants.is_empty()).then(|| encode_invariants_tlv(spec));
+    let invs_tlv = (!spec.invariants.is_empty() || !inherited_invariants.is_empty())
+        .then(|| encode_invariants_tlv(spec, &inherited_invariants));
     let exports_tlv = encode_exports_tlv(spec);
     let public_exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
     let effective_smt_mode = cfg
@@ -206,6 +204,24 @@ pub fn verify_module_against_spec(
         peak_arena_bytes: metrics.peak_arena_bytes.max(stress.peak_arena_bytes),
         failures,
     }
+}
+
+type PreparedModule = (Module, Option<BTreeSet<String>>, Vec<(String, String)>);
+
+fn prepare_effective_module(
+    spec: &Spec,
+    module: &Module,
+    search_roots: &[PathBuf],
+) -> Result<PreparedModule, Vec<VerifyFailure>> {
+    if spec.deps.is_empty() {
+        return Ok((module.clone(), None, Vec::new()));
+    }
+    let linked = resolve_and_link(spec, module, search_roots)?;
+    Ok((
+        linked.module,
+        Some(linked.local_functions),
+        linked.inherited_invariants,
+    ))
 }
 
 fn apply_driver_outcome(

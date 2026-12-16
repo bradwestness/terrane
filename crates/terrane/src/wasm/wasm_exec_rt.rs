@@ -17,7 +17,7 @@ use wasmtime::{Caller, Linker, Val};
 const WASM_EXEC_PROTO_VERSION: u8 = 1;
 const MAX_NESTING_DEPTH: u8 = 4;
 const MAX_ARGS: usize = 16;
-const DEFAULT_CHILD_FUEL: u64 = 200_000_000;
+const DEFAULT_CHILD_FUEL: u64 = 1_000_000_000;
 const CAP_META_MASK: u16 = 512 | 1024;
 const ALL_CAP_BITS: u16 = 2047;
 

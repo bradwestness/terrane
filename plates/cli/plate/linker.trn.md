@@ -19,7 +19,7 @@ enums into a linked `.trn` module.
 
 ### `link_module(req_tlv: bytes) -> bytes`
 
-Links a consumer module described by `req_tlv` (`[u32_le root_count][u32_le mod_len][mod_src][u32_le dep_count]([u32_le plate_len][plate][u32_le hash_len][hash][i64_le allow_mask])*`) against its declared plate dependencies inside the capability-confined filesystem. Returns `[0][u32_le linked_len][linked_mod_src][u32_le imp_count][imp_qnames...][u32_le plate_count][plate_summaries...]` on success, or `[1][u32_le err_count][err_msgs...]` on dependency, hash-pin, visibility, or capability attenuation failure.
+Links a consumer module described by `req_tlv` (`[u32_le root_count][u32_le mod_len][mod_src][u32_le dep_count]([u32_le plate_len][plate][u32_le hash_len][hash][i64_le allow_mask])*`) against its declared plate dependencies inside the capability-confined filesystem. Returns `[0][u32_le linked_len][linked_mod_src][u32_le imp_count][imp_qnames...][u32_le plate_count][plate_summaries...][u32_le dep_inv_count]([u16_le ty_len][ty][u32_le expr_len][expr])*` on success, or `[1][u32_le err_count][err_msgs...]` on dependency, hash-pin, visibility, or capability attenuation failure.
 
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 1`
@@ -27,4 +27,4 @@ Links a consumer module described by `req_tlv` (`[u32_le root_count][u32_le mod_
 | req_tlv | returns |
 | --- | --- |
 | "" | b"\x01\x01\x00\x00\x00\x16\x00\x00\x00truncated link request" |
-| b"\x00\x00\x00\x00\x0a\x00\x00\x00(module a)\x00\x00\x00\x00" | b"\x00\x0a\x00\x00\x00(module a)\x00\x00\x00\x00\x00\x00\x00\x00" |
+| b"\x00\x00\x00\x00\x0a\x00\x00\x00(module a)\x00\x00\x00\x00" | b"\x00\x0a\x00\x00\x00(module a)\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" |

@@ -118,6 +118,8 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a/tests/neg\n## Expect Failure\n- Bogus: `x`\n" | ERR_BAD_CONTRACT |
 | "# a/tests/neg\n## Expect Failure\n## Expect Failure\n" | ERR_DUP_SECTION |
 | "# api/orders\n## Routes\n- `GET /health` -> `health`\n- `POST /orders/:id/pay` -> `pay_order`\n## Behavior\n### `health() -> bytes`\n" | STATUS_OK |
+| "# ext/htmx\n## Behavior\n### `hx_get(h: std/html/builder::HtmlBuilder, url: bytes) -> std/html/builder::HtmlBuilder`\n" | STATUS_OK |
+| "# ext/htmx\n## Behavior\n### `hx_get(h: std/html/builder::bad, url: bytes) -> unit`\n" | ERR_BAD_EXPORT |
 | "# api/bad\n## Routes\n- `BREW /coffee` -> `brew`\n" | ERR_BAD_CONTRACT |
 | "# api/bad\n## Routes\n- `GET orders` -> `list`\n" | ERR_BAD_CONTRACT |
 | "# api/bad\n## Routes\n## Routes\n" | ERR_DUP_SECTION |

@@ -58,6 +58,37 @@ pub(crate) fn parse_u64_num(raw: &str, line_no: usize) -> Result<u64, SpecParseE
         .map_err(|_| md_err(line_no, format!("expected unsigned integer, got '{raw}'")))
 }
 
+pub(crate) fn is_qualified_type(s: &str) -> bool {
+    let Some((ns, ty)) = s.split_once("::") else {
+        return false;
+    };
+    !ns.is_empty()
+        && ns.split('/').all(is_valid_ident)
+        && is_valid_ident(ty)
+        && ty.as_bytes()[0].is_ascii_uppercase()
+}
+
+pub(crate) fn canonical_dep_type_name(raw: &str) -> std::borrow::Cow<'_, str> {
+    let Some((ns, ty)) = raw.split_once("::") else {
+        return std::borrow::Cow::Borrowed(raw);
+    };
+    if !is_qualified_type(raw) {
+        return std::borrow::Cow::Borrowed(raw);
+    }
+    let mut out = String::with_capacity(6 + ns.len() + ty.len());
+    out.push_str("Dep_");
+    for b in ns.bytes() {
+        if b.is_ascii_alphanumeric() {
+            out.push(char::from(b));
+        } else {
+            out.push('_');
+        }
+    }
+    out.push_str("__");
+    out.push_str(ty);
+    std::borrow::Cow::Owned(out)
+}
+
 pub(crate) fn parse_md_type(raw: &str, line_no: usize) -> Result<Type, SpecParseError> {
     match raw.trim() {
         "i32" => Ok(Type::I32),
@@ -67,7 +98,10 @@ pub(crate) fn parse_md_type(raw: &str, line_no: usize) -> Result<Type, SpecParse
         "unit" | "void" => Ok(Type::Unit),
         "buf" | "buffer" | "list" => Ok(Type::Buf),
         "bytes" | "string" | "str" | "text" => Ok(Type::Bytes),
-        other if is_valid_ident(other) && other.as_bytes()[0].is_ascii_uppercase() => {
+        other
+            if (is_valid_ident(other) && other.as_bytes()[0].is_ascii_uppercase())
+                || is_qualified_type(other) =>
+        {
             Ok(Type::Named(other.to_owned()))
         }
         other => Err(md_err(

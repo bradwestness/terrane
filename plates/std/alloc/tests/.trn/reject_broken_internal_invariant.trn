@@ -1,0 +1,19 @@
+; Negative test: private helper breaks inherited `StrBuf` invariant without declaring any manual `(ens ...)`.
+(module std/alloc/tests/reject_broken_internal_invariant
+  (fn corrupt_sb
+    (params (mut sb std/alloc/str_buf::StrBuf))
+    (eff)
+    (ret unit)
+    (body
+      (set_field sb count -1)
+      (ret unit)))
+
+  (fn test_trigger
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 8))
+      (do (call corrupt_sb sb))
+      (ret true)))
+)
