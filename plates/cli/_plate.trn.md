@@ -20,6 +20,6 @@ formatters), `cli/doc` (self-hosted Rustdoc-style HTML/CSS API documentation gen
 - `main`
 
 ## Limits
-- Wasm size: <= 160 KB
+- Wasm size: <= 256 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000

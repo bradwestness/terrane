@@ -488,7 +488,7 @@
   ; Composes ancestor `_plate.trn.md` ceilings from root downwards onto `eff_hdr[0..16]`.
   ; Returns empty bytes on success or `[1, err...]` on policy violation / parse error.
   (fn apply_ancestors_for_spec
-    (params (ref spec_path bytes) (ref ns bytes) (mut eff_hdr buf))
+    (params (ref root_prefix bytes) (ref spec_path bytes) (ref ns bytes) (mut eff_hdr buf))
     (eff alloc fs)
     (req (ge (len eff_hdr) 16))
     (ret bytes)
@@ -496,10 +496,10 @@
       (let n (len spec_path))
       (let dir_e (call parent_dir_end spec_path 0 n))
       ; Build list of ancestor `_plate.trn.md` paths outermost -> innermost
-      ; First check root `_plate.trn.md`
+      ; First check root `_plate.trn.md` when unprefixed (`root_prefix` non-empty is checked as segment 0)
       (let composed (alloc 16))
       (let_mut has_comp 0)
-      (if (call std/fs/file::exists "_plate.trn.md")
+      (if (and (eq (len root_prefix) 0) (call std/fs/file::exists "_plate.trn.md"))
         (then
           (let praw (call strip_bom (call std/fs/file::read_bytes "_plate.trn.md")))
           (let pbuf (call compiler/spec_parser::parse_spec_md praw))
@@ -608,7 +608,7 @@
   ; Returns empty bytes on success or `[1, err...]` on failure.
   (fn load_one_member
     (params
-      (ref spec_path bytes)
+      (ref root_prefix bytes) (ref spec_path bytes)
       (mut mem_meta buf) (mut mem_cnt_buf buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf))
     (eff alloc fs)
     (req (and (ge (len mem_cnt_buf) 1)
@@ -641,7 +641,7 @@
         (lt k 16)
         (store eff_hdr k (load sbuf k))
         (set k (add k 1)))
-      (let aerr (call apply_ancestors_for_spec spec_path ns eff_hdr))
+      (let aerr (call apply_ancestors_for_spec root_prefix spec_path ns eff_hdr))
       (if (gt (len aerr) 0) (then (ret aerr)))
 
       ; Resolve and read companion `.trn` implementation
@@ -799,7 +799,7 @@
   ; `top_meta`: `[has_manifest, is_root, inc_cnt, has_ep, ep_mod_s, ep_mod_n, ep_fn_s, ep_fn_n]`
   (fn load_plate_rec
     (params
-      (ref cur_name bytes) (val is_top i64) (val depth i64)
+      (ref root_prefix bytes) (ref cur_name bytes) (val is_top i64) (val depth i64)
       (mut visit_spans buf) (mut visit_sb Dep_std_alloc_str_buf__StrBuf)
       (mut mem_meta buf) (mut mem_cnt_buf buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf)
       (mut top_hdr buf) (mut top_inc_spans buf) (mut top_meta buf))
@@ -823,16 +823,18 @@
       (if (ge depth MAX_DEPTH)
         (then (ret (call err_prefix_mid_suffix "cyclic plate include detected involving '" cur_name "'"))))
 
-      ; Locate plate directory: subdir `<cur_name>/` or matching root `_plate.trn.md`
-      (let sub_listing (call std/fs/file::list_files cur_name))
+      ; Locate plate directory: subdir `<root_prefix>/<cur_name>` or matching root `_plate.trn.md`
+      (let sub_dir (call join2 root_prefix cur_name))
+      (let sub_listing (call std/fs/file::list_files sub_dir))
+      (let root_manifest (call join2 root_prefix "_plate.trn.md"))
       (let_mut is_root 0)
-      (let_mut plate_dir cur_name)
+      (let_mut plate_dir sub_dir)
       (let_mut listing sub_listing)
       (if (eq (len sub_listing) 0)
         (then
-          (if (call std/fs/file::exists "_plate.trn.md")
+          (if (call std/fs/file::exists root_manifest)
             (then
-              (let rraw (call strip_bom (call std/fs/file::read_bytes "_plate.trn.md")))
+              (let rraw (call strip_bom (call std/fs/file::read_bytes root_manifest)))
               (let rbuf (call compiler/spec_parser::parse_spec_md rraw))
               (let r2 (load rbuf 2))
               (let r3 (load rbuf 3))
@@ -841,8 +843,8 @@
                        (call std/core/cursor::slices_eq rraw r2 (sub r3 r2) cur_name 0 (len cur_name)))
                 (then
                   (set is_root 1)
-                  (set plate_dir "")
-                  (set listing (call std/fs/file::list_files "")))
+                  (set plate_dir root_prefix)
+                  (set listing (call std/fs/file::list_files root_prefix)))
                 (else
                   (let sb (call std/alloc/str_buf::str_buf_new 128))
                   (do (call sb_u8 sb 1))
@@ -1003,7 +1005,7 @@
         (decreases (sub inc_cnt ii))
         (lt ii inc_cnt)
         (let sub_name (call copy_slice inc_buf (load local_inc_spans (mul ii 2)) (load local_inc_spans (add (mul ii 2) 1))))
-        (let rerr (call load_plate_rec sub_name 0 (add depth 1) visit_spans visit_sb mem_meta mem_cnt_buf text_sb top_hdr top_inc_spans top_meta))
+        (let rerr (call load_plate_rec root_prefix sub_name 0 (add depth 1) visit_spans visit_sb mem_meta mem_cnt_buf text_sb top_hdr top_inc_spans top_meta))
         (if (gt (len rerr) 0) (then (ret rerr)))
         (set ii (add ii 1)))
 
@@ -1031,7 +1033,7 @@
                  (or recursive (call is_direct_child listing pos e dir_len)))
           (then
             (let sp (call copy_slice listing pos (sub e pos)))
-            (let merr (call load_one_member sp mem_meta mem_cnt_buf text_sb))
+            (let merr (call load_one_member root_prefix sp mem_meta mem_cnt_buf text_sb))
             (if (gt (len merr) 0) (then (ret merr)))))
         (if (lt e llen)
           (then (set pos (add e 1)))
@@ -1132,11 +1134,11 @@
           (else (set cur exp_e))))
       (ret false)))
 
-  ; Resolves a Plate inside the capability-confined filesystem root.
-  (fn resolve_plate
-    (params (ref plate_name bytes))
+  ; Resolves a Plate inside the optional VFS mount prefix `root_prefix` (`""` or e.g. `"r0"`).
+  (fn resolve_plate_at
+    (params (ref root_prefix bytes) (ref plate_name bytes))
     (eff alloc fs)
-    (req (le (len plate_name) 256))
+    (req (and (le (len root_prefix) 64) (le (len plate_name) 256)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -1170,7 +1172,7 @@
         (store top_meta ti 0)
         (set ti (add ti 1)))
 
-      (let lerr (call load_plate_rec plate_name 1 0 visit_spans visit_sb mem_meta mem_cnt_buf text_sb top_hdr top_inc_spans top_meta))
+      (let lerr (call load_plate_rec root_prefix plate_name 1 0 visit_spans visit_sb mem_meta mem_cnt_buf text_sb top_hdr top_inc_spans top_meta))
       (if (gt (len lerr) 0) (then (ret lerr)))
 
       (let raw_cnt (load mem_cnt_buf 0))
@@ -1244,7 +1246,8 @@
           (set ep_mod_n (load mem_meta (add fmb 1)))
           (set ep_fn_b ep_fn_raw))
         (else
-          (let main_rel (select (eq is_root 1) "main.trn.md" (call join2 plate_name "main.trn.md")))
+          (let base_dir (select (eq is_root 1) root_prefix (call join2 root_prefix plate_name)))
+          (let main_rel (call join2 base_dir "main.trn.md"))
           (let_mut ei 0)
           (while
             (inv (and (ge ei 0) (le ei mem_count)))
@@ -1336,4 +1339,14 @@
       (let res (call std/alloc/str_buf::str_buf_finish out))
       (if (lt (len res) 1) (then (ret (alloc_bytes 1))))
       (ret res)))
+
+  ; Resolves a Plate inside the capability-confined filesystem root.
+  (fn resolve_plate
+    (params (ref plate_name bytes))
+    (eff alloc fs)
+    (req (le (len plate_name) 256))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call resolve_plate_at "" plate_name))))
 )

@@ -34,12 +34,15 @@
 ;     out[6 + d * 3 + 2] = detail
 (module compiler/ir_checker
   (const OUT_WORDS i64 198)
-  (const ST_WORDS i64 14848)
-  (const CONSTS_BASE i64 8192)
+  (const ST_WORDS i64 23344)
+  (const MAX_FNS i64 1024)
+  (const PARAMS_BASE i64 8496)
+  (const MAX_PARAMS i64 4096)
+  (const CONSTS_BASE i64 16688)
   (const MAX_CONSTS i64 512)
-  (const ENV_BASE i64 9728)
-  (const ENV_MODE_BASE i64 9731)
-  (const ENV_MV_BASE i64 9732)
+  (const ENV_BASE i64 18224)
+  (const ENV_MODE_BASE i64 18227)
+  (const ENV_MV_BASE i64 18228)
   (const MAX_ENV i64 1024)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
@@ -443,7 +446,7 @@
     (body
       (let_mut n (load st 0))
       (if (lt n 0) (then (set n 0)))
-      (if (gt n 256) (then (set n 256)))
+      (if (gt n MAX_FNS) (then (set n MAX_FNS)))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
@@ -691,7 +694,7 @@
       (let clen (band cspan MASK_U32))
       (let ch (call hash_slice src (shr_u cspan 32) clen))
       (let fidx (call lookup_fn st ch clen))
-      (if (or (lt fidx 0) (ge fidx 256))
+      (if (or (lt fidx 0) (ge fidx MAX_FNS))
         (then
           (let _d (call record_diag out 14 meta 0))
           (ret 0)))
@@ -700,9 +703,9 @@
       (let_mut np (load st (add fb 3)))
       (let ceff (load st (add fb 4)))
       (let cret (load st (add fb 5)))
-      (if (or (lt fp 0) (gt fp 1024)) (then (set fp 0)))
+      (if (or (lt fp 0) (gt fp MAX_PARAMS)) (then (set fp 0)))
       (if (lt np 0) (then (set np 0)))
-      (if (gt (add fp np) 1024) (then (set np (sub 1024 fp))))
+      (if (gt (add fp np) MAX_PARAMS) (then (set np (sub MAX_PARAMS fp))))
       ; Check callee effect subset (or pure-contract exclusion)
       (if (ne ceff 0)
         (then
@@ -728,7 +731,7 @@
         (let atid (call check_expr src ast node_count st out arg))
         (if (lt ai np)
           (then
-            (let pb (add 3888 (mul (add fp ai) 2)))
+            (let pb (add PARAMS_BASE (mul (add fp ai) 2)))
             (let pmode (load st pb))
             (let ptid (load st (add pb 1)))
             (if (and (gt atid 0) (gt ptid 0) (ne atid ptid))
@@ -2052,9 +2055,9 @@
                                         (if (or (eq ptid 0) (ge tnext 0)) (then (set bad_p 1)))))))))
                             (if (ne bad_p 0) (then (let _dp (call record_diag out 4 pm fidx))))
                             (let ptot (load st 8))
-                            (if (and (ge ptot 0) (lt ptot 1024))
+                            (if (and (ge ptot 0) (lt ptot MAX_PARAMS))
                               (then
-                                (let pb (add 3888 (mul ptot 2)))
+                                (let pb (add PARAMS_BASE (mul ptot 2)))
                                 (store st pb (select (ge pmode 0) pmode 0))
                                 (store st (add pb 1) ptid)
                                 (store st 8 (add ptot 1))
@@ -2102,7 +2105,7 @@
                   (set cg (add cg 1)))
                 (if (eq has_ret 0) (then (let _dr2 (call record_diag out 6 fm fidx))))
                 (if (eq has_body 0) (then (let _db2 (call record_diag out 7 fm fidx))))
-                (if (and (ge fidx 0) (lt fidx 256))
+                (if (and (ge fidx 0) (lt fidx MAX_FNS))
                   (then
                     (let fb (add 2352 (mul fidx 6)))
                     (store st fb fh)
@@ -2147,7 +2150,7 @@
             (let arg (load ast (add 7 (mul ic 4))))
             (let klen (band kspan MASK_U32))
             (let kh (call hash_slice src (shr_u kspan 32) klen))
-            (if (and (eq klen 2) (eq kh 92356813) (ge arg 0) (lt arg node_count) (lt fidx 256))
+            (if (and (eq klen 2) (eq kh 92356813) (ge arg 0) (lt arg node_count) (lt fidx MAX_FNS))
               (then
                 (let fb (add 2352 (mul fidx 6)))
                 (store st 7 0)

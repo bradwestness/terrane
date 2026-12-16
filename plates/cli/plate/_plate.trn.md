@@ -8,6 +8,6 @@ BLAKE3 Merkle root engine (`terrane-plate-v1`).
 - Only: `alloc, fs`
 
 ## Limits
-- Wasm size: <= 96 KB
+- Wasm size: <= 192 KB
 - Memory: <= 4 MB
 - Fuel: <= 5,000,000

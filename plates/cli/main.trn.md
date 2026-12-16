@@ -113,3 +113,10 @@ Resolves a Plate directory (or matching root `_plate.trn.md`), recursively loads
 
 - Given `len(plate_name) <= 256`
 - Returns `len(result) >= 1`
+
+### `link_module(req_tlv: bytes) -> bytes`
+
+Links a consumer module against its declared direct and transitive `## Dependencies` plates via `cli/plate/linker`, enforcing BLAKE3 Merkle hash pins, visibility, capability attenuation, contract/invariant overlay, and call-graph tree-shaking.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`

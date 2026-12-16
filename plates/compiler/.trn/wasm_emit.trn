@@ -7,7 +7,7 @@
 ;   - Section 1 (Type): host import signatures + module function signatures
 ;   - Section 2 (Import): least-privilege `env.io.write_i64` / `env.io.write_bytes` / `env.clock.now` / `env.rng.next_i64`
 ;   - Section 3 (Function): function type index table
-;   - Section 5 (Memory) & Section 6 (Global): growable linear memory (16..1024 pages) + `__terrane_heap_ptr`
+;   - Section 5 (Memory) & Section 6 (Global): growable linear memory (16..4096 pages) + `__terrane_heap_ptr`
 ;   - Section 7 (Export): all module functions (+ `memory` & `__terrane_heap_ptr` when memory used)
 ;   - Section 10 (Code): locals + full Terrane IR expression/statement/control-flow/struct/bulk-memory lowering
 ;   - Section 11 (Data): static UTF-8 string literals at linear memory offset 16
@@ -3671,7 +3671,7 @@
           (let_mut mpos (call write_u8 mem_sec 0 1))
           (set mpos (call write_u8 mem_sec mpos 1))
           (set mpos (call write_uleb mem_sec mpos 16))
-          (set mpos (call write_uleb mem_sec mpos 1024))
+          (set mpos (call write_uleb mem_sec mpos 4096))
           (set wpos (call write_section work wpos 5 mem_sec mpos))
 
           (let glb_sec (alloc_bytes 16))

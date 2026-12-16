@@ -1,22 +1,21 @@
-//! Capability-attenuated cross-plate linker & call-graph tree-shaker.
+//! Capability-attenuated cross-plate linker & call-graph tree-shaker,
+//! backed by Terrane's self-hosted `plates/cli/.trn/bootstrap/cli.wasm` (`cli/plate/linker`).
 //!
 //! Resolves `## Dependencies` plates (including transitive plate dependencies), verifies BLAKE3
-//! Merkle hash pins on every direct and transitive edge, enforces monotonic per-call-edge
-//! capability attenuation (`allow: ...`), blocks phantom direct calls to undeclared transitive
-//! plates, overlays imported `.trn.md` contracts, and merges **only** transitively reachable
-//! dependency functions & structs into a single linked `Module`.
+//! Merkle hash pins on every direct and transitive edge, enforces visibility and monotonic
+//! per-call-edge capability attenuation (`allow: ...`), blocks phantom direct calls to undeclared
+//! transitive plates, overlays imported `.trn.md` contracts & `## Invariants`, and merges **only**
+//! transitively reachable dependency functions, structs, and enums into a single linked `Module`.
 
-use crate::ir::{Effect, EnumDef, Function, Module, StructDef, format_module};
-use crate::spec::ast::{DepSpec, Spec};
-use crate::spec::plate::{PlateMember, PlateSummary, ResolvedPlate, discover_plate};
+use crate::ir::{Module, format_module};
+use crate::spec::ast::Spec;
+use crate::spec::plate::PlateSummary;
 use crate::spec::policy::{effects_to_mask, mask_to_effects};
 use crate::spec::verify::VerifyFailure;
-use crate::spec::verify_contracts::expand_spec_invariants;
-use crate::wasm::{
-    check_module_caps_self_hosted, collect_module_callees_self_hosted, parse_module,
-    rewrite_dep_module_self_hosted,
-};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use crate::wasm::tlv::{TlvReader, TlvWriter};
+use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, parse_module, run_wasm_with_bytes};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::PathBuf;
 
 /// Output of linking a consumer module against its declared plate dependencies.
@@ -32,41 +31,9 @@ pub struct LinkedProgram {
     pub resolved_plates: Vec<PlateSummary>,
 }
 
-struct PlateCatalog {
-    plates: BTreeMap<String, ResolvedPlate>,
-    direct_members: BTreeMap<String, (String, Option<BTreeSet<Effect>>)>,
-}
-
-impl PlateCatalog {
-    fn resolve_callee(
-        &self,
-        caller_plate: &str,
-        caller_member: &PlateMember,
-        caller_allow: Option<&BTreeSet<Effect>>,
-        target_ns: &str,
-    ) -> Option<(String, Option<BTreeSet<Effect>>)> {
-        // Check explicit `## Dependencies` on the caller module first so its declared
-        // `allow:` attenuation narrows even when both modules live inside a parent meta-plate.
-        for sub_dep in &caller_member.spec.deps {
-            if let Some(plate) = self.plates.get(&sub_dep.plate)
-                && plate.members.contains_key(target_ns)
-            {
-                let eff_allow = intersect_allow(caller_allow, sub_dep.allow.as_ref());
-                return Some((sub_dep.plate.clone(), eff_allow));
-            }
-        }
-        // Otherwise allow sibling calls within the same resolved plate under the caller's ceiling.
-        if let Some(plate) = self.plates.get(caller_plate)
-            && plate.members.contains_key(target_ns)
-        {
-            return Some((caller_plate.to_owned(), caller_allow.cloned()));
-        }
-        None
-    }
-}
-
 /// Resolves all plates declared in `spec.deps`, enforces BLAKE3 pins & capability attenuation,
-/// and tree-shakes reachable dependency functions & structs into `module`.
+/// and tree-shakes reachable dependency functions & structs into `module` via self-hosted
+/// `cli.wasm::link_module`.
 pub fn resolve_and_link(
     spec: &Spec,
     module: &Module,
@@ -83,389 +50,149 @@ pub fn resolve_and_link(
         });
     }
 
-    let loaded = load_and_verify_plates(&spec.deps, search_roots)?;
-    let resolved_plates = loaded.iter().map(|(_, p)| p.summary()).collect();
-    let catalog = build_plate_catalog(loaded, search_roots)?;
-    let shaken = tree_shake_dependencies(module, &catalog)?;
+    let (fs_host_root, fs_host_mounts, root_count) = prepare_search_mounts(search_roots);
+    let mod_src = format_module(module);
+    let mut w = TlvWriter::with_capacity(mod_src.len() + 256);
+    w.push_u32(root_count);
+    w.push_u32_str(&mod_src);
+    w.push_u32(spec.deps.len());
+    for dep in &spec.deps {
+        w.push_u32_str(&dep.plate);
+        w.push_u32_str(dep.hash.as_deref().unwrap_or(""));
+        let allow_mask = dep
+            .allow
+            .as_ref()
+            .map_or(-1i64, |set| i64::from(effects_to_mask(set)));
+        w.push_i64(allow_mask);
+    }
 
-    let mut combined_structs = module.structs.clone();
-    combined_structs.extend(shaken.structs);
-    let mut combined_enums = module.enums.clone();
-    combined_enums.extend(shaken.enums);
-    let mut combined_fns = module.functions.clone();
-    combined_fns.extend(shaken.functions);
+    let cfg = RunConfig {
+        fuel_limit: 10_000_000_000,
+        fs_host_root,
+        fs_host_mounts,
+        fs_read_only: true,
+        fs_max_file_bytes: 4 * 1024 * 1024,
+        ..RunConfig::default()
+    };
+    let run = run_wasm_with_bytes(
+        BOOTSTRAP_CLI_WASM,
+        "link_module",
+        &w.into_vec(),
+        &[],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .map_err(|e| {
+        vec![dep_fail(format!(
+            "self-hosted cli.wasm::link_module failed: {e}"
+        ))]
+    })?;
+
+    let raw = run.output_bytes.ok_or_else(|| {
+        vec![dep_fail(
+            "cli.wasm::link_module returned no bytes".to_owned(),
+        )]
+    })?;
+    decode_link_response(&raw, local_functions)
+}
+
+fn prepare_search_mounts(
+    search_roots: &[PathBuf],
+) -> (Option<PathBuf>, BTreeMap<String, PathBuf>, usize) {
+    let mut unique: Vec<PathBuf> = Vec::new();
+    for root in search_roots {
+        let Ok(canon) = fs::canonicalize(root) else {
+            continue;
+        };
+        if !unique.contains(&canon) {
+            unique.push(canon);
+        }
+    }
+    match unique.as_slice() {
+        [] => (None, BTreeMap::new(), 0),
+        [single] => (Some(single.clone()), BTreeMap::new(), 0),
+        many => {
+            let mut mounts = BTreeMap::new();
+            for (idx, dir) in many.iter().enumerate() {
+                mounts.insert(format!("r{idx}"), dir.clone());
+            }
+            (None, mounts, many.len())
+        }
+    }
+}
+
+fn decode_link_response(
+    raw: &[u8],
+    local_functions: BTreeSet<String>,
+) -> Result<LinkedProgram, Vec<VerifyFailure>> {
+    let mut r = TlvReader::new(raw, "cli.wasm::link_module");
+    let status = r.read_u8().map_err(|e| vec![dep_fail(e.to_string())])?;
+    if status != 0 {
+        let err_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
+        let mut errs = Vec::with_capacity(err_cnt);
+        for _ in 0..err_cnt {
+            let msg = r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?;
+            errs.push(dep_fail(msg));
+        }
+        return Err(errs);
+    }
+
+    let linked_src = r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?;
+    let module = parse_module(&linked_src)
+        .map_err(|e| vec![dep_fail(format!("failed to parse linked module: {e}"))])?;
+
+    let imp_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
+    let mut imported_functions = Vec::with_capacity(imp_cnt);
+    for _ in 0..imp_cnt {
+        imported_functions.push(r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?);
+    }
+
+    let plate_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
+    let mut resolved_plates = Vec::with_capacity(plate_cnt);
+    for _ in 0..plate_cnt {
+        let name = r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?;
+        let merkle_hash = r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?;
+        let has_allowlist = r.read_u8().map_err(|e| vec![dep_fail(e.to_string())])? != 0;
+        let allow_raw = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
+        let allow_mask = u16::try_from(allow_raw & 0xFFFF).unwrap_or(0);
+        let allowed_effects = has_allowlist.then(|| {
+            mask_to_effects(allow_mask)
+                .into_iter()
+                .map(|e| e.to_string())
+                .collect()
+        });
+        let has_ep = r.read_u8().map_err(|e| vec![dep_fail(e.to_string())])? != 0;
+        let entrypoint = if has_ep {
+            Some(r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?)
+        } else {
+            None
+        };
+        let inc_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
+        let mut includes = Vec::with_capacity(inc_cnt);
+        for _ in 0..inc_cnt {
+            includes.push(r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?);
+        }
+        let mem_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
+        let mut members = Vec::with_capacity(mem_cnt);
+        for _ in 0..mem_cnt {
+            members.push(r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?);
+        }
+        resolved_plates.push(PlateSummary {
+            name,
+            merkle_hash,
+            includes,
+            entrypoint,
+            members,
+            allowed_effects,
+        });
+    }
 
     Ok(LinkedProgram {
-        module: Module {
-            name: module.name.clone(),
-            structs: combined_structs,
-            enums: combined_enums,
-            consts: module.consts.clone(),
-            functions: combined_fns,
-        },
+        module,
         local_functions,
-        imported_functions: shaken.names,
+        imported_functions,
         resolved_plates,
     })
-}
-
-fn verify_plate_hash(dep: &DepSpec, plate: &ResolvedPlate, failures: &mut Vec<VerifyFailure>) {
-    if let Some(ref pin) = dep.hash
-        && !plate.merkle_hash.starts_with(pin.as_str())
-    {
-        failures.push(dep_fail(format!(
-            "plate '{}' BLAKE3 Merkle hash mismatch: expected prefix '{}', got '{}'",
-            dep.plate, pin, plate.merkle_hash
-        )));
-    }
-}
-
-fn load_and_verify_plates(
-    deps: &[DepSpec],
-    search_roots: &[PathBuf],
-) -> Result<Vec<(DepSpec, ResolvedPlate)>, Vec<VerifyFailure>> {
-    let mut failures = Vec::new();
-    let mut loaded = Vec::with_capacity(deps.len());
-    for dep in deps {
-        match discover_plate(&dep.plate, search_roots) {
-            Ok(plate) => {
-                verify_plate_hash(dep, &plate, &mut failures);
-                loaded.push((dep.clone(), plate));
-            }
-            Err(e) => failures.push(dep_fail(e)),
-        }
-    }
-    if failures.is_empty() {
-        Ok(loaded)
-    } else {
-        Err(failures)
-    }
-}
-
-fn intersect_allow(
-    parent: Option<&BTreeSet<Effect>>,
-    child: Option<&BTreeSet<Effect>>,
-) -> Option<BTreeSet<Effect>> {
-    match (parent, child) {
-        (Some(p), Some(c)) => Some(p.intersection(c).copied().collect()),
-        (Some(p), None) => Some(p.clone()),
-        (None, Some(c)) => Some(c.clone()),
-        (None, None) => None,
-    }
-}
-
-fn build_plate_catalog(
-    loaded: Vec<(DepSpec, ResolvedPlate)>,
-    search_roots: &[PathBuf],
-) -> Result<PlateCatalog, Vec<VerifyFailure>> {
-    let mut plates: BTreeMap<String, ResolvedPlate> = BTreeMap::new();
-    let mut direct_members: BTreeMap<String, (String, Option<BTreeSet<Effect>>)> = BTreeMap::new();
-    let mut pending: VecDeque<DepSpec> = VecDeque::new();
-    let mut failures = Vec::new();
-
-    for (dep, plate) in loaded {
-        for (ns, member) in &plate.members {
-            for sub_dep in &member.spec.deps {
-                pending.push_back(sub_dep.clone());
-            }
-            direct_members
-                .entry(ns.clone())
-                .and_modify(|(_, existing_allow)| {
-                    *existing_allow = intersect_allow(existing_allow.as_ref(), dep.allow.as_ref());
-                })
-                .or_insert_with(|| (dep.plate.clone(), dep.allow.clone()));
-        }
-        plates.insert(dep.plate, plate);
-    }
-
-    while let Some(sub_dep) = pending.pop_front() {
-        if let Some(existing) = plates.get(&sub_dep.plate) {
-            verify_plate_hash(&sub_dep, existing, &mut failures);
-            continue;
-        }
-        match discover_plate(&sub_dep.plate, search_roots) {
-            Ok(plate) => {
-                verify_plate_hash(&sub_dep, &plate, &mut failures);
-                for member in plate.members.values() {
-                    for next_dep in &member.spec.deps {
-                        pending.push_back(next_dep.clone());
-                    }
-                }
-                plates.insert(sub_dep.plate, plate);
-            }
-            Err(e) => failures.push(dep_fail(e)),
-        }
-    }
-
-    if failures.is_empty() {
-        Ok(PlateCatalog {
-            plates,
-            direct_members,
-        })
-    } else {
-        Err(failures)
-    }
-}
-
-struct TreeShaken {
-    structs: Vec<StructDef>,
-    enums: Vec<EnumDef>,
-    functions: Vec<Function>,
-    names: Vec<String>,
-}
-
-struct CallEdge {
-    qname: String,
-    plate_name: String,
-    allow: Option<BTreeSet<Effect>>,
-    cross_module: bool,
-}
-
-struct RewrittenMember {
-    module: Module,
-    callees_by_fn: BTreeMap<String, Vec<String>>,
-}
-
-fn rewrite_and_prepare_member(ns: &str, member: &PlateMember) -> Result<RewrittenMember, String> {
-    let rewritten_src = rewrite_dep_module_self_hosted(&format_module(&member.module), ns)
-        .map_err(|e| format!("self-hosted plate_linker.wasm IR rewrite failed for '{ns}': {e}"))?;
-    let mut rewritten_mod = parse_module(&rewritten_src)
-        .map_err(|e| format!("failed to parse rewritten dependency module '{ns}': {e}"))?;
-    for func in &mut rewritten_mod.functions {
-        let raw_name = func.name.clone();
-        overlay_dep_spec_contracts(member, &raw_name, func);
-        func.set_name(format!("{ns}::{raw_name}"));
-    }
-    let pairs = collect_module_callees_self_hosted(&format_module(&rewritten_mod))
-        .map_err(|e| format!("self-hosted plate_linker.wasm callee collection failed: {e}"))?;
-    let mut callees_by_fn: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (caller, callee) in pairs {
-        callees_by_fn.entry(caller).or_default().push(callee);
-    }
-    Ok(RewrittenMember {
-        module: rewritten_mod,
-        callees_by_fn,
-    })
-}
-
-#[derive(Default)]
-struct ShakeState {
-    queue: VecDeque<CallEdge>,
-    rewritten: BTreeMap<(String, String), RewrittenMember>,
-    structs: BTreeMap<String, StructDef>,
-    enums: BTreeMap<String, EnumDef>,
-    failures: Vec<VerifyFailure>,
-}
-
-impl ShakeState {
-    fn enqueue_roots(&mut self, module: &Module, catalog: &PlateCatalog) {
-        let pairs = match collect_module_callees_self_hosted(&format_module(module)) {
-            Ok(p) => p,
-            Err(e) => {
-                self.failures.push(dep_fail(format!(
-                    "self-hosted plate_linker.wasm callee collection failed: {e}"
-                )));
-                return;
-            }
-        };
-        for (_, callee) in pairs {
-            let Some((ns, _)) = callee.rsplit_once("::") else {
-                continue;
-            };
-            let Some((plate_name, allow)) = catalog.direct_members.get(ns) else {
-                self.failures.push(dep_fail(format!(
-                    "unresolved qualified call '{callee}': module '{ns}' is not provided by any declared dependency plate"
-                )));
-                continue;
-            };
-            self.queue.push_back(CallEdge {
-                qname: callee,
-                plate_name: plate_name.clone(),
-                allow: allow.clone(),
-                cross_module: true,
-            });
-        }
-    }
-    fn get_or_rewrite(
-        &mut self,
-        plate: &str,
-        ns: &str,
-        member: &PlateMember,
-    ) -> Option<&RewrittenMember> {
-        let key = (plate.to_owned(), ns.to_owned());
-        if !self.rewritten.contains_key(&key) {
-            match rewrite_and_prepare_member(ns, member) {
-                Ok(rw) => {
-                    for st in &rw.module.structs {
-                        self.structs
-                            .entry(st.name.clone())
-                            .or_insert_with(|| st.clone());
-                    }
-                    for en in &rw.module.enums {
-                        self.enums
-                            .entry(en.name.clone())
-                            .or_insert_with(|| en.clone());
-                    }
-                    self.rewritten.insert(key.clone(), rw);
-                }
-                Err(msg) => {
-                    self.failures.push(dep_fail(msg));
-                    return None;
-                }
-            }
-        }
-        self.rewritten.get(&key)
-    }
-
-    fn enqueue_callees(
-        &mut self,
-        edge: &CallEdge,
-        ns: &str,
-        member: &PlateMember,
-        callees: &[String],
-        catalog: &PlateCatalog,
-    ) {
-        for callee in callees {
-            let Some((callee_ns, _)) = callee.rsplit_once("::") else {
-                continue;
-            };
-            if let Some((target_plate, target_allow)) =
-                catalog.resolve_callee(&edge.plate_name, member, edge.allow.as_ref(), callee_ns)
-            {
-                self.queue.push_back(CallEdge {
-                    qname: callee.clone(),
-                    plate_name: target_plate,
-                    allow: target_allow,
-                    cross_module: callee_ns != ns,
-                });
-            } else {
-                self.failures.push(dep_fail(format!(
-                    "unresolved transitive call '{callee}' from '{}': module '{callee_ns}' is not declared in '{ns}' dependencies",
-                    edge.qname
-                )));
-            }
-        }
-    }
-}
-
-fn tree_shake_dependencies(
-    module: &Module,
-    catalog: &PlateCatalog,
-) -> Result<TreeShaken, Vec<VerifyFailure>> {
-    let mut state = ShakeState::default();
-    let mut visited_edges: BTreeSet<(String, Option<BTreeSet<Effect>>)> = BTreeSet::new();
-    let mut emitted: BTreeSet<String> = BTreeSet::new();
-    let mut imported_fns = Vec::new();
-    let mut imported_names = Vec::new();
-
-    state.enqueue_roots(module, catalog);
-
-    while let Some(edge) = state.queue.pop_front() {
-        let Some((ns, fname)) = edge.qname.rsplit_once("::") else {
-            continue;
-        };
-        let Some(member) = catalog
-            .plates
-            .get(&edge.plate_name)
-            .and_then(|p| p.members.get(ns))
-        else {
-            state.failures.push(dep_fail(format!(
-                "unresolved qualified call '{}': module '{ns}' not found in plate '{}'",
-                edge.qname, edge.plate_name
-            )));
-            continue;
-        };
-        let Some(raw_fn) = member.module.functions.iter().find(|f| f.name == fname) else {
-            state.failures.push(dep_fail(format!(
-                "function '{fname}' not found in dependency module '{ns}' (plate '{}')",
-                edge.plate_name
-            )));
-            continue;
-        };
-        if edge.cross_module && !member.spec.exports.iter().any(|e| e.name == fname) {
-            state.failures.push(dep_fail(format!(
-                "visibility violation: function '{fname}' in module '{ns}' (plate '{}') is private (not exported in '{ns}.trn.md')",
-                edge.plate_name
-            )));
-            continue;
-        }
-        if !visited_edges.insert((edge.qname.clone(), edge.allow.clone())) {
-            continue;
-        }
-
-        check_attenuation(
-            &edge.qname,
-            raw_fn,
-            &edge.plate_name,
-            edge.allow.as_ref(),
-            &mut state.failures,
-        );
-        let Some(rw) = state.get_or_rewrite(&edge.plate_name, ns, member) else {
-            continue;
-        };
-        let Some(linked_fn) = rw
-            .module
-            .functions
-            .iter()
-            .find(|f| f.name == edge.qname)
-            .cloned()
-        else {
-            state.failures.push(dep_fail(format!(
-                "rewritten dependency module '{ns}' missing function '{}'",
-                edge.qname
-            )));
-            continue;
-        };
-        let callees = rw
-            .callees_by_fn
-            .get(&edge.qname)
-            .cloned()
-            .unwrap_or_default();
-        state.enqueue_callees(&edge, ns, member, &callees, catalog);
-
-        if emitted.insert(edge.qname.clone()) {
-            imported_names.push(edge.qname);
-            imported_fns.push(linked_fn);
-        }
-    }
-
-    if state.failures.is_empty() {
-        Ok(TreeShaken {
-            structs: state.structs.into_values().collect(),
-            enums: state.enums.into_values().collect(),
-            functions: imported_fns,
-            names: imported_names,
-        })
-    } else {
-        Err(state.failures)
-    }
-}
-
-fn check_attenuation(
-    qname: &str,
-    raw_fn: &Function,
-    plate_name: &str,
-    allow: Option<&BTreeSet<Effect>>,
-    failures: &mut Vec<VerifyFailure>,
-) {
-    if let Some(allowed) = allow {
-        let cap_flags = 1i64 | (i64::from(effects_to_mask(allowed)) << 1);
-        let fn_mask = effects_to_mask(&raw_fn.effects);
-        match check_module_caps_self_hosted(cap_flags, fn_mask) {
-            Ok(0) => {}
-            Ok(bad_mask) => {
-                for eff in mask_to_effects(bad_mask) {
-                    failures.push(dep_fail(format!(
-                        "capability attenuation violation: '{qname}' requires '{eff}', which is not permitted by dependency '{plate_name}' (allow: {})",
-                        format_effects(allowed)
-                    )));
-                }
-            }
-            Err(e) => failures.push(dep_fail(format!(
-                "self-hosted plate_linker.wasm cap check failed: {e}"
-            ))),
-        }
-    }
 }
 
 fn dep_fail(message: String) -> VerifyFailure {
@@ -473,26 +200,5 @@ fn dep_fail(message: String) -> VerifyFailure {
         stage: "dependencies".to_owned(),
         message,
         witness: None,
-    }
-}
-
-fn format_effects(set: &BTreeSet<Effect>) -> String {
-    if set.is_empty() {
-        "none".to_owned()
-    } else {
-        set.iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-}
-
-fn overlay_dep_spec_contracts(member: &PlateMember, fname: &str, func: &mut Function) {
-    let eff = expand_spec_invariants(&member.spec, &member.module);
-    let spec_ref = eff.as_deref().unwrap_or(&member.spec);
-    if let Some(exp) = spec_ref.exports.iter().find(|e| e.name == fname) {
-        let reqs = (!exp.requires.is_empty()).then_some(exp.requires.as_slice());
-        let ens = (!exp.ensures.is_empty()).then_some(exp.ensures.as_slice());
-        func.replace_contracts(reqs, ens);
     }
 }

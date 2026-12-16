@@ -4,12 +4,13 @@
 //! leading `/`, `\`, NUL, `.` / `..` traversal, and oversized paths), optional read-only mode,
 //! and per-file byte caps.
 
+pub(crate) use crate::wasm::guest_mem::{alloc_guest_bytes, read_guest_bytes};
 use crate::wasm::host_config::{RunConfig, RuntimeError};
 use crate::wasm::runtime::VirtualHost;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use wasmtime::{Caller, Linker, Val};
+use wasmtime::{Caller, Linker};
 
 /// Maximum allowed virtual path length in bytes.
 const MAX_PATH_BYTES: usize = 256;
@@ -20,6 +21,7 @@ const MAX_PATH_BYTES: usize = 256;
 pub(crate) struct FsHostState {
     pub(crate) files: BTreeMap<String, Vec<u8>>,
     pub(crate) host_root: Option<PathBuf>,
+    pub(crate) host_mounts: Vec<(String, PathBuf)>,
     pub(crate) read_only: bool,
     pub(crate) max_file_bytes: usize,
     pub(crate) reads: u64,
@@ -38,9 +40,19 @@ impl FsHostState {
             .fs_host_root
             .as_ref()
             .and_then(|p| fs::canonicalize(p).ok());
+        let mut host_mounts = Vec::new();
+        for (prefix, dir) in &cfg.fs_host_mounts {
+            if let Some(clean_prefix) = sanitize_vfs_path(prefix)
+                && !clean_prefix.contains('/')
+                && let Ok(canon) = fs::canonicalize(dir)
+            {
+                host_mounts.push((clean_prefix, canon));
+            }
+        }
         Self {
             files,
             host_root,
+            host_mounts,
             read_only: cfg.fs_read_only,
             max_file_bytes: cfg.fs_max_file_bytes,
             reads: 0,
@@ -48,17 +60,38 @@ impl FsHostState {
         }
     }
 
+    fn resolve_host_target<'a>(&'a self, clean: &'a str) -> Option<(&'a Path, &'a str)> {
+        if !self.host_mounts.is_empty() {
+            for (prefix, root) in &self.host_mounts {
+                if let Some(rest) = clean
+                    .strip_prefix(prefix.as_str())
+                    .and_then(|r| r.strip_prefix('/'))
+                {
+                    return Some((root.as_path(), rest));
+                }
+            }
+            return None;
+        }
+        self.host_root.as_deref().map(|root| (root, clean))
+    }
+
     fn exists(&self, clean: &str) -> bool {
-        if let Some(root) = &self.host_root {
-            return resolve_confined_host_path(root, clean, false).is_some_and(|p| p.is_file());
+        if !self.host_mounts.is_empty() || self.host_root.is_some() {
+            return self
+                .resolve_host_target(clean)
+                .and_then(|(root, rel)| resolve_confined_host_path(root, rel, false))
+                .is_some_and(|p| p.is_file());
         }
         self.files.contains_key(clean)
     }
 
     fn read_bytes(&mut self, clean: &str) -> Vec<u8> {
         self.reads += 1;
-        if let Some(root) = &self.host_root {
-            let Some(path) = resolve_confined_host_path(root, clean, false) else {
+        if !self.host_mounts.is_empty() || self.host_root.is_some() {
+            let Some((root, rel)) = self.resolve_host_target(clean) else {
+                return Vec::new();
+            };
+            let Some(path) = resolve_confined_host_path(root, rel, false) else {
                 return Vec::new();
             };
             let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -76,8 +109,11 @@ impl FsHostState {
         if self.read_only || data.len() > self.max_file_bytes {
             return false;
         }
-        if let Some(root) = &self.host_root {
-            let Some(path) = resolve_confined_host_path(root, &clean, true) else {
+        if !self.host_mounts.is_empty() || self.host_root.is_some() {
+            let Some((root, rel)) = self.resolve_host_target(&clean) else {
+                return false;
+            };
+            let Some(path) = resolve_confined_host_path(root, rel, true) else {
                 return false;
             };
             if let Some(parent) = path.parent()
@@ -106,8 +142,11 @@ impl FsHostState {
         if self.read_only {
             return false;
         }
-        if let Some(root) = &self.host_root {
-            let Some(path) = resolve_confined_host_path(root, clean, false) else {
+        if !self.host_mounts.is_empty() || self.host_root.is_some() {
+            let Some((root, rel)) = self.resolve_host_target(clean) else {
+                return false;
+            };
+            let Some(path) = resolve_confined_host_path(root, rel, false) else {
                 return false;
             };
             if fs::remove_file(&path).is_ok() {
@@ -135,7 +174,26 @@ impl FsHostState {
             Some(clean)
         };
         let mut paths = Vec::new();
-        if let Some(root) = &self.host_root {
+        if !self.host_mounts.is_empty() {
+            for (mprefix, root) in &self.host_mounts {
+                let start_dir = match clean_prefix.as_deref() {
+                    None => Some(root.clone()),
+                    Some(p) if p == mprefix => Some(root.clone()),
+                    Some(p) => p
+                        .strip_prefix(mprefix.as_str())
+                        .and_then(|r| r.strip_prefix('/'))
+                        .and_then(|rel| resolve_confined_host_path(root, rel, false)),
+                };
+                if let Some(dir) = start_dir {
+                    let mut sub = Vec::new();
+                    collect_confined_host_files(root, &dir, &mut sub);
+                    for rel in sub {
+                        paths.push(format!("{mprefix}/{rel}"));
+                    }
+                }
+            }
+            paths.sort();
+        } else if let Some(root) = &self.host_root {
             let start_dir = match &clean_prefix {
                 None => root.clone(),
                 Some(p) => match resolve_confined_host_path(root, p, false) {
@@ -349,83 +407,6 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
     Ok(())
 }
 
-pub(crate) fn read_guest_bytes(
-    caller: &mut Caller<'_, VirtualHost>,
-    handle: i64,
-    op_name: &str,
-) -> wasmtime::Result<Vec<u8>> {
-    let bits = u64::from_ne_bytes(handle.to_ne_bytes());
-    let ptr = usize::try_from(bits >> 32)
-        .map_err(|_| wasmtime::Error::msg(format!("{op_name} pointer out of bounds")))?;
-    let len = usize::try_from(bits & 0xFFFF_FFFF)
-        .map_err(|_| wasmtime::Error::msg(format!("{op_name} length out of bounds")))?;
-    let Some(wasmtime::Extern::Memory(mem)) = caller.get_export("memory") else {
-        return Err(wasmtime::Error::msg(format!(
-            "{op_name} called on module without exported linear memory"
-        )));
-    };
-    let end = ptr
-        .checked_add(len)
-        .ok_or_else(|| wasmtime::Error::msg(format!("{op_name} handle overflow")))?;
-    let slice = mem.data(&*caller).get(ptr..end).ok_or_else(|| {
-        wasmtime::Error::msg(format!(
-            "{op_name} handle ({ptr}..{end}) out of linear memory bounds"
-        ))
-    })?;
-    Ok(slice.to_vec())
-}
-
-pub(crate) fn alloc_guest_bytes(
-    caller: &mut Caller<'_, VirtualHost>,
-    data: &[u8],
-    op_name: &str,
-) -> wasmtime::Result<i64> {
-    let Some(wasmtime::Extern::Memory(mem)) = caller.get_export("memory") else {
-        return Err(wasmtime::Error::msg(format!(
-            "{op_name} requires exported linear memory"
-        )));
-    };
-    let Some(wasmtime::Extern::Global(heap_global)) = caller.get_export("__terrane_heap_ptr")
-    else {
-        return Err(wasmtime::Error::msg(format!(
-            "{op_name} requires exported '__terrane_heap_ptr'"
-        )));
-    };
-    let ptr_i32 = heap_global
-        .get(&mut *caller)
-        .i32()
-        .ok_or_else(|| wasmtime::Error::msg("'__terrane_heap_ptr' is not i32"))?;
-    let ptr = usize::try_from(ptr_i32)
-        .map_err(|_| wasmtime::Error::msg("negative '__terrane_heap_ptr'"))?;
-    let aligned_len = data.len().saturating_add(7) & !7usize;
-    let next_ptr = ptr
-        .checked_add(aligned_len)
-        .ok_or_else(|| wasmtime::Error::msg(format!("{op_name} arena pointer overflow")))?;
-    let cur_bytes = mem.data_size(&*caller);
-    if next_ptr > cur_bytes {
-        let extra_pages = u64::try_from((next_ptr - cur_bytes).div_ceil(65_536))
-            .map_err(|_| wasmtime::Error::msg(format!("{op_name} memory grow overflow")))?;
-        mem.grow(&mut *caller, extra_pages)
-            .map_err(|e| wasmtime::Error::msg(format!("{op_name} memory.grow failed: {e}")))?;
-    }
-    if !data.is_empty() {
-        mem.write(&mut *caller, ptr, data)
-            .map_err(|e| wasmtime::Error::msg(format!("{op_name} memory write failed: {e}")))?;
-    }
-    let next_i32 = i32::try_from(next_ptr)
-        .map_err(|_| wasmtime::Error::msg(format!("{op_name} arena exceeded 2 GiB")))?;
-    heap_global
-        .set(&mut *caller, Val::I32(next_i32))
-        .map_err(|e| wasmtime::Error::msg(format!("{op_name} heap update failed: {e}")))?;
-    let base_u64 = u64::try_from(ptr)
-        .map_err(|_| wasmtime::Error::msg(format!("{op_name} ptr exceeds u64")))?;
-    let len_u64 = u64::try_from(data.len())
-        .map_err(|_| wasmtime::Error::msg(format!("{op_name} len exceeds u64")))?;
-    Ok(i64::from_ne_bytes(
-        ((base_u64 << 32) | len_u64).to_ne_bytes(),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{FsHostState, sanitize_vfs_path};
@@ -473,6 +454,21 @@ mod tests {
             assert!(!st.write_bytes("escape_link".to_owned(), b"x".to_vec()));
             assert!(!st.delete("escape_link"));
         }
+
+        // Multi-root confined mounts (`r0`, `r1`) resolve strictly per prefix and reject unknown mounts
+        let mut mounts = std::collections::BTreeMap::new();
+        mounts.insert("r0".to_owned(), root.clone());
+        let mut mounted = FsHostState::new(&RunConfig {
+            fs_host_mounts: mounts,
+            fs_read_only: true,
+            ..RunConfig::default()
+        });
+        assert!(mounted.exists("r0/sub/hello.txt"));
+        assert_eq!(mounted.read_bytes("r0/sub/hello.txt"), b"terrane");
+        assert!(!mounted.exists("r1/sub/hello.txt"));
+        assert_eq!(mounted.list_files("r0"), b"r0/sub/hello.txt");
+        assert_eq!(mounted.list_files("r0/sub"), b"r0/sub/hello.txt");
+        assert!(!mounted.write_bytes("r0/ro.txt".to_owned(), b"no".to_vec()));
 
         // Read-only mode blocks write & delete
         let mut ro = FsHostState::new(&RunConfig {

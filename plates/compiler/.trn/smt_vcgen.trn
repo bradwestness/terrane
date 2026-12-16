@@ -3975,7 +3975,8 @@
       (if (gt out_cap 25165824) (then (set out_cap 25165824)))
       (let out_buf (alloc_bytes out_cap))
 
-      ; Verify every function in the module
+      ; Verify every local function in the module (skip already-verified linked dependency `ns::fn` bodies;
+      ; their signatures and `(req)`/`(ens)` contracts remain active in `fn_tbl` for modular call checking).
       (set fi 0)
       (while
         (inv (and (ge fi 0) (le fi fn_count)))
@@ -3984,7 +3985,20 @@
         (let first_cl (load fn_tbl (add (mul fi 4) 2)))
         (let fspan (load fn_spans fi))
         (let fmeta (load fn_metas fi))
-        (if (ge first_cl 0)
+        (let fs_off (shr_u fspan 32))
+        (let fs_len (band fspan MASK_U32))
+        (let_mut is_dep_fn 0)
+        (if (and (ge fs_off 0) (ge fs_len 0) (le (add fs_off fs_len) (len src)))
+          (then
+            (let_mut ci 0)
+            (while
+              (inv (and (ge ci 0) (le ci fs_len)))
+              (decreases (sub fs_len ci))
+              (lt ci fs_len)
+              (if (eq (load_u8 src (add fs_off ci)) 58)
+                (then (set is_dep_fn 1) (break)))
+              (set ci (add ci 1)))))
+        (if (and (ge first_cl 0) (eq is_dep_fn 0))
           (then
             (let _vf (call verify_single_fn src ast node_count fn_tbl fn_count st pool out_buf fspan first_cl fmeta))))
         (set fi (add fi 1)))
