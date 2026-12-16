@@ -1,12 +1,12 @@
 # cli/workspace
 
-Self-hosted Terrane workspace path resolution, CSV argument parsing, and human-readable CLI
-report formatting.
+Self-hosted Terrane workspace verification planner, path resolution, CSV argument parsing, and
+human-readable CLI report formatting.
 
 ## Permissions
-- Only: `alloc`
+- Only: `alloc, fs`
 
 ## Limits
-- Wasm size: <= 16 KB
-- Memory: <= 512 KB
-- Fuel: <= 200,000
+- Wasm size: <= 96 KB
+- Memory: <= 4 MB
+- Fuel: <= 5,000,000

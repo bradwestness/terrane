@@ -3438,12 +3438,12 @@
       (let fn_has_req (alloc (add fn_count 1)))
       (let loc_tbl (alloc LOC_TBL_WORDS))
 
-      ; Section scratch buffers (16 KB type/exp, 1 KB imp, 4 KB fn, 256 KB code, 32 KB single fn, dynamic final)
-      (let type_sec (alloc_bytes 16384))
+      ; Section scratch buffers (32 KB type/exp, 1 KB imp, 4 KB fn, 1 MB code, 32 KB single fn, dynamic final)
+      (let type_sec (alloc_bytes 32768))
       (let imp_sec (alloc_bytes 1024))
       (let func_sec (alloc_bytes 4096))
-      (let exp_sec (alloc_bytes 16384))
-      (let code_sec (alloc_bytes 262144))
+      (let exp_sec (alloc_bytes 32768))
+      (let code_sec (alloc_bytes 1048576))
       (let fn_buf (alloc_bytes 32768))
 
       ; Header counts for type, import, export sections (`func_sec` & `code_sec` written after Pass 1)
@@ -3460,7 +3460,7 @@
       (store imp_pos 2 0)
       (do (call emit_all_host_imports mod_info type_sec imp_sec imp_pos))
       (set tpos (load imp_pos 0))
-      (if (or (lt tpos 0) (gt tpos 16384)) (then (set tpos 0)))
+      (if (or (lt tpos 0) (gt tpos 32768)) (then (set tpos 0)))
       (set ipos (load imp_pos 1))
       (if (or (lt ipos 0) (gt ipos 1024)) (then (set ipos 0)))
       (let_mut tidx (load imp_pos 2))
@@ -3476,7 +3476,7 @@
           (ge p1g 0) (le p1g node_count)
           (ge fi 0) (le fi fn_count)
           (ge req_fn_count 0) (le req_fn_count fi)
-          (ge tpos 0) (le tpos 16384)))
+          (ge tpos 0) (le tpos 32768)))
         (decreases (sub node_count p1g))
         (and (ge cur_fn 0) (lt cur_fn node_count) (lt fi fn_count) (lt p1g node_count))
         (let ffc (load ast (add 6 (mul cur_fn 4))))
@@ -3590,7 +3590,7 @@
       (let_mut wrap_fidx (add imp_count fn_count))
       (let_mut ei 0)
       (while
-        (inv (and (ge ei 0) (le ei fn_count) (ge fpos 0) (le fpos 4096) (ge epos 0) (le epos 16384)))
+        (inv (and (ge ei 0) (le ei fn_count) (ge fpos 0) (le fpos 4096) (ge epos 0) (le epos 32768)))
         (decreases (sub fn_count ei))
         (lt ei fn_count)
         (let fn_tidx (load fn_tbl (add (mul ei 5) 2)))
@@ -3622,7 +3622,7 @@
       ; Pass 2 over defined functions: emit unguarded internal bodies into `code_sec`
       (let_mut ci 0)
       (while
-        (inv (and (ge ci 0) (le ci fn_count) (ge cpos 0) (le cpos 262144)))
+        (inv (and (ge ci 0) (le ci fn_count) (ge cpos 0) (le cpos 1048576)))
         (decreases (sub fn_count ci))
         (lt ci fn_count)
         (let first_cl (load fn_clauses ci))
@@ -3633,7 +3633,7 @@
       ; Pass 3 over `(req ...)` functions: emit runtime-guarded export wrapper bodies into `code_sec`
       (let_mut ri 0)
       (while
-        (inv (and (ge ri 0) (le ri fn_count) (ge cpos 0) (le cpos 262144)))
+        (inv (and (ge ri 0) (le ri fn_count) (ge cpos 0) (le cpos 1048576)))
         (decreases (sub fn_count ri))
         (lt ri fn_count)
         (if (ne (load fn_has_req ri) 0)

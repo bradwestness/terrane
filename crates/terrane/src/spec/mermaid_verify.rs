@@ -6,9 +6,10 @@
 
 use crate::ir::{EnumDef, Function, Module, Type};
 use crate::spec::ast::{Budget, SequenceScenario, Spec, StateMachineScenario, TopologyDiagram};
-use crate::spec::markdown_cases::{resolve_case_stdout, resolve_case_value};
 use crate::spec::policy::{effects_to_mask, pack_cap_flags};
-use crate::spec::scenarios::{ScenarioMetrics, check_budget_limits, typed_vals_match};
+use crate::spec::scenarios::{
+    ScenarioMetrics, TypedStepSpec, check_budget_limits, execute_typed_step,
+};
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::tlv::TlvWriter;
 use crate::wasm::{
@@ -333,90 +334,27 @@ pub(crate) fn verify_sequence_scenario(
     let seq_name = seq.label.as_deref().unwrap_or("unnamed");
     for (idx, step) in seq.steps.iter().enumerate() {
         let label = format!("sequence '{seq_name}' step {} ({})", idx + 1, step.callee);
-        let Some((resolved_args, expected_ret, expected_out)) =
-            resolve_step(step, &label, fixture_roots, failures)
-        else {
-            continue;
+        let spec = TypedStepSpec {
+            callee: &step.callee,
+            label: Some(&label),
+            args: &step.args,
+            expected_return: step.expected_return.as_ref(),
+            expected_stdout: step.expected_stdout.as_ref(),
         };
-        let res = match run_wasm_typed(wasm, module, &step.callee, &resolved_args, &cfg) {
-            Ok(r) => r,
-            Err(e) => {
-                push_err(failures, "scenario", format!("{label} trapped/failed: {e}"));
-                continue;
-            }
-        };
-        stats.record(res.fuel_consumed, res.arena_bytes_used);
-        let mut ok = true;
-        if let Some(exp_ret) = &expected_ret {
-            let ret_ty = module
-                .functions
-                .iter()
-                .find(|f| f.name == step.callee)
-                .map_or(&Type::I64, |f| &f.ret);
-            if !typed_vals_match(&res.return_val, exp_ret, ret_ty, module) {
-                let msg = format!("{label} returned {}, expected {exp_ret}", res.return_val);
-                push_err(failures, "scenario", msg);
-                ok = false;
-            }
-        }
-        if let Some(exp_stdout) = &expected_out
-            && res.stdout != *exp_stdout
-        {
-            let msg = format!(
-                "{label} stdout was {:?}, expected {exp_stdout:?}",
-                res.stdout
-            );
-            push_err(failures, "scenario", msg);
-            ok = false;
-        }
-        ok &= check_budget_limits(
-            &label,
-            res.fuel_consumed,
-            res.arena_bytes_used,
+        if execute_typed_step(
+            &spec,
+            module,
+            wasm,
+            &cfg,
             budget,
+            fixture_roots,
+            &mut stats,
             failures,
-        );
-        if ok {
+        ) {
             stats.passed += 1;
         }
     }
     stats
-}
-
-fn resolve_step(
-    step: &crate::spec::ast::SequenceStep,
-    label: &str,
-    roots: &[PathBuf],
-    failures: &mut Vec<VerifyFailure>,
-) -> Option<(Vec<TypedVal>, Option<TypedVal>, Option<String>)> {
-    let args = step
-        .args
-        .iter()
-        .map(|a| resolve_case_value(a, roots))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|m| push_err(failures, "scenario", format!("{label} fixture failed: {m}")))
-        .ok()?;
-    let ret = step
-        .expected_return
-        .as_ref()
-        .map(|cv| resolve_case_value(cv, roots))
-        .transpose()
-        .map_err(|m| {
-            push_err(
-                failures,
-                "scenario",
-                format!("{label} expected failed: {m}"),
-            );
-        })
-        .ok()?;
-    let out = step
-        .expected_stdout
-        .as_ref()
-        .map(|cv| resolve_case_stdout(cv, roots))
-        .transpose()
-        .map_err(|m| push_err(failures, "scenario", format!("{label} stdout failed: {m}")))
-        .ok()?;
-    Some((args, ret, out))
 }
 
 /// Verifies a closed-world Mermaid `flowchart` (`## Topology`) via `plate_linker.wasm::verify_topology_edges`.

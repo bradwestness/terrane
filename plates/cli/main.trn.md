@@ -7,7 +7,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `std` (allow: `alloc, io`)
 - `cli/argv` (allow: `alloc`)
 - `cli/mcp` (allow: `alloc`)
-- `cli/workspace` (allow: `alloc`)
+- `cli/workspace` (allow: `alloc, fs`)
 - `cli/doc` (allow: `alloc, fs`)
 - `cli/plate` (allow: `alloc, fs`)
 
@@ -119,4 +119,11 @@ Resolves a Plate directory (or matching root `_plate.trn.md`), recursively loads
 Links a consumer module against its declared direct and transitive `## Dependencies` plates via `cli/plate/linker`, enforcing BLAKE3 Merkle hash pins, visibility, capability attenuation, contract/invariant overlay, and call-graph tree-shaking.
 
 - Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
+
+### `plan_workspace(specs_label: bytes, src_label: bytes) -> bytes`
+
+Discovers `.trn.md` specs and `.trn` modules across confined `specs/` and `src/` mounts via `cli/workspace/planner`, validates and composes ancestor `_plate.trn.md` policy chains, and resolves spec-to-module bindings into a deterministic TLV plan.
+
+- Given `len(specs_label) <= 2048 and len(src_label) <= 2048`
 - Returns `len(result) >= 1`

@@ -66,7 +66,8 @@ pub use self_host_check::{
     format_source_snippet,
 };
 pub use self_host_contracts::{
-    overlay_spec_contracts_self_hosted, synthesize_extremal_corners_self_hosted,
+    expand_spec_invariants_self_hosted, overlay_spec_contracts_self_hosted,
+    synthesize_extremal_corners_self_hosted,
 };
 pub use self_host_emit::{SelfHostEmitOutput, emit_module_with_wasm};
 pub use self_host_link::{

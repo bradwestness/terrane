@@ -1,17 +1,19 @@
 //! Convention-over-configuration recursive directory verification for hierarchical Terrane spec
-//! trees and `.trn` modules.
+//! trees and `.trn` modules, backed by Terrane's self-hosted `cli.wasm::plan_workspace`
+//! (`cli/workspace/planner`).
 
-use crate::ir::Module;
-use crate::spec::ast::Spec;
+use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::parse_spec;
-use crate::spec::plate::{PLATE_FILENAME, TRN_DIR_NAME};
-use crate::spec::policy::apply_policy_ceiling;
+use crate::spec::policy::mask_to_effects;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
-use crate::wasm::parse_module;
+use crate::wasm::tlv::TlvReader;
+use crate::wasm::{
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, parse_module, run_wasm_with_bytes_slices,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Verification result for a single spec discovered during recursive directory verification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,8 +45,19 @@ pub struct DirectoryVerifyReport {
     pub results: Vec<SpecCheckEntry>,
 }
 
+struct PlannedSpec {
+    spec_rel: String,
+    spec_name: String,
+    module_rel: Option<String>,
+    applied_policies: Vec<String>,
+    failures: Vec<VerifyFailure>,
+    capabilities: CapabilityPolicy,
+    budget: Budget,
+}
+
 /// Recursively verifies all `.trn.md` files under `specs_dir` against matching
-/// `.trn` modules under `src_dir`, automatically applying ancestor `_plate.trn.md` ceilings.
+/// `.trn` modules under `src_dir`, automatically applying ancestor `_plate.trn.md` ceilings
+/// via self-hosted `cli.wasm::plan_workspace`.
 ///
 /// # Errors
 /// Returns an error if either directory cannot be read, if no spec files are found under
@@ -54,64 +67,131 @@ pub fn verify_directory(
     src_dir: &Path,
     cfg: &VerifyConfig,
 ) -> Result<DirectoryVerifyReport, String> {
-    let mut spec_files = Vec::new();
-    collect_files_matching(specs_dir, &mut spec_files, is_spec_file)?;
-    spec_files.sort();
-    if spec_files.is_empty() {
-        return Err(format!(
-            "no .trn.md files found under '{}'",
-            specs_dir.display()
-        ));
-    }
+    let _ = fs::read_dir(specs_dir)
+        .map_err(|e| format!("failed to read directory '{}': {e}", specs_dir.display()))?;
+    let _ = fs::read_dir(src_dir)
+        .map_err(|e| format!("failed to read directory '{}': {e}", src_dir.display()))?;
 
-    let mut trn_files = Vec::new();
-    collect_files_matching(src_dir, &mut trn_files, is_trn_file)?;
-    trn_files.sort();
-
-    let module_index = build_module_index(src_dir, &trn_files)?;
-    let (results, loaded_policies) =
-        verify_specs_parallel(specs_dir, &spec_files, &module_index, cfg)?;
-
+    let (policies_loaded, plan) = plan_workspace_self_hosted(specs_dir, src_dir)?;
+    let results = verify_planned_parallel(specs_dir, src_dir, &plan, cfg)?;
     let passed = results.iter().all(|r| r.report.passed);
+
     Ok(DirectoryVerifyReport {
         specs_dir: specs_dir.display().to_string(),
         src_dir: src_dir.display().to_string(),
         passed,
         specs_checked: results.len(),
-        policies_loaded: loaded_policies.len(),
+        policies_loaded,
         results,
     })
 }
 
-fn verify_specs_parallel(
+fn plan_workspace_self_hosted(
     specs_dir: &Path,
-    spec_files: &[PathBuf],
-    module_index: &ModuleIndex,
-    cfg: &VerifyConfig,
-) -> Result<(Vec<SpecCheckEntry>, BTreeSet<PathBuf>), String> {
-    type SpecSlot = Option<Result<(SpecCheckEntry, BTreeSet<PathBuf>), String>>;
-    if spec_files.len() <= 1 {
-        let mut loaded_policies = BTreeSet::new();
-        let mut results = Vec::with_capacity(spec_files.len());
-        for spec_path in spec_files {
-            results.push(verify_one_spec(
-                specs_dir,
-                spec_path,
-                module_index,
-                &mut loaded_policies,
-                cfg,
-            )?);
+    src_dir: &Path,
+) -> Result<(usize, Vec<PlannedSpec>), String> {
+    let specs_label = specs_dir.display().to_string();
+    let src_label = src_dir.display().to_string();
+    let mut mounts = BTreeMap::new();
+    mounts.insert("specs".to_owned(), specs_dir.to_path_buf());
+    mounts.insert("src".to_owned(), src_dir.to_path_buf());
+    let run_cfg = RunConfig {
+        fuel_limit: 2_000_000_000,
+        fs_host_mounts: mounts,
+        fs_read_only: true,
+        fs_max_file_bytes: 4 * 1024 * 1024,
+        ..RunConfig::default()
+    };
+    let raw = run_wasm_with_bytes_slices(
+        BOOTSTRAP_CLI_WASM,
+        "plan_workspace",
+        &[specs_label.as_bytes(), src_label.as_bytes()],
+        &[],
+        OutputKind::Bytes,
+        &run_cfg,
+    )
+    .map_err(|e| format!("self-hosted cli.wasm::plan_workspace failed: {e}"))?
+    .output_bytes
+    .ok_or_else(|| "cli.wasm::plan_workspace returned no bytes".to_owned())?;
+
+    decode_workspace_plan(&raw)
+}
+
+fn decode_workspace_plan(raw: &[u8]) -> Result<(usize, Vec<PlannedSpec>), String> {
+    let Some((&status, rest)) = raw.split_first() else {
+        return Err("cli.wasm::plan_workspace returned empty output".to_owned());
+    };
+    if status != 0 {
+        return Err(String::from_utf8_lossy(rest).into_owned());
+    }
+    let mut r = TlvReader::new(rest, "plan_workspace");
+    let map_e = |e| format!("cli.wasm::plan_workspace malformed TLV: {e}");
+    let policies_loaded = r.read_u32().map_err(map_e)?;
+    let count = r.read_u32().map_err(map_e)?;
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        let spec_rel = r.read_str().map_err(map_e)?;
+        let spec_name = r.read_str().map_err(map_e)?;
+        let has_mod = r.read_u8().map_err(map_e)? != 0;
+        let mod_str = r.read_str().map_err(map_e)?;
+        let applied_policies = r.read_str_list().map_err(map_e)?;
+        let fail_cnt = r.read_u32().map_err(map_e)?;
+        let mut failures = Vec::with_capacity(fail_cnt);
+        for _ in 0..fail_cnt {
+            failures.push(VerifyFailure {
+                stage: r.read_str().map_err(map_e)?,
+                message: r.read_str().map_err(map_e)?,
+                witness: None,
+            });
         }
-        return Ok((results, loaded_policies));
+        let eff_flags = u64::try_from(r.read_i64().map_err(map_e)?).unwrap_or(0);
+        let eff_wasm = r.read_i64().map_err(map_e)?;
+        let eff_arena = r.read_i64().map_err(map_e)?;
+        let eff_fuel = r.read_i64().map_err(map_e)?;
+        entries.push(PlannedSpec {
+            spec_rel,
+            spec_name,
+            module_rel: has_mod.then_some(mod_str),
+            applied_policies,
+            failures,
+            capabilities: CapabilityPolicy {
+                has_allowlist: (eff_flags & 1) != 0,
+                allow: mask_to_effects(u16::try_from((eff_flags >> 1) & 0xFFFF).unwrap_or(0)),
+                deny: mask_to_effects(u16::try_from((eff_flags >> 17) & 0xFFFF).unwrap_or(0)),
+            },
+            budget: Budget {
+                max_wasm_bytes: (eff_wasm >= 0).then(|| usize::try_from(eff_wasm).unwrap_or(0)),
+                max_arena_bytes: (eff_arena >= 0).then(|| u32::try_from(eff_arena).unwrap_or(0)),
+                max_fuel: (eff_fuel >= 0).then(|| u64::try_from(eff_fuel).unwrap_or(0)),
+                smt_mode: (((eff_flags >> 35) & 1) != 0)
+                    .then(|| SmtMode::from_bits(eff_flags >> 33)),
+            },
+        });
+    }
+    r.expect_eof().map_err(map_e)?;
+    Ok((policies_loaded, entries))
+}
+
+fn verify_planned_parallel(
+    specs_dir: &Path,
+    src_dir: &Path,
+    plan: &[PlannedSpec],
+    cfg: &VerifyConfig,
+) -> Result<Vec<SpecCheckEntry>, String> {
+    if plan.len() <= 1 {
+        return plan
+            .iter()
+            .map(|p| verify_one_planned(specs_dir, src_dir, p, cfg))
+            .collect();
     }
 
     let worker_count = std::thread::available_parallelism()
         .map_or(4, std::num::NonZeroUsize::get)
         .clamp(1, 8)
-        .min(spec_files.len());
+        .min(plan.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let slots: std::sync::Mutex<Vec<SpecSlot>> =
-        std::sync::Mutex::new((0..spec_files.len()).map(|_| None).collect());
+    let slots: std::sync::Mutex<Vec<Option<Result<SpecCheckEntry, String>>>> =
+        std::sync::Mutex::new((0..plan.len()).map(|_| None).collect());
 
     std::thread::scope(|scope| {
         for _ in 0..worker_count {
@@ -120,18 +200,10 @@ fn verify_specs_parallel(
             scope.spawn(move || {
                 loop {
                     let idx = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if idx >= spec_files.len() {
+                    if idx >= plan.len() {
                         break;
                     }
-                    let mut local_policies = BTreeSet::new();
-                    let res = verify_one_spec(
-                        specs_dir,
-                        &spec_files[idx],
-                        module_index,
-                        &mut local_policies,
-                        cfg,
-                    )
-                    .map(|entry| (entry, local_policies));
+                    let res = verify_one_planned(specs_dir, src_dir, &plan[idx], cfg);
                     let mut guard = slots_ref
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -144,102 +216,59 @@ fn verify_specs_parallel(
     let finished = slots
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut results = Vec::with_capacity(spec_files.len());
-    let mut loaded_policies = BTreeSet::new();
+    let mut results = Vec::with_capacity(plan.len());
     for slot in finished {
-        let (entry, pols) =
-            slot.ok_or_else(|| "parallel spec worker exited early".to_owned())??;
-        loaded_policies.extend(pols);
-        results.push(entry);
+        results.push(slot.ok_or_else(|| "parallel spec worker exited early".to_owned())??);
     }
-    Ok((results, loaded_policies))
+    Ok(results)
 }
 
-struct ModuleEntry {
-    path: PathBuf,
-    module: Module,
-}
-
-struct ModuleIndex {
-    by_module_name: BTreeMap<String, Vec<ModuleEntry>>,
-    by_rel_stem: BTreeMap<String, ModuleEntry>,
-}
-
-fn build_module_index(src_dir: &Path, trn_files: &[PathBuf]) -> Result<ModuleIndex, String> {
-    let mut by_module_name: BTreeMap<String, Vec<ModuleEntry>> = BTreeMap::new();
-    let mut by_rel_stem = BTreeMap::new();
-
-    for path in trn_files {
-        let src = fs::read_to_string(path)
-            .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
-        let module =
-            parse_module(&src).map_err(|e| format!("failed to parse '{}': {e}", path.display()))?;
-
-        if let Ok(rel) = path.strip_prefix(src_dir) {
-            let normalized: PathBuf = rel
-                .components()
-                .filter(|c| c.as_os_str() != TRN_DIR_NAME)
-                .collect();
-            if let Some(stem) = normalized
-                .with_extension("")
-                .to_str()
-                .map(|s| s.replace('\\', "/"))
-            {
-                by_rel_stem.insert(
-                    stem,
-                    ModuleEntry {
-                        path: path.clone(),
-                        module: module.clone(),
-                    },
-                );
-            }
-        }
-        by_module_name
-            .entry(module.name.clone())
-            .or_default()
-            .push(ModuleEntry {
-                path: path.clone(),
-                module,
-            });
-    }
-
-    Ok(ModuleIndex {
-        by_module_name,
-        by_rel_stem,
-    })
-}
-
-fn verify_one_spec(
+fn verify_one_planned(
     specs_dir: &Path,
-    spec_path: &Path,
-    module_index: &ModuleIndex,
-    loaded_policies: &mut BTreeSet<PathBuf>,
+    src_dir: &Path,
+    planned: &PlannedSpec,
     cfg: &VerifyConfig,
 ) -> Result<SpecCheckEntry, String> {
-    let spec_src = fs::read_to_string(spec_path)
-        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
-    let spec = parse_spec(&spec_src)
-        .map_err(|e| format!("failed to parse spec '{}': {e}", spec_path.display()))?;
+    let spec_path = specs_dir.join(&planned.spec_rel);
+    let applied_policies: Vec<String> = planned
+        .applied_policies
+        .iter()
+        .map(|rel| specs_dir.join(rel).display().to_string())
+        .collect();
 
-    let (effective_spec, mut policy_failures, applied_policies) =
-        apply_ancestor_policies(specs_dir, spec_path, &spec, loaded_policies)?;
-
-    let entry = match resolve_module_for_spec(specs_dir, spec_path, &spec, module_index) {
-        Ok(entry) => entry,
-        Err(reason) => {
-            policy_failures.push(VerifyFailure {
-                stage: "workspace".to_owned(),
-                message: reason,
-                witness: None,
-            });
-            return Ok(missing_module_entry(
-                spec_path,
-                &spec.name,
-                applied_policies,
-                policy_failures,
-            ));
-        }
+    let Some(mod_rel) = &planned.module_rel else {
+        return Ok(SpecCheckEntry {
+            spec_path: spec_path.display().to_string(),
+            module_path: None,
+            applied_policies,
+            report: VerifyReport {
+                spec: planned.spec_name.clone(),
+                module: "<missing>".to_owned(),
+                passed: false,
+                obligations_proved: 0,
+                obligations_total: 0,
+                scenarios_passed: 0,
+                extremal_probes_passed: 0,
+                wasm_bytes: None,
+                peak_fuel: 0,
+                peak_arena_bytes: 0,
+                failures: planned.failures.clone(),
+            },
+        });
     };
+
+    let spec_src = fs::read_to_string(&spec_path)
+        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
+    let mut effective_spec = parse_spec(&spec_src)
+        .map_err(|e| format!("failed to parse spec '{}': {e}", spec_path.display()))?;
+    effective_spec.capabilities = planned.capabilities.clone();
+    effective_spec.budget = planned.budget.clone();
+
+    let module_path = src_dir.join(mod_rel);
+    let mod_src = fs::read_to_string(&module_path)
+        .map_err(|e| format!("failed to read '{}': {e}", module_path.display()))?;
+    let module = parse_module(&mod_src)
+        .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
 
     let mut effective_cfg = cfg.clone();
     if !effective_spec.deps.is_empty() {
@@ -257,208 +286,18 @@ fn verify_one_spec(
         }
     }
 
-    let mut report = verify_module_against_spec(&effective_spec, &entry.module, &effective_cfg);
-    if !policy_failures.is_empty() {
-        policy_failures.extend(report.failures);
-        report.failures = policy_failures;
+    let mut report = verify_module_against_spec(&effective_spec, &module, &effective_cfg);
+    if !planned.failures.is_empty() {
+        let mut combined = planned.failures.clone();
+        combined.extend(report.failures);
+        report.failures = combined;
         report.passed = false;
     }
 
     Ok(SpecCheckEntry {
         spec_path: spec_path.display().to_string(),
-        module_path: Some(entry.path.display().to_string()),
+        module_path: Some(module_path.display().to_string()),
         applied_policies,
         report,
     })
-}
-
-fn apply_ancestor_policies(
-    specs_dir: &Path,
-    spec_path: &Path,
-    spec: &Spec,
-    loaded_policies: &mut BTreeSet<PathBuf>,
-) -> Result<(Spec, Vec<VerifyFailure>, Vec<String>), String> {
-    let policy_paths = ancestor_policy_paths(specs_dir, spec_path)?;
-    let mut composed_policy: Option<(Spec, String)> = None;
-    let mut failures = Vec::new();
-    let mut applied_labels = Vec::new();
-
-    for pol_path in policy_paths {
-        let pol_spec = load_policy_file(&pol_path)?;
-        let label = pol_path.display().to_string();
-        loaded_policies.insert(pol_path);
-        applied_labels.push(label.clone());
-
-        composed_policy = Some(match composed_policy {
-            None => (pol_spec, label),
-            Some((parent_pol, parent_label)) => {
-                let (tightened, violations) =
-                    apply_policy_ceiling(&parent_pol, &parent_label, &pol_spec);
-                failures.extend(violations);
-                (tightened, format!("{parent_label} -> {label}"))
-            }
-        });
-    }
-
-    let effective_spec = match composed_policy {
-        None => spec.clone(),
-        Some((pol, label)) => {
-            let (tightened, violations) = apply_policy_ceiling(&pol, &label, spec);
-            failures.extend(violations);
-            tightened
-        }
-    };
-
-    Ok((effective_spec, failures, applied_labels))
-}
-
-fn load_policy_file(path: &Path) -> Result<Spec, String> {
-    let src = fs::read_to_string(path)
-        .map_err(|e| format!("failed to read policy '{}': {e}", path.display()))?;
-    let spec = parse_spec(&src)
-        .map_err(|e| format!("failed to parse policy '{}': {e}", path.display()))?;
-    if !spec.exports.is_empty() || !spec.scenarios.is_empty() {
-        return Err(format!(
-            "policy file '{}' may only define Permissions/Capabilities and Limits/Budget (found {} export(s) and {} scenario(s))",
-            path.display(),
-            spec.exports.len(),
-            spec.scenarios.len()
-        ));
-    }
-    for eff in &spec.capabilities.allow {
-        if spec.capabilities.deny.contains(eff) {
-            return Err(format!(
-                "policy file '{}' has conflicting capability '{eff}' (both allowed and denied)",
-                path.display()
-            ));
-        }
-    }
-    Ok(spec)
-}
-
-fn missing_module_entry(
-    spec_path: &Path,
-    spec_name: &str,
-    applied_policies: Vec<String>,
-    failures: Vec<VerifyFailure>,
-) -> SpecCheckEntry {
-    SpecCheckEntry {
-        spec_path: spec_path.display().to_string(),
-        module_path: None,
-        applied_policies,
-        report: VerifyReport {
-            spec: spec_name.to_owned(),
-            module: "<missing>".to_owned(),
-            passed: false,
-            obligations_proved: 0,
-            obligations_total: 0,
-            scenarios_passed: 0,
-            extremal_probes_passed: 0,
-            wasm_bytes: None,
-            peak_fuel: 0,
-            peak_arena_bytes: 0,
-            failures,
-        },
-    }
-}
-
-fn resolve_module_for_spec<'a>(
-    specs_dir: &Path,
-    spec_path: &Path,
-    spec: &Spec,
-    index: &'a ModuleIndex,
-) -> Result<&'a ModuleEntry, String> {
-    if let Some(matches) = index.by_module_name.get(&spec.name) {
-        if matches.len() == 1 {
-            return Ok(&matches[0]);
-        }
-        let paths: Vec<String> = matches
-            .iter()
-            .map(|m| m.path.display().to_string())
-            .collect();
-        return Err(format!(
-            "ambiguous module '{}': declared in multiple .trn files ({})",
-            spec.name,
-            paths.join(", ")
-        ));
-    }
-
-    if let Ok(rel) = spec_path.strip_prefix(specs_dir) {
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        let stem = rel_str.strip_suffix(".trn.md").unwrap_or(&rel_str);
-        if let Some(entry) = index.by_rel_stem.get(stem) {
-            return Ok(entry);
-        }
-    }
-
-    Err(format!(
-        "no matching .trn module found for spec '{}' ({})",
-        spec.name,
-        spec_path.display()
-    ))
-}
-
-fn ancestor_policy_paths(root: &Path, spec_path: &Path) -> Result<Vec<PathBuf>, String> {
-    let rel = spec_path.strip_prefix(root).map_err(|_| {
-        format!(
-            "spec path '{}' is outside specs root '{}'",
-            spec_path.display(),
-            root.display()
-        )
-    })?;
-
-    let mut dirs = vec![root.to_path_buf()];
-    let mut cur = root.to_path_buf();
-    if let Some(rel_parent) = rel.parent() {
-        for comp in rel_parent.components() {
-            cur.push(comp);
-            dirs.push(cur.clone());
-        }
-    }
-
-    let mut policies = Vec::new();
-    for dir in dirs {
-        let md = dir.join(PLATE_FILENAME);
-        if md.is_file() {
-            policies.push(md);
-        }
-    }
-    Ok(policies)
-}
-
-fn collect_files_matching(
-    dir: &Path,
-    out: &mut Vec<PathBuf>,
-    predicate: fn(&Path) -> bool,
-) -> Result<(), String> {
-    let entries = fs::read_dir(dir)
-        .map_err(|e| format!("failed to read directory '{}': {e}", dir.display()))?;
-    for entry in entries {
-        let entry =
-            entry.map_err(|e| format!("directory entry error in '{}': {e}", dir.display()))?;
-        let file_type = entry
-            .file_type()
-            .map_err(|e| format!("failed to inspect '{}': {e}", entry.path().display()))?;
-        let path = entry.path();
-        if file_type.is_dir() {
-            collect_files_matching(&path, out, predicate)?;
-        } else if !file_type.is_symlink() && predicate(&path) {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
-
-fn is_spec_file(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    if name == PLATE_FILENAME {
-        return false;
-    }
-    name.ends_with(".trn.md")
-}
-
-fn is_trn_file(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()) == Some("trn")
 }

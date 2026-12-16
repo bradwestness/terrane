@@ -5,7 +5,8 @@ use crate::spec::ast::{Budget, ExportSpec, SimulateOp, SimulateScenario, SpecPar
 use crate::spec::markdown_cases::resolve_case_value;
 use crate::spec::markdown_helpers::md_err;
 use crate::spec::markdown_values::parse_case_value;
-use crate::spec::scenarios::{ScenarioMetrics, check_budget_limits, typed_vals_match};
+use crate::spec::markdown_values::typed_vals_match;
+use crate::spec::scenarios::{ScenarioMetrics, check_budget_limits};
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::{
     RunConfig, TypedVal, parse_simulate_bullet_self_hosted, parse_simulate_heading_self_hosted,
