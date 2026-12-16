@@ -375,7 +375,7 @@ impl SelfHostSpecError {
             7 => "invalid, duplicate, or out-of-range/overflow Limits directive",
             8 => "invalid export signature or reserved parameter name 'result'",
             9 => "invalid or misplaced subsection heading",
-            10 => "invalid contract bullet",
+            10 => "invalid contract bullet or unsafe @file(...) fixture path",
             11 => "invalid Examples Markdown table",
             12 => "invalid Mermaid block (stateDiagram-v2, flowchart, or sequenceDiagram)",
             13 => "invalid Constants bullet",

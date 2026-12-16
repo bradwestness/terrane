@@ -129,6 +129,9 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# orders_api\n## Bindings\n- `payments/gateway`\n" | ERR_BAD_DEP |
 | "# orders_api\n## Bindings\n## Bindings\n" | ERR_DUP_SECTION |
 | "# orders_api/api\n## Behavior\n### `pay(id: bytes) -> bytes`\n#### Scenario: happy path\n- Given `db[\"k\"] = \"v\"`\n- When `pay(\"1\")`\n- Then `status == 200`\n" | STATUS_OK |
+| "# bad/file\n## Behavior\n### `echo(s: bytes) -> bytes`\n#### Case: traversal\n- `s`: `@file(\"../secret.txt\")`\n" | ERR_BAD_CONTRACT |
+| "# bad/abs\n## Behavior\n### `echo(s: bytes) -> bytes`\n| s | returns |\n| - | - |\n| @file(\"/etc/passwd\") | \"\" |\n" | ERR_BAD_CONTRACT |
+| "# ok/file\n## Behavior\n### `echo(s: bytes) -> bytes`\n#### Case: relative\n- `s`: `@file(\"fixtures/input.txt\")`\n" | STATUS_OK |
 
 #### Case: valid minimal executable spec
 - `src`:
@@ -141,6 +144,29 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 - Returns `result == x + 1`
 ```
 - `returns`: `STATUS_OK`
+
+### `lint_spec_md(src: bytes, core_only: bool) -> buf`
+
+Portable VerifiedMark linter entry point returning the 16-word diagnostic header (`out[0]` = status `0..=16`, `out[1]` = 1-based error line, `out[2..4]` = name span, `out[9]` = export count, `out[12]` = scenario count, `out[14]` = contract count). When `core_only` is `true`, rejects WebAssembly-profile-only sections (`## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`), Wasm-only limits (`Profile`, `Wasm size`, `Memory`, `Fuel`, `Overflow: bv64`), and self-hosting capabilities (`smt`, `wasm`).
+
+- Returns `len(result) >= HEADER_LEN`
+
+### `lint_spec_status(src: bytes, core_only: bool) -> int`
+
+Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid specs or an error code (`1..=16`), enforcing strict VerifiedMark Core v0.1 when `core_only == true` and the full WebAssembly Profile (`verifiedmark-wasm/0.1`) when `core_only == false`.
+
+- Returns `result >= 0`
+
+| src | core_only | returns |
+| --- | --- | --- |
+| "# Orders/RefundRules\n## Permissions\n- Only: `pure`\n## Limits\n- Overflow: checked\n## Behavior\n### `f(x: int) -> int`\n" | true | STATUS_OK |
+| "# Shop/Api\n## Dependencies\n- `std` (allow: `alloc`)\n## Routes\n- `GET /health` -> `h`\n## Behavior\n### `h() -> bytes`\n" | false | STATUS_OK |
+| "# Shop/Api\n## Dependencies\n- `std` (allow: `alloc`)\n" | true | ERR_BAD_SUBSECTION |
+| "# Shop/Api\n## Routes\n- `GET /health` -> `h`\n" | true | ERR_BAD_SUBSECTION |
+| "# Shop/Api\n## Limits\n- Wasm size: <= 16 KB\n" | true | ERR_BAD_LIMIT |
+| "# Shop/Api\n## Limits\n- Overflow: bv64\n" | true | ERR_BAD_LIMIT |
+| "# Shop/Api\n## Permissions\n- Only: `alloc, smt`\n" | true | ERR_BAD_PERMISSION |
+| "# Invalid/Traversal\n## Behavior\n### `f(s: bytes) -> bytes`\n#### Case: bad\n- `s`: `@file(\"../secret.txt\")`\n" | true | ERR_BAD_CONTRACT |
 
 ### `spec_record_offset(idx: int) -> int`
 

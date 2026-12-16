@@ -6,7 +6,7 @@
   (const STATUS_PRINT i64 1)
   (const STATUS_ERR i64 2)
 
-  ; Command IDs (1..=19) and group sentinels (100..=101)
+  ; Command IDs (1..=20) and group sentinels (100..=101)
   (const CMD_CHECK i64 1)
   (const CMD_PROVE i64 2)
   (const CMD_GRAPH i64 3)
@@ -26,6 +26,7 @@
   (const CMD_STD_LIST i64 17)
   (const CMD_TEST i64 18)
   (const CMD_SERVE i64 19)
+  (const CMD_LINT i64 20)
   (const CMD_PLATE_GROUP i64 100)
   (const CMD_STD_GROUP i64 101)
 
@@ -57,9 +58,10 @@
   (const TAG_FILTER i64 25)
   (const TAG_HOST i64 26)
   (const TAG_PORT i64 27)
+  (const TAG_PROFILE i64 28)
 
   ; Allowance bitmasks `(1 << cmd_id)`
-  (const M_JSON i64 490734)
+  (const M_JSON i64 1539310)
   (const M_SELF_HOSTED i64 150)
   (const M_OVERFLOW i64 132)
   (const M_NO_CACHE i64 4)
@@ -81,8 +83,9 @@
   (const M_INIT_ONLY i64 65536)
   (const M_TEST_ONLY i64 262144)
   (const M_SERVE_ONLY i64 524288)
+  (const M_LINT_ONLY i64 1048576)
 
-  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ modules, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify module(s) against .trn.md boundary specs\n  test [path]            Run Plate test suites under tests/*.trn.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify)\n  run [target]           Run an executable Plate or a single .trn export (--fn)\n  build [target]         Build an executable Plate to .wasm or Cranelift AOT (.cwasm)\n  emit <file> -o <out>   Compile a verified module to .wasm or .cwasm\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.md boundary as a .wit world\n  doc [dir] -o <out>     Generate static HTML API documentation from .trn.md specs\n  plate <inspect|verify> Inspect or verify standalone Terrane Plates\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ modules, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify module(s) against .trn.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify)\n  run [target]           Run an executable Plate or a single .trn export (--fn)\n  build [target]         Build an executable Plate to .wasm or Cranelift AOT (.cwasm)\n  emit <file> -o <out>   Compile a verified module to .wasm or .cwasm\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.md boundary as a .wit world\n  doc [dir] -o <out>     Generate static HTML API documentation from .trn.md specs\n  plate <inspect|verify> Inspect or verify standalone Terrane Plates\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
 
   ; Copies `src[start..start+length]` into a fresh `bytes` slice.
   (fn slice_copy
@@ -205,6 +208,7 @@
       (let _16 (call std/alloc/str_map::str_map_insert m "std" CMD_STD_GROUP))
       (let _17 (call std/alloc/str_map::str_map_insert m "test" CMD_TEST))
       (let _18 (call std/alloc/str_map::str_map_insert m "serve" CMD_SERVE))
+      (let _19 (call std/alloc/str_map::str_map_insert m "lint" CMD_LINT))
       (ret m)))
 
   ; Packs `(takes_val << 32) | (tag << 24) | allowed_mask` for the flag lookup table.
@@ -251,6 +255,7 @@
       (let _25 (call std/alloc/str_map::str_map_insert m "--filter" (call pack_flag 1 TAG_FILTER M_TEST_ONLY)))
       (let _26 (call std/alloc/str_map::str_map_insert m "--host" (call pack_flag 1 TAG_HOST M_SERVE_ONLY)))
       (let _27 (call std/alloc/str_map::str_map_insert m "--port" (call pack_flag 1 TAG_PORT M_SERVE_ONLY)))
+      (let _28 (call std/alloc/str_map::str_map_insert m "--profile" (call pack_flag 1 TAG_PROFILE M_LINT_ONLY)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.
@@ -276,6 +281,14 @@
     (ret bool)
     (body
       (ret (or (call std/core/cursor::slices_eq src s l "int" 0 3) (call std/core/cursor::slices_eq src s l "checked" 0 7) (call std/core/cursor::slices_eq src s l "bv64" 0 4)))))
+
+  ; Returns `true` if `src[s..s+l]` is a valid `--profile` (`core` or `wasm`).
+  (fn is_valid_lint_profile
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (call std/core/cursor::slices_eq src s l "core" 0 4) (call std/core/cursor::slices_eq src s l "wasm" 0 4)))))
 
   ; Computes `1 << cmd_id` for `1 <= cmd_id <= 20` without shifting overflow.
   (fn cmd_bit
@@ -397,7 +410,7 @@
             (else (ret (call make_err_slice "error: unknown std subcommand '" argv_nul s1 l1 "' (expected list)\n"))))
           (set idx 2)))
 
-      (if (or (lt cmd_id 1) (gt cmd_id 19))
+      (if (or (lt cmd_id 1) (gt cmd_id 20))
         (then (ret (call make_err "error: internal command id out of range\n"))))
 
       (let cbit (call cmd_bit cmd_id))
@@ -483,6 +496,10 @@
                             (set has_smt_mode 1)
                             (if (not (call is_valid_smt_mode argv_nul vs vl))
                               (then (ret (call make_err_slice "error: invalid --smt-mode '" argv_nul vs vl "' (expected int, checked, or bv64)\n"))))))
+                        (if (eq tag TAG_PROFILE)
+                          (then
+                            (if (not (call is_valid_lint_profile argv_nul vs vl))
+                              (then (ret (call make_err_slice "error: invalid --profile '" argv_nul vs vl "' (expected core or wasm)\n"))))))
                         (do (call emit_tlv out tag argv_nul vs vl)))))
                   (else
                     (do (call emit_tlv out TAG_POS argv_nul ts tl))

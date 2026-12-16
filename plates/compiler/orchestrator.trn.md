@@ -116,7 +116,7 @@ Formats a parsed `.trn.md` specification (`spec_src`, `spec_buf` from `spec_pars
 
 ### `lower_inline_expr(src: bytes) -> bytes`
 
-Lexes and parses a `.trn.md` inline contract or property expression into a canonical Terrane prefix S-expression (supporting `=>`, `||`, `&&`, chained comparisons, arithmetic, unary `!`/`-`, postfix `.field`, `if c { a } else { b }`, `len`, `tag`, `is`, `old`, `forall`, and function calls). Returns a NUL-prefixed error message on invalid syntax.
+Lexes and parses a `.trn.md` inline contract or property expression into a canonical Terrane prefix S-expression (supporting `=>`, `||`, `&&`, chained comparisons, arithmetic, unary `!`/`-`, postfix `.field`, struct literals `Type { k: v }`, `if c { a } else { b }`, `len`, `tag`, `is`, `old`, `forall`, and function calls). Returns a NUL-prefixed error message on invalid syntax.
 
 - Returns `len(result) > 0`
 
@@ -138,6 +138,8 @@ Lexes and parses a `.trn.md` inline contract or property expression into a canon
 | "state is Shipped implies result < 0" | "(implies (is state Shipped) (lt result 0))" |
 | "state is not Shipped or not flag" | "(or (not (is state Shipped)) (not flag))" |
 | "b.depth == old(b.depth) + 1" | "(eq (get b depth) (add (old (get b depth)) 1))" |
+| "increment(Counter { value: v }, d).value" | "(get (call increment (struct Counter (value v)) d) value)" |
+| "Point { x: 1, y: a + 2 }" | "(struct Point (x 1) (y (add a 2)))" |
 
 ### `eval_prop_step(expr_src: bytes, env_tlv: bytes, call_cache_tlv: bytes, meta_tlv: bytes) -> bytes`
 
@@ -152,6 +154,7 @@ Evaluates a canonical Terrane algebraic property S-expression against `env_tlv` 
 | "(len \"abc\")" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x01\x03\x00\x00\x00\x00\x00\x00\x00" |
 | "(call f 7)" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00" | b"\x01\x00\x00\x00\x01\x00\x00\x00f\x00\x00\x00\x00" | b"\x02\x01\x00\x00\x00f\x01\x00\x00\x00\x01\x07\x00\x00\x00\x00\x00\x00\x00" |
 | "(call f 7)" | b"\x00\x00\x00\x00" | b"\x01\x00\x00\x00\x01\x09\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x00\x00\x00\x01\x00\x00\x00f\x00\x00\x00\x00" | b"\x01\x01\x09\x00\x00\x00\x00\x00\x00\x00" |
+| "(get (struct Counter (value 42)) value)" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x01\x2a\x00\x00\x00\x00\x00\x00\x00" |
 
 ### `compare_prop_vals(op_code: int, lhs_tlv: bytes, rhs_tlv: bytes, meta_tlv: bytes) -> int`
 

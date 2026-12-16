@@ -3,6 +3,7 @@
 //! `mcp_wrap_tool_result`) inside Wasmtime with zero `clap` or manual JSON-RPC boilerplate.
 
 use crate::cli::init_cmd::InitMode;
+use crate::cli::lint_cmd::LintProfile;
 use crate::cli::plate_cmd::PlateAction;
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
@@ -126,6 +127,11 @@ pub(crate) enum Command {
         fs_root: Option<PathBuf>,
         fs_read_only: bool,
     },
+    Lint {
+        paths: Vec<PathBuf>,
+        profile: LintProfile,
+        json: bool,
+    },
 }
 
 pub(crate) fn cli_run_cfg() -> RunConfig {
@@ -215,6 +221,7 @@ struct RawFields {
     filter: Option<String>,
     host: Option<String>,
     port: Option<u16>,
+    profile: Option<LintProfile>,
 }
 
 impl RawFields {
@@ -265,6 +272,13 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
                     val.parse::<u16>()
                         .with_context(|| format!("invalid --port value '{val}'"))?,
                 );
+            }
+            28 => {
+                f.profile = Some(match val.as_str() {
+                    "core" => LintProfile::Core,
+                    "wasm" => LintProfile::Wasm,
+                    other => bail!("invalid --profile '{other}'"),
+                });
             }
             other => bail!("unknown CLI TLV tag {other}"),
         }
@@ -369,7 +383,7 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
             ),
         },
         15 => Command::Mcp,
-        16..=19 => build_ext_command(cmd_id, &mut pos, f, z3, json, verify, fs_read_only),
+        16..=20 => build_ext_command(cmd_id, &mut pos, f, z3, json, verify, fs_read_only),
         other => bail!("unknown command id {other}"),
     })
 }
@@ -409,7 +423,7 @@ fn build_ext_command(
             seed: f.seed.unwrap_or(DEFAULT_VERIFY_SEED),
             json,
         },
-        _ => Command::Serve {
+        19 => Command::Serve {
             target: pos.next().map(PathBuf::from),
             host: f.host,
             port: f.port,
@@ -417,6 +431,11 @@ fn build_ext_command(
             z3,
             fs_root: f.fs_root,
             fs_read_only,
+        },
+        _ => Command::Lint {
+            paths: pos.map(PathBuf::from).collect(),
+            profile: f.profile.unwrap_or(LintProfile::Wasm),
+            json,
         },
     }
 }

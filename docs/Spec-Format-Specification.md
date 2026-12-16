@@ -45,3 +45,21 @@ All 11 compiler, spec, linking, verification, value-oracle, and docgen passes ar
 - **HTTP Serving (`terrane serve`):** Serves `## Routes` over a zero-extra-dependency HTTP/1.1 bridge with per-request Wasmtime sandboxing, `headers: bytes` / `body: bytes` / `query: bytes` binding, and transactional `SimDb` persistence.
 - **Exports & Native AOT:** `terrane wit` (documented `.wit`), `terrane doc` (static HTML API reference via `doc_emit.wasm`), and `terrane emit --aot` / `terrane build` (Cranelift `.cwasm` AOT).
 - **Deterministic Simulation Hosts:** Virtualized `SimFs`, `SimHttp`, `SimDb`, `SimNet`, `SimChan`, virtual clock, and seeded PRNG backing `#### Simulate` with zero bytecode rewriting.
+
+---
+
+## 4. Portable `spec_parser.wasm` Linter & Cross-Implementation Conformance
+
+`plates/compiler/.trn/bootstrap/spec_parser.wasm` is a standalone, **zero-import** (~27 KB) pure WebAssembly module implementing both VerifiedMark Core `v0.1` and the WebAssembly Profile (`verifiedmark-wasm/0.1`). Any WebAssembly host can instantiate it with an empty import object and call `lint_spec_md(src, core_only)` or `lint_spec_status(src, core_only)`.
+
+From the Terrane CLI:
+
+```bash
+# Lint Terrane specs against the WebAssembly Profile (default)
+terrane lint plates --profile wasm
+
+# Lint portable specs strictly against VerifiedMark Core v0.1 (rejecting Wasm-only extensions)
+terrane lint path/to/specs --profile core --json
+```
+
+Terrane CI checks out the canonical [`bradwestness/verifiedmark`](https://github.com/bradwestness/verifiedmark) conformance corpus (`conformance/valid/`, `conformance/invalid/`, and `conformance/profiles/wasm/`) on every commit and pull request, running both `crates/terrane/tests/verifiedmark_conformance.rs` and `terrane lint` to keep Terrane strictly aligned with VerifiedMark Core and sibling implementations (such as Floorplan).

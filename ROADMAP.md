@@ -4,13 +4,10 @@ Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-a
 
 ## Now
 1. **OpenAPI 3.1 & JSON Schema Export (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `## Routes` + `std/json` HTTP API Plates automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
-2. **VerifiedMark Cross-Implementation Conformance (`bradwestness/verifiedmark`):** Wire the shared `verifiedmark/conformance/` valid/invalid fixture corpus directly into Terrane CI alongside a portable `spec_parser.wasm` linter so Terrane (`terrane-wasm/0.1`) and Floorplan (`floorplan-dotnet/0.1`) remain strictly aligned as VerifiedMark evolves toward `v1.0`.
+2. **Release-Mode Performance (`--release` & Self-Hosted IR Optimizer):** Keep per-instruction fuel metering ON in verify/debug/DST modes (for exact `- Fuel:` budgets), turn fuel OFF in `--release` AOT builds (`OptLevel::Speed` + optional Wasmtime epoch interruption), and add a self-hosted IR optimizer pass (inlining small pure helpers, hoisting packed `(ptr << 32) | len` handle base pointers out of loops, and constant folding).
 
 ## Next
-- **Release-Mode Performance & Native-Class Codegen:**
-  - **Debug vs. Release build/run modes (`--release`):** Keep per-instruction fuel metering ON in verify/debug/DST modes (for exact `- Fuel:` budgets), and turn fuel OFF in `--release` AOT builds (`OptLevel::Speed`, with optional Wasmtime epoch interruption for low-overhead runaway protection).
-  - **Self-hosted IR optimizer pass:** Inline small pure helpers, hoist packed `(ptr << 32) | len` handle base pointers out of loops, and constant-fold pure expressions.
-  - **Optional LLVM IR / Wasm SIMD128 backend:** Emit LLVM IR (annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata) or Wasm SIMD128 from Terrane's SSA/ANF IR to match `rustc -O3` auto-vectorization on CPU-bound kernels.
+- **Optional LLVM IR / Wasm SIMD128 Backend:** Emit LLVM IR (annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata) or Wasm SIMD128 from Terrane's SSA/ANF IR to match `rustc -O3` auto-vectorization on CPU-bound kernels.
 - **Plate Component-Model Composition, Typed WIT ABI & OCI Distribution:** Compose pre-verified standalone `.trn.md` + `.wasm` Component Plates (replacing custom binary TLV host bridges with typed WIT bindings, zero diamond-dependency conflicts, polyglot WIT interop) and fetch BLAKE3-pinned Plates from standard OCI registries (`ghcr.io` / `wkg`), plus an optional zero-install WASI `z3.wasm` solver fallback (`--z3 wasm`).
 
 ## Later
