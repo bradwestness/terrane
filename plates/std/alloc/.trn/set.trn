@@ -1,0 +1,253 @@
+; Tier 1 standard library (`std/alloc/set`): open-addressed linear-probing `SetI64` hash set.
+; Slot states: 0 = empty, 1 = occupied, 2 = tombstone. Capacity is always a power of two >= 8.
+(module std/alloc/set
+  (struct SetI64
+    (field keys buf)
+    (field states buf)
+    (field cap i64)
+    (field count i64)
+    (field used i64))
+
+  ; Fast deterministic integer hash mixer for table indexing.
+  (fn hash_key
+    (params (val k i64))
+    (eff)
+    (ret i64)
+    (body
+      (let a (bxor k (shr_u k 30)))
+      (let b (mul a 1099511628211))
+      (ret (bxor b (shr_u b 27)))))
+
+  ; Allocates an empty `SetI64` with power-of-two capacity >= `min_cap` (minimum 8).
+  (fn set_new
+    (params (val min_cap i64))
+    (eff alloc)
+    (req (and (ge min_cap 0) (le min_cap 8192)))
+    (ens (and (gt (get result cap) 0) (ge (len (get result keys)) (get result cap)) (ge (len (get result states)) (get result cap))))
+    (ret SetI64)
+    (body
+      (let_mut cap 8)
+      (let_mut g 0)
+      (while
+        (inv (and (ge cap 8) (le cap 16384) (ge g 0) (le g 16)))
+        (decreases (sub 16 g))
+        (and (lt cap min_cap) (lt g 16))
+        (set cap (mul cap 2))
+        (set g (add g 1)))
+      (let keys (alloc cap))
+      (let states (alloc cap))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cap)))
+        (decreases (sub cap i))
+        (lt i cap)
+        (store states i 0)
+        (set i (add i 1)))
+      (ret (new SetI64 keys states cap 0 0))))
+
+  ; Raw insert into `(keys, states)`: 2 = consumed empty slot, 1 = reused tombstone, 0 = already present.
+  (fn raw_insert
+    (params (mut keys buf) (mut states buf) (val cap i64) (val key i64))
+    (eff)
+    (req (and (gt cap 0) (ge (len keys) cap) (ge (len states) cap)))
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body
+      (let mask (sub cap 1))
+      (let start (band (call hash_key key) mask))
+      (let_mut first_tomb -1)
+      (let_mut probe 0)
+      (while
+        (inv (and (ge probe 0) (le probe cap) (ge first_tomb -1) (lt first_tomb cap)))
+        (decreases (sub cap probe))
+        (lt probe cap)
+        (let idx (rem (add start probe) cap))
+        (let_mut slot idx)
+        (if (lt slot 0) (then (set slot (add slot cap))))
+        (if (ge slot cap) (then (set slot 0)))
+        (let st (load states slot))
+        (if (eq st 0)
+          (then
+            (if (ge first_tomb 0)
+              (then
+                (store keys first_tomb key)
+                (store states first_tomb 1)
+                (ret 1))
+              (else
+                (store keys slot key)
+                (store states slot 1)
+                (ret 2)))))
+        (if (eq st 1)
+          (then
+            (if (eq (load keys slot) key)
+              (then (ret 0))))
+          (else
+            (if (lt first_tomb 0) (then (set first_tomb slot)))))
+        (set probe (add probe 1)))
+      (if (ge first_tomb 0)
+        (then
+          (store keys first_tomb key)
+          (store states first_tomb 1)
+          (ret 1)))
+      (ret 0)))
+
+  ; Rehashes all live keys, purging tombstones and doubling capacity at >= 50% load.
+  (fn set_rehash
+    (params (mut s SetI64))
+    (eff alloc)
+    (req (and (gt (get s cap) 0) (ge (len (get s keys)) (get s cap)) (ge (len (get s states)) (get s cap))))
+    (ret unit)
+    (body
+      (let old_cap (get s cap))
+      (if (gt old_cap 8388608) (then (ret unit)))
+      (let live (get s count))
+      (let grown_cap (select (le old_cap 4194304) (mul old_cap 2) old_cap))
+      (let new_cap (select (ge (mul (add live 1) 2) old_cap) grown_cap old_cap))
+      (let new_keys (alloc new_cap))
+      (let new_states (alloc new_cap))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i new_cap)))
+        (decreases (sub new_cap i))
+        (lt i new_cap)
+        (store new_states i 0)
+        (set i (add i 1)))
+      (let old_keys (get s keys))
+      (let old_states (get s states))
+      (let_mut j 0)
+      (while
+        (inv (and (ge j 0) (le j old_cap)))
+        (decreases (sub old_cap j))
+        (lt j old_cap)
+        (if (eq (load old_states j) 1)
+          (then (let _ins (call raw_insert new_keys new_states new_cap (load old_keys j)))))
+        (set j (add j 1)))
+      (set_field s keys new_keys)
+      (set_field s states new_states)
+      (set_field s cap new_cap)
+      (set_field s used live)
+      (ret unit)))
+
+  ; Inserts `key` into `s`; returns `true` if newly added, `false` if already present.
+  (fn set_insert
+    (params (mut s SetI64) (val key i64))
+    (eff alloc)
+    (req (and (gt (get s cap) 0) (ge (len (get s keys)) (get s cap)) (ge (len (get s states)) (get s cap))))
+    (ret bool)
+    (body
+      (if (ge (mul (add (get s used) 1) 2) (get s cap))
+        (then (do (call set_rehash s))))
+      (let cap (get s cap))
+      (let keys (get s keys))
+      (let states (get s states))
+      (if (or (le cap 0) (lt (len keys) cap) (lt (len states) cap))
+        (then (ret false)))
+      (let status (call raw_insert keys states cap key))
+      (if (gt status 0)
+        (then
+          (set_field s count (add (get s count) 1))
+          (if (eq status 2)
+            (then (set_field s used (add (get s used) 1))))
+          (ret true)))
+      (ret false)))
+
+  ; Returns `true` if `key` is in `s`.
+  (fn set_contains
+    (params (ref s SetI64) (val key i64))
+    (eff)
+    (req (and (gt (get s cap) 0) (ge (len (get s keys)) (get s cap)) (ge (len (get s states)) (get s cap))))
+    (ret bool)
+    (body
+      (let cap (get s cap))
+      (let keys (get s keys))
+      (let states (get s states))
+      (let start (band (call hash_key key) (sub cap 1)))
+      (let_mut probe 0)
+      (while
+        (inv (and (ge probe 0) (le probe cap)))
+        (decreases (sub cap probe))
+        (lt probe cap)
+        (let idx (rem (add start probe) cap))
+        (let_mut slot idx)
+        (if (lt slot 0) (then (set slot (add slot cap))))
+        (if (ge slot cap) (then (set slot 0)))
+        (let st (load states slot))
+        (if (eq st 0) (then (ret false)))
+        (if (and (eq st 1) (eq (load keys slot) key))
+          (then (ret true)))
+        (set probe (add probe 1)))
+      (ret false)))
+
+  ; Removes `key` from `s` via tombstone; returns `true` if present.
+  (fn set_remove
+    (params (mut s SetI64) (val key i64))
+    (eff)
+    (req (and (gt (get s cap) 0) (ge (len (get s keys)) (get s cap)) (ge (len (get s states)) (get s cap))))
+    (ret bool)
+    (body
+      (let cap (get s cap))
+      (let keys (get s keys))
+      (let states (get s states))
+      (let start (band (call hash_key key) (sub cap 1)))
+      (let_mut probe 0)
+      (while
+        (inv (and (ge probe 0) (le probe cap)))
+        (decreases (sub cap probe))
+        (lt probe cap)
+        (let idx (rem (add start probe) cap))
+        (let_mut slot idx)
+        (if (lt slot 0) (then (set slot (add slot cap))))
+        (if (ge slot cap) (then (set slot 0)))
+        (let st (load states slot))
+        (if (eq st 0) (then (ret false)))
+        (if (and (eq st 1) (eq (load keys slot) key))
+          (then
+            (store states slot 2)
+            (set_field s count (sub (get s count) 1))
+            (ret true)))
+        (set probe (add probe 1)))
+      (ret false)))
+
+  ; Returns the live element count in `s`.
+  (fn set_len
+    (params (ref s SetI64))
+    (eff)
+    (ens (eq result (get s count)))
+    (ret i64)
+    (body
+      (ret (get s count))))
+
+  ; Exercises insert, deduplication, rehash, and tombstone deletion across `n` keys.
+  (fn set_roundtrip_demo
+    (params (val n i64))
+    (eff alloc)
+    (req (and (ge n 0) (le n 256)))
+    (ret i64)
+    (body
+      (let s (call set_new 8))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (gt (get s cap) 0) (ge (len (get s keys)) (get s cap)) (ge (len (get s states)) (get s cap))))
+        (decreases (sub n i))
+        (lt i n)
+        (let _a (call set_insert s i))
+        (let _b (call set_insert s i))
+        (set i (add i 1)))
+      (let_mut j 0)
+      (while
+        (inv (and (ge j 0) (le j n) (gt (get s cap) 0) (ge (len (get s keys)) (get s cap)) (ge (len (get s states)) (get s cap))))
+        (decreases (sub n j))
+        (lt j n)
+        (if (eq (rem j 2) 0)
+          (then (let _r (call set_remove s j))))
+        (set j (add j 1)))
+      (let_mut survived 0)
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k n) (gt (get s cap) 0) (ge (len (get s keys)) (get s cap)) (ge (len (get s states)) (get s cap))))
+        (decreases (sub n k))
+        (lt k n)
+        (if (call set_contains s k)
+          (then (set survived (add survived 1))))
+        (set k (add k 1)))
+      (ret survived))))

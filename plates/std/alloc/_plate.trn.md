@@ -1,11 +1,11 @@
 # std/alloc
 
-Arena-backed standard library containers and codecs (`byte_buf`, `heap`, `leb128`, `map`, `result`, `vec`).
+Arena-backed standard library containers and codecs (`byte_buf`, `deque`, `heap`, `leb128`, `map`, `result`, `set`, `str_buf`, `str_map`, `vec`).
 
 ## Permissions
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 4 KB
+- Wasm size: <= 6 KB
 - Memory: <= 256 KB
 - Fuel: <= 750,000

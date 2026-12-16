@@ -1,0 +1,240 @@
+; Tier 1 standard library (`std/alloc/str_buf`): growable text, binary, and RFC 8259 JSON builder
+; built on bulk `copy_bytes` and `std/core/fmt`.
+(module std/alloc/str_buf
+  (struct StrBuf
+    (field data bytes)
+    (field count i64))
+
+  (const MAX_BYTES i64 67108864)
+  (const HEX_DIGITS bytes "0123456789abcdef")
+
+  ; Allocates an empty `StrBuf` with initial backing capacity `cap`.
+  (fn str_buf_new
+    (params (val cap i64))
+    (eff alloc)
+    (req (and (ge cap 0) (le cap 65536)))
+    (ens (and (eq (get result count) 0) (eq (len (get result data)) cap)))
+    (ret StrBuf)
+    (body
+      (let data (alloc_bytes cap))
+      (ret (new StrBuf data 0))))
+
+  ; Ensures `b.data` has capacity at least `need`, doubling amortised capacity via `copy_bytes`.
+  (fn ensure_cap
+    (params (mut b StrBuf) (val need i64))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data))) (ge need (get b count)) (le need MAX_BYTES)))
+    (ens (and (ge (len (get b data)) need) (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ret unit)
+    (body
+      (let cur (get b data))
+      (let cur_len (len cur))
+      (if (ge cur_len need)
+        (then (ret unit)))
+      (let doubled (select (gt cur_len 33554432) MAX_BYTES (mul cur_len 2)))
+      (let_mut next_cap (select (gt doubled 32) doubled 32))
+      (if (lt next_cap need)
+        (then (set next_cap need)))
+      (let next (alloc_bytes next_cap))
+      (let used (get b count))
+      (copy_bytes next 0 cur 0 used)
+      (set_field b data next)
+      (ret unit)))
+
+  ; Appends a single byte (`byte & 0xFF`) to `b`.
+  (fn str_buf_push_u8
+    (params (mut b StrBuf) (val byte i64))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data))) (lt (get b count) MAX_BYTES)))
+    (ens (and (eq result (get b count)) (ge result 1) (le (get b count) (len (get b data)))))
+    (ret i64)
+    (body
+      (let used (get b count))
+      (let need (add used 1))
+      (do (call ensure_cap b need))
+      (let buf_ref (get b data))
+      (store_u8 buf_ref used (band byte 255))
+      (set_field b count need)
+      (ret need)))
+
+  ; Appends all bytes of `src` into `b` via bulk `copy_bytes`.
+  (fn str_buf_push_bytes
+    (params (mut b StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data))) (le (add (get b count) (len src)) MAX_BYTES)))
+    (ens (and (eq result (get b count)) (le (get b count) (len (get b data)))))
+    (ret i64)
+    (body
+      (let add_len (len src))
+      (let used (get b count))
+      (if (eq add_len 0) (then (ret used)))
+      (let need (add used add_len))
+      (do (call ensure_cap b need))
+      (let buf_ref (get b data))
+      (copy_bytes buf_ref used src 0 add_len)
+      (set_field b count need)
+      (ret need)))
+
+  ; Appends `src[start..start+length]` into `b` (no-op if slice bounds or max size invalid).
+  (fn str_buf_push_slice
+    (params (mut b StrBuf) (ref src bytes) (val start i64) (val length i64))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data))) (le (get b count) MAX_BYTES)))
+    (ens (eq result (get b count)))
+    (ret i64)
+    (body
+      (let used (get b count))
+      (if (or (lt start 0) (le length 0) (gt start (sub (len src) length)) (gt length (sub MAX_BYTES used)))
+        (then (ret used)))
+      (let need (add used length))
+      (do (call ensure_cap b need))
+      (let buf_ref (get b data))
+      (copy_bytes buf_ref used src start length)
+      (set_field b count need)
+      (ret need)))
+
+  ; Appends low 32 bits of `value` in little-endian byte order.
+  (fn str_buf_push_u32_le
+    (params (mut b StrBuf) (val value i64))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data))) (le (add (get b count) 4) MAX_BYTES)))
+    (ens (eq result (get b count)))
+    (ret i64)
+    (body
+      (let used (get b count))
+      (let need (add used 4))
+      (do (call ensure_cap b need))
+      (let buf_ref (get b data))
+      (store_u8 buf_ref used (band value 255))
+      (store_u8 buf_ref (add used 1) (band (shr_u value 8) 255))
+      (store_u8 buf_ref (add used 2) (band (shr_u value 16) 255))
+      (store_u8 buf_ref (add used 3) (band (shr_u value 24) 255))
+      (set_field b count need)
+      (ret need)))
+
+  ; Appends base-10 decimal representation of `value` via `std/core/fmt::write_i64`.
+  (fn str_buf_push_i64
+    (params (mut b StrBuf) (val value i64))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data))) (le (add (get b count) 20) MAX_BYTES)))
+    (ens (eq result (get b count)))
+    (ret i64)
+    (body
+      (let used (get b count))
+      (let need (add used 20))
+      (do (call ensure_cap b need))
+      (let buf_ref (get b data))
+      (let end_pos (call std/core/fmt::write_i64 buf_ref used value))
+      (set_field b count end_pos)
+      (ret end_pos)))
+
+  ; Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping.
+  (fn str_buf_push_json_str
+    (params (mut b StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data))) (le (len src) 1048576) (le (add (add (get b count) (mul (len src) 6)) 2) MAX_BYTES)))
+    (ens (and (eq result (get b count)) (ge result (add (len src) 2))))
+    (ret i64)
+    (body
+      (let slen (len src))
+      (let used (get b count))
+      (let max_need (add (add used (mul slen 6)) 2))
+      (do (call ensure_cap b max_need))
+      (let dst (get b data))
+      (let_mut pos used)
+      (store_u8 dst pos 34)
+      (set pos (add pos 1))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i slen) (ge pos (add (add used 1) i)) (le pos (add (add used 1) (mul i 6)))))
+        (decreases (sub slen i))
+        (lt i slen)
+        (let c (load_u8 src i))
+        (if (eq c 34)
+          (then
+            (store_u8 dst pos 92)
+            (store_u8 dst (add pos 1) 34)
+            (set pos (add pos 2)))
+          (else
+            (if (eq c 92)
+              (then
+                (store_u8 dst pos 92)
+                (store_u8 dst (add pos 1) 92)
+                (set pos (add pos 2)))
+              (else
+                (if (eq c 10)
+                  (then
+                    (store_u8 dst pos 92)
+                    (store_u8 dst (add pos 1) 110)
+                    (set pos (add pos 2)))
+                  (else
+                    (if (eq c 13)
+                      (then
+                        (store_u8 dst pos 92)
+                        (store_u8 dst (add pos 1) 114)
+                        (set pos (add pos 2)))
+                      (else
+                        (if (eq c 9)
+                          (then
+                            (store_u8 dst pos 92)
+                            (store_u8 dst (add pos 1) 116)
+                            (set pos (add pos 2)))
+                          (else
+                            (if (eq c 8)
+                              (then
+                                (store_u8 dst pos 92)
+                                (store_u8 dst (add pos 1) 98)
+                                (set pos (add pos 2)))
+                              (else
+                                (if (eq c 12)
+                                  (then
+                                    (store_u8 dst pos 92)
+                                    (store_u8 dst (add pos 1) 102)
+                                    (set pos (add pos 2)))
+                                  (else
+                                    (if (lt c 32)
+                                      (then
+                                        (store_u8 dst pos 92)
+                                        (store_u8 dst (add pos 1) 117)
+                                        (store_u8 dst (add pos 2) 48)
+                                        (store_u8 dst (add pos 3) 48)
+                                        (store_u8 dst (add pos 4) (load_u8 HEX_DIGITS (div c 16)))
+                                        (store_u8 dst (add pos 5) (load_u8 HEX_DIGITS (rem c 16)))
+                                        (set pos (add pos 6)))
+                                      (else
+                                        (store_u8 dst pos c)
+                                        (set pos (add pos 1))))))))))))))))))
+        (set i (add i 1)))
+      (store_u8 dst pos 34)
+      (set pos (add pos 1))
+      (set_field b count pos)
+      (ret pos)))
+
+  ; Returns a tightly sized copy of the bytes accumulated in `b`.
+  (fn str_buf_finish
+    (params (ref b StrBuf))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (eq (len result) (get b count)))
+    (ret bytes)
+    (body
+      (let used (get b count))
+      (let out (alloc_bytes used))
+      (copy_bytes out 0 (get b data) 0 used)
+      (ret out)))
+
+  ; Builds `{"<escaped key>":<val_num>}` via `StrBuf`.
+  (fn str_buf_json_kv_demo
+    (params (ref key bytes) (val val_num i64))
+    (eff alloc)
+    (req (le (len key) 4096))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let b (call str_buf_new 32))
+      (let _1 (call str_buf_push_u8 b 123))
+      (let _2 (call str_buf_push_json_str b key))
+      (let _3 (call str_buf_push_u8 b 58))
+      (let _4 (call str_buf_push_i64 b val_num))
+      (let _5 (call str_buf_push_u8 b 125))
+      (ret (call str_buf_finish b)))))

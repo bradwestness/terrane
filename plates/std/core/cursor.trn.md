@@ -1,0 +1,134 @@
+# std/core/cursor
+
+Pure, zero-allocation byte-slice cursor helpers: little-endian integer decoding (`read_u16_le`,
+`read_u32_le`), sub-slice equality (`slices_eq`), ASCII whitespace trimming (`trim_start`,
+`trim_end`), and bounded byte/substring search (`index_of_byte`, `index_of_slice`).
+
+## Permissions
+- Only: none
+
+## Limits
+- Wasm size: <= 4 KB
+- Memory: <= 0 B
+- Fuel: <= 20,000
+- Overflow: checked
+
+## Functions
+
+### `read_u16_le(src: bytes, pos: int) -> int`
+
+Decodes an unsigned 16-bit little-endian integer from `src[pos..pos+2]`, or returns `-1` if out of bounds.
+
+#### Contracts
+- Returns `-1 <= result <= 65535`
+
+#### Examples
+| src | pos | returns |
+| --- | --- | --- |
+| b"\x34\x12" | 0 | 4660 |
+| b"\xff\xff" | 0 | 65535 |
+| b"\x00\x01\x02" | 1 | 513 |
+| b"\x01" | 0 | -1 |
+| b"\x01\x02" | -1 | -1 |
+| b"\x01\x02" | 1 | -1 |
+
+### `read_u32_le(src: bytes, pos: int) -> int`
+
+Decodes an unsigned 32-bit little-endian integer from `src[pos..pos+4]`, or returns `-1` if out of bounds.
+
+#### Contracts
+- Returns `-1 <= result <= 4294967295`
+
+#### Examples
+| src | pos | returns |
+| --- | --- | --- |
+| b"\x78\x56\x34\x12" | 0 | 305419896 |
+| b"\xff\xff\xff\xff" | 0 | 4294967295 |
+| b"\x00\x01\x00\x00\x00" | 1 | 1 |
+| b"\x01\x02\x03" | 0 | -1 |
+| b"\x01\x02\x03\x04" | -1 | -1 |
+
+### `slices_eq(a: bytes, a_start: int, a_len: int, b: bytes, b_start: int, b_len: int) -> bool`
+
+Returns `true` if `a[a_start..a_start+a_len]` and `b[b_start..b_start+b_len]` are both in-bounds, equal in length, and byte-identical.
+
+#### Examples
+| a | a_start | a_len | b | b_start | b_len | returns |
+| --- | --- | --- | --- | --- | --- | --- |
+| "hello world" | 6 | 5 | "world!" | 0 | 5 | true |
+| "hello world" | 6 | 5 | "earth" | 0 | 5 | false |
+| "abc" | 0 | 2 | "abc" | 0 | 3 | false |
+| "abc" | -1 | 2 | "abc" | 0 | 2 | false |
+| "abc" | 2 | 2 | "abc" | 0 | 2 | false |
+| "" | 0 | 0 | "xyz" | 3 | 0 | true |
+
+#### Property (25 runs, `s`: bytes len `0..=32`)
+- `slices_eq(s, 0, len(s), s, 0, len(s))` == `true`
+
+### `trim_start(src: bytes, start: int, end: int) -> int`
+
+Advances `start` past ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) within `src[start..end)`.
+
+#### Contracts
+- Given `0 <= start <= end <= len(src)`
+- Returns `start <= result <= end`
+
+#### Examples
+| src | start | end | returns |
+| --- | --- | --- | --- |
+| "  \t\nhi  " | 0 | 8 | 4 |
+| "   " | 0 | 3 | 3 |
+| "abc" | 1 | 3 | 1 |
+| "" | 0 | 0 | 0 |
+
+### `trim_end(src: bytes, start: int, end: int) -> int`
+
+Retreats `end` past trailing ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) within `src[start..end)`.
+
+#### Contracts
+- Given `0 <= start <= end <= len(src)`
+- Returns `start <= result <= end`
+
+#### Examples
+| src | start | end | returns |
+| --- | --- | --- | --- |
+| "  hi \r\n" | 0 | 7 | 4 |
+| "   " | 0 | 3 | 0 |
+| "abc" | 0 | 2 | 2 |
+| "" | 0 | 0 | 0 |
+
+### `index_of_byte(src: bytes, start: int, end: int, needle: int) -> int`
+
+Returns the first index in `[start, end)` whose byte equals `needle`, or `-1` if absent.
+
+#### Contracts
+- Given `0 <= start <= end <= len(src)`
+- Returns `result == -1 || (start <= result && result < end)`
+
+#### Examples
+| src | start | end | needle | returns |
+| --- | --- | --- | --- | --- |
+| "alpha:beta:gamma" | 0 | 16 | 58 | 5 |
+| "alpha:beta:gamma" | 6 | 16 | 58 | 10 |
+| "alpha:beta:gamma" | 11 | 16 | 58 | -1 |
+| "" | 0 | 0 | 65 | -1 |
+
+### `index_of_slice(haystack: bytes, start: int, needle: bytes) -> int`
+
+Returns the first index `>= start` where `needle` appears in `haystack`, or `-1` if absent.
+
+#### Contracts
+- Given `0 <= start <= len(haystack)`
+- Returns `result == -1 || (start <= result && result + len(needle) <= len(haystack))`
+
+#### Examples
+| haystack | start | needle | returns |
+| --- | --- | --- | --- |
+| "terrane-std-cursor" | 0 | "std" | 8 |
+| "aaaa" | 1 | "aa" | 1 |
+| "terrane" | 0 | "wasm" | -1 |
+| "abc" | 2 | "" | 2 |
+| "hi" | 0 | "hello" | -1 |
+
+#### Property (25 runs, `s`: bytes len `0..=24`)
+- `index_of_slice(s, 0, s)` == `0`

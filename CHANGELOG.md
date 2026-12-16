@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **High-Level `std` Data Structures & Builders (`25 / 25` `std` modules, `+476` Z3 proofs, `+203` scenarios):**
+  - `plates/std/core/cursor.trn.md` (`std/core/cursor`, pure `0 B` arena, `- Overflow: checked`, `71 / 71` Z3 proofs, `84` scenarios, `1.2 KB`): zero-alloc `read_u16_le`, `read_u32_le`, `slices_eq`, `trim_start`, `trim_end`, `index_of_byte`, and `index_of_slice`.
+  - `plates/std/alloc/str_buf.trn.md` (`std/alloc/str_buf`, `- Overflow: checked`, `122 / 122` Z3 proofs, `29` scenarios, `3.3 KB`): growable `StrBuf` text/binary/RFC-8259 JSON builder (`str_buf_push_u8`, `str_buf_push_bytes`, `str_buf_push_slice`, `str_buf_push_u32_le`, `str_buf_push_i64` via `std/core/fmt`, `str_buf_push_json_str`, `str_buf_finish`).
+  - `plates/std/alloc/deque.trn.md` (`std/alloc/deque`, `- Overflow: checked`, `68 / 68` Z3 proofs, `30` scenarios, `2.7 KB`): growable circular ring-buffer `DequeI64` (`deque_push_back`, `deque_push_front`, `deque_pop_front_or`, `deque_pop_back_or`, `deque_peek_front_or`, `deque_len`).
+  - `plates/std/alloc/set.trn.md` (`std/alloc/set`, `- Overflow: bv64`, `84 / 84` Z3 proofs, `30` scenarios, `2.6 KB`): open-addressed linear-probing `SetI64` hash set with tombstone deletion and automatic rehashing.
+  - `plates/std/alloc/str_map.trn.md` (`std/alloc/str_map`, `- Overflow: bv64`, `131 / 131` Z3 proofs, `30` scenarios, `5.6 KB`): collision-safe byte-slice/string-keyed arena hash map `StrMapI64` composing `std/core/hash::fnv1a64` and `std/core/cursor::slices_eq`.
 - **Compiler & Agent Ergonomics (`and`/`or`/`implies` short-circuiting, 512-const limit, BLAKE3 Z3 proof cache, `--fn` proving, and file-backed MCP tools):**
   - Implemented true short-circuiting boolean control flow for `(and ...)`, `(or ...)`, and `(implies ...)` in both `plates/compiler/.trn/wasm_emit.trn` (Wasm `if (result i32)`) and `plates/compiler/.trn/smt_vcgen.trn` (path-conditioned obligation encoding with `asm_guard_pop`), so idioms like `(and (lt i (len s)) (eq (load_u8 s i) 65))` and `(and (ne d 0) (eq (div x d) 5))` both Z3-prove and execute without runtime traps.
   - Raised the module `const` cap from `128` to `512` across `ir_checker.trn` (with `1,024`-slot lexical env), `smt_vcgen.trn`, and `wasm_emit.trn`, preserving the bit-exact `11 / 11` `Stage 2 == Stage 3` fixed point (`345.1 KB`).
