@@ -211,7 +211,7 @@ fn mcp_self_hosted_protocol_initialize_catalog_and_errors() {
     .expect("tools/list response");
     assert_eq!(
         catalog["result"]["tools"].as_array().expect("tools").len(),
-        8
+        9
     );
 
     assert!(
@@ -347,4 +347,23 @@ fn mcp_file_backed_prove_fn_and_verify_file_tools() {
     );
     assert!(!ver_err, "terrane_verify_file failed: {ver_rep}");
     assert_eq!(ver_rep["passed"], true);
+
+    let (std_rep, std_err) = call_tool(
+        &mut state,
+        12,
+        "terrane_std_catalog",
+        &json!({ "filter": "btree" }),
+    );
+    assert!(!std_err, "terrane_std_catalog failed: {std_rep}");
+    assert_eq!(std_rep["count"], json!(1));
+    let mods = std_rep["modules"].as_array().expect("modules array");
+    assert_eq!(mods[0]["module"], json!("std/alloc/btree_map"));
+    assert_eq!(mods[0]["permissions"], json!("alloc"));
+    assert!(
+        mods[0]["exports"]
+            .as_array()
+            .expect("exports")
+            .iter()
+            .any(|s| s.as_str().is_some_and(|e| e.starts_with("btree_new(")))
+    );
 }

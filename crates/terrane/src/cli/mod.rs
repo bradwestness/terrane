@@ -3,6 +3,7 @@
 pub mod bootstrap_cmd;
 pub mod cli_bridge;
 pub mod cli_workspace;
+pub mod init_cmd;
 pub mod mcp;
 pub mod mcp_files;
 pub mod plate_cmd;

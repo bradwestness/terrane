@@ -1,0 +1,391 @@
+; Self-hosted `std/` library catalog generator (`terrane std list` & MCP `terrane_std_catalog`).
+(module cli/init/catalog
+  (const SPEC_HDR i64 16)
+  (const REC_STRIDE i64 6)
+  (const REC_EXPORT i64 1)
+  (const REC_PARAM i64 2)
+  (const REC_DOC i64 13)
+  (const MAX_PARAMS i64 512)
+  (const MAX_EXPORTS i64 128)
+
+  (fn push_cap_if
+    (params (mut sb std/alloc/str_buf::StrBuf) (val mask i64) (val bit i64) (ref label bytes) (mut wrote buf))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data))) (ge (len wrote) 1)))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (ne (band mask bit) 0)
+        (then
+          (if (gt (load wrote 0) 0)
+            (then (do (call std/alloc/str_buf::str_buf_push_bytes sb ", "))))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sb label))
+          (store wrote 0 1)))))
+
+  ; Formats packed `cap_flags` into `"pure"`, `"unconstrained"`, or comma-separated capabilities.
+  (fn format_caps_csv
+    (params (val cap_flags i64))
+    (eff alloc)
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body
+      (let has_allow (ne (band cap_flags 1) 0))
+      (if (not has_allow)
+        (then
+          (let out (alloc_bytes 13))
+          (copy_bytes out 0 "unconstrained" 0 13)
+          (ret out)))
+      (let mask (band (shr_u cap_flags 1) 2047))
+      (if (eq mask 0)
+        (then
+          (let out (alloc_bytes 4))
+          (copy_bytes out 0 "pure" 0 4)
+          (ret out)))
+      (let sb (call std/alloc/str_buf::str_buf_new 64))
+      (let wrote (alloc 1))
+      (do (call push_cap_if sb mask 1 "alloc" wrote))
+      (do (call push_cap_if sb mask 2 "io" wrote))
+      (do (call push_cap_if sb mask 4 "clock" wrote))
+      (do (call push_cap_if sb mask 8 "rng" wrote))
+      (do (call push_cap_if sb mask 16 "async" wrote))
+      (do (call push_cap_if sb mask 32 "fs" wrote))
+      (do (call push_cap_if sb mask 64 "http" wrote))
+      (do (call push_cap_if sb mask 128 "db" wrote))
+      (do (call push_cap_if sb mask 256 "net" wrote))
+      (do (call push_cap_if sb mask 512 "smt" wrote))
+      (do (call push_cap_if sb mask 1024 "wasm" wrote))
+      (let res (call std/alloc/str_buf::str_buf_finish sb))
+      (if (lt (len res) 4)
+        (then
+          (let fb (alloc_bytes 4))
+          (copy_bytes fb 0 "pure" 0 4)
+          (ret fb)))
+      (ret res)))
+
+  (fn ends_with
+    (params (ref src bytes) (val s i64) (val l i64) (ref suf bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let sl (len suf))
+      (if (or (lt s 0) (lt l sl) (gt s (len src)) (gt l (sub (len src) s)))
+        (then (ret false)))
+      (ret (call std/core/cursor::slices_eq src (add s (sub l sl)) sl suf 0 sl))))
+
+  (fn copy_slice
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt s 0) (le l 0) (gt s (len src)) (gt l (sub (len src) s)) (gt l 4194304))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes l))
+      (copy_bytes out 0 src s l)
+      (ret out)))
+
+  (fn push_json_safe
+    (params (mut out std/alloc/str_buf::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (let sl (len s))
+      (let oc (get out count))
+      (if (and (le sl 1048576) (le oc 60000000))
+        (then
+          (if (le (add (add oc (mul sl 6)) 2) 67108864)
+            (then
+              (do (call std/alloc/str_buf::str_buf_push_json_str out s))
+              (ret unit)))))
+      (do (call std/alloc/str_buf::str_buf_push_bytes out "\"\""))))
+
+  ; Normalizes internal whitespace/newlines in a doc summary slice into single spaces.
+  (fn normalize_summary
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt s 0) (le e s) (gt e (len src)))
+        (then (ret (alloc_bytes 0))))
+      (let n (sub e s))
+      (let lim (select (le n 512) n 512))
+      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (let_mut i 0)
+      (let_mut prev_ws 1)
+      (while
+        (inv (and (ge i 0) (le i lim) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub lim i))
+        (lt i lim)
+        (let c (load_u8 src (add s i)))
+        (if (or (eq c 32) (eq c 9) (eq c 10) (eq c 13))
+          (then
+            (if (eq prev_ws 0)
+              (then
+                (do (call std/alloc/str_buf::str_buf_push_u8 sb 32))
+                (set prev_ws 1))))
+          (else
+            (do (call std/alloc/str_buf::str_buf_push_u8 sb c))
+            (set prev_ws 0)))
+        (set i (add i 1)))
+      (let raw (call std/alloc/str_buf::str_buf_finish sb))
+      (let rn (len raw))
+      (let te (call std/core/cursor::trim_end raw 0 rn))
+      (ret (call copy_slice raw 0 te))))
+
+  ; Applies `_plate.trn.md` policy at `pol_path` (if present and valid) onto 16-word `child_hdr`.
+  (fn apply_plate_policy_if_exists
+    (params (ref pol_path bytes) (mut child_hdr buf))
+    (eff alloc fs)
+    (req (ge (len child_hdr) SPEC_HDR))
+    (ret unit)
+    (body
+      (if (not (call std/fs/file::exists pol_path)) (then (ret unit)))
+      (let praw (call std/fs/file::read_bytes pol_path))
+      (if (eq (len praw) 0) (then (ret unit)))
+      (let pbuf (call compiler/spec_parser::parse_spec_md praw))
+      (if (or (lt (len pbuf) SPEC_HDR) (ne (load pbuf 0) 0)) (then (ret unit)))
+      (let res (call compiler/plate_linker::apply_policy_ceiling pbuf child_hdr))
+      (if (ge (len res) 6)
+        (then
+          (store child_hdr 4 (load res 2))
+          (store child_hdr 5 (load res 3))
+          (store child_hdr 6 (load res 4))
+          (store child_hdr 7 (load res 5))))))
+
+  ; Formats a single export signature `fn_name(p1: t1, ...) -> ret` into `sig_sb`.
+  (fn format_export_sig
+    (params (ref raw bytes) (ref exp_meta buf) (val ei i64) (ref param_meta buf) (mut sig_sb std/alloc/str_buf::StrBuf))
+    (eff alloc)
+    (req (and (ge ei 0) (lt ei MAX_EXPORTS) (ge (len exp_meta) (mul MAX_EXPORTS 6)) (ge (len param_meta) (mul MAX_PARAMS 4))
+              (ge (get sig_sb count) 0) (le (get sig_sb count) (len (get sig_sb data)))))
+    (ens (and (ge (get sig_sb count) 0) (le (get sig_sb count) (len (get sig_sb data)))))
+    (ret unit)
+    (body
+      (let eb (mul ei 6))
+      (let fs (load exp_meta eb))
+      (let fe (load exp_meta (add eb 1)))
+      (let rs (load exp_meta (add eb 2)))
+      (let re (load exp_meta (add eb 3)))
+      (let p0 (load exp_meta (add eb 4)))
+      (let pc (load exp_meta (add eb 5)))
+      (if (and (ge fs 0) (le fs fe) (le fe (len raw)))
+        (then (do (call std/alloc/str_buf::str_buf_push_slice sig_sb raw fs (sub fe fs)))))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sig_sb 40))
+      (let safe_pc (select (and (ge p0 0) (ge pc 0) (le p0 MAX_PARAMS) (le pc (sub MAX_PARAMS p0))) pc 0))
+      (let_mut pi 0)
+      (while
+        (inv (and (ge pi 0) (le pi safe_pc) (ge (get sig_sb count) 0) (le (get sig_sb count) (len (get sig_sb data)))))
+        (decreases (sub safe_pc pi))
+        (lt pi safe_pc)
+        (if (gt pi 0) (then (do (call std/alloc/str_buf::str_buf_push_bytes sig_sb ", "))))
+        (let pb (mul (add p0 pi) 4))
+        (let pns (load param_meta pb))
+        (let pne (load param_meta (add pb 1)))
+        (let pts (load param_meta (add pb 2)))
+        (let pte (load param_meta (add pb 3)))
+        (if (and (ge pns 0) (le pns pne) (le pne (len raw)))
+          (then (do (call std/alloc/str_buf::str_buf_push_slice sig_sb raw pns (sub pne pns)))))
+        (do (call std/alloc/str_buf::str_buf_push_bytes sig_sb ": "))
+        (if (and (ge pts 0) (le pts pte) (le pte (len raw)))
+          (then (do (call std/alloc/str_buf::str_buf_push_slice sig_sb raw pts (sub pte pts)))))
+        (set pi (add pi 1)))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sig_sb ") -> "))
+      (if (and (ge rs 0) (le rs re) (le re (len raw)))
+        (then (do (call std/alloc/str_buf::str_buf_push_slice sig_sb raw rs (sub re rs)))))))
+
+  ; Appends one module entry to `out` (JSON or plain text). Returns `true` if included.
+  (fn emit_module_entry
+    (params (ref rel_path bytes) (ref filter bytes) (val json bool) (val idx i64) (mut out std/alloc/str_buf::StrBuf))
+    (eff alloc fs)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret bool)
+    (body
+      (let raw (call std/fs/file::read_bytes rel_path))
+      (if (eq (len raw) 0) (then (ret false)))
+      (let sbuf (call compiler/spec_parser::parse_spec_md raw))
+      (let sbuf_len (len sbuf))
+      (if (or (lt sbuf_len SPEC_HDR) (ne (load sbuf 0) 0)) (then (ret false)))
+      (let ns (load sbuf 2))
+      (let ne (load sbuf 3))
+      (if (or (lt ns 0) (le ne ns) (gt ne (len raw))) (then (ret false)))
+      (let mod_name (call copy_slice raw ns (sub ne ns)))
+
+      ; Apply optional substring filter against module namespace
+      (if (gt (len filter) 0)
+        (then
+          (if (lt (call std/core/cursor::index_of_slice mod_name 0 filter) 0)
+            (then (ret false)))))
+
+      ; Compose root `_plate.trn.md` + parent dir `_plate.trn.md` ceilings
+      (let eff_hdr (alloc SPEC_HDR))
+      (let_mut hi 0)
+      (while
+        (inv (and (ge hi 0) (le hi SPEC_HDR)))
+        (decreases (sub SPEC_HDR hi))
+        (lt hi SPEC_HDR)
+        (store eff_hdr hi (load sbuf hi))
+        (set hi (add hi 1)))
+      (do (call apply_plate_policy_if_exists "_plate.trn.md" eff_hdr))
+      (let slash (call std/core/cursor::index_of_byte rel_path 0 (len rel_path) 47))
+      (if (gt slash 0)
+        (then
+          (let psb (call std/alloc/str_buf::str_buf_new 64))
+          (do (call std/alloc/str_buf::str_buf_push_slice psb rel_path 0 (add slash 1)))
+          (do (call std/alloc/str_buf::str_buf_push_bytes psb "_plate.trn.md"))
+          (let sub_pol (call std/alloc/str_buf::str_buf_finish psb))
+          (do (call apply_plate_policy_if_exists sub_pol eff_hdr))))
+
+      (let perms (call format_caps_csv (load eff_hdr 4)))
+
+      ; Collect exports, params, and module doc summary
+      (let rc0 (load sbuf 8))
+      (let max_rc (div (sub sbuf_len SPEC_HDR) REC_STRIDE))
+      (let rc1 (select (lt rc0 0) 0 rc0))
+      (let rc (select (gt rc1 max_rc) max_rc rc1))
+      (let param_meta (alloc (mul MAX_PARAMS 4)))
+      (let exp_meta (alloc (mul MAX_EXPORTS 6)))
+      (let_mut param_cnt 0)
+      (let_mut pend_p 0)
+      (let_mut exp_cnt 0)
+      (let_mut doc_s -1)
+      (let_mut doc_e -1)
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rc) (ge param_cnt 0) (le param_cnt MAX_PARAMS) (ge pend_p 0) (le pend_p param_cnt) (ge exp_cnt 0) (le exp_cnt MAX_EXPORTS)))
+        (decreases (sub rc ri))
+        (lt ri rc)
+        (let rb (add SPEC_HDR (mul ri REC_STRIDE)))
+        (if (gt (add rb REC_STRIDE) sbuf_len) (then (break)))
+        (let rk (load sbuf rb))
+        (if (eq rk REC_PARAM)
+          (then
+            (if (lt param_cnt MAX_PARAMS)
+              (then
+                (let pb (mul param_cnt 4))
+                (store param_meta pb (load sbuf (add rb 2)))
+                (store param_meta (add pb 1) (load sbuf (add rb 3)))
+                (store param_meta (add pb 2) (load sbuf (add rb 4)))
+                (store param_meta (add pb 3) (load sbuf (add rb 5)))
+                (set param_cnt (add param_cnt 1)))))
+          (elif (eq rk REC_EXPORT)
+            (if (lt exp_cnt MAX_EXPORTS)
+              (then
+                (let eb (mul exp_cnt 6))
+                (store exp_meta eb (load sbuf (add rb 1)))
+                (store exp_meta (add eb 1) (load sbuf (add rb 2)))
+                (store exp_meta (add eb 2) (load sbuf (add rb 3)))
+                (store exp_meta (add eb 3) (load sbuf (add rb 4)))
+                (store exp_meta (add eb 4) pend_p)
+                (store exp_meta (add eb 5) (sub param_cnt pend_p))
+                (set exp_cnt (add exp_cnt 1))))
+            (set pend_p param_cnt))
+          (elif (and (eq rk REC_DOC) (lt (load sbuf (add rb 1)) 0) (lt doc_s 0))
+            (let ds_ (load sbuf (add rb 2)))
+            (let de_ (load sbuf (add rb 3)))
+            (if (and (ge ds_ 0) (lt ds_ de_) (le de_ (len raw)))
+              (then
+                (let ts (call std/core/cursor::trim_start raw ds_ de_))
+                (let te (call std/core/cursor::trim_end raw ts de_))
+                (if (lt ts te)
+                  (then
+                    (set doc_s ts)
+                    (set doc_e te)))))))
+        (set ri (add ri 1)))
+
+      (let summary (call normalize_summary raw doc_s doc_e))
+
+      (if json
+        (then
+          (if (gt idx 0) (then (do (call std/alloc/str_buf::str_buf_push_u8 out 44))))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out "{\"module\":"))
+          (do (call push_json_safe out mod_name))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out ",\"permissions\":"))
+          (do (call push_json_safe out perms))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out ",\"summary\":"))
+          (do (call push_json_safe out summary))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out ",\"exports\":["))
+          (let_mut ei 0)
+          (while
+            (inv (and (ge ei 0) (le ei exp_cnt) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+            (decreases (sub exp_cnt ei))
+            (lt ei exp_cnt)
+            (if (gt ei 0) (then (do (call std/alloc/str_buf::str_buf_push_u8 out 44))))
+            (let ssb (call std/alloc/str_buf::str_buf_new 64))
+            (do (call format_export_sig raw exp_meta ei param_meta ssb))
+            (let sig (call std/alloc/str_buf::str_buf_finish ssb))
+            (do (call push_json_safe out sig))
+            (set ei (add ei 1)))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out "]}")))
+        (else
+          (do (call std/alloc/str_buf::str_buf_push_bytes out mod_name))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out " ["))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out perms))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out "]\n"))
+          (if (gt (len summary) 0)
+            (then
+              (do (call std/alloc/str_buf::str_buf_push_bytes out "  "))
+              (do (call std/alloc/str_buf::str_buf_push_bytes out summary))
+              (do (call std/alloc/str_buf::str_buf_push_u8 out 10))))
+          (if (gt exp_cnt 0)
+            (then
+              (do (call std/alloc/str_buf::str_buf_push_bytes out "  exports: "))
+              (let_mut ei 0)
+              (while
+                (inv (and (ge ei 0) (le ei exp_cnt) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+                (decreases (sub exp_cnt ei))
+                (lt ei exp_cnt)
+                (if (gt ei 0) (then (do (call std/alloc/str_buf::str_buf_push_bytes out ", "))))
+                (do (call format_export_sig raw exp_meta ei param_meta out))
+                (set ei (add ei 1)))
+              (do (call std/alloc/str_buf::str_buf_push_u8 out 10))))))
+      (ret true)))
+
+  (fn list_std_catalog
+    (params (ref filter bytes) (val json bool))
+    (eff alloc fs)
+    (req (le (len filter) 256))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let listing (call std/fs/file::list_files ""))
+      (let n (len listing))
+      (let body_sb (call std/alloc/str_buf::str_buf_new 512))
+      (let_mut count 0)
+      (let_mut pos 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge pos 0) (le pos n) (ge count 0) (le count 512) (ge g 0) (le g 2048)
+                  (ge (get body_sb count) 0) (le (get body_sb count) (len (get body_sb data)))))
+        (decreases (sub 2048 g))
+        (and (lt pos n) (lt g 2048) (lt count 512))
+        (let nl (call std/core/cursor::index_of_byte listing pos n 10))
+        (let end (select (ge nl 0) nl n))
+        (let plen (sub end pos))
+        (if (and (gt plen 7)
+                 (call ends_with listing pos plen ".trn.md")
+                 (not (call ends_with listing pos plen "_plate.trn.md")))
+          (then
+            (let rel (call copy_slice listing pos plen))
+            (if (call emit_module_entry rel filter json count body_sb)
+              (then (set count (add count 1))))))
+        (if (lt nl 0) (then (break)))
+        (set pos (add nl 1))
+        (set g (add g 1)))
+
+      (let body_bytes (call std/alloc/str_buf::str_buf_finish body_sb))
+      (let out (call std/alloc/str_buf::str_buf_new 512))
+      (do (call std/alloc/str_buf::str_buf_push_u8 out 0))
+      (if json
+        (then
+          (do (call std/alloc/str_buf::str_buf_push_bytes out "{\"count\":"))
+          (do (call std/alloc/str_buf::str_buf_push_i64 out count))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out ",\"modules\":["))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out body_bytes))
+          (do (call std/alloc/str_buf::str_buf_push_bytes out "]}")))
+        (else
+          (if (eq count 0)
+            (then (do (call std/alloc/str_buf::str_buf_push_bytes out "No std modules found.\n")))
+            (else (do (call std/alloc/str_buf::str_buf_push_bytes out body_bytes))))))
+      (ret (call std/alloc/str_buf::str_buf_finish out)))))

@@ -10,6 +10,7 @@ mod cli;
 use anyhow::{Result, bail};
 use cli::bootstrap_cmd::cmd_bootstrap;
 use cli::cli_bridge::{CliOutcome, Command, parse_cli_argv};
+use cli::init_cmd::{cmd_init, cmd_std_list};
 use cli::mcp;
 use cli::plate_cmd::{cmd_build_plate, cmd_emit_linked, cmd_plate, cmd_run_linked, cmd_run_plate};
 use cli::self_host_cmd::{
@@ -109,16 +110,7 @@ fn dispatch_command(command: Command) -> Result<()> {
             smt_mode,
             overflow,
             self_hosted,
-        } => {
-            let mode = overflow.then_some(SmtMode::Checked).or(smt_mode);
-            let spec_path = spec.unwrap_or_else(default_plates_root);
-            let target = file.unwrap_or_else(|| resolve_trn_companion(&spec_path));
-            if self_hosted {
-                cmd_verify_self_hosted(&spec_path, &target, json, z3, mode)
-            } else {
-                cmd_verify(&spec_path, &target, json, z3, seed, mode)
-            }
-        }
+        } => dispatch_verify(spec, file, json, z3, seed, smt_mode, overflow, self_hosted),
         Command::Bootstrap {
             compiler_dir,
             out,
@@ -134,6 +126,38 @@ fn dispatch_command(command: Command) -> Result<()> {
         Command::Parse { file, json } => cmd_parse(&file, json),
         Command::Plate { action } => cmd_plate(action),
         Command::Mcp => mcp::serve_stdio(),
+        Command::Init {
+            name,
+            mode,
+            force,
+            json,
+        } => cmd_init(name.as_deref(), mode, force, json),
+        Command::StdList {
+            filter,
+            plates_dir,
+            json,
+        } => cmd_std_list(filter.as_deref(), plates_dir.as_deref(), json),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_verify(
+    spec: Option<std::path::PathBuf>,
+    file: Option<std::path::PathBuf>,
+    json: bool,
+    z3: String,
+    seed: u64,
+    smt_mode: Option<SmtMode>,
+    overflow: bool,
+    self_hosted: bool,
+) -> Result<()> {
+    let mode = overflow.then_some(SmtMode::Checked).or(smt_mode);
+    let spec_path = spec.unwrap_or_else(default_plates_root);
+    let target = file.unwrap_or_else(|| resolve_trn_companion(&spec_path));
+    if self_hosted {
+        cmd_verify_self_hosted(&spec_path, &target, json, z3, mode)
+    } else {
+        cmd_verify(&spec_path, &target, json, z3, seed, mode)
     }
 }
 

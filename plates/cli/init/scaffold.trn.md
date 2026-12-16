@@ -1,0 +1,44 @@
+# cli/init/scaffold
+
+Self-hosted project scaffolder for `terrane init [name] [--lib | --workspace] [--force]`.
+Writes convention-over-configuration Terrane project skeletons (`_plate.trn.md`, `.trn.md` specs,
+`.trn/*.trn` implementations, `.gitattributes`, `.gitignore`, `.editorconfig`, `.mcp.json`,
+`.github/workflows/ci.yml`, and a Terrane-idiomatic `AGENTS.md`) via capability-confined `std/fs/file`.
+
+## Dependencies
+- `std` (allow: `alloc, fs`)
+
+## Limits
+- Overflow: checked
+
+## Behavior
+
+### `validate_project_name(name: bytes) -> bool`
+
+Returns `true` iff `name` is a valid Terrane project/plate slug (`1..=64` bytes, starts with lowercase ASCII letter `[a-z]`, followed by `[a-z0-9_-]*`, with no leading/trailing hyphen or path separators).
+
+- Returns `result == false or (1 <= len(name) and len(name) <= 64)`
+
+| name | returns |
+| --- | --- |
+| "demo" | true |
+| "my-app_2" | true |
+| "" | false |
+| "123abc" | false |
+| "MyApp" | false |
+| "../escape" | false |
+| "a/b" | false |
+| "bad-" | false |
+
+### `init_project(name: bytes, mode: int, force: bool) -> bytes`
+
+Scaffolds a complete Terrane project in the mounted target root (`mode`: `0` = single-Plate executable app, `1` = single-Plate library, `2` = multi-Plate `plates/` workspace). Refuses to overwrite existing files unless `force` is `true`. Returns `[0][u32_le file_count][file_count * [u32_le len][rel_path]]` on success or `[1][utf8 error]` on failure.
+
+- Given `len(name) <= 256`
+- Returns `len(result) >= 1`
+
+| name | mode | force | returns |
+| --- | --- | --- | --- |
+| "" | 0 | false | b"\x01invalid project name (use lowercase [a-z][a-z0-9_-]*, 1..=64 chars)" |
+| "../bad" | 0 | false | b"\x01invalid project name (use lowercase [a-z][a-z0-9_-]*, 1..=64 chars)" |
+| "demo" | 9 | false | b"\x01invalid init mode (expected 0=app, 1=lib, 2=workspace)" |

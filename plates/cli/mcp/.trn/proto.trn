@@ -6,7 +6,7 @@
   (const ACT_RESPOND i64 1)
   (const ACT_DISPATCH i64 2)
 
-  ; Tool IDs (1..=8)
+  ; Tool IDs (1..=9)
   (const TOOL_GRAPH_PUT i64 1)
   (const TOOL_GRAPH_SNAPSHOT i64 2)
   (const TOOL_CHECK i64 3)
@@ -15,8 +15,9 @@
   (const TOOL_VERIFY_SPEC i64 6)
   (const TOOL_VERIFY_FILE i64 7)
   (const TOOL_RUN i64 8)
+  (const TOOL_STD_CATALOG i64 9)
 
-  (const TOOLS_CATALOG_JSON bytes "{\"tools\":[{\"name\":\"terrane_graph_put\",\"description\":\"Upsert a Terrane (module ...) or single (fn ...) node into the BLAKE3 semantic graph.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"}},\"required\":[\"source\"]}},{\"name\":\"terrane_graph_snapshot\",\"description\":\"Inspect the current content-addressed semantic graph DAG and BLAKE3 hashes.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"terrane_check\",\"description\":\"Run static type, ownership, region, capability checks and report typed holes.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"terrane_prove\",\"description\":\"Verify all req/ens/assert/div/bounds contracts with Z3 (optionally in checked overflow or bv64 mode) and return JSON counterexamples.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"z3\":{\"type\":\"string\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]}}}},{\"name\":\"terrane_prove_fn\",\"description\":\"Read a .trn file from disk and Z3-prove a single function (or subset of functions) using the BLAKE3 proof cache.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"function\":{\"type\":\"string\"},\"functions\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"z3\":{\"type\":\"string\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]},\"no_cache\":{\"type\":\"boolean\"}},\"required\":[\"path\"]}},{\"name\":\"terrane_verify_spec\",\"description\":\"Verify the active semantic graph against a human-authored .trn.md boundary (capabilities, Z3 contracts, Wasm/fuel/arena budgets, and scenarios).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"string\"},\"z3\":{\"type\":\"string\"},\"seed\":{\"type\":\"integer\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]}},\"required\":[\"spec\"]}},{\"name\":\"terrane_verify_file\",\"description\":\"Verify a .trn.md spec file on disk (auto-resolving .trn/<stem>.trn and Plate dependencies) and return structured JSON results.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec_path\":{\"type\":\"string\"},\"module_path\":{\"type\":\"string\"},\"z3\":{\"type\":\"string\"},\"seed\":{\"type\":\"integer\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]}},\"required\":[\"spec_path\"]}},{\"name\":\"terrane_run\",\"description\":\"Compile the active graph to Wasm and run an export deterministically in Wasmtime with fuel & arena profiling.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"function\":{\"type\":\"string\"},\"args\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"seed\":{\"type\":\"integer\"},\"fuel_limit\":{\"type\":\"integer\"}},\"required\":[\"function\"]}}]}")
+  (const TOOLS_CATALOG_JSON bytes "{\"tools\":[{\"name\":\"terrane_graph_put\",\"description\":\"Upsert a Terrane (module ...) or single (fn ...) node into the BLAKE3 semantic graph.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"}},\"required\":[\"source\"]}},{\"name\":\"terrane_graph_snapshot\",\"description\":\"Inspect the current content-addressed semantic graph DAG and BLAKE3 hashes.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"terrane_check\",\"description\":\"Run static type, ownership, region, capability checks and report typed holes.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"terrane_prove\",\"description\":\"Verify all req/ens/assert/div/bounds contracts with Z3 (optionally in checked overflow or bv64 mode) and return JSON counterexamples.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"z3\":{\"type\":\"string\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]}}}},{\"name\":\"terrane_prove_fn\",\"description\":\"Read a .trn file from disk and Z3-prove a single function (or subset of functions) using the BLAKE3 proof cache.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"function\":{\"type\":\"string\"},\"functions\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"z3\":{\"type\":\"string\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]},\"no_cache\":{\"type\":\"boolean\"}},\"required\":[\"path\"]}},{\"name\":\"terrane_verify_spec\",\"description\":\"Verify the active semantic graph against a human-authored .trn.md boundary (capabilities, Z3 contracts, Wasm/fuel/arena budgets, and scenarios).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"string\"},\"z3\":{\"type\":\"string\"},\"seed\":{\"type\":\"integer\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]}},\"required\":[\"spec\"]}},{\"name\":\"terrane_verify_file\",\"description\":\"Verify a .trn.md spec file on disk (auto-resolving .trn/<stem>.trn and Plate dependencies) and return structured JSON results.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"spec_path\":{\"type\":\"string\"},\"module_path\":{\"type\":\"string\"},\"z3\":{\"type\":\"string\"},\"seed\":{\"type\":\"integer\"},\"smt_mode\":{\"type\":\"string\",\"enum\":[\"int\",\"checked\",\"bv64\"]}},\"required\":[\"spec_path\"]}},{\"name\":\"terrane_run\",\"description\":\"Compile the active graph to Wasm and run an export deterministically in Wasmtime with fuel & arena profiling.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"function\":{\"type\":\"string\"},\"args\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"seed\":{\"type\":\"integer\"},\"fuel_limit\":{\"type\":\"integer\"}},\"required\":[\"function\"]}},{\"name\":\"terrane_std_catalog\",\"description\":\"Query verified Terrane std/ library modules, exported function signatures, and required capabilities (optional substring filter).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"filter\":{\"type\":\"string\"},\"plates_dir\":{\"type\":\"string\"}}}}]}")
 
   ; Copies `src[s..s+l]` into a fresh `bytes` buffer.
   (fn slice_copy
@@ -194,14 +195,14 @@
       (let _7 (call std/alloc/str_buf::str_buf_push_bytes sb "}}"))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
-  ; Builds the 8-tool MCP dispatch lookup map (`tool_name -> tool_id`).
+  ; Builds the 9-tool MCP dispatch lookup map (`tool_name -> tool_id`).
   (fn build_tool_map
     (params)
     (eff alloc)
     (ens (and (gt (get result cap) 0) (ge (len (get result offs)) (get result cap)) (ge (len (get result lens)) (get result cap)) (ge (len (get result hashes)) (get result cap)) (ge (len (get result vals)) (get result cap)) (ge (len (get result states)) (get result cap)) (ge (get result arena_len) 0) (le (get result arena_len) (len (get result arena)))))
     (ret std/alloc/str_map::StrMapI64)
     (body
-      (let m (call std/alloc/str_map::str_map_new 16))
+      (let m (call std/alloc/str_map::str_map_new 32))
       (let _1 (call std/alloc/str_map::str_map_insert m "terrane_graph_put" TOOL_GRAPH_PUT))
       (let _2 (call std/alloc/str_map::str_map_insert m "terrane_graph_snapshot" TOOL_GRAPH_SNAPSHOT))
       (let _3 (call std/alloc/str_map::str_map_insert m "terrane_check" TOOL_CHECK))
@@ -210,6 +211,7 @@
       (let _6 (call std/alloc/str_map::str_map_insert m "terrane_verify_spec" TOOL_VERIFY_SPEC))
       (let _7 (call std/alloc/str_map::str_map_insert m "terrane_verify_file" TOOL_VERIFY_FILE))
       (let _8 (call std/alloc/str_map::str_map_insert m "terrane_run" TOOL_RUN))
+      (let _9 (call std/alloc/str_map::str_map_insert m "terrane_std_catalog" TOOL_STD_CATALOG))
       (ret m)))
 
   ; Routes one JSON-RPC 2.0 request line into `ACT_IGNORE`, `ACT_RESPOND`, or `ACT_DISPATCH`.

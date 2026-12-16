@@ -19,6 +19,7 @@ and `cli/bootstrap` (self-hosted 3-stage fixed-point compiler bootstrapper), and
 - `cli/plate`
 - `cli/bootstrap`
 - `cli/verify`
+- `cli/init`
 
 ## Entrypoint
 - `main`

@@ -54,3 +54,4 @@ Returns the action tag (`0` = ignore, `1` = respond directly, `2` = dispatch too
 | "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_check\",\"arguments\":123}}" | "0.1.0" | 1 |
 | "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\"}}" | "0.1.0" | 1 |
 | "{\"jsonrpc\":\"2.0\",\"id\":\"abc\",\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_prove_fn\",\"arguments\":{\"path\":\"a.trn\"}}}" | "0.1.0" | 2 |
+| "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_std_catalog\",\"arguments\":{\"filter\":\"alloc\"}}}" | "0.1.0" | 2 |

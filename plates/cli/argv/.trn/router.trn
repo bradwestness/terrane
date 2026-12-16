@@ -6,7 +6,7 @@
   (const STATUS_PRINT i64 1)
   (const STATUS_ERR i64 2)
 
-  ; Command IDs (1..=15)
+  ; Command IDs (1..=17) and group sentinels (100..=101)
   (const CMD_CHECK i64 1)
   (const CMD_PROVE i64 2)
   (const CMD_GRAPH i64 3)
@@ -22,7 +22,10 @@
   (const CMD_PLATE_INSPECT i64 13)
   (const CMD_PLATE_VERIFY i64 14)
   (const CMD_MCP i64 15)
-  (const CMD_PLATE_GROUP i64 16)
+  (const CMD_INIT i64 16)
+  (const CMD_STD_LIST i64 17)
+  (const CMD_PLATE_GROUP i64 100)
+  (const CMD_STD_GROUP i64 101)
 
   ; TLV tags
   (const TAG_POS i64 1)
@@ -46,9 +49,12 @@
   (const TAG_PLATES_DIR i64 19)
   (const TAG_PLATE_ARG i64 20)
   (const TAG_FS_ROOT i64 21)
+  (const TAG_LIB i64 22)
+  (const TAG_WORKSPACE i64 23)
+  (const TAG_FORCE i64 24)
 
   ; Allowance bitmasks `(1 << cmd_id)`
-  (const M_JSON i64 31982)
+  (const M_JSON i64 228590)
   (const M_SELF_HOSTED i64 150)
   (const M_OVERFLOW i64 132)
   (const M_NO_CACHE i64 4)
@@ -66,9 +72,10 @@
   (const M_SEED i64 192)
   (const M_FUEL i64 64)
   (const M_COMPILER_DIR i64 256)
-  (const M_PLATES_DIR i64 24576)
+  (const M_PLATES_DIR i64 155648)
+  (const M_INIT_ONLY i64 65536)
 
-  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify module(s) against .trn.md boundary specs\n  run [target]           Run an executable Plate or a single .trn export (--fn)\n  build [target]         Build an executable Plate to .wasm or Cranelift AOT (.cwasm)\n  emit <file> -o <out>   Compile a verified module to .wasm or .cwasm\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.md boundary as a .wit world\n  doc [dir] -o <out>     Generate static HTML API documentation from .trn.md specs\n  plate <inspect|verify> Inspect or verify standalone Terrane Plates\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ modules, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify module(s) against .trn.md boundary specs\n  run [target]           Run an executable Plate or a single .trn export (--fn)\n  build [target]         Build an executable Plate to .wasm or Cranelift AOT (.cwasm)\n  emit <file> -o <out>   Compile a verified module to .wasm or .cwasm\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.md boundary as a .wit world\n  doc [dir] -o <out>     Generate static HTML API documentation from .trn.md specs\n  plate <inspect|verify> Inspect or verify standalone Terrane Plates\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
 
   ; Copies `src[start..start+length]` into a fresh `bytes` slice.
   (fn slice_copy
@@ -187,16 +194,18 @@
       (let _12 (call std/alloc/str_map::str_map_insert m "parse" CMD_PARSE))
       (let _13 (call std/alloc/str_map::str_map_insert m "plate" CMD_PLATE_GROUP))
       (let _14 (call std/alloc/str_map::str_map_insert m "mcp" CMD_MCP))
+      (let _15 (call std/alloc/str_map::str_map_insert m "init" CMD_INIT))
+      (let _16 (call std/alloc/str_map::str_map_insert m "std" CMD_STD_GROUP))
       (ret m)))
 
-  ; Packs `(takes_val << 24) | (tag << 16) | allowed_mask` for the flag lookup table.
+  ; Packs `(takes_val << 32) | (tag << 24) | allowed_mask` for the flag lookup table.
   (fn pack_flag
     (params (val takes_val i64) (val tag i64) (val mask i64))
     (eff)
-    (req (and (ge takes_val 0) (le takes_val 1) (ge tag 0) (le tag 31) (ge mask 0) (le mask 65535)))
+    (req (and (ge takes_val 0) (le takes_val 1) (ge tag 0) (le tag 31) (ge mask 0) (le mask 16777215)))
     (ret i64)
     (body
-      (ret (add (add (mul takes_val 16777216) (mul tag 65536)) mask))))
+      (ret (add (add (mul takes_val 4294967296) (mul tag 16777216)) mask))))
 
   ; Populates the CLI flag descriptor table in `StrMapI64`.
   (fn build_flag_map
@@ -227,6 +236,9 @@
       (let _19 (call std/alloc/str_map::str_map_insert m "--specs-dir" (call pack_flag 1 TAG_PLATES_DIR M_PLATES_DIR)))
       (let _20 (call std/alloc/str_map::str_map_insert m "--fs-root" (call pack_flag 1 TAG_FS_ROOT M_FS_ROOT)))
       (let _21 (call std/alloc/str_map::str_map_insert m "--fs-read-only" (call pack_flag 0 TAG_FS_RO M_FS_RO)))
+      (let _22 (call std/alloc/str_map::str_map_insert m "--lib" (call pack_flag 0 TAG_LIB M_INIT_ONLY)))
+      (let _23 (call std/alloc/str_map::str_map_insert m "--workspace" (call pack_flag 0 TAG_WORKSPACE M_INIT_ONLY)))
+      (let _24 (call std/alloc/str_map::str_map_insert m "--force" (call pack_flag 0 TAG_FORCE M_INIT_ONLY)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.
@@ -253,32 +265,34 @@
     (body
       (ret (or (call std/core/cursor::slices_eq src s l "int" 0 3) (call std/core/cursor::slices_eq src s l "checked" 0 7) (call std/core/cursor::slices_eq src s l "bv64" 0 4)))))
 
-  ; Computes `1 << cmd_id` for `1 <= cmd_id <= 15` without shifting overflow.
+  ; Computes `1 << cmd_id` for `1 <= cmd_id <= 20` without shifting overflow.
   (fn cmd_bit
     (params (val cmd_id i64))
     (eff)
-    (req (and (ge cmd_id 1) (le cmd_id 15)))
+    (req (and (ge cmd_id 1) (le cmd_id 20)))
     (ret i64)
     (body
       (let_mut b 1)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i cmd_id) (ge b 1) (le b 32768)))
+        (inv (and (ge i 0) (le i cmd_id) (ge b 1) (le b 1048576)))
         (decreases (sub cmd_id i))
-        (and (lt i cmd_id) (le b 16384))
+        (and (lt i cmd_id) (le b 524288))
         (set b (mul b 2))
         (set i (add i 1)))
       (ret b)))
 
-  ; Validates required positional arguments and required `--out` for `cmd_id`.
+  ; Validates required positional arguments and mutually exclusive options for `cmd_id`.
   (fn validate_required
-    (params (val cmd_id i64) (val pos_count i64) (val has_out i64) (val has_overflow i64) (val has_smt_mode i64))
+    (params (val cmd_id i64) (val pos_count i64) (val has_out i64) (val has_overflow i64) (val has_smt_mode i64) (val has_lib i64) (val has_workspace i64))
     (eff alloc)
     (ens (ge (len result) 0))
     (ret bytes)
     (body
       (if (and (eq has_overflow 1) (eq has_smt_mode 1))
         (then (ret (call make_err "error: '--overflow' cannot be combined with '--smt-mode'\n"))))
+      (if (and (eq has_lib 1) (eq has_workspace 1))
+        (then (ret (call make_err "error: '--lib' cannot be combined with '--workspace'\n"))))
       (if (and (eq cmd_id CMD_CHECK) (lt pos_count 1))
         (then (ret (call make_err "error: missing required argument <file> for 'check'\n"))))
       (if (and (eq cmd_id CMD_PROVE) (lt pos_count 1))
@@ -356,8 +370,22 @@
                 (then (set cmd_id CMD_PLATE_VERIFY))
                 (else (ret (call make_err_slice "error: unknown plate subcommand '" argv_nul s1 l1 "' (expected inspect or verify)\n"))))))
           (set idx 2)))
+      (if (eq cmd_id CMD_STD_GROUP)
+        (then
+          (if (lt ntoks 2)
+            (then (ret (call make_err "error: expected subcommand 'list' after 'std'\n"))))
+          (let s1 (load starts 1))
+          (let l1 (load lens 1))
+          (if (or (lt s1 0) (lt l1 0) (gt s1 (len argv_nul)) (gt l1 (sub (len argv_nul) s1)))
+            (then (ret (call make_err "error: invalid subcommand after 'std'\n"))))
+          (if (call is_help_flag argv_nul s1 l1)
+            (then (ret (call make_help STATUS_PRINT))))
+          (if (call std/core/cursor::slices_eq argv_nul s1 l1 "list" 0 4)
+            (then (set cmd_id CMD_STD_LIST))
+            (else (ret (call make_err_slice "error: unknown std subcommand '" argv_nul s1 l1 "' (expected list)\n"))))
+          (set idx 2)))
 
-      (if (or (lt cmd_id 1) (gt cmd_id 15))
+      (if (or (lt cmd_id 1) (gt cmd_id 17))
         (then (ret (call make_err "error: internal command id out of range\n"))))
 
       (let cbit (call cmd_bit cmd_id))
@@ -370,6 +398,8 @@
       (let_mut has_out 0)
       (let_mut has_overflow 0)
       (let_mut has_smt_mode 0)
+      (let_mut has_lib 0)
+      (let_mut has_workspace 0)
       (let_mut after_dashdash 0)
       (while
         (inv (and (ge idx 0) (le idx ntoks) (ge pos_count 0) (le pos_count 512) (ge (get out count) 0) (le (get out count) (len (get out data))) (le (get out count) 60000000)))
@@ -404,16 +434,18 @@
                     (let packed (call std/alloc/str_map::str_map_get_or flag_map fkey -1))
                     (if (lt packed 0)
                       (then (ret (call make_err_slice "error: unknown option '" argv_nul ts flen "'\n"))))
-                    (let allowed (band packed 65535))
+                    (let allowed (band packed 16777215))
                     (if (eq (band allowed cbit) 0)
                       (then (ret (call make_err_slice "error: option '" argv_nul ts flen "' is not valid for this command\n"))))
-                    (let tag (band (shr_u packed 16) 255))
-                    (let takes_val (band (shr_u packed 24) 1))
+                    (let tag (band (shr_u packed 24) 255))
+                    (let takes_val (band (shr_u packed 32) 1))
                     (if (eq takes_val 0)
                       (then
                         (if (ge eq_pos 0)
                           (then (ret (call make_err_slice "error: option '" argv_nul ts flen "' does not take a value\n"))))
                         (if (eq tag TAG_OVERFLOW) (then (set has_overflow 1)))
+                        (if (eq tag TAG_LIB) (then (set has_lib 1)))
+                        (if (eq tag TAG_WORKSPACE) (then (set has_workspace 1)))
                         (do (call emit_tlv out tag argv_nul ts 0))
                         (set idx (add idx 1)))
                       (else
@@ -445,7 +477,7 @@
                     (if (lt pos_count 512) (then (set pos_count (add pos_count 1))))
                     (set idx (add idx 1)))))))))
 
-      (let req_err (call validate_required cmd_id pos_count has_out has_overflow has_smt_mode))
+      (let req_err (call validate_required cmd_id pos_count has_out has_overflow has_smt_mode has_lib has_workspace))
       (if (gt (len req_err) 0)
         (then (ret req_err)))
       (ret (call std/alloc/str_buf::str_buf_finish out))))

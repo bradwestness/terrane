@@ -264,4 +264,24 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/verify/driver::run_compile_verify req_tlv)))))
+      (ret (call cli/verify/driver::run_compile_verify req_tlv))))
+
+  ; Exported self-hosted project scaffolder (`terrane init`).
+  (fn init_project
+    (params (ref name bytes) (val mode i64) (val force bool))
+    (eff alloc fs)
+    (req (le (len name) 256))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/init/scaffold::init_project name mode force))))
+
+  ; Exported self-hosted `std/` library catalog generator (`terrane std list` & MCP `terrane_std_catalog`).
+  (fn list_std_catalog
+    (params (ref filter bytes) (val json bool))
+    (eff alloc fs)
+    (req (le (len filter) 256))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/init/catalog::list_std_catalog filter json)))))

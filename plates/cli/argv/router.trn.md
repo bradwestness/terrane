@@ -51,3 +51,8 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"emit\x00a.trn" | "0.1.0" | 2 |
 | b"bootstrap\x00--check" | "0.1.0" | 0 |
 | b"check\x00a.trn\x00--bogus" | "0.1.0" | 2 |
+| b"init\x00demo\x00--lib" | "0.1.0" | 0 |
+| b"init\x00demo\x00--workspace\x00--force" | "0.1.0" | 0 |
+| b"init\x00demo\x00--lib\x00--workspace" | "0.1.0" | 2 |
+| b"std\x00list\x00alloc\x00--json" | "0.1.0" | 0 |
+| b"std\x00bogus" | "0.1.0" | 2 |

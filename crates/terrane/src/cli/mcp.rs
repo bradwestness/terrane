@@ -72,6 +72,7 @@ impl OracleState {
                     6 => self.tool_verify_spec(&args),
                     7 => crate::cli::mcp_files::tool_verify_file(&args),
                     8 => self.tool_run(&args),
+                    9 => Self::tool_std_catalog(&args),
                     other => Err(format!("unknown tool id {other}")),
                 };
                 let (text, is_error) = match payload {
@@ -221,6 +222,15 @@ impl OracleState {
         };
         let res = run_wasm(&out.wasm_bytes, fn_name, &fn_args, &cfg).map_err(|e| e.to_string())?;
         serde_json::to_value(res).map_err(|e| e.to_string())
+    }
+
+    fn tool_std_catalog(args: &Value) -> Result<Value, String> {
+        let filter = optional_str_arg(args, "filter", "")?;
+        let plates_dir_raw = optional_str_arg(args, "plates_dir", "")?;
+        let plates_dir = (!plates_dir_raw.is_empty()).then(|| std::path::Path::new(plates_dir_raw));
+        let json_str = crate::cli::init_cmd::query_std_catalog(filter, plates_dir, true)
+            .map_err(|e| e.to_string())?;
+        serde_json::from_str(&json_str).map_err(|e| e.to_string())
     }
 }
 

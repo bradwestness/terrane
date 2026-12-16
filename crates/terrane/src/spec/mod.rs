@@ -55,3 +55,5 @@ pub use workspace::{DirectoryVerifyReport, SpecCheckEntry, verify_directory};
 pub fn parse_spec(input: &str) -> Result<Spec, SpecParseError> {
     parse_markdown_spec(input)
 }
+
+include!(concat!(env!("OUT_DIR"), "/embedded_std_specs.rs"));

@@ -2,6 +2,7 @@
 //! executing CLI argument routing (`parse_argv`) and JSON-RPC 2.0 / MCP framing (`mcp_route_line`,
 //! `mcp_wrap_tool_result`) inside Wasmtime with zero `clap` or manual JSON-RPC boilerplate.
 
+use crate::cli::init_cmd::InitMode;
 use crate::cli::plate_cmd::PlateAction;
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
@@ -97,6 +98,17 @@ pub(crate) enum Command {
         action: PlateAction,
     },
     Mcp,
+    Init {
+        name: Option<String>,
+        mode: InitMode,
+        force: bool,
+        json: bool,
+    },
+    StdList {
+        filter: Option<String>,
+        plates_dir: Option<PathBuf>,
+        json: bool,
+    },
 }
 
 pub(crate) enum McpRouteAction {
@@ -243,7 +255,7 @@ fn decode_mcp_dispatch(rest: &[u8]) -> Result<McpRouteAction> {
 #[derive(Default)]
 struct RawFields {
     pos: Vec<String>,
-    flags: u16,
+    flags: u32,
     z3: Option<String>,
     smt_mode: Option<SmtMode>,
     fns: Vec<String>,
@@ -260,7 +272,7 @@ struct RawFields {
 
 impl RawFields {
     fn has(&self, tag: u8) -> bool {
-        (self.flags & (1u16 << u16::from(tag))) != 0
+        (self.flags & (1u32 << u32::from(tag))) != 0
     }
 }
 
@@ -276,7 +288,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
         let val = read_len_prefixed_str(body, &mut pos)?;
         match tag {
             1 => f.pos.push(val),
-            2..=9 => f.flags |= 1u16 << u16::from(tag),
+            2..=9 | 22..=24 => f.flags |= 1u32 << u32::from(tag),
             10 => f.z3 = Some(val),
             11 => f.smt_mode = Some(val.parse::<SmtMode>().map_err(anyhow::Error::msg)?),
             12 => f.fns.push(val),
@@ -402,8 +414,38 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
             ),
         },
         15 => Command::Mcp,
+        16 | 17 => build_init_or_std_command(cmd_id, &mut pos, &f, json),
         other => bail!("unknown command id {other}"),
     })
+}
+
+fn build_init_or_std_command(
+    cmd_id: u8,
+    pos: &mut std::vec::IntoIter<String>,
+    f: &RawFields,
+    json: bool,
+) -> Command {
+    if cmd_id == 16 {
+        let mode = if f.has(22) {
+            InitMode::Lib
+        } else if f.has(23) {
+            InitMode::Workspace
+        } else {
+            InitMode::App
+        };
+        Command::Init {
+            name: pos.next(),
+            mode,
+            force: f.has(24),
+            json,
+        }
+    } else {
+        Command::StdList {
+            filter: pos.next(),
+            plates_dir: f.plates_dir.clone(),
+            json,
+        }
+    }
 }
 
 fn build_run_command(
