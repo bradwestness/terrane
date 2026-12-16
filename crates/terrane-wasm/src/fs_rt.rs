@@ -7,15 +7,19 @@
 use crate::host_config::{RunConfig, RuntimeError};
 use crate::runtime::VirtualHost;
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use wasmtime::{Caller, Linker, Val};
 
 /// Maximum allowed virtual path length in bytes.
 const MAX_PATH_BYTES: usize = 256;
 
-/// Deterministic in-memory virtual filesystem state attached to [`VirtualHost`].
+/// Filesystem capability state attached to [`VirtualHost`] — either in-memory `SimFs`
+/// (`host_root: None`) or a strictly confined real host directory (`host_root: Some(root)`).
 #[derive(Debug, Clone)]
 pub(crate) struct FsHostState {
     pub(crate) files: BTreeMap<String, Vec<u8>>,
+    pub(crate) host_root: Option<PathBuf>,
     pub(crate) read_only: bool,
     pub(crate) max_file_bytes: usize,
     pub(crate) reads: u64,
@@ -30,13 +34,129 @@ impl FsHostState {
                 files.insert(clean, v.clone());
             }
         }
+        let host_root = cfg
+            .fs_host_root
+            .as_ref()
+            .and_then(|p| fs::canonicalize(p).ok());
         Self {
             files,
+            host_root,
             read_only: cfg.fs_read_only,
             max_file_bytes: cfg.fs_max_file_bytes,
             reads: 0,
             writes: 0,
         }
+    }
+
+    fn exists(&self, clean: &str) -> bool {
+        if let Some(root) = &self.host_root {
+            return resolve_confined_host_path(root, clean, false).is_some_and(|p| p.is_file());
+        }
+        self.files.contains_key(clean)
+    }
+
+    fn read_bytes(&mut self, clean: &str) -> Vec<u8> {
+        self.reads += 1;
+        if let Some(root) = &self.host_root {
+            let Some(path) = resolve_confined_host_path(root, clean, false) else {
+                return Vec::new();
+            };
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                return Vec::new();
+            };
+            if !meta.file_type().is_file() || meta.len() > self.max_file_bytes as u64 {
+                return Vec::new();
+            }
+            return fs::read(&path).unwrap_or_default();
+        }
+        self.files.get(clean).cloned().unwrap_or_default()
+    }
+
+    fn write_bytes(&mut self, clean: String, data: Vec<u8>) -> bool {
+        if self.read_only || data.len() > self.max_file_bytes {
+            return false;
+        }
+        if let Some(root) = &self.host_root {
+            let Some(path) = resolve_confined_host_path(root, &clean, true) else {
+                return false;
+            };
+            if let Some(parent) = path.parent()
+                && fs::create_dir_all(parent).is_err()
+            {
+                return false;
+            }
+            if path
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+            {
+                return false;
+            }
+            if fs::write(&path, &data).is_err() {
+                return false;
+            }
+            self.writes += 1;
+            return true;
+        }
+        self.writes += 1;
+        self.files.insert(clean, data);
+        true
+    }
+
+    fn delete(&mut self, clean: &str) -> bool {
+        if self.read_only {
+            return false;
+        }
+        if let Some(root) = &self.host_root {
+            let Some(path) = resolve_confined_host_path(root, clean, false) else {
+                return false;
+            };
+            if fs::remove_file(&path).is_ok() {
+                self.writes += 1;
+                return true;
+            }
+            return false;
+        }
+        if self.files.remove(clean).is_some() {
+            self.writes += 1;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Resolves a pre-sanitized relative VFS path strictly inside canonical `root`, rejecting any
+/// symlink segment or canonical path escaping `root`.
+fn resolve_confined_host_path(root: &Path, clean_rel: &str, for_write: bool) -> Option<PathBuf> {
+    let mut cur = root.to_path_buf();
+    for seg in clean_rel.split('/') {
+        cur.push(seg);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return None;
+                }
+            }
+            Err(_) if for_write => {}
+            Err(_) => return None,
+        }
+    }
+    if for_write {
+        let mut check = cur.as_path();
+        while !check.exists() {
+            check = check.parent()?;
+        }
+        let canon = fs::canonicalize(check).ok()?;
+        if !canon.starts_with(root) {
+            return None;
+        }
+        Some(cur)
+    } else {
+        let canon = fs::canonicalize(&cur).ok()?;
+        if !canon.starts_with(root) {
+            return None;
+        }
+        Some(canon)
     }
 }
 
@@ -77,7 +197,7 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
                 let Some(clean) = sanitize_vfs_path(path_str) else {
                     return Ok(0);
                 };
-                Ok(i32::from(caller.data().fs_state.files.contains_key(&clean)))
+                Ok(i32::from(caller.data().fs_state.exists(&clean)))
             },
         )
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
@@ -94,11 +214,7 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
                 let Some(clean) = sanitize_vfs_path(path_str) else {
                     return alloc_guest_bytes(&mut caller, &[], "fs.read_bytes");
                 };
-                let data = {
-                    let fs = &mut caller.data_mut().fs_state;
-                    fs.reads += 1;
-                    fs.files.get(&clean).cloned().unwrap_or_default()
-                };
+                let data = caller.data_mut().fs_state.read_bytes(&clean);
                 alloc_guest_bytes(&mut caller, &data, "fs.read_bytes")
             },
         )
@@ -120,13 +236,9 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
                 let Some(clean) = sanitize_vfs_path(path_str) else {
                     return Ok(0);
                 };
-                let fs = &mut caller.data_mut().fs_state;
-                if fs.read_only || data.len() > fs.max_file_bytes {
-                    return Ok(0);
-                }
-                fs.writes += 1;
-                fs.files.insert(clean, data);
-                Ok(1)
+                Ok(i32::from(
+                    caller.data_mut().fs_state.write_bytes(clean, data),
+                ))
             },
         )
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
@@ -143,16 +255,7 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
                 let Some(clean) = sanitize_vfs_path(path_str) else {
                     return Ok(0);
                 };
-                let fs = &mut caller.data_mut().fs_state;
-                if fs.read_only {
-                    return Ok(0);
-                }
-                if fs.files.remove(&clean).is_some() {
-                    fs.writes += 1;
-                    Ok(1)
-                } else {
-                    Ok(0)
-                }
+                Ok(i32::from(caller.data_mut().fs_state.delete(&clean)))
             },
         )
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
@@ -235,4 +338,64 @@ pub(crate) fn alloc_guest_bytes(
     Ok(i64::from_ne_bytes(
         ((base_u64 << 32) | len_u64).to_ne_bytes(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FsHostState, sanitize_vfs_path};
+    use crate::host_config::RunConfig;
+    use std::fs;
+
+    #[test]
+    fn confined_host_fs_supports_crud_read_only_size_cap_and_rejects_symlinks() {
+        let root = std::env::temp_dir().join(format!(
+            "terrane_host_fs_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let outside = root.with_extension("outside");
+        fs::create_dir_all(&root).expect("create root");
+        fs::write(&outside, b"secret").expect("write outside");
+
+        let cfg = RunConfig {
+            fs_host_root: Some(root.clone()),
+            fs_max_file_bytes: 16,
+            ..RunConfig::default()
+        };
+        let mut st = FsHostState::new(&cfg);
+        assert!(st.write_bytes("sub/hello.txt".to_owned(), b"terrane".to_vec()));
+        assert!(st.exists("sub/hello.txt"));
+        assert_eq!(st.read_bytes("sub/hello.txt"), b"terrane");
+        // Reject oversized writes
+        assert!(!st.write_bytes("big.txt".to_owned(), vec![b'x'; 32]));
+        // Traversal rejected by sanitizer
+        assert!(sanitize_vfs_path("../escape").is_none());
+
+        // Symlink inside root pointing outside must be rejected on exists/read/write/delete
+        #[cfg(unix)]
+        {
+            let link = root.join("escape_link");
+            std::os::unix::fs::symlink(&outside, &link).expect("symlink");
+            assert!(!st.exists("escape_link"));
+            assert_eq!(st.read_bytes("escape_link"), b"");
+            assert!(!st.write_bytes("escape_link".to_owned(), b"x".to_vec()));
+            assert!(!st.delete("escape_link"));
+        }
+
+        // Read-only mode blocks write & delete
+        let mut ro = FsHostState::new(&RunConfig {
+            fs_host_root: Some(root.clone()),
+            fs_read_only: true,
+            ..RunConfig::default()
+        });
+        assert!(!ro.write_bytes("ro.txt".to_owned(), b"no".to_vec()));
+        assert!(!ro.delete("sub/hello.txt"));
+        assert!(st.delete("sub/hello.txt"));
+        assert!(!st.exists("sub/hello.txt"));
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&outside);
+    }
 }

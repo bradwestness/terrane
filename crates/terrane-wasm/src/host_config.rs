@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use thiserror::Error;
 
 /// Runtime errors returned by the embedded Wasmtime host.
@@ -151,6 +152,10 @@ pub struct RunConfig {
     /// Maximum byte size permitted for any single `fs.write_bytes` file.
     #[serde(default = "default_max_payload_bytes")]
     pub fs_max_file_bytes: usize,
+    /// Optional real host root directory backing `Effect::Fs` under strict path & symlink
+    /// confinement (`None` uses the deterministic in-memory `SimFs` map).
+    #[serde(default)]
+    pub fs_host_root: Option<PathBuf>,
     /// Deterministic mock HTTP routes keyed by `"GET https://..."`, `"POST https://..."`, or `"https://..."`.
     #[serde(default)]
     pub http_routes: BTreeMap<String, SimHttpResponse>,
@@ -220,6 +225,7 @@ impl Default for RunConfig {
             fs_files: BTreeMap::new(),
             fs_read_only: false,
             fs_max_file_bytes: default_max_payload_bytes(),
+            fs_host_root: None,
             http_routes: BTreeMap::new(),
             http_allowed_hosts: BTreeSet::new(),
             http_read_only: false,

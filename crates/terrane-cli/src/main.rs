@@ -6,6 +6,7 @@
 //! `plates/compiler/.trn/bootstrap/*.wasm`.
 
 mod cli_bridge;
+mod cli_workspace;
 mod mcp;
 mod mcp_files;
 mod plate_cmd;
@@ -89,6 +90,8 @@ fn dispatch_command(command: Command) -> Result<()> {
             fuel,
             json,
             plate_args,
+            fs_root,
+            fs_read_only,
         } => dispatch_run(
             target.as_deref(),
             spec.as_deref(),
@@ -98,6 +101,8 @@ fn dispatch_command(command: Command) -> Result<()> {
             seed,
             fuel,
             json,
+            fs_root.as_deref(),
+            fs_read_only,
         ),
         Command::Verify {
             spec,
@@ -146,6 +151,8 @@ fn dispatch_run(
     seed: u64,
     fuel: Option<u64>,
     json: bool,
+    fs_root: Option<&std::path::Path>,
+    fs_read_only: bool,
 ) -> Result<()> {
     if let Some(file) = target
         && file.extension().and_then(|e| e.to_str()) == Some("trn")
@@ -162,6 +169,16 @@ fn dispatch_run(
             cmd_run_self_hosted(file, fn_name, &parsed_args, seed, fuel_limit, json)
         }
     } else {
-        cmd_run_plate(target, function, args, plate_args, seed, fuel, json)
+        cmd_run_plate(
+            target,
+            function,
+            args,
+            plate_args,
+            seed,
+            fuel,
+            json,
+            fs_root,
+            fs_read_only,
+        )
     }
 }

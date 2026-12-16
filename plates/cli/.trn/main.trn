@@ -91,4 +91,70 @@
     (ens (ge (len result) 16))
     (ret bytes)
     (body
-      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw payload_text is_error)))))
+      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw payload_text is_error))))
+
+  ; Exported standalone Plate companion path resolver.
+  (fn resolve_spec_module_path
+    (params (ref spec_path bytes))
+    (eff alloc)
+    (req (le (len spec_path) 4096))
+    (ens (le (len result) (add (len spec_path) 8)))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/paths::resolve_spec_module_path spec_path))))
+
+  ; Exported CSV i64 argument parser.
+  (fn parse_i64_csv
+    (params (ref raw bytes))
+    (eff alloc)
+    (req (le (len raw) 4096))
+    (ens (ge (len result) 2))
+    (ret buf)
+    (body
+      (ret (call cli/workspace/paths::parse_i64_csv raw))))
+
+  ; Exported CLI report formatters.
+  (fn format_check_summary
+    (params (val fn_count i64) (ref effects bytes) (val contract_count i64) (val checker_bytes i64) (val fuel i64) (val arena i64))
+    (eff alloc)
+    (req (le (len effects) 256))
+    (ens (ge (len result) 20))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/paths::format_check_summary fn_count effects contract_count checker_bytes fuel arena))))
+
+  (fn format_prove_summary
+    (params (ref module bytes) (val proved i64) (val total i64) (val vcgen_bytes i64) (val fuel i64) (val arena i64))
+    (eff alloc)
+    (req (le (len module) 256))
+    (ens (ge (len result) 20))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/paths::format_prove_summary module proved total vcgen_bytes fuel arena))))
+
+  (fn format_verify_summary
+    (params (val passed bool) (ref module bytes) (ref spec bytes) (val proved i64) (val total i64) (val scenarios i64) (val wasm_bytes i64) (val peak_fuel i64) (val peak_arena i64))
+    (eff alloc)
+    (req (and (le (len module) 256) (le (len spec) 256)))
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/paths::format_verify_summary passed module spec proved total scenarios wasm_bytes peak_fuel peak_arena))))
+
+  (fn format_doc_summary
+    (params (val modules i64) (val plates i64) (val functions i64) (ref out_dir bytes))
+    (eff alloc)
+    (req (le (len out_dir) 2048))
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/paths::format_doc_summary modules plates functions out_dir))))
+
+  (fn format_plate_summary
+    (params (ref name bytes) (ref merkle bytes) (ref perms bytes) (ref entrypoint bytes) (ref includes_csv bytes) (ref members_nul bytes) (val member_count i64))
+    (eff alloc)
+    (req (and (le (len name) 256) (le (len merkle) 128) (le (len perms) 256) (le (len entrypoint) 256) (le (len includes_csv) 1024) (le (len members_nul) 65536)))
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/paths::format_plate_summary name merkle perms entrypoint includes_csv members_nul member_count)))))

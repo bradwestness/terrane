@@ -37,7 +37,7 @@ pub use ast::{
 pub use docgen::{DocGenReport, generate_api_docs};
 pub use executable::{
     PlateBuildResult, PlateExecResult, build_executable_plate, default_build_output_path,
-    run_executable_plate,
+    run_executable_plate, run_executable_plate_with_config,
 };
 pub use linker::{LinkedProgram, resolve_and_link};
 pub use markdown::parse_markdown_spec;

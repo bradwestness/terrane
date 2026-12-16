@@ -54,6 +54,7 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | "--help" | "0.1.0" | 1 |
 | b"prove\x00--help" | "0.1.0" | 1 |
 | b"run\x00greeter\x00--\x00Alice" | "0.1.0" | 0 |
+| b"run\x00app\x00--fs-root\x00./data\x00--fs-read-only" | "0.1.0" | 0 |
 | b"plate\x00inspect\x00std\x00--json" | "0.1.0" | 0 |
 | b"plate\x00verify\x00std\x00--specs-dir=plates" | "0.1.0" | 0 |
 | b"emit\x00a.trn\x00-o\x00a.wasm" | "0.1.0" | 0 |

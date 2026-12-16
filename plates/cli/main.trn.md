@@ -10,9 +10,10 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `std` (allow: `alloc, io`)
 - `cli/argv` (allow: `alloc`)
 - `cli/mcp` (allow: `alloc`)
+- `cli/workspace` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 32 KB
+- Wasm size: <= 40 KB
 - Memory: <= 512 KB
 - Fuel: <= 500,000
 - Overflow: checked
@@ -56,4 +57,60 @@ Serializes a JSON-RPC 2.0 MCP `tools/call` response envelope.
 
 #### Contracts
 - Assumes `len(id_raw) <= 256 && len(payload_text) <= 1048576`
+- Guarantees `len(result) >= 16`
+
+### `resolve_spec_module_path(spec_path: bytes) -> bytes`
+
+Maps `<dir>/<name>.trn.md` to `<dir>/.trn/<name>.trn`.
+
+#### Contracts
+- Assumes `len(spec_path) <= 4096`
+- Guarantees `len(result) <= len(spec_path) + 8`
+
+### `parse_i64_csv(raw: bytes) -> buf`
+
+Parses comma-separated signed 64-bit integers into `[0, count, v0, ...]` or `[1, bad_start, bad_len]`.
+
+#### Contracts
+- Assumes `len(raw) <= 4096`
+- Guarantees `len(result) >= 2`
+
+### `format_check_summary(fn_count: int, effects: bytes, contract_count: int, checker_bytes: int, fuel: int, arena: int) -> bytes`
+
+Formats the `terrane check` summary line.
+
+#### Contracts
+- Assumes `len(effects) <= 256`
+- Guarantees `len(result) >= 20`
+
+### `format_prove_summary(module: bytes, proved: int, total: int, vcgen_bytes: int, fuel: int, arena: int) -> bytes`
+
+Formats the `terrane prove` summary line.
+
+#### Contracts
+- Assumes `len(module) <= 256`
+- Guarantees `len(result) >= 20`
+
+### `format_verify_summary(passed: bool, module: bytes, spec: bytes, proved: int, total: int, scenarios: int, wasm_bytes: int, peak_fuel: int, peak_arena: int) -> bytes`
+
+Formats the `terrane verify` summary line.
+
+#### Contracts
+- Assumes `len(module) <= 256 && len(spec) <= 256`
+- Guarantees `len(result) >= 16`
+
+### `format_doc_summary(modules: int, plates: int, functions: int, out_dir: bytes) -> bytes`
+
+Formats the `terrane doc` summary line.
+
+#### Contracts
+- Assumes `len(out_dir) <= 2048`
+- Guarantees `len(result) >= 16`
+
+### `format_plate_summary(name: bytes, merkle: bytes, perms: bytes, entrypoint: bytes, includes_csv: bytes, members_nul: bytes, member_count: int) -> bytes`
+
+Formats the multi-line `terrane plate inspect` output.
+
+#### Contracts
+- Assumes `len(name) <= 256 && len(merkle) <= 128 && len(perms) <= 256 && len(entrypoint) <= 256 && len(includes_csv) <= 1024 && len(members_nul) <= 65536`
 - Guarantees `len(result) >= 16`
