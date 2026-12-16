@@ -59,6 +59,12 @@ Validates all spec-declared export signatures against `mod_ast` (duplicate expor
 
 - Returns `len(result) >= 1`
 
+### `overlay_spec_contracts_with_invs(mod_src: bytes, mod_ast: buf, exports_tlv: bytes, invs_tlv: bytes) -> bytes`
+
+Performs full spec-authoritative contract overlay for exported functions and additionally injects matching struct `## Invariants` from `invs_tlv` onto non-exported internal functions (preserving their existing `(req ...)` / `(ens ...)` clauses).
+
+- Returns `len(result) >= 1`
+
 ### `expand_spec_invariants(mod_src: bytes, mod_ast: buf, invs_tlv: bytes, exports_tlv: bytes) -> bytes`
 
 Validates every module-level `## Invariants` struct target against `mod_ast` and expands matching struct invariants (capture-avoiding over `(forall ...)`, `(get ...)`, `(is ...)`, and `(call ...)`) into preconditions on matching parameters and postconditions on matching `mut` parameters and return values, returning `[0, expanded_exports_tlv...]` or `[1, u32 err_count, (u32-str msg)...]`.

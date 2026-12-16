@@ -50,8 +50,6 @@
   (fn arena_push_key
     (params (mut m StrMapI64) (ref key bytes))
     (eff alloc)
-    (req (and (gt (get m cap) 0) (ge (len (get m offs)) (get m cap)) (ge (len (get m lens)) (get m cap)) (ge (len (get m hashes)) (get m cap)) (ge (len (get m vals)) (get m cap)) (ge (len (get m states)) (get m cap)) (ge (get m arena_len) 0) (le (get m arena_len) (len (get m arena)))))
-    (ens (and (gt (get m cap) 0) (ge (len (get m offs)) (get m cap)) (ge (len (get m lens)) (get m cap)) (ge (len (get m hashes)) (get m cap)) (ge (len (get m vals)) (get m cap)) (ge (len (get m states)) (get m cap)) (ge (get m arena_len) 0) (le (get m arena_len) (len (get m arena)))))
     (ret i64)
     (body
       (let used (get m arena_len))
@@ -109,8 +107,6 @@
   (fn str_map_rehash
     (params (mut m StrMapI64))
     (eff alloc)
-    (req (and (gt (get m cap) 0) (ge (len (get m offs)) (get m cap)) (ge (len (get m lens)) (get m cap)) (ge (len (get m hashes)) (get m cap)) (ge (len (get m vals)) (get m cap)) (ge (len (get m states)) (get m cap)) (ge (get m arena_len) 0) (le (get m arena_len) (len (get m arena)))))
-    (ens (and (gt (get m cap) 0) (ge (len (get m offs)) (get m cap)) (ge (len (get m lens)) (get m cap)) (ge (len (get m hashes)) (get m cap)) (ge (len (get m vals)) (get m cap)) (ge (len (get m states)) (get m cap)) (eq (get m arena_len) (old (get m arena_len))) (eq (len (get m arena)) (old (len (get m arena)))) (ge (get m arena_len) 0) (le (get m arena_len) (len (get m arena)))))
     (ret unit)
     (body
       (let old_cap (get m cap))
@@ -164,7 +160,13 @@
       (let need_rehash (ge (add u1 u1) (get m cap)))
       (if need_rehash
         (then (do (call str_map_rehash m))))
-      (assert (and (gt (get m cap) 0) (ge (len (get m offs)) (get m cap)) (ge (len (get m lens)) (get m cap)) (ge (len (get m hashes)) (get m cap)) (ge (len (get m vals)) (get m cap)) (ge (len (get m states)) (get m cap)) (ge (get m arena_len) 0) (le (get m arena_len) (len (get m arena)))))
+      (assert (gt (get m cap) 0))
+      (assert (ge (len (get m offs)) (get m cap)))
+      (assert (ge (len (get m lens)) (get m cap)))
+      (assert (ge (len (get m hashes)) (get m cap)))
+      (assert (ge (len (get m vals)) (get m cap)))
+      (assert (ge (len (get m states)) (get m cap)))
+      (assert (and (ge (get m arena_len) 0) (le (get m arena_len) (len (get m arena)))))
       (let cap (get m cap))
       (let offs (get m offs))
       (let lens (get m lens))

@@ -11,8 +11,8 @@
   (const MASK_ALLOC_ONLY i64 1)
 
   ; Fuel budgets for child compiler passes
-  (const PASS_FUEL i64 200000000)
-  (const VCGEN_FUEL i64 400000000)
+  (const PASS_FUEL i64 1000000000)
+  (const VCGEN_FUEL i64 1000000000)
 
   ; `run_compile_verify` mode_flags bits
   (const OPT_OVERLAY i64 1)
@@ -365,12 +365,21 @@
       (ret (call exec_pass spec_verify_wasm req metrics M_TOTAL_FUEL))))
 
   (fn call_overlay_contracts
-    (params (ref spec_verify_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (ref exports_tlv bytes) (mut metrics buf))
+    (params (ref spec_verify_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (ref exports_tlv bytes) (ref invs_tlv bytes) (mut metrics buf))
     (eff alloc wasm)
     (req (ge (len metrics) 8))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
+      (if (gt (len invs_tlv) 0)
+        (then
+          (let sb (call req_begin "overlay_spec_contracts_with_invs" OUT_BYTES 0 PASS_FUEL 4))
+          (do (call req_arg_bytes sb mod_src))
+          (do (call req_arg_i64_raw sb ast_raw))
+          (do (call req_arg_bytes sb exports_tlv))
+          (do (call req_arg_bytes sb invs_tlv))
+          (let req (call std/alloc/str_buf::str_buf_finish sb))
+          (ret (call exec_pass spec_verify_wasm req metrics M_TOTAL_FUEL))))
       (let sb (call req_begin "overlay_spec_contracts" OUT_BYTES 0 PASS_FUEL 3))
       (do (call req_arg_bytes sb mod_src))
       (do (call req_arg_i64_raw sb ast_raw))
@@ -863,8 +872,8 @@
 
           (let_mut ov_res (alloc_bytes 0))
           (if has_expanded
-            (then (set ov_res (call call_overlay_contracts sv_wasm mod_src ast_raw expanded_exports metrics)))
-            (else (set ov_res (call call_overlay_contracts sv_wasm mod_src ast_raw exports_tlv metrics))))
+            (then (set ov_res (call call_overlay_contracts sv_wasm mod_src ast_raw expanded_exports invs_tlv metrics)))
+            (else (set ov_res (call call_overlay_contracts sv_wasm mod_src ast_raw exports_tlv empty metrics))))
           (if (or (lt (len ov_res) 1) (ne (load_u8 ov_res 0) 0))
             (then
               (if (ge (len ov_res) 1) (then (ret ov_res)))

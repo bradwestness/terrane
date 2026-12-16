@@ -48,6 +48,7 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
 
     let cfg = RunConfig {
         fuel_limit: 50_000_000_000,
+        wasm_exec_max_fuel: 8_000_000_000,
         fs_files,
         fs_host_mounts,
         fs_read_only: check_only,
