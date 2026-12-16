@@ -1,5 +1,6 @@
 //! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trn.md`).
 
+use crate::cli_workspace::format_plate_summary_wasm;
 use crate::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -10,7 +11,7 @@ use terrane_ir::Module;
 use terrane_smt::Z3Config;
 use terrane_spec::{
     VerifyConfig, build_executable_plate, default_build_output_path, load_plate, parse_spec,
-    resolve_and_link, resolve_plate_target, run_executable_plate, verify_directory,
+    resolve_and_link, resolve_plate_target, run_executable_plate_with_config, verify_directory,
 };
 use terrane_wasm::{
     RunConfig, TypedVal, check_module_self_hosted, emit_wasm_with_exports, parse_module,
@@ -43,34 +44,32 @@ pub(crate) fn cmd_plate(action: PlateAction) -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&summary)?);
             } else {
-                println!("plate: {}", summary.name);
-                println!("merkle: blake3:{}", summary.merkle_hash);
-                let effs = summary.allowed_effects.as_ref().map_or_else(
-                    || "unconstrained".to_owned(),
-                    |e| {
-                        if e.is_empty() {
-                            "none (pure)".to_owned()
-                        } else {
-                            e.join(", ")
-                        }
-                    },
-                );
-                println!("permissions: {effs}");
-                if let Some(ep) = &summary.entrypoint {
-                    println!("entrypoint: {ep}");
-                }
-                if !summary.includes.is_empty() {
-                    println!("includes: {}", summary.includes.join(", "));
-                }
-                println!("members ({}):", summary.members.len());
-                for ns in &summary.members {
-                    let m = &plate.members[ns];
-                    println!(
-                        "  - {ns}  (fns={}, mod=blake3:{})",
-                        m.module.functions.len(),
-                        &m.module_hash[..12]
-                    );
-                }
+                let effs = format_permissions(summary.allowed_effects.as_deref());
+                let ep = summary.entrypoint.as_deref().unwrap_or("");
+                let includes_csv = summary.includes.join(", ");
+                let members_nul = summary
+                    .members
+                    .iter()
+                    .map(|ns| {
+                        let m = &plate.members[ns];
+                        format!(
+                            "{ns}  (fns={}, mod=blake3:{})",
+                            m.module.functions.len(),
+                            &m.module_hash[..12]
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\0");
+                let text = format_plate_summary_wasm(
+                    &summary.name,
+                    &summary.merkle_hash,
+                    &effs,
+                    ep,
+                    &includes_csv,
+                    &members_nul,
+                    summary.members.len(),
+                )?;
+                print!("{text}");
             }
             Ok(())
         }
@@ -320,6 +319,7 @@ pub(crate) fn cmd_build_plate(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_run_plate(
     target: Option<&Path>,
     fn_override: Option<&str>,
@@ -328,6 +328,8 @@ pub(crate) fn cmd_run_plate(
     seed: u64,
     fuel: Option<u64>,
     json: bool,
+    fs_root: Option<&Path>,
+    fs_read_only: bool,
 ) -> Result<()> {
     let default_root = default_plates_root();
     let (plate_name, plates_root) =
@@ -344,7 +346,15 @@ pub(crate) fn cmd_run_plate(
         Vec::new()
     };
 
-    let res = run_executable_plate(&built, &raw_args, seed, fuel).map_err(anyhow::Error::msg)?;
+    let base_cfg = RunConfig {
+        seed,
+        fuel_limit: fuel.unwrap_or(1_000_000),
+        fs_host_root: fs_root.map(Path::to_path_buf),
+        fs_read_only,
+        ..RunConfig::default()
+    };
+    let res = run_executable_plate_with_config(&built, &raw_args, &base_cfg)
+        .map_err(anyhow::Error::msg)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&res)?);
     } else {

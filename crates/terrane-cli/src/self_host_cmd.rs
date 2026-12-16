@@ -4,6 +4,7 @@
 //! Executes directly from the embedded fixed-point `compiler/bootstrap/*.wasm` seeds
 //! with **zero Stage-0 Rust compiler logic** in the execution path.
 
+use crate::cli_workspace::{format_check_summary_wasm, format_prove_summary_wasm};
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeSet;
 use std::fs;
@@ -82,13 +83,15 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else if report.ok {
         println!(
-            "self-hosted check ok: {} fn(s), effects=[{}], contracts={} (checker={}B, fuel={}, arena={}B)",
-            report.fn_count,
-            report.effects.join(","),
-            report.contract_count,
-            report.checker_wasm_bytes,
-            report.check_fuel,
-            report.total_arena_bytes
+            "{}",
+            format_check_summary_wasm(
+                report.fn_count,
+                &report.effects.join(","),
+                report.contract_count,
+                report.checker_wasm_bytes,
+                report.check_fuel,
+                report.total_arena_bytes,
+            )?
         );
     } else {
         print_check_diagnostics(file, &report);
@@ -249,13 +252,15 @@ pub(crate) fn cmd_prove_self_hosted(
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
-            "self-hosted prove {}: {}/{} obligations proved (vcgen={}B, fuel={}, arena={}B)",
-            report.module,
-            report.proved,
-            report.total,
-            vcs.vcgen_wasm_bytes,
-            vcs.vcgen_fuel,
-            vcs.total_arena_bytes
+            "{}",
+            format_prove_summary_wasm(
+                &report.module,
+                report.proved,
+                report.total,
+                vcs.vcgen_wasm_bytes,
+                vcs.vcgen_fuel,
+                vcs.total_arena_bytes,
+            )?
         );
         for ob in &report.obligations {
             let tag = match ob.status {

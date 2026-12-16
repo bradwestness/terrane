@@ -10,11 +10,12 @@ framing, 8-tool MCP catalog & response envelope engine).
 ## Includes
 - `cli/argv`
 - `cli/mcp`
+- `cli/workspace`
 
 ## Entrypoint
 - `main`
 
 ## Limits
-- Wasm size: <= 32 KB
+- Wasm size: <= 40 KB
 - Memory: <= 512 KB
 - Fuel: <= 500,000

@@ -74,6 +74,27 @@ pub fn run_wasm_with_bytes_slices(
     output_kind: OutputKind,
     run_cfg: &RunConfig,
 ) -> Result<BytesRunResult, RuntimeError> {
+    run_wasm_with_raw_args(
+        wasm_bytes,
+        fn_name,
+        &[],
+        slices,
+        extra_args,
+        output_kind,
+        run_cfg,
+    )
+}
+
+/// Copies `slices` into linear memory and calls `fn_name(prefix_args..., b0, ..., extra_args...)`.
+pub fn run_wasm_with_raw_args(
+    wasm_bytes: &[u8],
+    fn_name: &str,
+    prefix_args: &[i64],
+    slices: &[&[u8]],
+    extra_args: &[i64],
+    output_kind: OutputKind,
+    run_cfg: &RunConfig,
+) -> Result<BytesRunResult, RuntimeError> {
     let mut bufs = Vec::with_capacity(slices.len());
     for &s in slices {
         let len =
@@ -83,7 +104,7 @@ pub fn run_wasm_with_bytes_slices(
     run_wasm_with_raw_bufs(
         wasm_bytes,
         fn_name,
-        &[],
+        prefix_args,
         &bufs,
         extra_args,
         output_kind,

@@ -1,13 +1,17 @@
 //! Spec, graph, WIT, and API documentation CLI command handlers (`graph`, `verify`, `wit`, `doc`).
 
+use crate::cli_workspace::{
+    format_doc_summary_wasm, format_verify_summary_wasm, parse_i64_csv_wasm,
+    resolve_spec_module_path_wasm,
+};
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane_ir::{GraphStore, Module};
 use terrane_smt::Z3Config;
 use terrane_spec::{
-    PLATE_FILENAME, VerifyConfig, generate_api_docs, parse_spec, resolve_spec_module_path,
-    verify_directory, verify_module_against_spec,
+    PLATE_FILENAME, VerifyConfig, generate_api_docs, parse_spec, verify_directory,
+    verify_module_against_spec,
 };
 use terrane_wasm::{SmtMode, export_wit_self_hosted, parse_module};
 
@@ -34,14 +38,17 @@ pub(crate) fn default_plates_root() -> PathBuf {
 /// `<dir>/<name>.trn.md` -> `<dir>/.trn/<name>.trn` (with sibling `<dir>/<name>.trn` fallback),
 /// and directories resolve to themselves (`plates/std` -> `plates/std`).
 pub(crate) fn resolve_trn_companion(spec: &Path) -> PathBuf {
-    if spec
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.ends_with(".trn.md"))
-    {
-        return resolve_spec_module_path(spec);
+    let resolved = resolve_spec_module_path_wasm(spec);
+    if resolved != spec && !resolved.is_file() {
+        // Fallback to sibling `<dir>/<name>.trn` if `.trn/` subfolder doesn't exist
+        if let Some(raw) = spec.to_str().and_then(|s| s.strip_suffix(".trn.md")) {
+            let sibling = PathBuf::from(format!("{raw}.trn"));
+            if sibling.is_file() {
+                return sibling;
+            }
+        }
     }
-    spec.to_path_buf()
+    resolved
 }
 
 pub(crate) fn cmd_graph(file: &Path, json: bool) -> Result<()> {
@@ -103,21 +110,33 @@ pub(crate) fn cmd_verify(
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else if report.passed {
         println!(
-            "verify ok: '{}' satisfies spec '{}' (proofs={}/{}, scenarios={}, wasm={}B, peak_fuel={}, peak_arena={}B)",
-            report.module,
-            report.spec,
-            report.obligations_proved,
-            report.obligations_total,
-            report.scenarios_passed,
-            report.wasm_bytes.unwrap_or(0),
-            report.peak_fuel,
-            report.peak_arena_bytes
+            "{}",
+            format_verify_summary_wasm(
+                true,
+                &report.module,
+                &report.spec,
+                report.obligations_proved,
+                report.obligations_total,
+                report.scenarios_passed,
+                report.wasm_bytes.unwrap_or(0),
+                report.peak_fuel,
+                report.peak_arena_bytes,
+            )?
         );
     } else {
         eprintln!(
-            "verify FAILED: '{}' violated spec '{}' ({} failure(s))",
-            report.module,
-            report.spec,
+            "{} ({} failure(s))",
+            format_verify_summary_wasm(
+                false,
+                &report.module,
+                &report.spec,
+                report.obligations_proved,
+                report.obligations_total,
+                report.scenarios_passed,
+                report.wasm_bytes.unwrap_or(0),
+                report.peak_fuel,
+                report.peak_arena_bytes,
+            )?,
             report.failures.len()
         );
         for f in &report.failures {
@@ -187,29 +206,20 @@ pub(crate) fn cmd_doc(specs_dir: &Path, out: &Path, json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
-            "doc ok: {} modules, {} plates, {} functions -> {}",
-            report.modules_documented,
-            report.plates_indexed,
-            report.functions_documented,
-            report.out_dir
+            "{}",
+            format_doc_summary_wasm(
+                report.modules_documented,
+                report.plates_indexed,
+                report.functions_documented,
+                &report.out_dir,
+            )?
         );
     }
     Ok(())
 }
 
 pub(crate) fn parse_i64_args(raw: &str) -> Result<Vec<i64>> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(Vec::new());
-    }
-    trimmed
-        .split(',')
-        .map(|part| {
-            part.trim()
-                .parse::<i64>()
-                .with_context(|| format!("invalid integer argument '{part}'"))
-        })
-        .collect()
+    parse_i64_csv_wasm(raw)
 }
 
 #[cfg(test)]

@@ -48,6 +48,7 @@ pub use bootstrap::{
 pub use bridge::{
     BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
     run_wasm_with_bytes_i64s_and_args, run_wasm_with_bytes_slices, run_wasm_with_i64s,
+    run_wasm_with_raw_args,
 };
 pub use db_rt::sanitize_db_key;
 pub use fs_rt::sanitize_vfs_path;

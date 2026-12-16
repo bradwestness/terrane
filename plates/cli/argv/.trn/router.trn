@@ -33,6 +33,7 @@
   (const TAG_AOT i64 6)
   (const TAG_VERIFY i64 7)
   (const TAG_CHECK i64 8)
+  (const TAG_FS_RO i64 9)
   (const TAG_Z3 i64 10)
   (const TAG_SMT_MODE i64 11)
   (const TAG_FN i64 12)
@@ -44,6 +45,7 @@
   (const TAG_COMPILER_DIR i64 18)
   (const TAG_PLATES_DIR i64 19)
   (const TAG_PLATE_ARG i64 20)
+  (const TAG_FS_ROOT i64 21)
 
   ; Allowance bitmasks `(1 << cmd_id)`
   (const M_JSON i64 31982)
@@ -53,6 +55,8 @@
   (const M_AOT i64 48)
   (const M_VERIFY i64 32)
   (const M_CHECK i64 256)
+  (const M_FS_RO i64 64)
+  (const M_FS_ROOT i64 64)
   (const M_Z3 i64 16548)
   (const M_SMT_MODE i64 132)
   (const M_FN i64 68)
@@ -221,6 +225,8 @@
       (let _17 (call std/alloc/str_map::str_map_insert m "--compiler-dir" (call pack_flag 1 TAG_COMPILER_DIR M_COMPILER_DIR)))
       (let _18 (call std/alloc/str_map::str_map_insert m "--plates-dir" (call pack_flag 1 TAG_PLATES_DIR M_PLATES_DIR)))
       (let _19 (call std/alloc/str_map::str_map_insert m "--specs-dir" (call pack_flag 1 TAG_PLATES_DIR M_PLATES_DIR)))
+      (let _20 (call std/alloc/str_map::str_map_insert m "--fs-root" (call pack_flag 1 TAG_FS_ROOT M_FS_ROOT)))
+      (let _21 (call std/alloc/str_map::str_map_insert m "--fs-read-only" (call pack_flag 0 TAG_FS_RO M_FS_RO)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.

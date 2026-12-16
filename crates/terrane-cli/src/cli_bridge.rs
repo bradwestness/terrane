@@ -61,6 +61,8 @@ pub(crate) enum Command {
         fuel: Option<u64>,
         json: bool,
         plate_args: Vec<String>,
+        fs_root: Option<PathBuf>,
+        fs_read_only: bool,
     },
     Verify {
         spec: Option<PathBuf>,
@@ -255,6 +257,7 @@ struct RawFields {
     compiler_dir: Option<PathBuf>,
     plates_dir: Option<PathBuf>,
     plate_args: Vec<String>,
+    fs_root: Option<PathBuf>,
 }
 
 impl RawFields {
@@ -275,7 +278,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
         let val = read_len_prefixed_str(body, &mut pos)?;
         match tag {
             1 => f.pos.push(val),
-            2..=8 => f.flags |= 1u16 << u16::from(tag),
+            2..=9 => f.flags |= 1u16 << u16::from(tag),
             10 => f.z3 = Some(val),
             11 => f.smt_mode = Some(val.parse::<SmtMode>().map_err(anyhow::Error::msg)?),
             12 => f.fns.push(val),
@@ -297,6 +300,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
             18 => f.compiler_dir = Some(PathBuf::from(val)),
             19 => f.plates_dir = Some(PathBuf::from(val)),
             20 => f.plate_args.push(val),
+            21 => f.fs_root = Some(PathBuf::from(val)),
             other => bail!("unknown CLI TLV tag {other}"),
         }
     }
@@ -309,8 +313,8 @@ fn next_path(pos: &mut std::vec::IntoIter<String>, label: &str) -> Result<PathBu
         .with_context(|| format!("missing {label}"))
 }
 
-fn build_command(cmd_id: u8, f: RawFields) -> Result<Command> {
-    let (json, self_hosted, overflow, no_cache, aot, verify, check) = (
+fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
+    let (json, self_hosted, overflow, no_cache, aot, verify, check, fs_read_only) = (
         f.has(2),
         f.has(3),
         f.has(4),
@@ -318,9 +322,10 @@ fn build_command(cmd_id: u8, f: RawFields) -> Result<Command> {
         f.has(6),
         f.has(7),
         f.has(8),
+        f.has(9),
     );
-    let mut pos = f.pos.into_iter();
-    let z3 = f.z3.unwrap_or_else(|| "z3".to_owned());
+    let mut pos = std::mem::take(&mut f.pos).into_iter();
+    let z3 = f.z3.take().unwrap_or_else(|| "z3".to_owned());
     Ok(match cmd_id {
         1 => Command::Check {
             file: next_path(&mut pos, "<file>")?,
@@ -353,16 +358,7 @@ fn build_command(cmd_id: u8, f: RawFields) -> Result<Command> {
             z3,
             json,
         },
-        6 => Command::Run {
-            target: pos.next().map(PathBuf::from),
-            spec: f.spec,
-            function: f.fns.into_iter().last(),
-            args: f.args.unwrap_or_default(),
-            seed: f.seed.unwrap_or(DEFAULT_RUN_SEED),
-            fuel: f.fuel,
-            json,
-            plate_args: f.plate_args,
-        },
+        6 => build_run_command(&mut pos, f, json, fs_read_only),
         7 => Command::Verify {
             spec: pos.next().map(PathBuf::from),
             file: pos.next().map(PathBuf::from),
@@ -410,6 +406,26 @@ fn build_command(cmd_id: u8, f: RawFields) -> Result<Command> {
         15 => Command::Mcp,
         other => bail!("unknown command id {other}"),
     })
+}
+
+fn build_run_command(
+    pos: &mut std::vec::IntoIter<String>,
+    f: RawFields,
+    json: bool,
+    fs_read_only: bool,
+) -> Command {
+    Command::Run {
+        target: pos.next().map(PathBuf::from),
+        spec: f.spec,
+        function: f.fns.into_iter().last(),
+        args: f.args.unwrap_or_default(),
+        seed: f.seed.unwrap_or(DEFAULT_RUN_SEED),
+        fuel: f.fuel,
+        json,
+        plate_args: f.plate_args,
+        fs_root: f.fs_root,
+        fs_read_only,
+    }
 }
 
 fn build_plate_action(

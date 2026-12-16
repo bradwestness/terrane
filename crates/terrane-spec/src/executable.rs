@@ -202,6 +202,22 @@ pub fn run_executable_plate(
     seed: u64,
     fuel_override: Option<u64>,
 ) -> Result<PlateExecResult, String> {
+    let base_cfg = RunConfig {
+        seed,
+        fuel_limit: fuel_override.unwrap_or(DEFAULT_RUN_FUEL),
+        ..RunConfig::default()
+    };
+    run_executable_plate_with_config(built, raw_args, &base_cfg)
+}
+
+/// Executes a built executable Plate using caller-supplied host capability configuration
+/// (such as confined `fs_host_root` / `fs_read_only`), still bounded strictly by the Plate's
+/// `_plate.trn.md` permissions, fuel, and arena ceilings.
+pub fn run_executable_plate_with_config(
+    built: &PlateBuildResult,
+    raw_args: &[String],
+    base_cfg: &RunConfig,
+) -> Result<PlateExecResult, String> {
     let ir_fn = built
         .module
         .functions
@@ -215,17 +231,15 @@ pub fn run_executable_plate(
         })?;
     let typed_args = parse_entrypoint_args(&ir_fn.params, raw_args)?;
 
-    let requested_fuel = fuel_override.unwrap_or(DEFAULT_RUN_FUEL);
     let fuel_limit = built
         .budget
         .max_fuel
-        .map_or(requested_fuel, |cap| requested_fuel.min(cap));
+        .map_or(base_cfg.fuel_limit, |cap| base_cfg.fuel_limit.min(cap));
 
     let run_cfg = RunConfig {
-        seed,
         fuel_limit,
         allowed_effects_mask: built.allowed_effects_mask,
-        ..RunConfig::default()
+        ..base_cfg.clone()
     };
 
     let res = run_wasm_typed(

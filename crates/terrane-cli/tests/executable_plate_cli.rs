@@ -205,3 +205,101 @@ fn cli_legacy_single_trn_file_run_stays_compatible() {
     );
     assert!(String::from_utf8_lossy(&out.stdout).contains("result=3"));
 }
+
+#[test]
+fn cli_run_executable_plate_with_confined_host_fs_root() {
+    let root = repo_root();
+    let plate_dir = unique_temp_dir("host_fs_plate");
+    let data_dir = unique_temp_dir("host_fs_data");
+    fs::create_dir_all(plate_dir.join(".trn")).expect("create .trn");
+    fs::write(data_dir.join("input.txt"), b"hello-host-fs").expect("write input");
+
+    fs::write(
+        plate_dir.join("_plate.trn.md"),
+        "# fs_echo\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Limits\n- Profile: standard\n",
+    )
+    .expect("write _plate");
+    fs::write(
+        plate_dir.join("main.trn.md"),
+        "# fs_echo/main\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Behavior\n\n### `main(path: text) -> int`\n",
+    )
+    .expect("write main.trn.md");
+    fs::write(
+        plate_dir.join(".trn/main.trn"),
+        "(module fs_echo/main\n\
+           (fn main\n\
+             (params (ref path bytes))\n\
+             (eff alloc io fs)\n\
+             (ret i64)\n\
+             (body\n\
+               (let data (host fs.read_bytes path))\n\
+               (do (host io.write_bytes data))\n\
+               (let ok (host fs.write_bytes \"out.txt\" data))\n\
+               (if ok (then (ret 0)) (else (ret 1))))))\n",
+    )
+    .expect("write main.trn");
+
+    // 1. Read + write confined to `--fs-root` succeeds and persists `out.txt`
+    let run_rw = Command::new(terrane_bin())
+        .current_dir(&root)
+        .args([
+            "run",
+            plate_dir.to_str().expect("utf8"),
+            "--fs-root",
+            data_dir.to_str().expect("utf8"),
+            "--",
+            "input.txt",
+        ])
+        .output()
+        .expect("run host-fs rw");
+    assert!(
+        run_rw.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run_rw.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run_rw.stdout), "hello-host-fs");
+    assert_eq!(
+        fs::read(data_dir.join("out.txt")).expect("read out.txt"),
+        b"hello-host-fs"
+    );
+
+    // 2. `--fs-read-only` still reads `input.txt` but blocks writing `out.txt` (returns exit code 1)
+    let readonly_out = Command::new(terrane_bin())
+        .current_dir(&root)
+        .args([
+            "run",
+            plate_dir.to_str().expect("utf8"),
+            "--fs-root",
+            data_dir.to_str().expect("utf8"),
+            "--fs-read-only",
+            "--",
+            "input.txt",
+        ])
+        .output()
+        .expect("run host-fs ro");
+    assert_eq!(readonly_out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&readonly_out.stdout),
+        "hello-host-fs"
+    );
+
+    // 3. Path traversal (`../Cargo.toml`) is rejected safely (reads empty bytes)
+    let run_trav = Command::new(terrane_bin())
+        .current_dir(&root)
+        .args([
+            "run",
+            plate_dir.to_str().expect("utf8"),
+            "--fs-root",
+            data_dir.to_str().expect("utf8"),
+            "--fs-read-only",
+            "--",
+            "../Cargo.toml",
+        ])
+        .output()
+        .expect("run host-fs traversal");
+    assert_eq!(run_trav.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&run_trav.stdout), "1\n");
+
+    let _ = fs::remove_dir_all(&plate_dir);
+    let _ = fs::remove_dir_all(&data_dir);
+}
