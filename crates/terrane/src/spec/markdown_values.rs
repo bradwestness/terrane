@@ -4,6 +4,7 @@
 //! and nested `buf`/`struct`/`enum` parsing execute in `compiler/bootstrap/spec_values.wasm`;
 //! this module decodes the returned TLV stream and resolves `## Constants`.
 
+use crate::ir::{Module, Type};
 use crate::spec::ast::{CaseValue, SpecParseError};
 use crate::spec::markdown_helpers::md_err;
 use crate::wasm::tlv::TlvReader;
@@ -234,5 +235,93 @@ fn decode_node(
             "@file(...) is only allowed as a top-level value cell",
         )),
         t => Err(md_err(line_no, format!("unknown value TLV tag {t}"))),
+    }
+}
+
+/// Compares a runtime [`TypedVal`] against an expected spec [`TypedVal`], accounting for
+/// scalar integer/bool coercion and structural enum/struct field matching against `module`.
+pub(crate) fn typed_vals_match(
+    actual: &TypedVal,
+    expected: &TypedVal,
+    ty: &Type,
+    module: &Module,
+) -> bool {
+    if actual == expected {
+        return true;
+    }
+    match (actual, expected) {
+        (TypedVal::I32(a), TypedVal::I64(b)) => i64::from(*a) == *b,
+        (TypedVal::Bool(a), TypedVal::I64(b)) => i64::from(*a) == *b,
+        (TypedVal::Enum { variant, fields }, TypedVal::I64(tag)) if fields.is_empty() => {
+            if let Type::Named(ename) = ty
+                && let Some(en) = module.enums.iter().find(|e| e.name == *ename)
+                && let Some((idx, _)) = en.variant_index(variant)
+            {
+                return i64::try_from(idx).ok() == Some(*tag);
+            }
+            false
+        }
+        (
+            TypedVal::Enum {
+                variant: av,
+                fields: af,
+            },
+            TypedVal::Enum {
+                variant: ev,
+                fields: ef,
+            },
+        ) => {
+            if av != ev || af.len() != ef.len() {
+                return false;
+            }
+            let field_tys: Vec<Type> = match ty {
+                Type::Named(ename) => module
+                    .enums
+                    .iter()
+                    .find(|e| e.name == *ename)
+                    .and_then(|en| en.variant_index(av))
+                    .map_or_default(|(_, v)| v.fields.clone()),
+                _ => Vec::new(),
+            };
+            af.iter().zip(ef.iter()).enumerate().all(|(i, (a, e))| {
+                let fty = field_tys.get(i).unwrap_or(&Type::I64);
+                typed_vals_match(a, e, fty, module)
+            })
+        }
+        (
+            TypedVal::Struct {
+                name: an,
+                fields: af,
+            },
+            TypedVal::Struct {
+                name: en,
+                fields: ef,
+            },
+        ) => {
+            if let (Some(a_name), Some(e_name)) = (an, en)
+                && a_name != e_name
+            {
+                return false;
+            }
+            if af.len() != ef.len() {
+                return false;
+            }
+            let expected_map: BTreeMap<&str, &TypedVal> =
+                ef.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            let struct_def = match ty {
+                Type::Named(sname) => module.structs.iter().find(|s| s.name == *sname),
+                _ => None,
+            };
+            af.iter().all(|(k, av)| {
+                let Some(ev) = expected_map.get(k.as_str()) else {
+                    return false;
+                };
+                let fty = struct_def
+                    .and_then(|sd| sd.fields.iter().find(|f| f.name == *k))
+                    .map_or(&Type::I64, |f| &f.ty);
+                typed_vals_match(av, ev, fty, module)
+            })
+        }
+        _ => false,
     }
 }

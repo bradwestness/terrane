@@ -130,3 +130,67 @@ pub fn overlay_spec_contracts_self_hosted(
         "spec_verify::overlay_spec_contracts bad status {tag}"
     )))
 }
+
+/// Validates and expands module-level `## Invariants` onto `exports_tlv` via
+/// `spec_verify.wasm::expand_spec_invariants`.
+///
+/// Returns `Ok(Ok(expanded_exports_tlv))` on success, or `Ok(Err(messages))` when any
+/// invariant references an unknown struct.
+pub fn expand_spec_invariants_self_hosted(
+    mod_src: &str,
+    invs_tlv: &[u8],
+    exports_tlv: &[u8],
+) -> Result<Result<Vec<u8>, Vec<String>>, RuntimeError> {
+    let ast = lex_and_parse_raw(
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
+        mod_src,
+        &pass_cfg(),
+    )?
+    .ast_words;
+    let mut aw = TlvWriter::with_capacity(ast.len() * 8);
+    for &w in &ast {
+        aw.push_i64(w);
+    }
+    let ast_bytes = aw.into_vec();
+    let raw = run_wasm_with_raw_bufs(
+        &active_seed(PASS_SPEC_VERIFY),
+        "expand_spec_invariants",
+        &[],
+        &[
+            (mod_src.as_bytes(), u32_len(mod_src.len(), "mod_src")?),
+            (&ast_bytes, u32_len(ast.len(), "mod_ast")?),
+            (invs_tlv, u32_len(invs_tlv.len(), "invs_tlv")?),
+            (exports_tlv, u32_len(exports_tlv.len(), "exports_tlv")?),
+        ],
+        &[],
+        OutputKind::Bytes,
+        &pass_cfg(),
+    )?
+    .output_bytes
+    .ok_or_else(|| {
+        RuntimeError::Wasmtime("spec_verify::expand_spec_invariants returned no bytes".to_owned())
+    })?;
+
+    let Some((&tag, rest)) = raw.split_first() else {
+        return Err(RuntimeError::Wasmtime(
+            "spec_verify::expand_spec_invariants empty output".to_owned(),
+        ));
+    };
+    if tag == 0 {
+        return Ok(Ok(rest.to_vec()));
+    }
+    if tag == 1 {
+        let mut r = TlvReader::new(rest, "expand_spec_invariants");
+        if let Ok(msgs) = r.read_str_list()
+            && r.expect_eof().is_ok()
+            && !msgs.is_empty()
+        {
+            return Ok(Err(msgs));
+        }
+        return Ok(Err(vec![String::from_utf8_lossy(rest).into_owned()]));
+    }
+    Err(RuntimeError::Wasmtime(format!(
+        "spec_verify::expand_spec_invariants bad status {tag}"
+    )))
+}

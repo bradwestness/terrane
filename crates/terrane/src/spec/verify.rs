@@ -7,9 +7,7 @@ use crate::spec::budget_stress::run_extremal_budget_stress;
 use crate::spec::linker::resolve_and_link;
 use crate::spec::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::spec::scenarios::run_all_scenarios;
-use crate::spec::verify_contracts::{
-    check_contracted_source, expand_spec_invariants, overlay_spec_contracts,
-};
+use crate::spec::verify_contracts::{check_contracted_source, expand_and_overlay_spec_contracts};
 use crate::wasm::{
     SmtMode, check_module_caps_self_hosted, check_source_self_hosted, emit_wasm_with_exports,
     format_source_snippet, generate_vcs_for_source_mode,
@@ -115,15 +113,8 @@ pub fn verify_module_against_spec(
     }
 
     // 3. Expand module-level `## Invariants` and overlay spec-authoritative contracts.
-    let expanded_spec = match expand_spec_invariants(spec, &effective_module) {
-        Ok(s) => s,
-        Err(inv_failures) => {
-            failures.extend(inv_failures);
-            return failed_report(spec, module, failures);
-        }
-    };
-    let Some(contracted_src) =
-        overlay_spec_contracts(&expanded_spec, &formatted_src, &mut failures)
+    let Some((expanded_spec, contracted_src)) =
+        expand_and_overlay_spec_contracts(spec, &formatted_src, &mut failures)
     else {
         return failed_report(spec, module, failures);
     };

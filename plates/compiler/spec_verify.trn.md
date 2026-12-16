@@ -3,7 +3,7 @@
 Self-hosted `.trn.md` verification analysis pass: parses canonical `#### Fuzz` headings and single-backtick relational/boolean rules, generates deterministic corpus + mutated fuzz batches (`XorShift64`), synthesizes valid extremal boundary corners from `Given` (`requires`) contracts, and validates/overlays spec-authoritative `(req ...)` / `(ens ...)` contracts directly on S-expression module ASTs.
 
 ## Limits
-- Wasm size: <= 48 KB
+- Wasm size: <= 56 KB
 
 ## Behavior
 
@@ -56,5 +56,11 @@ Extracts finite `[lo, hi]` scalar and buffer-length domains from `req_src`/`req_
 ### `overlay_spec_contracts(mod_src: bytes, mod_ast: buf, exports_tlv: bytes) -> bytes`
 
 Validates all spec-declared export signatures against `mod_ast` (duplicate exports, missing functions, arity, reserved `result` parameter names, param & return types) and rewrites `mod_src` with spec-authoritative `(req ...)` / `(ens ...)` clauses using capture-avoiding parameter renaming.
+
+- Returns `len(result) >= 1`
+
+### `expand_spec_invariants(mod_src: bytes, mod_ast: buf, invs_tlv: bytes, exports_tlv: bytes) -> bytes`
+
+Validates every module-level `## Invariants` struct target against `mod_ast` and expands matching struct invariants (capture-avoiding over `(forall ...)`, `(get ...)`, `(is ...)`, and `(call ...)`) into preconditions on matching parameters and postconditions on matching `mut` parameters and return values, returning `[0, expanded_exports_tlv...]` or `[1, u32 err_count, (u32-str msg)...]`.
 
 - Returns `len(result) >= 1`

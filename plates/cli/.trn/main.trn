@@ -187,4 +187,14 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/plate/linker::link_module req_tlv)))))
+      (ret (call cli/plate/linker::link_module req_tlv))))
+
+  ; Exported self-hosted recursive directory verification planner.
+  (fn plan_workspace
+    (params (ref specs_label bytes) (ref src_label bytes))
+    (eff alloc fs)
+    (req (and (le (len specs_label) 2048) (le (len src_label) 2048)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/planner::plan_workspace specs_label src_label)))))

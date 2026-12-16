@@ -537,269 +537,9 @@
       (ret -1)))
 
   ; Checks if parameter `pidx` of `(fn <fname> ...)` in `ast` has mode `mut`.
-  (fn is_fn_param_mut
-    (params (ref src bytes) (ref ast buf) (ref fname bytes) (val pidx i64))
-    (eff)
-    (ret bool)
-    (body
-      (if (or (lt pidx 0) (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret false)))
-      (let node_count (load ast 1))
-      (let root (load ast 2))
-      (if (or (lt node_count 1) (gt node_count 10000000) (lt root 0) (ge root node_count)) (then (ret false)))
-      (if (lt (len ast) (add 4 (mul node_count 4))) (then (ret false)))
-      (let mod_kw (load ast (add 6 (mul root 4))))
-      (if (or (lt mod_kw 0) (ge mod_kw node_count)) (then (ret false)))
-      (let mod_ns (load ast (add 7 (mul mod_kw 4))))
-      (if (or (lt mod_ns 0) (ge mod_ns node_count)) (then (ret false)))
-      (let_mut cur (load ast (add 7 (mul mod_ns 4))))
-      (let_mut g 0)
-      (while
-        (inv (and (ge g 0) (le g node_count)))
-        (decreases (sub node_count g))
-        (and (ge cur 0) (lt cur node_count) (lt g node_count))
-        (let cb (add 4 (mul cur 4)))
-        (if (eq (shr_u (load ast cb) 56) 1)
-          (then
-            (let hd (load ast (add cb 2)))
-            (if (and (ge hd 0) (lt hd node_count))
-              (then
-                (let hsp (load ast (add 5 (mul hd 4))))
-                (if (call std/core/cursor::slices_eq src (shr_u hsp 32) (band hsp MASK32) "fn" 0 2)
-                  (then
-                    (let nm (load ast (add 7 (mul hd 4))))
-                    (if (and (ge nm 0) (lt nm node_count))
-                      (then
-                        (let nsp (load ast (add 5 (mul nm 4))))
-                        (if (call std/core/cursor::slices_eq src (shr_u nsp 32) (band nsp MASK32) fname 0 (len fname))
-                          (then
-                            (let_mut cl (load ast (add 7 (mul nm 4))))
-                            (let_mut cg 0)
-                            (while
-                              (inv (and (ge cg 0) (le cg node_count)))
-                              (decreases (sub node_count cg))
-                              (and (ge cl 0) (lt cl node_count) (lt cg node_count))
-                              (let clb (add 4 (mul cl 4)))
-                              (if (eq (shr_u (load ast clb) 56) 1)
-                                (then
-                                  (let chd (load ast (add clb 2)))
-                                  (if (and (ge chd 0) (lt chd node_count))
-                                    (then
-                                      (let csp (load ast (add 5 (mul chd 4))))
-                                      (if (call std/core/cursor::slices_eq src (shr_u csp 32) (band csp MASK32) "params" 0 6)
-                                        (then
-                                          (let_mut pn (load ast (add 7 (mul chd 4))))
-                                          (let_mut pi 0)
-                                          (while
-                                            (inv (and (ge pi 0) (le pi node_count)))
-                                            (decreases (sub node_count pi))
-                                            (and (ge pn 0) (lt pn node_count) (lt pi node_count))
-                                            (if (eq pi pidx)
-                                              (then
-                                                (let pnb (add 4 (mul pn 4)))
-                                                (if (eq (shr_u (load ast pnb) 56) 1)
-                                                  (then
-                                                    (let mode_n (load ast (add pnb 2)))
-                                                    (if (and (ge mode_n 0) (lt mode_n node_count))
-                                                      (then
-                                                        (let msp (load ast (add 5 (mul mode_n 4))))
-                                                        (ret (call std/core/cursor::slices_eq src (shr_u msp 32) (band msp MASK32) "mut" 0 3))))))
-                                                (ret false)))
-                                            (set pn (load ast (add 7 (mul pn 4))))
-                                            (set pi (add pi 1)))
-                                          (ret false)))))))
-                              (set cl (load ast (add clb 3)))
-                              (set cg (add cg 1)))
-                            (ret false)))))))))))
-        (set cur (load ast (add cb 3)))
-        (set g (add g 1)))
-      (ret false)))
-
-  ; Collects field name spans (`[s, n]`) for `(struct <st_name> (field <f> <ty>)...)` in `ast`.
-  (fn collect_struct_fields
-    (params (ref src bytes) (ref ast buf) (ref st_name bytes) (mut fspans buf))
-    (eff)
-    (req (ge (len fspans) 128))
-    (ens (and (ge result 0) (le result 64)))
-    (ret i64)
-    (body
-      (if (or (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret 0)))
-      (let node_count (load ast 1))
-      (let root (load ast 2))
-      (if (or (lt node_count 1) (gt node_count 10000000) (lt root 0) (ge root node_count)) (then (ret 0)))
-      (if (lt (len ast) (add 4 (mul node_count 4))) (then (ret 0)))
-      (let mod_kw (load ast (add 6 (mul root 4))))
-      (if (or (lt mod_kw 0) (ge mod_kw node_count)) (then (ret 0)))
-      (let mod_ns (load ast (add 7 (mul mod_kw 4))))
-      (if (or (lt mod_ns 0) (ge mod_ns node_count)) (then (ret 0)))
-      (let_mut cur (load ast (add 7 (mul mod_ns 4))))
-      (let_mut g 0)
-      (while
-        (inv (and (ge g 0) (le g node_count)))
-        (decreases (sub node_count g))
-        (and (ge cur 0) (lt cur node_count) (lt g node_count))
-        (let cb (add 4 (mul cur 4)))
-        (if (eq (shr_u (load ast cb) 56) 1)
-          (then
-            (let hd (load ast (add cb 2)))
-            (if (and (ge hd 0) (lt hd node_count))
-              (then
-                (let hsp (load ast (add 5 (mul hd 4))))
-                (if (call std/core/cursor::slices_eq src (shr_u hsp 32) (band hsp MASK32) "struct" 0 6)
-                  (then
-                    (let nm (load ast (add 7 (mul hd 4))))
-                    (if (and (ge nm 0) (lt nm node_count))
-                      (then
-                        (let nsp (load ast (add 5 (mul nm 4))))
-                        (if (call std/core/cursor::slices_eq src (shr_u nsp 32) (band nsp MASK32) st_name 0 (len st_name))
-                          (then
-                            (let_mut fcnt 0)
-                            (let_mut fl (load ast (add 7 (mul nm 4))))
-                            (let_mut fg 0)
-                            (while
-                              (inv (and (ge fg 0) (le fg node_count) (ge fcnt 0) (le fcnt 64)))
-                              (decreases (sub node_count fg))
-                              (and (ge fl 0) (lt fl node_count) (lt fg node_count))
-                              (let flb (add 4 (mul fl 4)))
-                              (if (and (eq (shr_u (load ast flb) 56) 1) (lt fcnt 64))
-                                (then
-                                  (let fhd (load ast (add flb 2)))
-                                  (if (and (ge fhd 0) (lt fhd node_count))
-                                    (then
-                                      (let fnm (load ast (add 7 (mul fhd 4))))
-                                      (if (and (ge fnm 0) (lt fnm node_count))
-                                        (then
-                                          (let fnsp (load ast (add 5 (mul fnm 4))))
-                                          (store fspans (mul fcnt 2) (shr_u fnsp 32))
-                                          (store fspans (add (mul fcnt 2) 1) (band fnsp MASK32))
-                                          (set fcnt (add fcnt 1))))))))
-                              (set fl (load ast (add flb 3)))
-                              (set fg (add fg 1)))
-                            (ret fcnt)))))))))))
-        (set cur (load ast (add cb 3)))
-        (set g (add g 1)))
-      (ret 0)))
-
-  (fn slice_in_spans
-    (params (ref a bytes) (val as_ i64) (val an i64) (ref src bytes) (ref spans buf) (val cnt i64))
-    (eff)
-    (req (and (ge cnt 0) (le cnt 64) (le (mul cnt 2) (len spans))))
-    (ret bool)
-    (body
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i cnt)))
-        (decreases (sub cnt i))
-        (lt i cnt)
-        (if (call std/core/cursor::slices_eq a as_ an src (load spans (mul i 2)) (load spans (add (mul i 2) 1)))
-          (then (ret true)))
-        (set i (add i 1)))
-      (ret false)))
-
-  ; Capture-avoiding `## Invariants` instantiation: replaces field atoms with `(get <target> <field>)`.
-  (fn instantiate_inv_node
-    (params
-      (ref expr_src bytes) (ref ast buf) (val node_count i64) (val idx i64) (val depth i64)
-      (ref target bytes) (ref mod_src bytes) (ref fspans buf) (val fcnt i64)
-      (mut shad buf) (val scnt i64) (mut sb Dep_std_alloc_str_buf__StrBuf))
-    (eff alloc)
-    (req (and (ge node_count 0) (le node_count 10000000) (le (add 4 (mul node_count 4)) (len ast)) (ge depth 0)
-              (ge fcnt 0) (le fcnt 64) (le (mul fcnt 2) (len fspans))
-              (ge scnt 0) (le scnt 64) (ge (len shad) 128)
-              (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (if (or (lt idx 0) (ge idx node_count) (gt depth 128)) (then (ret unit)))
-      (let b (add 4 (mul idx 4)))
-      (let tag (shr_u (load ast b) 56))
-      (if (ne tag 1)
-        (then
-          (let sp (load ast (add b 1)))
-          (let s (shr_u sp 32))
-          (let n (band sp MASK32))
-          (if (and (call slice_in_spans expr_src s n mod_src fspans fcnt)
-                   (not (call slice_in_spans expr_src s n expr_src shad scnt)))
-            (then
-              (do (call sb_bytes sb "(get "))
-              (do (call sb_bytes sb target))
-              (do (call sb_u8 sb 32))
-              (do (call sb_slice sb expr_src s n))
-              (do (call sb_u8 sb 41)))
-            (else
-              (do (call sb_slice sb expr_src s n))))
-          (ret unit)))
-
-      (let hd (load ast (add b 2)))
-      (if (or (lt hd 0) (ge hd node_count))
-        (then
-          (do (call sb_bytes sb "()"))
-          (ret unit)))
-      (let hsp (load ast (add 5 (mul hd 4))))
-      (let hs (shr_u hsp 32))
-      (let hn (band hsp MASK32))
-      (let is_get_or_is (or (call std/core/cursor::slices_eq expr_src hs hn "get" 0 3)
-                            (call std/core/cursor::slices_eq expr_src hs hn "is" 0 2)))
-      (let is_forall (call std/core/cursor::slices_eq expr_src hs hn "forall" 0 6))
-      (let is_call (call std/core/cursor::slices_eq expr_src hs hn "call" 0 4))
-
-      (do (call sb_u8 sb 40))
-      (do (call sb_slice sb expr_src hs hn))
-      (let_mut ch (load ast (add 7 (mul hd 4))))
-      (let_mut arg_i 0)
-      (let_mut qv_s 0)
-      (let_mut qv_n 0)
-      (let_mut has_qv 0)
-      (let_mut g 0)
-      (while
-        (inv (and (ge g 0) (le g node_count) (eq arg_i g)
-                  (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-        (decreases (sub node_count g))
-        (and (ge ch 0) (lt ch node_count) (lt g node_count))
-        (do (call sb_u8 sb 32))
-        (if (or (and is_get_or_is (eq arg_i 1))
-                (and is_call (eq arg_i 0)))
-          (then
-            (do (call emit_sexpr expr_src ast node_count ch 0 sb)))
-          (elif (and is_forall (eq arg_i 0))
-            (let qsp (load ast (add 5 (mul ch 4))))
-            (set qv_s (shr_u qsp 32))
-            (set qv_n (band qsp MASK32))
-            (set has_qv 1)
-            (do (call sb_slice sb expr_src qv_s qv_n)))
-          (elif (and is_forall (eq arg_i 3) (eq has_qv 1) (lt scnt 64))
-            (store shad (mul scnt 2) qv_s)
-            (store shad (add (mul scnt 2) 1) qv_n)
-            (do (call instantiate_inv_node expr_src ast node_count ch (add depth 1) target mod_src fspans fcnt shad (add scnt 1) sb)))
-          (else
-            (do (call instantiate_inv_node expr_src ast node_count ch (add depth 1) target mod_src fspans fcnt shad scnt sb))))
-        (set ch (load ast (add 7 (mul ch 4))))
-        (set arg_i (add arg_i 1))
-        (set g (add g 1)))
-      (do (call sb_u8 sb 41))
-      (ret unit)))
-
-  ; Instantiates a canonical invariant S-expression for `target` against struct `fspans[0..fcnt]`.
-  (fn instantiate_inv_sexpr
-    (params (ref expr_src bytes) (ref target bytes) (ref mod_src bytes) (ref fspans buf) (val fcnt i64))
-    (eff alloc)
-    (req (and (ge fcnt 0) (le fcnt 64) (le (mul fcnt 2) (len fspans))))
-    (ret bytes)
-    (body
-      (if (gt (len expr_src) MAX_LEX_BYTES) (then (ret (call copy_slice expr_src 0 (len expr_src)))))
-      (let toks (call compiler/sexpr_lexer::tokenize expr_src))
-      (let ast (call compiler/sexpr_parser::parse_tokens toks))
-      (if (or (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret (call copy_slice expr_src 0 (len expr_src)))))
-      (let nc (load ast 1))
-      (let root (load ast 2))
-      (if (or (lt nc 1) (gt nc 10000000) (lt root 0) (ge root nc) (lt (len ast) (add 4 (mul nc 4))))
-        (then (ret (call copy_slice expr_src 0 (len expr_src)))))
-      (let shad (alloc 128))
-      (let sb (call std/alloc/str_buf::str_buf_new 128))
-      (do (call instantiate_inv_node expr_src ast nc root 0 target mod_src fspans fcnt shad 0 sb))
-      (ret (call std/alloc/str_buf::str_buf_finish sb))))
-
   ; Builds `exports_tlv` for `compiler/spec_verify::overlay_spec_contracts` from parsed `sbuf`,
-  ; lowering `Given`/`Returns`/`When` contracts, substituting `## Constants`, and expanding `## Invariants`.
+  ; lowering `Given`/`Returns`/`When` contracts, substituting `## Constants`, and expanding
+  ; `## Invariants` via `compiler/spec_verify::expand_spec_invariants`.
   (fn build_exports_tlv
     (params (ref spec_clean bytes) (ref sbuf buf) (ref mod_raw bytes) (ref mod_ast buf))
     (eff alloc)
@@ -812,13 +552,8 @@
       (let rc1 (select (lt rc0 0) 0 rc0))
       (let rc (select (gt rc1 max_rc) max_rc rc1))
 
-      ; Pass 1: collect `## Constants` -> `consts_tlv`, `## Invariants`, `REC_PARAM` + `REC_EXPORT`
+      ; Pass 1: collect `## Constants` -> `consts_tlv`, `REC_PARAM` + `REC_EXPORT`
       (let consts_sb (call std/alloc/str_buf::str_buf_new 256))
-      (let inv_meta (alloc (mul MAX_INVS 4))) ; [ty_s, ty_n, expr_s, expr_n] in `inv_sb`
-      (let inv_sb (call std/alloc/str_buf::str_buf_new 512))
-      (let_mut inv_cnt 0)
-
-      ; Exports metadata: [name_s, name_e, ret_s, ret_e, p_start, p_count]
       (let exp_meta (alloc (mul MAX_EXP 6)))
       (let param_meta (alloc (mul MAX_PARAMS 4))) ; [name_s, name_e, ty_s, ty_e] in `spec_clean`
       (let_mut exp_cnt 0)
@@ -879,11 +614,13 @@
 
       (let consts_tlv (call std/alloc/str_buf::str_buf_finish consts_sb))
 
-      ; Pass 2: lower `## Invariants` with `consts_tlv`
+      ; Pass 2: lower `## Invariants` with `consts_tlv` directly into `invs_body`
+      (let inv_body_sb (call std/alloc/str_buf::str_buf_new 256))
+      (let_mut inv_cnt 0)
       (let_mut r2 0)
       (while
         (inv (and (ge r2 0) (le r2 rc) (ge inv_cnt 0) (le inv_cnt MAX_INVS)
-                  (ge (get inv_sb count) 0) (le (get inv_sb count) (len (get inv_sb data)))))
+                  (ge (get inv_body_sb count) 0) (le (get inv_body_sb count) (len (get inv_body_sb data)))))
         (decreases (sub rc r2))
         (lt r2 rc)
         (let rb (add SPEC_HDR (mul r2 REC_STRIDE)))
@@ -902,25 +639,15 @@
                   (then
                     (let subbed (call compiler/plate_linker::substitute_sexpr_consts low consts_tlv ""))
                     (let final_e (select (gt (len subbed) 0) subbed low))
-                    (let ib (mul inv_cnt 4))
-                    (let its (get inv_sb count))
-                    (do (call sb_slice inv_sb spec_clean ts (sub te ts)))
-                    (let itn (sub (get inv_sb count) its))
-                    (let ies (get inv_sb count))
-                    (do (call sb_bytes inv_sb final_e))
-                    (let ien (sub (get inv_sb count) ies))
-                    (store inv_meta ib its)
-                    (store inv_meta (add ib 1) itn)
-                    (store inv_meta (add ib 2) ies)
-                    (store inv_meta (add ib 3) ien)
+                    (let tslice (call copy_slice spec_clean ts (sub te ts)))
+                    (do (call sb_u16_str inv_body_sb tslice))
+                    (do (call sb_u32_str inv_body_sb final_e))
                     (set inv_cnt (add inv_cnt 1))))))))
         (set r2 (add r2 1)))
-      (let inv_text (call std/alloc/str_buf::str_buf_finish inv_sb))
 
-      ; Pass 3: emit `exports_tlv` per export with expanded invariants + lowered contracts
+      ; Pass 3: emit base `exports_tlv` per export with lowered contracts
       (let out (call std/alloc/str_buf::str_buf_new 2048))
       (do (call sb_u32 out exp_cnt))
-      (let fspans (alloc 128))
       (let_mut ei 0)
       (while
         (inv (and (ge ei 0) (le ei exp_cnt) (ge (get out count) 0) (le (get out count) (len (get out data)))))
@@ -946,7 +673,6 @@
         (let safe_pn (select (and (ge pn 0) (le pn (sub param_cnt safe_ps))) pn 0))
         (do (call sb_u16 out safe_pn))
 
-        ; Build `shadowed_tlv` of param names + collect invariant reqs/ens
         (let shad_sb (call std/alloc/str_buf::str_buf_new 128))
         (let req_sb (call std/alloc/str_buf::str_buf_new 512))
         (let ens_sb (call std/alloc/str_buf::str_buf_new 512))
@@ -954,11 +680,9 @@
         (let_mut ens_cnt 0)
         (let_mut pi 0)
         (while
-          (inv (and (ge pi 0) (le pi safe_pn) (ge req_cnt 0) (ge ens_cnt 0)
+          (inv (and (ge pi 0) (le pi safe_pn)
                     (ge (get out count) 0) (le (get out count) (len (get out data)))
-                    (ge (get shad_sb count) 0) (le (get shad_sb count) (len (get shad_sb data)))
-                    (ge (get req_sb count) 0) (le (get req_sb count) (len (get req_sb data)))
-                    (ge (get ens_sb count) 0) (le (get ens_sb count) (len (get ens_sb data)))))
+                    (ge (get shad_sb count) 0) (le (get shad_sb count) (len (get shad_sb data)))))
           (decreases (sub safe_pn pi))
           (lt pi safe_pn)
           (let pb (mul (add safe_ps pi) 4))
@@ -975,33 +699,6 @@
           (do (call sb_u16_str out pname))
           (do (call sb_u16_str out pty))
           (do (call sb_u32_str shad_sb pname))
-          (if (gt inv_cnt 0)
-            (then
-              (let fcnt (call collect_struct_fields mod_raw mod_ast pty fspans))
-              (if (gt fcnt 0)
-                (then
-                  (let pmut (call is_fn_param_mut mod_raw mod_ast ename pi))
-                  (let_mut ii 0)
-                  (while
-                    (inv (and (ge ii 0) (le ii inv_cnt) (ge req_cnt 0) (ge ens_cnt 0)
-                              (ge (get req_sb count) 0) (le (get req_sb count) (len (get req_sb data)))
-                              (ge (get ens_sb count) 0) (le (get ens_sb count) (len (get ens_sb data)))))
-                    (decreases (sub inv_cnt ii))
-                    (lt ii inv_cnt)
-                    (let ib (mul ii 4))
-                    (if (call std/core/cursor::slices_eq pty 0 (len pty) inv_text (load inv_meta ib) (load inv_meta (add ib 1)))
-                      (then
-                        (let iexpr (call copy_slice inv_text (load inv_meta (add ib 2)) (load inv_meta (add ib 3))))
-                        (let inst (call instantiate_inv_sexpr iexpr pname mod_raw fspans fcnt))
-                        (if (lt req_cnt 256)
-                          (then
-                            (do (call sb_u32_str req_sb inst))
-                            (set req_cnt (add req_cnt 1))))
-                        (if (and pmut (lt ens_cnt 256))
-                          (then
-                            (do (call sb_u32_str ens_sb inst))
-                            (set ens_cnt (add ens_cnt 1))))))
-                    (set ii (add ii 1)))))))
           (set pi (add pi 1)))
         (let shad_tlv (call std/alloc/str_buf::str_buf_finish shad_sb))
 
@@ -1043,29 +740,6 @@
                                   (set ens_cnt (add ens_cnt 1))))))))))))))
           (set ci (add ci 1)))
 
-        ; Append return-type `## Invariants` onto `ens_sb`
-        (if (gt inv_cnt 0)
-          (then
-            (let rfcnt (call collect_struct_fields mod_raw mod_ast eret_ty fspans))
-            (if (gt rfcnt 0)
-              (then
-                (let_mut ri2 0)
-                (while
-                  (inv (and (ge ri2 0) (le ri2 inv_cnt) (ge ens_cnt 0)
-                            (ge (get ens_sb count) 0) (le (get ens_sb count) (len (get ens_sb data)))))
-                  (decreases (sub inv_cnt ri2))
-                  (lt ri2 inv_cnt)
-                  (let ib (mul ri2 4))
-                  (if (call std/core/cursor::slices_eq eret_ty 0 (len eret_ty) inv_text (load inv_meta ib) (load inv_meta (add ib 1)))
-                    (then
-                      (let iexpr (call copy_slice inv_text (load inv_meta (add ib 2)) (load inv_meta (add ib 3))))
-                      (let inst (call instantiate_inv_sexpr iexpr "result" mod_raw fspans rfcnt))
-                      (if (lt ens_cnt 256)
-                        (then
-                          (do (call sb_u32_str ens_sb inst))
-                          (set ens_cnt (add ens_cnt 1))))))
-                  (set ri2 (add ri2 1)))))))
-
         (let req_bytes (call std/alloc/str_buf::str_buf_finish req_sb))
         (let ens_bytes (call std/alloc/str_buf::str_buf_finish ens_sb))
         (do (call sb_u16 out req_cnt))
@@ -1074,7 +748,16 @@
         (do (call sb_bytes out ens_bytes))
         (set ei (add ei 1)))
 
-      (ret (call std/alloc/str_buf::str_buf_finish out))))
+      (let base_exports (call std/alloc/str_buf::str_buf_finish out))
+      (if (eq inv_cnt 0) (then (ret base_exports)))
+      (let inv_hdr_sb (call std/alloc/str_buf::str_buf_new (add 8 (get inv_body_sb count))))
+      (do (call sb_u32 inv_hdr_sb inv_cnt))
+      (do (call sb_slice inv_hdr_sb (get inv_body_sb data) 0 (get inv_body_sb count)))
+      (let invs_tlv (call std/alloc/str_buf::str_buf_finish inv_hdr_sb))
+      (let expanded (call compiler/spec_verify::expand_spec_invariants mod_raw mod_ast invs_tlv base_exports))
+      (if (and (gt (len expanded) 1) (eq (load_u8 expanded 0) 0))
+        (then (ret (call copy_slice expanded 1 (sub (len expanded) 1)))))
+      (ret base_exports)))
 
   ; Rewrites every top-level `(fn <name> ...)` in `rw_src` to `(fn <ns>::<name> ...)`.
   (fn qualify_rewritten_fns

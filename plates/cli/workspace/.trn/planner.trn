@@ -1,0 +1,887 @@
+; Self-hosted recursive directory verification planner:
+; discovers `.trn.md` specs and `.trn` modules across confined `specs/` and `src/` mounts,
+; indexes `(module <name>)` headers & normalized relative stems, validates and composes
+; ancestor `_plate.trn.md` policy chains, and resolves spec-to-module bindings.
+(module cli/workspace/planner
+  (const MAX_BUF i64 67108864)
+  (const MAX_LEX_BYTES i64 4194303)
+  (const MAX_SPECS i64 512)
+  (const MAX_TRNS i64 512)
+  (const MAX_POLS i64 128)
+  (const SPEC_HDR i64 16)
+  (const REC_STRIDE i64 6)
+  (const MASK32 i64 0xFFFF_FFFF)
+  (const MASK16 i64 0xFFFF)
+
+  (fn sb_u8
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val ch i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (lt (get sb count) MAX_BUF)
+        (then (do (call std/alloc/str_buf::str_buf_push_u8 sb ch))))
+      (ret unit)))
+
+  (fn sb_bytes
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let c (get sb count))
+      (let n (len src))
+      (if (and (le c MAX_BUF) (le n (sub MAX_BUF c)))
+        (then (do (call std/alloc/str_buf::str_buf_push_bytes sb src))))
+      (ret unit)))
+
+  (fn sb_slice
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (and (ge s 0) (gt n 0) (le s (len src)) (le n (sub (len src) s)) (le (get sb count) MAX_BUF))
+        (then (do (call std/alloc/str_buf::str_buf_push_slice sb src s n))))
+      (ret unit)))
+
+  (fn sb_u32
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (le (get sb count) (sub MAX_BUF 4))
+        (then (do (call std/alloc/str_buf::str_buf_push_u32_le sb v))))
+      (ret unit)))
+
+  (fn sb_i64_le
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u32 sb (band v MASK32)))
+      (do (call sb_u32 sb (band (shr_u v 32) MASK32)))
+      (ret unit)))
+
+  (fn sb_u32_str
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u32 sb (len src)))
+      (do (call sb_bytes sb src))
+      (ret unit)))
+
+  (fn sb_u32_slice
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
+        (then (do (call sb_u32 sb 0)))
+        (else
+          (do (call sb_u32 sb n))
+          (do (call sb_slice sb src s n))))
+      (ret unit)))
+
+  (fn sb_i64_dec
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (le (get sb count) (sub MAX_BUF 20))
+        (then (do (call std/alloc/str_buf::str_buf_push_i64 sb v))))
+      (ret unit)))
+
+  (fn copy_slice
+    (params (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes n))
+      (copy_bytes out 0 src s n)
+      (ret out)))
+
+  (fn strip_bom
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len raw))
+      (if (and (ge n 3) (eq (load_u8 raw 0) 239) (eq (load_u8 raw 1) 187) (eq (load_u8 raw 2) 191))
+        (then (ret (call copy_slice raw 3 (sub n 3)))))
+      (ret (call copy_slice raw 0 n))))
+
+  (fn mk_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (select (gt (len msg) 65536) 65536 (len msg)))
+      (let out (alloc_bytes (add n 1)))
+      (store_u8 out 0 1)
+      (if (gt n 0) (then (copy_bytes out 1 msg 0 n)))
+      (ret out)))
+
+  (fn push_display_path
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref base bytes) (ref rel bytes) (val rs i64) (val rn i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let bl (len base))
+      (if (gt bl 0)
+        (then
+          (do (call sb_bytes sb base))
+          (if (and (gt rn 0) (ne (load_u8 base (sub bl 1)) 47))
+            (then (do (call sb_u8 sb 47))))))
+      (do (call sb_slice sb rel rs rn))
+      (ret unit)))
+
+  (fn ends_with_trn_md
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (if (lt (sub e s) 7) (then (ret false)))
+      (ret (call std/core/cursor::slices_eq src (sub e 7) 7 ".trn.md" 0 7))))
+
+  (fn ends_with_trn
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (if (lt (sub e s) 4) (then (ret false)))
+      (ret (call std/core/cursor::slices_eq src (sub e 4) 4 ".trn" 0 4))))
+
+  (fn is_plate_path
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let n (sub e s))
+      (if (and (eq n 13) (call std/core/cursor::slices_eq src s 13 "_plate.trn.md" 0 13))
+        (then (ret true)))
+      (if (and (ge n 14) (call std/core/cursor::slices_eq src (sub e 14) 14 "/_plate.trn.md" 0 14))
+        (then (ret true)))
+      (ret false)))
+
+  (fn eff_name_for_bit
+    (params (val bit i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq bit 2) (then (ret "io"))
+        (elif (eq bit 4) (ret "clock"))
+        (elif (eq bit 8) (ret "rng"))
+        (elif (eq bit 1) (ret "alloc"))
+        (elif (eq bit 16) (ret "async"))
+        (elif (eq bit 32) (ret "fs"))
+        (elif (eq bit 64) (ret "http"))
+        (elif (eq bit 128) (ret "db"))
+        (elif (eq bit 256) (ret "net"))
+        (else (ret "unknown")))))
+
+  (fn smt_mode_name
+    (params (val mode i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (eq mode 1) (then (ret "checked"))
+        (elif (eq mode 2) (ret "bv64"))
+        (else (ret "int")))))
+
+  ; Writes normalized relative stem of `rel[rs..rs+rn]` (stripping `.trn` path components and trailing `.trn`) into `sb`.
+  (fn push_norm_trn_stem
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref rel bytes) (val rs i64) (val rn i64))
+    (eff alloc)
+    (req (and (ge rs 0) (ge rn 0) (le rs (len rel)) (le rn (sub (len rel) rs))
+              (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let end_all (add rs rn))
+      (let end_no_ext (select (ge rn 4) (sub end_all 4) end_all))
+      (let_mut seg_s rs)
+      (let_mut i rs)
+      (let_mut first true)
+      (while
+        (inv (and (ge i rs) (le i end_no_ext) (ge seg_s rs) (le seg_s i)
+                  (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub end_no_ext i))
+        (lt i end_no_ext)
+        (if (eq (load_u8 rel i) 47)
+          (then
+            (let seg_n (sub i seg_s))
+            (if (and (gt seg_n 0) (not (call std/core/cursor::slices_eq rel seg_s seg_n ".trn" 0 4)))
+              (then
+                (if (not first) (then (do (call sb_u8 sb 47))))
+                (do (call sb_slice sb rel seg_s seg_n))
+                (set first false)))
+            (set seg_s (add i 1))))
+        (set i (add i 1)))
+      (let tail_n (sub end_no_ext seg_s))
+      (if (and (gt tail_n 0) (not (call std/core/cursor::slices_eq rel seg_s tail_n ".trn" 0 4)))
+        (then
+          (if (not first) (then (do (call sb_u8 sb 47))))
+          (do (call sb_slice sb rel seg_s tail_n))))
+      (ret unit)))
+
+  ; Extracts `<name>` from `(module <name> ...)` into `out_span[0..2]` (`[ns, nn]`), returning `true` on success.
+  (fn extract_module_name
+    (params (ref raw bytes) (mut out_span buf))
+    (eff alloc)
+    (req (ge (len out_span) 2))
+    (ret bool)
+    (body
+      (if (gt (len raw) MAX_LEX_BYTES) (then (ret false)))
+      (let toks (call compiler/sexpr_lexer::tokenize raw))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (if (or (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret false)))
+      (let nc (load ast 1))
+      (let root (load ast 2))
+      (if (or (lt nc 1) (gt nc 10000000) (lt root 0) (ge root nc)) (then (ret false)))
+      (if (lt (len ast) (add 4 (mul nc 4))) (then (ret false)))
+      (let rb (add 4 (mul root 4)))
+      (if (ne (shr_u (load ast rb) 56) 1) (then (ret false)))
+      (let mod_kw (load ast (add rb 2)))
+      (if (or (lt mod_kw 0) (ge mod_kw nc)) (then (ret false)))
+      (let ksp (load ast (add 5 (mul mod_kw 4))))
+      (if (not (call std/core/cursor::slices_eq raw (shr_u ksp 32) (band ksp MASK32) "module" 0 6))
+        (then (ret false)))
+      (let mod_ns (load ast (add 7 (mul mod_kw 4))))
+      (if (or (lt mod_ns 0) (ge mod_ns nc)) (then (ret false)))
+      (if (eq (shr_u (load ast (add 4 (mul mod_ns 4))) 56) 1) (then (ret false)))
+      (let nsp (load ast (add 5 (mul mod_ns 4))))
+      (let ns (shr_u nsp 32))
+      (let nn (band nsp MASK32))
+      (if (or (lt ns 0) (le nn 0) (gt ns (len raw)) (gt nn (sub (len raw) ns))) (then (ret false)))
+      (store out_span 0 ns)
+      (store out_span 1 nn)
+      (ret true)))
+
+  (fn push_failure_tlv
+    (params (mut fail_sb Dep_std_alloc_str_buf__StrBuf) (mut fail_cnt buf) (ref stage bytes) (ref msg bytes))
+    (eff alloc)
+    (req (and (ge (len fail_cnt) 1) (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u32_str fail_sb stage))
+      (do (call sb_u32_str fail_sb msg))
+      (let c (load fail_cnt 0))
+      (if (and (ge c 0) (lt c 1000000))
+        (then (store fail_cnt 0 (add c 1))))
+      (ret unit)))
+
+  ; Appends all policy ceiling violations from `apply_policy_ceiling` result `res` into `(fail_sb, fail_cnt)`.
+  (fn emit_policy_violations
+    (params (mut fail_sb Dep_std_alloc_str_buf__StrBuf) (mut fail_cnt buf)
+            (ref pol_hdr buf) (ref pol_label bytes) (ref child_hdr buf) (ref res buf))
+    (eff alloc)
+    (req (and (ge (len fail_cnt) 1) (ge (len pol_hdr) 8) (ge (len child_hdr) 8) (ge (len res) 8)
+              (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ret unit)
+    (body
+      (let off_cap (load res 6))
+      (let off_bud (load res 7))
+      (let pol_deny (band (shr_u (load pol_hdr 4) 17) MASK16))
+
+      (let bits (alloc 9))
+      (store bits 0 2)
+      (store bits 1 4)
+      (store bits 2 8)
+      (store bits 3 1)
+      (store bits 4 16)
+      (store bits 5 32)
+      (store bits 6 64)
+      (store bits 7 128)
+      (store bits 8 256)
+
+      (let_mut bi 0)
+      (while
+        (inv (and (ge bi 0) (le bi 9) (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+        (decreases (sub 9 bi))
+        (lt bi 9)
+        (let bit (load bits bi))
+        (if (ne (band off_cap bit) 0)
+          (then
+            (let msb (call std/alloc/str_buf::str_buf_new 160))
+            (do (call sb_bytes msb "spec allows capability '"))
+            (do (call sb_bytes msb (call eff_name_for_bit bit)))
+            (if (ne (band pol_deny bit) 0)
+              (then (do (call sb_bytes msb "' which is denied by ancestor policy '")))
+              (else (do (call sb_bytes msb "' which exceeds allowlist of ancestor policy '"))))
+            (do (call sb_bytes msb pol_label))
+            (do (call sb_u8 msb 39))
+            (do (call push_failure_tlv fail_sb fail_cnt "policy" (call std/alloc/str_buf::str_buf_finish msb)))))
+        (set bi (add bi 1)))
+
+      (if (and (ne (band off_bud 1) 0) (ge (load child_hdr 5) 0) (ge (load pol_hdr 5) 0))
+        (then
+          (let msb (call std/alloc/str_buf::str_buf_new 160))
+          (do (call sb_bytes msb "spec max_wasm_bytes ("))
+          (do (call sb_i64_dec msb (load child_hdr 5)))
+          (do (call sb_bytes msb ") exceeds ancestor policy '"))
+          (do (call sb_bytes msb pol_label))
+          (do (call sb_bytes msb "' ceiling ("))
+          (do (call sb_i64_dec msb (load pol_hdr 5)))
+          (do (call sb_u8 msb 41))
+          (do (call push_failure_tlv fail_sb fail_cnt "policy" (call std/alloc/str_buf::str_buf_finish msb)))))
+
+      (if (and (ne (band off_bud 2) 0) (ge (load child_hdr 6) 0) (ge (load pol_hdr 6) 0))
+        (then
+          (let msb (call std/alloc/str_buf::str_buf_new 160))
+          (do (call sb_bytes msb "spec max_arena_bytes ("))
+          (do (call sb_i64_dec msb (load child_hdr 6)))
+          (do (call sb_bytes msb ") exceeds ancestor policy '"))
+          (do (call sb_bytes msb pol_label))
+          (do (call sb_bytes msb "' ceiling ("))
+          (do (call sb_i64_dec msb (load pol_hdr 6)))
+          (do (call sb_u8 msb 41))
+          (do (call push_failure_tlv fail_sb fail_cnt "policy" (call std/alloc/str_buf::str_buf_finish msb)))))
+
+      (if (and (ne (band off_bud 4) 0) (ge (load child_hdr 7) 0) (ge (load pol_hdr 7) 0))
+        (then
+          (let msb (call std/alloc/str_buf::str_buf_new 160))
+          (do (call sb_bytes msb "spec max_fuel ("))
+          (do (call sb_i64_dec msb (load child_hdr 7)))
+          (do (call sb_bytes msb ") exceeds ancestor policy '"))
+          (do (call sb_bytes msb pol_label))
+          (do (call sb_bytes msb "' ceiling ("))
+          (do (call sb_i64_dec msb (load pol_hdr 7)))
+          (do (call sb_u8 msb 41))
+          (do (call push_failure_tlv fail_sb fail_cnt "policy" (call std/alloc/str_buf::str_buf_finish msb)))))
+
+      (if (ne (band off_bud 8) 0)
+        (then
+          (let c_mode (band (shr_u (load child_hdr 4) 33) 3))
+          (let p_mode (band (shr_u (load pol_hdr 4) 33) 3))
+          (let msb (call std/alloc/str_buf::str_buf_new 160))
+          (do (call sb_bytes msb "spec overflow mode '"))
+          (do (call sb_bytes msb (call smt_mode_name c_mode)))
+          (do (call sb_bytes msb "' conflicts with or weakens ancestor policy '"))
+          (do (call sb_bytes msb pol_label))
+          (do (call sb_bytes msb "' mode '"))
+          (do (call sb_bytes msb (call smt_mode_name p_mode)))
+          (do (call sb_u8 msb 39))
+          (do (call push_failure_tlv fail_sb fail_cnt "policy" (call std/alloc/str_buf::str_buf_finish msb)))))
+      (ret unit)))
+
+  ; Loads (or retrieves cached) policy file `rel` under `specs/`, validating no exports/scenarios
+  ; and no conflicting capabilities. Returns `0..MAX_POLS-1`, or `-1` with hard error in `err_sb`.
+  (fn load_or_get_policy
+    (params (ref specs_label bytes) (ref rel bytes)
+            (mut pol_pool Dep_std_alloc_str_buf__StrBuf) (mut pol_meta buf) (mut pol_cnt_buf buf)
+            (mut err_sb Dep_std_alloc_str_buf__StrBuf))
+    (eff alloc fs)
+    (req (and (ge (len pol_meta) (mul MAX_POLS 6)) (ge (len pol_cnt_buf) 1)
+              (ge (get pol_pool count) 0) (le (get pol_pool count) (len (get pol_pool data)))
+              (ge (get err_sb count) 0) (le (get err_sb count) (len (get err_sb data)))))
+    (ens (and (ge result -1) (lt result MAX_POLS)
+              (ge (get pol_pool count) 0) (le (get pol_pool count) (len (get pol_pool data)))
+              (ge (get err_sb count) 0) (le (get err_sb count) (len (get err_sb data)))))
+    (ret i64)
+    (body
+      (let pcnt0 (load pol_cnt_buf 0))
+      (let pcnt (select (lt pcnt0 0) 0 (select (gt pcnt0 MAX_POLS) MAX_POLS pcnt0)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i pcnt)))
+        (decreases (sub pcnt i))
+        (lt i pcnt)
+        (let pb (mul i 6))
+        (let ps (load pol_meta pb))
+        (let pn (load pol_meta (add pb 1)))
+        (if (call std/core/cursor::slices_eq (get pol_pool data) ps pn rel 0 (len rel))
+          (then (ret i)))
+        (set i (add i 1)))
+
+      (if (ge pcnt MAX_POLS)
+        (then
+          (do (call sb_bytes err_sb "too many policy files in workspace"))
+          (ret -1)))
+
+      (let vfs_sb (call std/alloc/str_buf::str_buf_new 256))
+      (do (call sb_bytes vfs_sb "specs/"))
+      (do (call sb_bytes vfs_sb rel))
+      (let vfs_path (call std/alloc/str_buf::str_buf_finish vfs_sb))
+      (let raw (call std/fs/file::read_bytes vfs_path))
+      (let clean (call strip_bom raw))
+      (let sbuf (call compiler/spec_parser::parse_spec_md clean))
+      (if (or (lt (len sbuf) SPEC_HDR) (ne (load sbuf 0) 0))
+        (then
+          (do (call sb_bytes err_sb "failed to parse policy '"))
+          (do (call push_display_path err_sb specs_label rel 0 (len rel)))
+          (do (call sb_bytes err_sb "': invalid specification"))
+          (ret -1)))
+
+      ; Validate: no exports and no scenarios
+      (let sbuf_len (len sbuf))
+      (let max_rc (div (sub sbuf_len SPEC_HDR) REC_STRIDE))
+      (let rc0 (load sbuf 8))
+      (let rc1 (select (lt rc0 0) 0 rc0))
+      (let rc (select (gt rc1 max_rc) max_rc rc1))
+      (let_mut exp_c 0)
+      (let_mut sc_c 0)
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rc) (ge exp_c 0) (le exp_c ri) (ge sc_c 0) (le sc_c ri)))
+        (decreases (sub rc ri))
+        (lt ri rc)
+        (let rb (add SPEC_HDR (mul ri REC_STRIDE)))
+        (if (gt (add rb REC_STRIDE) sbuf_len) (then (break)))
+        (let rk (load sbuf rb))
+        (if (eq rk 1) (then (set exp_c (add exp_c 1)))
+          (elif (or (eq rk 7) (eq rk 8) (eq rk 9) (eq rk 10) (eq rk 15) (eq rk 16) (eq rk 24) (eq rk 29))
+            (set sc_c (add sc_c 1))))
+        (set ri (add ri 1)))
+
+      (if (or (gt exp_c 0) (gt sc_c 0))
+        (then
+          (do (call sb_bytes err_sb "policy file '"))
+          (do (call push_display_path err_sb specs_label rel 0 (len rel)))
+          (do (call sb_bytes err_sb "' may only define Permissions/Capabilities and Limits/Budget (found "))
+          (do (call sb_i64_dec err_sb exp_c))
+          (do (call sb_bytes err_sb " export(s) and "))
+          (do (call sb_i64_dec err_sb sc_c))
+          (do (call sb_bytes err_sb " scenario(s))"))
+          (ret -1)))
+
+      (let cap_flags (load sbuf 4))
+      (let allow_m (band (shr_u cap_flags 1) MASK16))
+      (let deny_m (band (shr_u cap_flags 17) MASK16))
+      (let conflict (band allow_m deny_m))
+      (if (ne conflict 0)
+        (then
+          (let_mut cbit 1)
+          (if (ne (band conflict 2) 0) (then (set cbit 2))
+            (elif (ne (band conflict 4) 0) (set cbit 4))
+            (elif (ne (band conflict 8) 0) (set cbit 8))
+            (elif (ne (band conflict 1) 0) (set cbit 1))
+            (elif (ne (band conflict 16) 0) (set cbit 16))
+            (elif (ne (band conflict 32) 0) (set cbit 32))
+            (elif (ne (band conflict 64) 0) (set cbit 64))
+            (elif (ne (band conflict 128) 0) (set cbit 128))
+            (elif (ne (band conflict 256) 0) (set cbit 256)))
+          (do (call sb_bytes err_sb "policy file '"))
+          (do (call push_display_path err_sb specs_label rel 0 (len rel)))
+          (do (call sb_bytes err_sb "' has conflicting capability '"))
+          (do (call sb_bytes err_sb (call eff_name_for_bit cbit)))
+          (do (call sb_bytes err_sb "' (both allowed and denied)"))
+          (ret -1)))
+
+      (let rs (get pol_pool count))
+      (do (call sb_bytes pol_pool rel))
+      (let rn (sub (get pol_pool count) rs))
+      (let pb (mul pcnt 6))
+      (store pol_meta pb rs)
+      (store pol_meta (add pb 1) rn)
+      (store pol_meta (add pb 2) cap_flags)
+      (store pol_meta (add pb 3) (load sbuf 5))
+      (store pol_meta (add pb 4) (load sbuf 6))
+      (store pol_meta (add pb 5) (load sbuf 7))
+      (store pol_cnt_buf 0 (add pcnt 1))
+      (ret pcnt)))
+
+  ; Composes one ancestor policy `pidx` onto `(has_pol_buf, comp_hdr, comp_label_sb, applied_sb, applied_cnt, fail_sb, fail_cnt)`.
+  (fn apply_one_ancestor
+    (params (ref specs_label bytes) (ref pol_rel bytes) (val pidx i64) (ref pol_meta buf)
+            (mut has_pol buf) (mut comp_hdr buf) (mut comp_label_sb Dep_std_alloc_str_buf__StrBuf)
+            (mut applied_sb Dep_std_alloc_str_buf__StrBuf) (mut applied_cnt buf)
+            (mut fail_sb Dep_std_alloc_str_buf__StrBuf) (mut fail_cnt buf))
+    (eff alloc)
+    (req (and (ge pidx 0) (lt pidx MAX_POLS) (ge (len pol_meta) (mul MAX_POLS 6))
+              (ge (len has_pol) 1) (ge (len comp_hdr) 16) (ge (len applied_cnt) 1) (ge (len fail_cnt) 1)
+              (ge (get comp_label_sb count) 0) (le (get comp_label_sb count) (len (get comp_label_sb data)))
+              (ge (get applied_sb count) 0) (le (get applied_sb count) (len (get applied_sb data)))
+              (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ens (and (ge (get comp_label_sb count) 0) (le (get comp_label_sb count) (len (get comp_label_sb data)))
+              (ge (get applied_sb count) 0) (le (get applied_sb count) (len (get applied_sb data)))
+              (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ret unit)
+    (body
+      (let pb (mul pidx 6))
+      (do (call sb_u32_str applied_sb pol_rel))
+      (let ac (load applied_cnt 0))
+      (if (and (ge ac 0) (lt ac 1000000)) (then (store applied_cnt 0 (add ac 1))))
+
+      (let disp_sb (call std/alloc/str_buf::str_buf_new 256))
+      (do (call push_display_path disp_sb specs_label pol_rel 0 (len pol_rel)))
+      (let disp (call std/alloc/str_buf::str_buf_finish disp_sb))
+
+      (if (eq (load has_pol 0) 0)
+        (then
+          (store comp_hdr 4 (load pol_meta (add pb 2)))
+          (store comp_hdr 5 (load pol_meta (add pb 3)))
+          (store comp_hdr 6 (load pol_meta (add pb 4)))
+          (store comp_hdr 7 (load pol_meta (add pb 5)))
+          (do (call sb_bytes comp_label_sb disp))
+          (store has_pol 0 1))
+        (else
+          (let child_hdr (alloc 16))
+          (store child_hdr 4 (load pol_meta (add pb 2)))
+          (store child_hdr 5 (load pol_meta (add pb 3)))
+          (store child_hdr 6 (load pol_meta (add pb 4)))
+          (store child_hdr 7 (load pol_meta (add pb 5)))
+          (let res (call compiler/plate_linker::apply_policy_ceiling comp_hdr child_hdr))
+          (if (ge (len res) 8)
+            (then
+              (let cur_lbl (call copy_slice (get comp_label_sb data) 0 (get comp_label_sb count)))
+              (do (call emit_policy_violations fail_sb fail_cnt comp_hdr cur_lbl child_hdr res))
+              (store comp_hdr 4 (load res 2))
+              (store comp_hdr 5 (load res 3))
+              (store comp_hdr 6 (load res 4))
+              (store comp_hdr 7 (load res 5))))
+          (do (call sb_bytes comp_label_sb " -> "))
+          (do (call sb_bytes comp_label_sb disp))))
+      (ret unit)))
+
+  (fn plan_workspace
+    (params (ref specs_label bytes) (ref src_label bytes))
+    (eff alloc fs)
+    (req (and (le (len specs_label) 2048) (le (len src_label) 2048)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      ; 1. List and filter `.trn.md` spec files under `specs/`
+      (let specs_raw (call std/fs/file::list_files "specs"))
+      (let sr_len (len specs_raw))
+      (let spec_spans (alloc (mul MAX_SPECS 2)))
+      (let_mut spec_cnt 0)
+      (let_mut ls 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i sr_len) (ge ls 0) (le ls i) (ge spec_cnt 0) (le spec_cnt MAX_SPECS)))
+        (decreases (sub sr_len i))
+        (lt i sr_len)
+        (if (eq (load_u8 specs_raw i) 10)
+          (then
+            (if (and (gt (sub i ls) 6)
+                     (call std/core/cursor::slices_eq specs_raw ls 6 "specs/" 0 6)
+                     (call ends_with_trn_md specs_raw (add ls 6) i)
+                     (not (call is_plate_path specs_raw (add ls 6) i))
+                     (lt spec_cnt MAX_SPECS))
+              (then
+                (store spec_spans (mul spec_cnt 2) (add ls 6))
+                (store spec_spans (add (mul spec_cnt 2) 1) (sub i (add ls 6)))
+                (set spec_cnt (add spec_cnt 1))))
+            (set ls (add i 1))))
+        (set i (add i 1)))
+      (if (and (gt (sub sr_len ls) 6)
+               (call std/core/cursor::slices_eq specs_raw ls 6 "specs/" 0 6)
+               (call ends_with_trn_md specs_raw (add ls 6) sr_len)
+               (not (call is_plate_path specs_raw (add ls 6) sr_len))
+               (lt spec_cnt MAX_SPECS))
+        (then
+          (store spec_spans (mul spec_cnt 2) (add ls 6))
+          (store spec_spans (add (mul spec_cnt 2) 1) (sub sr_len (add ls 6)))
+          (set spec_cnt (add spec_cnt 1))))
+
+      (if (eq spec_cnt 0)
+        (then
+          (let em (call std/alloc/str_buf::str_buf_new 256))
+          (do (call sb_bytes em "no .trn.md files found under '"))
+          (do (call sb_bytes em specs_label))
+          (do (call sb_u8 em 39))
+          (ret (call mk_err (call std/alloc/str_buf::str_buf_finish em)))))
+
+      ; 2. List and index `.trn` files under `src/`
+      (let src_raw (call std/fs/file::list_files "src"))
+      (let tr_len (len src_raw))
+      (let trn_spans (alloc (mul MAX_TRNS 2)))
+      (let_mut trn_raw_cnt 0)
+      (set ls 0)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i tr_len) (ge ls 0) (le ls i) (ge trn_raw_cnt 0) (le trn_raw_cnt MAX_TRNS)))
+        (decreases (sub tr_len i))
+        (lt i tr_len)
+        (if (eq (load_u8 src_raw i) 10)
+          (then
+            (if (and (gt (sub i ls) 4)
+                     (call std/core/cursor::slices_eq src_raw ls 4 "src/" 0 4)
+                     (call ends_with_trn src_raw (add ls 4) i)
+                     (lt trn_raw_cnt MAX_TRNS))
+              (then
+                (store trn_spans (mul trn_raw_cnt 2) (add ls 4))
+                (store trn_spans (add (mul trn_raw_cnt 2) 1) (sub i (add ls 4)))
+                (set trn_raw_cnt (add trn_raw_cnt 1))))
+            (set ls (add i 1))))
+        (set i (add i 1)))
+      (if (and (gt (sub tr_len ls) 4)
+               (call std/core/cursor::slices_eq src_raw ls 4 "src/" 0 4)
+               (call ends_with_trn src_raw (add ls 4) tr_len)
+               (lt trn_raw_cnt MAX_TRNS))
+        (then
+          (store trn_spans (mul trn_raw_cnt 2) (add ls 4))
+          (store trn_spans (add (mul trn_raw_cnt 2) 1) (sub tr_len (add ls 4)))
+          (set trn_raw_cnt (add trn_raw_cnt 1))))
+
+      ; Parse `(module <name>)` + compute normalized relative stem for every `.trn` file
+      (let trn_pool (call std/alloc/str_buf::str_buf_new 4096))
+      (let trn_meta (alloc (mul MAX_TRNS 6))) ; [rel_s, rel_n, name_s, name_n, stem_s, stem_n]
+      (let nm_span (alloc 2))
+      (let_mut ti 0)
+      (while
+        (inv (and (ge ti 0) (le ti trn_raw_cnt)
+                  (ge (get trn_pool count) 0) (le (get trn_pool count) (len (get trn_pool data)))))
+        (decreases (sub trn_raw_cnt ti))
+        (lt ti trn_raw_cnt)
+        (let trs (load trn_spans (mul ti 2)))
+        (let trn (load trn_spans (add (mul ti 2) 1)))
+        (if (and (ge trs 0) (gt trn 0) (le trs tr_len) (le trn (sub tr_len trs)))
+          (then
+            (let vp (call std/alloc/str_buf::str_buf_new 256))
+            (do (call sb_bytes vp "src/"))
+            (do (call sb_slice vp src_raw trs trn))
+            (let mraw (call std/fs/file::read_bytes (call std/alloc/str_buf::str_buf_finish vp)))
+            (if (not (call extract_module_name mraw nm_span))
+              (then
+                (let em (call std/alloc/str_buf::str_buf_new 256))
+                (do (call sb_bytes em "failed to parse '"))
+                (do (call push_display_path em src_label src_raw trs trn))
+                (do (call sb_bytes em "': invalid module header"))
+                (ret (call mk_err (call std/alloc/str_buf::str_buf_finish em)))))
+            (let rel_s (get trn_pool count))
+            (do (call sb_slice trn_pool src_raw trs trn))
+            (let rel_n (sub (get trn_pool count) rel_s))
+            (let name_s (get trn_pool count))
+            (do (call sb_slice trn_pool mraw (load nm_span 0) (load nm_span 1)))
+            (let name_n (sub (get trn_pool count) name_s))
+            (let stem_s (get trn_pool count))
+            (do (call push_norm_trn_stem trn_pool src_raw trs trn))
+            (let stem_n (sub (get trn_pool count) stem_s))
+            (let tb (mul ti 6))
+            (store trn_meta tb rel_s)
+            (store trn_meta (add tb 1) rel_n)
+            (store trn_meta (add tb 2) name_s)
+            (store trn_meta (add tb 3) name_n)
+            (store trn_meta (add tb 4) stem_s)
+            (store trn_meta (add tb 5) stem_n)))
+        (set ti (add ti 1)))
+
+      ; 3. Plan every spec: ancestor policies + monotonic ceilings + module resolution
+      (let pol_pool (call std/alloc/str_buf::str_buf_new 1024))
+      (let pol_meta (alloc (mul MAX_POLS 6)))
+      (let pol_cnt_buf (alloc 1))
+      (store pol_cnt_buf 0 0)
+      (let err_sb (call std/alloc/str_buf::str_buf_new 256))
+      (let entries_sb (call std/alloc/str_buf::str_buf_new 8192))
+
+      (let comp_hdr (alloc 16))
+      (let spec_hdr (alloc 16))
+      (let has_pol (alloc 1))
+      (let applied_cnt (alloc 1))
+      (let fail_cnt (alloc 1))
+
+      (let_mut si 0)
+      (while
+        (inv (and (ge si 0) (le si spec_cnt)
+                  (ge (get pol_pool count) 0) (le (get pol_pool count) (len (get pol_pool data)))
+                  (ge (get err_sb count) 0) (le (get err_sb count) (len (get err_sb data)))
+                  (ge (get entries_sb count) 0) (le (get entries_sb count) (len (get entries_sb data)))))
+        (decreases (sub spec_cnt si))
+        (lt si spec_cnt)
+        (let srs (load spec_spans (mul si 2)))
+        (let srn (load spec_spans (add (mul si 2) 1)))
+        (if (or (lt srs 0) (le srn 0) (gt srs sr_len) (gt srn (sub sr_len srs)))
+          (then (set si (add si 1)) (continue)))
+
+        (let svp (call std/alloc/str_buf::str_buf_new 256))
+        (do (call sb_bytes svp "specs/"))
+        (do (call sb_slice svp specs_raw srs srn))
+        (let sraw (call std/fs/file::read_bytes (call std/alloc/str_buf::str_buf_finish svp)))
+        (let sclean (call strip_bom sraw))
+        (let sbuf (call compiler/spec_parser::parse_spec_md sclean))
+        (if (or (lt (len sbuf) SPEC_HDR) (ne (load sbuf 0) 0))
+          (then
+            (let em (call std/alloc/str_buf::str_buf_new 256))
+            (do (call sb_bytes em "failed to parse spec '"))
+            (do (call push_display_path em specs_label specs_raw srs srn))
+            (do (call sb_bytes em "': invalid specification"))
+            (ret (call mk_err (call std/alloc/str_buf::str_buf_finish em)))))
+
+        (let ns0 (load sbuf 2))
+        (let ne0 (load sbuf 3))
+        (let_mut sn_len 0)
+        (if (and (ge ns0 0) (le ns0 ne0) (le ne0 (len sclean)))
+          (then (set sn_len (sub ne0 ns0))))
+        (let sname (call copy_slice sclean (select (ge ns0 0) ns0 0) sn_len))
+
+        (store spec_hdr 4 (load sbuf 4))
+        (store spec_hdr 5 (load sbuf 5))
+        (store spec_hdr 6 (load sbuf 6))
+        (store spec_hdr 7 (load sbuf 7))
+
+        (store has_pol 0 0)
+        (store applied_cnt 0 0)
+        (store fail_cnt 0 0)
+        (let comp_label_sb (call std/alloc/str_buf::str_buf_new 128))
+        (let applied_sb (call std/alloc/str_buf::str_buf_new 128))
+        (let fail_sb (call std/alloc/str_buf::str_buf_new 256))
+
+        ; Root `_plate.trn.md`
+        (if (call std/fs/file::exists "specs/_plate.trn.md")
+          (then
+            (let pidx (call load_or_get_policy specs_label "_plate.trn.md" pol_pool pol_meta pol_cnt_buf err_sb))
+            (if (lt pidx 0) (then (ret (call mk_err (call std/alloc/str_buf::str_buf_finish err_sb)))))
+            (do (call apply_one_ancestor specs_label "_plate.trn.md" pidx pol_meta has_pol comp_hdr comp_label_sb applied_sb applied_cnt fail_sb fail_cnt))))
+
+        ; Nested ancestor `_plate.trn.md` directories (outermost -> innermost)
+        (let_mut k 0)
+        (while
+          (inv (and (ge k 0) (le k srn)
+                    (ge (get pol_pool count) 0) (le (get pol_pool count) (len (get pol_pool data)))
+                    (ge (get err_sb count) 0) (le (get err_sb count) (len (get err_sb data)))
+                    (ge (get comp_label_sb count) 0) (le (get comp_label_sb count) (len (get comp_label_sb data)))
+                    (ge (get applied_sb count) 0) (le (get applied_sb count) (len (get applied_sb data)))
+                    (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+          (decreases (sub srn k))
+          (lt k srn)
+          (if (eq (load_u8 specs_raw (add srs k)) 47)
+            (then
+              (let prel_sb (call std/alloc/str_buf::str_buf_new 256))
+              (do (call sb_slice prel_sb specs_raw srs k))
+              (do (call sb_bytes prel_sb "/_plate.trn.md"))
+              (let prel (call std/alloc/str_buf::str_buf_finish prel_sb))
+              (let pvfs_sb (call std/alloc/str_buf::str_buf_new 256))
+              (do (call sb_bytes pvfs_sb "specs/"))
+              (do (call sb_bytes pvfs_sb prel))
+              (if (call std/fs/file::exists (call std/alloc/str_buf::str_buf_finish pvfs_sb))
+                (then
+                  (let pidx (call load_or_get_policy specs_label prel pol_pool pol_meta pol_cnt_buf err_sb))
+                  (if (lt pidx 0) (then (ret (call mk_err (call std/alloc/str_buf::str_buf_finish err_sb)))))
+                  (do (call apply_one_ancestor specs_label prel pidx pol_meta has_pol comp_hdr comp_label_sb applied_sb applied_cnt fail_sb fail_cnt))))))
+          (set k (add k 1)))
+
+        ; Apply composed ancestor policy ceiling onto this spec
+        (let_mut eff_caps (load spec_hdr 4))
+        (let_mut eff_wasm (load spec_hdr 5))
+        (let_mut eff_arena (load spec_hdr 6))
+        (let_mut eff_fuel (load spec_hdr 7))
+        (if (ne (load has_pol 0) 0)
+          (then
+            (let res (call compiler/plate_linker::apply_policy_ceiling comp_hdr spec_hdr))
+            (if (ge (len res) 8)
+              (then
+                (let lbl_fin (call std/alloc/str_buf::str_buf_finish comp_label_sb))
+                (do (call emit_policy_violations fail_sb fail_cnt comp_hdr lbl_fin spec_hdr res))
+                (set eff_caps (load res 2))
+                (set eff_wasm (load res 3))
+                (set eff_arena (load res 4))
+                (set eff_fuel (load res 5))))))
+
+        ; Resolve target `.trn` module: unique module name, else normalized relative stem
+        (let_mut nm_matches 0)
+        (let_mut nm_first -1)
+        (let_mut mi 0)
+        (while
+          (inv (and (ge mi 0) (le mi trn_raw_cnt) (ge nm_matches 0) (le nm_matches mi) (ge nm_first -1) (lt nm_first trn_raw_cnt)))
+          (decreases (sub trn_raw_cnt mi))
+          (lt mi trn_raw_cnt)
+          (let tb (mul mi 6))
+          (if (call std/core/cursor::slices_eq (get trn_pool data) (load trn_meta (add tb 2)) (load trn_meta (add tb 3)) sname 0 (len sname))
+            (then
+              (if (eq nm_matches 0) (then (set nm_first mi)))
+              (set nm_matches (add nm_matches 1))))
+          (set mi (add mi 1)))
+
+        (let_mut resolved_idx -1)
+        (if (eq nm_matches 1)
+          (then (set resolved_idx nm_first))
+          (elif (gt nm_matches 1)
+            (let msb (call std/alloc/str_buf::str_buf_new 256))
+            (do (call sb_bytes msb "ambiguous module '"))
+            (do (call sb_bytes msb sname))
+            (do (call sb_bytes msb "': declared in multiple .trn files ("))
+            (let_mut first_p true)
+            (set mi 0)
+            (while
+              (inv (and (ge mi 0) (le mi trn_raw_cnt) (ge (get msb count) 0) (le (get msb count) (len (get msb data)))))
+              (decreases (sub trn_raw_cnt mi))
+              (lt mi trn_raw_cnt)
+              (let tb (mul mi 6))
+              (if (call std/core/cursor::slices_eq (get trn_pool data) (load trn_meta (add tb 2)) (load trn_meta (add tb 3)) sname 0 (len sname))
+                (then
+                  (if (not first_p) (then (do (call sb_bytes msb ", "))))
+                  (do (call push_display_path msb src_label (get trn_pool data) (load trn_meta tb) (load trn_meta (add tb 1))))
+                  (set first_p false)))
+              (set mi (add mi 1)))
+            (do (call sb_u8 msb 41))
+            (do (call push_failure_tlv fail_sb fail_cnt "workspace" (call std/alloc/str_buf::str_buf_finish msb))))
+          (else
+            ; Fallback by normalized relative stem (spec_rel without `.trn.md`)
+            (let sstem_n (select (ge srn 7) (sub srn 7) srn))
+            (set mi 0)
+            (while
+              (inv (and (ge mi 0) (le mi trn_raw_cnt) (ge resolved_idx -1) (lt resolved_idx trn_raw_cnt)))
+              (decreases (sub trn_raw_cnt mi))
+              (lt mi trn_raw_cnt)
+              (let tb (mul mi 6))
+              (if (call std/core/cursor::slices_eq (get trn_pool data) (load trn_meta (add tb 4)) (load trn_meta (add tb 5)) specs_raw srs sstem_n)
+                (then (set resolved_idx mi)))
+              (set mi (add mi 1)))
+            (if (lt resolved_idx 0)
+              (then
+                (let msb (call std/alloc/str_buf::str_buf_new 256))
+                (do (call sb_bytes msb "no matching .trn module found for spec '"))
+                (do (call sb_bytes msb sname))
+                (do (call sb_bytes msb "' ("))
+                (do (call push_display_path msb specs_label specs_raw srs srn))
+                (do (call sb_u8 msb 41))
+                (do (call push_failure_tlv fail_sb fail_cnt "workspace" (call std/alloc/str_buf::str_buf_finish msb)))))))
+
+        ; Emit TLV entry
+        (do (call sb_u32_slice entries_sb specs_raw srs srn))
+        (do (call sb_u32_str entries_sb sname))
+        (if (ge resolved_idx 0)
+          (then
+            (let tb (mul resolved_idx 6))
+            (do (call sb_u8 entries_sb 1))
+            (do (call sb_u32_slice entries_sb (get trn_pool data) (load trn_meta tb) (load trn_meta (add tb 1)))))
+          (else
+            (do (call sb_u8 entries_sb 0))
+            (do (call sb_u32 entries_sb 0))))
+        (do (call sb_u32 entries_sb (load applied_cnt 0)))
+        (do (call sb_slice entries_sb (get applied_sb data) 0 (get applied_sb count)))
+        (do (call sb_u32 entries_sb (load fail_cnt 0)))
+        (do (call sb_slice entries_sb (get fail_sb data) 0 (get fail_sb count)))
+        (do (call sb_i64_le entries_sb eff_caps))
+        (do (call sb_i64_le entries_sb eff_wasm))
+        (do (call sb_i64_le entries_sb eff_arena))
+        (do (call sb_i64_le entries_sb eff_fuel))
+
+        (set si (add si 1)))
+
+      ; Final output: [0, u32 policies_loaded, u32 spec_cnt, entries...]
+      (let out (call std/alloc/str_buf::str_buf_new 8192))
+      (do (call sb_u8 out 0))
+      (do (call sb_u32 out (load pol_cnt_buf 0)))
+      (do (call sb_u32 out spec_cnt))
+      (do (call sb_slice out (get entries_sb data) 0 (get entries_sb count)))
+      (let fin (call std/alloc/str_buf::str_buf_finish out))
+      (if (lt (len fin) 1) (then (ret (call mk_err "workspace plan output empty"))))
+      (ret fin))))

@@ -5,10 +5,16 @@ default build output paths, CSV `i64` argument parsing (`parse_i64_csv`), and ca
 report formatters (`check`, `prove`, `verify`, `doc`, `plate inspect`) built on
 `std/core/cursor`, `std/core/parse`, and `std/alloc/str_buf`.
 
+## Permissions
+- Only: `alloc`
+
 ## Dependencies
 - `std` (allow: `alloc`)
 
 ## Limits
+- Wasm size: <= 16 KB
+- Memory: <= 512 KB
+- Fuel: <= 200,000
 - Overflow: checked
 
 ## Behavior
