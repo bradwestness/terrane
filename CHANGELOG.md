@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Self-Hosted Project Scaffolding (`terrane init`) & Discoverable `std` Catalog (`terrane std list` / MCP `terrane_std_catalog`):**
+  - Authored `plates/cli/init/{_plate.trn.md, scaffold.trn.md, catalog.trn.md, .trn/scaffold.trn, .trn/catalog.trn}` (`127 / 127` + `273 / 273` Z3 `- Overflow: checked` proofs) and exported `init_project` and `list_std_catalog` via `plates/cli/main` (`cli.wasm = 279,274 B`, `72 / 72` verified workspace specs across `23` plates).
+  - `terrane init [name] [--lib | --workspace] [--force] [--json]` scaffolds convention-over-configuration Terrane repos (`.gitattributes`, `.gitignore`, `.editorconfig`, `.mcp.json`, `.github/workflows/ci.yml`, Terrane-tailored `AGENTS.md`, `_plate.trn.md`, starter `.trn.md`, and `.trn/*.trn`) that pass `terrane verify` and `terrane run` out of the box and refuse to overwrite existing files without `--force`.
+  - `terrane std list [filter] [--plates-dir <dir>] [--json]` and MCP tool #9 `terrane_std_catalog` parse `std/` `.trn.md` specs via `compiler/spec_parser` + `compiler/plate_linker` inside `cli.wasm` to report module namespaces, effective permissions, doc summaries, and exported function signatures—backed by a zero-drift build-time embedded `plates/std/**/*.trn.md` fallback (`crates/terrane/build.rs`) so discovery works in any standalone external repo.
+  - Extended `plates/cli/argv/router` (widened flag allowance bitmask to 24 bits for `CMD_INIT` + `CMD_STD_LIST` + `--lib`/`--workspace`/`--force`) and `plates/cli/mcp/proto` (`9`-tool MCP catalog).
 - **Infallible `std/alloc/str_buf` TLV/LEB128 Builders, `std/core/cursor` 64-Bit Helpers & `plates/cli` Deduplication:**
   - Extended `plates/std/core/cursor` (`73 / 73` Z3 checked-overflow proofs, `93` scenarios, `1,408 B` Wasm) with pure `read_i64_le` and `bytes_eq`.
   - Extended `plates/std/alloc/str_buf` (`211 / 211` Z3 checked-overflow proofs, `31` scenarios, `4,718 B` Wasm) with `str_buf_push_u16_le`, `str_buf_push_i64_le`, `str_buf_push_u16_bytes`, `str_buf_push_u32_bytes`, `str_buf_push_u32_slice`, and `str_buf_push_uleb128`, and made all `str_buf_push_*` builders enforce the 64 MiB cap internally so callers need zero boilerplate wrapper functions or capacity preconditions.

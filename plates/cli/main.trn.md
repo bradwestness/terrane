@@ -12,6 +12,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `cli/plate` (allow: `alloc, fs`)
 - `cli/bootstrap` (allow: `alloc, fs, wasm`)
 - `cli/verify` (allow: `alloc, fs, smt, wasm`)
+- `cli/init` (allow: `alloc, fs`)
 
 ## Limits
 - Overflow: checked
@@ -174,4 +175,18 @@ Runs the complete 8-pass self-hosted verification pipeline (`spec_parser`, `plat
 Runs the unified self-hosted check, contract overlay, Z3 proof, and export-filtered Wasm emission pipeline via `cli/verify/driver`.
 
 - Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
+### `init_project(name: bytes, mode: int, force: bool) -> bytes`
+
+Scaffolds an idiomatic Terrane project (`0` = app, `1` = lib, `2` = workspace) into the mounted target root via `cli/init/scaffold`.
+
+- Given `len(name) <= 256`
+- Returns `len(result) >= 1`
+
+### `list_std_catalog(filter: bytes, json: bool) -> bytes`
+
+Lists verified `std/` modules, exported function signatures, and effective permissions from the mounted `std/` directory via `cli/init/catalog`.
+
+- Given `len(filter) <= 256`
 - Returns `len(result) >= 1`
