@@ -9,8 +9,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 use terrane::wasm::{
     BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_IR_OPT_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM,
-    OutputKind, RunConfig, emit_module_optimized_with_wasm, emit_module_with_wasm, run_wasm,
-    run_wasm_with_bytes, run_wasm_with_i64s,
+    OutputKind, RunConfig, TypedVal, check_source_self_hosted, emit_module_optimized_with_wasm,
+    emit_module_with_wasm, parse_module, run_wasm, run_wasm_typed, run_wasm_with_bytes,
+    run_wasm_with_i64s,
 };
 
 fn repo_root() -> &'static Path {
@@ -260,4 +261,176 @@ fn differential_compiler_self_opt_lexer_and_parser() {
     )
     .unwrap();
     assert_eq!(o_ast.output_i64s, u_ast.output_i64s);
+}
+
+const PURE_GEOM_SRC: &str = "
+(module pure_geom
+  (struct Point2D
+    (field x i64)
+    (field y i64))
+
+  (struct Bounds
+    (field lo i64)
+    (field hi i64)
+    (field valid bool))
+
+  (fn translate
+    (params (val p Point2D) (val dx i64) (val dy i64))
+    (eff)
+    (req (ge (get p x) 0))
+    (ret Point2D)
+    (body
+      (let_mut q p)
+      (set_field q x (add (get q x) dx))
+      (set_field q y (add (get q y) dy))
+      (ret q)))
+
+  (fn make_bounds
+    (params (val a i64) (val b i64))
+    (eff)
+    (ret Bounds)
+    (body
+      (if (le a b)
+        (then (ret (new Bounds a b true)))
+        (else (ret (new Bounds b a false))))))
+
+  (fn translated_sum
+    (params (val p Point2D) (val dx i64) (val dy i64))
+    (eff)
+    (req (ge (get p x) 0))
+    (ret i64)
+    (body
+      (do (call translate p 0 0))
+      (let moved (call translate p dx dy))
+      (let b (call make_bounds (get moved x) (get moved y)))
+      (let hi_inline (get (call make_bounds (get moved x) (get moved y)) hi))
+      (if (get b valid)
+        (then (ret (add (get b lo) hi_inline)))
+        (else (ret (sub hi_inline (get b lo))))))))";
+
+fn assert_pure_geom_behavior(wasm: &[u8], ir: &terrane::ir::Module) {
+    for payload in wasmparser::Parser::new(0).parse_all(wasm) {
+        assert!(
+            !matches!(
+                payload.expect("valid wasm"),
+                wasmparser::Payload::MemorySection(_)
+            ),
+            "pure value-struct module must not emit a Memory section"
+        );
+    }
+
+    let cfg = RunConfig::default();
+    let pt = TypedVal::Struct {
+        name: Some("Point2D".to_owned()),
+        fields: vec![
+            ("x".to_owned(), TypedVal::I64(10)),
+            ("y".to_owned(), TypedVal::I64(20)),
+        ],
+    };
+
+    let tr = run_wasm_typed(
+        wasm,
+        ir,
+        "translate",
+        &[pt.clone(), TypedVal::I64(5), TypedVal::I64(-3)],
+        &cfg,
+    )
+    .expect("run translate");
+    assert_eq!(tr.arena_bytes_used, 0);
+    assert_eq!(
+        tr.return_val,
+        TypedVal::Struct {
+            name: Some("Point2D".to_owned()),
+            fields: vec![
+                ("x".to_owned(), TypedVal::I64(15)),
+                ("y".to_owned(), TypedVal::I64(17)),
+            ],
+        }
+    );
+
+    let b_ok = run_wasm_typed(
+        wasm,
+        ir,
+        "make_bounds",
+        &[TypedVal::I64(3), TypedVal::I64(9)],
+        &cfg,
+    )
+    .expect("run make_bounds valid");
+    assert_eq!(b_ok.arena_bytes_used, 0);
+    assert_eq!(
+        b_ok.return_val,
+        TypedVal::Struct {
+            name: Some("Bounds".to_owned()),
+            fields: vec![
+                ("lo".to_owned(), TypedVal::I64(3)),
+                ("hi".to_owned(), TypedVal::I64(9)),
+                ("valid".to_owned(), TypedVal::Bool(true)),
+            ],
+        }
+    );
+
+    let sum = run_wasm_typed(
+        wasm,
+        ir,
+        "translated_sum",
+        &[pt, TypedVal::I64(5), TypedVal::I64(-3)],
+        &cfg,
+    )
+    .expect("run translated_sum");
+    assert_eq!(sum.arena_bytes_used, 0);
+    assert_eq!(sum.return_val, TypedVal::I64(32));
+
+    let bad_pt = TypedVal::Struct {
+        name: Some("Point2D".to_owned()),
+        fields: vec![
+            ("x".to_owned(), TypedVal::I64(-1)),
+            ("y".to_owned(), TypedVal::I64(5)),
+        ],
+    };
+    assert!(
+        run_wasm_typed(
+            wasm,
+            ir,
+            "translate",
+            &[bad_pt, TypedVal::I64(1), TypedVal::I64(1)],
+            &cfg,
+        )
+        .is_err(),
+        "runtime (req (ge (get p x) 0)) guard must trap on negative x"
+    );
+}
+
+#[test]
+fn pure_multi_value_structs_run_with_zero_linear_memory_and_req_guards() {
+    let chk = check_source_self_hosted(PURE_GEOM_SRC).expect("check pure_geom");
+    assert!(
+        chk.ok,
+        "pure_geom must typecheck with (eff) pure: {:?}",
+        chk.diagnostics
+    );
+    assert!(
+        chk.effects.is_empty(),
+        "pure_geom must require zero effects: {:?}",
+        chk.effects
+    );
+
+    let unopt = emit_module_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_EMITTER_WASM,
+        PURE_GEOM_SRC,
+    )
+    .expect("unopt emit pure_geom");
+    let opt = emit_module_optimized_with_wasm(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        BOOTSTRAP_IR_OPT_WASM,
+        BOOTSTRAP_EMITTER_WASM,
+        PURE_GEOM_SRC,
+    )
+    .expect("opt emit pure_geom");
+
+    let ir = parse_module(PURE_GEOM_SRC).expect("parse pure_geom IR");
+    assert_pure_geom_behavior(&unopt.wasm_bytes, &ir);
+    assert_pure_geom_behavior(&opt.wasm_bytes, &ir);
 }

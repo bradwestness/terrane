@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
-    BOOTSTRAP_SPEC_PARSER_WASM, lint_markdown_spec_self_hosted, parse_markdown_spec_self_hosted,
-    parse_module,
+    BOOTSTRAP_SPEC_PARSER_WASM, SmtMode, lint_markdown_spec_self_hosted,
+    parse_markdown_spec_self_hosted, parse_module,
 };
 
 fn terrane_bin() -> &'static str {
@@ -311,18 +311,18 @@ fn verifiedmark_core_fixtures_verify_end_to_end_with_z3_and_struct_fuzz() {
     );
     assert_eq!(refund_rep.scenarios_passed, 3);
 
-    // 2. `02_invariants_and_fuzz.(v.)md` (with `alloc` for Terrane's arena-backed structs):
+    // 2. `02_invariants_and_fuzz.v.md` verified VERBATIM with `- Only: pure` via Terrane's
+    // zero-allocation WebAssembly 2.0 multi-value value-struct ABI (`0 B` arena memory):
     // proves `## Constants`, `## Invariants`, table cases, AND live struct-literal `#### Fuzz`
     // (`increment(Counter { value: v }, d).value >= v`).
-    let counter_spec_text = read_conformance_fixture(&root, "valid/02_invariants_and_fuzz")
-        .replace("- Only: `pure`", "- Only: `alloc`");
+    let counter_spec_text = read_conformance_fixture(&root, "valid/02_invariants_and_fuzz");
     let counter_spec = parse_spec(&counter_spec_text).expect("parse 02_invariants_and_fuzz");
     let counter_mod = parse_module(
         "(module Core/Counter
            (struct Counter (field value i64))
            (fn increment
              (params (val c Counter) (val delta i64))
-             (eff alloc)
+             (eff)
              (ret Counter)
              (body
                (let cur (get c value))
@@ -335,12 +335,59 @@ fn verifiedmark_core_fixtures_verify_end_to_end_with_z3_and_struct_fuzz() {
         verify_module_against_spec(&counter_spec, &counter_mod, &VerifyConfig::default());
     assert!(
         counter_rep.passed,
-        "Core/Counter must satisfy 02_invariants_and_fuzz.md (Z3 + tables + struct-literal fuzz): {:?}",
+        "Core/Counter must satisfy 02_invariants_and_fuzz verbatim in pure mode: {:?}",
         counter_rep.failures
+    );
+    assert_eq!(
+        counter_rep.peak_arena_bytes, 0,
+        "pure value-struct Core/Counter must allocate 0 arena bytes"
     );
     assert!(
         counter_rep.scenarios_passed >= 27,
         "expected 2 table rows + 25 fuzz runs >= 27 scenarios, got {}",
         counter_rep.scenarios_passed
+    );
+
+    // 3. `07_bitwise_contracts.v.md` verified VERBATIM in `SmtMode::Bv64` (proves `<<`, `&`
+    // algebraic identities like `(result & mask) == result` and bitwise fuzz).
+    let bit_spec_text = read_conformance_fixture(&root, "valid/07_bitwise_contracts");
+    let bit_spec = parse_spec(&bit_spec_text).expect("parse 07_bitwise_contracts");
+    let bit_mod = parse_module(
+        "(module Core/BitMath
+           (fn pow2_shift
+             (params (val v i64))
+             (eff)
+             (ret i64)
+             (body
+               (if (le v 1) (then (ret -1)))
+               (let_mut k 1)
+               (while
+                 (inv (and (ge k 1) (le k 63)))
+                 (decreases (sub 63 k))
+                 (le k 62)
+                 (if (eq (shl 1 k) v) (then (ret k)))
+                 (set k (add k 1)))
+               (ret -1)))
+           (fn align_down_pow2
+             (params (val n i64) (val mask i64))
+             (eff)
+             (ret i64)
+             (body (ret (band n mask)))))",
+    )
+    .expect("parse Core/BitMath");
+    let bv_cfg = VerifyConfig {
+        smt_mode: Some(SmtMode::Bv64),
+        ..VerifyConfig::default()
+    };
+    let bit_rep = verify_module_against_spec(&bit_spec, &bit_mod, &bv_cfg);
+    assert!(
+        bit_rep.passed,
+        "Core/BitMath must satisfy 07_bitwise_contracts verbatim: {:?}",
+        bit_rep.failures
+    );
+    assert!(
+        bit_rep.scenarios_passed >= 38,
+        "expected 8 table rows + 30 bitwise fuzz runs >= 38 scenarios, got {}",
+        bit_rep.scenarios_passed
     );
 }

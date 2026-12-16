@@ -8,7 +8,9 @@ use crate::wasm::bridge::{
 };
 use crate::wasm::engine::{instantiate_cached, read_fuel_consumed};
 use crate::wasm::runtime::{RunConfig, RuntimeError, VirtualHost};
-use crate::wasm::typed_val::{TypedRunResult, TypedVal};
+use crate::wasm::typed_val::{
+    TypedRunResult, TypedVal, classify_value_structs, low_i32, slot_to_val, val_to_i64,
+};
 use std::collections::BTreeMap;
 use wasmtime::{Global, Memory, Store, Val, ValType};
 
@@ -60,16 +62,27 @@ pub fn run_wasm_typed(
         heap_global: instance.get_global(&mut store, "__terrane_heap_ptr"),
     };
 
+    let val_structs = classify_value_structs(module_ir);
     let mut wasm_args = Vec::with_capacity(args.len());
     for (param, val) in ir_fn.params.iter().zip(args.iter()) {
         if param.ty == Type::Unit {
             continue;
         }
+        if let Type::Named(sname) = &param.ty
+            && val_structs.contains(sname.as_str())
+            && let Some(st) = ctx.structs.get(sname.as_str())
+        {
+            for (fdef, slot) in st
+                .fields
+                .iter()
+                .zip(marshal_struct_slots(st, val, &ctx, &mut store)?)
+            {
+                wasm_args.push(slot_to_val(&fdef.ty, slot));
+            }
+            continue;
+        }
         let slot = marshal_slot_i64(val, &param.ty, &ctx, &mut store)?;
-        wasm_args.push(match param.ty {
-            Type::I32 | Type::Bool => Val::I32(low_i32(slot)),
-            _ => Val::I64(slot),
-        });
+        wasm_args.push(slot_to_val(&param.ty, slot));
     }
 
     let heap_before = read_heap_ptr(&ctx, &mut store);
@@ -89,12 +102,15 @@ pub fn run_wasm_typed(
     func.call(&mut store, &wasm_args, &mut results)
         .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
 
-    let raw_ret = match results.first() {
-        Some(Val::I64(v)) => *v,
-        Some(Val::I32(v)) => i64::from(*v),
-        _ => 0,
+    let return_val = if let Type::Named(sname) = &ir_fn.ret
+        && val_structs.contains(sname.as_str())
+        && let Some(st) = ctx.structs.get(sname.as_str())
+    {
+        unmarshal_val_struct(st, &results, &ctx, &store)?
+    } else {
+        let raw_ret = results.first().map_or(0, val_to_i64);
+        unmarshal_slot_i64(raw_ret, &ir_fn.ret, &ctx, &store, 0)?
     };
-    let return_val = unmarshal_slot_i64(raw_ret, &ir_fn.ret, &ctx, &store, 0)?;
 
     let heap_after = read_heap_ptr(&ctx, &mut store);
     let fuel_consumed = read_fuel_consumed(&store, run_cfg)?;
@@ -141,11 +157,6 @@ fn build_typed_run_result(
         net_drops: host.net_state.drops,
         net_blocked: host.net_state.blocked,
     }
-}
-
-fn low_i32(v: i64) -> i32 {
-    let bytes = v.to_le_bytes();
-    i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
 }
 
 fn read_heap_ptr(ctx: &BridgeCtx<'_>, store: &mut Store<VirtualHost>) -> u32 {
@@ -266,12 +277,37 @@ fn marshal_enum_val(
     write_input_buf(store, mem, heap, &encode_i64_slice(&slots), len)
 }
 
-fn marshal_struct_val(
+fn unmarshal_val_struct(
+    st: &StructDef,
+    results: &[Val],
+    ctx: &BridgeCtx<'_>,
+    store: &Store<VirtualHost>,
+) -> Result<TypedVal, RuntimeError> {
+    if results.len() != st.fields.len() {
+        return Err(RuntimeError::Wasmtime(format!(
+            "multi-value struct '{}' expected {} result(s), got {}",
+            st.name,
+            st.fields.len(),
+            results.len()
+        )));
+    }
+    let mut fields = Vec::with_capacity(st.fields.len());
+    for (fdef, rval) in st.fields.iter().zip(results.iter()) {
+        let decoded = unmarshal_slot_i64(val_to_i64(rval), &fdef.ty, ctx, store, 1)?;
+        fields.push((fdef.name.clone(), decoded));
+    }
+    Ok(TypedVal::Struct {
+        name: Some(st.name.clone()),
+        fields,
+    })
+}
+
+fn marshal_struct_slots(
     st: &StructDef,
     val: &TypedVal,
     ctx: &BridgeCtx<'_>,
     store: &mut Store<VirtualHost>,
-) -> Result<i64, RuntimeError> {
+) -> Result<Vec<i64>, RuntimeError> {
     let TypedVal::Struct { name, fields } = val else {
         return Err(RuntimeError::Wasmtime(format!(
             "expected struct '{}', got {val}",
@@ -305,6 +341,16 @@ fn marshal_struct_val(
         })?;
         slots.push(marshal_slot_i64(fval, &fdef.ty, ctx, store)?);
     }
+    Ok(slots)
+}
+
+fn marshal_struct_val(
+    st: &StructDef,
+    val: &TypedVal,
+    ctx: &BridgeCtx<'_>,
+    store: &mut Store<VirtualHost>,
+) -> Result<i64, RuntimeError> {
+    let slots = marshal_struct_slots(st, val, ctx, store)?;
     let (mem, heap) = require_mem(ctx)?;
     let len = u32::try_from(slots.len()).unwrap_or(0);
     write_input_buf(store, mem, heap, &encode_i64_slice(&slots), len)

@@ -165,8 +165,8 @@ fn rejects_struct_ref_mutation_unknown_field_and_missing_alloc() {
         "expected E0107, got: {r2:#?}"
     );
 
-    let no_alloc = parse_module(
-        "(module bad_struct_alloc
+    let pure_val_struct = parse_module(
+        "(module pure_struct_ok
            (struct Point (field x i64))
            (fn mk
              (params (val x i64))
@@ -175,11 +175,27 @@ fn rejects_struct_ref_mutation_unknown_field_and_missing_alloc() {
              (body (ret (new Point x)))))",
     )
     .expect("parse");
+    let r3_pure = check_module_self_hosted(&pure_val_struct).expect("check");
+    assert!(
+        r3_pure.ok,
+        "pure scalar value struct must not require alloc: {r3_pure:#?}"
+    );
+
+    let no_alloc = parse_module(
+        "(module bad_struct_alloc
+           (struct Holder (field data bytes))
+           (fn mk
+             (params (ref d bytes))
+             (eff)
+             (ret Holder)
+             (body (ret (new Holder d)))))",
+    )
+    .expect("parse");
     let r3 = check_module_self_hosted(&no_alloc).expect("check");
     assert!(!r3.ok);
     assert!(
         r3.diagnostics.iter().any(|d| d.code.code_str() == "E0301"),
-        "expected E0301, got: {r3:#?}"
+        "expected E0301 for heap-backed struct without alloc, got: {r3:#?}"
     );
 
     let bad_copy = parse_module(
