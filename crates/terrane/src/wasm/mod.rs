@@ -7,6 +7,17 @@ pub mod bootstrap;
 mod bridge;
 mod bridge_mem;
 pub mod chan_rt;
+pub mod component_abi;
+mod component_adapter;
+mod component_builder;
+mod component_caps;
+pub mod component_compose;
+pub mod component_emit;
+mod component_host;
+mod component_lift;
+mod component_lift_ret;
+pub mod component_rt;
+mod component_wasm_ops;
 pub mod db_rt;
 mod engine;
 pub mod fs_rt;
@@ -61,6 +72,10 @@ pub use bridge::{
     run_wasm_with_bytes_i64s_and_args, run_wasm_with_bytes_slices, run_wasm_with_i64s,
     run_wasm_with_raw_args,
 };
+pub use component_abi::{is_wasm_component, to_wit_kebab};
+pub use component_compose::compose_components;
+pub use component_emit::emit_component;
+pub use component_rt::{precompile_component_aot, run_component_typed};
 pub use db_rt::sanitize_db_key;
 pub use fs_rt::sanitize_vfs_path;
 pub use host_config::{

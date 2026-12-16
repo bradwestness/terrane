@@ -6,6 +6,6 @@ Self-hosted CLI argument, flag, and subcommand router for `terrane`.
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 16 KB
+- Wasm size: <= 24 KB
 - Memory: <= 512 KB
 - Fuel: <= 200,000

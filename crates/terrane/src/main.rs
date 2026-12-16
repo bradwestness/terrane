@@ -10,6 +10,7 @@ mod cli;
 use anyhow::{Result, bail};
 use cli::bootstrap_cmd::cmd_bootstrap;
 use cli::cli_bridge::{CliOutcome, Command, parse_cli_argv};
+use cli::component_cmd::cmd_run_component_file;
 use cli::init_cmd::{cmd_init, cmd_std_list};
 use cli::lint_cmd::cmd_lint;
 use cli::mcp;
@@ -25,7 +26,7 @@ use cli::spec_cmd::{
     resolve_trn_companion,
 };
 use cli::test_cmd::cmd_test;
-use terrane::wasm::SmtMode;
+use terrane::wasm::{SmtMode, is_wasm_component};
 
 fn main() -> Result<()> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
@@ -66,18 +67,20 @@ fn dispatch_command(command: Command) -> Result<()> {
             file,
             spec,
             out,
+            component,
             aot,
             release,
         } => {
             if spec.is_some() {
-                cmd_emit_linked(&file, spec.as_deref(), &out, aot, release)
+                cmd_emit_linked(&file, spec.as_deref(), &out, component, aot, release)
             } else {
-                cmd_emit_self_hosted(&file, &out, aot, release)
+                cmd_emit_self_hosted(&file, &out, component, aot, release)
             }
         }
         Command::Build {
             target,
             out,
+            component,
             aot,
             release,
             verify,
@@ -86,6 +89,7 @@ fn dispatch_command(command: Command) -> Result<()> {
         } => cmd_build_plate(
             target.as_deref(),
             out.as_deref(),
+            component,
             aot,
             release,
             verify,
@@ -244,6 +248,25 @@ fn dispatch_run(
     fs_read_only: bool,
     release: bool,
 ) -> Result<()> {
+    if let Some(file) = target
+        && file.extension().and_then(|e| e.to_str()) == Some("wasm")
+        && file.is_file()
+        && let Ok(bytes) = std::fs::read(file)
+        && is_wasm_component(&bytes)
+    {
+        return cmd_run_component_file(
+            file,
+            function,
+            args,
+            plate_args,
+            seed,
+            fuel,
+            fs_root,
+            fs_read_only,
+            release,
+            json,
+        );
+    }
     if let Some(file) = target
         && file.extension().and_then(|e| e.to_str()) == Some("trn")
         && file.is_file()

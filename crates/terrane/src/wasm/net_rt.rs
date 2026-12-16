@@ -29,7 +29,7 @@ struct VirtualSocket {
 pub(crate) struct NetHostState {
     peers: BTreeMap<String, SimNetPeer>,
     allowed_addrs: BTreeSet<String>,
-    offline: bool,
+    pub(crate) offline: bool,
     max_frame_bytes: usize,
     sockets: Vec<VirtualSocket>,
     pub(crate) connects: u64,

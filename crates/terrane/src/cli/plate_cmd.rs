@@ -1,6 +1,7 @@
 //! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trn.v.md`).
 
 use crate::cli::cli_workspace::format_plate_summary_wasm;
+use crate::cli::component_cmd::cmd_compose_plate;
 use crate::cli::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -14,8 +15,9 @@ use terrane::spec::{
     resolve_and_link, resolve_plate_target, run_executable_plate_with_config, verify_directory,
 };
 use terrane::wasm::{
-    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, TypedVal, parse_module,
-    precompile_aot, precompile_aot_release, run_compile_verify_self_hosted, run_wasm,
+    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, TypedVal, emit_component,
+    parse_module, precompile_aot, precompile_aot_release, precompile_component_aot,
+    run_compile_verify_self_hosted, run_wasm,
 };
 
 pub(crate) enum PlateAction {
@@ -28,6 +30,12 @@ pub(crate) enum PlateAction {
         name: String,
         plates_dir: PathBuf,
         z3: String,
+        json: bool,
+    },
+    Compose {
+        consumer: PathBuf,
+        deps: Vec<String>,
+        out: PathBuf,
         json: bool,
     },
 }
@@ -78,59 +86,65 @@ pub(crate) fn cmd_plate(action: PlateAction) -> Result<()> {
             plates_dir,
             z3,
             json,
-        } => {
-            // First validate the plate manifest, includes, capability ceiling, and Merkle hash.
-            let plan = inspect_plate(&name, &plates_dir).map_err(anyhow::Error::msg)?;
-            let plate_dir = if plan.is_root {
-                plates_dir.clone()
-            } else {
-                plates_dir.join(&name)
-            };
-            let cfg = VerifyConfig {
-                z3: Z3Config {
-                    binary: z3,
-                    ..Z3Config::default()
-                },
-                plate_search_roots: vec![plates_dir],
-                ..VerifyConfig::default()
-            };
-            let report =
-                verify_directory(&plate_dir, &plate_dir, &cfg).map_err(anyhow::Error::msg)?;
-            if json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
-            } else {
-                for entry in &report.results {
-                    let tag = if entry.report.passed { "OK" } else { "FAIL" };
-                    println!(
-                        "  [{tag}] {} (proofs={}/{}, scenarios={}, wasm={}B)",
-                        entry.report.spec,
-                        entry.report.obligations_proved,
-                        entry.report.obligations_total,
-                        entry.report.scenarios_passed,
-                        entry.report.wasm_bytes.unwrap_or(0),
-                    );
-                    for f in &entry.report.failures {
-                        eprintln!("       [{}] {}", f.stage, f.message);
-                    }
-                }
-                if report.passed {
-                    println!(
-                        "plate verify ok: '{}' ({}/{} modules passed, blake3:{})",
-                        plan.name,
-                        report.specs_checked,
-                        report.specs_checked,
-                        &plan.merkle_hash[..16]
-                    );
-                } else {
-                    eprintln!("plate verify FAILED: '{}'", plan.name);
-                }
+        } => cmd_plate_verify(&name, &plates_dir, z3, json),
+        PlateAction::Compose {
+            consumer,
+            deps,
+            out,
+            json,
+        } => cmd_compose_plate(&consumer, &deps, &out, json),
+    }
+}
+
+fn cmd_plate_verify(name: &str, plates_dir: &Path, z3: String, json: bool) -> Result<()> {
+    let plan = inspect_plate(name, plates_dir).map_err(anyhow::Error::msg)?;
+    let target_dir = if plan.is_root {
+        plates_dir.to_path_buf()
+    } else {
+        plates_dir.join(name)
+    };
+    let cfg = VerifyConfig {
+        z3: Z3Config {
+            binary: z3,
+            ..Z3Config::default()
+        },
+        plate_search_roots: vec![plates_dir.to_path_buf()],
+        ..VerifyConfig::default()
+    };
+    let report = verify_directory(&target_dir, &target_dir, &cfg).map_err(anyhow::Error::msg)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        for entry in &report.results {
+            let tag = if entry.report.passed { "OK" } else { "FAIL" };
+            println!(
+                "  [{tag}] {} (proofs={}/{}, scenarios={}, wasm={}B)",
+                entry.report.spec,
+                entry.report.obligations_proved,
+                entry.report.obligations_total,
+                entry.report.scenarios_passed,
+                entry.report.wasm_bytes.unwrap_or(0),
+            );
+            for f in &entry.report.failures {
+                eprintln!("       [{}] {}", f.stage, f.message);
             }
-            if !report.passed {
-                bail!("plate verification failed");
-            }
-            Ok(())
+        }
+        if report.passed {
+            println!(
+                "plate verify ok: '{}' ({}/{} modules passed, blake3:{})",
+                plan.name,
+                report.specs_checked,
+                report.specs_checked,
+                &plan.merkle_hash[..16]
+            );
+        } else {
+            eprintln!("plate verify FAILED: '{}'", plan.name);
         }
     }
+    if !report.passed {
+        bail!("plate verification failed");
+    }
+    Ok(())
 }
 
 pub(crate) fn load_module_maybe_linked(
@@ -158,10 +172,12 @@ pub(crate) fn load_module_maybe_linked(
     Ok((linked.module, Some(public_exports)))
 }
 
+#[allow(clippy::fn_params_excessive_bools)]
 pub(crate) fn cmd_emit_linked(
     file: &Path,
     spec: Option<&Path>,
     out: &Path,
+    component: bool,
     aot: bool,
     release: bool,
 ) -> Result<()> {
@@ -183,9 +199,15 @@ pub(crate) fn cmd_emit_linked(
     if compiled.outcome == CompileVerifyOutcome::CheckFailed {
         bail!("cannot emit Wasm for module with static check errors");
     }
-    let wasm = compiled.wasm_bytes;
+    let wasm = if component {
+        emit_component(&compiled.wasm_bytes, &module)?
+    } else {
+        compiled.wasm_bytes
+    };
     let bytes = if aot {
-        if release {
+        if component {
+            precompile_component_aot(&wasm, release)?
+        } else if release {
             precompile_aot_release(&wasm)?
         } else {
             precompile_aot(&wasm)?
@@ -195,10 +217,13 @@ pub(crate) fn cmd_emit_linked(
     };
     fs::write(out, &bytes)
         .with_context(|| format!("failed to write output '{}'", out.display()))?;
-    let kind = match (aot, release) {
-        (true, true) => "Cranelift AOT release (.cwasm)",
-        (true, false) => "Cranelift AOT (.cwasm)",
-        (false, _) => "WebAssembly (.wasm)",
+    let kind = match (component, aot, release) {
+        (true, true, true) => "WebAssembly Component AOT release (.cwasm)",
+        (true, true, false) => "WebAssembly Component AOT (.cwasm)",
+        (true, false, _) => "WebAssembly Component (.wasm)",
+        (false, true, true) => "Cranelift AOT release (.cwasm)",
+        (false, true, false) => "Cranelift AOT (.cwasm)",
+        (false, false, _) => "WebAssembly (.wasm)",
     };
     println!("emitted {kind}: {} ({} bytes)", out.display(), bytes.len());
     Ok(())
@@ -258,6 +283,7 @@ pub(crate) fn cmd_run_linked(
 }
 
 #[derive(Serialize)]
+#[allow(clippy::struct_excessive_bools)]
 struct PlateBuildSummary {
     plate: String,
     entrypoint: String,
@@ -265,6 +291,7 @@ struct PlateBuildSummary {
     allowed_effects: Option<Vec<String>>,
     out: String,
     bytes: usize,
+    component: bool,
     aot: bool,
     release: bool,
     verified: bool,
@@ -288,6 +315,7 @@ fn plate_search_roots(plates_root: &Path) -> Vec<PathBuf> {
 pub(crate) fn cmd_build_plate(
     target: Option<&Path>,
     out: Option<&Path>,
+    component: bool,
     aot: bool,
     release: bool,
     verify: bool,
@@ -328,14 +356,21 @@ pub(crate) fn cmd_build_plate(
             .with_context(|| format!("failed to create '{}'", parent.display()))?;
     }
 
-    let bytes = if aot {
-        if release {
-            precompile_aot_release(&built.wasm_bytes)?
-        } else {
-            precompile_aot(&built.wasm_bytes)?
-        }
+    let payload_wasm = if component {
+        emit_component(&built.wasm_bytes, &built.module)?
     } else {
         built.wasm_bytes.clone()
+    };
+    let bytes = if aot {
+        if component {
+            precompile_component_aot(&payload_wasm, release)?
+        } else if release {
+            precompile_aot_release(&payload_wasm)?
+        } else {
+            precompile_aot(&payload_wasm)?
+        }
+    } else {
+        payload_wasm
     };
     fs::write(&out_path, &bytes)
         .with_context(|| format!("failed to write '{}'", out_path.display()))?;
@@ -347,6 +382,7 @@ pub(crate) fn cmd_build_plate(
         allowed_effects: built.allowed_effects.clone(),
         out: out_path.display().to_string(),
         bytes: bytes.len(),
+        component,
         aot,
         release,
         verified: verify,
@@ -354,10 +390,13 @@ pub(crate) fn cmd_build_plate(
     if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
-        let kind = match (aot, release) {
-            (true, true) => ".cwasm (AOT release)",
-            (true, false) => ".cwasm (AOT)",
-            (false, _) => ".wasm",
+        let kind = match (component, aot, release) {
+            (true, true, true) => ".cwasm (Component AOT release)",
+            (true, true, false) => ".cwasm (Component AOT)",
+            (true, false, _) => ".wasm (Component)",
+            (false, true, true) => ".cwasm (AOT release)",
+            (false, true, false) => ".cwasm (AOT)",
+            (false, false, _) => ".wasm",
         };
         let perms = format_permissions(summary.allowed_effects.as_deref());
         println!(

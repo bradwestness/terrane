@@ -77,3 +77,8 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"openapi\x00--bogus" | "0.1.0" | 2 |
 | b"doc\x00plates\x00-o\x00api-docs\x00--logo\x00assets/icon.png" | "0.1.0" | 0 |
 | b"check\x00a.trn\x00--logo\x00icon.png" | "0.1.0" | 2 |
+| b"emit\x00a.trn\x00-o\x00a.wasm\x00--component" | "0.1.0" | 0 |
+| b"build\x00greeter\x00--component" | "0.1.0" | 0 |
+| b"check\x00a.trn\x00--component" | "0.1.0" | 2 |
+| b"plate\x00compose\x00app.wasm\x00--dep\x00clock=fake.wasm\x00-o\x00out.wasm" | "0.1.0" | 0 |
+| b"plate\x00compose\x00app.wasm" | "0.1.0" | 2 |

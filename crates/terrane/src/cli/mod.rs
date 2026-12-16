@@ -4,6 +4,7 @@ pub mod bootstrap_cmd;
 pub mod cli_bridge;
 pub mod cli_workspace;
 pub mod command;
+pub mod component_cmd;
 pub mod init_cmd;
 pub mod lint_cmd;
 pub mod mcp;

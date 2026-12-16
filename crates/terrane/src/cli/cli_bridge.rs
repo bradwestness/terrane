@@ -86,7 +86,7 @@ pub(crate) fn read_len_prefixed_str(buf: &[u8], pos: &mut usize) -> Result<Strin
 #[derive(Default)]
 struct RawFields {
     pos: Vec<String>,
-    flags: u32,
+    flags: u64,
     z3: Option<String>,
     smt_mode: Option<SmtMode>,
     fns: Vec<String>,
@@ -104,11 +104,12 @@ struct RawFields {
     port: Option<u16>,
     profile: Option<LintProfile>,
     logo: Option<PathBuf>,
+    deps: Vec<String>,
 }
 
 impl RawFields {
     fn has(&self, tag: u8) -> bool {
-        (self.flags & (1u32 << u32::from(tag))) != 0
+        (self.flags & (1u64 << u32::from(tag))) != 0
     }
 }
 
@@ -124,7 +125,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
         let val = read_len_prefixed_str(body, &mut pos)?;
         match tag {
             1 => f.pos.push(val),
-            2..=9 | 22..=24 | 29 => f.flags |= 1u32 << u32::from(tag),
+            2..=9 | 22..=24 | 29 | 31 => f.flags |= 1u64 << u32::from(tag),
             10 => f.z3 = Some(val),
             11 => f.smt_mode = Some(val.parse::<SmtMode>().map_err(anyhow::Error::msg)?),
             12 => f.fns.push(val),
@@ -163,6 +164,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
                 });
             }
             30 => f.logo = Some(PathBuf::from(val)),
+            32 => f.deps.push(val),
             other => bail!("unknown CLI TLV tag {other}"),
         }
     }
@@ -187,6 +189,7 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
         f.has(9),
     );
     let release = f.has(29);
+    let component = f.has(31);
     let mut pos = std::mem::take(&mut f.pos).into_iter();
     let z3 = f.z3.take().unwrap_or_else(|| "z3".to_owned());
     Ok(match cmd_id {
@@ -211,12 +214,14 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
             file: next_path(&mut pos, "<file>")?,
             spec: f.spec,
             out: f.out.context("missing --out")?,
+            component,
             aot,
             release,
         },
         5 => Command::Build {
             target: pos.next().map(PathBuf::from),
             out: f.out,
+            component,
             aot,
             release,
             verify,
@@ -270,7 +275,7 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
             ),
         },
         15 => Command::Mcp,
-        16..=21 => build_ext_command(cmd_id, &mut pos, f, z3, json, verify, fs_read_only),
+        16..=22 => build_ext_command(cmd_id, &mut pos, f, z3, json, verify, fs_read_only)?,
         other => bail!("unknown command id {other}"),
     })
 }
@@ -283,8 +288,8 @@ fn build_ext_command(
     json: bool,
     verify: bool,
     fs_read_only: bool,
-) -> Command {
-    match cmd_id {
+) -> Result<Command> {
+    Ok(match cmd_id {
         16 => Command::Init {
             name: pos.next(),
             mode: if f.has(22) {
@@ -328,11 +333,19 @@ fn build_ext_command(
             profile: f.profile.unwrap_or(LintProfile::Wasm),
             json,
         },
+        22 => Command::Plate {
+            action: PlateAction::Compose {
+                consumer: next_path(pos, "<consumer.wasm>")?,
+                deps: f.deps,
+                out: f.out.context("missing --out")?,
+                json,
+            },
+        },
         _ => Command::OpenApi {
             target: pos.next().map(PathBuf::from),
             out: f.out,
         },
-    }
+    })
 }
 
 fn build_run_command(
