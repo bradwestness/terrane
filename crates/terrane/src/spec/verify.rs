@@ -9,7 +9,7 @@ use crate::smt::{ObligationStatus, ProofReport, Z3Config};
 use crate::spec::ast::Spec;
 use crate::spec::budget_stress::run_extremal_budget_stress;
 use crate::spec::http_wire::validate_routes;
-use crate::spec::linker::resolve_and_link;
+use crate::spec::linker::resolve_and_link_with_z3;
 use crate::spec::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::spec::scenarios::run_all_scenarios;
 use crate::spec::verify_contracts::{
@@ -95,9 +95,9 @@ pub fn verify_module_against_spec(
     module: &Module,
     cfg: &VerifyConfig,
 ) -> VerifyReport {
-    // 0. Resolve & tree-shake any declared `## Dependencies` plates with capability attenuation.
+    // 0. Resolve & tree-shake any declared `## Dependencies` plates (and verify `## Bindings`).
     let (effective_module, proof_targets, inherited_invariants) =
-        match prepare_effective_module(spec, module, &cfg.plate_search_roots) {
+        match prepare_effective_module(spec, module, &cfg.plate_search_roots, &cfg.z3) {
             Ok(prepared) => prepared,
             Err(dep_failures) => return failed_report(spec, module, dep_failures),
         };
@@ -212,11 +212,12 @@ fn prepare_effective_module(
     spec: &Spec,
     module: &Module,
     search_roots: &[PathBuf],
+    z3: &Z3Config,
 ) -> Result<PreparedModule, Vec<VerifyFailure>> {
-    if spec.deps.is_empty() {
+    if spec.deps.is_empty() && spec.bindings.is_empty() {
         return Ok((module.clone(), None, Vec::new()));
     }
-    let linked = resolve_and_link(spec, module, search_roots)?;
+    let linked = resolve_and_link_with_z3(spec, module, search_roots, z3)?;
     Ok((
         linked.module,
         Some(linked.local_functions),

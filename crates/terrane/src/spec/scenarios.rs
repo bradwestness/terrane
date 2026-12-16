@@ -8,6 +8,7 @@ use crate::spec::mermaid_verify::{
     verify_sequence_scenario, verify_state_machine, verify_topology_diagram,
 };
 use crate::spec::property_exec::run_algebraic_property;
+use crate::spec::scenario_exec::run_stateful_scenario;
 use crate::spec::simulate::run_simulate_scenario;
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::{
@@ -96,6 +97,18 @@ pub(crate) fn run_all_scenarios(
                 if runner.execute_typed_call(call) {
                     runner.metrics.passed += 1;
                 }
+            }
+            Scenario::Stateful(sc) => {
+                let s = run_stateful_scenario(
+                    sc,
+                    runner.module,
+                    runner.wasm,
+                    &runner.run_cfg,
+                    &runner.spec.budget,
+                    runner.fixture_roots,
+                    runner.failures,
+                );
+                runner.metrics.merge(s);
             }
             Scenario::StateMachine(fsm) => {
                 let s = verify_state_machine(

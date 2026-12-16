@@ -177,8 +177,9 @@ pub fn resolve_linked_trn_source(trn_path: &Path) -> Result<String, String> {
     }
     let spec_src = fs::read_to_string(&spec_path)
         .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
-    let spec = crate::spec::parse_spec(&spec_src)
+    let mut spec = crate::spec::parse_spec(&spec_src)
         .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
+    crate::spec::bindings::collect_ancestor_bindings(&spec_path, &mut spec.bindings);
     if spec.deps.is_empty() {
         return Ok(raw);
     }

@@ -3,14 +3,11 @@
 Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Stateful `#### Scenario:` Fixtures & Compile-Time DI (`## Bindings`):**
-   - Declarative `Given db[...]` / `Given http ...` / `Given fs[...]` setup and post-state assertions in `.trn.md` backed directly by the existing deterministic `SimDb`, `SimHttp`, and `SimFs` engines (zero mock classes or glue code).
-   - Spec-only Interface Plates (`## Bindings`) allowing high-level feature Plates to depend on contract-only `.trn.md` interfaces (e.g., `payments/gateway`) verified modularly by Z3, with concrete implementations wired in the top-level `_plate.trn.md` (`payments/gateway = payments/stripe`) at link/component-composition time.
-   - Extend `plates/orders_api/` with a pluggable `payments/gateway` Interface Plate + stateful `#### Scenario:` fixtures so business-rule specs read like pure feature specifications.
+1. **OpenAPI 3.1 & JSON Schema Export (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `## Routes` + `std/json` HTTP API Plates automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
+2. **VerifiedMark Cross-Implementation Conformance (`bradwestness/verifiedmark`):** Wire the shared `verifiedmark/conformance/` valid/invalid fixture corpus directly into Terrane CI alongside a portable `spec_parser.wasm` linter so Terrane (`terrane-wasm/0.1`) and Floorplan (`floorplan-dotnet/0.1`) remain strictly aligned as VerifiedMark evolves toward `v1.0`.
 
 ## Next
-- **OpenAPI 3.1 & JSON Schema Export (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `## Routes` + `std/json` HTTP API Plates automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
-- **VerifiedMark Cross-Implementation Conformance (`bradwestness/verifiedmark`):** Wire the shared `verifiedmark/conformance/` valid/invalid fixture corpus directly into Terrane CI alongside a portable `spec_parser.wasm` linter so Terrane (`terrane-wasm/0.1`) and Floorplan (`floorplan-dotnet/0.1`) remain strictly aligned as VerifiedMark evolves toward `v1.0`.
+- **Multi-Step Stateful Scenarios & `SimHttp` Request Assertions:** Extend `#### Scenario:` with multi-step `When` / `Then` chains sharing a single `SimDb`/`SimFs` transaction (complementing `sequenceDiagram` traces) and outbound `SimHttp` request-log assertions (`Then http POST "https://..." was called`).
 - **Release-Mode Performance & Native-Class Codegen:**
   - **Debug vs. Release build/run modes (`--release`):** Keep per-instruction fuel metering ON in verify/debug/DST modes (for exact `- Fuel:` budgets), and turn fuel OFF in `--release` AOT builds (`OptLevel::Speed`, with optional Wasmtime epoch interruption for low-overhead runaway protection).
   - **Self-hosted IR optimizer pass:** Inline small pure helpers, hoist packed `(ptr << 32) | len` handle base pointers out of loops, and constant-fold pure expressions.

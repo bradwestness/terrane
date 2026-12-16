@@ -8,7 +8,9 @@
 //! transitively reachable dependency functions, structs, and enums into a single linked `Module`.
 
 use crate::ir::{Module, format_module};
+use crate::smt::Z3Config;
 use crate::spec::ast::Spec;
+use crate::spec::bindings::prepare_interface_overlays;
 use crate::spec::plate::PlateSummary;
 use crate::spec::policy::{effects_to_mask, mask_to_effects};
 use crate::spec::verify::VerifyFailure;
@@ -33,17 +35,28 @@ pub struct LinkedProgram {
     pub inherited_invariants: Vec<(String, String)>,
 }
 
-/// Resolves all plates declared in `spec.deps`, enforces BLAKE3 pins & capability attenuation,
-/// and tree-shakes reachable dependency functions & structs into `module` via self-hosted
-/// `cli.wasm::link_module`.
+/// Resolves all plates declared in `spec.deps`, enforces BLAKE3 pins, interface `## Bindings`
+/// behavioral subtyping, and capability attenuation, and tree-shakes reachable dependency
+/// functions & structs into `module` via self-hosted `cli.wasm::link_module`.
 pub fn resolve_and_link(
     spec: &Spec,
     module: &Module,
     search_roots: &[PathBuf],
 ) -> Result<LinkedProgram, Vec<VerifyFailure>> {
+    resolve_and_link_with_z3(spec, module, search_roots, &Z3Config::default())
+}
+
+/// Same as [`resolve_and_link`], using an explicit [`Z3Config`] for behavioral subtyping proofs
+/// on any bound `## Interface` dependencies.
+pub fn resolve_and_link_with_z3(
+    spec: &Spec,
+    module: &Module,
+    search_roots: &[PathBuf],
+    z3: &Z3Config,
+) -> Result<LinkedProgram, Vec<VerifyFailure>> {
     let local_functions: BTreeSet<String> =
         module.functions.iter().map(|f| f.name.clone()).collect();
-    if spec.deps.is_empty() {
+    if spec.deps.is_empty() && spec.bindings.is_empty() {
         return Ok(LinkedProgram {
             module: module.clone(),
             local_functions,
@@ -53,8 +66,19 @@ pub fn resolve_and_link(
         });
     }
 
-    let (fs_host_root, fs_host_mounts, root_count) = prepare_search_mounts(search_roots);
     let mod_src = format_module(module);
+    let (unique_roots, fs_host_root, fs_host_mounts, root_count) =
+        prepare_search_mounts(search_roots);
+    let overlays = prepare_interface_overlays(spec, &mod_src, &unique_roots, z3)?;
+    if spec.deps.is_empty() {
+        return Ok(LinkedProgram {
+            module: module.clone(),
+            local_functions,
+            imported_functions: Vec::new(),
+            resolved_plates: Vec::new(),
+            inherited_invariants: Vec::new(),
+        });
+    }
     let mut w = TlvWriter::with_capacity(mod_src.len() + 256);
     w.push_u32(root_count);
     w.push_u32_str(&mod_src);
@@ -71,6 +95,7 @@ pub fn resolve_and_link(
 
     let cfg = RunConfig {
         fuel_limit: 10_000_000_000,
+        fs_files: overlays,
         fs_host_root,
         fs_host_mounts,
         fs_read_only: true,
@@ -101,7 +126,12 @@ pub fn resolve_and_link(
 
 fn prepare_search_mounts(
     search_roots: &[PathBuf],
-) -> (Option<PathBuf>, BTreeMap<String, PathBuf>, usize) {
+) -> (
+    Vec<PathBuf>,
+    Option<PathBuf>,
+    BTreeMap<String, PathBuf>,
+    usize,
+) {
     let mut unique: Vec<PathBuf> = Vec::new();
     for root in search_roots {
         let Ok(canon) = fs::canonicalize(root) else {
@@ -112,14 +142,18 @@ fn prepare_search_mounts(
         }
     }
     match unique.as_slice() {
-        [] => (None, BTreeMap::new(), 0),
-        [single] => (Some(single.clone()), BTreeMap::new(), 0),
+        [] => (unique, None, BTreeMap::new(), 0),
+        [single] => {
+            let root = single.clone();
+            (unique, Some(root), BTreeMap::new(), 0)
+        }
         many => {
             let mut mounts = BTreeMap::new();
             for (idx, dir) in many.iter().enumerate() {
                 mounts.insert(format!("r{idx}"), dir.clone());
             }
-            (None, mounts, many.len())
+            let len = many.len();
+            (unique, None, mounts, len)
         }
     }
 }

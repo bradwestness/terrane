@@ -7,6 +7,7 @@
 
 use crate::ir::Type;
 use crate::spec::ast::{CaseValue, ExpectFailure, Scenario, Spec, TypedCallScenario};
+use crate::spec::bindings::collect_ancestor_bindings;
 use crate::spec::plate::{PLATE_FILENAME, resolve_spec_module_path};
 use crate::spec::policy::apply_policy_ceiling;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
@@ -129,6 +130,9 @@ fn covered_callees(spec: &Spec) -> BTreeSet<String> {
             }
             Scenario::TypedCall(c) => {
                 set.insert(c.callee.clone());
+            }
+            Scenario::Stateful(s) => {
+                set.insert(s.callee.clone());
             }
             Scenario::StateMachine(sm) => {
                 set.insert(sm.callee.clone());
@@ -282,6 +286,8 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
                 budget: policy.budget,
                 scenarios: Vec::new(),
                 is_test_spec: false,
+                is_interface: false,
+                bindings: policy.bindings,
                 expect_failure: None,
                 routes: Vec::new(),
             };
@@ -306,6 +312,7 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
     }
 
     synthesize_auto_test_scenarios(&mut spec);
+    collect_ancestor_bindings(spec_path, &mut spec.bindings);
 
     let mod_path = resolve_spec_module_path(spec_path);
     let mod_src = fs::read_to_string(&mod_path)

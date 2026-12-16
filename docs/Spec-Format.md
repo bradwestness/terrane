@@ -218,6 +218,54 @@ For side-effectful or distributed systems built on `std/sim/world` or `std/rand/
 - Supports `==`, `!=`, `<`, `<=`, `>`, and `>=` invariant checks (with full typed arguments and `## Constants`), enforcing `max_fuel` and `max_arena_bytes` on every seed.
 - On failure, returns `stage: "simulate"` with `witness: { "seed": "<failing_seed>" }` for instant 1-seed replay (`terrane run --seed <failing_seed>`).
 
+## Stateful Host Scenarios (`#### Scenario:`)
+
+For capability-confined modules interacting with deterministic `SimDb`, `SimFs`, or `SimHttp`, add `#### Scenario: <label>` subsections under any exported function to seed virtual host state, invoke the export, and assert both return values and post-execution host state:
+
+```markdown
+### `pay_order(id: bytes) -> bytes`
+
+#### Scenario: charges gateway and marks order paid
+- Given `db["order:ord-1"] = "{\"id\":\"ord-1\",\"cents\":2500,\"paid\":false}"`
+- When `pay_order("ord-1")`
+- Then `status == 200`
+- Then `returns contains "\"paid\":true"`
+- Then `db["order:ord-1"] == "{\"id\":\"ord-1\",\"cents\":2500,\"paid\":true}"`
+```
+
+Supported clauses (per [VerifiedMark Core Level 2](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + [WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)):
+- **Setup (`- Given ...`):** `db["k"] = "bytes"`, `db["k"] is absent`, `fs["path"] = "bytes"`, `http METHOD "url" -> <status> "body"`, `seed = N`.
+- **Invocation (`- When ...`):** `<fn>(args...)` (exactly one per scenario, matching the enclosing export).
+- **Assertions (`- Then ...`):** `returns == <val>`, `returns contains "bytes"`, `status == <u16>` (HTTP response envelope shorthand), `stdout == "text"`, `db["k"] == "bytes"`, `db["k"] is absent`, `fs["path"] == "bytes"`, `fs["path"] is absent`.
+
+## Spec-Only Interfaces (`## Interface`) & Compile-Time DI (`## Bindings`)
+
+High-level Plates can depend on **contract-only `## Interface` specs** (no `.trn` implementation file allowed) and bind concrete implementations at compile time via `## Bindings` in `_plate.trn.md` (or a leaf/test spec override):
+
+```markdown
+# payments/gateway
+## Permissions
+- Only: `alloc`
+## Interface
+### `charge_order(order_id: bytes, cents: int) -> bool`
+- Given `len(order_id) <= 64`
+- Returns `(len(order_id) == 0 or cents <= 0) => (result == false)`
+```
+
+```markdown
+# orders_api
+## Permissions
+- Only: `alloc, db`
+## Bindings
+- `payments/gateway` = `payments/stub_gateway`
+```
+
+Before linking, Terrane proves **behavioral subtyping** for every bound implementation:
+1. **Capability confinement:** Declared and transitive module effects must stay within the interface's `## Permissions` ceiling.
+2. **Exact signatures:** Every interface export must exist with matching parameter names, parameter types, and return type.
+3. **Z3 contract refinement:** Z3 proves the concrete implementation satisfies all interface `Given`/`Returns` contracts.
+4. **Zero-overhead substitution:** Verified bindings are substituted directly at link time with zero runtime indirection, and any unbound interface fails closed at stage `dependencies`.
+
 ## Verification Gates (`terrane verify`)
 
 1. **Static Check (`check`):** Verifies types, ownership modes, effects, and ensures zero unresolved typed holes remain.

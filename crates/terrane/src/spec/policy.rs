@@ -173,6 +173,15 @@ pub fn apply_policy_ceiling(
         .effective_smt_mode_explicit
         .then_some(res.effective_smt_mode);
 
+    // Inherit ancestor `## Bindings` (child bindings override ancestor bindings for the same interface).
+    if !policy.bindings.is_empty() {
+        let mut merged = policy.bindings.clone();
+        for (k, v) in &child.bindings {
+            merged.insert(k.clone(), v.clone());
+        }
+        effective.bindings = merged;
+    }
+
     (effective, violations)
 }
 

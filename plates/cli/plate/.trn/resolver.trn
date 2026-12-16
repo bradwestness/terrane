@@ -13,7 +13,30 @@
   (const REC_EXPORT i64 1)
   (const REC_INCLUDE i64 6)
   (const REC_ENTRYPOINT i64 30)
+  (const REC_INTERFACE_SEC i64 35)
   (const MASK32 i64 0xFFFF_FFFF)
+
+  (fn spec_has_interface
+    (params (ref sbuf buf))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len sbuf))
+      (if (lt n SPEC_HDR) (then (ret false)))
+      (let max_rc (div (sub n SPEC_HDR) REC_STRIDE))
+      (let rc0 (load sbuf 8))
+      (let rc1 (select (lt rc0 0) 0 rc0))
+      (let rc (select (gt rc1 max_rc) max_rc rc1))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rc)))
+        (decreases (sub rc ri))
+        (lt ri rc)
+        (let rbase (add SPEC_HDR (mul ri REC_STRIDE)))
+        (if (gt (add rbase REC_STRIDE) n) (then (break)))
+        (if (eq (load sbuf rbase) REC_INTERFACE_SEC) (then (ret true)))
+        (set ri (add ri 1)))
+      (ret false)))
 
   ; Guarded StrBuf helpers
   (fn copy_slice
@@ -559,8 +582,21 @@
       (let aerr (call apply_ancestors_for_spec root_prefix spec_path ns eff_hdr))
       (if (gt (len aerr) 0) (then (ret aerr)))
 
-      ; Resolve and read companion `.trn` implementation
+      ; Resolve and read companion `.trn` implementation (or validate spec-only `## Interface`)
       (let mod_path (call resolve_companion_trn spec_path))
+      (if (call spec_has_interface sbuf)
+        (then
+          (if (call std/fs/file::exists mod_path)
+            (then
+              (let sb (call std/alloc/str_buf::str_buf_new 160))
+              (do (call std/alloc/str_buf::str_buf_push_u8 sb 1))
+              (do (call std/alloc/str_buf::str_buf_push_bytes sb "interface spec '"))
+              (do (call std/alloc/str_buf::str_buf_push_bytes sb ns))
+              (do (call std/alloc/str_buf::str_buf_push_bytes sb "' must not have a companion implementation '"))
+              (do (call std/alloc/str_buf::str_buf_push_bytes sb mod_path))
+              (do (call std/alloc/str_buf::str_buf_push_bytes sb "'"))
+              (ret (call std/alloc/str_buf::str_buf_finish sb))))
+          (ret (alloc_bytes 0))))
       (if (not (call std/fs/file::exists mod_path))
         (then
           (let sb (call std/alloc/str_buf::str_buf_new 160))

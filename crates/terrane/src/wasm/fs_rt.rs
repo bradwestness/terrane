@@ -76,17 +76,23 @@ impl FsHostState {
     }
 
     fn exists(&self, clean: &str) -> bool {
+        if self.files.contains_key(clean) {
+            return true;
+        }
         if !self.host_mounts.is_empty() || self.host_root.is_some() {
             if let Some((root, rel)) = self.resolve_host_target(clean) {
                 return resolve_confined_host_path(root, rel, false).is_some_and(|p| p.is_file());
             }
-            return self.files.contains_key(clean);
+            return false;
         }
-        self.files.contains_key(clean)
+        false
     }
 
     fn read_bytes(&mut self, clean: &str) -> Vec<u8> {
         self.reads += 1;
+        if let Some(data) = self.files.get(clean) {
+            return data.clone();
+        }
         if !self.host_mounts.is_empty() || self.host_root.is_some() {
             if let Some((root, rel)) = self.resolve_host_target(clean) {
                 let Some(path) = resolve_confined_host_path(root, rel, false) else {
@@ -100,9 +106,9 @@ impl FsHostState {
                 }
                 return fs::read(&path).unwrap_or_default();
             }
-            return self.files.get(clean).cloned().unwrap_or_default();
+            return Vec::new();
         }
-        self.files.get(clean).cloned().unwrap_or_default()
+        Vec::new()
     }
 
     fn write_bytes(&mut self, clean: String, data: Vec<u8>) -> bool {
