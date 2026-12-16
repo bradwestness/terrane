@@ -223,7 +223,7 @@
         (then (ret (call copy_slice raw 3 (sub n 3)))))
       (ret (call copy_slice raw 0 n))))
 
-  ; Returns true if `src[s..e]` starts with `.trn/` or contains `/.trn/`.
+  ; Returns true if `src[s..e]` starts with `.trn/` or `tests/` or contains `/.trn/` or `/tests/`.
   (fn is_hidden_trn_path
     (params (ref src bytes) (val s i64) (val e i64))
     (eff)
@@ -233,12 +233,16 @@
       (let n (sub e s))
       (if (and (ge n 5) (call std/core/cursor::slices_eq src s 5 ".trn/" 0 5))
         (then (ret true)))
+      (if (and (ge n 6) (call std/core/cursor::slices_eq src s 6 "tests/" 0 6))
+        (then (ret true)))
       (let_mut i s)
       (while
         (inv (and (ge i s) (le i e)))
         (decreases (sub e i))
         (le (add i 6) e)
         (if (call std/core/cursor::slices_eq src i 6 "/.trn/" 0 6)
+          (then (ret true)))
+        (if (and (le (add i 7) e) (call std/core/cursor::slices_eq src i 7 "/tests/" 0 7))
           (then (ret true)))
         (set i (add i 1)))
       (ret false)))

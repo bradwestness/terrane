@@ -1,0 +1,8 @@
+; Negative test: `allow: alloc` rejects `std/fs/file`.
+(module std/fs/tests/reject_fs_attenuation
+  (fn try_read_without_fs
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret (call std/fs/file::read_bytes "notes.txt")))))

@@ -1,0 +1,23 @@
+; Native Terrane integration suite for `std/fs/file` on deterministic `SimFs`.
+(module std/fs/tests/fs_suite
+  (fn test_simfs_crud_and_confinement
+    (params)
+    (eff alloc fs)
+    (ret bool)
+    (body
+      (if (call std/fs/file::exists "cfg/app.json") (then (ret false)))
+      (if (not (call std/fs/file::write_bytes "cfg/app.json" "{\"ok\":true}")) (then (ret false)))
+      (if (not (call std/fs/file::exists "cfg/app.json")) (then (ret false)))
+      (let raw (call std/fs/file::read_bytes "cfg/app.json"))
+      (if (not (call std/core/cursor::bytes_eq raw "{\"ok\":true}")) (then (ret false)))
+      (if (not (call std/fs/file::copy_file "cfg/app.json" "cfg/backup.json")) (then (ret false)))
+      (let bak (call std/fs/file::read_or_default "cfg/backup.json" "missing"))
+      (if (not (call std/core/cursor::bytes_eq bak "{\"ok\":true}")) (then (ret false)))
+      (let ls (call std/fs/file::list_files "cfg"))
+      (if (not (call std/core/cursor::bytes_eq ls "cfg/app.json\ncfg/backup.json")) (then (ret false)))
+      (if (not (call std/fs/file::delete "cfg/backup.json")) (then (ret false)))
+      (if (call std/fs/file::exists "cfg/backup.json") (then (ret false)))
+      ; Path traversal must be rejected
+      (if (call std/fs/file::write_bytes "../escape.txt" "nope") (then (ret false)))
+      (if (call std/fs/file::exists "/etc/passwd") (then (ret false)))
+      (ret true))))

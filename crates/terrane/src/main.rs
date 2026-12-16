@@ -21,6 +21,7 @@ use cli::spec_cmd::{
     cmd_doc, cmd_graph, cmd_verify, cmd_wit, default_plates_root, parse_i64_args,
     resolve_trn_companion,
 };
+use cli::test_cmd::cmd_test;
 use terrane::wasm::SmtMode;
 
 fn main() -> Result<()> {
@@ -111,6 +112,12 @@ fn dispatch_command(command: Command) -> Result<()> {
             overflow,
             self_hosted,
         } => dispatch_verify(spec, file, json, z3, seed, smt_mode, overflow, self_hosted),
+        other => dispatch_workspace_command(other),
+    }
+}
+
+fn dispatch_workspace_command(command: Command) -> Result<()> {
+    match command {
         Command::Bootstrap {
             compiler_dir,
             out,
@@ -137,6 +144,22 @@ fn dispatch_command(command: Command) -> Result<()> {
             plates_dir,
             json,
         } => cmd_std_list(filter.as_deref(), plates_dir.as_deref(), json),
+        Command::Test {
+            target,
+            filter,
+            plates_dir,
+            z3,
+            seed,
+            json,
+        } => cmd_test(
+            target.as_deref(),
+            filter.as_deref(),
+            plates_dir.as_deref(),
+            z3,
+            seed,
+            json,
+        ),
+        _ => unreachable!("handled by dispatch_command"),
     }
 }
 

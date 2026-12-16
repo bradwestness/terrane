@@ -45,6 +45,7 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --lib
 cargo run --release --bin terrane -- bootstrap --check
+cargo run --release --bin terrane -- test plates
 cargo test --workspace
 ```
 

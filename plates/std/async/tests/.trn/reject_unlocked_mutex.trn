@@ -1,0 +1,10 @@
+; Negative Z3 proof test: unlocked mutex write must be statically rejected.
+(module std/async/tests/reject_unlocked_mutex
+  (fn racy_write
+    (params)
+    (eff alloc)
+    (ret i64)
+    (body
+      (let_mut mtx (call std/async/mutex::mutex_new 0))
+      (do (call std/async/mutex::mutex_set_locked mtx 1 99))
+      (ret 0))))

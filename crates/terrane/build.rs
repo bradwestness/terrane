@@ -16,7 +16,10 @@ fn collect_specs(root: &Path, cur: &Path, out: &mut Vec<(String, PathBuf)>) {
     paths.sort();
     for path in paths {
         if path.is_dir() {
-            if path.file_name().and_then(|n| n.to_str()) == Some(".trn") {
+            if matches!(
+                path.file_name().and_then(|n| n.to_str()),
+                Some(".trn" | "tests")
+            ) {
                 continue;
             }
             collect_specs(root, &path, out);

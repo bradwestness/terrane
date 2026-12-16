@@ -109,19 +109,17 @@ pub(crate) enum Command {
         plates_dir: Option<PathBuf>,
         json: bool,
     },
-}
-
-pub(crate) enum McpRouteAction {
-    Ignore,
-    Respond(String),
-    Dispatch {
-        tool_id: u8,
-        id_raw: String,
-        args_json: String,
+    Test {
+        target: Option<PathBuf>,
+        filter: Option<String>,
+        plates_dir: Option<PathBuf>,
+        z3: String,
+        seed: u64,
+        json: bool,
     },
 }
 
-fn cli_run_cfg() -> RunConfig {
+pub(crate) fn cli_run_cfg() -> RunConfig {
     RunConfig {
         fuel_limit: 5_000_000,
         ..RunConfig::default()
@@ -165,55 +163,6 @@ pub(crate) fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
     }
 }
 
-/// Routes a JSON-RPC 2.0 line through self-hosted `cli.wasm::mcp_route_line`.
-pub(crate) fn mcp_route_line_wasm(line: &[u8]) -> Result<McpRouteAction> {
-    let version = env!("CARGO_PKG_VERSION").as_bytes();
-    let res = run_wasm_with_bytes_slices(
-        BOOTSTRAP_CLI_WASM,
-        "mcp_route_line",
-        &[line, version],
-        &[],
-        OutputKind::Bytes,
-        &cli_run_cfg(),
-    )
-    .context("self-hosted cli.wasm::mcp_route_line failed")?;
-    let bytes = res
-        .output_bytes
-        .ok_or_else(|| anyhow::anyhow!("cli.wasm::mcp_route_line returned no bytes"))?;
-    let Some((&act, rest)) = bytes.split_first() else {
-        bail!("cli.wasm::mcp_route_line returned empty output");
-    };
-    match act {
-        0 => Ok(McpRouteAction::Ignore),
-        1 => Ok(McpRouteAction::Respond(
-            String::from_utf8(rest.to_vec()).context("non-UTF-8 MCP response")?,
-        )),
-        2 => decode_mcp_dispatch(rest),
-        other => bail!("cli.wasm::mcp_route_line returned unknown action {other}"),
-    }
-}
-
-/// Serializes an MCP `tools/call` response envelope via `cli.wasm::mcp_wrap_tool_result`.
-pub(crate) fn mcp_wrap_tool_result_wasm(
-    id_raw: &str,
-    payload_text: &str,
-    is_error: bool,
-) -> Result<String> {
-    let res = run_wasm_with_bytes_slices(
-        BOOTSTRAP_CLI_WASM,
-        "mcp_wrap_tool_result",
-        &[id_raw.as_bytes(), payload_text.as_bytes()],
-        &[i64::from(is_error)],
-        OutputKind::Bytes,
-        &cli_run_cfg(),
-    )
-    .context("self-hosted cli.wasm::mcp_wrap_tool_result failed")?;
-    let bytes = res
-        .output_bytes
-        .ok_or_else(|| anyhow::anyhow!("cli.wasm::mcp_wrap_tool_result returned no bytes"))?;
-    String::from_utf8(bytes).context("non-UTF-8 wrapped MCP tool result")
-}
-
 fn read_u32_le(buf: &[u8], pos: &mut usize) -> Result<usize> {
     let end = pos
         .checked_add(4)
@@ -226,7 +175,7 @@ fn read_u32_le(buf: &[u8], pos: &mut usize) -> Result<usize> {
     Ok(usize::try_from(val).unwrap_or(0))
 }
 
-fn read_len_prefixed_str(buf: &[u8], pos: &mut usize) -> Result<String> {
+pub(crate) fn read_len_prefixed_str(buf: &[u8], pos: &mut usize) -> Result<String> {
     let len = read_u32_le(buf, pos)?;
     let end = pos
         .checked_add(len)
@@ -236,20 +185,6 @@ fn read_len_prefixed_str(buf: &[u8], pos: &mut usize) -> Result<String> {
         .ok_or_else(|| anyhow::anyhow!("truncated TLV payload"))?;
     *pos = end;
     String::from_utf8(slice.to_vec()).context("non-UTF-8 TLV payload")
-}
-
-fn decode_mcp_dispatch(rest: &[u8]) -> Result<McpRouteAction> {
-    let Some((&tool_id, body)) = rest.split_first() else {
-        bail!("truncated MCP dispatch payload");
-    };
-    let mut pos = 0usize;
-    let id_raw = read_len_prefixed_str(body, &mut pos)?;
-    let args_json = read_len_prefixed_str(body, &mut pos)?;
-    Ok(McpRouteAction::Dispatch {
-        tool_id,
-        id_raw,
-        args_json,
-    })
 }
 
 #[derive(Default)]
@@ -268,6 +203,7 @@ struct RawFields {
     plates_dir: Option<PathBuf>,
     plate_args: Vec<String>,
     fs_root: Option<PathBuf>,
+    filter: Option<String>,
 }
 
 impl RawFields {
@@ -311,6 +247,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
             19 => f.plates_dir = Some(PathBuf::from(val)),
             20 => f.plate_args.push(val),
             21 => f.fs_root = Some(PathBuf::from(val)),
+            25 => f.filter = Some(val),
             other => bail!("unknown CLI TLV tag {other}"),
         }
     }
@@ -414,37 +351,44 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
             ),
         },
         15 => Command::Mcp,
-        16 | 17 => build_init_or_std_command(cmd_id, &mut pos, &f, json),
+        16..=18 => build_ext_command(cmd_id, &mut pos, f, z3, json),
         other => bail!("unknown command id {other}"),
     })
 }
 
-fn build_init_or_std_command(
+fn build_ext_command(
     cmd_id: u8,
     pos: &mut std::vec::IntoIter<String>,
-    f: &RawFields,
+    f: RawFields,
+    z3: String,
     json: bool,
 ) -> Command {
-    if cmd_id == 16 {
-        let mode = if f.has(22) {
-            InitMode::Lib
-        } else if f.has(23) {
-            InitMode::Workspace
-        } else {
-            InitMode::App
-        };
-        Command::Init {
+    match cmd_id {
+        16 => Command::Init {
             name: pos.next(),
-            mode,
+            mode: if f.has(22) {
+                InitMode::Lib
+            } else if f.has(23) {
+                InitMode::Workspace
+            } else {
+                InitMode::App
+            },
             force: f.has(24),
             json,
-        }
-    } else {
-        Command::StdList {
+        },
+        17 => Command::StdList {
             filter: pos.next(),
-            plates_dir: f.plates_dir.clone(),
+            plates_dir: f.plates_dir,
             json,
-        }
+        },
+        _ => Command::Test {
+            target: pos.next().map(PathBuf::from),
+            filter: f.filter,
+            plates_dir: f.plates_dir,
+            z3,
+            seed: f.seed.unwrap_or(DEFAULT_VERIFY_SEED),
+            json,
+        },
     }
 }
 

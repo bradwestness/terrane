@@ -1,0 +1,44 @@
+; Native Terrane test suite for `std/core` (running with `Only: alloc` test harness).
+(module std/core/tests/core_suite
+  (fn schedule_from_text
+    (params (ref src bytes))
+    (eff alloc)
+    (ret buf)
+    (body
+      (let ks (alloc 4))
+      (let vs (alloc 4))
+      (let_mut pos 0)
+      (let_mut idx 0)
+      (while
+        (inv (and (ge pos 0) (le pos (len src)) (ge idx 0) (le idx 4)))
+        (decreases (sub 4 idx))
+        (lt idx 4)
+        (set pos (call std/core/parse::skip_ws src pos))
+        (let k (call std/core/parse::parse_i64_at src pos 0))
+        (store ks idx k)
+        (store vs idx idx)
+        (let end (call std/core/parse::parse_i64_end src pos))
+        (if (ge end 0) (then (set pos end)))
+        (set idx (add idx 1)))
+      (ret (call std/alloc/heap::heap_drain_order ks vs))))
+
+  (fn test_sort_and_binary_search
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let arr (alloc 6))
+      (store arr 0 40)
+      (store arr 1 -5)
+      (store arr 2 50)
+      (store arr 3 20)
+      (store arr 4 20)
+      (store arr 5 30)
+      (do (call std/core/sort::sort_i64 arr))
+      (if (not (call std/core/sort::is_sorted arr)) (then (ret false)))
+      (if (ne (load arr 0) -5) (then (ret false)))
+      (if (ne (load arr 5) 50) (then (ret false)))
+      (if (ne (call std/core/sort::lower_bound arr 20) 1) (then (ret false)))
+      (if (ne (call std/core/sort::binary_search arr 30) 3) (then (ret false)))
+      (if (ne (call std/core/sort::binary_search arr 99) -1) (then (ret false)))
+      (ret true))))

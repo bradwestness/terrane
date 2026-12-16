@@ -4,7 +4,7 @@
 //! tool lookup, and MCP result envelope serialization execute inside Terrane's self-hosted
 //! `plates/cli/.trn/bootstrap/cli.wasm` (`cli/mcp/proto`).
 
-use crate::cli::cli_bridge::{McpRouteAction, mcp_route_line_wasm, mcp_wrap_tool_result_wasm};
+use crate::cli::mcp_bridge::{McpRouteAction, mcp_route_line_wasm, mcp_wrap_tool_result_wasm};
 use anyhow::Result;
 use serde_json::Value;
 use std::io::{self, BufRead, Write};

@@ -1,0 +1,8 @@
+; Negative test: Plate linker rejects calling non-exported private helper.
+(module std/tests/reject_private_helper
+  (fn call_private_helper
+    (params (val b i64))
+    (eff)
+    (ret i64)
+    (body
+      (ret (call std/core/parse::hex_nibble b)))))

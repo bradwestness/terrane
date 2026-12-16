@@ -1,0 +1,48 @@
+; Native Terrane integration suite for `std/async` concurrency & sync primitives.
+(module std/async/tests/concurrency_suite
+  (fn test_sync_primitives_composition
+    (params)
+    (eff alloc async)
+    (ret bool)
+    (body
+      (let_mut w (call std/async/watch::watch_new 10))
+      (let_mut rx (call std/async/watch::watch_subscribe w))
+      (let _w1 (call std/async/watch::watch_send w 25))
+      (if (ne (call std/async/watch::watch_borrow w rx) 25) (then (ret false)))
+
+      (let_mut os (call std/async/oneshot::oneshot_new))
+      (let _os1 (call std/async/oneshot::oneshot_send os 77))
+      (if (ne (call std/async/oneshot::oneshot_try_recv_or os -1) 77) (then (ret false)))
+
+      (let_mut oc (call std/async/once::once_new))
+      (let _oc1 (call std/async/once::once_set oc 55))
+      (let _oc2 (call std/async/once::once_set oc 99))
+      (if (ne (call std/async/once::once_get_or oc -1) 55) (then (ret false)))
+
+      (let_mut rb (call std/async/ring_buf::ring_new 4))
+      (let _rb1 (call std/async/ring_buf::ring_try_push rb 11))
+      (let _rb2 (call std/async/ring_buf::ring_try_push rb 22))
+      (if (ne (call std/async/ring_buf::ring_try_pop_or rb -1) 11) (then (ret false)))
+
+      (let_mut sem (call std/async/semaphore::sem_new 3))
+      (if (not (call std/async/semaphore::sem_try_acquire sem 2)) (then (ret false)))
+      (if (call std/async/semaphore::sem_try_acquire sem 2) (then (ret false)))
+      (let _rel (call std/async/semaphore::sem_release sem 2))
+
+      (let_mut mtx (call std/async/mutex::mutex_new 40))
+      (if (call std/async/mutex::mutex_try_lock mtx 1)
+        (then
+          (let v (call std/async/mutex::mutex_get_locked mtx 1))
+          (do (call std/async/mutex::mutex_set_locked mtx 1 (add v 2)))
+          (let _u (call std/async/mutex::mutex_unlock mtx 1))))
+      (let_mut rw (call std/async/mutex::rwlock_new 9))
+      (if (call std/async/mutex::rwlock_try_write rw 5)
+        (then
+          (do (call std/async/mutex::rwlock_write_val rw 5 200))
+          (let _wu (call std/async/mutex::rwlock_write_unlock rw 5))))
+      (if (call std/async/mutex::rwlock_try_read rw)
+        (then
+          (let out (call std/async/mutex::rwlock_read_val rw))
+          (let _ru (call std/async/mutex::rwlock_read_unlock rw))
+          (ret (eq out 200))))
+      (ret false))))

@@ -451,25 +451,4 @@
       (let used (get b count))
       (let out (alloc_bytes used))
       (copy_bytes out 0 (get b data) 0 used)
-      (ret out)))
-
-  ; Serializes a sample order JSON object using `JsonBuilder`.
-  (fn json_order_demo
-    (params (val order_id i64) (ref status bytes) (val paid bool))
-    (eff alloc)
-    (req (le (len status) 128))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (let b (call json_new 64))
-      (do (call json_begin_object b))
-      (do (call json_field_i64 b "id" order_id))
-      (do (call json_field_str b "status" status))
-      (do (call json_field_bool b "paid" paid))
-      (do (call json_key b "tags"))
-      (do (call json_begin_array b))
-      (do (call json_str b "v1"))
-      (do (call json_i64 b 200))
-      (do (call json_end_array b))
-      (do (call json_end_object b))
-      (ret (call json_finish b)))))
+      (ret out))))
