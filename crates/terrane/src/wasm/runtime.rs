@@ -9,6 +9,8 @@ use crate::wasm::fs_rt::FsHostState;
 pub use crate::wasm::host_config::{RunConfig, RunResult, RuntimeError};
 use crate::wasm::http_rt::HttpHostState;
 use crate::wasm::net_rt::NetHostState;
+use crate::wasm::smt_rt::SmtHostState;
+use crate::wasm::wasm_exec_rt::WasmExecHostState;
 use wasmtime::{Config, Engine, Val};
 
 pub(crate) struct VirtualHost {
@@ -25,6 +27,8 @@ pub(crate) struct VirtualHost {
     pub(crate) http_state: HttpHostState,
     pub(crate) db_state: DbHostState,
     pub(crate) net_state: NetHostState,
+    pub(crate) smt_state: SmtHostState,
+    pub(crate) wasm_exec_state: WasmExecHostState,
 }
 
 impl VirtualHost {
@@ -48,6 +52,8 @@ impl VirtualHost {
             http_state: HttpHostState::new(cfg),
             db_state: DbHostState::new(cfg),
             net_state: NetHostState::new(cfg),
+            smt_state: SmtHostState::new(cfg),
+            wasm_exec_state: WasmExecHostState::new(cfg),
         }
     }
 

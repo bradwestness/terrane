@@ -3,8 +3,8 @@
 Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Self-Hosted `cli.wasm` Verify & Bootstrap Orchestrator (`(host smt.solve)` + `(host wasm.exec)`):**
-   - Expose minimal `(host smt.solve)` and `(host wasm.exec)` capabilities so `plates/cli/` drives `terrane verify`, `terrane build`, and `terrane bootstrap` directly inside `cli.wasm`, shrinking the Stage-0 Rust host kernel (`crates/terrane/`) down to a minimal Wasmtime + OS/Z3 FFI layer (~1.5–2k lines).
+1. **Self-Hosted `cli.wasm` Verify, Prove & Build Orchestrator (Phase 2B):**
+   - Build `plates/cli/verify/` on top of `(host smt.solve)` + `(host wasm.exec)` + `cli/plate/linker` so `cli.wasm` drives `terrane check`, `terrane prove`, `terrane emit`, `terrane build`, and `terrane verify` end-to-end inside WebAssembly, shrinking Stage-0 Rust orchestration (`verify.rs`, `self_host_cmd.rs`, `executable.rs`) down to a minimal Wasmtime + OS/Z3 FFI layer (~1.5–2k lines).
 2. **OpenAPI 3.1 & JSON Schema export from `.trn.md` HTTP specs (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `std/http` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
 
 ## Next

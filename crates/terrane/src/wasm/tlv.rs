@@ -216,6 +216,10 @@ impl TlvWriter {
         self.0.extend_from_slice(&s.as_bytes()[..len as usize]);
     }
 
+    pub(crate) fn push_raw(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+
     pub(crate) fn push_str_list(&mut self, items: &[&str]) {
         self.push_u32(items.len());
         for s in items {

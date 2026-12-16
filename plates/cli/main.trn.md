@@ -10,6 +10,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `cli/workspace` (allow: `alloc, fs`)
 - `cli/doc` (allow: `alloc, fs`)
 - `cli/plate` (allow: `alloc, fs`)
+- `cli/bootstrap` (allow: `alloc, fs, wasm`)
 
 ## Limits
 - Overflow: checked
@@ -143,12 +144,19 @@ Computes the BLAKE3 module root hash, sorted reverse caller lists, and transitiv
 
 ### `compute_runtime_sandbox_mask(cap_flags: int) -> int`
 
-Derives the Wasmtime runtime capability sandbox mask (`0..=511`) from packed `cap_flags`, or `-1` when unconstrained, via `cli/plate/resolver`.
+Derives the Wasmtime runtime capability sandbox mask (`0..=2047`) from packed `cap_flags`, or `-1` when unconstrained, via `cli/plate/resolver`.
 
-- Returns `result == -1 or (0 <= result <= 511)`
+- Returns `result == -1 or (0 <= result <= 2047)`
 
 ### `discover_executable_plates() -> bytes`
 
 Discovers all executable Plates under the mounted plates root in sorted lexicographic order via `cli/plate/resolver`.
 
 - Returns `len(result) >= 5`
+
+### `run_bootstrap(check_only: bool, bootstrap_cli: bool, has_r0: bool, out_label: bytes) -> bytes`
+
+Runs the complete 3-stage, 2-tier fixed-point compiler bootstrapper (`terrane bootstrap [--check]`) over mounted `compiler/`, `seed/`, `out/`, and optional `r0/` directories via `cli/bootstrap/driver`.
+
+- Given `len(out_label) <= 2048`
+- Returns `len(result) >= 1`

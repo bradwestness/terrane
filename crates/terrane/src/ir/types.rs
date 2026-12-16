@@ -188,6 +188,10 @@ pub enum Effect {
     Db,
     /// Virtualized capability-confined TCP/UDP socket networking (`net.connect`, `net.send`, `net.recv`, `net.close`).
     Net,
+    /// Capability-confined Z3 SMT solver host (`smt.solve`).
+    Smt,
+    /// Capability-confined nested Wasmtime execution host (`wasm.exec`).
+    Wasm,
 }
 
 impl fmt::Display for Effect {
@@ -202,6 +206,8 @@ impl fmt::Display for Effect {
             Self::Http => "http",
             Self::Db => "db",
             Self::Net => "net",
+            Self::Smt => "smt",
+            Self::Wasm => "wasm",
         };
         f.write_str(s)
     }

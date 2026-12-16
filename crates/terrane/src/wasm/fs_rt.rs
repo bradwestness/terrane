@@ -77,10 +77,10 @@ impl FsHostState {
 
     fn exists(&self, clean: &str) -> bool {
         if !self.host_mounts.is_empty() || self.host_root.is_some() {
-            return self
-                .resolve_host_target(clean)
-                .and_then(|(root, rel)| resolve_confined_host_path(root, rel, false))
-                .is_some_and(|p| p.is_file());
+            if let Some((root, rel)) = self.resolve_host_target(clean) {
+                return resolve_confined_host_path(root, rel, false).is_some_and(|p| p.is_file());
+            }
+            return self.files.contains_key(clean);
         }
         self.files.contains_key(clean)
     }
@@ -88,19 +88,19 @@ impl FsHostState {
     fn read_bytes(&mut self, clean: &str) -> Vec<u8> {
         self.reads += 1;
         if !self.host_mounts.is_empty() || self.host_root.is_some() {
-            let Some((root, rel)) = self.resolve_host_target(clean) else {
-                return Vec::new();
-            };
-            let Some(path) = resolve_confined_host_path(root, rel, false) else {
-                return Vec::new();
-            };
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                return Vec::new();
-            };
-            if !meta.file_type().is_file() || meta.len() > self.max_file_bytes as u64 {
-                return Vec::new();
+            if let Some((root, rel)) = self.resolve_host_target(clean) {
+                let Some(path) = resolve_confined_host_path(root, rel, false) else {
+                    return Vec::new();
+                };
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    return Vec::new();
+                };
+                if !meta.file_type().is_file() || meta.len() > self.max_file_bytes as u64 {
+                    return Vec::new();
+                }
+                return fs::read(&path).unwrap_or_default();
             }
-            return fs::read(&path).unwrap_or_default();
+            return self.files.get(clean).cloned().unwrap_or_default();
         }
         self.files.get(clean).cloned().unwrap_or_default()
     }

@@ -3,11 +3,12 @@
 Self-hosted executable CLI and JSON-RPC 2.0 MCP protocol Plate for `terrane`, bundling
 `cli/argv` (argument/flag parser, validator & TLV command router), `cli/mcp` (JSON-RPC 2.0
 framing, 8-tool MCP catalog & response envelope engine), `cli/workspace` (path & summary
-formatters), `cli/doc` (self-hosted Rustdoc-style HTML/CSS API documentation generator), and
-`cli/plate` (self-hosted Plate resolver, policy ceiling enforcer, and BLAKE3 Merkle engine).
+formatters), `cli/doc` (self-hosted Rustdoc-style HTML/CSS API documentation generator),
+`cli/plate` (self-hosted Plate resolver, policy ceiling enforcer, and BLAKE3 Merkle engine),
+and `cli/bootstrap` (self-hosted 3-stage fixed-point compiler bootstrapper).
 
 ## Permissions
-- Only: `console, fs`
+- Only: `console, fs, smt, wasm`
 
 ## Includes
 - `cli/argv`
@@ -15,11 +16,12 @@ formatters), `cli/doc` (self-hosted Rustdoc-style HTML/CSS API documentation gen
 - `cli/workspace`
 - `cli/doc`
 - `cli/plate`
+- `cli/bootstrap`
 
 ## Entrypoint
 - `main`
 
 ## Limits
-- Wasm size: <= 256 KB
-- Memory: <= 4 MB
-- Fuel: <= 5,000,000
+- Wasm size: <= 320 KB
+- Memory: <= 32 MB
+- Fuel: <= 50,000,000

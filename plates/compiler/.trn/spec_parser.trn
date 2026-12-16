@@ -109,7 +109,7 @@
   (const CAP_HTTP i64 64)
   (const CAP_DB i64 128)
   (const CAP_NET i64 256)
-  (const ALL_CORE_CAPS i64 511)
+  (const ALL_CORE_CAPS i64 2047)
 
   ; ASCII constants
   (const CH_TAB i64 9)
@@ -590,6 +590,8 @@
       (if (call slice_eq_ci src a b "http") (then (ret CAP_HTTP)))
       (if (or (call slice_eq_ci src a b "db") (call slice_eq_ci src a b "database")) (then (ret CAP_DB)))
       (if (or (call slice_eq_ci src a b "net") (or (call slice_eq_ci src a b "network") (call slice_eq_ci src a b "sockets"))) (then (ret CAP_NET)))
+      (if (call slice_eq_ci src a b "smt") (then (ret 512)))
+      (if (call slice_eq_ci src a b "wasm") (then (ret 1024)))
       (ret -1)))
 
   ; Parses comma-separated capability list in `src[s..e]` into a 16-bit mask, or `-1` on error.

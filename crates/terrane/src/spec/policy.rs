@@ -22,6 +22,8 @@ pub(crate) fn effects_to_mask(effs: &BTreeSet<Effect>) -> u16 {
             Effect::Http => 64,
             Effect::Db => 128,
             Effect::Net => 256,
+            Effect::Smt => 512,
+            Effect::Wasm => 1024,
         };
     }
     mask
@@ -57,6 +59,12 @@ pub(crate) fn mask_to_effects(mask: u16) -> BTreeSet<Effect> {
     }
     if (mask & 256) != 0 {
         out.insert(Effect::Net);
+    }
+    if (mask & 512) != 0 {
+        out.insert(Effect::Smt);
+    }
+    if (mask & 1024) != 0 {
+        out.insert(Effect::Wasm);
     }
     out
 }

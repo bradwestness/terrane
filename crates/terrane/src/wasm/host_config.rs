@@ -209,14 +209,51 @@ pub struct RunConfig {
     #[serde(default = "default_max_payload_bytes")]
     pub net_max_frame_bytes: usize,
     /// Optional 16-bit capability allowlist enforced at Wasmtime instantiation time
-    /// (`1=alloc, 2=io, 4=clock, 8=rng, 16=async, 32=fs, 64=http, 128=db, 256=net`).
+    /// (`1=alloc, 2=io, 4=clock, 8=rng, 16=async, 32=fs, 64=http, 128=db, 256=net, 512=smt, 1024=wasm`).
     /// When `Some(mask)`, host imports outside `mask` are never registered and instantiation fails.
     #[serde(default)]
     pub allowed_effects_mask: Option<u16>,
+    /// Z3 binary name or path used by `(host smt.solve ...)` (`Effect::Smt`).
+    #[serde(default = "default_smt_z3_binary")]
+    pub smt_z3_binary: String,
+    /// When `true`, `(host smt.solve ...)` uses Terrane's BLAKE3 `Proved` verdict cache.
+    #[serde(default = "default_true")]
+    pub smt_use_cache: bool,
+    /// Per-query Z3 timeout in milliseconds for `(host smt.solve ...)`.
+    #[serde(default = "default_smt_timeout_ms")]
+    pub smt_timeout_ms: u32,
+    /// DST fault injection: when `true`, `(host smt.solve ...)` fails deterministically without spawning Z3.
+    #[serde(default)]
+    pub smt_offline: bool,
+    /// Current nested `(host wasm.exec ...)` recursion depth (internal guardrail; capped at 4).
+    #[serde(default)]
+    pub wasm_exec_depth: u8,
+    /// Maximum instruction fuel granted to any child module launched by `(host wasm.exec ...)`.
+    #[serde(default = "default_wasm_exec_max_fuel")]
+    pub wasm_exec_max_fuel: u64,
+    /// DST fault injection: when `true`, `(host wasm.exec ...)` fails deterministically.
+    #[serde(default)]
+    pub wasm_exec_offline: bool,
 }
 
 const fn default_max_payload_bytes() -> usize {
     1_048_576
+}
+
+fn default_smt_z3_binary() -> String {
+    "z3".to_owned()
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+const fn default_smt_timeout_ms() -> u32 {
+    5_000
+}
+
+const fn default_wasm_exec_max_fuel() -> u64 {
+    2_000_000_000
 }
 
 impl Default for RunConfig {
@@ -247,6 +284,13 @@ impl Default for RunConfig {
             net_offline: false,
             net_max_frame_bytes: default_max_payload_bytes(),
             allowed_effects_mask: None,
+            smt_z3_binary: default_smt_z3_binary(),
+            smt_use_cache: true,
+            smt_timeout_ms: default_smt_timeout_ms(),
+            smt_offline: false,
+            wasm_exec_depth: 0,
+            wasm_exec_max_fuel: default_wasm_exec_max_fuel(),
+            wasm_exec_offline: false,
         }
     }
 }

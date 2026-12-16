@@ -34,15 +34,15 @@
 ;     out[6 + d * 3 + 2] = detail
 (module compiler/ir_checker
   (const OUT_WORDS i64 198)
-  (const ST_WORDS i64 23344)
+  (const ST_WORDS i64 24880)
   (const MAX_FNS i64 1024)
   (const PARAMS_BASE i64 8496)
   (const MAX_PARAMS i64 4096)
   (const CONSTS_BASE i64 16688)
-  (const MAX_CONSTS i64 512)
-  (const ENV_BASE i64 18224)
-  (const ENV_MODE_BASE i64 18227)
-  (const ENV_MV_BASE i64 18228)
+  (const MAX_CONSTS i64 1024)
+  (const ENV_BASE i64 19760)
+  (const ENV_MODE_BASE i64 19763)
+  (const ENV_MV_BASE i64 19764)
   (const MAX_ENV i64 1024)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
@@ -165,7 +165,7 @@
   (fn effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 256)))
+    (ens (and (ge result 0) (le result 1024)))
     (ret i64)
     (body
       (if (and (eq length 2) (eq h 92357207)) (then (ret 1)))
@@ -177,12 +177,14 @@
       (if (and (eq length 4) (eq h 1584939882349)) (then (ret 64)))
       (if (and (eq length 2) (eq h 92356539)) (then (ret 128)))
       (if (and (eq length 3) (eq h 12098878728)) (then (ret 256)))
+      (if (and (eq length 3) (eq h 12098965581)) (then (ret 512)))
+      (if (and (eq length 4) (eq h 1584973277521)) (then (ret 1024)))
       (ret 0)))
 
   (fn host_op_effect_bit
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result 0) (le result 256)))
+    (ens (and (ge result 0) (le result 1024)))
     (ret i64)
     (body
       (if (and (eq length 12) (eq h 5215548067070484)) (then (ret 1)))
@@ -219,6 +221,8 @@
       (if (and (eq length 8) (eq h 6494109454372098)) (then (ret 256)))
       (if (and (eq length 8) (eq h 6494109452122584)) (then (ret 256)))
       (if (and (eq length 9) (eq h 4051603880848718)) (then (ret 256)))
+      (if (and (eq length 9) (eq h 1646363437469722)) (then (ret 512)))
+      (if (and (eq length 9) (eq h 7353409677200226)) (then (ret 1024)))
       (ret 0)))
 
   ; Maps a host op to its return type ID (2=i64, 4=bool, 5=unit, 7=bytes).
@@ -255,6 +259,8 @@
       (if (and (eq length 8) (eq h 6494109454372098)) (then (ret 4)))
       (if (and (eq length 8) (eq h 6494109452122584)) (then (ret 7)))
       (if (and (eq length 9) (eq h 4051603880848718)) (then (ret 5)))
+      (if (and (eq length 9) (eq h 1646363437469722)) (then (ret 7)))
+      (if (and (eq length 9) (eq h 7353409677200226)) (then (ret 7)))
       (ret 0)))
 
   (fn is_struct_type_name

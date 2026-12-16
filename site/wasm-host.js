@@ -686,6 +686,36 @@ export function createVirtualHost(opts = {}) {
           sockets[idx].closed = true;
         }
       },
+      "smt.solve"(_reqHandle) {
+        if (!attachedMemory || !attachedHeap) {
+          throw new Error(
+            "smt.solve requires exported memory and __terrane_heap_ptr",
+          );
+        }
+        const msg = new TextEncoder().encode(
+          "smt.solve is unavailable in the browser sandbox",
+        );
+        const out = new Uint8Array(5 + msg.length);
+        out[0] = 1;
+        new DataView(out.buffer).setUint32(1, msg.length, true);
+        out.set(msg, 5);
+        return writeInputBuf(attachedMemory, attachedHeap, out, out.length);
+      },
+      "wasm.exec"(_wasmHandle, _reqHandle) {
+        if (!attachedMemory || !attachedHeap) {
+          throw new Error(
+            "wasm.exec requires exported memory and __terrane_heap_ptr",
+          );
+        }
+        const msg = new TextEncoder().encode(
+          "wasm.exec is unavailable in the browser sandbox",
+        );
+        const out = new Uint8Array(5 + msg.length);
+        out[0] = 1;
+        new DataView(out.buffer).setUint32(1, msg.length, true);
+        out.set(msg, 5);
+        return writeInputBuf(attachedMemory, attachedHeap, out, out.length);
+      },
     },
   };
 

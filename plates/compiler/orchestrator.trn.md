@@ -24,7 +24,7 @@ End-to-end verification, WIT export, algebraic property evaluation, and compilat
 
 ### `map_checker_eff_mask(checker_mask: int) -> int`
 
-Translates an `ir_checker` effect bitmask (`io|clock|rng|alloc|async|fs|http|db|net`) into the canonical `spec_parser` / `plate_linker` 16-bit layout (`alloc|io|clock|rng|async|fs|http|db|net`).
+Translates an `ir_checker` effect bitmask (`io|clock|rng|alloc|async|fs|http|db|net|smt|wasm`) into the canonical `spec_parser` / `plate_linker` 16-bit layout (`alloc|io|clock|rng|async|fs|http|db|net|smt|wasm`).
 
 - Given `0 <= checker_mask <= 65535`
 - Returns `0 <= result <= 65535`
@@ -46,8 +46,11 @@ Translates an `ir_checker` effect bitmask (`io|clock|rng|alloc|async|fs|http|db|
 | 31 | 31 |
 | 63 | 63 |
 | 511 | 511 |
+| 512 | 512 |
+| 1024 | 1024 |
+| 2047 | 2047 |
 
-#### Fuzz (32 runs, `m`: int(0..=511))
+#### Fuzz (32 runs, `m`: int(0..=2047))
 - `map_checker_eff_mask(m) == (m / 8) % 2 + (m % 2) * 2 + ((m / 2) % 2) * 4 + ((m / 4) % 2) * 8 + (m / 16) * 16`
 
 ### `verify_exports(spec_src: bytes, spec_buf: buf, mod_src: bytes, ast: buf) -> buf`

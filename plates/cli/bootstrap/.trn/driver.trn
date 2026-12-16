@@ -1,0 +1,995 @@
+; Self-hosted 3-stage, 2-tier fixed-point compiler bootstrap orchestrator (`terrane bootstrap [--check]`).
+(module cli/bootstrap/driver
+  (const PASS_COUNT i64 11)
+  (const CORE_PASS_COUNT i64 5)
+
+  ; `wasm.exec` TLV protocol constants
+  (const PROTO_V1 i64 1)
+  (const ARG_BYTES i64 1)
+  (const ARG_I64_BUF i64 2)
+  (const OUT_BYTES i64 1)
+  (const OUT_I64_BUF i64 2)
+  (const FLAG_VALIDATE_WASM i64 1)
+  (const MASK_ALLOC_ONLY i64 1)
+
+  ; `spec_parser` record constants
+  (const SPEC_HDR_WORDS i64 16)
+  (const SPEC_REC_WORDS i64 6)
+  (const REC_EXPORT i64 1)
+  (const REC_DEP i64 4)
+
+  ; Returns canonical stem for compiler pass `idx` (`0..=10`), or empty bytes.
+  (fn pass_name
+    (params (val idx i64))
+    (eff)
+    (ens (le (len result) 16))
+    (ret bytes)
+    (body
+      (if (eq idx 0) (then (ret "sexpr_lexer"))
+        (elif (eq idx 1) (ret "sexpr_parser"))
+        (elif (eq idx 2) (ret "ir_checker"))
+        (elif (eq idx 3) (ret "smt_vcgen"))
+        (elif (eq idx 4) (ret "wasm_emit"))
+        (elif (eq idx 5) (ret "spec_parser"))
+        (elif (eq idx 6) (ret "plate_linker"))
+        (elif (eq idx 7) (ret "orchestrator"))
+        (elif (eq idx 8) (ret "doc_emit"))
+        (elif (eq idx 9) (ret "spec_values"))
+        (elif (eq idx 10) (ret "spec_verify"))
+        (else (ret "")))))
+
+  ; --- Low-level StrBuf & binary codec helpers ---
+
+  (fn sb_u8
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val b i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (lt (get sb count) 16777216)
+        (then (let _ok (call std/alloc/str_buf::str_buf_push_u8 sb (band b 255)))))))
+
+  (fn sb_u32
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u8 sb (band v 255)))
+      (do (call sb_u8 sb (band (shr_u v 8) 255)))
+      (do (call sb_u8 sb (band (shr_u v 16) 255)))
+      (do (call sb_u8 sb (band (shr_u v 24) 255)))))
+
+  (fn sb_i64
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u32 sb v))
+      (do (call sb_u32 sb (shr_u v 32)))))
+
+  (fn sb_bytes
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let n (len src))
+      (if (and (gt n 0) (le n 8388608) (le (get sb count) 16777216))
+        (then (let _ok (call std/alloc/str_buf::str_buf_push_bytes sb src))))))
+
+  (fn sb_slice
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (and (ge s 0) (gt n 0) (le n 8388608) (le s (len src)) (le n (sub (len src) s)) (le (get sb count) 16777216))
+        (then
+          (let tmp (alloc_bytes n))
+          (copy_bytes tmp 0 src s n)
+          (let _ok (call std/alloc/str_buf::str_buf_push_bytes sb tmp))))))
+
+  (fn sb_u32_bytes
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u32 sb (len src)))
+      (do (call sb_bytes sb src))))
+
+  (fn sb_uleb
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v_in i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let_mut v (select (ge v_in 0) v_in 0))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g 10) (ge v 0) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub 10 g))
+        (lt g 10)
+        (let low (band v 127))
+        (set v (shr_u v 7))
+        (if (gt v 0)
+          (then (do (call sb_u8 sb (bor low 128))))
+          (else
+            (do (call sb_u8 sb low))
+            (break)))
+        (set g (add g 1)))))
+
+  (fn sb_dec
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val n_in i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (eq n_in 0)
+        (then
+          (do (call sb_u8 sb 48))
+          (ret unit)))
+      (let_mut n n_in)
+      (if (lt n 0)
+        (then
+          (do (call sb_u8 sb 45))
+          (if (eq n -9223372036854775808)
+            (then
+              (do (call sb_bytes sb "9223372036854775808"))
+              (ret unit)))
+          (set n (neg n))))
+      (let digs (alloc_bytes 24))
+      (let_mut dc 0)
+      (while
+        (inv (and (ge n 0) (ge dc 0) (le dc 24)))
+        (decreases (sub 24 dc))
+        (and (gt n 0) (lt dc 24))
+        (store_u8 digs dc (add 48 (rem n 10)))
+        (set n (div n 10))
+        (set dc (add dc 1)))
+      (let_mut k (sub dc 1))
+      (while
+        (inv (and (ge k -1) (lt k dc) (le dc 24) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (add k 1))
+        (ge k 0)
+        (do (call sb_u8 sb (load_u8 digs k)))
+        (set k (sub k 1)))))
+
+  (fn read_i64_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 8) (gt off (sub n 8)))
+        (then (ret 0)))
+      (let lo (call std/core/cursor::read_u32_le src off))
+      (let hi (call std/core/cursor::read_u32_le src (add off 4)))
+      (if (or (lt lo 0) (lt hi 0))
+        (then (ret 0)))
+      (ret (bor lo (shl hi 32)))))
+
+  (fn slice_bytes
+    (params (ref src bytes) (val off i64) (val length i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt off 0) (le length 0) (gt off (len src)) (gt length (sub (len src) off)) (gt length 8388608))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes length))
+      (copy_bytes out 0 src off length)
+      (ret out)))
+
+  (fn ok_wrap
+    (params (ref payload bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len payload))
+      (if (gt n 8388608)
+        (then
+          (let e (alloc_bytes 1))
+          (store_u8 e 0 1)
+          (ret e)))
+      (let out (alloc_bytes (add 1 n)))
+      (store_u8 out 0 0)
+      (if (gt n 0) (then (copy_bytes out 1 payload 0 n)))
+      (ret out)))
+
+  (fn err_wrap
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (select (le (len msg) 4096) (len msg) 4096))
+      (let out (alloc_bytes (add 1 n)))
+      (store_u8 out 0 1)
+      (if (gt n 0) (then (copy_bytes out 1 msg 0 n)))
+      (ret out)))
+
+  (fn err_msg3
+    (params (ref a bytes) (ref b bytes) (ref c bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 256))
+      (do (call sb_u8 sb 1))
+      (do (call sb_bytes sb a))
+      (do (call sb_bytes sb b))
+      (do (call sb_bytes sb c))
+      (let out (call std/alloc/str_buf::str_buf_finish sb))
+      (if (lt (len out) 1) (then (ret (call err_wrap "bootstrap error"))))
+      (ret out)))
+
+  (fn bytes_eq
+    (params (ref a bytes) (ref b bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let na (len a))
+      (if (ne na (len b)) (then (ret false)))
+      (ret (call std/core/cursor::slices_eq a 0 na b 0 na))))
+
+  (fn path_join2
+    (params (ref a bytes) (ref b bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (do (call sb_bytes sb a))
+      (do (call sb_bytes sb b))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn path_join3
+    (params (ref a bytes) (ref b bytes) (ref c bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (do (call sb_bytes sb a))
+      (do (call sb_bytes sb b))
+      (do (call sb_bytes sb c))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; --- Packed blob pool helpers (stores N variable-length byte blobs in one StrBuf + meta buf) ---
+
+  (fn pool_put
+    (params (mut pool Dep_std_alloc_str_buf__StrBuf) (mut meta buf) (val idx i64) (ref item bytes))
+    (eff alloc)
+    (req (and (ge idx 0) (lt idx PASS_COUNT) (ge (len meta) (mul PASS_COUNT 2))
+              (ge (get pool count) 0) (le (get pool count) (len (get pool data)))))
+    (ens (and (ge (get pool count) 0) (le (get pool count) (len (get pool data)))))
+    (ret unit)
+    (body
+      (let off (get pool count))
+      (do (call sb_bytes pool item))
+      (let written (sub (get pool count) off))
+      (store meta (mul idx 2) off)
+      (store meta (add (mul idx 2) 1) written)))
+
+  (fn pool_get
+    (params (ref pool Dep_std_alloc_str_buf__StrBuf) (ref meta buf) (val idx i64))
+    (eff alloc)
+    (req (and (ge idx 0) (lt idx PASS_COUNT) (ge (len meta) (mul PASS_COUNT 2))))
+    (ret bytes)
+    (body
+      (let off (load meta (mul idx 2)))
+      (let length (load meta (add (mul idx 2) 1)))
+      (ret (call slice_bytes (get pool data) off length))))
+
+  ; --- Zero-copy `(host wasm.exec ...)` direct-alloc request builders ---
+
+  (fn write_u32_at
+    (params (mut dst bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 4) (len dst))))
+    (ret unit)
+    (body
+      (store_u8 dst off (band v 255))
+      (store_u8 dst (add off 1) (band (shr_u v 8) 255))
+      (store_u8 dst (add off 2) (band (shr_u v 16) 255))
+      (store_u8 dst (add off 3) (band (shr_u v 24) 255))))
+
+  (fn write_i64_at
+    (params (mut dst bytes) (val off i64) (val v i64))
+    (eff)
+    (req (and (ge off 0) (le (add off 8) (len dst))))
+    (ret unit)
+    (body
+      (do (call write_u32_at dst off v))
+      (do (call write_u32_at dst (add off 4) (shr_u v 32)))))
+
+  (fn write_req_hdr
+    (params (mut dst bytes) (ref fn_name bytes) (val out_kind i64) (val flags i64) (val argc i64))
+    (eff)
+    (req (and (le (len fn_name) 64) (ge (len dst) (add 27 (len fn_name)))))
+    (ens (eq result (add 27 (len fn_name))))
+    (ret i64)
+    (body
+      (let flen (len fn_name))
+      (store_u8 dst 0 PROTO_V1)
+      (do (call write_u32_at dst 1 flen))
+      (if (gt flen 0) (then (copy_bytes dst 5 fn_name 0 flen)))
+      (let p (add 5 flen))
+      (store_u8 dst p out_kind)
+      (store_u8 dst (add p 1) flags)
+      (do (call write_i64_at dst (add p 2) 0))
+      (do (call write_i64_at dst (add p 10) MASK_ALLOC_ONLY))
+      (do (call write_u32_at dst (add p 18) argc))
+      (ret (add 27 flen))))
+
+  (fn build_req_1bytes
+    (params (ref fn_name bytes) (val out_kind i64) (val flags i64) (ref a0 bytes))
+    (eff alloc)
+    (req (and (le (len fn_name) 64) (le (len a0) 8388608)))
+    (ret bytes)
+    (body
+      (let flen (len fn_name))
+      (let n0 (len a0))
+      (let total (add (add 27 flen) (add 5 n0)))
+      (let out (alloc_bytes total))
+      (let p (call write_req_hdr out fn_name out_kind flags 1))
+      (store_u8 out p ARG_BYTES)
+      (do (call write_u32_at out (add p 1) n0))
+      (if (gt n0 0) (then (copy_bytes out (add p 5) a0 0 n0)))
+      (ret out)))
+
+  (fn build_req_2bytes
+    (params (ref fn_name bytes) (val out_kind i64) (val flags i64) (ref a0 bytes) (ref a1 bytes))
+    (eff alloc)
+    (req (and (le (len fn_name) 64) (le (len a0) 8388608) (le (len a1) 8388608)))
+    (ret bytes)
+    (body
+      (let flen (len fn_name))
+      (let n0 (len a0))
+      (let n1 (len a1))
+      (let total (add (add 27 flen) (add (add 5 n0) (add 5 n1))))
+      (let out (alloc_bytes total))
+      (let p (call write_req_hdr out fn_name out_kind flags 2))
+      (store_u8 out p ARG_BYTES)
+      (do (call write_u32_at out (add p 1) n0))
+      (if (gt n0 0) (then (copy_bytes out (add p 5) a0 0 n0)))
+      (let p2 (add p (add 5 n0)))
+      (store_u8 out p2 ARG_BYTES)
+      (do (call write_u32_at out (add p2 1) n1))
+      (if (gt n1 0) (then (copy_bytes out (add p2 5) a1 0 n1)))
+      (ret out)))
+
+  (fn build_req_1i64buf_slice
+    (params (ref fn_name bytes) (val out_kind i64) (val flags i64) (ref buf_src bytes) (val off i64) (val blen i64))
+    (eff alloc)
+    (req (and (le (len fn_name) 64) (ge off 0) (ge blen 0) (le blen 16777216) (le off (len buf_src)) (le blen (sub (len buf_src) off))))
+    (ret bytes)
+    (body
+      (let flen (len fn_name))
+      (let words (div blen 8))
+      (let wbytes (mul words 8))
+      (let total (add (add 27 flen) (add 5 wbytes)))
+      (let out (alloc_bytes total))
+      (let p (call write_req_hdr out fn_name out_kind flags 1))
+      (store_u8 out p ARG_I64_BUF)
+      (do (call write_u32_at out (add p 1) words))
+      (if (gt wbytes 0) (then (copy_bytes out (add p 5) buf_src off wbytes)))
+      (ret out)))
+
+  (fn build_req_bytes_i64buf_slice
+    (params (ref fn_name bytes) (val out_kind i64) (val flags i64) (ref a0 bytes) (ref buf_src bytes) (val off i64) (val blen i64))
+    (eff alloc)
+    (req (and (le (len fn_name) 64) (le (len a0) 8388608) (ge off 0) (ge blen 0) (le blen 16777216) (le off (len buf_src)) (le blen (sub (len buf_src) off))))
+    (ret bytes)
+    (body
+      (let flen (len fn_name))
+      (let n0 (len a0))
+      (let words (div blen 8))
+      (let wbytes (mul words 8))
+      (let total (add (add 27 flen) (add (add 5 n0) (add 5 wbytes))))
+      (let out (alloc_bytes total))
+      (let p (call write_req_hdr out fn_name out_kind flags 2))
+      (store_u8 out p ARG_BYTES)
+      (do (call write_u32_at out (add p 1) n0))
+      (if (gt n0 0) (then (copy_bytes out (add p 5) a0 0 n0)))
+      (let p2 (add p (add 5 n0)))
+      (store_u8 out p2 ARG_I64_BUF)
+      (do (call write_u32_at out (add p2 1) words))
+      (if (gt wbytes 0) (then (copy_bytes out (add p2 5) buf_src off wbytes)))
+      (ret out)))
+
+  ; Validates raw `(host wasm.exec ...)` response in-place:
+  ; returns `resp` directly when status == 0 (payload at `[25 .. 25+olen]`), or `[1][err_msg]`.
+  (fn exec_wasm_raw
+    (params (ref wasm_bytes bytes) (ref req_tlv bytes))
+    (eff alloc wasm)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let resp (host wasm.exec wasm_bytes req_tlv))
+      (let rlen (len resp))
+      (if (lt rlen 1)
+        (then (ret (call err_wrap "wasm.exec returned empty response"))))
+      (if (ne (load_u8 resp 0) 0)
+        (then
+          (if (lt rlen 5)
+            (then (ret (call err_wrap "wasm.exec failed"))))
+          (let elen (call std/core/cursor::read_u32_le resp 1))
+          (if (or (lt elen 0) (gt elen (sub rlen 5)))
+            (then (ret (call err_wrap "wasm.exec failed"))))
+          (let msg (call slice_bytes resp 5 elen))
+          (ret (call err_wrap msg))))
+      (if (lt rlen 25)
+        (then (ret (call err_wrap "wasm.exec returned truncated response"))))
+      (let olen (call std/core/cursor::read_u32_le resp 21))
+      (if (or (lt olen 0) (gt olen (sub rlen 25)) (gt olen 16777216))
+        (then (ret (call err_wrap "wasm.exec output length out of bounds"))))
+      (ret resp)))
+
+  ; --- Compiler pipeline invocations via `(host wasm.exec ...)` ---
+
+  ; Returns raw `parse_tokens` `wasm.exec` response (`resp[0] == 0`, AST bytes at `resp[25 .. 25+olen]`) or `[1][err]`.
+  (fn lex_and_parse_raw
+    (params (ref lex_wasm bytes) (ref parse_wasm bytes) (ref src bytes))
+    (eff alloc wasm)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (gt (len src) 8388608)
+        (then (ret (call err_wrap "source exceeds 8 MB limit"))))
+      (let lreq (call build_req_1bytes "tokenize" OUT_I64_BUF 0 src))
+      (let lresp (call exec_wasm_raw lex_wasm lreq))
+      (if (ne (load_u8 lresp 0) 0) (then (ret lresp)))
+      (let tlen (call std/core/cursor::read_u32_le lresp 21))
+      (if (or (lt tlen 8) (gt tlen 16777216) (gt tlen (sub (len lresp) 25)))
+        (then (ret (call err_wrap "self-hosted lexer returned empty token buffer"))))
+
+      (let preq (call build_req_1i64buf_slice "parse_tokens" OUT_I64_BUF 0 lresp 25 tlen))
+      (let presp (call exec_wasm_raw parse_wasm preq))
+      (if (ne (load_u8 presp 0) 0) (then (ret presp)))
+      (let alen (call std/core/cursor::read_u32_le presp 21))
+      (if (or (lt alen 32) (gt alen 16777216) (gt alen (sub (len presp) 25)))
+        (then (ret (call err_wrap "self-hosted parser returned truncated AST"))))
+      (if (ne (call read_i64_le presp 25) 0)
+        (then (ret (call err_wrap "self-hosted parser reported syntax error"))))
+      (ret presp)))
+
+  ; Lexes & parses `src` once, runs `ir_checker::check_module`, then runs `wasm_emit::emit_module`.
+  ; Returns `[0][wasm_bytes]` on success or `[1][err_msg]` on failure.
+  (fn check_and_emit_pass
+    (params (ref lex_wasm bytes) (ref parse_wasm bytes) (ref chk_wasm bytes) (ref emit_wasm bytes) (ref src bytes) (ref chk_label bytes) (ref emit_label bytes) (ref name bytes))
+    (eff alloc wasm)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (gt (len src) 8388608)
+        (then (ret (call err_msg3 chk_label " source too large for '" name))))
+      (let presp (call lex_and_parse_raw lex_wasm parse_wasm src))
+      (if (ne (load_u8 presp 0) 0)
+        (then
+          (let emsg (call slice_bytes presp 1 (sub (len presp) 1)))
+          (let sb (call std/alloc/str_buf::str_buf_new 256))
+          (do (call sb_u8 sb 1))
+          (do (call sb_bytes sb chk_label))
+          (do (call sb_bytes sb " frontend failed for '"))
+          (do (call sb_bytes sb name))
+          (do (call sb_bytes sb "': "))
+          (do (call sb_bytes sb emsg))
+          (let out (call std/alloc/str_buf::str_buf_finish sb))
+          (if (lt (len out) 1) (then (ret (call err_wrap "frontend failed"))))
+          (ret out)))
+      (let alen (call std/core/cursor::read_u32_le presp 21))
+      (if (or (lt alen 32) (gt alen 16777216) (gt alen (sub (len presp) 25)))
+        (then (ret (call err_msg3 chk_label " parser truncated AST for '" name))))
+
+      (let creq (call build_req_bytes_i64buf_slice "check_module" OUT_I64_BUF 0 src presp 25 alen))
+      (let cresp (call exec_wasm_raw chk_wasm creq))
+      (if (ne (load_u8 cresp 0) 0) (then (ret cresp)))
+      (let clen (call std/core/cursor::read_u32_le cresp 21))
+      (if (or (lt clen 48) (gt clen (sub (len cresp) 25)))
+        (then (ret (call err_msg3 chk_label " checker truncated output for '" name))))
+      (let status (call read_i64_le cresp 25))
+      (let diag_cnt (call read_i64_le cresp 41))
+      (let hole_cnt (call read_i64_le cresp 49))
+      (if (or (ne status 0) (ne diag_cnt 0) (ne hole_cnt 0))
+        (then
+          (let sb (call std/alloc/str_buf::str_buf_new 256))
+          (do (call sb_u8 sb 1))
+          (do (call sb_bytes sb chk_label))
+          (do (call sb_bytes sb " checker rejected compiler pass '"))
+          (do (call sb_bytes sb name))
+          (do (call sb_bytes sb "' ("))
+          (do (call sb_dec sb diag_cnt))
+          (do (call sb_bytes sb " diagnostic(s))"))
+          (let out (call std/alloc/str_buf::str_buf_finish sb))
+          (if (lt (len out) 1) (then (ret (call err_wrap "checker rejected pass"))))
+          (ret out)))
+
+      (let ereq (call build_req_bytes_i64buf_slice "emit_module" OUT_BYTES FLAG_VALIDATE_WASM src presp 25 alen))
+      (let eresp (call exec_wasm_raw emit_wasm ereq))
+      (if (ne (load_u8 eresp 0) 0)
+        (then
+          (let emsg (call slice_bytes eresp 1 (sub (len eresp) 1)))
+          (let sb (call std/alloc/str_buf::str_buf_new 256))
+          (do (call sb_u8 sb 1))
+          (do (call sb_bytes sb emit_label))
+          (do (call sb_bytes sb " failed for '"))
+          (do (call sb_bytes sb name))
+          (do (call sb_bytes sb "': "))
+          (do (call sb_bytes sb emsg))
+          (let out (call std/alloc/str_buf::str_buf_finish sb))
+          (if (lt (len out) 1) (then (ret (call err_wrap "emit failed"))))
+          (ret out)))
+      (let wlen (call std/core/cursor::read_u32_le eresp 21))
+      (if (or (le wlen 0) (gt wlen (sub (len eresp) 25)))
+        (then (ret (call err_msg3 emit_label " emitted empty wasm for '" name))))
+      (ret (call ok_wrap (call slice_bytes eresp 25 wlen)))))
+
+  (fn emit_pass_src
+    (params (ref lex_wasm bytes) (ref parse_wasm bytes) (ref emit_wasm bytes) (ref src bytes) (ref stage_label bytes) (ref name bytes))
+    (eff alloc wasm)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (gt (len src) 8388608)
+        (then (ret (call err_msg3 stage_label " source too large for '" name))))
+      (let presp (call lex_and_parse_raw lex_wasm parse_wasm src))
+      (if (ne (load_u8 presp 0) 0)
+        (then
+          (let emsg (call slice_bytes presp 1 (sub (len presp) 1)))
+          (let sb (call std/alloc/str_buf::str_buf_new 256))
+          (do (call sb_u8 sb 1))
+          (do (call sb_bytes sb stage_label))
+          (do (call sb_bytes sb " failed for '"))
+          (do (call sb_bytes sb name))
+          (do (call sb_bytes sb "': "))
+          (do (call sb_bytes sb emsg))
+          (let out (call std/alloc/str_buf::str_buf_finish sb))
+          (if (lt (len out) 1) (then (ret (call err_wrap "emit failed"))))
+          (ret out)))
+      (let alen (call std/core/cursor::read_u32_le presp 21))
+      (if (or (lt alen 32) (gt alen 16777216) (gt alen (sub (len presp) 25)))
+        (then (ret (call err_msg3 stage_label " parser truncated AST for '" name))))
+
+      (let ereq (call build_req_bytes_i64buf_slice "emit_module" OUT_BYTES FLAG_VALIDATE_WASM src presp 25 alen))
+      (let eresp (call exec_wasm_raw emit_wasm ereq))
+      (if (ne (load_u8 eresp 0) 0)
+        (then
+          (let emsg (call slice_bytes eresp 1 (sub (len eresp) 1)))
+          (let sb (call std/alloc/str_buf::str_buf_new 256))
+          (do (call sb_u8 sb 1))
+          (do (call sb_bytes sb stage_label))
+          (do (call sb_bytes sb " failed for '"))
+          (do (call sb_bytes sb name))
+          (do (call sb_bytes sb "': "))
+          (do (call sb_bytes sb emsg))
+          (let out (call std/alloc/str_buf::str_buf_finish sb))
+          (if (lt (len out) 1) (then (ret (call err_wrap "emit failed"))))
+          (ret out)))
+      (let wlen (call std/core/cursor::read_u32_le eresp 21))
+      (if (or (le wlen 0) (gt wlen (sub (len eresp) 25)))
+        (then (ret (call err_msg3 stage_label " emitted empty wasm for '" name))))
+      (ret (call ok_wrap (call slice_bytes eresp 25 wlen)))))
+
+  (fn parse_spec_raw_wasm
+    (params (ref spec_parser_wasm bytes) (ref spec_src bytes))
+    (eff alloc wasm)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (gt (len spec_src) 8388608)
+        (then (ret (call err_wrap "spec exceeds 8 MB limit"))))
+      (let req (call build_req_1bytes "parse_spec_md" OUT_I64_BUF 0 spec_src))
+      (let resp (call exec_wasm_raw spec_parser_wasm req))
+      (if (ne (load_u8 resp 0) 0) (then (ret resp)))
+      (let rlen (call std/core/cursor::read_u32_le resp 21))
+      (if (or (lt rlen (mul SPEC_HDR_WORDS 8)) (gt rlen (sub (len resp) 25)))
+        (then (ret (call err_wrap "spec_parser.wasm returned truncated buffer"))))
+      (if (ne (call read_i64_le resp 25) 0)
+        (then (ret (call err_wrap "spec_parser.wasm rejected specification"))))
+      (ret (call ok_wrap (call slice_bytes resp 25 rlen)))))
+
+  ; Links `src` against any `## Dependencies` declared in `spec_src`/`spec_raw` via `cli/plate/linker::link_module`.
+  (fn link_with_spec_deps
+    (params (ref src bytes) (ref spec_src bytes) (ref spec_raw bytes))
+    (eff alloc fs)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let rec_cnt (call read_i64_le spec_raw 64))
+      (let safe_recs (select (and (ge rec_cnt 0) (le rec_cnt 4096)) rec_cnt 0))
+      (let max_words (div (len spec_raw) 8))
+
+      ; Count REC_DEP records first
+      (let_mut dep_cnt 0)
+      (let_mut r 0)
+      (while
+        (inv (and (ge r 0) (le r safe_recs) (ge dep_cnt 0) (le dep_cnt r)))
+        (decreases (sub safe_recs r))
+        (lt r safe_recs)
+        (let base_w (add SPEC_HDR_WORDS (mul r SPEC_REC_WORDS)))
+        (if (le (add base_w SPEC_REC_WORDS) max_words)
+          (then
+            (if (eq (call read_i64_le spec_raw (mul base_w 8)) REC_DEP)
+              (then (set dep_cnt (add dep_cnt 1))))))
+        (set r (add r 1)))
+
+      (if (eq dep_cnt 0) (then (ret (call ok_wrap src))))
+
+      (let req (call std/alloc/str_buf::str_buf_new 4096))
+      (do (call sb_u32 req 1))
+      (do (call sb_u32_bytes req src))
+      (do (call sb_u32 req dep_cnt))
+      (set r 0)
+      (while
+        (inv (and (ge r 0) (le r safe_recs) (ge (get req count) 0) (le (get req count) (len (get req data)))))
+        (decreases (sub safe_recs r))
+        (lt r safe_recs)
+        (let base_w (add SPEC_HDR_WORDS (mul r SPEC_REC_WORDS)))
+        (if (le (add base_w SPEC_REC_WORDS) max_words)
+          (then
+            (if (eq (call read_i64_le spec_raw (mul base_w 8)) REC_DEP)
+              (then
+                (let ps (call read_i64_le spec_raw (mul (add base_w 1) 8)))
+                (let pe (call read_i64_le spec_raw (mul (add base_w 2) 8)))
+                (let hs (call read_i64_le spec_raw (mul (add base_w 3) 8)))
+                (let he (call read_i64_le spec_raw (mul (add base_w 4) 8)))
+                (let allow (call read_i64_le spec_raw (mul (add base_w 5) 8)))
+                (let slen (len spec_src))
+                (let_mut plen 0)
+                (if (and (ge ps 0) (ge pe ps) (le pe slen))
+                  (then (set plen (sub pe ps))))
+                (let_mut hlen 0)
+                (if (and (ge hs 0) (ge he hs) (le he slen))
+                  (then (set hlen (sub he hs))))
+                (let pname (call slice_bytes spec_src ps plen))
+                (let hpin (call slice_bytes spec_src hs hlen))
+                (do (call sb_u32_bytes req pname))
+                (do (call sb_u32_bytes req hpin))
+                (do (call sb_i64 req allow))))))
+        (set r (add r 1)))
+
+      (let req_bytes (call std/alloc/str_buf::str_buf_finish req))
+      (if (gt (len req_bytes) 4194304)
+        (then (ret (call err_wrap "dependency link request exceeds 4 MB"))))
+      (let lres (call cli/plate/linker::link_module req_bytes))
+      (let llen (len lres))
+      (if (lt llen 5)
+        (then (ret (call err_wrap "cli/plate/linker returned truncated response"))))
+      (if (ne (load_u8 lres 0) 0)
+        (then
+          (if (ge llen 9)
+            (then
+              (let elen (call std/core/cursor::read_u32_le lres 5))
+              (if (and (ge elen 0) (le elen (sub llen 9)))
+                (then (ret (call err_wrap (call slice_bytes lres 9 elen)))))))
+          (ret (call err_wrap "dependency linking failed"))))
+      (let linked_len (call std/core/cursor::read_u32_le lres 1))
+      (if (or (lt linked_len 0) (gt linked_len (sub llen 5)))
+        (then (ret (call err_wrap "cli/plate/linker returned truncated source"))))
+      (ret (call ok_wrap (call slice_bytes lres 5 linked_len)))))
+
+  ; Filters Wasm function exports to `REC_EXPORT` entries in `spec_src`/`spec_raw` via `plate_linker.wasm`.
+  (fn filter_exports_with_spec
+    (params (ref pl_wasm bytes) (ref wasm_bytes bytes) (ref spec_src bytes) (ref spec_raw bytes))
+    (eff alloc wasm)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let rec_cnt (call read_i64_le spec_raw 64))
+      (let safe_recs (select (and (ge rec_cnt 0) (le rec_cnt 4096)) rec_cnt 0))
+      (let max_words (div (len spec_raw) 8))
+      (let allow_sb (call std/alloc/str_buf::str_buf_new 512))
+      (let_mut r 0)
+      (while
+        (inv (and (ge r 0) (le r safe_recs) (ge (get allow_sb count) 0) (le (get allow_sb count) (len (get allow_sb data)))))
+        (decreases (sub safe_recs r))
+        (lt r safe_recs)
+        (let base_w (add SPEC_HDR_WORDS (mul r SPEC_REC_WORDS)))
+        (if (le (add base_w SPEC_REC_WORDS) max_words)
+          (then
+            (if (eq (call read_i64_le spec_raw (mul base_w 8)) REC_EXPORT)
+              (then
+                (let fs (call read_i64_le spec_raw (mul (add base_w 1) 8)))
+                (let fe (call read_i64_le spec_raw (mul (add base_w 2) 8)))
+                (if (and (ge fs 0) (gt fe fs) (le fe (len spec_src)))
+                  (then
+                    (let flen (sub fe fs))
+                    (do (call sb_uleb allow_sb flen))
+                    (do (call sb_slice allow_sb spec_src fs flen))))))))
+        (set r (add r 1)))
+
+      (let allow_buf (call std/alloc/str_buf::str_buf_finish allow_sb))
+      (if (or (gt (len wasm_bytes) 8388608) (gt (len allow_buf) 8388608))
+        (then (ret (call err_wrap "filter_wasm_exports input exceeds 8 MB"))))
+      (let freq (call build_req_2bytes "filter_wasm_exports" OUT_BYTES FLAG_VALIDATE_WASM wasm_bytes allow_buf))
+      (let fresp (call exec_wasm_raw pl_wasm freq))
+      (if (ne (load_u8 fresp 0) 0) (then (ret fresp)))
+      (let flen (call std/core/cursor::read_u32_le fresp 21))
+      (if (or (le flen 0) (gt flen (sub (len fresp) 25)))
+        (then (ret (call err_wrap "filter_wasm_exports returned empty output"))))
+      (ret (call ok_wrap (call slice_bytes fresp 25 flen)))))
+
+  ; Self-compiles `plates/cli` using freshly verified Stage-3 compiler passes (`stage2[0..11]`).
+  ; Returns `[0][u32le cli_wasm_len]` on success or `[1][err_msg]` on failure.
+  (fn bootstrap_cli_plate
+    (params (ref stage2_pool Dep_std_alloc_str_buf__StrBuf) (ref stage2_meta buf) (val check_only bool))
+    (eff alloc fs wasm)
+    (req (ge (len stage2_meta) (mul PASS_COUNT 2)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (not (call std/fs/file::exists "r0/cli/_plate.trn.md"))
+        (then
+          (let z (alloc_bytes 5))
+          (store_u8 z 0 0)
+          (ret z)))
+      (let s2_lex (call pool_get stage2_pool stage2_meta 0))
+      (let s2_parse (call pool_get stage2_pool stage2_meta 1))
+      (let s2_chk (call pool_get stage2_pool stage2_meta 2))
+      (let s2_emit (call pool_get stage2_pool stage2_meta 4))
+      (let s2_spec (call pool_get stage2_pool stage2_meta 5))
+      (let s2_pl (call pool_get stage2_pool stage2_meta 6))
+
+      (let plate_md (call std/fs/file::read_bytes "r0/cli/_plate.trn.md"))
+      (let plate_res (call parse_spec_raw_wasm s2_spec plate_md))
+      (if (ne (load_u8 plate_res 0) 0)
+        (then (ret (call err_wrap "failed to parse plates/cli/_plate.trn.md"))))
+      (let plate_raw (call slice_bytes plate_res 1 (sub (len plate_res) 1)))
+      (let max_wasm (call read_i64_le plate_raw 40))
+
+      (let main_md (call std/fs/file::read_bytes "r0/cli/main.trn.md"))
+      (let main_spec_res (call parse_spec_raw_wasm s2_spec main_md))
+      (if (ne (load_u8 main_spec_res 0) 0)
+        (then (ret (call err_wrap "failed to parse plates/cli/main.trn.md"))))
+      (let main_spec_raw (call slice_bytes main_spec_res 1 (sub (len main_spec_res) 1)))
+
+      (let main_trn (call std/fs/file::read_bytes "r0/cli/.trn/main.trn"))
+      (if (eq (len main_trn) 0)
+        (then (ret (call err_wrap "failed to read plates/cli/.trn/main.trn"))))
+
+      (let link_res (call link_with_spec_deps main_trn main_md main_spec_raw))
+      (if (ne (load_u8 link_res 0) 0)
+        (then (ret link_res)))
+      (let linked_cli (call slice_bytes link_res 1 (sub (len link_res) 1)))
+
+      (let emit_res (call check_and_emit_pass s2_lex s2_parse s2_chk s2_emit linked_cli "stage-3" "stage-3" "plates/cli"))
+      (if (ne (load_u8 emit_res 0) 0) (then (ret emit_res)))
+      (let raw_cli (call slice_bytes emit_res 1 (sub (len emit_res) 1)))
+
+      (let filt_res (call filter_exports_with_spec s2_pl raw_cli main_md main_spec_raw))
+      (if (ne (load_u8 filt_res 0) 0) (then (ret filt_res)))
+      (let cli_wasm (call slice_bytes filt_res 1 (sub (len filt_res) 1)))
+      (let cli_len (len cli_wasm))
+
+      (if (and (ge max_wasm 0) (gt cli_len max_wasm))
+        (then
+          (let sb (call std/alloc/str_buf::str_buf_new 160))
+          (do (call sb_u8 sb 1))
+          (do (call sb_bytes sb "compiled plates/cli Wasm size ("))
+          (do (call sb_dec sb cli_len))
+          (do (call sb_bytes sb " B) exceeds Plate limit ("))
+          (do (call sb_dec sb max_wasm))
+          (do (call sb_bytes sb " B)"))
+          (let out (call std/alloc/str_buf::str_buf_finish sb))
+          (if (lt (len out) 1) (then (ret (call err_wrap "cli.wasm exceeds size limit"))))
+          (ret out)))
+
+      (if check_only
+        (then
+          (let seed_cli (call std/fs/file::read_bytes "seed/cli.wasm"))
+          (if (not (call bytes_eq cli_wasm seed_cli))
+            (then
+              (let sb (call std/alloc/str_buf::str_buf_new 256))
+              (do (call sb_u8 sb 1))
+              (do (call sb_bytes sb "bootstrap seed drift on 'plates/cli/.trn/bootstrap/cli.wasm': embedded="))
+              (do (call sb_dec sb (len seed_cli)))
+              (do (call sb_bytes sb "B vs fresh="))
+              (do (call sb_dec sb cli_len))
+              (do (call sb_bytes sb "B (run `terrane bootstrap`)"))
+              (let out (call std/alloc/str_buf::str_buf_finish sb))
+              (if (lt (len out) 1) (then (ret (call err_wrap "bootstrap seed drift on cli.wasm"))))
+              (ret out))))
+        (else
+          (let wrote (call std/fs/file::write_bytes "r0/cli/.trn/bootstrap/cli.wasm" cli_wasm))
+          (if (not wrote)
+            (then (ret (call err_wrap "failed to write 'plates/cli/.trn/bootstrap/cli.wasm'"))))))
+
+      (let ok_sb (call std/alloc/str_buf::str_buf_new 8))
+      (do (call sb_u8 ok_sb 0))
+      (do (call sb_u32 ok_sb cli_len))
+      (let ok_out (call std/alloc/str_buf::str_buf_finish ok_sb))
+      (if (lt (len ok_out) 5) (then (ret (call err_wrap "cli bootstrap result error"))))
+      (ret ok_out)))
+
+  ; Full 3-stage, 2-tier fixed-point bootstrapper.
+  ; Returns `[0][summary_line]` on success or `[1][error_message]` on failure.
+  (fn run_bootstrap
+    (params (val check_only bool) (val bootstrap_cli bool) (val has_r0 bool) (ref out_label bytes))
+    (eff alloc fs wasm)
+    (req (le (len out_label) 2048))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      ; 0. Load embedded core seeds + spec_parser seed for loading sources
+      (let seed_lex (call std/fs/file::read_bytes "seed/sexpr_lexer.wasm"))
+      (let seed_parse (call std/fs/file::read_bytes "seed/sexpr_parser.wasm"))
+      (let seed_chk (call std/fs/file::read_bytes "seed/ir_checker.wasm"))
+      (let seed_emit (call std/fs/file::read_bytes "seed/wasm_emit.wasm"))
+      (let seed_spec (call std/fs/file::read_bytes "seed/spec_parser.wasm"))
+
+      ; 1. Load & link all 11 compiler pass sources
+      (let src_pool (call std/alloc/str_buf::str_buf_new 65536))
+      (let src_meta (alloc (mul PASS_COUNT 2)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i PASS_COUNT)
+                  (ge (get src_pool count) 0) (le (get src_pool count) (len (get src_pool data)))))
+        (decreases (sub PASS_COUNT i))
+        (lt i PASS_COUNT)
+        (let name (call pass_name i))
+        (let src_path (call path_join3 "compiler/" name ".trn"))
+        (if (not (call std/fs/file::exists src_path))
+          (then (ret (call err_msg3 "failed to load compiler pass '" src_path "'"))))
+        (let raw_src (call std/fs/file::read_bytes src_path))
+        (let_mut eff_src raw_src)
+        (if has_r0
+          (then
+            (let spec_path (call path_join3 "r0/compiler/" name ".trn.md"))
+            (if (call std/fs/file::exists spec_path)
+              (then
+                (let sp_src (call std/fs/file::read_bytes spec_path))
+                (let sp_res (call parse_spec_raw_wasm seed_spec sp_src))
+                (if (ne (load_u8 sp_res 0) 0) (then (ret sp_res)))
+                (let sp_raw (call slice_bytes sp_res 1 (sub (len sp_res) 1)))
+                (let lnk_res (call link_with_spec_deps raw_src sp_src sp_raw))
+                (if (ne (load_u8 lnk_res 0) 0) (then (ret lnk_res)))
+                (set eff_src (call slice_bytes lnk_res 1 (sub (len lnk_res) 1)))))))
+        (do (call pool_put src_pool src_meta i eff_src))
+        (set i (add i 1)))
+
+      ; 2. Round 1 (core passes 0..5): compile with embedded seeds -> stage1_core
+      (let s1_pool (call std/alloc/str_buf::str_buf_new 65536))
+      (let s1_meta (alloc (mul PASS_COUNT 2)))
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i CORE_PASS_COUNT)
+                  (ge (get s1_pool count) 0) (le (get s1_pool count) (len (get s1_pool data)))))
+        (decreases (sub CORE_PASS_COUNT i))
+        (lt i CORE_PASS_COUNT)
+        (let name (call pass_name i))
+        (let src (call pool_get src_pool src_meta i))
+        (let em (call check_and_emit_pass seed_lex seed_parse seed_chk seed_emit src "bootstrap" "round-1 self-compile" name))
+        (if (ne (load_u8 em 0) 0) (then (ret em)))
+        (let wb (call slice_bytes em 1 (sub (len em) 1)))
+        (do (call pool_put s1_pool s1_meta i wb))
+        (set i (add i 1)))
+
+      ; 3. Round 2 (all 11 passes): check & compile with Stage-1 core compiler -> stage2
+      (let s1_lex (call pool_get s1_pool s1_meta 0))
+      (let s1_parse (call pool_get s1_pool s1_meta 1))
+      (let s1_chk (call pool_get s1_pool s1_meta 2))
+      (let s1_emit (call pool_get s1_pool s1_meta 4))
+
+      (let s2_pool (call std/alloc/str_buf::str_buf_new 65536))
+      (let s2_meta (alloc (mul PASS_COUNT 2)))
+      (let_mut total_bytes 0)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i PASS_COUNT) (ge total_bytes 0) (le total_bytes (mul i 8388608))
+                  (ge (get s2_pool count) 0) (le (get s2_pool count) (len (get s2_pool data)))))
+        (decreases (sub PASS_COUNT i))
+        (lt i PASS_COUNT)
+        (let name (call pass_name i))
+        (let src (call pool_get src_pool src_meta i))
+        (let em (call check_and_emit_pass s1_lex s1_parse s1_chk s1_emit src "stage-1" "round-2 self-compile" name))
+        (if (ne (load_u8 em 0) 0) (then (ret em)))
+        (let wb (call slice_bytes em 1 (sub (len em) 1)))
+        (let wlen (len wb))
+        (if (le wlen 8388608) (then (set total_bytes (add total_bytes wlen))))
+        (do (call pool_put s2_pool s2_meta i wb))
+        (set i (add i 1)))
+
+      ; 4. Round 3 (all 11 passes): compile with Stage-2 compiler -> verify bit-exact Stage 2 == Stage 3!
+      (let s2_lex (call pool_get s2_pool s2_meta 0))
+      (let s2_parse (call pool_get s2_pool s2_meta 1))
+      (let s2_emit (call pool_get s2_pool s2_meta 4))
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i PASS_COUNT)))
+        (decreases (sub PASS_COUNT i))
+        (lt i PASS_COUNT)
+        (let name (call pass_name i))
+        (let src (call pool_get src_pool src_meta i))
+        (let s2_wb (call pool_get s2_pool s2_meta i))
+        (let em3 (call emit_pass_src s2_lex s2_parse s2_emit src "round-3 fixed-point compile" name))
+        (if (ne (load_u8 em3 0) 0) (then (ret em3)))
+        (let s3_wb (call slice_bytes em3 1 (sub (len em3) 1)))
+        (if (not (call bytes_eq s3_wb s2_wb))
+          (then
+            (let sb (call std/alloc/str_buf::str_buf_new 192))
+            (do (call sb_u8 sb 1))
+            (do (call sb_bytes sb "fixed-point mismatch on '"))
+            (do (call sb_bytes sb name))
+            (do (call sb_bytes sb "': stage2="))
+            (do (call sb_dec sb (len s2_wb)))
+            (do (call sb_bytes sb "B vs stage3="))
+            (do (call sb_dec sb (len s3_wb)))
+            (do (call sb_bytes sb "B"))
+            (let out (call std/alloc/str_buf::str_buf_finish sb))
+            (if (lt (len out) 1) (then (ret (call err_wrap "fixed-point mismatch"))))
+            (ret out)))
+        (if check_only
+          (then
+            (let spath (call path_join3 "seed/" name ".wasm"))
+            (let emb (call std/fs/file::read_bytes spath))
+            (if (not (call bytes_eq s3_wb emb))
+              (then
+                (let sb (call std/alloc/str_buf::str_buf_new 256))
+                (do (call sb_u8 sb 1))
+                (do (call sb_bytes sb "bootstrap seed drift on '"))
+                (do (call sb_bytes sb name))
+                (do (call sb_bytes sb ".wasm': embedded="))
+                (do (call sb_dec sb (len emb)))
+                (do (call sb_bytes sb "B vs fresh="))
+                (do (call sb_dec sb (len s3_wb)))
+                (do (call sb_bytes sb "B (run `terrane bootstrap`)"))
+                (let out (call std/alloc/str_buf::str_buf_finish sb))
+                (if (lt (len out) 1) (then (ret (call err_wrap "bootstrap seed drift"))))
+                (ret out)))))
+        (set i (add i 1)))
+
+      ; 5. Write Stage-3 verified seeds to `out/<name>.wasm` when not in `--check` mode
+      (if (not check_only)
+        (then
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i PASS_COUNT)))
+            (decreases (sub PASS_COUNT i))
+            (lt i PASS_COUNT)
+            (let name (call pass_name i))
+            (let s2_wb (call pool_get s2_pool s2_meta i))
+            (let opath (call path_join3 "out/" name ".wasm"))
+            (if (not (call std/fs/file::write_bytes opath s2_wb))
+              (then (ret (call err_msg3 "failed to write '" opath "'"))))
+            (set i (add i 1)))))
+
+      ; 6. 1-step `plates/cli` bootstrap using freshly verified Stage-3 seeds
+      (let_mut cli_bytes_total 0)
+      (if (and bootstrap_cli has_r0)
+        (then
+          (let cres (call bootstrap_cli_plate s2_pool s2_meta check_only))
+          (if (ne (load_u8 cres 0) 0) (then (ret cres)))
+          (if (ge (len cres) 5)
+            (then (set cli_bytes_total (call std/core/cursor::read_u32_le cres 1))))))
+
+      ; 7. Format final status summary line
+      (let sum (call std/alloc/str_buf::str_buf_new 256))
+      (do (call sb_u8 sum 0))
+      (if check_only
+        (then
+          (do (call sb_bytes sum "bootstrap check ok: all 11 passes match embedded seeds bit-for-bit ("))
+          (do (call sb_dec sum total_bytes))
+          (do (call sb_bytes sum " bytes total; cli.wasm="))
+          (do (call sb_dec sum cli_bytes_total))
+          (do (call sb_bytes sum "B)")))
+        (else
+          (do (call sb_bytes sum "bootstrap ok: wrote 11 fixed-point verified passes to "))
+          (do (call sb_bytes sum out_label))
+          (do (call sb_bytes sum " ("))
+          (do (call sb_dec sum total_bytes))
+          (do (call sb_bytes sum " bytes total; cli.wasm="))
+          (do (call sb_dec sum cli_bytes_total))
+          (do (call sb_bytes sum "B)"))))
+      (let final_out (call std/alloc/str_buf::str_buf_finish sum))
+      (if (lt (len final_out) 1) (then (ret (call err_wrap "bootstrap summary error"))))
+      (ret final_out))))
