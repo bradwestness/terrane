@@ -66,3 +66,9 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"lint\x00conformance/valid\x00--profile\x00core" | "0.1.0" | 0 |
 | b"lint\x00a.md\x00--profile\x00bogus" | "0.1.0" | 2 |
 | b"lint\x00--bogus" | "0.1.0" | 2 |
+| b"build\x00greeter\x00--aot\x00--release" | "0.1.0" | 0 |
+| b"emit\x00a.trn\x00-o\x00a.cwasm\x00--aot\x00--release" | "0.1.0" | 0 |
+| b"run\x00greeter\x00--release\x00--\x00Alice" | "0.1.0" | 0 |
+| b"serve\x00orders_api\x00--release\x00--port\x008080" | "0.1.0" | 0 |
+| b"verify\x00plates\x00--release" | "0.1.0" | 2 |
+| b"test\x00plates\x00--release" | "0.1.0" | 2 |

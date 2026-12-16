@@ -152,8 +152,17 @@ pub struct RunConfig {
     pub start_clock: i64,
     /// Virtual clock tick increment per `clock.now` call.
     pub clock_step: i64,
-    /// Maximum Wasm instruction fuel budget before trapping.
+    /// Maximum Wasm instruction fuel budget before trapping (ignored when `release` is `true`).
     pub fuel_limit: u64,
+    /// When `true`, runs on the speed-optimized release Wasmtime engine (`OptLevel::Speed`,
+    /// per-instruction fuel metering disabled, optional epoch interruption). Always `false` for
+    /// verification, tests, and DST.
+    #[serde(default)]
+    pub release: bool,
+    /// Optional wall-clock runaway timeout in milliseconds enforced via low-overhead Wasmtime
+    /// epoch interruption when `release` is `true` (`None` disables the timeout).
+    #[serde(default)]
+    pub epoch_deadline_ms: Option<u64>,
     /// Pre-populated virtual filesystem files (`path -> bytes`) for `Effect::Fs`.
     #[serde(default)]
     pub fs_files: BTreeMap<String, Vec<u8>>,
@@ -274,6 +283,8 @@ impl Default for RunConfig {
             start_clock: 1_000,
             clock_step: 10,
             fuel_limit: 1_000_000,
+            release: false,
+            epoch_deadline_ms: None,
             fs_files: BTreeMap::new(),
             fs_read_only: false,
             fs_max_file_bytes: default_max_payload_bytes(),

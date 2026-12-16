@@ -4,7 +4,7 @@ Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-a
 
 ## Now
 1. **OpenAPI 3.1 & JSON Schema Export (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `## Routes` + `std/json` HTTP API Plates automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
-2. **Release-Mode Performance (`--release` & Self-Hosted IR Optimizer):** Keep per-instruction fuel metering ON in verify/debug/DST modes (for exact `- Fuel:` budgets), turn fuel OFF in `--release` AOT builds (`OptLevel::Speed` + optional Wasmtime epoch interruption), and add a self-hosted IR optimizer pass (inlining small pure helpers, scalarizing small value structs into Wasm locals so pure functions returning small structs do not require `alloc`, hoisting packed `(ptr << 32) | len` handle base pointers out of loops, and constant folding).
+2. **Self-Hosted IR Optimizer Pass:** Add a self-hosted IR optimization pass (inlining small pure helpers, scalarizing small value structs into Wasm locals so pure functions returning small structs do not require `alloc`, hoisting packed `(ptr << 32) | len` handle base pointers out of loops, and constant folding), tracked directly against `cargo run --release --example bench_release`.
 
 ## Next
 - **Optional LLVM IR / Wasm SIMD128 Backend:** Emit LLVM IR (annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata) or Wasm SIMD128 from Terrane's SSA/ANF IR to match `rustc -O3` auto-vectorization on CPU-bound kernels.

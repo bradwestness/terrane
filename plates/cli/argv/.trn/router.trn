@@ -59,6 +59,7 @@
   (const TAG_HOST i64 26)
   (const TAG_PORT i64 27)
   (const TAG_PROFILE i64 28)
+  (const TAG_RELEASE i64 29)
 
   ; Allowance bitmasks `(1 << cmd_id)`
   (const M_JSON i64 1539310)
@@ -84,8 +85,9 @@
   (const M_TEST_ONLY i64 262144)
   (const M_SERVE_ONLY i64 524288)
   (const M_LINT_ONLY i64 1048576)
+  (const M_RELEASE i64 524400)
 
-  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ modules, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify module(s) against .trn.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify)\n  run [target]           Run an executable Plate or a single .trn export (--fn)\n  build [target]         Build an executable Plate to .wasm or Cranelift AOT (.cwasm)\n  emit <file> -o <out>   Compile a verified module to .wasm or .cwasm\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.md boundary as a .wit world\n  doc [dir] -o <out>     Generate static HTML API documentation from .trn.md specs\n  plate <inspect|verify> Inspect or verify standalone Terrane Plates\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ modules, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify module(s) against .trn.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  run [target]           Run an executable Plate or a single .trn export (--fn, --release)\n  build [target]         Build an executable Plate to .wasm or Cranelift AOT (.cwasm) (--aot, --release)\n  emit <file> -o <out>   Compile a verified module to .wasm or .cwasm (--aot, --release)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.md boundary as a .wit world\n  doc [dir] -o <out>     Generate static HTML API documentation from .trn.md specs\n  plate <inspect|verify> Inspect or verify standalone Terrane Plates\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
 
   ; Copies `src[start..start+length]` into a fresh `bytes` slice.
   (fn slice_copy
@@ -256,6 +258,7 @@
       (let _26 (call std/alloc/str_map::str_map_insert m "--host" (call pack_flag 1 TAG_HOST M_SERVE_ONLY)))
       (let _27 (call std/alloc/str_map::str_map_insert m "--port" (call pack_flag 1 TAG_PORT M_SERVE_ONLY)))
       (let _28 (call std/alloc/str_map::str_map_insert m "--profile" (call pack_flag 1 TAG_PROFILE M_LINT_ONLY)))
+      (let _29 (call std/alloc/str_map::str_map_insert m "--release" (call pack_flag 0 TAG_RELEASE M_RELEASE)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.

@@ -8,6 +8,7 @@ mod bridge;
 mod bridge_mem;
 pub mod chan_rt;
 pub mod db_rt;
+mod engine;
 pub mod fs_rt;
 mod guest_mem;
 mod host_config;
@@ -64,7 +65,7 @@ pub use host_config::{
 };
 pub use http_rt::sanitize_http_url;
 pub use net_rt::sanitize_net_addr;
-pub use runtime::{precompile_aot, run_wasm};
+pub use runtime::{precompile_aot, precompile_aot_release, run_wasm};
 pub use seed_override::with_bootstrap_override;
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
 pub use self_host_check::{

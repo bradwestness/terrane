@@ -32,7 +32,10 @@ When any obligation fails (`sat`), `terrane::smt` queries `(get-value ...)` and 
 
 - **Instruction Fuel Profiling:** Enables `consume_fuel(true)` to enforce deterministic execution budgets and report exact instruction fuel consumed.
 - **Virtualized Capabilities (`SimFs`, `SimHttp`, `SimDb`, `SimChan`, `SimNet`):** All host capabilities (`io`, `clock`, `rng`, `async`, `fs`, `http`, `db`, `net`) run against zero-ambient-authority deterministic virtual runtimes for bit-identical replay and multi-seed chaos testing (`### Simulate`).
-- **Process-wide Compiled Module Cache:** `terrane::wasm` compiles each `.wasm` binary once via Cranelift while isolating every call in a fresh `Store` and `Instance`.
-- **Cranelift AOT (`.cwasm`):** `terrane emit <file> -o out.cwasm --aot` precompiles `.wasm` into native x86_64/ARM64 machine code ahead of time via `Engine::precompile_module`.
+- **Process-wide Compiled Module & Linker Cache:** `terrane::wasm` compiles each `.wasm` binary once via Cranelift and caches capability-masked `Linker` instances while isolating every call in a fresh `Store` and `Instance`.
+- **Cranelift AOT (`.cwasm`) & Release Mode (`--release`):**
+  - `terrane build --aot --release`, `terrane emit --aot --release`, `terrane run --release`, and `terrane serve --release` run on a dedicated release Wasmtime engine (`OptLevel::Speed`, per-instruction fuel metering disabled, and optional low-overhead epoch interruption for HTTP request timeouts).
+  - `terrane verify` and `terrane test` reject `--release` so `- Fuel:` budgets and deterministic instruction profiling can never be bypassed.
+  - Benchmark Terrane Debug vs. Release vs. native `rustc -O` locally with `cargo run --release --example bench_release`.
 
 See [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] for the full mechanical verification architecture.

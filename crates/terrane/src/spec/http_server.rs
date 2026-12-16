@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const DEFAULT_SERVE_FUEL: u64 = 1_000_000;
+const DEFAULT_SERVE_EPOCH_MS: u64 = 5_000;
 
 /// Configuration for [`HttpPlateServer::bind`].
 #[derive(Debug, Clone)]
@@ -50,6 +51,9 @@ pub struct ServePlateConfig {
     pub verify_before_serve: bool,
     /// Path to the `z3` binary (used when `verify_before_serve` is `true`).
     pub z3_binary: String,
+    /// Serve requests on the speed-optimized release Wasmtime engine (fuel OFF,
+    /// Cranelift `OptLevel::Speed`, 5 s per-request epoch deadline).
+    pub release: bool,
 }
 
 impl Default for ServePlateConfig {
@@ -62,6 +66,7 @@ impl Default for ServePlateConfig {
             fs_read_only: false,
             verify_before_serve: false,
             z3_binary: "z3".to_owned(),
+            release: false,
         }
     }
 }
@@ -77,6 +82,7 @@ pub struct HttpPlateServer {
     budget: Budget,
     fs_root: Option<PathBuf>,
     fs_read_only: bool,
+    release: bool,
     db_state: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     listener: TcpListener,
 }
@@ -116,6 +122,7 @@ impl HttpPlateServer {
             budget: plan.budget,
             fs_root: cfg.fs_root.clone(),
             fs_read_only: cfg.fs_read_only,
+            release: cfg.release,
             db_state: Arc::new(Mutex::new(BTreeMap::new())),
             listener,
         })
@@ -184,6 +191,8 @@ impl HttpPlateServer {
         };
         let run_cfg = RunConfig {
             fuel_limit: self.budget.max_fuel.unwrap_or(DEFAULT_SERVE_FUEL),
+            release: self.release,
+            epoch_deadline_ms: self.release.then_some(DEFAULT_SERVE_EPOCH_MS),
             allowed_effects_mask: self.allowed_effects_mask,
             fs_host_root: self.fs_root.clone(),
             fs_read_only: self.fs_read_only,
@@ -201,7 +210,12 @@ impl HttpPlateServer {
             Ok(r) => r,
             Err(e) => {
                 let msg = format!("{e}");
-                let status = if msg.contains("fuel") { 503 } else { 500 };
+                let status =
+                    if msg.contains("fuel") || msg.contains("epoch") || msg.contains("interrupt") {
+                        503
+                    } else {
+                        500
+                    };
                 return json_error_response(status, &msg);
             }
         };

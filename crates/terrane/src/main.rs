@@ -66,21 +66,31 @@ fn dispatch_command(command: Command) -> Result<()> {
             spec,
             out,
             aot,
+            release,
         } => {
             if spec.is_some() {
-                cmd_emit_linked(&file, spec.as_deref(), &out, aot)
+                cmd_emit_linked(&file, spec.as_deref(), &out, aot, release)
             } else {
-                cmd_emit_self_hosted(&file, &out, aot)
+                cmd_emit_self_hosted(&file, &out, aot, release)
             }
         }
         Command::Build {
             target,
             out,
             aot,
+            release,
             verify,
             z3,
             json,
-        } => cmd_build_plate(target.as_deref(), out.as_deref(), aot, verify, z3, json),
+        } => cmd_build_plate(
+            target.as_deref(),
+            out.as_deref(),
+            aot,
+            release,
+            verify,
+            z3,
+            json,
+        ),
         Command::Run {
             target,
             spec,
@@ -92,6 +102,7 @@ fn dispatch_command(command: Command) -> Result<()> {
             plate_args,
             fs_root,
             fs_read_only,
+            release,
         } => dispatch_run(
             target.as_deref(),
             spec.as_deref(),
@@ -103,6 +114,7 @@ fn dispatch_command(command: Command) -> Result<()> {
             json,
             fs_root.as_deref(),
             fs_read_only,
+            release,
         ),
         Command::Verify {
             spec,
@@ -169,6 +181,7 @@ fn dispatch_workspace_command(command: Command) -> Result<()> {
             z3,
             fs_root,
             fs_read_only,
+            release,
         } => cmd_serve(
             target.as_deref(),
             host,
@@ -177,6 +190,7 @@ fn dispatch_workspace_command(command: Command) -> Result<()> {
             z3,
             fs_root.as_deref(),
             fs_read_only,
+            release,
         ),
         Command::Lint {
             paths,
@@ -220,6 +234,7 @@ fn dispatch_run(
     json: bool,
     fs_root: Option<&std::path::Path>,
     fs_read_only: bool,
+    release: bool,
 ) -> Result<()> {
     if let Some(file) = target
         && file.extension().and_then(|e| e.to_str()) == Some("trn")
@@ -231,9 +246,18 @@ fn dispatch_run(
         let parsed_args = parse_i64_args(args)?;
         let fuel_limit = fuel.unwrap_or(1_000_000);
         if spec.is_some() {
-            cmd_run_linked(file, spec, fn_name, &parsed_args, seed, fuel_limit, json)
+            cmd_run_linked(
+                file,
+                spec,
+                fn_name,
+                &parsed_args,
+                seed,
+                fuel_limit,
+                release,
+                json,
+            )
         } else {
-            cmd_run_self_hosted(file, fn_name, &parsed_args, seed, fuel_limit, json)
+            cmd_run_self_hosted(file, fn_name, &parsed_args, seed, fuel_limit, release, json)
         }
     } else {
         cmd_run_plate(
@@ -246,6 +270,7 @@ fn dispatch_run(
             json,
             fs_root,
             fs_read_only,
+            release,
         )
     }
 }
