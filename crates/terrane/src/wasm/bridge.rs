@@ -6,7 +6,7 @@ pub(crate) use crate::wasm::bridge_mem::{
 use crate::wasm::runtime::{RunConfig, RuntimeError, VirtualHost};
 use crate::wasm::sandbox::{build_host_linker_for_mask, verify_module_imports};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
 use wasmtime::{Config, Engine, Linker, Module, Store, Val};
 
@@ -40,6 +40,9 @@ pub struct BytesRunResult {
     pub io_log: Vec<i64>,
     /// Peak bytes bump-allocated in linear memory (including the input buffer).
     pub arena_bytes_used: u32,
+    /// Virtual `SimFs` files present after execution (empty when unused or backed by `host_root`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fs_files: BTreeMap<String, Vec<u8>>,
 }
 
 /// Copies `input_bytes` into the Wasm module's linear-memory arena, invokes `fn_name(bytes_handle, extra_args...)`,
@@ -270,10 +273,11 @@ fn shared_runtime() -> Result<&'static SharedRuntime, RuntimeError> {
         cfg.consume_fuel(true);
         let engine = Engine::new(&cfg).map_err(|e| e.to_string())?;
         let linker = build_host_linker_for_mask(&engine, None).map_err(|e| e.to_string())?;
-        let pinned_keys = crate::wasm::BOOTSTRAP_PASSES
+        let mut pinned_keys: std::collections::HashSet<[u8; 32]> = crate::wasm::BOOTSTRAP_PASSES
             .iter()
             .map(|(_, bytes)| *blake3::hash(bytes).as_bytes())
             .collect();
+        pinned_keys.insert(*blake3::hash(crate::wasm::BOOTSTRAP_CLI_WASM).as_bytes());
         Ok(SharedRuntime {
             engine,
             linker,
@@ -444,5 +448,6 @@ pub(crate) fn run_wasm_with_raw_bufs(
         fuel_consumed: run_cfg.fuel_limit.saturating_sub(fuel_remaining),
         io_log: store.data().io_log.clone(),
         arena_bytes_used,
+        fs_files: store.data().fs_state.files.clone(),
     })
 }

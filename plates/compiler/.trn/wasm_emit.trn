@@ -1359,6 +1359,15 @@
                   (set pos (call write_u8 out pos 16))
                   (set pos (call write_uleb out pos idx))))
               (ret pos)))
+          (if (and (eq hlen 7) (eq hh 5235212399205958))
+            (then
+              (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
+              (let idx (load mod_info 2075))
+              (if (ge idx 0)
+                (then
+                  (set pos (call write_u8 out pos 16))
+                  (set pos (call write_uleb out pos idx))))
+              (ret pos)))
           (if (and (eq hlen 14) (eq hh 2937490396805435) (ge harg 0) (lt harg node_count))
             (then
               (let harg2 (load ast (add 7 (mul harg 4))))
@@ -2520,6 +2529,7 @@
       (let_mut use_fs_read 0)
       (let_mut use_fs_write 0)
       (let_mut use_fs_delete 0)
+      (let_mut use_fs_list 0)
       (let_mut use_http_get 0)
       (let_mut use_http_post 0)
       (let_mut use_http_status 0)
@@ -2580,6 +2590,10 @@
             (if (and (eq length 9) (eq h 3674306156895383))
               (then
                 (set use_fs_delete 1)
+                (set use_mem 1)))
+            (if (and (eq length 7) (eq h 5235212399205958))
+              (then
+                (set use_fs_list 1)
                 (set use_mem 1)))
             (if (and (eq length 8) (eq h 2597561702041113))
               (then
@@ -2793,6 +2807,11 @@
           (store mod_info 2074 imp)
           (set imp (add imp 1)))
         (else (store mod_info 2074 -1)))
+      (if (eq use_fs_list 1)
+        (then
+          (store mod_info 2075 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2075 -1)))
       (store mod_info 6 imp)
       (ret imp)))
 
@@ -3187,6 +3206,7 @@
       (if (ge (load mod_info 2072) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.send" 2 126 126 1 127))))
       (if (ge (load mod_info 2073) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.recv" 1 126 0 1 126))))
       (if (ge (load mod_info 2074) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.close" 1 126 0 0 0))))
+      (if (ge (load mod_info 2075) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "fs.list" 1 126 0 1 126))))
       (ret unit)))
 
   ; Compiles `(src: bytes, ast: buf)` into a complete validated `.wasm` binary (`bytes`).
@@ -3212,7 +3232,7 @@
       (store mod_info 12 0)
       (store mod_info 13 0)
       (let imp_count (call scan_module_caps src ast node_count mod_info))
-      (let data_sec (alloc_bytes 32768))
+      (let data_sec (alloc_bytes 65536))
       (let str_tbl (alloc (add node_count 1)))
       (let data_len (call collect_strings src ast node_count data_sec str_tbl))
 
@@ -3418,12 +3438,12 @@
       (let fn_has_req (alloc (add fn_count 1)))
       (let loc_tbl (alloc LOC_TBL_WORDS))
 
-      ; Section scratch buffers (4 KB type/imp/fn/exp, 64 KB code, 32 KB single fn, dynamic final)
-      (let type_sec (alloc_bytes 4096))
+      ; Section scratch buffers (16 KB type/exp, 1 KB imp, 4 KB fn, 256 KB code, 32 KB single fn, dynamic final)
+      (let type_sec (alloc_bytes 16384))
       (let imp_sec (alloc_bytes 1024))
-      (let func_sec (alloc_bytes 1024))
-      (let exp_sec (alloc_bytes 4096))
-      (let code_sec (alloc_bytes 65536))
+      (let func_sec (alloc_bytes 4096))
+      (let exp_sec (alloc_bytes 16384))
+      (let code_sec (alloc_bytes 262144))
       (let fn_buf (alloc_bytes 32768))
 
       ; Header counts for type, import, export sections (`func_sec` & `code_sec` written after Pass 1)
@@ -3440,7 +3460,7 @@
       (store imp_pos 2 0)
       (do (call emit_all_host_imports mod_info type_sec imp_sec imp_pos))
       (set tpos (load imp_pos 0))
-      (if (or (lt tpos 0) (gt tpos 4096)) (then (set tpos 0)))
+      (if (or (lt tpos 0) (gt tpos 16384)) (then (set tpos 0)))
       (set ipos (load imp_pos 1))
       (if (or (lt ipos 0) (gt ipos 1024)) (then (set ipos 0)))
       (let_mut tidx (load imp_pos 2))
@@ -3456,7 +3476,7 @@
           (ge p1g 0) (le p1g node_count)
           (ge fi 0) (le fi fn_count)
           (ge req_fn_count 0) (le req_fn_count fi)
-          (ge tpos 0) (le tpos 4096)))
+          (ge tpos 0) (le tpos 16384)))
         (decreases (sub node_count p1g))
         (and (ge cur_fn 0) (lt cur_fn node_count) (lt fi fn_count) (lt p1g node_count))
         (let ffc (load ast (add 6 (mul cur_fn 4))))
@@ -3570,7 +3590,7 @@
       (let_mut wrap_fidx (add imp_count fn_count))
       (let_mut ei 0)
       (while
-        (inv (and (ge ei 0) (le ei fn_count) (ge fpos 0) (le fpos 1024) (ge epos 0) (le epos 4096)))
+        (inv (and (ge ei 0) (le ei fn_count) (ge fpos 0) (le fpos 4096) (ge epos 0) (le epos 16384)))
         (decreases (sub fn_count ei))
         (lt ei fn_count)
         (let fn_tidx (load fn_tbl (add (mul ei 5) 2)))
@@ -3589,7 +3609,7 @@
         (set ei (add ei 1)))
       (let_mut wi 0)
       (while
-        (inv (and (ge wi 0) (le wi fn_count) (ge fpos 0) (le fpos 1024)))
+        (inv (and (ge wi 0) (le wi fn_count) (ge fpos 0) (le fpos 4096)))
         (decreases (sub fn_count wi))
         (lt wi fn_count)
         (if (ne (load fn_has_req wi) 0)
@@ -3602,7 +3622,7 @@
       ; Pass 2 over defined functions: emit unguarded internal bodies into `code_sec`
       (let_mut ci 0)
       (while
-        (inv (and (ge ci 0) (le ci fn_count) (ge cpos 0) (le cpos 65536)))
+        (inv (and (ge ci 0) (le ci fn_count) (ge cpos 0) (le cpos 262144)))
         (decreases (sub fn_count ci))
         (lt ci fn_count)
         (let first_cl (load fn_clauses ci))
@@ -3613,7 +3633,7 @@
       ; Pass 3 over `(req ...)` functions: emit runtime-guarded export wrapper bodies into `code_sec`
       (let_mut ri 0)
       (while
-        (inv (and (ge ri 0) (le ri fn_count) (ge cpos 0) (le cpos 65536)))
+        (inv (and (ge ri 0) (le ri fn_count) (ge cpos 0) (le cpos 262144)))
         (decreases (sub fn_count ri))
         (lt ri fn_count)
         (if (ne (load fn_has_req ri) 0)

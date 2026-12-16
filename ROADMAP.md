@@ -4,8 +4,8 @@ Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-a
 
 ## Now
 1. **Shrink the Single Native Host Kernel (`crates/terrane/`) & Self-Hosted Workspace/Bootstrap Driver:**
-   - Extend `plates/cli/` (which already owns CLI argument/flag routing, help/version output, companion path resolution, CLI summary formatting, and the full JSON-RPC 2.0 / 8-tool MCP protocol engine in `plates/cli/.trn/bootstrap/cli.wasm` with `clap` retired) with self-hosted Plate/workspace walking and bootstrap orchestration using the confined host-FS backend.
-   - Continue retiring redundant Stage-0 Rust plumbing inside `crates/terrane/src/spec/` and `crates/terrane/src/wasm/` toward a ~1–2k line minimal safe-Rust native host kernel (Wasmtime + OS capability hooks `io`/`fs`/`http`/`net`/`proc` + Z3 solver bridge).
+   - Extend `plates/cli/` (which already owns CLI argument/flag routing, help/version output, companion path resolution, CLI summary formatting, the JSON-RPC 2.0 / 8-tool MCP protocol engine, and the complete `terrane doc` static HTML site generator in `plates/cli/.trn/bootstrap/cli.wasm`) with self-hosted Plate discovery/linking, Mermaid verification orchestration, and workspace verification/bootstrap drivers using `std/fs` (`fs.list`/`fs.read_bytes`/`fs.write_bytes`).
+   - Continue retiring redundant Stage-0 Rust marshaling and AST plumbing inside `crates/terrane/src/spec/` and `crates/terrane/src/wasm/` toward a ~3–5k line minimal safe-Rust native host kernel (Wasmtime + OS capability hooks `io`/`fs`/`http`/`net`/`proc` + parallel Z3 solver pool).
 2. **OpenAPI 3.1 & JSON Schema export from `.trn.md` HTTP specs (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `std/http` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
 
 ## Next

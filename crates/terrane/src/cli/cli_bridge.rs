@@ -5,11 +5,9 @@
 use crate::cli::plate_cmd::PlateAction;
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
-use terrane::wasm::{OutputKind, RunConfig, SmtMode, run_wasm_with_bytes_slices};
-
-/// Fixed-point bootstrap `.wasm` compiled from `plates/cli/` (`cli/main` + `cli/argv` + `cli/mcp`).
-pub(crate) const BOOTSTRAP_CLI_WASM: &[u8] =
-    include_bytes!("../../../../plates/cli/.trn/bootstrap/cli.wasm");
+use terrane::wasm::{
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, run_wasm_with_bytes_slices,
+};
 
 const DEFAULT_RUN_SEED: u64 = 0x5EED_CAFE_1234_5678;
 const DEFAULT_VERIFY_SEED: u64 = 0x7E44_A4E0_0000_0001;

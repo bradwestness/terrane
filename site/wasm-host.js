@@ -395,6 +395,38 @@ export function createVirtualHost(opts = {}) {
         fsWrites += 1;
         return 1;
       },
+      "fs.list"(prefixHandle) {
+        if (!attachedMemory || !attachedHeap) {
+          throw new Error(
+            "fs.list requires exported memory and __terrane_heap_ptr",
+          );
+        }
+        const rawPrefix = UTF8_LOSSY_DEC.decode(
+          readPackedBytes(attachedMemory, BigInt(prefixHandle)),
+        );
+        fsReads += 1;
+        let cleanPrefix = "";
+        if (rawPrefix.length > 0) {
+          const clean = sanitizeVfsPath(rawPrefix);
+          if (!clean) {
+            return writeInputBuf(
+              attachedMemory,
+              attachedHeap,
+              new Uint8Array(0),
+              0,
+            );
+          }
+          cleanPrefix = clean;
+        }
+        const matched = [...fsFiles.keys()]
+          .filter((k) =>
+            cleanPrefix === "" || k === cleanPrefix ||
+            k.startsWith(`${cleanPrefix}/`)
+          )
+          .sort();
+        const out = UTF8_ENC.encode(matched.join("\n"));
+        return writeInputBuf(attachedMemory, attachedHeap, out, out.length);
+      },
       "http.get"(urlHandle) {
         return dispatchHttp("GET", urlHandle, "http.get");
       },

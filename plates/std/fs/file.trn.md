@@ -1,6 +1,6 @@
 # std/fs/file
 
-Capability-confined virtual filesystem primitives (`exists`, `read_bytes`, `write_bytes`, `delete`, `read_or_default`, `write_and_verify`, `copy_file`, `append_line`) backed by deterministic `SimFs` (`env.fs.*`) with automatic path-traversal rejection.
+Capability-confined virtual filesystem primitives (`exists`, `read_bytes`, `write_bytes`, `delete`, `list_files`, `read_or_default`, `write_and_verify`, `copy_file`, `append_line`) backed by deterministic `SimFs` (`env.fs.*`) with automatic path-traversal rejection.
 
 ## Dependencies
 - `std/core` (allow: `pure`)
@@ -65,6 +65,20 @@ Deletes the file at `path`, returning `true` iff a file was present and removed.
 | --- | --- |
 | "missing.txt" | false |
 | "../escape" | false |
+
+### `list_files(prefix: bytes) -> bytes`
+
+Lists all non-symlink files in the virtual filesystem under `prefix` (or all files when `prefix` is empty), sorted lexicographically and separated by `\n`. Returns empty bytes if `prefix` is invalid or escapes the sandbox.
+
+- Param `prefix`: Optional relative directory prefix (e.g. `"plates"` or `""`).
+
+- Returns `len(result) >= 0`
+
+| prefix | returns |
+| --- | --- |
+| "" | "" |
+| "../etc" | "" |
+| "/etc" | "" |
 
 ### `read_or_default(path: bytes, fallback: bytes) -> bytes`
 

@@ -157,4 +157,14 @@
     (ens (ge (len result) 16))
     (ret bytes)
     (body
-      (ret (call cli/workspace/paths::format_plate_summary name merkle perms entrypoint includes_csv members_nul member_count)))))
+      (ret (call cli/workspace/paths::format_plate_summary name merkle perms entrypoint includes_csv members_nul member_count))))
+
+  ; Exported self-hosted static HTML API documentation generator (`terrane doc`).
+  (fn generate_docs
+    (params (ref in_prefix bytes) (ref out_prefix bytes))
+    (eff alloc fs)
+    (req (and (le (len in_prefix) 256) (le (len out_prefix) 256)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/doc/generator::generate_docs in_prefix out_prefix)))))

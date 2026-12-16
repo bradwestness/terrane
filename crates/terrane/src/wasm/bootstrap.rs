@@ -68,6 +68,10 @@ pub const BOOTSTRAP_SPEC_VALUES_WASM: &[u8] =
 pub const BOOTSTRAP_SPEC_VERIFY_WASM: &[u8] =
     include_bytes!("../../../../plates/compiler/.trn/bootstrap/spec_verify.wasm");
 
+/// Fixed-point bootstrap `.wasm` for `plates/cli/` (`cli/main` + `cli/argv` + `cli/mcp` + `cli/workspace` + `cli/doc`).
+pub const BOOTSTRAP_CLI_WASM: &[u8] =
+    include_bytes!("../../../../plates/cli/.trn/bootstrap/cli.wasm");
+
 /// All 11 embedded fixed-point bootstrap passes in canonical pipeline order.
 pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 11] = [
     ("sexpr_lexer", BOOTSTRAP_LEXER_WASM),
