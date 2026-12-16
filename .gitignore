@@ -5,5 +5,6 @@
 *.cwasm
 *.wasm
 !plates/compiler/.trn/bootstrap/*.wasm
+!plates/cli/.trn/bootstrap/*.wasm
 *.swp
 .DS_Store

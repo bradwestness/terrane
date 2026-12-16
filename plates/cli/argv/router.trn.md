@@ -1,0 +1,62 @@
+# cli/argv/router
+
+Self-hosted `terrane` CLI argument parser, flag validator, help/version formatter, and
+binary TLV command planner built on `std/core/cursor`, `std/alloc/str_buf`, and
+`std/alloc/str_map`.
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std` (allow: `alloc`)
+
+## Limits
+- Wasm size: <= 16 KB
+- Memory: <= 512 KB
+- Fuel: <= 200,000
+- Overflow: checked
+
+## Functions
+
+### `parse_argv(argv_nul: bytes, version: bytes) -> bytes`
+
+Parses NUL-delimited CLI arguments (`arg1\0arg2\0...`, without `argv[0]`) into a tagged binary response (`out[0] == 0` for a valid TLV command plan `[cmd_id, tag, len_u32_le, payload...]`, `out[0] == 1` for `--help`/`--version` text, or `out[0] == 2` for usage/flag validation errors).
+
+#### Contracts
+- Given `len(argv_nul) <= 65536 && len(version) <= 64`
+- Returns `len(result) >= 1`
+
+#### Examples
+| argv_nul | version | returns |
+| --- | --- | --- |
+| "--version" | "0.1.0" | b"\x01terrane 0.1.0\n" |
+| "-V" | "0.1.0" | b"\x01terrane 0.1.0\n" |
+| "mcp" | "0.1.0" | b"\x00\x0f" |
+| b"check\x00foo.trn\x00--json" | "0.1.0" | b"\x00\x01\x01\x07\x00\x00\x00foo.trn\x02\x00\x00\x00\x00" |
+| b"prove\x00a.trn\x00--overflow\x00--smt-mode\x00bv64" | "0.1.0" | b"\x02error: '--overflow' cannot be combined with '--smt-mode'\n" |
+| b"prove\x00a.trn\x00--smt-mode\x00bogus" | "0.1.0" | b"\x02error: invalid --smt-mode 'bogus' (expected int, checked, or bv64)\n" |
+| "bogus" | "0.1.0" | b"\x02error: unknown command 'bogus' (run 'terrane --help')\n" |
+| "check" | "0.1.0" | b"\x02error: missing required argument <file> for 'check'\n" |
+| b"doc\x00plates" | "0.1.0" | b"\x02error: missing required option --out <path> for 'doc'\n" |
+
+### `argv_status_code(argv_nul: bytes, version: bytes) -> int`
+
+Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = usage error) of `parse_argv`.
+
+#### Contracts
+- Given `len(argv_nul) <= 65536 && len(version) <= 64`
+- Returns `0 <= result <= 2`
+
+#### Examples
+| argv_nul | version | returns |
+| --- | --- | --- |
+| "" | "0.1.0" | 2 |
+| "--help" | "0.1.0" | 1 |
+| b"prove\x00--help" | "0.1.0" | 1 |
+| b"run\x00greeter\x00--\x00Alice" | "0.1.0" | 0 |
+| b"plate\x00inspect\x00std\x00--json" | "0.1.0" | 0 |
+| b"plate\x00verify\x00std\x00--specs-dir=plates" | "0.1.0" | 0 |
+| b"emit\x00a.trn\x00-o\x00a.wasm" | "0.1.0" | 0 |
+| b"emit\x00a.trn" | "0.1.0" | 2 |
+| b"bootstrap\x00--check" | "0.1.0" | 0 |
+| b"check\x00a.trn\x00--bogus" | "0.1.0" | 2 |

@@ -1,0 +1,458 @@
+; Self-hosted `terrane` CLI argument parser, flag validator, help formatter, and TLV router.
+; Built on `std/core/cursor`, `std/alloc/str_buf`, and `std/alloc/str_map`.
+(module cli/argv/router
+  ; Status codes
+  (const STATUS_CMD i64 0)
+  (const STATUS_PRINT i64 1)
+  (const STATUS_ERR i64 2)
+
+  ; Command IDs (1..=15)
+  (const CMD_CHECK i64 1)
+  (const CMD_PROVE i64 2)
+  (const CMD_GRAPH i64 3)
+  (const CMD_EMIT i64 4)
+  (const CMD_BUILD i64 5)
+  (const CMD_RUN i64 6)
+  (const CMD_VERIFY i64 7)
+  (const CMD_BOOTSTRAP i64 8)
+  (const CMD_WIT i64 9)
+  (const CMD_DOC i64 10)
+  (const CMD_LEX i64 11)
+  (const CMD_PARSE i64 12)
+  (const CMD_PLATE_INSPECT i64 13)
+  (const CMD_PLATE_VERIFY i64 14)
+  (const CMD_MCP i64 15)
+  (const CMD_PLATE_GROUP i64 16)
+
+  ; TLV tags
+  (const TAG_POS i64 1)
+  (const TAG_JSON i64 2)
+  (const TAG_SELF_HOSTED i64 3)
+  (const TAG_OVERFLOW i64 4)
+  (const TAG_NO_CACHE i64 5)
+  (const TAG_AOT i64 6)
+  (const TAG_VERIFY i64 7)
+  (const TAG_CHECK i64 8)
+  (const TAG_Z3 i64 10)
+  (const TAG_SMT_MODE i64 11)
+  (const TAG_FN i64 12)
+  (const TAG_SPEC i64 13)
+  (const TAG_OUT i64 14)
+  (const TAG_ARGS i64 15)
+  (const TAG_SEED i64 16)
+  (const TAG_FUEL i64 17)
+  (const TAG_COMPILER_DIR i64 18)
+  (const TAG_PLATES_DIR i64 19)
+  (const TAG_PLATE_ARG i64 20)
+
+  ; Allowance bitmasks `(1 << cmd_id)`
+  (const M_JSON i64 31982)
+  (const M_SELF_HOSTED i64 150)
+  (const M_OVERFLOW i64 132)
+  (const M_NO_CACHE i64 4)
+  (const M_AOT i64 48)
+  (const M_VERIFY i64 32)
+  (const M_CHECK i64 256)
+  (const M_Z3 i64 16548)
+  (const M_SMT_MODE i64 132)
+  (const M_FN i64 68)
+  (const M_SPEC i64 80)
+  (const M_OUT i64 1328)
+  (const M_ARGS i64 64)
+  (const M_SEED i64 192)
+  (const M_FUEL i64 64)
+  (const M_COMPILER_DIR i64 256)
+  (const M_PLATES_DIR i64 24576)
+
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify module(s) against .trn.md boundary specs\n  run [target]           Run an executable Plate or a single .trn export (--fn)\n  build [target]         Build an executable Plate to .wasm or Cranelift AOT (.cwasm)\n  emit <file> -o <out>   Compile a verified module to .wasm or .cwasm\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.md boundary as a .wit world\n  doc [dir] -o <out>     Generate static HTML API documentation from .trn.md specs\n  plate <inspect|verify> Inspect or verify standalone Terrane Plates\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+
+  ; Copies `src[start..start+length]` into a fresh `bytes` slice.
+  (fn slice_copy
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff alloc)
+    (req (and (ge start 0) (ge length 0) (le length 65536) (le (add start length) (len src))))
+    (ens (eq (len result) length))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes length))
+      (if (gt length 0)
+        (then (copy_bytes out 0 src start length)))
+      (ret out)))
+
+  ; Emits a `[tag: u8, len: u32_le, payload]` TLV record into `sb`.
+  (fn emit_tlv
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val tag i64) (ref src bytes) (val start i64) (val length i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data))) (le (add (get sb count) (add length 5)) 67108864) (ge start 0) (ge length 0) (le (add start length) (len src))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let _t (call std/alloc/str_buf::str_buf_push_u8 sb tag))
+      (let _l (call std/alloc/str_buf::str_buf_push_u32_le sb length))
+      (if (gt length 0)
+        (then (let _p (call std/alloc/str_buf::str_buf_push_slice sb src start length))))
+      (ret unit)))
+
+  ; Builds a `STATUS_ERR` message prefixed with `a`, slice `src[s..s+l]`, and suffix `b`.
+  (fn make_err_slice
+    (params (ref a bytes) (ref src bytes) (val s i64) (val l i64) (ref b bytes))
+    (eff alloc)
+    (req (and (le (len a) 256) (le (len b) 256) (ge s 0) (ge l 0) (le l 65536) (le (add s l) (len src))))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (let _0 (call std/alloc/str_buf::str_buf_push_u8 sb STATUS_ERR))
+      (let _1 (call std/alloc/str_buf::str_buf_push_bytes sb a))
+      (if (gt l 0)
+        (then (let _2 (call std/alloc/str_buf::str_buf_push_slice sb src s l))))
+      (let _3 (call std/alloc/str_buf::str_buf_push_bytes sb b))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; Builds a simple `STATUS_ERR` static message.
+  (fn make_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (req (le (len msg) 512))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (let _0 (call std/alloc/str_buf::str_buf_push_u8 sb STATUS_ERR))
+      (let _1 (call std/alloc/str_buf::str_buf_push_bytes sb msg))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; Builds a `STATUS_PRINT` response containing `HELP_TEXT`.
+  (fn make_help
+    (params (val status i64))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 1024))
+      (let _0 (call std/alloc/str_buf::str_buf_push_u8 sb status))
+      (let _1 (call std/alloc/str_buf::str_buf_push_bytes sb HELP_TEXT))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; Splits NUL-delimited `argv_nul` into parallel `(starts, lens)` buffers; returns token count.
+  (fn split_nul
+    (params (ref argv_nul bytes) (mut starts buf) (mut lens buf) (val max_toks i64))
+    (eff)
+    (req (and (ge max_toks 1) (le max_toks 512) (ge (len starts) max_toks) (ge (len lens) max_toks) (le (len argv_nul) 65536)))
+    (ens (and (ge result 0) (le result max_toks)))
+    (ret i64)
+    (body
+      (let n (len argv_nul))
+      (if (eq n 0) (then (ret 0)))
+      (let_mut count 0)
+      (let_mut pos 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge pos 0) (le pos n) (ge count 0) (le count max_toks) (ge g 0) (le g 512)))
+        (decreases (sub 512 g))
+        (and (lt count max_toks) (lt g 512))
+        (let sep (call std/core/cursor::index_of_byte argv_nul pos n 0))
+        (let end (select (ge sep 0) sep n))
+        (store starts count pos)
+        (store lens count (sub end pos))
+        (set count (add count 1))
+        (if (lt sep 0) (then (break)))
+        (set pos (add sep 1))
+        (set g (add g 1)))
+      (ret count)))
+
+  ; Populates the top-level subcommand dispatch table in `StrMapI64`.
+  (fn build_cmd_map
+    (params)
+    (eff alloc)
+    (ens (and (gt (get result cap) 0) (ge (len (get result offs)) (get result cap)) (ge (len (get result lens)) (get result cap)) (ge (len (get result hashes)) (get result cap)) (ge (len (get result vals)) (get result cap)) (ge (len (get result states)) (get result cap))))
+    (ret Dep_std_alloc_str_map__StrMapI64)
+    (body
+      (let m (call std/alloc/str_map::str_map_new 32))
+      (let _1 (call std/alloc/str_map::str_map_insert m "check" CMD_CHECK))
+      (let _2 (call std/alloc/str_map::str_map_insert m "prove" CMD_PROVE))
+      (let _3 (call std/alloc/str_map::str_map_insert m "graph" CMD_GRAPH))
+      (let _4 (call std/alloc/str_map::str_map_insert m "emit" CMD_EMIT))
+      (let _5 (call std/alloc/str_map::str_map_insert m "build" CMD_BUILD))
+      (let _6 (call std/alloc/str_map::str_map_insert m "run" CMD_RUN))
+      (let _7 (call std/alloc/str_map::str_map_insert m "verify" CMD_VERIFY))
+      (let _8 (call std/alloc/str_map::str_map_insert m "bootstrap" CMD_BOOTSTRAP))
+      (let _9 (call std/alloc/str_map::str_map_insert m "wit" CMD_WIT))
+      (let _10 (call std/alloc/str_map::str_map_insert m "doc" CMD_DOC))
+      (let _11 (call std/alloc/str_map::str_map_insert m "lex" CMD_LEX))
+      (let _12 (call std/alloc/str_map::str_map_insert m "parse" CMD_PARSE))
+      (let _13 (call std/alloc/str_map::str_map_insert m "plate" CMD_PLATE_GROUP))
+      (let _14 (call std/alloc/str_map::str_map_insert m "mcp" CMD_MCP))
+      (ret m)))
+
+  ; Packs `(takes_val << 24) | (tag << 16) | allowed_mask` for the flag lookup table.
+  (fn pack_flag
+    (params (val takes_val i64) (val tag i64) (val mask i64))
+    (eff)
+    (req (and (ge takes_val 0) (le takes_val 1) (ge tag 0) (le tag 31) (ge mask 0) (le mask 65535)))
+    (ret i64)
+    (body
+      (ret (add (add (mul takes_val 16777216) (mul tag 65536)) mask))))
+
+  ; Populates the CLI flag descriptor table in `StrMapI64`.
+  (fn build_flag_map
+    (params)
+    (eff alloc)
+    (ens (and (gt (get result cap) 0) (ge (len (get result offs)) (get result cap)) (ge (len (get result lens)) (get result cap)) (ge (len (get result hashes)) (get result cap)) (ge (len (get result vals)) (get result cap)) (ge (len (get result states)) (get result cap))))
+    (ret Dep_std_alloc_str_map__StrMapI64)
+    (body
+      (let m (call std/alloc/str_map::str_map_new 64))
+      (let _1 (call std/alloc/str_map::str_map_insert m "--json" (call pack_flag 0 TAG_JSON M_JSON)))
+      (let _2 (call std/alloc/str_map::str_map_insert m "--self-hosted" (call pack_flag 0 TAG_SELF_HOSTED M_SELF_HOSTED)))
+      (let _3 (call std/alloc/str_map::str_map_insert m "--overflow" (call pack_flag 0 TAG_OVERFLOW M_OVERFLOW)))
+      (let _4 (call std/alloc/str_map::str_map_insert m "--no-cache" (call pack_flag 0 TAG_NO_CACHE M_NO_CACHE)))
+      (let _5 (call std/alloc/str_map::str_map_insert m "--aot" (call pack_flag 0 TAG_AOT M_AOT)))
+      (let _6 (call std/alloc/str_map::str_map_insert m "--verify" (call pack_flag 0 TAG_VERIFY M_VERIFY)))
+      (let _7 (call std/alloc/str_map::str_map_insert m "--check" (call pack_flag 0 TAG_CHECK M_CHECK)))
+      (let _8 (call std/alloc/str_map::str_map_insert m "--z3" (call pack_flag 1 TAG_Z3 M_Z3)))
+      (let _9 (call std/alloc/str_map::str_map_insert m "--smt-mode" (call pack_flag 1 TAG_SMT_MODE M_SMT_MODE)))
+      (let _10 (call std/alloc/str_map::str_map_insert m "--fn" (call pack_flag 1 TAG_FN M_FN)))
+      (let _11 (call std/alloc/str_map::str_map_insert m "--spec" (call pack_flag 1 TAG_SPEC M_SPEC)))
+      (let _12 (call std/alloc/str_map::str_map_insert m "-o" (call pack_flag 1 TAG_OUT M_OUT)))
+      (let _13 (call std/alloc/str_map::str_map_insert m "--out" (call pack_flag 1 TAG_OUT M_OUT)))
+      (let _14 (call std/alloc/str_map::str_map_insert m "--args" (call pack_flag 1 TAG_ARGS M_ARGS)))
+      (let _15 (call std/alloc/str_map::str_map_insert m "--seed" (call pack_flag 1 TAG_SEED M_SEED)))
+      (let _16 (call std/alloc/str_map::str_map_insert m "--fuel" (call pack_flag 1 TAG_FUEL M_FUEL)))
+      (let _17 (call std/alloc/str_map::str_map_insert m "--compiler-dir" (call pack_flag 1 TAG_COMPILER_DIR M_COMPILER_DIR)))
+      (let _18 (call std/alloc/str_map::str_map_insert m "--plates-dir" (call pack_flag 1 TAG_PLATES_DIR M_PLATES_DIR)))
+      (let _19 (call std/alloc/str_map::str_map_insert m "--specs-dir" (call pack_flag 1 TAG_PLATES_DIR M_PLATES_DIR)))
+      (ret m)))
+
+  ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.
+  (fn is_help_flag
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (call std/core/cursor::slices_eq src s l "-h" 0 2) (call std/core/cursor::slices_eq src s l "--help" 0 6)))))
+
+  ; Returns `true` if `src[s..s+l]` is `"-V"` or `"--version"`.
+  (fn is_version_flag
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (call std/core/cursor::slices_eq src s l "-V" 0 2) (call std/core/cursor::slices_eq src s l "--version" 0 9)))))
+
+  ; Returns `true` if `src[s..s+l]` is a valid `--smt-mode` (`int`, `checked`, or `bv64`).
+  (fn is_valid_smt_mode
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (call std/core/cursor::slices_eq src s l "int" 0 3) (call std/core/cursor::slices_eq src s l "checked" 0 7) (call std/core/cursor::slices_eq src s l "bv64" 0 4)))))
+
+  ; Computes `1 << cmd_id` for `1 <= cmd_id <= 15` without shifting overflow.
+  (fn cmd_bit
+    (params (val cmd_id i64))
+    (eff)
+    (req (and (ge cmd_id 1) (le cmd_id 15)))
+    (ret i64)
+    (body
+      (let_mut b 1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cmd_id) (ge b 1) (le b 32768)))
+        (decreases (sub cmd_id i))
+        (and (lt i cmd_id) (le b 16384))
+        (set b (mul b 2))
+        (set i (add i 1)))
+      (ret b)))
+
+  ; Validates required positional arguments and required `--out` for `cmd_id`.
+  (fn validate_required
+    (params (val cmd_id i64) (val pos_count i64) (val has_out i64) (val has_overflow i64) (val has_smt_mode i64))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (and (eq has_overflow 1) (eq has_smt_mode 1))
+        (then (ret (call make_err "error: '--overflow' cannot be combined with '--smt-mode'\n"))))
+      (if (and (eq cmd_id CMD_CHECK) (lt pos_count 1))
+        (then (ret (call make_err "error: missing required argument <file> for 'check'\n"))))
+      (if (and (eq cmd_id CMD_PROVE) (lt pos_count 1))
+        (then (ret (call make_err "error: missing required argument <file> for 'prove'\n"))))
+      (if (and (eq cmd_id CMD_GRAPH) (lt pos_count 1))
+        (then (ret (call make_err "error: missing required argument <file> for 'graph'\n"))))
+      (if (and (eq cmd_id CMD_EMIT) (lt pos_count 1))
+        (then (ret (call make_err "error: missing required argument <file> for 'emit'\n"))))
+      (if (and (eq cmd_id CMD_EMIT) (eq has_out 0))
+        (then (ret (call make_err "error: missing required option --out <path> for 'emit'\n"))))
+      (if (and (eq cmd_id CMD_WIT) (lt pos_count 1))
+        (then (ret (call make_err "error: missing required argument <spec> for 'wit'\n"))))
+      (if (and (eq cmd_id CMD_DOC) (eq has_out 0))
+        (then (ret (call make_err "error: missing required option --out <path> for 'doc'\n"))))
+      (if (and (eq cmd_id CMD_LEX) (lt pos_count 1))
+        (then (ret (call make_err "error: missing required argument <file> for 'lex'\n"))))
+      (if (and (eq cmd_id CMD_PARSE) (lt pos_count 1))
+        (then (ret (call make_err "error: missing required argument <file> for 'parse'\n"))))
+      (if (and (eq cmd_id CMD_PLATE_INSPECT) (lt pos_count 1))
+        (then (ret (call make_err "error: missing required argument <name> for 'plate inspect'\n"))))
+      (if (and (eq cmd_id CMD_PLATE_VERIFY) (lt pos_count 1))
+        (then (ret (call make_err "error: missing required argument <name> for 'plate verify'\n"))))
+      (ret (alloc_bytes 0))))
+
+  ; Parses NUL-delimited CLI argv into a canonical TLV command plan, help/version text, or usage error.
+  (fn parse_argv
+    (params (ref argv_nul bytes) (ref version bytes))
+    (eff alloc)
+    (req (and (le (len argv_nul) 65536) (le (len version) 64)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let starts (alloc 512))
+      (let lens (alloc 512))
+      (let ntoks (call split_nul argv_nul starts lens 512))
+      (if (eq ntoks 0)
+        (then (ret (call make_help STATUS_ERR))))
+
+      (let s0 (load starts 0))
+      (let l0 (load lens 0))
+      (if (or (lt s0 0) (lt l0 0) (gt s0 (len argv_nul)) (gt l0 (sub (len argv_nul) s0)))
+        (then (ret (call make_help STATUS_ERR))))
+      (if (call is_help_flag argv_nul s0 l0)
+        (then (ret (call make_help STATUS_PRINT))))
+      (if (call is_version_flag argv_nul s0 l0)
+        (then
+          (let vb (call std/alloc/str_buf::str_buf_new 64))
+          (let _v0 (call std/alloc/str_buf::str_buf_push_u8 vb STATUS_PRINT))
+          (let _v1 (call std/alloc/str_buf::str_buf_push_bytes vb "terrane "))
+          (let _v2 (call std/alloc/str_buf::str_buf_push_bytes vb version))
+          (let _v3 (call std/alloc/str_buf::str_buf_push_u8 vb 10))
+          (ret (call std/alloc/str_buf::str_buf_finish vb))))
+
+      (let cmd_map (call build_cmd_map))
+      (let tok0 (call slice_copy argv_nul s0 l0))
+      (let_mut cmd_id (call std/alloc/str_map::str_map_get_or cmd_map tok0 0))
+      (if (eq cmd_id 0)
+        (then (ret (call make_err_slice "error: unknown command '" argv_nul s0 l0 "' (run 'terrane --help')\n"))))
+
+      (let_mut idx 1)
+      (if (eq cmd_id CMD_PLATE_GROUP)
+        (then
+          (if (lt ntoks 2)
+            (then (ret (call make_err "error: expected subcommand 'inspect' or 'verify' after 'plate'\n"))))
+          (let s1 (load starts 1))
+          (let l1 (load lens 1))
+          (if (or (lt s1 0) (lt l1 0) (gt s1 (len argv_nul)) (gt l1 (sub (len argv_nul) s1)))
+            (then (ret (call make_err "error: invalid subcommand after 'plate'\n"))))
+          (if (call is_help_flag argv_nul s1 l1)
+            (then (ret (call make_help STATUS_PRINT))))
+          (if (call std/core/cursor::slices_eq argv_nul s1 l1 "inspect" 0 7)
+            (then (set cmd_id CMD_PLATE_INSPECT))
+            (else
+              (if (call std/core/cursor::slices_eq argv_nul s1 l1 "verify" 0 6)
+                (then (set cmd_id CMD_PLATE_VERIFY))
+                (else (ret (call make_err_slice "error: unknown plate subcommand '" argv_nul s1 l1 "' (expected inspect or verify)\n"))))))
+          (set idx 2)))
+
+      (if (or (lt cmd_id 1) (gt cmd_id 15))
+        (then (ret (call make_err "error: internal command id out of range\n"))))
+
+      (let cbit (call cmd_bit cmd_id))
+      (let flag_map (call build_flag_map))
+      (let out (call std/alloc/str_buf::str_buf_new 256))
+      (let _h0 (call std/alloc/str_buf::str_buf_push_u8 out STATUS_CMD))
+      (let _h1 (call std/alloc/str_buf::str_buf_push_u8 out cmd_id))
+
+      (let_mut pos_count 0)
+      (let_mut has_out 0)
+      (let_mut has_overflow 0)
+      (let_mut has_smt_mode 0)
+      (let_mut after_dashdash 0)
+      (while
+        (inv (and (ge idx 0) (le idx ntoks) (ge pos_count 0) (le pos_count 512) (ge (get out count) 0) (le (get out count) (len (get out data))) (le (get out count) 60000000)))
+        (decreases (sub ntoks idx))
+        (lt idx ntoks)
+        (let ts (load starts idx))
+        (let tl (load lens idx))
+        (if (or (lt ts 0) (lt tl 0) (gt ts (len argv_nul)) (gt tl (sub (len argv_nul) ts)))
+          (then (ret (call make_err "error: invalid argument slice\n"))))
+        (if (gt (get out count) 50000000)
+          (then (ret (call make_err "error: command payload exceeds size ceiling\n"))))
+        (if (eq after_dashdash 1)
+          (then
+            (do (call emit_tlv out TAG_PLATE_ARG argv_nul ts tl))
+            (set idx (add idx 1)))
+          (else
+            (if (call std/core/cursor::slices_eq argv_nul ts tl "--" 0 2)
+              (then
+                (if (ne cmd_id CMD_RUN)
+                  (then (ret (call make_err "error: '--' trailing arguments are only supported by 'terrane run'\n"))))
+                (set after_dashdash 1)
+                (set idx (add idx 1)))
+              (else
+                (if (call is_help_flag argv_nul ts tl)
+                  (then (ret (call make_help STATUS_PRINT))))
+                (if (and (gt tl 1) (eq (load_u8 argv_nul ts) 45))
+                  (then
+                    ; Flag `--foo` or `--foo=val` or `-o`
+                    (let eq_pos (call std/core/cursor::index_of_byte argv_nul ts (add ts tl) 61))
+                    (let flen (select (ge eq_pos 0) (sub eq_pos ts) tl))
+                    (let fkey (call slice_copy argv_nul ts flen))
+                    (let packed (call std/alloc/str_map::str_map_get_or flag_map fkey -1))
+                    (if (lt packed 0)
+                      (then (ret (call make_err_slice "error: unknown option '" argv_nul ts flen "'\n"))))
+                    (let allowed (band packed 65535))
+                    (if (eq (band allowed cbit) 0)
+                      (then (ret (call make_err_slice "error: option '" argv_nul ts flen "' is not valid for this command\n"))))
+                    (let tag (band (shr_u packed 16) 255))
+                    (let takes_val (band (shr_u packed 24) 1))
+                    (if (eq takes_val 0)
+                      (then
+                        (if (ge eq_pos 0)
+                          (then (ret (call make_err_slice "error: option '" argv_nul ts flen "' does not take a value\n"))))
+                        (if (eq tag TAG_OVERFLOW) (then (set has_overflow 1)))
+                        (do (call emit_tlv out tag argv_nul ts 0))
+                        (set idx (add idx 1)))
+                      (else
+                        (let_mut vs 0)
+                        (let_mut vl 0)
+                        (if (ge eq_pos 0)
+                          (then
+                            (set vs (add eq_pos 1))
+                            (set vl (sub (add ts tl) vs))
+                            (set idx (add idx 1)))
+                          (else
+                            (let next_i (add idx 1))
+                            (if (ge next_i ntoks)
+                              (then (ret (call make_err_slice "error: missing value for option '" argv_nul ts flen "'\n"))))
+                            (set vs (load starts next_i))
+                            (set vl (load lens next_i))
+                            (if (or (lt vs 0) (lt vl 0) (gt vs (len argv_nul)) (gt vl (sub (len argv_nul) vs)))
+                              (then (ret (call make_err "error: invalid option value slice\n"))))
+                            (set idx (add idx 2))))
+                        (if (eq tag TAG_OUT) (then (set has_out 1)))
+                        (if (eq tag TAG_SMT_MODE)
+                          (then
+                            (set has_smt_mode 1)
+                            (if (not (call is_valid_smt_mode argv_nul vs vl))
+                              (then (ret (call make_err_slice "error: invalid --smt-mode '" argv_nul vs vl "' (expected int, checked, or bv64)\n"))))))
+                        (do (call emit_tlv out tag argv_nul vs vl)))))
+                  (else
+                    (do (call emit_tlv out TAG_POS argv_nul ts tl))
+                    (if (lt pos_count 512) (then (set pos_count (add pos_count 1))))
+                    (set idx (add idx 1)))))))))
+
+      (let req_err (call validate_required cmd_id pos_count has_out has_overflow has_smt_mode))
+      (if (gt (len req_err) 0)
+        (then (ret req_err)))
+      (ret (call std/alloc/str_buf::str_buf_finish out))))
+
+  ; Convenience export returning only the status byte (`0` = cmd, `1` = print, `2` = error).
+  (fn argv_status_code
+    (params (ref argv_nul bytes) (ref version bytes))
+    (eff alloc)
+    (req (and (le (len argv_nul) 65536) (le (len version) 64)))
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body
+      (let res (call parse_argv argv_nul version))
+      (let st (load_u8 res 0))
+      (if (gt st 2) (then (ret 2)))
+      (ret st))))

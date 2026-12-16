@@ -5,6 +5,7 @@
 mod async_rt;
 pub mod bootstrap;
 mod bridge;
+mod bridge_mem;
 pub mod chan_rt;
 pub mod db_rt;
 pub mod fs_rt;
@@ -46,7 +47,7 @@ pub use bootstrap::{
 };
 pub use bridge::{
     BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
-    run_wasm_with_bytes_i64s_and_args, run_wasm_with_i64s,
+    run_wasm_with_bytes_i64s_and_args, run_wasm_with_bytes_slices, run_wasm_with_i64s,
 };
 pub use db_rt::sanitize_db_key;
 pub use fs_rt::sanitize_vfs_path;

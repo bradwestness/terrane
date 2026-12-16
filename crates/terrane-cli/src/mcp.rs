@@ -1,9 +1,12 @@
-//! Minimal JSON-RPC 2.0 stdio MCP server exposing Terrane's semantic graph, checker,
-//! Z3 prover, and deterministic Wasmtime runner as compiler-oracle tools for AI agents.
+//! Minimal JSON-RPC 2.0 stdio MCP compiler oracle host bridge.
+//!
+//! All JSON-RPC 2.0 parsing, `initialize` / `tools/list` handling, error-code framing,
+//! tool lookup, and MCP result envelope serialization execute inside Terrane's self-hosted
+//! `plates/cli/.trn/bootstrap/cli.wasm` (`cli/mcp/proto`).
 
+use crate::cli_bridge::{McpRouteAction, mcp_route_line_wasm, mcp_wrap_tool_result_wasm};
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::io::{self, BufRead, Write};
 use terrane_ir::GraphStore;
 use terrane_smt::{Z3Config, prove_smt_bundle};
@@ -12,32 +15,6 @@ use terrane_wasm::{
     RunConfig, SmtMode, check_module_self_hosted, emit_wasm, generate_vcs_for_module_mode,
     parse_function, parse_module, run_wasm,
 };
-
-#[derive(Debug, Deserialize)]
-struct RpcRequest {
-    #[allow(dead_code)]
-    jsonrpc: Option<String>,
-    id: Option<Value>,
-    method: String,
-    #[serde(default)]
-    params: Value,
-}
-
-#[derive(Debug, Serialize)]
-struct RpcResponse {
-    jsonrpc: &'static str,
-    id: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    result: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<RpcError>,
-}
-
-#[derive(Debug, Serialize)]
-struct RpcError {
-    code: i32,
-    message: String,
-}
 
 struct OracleState {
     graph: GraphStore,
@@ -50,89 +27,63 @@ impl OracleState {
         }
     }
 
-    fn handle_request(&mut self, req: RpcRequest) -> Option<RpcResponse> {
-        let id = req.id?;
-        let response = match req.method.as_str() {
-            "initialize" => Ok(json!({
-                "protocolVersion": "2024-11-05",
-                "capabilities": { "tools": {} },
-                "serverInfo": {
-                    "name": "terrane-oracle",
-                    "version": env!("CARGO_PKG_VERSION")
-                }
-            })),
-            "tools/list" => Ok(tool_catalog()),
-            "tools/call" => self.handle_tool_call(&req.params),
-            other => Err(RpcError {
-                code: -32601,
-                message: format!("unknown method '{other}'"),
-            }),
-        };
-
-        Some(match response {
-            Ok(result) => RpcResponse {
-                jsonrpc: "2.0",
-                id,
-                result: Some(result),
-                error: None,
-            },
-            Err(error) => RpcResponse {
-                jsonrpc: "2.0",
-                id,
-                result: None,
-                error: Some(error),
-            },
-        })
-    }
-
-    fn handle_tool_call(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let name = params
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| RpcError {
-                code: -32602,
-                message: "tools/call missing 'name'".to_owned(),
-            })?;
-        let args = match params.get("arguments") {
-            None | Some(Value::Null) => json!({}),
-            Some(v) if v.is_object() => v.clone(),
-            Some(_) => {
-                return Err(RpcError {
-                    code: -32602,
-                    message: "tools/call 'arguments' must be an object".to_owned(),
-                });
+    fn handle_line(&mut self, line: &str) -> Option<String> {
+        let action = match mcp_route_line_wasm(line.as_bytes()) {
+            Ok(act) => act,
+            Err(e) => {
+                return Some(
+                    serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": null,
+                        "error": { "code": -32603, "message": format!("cli.wasm error: {e}") }
+                    })
+                    .to_string(),
+                );
             }
         };
 
-        let payload = match name {
-            "terrane_graph_put" => self.tool_graph_put(&args),
-            "terrane_graph_snapshot" => self.tool_graph_snapshot(),
-            "terrane_check" => self.tool_check(),
-            "terrane_prove" => self.tool_prove(&args),
-            "terrane_prove_fn" => crate::mcp_files::tool_prove_fn(&args),
-            "terrane_verify_spec" => self.tool_verify_spec(&args),
-            "terrane_verify_file" => crate::mcp_files::tool_verify_file(&args),
-            "terrane_run" => self.tool_run(&args),
-            other => {
-                return Err(RpcError {
-                    code: -32602,
-                    message: format!("unknown tool '{other}'"),
-                });
+        match action {
+            McpRouteAction::Ignore => None,
+            McpRouteAction::Respond(resp_json) => Some(resp_json),
+            McpRouteAction::Dispatch {
+                tool_id,
+                id_raw,
+                args_json,
+            } => {
+                let args: Value = match serde_json::from_str::<Value>(&args_json) {
+                    Ok(v) if v.is_object() => v,
+                    _ => {
+                        return Some(
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": serde_json::from_str::<Value>(&id_raw).unwrap_or(Value::Null),
+                                "error": { "code": -32602, "message": "tools/call 'arguments' must be an object" }
+                            })
+                            .to_string(),
+                        );
+                    }
+                };
+                let payload = match tool_id {
+                    1 => self.tool_graph_put(&args),
+                    2 => self.tool_graph_snapshot(),
+                    3 => self.tool_check(),
+                    4 => self.tool_prove(&args),
+                    5 => crate::mcp_files::tool_prove_fn(&args),
+                    6 => self.tool_verify_spec(&args),
+                    7 => crate::mcp_files::tool_verify_file(&args),
+                    8 => self.tool_run(&args),
+                    other => Err(format!("unknown tool id {other}")),
+                };
+                let (text, is_error) = match payload {
+                    Ok(val) => (
+                        serde_json::to_string_pretty(&val).unwrap_or_default(),
+                        false,
+                    ),
+                    Err(msg) => (msg, true),
+                };
+                mcp_wrap_tool_result_wasm(&id_raw, &text, is_error).ok()
             }
-        };
-
-        let (text, is_error) = match payload {
-            Ok(val) => (
-                serde_json::to_string_pretty(&val).unwrap_or_default(),
-                false,
-            ),
-            Err(msg) => (json!({ "error": msg }).to_string(), true),
-        };
-
-        Ok(json!({
-            "content": [{ "type": "text", "text": text }],
-            "isError": is_error
-        }))
+        }
     }
 
     fn tool_graph_put(&mut self, args: &Value) -> Result<Value, String> {
@@ -235,102 +186,6 @@ impl OracleState {
     }
 }
 
-fn tool_catalog() -> Value {
-    json!({
-        "tools": [
-            {
-                "name": "terrane_graph_put",
-                "description": "Upsert a Terrane (module ...) or single (fn ...) node into the BLAKE3 semantic graph.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "source": { "type": "string" } },
-                    "required": ["source"]
-                }
-            },
-            {
-                "name": "terrane_graph_snapshot",
-                "description": "Inspect the current content-addressed semantic graph DAG and BLAKE3 hashes.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "terrane_check",
-                "description": "Run static type, ownership, region, capability checks and report typed holes.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "terrane_prove",
-                "description": "Verify all req/ens/assert/div/bounds contracts with Z3 (optionally in checked overflow or bv64 mode) and return JSON counterexamples.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "z3": { "type": "string" },
-                        "smt_mode": { "type": "string", "enum": ["int", "checked", "bv64"] }
-                    }
-                }
-            },
-            {
-                "name": "terrane_prove_fn",
-                "description": "Read a .trn file from disk and Z3-prove a single function (or subset of functions) using the BLAKE3 proof cache.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "path": { "type": "string" },
-                        "function": { "type": "string" },
-                        "functions": { "type": "array", "items": { "type": "string" } },
-                        "z3": { "type": "string" },
-                        "smt_mode": { "type": "string", "enum": ["int", "checked", "bv64"] },
-                        "no_cache": { "type": "boolean" }
-                    },
-                    "required": ["path"]
-                }
-            },
-            {
-                "name": "terrane_verify_spec",
-                "description": "Verify the active semantic graph against a human-authored .trn.md boundary (capabilities, Z3 contracts, Wasm/fuel/arena budgets, and scenarios).",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "spec": { "type": "string" },
-                        "z3": { "type": "string" },
-                        "seed": { "type": "integer" },
-                        "smt_mode": { "type": "string", "enum": ["int", "checked", "bv64"] }
-                    },
-                    "required": ["spec"]
-                }
-            },
-            {
-                "name": "terrane_verify_file",
-                "description": "Verify a .trn.md spec file on disk (auto-resolving .trn/<stem>.trn and Plate dependencies) and return structured JSON results.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "spec_path": { "type": "string" },
-                        "module_path": { "type": "string" },
-                        "z3": { "type": "string" },
-                        "seed": { "type": "integer" },
-                        "smt_mode": { "type": "string", "enum": ["int", "checked", "bv64"] }
-                    },
-                    "required": ["spec_path"]
-                }
-            },
-            {
-                "name": "terrane_run",
-                "description": "Compile the active graph to Wasm and run an export deterministically in Wasmtime with fuel & arena profiling.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "function": { "type": "string" },
-                        "args": { "type": "array", "items": { "type": "integer" } },
-                        "seed": { "type": "integer" },
-                        "fuel_limit": { "type": "integer" }
-                    },
-                    "required": ["function"]
-                }
-            }
-        ]
-    })
-}
-
 /// Runs the newline-delimited JSON-RPC 2.0 stdio loop for `terrane mcp`.
 pub fn serve_stdio() -> Result<()> {
     let stdin = io::stdin();
@@ -343,20 +198,8 @@ pub fn serve_stdio() -> Result<()> {
         if trimmed.is_empty() {
             continue;
         }
-        let resp = match serde_json::from_str::<RpcRequest>(trimmed) {
-            Ok(req) => state.handle_request(req),
-            Err(e) => Some(RpcResponse {
-                jsonrpc: "2.0",
-                id: Value::Null,
-                result: None,
-                error: Some(RpcError {
-                    code: -32700,
-                    message: format!("invalid JSON-RPC request: {e}"),
-                }),
-            }),
-        };
-        if let Some(resp) = resp {
-            serde_json::to_writer(&mut stdout, &resp)?;
+        if let Some(resp) = state.handle_line(trimmed) {
+            stdout.write_all(resp.as_bytes())?;
             stdout.write_all(b"\n")?;
             stdout.flush()?;
         }

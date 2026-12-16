@@ -1,20 +1,26 @@
 use super::*;
+use serde_json::json;
+
+fn send_rpc(state: &mut OracleState, req: &Value) -> Option<Value> {
+    let line = req.to_string();
+    state
+        .handle_line(&line)
+        .map(|s| serde_json::from_str(&s).expect("valid JSON-RPC response"))
+}
 
 fn call_tool(state: &mut OracleState, id: i64, name: &str, arguments: &Value) -> (Value, bool) {
-    let resp = state
-        .handle_request(RpcRequest {
-            jsonrpc: Some("2.0".to_owned()),
-            id: Some(json!(id)),
-            method: "tools/call".to_owned(),
-            params: json!({ "name": name, "arguments": arguments }),
-        })
-        .expect("response");
-    assert!(
-        resp.error.is_none(),
-        "unexpected RPC error: {:?}",
-        resp.error
-    );
-    let result = resp.result.expect("tool result");
+    let resp = send_rpc(
+        state,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": { "name": name, "arguments": arguments }
+        }),
+    )
+    .expect("response");
+    assert!(resp.get("error").is_none(), "unexpected RPC error: {resp}");
+    let result = &resp["result"];
     let is_error = result["isError"].as_bool().expect("isError bool");
     let text = result["content"][0]["text"].as_str().expect("content text");
     let payload: Value = serde_json::from_str(text).expect("valid JSON text payload");
@@ -171,16 +177,58 @@ fn mcp_rejects_malformed_optional_tool_arguments() {
         "expected error for non-string verify_spec z3: {bad_spec_z3}"
     );
 
-    // Non-object `arguments` must fail with JSON-RPC -32602.
-    let bad_args_resp = state
-        .handle_request(RpcRequest {
-            jsonrpc: Some("2.0".to_owned()),
-            id: Some(json!(9)),
-            method: "tools/call".to_owned(),
-            params: json!({ "name": "terrane_check", "arguments": 123 }),
-        })
-        .expect("response");
-    assert_eq!(bad_args_resp.error.expect("rpc error").code, -32602);
+    // Non-object `arguments` must fail with JSON-RPC -32602 (handled inside cli.wasm).
+    let bad_args_resp = send_rpc(
+        &mut state,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": { "name": "terrane_check", "arguments": 123 }
+        }),
+    )
+    .expect("response");
+    assert_eq!(bad_args_resp["error"]["code"], json!(-32602));
+}
+
+#[test]
+fn mcp_self_hosted_protocol_initialize_catalog_and_errors() {
+    let mut state = OracleState::new();
+    let init = send_rpc(
+        &mut state,
+        &json!({ "jsonrpc": "2.0", "id": 100, "method": "initialize" }),
+    )
+    .expect("init response");
+    assert_eq!(
+        init["result"]["serverInfo"]["name"],
+        json!("terrane-oracle")
+    );
+
+    let catalog = send_rpc(
+        &mut state,
+        &json!({ "jsonrpc": "2.0", "id": 101, "method": "tools/list" }),
+    )
+    .expect("tools/list response");
+    assert_eq!(
+        catalog["result"]["tools"].as_array().expect("tools").len(),
+        8
+    );
+
+    assert!(
+        send_rpc(
+            &mut state,
+            &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+        )
+        .is_none()
+    );
+
+    let parse_err: Value = serde_json::from_str(
+        &state
+            .handle_line("{not valid json")
+            .expect("parse error response"),
+    )
+    .expect("valid error JSON");
+    assert_eq!(parse_err["error"]["code"], json!(-32700));
 }
 
 #[test]

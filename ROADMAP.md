@@ -3,9 +3,9 @@
 Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Self-Hosted CLI & MCP Server (`plates/cli/`) + Thin Native Host Kernel (~1–2k lines of Rust):**
-   - Implement CLI argument routing, single-root Plate/workspace walking, bootstrap orchestration, and the JSON-RPC 2.0 MCP compiler oracle server as a standalone executable Plate (`plates/cli/`, built on `std/io`, `std/fs`, `std/alloc`, and `plates/compiler`).
-   - Collapse all five `crates/` into a single minimal safe-Rust host kernel (Wasmtime + OS capability hooks `io`/`fs`/`http`/`net`/`proc` + Z3 solver bridge) whose `main()` boots `plates/cli/.trn/bootstrap/terrane.wasm` and forwards `argv`.
+1. **Thin Native Host Kernel (~1–2k lines of Rust) & Self-Hosted Workspace/Bootstrap Driver:**
+   - Extend `plates/cli/` (which already owns CLI argument/flag routing, help/version output, and the full JSON-RPC 2.0 / 8-tool MCP protocol engine in `plates/cli/.trn/bootstrap/cli.wasm` with `clap` retired) with self-hosted Plate/workspace walking, bootstrap orchestration, and CLI report formatting (using `std/fs` + `std/io`).
+   - Collapse the remaining `crates/` plumbing into a single minimal safe-Rust host kernel (Wasmtime + OS capability hooks `io`/`fs`/`http`/`net`/`proc` + Z3 solver bridge) whose `main()` boots `plates/cli/.trn/bootstrap/cli.wasm` and forwards `argv`.
 2. **OpenAPI 3.1 & JSON Schema export from `.trn.md` HTTP specs (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `std/http` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
 
 ## Next

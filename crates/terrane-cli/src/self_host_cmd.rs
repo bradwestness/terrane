@@ -437,17 +437,52 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
         }
     }
 
+    let cli_bytes_total = bootstrap_cli_seed(compiler_dir, check_only)?;
     let pass_count = BOOTSTRAP_PASSES.len();
     let total_bytes: usize = stage2.iter().map(Vec::len).sum();
     if check_only {
         println!(
-            "bootstrap check ok: all {pass_count} passes match embedded seeds bit-for-bit ({total_bytes} bytes total)"
+            "bootstrap check ok: all {pass_count} passes match embedded seeds bit-for-bit ({total_bytes} bytes total; cli.wasm={cli_bytes_total}B)"
         );
     } else {
         println!(
-            "bootstrap ok: wrote {pass_count} fixed-point verified passes to {} ({total_bytes} bytes total)",
+            "bootstrap ok: wrote {pass_count} fixed-point verified passes to {} ({total_bytes} bytes total; cli.wasm={cli_bytes_total}B)",
             out_dir.display()
         );
     }
     Ok(())
+}
+
+fn bootstrap_cli_seed(compiler_dir: &Path, check_only: bool) -> Result<usize> {
+    let cli_plate_dir = Path::new("plates/cli");
+    if compiler_dir != Path::new("plates/compiler/.trn")
+        || !cli_plate_dir.join("_plate.trn.md").is_file()
+    {
+        return Ok(0);
+    }
+    let built = terrane_spec::build_executable_plate(
+        "cli",
+        Path::new("plates"),
+        &[Path::new("plates").to_path_buf()],
+        None,
+    )
+    .map_err(anyhow::Error::msg)
+    .context("failed to self-compile plates/cli")?;
+    if check_only {
+        if built.wasm_bytes.as_slice() != crate::cli_bridge::BOOTSTRAP_CLI_WASM {
+            bail!(
+                "bootstrap seed drift on 'plates/cli/.trn/bootstrap/cli.wasm': embedded={}B vs fresh={}B (run `terrane bootstrap`)",
+                crate::cli_bridge::BOOTSTRAP_CLI_WASM.len(),
+                built.wasm_bytes.len()
+            );
+        }
+    } else {
+        let cli_seed = cli_plate_dir.join(".trn/bootstrap/cli.wasm");
+        if let Some(parent) = cli_seed.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&cli_seed, &built.wasm_bytes)
+            .with_context(|| format!("failed to write '{}'", cli_seed.display()))?;
+    }
+    Ok(built.wasm_bytes.len())
 }
