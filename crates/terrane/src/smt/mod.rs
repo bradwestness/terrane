@@ -2,7 +2,9 @@
 //! Terrane's self-hosted `compiler/smt_vcgen.wasm`.
 
 mod cache;
+mod pool;
 mod solver;
+mod worker;
 
 use crate::ir::Span;
 use serde::{Deserialize, Serialize};
@@ -169,12 +171,12 @@ fn prove_queries(
     queries: Vec<SmtQuery>,
     config: &Z3Config,
 ) -> Result<ProofReport, SmtError> {
+    let outcomes = pool::prove_queries_parallel(&queries, config)?;
     let mut results = Vec::with_capacity(queries.len());
     let mut proved = 0usize;
     let mut failed = 0usize;
 
-    for query in queries {
-        let outcome = solver::run_z3_query(&query, config)?;
+    for (query, outcome) in queries.into_iter().zip(outcomes) {
         match outcome.status {
             ObligationStatus::Proved => proved += 1,
             ObligationStatus::Counterexample | ObligationStatus::Unknown => failed += 1,

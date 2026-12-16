@@ -60,13 +60,16 @@ pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
 pub(crate) fn print_check_diagnostics(file: &Path, report: &SelfHostCheckOutput) {
     for d in &report.diagnostics {
         eprintln!(
-            "[{:?}] ({}:{}:{}): {}",
-            d.code,
+            "[{}] ({}:{}:{}): {}",
+            d.code.code_str(),
             file.display(),
             d.span.line,
             d.span.col,
             d.message
         );
+        if let Some(snippet) = &d.snippet {
+            eprintln!("{snippet}");
+        }
     }
 }
 

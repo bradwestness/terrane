@@ -2,7 +2,7 @@
 //! backed exclusively by `compiler/bootstrap/spec_verify.wasm::overlay_spec_contracts`
 //! and `compiler/bootstrap/ir_checker.wasm`.
 
-use crate::ir::{Module, ParamMode, SExpr, StructDef, Type, format_expr, format_module};
+use crate::ir::{Module, ParamMode, SExpr, StructDef, Type, format_expr};
 use crate::spec::ast::Spec;
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::tlv::TlvWriter;
@@ -173,12 +173,17 @@ pub(crate) fn check_contracted_source(
         Ok(check) if check.ok => true,
         Ok(check) => {
             for d in check.diagnostics {
+                let mut message = format!(
+                    "spec contract error ({}:{}): {}",
+                    d.span.line, d.span.col, d.message
+                );
+                if let Some(snippet) = d.snippet {
+                    message.push('\n');
+                    message.push_str(&snippet);
+                }
                 failures.push(VerifyFailure {
                     stage: "exports".to_owned(),
-                    message: format!(
-                        "spec contract error ({}:{}): {}",
-                        d.span.line, d.span.col, d.message
-                    ),
+                    message,
                     witness: None,
                 });
             }
@@ -197,12 +202,11 @@ pub(crate) fn check_contracted_source(
 
 pub(crate) fn overlay_spec_contracts(
     spec: &Spec,
-    module: &Module,
+    mod_src: &str,
     failures: &mut Vec<VerifyFailure>,
 ) -> Option<String> {
-    let mod_src = format_module(module);
     let exports_tlv = encode_exports_tlv(spec);
-    match overlay_spec_contracts_self_hosted(&mod_src, &exports_tlv) {
+    match overlay_spec_contracts_self_hosted(mod_src, &exports_tlv) {
         Ok(Ok(contracted_src)) => Some(contracted_src),
         Ok(Err(msgs)) => {
             for message in msgs {

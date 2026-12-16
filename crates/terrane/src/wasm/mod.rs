@@ -62,6 +62,7 @@ pub use seed_override::with_bootstrap_override;
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
 pub use self_host_check::{
     SelfHostCheckOutput, SelfHostDiagCode, SelfHostDiagnostic, check_module_with_wasm,
+    format_source_snippet,
 };
 pub use self_host_contracts::{
     overlay_spec_contracts_self_hosted, synthesize_extremal_corners_self_hosted,

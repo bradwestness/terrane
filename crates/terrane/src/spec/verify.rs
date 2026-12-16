@@ -1,6 +1,6 @@
 //! Full-stack spec verifier: capabilities + signatures + Z3 contracts + Wasm/fuel/arena budgets + scenarios.
 
-use crate::ir::Module;
+use crate::ir::{Module, format_module};
 use crate::smt::{ObligationStatus, Z3Config, prove_smt_bundle_subset};
 use crate::spec::ast::Spec;
 use crate::spec::budget_stress::run_extremal_budget_stress;
@@ -11,8 +11,8 @@ use crate::spec::verify_contracts::{
     check_contracted_source, expand_spec_invariants, overlay_spec_contracts,
 };
 use crate::wasm::{
-    SmtMode, check_module_caps_self_hosted, check_module_self_hosted, emit_wasm_with_exports,
-    generate_vcs_for_source_mode,
+    SmtMode, check_module_caps_self_hosted, check_source_self_hosted, emit_wasm_with_exports,
+    format_source_snippet, generate_vcs_for_source_mode,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,10 +102,17 @@ pub fn verify_module_against_spec(
     };
 
     // 1. Static type / ownership / effect check.
-    let check_ok = run_static_check(&effective_module, &mut failures);
+    let formatted_src = format_module(&effective_module);
+    let check_ok = run_static_check(&formatted_src, &mut failures);
 
     // 2. Capability boundary gate.
     check_capabilities(spec, &effective_module, &mut failures);
+
+    // Short-circuit before contract overlay & Z3 proofs when static checking fails,
+    // avoiding slow and noisy secondary solver errors on ill-typed IR.
+    if !check_ok {
+        return failed_report(spec, module, failures);
+    }
 
     // 3. Expand module-level `## Invariants` and overlay spec-authoritative contracts.
     let expanded_spec = match expand_spec_invariants(spec, &effective_module) {
@@ -116,11 +123,11 @@ pub fn verify_module_against_spec(
         }
     };
     let Some(contracted_src) =
-        overlay_spec_contracts(&expanded_spec, &effective_module, &mut failures)
+        overlay_spec_contracts(&expanded_spec, &formatted_src, &mut failures)
     else {
         return failed_report(spec, module, failures);
     };
-    if !check_contracted_source(&contracted_src, &mut failures) {
+    if contracted_src != formatted_src && !check_contracted_source(&contracted_src, &mut failures) {
         return failed_report(spec, module, failures);
     }
 
@@ -137,22 +144,6 @@ pub fn verify_module_against_spec(
         effective_smt_mode,
         &mut failures,
     );
-
-    if !check_ok {
-        return VerifyReport {
-            spec: spec.name.clone(),
-            module: module.name.clone(),
-            passed: false,
-            obligations_proved,
-            obligations_total,
-            scenarios_passed: 0,
-            extremal_probes_passed: 0,
-            wasm_bytes: None,
-            peak_fuel: 0,
-            peak_arena_bytes: 0,
-            failures,
-        };
-    }
 
     // 5. Wasm emission + binary size budget.
     let Some(wasm) = emit_and_check_wasm_budget(&effective_module, spec, &mut failures) else {
@@ -230,20 +221,25 @@ fn emit_and_check_wasm_budget(
     Some(wasm)
 }
 
-fn run_static_check(module: &Module, failures: &mut Vec<VerifyFailure>) -> bool {
-    match check_module_self_hosted(module) {
+fn run_static_check(formatted_src: &str, failures: &mut Vec<VerifyFailure>) -> bool {
+    match check_source_self_hosted(formatted_src) {
         Ok(check) => {
             if !check.ok {
                 for d in check.diagnostics {
+                    let mut message = format!(
+                        "[{}] ({}:{}): {}",
+                        d.code.code_str(),
+                        d.span.line,
+                        d.span.col,
+                        d.message
+                    );
+                    if let Some(snippet) = d.snippet {
+                        message.push('\n');
+                        message.push_str(&snippet);
+                    }
                     failures.push(VerifyFailure {
                         stage: "check".to_owned(),
-                        message: format!(
-                            "[{}] ({}:{}): {}",
-                            d.code.code_str(),
-                            d.span.line,
-                            d.span.col,
-                            d.message
-                        ),
+                        message,
                         witness: None,
                     });
                 }
@@ -349,12 +345,17 @@ fn run_proof_gate(
         Ok(report) => {
             for ob in report.obligations {
                 if ob.status != ObligationStatus::Proved {
+                    let mut message =
+                        format!("{} ({}) failed: {}", ob.function, ob.kind, ob.description);
+                    if let Some(snippet) =
+                        format_source_snippet(contracted_src, ob.span.line, ob.span.col)
+                    {
+                        message.push('\n');
+                        message.push_str(&snippet);
+                    }
                     failures.push(VerifyFailure {
                         stage: "proof".to_owned(),
-                        message: format!(
-                            "{} ({}) failed: {}",
-                            ob.function, ob.kind, ob.description
-                        ),
+                        message,
                         witness: ob.counterexample,
                     });
                 }

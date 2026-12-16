@@ -124,6 +124,33 @@ pub struct SelfHostDiagnostic {
     pub message: String,
     /// Raw `detail` payload (e.g. missing capability bit or source span).
     pub detail: i64,
+    /// Optional single-line source excerpt with caret pointing at `span`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+}
+
+/// Formats a compact source-line + caret excerpt for a 1-based `(line, col)` span.
+#[must_use]
+pub fn format_source_snippet(source: &str, line: usize, col: usize) -> Option<String> {
+    if line == 0 {
+        return None;
+    }
+    let raw = source.lines().nth(line - 1)?;
+    let trimmed_start = raw.trim_start();
+    if trimmed_start.is_empty() {
+        return None;
+    }
+    let indent_chars = raw
+        .chars()
+        .count()
+        .saturating_sub(trimmed_start.chars().count());
+    let display: String = trimmed_start.chars().take(120).collect();
+    let max_caret = display.chars().count();
+    let caret_offset = col
+        .saturating_sub(1)
+        .saturating_sub(indent_chars)
+        .min(max_caret);
+    Some(format!("  | {display}\n  | {}^", " ".repeat(caret_offset)))
 }
 
 /// Complete result and resource profile from running the 3-stage self-hosted Wasm checker.
@@ -210,6 +237,7 @@ pub fn check_module_with_wasm(
             span,
             message: format_diag_message(code, detail, source),
             detail,
+            snippet: format_source_snippet(source, span.line, span.col),
         });
     }
 

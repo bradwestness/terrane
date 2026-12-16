@@ -252,12 +252,14 @@ pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
     raw
 }
 
-const MAX_CACHED_MODULES: usize = 64;
+const MAX_CACHED_MODULES: usize = 256;
 
 struct SharedRuntime {
     engine: Engine,
     linker: Linker<VirtualHost>,
-    modules: Mutex<HashMap<Vec<u8>, Module>>,
+    pinned_keys: std::collections::HashSet<[u8; 32]>,
+    pinned_modules: Mutex<HashMap<[u8; 32], Module>>,
+    modules: Mutex<HashMap<[u8; 32], Module>>,
 }
 
 static SHARED_RUNTIME: OnceLock<Result<SharedRuntime, String>> = OnceLock::new();
@@ -268,9 +270,15 @@ fn shared_runtime() -> Result<&'static SharedRuntime, RuntimeError> {
         cfg.consume_fuel(true);
         let engine = Engine::new(&cfg).map_err(|e| e.to_string())?;
         let linker = build_host_linker_for_mask(&engine, None).map_err(|e| e.to_string())?;
+        let pinned_keys = crate::wasm::BOOTSTRAP_PASSES
+            .iter()
+            .map(|(_, bytes)| *blake3::hash(bytes).as_bytes())
+            .collect();
         Ok(SharedRuntime {
             engine,
             linker,
+            pinned_keys,
+            pinned_modules: Mutex::new(HashMap::new()),
             modules: Mutex::new(HashMap::new()),
         })
     }) {
@@ -286,26 +294,31 @@ pub(crate) fn instantiate_cached(
     run_cfg: &RunConfig,
 ) -> Result<(Store<VirtualHost>, wasmtime::Instance), RuntimeError> {
     let rt = shared_runtime()?;
+    let key = *blake3::hash(wasm_bytes).as_bytes();
+    let is_pinned = rt.pinned_keys.contains(&key);
+    let cache_map = if is_pinned {
+        &rt.pinned_modules
+    } else {
+        &rt.modules
+    };
     let module = {
-        let guard = rt
-            .modules
+        let guard = cache_map
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.get(wasm_bytes).cloned()
+        guard.get(&key).cloned()
     };
     let module = if let Some(m) = module {
         m
     } else {
         let compiled = Module::new(&rt.engine, wasm_bytes)
             .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-        let mut guard = rt
-            .modules
+        let mut guard = cache_map
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() >= MAX_CACHED_MODULES {
+        if !is_pinned && guard.len() >= MAX_CACHED_MODULES {
             guard.clear();
         }
-        guard.insert(wasm_bytes.to_vec(), compiled.clone());
+        guard.insert(key, compiled.clone());
         compiled
     };
     let mut store = Store::new(&rt.engine, VirtualHost::new(run_cfg));
