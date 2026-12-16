@@ -37,6 +37,10 @@ pub struct Spec {
     /// Shared spec-level constants (`## Constants`) substituted into contracts and examples.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub constants: BTreeMap<String, TypedVal>,
+    /// Module-level struct invariants (`## Invariants`) automatically assumed on matching
+    /// parameters and proved on matching return values and mutated parameters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invariants: Vec<TypeInvariant>,
     /// Exported function signatures and Z3-checked contracts.
     pub exports: Vec<ExportSpec>,
     /// Hard bare-metal Wasm/fuel/arena ceilings.
@@ -68,6 +72,15 @@ pub struct DepSpec {
     /// Every transitively invoked function from this plate must stay within this set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow: Option<BTreeSet<Effect>>,
+}
+
+/// A module-level struct invariant declared under `## Invariants` (`TypeName: expr`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TypeInvariant {
+    /// Struct type name (e.g. `StrBuf`).
+    pub type_name: String,
+    /// Lowered invariant predicate referencing struct fields directly.
+    pub expr: SExpr,
 }
 
 /// Typed parameter declaration in a `.trn.md` export signature.

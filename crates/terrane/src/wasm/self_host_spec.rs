@@ -122,6 +122,15 @@ pub enum SelfHostSpecRecord {
         /// 1-based source line number.
         line: usize,
     },
+    /// `## Invariants` entry (`TypeName: expr`).
+    Invariant {
+        /// Struct type name.
+        type_name: String,
+        /// Raw invariant expression slice.
+        expr: String,
+        /// 1-based source line number.
+        line: usize,
+    },
     /// `Given`, `Returns`, or `Param` bullet under an export.
     Contract {
         /// Enclosing export index.

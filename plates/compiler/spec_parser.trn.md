@@ -18,6 +18,7 @@ Parses Executable Markdown (`.trn.md`) specifications and `_plate.trn.md` Plate 
 - `ERR_BAD_LIMIT = 7`
 - `ERR_BAD_EXPORT = 8`
 - `ERR_BAD_SUBSECTION = 9`
+- `ERR_BAD_CONTRACT = 10`
 - `ERR_BAD_MERMAID = 12`
 - `ERR_BAD_DEP = 14`
 
@@ -102,6 +103,10 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Limits\n- Profile: heavy\n" | STATUS_OK |
 | "# a\n## Limits\n- Profile: bogus\n" | ERR_BAD_LIMIT |
 | "# a\n## Behavior\n### `f(x: int) -> int`\n- Assumes `x >= 0`\n- Guarantees `result >= 0`\n| x | returns |\n| - | - |\n| 1 | 1 |\n" | STATUS_OK |
+| "# a\n## Invariants\n- `StrBuf`: `0 <= count <= len(data)`\n## Behavior\n### `f(x: int) -> int`\n- Given `x >= 0`\n- When `x > 0`, then `result > 0`\n- Then `result >= 0`\n" | STATUS_OK |
+| "# a\n## Invariants\n- `bad`: `x >= 0`\n" | ERR_BAD_CONTRACT |
+| "# a\n## Invariants\n## Invariants\n" | ERR_DUP_SECTION |
+| "# a\n## Behavior\n### `step(s: S, e: E) -> R`\n#### State Machine\n```mermaid\nstateDiagram-v2\n  [*] --> A\n  A --> B : Go\n```\n| s | e | returns |\n| - | - | - |\n| A | Go | B |\n" | STATUS_OK |
 
 #### Case: valid minimal executable spec
 - `src`:

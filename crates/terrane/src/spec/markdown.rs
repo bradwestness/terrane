@@ -8,12 +8,12 @@
 
 use crate::spec::ast::{
     Budget, CapabilityPolicy, DepSpec, ExportSpec, ParamSpec, Scenario, Spec, SpecParseError,
-    TopologyDiagram, TopologyEdge,
+    TopologyDiagram, TopologyEdge, TypeInvariant,
 };
 use crate::spec::markdown_cases::{CaseBuilder, parse_const_entry, resolve_spec_constants};
 use crate::spec::markdown_helpers::{
-    StateMachineBuilder, hydrate_sequences, md_err, parse_contract_bullet, parse_md_type,
-    parse_table_header, parse_table_row,
+    StateMachineBuilder, hydrate_sequences, md_err, parse_contract_bullet, parse_inline_expr,
+    parse_md_type, parse_table_header, parse_table_row,
 };
 use crate::spec::policy::mask_to_effects;
 use crate::spec::property_parse::{PropertyHeader, parse_property_bullet, parse_property_heading};
@@ -39,6 +39,7 @@ enum PendingBlock {
 struct Hydrator<'a> {
     parsed: &'a SelfHostSpecOutput,
     constants: BTreeMap<String, TypedVal>,
+    invariants: Vec<TypeInvariant>,
     exports: Vec<ExportSpec>,
     scenarios: Vec<Scenario>,
     saw_topology: bool,
@@ -59,6 +60,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     let mut h = Hydrator {
         parsed: &parsed,
         constants: BTreeMap::new(),
+        invariants: Vec::new(),
         exports,
         scenarios: Vec::new(),
         saw_topology: false,
@@ -75,6 +77,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
 
     let Hydrator {
         constants,
+        mut invariants,
         mut exports,
         mut scenarios,
         saw_topology,
@@ -94,7 +97,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         scenarios.push(Scenario::Topology(TopologyDiagram { edges }));
     }
     hydrate_sequences(&parsed.sequence_scenarios, &constants, &mut scenarios)?;
-    resolve_spec_constants(&constants, &mut exports, &mut scenarios);
+    resolve_spec_constants(&constants, &mut invariants, &mut exports, &mut scenarios);
 
     Ok(Spec {
         name: parsed.name,
@@ -107,6 +110,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         },
         deps,
         constants,
+        invariants,
         exports,
         budget: Budget {
             max_wasm_bytes: parsed.max_wasm_bytes,
@@ -180,6 +184,17 @@ impl Hydrator<'_> {
         match rec {
             SelfHostSpecRecord::Const { name, value, line } => {
                 parse_const_entry(name, value, *line, &mut self.constants)
+            }
+            SelfHostSpecRecord::Invariant {
+                type_name,
+                expr,
+                line,
+            } => {
+                self.invariants.push(TypeInvariant {
+                    type_name: type_name.clone(),
+                    expr: parse_inline_expr(expr, *line)?,
+                });
+                Ok(())
             }
             SelfHostSpecRecord::Contract {
                 exp_idx,

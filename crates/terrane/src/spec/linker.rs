@@ -11,6 +11,7 @@ use crate::spec::ast::{DepSpec, Spec};
 use crate::spec::plate::{PlateMember, PlateSummary, ResolvedPlate, discover_plate};
 use crate::spec::policy::{effects_to_mask, mask_to_effects};
 use crate::spec::verify::VerifyFailure;
+use crate::spec::verify_contracts::expand_spec_invariants;
 use crate::wasm::{
     check_module_caps_self_hosted, collect_module_callees_self_hosted, parse_module,
     rewrite_dep_module_self_hosted,
@@ -487,7 +488,9 @@ fn format_effects(set: &BTreeSet<Effect>) -> String {
 }
 
 fn overlay_dep_spec_contracts(member: &PlateMember, fname: &str, func: &mut Function) {
-    if let Some(exp) = member.spec.exports.iter().find(|e| e.name == fname) {
+    let eff = expand_spec_invariants(&member.spec, &member.module);
+    let spec_ref = eff.as_deref().unwrap_or(&member.spec);
+    if let Some(exp) = spec_ref.exports.iter().find(|e| e.name == fname) {
         let reqs = (!exp.requires.is_empty()).then_some(exp.requires.as_slice());
         let ens = (!exp.ensures.is_empty()).then_some(exp.ensures.as_slice());
         func.replace_contracts(reqs, ens);

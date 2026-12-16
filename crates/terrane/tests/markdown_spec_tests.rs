@@ -1316,3 +1316,157 @@ fn structured_property_falsification_witness_and_invalid_generators() {
         );
     }
 }
+
+const BDD_DEMO_SPEC: &str = r"# bdd_demo
+
+BDD-style module demonstrating `## Invariants`, `Given`/`When`/`Then`, inline tables, and single-tick properties.
+
+## Permissions
+- Only: `alloc`
+
+## Limits
+- Profile: embedded
+
+## Invariants
+- `Counter`: `0 <= val <= max <= 1000000`
+
+## Behavior
+
+### `make_counter(max: int) -> Counter`
+
+Creates a counter at 0 with ceiling `max`.
+
+- Given `0 <= max <= 100`
+- Then `result.val == 0 and result.max == max`
+
+### `bump(c: Counter, delta: int) -> int`
+
+Increments `c.val` by `delta`, clamping at `c.max`, and returns the new value.
+
+- Given `0 <= delta <= 100`
+- When `c.val + delta <= c.max`, then `result == c.val`
+- Then `0 <= result <= c.max`
+
+### `is_non_neg(n: int) -> bool`
+
+Returns true when `n >= 0`.
+
+- When `n >= 0`, then `result == true`
+- When `n < 0`, then `result == false`
+
+| n | returns |
+| --- | --- |
+| -1 | false |
+| 0 | true |
+| 7 | true |
+
+#### Property (10 runs, `n`: int(0..=50))
+- `is_non_neg(n)`
+
+### `echo_len(s: text, xs: list) -> int`
+
+Returns combined length of `s` and `xs`.
+
+- Then `result == len(s) + len(xs)`
+
+#### Property (10 runs, `s`: ascii(0..=12), `xs`: buf(0..=8, -5..=5))
+- `echo_len(s, xs) >= len(s)`
+";
+
+#[test]
+fn bdd_behavior_given_when_then_invariants_and_single_tick_properties_verify_end_to_end() {
+    let spec = parse_spec(BDD_DEMO_SPEC).expect("parse BDD spec");
+    assert_eq!(spec.invariants.len(), 1);
+    assert_eq!(spec.invariants[0].type_name, "Counter");
+
+    let good_mod = parse_module(
+        r"(module bdd_demo
+          (struct Counter (field val i64) (field max i64))
+          (fn make_counter
+            (params (val max i64))
+            (eff alloc)
+            (ret Counter)
+            (body (ret (new Counter 0 max))))
+          (fn bump
+            (params (mut c Counter) (val delta i64))
+            (eff)
+            (ret i64)
+            (body
+              (let next (add (get c val) delta))
+              (if (le next (get c max))
+                (then (set_field c val next))
+                (else (set_field c val (get c max))))
+              (ret (get c val))))
+          (fn is_non_neg
+            (params (val n i64))
+            (eff)
+            (ret bool)
+            (body (ret (ge n 0))))
+          (fn echo_len
+            (params (ref s bytes) (ref xs buf))
+            (eff)
+            (ret i64)
+            (body (ret (add (len s) (len xs))))))",
+    )
+    .expect("parse good BDD module");
+    let rep = verify_module_against_spec(&spec, &good_mod, &VerifyConfig::default());
+    assert!(rep.passed, "expected BDD spec to pass: {rep:#?}");
+    assert!(rep.obligations_proved > 0);
+    assert!(rep.scenarios_passed >= 23);
+}
+
+#[test]
+fn struct_invariants_catch_broken_mutation_and_unknown_struct() {
+    let spec = parse_spec(BDD_DEMO_SPEC).expect("parse BDD spec");
+    let bad_inv_mod = parse_module(
+        r"(module bdd_demo
+          (struct Counter (field val i64) (field max i64))
+          (fn make_counter
+            (params (val max i64))
+            (eff alloc)
+            (ret Counter)
+            (body (ret (new Counter 0 max))))
+          (fn bump
+            (params (mut c Counter) (val delta i64))
+            (eff)
+            (ret i64)
+            (body
+              (set_field c val (add (get c val) delta))
+              (ret (get c val))))
+          (fn is_non_neg
+            (params (val n i64))
+            (eff)
+            (ret bool)
+            (body (ret (ge n 0))))
+          (fn echo_len
+            (params (ref s bytes) (ref xs buf))
+            (eff)
+            (ret i64)
+            (body (ret (add (len s) (len xs))))))",
+    )
+    .expect("parse bad_inv module");
+    let bad_inv_rep = verify_module_against_spec(&spec, &bad_inv_mod, &VerifyConfig::default());
+    assert!(
+        !bad_inv_rep.passed && bad_inv_rep.failures.iter().any(|f| f.stage == "proof"),
+        "expected Z3 to catch struct invariant violation, got: {bad_inv_rep:#?}"
+    );
+
+    let bad_struct_spec = parse_spec(
+        "# bad_inv\n## Permissions\n- Only: pure\n## Invariants\n- `Ghost`: `x >= 0`\n## Behavior\n### `id(x: int) -> int`\n- Then `result == x`\n",
+    )
+    .expect("parse bad_struct_spec");
+    let id_mod = parse_module(
+        "(module bad_inv (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))",
+    )
+    .expect("parse id_mod");
+    let bad_struct_rep =
+        verify_module_against_spec(&bad_struct_spec, &id_mod, &VerifyConfig::default());
+    assert!(
+        !bad_struct_rep.passed
+            && bad_struct_rep
+                .failures
+                .iter()
+                .any(|f| f.stage == "exports" && f.message.contains("unknown struct 'Ghost'")),
+        "expected unknown struct invariant error, got: {bad_struct_rep:#?}"
+    );
+}

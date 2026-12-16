@@ -799,6 +799,79 @@
                   (then (ret (call mk_err "invalid variable name in Fuzz/Property heading"))))
                 (let spec_s (call trim_left heading (add col_p 1) b))
                 (let spec_e (call trim_right heading spec_s b))
+                ; Support uniform call-style syntax: `int(lo..=hi)`, `bytes(lo..=hi)`, `ascii(lo..=hi)`, `buf(lo..=hi[, elo..=ehi])`
+                (let_mut lp_g -1)
+                (let_mut gi spec_s)
+                (while
+                  (inv (and (ge gi spec_s) (le gi spec_e) (or (eq lp_g -1) (and (ge lp_g spec_s) (lt lp_g spec_e)))))
+                  (decreases (sub spec_e gi))
+                  (lt gi spec_e)
+                  (if (eq (load_u8 heading gi) CH_LPAREN)
+                    (then (set lp_g gi) (break)))
+                  (set gi (add gi 1)))
+                (if (and (ge lp_g spec_s) (and (gt spec_e (add lp_g 1)) (eq (load_u8 heading (sub spec_e 1)) CH_RPAREN)))
+                  (then
+                    (let ks0 (call trim_left heading spec_s lp_g))
+                    (let ke0 (call trim_right heading ks0 lp_g))
+                    (let ks (call strip_ticks_l heading ks0 ke0))
+                    (let ke (call strip_ticks_r heading ks ke0))
+                    (let arg_s (call trim_left heading (add lp_g 1) (sub spec_e 1)))
+                    (let arg_e (call trim_right heading arg_s (sub spec_e 1)))
+                    (let_mut gkind 0)
+                    (if (call slice_eq_ci_lit heading ks ke "int") (then (set gkind GEN_INT)))
+                    (if (call slice_eq_ci_lit heading ks ke "bytes") (then (set gkind GEN_BYTES)))
+                    (if (or (call slice_eq_ci_lit heading ks ke "ascii") (call slice_eq_ci_lit heading ks ke "text")) (then (set gkind GEN_ASCII)))
+                    (if (or (call slice_eq_ci_lit heading ks ke "buf") (call slice_eq_ci_lit heading ks ke "list")) (then (set gkind GEN_BUF)))
+                    (if (eq gkind 0)
+                      (then (ret (call mk_err "unknown generator type; expected int, bytes, ascii, text, buf, or list"))))
+                    (let_mut elo -1000)
+                    (let_mut ehi 1000)
+                    (let_mut r_s arg_s)
+                    (let_mut r_e arg_e)
+                    (if (eq gkind GEN_BUF)
+                      (then
+                        (let_mut cm -1)
+                        (let_mut ci2 arg_s)
+                        (while
+                          (inv (and (ge ci2 arg_s) (le ci2 arg_e) (or (eq cm -1) (and (ge cm arg_s) (lt cm arg_e)))))
+                          (decreases (sub arg_e ci2))
+                          (lt ci2 arg_e)
+                          (if (eq (load_u8 heading ci2) CH_COMMA)
+                            (then (set cm ci2) (break)))
+                          (set ci2 (add ci2 1)))
+                        (if (ge cm arg_s)
+                          (then
+                            (set r_e (call trim_right heading arg_s cm))
+                            (let_mut es0 (call trim_left heading (add cm 1) arg_e))
+                            (if (and (le (add es0 5) arg_e) (call slice_starts_ci_lit heading es0 arg_e "elem "))
+                              (then (set es0 (call trim_left heading (add es0 5) arg_e))))
+                            (if (not (call parse_range_tok heading es0 arg_e consts_tlv num_tmp))
+                              (then (ret (call mk_err "invalid buf element range in Property heading"))))
+                            (set elo (load num_tmp 0))
+                            (set ehi (load num_tmp 1))
+                            (if (gt elo ehi)
+                              (then (ret (call mk_err "empty buf element range in Property heading"))))))))
+                    (if (not (call parse_range_tok heading r_s r_e consts_tlv num_tmp))
+                      (then (ret (call mk_err "expected '<lo>..=<hi>' or '<lo>..<hi>' inside generator(...)"))))
+                    (let lo (load num_tmp 0))
+                    (let hi (load num_tmp 1))
+                    (if (eq gkind GEN_INT)
+                      (then
+                        (if (gt lo hi) (then (ret (call mk_err "empty integer range in Property heading"))))
+                        (set elo 0)
+                        (set ehi 0))
+                      (else
+                        (if (or (lt lo 0) (gt lo hi)) (then (ret (call mk_err "invalid slice length range"))))
+                        (if (gt hi MAX_FUZZ_SLICE_LEN) (then (ret (call mk_err "property slice max length exceeds cap 4096"))))))
+                    (store vtbl vo ns)
+                    (store vtbl (add vo 1) ne)
+                    (store vtbl (add vo 2) gkind)
+                    (store vtbl (add vo 3) lo)
+                    (store vtbl (add vo 4) hi)
+                    (store vtbl (add vo 5) elo)
+                    (store vtbl (add vo 6) ehi)
+                    (set vcnt (add vcnt 1)))
+                  (else
                 (let tc (call split_ws_spans heading spec_s spec_e toks))
                 (if (lt tc 2)
                   (then (ret (call mk_err "expected 'bytes|ascii|buf len `<lo>..=<hi>`'"))))
@@ -846,7 +919,7 @@
                 (store vtbl (add vo 4) hi)
                 (store vtbl (add vo 5) -1000)
                 (store vtbl (add vo 6) 1000)
-                (set vcnt (add vcnt 1)))
+                (set vcnt (add vcnt 1)))))
               (else
                 ; Integer range: `<var> in <lo>..=<hi>` or `<var> from <lo> to <hi>`
                 (let tc (call split_ws_spans heading a b toks))
@@ -1017,6 +1090,114 @@
                 (set i (add i 1)))))))
       (ret false)))
 
+  ; Scans an unwrapped single-backtick rule `s[lo..hi]` for a unique top-level relational op
+  ; (with no top-level boolean combinators), else falls back to `op_tag = 7` (boolean true).
+  (fn split_single_tick_rule
+    (params (ref s bytes) (val lo i64) (val hi i64) (mut out buf))
+    (eff)
+    (req (and (ge lo 0) (le lo hi) (le hi (len s)) (ge (len out) 5)))
+    (ret bool)
+    (body
+      (let a (call trim_left s lo hi))
+      (let b (call trim_right s a hi))
+      (if (ge a b) (then (ret false)))
+      (let_mut depth 0)
+      (let_mut in_str false)
+      (let_mut has_comb false)
+      (let_mut rel_cnt 0)
+      (let_mut rel_op 0)
+      (let_mut rel_pos 0)
+      (let_mut rel_len 0)
+      (let_mut i a)
+      (while
+        (inv (and (ge i a) (le i b) (ge depth 0) (ge rel_cnt 0)))
+        (decreases (sub b i))
+        (lt i b)
+        (let c (load_u8 s i))
+        (if in_str
+          (then
+            (if (and (eq c CH_BSLASH) (lt (add i 1) b))
+              (then (set i (add i 2)))
+              (else
+                (if (eq c CH_DQUOTE) (then (set in_str false)))
+                (set i (add i 1)))))
+          (else
+            (if (eq c CH_DQUOTE)
+              (then (set in_str true) (set i (add i 1)))
+              (else
+                (if (or (eq c CH_LPAREN) (or (eq c CH_LBRACK) (eq c CH_LBRACE)))
+                  (then (set depth (add depth 1)) (set i (add i 1)))
+                  (else
+                    (if (or (eq c CH_RPAREN) (or (eq c CH_RBRACK) (eq c CH_RBRACE)))
+                      (then
+                        (if (gt depth 0) (then (set depth (sub depth 1))))
+                        (set i (add i 1)))
+                      (else
+                        (if (eq depth 0)
+                          (then
+                            (let_mut nxt -1)
+                            (if (lt (add i 1) b) (then (set nxt (load_u8 s (add i 1)))))
+                            ; Boolean combinators: `&&`, `||`, `=>`, or word-bounded `and`/`or`/`implies`
+                            (if (or (and (eq c 38) (eq nxt 38))
+                                    (or (and (eq c 124) (eq nxt 124))
+                                        (and (eq c CH_EQ) (eq nxt CH_GT))))
+                              (then
+                                (set has_comb true)
+                                (set i (add i 2)))
+                              (else
+                                (let prev_ok (or (eq i a) (not (call is_ident_cont (load_u8 s (sub i 1))))))
+                                (let_mut matched_kw 0)
+                                (if prev_ok
+                                  (then
+                                    (if (and (le (add i 3) b) (call slice_eq_ci_lit s i (add i 3) "and"))
+                                      (then
+                                        (if (or (eq (add i 3) b) (not (call is_ident_cont (load_u8 s (add i 3)))))
+                                          (then (set matched_kw 3)))))
+                                    (if (and (eq matched_kw 0) (and (le (add i 2) b) (call slice_eq_ci_lit s i (add i 2) "or")))
+                                      (then
+                                        (if (or (eq (add i 2) b) (not (call is_ident_cont (load_u8 s (add i 2)))))
+                                          (then (set matched_kw 2)))))
+                                    (if (and (eq matched_kw 0) (and (le (add i 7) b) (call slice_eq_ci_lit s i (add i 7) "implies")))
+                                      (then
+                                        (if (or (eq (add i 7) b) (not (call is_ident_cont (load_u8 s (add i 7)))))
+                                          (then (set matched_kw 7)))))))
+                                (if (gt matched_kw 0)
+                                  (then
+                                    (set has_comb true)
+                                    (set i (add i matched_kw)))
+                                  (else
+                                    (let_mut op 0)
+                                    (let_mut olen 0)
+                                    (if (and (eq c CH_EQ) (eq nxt CH_EQ)) (then (set op OP_EQ) (set olen 2)))
+                                    (if (and (eq c CH_BANG) (eq nxt CH_EQ)) (then (set op OP_NE) (set olen 2)))
+                                    (if (and (eq c CH_LT) (eq nxt CH_EQ)) (then (set op OP_LE) (set olen 2)))
+                                    (if (and (eq c CH_GT) (eq nxt CH_EQ)) (then (set op OP_GE) (set olen 2)))
+                                    (if (and (eq op 0) (eq c CH_LT)) (then (set op OP_LT) (set olen 1)))
+                                    (if (and (eq op 0) (eq c CH_GT)) (then (set op OP_GT) (set olen 1)))
+                                    (if (ne op 0)
+                                      (then
+                                        (set rel_cnt (add rel_cnt 1))
+                                        (set rel_op op)
+                                        (set rel_pos i)
+                                        (set rel_len olen)
+                                        (set i (add i olen)))
+                                      (else (set i (add i 1)))))))))
+                          (else (set i (add i 1)))))))))))))
+      (if (and (not has_comb) (eq rel_cnt 1))
+        (then
+          (store out 0 rel_op)
+          (store out 1 a)
+          (store out 2 rel_pos)
+          (store out 3 (add rel_pos rel_len))
+          (store out 4 b)
+          (ret true)))
+      (store out 0 7)
+      (store out 1 a)
+      (store out 2 b)
+      (store out 3 0)
+      (store out 4 0)
+      (ret true)))
+
   (fn split_property_bullet
     (params (ref bullet bytes))
     (eff alloc)
@@ -1024,11 +1205,31 @@
     (ret bytes)
     (body
       (let res (alloc 5))
-      (let_mut ok (call split_relop_pass bullet true res))
+      (let n (len bullet))
+      (let ta (call trim_left bullet 0 n))
+      (let tb (call trim_right bullet ta n))
+      ; Check if wrapped in a single backtick pair `` `...` `` with no inner backticks
+      (let_mut is_single_tick false)
+      (if (and (ge (sub tb ta) 3) (and (eq (load_u8 bullet ta) CH_BTICK) (eq (load_u8 bullet (sub tb 1)) CH_BTICK)))
+        (then
+          (set is_single_tick true)
+          (let_mut ti (add ta 1))
+          (while
+            (inv (and (ge ti (add ta 1)) (le ti (sub tb 1))))
+            (decreases (sub (sub tb 1) ti))
+            (lt ti (sub tb 1))
+            (if (eq (load_u8 bullet ti) CH_BTICK)
+              (then (set is_single_tick false) (break)))
+            (set ti (add ti 1)))))
+      (let_mut ok false)
+      (if is_single_tick
+        (then (set ok (call split_single_tick_rule bullet (add ta 1) (sub tb 1) res)))
+        (else
+          (set ok (call split_relop_pass bullet true res))
+          (if (not ok)
+            (then (set ok (call split_relop_pass bullet false res))))))
       (if (not ok)
-        (then (set ok (call split_relop_pass bullet false res))))
-      (if (not ok)
-        (then (ret (call mk_err "Fuzz/Property rule must be '`<lhs>` ==|!=|<|<=|>|>= `<rhs>`'"))))
+        (then (ret (call mk_err "Property rule must be a boolean or relational expression"))))
       (let out (alloc_bytes 18))
       (let wr (alloc 2))
       (store wr 0 0)

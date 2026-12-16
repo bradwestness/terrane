@@ -38,6 +38,7 @@ const REC_SIM_HDR: i64 = 27;
 const REC_FUZZ_HDR: i64 = 28;
 const REC_TOPO_START: i64 = 29;
 const REC_ENTRYPOINT: i64 = 30;
+const REC_INVARIANT: i64 = 31;
 
 pub(crate) struct DecodedRecords {
     pub(crate) module_doc: Option<String>,
@@ -215,6 +216,11 @@ impl RecordAcc {
         let line_w3 = usize::try_from(w[3]).unwrap_or(1).max(1);
         let line_w4 = usize::try_from(w[4]).unwrap_or(1).max(1);
         let rec = match kind {
+            REC_INVARIANT => SelfHostSpecRecord::Invariant {
+                type_name: slice_str(src, w[0], w[1])?,
+                expr: slice_str(src, w[2], w[3])?,
+                line: line_w4,
+            },
             REC_EXAMPLE_HDR => SelfHostSpecRecord::ExampleHeader {
                 exp_idx: ei,
                 row: slice_str(src, w[1], w[2])?,
@@ -357,9 +363,7 @@ pub(crate) fn decode_records(
                 });
             }
             REC_INCLUDE => acc.includes.push(slice_str(src, w1, w2)?),
-            REC_ENTRYPOINT => {
-                acc.entrypoint = Some(decode_entrypoint_record(src, w1, w2, w3, w4)?);
-            }
+            REC_ENTRYPOINT => acc.entrypoint = Some(decode_entrypoint_record(src, w1, w2, w3, w4)?),
             REC_MERMAID_EDGE => acc.push_mermaid_edge(src, w1, w2, w3, w4)?,
             REC_MERMAID_TO => acc.push_mermaid_to(src, w2, w3, w4, w5)?,
             REC_TOPO_ALIAS => {
