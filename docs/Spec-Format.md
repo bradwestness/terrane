@@ -4,7 +4,7 @@ In Terrane, humans do not review parenthesized `.trn` implementation bodies. Ins
 
 `.trn.md` renders natively on GitHub PRs, Wiki, and editors with Markdown tables, prose notes, human byte units (`1 KB`, `8 KB`), chained comparisons (`0 <= n <= 1024`), executable Mermaid diagrams, and multi-seed simulation sweeps—compiling directly into the canonical `Spec` AST for Z3 + Wasmtime enforcement and `.wit` world export.
 
-> Terrane's `.trn.md` format implements **[VerifiedMark Core `v0.1` (Level 2)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** plus the **Terrane WebAssembly Profile (`terrane-wasm/0.1`)**. See [[Terrane VerifiedMark Profile|Spec-Format-Specification]] for the formal extension specification.
+> Terrane's `.trn.md` format implements **[VerifiedMark Core `v0.1` (Level 2)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** and the canonical **[VerifiedMark WebAssembly Profile (`verifiedmark-wasm/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)**. See [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] for Terrane's runtime and tooling bindings.
 
 ---
 
