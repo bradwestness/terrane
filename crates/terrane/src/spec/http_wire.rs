@@ -18,6 +18,8 @@ pub struct HttpResponse {
     pub status: u16,
     /// `Content-Type` header value.
     pub content_type: String,
+    /// Optional custom response headers decoded from the `std/http/server` envelope trailer.
+    pub headers: Vec<(String, String)>,
     /// Raw response body bytes.
     pub body: Vec<u8>,
     /// Optional `Allow` header (set on `405 Method Not Allowed`).
@@ -65,12 +67,15 @@ pub fn validate_routes(spec: &Spec, failures: &mut Vec<VerifyFailure>) {
         let path_params: BTreeSet<&str> = route_param_names(&route.path).into_iter().collect();
         for p in &exp.params {
             let is_path_param = path_params.contains(p.name.as_str());
-            let is_req_field = matches!(p.name.as_str(), "body" | "path" | "query" | "method");
+            let is_req_field = matches!(
+                p.name.as_str(),
+                "body" | "path" | "query" | "method" | "headers"
+            );
             if !is_path_param && !is_req_field {
                 failures.push(VerifyFailure {
                     stage: "routes".to_owned(),
                     message: format!(
-                        "route '{} {}' handler '{}' parameter '{}' is neither a :param in the route nor one of body/path/query/method",
+                        "route '{} {}' handler '{}' parameter '{}' is neither a :param in the route nor one of body/path/query/method/headers",
                         route.method, route.path, exp.name, p.name
                     ),
                     witness: None,
@@ -98,9 +103,16 @@ pub fn validate_routes(spec: &Spec, failures: &mut Vec<VerifyFailure>) {
     }
 }
 
+pub(crate) struct ParsedHttpRequest {
+    pub(crate) method: String,
+    pub(crate) target: String,
+    pub(crate) headers: Vec<u8>,
+    pub(crate) body: Vec<u8>,
+}
+
 pub(crate) fn read_http_request(
     stream: TcpStream,
-) -> std::result::Result<(String, String, Vec<u8>), (u16, &'static str)> {
+) -> std::result::Result<ParsedHttpRequest, (u16, &'static str)> {
     let mut reader = BufReader::new(stream);
     let mut req_line = String::new();
     let n = reader
@@ -118,6 +130,7 @@ pub(crate) fn read_http_request(
 
     let mut total_hdr = n;
     let mut content_len: usize = 0;
+    let mut raw_headers = Vec::new();
     loop {
         let mut line = String::new();
         let ln = reader
@@ -130,15 +143,22 @@ pub(crate) fn read_http_request(
         if ln == 0 || line == "\r\n" || line == "\n" {
             break;
         }
-        if let Some((k, v)) = line.split_once(':')
-            && k.trim().eq_ignore_ascii_case("content-length")
-        {
-            content_len = v
-                .trim()
-                .parse::<usize>()
-                .map_err(|_| (400, "invalid Content-Length"))?;
-            if content_len > MAX_BODY_BYTES {
-                return Err((413, "request body too large"));
+        if let Some((k, v)) = line.split_once(':') {
+            let key_clean = k.trim().to_ascii_lowercase();
+            let val_clean = v.trim_matches([' ', '\t', '\r', '\n']);
+            if !key_clean.is_empty() {
+                raw_headers.extend_from_slice(key_clean.as_bytes());
+                raw_headers.extend_from_slice(b": ");
+                raw_headers.extend_from_slice(val_clean.as_bytes());
+                raw_headers.push(b'\n');
+            }
+            if key_clean == "content-length" {
+                content_len = val_clean
+                    .parse::<usize>()
+                    .map_err(|_| (400, "invalid Content-Length"))?;
+                if content_len > MAX_BODY_BYTES {
+                    return Err((413, "request body too large"));
+                }
             }
         }
     }
@@ -149,7 +169,12 @@ pub(crate) fn read_http_request(
             .read_exact(&mut body)
             .map_err(|_| (400, "truncated request body"))?;
     }
-    Ok((method, target, body))
+    Ok(ParsedHttpRequest {
+        method,
+        target,
+        headers: raw_headers,
+        body,
+    })
 }
 
 pub(crate) fn write_http_response(
@@ -169,6 +194,11 @@ pub(crate) fn write_http_response(
         resp.body.len(),
         resp.fuel_consumed
     )?;
+    for (name, value) in &resp.headers {
+        if is_safe_wire_header(name, value) {
+            write!(stream, "{name}: {value}\r\n")?;
+        }
+    }
     if let Some(allow) = &resp.allow {
         write!(stream, "Allow: {allow}\r\n")?;
     }
@@ -194,16 +224,85 @@ pub(crate) fn decode_response_envelope(env: &[u8], fuel_consumed: u64) -> HttpRe
         env[ct_end + 3],
     ]))
     .unwrap_or(usize::MAX);
-    if ct_end + 4 + body_len != env.len() {
+    let body_start = ct_end + 4;
+    let Some(body_end) = body_start.checked_add(body_len) else {
+        return json_error_response(500, "overflowing body length in response envelope");
+    };
+    if body_end > env.len() {
         return json_error_response(500, "mismatched body length in response envelope");
     }
+    let Some(headers) = decode_trailer_headers(&env[body_end..]) else {
+        return json_error_response(500, "malformed response headers trailer in envelope");
+    };
     HttpResponse {
         status,
         content_type: String::from_utf8_lossy(&env[4..ct_end]).into_owned(),
-        body: env[ct_end + 4..].to_vec(),
+        headers,
+        body: env[body_start..body_end].to_vec(),
         allow: None,
         fuel_consumed,
     }
+}
+
+fn decode_trailer_headers(trailer: &[u8]) -> Option<Vec<(String, String)>> {
+    if trailer.is_empty() {
+        return Some(Vec::new());
+    }
+    if trailer.len() < 2 {
+        return None;
+    }
+    let cnt = usize::from(u16::from_le_bytes([trailer[0], trailer[1]]));
+    if cnt > 32 {
+        return None;
+    }
+    let mut pos = 2;
+    let mut out = Vec::with_capacity(cnt);
+    for _ in 0..cnt {
+        if trailer.len().saturating_sub(pos) < 2 {
+            return None;
+        }
+        let nlen = usize::from(u16::from_le_bytes([trailer[pos], trailer[pos + 1]]));
+        pos += 2;
+        if trailer.len().saturating_sub(pos) < nlen {
+            return None;
+        }
+        let name = std::str::from_utf8(&trailer[pos..pos + nlen])
+            .ok()?
+            .to_owned();
+        pos += nlen;
+        if trailer.len().saturating_sub(pos) < 2 {
+            return None;
+        }
+        let vlen = usize::from(u16::from_le_bytes([trailer[pos], trailer[pos + 1]]));
+        pos += 2;
+        if trailer.len().saturating_sub(pos) < vlen {
+            return None;
+        }
+        let value = std::str::from_utf8(&trailer[pos..pos + vlen])
+            .ok()?
+            .to_owned();
+        pos += vlen;
+        if !is_safe_wire_header(&name, &value) {
+            return None;
+        }
+        out.push((name, value));
+    }
+    (pos == trailer.len()).then_some(out)
+}
+
+fn is_safe_wire_header(name: &str, value: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && !name.eq_ignore_ascii_case("content-length")
+        && !name.eq_ignore_ascii_case("transfer-encoding")
+        && !name.eq_ignore_ascii_case("connection")
+        && value.len() <= 2048
+        && value
+            .bytes()
+            .all(|b| b == b'\t' || (0x20..0x7F).contains(&b))
 }
 
 pub(crate) fn json_error_response(status: u16, msg: &str) -> HttpResponse {
@@ -211,6 +310,7 @@ pub(crate) fn json_error_response(status: u16, msg: &str) -> HttpResponse {
     HttpResponse {
         status,
         content_type: "application/json".to_owned(),
+        headers: Vec::new(),
         body,
         allow: None,
         fuel_consumed: 0,
@@ -222,6 +322,7 @@ fn status_reason(code: u16) -> &'static str {
         200 => "OK",
         201 => "Created",
         204 => "No Content",
+        303 => "See Other",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",

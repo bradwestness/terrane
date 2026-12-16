@@ -1,0 +1,42 @@
+; Native tests for `std/html/builder`.
+(module std/html/tests/html_suite
+  (fn test_document_and_xss_escaping
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let h (call std/html/builder::html_new 256))
+      (do (call std/html/builder::html_doctype h))
+      (do (call std/html/builder::html_open h "div"))
+      (do (call std/html/builder::html_attr h "class" "card \"hero\""))
+      (do (call std/html/builder::html_attr_i64 h "data-id" 42))
+      (do (call std/html/builder::html_open h "a"))
+      (do (call std/html/builder::html_attr_href h "href" "javascript:alert(1)"))
+      (do (call std/html/builder::html_text h "<script>&'x'</script>"))
+      (do (call std/html/builder::html_close h "a"))
+      (do (call std/html/builder::html_open h "a"))
+      (do (call std/html/builder::html_attr_href h "href" "/orders/42?ok=1&a=2"))
+      (do (call std/html/builder::html_text h "Order #"))
+      (do (call std/html/builder::html_i64 h 42))
+      (do (call std/html/builder::html_close h "a"))
+      (do (call std/html/builder::html_void h "input"))
+      (do (call std/html/builder::html_attr h "type" "checkbox"))
+      (do (call std/html/builder::html_attr_bool h "checked"))
+      (do (call std/html/builder::html_raw_trusted h "<!--ok-->"))
+      (do (call std/html/builder::html_close h "div"))
+      (let actual (call std/html/builder::html_finish h))
+      (let expected "<!DOCTYPE html><div class=\"card &quot;hero&quot;\" data-id=\"42\"><a href=\"#\">&lt;script&gt;&amp;&#x27;x&#x27;&lt;/script&gt;</a><a href=\"/orders/42?ok=1&amp;a=2\">Order #42</a><input type=\"checkbox\" checked><!--ok--></div>")
+      (ret (call std/core/cursor::bytes_eq actual expected))))
+
+  (fn test_void_root_fragment
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let h (call std/html/builder::html_new 64))
+      (do (call std/html/builder::html_void h "input"))
+      (do (call std/html/builder::html_attr h "name" "q"))
+      (do (call std/html/builder::html_attr_bool h "required"))
+      (let actual (call std/html/builder::html_finish h))
+      (ret (call std/core/cursor::bytes_eq actual "<input name=\"q\" required>"))))
+)

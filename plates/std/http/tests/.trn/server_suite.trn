@@ -36,4 +36,47 @@
       (let r7 (call std/http/server::conflict "already paid"))
       (if (ne (call std/http/server::response_status r7) 409) (then (ret false)))
 
+      (ret true)))
+
+  (fn test_html_headers_and_form_roundtrip
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let h0 (call std/http/server::ok_html "<p>hi</p>"))
+      (if (ne (call std/http/server::response_status h0) 200) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_content_type h0) "text/html; charset=utf-8"))
+        (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_body h0) "<p>hi</p>"))
+        (then (ret false)))
+
+      ; Append multiple custom headers and verify body + lookup stay intact
+      (let h1 (call std/http/server::with_header h0 "Cache-Control" "no-store"))
+      (let h2 (call std/http/server::with_header h1 "Vary" "Accept"))
+      (if (ne (call std/http/server::response_status h2) 200) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_body h2) "<p>hi</p>"))
+        (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header h2 "cache-control") "no-store"))
+        (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header h2 "VARY") "Accept"))
+        (then (ret false)))
+
+      ; Reject CRLF header injection and Content-Length override
+      (let h3 (call std/http/server::with_header h2 "X-Evil" "ok\r\nSet-Cookie: bad"))
+      (if (ne (len (call std/http/server::response_header h3 "X-Evil")) 0) (then (ret false)))
+      (let h4 (call std/http/server::with_header h2 "Content-Length" "999"))
+      (if (ne (len h4) (len h2)) (then (ret false)))
+
+      ; 303 See Other redirect
+      (let redir (call std/http/server::see_other "/orders/42"))
+      (if (ne (call std/http/server::response_status redir) 303) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_header redir "Location") "/orders/42"))
+        (then (ret false)))
+
+      ; Request headers + form decoding
+      (let hdrs "host: localhost\naccept: text/html\nx-trace: 99\n")
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::header_value hdrs "X-Trace") "99"))
+        (then (ret false)))
+      (let v (call std/http/server::form_param "item=Coffee+Beans&note=100%25+fresh" "note"))
+      (if (not (call std/core/cursor::bytes_eq v "100% fresh")) (then (ret false)))
       (ret true))))

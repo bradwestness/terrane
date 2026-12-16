@@ -1,11 +1,14 @@
 # std/http/server
 
-Z3-verified HTTP server response envelope builders (`response`, `json_response`, `text_response`,
-`ok_json`, `created_json`, `no_content`, `error_json`, `bad_request`, `not_found`, `conflict`),
-response decoders (`response_status`, `response_content_type`, `response_body`), and URL path /
-query matchers (`path_match`, `path_param`, `query_param`).
+Z3-verified HTTP server response envelope builders (`response`, `json_response`, `html_response`,
+`text_response`, `ok_json`, `ok_html`, `created_json`, `no_content`, `see_other`, `with_header`,
+`error_json`, `bad_request`, `not_found`, `conflict`), response decoders (`response_status`,
+`response_content_type`, `response_body`, `response_header`), request header lookup (`header_value`),
+URL path/query matchers (`path_match`, `path_param`, `query_param`), and `application/x-www-form-urlencoded`
+decoding (`form_param`).
 
-Response wire format: `[status: u16_le][ct_len: u16_le][content_type][body_len: u32_le][body]`.
+Response wire format: `[status: u16_le][ct_len: u16_le][content_type][body_len: u32_le][body]`
+optionally followed by `[hdr_count: u16_le]([name_len: u16_le][name][val_len: u16_le][value])*`.
 
 ## Permissions
 - Only: `alloc`
@@ -18,6 +21,7 @@ Response wire format: `[status: u16_le][ct_len: u16_le][content_type][body_len: 
 - `STATUS_OK = 200`
 - `STATUS_CREATED = 201`
 - `STATUS_NO_CONTENT = 204`
+- `STATUS_SEE_OTHER = 303`
 - `STATUS_BAD_REQUEST = 400`
 - `STATUS_UNAUTHORIZED = 401`
 - `STATUS_FORBIDDEN = 403`
@@ -27,8 +31,8 @@ Response wire format: `[status: u16_le][ct_len: u16_le][content_type][body_len: 
 - `STATUS_INTERNAL_ERROR = 500`
 
 ## Limits
-- Wasm size: <= 14 KB
-- Fuel: <= 150,000
+- Wasm size: <= 16 KB
+- Fuel: <= 200,000
 - Overflow: checked
 
 ## Behavior
@@ -45,6 +49,12 @@ Encodes an `application/json` HTTP response with the given `status` and `json_bo
 
 - Returns `len(result) >= 24`
 
+### `html_response(status: int, html_body: bytes) -> bytes`
+
+Encodes a `text/html; charset=utf-8` HTTP response with the given `status` and `html_body` (clamping body to `4 MiB`).
+
+- Returns `len(result) >= 32`
+
 ### `text_response(status: int, text_body: bytes) -> bytes`
 
 Encodes a `text/plain; charset=utf-8` HTTP response with the given `status` and `text_body` (clamping body to `4 MiB`).
@@ -57,6 +67,12 @@ Encodes a `200 OK` `application/json` response.
 
 - Returns `len(result) >= 24`
 
+### `ok_html(html_body: bytes) -> bytes`
+
+Encodes a `200 OK` `text/html; charset=utf-8` response.
+
+- Returns `len(result) >= 32`
+
 ### `created_json(json_body: bytes) -> bytes`
 
 Encodes a `201 Created` `application/json` response.
@@ -68,6 +84,18 @@ Encodes a `201 Created` `application/json` response.
 Encodes a `204 No Content` empty response.
 
 - Returns `len(result) == 8`
+
+### `see_other(location: bytes) -> bytes`
+
+Encodes a `303 See Other` empty response with a sanitized `Location` header (ignoring invalid/CRLF locations).
+
+- Returns `len(result) >= 8`
+
+### `with_header(resp: bytes, name: bytes, value: bytes) -> bytes`
+
+Appends a custom HTTP response header `(name, value)` to the optional headers trailer of `resp`, validating RFC 9110 header token syntax, rejecting hop-by-hop/framing overrides (`Content-Length`, `Transfer-Encoding`, `Connection`), and rejecting CRLF/NUL injection in `value`. Returns `resp` unchanged if `resp`, `name`, or `value` is invalid.
+
+- Returns `len(result) >= len(resp)`
 
 ### `error_json(status: int, message: bytes) -> bytes`
 
@@ -110,7 +138,21 @@ Decodes the `Content-Type` header slice from a valid response envelope, or empty
 
 ### `response_body(resp: bytes) -> bytes`
 
-Decodes the body payload slice from a valid response envelope, or empty bytes if malformed.
+Decodes the body payload slice from a valid response envelope (excluding any trailing custom headers), or empty bytes if malformed.
+
+### `response_header(resp: bytes, name: bytes) -> bytes`
+
+Looks up a custom response header by case-insensitive `name` in the optional headers trailer of `resp`, returning its value or empty bytes if absent or malformed.
+
+### `header_value(headers: bytes, name: bytes) -> bytes`
+
+Looks up a request header by case-insensitive `name` in normalized `name: value\n` request headers, returning its trimmed value or empty bytes if absent.
+
+| headers | name | returns |
+| --- | --- | --- |
+| "host: localhost\naccept: text/html\n" | "Accept" | "text/html" |
+| "x-request-id:  abc-123 \n" | "X-Request-ID" | "abc-123" |
+| "host: localhost\n" | "Authorization" | "" |
 
 ### `path_match(pattern: bytes, path: bytes) -> bool`
 
@@ -148,3 +190,15 @@ Extracts the value of query parameter `key` from a URL target (e.g. `"/orders?st
 | "/orders?status=paid&limit=10" | "limit" | "10" |
 | "/orders?status=paid" | "missing" | "" |
 | "/orders" | "status" | "" |
+
+### `form_param(body: bytes, key: bytes) -> bytes`
+
+Extracts and decodes (`+` -> space, `%XX` hex percent-decoding) parameter `key` from an `application/x-www-form-urlencoded` body, or returns empty bytes if absent.
+
+| body | key | returns |
+| --- | --- | --- |
+| "title=Buy+milk&note=hi%20there%21" | "title" | "Buy milk" |
+| "title=Buy+milk&note=hi%20there%21" | "note" | "hi there!" |
+| "a=1&b=%2Forders%2F42" | "b" | "/orders/42" |
+| "a=1&b=2" | "missing" | "" |
+| "" | "a" | "" |

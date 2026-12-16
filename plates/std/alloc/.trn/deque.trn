@@ -40,8 +40,8 @@
   (fn deque_grow
     (params (mut d DequeI64))
     (eff alloc)
-    (req (and (ge (get d cap) 8) (le (get d cap) 4194304) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
-    (ens (and (ge (get d cap) 16) (le (get d cap) 8388608) (ge (len (get d data)) (get d cap)) (eq (get d head) 0) (ge (get d count) 0) (eq (get d count) (old (get d count))) (lt (get d count) (get d cap))))
+    (req (le (get d cap) 4194304))
+    (ens (and (eq (get d cap) (mul (old (get d cap)) 2)) (eq (get d head) 0) (eq (get d count) (old (get d count))) (lt (get d count) (get d cap))))
     (ret unit)
     (body
       (let old_cap (get d cap))

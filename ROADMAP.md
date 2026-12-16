@@ -3,11 +3,7 @@
 Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Pure HTML5 `std/html`, Pure HTTP `std/http/server` Upgrades, and Standalone `htmx` Extension Plate:**
-   - Pure HTML5 `plates/std/html/` (`HtmlBuilder`, XSS-safe text/attribute escaping, `html_safe_href` rejecting `javascript:`/`vbscript:`/`data:` URIs, Z3-verified balanced tag nesting via `old(...)` framing)—zero framework lock-in inside `std`.
-   - Pure HTTP `std/http/server` upgrades: `html_response` / `ok_html`, `application/x-www-form-urlencoded` `form_param` decoder, generic custom response headers (with CRLF-injection rejection) in the response envelope & `terrane serve`, and request header binding in `## Routes`.
-   - Standalone `plates/htmx/` extension Plate (`htmx/attrs` + `htmx/http`) composing `std/html/builder::HtmlBuilder` and `std/http/server` via cross-plate `ns::Type` signatures and inherited `## Invariants`.
-2. **Stateful `#### Scenario:` Fixtures & Compile-Time DI (`## Bindings`):**
+1. **Stateful `#### Scenario:` Fixtures & Compile-Time DI (`## Bindings`):**
    - Declarative `Given db[...]` / `Given http ...` / `Given fs[...]` setup and post-state assertions in `.trn.md` backed directly by the existing deterministic `SimDb`, `SimHttp`, and `SimFs` engines (zero mock classes or glue code).
    - Spec-only Interface Plates (`## Bindings`) allowing high-level feature Plates to depend on contract-only `.trn.md` interfaces (e.g., `payments/gateway`) verified modularly by Z3, with concrete implementations wired in the top-level `_plate.trn.md` (`payments/gateway = payments/stripe`) at link/component-composition time.
    - Extend `plates/orders_api/` with a pluggable `payments/gateway` Interface Plate + stateful `#### Scenario:` fixtures so business-rule specs read like pure feature specifications.

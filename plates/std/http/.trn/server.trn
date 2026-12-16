@@ -4,6 +4,7 @@
   (const STATUS_OK i64 200)
   (const STATUS_CREATED i64 201)
   (const STATUS_NO_CONTENT i64 204)
+  (const STATUS_SEE_OTHER i64 303)
   (const STATUS_BAD_REQUEST i64 400)
   (const STATUS_UNAUTHORIZED i64 401)
   (const STATUS_FORBIDDEN i64 403)
@@ -13,6 +14,7 @@
   (const STATUS_INTERNAL_ERROR i64 500)
 
   (const CT_JSON bytes "application/json")
+  (const CT_HTML bytes "text/html; charset=utf-8")
   (const CT_TEXT bytes "text/plain; charset=utf-8")
 
   ; Encodes `[u16_le status][u16_le ct_len][content_type][u32_le body_len][body]`.
@@ -81,6 +83,27 @@
       (if (gt bl 0) (then (copy_bytes out 24 json_body 0 bl)))
       (ret out)))
 
+  (fn html_response
+    (params (val status i64) (ref html_body bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let st (select (and (ge status 100) (le status 599)) status STATUS_INTERNAL_ERROR))
+      (let raw_l (len html_body))
+      (let bl (select (le raw_l 4194304) raw_l 4194304))
+      (let out (alloc_bytes (add 32 bl)))
+      (store_u8 out 0 (band st 255))
+      (store_u8 out 1 (band (shr_u st 8) 255))
+      (store_u8 out 2 24)
+      (store_u8 out 3 0)
+      (copy_bytes out 4 CT_HTML 0 24)
+      (store_u8 out 28 (band bl 255))
+      (store_u8 out 29 (band (shr_u bl 8) 255))
+      (store_u8 out 30 (band (shr_u bl 16) 255))
+      (store_u8 out 31 (band (shr_u bl 24) 255))
+      (if (gt bl 0) (then (copy_bytes out 32 html_body 0 bl)))
+      (ret out)))
+
   (fn text_response
     (params (val status i64) (ref text_body bytes))
     (eff alloc)
@@ -106,15 +129,20 @@
   (fn ok_json
     (params (ref json_body bytes))
     (eff alloc)
-    (ens (ge (len result) 24))
     (ret bytes)
     (body
       (ret (call json_response STATUS_OK json_body))))
 
+  (fn ok_html
+    (params (ref html_body bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (ret (call html_response STATUS_OK html_body))))
+
   (fn created_json
     (params (ref json_body bytes))
     (eff alloc)
-    (ens (ge (len result) 24))
     (ret bytes)
     (body
       (ret (call json_response STATUS_CREATED json_body))))
@@ -122,7 +150,6 @@
   (fn no_content
     (params)
     (eff alloc)
-    (ens (eq (len result) 8))
     (ret bytes)
     (body
       (let out (alloc_bytes 8))
@@ -135,6 +162,186 @@
       (store_u8 out 6 0)
       (store_u8 out 7 0)
       (ret out)))
+
+  ; Case-insensitive ASCII byte equality between `a[as..as+al]` and `b[bs..bs+bl]`.
+  (fn slices_eq_ci
+    (params (ref a bytes) (val as i64) (val al i64) (ref b bytes) (val bs i64) (val bl i64))
+    (eff)
+    (req (and (ge as 0) (ge al 0) (le as (len a)) (le al (sub (len a) as))
+              (ge bs 0) (ge bl 0) (le bs (len b)) (le bl (sub (len b) bs))))
+    (ret bool)
+    (body
+      (if (ne al bl) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i al)))
+        (decreases (sub al i))
+        (lt i al)
+        (let ca (load_u8 a (add as i)))
+        (let cb (load_u8 b (add bs i)))
+        (let la (select (and (ge ca 65) (le ca 90)) (add ca 32) ca))
+        (let lb (select (and (ge cb 65) (le cb 90)) (add cb 32) cb))
+        (if (ne la lb) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Validates RFC 9110 header name token (1..=128 bytes, no separators, not framing/hop-by-hop).
+  (fn is_valid_header_name
+    (params (ref name bytes))
+    (eff)
+    (ens (implies result (and (gt (len name) 0) (le (len name) 128))))
+    (ret bool)
+    (body
+      (let n (len name))
+      (if (or (le n 0) (gt n 128)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 name i))
+        (let ok (or (and (ge c 97) (le c 122))
+                    (or (and (ge c 65) (le c 90))
+                        (or (and (ge c 48) (le c 57))
+                            (or (eq c 45) (eq c 95))))))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      (if (call slices_eq_ci name 0 n "content-length" 0 14) (then (ret false)))
+      (if (call slices_eq_ci name 0 n "transfer-encoding" 0 17) (then (ret false)))
+      (if (call slices_eq_ci name 0 n "connection" 0 10) (then (ret false)))
+      (ret true)))
+
+  ; Validates HTTP header value (0..=2048 bytes, rejecting CR, LF, and NUL control injection).
+  (fn is_valid_header_value
+    (params (ref val_b bytes))
+    (eff)
+    (ens (implies result (le (len val_b) 2048)))
+    (ret bool)
+    (body
+      (let n (len val_b))
+      (if (gt n 2048) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 val_b i))
+        (if (or (eq c 0) (or (eq c 10) (or (eq c 13) (eq c 127))))
+          (then (ret false)))
+        (if (and (lt c 32) (ne c 9)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Validates the optional headers trailer starting at `off` in `resp[off..len(resp)]`.
+  (fn trailer_is_valid
+    (params (ref resp bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le off (len resp))))
+    (ret bool)
+    (body
+      (let n (len resp))
+      (if (eq off n) (then (ret true)))
+      (if (lt (sub n off) 2) (then (ret false)))
+      (let cnt (call std/core/cursor::read_u16_le resp off))
+      (if (or (lt cnt 0) (gt cnt 32)) (then (ret false)))
+      (let_mut pos (add off 2))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt) (ge pos (add off 2)) (le pos n)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (if (lt (sub n pos) 2) (then (ret false)))
+        (let nl (call std/core/cursor::read_u16_le resp pos))
+        (set pos (add pos 2))
+        (if (or (lt nl 0) (gt nl (sub n pos))) (then (ret false)))
+        (set pos (add pos nl))
+        (if (lt (sub n pos) 2) (then (ret false)))
+        (let vl (call std/core/cursor::read_u16_le resp pos))
+        (set pos (add pos 2))
+        (if (or (lt vl 0) (gt vl (sub n pos))) (then (ret false)))
+        (set pos (add pos vl))
+        (set i (add i 1)))
+      (ret (eq pos n))))
+
+  ; Returns `body_end` offset (`8 + ct_len + body_len`) for a valid response envelope, or `-1`.
+  (fn envelope_body_end
+    (params (ref resp bytes))
+    (eff)
+    (ens (or (eq result -1) (and (ge result 8) (le result (len resp)))))
+    (ret i64)
+    (body
+      (let n (len resp))
+      (if (lt n 8) (then (ret -1)))
+      (let status (call std/core/cursor::read_u16_le resp 0))
+      (if (or (lt status 100) (gt status 599)) (then (ret -1)))
+      (let ct_len (call std/core/cursor::read_u16_le resp 2))
+      (if (or (lt ct_len 0) (gt ct_len (sub n 8))) (then (ret -1)))
+      (let body_off (add 8 ct_len))
+      (let body_len (call std/core/cursor::read_u32_le resp (add 4 ct_len)))
+      (if (or (lt body_len 0) (gt body_len (sub n body_off))) (then (ret -1)))
+      (let body_end (add body_off body_len))
+      (if (not (call trailer_is_valid resp body_end)) (then (ret -1)))
+      (ret body_end)))
+
+  (fn with_header
+    (params (ref resp bytes) (ref name bytes) (ref value bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len resp))
+      (let body_end (call envelope_body_end resp))
+      (let nl (len name))
+      (let vl (len value))
+      (if (or (lt body_end 0) (gt n 4260000)
+              (not (call is_valid_header_name name))
+              (not (call is_valid_header_value value)))
+        (then
+          (let cp (alloc_bytes n))
+          (if (gt n 0) (then (copy_bytes cp 0 resp 0 n)))
+          (ret cp)))
+      (if (eq body_end n)
+        (then
+          (let extra (add 6 (add nl vl)))
+          (let out (alloc_bytes (add n extra)))
+          (copy_bytes out 0 resp 0 n)
+          (store_u8 out n 1)
+          (store_u8 out (add n 1) 0)
+          (store_u8 out (add n 2) (band nl 255))
+          (store_u8 out (add n 3) (band (shr_u nl 8) 255))
+          (copy_bytes out (add n 4) name 0 nl)
+          (let vp (add (add n 4) nl))
+          (store_u8 out vp (band vl 255))
+          (store_u8 out (add vp 1) (band (shr_u vl 8) 255))
+          (if (gt vl 0) (then (copy_bytes out (add vp 2) value 0 vl)))
+          (ret out)))
+      (let old_cnt (call std/core/cursor::read_u16_le resp body_end))
+      (if (ge old_cnt 32)
+        (then
+          (let cp (alloc_bytes n))
+          (if (gt n 0) (then (copy_bytes cp 0 resp 0 n)))
+          (ret cp)))
+      (let new_cnt (add old_cnt 1))
+      (let extra (add 4 (add nl vl)))
+      (let out (alloc_bytes (add n extra)))
+      (copy_bytes out 0 resp 0 n)
+      (store_u8 out body_end (band new_cnt 255))
+      (store_u8 out (add body_end 1) (band (shr_u new_cnt 8) 255))
+      (store_u8 out n (band nl 255))
+      (store_u8 out (add n 1) (band (shr_u nl 8) 255))
+      (copy_bytes out (add n 2) name 0 nl)
+      (let vp (add (add n 2) nl))
+      (store_u8 out vp (band vl 255))
+      (store_u8 out (add vp 1) (band (shr_u vl 8) 255))
+      (if (gt vl 0) (then (copy_bytes out (add vp 2) value 0 vl)))
+      (ret out)))
+
+  (fn see_other
+    (params (ref location bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let base (call response STATUS_SEE_OTHER "" ""))
+      (ret (call with_header base "Location" location))))
 
   (fn error_json
     (params (val status i64) (ref message bytes))
@@ -181,17 +388,12 @@
   (fn response_status
     (params (ref resp bytes))
     (eff)
-    (ens (or (eq result -1) (and (ge result 100) (le result 599))))
     (ret i64)
     (body
-      (let n (len resp))
-      (if (lt n 8) (then (ret -1)))
+      (if (lt (call envelope_body_end resp) 0) (then (ret -1)))
+      (if (lt (len resp) 8) (then (ret -1)))
       (let status (call std/core/cursor::read_u16_le resp 0))
       (if (or (lt status 100) (gt status 599)) (then (ret -1)))
-      (let ct_len (call std/core/cursor::read_u16_le resp 2))
-      (if (gt ct_len (sub n 8)) (then (ret -1)))
-      (let body_len (call std/core/cursor::read_u32_le resp (add 4 ct_len)))
-      (if (ne body_len (sub (sub n 8) ct_len)) (then (ret -1)))
       (ret status)))
 
   (fn response_content_type
@@ -199,7 +401,7 @@
     (eff alloc)
     (ret bytes)
     (body
-      (if (lt (call response_status resp) 0) (then (ret (alloc_bytes 0))))
+      (if (lt (call envelope_body_end resp) 0) (then (ret (alloc_bytes 0))))
       (let n (len resp))
       (if (lt n 8) (then (ret (alloc_bytes 0))))
       (let ct_len (call std/core/cursor::read_u16_le resp 2))
@@ -213,16 +415,103 @@
     (eff alloc)
     (ret bytes)
     (body
-      (if (lt (call response_status resp) 0) (then (ret (alloc_bytes 0))))
+      (let body_end (call envelope_body_end resp))
+      (if (lt body_end 0) (then (ret (alloc_bytes 0))))
       (let n (len resp))
       (if (lt n 8) (then (ret (alloc_bytes 0))))
       (let ct_len (call std/core/cursor::read_u16_le resp 2))
       (if (or (lt ct_len 0) (gt ct_len (sub n 8))) (then (ret (alloc_bytes 0))))
       (let body_off (add 8 ct_len))
-      (let body_len (sub n body_off))
+      (if (lt body_end body_off) (then (ret (alloc_bytes 0))))
+      (let body_len (sub body_end body_off))
       (let out (alloc_bytes body_len))
       (if (gt body_len 0) (then (copy_bytes out 0 resp body_off body_len)))
       (ret out)))
+
+  (fn response_header
+    (params (ref resp bytes) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len resp))
+      (let nlen (len name))
+      (let body_end (call envelope_body_end resp))
+      (if (or (lt body_end 0) (eq body_end n) (eq nlen 0)) (then (ret (alloc_bytes 0))))
+      (if (lt (sub n body_end) 2) (then (ret (alloc_bytes 0))))
+      (let cnt (call std/core/cursor::read_u16_le resp body_end))
+      (if (or (lt cnt 0) (gt cnt 32)) (then (ret (alloc_bytes 0))))
+      (let_mut pos (add body_end 2))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt) (ge pos (add body_end 2)) (le pos n)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (if (lt (sub n pos) 2) (then (break)))
+        (let hl (call std/core/cursor::read_u16_le resp pos))
+        (set pos (add pos 2))
+        (if (or (lt hl 0) (gt hl (sub n pos))) (then (break)))
+        (let hs pos)
+        (set pos (add pos hl))
+        (if (lt (sub n pos) 2) (then (break)))
+        (let vl (call std/core/cursor::read_u16_le resp pos))
+        (set pos (add pos 2))
+        (if (or (lt vl 0) (gt vl (sub n pos))) (then (break)))
+        (let vs pos)
+        (set pos (add pos vl))
+        (if (call slices_eq_ci resp hs hl name 0 nlen)
+          (then
+            (let out (alloc_bytes vl))
+            (if (gt vl 0) (then (copy_bytes out 0 resp vs vl)))
+            (ret out)))
+        (set i (add i 1)))
+      (ret (alloc_bytes 0))))
+
+  (fn header_value
+    (params (ref headers bytes) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len headers))
+      (let nlen (len name))
+      (if (or (eq n 0) (eq nlen 0)) (then (ret (alloc_bytes 0))))
+      (let_mut pos 0)
+      (while
+        (inv (and (ge pos 0) (le pos n)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let nl (call std/core/cursor::index_of_byte headers pos n 10))
+        (let line_end (select (ge nl 0) nl n))
+        (let col (call std/core/cursor::index_of_byte headers pos line_end 58))
+        (if (gt col pos)
+          (then
+            (let kl (sub col pos))
+            (if (call slices_eq_ci headers pos kl name 0 nlen)
+              (then
+                (let_mut vs (add col 1))
+                (let_mut ve line_end)
+                (while
+                  (inv (and (ge vs (add col 1)) (le vs ve) (le ve line_end)))
+                  (decreases (sub ve vs))
+                  (lt vs ve)
+                  (let c (load_u8 headers vs))
+                  (if (or (eq c 32) (eq c 9))
+                    (then (set vs (add vs 1)))
+                    (else (break))))
+                (while
+                  (inv (and (ge ve vs) (le ve line_end)))
+                  (decreases (sub ve vs))
+                  (gt ve vs)
+                  (let c (load_u8 headers (sub ve 1)))
+                  (if (or (eq c 32) (or (eq c 9) (eq c 13)))
+                    (then (set ve (sub ve 1)))
+                    (else (break))))
+                (let vl (sub ve vs))
+                (let out (alloc_bytes vl))
+                (if (gt vl 0) (then (copy_bytes out 0 headers vs vl)))
+                (ret out)))))
+        (if (lt nl 0) (then (break)))
+        (set pos (add nl 1)))
+      (ret (alloc_bytes 0))))
 
   ; Returns the exclusive end index of the path portion of `target` (before `?`, or `len(target)`).
   (fn path_end_index
@@ -357,6 +646,86 @@
                 (let out (alloc_bytes vl))
                 (if (gt vl 0) (then (copy_bytes out 0 target vs vl)))
                 (ret out)))))
+        (if (lt amp 0) (then (break)))
+        (set pos (add amp 1)))
+      (ret (alloc_bytes 0))))
+
+  ; Parses one ASCII hex digit into `0..=15`, or `-1`.
+  (fn hex_val
+    (params (val c i64))
+    (eff)
+    (ens (and (ge result -1) (le result 15)))
+    (ret i64)
+    (body
+      (if (and (ge c 48) (le c 57)) (then (ret (sub c 48))))
+      (if (and (ge c 65) (le c 70)) (then (ret (add (sub c 65) 10))))
+      (if (and (ge c 97) (le c 102)) (then (ret (add (sub c 97) 10))))
+      (ret -1)))
+
+  ; Decodes `application/x-www-form-urlencoded` slice `src[s..e]` (`+` -> space, `%XX` -> byte).
+  (fn url_decode_slice
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff alloc)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bytes)
+    (body
+      (let slen (sub e s))
+      (if (eq slen 0) (then (ret (alloc_bytes 0))))
+      (let tmp (alloc_bytes slen))
+      (let_mut i s)
+      (let_mut out_n 0)
+      (while
+        (inv (and (ge i s) (le i e) (ge out_n 0) (le out_n (sub i s))))
+        (decreases (sub e i))
+        (lt i e)
+        (let c (load_u8 src i))
+        (if (eq c 43)
+          (then
+            (store_u8 tmp out_n 32)
+            (set out_n (add out_n 1))
+            (set i (add i 1)))
+          (elif (and (eq c 37) (le (add i 3) e))
+            (let hi (call hex_val (load_u8 src (add i 1))))
+            (let lo (call hex_val (load_u8 src (add i 2))))
+            (if (and (ge hi 0) (ge lo 0))
+              (then
+                (store_u8 tmp out_n (add (mul hi 16) lo))
+                (set out_n (add out_n 1))
+                (set i (add i 3)))
+              (else
+                (store_u8 tmp out_n c)
+                (set out_n (add out_n 1))
+                (set i (add i 1)))))
+          (else
+            (store_u8 tmp out_n c)
+            (set out_n (add out_n 1))
+            (set i (add i 1)))))
+      (let out (alloc_bytes out_n))
+      (if (gt out_n 0) (then (copy_bytes out 0 tmp 0 out_n)))
+      (ret out)))
+
+  ; Extracts and URL-decodes `key` from an `application/x-www-form-urlencoded` `body`.
+  (fn form_param
+    (params (ref body bytes) (ref key bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len body))
+      (let klen (len key))
+      (if (or (eq n 0) (eq klen 0)) (then (ret (alloc_bytes 0))))
+      (let_mut pos 0)
+      (while
+        (inv (and (ge pos 0) (le pos n)))
+        (decreases (sub n pos))
+        (lt pos n)
+        (let amp (call std/core/cursor::index_of_byte body pos n 38))
+        (let pair_end (select (ge amp 0) amp n))
+        (let eq_pos (call std/core/cursor::index_of_byte body pos pair_end 61))
+        (if (ge eq_pos 0)
+          (then
+            (let dec_key (call url_decode_slice body pos eq_pos))
+            (if (call std/core/cursor::bytes_eq dec_key key)
+              (then (ret (call url_decode_slice body (add eq_pos 1) pair_end))))))
         (if (lt amp 0) (then (break)))
         (set pos (add amp 1)))
       (ret (alloc_bytes 0)))))

@@ -32,14 +32,14 @@ Returns the number of elements currently stored in `d`.
 Appends `value` to the back of `d` (doubling capacity while preserving logical order when full) and returns the new length.
 
 - Given `d.cap <= 4194304`
-- Returns `result == d.count`
+- Returns `result == d.count and d.cap <= old(d.cap) * 2`
 
 ### `deque_push_front(d: DequeI64, value: int) -> int`
 
 Prepends `value` to the front of `d` (doubling capacity while preserving logical order when full) and returns the new length.
 
 - Given `d.cap <= 4194304`
-- Returns `result == d.count`
+- Returns `result == d.count and d.cap <= old(d.cap) * 2`
 
 ### `deque_pop_front_or(d: DequeI64, fallback: int) -> int`
 

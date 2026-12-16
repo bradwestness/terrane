@@ -1220,7 +1220,7 @@
           (let exp_tlv (call build_exports_tlv spec_clean sbuf mod_raw mast ns local_inv_sb inv_meta ty_cnts ty_sb))
           (let local_invs_tlv (call std/alloc/str_buf::str_buf_finish local_inv_sb))
           (let ov (call compiler/spec_verify::overlay_spec_contracts_with_invs mod_raw mast exp_tlv local_invs_tlv))
-          (if (and (gt (len ov) 1) (eq (load_u8 ov 0) 1))
+          (if (and (gt (len ov) 1) (eq (load_u8 ov 0) 0))
             (then
               (let csrc (call copy_slice ov 1 (sub (len ov) 1)))
               (if (le (len csrc) MAX_LEX_BYTES)
