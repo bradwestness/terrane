@@ -4,6 +4,8 @@ In Terrane, humans do not review parenthesized `.trn` implementation bodies. Ins
 
 `.trn.md` renders natively on GitHub PRs, Wiki, and editors with Markdown tables, prose notes, human byte units (`1 KB`, `8 KB`), chained comparisons (`0 <= n <= 1024`), executable Mermaid diagrams, and multi-seed simulation sweeps—compiling directly into the canonical `Spec` AST for Z3 + Wasmtime enforcement and `.wit` world export.
 
+> Looking for the complete normative grammar, operator precedence, and open-standard Core vs. WebAssembly Profile separation? See the [[Executable Markdown Specification (Formal Reference)|Spec-Format-Specification]].
+
 ---
 
 ## Core Syntax (`.trn.md`)

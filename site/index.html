@@ -91,7 +91,7 @@
         <ol class="toc-list">
           <li><a href="#overview"><span class="toc-num">1</span> Overview &amp; Etymology</a></li>
           <li><a href="#z3-verification"><span class="toc-num">2</span> Formal Verification with Z3</a></li>
-          <li><a href="#flywheel"><span class="toc-num">3</span> Specification-to-Proof Cycle</a></li>
+          <li><a href="#verification-cycle"><span class="toc-num">3</span> Specification-to-Proof Cycle</a></li>
           <li><a href="#playground"><span class="toc-num">4</span> Verification Workbench</a></li>
           <li><a href="#confidence"><span class="toc-num">5</span> Five Pillars of Confidence</a></li>
           <li><a href="#architecture"><span class="toc-num">6</span> WebAssembly &amp; Plates</a></li>
@@ -125,9 +125,9 @@
           An agent-first, SMT-verified systems programming language authored in Executable Markdown.
         </p>
         <div class="article-meta">
-          <span>Self-hosted compiler (324 KB <code>.wasm</code>)</span>
+          <span>Self-hosted compiler (379 KB <code>.wasm</code>)</span>
           <span aria-hidden="true">·</span>
-          <span>10,000+ Z3 formal proofs</span>
+          <span>20,000+ Z3 formal proofs</span>
           <span aria-hidden="true">·</span>
           <span>MIT License</span>
         </div>
@@ -142,7 +142,7 @@
         <ol class="toc-list">
           <li><a href="#overview"><span class="toc-num">1</span> Overview &amp; Etymology</a></li>
           <li><a href="#z3-verification"><span class="toc-num">2</span> Formal Verification with Z3</a></li>
-          <li><a href="#flywheel"><span class="toc-num">3</span> Specification-to-Proof Cycle</a></li>
+          <li><a href="#verification-cycle"><span class="toc-num">3</span> Specification-to-Proof Cycle</a></li>
           <li><a href="#playground"><span class="toc-num">4</span> Interactive Verification Workbench</a></li>
           <li><a href="#confidence"><span class="toc-num">5</span> Five Pillars of Confidence</a></li>
           <li><a href="#architecture"><span class="toc-num">6</span> WebAssembly Design, Plates &amp; Bare-Metal Interop</a></li>
@@ -185,11 +185,11 @@
               </tr>
               <tr>
                 <th scope="row">Compiler</th>
-                <td>Self-hosted (11 passes in <code>324 KB</code> <code>.wasm</code>)</td>
+                <td>Self-hosted (11 passes in <code>379 KB</code> <code>.wasm</code>)</td>
               </tr>
               <tr>
                 <th scope="row">Verified corpus</th>
-                <td>10,000+ Z3 proofs · 42 modules · 13 Plates</td>
+                <td>79 modules · 27 Plates · 22 native test suites</td>
               </tr>
               <tr>
                 <th scope="row">License</th>
@@ -220,6 +220,98 @@
             <strong>Etymology.</strong> In structural geology, a <em>terrane</em> is a fault-bounded crustal fragment with a distinct internal history that accretes onto a larger tectonic <em>plate</em> along explicit fault boundaries. In Terrane, each verified module (a <em>terrane</em>) accretes into a capability-bounded bundle (a <em>Plate</em>, governed by <code>_plate.trn.md</code>) pinned by a deterministic Merkle root computed with the <strong>BLAKE3</strong> cryptographic hash function,<sup class="cite"><a href="#ref-blake3">[6]</a></sup> with cross-boundary interfaces enforced statically by <code>.trn.md</code> contracts and <strong>WebAssembly Interface Types</strong> (<strong>WIT</strong>, <code>.wit</code>).<sup class="cite"><a href="#ref-wit">[7]</a></sup>
           </p>
         </div>
+
+        <figure id="fig-terrane-strata" class="geo-figure">
+          <div class="geo-plate">
+            <svg class="geo-svg" viewBox="0 0 820 326" role="img" aria-label="Fig. 1: Stratigraphic cross-section of a Terrane module showing human-authored .trn.md crust, the Z3 verification fault seam, hidden .trn IR lithosphere, and validated WebAssembly bedrock">
+              <defs>
+                <pattern id="pat-sandstone" width="12" height="12" patternUnits="userSpaceOnUse">
+                  <circle cx="3" cy="3" r="0.8" fill="var(--ink-muted)" opacity="0.38" />
+                  <circle cx="9" cy="8" r="0.7" fill="var(--ink-muted)" opacity="0.32" />
+                  <circle cx="6" cy="11" r="0.6" fill="var(--ink-muted)" opacity="0.25" />
+                </pattern>
+                <pattern id="pat-shale" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(-28)">
+                  <line x1="0" y1="7" x2="14" y2="7" stroke="var(--ochre)" stroke-width="0.9" opacity="0.32" />
+                  <line x1="3" y1="14" x2="11" y2="14" stroke="var(--ochre)" stroke-width="0.7" opacity="0.22" />
+                </pattern>
+                <pattern id="pat-granite" width="18" height="18" patternUnits="userSpaceOnUse">
+                  <path d="M4 5h4M6 3v4M12 13h4M14 11v4" stroke="var(--slate)" stroke-width="0.85" opacity="0.35" fill="none" />
+                </pattern>
+              </defs>
+
+              <!-- Engraved monograph border -->
+              <rect class="geo-frame" x="6" y="6" width="808" height="314" rx="2" />
+              <rect class="geo-frame-inner" x="11" y="11" width="798" height="304" rx="1" />
+
+              <!-- Cross-section end markers & plate title -->
+              <text class="geo-label-serif" x="44" y="34" font-size="13" font-weight="600">A</text>
+              <line class="geo-ink-muted" x1="58" y1="30" x2="190" y2="30" stroke-width="0.75" />
+              <text class="geo-label-caps" x="410" y="33" text-anchor="middle">Stratigraphic Cross-Section of a Terrane Module</text>
+              <line class="geo-ink-muted" x1="630" y1="30" x2="758" y2="30" stroke-width="0.75" />
+              <text class="geo-label-serif" x="765" y="34" font-size="13" font-weight="600">A&prime;</text>
+
+              <!-- Stratum 1: Human-Authored Surface Crust (.trn.md) -->
+              <path class="geo-stratum-crust" d="M 44 64 Q 145 50 260 60 T 465 56 Q 515 54 552 62 L 552 118 L 44 118 Z" />
+              <path fill="url(#pat-sandstone)" d="M 44 64 Q 145 50 260 60 T 465 56 Q 515 54 552 62 L 552 118 L 44 118 Z" />
+              <text class="geo-label-serif" x="64" y="84" font-size="14" font-weight="600">Surface Outcrop: Executable Markdown Spec</text>
+              <text class="geo-label-mono-muted" x="64" y="103">.trn.md  ·  Permissions · Contracts (Given/When/Returns) · Mermaid · Fuzz</text>
+
+              <!-- Thrust Fault Seam: Mechanical Verification Unconformity -->
+              <rect class="geo-stratum-accent" x="44" y="118" width="508" height="32" />
+              <line class="geo-accent-line" x1="44" y1="118" x2="552" y2="118" stroke-width="1.5" stroke-dasharray="6 3" />
+              <line class="geo-accent-line" x1="44" y1="150" x2="552" y2="150" stroke-width="1.5" />
+              <!-- Thrust fault sawtooth markers -->
+              <polygon points="95,118 100,111 105,118" fill="var(--accent)" />
+              <polygon points="215,118 220,111 225,118" fill="var(--accent)" />
+              <polygon points="345,118 350,111 355,118" fill="var(--accent)" />
+              <polygon points="475,118 480,111 485,118" fill="var(--accent)" />
+              <text class="geo-label-accent" x="298" y="138" text-anchor="middle">Verification Fault Seam · Z3 Proof Overlay · Monotonic Ceiling · Export Guards</text>
+
+              <!-- Stratum 2: Agent-Synthesized Subsurface (.trn/) -->
+              <rect class="geo-stratum-ir" x="44" y="150" width="508" height="72" />
+              <rect fill="url(#pat-shale)" x="44" y="150" width="508" height="72" />
+              <text class="geo-label-serif" x="64" y="179" font-size="14" font-weight="600">Subsurface Lithosphere: Agent-Synthesized IR</text>
+              <text class="geo-label-mono-muted" x="64" y="198">.trn/*.trn  ·  Canonical SSA/ANF S-Expressions · Linear Ownership · BLAKE3 DAG</text>
+
+              <!-- Stratum 3: Crystalline Bedrock (.wasm / .cwasm) -->
+              <rect class="geo-stratum-bedrock" x="44" y="222" width="508" height="72" />
+              <rect fill="url(#pat-granite)" x="44" y="222" width="508" height="72" />
+              <text class="geo-label-serif" x="64" y="251" font-size="14" font-weight="600">Crystalline Bedrock: Verified Binary Substrate</text>
+              <text class="geo-label-mono-muted" x="64" y="270">.wasm / .cwasm  ·  Zero-GC Linear Arena · Cranelift AOT · Zero Ambient Syscalls</text>
+
+              <!-- Right Margin Textbook Annotations & Leader Lines -->
+              <line class="geo-leader" x1="552" y1="88" x2="588" y2="88" />
+              <circle cx="552" cy="88" r="2.5" fill="var(--ink)" />
+              <text class="geo-label-caps" x="596" y="83">Human PR Horizon</text>
+              <text class="geo-label-italic" x="596" y="99" font-size="12">Sole human-reviewed artifact</text>
+
+              <line class="geo-leader" x1="552" y1="134" x2="588" y2="134" />
+              <circle cx="552" cy="134" r="2.5" fill="var(--accent)" />
+              <text class="geo-label-accent" x="596" y="129">Anti-Cheat Unconformity</text>
+              <text class="geo-label-italic" x="596" y="145" font-size="12">Cannot weaken or widen above</text>
+
+              <line class="geo-leader" x1="552" y1="186" x2="588" y2="186" />
+              <circle cx="552" cy="186" r="2.5" fill="var(--ochre)" />
+              <text class="geo-label-caps" x="596" y="181">Collapsed in PR Diffs</text>
+              <text class="geo-label-italic" x="596" y="197" font-size="12">linguist-generated; edited via MCP</text>
+
+              <line class="geo-leader" x1="552" y1="258" x2="588" y2="258" />
+              <circle cx="552" cy="258" r="2.5" fill="var(--slate)" />
+              <text class="geo-label-caps" x="596" y="253">Deterministic Execution</text>
+              <text class="geo-label-italic" x="596" y="269" font-size="12">Browser, WASI, or bare-metal AOT</text>
+            </svg>
+          </div>
+          <div class="geo-legend" aria-label="Geological legend for Figure 1">
+            <span class="geo-legend-item"><span class="geo-swatch geo-swatch-crust"></span><span>Surface specification (<code>.trn.md</code>)</span></span>
+            <span class="geo-legend-item"><span class="geo-swatch geo-swatch-fault"></span><span>Mechanical verification seam (Z3 + policy)</span></span>
+            <span class="geo-legend-item"><span class="geo-swatch geo-swatch-ir"></span><span>Hidden agent IR (<code>.trn/</code>)</span></span>
+            <span class="geo-legend-item"><span class="geo-swatch geo-swatch-bedrock"></span><span>Validated binary bedrock (<code>.wasm</code> / <code>.cwasm</code>)</span></span>
+          </div>
+          <figcaption class="geo-figcaption">
+            <span class="geo-fig-num">Fig. 1</span>
+            Stratigraphic cross-section (A&ndash;A&prime;) of a Terrane module. Human authors work strictly on the exposed <code>.trn.md</code> crust; a mechanical verification fault seals the boundary so agent-synthesized subsurface IR cannot weaken contracts or leak ambient OS authority into the compiled WebAssembly bedrock.
+          </figcaption>
+        </figure>
 
         <figure class="exhibit">
           <figcaption class="exhibit-caption">
@@ -308,8 +400,8 @@ and returns exit code `0`.
         </figure>
       </section>
 
-      <!-- Section 3: Specification-to-Proof Cycle (Interactive Engraved Plate) -->
-      <section id="flywheel" class="article-section">
+      <!-- Section 3: Specification-to-Proof Cycle (Geological Process Plate) -->
+      <section id="verification-cycle" class="article-section">
         <h2 class="sec-heading"><span class="sec-num">§ 3</span> The Specification-to-Proof Cycle</h2>
         <div class="prose">
           <p>
@@ -317,215 +409,106 @@ and returns exit code `0`.
           </p>
         </div>
 
-        <figure class="plate-figure">
-          <figcaption class="exhibit-caption">
-            <span class="exhibit-label">Plate I</span>
-            <span>Interactive diagram of the five-stage verification cycle. Select any stage on the dial or use the controls below to inspect the MCP oracle messages.</span>
-          </figcaption>
+        <figure id="fig-verification-cycle" class="geo-figure">
+          <div class="geo-plate">
+            <svg class="geo-svg" viewBox="0 0 820 318" role="img" aria-label="Fig. 2: Geological subduction diagram of Terrane's five-stage Specification-to-Proof cycle showing Z3 counterexample witnesses returning automatically to the agent for repair until proved">
+              <defs>
+                <marker id="geo-arrow-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--ink-secondary)" />
+                </marker>
+                <marker id="geo-arrow-sage" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--sage)" />
+                </marker>
+                <marker id="geo-arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--accent)" />
+                </marker>
+              </defs>
 
-          <div id="fw-runway" class="fw-runway">
-            <div id="fw-stage" class="fw-stage">
-              <div class="fw-stage-inner">
-                <div class="fw-dial-col">
-                  <div class="fw-dial-card">
-                    <svg class="fw-svg" viewBox="0 0 420 420" role="img" aria-label="Terrane Specification-to-Proof Cycle">
-                      <defs>
-                        <linearGradient id="fw-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                          <stop offset="0%" stop-color="var(--accent)" />
-                          <stop offset="55%" stop-color="var(--ochre)" />
-                          <stop offset="100%" stop-color="var(--sage)" />
-                        </linearGradient>
-                      </defs>
+              <!-- Engraved frame -->
+              <rect class="geo-frame" x="6" y="6" width="808" height="306" rx="2" />
+              <rect class="geo-frame-inner" x="11" y="11" width="798" height="296" rx="1" />
 
-                      <!-- Outer engraved hairline & orbit ring -->
-                      <circle class="fw-orbit-outer" cx="210" cy="210" r="168" fill="none" />
-                      <circle class="fw-orbit-bg" cx="210" cy="210" r="152" fill="none" />
+              <text class="geo-label-caps" x="410" y="33" text-anchor="middle">Closed-Loop Mechanical Oracle · Specification, Subduction &amp; Proof Convergence</text>
 
-                      <!-- Inner-loop retry ring connecting Steps 2 -> 3 -> 4 -> 2 -->
-                      <circle id="fw-inner-loop" class="fw-inner-ring" cx="210" cy="210" r="110" fill="none" />
+              <!-- Subtle stratum horizon dividing forward pipeline from subduction repair zone -->
+              <line class="geo-ink-muted" x1="26" y1="168" x2="794" y2="168" stroke-width="0.75" stroke-dasharray="3 4" opacity="0.65" />
+              <text class="geo-label-italic" x="30" y="161" font-size="10.5">Forward verification transect</text>
+              <text class="geo-label-italic" x="30" y="184" font-size="10.5">Automated counterexample</text>
+              <text class="geo-label-italic" x="30" y="198" font-size="10.5">subduction (zero human review)</text>
 
-                      <!-- Active progress arc -->
-                      <circle
-                        id="fw-progress-arc"
-                        class="fw-orbit-progress"
-                        cx="210"
-                        cy="210"
-                        r="152"
-                        fill="none"
-                        stroke="url(#fw-grad)"
-                        transform="rotate(-90 210 210)"
-                      />
+              <!-- Station I -->
+              <rect class="geo-box" x="28" y="56" width="124" height="86" rx="3" />
+              <text class="geo-label-caps" x="90" y="74" text-anchor="middle">Stage I</text>
+              <text class="geo-label-serif" x="90" y="94" text-anchor="middle" font-size="13.5" font-weight="600">Human Spec</text>
+              <text class="geo-label-mono-muted" x="90" y="113" text-anchor="middle">.trn.md</text>
+              <text class="geo-label-italic" x="90" y="130" text-anchor="middle" font-size="11">Intent &amp; ceilings</text>
 
-                      <!-- Orbit marker -->
-                      <g id="fw-rotor" class="fw-rotor">
-                        <circle class="fw-rotor-halo" cx="210" cy="58" r="10" />
-                        <circle class="fw-rotor-dot" cx="210" cy="58" r="4.5" />
-                      </g>
+              <!-- Arrow I -> II -->
+              <line class="geo-ink-muted" x1="152" y1="99" x2="180" y2="99" stroke-width="1.4" marker-end="url(#geo-arrow-ink)" />
 
-                      <!-- Center medallion -->
-                      <circle class="fw-hub-bg" cx="210" cy="210" r="82" />
-                      <text id="fw-hub-step" class="fw-hub-step" x="210" y="182" text-anchor="middle">STEP 01 / 05</text>
-                      <text id="fw-hub-title" class="fw-hub-title" x="210" y="206" text-anchor="middle">Human Spec</text>
-                      <rect class="fw-hub-pill" x="142" y="216" width="136" height="24" rx="4" />
-                      <text id="fw-hub-tool" class="fw-hub-tool" x="210" y="232" text-anchor="middle">.trn.md</text>
-                      <text id="fw-hub-caption" class="fw-hub-caption" x="210" y="258" text-anchor="middle">Define what, never how</text>
+              <!-- Station II -->
+              <rect class="geo-box" x="182" y="56" width="124" height="86" rx="3" />
+              <text class="geo-label-caps" x="244" y="74" text-anchor="middle">Stage II</text>
+              <text class="geo-label-serif" x="244" y="94" text-anchor="middle" font-size="13.5" font-weight="600">Agent Patch</text>
+              <text class="geo-label-mono-muted" x="244" y="113" text-anchor="middle">graph_put</text>
+              <text class="geo-label-italic" x="244" y="130" text-anchor="middle" font-size="11">Canonical .trn DAG</text>
 
-                      <!-- 5 Clickable Radial Nodes -->
-                      <g class="fw-node active" data-fw-node="0" tabindex="0" role="button" aria-label="Step 1: Human Spec" aria-pressed="true" transform="translate(210, 58)">
-                        <circle class="fw-node-ring" r="26" />
-                        <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></g>
-                      </g>
-                      <text class="fw-node-label" x="210" y="20" text-anchor="middle">I. Spec (.trn.md)</text>
+              <!-- Arrow II -> III -->
+              <line class="geo-ink-muted" x1="306" y1="99" x2="334" y2="99" stroke-width="1.4" marker-end="url(#geo-arrow-ink)" />
 
-                      <g class="fw-node" data-fw-node="1" tabindex="0" role="button" aria-label="Step 2: Agent Patch" aria-pressed="false" transform="translate(355, 163)">
-                        <circle class="fw-node-ring" r="26" />
-                        <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></g>
-                      </g>
-                      <text class="fw-node-label" x="364" y="122" text-anchor="middle">II. MCP Put</text>
+              <!-- Station III -->
+              <rect class="geo-box" x="336" y="56" width="124" height="86" rx="3" />
+              <text class="geo-label-caps" x="398" y="74" text-anchor="middle">Stage III</text>
+              <text class="geo-label-serif" x="398" y="94" text-anchor="middle" font-size="13.5" font-weight="600">Static Oracle</text>
+              <text class="geo-label-mono-muted" x="398" y="113" text-anchor="middle">terrane_check</text>
+              <text class="geo-label-italic" x="398" y="130" text-anchor="middle" font-size="11">Types, caps &amp; holes</text>
 
-                      <g class="fw-node" data-fw-node="2" tabindex="0" role="button" aria-label="Step 3: Static Oracle" aria-pressed="false" transform="translate(299, 333)">
-                        <circle class="fw-node-ring" r="26" />
-                        <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></g>
-                      </g>
-                      <text class="fw-node-label" x="304" y="378" text-anchor="middle">III. Check Caps</text>
+              <!-- Arrow III -> IV -->
+              <line class="geo-ink-muted" x1="460" y1="99" x2="488" y2="99" stroke-width="1.4" marker-end="url(#geo-arrow-ink)" />
 
-                      <g class="fw-node" data-fw-node="3" tabindex="0" role="button" aria-label="Step 4: Z3 Proof Loop" aria-pressed="false" transform="translate(121, 333)">
-                        <circle class="fw-node-ring" r="26" />
-                        <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></g>
-                      </g>
-                      <text class="fw-node-label" x="116" y="378" text-anchor="middle">IV. Z3 Proof Loop</text>
+              <!-- Station IV (Z3 Proof Gate) -->
+              <rect class="geo-box-accent" x="490" y="56" width="124" height="86" rx="3" />
+              <text class="geo-label-accent" x="552" y="74" text-anchor="middle">Stage IV</text>
+              <text class="geo-label-serif" x="552" y="94" text-anchor="middle" font-size="13.5" font-weight="600">Z3 Proof Gate</text>
+              <text class="geo-label-mono-muted" x="552" y="113" text-anchor="middle">verify_spec</text>
+              <text class="geo-label-italic" x="552" y="130" text-anchor="middle" font-size="11">SMT + DST + FSM</text>
 
-                      <g class="fw-node" data-fw-node="4" tabindex="0" role="button" aria-label="Step 5: Verified Wasm" aria-pressed="false" transform="translate(65, 163)">
-                        <circle class="fw-node-ring" r="26" />
-                        <g transform="translate(-10, -10)" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></g>
-                      </g>
-                      <text class="fw-node-label" x="56" y="122" text-anchor="middle">V. Emit .wasm</text>
-                    </svg>
+              <!-- Arrow IV -> V (Proved / unsat) with generous breathing room -->
+              <line class="geo-sage-line" x1="614" y1="99" x2="664" y2="99" stroke-width="1.6" marker-end="url(#geo-arrow-sage)" />
+              <text class="geo-label-sage" x="639" y="88" text-anchor="middle">unsat</text>
+              <text class="geo-label-italic" x="639" y="114" text-anchor="middle" font-size="10">proved</text>
 
-                    <div class="fw-controls">
-                      <button id="fw-prev" class="btn btn-secondary btn-sm" type="button" aria-label="Previous stage">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-                        <span>Prev</span>
-                      </button>
-                      <div class="fw-dots" aria-label="Cycle stages">
-                        <button class="fw-dot active" data-fw-dot="0" type="button" aria-label="Stage 1"></button>
-                        <button class="fw-dot" data-fw-dot="1" type="button" aria-label="Stage 2"></button>
-                        <button class="fw-dot" data-fw-dot="2" type="button" aria-label="Stage 3"></button>
-                        <button class="fw-dot" data-fw-dot="3" type="button" aria-label="Stage 4"></button>
-                        <button class="fw-dot" data-fw-dot="4" type="button" aria-label="Stage 5"></button>
-                      </div>
-                      <button id="fw-next" class="btn btn-secondary btn-sm" type="button" aria-label="Next stage">
-                        <span>Next</span>
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-                      </button>
-                    </div>
-                    <div class="fw-scroll-rail" aria-hidden="true">
-                      <div id="fw-progress-bar" class="fw-scroll-fill"></div>
-                    </div>
-                  </div>
-                </div>
+              <!-- Station V (Verified Wasm Bedrock) -->
+              <rect class="geo-box-sage" x="668" y="56" width="124" height="86" rx="3" />
+              <text class="geo-label-sage" x="730" y="74" text-anchor="middle">Stage V</text>
+              <text class="geo-label-serif" x="730" y="94" text-anchor="middle" font-size="13.5" font-weight="600">Verified .wasm</text>
+              <text class="geo-label-mono-muted" x="730" y="113" text-anchor="middle">terrane_run</text>
+              <text class="geo-label-italic" x="730" y="130" text-anchor="middle" font-size="11">Accreted artifact</text>
 
-                <div class="fw-deck-col">
-                  <div class="fw-deck" aria-live="polite">
-                    <article class="fw-card active" data-fw-step="0">
-                      <div class="fw-card-head">
-                        <span class="fw-step-tag">Stage I · Human Boundary</span>
-                        <span class="fw-mcp-badge">plates/examples/order_fsm.trn.md</span>
-                      </div>
-                      <h3>Specify <em>what</em> the module must do—never <em>how</em></h3>
-                      <p>
-                        The engineer authors a plain Markdown contract declaring allowed capabilities (<code>Only: alloc</code>—no network, no filesystem), resource budgets, a Mermaid state diagram for order fulfillment, and invariants such as <em>&ldquo;terminal orders can never transition.&rdquo;</em>
-                      </p>
-                      <pre class="fw-code"><code>## Permissions
-- Only: `alloc`
+              <!-- Subduction return arcs from Stage III (diagnostics) and Stage IV (Z3 sat witness) back to Stage II -->
+              <path class="geo-accent-line" d="M 398 142 C 398 192, 316 196, 260 144" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#geo-arrow-accent)" />
+              <path class="geo-accent-line" d="M 552 142 C 552 224, 244 224, 244 144" stroke-width="1.6" stroke-dasharray="6 3" marker-end="url(#geo-arrow-accent)" />
 
-## Behavior
-
-### `apply_event_code(state: OrderState, event: OrderEvent) -&gt; int`
-- When `tag(state) &gt;= 3`, returns `result &lt; 0`
-
-```mermaid
-stateDiagram-v2
-    Pending --&gt; Authorized : Authorize
-    Authorized --&gt; Captured : Capture
-    Captured --&gt; Shipped : Ship
-    Shipped --&gt; [*]
-```</code></pre>
-                    </article>
-
-                    <article class="fw-card" data-fw-step="1">
-                      <div class="fw-card-head">
-                        <span class="fw-step-tag">Stage II · Agent Synthesis</span>
-                        <span class="fw-mcp-badge">MCP: terrane_graph_put</span>
-                      </div>
-                      <h3>Agent writes canonical <code>.trn</code> IR into the semantic graph</h3>
-                      <p>
-                        The coding agent invokes <code>terrane mcp</code> over stdio JSON-RPC to upsert canonical SSA/ANF functions into a BLAKE3 content-addressed DAG. Syntax bikeshedding disappears, and internal helpers remain hidden from exported WebAssembly interfaces.
-                      </p>
-                      <pre class="fw-code"><code>// MCP Request -&gt; terrane_graph_put
-{ "name": "terrane_graph_put",
-  "arguments": { "source": "(module examples/order_fsm ...)" } }
-
-// MCP Response
-{ "module": "examples/order_fsm",
-  "root_hash": "blake3:9c4f21a8e0...",
-  "functions": 3 }</code></pre>
-                    </article>
-
-                    <article class="fw-card" data-fw-step="2">
-                      <div class="fw-card-head">
-                        <span class="fw-step-tag">Stage III · Static Oracle</span>
-                        <span class="fw-mcp-badge">MCP: terrane_check</span>
-                      </div>
-                      <h3>Zero ambient authority, exhaustive matches &amp; linear ownership</h3>
-                      <p>
-                        Before execution, Terrane's checker verifies types, linear buffer ownership (<code>val</code>/<code>mv</code>/<code>mut</code>/<code>ref</code>), exhaustive <code>match</code> arms, and strict capability boundaries—returning structured JSON diagnostics and typed holes (<code>?todo</code>) directly to the agent.
-                      </p>
-                      <pre class="fw-code"><code>// MCP Response -&gt; terrane_check
-{ "ok": true,
-  "effects": ["alloc"],
-  "exhaustive_matches": true,
-  "diagnostics": [],
-  "holes": [] }</code></pre>
-                    </article>
-
-                    <article class="fw-card" data-fw-step="3">
-                      <div class="fw-card-head">
-                        <span class="fw-step-tag">Stage IV · Automated Inner Loop</span>
-                        <span class="fw-mcp-badge">MCP: terrane_verify_spec</span>
-                      </div>
-                      <h3>Z3 refutes bugs with concrete witnesses until proved</h3>
-                      <p>
-                        Terrane overlays the human specification's authoritative contracts onto the agent's module (preventing contract weakening) and hands them to Z3. If a <code>Shipped</code> order could be <code>Cancelled</code>, Z3 returns the exact failing state and event so the agent repairs the bug automatically.
-                      </p>
-                      <pre class="fw-code"><code>// Attempt 1 -&gt; Z3 Refutes Agent Bug
-{ "passed": false, "stage": "proof",
-  "message": "apply_event_code violated: tag(state) &gt;= 3 =&gt; result &lt; 0",
-  "witness": { "state": "3 (Shipped)", "event": "3 (Cancel)" } }
-
-// Attempt 2 (agent patches Shipped arm) -&gt; Proved
-{ "passed": true, "obligations_proved": 19, "obligations_total": 19,
-  "scenarios_passed": 88, "wasm_bytes": 1548 }</code></pre>
-                    </article>
-
-                    <article class="fw-card" data-fw-step="4">
-                      <div class="fw-card-head">
-                        <span class="fw-step-tag">Stage V · Verified Artifact</span>
-                        <span class="fw-mcp-badge">MCP: terrane_run</span>
-                      </div>
-                      <h3>Emit verified zero-GC WebAssembly &amp; Cranelift AOT</h3>
-                      <p>
-                        The output is a compact, self-contained <code>.wasm</code> binary (or native <code>.cwasm</code> AOT artifact) whose capabilities, memory bounds, state-machine edges, and chaos simulations are mechanically verified against the human-authored specification.
-                      </p>
-                      <pre class="fw-code"><code>// Verified Artifacts Ready for Browser, WASI, or Bare-Metal AOT
-order_fsm.wasm    1,548 bytes   0 ambient caps   88/88 FSM checks
-async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
-                    </article>
-                  </div>
-                </div>
-              </div>
-            </div>
+              <!-- Counterexample witness stratum callout -->
+              <rect class="geo-stratum-accent" x="218" y="226" width="574" height="62" rx="3" />
+              <text class="geo-label-accent" x="234" y="245">Z3 Refutation Witness (sat) · Returned Over MCP JSON-RPC</text>
+              <text class="geo-label-mono" x="234" y="263">witness: { "state": "3 (Shipped)", "event": "3 (Cancel)" } -&gt; agent patches IR</text>
+              <text class="geo-label-mono-muted" x="234" y="279">next pass: obligations_proved = 19/19 · scenarios = 93/93 · wasm = 1,693 B</text>
+            </svg>
           </div>
+
+          <ol class="geo-key-list">
+            <li><span class="geo-key-num">I.</span> <span class="geo-key-head">Human Spec</span> (<code>.trn.md</code>): Author permissions, contracts, Mermaid FSMs, and fuzz rules—never implementation bodies.</li>
+            <li><span class="geo-key-num">II.</span> <span class="geo-key-head">Agent Patch</span> (<code>terrane_graph_put</code>): Coding agent upserts canonical SSA/ANF IR into the BLAKE3 semantic DAG.</li>
+            <li><span class="geo-key-num">III.</span> <span class="geo-key-head">Static Oracle</span> (<code>terrane_check</code>): Verifies linear ownership, exhaustive matches, typed holes, and zero ambient authority.</li>
+            <li><span class="geo-key-num">IV.</span> <span class="geo-key-head">Z3 Proof Gate</span> (<code>terrane_verify_spec</code>): Overlays spec contracts onto IR; any <code>sat</code> counterexample subducts straight back to Stage II.</li>
+            <li><span class="geo-key-num">V.</span> <span class="geo-key-head">Verified Bedrock</span> (<code>terrane_run</code>): Emits validated zero-GC <code>.wasm</code> or Cranelift AOT <code>.cwasm</code> ready for production.</li>
+          </ol>
+
+          <figcaption class="geo-figcaption">
+            <span class="geo-fig-num">Fig. 2</span>
+            Mechanical specification-to-proof transect. Rather than escalating unfinished agent diffs to human reviewers, static diagnostics (Stage III) and concrete Z3 refutation witnesses (Stage IV) subduct directly back to Stage II until every proof obligation resolves <code>unsat</code>.
+          </figcaption>
         </figure>
       </section>
 
@@ -540,7 +523,7 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
 
         <figure class="plate-figure workbench-figure">
           <figcaption class="exhibit-caption">
-            <span class="exhibit-label">Plate II</span>
+            <span class="exhibit-label">Plate I</span>
             <span>Live in-browser Terrane compiler, policy checker, Z3 SMT prover, and WebAssembly sandbox.</span>
           </figcaption>
 
@@ -796,7 +779,7 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
                   <div class="pillar-sub">Trusting a sprawling, unverified compiler pipeline or burning tokens on repeated AI review passes that cannot offer mathematical guarantees.</div>
                 </td>
                 <td>
-                  <strong>Self-Hosted Fixed-Point Verification:</strong> All 11 passes of Terrane's own compiler, specification parser, linker, and proof-condition generator are themselves written and Z3-proved in Terrane—compiling themselves into an identical, bit-exact <code>324 KB</code> WebAssembly fixed point over a minimal sandboxed host.
+                  <strong>Self-Hosted Fixed-Point Verification:</strong> All 11 passes of Terrane's own compiler, specification parser, linker, and proof-condition generator are themselves written and Z3-proved in Terrane—compiling themselves into an identical, bit-exact <code>379 KB</code> WebAssembly fixed point over a minimal sandboxed host.
                 </td>
               </tr>
             </tbody>
@@ -823,6 +806,106 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
             Inside a repository, code is organized into <strong>standalone Plates</strong> under <code>plates/</code> (or directly at the repository root for a single-Plate project). Each Plate places its human-authored <code>_plate.trn.md</code> manifest and <code>&lt;name&gt;.trn.md</code> boundary specifications at the top level while tucking verified agent implementations inside a local hidden <code>.trn/</code> directory. Capability ceilings and arithmetic overflow modes declared in <code>_plate.trn.md</code> propagate downward monotonically—child modules may narrow permissions or budgets, never widen them.
           </p>
         </div>
+
+        <figure id="fig-plate-accretion" class="geo-figure">
+          <div class="geo-plate">
+            <svg class="geo-svg" viewBox="0 0 820 318" role="img" aria-label="Fig. 3: Tectonic accretion cross-section showing an application Plate, the capability-stratified std meta-plate, and a polyglot WebAssembly component docking across attenuation and WIT sutures above a minimal safe-Rust host mantle">
+              <defs>
+                <pattern id="pat-mantle" width="16" height="16" patternUnits="userSpaceOnUse">
+                  <path d="M2 14 L8 2 L14 14" stroke="var(--slate)" stroke-width="0.7" fill="none" opacity="0.28" />
+                </pattern>
+                <pattern id="pat-exotic" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+                  <line x1="0" y1="6" x2="12" y2="6" stroke="var(--sage)" stroke-width="0.85" opacity="0.28" />
+                </pattern>
+                <marker id="geo-arrow-suture" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--accent)" />
+                </marker>
+                <marker id="geo-arrow-wit" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                  <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--sage)" />
+                </marker>
+              </defs>
+
+              <!-- Engraved monograph border -->
+              <rect class="geo-frame" x="6" y="6" width="808" height="306" rx="2" />
+              <rect class="geo-frame-inner" x="11" y="11" width="798" height="296" rx="1" />
+
+              <text class="geo-label-serif" x="34" y="34" font-size="13" font-weight="600">W</text>
+              <line class="geo-ink-muted" x1="52" y1="30" x2="156" y2="30" stroke-width="0.75" />
+              <text class="geo-label-caps" x="410" y="33" text-anchor="middle">Tectonic Accretion of Plates Along Capability &amp; WIT Sutures</text>
+              <line class="geo-ink-muted" x1="664" y1="30" x2="766" y2="30" stroke-width="0.75" />
+              <text class="geo-label-serif" x="774" y="34" font-size="13" font-weight="600">E</text>
+
+              <!-- Left Tectonic Plate: Application / Extension Plate -->
+              <rect class="geo-stratum-crust" x="28" y="54" width="206" height="162" rx="2" />
+              <rect class="geo-stratum-accent" x="28" y="54" width="206" height="34" rx="2" />
+              <text class="geo-label-accent" x="131" y="75" text-anchor="middle">App Plate (orders_api / htmx)</text>
+              <text class="geo-label-mono" x="42" y="109">_plate.trn.md</text>
+              <text class="geo-label-mono-muted" x="42" y="125">Only: alloc, db, http</text>
+              <line class="geo-ink-muted" x1="40" y1="136" x2="222" y2="136" stroke-width="0.7" stroke-dasharray="2 3" />
+              <text class="geo-label-mono-muted" x="42" y="154">blake3: 9c4f21a8...</text>
+              <text class="geo-label-mono-muted" x="42" y="171">inherits ns::Type invariants</text>
+              <rect class="geo-box" x="40" y="182" width="182" height="24" rx="2" />
+              <text class="geo-label-mono-muted" x="131" y="198" text-anchor="middle">Isolated Memory (&lt;= 64 KB)</text>
+
+              <!-- Fault Suture 1: Capability Attenuation & Tree-Shaking -->
+              <path class="geo-accent-line" d="M 262 50 L 257 76 L 267 102 L 257 128 L 267 154 L 257 180 L 262 218" stroke-width="1.35" stroke-dasharray="4 3" />
+              <rect x="237" y="88" width="50" height="42" rx="3" fill="var(--paper-elevated)" stroke="var(--accent)" stroke-width="0.8" />
+              <line class="geo-accent-line" x1="234" y1="109" x2="288" y2="109" stroke-width="1.3" marker-end="url(#geo-arrow-suture)" />
+              <text class="geo-label-accent" x="262" y="102" text-anchor="middle">allow:</text>
+              <text class="geo-label-mono-muted" x="262" y="123" text-anchor="middle">alloc</text>
+
+              <!-- Center Terrane: Stratified std Meta-Plate -->
+              <rect class="geo-box" x="290" y="54" width="246" height="162" rx="2" />
+              <text class="geo-label-caps" x="413" y="72" text-anchor="middle">Stratified std Plate (40 Modules)</text>
+
+              <rect class="geo-stratum-sage" x="302" y="80" width="222" height="28" rx="2" />
+              <text class="geo-label-mono" x="413" y="98" text-anchor="middle">std/core (pure · 0 B arena)</text>
+
+              <rect class="geo-stratum-ir" x="302" y="112" width="222" height="28" rx="2" />
+              <text class="geo-label-mono" x="413" y="130" text-anchor="middle">std/alloc · std/json · std/html</text>
+
+              <rect class="geo-stratum-crust" x="302" y="144" width="222" height="28" rx="2" />
+              <text class="geo-label-mono-muted" x="413" y="162" text-anchor="middle">std/http · std/fs · std/db · std/net</text>
+
+              <rect class="geo-stratum-bedrock" x="302" y="176" width="222" height="28" rx="2" />
+              <text class="geo-label-mono-muted" x="413" y="194" text-anchor="middle">std/sim/world (deterministic DST)</text>
+
+              <!-- Fault Suture 2: WIT Component Boundary -->
+              <path class="geo-sage-line" d="M 564 50 L 559 76 L 569 102 L 559 128 L 569 154 L 559 180 L 564 218" stroke-width="1.35" stroke-dasharray="4 3" />
+              <rect x="541" y="97" width="46" height="42" rx="3" fill="var(--paper-elevated)" stroke="var(--sage)" stroke-width="0.8" />
+              <line class="geo-sage-line" x1="538" y1="118" x2="588" y2="118" stroke-width="1.3" marker-start="url(#geo-arrow-wit)" marker-end="url(#geo-arrow-wit)" />
+              <text class="geo-label-sage" x="564" y="111" text-anchor="middle">.wit</text>
+              <text class="geo-label-mono-muted" x="564" y="132" text-anchor="middle">typed</text>
+
+              <!-- Right Exotic Terrane: Polyglot Wasm Component -->
+              <rect class="geo-stratum-sage" x="592" y="54" width="200" height="162" rx="2" />
+              <rect fill="url(#pat-exotic)" x="592" y="54" width="200" height="162" rx="2" />
+              <rect class="geo-box-sage" x="592" y="54" width="200" height="34" rx="2" />
+              <text class="geo-label-sage" x="692" y="75" text-anchor="middle">Exotic Polyglot Plate</text>
+              <text class="geo-label-serif" x="692" y="109" text-anchor="middle" font-size="13.5" font-weight="600">Rust · C · C++ · Zig · Go</text>
+              <text class="geo-label-mono-muted" x="692" y="128" text-anchor="middle">Wasm Component (.wasm)</text>
+              <text class="geo-label-mono-muted" x="692" y="145" text-anchor="middle">Distributed via OCI registry</text>
+              <text class="geo-label-italic" x="692" y="167" text-anchor="middle" font-size="11.5">Zero diamond-dep conflicts</text>
+              <rect class="geo-box" x="604" y="182" width="176" height="24" rx="2" />
+              <text class="geo-label-mono-muted" x="692" y="198" text-anchor="middle">Private Linear Memory</text>
+
+              <!-- Lower Host Mantle -->
+              <rect class="geo-stratum-bedrock" x="28" y="232" width="764" height="58" rx="2" />
+              <rect fill="url(#pat-mantle)" x="28" y="232" width="764" height="58" rx="2" />
+              <text class="geo-label-serif" x="410" y="256" text-anchor="middle" font-size="14" font-weight="600">Minimal Safe-Rust Host Mantle (Zero unsafe)</text>
+              <text class="geo-label-mono-muted" x="410" y="275" text-anchor="middle">Wasmtime Sandbox · Z3 Prover · Virtual SimFs / SimHttp / SimDb / SimNet · No Ambient OS Syscalls</text>
+            </svg>
+          </div>
+          <div class="geo-legend" aria-label="Geological legend for Figure 3">
+            <span class="geo-legend-item"><span class="geo-swatch geo-swatch-fault"></span><span>Attenuation suture (<code>allow:</code> + tree-shaking)</span></span>
+            <span class="geo-legend-item"><span class="geo-swatch geo-swatch-sage"></span><span>WIT polyglot suture (typed ABI, isolated memory)</span></span>
+            <span class="geo-legend-item"><span class="geo-swatch geo-swatch-bedrock"></span><span>Host sandbox mantle (virtualized capabilities)</span></span>
+          </div>
+          <figcaption class="geo-figcaption">
+            <span class="geo-fig-num">Fig. 3</span>
+            Accretion of independent Plates across explicit fault sutures. Each Plate carries private linear memory and monotonic capability ceilings, enabling capability-attenuated linking against the stratified <code>std</code> meta-plate and zero-FFI composition with polyglot WebAssembly Components without global diamond-dependency conflicts.
+          </figcaption>
+        </figure>
 
         <div class="arch-grid">
           <div class="arch-card">
@@ -852,7 +935,7 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
               </div>
               <div>
                 <dt>Fixed-Point Self-Compilation</dt>
-                <dd>Compiling the compiler with itself produces byte-identical WebAssembly binaries on successive stages (<code>324 KB</code> total), running atop a zero-<code>unsafe</code> Rust Wasmtime + Z3 host.</dd>
+                <dd>Compiling the compiler with itself produces byte-identical WebAssembly binaries on successive stages (<code>379 KB</code> total), running atop a zero-<code>unsafe</code> Rust Wasmtime + Z3 host.</dd>
               </div>
             </dl>
           </div>
@@ -864,7 +947,7 @@ async_hedged.wasm 1,193 bytes  50-seed chaos     25/25 Z3 proofs</code></pre>
         <h2 class="sec-heading"><span class="sec-num">§ 7</span> Local Verification &amp; MCP Oracle</h2>
         <div class="prose">
           <p>
-            The command-line toolchain requires Rust (Edition 2024) and Z3 on <code>PATH</code>. Verification, three-stage bootstrap auditing, and the stdio MCP compiler server all invoke the same embedded self-hosted WebAssembly passes used in Plate II above.
+            The command-line toolchain requires Rust (Edition 2024) and Z3 on <code>PATH</code>. Verification, three-stage bootstrap auditing, and the stdio MCP compiler server all invoke the same embedded self-hosted WebAssembly passes used in Plate I above.
           </p>
         </div>
 
@@ -909,9 +992,10 @@ cargo run --release -- mcp</code></pre>
         <ul class="doc-ref-list">
           <li><a href="api/index.html">Terrane Generated API Reference</a> — Searchable documentation generated directly from all verified <code>.trn.md</code> specifications via <code>doc_emit.wasm</code>.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Spec-Format">Executable Markdown Specification Format (<code>.trn.md</code>)</a> — Complete syntax for permissions, budgets, quantified contracts, Mermaid diagrams, and chaos simulation.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Spec-Format-Specification">Executable Markdown Formal Reference (Draft v0.1)</a> — Normative open-standard grammar separating the Core Behavioral Spec from the Terrane WebAssembly Profile.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Agentic-Confidence">Agentic Coding Confidence (Five Pillars)</a> — Detailed architecture of Terrane's mechanical verification guarantees and 11-pass self-hosting.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Modules-and-Plates">Modules &amp; Plates Architecture</a> — Standalone Plate layout, <code>_plate.trn.md</code> monotonic ceilings, BLAKE3 Merkle pinning, and WIT interop.</li>
-          <li><a href="https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async">Standard Library &amp; Structured Async</a> — Capability-stratified <code>std</code> meta-plate (20 modules, 855/855 Z3 proofs) and zero-rewrite deterministic simulation testing.</li>
+          <li><a href="https://github.com/bradwestness/terrane/wiki/Standard-Library-and-Async">Standard Library &amp; Structured Async</a> — Capability-stratified <code>std</code> meta-plate (40 modules across 13 sub-plates) and zero-rewrite deterministic simulation testing.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/MCP-Oracle">MCP Compiler Oracle (<code>terrane mcp</code>)</a> — JSON-RPC 2.0 stdio protocol for autonomous agent synthesis and proof iteration.</li>
           <li><a href="https://github.com/bradwestness/terrane/wiki/Language-IR">Language IR &amp; Semantic Graph</a> — Reference for the canonical SSA/ANF S-expression wire format (<code>.trn</code>).</li>
           <li><a href="https://github.com/bradwestness/terrane/blob/main/ROADMAP.md">Project Roadmap</a> &amp; <a href="https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md">Changelog</a> — Active post-Rust self-hosting trajectory and release history.</li>

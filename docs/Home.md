@@ -27,9 +27,10 @@
 
 - [[Getting Started|Getting-Started]] — Install prerequisites and run your first verified workflow.
 - [[Human Spec Format (.trn.md)|Spec-Format]] — Authoring `.trn.md` boundaries, `_plate.trn.md` ceilings, executable Mermaid diagrams, and `.wit` export.
+- [[Spec Format Reference (Draft v0.1)|Spec-Format-Specification]] — Normative open-standard specification separating the Core behavioral spec from the Terrane WebAssembly Profile.
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — Mechanical verification guarantees replacing code-review loops & the 11-pass self-hosted fixed point.
 - [[Modules & Plates|Modules-and-Packages]] — Standalone Plate layout (`plates/<name>/` + `.trn/`), BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.
-- [[Standard Library & Async|Standard-Library-and-Async]] — Capability-stratified `std` meta-plate (20 modules), structured `scope`/`join`/`race`/`SimChan`, and DST.
+- [[Standard Library & Async|Standard-Library-and-Async]] — Capability-stratified `std` meta-plate (40 modules), structured `scope`/`join`/`race`/`SimChan`, and DST.
 - [[Verification & Wasm AOT|Verification-and-Wasm]] — Z3 SMT encoding (`int`/`checked`/`bv64` + Array theory), runtime export guards, Wasm linear arenas, and Cranelift AOT.
 - [[Language IR & Graph|Language-IR]] — Canonical prefix SSA/ANF syntax, ownership modes, effects, and BLAKE3 content addressing (for agents and compiler contributors).
 - [[MCP Compiler Oracle|MCP-Oracle]] — Connecting AI coding agents to `terrane mcp`.

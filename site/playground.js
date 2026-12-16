@@ -14,7 +14,6 @@ import {
 } from "./wasm-prove.js";
 import { formatByteLimit, verifySpecPipelineWithWasm } from "./wasm-spec.js";
 import { extractSpecMeta, renderSpecMarkdown } from "./markdown-render.js";
-import { initFlywheel } from "./flywheel.js";
 import {
   downloadCompiledWasm,
   runCompiledWasm,
@@ -774,7 +773,6 @@ function initPlaygroundControls() {
 
 async function boot() {
   initThemeToggle();
-  initFlywheel();
   await loadPresets();
   initPlaygroundControls();
 }

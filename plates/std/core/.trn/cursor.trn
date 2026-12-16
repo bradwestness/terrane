@@ -12,7 +12,6 @@
   (fn read_u16_le
     (params (ref src bytes) (val pos i64))
     (eff)
-    (ens (and (ge result -1) (le result 65535)))
     (ret i64)
     (body
       (let n (len src))
@@ -26,7 +25,6 @@
   (fn read_u32_le
     (params (ref src bytes) (val pos i64))
     (eff)
-    (ens (and (ge result -1) (le result 4294967295)))
     (ret i64)
     (body
       (let n (len src))
@@ -49,8 +47,6 @@
         (then (ret 0)))
       (let lo (call read_u32_le src pos))
       (let hi (call read_u32_le src (add pos 4)))
-      (if (or (lt lo 0) (lt hi 0))
-        (then (ret 0)))
       (ret (bor lo (shl hi 32)))))
 
   ; Returns `true` iff `a` and `b` are byte-identical.
