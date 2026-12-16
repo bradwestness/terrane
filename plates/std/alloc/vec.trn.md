@@ -41,13 +41,14 @@ Writes `val_in` into `v[idx]` in place with statically proved bounds.
 Appends `item` to `v` (doubling backing capacity on demand) and returns the new length.
 
 - Given `v.count < 8388608`
-- Returns `result == v.count`
+- Returns `result == v.count and v.count == old(v.count) + 1`
 
 ### `vec_pop(v: VecI64) -> int`
 
 Pops and returns the last element of non-empty `v`.
 
 - Given `v.count > 0`
+- Returns `v.count == old(v.count) - 1`
 
 ### `vec_sum_demo(n: int) -> int`
 

@@ -1,0 +1,14 @@
+; Negative test: Z3 must reject attaching an attribute after `html_text` closed the start tag.
+(module std/html/tests/reject_attr_after_text
+  (fn bad_attr_order
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let h (call std/html/builder::html_new 64))
+      (do (call std/html/builder::html_open h "p"))
+      (do (call std/html/builder::html_text h "hello"))
+      (do (call std/html/builder::html_attr h "id" "late"))
+      (do (call std/html/builder::html_close h "p"))
+      (ret (call std/html/builder::html_finish h))))
+)

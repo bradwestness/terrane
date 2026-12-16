@@ -1,0 +1,98 @@
+; Standalone extension Plate (`htmx/attrs`) composing `std/html/builder::HtmlBuilder`.
+(module htmx/attrs
+  (fn hx_get
+    (params (mut h std/html/builder::HtmlBuilder) (ref url bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr_href h "hx-get" url))
+      (ret unit)))
+
+  (fn hx_post
+    (params (mut h std/html/builder::HtmlBuilder) (ref url bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr_href h "hx-post" url))
+      (ret unit)))
+
+  (fn hx_put
+    (params (mut h std/html/builder::HtmlBuilder) (ref url bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr_href h "hx-put" url))
+      (ret unit)))
+
+  (fn hx_patch
+    (params (mut h std/html/builder::HtmlBuilder) (ref url bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr_href h "hx-patch" url))
+      (ret unit)))
+
+  (fn hx_delete
+    (params (mut h std/html/builder::HtmlBuilder) (ref url bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr_href h "hx-delete" url))
+      (ret unit)))
+
+  (fn hx_target
+    (params (mut h std/html/builder::HtmlBuilder) (ref selector bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "hx-target" selector))
+      (ret unit)))
+
+  (fn hx_swap
+    (params (mut h std/html/builder::HtmlBuilder) (ref strategy bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "hx-swap" strategy))
+      (ret unit)))
+
+  (fn hx_swap_oob
+    (params (mut h std/html/builder::HtmlBuilder) (ref value bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "hx-swap-oob" value))
+      (ret unit)))
+
+  (fn hx_trigger
+    (params (mut h std/html/builder::HtmlBuilder) (ref spec bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "hx-trigger" spec))
+      (ret unit)))
+
+  (fn hx_vals
+    (params (mut h std/html/builder::HtmlBuilder) (ref json_vals bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "hx-vals" json_vals))
+      (ret unit)))
+
+  (fn hx_confirm
+    (params (mut h std/html/builder::HtmlBuilder) (ref message bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "hx-confirm" message))
+      (ret unit)))
+
+  (fn hx_boost
+    (params (mut h std/html/builder::HtmlBuilder))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/html/builder::html_attr h "hx-boost" "true"))
+      (ret unit)))
+)

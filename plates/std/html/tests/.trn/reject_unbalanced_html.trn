@@ -1,0 +1,14 @@
+; Negative test: Z3 must reject finishing an `HtmlBuilder` with unclosed tags (`depth == 1 != 0`).
+(module std/html/tests/reject_unbalanced_html
+  (fn unbalanced_div
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let h (call std/html/builder::html_new 64))
+      (do (call std/html/builder::html_open h "div"))
+      (do (call std/html/builder::html_open h "p"))
+      (do (call std/html/builder::html_text h "oops"))
+      (do (call std/html/builder::html_close h "p"))
+      (ret (call std/html/builder::html_finish h))))
+)

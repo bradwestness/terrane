@@ -40,6 +40,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
             "std/core",
             "std/alloc",
             "std/json",
+            "std/html",
             "std/io",
             "std/time",
             "std/rand",
@@ -51,7 +52,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
             "std/sim"
         ]
     );
-    assert_eq!(plate1.members.len(), 39);
+    assert_eq!(plate1.members.len(), 40);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -62,8 +63,8 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 39);
-    assert!(report.policies_loaded >= 12);
+    assert_eq!(report.specs_checked, 40);
+    assert!(report.policies_loaded >= 13);
 }
 
 #[test]

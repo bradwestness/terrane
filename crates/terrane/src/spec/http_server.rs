@@ -91,7 +91,10 @@ impl HttpPlateServer {
         let (spec, module) = load_routes_member(&plan, &plates_root)?;
         validate_routes_or_bail(&plan.name, &spec)?;
 
-        let search_roots = collect_search_roots(&plates_root);
+        let mut search_roots = collect_search_roots(&plates_root);
+        if cfg.plates_root.is_dir() && !search_roots.contains(&cfg.plates_root) {
+            search_roots.push(cfg.plates_root.clone());
+        }
         if cfg.verify_before_serve {
             verify_before_serve(&plan.name, &spec, &module, &search_roots, &cfg.z3_binary)?;
         }
@@ -143,6 +146,18 @@ impl HttpPlateServer {
     /// Dispatches a single HTTP request in-process against the compiled Wasm handlers.
     #[must_use]
     pub fn dispatch_virtual(&self, method: &str, target: &str, body: &[u8]) -> HttpResponse {
+        self.dispatch_virtual_with_headers(method, target, b"", body)
+    }
+
+    /// Dispatches a single HTTP request with normalized `name: value\n` headers in-process.
+    #[must_use]
+    pub fn dispatch_virtual_with_headers(
+        &self,
+        method: &str,
+        target: &str,
+        headers: &[u8],
+        body: &[u8],
+    ) -> HttpResponse {
         let method_upper = method.to_ascii_uppercase();
         let (raw_path, query) = target.split_once('?').unwrap_or((target, ""));
         let (route, params) = match resolve_route(&self.spec.routes, &method_upper, raw_path) {
@@ -156,6 +171,7 @@ impl HttpPlateServer {
             &method_upper,
             raw_path,
             query,
+            headers,
             body,
         ) {
             Ok(a) => a,
@@ -237,6 +253,7 @@ fn resolve_route<'a>(
         return Err(HttpResponse {
             status: 405,
             content_type: "application/json".to_owned(),
+            headers: Vec::new(),
             body: br#"{"error":"method not allowed"}"#.to_vec(),
             allow: Some(allowed_methods.join(", ")),
             fuel_consumed: 0,
@@ -245,6 +262,7 @@ fn resolve_route<'a>(
     Err(json_error_response(404, "not found"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bind_handler_args(
     spec: &Spec,
     route: &RouteSpec,
@@ -252,6 +270,7 @@ fn bind_handler_args(
     method_upper: &str,
     raw_path: &str,
     query: &str,
+    headers: &[u8],
     body: &[u8],
 ) -> std::result::Result<Vec<TypedVal>, HttpResponse> {
     let Some(exp) = spec.exports.iter().find(|e| e.name == route.handler) else {
@@ -277,6 +296,7 @@ fn bind_handler_args(
                 "path" => args.push(TypedVal::Bytes(raw_path.as_bytes().to_vec())),
                 "query" => args.push(TypedVal::Bytes(query.as_bytes().to_vec())),
                 "method" => args.push(TypedVal::Bytes(method_upper.as_bytes().to_vec())),
+                "headers" => args.push(TypedVal::Bytes(headers.to_vec())),
                 _ => return Err(json_error_response(500, "unbound handler parameter")),
             }
         }
@@ -291,7 +311,9 @@ fn handle_tcp_stream(server: &HttpPlateServer, stream: TcpStream) {
         return;
     };
     let resp = match read_http_request(stream) {
-        Ok((method, target, body)) => server.dispatch_virtual(&method, &target, &body),
+        Ok(req) => {
+            server.dispatch_virtual_with_headers(&req.method, &req.target, &req.headers, &req.body)
+        }
         Err((status, msg)) => json_error_response(status, msg),
     };
     let _ = write_http_response(&mut writer, &resp);

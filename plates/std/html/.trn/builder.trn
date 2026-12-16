@@ -1,0 +1,373 @@
+; Tier 1 standard library (`std/html/builder`): pure HTML5 auto-escaping structured HTML builder
+; with Z3-verified tag depth, open-tag attribute framing, and strict allowlist URL sanitization.
+(module std/html/builder
+  (struct HtmlBuilder
+    (field data bytes)
+    (field count i64)
+    (field in_open_tag i64)
+    (field depth i64))
+
+  (const MAX_BYTES i64 16777216)
+
+  ; Ensures `h.data` can hold `h.count + extra` bytes (clamped at `MAX_BYTES`), preserving builder state.
+  (fn ensure_cap
+    (params (mut h HtmlBuilder) (val extra i64))
+    (eff alloc)
+    (req (and (ge extra 0) (le extra MAX_BYTES)))
+    (ens (and (eq (get h count) (old (get h count)))
+              (eq (get h in_open_tag) (old (get h in_open_tag)))
+              (eq (get h depth) (old (get h depth)))))
+    (ret bool)
+    (body
+      (let used (get h count))
+      (if (gt used MAX_BYTES) (then (ret false)))
+      (if (gt extra (sub MAX_BYTES used)) (then (ret false)))
+      (let need (add used extra))
+      (let cur (get h data))
+      (let cur_len (len cur))
+      (if (le need cur_len) (then (ret true)))
+      (let doubled (select (gt cur_len 8388608) MAX_BYTES (mul cur_len 2)))
+      (let_mut next_cap (select (gt doubled 64) doubled 64))
+      (if (lt next_cap need) (then (set next_cap need)))
+      (let next (alloc_bytes next_cap))
+      (copy_bytes next 0 cur 0 used)
+      (set_field h data next)
+      (ret true)))
+
+  ; Appends a single byte `b` to `h`, preserving `in_open_tag` and `depth`.
+  (fn push_u8
+    (params (mut h HtmlBuilder) (val b i64))
+    (eff alloc)
+    (ens (and (ge (get h count) (old (get h count)))
+              (eq (get h in_open_tag) (old (get h in_open_tag)))
+              (eq (get h depth) (old (get h depth)))))
+    (ret unit)
+    (body
+      (if (not (call ensure_cap h 1)) (then (ret unit)))
+      (let cnt (get h count))
+      (let d (get h data))
+      (if (ge cnt (len d)) (then (ret unit)))
+      (store_u8 d cnt (band b 255))
+      (set_field h count (add cnt 1))
+      (ret unit)))
+
+  ; Appends raw bytes `s` verbatim to `h`, preserving `in_open_tag` and `depth`.
+  (fn push_raw
+    (params (mut h HtmlBuilder) (ref s bytes))
+    (eff alloc)
+    (ens (and (ge (get h count) (old (get h count)))
+              (eq (get h in_open_tag) (old (get h in_open_tag)))
+              (eq (get h depth) (old (get h depth)))))
+    (ret unit)
+    (body
+      (let n (len s))
+      (if (or (le n 0) (gt n MAX_BYTES)) (then (ret unit)))
+      (if (not (call ensure_cap h n)) (then (ret unit)))
+      (let cnt (get h count))
+      (let d (get h data))
+      (if (gt n (sub (len d) cnt)) (then (ret unit)))
+      (copy_bytes d cnt s 0 n)
+      (set_field h count (add cnt n))
+      (ret unit)))
+
+  ; Appends sanitized HTML tag/attribute identifier bytes (`A-Z`, `a-z`, `0-9`, `-`, `_`, `:`).
+  (fn push_ident
+    (params (mut h HtmlBuilder) (ref name bytes))
+    (eff alloc)
+    (ens (and (ge (get h count) (old (get h count)))
+              (eq (get h in_open_tag) (old (get h in_open_tag)))
+              (eq (get h depth) (old (get h depth)))))
+    (ret unit)
+    (body
+      (let n (len name))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)
+                  (ge (get h count) 0) (le (get h count) (len (get h data)))
+                  (ge (get h count) (old (get h count)))
+                  (eq (get h in_open_tag) (old (get h in_open_tag)))
+                  (eq (get h depth) (old (get h depth)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 name i))
+        (let ok (or (and (ge c 97) (le c 122))
+                    (or (and (ge c 65) (le c 90))
+                        (or (and (ge c 48) (le c 57))
+                            (or (eq c 45) (or (eq c 95) (eq c 58)))))))
+        (if ok (then (do (call push_u8 h c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; Appends HTML-escaped bytes (`&`, `<`, `>`, `"`, `'`) to `h`.
+  (fn push_escaped
+    (params (mut h HtmlBuilder) (ref src bytes))
+    (eff alloc)
+    (ens (and (ge (get h count) (old (get h count)))
+              (eq (get h in_open_tag) (old (get h in_open_tag)))
+              (eq (get h depth) (old (get h depth)))))
+    (ret unit)
+    (body
+      (let n (len src))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)
+                  (ge (get h count) 0) (le (get h count) (len (get h data)))
+                  (ge (get h count) (old (get h count)))
+                  (eq (get h in_open_tag) (old (get h in_open_tag)))
+                  (eq (get h depth) (old (get h depth)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 src i))
+        (if (eq c 38)
+          (then (do (call push_raw h "&amp;")))
+          (elif (eq c 60) (do (call push_raw h "&lt;")))
+          (elif (eq c 62) (do (call push_raw h "&gt;")))
+          (elif (eq c 34) (do (call push_raw h "&quot;")))
+          (elif (eq c 39) (do (call push_raw h "&#x27;")))
+          (else (do (call push_u8 h c))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; Closes a pending start tag (`>`) if `in_open_tag == 1`, preserving `depth`.
+  (fn close_open_tag
+    (params (mut h HtmlBuilder))
+    (eff alloc)
+    (ens (and (ge (get h count) (old (get h count)))
+              (eq (get h in_open_tag) 0)
+              (eq (get h depth) (old (get h depth)))))
+    (ret unit)
+    (body
+      (if (eq (get h in_open_tag) 1)
+        (then
+          (do (call push_u8 h 62))
+          (set_field h in_open_tag 0)))
+      (ret unit)))
+
+  ; Appends signed decimal representation of `v` into `h`.
+  (fn push_i64_dec
+    (params (mut h HtmlBuilder) (val v i64))
+    (eff alloc)
+    (ens (and (ge (get h count) (old (get h count)))
+              (eq (get h in_open_tag) (old (get h in_open_tag)))
+              (eq (get h depth) (old (get h depth)))))
+    (ret unit)
+    (body
+      (let tmp (alloc_bytes 24))
+      (let n (call std/core/fmt::write_i64 tmp 0 v))
+      (if (and (gt n 0) (le n 24))
+        (then
+          (let sl (alloc_bytes n))
+          (copy_bytes sl 0 tmp 0 n)
+          (do (call push_raw h sl))))
+      (ret unit)))
+
+  ; Case-insensitive equality check of `src[s..e]` against lowercase ASCII literal `lit`.
+  (fn slice_eq_ci
+    (params (ref src bytes) (val s i64) (val e i64) (ref lit bytes))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let llen (len lit))
+      (if (ne (sub e s) llen) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i llen)))
+        (decreases (sub llen i))
+        (lt i llen)
+        (let c (load_u8 src (add s i)))
+        (let lc (select (and (ge c 65) (le c 90)) (add c 32) c))
+        (if (ne lc (load_u8 lit i)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; --- Public API ---
+
+  (fn html_new
+    (params (val cap i64))
+    (eff alloc)
+    (ret HtmlBuilder)
+    (body
+      (let init (select (gt cap 64) cap 64))
+      (let d (alloc_bytes init))
+      (ret (new HtmlBuilder d 0 0 0))))
+
+  (fn html_doctype
+    (params (mut h HtmlBuilder))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_raw h "<!DOCTYPE html>"))
+      (ret unit)))
+
+  (fn html_open
+    (params (mut h HtmlBuilder) (ref tag bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call close_open_tag h))
+      (do (call push_u8 h 60))
+      (do (call push_ident h tag))
+      (set_field h in_open_tag 1)
+      (set_field h depth (add (get h depth) 1))
+      (ret unit)))
+
+  (fn html_void
+    (params (mut h HtmlBuilder) (ref tag bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call close_open_tag h))
+      (do (call push_u8 h 60))
+      (do (call push_ident h tag))
+      (set_field h in_open_tag 1)
+      (ret unit)))
+
+  (fn html_attr
+    (params (mut h HtmlBuilder) (ref name bytes) (ref value bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_u8 h 32))
+      (do (call push_ident h name))
+      (do (call push_raw h "=\""))
+      (do (call push_escaped h value))
+      (do (call push_u8 h 34))
+      (ret unit)))
+
+  (fn html_attr_bool
+    (params (mut h HtmlBuilder) (ref name bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_u8 h 32))
+      (do (call push_ident h name))
+      (ret unit)))
+
+  (fn html_attr_i64
+    (params (mut h HtmlBuilder) (ref name bytes) (val value i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call push_u8 h 32))
+      (do (call push_ident h name))
+      (do (call push_raw h "=\""))
+      (do (call push_i64_dec h value))
+      (do (call push_u8 h 34))
+      (ret unit)))
+
+  (fn html_safe_href
+    (params (ref url bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len url))
+      ; Reject any ASCII control character (< 0x20 or 0x7F) anywhere in the URL.
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k n)))
+        (decreases (sub n k))
+        (lt k n)
+        (let b (load_u8 url k))
+        (if (or (lt b 32) (eq b 127)) (then (ret false)))
+        (set k (add k 1)))
+      ; Skip leading ASCII spaces.
+      (let_mut s 0)
+      (while
+        (inv (and (ge s 0) (le s n)))
+        (decreases (sub n s))
+        (lt s n)
+        (if (ne (load_u8 url s) 32) (then (break)))
+        (set s (add s 1)))
+      ; Scan until first `:`, `/`, `?`, or `#`.
+      (let_mut i s)
+      (let_mut colon -1)
+      (while
+        (inv (and (ge i s) (le i n) (or (eq colon -1) (and (ge colon s) (lt colon n)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 url i))
+        (if (eq c 58)
+          (then (set colon i) (break)))
+        (if (or (eq c 47) (or (eq c 63) (eq c 35)))
+          (then (break)))
+        (set i (add i 1)))
+      ; No scheme before `/`, `?`, `#`, or end => relative URL (safe).
+      (if (lt colon 0) (then (ret true)))
+      ; Explicit safe-scheme allowlist (case-insensitive).
+      (if (call slice_eq_ci url s colon "http") (then (ret true)))
+      (if (call slice_eq_ci url s colon "https") (then (ret true)))
+      (if (call slice_eq_ci url s colon "mailto") (then (ret true)))
+      (if (call slice_eq_ci url s colon "tel") (then (ret true)))
+      (ret false)))
+
+  (fn html_attr_href
+    (params (mut h HtmlBuilder) (ref name bytes) (ref url bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (call html_safe_href url)
+        (then (do (call html_attr h name url)))
+        (else (do (call html_attr h name "#"))))
+      (ret unit)))
+
+  (fn html_text
+    (params (mut h HtmlBuilder) (ref text bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call close_open_tag h))
+      (do (call push_escaped h text))
+      (ret unit)))
+
+  (fn html_i64
+    (params (mut h HtmlBuilder) (val value i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call close_open_tag h))
+      (do (call push_i64_dec h value))
+      (ret unit)))
+
+  (fn html_raw_trusted
+    (params (mut h HtmlBuilder) (ref raw_html bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call close_open_tag h))
+      (do (call push_raw h raw_html))
+      (ret unit)))
+
+  (fn html_close
+    (params (mut h HtmlBuilder) (ref tag bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call close_open_tag h))
+      (do (call push_raw h "</"))
+      (do (call push_ident h tag))
+      (do (call push_u8 h 62))
+      (set_field h depth (sub (get h depth) 1))
+      (ret unit)))
+
+  (fn html_finish
+    (params (mut h HtmlBuilder))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (do (call close_open_tag h))
+      (let cnt (get h count))
+      (let out (alloc_bytes cnt))
+      (copy_bytes out 0 (get h data) 0 cnt)
+      (ret out)))
+
+  (fn html_escape
+    (params (ref src bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let cap (select (le (len src) 65536) (len src) 65536))
+      (let h (call html_new cap))
+      (do (call push_escaped h src))
+      (ret (call html_finish h))))
+)
