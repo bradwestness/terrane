@@ -4,45 +4,10 @@
 use crate::wasm::bootstrap::{
     BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_SPEC_VERIFY_WASM,
 };
-use crate::wasm::bridge::{
-    OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_i64s_and_bytes, run_wasm_with_i64s,
-    run_wasm_with_raw_bufs,
-};
-use crate::wasm::runtime::{RunConfig, RuntimeError};
-use crate::wasm::self_host_verify::{read_i64, read_u32};
-
-fn verify_cfg() -> RunConfig {
-    RunConfig {
-        fuel_limit: 50_000_000,
-        ..RunConfig::default()
-    }
-}
-
-fn lex_and_parse_ast_raw(source: &str) -> Result<Vec<i64>, RuntimeError> {
-    let cfg = verify_cfg();
-    let lex = run_wasm_with_bytes(
-        BOOTSTRAP_LEXER_WASM,
-        "tokenize",
-        source.as_bytes(),
-        &[],
-        OutputKind::I64Buf,
-        &cfg,
-    )?;
-    let tokens = lex.output_i64s.ok_or_else(|| {
-        RuntimeError::Wasmtime("sexpr_lexer::tokenize returned no buffer".to_owned())
-    })?;
-    let parsed = run_wasm_with_i64s(
-        BOOTSTRAP_PARSER_WASM,
-        "parse_tokens",
-        &tokens,
-        &[],
-        OutputKind::I64Buf,
-        &cfg,
-    )?;
-    parsed.output_i64s.ok_or_else(|| {
-        RuntimeError::Wasmtime("sexpr_parser::parse_tokens returned no buffer".to_owned())
-    })
-}
+use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes_i64s_and_bytes, run_wasm_with_raw_bufs};
+use crate::wasm::runtime::RuntimeError;
+use crate::wasm::self_host_parse::lex_and_parse_raw;
+use crate::wasm::tlv::{TlvReader, TlvWriter, pass_cfg, u32_len};
 
 /// Synthesizes valid extremal boundary tuples via `spec_verify.wasm::synthesize_extremal_corners`.
 ///
@@ -53,40 +18,37 @@ pub fn synthesize_extremal_corners_self_hosted(
     params: &[(&str, u8)],
     req_sexpr: &str,
 ) -> Result<Vec<Vec<i64>>, RuntimeError> {
-    let mut params_tlv = Vec::with_capacity(4 + params.len() * 16);
-    let pcnt = u32::try_from(params.len())
-        .map_err(|_| RuntimeError::Wasmtime("too many params".to_owned()))?;
-    params_tlv.extend_from_slice(&pcnt.to_le_bytes());
+    let mut pw = TlvWriter::with_capacity(4 + params.len() * 16);
+    pw.push_u32(params.len());
     for (name, ty_tag) in params {
-        let nlen = u16::try_from(name.len())
-            .map_err(|_| RuntimeError::Wasmtime("param name > u16".to_owned()))?;
-        params_tlv.extend_from_slice(&nlen.to_le_bytes());
-        params_tlv.extend_from_slice(name.as_bytes());
-        params_tlv.push(*ty_tag);
+        pw.push_u16_str(name);
+        pw.push_u8(*ty_tag);
     }
-    let ast = lex_and_parse_ast_raw(req_sexpr)?;
-    let mut ast_bytes = Vec::with_capacity(ast.len() * 8);
-    for w in &ast {
-        ast_bytes.extend_from_slice(&w.to_le_bytes());
+    let params_tlv = pw.into_vec();
+    let ast = lex_and_parse_raw(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        req_sexpr,
+        &pass_cfg(),
+    )?
+    .ast_words;
+    let mut aw = TlvWriter::with_capacity(ast.len() * 8);
+    for &w in &ast {
+        aw.push_i64(w);
     }
-    let p_len = u32::try_from(params_tlv.len())
-        .map_err(|_| RuntimeError::Wasmtime("params_tlv > u32".to_owned()))?;
-    let r_len = u32::try_from(req_sexpr.len())
-        .map_err(|_| RuntimeError::Wasmtime("req_sexpr > u32".to_owned()))?;
-    let a_len =
-        u32::try_from(ast.len()).map_err(|_| RuntimeError::Wasmtime("req_ast > u32".to_owned()))?;
+    let ast_bytes = aw.into_vec();
     let raw = run_wasm_with_raw_bufs(
         BOOTSTRAP_SPEC_VERIFY_WASM,
         "synthesize_extremal_corners",
         &[],
         &[
-            (&params_tlv, p_len),
-            (req_sexpr.as_bytes(), r_len),
-            (&ast_bytes, a_len),
+            (&params_tlv, u32_len(params_tlv.len(), "params_tlv")?),
+            (req_sexpr.as_bytes(), u32_len(req_sexpr.len(), "req_sexpr")?),
+            (&ast_bytes, u32_len(ast.len(), "req_ast")?),
         ],
         &[],
         OutputKind::Bytes,
-        &verify_cfg(),
+        &pass_cfg(),
     )?
     .output_bytes
     .ok_or_else(|| {
@@ -95,18 +57,18 @@ pub fn synthesize_extremal_corners_self_hosted(
         )
     })?;
 
-    if raw.len() < 5 || raw[0] != 0 {
+    let mut r = TlvReader::new(&raw, "synthesize_extremal_corners");
+    if r.read_u8()? != 0 {
         return Err(RuntimeError::Wasmtime(
-            "spec_verify::synthesize_extremal_corners invalid output".to_owned(),
+            "spec_verify::synthesize_extremal_corners invalid status".to_owned(),
         ));
     }
-    let mut pos = 1usize;
-    let count = read_u32(&raw, &mut pos, "synthesize_extremal_corners")?;
+    let count = r.read_u32()?;
     let mut rows = Vec::with_capacity(count);
     for _ in 0..count {
         let mut row = Vec::with_capacity(params.len());
         for _ in 0..params.len() {
-            row.push(read_i64(&raw, &mut pos, "synthesize_extremal_corners")?);
+            row.push(r.read_i64()?);
         }
         rows.push(row);
     }
@@ -122,7 +84,13 @@ pub fn overlay_spec_contracts_self_hosted(
     mod_src: &str,
     exports_tlv: &[u8],
 ) -> Result<Result<String, Vec<String>>, RuntimeError> {
-    let ast = lex_and_parse_ast_raw(mod_src)?;
+    let ast = lex_and_parse_raw(
+        BOOTSTRAP_LEXER_WASM,
+        BOOTSTRAP_PARSER_WASM,
+        mod_src,
+        &pass_cfg(),
+    )?
+    .ast_words;
     let raw = run_wasm_with_bytes_i64s_and_bytes(
         BOOTSTRAP_SPEC_VERIFY_WASM,
         "overlay_spec_contracts",
@@ -130,7 +98,7 @@ pub fn overlay_spec_contracts_self_hosted(
         &ast,
         exports_tlv,
         OutputKind::Bytes,
-        &verify_cfg(),
+        &pass_cfg(),
     )?
     .output_bytes
     .ok_or_else(|| {
@@ -151,7 +119,11 @@ pub fn overlay_spec_contracts_self_hosted(
         return Ok(Ok(src));
     }
     if tag == 1 {
-        if let Some(msgs) = decode_error_list(rest) {
+        let mut r = TlvReader::new(rest, "overlay_spec_contracts");
+        if let Ok(msgs) = r.read_str_list()
+            && r.expect_eof().is_ok()
+            && !msgs.is_empty()
+        {
             return Ok(Err(msgs));
         }
         return Ok(Err(vec![String::from_utf8_lossy(rest).into_owned()]));
@@ -159,21 +131,4 @@ pub fn overlay_spec_contracts_self_hosted(
     Err(RuntimeError::Wasmtime(format!(
         "spec_verify::overlay_spec_contracts bad status {tag}"
     )))
-}
-
-fn decode_error_list(rest: &[u8]) -> Option<Vec<String>> {
-    if rest.len() < 4 {
-        return None;
-    }
-    let mut pos = 0usize;
-    let cnt = read_u32(rest, &mut pos, "overlay_spec_contracts").ok()?;
-    let mut msgs = Vec::with_capacity(cnt.min(64));
-    for _ in 0..cnt {
-        let mlen = read_u32(rest, &mut pos, "overlay_spec_contracts").ok()?;
-        let mend = pos.checked_add(mlen)?;
-        let msg = std::str::from_utf8(rest.get(pos..mend)?).ok()?;
-        msgs.push(msg.to_owned());
-        pos = mend;
-    }
-    (pos == rest.len() && !msgs.is_empty()).then_some(msgs)
 }

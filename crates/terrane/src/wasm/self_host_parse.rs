@@ -61,25 +61,29 @@ impl ParseRunOutput {
     }
 }
 
-/// Runs the two-stage self-hosted WebAssembly pipeline:
-/// `source` -> `sexpr_lexer.wasm::tokenize` -> `sexpr_parser.wasm::parse_tokens` -> `Vec<SExpr>`.
-pub fn parse_sexprs_with_wasm(
+/// Raw metrics and flat AST buffer from `sexpr_lexer.wasm::tokenize` -> `sexpr_parser.wasm::parse_tokens`.
+pub(crate) struct RawAstOutput {
+    pub(crate) ast_words: Vec<i64>,
+    pub(crate) lex_fuel: u64,
+    pub(crate) parse_fuel: u64,
+    pub(crate) total_arena_bytes: u32,
+}
+
+/// Runs `sexpr_lexer.wasm::tokenize` followed by `sexpr_parser.wasm::parse_tokens`,
+/// returning the raw flat AST word buffer and combined fuel/arena metrics.
+pub(crate) fn lex_and_parse_raw(
     lexer_wasm: &[u8],
     parser_wasm: &[u8],
     source: &str,
-) -> Result<Result<ParseRunOutput, SExprError>, RuntimeError> {
-    let run_cfg = RunConfig {
-        fuel_limit: 50_000_000,
-        ..RunConfig::default()
-    };
-
+    run_cfg: &RunConfig,
+) -> Result<RawAstOutput, RuntimeError> {
     let lex_res = run_wasm_with_bytes(
         lexer_wasm,
         "tokenize",
         source.as_bytes(),
         &[],
         OutputKind::I64Buf,
-        &run_cfg,
+        run_cfg,
     )?;
     let tok_words = lex_res.output_i64s.ok_or_else(|| {
         RuntimeError::Wasmtime("sexpr_lexer.wasm did not return token buffer".to_owned())
@@ -91,11 +95,34 @@ pub fn parse_sexprs_with_wasm(
         &tok_words,
         &[],
         OutputKind::I64Buf,
-        &run_cfg,
+        run_cfg,
     )?;
     let ast_words = parse_res.output_i64s.ok_or_else(|| {
         RuntimeError::Wasmtime("sexpr_parser.wasm did not return AST buffer".to_owned())
     })?;
+    Ok(RawAstOutput {
+        ast_words,
+        lex_fuel: lex_res.fuel_consumed,
+        parse_fuel: parse_res.fuel_consumed,
+        total_arena_bytes: lex_res
+            .arena_bytes_used
+            .saturating_add(parse_res.arena_bytes_used),
+    })
+}
+
+/// Runs the two-stage self-hosted WebAssembly pipeline:
+/// `source` -> `sexpr_lexer.wasm::tokenize` -> `sexpr_parser.wasm::parse_tokens` -> `Vec<SExpr>`.
+pub fn parse_sexprs_with_wasm(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    source: &str,
+) -> Result<Result<ParseRunOutput, SExprError>, RuntimeError> {
+    let run_cfg = RunConfig {
+        fuel_limit: 50_000_000,
+        ..RunConfig::default()
+    };
+    let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
+    let ast_words = raw.ast_words;
     if ast_words.len() < 4 {
         return Err(RuntimeError::Wasmtime(
             "sexpr_parser.wasm returned truncated header".to_owned(),
@@ -152,11 +179,9 @@ pub fn parse_sexprs_with_wasm(
     Ok(Ok(ParseRunOutput {
         exprs,
         node_count,
-        lex_fuel: lex_res.fuel_consumed,
-        parse_fuel: parse_res.fuel_consumed,
-        total_arena_bytes: lex_res
-            .arena_bytes_used
-            .saturating_add(parse_res.arena_bytes_used),
+        lex_fuel: raw.lex_fuel,
+        parse_fuel: raw.parse_fuel,
+        total_arena_bytes: raw.total_arena_bytes,
         lexer_wasm_bytes: lexer_wasm.len(),
         parser_wasm_bytes: parser_wasm.len(),
     }))

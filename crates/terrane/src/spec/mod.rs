@@ -6,16 +6,13 @@
 pub mod ast;
 mod budget_stress;
 pub mod docgen;
-mod eval;
 pub mod executable;
-mod expr_parser;
 pub mod linker;
 pub mod markdown;
 mod markdown_cases;
 mod markdown_helpers;
 mod markdown_values;
 mod mermaid_verify;
-pub mod parser;
 pub mod plate;
 mod plate_discover;
 pub mod policy;
@@ -31,8 +28,8 @@ pub mod workspace;
 pub use ast::{
     AlgebraicPropertyScenario, Budget, CapabilityPolicy, CaseValue, DepSpec, ExportSpec, FuzzGen,
     FuzzVar, ParamSpec, PropertyScenario, Scenario, SequenceScenario, SequenceStep, SimulateOp,
-    SimulateScenario, Spec, StateMachineScenario, StateMachineTransition, TopologyDiagram,
-    TopologyEdge, TypedCallScenario,
+    SimulateScenario, Spec, SpecParseError, StateMachineScenario, StateMachineTransition,
+    TopologyDiagram, TopologyEdge, TypedCallScenario,
 };
 pub use docgen::{DocGenReport, generate_api_docs};
 pub use executable::{
@@ -41,7 +38,6 @@ pub use executable::{
 };
 pub use linker::{LinkedProgram, resolve_and_link};
 pub use markdown::parse_markdown_spec;
-pub use parser::SpecParseError;
 pub use plate::{
     MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, PlateManifest,
     PlateMember, PlateSummary, ResolvedPlate, TRN_DIR_NAME, discover_plate, load_plate,

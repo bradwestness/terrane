@@ -4,13 +4,11 @@
 use crate::ir::SExpr;
 use crate::spec::ast::{
     AlgebraicPropertyScenario, FuzzGen, FuzzVar, PropertyScenario, Scenario, SimulateOp,
+    SpecParseError,
 };
-use crate::spec::expr_parser::parse_inline_expr;
-use crate::spec::markdown_helpers::{extract_code_or_rest, md_err};
-use crate::spec::parser::SpecParseError;
+use crate::spec::markdown_helpers::{extract_code_or_rest, md_err, parse_inline_expr};
 use crate::wasm::{
-    SelfHostFuzzGen, TypedVal, parse_property_heading_self_hosted,
-    split_property_bullet_self_hosted,
+    TypedVal, parse_property_heading_self_hosted, split_property_bullet_self_hosted,
 };
 use std::collections::BTreeMap;
 
@@ -39,32 +37,9 @@ pub(crate) fn parse_property_heading(
     let parsed = parse_property_heading_self_hosted(heading, &int_consts)
         .map_err(|e| md_err(line_no, format!("self-hosted property heading failed: {e}")))?
         .map_err(|msg| md_err(line_no, msg))?;
-    let vars = parsed
-        .vars
-        .into_iter()
-        .map(|v| FuzzVar {
-            name: v.name,
-            generator: match v.generator {
-                SelfHostFuzzGen::IntRange { lo, hi } => FuzzGen::IntRange { lo, hi },
-                SelfHostFuzzGen::Bytes { min_len, max_len } => FuzzGen::Bytes { min_len, max_len },
-                SelfHostFuzzGen::Ascii { min_len, max_len } => FuzzGen::Ascii { min_len, max_len },
-                SelfHostFuzzGen::Buf {
-                    min_len,
-                    max_len,
-                    elem_lo,
-                    elem_hi,
-                } => FuzzGen::Buf {
-                    min_len,
-                    max_len,
-                    elem_lo,
-                    elem_hi,
-                },
-            },
-        })
-        .collect();
     Ok(PropertyHeader {
         seeds: parsed.seeds,
-        vars,
+        vars: parsed.vars,
         is_property_heading: parsed.is_property_heading,
     })
 }
@@ -79,15 +54,8 @@ pub(crate) fn parse_property_bullet(
     let split = split_property_bullet_self_hosted(bullet)
         .map_err(|e| md_err(line_no, format!("self-hosted bullet split failed: {e}")))?
         .map_err(|msg| md_err(line_no, msg))?;
-    let op = match split.op_tag {
-        1 => SimulateOp::Eq,
-        2 => SimulateOp::Ne,
-        3 => SimulateOp::Lt,
-        4 => SimulateOp::Le,
-        5 => SimulateOp::Gt,
-        6 => SimulateOp::Ge,
-        other => return Err(md_err(line_no, format!("unknown relop tag {other}"))),
-    };
+    let op = SimulateOp::from_tag(split.op_tag)
+        .ok_or_else(|| md_err(line_no, format!("unknown relop tag {}", split.op_tag)))?;
     let lhs_raw = bullet
         .get(split.lhs_start..split.lhs_end)
         .ok_or_else(|| md_err(line_no, "invalid LHS slice from spec_verify.wasm"))?;

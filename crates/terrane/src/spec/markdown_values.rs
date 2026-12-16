@@ -4,9 +4,9 @@
 //! and nested `buf`/`struct`/`enum` parsing execute in `compiler/bootstrap/spec_values.wasm`;
 //! this module decodes the returned TLV stream and resolves `## Constants`.
 
-use crate::spec::ast::CaseValue;
+use crate::spec::ast::{CaseValue, SpecParseError};
 use crate::spec::markdown_helpers::md_err;
-use crate::spec::parser::SpecParseError;
+use crate::wasm::tlv::TlvReader;
 use crate::wasm::{
     TypedVal, parse_int_val_self_hosted, parse_value_tlv_self_hosted, split_table_row_self_hosted,
     split_top_level_self_hosted,
@@ -54,18 +54,15 @@ pub(crate) fn parse_case_value(
     consts: &BTreeMap<String, TypedVal>,
 ) -> Result<CaseValue, SpecParseError> {
     let tlv = fetch_tlv(raw, line_no)?;
-    let mut cur = TlvCursor {
-        data: &tlv,
-        pos: 0,
-        line_no,
-    };
-    let val = if cur.data.first() == Some(&TAG_FILE) {
-        let _ = cur.read_u8()?;
-        CaseValue::FileBytes(cur.read_str()?)
+    let mut r = TlvReader::new(&tlv, "value TLV");
+    let map_e = |e| md_err(line_no, format!("{e}"));
+    let val = if tlv.first() == Some(&TAG_FILE) {
+        let _ = r.read_u8().map_err(map_e)?;
+        CaseValue::FileBytes(r.read_str().map_err(map_e)?)
     } else {
-        CaseValue::Val(decode_node(&mut cur, consts)?)
+        CaseValue::Val(decode_node(&mut r, line_no, consts)?)
     };
-    cur.expect_eof()?;
+    r.expect_eof().map_err(map_e)?;
     Ok(val)
 }
 
@@ -76,11 +73,8 @@ pub(crate) fn parse_stdout_case_value(
     consts: &BTreeMap<String, TypedVal>,
 ) -> Result<CaseValue, SpecParseError> {
     let tlv = fetch_tlv(raw, line_no)?;
-    let mut cur = TlvCursor {
-        data: &tlv,
-        pos: 0,
-        line_no,
-    };
+    let mut r = TlvReader::new(&tlv, "value TLV");
+    let map_e = |e| md_err(line_no, format!("{e}"));
     let bad = || {
         md_err(
             line_no,
@@ -89,10 +83,10 @@ pub(crate) fn parse_stdout_case_value(
             ),
         )
     };
-    let res = match cur.read_u8()? {
-        TAG_FILE => CaseValue::FileBytes(cur.read_str()?),
+    let res = match r.read_u8().map_err(map_e)? {
+        TAG_FILE => CaseValue::FileBytes(r.read_str().map_err(map_e)?),
         TAG_IDENT => {
-            let name = cur.read_str()?;
+            let name = r.read_str().map_err(map_e)?;
             match consts.get(&name) {
                 Some(TypedVal::Bytes(b)) if std::str::from_utf8(b).is_ok() => {
                     CaseValue::Val(TypedVal::Bytes(b.clone()))
@@ -113,8 +107,8 @@ pub(crate) fn parse_stdout_case_value(
             }
         }
         TAG_BYTES => {
-            let is_b = cur.read_u8()?;
-            let bytes = cur.read_bytes()?;
+            let is_b = r.read_u8().map_err(map_e)?;
+            let bytes = r.read_bytes().map_err(map_e)?;
             if is_b != 0 {
                 return Err(bad());
             }
@@ -125,7 +119,7 @@ pub(crate) fn parse_stdout_case_value(
         }
         _ => return Err(bad()),
     };
-    cur.expect_eof()?;
+    r.expect_eof().map_err(map_e)?;
     Ok(res)
 }
 
@@ -136,19 +130,16 @@ pub(crate) fn parse_typed_val_with_consts(
     consts: &BTreeMap<String, TypedVal>,
 ) -> Result<TypedVal, SpecParseError> {
     let tlv = fetch_tlv(raw, line_no)?;
-    let mut cur = TlvCursor {
-        data: &tlv,
-        pos: 0,
-        line_no,
-    };
-    let val = decode_node(&mut cur, consts)?;
-    cur.expect_eof()?;
+    let mut r = TlvReader::new(&tlv, "value TLV");
+    let val = decode_node(&mut r, line_no, consts)?;
+    r.expect_eof()
+        .map_err(|e| md_err(line_no, format!("{e}")))?;
     Ok(val)
 }
 
 /// Parses an integer literal or an `I64` spec constant.
 pub(crate) fn parse_int_or_const(raw: &str, consts: &BTreeMap<String, TypedVal>) -> Option<i64> {
-    if let Some(v) = parse_int_literal(raw) {
+    if let Some(v) = parse_int_val_self_hosted(raw).ok().flatten() {
         return Some(v);
     }
     let trimmed = raw.trim();
@@ -162,106 +153,51 @@ pub(crate) fn parse_int_or_const(raw: &str, consts: &BTreeMap<String, TypedVal>)
     }
 }
 
-/// Parses a signed 64-bit integer in decimal or `0x`/`0X` hex via `spec_values.wasm`.
-pub(crate) fn parse_int_literal(raw: &str) -> Option<i64> {
-    parse_int_val_self_hosted(raw).ok().flatten()
-}
-
-struct TlvCursor<'a> {
-    data: &'a [u8],
-    pos: usize,
-    line_no: usize,
-}
-
-impl TlvCursor<'_> {
-    fn take(&mut self, n: usize) -> Result<&[u8], SpecParseError> {
-        let end = self
-            .pos
-            .checked_add(n)
-            .ok_or_else(|| md_err(self.line_no, "value TLV offset overflow"))?;
-        let s = self
-            .data
-            .get(self.pos..end)
-            .ok_or_else(|| md_err(self.line_no, "truncated value TLV"))?;
-        self.pos = end;
-        Ok(s)
-    }
-
-    fn read_u8(&mut self) -> Result<u8, SpecParseError> {
-        Ok(self.take(1)?[0])
-    }
-
-    fn read_u32(&mut self) -> Result<usize, SpecParseError> {
-        let s = self.take(4)?;
-        usize::try_from(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-            .map_err(|_| md_err(self.line_no, "value TLV length overflow"))
-    }
-
-    fn read_i64(&mut self) -> Result<i64, SpecParseError> {
-        let s = self.take(8)?;
-        Ok(i64::from_le_bytes([
-            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
-        ]))
-    }
-
-    fn read_bytes(&mut self) -> Result<Vec<u8>, SpecParseError> {
-        let len = self.read_u32()?;
-        Ok(self.take(len)?.to_vec())
-    }
-
-    fn read_str(&mut self) -> Result<String, SpecParseError> {
-        String::from_utf8(self.read_bytes()?)
-            .map_err(|_| md_err(self.line_no, "invalid UTF-8 in value TLV"))
-    }
-
-    fn expect_eof(&self) -> Result<(), SpecParseError> {
-        if self.pos != self.data.len() {
-            return Err(md_err(self.line_no, "trailing bytes in value TLV"));
-        }
-        Ok(())
-    }
-}
-
 fn decode_node(
-    cur: &mut TlvCursor<'_>,
+    r: &mut TlvReader<'_>,
+    line_no: usize,
     consts: &BTreeMap<String, TypedVal>,
 ) -> Result<TypedVal, SpecParseError> {
-    match cur.read_u8()? {
-        TAG_INT => Ok(TypedVal::I64(cur.read_i64()?)),
-        TAG_BOOL => Ok(TypedVal::Bool(cur.read_u8()? != 0)),
+    let map_e = |e| md_err(line_no, format!("{e}"));
+    match r.read_u8().map_err(map_e)? {
+        TAG_INT => Ok(TypedVal::I64(r.read_i64().map_err(map_e)?)),
+        TAG_BOOL => Ok(TypedVal::Bool(r.read_u8().map_err(map_e)? != 0)),
         TAG_UNIT => Ok(TypedVal::Unit),
         TAG_BYTES => {
-            let _ = cur.read_u8()?;
-            Ok(TypedVal::Bytes(cur.read_bytes()?))
+            let _ = r.read_u8().map_err(map_e)?;
+            Ok(TypedVal::Bytes(r.read_bytes().map_err(map_e)?))
         }
         TAG_BUF => {
-            let n = cur.read_u32()?;
-            let mut out = Vec::with_capacity(n.min((cur.data.len() - cur.pos) / 5));
+            let n = r.read_u32().map_err(map_e)?;
+            let mut out = Vec::with_capacity(n.min(r.remaining() / 5));
             for _ in 0..n {
-                match cur.read_u8()? {
-                    TAG_INT => out.push(cur.read_i64()?),
+                match r.read_u8().map_err(map_e)? {
+                    TAG_INT => out.push(r.read_i64().map_err(map_e)?),
                     TAG_IDENT => {
-                        let id = cur.read_str()?;
+                        let id = r.read_str().map_err(map_e)?;
                         if let Some(TypedVal::I64(v)) = consts.get(&id) {
                             out.push(*v);
                         } else {
                             return Err(md_err(
-                                cur.line_no,
+                                line_no,
                                 format!("invalid integer '{id}' inside buf literal '[...]'"),
                             ));
                         }
                     }
-                    t => return Err(md_err(cur.line_no, format!("unexpected buf TLV tag {t}"))),
+                    t => return Err(md_err(line_no, format!("unexpected buf TLV tag {t}"))),
                 }
             }
             Ok(TypedVal::Buf(out))
         }
         TAG_STRUCT => {
-            let raw_name = cur.read_str()?;
-            let n = cur.read_u32()?;
-            let mut fields = Vec::with_capacity(n.min((cur.data.len() - cur.pos) / 5));
+            let raw_name = r.read_str().map_err(map_e)?;
+            let n = r.read_u32().map_err(map_e)?;
+            let mut fields = Vec::with_capacity(n.min(r.remaining() / 5));
             for _ in 0..n {
-                fields.push((cur.read_str()?, decode_node(cur, consts)?));
+                fields.push((
+                    r.read_str().map_err(map_e)?,
+                    decode_node(r, line_no, consts)?,
+                ));
             }
             Ok(TypedVal::Struct {
                 name: (!raw_name.is_empty()).then_some(raw_name),
@@ -269,16 +205,16 @@ fn decode_node(
             })
         }
         TAG_ENUM => {
-            let variant = cur.read_str()?;
-            let n = cur.read_u32()?;
-            let mut fields = Vec::with_capacity(n.min(cur.data.len() - cur.pos));
+            let variant = r.read_str().map_err(map_e)?;
+            let n = r.read_u32().map_err(map_e)?;
+            let mut fields = Vec::with_capacity(n.min(r.remaining()));
             for _ in 0..n {
-                fields.push(decode_node(cur, consts)?);
+                fields.push(decode_node(r, line_no, consts)?);
             }
             Ok(TypedVal::Enum { variant, fields })
         }
         TAG_IDENT => {
-            let id = cur.read_str()?;
+            let id = r.read_str().map_err(map_e)?;
             if let Some(v) = consts.get(&id) {
                 Ok(v.clone())
             } else if id.as_bytes().first().is_some_and(u8::is_ascii_uppercase) {
@@ -288,15 +224,15 @@ fn decode_node(
                 })
             } else {
                 Err(md_err(
-                    cur.line_no,
+                    line_no,
                     format!("invalid value '{id}' in example table"),
                 ))
             }
         }
         TAG_FILE => Err(md_err(
-            cur.line_no,
+            line_no,
             "@file(...) is only allowed as a top-level value cell",
         )),
-        t => Err(md_err(cur.line_no, format!("unknown value TLV tag {t}"))),
+        t => Err(md_err(line_no, format!("unknown value TLV tag {t}"))),
     }
 }

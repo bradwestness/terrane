@@ -2,11 +2,13 @@
 //! (`compiler/plate_linker.trn` -> `plate_linker.wasm`).
 
 use crate::wasm::bridge::{
-    OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
-    run_wasm_with_bytes_i64s_and_bytes, run_wasm_with_i64s, run_wasm_with_prefix_and_i64_bufs,
+    OutputKind, run_wasm_with_bytes_and_i64s, run_wasm_with_bytes_i64s_and_bytes,
+    run_wasm_with_prefix_and_i64_bufs,
 };
 use crate::wasm::runtime::{RunConfig, RuntimeError, run_wasm};
+use crate::wasm::self_host_parse::lex_and_parse_raw;
 use crate::wasm::self_host_smt::SmtMode;
+use crate::wasm::tlv::pass_cfg;
 use serde::{Deserialize, Serialize};
 
 /// Monotonic `_plate.trn.md` ceiling composition result from `plate_linker.wasm`.
@@ -219,32 +221,7 @@ fn lex_and_parse_ast(
     parser_wasm: &[u8],
     source: &str,
 ) -> Result<Vec<i64>, RuntimeError> {
-    let cfg = RunConfig {
-        fuel_limit: 50_000_000,
-        ..RunConfig::default()
-    };
-    let lex = run_wasm_with_bytes(
-        lexer_wasm,
-        "tokenize",
-        source.as_bytes(),
-        &[],
-        OutputKind::I64Buf,
-        &cfg,
-    )?;
-    let toks = lex.output_i64s.ok_or_else(|| {
-        RuntimeError::Wasmtime("sexpr_lexer.wasm returned no token buffer".to_owned())
-    })?;
-    let parsed = run_wasm_with_i64s(
-        parser_wasm,
-        "parse_tokens",
-        &toks,
-        &[],
-        OutputKind::I64Buf,
-        &cfg,
-    )?;
-    parsed.output_i64s.ok_or_else(|| {
-        RuntimeError::Wasmtime("sexpr_parser.wasm returned no AST buffer".to_owned())
-    })
+    Ok(lex_and_parse_raw(lexer_wasm, parser_wasm, source, &pass_cfg())?.ast_words)
 }
 
 /// Collects `(fn_name, callee_name)` pairs from `source` using `sexpr_lexer` -> `sexpr_parser` ->

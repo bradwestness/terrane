@@ -4,22 +4,14 @@
 
 use crate::ir::{Module, format_sexpr};
 use crate::spec::ast::{AlgebraicPropertyScenario, Budget, FuzzGen, SimulateOp};
-use crate::spec::scenarios::check_budget_limits;
+use crate::spec::scenarios::{ScenarioMetrics, check_budget_limits};
 use crate::spec::verify::VerifyFailure;
+use crate::wasm::tlv::TlvWriter;
 use crate::wasm::{
-    RunConfig, SelfHostFuzzGen, SelfHostPropStep, TypedVal, compare_prop_vals_self_hosted,
-    encode_typed_val_tlv, eval_prop_step_self_hosted, generate_fuzz_batch_self_hosted,
-    run_wasm_typed,
+    RunConfig, SelfHostPropStep, TypedVal, compare_prop_vals_self_hosted, encode_typed_val_tlv,
+    eval_prop_step_self_hosted, generate_fuzz_batch_self_hosted, run_wasm_typed,
 };
 use std::collections::BTreeMap;
-
-/// Metrics collected from running an [`AlgebraicPropertyScenario`].
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct PropertyRunStats {
-    pub(crate) passed: usize,
-    pub(crate) peak_fuel: u64,
-    pub(crate) peak_arena_bytes: u32,
-}
 
 struct PropCtx<'a> {
     module: &'a Module,
@@ -27,30 +19,8 @@ struct PropCtx<'a> {
     run_cfg: &'a RunConfig,
     budget: &'a Budget,
     meta_tlv: Vec<u8>,
-    stats: PropertyRunStats,
+    stats: ScenarioMetrics,
     failures: &'a mut Vec<VerifyFailure>,
-}
-
-fn build_fuzz_gens(prop: &AlgebraicPropertyScenario) -> Vec<SelfHostFuzzGen> {
-    prop.vars
-        .iter()
-        .map(|v| match v.generator {
-            FuzzGen::IntRange { lo, hi } => SelfHostFuzzGen::IntRange { lo, hi },
-            FuzzGen::Bytes { min_len, max_len } => SelfHostFuzzGen::Bytes { min_len, max_len },
-            FuzzGen::Ascii { min_len, max_len } => SelfHostFuzzGen::Ascii { min_len, max_len },
-            FuzzGen::Buf {
-                min_len,
-                max_len,
-                elem_lo,
-                elem_hi,
-            } => SelfHostFuzzGen::Buf {
-                min_len,
-                max_len,
-                elem_lo,
-                elem_hi,
-            },
-        })
-        .collect()
 }
 
 /// Runs `prop` across `prop.seeds` deterministic corpus + mutated inputs.
@@ -62,8 +32,8 @@ pub(crate) fn run_algebraic_property(
     budget: &Budget,
     property_seed: u64,
     failures: &mut Vec<VerifyFailure>,
-) -> PropertyRunStats {
-    let gens = build_fuzz_gens(prop);
+) -> ScenarioMetrics {
+    let gens: Vec<FuzzGen> = prop.vars.iter().map(|v| v.generator.clone()).collect();
     let batch = match generate_fuzz_batch_self_hosted(
         &gens,
         prop.seeds,
@@ -76,7 +46,7 @@ pub(crate) fn run_algebraic_property(
                 message: format!("self-hosted fuzz batch generator failed: {e}"),
                 witness: None,
             });
-            return PropertyRunStats::default();
+            return ScenarioMetrics::default();
         }
     };
     let lhs_src = format_sexpr(&prop.lhs);
@@ -87,7 +57,7 @@ pub(crate) fn run_algebraic_property(
         run_cfg,
         budget,
         meta_tlv: encode_module_meta(module),
-        stats: PropertyRunStats::default(),
+        stats: ScenarioMetrics::default(),
         failures,
     };
 
@@ -208,28 +178,20 @@ fn encode_env_tlv(env: &BTreeMap<String, TypedVal>) -> Result<Vec<u8>, String> {
 }
 
 fn encode_module_meta(module: &Module) -> Vec<u8> {
-    let mut out = Vec::with_capacity(128);
-    let nf = u32::try_from(module.functions.len()).unwrap_or(0);
-    out.extend_from_slice(&nf.to_le_bytes());
+    let mut w = TlvWriter::with_capacity(128);
+    w.push_u32(module.functions.len());
     for f in &module.functions {
-        let l = u32::try_from(f.name.len()).unwrap_or(0);
-        out.extend_from_slice(&l.to_le_bytes());
-        out.extend_from_slice(f.name.as_bytes());
+        w.push_u32_str(&f.name);
     }
-    let ne = u32::try_from(module.enums.len()).unwrap_or(0);
-    out.extend_from_slice(&ne.to_le_bytes());
+    w.push_u32(module.enums.len());
     for e in &module.enums {
-        let nv = u32::try_from(e.variants.len()).unwrap_or(0);
-        out.extend_from_slice(&nv.to_le_bytes());
+        w.push_u32(e.variants.len());
         for v in &e.variants {
-            let l = u32::try_from(v.name.len()).unwrap_or(0);
-            out.extend_from_slice(&l.to_le_bytes());
-            out.extend_from_slice(v.name.as_bytes());
-            let ar = u32::try_from(v.fields.len()).unwrap_or(0);
-            out.extend_from_slice(&ar.to_le_bytes());
+            w.push_u32_str(&v.name);
+            w.push_u32(v.fields.len());
         }
     }
-    out
+    w.into_vec()
 }
 
 const fn op_code(op: SimulateOp) -> i64 {

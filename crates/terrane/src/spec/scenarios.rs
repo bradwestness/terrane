@@ -1,8 +1,7 @@
 //! Deterministic scenario and seeded property execution with Wasmtime fuel/arena budgets.
 
-use crate::ir::{Module, Type};
+use crate::ir::{Module, SExpr, Type, format_expr};
 use crate::spec::ast::{PropertyScenario, Scenario, Spec, TypedCallScenario};
-use crate::spec::eval::{eval_i64, sample_range};
 use crate::spec::markdown_cases::{resolve_case_stdout, resolve_case_value};
 use crate::spec::mermaid_verify::{
     verify_sequence_scenario, verify_state_machine, verify_topology_diagram,
@@ -10,14 +9,36 @@ use crate::spec::mermaid_verify::{
 use crate::spec::property_exec::run_algebraic_property;
 use crate::spec::simulate::run_simulate_scenario;
 use crate::spec::verify::VerifyFailure;
-use crate::wasm::{RunConfig, TypedVal, run_wasm, run_wasm_typed};
+use crate::wasm::{
+    RunConfig, TypedVal, eval_oracle_sexpr_self_hosted, run_wasm, run_wasm_typed,
+    sample_range_self_hosted,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ScenarioMetrics {
     pub(crate) passed: usize,
     pub(crate) peak_fuel: u64,
     pub(crate) peak_arena_bytes: u32,
+}
+
+impl ScenarioMetrics {
+    pub(crate) fn record(&mut self, fuel: u64, arena: u32) {
+        self.peak_fuel = self.peak_fuel.max(fuel);
+        self.peak_arena_bytes = self.peak_arena_bytes.max(arena);
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.passed += other.passed;
+        self.record(other.peak_fuel, other.peak_arena_bytes);
+    }
+}
+
+fn eval_i64(expr: &SExpr, var: Option<(&str, i64)>) -> Result<i64, String> {
+    let (var_name, var_val) = var.unwrap_or(("", 0));
+    eval_oracle_sexpr_self_hosted(&format_expr(expr), var_name, var_val)
+        .map_err(|e| format!("self-hosted property oracle failed: {e}"))?
 }
 
 pub(crate) fn run_all_scenarios(
@@ -42,9 +63,7 @@ pub(crate) fn run_all_scenarios(
         },
         property_seed,
         fixture_roots,
-        passed: 0,
-        peak_fuel: 0,
-        peak_arena_bytes: 0,
+        metrics: ScenarioMetrics::default(),
         failures,
     };
 
@@ -56,12 +75,12 @@ pub(crate) fn run_all_scenarios(
                 expected,
             } => {
                 if runner.execute_and_check(callee, args, *expected, None) {
-                    runner.passed += 1;
+                    runner.metrics.passed += 1;
                 }
             }
             Scenario::TypedCall(call) => {
                 if runner.execute_typed_call(call) {
-                    runner.passed += 1;
+                    runner.metrics.passed += 1;
                 }
             }
             Scenario::StateMachine(fsm) => {
@@ -73,7 +92,7 @@ pub(crate) fn run_all_scenarios(
                     &runner.spec.budget,
                     runner.failures,
                 );
-                runner.record_stats(s.passed, s.peak_fuel, s.peak_arena_bytes);
+                runner.metrics.merge(s);
             }
             Scenario::Sequence(seq) => {
                 let s = verify_sequence_scenario(
@@ -85,10 +104,11 @@ pub(crate) fn run_all_scenarios(
                     runner.fixture_roots,
                     runner.failures,
                 );
-                runner.record_stats(s.passed, s.peak_fuel, s.peak_arena_bytes);
+                runner.metrics.merge(s);
             }
             Scenario::Topology(topo) => {
-                runner.passed += verify_topology_diagram(topo, runner.spec, runner.failures);
+                runner.metrics.passed +=
+                    verify_topology_diagram(topo, runner.spec, runner.failures);
             }
             Scenario::Simulate(sim) => {
                 let s = run_simulate_scenario(
@@ -100,7 +120,7 @@ pub(crate) fn run_all_scenarios(
                     runner.fixture_roots,
                     runner.failures,
                 );
-                runner.record_stats(s.passed, s.peak_fuel, s.peak_arena_bytes);
+                runner.metrics.merge(s);
             }
             Scenario::Property(prop) => runner.run_property(prop),
             Scenario::AlgebraicProperty(prop) => {
@@ -113,16 +133,12 @@ pub(crate) fn run_all_scenarios(
                     runner.property_seed,
                     runner.failures,
                 );
-                runner.record_stats(s.passed, s.peak_fuel, s.peak_arena_bytes);
+                runner.metrics.merge(s);
             }
         }
     }
 
-    ScenarioMetrics {
-        passed: runner.passed,
-        peak_fuel: runner.peak_fuel,
-        peak_arena_bytes: runner.peak_arena_bytes,
-    }
+    runner.metrics
 }
 
 struct ScenarioRunner<'a> {
@@ -132,31 +148,24 @@ struct ScenarioRunner<'a> {
     run_cfg: RunConfig,
     property_seed: u64,
     fixture_roots: &'a [PathBuf],
-    passed: usize,
-    peak_fuel: u64,
-    peak_arena_bytes: u32,
+    metrics: ScenarioMetrics,
     failures: &'a mut Vec<VerifyFailure>,
 }
 
 impl ScenarioRunner<'_> {
-    fn record_stats(&mut self, passed: usize, peak_fuel: u64, peak_arena_bytes: u32) {
-        self.passed += passed;
-        self.peak_fuel = self.peak_fuel.max(peak_fuel);
-        self.peak_arena_bytes = self.peak_arena_bytes.max(peak_arena_bytes);
-    }
-
     fn run_property(&mut self, prop: &PropertyScenario) {
-        let samples = match sample_range(prop.lo, prop.hi, prop.seeds, self.property_seed) {
-            Ok(s) => s,
-            Err(e) => {
-                self.failures.push(VerifyFailure {
-                    stage: "scenario".to_owned(),
-                    message: format!("property range sampling failed: {e}"),
-                    witness: None,
-                });
-                return;
-            }
-        };
+        let samples =
+            match sample_range_self_hosted(prop.lo, prop.hi, prop.seeds, self.property_seed) {
+                Ok(s) => s,
+                Err(e) => {
+                    self.failures.push(VerifyFailure {
+                        stage: "scenario".to_owned(),
+                        message: format!("property range sampling failed: {e}"),
+                        witness: None,
+                    });
+                    return;
+                }
+            };
         for val in samples {
             let binding = Some((prop.var.as_str(), val));
             let mut evaluated_args = Vec::with_capacity(prop.args.len());
@@ -188,7 +197,7 @@ impl ScenarioRunner<'_> {
             if !self.execute_and_check(&prop.callee, &evaluated_args, expected, Some(witness)) {
                 return;
             }
-            self.passed += 1;
+            self.metrics.passed += 1;
         }
     }
 
@@ -211,8 +220,7 @@ impl ScenarioRunner<'_> {
             }
         };
 
-        self.peak_fuel = self.peak_fuel.max(res.fuel_consumed);
-        self.peak_arena_bytes = self.peak_arena_bytes.max(res.arena_bytes_used);
+        self.metrics.record(res.fuel_consumed, res.arena_bytes_used);
 
         let mut ok = true;
         let actual_str = res.return_value.as_deref().unwrap_or("unit");
@@ -225,33 +233,15 @@ impl ScenarioRunner<'_> {
             ok = false;
         }
 
-        if let Some(max_fuel) = self.spec.budget.max_fuel
-            && res.fuel_consumed > max_fuel
-        {
-            self.failures.push(VerifyFailure {
-                stage: "budget".to_owned(),
-                message: format!(
-                    "{callee}({args:?}) consumed {} fuel, exceeding budget max_fuel {max_fuel}",
-                    res.fuel_consumed
-                ),
-                witness: witness.clone(),
-            });
-            ok = false;
-        }
-
-        if let Some(max_arena) = self.spec.budget.max_arena_bytes
-            && res.arena_bytes_used > max_arena
-        {
-            self.failures.push(VerifyFailure {
-                stage: "budget".to_owned(),
-                message: format!(
-                    "{callee}({args:?}) used {} arena bytes, exceeding budget max_arena_bytes {max_arena}",
-                    res.arena_bytes_used
-                ),
-                witness,
-            });
-            ok = false;
-        }
+        let label = format!("{callee}({args:?})");
+        ok &= check_budget_limits_with_witness(
+            &label,
+            res.fuel_consumed,
+            res.arena_bytes_used,
+            &self.spec.budget,
+            witness,
+            self.failures,
+        );
         ok
     }
 
@@ -281,8 +271,7 @@ impl ScenarioRunner<'_> {
             }
         };
 
-        self.peak_fuel = self.peak_fuel.max(res.fuel_consumed);
-        self.peak_arena_bytes = self.peak_arena_bytes.max(res.arena_bytes_used);
+        self.metrics.record(res.fuel_consumed, res.arena_bytes_used);
 
         let mut ok = true;
         if let Some(expected_ret) = &expected_return {
@@ -382,6 +371,17 @@ pub(crate) fn check_budget_limits(
     budget: &crate::spec::ast::Budget,
     failures: &mut Vec<VerifyFailure>,
 ) -> bool {
+    check_budget_limits_with_witness(label, fuel, arena, budget, None, failures)
+}
+
+fn check_budget_limits_with_witness(
+    label: &str,
+    fuel: u64,
+    arena: u32,
+    budget: &crate::spec::ast::Budget,
+    witness: Option<BTreeMap<String, String>>,
+    failures: &mut Vec<VerifyFailure>,
+) -> bool {
     let mut ok = true;
     if let Some(max_fuel) = budget.max_fuel
         && fuel > max_fuel
@@ -389,7 +389,7 @@ pub(crate) fn check_budget_limits(
         failures.push(VerifyFailure {
             stage: "budget".to_owned(),
             message: format!("{label} consumed {fuel} fuel, exceeding budget max_fuel {max_fuel}"),
-            witness: None,
+            witness: witness.clone(),
         });
         ok = false;
     }
@@ -401,7 +401,7 @@ pub(crate) fn check_budget_limits(
             message: format!(
                 "{label} used {arena} arena bytes, exceeding budget max_arena_bytes {max_arena}"
             ),
-            witness: None,
+            witness,
         });
         ok = false;
     }

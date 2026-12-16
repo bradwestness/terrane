@@ -1,22 +1,21 @@
 //! Thin `.trn.md` hydration adapters backed by `compiler/bootstrap/spec_values.wasm`
 //! (`parse_contract_bullet`, `parse_table_header`, `parse_sm_bullet`, `validate_sm_transitions`).
 
-use crate::ir::Type;
+use crate::ir::{SExpr, Type};
 use crate::spec::ast::{
-    CaseValue, ExportSpec, Scenario, SequenceScenario, SequenceStep, StateMachineScenario,
-    StateMachineTransition, TypedCallScenario,
+    CaseValue, ExportSpec, Scenario, SequenceScenario, SequenceStep, SpecParseError,
+    StateMachineScenario, StateMachineTransition, TypedCallScenario,
 };
-use crate::spec::expr_parser::parse_inline_expr;
 use crate::spec::markdown::is_valid_ident;
 use crate::spec::markdown_cases::parse_seed_or_const;
 use crate::spec::markdown_values::{
     parse_case_value, parse_stdout_case_value, split_table_cells, split_top_level_commas,
 };
-use crate::spec::parser::SpecParseError;
 use crate::wasm::{
     SelfHostContractDirective, SelfHostSequenceScenario, SelfHostSmBullet, SelfHostSpecExport,
-    SelfHostTableCol, TypedVal, parse_contract_bullet_self_hosted, parse_sm_bullet_self_hosted,
-    parse_table_header_self_hosted, validate_sm_transitions_self_hosted,
+    SelfHostTableCol, TypedVal, lower_inline_expr_self_hosted, parse_contract_bullet_self_hosted,
+    parse_sexprs, parse_sm_bullet_self_hosted, parse_table_header_self_hosted,
+    validate_sm_transitions_self_hosted,
 };
 use std::collections::BTreeMap;
 
@@ -26,6 +25,26 @@ pub(crate) fn md_err(line: usize, msg: impl Into<String>) -> SpecParseError {
         col: 1,
         message: msg.into(),
     }
+}
+
+/// Parses a single standalone infix expression via `orchestrator.wasm::lower_inline_expr`.
+pub(crate) fn parse_inline_expr(input: &str, base_line: usize) -> Result<SExpr, SpecParseError> {
+    let sexpr_src = lower_inline_expr_self_hosted(input)
+        .map_err(|e| md_err(base_line, format!("self-hosted inline expr failed: {e}")))?
+        .map_err(|msg| md_err(base_line, msg))?;
+    let mut parsed = parse_sexprs(&sexpr_src)
+        .map_err(|e| md_err(base_line, format!("self-hosted S-expr parse failed: {e}")))?
+        .map_err(|e| md_err(base_line, e.to_string()))?;
+    if parsed.exprs.len() != 1 {
+        return Err(md_err(
+            base_line,
+            format!(
+                "expected single lowered expression, got {}",
+                parsed.exprs.len()
+            ),
+        ));
+    }
+    Ok(parsed.exprs.remove(0))
 }
 
 pub(crate) fn parse_u64_num(raw: &str, line_no: usize) -> Result<u64, SpecParseError> {

@@ -1,12 +1,11 @@
 //! Multi-seed deterministic chaos simulation (`### Simulate (N seeds)`) parser and verifier.
 
 use crate::ir::{Module, Type};
-use crate::spec::ast::{Budget, ExportSpec, SimulateOp, SimulateScenario};
+use crate::spec::ast::{Budget, ExportSpec, SimulateOp, SimulateScenario, SpecParseError};
 use crate::spec::markdown_cases::resolve_case_value;
 use crate::spec::markdown_helpers::md_err;
 use crate::spec::markdown_values::parse_case_value;
-use crate::spec::parser::SpecParseError;
-use crate::spec::scenarios::{check_budget_limits, typed_vals_match};
+use crate::spec::scenarios::{ScenarioMetrics, check_budget_limits, typed_vals_match};
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::{
     RunConfig, TypedVal, parse_simulate_bullet_self_hosted, parse_simulate_heading_self_hosted,
@@ -19,12 +18,6 @@ use std::path::PathBuf;
 pub(crate) struct SimulateHeader {
     pub(crate) seeds: u32,
     pub(crate) seed_start: u64,
-}
-
-pub(crate) struct SimulateRunStats {
-    pub(crate) passed: usize,
-    pub(crate) peak_fuel: u64,
-    pub(crate) peak_arena_bytes: u32,
 }
 
 pub(crate) fn parse_simulate_heading(
@@ -56,15 +49,12 @@ pub(crate) fn parse_simulate_bullet(
     let parsed = parse_simulate_bullet_self_hosted(bullet, &exp.name)
         .map_err(|e| md_err(line_no, format!("self-hosted Simulate bullet failed: {e}")))?
         .map_err(|msg| md_err(line_no, msg))?;
-    let op = match parsed.op_tag {
-        1 => SimulateOp::Eq,
-        2 => SimulateOp::Ne,
-        3 => SimulateOp::Lt,
-        4 => SimulateOp::Le,
-        5 => SimulateOp::Gt,
-        6 => SimulateOp::Ge,
-        t => return Err(md_err(line_no, format!("unknown Simulate op tag {t}"))),
-    };
+    let op = SimulateOp::from_tag(parsed.op_tag).ok_or_else(|| {
+        md_err(
+            line_no,
+            format!("unknown Simulate op tag {}", parsed.op_tag),
+        )
+    })?;
     if parsed.args.len() != exp.params.len() {
         return Err(md_err(
             line_no,
@@ -100,12 +90,8 @@ pub(crate) fn run_simulate_scenario(
     budget: &Budget,
     fixture_roots: &[PathBuf],
     failures: &mut Vec<VerifyFailure>,
-) -> SimulateRunStats {
-    let mut stats = SimulateRunStats {
-        passed: 0,
-        peak_fuel: 0,
-        peak_arena_bytes: 0,
-    };
+) -> ScenarioMetrics {
+    let mut stats = ScenarioMetrics::default();
     let Some((resolved_args, expected_val)) = resolve_sim_inputs(sim, fixture_roots, failures)
     else {
         return stats;

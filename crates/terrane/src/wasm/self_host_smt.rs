@@ -1,10 +1,9 @@
 //! Host runner for Terrane's Stage-2B self-hosted SMT-LIB2 VC generator pipeline:
 //! `source` → `sexpr_lexer.wasm` → `sexpr_parser.wasm` → `smt_vcgen.wasm` → `;@@QUERY` SMT-LIB2 bundle.
 
-use crate::wasm::bridge::{
-    OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_i64s_and_args, run_wasm_with_i64s,
-};
+use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes_i64s_and_args};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
+use crate::wasm::self_host_parse::lex_and_parse_raw;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
@@ -114,35 +113,12 @@ pub fn generate_vcs_with_wasm_mode(
         ..RunConfig::default()
     };
 
-    let lex_res = run_wasm_with_bytes(
-        lexer_wasm,
-        "tokenize",
-        source.as_bytes(),
-        &[],
-        OutputKind::I64Buf,
-        &run_cfg,
-    )?;
-    let tok_words = lex_res.output_i64s.ok_or_else(|| {
-        RuntimeError::Wasmtime("sexpr_lexer.wasm did not return token buffer".to_owned())
-    })?;
-
-    let parse_res = run_wasm_with_i64s(
-        parser_wasm,
-        "parse_tokens",
-        &tok_words,
-        &[],
-        OutputKind::I64Buf,
-        &run_cfg,
-    )?;
-    let ast_words = parse_res.output_i64s.ok_or_else(|| {
-        RuntimeError::Wasmtime("sexpr_parser.wasm did not return AST buffer".to_owned())
-    })?;
-
+    let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
     let vc_res = run_wasm_with_bytes_i64s_and_args(
         vcgen_wasm,
         "generate_vcs_mode",
         source.as_bytes(),
-        &ast_words,
+        &raw.ast_words,
         &[mode.as_i64()],
         OutputKind::Bytes,
         &run_cfg,
@@ -161,12 +137,11 @@ pub fn generate_vcs_with_wasm_mode(
     Ok(SelfHostVcOutput {
         smt_bundle,
         query_count,
-        lex_fuel: lex_res.fuel_consumed,
-        parse_fuel: parse_res.fuel_consumed,
+        lex_fuel: raw.lex_fuel,
+        parse_fuel: raw.parse_fuel,
         vcgen_fuel: vc_res.fuel_consumed,
-        total_arena_bytes: lex_res
-            .arena_bytes_used
-            .saturating_add(parse_res.arena_bytes_used)
+        total_arena_bytes: raw
+            .total_arena_bytes
             .saturating_add(vc_res.arena_bytes_used),
         vcgen_wasm_bytes: vcgen_wasm.len(),
     })
