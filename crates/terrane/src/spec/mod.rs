@@ -15,6 +15,7 @@ mod markdown_values;
 mod mermaid_verify;
 pub mod plate;
 mod plate_discover;
+pub mod plate_plan;
 pub mod policy;
 mod property_exec;
 mod property_parse;
@@ -44,6 +45,7 @@ pub use plate::{
     parse_plate_manifest, resolve_spec_module_path,
 };
 pub use plate_discover::{resolve_linked_trn_source, resolve_plate_target};
+pub use plate_plan::{PlateMemberMetadata, ResolvedPlatePlan, inspect_plate};
 pub use policy::{apply_ancestor_plate_ceilings, apply_policy_ceiling};
 pub use verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 pub use wit::export_wit;

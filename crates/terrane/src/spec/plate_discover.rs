@@ -1,61 +1,10 @@
 //! Discovery and entrypoint resolution for executable standalone Plates
 //! (`main.trn.md` convention or explicit `## Entrypoint` in `_plate.trn.md`).
 
-use crate::spec::plate::{
-    MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, PlateMember,
-    TRN_DIR_NAME, load_plate, parse_plate_manifest,
-};
-use std::collections::BTreeMap;
+use crate::spec::plate::{PLATE_FILENAME, TRN_DIR_NAME, parse_plate_manifest};
+use crate::spec::plate_plan::inspect_plate;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// Resolves an explicit `## Entrypoint` or convention `main.trn.md` (`main` export) for a Plate.
-pub(crate) fn resolve_plate_entrypoint(
-    plate_name: &str,
-    plate_dir: &Path,
-    explicit: Option<&PlateEntrypoint>,
-    members: &BTreeMap<String, PlateMember>,
-) -> Result<Option<PlateEntrypoint>, String> {
-    if let Some(entry) = explicit {
-        let member = members
-            .get(&entry.module)
-            .or_else(|| members.get(&format!("{plate_name}/{}", entry.module)))
-            .ok_or_else(|| {
-                format!(
-                    "plate '{plate_name}' entrypoint module '{}' not found among plate members",
-                    entry.module
-                )
-            })?;
-        if !member.spec.exports.iter().any(|e| e.name == entry.function) {
-            return Err(format!(
-                "plate '{plate_name}' entrypoint '{}' is not exported by '{}'",
-                entry.function,
-                member.spec_path.display()
-            ));
-        }
-        return Ok(Some(PlateEntrypoint {
-            module: member.namespace.clone(),
-            function: entry.function.clone(),
-        }));
-    }
-
-    let main_spec = plate_dir.join(MAIN_SPEC_FILENAME);
-    for member in members.values() {
-        if member.spec_path == main_spec
-            && member
-                .spec
-                .exports
-                .iter()
-                .any(|e| e.name == MAIN_FUNCTION_NAME)
-        {
-            return Ok(Some(PlateEntrypoint {
-                module: member.namespace.clone(),
-                function: MAIN_FUNCTION_NAME.to_owned(),
-            }));
-        }
-    }
-    Ok(None)
-}
 
 /// Resolves an optional CLI Plate target (name, directory path, or `None` for auto-detection)
 /// into `(plate_name, plates_root)` for both multi-Plate workspaces and single-Plate root repos.
@@ -190,8 +139,8 @@ fn collect_executable_plate_names(
         }
         if let Ok(rel) = path.strip_prefix(root) {
             let name = rel.to_string_lossy().replace('\\', "/");
-            if let Ok(plate) = load_plate(&name, root)
-                && plate.entrypoint.is_some()
+            if let Ok(plan) = inspect_plate(&name, root)
+                && plan.entrypoint.is_some()
             {
                 out.push(name);
             }

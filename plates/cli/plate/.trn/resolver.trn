@@ -1,0 +1,1339 @@
+; Self-hosted Plate resolver, recursive `## Includes` cycle detector, ancestor policy
+; ceiling composer, capability ceiling enforcer, entrypoint resolver, and RFC-exact
+; BLAKE3-256 Merkle root engine (`terrane-plate-v1`).
+(module cli/plate/resolver
+  (const MAX_BUF i64 67108864)
+  (const MAX_MOD_BYTES i64 4194303)
+  (const MAX_MEMBERS i64 512)
+  (const MAX_INCLUDES i64 128)
+  (const MAX_DEPTH i64 32)
+  (const MEM_STRIDE i64 20)
+  (const SPEC_HDR i64 16)
+  (const REC_STRIDE i64 6)
+  (const REC_EXPORT i64 1)
+  (const REC_INCLUDE i64 6)
+  (const REC_ENTRYPOINT i64 30)
+  (const MASK32 i64 0xFFFF_FFFF)
+
+  ; Guarded StrBuf helpers
+  (fn sb_u8
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val ch i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (lt (get sb count) MAX_BUF)
+        (then (do (call std/alloc/str_buf::str_buf_push_u8 sb ch))))
+      (ret unit)))
+
+  (fn sb_bytes
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let c (get sb count))
+      (let n (len src))
+      (if (and (le c MAX_BUF) (le n (sub MAX_BUF c)))
+        (then (do (call std/alloc/str_buf::str_buf_push_bytes sb src))))
+      (ret unit)))
+
+  (fn sb_slice
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (and (ge s 0) (gt n 0) (le s (len src)) (le n (sub (len src) s)) (le (get sb count) MAX_BUF))
+        (then (do (call std/alloc/str_buf::str_buf_push_slice sb src s n))))
+      (ret unit)))
+
+  (fn sb_u32
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (le (get sb count) (sub MAX_BUF 4))
+        (then (do (call std/alloc/str_buf::str_buf_push_u32_le sb v))))
+      (ret unit)))
+
+  (fn sb_i64_le
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u32 sb (band v MASK32)))
+      (do (call sb_u32 sb (band (shr_u v 32) MASK32)))
+      (ret unit)))
+
+  (fn sb_u32_str
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u32 sb (len src)))
+      (do (call sb_bytes sb src))
+      (ret unit)))
+
+  (fn sb_u32_slice
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
+        (then (do (call sb_u32 sb 0)))
+        (else
+          (do (call sb_u32 sb n))
+          (do (call sb_slice sb src s n))))
+      (ret unit)))
+
+  (fn sb_i64_dec
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (le (get sb count) (sub MAX_BUF 20))
+        (then (do (call std/alloc/str_buf::str_buf_push_i64 sb v))))
+      (ret unit)))
+
+  (fn copy_slice
+    (params (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes n))
+      (copy_bytes out 0 src s n)
+      (ret out)))
+
+  (fn strip_bom
+    (params (ref raw bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let n (len raw))
+      (if (and (ge n 3)
+               (eq (load_u8 raw 0) 239)
+               (eq (load_u8 raw 1) 187)
+               (eq (load_u8 raw 2) 191))
+        (then (ret (call copy_slice raw 3 (sub n 3)))))
+      (ret (call copy_slice raw 0 n))))
+
+  ; Validates a slash-separated lowercase Terrane namespace (`[a-z][a-z0-9_]*`).
+  (fn is_valid_namespace
+    (params (ref ns bytes))
+    (eff)
+    (req (le (len ns) 256))
+    (ret bool)
+    (body
+      (let n (len ns))
+      (if (eq n 0) (then (ret false)))
+      (let_mut seg_start 1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 ns i))
+        (if (eq ch 47)
+          (then
+            (if (eq seg_start 1) (then (ret false)))
+            (set seg_start 1))
+          (elif (eq seg_start 1)
+            (if (or (lt ch 97) (gt ch 122)) (then (ret false)))
+            (set seg_start 0))
+          (else
+            (if (not (or (and (ge ch 97) (le ch 122))
+                         (and (ge ch 48) (le ch 57))
+                         (eq ch 95)))
+              (then (ret false)))))
+        (set i (add i 1)))
+      (ret (eq seg_start 0))))
+
+  ; Builds `[1, msg...]` error frame.
+  (fn err_bytes
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (do (call sb_u8 sb 1))
+      (do (call sb_bytes sb msg))
+      (let res (call std/alloc/str_buf::str_buf_finish sb))
+      (if (lt (len res) 1) (then (ret (alloc_bytes 1))))
+      (ret res)))
+
+  (fn err_prefix_mid_suffix
+    (params (ref a bytes) (ref mid bytes) (ref b bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 160))
+      (do (call sb_u8 sb 1))
+      (do (call sb_bytes sb a))
+      (do (call sb_bytes sb mid))
+      (do (call sb_bytes sb b))
+      (let res (call std/alloc/str_buf::str_buf_finish sb))
+      (if (lt (len res) 1) (then (ret (alloc_bytes 1))))
+      (ret res)))
+
+  (fn join2
+    (params (ref dir bytes) (ref leaf bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (if (gt (len dir) 0)
+        (then
+          (do (call sb_bytes sb dir))
+          (do (call sb_u8 sb 47))))
+      (do (call sb_bytes sb leaf))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; Returns index of last `/` in `src[s..e]`, or `s` if none.
+  (fn parent_dir_end
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge result s) (le result e)))
+    (ret i64)
+    (body
+      (let_mut i e)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub i s))
+        (gt i s)
+        (let prev (sub i 1))
+        (if (eq (load_u8 src prev) 47) (then (ret prev)))
+        (set i prev))
+      (ret s)))
+
+  (fn is_hidden_trn_path
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let n (sub e s))
+      (if (and (ge n 5) (call std/core/cursor::slices_eq src s 5 ".trn/" 0 5))
+        (then (ret true)))
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (le (add i 6) e)
+        (if (call std/core/cursor::slices_eq src i 6 "/.trn/" 0 6)
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn ends_with_trn_md
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (if (lt (sub e s) 7) (then (ret false)))
+      (ret (call std/core/cursor::slices_eq src (sub e 7) 7 ".trn.md" 0 7))))
+
+  (fn is_plate_path
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let n (sub e s))
+      (if (and (eq n 13) (call std/core/cursor::slices_eq src s 13 "_plate.trn.md" 0 13))
+        (then (ret true)))
+      (if (and (ge n 14) (call std/core/cursor::slices_eq src (sub e 14) 14 "/_plate.trn.md" 0 14))
+        (then (ret true)))
+      (ret false)))
+
+  ; Maps a single effect atom slice to its 16-bit effect mask bit (or 0).
+  (fn effect_bit
+    (params (ref src bytes) (val s i64) (val n i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (call std/core/cursor::slices_eq src s n "alloc" 0 5) (then (ret 1))
+        (elif (call std/core/cursor::slices_eq src s n "io" 0 2) (ret 2))
+        (elif (call std/core/cursor::slices_eq src s n "clock" 0 5) (ret 4))
+        (elif (call std/core/cursor::slices_eq src s n "rng" 0 3) (ret 8))
+        (elif (call std/core/cursor::slices_eq src s n "async" 0 5) (ret 16))
+        (elif (call std/core/cursor::slices_eq src s n "fs" 0 2) (ret 32))
+        (elif (call std/core/cursor::slices_eq src s n "http" 0 4) (ret 64))
+        (elif (call std/core/cursor::slices_eq src s n "db" 0 2) (ret 128))
+        (elif (call std/core/cursor::slices_eq src s n "net" 0 3) (ret 256))
+        (else (ret 0)))))
+
+  ; Returns the first forbidden effect name in `bad_mask` (matching Rust `Effect` order).
+  (fn first_eff_name
+    (params (val bad_mask i64))
+    (eff)
+    (ret bytes)
+    (body
+      (if (ne (band bad_mask 2) 0) (then (ret "io"))
+        (elif (ne (band bad_mask 4) 0) (ret "clock"))
+        (elif (ne (band bad_mask 8) 0) (ret "rng"))
+        (elif (ne (band bad_mask 1) 0) (ret "alloc"))
+        (elif (ne (band bad_mask 16) 0) (ret "async"))
+        (elif (ne (band bad_mask 32) 0) (ret "fs"))
+        (elif (ne (band bad_mask 64) 0) (ret "http"))
+        (elif (ne (band bad_mask 128) 0) (ret "db"))
+        (elif (ne (band bad_mask 256) 0) (ret "net"))
+        (else (ret "unknown")))))
+
+  ; Formats an arbitrary S-expression AST node canonically (single-space separated).
+  (fn fmt_sexpr
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val node i64) (mut sb Dep_std_alloc_str_buf__StrBuf) (val depth i64))
+    (eff alloc)
+    (req (and (ge node_count 0) (le (add 4 (mul node_count 4)) (len ast))
+              (ge depth 0) (le depth 128)
+              (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (or (lt node 0) (ge node node_count) (ge depth 128)) (then (ret unit)))
+      (let nb (add 4 (mul node 4)))
+      (let kind (shr_u (load ast nb) 56))
+      (if (eq kind 3)
+        (then
+          (let sp (load ast (add nb 1)))
+          (do (call sb_slice sb src (shr_u sp 32) (band sp MASK32)))
+          (ret unit)))
+      (do (call sb_u8 sb 40))
+      (let_mut ch (load ast (add nb 2)))
+      (let_mut first 1)
+      (let_mut guard 0)
+      (while
+        (inv (and (ge guard 0) (le guard node_count) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub node_count guard))
+        (and (ge ch 0) (lt ch node_count) (lt guard node_count))
+        (if (eq first 0) (then (do (call sb_u8 sb 32))))
+        (do (call fmt_sexpr src ast node_count ch sb (add depth 1)))
+        (set first 0)
+        (set ch (load ast (add 7 (mul ch 4))))
+        (set guard (add guard 1)))
+      (do (call sb_u8 sb 41))
+      (ret unit)))
+
+  ; Emits top-level items whose head equals `head_lit` into `sb`, each prefixed with `\n  `.
+  (fn emit_items_of_kind
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_item i64) (ref head_lit bytes) (mut sb Dep_std_alloc_str_buf__StrBuf))
+    (eff alloc)
+    (req (and (ge node_count 0) (le (add 4 (mul node_count 4)) (len ast))
+              (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let_mut cur first_item)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub node_count g))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (let cb (add 4 (mul cur 4)))
+        (if (eq (shr_u (load ast cb) 56) 1)
+          (then
+            (let hd (load ast (add cb 2)))
+            (if (and (ge hd 0) (lt hd node_count))
+              (then
+                (let hsp (load ast (add 5 (mul hd 4))))
+                (if (call std/core/cursor::slices_eq src (shr_u hsp 32) (band hsp MASK32) head_lit 0 (len head_lit))
+                  (then
+                    (do (call sb_bytes sb "\n  "))
+                    (do (call fmt_sexpr src ast node_count cur sb 0))))))))
+        (set cur (load ast (add cb 3)))
+        (set g (add g 1)))
+      (ret unit)))
+
+  ; Scans a parsed module AST: computes canonical formatted IR bytes, total `fn_count`, and
+  ; union of all declared `(eff ...)` bitmasks (storing `[fn_count, union_eff_mask]` in `info[0..2]`).
+  (fn analyze_and_format_module
+    (params (ref src bytes) (ref ast buf) (mut info buf))
+    (eff alloc)
+    (req (ge (len info) 2))
+    (ret bytes)
+    (body
+      (store info 0 0)
+      (store info 1 0)
+      (if (lt (len ast) 4) (then (ret (alloc_bytes 0))))
+      (if (ne (load ast 0) 0) (then (ret (alloc_bytes 0))))
+      (let node_count (load ast 1))
+      (let root (load ast 2))
+      (if (or (lt node_count 1) (gt node_count 10000000) (lt root 0) (ge root node_count)) (then (ret (alloc_bytes 0))))
+      (if (lt (len ast) (add 4 (mul node_count 4))) (then (ret (alloc_bytes 0))))
+      (let mod_kw (load ast (add 6 (mul root 4))))
+      (if (or (lt mod_kw 0) (ge mod_kw node_count)) (then (ret (alloc_bytes 0))))
+      (let mod_ns (load ast (add 7 (mul mod_kw 4))))
+      (if (or (lt mod_ns 0) (ge mod_ns node_count)) (then (ret (alloc_bytes 0))))
+      (let first_item (load ast (add 7 (mul mod_ns 4))))
+
+      ; Count functions & union `(eff ...)` bitmasks across all `(fn ...)` items
+      (let_mut fn_count 0)
+      (let_mut eff_union 0)
+      (let_mut cur first_item)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count) (ge fn_count 0) (le fn_count g)))
+        (decreases (sub node_count g))
+        (and (ge cur 0) (lt cur node_count) (lt g node_count))
+        (let cb (add 4 (mul cur 4)))
+        (if (eq (shr_u (load ast cb) 56) 1)
+          (then
+            (let hd (load ast (add cb 2)))
+            (if (and (ge hd 0) (lt hd node_count))
+              (then
+                (let hsp (load ast (add 5 (mul hd 4))))
+                (if (call std/core/cursor::slices_eq src (shr_u hsp 32) (band hsp MASK32) "fn" 0 2)
+                  (then
+                    (set fn_count (add fn_count 1))
+                    (let_mut cl (load ast (add 7 (mul hd 4))))
+                    (let_mut cg 0)
+                    (while
+                      (inv (and (ge cg 0) (le cg node_count)))
+                      (decreases (sub node_count cg))
+                      (and (ge cl 0) (lt cl node_count) (lt cg node_count))
+                      (let clb (add 4 (mul cl 4)))
+                      (if (eq (shr_u (load ast clb) 56) 1)
+                        (then
+                          (let chd (load ast (add clb 2)))
+                          (if (and (ge chd 0) (lt chd node_count))
+                            (then
+                              (let csp (load ast (add 5 (mul chd 4))))
+                              (if (call std/core/cursor::slices_eq src (shr_u csp 32) (band csp MASK32) "eff" 0 3)
+                                (then
+                                  (let_mut ef (load ast (add 7 (mul chd 4))))
+                                  (let_mut eg 0)
+                                  (while
+                                    (inv (and (ge eg 0) (le eg node_count)))
+                                    (decreases (sub node_count eg))
+                                    (and (ge ef 0) (lt ef node_count) (lt eg node_count))
+                                    (let esp (load ast (add 5 (mul ef 4))))
+                                    (let bit (call effect_bit src (shr_u esp 32) (band esp MASK32)))
+                                    (set eff_union (bor eff_union bit))
+                                    (set ef (load ast (add 7 (mul ef 4))))
+                                    (set eg (add eg 1)))))))))
+                      (set cl (load ast (add clb 3)))
+                      (set cg (add cg 1)))))))))
+        (set cur (load ast (add cb 3)))
+        (set g (add g 1)))
+
+      (store info 0 fn_count)
+      (store info 1 eff_union)
+
+      ; Canonical `format_module` output: `(module <ns>\n  const...\n  struct...\n  enum...\n  fn...)`
+      (let sb (call std/alloc/str_buf::str_buf_new 2048))
+      (do (call sb_bytes sb "(module "))
+      (let nsp (load ast (add 5 (mul mod_ns 4))))
+      (do (call sb_slice sb src (shr_u nsp 32) (band nsp MASK32)))
+      (do (call emit_items_of_kind src ast node_count first_item "const" sb))
+      (do (call emit_items_of_kind src ast node_count first_item "struct" sb))
+      (do (call emit_items_of_kind src ast node_count first_item "enum" sb))
+      (do (call emit_items_of_kind src ast node_count first_item "fn" sb))
+      (do (call sb_u8 sb 41))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; Resolves `<dir>/.trn/<stem>.trn` falling back to sibling `<dir>/<stem>.trn`.
+  (fn resolve_companion_trn
+    (params (ref spec_path bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let n (len spec_path))
+      (let dir_e (call parent_dir_end spec_path 0 n))
+      (let has_dir (or (gt dir_e 0) (and (gt n 0) (eq (load_u8 spec_path 0) 47))))
+      (let stem_s (select has_dir (add dir_e 1) 0))
+      (let stem_e (select (and (ge n 7) (ge (sub n 7) stem_s)) (sub n 7) n))
+      (let primary_sb (call std/alloc/str_buf::str_buf_new 128))
+      (if has_dir
+        (then
+          (do (call sb_slice primary_sb spec_path 0 dir_e))
+          (do (call sb_bytes primary_sb "/.trn/")))
+        (else (do (call sb_bytes primary_sb ".trn/"))))
+      (do (call sb_slice primary_sb spec_path stem_s (sub stem_e stem_s)))
+      (do (call sb_bytes primary_sb ".trn"))
+      (let primary (call std/alloc/str_buf::str_buf_finish primary_sb))
+      (if (call std/fs/file::exists primary) (then (ret primary)))
+
+      (let sib_sb (call std/alloc/str_buf::str_buf_new 128))
+      (if has_dir
+        (then
+          (do (call sb_slice sib_sb spec_path 0 dir_e))
+          (do (call sb_u8 sib_sb 47))))
+      (do (call sb_slice sib_sb spec_path stem_s (sub stem_e stem_s)))
+      (do (call sb_bytes sib_sb ".trn"))
+      (let sib (call std/alloc/str_buf::str_buf_finish sib_sb))
+      (if (call std/fs/file::exists sib) (then (ret sib)))
+      (ret primary)))
+
+  ; Composes ancestor `_plate.trn.md` ceilings from root downwards onto `eff_hdr[0..16]`.
+  ; Returns empty bytes on success or `[1, err...]` on policy violation / parse error.
+  (fn apply_ancestors_for_spec
+    (params (ref spec_path bytes) (ref ns bytes) (mut eff_hdr buf))
+    (eff alloc fs)
+    (req (ge (len eff_hdr) 16))
+    (ret bytes)
+    (body
+      (let n (len spec_path))
+      (let dir_e (call parent_dir_end spec_path 0 n))
+      ; Build list of ancestor `_plate.trn.md` paths outermost -> innermost
+      ; First check root `_plate.trn.md`
+      (let composed (alloc 16))
+      (let_mut has_comp 0)
+      (if (call std/fs/file::exists "_plate.trn.md")
+        (then
+          (let praw (call strip_bom (call std/fs/file::read_bytes "_plate.trn.md")))
+          (let pbuf (call compiler/spec_parser::parse_spec_md praw))
+          (if (ne (load pbuf 0) 0)
+            (then (ret (call err_bytes "failed to parse '_plate.trn.md'"))))
+          (let_mut k 0)
+          (while
+            (inv (and (ge k 0) (le k 16)))
+            (decreases (sub 16 k))
+            (lt k 16)
+            (store composed k (load pbuf k))
+            (set k (add k 1)))
+          (set has_comp 1)))
+
+      ; Walk directory prefixes inside `spec_path[0..dir_e]`
+      (let_mut scan 0)
+      (while
+        (inv (and (ge scan 0) (le scan dir_e)))
+        (decreases (sub dir_e scan))
+        (lt scan dir_e)
+        (if (eq (load_u8 spec_path scan) 47)
+          (then (set scan (add scan 1)))
+          (else
+            (let seg_s scan)
+            (let_mut seg_e (add scan 1))
+            (while
+              (inv (and (gt seg_e seg_s) (le seg_e dir_e)))
+              (decreases (sub dir_e seg_e))
+              (lt seg_e dir_e)
+              (if (eq (load_u8 spec_path seg_e) 47) (then (break)))
+              (set seg_e (add seg_e 1)))
+            (let ppath_sb (call std/alloc/str_buf::str_buf_new 128))
+            (do (call sb_slice ppath_sb spec_path 0 seg_e))
+            (do (call sb_bytes ppath_sb "/_plate.trn.md"))
+            (let ppath (call std/alloc/str_buf::str_buf_finish ppath_sb))
+            (if (call std/fs/file::exists ppath)
+              (then
+                (let praw (call strip_bom (call std/fs/file::read_bytes ppath)))
+                (let pbuf (call compiler/spec_parser::parse_spec_md praw))
+                (if (ne (load pbuf 0) 0)
+                  (then (ret (call err_prefix_mid_suffix "failed to parse '" ppath "'"))))
+                (if (eq has_comp 0)
+                  (then
+                    (let_mut k 0)
+                    (while
+                      (inv (and (ge k 0) (le k 16)))
+                      (decreases (sub 16 k))
+                      (lt k 16)
+                      (store composed k (load pbuf k))
+                      (set k (add k 1)))
+                    (set has_comp 1))
+                  (else
+                    (let cres (call compiler/plate_linker::apply_policy_ceiling composed pbuf))
+                    (if (gt (load cres 1) 0)
+                      (then (ret (call err_prefix_mid_suffix "policy violated by '" ns "': child plate widens parent ceiling"))))
+                    (store composed 4 (load cres 2))
+                    (store composed 5 (load cres 3))
+                    (store composed 6 (load cres 4))
+                    (store composed 7 (load cres 5))))))
+            (set scan seg_e))))
+
+      (if (eq has_comp 1)
+        (then
+          (let fres (call compiler/plate_linker::apply_policy_ceiling composed eff_hdr))
+          (if (gt (load fres 1) 0)
+            (then (ret (call err_prefix_mid_suffix "policy violated by '" ns "': spec widens ancestor plate ceiling"))))
+          (store eff_hdr 4 (load fres 2))
+          (store eff_hdr 5 (load fres 3))
+          (store eff_hdr 6 (load fres 4))
+          (store eff_hdr 7 (load fres 5))))
+      (ret (alloc_bytes 0))))
+
+  ; Checks if `mem_meta[start..count]` all satisfy `cap_flags`, returning error bytes on violation.
+  (fn enforce_ceiling_range
+    (params (ref plate_name bytes) (val cap_flags i64) (ref mem_meta buf) (val start i64) (val count i64) (ref text bytes))
+    (eff alloc)
+    (req (and (ge start 0) (le start count) (le count MAX_MEMBERS) (le (mul count MEM_STRIDE) (len mem_meta))))
+    (ret bytes)
+    (body
+      (let_mut i start)
+      (while
+        (inv (and (ge i start) (le i count)))
+        (decreases (sub count i))
+        (lt i count)
+        (let mb (mul i MEM_STRIDE))
+        (let eff_mask (band (load mem_meta (add mb 11)) 65535))
+        (if (and (gt eff_mask 0) (ge cap_flags 0))
+          (then
+            (let bad (call compiler/plate_linker::check_module_caps cap_flags eff_mask))
+            (if (gt bad 0)
+              (then
+                (let sb (call std/alloc/str_buf::str_buf_new 160))
+                (do (call sb_u8 sb 1))
+                (do (call sb_bytes sb "plate '"))
+                (do (call sb_bytes sb plate_name))
+                (do (call sb_bytes sb "' ceiling denies capability '"))
+                (do (call sb_bytes sb (call first_eff_name bad)))
+                (do (call sb_bytes sb "' used by '"))
+                (do (call sb_slice sb text (load mem_meta mb) (load mem_meta (add mb 1))))
+                (do (call sb_bytes sb "'"))
+                (ret (call std/alloc/str_buf::str_buf_finish sb))))))
+        (set i (add i 1)))
+      (ret (alloc_bytes 0))))
+
+  ; Loads one member `.trn.md` + `.trn` and appends/overwrites its record in `mem_meta`.
+  ; Returns empty bytes on success or `[1, err...]` on failure.
+  (fn load_one_member
+    (params
+      (ref spec_path bytes)
+      (mut mem_meta buf) (mut mem_cnt_buf buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf))
+    (eff alloc fs)
+    (req (and (ge (len mem_cnt_buf) 1)
+              (le (mul MAX_MEMBERS MEM_STRIDE) (len mem_meta))
+              (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ens (and (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ret bytes)
+    (body
+      (let spec_raw (call std/fs/file::read_bytes spec_path))
+      (let spec_clean (call strip_bom spec_raw))
+      (let sbuf (call compiler/spec_parser::parse_spec_md spec_clean))
+      (if (ne (load sbuf 0) 0)
+        (then (ret (call err_prefix_mid_suffix "failed to parse '" spec_path "'"))))
+      (let ns_s0 (load sbuf 2))
+      (let ns_e0 (load sbuf 3))
+      (let_mut ns_s 0)
+      (let_mut ns_n 0)
+      (if (and (ge ns_s0 0) (le ns_s0 ns_e0) (le ns_e0 (len spec_clean)))
+        (then
+          (set ns_s ns_s0)
+          (set ns_n (sub ns_e0 ns_s0))))
+      (let ns (call copy_slice spec_clean ns_s ns_n))
+
+      ; Compose ancestor `_plate.trn.md` policy ceilings
+      (let eff_hdr (alloc 16))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k 16)))
+        (decreases (sub 16 k))
+        (lt k 16)
+        (store eff_hdr k (load sbuf k))
+        (set k (add k 1)))
+      (let aerr (call apply_ancestors_for_spec spec_path ns eff_hdr))
+      (if (gt (len aerr) 0) (then (ret aerr)))
+
+      ; Resolve and read companion `.trn` implementation
+      (let mod_path (call resolve_companion_trn spec_path))
+      (if (not (call std/fs/file::exists mod_path))
+        (then
+          (let sb (call std/alloc/str_buf::str_buf_new 160))
+          (do (call sb_u8 sb 1))
+          (do (call sb_bytes sb "plate member '"))
+          (do (call sb_bytes sb ns))
+          (do (call sb_bytes sb "' missing implementation '"))
+          (do (call sb_bytes sb mod_path))
+          (do (call sb_bytes sb "'"))
+          (ret (call std/alloc/str_buf::str_buf_finish sb))))
+      (let mod_raw (call std/fs/file::read_bytes mod_path))
+      (if (gt (len mod_raw) MAX_MOD_BYTES)
+        (then (ret (call err_prefix_mid_suffix "module '" mod_path "' exceeds 4 MB limit"))))
+      (let toks (call compiler/sexpr_lexer::tokenize mod_raw))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (if (or (lt (len ast) 4) (ne (load ast 0) 0))
+        (then (ret (call err_prefix_mid_suffix "failed to parse '" mod_path "'"))))
+      (let mod_info (alloc 2))
+      (let canonical_ir (call analyze_and_format_module mod_raw ast mod_info))
+      (let fn_count (load mod_info 0))
+      (let eff_union (load mod_info 1))
+
+      ; BLAKE3 hashes matching `plate.rs` (`spec_raw` + `canonical_ir`)
+      (let spec_hash (call std/alloc/blake3::blake3_hex spec_raw))
+      (let mod_hash (call std/alloc/blake3::blake3_hex canonical_ir))
+
+      ; Collect NUL-delimited exported function names from `sbuf`
+      (let exp_s (get text_sb count))
+      (let sbuf_len (len sbuf))
+      (let max_rc (div (sub sbuf_len SPEC_HDR) REC_STRIDE))
+      (let rc0 (load sbuf 8))
+      (let rc1 (select (lt rc0 0) 0 rc0))
+      (let rc (select (gt rc1 max_rc) max_rc rc1))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rc) (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+        (decreases (sub rc ri))
+        (lt ri rc)
+        (let rbase (add SPEC_HDR (mul ri REC_STRIDE)))
+        (if (gt (add rbase REC_STRIDE) sbuf_len) (then (break)))
+        (if (eq (load sbuf rbase) REC_EXPORT)
+          (then
+            (let es (load sbuf (add rbase 1)))
+            (let ee (load sbuf (add rbase 2)))
+            (if (and (ge es 0) (le es ee) (le ee (len spec_clean)))
+              (then
+                (do (call sb_slice text_sb spec_clean es (sub ee es)))
+                (do (call sb_u8 text_sb 0))))))
+        (set ri (add ri 1)))
+      (let exp_n (sub (get text_sb count) exp_s))
+
+      ; Store strings into `text_sb`
+      (let t_ns_s (get text_sb count))
+      (do (call sb_bytes text_sb ns))
+      (let t_ns_n (sub (get text_sb count) t_ns_s))
+      (let t_sp_s (get text_sb count))
+      (do (call sb_bytes text_sb spec_path))
+      (let t_sp_n (sub (get text_sb count) t_sp_s))
+      (let t_mp_s (get text_sb count))
+      (do (call sb_bytes text_sb mod_path))
+      (let t_mp_n (sub (get text_sb count) t_mp_s))
+      (let t_sh_s (get text_sb count))
+      (do (call sb_bytes text_sb spec_hash))
+      (let t_mh_s (get text_sb count))
+      (do (call sb_bytes text_sb mod_hash))
+
+      ; Overwrite existing member with same namespace if present, else append
+      (let cur_cnt (load mem_cnt_buf 0))
+      (let safe_cnt (select (and (ge cur_cnt 0) (le cur_cnt MAX_MEMBERS)) cur_cnt 0))
+      (let snap (call std/alloc/str_buf::str_buf_finish text_sb))
+      (let_mut slot safe_cnt)
+      (let_mut si 0)
+      (while
+        (inv (and (ge si 0) (le si safe_cnt) (ge slot 0) (le slot safe_cnt)))
+        (decreases (sub safe_cnt si))
+        (lt si safe_cnt)
+        (let sb_base (mul si MEM_STRIDE))
+        (if (call std/core/cursor::slices_eq snap t_ns_s t_ns_n snap (load mem_meta sb_base) (load mem_meta (add sb_base 1)))
+          (then
+            (set slot si)
+            (break)))
+        (set si (add si 1)))
+
+      (if (lt slot MAX_MEMBERS)
+        (then
+          (let mb (mul slot MEM_STRIDE))
+          (store mem_meta mb t_ns_s)
+          (store mem_meta (add mb 1) t_ns_n)
+          (store mem_meta (add mb 2) t_sp_s)
+          (store mem_meta (add mb 3) t_sp_n)
+          (store mem_meta (add mb 4) t_mp_s)
+          (store mem_meta (add mb 5) t_mp_n)
+          (store mem_meta (add mb 6) t_sh_s)
+          (store mem_meta (add mb 7) 64)
+          (store mem_meta (add mb 8) t_mh_s)
+          (store mem_meta (add mb 9) 64)
+          (store mem_meta (add mb 10) fn_count)
+          (store mem_meta (add mb 11) eff_union)
+          (store mem_meta (add mb 12) (load eff_hdr 4))
+          (store mem_meta (add mb 13) (load eff_hdr 5))
+          (store mem_meta (add mb 14) (load eff_hdr 6))
+          (store mem_meta (add mb 15) (load eff_hdr 7))
+          (store mem_meta (add mb 16) exp_s)
+          (store mem_meta (add mb 17) exp_n)
+          (if (eq slot safe_cnt)
+            (then (store mem_cnt_buf 0 (add safe_cnt 1))))))
+      (ret (alloc_bytes 0))))
+
+  ; Checks whether `name` is currently in `visit_spans[0..visit_cnt]` inside `visit_text`.
+  (fn is_visiting
+    (params (ref name bytes) (ref visit_spans buf) (val visit_cnt i64) (ref visit_text bytes))
+    (eff)
+    (req (and (ge visit_cnt 0) (le visit_cnt MAX_DEPTH) (le (mul visit_cnt 2) (len visit_spans))))
+    (ret bool)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i visit_cnt)))
+        (decreases (sub visit_cnt i))
+        (lt i visit_cnt)
+        (let vs (load visit_spans (mul i 2)))
+        (let vn (load visit_spans (add (mul i 2) 1)))
+        (if (call std/core/cursor::slices_eq name 0 (len name) visit_text vs vn)
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Checks if `path[s..e]` is a direct child of `dir` (no extra `/` after `dir/`).
+  (fn is_direct_child
+    (params (ref listing bytes) (val s i64) (val e i64) (val dir_len i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len listing)) (ge dir_len 0)))
+    (ret bool)
+    (body
+      (let_mut scan s)
+      (if (and (gt dir_len 0) (le dir_len (sub e s)))
+        (then
+          (set scan (add s dir_len))
+          (if (and (lt scan e) (eq (load_u8 listing scan) 47))
+            (then (set scan (add scan 1))))))
+      (let_mut i scan)
+      (while
+        (inv (and (ge i scan) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (if (eq (load_u8 listing i) 47) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Recursive plate loader. When `is_top == 1`, populates `top_hdr[0..16]`, `top_inc_spans`, `top_meta`.
+  ; `top_meta`: `[has_manifest, is_root, inc_cnt, has_ep, ep_mod_s, ep_mod_n, ep_fn_s, ep_fn_n]`
+  (fn load_plate_rec
+    (params
+      (ref cur_name bytes) (val is_top i64) (val depth i64)
+      (mut visit_spans buf) (mut visit_sb Dep_std_alloc_str_buf__StrBuf)
+      (mut mem_meta buf) (mut mem_cnt_buf buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf)
+      (mut top_hdr buf) (mut top_inc_spans buf) (mut top_meta buf))
+    (eff alloc fs)
+    (req (and (ge depth 0) (le depth MAX_DEPTH)
+              (ge (len visit_spans) (mul MAX_DEPTH 2))
+              (ge (len mem_cnt_buf) 1)
+              (le (mul MAX_MEMBERS MEM_STRIDE) (len mem_meta))
+              (ge (len top_hdr) 16)
+              (ge (len top_inc_spans) (mul MAX_INCLUDES 2))
+              (ge (len top_meta) 8)
+              (ge (get visit_sb count) 0) (le (get visit_sb count) (len (get visit_sb data)))
+              (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ens (and (ge (get visit_sb count) 0) (le (get visit_sb count) (len (get visit_sb data)))
+              (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ret bytes)
+    (body
+      (let vtext (call std/alloc/str_buf::str_buf_finish visit_sb))
+      (if (call is_visiting cur_name visit_spans depth vtext)
+        (then (ret (call err_prefix_mid_suffix "cyclic plate include detected involving '" cur_name "'"))))
+      (if (ge depth MAX_DEPTH)
+        (then (ret (call err_prefix_mid_suffix "cyclic plate include detected involving '" cur_name "'"))))
+
+      ; Locate plate directory: subdir `<cur_name>/` or matching root `_plate.trn.md`
+      (let sub_listing (call std/fs/file::list_files cur_name))
+      (let_mut is_root 0)
+      (let_mut plate_dir cur_name)
+      (let_mut listing sub_listing)
+      (if (eq (len sub_listing) 0)
+        (then
+          (if (call std/fs/file::exists "_plate.trn.md")
+            (then
+              (let rraw (call strip_bom (call std/fs/file::read_bytes "_plate.trn.md")))
+              (let rbuf (call compiler/spec_parser::parse_spec_md rraw))
+              (let r2 (load rbuf 2))
+              (let r3 (load rbuf 3))
+              (let r_ok (and (eq (load rbuf 0) 0) (ge r2 0) (le r2 r3) (le r3 (len rraw))))
+              (if (and r_ok
+                       (call std/core/cursor::slices_eq rraw r2 (sub r3 r2) cur_name 0 (len cur_name)))
+                (then
+                  (set is_root 1)
+                  (set plate_dir "")
+                  (set listing (call std/fs/file::list_files "")))
+                (else
+                  (let sb (call std/alloc/str_buf::str_buf_new 128))
+                  (do (call sb_u8 sb 1))
+                  (do (call sb_bytes sb "plate '"))
+                  (do (call sb_bytes sb cur_name))
+                  (do (call sb_bytes sb "' directory '"))
+                  (do (call sb_bytes sb cur_name))
+                  (do (call sb_bytes sb "' does not exist"))
+                  (ret (call std/alloc/str_buf::str_buf_finish sb)))))
+            (else
+              (let sb (call std/alloc/str_buf::str_buf_new 128))
+              (do (call sb_u8 sb 1))
+              (do (call sb_bytes sb "plate '"))
+              (do (call sb_bytes sb cur_name))
+              (do (call sb_bytes sb "' directory '"))
+              (do (call sb_bytes sb cur_name))
+              (do (call sb_bytes sb "' does not exist"))
+              (ret (call std/alloc/str_buf::str_buf_finish sb))))))
+
+      ; Push `cur_name` onto visiting stack
+      (let vs (get visit_sb count))
+      (do (call sb_bytes visit_sb cur_name))
+      (store visit_spans (mul depth 2) vs)
+      (store visit_spans (add (mul depth 2) 1) (len cur_name))
+
+      ; Parse `_plate.trn.md` manifest if present
+      (let manifest_path (call join2 plate_dir "_plate.trn.md"))
+      (let_mut has_manifest 0)
+      (let_mut cap_flags 0)
+      (let local_inc_spans (alloc (mul MAX_INCLUDES 2)))
+      (let local_inc_sb (call std/alloc/str_buf::str_buf_new 512))
+      (let_mut inc_cnt 0)
+      (if (call std/fs/file::exists manifest_path)
+        (then
+          (set has_manifest 1)
+          (let mraw (call strip_bom (call std/fs/file::read_bytes manifest_path)))
+          (let mbuf (call compiler/spec_parser::parse_spec_md mraw))
+          (if (ne (load mbuf 0) 0)
+            (then (ret (call err_prefix_mid_suffix "failed to parse '" manifest_path "'"))))
+          (let mns_s0 (load mbuf 2))
+          (let mns_e0 (load mbuf 3))
+          (let_mut mns_s 0)
+          (let_mut mns_n 0)
+          (if (and (ge mns_s0 0) (le mns_s0 mns_e0) (le mns_e0 (len mraw)))
+            (then
+              (set mns_s mns_s0)
+              (set mns_n (sub mns_e0 mns_s0))))
+          (if (not (call std/core/cursor::slices_eq mraw mns_s mns_n cur_name 0 (len cur_name)))
+            (then
+              (let mns (call copy_slice mraw mns_s mns_n))
+              (let sb (call std/alloc/str_buf::str_buf_new 160))
+              (do (call sb_u8 sb 1))
+              (do (call sb_bytes sb "plate manifest '"))
+              (do (call sb_bytes sb manifest_path))
+              (do (call sb_bytes sb "' declares '# "))
+              (do (call sb_bytes sb mns))
+              (do (call sb_bytes sb "' but lives at '"))
+              (do (call sb_bytes sb cur_name))
+              (do (call sb_bytes sb "'"))
+              (ret (call std/alloc/str_buf::str_buf_finish sb))))
+          (set cap_flags (load mbuf 4))
+          (if (eq is_top 1)
+            (then
+              (let_mut k 0)
+              (while
+                (inv (and (ge k 0) (le k 16)))
+                (decreases (sub 16 k))
+                (lt k 16)
+                (store top_hdr k (load mbuf k))
+                (set k (add k 1)))))
+
+          ; Scan `REC_INCLUDE` and `REC_ENTRYPOINT`
+          (let mlen (len mbuf))
+          (let max_rc (div (sub mlen SPEC_HDR) REC_STRIDE))
+          (let rc0 (load mbuf 8))
+          (let rc1 (select (lt rc0 0) 0 rc0))
+          (let rc (select (gt rc1 max_rc) max_rc rc1))
+          (let_mut ri 0)
+          (while
+            (inv (and (ge ri 0) (le ri rc) (ge inc_cnt 0) (le inc_cnt MAX_INCLUDES)
+                      (ge (get local_inc_sb count) 0) (le (get local_inc_sb count) (len (get local_inc_sb data)))
+                      (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+            (decreases (sub rc ri))
+            (lt ri rc)
+            (let rb (add SPEC_HDR (mul ri REC_STRIDE)))
+            (if (gt (add rb REC_STRIDE) mlen) (then (break)))
+            (let rk (load mbuf rb))
+            (if (eq rk REC_INCLUDE)
+              (then
+                (let is_ (load mbuf (add rb 1)))
+                (let ie_ (load mbuf (add rb 2)))
+                (if (and (ge is_ 0) (le is_ ie_) (le ie_ (len mraw)) (lt inc_cnt MAX_INCLUDES))
+                  (then
+                    (let sub_b (call copy_slice mraw is_ (sub ie_ is_)))
+                    (if (or (gt (len sub_b) 256) (not (call is_valid_namespace sub_b)))
+                      (then (ret (call err_prefix_mid_suffix "invalid included sub-plate namespace '" sub_b "'"))))
+                    ; Deduplicate
+                    (let lsnap (call std/alloc/str_buf::str_buf_finish local_inc_sb))
+                    (let_mut dup 0)
+                    (let_mut di 0)
+                    (while
+                      (inv (and (ge di 0) (le di inc_cnt)))
+                      (decreases (sub inc_cnt di))
+                      (lt di inc_cnt)
+                      (if (call std/core/cursor::slices_eq sub_b 0 (len sub_b) lsnap (load local_inc_spans (mul di 2)) (load local_inc_spans (add (mul di 2) 1)))
+                        (then
+                          (set dup 1)
+                          (break)))
+                      (set di (add di 1)))
+                    (if (eq dup 0)
+                      (then
+                        (let ls (get local_inc_sb count))
+                        (do (call sb_bytes local_inc_sb sub_b))
+                        (store local_inc_spans (mul inc_cnt 2) ls)
+                        (store local_inc_spans (add (mul inc_cnt 2) 1) (len sub_b))
+                        (if (eq is_top 1)
+                          (then
+                            (let ts (get text_sb count))
+                            (do (call sb_bytes text_sb sub_b))
+                            (store top_inc_spans (mul inc_cnt 2) ts)
+                            (store top_inc_spans (add (mul inc_cnt 2) 1) (len sub_b))))
+                        (set inc_cnt (add inc_cnt 1)))))))
+              (elif (and (eq rk REC_ENTRYPOINT) (eq is_top 1))
+                (let ems (load mbuf (add rb 1)))
+                (let eme (load mbuf (add rb 2)))
+                (let efs (load mbuf (add rb 3)))
+                (let efe (load mbuf (add rb 4)))
+                (if (and (ge ems 0) (le ems eme) (le eme (len mraw)) (ge efs 0) (le efs efe) (le efe (len mraw)))
+                  (then
+                    (let tms (get text_sb count))
+                    (do (call sb_slice text_sb mraw ems (sub eme ems)))
+                    (let tmn (sub (get text_sb count) tms))
+                    (let tfs (get text_sb count))
+                    (do (call sb_slice text_sb mraw efs (sub efe efs)))
+                    (let tfn (sub (get text_sb count) tfs))
+                    (store top_meta 3 1)
+                    (store top_meta 4 tms)
+                    (store top_meta 5 tmn)
+                    (store top_meta 6 tfs)
+                    (store top_meta 7 tfn)))))
+            (set ri (add ri 1)))))
+
+      (if (eq is_top 1)
+        (then
+          (store top_meta 0 has_manifest)
+          (store top_meta 1 is_root)
+          (store top_meta 2 inc_cnt)))
+
+      ; 1. Recursively include bundled sub-plates
+      (let start_mem0 (load mem_cnt_buf 0))
+      (let start_mem (select (and (ge start_mem0 0) (le start_mem0 MAX_MEMBERS)) start_mem0 0))
+      (let inc_buf (call std/alloc/str_buf::str_buf_finish local_inc_sb))
+      (let_mut ii 0)
+      (while
+        (inv (and (ge ii 0) (le ii inc_cnt)
+                  (ge (get visit_sb count) 0) (le (get visit_sb count) (len (get visit_sb data)))
+                  (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+        (decreases (sub inc_cnt ii))
+        (lt ii inc_cnt)
+        (let sub_name (call copy_slice inc_buf (load local_inc_spans (mul ii 2)) (load local_inc_spans (add (mul ii 2) 1))))
+        (let rerr (call load_plate_rec sub_name 0 (add depth 1) visit_spans visit_sb mem_meta mem_cnt_buf text_sb top_hdr top_inc_spans top_meta))
+        (if (gt (len rerr) 0) (then (ret rerr)))
+        (set ii (add ii 1)))
+
+      ; 2. Load direct `.trn.md` modules inside `plate_dir`
+      (let llen (len listing))
+      (let recursive (eq inc_cnt 0))
+      (let dir_len (len plate_dir))
+      (let_mut pos 0)
+      (while
+        (inv (and (ge pos 0) (le pos llen)
+                  (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+        (decreases (sub llen pos))
+        (lt pos llen)
+        (let_mut e pos)
+        (while
+          (inv (and (ge e pos) (le e llen)))
+          (decreases (sub llen e))
+          (lt e llen)
+          (if (eq (load_u8 listing e) 10) (then (break)))
+          (set e (add e 1)))
+        (if (and (gt e pos)
+                 (not (call is_hidden_trn_path listing pos e))
+                 (call ends_with_trn_md listing pos e)
+                 (not (call is_plate_path listing pos e))
+                 (or recursive (call is_direct_child listing pos e dir_len)))
+          (then
+            (let sp (call copy_slice listing pos (sub e pos)))
+            (let merr (call load_one_member sp mem_meta mem_cnt_buf text_sb))
+            (if (gt (len merr) 0) (then (ret merr)))))
+        (if (lt e llen)
+          (then (set pos (add e 1)))
+          (else (set pos llen))))
+
+      ; Enforce this plate's capability ceiling on all newly loaded members
+      (let end_mem0 (load mem_cnt_buf 0))
+      (let end_mem (select (and (ge end_mem0 start_mem) (le end_mem0 MAX_MEMBERS)) end_mem0 start_mem))
+      (let tsnap (call std/alloc/str_buf::str_buf_finish text_sb))
+      (let cerr (call enforce_ceiling_range cur_name cap_flags mem_meta start_mem end_mem tsnap))
+      (if (gt (len cerr) 0) (then (ret cerr)))
+      (ret (alloc_bytes 0))))
+
+  ; Lexicographical slice comparison (`-1`, `0`, `1`).
+  (fn cmp_slices
+    (params (ref a bytes) (val a_s i64) (val a_n i64) (ref b bytes) (val b_s i64) (val b_n i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt a_s 0) (lt a_n 0) (gt a_s (len a)) (gt a_n (sub (len a) a_s))) (then (ret 0)))
+      (if (or (lt b_s 0) (lt b_n 0) (gt b_s (len b)) (gt b_n (sub (len b) b_s))) (then (ret 0)))
+      (let lim (select (lt a_n b_n) a_n b_n))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i lim)))
+        (decreases (sub lim i))
+        (lt i lim)
+        (let ca (load_u8 a (add a_s i)))
+        (let cb (load_u8 b (add b_s i)))
+        (if (lt ca cb) (then (ret -1)))
+        (if (gt ca cb) (then (ret 1)))
+        (set i (add i 1)))
+      (if (lt a_n b_n) (then (ret -1)))
+      (if (gt a_n b_n) (then (ret 1)))
+      (ret 0)))
+
+  (fn sort_members
+    (params (mut order buf) (val count i64) (ref mem_meta buf) (ref text bytes))
+    (eff)
+    (req (and (ge count 0) (le count MAX_MEMBERS) (le count (len order)) (le (mul count MEM_STRIDE) (len mem_meta))))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i count)))
+        (decreases (sub count i))
+        (lt i count)
+        (store order i i)
+        (set i (add i 1)))
+      (let_mut k 1)
+      (while
+        (inv (and (ge k 1) (le k (add count 1))))
+        (decreases (sub count k))
+        (lt k count)
+        (let cur (load order k))
+        (let_mut j k)
+        (while
+          (inv (and (ge j 0) (le j k)))
+          (decreases j)
+          (gt j 0)
+          (let prev (load order (sub j 1)))
+          (if (or (lt prev 0) (ge prev count) (lt cur 0) (ge cur count)) (then (break)))
+          (let pb (mul prev MEM_STRIDE))
+          (let cb (mul cur MEM_STRIDE))
+          (if (le (call cmp_slices text (load mem_meta pb) (load mem_meta (add pb 1)) text (load mem_meta cb) (load mem_meta (add cb 1))) 0)
+            (then (break)))
+          (store order j prev)
+          (set j (sub j 1)))
+        (store order j cur)
+        (set k (add k 1)))
+      (ret unit)))
+
+  ; Checks if `fn_name` appears in NUL-delimited `text[exp_s..exp_s+exp_n]`.
+  (fn exports_contain
+    (params (ref text bytes) (val exp_s i64) (val exp_n i64) (ref fn_name bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (lt exp_s 0) (le exp_n 0) (gt exp_s (len text)) (gt exp_n (sub (len text) exp_s)))
+        (then (ret false)))
+      (let exp_e (add exp_s exp_n))
+      (let_mut cur exp_s)
+      (while
+        (inv (and (ge cur exp_s) (le cur exp_e)))
+        (decreases (sub exp_e cur))
+        (lt cur exp_e)
+        (let_mut end cur)
+        (while
+          (inv (and (ge end cur) (le end exp_e)))
+          (decreases (sub exp_e end))
+          (lt end exp_e)
+          (if (eq (load_u8 text end) 0) (then (break)))
+          (set end (add end 1)))
+        (if (call std/core/cursor::slices_eq text cur (sub end cur) fn_name 0 (len fn_name))
+          (then (ret true)))
+        (if (lt end exp_e)
+          (then (set cur (add end 1)))
+          (else (set cur exp_e))))
+      (ret false)))
+
+  ; Resolves a Plate inside the capability-confined filesystem root.
+  (fn resolve_plate
+    (params (ref plate_name bytes))
+    (eff alloc fs)
+    (req (le (len plate_name) 256))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (if (not (call is_valid_namespace plate_name))
+        (then (ret (call err_prefix_mid_suffix "invalid plate namespace '" plate_name "'"))))
+
+      (let visit_spans (alloc (mul MAX_DEPTH 2)))
+      (let visit_sb (call std/alloc/str_buf::str_buf_new 256))
+      (let mem_meta (alloc (mul MAX_MEMBERS MEM_STRIDE)))
+      (let mem_cnt_buf (alloc 1))
+      (store mem_cnt_buf 0 0)
+      (let text_sb (call std/alloc/str_buf::str_buf_new 8192))
+      (let top_hdr (alloc 16))
+      (let_mut hi 0)
+      (while
+        (inv (and (ge hi 0) (le hi 16)))
+        (decreases (sub 16 hi))
+        (lt hi 16)
+        (store top_hdr hi 0)
+        (set hi (add hi 1)))
+      (store top_hdr 5 -1)
+      (store top_hdr 6 -1)
+      (store top_hdr 7 -1)
+      (let top_inc_spans (alloc (mul MAX_INCLUDES 2)))
+      (let top_meta (alloc 8))
+      (let_mut ti 0)
+      (while
+        (inv (and (ge ti 0) (le ti 8)))
+        (decreases (sub 8 ti))
+        (lt ti 8)
+        (store top_meta ti 0)
+        (set ti (add ti 1)))
+
+      (let lerr (call load_plate_rec plate_name 1 0 visit_spans visit_sb mem_meta mem_cnt_buf text_sb top_hdr top_inc_spans top_meta))
+      (if (gt (len lerr) 0) (then (ret lerr)))
+
+      (let raw_cnt (load mem_cnt_buf 0))
+      (let mem_count (select (and (ge raw_cnt 0) (le raw_cnt MAX_MEMBERS)) raw_cnt 0))
+      (if (eq mem_count 0)
+        (then (ret (call err_prefix_mid_suffix "plate '" plate_name "' contains no verified modules or sub-plates"))))
+
+      (let text (call std/alloc/str_buf::str_buf_finish text_sb))
+      (let order (alloc MAX_MEMBERS))
+      (do (call sort_members order mem_count mem_meta text))
+
+      ; Resolve executable entrypoint (explicit `## Entrypoint` or convention `<dir>/main.trn.md::main`)
+      (let is_root (load top_meta 1))
+      (let_mut has_ep 0)
+      (let_mut ep_mod_s 0)
+      (let_mut ep_mod_n 0)
+      (let_mut ep_fn_b "main")
+      (if (eq (load top_meta 3) 1)
+        (then
+          (let ems (load top_meta 4))
+          (let emn (load top_meta 5))
+          (let efs (load top_meta 6))
+          (let efn (load top_meta 7))
+          (let ep_mod_raw (call copy_slice text ems emn))
+          (let ep_fn_raw (select (gt efn 0) (call copy_slice text efs efn) "main"))
+          (let qual_mod (call join2 plate_name ep_mod_raw))
+          (let_mut found_idx -1)
+          (let_mut ei 0)
+          (while
+            (inv (and (ge ei 0) (le ei mem_count) (ge found_idx -1) (lt found_idx mem_count)))
+            (decreases (sub mem_count ei))
+            (lt ei mem_count)
+            (let mb (mul ei MEM_STRIDE))
+            (let mns (load mem_meta mb))
+            (let mnn (load mem_meta (add mb 1)))
+            (if (or (call std/core/cursor::slices_eq text mns mnn ep_mod_raw 0 (len ep_mod_raw))
+                    (call std/core/cursor::slices_eq text mns mnn qual_mod 0 (len qual_mod)))
+              (then
+                (set found_idx ei)
+                (break)))
+            (set ei (add ei 1)))
+          (if (lt found_idx 0)
+            (then
+              (let sb (call std/alloc/str_buf::str_buf_new 160))
+              (do (call sb_u8 sb 1))
+              (do (call sb_bytes sb "plate '"))
+              (do (call sb_bytes sb plate_name))
+              (do (call sb_bytes sb "' entrypoint module '"))
+              (do (call sb_bytes sb ep_mod_raw))
+              (do (call sb_bytes sb "' not found among plate members"))
+              (let er1 (call std/alloc/str_buf::str_buf_finish sb))
+              (if (lt (len er1) 1) (then (ret (alloc_bytes 1))))
+              (ret er1)))
+          (let fmb (mul found_idx MEM_STRIDE))
+          (if (not (call exports_contain text (load mem_meta (add fmb 16)) (load mem_meta (add fmb 17)) ep_fn_raw))
+            (then
+              (let sb (call std/alloc/str_buf::str_buf_new 160))
+              (do (call sb_u8 sb 1))
+              (do (call sb_bytes sb "plate '"))
+              (do (call sb_bytes sb plate_name))
+              (do (call sb_bytes sb "' entrypoint '"))
+              (do (call sb_bytes sb ep_fn_raw))
+              (do (call sb_bytes sb "' is not exported by '"))
+              (do (call sb_slice sb text (load mem_meta (add fmb 2)) (load mem_meta (add fmb 3))))
+              (do (call sb_bytes sb "'"))
+              (let er2 (call std/alloc/str_buf::str_buf_finish sb))
+              (if (lt (len er2) 1) (then (ret (alloc_bytes 1))))
+              (ret er2)))
+          (set has_ep 1)
+          (set ep_mod_s (load mem_meta fmb))
+          (set ep_mod_n (load mem_meta (add fmb 1)))
+          (set ep_fn_b ep_fn_raw))
+        (else
+          (let main_rel (select (eq is_root 1) "main.trn.md" (call join2 plate_name "main.trn.md")))
+          (let_mut ei 0)
+          (while
+            (inv (and (ge ei 0) (le ei mem_count)))
+            (decreases (sub mem_count ei))
+            (lt ei mem_count)
+            (let mb (mul ei MEM_STRIDE))
+            (if (and (call std/core/cursor::slices_eq text (load mem_meta (add mb 2)) (load mem_meta (add mb 3)) main_rel 0 (len main_rel))
+                     (call exports_contain text (load mem_meta (add mb 16)) (load mem_meta (add mb 17)) "main"))
+              (then
+                (set has_ep 1)
+                (set ep_mod_s (load mem_meta mb))
+                (set ep_mod_n (load mem_meta (add mb 1)))
+                (break)))
+            (set ei (add ei 1)))))
+
+      ; Compute exact `terrane-plate-v1` BLAKE3 Merkle hash over sorted members
+      (let mh_sb (call std/alloc/str_buf::str_buf_new 2048))
+      (do (call sb_bytes mh_sb "terrane-plate-v1\n"))
+      (do (call sb_bytes mh_sb plate_name))
+      (do (call sb_u8 mh_sb 10))
+      (let_mut ki 0)
+      (while
+        (inv (and (ge ki 0) (le ki mem_count) (ge (get mh_sb count) 0) (le (get mh_sb count) (len (get mh_sb data)))))
+        (decreases (sub mem_count ki))
+        (lt ki mem_count)
+        (let midx (load order ki))
+        (if (and (ge midx 0) (lt midx mem_count))
+          (then
+            (let mb (mul midx MEM_STRIDE))
+            (do (call sb_slice mh_sb text (load mem_meta mb) (load mem_meta (add mb 1))))
+            (do (call sb_u8 mh_sb 58))
+            (do (call sb_slice mh_sb text (load mem_meta (add mb 6)) (load mem_meta (add mb 7))))
+            (do (call sb_u8 mh_sb 58))
+            (do (call sb_slice mh_sb text (load mem_meta (add mb 8)) (load mem_meta (add mb 9))))
+            (do (call sb_u8 mh_sb 10))))
+        (set ki (add ki 1)))
+      (let merkle_in (call std/alloc/str_buf::str_buf_finish mh_sb))
+      (let merkle_hash (call std/alloc/blake3::blake3_hex merkle_in))
+
+      ; Serialize compact TLV output `[0, ...]`
+      (let out (call std/alloc/str_buf::str_buf_new 4096))
+      (do (call sb_u8 out 0))
+      (do (call sb_u32_str out plate_name))
+      (do (call sb_u8 out is_root))
+      (do (call sb_u8 out (load top_meta 0)))
+      (do (call sb_i64_le out (load top_hdr 4)))
+      (do (call sb_i64_le out (load top_hdr 5)))
+      (do (call sb_i64_le out (load top_hdr 6)))
+      (do (call sb_i64_le out (load top_hdr 7)))
+      (do (call sb_u32_str out merkle_hash))
+      (do (call sb_u8 out has_ep))
+      (if (eq has_ep 1)
+        (then
+          (do (call sb_u32_slice out text ep_mod_s ep_mod_n))
+          (do (call sb_u32_str out ep_fn_b))))
+      (let inc_cnt0 (load top_meta 2))
+      (let inc_cnt (select (and (ge inc_cnt0 0) (le inc_cnt0 MAX_INCLUDES)) inc_cnt0 0))
+      (do (call sb_u32 out inc_cnt))
+      (let_mut ii 0)
+      (while
+        (inv (and (ge ii 0) (le ii inc_cnt) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub inc_cnt ii))
+        (lt ii inc_cnt)
+        (do (call sb_u32_slice out text (load top_inc_spans (mul ii 2)) (load top_inc_spans (add (mul ii 2) 1))))
+        (set ii (add ii 1)))
+
+      (do (call sb_u32 out mem_count))
+      (let_mut oi 0)
+      (while
+        (inv (and (ge oi 0) (le oi mem_count) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub mem_count oi))
+        (lt oi mem_count)
+        (let midx (load order oi))
+        (if (and (ge midx 0) (lt midx mem_count))
+          (then
+            (let mb (mul midx MEM_STRIDE))
+            (do (call sb_u32_slice out text (load mem_meta mb) (load mem_meta (add mb 1))))
+            (do (call sb_u32_slice out text (load mem_meta (add mb 2)) (load mem_meta (add mb 3))))
+            (do (call sb_u32_slice out text (load mem_meta (add mb 4)) (load mem_meta (add mb 5))))
+            (do (call sb_u32_slice out text (load mem_meta (add mb 6)) (load mem_meta (add mb 7))))
+            (do (call sb_u32_slice out text (load mem_meta (add mb 8)) (load mem_meta (add mb 9))))
+            (do (call sb_u32 out (load mem_meta (add mb 10))))
+            (do (call sb_i64_le out (load mem_meta (add mb 12))))
+            (do (call sb_i64_le out (load mem_meta (add mb 13))))
+            (do (call sb_i64_le out (load mem_meta (add mb 14))))
+            (do (call sb_i64_le out (load mem_meta (add mb 15))))))
+        (set oi (add oi 1)))
+
+      (let res (call std/alloc/str_buf::str_buf_finish out))
+      (if (lt (len res) 1) (then (ret (alloc_bytes 1))))
+      (ret res)))
+)

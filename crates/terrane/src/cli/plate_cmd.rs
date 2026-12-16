@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use terrane::ir::Module;
 use terrane::smt::Z3Config;
 use terrane::spec::{
-    VerifyConfig, build_executable_plate, default_build_output_path, load_plate, parse_spec,
+    VerifyConfig, build_executable_plate, default_build_output_path, inspect_plate, parse_spec,
     resolve_and_link, resolve_plate_target, run_executable_plate_with_config, verify_directory,
 };
 use terrane::wasm::{
@@ -39,22 +39,22 @@ pub(crate) fn cmd_plate(action: PlateAction) -> Result<()> {
             plates_dir,
             json,
         } => {
-            let plate = load_plate(&name, &plates_dir).map_err(anyhow::Error::msg)?;
-            let summary = plate.summary();
+            let plan = inspect_plate(&name, &plates_dir).map_err(anyhow::Error::msg)?;
+            let summary = plan.summary();
             if json {
                 println!("{}", serde_json::to_string_pretty(&summary)?);
             } else {
                 let effs = format_permissions(summary.allowed_effects.as_deref());
                 let ep = summary.entrypoint.as_deref().unwrap_or("");
                 let includes_csv = summary.includes.join(", ");
-                let members_nul = summary
+                let members_nul = plan
                     .members
                     .iter()
-                    .map(|ns| {
-                        let m = &plate.members[ns];
+                    .map(|m| {
                         format!(
-                            "{ns}  (fns={}, mod=blake3:{})",
-                            m.module.functions.len(),
+                            "{}  (fns={}, mod=blake3:{})",
+                            m.namespace,
+                            m.fn_count,
                             &m.module_hash[..12]
                         )
                     })
@@ -80,11 +80,11 @@ pub(crate) fn cmd_plate(action: PlateAction) -> Result<()> {
             json,
         } => {
             // First validate the plate manifest, includes, capability ceiling, and Merkle hash.
-            let plate = load_plate(&name, &plates_dir).map_err(anyhow::Error::msg)?;
-            let plate_dir = if plates_dir.join(&name).is_dir() {
-                plates_dir.join(&name)
-            } else {
+            let plan = inspect_plate(&name, &plates_dir).map_err(anyhow::Error::msg)?;
+            let plate_dir = if plan.is_root {
                 plates_dir.clone()
+            } else {
+                plates_dir.join(&name)
             };
             let cfg = VerifyConfig {
                 z3: Z3Config {
@@ -116,13 +116,13 @@ pub(crate) fn cmd_plate(action: PlateAction) -> Result<()> {
                 if report.passed {
                     println!(
                         "plate verify ok: '{}' ({}/{} modules passed, blake3:{})",
-                        plate.name,
+                        plan.name,
                         report.specs_checked,
                         report.specs_checked,
-                        &plate.merkle_hash[..16]
+                        &plan.merkle_hash[..16]
                     );
                 } else {
-                    eprintln!("plate verify FAILED: '{}'", plate.name);
+                    eprintln!("plate verify FAILED: '{}'", plan.name);
                 }
             }
             if !report.passed {
