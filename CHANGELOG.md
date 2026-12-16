@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Light/Dark Theme Toggle, Custom Scrollbars, `--logo <path>`, and Standardized Terrane/Plate Terminology in Docs:**
+  - Extended self-hosted `plates/compiler/doc_emit` (`1,825 / 1,825` Z3 `- Overflow: checked` proofs, `49,719 B` Wasm; `11 / 11` bit-exact `Stage 2 == Stage 3` seeds at `405,415 B`) with full dark + light CSS custom properties (`prefers-color-scheme` + `[data-theme]` synced via shared `localStorage("theme")`), early anti-flash theme init script, Lucide sun/moon `#theme-toggle` button, theme-aware Mermaid rendering, Ferrous-style thin scrollbars (`scrollbar-width: thin` + `::-webkit-scrollbar*`), and optional `TAG_LOGO = 26` brand icon + favicon support.
+  - Added `--logo <path>` to `terrane doc` across self-hosted `plates/cli/argv/router` (`278 / 278` proofs, `46` scenarios), `plates/cli/doc/generator` (`833 / 833` proofs; `cli.wasm = 309,488 B`), `crates/terrane/src/spec/docgen.rs` (`generate_api_docs_with_logo`), and `scripts/build-site.sh` (`--logo assets/icon.png`), plus themed thin scrollbars in `site/styles.css`.
+  - Standardized user-facing terminology on **Terranes** and **Plates** across generated API docs, `site/index.html`, and `docs/` wiki pages (while keeping `(module ...)` in S-expr IR and existing `modules/<slug>.html` URLs intact), and updated `site/` copy to reference [VerifiedMark](https://verifiedmark.westness.cc/) (`verifiedmark-wasm/0.1`).
+
+### Fixed
+- **`compiler/spec_parser` Reserved `result` & Duplicate Constant Validation (`VerifiedMark` Conformance):** Extended `plates/compiler/.trn/spec_parser.trn` (`1,219 / 1,219` Z3 proofs, `27,776 B` zero-import Wasm) to reject reserved `result` constants and duplicate `## Constants` names in both full parse and `lint_spec_md` (`core`/`wasm`) modes, syncing `tests/conformance/verifiedmark/invalid/{07,08,09}_*.md`.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

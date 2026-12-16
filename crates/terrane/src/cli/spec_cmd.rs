@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use terrane::ir::{GraphStore, Module};
 use terrane::smt::Z3Config;
 use terrane::spec::{
-    PLATE_FILENAME, VerifyConfig, apply_ancestor_plate_ceilings, generate_api_docs, parse_spec,
-    verify_directory, verify_module_against_spec,
+    PLATE_FILENAME, VerifyConfig, apply_ancestor_plate_ceilings, generate_api_docs_with_logo,
+    parse_spec, verify_directory, verify_module_against_spec,
 };
 use terrane::wasm::{SmtMode, export_wit_self_hosted, parse_module};
 
@@ -240,8 +240,8 @@ pub(crate) fn cmd_wit(spec_path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn cmd_doc(specs_dir: &Path, out: &Path, json: bool) -> Result<()> {
-    let report = generate_api_docs(specs_dir, out).map_err(anyhow::Error::msg)?;
+pub(crate) fn cmd_doc(specs_dir: &Path, out: &Path, logo: Option<&Path>, json: bool) -> Result<()> {
+    let report = generate_api_docs_with_logo(specs_dir, out, logo).map_err(anyhow::Error::msg)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {

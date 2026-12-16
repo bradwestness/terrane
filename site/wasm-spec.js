@@ -66,7 +66,7 @@ export function formatByteLimit(bytes) {
 }
 
 /**
- * Parses an Executable Markdown (`.trn.md`) spec or `_plate.trn.md` via `spec_parser.wasm`.
+ * Parses a VerifiedMark (`.trn.md`) spec or `_plate.trn.md` via `spec_parser.wasm`.
  * @param {WebAssembly.Module} specParserMod
  * @param {string} specMd
  */

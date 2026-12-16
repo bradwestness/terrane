@@ -28,6 +28,7 @@
   (const TAG_SIDE_MOD i64 23)
   (const TAG_POLICY i64 24)
   (const TAG_VERSION i64 25)
+  (const TAG_LOGO i64 26)
 
   ; Safe guarded StrBuf helpers
   (fn sb_lower_slice
@@ -812,7 +813,7 @@
     (params
       (ref plate_order buf) (ref plate_meta buf) (val plate_count i64)
       (ref mod_order buf) (ref mod_meta buf) (val mod_count i64)
-      (val total_fns i64) (ref text bytes) (ref version bytes))
+      (val total_fns i64) (ref text bytes) (ref version bytes) (ref logo_name bytes))
     (eff alloc)
     (req (and (ge plate_count 0) (le plate_count MAX_PLATES)
               (le plate_count (len plate_order))
@@ -831,6 +832,10 @@
         (then
           (do (call tlv_hdr sb TAG_VERSION 1))
           (do (call tlv_field_bytes sb version))))
+      (if (gt (len logo_name) 0)
+        (then
+          (do (call tlv_hdr sb TAG_LOGO 1))
+          (do (call tlv_field_bytes sb logo_name))))
 
       ; Sidebar nav entries
       (let_mut ni 0)
@@ -899,10 +904,10 @@
       (do (call tlv_hdr sb TAG_GRID_CLOSE 0))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
-  ; Builds `meta_tlv` (sidebar modules, applied policies, and optional version) for sorted module `cur_midx`.
+  ; Builds `meta_tlv` (sidebar terranes, applied policies, optional version & logo) for sorted terrane `cur_midx`.
   (fn build_module_meta_tlv
     (params
-      (val cur_midx i64) (ref mod_order buf) (ref mod_meta buf) (val mod_count i64) (ref text bytes) (ref version bytes))
+      (val cur_midx i64) (ref mod_order buf) (ref mod_meta buf) (val mod_count i64) (ref text bytes) (ref version bytes) (ref logo_name bytes))
     (eff alloc)
     (req (and (ge cur_midx 0) (lt cur_midx mod_count)
               (le mod_count MAX_MODS) (le mod_count (len mod_order))
@@ -914,6 +919,10 @@
         (then
           (do (call tlv_hdr sb TAG_VERSION 1))
           (do (call tlv_field_bytes sb version))))
+      (if (gt (len logo_name) 0)
+        (then
+          (do (call tlv_hdr sb TAG_LOGO 1))
+          (do (call tlv_field_bytes sb logo_name))))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i mod_count) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -961,9 +970,9 @@
 
   ; Walks `in_prefix`, generates complete static HTML API docs under `out_prefix`.
   (fn generate_docs
-    (params (ref in_prefix bytes) (ref out_prefix bytes) (ref version bytes))
+    (params (ref in_prefix bytes) (ref out_prefix bytes) (ref version bytes) (ref logo_name bytes))
     (eff alloc fs)
-    (req (and (le (len in_prefix) 256) (le (len out_prefix) 256) (le (len version) 64)))
+    (req (and (le (len in_prefix) 256) (le (len out_prefix) 256) (le (len version) 64) (le (len logo_name) 64)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -1060,7 +1069,7 @@
         (then (ret (call make_err "failed to write style.css"))))
 
       ; 6. Emit `index.html`
-      (let index_tlv (call build_index_tlv plate_order plate_meta plate_count mod_order mod_meta mod_count total_fns text version))
+      (let index_tlv (call build_index_tlv plate_order plate_meta plate_count mod_order mod_meta mod_count total_fns text version logo_name))
       (let index_html (call compiler/doc_emit::render_index_html index_tlv))
       (let idx_path (call join_out_path out_prefix "index.html"))
       (if (not (call std/fs/file::write_bytes idx_path index_html))
@@ -1087,7 +1096,7 @@
             (store sbuf 5 (load mod_eff (add eb 1)))
             (store sbuf 6 (load mod_eff (add eb 2)))
             (store sbuf 7 (load mod_eff (add eb 3)))
-            (let meta_tlv (call build_module_meta_tlv midx mod_order mod_meta mod_count text version))
+            (let meta_tlv (call build_module_meta_tlv midx mod_order mod_meta mod_count text version logo_name))
             (let html (call compiler/doc_emit::render_module_from_spec raw sbuf meta_tlv))
             (let out_p (call join_mod_html_path out_prefix text (load mod_meta (add mb 4)) (load mod_meta (add mb 5))))
             (if (not (call std/fs/file::write_bytes out_p html))

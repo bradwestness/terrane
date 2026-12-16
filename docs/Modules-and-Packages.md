@@ -1,4 +1,4 @@
-# Modules & Plates Architecture
+# Terranes & Plates Architecture
 
 Terrane avoids traditional package-manager failure modes (`node_modules` bloat, mutable semver diamond conflicts, arbitrary `build.rs` supply-chain execution, and capability laundering) by combining **Plates** (capability-bounded package & meta-package bundles), its **BLAKE3 content-addressed graph**, **`.trn.md` capability contracts**, and the **WebAssembly Component Model**.
 
@@ -33,7 +33,7 @@ my-service/
 
 *(A single-Plate repository doesn't even need a `plates/` wrapper: place `_plate.trn.md`, `ledger.trn.md`, and `.trn/ledger.trn` directly at the repo root and `terrane verify` / `terrane doc` auto-detect it.)*
 
-- **Hierarchical namespaces (`a/b/c`):** Modules and specs declare slash-separated namespaces (`(module compiler/sexpr_lexer ...)`, `# compiler/sexpr_lexer`), and cross-namespace calls use `::` (`(call std/alloc/vec::vec_new ...)`).
+- **Hierarchical namespaces (`a/b/c`):** Terranes and specs declare slash-separated namespaces (`(module compiler/sexpr_lexer ...)` in S-expr IR, `# compiler/sexpr_lexer` in `.trn.md`), and cross-namespace calls use `::` (`(call std/alloc/vec::vec_new ...)`).
 - **Direct WIT mapping:** `terrane wit` maps `compiler/sexpr_lexer` cleanly to `package compiler:sexpr-lexer@0.1.0; world sexpr-lexer { ... }` (while single-segment names default to `package terrane:<name>@0.1.0;`).
 - **Monotonic directory policies (`_plate.trn.md`):** Drop an optional `_plate.trn.md` into any `plates/` directory to enforce capability and budget ceilings across the entire subtree:
 

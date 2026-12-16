@@ -345,7 +345,7 @@ function renderMermaidBlock(codeLines) {
 }
 
 /**
- * Renders a Terrane `.trn.md` Executable Markdown document into clean, sanitized HTML.
+ * Renders a Terrane `.trn.md` VerifiedMark document into clean, sanitized HTML.
  * @param {string} markdown
  * @returns {string}
  */

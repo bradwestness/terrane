@@ -6,14 +6,14 @@ Renders Rustdoc-style static HTML/CSS API documentation (`terrane doc`) and Open
 - `std` (allow: `pure`)
 
 ## Limits
-- Wasm size: <= 48 KB
+- Wasm size: <= 56 KB
 - Overflow: checked
 
 ## Behavior
 
 ### `emit_doc_css() -> bytes`
 
-Returns the complete CSS stylesheet (`style.css`) used by `terrane doc` pages.
+Returns the complete CSS stylesheet (`style.css`) used by `terrane doc` pages, including light/dark theme variables (`prefers-color-scheme` + `[data-theme]`) and custom themed thin scrollbars.
 
 - Returns `len(result) > 0`
 
@@ -36,13 +36,13 @@ HTML-escapes `&`, `<`, `>`, `"`, and `'` into entity references while preserving
 
 ### `render_index_html(tlv: bytes) -> bytes`
 
-Renders the searchable `index.html` landing page (sidebar with project-site link, Lucide SVG icons, Plate cards, Module cards, filter script, and versioned footer) from a TLV-encoded index stream (supporting optional `TAG_VERSION = 25`).
+Renders the searchable `index.html` landing page (sidebar with optional logo, light/dark theme toggle, project-site link, Lucide SVG icons, Plate cards, Terrane cards, filter script, and versioned footer) from a TLV-encoded index stream (supporting optional `TAG_VERSION = 25` and `TAG_LOGO = 26`).
 
 - Returns `len(result) > 0`
 
 ### `render_module_from_spec(spec_src: bytes, spec_buf: buf, meta_tlv: bytes) -> bytes`
 
-Renders a module documentation page (`modules/<slug>.html`) directly from raw `.trn.md` source bytes, `spec_parser.wasm`'s flat 6-word record buffer (with effective policy-composed header words `4..8`), and a compact sidebar/policy/version metadata TLV stream (supporting optional `TAG_VERSION = 25`).
+Renders a Terrane documentation page (`modules/<slug>.html`) directly from raw `.trn.md` source bytes, `spec_parser.wasm`'s flat 6-word record buffer (with effective policy-composed header words `4..8`), and a compact sidebar/policy/version/logo metadata TLV stream (supporting optional `TAG_VERSION = 25` and `TAG_LOGO = 26`).
 
 - Returns `len(result) > 0`
 

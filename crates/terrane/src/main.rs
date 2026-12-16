@@ -142,8 +142,14 @@ fn dispatch_workspace_command(command: Command) -> Result<()> {
         Command::Doc {
             plates_dir,
             out,
+            logo,
             json,
-        } => cmd_doc(&plates_dir.unwrap_or_else(default_plates_root), &out, json),
+        } => cmd_doc(
+            &plates_dir.unwrap_or_else(default_plates_root),
+            &out,
+            logo.as_deref(),
+            json,
+        ),
         Command::Lex { file, json } => cmd_lex(&file, json),
         Command::Parse { file, json } => cmd_parse(&file, json),
         Command::Plate { action } => cmd_plate(action),

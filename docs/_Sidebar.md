@@ -5,7 +5,7 @@
 - [[Human Spec Format (.trn.md)|Spec-Format]]
 - [[Terrane VerifiedMark Profile|Spec-Format-Specification]]
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]]
-- [[Modules & Plates|Modules-and-Packages]]
+- [[Terranes & Plates|Modules-and-Packages]]
 - [[Standard Library & Async|Standard-Library-and-Async]]
 - [[Verification & Wasm AOT|Verification-and-Wasm]]
 - [[Language IR & Graph|Language-IR]]

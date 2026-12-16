@@ -35,6 +35,9 @@
   --slate: #38536a;
   --slate-soft: rgba(56, 83, 106, 0.10);
 
+  --scroll-thumb: #c8bea9;
+  --scroll-thumb-hover: #9e9079;
+
   --font-serif: "Newsreader", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -73,12 +76,38 @@
 
   --slate: #7fa6c4;
   --slate-soft: rgba(127, 166, 196, 0.14);
+
+  --scroll-thumb: #453d32;
+  --scroll-thumb-hover: #615545;
 }
 
 *,
 *::before,
 *::after {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  background-clip: content-box;
 }
 
 [hidden] {
@@ -1284,7 +1313,7 @@ pre code {
   color: var(--crimson);
 }
 
-/* Rendered Executable Markdown Pane */
+/* Rendered VerifiedMark Spec Pane */
 .md-spec-body {
   padding: 1rem 1.05rem;
   background: var(--paper-elevated);

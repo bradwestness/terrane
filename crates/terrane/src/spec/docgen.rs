@@ -30,8 +30,40 @@ pub struct DocGenReport {
 /// Returns an error if `specs_dir` cannot be read, any spec/policy/plate fails to parse,
 /// a module slug collides, or output files cannot be written to `out_dir`.
 pub fn generate_api_docs(specs_dir: &Path, out_dir: &Path) -> Result<DocGenReport, String> {
+    generate_api_docs_with_logo(specs_dir, out_dir, None)
+}
+
+/// Walks `specs_dir` recursively and generates a static HTML API documentation site
+/// in `out_dir` with an optional brand logo copied to `<out_dir>/logo.<ext>`.
+///
+/// # Errors
+/// Returns an error if `specs_dir` or `logo_path` cannot be read, any spec/policy/plate
+/// fails to parse, a module slug collides, or output files cannot be written to `out_dir`.
+pub fn generate_api_docs_with_logo(
+    specs_dir: &Path,
+    out_dir: &Path,
+    logo_path: Option<&Path>,
+) -> Result<DocGenReport, String> {
     let mut fs_files = BTreeMap::new();
     mount_spec_files(specs_dir, specs_dir, &mut fs_files)?;
+
+    let logo_asset = match logo_path {
+        Some(path) => {
+            let bytes = fs::read(path)
+                .map_err(|e| format!("failed to read logo '{}': {e}", path.display()))?;
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .filter(|e| {
+                    !e.is_empty() && e.len() <= 10 && e.bytes().all(|b| b.is_ascii_alphanumeric())
+                })
+                .unwrap_or_else(|| "png".to_owned());
+            Some((format!("logo.{ext}"), bytes))
+        }
+        None => None,
+    };
+    let logo_name = logo_asset.as_ref().map_or("", |(name, _)| name.as_str());
 
     let cfg = RunConfig {
         fuel_limit: 500_000_000,
@@ -42,7 +74,7 @@ pub fn generate_api_docs(specs_dir: &Path, out_dir: &Path) -> Result<DocGenRepor
     let run = run_wasm_with_bytes_slices(
         BOOTSTRAP_CLI_WASM,
         "generate_docs",
-        &[b"in", b"out", version],
+        &[b"in", b"out", version, logo_name.as_bytes()],
         &[],
         OutputKind::Bytes,
         &cfg,
@@ -75,6 +107,11 @@ pub fn generate_api_docs(specs_dir: &Path, out_dir: &Path) -> Result<DocGenRepor
             out_dir.join("modules").display()
         )
     })?;
+    if let Some((name, bytes)) = logo_asset {
+        let dest = out_dir.join(&name);
+        fs::write(&dest, bytes)
+            .map_err(|e| format!("failed to write logo '{}': {e}", dest.display()))?;
+    }
     for (vfs_path, data) in &run.fs_files {
         let Some(rel) = vfs_path.strip_prefix("out/") else {
             continue;

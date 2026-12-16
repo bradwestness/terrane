@@ -54,7 +54,7 @@ cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane --bin terrane "${CARGO
 "$BIN" emit "$ROOT/plates/examples/.trn/arena_sum.trn" -o "$OUT/wasm/arena_sum.wasm"
 "$BIN" emit "$ROOT/plates/examples/.trn/byte_scan.trn" -o "$OUT/wasm/byte_scan.wasm"
 "$BIN" emit "$ROOT/plates/examples/.trn/effect_logger.trn" -o "$OUT/wasm/effect_logger.wasm"
-"$BIN" doc "$ROOT/plates" -o "$OUT/api"
+"$BIN" doc "$ROOT/plates" -o "$OUT/api" --logo "$ROOT/assets/icon.png"
 
 # Generate spec-first live presets JSON directly from repository .trn.md specs and .trn modules
 python3 - "$ROOT" "$OUT/presets.json" <<'PY'

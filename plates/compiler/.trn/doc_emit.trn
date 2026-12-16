@@ -25,10 +25,11 @@
   (const TAG_GRID_CLOSE i64 10)
   (const TAG_MODS_OPEN i64 11)
 
-  ; Module metadata TLV tags (sidebar modules, applied policy labels, optional Terrane version)
+  ; Module metadata TLV tags (sidebar terranes, applied policy labels, optional version & logo)
   (const TAG_SIDE_MOD i64 23)
   (const TAG_POLICY i64 24)
   (const TAG_VERSION i64 25)
+  (const TAG_LOGO i64 26)
 
   ; Spec parser buffer layout & record kinds
   (const SPEC_HDR i64 16)
@@ -59,16 +60,19 @@
   (const ICON_SHIELD bytes "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/></svg>")
   (const ICON_SEARCH bytes "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg>")
   (const ICON_ARROW_LEFT bytes "<svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m12 19-7-7 7-7\"/><path d=\"M19 12H5\"/></svg>")
+  (const THEME_TOGGLE_BTN bytes "<button type=\"button\" id=\"theme-toggle\" class=\"icon-btn theme-toggle\" aria-label=\"Switch color theme\" title=\"Switch color theme\"><svg class=\"icon-sun\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41\"/></svg><svg class=\"icon-moon\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z\"/></svg></button>")
 
-  ; Static CSS chunks
-  (const CSS_PART1 bytes ":root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--fg:#e6edf3;--muted:#8b949e;--accent:#3fb950;--blue:#58a6ff;--purple:#bc8cff;--amber:#d29922;--code-bg:#0a0e14}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}\na{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}\ncode,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}\n.layout{display:grid;grid-template-columns:270px minmax(0,1fr);min-height:100vh}\n.sidebar{background:var(--panel);border-right:1px solid var(--border);padding:20px 16px;position:sticky;top:0;height:100vh;overflow-y:auto}\n.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px;color:var(--fg);margin-bottom:16px}\n.brand-badge{background:rgba(63,185,80,.15);color:var(--accent);border:1px solid rgba(63,185,80,.35);padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600}\n")
-  (const CSS_PART2 bytes ".search-box{display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 10px;margin-bottom:16px;color:var(--muted)}\n.search-box input{background:transparent;border:0;outline:0;color:var(--fg);width:100%;font-size:13px}\n.side-h{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:14px 0 6px}\n.nav-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}\n.nav-list a{display:block;padding:4px 8px;border-radius:6px;color:var(--fg);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.nav-list a:hover,.nav-list a.active{background:rgba(88,166,255,.12);color:var(--blue);text-decoration:none}\n.main{padding:32px 44px;max-width:1020px;width:100%}\nh1{font-size:28px;margin:0 0 8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}\nh2{font-size:18px;margin:28px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px}\nh3{font-size:15px;margin:0 0 8px}\n.lead{color:#c9d1d9;margin:0 0 18px}\n")
-  (const CSS_PART3 bytes ".pills{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 18px}\n.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:12px;border:1px solid var(--border);background:var(--panel);color:var(--fg)}\n.pill-pure{border-color:rgba(63,185,80,.4);color:var(--accent);background:rgba(63,185,80,.1)}\n.pill-cap{border-color:rgba(88,166,255,.4);color:var(--blue);background:rgba(88,166,255,.1)}\n.pill-limit{border-color:rgba(210,153,34,.4);color:var(--amber);background:rgba(210,153,34,.08)}\n.pill-policy{border-color:rgba(188,140,255,.4);color:var(--purple);background:rgba(188,140,255,.1)}\n.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}\n.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px}\n.card p{margin:6px 0 0;color:var(--muted);font-size:13px}\n.fn-card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px 18px;margin-bottom:16px}\n.sig{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:10px 14px;overflow-x:auto;color:#d2a8ff;margin:0 0 10px}\n")
-  (const CSS_PART4 bytes ".sig .fn-name{color:#79c0ff;font-weight:700}.sig .ty{color:#3fb950}\n.fn-doc{margin:0 0 12px;color:#c9d1d9}\n.sub-h{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 0 6px}\ntable{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 12px}\nth,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}\nth{background:rgba(255,255,255,.03);color:var(--muted);font-weight:600}\n.contract-list{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:5px}\n.contract-list li{background:var(--code-bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:13px}\n.kw-req{color:var(--amber);font-weight:600;margin-right:6px}.kw-ens{color:var(--accent);font-weight:600;margin-right:6px}\npre.mermaid{background:#0b1017;border:1px solid var(--border);border-radius:8px;padding:14px;overflow-x:auto}\n.site-link{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin:-10px 0 14px;padding:3px 2px}.site-link:hover{color:var(--blue);text-decoration:none}\n.doc-footer{margin-top:40px;padding-top:14px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}\n.doc-footer a{color:var(--muted);text-decoration:underline;text-underline-offset:2px}.doc-footer a:hover{color:var(--blue)}\n@media(max-width:860px){.layout{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--border)}.main{padding:20px}}")
+  ; Static CSS chunks (dark + light theme tokens + themed thin scrollbars)
+  (const CSS_PART1 bytes ":root,[data-theme=\"dark\"]{color-scheme:dark;--bg:#0d1117;--panel:#161b22;--border:#30363d;--fg:#e6edf3;--muted:#8b949e;--lead:#c9d1d9;--accent:#3fb950;--blue:#58a6ff;--purple:#bc8cff;--amber:#d29922;--code-bg:#0a0e14;--sig-fg:#d2a8ff;--sig-fn:#79c0ff;--mermaid-bg:#0b1017;--th-bg:rgba(255,255,255,.03);--scroll-thumb:#30363d;--scroll-thumb-hover:#484f58}\n[data-theme=\"light\"]{color-scheme:light;--bg:#ffffff;--panel:#f6f8fa;--border:#d0d7de;--fg:#1f2328;--muted:#59636e;--lead:#424a53;--accent:#1a7f37;--blue:#0969da;--purple:#8250df;--amber:#9a6700;--code-bg:#f6f8fa;--sig-fg:#6639ba;--sig-fn:#0550ae;--mermaid-bg:#f6f8fa;--th-bg:rgba(31,35,40,.04);--scroll-thumb:#c8d1da;--scroll-thumb-hover:#9aa4b0}\n@media(prefers-color-scheme:light){:root:not([data-theme]){color-scheme:light;--bg:#ffffff;--panel:#f6f8fa;--border:#d0d7de;--fg:#1f2328;--muted:#59636e;--lead:#424a53;--accent:#1a7f37;--blue:#0969da;--purple:#8250df;--amber:#9a6700;--code-bg:#f6f8fa;--sig-fg:#6639ba;--sig-fn:#0550ae;--mermaid-bg:#f6f8fa;--th-bg:rgba(31,35,40,.04);--scroll-thumb:#c8d1da;--scroll-thumb-hover:#9aa4b0}}\n*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}\n*::-webkit-scrollbar{width:8px;height:8px}\n*::-webkit-scrollbar-track{background:transparent}\n*::-webkit-scrollbar-thumb{background:var(--scroll-thumb);border-radius:999px;border:2px solid transparent;background-clip:content-box}\n*::-webkit-scrollbar-thumb:hover{background:var(--scroll-thumb-hover);background-clip:content-box}\nbody{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}\na{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}\ncode,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}\n.layout{display:grid;grid-template-columns:270px minmax(0,1fr);min-height:100vh}\n.sidebar{background:var(--panel);border-right:1px solid var(--border);padding:20px 16px;position:sticky;top:0;height:100vh;overflow-y:auto}\n.sidebar-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px}\n.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;color:var(--fg);min-width:0}\n.brand:hover{text-decoration:none;color:var(--blue)}\n.brand-logo{width:22px;height:22px;border-radius:4px;object-fit:contain;flex-shrink:0}\n.brand-badge{background:rgba(63,185,80,.15);color:var(--accent);border:1px solid rgba(63,185,80,.35);padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600}\n.icon-btn{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:30px;height:30px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--fg);cursor:pointer}\n.icon-btn:hover,.icon-btn:focus-visible{border-color:var(--blue);color:var(--blue);outline:none}\n.theme-toggle .icon-sun{display:inline}.theme-toggle .icon-moon{display:none}\n[data-theme=\"light\"] .theme-toggle .icon-sun{display:none}[data-theme=\"light\"] .theme-toggle .icon-moon{display:inline}\n@media(prefers-color-scheme:light){:root:not([data-theme]) .theme-toggle .icon-sun{display:none}:root:not([data-theme]) .theme-toggle .icon-moon{display:inline}}\n")
+  (const CSS_PART2 bytes ".search-box{display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 10px;margin-bottom:16px;color:var(--muted)}\n.search-box input{background:transparent;border:0;outline:0;color:var(--fg);width:100%;font-size:13px}\n.side-h{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:14px 0 6px}\n.nav-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}\n.nav-list a{display:block;padding:4px 8px;border-radius:6px;color:var(--fg);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.nav-list a:hover,.nav-list a.active{background:rgba(88,166,255,.12);color:var(--blue);text-decoration:none}\n.main{padding:32px 44px;max-width:1020px;width:100%}\nh1{font-size:28px;margin:0 0 8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}\nh2{font-size:18px;margin:28px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px}\nh3{font-size:15px;margin:0 0 8px}\n.lead{color:var(--lead);margin:0 0 18px}\n")
+  (const CSS_PART3 bytes ".pills{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 18px}\n.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:12px;border:1px solid var(--border);background:var(--panel);color:var(--fg)}\n.pill-pure{border-color:rgba(63,185,80,.4);color:var(--accent);background:rgba(63,185,80,.1)}\n.pill-cap{border-color:rgba(88,166,255,.4);color:var(--blue);background:rgba(88,166,255,.1)}\n.pill-limit{border-color:rgba(210,153,34,.4);color:var(--amber);background:rgba(210,153,34,.08)}\n.pill-policy{border-color:rgba(188,140,255,.4);color:var(--purple);background:rgba(188,140,255,.1)}\n.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}\n.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px}\n.card p{margin:6px 0 0;color:var(--muted);font-size:13px}\n.fn-card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px 18px;margin-bottom:16px}\n.sig{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:10px 14px;overflow-x:auto;color:var(--sig-fg);margin:0 0 10px}\n")
+  (const CSS_PART4 bytes ".sig .fn-name{color:var(--sig-fn);font-weight:700}.sig .ty{color:var(--accent)}\n.fn-doc{margin:0 0 12px;color:var(--lead)}\n.sub-h{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 0 6px}\ntable{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 12px}\nth,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}\nth{background:var(--th-bg);color:var(--muted);font-weight:600}\n.contract-list{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:5px}\n.contract-list li{background:var(--code-bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:13px}\n.kw-req{color:var(--amber);font-weight:600;margin-right:6px}.kw-ens{color:var(--accent);font-weight:600;margin-right:6px}\npre.mermaid{background:var(--mermaid-bg);border:1px solid var(--border);border-radius:8px;padding:14px;overflow-x:auto}\n.site-link{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin:-6px 0 14px;padding:3px 2px}.site-link:hover{color:var(--blue);text-decoration:none}\n.doc-footer{margin-top:40px;padding-top:14px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}\n.doc-footer a{color:var(--muted);text-decoration:underline;text-underline-offset:2px}.doc-footer a:hover{color:var(--blue)}\n@media(max-width:860px){.layout{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--border)}.main{padding:20px}}")
 
-  ; Client-side search & Mermaid loader scripts
+  ; Client-side theme init (inline in `<head>`), theme toggle, search, & Mermaid loader scripts
+  (const THEME_INIT_SCRIPT bytes "<script>(function(){try{var s=localStorage.getItem('theme');if(s==='light'||s==='dark'){document.documentElement.setAttribute('data-theme',s);}}catch(e){}})();</script>")
+  (const THEME_SCRIPT bytes "<script>(function(){const K='theme',r=document.documentElement,dm=matchMedia('(prefers-color-scheme: dark)'),b=document.getElementById('theme-toggle');const sys=()=>dm.matches?'dark':'light';const eff=()=>r.getAttribute('data-theme')||sys();const sync=()=>{const o=r.getAttribute('data-theme'),e=o||sys();if(b){const n=e==='dark'?'light':'dark';let l='Switch to '+n+' mode';if(o&&n===sys())l+=' (follow system)';b.setAttribute('aria-label',l);b.setAttribute('title',l);b.setAttribute('aria-pressed',String(Boolean(o)));}};if(b){b.addEventListener('click',()=>{const t=eff()==='dark'?'light':'dark';if(t===sys()){r.removeAttribute('data-theme');try{localStorage.removeItem(K);}catch{}}else{r.setAttribute('data-theme',t);try{localStorage.setItem(K,t);}catch{}}sync();});}dm.addEventListener('change',()=>{try{const s=localStorage.getItem(K);if(s!=='light'&&s!=='dark')r.removeAttribute('data-theme');}catch{}sync();});sync();})();</script>")
   (const SEARCH_SCRIPT bytes "<script>\nconst q=document.getElementById('q');\nif(q){\n  document.addEventListener('keydown',e=>{if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus();}});\n  q.addEventListener('input',()=>{\n    const needle=q.value.trim().toLowerCase();\n    document.querySelectorAll('[data-search]').forEach(el=>{\n      el.style.display=!needle||el.dataset.search.includes(needle)?'':'none';\n    });\n  });\n}\n</script>")
-  (const MERMAID_SCRIPT bytes "<script type=\"module\">\nif(document.querySelector('pre.mermaid')){\n  const m=await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');\n  m.default.initialize({startOnLoad:true,theme:'dark',securityLevel:'strict'});\n}\n</script>")
+  (const MERMAID_SCRIPT bytes "<script type=\"module\">\nif(document.querySelector('pre.mermaid')){\n  const t=document.documentElement.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');\n  const m=await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');\n  m.default.initialize({startOnLoad:true,theme:t==='light'?'default':'dark',securityLevel:'strict'});\n}\n</script>")
 
   ; Appends raw literal bytes `lit` into `out` at cursor `wr[0]`, latching `wr[1] = 1` on overflow.
   (fn w_lit
@@ -241,6 +245,63 @@
       (do (call w_lit out wr "</span>"))
       (ret unit)))
 
+  ; Scans a TLV stream for `want_tag` and stores its first field `[start, end]` in `out_span[0..2]`.
+  (fn find_tlv_tag
+    (params (ref tlv bytes) (val want_tag i64) (mut fbuf buf) (mut out_span buf))
+    (eff)
+    (req (and (ge (len fbuf) 8) (ge (len out_span) 2)))
+    (ret unit)
+    (body
+      (store out_span 0 0)
+      (store out_span 1 0)
+      (let n (len tlv))
+      (let_mut pos 0)
+      (while
+        (inv (and (ge pos 0) (le pos n)))
+        (decreases (sub n pos))
+        (le (add pos 2) n)
+        (let tag (load_u8 tlv pos))
+        (let argc (load_u8 tlv (add pos 1)))
+        (let next (call read_tlv_fields tlv (add pos 2) argc fbuf))
+        (if (lt next 0) (then (break)))
+        (if (and (eq tag want_tag) (ge argc 1))
+          (then
+            (store out_span 0 (load fbuf 0))
+            (store out_span 1 (load fbuf 1))))
+        (set pos next))
+      (ret unit)))
+
+  ; Emits `<link rel="icon" ...>` when `logo_s < logo_e`, prefixed by `prefix`.
+  (fn emit_favicon_if
+    (params (mut out bytes) (mut wr buf) (ref prefix bytes) (ref logo_src bytes) (val ls i64) (val le_ i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (and (ge ls 0) (lt ls le_) (le le_ (len logo_src)))
+        (then
+          (do (call w_lit out wr "<link rel=\"icon\" href=\""))
+          (do (call w_lit out wr prefix))
+          (do (call w_esc out wr logo_src ls le_))
+          (do (call w_lit out wr "\">"))))
+      (ret unit)))
+
+  ; Emits `<img class="brand-logo" ...>` if `logo_s < logo_e`, otherwise `ICON_BOOK`.
+  (fn emit_brand_icon
+    (params (mut out bytes) (mut wr buf) (ref prefix bytes) (ref logo_src bytes) (val ls i64) (val le_ i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (if (and (ge ls 0) (lt ls le_) (le le_ (len logo_src)))
+        (then
+          (do (call w_lit out wr "<img class=\"brand-logo\" src=\""))
+          (do (call w_lit out wr prefix))
+          (do (call w_esc out wr logo_src ls le_))
+          (do (call w_lit out wr "\" alt=\"\" width=\"22\" height=\"22\">")))
+        (else (do (call w_lit out wr ICON_BOOK))))
+      (ret unit)))
+
   ; Emits the standard Terrane API docs footer with optional HTML-escaped version string.
   (fn emit_doc_footer
     (params (mut out bytes) (mut wr buf) (ref ver_src bytes) (val vs i64) (val ve i64))
@@ -256,16 +317,19 @@
       (do (call w_lit out wr " (<code>terrane doc</code>)</span><span><a href=\"https://terrane.westness.cc/\">Website</a> &middot; <a href=\"https://github.com/bradwestness/terrane\">GitHub</a> &middot; <a href=\"https://github.com/bradwestness/terrane/wiki\">Wiki</a></span></footer>"))
       (ret unit)))
 
-  ; Writes the standard HTML5 `<head>` opener with literal title & stylesheet path.
+  ; Writes the standard HTML5 `<head>` opener with literal title, optional favicon, theme init, & stylesheet path.
   (fn emit_head_lit
-    (params (mut out bytes) (mut wr buf) (ref title bytes) (ref css bytes))
+    (params (mut out bytes) (mut wr buf) (ref title bytes) (ref css bytes) (ref logo_src bytes) (val ls i64) (val le_ i64))
     (eff)
     (req (ge (len wr) 2))
     (ret unit)
     (body
-      (do (call w_lit out wr "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"))
+      (do (call w_lit out wr "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"dark light\"><title>"))
       (do (call w_lit out wr title))
-      (do (call w_lit out wr "</title><link rel=\"stylesheet\" href=\""))
+      (do (call w_lit out wr "</title>"))
+      (do (call emit_favicon_if out wr "" logo_src ls le_))
+      (do (call w_lit out wr THEME_INIT_SCRIPT))
+      (do (call w_lit out wr "<link rel=\"stylesheet\" href=\""))
       (do (call w_lit out wr css))
       (do (call w_lit out wr "\"></head><body>"))
       (ret unit)))
@@ -388,7 +452,7 @@
           (let s0 (load meta 0))
           (let e0 (load meta 1))
           (if (and (ge s0 0) (and (le s0 e0) (le e0 (len tlv)))) (then (do (call w_esc out wr tlv s0 e0))))
-          (do (call w_lit out wr " modules, "))
+          (do (call w_lit out wr " Terranes, "))
           (let s1 (load meta 2))
           (let e1 (load meta 3))
           (if (and (ge s1 0) (and (le s1 e1) (le e1 (len tlv)))) (then (do (call w_esc out wr tlv s1 e1))))
@@ -412,7 +476,7 @@
         (then
           (do (call w_lit out wr "<h2>"))
           (do (call w_lit out wr ICON_BOOK))
-          (do (call w_lit out wr " Modules</h2><div class=\"grid\">"))
+          (do (call w_lit out wr " Terranes</h2><div class=\"grid\">"))
           (ret unit)))
       (if (eq tag TAG_MOD_CARD_START)
         (then
@@ -454,16 +518,22 @@
       (store wr 1 0)
       (let fbuf (alloc 8))
       (let meta (alloc 6))
+      (let logo_sp (alloc 2))
+      (do (call find_tlv_tag tlv TAG_LOGO fbuf logo_sp))
+      (let logo_s (load logo_sp 0))
+      (let logo_e (load logo_sp 1))
       (let_mut ver_s 0)
       (let_mut ver_e 0)
-      (do (call emit_head_lit out wr "Terrane API Documentation" "style.css"))
-      (do (call w_lit out wr "<div class=\"layout\"><aside class=\"sidebar\"><a class=\"brand\" href=\"index.html\">"))
-      (do (call w_lit out wr ICON_BOOK))
-      (do (call w_lit out wr " Terrane Docs <span class=\"brand-badge\">.trn.md</span></a><a class=\"site-link\" href=\"https://terrane.westness.cc/\">"))
+      (do (call emit_head_lit out wr "Terrane API Documentation" "style.css" tlv logo_s logo_e))
+      (do (call w_lit out wr "<div class=\"layout\"><aside class=\"sidebar\"><div class=\"sidebar-head\"><a class=\"brand\" href=\"index.html\">"))
+      (do (call emit_brand_icon out wr "" tlv logo_s logo_e))
+      (do (call w_lit out wr " Terrane Docs <span class=\"brand-badge\">.trn.md</span></a>"))
+      (do (call w_lit out wr THEME_TOGGLE_BTN))
+      (do (call w_lit out wr "</div><a class=\"site-link\" href=\"https://terrane.westness.cc/\">"))
       (do (call w_lit out wr ICON_ARROW_LEFT))
       (do (call w_lit out wr " terrane.westness.cc</a><label class=\"search-box\">"))
       (do (call w_lit out wr ICON_SEARCH))
-      (do (call w_lit out wr "<input id=\"q\" type=\"search\" placeholder=\"Filter modules &amp; functions (/)\"></label><div class=\"side-h\">Modules</div><ul class=\"nav-list\">"))
+      (do (call w_lit out wr "<input id=\"q\" type=\"search\" placeholder=\"Filter terranes &amp; functions (/)\"></label><div class=\"side-h\">Terranes</div><ul class=\"nav-list\">"))
       (let_mut pos 0)
       (while
         (inv (and (ge pos 0) (le pos n)))
@@ -480,6 +550,8 @@
           (then
             (set ver_s (load fbuf 0))
             (set ver_e (load fbuf 1)))
+          (elif (eq tag TAG_LOGO)
+            (set pos pos))
           (elif (le tag 5)
             (do (call handle_idx_tag_a tag out wr tlv fbuf meta)))
           (else (do (call handle_idx_tag_b tag out wr tlv fbuf meta))))
@@ -487,6 +559,7 @@
       (if (ne pos n) (then (store wr 1 1)))
       (do (call emit_doc_footer out wr tlv ver_s ver_e))
       (do (call w_lit out wr "</main></div>"))
+      (do (call w_lit out wr THEME_SCRIPT))
       (do (call w_lit out wr SEARCH_SCRIPT))
       (do (call w_lit out wr "</body></html>"))
       (let used (load wr 0))
@@ -1380,7 +1453,7 @@
         (le (add pos 2) n)
         (let tag (load_u8 meta_tlv pos))
         (let argc (load_u8 meta_tlv (add pos 1)))
-        (if (and (ne tag TAG_SIDE_MOD) (and (ne tag TAG_POLICY) (ne tag TAG_VERSION))) (then (ret -1)))
+        (if (and (ne tag TAG_SIDE_MOD) (and (ne tag TAG_POLICY) (and (ne tag TAG_VERSION) (ne tag TAG_LOGO)))) (then (ret -1)))
         (let next (call read_tlv_fields meta_tlv (add pos 2) argc fbuf))
         (if (lt next 0) (then (ret -1)))
         (if (eq tag want_tag)
@@ -1430,13 +1503,22 @@
       (store wr 1 0)
       (let fbuf (alloc 8))
       (let sp (alloc 4))
+      (let logo_sp (alloc 2))
+      (do (call find_tlv_tag meta_tlv TAG_LOGO fbuf logo_sp))
+      (let logo_s (load logo_sp 0))
+      (let logo_e (load logo_sp 1))
 
       ; Head + sidebar opener
-      (do (call w_lit out wr "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"))
+      (do (call w_lit out wr "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"dark light\"><title>"))
       (do (call w_esc_span out wr spec_src ns_s ns_e))
-      (do (call w_lit out wr " — Terrane Docs</title><link rel=\"stylesheet\" href=\"../style.css\"></head><body><div class=\"layout\"><aside class=\"sidebar\"><a class=\"brand\" href=\"../index.html\">"))
-      (do (call w_lit out wr ICON_BOOK))
-      (do (call w_lit out wr " Terrane Docs</a><a class=\"site-link\" href=\"https://terrane.westness.cc/\">"))
+      (do (call w_lit out wr " — Terrane Docs</title>"))
+      (do (call emit_favicon_if out wr "../" meta_tlv logo_s logo_e))
+      (do (call w_lit out wr THEME_INIT_SCRIPT))
+      (do (call w_lit out wr "<link rel=\"stylesheet\" href=\"../style.css\"></head><body><div class=\"layout\"><aside class=\"sidebar\"><div class=\"sidebar-head\"><a class=\"brand\" href=\"../index.html\">"))
+      (do (call emit_brand_icon out wr "../" meta_tlv logo_s logo_e))
+      (do (call w_lit out wr " Terrane Docs</a>"))
+      (do (call w_lit out wr THEME_TOGGLE_BTN))
+      (do (call w_lit out wr "</div><a class=\"site-link\" href=\"https://terrane.westness.cc/\">"))
       (do (call w_lit out wr ICON_ARROW_LEFT))
       (do (call w_lit out wr " terrane.westness.cc</a>"))
 
@@ -1462,7 +1544,7 @@
             (set i (add i 1)))
           (do (call w_lit out wr "</ul>"))))
 
-      (do (call w_lit out wr "<div class=\"side-h\">All Modules</div><ul class=\"nav-list\">"))
+      (do (call w_lit out wr "<div class=\"side-h\">All Terranes</div><ul class=\"nav-list\">"))
       (let side_ok (call scan_meta_tlv out wr meta_tlv fbuf TAG_SIDE_MOD))
       (if (lt side_ok 0) (then (ret (alloc_bytes 1))))
 
@@ -1539,6 +1621,7 @@
 
       (do (call emit_doc_footer out wr meta_tlv ver_s ver_e))
       (do (call w_lit out wr "</main></div>"))
+      (do (call w_lit out wr THEME_SCRIPT))
       (do (call w_lit out wr MERMAID_SCRIPT))
       (do (call w_lit out wr "</body></html>"))
       (let used (load wr 0))
