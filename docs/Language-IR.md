@@ -108,7 +108,7 @@ Every function declares `(eff ...)`:
 | `rng` | `(host rng.next_i64) -> i64` |
 | `alloc` | `(alloc <count>) -> buf`, `(alloc_bytes <count>) -> bytes`, `(new <Struct> ...) -> Struct`, payload `(make <Enum> <Variant> ...) -> Enum` |
 | `async` | `(scope ...)`, `(join ...)`, `(race ...)`, `(host async.sleep_ms <i64>)`, `(host async.yield)`, `(host chan.new/send/recv/close/len/is_closed ...)` |
-| `fs` | Virtualized path-confined filesystem (`fs.exists`, `fs.read`, `fs.write`, `fs.delete`) |
+| `fs` | Virtualized path-confined filesystem (`fs.exists`, `fs.read_bytes`, `fs.write_bytes`, `fs.delete`, `fs.list`) |
 | `http` | Virtualized host-allowlisted HTTP client (`http.get`, `http.post`, `http.last_status`) |
 | `db` | Virtualized prefix-confined KV/table store (`db.has`, `db.get`, `db.put`, `db.delete`) |
 | `net` | Virtualized address-confined TCP/UDP sockets (`net.connect`, `net.send`, `net.recv`, `net.close`) |

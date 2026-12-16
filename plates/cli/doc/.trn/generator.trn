@@ -1,0 +1,1142 @@
+; Self-hosted static HTML API documentation generator (`terrane doc`).
+; Composes `std/fs/file`, `std/core/cursor`, `std/alloc/str_buf`, `compiler/spec_parser`,
+; `compiler/plate_linker`, and `compiler/doc_emit` directly inside WebAssembly.
+(module cli/doc/generator
+  (const MAX_BUF i64 67108864)
+  (const MAX_PLATES i64 512)
+  (const MAX_MODS i64 1024)
+  (const PLATE_STRIDE i64 8)
+  (const MOD_STRIDE i64 16)
+  (const SPEC_HDR i64 16)
+  (const REC_STRIDE i64 6)
+  (const REC_EXPORT i64 1)
+  (const REC_INCLUDE i64 6)
+  (const REC_DOC i64 13)
+
+  ; TLV tags matching `compiler/doc_emit`
+  (const TAG_IDX_META i64 1)
+  (const TAG_NAV_MOD i64 2)
+  (const TAG_PLATE_START i64 3)
+  (const TAG_CAP_PILL i64 4)
+  (const TAG_PLATE_END i64 5)
+  (const TAG_MOD_CARD_START i64 6)
+  (const TAG_MOD_CARD_END i64 7)
+  (const TAG_IDX_BODY i64 8)
+  (const TAG_PLATES_OPEN i64 9)
+  (const TAG_GRID_CLOSE i64 10)
+  (const TAG_MODS_OPEN i64 11)
+  (const TAG_SIDE_MOD i64 23)
+  (const TAG_POLICY i64 24)
+
+  ; Safe guarded StrBuf helpers
+  (fn sb_u8
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val ch i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (lt (get sb count) MAX_BUF)
+        (then (do (call std/alloc/str_buf::str_buf_push_u8 sb ch))))
+      (ret unit)))
+
+  (fn sb_bytes
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let c (get sb count))
+      (let n (len src))
+      (if (and (le c MAX_BUF) (le n (sub MAX_BUF c)))
+        (then (do (call std/alloc/str_buf::str_buf_push_bytes sb src))))
+      (ret unit)))
+
+  (fn sb_slice
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (and (ge s 0) (gt n 0) (le s (len src)) (le n (sub (len src) s)) (le (get sb count) MAX_BUF))
+        (then (do (call std/alloc/str_buf::str_buf_push_slice sb src s n))))
+      (ret unit)))
+
+  (fn sb_u32
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (le (get sb count) (sub MAX_BUF 4))
+        (then (do (call std/alloc/str_buf::str_buf_push_u32_le sb v))))
+      (ret unit)))
+
+  (fn sb_i64
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (le (get sb count) (sub MAX_BUF 20))
+        (then (do (call std/alloc/str_buf::str_buf_push_i64 sb v))))
+      (ret unit)))
+
+  (fn sb_lower_slice
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
+        (then (ret unit)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 src (add s i)))
+        (if (and (ge ch 65) (le ch 90))
+          (then (do (call sb_u8 sb (add ch 32))))
+          (else (do (call sb_u8 sb ch))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; Converts a module namespace to a filesystem-safe HTML filename slug.
+  (fn namespace_to_slug
+    (params (ref ns bytes))
+    (eff alloc)
+    (req (le (len ns) 4096))
+    (ens (and (ge (len result) (len ns)) (le (len result) (mul (len ns) 2))))
+    (ret bytes)
+    (body
+      (let n (len ns))
+      (let out (alloc_bytes (mul n 2)))
+      (let_mut pos 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge pos i) (le pos (mul i 2))))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 ns i))
+        (if (eq ch 47)
+          (then
+            (store_u8 out pos 95)
+            (store_u8 out (add pos 1) 95)
+            (set pos (add pos 2)))
+          (elif (or (and (ge ch 48) (le ch 57))
+                    (and (ge ch 65) (le ch 90))
+                    (and (ge ch 97) (le ch 122))
+                    (eq ch 95)
+                    (eq ch 45))
+            (store_u8 out pos ch)
+            (set pos (add pos 1)))
+          (else
+            (store_u8 out pos 45)
+            (set pos (add pos 1))))
+        (set i (add i 1)))
+      (let res (alloc_bytes pos))
+      (if (gt pos 0)
+        (then (copy_bytes res 0 out 0 pos)))
+      (ret res)))
+
+  ; Appends a slug directly into `sb` from `src[s..s+n]`.
+  (fn sb_slug_slice
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
+        (then (ret unit)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 src (add s i)))
+        (if (eq ch 47)
+          (then
+            (do (call sb_u8 sb 95))
+            (do (call sb_u8 sb 95)))
+          (elif (or (and (ge ch 48) (le ch 57))
+                    (and (ge ch 65) (le ch 90))
+                    (and (ge ch 97) (le ch 122))
+                    (eq ch 95)
+                    (eq ch 45))
+            (do (call sb_u8 sb ch)))
+          (else
+            (do (call sb_u8 sb 45))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  ; Builds `[1, msg...]` error frame.
+  (fn make_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (do (call sb_u8 sb 1))
+      (do (call sb_bytes sb msg))
+      (let res (call std/alloc/str_buf::str_buf_finish sb))
+      (if (lt (len res) 1)
+        (then (ret (alloc_bytes 1))))
+      (ret res)))
+
+  ; Builds `[1, "failed to parse <kind> '<path>' (code <c> at line <l>)"]`.
+  (fn make_parse_err
+    (params (ref kind bytes) (ref listing bytes) (val ps i64) (val pn i64) (val code i64) (val line i64))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 160))
+      (do (call sb_u8 sb 1))
+      (do (call sb_bytes sb "failed to parse "))
+      (do (call sb_bytes sb kind))
+      (do (call sb_bytes sb " '"))
+      (do (call sb_slice sb listing ps pn))
+      (do (call sb_bytes sb "' (code "))
+      (do (call sb_i64 sb code))
+      (do (call sb_bytes sb " at line "))
+      (do (call sb_i64 sb line))
+      (do (call sb_bytes sb ")"))
+      (let res (call std/alloc/str_buf::str_buf_finish sb))
+      (if (lt (len res) 1)
+        (then (ret (alloc_bytes 1))))
+      (ret res)))
+
+  ; Builds `[1, "docgen slug collision '<slug>' between '<prev>' and '<cur>'"]`.
+  (fn make_slug_err
+    (params (ref text bytes) (val ss i64) (val sn i64) (val ps i64) (val pn i64) (val cs i64) (val cn i64))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 160))
+      (do (call sb_u8 sb 1))
+      (do (call sb_bytes sb "docgen slug collision '"))
+      (do (call sb_slice sb text ss sn))
+      (do (call sb_bytes sb "' between '"))
+      (do (call sb_slice sb text ps pn))
+      (do (call sb_bytes sb "' and '"))
+      (do (call sb_slice sb text cs cn))
+      (do (call sb_bytes sb "'"))
+      (let res (call std/alloc/str_buf::str_buf_finish sb))
+      (if (lt (len res) 1)
+        (then (ret (alloc_bytes 1))))
+      (ret res)))
+
+  ; Builds `[0, u32_le(mods), u32_le(plates), u32_le(fns)]`.
+  (fn make_ok
+    (params (val mods i64) (val plates i64) (val fns i64))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 16))
+      (do (call sb_u8 sb 0))
+      (do (call sb_u32 sb mods))
+      (do (call sb_u32 sb plates))
+      (do (call sb_u32 sb fns))
+      (let res (call std/alloc/str_buf::str_buf_finish sb))
+      (if (lt (len res) 1)
+        (then (ret (alloc_bytes 1))))
+      (ret res)))
+
+  ; Copies `src[s..s+n]` into a fresh tightly sized `bytes`.
+  (fn copy_slice
+    (params (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes n))
+      (copy_bytes out 0 src s n)
+      (ret out)))
+
+  ; Strips a leading UTF-8 BOM (0xEF 0xBB 0xBF) if present.
+  (fn strip_bom
+    (params (ref raw bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let n (len raw))
+      (if (and (ge n 3)
+               (eq (load_u8 raw 0) 239)
+               (eq (load_u8 raw 1) 187)
+               (eq (load_u8 raw 2) 191))
+        (then (ret (call copy_slice raw 3 (sub n 3)))))
+      (ret (call copy_slice raw 0 n))))
+
+  ; Returns true if `src[s..e]` starts with `.trn/` or contains `/.trn/`.
+  (fn is_hidden_trn_path
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let n (sub e s))
+      (if (and (ge n 5) (call std/core/cursor::slices_eq src s 5 ".trn/" 0 5))
+        (then (ret true)))
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (le (add i 6) e)
+        (if (call std/core/cursor::slices_eq src i 6 "/.trn/" 0 6)
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Returns true if `src[s..e]` ends with `.trn.md`.
+  (fn ends_with_trn_md
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let n (sub e s))
+      (if (lt n 7) (then (ret false)))
+      (ret (call std/core/cursor::slices_eq src (sub e 7) 7 ".trn.md" 0 7))))
+
+  ; Returns true if `src[s..e]` has basename `_plate.trn.md`.
+  (fn is_plate_path
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let n (sub e s))
+      (if (and (eq n 13) (call std/core/cursor::slices_eq src s 13 "_plate.trn.md" 0 13))
+        (then (ret true)))
+      (if (and (ge n 14) (call std/core/cursor::slices_eq src (sub e 14) 14 "/_plate.trn.md" 0 14))
+        (then (ret true)))
+      (ret false)))
+
+  ; Returns the byte index of the last `/` in `src[s..e]`, or `s` if no `/` exists.
+  (fn parent_dir_end
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ens (and (ge result s) (le result e)))
+    (ret i64)
+    (body
+      (let_mut i e)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub i s))
+        (gt i s)
+        (let prev (sub i 1))
+        (if (eq (load_u8 src prev) 47)
+          (then (ret prev)))
+        (set i prev))
+      (ret s)))
+
+  ; Unsigned lexicographical comparison of `a[as..as+an]` vs `b[bs..bs+bn]` (-1, 0, 1).
+  (fn cmp_slices
+    (params (ref a bytes) (val a_s i64) (val a_n i64) (ref b bytes) (val b_s i64) (val b_n i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt a_s 0) (lt a_n 0) (gt a_s (len a)) (gt a_n (sub (len a) a_s)))
+        (then (ret 0)))
+      (if (or (lt b_s 0) (lt b_n 0) (gt b_s (len b)) (gt b_n (sub (len b) b_s)))
+        (then (ret 0)))
+      (let lim (select (lt a_n b_n) a_n b_n))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i lim)))
+        (decreases (sub lim i))
+        (lt i lim)
+        (let ca (load_u8 a (add a_s i)))
+        (let cb (load_u8 b (add b_s i)))
+        (if (lt ca cb) (then (ret -1)))
+        (if (gt ca cb) (then (ret 1)))
+        (set i (add i 1)))
+      (if (lt a_n b_n) (then (ret -1)))
+      (if (gt a_n b_n) (then (ret 1)))
+      (ret 0)))
+
+  ; Insertion sort on `order[0..count]` by comparing `text[meta[idx*stride+name_off]..]`.
+  (fn sort_order_by_name
+    (params (mut order buf) (val count i64) (ref meta buf) (val stride i64) (val name_off i64) (ref text bytes))
+    (eff)
+    (req (and (ge count 0) (le count (len order)) (ge stride 2) (ge name_off 0) (le (add name_off 2) stride) (le (mul count stride) (len meta))))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i count)))
+        (decreases (sub count i))
+        (lt i count)
+        (store order i i)
+        (set i (add i 1)))
+      (let_mut k 1)
+      (while
+        (inv (and (ge k 1) (le k (add count 1))))
+        (decreases (sub count k))
+        (lt k count)
+        (let cur_idx (load order k))
+        (let_mut j k)
+        (while
+          (inv (and (ge j 0) (le j k)))
+          (decreases j)
+          (gt j 0)
+          (let prev_idx (load order (sub j 1)))
+          (if (or (lt prev_idx 0) (ge prev_idx count) (lt cur_idx 0) (ge cur_idx count))
+            (then (break)))
+          (let pb (mul prev_idx stride))
+          (let cb (mul cur_idx stride))
+          (let ps (load meta (add pb name_off)))
+          (let pn (load meta (add pb (add name_off 1))))
+          (let cs (load meta (add cb name_off)))
+          (let cn (load meta (add cb (add name_off 1))))
+          (if (le (call cmp_slices text ps pn text cs cn) 0)
+            (then (break)))
+          (store order j prev_idx)
+          (set j (sub j 1)))
+        (store order j cur_idx)
+        (set k (add k 1)))
+      (ret unit)))
+
+  ; Appends a TLV record header `[tag, argc]`.
+  (fn tlv_hdr
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val tag i64) (val argc i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u8 sb tag))
+      (do (call sb_u8 sb argc))
+      (ret unit)))
+
+  ; Appends a length-prefixed TLV field from literal `bytes`.
+  (fn tlv_field_bytes
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref val_b bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u32 sb (len val_b)))
+      (do (call sb_bytes sb val_b))
+      (ret unit)))
+
+  ; Appends a length-prefixed TLV field from `src[s..s+n]`.
+  (fn tlv_field_slice
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
+        (then (do (call sb_u32 sb 0)))
+        (else
+          (do (call sb_u32 sb n))
+          (do (call sb_slice sb src s n))))
+      (ret unit)))
+
+  ; Appends a length-prefixed decimal `i64` TLV field.
+  (fn tlv_field_i64
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let tmp (call std/alloc/str_buf::str_buf_new 24))
+      (do (call sb_i64 tmp v))
+      (let s (call std/alloc/str_buf::str_buf_finish tmp))
+      (do (call tlv_field_bytes sb s))
+      (ret unit)))
+
+  ; Appends a single `TAG_CAP_PILL` record if bit `bit_mask` is set in `allow_mask`.
+  (fn push_one_cap_pill
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val allow_mask i64) (val bit_mask i64) (ref label bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data))) (ge allow_mask 0) (gt bit_mask 0)))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (eq (rem (div allow_mask bit_mask) 2) 1)
+        (then
+          (do (call tlv_hdr sb TAG_CAP_PILL 2))
+          (do (call tlv_field_bytes sb "c"))
+          (do (call tlv_field_bytes sb label))))
+      (ret unit)))
+
+  ; Appends `TAG_CAP_PILL` records matching Rust `Effect` enum ordering.
+  (fn push_cap_pills
+    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val cap_flags i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let has_allow (band cap_flags 1))
+      (let allow_mask (band (shr_u cap_flags 1) 65535))
+      (if (and (eq has_allow 1) (eq allow_mask 0))
+        (then
+          (do (call tlv_hdr sb TAG_CAP_PILL 2))
+          (do (call tlv_field_bytes sb "p"))
+          (do (call tlv_field_bytes sb "pure (no effects)")))
+        (elif (gt allow_mask 0)
+          (do (call push_one_cap_pill sb allow_mask 2 "io"))
+          (do (call push_one_cap_pill sb allow_mask 4 "clock"))
+          (do (call push_one_cap_pill sb allow_mask 8 "rng"))
+          (do (call push_one_cap_pill sb allow_mask 1 "alloc"))
+          (do (call push_one_cap_pill sb allow_mask 16 "async"))
+          (do (call push_one_cap_pill sb allow_mask 32 "fs"))
+          (do (call push_one_cap_pill sb allow_mask 64 "http"))
+          (do (call push_one_cap_pill sb allow_mask 128 "db"))
+          (do (call push_one_cap_pill sb allow_mask 256 "net")))
+        (else
+          (do (call tlv_hdr sb TAG_CAP_PILL 2))
+          (do (call tlv_field_bytes sb ""))
+          (do (call tlv_field_bytes sb "unrestricted"))))
+      (ret unit)))
+
+  ; Joins `out_prefix` and `rel` with `/` (or returns `rel` if `out_prefix` is empty).
+  (fn join_out_path
+    (params (ref out_prefix bytes) (ref rel bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (if (gt (len out_prefix) 0)
+        (then
+          (do (call sb_bytes sb out_prefix))
+          (do (call sb_u8 sb 47))))
+      (do (call sb_bytes sb rel))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; Joins `out_prefix`, `"modules/"`, `text[ss..ss+sn]`, and `".html"`.
+  (fn join_mod_html_path
+    (params (ref out_prefix bytes) (ref text bytes) (val ss i64) (val sn i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (if (gt (len out_prefix) 0)
+        (then
+          (do (call sb_bytes sb out_prefix))
+          (do (call sb_u8 sb 47))))
+      (do (call sb_bytes sb "modules/"))
+      (do (call sb_slice sb text ss sn))
+      (do (call sb_bytes sb ".html"))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; Finds a plate index whose directory equals `listing[ds..ds+dn]`, or `-1`.
+  (fn find_plate_by_dir
+    (params (ref listing bytes) (val ds i64) (val dn i64) (ref plate_meta buf) (val plate_count i64))
+    (eff)
+    (req (and (ge plate_count 0) (le plate_count MAX_PLATES) (le (mul plate_count PLATE_STRIDE) (len plate_meta))))
+    (ens (and (ge result -1) (lt result plate_count)))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i plate_count)))
+        (decreases (sub plate_count i))
+        (lt i plate_count)
+        (let pb (mul i PLATE_STRIDE))
+        (let pds (load plate_meta pb))
+        (let pdn (load plate_meta (add pb 1)))
+        (if (call std/core/cursor::slices_eq listing ds dn listing pds pdn)
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Applies one matching ancestor plate at `listing[ds..ds+dn]` onto `eff_hdr` and appends its name to `text_sb`.
+  (fn apply_dir_policy
+    (params
+      (ref listing bytes) (val ds i64) (val dn i64)
+      (ref plate_meta buf) (ref plate_hdrs buf) (val plate_count i64)
+      (mut eff_hdr buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf) (ref text_snap bytes))
+    (eff alloc)
+    (req (and (ge plate_count 0) (le plate_count MAX_PLATES)
+              (le (mul plate_count PLATE_STRIDE) (len plate_meta))
+              (le (mul plate_count 16) (len plate_hdrs))
+              (ge (len eff_hdr) 16)
+              (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ens (and (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ret unit)
+    (body
+      (let pidx (call find_plate_by_dir listing ds dn plate_meta plate_count))
+      (if (lt pidx 0) (then (ret unit)))
+      (let pol_hdr (alloc 16))
+      (let hbase (mul pidx 16))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k 16)))
+        (decreases (sub 16 k))
+        (lt k 16)
+        (store pol_hdr k (load plate_hdrs (add hbase k)))
+        (set k (add k 1)))
+      (let res (call compiler/plate_linker::apply_policy_ceiling pol_hdr eff_hdr))
+      (store eff_hdr 4 (load res 2))
+      (store eff_hdr 5 (load res 3))
+      (store eff_hdr 6 (load res 4))
+      (store eff_hdr 7 (load res 5))
+      (let pb (mul pidx PLATE_STRIDE))
+      (let ns (load plate_meta (add pb 2)))
+      (let nn (load plate_meta (add pb 3)))
+      (do (call sb_slice text_sb text_snap ns nn))
+      (do (call sb_u8 text_sb 0))
+      (ret unit)))
+
+  ; Walks ancestor directories of `listing[ms..me]` from `in_prefix` downwards, composing policy ceilings.
+  (fn compose_ancestor_policies
+    (params
+      (ref listing bytes) (val ms i64) (val me i64) (val in_len i64)
+      (ref plate_meta buf) (ref plate_hdrs buf) (val plate_count i64)
+      (mut eff_hdr buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf) (ref text_snap bytes))
+    (eff alloc)
+    (req (and (ge ms 0) (le ms me) (le me (len listing)) (ge in_len 0) (le in_len 256)
+              (ge plate_count 0) (le plate_count MAX_PLATES)
+              (le (mul plate_count PLATE_STRIDE) (len plate_meta))
+              (le (mul plate_count 16) (len plate_hdrs))
+              (ge (len eff_hdr) 16)
+              (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ens (and (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ret unit)
+    (body
+      (let dir_e (call parent_dir_end listing ms me))
+      (if (eq in_len 0)
+        (then
+          ; Root directory `""` first
+          (do (call apply_dir_policy listing ms 0 plate_meta plate_hdrs plate_count eff_hdr text_sb text_snap))))
+      (let_mut scan ms)
+      (if (and (gt in_len 0) (le in_len (sub dir_e ms)))
+        (then
+          (do (call apply_dir_policy listing ms in_len plate_meta plate_hdrs plate_count eff_hdr text_sb text_snap))
+          (set scan (add ms in_len))))
+      (while
+        (inv (and (ge scan ms) (le scan dir_e) (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+        (decreases (sub dir_e scan))
+        (lt scan dir_e)
+        (if (eq (load_u8 listing scan) 47)
+          (then (set scan (add scan 1)))
+          (else
+            (let seg_s scan)
+            (let_mut seg_e (add scan 1))
+            (while
+              (inv (and (gt seg_e seg_s) (le seg_e dir_e)))
+              (decreases (sub dir_e seg_e))
+              (lt seg_e dir_e)
+              (if (eq (load_u8 listing seg_e) 47) (then (break)))
+              (set seg_e (add seg_e 1)))
+            (do (call apply_dir_policy listing ms (sub seg_e ms) plate_meta plate_hdrs plate_count eff_hdr text_sb text_snap))
+            (set scan seg_e))))
+      (ret unit)))
+
+  ; Parses one `_plate.trn.md` and stores its metadata & 16-word header at slot `pidx`.
+  ; Returns empty bytes on success or `[1, err...]` on parse error.
+  (fn parse_one_plate
+    (params
+      (ref listing bytes) (val ps i64) (val pe i64) (val pidx i64)
+      (mut plate_meta buf) (mut plate_hdrs buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf))
+    (eff alloc fs)
+    (req (and (ge ps 0) (le ps pe) (le pe (len listing))
+              (ge pidx 0) (lt pidx MAX_PLATES)
+              (le (mul (add pidx 1) PLATE_STRIDE) (len plate_meta))
+              (le (mul (add pidx 1) 16) (len plate_hdrs))
+              (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ens (and (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ret bytes)
+    (body
+      (let path_b (call copy_slice listing ps (sub pe ps)))
+      (let raw0 (call std/fs/file::read_bytes path_b))
+      (let raw (call strip_bom raw0))
+      (let sbuf (call compiler/spec_parser::parse_spec_md raw))
+      (if (ne (load sbuf 0) 0)
+        (then (ret (call make_parse_err "plate" listing ps (sub pe ps) (load sbuf 0) (load sbuf 1)))))
+      (let dir_e (call parent_dir_end listing ps pe))
+      (let ns (load sbuf 2))
+      (let ne (load sbuf 3))
+      (let name_s (get text_sb count))
+      (if (and (ge ns 0) (le ns ne) (le ne (len raw)))
+        (then (do (call sb_slice text_sb raw ns (sub ne ns)))))
+      (let name_n (sub (get text_sb count) name_s))
+      ; Collect comma-space separated `## Includes` (`REC_INCLUDE = 6`)
+      (let inc_s (get text_sb count))
+      (let sbuf_len (len sbuf))
+      (let max_rc (div (sub sbuf_len SPEC_HDR) REC_STRIDE))
+      (let rc0 (load sbuf 8))
+      (let rc1 (select (lt rc0 0) 0 rc0))
+      (let rc (select (gt rc1 max_rc) max_rc rc1))
+      (let_mut ri 0)
+      (let_mut inc_cnt 0)
+      (while
+        (inv (and (ge ri 0) (le ri rc) (ge inc_cnt 0) (le inc_cnt ri) (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+        (decreases (sub rc ri))
+        (lt ri rc)
+        (let rbase (add SPEC_HDR (mul ri REC_STRIDE)))
+        (if (gt (add rbase REC_STRIDE) sbuf_len) (then (break)))
+        (if (eq (load sbuf rbase) REC_INCLUDE)
+          (then
+            (let is_ (load sbuf (add rbase 1)))
+            (let ie_ (load sbuf (add rbase 2)))
+            (if (and (ge is_ 0) (le is_ ie_) (le ie_ (len raw)))
+              (then
+                (if (gt inc_cnt 0)
+                  (then (do (call sb_bytes text_sb ", "))))
+                (do (call sb_slice text_sb raw is_ (sub ie_ is_)))
+                (set inc_cnt (add inc_cnt 1))))))
+        (set ri (add ri 1)))
+      (let inc_n (sub (get text_sb count) inc_s))
+      (let pb (mul pidx PLATE_STRIDE))
+      (store plate_meta pb ps)
+      (store plate_meta (add pb 1) (sub dir_e ps))
+      (store plate_meta (add pb 2) name_s)
+      (store plate_meta (add pb 3) name_n)
+      (store plate_meta (add pb 4) inc_s)
+      (store plate_meta (add pb 5) inc_n)
+      (store plate_meta (add pb 6) (load sbuf 4))
+      (store plate_meta (add pb 7) 0)
+      (let hb (mul pidx 16))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k 16)))
+        (decreases (sub 16 k))
+        (lt k 16)
+        (store plate_hdrs (add hb k) (load sbuf k))
+        (set k (add k 1)))
+      (ret (alloc_bytes 0))))
+
+  ; Parses one module `*.trn.md`, checks slug uniqueness, composes ancestor policies, and records metadata.
+  ; Returns empty bytes on success or `[1, err...]` on error.
+  (fn parse_one_module
+    (params
+      (ref listing bytes) (val ms i64) (val me i64) (val in_len i64) (val midx i64)
+      (ref plate_meta buf) (ref plate_hdrs buf) (val plate_count i64)
+      (mut mod_meta buf) (mut mod_eff buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf) (ref plate_text bytes))
+    (eff alloc fs)
+    (req (and (ge ms 0) (le ms me) (le me (len listing)) (ge in_len 0) (le in_len 256)
+              (ge plate_count 0) (le plate_count MAX_PLATES)
+              (le (mul plate_count PLATE_STRIDE) (len plate_meta))
+              (le (mul plate_count 16) (len plate_hdrs))
+              (ge midx 0) (lt midx MAX_MODS)
+              (le (mul (add midx 1) MOD_STRIDE) (len mod_meta))
+              (le (mul (add midx 1) 4) (len mod_eff))
+              (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ens (and (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+    (ret bytes)
+    (body
+      (let path_b (call copy_slice listing ms (sub me ms)))
+      (let raw0 (call std/fs/file::read_bytes path_b))
+      (let raw (call strip_bom raw0))
+      (let sbuf (call compiler/spec_parser::parse_spec_md raw))
+      (if (ne (load sbuf 0) 0)
+        (then (ret (call make_parse_err "spec" listing ms (sub me ms) (load sbuf 0) (load sbuf 1)))))
+      (let ns (load sbuf 2))
+      (let ne (load sbuf 3))
+      (let name_s (get text_sb count))
+      (if (and (ge ns 0) (le ns ne) (le ne (len raw)))
+        (then (do (call sb_slice text_sb raw ns (sub ne ns)))))
+      (let name_n (sub (get text_sb count) name_s))
+
+      ; Compute slug into `text_sb` and check for collision against `0..midx`
+      (let slug_s (get text_sb count))
+      (if (and (ge ns 0) (le ns ne) (le ne (len raw)))
+        (then (do (call sb_slug_slice text_sb raw ns (sub ne ns)))))
+      (let slug_n (sub (get text_sb count) slug_s))
+      (let cur_text (call std/alloc/str_buf::str_buf_finish text_sb))
+      (let_mut ci 0)
+      (while
+        (inv (and (ge ci 0) (le ci midx)))
+        (decreases (sub midx ci))
+        (lt ci midx)
+        (let cb (mul ci MOD_STRIDE))
+        (let pss (load mod_meta (add cb 4)))
+        (let psn (load mod_meta (add cb 5)))
+        (if (call std/core/cursor::slices_eq cur_text slug_s slug_n cur_text pss psn)
+          (then
+            (let pns (load mod_meta (add cb 2)))
+            (let pnn (load mod_meta (add cb 3)))
+            (ret (call make_slug_err cur_text slug_s slug_n pns pnn name_s name_n))))
+        (set ci (add ci 1)))
+
+      ; Compose ancestor policy ceilings into `eff_hdr`
+      (let eff_hdr (alloc 16))
+      (let_mut hk 0)
+      (while
+        (inv (and (ge hk 0) (le hk 16)))
+        (decreases (sub 16 hk))
+        (lt hk 16)
+        (store eff_hdr hk (load sbuf hk))
+        (set hk (add hk 1)))
+      (let pol_s (get text_sb count))
+      (do (call compose_ancestor_policies listing ms me in_len plate_meta plate_hdrs plate_count eff_hdr text_sb plate_text))
+      (let pol_n (sub (get text_sb count) pol_s))
+
+      ; Scan `REC_EXPORT` (count & names) and first module-level `REC_DOC`
+      (let sbuf_len (len sbuf))
+      (let max_rc (div (sub sbuf_len SPEC_HDR) REC_STRIDE))
+      (let rc0 (load sbuf 8))
+      (let rc1 (select (lt rc0 0) 0 rc0))
+      (let rc (select (gt rc1 max_rc) max_rc rc1))
+      (let_mut fn_count 0)
+      (let_mut doc_raw_s -1)
+      (let_mut doc_raw_e -1)
+      (let hay_s (get text_sb count))
+      (if (and (ge ns 0) (le ns ne) (le ne (len raw)))
+        (then (do (call sb_lower_slice text_sb raw ns (sub ne ns)))))
+      (do (call sb_u8 text_sb 32))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rc) (ge fn_count 0) (le fn_count ri) (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+        (decreases (sub rc ri))
+        (lt ri rc)
+        (let rbase (add SPEC_HDR (mul ri REC_STRIDE)))
+        (if (gt (add rbase REC_STRIDE) sbuf_len) (then (break)))
+        (let rk (load sbuf rbase))
+        (if (eq rk REC_EXPORT)
+          (then
+            (let fs_ (load sbuf (add rbase 1)))
+            (let fe_ (load sbuf (add rbase 2)))
+            (if (and (ge fs_ 0) (le fs_ fe_) (le fe_ (len raw)))
+              (then
+                (if (gt fn_count 0) (then (do (call sb_u8 text_sb 32))))
+                (do (call sb_lower_slice text_sb raw fs_ (sub fe_ fs_)))
+                (set fn_count (add fn_count 1)))))
+          (elif (and (eq rk REC_DOC) (lt (load sbuf (add rbase 1)) 0) (lt doc_raw_s 0))
+            (let ds_ (load sbuf (add rbase 2)))
+            (let de_ (load sbuf (add rbase 3)))
+            (if (and (ge ds_ 0) (le ds_ de_) (le de_ (len raw)))
+              (then
+                (let ts (call std/core/cursor::trim_start raw ds_ de_))
+                (let te (call std/core/cursor::trim_end raw ts de_))
+                (if (lt ts te)
+                  (then
+                    (set doc_raw_s ts)
+                    (set doc_raw_e te)))))))
+        (set ri (add ri 1)))
+      (do (call sb_u8 text_sb 32))
+      (if (and (ge doc_raw_s 0) (le doc_raw_s doc_raw_e) (le doc_raw_e (len raw)))
+        (then (do (call sb_lower_slice text_sb raw doc_raw_s (sub doc_raw_e doc_raw_s)))))
+      (let hay_n (sub (get text_sb count) hay_s))
+
+      (let doc_s (get text_sb count))
+      (if (and (ge doc_raw_s 0) (le doc_raw_s doc_raw_e) (le doc_raw_e (len raw)))
+        (then (do (call sb_slice text_sb raw doc_raw_s (sub doc_raw_e doc_raw_s)))))
+      (let doc_n (sub (get text_sb count) doc_s))
+
+      ; Persist module metadata & composed header words 4..8
+      (let mb (mul midx MOD_STRIDE))
+      (store mod_meta mb ms)
+      (store mod_meta (add mb 1) (sub me ms))
+      (store mod_meta (add mb 2) name_s)
+      (store mod_meta (add mb 3) name_n)
+      (store mod_meta (add mb 4) slug_s)
+      (store mod_meta (add mb 5) slug_n)
+      (store mod_meta (add mb 6) doc_s)
+      (store mod_meta (add mb 7) doc_n)
+      (store mod_meta (add mb 8) hay_s)
+      (store mod_meta (add mb 9) hay_n)
+      (store mod_meta (add mb 10) pol_s)
+      (store mod_meta (add mb 11) pol_n)
+      (store mod_meta (add mb 12) fn_count)
+      (store mod_meta (add mb 13) (load eff_hdr 4))
+      (let eb (mul midx 4))
+      (store mod_eff eb (load eff_hdr 4))
+      (store mod_eff (add eb 1) (load eff_hdr 5))
+      (store mod_eff (add eb 2) (load eff_hdr 6))
+      (store mod_eff (add eb 3) (load eff_hdr 7))
+      (ret (alloc_bytes 0))))
+
+  ; Builds `index_tlv` for `compiler/doc_emit::render_index_html`.
+  (fn build_index_tlv
+    (params
+      (ref plate_order buf) (ref plate_meta buf) (val plate_count i64)
+      (ref mod_order buf) (ref mod_meta buf) (val mod_count i64)
+      (val total_fns i64) (ref text bytes))
+    (eff alloc)
+    (req (and (ge plate_count 0) (le plate_count MAX_PLATES)
+              (le plate_count (len plate_order))
+              (le (mul plate_count PLATE_STRIDE) (len plate_meta))
+              (ge mod_count 0) (le mod_count MAX_MODS)
+              (le mod_count (len mod_order))
+              (le (mul mod_count MOD_STRIDE) (len mod_meta))))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 4096))
+      (do (call tlv_hdr sb TAG_IDX_META 3))
+      (do (call tlv_field_i64 sb mod_count))
+      (do (call tlv_field_i64 sb plate_count))
+      (do (call tlv_field_i64 sb total_fns))
+
+      ; Sidebar nav entries
+      (let_mut ni 0)
+      (while
+        (inv (and (ge ni 0) (le ni mod_count) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub mod_count ni))
+        (lt ni mod_count)
+        (let midx (load mod_order ni))
+        (if (and (ge midx 0) (lt midx mod_count))
+          (then
+            (let mb (mul midx MOD_STRIDE))
+            (do (call tlv_hdr sb TAG_NAV_MOD 2))
+            (do (call tlv_field_slice sb text (load mod_meta (add mb 4)) (load mod_meta (add mb 5))))
+            (do (call tlv_field_slice sb text (load mod_meta (add mb 2)) (load mod_meta (add mb 3))))))
+        (set ni (add ni 1)))
+
+      (do (call tlv_hdr sb TAG_IDX_BODY 0))
+
+      ; Plate cards section
+      (if (gt plate_count 0)
+        (then
+          (do (call tlv_hdr sb TAG_PLATES_OPEN 0))
+          (let_mut pi 0)
+          (while
+            (inv (and (ge pi 0) (le pi plate_count) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+            (decreases (sub plate_count pi))
+            (lt pi plate_count)
+            (let pidx (load plate_order pi))
+            (if (and (ge pidx 0) (lt pidx plate_count))
+              (then
+                (let pb (mul pidx PLATE_STRIDE))
+                (let ns (load plate_meta (add pb 2)))
+                (let nn (load plate_meta (add pb 3)))
+                (let low_sb (call std/alloc/str_buf::str_buf_new 64))
+                (do (call sb_lower_slice low_sb text ns nn))
+                (let low_b (call std/alloc/str_buf::str_buf_finish low_sb))
+                (do (call tlv_hdr sb TAG_PLATE_START 2))
+                (do (call tlv_field_bytes sb low_b))
+                (do (call tlv_field_slice sb text ns nn))
+                (do (call push_cap_pills sb (load plate_meta (add pb 6))))
+                (do (call tlv_hdr sb TAG_PLATE_END 1))
+                (do (call tlv_field_slice sb text (load plate_meta (add pb 4)) (load plate_meta (add pb 5))))))
+            (set pi (add pi 1)))
+          (do (call tlv_hdr sb TAG_GRID_CLOSE 0))))
+
+      ; Module cards section
+      (do (call tlv_hdr sb TAG_MODS_OPEN 0))
+      (let_mut mi 0)
+      (while
+        (inv (and (ge mi 0) (le mi mod_count) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub mod_count mi))
+        (lt mi mod_count)
+        (let midx (load mod_order mi))
+        (if (and (ge midx 0) (lt midx mod_count))
+          (then
+            (let mb (mul midx MOD_STRIDE))
+            (do (call tlv_hdr sb TAG_MOD_CARD_START 4))
+            (do (call tlv_field_slice sb text (load mod_meta (add mb 8)) (load mod_meta (add mb 9))))
+            (do (call tlv_field_slice sb text (load mod_meta (add mb 4)) (load mod_meta (add mb 5))))
+            (do (call tlv_field_slice sb text (load mod_meta (add mb 2)) (load mod_meta (add mb 3))))
+            (do (call tlv_field_slice sb text (load mod_meta (add mb 6)) (load mod_meta (add mb 7))))
+            (do (call push_cap_pills sb (load mod_meta (add mb 13))))
+            (do (call tlv_hdr sb TAG_MOD_CARD_END 1))
+            (do (call tlv_field_i64 sb (load mod_meta (add mb 12))))))
+        (set mi (add mi 1)))
+      (do (call tlv_hdr sb TAG_GRID_CLOSE 0))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; Builds `meta_tlv` (sidebar modules + applied policies) for sorted module `cur_midx`.
+  (fn build_module_meta_tlv
+    (params
+      (val cur_midx i64) (ref mod_order buf) (ref mod_meta buf) (val mod_count i64) (ref text bytes))
+    (eff alloc)
+    (req (and (ge cur_midx 0) (lt cur_midx mod_count)
+              (le mod_count MAX_MODS) (le mod_count (len mod_order))
+              (le (mul mod_count MOD_STRIDE) (len mod_meta))))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 1024))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i mod_count) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub mod_count i))
+        (lt i mod_count)
+        (let oidx (load mod_order i))
+        (if (and (ge oidx 0) (lt oidx mod_count))
+          (then
+            (let ob (mul oidx MOD_STRIDE))
+            (do (call tlv_hdr sb TAG_SIDE_MOD 3))
+            (do (call tlv_field_slice sb text (load mod_meta (add ob 4)) (load mod_meta (add ob 5))))
+            (do (call tlv_field_slice sb text (load mod_meta (add ob 2)) (load mod_meta (add ob 3))))
+            (if (eq oidx cur_midx)
+              (then (do (call tlv_field_bytes sb "1")))
+              (else (do (call tlv_field_bytes sb "0"))))))
+        (set i (add i 1)))
+
+      ; Emit NUL-delimited policy labels for `cur_midx`
+      (let cb (mul cur_midx MOD_STRIDE))
+      (let ps (load mod_meta (add cb 10)))
+      (let pn (load mod_meta (add cb 11)))
+      (if (and (ge ps 0) (gt pn 0) (le ps (len text)) (le pn (sub (len text) ps)))
+        (then
+          (let pe (add ps pn))
+          (let_mut cur ps)
+          (while
+            (inv (and (ge cur ps) (le cur pe) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+            (decreases (sub pe cur))
+            (lt cur pe)
+            (let_mut end cur)
+            (while
+              (inv (and (ge end cur) (le end pe)))
+              (decreases (sub pe end))
+              (lt end pe)
+              (if (eq (load_u8 text end) 0) (then (break)))
+              (set end (add end 1)))
+            (if (gt end cur)
+              (then
+                (do (call tlv_hdr sb TAG_POLICY 1))
+                (do (call tlv_field_slice sb text cur (sub end cur)))))
+            (if (lt end pe)
+              (then (set cur (add end 1)))
+              (else (set cur pe))))))
+      (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  ; Walks `in_prefix`, generates complete static HTML API docs under `out_prefix`.
+  (fn generate_docs
+    (params (ref in_prefix bytes) (ref out_prefix bytes))
+    (eff alloc fs)
+    (req (and (le (len in_prefix) 256) (le (len out_prefix) 256)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let listing (call std/fs/file::list_files in_prefix))
+      (let llen (len listing))
+      (let plate_spans (alloc (mul MAX_PLATES 2)))
+      (let mod_spans (alloc (mul MAX_MODS 2)))
+      (let_mut plate_count 0)
+      (let_mut mod_count 0)
+
+      ; 1. Partition `\n`-delimited file listing into `_plate.trn.md` and module `*.trn.md`
+      (let_mut pos 0)
+      (while
+        (inv (and (ge pos 0) (le pos llen) (ge plate_count 0) (le plate_count MAX_PLATES) (ge mod_count 0) (le mod_count MAX_MODS)))
+        (decreases (sub llen pos))
+        (lt pos llen)
+        (let_mut e pos)
+        (while
+          (inv (and (ge e pos) (le e llen)))
+          (decreases (sub llen e))
+          (lt e llen)
+          (if (eq (load_u8 listing e) 10) (then (break)))
+          (set e (add e 1)))
+        (if (and (gt e pos)
+                 (not (call is_hidden_trn_path listing pos e))
+                 (call ends_with_trn_md listing pos e))
+          (then
+            (if (call is_plate_path listing pos e)
+              (then
+                (if (lt plate_count MAX_PLATES)
+                  (then
+                    (store plate_spans (mul plate_count 2) pos)
+                    (store plate_spans (add (mul plate_count 2) 1) e)
+                    (set plate_count (add plate_count 1)))))
+              (else
+                (if (lt mod_count MAX_MODS)
+                  (then
+                    (store mod_spans (mul mod_count 2) pos)
+                    (store mod_spans (add (mul mod_count 2) 1) e)
+                    (set mod_count (add mod_count 1))))))))
+        (if (lt e llen)
+          (then (set pos (add e 1)))
+          (else (set pos llen))))
+
+      ; 2. Parse all `_plate.trn.md` manifests & ceilings
+      (let plate_meta (alloc (mul MAX_PLATES PLATE_STRIDE)))
+      (let plate_hdrs (alloc (mul MAX_PLATES 16)))
+      (let text_sb (call std/alloc/str_buf::str_buf_new 8192))
+      (let_mut pi 0)
+      (while
+        (inv (and (ge pi 0) (le pi plate_count) (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+        (decreases (sub plate_count pi))
+        (lt pi plate_count)
+        (let ps (load plate_spans (mul pi 2)))
+        (let pe (load plate_spans (add (mul pi 2) 1)))
+        (if (and (ge ps 0) (le ps pe) (le pe llen))
+          (then
+            (let perr (call parse_one_plate listing ps pe pi plate_meta plate_hdrs text_sb))
+            (if (gt (len perr) 0) (then (ret perr)))))
+        (set pi (add pi 1)))
+      (let plate_text (call std/alloc/str_buf::str_buf_finish text_sb))
+
+      ; 3. Parse all module `*.trn.md` specs, check slug collisions, compose ancestor policies
+      (let mod_meta (alloc (mul MAX_MODS MOD_STRIDE)))
+      (let mod_eff (alloc (mul MAX_MODS 4)))
+      (let_mut total_fns 0)
+      (let_mut mi 0)
+      (while
+        (inv (and (ge mi 0) (le mi mod_count) (ge total_fns 0) (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
+        (decreases (sub mod_count mi))
+        (lt mi mod_count)
+        (let ms (load mod_spans (mul mi 2)))
+        (let me (load mod_spans (add (mul mi 2) 1)))
+        (if (and (ge ms 0) (le ms me) (le me llen))
+          (then
+            (let merr (call parse_one_module listing ms me (len in_prefix) mi plate_meta plate_hdrs plate_count mod_meta mod_eff text_sb plate_text))
+            (if (gt (len merr) 0) (then (ret merr)))
+            (let fc (load mod_meta (add (mul mi MOD_STRIDE) 12)))
+            (if (and (gt fc 0) (le fc (sub 1000000000 total_fns)))
+              (then (set total_fns (add total_fns fc))))))
+        (set mi (add mi 1)))
+      (let text (call std/alloc/str_buf::str_buf_finish text_sb))
+
+      ; 4. Sort plates and modules deterministically by name
+      (let plate_order (alloc MAX_PLATES))
+      (let mod_order (alloc MAX_MODS))
+      (do (call sort_order_by_name plate_order plate_count plate_meta PLATE_STRIDE 2 text))
+      (do (call sort_order_by_name mod_order mod_count mod_meta MOD_STRIDE 2 text))
+
+      ; 5. Emit `style.css`
+      (let css (call compiler/doc_emit::emit_doc_css))
+      (let css_path (call join_out_path out_prefix "style.css"))
+      (if (not (call std/fs/file::write_bytes css_path css))
+        (then (ret (call make_err "failed to write style.css"))))
+
+      ; 6. Emit `index.html`
+      (let index_tlv (call build_index_tlv plate_order plate_meta plate_count mod_order mod_meta mod_count total_fns text))
+      (let index_html (call compiler/doc_emit::render_index_html index_tlv))
+      (let idx_path (call join_out_path out_prefix "index.html"))
+      (if (not (call std/fs/file::write_bytes idx_path index_html))
+        (then (ret (call make_err "failed to write index.html"))))
+
+      ; 7. Render & emit each `modules/<slug>.html`
+      (let_mut wi 0)
+      (while
+        (inv (and (ge wi 0) (le wi mod_count)))
+        (decreases (sub mod_count wi))
+        (lt wi mod_count)
+        (let midx (load mod_order wi))
+        (if (and (ge midx 0) (lt midx mod_count))
+          (then
+            (let mb (mul midx MOD_STRIDE))
+            (let ms (load mod_meta mb))
+            (let mn (load mod_meta (add mb 1)))
+            (let path_b (call copy_slice listing ms mn))
+            (let raw0 (call std/fs/file::read_bytes path_b))
+            (let raw (call strip_bom raw0))
+            (let sbuf (call compiler/spec_parser::parse_spec_md raw))
+            (let eb (mul midx 4))
+            (store sbuf 4 (load mod_eff eb))
+            (store sbuf 5 (load mod_eff (add eb 1)))
+            (store sbuf 6 (load mod_eff (add eb 2)))
+            (store sbuf 7 (load mod_eff (add eb 3)))
+            (let meta_tlv (call build_module_meta_tlv midx mod_order mod_meta mod_count text))
+            (let html (call compiler/doc_emit::render_module_from_spec raw sbuf meta_tlv))
+            (let out_p (call join_mod_html_path out_prefix text (load mod_meta (add mb 4)) (load mod_meta (add mb 5))))
+            (if (not (call std/fs/file::write_bytes out_p html))
+              (then (ret (call make_err "failed to write module html"))))))
+        (set wi (add wi 1)))
+
+      (ret (call make_ok mod_count plate_count total_fns))))
+)

@@ -1128,7 +1128,7 @@
           (do (call rw_byte out st 41))
           (ret shad_len)))
 
-      ; (if cond (then ...) [(else ...)])
+      ; (if cond (then ...) (elif cond ...)* [(else ...)])
       (if (and (call slice_eq_lit src hs hl "if") (ge a1 0) (lt a1 node_count))
         (then
           (do (call rw_byte out st 32))
@@ -1136,16 +1136,25 @@
           (let_mut br (load ast (add 7 (mul a1 4))))
           (let_mut bg 0)
           (while
-            (inv (and (ge bg 0) (le bg 4)))
-            (decreases (sub 4 bg))
-            (and (ge br 0) (lt br node_count) (lt bg 4))
+            (inv (and (ge bg 0) (le bg node_count)))
+            (decreases (sub node_count bg))
+            (and (ge br 0) (lt br node_count) (lt bg node_count))
             (let bfc (load ast (add 6 (mul br 4))))
             (if (and (ge bfc 0) (lt bfc node_count))
               (then
                 (do (call rw_lit out st " ("))
                 (let bspan (load ast (add 5 (mul bfc 4))))
-                (do (call rw_slice out st src (shr_u bspan 32) (band bspan 0xFFFF_FFFF)))
-                (do (call rw_block src ast node_count (load ast (add 7 (mul bfc 4))) ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len out st (add depth 1)))
+                (let bs (shr_u bspan 32))
+                (let bl (band bspan 0xFFFF_FFFF))
+                (do (call rw_slice out st src bs bl))
+                (let bfirst (load ast (add 7 (mul bfc 4))))
+                (if (and (call slice_eq_lit src bs bl "elif") (ge bfirst 0) (lt bfirst node_count))
+                  (then
+                    (do (call rw_byte out st 32))
+                    (do (call rw_expr src ast node_count bfirst ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len 0 out st (add depth 1)))
+                    (do (call rw_block src ast node_count (load ast (add 7 (mul bfirst 4))) ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len out st (add depth 1))))
+                  (else
+                    (do (call rw_block src ast node_count bfirst ns types_tbl types_cnt consts_tbl consts_cnt shad shad_len out st (add depth 1)))))
                 (do (call rw_byte out st 41))))
             (set br (load ast (add 7 (mul br 4))))
             (set bg (add bg 1)))

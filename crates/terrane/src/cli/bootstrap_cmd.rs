@@ -17,8 +17,9 @@ use std::fs;
 use std::path::Path;
 use terrane::spec::resolve_linked_trn_source;
 use terrane::wasm::{
-    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM,
-    BOOTSTRAP_PASSES, check_module_with_wasm, emit_module_with_wasm, with_bootstrap_override,
+    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_CLI_WASM, BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM,
+    BOOTSTRAP_PARSER_WASM, BOOTSTRAP_PASSES, check_module_with_wasm, emit_module_with_wasm,
+    with_bootstrap_override,
 };
 
 const CORE_PASS_COUNT: usize = 5;
@@ -145,10 +146,10 @@ fn bootstrap_cli_seed(compiler_dir: &Path, check_only: bool) -> Result<usize> {
     .map_err(anyhow::Error::msg)
     .context("failed to self-compile plates/cli")?;
     if check_only {
-        if built.wasm_bytes.as_slice() != crate::cli::cli_bridge::BOOTSTRAP_CLI_WASM {
+        if built.wasm_bytes.as_slice() != BOOTSTRAP_CLI_WASM {
             bail!(
                 "bootstrap seed drift on 'plates/cli/.trn/bootstrap/cli.wasm': embedded={}B vs fresh={}B (run `terrane bootstrap`)",
-                crate::cli::cli_bridge::BOOTSTRAP_CLI_WASM.len(),
+                BOOTSTRAP_CLI_WASM.len(),
                 built.wasm_bytes.len()
             );
         }

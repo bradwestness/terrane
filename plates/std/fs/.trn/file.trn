@@ -36,6 +36,15 @@
     (body
       (ret (host fs.delete path))))
 
+  ; Lists sorted relative file paths under `prefix` separated by `\n` (empty if invalid/none).
+  (fn list_files
+    (params (ref prefix bytes))
+    (eff fs)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (ret (host fs.list prefix))))
+
   ; Returns the contents of `path` if present, otherwise copies and returns `fallback`.
   (fn read_or_default
     (params (ref path bytes) (ref fallback bytes))

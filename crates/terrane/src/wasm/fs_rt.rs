@@ -123,6 +123,77 @@ impl FsHostState {
             false
         }
     }
+
+    fn list_files(&mut self, prefix: &str) -> Vec<u8> {
+        self.reads += 1;
+        let clean_prefix = if prefix.is_empty() {
+            None
+        } else {
+            let Some(clean) = sanitize_vfs_path(prefix) else {
+                return Vec::new();
+            };
+            Some(clean)
+        };
+        let mut paths = Vec::new();
+        if let Some(root) = &self.host_root {
+            let start_dir = match &clean_prefix {
+                None => root.clone(),
+                Some(p) => match resolve_confined_host_path(root, p, false) {
+                    Some(resolved) => resolved,
+                    None => return Vec::new(),
+                },
+            };
+            collect_confined_host_files(root, &start_dir, &mut paths);
+            paths.sort();
+        } else {
+            for k in self.files.keys() {
+                let matched = match &clean_prefix {
+                    None => true,
+                    Some(p) => {
+                        k == p
+                            || (k.len() > p.len()
+                                && k.starts_with(p.as_str())
+                                && k.as_bytes()[p.len()] == b'/')
+                    }
+                };
+                if matched {
+                    paths.push(k.clone());
+                }
+            }
+        }
+        paths.join("\n").into_bytes()
+    }
+}
+
+fn collect_confined_host_files(root: &Path, cur: &Path, out: &mut Vec<String>) {
+    let Ok(meta) = fs::symlink_metadata(cur) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.file_type().is_file() {
+        if let Ok(canon) = fs::canonicalize(cur)
+            && canon.starts_with(root)
+            && let Ok(rel) = canon.strip_prefix(root)
+            && let Some(s) = rel.to_str()
+        {
+            let norm = s.replace('\\', "/");
+            if sanitize_vfs_path(&norm).is_some() {
+                out.push(norm);
+            }
+        }
+        return;
+    }
+    if !meta.file_type().is_dir() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(cur) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        collect_confined_host_files(root, &entry.path(), out);
+    }
 }
 
 /// Resolves a pre-sanitized relative VFS path strictly inside canonical `root`, rejecting any
@@ -183,7 +254,7 @@ pub fn sanitize_vfs_path(raw: &str) -> Option<String> {
     Some(raw.to_owned())
 }
 
-/// Registers `env.fs.{exists, read_bytes, write_bytes, delete}` on the Wasmtime linker.
+/// Registers `env.fs.{exists, read_bytes, write_bytes, delete, list}` on the Wasmtime linker.
 pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
     linker
         .func_wrap(
@@ -256,6 +327,21 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
                     return Ok(0);
                 };
                 Ok(i32::from(caller.data_mut().fs_state.delete(&clean)))
+            },
+        )
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+
+    linker
+        .func_wrap(
+            "env",
+            "fs.list",
+            |mut caller: Caller<'_, VirtualHost>, prefix_handle: i64| -> wasmtime::Result<i64> {
+                let raw = read_guest_bytes(&mut caller, prefix_handle, "fs.list")?;
+                let Ok(prefix_str) = std::str::from_utf8(&raw) else {
+                    return alloc_guest_bytes(&mut caller, &[], "fs.list");
+                };
+                let data = caller.data_mut().fs_state.list_files(prefix_str);
+                alloc_guest_bytes(&mut caller, &data, "fs.list")
             },
         )
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
@@ -368,18 +454,22 @@ mod tests {
         assert!(st.write_bytes("sub/hello.txt".to_owned(), b"terrane".to_vec()));
         assert!(st.exists("sub/hello.txt"));
         assert_eq!(st.read_bytes("sub/hello.txt"), b"terrane");
+        assert_eq!(st.list_files(""), b"sub/hello.txt");
+        assert_eq!(st.list_files("sub"), b"sub/hello.txt");
+        assert_eq!(st.list_files("../escape"), b"");
         // Reject oversized writes
         assert!(!st.write_bytes("big.txt".to_owned(), vec![b'x'; 32]));
         // Traversal rejected by sanitizer
         assert!(sanitize_vfs_path("../escape").is_none());
 
-        // Symlink inside root pointing outside must be rejected on exists/read/write/delete
+        // Symlink inside root pointing outside must be rejected on exists/read/write/delete/list
         #[cfg(unix)]
         {
             let link = root.join("escape_link");
             std::os::unix::fs::symlink(&outside, &link).expect("symlink");
             assert!(!st.exists("escape_link"));
             assert_eq!(st.read_bytes("escape_link"), b"");
+            assert_eq!(st.list_files(""), b"sub/hello.txt");
             assert!(!st.write_bytes("escape_link".to_owned(), b"x".to_vec()));
             assert!(!st.delete("escape_link"));
         }

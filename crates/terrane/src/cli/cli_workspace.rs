@@ -1,11 +1,11 @@
 //! Self-hosted workspace path resolution, CSV integer argument parsing, and CLI summary
 //! formatting backed by `plates/cli/.trn/bootstrap/cli.wasm` (`cli/workspace/paths`).
 
-use crate::cli::cli_bridge::BOOTSTRAP_CLI_WASM;
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use terrane::wasm::{
-    OutputKind, RunConfig, run_wasm_with_bytes, run_wasm_with_bytes_slices, run_wasm_with_raw_args,
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes, run_wasm_with_bytes_slices,
+    run_wasm_with_raw_args,
 };
 
 fn ws_cfg() -> RunConfig {

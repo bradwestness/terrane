@@ -988,6 +988,19 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
     assert!(xss_mod.contains("&lt;b&gt;bold&lt;/b&gt;"));
     assert!(xss_mod.contains("securityLevel:'strict'"));
 
+    // Slug collisions must be rejected cleanly by self-hosted `cli/doc/generator`.
+    let dup_dir = out_dir.join("dup_specs");
+    let dup_out = out_dir.join("dup_out");
+    std::fs::create_dir_all(&dup_dir).expect("mkdir dup");
+    std::fs::write(dup_dir.join("a.trn.md"), "# a/b\n\n## Behavior\n").expect("write a");
+    std::fs::write(dup_dir.join("b.trn.md"), "# a__b\n\n## Behavior\n").expect("write b");
+    let dup_err = terrane::spec::generate_api_docs(&dup_dir, &dup_out)
+        .expect_err("expected slug collision error");
+    assert!(
+        dup_err.contains("slug collision"),
+        "unexpected slug collision error: {dup_err}"
+    );
+
     // Malformed/truncated inputs must be rejected explicitly by doc_emit.wasm.
     assert!(terrane::wasm::render_doc_index_self_hosted(&[1, 1, 255]).is_err());
     assert!(terrane::wasm::render_doc_module_from_spec_self_hosted(b"", &[], &[99]).is_err());
