@@ -3,12 +3,11 @@
 //! (`validate_const_name`, `parse_case_bullet`, `substitute_sexpr_consts`).
 
 use crate::ir::{SExpr, format_sexpr, format_string_atom};
-use crate::spec::ast::{CaseValue, ExportSpec, Scenario, TypedCallScenario};
+use crate::spec::ast::{CaseValue, ExportSpec, Scenario, SpecParseError, TypedCallScenario};
 use crate::spec::markdown_helpers::{md_err, parse_u64_num};
 use crate::spec::markdown_values::{
     parse_case_value, parse_int_or_const, parse_stdout_case_value, parse_typed_val_with_consts,
 };
-use crate::spec::parser::SpecParseError;
 use crate::wasm::{
     SelfHostCaseTarget, TypedVal, parse_case_bullet_self_hosted, parse_sexprs,
     substitute_sexpr_consts_self_hosted, validate_const_name_self_hosted,

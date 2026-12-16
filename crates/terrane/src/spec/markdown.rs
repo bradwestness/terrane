@@ -7,15 +7,14 @@
 //! emitted flat record stream into the canonical [`Spec`] AST.
 
 use crate::spec::ast::{
-    Budget, CapabilityPolicy, DepSpec, ExportSpec, ParamSpec, Scenario, Spec, TopologyDiagram,
-    TopologyEdge,
+    Budget, CapabilityPolicy, DepSpec, ExportSpec, ParamSpec, Scenario, Spec, SpecParseError,
+    TopologyDiagram, TopologyEdge,
 };
 use crate::spec::markdown_cases::{CaseBuilder, parse_const_entry, resolve_spec_constants};
 use crate::spec::markdown_helpers::{
     StateMachineBuilder, hydrate_sequences, md_err, parse_contract_bullet, parse_md_type,
     parse_table_header, parse_table_row,
 };
-use crate::spec::parser::SpecParseError;
 use crate::spec::policy::mask_to_effects;
 use crate::spec::property_parse::{PropertyHeader, parse_property_bullet, parse_property_heading};
 use crate::spec::simulate::{SimulateHeader, parse_simulate_bullet, parse_simulate_heading};

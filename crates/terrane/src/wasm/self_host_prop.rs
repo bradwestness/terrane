@@ -4,8 +4,10 @@
 
 use crate::wasm::bootstrap::{BOOTSTRAP_ORCHESTRATOR_WASM, BOOTSTRAP_PLATE_LINKER_WASM};
 use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes, run_wasm_with_raw_bufs};
-use crate::wasm::runtime::{RunConfig, RuntimeError};
-use crate::wasm::self_host_verify::{read_i64, read_u32};
+use crate::wasm::runtime::RuntimeError;
+use crate::wasm::tlv::{
+    TlvReader, TlvWriter, call_wasm_bytes, pass_cfg, split_status_frame, u32_len,
+};
 use crate::wasm::typed_val::TypedVal;
 
 const TAG_INT: u8 = 1;
@@ -74,46 +76,6 @@ pub enum SelfHostPropStep {
     Error(String),
 }
 
-fn cfg() -> RunConfig {
-    RunConfig {
-        fuel_limit: 50_000_000,
-        ..RunConfig::default()
-    }
-}
-
-fn u32_len(len: usize, ctx: &str) -> Result<u32, RuntimeError> {
-    u32::try_from(len).map_err(|_| RuntimeError::Wasmtime(format!("{ctx}: length exceeds u32")))
-}
-
-fn push_len_str(out: &mut Vec<u8>, s: &str) -> Result<(), RuntimeError> {
-    let l = u32_len(s.len(), "tlv_str")?;
-    out.extend_from_slice(&l.to_le_bytes());
-    out.extend_from_slice(s.as_bytes());
-    Ok(())
-}
-
-fn read_str(data: &[u8], pos: &mut usize, ctx: &str) -> Result<String, RuntimeError> {
-    let len = read_u32(data, pos, ctx)?;
-    let end = pos
-        .checked_add(len)
-        .ok_or_else(|| RuntimeError::Wasmtime(format!("{ctx}: string offset overflow")))?;
-    let slice = data
-        .get(*pos..end)
-        .ok_or_else(|| RuntimeError::Wasmtime(format!("{ctx}: truncated string")))?;
-    *pos = end;
-    String::from_utf8(slice.to_vec())
-        .map_err(|e| RuntimeError::Wasmtime(format!("{ctx}: invalid UTF-8: {e}")))
-}
-
-fn decode_len_msgs(data: &[u8], pos: &mut usize, ctx: &str) -> Result<Vec<String>, RuntimeError> {
-    let cnt = read_u32(data, pos, ctx)?;
-    let mut out = Vec::with_capacity(cnt.min(64));
-    for _ in 0..cnt {
-        out.push(read_str(data, pos, ctx)?);
-    }
-    Ok(out)
-}
-
 /// Validates a `.trn.md` `## Constants` name via `plate_linker.wasm::validate_const_name`.
 /// Returns `0` (valid), `1` (invalid identifier), or `2` (reserved keyword).
 pub fn validate_const_name_self_hosted(name: &str) -> Result<i64, RuntimeError> {
@@ -123,7 +85,7 @@ pub fn validate_const_name_self_hosted(name: &str) -> Result<i64, RuntimeError> 
         name.as_bytes(),
         &[],
         OutputKind::Scalar,
-        &cfg(),
+        &pass_cfg(),
     )?
     .return_i64)
 }
@@ -134,35 +96,21 @@ pub fn parse_case_bullet_self_hosted(
     param_names: &[&str],
 ) -> Result<Result<(SelfHostCaseTarget, String), String>, RuntimeError> {
     let joined = param_names.join("\n");
-    let raw = run_wasm_with_raw_bufs(
+    let raw = call_wasm_bytes(
         BOOTSTRAP_PLATE_LINKER_WASM,
         "parse_case_bullet",
         &[],
-        &[
-            (bullet.as_bytes(), u32_len(bullet.len(), "bullet")?),
-            (joined.as_bytes(), u32_len(joined.len(), "params")?),
-        ],
+        &[bullet.as_bytes(), joined.as_bytes()],
         &[],
-        OutputKind::Bytes,
-        &cfg(),
-    )?
-    .output_bytes
-    .ok_or_else(|| RuntimeError::Wasmtime("parse_case_bullet returned no bytes".to_owned()))?;
-    let Some((&tag, rest)) = raw.split_first() else {
-        return Err(RuntimeError::Wasmtime(
-            "parse_case_bullet empty output".to_owned(),
-        ));
+    )?;
+    let rest = match split_status_frame("parse_case_bullet", &raw, 1, 0)? {
+        Ok(p) => p,
+        Err(msg) => return Ok(Err(msg)),
     };
-    if tag == 0 {
-        return Ok(Err(String::from_utf8_lossy(rest).into_owned()));
-    }
-    if tag != 1 || rest.len() < 3 {
-        return Err(RuntimeError::Wasmtime(
-            "parse_case_bullet malformed output".to_owned(),
-        ));
-    }
-    let idx = usize::from(u16::from_le_bytes([rest[1], rest[2]]));
-    let target = match rest[0] {
+    let mut r = TlvReader::new(rest, "parse_case_bullet");
+    let kind = r.read_u8()?;
+    let idx = r.read_u16()?;
+    let target = match kind {
         0 => SelfHostCaseTarget::Seed,
         1 => SelfHostCaseTarget::Returns,
         2 => SelfHostCaseTarget::Stdout,
@@ -173,7 +121,7 @@ pub fn parse_case_bullet_self_hosted(
             )));
         }
     };
-    let val = String::from_utf8(rest[3..].to_vec())
+    let val = String::from_utf8(r.rest().to_vec())
         .map_err(|e| RuntimeError::Wasmtime(format!("parse_case_bullet UTF-8: {e}")))?;
     Ok(Ok((target, val)))
 }
@@ -185,96 +133,71 @@ pub fn substitute_sexpr_consts_self_hosted(
     consts: &[(&str, String)],
     shadowed: &[&str],
 ) -> Result<String, RuntimeError> {
-    let mut ctlv = Vec::new();
+    let mut cw = TlvWriter::with_capacity(consts.len() * 24);
     for (k, v) in consts {
-        push_len_str(&mut ctlv, k)?;
-        push_len_str(&mut ctlv, v)?;
+        cw.push_u32_str(k);
+        cw.push_u32_str(v);
     }
-    let mut stlv = Vec::new();
+    let mut sw = TlvWriter::with_capacity(shadowed.len() * 12);
     for s in shadowed {
-        push_len_str(&mut stlv, s)?;
+        sw.push_u32_str(s);
     }
-    let raw = run_wasm_with_raw_bufs(
+    let ctlv = cw.into_vec();
+    let stlv = sw.into_vec();
+    let raw = call_wasm_bytes(
         BOOTSTRAP_PLATE_LINKER_WASM,
         "substitute_sexpr_consts",
         &[],
-        &[
-            (expr_src.as_bytes(), u32_len(expr_src.len(), "expr_src")?),
-            (&ctlv, u32_len(ctlv.len(), "consts_tlv")?),
-            (&stlv, u32_len(stlv.len(), "shadowed_tlv")?),
-        ],
+        &[expr_src.as_bytes(), &ctlv, &stlv],
         &[],
-        OutputKind::Bytes,
-        &cfg(),
-    )?
-    .output_bytes
-    .ok_or_else(|| {
-        RuntimeError::Wasmtime("substitute_sexpr_consts returned no bytes".to_owned())
-    })?;
+    )?;
     String::from_utf8(raw)
         .map_err(|e| RuntimeError::Wasmtime(format!("substitute_sexpr_consts UTF-8: {e}")))
 }
 
 /// Verifies a closed-world Mermaid `flowchart` (`## Topology`) via `plate_linker.wasm::verify_topology_edges`.
 pub fn verify_topology_edges_self_hosted(input: &[u8]) -> Result<Vec<String>, RuntimeError> {
-    let raw = run_wasm_with_bytes(
+    let raw = call_wasm_bytes(
         BOOTSTRAP_PLATE_LINKER_WASM,
         "verify_topology_edges",
-        input,
         &[],
-        OutputKind::Bytes,
-        &cfg(),
-    )?
-    .output_bytes
-    .ok_or_else(|| RuntimeError::Wasmtime("verify_topology_edges returned no bytes".to_owned()))?;
-    let mut pos = 0usize;
-    decode_len_msgs(&raw, &mut pos, "verify_topology_edges")
+        &[input],
+        &[],
+    )?;
+    TlvReader::new(&raw, "verify_topology_edges").read_str_list()
 }
 
 /// Validates and builds a Mermaid `stateDiagram-v2` verification plan via `plate_linker.wasm::plan_fsm_verification`.
 pub fn plan_fsm_verification_self_hosted(
     input: &[u8],
 ) -> Result<Result<SelfHostFsmPlan, Vec<String>>, RuntimeError> {
-    let raw = run_wasm_with_bytes(
+    let raw = call_wasm_bytes(
         BOOTSTRAP_PLATE_LINKER_WASM,
         "plan_fsm_verification",
-        input,
         &[],
-        OutputKind::Bytes,
-        &cfg(),
-    )?
-    .output_bytes
-    .ok_or_else(|| RuntimeError::Wasmtime("plan_fsm_verification returned no bytes".to_owned()))?;
+        &[input],
+        &[],
+    )?;
     let Some((&tag, rest)) = raw.split_first() else {
         return Err(RuntimeError::Wasmtime(
             "plan_fsm_verification empty output".to_owned(),
         ));
     };
-    let mut pos = 0usize;
+    let mut r = TlvReader::new(rest, "plan_fsm_verification");
     if tag == 0 {
-        return Ok(Err(decode_len_msgs(
-            rest,
-            &mut pos,
-            "plan_fsm_verification",
-        )?));
+        return Ok(Err(r.read_str_list()?));
     }
     if tag != 1 {
         return Err(RuntimeError::Wasmtime(format!(
             "plan_fsm_verification bad status {tag}"
         )));
     }
-    let state_enum_idx = read_u32(rest, &mut pos, "fsm_plan")?;
-    let event_enum_idx = read_u32(rest, &mut pos, "fsm_plan")?;
-    let rmode = *rest
-        .get(pos)
-        .ok_or_else(|| RuntimeError::Wasmtime("fsm_plan truncated rmode".to_owned()))?;
-    pos += 1;
-    let acc = read_str(rest, &mut pos, "fsm_plan")?;
-    let has_rej = *rest
-        .get(pos)
-        .ok_or_else(|| RuntimeError::Wasmtime("fsm_plan truncated has_rej".to_owned()))?;
-    pos += 1;
-    let rej = read_str(rest, &mut pos, "fsm_plan")?;
+    let state_enum_idx = r.read_u32()?;
+    let event_enum_idx = r.read_u32()?;
+    let rmode = r.read_u8()?;
+    let acc = r.read_str()?;
+    let has_rej = r.read_u8()?;
+    let rej = r.read_str()?;
     let ret_mode = match rmode {
         0 => SelfHostFsmRetMode::IntCode,
         1 => SelfHostFsmRetMode::DirectState,
@@ -288,10 +211,10 @@ pub fn plan_fsm_verification_self_hosted(
             )));
         }
     };
-    let cell_cnt = read_u32(rest, &mut pos, "fsm_plan")?;
+    let cell_cnt = r.read_u32()?;
     let mut expected_to = Vec::with_capacity(cell_cnt);
     for _ in 0..cell_cnt {
-        let raw_v = read_u32(rest, &mut pos, "fsm_plan")?;
+        let raw_v = r.read_u32()?;
         let signed = i32::from_le_bytes(
             u32::try_from(raw_v)
                 .map_err(|_| RuntimeError::Wasmtime("fsm_plan cell overflow".to_owned()))?
@@ -305,6 +228,12 @@ pub fn plan_fsm_verification_self_hosted(
         ret_mode,
         expected_to,
     }))
+}
+
+fn push_len_str(out: &mut Vec<u8>, s: &str) -> Result<(), RuntimeError> {
+    out.extend_from_slice(&u32_len(s.len(), "tlv_str")?.to_le_bytes());
+    out.extend_from_slice(s.as_bytes());
+    Ok(())
 }
 
 /// Appends a [`TypedVal`] in canonical self-hosted TLV format.
@@ -356,48 +285,27 @@ pub fn encode_typed_val_tlv(val: &TypedVal, out: &mut Vec<u8>) -> Result<(), Run
     Ok(())
 }
 
-/// Decodes a [`TypedVal`] from canonical self-hosted TLV bytes at `*pos`.
-pub fn decode_typed_val_tlv(data: &[u8], pos: &mut usize) -> Result<TypedVal, RuntimeError> {
-    let tag = *data
-        .get(*pos)
-        .ok_or_else(|| RuntimeError::Wasmtime("truncated TypedVal TLV tag".to_owned()))?;
-    *pos += 1;
-    match tag {
-        TAG_INT => Ok(TypedVal::I64(read_i64(data, pos, "TypedVal::I64")?)),
-        TAG_BOOL => {
-            let b = *data
-                .get(*pos)
-                .ok_or_else(|| RuntimeError::Wasmtime("truncated TypedVal::Bool".to_owned()))?;
-            *pos += 1;
-            Ok(TypedVal::Bool(b != 0))
-        }
+fn decode_typed_val_reader(r: &mut TlvReader<'_>) -> Result<TypedVal, RuntimeError> {
+    match r.read_u8()? {
+        TAG_INT => Ok(TypedVal::I64(r.read_i64()?)),
+        TAG_BOOL => Ok(TypedVal::Bool(r.read_u8()? != 0)),
         TAG_UNIT => Ok(TypedVal::Unit),
-        TAG_BYTES => {
-            let len = read_u32(data, pos, "TypedVal::Bytes")?;
-            let end = pos.checked_add(len).ok_or_else(|| {
-                RuntimeError::Wasmtime("TypedVal::Bytes offset overflow".to_owned())
-            })?;
-            let slice = data
-                .get(*pos..end)
-                .ok_or_else(|| RuntimeError::Wasmtime("truncated TypedVal::Bytes".to_owned()))?;
-            *pos = end;
-            Ok(TypedVal::Bytes(slice.to_vec()))
-        }
+        TAG_BYTES => Ok(TypedVal::Bytes(r.read_bytes()?)),
         TAG_BUF => {
-            let cnt = read_u32(data, pos, "TypedVal::Buf")?;
-            let mut out = Vec::with_capacity(cnt.min(data.len().saturating_sub(*pos) / 8));
+            let cnt = r.read_u32()?;
+            let mut out = Vec::with_capacity(cnt.min(r.remaining() / 8));
             for _ in 0..cnt {
-                out.push(read_i64(data, pos, "TypedVal::Buf elem")?);
+                out.push(r.read_i64()?);
             }
             Ok(TypedVal::Buf(out))
         }
         TAG_STRUCT => {
-            let raw_name = read_str(data, pos, "TypedVal::Struct name")?;
-            let cnt = read_u32(data, pos, "TypedVal::Struct fields")?;
+            let raw_name = r.read_str()?;
+            let cnt = r.read_u32()?;
             let mut fields = Vec::with_capacity(cnt.min(64));
             for _ in 0..cnt {
-                let k = read_str(data, pos, "TypedVal::Struct field")?;
-                let v = decode_typed_val_tlv(data, pos)?;
+                let k = r.read_str()?;
+                let v = decode_typed_val_reader(r)?;
                 fields.push((k, v));
             }
             Ok(TypedVal::Struct {
@@ -406,11 +314,11 @@ pub fn decode_typed_val_tlv(data: &[u8], pos: &mut usize) -> Result<TypedVal, Ru
             })
         }
         TAG_ENUM => {
-            let variant = read_str(data, pos, "TypedVal::Enum variant")?;
-            let cnt = read_u32(data, pos, "TypedVal::Enum fields")?;
+            let variant = r.read_str()?;
+            let cnt = r.read_u32()?;
             let mut fields = Vec::with_capacity(cnt.min(64));
             for _ in 0..cnt {
-                fields.push(decode_typed_val_tlv(data, pos)?);
+                fields.push(decode_typed_val_reader(r)?);
             }
             Ok(TypedVal::Enum { variant, fields })
         }
@@ -420,6 +328,17 @@ pub fn decode_typed_val_tlv(data: &[u8], pos: &mut usize) -> Result<TypedVal, Ru
     }
 }
 
+/// Decodes a [`TypedVal`] from canonical self-hosted TLV bytes at `*pos`.
+pub fn decode_typed_val_tlv(data: &[u8], pos: &mut usize) -> Result<TypedVal, RuntimeError> {
+    let slice = data
+        .get(*pos..)
+        .ok_or_else(|| RuntimeError::Wasmtime("TypedVal TLV offset out of bounds".to_owned()))?;
+    let mut r = TlvReader::new(slice, "TypedVal");
+    let val = decode_typed_val_reader(&mut r)?;
+    *pos += r.pos();
+    Ok(val)
+}
+
 /// Runs one resumable step of `orchestrator.wasm::eval_prop_step`.
 pub fn eval_prop_step_self_hosted(
     expr_src: &str,
@@ -427,41 +346,30 @@ pub fn eval_prop_step_self_hosted(
     cache_tlv: &[u8],
     meta_tlv: &[u8],
 ) -> Result<SelfHostPropStep, RuntimeError> {
-    let raw = run_wasm_with_raw_bufs(
+    let raw = call_wasm_bytes(
         BOOTSTRAP_ORCHESTRATOR_WASM,
         "eval_prop_step",
         &[],
-        &[
-            (expr_src.as_bytes(), u32_len(expr_src.len(), "expr_src")?),
-            (env_tlv, u32_len(env_tlv.len(), "env_tlv")?),
-            (cache_tlv, u32_len(cache_tlv.len(), "cache_tlv")?),
-            (meta_tlv, u32_len(meta_tlv.len(), "meta_tlv")?),
-        ],
+        &[expr_src.as_bytes(), env_tlv, cache_tlv, meta_tlv],
         &[],
-        OutputKind::Bytes,
-        &cfg(),
-    )?
-    .output_bytes
-    .ok_or_else(|| RuntimeError::Wasmtime("eval_prop_step returned no bytes".to_owned()))?;
+    )?;
     let Some((&tag, rest)) = raw.split_first() else {
         return Err(RuntimeError::Wasmtime(
             "eval_prop_step empty output".to_owned(),
         ));
     };
-    let mut pos = 0usize;
+    let mut r = TlvReader::new(rest, "eval_prop_step");
     match tag {
         0 => Ok(SelfHostPropStep::Error(
             String::from_utf8_lossy(rest).into_owned(),
         )),
-        1 => Ok(SelfHostPropStep::Done(decode_typed_val_tlv(
-            rest, &mut pos,
-        )?)),
+        1 => Ok(SelfHostPropStep::Done(decode_typed_val_reader(&mut r)?)),
         2 => {
-            let callee = read_str(rest, &mut pos, "eval_prop_step callee")?;
-            let nargs = read_u32(rest, &mut pos, "eval_prop_step nargs")?;
+            let callee = r.read_str()?;
+            let nargs = r.read_u32()?;
             let mut args = Vec::with_capacity(nargs.min(16));
             for _ in 0..nargs {
-                args.push(decode_typed_val_tlv(rest, &mut pos)?);
+                args.push(decode_typed_val_reader(&mut r)?);
             }
             Ok(SelfHostPropStep::NeedCall { callee, args })
         }
@@ -490,7 +398,7 @@ pub fn compare_prop_vals_self_hosted(
         ],
         &[],
         OutputKind::Scalar,
-        &cfg(),
+        &pass_cfg(),
     )?;
     Ok(res.return_i64 != 0)
 }

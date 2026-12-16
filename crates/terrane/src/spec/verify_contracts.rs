@@ -5,6 +5,7 @@
 use crate::ir::{Module, format_expr, format_module};
 use crate::spec::ast::Spec;
 use crate::spec::verify::VerifyFailure;
+use crate::wasm::tlv::TlvWriter;
 use crate::wasm::{check_source_self_hosted, overlay_spec_contracts_self_hosted};
 
 pub(crate) fn check_contracted_source(
@@ -67,41 +68,25 @@ pub(crate) fn overlay_spec_contracts(
     }
 }
 
-fn push_u16_str(buf: &mut Vec<u8>, s: &str) {
-    let len = u16::try_from(s.len()).unwrap_or(u16::MAX);
-    buf.extend_from_slice(&len.to_le_bytes());
-    buf.extend_from_slice(&s.as_bytes()[..usize::from(len)]);
-}
-
-fn push_u32_str(buf: &mut Vec<u8>, s: &str) {
-    let len = u32::try_from(s.len()).unwrap_or(u32::MAX);
-    buf.extend_from_slice(&len.to_le_bytes());
-    buf.extend_from_slice(&s.as_bytes()[..len as usize]);
-}
-
 fn encode_exports_tlv(spec: &Spec) -> Vec<u8> {
-    let mut out = Vec::with_capacity(256 + spec.exports.len() * 128);
-    let ecnt = u32::try_from(spec.exports.len()).unwrap_or(u32::MAX);
-    out.extend_from_slice(&ecnt.to_le_bytes());
+    let mut w = TlvWriter::with_capacity(256 + spec.exports.len() * 128);
+    w.push_u32(spec.exports.len());
     for exp in &spec.exports {
-        push_u16_str(&mut out, &exp.name);
-        push_u16_str(&mut out, &exp.ret.to_string());
-        let pcnt = u16::try_from(exp.params.len()).unwrap_or(u16::MAX);
-        out.extend_from_slice(&pcnt.to_le_bytes());
+        w.push_u16_str(&exp.name);
+        w.push_u16_str(&exp.ret.to_string());
+        w.push_u16(exp.params.len());
         for p in &exp.params {
-            push_u16_str(&mut out, &p.name);
-            push_u16_str(&mut out, &p.ty.to_string());
+            w.push_u16_str(&p.name);
+            w.push_u16_str(&p.ty.to_string());
         }
-        let rcnt = u16::try_from(exp.requires.len()).unwrap_or(u16::MAX);
-        out.extend_from_slice(&rcnt.to_le_bytes());
+        w.push_u16(exp.requires.len());
         for req in &exp.requires {
-            push_u32_str(&mut out, &format_expr(req));
+            w.push_u32_str(&format_expr(req));
         }
-        let ens_count = u16::try_from(exp.ensures.len()).unwrap_or(u16::MAX);
-        out.extend_from_slice(&ens_count.to_le_bytes());
+        w.push_u16(exp.ensures.len());
         for ens in &exp.ensures {
-            push_u32_str(&mut out, &format_expr(ens));
+            w.push_u32_str(&format_expr(ens));
         }
     }
-    out
+    w.into_vec()
 }

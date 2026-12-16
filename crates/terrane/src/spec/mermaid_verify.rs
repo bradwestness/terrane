@@ -8,8 +8,9 @@ use crate::ir::{EnumDef, Function, Module, Type};
 use crate::spec::ast::{Budget, SequenceScenario, Spec, StateMachineScenario, TopologyDiagram};
 use crate::spec::markdown_cases::{resolve_case_stdout, resolve_case_value};
 use crate::spec::policy::{effects_to_mask, pack_cap_flags};
-use crate::spec::scenarios::{check_budget_limits, typed_vals_match};
+use crate::spec::scenarios::{ScenarioMetrics, check_budget_limits, typed_vals_match};
 use crate::spec::verify::VerifyFailure;
+use crate::wasm::tlv::TlvWriter;
 use crate::wasm::{
     RunConfig, SelfHostFsmRetMode, TypedVal, plan_fsm_verification_self_hosted, run_wasm_typed,
     verify_topology_edges_self_hosted,
@@ -17,44 +18,21 @@ use crate::wasm::{
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-#[derive(Default)]
-pub(crate) struct MermaidRunStats {
-    pub(crate) passed: usize,
-    pub(crate) peak_fuel: u64,
-    pub(crate) peak_arena_bytes: u32,
+fn push_opt_effects(w: &mut TlvWriter, opt: Option<&BTreeSet<crate::ir::Effect>>) {
+    w.push_u8(u8::from(opt.is_some()));
+    w.push_u16_raw(opt.map_or(0, effects_to_mask));
 }
 
-impl MermaidRunStats {
-    fn record(&mut self, fuel: u64, arena: u32) {
-        self.peak_fuel = self.peak_fuel.max(fuel);
-        self.peak_arena_bytes = self.peak_arena_bytes.max(arena);
-    }
-}
-
-fn push_opt_effects(out: &mut Vec<u8>, opt: Option<&BTreeSet<crate::ir::Effect>>) {
-    out.push(u8::from(opt.is_some()));
-    out.extend_from_slice(&opt.map_or(0, effects_to_mask).to_le_bytes());
-}
-
-fn push_u32(out: &mut Vec<u8>, v: usize) {
-    out.extend_from_slice(&u32::try_from(v).unwrap_or(0).to_le_bytes());
-}
-
-fn push_len_str(out: &mut Vec<u8>, s: &str) {
-    push_u32(out, s.len());
-    out.extend_from_slice(s.as_bytes());
-}
-
-fn push_str_list(out: &mut Vec<u8>, list: &[String]) {
-    push_u32(out, list.len());
+fn push_string_list(w: &mut TlvWriter, list: &[String]) {
+    w.push_u32(list.len());
     for s in list {
-        push_len_str(out, s);
+        w.push_u32_str(s);
     }
 }
 
-fn push_opt_str(out: &mut Vec<u8>, opt: Option<&str>) {
-    out.push(u8::from(opt.is_some()));
-    push_len_str(out, opt.unwrap_or(""));
+fn push_opt_str(w: &mut TlvWriter, opt: Option<&str>) {
+    w.push_u8(u8::from(opt.is_some()));
+    w.push_u32_str(opt.unwrap_or(""));
 }
 
 fn push_err(failures: &mut Vec<VerifyFailure>, stage: &str, message: String) {
@@ -72,56 +50,56 @@ fn unit_enum(name: &str) -> TypedVal {
     }
 }
 
-fn push_type_tag(out: &mut Vec<u8>, ty: &Type) {
+fn push_type_tag(w: &mut TlvWriter, ty: &Type) {
     match ty {
         Type::Named(n) => {
-            out.push(1);
-            push_len_str(out, n);
+            w.push_u8(1);
+            w.push_u32_str(n);
         }
         other => {
-            out.push(0);
-            push_len_str(out, &other.to_string());
+            w.push_u8(0);
+            w.push_u32_str(&other.to_string());
         }
     }
 }
 
 fn encode_fsm_plan_input(fsm: &StateMachineScenario, func: &Function, module: &Module) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(512);
-    push_len_str(&mut buf, &fsm.callee);
-    push_u32(&mut buf, func.params.len());
+    let mut w = TlvWriter::with_capacity(512);
+    w.push_u32_str(&fsm.callee);
+    w.push_u32(func.params.len());
     for p in &func.params {
-        push_type_tag(&mut buf, &p.ty);
+        push_type_tag(&mut w, &p.ty);
     }
     let (ret_kind, ret_name) = match &func.ret {
         Type::I64 => (0u8, "i64".to_owned()),
         Type::Named(n) => (1u8, n.clone()),
         other => (2u8, other.to_string()),
     };
-    buf.push(ret_kind);
-    push_len_str(&mut buf, &ret_name);
-    push_u32(&mut buf, module.enums.len());
+    w.push_u8(ret_kind);
+    w.push_u32_str(&ret_name);
+    w.push_u32(module.enums.len());
     for en in &module.enums {
-        push_len_str(&mut buf, &en.name);
-        push_u32(&mut buf, en.variants.len());
+        w.push_u32_str(&en.name);
+        w.push_u32(en.variants.len());
         for v in &en.variants {
-            push_len_str(&mut buf, &v.name);
-            push_u32(&mut buf, v.fields.len());
+            w.push_u32_str(&v.name);
+            w.push_u32(v.fields.len());
             for fty in &v.fields {
-                push_type_tag(&mut buf, fty);
+                push_type_tag(&mut w, fty);
             }
         }
     }
-    push_str_list(&mut buf, &fsm.initial_states);
-    push_str_list(&mut buf, &fsm.terminal_states);
-    push_u32(&mut buf, fsm.transitions.len());
+    push_string_list(&mut w, &fsm.initial_states);
+    push_string_list(&mut w, &fsm.terminal_states);
+    w.push_u32(fsm.transitions.len());
     for tr in &fsm.transitions {
-        push_len_str(&mut buf, &tr.from);
-        push_len_str(&mut buf, &tr.event);
-        push_len_str(&mut buf, &tr.to);
+        w.push_u32_str(&tr.from);
+        w.push_u32_str(&tr.event);
+        w.push_u32_str(&tr.to);
     }
-    push_opt_str(&mut buf, fsm.accepted_variant.as_deref());
-    push_opt_str(&mut buf, fsm.rejected_variant.as_deref());
-    buf
+    push_opt_str(&mut w, fsm.accepted_variant.as_deref());
+    push_opt_str(&mut w, fsm.rejected_variant.as_deref());
+    w.into_vec()
 }
 
 pub(crate) fn verify_state_machine(
@@ -131,8 +109,8 @@ pub(crate) fn verify_state_machine(
     run_cfg: &RunConfig,
     budget: &Budget,
     failures: &mut Vec<VerifyFailure>,
-) -> MermaidRunStats {
-    let mut stats = MermaidRunStats::default();
+) -> ScenarioMetrics {
+    let mut stats = ScenarioMetrics::default();
     let Some(func) = module.functions.iter().find(|f| f.name == fsm.callee) else {
         push_err(
             failures,
@@ -293,7 +271,7 @@ fn verify_terminal_predicate(
     wasm: &[u8],
     run_cfg: &RunConfig,
     budget: &Budget,
-    stats: &mut MermaidRunStats,
+    stats: &mut ScenarioMetrics,
     failures: &mut Vec<VerifyFailure>,
 ) {
     let term_set: BTreeSet<&str> = fsm.terminal_states.iter().map(String::as_str).collect();
@@ -346,8 +324,8 @@ pub(crate) fn verify_sequence_scenario(
     budget: &Budget,
     fixture_roots: &[PathBuf],
     failures: &mut Vec<VerifyFailure>,
-) -> MermaidRunStats {
-    let mut stats = MermaidRunStats::default();
+) -> ScenarioMetrics {
+    let mut stats = ScenarioMetrics::default();
     let mut cfg = base_cfg.clone();
     if let Some(seed) = seq.seed {
         cfg.seed = seed;
@@ -447,20 +425,21 @@ pub(crate) fn verify_topology_diagram(
     spec: &Spec,
     failures: &mut Vec<VerifyFailure>,
 ) -> usize {
-    let mut input = Vec::with_capacity(256);
-    input.extend_from_slice(&pack_cap_flags(&spec.capabilities).to_le_bytes());
-    push_len_str(&mut input, &spec.name);
-    push_u32(&mut input, spec.deps.len());
+    let mut w = TlvWriter::with_capacity(256);
+    w.push_i64(pack_cap_flags(&spec.capabilities));
+    w.push_u32_str(&spec.name);
+    w.push_u32(spec.deps.len());
     for dep in &spec.deps {
-        push_len_str(&mut input, &dep.plate);
-        push_opt_effects(&mut input, dep.allow.as_ref());
+        w.push_u32_str(&dep.plate);
+        push_opt_effects(&mut w, dep.allow.as_ref());
     }
-    push_u32(&mut input, topo.edges.len());
+    w.push_u32(topo.edges.len());
     for edge in &topo.edges {
-        push_len_str(&mut input, &edge.from);
-        push_len_str(&mut input, &edge.to);
-        push_opt_effects(&mut input, edge.allow.as_ref());
+        w.push_u32_str(&edge.from);
+        w.push_u32_str(&edge.to);
+        push_opt_effects(&mut w, edge.allow.as_ref());
     }
+    let input = w.into_vec();
     match verify_topology_edges_self_hosted(&input) {
         Ok(errs) if errs.is_empty() => 1,
         Ok(errs) => {

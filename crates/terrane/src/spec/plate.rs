@@ -5,11 +5,10 @@
 //! `## Includes` (e.g. `std` bundling `std/core` + `std/alloc`), or both.
 
 use crate::ir::{Module, format_module};
-use crate::spec::ast::{Budget, CapabilityPolicy, Spec};
+use crate::spec::ast::{Budget, CapabilityPolicy, Spec, SpecParseError};
 use crate::spec::markdown::is_valid_namespace;
 use crate::spec::markdown_helpers::md_err;
 use crate::spec::parse_spec;
-use crate::spec::parser::SpecParseError;
 use crate::spec::plate_discover::resolve_plate_entrypoint;
 use crate::spec::policy::{apply_policy_ceiling, effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::wasm::{check_module_caps_self_hosted, parse_markdown_spec_self_hosted, parse_module};

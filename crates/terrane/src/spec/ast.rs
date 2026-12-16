@@ -1,9 +1,23 @@
 //! AST definitions for Executable Markdown (`.trn.md`) boundary specifications.
 
 use crate::ir::{Effect, SExpr, Type};
+pub use crate::wasm::{FuzzGen, FuzzVar};
 use crate::wasm::{SmtMode, TypedVal};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use thiserror::Error;
+
+/// Error returned while parsing a `.trn.md` specification document.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[error("spec parse error at {line}:{col}: {message}")]
+pub struct SpecParseError {
+    /// 1-based line number.
+    pub line: usize,
+    /// 1-based column number.
+    pub col: usize,
+    /// Explanation of the syntax failure.
+    pub message: String,
+}
 
 /// A parsed `.trn.md` specification defining the human-audited boundary of a Terrane module.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -201,6 +215,22 @@ pub enum SimulateOp {
     Ge,
 }
 
+impl SimulateOp {
+    /// Decodes a self-hosted comparison operator tag (`1=Eq, 2=Ne, 3=Lt, 4=Le, 5=Gt, 6=Ge`).
+    #[must_use]
+    pub const fn from_tag(tag: u8) -> Option<Self> {
+        match tag {
+            1 => Some(Self::Eq),
+            2 => Some(Self::Ne),
+            3 => Some(Self::Lt),
+            4 => Some(Self::Le),
+            5 => Some(Self::Gt),
+            6 => Some(Self::Ge),
+            _ => None,
+        }
+    }
+}
+
 /// Multi-seed deterministic chaos simulation scenario (`### Simulate (N seeds)`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimulateScenario {
@@ -263,52 +293,6 @@ pub struct SequenceScenario {
     pub seed: Option<u64>,
     /// Ordered call/response steps executed against the compiled `.wasm`.
     pub steps: Vec<SequenceStep>,
-}
-
-/// Input domain generator for a structured `### Fuzz` or `### Property` variable.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum FuzzGen {
-    /// Signed integer in inclusive range `[lo, hi]`.
-    IntRange {
-        /// Inclusive lower bound.
-        lo: i64,
-        /// Inclusive upper bound.
-        hi: i64,
-    },
-    /// Arbitrary `bytes` slice with length in `[min_len, max_len]` (edge corpus + mutations).
-    Bytes {
-        /// Minimum byte length.
-        min_len: usize,
-        /// Maximum byte length.
-        max_len: usize,
-    },
-    /// Printable ASCII `bytes` (`0x20..=0x7E`) with length in `[min_len, max_len]`.
-    Ascii {
-        /// Minimum byte length.
-        min_len: usize,
-        /// Maximum byte length.
-        max_len: usize,
-    },
-    /// `buf` (`i64` slice) with length in `[min_len, max_len]` and elements in `[elem_lo, elem_hi]`.
-    Buf {
-        /// Minimum element count.
-        min_len: usize,
-        /// Maximum element count.
-        max_len: usize,
-        /// Inclusive minimum element value.
-        elem_lo: i64,
-        /// Inclusive maximum element value.
-        elem_hi: i64,
-    },
-}
-
-/// Named fuzz/property generator binding.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FuzzVar {
-    /// Quantified variable name.
-    pub name: String,
-    /// Input generator domain.
-    pub generator: FuzzGen,
 }
 
 /// Structured algebraic, round-trip, or differential property (`#### Property` / `#### Fuzz`).

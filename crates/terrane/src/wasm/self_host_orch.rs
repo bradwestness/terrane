@@ -8,6 +8,7 @@ use crate::wasm::bridge::{
     run_wasm_with_raw_bufs,
 };
 use crate::wasm::runtime::{RunConfig, RuntimeError};
+use crate::wasm::self_host_parse::lex_and_parse_raw;
 use crate::wasm::self_host_smt::SmtMode;
 use serde::{Deserialize, Serialize};
 
@@ -287,31 +288,11 @@ fn run_module_frontend(
     cfg: &RunConfig,
     fuel: &mut u64,
 ) -> Result<(Vec<i64>, [i64; 6]), RuntimeError> {
-    let lex_run = run_wasm_with_bytes(
-        &pipeline.lexer_wasm,
-        "tokenize",
-        mod_src.as_bytes(),
-        &[],
-        OutputKind::I64Buf,
-        cfg,
-    )?;
-    *fuel = fuel.saturating_add(lex_run.fuel_consumed);
-    let tok_words = lex_run
-        .output_i64s
-        .ok_or_else(|| RuntimeError::Wasmtime("sexpr_lexer.wasm returned no buffer".to_owned()))?;
-
-    let parse_run = run_wasm_with_i64s(
-        &pipeline.parser_wasm,
-        "parse_tokens",
-        &tok_words,
-        &[],
-        OutputKind::I64Buf,
-        cfg,
-    )?;
-    *fuel = fuel.saturating_add(parse_run.fuel_consumed);
-    let ast_words = parse_run
-        .output_i64s
-        .ok_or_else(|| RuntimeError::Wasmtime("sexpr_parser.wasm returned no buffer".to_owned()))?;
+    let raw = lex_and_parse_raw(&pipeline.lexer_wasm, &pipeline.parser_wasm, mod_src, cfg)?;
+    *fuel = fuel
+        .saturating_add(raw.lex_fuel)
+        .saturating_add(raw.parse_fuel);
+    let ast_words = raw.ast_words;
 
     let chk_run = run_wasm_with_bytes_and_i64s(
         &pipeline.checker_wasm,

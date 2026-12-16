@@ -27,6 +27,7 @@ pub mod self_host_spec;
 mod self_host_spec_decode;
 pub mod self_host_values;
 pub mod self_host_verify;
+pub(crate) mod tlv;
 mod typed_bridge;
 mod typed_val;
 
@@ -98,8 +99,8 @@ pub use self_host_values::{
     validate_sm_transitions_self_hosted,
 };
 pub use self_host_verify::{
-    SelfHostBulletSplit, SelfHostFuzzGen, SelfHostFuzzVar, SelfHostPropertyHeader,
-    generate_fuzz_batch_self_hosted, parse_property_heading_self_hosted,
+    FuzzGen, FuzzVar, SelfHostBulletSplit, SelfHostFuzzGen, SelfHostFuzzVar,
+    SelfHostPropertyHeader, generate_fuzz_batch_self_hosted, parse_property_heading_self_hosted,
     split_property_bullet_self_hosted,
 };
 pub use typed_bridge::run_wasm_typed;
