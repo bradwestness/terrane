@@ -2,7 +2,8 @@
 //! (`main.trn.md` convention or explicit `## Entrypoint` in `_plate.trn.md`).
 
 use crate::spec::plate::{PLATE_FILENAME, TRN_DIR_NAME, parse_plate_manifest};
-use crate::spec::plate_plan::inspect_plate;
+use crate::wasm::tlv::TlvReader;
+use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes_slices};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -117,37 +118,36 @@ fn strip_plate_suffix(dir: &Path, plate_name: &str) -> Option<PathBuf> {
 }
 
 fn discover_executable_plates(root: &Path) -> Result<Vec<String>, String> {
-    let mut found = Vec::new();
-    collect_executable_plate_names(root, root, &mut found)?;
-    found.sort();
-    Ok(found)
-}
+    let _ = fs::read_dir(root).map_err(|e| format!("failed to read '{}': {e}", root.display()))?;
+    let cfg = RunConfig {
+        fuel_limit: 4_000_000_000,
+        fs_host_root: Some(root.to_path_buf()),
+        fs_read_only: true,
+        fs_max_file_bytes: 4 * 1024 * 1024,
+        ..RunConfig::default()
+    };
+    let raw = run_wasm_with_bytes_slices(
+        BOOTSTRAP_CLI_WASM,
+        "discover_executable_plates",
+        &[],
+        &[],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .map_err(|e| format!("self-hosted cli.wasm::discover_executable_plates failed: {e}"))?
+    .output_bytes
+    .ok_or_else(|| "cli.wasm::discover_executable_plates returned no bytes".to_owned())?;
 
-fn collect_executable_plate_names(
-    root: &Path,
-    dir: &Path,
-    out: &mut Vec<String>,
-) -> Result<(), String> {
-    let entries =
-        fs::read_dir(dir).map_err(|e| format!("failed to read '{}': {e}", dir.display()))?;
-    for entry in entries {
-        let path = entry
-            .map_err(|e| format!("dir entry error in '{}': {e}", dir.display()))?
-            .path();
-        if !path.is_dir() || path.file_name().and_then(|n| n.to_str()) == Some(TRN_DIR_NAME) {
-            continue;
-        }
-        if let Ok(rel) = path.strip_prefix(root) {
-            let name = rel.to_string_lossy().replace('\\', "/");
-            if let Ok(plan) = inspect_plate(&name, root)
-                && plan.entrypoint.is_some()
-            {
-                out.push(name);
-            }
-        }
-        collect_executable_plate_names(root, &path, out)?;
-    }
-    Ok(())
+    let Some((&0, rest)) = raw.split_first() else {
+        return Err("cli.wasm::discover_executable_plates returned error status".to_owned());
+    };
+    let mut r = TlvReader::new(rest, "discover_executable_plates");
+    let found = r
+        .read_str_list()
+        .map_err(|e| format!("cli.wasm::discover_executable_plates malformed TLV: {e}"))?;
+    r.expect_eof()
+        .map_err(|e| format!("cli.wasm::discover_executable_plates trailing bytes: {e}"))?;
+    Ok(found)
 }
 
 /// Reads a `.trn` module file and, when it lives inside a Plate's `.trn/` folder alongside a

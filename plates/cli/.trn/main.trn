@@ -197,4 +197,41 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/workspace/planner::plan_workspace specs_label src_label)))))
+      (ret (call cli/workspace/planner::plan_workspace specs_label src_label))))
+
+  ; Exported self-hosted BLAKE3 function node hash.
+  (fn graph_node_hash
+    (params (ref canonical_fn bytes))
+    (eff alloc)
+    (ens (eq (len result) 16))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/graph::graph_node_hash canonical_fn))))
+
+  ; Exported self-hosted semantic graph root-hash, caller adjacency, and invalidation engine.
+  (fn graph_analyze
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/graph::graph_analyze req_tlv))))
+
+  ; Exported self-hosted runtime capability sandbox mask computation.
+  (fn compute_runtime_sandbox_mask
+    (params (val cap_flags i64))
+    (eff)
+    (ens (or (eq result -1) (and (ge result 0) (le result 511))))
+    (ret i64)
+    (body
+      (ret (call cli/plate/resolver::compute_runtime_sandbox_mask cap_flags))))
+
+  ; Exported self-hosted executable Plate discovery across a mounted plates root.
+  (fn discover_executable_plates
+    (params)
+    (eff alloc fs)
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body
+      (ret (call cli/plate/resolver::discover_executable_plates)))))
