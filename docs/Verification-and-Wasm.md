@@ -1,8 +1,8 @@
 # Verification & WebAssembly AOT
 
-## Z3 SMT Verification (`smt_vcgen.wasm` + `terrane-smt`)
+## Z3 SMT Verification (`smt_vcgen.wasm` + `terrane::smt`)
 
-Terrane's self-hosted `plates/compiler/.trn/bootstrap/smt_vcgen.wasm` lowers each function into path-sensitive, interprocedural SMT-LIB2 verification conditions and `terrane-smt` solves each obligation independently via `z3 -in -smt2`:
+Terrane's self-hosted `plates/compiler/.trn/bootstrap/smt_vcgen.wasm` lowers each function into path-sensitive, interprocedural SMT-LIB2 verification conditions and `terrane::smt` solves each obligation independently via `z3 -in -smt2`:
 
 - **Postconditions (`ens`):** Verified at every `(ret ...)` path under the function's preconditions and branch guards.
 - **Call-site preconditions (`req`):** Verified before every `(call callee ...)`, after which the callee's `ens` clauses are assumed for the return value.
@@ -19,7 +19,7 @@ Terrane's self-hosted `plates/compiler/.trn/bootstrap/smt_vcgen.wasm` lowers eac
   - Directory `_plate.trn.md` ceilings enforce `- Overflow:` monotonically (child specs inherit parent policy automatically and cannot weaken `checked` or `bv64` back to `int`).
 - **Inline assertions (`assert`):** Proved at the exact program point, then assumed for subsequent statements.
 
-When any obligation fails (`sat`), `terrane-smt` queries `(get-value ...)` and returns a structured JSON counterexample mapping parameter names to concrete failing inputs.
+When any obligation fails (`sat`), `terrane::smt` queries `(get-value ...)` and returns a structured JSON counterexample mapping parameter names to concrete failing inputs.
 
 ## Direct WebAssembly Emission (`wasm_emit.wasm`)
 
@@ -32,7 +32,7 @@ When any obligation fails (`sat`), `terrane-smt` queries `(get-value ...)` and r
 
 - **Instruction Fuel Profiling:** Enables `consume_fuel(true)` to enforce deterministic execution budgets and report exact instruction fuel consumed.
 - **Virtualized Capabilities (`SimFs`, `SimHttp`, `SimDb`, `SimChan`, `SimNet`):** All host capabilities (`io`, `clock`, `rng`, `async`, `fs`, `http`, `db`, `net`) run against zero-ambient-authority deterministic virtual runtimes for bit-identical replay and multi-seed chaos testing (`### Simulate`).
-- **Process-wide Compiled Module Cache:** `terrane-wasm` compiles each `.wasm` binary once via Cranelift while isolating every call in a fresh `Store` and `Instance`.
+- **Process-wide Compiled Module Cache:** `terrane::wasm` compiles each `.wasm` binary once via Cranelift while isolating every call in a fresh `Store` and `Instance`.
 - **Cranelift AOT (`.cwasm`):** `terrane emit <file> -o out.cwasm --aot` precompiles `.wasm` into native x86_64/ARM64 machine code ahead of time via `Engine::precompile_module`.
 
 See [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] for the full mechanical verification architecture.

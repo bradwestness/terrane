@@ -36,7 +36,7 @@ if [[ "$PROFILE" == "release" ]]; then
   BIN="$ROOT/target/release/terrane"
 fi
 
-cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane-cli "${CARGO_FLAGS[@]}"
+cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane --bin terrane "${CARGO_FLAGS[@]}"
 
 "$BIN" emit "$ROOT/plates/compiler/.trn/sexpr_lexer.trn" -o "$OUT/wasm/sexpr_lexer.wasm"
 "$BIN" emit "$ROOT/plates/compiler/.trn/sexpr_parser.trn" -o "$OUT/wasm/sexpr_parser.wasm"

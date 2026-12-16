@@ -1,12 +1,6 @@
 [workspace]
 resolver = "3"
-members = [
-  "crates/terrane-ir",
-  "crates/terrane-smt",
-  "crates/terrane-wasm",
-  "crates/terrane-spec",
-  "crates/terrane-cli",
-]
+members = ["crates/terrane"]
 
 [workspace.package]
 version = "0.1.0"
@@ -22,10 +16,6 @@ serde_json = "1"
 thiserror = "2"
 wasmparser = "0.264"
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std"] }
-terrane-ir = { path = "crates/terrane-ir" }
-terrane-smt = { path = "crates/terrane-smt" }
-terrane-wasm = { path = "crates/terrane-wasm" }
-terrane-spec = { path = "crates/terrane-spec" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
