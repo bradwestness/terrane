@@ -67,7 +67,7 @@
     (params (mut v VecI64) (val item i64))
     (eff alloc)
     (req (and (ge (get v count) 0) (le (get v count) (len (get v data))) (lt (get v count) 8388608)))
-    (ens (eq result (add (get v count) 0)))
+    (ens (and (eq result (get v count)) (eq (get v count) (add (old (get v count)) 1)) (ge (get v count) 1) (le (get v count) (len (get v data)))))
     (ret i64)
     (body
       (let n (get v count))
@@ -89,6 +89,7 @@
     (params (mut v VecI64))
     (eff)
     (req (and (gt (get v count) 0) (le (get v count) (len (get v data)))))
+    (ens (and (eq (get v count) (sub (old (get v count)) 1)) (ge (get v count) 0) (le (get v count) (len (get v data)))))
     (ret i64)
     (body
       (let last_idx (sub (get v count) 1))

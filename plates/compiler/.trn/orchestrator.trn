@@ -72,6 +72,7 @@
   (const EX_LOAD i64 12)
   (const EX_LOADU8 i64 13)
   (const EX_FORALL i64 14)
+  (const EX_OLD i64 15)
 
   ; Inline expression binary op codes
   (const EX_OP_IMPLIES i64 1)
@@ -1275,7 +1276,9 @@
                   (if (call ex_slice_eq src ts te "len")
                     (then (ret (call ex_mk_node nodes st EX_BUFLEN a0 0 0))))
                   (if (call ex_slice_eq src ts te "tag")
-                    (then (ret (call ex_mk_node nodes st EX_ENUMTAG a0 0 0))))))
+                    (then (ret (call ex_mk_node nodes st EX_ENUMTAG a0 0 0))))
+                  (if (call ex_slice_eq src ts te "old")
+                    (then (ret (call ex_mk_node nodes st EX_OLD a0 0 0))))))
               (if (and (eq argc 2) (call ex_slice_eq src ts te "is")
                        (ge head 0) (le (add (mul head 4) 3) (len nodes)))
                 (then
@@ -1716,6 +1719,12 @@
       (if (eq kind EX_ENUMTAG)
         (then
           (do (call ex_w_lit out st "(tag "))
+          (do (call ex_emit_node src nodes a out st (add depth 1)))
+          (do (call ex_w_lit out st ")"))
+          (ret unit)))
+      (if (eq kind EX_OLD)
+        (then
+          (do (call ex_w_lit out st "(old "))
           (do (call ex_emit_node src nodes a out st (add depth 1)))
           (do (call ex_w_lit out st ")"))
           (ret unit)))

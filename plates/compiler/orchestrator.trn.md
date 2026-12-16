@@ -116,7 +116,7 @@ Formats a parsed `.trn.md` specification (`spec_src`, `spec_buf` from `spec_pars
 
 ### `lower_inline_expr(src: bytes) -> bytes`
 
-Lexes and parses a `.trn.md` inline contract or property expression into a canonical Terrane prefix S-expression (supporting `=>`, `||`, `&&`, chained comparisons, arithmetic, unary `!`/`-`, postfix `.field`, `if c { a } else { b }`, `len`, `tag`, `is`, and function calls). Returns a NUL-prefixed error message on invalid syntax.
+Lexes and parses a `.trn.md` inline contract or property expression into a canonical Terrane prefix S-expression (supporting `=>`, `||`, `&&`, chained comparisons, arithmetic, unary `!`/`-`, postfix `.field`, `if c { a } else { b }`, `len`, `tag`, `is`, `old`, `forall`, and function calls). Returns a NUL-prefixed error message on invalid syntax.
 
 - Returns `len(result) > 0`
 
@@ -137,6 +137,7 @@ Lexes and parses a `.trn.md` inline contract or property expression into a canon
 | "a between 0 and max and b between 0 and max" | "(and (and (le 0 a) (le a max)) (and (le 0 b) (le b max)))" |
 | "state is Shipped implies result < 0" | "(implies (is state Shipped) (lt result 0))" |
 | "state is not Shipped or not flag" | "(or (not (is state Shipped)) (not flag))" |
+| "b.depth == old(b.depth) + 1" | "(eq (get b depth) (add (old (get b depth)) 1))" |
 
 ### `eval_prop_step(expr_src: bytes, env_tlv: bytes, call_cache_tlv: bytes, meta_tlv: bytes) -> bytes`
 

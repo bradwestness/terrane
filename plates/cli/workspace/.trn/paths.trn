@@ -273,7 +273,7 @@
           (let_mut pos 0)
           (let_mut g 0)
           (while
-            (inv (and (ge pos 0) (le pos mlen) (ge g 0) (le g 256) (ge (get sb count) 0) (le (get sb count) (len (get sb data))) (le (get sb count) 2000000)))
+            (inv (and (ge pos 0) (le pos mlen) (ge g 0) (le g 256) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
             (decreases (sub 256 g))
             (and (lt pos mlen) (lt g 256))
             (if (gt (get sb count) 1000000) (then (break)))

@@ -112,6 +112,11 @@
       (ge (len (get m keys)) (get m cap))
       (ge (len (get m vals)) (get m cap))
       (ge (len (get m states)) (get m cap))))
+    (ens (and
+      (gt (get m cap) 0)
+      (ge (len (get m keys)) (get m cap))
+      (ge (len (get m vals)) (get m cap))
+      (ge (len (get m states)) (get m cap))))
     (ret unit)
     (body
       (let old_cap (get m cap))
@@ -153,6 +158,11 @@
     (params (mut m MapI64) (val key i64) (val val_in i64))
     (eff alloc)
     (req (and
+      (gt (get m cap) 0)
+      (ge (len (get m keys)) (get m cap))
+      (ge (len (get m vals)) (get m cap))
+      (ge (len (get m states)) (get m cap))))
+    (ens (and
       (gt (get m cap) 0)
       (ge (len (get m keys)) (get m cap))
       (ge (len (get m vals)) (get m cap))
@@ -211,6 +221,11 @@
     (params (mut m MapI64) (val key i64))
     (eff)
     (req (and
+      (gt (get m cap) 0)
+      (ge (len (get m keys)) (get m cap))
+      (ge (len (get m vals)) (get m cap))
+      (ge (len (get m states)) (get m cap))))
+    (ens (and
       (gt (get m cap) 0)
       (ge (len (get m keys)) (get m cap))
       (ge (len (get m vals)) (get m cap))

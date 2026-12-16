@@ -21,7 +21,7 @@ Returns `true` iff `c` has been initialized.
 
 Initializes `c` with `val_in` iff unset (returning `true`); subsequent calls are no-ops returning `false` without modifying `c.value`.
 
-- Returns `c.initialized == true`
+- Returns `c.initialized == true and c.value == if old(c.initialized) { old(c.value) } else { val_in }`
 
 ### `once_get_or(c: OnceCellI64, default_val: int) -> int`
 
@@ -31,7 +31,7 @@ Returns `c.value` if initialized, or `default_val` otherwise.
 
 Initializes `c` with `fallback_val` if unset and returns the permanently stored value.
 
-- Returns `c.initialized == true and result == c.value`
+- Returns `c.initialized == true and c.value == if old(c.initialized) { old(c.value) } else { fallback_val } and result == c.value`
 
 ### `once_demo(first: int, second: int) -> int`
 

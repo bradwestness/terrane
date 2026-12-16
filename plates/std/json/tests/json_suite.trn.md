@@ -48,3 +48,7 @@ Verifies that 64-level nested arrays and objects pass `validate` while 65-level 
 ### `test_rfc8259_rejections_and_surrogates() -> bool`
 
 Verifies strict RFC 8259 rejections (raw control bytes, `-01`, `.5`, `1e`, `1e-`, malformed `\u` escapes, missing/trailing commas) and lone-surrogate rejection in `unescape_string`.
+
+### `test_builder_depth_framing() -> bool`
+
+Builds nested JSON objects and arrays while Z3 statically proves exact nesting depth framing (`depth == 0 -> 1 -> 2 -> 1 -> 0`) via `old(b.depth)` postconditions.

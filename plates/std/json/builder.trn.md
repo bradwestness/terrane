@@ -27,67 +27,85 @@ Allocates an empty `JsonBuilder` with initial byte capacity `cap`.
 
 Starts a JSON object (`{`), automatically emitting a leading comma if required by an enclosing array.
 
-- Returns `b.count >= 1`
+- Returns `b.count >= 1 and b.count >= old(b.count) and b.need_comma == 0 and b.depth == if old(b.depth) < 64 { old(b.depth) + 1 } else { 64 }`
 
 ### `json_end_object(b: JsonBuilder) -> unit`
 
 Closes the current JSON object (`}`) and marks `need_comma = 1` for subsequent siblings.
 
-- Returns `b.count >= 1`
+- Returns `b.count >= 1 and b.count >= old(b.count) and b.need_comma == 1 and b.depth == if old(b.depth) > 0 { old(b.depth) - 1 } else { 0 }`
 
 ### `json_begin_array(b: JsonBuilder) -> unit`
 
 Starts a JSON array (`[`), automatically emitting a leading comma if required by an enclosing array.
 
-- Returns `b.count >= 1`
+- Returns `b.count >= 1 and b.count >= old(b.count) and b.need_comma == 0 and b.depth == if old(b.depth) < 64 { old(b.depth) + 1 } else { 64 }`
 
 ### `json_end_array(b: JsonBuilder) -> unit`
 
 Closes the current JSON array (`]`) and marks `need_comma = 1` for subsequent siblings.
 
-- Returns `b.count >= 1`
+- Returns `b.count >= 1 and b.count >= old(b.count) and b.need_comma == 1 and b.depth == if old(b.depth) > 0 { old(b.depth) - 1 } else { 0 }`
 
 ### `json_key(b: JsonBuilder, key: bytes) -> unit`
 
 Emits an object member key (`"key":`, RFC 8259 escaped), inserting a leading comma when needed and clearing `need_comma` for the immediately following value.
 
-- Returns `b.count >= 1`
+- Returns `b.count >= 1 and b.count >= old(b.count) and b.need_comma == 0 and b.depth == old(b.depth)`
 
 ### `json_null(b: JsonBuilder) -> unit`
 
 Emits `null` (with automatic comma handling).
 
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
+
 ### `json_bool(b: JsonBuilder, v: bool) -> unit`
 
 Emits `true` or `false` (with automatic comma handling).
+
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
 
 ### `json_i64(b: JsonBuilder, v: int) -> unit`
 
 Emits a signed 64-bit decimal integer (with automatic comma handling).
 
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
+
 ### `json_str(b: JsonBuilder, s: bytes) -> unit`
 
 Emits an RFC 8259 escaped JSON string literal (with automatic comma handling).
+
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
 
 ### `json_raw(b: JsonBuilder, raw: bytes) -> unit`
 
 Emits a pre-serialized raw JSON value slice (with automatic comma handling).
 
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
+
 ### `json_field_str(b: JsonBuilder, key: bytes, val: bytes) -> unit`
 
 Emits `"key":"<escaped val>"` in an object.
+
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
 
 ### `json_field_i64(b: JsonBuilder, key: bytes, val: int) -> unit`
 
 Emits `"key":<val>` in an object.
 
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
+
 ### `json_field_bool(b: JsonBuilder, key: bytes, val: bool) -> unit`
 
 Emits `"key":true` or `"key":false` in an object.
 
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
+
 ### `json_field_null(b: JsonBuilder, key: bytes) -> unit`
 
 Emits `"key":null` in an object.
+
+- Returns `b.count >= old(b.count) and b.need_comma == 1 and b.depth == old(b.depth)`
 
 ### `json_finish(b: JsonBuilder) -> bytes`
 

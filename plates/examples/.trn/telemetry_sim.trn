@@ -23,6 +23,7 @@
           (ge i 0)
           (le i samples)
           (ge (get history count) 0)
+          (le (get history count) i)
           (le (get history count) (len (get history data)))
           (gt (get counts cap) 0)
           (ge (len (get counts keys)) (get counts cap))

@@ -35,11 +35,13 @@ Checks whether `key` is currently cached in `c` without updating its reference b
 
 Looks up `key` in `c`, setting its CLOCK second-chance reference bit on hit and returning `default_val` on miss.
 
+- Returns `c.cap == old(c.cap)`
+
 ### `clock_cache_put(c: ClockCache, key: int, val_in: int) -> int`
 
 Inserts or updates `(key, val_in)` in `c`, evicting a cold entry via CLOCK sweep when full. Returns `0` on in-place update, `1` on insert into a free slot, or `2` on eviction + insert.
 
-- Returns `0 <= result <= 2`
+- Returns `0 <= result <= 2 and c.cap == old(c.cap)`
 
 ### `clock_cache_remove(c: ClockCache, key: int) -> bool`
 

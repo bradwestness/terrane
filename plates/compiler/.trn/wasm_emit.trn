@@ -18,6 +18,7 @@
   (const LOC_TBL_WORDS i64 2560)
   (const MAX_LOCALS i64 512)
   (const LOC_STRUCT_BASE i64 1600)
+  (const LOC_LOOP_STACK_BASE i64 2200)
   (const MASK_U32 i64 0xFFFF_FFFF)
   (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
 
@@ -2077,7 +2078,7 @@
           (if (and (gt lsp 0) (le lsp 64))
             (then
               (let cur_d (load loc_tbl 2))
-              (let loop_d (load loc_tbl (add 799 lsp)))
+              (let loop_d (load loc_tbl (add (sub LOC_LOOP_STACK_BASE 1) lsp)))
               (let rel (select (eq klen 5) (add (sub cur_d loop_d) 1) (sub cur_d loop_d)))
               (set pos (call write_u8 out pos 12))
               (set pos (call write_uleb out pos rel))))
@@ -2306,7 +2307,7 @@
       (let lsp (load loc_tbl 3))
       (if (and (ge lsp 0) (lt lsp 64))
         (then
-          (store loc_tbl (add 800 lsp) new_depth)
+          (store loc_tbl (add LOC_LOOP_STACK_BASE lsp) new_depth)
           (store loc_tbl 3 (add lsp 1))))
       ; cond; i32.eqz (0x45); br_if 1 (0x0D 0x01)
       (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl cond_id out pos))

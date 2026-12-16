@@ -41,7 +41,7 @@
     (params (mut d DequeI64))
     (eff alloc)
     (req (and (ge (get d cap) 8) (le (get d cap) 4194304) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
-    (ens (and (ge (get d cap) 16) (le (get d cap) 8388608) (ge (len (get d data)) (get d cap)) (eq (get d head) 0) (lt (get d count) (get d cap))))
+    (ens (and (ge (get d cap) 16) (le (get d cap) 8388608) (ge (len (get d data)) (get d cap)) (eq (get d head) 0) (ge (get d count) 0) (eq (get d count) (old (get d count))) (lt (get d count) (get d cap))))
     (ret unit)
     (body
       (let old_cap (get d cap))
@@ -69,7 +69,7 @@
     (params (mut d DequeI64) (val value i64))
     (eff alloc)
     (req (and (ge (get d cap) 8) (le (get d cap) 4194304) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
-    (ens (and (eq result (get d count)) (ge (get d count) 0) (le (get d count) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (len (get d data)) (get d cap))))
+    (ens (and (eq result (get d count)) (ge (get d cap) 8) (le (get d cap) 8388608) (le (get d cap) (select (eq (old (get d count)) (old (get d cap))) (mul (old (get d cap)) 2) (old (get d cap)))) (ge (get d count) 0) (le (get d count) (get d cap)) (eq (get d count) (add (old (get d count)) 1)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (len (get d data)) (get d cap))))
     (ret i64)
     (body
       (if (eq (get d count) (get d cap))
@@ -90,7 +90,7 @@
     (params (mut d DequeI64) (val value i64))
     (eff alloc)
     (req (and (ge (get d cap) 8) (le (get d cap) 4194304) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
-    (ens (and (eq result (get d count)) (ge (get d count) 0) (le (get d count) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (len (get d data)) (get d cap))))
+    (ens (and (eq result (get d count)) (ge (get d cap) 8) (le (get d cap) 8388608) (le (get d cap) (select (eq (old (get d count)) (old (get d cap))) (mul (old (get d cap)) 2) (old (get d cap)))) (ge (get d count) 0) (le (get d count) (get d cap)) (eq (get d count) (add (old (get d count)) 1)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (len (get d data)) (get d cap))))
     (ret i64)
     (body
       (if (eq (get d count) (get d cap))
@@ -110,7 +110,7 @@
     (params (mut d DequeI64) (val fallback i64))
     (eff)
     (req (and (ge (get d cap) 8) (le (get d cap) 8388608) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
-    (ens (and (ge (get d count) 0) (le (get d count) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap))))
+    (ens (and (ge (get d cap) 8) (le (get d cap) 8388608) (eq (get d cap) (old (get d cap))) (ge (len (get d data)) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap))))
     (ret i64)
     (body
       (let cnt (get d count))
@@ -129,7 +129,7 @@
     (params (mut d DequeI64) (val fallback i64))
     (eff)
     (req (and (ge (get d cap) 8) (le (get d cap) 8388608) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
-    (ens (and (ge (get d count) 0) (le (get d count) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap))))
+    (ens (and (ge (get d cap) 8) (le (get d cap) 8388608) (eq (get d cap) (old (get d cap))) (ge (len (get d data)) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap))))
     (ret i64)
     (body
       (let cnt (get d count))
@@ -163,13 +163,13 @@
       (let d (call deque_new 8))
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i n) (ge (get d cap) 8) (le (get d cap) 4194304) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
+        (inv (and (ge i 0) (le i n) (ge (get d cap) 8) (le (get d cap) 8388608) (ge (len (get d data)) (get d cap)) (ge (get d head) 0) (lt (get d head) (get d cap)) (ge (get d count) 0) (le (get d count) (get d cap))))
         (decreases (sub n i))
         (lt i n)
+        (if (gt (get d cap) 4194304) (then (break)))
         (if (eq (rem i 2) 0)
           (then (let _1 (call deque_push_back d i)))
           (else (let _2 (call deque_push_front d i))))
-        (if (gt (get d cap) 4194304) (then (break)))
         (set i (add i 1)))
       (let_mut sum 0)
       (let_mut k 0)

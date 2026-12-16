@@ -1,0 +1,15 @@
+; Negative proof test: Z3 must reject asserting `b.depth == 0` when a nested array was never closed.
+(module std/json/tests/reject_unbalanced_json_depth
+  (fn unbalanced_doc
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call std/json/builder::json_new 64))
+      (do (call std/json/builder::json_begin_object b))
+      (do (call std/json/builder::json_key b "items"))
+      (do (call std/json/builder::json_begin_array b))
+      (do (call std/json/builder::json_i64 b 1))
+      (do (call std/json/builder::json_end_object b))
+      (assert (eq (get b depth) 0))
+      (ret (call std/json/builder::json_finish b)))))
