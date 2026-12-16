@@ -10,25 +10,26 @@ fn verifies_valid_module_and_exports_wit() {
 # ring_math
 
 ## Permissions
-- Only: none
+- Only: pure
 
 ## Limits
 - Wasm size: <= 1 KB
 - Memory: <= 0 B
 - Fuel: <= 200
 
-## `clamp_add(a: i64, b: i64, max: i64) -> i64`
-- Given `a >= 0 && b >= 0 && max > 0 && a <= max && b <= max`
-- Returns `result >= 0 && result <= max`
+## Behavior
 
-### Examples
+### `clamp_add(a: i64, b: i64, max: i64) -> i64`
+- Given `a >= 0 and b >= 0 and max > 0 and a <= max and b <= max`
+- Returns `result >= 0 and result <= max`
+
 | a | b | max | returns |
 | --- | --- | --- | --- |
 | 7 | 8 | 10 | 10 |
 | 2 | 3 | 10 | 5 |
 
-### Fuzz (30 runs, `n` in `0..=100`)
-- `clamp_add(n, n, 100)` == `if n + n > 100 { 100 } else { n + n }`
+#### Fuzz (30 runs, `n`: int(0..=100))
+- `clamp_add(n, n, 100) == if n + n > 100 { 100 } else { n + n }`
 ";
     let mod_src = "(module ring_math
       (fn clamp_add
@@ -51,7 +52,7 @@ fn verifies_valid_module_and_exports_wit() {
         report.failures
     );
     assert_eq!(report.obligations_proved, 2);
-    assert_eq!(report.scenarios_passed, 34); // 2 examples + 2 endpoints + 30 seeds
+    assert_eq!(report.scenarios_passed, 32); // 2 examples + 30 property runs
 
     let wit = export_wit(&spec);
     assert!(wit.contains("package terrane:ring-math@0.1.0;"));
@@ -64,9 +65,11 @@ fn catches_agent_weakening_contract_or_cheating_precondition() {
 # abs_spec
 
 ## Permissions
-- Only: none
+- Only: pure
 
-## `abs_val(x: i64) -> i64`
+## Behavior
+
+### `abs_val(x: i64) -> i64`
 - Returns `result >= 0`
 ";
     // Agent tries to cheat by sneaking `(req (ge x 0))` into its own implementation.
@@ -93,15 +96,16 @@ fn catches_denied_capability_and_budget_overrun() {
 # strict_pure
 
 ## Permissions
-- Only: none
+- Only: pure
 
 ## Limits
 - Fuel: <= 1
 
-## `noop(x: i64) -> i64`
+## Behavior
+
+### `noop(x: i64) -> i64`
 - Returns `result == x`
 
-### Examples
 | x | returns |
 | --- | --- |
 | 5 | 5 |
@@ -130,9 +134,11 @@ fn rejects_result_parameter_name_capture_anti_cheat_bypass() {
 # add_spec
 
 ## Permissions
-- Only: none
+- Only: pure
 
-## `add_nonneg(x: i64) -> i64`
+## Behavior
+
+### `add_nonneg(x: i64) -> i64`
 - Given `x >= 0`
 - Returns `result >= x`
 ";
@@ -165,7 +171,9 @@ fn rejects_result_parameter_name_capture_anti_cheat_bypass() {
     let bad_spec_src = r"
 # bad_param
 
-## `f(result: i64) -> i64`
+## Behavior
+
+### `f(result: i64) -> i64`
 - Returns `result >= 0`
 ";
     let err = parse_spec(bad_spec_src).expect_err("spec param named 'result' must fail parsing");
@@ -206,7 +214,7 @@ fn rejects_duplicate_capabilities_budget_and_export_sections() {
 # dup_caps
 
 ## Permissions
-- Only: none
+- Only: pure
 
 ## Permissions
 - Deny: io
@@ -232,17 +240,20 @@ fn rejects_duplicate_capabilities_budget_and_export_sections() {
     let dup_export = r"
 # dup_export
 
-## `foo(x: i64) -> i64`
+## Behavior
+
+### `foo(x: i64) -> i64`
 - Returns `result >= 0`
 
-## `foo(x: i64) -> i64`
+### `foo(x: i64) -> i64`
 ";
     let err = parse_spec(dup_export).expect_err("duplicate export fn must fail");
     assert!(err.message.contains("foo"), "unexpected error: {err}");
 
     // Even if a Spec is constructed programmatically with duplicate exports, verify rejects it.
-    let mut spec = parse_spec("# prog\n\n## `foo(x: i64) -> i64`\n- Returns `result >= 0`\n")
-        .expect("parse base spec");
+    let mut spec =
+        parse_spec("# prog\n\n## Behavior\n\n### `foo(x: i64) -> i64`\n- Returns `result >= 0`\n")
+            .expect("parse base spec");
     spec.exports.push(spec.exports[0].clone());
     let module =
         parse_module("(module prog (fn foo (params (val x i64)) (eff) (ret i64) (body (ret 0))))")

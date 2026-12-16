@@ -2,15 +2,11 @@
 
 Full static semantic checker validating module structure, types, linear ownership (`val`/`mv`/`mut`/`ref`), exclusive & concurrent (`join`/`race`) aliasing, struct fields, enum exhaustiveness (`match`), up to 512 `const` declarations & immutability (1024-slot lexical environment), capability/effect boundaries (including pure-contract exclusion), structured loops, and typed holes over `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser`.
 
-## Permissions
-- Only: `alloc`
-
 ## Limits
 - Wasm size: <= 32 KB
-- Memory: <= 512 KB
 - Fuel: <= 10,000
 
-## Functions
+## Behavior
 
 ### `check_module(src: bytes, ast: buf) -> buf`
 
@@ -20,10 +16,8 @@ Validates a parsed Terrane module's structure, types, linear ownership, aliasing
 
 Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`, `http`, `db`, `net`) and byte length to its capability bitmask.
 
-#### Contracts
 - Returns `0 <= result <= 256`
 
-#### Examples
 | h | length | returns |
 | --- | --- | --- |
 | 92357207 | 2 | 1 |
@@ -41,10 +35,8 @@ Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`, `
 
 Maps a hashed host intrinsic or structured-async form name (e.g. `io.write_bytes`, `clock.now`, `rng.next_i64`, `async.sleep_ms`, `chan.send`, `fs.read_bytes`, `http.get`, `db.get`, `net.connect`, `scope`, `join`, `race`) to its required effect bit.
 
-#### Contracts
 - Returns `0 <= result <= 256`
 
-#### Examples
 | h | length | returns |
 | --- | --- | --- |
 | 5215548067070484 | 12 | 1 |

@@ -2,25 +2,18 @@
 
 Virtualized deterministic monotonic clock and deadline checks.
 
-## Permissions
-- Only: `clock`
-
 ## Constants
 - `DEFAULT_NOW_MS = 1000`
 
 ## Limits
 - Wasm size: <= 1 KB
-- Memory: <= 0 B
-- Fuel: <= 1,000
-- Overflow: checked
 
-## Functions
+## Behavior
 
 ### `now_ms() -> int`
 
 Reads the current virtual monotonic timestamp in milliseconds from the host `clock` capability.
 
-#### Examples
 | returns |
 | --- |
 | DEFAULT_NOW_MS |
@@ -29,10 +22,8 @@ Reads the current virtual monotonic timestamp in milliseconds from the host `clo
 
 Returns saturating milliseconds elapsed since `start_ms` (`0` if `start_ms` is in the future).
 
-#### Contracts
 - Returns `result >= 0`
 
-#### Examples
 | start_ms | returns |
 | --- | --- |
 | 950 | 50 |
@@ -43,10 +34,8 @@ Returns saturating milliseconds elapsed since `start_ms` (`0` if `start_ms` is i
 
 Returns `true` if at least `timeout_ms` virtual milliseconds have elapsed since `start_ms`.
 
-#### Contracts
 - Given `timeout_ms >= 0`
 
-#### Examples
 | start_ms | timeout_ms | returns |
 | --- | --- | --- |
 | 950 | 50 | true |

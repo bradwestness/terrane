@@ -11,26 +11,27 @@ fn markdown_spec_verifies_chained_comparisons_tables_fuzz_and_wit() {
 Explanatory prose paragraphs are ignored by the verifier.
 
 ## Permissions
-- Only: none
+- Only: pure
 
 ## Limits
 - Wasm size: <= 1 KB
 - Memory: <= 0 B
 - Fuel: <= 500
 
-## `clamp(x: int, lo: int, hi: int) -> int`
+## Behavior
+
+### `clamp(x: int, lo: int, hi: int) -> int`
 - Given `lo <= hi`
 - Returns `lo <= result <= hi`
 
-### Examples
 | x | lo | hi | returns |
 | --- | --- | --- | --- |
 | -5 | 0 | 10 | 0 |
 | 5 | 0 | 10 | 5 |
 | 25 | 0 | 10 | 10 |
 
-### Fuzz (30 runs, `v` from -50 to 50)
-- `clamp(v, 0, 10)` == `if v < 0 { 0 } else { if v > 10 { 10 } else { v } }`
+#### Fuzz (30 runs, `v`: int(-50..=50))
+- `clamp(v, 0, 10) == if v < 0 { 0 } else { if v > 10 { 10 } else { v } }`
 ";
     let trn = "(module bounded_math
       (fn clamp
@@ -55,7 +56,7 @@ Explanatory prose paragraphs are ignored by the verifier.
         report.failures
     );
     assert_eq!(report.obligations_proved, 3);
-    assert_eq!(report.scenarios_passed, 35); // 3 table rows + 2 endpoints + 30 fuzz runs
+    assert_eq!(report.scenarios_passed, 33); // 3 table rows + 30 property runs
 
     let wit = export_wit(&spec);
     assert!(wit.contains("export clamp: func(x: s64, lo: s64, hi: s64) -> s64;"));
@@ -65,7 +66,8 @@ Explanatory prose paragraphs are ignored by the verifier.
 fn markdown_spec_enforces_only_permissions_and_anti_cheat_result_param() {
     let md_bad_param = r"
 # bad
-## `f(result: int) -> int`
+## Behavior
+### `f(result: int) -> int`
 - Returns `>= 0`
 ";
     let err = parse_spec(md_bad_param).expect_err("must reject reserved 'result' param");
@@ -74,8 +76,9 @@ fn markdown_spec_enforces_only_permissions_and_anti_cheat_result_param() {
     let md_pure = r"
 # pure_only
 ## Permissions
-- Only: none
-## `f(x: int) -> int`
+- Only: pure
+## Behavior
+### `f(x: int) -> int`
 - Returns `== x`
 ";
     let sneaky_io = "(module pure_only
@@ -99,7 +102,7 @@ fn markdown_spec_rejects_duplicate_sections_and_bad_table_columns() {
     let dup = r"
 # dup
 ## Permissions
-- Only: none
+- Only: pure
 ## Permissions
 - Only: `alloc`
 ";
@@ -107,8 +110,8 @@ fn markdown_spec_rejects_duplicate_sections_and_bad_table_columns() {
 
     let bad_table = r"
 # bad_table
-## `inc(x: int) -> int`
-### Examples
+## Behavior
+### `inc(x: int) -> int`
 | wrong_col | returns |
 | --- | --- |
 | 1 | 2 |
@@ -121,7 +124,8 @@ fn markdown_spec_handles_colon_directives_and_rejects_typos_and_unclosed_fences(
     // Colon syntax (`Given:` / `Returns:`) must be parsed, never silently dropped.
     let with_colons = r"
 # colon_ok
-## `id(x: int) -> int`
+## Behavior
+### `id(x: int) -> int`
 - Given: `x >= 0`
 - Returns: `>= 0`
 ";
@@ -129,10 +133,11 @@ fn markdown_spec_handles_colon_directives_and_rejects_typos_and_unclosed_fences(
     assert_eq!(parsed.exports[0].requires.len(), 1);
     assert_eq!(parsed.exports[0].ensures.len(), 1);
 
-    // Typo in a contract bullet must error instead of being silently ignored.
+    // Typo or retired keyword in a contract bullet must error instead of being silently ignored.
     let typo_bullet = r"
 # typo
-## `id(x: int) -> int`
+## Behavior
+### `id(x: int) -> int`
 - Return `>= 0`
 ";
     assert!(parse_spec(typo_bullet).is_err());
@@ -142,7 +147,7 @@ fn markdown_spec_handles_colon_directives_and_rejects_typos_and_unclosed_fences(
 # fenced
 ```
 ## Permissions
-- Only: none
+- Only: pure
 ";
     assert!(parse_spec(unclosed_fence).is_err());
 
@@ -155,22 +160,26 @@ fn markdown_spec_handles_colon_directives_and_rejects_typos_and_unclosed_fences(
 ";
     assert!(parse_spec(conflicting_only).is_err());
 
-    // Fuzz rule calling wrong function name or bullet under `### Examples` must error.
-    let wrong_fuzz_callee = r"
-# fuzz_mismatch
-## `inc(x: int) -> int`
-### Fuzz (5 runs, `x` in `0..=10`)
-- `other(x)` == `x + 1`
+    // Property rule calling wrong function name or stray bullet after table must error.
+    let wrong_prop_callee = r"
+# prop_mismatch
+## Behavior
+### `inc(x: int) -> int`
+#### Fuzz (5 runs, `x`: int(0..=10))
+- `other(x) == x + 1`
 ";
-    assert!(parse_spec(wrong_fuzz_callee).is_err());
+    assert!(parse_spec(wrong_prop_callee).is_err());
 
-    let bullet_in_examples = r"
-# bad_examples
-## `inc(x: int) -> int`
-### Examples
+    let bullet_after_table = r"
+# bad_table_bullet
+## Behavior
+### `inc(x: int) -> int`
+| x | returns |
+| --- | --- |
+| 1 | 2 |
 - `inc(1) == 2`
 ";
-    assert!(parse_spec(bullet_in_examples).is_err());
+    assert!(parse_spec(bullet_after_table).is_err());
 }
 
 #[test]
@@ -186,29 +195,27 @@ fn markdown_spec_verifies_rich_typed_tables_structs_enums_bufs_bytes_seed_stdout
 - Memory: <= 16 KB
 - Fuel: <= 10,000
 
-## `shift_pt(p: Point, dx: int, dy: int) -> Point`
-### Examples
+## Behavior
+
+### `shift_pt(p: Point, dx: int, dy: int) -> Point`
 | p | dx | dy | returns |
 | --- | --- | --- | --- |
 | Point { x: 1, y: 2 } | 3 | 4 | Point { x: 4, y: 6 } |
 | { y: 10, x: -5 } | 5 | -10 | { x: 0, y: 0 } |
 
-## `sum_buf(xs: buf) -> int`
-### Examples
+### `sum_buf(xs: buf) -> int`
 | xs | returns |
 | --- | --- |
 | [] | 0 |
 | [10, 20, 0x0A] | 40 |
 
-## `classify(n: int) -> Outcome`
-### Examples
+### `classify(n: int) -> Outcome`
 | n | returns |
 | --- | --- |
 | 0 | Empty |
 | 7 | Value(7) |
 
-## `emit_tag(prefix: bytes) -> int`
-### Examples
+### `emit_tag(prefix: bytes) -> int`
 | seed | prefix | returns | stdout |
 | --- | --- | --- | --- |
 | 42 | "a|b:" | 4 | "a|b:" |
@@ -304,29 +311,29 @@ fn markdown_spec_supports_constants_multiline_cases_and_safe_file_fixtures() {
 - Memory: <= 16 KB
 - Fuel: <= 10,000
 
-## `double_clamped(n: int) -> int`
+## Behavior
+
+### `double_clamped(n: int) -> int`
 - Given `0 <= n <= MAX_N`
 - Returns `0 <= result <= 20`
 
-### Examples
 | n | returns |
 | --- | --- |
 | MAX_N | 20 |
 
-### Fuzz (5 runs, `n` in `0..=MAX_N`)
-- `double_clamped(n)` == `n * 2`
+#### Fuzz (5 runs, `n`: int(0..=MAX_N))
+- `double_clamped(n) == n * 2`
 
-## `byte_len(src: bytes) -> int`
+### `byte_len(src: bytes) -> int`
 - Returns `result == len(src)`
 
-### Examples
 | src | returns |
 | --- | --- |
 | BASE_WORD | 5 |
 | KV_PAIR | 3 |
 | @file("sample.txt") | 19 |
 
-### Case: multiline fenced input
+#### Case: multiline fenced input
 - `src`:
 ```text
 line 1
@@ -379,8 +386,8 @@ fn markdown_spec_rejects_unsafe_file_fixtures() {
     // Path traversal and absolute paths in @file(...) must be rejected at parse time.
     let bad_traversal = r#"
 # bad_file
-## `byte_len(src: bytes) -> int`
-### Examples
+## Behavior
+### `byte_len(src: bytes) -> int`
 | src | returns |
 | --- | --- |
 | @file("../secret.txt") | 0 |
@@ -389,8 +396,8 @@ fn markdown_spec_rejects_unsafe_file_fixtures() {
 
     let bad_abs = r#"
 # bad_abs
-## `byte_len(src: bytes) -> int`
-### Examples
+## Behavior
+### `byte_len(src: bytes) -> int`
 | src | returns |
 | --- | --- |
 | @file("/etc/passwd") | 0 |
@@ -411,8 +418,8 @@ fn markdown_spec_rejects_unsafe_file_fixtures() {
 
         let sym_md = r#"
 # sym_escape
-## `byte_len(src: bytes) -> int`
-### Examples
+## Behavior
+### `byte_len(src: bytes) -> int`
 | src | returns |
 | --- | --- |
 | @file("escape.txt") | 9 |
@@ -449,11 +456,13 @@ fn markdown_spec_verifies_mermaid_state_diagram_exhaustively_across_return_modes
 - Memory: <= 4 KB
 - Fuel: <= 10,000
 
-## `is_done(state: DoorState) -> bool`
+## Behavior
 
-## `step_door(state: DoorState, ev: DoorEvent) -> DoorStep`
+### `is_done(state: DoorState) -> bool`
 
-### State Machine
+### `step_door(state: DoorState, ev: DoorEvent) -> DoorStep`
+
+#### State Machine
 - Terminal check: `is_done`
 
 ```mermaid
@@ -468,9 +477,9 @@ stateDiagram-v2
     Sealed --> [*]
 ```
 
-## `step_direct(state: DoorState, ev: DoorEvent) -> DoorState`
+### `step_direct(state: DoorState, ev: DoorEvent) -> DoorState`
 
-### State Machine
+#### State Machine
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
@@ -546,9 +555,10 @@ fn markdown_spec_mermaid_catches_backdoors_wrong_targets_and_bad_diagrams() {
 # door_fsm
 ## Permissions
 - Only: `alloc`
-## `is_done(state: DoorState) -> bool`
-## `step_door(state: DoorState, ev: DoorEvent) -> DoorStep`
-### State Machine
+## Behavior
+### `is_done(state: DoorState) -> bool`
+### `step_door(state: DoorState, ev: DoorEvent) -> DoorStep`
+#### State Machine
 - Terminal check: `is_done`
 ```mermaid
 stateDiagram-v2
@@ -609,14 +619,13 @@ stateDiagram-v2
     );
 
     // Parse-time hygiene: outgoing edge from terminal state and duplicate edges are rejected.
-    let bad_terminal = "# t\n## `f(s: S, e: E) -> S`\n### State Machine\n```mermaid\nstateDiagram-v2\nDone --> [*]\nDone --> Open : Reset\n```\n";
+    let bad_terminal = "# t\n## Behavior\n### `f(s: S, e: E) -> S`\n#### State Machine\n```mermaid\nstateDiagram-v2\nDone --> [*]\nDone --> Open : Reset\n```\n";
     assert!(parse_spec(bad_terminal).is_err());
 
-    let bad_dup = "# t\n## `f(s: S, e: E) -> S`\n### State Machine\n```mermaid\nstateDiagram-v2\nA --> B : Go\nA --> C : Go\n```\n";
+    let bad_dup = "# t\n## Behavior\n### `f(s: S, e: E) -> S`\n#### State Machine\n```mermaid\nstateDiagram-v2\nA --> B : Go\nA --> C : Go\n```\n";
     assert!(parse_spec(bad_dup).is_err());
 
-    let bad_header =
-        "# t\n## `f(s: S, e: E) -> S`\n### State Machine\n```mermaid\nflowchart LR\nA --> B\n```\n";
+    let bad_header = "# t\n## Behavior\n### `f(s: S, e: E) -> S`\n#### State Machine\n```mermaid\nflowchart LR\nA --> B\n```\n";
     assert!(parse_spec(bad_header).is_err());
 }
 
@@ -636,15 +645,17 @@ fn markdown_spec_simulate_runs_multi_seed_sweeps_and_reports_failing_seed() {
 - Memory: <= 0 B
 - Fuel: <= 1,000
 
-## `draw_bounded(upper: int) -> int`
+## Behavior
+
+### `draw_bounded(upper: int) -> int`
 - Given `upper > 0`
 - Returns `0 <= result < upper`
 
-### Simulate (25 seeds, seed_start: 500)
-- `draw_bounded(BOUND)` >= `0`
-- `draw_bounded(BOUND)` < `BOUND`
-- `draw_bounded(1)` == `0`
-- `draw_bounded(BOUND)` != `-1`
+#### Simulate (25 seeds, seed_start: 500)
+- `draw_bounded(BOUND) >= 0`
+- `draw_bounded(BOUND) < BOUND`
+- `draw_bounded(1) == 0`
+- `draw_bounded(BOUND) != -1`
 ";
     let trn = r"(module sim_demo
       (fn draw_bounded
@@ -669,8 +680,8 @@ fn markdown_spec_simulate_runs_multi_seed_sweeps_and_reports_failing_seed() {
 
     // Rare-seed failure must report `stage == "simulate"` and exact failing `seed` witness.
     let strict_md = md.replace(
-        "- `draw_bounded(BOUND)` < `BOUND`",
-        "- `draw_bounded(BOUND)` < `5`",
+        "- `draw_bounded(BOUND) < BOUND`",
+        "- `draw_bounded(BOUND) < 5`",
     );
     let strict_spec = parse_spec(&strict_md).expect("parse strict spec");
     let strict_rep = verify_module_against_spec(&strict_spec, &module, &VerifyConfig::default());
@@ -690,16 +701,22 @@ fn markdown_spec_simulate_runs_multi_seed_sweeps_and_reports_failing_seed() {
 
     // Parse-time hygiene checks.
     assert!(
-        parse_spec("# s\n## `f(x: int) -> int`\n### Simulate (0 seeds)\n- `f(1)` == `1`\n")
-            .is_err()
+        parse_spec(
+            "# s\n## Behavior\n### `f(x: int) -> int`\n#### Simulate (0 seeds)\n- `f(1) == 1`\n"
+        )
+        .is_err()
     );
     assert!(
-        parse_spec("# s\n## `f(x: int) -> int`\n### Simulate (20000 seeds)\n- `f(1)` == `1`\n")
-            .is_err()
+        parse_spec(
+            "# s\n## Behavior\n### `f(x: int) -> int`\n#### Simulate (20000 seeds)\n- `f(1) == 1`\n"
+        )
+        .is_err()
     );
     assert!(
-        parse_spec("# s\n## `f(x: int) -> int`\n### Simulate (5 seeds)\n- `other(1)` == `1`\n")
-            .is_err()
+        parse_spec(
+            "# s\n## Behavior\n### `f(x: int) -> int`\n#### Simulate (5 seeds)\n- `other(1) == 1`\n"
+        )
+        .is_err()
     );
 }
 
@@ -719,9 +736,11 @@ fn markdown_spec_verifies_mermaid_sequence_and_flowchart_topology() {
 - Memory: <= 4 KB
 - Fuel: <= 10,000
 
-## `double(x: int) -> int`
+## Behavior
 
-## `say_hi() -> unit`
+### `double(x: int) -> int`
+
+### `say_hi() -> unit`
 
 ## Sequence: call and stdout trace
 ```mermaid
@@ -781,7 +800,8 @@ flowchart LR
     topo_demo -->|io| hidden_plate
     hidden_plate --> topo_demo
 ```
-## `double(x: int) -> int`
+## Behavior
+### `double(x: int) -> int`
 ";
     let topo_rep = verify_module_against_spec(
         &parse_spec(bad_topo_md).expect("parse bad topo"),
@@ -812,8 +832,7 @@ flowchart LR
     );
 
     // Parse-time hygiene: unanswered sequence call must be rejected.
-    let unanswered =
-        "# s\n## `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\nA->>B: f()\n```\n";
+    let unanswered = "# s\n## Behavior\n### `f() -> int`\n## Sequence\n```mermaid\nsequenceDiagram\nA->>B: f()\n```\n";
     assert!(parse_spec(unanswered).is_err());
 }
 
@@ -826,14 +845,14 @@ Deterministic clamping utilities with rich documentation.
 Designed for Rustdoc-style API generation.
 
 ## Permissions
-- Only: `none`
+- Only: `pure`
 
 ## Limits
 - Wasm size: <= 1 KB
 - Memory: 0 B
 - Fuel: <= 1,000
 
-## Functions
+## Behavior
 
 ### `clamp(x: int, lo: int, hi: int) -> int`
 
@@ -843,12 +862,9 @@ Clamps `x` into the closed interval `[lo, hi]`.
 - Param `lo`: Inclusive lower bound.
 - Param `hi`: Inclusive upper bound (must be `>= lo`).
 
-#### Contracts
 - Given `lo <= hi`
 - Returns `>= lo`
 - Returns `<= hi`
-
-#### Examples
 
 | x | lo | hi | returns |
 | - | -- | -- | ------- |
@@ -856,8 +872,8 @@ Clamps `x` into the closed interval `[lo, hi]`.
 | 4 | 0 | 10 | 4 |
 | 99 | 0 | 10 | 10 |
 
-#### Fuzz (10 runs, `x` from -50 to 50)
-- `clamp(x, 0, 10)` == `clamp(x, 0, 10)`
+#### Fuzz (10 runs, `x`: int(-50..=50))
+- `clamp(x, 0, 10) == clamp(x, 0, 10)`
 ";
 
     let spec = parse_spec(md).expect("parse hierarchical spec");
@@ -892,11 +908,11 @@ Clamps `x` into the closed interval `[lo, hi]`.
     assert!(wit.contains("/// Clamps `x` into the closed interval `[lo, hi]`."));
 
     // Validation: unknown `- Param` name must be rejected.
-    let bad_param = "# s\n## Functions\n### `f(x: int) -> int`\n- Param `bogus`: oops\n";
+    let bad_param = "# s\n## Behavior\n### `f(x: int) -> int`\n- Param `bogus`: oops\n";
     assert!(parse_spec(bad_param).is_err());
 
-    // Validation: subsection heading directly under `## Functions` (before any `### fn`) must fail.
-    let misplaced = "# s\n## Functions\n### Examples\n";
+    // Validation: subsection heading directly under `## Behavior` (before any `### fn`) must fail.
+    let misplaced = "# s\n## Behavior\n### Examples\n";
     assert!(parse_spec(misplaced).is_err());
 }
 
@@ -959,7 +975,7 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
     std::fs::create_dir_all(&xss_dir).expect("mkdir xss");
     std::fs::write(
         xss_dir.join("xss_demo.trn.md"),
-        "# xss_demo\n\nModule <script>alert(1)</script> doc.\n\n## Permissions\n- Only: none\n\n## Functions\n\n### `id(x: int) -> int`\n\nFn <img src=x onerror=alert(2)> doc.\n\n- Param `x`: Param <b>bold</b>.\n",
+        "# xss_demo\n\nModule <script>alert(1)</script> doc.\n\n## Permissions\n- Only: pure\n\n## Behavior\n\n### `id(x: int) -> int`\n\nFn <img src=x onerror=alert(2)> doc.\n\n- Param `x`: Param <b>bold</b>.\n",
     )
     .expect("write xss spec");
     terrane::spec::generate_api_docs(&xss_dir, &xss_out).expect("generate xss docs");
@@ -1037,20 +1053,19 @@ fn self_hosted_inline_expr_lowering_handles_edge_cases_and_long_chains() {
 
 #[test]
 fn fuzz_run_cap_and_sampler_errors_fail_verification_explicitly() {
-    let over_cap = "# too_many_fuzz\n\n## `id(x: int) -> int`\n\n### Fuzz (100001 runs, `x` in `0..=10`)\n- `id(x)` == `x`\n";
+    let over_cap = "# too_many_fuzz\n\n## Behavior\n\n### `id(x: int) -> int`\n\n#### Fuzz (100001 runs, `x`: int(0..=10))\n- `id(x) == x`\n";
     assert!(
         parse_spec(over_cap).is_err(),
-        "Fuzz run count > 100_000 must fail at parse time"
+        "Property run count > 100_000 must fail at parse time"
     );
 
-    // Programmatic invalid PropertyScenario (`lo > hi`) must fail verification rather than silently passing.
+    // Programmatic invalid AlgebraicPropertyScenario (`lo > hi`) must fail verification rather than silently passing.
     let mut spec = parse_spec(
-        "# bad_prop\n\n## Permissions\n- Only: none\n\n## `id(x: int) -> int`\n\n### Fuzz (5 runs, `x` in `0..=10`)\n- `id(x)` == `x`\n",
+        "# bad_prop\n\n## Permissions\n- Only: pure\n\n## Behavior\n\n### `id(x: int) -> int`\n\n#### Fuzz (5 runs, `x`: int(0..=10))\n- `id(x) == x`\n",
     )
     .expect("parse valid spec");
-    if let terrane::spec::Scenario::Property(p) = &mut spec.scenarios[0] {
-        p.lo = 10;
-        p.hi = 5;
+    if let terrane::spec::Scenario::AlgebraicProperty(p) = &mut spec.scenarios[0] {
+        p.vars[0].generator = terrane::spec::FuzzGen::IntRange { lo: 10, hi: 5 };
     }
     let module = parse_module(
         "(module bad_prop (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))",
@@ -1065,8 +1080,8 @@ fn fuzz_run_cap_and_sampler_errors_fail_verification_explicitly() {
         report
             .failures
             .iter()
-            .any(|f| f.stage == "scenario" && f.message.contains("sampling failed")),
-        "expected sampling failure diagnostic, got: {:#?}",
+            .any(|f| f.stage == "property" && f.message.contains("empty integer range")),
+        "expected invalid range diagnostic, got: {:#?}",
         report.failures
     );
 }
@@ -1075,7 +1090,7 @@ fn fuzz_run_cap_and_sampler_errors_fail_verification_explicitly() {
 fn extremal_budget_stress_catches_worst_case_fuel_and_memory_blowups() {
     // 1. Small examples (n=0, n=5) pass Fuel <= 1,000, but extremal n=500 blows the fuel budget.
     let fuel_spec = parse_spec(
-        "# stress_fuel\n## Permissions\n- Only: none\n## Limits\n- Fuel: <= 1,000\n## Functions\n### `sum_to(n: int) -> int`\n#### Contracts\n- Given `0 <= n <= 500`\n- Returns `result >= 0`\n#### Examples\n| n | returns |\n| --- | --- |\n| 0 | 0 |\n| 5 | 10 |\n",
+        "# stress_fuel\n## Permissions\n- Only: pure\n## Limits\n- Fuel: <= 1,000\n## Behavior\n### `sum_to(n: int) -> int`\n- Given `0 <= n <= 500`\n- Returns `result >= 0`\n| n | returns |\n| --- | --- |\n| 0 | 0 |\n| 5 | 10 |\n",
     )
     .expect("parse fuel_spec");
     let fuel_mod = parse_module(
@@ -1115,7 +1130,7 @@ fn extremal_budget_stress_catches_worst_case_fuel_and_memory_blowups() {
 
     // 2. Small example (n=4 -> 32B) passes Memory <= 2 KB, but extremal n=512 (4096B) blows Memory.
     let mem_spec = parse_spec(
-        "# stress_mem\n## Permissions\n- Only: alloc\n## Limits\n- Memory: <= 2 KB\n## Functions\n### `alloc_n(n: int) -> int`\n#### Contracts\n- Given `0 <= n <= 512`\n- Returns `result == n`\n#### Examples\n| n | returns |\n| --- | --- |\n| 4 | 4 |\n",
+        "# stress_mem\n## Permissions\n- Only: alloc\n## Limits\n- Memory: <= 2 KB\n## Behavior\n### `alloc_n(n: int) -> int`\n- Given `0 <= n <= 512`\n- Returns `result == n`\n| n | returns |\n| --- | --- |\n| 4 | 4 |\n",
     )
     .expect("parse mem_spec");
     let mem_mod = parse_module(
@@ -1149,7 +1164,7 @@ fn extremal_budget_stress_catches_worst_case_fuel_and_memory_blowups() {
 fn extremal_budget_stress_handles_relational_and_bytes_length_bounds() {
     // 3. Relational bounds `0 <= a <= b <= 100` skip invalid (100, 0) and probe valid 3 corners.
     let rel_spec = parse_spec(
-        "# stress_rel\n## Permissions\n- Only: none\n## Limits\n- Fuel: <= 10,000\n## Functions\n### `span_len(a: int, b: int) -> int`\n#### Contracts\n- Given `0 <= a && a <= b && b <= 100`\n- Returns `result >= 0`\n#### Examples\n| a | b | returns |\n| --- | --- | --- |\n| 2 | 5 | 3 |\n",
+        "# stress_rel\n## Permissions\n- Only: pure\n## Limits\n- Fuel: <= 10,000\n## Behavior\n### `span_len(a: int, b: int) -> int`\n- Given `0 <= a and a <= b and b <= 100`\n- Returns `result >= 0`\n| a | b | returns |\n| --- | --- | --- |\n| 2 | 5 | 3 |\n",
     )
     .expect("parse rel_spec");
     let rel_mod = parse_module(
@@ -1169,7 +1184,7 @@ fn extremal_budget_stress_handles_relational_and_bytes_length_bounds() {
 
     // 4. Bytes parameter length bound `len(src) <= 512` triggers Memory <= 256 B failure at len=512.
     let bytes_spec = parse_spec(
-        "# stress_bytes\n## Permissions\n- Only: alloc\n## Limits\n- Memory: <= 256 B\n## Functions\n### `clone_len(src: bytes) -> int`\n#### Contracts\n- Given `len(src) <= 512`\n- Returns `result == len(src)`\n#### Examples\n| src | returns |\n| --- | --- |\n| \"hi\" | 2 |\n",
+        "# stress_bytes\n## Permissions\n- Only: alloc\n## Limits\n- Memory: <= 256 B\n## Behavior\n### `clone_len(src: bytes) -> int`\n- Given `len(src) <= 512`\n- Returns `result == len(src)`\n| src | returns |\n| --- | --- |\n| \"hi\" | 2 |\n",
     )
     .expect("parse bytes_spec");
     let bytes_mod = parse_module(
@@ -1210,35 +1225,31 @@ fn structured_bytes_ascii_buf_fuzzing_and_algebraic_properties() {
 ## Limits
 - Fuel: <= 50,000
 
-## Functions
+## Behavior
 ### `xor_bytes(src: bytes, key: int) -> bytes`
-#### Contracts
-- Given `len(src) <= 64 && 0 <= key && key <= 255`
+- Given `len(src) <= 64 and 0 <= key and key <= 255`
 - Returns `len(result) == len(src)`
-#### Property (30 runs, `s`: ascii len `0..=32`, `k` in `0..=25`)
-- `xor_bytes(xor_bytes(s, k), k)` == `s`
-- `len(xor_bytes(s, k))` == `len(s)`
+#### Fuzz (30 runs, `s`: ascii(0..=32), `k`: int(0..=25))
+- `xor_bytes(xor_bytes(s, k), k) == s`
+- `len(xor_bytes(s, k)) == len(s)`
 
 ### `fast_sum(src: bytes) -> int`
-#### Contracts
 - Given `len(src) <= 64`
 - Returns `result >= 0`
-#### Property (25 runs, `s`: bytes len `0..=32`)
-- `fast_sum(s)` == `ref_sum(s)`
-- `fast_sum(s)` >= `0`
+#### Fuzz (25 runs, `s`: bytes(0..=32))
+- `fast_sum(s) == ref_sum(s)`
+- `fast_sum(s) >= 0`
 
 ### `ref_sum(src: bytes) -> int`
-#### Contracts
 - Given `len(src) <= 64`
 - Returns `result >= 0`
 
 ### `negate_buf(xs: buf) -> buf`
-#### Contracts
 - Given `len(xs) <= 32`
 - Returns `len(result) == len(xs)`
-#### Property (20 runs, `xs`: buf len `0..=16`, elem `-50..=50`)
-- `negate_buf(negate_buf(xs))` == `xs`
-- `len(negate_buf(xs))` == `len(xs)`
+#### Fuzz (20 runs, `xs`: buf(0..=16, -50..=50))
+- `negate_buf(negate_buf(xs)) == xs`
+- `len(negate_buf(xs)) == len(xs)`
 ";
     let spec = parse_spec(spec_src).expect("parse structured property spec");
     let mod_src = "(module codec_props
@@ -1276,7 +1287,7 @@ fn structured_bytes_ascii_buf_fuzzing_and_algebraic_properties() {
 fn structured_property_falsification_witness_and_invalid_generators() {
     // 1. Buggy round-trip (decodes with `k + 1` instead of `k`) fails with exact input witness.
     let bad_spec = parse_spec(
-        "# bad_rt\n## Permissions\n- Only: alloc\n## Functions\n### `xor_bytes(src: bytes, key: int) -> bytes`\n#### Contracts\n- Given `len(src) <= 64 && 0 <= key && key <= 254`\n#### Property (20 runs, `s`: ascii len `1..=16`, `k` in `1..=10`)\n- `xor_bytes(xor_bytes(s, k), k + 1)` == `s`\n",
+        "# bad_rt\n## Permissions\n- Only: alloc\n## Behavior\n### `xor_bytes(src: bytes, key: int) -> bytes`\n- Given `len(src) <= 64 and 0 <= key and key <= 254`\n#### Fuzz (20 runs, `s`: ascii(1..=16), `k`: int(1..=10))\n- `xor_bytes(xor_bytes(s, k), k + 1) == s`\n",
     )
     .expect("parse bad_rt");
     let bad_mod = parse_module(
@@ -1304,11 +1315,13 @@ fn structured_property_falsification_witness_and_invalid_generators() {
         "expected property falsification with full witness, got: {bad_rep:#?}"
     );
 
-    // 2. Invalid generator syntax is rejected cleanly at parse time.
+    // 2. Invalid or retired generator/rule syntax is rejected cleanly at parse time.
     for bad_gen in [
-        "# bad1\n## `f(s: bytes) -> int`\n### Property (10 runs, `s`: bytes len `0..=5000`)\n- `f(s)` == `0`\n",
-        "# bad2\n## `f(s: bytes) -> int`\n### Property (10 runs, `s`: unknown len `0..=8`)\n- `f(s)` == `0`\n",
-        "# bad3\n## `f(s: bytes) -> int`\n### Property (10 runs, `s`: bytes len `10..=2`)\n- `f(s)` == `0`\n",
+        "# bad1\n## Behavior\n### `f(s: bytes) -> int`\n#### Fuzz (10 runs, `s`: bytes(0..=5000))\n- `f(s) == 0`\n",
+        "# bad2\n## Behavior\n### `f(s: bytes) -> int`\n#### Fuzz (10 runs, `s`: unknown(0..=8))\n- `f(s) == 0`\n",
+        "# bad3\n## Behavior\n### `f(s: bytes) -> int`\n#### Fuzz (10 runs, `s`: bytes(10..=2))\n- `f(s) == 0`\n",
+        "# bad4\n## Behavior\n### `f(s: bytes) -> int`\n#### Fuzz (10 runs, `s`: bytes len `0..=8`)\n- `f(s) == 0`\n",
+        "# bad5\n## Behavior\n### `f(s: bytes) -> int`\n#### Fuzz (10 runs, `s`: bytes(0..=8))\n- `f(s)` == `0`\n",
     ] {
         assert!(
             parse_spec(bad_gen).is_err(),
@@ -1319,7 +1332,7 @@ fn structured_property_falsification_witness_and_invalid_generators() {
 
 const BDD_DEMO_SPEC: &str = r"# bdd_demo
 
-BDD-style module demonstrating `## Invariants`, `Given`/`When`/`Then`, inline tables, and single-tick properties.
+BDD-style module demonstrating `## Invariants`, `Given`/`When`/`Returns`, inline tables, and single-tick properties.
 
 ## Permissions
 - Only: `alloc`
@@ -1337,22 +1350,22 @@ BDD-style module demonstrating `## Invariants`, `Given`/`When`/`Then`, inline ta
 Creates a counter at 0 with ceiling `max`.
 
 - Given `0 <= max <= 100`
-- Then `result.val == 0 and result.max == max`
+- Returns `result.val == 0 and result.max == max`
 
 ### `bump(c: Counter, delta: int) -> int`
 
 Increments `c.val` by `delta`, clamping at `c.max`, and returns the new value.
 
 - Given `0 <= delta <= 100`
-- When `c.val + delta <= c.max`, then `result == c.val`
-- Then `0 <= result <= c.max`
+- When `c.val + delta <= c.max`, returns `result == c.val`
+- Returns `0 <= result <= c.max`
 
 ### `is_non_neg(n: int) -> bool`
 
 Returns true when `n >= 0`.
 
-- When `n >= 0`, then `result == true`
-- When `n < 0`, then `result == false`
+- When `n >= 0`, returns `result == true`
+- When `n < 0`, returns `result == false`
 
 | n | returns |
 | --- | --- |
@@ -1360,16 +1373,16 @@ Returns true when `n >= 0`.
 | 0 | true |
 | 7 | true |
 
-#### Property (10 runs, `n`: int(0..=50))
+#### Fuzz (10 runs, `n`: int(0..=50))
 - `is_non_neg(n)`
 
 ### `echo_len(s: text, xs: list) -> int`
 
 Returns combined length of `s` and `xs`.
 
-- Then `result == len(s) + len(xs)`
+- Returns `result == len(s) + len(xs)`
 
-#### Property (10 runs, `s`: ascii(0..=12), `xs`: buf(0..=8, -5..=5))
+#### Fuzz (10 runs, `s`: ascii(0..=12), `xs`: buf(0..=8, -5..=5))
 - `echo_len(s, xs) >= len(s)`
 ";
 
@@ -1452,7 +1465,7 @@ fn struct_invariants_catch_broken_mutation_and_unknown_struct() {
     );
 
     let bad_struct_spec = parse_spec(
-        "# bad_inv\n## Permissions\n- Only: pure\n## Invariants\n- `Ghost`: `x >= 0`\n## Behavior\n### `id(x: int) -> int`\n- Then `result == x`\n",
+        "# bad_inv\n## Permissions\n- Only: pure\n## Invariants\n- `Ghost`: `x >= 0`\n## Behavior\n### `id(x: int) -> int`\n- Returns `result == x`\n",
     )
     .expect("parse bad_struct_spec");
     let id_mod = parse_module(

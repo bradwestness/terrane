@@ -148,8 +148,9 @@ fn self_hosted_stage2_pipeline_verifies_examples_and_itself_zero_rust() {
 fn self_hosted_orchestrator_catches_all_six_gate_failures() {
     let pipeline = build_stage2_pipeline();
 
-    // 1. Capability denial (uses `io` under `Only: none`) -> GATE_CAPS (4)
-    let cap_spec = "# pure_only\n## Permissions\n- Only: none\n## `f(x: int) -> int`\n";
+    // 1. Capability denial (uses `io` under `Only: pure`) -> GATE_CAPS (4)
+    let cap_spec =
+        "# pure_only\n## Permissions\n- Only: pure\n## Behavior\n### `f(x: int) -> int`\n";
     let cap_mod = "(module pure_only (fn f (params (val x i64)) (eff io) (ret i64) (body (do (host io.write_i64 x)) (ret x))))";
     let r_cap = verify_with_self_hosted_pipeline(&pipeline, &[], cap_spec, cap_mod, |b| {
         solve_bundle("cap", b)
@@ -160,7 +161,7 @@ fn self_hosted_orchestrator_catches_all_six_gate_failures() {
     assert_eq!(r_cap.disallowed_caps, 2);
 
     // 2. Missing export + arity mismatch + `result` anti-cheat -> GATE_EXPORTS (8)
-    let exp_spec = "# exp_chk\n## `present(a: int, b: int) -> int`\n## `missing(x: int) -> int`\n";
+    let exp_spec = "# exp_chk\n## Behavior\n### `present(a: int, b: int) -> int`\n### `missing(x: int) -> int`\n";
     let exp_mod = "(module exp_chk (fn present (params (val result i64)) (eff) (ret i64) (body (ret result))))";
     let r_exp = verify_with_self_hosted_pipeline(&pipeline, &[], exp_spec, exp_mod, |b| {
         solve_bundle("exp", b)
@@ -173,7 +174,8 @@ fn self_hosted_orchestrator_catches_all_six_gate_failures() {
     assert_eq!(r_exp.result_param_cheats, 1);
 
     // 3. Unproved Z3 contract + Wasm budget overrun -> GATE_PROOF (16) | GATE_WASM_BUDGET (32)
-    let bug_spec = "# bug_demo\n## Limits\n- Wasm size: <= 10 B\n## `bad(x: int) -> int`\n";
+    let bug_spec =
+        "# bug_demo\n## Limits\n- Wasm size: <= 10 B\n## Behavior\n### `bad(x: int) -> int`\n";
     let bug_mod = "(module bug_demo (fn bad (params (val x i64)) (eff) (ens (ge result 0)) (ret i64) (body (ret x))))";
     let r_bug = verify_with_self_hosted_pipeline(&pipeline, &[], bug_spec, bug_mod, |b| {
         solve_bundle("bug", b)
@@ -185,8 +187,9 @@ fn self_hosted_orchestrator_catches_all_six_gate_failures() {
     assert!(r_bug.obligations_proved < r_bug.obligations_total);
 
     // 4. Ancestor `_plate.trn.md` widening violation -> GATE_SPEC_POLICY (1)
-    let root_pol = "# root\n## Permissions\n- Only: none\n## Limits\n- Wasm size: <= 1 KB\n";
-    let wide_spec = "# child\n## Permissions\n- Only: alloc\n## `id(x: int) -> int`\n";
+    let root_pol = "# root\n## Permissions\n- Only: pure\n## Limits\n- Wasm size: <= 1 KB\n";
+    let wide_spec =
+        "# child\n## Permissions\n- Only: alloc\n## Behavior\n### `id(x: int) -> int`\n";
     let ok_mod = "(module child (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))";
     let r_pol = verify_with_self_hosted_pipeline(&pipeline, &[root_pol], wide_spec, ok_mod, |b| {
         solve_bundle("pol", b)

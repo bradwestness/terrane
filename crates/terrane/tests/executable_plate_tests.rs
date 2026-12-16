@@ -66,12 +66,12 @@ fn explicit_entrypoint_and_single_plate_root_repo_work() {
     fs::create_dir_all(root.join(".trn")).expect("mkdir .trn");
     fs::write(
         root.join("_plate.trn.md"),
-        "# calc\n\n## Permissions\n- Only: none\n\n## Entrypoint\n- `calc/cli::run`\n\n## Limits\n- Fuel: <= 5,000\n",
+        "# calc\n\n## Permissions\n- Only: pure\n\n## Entrypoint\n- `calc/cli::run`\n\n## Limits\n- Fuel: <= 5,000\n",
     )
     .expect("write manifest");
     fs::write(
         root.join("cli.trn.md"),
-        "# calc/cli\n\n## Permissions\n- Only: none\n\n## Functions\n\n### `run(a: int, b: int) -> int`\n- Returns `result == a + b`\n",
+        "# calc/cli\n\n## Permissions\n- Only: pure\n\n## Behavior\n\n### `run(a: int, b: int) -> int`\n- Returns `result == a + b`\n",
     )
     .expect("write spec");
     fs::write(
@@ -179,8 +179,8 @@ Human-friendly behavior spec with named profile, English contracts, and inline t
 
 ### `clamp_add(a: int, b: int, max: int) -> int`
 Adds `a` and `b`, clamping at `max`.
-- Assumes `a between 0 and max and b between 0 and max and max > 0`
-- Guarantees `result between 0 and max`
+- Given `a between 0 and max and b between 0 and max and max > 0`
+- Returns `result between 0 and max`
 
 | a | b | max | returns |
 | - | - | --- | ------- |

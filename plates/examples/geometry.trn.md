@@ -11,7 +11,7 @@ Z3-proved bulk Wasm 2.0 `memory.copy` (`copy_bytes`), and growable linear-memory
 - Memory: <= 4096 KB
 - Fuel: <= 10,000
 
-## Functions
+## Behavior
 
 ### `shift_manhattan(x: int, y: int, dx: int, dy: int) -> int`
 
@@ -22,11 +22,9 @@ Translates a `Point(x, y)` by `(dx, dy)` in place and returns its Manhattan dist
 - Param `dx`: Non-negative X delta.
 - Param `dy`: Non-negative Y delta.
 
-#### Contracts
-- Given `x >= 0 && y >= 0 && dx >= 0 && dy >= 0`
+- Given `x >= 0 and y >= 0 and dx >= 0 and dy >= 0`
 - Returns `result == (x + dx) + (y + dy)`
 
-#### Examples
 | x | y | dx | dy | returns |
 | --- | --- | --- | --- | --- |
 | 0 | 0 | 3 | 4 | 7 |
@@ -36,11 +34,9 @@ Translates a `Point(x, y)` by `(dx, dy)` in place and returns its Manhattan dist
 
 Constructs a nested `Rect { origin: Point(x, y), width: w, height: h }` and returns its right-hand X coordinate.
 
-#### Contracts
-- Given `w >= 0 && h >= 0`
+- Given `w >= 0 and h >= 0`
 - Returns `result == x + w`
 
-#### Examples
 | x | y | w | h | returns |
 | --- | --- | --- | --- | --- |
 | 10 | 5 | 25 | 12 | 35 |
@@ -50,10 +46,8 @@ Constructs a nested `Rect { origin: Point(x, y), width: w, height: h }` and retu
 
 Concatenates two byte slices into a freshly allocated buffer using Z3-proved bulk `memory.copy`.
 
-#### Contracts
 - Returns `len(result) == len(a) + len(b)`
 
-#### Examples
 | a | b | returns |
 | --- | --- | --- |
 | "Hello, " | "Terrane!" | "Hello, Terrane!" |
@@ -64,11 +58,9 @@ Concatenates two byte slices into a freshly allocated buffer using Z3-proved bul
 
 Allocates a byte buffer of `kb * 1024` bytes to exercise growable linear-memory arenas and returns its exact byte length.
 
-#### Contracts
 - Given `1 <= kb <= 4096`
 - Returns `result == kb * 1024`
 
-#### Examples
 | kb | returns |
 | --- | --- |
 | 64 | 65536 |

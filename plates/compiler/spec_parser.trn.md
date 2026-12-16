@@ -1,9 +1,6 @@
 # compiler/spec_parser
 
-Parses Executable Markdown (`.trn.md`) specifications and `_plate.trn.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, contracts, example tables, `Case` bullets & fences, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, `Fuzz`, and `Property`).
-
-## Permissions
-- Only: `alloc`
+Parses Executable Markdown (`.trn.md`) specifications and `_plate.trn.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
 
 ## Constants
 - `HEADER_LEN = 16`
@@ -25,25 +22,21 @@ Parses Executable Markdown (`.trn.md`) specifications and `_plate.trn.md` Plate 
 ## Limits
 - Wasm size: <= 28 KB
 - Memory: <= 256 KB
-- Fuel: <= 25,000
 
-## Functions
+## Behavior
 
 ### `parse_spec_md(src: bytes) -> buf`
 
 Parses an Executable Markdown `.trn.md` document into a flat linear-memory header + 6-word record table with zero-copy source spans.
 
-#### Contracts
 - Returns `len(result) >= HEADER_LEN`
 
 ### `spec_status(src: bytes) -> int`
 
 Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse error code (`1..=12`).
 
-#### Contracts
 - Returns `result >= 0`
 
-#### Examples
 | src | returns |
 | --- | --- |
 | "" | ERR_MISSING_TITLE |
@@ -64,16 +57,16 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Limits\n- Overflow: bogus\n" | ERR_BAD_LIMIT |
 | "# a\n## Limits\n- Overflow: checked\n- Overflow: bv64\n" | ERR_BAD_LIMIT |
 | "# a\n### Examples\n" | ERR_BAD_SUBSECTION |
-| "# a\n## Topology\n```mermaid\nflowchart LR\n  a -->|none| b\n```\n" | STATUS_OK |
+| "# a\n## Topology\n```mermaid\nflowchart LR\n  a -->|pure| b\n```\n" | STATUS_OK |
 | "# a\n## Sequence: demo\n```mermaid\nsequenceDiagram\n  C->>S: f()\n  S-->>C: 0\n```\n" | STATUS_OK |
-| "# a\n## Functions\n### `f(x: int) -> int`\n- Param `x`: n\n#### Examples\n" | STATUS_OK |
-| "# a\n## Functions\n### `f(s: bytes) -> bytes`\n#### Property (20 runs, `s`: bytes len `0..=32`)\n- `f(f(s))` == `s`\n" | STATUS_OK |
-| "# a\n## Functions\n### `f(s: bytes) -> int`\n#### Case: fenced\n- s:\n```text\nhi\n```\n- returns: 2\n" | STATUS_OK |
+| "# a\n## Behavior\n### `f(x: int) -> int`\n- Param `x`: n\n| x | returns |\n| - | - |\n| 1 | 1 |\n" | STATUS_OK |
+| "# a\n## Behavior\n### `f(s: bytes) -> bytes`\n#### Fuzz (20 runs, `s`: bytes(0..=32))\n- `f(f(s)) == s`\n" | STATUS_OK |
+| "# a\n## Behavior\n### `f(s: bytes) -> int`\n#### Case: fenced\n- s:\n```text\nhi\n```\n- returns: 2\n" | STATUS_OK |
 | "# a\n## Permissions\n- Only: alloc\n- Allow: io\n" | ERR_BAD_PERMISSION |
 | "# a\n## Limits\n- Memory: <= 5000000000 B\n" | ERR_BAD_LIMIT |
-| "# a\n## `f(result: int) -> int`\n" | ERR_BAD_EXPORT |
-| "# a\n## `f(s:S,e:E)->R`\n### FSM\n```mermaid\nstateDiagram-v2\ndirection UP\n```\n" | ERR_BAD_MERMAID |
-| "# a\n## `f(s:S,e:E)->R`\n### FSM\n```mermaid\nstateDiagram-v2\nA-->B:1bad\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Behavior\n### `f(result: int) -> int`\n" | ERR_BAD_EXPORT |
+| "# a\n## Behavior\n### `f(s:S,e:E)->R`\n#### State Machine\n```mermaid\nstateDiagram-v2\ndirection UP\n```\n" | ERR_BAD_MERMAID |
+| "# a\n## Behavior\n### `f(s:S,e:E)->R`\n#### State Machine\n```mermaid\nstateDiagram-v2\nA-->B:1bad\n```\n" | ERR_BAD_MERMAID |
 | "# a\n## Topology\n```mermaid\nflowchart LR\nw[\"a/b\"]-->|alloc|l[\"c\"]\n```\n" | STATUS_OK |
 | "# a\n## Topology\n```mermaid\nsequenceDiagram\n```\n" | ERR_BAD_MERMAID |
 | "# a\n## Topology\n```mermaid\nflowchart LR\n  a -->|lasers| b\n```\n" | ERR_BAD_MERMAID |
@@ -102,19 +95,32 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Limits\n- Profile: standard\n- Overflow: bv64\n" | STATUS_OK |
 | "# a\n## Limits\n- Profile: heavy\n" | STATUS_OK |
 | "# a\n## Limits\n- Profile: bogus\n" | ERR_BAD_LIMIT |
-| "# a\n## Behavior\n### `f(x: int) -> int`\n- Assumes `x >= 0`\n- Guarantees `result >= 0`\n| x | returns |\n| - | - |\n| 1 | 1 |\n" | STATUS_OK |
-| "# a\n## Invariants\n- `StrBuf`: `0 <= count <= len(data)`\n## Behavior\n### `f(x: int) -> int`\n- Given `x >= 0`\n- When `x > 0`, then `result > 0`\n- Then `result >= 0`\n" | STATUS_OK |
+| "# a\n## Invariants\n- `StrBuf`: `0 <= count <= len(data)`\n## Behavior\n### `f(x: int) -> int`\n- Given `x >= 0`\n- When `x > 0`, returns `result > 0`\n- Returns `result >= 0`\n" | STATUS_OK |
 | "# a\n## Invariants\n- `bad`: `x >= 0`\n" | ERR_BAD_CONTRACT |
 | "# a\n## Invariants\n## Invariants\n" | ERR_DUP_SECTION |
 | "# a\n## Behavior\n### `step(s: S, e: E) -> R`\n#### State Machine\n```mermaid\nstateDiagram-v2\n  [*] --> A\n  A --> B : Go\n```\n| s | e | returns |\n| - | - | - |\n| A | Go | B |\n" | STATUS_OK |
+| "# a\n## Functions\n### `f(x: int) -> int`\n" | ERR_BAD_SUBSECTION |
+| "# a\n## Capabilities\n- Only: pure\n" | ERR_BAD_SUBSECTION |
+| "# a\n## Budget\n- Fuel: <= 100\n" | ERR_BAD_SUBSECTION |
+| "# a\n## Plates\n- `std`\n" | ERR_BAD_SUBSECTION |
+| "# a\n## Consts\n- `X = 1`\n" | ERR_BAD_SUBSECTION |
+| "# a\n## `f(x: int) -> int`\n" | ERR_BAD_SUBSECTION |
+| "# a\n## Behavior\n### `f(x: int) -> int`\n#### Contracts\n" | ERR_BAD_SUBSECTION |
+| "# a\n## Behavior\n### `f(x: int) -> int`\n#### Examples\n" | ERR_BAD_SUBSECTION |
+| "# a\n## Behavior\n### `f(x: int) -> int`\n#### Property (5 runs, `x`: int(0..=5))\n" | ERR_BAD_SUBSECTION |
+| "# a\n## Behavior\n### `f(s: S, e: E) -> R`\n#### FSM\n" | ERR_BAD_SUBSECTION |
+| "# a\n## Behavior\n### `f(x: int) -> int`\n- Assumes `x >= 0`\n" | ERR_BAD_CONTRACT |
+| "# a\n## Behavior\n### `f(x: int) -> int`\n- Guarantees `result >= 0`\n" | ERR_BAD_CONTRACT |
+| "# a\n## Behavior\n### `f(x: int) -> int`\n- Then `result >= 0`\n" | ERR_BAD_CONTRACT |
 
 #### Case: valid minimal executable spec
 - `src`:
 ```text
 # math/inc
 ## Permissions
-- Only: none
-## `inc(x: int) -> int`
+- Only: pure
+## Behavior
+### `inc(x: int) -> int`
 - Returns `result == x + 1`
 ```
 - `returns`: `STATUS_OK`
@@ -123,29 +129,25 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 
 Computes the word offset of record `idx` in the flat parsed spec buffer (`HEADER_LEN + idx * RECORD_STRIDE`).
 
-#### Contracts
 - Given `idx >= 0`
 - Returns `result == HEADER_LEN + idx * RECORD_STRIDE`
 
-#### Examples
 | idx | returns |
 | --- | --- |
 | 0 | 16 |
 | 1 | 22 |
 | 10 | 76 |
 
-#### Fuzz (20 runs, `idx` in `0..=500`)
-- `spec_record_offset(idx)` == `HEADER_LEN + idx * RECORD_STRIDE`
+#### Fuzz (20 runs, `idx`: int(0..=500))
+- `spec_record_offset(idx) == HEADER_LEN + idx * RECORD_STRIDE`
 
 ### `parse_byte_limit(src: bytes, start: int, end: int) -> int`
 
 Parses a human-readable size or count limit (`"0 B"`, `"2 KB"`, `"1 MB"`, `"10,000"`) into an integer, or returns `-1` on invalid syntax.
 
-#### Contracts
 - Given `0 <= start <= end <= len(src)`
 - Returns `result >= -1`
 
-#### Examples
 | src | start | end | returns |
 | --- | --- | --- | --- |
 | "0 B" | 0 | 3 | 0 |

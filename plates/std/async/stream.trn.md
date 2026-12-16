@@ -2,16 +2,7 @@
 
 Bounded backpressured async channel/stream primitives (`open`, `send`, `recv`, `close`, `buffered`, `is_closed`, `is_drained`, `send_with_backpressure`, `pipe_n`) backed by deterministic `SimChan` (`env.chan.*`) and WASI Preview 3 `stream<list<u8>>` semantics.
 
-## Permissions
-- Only: `alloc, async`
-
-## Limits
-- Wasm size: <= 4 KB
-- Memory: <= 64 KB
-- Fuel: <= 20,000
-- Overflow: checked
-
-## Functions
+## Behavior
 
 ### `open(cap: int) -> int`
 
@@ -19,11 +10,9 @@ Allocates a bounded FIFO byte-chunk stream channel with capacity `cap` (`1 <= ca
 
 - Param `cap`: Maximum buffered chunk capacity (`1 <= cap <= 1024`).
 
-#### Contracts
 - Given `1 <= cap <= 1024`
 - Returns `result >= 0`
 
-#### Examples
 | cap | returns |
 | --- | --- |
 | 1 | 0 |
@@ -36,7 +25,6 @@ Attempts to push `chunk` into bounded stream `ch`, returning `true` if buffered 
 - Param `ch`: Channel handle returned by `open`.
 - Param `chunk`: Byte payload to enqueue.
 
-#### Examples
 | ch | chunk | returns |
 | --- | --- | --- |
 | 99 | "hello" | false |
@@ -47,10 +35,8 @@ Pops the next FIFO byte chunk from stream `ch`, returning an empty slice if empt
 
 - Param `ch`: Channel handle returned by `open`.
 
-#### Contracts
 - Returns `len(result) >= 0`
 
-#### Examples
 | ch | returns |
 | --- | --- |
 | 99 | "" |
@@ -67,10 +53,8 @@ Returns the current number of unread chunks buffered in stream `ch` (`0` if empt
 
 - Param `ch`: Channel handle returned by `open`.
 
-#### Contracts
 - Returns `result >= 0`
 
-#### Examples
 | ch | returns |
 | --- | --- |
 | 99 | 0 |
@@ -81,7 +65,6 @@ Returns `true` iff stream `ch` has been closed or is an invalid handle.
 
 - Param `ch`: Channel handle returned by `open`.
 
-#### Examples
 | ch | returns |
 | --- | --- |
 | 99 | true |
@@ -92,7 +75,6 @@ Returns `true` iff stream `ch` is closed and has zero remaining buffered chunks.
 
 - Param `ch`: Channel handle returned by `open`.
 
-#### Examples
 | ch | returns |
 | --- | --- |
 | 99 | true |
@@ -106,11 +88,9 @@ Attempts to enqueue `chunk` into stream `ch`, retrying up to `max_retries` times
 - Param `max_retries`: Maximum total send attempts (`1 <= max_retries <= 8`).
 - Param `wait_ms`: Virtual sleep backoff between retries (`0 <= wait_ms <= 10000`).
 
-#### Contracts
 - Given `1 <= max_retries <= 8`
 - Given `0 <= wait_ms <= 10000`
 
-#### Examples
 | ch | chunk | max_retries | wait_ms | returns |
 | --- | --- | --- | --- | --- |
 | 99 | "x" | 3 | 10 | false |
@@ -123,11 +103,9 @@ Pumps up to `max_items` buffered chunks from `src` into `dst`, stopping cleanly 
 - Param `dst`: Destination channel handle.
 - Param `max_items`: Upper bound on chunks to transfer (`0 <= max_items <= 1024`).
 
-#### Contracts
 - Given `0 <= max_items <= 1024`
 - Returns `0 <= result <= max_items`
 
-#### Examples
 | src | dst | max_items | returns |
 | --- | --- | --- | --- |
 | 98 | 99 | 4 | 0 |

@@ -21,7 +21,7 @@ Allocates a linear-memory arena buffer of `n` elements, fills `1..=n`, and retur
 - Memory: <= 8 KB
 - Fuel: <= 60,000
 
-## Functions
+## Behavior
 
 ### `fill_and_sum(n: int) -> int`
 
@@ -29,28 +29,26 @@ Allocates an `n`-element arena buffer, populates `1..=n`, and returns their arit
 
 - Param `n`: Number of elements to allocate and sum (`0..=1024`).
 
-#### Contracts
 - Given `0 <= n <= 1024`
-- Returns `>= 0`
+- Returns `result >= 0`
 
-#### Examples
 | n | returns |
 | --- | --- |
 | 0 | 0 |
 | 10 | 55 |
 
-#### Fuzz (25 runs, `n` from 0 to 1024)
-- `fill_and_sum(n)` == `n * (n + 1) / 2`
+#### Fuzz (25 runs, `n`: int(0..=1024))
+- `fill_and_sum(n) == n * (n + 1) / 2`
 ```
 
 Key readability conveniences in `.trn.md`:
-- **Clear heading hierarchy & docstrings:** Top-level sections (`## Permissions`, `## Dependencies`, `## Constants`, `## Limits`, `## Behavior` / `## Functions`, `## Topology`) sit at `H2`, exported functions sit under `## Behavior` / `## Functions` at `H3` (`### \`fn(params...) -> ret\``), and per-function subsections (`#### Contracts`, `#### Examples`, `#### Case`, `#### State Machine`, `#### Simulate`, `#### Fuzz`, `#### Property`) sit at `H4`. Markdown example tables can also be placed directly under `### \`fn(...)\`` without a `#### Examples` subheading. Prose paragraphs under `# <name>` and `### \`fn(...)\``, plus `- Param \`name\`: ...` bullets, are captured into the canonical `Spec` AST to generate Rustdoc-style API documentation (`terrane doc`) and `///` doc comments in exported `.wit` worlds (`terrane wit`).
-- **Spec-driven visibility (no `pub`/`priv` keywords in `.trn`):** Functions listed under `## Behavior` / `## Functions` in `<module>.trn.md` are the module's **public API** (exported in `.wasm` when compiled against a spec, callable across Plates, emitted to `.wit`, and documented by `terrane doc`). All other `(fn ...)` definitions in `<module>.trn` are **private module helpers**—still Z3-proved and capability-checked, but encapsulated so agents can freely refactor internals without breaking downstream Plates.
-- **Human-friendly permissions:** `Only: pure` (`none`), `Only: console` (`alloc, io`), `time` (`clock`), `filesystem` (`fs`), `database` (`db`), `network`/`sockets` (`net`), `random` (`rng`), `async`, `http`, `alloc`—automatically allowing listed capabilities and denying everything else.
+- **One canonical heading hierarchy & docstrings:** Top-level sections (`## Permissions`, `## Dependencies`, `## Constants`, `## Limits`, `## Invariants`, `## Includes`, `## Entrypoint`, `## Behavior`, `## Topology`, `## Sequence`) sit at `H2`, exported functions sit under `## Behavior` at `H3` (`### \`fn(params...) -> ret\``), and per-function subsections (`#### State Machine`, `#### Fuzz`, `#### Simulate`, `#### Case`, `#### Sequence`) sit at `H4`. Markdown example tables sit directly under `### \`fn(...)\`` with no wrapper subheading. Prose paragraphs under `# <name>` and `### \`fn(...)\``, plus `- Param \`name\`: ...` bullets, are captured into the canonical `Spec` AST to generate Rustdoc-style API documentation (`terrane doc`) and `///` doc comments in exported `.wit` worlds (`terrane wit`).
+- **Spec-driven visibility (no `pub`/`priv` keywords in `.trn`):** Functions listed under `## Behavior` in `<module>.trn.md` are the module's **public API** (exported in `.wasm` when compiled against a spec, callable across Plates, emitted to `.wit`, and documented by `terrane doc`). All other `(fn ...)` definitions in `<module>.trn` are **private module helpers**—still Z3-proved and capability-checked, but encapsulated so agents can freely refactor internals without breaking downstream Plates.
+- **Human-friendly permissions & Plate inheritance:** `Only: pure`, `Only: console` (`alloc, io`), `time` (`clock`), `filesystem` (`fs`), `database` (`db`), `network`/`sockets` (`net`), `random` (`rng`), `async`, `http`, `alloc`—automatically allowing listed capabilities and denying everything else. Leaf specs inside a Plate automatically inherit `## Permissions` and `## Limits` from their ancestor `_plate.trn.md` manifests; declare them on a leaf only when tightening below the Plate ceiling.
 - **Type aliases:** `int` (`i64`), `float` (`f64`), `text`/`string`/`str` (`bytes`), and `list`/`buffer` (`buf`) alongside `i32`/`i64`/`f64`/`bool`/`unit`/`buf`/`bytes`.
-- **Readable contracts & expressions:** Preconditions accept `Given`/`Requires`/`Assumes`; postconditions accept `Returns`/`Ensures`/`Always returns`/`Guarantees`/`Always` (with shorthand `Returns >= 0` → `result >= 0`). Expressions support plain-English `and`, `or`, `not`, `implies`, `x between lo and hi`, and `state is Variant` / `state is not Variant` alongside `&&`, `||`, `!`, `=>`, chained comparisons (`0 <= a <= max`), struct field access (`v.count`, `len(v.data)`), and slice quantifiers (`forall(i, 0, len(result), load(result, i) == 0)`).
+- **BDD contracts (`Given` / `When ..., returns ...` / `Returns`) & struct `## Invariants`:** Preconditions use `- Given \`...\``; unconditional postconditions use `- Returns \`...\`` (shorthand `- Then \`>= 0\`` → `result >= 0`); conditional postconditions use `- When \`cond\`, then \`post\`` (desugaring to `(cond) implies (post)`). Module-level `## Invariants` (`- \`StructName\`: \`0 <= count <= len(data)\``) are automatically assumed on every input parameter of that struct type and Z3-proved on matching return values and `mut` parameters. Expressions support plain-English `and`, `or`, `not`, `implies`, `x between lo and hi`, `state is Variant` / `state is not Variant`, chained comparisons (`0 <= a <= max`), struct field access (`v.count`, `len(v.data)`), and slice quantifiers (`forall(i, 0, len(result), load(result, i) == 0)`).
 - **Optional named resource profiles (`Profile:`):** Instead of specifying raw byte/fuel limits on every leaf spec, declare `- Profile: embedded` (`4 KB` Wasm / `4 KB` memory / `10,000` fuel / `checked` overflow), `- Profile: standard` (`64 KB` / `1 MB` / `1,000,000` / `checked`), or `- Profile: heavy` (`128 KB` / `16 MB` / `50,000,000` / `checked`) once in `_plate.trn.md` (with any explicit `Wasm size:`, `Memory:`, `Fuel:`, or `Overflow: checked | bv64 | int` overriding that individual field).
-- Standard Markdown tables under `#### Examples`, integer ranges (`0..=1024` or `from 0 to 1024`) under `#### Fuzz`, and structured multi-variable corpus/mutation generators (`s: bytes len 0..=64`, `s: ascii len 0..=32`, `xs: buf len 0..=16, elem -50..=50`, `k in 0..=25`) with round-trip or differential rules (`decrypt(encrypt(s, k), k) == s`, `fast_sum(s) == ref_sum(s)`) under `#### Property`.
+- **Inline example tables & uniform `#### Fuzz` sweeps:** Standard Markdown tables sit directly under `### \`fn(...)\``, and `#### Fuzz (N runs, ...)` combines uniform generators (`\`n\`: int(0..=1024)`, `\`s\`: bytes(0..=64)`, `\`s\`: ascii(0..=32)`, `\`xs\`: buf(0..=16, -50..=50)`) with single-backtick relational or boolean rules (`- \`decrypt(encrypt(s, k), k) == s\``, `- \`is_non_neg(n)\``).
 
 ### Generating Rustdoc-Style API Docs (`terrane doc`)
 
@@ -66,9 +64,9 @@ Every `.trn.md` spec also exports documented WebAssembly Interface Types (`/// .
 terrane wit plates/examples/arena_sum.trn.md
 ```
 
-### Rich Typed `### Examples` Tables
+### Rich Typed Example Tables
 
-Markdown `### Examples` tables support quote- and escape-aware cells across every Terrane value type, plus optional `seed` and `stdout` columns for deterministic side-effectful functions:
+Inline Markdown example tables directly under `### \`fn(...)\`` support quote- and escape-aware cells across every Terrane value type, plus optional `seed` and `stdout` columns for deterministic side-effectful functions:
 
 | Type | Cell Syntax | Examples |
 | :--- | :--- | :--- |
@@ -82,27 +80,30 @@ Markdown `### Examples` tables support quote- and escape-aware cells across ever
 | Special columns | Optional `seed` (virtual RNG/clock seed) and `stdout` (exact UTF-8 output) | `\| times \| returns \| stdout \|` |
 
 ```markdown
-## `step_order(state: OrderState, event: OrderEvent) -> TransitionResult`
-- Returns: `tag(state) >= 3 => is(result, Rejected)`
+## Behavior
 
-### Examples
+### `step_order(state: OrderState, event: OrderEvent) -> TransitionResult`
+- When `tag(state) >= 3`, returns `result is Rejected`
+
 | state | event | returns |
 | --- | --- | --- |
 | Pending | Authorize | Applied(Authorized) |
 | Shipped | Cancel | Rejected(1) |
 ```
 
-### Spec `## Constants`, Multi-Line `### Case` Blocks & `@file(...)` Fixtures
+### Spec `## Constants`, Multi-Line `#### Case` Blocks & `@file(...)` Fixtures
 
-Specs can declare shared constants in `## Constants` (reused in `Given`/`Returns` contracts, `### Fuzz` ranges, `### Examples` tables, and `### Case` blocks), plus named multi-line `### Case` blocks with fenced code payloads and safe relative `@file("path")` fixtures (absolute paths and `..` traversal are rejected):
+Specs can declare shared constants in `## Constants` (reused in `Given`/`When`/`Returns` contracts, `#### Fuzz` ranges, inline example tables, and `#### Case` blocks), plus named multi-line `#### Case` blocks with fenced code payloads and safe relative `@file("path")` fixtures (absolute paths and `..` traversal are rejected):
 
 ````markdown
 ## Constants
 - `MAX_TIMES = 10`
 - `GREETING = "Hello, Terrane!\n"`
 
-## `shift_ascii(src: bytes, shift: int) -> bytes`
-### Case: multiline ROT13
+## Behavior
+
+### `shift_ascii(src: bytes, shift: int) -> bytes`
+#### Case: multiline ROT13
 - `shift`: `13`
 - `src`:
 ```text
@@ -115,7 +116,7 @@ Uryyb, Greenar!
 Yvar gjb.
 ```
 
-### Case: external fixture
+#### Case: external fixture
 - `shift`: `0`
 - `src`: `@file("examples/.trn/hello_world.trn")`
 - `returns`: `@file("examples/.trn/hello_world.trn")`
@@ -123,15 +124,17 @@ Yvar gjb.
 
 ---
 
-## Executable Mermaid State Machines (`### State Machine`)
+## Executable Mermaid State Machines (`#### State Machine`)
 
-Any exported `(state: StateEnum, event: EventEnum)` transition function can include a `### State Machine` subsection containing a standard GitHub-rendered ```` ```mermaid ```` `stateDiagram-v2` block:
+Any exported `(state: StateEnum, event: EventEnum)` transition function can include a `#### State Machine` subsection containing a standard GitHub-rendered ```` ```mermaid ```` `stateDiagram-v2` block:
 
 ````markdown
-## `step_order(state: OrderState, event: OrderEvent) -> TransitionResult`
-- Returns: `tag(state) >= 3 => is(result, Rejected)`
+## Behavior
 
-### State Machine
+### `step_order(state: OrderState, event: OrderEvent) -> TransitionResult`
+- When `tag(state) >= 3`, returns `result is Rejected`
+
+#### State Machine
 - Terminal check: `is_terminal`
 
 ```mermaid
@@ -157,12 +160,12 @@ Terrane treats the Mermaid diagram as a **closed-world, exhaustive specification
   - If `- Terminal check: <fn>` is given, every `State --> [*]` state must return `true` and every other state `false`.
 - Optional `- Accepted: <Variant>` and `- Rejected: <Variant>` directives override automatic variant detection when a result enum has multiple payload variants carrying `StateEnum`.
 
-## Executable Mermaid Sequences (`## Sequence` / `### Sequence`) & Topologies (`## Topology`)
+## Executable Mermaid Sequences (`## Sequence` / `#### Sequence`) & Topologies (`## Topology`)
 
 In addition to `stateDiagram-v2` FSMs, `.trn.md` executes two more GitHub-rendered Mermaid diagram types:
 
 ### Multi-Step Interaction Traces (`sequenceDiagram`)
-Use top-level `## Sequence: <label>` (calling across multiple exports) or function-level `### Sequence: <label>` with optional `- Seed: <N>`:
+Use top-level `## Sequence: <label>` (calling across multiple exports) or function-level `#### Sequence: <label>` with optional `- Seed: <N>`:
 
 ````markdown
 ## Sequence: end-to-end order fulfillment trace
@@ -193,17 +196,19 @@ flowchart LR
 
 - Enforces **closed-world parity** with `## Dependencies` (every declared dependency must appear in the diagram with its exact capability set, and no undeclared edges are permitted), rejects capabilities forbidden by `## Permissions`, and rejects cyclic dependency graphs.
 
-## Multi-Seed Chaos Simulation (`### Simulate`)
+## Multi-Seed Chaos Simulation (`#### Simulate`)
 
-For side-effectful or distributed systems built on `std/sim/world` or `std/rand/prng`, add a `### Simulate` subsection under any exported function to sweep sequential deterministic seeds and assert invariants across every schedule:
+For side-effectful or distributed systems built on `std/sim/world` or `std/rand/prng`, add a `#### Simulate` subsection under any exported function to sweep sequential deterministic seeds and assert invariants across every schedule:
 
 ```markdown
-## `run_retry_broker(jobs: int, drop_pct: int, dup_pct: int, fail503_pct: int) -> int`
+## Behavior
 
-### Simulate (50 seeds, seed_start: 1000)
-- `run_retry_broker(10, 0, 60, 0)` == `10`
-- `run_retry_broker(8, 25, 40, 20)` == `8`
-- `run_retry_broker(8, 50, 50, 40)` >= `0`
+### `run_retry_broker(jobs: int, drop_pct: int, dup_pct: int, fail503_pct: int) -> int`
+
+#### Simulate (50 seeds, seed_start: 1000)
+- `run_retry_broker(10, 0, 60, 0) == 10`
+- `run_retry_broker(8, 25, 40, 20) == 8`
+- `run_retry_broker(8, 50, 50, 40) >= 0`
 ```
 
 - Runs `N` sequential seeds (`seed_start .. seed_start + N`, default `seed_start = 1`, `1 <= N <= 10,000`).

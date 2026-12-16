@@ -751,7 +751,7 @@
       (store span 1 b)
       (ret unit)))
 
-  ; Strips the leading contract keyword (`Given`/`Requires`/`Always returns`/`Returns`/`Ensures`) and optional `:`/backticks.
+  ; Strips the leading contract keyword (`Given`/`When`/`Returns`) and optional `:`/backticks.
   (fn strip_contract_body
     (params (ref src bytes) (val s i64) (val e i64) (mut span buf))
     (eff)
@@ -766,26 +766,6 @@
         (let ch (load_u8 src i))
         (if (or (eq ch 32) (or (eq ch 9) (eq ch 58))) (then (break)))
         (set i (add i 1)))
-      ; Handle two-word `Always returns`
-      (if (gt (sub i s) 0)
-        (then
-          (let fc (load_u8 src s))
-          (if (or (eq fc 65) (eq fc 97))
-            (then
-              (while
-                (inv (and (ge i s) (le i e)))
-                (decreases (sub e i))
-                (lt i e)
-                (let ch (load_u8 src i))
-                (if (and (ne ch 32) (ne ch 9)) (then (break)))
-                (set i (add i 1)))
-              (while
-                (inv (and (ge i s) (le i e)))
-                (decreases (sub e i))
-                (lt i e)
-                (let ch (load_u8 src i))
-                (if (or (eq ch 32) (or (eq ch 9) (eq ch 58))) (then (break)))
-                (set i (add i 1)))))))
       (while
         (inv (and (ge i s) (le i e)))
         (decreases (sub e i))
@@ -1398,7 +1378,7 @@
                     (do (call strip_contract_body src bs be sp))
                     (if (and (lt bs be) (or (eq (load_u8 src bs) 87) (eq (load_u8 src bs) 119)))
                       (then (do (call w_lit out wr "<li><span class=\"kw-ens\">When</span><code>")))
-                      (else (do (call w_lit out wr "<li><span class=\"kw-ens\">Then</span><code>"))))
+                      (else (do (call w_lit out wr "<li><span class=\"kw-ens\">Returns</span><code>"))))
                     (do (call w_esc_span out wr src (load sp 0) (load sp 1)))
                     (do (call w_lit out wr "</code></li>"))))))
             (set i (add i 1)))

@@ -421,7 +421,7 @@ fn bv64_mode_catches_wrapping_overflow_div_min_and_alloc_bounds() {
 #[test]
 fn spec_overflow_directive_and_policy_ceiling_enforcement() {
     let checked_spec = parse_spec(
-        "# demo/add\n## Permissions\n- Only: none\n## Limits\n- Overflow: checked\n## `add2(a: int, b: int) -> int`\n",
+        "# demo/add\n## Permissions\n- Only: pure\n## Limits\n- Overflow: checked\n## Behavior\n### `add2(a: int, b: int) -> int`\n",
     )
     .expect("parse checked spec");
     assert_eq!(checked_spec.budget.smt_mode, Some(SmtMode::Checked));
@@ -447,7 +447,7 @@ fn spec_overflow_directive_and_policy_ceiling_enforcement() {
     let orch = verify_with_self_hosted_pipeline(
         &pipeline,
         &[],
-        "# demo/add\n## Permissions\n- Only: none\n## Limits\n- Overflow: checked\n## `add2(a: int, b: int) -> int`\n",
+        "# demo/add\n## Permissions\n- Only: pure\n## Limits\n- Overflow: checked\n## Behavior\n### `add2(a: int, b: int) -> int`\n",
         bad_mod_src,
         |bundle| {
             let r = prove_smt_bundle("demo/add", bundle, &z3_cfg)
@@ -463,21 +463,24 @@ fn spec_overflow_directive_and_policy_ceiling_enforcement() {
 
     // Policy ceiling monotonicity: parent `- Overflow: checked` propagates to unset child, rejects weakening to `int` or `bv64`
     let policy = parse_spec("# demo\n## Limits\n- Overflow: checked\n").expect("policy");
-    let child_unset = parse_spec("# demo/a\n## `f(x: int) -> int`\n").expect("child unset");
+    let child_unset =
+        parse_spec("# demo/a\n## Behavior\n### `f(x: int) -> int`\n").expect("child unset");
     let (eff_unset, viols_unset) =
         apply_policy_ceiling(&policy, "demo/_plate.trn.md", &child_unset);
     assert_eq!(viols_unset, []);
     assert_eq!(eff_unset.budget.smt_mode, Some(SmtMode::Checked));
 
-    let child_int = parse_spec("# demo/a\n## Limits\n- Overflow: int\n## `f(x: int) -> int`\n")
-        .expect("child int");
+    let child_int =
+        parse_spec("# demo/a\n## Limits\n- Overflow: int\n## Behavior\n### `f(x: int) -> int`\n")
+            .expect("child int");
     let (eff_int, viols_int) = apply_policy_ceiling(&policy, "demo/_plate.trn.md", &child_int);
     assert_eq!(viols_int.len(), 1);
     assert_eq!(viols_int[0].stage, "policy");
     assert_eq!(eff_int.budget.smt_mode, Some(SmtMode::Checked));
 
-    let child_bv = parse_spec("# demo/a\n## Limits\n- Overflow: bv64\n## `f(x: int) -> int`\n")
-        .expect("child bv64");
+    let child_bv =
+        parse_spec("# demo/a\n## Limits\n- Overflow: bv64\n## Behavior\n### `f(x: int) -> int`\n")
+            .expect("child bv64");
     let (eff_bv, viols_bv) = apply_policy_ceiling(&policy, "demo/_plate.trn.md", &child_bv);
     assert_eq!(viols_bv.len(), 1);
     assert_eq!(viols_bv[0].stage, "policy");
@@ -708,7 +711,7 @@ fn forall_slice_contracts_prove_loop_fill_and_md_specs() {
 
     // 2. End-to-end Executable Markdown `.trn.md` spec with `forall(i, 0, len(result), load(result, i) == 42)`.
     let md_spec = parse_spec(
-        "# fill42\n\n## Permissions\n- Only: alloc\n\n## Limits\n- Fuel: <= 10,000\n\n## Functions\n### `make_42(n: int) -> buf`\n#### Contracts\n- Given `0 <= n <= 16`\n- Returns `len(result) == n && forall(i, 0, len(result), load(result, i) == 42)`\n#### Examples\n| n | returns |\n| --- | --- |\n| 0 | [] |\n| 3 | [42, 42, 42] |\n",
+        "# fill42\n\n## Permissions\n- Only: alloc\n\n## Limits\n- Fuel: <= 10,000\n\n## Behavior\n### `make_42(n: int) -> buf`\n- Given `0 <= n <= 16`\n- Returns `len(result) == n and forall(i, 0, len(result), load(result, i) == 42)`\n| n | returns |\n| --- | --- |\n| 0 | [] |\n| 3 | [42, 42, 42] |\n",
     )
     .expect("parse md_spec");
     let md_mod = parse_module(

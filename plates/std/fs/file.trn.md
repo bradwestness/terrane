@@ -2,25 +2,19 @@
 
 Capability-confined virtual filesystem primitives (`exists`, `read_bytes`, `write_bytes`, `delete`, `read_or_default`, `write_and_verify`, `copy_file`, `append_line`) backed by deterministic `SimFs` (`env.fs.*`) with automatic path-traversal rejection.
 
-## Permissions
-- Only: `alloc, fs`
-
 ## Dependencies
-- `std/core` (allow: none)
+- `std/core` (allow: `pure`)
 
 ## Topology
 ```mermaid
 flowchart LR
-    file["std/fs/file"] -->|none| std_core["std/core"]
+    file["std/fs/file"] -->|pure| std_core["std/core"]
 ```
 
 ## Limits
 - Wasm size: <= 3 KB
-- Memory: <= 64 KB
-- Fuel: <= 20,000
-- Overflow: checked
 
-## Functions
+## Behavior
 
 ### `exists(path: bytes) -> bool`
 
@@ -28,7 +22,6 @@ Returns `true` if a file exists at `path` in the virtual filesystem, or `false` 
 
 - Param `path`: Relative virtual path (e.g. `"config/app.toml"`).
 
-#### Examples
 | path | returns |
 | --- | --- |
 | "missing.txt" | false |
@@ -41,10 +34,8 @@ Reads the entire byte contents of `path` into guest linear memory, returning an 
 
 - Param `path`: Relative virtual path.
 
-#### Contracts
 - Returns `len(result) >= 0`
 
-#### Examples
 | path | returns |
 | --- | --- |
 | "missing.txt" | "" |
@@ -57,7 +48,6 @@ Writes `data` to `path` in the virtual filesystem, returning `true` on success o
 - Param `path`: Relative virtual path.
 - Param `data`: Payload bytes to store.
 
-#### Examples
 | path | data | returns |
 | --- | --- | --- |
 | "notes/hello.txt" | "hi" | true |
@@ -71,7 +61,6 @@ Deletes the file at `path`, returning `true` iff a file was present and removed.
 
 - Param `path`: Relative virtual path.
 
-#### Examples
 | path | returns |
 | --- | --- |
 | "missing.txt" | false |
@@ -84,10 +73,8 @@ Returns the contents of `path` if it exists in the virtual filesystem, otherwise
 - Param `path`: Relative virtual path.
 - Param `fallback`: Fallback byte slice returned when `path` does not exist.
 
-#### Contracts
 - Returns `len(result) >= 0`
 
-#### Examples
 | path | fallback | returns |
 | --- | --- | --- |
 | "missing.conf" | "default=1" | "default=1" |
@@ -100,7 +87,6 @@ Writes `data` to `path`, reads it back from the virtual filesystem, and returns 
 - Param `path`: Relative virtual path.
 - Param `data`: Payload bytes to write and verify.
 
-#### Examples
 | path | data | returns |
 | --- | --- | --- |
 | "state/ok.txt" | "terrane-v1" | true |
@@ -114,7 +100,6 @@ Copies the file at `src` to `dst` if `src` exists, returning `true` iff `src` ex
 - Param `src`: Source virtual path.
 - Param `dst`: Destination virtual path.
 
-#### Examples
 | src | dst | returns |
 | --- | --- | --- |
 | "missing.txt" | "out.txt" | false |
@@ -126,7 +111,6 @@ Appends `line` followed by a newline (`\n`) to `path` (creating the file if abse
 - Param `path`: Target virtual path.
 - Param `line`: Line payload without trailing newline.
 
-#### Examples
 | path | line | returns |
 | --- | --- | --- |
 | "logs/events.log" | "boot ok" | true |

@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use terrane::ir::{GraphStore, Module};
 use terrane::smt::Z3Config;
 use terrane::spec::{
-    PLATE_FILENAME, VerifyConfig, generate_api_docs, parse_spec, verify_directory,
-    verify_module_against_spec,
+    PLATE_FILENAME, VerifyConfig, apply_ancestor_plate_ceilings, generate_api_docs, parse_spec,
+    verify_directory, verify_module_against_spec,
 };
 use terrane::wasm::{SmtMode, export_wit_self_hosted, parse_module};
 
@@ -103,9 +103,14 @@ pub(crate) fn cmd_verify(
 
     let spec_src = fs::read_to_string(spec_path)
         .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
-    let spec = parse_spec(&spec_src)?;
+    let parsed_spec = parse_spec(&spec_src)?;
+    let (spec, policy_viols) = apply_ancestor_plate_ceilings(spec_path, &parsed_spec);
     let module = load_module(file)?;
-    let report = verify_module_against_spec(&spec, &module, &cfg);
+    let mut report = verify_module_against_spec(&spec, &module, &cfg);
+    if !policy_viols.is_empty() {
+        report.passed = false;
+        report.failures.extend(policy_viols);
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else if report.passed {

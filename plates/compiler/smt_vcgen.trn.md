@@ -2,15 +2,10 @@
 
 SMT-LIB2 Verification Condition (VC) generator supporting unbounded mathematical `Int` (`mode = 0`), checked 64-bit signed overflow verification (`mode = 1`), exact 64-bit two's-complement `(_ BitVec 64)` proof mode (`mode = 2`), path-conditioned short-circuiting `(and ...)`, `(or ...)`, and `(implies ...)` verification, Z3 loop termination proofs via `(decreases <expr>)`, and SMT Array theory with quantified `(forall <var> <lo> <hi> <body>)` slice contracts (`load`/`load_u8`/`store`/`store_u8`), alongside up to 512 `const` declarations, hexadecimal & floating-point literals, structs (including struct-field buffer-length tracking and `if`/`race` field merging), enums (`make`/`is`/`tag` with heterogeneous payload sorts and post-`if`/`match` tag & payload merging), exhaustive `match`, sort-preserving loop havoc, lexical `(scope ...)` shadowing, and structured `async` concurrency (`scope`, `join`, `race`, `async.sleep_ms`). Consumes `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` and emits self-contained UTF-8 SMT-LIB2 proof obligation scripts (`;@@QUERY ...`).
 
-## Permissions
-- Only: `alloc`
-
 ## Limits
-- Wasm size: <= 56 KB
-- Memory: <= 512 KB
 - Fuel: <= 10,000
 
-## Functions
+## Behavior
 
 ### `generate_vcs(src: bytes, ast: buf) -> bytes`
 
@@ -20,7 +15,6 @@ Lowers a parsed Terrane module into a stream of self-contained SMT-LIB2 verifica
 
 Lowers a parsed Terrane module into SMT-LIB2 verification queries under the requested arithmetic proof mode: `0` = unbounded mathematical `Int`, `1` = checked 64-bit signed overflow (`add`/`sub`/`mul`/`neg`/`div`/`rem` + 64 MiB `alloc` bounds), `2` = exact 64-bit two's-complement `(_ BitVec 64)` (wrapping arithmetic, truncating `bvsdiv`/`bvsrem`, masked shifts, `div_no_overflow`, and 64 MiB `alloc` bounds).
 
-#### Contracts
 - Given `0 <= mode <= 2`
 - Returns `len(result) >= 0`
 
@@ -28,7 +22,6 @@ Lowers a parsed Terrane module into SMT-LIB2 verification queries under the requ
 
 Maps a hashed Terrane IR type name (`bool`, `buf`, `i64`, etc.) to its internal SMT sort tag.
 
-#### Examples
 | h | length | returns |
 | --- | --- | --- |
 | 1584926307339 | 4 | 1 |
@@ -39,7 +32,6 @@ Maps a hashed Terrane IR type name (`bool`, `buf`, `i64`, etc.) to its internal 
 
 Maps a hashed Terrane binary operator name to its SMT-LIB2 encoding tag.
 
-#### Examples
 | h | length | returns |
 | --- | --- | --- |
 | 12098655488 | 3 | 1 |
