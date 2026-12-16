@@ -8,12 +8,12 @@ use crate::cli::cli_bridge::{McpRouteAction, mcp_route_line_wasm, mcp_wrap_tool_
 use anyhow::Result;
 use serde_json::Value;
 use std::io::{self, BufRead, Write};
-use terrane::ir::GraphStore;
-use terrane::smt::{Z3Config, prove_smt_bundle};
+use terrane::ir::{GraphStore, format_module};
+use terrane::smt::Z3Config;
 use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
-    RunConfig, SmtMode, check_module_self_hosted, emit_wasm, generate_vcs_for_module_mode,
-    parse_function, parse_module, run_wasm,
+    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, parse_function, parse_module,
+    run_compile_verify_self_hosted, run_wasm,
 };
 
 struct OracleState {
@@ -107,31 +107,56 @@ impl OracleState {
 
     fn tool_check(&self) -> Result<Value, String> {
         let module = self.graph.to_module();
-        let report = check_module_self_hosted(&module).map_err(|e| e.to_string())?;
-        serde_json::to_value(report).map_err(|e| e.to_string())
+        let src = format_module(&module);
+        let out = run_compile_verify_self_hosted(&CompileVerifyRequest {
+            module_name: &module.name,
+            mod_src: &src,
+            do_overlay: false,
+            do_prove: false,
+            do_emit: false,
+            invs_tlv: None,
+            exports_tlv: None,
+            filter_exports: None,
+            smt_mode: SmtMode::Int,
+            proof_targets: None,
+            z3: None,
+        })
+        .map_err(|e| e.to_string())?;
+        serde_json::to_value(out.check).map_err(|e| e.to_string())
     }
 
     fn tool_prove(&self, args: &Value) -> Result<Value, String> {
         let binary = optional_str_arg(args, "z3", "z3")?.to_owned();
         let smt_mode = optional_smt_mode_arg(args)?.unwrap_or(SmtMode::Int);
         let module = self.graph.to_module();
-        let check = check_module_self_hosted(&module).map_err(|e| e.to_string())?;
-        if !check.ok {
-            let details = serde_json::to_string(&check).map_err(|e| e.to_string())?;
+        let src = format_module(&module);
+        let z3 = Z3Config {
+            binary,
+            ..Z3Config::default()
+        };
+        let out = run_compile_verify_self_hosted(&CompileVerifyRequest {
+            module_name: &module.name,
+            mod_src: &src,
+            do_overlay: false,
+            do_prove: true,
+            do_emit: false,
+            invs_tlv: None,
+            exports_tlv: None,
+            filter_exports: None,
+            smt_mode,
+            proof_targets: None,
+            z3: Some(&z3),
+        })
+        .map_err(|e| e.to_string())?;
+        if out.outcome == CompileVerifyOutcome::CheckFailed {
+            let details = serde_json::to_string(&out.check).map_err(|e| e.to_string())?;
             return Err(format!(
                 "module failed static check; cannot prove: {details}"
             ));
         }
-        let vcs = generate_vcs_for_module_mode(&module, smt_mode).map_err(|e| e.to_string())?;
-        let report = prove_smt_bundle(
-            &module.name,
-            &vcs.smt_bundle,
-            &Z3Config {
-                binary,
-                ..Z3Config::default()
-            },
-        )
-        .map_err(|e| e.to_string())?;
+        let report = out
+            .smt_report
+            .ok_or_else(|| "self-hosted driver returned no SMT report".to_owned())??;
         serde_json::to_value(report).map_err(|e| e.to_string())
     }
 
@@ -171,17 +196,30 @@ impl OracleState {
         let fuel_limit = optional_u64_arg(args, "fuel_limit", RunConfig::default().fuel_limit)?;
 
         let module = self.graph.to_module();
-        let check = check_module_self_hosted(&module).map_err(|e| e.to_string())?;
-        if !check.ok {
+        let src = format_module(&module);
+        let out = run_compile_verify_self_hosted(&CompileVerifyRequest {
+            module_name: &module.name,
+            mod_src: &src,
+            do_overlay: false,
+            do_prove: false,
+            do_emit: true,
+            invs_tlv: None,
+            exports_tlv: None,
+            filter_exports: None,
+            smt_mode: SmtMode::Int,
+            proof_targets: None,
+            z3: None,
+        })
+        .map_err(|e| e.to_string())?;
+        if out.outcome == CompileVerifyOutcome::CheckFailed {
             return Err("module failed static check; run terrane_check first".to_owned());
         }
-        let wasm = emit_wasm(&module).map_err(|e| e.to_string())?;
         let cfg = RunConfig {
             seed,
             fuel_limit,
             ..RunConfig::default()
         };
-        let res = run_wasm(&wasm, fn_name, &fn_args, &cfg).map_err(|e| e.to_string())?;
+        let res = run_wasm(&out.wasm_bytes, fn_name, &fn_args, &cfg).map_err(|e| e.to_string())?;
         serde_json::to_value(res).map_err(|e| e.to_string())
     }
 }

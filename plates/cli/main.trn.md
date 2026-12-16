@@ -11,6 +11,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `cli/doc` (allow: `alloc, fs`)
 - `cli/plate` (allow: `alloc, fs`)
 - `cli/bootstrap` (allow: `alloc, fs, wasm`)
+- `cli/verify` (allow: `alloc, fs, smt, wasm`)
 
 ## Limits
 - Overflow: checked
@@ -159,4 +160,18 @@ Discovers all executable Plates under the mounted plates root in sorted lexicogr
 Runs the complete 3-stage, 2-tier fixed-point compiler bootstrapper (`terrane bootstrap [--check]`) over mounted `compiler/`, `seed/`, `out/`, and optional `r0/` directories via `cli/bootstrap/driver`.
 
 - Given `len(out_label) <= 2048`
+- Returns `len(result) >= 1`
+
+### `run_verify_pipeline(req_tlv: bytes) -> bytes`
+
+Runs the complete 8-pass self-hosted verification pipeline (`spec_parser`, `plate_linker`, `sexpr_lexer`, `sexpr_parser`, `ir_checker`, `orchestrator`, `smt_vcgen` + `(host smt.solve)`, and `wasm_emit`) via `cli/verify/driver`.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
+### `run_compile_verify(req_tlv: bytes) -> bytes`
+
+Runs the unified self-hosted check, contract overlay, Z3 proof, and export-filtered Wasm emission pipeline via `cli/verify/driver`.
+
+- Given `len(req_tlv) <= 16777216`
 - Returns `len(result) >= 1`

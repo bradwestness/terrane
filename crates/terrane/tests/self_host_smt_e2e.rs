@@ -449,11 +449,7 @@ fn spec_overflow_directive_and_policy_ceiling_enforcement() {
         &[],
         "# demo/add\n## Permissions\n- Only: pure\n## Limits\n- Overflow: checked\n## Behavior\n### `add2(a: int, b: int) -> int`\n",
         bad_mod_src,
-        |bundle| {
-            let r = prove_smt_bundle("demo/add", bundle, &z3_cfg)
-                .map_err(|e| terrane::wasm::RuntimeError::Wasmtime(e.to_string()))?;
-            Ok((r.proved, r.total))
-        },
+        &z3_cfg,
     )
     .expect("8-pass orch");
     assert!(

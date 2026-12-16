@@ -118,7 +118,7 @@ pub fn parse_sexprs_with_wasm(
     source: &str,
 ) -> Result<Result<ParseRunOutput, SExprError>, RuntimeError> {
     let run_cfg = RunConfig {
-        fuel_limit: 50_000_000,
+        fuel_limit: 400_000_000,
         ..RunConfig::default()
     };
     let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;

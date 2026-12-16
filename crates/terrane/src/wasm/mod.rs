@@ -19,6 +19,7 @@ pub mod seed_override;
 pub mod self_host;
 pub mod self_host_check;
 pub mod self_host_contracts;
+pub mod self_host_driver;
 pub mod self_host_emit;
 pub mod self_host_link;
 pub mod self_host_orch;
@@ -67,9 +68,9 @@ pub use self_host_check::{
     SelfHostCheckOutput, SelfHostDiagCode, SelfHostDiagnostic, check_module_with_wasm,
     format_source_snippet,
 };
-pub use self_host_contracts::{
-    expand_spec_invariants_self_hosted, overlay_spec_contracts_self_hosted,
-    synthesize_extremal_corners_self_hosted,
+pub use self_host_contracts::synthesize_extremal_corners_self_hosted;
+pub use self_host_driver::{
+    CompileVerifyOutcome, CompileVerifyOutput, CompileVerifyRequest, run_compile_verify_self_hosted,
 };
 pub use self_host_emit::{SelfHostEmitOutput, emit_module_with_wasm};
 pub use self_host_link::{

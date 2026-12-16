@@ -7,15 +7,15 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane::ir::Module;
+use terrane::ir::{Module, format_module};
 use terrane::smt::Z3Config;
 use terrane::spec::{
     VerifyConfig, build_executable_plate, default_build_output_path, inspect_plate, parse_spec,
     resolve_and_link, resolve_plate_target, run_executable_plate_with_config, verify_directory,
 };
 use terrane::wasm::{
-    RunConfig, TypedVal, check_module_self_hosted, emit_wasm_with_exports, parse_module,
-    precompile_aot, run_wasm,
+    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, TypedVal, parse_module,
+    precompile_aot, run_compile_verify_self_hosted, run_wasm,
 };
 
 pub(crate) enum PlateAction {
@@ -165,11 +165,24 @@ pub(crate) fn cmd_emit_linked(
     aot: bool,
 ) -> Result<()> {
     let (module, public_exports) = load_module_maybe_linked(file, spec)?;
-    let check = check_module_self_hosted(&module)?;
-    if !check.ok {
+    let src = format_module(&module);
+    let compiled = run_compile_verify_self_hosted(&CompileVerifyRequest {
+        module_name: &module.name,
+        mod_src: &src,
+        do_overlay: false,
+        do_prove: false,
+        do_emit: true,
+        invs_tlv: None,
+        exports_tlv: None,
+        filter_exports: public_exports.as_ref(),
+        smt_mode: SmtMode::Int,
+        proof_targets: None,
+        z3: None,
+    })?;
+    if compiled.outcome == CompileVerifyOutcome::CheckFailed {
         bail!("cannot emit Wasm for module with static check errors");
     }
-    let wasm = emit_wasm_with_exports(&module, public_exports.as_ref())?;
+    let wasm = compiled.wasm_bytes;
     let bytes = if aot { precompile_aot(&wasm)? } else { wasm };
     fs::write(out, &bytes)
         .with_context(|| format!("failed to write output '{}'", out.display()))?;
@@ -192,17 +205,29 @@ pub(crate) fn cmd_run_linked(
     json: bool,
 ) -> Result<()> {
     let (module, public_exports) = load_module_maybe_linked(file, spec)?;
-    let check = check_module_self_hosted(&module)?;
-    if !check.ok {
+    let src = format_module(&module);
+    let compiled = run_compile_verify_self_hosted(&CompileVerifyRequest {
+        module_name: &module.name,
+        mod_src: &src,
+        do_overlay: false,
+        do_prove: false,
+        do_emit: true,
+        invs_tlv: None,
+        exports_tlv: None,
+        filter_exports: public_exports.as_ref(),
+        smt_mode: SmtMode::Int,
+        proof_targets: None,
+        z3: None,
+    })?;
+    if compiled.outcome == CompileVerifyOutcome::CheckFailed {
         bail!("cannot run module with static check errors");
     }
-    let wasm = emit_wasm_with_exports(&module, public_exports.as_ref())?;
     let cfg = RunConfig {
         seed,
         fuel_limit: fuel,
         ..RunConfig::default()
     };
-    let result = run_wasm(&wasm, function, args, &cfg)?;
+    let result = run_wasm(&compiled.wasm_bytes, function, args, &cfg)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&result)?);
     } else {

@@ -1,21 +1,21 @@
 //! Self-hosted WebAssembly compiler pipeline CLI runners (`lex`, `parse`, `check`,
 //! `prove`, `emit`, `run`, and `verify --self-hosted`).
 //!
-//! Executes directly from the embedded fixed-point `compiler/bootstrap/*.wasm` seeds
-//! with **zero Stage-0 Rust compiler logic** in the execution path.
+//! Executes directly through `plates/cli/.trn/bootstrap/cli.wasm` (`cli/verify/driver`)
+//! and the embedded fixed-point `compiler/bootstrap/*.wasm` seeds with **zero Stage-0 Rust
+//! compiler orchestration** in the execution path.
 
 use crate::cli::cli_workspace::{format_check_summary_wasm, format_prove_summary_wasm};
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use terrane::smt::{ObligationStatus, Z3Config, prove_smt_bundle, prove_smt_bundle_subset};
+use terrane::smt::{ObligationStatus, Z3Config};
 use terrane::wasm::{
-    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM,
-    BOOTSTRAP_VCGEN_WASM, RunConfig, RuntimeError, SelfHostCheckOutput, SmtMode,
-    bootstrap_pipeline, check_module_with_wasm, emit_module_with_wasm, generate_vcs_with_wasm_mode,
-    lex_with_wasm, parse_sexprs_with_wasm, precompile_aot, run_wasm,
-    verify_with_self_hosted_pipeline_mode,
+    BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_VCGEN_WASM,
+    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SelfHostCheckOutput, SmtMode,
+    bootstrap_pipeline, lex_with_wasm, parse_sexprs_with_wasm, precompile_aot,
+    run_compile_verify_self_hosted, run_wasm, verify_with_self_hosted_pipeline_mode,
 };
 
 pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
@@ -73,18 +73,32 @@ pub(crate) fn print_check_diagnostics(file: &Path, report: &SelfHostCheckOutput)
     }
 }
 
+fn module_stem(file: &Path) -> &str {
+    file.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("module")
+}
+
 pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
     let source = terrane::spec::resolve_linked_trn_source(file)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", file.display()))?;
-    let report = check_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_CHECKER_WASM,
-        &source,
-    )?;
+    let out = run_compile_verify_self_hosted(&CompileVerifyRequest {
+        module_name: module_stem(file),
+        mod_src: &source,
+        do_overlay: false,
+        do_prove: false,
+        do_emit: false,
+        invs_tlv: None,
+        exports_tlv: None,
+        filter_exports: None,
+        smt_mode: SmtMode::Int,
+        proof_targets: None,
+        z3: None,
+    })?;
+    let report = &out.check;
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        println!("{}", serde_json::to_string_pretty(report)?);
     } else if report.ok {
         println!(
             "{}",
@@ -98,7 +112,7 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
             )?
         );
     } else {
-        print_check_diagnostics(file, &report);
+        print_check_diagnostics(file, report);
     }
     if !report.ok {
         bail!(
@@ -113,29 +127,30 @@ pub(crate) fn cmd_emit_self_hosted(file: &Path, out: &Path, aot: bool) -> Result
     let source = terrane::spec::resolve_linked_trn_source(file)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", file.display()))?;
-    let check = check_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_CHECKER_WASM,
-        &source,
-    )?;
-    if !check.ok {
-        print_check_diagnostics(file, &check);
+    let compiled = run_compile_verify_self_hosted(&CompileVerifyRequest {
+        module_name: module_stem(file),
+        mod_src: &source,
+        do_overlay: false,
+        do_prove: false,
+        do_emit: true,
+        invs_tlv: None,
+        exports_tlv: None,
+        filter_exports: None,
+        smt_mode: SmtMode::Int,
+        proof_targets: None,
+        z3: None,
+    })?;
+    if compiled.outcome == CompileVerifyOutcome::CheckFailed {
+        print_check_diagnostics(file, &compiled.check);
         bail!(
             "self-hosted check failed ({} diagnostic(s)); cannot emit Wasm",
-            check.diag_count
+            compiled.check.diag_count
         );
     }
-    let emitted = emit_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_EMITTER_WASM,
-        &source,
-    )?;
     let bytes = if aot {
-        precompile_aot(&emitted.wasm_bytes)?
+        precompile_aot(&compiled.wasm_bytes)?
     } else {
-        emitted.wasm_bytes
+        compiled.wasm_bytes
     };
     fs::write(out, &bytes)
         .with_context(|| format!("failed to write output '{}'", out.display()))?;
@@ -148,9 +163,9 @@ pub(crate) fn cmd_emit_self_hosted(file: &Path, out: &Path, aot: bool) -> Result
         "self-hosted emit ok ({kind}): {} ({} bytes; emitter={}B, fuel={}, arena={}B)",
         out.display(),
         bytes.len(),
-        emitted.emitter_wasm_bytes,
-        emitted.emit_fuel,
-        emitted.total_arena_bytes
+        BOOTSTRAP_EMITTER_WASM.len(),
+        compiled.emit_fuel,
+        compiled.total_child_arena
     );
     Ok(())
 }
@@ -166,31 +181,32 @@ pub(crate) fn cmd_run_self_hosted(
     let source = terrane::spec::resolve_linked_trn_source(file)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", file.display()))?;
-    let check = check_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_CHECKER_WASM,
-        &source,
-    )?;
-    if !check.ok {
-        print_check_diagnostics(file, &check);
+    let compiled = run_compile_verify_self_hosted(&CompileVerifyRequest {
+        module_name: module_stem(file),
+        mod_src: &source,
+        do_overlay: false,
+        do_prove: false,
+        do_emit: true,
+        invs_tlv: None,
+        exports_tlv: None,
+        filter_exports: None,
+        smt_mode: SmtMode::Int,
+        proof_targets: None,
+        z3: None,
+    })?;
+    if compiled.outcome == CompileVerifyOutcome::CheckFailed {
+        print_check_diagnostics(file, &compiled.check);
         bail!(
             "self-hosted check failed ({} diagnostic(s)); cannot run",
-            check.diag_count
+            compiled.check.diag_count
         );
     }
-    let emitted = emit_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_EMITTER_WASM,
-        &source,
-    )?;
     let cfg = RunConfig {
         seed,
         fuel_limit: fuel,
         ..RunConfig::default()
     };
-    let result = run_wasm(&emitted.wasm_bytes, function, args, &cfg)?;
+    let result = run_wasm(&compiled.wasm_bytes, function, args, &cfg)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&result)?);
     } else {
@@ -219,42 +235,36 @@ pub(crate) fn cmd_prove_self_hosted(
     let source = terrane::spec::resolve_linked_trn_source(file)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", file.display()))?;
-    let check = check_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_CHECKER_WASM,
-        &source,
-    )?;
-    if !check.ok {
-        print_check_diagnostics(file, &check);
-        bail!(
-            "self-hosted check failed ({} diagnostic(s)); cannot prove",
-            check.diag_count
-        );
-    }
-
-    let vcs = generate_vcs_with_wasm_mode(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_VCGEN_WASM,
-        &source,
-        smt_mode,
-    )?;
-    let mod_name = file
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("module");
     let cfg = Z3Config {
         binary: z3,
         use_cache: !no_cache,
         ..Z3Config::default()
     };
     let targets: BTreeSet<String> = fn_filter.iter().cloned().collect();
-    let report = if targets.is_empty() {
-        prove_smt_bundle(mod_name, &vcs.smt_bundle, &cfg)?
-    } else {
-        prove_smt_bundle_subset(mod_name, &vcs.smt_bundle, Some(&targets), &cfg)?
-    };
+    let compiled = run_compile_verify_self_hosted(&CompileVerifyRequest {
+        module_name: module_stem(file),
+        mod_src: &source,
+        do_overlay: false,
+        do_prove: true,
+        do_emit: false,
+        invs_tlv: None,
+        exports_tlv: None,
+        filter_exports: None,
+        smt_mode,
+        proof_targets: (!targets.is_empty()).then_some(&targets),
+        z3: Some(&cfg),
+    })?;
+    if compiled.outcome == CompileVerifyOutcome::CheckFailed {
+        print_check_diagnostics(file, &compiled.check);
+        bail!(
+            "self-hosted check failed ({} diagnostic(s)); cannot prove",
+            compiled.check.diag_count
+        );
+    }
+    let report = compiled
+        .smt_report
+        .context("self-hosted proof driver returned no SMT report")?
+        .map_err(anyhow::Error::msg)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -264,9 +274,9 @@ pub(crate) fn cmd_prove_self_hosted(
                 &report.module,
                 report.proved,
                 report.total,
-                vcs.vcgen_wasm_bytes,
-                vcs.vcgen_fuel,
-                vcs.total_arena_bytes,
+                BOOTSTRAP_VCGEN_WASM.len(),
+                compiled.vcgen_fuel,
+                compiled.total_child_arena,
             )?
         );
         for ob in &report.obligations {
@@ -329,11 +339,6 @@ pub(crate) fn cmd_verify_self_hosted(
     let policy_refs: Vec<&str> = policy_srcs.iter().map(String::as_str).collect();
 
     let pipeline = bootstrap_pipeline();
-
-    let mod_name = mod_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("module");
     let cfg = Z3Config {
         binary: z3,
         ..Z3Config::default()
@@ -345,11 +350,7 @@ pub(crate) fn cmd_verify_self_hosted(
         &spec_src,
         &mod_src,
         smt_mode,
-        |bundle| {
-            let rep = prove_smt_bundle(mod_name, bundle, &cfg)
-                .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-            Ok((rep.proved, rep.total))
-        },
+        &cfg,
     )?;
 
     if json {

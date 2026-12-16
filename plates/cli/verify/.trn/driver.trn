@@ -1,0 +1,1023 @@
+; Self-hosted verification, proof, and build orchestrator (`cli/verify/driver`).
+(module cli/verify/driver
+  ; Protocol and `wasm.exec` TLV constants
+  (const PROTO_V1 i64 1)
+  (const ARG_I64 i64 0)
+  (const ARG_BYTES i64 1)
+  (const ARG_I64_BUF i64 2)
+  (const OUT_BYTES i64 1)
+  (const OUT_I64_BUF i64 2)
+  (const FLAG_VALIDATE_WASM i64 1)
+  (const MASK_ALLOC_ONLY i64 1)
+
+  ; Fuel budgets for child compiler passes
+  (const PASS_FUEL i64 200000000)
+  (const VCGEN_FUEL i64 400000000)
+
+  ; `run_compile_verify` mode_flags bits
+  (const OPT_OVERLAY i64 1)
+  (const OPT_PROVE i64 2)
+  (const OPT_EMIT i64 4)
+  (const OPT_FILTER_EXPORTS i64 8)
+
+  ; `run_compile_verify` outcome codes
+  (const OUTCOME_OK i64 0)
+  (const OUTCOME_CHECK_FAIL i64 1)
+  (const OUTCOME_OVERLAY_FAIL i64 2)
+  (const OUTCOME_CONTRACT_CHECK_FAIL i64 3)
+
+  ; Telemetry indices in 8-word `metrics` buf:
+  ; [0]=total_fuel [1]=lex_fuel [2]=parse_fuel [3]=check_fuel [4]=vcgen_fuel [5]=emit_fuel [6]=total_arena
+  (const M_TOTAL_FUEL i64 0)
+  (const M_LEX_FUEL i64 1)
+  (const M_PARSE_FUEL i64 2)
+  (const M_CHECK_FUEL i64 3)
+  (const M_VCGEN_FUEL i64 4)
+  (const M_EMIT_FUEL i64 5)
+  (const M_ARENA i64 6)
+
+  ; --- Low-level StrBuf & binary codec helpers ---
+
+  (fn sb_u8
+    (params (mut sb std/alloc/str_buf::StrBuf) (val b i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (if (lt (get sb count) 33554432)
+        (then (let _ok (call std/alloc/str_buf::str_buf_push_u8 sb (band b 255)))))))
+
+  (fn sb_u32
+    (params (mut sb std/alloc/str_buf::StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u8 sb (band v 255)))
+      (do (call sb_u8 sb (band (shr_u v 8) 255)))
+      (do (call sb_u8 sb (band (shr_u v 16) 255)))
+      (do (call sb_u8 sb (band (shr_u v 24) 255)))))
+
+  (fn sb_i64
+    (params (mut sb std/alloc/str_buf::StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u32 sb v))
+      (do (call sb_u32 sb (shr_u v 32)))))
+
+  (fn sb_bytes
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let n (len src))
+      (if (and (gt n 0) (le n 16777216) (le (get sb count) 33554432))
+        (then (let _ok (call std/alloc/str_buf::str_buf_push_bytes sb src))))))
+
+  (fn sb_u32_bytes
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u32 sb (len src)))
+      (do (call sb_bytes sb src))))
+
+  (fn read_i64_le
+    (params (ref src bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt off 0) (lt n 8) (gt off (sub n 8)))
+        (then (ret 0)))
+      (let lo (call std/core/cursor::read_u32_le src off))
+      (let hi (call std/core/cursor::read_u32_le src (add off 4)))
+      (if (or (lt lo 0) (lt hi 0))
+        (then (ret 0)))
+      (ret (bor lo (shl hi 32)))))
+
+  (fn write_i64_le
+    (params (mut dst bytes) (val off i64) (val v i64))
+    (eff)
+    (ret unit)
+    (body
+      (let n (len dst))
+      (if (or (lt off 0) (lt n 8) (gt off (sub n 8)))
+        (then (ret unit)))
+      (store_u8 dst off (band v 255))
+      (store_u8 dst (add off 1) (band (shr_u v 8) 255))
+      (store_u8 dst (add off 2) (band (shr_u v 16) 255))
+      (store_u8 dst (add off 3) (band (shr_u v 24) 255))
+      (store_u8 dst (add off 4) (band (shr_u v 32) 255))
+      (store_u8 dst (add off 5) (band (shr_u v 40) 255))
+      (store_u8 dst (add off 6) (band (shr_u v 48) 255))
+      (store_u8 dst (add off 7) (band (shr_u v 56) 255))))
+
+  (fn copy_slice
+    (params (ref src bytes) (val off i64) (val length i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt off 0) (le length 0) (gt off (len src)) (gt length (sub (len src) off)) (gt length 16777216))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes length))
+      (copy_bytes out 0 src off length)
+      (ret out)))
+
+  (fn bytes_eq
+    (params (ref a bytes) (ref b bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let na (len a))
+      (if (ne na (len b)) (then (ret false)))
+      (ret (call std/core/cursor::slices_eq a 0 na b 0 na))))
+
+  (fn err_wrap
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (select (le (len msg) 4096) (len msg) 4096))
+      (let out (alloc_bytes (add 1 n)))
+      (store_u8 out 0 1)
+      (if (gt n 0) (then (copy_bytes out 1 msg 0 n)))
+      (ret out)))
+
+  (fn err_prefix
+    (params (ref prefix bytes) (ref detail bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 256))
+      (do (call sb_u8 sb 1))
+      (do (call sb_bytes sb prefix))
+      (do (call sb_bytes sb detail))
+      (let out (call std/alloc/str_buf::str_buf_finish sb))
+      (if (lt (len out) 1) (then (ret (call err_wrap "verify error"))))
+      (ret out)))
+
+  ; Reads a length-prefixed byte slice from `buf` at `pos[0]`, advancing `pos[0]`.
+  ; Sets `pos[1] = 1` on truncation, `0` on success.
+  (fn tlv_read_slice_pos
+    (params (ref src bytes) (mut pos buf))
+    (eff)
+    (req (ge (len pos) 4))
+    (ret unit)
+    (body
+      (let cur (load pos 0))
+      (let n (len src))
+      (if (or (lt cur 0) (lt n 4) (gt cur (sub n 4)))
+        (then
+          (store pos 1 1)
+          (store pos 2 0)
+          (store pos 3 0)
+          (ret unit)))
+      (let slen (call std/core/cursor::read_u32_le src cur))
+      (let data_start (add cur 4))
+      (if (or (lt slen 0) (gt slen (sub n data_start)))
+        (then
+          (store pos 1 1)
+          (store pos 2 0)
+          (store pos 3 0)
+          (ret unit)))
+      (store pos 0 (add data_start slen))
+      (store pos 1 0)
+      (store pos 2 data_start)
+      (store pos 3 slen)))
+
+  ; --- Telemetry accumulation helper ---
+
+  (fn add_metric
+    (params (mut metrics buf) (val slot i64) (val delta i64))
+    (eff)
+    (req (and (ge (len metrics) 8) (ge slot 0) (lt slot 8)))
+    (ret unit)
+    (body
+      (if (le delta 0) (then (ret unit)))
+      (let cur (load metrics slot))
+      (let max_safe 4611686018427387903)
+      (if (and (ge cur 0) (le cur max_safe) (le delta max_safe))
+        (then (store metrics slot (add cur delta))))))
+
+  ; --- `wasm.exec` TLV request builders & response unpacker ---
+
+  (fn req_begin
+    (params (ref fn_name bytes) (val out_kind i64) (val flags i64) (val fuel i64) (val argc i64))
+    (eff alloc)
+    (ens (and (ge (get result count) 0) (le (get result count) (len (get result data)))))
+    (ret std/alloc/str_buf::StrBuf)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (do (call sb_u8 sb PROTO_V1))
+      (do (call sb_u32_bytes sb fn_name))
+      (do (call sb_u8 sb out_kind))
+      (do (call sb_u8 sb flags))
+      (do (call sb_i64 sb fuel))
+      (do (call sb_i64 sb MASK_ALLOC_ONLY))
+      (do (call sb_u32 sb argc))
+      (ret sb)))
+
+  (fn req_arg_i64
+    (params (mut sb std/alloc/str_buf::StrBuf) (val v i64))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u8 sb ARG_I64))
+      (do (call sb_i64 sb v))))
+
+  (fn req_arg_bytes
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref b bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (do (call sb_u8 sb ARG_BYTES))
+      (do (call sb_u32_bytes sb b))))
+
+  (fn req_arg_i64_raw
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref raw bytes))
+    (eff alloc)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret unit)
+    (body
+      (let words (div (len raw) 8))
+      (let byte_len (mul words 8))
+      (do (call sb_u8 sb ARG_I64_BUF))
+      (do (call sb_u32 sb words))
+      (if (and (gt byte_len 0) (le byte_len (len raw)))
+        (then
+          (let view (subslice_bytes raw 0 byte_len))
+          (do (call sb_bytes sb view))))))
+
+  ; Executes a child Wasm pass, records fuel/arena into `metrics[slot]`, and returns:
+  ; `[0][payload]` on success or `[1][err_msg]` on failure.
+  (fn exec_pass
+    (params (ref wasm_bytes bytes) (ref req bytes) (mut metrics buf) (val fuel_slot i64))
+    (eff alloc wasm)
+    (req (and (ge (len metrics) 8) (ge fuel_slot 0) (lt fuel_slot 8)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let resp (host wasm.exec wasm_bytes req))
+      (let rlen (len resp))
+      (if (lt rlen 1)
+        (then (ret (call err_wrap "wasm.exec returned empty response"))))
+      (let st (load_u8 resp 0))
+      (if (ne st 0)
+        (then
+          (if (ge rlen 5)
+            (then
+              (let elen (call std/core/cursor::read_u32_le resp 1))
+              (if (and (ge elen 0) (le elen (sub rlen 5)))
+                (then
+                  (let emsg (subslice_bytes resp 5 elen))
+                  (ret (call err_wrap emsg))))))
+          (ret (call err_wrap "wasm.exec child call failed"))))
+      (if (lt rlen 25)
+        (then (ret (call err_wrap "wasm.exec truncated response header"))))
+      (let child_fuel (call read_i64_le resp 1))
+      (let child_arena (call std/core/cursor::read_u32_le resp 9))
+      (do (call add_metric metrics M_TOTAL_FUEL child_fuel))
+      (if (ne fuel_slot M_TOTAL_FUEL)
+        (then (do (call add_metric metrics fuel_slot child_fuel))))
+      (do (call add_metric metrics M_ARENA child_arena))
+      (let plen (call std/core/cursor::read_u32_le resp 21))
+      (if (or (lt plen 0) (gt plen (sub rlen 25)) (gt plen 16777216))
+        (then (ret (call err_wrap "wasm.exec truncated payload"))))
+      (let out (alloc_bytes (add 1 plen)))
+      (store_u8 out 0 0)
+      (if (gt plen 0)
+        (then (copy_bytes out 1 resp 25 plen)))
+      (ret out)))
+
+  ; Extracts `[1..]` from an `exec_pass` result after caller checked `res[0] == 0`.
+  (fn unwrap_ok_copy
+    (params (ref framed bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len framed))
+      (if (le n 1) (then (ret (alloc_bytes 0))))
+      (ret (call copy_slice framed 1 (sub n 1)))))
+
+  ; Loads a seed binary from `seed/<name>.wasm` or returns empty bytes.
+  (fn load_seed
+    (params (ref path bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let data (call std/fs/file::read_bytes path))
+      (if (lt (len data) 8) (then (ret (alloc_bytes 0))))
+      (ret data)))
+
+  ; --- Shared compiler pass wrappers ---
+
+  (fn call_parse_spec
+    (params (ref spec_parser_wasm bytes) (ref spec_src bytes) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "parse_spec_md" OUT_I64_BUF 0 PASS_FUEL 1))
+      (do (call req_arg_bytes sb spec_src))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (call exec_pass spec_parser_wasm req metrics M_TOTAL_FUEL))))
+
+  (fn call_apply_policy_ceiling
+    (params (ref linker_wasm bytes) (ref pol_hdr bytes) (ref child_hdr bytes) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "apply_policy_ceiling" OUT_I64_BUF 0 PASS_FUEL 2))
+      (do (call req_arg_i64_raw sb pol_hdr))
+      (do (call req_arg_i64_raw sb child_hdr))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (call exec_pass linker_wasm req metrics M_TOTAL_FUEL))))
+
+  ; Lexes and parses `mod_src` into `[0][ast_raw_bytes]` or `[1][err]`.
+  (fn call_lex_and_parse
+    (params (ref lexer_wasm bytes) (ref parser_wasm bytes) (ref mod_src bytes) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let lsb (call req_begin "tokenize" OUT_I64_BUF 0 PASS_FUEL 1))
+      (do (call req_arg_bytes lsb mod_src))
+      (let lreq (call std/alloc/str_buf::str_buf_finish lsb))
+      (let lres (call exec_pass lexer_wasm lreq metrics M_LEX_FUEL))
+      (if (ne (load_u8 lres 0) 0) (then (ret lres)))
+      (let tok_view (subslice_bytes lres 1 (sub (len lres) 1)))
+      (let psb (call req_begin "parse_tokens" OUT_I64_BUF 0 PASS_FUEL 1))
+      (do (call req_arg_i64_raw psb tok_view))
+      (let preq (call std/alloc/str_buf::str_buf_finish psb))
+      (ret (call exec_pass parser_wasm preq metrics M_PARSE_FUEL))))
+
+  (fn call_check_module
+    (params (ref checker_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "check_module" OUT_I64_BUF 0 PASS_FUEL 2))
+      (do (call req_arg_bytes sb mod_src))
+      (do (call req_arg_i64_raw sb ast_raw))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (call exec_pass checker_wasm req metrics M_CHECK_FUEL))))
+
+  (fn call_generate_vcs
+    (params (ref vcgen_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (val mode i64) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "generate_vcs_mode" OUT_BYTES 0 VCGEN_FUEL 3))
+      (do (call req_arg_bytes sb mod_src))
+      (do (call req_arg_i64_raw sb ast_raw))
+      (do (call req_arg_i64 sb mode))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (call exec_pass vcgen_wasm req metrics M_VCGEN_FUEL))))
+
+  (fn call_emit_module
+    (params (ref emitter_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (val validate_flag i64) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "emit_module" OUT_BYTES validate_flag PASS_FUEL 2))
+      (do (call req_arg_bytes sb mod_src))
+      (do (call req_arg_i64_raw sb ast_raw))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (call exec_pass emitter_wasm req metrics M_EMIT_FUEL))))
+
+  (fn call_filter_exports
+    (params (ref linker_wasm bytes) (ref raw_wasm bytes) (ref allow_uleb bytes) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "filter_wasm_exports" OUT_BYTES FLAG_VALIDATE_WASM PASS_FUEL 2))
+      (do (call req_arg_bytes sb raw_wasm))
+      (do (call req_arg_bytes sb allow_uleb))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (call exec_pass linker_wasm req metrics M_TOTAL_FUEL))))
+
+  (fn call_expand_invariants
+    (params (ref spec_verify_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (ref invs_tlv bytes) (ref exports_tlv bytes) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "expand_spec_invariants" OUT_BYTES 0 PASS_FUEL 4))
+      (do (call req_arg_bytes sb mod_src))
+      (do (call req_arg_i64_raw sb ast_raw))
+      (do (call req_arg_bytes sb invs_tlv))
+      (do (call req_arg_bytes sb exports_tlv))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (call exec_pass spec_verify_wasm req metrics M_TOTAL_FUEL))))
+
+  (fn call_overlay_contracts
+    (params (ref spec_verify_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (ref exports_tlv bytes) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "overlay_spec_contracts" OUT_BYTES 0 PASS_FUEL 3))
+      (do (call req_arg_bytes sb mod_src))
+      (do (call req_arg_i64_raw sb ast_raw))
+      (do (call req_arg_bytes sb exports_tlv))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (call exec_pass spec_verify_wasm req metrics M_TOTAL_FUEL))))
+
+  (fn call_smt_solve_raw
+    (params (ref target_section bytes) (ref smt_bundle bytes))
+    (eff alloc smt)
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 256))
+      (do (call sb_u8 sb PROTO_V1))
+      (if (ge (len target_section) 4)
+        (then (do (call sb_bytes sb target_section)))
+        (else (do (call sb_u32 sb 0))))
+      (do (call sb_u32_bytes sb smt_bundle))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (host smt.solve req))))
+
+  ; Generates VCs via `smt_vcgen.wasm` and solves them via `(host smt.solve ...)`.
+  ; Returns `[0][raw_smt_resp]` or `[1][err_msg]`.
+  (fn vcgen_and_solve
+    (params (ref vcgen_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (val mode i64) (ref target_section bytes) (mut metrics buf))
+    (eff alloc smt wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let vc_res (call call_generate_vcs vcgen_wasm mod_src ast_raw mode metrics))
+      (if (ne (load_u8 vc_res 0) 0) (then (ret vc_res)))
+      (let bundle (subslice_bytes vc_res 1 (sub (len vc_res) 1)))
+      (let smt_resp (call call_smt_solve_raw target_section bundle))
+      (let slen (len smt_resp))
+      (if (lt slen 1)
+        (then (ret (call err_wrap "smt.solve returned empty response"))))
+      (if (gt slen 16777216)
+        (then (ret (call err_wrap "smt.solve response too large"))))
+      (let out (alloc_bytes (add 1 slen)))
+      (store_u8 out 0 0)
+      (copy_bytes out 1 smt_resp 0 slen)
+      (ret out)))
+
+  ; ============================================================================
+  ; 1. 8-pass self-hosted verification pipeline (`run_verify_pipeline`)
+  ; ============================================================================
+
+  (fn call_verify_exports
+    (params (ref orch_wasm bytes) (ref spec_src bytes) (ref spec_raw bytes) (ref mod_src bytes) (ref ast_raw bytes) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "verify_exports" OUT_I64_BUF 0 PASS_FUEL 4))
+      (do (call req_arg_bytes sb spec_src))
+      (do (call req_arg_i64_raw sb spec_raw))
+      (do (call req_arg_bytes sb mod_src))
+      (do (call req_arg_i64_raw sb ast_raw))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (call exec_pass orch_wasm req metrics M_TOTAL_FUEL))))
+
+  (fn call_eval_verdict
+    (params (ref orch_wasm bytes) (ref pol_raw bytes) (ref chk_hdr bytes) (ref exp_raw bytes) (val proved i64) (val total i64) (val wasm_len i64) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "evaluate_pipeline_verdict" OUT_I64_BUF 0 PASS_FUEL 8))
+      (do (call req_arg_i64_raw sb pol_raw))
+      (do (call req_arg_i64_raw sb chk_hdr))
+      (do (call req_arg_i64_raw sb exp_raw))
+      (do (call req_arg_i64 sb proved))
+      (do (call req_arg_i64 sb total))
+      (do (call req_arg_i64 sb wasm_len))
+      (do (call req_arg_i64 sb 0))
+      (do (call req_arg_i64 sb 0))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (call exec_pass orch_wasm req metrics M_TOTAL_FUEL))))
+
+  (fn call_format_verdict_json
+    (params (ref orch_wasm bytes) (ref verdict_raw bytes) (val proved i64) (val total i64) (val wasm_len i64) (mut metrics buf))
+    (eff alloc wasm)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call req_begin "format_verdict_json" OUT_BYTES 0 PASS_FUEL 4))
+      (do (call req_arg_i64_raw sb verdict_raw))
+      (do (call req_arg_i64 sb proved))
+      (do (call req_arg_i64 sb total))
+      (do (call req_arg_i64 sb wasm_len))
+      (let req (call std/alloc/str_buf::str_buf_finish sb))
+      (ret (call exec_pass orch_wasm req metrics M_TOTAL_FUEL))))
+
+  ; Composes ancestor policy sources onto `spec_raw[0..128]`.
+  ; Writes 8-word `policy_res` (64 bytes) into `out_pol` (`len == 64`), returning `[0]` or `[1][err]`.
+  (fn compose_policies
+    (params (ref spec_parser_wasm bytes) (ref linker_wasm bytes) (ref req_tlv bytes) (val pol_cnt i64) (mut pos buf) (ref spec_raw bytes) (mut out_pol bytes) (mut metrics buf))
+    (eff alloc wasm)
+    (req (and (ge (len pos) 4) (ge (len spec_raw) 128) (ge (len out_pol) 64) (ge (len metrics) 8)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let cur_child (alloc_bytes 128))
+      (copy_bytes cur_child 0 spec_raw 0 128)
+      (let spec_st (call read_i64_le spec_raw 0))
+      (let_mut acc_mask (select (ne spec_st 0) 1 0))
+      (let_mut acc_viols (select (ne spec_st 0) 1 0))
+      (let_mut last_caps 0)
+      (let_mut last_budget 0)
+      (let_mut pi 0)
+      (let lim (select (lt pol_cnt 0) 0 (select (le pol_cnt 64) pol_cnt 64)))
+      (while
+        (inv (and (ge pi 0) (le pi lim) (ge acc_viols 0) (le acc_viols (add 1 (mul pi 64)))))
+        (decreases (sub lim pi))
+        (lt pi lim)
+        (do (call tlv_read_slice_pos req_tlv pos))
+        (if (ne (load pos 1) 0)
+          (then (ret (call err_wrap "verify_pipeline: truncated policy entry"))))
+        (let ps (load pos 2))
+        (let pl (load pos 3))
+        (if (or (lt ps 0) (lt pl 0) (gt ps (len req_tlv)) (gt pl (sub (len req_tlv) ps)))
+          (then (ret (call err_wrap "verify_pipeline: invalid policy slice"))))
+        (let pol_src (subslice_bytes req_tlv ps pl))
+        (let p_res (call call_parse_spec spec_parser_wasm pol_src metrics))
+        (if (ne (load_u8 p_res 0) 0) (then (ret p_res)))
+        (let p_len (sub (len p_res) 1))
+        (let p_st (select (ge p_len 8) (call read_i64_le p_res 1) 1))
+        (if (or (lt p_len 128) (ne p_st 0))
+          (then
+            (set acc_mask (bor acc_mask 1))
+            (set acc_viols (add acc_viols 1)))
+          (else
+            (let pol_hdr (subslice_bytes p_res 1 128))
+            (let c_res (call call_apply_policy_ceiling linker_wasm pol_hdr cur_child metrics))
+            (if (ne (load_u8 c_res 0) 0) (then (ret c_res)))
+            (if (lt (sub (len c_res) 1) 64)
+              (then (ret (call err_wrap "apply_policy_ceiling returned truncated output"))))
+            (let r0 (call read_i64_le c_res 1))
+            (let r1 (call read_i64_le c_res 9))
+            (let r2 (call read_i64_le c_res 17))
+            (let r3 (call read_i64_le c_res 25))
+            (let r4 (call read_i64_le c_res 33))
+            (let r5 (call read_i64_le c_res 41))
+            (let r6 (call read_i64_le c_res 49))
+            (let r7 (call read_i64_le c_res 57))
+            (set acc_mask (bor acc_mask r0))
+            (let clamped_v (select (and (ge r1 0) (le r1 64)) r1 (select (lt r1 0) 0 64)))
+            (set acc_viols (add acc_viols clamped_v))
+            (do (call write_i64_le cur_child 32 r2))
+            (do (call write_i64_le cur_child 40 r3))
+            (do (call write_i64_le cur_child 48 r4))
+            (do (call write_i64_le cur_child 56 r5))
+            (set last_caps (bor last_caps r6))
+            (set last_budget (bor last_budget r7))))
+        (set pi (add pi 1)))
+      (do (call write_i64_le out_pol 0 acc_mask))
+      (do (call write_i64_le out_pol 8 acc_viols))
+      (do (call write_i64_le out_pol 16 (call read_i64_le cur_child 32)))
+      (do (call write_i64_le out_pol 24 (call read_i64_le cur_child 40)))
+      (do (call write_i64_le out_pol 32 (call read_i64_le cur_child 48)))
+      (do (call write_i64_le out_pol 40 (call read_i64_le cur_child 56)))
+      (do (call write_i64_le out_pol 48 last_caps))
+      (do (call write_i64_le out_pol 56 last_budget))
+      (let ok (alloc_bytes 1))
+      (store_u8 ok 0 0)
+      (ret ok)))
+
+  (fn run_verify_pipeline
+    (params (ref req_tlv bytes))
+    (eff alloc fs smt wasm)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let rlen (len req_tlv))
+      (if (lt rlen 1)
+        (then (ret (call err_wrap "verify_pipeline: truncated request"))))
+      (if (ne (load_u8 req_tlv 0) PROTO_V1)
+        (then (ret (call err_wrap "verify_pipeline: unsupported protocol version"))))
+      (if (lt rlen 13)
+        (then (ret (call err_wrap "verify_pipeline: truncated header"))))
+      (let smt_mode_override (call read_i64_le req_tlv 1))
+      (let pol_cnt (call std/core/cursor::read_u32_le req_tlv 9))
+      (if (or (lt pol_cnt 0) (gt pol_cnt 64))
+        (then (ret (call err_wrap "verify_pipeline: invalid policy count"))))
+
+      ; Skip over policies first to locate `spec_src` and `mod_src`, while recording policy start offset.
+      (let pos (alloc 4))
+      (store pos 0 13)
+      (let_mut skip_i 0)
+      (while
+        (inv (and (ge skip_i 0) (le skip_i pol_cnt)))
+        (decreases (sub pol_cnt skip_i))
+        (lt skip_i pol_cnt)
+        (do (call tlv_read_slice_pos req_tlv pos))
+        (if (ne (load pos 1) 0)
+          (then (ret (call err_wrap "verify_pipeline: truncated policy entry"))))
+        (set skip_i (add skip_i 1)))
+      (do (call tlv_read_slice_pos req_tlv pos))
+      (if (ne (load pos 1) 0)
+        (then (ret (call err_wrap "verify_pipeline: truncated spec_src"))))
+      (let spec_off (load pos 2))
+      (let spec_len (load pos 3))
+      (do (call tlv_read_slice_pos req_tlv pos))
+      (if (ne (load pos 1) 0)
+        (then (ret (call err_wrap "verify_pipeline: truncated mod_src"))))
+      (let mod_off (load pos 2))
+      (let mod_len (load pos 3))
+      (if (or (lt spec_off 0) (lt spec_len 0) (gt spec_off rlen) (gt spec_len (sub rlen spec_off)))
+        (then (ret (call err_wrap "verify_pipeline: invalid spec_src slice"))))
+      (if (or (lt mod_off 0) (lt mod_len 0) (gt mod_off rlen) (gt mod_len (sub rlen mod_off)))
+        (then (ret (call err_wrap "verify_pipeline: invalid mod_src slice"))))
+      (let spec_src (subslice_bytes req_tlv spec_off spec_len))
+      (let mod_src (subslice_bytes req_tlv mod_off mod_len))
+
+      ; Load 8 compiler pass seeds from virtual `seed/*.wasm`.
+      (let spec_parser_wasm (call load_seed "seed/spec_parser.wasm"))
+      (let linker_wasm (call load_seed "seed/plate_linker.wasm"))
+      (let lexer_wasm (call load_seed "seed/sexpr_lexer.wasm"))
+      (let parser_wasm (call load_seed "seed/sexpr_parser.wasm"))
+      (let checker_wasm (call load_seed "seed/ir_checker.wasm"))
+      (let orch_wasm (call load_seed "seed/orchestrator.wasm"))
+      (let vcgen_wasm (call load_seed "seed/smt_vcgen.wasm"))
+      (let emitter_wasm (call load_seed "seed/wasm_emit.wasm"))
+      (if (or (eq (len spec_parser_wasm) 0) (eq (len linker_wasm) 0) (eq (len lexer_wasm) 0) (eq (len parser_wasm) 0)
+              (eq (len checker_wasm) 0) (eq (len orch_wasm) 0) (eq (len vcgen_wasm) 0) (eq (len emitter_wasm) 0))
+        (then (ret (call err_wrap "verify_pipeline: missing compiler seed under seed/"))))
+
+      (let metrics (alloc 8))
+
+      ; 1. Parse spec + compose ancestor policy chain
+      (let spec_res (call call_parse_spec spec_parser_wasm spec_src metrics))
+      (if (ne (load_u8 spec_res 0) 0) (then (ret spec_res)))
+      (let spec_raw_len (sub (len spec_res) 1))
+      (if (lt spec_raw_len 128)
+        (then (ret (call err_wrap "spec_parser.wasm returned truncated header"))))
+      (let spec_raw (subslice_bytes spec_res 1 spec_raw_len))
+
+      (let policy_res (alloc_bytes 64))
+      (store pos 0 13)
+      (let pol_ok (call compose_policies spec_parser_wasm linker_wasm req_tlv pol_cnt pos spec_raw policy_res metrics))
+      (if (ne (load_u8 pol_ok 0) 0) (then (ret pol_ok)))
+
+      ; 2. Lex -> Parse -> Check module
+      (let ast_res (call call_lex_and_parse lexer_wasm parser_wasm mod_src metrics))
+      (if (ne (load_u8 ast_res 0) 0) (then (ret ast_res)))
+      (let ast_raw (subslice_bytes ast_res 1 (sub (len ast_res) 1)))
+
+      (let chk_res (call call_check_module checker_wasm mod_src ast_raw metrics))
+      (if (ne (load_u8 chk_res 0) 0) (then (ret chk_res)))
+      (if (lt (sub (len chk_res) 1) 48)
+        (then (ret (call err_wrap "ir_checker.wasm returned truncated header"))))
+      (let chk_hdr (subslice_bytes chk_res 1 48))
+
+      ; 3. Verify spec exports & anti-cheat rules
+      (let exp_res (call call_verify_exports orch_wasm spec_src spec_raw mod_src ast_raw metrics))
+      (if (ne (load_u8 exp_res 0) 0) (then (ret exp_res)))
+      (if (lt (sub (len exp_res) 1) 48)
+        (then (ret (call err_wrap "verify_exports returned truncated output"))))
+      (let exp_hdr (subslice_bytes exp_res 1 48))
+
+      ; 4. Conditional SMT VCgen + Z3 proof + Wasm emission
+      (let chk_ok (and (eq (call read_i64_le chk_hdr 0) 0)
+                       (eq (call read_i64_le chk_hdr 16) 0)
+                       (eq (call read_i64_le chk_hdr 24) 0)))
+      (let_mut proved 0)
+      (let_mut total 0)
+      (let_mut wasm_bytes (alloc_bytes 0))
+      (if chk_ok
+        (then
+          (let pol_flags (call read_i64_le policy_res 16))
+          (let auto_mode (band (shr_u pol_flags 33) 3))
+          (let eff_mode (select (ge smt_mode_override 0) smt_mode_override auto_mode))
+          (let empty_targets (alloc_bytes 0))
+          (let smt_wrap (call vcgen_and_solve vcgen_wasm mod_src ast_raw eff_mode empty_targets metrics))
+          (if (ne (load_u8 smt_wrap 0) 0) (then (ret smt_wrap)))
+          (let slen (sub (len smt_wrap) 1))
+          (if (lt slen 1)
+            (then (ret (call err_wrap "smt.solve returned empty payload"))))
+          (if (ne (load_u8 smt_wrap 1) 0)
+            (then
+              (if (ge slen 5)
+                (then
+                  (let emlen (call std/core/cursor::read_u32_le smt_wrap 2))
+                  (if (and (ge emlen 0) (le emlen (sub slen 5)))
+                    (then (ret (call err_wrap (subslice_bytes smt_wrap 6 emlen)))))))
+              (ret (call err_wrap "smt.solve failed"))))
+          (if (lt slen 17)
+            (then (ret (call err_wrap "smt.solve returned truncated header"))))
+          (set proved (call std/core/cursor::read_u32_le smt_wrap 2))
+          (set total (call std/core/cursor::read_u32_le smt_wrap 6))
+
+          (let emit_res (call call_emit_module emitter_wasm mod_src ast_raw FLAG_VALIDATE_WASM metrics))
+          (if (ne (load_u8 emit_res 0) 0) (then (ret emit_res)))
+          (set wasm_bytes (call unwrap_ok_copy emit_res))))
+
+      ; 5. Authoritative 6-gate verdict + JSON report
+      (let wlen (len wasm_bytes))
+      (let v_res (call call_eval_verdict orch_wasm policy_res chk_hdr exp_hdr proved total wlen metrics))
+      (if (ne (load_u8 v_res 0) 0) (then (ret v_res)))
+      (if (lt (sub (len v_res) 1) 64)
+        (then (ret (call err_wrap "evaluate_pipeline_verdict returned truncated output"))))
+      (let verdict_hdr (subslice_bytes v_res 1 64))
+
+      (let j_res (call call_format_verdict_json orch_wasm verdict_hdr proved total wlen metrics))
+      (if (ne (load_u8 j_res 0) 0) (then (ret j_res)))
+      (let verdict_json (subslice_bytes j_res 1 (sub (len j_res) 1)))
+
+      ; Encode compact response TLV
+      (let out (call std/alloc/str_buf::str_buf_new 512))
+      (do (call sb_u8 out 0))
+      (do (call sb_u8 out (select (ne (call read_i64_le verdict_hdr 0) 0) 1 0)))
+      (do (call sb_i64 out (call read_i64_le verdict_hdr 8)))
+      (do (call sb_u8 out (band (call read_i64_le verdict_hdr 16) 255)))
+      (do (call sb_u32 out (call read_i64_le verdict_hdr 24)))
+      (do (call sb_u32 out (call read_i64_le exp_hdr 8)))
+      (do (call sb_u32 out (call read_i64_le exp_hdr 16)))
+      (do (call sb_u32 out (call read_i64_le exp_hdr 24)))
+      (do (call sb_u32 out (call read_i64_le exp_hdr 32)))
+      (do (call sb_u32 out (call read_i64_le exp_hdr 40)))
+      (do (call sb_u32 out proved))
+      (do (call sb_u32 out total))
+      (do (call sb_i64 out (load metrics M_TOTAL_FUEL)))
+      (do (call sb_u32_bytes out verdict_json))
+      (do (call sb_u32_bytes out wasm_bytes))
+      (let final_out (call std/alloc/str_buf::str_buf_finish out))
+      (if (lt (len final_out) 1) (then (ret (call err_wrap "verify_pipeline: empty output"))))
+      (ret final_out)))
+
+  ; ============================================================================
+  ; 2. Unified check / overlay / prove / emit driver (`run_compile_verify`)
+  ; ============================================================================
+
+  (fn encode_compile_verify_resp
+    (params
+      (val outcome i64)
+      (ref metrics buf)
+      (ref chk_raw bytes)
+      (ref overlay_err bytes)
+      (ref c_chk_raw bytes)
+      (ref expanded_exports bytes)
+      (ref contracted_src bytes)
+      (ref smt_resp bytes)
+      (ref wasm_bytes bytes))
+    (eff alloc)
+    (req (ge (len metrics) 8))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let out (call std/alloc/str_buf::str_buf_new 512))
+      (do (call sb_u8 out 0))
+      (do (call sb_u8 out outcome))
+      (do (call sb_i64 out (load metrics M_TOTAL_FUEL)))
+      (do (call sb_i64 out (load metrics M_LEX_FUEL)))
+      (do (call sb_i64 out (load metrics M_PARSE_FUEL)))
+      (do (call sb_i64 out (load metrics M_CHECK_FUEL)))
+      (do (call sb_i64 out (load metrics M_VCGEN_FUEL)))
+      (do (call sb_i64 out (load metrics M_EMIT_FUEL)))
+      (do (call sb_u32 out (load metrics M_ARENA)))
+      (do (call sb_u32_bytes out chk_raw))
+      (do (call sb_u32_bytes out overlay_err))
+      (do (call sb_u32_bytes out c_chk_raw))
+      (do (call sb_u32_bytes out expanded_exports))
+      (do (call sb_u32_bytes out contracted_src))
+      (do (call sb_u32_bytes out smt_resp))
+      (do (call sb_u32_bytes out wasm_bytes))
+      (let res (call std/alloc/str_buf::str_buf_finish out))
+      (if (lt (len res) 1) (then (ret (call err_wrap "compile_verify: empty output"))))
+      (ret res)))
+
+  (fn run_compile_verify
+    (params (ref req_tlv bytes))
+    (eff alloc fs smt wasm)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let rlen (len req_tlv))
+      (if (lt rlen 1)
+        (then (ret (call err_wrap "compile_verify: truncated request"))))
+      (if (ne (load_u8 req_tlv 0) PROTO_V1)
+        (then (ret (call err_wrap "compile_verify: unsupported protocol version"))))
+      (if (lt rlen 10)
+        (then (ret (call err_wrap "compile_verify: truncated header"))))
+      (let mode_flags (load_u8 req_tlv 1))
+      (let smt_mode (call read_i64_le req_tlv 2))
+
+      (let pos (alloc 4))
+      (store pos 0 10)
+      (do (call tlv_read_slice_pos req_tlv pos))
+      (if (ne (load pos 1) 0) (then (ret (call err_wrap "compile_verify: truncated mod_src"))))
+      (let mod_off (load pos 2))
+      (let mod_len (load pos 3))
+      (do (call tlv_read_slice_pos req_tlv pos))
+      (if (ne (load pos 1) 0) (then (ret (call err_wrap "compile_verify: truncated invs_tlv"))))
+      (let invs_off (load pos 2))
+      (let invs_len (load pos 3))
+      (do (call tlv_read_slice_pos req_tlv pos))
+      (if (ne (load pos 1) 0) (then (ret (call err_wrap "compile_verify: truncated exports_tlv"))))
+      (let exps_off (load pos 2))
+      (let exps_len (load pos 3))
+      (do (call tlv_read_slice_pos req_tlv pos))
+      (if (ne (load pos 1) 0) (then (ret (call err_wrap "compile_verify: truncated target_section"))))
+      (let tgt_off (load pos 2))
+      (let tgt_len (load pos 3))
+      (do (call tlv_read_slice_pos req_tlv pos))
+      (if (ne (load pos 1) 0) (then (ret (call err_wrap "compile_verify: truncated allow_exports"))))
+      (let allow_off (load pos 2))
+      (let allow_len (load pos 3))
+
+      (if (or (lt mod_off 0) (lt mod_len 0) (gt mod_off rlen) (gt mod_len (sub rlen mod_off))
+              (lt invs_off 0) (lt invs_len 0) (gt invs_off rlen) (gt invs_len (sub rlen invs_off))
+              (lt exps_off 0) (lt exps_len 0) (gt exps_off rlen) (gt exps_len (sub rlen exps_off))
+              (lt tgt_off 0) (lt tgt_len 0) (gt tgt_off rlen) (gt tgt_len (sub rlen tgt_off))
+              (lt allow_off 0) (lt allow_len 0) (gt allow_off rlen) (gt allow_len (sub rlen allow_off)))
+        (then (ret (call err_wrap "compile_verify: invalid slice bounds"))))
+
+      (let mod_src (subslice_bytes req_tlv mod_off mod_len))
+      (let invs_tlv (subslice_bytes req_tlv invs_off invs_len))
+      (let exports_tlv (subslice_bytes req_tlv exps_off exps_len))
+      (let target_section (subslice_bytes req_tlv tgt_off tgt_len))
+      (let allow_exports (subslice_bytes req_tlv allow_off allow_len))
+
+      (let do_overlay (ne (band mode_flags OPT_OVERLAY) 0))
+      (let do_prove (ne (band mode_flags OPT_PROVE) 0))
+      (let do_emit (ne (band mode_flags OPT_EMIT) 0))
+      (let do_filter (ne (band mode_flags OPT_FILTER_EXPORTS) 0))
+
+      (let lexer_wasm (call load_seed "seed/sexpr_lexer.wasm"))
+      (let parser_wasm (call load_seed "seed/sexpr_parser.wasm"))
+      (let checker_wasm (call load_seed "seed/ir_checker.wasm"))
+      (if (or (eq (len lexer_wasm) 0) (eq (len parser_wasm) 0) (eq (len checker_wasm) 0))
+        (then (ret (call err_wrap "compile_verify: missing core frontend seeds under seed/"))))
+
+      (let metrics (alloc 8))
+      (let empty (alloc_bytes 0))
+
+      ; 1. Lex -> Parse -> Check `mod_src` ONCE
+      (let ast_res (call call_lex_and_parse lexer_wasm parser_wasm mod_src metrics))
+      (if (ne (load_u8 ast_res 0) 0) (then (ret ast_res)))
+      (let ast_raw (subslice_bytes ast_res 1 (sub (len ast_res) 1)))
+
+      (let chk_res (call call_check_module checker_wasm mod_src ast_raw metrics))
+      (if (ne (load_u8 chk_res 0) 0) (then (ret chk_res)))
+      (let chk_len (sub (len chk_res) 1))
+      (if (lt chk_len 48)
+        (then (ret (call err_wrap "ir_checker.wasm returned truncated report header"))))
+      (let chk_raw (subslice_bytes chk_res 1 chk_len))
+      (let chk_st (call read_i64_le chk_raw 0))
+      (if (eq chk_st 2)
+        (then (ret (call err_wrap "ir_checker.wasm rejected malformed or failed parse AST"))))
+      (let chk_diags (call read_i64_le chk_raw 16))
+      (if (or (ne chk_st 0) (ne chk_diags 0))
+        (then
+          (ret (call encode_compile_verify_resp OUTCOME_CHECK_FAIL metrics chk_raw empty empty empty empty empty empty))))
+
+      ; 2. Optional invariant expansion & spec-authoritative contract overlay
+      (let_mut expanded_exports (alloc_bytes 0))
+      (let_mut contracted_src (alloc_bytes 0))
+      (let_mut proof_changed false)
+      (let_mut c_ast_raw (alloc_bytes 0))
+
+      (if do_overlay
+        (then
+          (let sv_wasm (call load_seed "seed/spec_verify.wasm"))
+          (if (eq (len sv_wasm) 0)
+            (then (ret (call err_wrap "compile_verify: missing seed/spec_verify.wasm"))))
+          (let_mut has_expanded false)
+          (if (gt (len invs_tlv) 0)
+            (then
+              (let inv_res (call call_expand_invariants sv_wasm mod_src ast_raw invs_tlv exports_tlv metrics))
+              (if (ne (load_u8 inv_res 0) 0) (then (ret inv_res)))
+              (let iv_len (sub (len inv_res) 1))
+              (if (lt iv_len 1)
+                (then (ret (call err_wrap "spec_verify::expand_spec_invariants empty output"))))
+              (let iv_tag (load_u8 inv_res 1))
+              (if (eq iv_tag 0)
+                (then
+                  (set expanded_exports (call copy_slice inv_res 2 (sub iv_len 1)))
+                  (set has_expanded true))
+                (elif (eq iv_tag 1)
+                  (let err_pl (subslice_bytes inv_res 2 (sub iv_len 1)))
+                  (ret (call encode_compile_verify_resp OUTCOME_OVERLAY_FAIL metrics chk_raw err_pl empty empty empty empty empty)))
+                (else
+                  (ret (call err_wrap "spec_verify::expand_spec_invariants bad status"))))))
+
+          (let_mut ov_res (alloc_bytes 0))
+          (if has_expanded
+            (then (set ov_res (call call_overlay_contracts sv_wasm mod_src ast_raw expanded_exports metrics)))
+            (else (set ov_res (call call_overlay_contracts sv_wasm mod_src ast_raw exports_tlv metrics))))
+          (if (or (lt (len ov_res) 1) (ne (load_u8 ov_res 0) 0))
+            (then
+              (if (ge (len ov_res) 1) (then (ret ov_res)))
+              (ret (call err_wrap "spec_verify::overlay_spec_contracts failed"))))
+          (let ov_len (sub (len ov_res) 1))
+          (if (lt ov_len 1)
+            (then (ret (call err_wrap "spec_verify::overlay_spec_contracts empty output"))))
+          (let ov_tag (load_u8 ov_res 1))
+          (if (eq ov_tag 1)
+            (then
+              (let err_pl (subslice_bytes ov_res 2 (sub ov_len 1)))
+              (ret (call encode_compile_verify_resp OUTCOME_OVERLAY_FAIL metrics chk_raw err_pl empty expanded_exports empty empty empty))))
+          (if (ne ov_tag 0)
+            (then (ret (call err_wrap "spec_verify::overlay_spec_contracts bad status"))))
+          (let ov_src (subslice_bytes ov_res 2 (sub ov_len 1)))
+          (if (not (call bytes_eq ov_src mod_src))
+            (then
+              (set contracted_src (call copy_slice ov_res 2 (sub ov_len 1)))
+              (set proof_changed true)
+              (let cast_res (call call_lex_and_parse lexer_wasm parser_wasm contracted_src metrics))
+              (if (ne (load_u8 cast_res 0) 0) (then (ret cast_res)))
+              (set c_ast_raw (call unwrap_ok_copy cast_res))
+              (let cchk_res (call call_check_module checker_wasm contracted_src c_ast_raw metrics))
+              (if (ne (load_u8 cchk_res 0) 0) (then (ret cchk_res)))
+              (let cchk_len (sub (len cchk_res) 1))
+              (if (lt cchk_len 48)
+                (then (ret (call err_wrap "ir_checker.wasm returned truncated header on contracted source"))))
+              (let cchk_raw (subslice_bytes cchk_res 1 cchk_len))
+              (let cchk_st (call read_i64_le cchk_raw 0))
+              (let cchk_diags (call read_i64_le cchk_raw 16))
+              (if (or (ne cchk_st 0) (ne cchk_diags 0))
+                (then
+                  (ret (call encode_compile_verify_resp OUTCOME_CONTRACT_CHECK_FAIL metrics chk_raw empty cchk_raw expanded_exports contracted_src empty empty))))))))
+
+      ; 3. Optional SMT VCgen + Z3 proof gate
+      (let_mut smt_resp (alloc_bytes 0))
+      (if do_prove
+        (then
+          (let vcgen_wasm (call load_seed "seed/smt_vcgen.wasm"))
+          (if (eq (len vcgen_wasm) 0)
+            (then (ret (call err_wrap "compile_verify: missing seed/smt_vcgen.wasm"))))
+          (let_mut smt_wrap (alloc_bytes 0))
+          (if proof_changed
+            (then (set smt_wrap (call vcgen_and_solve vcgen_wasm contracted_src c_ast_raw smt_mode target_section metrics)))
+            (else (set smt_wrap (call vcgen_and_solve vcgen_wasm mod_src ast_raw smt_mode target_section metrics))))
+          (if (or (lt (len smt_wrap) 1) (ne (load_u8 smt_wrap 0) 0))
+            (then
+              (if (ge (len smt_wrap) 1) (then (ret smt_wrap)))
+              (ret (call err_wrap "smt.solve failed"))))
+          (set smt_resp (call unwrap_ok_copy smt_wrap))))
+
+      ; 4. Optional Wasm emission + export filtering (reusing original `ast_raw`)
+      (let_mut wasm_bytes (alloc_bytes 0))
+      (if do_emit
+        (then
+          (let emitter_wasm (call load_seed "seed/wasm_emit.wasm"))
+          (if (eq (len emitter_wasm) 0)
+            (then (ret (call err_wrap "compile_verify: missing seed/wasm_emit.wasm"))))
+          (let emit_flag (select do_filter 0 FLAG_VALIDATE_WASM))
+          (let emit_res (call call_emit_module emitter_wasm mod_src ast_raw emit_flag metrics))
+          (if (ne (load_u8 emit_res 0) 0) (then (ret emit_res)))
+          (let raw_wasm_len (sub (len emit_res) 1))
+          (if (eq raw_wasm_len 0)
+            (then (ret (call err_wrap "wasm_emit.wasm returned empty output"))))
+          (if do_filter
+            (then
+              (let linker_wasm (call load_seed "seed/plate_linker.wasm"))
+              (if (eq (len linker_wasm) 0)
+                (then (ret (call err_wrap "compile_verify: missing seed/plate_linker.wasm"))))
+              (let raw_wasm_view (subslice_bytes emit_res 1 raw_wasm_len))
+              (let filt_res (call call_filter_exports linker_wasm raw_wasm_view allow_exports metrics))
+              (if (ne (load_u8 filt_res 0) 0) (then (ret filt_res)))
+              (let filt_len (sub (len filt_res) 1))
+              (if (eq filt_len 0)
+                (then (ret (call err_wrap "plate_linker::filter_wasm_exports rejected malformed WebAssembly"))))
+              (set wasm_bytes (call unwrap_ok_copy filt_res)))
+            (else
+              (set wasm_bytes (call unwrap_ok_copy emit_res))))))
+
+      (ret (call encode_compile_verify_resp OUTCOME_OK metrics chk_raw empty empty expanded_exports contracted_src smt_resp wasm_bytes)))))

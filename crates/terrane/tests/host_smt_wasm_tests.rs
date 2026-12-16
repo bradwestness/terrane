@@ -2,12 +2,14 @@
 //! `(host wasm.exec ...)` (`Effect::Wasm`), monotonic capability attenuation, nesting depth
 //! guards, and self-hosted `cli.wasm::run_bootstrap`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use terrane::smt::{ObligationStatus, Z3Config};
 use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
-    BOOTSTRAP_CLI_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PASSES, OutputKind, RunConfig,
-    RuntimeError, check_source_self_hosted, emit_wasm, parse_module, run_wasm_with_bytes,
+    BOOTSTRAP_CLI_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PASSES, CompileVerifyOutcome,
+    CompileVerifyRequest, OutputKind, RunConfig, RuntimeError, SmtMode, check_source_self_hosted,
+    emit_wasm, parse_module, run_compile_verify_self_hosted, run_wasm, run_wasm_with_bytes,
     run_wasm_with_bytes_slices, run_wasm_with_raw_args,
 };
 
@@ -424,7 +426,8 @@ fn self_hosted_cli_wasm_run_bootstrap_check_passes_bit_exact() {
         fs_host_mounts,
         fs_read_only: true,
         fs_max_file_bytes: 16 * 1024 * 1024,
-        allowed_effects_mask: Some(1 | 2 | 32 | 1024),
+        allowed_effects_mask: Some(1 | 2 | 32 | 512 | 1024),
+        smt_offline: true,
         ..RunConfig::default()
     };
 
@@ -451,4 +454,108 @@ fn self_hosted_cli_wasm_run_bootstrap_check_passes_bit_exact() {
         "arena_scope must keep self-hosted bootstrap final arena well under 16 MB, got {} B",
         run.arena_bytes_used
     );
+}
+
+#[test]
+fn self_hosted_cli_wasm_run_compile_verify_covers_check_prove_and_emit() {
+    let mod_src = "
+(module test/verify_driver
+  (fn helper
+    (params (val x i64))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (select (ge x 0) x (neg x)))))
+  (fn bad_fn
+    (params (val x i64))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret x))))
+";
+    let z3 = Z3Config::default();
+
+    // 1. Modular proof filtering: prove only `helper` -> all proved!
+    let mut only_helper = BTreeSet::new();
+    only_helper.insert("helper".to_owned());
+    let ok_prove = run_compile_verify_self_hosted(&CompileVerifyRequest {
+        module_name: "test/verify_driver",
+        mod_src,
+        do_overlay: false,
+        do_prove: true,
+        do_emit: true,
+        invs_tlv: None,
+        exports_tlv: None,
+        filter_exports: Some(&only_helper),
+        smt_mode: SmtMode::Int,
+        proof_targets: Some(&only_helper),
+        z3: Some(&z3),
+    })
+    .expect("run_compile_verify modular prove+emit");
+    assert_eq!(ok_prove.outcome, CompileVerifyOutcome::Ok);
+    assert!(ok_prove.check.ok);
+    let rep = ok_prove.smt_report.expect("smt report").expect("z3 ok");
+    assert!(rep.all_proved && rep.proved == 1 && rep.total == 1);
+    assert!(ok_prove.wasm_bytes.len() >= 8);
+
+    // Export filter kept `helper` and stripped `bad_fn`.
+    let helper_run = run_wasm(
+        &ok_prove.wasm_bytes,
+        "helper",
+        &[-42],
+        &RunConfig::default(),
+    )
+    .expect("run helper");
+    assert_eq!(helper_run.return_value.as_deref(), Some("42"));
+    assert!(
+        run_wasm(&ok_prove.wasm_bytes, "bad_fn", &[1], &RunConfig::default()).is_err(),
+        "bad_fn should be stripped by export filter"
+    );
+
+    // 2. Full proof without filter catches `bad_fn` with concrete counterexample witness.
+    let fail_prove = run_compile_verify_self_hosted(&CompileVerifyRequest {
+        module_name: "test/verify_driver",
+        mod_src,
+        do_overlay: false,
+        do_prove: true,
+        do_emit: false,
+        invs_tlv: None,
+        exports_tlv: None,
+        filter_exports: None,
+        smt_mode: SmtMode::Int,
+        proof_targets: None,
+        z3: Some(&z3),
+    })
+    .expect("run_compile_verify full prove");
+    let fail_rep = fail_prove.smt_report.expect("smt report").expect("z3 ok");
+    assert!(!fail_rep.all_proved);
+    assert!(fail_rep.obligations.iter().any(|ob| {
+        ob.function == "bad_fn"
+            && ob.status == ObligationStatus::Counterexample
+            && ob
+                .counterexample
+                .as_ref()
+                .is_some_and(|w| w.contains_key("x"))
+    }));
+
+    // 3. Static check failure short-circuits before proving/emitting.
+    let bad_src = "(module test/bad (fn f (params (val x i64)) (eff) (ret i64) (body (ret y))))";
+    let bad_out = run_compile_verify_self_hosted(&CompileVerifyRequest {
+        module_name: "test/bad",
+        mod_src: bad_src,
+        do_overlay: false,
+        do_prove: true,
+        do_emit: true,
+        invs_tlv: None,
+        exports_tlv: None,
+        filter_exports: None,
+        smt_mode: SmtMode::Int,
+        proof_targets: None,
+        z3: Some(&z3),
+    })
+    .expect("run_compile_verify check fail");
+    assert_eq!(bad_out.outcome, CompileVerifyOutcome::CheckFailed);
+    assert!(!bad_out.check.ok);
+    assert!(bad_out.smt_report.is_none());
+    assert_eq!(bad_out.wasm_bytes, Vec::<u8>::new());
 }

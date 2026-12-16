@@ -5,7 +5,8 @@ Self-hosted executable CLI and JSON-RPC 2.0 MCP protocol Plate for `terrane`, bu
 framing, 8-tool MCP catalog & response envelope engine), `cli/workspace` (path & summary
 formatters), `cli/doc` (self-hosted Rustdoc-style HTML/CSS API documentation generator),
 `cli/plate` (self-hosted Plate resolver, policy ceiling enforcer, and BLAKE3 Merkle engine),
-and `cli/bootstrap` (self-hosted 3-stage fixed-point compiler bootstrapper).
+and `cli/bootstrap` (self-hosted 3-stage fixed-point compiler bootstrapper), and `cli/verify`
+(self-hosted verification, proof, and build orchestrator).
 
 ## Permissions
 - Only: `console, fs, smt, wasm`
@@ -17,6 +18,7 @@ and `cli/bootstrap` (self-hosted 3-stage fixed-point compiler bootstrapper).
 - `cli/doc`
 - `cli/plate`
 - `cli/bootstrap`
+- `cli/verify`
 
 ## Entrypoint
 - `main`

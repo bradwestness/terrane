@@ -7,9 +7,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane::smt::{Z3Config, prove_smt_bundle};
+use terrane::smt::Z3Config;
 use terrane::wasm::{
-    RuntimeError, SelfHostPipeline, emit_module_with_wasm, emit_wasm, parse_module,
+    SelfHostPipeline, emit_module_with_wasm, emit_wasm, parse_module,
     verify_with_self_hosted_pipeline,
 };
 
@@ -50,15 +50,10 @@ fn build_stage2_pipeline() -> SelfHostPipeline {
     }
 }
 
-fn solve_bundle(name: &str, bundle: &str) -> Result<(usize, usize), RuntimeError> {
-    let rep = prove_smt_bundle(name, bundle, &Z3Config::default())
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    Ok((rep.proved, rep.total))
-}
-
 #[test]
 fn self_hosted_stage2_pipeline_verifies_examples_and_itself_zero_rust() {
     let pipeline = build_stage2_pipeline();
+    let z3 = Z3Config::default();
     let compiler_policy =
         fs::read_to_string(repo_file("plates/compiler/_plate.trn.md")).expect("compiler policy");
 
@@ -119,10 +114,7 @@ fn self_hosted_stage2_pipeline_verifies_examples_and_itself_zero_rust() {
             Vec::new()
         };
 
-        let out =
-            verify_with_self_hosted_pipeline(&pipeline, &policies, &spec_src, &mod_src, |b| {
-                solve_bundle(mod_rel, b)
-            })
+        let out = verify_with_self_hosted_pipeline(&pipeline, &policies, &spec_src, &mod_src, &z3)
             .unwrap_or_else(|e| panic!("self-hosted pipeline error on {mod_rel}: {e}"));
 
         assert!(
@@ -147,15 +139,14 @@ fn self_hosted_stage2_pipeline_verifies_examples_and_itself_zero_rust() {
 #[test]
 fn self_hosted_orchestrator_catches_all_six_gate_failures() {
     let pipeline = build_stage2_pipeline();
+    let z3 = Z3Config::default();
 
     // 1. Capability denial (uses `io` under `Only: pure`) -> GATE_CAPS (4)
     let cap_spec =
         "# pure_only\n## Permissions\n- Only: pure\n## Behavior\n### `f(x: int) -> int`\n";
     let cap_mod = "(module pure_only (fn f (params (val x i64)) (eff io) (ret i64) (body (do (host io.write_i64 x)) (ret x))))";
-    let r_cap = verify_with_self_hosted_pipeline(&pipeline, &[], cap_spec, cap_mod, |b| {
-        solve_bundle("cap", b)
-    })
-    .expect("run cap");
+    let r_cap =
+        verify_with_self_hosted_pipeline(&pipeline, &[], cap_spec, cap_mod, &z3).expect("run cap");
     assert!(!r_cap.passed);
     assert_eq!(r_cap.fail_mask & 4, 4);
     assert_eq!(r_cap.disallowed_caps, 2);
@@ -163,10 +154,8 @@ fn self_hosted_orchestrator_catches_all_six_gate_failures() {
     // 2. Missing export + arity mismatch + `result` anti-cheat -> GATE_EXPORTS (8)
     let exp_spec = "# exp_chk\n## Behavior\n### `present(a: int, b: int) -> int`\n### `missing(x: int) -> int`\n";
     let exp_mod = "(module exp_chk (fn present (params (val result i64)) (eff) (ret i64) (body (ret result))))";
-    let r_exp = verify_with_self_hosted_pipeline(&pipeline, &[], exp_spec, exp_mod, |b| {
-        solve_bundle("exp", b)
-    })
-    .expect("run exp");
+    let r_exp =
+        verify_with_self_hosted_pipeline(&pipeline, &[], exp_spec, exp_mod, &z3).expect("run exp");
     assert!(!r_exp.passed);
     assert_eq!(r_exp.fail_mask & 8, 8);
     assert_eq!(r_exp.missing_exports, 1);
@@ -177,10 +166,8 @@ fn self_hosted_orchestrator_catches_all_six_gate_failures() {
     let bug_spec =
         "# bug_demo\n## Limits\n- Wasm size: <= 10 B\n## Behavior\n### `bad(x: int) -> int`\n";
     let bug_mod = "(module bug_demo (fn bad (params (val x i64)) (eff) (ens (ge result 0)) (ret i64) (body (ret x))))";
-    let r_bug = verify_with_self_hosted_pipeline(&pipeline, &[], bug_spec, bug_mod, |b| {
-        solve_bundle("bug", b)
-    })
-    .expect("run bug");
+    let r_bug =
+        verify_with_self_hosted_pipeline(&pipeline, &[], bug_spec, bug_mod, &z3).expect("run bug");
     assert!(!r_bug.passed);
     assert_eq!(r_bug.fail_mask & 16, 16);
     assert_eq!(r_bug.fail_mask & 32, 32);
@@ -191,10 +178,8 @@ fn self_hosted_orchestrator_catches_all_six_gate_failures() {
     let wide_spec =
         "# child\n## Permissions\n- Only: alloc\n## Behavior\n### `id(x: int) -> int`\n";
     let ok_mod = "(module child (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))";
-    let r_pol = verify_with_self_hosted_pipeline(&pipeline, &[root_pol], wide_spec, ok_mod, |b| {
-        solve_bundle("pol", b)
-    })
-    .expect("run pol");
+    let r_pol = verify_with_self_hosted_pipeline(&pipeline, &[root_pol], wide_spec, ok_mod, &z3)
+        .expect("run pol");
     assert!(!r_pol.passed);
     assert_eq!(r_pol.fail_mask & 1, 1);
     assert!(r_pol.policy_violations >= 1);

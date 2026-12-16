@@ -1,16 +1,23 @@
-//! Host bridge for Terrane's Stage 3C self-hosted end-to-end verification & compilation
-//! orchestrator (`compiler/orchestrator.trn` → `orchestrator.wasm`), composing all 8
-//! self-hosted Wasm compiler passes with zero Stage-0 Rust compiler logic in the loop.
+//! Host bridge for Terrane's 8-pass self-hosted verification pipeline inside
+//! `plates/cli/.trn/bootstrap/cli.wasm` (`cli/verify/driver::run_verify_pipeline`).
+//!
+//! Composes all 8 self-hosted compiler passes (`spec_parser`, `plate_linker`, `sexpr_lexer`,
+//! `sexpr_parser`, `ir_checker`, `orchestrator`, `smt_vcgen` + `(host smt.solve)`, `wasm_emit`)
+//! inside a single capability-confined `cli.wasm` invocation.
 
-use crate::wasm::bridge::{
-    OutputKind, encode_i64_slice, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
-    run_wasm_with_bytes_i64s_and_args, run_wasm_with_i64s, run_wasm_with_prefix_and_i64_bufs,
-    run_wasm_with_raw_bufs,
-};
+use crate::smt::Z3Config;
+use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
+use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
-use crate::wasm::self_host_parse::lex_and_parse_raw;
 use crate::wasm::self_host_smt::SmtMode;
+use crate::wasm::tlv::{TlvReader, TlvWriter, split_status_frame};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+const VERIFY_PROTO_V1: u8 = 1;
+
+/// Least-privilege capability mask matching `plates/cli/_plate.trn.md` (`alloc | io | fs | smt | wasm`).
+pub(crate) const CLI_VERIFY_CAP_MASK: u16 = 1 | 2 | 32 | 512 | 1024;
 
 /// Bundle of all 8 self-hosted WebAssembly compiler passes for zero-Rust end-to-end verification.
 #[derive(Debug, Clone)]
@@ -68,351 +75,127 @@ pub struct SelfHostVerifyOutput {
 }
 
 /// Runs the complete 8-pass self-hosted verification and compilation pipeline on
-/// `(policy_srcs, spec_src, mod_src)` using only the `.wasm` binaries in `pipeline`
-/// plus the caller-provided Z3 bundle solver callback `run_z3`.
-pub fn verify_with_self_hosted_pipeline<F>(
+/// `(policy_srcs, spec_src, mod_src)` directly inside `cli.wasm::run_verify_pipeline`.
+pub fn verify_with_self_hosted_pipeline(
     pipeline: &SelfHostPipeline,
     policy_srcs: &[&str],
     spec_src: &str,
     mod_src: &str,
-    run_z3: F,
-) -> Result<SelfHostVerifyOutput, RuntimeError>
-where
-    F: FnMut(&str) -> Result<(usize, usize), RuntimeError>,
-{
-    verify_with_self_hosted_pipeline_mode(pipeline, policy_srcs, spec_src, mod_src, None, run_z3)
+    z3: &Z3Config,
+) -> Result<SelfHostVerifyOutput, RuntimeError> {
+    verify_with_self_hosted_pipeline_mode(pipeline, policy_srcs, spec_src, mod_src, None, z3)
 }
 
-/// Runs the 8-pass self-hosted verification pipeline with an optional [`SmtMode`] override
-/// (defaulting to the effective mode composed from `_plate.trn.md` and `spec_src`).
-pub fn verify_with_self_hosted_pipeline_mode<F>(
+/// Runs the 8-pass self-hosted verification pipeline inside `cli.wasm::run_verify_pipeline`
+/// with an optional [`SmtMode`] override.
+pub fn verify_with_self_hosted_pipeline_mode(
     pipeline: &SelfHostPipeline,
     policy_srcs: &[&str],
     spec_src: &str,
     mod_src: &str,
     smt_mode_override: Option<SmtMode>,
-    mut run_z3: F,
-) -> Result<SelfHostVerifyOutput, RuntimeError>
-where
-    F: FnMut(&str) -> Result<(usize, usize), RuntimeError>,
-{
+    z3: &Z3Config,
+) -> Result<SelfHostVerifyOutput, RuntimeError> {
+    let mut w = TlvWriter::with_capacity(64 + spec_src.len() + mod_src.len());
+    w.push_u8(VERIFY_PROTO_V1);
+    w.push_i64(smt_mode_override.map_or(-1, SmtMode::as_i64));
+    w.push_u32(policy_srcs.len());
+    for pol in policy_srcs {
+        w.push_u32_str(pol);
+    }
+    w.push_u32_str(spec_src);
+    w.push_u32_str(mod_src);
+
+    let mut fs_files = BTreeMap::new();
+    fs_files.insert(
+        "seed/spec_parser.wasm".to_owned(),
+        pipeline.spec_parser_wasm.clone(),
+    );
+    fs_files.insert(
+        "seed/plate_linker.wasm".to_owned(),
+        pipeline.plate_linker_wasm.clone(),
+    );
+    fs_files.insert(
+        "seed/sexpr_lexer.wasm".to_owned(),
+        pipeline.lexer_wasm.clone(),
+    );
+    fs_files.insert(
+        "seed/sexpr_parser.wasm".to_owned(),
+        pipeline.parser_wasm.clone(),
+    );
+    fs_files.insert(
+        "seed/ir_checker.wasm".to_owned(),
+        pipeline.checker_wasm.clone(),
+    );
+    fs_files.insert(
+        "seed/orchestrator.wasm".to_owned(),
+        pipeline.orchestrator_wasm.clone(),
+    );
+    fs_files.insert(
+        "seed/smt_vcgen.wasm".to_owned(),
+        pipeline.vcgen_wasm.clone(),
+    );
+    fs_files.insert(
+        "seed/wasm_emit.wasm".to_owned(),
+        pipeline.emitter_wasm.clone(),
+    );
+
     let cfg = RunConfig {
-        fuel_limit: 200_000_000,
+        fuel_limit: 5_000_000_000,
+        fs_files,
+        fs_read_only: true,
+        fs_max_file_bytes: 16 * 1024 * 1024,
+        allowed_effects_mask: Some(CLI_VERIFY_CAP_MASK),
+        smt_z3_binary: z3.binary.clone(),
+        smt_use_cache: z3.use_cache,
+        smt_timeout_ms: z3.timeout_ms,
         ..RunConfig::default()
     };
-    let mut fuel = 0u64;
 
-    // 1. Parse spec + compose ancestor policy chain via `spec_parser.wasm` & `plate_linker.wasm`
-    let spec_run = run_wasm_with_bytes(
-        &pipeline.spec_parser_wasm,
-        "parse_spec_md",
-        spec_src.as_bytes(),
+    let run = run_wasm_with_bytes(
+        BOOTSTRAP_CLI_WASM,
+        "run_verify_pipeline",
+        &w.into_vec(),
         &[],
-        OutputKind::I64Buf,
+        OutputKind::Bytes,
         &cfg,
     )?;
-    fuel = fuel.saturating_add(spec_run.fuel_consumed);
-    let spec_words = spec_run
-        .output_i64s
-        .ok_or_else(|| RuntimeError::Wasmtime("spec_parser.wasm returned no buffer".to_owned()))?;
-    if spec_words.len() < 16 {
-        return Err(RuntimeError::Wasmtime(
-            "spec_parser.wasm returned truncated header".to_owned(),
-        ));
-    }
+    let raw = run.output_bytes.ok_or_else(|| {
+        RuntimeError::Wasmtime("cli.wasm::run_verify_pipeline returned no bytes".to_owned())
+    })?;
+    let payload =
+        split_status_frame("run_verify_pipeline", &raw, 0, 1)?.map_err(RuntimeError::Wasmtime)?;
 
-    let policy_res = compose_policy_chain(pipeline, policy_srcs, &spec_words, &cfg, &mut fuel)?;
-
-    // 2. Lex -> Parse -> Check module via `sexpr_lexer`, `sexpr_parser`, `ir_checker`
-    let (ast_words, chk_hdr) = run_module_frontend(pipeline, mod_src, &cfg, &mut fuel)?;
-
-    // 3. Cross-verify spec exports & anti-cheat rules via `orchestrator.wasm::verify_exports`
-    let exp_words = run_verify_exports(
-        &pipeline.orchestrator_wasm,
-        spec_src,
-        &spec_words,
-        mod_src,
-        &ast_words,
-        &cfg,
-        &mut fuel,
-    )?;
-
-    // 4. Generate SMT-LIB2 VCs (`smt_vcgen.wasm`) + Z3 proof + Wasm emission (`wasm_emit.wasm`)
-    let check_ok = chk_hdr[0] == 0 && chk_hdr[2] == 0 && chk_hdr[3] == 0;
-    let effective_mode = smt_mode_override
-        .unwrap_or_else(|| SmtMode::from_bits(u64::try_from(policy_res[2]).unwrap_or(0) >> 33));
-    let (proved, total, wasm_bytes) = if check_ok {
-        let vc_run = run_wasm_with_bytes_i64s_and_args(
-            &pipeline.vcgen_wasm,
-            "generate_vcs_mode",
-            mod_src.as_bytes(),
-            &ast_words,
-            &[effective_mode.as_i64()],
-            OutputKind::Bytes,
-            &cfg,
-        )?;
-        fuel = fuel.saturating_add(vc_run.fuel_consumed);
-        let vc_bytes = vc_run
-            .output_bytes
-            .ok_or_else(|| RuntimeError::Wasmtime("smt_vcgen.wasm returned no bytes".to_owned()))?;
-        let smt_bundle = String::from_utf8(vc_bytes)
-            .map_err(|e| RuntimeError::Wasmtime(format!("smt_vcgen invalid UTF-8: {e}")))?;
-        let (p, t) = run_z3(&smt_bundle)?;
-
-        let emit_run = run_wasm_with_bytes_and_i64s(
-            &pipeline.emitter_wasm,
-            "emit_module",
-            mod_src.as_bytes(),
-            &ast_words,
-            OutputKind::Bytes,
-            &cfg,
-        )?;
-        fuel = fuel.saturating_add(emit_run.fuel_consumed);
-        let bytes = emit_run
-            .output_bytes
-            .ok_or_else(|| RuntimeError::Wasmtime("wasm_emit.wasm returned no bytes".to_owned()))?;
-        if !bytes.is_empty() {
-            wasmparser::Validator::new()
-                .validate_all(&bytes)
-                .map_err(|e| RuntimeError::Wasmtime(format!("invalid self-hosted wasm: {e}")))?;
-        }
-        (p, t, bytes)
-    } else {
-        (0, 0, Vec::new())
-    };
-
-    // 5. Compute authoritative 6-gate verdict & JSON report inside `orchestrator.wasm`
-    let (verdict, verdict_json) = run_verdict_and_json(
-        &pipeline.orchestrator_wasm,
-        &policy_res,
-        &chk_hdr,
-        &exp_words,
-        (proved, total, wasm_bytes.len()),
-        &cfg,
-        &mut fuel,
-    )?;
+    let mut r = TlvReader::new(payload, "run_verify_pipeline");
+    let passed = r.read_u8()? != 0;
+    let fail_mask = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
+    let disallowed_caps = r.read_u8()?;
+    let policy_violations = r.read_u32()?;
+    let matched_exports = r.read_u32()?;
+    let missing_exports = r.read_u32()?;
+    let arity_mismatches = r.read_u32()?;
+    let result_param_cheats = r.read_u32()?;
+    let dup_exports = r.read_u32()?;
+    let obligations_proved = r.read_u32()?;
+    let obligations_total = r.read_u32()?;
+    let total_compiler_fuel = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
+    let verdict_json = r.read_str()?;
+    let wasm_bytes = r.read_bytes()?;
 
     Ok(SelfHostVerifyOutput {
-        passed: verdict[0] != 0,
-        fail_mask: u64::try_from(verdict[1]).unwrap_or(0),
-        disallowed_caps: u8::try_from(verdict[2]).unwrap_or(0),
-        policy_violations: usize::try_from(verdict[3]).unwrap_or(0),
-        matched_exports: usize::try_from(exp_words[1]).unwrap_or(0),
-        missing_exports: usize::try_from(exp_words[2]).unwrap_or(0),
-        arity_mismatches: usize::try_from(exp_words[3]).unwrap_or(0),
-        result_param_cheats: usize::try_from(exp_words[4]).unwrap_or(0),
-        dup_exports: usize::try_from(exp_words[5]).unwrap_or(0),
-        obligations_proved: proved,
-        obligations_total: total,
+        passed,
+        fail_mask,
+        disallowed_caps,
+        policy_violations,
+        matched_exports,
+        missing_exports,
+        arity_mismatches,
+        result_param_cheats,
+        dup_exports,
+        obligations_proved,
+        obligations_total,
         wasm_bytes,
         verdict_json,
-        total_compiler_fuel: fuel,
+        total_compiler_fuel,
     })
-}
-
-fn compose_policy_chain(
-    pipeline: &SelfHostPipeline,
-    policy_srcs: &[&str],
-    spec_words: &[i64],
-    cfg: &RunConfig,
-    fuel: &mut u64,
-) -> Result<[i64; 8], RuntimeError> {
-    let mut cur_child = [0i64; 16];
-    cur_child.copy_from_slice(&spec_words[..16]);
-
-    let mut acc_mask = i64::from(spec_words[0] != 0);
-    let mut acc_viols = i64::from(spec_words[0] != 0);
-    let mut last_offending_caps = 0i64;
-    let mut last_offending_budget = 0i64;
-
-    for &pol_src in policy_srcs {
-        let pol_run = run_wasm_with_bytes(
-            &pipeline.spec_parser_wasm,
-            "parse_spec_md",
-            pol_src.as_bytes(),
-            &[],
-            OutputKind::I64Buf,
-            cfg,
-        )?;
-        *fuel = fuel.saturating_add(pol_run.fuel_consumed);
-        let pol_words = pol_run.output_i64s.ok_or_else(|| {
-            RuntimeError::Wasmtime("spec_parser.wasm returned no buffer for policy".to_owned())
-        })?;
-        if pol_words.len() < 16 || pol_words[0] != 0 {
-            acc_mask |= 1;
-            acc_viols += 1;
-            continue;
-        }
-        let ceil_run = run_wasm_with_prefix_and_i64_bufs(
-            &pipeline.plate_linker_wasm,
-            "apply_policy_ceiling",
-            &[],
-            &[&pol_words[..16], &cur_child],
-            OutputKind::I64Buf,
-            cfg,
-        )?;
-        *fuel = fuel.saturating_add(ceil_run.fuel_consumed);
-        let res = ceil_run.output_i64s.ok_or_else(|| {
-            RuntimeError::Wasmtime("apply_policy_ceiling returned no buffer".to_owned())
-        })?;
-        if res.len() < 8 {
-            return Err(RuntimeError::Wasmtime(
-                "apply_policy_ceiling returned truncated output".to_owned(),
-            ));
-        }
-        acc_mask |= res[0];
-        acc_viols += res[1];
-        cur_child[4] = res[2];
-        cur_child[5] = res[3];
-        cur_child[6] = res[4];
-        cur_child[7] = res[5];
-        last_offending_caps |= res[6];
-        last_offending_budget |= res[7];
-    }
-
-    Ok([
-        acc_mask,
-        acc_viols,
-        cur_child[4],
-        cur_child[5],
-        cur_child[6],
-        cur_child[7],
-        last_offending_caps,
-        last_offending_budget,
-    ])
-}
-
-fn run_module_frontend(
-    pipeline: &SelfHostPipeline,
-    mod_src: &str,
-    cfg: &RunConfig,
-    fuel: &mut u64,
-) -> Result<(Vec<i64>, [i64; 6]), RuntimeError> {
-    let raw = lex_and_parse_raw(&pipeline.lexer_wasm, &pipeline.parser_wasm, mod_src, cfg)?;
-    *fuel = fuel
-        .saturating_add(raw.lex_fuel)
-        .saturating_add(raw.parse_fuel);
-    let ast_words = raw.ast_words;
-
-    let chk_run = run_wasm_with_bytes_and_i64s(
-        &pipeline.checker_wasm,
-        "check_module",
-        mod_src.as_bytes(),
-        &ast_words,
-        OutputKind::I64Buf,
-        cfg,
-    )?;
-    *fuel = fuel.saturating_add(chk_run.fuel_consumed);
-    let chk_words = chk_run
-        .output_i64s
-        .ok_or_else(|| RuntimeError::Wasmtime("ir_checker.wasm returned no buffer".to_owned()))?;
-    if chk_words.len() < 6 {
-        return Err(RuntimeError::Wasmtime(
-            "ir_checker.wasm returned truncated header".to_owned(),
-        ));
-    }
-    let mut chk_hdr = [0i64; 6];
-    chk_hdr.copy_from_slice(&chk_words[..6]);
-    Ok((ast_words, chk_hdr))
-}
-
-fn run_verify_exports(
-    orchestrator_wasm: &[u8],
-    spec_src: &str,
-    spec_words: &[i64],
-    mod_src: &str,
-    ast_words: &[i64],
-    cfg: &RunConfig,
-    fuel: &mut u64,
-) -> Result<[i64; 6], RuntimeError> {
-    let spec_buf_raw = encode_i64_slice(spec_words);
-    let ast_buf_raw = encode_i64_slice(ast_words);
-    let spec_src_len = u32::try_from(spec_src.len()).unwrap_or(u32::MAX);
-    let spec_words_len = u32::try_from(spec_words.len()).unwrap_or(u32::MAX);
-    let mod_src_len = u32::try_from(mod_src.len()).unwrap_or(u32::MAX);
-    let ast_words_len = u32::try_from(ast_words.len()).unwrap_or(u32::MAX);
-
-    let run = run_wasm_with_raw_bufs(
-        orchestrator_wasm,
-        "verify_exports",
-        &[],
-        &[
-            (spec_src.as_bytes(), spec_src_len),
-            (&spec_buf_raw, spec_words_len),
-            (mod_src.as_bytes(), mod_src_len),
-            (&ast_buf_raw, ast_words_len),
-        ],
-        &[],
-        OutputKind::I64Buf,
-        cfg,
-    )?;
-    *fuel = fuel.saturating_add(run.fuel_consumed);
-    let words = run
-        .output_i64s
-        .ok_or_else(|| RuntimeError::Wasmtime("verify_exports returned no buffer".to_owned()))?;
-    if words.len() < 6 {
-        return Err(RuntimeError::Wasmtime(
-            "verify_exports returned truncated output".to_owned(),
-        ));
-    }
-    let mut out = [0i64; 6];
-    out.copy_from_slice(&words[..6]);
-    Ok(out)
-}
-
-fn run_verdict_and_json(
-    orchestrator_wasm: &[u8],
-    policy_res: &[i64; 8],
-    chk_hdr: &[i64; 6],
-    exp_words: &[i64; 6],
-    metrics: (usize, usize, usize),
-    cfg: &RunConfig,
-    fuel: &mut u64,
-) -> Result<([i64; 8], String), RuntimeError> {
-    let (proved, total, wasm_len) = metrics;
-    let p_i64 = i64::try_from(proved).unwrap_or(i64::MAX);
-    let t_i64 = i64::try_from(total).unwrap_or(i64::MAX);
-    let w_i64 = i64::try_from(wasm_len).unwrap_or(i64::MAX);
-
-    let pol_raw = encode_i64_slice(policy_res);
-    let chk_raw = encode_i64_slice(chk_hdr);
-    let exp_raw = encode_i64_slice(exp_words);
-
-    let v_run = run_wasm_with_raw_bufs(
-        orchestrator_wasm,
-        "evaluate_pipeline_verdict",
-        &[],
-        &[(&pol_raw, 8), (&chk_raw, 6), (&exp_raw, 6)],
-        &[p_i64, t_i64, w_i64, 0, 0],
-        OutputKind::I64Buf,
-        cfg,
-    )?;
-    *fuel = fuel.saturating_add(v_run.fuel_consumed);
-    let v_words = v_run.output_i64s.ok_or_else(|| {
-        RuntimeError::Wasmtime("evaluate_pipeline_verdict returned no buffer".to_owned())
-    })?;
-    if v_words.len() < 8 {
-        return Err(RuntimeError::Wasmtime(
-            "evaluate_pipeline_verdict returned truncated output".to_owned(),
-        ));
-    }
-    let mut verdict = [0i64; 8];
-    verdict.copy_from_slice(&v_words[..8]);
-
-    let j_run = run_wasm_with_i64s(
-        orchestrator_wasm,
-        "format_verdict_json",
-        &verdict,
-        &[p_i64, t_i64, w_i64],
-        OutputKind::Bytes,
-        cfg,
-    )?;
-    *fuel = fuel.saturating_add(j_run.fuel_consumed);
-    let j_bytes = j_run.output_bytes.ok_or_else(|| {
-        RuntimeError::Wasmtime("format_verdict_json returned no bytes".to_owned())
-    })?;
-    let json = String::from_utf8(j_bytes)
-        .map_err(|e| RuntimeError::Wasmtime(format!("format_verdict_json invalid UTF-8: {e}")))?;
-
-    Ok((verdict, json))
 }
