@@ -1,0 +1,856 @@
+; Standard library (`std/json/parser`): Z3-verified RFC 8259 JSON validator,
+; zero-allocation span navigator, typed scalar extractors, and UTF-8 string unescaper.
+(module std/json/parser
+  (const JSON_INVALID i64 0)
+  (const JSON_NULL i64 1)
+  (const JSON_BOOL i64 2)
+  (const JSON_NUMBER i64 3)
+  (const JSON_STRING i64 4)
+  (const JSON_ARRAY i64 5)
+  (const JSON_OBJECT i64 6)
+  (const MAX_DEPTH i64 64)
+
+  (const ST_VALUE i64 0)
+  (const ST_AFTER_VALUE i64 1)
+  (const ST_OBJ_KEY i64 2)
+
+  (const I64_MAX_DIV10 i64 922337203685477580)
+  (const I64_MIN_DIV10 i64 -922337203685477580)
+
+  ; Returns `true` iff `b` is RFC 8259 JSON whitespace (` `, `\t`, `\n`, `\r`).
+  (fn is_ws
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (eq b 32) (or (eq b 9) (or (eq b 10) (eq b 13)))))))
+
+  ; Returns the nibble value `0..=15` for ASCII hex digit `b`, or `-1` otherwise.
+  (fn hex_nibble
+    (params (val b i64))
+    (eff)
+    (ens (and (ge result -1) (le result 15)))
+    (ret i64)
+    (body
+      (if (and (ge b 48) (le b 57)) (then (ret (sub b 48))))
+      (if (and (ge b 65) (le b 70)) (then (ret (add (sub b 65) 10))))
+      (if (and (ge b 97) (le b 102)) (then (ret (add (sub b 97) 10))))
+      (ret -1)))
+
+  ; Advances past ASCII whitespace within `src[pos..end)`.
+  (fn skip_ws_bound
+    (params (ref src bytes) (val pos i64) (val end i64))
+    (eff)
+    (req (and (ge pos 0) (le pos end) (le end (len src))))
+    (ens (and (ge result pos) (le result end)))
+    (ret i64)
+    (body
+      (let_mut i pos)
+      (while
+        (inv (and (ge i pos) (le i end)))
+        (decreases (sub end i))
+        (lt i end)
+        (if (call is_ws (load_u8 src i))
+          (then (set i (add i 1)))
+          (else (break))))
+      (ret i)))
+
+  ; Trims trailing ASCII whitespace within `src[start..end)`.
+  (fn trim_end_ws
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (and (ge result start) (le result end)))
+    (ret i64)
+    (body
+      (let_mut i end)
+      (while
+        (inv (and (ge i start) (le i end)))
+        (decreases (sub i start))
+        (gt i start)
+        (if (call is_ws (load_u8 src (sub i 1)))
+          (then (set i (sub i 1)))
+          (else (break))))
+      (ret i)))
+
+  ; Parses 4 hex digits at `src[pos..pos+4)` within `end`, returning `0..=65535` or `-1`.
+  (fn parse_hex4
+    (params (ref src bytes) (val pos i64) (val end i64))
+    (eff)
+    (req (and (ge pos 0) (le pos end) (le end (len src))))
+    (ens (and (ge result -1) (le result 65535)))
+    (ret i64)
+    (body
+      (if (lt (sub end pos) 4) (then (ret -1)))
+      (let d0 (call hex_nibble (load_u8 src pos)))
+      (let d1 (call hex_nibble (load_u8 src (add pos 1))))
+      (let d2 (call hex_nibble (load_u8 src (add pos 2))))
+      (let d3 (call hex_nibble (load_u8 src (add pos 3))))
+      (if (or (lt d0 0) (or (lt d1 0) (or (lt d2 0) (lt d3 0))))
+        (then (ret -1)))
+      (ret (add (mul d0 4096) (add (mul d1 256) (add (mul d2 16) d3))))))
+
+  ; Checks whether `src[pos..pos+4)` equals the four given bytes.
+  (fn match_lit4
+    (params (ref src bytes) (val pos i64) (val end i64) (val b0 i64) (val b1 i64) (val b2 i64) (val b3 i64))
+    (eff)
+    (req (and (ge pos 0) (le pos end) (le end (len src))))
+    (ens (implies result (ge (sub end pos) 4)))
+    (ret bool)
+    (body
+      (if (lt (sub end pos) 4) (then (ret false)))
+      (ret (and (eq (load_u8 src pos) b0)
+                (and (eq (load_u8 src (add pos 1)) b1)
+                     (and (eq (load_u8 src (add pos 2)) b2)
+                          (eq (load_u8 src (add pos 3)) b3)))))))
+
+  ; Checks whether `src[pos..pos+5)` equals `false`.
+  (fn match_false
+    (params (ref src bytes) (val pos i64) (val end i64))
+    (eff)
+    (req (and (ge pos 0) (le pos end) (le end (len src))))
+    (ens (implies result (ge (sub end pos) 5)))
+    (ret bool)
+    (body
+      (if (lt (sub end pos) 5) (then (ret false)))
+      (ret (and (eq (load_u8 src pos) 102)
+                (and (eq (load_u8 src (add pos 1)) 97)
+                     (and (eq (load_u8 src (add pos 2)) 108)
+                          (and (eq (load_u8 src (add pos 3)) 115)
+                               (eq (load_u8 src (add pos 4)) 101))))))))
+
+  ; Returns `true` iff `b` is an ASCII decimal digit `'0'..'9'`.
+  (fn is_digit
+    (params (val b i64))
+    (eff)
+    (ens (eq result (and (ge b 48) (le b 57))))
+    (ret bool)
+    (body
+      (ret (and (ge b 48) (le b 57)))))
+
+  ; Scans an RFC 8259 string literal at `src[pos..end)`, returning exclusive end index or `-1`.
+  (fn skip_string
+    (params (ref src bytes) (val pos i64) (val end i64))
+    (eff)
+    (req (and (ge pos 0) (le pos end) (le end (len src))))
+    (ens (or (eq result -1) (and (gt result pos) (le result end))))
+    (ret i64)
+    (body
+      (if (or (ge pos end) (ne (load_u8 src pos) 34)) (then (ret -1)))
+      (let_mut i (add pos 1))
+      (while
+        (inv (and (gt i pos) (le i end)))
+        (decreases (sub end i))
+        (lt i end)
+        (let c (load_u8 src i))
+        (if (eq c 34)
+          (then (ret (add i 1)))
+          (elif (lt c 32)
+            (ret -1))
+          (elif (eq c 92)
+            (if (lt (sub end i) 2) (then (ret -1)))
+            (let esc (load_u8 src (add i 1)))
+            (if (or (eq esc 34)
+                    (or (eq esc 92)
+                        (or (eq esc 47)
+                            (or (eq esc 98)
+                                (or (eq esc 102)
+                                    (or (eq esc 110)
+                                        (or (eq esc 114) (eq esc 116))))))))
+              (then (set i (add i 2)))
+              (elif (eq esc 117)
+                (if (lt (sub end i) 6) (then (ret -1)))
+                (let cp (call parse_hex4 src (add i 2) end))
+                (if (lt cp 0) (then (ret -1)))
+                (set i (add i 6)))
+              (else (ret -1))))
+          (else
+            (set i (add i 1)))))
+      (ret -1)))
+
+  ; Scans a strict RFC 8259 JSON number at `src[pos..end)`, returning exclusive end index or `-1`.
+  (fn skip_number
+    (params (ref src bytes) (val pos i64) (val end i64))
+    (eff)
+    (req (and (ge pos 0) (le pos end) (le end (len src))))
+    (ens (or (eq result -1) (and (gt result pos) (le result end))))
+    (ret i64)
+    (body
+      (if (ge pos end) (then (ret -1)))
+      (let_mut i pos)
+      (if (eq (load_u8 src i) 45)
+        (then (set i (add i 1))))
+      (if (ge i end) (then (ret -1)))
+      (let first (load_u8 src i))
+      (if (eq first 48)
+        (then
+          (set i (add i 1))
+          (if (and (lt i end) (call is_digit (load_u8 src i)))
+            (then (ret -1))))
+        (elif (and (ge first 49) (le first 57))
+          (set i (add i 1))
+          (while
+            (inv (and (gt i pos) (le i end)))
+            (decreases (sub end i))
+            (lt i end)
+            (if (call is_digit (load_u8 src i))
+              (then (set i (add i 1)))
+              (else (break)))))
+        (else (ret -1)))
+      ; Optional fractional part `.digits`
+      (if (and (lt i end) (eq (load_u8 src i) 46))
+        (then
+          (set i (add i 1))
+          (if (or (ge i end) (not (call is_digit (load_u8 src i))))
+            (then (ret -1)))
+          (set i (add i 1))
+          (while
+            (inv (and (gt i pos) (le i end)))
+            (decreases (sub end i))
+            (lt i end)
+            (if (call is_digit (load_u8 src i))
+              (then (set i (add i 1)))
+              (else (break))))))
+      ; Optional exponent `(e|E)[+|-]digits`
+      (if (and (lt i end) (or (eq (load_u8 src i) 101) (eq (load_u8 src i) 69)))
+        (then
+          (set i (add i 1))
+          (if (and (lt i end) (or (eq (load_u8 src i) 43) (eq (load_u8 src i) 45)))
+            (then (set i (add i 1))))
+          (if (or (ge i end) (not (call is_digit (load_u8 src i))))
+            (then (ret -1)))
+          (set i (add i 1))
+          (while
+            (inv (and (gt i pos) (le i end)))
+            (decreases (sub end i))
+            (lt i end)
+            (if (call is_digit (load_u8 src i))
+              (then (set i (add i 1)))
+              (else (break))))))
+      (ret i)))
+
+  ; Scans a single RFC 8259 JSON value starting at `src[start..end)` (ignoring leading whitespace)
+  ; and returns its exclusive end index, or `-1` if malformed or deeper than `MAX_DEPTH`.
+  (fn skip_value
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (or (eq result -1) (and (gt result start) (le result end))))
+    (ret i64)
+    (body
+      (let_mut i (call skip_ws_bound src start end))
+      (if (ge i end) (then (ret -1)))
+      (let_mut stack_bits 0)
+      (let_mut depth 0)
+      (let_mut state ST_VALUE)
+      (while
+        (inv (and (ge i start) (le i end) (ge depth 0) (le depth MAX_DEPTH)
+                  (ge state 0) (le state 2)
+                  (implies (gt depth 0) (gt i start))
+                  (implies (eq state ST_AFTER_VALUE) (gt depth 0))))
+        (decreases (sub end i))
+        (lt i end)
+        (let p (call skip_ws_bound src i end))
+        (if (ge p end) (then (ret -1)))
+        (if (eq state ST_VALUE)
+          (then
+            (let c (load_u8 src p))
+            (if (eq c 123)
+              (then
+                (if (ge depth MAX_DEPTH) (then (ret -1)))
+                (let j (call skip_ws_bound src (add p 1) end))
+                (if (and (lt j end) (eq (load_u8 src j) 125))
+                  (then
+                    (let done_pos (add j 1))
+                    (if (eq depth 0) (then (ret done_pos)))
+                    (set i done_pos)
+                    (set state ST_AFTER_VALUE))
+                  (else
+                    (set stack_bits (bor stack_bits (shl 1 depth)))
+                    (set depth (add depth 1))
+                    (set i j)
+                    (set state ST_OBJ_KEY))))
+              (elif (eq c 91)
+                (if (ge depth MAX_DEPTH) (then (ret -1)))
+                (let j (call skip_ws_bound src (add p 1) end))
+                (if (and (lt j end) (eq (load_u8 src j) 93))
+                  (then
+                    (let done_pos (add j 1))
+                    (if (eq depth 0) (then (ret done_pos)))
+                    (set i done_pos)
+                    (set state ST_AFTER_VALUE))
+                  (else
+                    (set stack_bits (band stack_bits (bxor -1 (shl 1 depth))))
+                    (set depth (add depth 1))
+                    (set i j)
+                    (set state ST_VALUE))))
+              (elif (eq c 34)
+                (let ns (call skip_string src p end))
+                (if (lt ns 0) (then (ret -1)))
+                (if (eq depth 0) (then (ret ns)))
+                (set i ns)
+                (set state ST_AFTER_VALUE))
+              (elif (eq c 116)
+                (if (not (call match_lit4 src p end 116 114 117 101)) (then (ret -1)))
+                (let nt (add p 4))
+                (if (eq depth 0) (then (ret nt)))
+                (set i nt)
+                (set state ST_AFTER_VALUE))
+              (elif (eq c 110)
+                (if (not (call match_lit4 src p end 110 117 108 108)) (then (ret -1)))
+                (let nn (add p 4))
+                (if (eq depth 0) (then (ret nn)))
+                (set i nn)
+                (set state ST_AFTER_VALUE))
+              (elif (eq c 102)
+                (if (not (call match_false src p end)) (then (ret -1)))
+                (let nf (add p 5))
+                (if (eq depth 0) (then (ret nf)))
+                (set i nf)
+                (set state ST_AFTER_VALUE))
+              (elif (or (eq c 45) (call is_digit c))
+                (let num_end (call skip_number src p end))
+                (if (lt num_end 0) (then (ret -1)))
+                (if (eq depth 0) (then (ret num_end)))
+                (set i num_end)
+                (set state ST_AFTER_VALUE))
+              (else (ret -1))))
+          (elif (eq state ST_OBJ_KEY)
+            (let ke (call skip_string src p end))
+            (if (lt ke 0) (then (ret -1)))
+            (let cpos (call skip_ws_bound src ke end))
+            (if (or (ge cpos end) (ne (load_u8 src cpos) 58)) (then (ret -1)))
+            (set i (add cpos 1))
+            (set state ST_VALUE))
+          (else
+            (let is_obj (band (shr_u stack_bits (sub depth 1)) 1))
+            (let c (load_u8 src p))
+            (if (eq c 44)
+              (then
+                (set i (add p 1))
+                (set state (select (eq is_obj 1) ST_OBJ_KEY ST_VALUE)))
+              (elif (or (and (eq is_obj 1) (eq c 125))
+                        (and (eq is_obj 0) (eq c 93)))
+                (let next_pos (add p 1))
+                (set depth (sub depth 1))
+                (if (eq depth 0) (then (ret next_pos)))
+                (set i next_pos)
+                (set state ST_AFTER_VALUE))
+              (else (ret -1))))))
+      (ret -1)))
+
+  ; Returns `true` iff `src` is a complete RFC 8259 JSON document with depth `<= 64`.
+  (fn validate
+    (params (ref src bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len src))
+      (let ve (call skip_value src 0 n))
+      (if (lt ve 0) (then (ret false)))
+      (let tail (call skip_ws_bound src ve n))
+      (ret (eq tail n))))
+
+  ; Classifies the trimmed JSON value at `src[start..end)` as `JSON_*` (`0..=6`).
+  (fn value_kind
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (and (ge result 0) (le result 6)))
+    (ret i64)
+    (body
+      (let p (call skip_ws_bound src start end))
+      (if (ge p end) (then (ret JSON_INVALID)))
+      (let ve (call skip_value src p end))
+      (if (lt ve 0) (then (ret JSON_INVALID)))
+      (let tail (call skip_ws_bound src ve end))
+      (if (ne tail end) (then (ret JSON_INVALID)))
+      (let c (load_u8 src p))
+      (if (eq c 110) (then (ret JSON_NULL)))
+      (if (or (eq c 116) (eq c 102)) (then (ret JSON_BOOL)))
+      (if (eq c 34) (then (ret JSON_STRING)))
+      (if (eq c 91) (then (ret JSON_ARRAY)))
+      (if (eq c 123) (then (ret JSON_OBJECT)))
+      (ret JSON_NUMBER)))
+
+  ; Matches a single UTF-8 encoded Unicode code point `cp` against `key[k..]`, returning new `k` or `-1`.
+  (fn match_cp_utf8
+    (params (ref key bytes) (val k i64) (val cp i64))
+    (eff)
+    (req (and (ge k 0) (le k (len key)) (ge cp 0) (le cp 1114111)))
+    (ens (and (ge result -1) (le result (len key))))
+    (ret i64)
+    (body
+      (let klen (len key))
+      (if (le cp 127)
+        (then
+          (if (or (ge k klen) (ne (load_u8 key k) cp)) (then (ret -1)))
+          (ret (add k 1)))
+        (elif (le cp 2047)
+          (if (lt (sub klen k) 2) (then (ret -1)))
+          (let b0 (bor 192 (shr_u cp 6)))
+          (let b1 (bor 128 (band cp 63)))
+          (if (or (ne (load_u8 key k) b0) (ne (load_u8 key (add k 1)) b1)) (then (ret -1)))
+          (ret (add k 2)))
+        (elif (le cp 65535)
+          (if (lt (sub klen k) 3) (then (ret -1)))
+          (let b0 (bor 224 (shr_u cp 12)))
+          (let b1 (bor 128 (band (shr_u cp 6) 63)))
+          (let b2 (bor 128 (band cp 63)))
+          (if (or (ne (load_u8 key k) b0)
+                  (or (ne (load_u8 key (add k 1)) b1)
+                      (ne (load_u8 key (add k 2)) b2)))
+            (then (ret -1)))
+          (ret (add k 3)))
+        (else
+          (if (lt (sub klen k) 4) (then (ret -1)))
+          (let b0 (bor 240 (shr_u cp 18)))
+          (let b1 (bor 128 (band (shr_u cp 12) 63)))
+          (let b2 (bor 128 (band (shr_u cp 6) 63)))
+          (let b3 (bor 128 (band cp 63)))
+          (if (or (ne (load_u8 key k) b0)
+                  (or (ne (load_u8 key (add k 1)) b1)
+                      (or (ne (load_u8 key (add k 2)) b2)
+                          (ne (load_u8 key (add k 3)) b3))))
+            (then (ret -1)))
+          (ret (add k 4))))))
+
+  ; Pure zero-allocation comparison between a validated JSON string literal `src[str_start..str_end)`
+  ; and raw UTF-8 `key`.
+  (fn json_str_equals
+    (params (ref src bytes) (val str_start i64) (val str_end i64) (ref key bytes))
+    (eff)
+    (req (and (ge str_start 0) (le str_start str_end) (le str_end (len src))))
+    (ret bool)
+    (body
+      (if (lt (sub str_end str_start) 2) (then (ret false)))
+      (let inner_end (sub str_end 1))
+      (let klen (len key))
+      (let_mut i (add str_start 1))
+      (let_mut k 0)
+      (while
+        (inv (and (ge i (add str_start 1)) (le i inner_end) (ge k 0) (le k klen)))
+        (decreases (sub inner_end i))
+        (lt i inner_end)
+        (let c (load_u8 src i))
+        (if (ne c 92)
+          (then
+            (if (or (ge k klen) (ne (load_u8 key k) c)) (then (ret false)))
+            (set i (add i 1))
+            (set k (add k 1)))
+          (else
+            (if (lt (sub inner_end i) 2) (then (ret false)))
+            (let esc (load_u8 src (add i 1)))
+            (if (eq esc 117)
+              (then
+                (if (lt (sub inner_end i) 6) (then (ret false)))
+                (let cp (call parse_hex4 src (add i 2) inner_end))
+                (if (lt cp 0) (then (ret false)))
+                (if (and (ge cp 55296) (le cp 56319))
+                  (then
+                    (if (lt (sub inner_end i) 12) (then (ret false)))
+                    (if (or (ne (load_u8 src (add i 6)) 92) (ne (load_u8 src (add i 7)) 117))
+                      (then (ret false)))
+                    (let lo (call parse_hex4 src (add i 8) inner_end))
+                    (if (or (lt lo 56320) (gt lo 57343)) (then (ret false)))
+                    (let full (add 65536 (add (mul (sub cp 55296) 1024) (sub lo 56320))))
+                    (let nk (call match_cp_utf8 key k full))
+                    (if (lt nk 0) (then (ret false)))
+                    (set k nk)
+                    (set i (add i 12)))
+                  (elif (and (ge cp 56320) (le cp 57343))
+                    (ret false))
+                  (else
+                    (let nk (call match_cp_utf8 key k cp))
+                    (if (lt nk 0) (then (ret false)))
+                    (set k nk)
+                    (set i (add i 6)))))
+              (else
+                (let_mut dec esc)
+                (if (eq esc 98) (then (set dec 8))
+                  (elif (eq esc 102) (set dec 12))
+                  (elif (eq esc 110) (set dec 10))
+                  (elif (eq esc 114) (set dec 13))
+                  (elif (eq esc 116) (set dec 9)))
+                (if (or (ge k klen) (ne (load_u8 key k) dec)) (then (ret false)))
+                (set i (add i 2))
+                (set k (add k 1)))))))
+      (ret (eq k klen))))
+
+  ; Pure helper: validates JSON object `src[start..end)` and returns the trimmed `val_start` of
+  ; top-level member `key`, `-1` if valid object without `key`, or `-2` if malformed / not an object.
+  (fn object_find_start
+    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (and (ge result -2) (le result end)))
+    (ret i64)
+    (body
+      (let p0 (call skip_ws_bound src start end))
+      (if (or (ge p0 end) (ne (load_u8 src p0) 123)) (then (ret -2)))
+      (let_mut i (call skip_ws_bound src (add p0 1) end))
+      (if (ge i end) (then (ret -2)))
+      (if (eq (load_u8 src i) 125)
+        (then
+          (let tail (call skip_ws_bound src (add i 1) end))
+          (if (ne tail end) (then (ret -2)))
+          (ret -1)))
+      (let_mut found -1)
+      (while
+        (inv (and (ge i start) (le i end) (ge found -1) (le found end)))
+        (decreases (sub end i))
+        (lt i end)
+        (let ks (call skip_ws_bound src i end))
+        (if (ge ks end) (then (ret -2)))
+        (let ke (call skip_string src ks end))
+        (if (lt ke 0) (then (ret -2)))
+        (let cpos (call skip_ws_bound src ke end))
+        (if (or (ge cpos end) (ne (load_u8 src cpos) 58)) (then (ret -2)))
+        (let vs (call skip_ws_bound src (add cpos 1) end))
+        (let ve (call skip_value src vs end))
+        (if (lt ve 0) (then (ret -2)))
+        (if (call json_str_equals src ks ke key)
+          (then (set found vs)))
+        (let sep (call skip_ws_bound src ve end))
+        (if (ge sep end) (then (ret -2)))
+        (let sc (load_u8 src sep))
+        (if (eq sc 44)
+          (then (set i (add sep 1)))
+          (elif (eq sc 125)
+            (let tail (call skip_ws_bound src (add sep 1) end))
+            (if (ne tail end) (then (ret -2)))
+            (ret found))
+          (else (ret -2))))
+      (ret -2)))
+
+  ; Scans JSON object `src[start..end)` for top-level member `key`, writing `[val_start, val_end]`
+  ; into `out_span[0..2]` and returning `1` if found, `0` if absent, or `-1` if invalid/not object.
+  (fn object_find_span
+    (params (ref src bytes) (val start i64) (val end i64) (ref key bytes) (mut out_span buf))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src)) (ge (len out_span) 2)))
+    (ens (and (ge result -1) (le result 1)))
+    (ret i64)
+    (body
+      (let vs (call object_find_start src start end key))
+      (if (eq vs -2) (then (ret -1)))
+      (if (lt vs 0) (then (ret 0)))
+      (let ve (call skip_value src vs end))
+      (if (lt ve 0) (then (ret -1)))
+      (store out_span 0 vs)
+      (store out_span 1 ve)
+      (ret 1)))
+
+  ; Returns the number of elements in JSON array `src[start..end)`, or `-1` if malformed or not an array.
+  (fn array_len
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let p0 (call skip_ws_bound src start end))
+      (if (or (ge p0 end) (ne (load_u8 src p0) 91)) (then (ret -1)))
+      (let_mut i (call skip_ws_bound src (add p0 1) end))
+      (if (ge i end) (then (ret -1)))
+      (if (eq (load_u8 src i) 93)
+        (then
+          (let tail (call skip_ws_bound src (add i 1) end))
+          (if (ne tail end) (then (ret -1)))
+          (ret 0)))
+      (let_mut count 0)
+      (while
+        (inv (and (ge i start) (le i end) (ge count 0) (le count (sub i start))))
+        (decreases (sub end i))
+        (lt i end)
+        (let es (call skip_ws_bound src i end))
+        (let ee (call skip_value src es end))
+        (if (lt ee 0) (then (ret -1)))
+        (set count (add count 1))
+        (let sep (call skip_ws_bound src ee end))
+        (if (ge sep end) (then (ret -1)))
+        (let sc (load_u8 src sep))
+        (if (eq sc 44)
+          (then (set i (add sep 1)))
+          (elif (eq sc 93)
+            (let tail (call skip_ws_bound src (add sep 1) end))
+            (if (ne tail end) (then (ret -1)))
+            (ret count))
+          (else (ret -1))))
+      (ret -1)))
+
+  ; Locates element `index` of JSON array `src[start..end)`, writing `[elem_start, elem_end]`
+  ; into `out_span[0..2]` and returning `1` if found, `0` if out of range, or `-1` if malformed/not array.
+  (fn array_get_span
+    (params (ref src bytes) (val start i64) (val end i64) (val index i64) (mut out_span buf))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src)) (ge (len out_span) 2)))
+    (ens (and (ge result -1) (le result 1)))
+    (ret i64)
+    (body
+      (let p0 (call skip_ws_bound src start end))
+      (if (or (ge p0 end) (ne (load_u8 src p0) 91)) (then (ret -1)))
+      (let_mut i (call skip_ws_bound src (add p0 1) end))
+      (if (ge i end) (then (ret -1)))
+      (if (eq (load_u8 src i) 93)
+        (then
+          (let tail (call skip_ws_bound src (add i 1) end))
+          (if (ne tail end) (then (ret -1)))
+          (ret 0)))
+      (let_mut idx 0)
+      (let_mut found_s -1)
+      (let_mut found_e -1)
+      (while
+        (inv (and (ge i start) (le i end) (ge idx 0) (le idx (sub i start))))
+        (decreases (sub end i))
+        (lt i end)
+        (let es (call skip_ws_bound src i end))
+        (let ee (call skip_value src es end))
+        (if (lt ee 0) (then (ret -1)))
+        (if (eq idx index)
+          (then
+            (set found_s es)
+            (set found_e ee)))
+        (set idx (add idx 1))
+        (let sep (call skip_ws_bound src ee end))
+        (if (ge sep end) (then (ret -1)))
+        (let sc (load_u8 src sep))
+        (if (eq sc 44)
+          (then (set i (add sep 1)))
+          (elif (eq sc 93)
+            (let tail (call skip_ws_bound src (add sep 1) end))
+            (if (ne tail end) (then (ret -1)))
+            (if (ge found_s 0)
+              (then
+                (store out_span 0 found_s)
+                (store out_span 1 found_e)
+                (ret 1)))
+            (ret 0))
+          (else (ret -1))))
+      (ret -1)))
+
+  ; Parses a JSON boolean at `src[start..end)`, returning `1` for `true`, `0` for `false`, or `-1`.
+  (fn parse_bool_span
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (and (ge result -1) (le result 1)))
+    (ret i64)
+    (body
+      (let p (call skip_ws_bound src start end))
+      (let te (call trim_end_ws src p end))
+      (let slen (sub te p))
+      (if (and (eq slen 4) (call match_lit4 src p te 116 114 117 101))
+        (then (ret 1)))
+      (if (and (eq slen 5) (call match_false src p te))
+        (then (ret 0)))
+      (ret -1)))
+
+  ; Parses a strict RFC 8259 signed 64-bit integer at `src[start..end)`, returning `fallback` on failure.
+  (fn parse_i64_span
+    (params (ref src bytes) (val start i64) (val end i64) (val fallback i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ret i64)
+    (body
+      (let p (call skip_ws_bound src start end))
+      (let te (call trim_end_ws src p end))
+      (if (ge p te) (then (ret fallback)))
+      (let_mut i p)
+      (let_mut neg false)
+      (if (eq (load_u8 src i) 45)
+        (then
+          (set neg true)
+          (set i (add i 1))))
+      (if (ge i te) (then (ret fallback)))
+      (let first (load_u8 src i))
+      (if (not (call is_digit first)) (then (ret fallback)))
+      (if (and (eq first 48) (lt (add i 1) te)) (then (ret fallback)))
+      (let_mut acc 0)
+      (while
+        (inv (and (ge i p) (le i te) (implies neg (le acc 0)) (implies (not neg) (ge acc 0))))
+        (decreases (sub te i))
+        (lt i te)
+        (let b (load_u8 src i))
+        (if (not (call is_digit b)) (then (ret fallback)))
+        (let d (sub b 48))
+        (if neg
+          (then
+            (if (or (lt acc I64_MIN_DIV10)
+                    (and (eq acc I64_MIN_DIV10) (gt d 8)))
+              (then (ret fallback)))
+            (set acc (sub (mul acc 10) d)))
+          (else
+            (if (or (gt acc I64_MAX_DIV10)
+                    (and (eq acc I64_MAX_DIV10) (gt d 7)))
+              (then (ret fallback)))
+            (set acc (add (mul acc 10) d))))
+        (set i (add i 1)))
+      (ret acc)))
+
+  ; Returns `true` iff the trimmed slice `src[start..end)` is the literal `null`.
+  (fn is_null_span
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ret bool)
+    (body
+      (let p (call skip_ws_bound src start end))
+      (let te (call trim_end_ws src p end))
+      (if (ne (sub te p) 4) (then (ret false)))
+      (ret (call match_lit4 src p te 110 117 108 108))))
+
+  ; Writes UTF-8 encoding of Unicode scalar `cp` into `out[pos..]` (caller guarantees 4 bytes available).
+  (fn write_cp_utf8
+    (params (mut out bytes) (val pos i64) (val cp i64))
+    (eff)
+    (req (and (ge pos 0) (le pos (len out)) (ge (sub (len out) pos) 4) (ge cp 0) (le cp 1114111)))
+    (ens (and (ge result (add pos 1)) (le result (add pos 4)) (le result (len out))))
+    (ret i64)
+    (body
+      (if (le cp 127)
+        (then
+          (store_u8 out pos cp)
+          (ret (add pos 1)))
+        (elif (le cp 2047)
+          (store_u8 out pos (bor 192 (shr_u cp 6)))
+          (store_u8 out (add pos 1) (bor 128 (band cp 63)))
+          (ret (add pos 2)))
+        (elif (le cp 65535)
+          (store_u8 out pos (bor 224 (shr_u cp 12)))
+          (store_u8 out (add pos 1) (bor 128 (band (shr_u cp 6) 63)))
+          (store_u8 out (add pos 2) (bor 128 (band cp 63)))
+          (ret (add pos 3)))
+        (else
+          (store_u8 out pos (bor 240 (shr_u cp 18)))
+          (store_u8 out (add pos 1) (bor 128 (band (shr_u cp 12) 63)))
+          (store_u8 out (add pos 2) (bor 128 (band (shr_u cp 6) 63)))
+          (store_u8 out (add pos 3) (bor 128 (band cp 63)))
+          (ret (add pos 4))))))
+
+  ; Unescapes a JSON string literal `src[start..end)` (including `\uXXXX` and UTF-16 surrogate pairs).
+  ; Returns empty bytes if invalid.
+  (fn unescape_string
+    (params (ref src bytes) (val start i64) (val end i64))
+    (eff alloc)
+    (req (and (ge start 0) (le start end) (le end (len src))))
+    (ens (le (len result) (sub end start)))
+    (ret bytes)
+    (body
+      (let p (call skip_ws_bound src start end))
+      (let te (call trim_end_ws src p end))
+      (let se (call skip_string src p te))
+      (if (ne se te) (then (ret (alloc_bytes 0))))
+      (if (lt (sub te p) 2) (then (ret (alloc_bytes 0))))
+      (let inner_start (add p 1))
+      (let inner_end (sub te 1))
+      (let cap (sub inner_end inner_start))
+      (if (eq cap 0) (then (ret (alloc_bytes 0))))
+      (let scratch (alloc_bytes cap))
+      (let_mut i inner_start)
+      (let_mut o 0)
+      (while
+        (inv (and (ge i inner_start) (le i inner_end) (ge o 0) (le o (sub i inner_start))))
+        (decreases (sub inner_end i))
+        (lt i inner_end)
+        (let c (load_u8 src i))
+        (if (ne c 92)
+          (then
+            (store_u8 scratch o c)
+            (set o (add o 1))
+            (set i (add i 1)))
+          (else
+            (if (lt (sub inner_end i) 2) (then (ret (alloc_bytes 0))))
+            (let esc (load_u8 src (add i 1)))
+            (if (eq esc 117)
+              (then
+                (if (lt (sub inner_end i) 6) (then (ret (alloc_bytes 0))))
+                (let cp (call parse_hex4 src (add i 2) inner_end))
+                (if (lt cp 0) (then (ret (alloc_bytes 0))))
+                (if (and (ge cp 55296) (le cp 56319))
+                  (then
+                    (if (lt (sub inner_end i) 12) (then (ret (alloc_bytes 0))))
+                    (if (or (ne (load_u8 src (add i 6)) 92) (ne (load_u8 src (add i 7)) 117))
+                      (then (ret (alloc_bytes 0))))
+                    (let lo (call parse_hex4 src (add i 8) inner_end))
+                    (if (or (lt lo 56320) (gt lo 57343)) (then (ret (alloc_bytes 0))))
+                    (let full (add 65536 (add (mul (sub cp 55296) 1024) (sub lo 56320))))
+                    (set o (call write_cp_utf8 scratch o full))
+                    (set i (add i 12)))
+                  (elif (and (ge cp 56320) (le cp 57343))
+                    (ret (alloc_bytes 0)))
+                  (else
+                    (set o (call write_cp_utf8 scratch o cp))
+                    (set i (add i 6)))))
+              (else
+                (let_mut dec esc)
+                (if (eq esc 98) (then (set dec 8))
+                  (elif (eq esc 102) (set dec 12))
+                  (elif (eq esc 110) (set dec 10))
+                  (elif (eq esc 114) (set dec 13))
+                  (elif (eq esc 116) (set dec 9)))
+                (store_u8 scratch o dec)
+                (set o (add o 1))
+                (set i (add i 2)))))))
+      (let out (alloc_bytes o))
+      (copy_bytes out 0 scratch 0 o)
+      (ret out)))
+
+  ; Returns `true` iff `json` is a valid JSON object containing top-level member `key`.
+  (fn has_key
+    (params (ref json bytes) (ref key bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (ge (call object_find_start json 0 (len json) key) 0))))
+
+  ; Looks up top-level integer member `key` in JSON object `json`, returning `fallback` on failure.
+  (fn get_i64_or
+    (params (ref json bytes) (ref key bytes) (val fallback i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len json))
+      (let vs (call object_find_start json 0 n key))
+      (if (lt vs 0) (then (ret fallback)))
+      (let ve (call skip_value json vs n))
+      (if (lt ve 0) (then (ret fallback)))
+      (ret (call parse_i64_span json vs ve fallback))))
+
+  ; Looks up top-level boolean member `key` in JSON object `json`, returning `fallback` on failure.
+  (fn get_bool_or
+    (params (ref json bytes) (ref key bytes) (val fallback bool))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len json))
+      (let vs (call object_find_start json 0 n key))
+      (if (lt vs 0) (then (ret fallback)))
+      (let ve (call skip_value json vs n))
+      (if (lt ve 0) (then (ret fallback)))
+      (let b (call parse_bool_span json vs ve))
+      (if (eq b 1) (then (ret true)))
+      (if (eq b 0) (then (ret false)))
+      (ret fallback)))
+
+  ; Looks up top-level string member `key` in JSON object `json` and returns its unescaped UTF-8
+  ; value, or `fallback` if absent or not a valid string.
+  (fn get_string_or
+    (params (ref json bytes) (ref key bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len json))
+      (let vs (call object_find_start json 0 n key))
+      (if (lt vs 0)
+        (then
+          (let fb (alloc_bytes (len fallback)))
+          (copy_bytes fb 0 fallback 0 (len fallback))
+          (ret fb)))
+      (let ve (call skip_value json vs n))
+      (if (or (lt ve 0) (ge vs n) (ne (load_u8 json vs) 34))
+        (then
+          (let fb (alloc_bytes (len fallback)))
+          (copy_bytes fb 0 fallback 0 (len fallback))
+          (ret fb)))
+      (ret (call unescape_string json vs ve)))))

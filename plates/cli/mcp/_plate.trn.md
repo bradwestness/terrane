@@ -7,6 +7,6 @@ response engine for `terrane mcp`.
 - Only: `alloc`
 
 ## Limits
-- Wasm size: <= 16 KB
+- Wasm size: <= 24 KB
 - Memory: <= 512 KB
 - Fuel: <= 200,000

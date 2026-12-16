@@ -1,0 +1,475 @@
+; Standard library (`std/json/builder`): Z3-verified, comma-aware RFC 8259 JSON serializer.
+(module std/json/builder
+  (struct JsonBuilder
+    (field data bytes)
+    (field count i64)
+    (field need_comma i64)
+    (field depth i64))
+
+  (const MAX_BYTES i64 67108864)
+  (const MAX_DEPTH i64 64)
+  (const MAX_STR_LEN i64 1048576)
+  (const HEX_DIGITS bytes "0123456789abcdef")
+
+  ; Allocates an empty `JsonBuilder` with initial byte capacity `cap`.
+  (fn json_new
+    (params (val cap i64))
+    (eff alloc)
+    (req (and (ge cap 0) (le cap 65536)))
+    (ens (and (ge (get result count) 0)
+              (le (get result count) (len (get result data)))
+              (eq (get result count) 0)
+              (eq (get result need_comma) 0)
+              (eq (get result depth) 0)))
+    (ret JsonBuilder)
+    (body
+      (let data (alloc_bytes cap))
+      (ret (new JsonBuilder data 0 0 0))))
+
+  ; Ensures `b.data` has capacity at least `need`, doubling amortised capacity via `copy_bytes`.
+  (fn ensure_cap
+    (params (mut b JsonBuilder) (val need i64))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)
+              (ge need (get b count)) (le need MAX_BYTES)))
+    (ens (and (ge (len (get b data)) need)
+              (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (let cur (get b data))
+      (let cur_len (len cur))
+      (if (ge cur_len need) (then (ret unit)))
+      (let doubled (select (gt cur_len 33554432) MAX_BYTES (mul cur_len 2)))
+      (let_mut next_cap (select (gt doubled 32) doubled 32))
+      (if (lt next_cap need) (then (set next_cap need)))
+      (let next (alloc_bytes next_cap))
+      (let used (get b count))
+      (copy_bytes next 0 cur 0 used)
+      (set_field b data next)
+      (ret unit)))
+
+  ; Appends a single byte (`byte & 0xFF`) to `b` (no-op at 64 MiB cap).
+  (fn push_u8
+    (params (mut b JsonBuilder) (val byte i64))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 1) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (let used (get b count))
+      (if (ge used MAX_BYTES) (then (ret unit)))
+      (let need (add used 1))
+      (do (call ensure_cap b need))
+      (let buf_ref (get b data))
+      (store_u8 buf_ref used (band byte 255))
+      (set_field b count need)
+      (ret unit)))
+
+  ; Appends all bytes of `src` to `b` via bulk `copy_bytes` (no-op if cap exceeded).
+  (fn push_bytes
+    (params (mut b JsonBuilder) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (let add_len (len src))
+      (let used (get b count))
+      (if (or (eq add_len 0) (ge used MAX_BYTES)) (then (ret unit)))
+      (if (gt add_len (sub MAX_BYTES used)) (then (ret unit)))
+      (let need (add used add_len))
+      (do (call ensure_cap b need))
+      (let buf_ref (get b data))
+      (copy_bytes buf_ref used src 0 add_len)
+      (set_field b count need)
+      (ret unit)))
+
+  ; Emits a leading comma if `b.need_comma == 1`.
+  (fn maybe_comma
+    (params (mut b JsonBuilder))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (if (eq (get b need_comma) 1)
+        (then (do (call push_u8 b 44))))
+      (ret unit)))
+
+  ; Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping (no-op if cap exceeded).
+  (fn push_json_escaped
+    (params (mut b JsonBuilder) (ref src bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (let slen (len src))
+      (let used (get b count))
+      (if (gt slen MAX_STR_LEN) (then (ret unit)))
+      (let worst (add (mul slen 6) 2))
+      (if (gt used (sub MAX_BYTES worst)) (then (ret unit)))
+      (let max_need (add used worst))
+      (do (call ensure_cap b max_need))
+      (let dst (get b data))
+      (let_mut pos used)
+      (store_u8 dst pos 34)
+      (set pos (add pos 1))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i slen)
+                  (ge pos (add (add used 1) i))
+                  (le pos (add (add used 1) (mul i 6)))))
+        (decreases (sub slen i))
+        (lt i slen)
+        (let c (load_u8 src i))
+        (if (eq c 34)
+          (then
+            (store_u8 dst pos 92)
+            (store_u8 dst (add pos 1) 34)
+            (set pos (add pos 2)))
+          (elif (eq c 92)
+            (store_u8 dst pos 92)
+            (store_u8 dst (add pos 1) 92)
+            (set pos (add pos 2)))
+          (elif (eq c 10)
+            (store_u8 dst pos 92)
+            (store_u8 dst (add pos 1) 110)
+            (set pos (add pos 2)))
+          (elif (eq c 13)
+            (store_u8 dst pos 92)
+            (store_u8 dst (add pos 1) 114)
+            (set pos (add pos 2)))
+          (elif (eq c 9)
+            (store_u8 dst pos 92)
+            (store_u8 dst (add pos 1) 116)
+            (set pos (add pos 2)))
+          (elif (eq c 8)
+            (store_u8 dst pos 92)
+            (store_u8 dst (add pos 1) 98)
+            (set pos (add pos 2)))
+          (elif (eq c 12)
+            (store_u8 dst pos 92)
+            (store_u8 dst (add pos 1) 102)
+            (set pos (add pos 2)))
+          (elif (lt c 32)
+            (store_u8 dst pos 92)
+            (store_u8 dst (add pos 1) 117)
+            (store_u8 dst (add pos 2) 48)
+            (store_u8 dst (add pos 3) 48)
+            (store_u8 dst (add pos 4) (load_u8 HEX_DIGITS (div c 16)))
+            (store_u8 dst (add pos 5) (load_u8 HEX_DIGITS (rem c 16)))
+            (set pos (add pos 6)))
+          (else
+            (store_u8 dst pos c)
+            (set pos (add pos 1))))
+        (set i (add i 1)))
+      (store_u8 dst pos 34)
+      (set pos (add pos 1))
+      (set_field b count pos)
+      (ret unit)))
+
+  ; Starts a JSON object (`{`), automatically emitting a leading comma if required.
+  (fn json_begin_object
+    (params (mut b JsonBuilder))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 1) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 0)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call maybe_comma b))
+      (do (call push_u8 b 123))
+      (set_field b need_comma 0)
+      (let d (get b depth))
+      (if (lt d MAX_DEPTH) (then (set_field b depth (add d 1))))
+      (ret unit)))
+
+  ; Closes the current JSON object (`}`) and marks `need_comma = 1` for subsequent siblings.
+  (fn json_end_object
+    (params (mut b JsonBuilder))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 1) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call push_u8 b 125))
+      (set_field b need_comma 1)
+      (let d (get b depth))
+      (if (gt d 0) (then (set_field b depth (sub d 1))))
+      (ret unit)))
+
+  ; Starts a JSON array (`[`), automatically emitting a leading comma if required.
+  (fn json_begin_array
+    (params (mut b JsonBuilder))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 1) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 0)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call maybe_comma b))
+      (do (call push_u8 b 91))
+      (set_field b need_comma 0)
+      (let d (get b depth))
+      (if (lt d MAX_DEPTH) (then (set_field b depth (add d 1))))
+      (ret unit)))
+
+  ; Closes the current JSON array (`]`) and marks `need_comma = 1` for subsequent siblings.
+  (fn json_end_array
+    (params (mut b JsonBuilder))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 1) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call push_u8 b 93))
+      (set_field b need_comma 1)
+      (let d (get b depth))
+      (if (gt d 0) (then (set_field b depth (sub d 1))))
+      (ret unit)))
+
+  ; Emits an object member key (`"key":`, RFC 8259 escaped), clearing `need_comma`.
+  (fn json_key
+    (params (mut b JsonBuilder) (ref key bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 1) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 0)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call maybe_comma b))
+      (do (call push_json_escaped b key))
+      (do (call push_u8 b 58))
+      (set_field b need_comma 0)
+      (ret unit)))
+
+  ; Emits `null` (with automatic comma handling).
+  (fn json_null
+    (params (mut b JsonBuilder))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call maybe_comma b))
+      (do (call push_bytes b "null"))
+      (set_field b need_comma 1)
+      (ret unit)))
+
+  ; Emits `true` or `false` (with automatic comma handling).
+  (fn json_bool
+    (params (mut b JsonBuilder) (val v bool))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call maybe_comma b))
+      (if v
+        (then (do (call push_bytes b "true")))
+        (else (do (call push_bytes b "false"))))
+      (set_field b need_comma 1)
+      (ret unit)))
+
+  ; Emits a signed 64-bit decimal integer (with automatic comma handling).
+  (fn json_i64
+    (params (mut b JsonBuilder) (val v i64))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call maybe_comma b))
+      (let used (get b count))
+      (if (le used (sub MAX_BYTES 20))
+        (then
+          (do (call ensure_cap b (add used 20)))
+          (let buf_ref (get b data))
+          (let end_pos (call std/core/fmt::write_i64 buf_ref used v))
+          (set_field b count end_pos)))
+      (set_field b need_comma 1)
+      (ret unit)))
+
+  ; Emits an RFC 8259 escaped JSON string literal (with automatic comma handling).
+  (fn json_str
+    (params (mut b JsonBuilder) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call maybe_comma b))
+      (do (call push_json_escaped b s))
+      (set_field b need_comma 1)
+      (ret unit)))
+
+  ; Emits a pre-serialized raw JSON value slice (with automatic comma handling).
+  (fn json_raw
+    (params (mut b JsonBuilder) (ref raw bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call maybe_comma b))
+      (do (call push_bytes b raw))
+      (set_field b need_comma 1)
+      (ret unit)))
+
+  ; Emits `"key":"<escaped val>"` in an object.
+  (fn json_field_str
+    (params (mut b JsonBuilder) (ref key bytes) (ref val bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call json_key b key))
+      (do (call json_str b val))
+      (ret unit)))
+
+  ; Emits `"key":<val>` in an object.
+  (fn json_field_i64
+    (params (mut b JsonBuilder) (ref key bytes) (val val i64))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call json_key b key))
+      (do (call json_i64 b val))
+      (ret unit)))
+
+  ; Emits `"key":true` or `"key":false` in an object.
+  (fn json_field_bool
+    (params (mut b JsonBuilder) (ref key bytes) (val val bool))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call json_key b key))
+      (do (call json_bool b val))
+      (ret unit)))
+
+  ; Emits `"key":null` in an object.
+  (fn json_field_null
+    (params (mut b JsonBuilder) (ref key bytes))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (eq (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ret unit)
+    (body
+      (do (call json_key b key))
+      (do (call json_null b))
+      (ret unit)))
+
+  ; Returns the tightly sized serialized JSON byte slice accumulated in `b`.
+  (fn json_finish
+    (params (ref b JsonBuilder))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))
+              (ge (get b need_comma) 0) (le (get b need_comma) 1)
+              (ge (get b depth) 0) (le (get b depth) MAX_DEPTH)))
+    (ens (eq (len result) (get b count)))
+    (ret bytes)
+    (body
+      (let used (get b count))
+      (let out (alloc_bytes used))
+      (copy_bytes out 0 (get b data) 0 used)
+      (ret out)))
+
+  ; Serializes a sample order JSON object using `JsonBuilder`.
+  (fn json_order_demo
+    (params (val order_id i64) (ref status bytes) (val paid bool))
+    (eff alloc)
+    (req (le (len status) 128))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let b (call json_new 64))
+      (do (call json_begin_object b))
+      (do (call json_field_i64 b "id" order_id))
+      (do (call json_field_str b "status" status))
+      (do (call json_field_bool b "paid" paid))
+      (do (call json_key b "tags"))
+      (do (call json_begin_array b))
+      (do (call json_str b "v1"))
+      (do (call json_i64 b 200))
+      (do (call json_end_array b))
+      (do (call json_end_object b))
+      (ret (call json_finish b)))))
