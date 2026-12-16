@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
-    BOOTSTRAP_SPEC_PARSER_WASM, SmtMode, lint_markdown_spec_self_hosted,
-    parse_markdown_spec_self_hosted, parse_module,
+    BOOTSTRAP_SPEC_PARSER_WASM, lint_markdown_spec_self_hosted, parse_markdown_spec_self_hosted,
+    parse_module,
 };
 
 fn terrane_bin() -> &'static str {
@@ -348,8 +348,9 @@ fn verifiedmark_core_fixtures_verify_end_to_end_with_z3_and_struct_fuzz() {
         counter_rep.scenarios_passed
     );
 
-    // 3. `07_bitwise_contracts.v.md` verified VERBATIM in `SmtMode::Bv64` (proves `<<`, `&`
-    // algebraic identities like `(result & mask) == result` and bitwise fuzz).
+    // 3. `07_bitwise_contracts.v.md` verified VERBATIM under default `Overflow: checked`
+    // (bijective `int2bv(s64_of_bv(x)) -> x` and `(= (s64_of_bv x) (s64_of_bv y)) -> (= x y)`
+    // cancellation proves `(1 << result) == v`, `(result & mask) == result`, and bitwise fuzz).
     let bit_spec_text = read_conformance_fixture(&root, "valid/07_bitwise_contracts");
     let bit_spec = parse_spec(&bit_spec_text).expect("parse 07_bitwise_contracts");
     let bit_mod = parse_module(
@@ -375,11 +376,7 @@ fn verifiedmark_core_fixtures_verify_end_to_end_with_z3_and_struct_fuzz() {
              (body (ret (band n mask)))))",
     )
     .expect("parse Core/BitMath");
-    let bv_cfg = VerifyConfig {
-        smt_mode: Some(SmtMode::Bv64),
-        ..VerifyConfig::default()
-    };
-    let bit_rep = verify_module_against_spec(&bit_spec, &bit_mod, &bv_cfg);
+    let bit_rep = verify_module_against_spec(&bit_spec, &bit_mod, &VerifyConfig::default());
     assert!(
         bit_rep.passed,
         "Core/BitMath must satisfy 07_bitwise_contracts verbatim: {:?}",
