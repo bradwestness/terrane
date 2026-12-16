@@ -636,3 +636,69 @@ fn checks_missing_return_pure_contracts_and_match_arm_move_isolation() {
         "expected E0201 use-after-move across match arm, got: {r4:#?}"
     );
 }
+
+#[test]
+fn diagnostics_include_source_snippets_and_verify_short_circuits_broken_ir() {
+    use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+    use terrane::wasm::check_source_self_hosted;
+
+    let broken_src = "(module broken_demo
+  (fn f
+    (params (val x i64))
+    (eff)
+    (ret i64)
+    (body
+      (ret missing_symbol))))";
+
+    // 1. SelfHostDiagnostic includes an exact source-line + caret snippet.
+    let chk = check_source_self_hosted(broken_src).expect("check broken_src");
+    assert!(!chk.ok);
+    let diag = &chk.diagnostics[0];
+    let snippet = diag.snippet.as_deref().expect("diagnostic snippet");
+    assert!(
+        snippet.contains("(ret missing_symbol))))") && snippet.contains('^'),
+        "unexpected snippet:\n{snippet}"
+    );
+
+    // 2. verify_module_against_spec short-circuits before Z3 when static check fails.
+    let spec = parse_spec(
+        "# broken_demo\n\n## Behavior\n\n### `f(x: int) -> int`\n- Returns `result >= 0`\n",
+    )
+    .expect("parse spec");
+    let broken_mod = parse_module(broken_src).expect("parse broken_mod");
+    let rep = verify_module_against_spec(&spec, &broken_mod, &VerifyConfig::default());
+    assert!(!rep.passed);
+    assert_eq!(
+        rep.obligations_total, 0,
+        "broken IR must short-circuit before running Z3"
+    );
+    assert!(
+        rep.failures.iter().all(|f| f.stage != "proof"),
+        "expected no secondary proof failures on broken IR: {:#?}",
+        rep.failures
+    );
+    assert!(
+        rep.failures
+            .iter()
+            .any(|f| f.stage == "check" && f.message.contains("missing_symbol")),
+        "expected source snippet in check failure: {:#?}",
+        rep.failures
+    );
+
+    // 3. Proof failure on valid IR also embeds the offending source snippet.
+    let bad_proof_mod = parse_module(
+        "(module broken_demo
+           (fn f (params (val x i64)) (eff) (ret i64) (body (ret x))))",
+    )
+    .expect("parse bad_proof_mod");
+    let proof_rep = verify_module_against_spec(&spec, &bad_proof_mod, &VerifyConfig::default());
+    assert!(!proof_rep.passed);
+    assert!(
+        proof_rep
+            .failures
+            .iter()
+            .any(|f| f.stage == "proof" && f.message.contains("  | ") && f.message.contains('^')),
+        "expected source snippet in proof failure: {:#?}",
+        proof_rep.failures
+    );
+}

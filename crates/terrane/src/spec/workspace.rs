@@ -69,19 +69,8 @@ pub fn verify_directory(
     trn_files.sort();
 
     let module_index = build_module_index(src_dir, &trn_files)?;
-    let mut loaded_policies: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut results = Vec::with_capacity(spec_files.len());
-
-    for spec_path in &spec_files {
-        let entry = verify_one_spec(
-            specs_dir,
-            spec_path,
-            &module_index,
-            &mut loaded_policies,
-            cfg,
-        )?;
-        results.push(entry);
-    }
+    let (results, loaded_policies) =
+        verify_specs_parallel(specs_dir, &spec_files, &module_index, cfg)?;
 
     let passed = results.iter().all(|r| r.report.passed);
     Ok(DirectoryVerifyReport {
@@ -92,6 +81,78 @@ pub fn verify_directory(
         policies_loaded: loaded_policies.len(),
         results,
     })
+}
+
+fn verify_specs_parallel(
+    specs_dir: &Path,
+    spec_files: &[PathBuf],
+    module_index: &ModuleIndex,
+    cfg: &VerifyConfig,
+) -> Result<(Vec<SpecCheckEntry>, BTreeSet<PathBuf>), String> {
+    type SpecSlot = Option<Result<(SpecCheckEntry, BTreeSet<PathBuf>), String>>;
+    if spec_files.len() <= 1 {
+        let mut loaded_policies = BTreeSet::new();
+        let mut results = Vec::with_capacity(spec_files.len());
+        for spec_path in spec_files {
+            results.push(verify_one_spec(
+                specs_dir,
+                spec_path,
+                module_index,
+                &mut loaded_policies,
+                cfg,
+            )?);
+        }
+        return Ok((results, loaded_policies));
+    }
+
+    let worker_count = std::thread::available_parallelism()
+        .map_or(4, std::num::NonZeroUsize::get)
+        .clamp(1, 8)
+        .min(spec_files.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots: std::sync::Mutex<Vec<SpecSlot>> =
+        std::sync::Mutex::new((0..spec_files.len()).map(|_| None).collect());
+
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            let next_ref = &next;
+            let slots_ref = &slots;
+            scope.spawn(move || {
+                loop {
+                    let idx = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if idx >= spec_files.len() {
+                        break;
+                    }
+                    let mut local_policies = BTreeSet::new();
+                    let res = verify_one_spec(
+                        specs_dir,
+                        &spec_files[idx],
+                        module_index,
+                        &mut local_policies,
+                        cfg,
+                    )
+                    .map(|entry| (entry, local_policies));
+                    let mut guard = slots_ref
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    guard[idx] = Some(res);
+                }
+            });
+        }
+    });
+
+    let finished = slots
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut results = Vec::with_capacity(spec_files.len());
+    let mut loaded_policies = BTreeSet::new();
+    for slot in finished {
+        let (entry, pols) =
+            slot.ok_or_else(|| "parallel spec worker exited early".to_owned())??;
+        loaded_policies.extend(pols);
+        results.push(entry);
+    }
+    Ok((results, loaded_policies))
 }
 
 struct ModuleEntry {
