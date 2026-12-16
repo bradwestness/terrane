@@ -3,13 +3,18 @@
 ; and emits a self-contained UTF-8 SMT-LIB2 query bundle (`bytes`) delimited by `;@@QUERY ` headers,
 ; proved 100% bounds-safe by Z3 and consumable directly by native `z3` or browser `z3.wasm`.
 (module compiler/smt_vcgen
-  (const ST_WORDS i64 14416)
+  (const ST_WORDS i64 17489)
   (const ST_OLD_ENV_N i64 11144)
   (const ST_OLD_ENV_BASE i64 11145)
   (const MAX_OLD_ENV i64 64)
   (const ST_FLD_BASE i64 11344)
   (const ST_FLD_VAL_BASE i64 11346)
   (const MAX_FLDS i64 1024)
+  (const ST_BLEN_BASE i64 14416)
+  (const MAX_BLENS i64 1024)
+  (const ST_GASM_N i64 16464)
+  (const ST_GASM_BASE i64 16465)
+  (const MAX_GASMS i64 1024)
   (const ST_TOTAL_VARIANTS i64 6398)
   (const ST_CONST_COUNT i64 6399)
   (const ST_CONSTS_BASE i64 7048)
@@ -775,7 +780,7 @@
         (set i (sub i 1)))
       (ret -1)))
 
-  ; Maps `buf_h -> len_h` in `st`'s buf_lens table (`st[3120..3632]`).
+  ; Maps `buf_h -> len_h` in `st`'s buf_lens table (`st[ST_BLEN_BASE..ST_BLEN_BASE+MAX_BLENS*2]`).
   (fn blen_set
     (params (mut st buf) (val buf_h i64) (val len_h i64))
     (eff)
@@ -784,21 +789,21 @@
     (body
       (let_mut n (load st 9))
       (if (lt n 0) (then (set n 0)))
-      (if (gt n 256) (then (set n 256)))
+      (if (gt n MAX_BLENS) (then (set n MAX_BLENS)))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i n)))
         (decreases (sub n i))
         (lt i n)
-        (let b (add 3120 (mul i 2)))
+        (let b (add ST_BLEN_BASE (mul i 2)))
         (if (eq (load st b) buf_h)
           (then
             (store st (add b 1) len_h)
             (ret i)))
         (set i (add i 1)))
-      (if (lt n 256)
+      (if (lt n MAX_BLENS)
         (then
-          (let b (add 3120 (mul n 2)))
+          (let b (add ST_BLEN_BASE (mul n 2)))
           (store st b buf_h)
           (store st (add b 1) len_h)
           (store st 9 (add n 1))
@@ -814,13 +819,13 @@
     (body
       (let_mut n (load st 9))
       (if (lt n 0) (then (set n 0)))
-      (if (gt n 256) (then (set n 256)))
+      (if (gt n MAX_BLENS) (then (set n MAX_BLENS)))
       (let_mut i (sub n 1))
       (while
         (inv (and (ge i -1) (lt i n)))
         (decreases i)
         (ge i 0)
-        (let b (add 3120 (mul i 2)))
+        (let b (add ST_BLEN_BASE (mul i 2)))
         (if (eq (load st b) buf_h)
           (then (ret (load st (add b 1)))))
         (set i (sub i 1)))
@@ -1082,7 +1087,7 @@
           (let ge0 (call pool_int_cmp st pool 17 tag_h z0))
           (let ltv (call pool_int_cmp st pool 14 tag_h vc_h))
           (let rng (call pool_sexpr2 st pool "and" ge0 ltv))
-          (let _a (call asm_push st rng))))
+          (let _a (call gasm_push st rng))))
       (ret tag_h)))
 
   ; Returns the SMT discriminant tag handle for `sym_h` (allocating a cached fresh `tag_N` if needed).
@@ -1100,6 +1105,22 @@
       (let tag_h (call pool_fresh st pool "tag" 0))
       (let _st (call fld_set st sym_h -1 tag_h))
       (ret tag_h)))
+
+  ; Pushes an unconditional per-function domain axiom onto `st[ST_GASM_BASE..]`
+  ; (never guarded or popped by `if`/`match`/`while`/short-circuit scopes).
+  (fn gasm_push
+    (params (mut st buf) (val asm_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let n (load st ST_GASM_N))
+      (if (and (ge n 0) (lt n MAX_GASMS))
+        (then
+          (store st (add ST_GASM_BASE n) asm_h)
+          (store st ST_GASM_N (add n 1))
+          (ret n)))
+      (ret -1)))
 
   ; Pushes an assumption handle onto `st`'s assumptions table (`st[3632..4656]`).
   (fn asm_push
@@ -1244,6 +1265,20 @@
                       (else (set pos (call buf_write_bytes out pos " Int)\n"))))))))))
         (set di (add di 1)))
 
+      ; Global unconditional domain axioms (buffer lengths, enum tags)
+      (let_mut gc (load st ST_GASM_N))
+      (if (lt gc 0) (then (set gc 0)))
+      (if (gt gc MAX_GASMS) (then (set gc MAX_GASMS)))
+      (let_mut gi 0)
+      (while
+        (inv (and (ge pos 0) (le pos olen) (ge gi 0) (le gi gc)))
+        (decreases (sub gc gi))
+        (lt gi gc)
+        (set pos (call buf_write_bytes out pos "(assert "))
+        (set pos (call buf_write_handle out pos pool (load st (add ST_GASM_BASE gi))))
+        (set pos (call buf_write_bytes out pos ")\n"))
+        (set gi (add gi 1)))
+
       ; Assumptions
       (let_mut ac (load st 10))
       (if (lt ac 0) (then (set ac 0)))
@@ -1278,11 +1313,11 @@
       (if (ge found 0) (then (ret found)))
       (let len_sym (call pool_fresh st pool "buf_len" 0))
       (let z0 (call pool_zero st pool))
-      (let _a (call asm_push st (call pool_int_cmp st pool 17 len_sym z0)))
+      (let _a (call gasm_push st (call pool_int_cmp st pool 17 len_sym z0)))
       (if (ne (load st ST_SMT_MODE) MODE_INT)
         (then
           (let cap_h (call pool_u64_handle st pool MAX_ALLOC_BYTES))
-          (let _ac (call asm_push st (call pool_int_cmp st pool 15 len_sym cap_h)))))
+          (let _ac (call gasm_push st (call pool_int_cmp st pool 15 len_sym cap_h)))))
       (let _b (call blen_set st buf_h len_sym))
       (ret len_sym)))
 
@@ -1885,11 +1920,11 @@
               (let flen_sym (call pool_fresh st pool "host_len" 0))
               (let z0 (call pool_zero st pool))
               (let nonneg (call pool_int_cmp st pool 17 flen_sym z0))
-              (let _a (call asm_push st nonneg))
+              (let _a (call gasm_push st nonneg))
               (if (ne (load st ST_SMT_MODE) MODE_INT)
                 (then
                   (let cap_h (call pool_u64_handle st pool MAX_ALLOC_BYTES))
-                  (let _ac (call asm_push st (call pool_int_cmp st pool 15 flen_sym cap_h)))))
+                  (let _ac (call gasm_push st (call pool_int_cmp st pool 15 flen_sym cap_h)))))
               (let _b (call blen_set st fbs flen_sym))
               (ret fbs)))
           (if (or is_chan_new (and (eq op_len 8) (eq op_h 8233067290329266)))
@@ -1897,7 +1932,7 @@
               (let nv (call pool_fresh st pool "chan_nonneg" 0))
               (let z0 (call pool_zero st pool))
               (let nonneg (call pool_int_cmp st pool 17 nv z0))
-              (let _a (call asm_push st nonneg))
+              (let _a (call gasm_push st nonneg))
               (let _ir (call emit_i64_range_asm st pool nv))
               (ret nv)))
           (let hret (call pool_fresh st pool "host_ret" 0))
@@ -2964,6 +2999,9 @@
       (if (lt saved_asm_n 0) (then (set saved_asm_n 0)))
       (if (gt saved_asm_n 1024) (then (set saved_asm_n 1024)))
 
+      (let_mut saved_blen_n (load st 9))
+      (if (lt saved_blen_n 0) (then (set saved_blen_n 0)))
+      (if (gt saved_blen_n MAX_BLENS) (then (set saved_blen_n MAX_BLENS)))
       (let_mut saved_fld_n (load st 12))
       (if (lt saved_fld_n 0) (then (set saved_fld_n 0)))
       (if (gt saved_fld_n MAX_FLDS) (then (set saved_fld_n MAX_FLDS)))
@@ -3019,9 +3057,21 @@
           (then (store then_extra i (load st (add 3632 slot)))))
         (set i (add i 1)))
 
-      ; Restore base env + asm count and execute `else` branch
+      (let_mut then_blen_n (load st 9))
+      (if (lt then_blen_n 0) (then (set then_blen_n 0)))
+      (if (gt then_blen_n MAX_BLENS) (then (set then_blen_n MAX_BLENS)))
+      (let_mut then_fld_n (load st 12))
+      (if (lt then_fld_n 0) (then (set then_fld_n 0)))
+      (if (gt then_fld_n MAX_FLDS) (then (set then_fld_n MAX_FLDS)))
+
+      ; Restore base env + asm count and execute `else` branch.
+      ; If `then` unconditionally exited (`then_ret == 1`), reclaim its temporary `blen`/`fld` slots.
       (store st 8 saved_env_n)
       (store st 10 saved_asm_n)
+      (if (eq then_ret 1)
+        (then
+          (store st 9 saved_blen_n)
+          (store st 12 saved_fld_n)))
       (set i 0)
       (while
         (inv (and (ge i 0) (le i saved_env_n)))
@@ -3063,7 +3113,9 @@
       (if (and (eq then_ret 0) (eq else_ret 1))
         (then
           (store st 8 saved_env_n)
+          (store st 9 then_blen_n)
           (store st 10 saved_asm_n)
+          (store st 12 then_fld_n)
           (set i 0)
           (while
             (inv (and (ge i 0) (le i saved_env_n)))
@@ -3250,14 +3302,25 @@
                                   (let fite (call pool_sexpr3 st pool "ite" c_h lhs_v rhs_v))
                                   (let feq (call pool_sexpr2 st pool "=" pfv fite))
                                   (let _pfa2 (call asm_push st feq))
-                                  (let _pfs2 (call fld_set st phi fk pfv)))
+                                  (let _pfs2 (call fld_set st phi fk pfv))
+                                  (let s_fbl (call blen_get st single_fv))
+                                  (if (ge s_fbl 0)
+                                    (then
+                                      (let o_fbl (call blen_get_or_init st pool fresh_other))
+                                      (let lhs_bl (select (ge t_fv 0) s_fbl o_fbl))
+                                      (let rhs_bl (select (ge t_fv 0) o_fbl s_fbl))
+                                      (let pfbl2 (call pool_fresh st pool "phi_len" 0))
+                                      (let fblite2 (call pool_sexpr3 st pool "ite" c_h lhs_bl rhs_bl))
+                                      (let fbleq2 (call pool_sexpr2 st pool "=" pfbl2 fblite2))
+                                      (let _pfbla2 (call asm_push st fbleq2))
+                                      (let _pfbls2 (call blen_set st pfv pfbl2)))))
                                 (else
                                   (let _pfs3 (call fld_set st phi fk single_fv))))))))))))
               (set fi (add fi 1))))
           (else
             (store st (add 2354 (mul i 3)) tv)))
         (set i (add i 1)))
-      ; Merge modified pre-existing struct fields across then/else branches
+      ; Merge modified pre-existing struct fields (and any buffer lengths) across then/else branches
       (set i 0)
       (while
         (inv (and (ge i 0) (le i saved_fld_n)))
@@ -3272,7 +3335,21 @@
             (let fite (call pool_sexpr3 st pool "ite" c_h tfv efv))
             (let feq (call pool_sexpr2 st pool "=" pfv fite))
             (let _pfa (call asm_push st feq))
-            (store st (add ST_FLD_VAL_BASE (mul i 3)) pfv))
+            (store st (add ST_FLD_VAL_BASE (mul i 3)) pfv)
+            (let t_fbl (call blen_get st tfv))
+            (let e_fbl (call blen_get st efv))
+            (if (or (ge t_fbl 0) (ge e_fbl 0))
+              (then
+                (let tbl (select (ge t_fbl 0) t_fbl (call blen_get_or_init st pool tfv)))
+                (let ebl (select (ge e_fbl 0) e_fbl (call blen_get_or_init st pool efv)))
+                (if (eq tbl ebl)
+                  (then (let _pfbl0 (call blen_set st pfv tbl)))
+                  (else
+                    (let pfbl (call pool_fresh st pool "phi_len" 0))
+                    (let fblite (call pool_sexpr3 st pool "ite" c_h tbl ebl))
+                    (let fbleq (call pool_sexpr2 st pool "=" pfbl fblite))
+                    (let _pfbla (call asm_push st fbleq))
+                    (let _pfbls (call blen_set st pfv pfbl)))))))
           (else
             (store st (add ST_FLD_VAL_BASE (mul i 3)) tfv)))
         (set i (add i 1)))
@@ -4102,6 +4179,7 @@
       (store st 9 0)
       (store st 10 0)
       (store st 12 0)
+      (store st ST_GASM_N 0)
       (store st ST_OLD_ENV_N 0)
       (store st ST_REAL_COUNT 0)
       (store st ST_TRACK_ARRAYS (call ast_has_array_contract src ast node_count first_clause 0 0))

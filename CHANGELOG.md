@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`compiler/smt_vcgen` Branch-Scoped Domain Axioms, Dead-Branch Reclamation, and Struct Buffer-Length Phi Merging:**
+  - Added a monotonic per-function global domain-axiom table (`ST_GASM_N` / `ST_GASM_BASE`, `gasm_push`) in `plates/compiler/.trn/smt_vcgen.trn` (`2,172 / 2,172` Z3 proofs, `61,757 B` Wasm; `11 / 11` bit-exact `Stage 2 == Stage 3` seeds at `380,971 B`) so unconditional intrinsic bounds for lazily initialized buffer lengths (`blen_get_or_init`, host `bytes` returns, `chan_nonneg`) and enum tags (`init_enum_sym`) are never guarded or popped by `if`/`match`/`while`/short-circuit scopes while remaining cached in `blen`/`fld` tables.
+  - Expanded `MAX_BLENS` 4x (`256 -> 1,024`), added dead early-return branch `blen`/`fld` reclamation and mutated struct buffer-field `blen` (`phi_len`) merging in `walk_if_chain`, simplified `plates/cli/plate/.trn/resolver.trn::load_plate_rec` (`1,167 / 1,167` proofs; `cli.wasm = 294,429 B`) to nest single-module `.trn.md` lookup inside the empty-directory branch, and added positive & negative Z3 regression tests in `crates/terrane/tests/smt_e2e.rs`.
+
 ### Added
 - **Single-Module Scoped Dependencies, Multi-Step `#### Scenario:` Chains, Outbound `SimHttp` Request Assertions, and Single-Quoted JSON Literals:**
   - Upstreamed single-quoted UTF-8 string literals (`'...'`), multi-step `When` / `Then` scenario chains, and outbound HTTP call assertions (`http METHOD "url" was called`, `was called with <bytes>`, `was not called`) to **[VerifiedMark](https://github.com/bradwestness/verifiedmark)** (`SPEC.md` + `conformance/valid/06_stateful_scenarios.md`).
