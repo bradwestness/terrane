@@ -103,11 +103,11 @@ Formats the multi-line `terrane plate inspect` output.
 - Given `len(name) <= 256 and len(merkle) <= 128 and len(perms) <= 256 and len(entrypoint) <= 256 and len(includes_csv) <= 1024 and len(members_nul) <= 65536`
 - Returns `len(result) >= 16`
 
-### `generate_docs(in_prefix: bytes, out_prefix: bytes) -> bytes`
+### `generate_docs(in_prefix: bytes, out_prefix: bytes, version: bytes) -> bytes`
 
-Generates complete Rustdoc-style static HTML & CSS API documentation from `.trn.md` specs under `in_prefix` into `out_prefix` via `cli/doc/generator`.
+Generates complete Rustdoc-style static HTML & CSS API documentation from `.trn.md` specs under `in_prefix` into `out_prefix` via `cli/doc/generator` (embedding optional `version` in the generated page footers).
 
-- Given `len(in_prefix) <= 256 and len(out_prefix) <= 256`
+- Given `len(in_prefix) <= 256 and len(out_prefix) <= 256 and len(version) <= 64`
 - Returns `len(result) >= 1`
 
 ### `resolve_plate(plate_name: bytes) -> bytes`

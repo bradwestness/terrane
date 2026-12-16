@@ -25,9 +25,10 @@
   (const TAG_GRID_CLOSE i64 10)
   (const TAG_MODS_OPEN i64 11)
 
-  ; Module metadata TLV tags (sidebar modules & applied policy labels)
+  ; Module metadata TLV tags (sidebar modules, applied policy labels, optional Terrane version)
   (const TAG_SIDE_MOD i64 23)
   (const TAG_POLICY i64 24)
+  (const TAG_VERSION i64 25)
 
   ; Spec parser buffer layout & record kinds
   (const SPEC_HDR i64 16)
@@ -57,12 +58,13 @@
   (const ICON_LAYERS bytes "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z\"/><path d=\"m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65\"/><path d=\"m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65\"/></svg>")
   (const ICON_SHIELD bytes "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/></svg>")
   (const ICON_SEARCH bytes "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg>")
+  (const ICON_ARROW_LEFT bytes "<svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m12 19-7-7 7-7\"/><path d=\"M19 12H5\"/></svg>")
 
   ; Static CSS chunks
   (const CSS_PART1 bytes ":root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--fg:#e6edf3;--muted:#8b949e;--accent:#3fb950;--blue:#58a6ff;--purple:#bc8cff;--amber:#d29922;--code-bg:#0a0e14}\n*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}\na{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}\ncode,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}\n.layout{display:grid;grid-template-columns:270px minmax(0,1fr);min-height:100vh}\n.sidebar{background:var(--panel);border-right:1px solid var(--border);padding:20px 16px;position:sticky;top:0;height:100vh;overflow-y:auto}\n.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px;color:var(--fg);margin-bottom:16px}\n.brand-badge{background:rgba(63,185,80,.15);color:var(--accent);border:1px solid rgba(63,185,80,.35);padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600}\n")
   (const CSS_PART2 bytes ".search-box{display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 10px;margin-bottom:16px;color:var(--muted)}\n.search-box input{background:transparent;border:0;outline:0;color:var(--fg);width:100%;font-size:13px}\n.side-h{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:14px 0 6px}\n.nav-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}\n.nav-list a{display:block;padding:4px 8px;border-radius:6px;color:var(--fg);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.nav-list a:hover,.nav-list a.active{background:rgba(88,166,255,.12);color:var(--blue);text-decoration:none}\n.main{padding:32px 44px;max-width:1020px;width:100%}\nh1{font-size:28px;margin:0 0 8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}\nh2{font-size:18px;margin:28px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px}\nh3{font-size:15px;margin:0 0 8px}\n.lead{color:#c9d1d9;margin:0 0 18px}\n")
   (const CSS_PART3 bytes ".pills{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 18px}\n.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:12px;border:1px solid var(--border);background:var(--panel);color:var(--fg)}\n.pill-pure{border-color:rgba(63,185,80,.4);color:var(--accent);background:rgba(63,185,80,.1)}\n.pill-cap{border-color:rgba(88,166,255,.4);color:var(--blue);background:rgba(88,166,255,.1)}\n.pill-limit{border-color:rgba(210,153,34,.4);color:var(--amber);background:rgba(210,153,34,.08)}\n.pill-policy{border-color:rgba(188,140,255,.4);color:var(--purple);background:rgba(188,140,255,.1)}\n.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}\n.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px}\n.card p{margin:6px 0 0;color:var(--muted);font-size:13px}\n.fn-card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px 18px;margin-bottom:16px}\n.sig{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:10px 14px;overflow-x:auto;color:#d2a8ff;margin:0 0 10px}\n")
-  (const CSS_PART4 bytes ".sig .fn-name{color:#79c0ff;font-weight:700}.sig .ty{color:#3fb950}\n.fn-doc{margin:0 0 12px;color:#c9d1d9}\n.sub-h{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 0 6px}\ntable{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 12px}\nth,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}\nth{background:rgba(255,255,255,.03);color:var(--muted);font-weight:600}\n.contract-list{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:5px}\n.contract-list li{background:var(--code-bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:13px}\n.kw-req{color:var(--amber);font-weight:600;margin-right:6px}.kw-ens{color:var(--accent);font-weight:600;margin-right:6px}\npre.mermaid{background:#0b1017;border:1px solid var(--border);border-radius:8px;padding:14px;overflow-x:auto}\n@media(max-width:860px){.layout{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--border)}.main{padding:20px}}")
+  (const CSS_PART4 bytes ".sig .fn-name{color:#79c0ff;font-weight:700}.sig .ty{color:#3fb950}\n.fn-doc{margin:0 0 12px;color:#c9d1d9}\n.sub-h{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 0 6px}\ntable{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 12px}\nth,td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top}\nth{background:rgba(255,255,255,.03);color:var(--muted);font-weight:600}\n.contract-list{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:5px}\n.contract-list li{background:var(--code-bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:13px}\n.kw-req{color:var(--amber);font-weight:600;margin-right:6px}.kw-ens{color:var(--accent);font-weight:600;margin-right:6px}\npre.mermaid{background:#0b1017;border:1px solid var(--border);border-radius:8px;padding:14px;overflow-x:auto}\n.site-link{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin:-10px 0 14px;padding:3px 2px}.site-link:hover{color:var(--blue);text-decoration:none}\n.doc-footer{margin-top:40px;padding-top:14px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}\n.doc-footer a{color:var(--muted);text-decoration:underline;text-underline-offset:2px}.doc-footer a:hover{color:var(--blue)}\n@media(max-width:860px){.layout{grid-template-columns:1fr}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--border)}.main{padding:20px}}")
 
   ; Client-side search & Mermaid loader scripts
   (const SEARCH_SCRIPT bytes "<script>\nconst q=document.getElementById('q');\nif(q){\n  document.addEventListener('keydown',e=>{if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus();}});\n  q.addEventListener('input',()=>{\n    const needle=q.value.trim().toLowerCase();\n    document.querySelectorAll('[data-search]').forEach(el=>{\n      el.style.display=!needle||el.dataset.search.includes(needle)?'':'none';\n    });\n  });\n}\n</script>")
@@ -239,6 +241,21 @@
       (do (call w_lit out wr "</span>"))
       (ret unit)))
 
+  ; Emits the standard Terrane API docs footer with optional HTML-escaped version string.
+  (fn emit_doc_footer
+    (params (mut out bytes) (mut wr buf) (ref ver_src bytes) (val vs i64) (val ve i64))
+    (eff)
+    (req (ge (len wr) 2))
+    (ret unit)
+    (body
+      (do (call w_lit out wr "<footer class=\"doc-footer\"><span>Generated by <a href=\"https://terrane.westness.cc/\">Terrane</a>"))
+      (if (and (ge vs 0) (lt vs ve) (le ve (len ver_src)))
+        (then
+          (do (call w_lit out wr " v"))
+          (do (call w_esc out wr ver_src vs ve))))
+      (do (call w_lit out wr " (<code>terrane doc</code>)</span><span><a href=\"https://terrane.westness.cc/\">Website</a> &middot; <a href=\"https://github.com/bradwestness/terrane\">GitHub</a> &middot; <a href=\"https://github.com/bradwestness/terrane/wiki\">Wiki</a></span></footer>"))
+      (ret unit)))
+
   ; Writes the standard HTML5 `<head>` opener with literal title & stylesheet path.
   (fn emit_head_lit
     (params (mut out bytes) (mut wr buf) (ref title bytes) (ref css bytes))
@@ -367,7 +384,7 @@
     (body
       (if (eq tag TAG_IDX_BODY)
         (then
-          (do (call w_lit out wr "</ul></aside><main class=\"main\"><h1>Terrane API Reference</h1><p class=\"lead\">Generated directly from Executable Markdown (<code>.trn.md</code>) boundary specs — "))
+          (do (call w_lit out wr "</ul></aside><main class=\"main\"><h1>Terrane API Reference</h1><p class=\"lead\">Generated directly from VerifiedMark (<code>.trn.md</code>) boundary specs — "))
           (let s0 (load meta 0))
           (let e0 (load meta 1))
           (if (and (ge s0 0) (and (le s0 e0) (le e0 (len tlv)))) (then (do (call w_esc out wr tlv s0 e0))))
@@ -437,10 +454,14 @@
       (store wr 1 0)
       (let fbuf (alloc 8))
       (let meta (alloc 6))
+      (let_mut ver_s 0)
+      (let_mut ver_e 0)
       (do (call emit_head_lit out wr "Terrane API Documentation" "style.css"))
       (do (call w_lit out wr "<div class=\"layout\"><aside class=\"sidebar\"><a class=\"brand\" href=\"index.html\">"))
       (do (call w_lit out wr ICON_BOOK))
-      (do (call w_lit out wr " Terrane Docs <span class=\"brand-badge\">.trn.md</span></a><label class=\"search-box\">"))
+      (do (call w_lit out wr " Terrane Docs <span class=\"brand-badge\">.trn.md</span></a><a class=\"site-link\" href=\"https://terrane.westness.cc/\">"))
+      (do (call w_lit out wr ICON_ARROW_LEFT))
+      (do (call w_lit out wr " terrane.westness.cc</a><label class=\"search-box\">"))
       (do (call w_lit out wr ICON_SEARCH))
       (do (call w_lit out wr "<input id=\"q\" type=\"search\" placeholder=\"Filter modules &amp; functions (/)\"></label><div class=\"side-h\">Modules</div><ul class=\"nav-list\">"))
       (let_mut pos 0)
@@ -455,11 +476,16 @@
           (then
             (store wr 1 1)
             (break)))
-        (if (le tag 5)
-          (then (do (call handle_idx_tag_a tag out wr tlv fbuf meta)))
+        (if (eq tag TAG_VERSION)
+          (then
+            (set ver_s (load fbuf 0))
+            (set ver_e (load fbuf 1)))
+          (elif (le tag 5)
+            (do (call handle_idx_tag_a tag out wr tlv fbuf meta)))
           (else (do (call handle_idx_tag_b tag out wr tlv fbuf meta))))
         (set pos next))
       (if (ne pos n) (then (store wr 1 1)))
+      (do (call emit_doc_footer out wr tlv ver_s ver_e))
       (do (call w_lit out wr "</main></div>"))
       (do (call w_lit out wr SEARCH_SCRIPT))
       (do (call w_lit out wr "</body></html>"))
@@ -1354,7 +1380,7 @@
         (le (add pos 2) n)
         (let tag (load_u8 meta_tlv pos))
         (let argc (load_u8 meta_tlv (add pos 1)))
-        (if (and (ne tag TAG_SIDE_MOD) (ne tag TAG_POLICY)) (then (ret -1)))
+        (if (and (ne tag TAG_SIDE_MOD) (and (ne tag TAG_POLICY) (ne tag TAG_VERSION))) (then (ret -1)))
         (let next (call read_tlv_fields meta_tlv (add pos 2) argc fbuf))
         (if (lt next 0) (then (ret -1)))
         (if (eq tag want_tag)
@@ -1410,7 +1436,9 @@
       (do (call w_esc_span out wr spec_src ns_s ns_e))
       (do (call w_lit out wr " — Terrane Docs</title><link rel=\"stylesheet\" href=\"../style.css\"></head><body><div class=\"layout\"><aside class=\"sidebar\"><a class=\"brand\" href=\"../index.html\">"))
       (do (call w_lit out wr ICON_BOOK))
-      (do (call w_lit out wr " Terrane Docs</a>"))
+      (do (call w_lit out wr " Terrane Docs</a><a class=\"site-link\" href=\"https://terrane.westness.cc/\">"))
+      (do (call w_lit out wr ICON_ARROW_LEFT))
+      (do (call w_lit out wr " terrane.westness.cc</a>"))
 
       (let exp_count (load spec_buf 9))
       (if (gt exp_count 0)
@@ -1452,6 +1480,8 @@
       (let lim_a (load spec_buf 6))
       (let lim_f (load spec_buf 7))
       (let_mut has_pol false)
+      (let_mut ver_s 0)
+      (let_mut ver_e 0)
       (let_mut ppos 0)
       (while
         (inv (and (ge ppos 0) (le ppos mlen)))
@@ -1459,9 +1489,13 @@
         (le (add ppos 2) mlen)
         (let pt (load_u8 meta_tlv ppos))
         (let pa (load_u8 meta_tlv (add ppos 1)))
-        (if (eq pt TAG_POLICY) (then (set has_pol true)))
         (let pnext (call read_tlv_fields meta_tlv (add ppos 2) pa fbuf))
         (if (lt pnext 0) (then (break)))
+        (if (eq pt TAG_POLICY) (then (set has_pol true)))
+        (if (eq pt TAG_VERSION)
+          (then
+            (set ver_s (load fbuf 0))
+            (set ver_e (load fbuf 1))))
         (set ppos pnext))
       (if (or (ge lim_w 0) (or (ge lim_a 0) (or (ge lim_f 0) has_pol)))
         (then
@@ -1503,6 +1537,7 @@
                 (set ei (add ei 1))))
             (set i (add i 1)))))
 
+      (do (call emit_doc_footer out wr meta_tlv ver_s ver_e))
       (do (call w_lit out wr "</main></div>"))
       (do (call w_lit out wr MERMAID_SCRIPT))
       (do (call w_lit out wr "</body></html>"))

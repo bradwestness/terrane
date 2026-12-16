@@ -916,6 +916,13 @@ Clamps `x` into the closed interval `[lo, hi]`.
     assert!(parse_spec(misplaced).is_err());
 }
 
+fn assert_doc_footer_and_links(html: &str, version_badge: &str) {
+    assert!(html.contains("class=\"doc-footer\""));
+    assert!(html.contains(version_badge));
+    assert!(html.contains("https://terrane.westness.cc/"));
+    assert!(html.contains("https://github.com/bradwestness/terrane/wiki"));
+}
+
 #[test]
 fn docgen_generates_searchable_api_docs_from_specs_dir() {
     let specs_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -938,14 +945,16 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
     assert!(rep.plates_indexed >= 5);
     assert!(rep.functions_documented >= 80);
 
+    let version_badge = format!("v{}", env!("CARGO_PKG_VERSION"));
     let index = std::fs::read_to_string(out_dir.join("index.html")).expect("read index.html");
     assert!(index.contains("Terrane API Reference"));
     assert!(index.contains("arena_sum"));
     assert!(index.contains("compiler/orchestrator"));
     assert!(index.contains("<svg"));
+    assert_doc_footer_and_links(&index, &version_badge);
 
     let css = std::fs::read_to_string(out_dir.join("style.css")).expect("read style.css");
-    assert!(css.contains(".fn-card"));
+    assert!(css.contains(".fn-card") && css.contains(".doc-footer") && css.contains(".site-link"));
 
     let arena_html = std::fs::read_to_string(out_dir.join("modules").join("arena_sum.html"))
         .expect("read arena_sum.html");
@@ -953,6 +962,7 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
     assert!(arena_html.contains("Z3 Contracts"));
     assert!(arena_html.contains("Examples"));
     assert!(arena_html.contains("Property Fuzzing"));
+    assert_doc_footer_and_links(&arena_html, &version_badge);
 
     // Verify Mermaid FSM, Topology, Dependencies, and Chaos Simulation sections render via doc_emit.wasm.
     let fsm_html =
