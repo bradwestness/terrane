@@ -3,7 +3,7 @@
 Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **OCI Plate Distribution (`ghcr.io` / `wkg`) & Zero-Install WASI `z3.wasm` Fallback:** Pull and push BLAKE3-pinned standalone `.trn.v.md` + `.wasm` Component Plates via standard OCI Distribution Spec v1.1 registries (`terrane plate pull` / `push`, `oci://` pins in `## Dependencies`), plus an optional zero-install WASI `z3.wasm` solver fallback (`--z3 wasm`).
+1. **Zero-Install WASI `z3.wasm` Solver Fallback (`--z3 wasm`):** Execute a WASI-compiled `z3.wasm` SMT solver directly inside Wasmtime (`--z3 wasm`, `--z3 /path/to/z3.wasm`, or `TERRANE_Z3_WASM`) with deterministic stdin/stdout SMT-LIB2 framing, epoch-based hard timeouts, and BLAKE3 proof caching so `terrane verify` / `terrane prove` work without installing native `z3`.
 
 ## Next
 - **Optional LLVM IR / Wasm SIMD128 Backend:** Emit LLVM IR (annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata) or Wasm SIMD128 from Terrane's SSA/ANF IR to match `rustc -O3` auto-vectorization on CPU-bound kernels.

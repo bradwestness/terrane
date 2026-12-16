@@ -29,6 +29,8 @@
   (const CMD_LINT i64 20)
   (const CMD_OPENAPI i64 21)
   (const CMD_PLATE_COMPOSE i64 22)
+  (const CMD_PLATE_PULL i64 23)
+  (const CMD_PLATE_PUSH i64 24)
   (const CMD_PLATE_GROUP i64 100)
   (const CMD_STD_GROUP i64 101)
 
@@ -65,9 +67,10 @@
   (const TAG_LOGO i64 30)
   (const TAG_COMPONENT i64 31)
   (const TAG_DEP i64 32)
+  (const TAG_HASH i64 33)
 
   ; Allowance bitmasks `(1 << cmd_id)`
-  (const M_JSON i64 5733614)
+  (const M_JSON i64 30899438)
   (const M_SELF_HOSTED i64 150)
   (const M_OVERFLOW i64 132)
   (const M_NO_CACHE i64 4)
@@ -80,22 +83,23 @@
   (const M_SMT_MODE i64 132)
   (const M_FN i64 68)
   (const M_SPEC i64 80)
-  (const M_OUT i64 6292784)
+  (const M_OUT i64 14681392)
   (const M_ARGS i64 64)
   (const M_SEED i64 262336)
   (const M_FUEL i64 64)
   (const M_COMPILER_DIR i64 256)
-  (const M_PLATES_DIR i64 417792)
+  (const M_PLATES_DIR i64 17195008)
   (const M_INIT_ONLY i64 65536)
   (const M_TEST_ONLY i64 262144)
   (const M_SERVE_ONLY i64 524288)
   (const M_LINT_ONLY i64 1048576)
   (const M_RELEASE i64 524400)
   (const M_DOC_ONLY i64 1024)
-  (const M_COMPONENT i64 48)
+  (const M_COMPONENT i64 16777264)
   (const M_PLATE_COMPOSE_ONLY i64 4194304)
+  (const M_HASH i64 8388608)
 
-  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release)\n  build [target]         Build an executable Plate to .wasm, Component, or AOT (.cwasm) (--component, --aot, --release)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or .cwasm (--component, --aot, --release)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose> Inspect, verify, or compose Terrane Plates\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
+  (const HELP_TEXT bytes "terrane - Agent-first, SMT-verified systems language compiling to Wasm and bare-metal AOT\n\nUsage: terrane <COMMAND> [OPTIONS]\n\nCommands:\n  init [name]            Scaffold an idiomatic Terrane project (--lib, --workspace, --force)\n  std list [filter]      Browse verified std/ terranes, signatures, and capabilities (--json)\n  check <file>           Check a Terrane module with the self-hosted Wasm checker\n  prove <file>           Prove contracts with Z3 (--fn, --smt-mode, --overflow, --no-cache)\n  verify [spec] [file]   Verify Terrane(s) against .trn.v.md boundary specs\n  lint [path...]         Lint VerifiedMark specs with portable spec_parser.wasm (--profile core|wasm, --json)\n  test [path]            Run Plate test suites under tests/*.trn.v.md (--filter, --seed, --json)\n  serve [target]         Serve a capability-confined HTTP API Plate (--host, --port, --verify, --release)\n  run [target]           Run an executable Plate, .trn export, or Component .wasm (--fn, --release)\n  build [target]         Build an executable Plate to .wasm, Component, or AOT (.cwasm) (--component, --aot, --release)\n  emit <file> -o <out>   Compile a verified module to .wasm, Component, or .cwasm (--component, --aot, --release)\n  graph <file>           Print the BLAKE3 content-addressed semantic DAG\n  wit <spec>             Export a .trn.v.md boundary as a .wit world\n  openapi [target]       Export OpenAPI 3.1 + JSON Schema from a ## Routes Plate or .trn.v.md (-o <out>)\n  doc [dir] -o <out>     Generate static HTML API docs from .trn.v.md specs (--logo <path>)\n  plate <inspect|verify|compose|pull|push> Inspect, verify, compose, or distribute Plates via OCI\n  lex <file>             Tokenize a .trn file with sexpr_lexer.wasm\n  parse <file>           Parse a .trn file with sexpr_parser.wasm\n  bootstrap              Recompile & verify bit-exact fixed-point compiler seeds\n  mcp                    Start the JSON-RPC 2.0 stdio MCP compiler oracle server\n\nOptions:\n  -h, --help             Print help\n  -V, --version          Print version\n")
 
   ; Copies `src[start..start+length]` into a fresh `bytes` slice.
   (fn slice_copy
@@ -222,14 +226,14 @@
       (let _20 (call std/alloc/str_map::str_map_insert m "openapi" CMD_OPENAPI))
       (ret m)))
 
-  ; Packs `(takes_val << 32) | (tag << 24) | allowed_mask` for the flag lookup table.
+  ; Packs `(takes_val << 40) | (tag << 32) | allowed_mask` for the flag lookup table.
   (fn pack_flag
     (params (val takes_val i64) (val tag i64) (val mask i64))
     (eff)
-    (req (and (ge takes_val 0) (le takes_val 1) (ge tag 0) (le tag 63) (ge mask 0) (le mask 16777215)))
+    (req (and (ge takes_val 0) (le takes_val 1) (ge tag 0) (le tag 255) (ge mask 0) (le mask 4294967295)))
     (ret i64)
     (body
-      (ret (add (add (mul takes_val 4294967296) (mul tag 16777216)) mask))))
+      (ret (add (add (mul takes_val 1099511627776) (mul tag 4294967296)) mask))))
 
   ; Populates the CLI flag descriptor table in `StrMapI64`.
   (fn build_flag_map
@@ -271,6 +275,7 @@
       (let _30 (call std/alloc/str_map::str_map_insert m "--logo" (call pack_flag 1 TAG_LOGO M_DOC_ONLY)))
       (let _31 (call std/alloc/str_map::str_map_insert m "--component" (call pack_flag 0 TAG_COMPONENT M_COMPONENT)))
       (let _32 (call std/alloc/str_map::str_map_insert m "--dep" (call pack_flag 1 TAG_DEP M_PLATE_COMPOSE_ONLY)))
+      (let _33 (call std/alloc/str_map::str_map_insert m "--hash" (call pack_flag 1 TAG_HASH M_HASH)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.
@@ -305,19 +310,19 @@
     (body
       (ret (or (call std/core/cursor::slices_eq src s l "core" 0 4) (call std/core/cursor::slices_eq src s l "wasm" 0 4)))))
 
-  ; Computes `1 << cmd_id` for `1 <= cmd_id <= 22` without shifting overflow.
+  ; Computes `1 << cmd_id` for `1 <= cmd_id <= 24` without shifting overflow.
   (fn cmd_bit
     (params (val cmd_id i64))
     (eff)
-    (req (and (ge cmd_id 1) (le cmd_id 22)))
+    (req (and (ge cmd_id 1) (le cmd_id 24)))
     (ret i64)
     (body
       (let_mut b 1)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i cmd_id) (ge b 1) (le b 4194304)))
+        (inv (and (ge i 0) (le i cmd_id) (ge b 1) (le b 16777216)))
         (decreases (sub cmd_id i))
-        (and (lt i cmd_id) (le b 2097152))
+        (and (lt i cmd_id) (le b 8388608))
         (set b (mul b 2))
         (set i (add i 1)))
       (ret b)))
@@ -359,6 +364,10 @@
         (then (ret (call make_err "error: missing required argument <consumer.wasm> for 'plate compose'\n"))))
       (if (and (eq cmd_id CMD_PLATE_COMPOSE) (eq has_out 0))
         (then (ret (call make_err "error: missing required option --out <path> for 'plate compose'\n"))))
+      (if (and (eq cmd_id CMD_PLATE_PULL) (lt pos_count 1))
+        (then (ret (call make_err "error: missing required argument <oci-ref> for 'plate pull'\n"))))
+      (if (and (eq cmd_id CMD_PLATE_PUSH) (lt pos_count 2))
+        (then (ret (call make_err "error: missing required arguments <plate> <oci-ref> for 'plate push'\n"))))
       (ret (alloc_bytes 0))))
 
   ; Parses NUL-delimited CLI argv into a canonical TLV command plan, help/version text, or usage error.
@@ -400,7 +409,7 @@
       (if (eq cmd_id CMD_PLATE_GROUP)
         (then
           (if (lt ntoks 2)
-            (then (ret (call make_err "error: expected subcommand 'inspect', 'verify', or 'compose' after 'plate'\n"))))
+            (then (ret (call make_err "error: expected subcommand 'inspect', 'verify', 'compose', 'pull', or 'push' after 'plate'\n"))))
           (let s1 (load starts 1))
           (let l1 (load lens 1))
           (if (or (lt s1 0) (lt l1 0) (gt s1 (len argv_nul)) (gt l1 (sub (len argv_nul) s1)))
@@ -415,7 +424,13 @@
                 (else
                   (if (call std/core/cursor::slices_eq argv_nul s1 l1 "compose" 0 7)
                     (then (set cmd_id CMD_PLATE_COMPOSE))
-                    (else (ret (call make_err_slice "error: unknown plate subcommand '" argv_nul s1 l1 "' (expected inspect, verify, or compose)\n"))))))))
+                    (else
+                      (if (call std/core/cursor::slices_eq argv_nul s1 l1 "pull" 0 4)
+                        (then (set cmd_id CMD_PLATE_PULL))
+                        (else
+                          (if (call std/core/cursor::slices_eq argv_nul s1 l1 "push" 0 4)
+                            (then (set cmd_id CMD_PLATE_PUSH))
+                            (else (ret (call make_err_slice "error: unknown plate subcommand '" argv_nul s1 l1 "' (expected inspect, verify, compose, pull, or push)\n"))))))))))))
           (set idx 2)))
       (if (eq cmd_id CMD_STD_GROUP)
         (then
@@ -432,7 +447,7 @@
             (else (ret (call make_err_slice "error: unknown std subcommand '" argv_nul s1 l1 "' (expected list)\n"))))
           (set idx 2)))
 
-      (if (or (lt cmd_id 1) (gt cmd_id 22))
+      (if (or (lt cmd_id 1) (gt cmd_id 24))
         (then (ret (call make_err "error: internal command id out of range\n"))))
 
       (let cbit (call cmd_bit cmd_id))
@@ -481,11 +496,11 @@
                     (let packed (call std/alloc/str_map::str_map_get_or flag_map fkey -1))
                     (if (lt packed 0)
                       (then (ret (call make_err_slice "error: unknown option '" argv_nul ts flen "'\n"))))
-                    (let allowed (band packed 16777215))
+                    (let allowed (band packed 4294967295))
                     (if (eq (band allowed cbit) 0)
                       (then (ret (call make_err_slice "error: option '" argv_nul ts flen "' is not valid for this command\n"))))
-                    (let tag (band (shr_u packed 24) 255))
-                    (let takes_val (band (shr_u packed 32) 1))
+                    (let tag (band (shr_u packed 32) 255))
+                    (let takes_val (band (shr_u packed 40) 1))
                     (if (eq takes_val 0)
                       (then
                         (if (ge eq_pos 0)

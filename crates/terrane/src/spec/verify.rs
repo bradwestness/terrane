@@ -39,10 +39,15 @@ pub struct VerifyConfig {
 
 impl Default for VerifyConfig {
     fn default() -> Self {
+        let mut plate_search_roots = vec![PathBuf::from("plates")];
+        let oci_root = crate::spec::oci::default_oci_plates_root();
+        if oci_root.is_dir() {
+            plate_search_roots.push(oci_root);
+        }
         Self {
             z3: Z3Config::default(),
             property_seed: 0x7E44_A4E0_0000_0001,
-            plate_search_roots: vec![PathBuf::from("plates")],
+            plate_search_roots,
             smt_mode: None,
         }
     }

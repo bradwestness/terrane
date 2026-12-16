@@ -132,9 +132,20 @@ Terrane ships its verified `std` meta-plate at `plates/std/` (**855/855 Z3 proof
 
 ## 3. Distribution & Polyglot Interop
 
-Because `.trn.v.md` exports standard **WebAssembly Interface Types (`.wit`)**, Terrane does not require a bespoke centralized package registry:
+Because `.trn.v.md` exports standard **WebAssembly Interface Types (`.wit`)** and WebAssembly Component Model binaries (`--component`), Terrane distributes Plates directly over standard **OCI Distribution Spec v1.1** registries (`ghcr.io`, Docker Hub, `wkg`, private registries) with zero bespoke centralized registry:
 
-- **Standard OCI Registries:** Wasm Components distribute natively over existing OCI registries (`ghcr.io`, Docker Hub, private registries) using Bytecode Alliance tooling (`wkg`).
-- **Polyglot Interop:** A Terrane module can import a Rust-compiled Wasm Component (e.g., `blake3.wasm` or `z3-bridge.wasm`) through the exact same `## Dependencies` boundary—and Rust, Go, Python, or JS hosts can import compiled Terrane packages directly.
+```bash
+# Push a verified Plate (plus optional WebAssembly Component layer) to an OCI registry
+terrane plate push greeter ghcr.io/org/terrane-greeter:0.1.0 --component
 
-See [[Agentic Confidence|Agentic-Confidence]] for how Terrane's own 11-pass self-hosted compiler is structured as the `plates/compiler/` Plate under `Only: alloc`.
+# Pull a BLAKE3-pinned Plate into the local OCI cache (~/.cache/terrane/oci/plates)
+terrane plate pull ghcr.io/org/terrane-greeter:0.1.0 --hash blake3:<64-hex>
+```
+
+- **OCI Artifact Layers:** Every pushed Plate uses `application/vnd.oci.image.manifest.v1+json` with a deterministic USTAR source/spec tarball (`application/vnd.terrane.plate.v1+tar`) and optional pre-verified WebAssembly Component (`application/vnd.wasm.component.v1+wasm`).
+- **Dual Integrity Verification:** `terrane plate pull` verifies every layer's `sha256:` digest, rejects path traversal / symlinks in archives, and recomputes the canonical `terrane-plate-v1` BLAKE3 Merkle root via `inspect_plate` against both `org.terrane.plate.blake3` and `--hash` before installing.
+- **Automatic Cache Resolution:** Pulled Plates installed under `TERRANE_OCI_CACHE/plates` (default `~/.cache/terrane/oci/plates`) are searched automatically by `terrane verify`, `terrane build`, and `terrane test` when referenced in `## Dependencies` with a BLAKE3 pin.
+- **Authentication:** Anonymous pulls work automatically via `WWW-Authenticate: Bearer` token exchange; set `TERRANE_OCI_TOKEN` (or `GITHUB_TOKEN`) for pushes and private repositories.
+- **Polyglot Interop:** Use `terrane build --component`, `terrane emit --component`, and `terrane plate compose` to compose Terrane Components with isolated linear memories or polyglot WIT Components.
+
+See [[Agentic Confidence|Agentic-Confidence]] for how Terrane's own 12-pass self-hosted compiler is structured as the `plates/compiler/` Plate under `Only: alloc`.
