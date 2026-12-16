@@ -1,14 +1,14 @@
-# Human Spec Format (`.trn.md`)
+# Human Spec Format (`.trn.v.md`)
 
-In Terrane, humans do not review parenthesized `.trn` implementation bodies. Instead, humans author and audit concise **Executable Markdown (`.trn.md`)** boundary specifications verified mechanically by `terrane verify`.
+In Terrane, humans do not review parenthesized `.trn` implementation bodies. Instead, humans author and audit concise **Executable Markdown (`.trn.v.md`)** boundary specifications verified mechanically by `terrane verify`.
 
-`.trn.md` renders natively on GitHub PRs, Wiki, and editors with Markdown tables, prose notes, human byte units (`1 KB`, `8 KB`), chained comparisons (`0 <= n <= 1024`), executable Mermaid diagrams, and multi-seed simulation sweeps—compiling directly into the canonical `Spec` AST for Z3 + Wasmtime enforcement and `.wit` world export.
+`.trn.v.md` renders natively on GitHub PRs, Wiki, and editors with Markdown tables, prose notes, human byte units (`1 KB`, `8 KB`), chained comparisons (`0 <= n <= 1024`), executable Mermaid diagrams, and multi-seed simulation sweeps—compiling directly into the canonical `Spec` AST for Z3 + Wasmtime enforcement and `.wit` world export.
 
-> Terrane's `.trn.md` format implements **[VerifiedMark Core `v0.1` (Level 2)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** and the canonical **[VerifiedMark WebAssembly Profile (`verifiedmark-wasm/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)**. See [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] for Terrane's runtime and tooling bindings.
+> Terrane's `.trn.v.md` format implements **[VerifiedMark Core `v0.1` (Level 2)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** and the canonical **[VerifiedMark WebAssembly Profile (`verifiedmark-wasm/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)**. See [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] for Terrane's runtime and tooling bindings.
 
 ---
 
-## Core Syntax (`.trn.md`)
+## Core Syntax (`.trn.v.md`)
 
 ```markdown
 # arena_sum
@@ -43,27 +43,27 @@ Allocates an `n`-element arena buffer, populates `1..=n`, and returns their arit
 - `fill_and_sum(n) == n * (n + 1) / 2`
 ```
 
-Key readability conveniences in `.trn.md`:
+Key readability conveniences in `.trn.v.md`:
 - **One canonical heading hierarchy & docstrings:** Top-level sections (`## Permissions`, `## Dependencies`, `## Constants`, `## Limits`, `## Invariants`, `## Includes`, `## Entrypoint`, `## Behavior`, `## Topology`, `## Sequence`) sit at `H2`, exported functions sit under `## Behavior` at `H3` (`### \`fn(params...) -> ret\``), and per-function subsections (`#### State Machine`, `#### Fuzz`, `#### Simulate`, `#### Case`, `#### Sequence`) sit at `H4`. Markdown example tables sit directly under `### \`fn(...)\`` with no wrapper subheading. Prose paragraphs under `# <name>` and `### \`fn(...)\``, plus `- Param \`name\`: ...` bullets, are captured into the canonical `Spec` AST to generate Rustdoc-style API documentation (`terrane doc`) and `///` doc comments in exported `.wit` worlds (`terrane wit`).
-- **Spec-driven visibility (no `pub`/`priv` keywords in `.trn`):** Functions listed under `## Behavior` in `<module>.trn.md` are the module's **public API** (exported in `.wasm` when compiled against a spec, callable across Plates, emitted to `.wit`, and documented by `terrane doc`). All other `(fn ...)` definitions in `<module>.trn` are **private module helpers**—still Z3-proved and capability-checked, but encapsulated so agents can freely refactor internals without breaking downstream Plates.
-- **Human-friendly permissions & Plate inheritance:** `Only: pure`, `Only: console` (`alloc, io`), `time` (`clock`), `filesystem` (`fs`), `database` (`db`), `network`/`sockets` (`net`), `random` (`rng`), `async`, `http`, `alloc`—automatically allowing listed capabilities and denying everything else. Leaf specs inside a Plate automatically inherit `## Permissions` and `## Limits` from their ancestor `_plate.trn.md` manifests; declare them on a leaf only when tightening below the Plate ceiling.
+- **Spec-driven visibility (no `pub`/`priv` keywords in `.trn`):** Functions listed under `## Behavior` in `<module>.trn.v.md` are the module's **public API** (exported in `.wasm` when compiled against a spec, callable across Plates, emitted to `.wit`, and documented by `terrane doc`). All other `(fn ...)` definitions in `<module>.trn` are **private module helpers**—still Z3-proved and capability-checked, but encapsulated so agents can freely refactor internals without breaking downstream Plates.
+- **Human-friendly permissions & Plate inheritance:** `Only: pure`, `Only: console` (`alloc, io`), `time` (`clock`), `filesystem` (`fs`), `database` (`db`), `network`/`sockets` (`net`), `random` (`rng`), `async`, `http`, `alloc`—automatically allowing listed capabilities and denying everything else. Leaf specs inside a Plate automatically inherit `## Permissions` and `## Limits` from their ancestor `_plate.trn.v.md` manifests; declare them on a leaf only when tightening below the Plate ceiling.
 - **Type aliases:** `int` (`i64`), `float` (`f64`), `text`/`string`/`str` (`bytes`), and `list`/`buffer` (`buf`) alongside `i32`/`i64`/`f64`/`bool`/`unit`/`buf`/`bytes`.
 - **BDD contracts (`Given` / `When ..., returns ...` / `Returns`) & struct `## Invariants`:** Preconditions use `- Given \`...\``; unconditional postconditions use `- Returns \`...\`` (shorthand `- Then \`>= 0\`` → `result >= 0`); conditional postconditions use `- When \`cond\`, then \`post\`` (desugaring to `(cond) implies (post)`). Module-level `## Invariants` (`- \`StructName\`: \`0 <= count <= len(data)\``) are automatically assumed on every input parameter of that struct type and Z3-proved on matching return values and `mut` parameters. Expressions support plain-English `and`, `or`, `not`, `implies`, `x between lo and hi`, `state is Variant` / `state is not Variant`, chained comparisons (`0 <= a <= max`), struct field access (`v.count`, `len(v.data)`), and slice quantifiers (`forall(i, 0, len(result), load(result, i) == 0)`).
-- **Optional named resource profiles (`Profile:`):** Instead of specifying raw byte/fuel limits on every leaf spec, declare `- Profile: embedded` (`4 KB` Wasm / `4 KB` memory / `10,000` fuel / `checked` overflow), `- Profile: standard` (`64 KB` / `1 MB` / `1,000,000` / `checked`), or `- Profile: heavy` (`128 KB` / `16 MB` / `50,000,000` / `checked`) once in `_plate.trn.md` (with any explicit `Wasm size:`, `Memory:`, `Fuel:`, or `Overflow: checked | bv64 | int` overriding that individual field).
+- **Optional named resource profiles (`Profile:`):** Instead of specifying raw byte/fuel limits on every leaf spec, declare `- Profile: embedded` (`4 KB` Wasm / `4 KB` memory / `10,000` fuel / `checked` overflow), `- Profile: standard` (`64 KB` / `1 MB` / `1,000,000` / `checked`), or `- Profile: heavy` (`128 KB` / `16 MB` / `50,000,000` / `checked`) once in `_plate.trn.v.md` (with any explicit `Wasm size:`, `Memory:`, `Fuel:`, or `Overflow: checked | bv64 | int` overriding that individual field).
 - **Inline example tables & uniform `#### Fuzz` sweeps:** Standard Markdown tables sit directly under `### \`fn(...)\``, and `#### Fuzz (N runs, ...)` combines uniform generators (`\`n\`: int(0..=1024)`, `\`s\`: bytes(0..=64)`, `\`s\`: ascii(0..=32)`, `\`xs\`: buf(0..=16, -50..=50)`) with single-backtick relational or boolean rules (`- \`decrypt(encrypt(s, k), k) == s\``, `- \`is_non_neg(n)\``).
 
 ### Generating Rustdoc-Style API Docs (`terrane doc`)
 
-Run `terrane doc` on any specs directory to emit a self-contained, searchable static HTML documentation site (including Plate indexes, effective `_plate.trn.md` ceilings, capability/budget badges, function signatures, prose docs, parameter tables, Z3 contracts, examples, and live Mermaid diagrams):
+Run `terrane doc` on any specs directory to emit a self-contained, searchable static HTML documentation site (including Plate indexes, effective `_plate.trn.v.md` ceilings, capability/budget badges, function signatures, prose docs, parameter tables, Z3 contracts, examples, and live Mermaid diagrams):
 
 ```bash
 terrane doc -o ./api-docs
 ```
 
-Every `.trn.md` spec also exports documented WebAssembly Interface Types (`/// ...` comments) via:
+Every `.trn.v.md` spec also exports documented WebAssembly Interface Types (`/// ...` comments) via:
 
 ```bash
-terrane wit plates/examples/arena_sum.trn.md
+terrane wit plates/examples/arena_sum.trn.v.md
 ```
 
 ### Rich Typed Example Tables
@@ -164,7 +164,7 @@ Terrane treats the Mermaid diagram as a **closed-world, exhaustive specification
 
 ## Executable Mermaid Sequences (`## Sequence` / `#### Sequence`) & Topologies (`## Topology`)
 
-In addition to `stateDiagram-v2` FSMs, `.trn.md` executes two more GitHub-rendered Mermaid diagram types:
+In addition to `stateDiagram-v2` FSMs, `.trn.v.md` executes two more GitHub-rendered Mermaid diagram types:
 
 ### Multi-Step Interaction Traces (`sequenceDiagram`)
 Use top-level `## Sequence: <label>` (calling across multiple exports) or function-level `#### Sequence: <label>` with optional `- Seed: <N>`:
@@ -245,7 +245,7 @@ Supported clauses (per [VerifiedMark Core Level 2](https://github.com/bradwestne
 
 ## Spec-Only Interfaces (`## Interface`) & Compile-Time DI (`## Bindings`)
 
-High-level Plates can depend on **contract-only `## Interface` specs** (no `.trn` implementation file allowed) and bind concrete implementations at compile time via `## Bindings` in `_plate.trn.md` (or a leaf/test spec override):
+High-level Plates can depend on **contract-only `## Interface` specs** (no `.trn` implementation file allowed) and bind concrete implementations at compile time via `## Bindings` in `_plate.trn.v.md` (or a leaf/test spec override):
 
 ```markdown
 # payments/gateway
@@ -282,9 +282,9 @@ Before linking, Terrane proves **behavioral subtyping** for every bound implemen
 5. **Deterministic Scenarios, Seeded Properties & Resource Budgets (`scenario` + `budget`):**
    - Executes every example and seeded property (always including range endpoints) inside Wasmtime and enforces `max_fuel` and `max_arena_bytes`.
 
-## Namespaces & Directory Policies (`_plate.trn.md`)
+## Namespaces & Directory Policies (`_plate.trn.v.md`)
 
-Large repositories can organize specs into nested directories using slash-separated namespaces (`# compiler/sexpr_lexer`) and drop an optional `_plate.trn.md` into any directory to declare **monotonic capability and budget ceilings**:
+Large repositories can organize specs into nested directories using slash-separated namespaces (`# compiler/sexpr_lexer`) and drop an optional `_plate.trn.v.md` into any directory to declare **monotonic capability and budget ceilings**:
 
 ```markdown
 # compiler
@@ -298,8 +298,8 @@ Large repositories can organize specs into nested directories using slash-separa
 - Fuel: <= 10,000
 ```
 
-When you run `terrane verify <plates-dir>` (for example, `terrane verify plates/compiler`, or simply `terrane verify` for the whole `plates/` tree or a single-Plate root repo), Terrane resolves each spec's local `.trn/<name>.trn` implementation automatically, composes every ancestor `_plate.trn.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
+When you run `terrane verify <plates-dir>` (for example, `terrane verify plates/compiler`, or simply `terrane verify` for the whole `plates/` tree or a single-Plate root repo), Terrane resolves each spec's local `.trn/<name>.trn` implementation automatically, composes every ancestor `_plate.trn.v.md` outermost-first, rejects any child policy or spec that attempts to widen capabilities or budgets, and verifies each spec against its matching `.trn` module.
 
 ## Exporting `.wit`
 
-Run `terrane wit <spec.trn.md>` to emit a standard WebAssembly Component Model `.wit` world. Hierarchical namespaces like `compiler/sexpr_lexer` map directly to `package compiler:sexpr-lexer@0.1.0;`.
+Run `terrane wit <spec.trn.v.md>` to emit a standard WebAssembly Component Model `.wit` world. Hierarchical namespaces like `compiler/sexpr_lexer` map directly to `package compiler:sexpr-lexer@0.1.0;`.

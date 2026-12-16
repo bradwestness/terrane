@@ -1,7 +1,7 @@
 //! Stage 3C end-to-end tests for the 8-pass self-hosted verify/compile orchestrator
 //! (`compiler/orchestrator.trn` -> `orchestrator.wasm`), proving Path A zero-Rust self-hosting:
 //! 1. Stage 2 self-compiled `.wasm` binaries (all 8 passes) verify real examples and
-//!    verify `compiler/orchestrator.trn` itself under `plates/compiler/_plate.trn.md`.
+//!    verify `compiler/orchestrator.trn` itself under `plates/compiler/_plate.trn.v.md`.
 //! 2. All 6 verification gates catch violations (policy widening, capability escape,
 //!    missing export, arity mismatch, `result`-param anti-cheat, unproved Z3 bug, Wasm budget).
 
@@ -55,51 +55,51 @@ fn self_hosted_stage2_pipeline_verifies_examples_and_itself_zero_rust() {
     let pipeline = build_stage2_pipeline();
     let z3 = Z3Config::default();
     let compiler_policy =
-        fs::read_to_string(repo_file("plates/compiler/_plate.trn.md")).expect("compiler policy");
+        fs::read_to_string(repo_file("plates/compiler/_plate.trn.v.md")).expect("compiler policy");
 
     let cases: [(&str, &str, bool); 9] = [
         (
-            "plates/examples/ring_math.trn.md",
+            "plates/examples/ring_math.trn.v.md",
             "plates/examples/.trn/ring_math.trn",
             false,
         ),
         (
-            "plates/examples/arena_sum.trn.md",
+            "plates/examples/arena_sum.trn.v.md",
             "plates/examples/.trn/arena_sum.trn",
             false,
         ),
         (
-            "plates/examples/caesar_cipher.trn.md",
+            "plates/examples/caesar_cipher.trn.v.md",
             "plates/examples/.trn/caesar_cipher.trn",
             false,
         ),
         (
-            "plates/examples/hello_world.trn.md",
+            "plates/examples/hello_world.trn.v.md",
             "plates/examples/.trn/hello_world.trn",
             false,
         ),
         (
-            "plates/examples/geometry.trn.md",
+            "plates/examples/geometry.trn.v.md",
             "plates/examples/.trn/geometry.trn",
             false,
         ),
         (
-            "plates/examples/order_fsm.trn.md",
+            "plates/examples/order_fsm.trn.v.md",
             "plates/examples/.trn/order_fsm.trn",
             false,
         ),
         (
-            "plates/examples/async_hedged_fetch.trn.md",
+            "plates/examples/async_hedged_fetch.trn.v.md",
             "plates/examples/.trn/async_hedged_fetch.trn",
             false,
         ),
         (
-            "plates/compiler/sexpr_lexer.trn.md",
+            "plates/compiler/sexpr_lexer.trn.v.md",
             "plates/compiler/.trn/sexpr_lexer.trn",
             true,
         ),
         (
-            "plates/compiler/orchestrator.trn.md",
+            "plates/compiler/orchestrator.trn.v.md",
             "plates/compiler/.trn/orchestrator.trn",
             true,
         ),
@@ -173,7 +173,7 @@ fn self_hosted_orchestrator_catches_all_six_gate_failures() {
     assert_eq!(r_bug.fail_mask & 32, 32);
     assert!(r_bug.obligations_proved < r_bug.obligations_total);
 
-    // 4. Ancestor `_plate.trn.md` widening violation -> GATE_SPEC_POLICY (1)
+    // 4. Ancestor `_plate.trn.v.md` widening violation -> GATE_SPEC_POLICY (1)
     let root_pol = "# root\n## Permissions\n- Only: pure\n## Limits\n- Wasm size: <= 1 KB\n";
     let wide_spec =
         "# child\n## Permissions\n- Only: alloc\n## Behavior\n### `id(x: int) -> int`\n";

@@ -1,5 +1,5 @@
 //! Self-hosted lexer verification test: proves `compiler/sexpr_lexer.trn` with Z3,
-//! verifies it against `specs/compiler/sexpr_lexer.trn.md`, compiles it to `.wasm` and Cranelift AOT,
+//! verifies it against `specs/compiler/sexpr_lexer.trn.v.md`, compiles it to `.wasm` and Cranelift AOT,
 //! and verifies deterministic lexing, spans, comments, string escapes, and bootstrap parity
 //! across the repository corpus (including lexing its own source code!).
 
@@ -24,7 +24,7 @@ fn self_hosted_lexer_proves_and_lexes_every_trn_including_itself() {
     let lexer_src =
         fs::read_to_string(repo_file("plates/compiler/.trn/sexpr_lexer.trn")).expect("read lexer");
     let spec_src =
-        fs::read_to_string(repo_file("plates/compiler/sexpr_lexer.trn.md")).expect("read spec");
+        fs::read_to_string(repo_file("plates/compiler/sexpr_lexer.trn.v.md")).expect("read spec");
 
     let lexer_module = parse_module(&lexer_src).expect("parse lexer");
     assert!(check_module_self_hosted(&lexer_module).expect("check").ok);

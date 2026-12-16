@@ -249,7 +249,7 @@
         (set i (add i 1)))
       (ret false)))
 
-  ; Returns true if `src[s..e]` ends with `.trn.md`.
+  ; Returns true if `src[s..e]` ends with `.trn.v.md`.
   (fn ends_with_trn_md
     (params (ref src bytes) (val s i64) (val e i64))
     (eff)
@@ -257,10 +257,10 @@
     (ret bool)
     (body
       (let n (sub e s))
-      (if (lt n 7) (then (ret false)))
-      (ret (call std/core/cursor::slices_eq src (sub e 7) 7 ".trn.md" 0 7))))
+      (if (lt n 9) (then (ret false)))
+      (ret (call std/core/cursor::slices_eq src (sub e 9) 9 ".trn.v.md" 0 9))))
 
-  ; Returns true if `src[s..e]` has basename `_plate.trn.md`.
+  ; Returns true if `src[s..e]` has basename `_plate.trn.v.md`.
   (fn is_plate_path
     (params (ref src bytes) (val s i64) (val e i64))
     (eff)
@@ -268,9 +268,9 @@
     (ret bool)
     (body
       (let n (sub e s))
-      (if (and (eq n 13) (call std/core/cursor::slices_eq src s 13 "_plate.trn.md" 0 13))
+      (if (and (eq n 15) (call std/core/cursor::slices_eq src s 15 "_plate.trn.v.md" 0 15))
         (then (ret true)))
-      (if (and (ge n 14) (call std/core/cursor::slices_eq src (sub e 14) 14 "/_plate.trn.md" 0 14))
+      (if (and (ge n 16) (call std/core/cursor::slices_eq src (sub e 16) 16 "/_plate.trn.v.md" 0 16))
         (then (ret true)))
       (ret false)))
 
@@ -593,7 +593,7 @@
             (set scan seg_e))))
       (ret unit)))
 
-  ; Parses one `_plate.trn.md` and stores its metadata & 16-word header at slot `pidx`.
+  ; Parses one `_plate.trn.v.md` and stores its metadata & 16-word header at slot `pidx`.
   ; Returns empty bytes on success or `[1, err...]` on parse error.
   (fn parse_one_plate
     (params
@@ -667,7 +667,7 @@
         (set k (add k 1)))
       (ret (alloc_bytes 0))))
 
-  ; Parses one module `*.trn.md`, checks slug uniqueness, composes ancestor policies, and records metadata.
+  ; Parses one module `*.trn.v.md`, checks slug uniqueness, composes ancestor policies, and records metadata.
   ; Returns empty bytes on success or `[1, err...]` on error.
   (fn parse_one_module
     (params
@@ -983,7 +983,7 @@
       (let_mut plate_count 0)
       (let_mut mod_count 0)
 
-      ; 1. Partition `\n`-delimited file listing into `_plate.trn.md` and module `*.trn.md`
+      ; 1. Partition `\n`-delimited file listing into `_plate.trn.v.md` and module `*.trn.v.md`
       (let_mut pos 0)
       (while
         (inv (and (ge pos 0) (le pos llen) (ge plate_count 0) (le plate_count MAX_PLATES) (ge mod_count 0) (le mod_count MAX_MODS)))
@@ -1017,7 +1017,7 @@
           (then (set pos (add e 1)))
           (else (set pos llen))))
 
-      ; 2. Parse all `_plate.trn.md` manifests & ceilings
+      ; 2. Parse all `_plate.trn.v.md` manifests & ceilings
       (let plate_meta (alloc (mul MAX_PLATES PLATE_STRIDE)))
       (let plate_hdrs (alloc (mul MAX_PLATES 16)))
       (let text_sb (call std/alloc/str_buf::str_buf_new 8192))
@@ -1035,7 +1035,7 @@
         (set pi (add pi 1)))
       (let plate_text (call std/alloc/str_buf::str_buf_finish text_sb))
 
-      ; 3. Parse all module `*.trn.md` specs, check slug collisions, compose ancestor policies
+      ; 3. Parse all module `*.trn.v.md` specs, check slug collisions, compose ancestor policies
       (let mod_meta (alloc (mul MAX_MODS MOD_STRIDE)))
       (let mod_eff (alloc (mul MAX_MODS 4)))
       (let_mut total_fns 0)

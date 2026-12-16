@@ -18,7 +18,7 @@
         (set i (sub i 1)))
       (ret -1)))
 
-  ; Maps `<dir>/<name>.trn.md` -> `<dir>/.trn/<name>.trn` (or `<name>.trn.md` -> `.trn/<name>.trn`).
+  ; Maps `<dir>/<name>.trn.v.md` -> `<dir>/.trn/<name>.trn` (or `<name>.trn.v.md` -> `.trn/<name>.trn`).
   (fn resolve_spec_module_path
     (params (ref spec_path bytes))
     (eff alloc)
@@ -27,15 +27,15 @@
     (ret bytes)
     (body
       (let n (len spec_path))
-      (if (le n 7) (then (ret spec_path)))
-      (if (not (call std/core/cursor::slices_eq spec_path (sub n 7) 7 ".trn.md" 0 7))
+      (if (le n 9) (then (ret spec_path)))
+      (if (not (call std/core/cursor::slices_eq spec_path (sub n 9) 9 ".trn.v.md" 0 9))
         (then (ret spec_path)))
       (let slash (call last_index_of_byte spec_path 47))
       (let name_start (select (ge slash 0) (add slash 1) 0))
-      (let stem_len (sub (sub n 7) name_start))
+      (let stem_len (sub (sub n 9) name_start))
       (if (le stem_len 0) (then (ret spec_path)))
       (let dir_len (select (ge slash 0) (add slash 1) 0))
-      ; Output length = dir_len + 5 (".trn/") + stem_len + 4 (".trn") = n + 2
+      ; Output length = dir_len + 5 (".trn/") + stem_len + 4 (".trn") = n
       (let out_len (add (add dir_len 5) (add stem_len 4)))
       (let out (alloc_bytes out_len))
       (if (gt dir_len 0)

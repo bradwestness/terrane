@@ -15,7 +15,7 @@ fn ws_cfg() -> RunConfig {
     }
 }
 
-/// Maps `<dir>/<name>.trn.md` -> `<dir>/.trn/<name>.trn` via `cli.wasm::resolve_spec_module_path`.
+/// Maps `<dir>/<name>.trn.v.md` -> `<dir>/.trn/<name>.trn` via `cli.wasm::resolve_spec_module_path`.
 pub(crate) fn resolve_spec_module_path_wasm(spec: &Path) -> PathBuf {
     let raw = spec.to_string_lossy();
     if let Ok(res) = run_wasm_with_bytes(

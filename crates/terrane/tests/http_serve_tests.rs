@@ -167,13 +167,13 @@ fn write_temp_htmx_demo_plate() -> PathBuf {
     std::fs::create_dir_all(&trn_dir).expect("mkdir temp plate");
 
     std::fs::write(
-        dir.join("_plate.trn.md"),
+        dir.join("_plate.trn.v.md"),
         "# htmx_demo\n\n## Permissions\n- Only: `alloc`\n\n## Limits\n- Wasm size: <= 32 KB\n- Fuel: <= 500,000\n",
     )
-    .expect("write _plate.trn.md");
+    .expect("write _plate.trn.v.md");
 
     std::fs::write(
-        dir.join("app.trn.md"),
+        dir.join("app.trn.v.md"),
         r"# htmx_demo/app
 
 ## Permissions
@@ -199,7 +199,7 @@ Decodes `title` from an HTML form submission, renders an HTMX partial when `HX-R
 - Returns `len(result) >= 32`
 ",
     )
-    .expect("write app.trn.md");
+    .expect("write app.trn.v.md");
 
     std::fs::write(
         trn_dir.join("app.trn"),

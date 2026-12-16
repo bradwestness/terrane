@@ -4,7 +4,7 @@
 //! Resolves `## Dependencies` plates (including transitive plate dependencies), verifies BLAKE3
 //! Merkle hash pins on every direct and transitive edge, enforces visibility and monotonic
 //! per-call-edge capability attenuation (`allow: ...`), blocks phantom direct calls to undeclared
-//! transitive plates, overlays imported `.trn.md` contracts & `## Invariants`, and merges **only**
+//! transitive plates, overlays imported `.trn.v.md` contracts & `## Invariants`, and merges **only**
 //! transitively reachable dependency functions, structs, and enums into a single linked `Module`.
 
 use crate::ir::{Module, format_module};

@@ -116,7 +116,7 @@
       (let te (call std/core/cursor::trim_end raw 0 rn))
       (ret (call copy_slice raw 0 te))))
 
-  ; Applies `_plate.trn.md` policy at `pol_path` (if present and valid) onto 16-word `child_hdr`.
+  ; Applies `_plate.trn.v.md` policy at `pol_path` (if present and valid) onto 16-word `child_hdr`.
   (fn apply_plate_policy_if_exists
     (params (ref pol_path bytes) (mut child_hdr buf))
     (eff alloc fs)
@@ -201,7 +201,7 @@
           (if (lt (call std/core/cursor::index_of_slice mod_name 0 filter) 0)
             (then (ret false)))))
 
-      ; Compose root `_plate.trn.md` + parent dir `_plate.trn.md` ceilings
+      ; Compose root `_plate.trn.v.md` + parent dir `_plate.trn.v.md` ceilings
       (let eff_hdr (alloc SPEC_HDR))
       (let_mut hi 0)
       (while
@@ -210,13 +210,13 @@
         (lt hi SPEC_HDR)
         (store eff_hdr hi (load sbuf hi))
         (set hi (add hi 1)))
-      (do (call apply_plate_policy_if_exists "_plate.trn.md" eff_hdr))
+      (do (call apply_plate_policy_if_exists "_plate.trn.v.md" eff_hdr))
       (let slash (call std/core/cursor::index_of_byte rel_path 0 (len rel_path) 47))
       (if (gt slash 0)
         (then
           (let psb (call std/alloc/str_buf::str_buf_new 64))
           (do (call std/alloc/str_buf::str_buf_push_slice psb rel_path 0 (add slash 1)))
-          (do (call std/alloc/str_buf::str_buf_push_bytes psb "_plate.trn.md"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes psb "_plate.trn.v.md"))
           (let sub_pol (call std/alloc/str_buf::str_buf_finish psb))
           (do (call apply_plate_policy_if_exists sub_pol eff_hdr))))
 
@@ -365,9 +365,9 @@
         (let nl (call std/core/cursor::index_of_byte listing pos n 10))
         (let end (select (ge nl 0) nl n))
         (let plen (sub end pos))
-        (if (and (gt plen 7)
-                 (call ends_with listing pos plen ".trn.md")
-                 (not (call ends_with listing pos plen "_plate.trn.md"))
+        (if (and (gt plen 9)
+                 (call ends_with listing pos plen ".trn.v.md")
+                 (not (call ends_with listing pos plen "_plate.trn.v.md"))
                  (not (call is_tests_path listing pos end)))
           (then
             (let rel (call copy_slice listing pos plen))

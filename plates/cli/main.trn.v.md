@@ -56,7 +56,7 @@ Serializes a JSON-RPC 2.0 MCP `tools/call` response envelope.
 
 ### `resolve_spec_module_path(spec_path: bytes) -> bytes`
 
-Maps `<dir>/<name>.trn.md` to `<dir>/.trn/<name>.trn`.
+Maps `<dir>/<name>.trn.v.md` to `<dir>/.trn/<name>.trn`.
 
 - Given `len(spec_path) <= 4096`
 - Returns `len(result) <= len(spec_path) + 8`
@@ -105,14 +105,14 @@ Formats the multi-line `terrane plate inspect` output.
 
 ### `generate_docs(in_prefix: bytes, out_prefix: bytes, version: bytes, logo_name: bytes) -> bytes`
 
-Generates complete Rustdoc-style static HTML & CSS API documentation from `.trn.md` specs under `in_prefix` into `out_prefix` via `cli/doc/generator` (embedding optional `version` in page footers and optional `logo_name` as brand icon & favicon).
+Generates complete Rustdoc-style static HTML & CSS API documentation from `.trn.v.md` specs under `in_prefix` into `out_prefix` via `cli/doc/generator` (embedding optional `version` in page footers and optional `logo_name` as brand icon & favicon).
 
 - Given `len(in_prefix) <= 256 and len(out_prefix) <= 256 and len(version) <= 64 and len(logo_name) <= 64`
 - Returns `len(result) >= 1`
 
 ### `resolve_plate(plate_name: bytes) -> bytes`
 
-Resolves a Plate directory (or matching root `_plate.trn.md`), recursively loads `## Includes` with cycle detection, composes ancestor policy ceilings, resolves executable `## Entrypoint`s, and computes the canonical `terrane-plate-v1` BLAKE3 Merkle hash.
+Resolves a Plate directory (or matching root `_plate.trn.v.md`), recursively loads `## Includes` with cycle detection, composes ancestor policy ceilings, resolves executable `## Entrypoint`s, and computes the canonical `terrane-plate-v1` BLAKE3 Merkle hash.
 
 - Given `len(plate_name) <= 256`
 - Returns `len(result) >= 1`
@@ -126,7 +126,7 @@ Links a consumer module against its declared direct and transitive `## Dependenc
 
 ### `plan_workspace(specs_label: bytes, src_label: bytes) -> bytes`
 
-Discovers `.trn.md` specs and `.trn` modules across confined `specs/` and `src/` mounts via `cli/workspace/planner`, validates and composes ancestor `_plate.trn.md` policy chains, and resolves spec-to-module bindings into a deterministic TLV plan.
+Discovers `.trn.v.md` specs and `.trn` modules across confined `specs/` and `src/` mounts via `cli/workspace/planner`, validates and composes ancestor `_plate.trn.v.md` policy chains, and resolves spec-to-module bindings into a deterministic TLV plan.
 
 - Given `len(specs_label) <= 2048 and len(src_label) <= 2048`
 - Returns `len(result) >= 1`

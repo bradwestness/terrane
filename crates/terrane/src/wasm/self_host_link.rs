@@ -11,7 +11,7 @@ use crate::wasm::self_host_smt::SmtMode;
 use crate::wasm::tlv::pass_cfg;
 use serde::{Deserialize, Serialize};
 
-/// Monotonic `_plate.trn.md` ceiling composition result from `plate_linker.wasm`.
+/// Monotonic `_plate.trn.v.md` ceiling composition result from `plate_linker.wasm`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfHostPolicyResult {
     /// Bitmask of policy violation categories (`0` = no violations).

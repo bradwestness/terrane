@@ -1,7 +1,7 @@
 # cli/init/scaffold
 
 Self-hosted project scaffolder for `terrane init [name] [--lib | --workspace] [--force]`.
-Writes convention-over-configuration Terrane project skeletons (`_plate.trn.md`, `.trn.md` specs,
+Writes convention-over-configuration Terrane project skeletons (`_plate.trn.v.md`, `.trn.v.md` specs,
 `.trn/*.trn` implementations, `.gitattributes`, `.gitignore`, `.editorconfig`, `.mcp.json`,
 `.vscode/settings.json`, `.github/workflows/ci.yml`, and a Terrane-idiomatic `AGENTS.md`) via capability-confined `std/fs/file`.
 

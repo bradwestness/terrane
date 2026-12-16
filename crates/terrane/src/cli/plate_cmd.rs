@@ -1,4 +1,4 @@
-//! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trn.md`).
+//! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trn.v.md`).
 
 use crate::cli::cli_workspace::format_plate_summary_wasm;
 use crate::cli::spec_cmd::default_plates_root;

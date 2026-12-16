@@ -1,4 +1,4 @@
-//! Tests for the Executable Markdown (`.trn.md`) dialect and chained comparisons.
+//! Tests for the Executable Markdown (`.trn.v.md`) dialect and chained comparisons.
 
 use terrane::spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_spec};
 use terrane::wasm::parse_module;
@@ -986,7 +986,7 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
     let xss_out = out_dir.join("xss_out");
     std::fs::create_dir_all(&xss_dir).expect("mkdir xss");
     std::fs::write(
-        xss_dir.join("xss_demo.trn.md"),
+        xss_dir.join("xss_demo.trn.v.md"),
         "# xss_demo\n\nModule <script>alert(1)</script> doc.\n\n## Permissions\n- Only: pure\n\n## Behavior\n\n### `id(x: int) -> int`\n\nFn <img src=x onerror=alert(2)> doc.\n\n- Param `x`: Param <b>bold</b>.\n",
     )
     .expect("write xss spec");
@@ -1004,8 +1004,8 @@ fn docgen_generates_searchable_api_docs_from_specs_dir() {
     let dup_dir = out_dir.join("dup_specs");
     let dup_out = out_dir.join("dup_out");
     std::fs::create_dir_all(&dup_dir).expect("mkdir dup");
-    std::fs::write(dup_dir.join("a.trn.md"), "# a/b\n\n## Behavior\n").expect("write a");
-    std::fs::write(dup_dir.join("b.trn.md"), "# a__b\n\n## Behavior\n").expect("write b");
+    std::fs::write(dup_dir.join("a.trn.v.md"), "# a/b\n\n## Behavior\n").expect("write a");
+    std::fs::write(dup_dir.join("b.trn.v.md"), "# a__b\n\n## Behavior\n").expect("write b");
     let dup_err = terrane::spec::generate_api_docs(&dup_dir, &dup_out)
         .expect_err("expected slug collision error");
     assert!(

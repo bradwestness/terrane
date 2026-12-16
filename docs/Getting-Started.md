@@ -30,13 +30,13 @@ cargo run -- prove plates/examples/.trn/arena_sum.trn
 
 Proves `alloc >= 0`, loop invariant entry & preservation, static `load`/`store` buffer bounds (`0 <= idx < len`), and function postconditions.
 
-### 3. Verify Against a Human `.trn.md` Boundary
+### 3. Verify Against a Human `.trn.v.md` Boundary
 
-Terrane uses **standalone Plates with local `.trn/` folders**: each Plate holds its human `.trn.md` specs and `_plate.trn.md` manifest at the top level, with checked-in verified agent implementations hidden in `<plate>/.trn/<name>.trn`. You can pass just the spec file, a Plate directory, or no arguments at all:
+Terrane uses **standalone Plates with local `.trn/` folders**: each Plate holds its human `.trn.v.md` specs and `_plate.trn.v.md` manifest at the top level, with checked-in verified agent implementations hidden in `<plate>/.trn/<name>.trn`. You can pass just the spec file, a Plate directory, or no arguments at all:
 
 ```bash
-cargo run -- verify plates/examples/ring_math.trn.md
-cargo run -- verify plates/examples/arena_sum.trn.md
+cargo run -- verify plates/examples/ring_math.trn.v.md
+cargo run -- verify plates/examples/arena_sum.trn.v.md
 cargo run -- verify plates/compiler
 cargo run -- verify
 ```
@@ -46,7 +46,7 @@ Runs the full 6-gate pipeline: static check → capability confinement → expor
 ### 4. Export a WebAssembly Component `.wit` World
 
 ```bash
-cargo run -- wit plates/examples/arena_sum.trn.md
+cargo run -- wit plates/examples/arena_sum.trn.v.md
 ```
 
 ### 5. Inspect the BLAKE3 Content-Addressed Graph
@@ -58,7 +58,7 @@ cargo run -- graph plates/examples/.trn/ring_math.trn
 ### 6. Run & Build Executable Plates (or Emit Individual Terranes)
 
 ```bash
-# Zero-flag executable Plate execution (convention `main.trn.md` or `_plate.trn.md` `## Entrypoint`)
+# Zero-flag executable Plate execution (convention `main.trn.v.md` or `_plate.trn.v.md` `## Entrypoint`)
 cargo run -- run
 cargo run -- run -- Alice
 cargo run -- build greeter --verify
@@ -84,4 +84,4 @@ cargo run -- verify plates/compiler
 cargo run --release -- bootstrap --check
 ```
 
-Verifies all 12 self-hosted compiler and optimizer passes under `plates/compiler/_plate.trn.md` and confirms bit-exact `Stage 2 == Stage 3` self-compilation fixed-point convergence across every embedded seed in `plates/compiler/.trn/bootstrap/`.
+Verifies all 12 self-hosted compiler and optimizer passes under `plates/compiler/_plate.trn.v.md` and confirms bit-exact `Stage 2 == Stage 3` self-compilation fixed-point convergence across every embedded seed in `plates/compiler/.trn/bootstrap/`.

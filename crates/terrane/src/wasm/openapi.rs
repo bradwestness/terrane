@@ -7,7 +7,7 @@ use crate::wasm::{
     run_wasm_with_bytes_and_i64s,
 };
 
-/// Emits an `OpenAPI` 3.1.0 + JSON Schema 2020-12 JSON string from raw `.trn.md` bytes and
+/// Emits an `OpenAPI` 3.1.0 + JSON Schema 2020-12 JSON string from raw `.trn.v.md` bytes and
 /// `spec_parser.wasm`'s flat 6-word record buffer (with effective policy header words `4..8`).
 /// Returns an empty string when the spec declares zero `## Routes`.
 pub fn emit_openapi_json_self_hosted(
@@ -35,7 +35,7 @@ pub fn emit_openapi_json_self_hosted(
     })
 }
 
-/// Parses `.trn.md` source via `spec_parser.wasm` and emits its `OpenAPI` 3.1.0 JSON via
+/// Parses `.trn.v.md` source via `spec_parser.wasm` and emits its `OpenAPI` 3.1.0 JSON via
 /// `doc_emit.wasm::emit_openapi_json`.
 pub fn export_openapi_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
     let parsed = parse_markdown_spec_self_hosted(spec_md)?.map_err(|e| {

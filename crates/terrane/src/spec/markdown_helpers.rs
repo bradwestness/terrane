@@ -1,4 +1,4 @@
-//! Thin `.trn.md` hydration adapters backed by `compiler/bootstrap/spec_values.wasm`
+//! Thin `.trn.v.md` hydration adapters backed by `compiler/bootstrap/spec_values.wasm`
 //! (`parse_contract_bullet`, `parse_table_header`, `parse_sm_bullet`, `validate_sm_transitions`).
 
 use crate::ir::{SExpr, Type};

@@ -34,12 +34,12 @@ async function readRepoFile(relPath) {
   return await Deno.readTextFile(new URL(`../../${relPath}`, import.meta.url));
 }
 
-Deno.test("Stage 3A spec_parser.wasm parses real .trn.md specs and rejects errors in V8", async () => {
+Deno.test("Stage 3A spec_parser.wasm parses real .trn.v.md specs and rejects errors in V8", async () => {
   const specParserMod = await loadBootstrapMod("spec_parser");
-  const orderMd = await readRepoFile("plates/examples/order_fsm.trn.md");
+  const orderMd = await readRepoFile("plates/examples/order_fsm.trn.v.md");
   const parsed = await parseSpecWithWasm(specParserMod, orderMd);
 
-  assertEquals(parsed.ok, true, "order_fsm.trn.md must parse");
+  assertEquals(parsed.ok, true, "order_fsm.trn.v.md must parse");
   assertEquals(parsed.name, "examples/order_fsm");
   assertEquals(parsed.hasAllowlist, true);
   assertEquals(parsed.allow.join(","), "alloc");
@@ -60,7 +60,7 @@ Deno.test("Stage 3C orchestrator.wasm::emit_wit generates documented .wit worlds
     loadBootstrapMod("spec_parser"),
     loadBootstrapMod("orchestrator"),
   ]);
-  const orderMd = await readRepoFile("plates/examples/order_fsm.trn.md");
+  const orderMd = await readRepoFile("plates/examples/order_fsm.trn.v.md");
   const parsed = await parseSpecWithWasm(specParserMod, orderMd);
   assertEquals(parsed.ok, true);
 
@@ -101,35 +101,35 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
   ]);
   const stage3Mods = { specParserMod, plateLinkerMod, orchestratorMod };
 
-  const compilerPolicy = await readRepoFile("plates/compiler/_plate.trn.md");
+  const compilerPolicy = await readRepoFile("plates/compiler/_plate.trn.v.md");
   const pairs = [
     [
-      "plates/examples/order_fsm.trn.md",
+      "plates/examples/order_fsm.trn.v.md",
       "plates/examples/.trn/order_fsm.trn",
       null,
     ],
     [
-      "plates/examples/async_hedged_fetch.trn.md",
+      "plates/examples/async_hedged_fetch.trn.v.md",
       "plates/examples/.trn/async_hedged_fetch.trn",
       null,
     ],
     [
-      "plates/examples/caesar_cipher.trn.md",
+      "plates/examples/caesar_cipher.trn.v.md",
       "plates/examples/.trn/caesar_cipher.trn",
       null,
     ],
     [
-      "plates/examples/geometry.trn.md",
+      "plates/examples/geometry.trn.v.md",
       "plates/examples/.trn/geometry.trn",
       null,
     ],
     [
-      "plates/examples/hello_world.trn.md",
+      "plates/examples/hello_world.trn.v.md",
       "plates/examples/.trn/hello_world.trn",
       null,
     ],
     [
-      "plates/compiler/sexpr_lexer.trn.md",
+      "plates/compiler/sexpr_lexer.trn.v.md",
       "plates/compiler/.trn/sexpr_lexer.trn",
       compilerPolicy,
     ],
@@ -170,7 +170,7 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
   }
 
   // Live edit 1: tightening capabilities (`Only: alloc` -> `Only: pure`) is caught!
-  const orderSpec = await readRepoFile("plates/examples/order_fsm.trn.md");
+  const orderSpec = await readRepoFile("plates/examples/order_fsm.trn.v.md");
   const orderMod = await readRepoFile("plates/examples/.trn/order_fsm.trn");
   const orderCompiled = await compileSourceWithWasm(
     lexerMod,
@@ -206,7 +206,7 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
   assertEquals(budgetFail.ok, false, "100 B budget must reject 1548 B wasm");
   assert(budgetFail.verdict.budgetErrors > 0, "expected budgetErrors > 0");
 
-  // Live edit 3: renaming an exported function in `.trn.md` is caught!
+  // Live edit 3: renaming an exported function in `.trn.v.md` is caught!
   const missingFn = orderSpec.replace("is_terminal(", "is_done(");
   const expFail = await verifySpecPipelineWithWasm(
     stage3Mods,
@@ -217,8 +217,8 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
   assertEquals(expFail.ok, false, "renamed export must fail");
   assertEquals(expFail.exports.missing, 1, "expected 1 missing export");
 
-  // Live edit 4: widening `sexpr_lexer.trn.md` past `_plate.trn.md` is caught by `plate_linker.wasm`!
-  const lexSpec = await readRepoFile("plates/compiler/sexpr_lexer.trn.md");
+  // Live edit 4: widening `sexpr_lexer.trn.v.md` past `_plate.trn.v.md` is caught by `plate_linker.wasm`!
+  const lexSpec = await readRepoFile("plates/compiler/sexpr_lexer.trn.v.md");
   const lexMod = await readRepoFile("plates/compiler/.trn/sexpr_lexer.trn");
   const lexCompiled = await compileSourceWithWasm(
     lexerMod,
@@ -238,7 +238,7 @@ Deno.test("Full 8-pass browser pipeline verifies all playground presets and catc
     lexCompiled,
     { policyMd: compilerPolicy },
   );
-  assertEquals(polFail.ok, false, "widening past _plate.trn.md must fail");
+  assertEquals(polFail.ok, false, "widening past _plate.trn.v.md must fail");
   assert(
     polFail.policy && polFail.policy.violationCount > 0,
     "expected policy violation from plate_linker.wasm",

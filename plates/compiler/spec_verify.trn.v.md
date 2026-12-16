@@ -1,6 +1,6 @@
 # compiler/spec_verify
 
-Self-hosted `.trn.md` verification analysis pass: parses canonical `#### Fuzz` headings and single-backtick relational/boolean rules, generates deterministic corpus + mutated fuzz batches (`XorShift64`), synthesizes valid extremal boundary corners from `Given` (`requires`) contracts, and validates/overlays spec-authoritative `(req ...)` / `(ens ...)` contracts directly on S-expression module ASTs.
+Self-hosted `.trn.v.md` verification analysis pass: parses canonical `#### Fuzz` headings and single-backtick relational/boolean rules, generates deterministic corpus + mutated fuzz batches (`XorShift64`), synthesizes valid extremal boundary corners from `Given` (`requires`) contracts, and validates/overlays spec-authoritative `(req ...)` / `(ens ...)` contracts directly on S-expression module ASTs.
 
 ## Limits
 - Wasm size: <= 56 KB

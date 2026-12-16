@@ -51,8 +51,8 @@ fn terrane_init_app_verifies_runs_and_guards_overwrites() {
         ".vscode/settings.json",
         ".github/workflows/ci.yml",
         "AGENTS.md",
-        "_plate.trn.md",
-        "main.trn.md",
+        "_plate.trn.v.md",
+        "main.trn.v.md",
         ".trn/main.trn",
     ] {
         assert!(proj.join(rel).is_file(), "missing scaffolded file {rel}");
@@ -137,7 +137,7 @@ fn terrane_init_lib_and_workspace_verify_out_of_the_box() {
         "init --lib failed: {}",
         String::from_utf8_lossy(&init_lib.stderr)
     );
-    assert!(lib_dir.join("lib.trn.md").is_file());
+    assert!(lib_dir.join("lib.trn.v.md").is_file());
     assert!(lib_dir.join(".trn/lib.trn").is_file());
 
     let verify_lib = Command::new(terrane_bin())
@@ -163,8 +163,8 @@ fn terrane_init_lib_and_workspace_verify_out_of_the_box() {
         "init --workspace failed: {}",
         String::from_utf8_lossy(&init_ws.stderr)
     );
-    assert!(ws_dir.join("plates/my_ws/_plate.trn.md").is_file());
-    assert!(ws_dir.join("plates/my_ws/main.trn.md").is_file());
+    assert!(ws_dir.join("plates/my_ws/_plate.trn.v.md").is_file());
+    assert!(ws_dir.join("plates/my_ws/main.trn.v.md").is_file());
     assert!(ws_dir.join("plates/my_ws/.trn/main.trn").is_file());
 
     let verify_ws = Command::new(terrane_bin())

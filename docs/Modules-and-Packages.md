@@ -1,41 +1,41 @@
 # Terranes & Plates Architecture
 
-Terrane avoids traditional package-manager failure modes (`node_modules` bloat, mutable semver diamond conflicts, arbitrary `build.rs` supply-chain execution, and capability laundering) by combining **Plates** (capability-bounded package & meta-package bundles), its **BLAKE3 content-addressed graph**, **`.trn.md` capability contracts**, and the **WebAssembly Component Model**.
+Terrane avoids traditional package-manager failure modes (`node_modules` bloat, mutable semver diamond conflicts, arbitrary `build.rs` supply-chain execution, and capability laundering) by combining **Plates** (capability-bounded package & meta-package bundles), its **BLAKE3 content-addressed graph**, **`.trn.v.md` capability contracts**, and the **WebAssembly Component Model**.
 
-> Just like geological **terranes** accrete into tectonic **plates** along explicit fault boundaries, a Terrane **terrane** (module) is a single verified crustal unit, and a **plate** is a capability-bounded, BLAKE3-Merkle-pinned bundle of terranes—or recursively a **meta-plate** bundling sub-plates—that composes along typed `.trn.md` / `.wit` interfaces.
+> Just like geological **terranes** accrete into tectonic **plates** along explicit fault boundaries, a Terrane **terrane** (module) is a single verified crustal unit, and a **plate** is a capability-bounded, BLAKE3-Merkle-pinned bundle of terranes—or recursively a **meta-plate** bundling sub-plates—that composes along typed `.trn.v.md` / `.wit` interfaces.
 
 ### Glossary
 
 | Term | File / CLI | Meaning |
 | :--- | :--- | :--- |
-| **Terrane** *(module)* | `foo.trn` + `foo.trn.md` | Single verified implementation + human-audited fault-boundary spec |
-| **Plate** | `_plate.trn.md` / `terrane plate` | Capability-bounded bundle of terranes enforcing directory-wide monotonic capability & resource ceilings; recursively composes sub-plates via `## Includes` (a **meta-plate**) |
+| **Terrane** *(module)* | `foo.trn` + `foo.trn.v.md` | Single verified implementation + human-audited fault-boundary spec |
+| **Plate** | `_plate.trn.v.md` / `terrane plate` | Capability-bounded bundle of terranes enforcing directory-wide monotonic capability & resource ceilings; recursively composes sub-plates via `## Includes` (a **meta-plate**) |
 | **Dependency** | `## Dependencies` | Capability-attenuated plate import with optional `blake3:` Merkle pin |
 
 ---
 
 ## 1. Standalone Plates Layout: `plates/` + Local `.trn/`, Hierarchical Namespaces & Directory Policies
 
-Inside a Terrane workspace, each **Plate** is a completely self-contained directory under `plates/` (or at the repo root for a single-Plate project): human-authored `_plate.trn.md` manifests and `<name>.trn.md` boundary specs sit cleanly at the top level, while checked-in, Z3-verified `.trn` implementations live in a local hidden `.trn/` subfolder (`**/.trn/**/*.trn linguist-generated=true` in `.gitattributes` so human PR diffs focus on `.trn.md` boundaries):
+Inside a Terrane workspace, each **Plate** is a completely self-contained directory under `plates/` (or at the repo root for a single-Plate project): human-authored `_plate.trn.v.md` manifests and `<name>.trn.v.md` boundary specs sit cleanly at the top level, while checked-in, Z3-verified `.trn` implementations live in a local hidden `.trn/` subfolder (`**/.trn/**/*.trn linguist-generated=true` in `.gitattributes` so human PR diffs focus on `.trn.v.md` boundaries):
 
 ```text
 my-service/
   plates/
-    _plate.trn.md           # optional workspace-wide ceiling
+    _plate.trn.v.md           # optional workspace-wide ceiling
     billing/
-      _plate.trn.md         # Plate manifest & monotonic capability/budget ceiling
-      ledger.trn.md         # human boundary spec
-      vat.trn.md
+      _plate.trn.v.md         # Plate manifest & monotonic capability/budget ceiling
+      ledger.trn.v.md         # human boundary spec
+      vat.trn.v.md
       .trn/
         ledger.trn          # checked-in, Z3-verified agent impl
         vat.trn
 ```
 
-*(A single-Plate repository doesn't even need a `plates/` wrapper: place `_plate.trn.md`, `ledger.trn.md`, and `.trn/ledger.trn` directly at the repo root and `terrane verify` / `terrane doc` auto-detect it.)*
+*(A single-Plate repository doesn't even need a `plates/` wrapper: place `_plate.trn.v.md`, `ledger.trn.v.md`, and `.trn/ledger.trn` directly at the repo root and `terrane verify` / `terrane doc` auto-detect it.)*
 
-- **Hierarchical namespaces (`a/b/c`):** Terranes and specs declare slash-separated namespaces (`(module compiler/sexpr_lexer ...)` in S-expr IR, `# compiler/sexpr_lexer` in `.trn.md`), and cross-namespace calls use `::` (`(call std/alloc/vec::vec_new ...)`).
+- **Hierarchical namespaces (`a/b/c`):** Terranes and specs declare slash-separated namespaces (`(module compiler/sexpr_lexer ...)` in S-expr IR, `# compiler/sexpr_lexer` in `.trn.v.md`), and cross-namespace calls use `::` (`(call std/alloc/vec::vec_new ...)`).
 - **Direct WIT mapping:** `terrane wit` maps `compiler/sexpr_lexer` cleanly to `package compiler:sexpr-lexer@0.1.0; world sexpr-lexer { ... }` (while single-segment names default to `package terrane:<name>@0.1.0;`).
-- **Monotonic directory policies (`_plate.trn.md`):** Drop an optional `_plate.trn.md` into any `plates/` directory to enforce capability and budget ceilings across the entire subtree:
+- **Monotonic directory policies (`_plate.trn.v.md`):** Drop an optional `_plate.trn.v.md` into any `plates/` directory to enforce capability and budget ceilings across the entire subtree:
 
 ```markdown
 # compiler
@@ -50,12 +50,12 @@ my-service/
 ```
 
 - **Strict monotonic tightening:** Child policies and leaf specs inherit ancestor ceilings automatically and can only narrow them further—any attempt to widen an allowlist, enable a denied capability, or exceed an ancestor Wasm/memory/fuel ceiling fails verification immediately at the `policy` gate.
-- **Recursive convention verification:** Run `terrane verify` (defaults to `plates/`, or `.` for a single-Plate repo), `terrane verify plates/compiler`, or `terrane verify plates/examples/arena_sum.trn.md` — Terrane resolves `<dir>/.trn/<name>.trn` automatically, loads ancestor `_plate.trn.md` ceilings, and verifies every module in one pass.
+- **Recursive convention verification:** Run `terrane verify` (defaults to `plates/`, or `.` for a single-Plate repo), `terrane verify plates/compiler`, or `terrane verify plates/examples/arena_sum.trn.v.md` — Terrane resolves `<dir>/.trn/<name>.trn` automatically, loads ancestor `_plate.trn.v.md` ceilings, and verifies every module in one pass.
 - **Content-addressed identity (`#blake3`):** Beneath the human namespace tree, every function's canonical identity is the BLAKE3 hash of its normalized AST (`#a3d95896`). Circular dependencies are impossible by construction, and multiple versions can safely coexist during incremental agent refactors.
 
 ---
 
-## 2. Plates & Meta-Plates (`_plate.trn.md`)
+## 2. Plates & Meta-Plates (`_plate.trn.v.md`)
 
 Instead of forcing consumers to import dozens of individual `.wasm` files, Terrane groups verified modules into **Plates**—and a plate can recursively bundle sub-plates via `## Includes` (a **meta-plate**):
 
@@ -87,13 +87,13 @@ terrane plate inspect std
 terrane plate verify std
 ```
 
-### Executable Plates (`main.trn.md` & `## Entrypoint`)
+### Executable Plates (`main.trn.v.md` & `## Entrypoint`)
 
 Any standalone Plate becomes directly runnable and buildable with zero extra configuration when it either:
-1. Contains a root `main.trn.md` exporting `main` (convention, e.g., `plates/greeter/main.trn.md`), or
-2. Declares an explicit `## Entrypoint` in `_plate.trn.md` (`- \`app/cli::run\`` or `- \`runner\`` defaulting to `::main`).
+1. Contains a root `main.trn.v.md` exporting `main` (convention, e.g., `plates/greeter/main.trn.v.md`), or
+2. Declares an explicit `## Entrypoint` in `_plate.trn.v.md` (`- \`app/cli::run\`` or `- \`runner\`` defaulting to `::main`).
 
-`_plate.trn.md` `## Permissions` and `## Limits` directly define the runtime Wasmtime sandbox—disallowed host imports are never even registered at instantiation time:
+`_plate.trn.v.md` `## Permissions` and `## Limits` directly define the runtime Wasmtime sandbox—disallowed host imports are never even registered at instantiation time:
 
 ```bash
 # Run the sole executable Plate (or single-Plate root repo), forwarding CLI args
@@ -119,9 +119,9 @@ A consumer imports an entire plate or meta-plate in one line, optionally pinning
 ```
 
 - **Static Capability Attenuation:** Even though the `std` meta-plate includes both `std/core` (`Only: pure`) and `std/alloc` (`Only: alloc`), importing `- \`std\` (allow: pure)` lets a module call pure `std/core/hash::mix53` or `std/core/utf8::is_valid_utf8` while **statically rejecting** any call into `std/alloc` at verification time (`dependencies` gate).
-- **Spec-Driven Visibility:** Cross-Plate calls (`ns::fn`) may only target functions declared under `## Behavior` in the dependency's `<ns>.trn.md` spec; internal helpers (e.g., `std/alloc/map::hash_key`, `std/alloc/map::map_rehash`, `std/alloc/heap::entry_less`) remain private to their module and are omitted from spec-compiled `.wasm` export tables.
+- **Spec-Driven Visibility:** Cross-Plate calls (`ns::fn`) may only target functions declared under `## Behavior` in the dependency's `<ns>.trn.v.md` spec; internal helpers (e.g., `std/alloc/map::hash_key`, `std/alloc/map::map_rehash`, `std/alloc/heap::entry_less`) remain private to their module and are omitted from spec-compiled `.wasm` export tables.
 - **Automatic Call-Graph Tree-Shaking:** `terrane::spec::linker` performs a deterministic BFS from the consumer's functions and links **only** the transitively reachable dependency functions & structs (for example, `plates/examples/.trn/std_demo.trn` imports all of `std` yet strips unused functions to emit a tiny `.wasm` binary).
-- **Modular Z3 Verification:** Consumer functions are proved against imported modules' audited `.trn.md` `requires`/`ensures` contracts without re-proving the plate's internal implementations.
+- **Modular Z3 Verification:** Consumer functions are proved against imported modules' audited `.trn.v.md` `requires`/`ensures` contracts without re-proving the plate's internal implementations.
 - **BLAKE3 Merkle Pinning:** Any drift or tampering inside any module of a pinned plate changes its Merkle root and immediately fails verification.
 
 ### Standard Library Meta-Plate (`std`)
@@ -132,7 +132,7 @@ Terrane ships its verified `std` meta-plate at `plates/std/` (**855/855 Z3 proof
 
 ## 3. Distribution & Polyglot Interop
 
-Because `.trn.md` exports standard **WebAssembly Interface Types (`.wit`)**, Terrane does not require a bespoke centralized package registry:
+Because `.trn.v.md` exports standard **WebAssembly Interface Types (`.wit`)**, Terrane does not require a bespoke centralized package registry:
 
 - **Standard OCI Registries:** Wasm Components distribute natively over existing OCI registries (`ghcr.io`, Docker Hub, private registries) using Bytecode Alliance tooling (`wkg`).
 - **Polyglot Interop:** A Terrane module can import a Rust-compiled Wasm Component (e.g., `blake3.wasm` or `z3-bridge.wasm`) through the exact same `## Dependencies` boundary—and Rust, Go, Python, or JS hosts can import compiled Terrane packages directly.

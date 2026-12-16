@@ -56,8 +56,8 @@ struct PlannedSpec {
     budget: Budget,
 }
 
-/// Recursively verifies all `.trn.md` files under `specs_dir` against matching
-/// `.trn` modules under `src_dir`, automatically applying ancestor `_plate.trn.md` ceilings
+/// Recursively verifies all `.trn.v.md` files under `specs_dir` against matching
+/// `.trn` modules under `src_dir`, automatically applying ancestor `_plate.trn.v.md` ceilings
 /// via self-hosted `cli.wasm::plan_workspace`.
 ///
 /// # Errors

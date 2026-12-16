@@ -21,7 +21,7 @@ report formatters (`check`, `prove`, `verify`, `doc`, `plate inspect`) built on
 
 ### `resolve_spec_module_path(spec_path: bytes) -> bytes`
 
-Maps `<dir>/<name>.trn.md` to `<dir>/.trn/<name>.trn` (and `<name>.trn.md` to `.trn/<name>.trn`), leaving non-`.trn.md` paths unchanged.
+Maps `<dir>/<name>.trn.v.md` to `<dir>/.trn/<name>.trn` (and `<name>.trn.v.md` to `.trn/<name>.trn`), leaving non-`.trn.v.md` paths unchanged.
 
 - Given `len(spec_path) <= 4096`
 - Returns `len(result) <= len(spec_path) + 8`
@@ -30,10 +30,10 @@ Maps `<dir>/<name>.trn.md` to `<dir>/.trn/<name>.trn` (and `<name>.trn.md` to `.
 | --- | --- |
 | "plates" | "plates" |
 | "plates/std" | "plates/std" |
-| "plates/examples/arena_sum.trn.md" | "plates/examples/.trn/arena_sum.trn" |
-| "/repo/plates/compiler/ir_checker.trn.md" | "/repo/plates/compiler/.trn/ir_checker.trn" |
-| "foo.trn.md" | ".trn/foo.trn" |
-| ".trn.md" | ".trn.md" |
+| "plates/examples/arena_sum.trn.v.md" | "plates/examples/.trn/arena_sum.trn" |
+| "/repo/plates/compiler/ir_checker.trn.v.md" | "/repo/plates/compiler/.trn/ir_checker.trn" |
+| "foo.trn.v.md" | ".trn/foo.trn" |
+| ".trn.v.md" | ".trn.v.md" |
 
 ### `default_build_output_path(plate_dir: bytes, plate_name: bytes, aot: bool) -> bytes`
 

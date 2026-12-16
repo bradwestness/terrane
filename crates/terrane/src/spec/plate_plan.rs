@@ -1,7 +1,7 @@
 //! Self-hosted `cli.wasm::resolve_plate` Wasm bridge and TLV plan decoder.
 //!
 //! Executes Plate directory & standalone root discovery, recursive `## Includes` cycle detection,
-//! ancestor `_plate.trn.md` policy ceiling composition, capability enforcement, executable
+//! ancestor `_plate.trn.v.md` policy ceiling composition, capability enforcement, executable
 //! `## Entrypoint` resolution, canonical IR formatting, and `terrane-plate-v1` BLAKE3 Merkle
 //! hashing strictly inside `plates/cli/.trn/bootstrap/cli.wasm` under a read-only
 //! capability-confined filesystem root.
@@ -19,7 +19,7 @@ use std::path::Path;
 pub struct PlateMemberMetadata {
     /// Canonical module namespace.
     pub namespace: String,
-    /// Relative `.trn.md` spec path under `plates_root`.
+    /// Relative `.trn.v.md` spec path under `plates_root`.
     pub spec_rel: String,
     /// Relative `.trn` module path under `plates_root`.
     pub module_rel: String,
@@ -42,11 +42,11 @@ pub struct ResolvedPlatePlan {
     pub name: String,
     /// Whether this plate lives directly at `plates_root` (standalone root plate).
     pub is_root: bool,
-    /// Whether `_plate.trn.md` exists.
+    /// Whether `_plate.trn.v.md` exists.
     pub has_manifest: bool,
     /// Effective capability ceiling of the plate.
     pub capabilities: CapabilityPolicy,
-    /// Optional resource budget ceiling declared in `_plate.trn.md`.
+    /// Optional resource budget ceiling declared in `_plate.trn.v.md`.
     pub budget: Budget,
     /// Direct sub-plates bundled by this plate.
     pub includes: Vec<String>,

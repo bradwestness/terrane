@@ -1441,7 +1441,7 @@ pre code {
   overflow-x: auto;
 }
 
-/* Inline SVG Mermaid diagrams inside rendered .trn.md */
+/* Inline SVG Mermaid diagrams inside rendered .trn.v.md */
 .md-diagram {
   margin: 0.65rem 0 0.85rem;
   padding: 0.65rem;

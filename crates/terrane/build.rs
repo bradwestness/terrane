@@ -1,4 +1,4 @@
-//! Build script generating the zero-drift embedded `plates/std/**/*.trn.md` fallback table
+//! Build script generating the zero-drift embedded `plates/std/**/*.trn.v.md` fallback table
 //! used by `terrane std list` and MCP `terrane_std_catalog` when invoked outside a Terrane
 //! workspace containing `plates/std/`.
 
@@ -26,7 +26,7 @@ fn collect_specs(root: &Path, cur: &Path, out: &mut Vec<(String, PathBuf)>) {
         } else if path
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with(".trn.md"))
+            .is_some_and(|n| n.ends_with(".trn.v.md"))
         {
             println!("cargo:rerun-if-changed={}", path.display());
             if let Ok(rel) = path.strip_prefix(root) {
@@ -55,7 +55,7 @@ fn main() {
     let mut f = fs::File::create(&dest).expect("create embedded_std_specs.rs");
     writeln!(
         f,
-        "/// Embedded `plates/std/**/*.trn.md` fallback table generated at build time."
+        "/// Embedded `plates/std/**/*.trn.v.md` fallback table generated at build time."
     )
     .expect("write doc");
     writeln!(f, "pub const EMBEDDED_STD_SPECS: &[(&str, &str)] = &[").expect("write header");

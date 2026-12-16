@@ -1,9 +1,9 @@
 # cli/init/catalog
 
 Self-hosted standard library catalog generator powering `terrane std list [filter] [--json]`
-and MCP `terrane_std_catalog`. Scans mounted `std/` `.trn.md` specs via `std/fs/file`, parses
+and MCP `terrane_std_catalog`. Scans mounted `std/` `.trn.v.md` specs via `std/fs/file`, parses
 module headers, doc summaries, and exported signatures via `compiler/spec_parser`, composes
-ancestor `_plate.trn.md` capability ceilings via `compiler/plate_linker`, and renders either
+ancestor `_plate.trn.v.md` capability ceilings via `compiler/plate_linker`, and renders either
 human-readable text or RFC 8259 JSON.
 
 ## Dependencies

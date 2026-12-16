@@ -1,8 +1,8 @@
 # cli/plate/resolver
 
-Resolves a standalone Terrane Plate (directory Plate or single-module `<ns>.trn.md` target,
+Resolves a standalone Terrane Plate (directory Plate or single-module `<ns>.trn.v.md` target,
 including recursive `## Includes` sub-plates with cycle detection), composes ancestor
-`_plate.trn.md` policy ceilings, enforces capability ceilings against parsed `.trn` function
+`_plate.trn.v.md` policy ceilings, enforces capability ceilings against parsed `.trn` function
 effects, skips spec-only `## Interface` members (rejecting forbidden `.trn` implementations for
 them), resolves executable `## Entrypoint` declarations, and computes deterministic
 `terrane-plate-v1` BLAKE3-256 Merkle roots inside WebAssembly.
@@ -48,7 +48,7 @@ Resolves `plate_name` inside the optional VFS mount prefix `root_prefix` (`""` f
 
 ### `resolve_plate(plate_name: bytes) -> bytes`
 
-Resolves `plate_name` inside the capability-confined filesystem root and returns either `[0, tlv_plan...]` on success or `[1, utf8_error...]` on failure. An explicit `## Entrypoint` without `::<fn>` defaults to `main`, and a plate without `## Entrypoint` resolves `main.trn.md::main` by convention.
+Resolves `plate_name` inside the capability-confined filesystem root and returns either `[0, tlv_plan...]` on success or `[1, utf8_error...]` on failure. An explicit `## Entrypoint` without `::<fn>` defaults to `main`, and a plate without `## Entrypoint` resolves `main.trn.v.md::main` by convention.
 
 - Given `len(plate_name) <= 256`
 - Returns `len(result) >= 1`
@@ -75,7 +75,7 @@ Derives the Wasmtime runtime capability allowlist bitmask (`0..=2047`) from pack
 
 ### `discover_executable_plates() -> bytes`
 
-Scans the mounted plates root once via `std/fs/file::list_files`, resolves every candidate plate directory containing `_plate.trn.md` or `main.trn.md`, and returns `[0, u32 count, (u32-str name)...]` in sorted lexicographic order.
+Scans the mounted plates root once via `std/fs/file::list_files`, resolves every candidate plate directory containing `_plate.trn.v.md` or `main.trn.v.md`, and returns `[0, u32 count, (u32-str name)...]` in sorted lexicographic order.
 
 - Returns `len(result) >= 5`
 

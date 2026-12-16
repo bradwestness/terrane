@@ -56,7 +56,7 @@ cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane --bin terrane "${CARGO
 "$BIN" emit "$ROOT/plates/examples/.trn/effect_logger.trn" -o "$OUT/wasm/effect_logger.wasm"
 "$BIN" doc "$ROOT/plates" -o "$OUT/api" --logo "$ROOT/assets/icon.png"
 
-# Generate spec-first live presets JSON directly from repository .trn.md specs and .trn modules
+# Generate spec-first live presets JSON directly from repository .trn.v.md specs and .trn modules
 python3 - "$ROOT" "$OUT/presets.json" <<'PY'
 import json, pathlib, sys
 
@@ -65,10 +65,10 @@ out_path = pathlib.Path(sys.argv[2])
 
 presets = {
     "order_fsm": {
-        "label": "order_fsm.trn.md — Order Fulfillment & Payment Lifecycle (FSM + Z3)",
-        "specPath": "plates/examples/order_fsm.trn.md",
+        "label": "order_fsm.trn.v.md — Order Fulfillment & Payment Lifecycle (FSM + Z3)",
+        "specPath": "plates/examples/order_fsm.trn.v.md",
         "modulePath": "plates/examples/.trn/order_fsm.trn",
-        "spec": (root / "plates/examples/order_fsm.trn.md").read_text(encoding="utf-8"),
+        "spec": (root / "plates/examples/order_fsm.trn.v.md").read_text(encoding="utf-8"),
         "source": (root / "plates/examples/.trn/order_fsm.trn").read_text(encoding="utf-8"),
         "bugKind": "z3",
         "bugTitle": "Agent accidentally allowed cancelling a Shipped order",
@@ -125,10 +125,10 @@ presets = {
         "argHint": "state: 0=Pending, 1=Authorized, 2=Captured, 3=Shipped, 4=Cancelled, 5=Refunded · event: 0=Authorize, 1=Capture, 2=Ship, 3=Cancel, 4=Refund (try 3, 3 for Shipped+Cancel -> -1)",
     },
     "async_hedged_fetch": {
-        "label": "async_hedged_fetch.trn.md — Hedged Multi-Region RPC & Timeout Cancellation (async)",
-        "specPath": "plates/examples/async_hedged_fetch.trn.md",
+        "label": "async_hedged_fetch.trn.v.md — Hedged Multi-Region RPC & Timeout Cancellation (async)",
+        "specPath": "plates/examples/async_hedged_fetch.trn.v.md",
         "modulePath": "plates/examples/.trn/async_hedged_fetch.trn",
-        "spec": (root / "plates/examples/async_hedged_fetch.trn.md").read_text(encoding="utf-8"),
+        "spec": (root / "plates/examples/async_hedged_fetch.trn.v.md").read_text(encoding="utf-8"),
         "source": (root / "plates/examples/.trn/async_hedged_fetch.trn").read_text(encoding="utf-8"),
         "bugKind": "z3",
         "bugTitle": "Agent violated timeout SLA postcondition & slept negative ms",
@@ -153,10 +153,10 @@ presets = {
         "argHint": "hedged_request(base_ms, jitter_ms, hedge_delay_ms, timeout_ms) -> 101=Primary, 202=Backup, -1=Timeout (change Seed to test deterministic replay!)",
     },
     "caesar_cipher": {
-        "label": "caesar_cipher.trn.md — Bounds-Proved UTF-8 Text Processor (alloc)",
-        "specPath": "plates/examples/caesar_cipher.trn.md",
+        "label": "caesar_cipher.trn.v.md — Bounds-Proved UTF-8 Text Processor (alloc)",
+        "specPath": "plates/examples/caesar_cipher.trn.v.md",
         "modulePath": "plates/examples/.trn/caesar_cipher.trn",
-        "spec": (root / "plates/examples/caesar_cipher.trn.md").read_text(encoding="utf-8"),
+        "spec": (root / "plates/examples/caesar_cipher.trn.v.md").read_text(encoding="utf-8"),
         "source": (root / "plates/examples/.trn/caesar_cipher.trn").read_text(encoding="utf-8"),
         "bugKind": "z3",
         "bugTitle": "Agent introduced an off-by-one buffer read",
@@ -186,10 +186,10 @@ presets = {
         "argHint": "shift_ascii(text, shift) rotates ASCII letters by 0..25 with Z3-proved zero out-of-bounds reads",
     },
     "geometry": {
-        "label": "geometry.trn.md — Bounding Boxes, Structs & Growable Arenas (alloc)",
-        "specPath": "plates/examples/geometry.trn.md",
+        "label": "geometry.trn.v.md — Bounding Boxes, Structs & Growable Arenas (alloc)",
+        "specPath": "plates/examples/geometry.trn.v.md",
         "modulePath": "plates/examples/.trn/geometry.trn",
-        "spec": (root / "plates/examples/geometry.trn.md").read_text(encoding="utf-8"),
+        "spec": (root / "plates/examples/geometry.trn.v.md").read_text(encoding="utf-8"),
         "source": (root / "plates/examples/.trn/geometry.trn").read_text(encoding="utf-8"),
         "bugKind": "checker",
         "bugTitle": "Agent omitted `alloc` capability when constructing structs",
@@ -211,10 +211,10 @@ presets = {
         "argHint": "rect_right_edge(x, y, w, h) allocates typed Point/Rect structs in linear memory and computes right edge x + w",
     },
     "hello_world": {
-        "label": "hello_world.trn.md — Least-Privilege UTF-8 Console Logger (Only: io)",
-        "specPath": "plates/examples/hello_world.trn.md",
+        "label": "hello_world.trn.v.md — Least-Privilege UTF-8 Console Logger (Only: io)",
+        "specPath": "plates/examples/hello_world.trn.v.md",
         "modulePath": "plates/examples/.trn/hello_world.trn",
-        "spec": (root / "plates/examples/hello_world.trn.md").read_text(encoding="utf-8"),
+        "spec": (root / "plates/examples/hello_world.trn.v.md").read_text(encoding="utf-8"),
         "source": (root / "plates/examples/.trn/hello_world.trn").read_text(encoding="utf-8"),
         "bugKind": "checker",
         "bugTitle": "Agent tried to sneak an undeclared `alloc` + unresolved `?todo` hole",
@@ -237,16 +237,16 @@ presets = {
         "argHint": "greet(times) writes static UTF-8 data to stdout 1..10 times with zero heap allocation",
     },
     "sexpr_lexer": {
-        "label": "compiler/sexpr_lexer.trn.md — Self-Compile Terrane's Own Lexer! (+ _plate.trn.md)",
-        "specPath": "plates/compiler/sexpr_lexer.trn.md",
+        "label": "compiler/sexpr_lexer.trn.v.md — Self-Compile Terrane's Own Lexer! (+ _plate.trn.v.md)",
+        "specPath": "plates/compiler/sexpr_lexer.trn.v.md",
         "modulePath": "plates/compiler/.trn/sexpr_lexer.trn",
-        "policyPath": "plates/compiler/_plate.trn.md",
-        "policy": (root / "plates/compiler/_plate.trn.md").read_text(encoding="utf-8"),
-        "spec": (root / "plates/compiler/sexpr_lexer.trn.md").read_text(encoding="utf-8"),
+        "policyPath": "plates/compiler/_plate.trn.v.md",
+        "policy": (root / "plates/compiler/_plate.trn.v.md").read_text(encoding="utf-8"),
+        "spec": (root / "plates/compiler/sexpr_lexer.trn.v.md").read_text(encoding="utf-8"),
         "source": (root / "plates/compiler/.trn/sexpr_lexer.trn").read_text(encoding="utf-8"),
         "bugKind": "z3",
         "bugTitle": "Agent broke `pack_span` bit-packing contract",
-        "bugExplanation": "Even Terrane's own self-hosted compiler passes are governed by `.trn.md` specs. If an agent breaks `pack_span`'s contract, Z3 catches it immediately.",
+        "bugExplanation": "Even Terrane's own self-hosted compiler passes are governed by `.trn.v.md` specs. If an agent breaks `pack_span`'s contract, Z3 catches it immediately.",
         "buggySource": """(module compiler/sexpr_lexer
   (fn pack_span
     (params (val start i64) (val length i64))

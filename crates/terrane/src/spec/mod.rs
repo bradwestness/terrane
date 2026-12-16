@@ -1,4 +1,4 @@
-//! Executable Markdown (`.trn.md`) boundary specification parser,
+//! Executable Markdown (`.trn.v.md`) boundary specification parser,
 //! WebAssembly Interface Types (`.wit`) exporter, and end-to-end verifier checking
 //! Terrane modules against capability boundaries, Z3 contracts, Wasm/fuel/arena budgets,
 //! deterministic scenarios, and executable Mermaid diagrams.
@@ -65,7 +65,7 @@ pub use verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_agains
 pub use wit::export_wit;
 pub use workspace::{DirectoryVerifyReport, SpecCheckEntry, verify_directory};
 
-/// Parses an Executable Markdown (`.trn.md`) specification into the canonical [`Spec`] AST.
+/// Parses an Executable Markdown (`.trn.v.md`) specification into the canonical [`Spec`] AST.
 pub fn parse_spec(input: &str) -> Result<Spec, SpecParseError> {
     parse_markdown_spec(input)
 }

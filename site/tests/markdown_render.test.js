@@ -18,9 +18,9 @@ function assertEquals(actual, expected, msg = "") {
   }
 }
 
-Deno.test("renderSpecMarkdown renders real order_fsm.trn.md with SVG state machine and tables", async () => {
+Deno.test("renderSpecMarkdown renders real order_fsm.trn.v.md with SVG state machine and tables", async () => {
   const md = await Deno.readTextFile(
-    new URL("plates/examples/order_fsm.trn.md", REPO),
+    new URL("plates/examples/order_fsm.trn.v.md", REPO),
   );
   const meta = extractSpecMeta(md);
   assertEquals(meta.name, "examples/order_fsm");

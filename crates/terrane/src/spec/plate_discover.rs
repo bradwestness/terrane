@@ -1,5 +1,5 @@
 //! Discovery and entrypoint resolution for executable standalone Plates
-//! (`main.trn.md` convention or explicit `## Entrypoint` in `_plate.trn.md`).
+//! (`main.trn.v.md` convention or explicit `## Entrypoint` in `_plate.trn.v.md`).
 
 use crate::spec::plate::{PLATE_FILENAME, TRN_DIR_NAME, parse_plate_manifest};
 use crate::wasm::tlv::TlvReader;
@@ -41,7 +41,7 @@ pub fn resolve_plate_target(
     }
 
     Err(format!(
-        "no executable plate found in '.' or '{}'; add 'main.trn.md' exporting 'main' or declare '## Entrypoint' in '_plate.trn.md'",
+        "no executable plate found in '.' or '{}'; add 'main.trn.v.md' exporting 'main' or declare '## Entrypoint' in '_plate.trn.v.md'",
         default_plates_dir.display()
     ))
 }
@@ -151,7 +151,7 @@ fn discover_executable_plates(root: &Path) -> Result<Vec<String>, String> {
 }
 
 /// Reads a `.trn` module file and, when it lives inside a Plate's `.trn/` folder alongside a
-/// sibling `<name>.trn.md` spec declaring `## Dependencies`, resolves and tree-shakes those Plate
+/// sibling `<name>.trn.v.md` spec declaring `## Dependencies`, resolves and tree-shakes those Plate
 /// dependencies into a self-contained formatted Terrane module source string.
 ///
 /// For standalone `.trn` files or modules whose sibling spec has no `## Dependencies`, returns
@@ -171,7 +171,7 @@ pub fn resolve_linked_trn_source(trn_path: &Path) -> Result<String, String> {
     let Some(stem) = trn_path.file_stem().and_then(|s| s.to_str()) else {
         return Ok(raw);
     };
-    let spec_path = plate_dir.join(format!("{stem}.trn.md"));
+    let spec_path = plate_dir.join(format!("{stem}.trn.v.md"));
     if !spec_path.is_file() {
         return Ok(raw);
     }

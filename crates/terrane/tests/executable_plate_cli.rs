@@ -141,12 +141,12 @@ fn cli_zero_flag_run_and_build_in_single_plate_root_repo() {
     let dir = unique_temp_dir("single_root");
     fs::create_dir_all(dir.join(".trn")).expect("mkdir .trn");
     fs::write(
-        dir.join("_plate.trn.md"),
+        dir.join("_plate.trn.v.md"),
         "# solo\n\n## Permissions\n- Only: io\n",
     )
     .expect("write manifest");
     fs::write(
-        dir.join("main.trn.md"),
+        dir.join("main.trn.v.md"),
         "# solo/main\n\n## Permissions\n- Only: io\n\n## Behavior\n\n### `main() -> int`\n- Returns `result == 0`\n",
     )
     .expect("write main spec");
@@ -215,15 +215,15 @@ fn cli_run_executable_plate_with_confined_host_fs_root() {
     fs::write(data_dir.join("input.txt"), b"hello-host-fs").expect("write input");
 
     fs::write(
-        plate_dir.join("_plate.trn.md"),
+        plate_dir.join("_plate.trn.v.md"),
         "# fs_echo\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Limits\n- Profile: standard\n",
     )
     .expect("write _plate");
     fs::write(
-        plate_dir.join("main.trn.md"),
+        plate_dir.join("main.trn.v.md"),
         "# fs_echo/main\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Behavior\n\n### `main(path: text) -> int`\n",
     )
-    .expect("write main.trn.md");
+    .expect("write main.trn.v.md");
     fs::write(
         plate_dir.join(".trn/main.trn"),
         "(module fs_echo/main\n\

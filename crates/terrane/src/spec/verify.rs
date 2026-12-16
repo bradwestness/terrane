@@ -60,7 +60,7 @@ pub struct VerifyFailure {
     pub witness: Option<BTreeMap<String, String>>,
 }
 
-/// Complete machine-readable report from verifying a Terrane module against a `.trn.md`.
+/// Complete machine-readable report from verifying a Terrane module against a `.trn.v.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifyReport {
     /// Spec name.

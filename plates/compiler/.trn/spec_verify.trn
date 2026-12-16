@@ -1,5 +1,5 @@
 ; Stage 4 self-hosted component (`compiler/spec_verify`):
-; Self-hosted `.trn.md` verification analysis pass:
+; Self-hosted `.trn.v.md` verification analysis pass:
 ;   1. `parse_property_heading` — parses `Fuzz (...)` / `Property (...)` headings + consts
 ;   2. `split_property_bullet`  — splits property rules on top-level relops
 ;   3. `generate_fuzz_batch`    — deterministic XorShift64 boundary + corpus-mutated fuzz generator

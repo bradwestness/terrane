@@ -22,7 +22,7 @@ fn load_module(path: &Path) -> Result<Module> {
 }
 
 /// Auto-detects the default plates root: `plates` in a multi-plate workspace, or `.` in a
-/// standalone single-plate repository whose root contains `_plate.trn.md`.
+/// standalone single-plate repository whose root contains `_plate.trn.v.md`.
 pub(crate) fn default_plates_root() -> PathBuf {
     let plates = PathBuf::from("plates");
     if plates.is_dir() {
@@ -35,13 +35,13 @@ pub(crate) fn default_plates_root() -> PathBuf {
 }
 
 /// Resolves the companion `.trn` file or single-root plate directory for a spec path:
-/// `<dir>/<name>.trn.md` -> `<dir>/.trn/<name>.trn` (with sibling `<dir>/<name>.trn` fallback),
+/// `<dir>/<name>.trn.v.md` -> `<dir>/.trn/<name>.trn` (with sibling `<dir>/<name>.trn` fallback),
 /// and directories resolve to themselves (`plates/std` -> `plates/std`).
 pub(crate) fn resolve_trn_companion(spec: &Path) -> PathBuf {
     let resolved = resolve_spec_module_path_wasm(spec);
     if resolved != spec && !resolved.is_file() {
         // Fallback to sibling `<dir>/<name>.trn` if `.trn/` subfolder doesn't exist
-        if let Some(raw) = spec.to_str().and_then(|s| s.strip_suffix(".trn.md")) {
+        if let Some(raw) = spec.to_str().and_then(|s| s.strip_suffix(".trn.v.md")) {
             let sibling = PathBuf::from(format!("{raw}.trn"));
             if sibling.is_file() {
                 return sibling;
@@ -278,15 +278,15 @@ mod tests {
             Path::new("plates/std")
         );
         assert_eq!(
-            resolve_trn_companion(Path::new("plates/examples/arena_sum.trn.md")),
+            resolve_trn_companion(Path::new("plates/examples/arena_sum.trn.v.md")),
             Path::new("plates/examples/.trn/arena_sum.trn")
         );
         assert_eq!(
-            resolve_trn_companion(Path::new("/repo/plates/compiler/ir_checker.trn.md")),
+            resolve_trn_companion(Path::new("/repo/plates/compiler/ir_checker.trn.v.md")),
             Path::new("/repo/plates/compiler/.trn/ir_checker.trn")
         );
         assert_eq!(
-            resolve_trn_companion(Path::new("custom/foo.trn.md")),
+            resolve_trn_companion(Path::new("custom/foo.trn.v.md")),
             Path::new("custom/.trn/foo.trn")
         );
     }

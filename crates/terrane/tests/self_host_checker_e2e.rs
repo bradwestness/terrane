@@ -1,5 +1,5 @@
 //! Stage 1C self-hosting parity test: proves `compiler/ir_checker.trn` with Z3 (159/159),
-//! verifies against `specs/compiler/ir_checker.trn.md`, compiles to `.wasm` + Cranelift AOT,
+//! verifies against `specs/compiler/ir_checker.trn.v.md`, compiles to `.wasm` + Cranelift AOT,
 //! chains `sexpr_lexer.wasm` -> `sexpr_parser.wasm` -> `ir_checker.wasm`, and verifies parity
 //! with Stage-0 Rust across every `.trn` file in the repository (including checking itself!)
 //! plus negative capability, loop-control, typed-hole, and structural diagnostics.
@@ -30,7 +30,7 @@ fn self_hosted_checker_proves_and_matches_stage0_on_every_trn_including_itself()
     let checker_src =
         fs::read_to_string(repo_file("plates/compiler/.trn/ir_checker.trn")).expect("read checker");
     let spec_src =
-        fs::read_to_string(repo_file("plates/compiler/ir_checker.trn.md")).expect("read spec");
+        fs::read_to_string(repo_file("plates/compiler/ir_checker.trn.v.md")).expect("read spec");
 
     let lexer_mod = parse_module(&lexer_src).expect("parse lexer");
     let parser_mod = parse_module(&parser_src).expect("parse parser");
