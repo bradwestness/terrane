@@ -3,9 +3,8 @@
 Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Verified `std/json` (`plates/std/json/`):** Zero-dependency, Z3-proved JSON parser and serializer in `plates/std/` for typed HTTP/API payloads.
-2. **HTTP API Plates (`std/http/server`, `## Routes`, `terrane serve <plate>`):** Inbound `## Routes` + typed HTTP request/response handlers hosted behind a real capability-confined HTTP server in production and deterministic virtual routing during `terrane verify`.
-3. **Stateful `#### Scenario:` Fixtures & Compile-Time DI (`## Bindings`):**
+1. **HTTP API Plates (`std/http/server`, `## Routes`, `terrane serve <plate>`):** Inbound `## Routes` + typed HTTP request/response handlers (building on `std/json`) hosted behind a real capability-confined HTTP server in production and deterministic virtual routing during `terrane verify`.
+2. **Stateful `#### Scenario:` Fixtures & Compile-Time DI (`## Bindings`):**
    - Declarative `Given db[...]` / `Given http ...` / `Given fs[...]` setup and post-state assertions in `.trn.md` backed directly by the existing deterministic `SimDb`, `SimHttp`, and `SimFs` engines (zero mock classes or glue code).
    - Spec-only Interface Plates (`## Bindings`) allowing high-level feature Plates to depend on contract-only `.trn.md` interfaces (e.g., `payments/gateway`) verified modularly by Z3, with concrete implementations wired in the top-level `_plate.trn.md` (`payments/gateway = payments/stripe`) at link/component-composition time.
    - Proven end-to-end on a real reference HTTP API example Plate (showing feature-level business-rule specs rather than low-level kernel specs).

@@ -2,7 +2,7 @@
 
 Self-hosted JSON-RPC 2.0 & MCP protocol parser, `initialize`/`tools/list` handler,
 `tools/call` validator & TLV dispatcher, and response envelope serializer built on
-`std/core/cursor`, `std/alloc/str_buf`, and `std/alloc/str_map`.
+`std/core/cursor`, `std/alloc/str_buf`, `std/alloc/str_map`, and `std/json/parser`.
 
 ## Dependencies
 - `std` (allow: `alloc`)
