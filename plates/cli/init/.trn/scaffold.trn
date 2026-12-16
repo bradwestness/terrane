@@ -12,6 +12,8 @@
 
   (const MCP_JSON_BODY bytes "{\n  \"mcpServers\": {\n    \"terrane\": {\n      \"command\": \"terrane\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}\n")
 
+  (const VSCODE_SETTINGS_BODY bytes "{\n  \"files.associations\": {\n    \"*.trn\": \"scheme\"\n  },\n  \"search.exclude\": {\n    \"**/.trn\": true\n  }\n}\n")
+
   (const CI_YML_BODY bytes "name: CI\n\non:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n  verify:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: Install Z3\n        run: sudo apt-get update && sudo apt-get install -y z3\n      - name: Verify Terrane specs\n        run: terrane verify\n")
 
   (const AGENTS_MD_BODY bytes "# AGENTS.md\n\nThis repository uses **Terrane** (spec-first, Z3-verified, capability-confined WebAssembly).\n\n## Layout (Convention Over Configuration)\n- `_plate.trn.md` — Plate manifest, capability ceiling (`## Permissions`), and resource ceilings (`## Limits`).\n- `<module>.trn.md` — Human-authored behavioral spec (types, contracts, Mermaid diagrams, tables, fuzz).\n- `.trn/<module>.trn` — Agent-authored Terrane SSA/ANF implementation (collapsed in GitHub diffs via `.gitattributes`).\n- `tests/<suite>.trn.md` — Native Plate test suites (`## Tests`, `## Expect Failure`), excluded from production `.wasm` and Merkle hashes.\n\n## Spec-First Workflow\n1. **Update `.trn.md` first** before editing `.trn/*.trn` whenever behavior, permissions, or contracts change.\n2. **Query the verified standard library first** instead of re-implementing parsers, maps, sets, sorting, hashing, JSON, or I/O:\n   - CLI: `terrane std list` (or `terrane std list json` / `--json`)\n   - MCP: `terrane_std_catalog` (configured in `.mcp.json`)\n3. **Iterate against the mechanical verification oracle** until every gate passes:\n   - `terrane verify` — checks types, ownership, capabilities, Z3 proofs, Wasm/memory/fuel budgets, and scenarios\n   - `terrane test` — runs Plate test suites under `tests/*.trn.md` (including `## Expect Failure` negative tests)\n   - `terrane prove <file> --fn <name> --overflow` — fast single-function Z3 proof loop\n   - `terrane build` / `terrane run` — compile and execute capability-confined Wasm/AOT binaries\n4. **Never weaken `.trn.md` contracts or widen `_plate.trn.md` permissions** just to make verification pass.\n")
@@ -226,6 +228,8 @@
       (if (gt (len e3) 0) (then (ret e3)))
       (let e4 (call write_scaffold_file ".mcp.json" MCP_JSON_BODY force rec_sb rec_cnt))
       (if (gt (len e4) 0) (then (ret e4)))
+      (let e_vsc (call write_scaffold_file ".vscode/settings.json" VSCODE_SETTINGS_BODY force rec_sb rec_cnt))
+      (if (gt (len e_vsc) 0) (then (ret e_vsc)))
       (let e5 (call write_scaffold_file ".github/workflows/ci.yml" CI_YML_BODY force rec_sb rec_cnt))
       (if (gt (len e5) 0) (then (ret e5)))
       (let e6 (call write_scaffold_file "AGENTS.md" AGENTS_MD_BODY force rec_sb rec_cnt))
