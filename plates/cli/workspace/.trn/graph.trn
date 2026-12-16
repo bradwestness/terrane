@@ -5,66 +5,6 @@
   (const MAX_EDGES i64 8192)
   (const MAX_SEEDS i64 256)
 
-  (fn sb_u8
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val ch i64))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (if (lt (get sb count) MAX_BUF)
-        (then (do (call std/alloc/str_buf::str_buf_push_u8 sb ch))))
-      (ret unit)))
-
-  (fn sb_bytes
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (let c (get sb count))
-      (let n (len src))
-      (if (and (le c MAX_BUF) (le n (sub MAX_BUF c)))
-        (then (do (call std/alloc/str_buf::str_buf_push_bytes sb src))))
-      (ret unit)))
-
-  (fn sb_slice
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (if (and (ge s 0) (gt n 0) (le s (len src)) (le n (sub (len src) s)) (le (get sb count) MAX_BUF))
-        (then (do (call std/alloc/str_buf::str_buf_push_slice sb src s n))))
-      (ret unit)))
-
-  (fn sb_u32
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (if (le (get sb count) (sub MAX_BUF 4))
-        (then (do (call std/alloc/str_buf::str_buf_push_u32_le sb v))))
-      (ret unit)))
-
-  (fn sb_u32_slice
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
-        (then (do (call sb_u32 sb 0)))
-        (else
-          (do (call sb_u32 sb n))
-          (do (call sb_slice sb src s n))))
-      (ret unit)))
-
   (fn mk_err
     (params (ref msg bytes))
     (eff alloc)
@@ -131,7 +71,7 @@
 
       ; Also build BLAKE3 root-hash input (`module_name` + `name_i` + `hash_i`...)
       (let hash_sb (call std/alloc/str_buf::str_buf_new 512))
-      (do (call sb_slice hash_sb req_tlv ms mlen))
+      (do (call std/alloc/str_buf::str_buf_push_slice hash_sb req_tlv ms mlen))
 
       (let_mut ni 0)
       (while
@@ -159,8 +99,8 @@
         (store nmeta (add nb 1) nn)
         (store nmeta (add nb 2) hs)
         (store nmeta (add nb 3) hn)
-        (do (call sb_slice hash_sb req_tlv ns nn))
-        (do (call sb_slice hash_sb req_tlv hs hn))
+        (do (call std/alloc/str_buf::str_buf_push_slice hash_sb req_tlv ns nn))
+        (do (call std/alloc/str_buf::str_buf_push_slice hash_sb req_tlv hs hn))
 
         (let_mut ci 0)
         (while
@@ -227,10 +167,10 @@
 
       ; Emit response header: [0, u32-str root_hex, u32 ncnt]
       (let out (call std/alloc/str_buf::str_buf_new 1024))
-      (do (call sb_u8 out 0))
-      (do (call sb_u32 out 16))
-      (do (call sb_bytes out root_hex))
-      (do (call sb_u32 out ncnt))
+      (do (call std/alloc/str_buf::str_buf_push_u8 out 0))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out 16))
+      (do (call std/alloc/str_buf::str_buf_push_bytes out root_hex))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out ncnt))
 
       ; Emit sorted reverse callers for each node (deduping consecutive equal caller indices)
       (set ni 0)
@@ -253,7 +193,7 @@
                   (set cnt_c (add cnt_c 1))
                   (set prev_c c)))))
           (set ei (add ei 1)))
-        (do (call sb_u32 out cnt_c))
+        (do (call std/alloc/str_buf::str_buf_push_u32_le out cnt_c))
         (set prev_c -1)
         (set ei 0)
         (while
@@ -266,7 +206,7 @@
               (if (and (ne c prev_c) (ge c 0) (lt c ncnt))
                 (then
                   (let cb (mul c 4))
-                  (do (call sb_u32_slice out req_tlv (load nmeta cb) (load nmeta (add cb 1))))
+                  (do (call std/alloc/str_buf::str_buf_push_u32_slice out req_tlv (load nmeta cb) (load nmeta (add cb 1))))
                   (set prev_c c)))))
           (set ei (add ei 1)))
         (set ni (add ni 1)))
@@ -330,7 +270,7 @@
         (lt ni ncnt)
         (if (ne (load visited ni) 0) (then (set inv_cnt (add inv_cnt 1))))
         (set ni (add ni 1)))
-      (do (call sb_u32 out (add inv_cnt extra_cnt)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out (add inv_cnt extra_cnt)))
       (set ni 0)
       (while
         (inv (and (ge ni 0) (le ni ncnt) (ge (get out count) 0) (le (get out count) (len (get out data)))))
@@ -339,7 +279,7 @@
         (if (ne (load visited ni) 0)
           (then
             (let nb (mul ni 4))
-            (do (call sb_u32_slice out req_tlv (load nmeta nb) (load nmeta (add nb 1))))))
+            (do (call std/alloc/str_buf::str_buf_push_u32_slice out req_tlv (load nmeta nb) (load nmeta (add nb 1))))))
         (set ni (add ni 1)))
       (set si 0)
       (while
@@ -349,7 +289,7 @@
         (let s_orig (load extra_idx si))
         (if (and (ge s_orig 0) (lt s_orig scnt))
           (then
-            (do (call sb_u32_slice out req_tlv (load seeds (mul s_orig 2)) (load seeds (add (mul s_orig 2) 1))))))
+            (do (call std/alloc/str_buf::str_buf_push_u32_slice out req_tlv (load seeds (mul s_orig 2)) (load seeds (add (mul s_orig 2) 1))))))
         (set si (add si 1)))
 
       (let fin (call std/alloc/str_buf::str_buf_finish out))

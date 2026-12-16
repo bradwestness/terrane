@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Infallible `std/alloc/str_buf` TLV/LEB128 Builders, `std/core/cursor` 64-Bit Helpers & `plates/cli` Deduplication:**
+  - Extended `plates/std/core/cursor` (`73 / 73` Z3 checked-overflow proofs, `93` scenarios, `1,408 B` Wasm) with pure `read_i64_le` and `bytes_eq`.
+  - Extended `plates/std/alloc/str_buf` (`211 / 211` Z3 checked-overflow proofs, `31` scenarios, `4,718 B` Wasm) with `str_buf_push_u16_le`, `str_buf_push_i64_le`, `str_buf_push_u16_bytes`, `str_buf_push_u32_bytes`, `str_buf_push_u32_slice`, and `str_buf_push_uleb128`, and made all `str_buf_push_*` builders enforce the 64 MiB cap internally so callers need zero boilerplate wrapper functions or capacity preconditions.
+  - Deleted 51 duplicated `sb_*`, `read_i64_le`, and `bytes_eq` wrappers (`-628` lines) and replaced every legacy `Dep_std_alloc_*` mangled type name with `std/alloc/str_buf::StrBuf` / `std/alloc/str_map::StrMapI64` across all 7 `plates/cli/` sub-plates, shrinking `plates/cli/.trn/bootstrap/cli.wasm` by `5,408 B` (`270,608 B → 265,200 B`).
 - **Self-Hosted `cli.wasm` Verify, Prove & Build Orchestrator (`plates/cli/verify/driver`, `526 / 526` Z3 `- Overflow: checked` proofs):**
   - Authored `plates/cli/verify/{_plate.trn.md, driver.trn.md, .trn/driver.trn}` (`16,269 B` standalone Wasm, `526 / 526` Z3 checked-overflow proofs, `4` scenarios) and exported `run_verify_pipeline` and `run_compile_verify` via `plates/cli/main` (`plates/cli/.trn/bootstrap/cli.wasm = 270,608 B`, `70 / 70` verified workspace specs across `22` plates).
   - `cli.wasm::run_verify_pipeline` drives the entire 8-pass `orchestrator.wasm` verification pipeline (`spec_parser`, `plate_linker`, `sexpr_lexer`, `sexpr_parser`, `ir_checker`, `orchestrator`, `smt_vcgen` + `(host smt.solve)`, `wasm_emit`) in a single capability-confined WebAssembly call, replacing the Stage-0 Rust pipeline loop in `crates/terrane/src/wasm/self_host_orch.rs` and dropping the obsolete Rust Z3 callback closure in favor of `&Z3Config`.

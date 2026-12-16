@@ -1,8 +1,9 @@
 # std/core/cursor
 
 Pure, zero-allocation byte-slice cursor helpers: little-endian integer decoding (`read_u16_le`,
-`read_u32_le`), sub-slice equality (`slices_eq`), ASCII whitespace trimming (`trim_start`,
-`trim_end`), and bounded byte/substring search (`index_of_byte`, `index_of_slice`).
+`read_u32_le`, `read_i64_le`), byte/sub-slice equality (`bytes_eq`, `slices_eq`), ASCII whitespace
+trimming (`trim_start`, `trim_end`), and bounded byte/substring search (`index_of_byte`,
+`index_of_slice`).
 
 ## Limits
 - Fuel: <= 20,000
@@ -38,6 +39,29 @@ Decodes an unsigned 32-bit little-endian integer from `src[pos..pos+4]`, or retu
 | b"\x00\x01\x00\x00\x00" | 1 | 1 |
 | b"\x01\x02\x03" | 0 | -1 |
 | b"\x01\x02\x03\x04" | -1 | -1 |
+
+### `read_i64_le(src: bytes, pos: int) -> int`
+
+Decodes a signed 64-bit little-endian integer from `src[pos..pos+8]`, or returns `0` if out of bounds.
+
+| src | pos | returns |
+| --- | --- | --- |
+| b"\x01\x00\x00\x00\x00\x00\x00\x00" | 0 | 1 |
+| b"\xff\xff\xff\xff\xff\xff\xff\xff" | 0 | -1 |
+| b"\x00\x00\x00\x00\x01\x00\x00\x00" | 0 | 4294967296 |
+| b"\x01\x02\x03" | 0 | 0 |
+| b"\x01\x00\x00\x00\x00\x00\x00\x00" | -1 | 0 |
+
+### `bytes_eq(a: bytes, b: bytes) -> bool`
+
+Returns `true` iff `a` and `b` have equal lengths and identical bytes.
+
+| a | b | returns |
+| --- | --- | --- |
+| "terrane" | "terrane" | true |
+| "terrane" | "terran" | false |
+| "abc" | "abd" | false |
+| "" | "" | true |
 
 ### `slices_eq(a: bytes, a_start: int, a_len: int, b: bytes, b_start: int, b_len: int) -> bool`
 

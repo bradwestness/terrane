@@ -38,6 +38,31 @@
       (let b3 (load_u8 src (add pos 3)))
       (ret (add (add b0 (mul b1 256)) (add (mul b2 65536) (mul b3 16777216))))))
 
+  ; Decodes signed 64-bit little-endian integer at `src[pos..pos+8]`, or 0 if out of bounds.
+  (fn read_i64_le
+    (params (ref src bytes) (val pos i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len src))
+      (if (or (lt pos 0) (lt n 8) (gt pos (sub n 8)))
+        (then (ret 0)))
+      (let lo (call read_u32_le src pos))
+      (let hi (call read_u32_le src (add pos 4)))
+      (if (or (lt lo 0) (lt hi 0))
+        (then (ret 0)))
+      (ret (bor lo (shl hi 32)))))
+
+  ; Returns `true` iff `a` and `b` are byte-identical.
+  (fn bytes_eq
+    (params (ref a bytes) (ref b bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let na (len a))
+      (if (ne na (len b)) (then (ret false)))
+      (ret (call slices_eq a 0 na b 0 na))))
+
   ; Compares `a[a_start..a_start+a_len]` with `b[b_start..b_start+b_len]` without allocating.
   (fn slices_eq
     (params (ref a bytes) (val a_start i64) (val a_len i64) (ref b bytes) (val b_start i64) (val b_len i64))
