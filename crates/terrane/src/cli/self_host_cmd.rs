@@ -1,5 +1,5 @@
 //! Self-hosted WebAssembly compiler pipeline CLI runners (`lex`, `parse`, `check`,
-//! `prove`, `emit`, `run`, `verify --self-hosted`, and `bootstrap`).
+//! `prove`, `emit`, `run`, and `verify --self-hosted`).
 //!
 //! Executes directly from the embedded fixed-point `compiler/bootstrap/*.wasm` seeds
 //! with **zero Stage-0 Rust compiler logic** in the execution path.
@@ -12,7 +12,7 @@ use std::path::Path;
 use terrane::smt::{ObligationStatus, Z3Config, prove_smt_bundle, prove_smt_bundle_subset};
 use terrane::wasm::{
     BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM,
-    BOOTSTRAP_PASSES, BOOTSTRAP_VCGEN_WASM, RunConfig, RuntimeError, SelfHostCheckOutput, SmtMode,
+    BOOTSTRAP_VCGEN_WASM, RunConfig, RuntimeError, SelfHostCheckOutput, SmtMode,
     bootstrap_pipeline, check_module_with_wasm, emit_module_with_wasm, generate_vcs_with_wasm_mode,
     lex_with_wasm, parse_sexprs_with_wasm, precompile_aot, run_wasm,
     verify_with_self_hosted_pipeline_mode,
@@ -57,7 +57,7 @@ pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn print_check_diagnostics(file: &Path, report: &SelfHostCheckOutput) {
+pub(crate) fn print_check_diagnostics(file: &Path, report: &SelfHostCheckOutput) {
     for d in &report.diagnostics {
         eprintln!(
             "[{:?}] ({}:{}:{}): {}",
@@ -71,8 +71,9 @@ fn print_check_diagnostics(file: &Path, report: &SelfHostCheckOutput) {
 }
 
 pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
-    let source =
-        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let source = terrane::spec::resolve_linked_trn_source(file)
+        .map_err(anyhow::Error::msg)
+        .with_context(|| format!("failed to load '{}'", file.display()))?;
     let report = check_module_with_wasm(
         BOOTSTRAP_LEXER_WASM,
         BOOTSTRAP_PARSER_WASM,
@@ -106,8 +107,9 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
 }
 
 pub(crate) fn cmd_emit_self_hosted(file: &Path, out: &Path, aot: bool) -> Result<()> {
-    let source =
-        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let source = terrane::spec::resolve_linked_trn_source(file)
+        .map_err(anyhow::Error::msg)
+        .with_context(|| format!("failed to load '{}'", file.display()))?;
     let check = check_module_with_wasm(
         BOOTSTRAP_LEXER_WASM,
         BOOTSTRAP_PARSER_WASM,
@@ -158,8 +160,9 @@ pub(crate) fn cmd_run_self_hosted(
     fuel: u64,
     json: bool,
 ) -> Result<()> {
-    let source =
-        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let source = terrane::spec::resolve_linked_trn_source(file)
+        .map_err(anyhow::Error::msg)
+        .with_context(|| format!("failed to load '{}'", file.display()))?;
     let check = check_module_with_wasm(
         BOOTSTRAP_LEXER_WASM,
         BOOTSTRAP_PARSER_WASM,
@@ -210,8 +213,9 @@ pub(crate) fn cmd_prove_self_hosted(
     fn_filter: &[String],
     no_cache: bool,
 ) -> Result<()> {
-    let source =
-        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let source = terrane::spec::resolve_linked_trn_source(file)
+        .map_err(anyhow::Error::msg)
+        .with_context(|| format!("failed to load '{}'", file.display()))?;
     let check = check_module_with_wasm(
         BOOTSTRAP_LEXER_WASM,
         BOOTSTRAP_PARSER_WASM,
@@ -292,8 +296,9 @@ pub(crate) fn cmd_verify_self_hosted(
 ) -> Result<()> {
     let spec_src = fs::read_to_string(spec_path)
         .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
-    let mod_src = fs::read_to_string(mod_path)
-        .with_context(|| format!("failed to read '{}'", mod_path.display()))?;
+    let mod_src = terrane::spec::resolve_linked_trn_source(mod_path)
+        .map_err(anyhow::Error::msg)
+        .with_context(|| format!("failed to load '{}'", mod_path.display()))?;
 
     let mut policy_paths = Vec::new();
     let mut cur = spec_path.parent();
@@ -363,131 +368,4 @@ pub(crate) fn cmd_verify_self_hosted(
         bail!("self-hosted verify failed (fail_mask={:#x})", out.fail_mask);
     }
     Ok(())
-}
-
-/// Self-compiles all 8 compiler passes from `compiler_dir` using the embedded
-/// `compiler/bootstrap/*.wasm` compiler (zero Stage-0 Rust), verifies bit-exact
-/// `Stage N+1 == Stage N+2` fixed-point convergence, and either checks bit-exact
-/// equality against the embedded seeds (`check_only`) or writes them to `out_dir`.
-pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: bool) -> Result<()> {
-    let mut sources: Vec<(&str, String)> = Vec::with_capacity(BOOTSTRAP_PASSES.len());
-    for (name, _) in BOOTSTRAP_PASSES {
-        let p = compiler_dir.join(format!("{name}.trn"));
-        let src =
-            fs::read_to_string(&p).with_context(|| format!("failed to read '{}'", p.display()))?;
-        let chk = check_module_with_wasm(
-            BOOTSTRAP_LEXER_WASM,
-            BOOTSTRAP_PARSER_WASM,
-            BOOTSTRAP_CHECKER_WASM,
-            &src,
-        )?;
-        if !chk.ok {
-            print_check_diagnostics(&p, &chk);
-            bail!(
-                "self-hosted checker rejected compiler pass '{name}' ({} diagnostic(s))",
-                chk.diag_count
-            );
-        }
-        sources.push((name, src));
-    }
-
-    // Round 1: embedded bootstrap compiler -> stage1
-    let mut stage1: Vec<Vec<u8>> = Vec::with_capacity(sources.len());
-    for (name, src) in &sources {
-        let emitted = emit_module_with_wasm(
-            BOOTSTRAP_LEXER_WASM,
-            BOOTSTRAP_PARSER_WASM,
-            BOOTSTRAP_EMITTER_WASM,
-            src,
-        )
-        .with_context(|| format!("round-1 self-compile failed for '{name}'"))?;
-        stage1.push(emitted.wasm_bytes);
-    }
-
-    // Round 2: stage1 compiler -> stage2 (reflects any new codegen encoding in `wasm_emit.trn`)
-    let mut stage2: Vec<Vec<u8>> = Vec::with_capacity(sources.len());
-    for (name, src) in &sources {
-        let emitted = emit_module_with_wasm(&stage1[0], &stage1[1], &stage1[4], src)
-            .with_context(|| format!("round-2 self-compile failed for '{name}'"))?;
-        stage2.push(emitted.wasm_bytes);
-    }
-
-    // Round 3: stage2 compiler -> stage3 (must match stage2 bit-for-bit!)
-    for (idx, (name, src)) in sources.iter().enumerate() {
-        let emitted = emit_module_with_wasm(&stage2[0], &stage2[1], &stage2[4], src)
-            .with_context(|| format!("round-3 fixed-point compile failed for '{name}'"))?;
-        if emitted.wasm_bytes != stage2[idx] {
-            bail!(
-                "fixed-point mismatch on '{name}': stage2={}B vs stage3={}B",
-                stage2[idx].len(),
-                emitted.wasm_bytes.len()
-            );
-        }
-        if check_only && emitted.wasm_bytes.as_slice() != BOOTSTRAP_PASSES[idx].1 {
-            bail!(
-                "bootstrap seed drift on '{name}.wasm': embedded={}B vs fresh={}B (run `terrane bootstrap`)",
-                BOOTSTRAP_PASSES[idx].1.len(),
-                emitted.wasm_bytes.len()
-            );
-        }
-    }
-
-    if !check_only {
-        fs::create_dir_all(out_dir)
-            .with_context(|| format!("failed to create '{}'", out_dir.display()))?;
-        for ((name, _), bytes) in BOOTSTRAP_PASSES.iter().zip(stage2.iter()) {
-            let dest = out_dir.join(format!("{name}.wasm"));
-            fs::write(&dest, bytes)
-                .with_context(|| format!("failed to write '{}'", dest.display()))?;
-        }
-    }
-
-    let cli_bytes_total = bootstrap_cli_seed(compiler_dir, check_only)?;
-    let pass_count = BOOTSTRAP_PASSES.len();
-    let total_bytes: usize = stage2.iter().map(Vec::len).sum();
-    if check_only {
-        println!(
-            "bootstrap check ok: all {pass_count} passes match embedded seeds bit-for-bit ({total_bytes} bytes total; cli.wasm={cli_bytes_total}B)"
-        );
-    } else {
-        println!(
-            "bootstrap ok: wrote {pass_count} fixed-point verified passes to {} ({total_bytes} bytes total; cli.wasm={cli_bytes_total}B)",
-            out_dir.display()
-        );
-    }
-    Ok(())
-}
-
-fn bootstrap_cli_seed(compiler_dir: &Path, check_only: bool) -> Result<usize> {
-    let cli_plate_dir = Path::new("plates/cli");
-    if compiler_dir != Path::new("plates/compiler/.trn")
-        || !cli_plate_dir.join("_plate.trn.md").is_file()
-    {
-        return Ok(0);
-    }
-    let built = terrane::spec::build_executable_plate(
-        "cli",
-        Path::new("plates"),
-        &[Path::new("plates").to_path_buf()],
-        None,
-    )
-    .map_err(anyhow::Error::msg)
-    .context("failed to self-compile plates/cli")?;
-    if check_only {
-        if built.wasm_bytes.as_slice() != crate::cli::cli_bridge::BOOTSTRAP_CLI_WASM {
-            bail!(
-                "bootstrap seed drift on 'plates/cli/.trn/bootstrap/cli.wasm': embedded={}B vs fresh={}B (run `terrane bootstrap`)",
-                crate::cli::cli_bridge::BOOTSTRAP_CLI_WASM.len(),
-                built.wasm_bytes.len()
-            );
-        }
-    } else {
-        let cli_seed = cli_plate_dir.join(".trn/bootstrap/cli.wasm");
-        if let Some(parent) = cli_seed.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&cli_seed, &built.wasm_bytes)
-            .with_context(|| format!("failed to write '{}'", cli_seed.display()))?;
-    }
-    Ok(built.wasm_bytes.len())
 }

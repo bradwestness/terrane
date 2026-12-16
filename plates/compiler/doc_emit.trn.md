@@ -2,6 +2,9 @@
 
 Renders Rustdoc-style static HTML and CSS API documentation (`terrane doc`) directly from compact TLV-encoded spec/plate streams, with Z3-verified bounds safety and strict HTML escaping.
 
+## Dependencies
+- `std` (allow: `pure`)
+
 ## Limits
 - Wasm size: <= 32 KB
 - Overflow: checked

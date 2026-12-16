@@ -180,7 +180,23 @@ fn verify_one_spec(
         }
     };
 
-    let mut report = verify_module_against_spec(&effective_spec, &entry.module, cfg);
+    let mut effective_cfg = cfg.clone();
+    if !effective_spec.deps.is_empty() {
+        let mut anc = spec_path.parent();
+        while let Some(dir) = anc {
+            if !dir.as_os_str().is_empty()
+                && !effective_cfg.plate_search_roots.iter().any(|p| p == dir)
+            {
+                effective_cfg.plate_search_roots.push(dir.to_path_buf());
+            }
+            if dir.file_name().and_then(|n| n.to_str()) == Some("plates") {
+                break;
+            }
+            anc = dir.parent();
+        }
+    }
+
+    let mut report = verify_module_against_spec(&effective_spec, &entry.module, &effective_cfg);
     if !policy_failures.is_empty() {
         policy_failures.extend(report.failures);
         report.failures = policy_failures;

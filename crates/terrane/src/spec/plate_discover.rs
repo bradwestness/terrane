@@ -200,3 +200,64 @@ fn collect_executable_plate_names(
     }
     Ok(())
 }
+
+/// Reads a `.trn` module file and, when it lives inside a Plate's `.trn/` folder alongside a
+/// sibling `<name>.trn.md` spec declaring `## Dependencies`, resolves and tree-shakes those Plate
+/// dependencies into a self-contained formatted Terrane module source string.
+///
+/// For standalone `.trn` files or modules whose sibling spec has no `## Dependencies`, returns
+/// the raw file text unchanged.
+pub fn resolve_linked_trn_source(trn_path: &Path) -> Result<String, String> {
+    let raw = fs::read_to_string(trn_path)
+        .map_err(|e| format!("failed to read '{}': {e}", trn_path.display()))?;
+    let Some(trn_dir) = trn_path.parent() else {
+        return Ok(raw);
+    };
+    if trn_dir.file_name().and_then(|n| n.to_str()) != Some(TRN_DIR_NAME) {
+        return Ok(raw);
+    }
+    let Some(plate_dir) = trn_dir.parent() else {
+        return Ok(raw);
+    };
+    let Some(stem) = trn_path.file_stem().and_then(|s| s.to_str()) else {
+        return Ok(raw);
+    };
+    let spec_path = plate_dir.join(format!("{stem}.trn.md"));
+    if !spec_path.is_file() {
+        return Ok(raw);
+    }
+    let spec_src = fs::read_to_string(&spec_path)
+        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
+    let spec = crate::spec::parse_spec(&spec_src)
+        .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
+    if spec.deps.is_empty() {
+        return Ok(raw);
+    }
+
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let mut anc = plate_dir.parent();
+    while let Some(dir) = anc {
+        if !dir.as_os_str().is_empty() {
+            roots.push(dir.to_path_buf());
+        }
+        if dir.file_name().and_then(|n| n.to_str()) == Some("plates") {
+            break;
+        }
+        anc = dir.parent();
+    }
+    if roots.is_empty() {
+        roots.push(PathBuf::from("plates"));
+    }
+
+    let module = crate::wasm::parse_module(&raw)
+        .map_err(|e| format!("failed to parse '{}': {e}", trn_path.display()))?;
+    let linked = crate::spec::resolve_and_link(&spec, &module, &roots).map_err(|fails| {
+        let msgs: Vec<String> = fails.into_iter().map(|f| f.message).collect();
+        format!(
+            "dependency linking failed for '{}': {}",
+            trn_path.display(),
+            msgs.join("; ")
+        )
+    })?;
+    Ok(crate::ir::format_module(&linked.module))
+}

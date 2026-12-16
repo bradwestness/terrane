@@ -2,9 +2,9 @@
 //! (`.trn.md` table/list splitting, typed value TLV parsing, property oracle evaluation,
 //! and deterministic xorshift64* range sampling).
 
-use crate::wasm::bootstrap::BOOTSTRAP_SPEC_VALUES_WASM;
 use crate::wasm::bridge::{OutputKind, run_wasm_with_raw_bufs};
 use crate::wasm::runtime::RuntimeError;
+use crate::wasm::seed_override::{PASS_SPEC_VALUES, active_seed};
 use crate::wasm::self_host_spec::SelfHostMermaidTransition;
 use crate::wasm::tlv::{TlvReader, TlvWriter, call_wasm_bytes, pass_cfg, split_status_frame};
 
@@ -14,7 +14,13 @@ fn call_framed(
     inputs: &[&[u8]],
     extra: &[i64],
 ) -> Result<Result<Vec<u8>, String>, RuntimeError> {
-    let raw = call_wasm_bytes(BOOTSTRAP_SPEC_VALUES_WASM, fn_name, prefix, inputs, extra)?;
+    let raw = call_wasm_bytes(
+        &active_seed(PASS_SPEC_VALUES),
+        fn_name,
+        prefix,
+        inputs,
+        extra,
+    )?;
     Ok(split_status_frame(fn_name, &raw, 1, 0)?.map(<[u8]>::to_vec))
 }
 
@@ -58,7 +64,7 @@ pub fn parse_int_val_self_hosted(raw: &str) -> Result<Option<i64>, RuntimeError>
     let len = u32::try_from(raw.len())
         .map_err(|_| RuntimeError::Wasmtime("parse_int_val input > u32".to_owned()))?;
     let words = run_wasm_with_raw_bufs(
-        BOOTSTRAP_SPEC_VALUES_WASM,
+        &active_seed(PASS_SPEC_VALUES),
         "parse_int_val",
         &[],
         &[(raw.as_bytes(), len)],
@@ -125,7 +131,7 @@ pub fn sample_range_self_hosted(
         i64::from_ne_bytes(seed.to_ne_bytes()),
     ];
     run_wasm_with_raw_bufs(
-        BOOTSTRAP_SPEC_VALUES_WASM,
+        &active_seed(PASS_SPEC_VALUES),
         "sample_range",
         &prefix,
         &[],

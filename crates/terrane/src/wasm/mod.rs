@@ -14,6 +14,7 @@ pub mod http_rt;
 pub mod net_rt;
 mod runtime;
 mod sandbox;
+pub mod seed_override;
 pub mod self_host;
 pub mod self_host_check;
 pub mod self_host_contracts;
@@ -57,6 +58,7 @@ pub use host_config::{RunConfig, RunResult, RuntimeError, SimHttpResponse, SimNe
 pub use http_rt::sanitize_http_url;
 pub use net_rt::sanitize_net_addr;
 pub use runtime::{precompile_aot, run_wasm};
+pub use seed_override::with_bootstrap_override;
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
 pub use self_host_check::{
     SelfHostCheckOutput, SelfHostDiagCode, SelfHostDiagnostic, check_module_with_wasm,

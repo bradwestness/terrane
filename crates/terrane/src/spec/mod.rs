@@ -43,7 +43,7 @@ pub use plate::{
     PlateMember, PlateSummary, ResolvedPlate, TRN_DIR_NAME, discover_plate, load_plate,
     parse_plate_manifest, resolve_spec_module_path,
 };
-pub use plate_discover::resolve_plate_target;
+pub use plate_discover::{resolve_linked_trn_source, resolve_plate_target};
 pub use policy::{apply_ancestor_plate_ceilings, apply_policy_ceiling};
 pub use verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 pub use wit::export_wit;

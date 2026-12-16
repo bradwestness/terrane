@@ -79,6 +79,7 @@ Modules can declare fixed-layout discriminated unions with `(enum Name (variant 
 
 - **Arithmetic & Comparison:** `add`, `sub`, `mul`, `div`, `rem`, `neg`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `and`, `or`, `not`, `implies`, `select`.
 - **Bitwise & Shifts (integers):** `band`, `bor`, `bxor`, `shl`, `shr` (arithmetic), `shr_u` (logical). Verified in Z3 via 64-bit bit-vectors (`int2bv`/`bv2int`).
+- **Branching:** `(if <cond> (then <stmts>...) [(elif <cond> <stmts>...) ...] [(else <stmts>...)])` with short-circuiting branch assumptions and phi-variable merges in Z3 (`smt_vcgen`), branch-isolated move tracking (`ir_checker`), and structured Wasm `if`/`else` lowering (`wasm_emit`).
 - **Structured Loops & Termination:** `(while (inv <pred>) [(decreases <expr>)] <cond> <stmts>...)` with `(break)` and `(continue)` (verified against enclosing loop invariants; optional `(decreases <expr>)` proves total loop termination in Z3; rejected outside loops with `E0110`).
 - **Contract-Only Quantifiers:** `(forall <var> <lo> <hi> <body>)` inside `(req ...)`, `(ens ...)`, `(inv ...)`, and `(assert ...)` enables SMT Array-theory proofs over `buf` and `bytes` element contents.
 - **Structured Concurrency (`(eff async)`):**

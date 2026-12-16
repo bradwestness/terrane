@@ -948,3 +948,111 @@ fn module_with_200_consts_checks_proves_and_runs() {
     let res = run_wasm(&wasm, "sum_edges", &[], &RunConfig::default()).expect("run");
     assert_eq!(res.return_value.as_deref(), Some("199"));
 }
+
+#[test]
+fn flat_elif_chains_check_prove_and_execute_with_loop_control() {
+    use terrane::wasm::{RunConfig, emit_wasm, parse_module, run_wasm};
+
+    let src = r"
+(module elif_demo
+  (fn classify
+    (params (val x i64))
+    (eff)
+    (ens (and (ge result 0) (le result 3)))
+    (ret i64)
+    (body
+      (if (lt x 0)
+        (then (ret 0))
+        (elif (eq x 0)
+          (ret 1))
+        (elif (lt x 10)
+          (ret 2))
+        (else
+          (ret 3)))))
+
+  (fn phi_branch
+    (params (val x i64))
+    (eff)
+    (ens (ge result 10))
+    (ret i64)
+    (body
+      (let_mut out 0)
+      (if (eq x 1)
+        (then (set out 10))
+        (elif (eq x 2)
+          (set out 20))
+        (elif (eq x 3)
+          (set out 30))
+        (else
+          (set out 40)))
+      (ret out)))
+
+  (fn scan_loop
+    (params (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n 50)))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (let_mut acc 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge acc 0)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (eq i 2)
+          (then
+            (set i (add i 1))
+            (continue))
+          (elif (eq i 5)
+            (break))
+          (elif (eq i 1)
+            (set acc (add acc 10)))
+          (else
+            (set acc (add acc i))))
+        (set i (add i 1)))
+      (ret acc)))
+)
+";
+
+    let chk = check_source_self_hosted(src).expect("check elif_demo");
+    assert!(chk.ok, "ir_checker rejected valid elif_demo: {chk:#?}");
+
+    let vcs = generate_vcs_for_source(src).expect("vcgen elif_demo");
+    let rep = prove_smt_bundle("elif_demo", &vcs.smt_bundle, &Z3Config::default()).expect("z3");
+    assert!(rep.all_proved, "Z3 failed on elif_demo: {rep:#?}");
+    assert!(rep.proved >= 6, "expected >= 6 proved obligations");
+
+    let m = parse_module(src).expect("parse elif_demo");
+    let wasm = emit_wasm(&m).expect("emit elif_demo");
+    let cfg = RunConfig::default();
+
+    for (x, want) in [(-5, "0"), (0, "1"), (7, "2"), (42, "3")] {
+        let r = run_wasm(&wasm, "classify", &[x], &cfg).expect("run classify");
+        assert_eq!(r.return_value.as_deref(), Some(want), "classify({x})");
+    }
+    for (x, want) in [(1, "10"), (2, "20"), (3, "30"), (99, "40")] {
+        let r = run_wasm(&wasm, "phi_branch", &[x], &cfg).expect("run phi_branch");
+        assert_eq!(r.return_value.as_deref(), Some(want), "phi_branch({x})");
+    }
+    // i=0 -> acc+=0; i=1 -> acc+=10; i=2 -> continue; i=3 -> acc+=3; i=4 -> acc+=4; i=5 -> break => 17
+    let r = run_wasm(&wasm, "scan_loop", &[10], &cfg).expect("run scan_loop");
+    assert_eq!(r.return_value.as_deref(), Some("17"));
+
+    // Negative: non-bool `elif` condition rejected by `ir_checker`.
+    let bad_cond = "(module bad (fn f (params (val x i64)) (eff) (ret i64) (body (if (eq x 0) (then (ret 0)) (elif x (ret 1)) (else (ret 2))))))";
+    let bad_chk = check_source_self_hosted(bad_cond).expect("check bad_cond");
+    assert!(!bad_chk.ok, "non-bool elif condition must be rejected");
+
+    // Negative: buggy postcondition in an `elif` arm caught by Z3 with concrete witness x == 2.
+    let bad_post = "(module badp (fn f (params (val x i64)) (eff) (ens (ge result 0)) (ret i64) (body (if (eq x 1) (then (ret 1)) (elif (eq x 2) (ret -5)) (else (ret 3))))))";
+    let bad_vcs = generate_vcs_for_source(bad_post).expect("vcgen bad_post");
+    let bad_rep = prove_smt_bundle("badp", &bad_vcs.smt_bundle, &Z3Config::default()).expect("z3");
+    assert!(!bad_rep.all_proved, "buggy elif return must fail Z3");
+    let ce = bad_rep
+        .obligations
+        .iter()
+        .find_map(|o| o.counterexample.as_ref())
+        .expect("counterexample witness");
+    assert_eq!(ce.get("x").map(String::as_str), Some("2"));
+}

@@ -23,8 +23,7 @@ pub(crate) fn tool_prove_fn(args: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "missing string argument 'path'".to_owned())?;
     let path = Path::new(path_str);
-    let source = fs::read_to_string(path)
-        .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+    let source = terrane::spec::resolve_linked_trn_source(path)?;
     let binary = optional_str_arg(args, "z3", "z3")?.to_owned();
     let smt_mode = optional_smt_mode_arg(args)?.unwrap_or(SmtMode::Int);
     let use_cache = !args
