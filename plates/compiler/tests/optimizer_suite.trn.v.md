@@ -44,3 +44,7 @@ Verifies that `compiler/wasm_emit::emit_module` folds constant non-negative buff
 ### `test_wasm_emit_base_ptr_hoisting() -> bool`
 
 Verifies that `compiler/wasm_emit::emit_module` hoists the `(handle >> 32) as i32` (`0x42 0x20 0x88 0xA7`) base pointer extraction for a hot multi-load `buf` local once in the function prologue rather than repeating it on every dereference.
+
+### `test_wasm_emit_pure_multivalue_struct() -> bool`
+
+Verifies that `compiler/wasm_emit::emit_module` lowers a pure 2-field scalar struct (`Point2D`) to a WebAssembly 2.0 multi-value signature (`0x60 0x04 0x7E 0x7E 0x7E 0x7E 0x02 0x7E 0x7E`) with zero linear memory section (`memory` export absent).

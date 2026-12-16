@@ -170,7 +170,7 @@ Deno.test("Stage 1C ir_checker.wasm checks itself and catches capability/loop/ho
       JSON.stringify(selfRun.check?.diagnostics)
     }`,
   );
-  assertEquals(selfRun.check.fnCount, 39, "ir_checker has 39 functions");
+  assertEquals(selfRun.check.fnCount, 40, "ir_checker has 40 functions");
   assertEquals(selfRun.check.effects.join(","), "alloc");
   assert(formatCheckReport(selfRun.check).includes("OK (0 diagnostics)"));
 

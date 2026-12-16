@@ -140,6 +140,9 @@ Lexes and parses a `.trn.v.md` inline contract or property expression into a can
 | "b.depth == old(b.depth) + 1" | "(eq (get b depth) (add (old (get b depth)) 1))" |
 | "increment(Counter { value: v }, d).value" | "(get (call increment (struct Counter (value v)) d) value)" |
 | "Point { x: 1, y: a + 2 }" | "(struct Point (x 1) (y (add a 2)))" |
+| "(1 << result) == v" | "(eq (shl 1 result) v)" |
+| "x & 1 == 0 && (x >> 1) >= 0" | "(and (eq (band x 1) 0) (ge (shr x 1) 0))" |
+| "a | b ^ c & d << 1" | "(bor a (bxor b (band c (shl d 1))))" |
 
 ### `eval_prop_step(expr_src: bytes, env_tlv: bytes, call_cache_tlv: bytes, meta_tlv: bytes) -> bytes`
 
@@ -155,6 +158,8 @@ Evaluates a canonical Terrane algebraic property S-expression against `env_tlv` 
 | "(call f 7)" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00" | b"\x01\x00\x00\x00\x01\x00\x00\x00f\x00\x00\x00\x00" | b"\x02\x01\x00\x00\x00f\x01\x00\x00\x00\x01\x07\x00\x00\x00\x00\x00\x00\x00" |
 | "(call f 7)" | b"\x00\x00\x00\x00" | b"\x01\x00\x00\x00\x01\x09\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x00\x00\x00\x01\x00\x00\x00f\x00\x00\x00\x00" | b"\x01\x01\x09\x00\x00\x00\x00\x00\x00\x00" |
 | "(get (struct Counter (value 42)) value)" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x01\x2a\x00\x00\x00\x00\x00\x00\x00" |
+| "(shl 1 4)" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x01\x10\x00\x00\x00\x00\x00\x00\x00" |
+| "(band 29 24)" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00\x00\x00\x00" | b"\x01\x01\x18\x00\x00\x00\x00\x00\x00\x00" |
 
 ### `compare_prop_vals(op_code: int, lhs_tlv: bytes, rhs_tlv: bytes, meta_tlv: bytes) -> int`
 

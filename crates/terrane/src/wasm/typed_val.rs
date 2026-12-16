@@ -149,3 +149,78 @@ pub struct TypedRunResult {
     #[serde(default)]
     pub net_blocked: u64,
 }
+
+pub(crate) fn low_i32(v: i64) -> i32 {
+    let bytes = v.to_le_bytes();
+    i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+pub(crate) fn slot_to_val(ty: &crate::ir::Type, slot: i64) -> wasmtime::Val {
+    match ty {
+        crate::ir::Type::I32 | crate::ir::Type::Bool => wasmtime::Val::I32(low_i32(slot)),
+        _ => wasmtime::Val::I64(slot),
+    }
+}
+
+pub(crate) const fn val_to_i64(val: &wasmtime::Val) -> i64 {
+    match val {
+        wasmtime::Val::I64(v) => *v,
+        wasmtime::Val::I32(v) => *v as i64,
+        _ => 0,
+    }
+}
+
+/// Classifies structs eligible for Terrane's zero-allocation WebAssembly 2.0 multi-value ABI
+/// (`1..=8` scalar fields, non-nested, not used as an enum payload, and never passed `mut`).
+pub(crate) fn classify_value_structs(
+    module_ir: &crate::ir::Module,
+) -> std::collections::BTreeSet<&str> {
+    use crate::ir::{ParamMode, Type};
+    use std::collections::BTreeSet;
+
+    let unit_enums: BTreeSet<&str> = module_ir
+        .enums
+        .iter()
+        .filter(|e| !e.has_payload())
+        .map(|e| e.name.as_str())
+        .collect();
+    let mut eligible: BTreeSet<&str> = module_ir
+        .structs
+        .iter()
+        .filter(|st| {
+            (1..=8).contains(&st.fields.len())
+                && st.fields.iter().all(|f| match &f.ty {
+                    Type::I32 | Type::I64 | Type::Bool => true,
+                    Type::Named(n) => unit_enums.contains(n.as_str()),
+                    _ => false,
+                })
+        })
+        .map(|st| st.name.as_str())
+        .collect();
+    for st in &module_ir.structs {
+        for f in &st.fields {
+            if let Type::Named(n) = &f.ty {
+                eligible.remove(n.as_str());
+            }
+        }
+    }
+    for en in &module_ir.enums {
+        for v in &en.variants {
+            for ty in &v.fields {
+                if let Type::Named(n) = ty {
+                    eligible.remove(n.as_str());
+                }
+            }
+        }
+    }
+    for f in &module_ir.functions {
+        for p in &f.params {
+            if p.mode == ParamMode::Mut
+                && let Type::Named(n) = &p.ty
+            {
+                eligible.remove(n.as_str());
+            }
+        }
+    }
+    eligible
+}

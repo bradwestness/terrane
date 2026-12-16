@@ -11,7 +11,7 @@ Self-hosted IR optimization pass consuming `(src: bytes, ast: buf)` from `compil
 
 Returns the exact shift amount `k` (`1 <= k <= 62`) when `v == (1 << k)` is a positive power of two greater than `1`, or `-1` otherwise.
 
-- Returns `result == -1 or (result >= 1 and result <= 62 and v >= 2)`
+- Returns `result == -1 or (1 <= result <= 62 and (1 << result) == v)`
 
 | v | returns |
 | --- | --- |
@@ -28,7 +28,7 @@ Returns the exact shift amount `k` (`1 <= k <= 62`) when `v == (1 << k)` is a po
 | 4611686018427387904 | 62 |
 
 #### Fuzz (40 runs, `v`: int(-1000..=100000))
-- `pow2_shift(v) == -1 or (pow2_shift(v) >= 1 and pow2_shift(v) <= 62)`
+- `pow2_shift(v) == -1 or (1 <= pow2_shift(v) <= 62 and (1 << pow2_shift(v)) == v)`
 
 ### `optimize_ir(src: bytes, ast: buf) -> bytes`
 

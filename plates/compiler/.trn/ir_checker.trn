@@ -35,9 +35,10 @@
 ;     out[6 + d * 3 + 2] = detail
 (module compiler/ir_checker
   (const OUT_WORDS i64 198)
-  (const ST_WORDS i64 24882)
+  (const ST_WORDS i64 24914)
   (const ST_ARENA_ENV_FLOOR i64 24880)
   (const ST_ARENA_LOOP_FLOOR i64 24881)
+  (const STRUCT_VAL_BASE i64 24882)
   (const MAX_FNS i64 1024)
   (const PARAMS_BASE i64 8496)
   (const MAX_PARAMS i64 4096)
@@ -381,7 +382,8 @@
       (if (ge e 0) (then (ret (add 200 e))))
       (ret 0)))
 
-  ; Returns true iff `tid` is a linear heap/arena resource (`buf`, `bytes`, struct, or payload enum).
+  ; Returns true iff `tid` is a linear heap/arena resource (`buf`, `bytes`, heap struct, or payload enum).
+  ; Pure scalar value structs (`st[STRUCT_VAL_BASE + sidx] == 1`) are copyable value types requiring zero `alloc`.
   (fn is_resource_type
     (params (ref st buf) (val tid i64))
     (eff)
@@ -389,7 +391,8 @@
     (ret bool)
     (body
       (if (or (eq tid 6) (eq tid 7)) (then (ret true)))
-      (if (and (ge tid 100) (lt tid 132)) (then (ret true)))
+      (if (and (ge tid 100) (lt tid 132))
+        (then (ret (eq (load st (add STRUCT_VAL_BASE (sub tid 100))) 0))))
       (if (and (ge tid 200) (lt tid 232))
         (then
           (let e (sub tid 200))
@@ -1001,15 +1004,17 @@
       ; (new StructName args...)
       (if (and (eq flen 3) (eq fh 12098878731) (ge a1 0) (lt a1 node_count))
         (then
-          (let _re (call require_effect st out 8 fm))
           (let sspan (load ast (add 5 (mul a1 4))))
           (let slen (band sspan MASK_U32))
           (let sh (call hash_slice src (shr_u sspan 32) slen))
           (let sidx (call lookup_struct st sh slen))
           (if (or (lt sidx 0) (ge sidx 32))
             (then
+              (let _re (call require_effect st out 8 fm))
               (let _d (call record_diag out 16 fm 0))
               (ret 0)))
+          (if (eq (load st (add STRUCT_VAL_BASE sidx)) 0)
+            (then (let _re (call require_effect st out 8 fm))))
           (let sb (add 16 (mul sidx 4)))
           (let_mut ff (load st (add sb 2)))
           (let_mut nf (load st (add sb 3)))
@@ -2232,6 +2237,93 @@
         (set g (add g 1)))
       (ret 0)))
 
+  ; Pass 0c: classifies each struct `sidx` as a pure multi-value struct (`st[STRUCT_VAL_BASE + sidx] = 1`)
+  ; iff it has 1..=8 scalar fields (`i32`/`i64`/`bool`/unit-enum), is never nested inside another struct
+  ; or enum payload, and is never passed as a `mut` parameter.
+  (fn classify_value_structs
+    (params (mut st buf))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut sc (load st 1))
+      (if (lt sc 0) (then (set sc 0)))
+      (if (gt sc 32) (then (set sc 32)))
+      (let_mut si 0)
+      (while
+        (inv (and (ge si 0) (le si sc)))
+        (decreases (sub sc si))
+        (lt si sc)
+        (let sb (add 16 (mul si 4)))
+        (let_mut ff (load st (add sb 2)))
+        (let_mut nf (load st (add sb 3)))
+        (let_mut ok 1)
+        (if (or (lt nf 1) (gt nf 8) (lt ff 0) (gt ff 256) (gt (add ff nf) 256))
+          (then (set ok 0))
+          (else
+            (let_mut fi 0)
+            (while
+              (inv (and (ge fi 0) (le fi nf)))
+              (decreases (sub nf fi))
+              (lt fi nf)
+              (let ftid (load st (add 146 (mul (add ff fi) 3))))
+              (let_mut f_scalar 0)
+              (if (or (eq ftid 1) (eq ftid 2) (eq ftid 4))
+                (then (set f_scalar 1)))
+              (if (and (ge ftid 200) (lt ftid 232))
+                (then
+                  (if (eq (load st (add 916 (mul (sub ftid 200) 5))) 0)
+                    (then (set f_scalar 1)))))
+              (if (eq f_scalar 0) (then (set ok 0)))
+              (set fi (add fi 1)))))
+        (store st (add STRUCT_VAL_BASE si) ok)
+        (set si (add si 1)))
+
+      ; Disqualify any struct nested as a field of another struct
+      (let_mut ftot (load st 2))
+      (if (lt ftot 0) (then (set ftot 0)))
+      (if (gt ftot 256) (then (set ftot 256)))
+      (let_mut fi2 0)
+      (while
+        (inv (and (ge fi2 0) (le fi2 ftot)))
+        (decreases (sub ftot fi2))
+        (lt fi2 ftot)
+        (let ftid2 (load st (add 146 (mul fi2 3))))
+        (if (and (ge ftid2 100) (lt ftid2 132))
+          (then (store st (add STRUCT_VAL_BASE (sub ftid2 100)) 0)))
+        (set fi2 (add fi2 1)))
+
+      ; Disqualify any struct used as an enum variant payload
+      (let_mut vft (load st 5))
+      (if (lt vft 0) (then (set vft 0)))
+      (if (gt vft 256) (then (set vft 256)))
+      (let_mut vi 0)
+      (while
+        (inv (and (ge vi 0) (le vi vft)))
+        (decreases (sub vft vi))
+        (lt vi vft)
+        (let ttid (load st (add 1712 vi)))
+        (if (and (ge ttid 100) (lt ttid 132))
+          (then (store st (add STRUCT_VAL_BASE (sub ttid 100)) 0)))
+        (set vi (add vi 1)))
+
+      ; Disqualify any struct passed as a `mut` (mode == 2) parameter
+      (let_mut ptot (load st 8))
+      (if (lt ptot 0) (then (set ptot 0)))
+      (if (gt ptot MAX_PARAMS) (then (set ptot MAX_PARAMS)))
+      (let_mut pi 0)
+      (while
+        (inv (and (ge pi 0) (le pi ptot)))
+        (decreases (sub ptot pi))
+        (lt pi ptot)
+        (let pb (add PARAMS_BASE (mul pi 2)))
+        (let pmode (load st pb))
+        (let ptid (load st (add pb 1)))
+        (if (and (eq pmode 2) (ge ptid 100) (lt ptid 132))
+          (then (store st (add STRUCT_VAL_BASE (sub ptid 100)) 0)))
+        (set pi (add pi 1)))
+      (ret 0)))
+
   ; Pass 1: checks every `(fn ...)`'s contracts (`req`/`ens`) and `(body ...)` with full type/ownership/aliasing rules.
   (fn check_all_fn_bodies
     (params (ref src bytes) (ref ast buf) (val node_count i64) (val first_item i64) (mut st buf) (mut out buf))
@@ -2463,6 +2555,7 @@
 
       (let _p0a (call collect_type_and_const_names src ast node_count ns_next st out))
       (let _p0b (call collect_members_and_sigs src ast node_count ns_next st out))
+      (let _p0c (call classify_value_structs st))
       (let _p1 (call check_all_fn_bodies src ast node_count ns_next st out))
 
       (store out 1 (load st 0))

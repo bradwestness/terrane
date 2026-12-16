@@ -191,4 +191,18 @@
       ; With base-pointer hoisting enabled, 4 loads from `b` must emit at most 1 extraction, not 4.
       (let shifts (call count_seq4 wasm 66 32 136 167))
       (if (ne shifts 1) (then (ret false)))
+      (ret true)))
+
+  (fn test_wasm_emit_pure_multivalue_struct
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "(module t (struct Point2D (field x i64) (field y i64)) (fn translate (params (val p Point2D) (val dx i64) (val dy i64)) (eff) (ret Point2D) (body (ret (new Point2D (add (get p x) dx) (add (get p y) dy))))))")
+      (let wasm (call emit_src src))
+      (if (lt (len wasm) 8) (then (ret false)))
+      ; Multi-value Wasm 2.0 result type `(result i64 i64)` encodes as `0x02 0x7E 0x7E`
+      (if (not (call contains_seq3 wasm 2 126 126)) (then (ret false)))
+      ; Pure value-struct module must NOT export linear memory
+      (if (call contains wasm "memory") (then (ret false)))
       (ret true))))
