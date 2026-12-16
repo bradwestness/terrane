@@ -6,7 +6,13 @@ Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-a
 1. **Idiomatic Project Scaffolding (`terrane init`) & Discoverable `std` Catalog (`terrane std list` / MCP `terrane_std_catalog`):**
    - Add `terrane init [name] [--lib | --workspace]` (implemented in self-hosted `cli.wasm`) to scaffold convention-over-configuration Terrane repos: `_plate.trn.md`, `main.trn.md`, `.trn/main.trn`, `.gitattributes` (`linguist-generated=true` for `**/.trn/**/*.trn` and `**/.trn/**/*.wasm`), `.gitignore`, `.editorconfig`, `.github/workflows/ci.yml` (`terrane verify`), `.mcp.json`, and a Terrane-tailored `AGENTS.md` encoding the spec-first workflow, `std` library catalog, and verification oracle loop.
    - Add `terrane std list` and an MCP `terrane_std_catalog` tool so coding agents can query verified `std/` modules, exported signatures, and required capabilities without scanning disk or re-implementing standard data structures.
-2. **OpenAPI 3.1 & JSON Schema export from `.trn.md` HTTP specs (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `std/http` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
+2. **Feature-Level Service Specs, HTTP APIs & Compile-Time DI (North Star Track):**
+   Elevate `.trn.md` from low-level module specs into human-readable, mechanically verified service & domain feature descriptions where host capabilities (`db`, `http`, `fs`, `clock`, `rng`) act as automatic infrastructure DI and spec-only Plates act as zero-overhead domain DI:
+   - **`std/json`:** Verified zero-dependency JSON parser and serializer in `plates/std/` for typed HTTP/API payloads.
+   - **`std/http/server` & `terrane serve <plate>`:** Inbound `## Routes` + typed HTTP request/response handlers hosted behind a real capability-confined HTTP server in production and deterministic virtual routing during `terrane verify`.
+   - **Stateful `#### Scenario:` fixtures:** Declarative `Given db[...]` / `Given http ...` / `Given fs[...]` setup and post-state assertions in `.trn.md` backed directly by the existing deterministic `SimDb`, `SimHttp`, and `SimFs` engines (zero mock classes or glue code).
+   - **Spec-only Interface Plates (`## Bindings`):** Allow high-level feature Plates to depend on contract-only `.trn.md` interfaces (e.g., `payments/gateway`) that Z3 verifies modularly, with concrete implementations wired in the top-level `_plate.trn.md` (`payments/gateway = payments/stripe`) at link/component-composition time.
+   - **OpenAPI 3.1 & JSON Schema export (`terrane openapi`):** Extend `plates/compiler/doc_emit` so capability-confined `## Routes` service specs automatically emit OpenAPI 3.1 + JSON Schema artifacts alongside Rustdoc HTML (`terrane doc`) and `.wit` interfaces.
 
 ## Next
 - **Release-Mode Performance & Native-Class Codegen:**
