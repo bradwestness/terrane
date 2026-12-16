@@ -1,12 +1,12 @@
 # std/http
 
-Capability-confined virtualized HTTP client plate (`SimHttp`) with host-allowlist confinement, virtual latency, retry backoff, and structured async endpoint racing.
+Capability-confined virtualized HTTP client (`client`, `SimHttp`) and HTTP server response/routing toolkit (`server`).
 
 ## Permissions
 - Only: `alloc, async, http`
 
 ## Limits
-- Wasm size: <= 4 KB
-- Memory: <= 64 KB
-- Fuel: <= 20,000
+- Wasm size: <= 16 KB
+- Memory: <= 256 KB
+- Fuel: <= 200,000
 - Overflow: checked

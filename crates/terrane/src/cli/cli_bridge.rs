@@ -117,6 +117,15 @@ pub(crate) enum Command {
         seed: u64,
         json: bool,
     },
+    Serve {
+        target: Option<PathBuf>,
+        host: Option<String>,
+        port: Option<u16>,
+        verify: bool,
+        z3: String,
+        fs_root: Option<PathBuf>,
+        fs_read_only: bool,
+    },
 }
 
 pub(crate) fn cli_run_cfg() -> RunConfig {
@@ -204,6 +213,8 @@ struct RawFields {
     plate_args: Vec<String>,
     fs_root: Option<PathBuf>,
     filter: Option<String>,
+    host: Option<String>,
+    port: Option<u16>,
 }
 
 impl RawFields {
@@ -248,6 +259,13 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
             20 => f.plate_args.push(val),
             21 => f.fs_root = Some(PathBuf::from(val)),
             25 => f.filter = Some(val),
+            26 => f.host = Some(val),
+            27 => {
+                f.port = Some(
+                    val.parse::<u16>()
+                        .with_context(|| format!("invalid --port value '{val}'"))?,
+                );
+            }
             other => bail!("unknown CLI TLV tag {other}"),
         }
     }
@@ -351,7 +369,7 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
             ),
         },
         15 => Command::Mcp,
-        16..=18 => build_ext_command(cmd_id, &mut pos, f, z3, json),
+        16..=19 => build_ext_command(cmd_id, &mut pos, f, z3, json, verify, fs_read_only),
         other => bail!("unknown command id {other}"),
     })
 }
@@ -362,6 +380,8 @@ fn build_ext_command(
     f: RawFields,
     z3: String,
     json: bool,
+    verify: bool,
+    fs_read_only: bool,
 ) -> Command {
     match cmd_id {
         16 => Command::Init {
@@ -381,13 +401,22 @@ fn build_ext_command(
             plates_dir: f.plates_dir,
             json,
         },
-        _ => Command::Test {
+        18 => Command::Test {
             target: pos.next().map(PathBuf::from),
             filter: f.filter,
             plates_dir: f.plates_dir,
             z3,
             seed: f.seed.unwrap_or(DEFAULT_VERIFY_SEED),
             json,
+        },
+        _ => Command::Serve {
+            target: pos.next().map(PathBuf::from),
+            host: f.host,
+            port: f.port,
+            verify,
+            z3,
+            fs_root: f.fs_root,
+            fs_read_only,
         },
     }
 }

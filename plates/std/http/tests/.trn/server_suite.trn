@@ -1,0 +1,39 @@
+; Native Terrane test suite for `std/http/server`.
+(module std/http/tests/server_suite
+  (fn test_response_envelope_roundtrip
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let r1 (call std/http/server::ok_json "{\"ok\":true}"))
+      (if (ne (call std/http/server::response_status r1) 200) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_content_type r1) "application/json"))
+        (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_body r1) "{\"ok\":true}"))
+        (then (ret false)))
+
+      (let r2 (call std/http/server::created_json "{\"id\":1}"))
+      (if (ne (call std/http/server::response_status r2) 201) (then (ret false)))
+
+      (let r3 (call std/http/server::no_content))
+      (if (ne (call std/http/server::response_status r3) 204) (then (ret false)))
+      (if (ne (len (call std/http/server::response_body r3)) 0) (then (ret false)))
+
+      (let r4 (call std/http/server::text_response 200 "hello"))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_content_type r4) "text/plain; charset=utf-8"))
+        (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_body r4) "hello"))
+        (then (ret false)))
+
+      (let r5 (call std/http/server::bad_request "bad \"quote\""))
+      (if (ne (call std/http/server::response_status r5) 400) (then (ret false)))
+      (if (not (call std/core/cursor::bytes_eq (call std/http/server::response_body r5) "{\"error\":\"bad \\\"quote\\\"\"}"))
+        (then (ret false)))
+
+      (let r6 (call std/http/server::not_found "order missing"))
+      (if (ne (call std/http/server::response_status r6) 404) (then (ret false)))
+
+      (let r7 (call std/http/server::conflict "already paid"))
+      (if (ne (call std/http/server::response_status r7) 409) (then (ret false)))
+
+      (ret true))))

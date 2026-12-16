@@ -17,6 +17,7 @@ use cli::self_host_cmd::{
     cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse, cmd_prove_self_hosted,
     cmd_run_self_hosted, cmd_verify_self_hosted,
 };
+use cli::serve_cmd::cmd_serve;
 use cli::spec_cmd::{
     cmd_doc, cmd_graph, cmd_verify, cmd_wit, default_plates_root, parse_i64_args,
     resolve_trn_companion,
@@ -158,6 +159,23 @@ fn dispatch_workspace_command(command: Command) -> Result<()> {
             z3,
             seed,
             json,
+        ),
+        Command::Serve {
+            target,
+            host,
+            port,
+            verify,
+            z3,
+            fs_root,
+            fs_read_only,
+        } => cmd_serve(
+            target.as_deref(),
+            host,
+            port,
+            verify,
+            z3,
+            fs_root.as_deref(),
+            fs_read_only,
         ),
         _ => unreachable!("handled by dispatch_command"),
     }

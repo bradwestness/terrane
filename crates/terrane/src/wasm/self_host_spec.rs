@@ -255,6 +255,15 @@ pub enum SelfHostSpecRecord {
     },
     /// `## Tests` section marker (identifies a test suite spec).
     TestsSection,
+    /// `## Routes` entry (`METHOD /path -> handler`).
+    Route {
+        /// Uppercase HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`).
+        method: String,
+        /// Route path pattern starting with `/` (e.g. `/orders/:id`).
+        path: String,
+        /// Target exported handler function name.
+        handler: String,
+    },
 }
 
 /// Complete structured parse output returned by `compiler/spec_parser.wasm`.

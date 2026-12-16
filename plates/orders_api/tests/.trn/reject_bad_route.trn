@@ -1,0 +1,7 @@
+; Negative test: route references undeclared handler.
+(module orders_api/tests/reject_bad_route
+  (fn health
+    (params)
+    (eff alloc)
+    (ret bytes)
+    (body (ret (alloc_bytes 0)))))

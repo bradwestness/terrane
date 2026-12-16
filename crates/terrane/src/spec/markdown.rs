@@ -7,8 +7,8 @@
 //! emitted flat record stream into the canonical [`Spec`] AST.
 
 use crate::spec::ast::{
-    Budget, CapabilityPolicy, DepSpec, ExpectFailure, ExportSpec, ParamSpec, Scenario, Spec,
-    SpecParseError, TopologyDiagram, TopologyEdge, TypeInvariant,
+    Budget, CapabilityPolicy, DepSpec, ExpectFailure, ExportSpec, ParamSpec, RouteSpec, Scenario,
+    Spec, SpecParseError, TopologyDiagram, TopologyEdge, TypeInvariant,
 };
 use crate::spec::markdown_cases::{CaseBuilder, parse_const_entry, resolve_spec_constants};
 use crate::spec::markdown_helpers::{
@@ -46,6 +46,7 @@ struct Hydrator<'a> {
     is_test_spec: bool,
     expect_stage: Option<(String, usize)>,
     expect_contains: Option<(String, usize)>,
+    routes: Vec<RouteSpec>,
     active_table: Option<(usize, Vec<SelfHostTableCol>)>,
     active_sim: Option<(usize, SimulateHeader)>,
     active_fuzz: Option<(usize, PropertyHeader)>,
@@ -70,6 +71,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         is_test_spec: false,
         expect_stage: None,
         expect_contains: None,
+        routes: Vec::new(),
         active_table: None,
         active_sim: None,
         active_fuzz: None,
@@ -90,6 +92,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         is_test_spec,
         expect_stage,
         expect_contains,
+        routes,
         ..
     } = h;
 
@@ -144,6 +147,7 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
         scenarios,
         is_test_spec,
         expect_failure,
+        routes,
     })
 }
 
@@ -254,6 +258,18 @@ impl Hydrator<'_> {
                 self.is_test_spec = true;
                 Ok(())
             }
+            SelfHostSpecRecord::Route {
+                method,
+                path,
+                handler,
+            } => {
+                self.routes.push(RouteSpec {
+                    method: method.clone(),
+                    path: path.clone(),
+                    handler: handler.clone(),
+                });
+                Ok(())
+            }
             SelfHostSpecRecord::ExpectFailure {
                 is_contains,
                 value,
@@ -272,11 +288,13 @@ impl Hydrator<'_> {
                             | "budget"
                             | "scenario"
                             | "export"
+                            | "exports"
+                            | "routes"
                     ) {
                         return Err(md_err(
                             *line,
                             format!(
-                                "invalid Expect Failure stage '{value}' (expected check, capabilities, dependencies, proof, budget, scenario, or export)"
+                                "invalid Expect Failure stage '{value}' (expected check, capabilities, dependencies, proof, budget, scenario, exports, or routes)"
                             ),
                         ));
                     }

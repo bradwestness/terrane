@@ -53,6 +53,20 @@ pub struct Spec {
     /// Optional `## Expect Failure` contract for negative verification tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect_failure: Option<ExpectFailure>,
+    /// Declarative HTTP routes declared under `## Routes` (`METHOD /path -> handler`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<RouteSpec>,
+}
+
+/// An HTTP route binding declared under `## Routes` (`METHOD /path -> handler`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteSpec {
+    /// Uppercase HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`).
+    pub method: String,
+    /// Path pattern starting with `/` (may contain `:param` segments or trailing `/*`).
+    pub path: String,
+    /// Name of the exported handler function in `## Behavior`.
+    pub handler: String,
 }
 
 /// Negative test expectation declared under `## Expect Failure` in a `.trn.md` test spec.

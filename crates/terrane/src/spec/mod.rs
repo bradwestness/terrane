@@ -7,6 +7,8 @@ pub mod ast;
 mod budget_stress;
 pub mod docgen;
 pub mod executable;
+pub mod http_server;
+pub mod http_wire;
 pub mod linker;
 pub mod markdown;
 mod markdown_cases;
@@ -29,15 +31,18 @@ pub mod workspace;
 
 pub use ast::{
     AlgebraicPropertyScenario, Budget, CapabilityPolicy, CaseValue, DepSpec, ExpectFailure,
-    ExportSpec, FuzzGen, FuzzVar, ParamSpec, PropertyScenario, Scenario, SequenceScenario,
-    SequenceStep, SimulateOp, SimulateScenario, Spec, SpecParseError, StateMachineScenario,
-    StateMachineTransition, TopologyDiagram, TopologyEdge, TypeInvariant, TypedCallScenario,
+    ExportSpec, FuzzGen, FuzzVar, ParamSpec, PropertyScenario, RouteSpec, Scenario,
+    SequenceScenario, SequenceStep, SimulateOp, SimulateScenario, Spec, SpecParseError,
+    StateMachineScenario, StateMachineTransition, TopologyDiagram, TopologyEdge, TypeInvariant,
+    TypedCallScenario,
 };
 pub use docgen::{DocGenReport, generate_api_docs};
 pub use executable::{
     PlateBuildResult, PlateExecResult, build_executable_plate, default_build_output_path,
     run_executable_plate, run_executable_plate_with_config,
 };
+pub use http_server::{HttpPlateServer, ServePlateConfig};
+pub use http_wire::{HttpResponse, validate_routes};
 pub use linker::{LinkedProgram, resolve_and_link};
 pub use markdown::parse_markdown_spec;
 pub use plate::{
