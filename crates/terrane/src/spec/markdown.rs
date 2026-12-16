@@ -231,7 +231,8 @@ impl Hydrator<'_> {
                     builder.handle_bullet(
                         bullet,
                         *line,
-                        &self.exports[*exp_idx],
+                        &self.exports,
+                        *exp_idx,
                         &self.constants,
                     )?;
                 }

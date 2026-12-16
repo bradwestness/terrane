@@ -1,10 +1,11 @@
 # cli/plate/resolver
 
-Resolves a standalone Terrane Plate (including recursive `## Includes` sub-plates with cycle
-detection), composes ancestor `_plate.trn.md` policy ceilings, enforces capability ceilings
-against parsed `.trn` function effects, skips spec-only `## Interface` members (rejecting
-forbidden `.trn` implementations for them), resolves executable `## Entrypoint` declarations,
-and computes deterministic `terrane-plate-v1` BLAKE3-256 Merkle roots inside WebAssembly.
+Resolves a standalone Terrane Plate (directory Plate or single-module `<ns>.trn.md` target,
+including recursive `## Includes` sub-plates with cycle detection), composes ancestor
+`_plate.trn.md` policy ceilings, enforces capability ceilings against parsed `.trn` function
+effects, skips spec-only `## Interface` members (rejecting forbidden `.trn` implementations for
+them), resolves executable `## Entrypoint` declarations, and computes deterministic
+`terrane-plate-v1` BLAKE3-256 Merkle roots inside WebAssembly.
 
 ## Dependencies
 - `std` (allow: `alloc, fs`)

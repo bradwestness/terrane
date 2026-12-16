@@ -9,7 +9,7 @@ and the pluggable `payments/gateway` interface (bound at compile time via `_plat
 - `std/json` (allow: `alloc`)
 - `std/http` (allow: `alloc`)
 - `std/db` (allow: `alloc, db`)
-- `payments` (allow: `alloc`)
+- `payments/gateway` (allow: `alloc`)
 
 ## Routes
 - `GET /health` -> `health`
@@ -34,7 +34,7 @@ Returns `200 OK` JSON health status `{"service":"orders_api","status":"ok"}`.
 #### Scenario: returns 200 ok health payload
 - When `health()`
 - Then `status == 200`
-- Then `returns contains "\"status\":\"ok\""`
+- Then `returns contains '"status":"ok"'`
 
 ### `create_order(body: bytes) -> bytes`
 
@@ -43,20 +43,17 @@ Parses JSON `{"id":"<alnum 1..=32>","cents":<int > 0>}`, inserts the unpaid orde
 - Given `len(body) <= 4096`
 - Returns `len(result) >= 24`
 
-#### Scenario: creates a new unpaid order in db
+#### Scenario: creates a new unpaid order in db and rejects duplicate id
 - Given `db["order:ord-1"] is absent`
-- When `create_order("{\"id\":\"ord-1\",\"cents\":2500}")`
+- When `create_order('{"id":"ord-1","cents":2500}')`
 - Then `status == 201`
-- Then `returns contains "\"cents\":2500"`
-- Then `db["order:ord-1"] == "{\"id\":\"ord-1\",\"cents\":2500,\"paid\":false}"`
-
-#### Scenario: rejects duplicate order id with 409
-- Given `db["order:ord-1"] = "{\"id\":\"ord-1\",\"cents\":2500,\"paid\":false}"`
-- When `create_order("{\"id\":\"ord-1\",\"cents\":2500}")`
+- Then `returns contains '"cents":2500'`
+- Then `db["order:ord-1"] == '{"id":"ord-1","cents":2500,"paid":false}'`
+- When `create_order('{"id":"ord-1","cents":2500}')`
 - Then `status == 409`
 
 #### Scenario: rejects non-positive cents with 400
-- When `create_order("{\"id\":\"ord-2\",\"cents\":0}")`
+- When `create_order('{"id":"ord-2","cents":0}')`
 - Then `status == 400`
 - Then `db["order:ord-2"] is absent`
 
@@ -68,10 +65,10 @@ Fetches order `id` from `std/db/store` and returns `200 OK` JSON, `400 Bad Reque
 - Returns `len(result) >= 24`
 
 #### Scenario: fetches existing order from db
-- Given `db["order:ord-1"] = "{\"id\":\"ord-1\",\"cents\":2500,\"paid\":false}"`
+- Given `db["order:ord-1"] = '{"id":"ord-1","cents":2500,"paid":false}'`
 - When `get_order("ord-1")`
 - Then `status == 200`
-- Then `returns contains "\"id\":\"ord-1\""`
+- Then `returns contains '"id":"ord-1"'`
 
 #### Scenario: returns 404 when order is missing
 - Given `db["order:missing"] is absent`
@@ -85,23 +82,27 @@ Charges the bound `payments/gateway` for an existing unpaid order `id` and marks
 - Given `len(id) <= 64`
 - Returns `len(result) >= 24`
 
-#### Scenario: charges gateway and marks order paid
-- Given `db["order:ord-1"] = "{\"id\":\"ord-1\",\"cents\":2500,\"paid\":false}"`
-- When `pay_order("ord-1")`
+#### Scenario: full create, pay, double-pay conflict, and delete lifecycle
+- Given `db["order:ord-life"] is absent`
+- When `create_order('{"id":"ord-life","cents":2500}')`
+- Then `status == 201`
+- When `pay_order("ord-life")`
 - Then `status == 200`
-- Then `returns contains "\"paid\":true"`
-- Then `db["order:ord-1"] == "{\"id\":\"ord-1\",\"cents\":2500,\"paid\":true}"`
+- Then `returns contains '"paid":true'`
+- Then `db["order:ord-life"] == '{"id":"ord-life","cents":2500,"paid":true}'`
+- When `pay_order("ord-life")`
+- Then `status == 409`
+- When `delete_order("ord-life")`
+- Then `status == 204`
+- Then `db["order:ord-life"] is absent`
+- When `get_order("ord-life")`
+- Then `status == 404`
 
 #### Scenario: declines oversized payment without mutating db
-- Given `db["order:ord-big"] = "{\"id\":\"ord-big\",\"cents\":2000000,\"paid\":false}"`
+- Given `db["order:ord-big"] = '{"id":"ord-big","cents":2000000,"paid":false}'`
 - When `pay_order("ord-big")`
 - Then `status == 402`
-- Then `db["order:ord-big"] == "{\"id\":\"ord-big\",\"cents\":2000000,\"paid\":false}"`
-
-#### Scenario: rejects already paid order with 409
-- Given `db["order:ord-1"] = "{\"id\":\"ord-1\",\"cents\":2500,\"paid\":true}"`
-- When `pay_order("ord-1")`
-- Then `status == 409`
+- Then `db["order:ord-big"] == '{"id":"ord-big","cents":2000000,"paid":false}'`
 
 ### `delete_order(id: bytes) -> bytes`
 
@@ -111,7 +112,7 @@ Deletes order `id` from `std/db/store`, returning `204 No Content` on success, `
 - Returns `len(result) >= 8`
 
 #### Scenario: deletes existing order from db
-- Given `db["order:ord-1"] = "{\"id\":\"ord-1\",\"cents\":2500,\"paid\":true}"`
+- Given `db["order:ord-1"] = '{"id":"ord-1","cents":2500,"paid":true}'`
 - When `delete_order("ord-1")`
 - Then `status == 204`
 - Then `db["order:ord-1"] is absent`

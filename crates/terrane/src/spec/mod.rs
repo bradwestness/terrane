@@ -23,6 +23,7 @@ pub mod plate_plan;
 pub mod policy;
 mod property_exec;
 mod property_parse;
+mod scenario_ast;
 mod scenario_exec;
 mod scenario_parse;
 mod scenarios;
@@ -36,8 +37,8 @@ pub mod workspace;
 pub use ast::{
     AlgebraicPropertyScenario, Budget, CapabilityPolicy, CaseValue, DepSpec, ExpectFailure,
     ExportSpec, FuzzGen, FuzzVar, ParamSpec, PropertyScenario, RouteSpec, Scenario, ScenarioAssert,
-    ScenarioSetup, SequenceScenario, SequenceStep, SimulateOp, SimulateScenario, Spec,
-    SpecParseError, StateMachineScenario, StateMachineTransition, StatefulScenario,
+    ScenarioSetup, ScenarioStep, SequenceScenario, SequenceStep, SimulateOp, SimulateScenario,
+    Spec, SpecParseError, StateMachineScenario, StateMachineTransition, StatefulScenario,
     TopologyDiagram, TopologyEdge, TypeInvariant, TypedCallScenario,
 };
 pub use docgen::{DocGenReport, generate_api_docs};

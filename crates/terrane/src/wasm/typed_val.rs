@@ -1,6 +1,7 @@
 //! Typed host value data model (`TypedVal`) and execution result (`TypedRunResult`)
 //! for the general Host ↔ WebAssembly marshalling bridge.
 
+use crate::wasm::host_config::SimHttpRequest;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -108,6 +109,9 @@ pub struct TypedRunResult {
     /// Number of blocked HTTP calls.
     #[serde(default)]
     pub http_blocked: u64,
+    /// Ordered log of outbound virtual HTTP requests dispatched during execution.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub http_log: Vec<SimHttpRequest>,
     /// Number of `db.get` calls executed.
     #[serde(default)]
     pub db_reads: u64,

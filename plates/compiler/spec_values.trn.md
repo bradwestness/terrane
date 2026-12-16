@@ -34,6 +34,7 @@ Splits a Markdown table row `| a | b | c |` into trimmed cell strings while resp
 | "| a | b |" | b"\x01\x02\x00\x00\x00\x01\x00\x00\x00a\x01\x00\x00\x00b" |
 | "| \"a|b\" | c\\|d |" | b"\x01\x02\x00\x00\x00\x05\x00\x00\x00\"a|b\"\x03\x00\x00\x00c|d" |
 | "| `x|y` | [1, 2] |" | b"\x01\x02\x00\x00\x00\x05\x00\x00\x00`x|y`\x06\x00\x00\x00[1, 2]" |
+| "| 'a|b' | '{\"k\":1}' |" | b"\x01\x02\x00\x00\x00\x05\x00\x00\x00'a|b'\x09\x00\x00\x00'{\"k\":1}'" |
 | "| \"unterminated |" | b"\x00unterminated string literal in table row" |
 | "| `unterminated |" | b"\x00unterminated backtick span in table row" |
 
@@ -52,6 +53,7 @@ Splits `src` on ASCII byte `delim` at nesting depth 0 outside `"..."` strings an
 | --- | --- | --- | --- |
 | "1, 2, 3" | 44 | false | b"\x01\x03\x00\x00\x00\x01\x00\x00\x001\x01\x00\x00\x002\x01\x00\x00\x003" |
 | "a(1, 2), \"x,y\"" | 44 | false | b"\x01\x02\x00\x00\x00\x07\x00\x00\x00a(1, 2)\x05\x00\x00\x00\"x,y\"" |
+| "'{\"a\":1,\"b\":2}', 42" | 44 | false | b"\x01\x02\x00\x00\x00\x0f\x00\x00\x00'{\"a\":1,\"b\":2}'\x02\x00\x00\x0042" |
 | "1, " | 44 | false | b"\x01\x01\x00\x00\x00\x01\x00\x00\x001" |
 | "1, " | 44 | true | b"\x01\x02\x00\x00\x00\x01\x00\x00\x001\x00\x00\x00\x00" |
 | "\"abc" | 44 | false | b"\x00unterminated string literal in value" |
@@ -82,7 +84,7 @@ Strips outer whitespace and matching backticks and parses a signed 64-bit decima
 
 ### `parse_value_tlv(raw: bytes) -> bytes`
 
-Parses a single `.trn.md` typed scenario value (`@file("rel/path")`, `"..."`, `b"..."`, `[...]`, `true`, `false`, `unit`, signed 64-bit decimal/hex int, `Struct { k: v }`, `Variant(v...)`, or constant/unit-variant identifier) into `[0x01]<tlv>` or `[0x00]<utf8 error>`.
+Parses a single `.trn.md` typed scenario value (`@file("rel/path")`, `"..."`, `'...'` single-quoted UTF-8, `b"..."`, `[...]`, `true`, `false`, `unit`, signed 64-bit decimal/hex int, `Struct { k: v }`, `Variant(v...)`, or constant/unit-variant identifier) into `[0x01]<tlv>` or `[0x00]<utf8 error>`.
 
 - Param `raw`: Raw `.trn.md` value cell or case-field bytes.
 
@@ -95,6 +97,8 @@ Parses a single `.trn.md` typed scenario value (`@file("rel/path")`, `"..."`, `b
 | "false" | b"\x01\x02\x00" |
 | "unit" | b"\x01\x03" |
 | "\"hi\\n\\x41\"" | b"\x01\x04\x00\x04\x00\x00\x00hi\nA" |
+| "'{\"id\":\"ord-1\"}'" | b"\x01\x04\x00\x0e\x00\x00\x00{\"id\":\"ord-1\"}" |
+| "'it\\'s ok'" | b"\x01\x04\x00\x07\x00\x00\x00it's ok" |
 | "\"a\" \"b\"" | b"\x00unterminated string literal in table cell" |
 | "b\"\\x00\\xff\"" | b"\x01\x04\x01\x02\x00\x00\x00\x00\xff" |
 | "MAX_N" | b"\x01\x08\x05\x00\x00\x00MAX_N" |

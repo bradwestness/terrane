@@ -7,7 +7,6 @@ Forward-looking priorities for **Terrane** on the path to **post-Rust, turtles-a
 2. **VerifiedMark Cross-Implementation Conformance (`bradwestness/verifiedmark`):** Wire the shared `verifiedmark/conformance/` valid/invalid fixture corpus directly into Terrane CI alongside a portable `spec_parser.wasm` linter so Terrane (`terrane-wasm/0.1`) and Floorplan (`floorplan-dotnet/0.1`) remain strictly aligned as VerifiedMark evolves toward `v1.0`.
 
 ## Next
-- **Multi-Step Stateful Scenarios & `SimHttp` Request Assertions:** Extend `#### Scenario:` with multi-step `When` / `Then` chains sharing a single `SimDb`/`SimFs` transaction (complementing `sequenceDiagram` traces) and outbound `SimHttp` request-log assertions (`Then http POST "https://..." was called`).
 - **Release-Mode Performance & Native-Class Codegen:**
   - **Debug vs. Release build/run modes (`--release`):** Keep per-instruction fuel metering ON in verify/debug/DST modes (for exact `- Fuel:` budgets), and turn fuel OFF in `--release` AOT builds (`OptLevel::Speed`, with optional Wasmtime epoch interruption for low-overhead runaway protection).
   - **Self-hosted IR optimizer pass:** Inline small pure helpers, hoist packed `(ptr << 32) | len` handle base pointers out of loops, and constant-fold pure expressions.

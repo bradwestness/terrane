@@ -5,7 +5,7 @@
 //! and DST offline fault injection.
 
 use crate::wasm::fs_rt::{alloc_guest_bytes, read_guest_bytes};
-use crate::wasm::host_config::{RunConfig, RuntimeError, SimHttpResponse};
+use crate::wasm::host_config::{RunConfig, RuntimeError, SimHttpRequest, SimHttpResponse};
 use crate::wasm::runtime::VirtualHost;
 use std::collections::{BTreeMap, BTreeSet};
 use wasmtime::{Caller, Linker};
@@ -24,6 +24,7 @@ pub(crate) struct HttpHostState {
     pub(crate) last_status: i64,
     pub(crate) requests: u64,
     pub(crate) blocked: u64,
+    pub(crate) request_log: Vec<SimHttpRequest>,
 }
 
 impl HttpHostState {
@@ -42,6 +43,7 @@ impl HttpHostState {
             last_status: 0,
             requests: 0,
             blocked: 0,
+            request_log: Vec::new(),
         }
     }
 }
@@ -105,6 +107,7 @@ fn dispatch_http(
     caller: &mut Caller<'_, VirtualHost>,
     method: &str,
     raw_url: &[u8],
+    raw_body: &[u8],
     op_name: &str,
 ) -> wasmtime::Result<i64> {
     let Ok(url_str) = std::str::from_utf8(raw_url) else {
@@ -138,6 +141,11 @@ fn dispatch_http(
             http.last_status = 405;
             (Vec::new(), 0)
         } else {
+            http.request_log.push(SimHttpRequest {
+                method: method.to_owned(),
+                url: clean_url.clone(),
+                body: raw_body.to_vec(),
+            });
             let method_key = format!("{method} {clean_url}");
             let matched = http
                 .routes
@@ -175,7 +183,7 @@ pub(crate) fn register_http_host_fns(linker: &mut Linker<VirtualHost>) -> Result
             "http.get",
             |mut caller: Caller<'_, VirtualHost>, url_handle: i64| -> wasmtime::Result<i64> {
                 let raw_url = read_guest_bytes(&mut caller, url_handle, "http.get")?;
-                dispatch_http(&mut caller, "GET", &raw_url, "http.get")
+                dispatch_http(&mut caller, "GET", &raw_url, &[], "http.get")
             },
         )
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
@@ -190,8 +198,8 @@ pub(crate) fn register_http_host_fns(linker: &mut Linker<VirtualHost>) -> Result
              -> wasmtime::Result<i64> {
                 let raw_url = read_guest_bytes(&mut caller, url_handle, "http.post")?;
                 // Validate body handle bounds even when mocked so out-of-bounds handles always trap.
-                let _raw_body = read_guest_bytes(&mut caller, body_handle, "http.post")?;
-                dispatch_http(&mut caller, "POST", &raw_url, "http.post")
+                let raw_body = read_guest_bytes(&mut caller, body_handle, "http.post")?;
+                dispatch_http(&mut caller, "POST", &raw_url, &raw_body, "http.post")
             },
         )
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
