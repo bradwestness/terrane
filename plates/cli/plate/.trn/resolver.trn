@@ -282,6 +282,8 @@
         (elif (call std/core/cursor::slices_eq src s n "http" 0 4) (ret 64))
         (elif (call std/core/cursor::slices_eq src s n "db" 0 2) (ret 128))
         (elif (call std/core/cursor::slices_eq src s n "net" 0 3) (ret 256))
+        (elif (call std/core/cursor::slices_eq src s n "smt" 0 3) (ret 512))
+        (elif (call std/core/cursor::slices_eq src s n "wasm" 0 4) (ret 1024))
         (else (ret 0)))))
 
   ; Returns the first forbidden effect name in `bad_mask` (matching Rust `Effect` order).
@@ -299,6 +301,8 @@
         (elif (ne (band bad_mask 64) 0) (ret "http"))
         (elif (ne (band bad_mask 128) 0) (ret "db"))
         (elif (ne (band bad_mask 256) 0) (ret "net"))
+        (elif (ne (band bad_mask 512) 0) (ret "smt"))
+        (elif (ne (band bad_mask 1024) 0) (ret "wasm"))
         (else (ret "unknown")))))
 
   ; Formats an arbitrary S-expression AST node canonically (single-space separated).
@@ -1350,22 +1354,22 @@
     (body
       (ret (call resolve_plate_at "" plate_name))))
 
-  ; Derives the Wasmtime runtime capability sandbox mask (`0..=511`) from packed `cap_flags`,
+  ; Derives the Wasmtime runtime capability sandbox mask (`0..=2047`) from packed `cap_flags`,
   ; or `-1` when unconstrained (no allowlist and no deny bits).
   (fn compute_runtime_sandbox_mask
     (params (val cap_flags i64))
     (eff)
-    (ens (or (eq result -1) (and (ge result 0) (le result 511))))
+    (ens (or (eq result -1) (and (ge result 0) (le result 2047))))
     (ret i64)
     (body
       (let has_allow (band cap_flags 1))
-      (let allow (band (shr_u cap_flags 1) 511))
-      (let deny (band (shr_u cap_flags 17) 511))
-      (let not_deny (bxor deny 511))
+      (let allow (band (shr_u cap_flags 1) 2047))
+      (let deny (band (shr_u cap_flags 17) 2047))
+      (let not_deny (bxor deny 2047))
       (if (ne has_allow 0)
         (then (ret (band allow not_deny))))
       (if (ne deny 0)
-        (then (ret (band 511 not_deny))))
+        (then (ret (band 2047 not_deny))))
       (ret -1)))
 
   ; Checks whether `src[s..e]` ends with `/_plate.trn.md` or `/main.trn.md`, returning the

@@ -270,7 +270,9 @@
         (elif (call std/core/cursor::slices_eq src s n "fs" 0 2) (ret 32))
         (elif (call std/core/cursor::slices_eq src s n "http" 0 4) (ret 64))
         (elif (call std/core/cursor::slices_eq src s n "db" 0 2) (ret 128))
-        (elif (call std/core/cursor::slices_eq src s n "net" 0 3) (ret 256)))
+        (elif (call std/core/cursor::slices_eq src s n "net" 0 3) (ret 256))
+        (elif (call std/core/cursor::slices_eq src s n "smt" 0 3) (ret 512))
+        (elif (call std/core/cursor::slices_eq src s n "wasm" 0 4) (ret 1024)))
       (ret 0)))
 
   (fn effect_name_for_bit
@@ -286,10 +288,12 @@
         (elif (eq bit 32) (ret "fs"))
         (elif (eq bit 64) (ret "http"))
         (elif (eq bit 128) (ret "db"))
-        (elif (eq bit 256) (ret "net")))
+        (elif (eq bit 256) (ret "net"))
+        (elif (eq bit 512) (ret "smt"))
+        (elif (eq bit 1024) (ret "wasm")))
       (ret "unknown")))
 
-  ; Formats a 16-bit effect mask in canonical Rust `Effect` enum order (`io, clock, rng, alloc, async, fs, http, db, net`).
+  ; Formats a 16-bit effect mask in canonical Rust `Effect` enum order (`io, clock, rng, alloc, async, fs, http, db, net, smt, wasm`).
   (fn format_effects_sb
     (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val mask i64))
     (eff alloc)
@@ -297,11 +301,11 @@
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ret unit)
     (body
-      (if (eq (band mask 511) 0)
+      (if (eq (band mask 2047) 0)
         (then
           (do (call sb_bytes sb "none"))
           (ret unit)))
-      (let order (alloc 9))
+      (let order (alloc 11))
       (store order 0 2)
       (store order 1 4)
       (store order 2 8)
@@ -311,12 +315,14 @@
       (store order 6 64)
       (store order 7 128)
       (store order 8 256)
+      (store order 9 512)
+      (store order 10 1024)
       (let_mut first 1)
       (let_mut i 0)
       (while
-        (inv (and (ge i 0) (le i 9) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-        (decreases (sub 9 i))
-        (lt i 9)
+        (inv (and (ge i 0) (le i 11) (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (decreases (sub 11 i))
+        (lt i 11)
         (let bit (load order i))
         (if (ne (band mask bit) 0)
           (then
@@ -1598,16 +1604,17 @@
       (let cap_flags (bor 1 (shl (band allow 65535) 1)))
       (let bad (call compiler/plate_linker::check_module_caps cap_flags (band fn_eff 65535)))
       (if (le bad 0) (then (ret unit)))
-      (let ord (alloc 9))
+      (let ord (alloc 11))
       (store ord 0 2) (store ord 1 4) (store ord 2 8)
       (store ord 3 1) (store ord 4 16) (store ord 5 32)
       (store ord 6 64) (store ord 7 128) (store ord 8 256)
+      (store ord 9 512) (store ord 10 1024)
       (let_mut bi 0)
       (while
-        (inv (and (ge bi 0) (le bi 9)
+        (inv (and (ge bi 0) (le bi 11)
                   (ge (get err_sb count) 0) (le (get err_sb count) (len (get err_sb data)))))
-        (decreases (sub 9 bi))
-        (lt bi 9)
+        (decreases (sub 11 bi))
+        (lt bi 11)
         (let bit (load ord bi))
         (if (ne (band bad bit) 0)
           (then

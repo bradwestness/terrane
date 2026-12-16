@@ -347,6 +347,12 @@ fn decode_effect_mask(mask: i64) -> Vec<String> {
     if (mask & 256) != 0 {
         out.push("net".to_owned());
     }
+    if (mask & 512) != 0 {
+        out.push("smt".to_owned());
+    }
+    if (mask & 1024) != 0 {
+        out.push("wasm".to_owned());
+    }
     out
 }
 

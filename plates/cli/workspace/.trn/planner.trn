@@ -201,6 +201,8 @@
         (elif (eq bit 64) (ret "http"))
         (elif (eq bit 128) (ret "db"))
         (elif (eq bit 256) (ret "net"))
+        (elif (eq bit 512) (ret "smt"))
+        (elif (eq bit 1024) (ret "wasm"))
         (else (ret "unknown")))))
 
   (fn smt_mode_name
@@ -309,7 +311,7 @@
       (let off_bud (load res 7))
       (let pol_deny (band (shr_u (load pol_hdr 4) 17) MASK16))
 
-      (let bits (alloc 9))
+      (let bits (alloc 11))
       (store bits 0 2)
       (store bits 1 4)
       (store bits 2 8)
@@ -319,12 +321,14 @@
       (store bits 6 64)
       (store bits 7 128)
       (store bits 8 256)
+      (store bits 9 512)
+      (store bits 10 1024)
 
       (let_mut bi 0)
       (while
-        (inv (and (ge bi 0) (le bi 9) (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
-        (decreases (sub 9 bi))
-        (lt bi 9)
+        (inv (and (ge bi 0) (le bi 11) (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+        (decreases (sub 11 bi))
+        (lt bi 11)
         (let bit (load bits bi))
         (if (ne (band off_cap bit) 0)
           (then
@@ -485,7 +489,9 @@
             (elif (ne (band conflict 32) 0) (set cbit 32))
             (elif (ne (band conflict 64) 0) (set cbit 64))
             (elif (ne (band conflict 128) 0) (set cbit 128))
-            (elif (ne (band conflict 256) 0) (set cbit 256)))
+            (elif (ne (band conflict 256) 0) (set cbit 256))
+            (elif (ne (band conflict 512) 0) (set cbit 512))
+            (elif (ne (band conflict 1024) 0) (set cbit 1024)))
           (do (call sb_bytes err_sb "policy file '"))
           (do (call push_display_path err_sb specs_label rel 0 (len rel)))
           (do (call sb_bytes err_sb "' has conflicting capability '"))

@@ -1519,16 +1519,16 @@
       (let mod_ns (load ast (add 7 (mul mod_fc 4))))
       (if (or (lt mod_ns 0) (ge mod_ns node_count)) (then (ret (alloc_bytes 0))))
 
-      ; Pass 0: collect local struct/enum names (cap 64) and module consts (cap 128)
+      ; Pass 0: collect local struct/enum names (cap 64) and module consts (cap 512)
       (let types_tbl (alloc 128))
-      (let consts_tbl (alloc 512))
+      (let consts_tbl (alloc 2048))
       (let_mut types_cnt 0)
       (let_mut consts_cnt 0)
       (let first_item (load ast (add 7 (mul mod_ns 4))))
       (let_mut item first_item)
       (let_mut ig 0)
       (while
-        (inv (and (ge ig 0) (le ig node_count) (ge types_cnt 0) (le types_cnt 64) (ge consts_cnt 0) (le consts_cnt 128)))
+        (inv (and (ge ig 0) (le ig node_count) (ge types_cnt 0) (le types_cnt 64) (ge consts_cnt 0) (le consts_cnt 512)))
         (decreases (sub node_count ig))
         (and (ge item 0) (lt item node_count) (lt ig node_count))
         (let ib (add 4 (mul item 4)))
@@ -1547,7 +1547,7 @@
                 (store types_tbl (mul types_cnt 2) (shr_u tspan 32))
                 (store types_tbl (add (mul types_cnt 2) 1) (band tspan 0xFFFF_FFFF))
                 (set types_cnt (add types_cnt 1))))
-            (if (and (call slice_eq_lit src hs hl "const") (ge a1 0) (lt a1 node_count) (lt consts_cnt 128))
+            (if (and (call slice_eq_lit src hs hl "const") (ge a1 0) (lt a1 node_count) (lt consts_cnt 512))
               (then
                 (let a2 (load ast (add 7 (mul a1 4))))
                 (if (and (ge a2 0) (lt a2 node_count))
@@ -1819,6 +1819,8 @@
       (if (eq bit 6) (then (do (call rw_lit out st "http")) (ret unit)))
       (if (eq bit 7) (then (do (call rw_lit out st "db")) (ret unit)))
       (if (eq bit 8) (then (do (call rw_lit out st "net")) (ret unit)))
+      (if (eq bit 9) (then (do (call rw_lit out st "smt")) (ret unit)))
+      (if (eq bit 10) (then (do (call rw_lit out st "wasm")) (ret unit)))
       (do (call rw_lit out st "unknown"))
       (ret unit)))
 
@@ -1834,9 +1836,9 @@
       (let_mut first 1)
       (let_mut bit 0)
       (while
-        (inv (and (ge bit 0) (le bit 9)))
-        (decreases (sub 9 bit))
-        (lt bit 9)
+        (inv (and (ge bit 0) (le bit 11)))
+        (decreases (sub 11 bit))
+        (lt bit 11)
         (if (ne (band mask (shl 1 bit)) 0)
           (then
             (if (eq first 0) (then (do (call rw_lit out st ", "))))

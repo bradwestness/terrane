@@ -8,6 +8,8 @@ use crate::wasm::host_config::RuntimeError;
 use crate::wasm::http_rt::register_http_host_fns;
 use crate::wasm::net_rt::register_net_host_fns;
 use crate::wasm::runtime::VirtualHost;
+use crate::wasm::smt_rt::register_smt_host_fns;
+use crate::wasm::wasm_exec_rt::register_wasm_exec_host_fns;
 use wasmtime::{Caller, Engine, Linker, Module};
 
 /// Maps a host import `(module, name)` to its capability bit and human-readable name.
@@ -31,6 +33,10 @@ pub(crate) fn import_capability(module: &str, name: &str) -> Option<(u16, &'stat
         Some((128, "db"))
     } else if name.starts_with("net.") {
         Some((256, "net"))
+    } else if name.starts_with("smt.") {
+        Some((512, "smt"))
+    } else if name.starts_with("wasm.") {
+        Some((1024, "wasm"))
     } else {
         None
     }
@@ -103,6 +109,12 @@ pub(crate) fn build_host_linker_for_mask(
     }
     if allow(256) {
         register_net_host_fns(&mut linker)?;
+    }
+    if allow(512) {
+        register_smt_host_fns(&mut linker)?;
+    }
+    if allow(1024) {
+        register_wasm_exec_host_fns(&mut linker)?;
     }
     Ok(linker)
 }

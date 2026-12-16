@@ -78,6 +78,8 @@ fn parse_effect(expr: &SExpr) -> Result<Effect, ParseError> {
         "http" => Ok(Effect::Http),
         "db" => Ok(Effect::Db),
         "net" => Ok(Effect::Net),
+        "smt" => Ok(Effect::Smt),
+        "wasm" => Ok(Effect::Wasm),
         other => Err(err(expr.span(), format!("unknown effect '{other}'"))),
     }
 }

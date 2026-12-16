@@ -767,6 +767,14 @@
           (set pos (call append_str tmp pos "  import net-send: func(sock: s64, data: list<u8>) -> bool;\n"))
           (set pos (call append_str tmp pos "  import net-recv: func(sock: s64) -> list<u8>;\n"))
           (set pos (call append_str tmp pos "  import net-close: func(sock: s64);\n"))))
+      (if (ne (band eff_allow 512) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: Z3 SMT solver host (smt) enabled\n"))
+          (set pos (call append_str tmp pos "  import smt-solve: func(req: list<u8>) -> list<u8>;\n"))))
+      (if (ne (band eff_allow 1024) 0)
+        (then
+          (set pos (call append_str tmp pos "  // capability: nested Wasmtime sandbox (wasm) enabled\n"))
+          (set pos (call append_str tmp pos "  import wasm-exec: func(wasm: list<u8>, req: list<u8>) -> list<u8>;\n"))))
       (ret pos)))
 
   ; Emits a complete WebAssembly Component Model `.wit` world from `(spec_src, spec_buf)`.

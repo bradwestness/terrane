@@ -29,9 +29,11 @@ pub mod self_host_spec;
 mod self_host_spec_decode;
 pub mod self_host_values;
 pub mod self_host_verify;
+mod smt_rt;
 pub(crate) mod tlv;
 mod typed_bridge;
 mod typed_val;
+mod wasm_exec_rt;
 
 pub use bootstrap::{
     BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_CLI_WASM, BOOTSTRAP_DOC_EMIT_WASM, BOOTSTRAP_EMITTER_WASM,

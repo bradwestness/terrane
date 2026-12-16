@@ -3,11 +3,11 @@
 ; and emits a self-contained UTF-8 SMT-LIB2 query bundle (`bytes`) delimited by `;@@QUERY ` headers,
 ; proved 100% bounds-safe by Z3 and consumable directly by native `z3` or browser `z3.wasm`.
 (module compiler/smt_vcgen
-  (const ST_WORDS i64 9096)
+  (const ST_WORDS i64 11144)
   (const ST_TOTAL_VARIANTS i64 6398)
   (const ST_CONST_COUNT i64 6399)
   (const ST_CONSTS_BASE i64 7048)
-  (const MAX_CONSTS i64 512)
+  (const MAX_CONSTS i64 1024)
   (const ST_SMT_MODE i64 6912)
   (const ST_REAL_COUNT i64 6913)
   (const ST_REAL_BASE i64 6914)
@@ -1762,7 +1762,9 @@
                           (or (and (eq op_len 9) (eq op_h 7014210562373513))
                               (or (and (eq op_len 6) (eq op_h 177395780303559))
                                   (or (and (eq op_len 9) (eq op_h 6675103732443021))
-                                      (and (eq op_len 8) (eq op_h 6494109452122584))))))))
+                                      (or (and (eq op_len 8) (eq op_h 6494109452122584))
+                                          (or (and (eq op_len 9) (eq op_h 1646363437469722))
+                                              (and (eq op_len 9) (eq op_h 7353409677200226))))))))))
             (then
               (let fbs (call pool_fresh st pool "host_bytes" 0))
               (let flen_sym (call pool_fresh st pool "host_len" 0))

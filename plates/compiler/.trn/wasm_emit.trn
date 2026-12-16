@@ -7,14 +7,14 @@
 ;   - Section 1 (Type): host import signatures + module function signatures
 ;   - Section 2 (Import): least-privilege `env.io.write_i64` / `env.io.write_bytes` / `env.clock.now` / `env.rng.next_i64`
 ;   - Section 3 (Function): function type index table
-;   - Section 5 (Memory) & Section 6 (Global): growable linear memory (16..4096 pages) + `__terrane_heap_ptr`
+;   - Section 5 (Memory) & Section 6 (Global): growable linear memory (16..16384 pages) + `__terrane_heap_ptr`
 ;   - Section 7 (Export): all module functions (+ `memory` & `__terrane_heap_ptr` when memory used)
 ;   - Section 10 (Code): locals + full Terrane IR expression/statement/control-flow/struct/bulk-memory lowering
 ;   - Section 11 (Data): static UTF-8 string literals at linear memory offset 16
 (module compiler/wasm_emit
-  (const MOD_INFO_WORDS i64 4128)
+  (const MOD_INFO_WORDS i64 6176)
   (const CONSTS_BASE i64 2080)
-  (const MAX_CONSTS i64 512)
+  (const MAX_CONSTS i64 1024)
   (const LOC_TBL_WORDS i64 2560)
   (const MAX_LOCALS i64 512)
   (const LOC_STRUCT_BASE i64 1600)
@@ -1472,7 +1472,12 @@
               (set ext_arity 2)))
           (if (and (eq hlen 8) (eq hh 6494109452122584)) (then (set ext_slot 2073)))
           (if (and (eq hlen 9) (eq hh 4051603880848718)) (then (set ext_slot 2074)))
-          (if (and (ge ext_slot 2065) (le ext_slot 2074))
+          (if (and (eq hlen 9) (eq hh 1646363437469722)) (then (set ext_slot 2076)))
+          (if (and (eq hlen 9) (eq hh 7353409677200226))
+            (then
+              (set ext_slot 2077)
+              (set ext_arity 2)))
+          (if (and (ge ext_slot 2065) (le ext_slot 2077))
             (then
               (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
               (if (and (eq ext_arity 2) (ge harg 0) (lt harg node_count))
@@ -2547,6 +2552,8 @@
       (let_mut use_net_send 0)
       (let_mut use_net_recv 0)
       (let_mut use_net_close 0)
+      (let_mut use_smt_solve 0)
+      (let_mut use_wasm_exec 0)
       (let_mut use_mem 0)
       (let_mut i 0)
       (while
@@ -2646,6 +2653,14 @@
                 (set use_net_recv 1)
                 (set use_mem 1)))
             (if (and (eq length 9) (eq h 4051603880848718)) (then (set use_net_close 1)))
+            (if (and (eq length 9) (eq h 1646363437469722))
+              (then
+                (set use_smt_solve 1)
+                (set use_mem 1)))
+            (if (and (eq length 9) (eq h 7353409677200226))
+              (then
+                (set use_wasm_exec 1)
+                (set use_mem 1)))
             (if (or
               (and (eq length 5) (eq h 207625044966224))
               (and (eq length 11) (eq h 2609150679696376))
@@ -2812,6 +2827,16 @@
           (store mod_info 2075 imp)
           (set imp (add imp 1)))
         (else (store mod_info 2075 -1)))
+      (if (eq use_smt_solve 1)
+        (then
+          (store mod_info 2076 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2076 -1)))
+      (if (eq use_wasm_exec 1)
+        (then
+          (store mod_info 2077 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2077 -1)))
       (store mod_info 6 imp)
       (ret imp)))
 
@@ -3207,6 +3232,8 @@
       (if (ge (load mod_info 2073) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.recv" 1 126 0 1 126))))
       (if (ge (load mod_info 2074) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "net.close" 1 126 0 0 0))))
       (if (ge (load mod_info 2075) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "fs.list" 1 126 0 1 126))))
+      (if (ge (load mod_info 2076) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "smt.solve" 1 126 0 1 126))))
+      (if (ge (load mod_info 2077) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "wasm.exec" 2 126 126 1 126))))
       (ret unit)))
 
   ; Compiles `(src: bytes, ast: buf)` into a complete validated `.wasm` binary (`bytes`).
@@ -3671,7 +3698,7 @@
           (let_mut mpos (call write_u8 mem_sec 0 1))
           (set mpos (call write_u8 mem_sec mpos 1))
           (set mpos (call write_uleb mem_sec mpos 16))
-          (set mpos (call write_uleb mem_sec mpos 4096))
+          (set mpos (call write_uleb mem_sec mpos 16384))
           (set wpos (call write_section work wpos 5 mem_sec mpos))
 
           (let glb_sec (alloc_bytes 16))

@@ -36,6 +36,8 @@ fn effects_to_mask(effs: &BTreeSet<Effect>) -> u16 {
             Effect::Http => 64,
             Effect::Db => 128,
             Effect::Net => 256,
+            Effect::Smt => 512,
+            Effect::Wasm => 1024,
         };
     }
     mask

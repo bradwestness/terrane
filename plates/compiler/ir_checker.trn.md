@@ -1,6 +1,6 @@
 # compiler/ir_checker
 
-Full static semantic checker validating module structure, types, linear ownership (`val`/`mv`/`mut`/`ref`), exclusive & concurrent (`join`/`race`) aliasing, struct fields, enum exhaustiveness (`match`), up to 512 `const` declarations & immutability (1024-slot lexical environment), capability/effect boundaries (including pure-contract exclusion), structured loops, and typed holes over `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser`.
+Full static semantic checker validating module structure, types, linear ownership (`val`/`mv`/`mut`/`ref`), exclusive & concurrent (`join`/`race`) aliasing, struct fields, enum exhaustiveness (`match`), up to 1024 `const` declarations & immutability (1024-slot lexical environment), capability/effect boundaries (including pure-contract exclusion), structured loops, and typed holes over `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser`.
 
 ## Limits
 - Wasm size: <= 32 KB
@@ -14,9 +14,9 @@ Validates a parsed Terrane module's structure, types, linear ownership, aliasing
 
 ### `effect_bit(h: int, length: int) -> int`
 
-Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`, `http`, `db`, `net`) and byte length to its capability bitmask.
+Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`, `http`, `db`, `net`, `smt`, `wasm`) and byte length to its capability bitmask.
 
-- Returns `0 <= result <= 256`
+- Returns `0 <= result <= 1024`
 
 | h | length | returns |
 | --- | --- | --- |
@@ -29,13 +29,15 @@ Maps a hashed effect identifier (`io`, `clock`, `rng`, `alloc`, `async`, `fs`, `
 | 1584939882349 | 4 | 64 |
 | 92356539 | 2 | 128 |
 | 12098878728 | 3 | 256 |
+| 12098965581 | 3 | 512 |
+| 1584973277521 | 4 | 1024 |
 | 0 | 0 | 0 |
 
 ### `host_op_effect_bit(h: int, length: int) -> int`
 
-Maps a hashed host intrinsic or structured-async form name (e.g. `io.write_bytes`, `clock.now`, `rng.next_i64`, `async.sleep_ms`, `chan.send`, `fs.read_bytes`, `http.get`, `db.get`, `net.connect`, `scope`, `join`, `race`) to its required effect bit.
+Maps a hashed host intrinsic or structured-async form name (e.g. `io.write_bytes`, `clock.now`, `rng.next_i64`, `async.sleep_ms`, `chan.send`, `fs.read_bytes`, `http.get`, `db.get`, `net.connect`, `smt.solve`, `wasm.exec`, `scope`, `join`, `race`) to its required effect bit.
 
-- Returns `0 <= result <= 256`
+- Returns `0 <= result <= 1024`
 
 | h | length | returns |
 | --- | --- | --- |
@@ -70,6 +72,8 @@ Maps a hashed host intrinsic or structured-async form name (e.g. `io.write_bytes
 | 6494109454372098 | 8 | 256 |
 | 6494109452122584 | 8 | 256 |
 | 4051603880848718 | 9 | 256 |
+| 1646363437469722 | 9 | 512 |
+| 7353409677200226 | 9 | 1024 |
 | 12345 | 3 | 0 |
 
 ### `is_ident_start(ch: int) -> bool`

@@ -50,6 +50,7 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Permissions\n- Only: alloc, fs\n" | STATUS_OK |
 | "# a\n## Permissions\n- Only: alloc, http, db\n" | STATUS_OK |
 | "# a\n## Permissions\n- Only: alloc, async, net\n" | STATUS_OK |
+| "# a\n## Permissions\n- Only: alloc, smt, wasm\n" | STATUS_OK |
 | "# a\n## Limits\n- Frobs: <= 5\n" | ERR_BAD_LIMIT |
 | "# a\n## Limits\n- Overflow: checked\n" | STATUS_OK |
 | "# a\n## Limits\n- Overflow: bv64\n" | STATUS_OK |
