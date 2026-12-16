@@ -526,3 +526,262 @@ fn z3_rejects_vacuous_mut_call_and_bad_old_contracts() {
         "ir_checker must reject `(old ...)` outside contracts: {check_res:#?}"
     );
 }
+
+#[test]
+fn z3_preserves_lazy_blen_and_enum_domain_axioms_across_branches() {
+    // Positive: a pre-`if` / pre-`while` buffer returned from a helper (no eager `blen`
+    // entry) whose length is first initialized inside an `if`, `while`, or short-circuit
+    // `and` MUST retain `len(b) >= 0` unconditionally on sibling and post-control-flow paths.
+    // Same for lazily initialized enum tag domain bounds `[0, variants)`.
+    let ok_mod = parse_module(
+        "(module lazy_domain_axioms_ok
+           (enum Color (variant Red) (variant Green) (variant Blue))
+           (fn mk_bytes
+             (params (val seed i64))
+             (eff alloc)
+             (ret bytes)
+             (body
+               (if (gt seed 0)
+                 (then (ret (alloc_bytes 4)))
+                 (else (ret (alloc_bytes 0))))))
+           (fn mk_color
+             (params (val k i64))
+             (eff)
+             (ret Color)
+             (body
+               (if (eq k 0)
+                 (then (ret (make Color Red)))
+                 (else (ret (make Color Blue))))))
+           (fn take_nonneg
+             (params (val n i64))
+             (eff)
+             (req (ge n 0))
+             (ens (ge result 0))
+             (ret i64)
+             (body (ret n)))
+           (fn after_if_branch
+             (params (val flag bool) (val seed i64))
+             (eff alloc)
+             (ens (ge result 0))
+             (ret i64)
+             (body
+               (let b (call mk_bytes seed))
+               (let_mut cur b)
+               (if flag
+                 (then
+                   (let _n (len b))
+                   (set cur (alloc_bytes 2))))
+               (ret (call take_nonneg (len cur)))))
+           (fn after_while_and_short_circuit
+             (params (val flag bool) (val seed i64))
+             (eff alloc)
+             (ens (ge result 0))
+             (ret i64)
+             (body
+               (let b1 (call mk_bytes seed))
+               (let b2 (call mk_bytes seed))
+               (let c (call mk_color seed))
+               (let _sc (and flag (ge (len b1) 0)))
+               (if flag
+                 (then
+                   (let _t (tag c))))
+               (let_mut i 0)
+               (while
+                 (inv (and (ge i 0) (le i 1)))
+                 (decreases (sub 1 i))
+                 (lt i 1)
+                 (let _l2 (len b2))
+                 (set i (add i 1)))
+               (assert (and (ge (tag c) 0) (lt (tag c) 3)))
+               (ret (add (call take_nonneg (len b1)) (call take_nonneg (len b2)))))))",
+    )
+    .expect("parse lazy_domain_axioms_ok");
+    let rep_ok = prove_module(&ok_mod, &Z3Config::default()).expect("prove lazy_domain_axioms_ok");
+    assert!(
+        rep_ok.all_proved,
+        "lazy domain axioms must survive if/while/short-circuit scopes: {rep_ok:#?}"
+    );
+}
+
+#[test]
+fn z3_rejects_bogus_claims_on_lazy_blen_and_enum_domains() {
+    // Negative: stronger claims (`len(b) > 0`, `tag(c) < 2`) MUST still be rejected.
+    let bad_mod = parse_module(
+        "(module lazy_domain_axioms_bad
+           (enum Color (variant Red) (variant Green) (variant Blue))
+           (fn mk_bytes
+             (params (val seed i64))
+             (eff alloc)
+             (ret bytes)
+             (body
+               (if (gt seed 0)
+                 (then (ret (alloc_bytes 4)))
+                 (else (ret (alloc_bytes 0))))))
+           (fn mk_color
+             (params (val k i64))
+             (eff)
+             (ret Color)
+             (body
+               (if (eq k 0)
+                 (then (ret (make Color Red)))
+                 (else (ret (make Color Blue))))))
+           (fn reject_gt_zero
+             (params (val flag bool) (val seed i64))
+             (eff alloc)
+             (ret i64)
+             (body
+               (let b (call mk_bytes seed))
+               (if flag (then (let _n (len b))))
+               (assert (gt (len b) 0))
+               (ret (len b))))
+           (fn reject_tag_lt_two
+             (params (val flag bool) (val seed i64))
+             (eff)
+             (ret i64)
+             (body
+               (let c (call mk_color seed))
+               (if flag (then (let _t (tag c))))
+               (assert (lt (tag c) 2))
+               (ret (tag c)))))",
+    )
+    .expect("parse lazy_domain_axioms_bad");
+    let rep_bad =
+        prove_module(&bad_mod, &Z3Config::default()).expect("prove lazy_domain_axioms_bad");
+    assert!(!rep_bad.all_proved);
+    let bad_asserts = rep_bad
+        .obligations
+        .iter()
+        .filter(|o| {
+            o.function.starts_with("reject_")
+                && o.kind == "assert"
+                && o.status == ObligationStatus::Counterexample
+        })
+        .count();
+    assert_eq!(
+        bad_asserts, 2,
+        "both bogus post-branch assertions must produce Counterexample: {rep_bad:#?}"
+    );
+}
+
+#[test]
+fn z3_merges_mutated_struct_buffer_field_lengths_across_if_else() {
+    let ok_mod = parse_module(
+        "(module struct_blen_phi_ok
+           (struct BufBox (field n i64) (field data bytes))
+           (fn resize_if_else
+             (params (val flag bool))
+             (eff alloc)
+             (ens (ge result 8))
+             (ret i64)
+             (body
+               (let b (new BufBox 0 (alloc_bytes 4)))
+               (if flag
+                 (then
+                   (set_field b n 8)
+                   (set_field b data (alloc_bytes 8)))
+                 (else
+                   (set_field b n 16)
+                   (set_field b data (alloc_bytes 16))))
+               (assert (eq (len (get b data)) (get b n)))
+               (ret (len (get b data))))))",
+    )
+    .expect("parse struct_blen_phi_ok");
+    let rep_ok = prove_module(&ok_mod, &Z3Config::default()).expect("prove struct_blen_phi_ok");
+    assert!(
+        rep_ok.all_proved,
+        "mutated struct buffer field length must merge cleanly across if/else: {rep_ok:#?}"
+    );
+
+    let bad_mod = parse_module(
+        "(module struct_blen_phi_bad
+           (struct BufBox (field n i64) (field data bytes))
+           (fn reject_too_strong
+             (params (val flag bool))
+             (eff alloc)
+             (ret i64)
+             (body
+               (let b (new BufBox 0 (alloc_bytes 4)))
+               (if flag
+                 (then (set_field b data (alloc_bytes 8)))
+                 (else (set_field b data (alloc_bytes 16))))
+               (assert (ge (len (get b data)) 12))
+               (ret (len (get b data))))))",
+    )
+    .expect("parse struct_blen_phi_bad");
+    let rep_bad = prove_module(&bad_mod, &Z3Config::default()).expect("prove struct_blen_phi_bad");
+    assert!(!rep_bad.all_proved);
+    assert!(
+        rep_bad.obligations.iter().any(|o| {
+            o.function == "reject_too_strong"
+                && o.kind == "assert"
+                && o.status == ObligationStatus::Counterexample
+        }),
+        "ge 12 must fail when then-branch allocates 8 bytes: {rep_bad:#?}"
+    );
+}
+
+#[test]
+fn z3_reclaims_dead_early_return_branch_struct_mutations() {
+    let ok_mod = parse_module(
+        "(module dead_branch_reclaim_ok
+           (struct BufBox (field n i64) (field data bytes))
+           (fn clobber_box
+             (params (mut b BufBox))
+             (eff alloc)
+             (ens (ge (get b n) 0))
+             (ret unit)
+             (body
+               (set_field b n 99)
+               (set_field b data (alloc_bytes 1))
+               (ret unit)))
+           (fn early_return_preserves_pre_state
+             (params (val bail bool))
+             (eff alloc)
+             (ens (eq result 10))
+             (ret i64)
+             (body
+               (let b (new BufBox 10 (alloc_bytes 10)))
+               (if bail
+                 (then
+                   (do (call clobber_box b))
+                   (ret 10)))
+               (assert (eq (get b n) 10))
+               (assert (eq (len (get b data)) 10))
+               (ret (len (get b data))))))",
+    )
+    .expect("parse dead_branch_reclaim_ok");
+    let rep_ok = prove_module(&ok_mod, &Z3Config::default()).expect("prove dead_branch_reclaim_ok");
+    assert!(
+        rep_ok.all_proved,
+        "dead early-return branch mutations must not pollute live continuation: {rep_ok:#?}"
+    );
+
+    let bad_mod = parse_module(
+        "(module dead_branch_reclaim_bad
+           (struct BufBox (field n i64) (field data bytes))
+           (fn reject_bogus_after_dead_branch
+             (params (val bail bool))
+             (eff alloc)
+             (ret i64)
+             (body
+               (let b (new BufBox 10 (alloc_bytes 10)))
+               (if bail
+                 (then
+                   (set_field b n 99)
+                   (ret 99)))
+               (assert (eq (get b n) 99))
+               (ret (get b n)))))",
+    )
+    .expect("parse dead_branch_reclaim_bad");
+    let rep_bad =
+        prove_module(&bad_mod, &Z3Config::default()).expect("prove dead_branch_reclaim_bad");
+    assert!(!rep_bad.all_proved);
+    assert!(
+        rep_bad.obligations.iter().any(|o| {
+            o.function == "reject_bogus_after_dead_branch"
+                && o.kind == "assert"
+                && o.status == ObligationStatus::Counterexample
+        }),
+        "post-if code must see original b.n == 10, not dead-branch 99: {rep_bad:#?}"
+    );
+}
