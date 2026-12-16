@@ -38,73 +38,6 @@
 
   ; --- Low-level StrBuf & binary codec helpers ---
 
-  (fn sb_u8
-    (params (mut sb std/alloc/str_buf::StrBuf) (val b i64))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (if (lt (get sb count) 33554432)
-        (then (let _ok (call std/alloc/str_buf::str_buf_push_u8 sb (band b 255)))))))
-
-  (fn sb_u32
-    (params (mut sb std/alloc/str_buf::StrBuf) (val v i64))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (do (call sb_u8 sb (band v 255)))
-      (do (call sb_u8 sb (band (shr_u v 8) 255)))
-      (do (call sb_u8 sb (band (shr_u v 16) 255)))
-      (do (call sb_u8 sb (band (shr_u v 24) 255)))))
-
-  (fn sb_i64
-    (params (mut sb std/alloc/str_buf::StrBuf) (val v i64))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (do (call sb_u32 sb v))
-      (do (call sb_u32 sb (shr_u v 32)))))
-
-  (fn sb_bytes
-    (params (mut sb std/alloc/str_buf::StrBuf) (ref src bytes))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (let n (len src))
-      (if (and (gt n 0) (le n 16777216) (le (get sb count) 33554432))
-        (then (let _ok (call std/alloc/str_buf::str_buf_push_bytes sb src))))))
-
-  (fn sb_u32_bytes
-    (params (mut sb std/alloc/str_buf::StrBuf) (ref src bytes))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (do (call sb_u32 sb (len src)))
-      (do (call sb_bytes sb src))))
-
-  (fn read_i64_le
-    (params (ref src bytes) (val off i64))
-    (eff)
-    (ret i64)
-    (body
-      (let n (len src))
-      (if (or (lt off 0) (lt n 8) (gt off (sub n 8)))
-        (then (ret 0)))
-      (let lo (call std/core/cursor::read_u32_le src off))
-      (let hi (call std/core/cursor::read_u32_le src (add off 4)))
-      (if (or (lt lo 0) (lt hi 0))
-        (then (ret 0)))
-      (ret (bor lo (shl hi 32)))))
-
   (fn write_i64_le
     (params (mut dst bytes) (val off i64) (val v i64))
     (eff)
@@ -133,15 +66,6 @@
       (copy_bytes out 0 src off length)
       (ret out)))
 
-  (fn bytes_eq
-    (params (ref a bytes) (ref b bytes))
-    (eff)
-    (ret bool)
-    (body
-      (let na (len a))
-      (if (ne na (len b)) (then (ret false)))
-      (ret (call std/core/cursor::slices_eq a 0 na b 0 na))))
-
   (fn err_wrap
     (params (ref msg bytes))
     (eff alloc)
@@ -161,9 +85,9 @@
     (ret bytes)
     (body
       (let sb (call std/alloc/str_buf::str_buf_new 256))
-      (do (call sb_u8 sb 1))
-      (do (call sb_bytes sb prefix))
-      (do (call sb_bytes sb detail))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb 1))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb prefix))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb detail))
       (let out (call std/alloc/str_buf::str_buf_finish sb))
       (if (lt (len out) 1) (then (ret (call err_wrap "verify error"))))
       (ret out)))
@@ -220,13 +144,13 @@
     (ret std/alloc/str_buf::StrBuf)
     (body
       (let sb (call std/alloc/str_buf::str_buf_new 128))
-      (do (call sb_u8 sb PROTO_V1))
-      (do (call sb_u32_bytes sb fn_name))
-      (do (call sb_u8 sb out_kind))
-      (do (call sb_u8 sb flags))
-      (do (call sb_i64 sb fuel))
-      (do (call sb_i64 sb MASK_ALLOC_ONLY))
-      (do (call sb_u32 sb argc))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb PROTO_V1))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes sb fn_name))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb out_kind))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb flags))
+      (do (call std/alloc/str_buf::str_buf_push_i64_le sb fuel))
+      (do (call std/alloc/str_buf::str_buf_push_i64_le sb MASK_ALLOC_ONLY))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le sb argc))
       (ret sb)))
 
   (fn req_arg_i64
@@ -236,8 +160,8 @@
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ret unit)
     (body
-      (do (call sb_u8 sb ARG_I64))
-      (do (call sb_i64 sb v))))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb ARG_I64))
+      (do (call std/alloc/str_buf::str_buf_push_i64_le sb v))))
 
   (fn req_arg_bytes
     (params (mut sb std/alloc/str_buf::StrBuf) (ref b bytes))
@@ -246,8 +170,8 @@
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ret unit)
     (body
-      (do (call sb_u8 sb ARG_BYTES))
-      (do (call sb_u32_bytes sb b))))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb ARG_BYTES))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes sb b))))
 
   (fn req_arg_i64_raw
     (params (mut sb std/alloc/str_buf::StrBuf) (ref raw bytes))
@@ -258,12 +182,12 @@
     (body
       (let words (div (len raw) 8))
       (let byte_len (mul words 8))
-      (do (call sb_u8 sb ARG_I64_BUF))
-      (do (call sb_u32 sb words))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb ARG_I64_BUF))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le sb words))
       (if (and (gt byte_len 0) (le byte_len (len raw)))
         (then
           (let view (subslice_bytes raw 0 byte_len))
-          (do (call sb_bytes sb view))))))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sb view))))))
 
   ; Executes a child Wasm pass, records fuel/arena into `metrics[slot]`, and returns:
   ; `[0][payload]` on success or `[1][err_msg]` on failure.
@@ -291,7 +215,7 @@
           (ret (call err_wrap "wasm.exec child call failed"))))
       (if (lt rlen 25)
         (then (ret (call err_wrap "wasm.exec truncated response header"))))
-      (let child_fuel (call read_i64_le resp 1))
+      (let child_fuel (call std/core/cursor::read_i64_le resp 1))
       (let child_arena (call std/core/cursor::read_u32_le resp 9))
       (do (call add_metric metrics M_TOTAL_FUEL child_fuel))
       (if (ne fuel_slot M_TOTAL_FUEL)
@@ -460,11 +384,11 @@
     (ret bytes)
     (body
       (let sb (call std/alloc/str_buf::str_buf_new 256))
-      (do (call sb_u8 sb PROTO_V1))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb PROTO_V1))
       (if (ge (len target_section) 4)
-        (then (do (call sb_bytes sb target_section)))
-        (else (do (call sb_u32 sb 0))))
-      (do (call sb_u32_bytes sb smt_bundle))
+        (then (do (call std/alloc/str_buf::str_buf_push_bytes sb target_section)))
+        (else (do (call std/alloc/str_buf::str_buf_push_u32_le sb 0))))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes sb smt_bundle))
       (let req (call std/alloc/str_buf::str_buf_finish sb))
       (ret (host smt.solve req))))
 
@@ -555,7 +479,7 @@
     (body
       (let cur_child (alloc_bytes 128))
       (copy_bytes cur_child 0 spec_raw 0 128)
-      (let spec_st (call read_i64_le spec_raw 0))
+      (let spec_st (call std/core/cursor::read_i64_le spec_raw 0))
       (let_mut acc_mask (select (ne spec_st 0) 1 0))
       (let_mut acc_viols (select (ne spec_st 0) 1 0))
       (let_mut last_caps 0)
@@ -577,7 +501,7 @@
         (let p_res (call call_parse_spec spec_parser_wasm pol_src metrics))
         (if (ne (load_u8 p_res 0) 0) (then (ret p_res)))
         (let p_len (sub (len p_res) 1))
-        (let p_st (select (ge p_len 8) (call read_i64_le p_res 1) 1))
+        (let p_st (select (ge p_len 8) (call std/core/cursor::read_i64_le p_res 1) 1))
         (if (or (lt p_len 128) (ne p_st 0))
           (then
             (set acc_mask (bor acc_mask 1))
@@ -588,14 +512,14 @@
             (if (ne (load_u8 c_res 0) 0) (then (ret c_res)))
             (if (lt (sub (len c_res) 1) 64)
               (then (ret (call err_wrap "apply_policy_ceiling returned truncated output"))))
-            (let r0 (call read_i64_le c_res 1))
-            (let r1 (call read_i64_le c_res 9))
-            (let r2 (call read_i64_le c_res 17))
-            (let r3 (call read_i64_le c_res 25))
-            (let r4 (call read_i64_le c_res 33))
-            (let r5 (call read_i64_le c_res 41))
-            (let r6 (call read_i64_le c_res 49))
-            (let r7 (call read_i64_le c_res 57))
+            (let r0 (call std/core/cursor::read_i64_le c_res 1))
+            (let r1 (call std/core/cursor::read_i64_le c_res 9))
+            (let r2 (call std/core/cursor::read_i64_le c_res 17))
+            (let r3 (call std/core/cursor::read_i64_le c_res 25))
+            (let r4 (call std/core/cursor::read_i64_le c_res 33))
+            (let r5 (call std/core/cursor::read_i64_le c_res 41))
+            (let r6 (call std/core/cursor::read_i64_le c_res 49))
+            (let r7 (call std/core/cursor::read_i64_le c_res 57))
             (set acc_mask (bor acc_mask r0))
             (let clamped_v (select (and (ge r1 0) (le r1 64)) r1 (select (lt r1 0) 0 64)))
             (set acc_viols (add acc_viols clamped_v))
@@ -608,10 +532,10 @@
         (set pi (add pi 1)))
       (do (call write_i64_le out_pol 0 acc_mask))
       (do (call write_i64_le out_pol 8 acc_viols))
-      (do (call write_i64_le out_pol 16 (call read_i64_le cur_child 32)))
-      (do (call write_i64_le out_pol 24 (call read_i64_le cur_child 40)))
-      (do (call write_i64_le out_pol 32 (call read_i64_le cur_child 48)))
-      (do (call write_i64_le out_pol 40 (call read_i64_le cur_child 56)))
+      (do (call write_i64_le out_pol 16 (call std/core/cursor::read_i64_le cur_child 32)))
+      (do (call write_i64_le out_pol 24 (call std/core/cursor::read_i64_le cur_child 40)))
+      (do (call write_i64_le out_pol 32 (call std/core/cursor::read_i64_le cur_child 48)))
+      (do (call write_i64_le out_pol 40 (call std/core/cursor::read_i64_le cur_child 56)))
       (do (call write_i64_le out_pol 48 last_caps))
       (do (call write_i64_le out_pol 56 last_budget))
       (let ok (alloc_bytes 1))
@@ -632,7 +556,7 @@
         (then (ret (call err_wrap "verify_pipeline: unsupported protocol version"))))
       (if (lt rlen 13)
         (then (ret (call err_wrap "verify_pipeline: truncated header"))))
-      (let smt_mode_override (call read_i64_le req_tlv 1))
+      (let smt_mode_override (call std/core/cursor::read_i64_le req_tlv 1))
       (let pol_cnt (call std/core/cursor::read_u32_le req_tlv 9))
       (if (or (lt pol_cnt 0) (gt pol_cnt 64))
         (then (ret (call err_wrap "verify_pipeline: invalid policy count"))))
@@ -713,15 +637,15 @@
       (let exp_hdr (subslice_bytes exp_res 1 48))
 
       ; 4. Conditional SMT VCgen + Z3 proof + Wasm emission
-      (let chk_ok (and (eq (call read_i64_le chk_hdr 0) 0)
-                       (eq (call read_i64_le chk_hdr 16) 0)
-                       (eq (call read_i64_le chk_hdr 24) 0)))
+      (let chk_ok (and (eq (call std/core/cursor::read_i64_le chk_hdr 0) 0)
+                       (eq (call std/core/cursor::read_i64_le chk_hdr 16) 0)
+                       (eq (call std/core/cursor::read_i64_le chk_hdr 24) 0)))
       (let_mut proved 0)
       (let_mut total 0)
       (let_mut wasm_bytes (alloc_bytes 0))
       (if chk_ok
         (then
-          (let pol_flags (call read_i64_le policy_res 16))
+          (let pol_flags (call std/core/cursor::read_i64_le policy_res 16))
           (let auto_mode (band (shr_u pol_flags 33) 3))
           (let eff_mode (select (ge smt_mode_override 0) smt_mode_override auto_mode))
           (let empty_targets (alloc_bytes 0))
@@ -761,21 +685,21 @@
 
       ; Encode compact response TLV
       (let out (call std/alloc/str_buf::str_buf_new 512))
-      (do (call sb_u8 out 0))
-      (do (call sb_u8 out (select (ne (call read_i64_le verdict_hdr 0) 0) 1 0)))
-      (do (call sb_i64 out (call read_i64_le verdict_hdr 8)))
-      (do (call sb_u8 out (band (call read_i64_le verdict_hdr 16) 255)))
-      (do (call sb_u32 out (call read_i64_le verdict_hdr 24)))
-      (do (call sb_u32 out (call read_i64_le exp_hdr 8)))
-      (do (call sb_u32 out (call read_i64_le exp_hdr 16)))
-      (do (call sb_u32 out (call read_i64_le exp_hdr 24)))
-      (do (call sb_u32 out (call read_i64_le exp_hdr 32)))
-      (do (call sb_u32 out (call read_i64_le exp_hdr 40)))
-      (do (call sb_u32 out proved))
-      (do (call sb_u32 out total))
-      (do (call sb_i64 out (load metrics M_TOTAL_FUEL)))
-      (do (call sb_u32_bytes out verdict_json))
-      (do (call sb_u32_bytes out wasm_bytes))
+      (do (call std/alloc/str_buf::str_buf_push_u8 out 0))
+      (do (call std/alloc/str_buf::str_buf_push_u8 out (select (ne (call std/core/cursor::read_i64_le verdict_hdr 0) 0) 1 0)))
+      (do (call std/alloc/str_buf::str_buf_push_i64_le out (call std/core/cursor::read_i64_le verdict_hdr 8)))
+      (do (call std/alloc/str_buf::str_buf_push_u8 out (band (call std/core/cursor::read_i64_le verdict_hdr 16) 255)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out (call std/core/cursor::read_i64_le verdict_hdr 24)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out (call std/core/cursor::read_i64_le exp_hdr 8)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out (call std/core/cursor::read_i64_le exp_hdr 16)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out (call std/core/cursor::read_i64_le exp_hdr 24)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out (call std/core/cursor::read_i64_le exp_hdr 32)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out (call std/core/cursor::read_i64_le exp_hdr 40)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out proved))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out total))
+      (do (call std/alloc/str_buf::str_buf_push_i64_le out (load metrics M_TOTAL_FUEL)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes out verdict_json))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes out wasm_bytes))
       (let final_out (call std/alloc/str_buf::str_buf_finish out))
       (if (lt (len final_out) 1) (then (ret (call err_wrap "verify_pipeline: empty output"))))
       (ret final_out)))
@@ -801,22 +725,22 @@
     (ret bytes)
     (body
       (let out (call std/alloc/str_buf::str_buf_new 512))
-      (do (call sb_u8 out 0))
-      (do (call sb_u8 out outcome))
-      (do (call sb_i64 out (load metrics M_TOTAL_FUEL)))
-      (do (call sb_i64 out (load metrics M_LEX_FUEL)))
-      (do (call sb_i64 out (load metrics M_PARSE_FUEL)))
-      (do (call sb_i64 out (load metrics M_CHECK_FUEL)))
-      (do (call sb_i64 out (load metrics M_VCGEN_FUEL)))
-      (do (call sb_i64 out (load metrics M_EMIT_FUEL)))
-      (do (call sb_u32 out (load metrics M_ARENA)))
-      (do (call sb_u32_bytes out chk_raw))
-      (do (call sb_u32_bytes out overlay_err))
-      (do (call sb_u32_bytes out c_chk_raw))
-      (do (call sb_u32_bytes out expanded_exports))
-      (do (call sb_u32_bytes out contracted_src))
-      (do (call sb_u32_bytes out smt_resp))
-      (do (call sb_u32_bytes out wasm_bytes))
+      (do (call std/alloc/str_buf::str_buf_push_u8 out 0))
+      (do (call std/alloc/str_buf::str_buf_push_u8 out outcome))
+      (do (call std/alloc/str_buf::str_buf_push_i64_le out (load metrics M_TOTAL_FUEL)))
+      (do (call std/alloc/str_buf::str_buf_push_i64_le out (load metrics M_LEX_FUEL)))
+      (do (call std/alloc/str_buf::str_buf_push_i64_le out (load metrics M_PARSE_FUEL)))
+      (do (call std/alloc/str_buf::str_buf_push_i64_le out (load metrics M_CHECK_FUEL)))
+      (do (call std/alloc/str_buf::str_buf_push_i64_le out (load metrics M_VCGEN_FUEL)))
+      (do (call std/alloc/str_buf::str_buf_push_i64_le out (load metrics M_EMIT_FUEL)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le out (load metrics M_ARENA)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes out chk_raw))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes out overlay_err))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes out c_chk_raw))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes out expanded_exports))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes out contracted_src))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes out smt_resp))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes out wasm_bytes))
       (let res (call std/alloc/str_buf::str_buf_finish out))
       (if (lt (len res) 1) (then (ret (call err_wrap "compile_verify: empty output"))))
       (ret res)))
@@ -836,7 +760,7 @@
       (if (lt rlen 10)
         (then (ret (call err_wrap "compile_verify: truncated header"))))
       (let mode_flags (load_u8 req_tlv 1))
-      (let smt_mode (call read_i64_le req_tlv 2))
+      (let smt_mode (call std/core/cursor::read_i64_le req_tlv 2))
 
       (let pos (alloc 4))
       (store pos 0 10)
@@ -899,10 +823,10 @@
       (if (lt chk_len 48)
         (then (ret (call err_wrap "ir_checker.wasm returned truncated report header"))))
       (let chk_raw (subslice_bytes chk_res 1 chk_len))
-      (let chk_st (call read_i64_le chk_raw 0))
+      (let chk_st (call std/core/cursor::read_i64_le chk_raw 0))
       (if (eq chk_st 2)
         (then (ret (call err_wrap "ir_checker.wasm rejected malformed or failed parse AST"))))
-      (let chk_diags (call read_i64_le chk_raw 16))
+      (let chk_diags (call std/core/cursor::read_i64_le chk_raw 16))
       (if (or (ne chk_st 0) (ne chk_diags 0))
         (then
           (ret (call encode_compile_verify_resp OUTCOME_CHECK_FAIL metrics chk_raw empty empty empty empty empty empty))))
@@ -956,7 +880,7 @@
           (if (ne ov_tag 0)
             (then (ret (call err_wrap "spec_verify::overlay_spec_contracts bad status"))))
           (let ov_src (subslice_bytes ov_res 2 (sub ov_len 1)))
-          (if (not (call bytes_eq ov_src mod_src))
+          (if (not (call std/core/cursor::bytes_eq ov_src mod_src))
             (then
               (set contracted_src (call copy_slice ov_res 2 (sub ov_len 1)))
               (set proof_changed true)
@@ -969,8 +893,8 @@
               (if (lt cchk_len 48)
                 (then (ret (call err_wrap "ir_checker.wasm returned truncated header on contracted source"))))
               (let cchk_raw (subslice_bytes cchk_res 1 cchk_len))
-              (let cchk_st (call read_i64_le cchk_raw 0))
-              (let cchk_diags (call read_i64_le cchk_raw 16))
+              (let cchk_st (call std/core/cursor::read_i64_le cchk_raw 0))
+              (let cchk_diags (call std/core/cursor::read_i64_le cchk_raw 16))
               (if (or (ne cchk_st 0) (ne cchk_diags 0))
                 (then
                   (ret (call encode_compile_verify_resp OUTCOME_CONTRACT_CHECK_FAIL metrics chk_raw empty cchk_raw expanded_exports contracted_src empty empty))))))))

@@ -29,65 +29,8 @@
   (const TAG_POLICY i64 24)
 
   ; Safe guarded StrBuf helpers
-  (fn sb_u8
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val ch i64))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (if (lt (get sb count) MAX_BUF)
-        (then (do (call std/alloc/str_buf::str_buf_push_u8 sb ch))))
-      (ret unit)))
-
-  (fn sb_bytes
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (let c (get sb count))
-      (let n (len src))
-      (if (and (le c MAX_BUF) (le n (sub MAX_BUF c)))
-        (then (do (call std/alloc/str_buf::str_buf_push_bytes sb src))))
-      (ret unit)))
-
-  (fn sb_slice
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (if (and (ge s 0) (gt n 0) (le s (len src)) (le n (sub (len src) s)) (le (get sb count) MAX_BUF))
-        (then (do (call std/alloc/str_buf::str_buf_push_slice sb src s n))))
-      (ret unit)))
-
-  (fn sb_u32
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (if (le (get sb count) (sub MAX_BUF 4))
-        (then (do (call std/alloc/str_buf::str_buf_push_u32_le sb v))))
-      (ret unit)))
-
-  (fn sb_i64
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
-    (eff alloc)
-    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
-    (ret unit)
-    (body
-      (if (le (get sb count) (sub MAX_BUF 20))
-        (then (do (call std/alloc/str_buf::str_buf_push_i64 sb v))))
-      (ret unit)))
-
   (fn sb_lower_slice
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref src bytes) (val s i64) (val n i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -102,8 +45,8 @@
         (lt i n)
         (let ch (load_u8 src (add s i)))
         (if (and (ge ch 65) (le ch 90))
-          (then (do (call sb_u8 sb (add ch 32))))
-          (else (do (call sb_u8 sb ch))))
+          (then (do (call std/alloc/str_buf::str_buf_push_u8 sb (add ch 32))))
+          (else (do (call std/alloc/str_buf::str_buf_push_u8 sb ch))))
         (set i (add i 1)))
       (ret unit)))
 
@@ -147,7 +90,7 @@
 
   ; Appends a slug directly into `sb` from `src[s..s+n]`.
   (fn sb_slug_slice
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref src bytes) (val s i64) (val n i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -163,16 +106,16 @@
         (let ch (load_u8 src (add s i)))
         (if (eq ch 47)
           (then
-            (do (call sb_u8 sb 95))
-            (do (call sb_u8 sb 95)))
+            (do (call std/alloc/str_buf::str_buf_push_u8 sb 95))
+            (do (call std/alloc/str_buf::str_buf_push_u8 sb 95)))
           (elif (or (and (ge ch 48) (le ch 57))
                     (and (ge ch 65) (le ch 90))
                     (and (ge ch 97) (le ch 122))
                     (eq ch 95)
                     (eq ch 45))
-            (do (call sb_u8 sb ch)))
+            (do (call std/alloc/str_buf::str_buf_push_u8 sb ch)))
           (else
-            (do (call sb_u8 sb 45))))
+            (do (call std/alloc/str_buf::str_buf_push_u8 sb 45))))
         (set i (add i 1)))
       (ret unit)))
 
@@ -184,8 +127,8 @@
     (ret bytes)
     (body
       (let sb (call std/alloc/str_buf::str_buf_new 128))
-      (do (call sb_u8 sb 1))
-      (do (call sb_bytes sb msg))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb 1))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb msg))
       (let res (call std/alloc/str_buf::str_buf_finish sb))
       (if (lt (len res) 1)
         (then (ret (alloc_bytes 1))))
@@ -199,16 +142,16 @@
     (ret bytes)
     (body
       (let sb (call std/alloc/str_buf::str_buf_new 160))
-      (do (call sb_u8 sb 1))
-      (do (call sb_bytes sb "failed to parse "))
-      (do (call sb_bytes sb kind))
-      (do (call sb_bytes sb " '"))
-      (do (call sb_slice sb listing ps pn))
-      (do (call sb_bytes sb "' (code "))
-      (do (call sb_i64 sb code))
-      (do (call sb_bytes sb " at line "))
-      (do (call sb_i64 sb line))
-      (do (call sb_bytes sb ")"))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb 1))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "failed to parse "))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb kind))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb " '"))
+      (do (call std/alloc/str_buf::str_buf_push_slice sb listing ps pn))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "' (code "))
+      (do (call std/alloc/str_buf::str_buf_push_i64 sb code))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb " at line "))
+      (do (call std/alloc/str_buf::str_buf_push_i64 sb line))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ")"))
       (let res (call std/alloc/str_buf::str_buf_finish sb))
       (if (lt (len res) 1)
         (then (ret (alloc_bytes 1))))
@@ -222,14 +165,14 @@
     (ret bytes)
     (body
       (let sb (call std/alloc/str_buf::str_buf_new 160))
-      (do (call sb_u8 sb 1))
-      (do (call sb_bytes sb "docgen slug collision '"))
-      (do (call sb_slice sb text ss sn))
-      (do (call sb_bytes sb "' between '"))
-      (do (call sb_slice sb text ps pn))
-      (do (call sb_bytes sb "' and '"))
-      (do (call sb_slice sb text cs cn))
-      (do (call sb_bytes sb "'"))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb 1))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "docgen slug collision '"))
+      (do (call std/alloc/str_buf::str_buf_push_slice sb text ss sn))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "' between '"))
+      (do (call std/alloc/str_buf::str_buf_push_slice sb text ps pn))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "' and '"))
+      (do (call std/alloc/str_buf::str_buf_push_slice sb text cs cn))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "'"))
       (let res (call std/alloc/str_buf::str_buf_finish sb))
       (if (lt (len res) 1)
         (then (ret (alloc_bytes 1))))
@@ -243,10 +186,10 @@
     (ret bytes)
     (body
       (let sb (call std/alloc/str_buf::str_buf_new 16))
-      (do (call sb_u8 sb 0))
-      (do (call sb_u32 sb mods))
-      (do (call sb_u32 sb plates))
-      (do (call sb_u32 sb fns))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb 0))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le sb mods))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le sb plates))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le sb fns))
       (let res (call std/alloc/str_buf::str_buf_finish sb))
       (if (lt (len res) 1)
         (then (ret (alloc_bytes 1))))
@@ -413,60 +356,60 @@
 
   ; Appends a TLV record header `[tag, argc]`.
   (fn tlv_hdr
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val tag i64) (val argc i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (val tag i64) (val argc i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ret unit)
     (body
-      (do (call sb_u8 sb tag))
-      (do (call sb_u8 sb argc))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb tag))
+      (do (call std/alloc/str_buf::str_buf_push_u8 sb argc))
       (ret unit)))
 
   ; Appends a length-prefixed TLV field from literal `bytes`.
   (fn tlv_field_bytes
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref val_b bytes))
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref val_b bytes))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ret unit)
     (body
-      (do (call sb_u32 sb (len val_b)))
-      (do (call sb_bytes sb val_b))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le sb (len val_b)))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb val_b))
       (ret unit)))
 
   ; Appends a length-prefixed TLV field from `src[s..s+n]`.
   (fn tlv_field_slice
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (ref src bytes) (val s i64) (val n i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref src bytes) (val s i64) (val n i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ret unit)
     (body
       (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
-        (then (do (call sb_u32 sb 0)))
+        (then (do (call std/alloc/str_buf::str_buf_push_u32_le sb 0)))
         (else
-          (do (call sb_u32 sb n))
-          (do (call sb_slice sb src s n))))
+          (do (call std/alloc/str_buf::str_buf_push_u32_le sb n))
+          (do (call std/alloc/str_buf::str_buf_push_slice sb src s n))))
       (ret unit)))
 
   ; Appends a length-prefixed decimal `i64` TLV field.
   (fn tlv_field_i64
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val v i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (val v i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ret unit)
     (body
       (let tmp (call std/alloc/str_buf::str_buf_new 24))
-      (do (call sb_i64 tmp v))
+      (do (call std/alloc/str_buf::str_buf_push_i64 tmp v))
       (let s (call std/alloc/str_buf::str_buf_finish tmp))
       (do (call tlv_field_bytes sb s))
       (ret unit)))
 
   ; Appends a single `TAG_CAP_PILL` record if bit `bit_mask` is set in `allow_mask`.
   (fn push_one_cap_pill
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val allow_mask i64) (val bit_mask i64) (ref label bytes))
+    (params (mut sb std/alloc/str_buf::StrBuf) (val allow_mask i64) (val bit_mask i64) (ref label bytes))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data))) (ge allow_mask 0) (gt bit_mask 0)))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -481,7 +424,7 @@
 
   ; Appends `TAG_CAP_PILL` records matching Rust `Effect` enum ordering.
   (fn push_cap_pills
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val cap_flags i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (val cap_flags i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -519,9 +462,9 @@
       (let sb (call std/alloc/str_buf::str_buf_new 128))
       (if (gt (len out_prefix) 0)
         (then
-          (do (call sb_bytes sb out_prefix))
-          (do (call sb_u8 sb 47))))
-      (do (call sb_bytes sb rel))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sb out_prefix))
+          (do (call std/alloc/str_buf::str_buf_push_u8 sb 47))))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb rel))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
   ; Joins `out_prefix`, `"modules/"`, `text[ss..ss+sn]`, and `".html"`.
@@ -533,11 +476,11 @@
       (let sb (call std/alloc/str_buf::str_buf_new 128))
       (if (gt (len out_prefix) 0)
         (then
-          (do (call sb_bytes sb out_prefix))
-          (do (call sb_u8 sb 47))))
-      (do (call sb_bytes sb "modules/"))
-      (do (call sb_slice sb text ss sn))
-      (do (call sb_bytes sb ".html"))
+          (do (call std/alloc/str_buf::str_buf_push_bytes sb out_prefix))
+          (do (call std/alloc/str_buf::str_buf_push_u8 sb 47))))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "modules/"))
+      (do (call std/alloc/str_buf::str_buf_push_slice sb text ss sn))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb ".html"))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
   ; Finds a plate index whose directory equals `listing[ds..ds+dn]`, or `-1`.
@@ -566,7 +509,7 @@
     (params
       (ref listing bytes) (val ds i64) (val dn i64)
       (ref plate_meta buf) (ref plate_hdrs buf) (val plate_count i64)
-      (mut eff_hdr buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf) (ref text_snap bytes))
+      (mut eff_hdr buf) (mut text_sb std/alloc/str_buf::StrBuf) (ref text_snap bytes))
     (eff alloc)
     (req (and (ge plate_count 0) (le plate_count MAX_PLATES)
               (le (mul plate_count PLATE_STRIDE) (len plate_meta))
@@ -595,8 +538,8 @@
       (let pb (mul pidx PLATE_STRIDE))
       (let ns (load plate_meta (add pb 2)))
       (let nn (load plate_meta (add pb 3)))
-      (do (call sb_slice text_sb text_snap ns nn))
-      (do (call sb_u8 text_sb 0))
+      (do (call std/alloc/str_buf::str_buf_push_slice text_sb text_snap ns nn))
+      (do (call std/alloc/str_buf::str_buf_push_u8 text_sb 0))
       (ret unit)))
 
   ; Walks ancestor directories of `listing[ms..me]` from `in_prefix` downwards, composing policy ceilings.
@@ -604,7 +547,7 @@
     (params
       (ref listing bytes) (val ms i64) (val me i64) (val in_len i64)
       (ref plate_meta buf) (ref plate_hdrs buf) (val plate_count i64)
-      (mut eff_hdr buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf) (ref text_snap bytes))
+      (mut eff_hdr buf) (mut text_sb std/alloc/str_buf::StrBuf) (ref text_snap bytes))
     (eff alloc)
     (req (and (ge ms 0) (le ms me) (le me (len listing)) (ge in_len 0) (le in_len 256)
               (ge plate_count 0) (le plate_count MAX_PLATES)
@@ -649,7 +592,7 @@
   (fn parse_one_plate
     (params
       (ref listing bytes) (val ps i64) (val pe i64) (val pidx i64)
-      (mut plate_meta buf) (mut plate_hdrs buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf))
+      (mut plate_meta buf) (mut plate_hdrs buf) (mut text_sb std/alloc/str_buf::StrBuf))
     (eff alloc fs)
     (req (and (ge ps 0) (le ps pe) (le pe (len listing))
               (ge pidx 0) (lt pidx MAX_PLATES)
@@ -670,7 +613,7 @@
       (let ne (load sbuf 3))
       (let name_s (get text_sb count))
       (if (and (ge ns 0) (le ns ne) (le ne (len raw)))
-        (then (do (call sb_slice text_sb raw ns (sub ne ns)))))
+        (then (do (call std/alloc/str_buf::str_buf_push_slice text_sb raw ns (sub ne ns)))))
       (let name_n (sub (get text_sb count) name_s))
       ; Collect comma-space separated `## Includes` (`REC_INCLUDE = 6`)
       (let inc_s (get text_sb count))
@@ -694,8 +637,8 @@
             (if (and (ge is_ 0) (le is_ ie_) (le ie_ (len raw)))
               (then
                 (if (gt inc_cnt 0)
-                  (then (do (call sb_bytes text_sb ", "))))
-                (do (call sb_slice text_sb raw is_ (sub ie_ is_)))
+                  (then (do (call std/alloc/str_buf::str_buf_push_bytes text_sb ", "))))
+                (do (call std/alloc/str_buf::str_buf_push_slice text_sb raw is_ (sub ie_ is_)))
                 (set inc_cnt (add inc_cnt 1))))))
         (set ri (add ri 1)))
       (let inc_n (sub (get text_sb count) inc_s))
@@ -724,7 +667,7 @@
     (params
       (ref listing bytes) (val ms i64) (val me i64) (val in_len i64) (val midx i64)
       (ref plate_meta buf) (ref plate_hdrs buf) (val plate_count i64)
-      (mut mod_meta buf) (mut mod_eff buf) (mut text_sb Dep_std_alloc_str_buf__StrBuf) (ref plate_text bytes))
+      (mut mod_meta buf) (mut mod_eff buf) (mut text_sb std/alloc/str_buf::StrBuf) (ref plate_text bytes))
     (eff alloc fs)
     (req (and (ge ms 0) (le ms me) (le me (len listing)) (ge in_len 0) (le in_len 256)
               (ge plate_count 0) (le plate_count MAX_PLATES)
@@ -747,7 +690,7 @@
       (let ne (load sbuf 3))
       (let name_s (get text_sb count))
       (if (and (ge ns 0) (le ns ne) (le ne (len raw)))
-        (then (do (call sb_slice text_sb raw ns (sub ne ns)))))
+        (then (do (call std/alloc/str_buf::str_buf_push_slice text_sb raw ns (sub ne ns)))))
       (let name_n (sub (get text_sb count) name_s))
 
       ; Compute slug into `text_sb` and check for collision against `0..midx`
@@ -796,7 +739,7 @@
       (let hay_s (get text_sb count))
       (if (and (ge ns 0) (le ns ne) (le ne (len raw)))
         (then (do (call sb_lower_slice text_sb raw ns (sub ne ns)))))
-      (do (call sb_u8 text_sb 32))
+      (do (call std/alloc/str_buf::str_buf_push_u8 text_sb 32))
       (let_mut ri 0)
       (while
         (inv (and (ge ri 0) (le ri rc) (ge fn_count 0) (le fn_count ri) (ge (get text_sb count) 0) (le (get text_sb count) (len (get text_sb data)))))
@@ -811,7 +754,7 @@
             (let fe_ (load sbuf (add rbase 2)))
             (if (and (ge fs_ 0) (le fs_ fe_) (le fe_ (len raw)))
               (then
-                (if (gt fn_count 0) (then (do (call sb_u8 text_sb 32))))
+                (if (gt fn_count 0) (then (do (call std/alloc/str_buf::str_buf_push_u8 text_sb 32))))
                 (do (call sb_lower_slice text_sb raw fs_ (sub fe_ fs_)))
                 (set fn_count (add fn_count 1)))))
           (elif (and (eq rk REC_DOC) (lt (load sbuf (add rbase 1)) 0) (lt doc_raw_s 0))
@@ -826,14 +769,14 @@
                     (set doc_raw_s ts)
                     (set doc_raw_e te)))))))
         (set ri (add ri 1)))
-      (do (call sb_u8 text_sb 32))
+      (do (call std/alloc/str_buf::str_buf_push_u8 text_sb 32))
       (if (and (ge doc_raw_s 0) (le doc_raw_s doc_raw_e) (le doc_raw_e (len raw)))
         (then (do (call sb_lower_slice text_sb raw doc_raw_s (sub doc_raw_e doc_raw_s)))))
       (let hay_n (sub (get text_sb count) hay_s))
 
       (let doc_s (get text_sb count))
       (if (and (ge doc_raw_s 0) (le doc_raw_s doc_raw_e) (le doc_raw_e (len raw)))
-        (then (do (call sb_slice text_sb raw doc_raw_s (sub doc_raw_e doc_raw_s)))))
+        (then (do (call std/alloc/str_buf::str_buf_push_slice text_sb raw doc_raw_s (sub doc_raw_e doc_raw_s)))))
       (let doc_n (sub (get text_sb count) doc_s))
 
       ; Persist module metadata & composed header words 4..8

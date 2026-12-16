@@ -85,7 +85,7 @@
 
   ; Emits a `[tag: u8, len: u32_le, payload]` TLV record into `sb`.
   (fn emit_tlv
-    (params (mut sb Dep_std_alloc_str_buf__StrBuf) (val tag i64) (ref src bytes) (val start i64) (val length i64))
+    (params (mut sb std/alloc/str_buf::StrBuf) (val tag i64) (ref src bytes) (val start i64) (val length i64))
     (eff alloc)
     (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data))) (le (add (get sb count) (add length 5)) 67108864) (ge start 0) (ge length 0) (le (add start length) (len src))))
     (ens (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
@@ -170,7 +170,7 @@
     (params)
     (eff alloc)
     (ens (and (gt (get result cap) 0) (ge (len (get result offs)) (get result cap)) (ge (len (get result lens)) (get result cap)) (ge (len (get result hashes)) (get result cap)) (ge (len (get result vals)) (get result cap)) (ge (len (get result states)) (get result cap)) (ge (get result arena_len) 0) (le (get result arena_len) (len (get result arena)))))
-    (ret Dep_std_alloc_str_map__StrMapI64)
+    (ret std/alloc/str_map::StrMapI64)
     (body
       (let m (call std/alloc/str_map::str_map_new 32))
       (let _1 (call std/alloc/str_map::str_map_insert m "check" CMD_CHECK))
@@ -203,7 +203,7 @@
     (params)
     (eff alloc)
     (ens (and (gt (get result cap) 0) (ge (len (get result offs)) (get result cap)) (ge (len (get result lens)) (get result cap)) (ge (len (get result hashes)) (get result cap)) (ge (len (get result vals)) (get result cap)) (ge (len (get result states)) (get result cap)) (ge (get result arena_len) 0) (le (get result arena_len) (len (get result arena)))))
-    (ret Dep_std_alloc_str_map__StrMapI64)
+    (ret std/alloc/str_map::StrMapI64)
     (body
       (let m (call std/alloc/str_map::str_map_new 64))
       (let _1 (call std/alloc/str_map::str_map_insert m "--json" (call pack_flag 0 TAG_JSON M_JSON)))
