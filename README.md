@@ -75,12 +75,8 @@ See [Getting Started](https://github.com/bradwestness/terrane/wiki/Getting-Start
 
 | Component | Role |
 | :--- | :--- |
-| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 20 stdlib modules, `855/855` Z3 proofs; `plates/compiler/` — **11 / 11** self-hosted compiler passes + `324 KB` bit-exact fixed-point seeds in `plates/compiler/.trn/bootstrap/`; `plates/examples/`). Human `.trn.md` specs and `_plate.trn.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
-| [`crates/terrane-ir`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-ir) | Lightweight signature metadata, canonical `SExpr` formatting, and BLAKE3 semantic graph store |
-| [`crates/terrane-smt`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-smt) | Minimal Z3 subprocess bridge returning structured JSON counterexamples |
-| [`crates/terrane-wasm`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-wasm) | Embedded fixed-point `.wasm` seeds, `wasmparser` validation, Cranelift AOT, and deterministic Wasmtime capability sandbox |
-| [`crates/terrane-spec`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-spec) | Thin Wasmtime verification harness, Plate linker, `.wit` exporter, and static HTML API doc driver (`terrane doc`) |
-| [`crates/terrane-cli`](https://github.com/bradwestness/terrane/tree/main/crates/terrane-cli) | `terrane` CLI and JSON-RPC 2.0 stdio MCP compiler oracle server |
+| [`plates/`](https://github.com/bradwestness/terrane/tree/main/plates) | Self-contained Terrane Plates (`plates/std/` — 25 stdlib modules, `1,331/1,331` Z3 proofs; `plates/compiler/` — **11 / 11** self-hosted compiler passes + `345 KB` bit-exact fixed-point seeds in `plates/compiler/.trn/bootstrap/`; `plates/cli/` — self-hosted CLI/MCP router & formatter + `28.4 KB` `cli.wasm` seed; `plates/greeter/` & `plates/examples/`). Human `.trn.md` specs and `_plate.trn.md` manifests sit at the top level; verified `.trn` implementations live in each Plate's local `.trn/` subfolder (`linguist-generated=true`) |
+| [`crates/terrane`](https://github.com/bradwestness/terrane/tree/main/crates/terrane) | Single minimal safe-Rust native host kernel (`ir`, `smt`, `wasm`, `spec`, `cli` — 7 external dependencies total): Wasmtime + Cranelift sandbox & host-FS backend, Z3 solver bridge + proof cache, Executable Markdown verification harness, and thin CLI/MCP driver executing `cli.wasm` |
 
 ## Documentation
 

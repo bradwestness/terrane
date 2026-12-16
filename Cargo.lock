@@ -800,55 +800,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "terrane-cli"
+name = "terrane"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "serde",
  "serde_json",
- "terrane-ir",
- "terrane-smt",
- "terrane-spec",
- "terrane-wasm",
-]
-
-[[package]]
-name = "terrane-ir"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "terrane-smt"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "serde",
- "terrane-ir",
- "thiserror",
-]
-
-[[package]]
-name = "terrane-spec"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "serde",
- "terrane-ir",
- "terrane-smt",
- "terrane-wasm",
- "thiserror",
-]
-
-[[package]]
-name = "terrane-wasm"
-version = "0.1.0"
-dependencies = [
- "serde",
- "terrane-ir",
  "thiserror",
  "wasmparser 0.264.0",
  "wasmtime",

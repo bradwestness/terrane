@@ -120,4 +120,4 @@ Agents can leave `(hole ?name)` (or `?name`) inside incomplete functions. `terra
 
 ## Content-Addressed BLAKE3 Graph
 
-`terrane-ir` formats each function canonically (stripping comments and formatting differences) and hashes it with **BLAKE3**. `GraphStore` tracks active `name -> hash` bindings, historical hashes, call-graph edges, and transitive reverse dependents invalidated by any atomic function patch.
+`terrane::ir` formats each function canonically (stripping comments and formatting differences) and hashes it with **BLAKE3**. `GraphStore` tracks active `name -> hash` bindings, historical hashes, call-graph edges, and transitive reverse dependents invalidated by any atomic function patch.
