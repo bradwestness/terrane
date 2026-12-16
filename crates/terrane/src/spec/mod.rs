@@ -29,7 +29,7 @@ pub use ast::{
     AlgebraicPropertyScenario, Budget, CapabilityPolicy, CaseValue, DepSpec, ExportSpec, FuzzGen,
     FuzzVar, ParamSpec, PropertyScenario, Scenario, SequenceScenario, SequenceStep, SimulateOp,
     SimulateScenario, Spec, SpecParseError, StateMachineScenario, StateMachineTransition,
-    TopologyDiagram, TopologyEdge, TypedCallScenario,
+    TopologyDiagram, TopologyEdge, TypeInvariant, TypedCallScenario,
 };
 pub use docgen::{DocGenReport, generate_api_docs};
 pub use executable::{

@@ -898,6 +898,34 @@
             (set i (add i 1)))
           (do (call w_lit out wr "</tbody></table>"))))
 
+      ; 2b. Type Invariants (REC_INVARIANT = 31)
+      (let_mut has_inv false)
+      (set i 0)
+      (while
+        (inv (and (ge i 0) (le i rec_count)))
+        (decreases (sub rec_count i))
+        (lt i rec_count)
+        (if (eq (load spec_buf (add SPEC_HDR (mul i 6))) 31) (then (set has_inv true)))
+        (set i (add i 1)))
+      (if has_inv
+        (then
+          (do (call w_lit out wr "<h2>Invariants</h2><table><thead><tr><th>Type</th><th>Invariant</th></tr></thead><tbody>"))
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i rec_count)))
+            (decreases (sub rec_count i))
+            (lt i rec_count)
+            (let base (add SPEC_HDR (mul i 6)))
+            (if (eq (load spec_buf base) 31)
+              (then
+                (do (call w_lit out wr "<tr><td><code>"))
+                (do (call w_esc_span out wr src (load spec_buf (add base 1)) (load spec_buf (add base 2))))
+                (do (call w_lit out wr "</code></td><td><code>"))
+                (do (call w_esc_span out wr src (load spec_buf (add base 3)) (load spec_buf (add base 4))))
+                (do (call w_lit out wr "</code></td></tr>"))))
+            (set i (add i 1)))
+          (do (call w_lit out wr "</tbody></table>"))))
+
       ; 3. Topology Mermaid
       (let_mut has_topo false)
       (set i 0)
@@ -1368,7 +1396,9 @@
                 (if (and (ge bs 0) (and (le bs be) (le be (len src))))
                   (then
                     (do (call strip_contract_body src bs be sp))
-                    (do (call w_lit out wr "<li><span class=\"kw-ens\">Returns</span><code>"))
+                    (if (and (lt bs be) (or (eq (load_u8 src bs) 87) (eq (load_u8 src bs) 119)))
+                      (then (do (call w_lit out wr "<li><span class=\"kw-ens\">When</span><code>")))
+                      (else (do (call w_lit out wr "<li><span class=\"kw-ens\">Then</span><code>"))))
                     (do (call w_esc_span out wr src (load sp 0) (load sp 1)))
                     (do (call w_lit out wr "</code></li>"))))))
             (set i (add i 1)))

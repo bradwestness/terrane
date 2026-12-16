@@ -178,6 +178,10 @@ Classifies a `.trn.md` contract bullet into `[1, 1, expr...]` (`Given`/`Requires
 | --- | --- |
 | "Given `x >= 0`" | b"\x01\x01x >= 0" |
 | "Returns `>= 0`" | b"\x01\x02result >= 0" |
+| "Then `result >= 0`" | b"\x01\x02result >= 0" |
+| "Then `>= 0`" | b"\x01\x02result >= 0" |
+| "When `x > 0`, then `result > 0`" | b"\x01\x02(x > 0) implies (result > 0)" |
+| "When `tag(s) >= 3` then `result is Rejected`" | b"\x01\x02(tag(s) >= 3) implies (result is Rejected)" |
 | "Always returns `result == x`" | b"\x01\x02result == x" |
 | "Assumes `x > 0`" | b"\x01\x01x > 0" |
 | "Guarantees `result >= 0`" | b"\x01\x02result >= 0" |

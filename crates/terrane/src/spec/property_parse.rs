@@ -1,7 +1,7 @@
 //! Thin host adapter for structured `#### Fuzz (...)` and `#### Property (...)` parsing,
 //! backed by `compiler/bootstrap/spec_verify.wasm::{parse_property_heading, split_property_bullet}`.
 
-use crate::ir::SExpr;
+use crate::ir::{SExpr, Span};
 use crate::spec::ast::{
     AlgebraicPropertyScenario, FuzzGen, FuzzVar, PropertyScenario, Scenario, SimulateOp,
     SpecParseError,
@@ -54,16 +54,34 @@ pub(crate) fn parse_property_bullet(
     let split = split_property_bullet_self_hosted(bullet)
         .map_err(|e| md_err(line_no, format!("self-hosted bullet split failed: {e}")))?
         .map_err(|msg| md_err(line_no, msg))?;
-    let op = SimulateOp::from_tag(split.op_tag)
-        .ok_or_else(|| md_err(line_no, format!("unknown relop tag {}", split.op_tag)))?;
-    let lhs_raw = bullet
-        .get(split.lhs_start..split.lhs_end)
-        .ok_or_else(|| md_err(line_no, "invalid LHS slice from spec_verify.wasm"))?;
-    let rhs_raw = bullet
-        .get(split.rhs_start..split.rhs_end)
-        .ok_or_else(|| md_err(line_no, "invalid RHS slice from spec_verify.wasm"))?;
-    let lhs = parse_inline_expr(extract_code_or_rest(lhs_raw), line_no)?;
-    let rhs = parse_inline_expr(extract_code_or_rest(rhs_raw), line_no)?;
+    let (op, lhs, rhs) = if split.op_tag == 7 {
+        let expr_raw = bullet
+            .get(split.lhs_start..split.lhs_end)
+            .ok_or_else(|| md_err(line_no, "invalid boolean rule slice from spec_verify.wasm"))?;
+        let lhs = parse_inline_expr(extract_code_or_rest(expr_raw), line_no)?;
+        let rhs = SExpr::Atom(
+            "true".to_owned(),
+            Span {
+                line: line_no,
+                col: 1,
+            },
+        );
+        (SimulateOp::Eq, lhs, rhs)
+    } else {
+        let op = SimulateOp::from_tag(split.op_tag)
+            .ok_or_else(|| md_err(line_no, format!("unknown relop tag {}", split.op_tag)))?;
+        let lhs_raw = bullet
+            .get(split.lhs_start..split.lhs_end)
+            .ok_or_else(|| md_err(line_no, "invalid LHS slice from spec_verify.wasm"))?;
+        let rhs_raw = bullet
+            .get(split.rhs_start..split.rhs_end)
+            .ok_or_else(|| md_err(line_no, "invalid RHS slice from spec_verify.wasm"))?;
+        (
+            op,
+            parse_inline_expr(extract_code_or_rest(lhs_raw), line_no)?,
+            parse_inline_expr(extract_code_or_rest(rhs_raw), line_no)?,
+        )
+    };
 
     if !expr_has_call(&lhs, Some(expected_callee)) && !expr_has_call(&rhs, Some(expected_callee)) {
         return Err(md_err(

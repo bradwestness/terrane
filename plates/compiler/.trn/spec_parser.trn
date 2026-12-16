@@ -71,10 +71,11 @@
   (const REC_SEQ_CALL i64 18)
   (const REC_SEQ_RESP i64 19)
   (const REC_SEQ_NOTE i64 20)
-  ; Extended hydration record kinds (inline constants to stay within 128 module consts):
+  ; Extended hydration record kinds (inline constants to stay within 512 module consts):
   ;   21=REC_EXAMPLE_HDR, 22=REC_CASE_BULLET, 23=REC_CASE_FENCE, 24=REC_SM_START,
   ;   25=REC_SM_BULLET, 26=REC_SM_FENCE, 27=REC_SIM_HDR, 28=REC_FUZZ_HDR, 29=REC_TOPO_START,
-  ;   30=REC_ENTRYPOINT ([30, mod_s, mod_e, fn_s, fn_e, line_no])
+  ;   30=REC_ENTRYPOINT ([30, mod_s, mod_e, fn_s, fn_e, line_no]),
+  ;   31=REC_INVARIANT  ([31, ty_s, ty_e, expr_s, expr_e, line_no])
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -1057,6 +1058,12 @@
           (store st ST_SEEN_SECS (bor seen 16))
           (store st ST_SECTION SEC_INCLUDES)
           (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "invariants")
+        (then
+          (if (ne (band seen 256) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 256))
+          (store st ST_SECTION 11)
+          (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "entrypoint")
         (then
           (if (ne (band seen 128) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
@@ -1630,6 +1637,17 @@
     (body
       (let sub (load st ST_SUB))
       (let exp_idx (load st ST_CUR_EXP))
+      (if (and (ne sub SUB_EXAMPLES) (and (not is_bul) (lt a b)))
+        (then
+          (if (eq (load_u8 src a) CH_PIPE)
+            (then
+              (let c (call count_table_cols src a b))
+              (if (eq c 0) (then (ret (call fail_at out ERR_BAD_TABLE line_no))))
+              (store st ST_SUB SUB_EXAMPLES)
+              (store st ST_TBL_COLS c)
+              (store st ST_TBL_SEP 0)
+              (do (call emit_rec out 21 exp_idx a b line_no c))
+              (ret STATUS_OK)))))
       (if (eq sub SUB_CONTRACTS)
         (then
           (if is_bul
@@ -1640,10 +1658,12 @@
                   (do (call emit_rec out REC_CONTRACT exp_idx 0 bs b line_no))
                   (store out 14 (add (load out 14) 1))
                   (ret STATUS_OK)))
-              (if (or (call slice_starts_ci src bs b "returns")
-                      (or (call slice_starts_ci src bs b "ensures")
-                          (or (call slice_starts_ci src bs b "always returns")
-                              (or (call slice_starts_ci src bs b "guarantees") (call slice_starts_ci src bs b "always")))))
+              (if (or (call slice_starts_ci src bs b "then")
+                      (or (call slice_starts_ci src bs b "when")
+                          (or (call slice_starts_ci src bs b "returns")
+                              (or (call slice_starts_ci src bs b "ensures")
+                                  (or (call slice_starts_ci src bs b "always returns")
+                                      (or (call slice_starts_ci src bs b "guarantees") (call slice_starts_ci src bs b "always")))))))
                 (then
                   (do (call emit_rec out REC_CONTRACT exp_idx 1 bs b line_no))
                   (store out 14 (add (load out 14) 1))
@@ -1653,17 +1673,6 @@
                   (do (call emit_rec out REC_CONTRACT exp_idx 2 bs b line_no))
                   (ret STATUS_OK)))
               (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
-          (if (lt a b)
-            (then
-              (if (eq (load_u8 src a) CH_PIPE)
-                (then
-                  (let c (call count_table_cols src a b))
-                  (if (eq c 0) (then (ret (call fail_at out ERR_BAD_TABLE line_no))))
-                  (store st ST_SUB SUB_EXAMPLES)
-                  (store st ST_TBL_COLS c)
-                  (store st ST_TBL_SEP 0)
-                  (do (call emit_rec out 21 exp_idx a b line_no c))
-                  (ret STATUS_OK)))))
           (do (call emit_rec out REC_DOC exp_idx a b 0 0))
           (ret STATUS_OK)))
       (if (eq sub SUB_EXAMPLES)
@@ -1841,6 +1850,30 @@
                     (then (ret (call fail_at out ERR_BAD_DEP line_no))))
                   (do (call emit_rec out 30 ps pe 0 0 line_no))))
               (store st 36 1)))
+          (ret STATUS_OK)))
+      (if (eq sec 11)
+        (then
+          (if is_bul
+            (then
+              (let col (call find_byte src bs b CH_COLON))
+              (if (lt col 0) (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (let ts (call unquote_left src bs col))
+              (let te (call unquote_right src ts col))
+              (if (or (not (call is_ident_slice src ts te)) (ge ts te))
+                (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (let fc (load_u8 src ts))
+              (if (or (lt fc CH_UPPER_A) (gt fc CH_UPPER_Z))
+                (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (let_mut es (call trim_left src (add col 1) b))
+              (let_mut ee (call trim_right src es b))
+              (if (ge (sub ee es) 2)
+                (then
+                  (if (and (eq (load_u8 src es) CH_BACKTICK) (eq (load_u8 src (sub ee 1)) CH_BACKTICK))
+                    (then
+                      (set es (call trim_left src (add es 1) (sub ee 1)))
+                      (set ee (call trim_right src es (sub ee 1)))))))
+              (if (ge es ee) (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (do (call emit_rec out 31 ts te es ee line_no))))
           (ret STATUS_OK)))
       (if (eq sec SEC_SEQUENCE)
         (then

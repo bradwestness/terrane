@@ -1880,6 +1880,82 @@
           (if (and (or (eq c0 61) (eq c0 33)) (eq c1 61)) (then (ret true)))))
       (ret false)))
 
+  ; Finds top-level `, then ` or ` then ` (case-insensitive) in `bullet[start..n]` outside
+  ; backticks/strings/parens. Writes `(sep_start, rhs_start)` into `sp[0..2]` and returns true.
+  (fn find_when_then_sep
+    (params (ref bullet bytes) (val start i64) (val n i64) (mut sp buf))
+    (eff)
+    (req (and (ge (len sp) 2) (ge start 0) (le start n) (le n (len bullet))))
+    (ret bool)
+    (body
+      (let_mut depth 0)
+      (let_mut in_ticks false)
+      (let_mut in_str false)
+      (let_mut i start)
+      (while
+        (inv (and (ge i start) (le i n) (ge depth 0)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 bullet i))
+        (if in_str
+          (then
+            (if (and (eq c CH_BSLASH) (lt (add i 1) n))
+              (then (set i (add i 2)))
+              (else
+                (if (eq c CH_DQUOTE) (then (set in_str false)))
+                (set i (add i 1)))))
+          (else
+            (if (eq c CH_BTICK)
+              (then
+                (set in_ticks (not in_ticks))
+                (set i (add i 1)))
+              (else
+                (if (not in_ticks)
+                  (then
+                    (if (eq c CH_DQUOTE)
+                      (then (set in_str true))
+                      (else
+                        (if (or (eq c CH_LPAREN) (or (eq c CH_LBRACK) (eq c CH_LBRACE)))
+                          (then (set depth (add depth 1)))
+                          (else
+                            (if (or (eq c CH_RPAREN) (or (eq c CH_RBRACK) (eq c CH_RBRACE)))
+                              (then (if (gt depth 0) (then (set depth (sub depth 1)))))
+                              (else
+                                (if (eq depth 0)
+                                  (then
+                                    ; Match `,` followed by whitespace + `then` + ws/colon
+                                    (if (eq c CH_COMMA)
+                                      (then
+                                        (let tw (call trim_left bullet (add i 1) n))
+                                        (if (and (le (add tw 5) n) (call slice_eq_ci bullet tw (add tw 4) "then"))
+                                          (then
+                                            (let ch4 (load_u8 bullet (add tw 4)))
+                                            (if (or (eq ch4 CH_SPACE) (or (eq ch4 CH_TAB) (eq ch4 CH_COLON)))
+                                              (then
+                                                (let_mut rp (call trim_left bullet (add tw 4) n))
+                                                (if (and (lt rp n) (eq (load_u8 bullet rp) CH_COLON))
+                                                  (then (set rp (call trim_left bullet (add rp 1) n))))
+                                                (store sp 0 i)
+                                                (store sp 1 rp)
+                                                (ret true)))))))
+                                    ; Match whitespace + `then` + ws/colon
+                                    (if (or (eq c CH_SPACE) (eq c CH_TAB))
+                                      (then
+                                        (let tw2 (call trim_left bullet i n))
+                                        (if (and (le (add tw2 5) n) (call slice_eq_ci bullet tw2 (add tw2 4) "then"))
+                                          (then
+                                            (let ch4b (load_u8 bullet (add tw2 4)))
+                                            (if (or (eq ch4b CH_SPACE) (or (eq ch4b CH_TAB) (eq ch4b CH_COLON)))
+                                              (then
+                                                (let_mut rp2 (call trim_left bullet (add tw2 4) n))
+                                                (if (and (lt rp2 n) (eq (load_u8 bullet rp2) CH_COLON))
+                                                  (then (set rp2 (call trim_left bullet (add rp2 1) n))))
+                                                (store sp 0 i)
+                                                (store sp 1 rp2)
+                                                (ret true)))))))))))))))))
+                (set i (add i 1)))))))
+      (ret false)))
+
   (fn parse_contract_bullet
     (params (ref bullet bytes))
     (eff alloc)
@@ -1898,7 +1974,7 @@
           (let a (load sp 0))
           (let b (load sp 1))
           (if (or (lt a 0) (or (ge a b) (gt b n)))
-            (then (ret (call make_err "empty precondition in 'Given'/'Requires' bullet"))))
+            (then (ret (call make_err "empty precondition in 'Given' bullet"))))
           (let out (alloc_bytes (add (sub b a) 2)))
           (let wr (alloc 2))
           (store wr 0 0)
@@ -1908,8 +1984,48 @@
           (do (call w_slice out wr bullet a b))
           (ret out)))
 
-      ; 2. Always returns / Returns / Ensures / Guarantees / Always
-      (set p (call match_directive_kw bullet "always returns"))
+      ; 1b. When `<cond>`, then `<post>` -> Ensures `(<cond>) implies (<post>)`
+      (set p (call match_directive_kw bullet "when"))
+      (if (ge p 0)
+        (then
+          (if (not (call find_when_then_sep bullet p n sp))
+            (then (ret (call make_err "expected 'When `<cond>`, then `<post>`' in contract bullet"))))
+          (let sep_s (load sp 0))
+          (let rhs_s (load sp 1))
+          (if (or (lt sep_s p) (or (gt sep_s n) (or (lt rhs_s sep_s) (gt rhs_s n))))
+            (then (ret (call make_err "malformed 'When ..., then ...' contract bullet"))))
+          (do (call strip_one_tick_pair bullet p sep_s sp))
+          (let ca (load sp 0))
+          (let cb (load sp 1))
+          (do (call strip_one_tick_pair bullet rhs_s n sp))
+          (let pa (load sp 0))
+          (let pb (load sp 1))
+          (if (or (lt ca 0) (or (ge ca cb) (gt cb n)))
+            (then (ret (call make_err "empty condition in 'When ..., then ...' bullet"))))
+          (if (or (lt pa 0) (or (ge pa pb) (gt pb n)))
+            (then (ret (call make_err "empty postcondition in 'When ..., then ...' bullet"))))
+          (let needs_res_w (call starts_with_cmp_op_sv bullet pa pb))
+          (let extra_w (select needs_res_w 7 0))
+          ; Output: [STATUS_OK, 2, "(", cond, ") implies (", [result ], post, ")"]
+          (let clen (sub cb ca))
+          (let plen (sub pb pa))
+          (let out (alloc_bytes (add (add clen plen) (add 15 extra_w))))
+          (let wr (alloc 2))
+          (store wr 0 0)
+          (store wr 1 0)
+          (do (call w_u8 out wr STATUS_OK))
+          (do (call w_u8 out wr 2))
+          (do (call w_slice out wr "(" 0 1))
+          (do (call w_slice out wr bullet ca cb))
+          (do (call w_slice out wr ") implies (" 0 11))
+          (if needs_res_w (then (do (call w_slice out wr "result " 0 7))))
+          (do (call w_slice out wr bullet pa pb))
+          (do (call w_slice out wr ")" 0 1))
+          (ret out)))
+
+      ; 2. Then / Always returns / Returns / Ensures / Guarantees / Always
+      (set p (call match_directive_kw bullet "then"))
+      (if (lt p 0) (then (set p (call match_directive_kw bullet "always returns"))))
       (if (lt p 0) (then (set p (call match_directive_kw bullet "returns"))))
       (if (lt p 0) (then (set p (call match_directive_kw bullet "ensures"))))
       (if (lt p 0) (then (set p (call match_directive_kw bullet "guarantees"))))
@@ -1920,7 +2036,7 @@
           (let a (load sp 0))
           (let b (load sp 1))
           (if (or (lt a 0) (or (ge a b) (gt b n)))
-            (then (ret (call make_err "empty postcondition in 'Returns'/'Ensures' bullet"))))
+            (then (ret (call make_err "empty postcondition in 'Then' bullet"))))
           (let needs_res (call starts_with_cmp_op_sv bullet a b))
           (let extra (select needs_res 7 0))
           (let out (alloc_bytes (add (add (sub b a) 2) extra)))

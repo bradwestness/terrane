@@ -3,7 +3,9 @@
 //! (`validate_const_name`, `parse_case_bullet`, `substitute_sexpr_consts`).
 
 use crate::ir::{SExpr, format_sexpr, format_string_atom};
-use crate::spec::ast::{CaseValue, ExportSpec, Scenario, SpecParseError, TypedCallScenario};
+use crate::spec::ast::{
+    CaseValue, ExportSpec, Scenario, SpecParseError, TypeInvariant, TypedCallScenario,
+};
 use crate::spec::markdown_helpers::{md_err, parse_u64_num};
 use crate::spec::markdown_values::{
     parse_case_value, parse_int_or_const, parse_stdout_case_value, parse_typed_val_with_consts,
@@ -210,10 +212,11 @@ pub(crate) fn parse_const_entry(
     Ok(())
 }
 
-/// Substitutes declared `## Constants` into export contracts and `### Fuzz` scenarios
+/// Substitutes declared `## Constants` into invariants, export contracts, and `### Property` scenarios
 /// via `plate_linker.wasm::substitute_sexpr_consts`.
 pub(crate) fn resolve_spec_constants(
     constants: &BTreeMap<String, TypedVal>,
+    invariants: &mut [TypeInvariant],
     exports: &mut [ExportSpec],
     scenarios: &mut [Scenario],
 ) {
@@ -231,6 +234,9 @@ pub(crate) fn resolve_spec_constants(
         .collect();
     if pairs.is_empty() {
         return;
+    }
+    for inv in invariants {
+        inv.expr = subst_sexpr(&inv.expr, &pairs, &[]);
     }
     for exp in exports {
         let mut shadowed: BTreeSet<&str> = exp.params.iter().map(|p| p.name.as_str()).collect();

@@ -109,12 +109,13 @@ function renderListItem(item, section) {
   }
   if (
     section === "contracts" ||
-    /^(Given|Requires|Assumes|Returns|Ensures|Guarantees|Always)\s/i.test(
-      trimmed,
-    )
+    /^(Given|When|Then|Requires|Assumes|Returns|Ensures|Guarantees|Always)\s/i
+      .test(
+        trimmed,
+      )
   ) {
     const match = trimmed.match(
-      /^(Given|Requires|Assumes|Returns|Ensures|Guarantees|Always)\s+(.+)$/i,
+      /^(Given|When|Then|Requires|Assumes|Returns|Ensures|Guarantees|Always)\s+(.+)$/i,
     );
     if (match) {
       const kw = match[1].toLowerCase();
