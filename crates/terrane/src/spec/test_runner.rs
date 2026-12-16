@@ -283,6 +283,7 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
                 scenarios: Vec::new(),
                 is_test_spec: false,
                 expect_failure: None,
+                routes: Vec::new(),
             };
             let (updated, pol_failures) =
                 apply_policy_ceiling(&pol_spec, &local_plate.display().to_string(), &spec);

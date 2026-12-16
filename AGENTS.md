@@ -28,6 +28,7 @@ Terrane uses **standalone Plates with local hidden `.trn/` folders** (supporting
 5. **Structured machine-actionable diagnostics:** Every compiler error, typed hole, and SMT counterexample must serialize cleanly to stable JSON for agent/MCP consumption.
 6. **Self-hosting first:** Keep the core Terrane IR minimal and orthogonal, keep driving remaining Rust logic onto self-hosted `.trn` passes, and ensure every change to `plates/compiler/.trn/*.trn` preserves the bit-exact `Stage 2 == Stage 3` fixed point (`terrane bootstrap --check`).
 7. **Spec-first workflow (`.trn.md` before `.trn`):** Whenever adding or changing observable behavior of a Terrane module, **update its `.trn.md` specification first** (contracts, capabilities, budgets, examples/scenarios) before editing `.trn`. Rely on Terrane's mechanical verification oracle (`.trn.md` contracts + Z3 proofs + runtime export guards + deterministic scenarios/fuzz + differential boundary tests) rather than LLM review loops. If `.trn.md` cannot yet express a behavioral contract, explicitly flag that spec-language gap to the user rather than silently relying on out-of-band Rust tests.
+8. **Post-feature dogfooding retrospective:** After implementing any significant feature, `std` plate, or compiler/CLI capability, briefly note any rough edges, IR/spec ergonomics friction, or follow-up improvement opportunities encountered while building and dogfooding it so they can be fed back into the roadmap.
 
 ## Optional Adversarial Audit (TCB-Only / On-Demand)
 

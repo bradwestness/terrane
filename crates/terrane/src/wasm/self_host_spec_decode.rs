@@ -41,6 +41,7 @@ const REC_ENTRYPOINT: i64 = 30;
 const REC_INVARIANT: i64 = 31;
 const REC_EXPECT_FAIL: i64 = 32;
 const REC_TESTS_SEC: i64 = 33;
+const ROUTE_METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
 pub(crate) struct DecodedRecords {
     pub(crate) module_doc: Option<String>,
@@ -289,6 +290,15 @@ impl RecordAcc {
                 line: line_w3,
             },
             REC_TESTS_SEC => SelfHostSpecRecord::TestsSection,
+            34 => SelfHostSpecRecord::Route {
+                method: ROUTE_METHODS
+                    .get(usize::try_from(w[0].saturating_sub(1)).unwrap_or(6))
+                    .copied()
+                    .unwrap_or("OPTIONS")
+                    .to_owned(),
+                path: slice_str(src, w[1], w[2])?,
+                handler: slice_str(src, w[3], w[4])?,
+            },
             _ => return Ok(()),
         };
         self.records.push(rec);
@@ -359,7 +369,7 @@ pub(crate) fn decode_records(
                     });
                 }
             }
-            REC_DEP => acc.deps.push(decode_dep_record(src, w1, w2, w3, w4, w5)?),
+            REC_DEP => acc.deps.push(decode_dep_record(src, [w1, w2, w3, w4, w5])?),
             REC_CONST => {
                 let name = slice_str(src, w1, w2)?;
                 let value = slice_str(src, w3, w4)?;
@@ -371,7 +381,9 @@ pub(crate) fn decode_records(
                 });
             }
             REC_INCLUDE => acc.includes.push(slice_str(src, w1, w2)?),
-            REC_ENTRYPOINT => acc.entrypoint = Some(decode_entrypoint_record(src, w1, w2, w3, w4)?),
+            REC_ENTRYPOINT => {
+                acc.entrypoint = Some(decode_entrypoint_record(src, [w1, w2, w3, w4])?);
+            }
             REC_MERMAID_EDGE => acc.push_mermaid_edge(src, w1, w2, w3, w4)?,
             REC_MERMAID_TO => acc.push_mermaid_to(src, w2, w3, w4, w5)?,
             REC_TOPO_ALIAS => {
@@ -415,11 +427,7 @@ fn join_doc_lines(lines: &[String]) -> Option<String> {
             prev_blank = true;
         } else {
             if idx > 0 {
-                if prev_blank {
-                    out.push_str("\n\n");
-                } else {
-                    out.push(' ');
-                }
+                out.push_str(if prev_blank { "\n\n" } else { " " });
             }
             out.push_str(t);
             prev_blank = false;
@@ -451,35 +459,24 @@ fn push_doc_record(
     Ok(())
 }
 
-fn decode_entrypoint_record(
-    src: &str,
-    w1: i64,
-    w2: i64,
-    w3: i64,
-    w4: i64,
-) -> Result<SelfHostEntrypoint, RuntimeError> {
+fn decode_entrypoint_record(src: &str, w: [i64; 4]) -> Result<SelfHostEntrypoint, RuntimeError> {
     Ok(SelfHostEntrypoint {
-        module: slice_str(src, w1, w2)?,
-        function: if w4 > w3 {
-            slice_str(src, w3, w4)?
+        module: slice_str(src, w[0], w[1])?,
+        function: if w[3] > w[2] {
+            slice_str(src, w[2], w[3])?
         } else {
             "main".to_owned()
         },
     })
 }
 
-fn decode_dep_record(
-    src: &str,
-    w1: i64,
-    w2: i64,
-    w3: i64,
-    w4: i64,
-    w5: i64,
-) -> Result<SelfHostSpecDep, RuntimeError> {
+fn decode_dep_record(src: &str, w: [i64; 5]) -> Result<SelfHostSpecDep, RuntimeError> {
     Ok(SelfHostSpecDep {
-        plate: slice_str(src, w1, w2)?,
-        hash: (w4 > w3).then(|| slice_str(src, w3, w4)).transpose()?,
-        allow_mask: (w5 >= 0).then(|| u16::try_from(w5).ok()).flatten(),
+        plate: slice_str(src, w[0], w[1])?,
+        hash: (w[3] > w[2])
+            .then(|| slice_str(src, w[2], w[3]))
+            .transpose()?,
+        allow_mask: (w[4] >= 0).then(|| u16::try_from(w[4]).ok()).flatten(),
     })
 }
 

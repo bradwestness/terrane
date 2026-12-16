@@ -8,6 +8,7 @@ use crate::ir::{Module, format_module};
 use crate::smt::{ObligationStatus, ProofReport, Z3Config};
 use crate::spec::ast::Spec;
 use crate::spec::budget_stress::run_extremal_budget_stress;
+use crate::spec::http_wire::validate_routes;
 use crate::spec::linker::resolve_and_link;
 use crate::spec::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::spec::scenarios::run_all_scenarios;
@@ -106,6 +107,9 @@ pub fn verify_module_against_spec(
 
     let mut cap_failures = Vec::new();
     check_capabilities(spec, &effective_module, &mut cap_failures);
+    if !spec.routes.is_empty() {
+        validate_routes(spec, &mut cap_failures);
+    }
 
     // 1–5. Single self-hosted `cli.wasm::run_compile_verify` pass:
     //      static check + invariant expansion + contract overlay + Z3 proof + Wasm emission.

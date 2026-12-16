@@ -1,6 +1,6 @@
 # compiler/spec_parser
 
-Parses Executable Markdown (`.trn.md`) specifications, test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
+Parses Executable Markdown (`.trn.md`) specifications, HTTP route tables (`## Routes`), test suites (`## Tests`, `## Expect Failure`), and `_plate.trn.md` Plate manifests/ceilings directly from UTF-8 bytes in a single pass into a flat linear-memory AST buffer with zero-copy source spans (covering headers, docstrings, constants, invariants, contracts, inline example tables, `Case` bullets & fences, `State Machine` metadata & transitions, `Sequence`, `Topology`, `Simulate`, and `Fuzz`).
 
 ## Constants
 - `HEADER_LEN = 16`
@@ -117,6 +117,10 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a/tests/neg\n## Expect Failure\n- Stage: `proof`\n- Contains: `precondition`\n## Tests\n### `bad() -> int`\n" | STATUS_OK |
 | "# a/tests/neg\n## Expect Failure\n- Bogus: `x`\n" | ERR_BAD_CONTRACT |
 | "# a/tests/neg\n## Expect Failure\n## Expect Failure\n" | ERR_DUP_SECTION |
+| "# api/orders\n## Routes\n- `GET /health` -> `health`\n- `POST /orders/:id/pay` -> `pay_order`\n## Behavior\n### `health() -> bytes`\n" | STATUS_OK |
+| "# api/bad\n## Routes\n- `BREW /coffee` -> `brew`\n" | ERR_BAD_CONTRACT |
+| "# api/bad\n## Routes\n- `GET orders` -> `list`\n" | ERR_BAD_CONTRACT |
+| "# api/bad\n## Routes\n## Routes\n" | ERR_DUP_SECTION |
 
 #### Case: valid minimal executable spec
 - `src`:

@@ -77,7 +77,8 @@
   ;   30=REC_ENTRYPOINT ([30, mod_s, mod_e, fn_s, fn_e, line_no]),
   ;   31=REC_INVARIANT  ([31, ty_s, ty_e, expr_s, expr_e, line_no]),
   ;   32=REC_EXPECT_FAIL([32, kind(0=stage,1=contains), val_s, val_e, line_no, 0]),
-  ;   33=REC_TESTS_SEC  ([33, line_no, 0, 0, 0, 0])
+  ;   33=REC_TESTS_SEC  ([33, line_no, 0, 0, 0, 0]),
+  ;   34=REC_ROUTE      ([34, method_id(1..=7), path_s, path_e, fn_s, fn_e])
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -1094,6 +1095,12 @@
           (store st ST_SEEN_SECS (bor seen 512))
           (store st ST_SECTION 12)
           (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "routes")
+        (then
+          (if (ne (band seen 1024) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 1024))
+          (store st ST_SECTION 13)
+          (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "topology")
         (then
           (if (ne (band seen 32) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
@@ -1891,6 +1898,54 @@
                 (elif (call slice_eq_ci src ks ke "contains")
                   (do (call emit_rec out 32 1 vs ve line_no 0)))
                 (else (ret (call fail_at out ERR_BAD_CONTRACT line_no))))))
+          (ret STATUS_OK)))
+      (if (eq sec 13)
+        (then
+          (if is_bul
+            (then
+              ; Parse `- \`METHOD /path\` -> \`handler\``
+              (let_mut arrow -1)
+              (let_mut k bs)
+              (while
+                (inv (and (ge k bs) (le k b) (or (eq arrow -1) (and (ge arrow bs) (lt (add arrow 1) b)))))
+                (decreases (sub b k))
+                (lt (add k 1) b)
+                (if (and (eq (load_u8 src k) 45) (eq (load_u8 src (add k 1)) 62))
+                  (then
+                    (set arrow k)
+                    (break)))
+                (set k (add k 1)))
+              (if (or (lt arrow bs) (gt (add arrow 2) b)) (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (let_mut ls (call trim_left src bs arrow))
+              (let_mut le (call trim_right src ls arrow))
+              (if (and (ge (sub le ls) 2) (eq (load_u8 src ls) CH_BACKTICK) (eq (load_u8 src (sub le 1)) CH_BACKTICK))
+                (then
+                  (set ls (call trim_left src (add ls 1) (sub le 1)))
+                  (set le (call trim_right src ls (sub le 1)))))
+              (let sp (call find_byte src ls le 32))
+              (if (or (lt sp 0) (le sp ls)) (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (let_mut mid 0)
+              (if (call slice_eq_ci src ls sp "get") (then (set mid 1))
+                (elif (call slice_eq_ci src ls sp "post") (set mid 2))
+                (elif (call slice_eq_ci src ls sp "put") (set mid 3))
+                (elif (call slice_eq_ci src ls sp "patch") (set mid 4))
+                (elif (call slice_eq_ci src ls sp "delete") (set mid 5))
+                (elif (call slice_eq_ci src ls sp "head") (set mid 6))
+                (elif (call slice_eq_ci src ls sp "options") (set mid 7)))
+              (if (eq mid 0) (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (let ps (call trim_left src (add sp 1) le))
+              (let pe (call trim_right src ps le))
+              (if (or (ge ps pe) (ne (load_u8 src ps) 47) (ge (call find_byte src ps pe 32) 0))
+                (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (let_mut rs (call trim_left src (add arrow 2) b))
+              (let_mut re (call trim_right src rs b))
+              (if (and (ge (sub re rs) 2) (eq (load_u8 src rs) CH_BACKTICK) (eq (load_u8 src (sub re 1)) CH_BACKTICK))
+                (then
+                  (set rs (call trim_left src (add rs 1) (sub re 1)))
+                  (set re (call trim_right src rs (sub re 1)))))
+              (if (or (ge rs re) (not (call is_ident_slice src rs re)))
+                (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (do (call emit_rec out 34 mid ps pe rs re))))
           (ret STATUS_OK)))
       (if (eq sec SEC_SEQUENCE)
         (then
