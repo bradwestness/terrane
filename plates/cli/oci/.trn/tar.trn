@@ -193,8 +193,7 @@
       (let_mut total_bytes 0)
       (let_mut idx 0)
       (while
-        (inv (and (ge idx 0) (le idx count) (ge pos 4) (le pos flen) (ge total_bytes 0) (le total_bytes MAX_ARCHIVE_BYTES)
-                  (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+        (inv (and (ge idx 0) (le idx count) (ge pos 4) (le pos flen) (ge total_bytes 0) (le total_bytes MAX_ARCHIVE_BYTES)))
         (decreases (sub count idx))
         (lt idx count)
         (if (gt (add pos 4) flen)
@@ -289,8 +288,7 @@
       (let body_sb (call std/alloc/str_buf::str_buf_new 4096))
       (let_mut pos 0)
       (while
-        (inv (and (ge pos 0) (le pos llen) (ge file_count 0) (le file_count MAX_ARCHIVE_FILES)
-                  (ge (get body_sb count) 0) (le (get body_sb count) (len (get body_sb data)))))
+        (inv (and (ge pos 0) (le pos llen) (ge file_count 0) (le file_count MAX_ARCHIVE_FILES)))
         (decreases (sub llen pos))
         (lt pos llen)
         (let nl (call std/core/cursor::index_of_byte listing pos llen 10))
@@ -460,8 +458,7 @@
       (let_mut total_bytes 0)
       (let paths_sb (call std/alloc/str_buf::str_buf_new 1024))
       (while
-        (inv (and (ge offset 0) (le offset tlen) (ge extracted 0) (le extracted MAX_ARCHIVE_FILES) (ge total_bytes 0) (le total_bytes MAX_ARCHIVE_BYTES)
-                  (ge (get paths_sb count) 0) (le (get paths_sb count) (len (get paths_sb data)))))
+        (inv (and (ge offset 0) (le offset tlen) (ge extracted 0) (le extracted MAX_ARCHIVE_FILES) (ge total_bytes 0) (le total_bytes MAX_ARCHIVE_BYTES)))
         (decreases (sub tlen offset))
         (le (add offset BLOCK_SIZE) tlen)
         (if (call is_all_zero_block tar_bytes offset)

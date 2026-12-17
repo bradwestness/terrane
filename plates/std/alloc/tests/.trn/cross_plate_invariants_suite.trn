@@ -35,4 +35,48 @@
       (if (ne (load_u8 out 3) 33) (then (ret false)))
       (if (ne (load_u8 out 4) 33) (then (ret false)))
       (ret true)))
+
+  ; Private helper mutating a `mut StrBuf` parameter inside a `while` loop with zero `StrBuf` loop invariant boilerplate.
+  (fn repeat_byte
+    (params (mut sb std/alloc/str_buf::StrBuf) (val byte i64) (val count i64))
+    (eff alloc)
+    (req (and (ge count 0) (le count 16)))
+    (ret unit)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i count)))
+        (decreases (sub count i))
+        (lt i count)
+        (do (call std/alloc/str_buf::str_buf_push_u8 sb byte))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn test_auto_loop_invariant_preservation
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new 8))
+      (let_mut outer 0)
+      (while
+        (inv (and (ge outer 0) (le outer 2)))
+        (decreases (sub 2 outer))
+        (lt outer 2)
+        (let_mut inner 0)
+        (while
+          (inv (and (ge inner 0) (le inner 2)))
+          (decreases (sub 2 inner))
+          (lt inner 2)
+          (do (call std/alloc/str_buf::str_buf_push_u8 sb 97))
+          (set inner (add inner 1)))
+        (do (call repeat_byte sb 98 1))
+        (set outer (add outer 1)))
+      (let out (call std/alloc/str_buf::str_buf_finish sb))
+      ; Expected: "aabaab" (6 bytes)
+      (if (ne (len out) 6) (then (ret false)))
+      (if (ne (load_u8 out 0) 97) (then (ret false)))
+      (if (ne (load_u8 out 2) 98) (then (ret false)))
+      (if (ne (load_u8 out 5) 98) (then (ret false)))
+      (ret true)))
 )

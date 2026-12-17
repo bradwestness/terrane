@@ -21,3 +21,7 @@ Appends `'!'` to an imported `StrBuf` without repeating `StrBuf`'s invariant.
 ### `test_cross_plate_append() -> bool`
 
 Calls both the exported cross-plate function and a private helper taking `std/alloc/str_buf::StrBuf`.
+
+### `test_auto_loop_invariant_preservation() -> bool`
+
+Mutates an imported `std/alloc/str_buf::StrBuf` inside a `while` loop (and a nested `while` loop) via `str_buf_push_u8` without repeating `StrBuf`'s invariant in any `(inv ...)` clause, then calls `str_buf_finish` after the loop.
