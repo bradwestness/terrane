@@ -329,7 +329,7 @@ fn handle_tcp_stream(server: &HttpPlateServer, stream: TcpStream) {
         Ok(req) => {
             server.dispatch_virtual_with_headers(&req.method, &req.target, &req.headers, &req.body)
         }
-        Err((status, msg)) => json_error_response(status, msg),
+        Err((status, msg)) => json_error_response(status, &msg),
     };
     let _ = write_http_response(&mut writer, &resp);
 }

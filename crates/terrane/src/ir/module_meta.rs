@@ -1,18 +1,16 @@
-//! Minimal S-expression metadata decoder and canonical module printer for Terrane IR.
-//!
-//! Full semantic validation runs inside `compiler/bootstrap/ir_checker.wasm`. This module
-//! extracts only the lightweight signature metadata (`Module`, `Function`, `StructDef`, `EnumDef`,
-//! `ConstDef`) needed by the Wasmtime typed host bridge, BLAKE3 semantic graph, and Plate linker.
+//! Thin TLV decoder over self-hosted `cli.wasm::parse_module_meta` / `parse_function_meta`
+//! (`plates/cli/spec/ir_meta.trn`) and canonical module printer for Terrane IR.
 
 use crate::ir::ast::{
     ConstDef, Effect, EnumDef, FieldDef, Function, Module, Param, ParamMode, Span, StructDef, Type,
     VariantDef,
 };
-use crate::ir::sexpr::{SExpr, SExprError, format_sexpr, unescape_string_atom};
+use crate::ir::sexpr::{SExpr, SExprError, format_sexpr};
+use crate::wasm::tlv::TlvReader;
 use std::collections::BTreeSet;
 use thiserror::Error;
 
-/// Errors produced when decoding module/function metadata from parsed S-expressions.
+/// Errors produced when decoding module/function metadata from self-hosted `ir_meta`.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ParseError {
     /// S-expression lexing or bracket-matching error.
@@ -30,31 +28,16 @@ pub enum ParseError {
     },
 }
 
-fn err(span: Span, msg: impl Into<String>) -> ParseError {
+fn tlv_err(e: impl std::fmt::Display) -> ParseError {
     ParseError::Syntax {
-        line: span.line,
-        col: span.col,
-        message: msg.into(),
+        line: 0,
+        col: 0,
+        message: e.to_string(),
     }
 }
 
-fn expect_atom(expr: &SExpr, what: &str) -> Result<String, ParseError> {
-    match expr {
-        SExpr::Atom(s, _) => Ok(s.clone()),
-        SExpr::List(_, sp) => Err(err(*sp, format!("expected {what}, found list"))),
-    }
-}
-
-fn expect_list<'a>(expr: &'a SExpr, what: &str) -> Result<(&'a [SExpr], Span), ParseError> {
-    match expr {
-        SExpr::List(items, sp) => Ok((items.as_slice(), *sp)),
-        SExpr::Atom(s, sp) => Err(err(*sp, format!("expected {what}, found '{s}'"))),
-    }
-}
-
-fn parse_type(expr: &SExpr) -> Result<Type, ParseError> {
-    let tok = expect_atom(expr, "type")?;
-    Ok(match tok.as_str() {
+fn decode_type_name(tok: String) -> Type {
+    match tok.as_str() {
         "i32" => Type::I32,
         "i64" => Type::I64,
         "f64" => Type::F64,
@@ -63,253 +46,181 @@ fn parse_type(expr: &SExpr) -> Result<Type, ParseError> {
         "buf" => Type::Buf,
         "bytes" => Type::Bytes,
         _ => Type::Named(tok),
-    })
-}
-
-fn parse_effect(expr: &SExpr) -> Result<Effect, ParseError> {
-    let tok = expect_atom(expr, "effect")?;
-    match tok.as_str() {
-        "io" => Ok(Effect::Io),
-        "clock" => Ok(Effect::Clock),
-        "rng" => Ok(Effect::Rng),
-        "alloc" => Ok(Effect::Alloc),
-        "async" => Ok(Effect::Async),
-        "fs" => Ok(Effect::Fs),
-        "http" => Ok(Effect::Http),
-        "db" => Ok(Effect::Db),
-        "net" => Ok(Effect::Net),
-        "smt" => Ok(Effect::Smt),
-        "wasm" => Ok(Effect::Wasm),
-        other => Err(err(expr.span(), format!("unknown effect '{other}'"))),
     }
 }
 
-fn parse_param_mode(expr: &SExpr) -> Result<ParamMode, ParseError> {
-    let tok = expect_atom(expr, "param mode")?;
-    match tok.as_str() {
-        "val" => Ok(ParamMode::Val),
-        "mv" => Ok(ParamMode::Mv),
-        "mut" => Ok(ParamMode::Mut),
-        "ref" => Ok(ParamMode::Ref),
-        other => Err(err(expr.span(), format!("unknown param mode '{other}'"))),
-    }
-}
-
-fn validate_string_literals(expr: &SExpr) -> Result<(), ParseError> {
-    match expr {
-        SExpr::Atom(tok, sp) if tok.starts_with('"') => unescape_string_atom(tok)
-            .map(|_| ())
-            .map_err(|m| err(*sp, m)),
-        SExpr::Atom(..) => Ok(()),
-        SExpr::List(items, _) => {
-            for item in items {
-                validate_string_literals(item)?;
-            }
-            Ok(())
+fn decode_effect_mask(mask: u16) -> BTreeSet<Effect> {
+    let bits: [(u16, Effect); 11] = [
+        (1, Effect::Alloc),
+        (2, Effect::Io),
+        (4, Effect::Clock),
+        (8, Effect::Rng),
+        (16, Effect::Async),
+        (32, Effect::Fs),
+        (64, Effect::Http),
+        (128, Effect::Db),
+        (256, Effect::Net),
+        (512, Effect::Smt),
+        (1024, Effect::Wasm),
+    ];
+    let mut out = BTreeSet::new();
+    for (bit, eff) in bits {
+        if (mask & bit) != 0 {
+            out.insert(eff);
         }
     }
+    out
 }
 
-fn is_valid_ident(s: &str) -> bool {
-    let mut chars = s.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn is_valid_namespace(s: &str) -> bool {
-    !s.is_empty() && s.split('/').all(is_valid_ident)
-}
-
-fn is_valid_callee(s: &str) -> bool {
-    match s.split_once("::") {
-        Some((ns, fname)) => {
-            !fname.contains("::") && is_valid_namespace(ns) && is_valid_ident(fname)
+fn decode_header_status(r: &mut TlvReader<'_>) -> Result<(), ParseError> {
+    match r.read_u8().map_err(tlv_err)? {
+        0 => Ok(()),
+        1 => {
+            let line = r.read_u32().map_err(tlv_err)?;
+            let col = r.read_u32().map_err(tlv_err)?;
+            let message = r.read_str().map_err(tlv_err)?;
+            Err(ParseError::Syntax { line, col, message })
         }
-        None => is_valid_ident(s),
-    }
-}
-
-fn collect_sexpr_callees(expr: &SExpr, out: &mut BTreeSet<String>) -> Result<(), ParseError> {
-    let SExpr::List(items, _) = expr else {
-        return Ok(());
-    };
-    if items.len() >= 2
-        && items[0].as_atom() == Some("call")
-        && let Some(callee) = items[1].as_atom()
-    {
-        if !is_valid_callee(callee) {
-            return Err(err(
-                items[1].span(),
-                format!("invalid callee identifier '{callee}'"),
-            ));
+        2 => {
+            let line = r.read_u32().map_err(tlv_err)?;
+            let col = r.read_u32().map_err(tlv_err)?;
+            Err(ParseError::SExpr(SExprError::UnexpectedClose { line, col }))
         }
-        out.insert(callee.to_owned());
-    }
-    for item in items {
-        collect_sexpr_callees(item, out)?;
-    }
-    Ok(())
-}
-
-fn parse_struct_def(items: &[SExpr], span: Span) -> Result<StructDef, ParseError> {
-    if items.len() < 2 {
-        return Err(err(span, "(struct ...) requires a name"));
-    }
-    let name = expect_atom(&items[1], "struct name")?;
-    let mut fields = Vec::with_capacity(items.len().saturating_sub(2));
-    for f in &items[2..] {
-        let (fl, fsp) = expect_list(f, "(field name type)")?;
-        if fl.len() != 3 || fl[0].as_atom() != Some("field") {
-            return Err(err(fsp, "expected (field <name> <type>)"));
+        3 => {
+            let line = r.read_u32().map_err(tlv_err)?;
+            let col = r.read_u32().map_err(tlv_err)?;
+            Err(ParseError::SExpr(SExprError::UnclosedList { line, col }))
         }
-        fields.push(FieldDef {
-            name: expect_atom(&fl[1], "field name")?,
-            ty: parse_type(&fl[2])?,
-        });
+        other => Err(tlv_err(format!("unexpected ir_meta status tag {other}"))),
     }
-    Ok(StructDef { name, fields, span })
 }
 
-fn parse_enum_def(items: &[SExpr], span: Span) -> Result<EnumDef, ParseError> {
-    if items.len() < 2 {
-        return Err(err(span, "(enum ...) requires a name"));
-    }
-    let name = expect_atom(&items[1], "enum name")?;
-    let mut variants = Vec::with_capacity(items.len().saturating_sub(2));
-    for v in &items[2..] {
-        let (vl, vsp) = expect_list(v, "(variant Name ty...)")?;
-        if vl.len() < 2 || vl[0].as_atom() != Some("variant") {
-            return Err(err(vsp, "expected (variant <Name> <ty>...)"));
-        }
-        let vname = expect_atom(&vl[1], "variant name")?;
-        let mut fields = Vec::with_capacity(vl.len().saturating_sub(2));
-        for ty_expr in &vl[2..] {
-            fields.push(parse_type(ty_expr)?);
-        }
-        variants.push(VariantDef {
-            name: vname,
-            fields,
-        });
-    }
-    Ok(EnumDef {
-        name,
-        variants,
-        span,
-    })
-}
-
-fn parse_const_def(items: &[SExpr], span: Span) -> Result<ConstDef, ParseError> {
-    if items.len() != 4 {
-        return Err(err(span, "expected (const <NAME> <type> <literal>)"));
-    }
-    validate_string_literals(&items[3])?;
-    Ok(ConstDef {
-        name: expect_atom(&items[1], "const name")?,
-        ty: parse_type(&items[2])?,
-        raw_value: format_sexpr(&items[3]),
-        span,
-    })
-}
-
-fn parse_function_sexpr(expr: &SExpr) -> Result<Function, ParseError> {
-    validate_string_literals(expr)?;
-    let (items, span) = expect_list(expr, "(fn ...)")?;
-    if items.len() < 2 || items[0].as_atom() != Some("fn") {
-        return Err(err(span, "expected (fn <name> ...)"));
-    }
-    let name = expect_atom(&items[1], "function name")?;
-    let mut params = Vec::new();
-    let mut effects = BTreeSet::new();
-    let mut ret = Type::Unit;
-    let mut contract_count = 0usize;
-
-    for clause in &items[2..] {
-        let (cl, csp) = expect_list(clause, "function clause")?;
-        let Some(head) = cl.first().and_then(SExpr::as_atom) else {
-            return Err(err(csp, "empty function clause"));
+fn decode_function_record(r: &mut TlvReader<'_>) -> Result<Function, ParseError> {
+    let name = r.read_str().map_err(tlv_err)?;
+    let span = Span::new(
+        r.read_u32().map_err(tlv_err)?,
+        r.read_u32().map_err(tlv_err)?,
+    );
+    let pcnt = r.read_u32().map_err(tlv_err)?;
+    let mut params = Vec::with_capacity(pcnt.min(64));
+    for _ in 0..pcnt {
+        let mode = match r.read_u8().map_err(tlv_err)? {
+            0 => ParamMode::Val,
+            1 => ParamMode::Mv,
+            2 => ParamMode::Mut,
+            3 => ParamMode::Ref,
+            m => return Err(tlv_err(format!("invalid param mode tag {m}"))),
         };
-        match head {
-            "params" => {
-                for p in &cl[1..] {
-                    let (pl, psp) = expect_list(p, "(mode name type)")?;
-                    if pl.len() != 3 {
-                        return Err(err(psp, "expected (<mode> <name> <type>)"));
-                    }
-                    params.push(Param {
-                        mode: parse_param_mode(&pl[0])?,
-                        name: expect_atom(&pl[1], "param name")?,
-                        ty: parse_type(&pl[2])?,
-                        span: psp,
-                    });
-                }
-            }
-            "eff" => {
-                for e in &cl[1..] {
-                    effects.insert(parse_effect(e)?);
-                }
-            }
-            "ret" => {
-                if cl.len() != 2 {
-                    return Err(err(csp, "expected (ret <type>)"));
-                }
-                ret = parse_type(&cl[1])?;
-            }
-            "req" | "ens" => contract_count += 1,
-            "body" => {}
-            other => return Err(err(csp, format!("unknown function clause '{other}'"))),
-        }
+        let pname = r.read_str().map_err(tlv_err)?;
+        let ty = decode_type_name(r.read_str().map_err(tlv_err)?);
+        let pspan = Span::new(
+            r.read_u32().map_err(tlv_err)?,
+            r.read_u32().map_err(tlv_err)?,
+        );
+        params.push(Param {
+            mode,
+            name: pname,
+            ty,
+            span: pspan,
+        });
     }
-
+    let eff_mask = u16::try_from(r.read_u16().map_err(tlv_err)?).unwrap_or(0);
+    let ret = decode_type_name(r.read_str().map_err(tlv_err)?);
+    let contract_count = r.read_u32().map_err(tlv_err)?;
+    let ccnt = r.read_u32().map_err(tlv_err)?;
     let mut callees = BTreeSet::new();
-    collect_sexpr_callees(expr, &mut callees)?;
+    for _ in 0..ccnt {
+        callees.insert(r.read_str().map_err(tlv_err)?);
+    }
+    let canonical_src = r.read_str().map_err(tlv_err)?;
     Ok(Function {
         name,
         params,
-        effects,
+        effects: decode_effect_mask(eff_mask),
         ret,
-        sexpr: expr.clone(),
+        canonical_src,
         callees,
         contract_count,
         span,
     })
 }
 
-/// Decodes a Terrane [`Module`] from top-level S-expressions parsed by `sexpr_parser.wasm`.
-pub fn parse_module_from_sexprs(exprs: &[SExpr]) -> Result<Module, ParseError> {
-    if exprs.len() != 1 {
-        let sp = exprs.first().map_or_else(Span::default, SExpr::span);
-        return Err(err(sp, "expected a single top-level (module ...) form"));
-    }
-    let (items, span) = expect_list(&exprs[0], "(module ...)")?;
-    if items.len() < 2 || items[0].as_atom() != Some("module") {
-        return Err(err(span, "expected (module <name> ...)"));
-    }
-    let name = expect_atom(&items[1], "module name")?;
-    if !is_valid_namespace(&name) {
-        return Err(err(
-            items[1].span(),
-            format!("invalid module namespace '{name}'"),
-        ));
-    }
-    let mut structs = Vec::new();
-    let mut enums = Vec::new();
-    let mut consts = Vec::new();
-    let mut functions = Vec::new();
-    for item in &items[2..] {
-        let (il, isp) = expect_list(item, "module item")?;
-        let Some(head) = il.first().and_then(SExpr::as_atom) else {
-            return Err(err(isp, "empty module item"));
-        };
-        match head {
-            "struct" => structs.push(parse_struct_def(il, isp)?),
-            "enum" => enums.push(parse_enum_def(il, isp)?),
-            "const" => consts.push(parse_const_def(il, isp)?),
-            "fn" => functions.push(parse_function_sexpr(item)?),
-            other => return Err(err(isp, format!("unknown module item '{other}'"))),
+/// Decodes a Terrane [`Module`] from the binary TLV emitted by `cli.wasm::parse_module_meta`.
+pub fn decode_module_meta_tlv(raw: &[u8]) -> Result<Module, ParseError> {
+    let mut r = TlvReader::new(raw, "parse_module_meta");
+    decode_header_status(&mut r)?;
+    let name = r.read_str().map_err(tlv_err)?;
+    let scnt = r.read_u32().map_err(tlv_err)?;
+    let mut structs = Vec::with_capacity(scnt.min(64));
+    for _ in 0..scnt {
+        let sname = r.read_str().map_err(tlv_err)?;
+        let span = Span::new(
+            r.read_u32().map_err(tlv_err)?,
+            r.read_u32().map_err(tlv_err)?,
+        );
+        let fcnt = r.read_u32().map_err(tlv_err)?;
+        let mut fields = Vec::with_capacity(fcnt.min(64));
+        for _ in 0..fcnt {
+            fields.push(FieldDef {
+                name: r.read_str().map_err(tlv_err)?,
+                ty: decode_type_name(r.read_str().map_err(tlv_err)?),
+            });
         }
+        structs.push(StructDef {
+            name: sname,
+            fields,
+            span,
+        });
+    }
+    let ecnt = r.read_u32().map_err(tlv_err)?;
+    let mut enums = Vec::with_capacity(ecnt.min(64));
+    for _ in 0..ecnt {
+        let ename = r.read_str().map_err(tlv_err)?;
+        let span = Span::new(
+            r.read_u32().map_err(tlv_err)?,
+            r.read_u32().map_err(tlv_err)?,
+        );
+        let vcnt = r.read_u32().map_err(tlv_err)?;
+        let mut variants = Vec::with_capacity(vcnt.min(64));
+        for _ in 0..vcnt {
+            let vname = r.read_str().map_err(tlv_err)?;
+            let tfcnt = r.read_u32().map_err(tlv_err)?;
+            let mut fields = Vec::with_capacity(tfcnt.min(16));
+            for _ in 0..tfcnt {
+                fields.push(decode_type_name(r.read_str().map_err(tlv_err)?));
+            }
+            variants.push(VariantDef {
+                name: vname,
+                fields,
+            });
+        }
+        enums.push(EnumDef {
+            name: ename,
+            variants,
+            span,
+        });
+    }
+    let ccnt = r.read_u32().map_err(tlv_err)?;
+    let mut consts = Vec::with_capacity(ccnt.min(64));
+    for _ in 0..ccnt {
+        let cname = r.read_str().map_err(tlv_err)?;
+        let ty = decode_type_name(r.read_str().map_err(tlv_err)?);
+        let raw_value = r.read_str().map_err(tlv_err)?;
+        let span = Span::new(
+            r.read_u32().map_err(tlv_err)?,
+            r.read_u32().map_err(tlv_err)?,
+        );
+        consts.push(ConstDef {
+            name: cname,
+            ty,
+            raw_value,
+            span,
+        });
+    }
+    let fcnt = r.read_u32().map_err(tlv_err)?;
+    let mut functions = Vec::with_capacity(fcnt.min(256));
+    for _ in 0..fcnt {
+        functions.push(decode_function_record(&mut r)?);
     }
     Ok(Module {
         name,
@@ -320,19 +231,18 @@ pub fn parse_module_from_sexprs(exprs: &[SExpr]) -> Result<Module, ParseError> {
     })
 }
 
-/// Decodes a standalone Terrane [`Function`] from top-level S-expressions.
-pub fn parse_function_from_sexprs(exprs: &[SExpr]) -> Result<Function, ParseError> {
-    if exprs.len() != 1 {
-        let sp = exprs.first().map_or_else(Span::default, SExpr::span);
-        return Err(err(sp, "expected a single top-level (fn ...) form"));
-    }
-    parse_function_sexpr(&exprs[0])
+/// Decodes a standalone Terrane [`Function`] from the binary TLV emitted by
+/// `cli.wasm::parse_function_meta`.
+pub fn decode_function_meta_tlv(raw: &[u8]) -> Result<Function, ParseError> {
+    let mut r = TlvReader::new(raw, "parse_function_meta");
+    decode_header_status(&mut r)?;
+    decode_function_record(&mut r)
 }
 
 /// Formats a standalone [`Function`] canonically (comment- and whitespace-normalized).
 #[must_use]
 pub fn format_function(func: &Function) -> String {
-    format_sexpr(&func.sexpr)
+    func.canonical_src.clone()
 }
 
 /// Formats an [`SExpr`] expression canonically.

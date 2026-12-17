@@ -16,6 +16,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `cli/oci` (allow: `alloc, fs`)
 - `cli/component` (allow: `alloc`)
 - `cli/spec` (allow: `alloc`)
+- `cli/http` (allow: `alloc`)
 
 ## Limits
 - Overflow: checked
@@ -258,4 +259,100 @@ Wraps a Terrane Core WebAssembly binary and serialized IR metadata into a WebAss
 Parses and hydrates a `.trn.v.md` specification document into a single self-contained `Spec` binary TLV (`[0x00][spec_tlv...]`) or structured error (`[0x01][u32_le line][utf8_msg...]`) via `cli/spec/hydrate`.
 
 - Given `len(md_in) <= 16777216`
+- Returns `len(result) >= 1`
+
+### `parse_module_meta(src: bytes) -> bytes`
+
+Decodes a Terrane `(module ...)` S-expression into flat binary metadata TLV via `cli/spec/ir_meta`.
+
+- Given `len(src) <= 4194303`
+- Returns `len(result) >= 1`
+
+### `parse_function_meta(src: bytes) -> bytes`
+
+Decodes a standalone Terrane `(fn ...)` S-expression into flat binary metadata TLV via `cli/spec/ir_meta`.
+
+- Given `len(src) <= 4194303`
+- Returns `len(result) >= 1`
+
+### `format_verifiedmark_report_json(req_tlv: bytes) -> bytes`
+
+Formats a verification report TLV into canonical `verifiedmark-report/0.1` JSON via `cli/workspace/vm_report`.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 2`
+
+### `http_percent_decode(raw: bytes) -> bytes`
+
+Percent-decodes `%XX` sequences via `cli/http/wire`.
+
+- Given `len(raw) <= 65536`
+
+### `http_percent_encode(raw: bytes) -> bytes`
+
+RFC 3986 percent-encodes `raw` via `cli/http/wire`.
+
+- Given `len(raw) <= 65536`
+
+### `http_match_route(pattern: bytes, path: bytes) -> bytes`
+
+Matches `path` against route `pattern` via `cli/http/wire`.
+
+- Given `len(pattern) <= 4096 and len(path) <= 4096`
+- Returns `len(result) >= 1`
+
+### `http_decode_envelope(env: bytes) -> bytes`
+
+Decodes a `std/http/server` response envelope via `cli/http/wire`.
+
+- Given `len(env) <= 16777216`
+- Returns `len(result) >= 1`
+
+### `http_parse_request_head(head: bytes) -> bytes`
+
+Parses an HTTP/1.1 request line and headers via `cli/http/wire`.
+
+- Given `len(head) <= 65536`
+- Returns `len(result) >= 1`
+
+### `http_format_response_head(status: int, body_len: int, fuel: int, content_type: bytes, allow: bytes, headers_tlv: bytes) -> bytes`
+
+Formats an HTTP/1.1 response status line and headers via `cli/http/wire`.
+
+- Given `0 <= status <= 999 and 0 <= body_len <= 1073741824 and 0 <= fuel <= 9000000000000000000 and len(content_type) <= 1024 and len(allow) <= 1024 and len(headers_tlv) <= 65536`
+- Returns `len(result) >= 16`
+
+### `http_validate_routes(req_tlv: bytes) -> bytes`
+
+Statically validates `## Routes` entries via `cli/http/wire`.
+
+- Given `len(req_tlv) <= 1048576`
+- Returns `len(result) >= 4`
+
+### `http_parse_bearer_challenge(header: bytes) -> bytes`
+
+Parses `WWW-Authenticate: Bearer ...` via `cli/http/client`.
+
+- Given `len(header) <= 8192`
+- Returns `len(result) >= 1`
+
+### `http_resolve_redirect(base: bytes, loc: bytes) -> bytes`
+
+Resolves an HTTP redirect URL and origin parity via `cli/http/client`.
+
+- Given `len(base) <= 4096 and len(loc) <= 4096`
+- Returns `len(result) >= 5`
+
+### `http_parse_response(raw: bytes, is_head: bool) -> bytes`
+
+Parses an HTTP/1.1 client response (including chunked bodies) via `cli/http/client`.
+
+- Given `len(raw) <= 67108864`
+- Returns `len(result) >= 1`
+
+### `http_parse_curl_headers(hdr_text: bytes) -> bytes`
+
+Parses the final `HTTP/...` header block from `curl --dump-header` output via `cli/http/client`.
+
+- Given `len(hdr_text) <= 262144`
 - Returns `len(result) >= 1`

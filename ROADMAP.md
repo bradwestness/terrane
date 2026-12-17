@@ -3,10 +3,10 @@
 Forward-looking priorities for **Terrane** on the path to **zero-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Stage-0 Rust Burn-Down (26.4k -> ~4k LOC, Pure `.trn` Self-Hosting):** Stop expanding `crates/terrane/` (enforced by the ratcheting `scripts/rust-loc-budget.txt` gate) and migrate all remaining non-kernel Rust into verified `.trn` Plates:
+1. **Stage-0 Rust Burn-Down (25.9k -> ~4k LOC, Pure `.trn` Self-Hosting):** Stop expanding `crates/terrane/` (enforced by the ratcheting `scripts/rust-loc-budget.txt` gate) and migrate all remaining non-kernel Rust into verified `.trn` Plates:
    - **Scenario, Mermaid, Property, Binding, Contract Verification & Test Runner -> `plates/cli/spec/`** (retires ~6.5k remaining lines across `spec/` and `wasm/self_host_*.rs`).
-   - **End-to-End CLI & MCP Pipeline inside `plates/cli/`** (retires ~8.5k–9.5k lines across `cli/`, `ir/`, and `wasm/self_host_*.rs`, leaving only the minimal Wasmtime + capability syscall kernel).
-   - **Remaining OCI Registry Client Protocol -> `plates/cli/oci/`** (retires remaining `spec/oci.rs` & `oci_http.rs` protocol orchestration).
+   - **End-to-End CLI & MCP Pipeline inside `plates/cli/`** (retires ~8k–9k lines across `cli/`, `ir/`, and `wasm/self_host_*.rs`, leaving only the minimal Wasmtime + capability syscall kernel).
+   - **Remaining OCI Registry Client Protocol -> `plates/cli/oci/`** (retires remaining `spec/oci.rs` & `oci_http.rs` manifest/upload protocol orchestration).
 2. **Zero-Rust Native Self-Hosting (`plates/compiler/native_emit.trn` + `std/sys`):** Emit standalone native x86-64/ARM64 ELF/Mach-O binaries directly from verified `.trn` with minimal inline OS syscall wrappers (`std/sys`), compiling `plates/cli/` into a native `terrane` executable and retiring `Cargo.toml` / `crates/` completely (0 lines of Rust).
 
 ## Next

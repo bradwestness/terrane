@@ -7,8 +7,9 @@ BLAKE3 graph & summary formatters), `cli/doc` (Rustdoc-style HTML/CSS API docume
 generator), `cli/plate` (Plate resolver, policy ceiling enforcer & BLAKE3 Merkle engine),
 `cli/bootstrap` (3-stage fixed-point compiler bootstrapper), `cli/verify` (verification, proof &
 build orchestrator), `cli/init` (project scaffolder & `std/` catalog), `cli/oci` (USTAR tar &
-OCI reference codecs), `cli/component` (WebAssembly Component Model emitter & composer), and
-`cli/spec` (VerifiedMark `.trn.v.md` specification hydrator).
+OCI reference codecs), `cli/component` (WebAssembly Component Model emitter & composer), `cli/spec` (VerifiedMark
+`.trn.v.md` specification hydrator & IR metadata decoder), and `cli/http` (HTTP/1.1 wire,
+route validator & OCI client codecs).
 
 ## Permissions
 - Only: `console, fs, smt, wasm`
@@ -25,6 +26,7 @@ OCI reference codecs), `cli/component` (WebAssembly Component Model emitter & co
 - `cli/oci`
 - `cli/component`
 - `cli/spec`
+- `cli/http`
 
 ## Entrypoint
 - `main`

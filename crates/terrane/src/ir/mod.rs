@@ -13,9 +13,7 @@ pub use ast::{
 };
 pub use graph::{GraphNode, GraphSnapshot, GraphStore, NodeHash, PatchSummary};
 pub use module_meta::{
-    ParseError, format_expr, format_function, format_module, parse_function_from_sexprs,
-    parse_module_from_sexprs,
+    ParseError, decode_function_meta_tlv, decode_module_meta_tlv, format_expr, format_function,
+    format_module,
 };
-pub use sexpr::{
-    SExpr, SExprError, format_sexpr, format_string_atom, parse_int_atom, unescape_string_atom,
-};
+pub use sexpr::{SExpr, SExprError, format_sexpr};
