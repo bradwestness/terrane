@@ -1,6 +1,8 @@
 //! OCI reference parser (`OciRef`), media-type constants, local OCI cache path helpers,
 //! and OCI Distribution Spec v1.1 manifest / config JSON schemas.
 
+use crate::wasm::tlv::TlvReader;
+use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -28,64 +30,35 @@ pub struct OciRef {
 }
 
 impl OciRef {
-    /// Parses and validates an OCI Plate reference string.
+    /// Parses and validates an OCI Plate reference string via self-hosted `cli/oci/ref_codec`.
     pub fn parse(raw: &str) -> Result<Self, String> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7F) {
-            return Err(format!("invalid OCI reference '{raw}'"));
-        }
-        let (explicit_scheme, rest) = if let Some(s) = trimmed.strip_prefix("https://") {
-            (Some("https"), s)
-        } else if let Some(s) = trimmed.strip_prefix("http://") {
-            (Some("http"), s)
-        } else if let Some(s) = trimmed.strip_prefix("oci://") {
-            (None, s)
-        } else {
-            (None, trimmed)
+        let cfg = RunConfig {
+            fuel_limit: 5_000_000,
+            ..RunConfig::default()
         };
-        let Some((registry, repo_and_ref)) = rest.split_once('/') else {
-            return Err(format!(
-                "invalid OCI reference '{raw}': expected <registry>/<repo>[:<tag>]"
-            ));
-        };
-        if registry.is_empty()
-            || registry.contains('@')
-            || registry.contains('\\')
-            || repo_and_ref.is_empty()
-        {
-            return Err(format!("invalid OCI registry/repository in '{raw}'"));
-        }
-        let (repository, reference) = if let Some((repo, digest)) = repo_and_ref.split_once('@') {
-            if !digest.starts_with("sha256:") || digest.len() != 71 {
-                return Err(format!("invalid OCI digest '{digest}' in '{raw}'"));
+        let run = run_wasm_with_bytes(
+            BOOTSTRAP_CLI_WASM,
+            "oci_parse_ref",
+            raw.as_bytes(),
+            &[],
+            OutputKind::Bytes,
+            &cfg,
+        )
+        .map_err(|e| format!("self-hosted oci_parse_ref failed: {e}"))?;
+        let out = run.output_bytes.unwrap_or_default();
+        match out.first().copied() {
+            Some(0) => {
+                let mut r = TlvReader::new(&out[1..], "oci_parse_ref");
+                Ok(Self {
+                    scheme: r.read_str().map_err(|e| e.to_string())?,
+                    registry: r.read_str().map_err(|e| e.to_string())?,
+                    repository: r.read_str().map_err(|e| e.to_string())?,
+                    reference: r.read_str().map_err(|e| e.to_string())?,
+                })
             }
-            (repo, digest)
-        } else if let Some((repo, tag)) = repo_and_ref.rsplit_once(':') {
-            if tag.is_empty() || tag.contains('/') {
-                return Err(format!("invalid OCI tag '{tag}' in '{raw}'"));
-            }
-            (repo, tag)
-        } else {
-            (repo_and_ref, "latest")
-        };
-
-        if repository.is_empty()
-            || repository.starts_with('/')
-            || repository.ends_with('/')
-            || repository.contains("..")
-        {
-            return Err(format!("invalid OCI repository '{repository}'"));
+            Some(_) => Err(String::from_utf8_lossy(&out[1..]).into_owned()),
+            None => Err("cli.wasm::oci_parse_ref returned empty response".to_owned()),
         }
-        let is_loopback = registry.starts_with("127.0.0.1")
-            || registry.starts_with("localhost")
-            || registry.starts_with("[::1]");
-        let scheme = explicit_scheme.unwrap_or(if is_loopback { "http" } else { "https" });
-        Ok(Self {
-            scheme: scheme.to_owned(),
-            registry: registry.to_owned(),
-            repository: repository.to_owned(),
-            reference: reference.to_owned(),
-        })
     }
 
     pub(crate) fn base_url(&self) -> String {

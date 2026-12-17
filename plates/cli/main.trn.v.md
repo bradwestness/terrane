@@ -13,6 +13,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `cli/bootstrap` (allow: `alloc, fs, wasm`)
 - `cli/verify` (allow: `alloc, fs, smt, wasm`)
 - `cli/init` (allow: `alloc, fs`)
+- `cli/oci` (allow: `alloc, fs`)
 
 ## Limits
 - Overflow: checked
@@ -189,4 +190,49 @@ Scaffolds an idiomatic Terrane project (`0` = app, `1` = lib, `2` = workspace) i
 Lists verified `std/` modules, exported function signatures, and effective permissions from the mounted `std/` directory via `cli/init/catalog`.
 
 - Given `len(filter) <= 256`
+- Returns `len(result) >= 1`
+
+### `sha256_digest(data: bytes) -> bytes`
+
+Computes the 32-byte FIPS 180-4 SHA-256 digest of `data` via `std/alloc/sha256`.
+
+- Returns `len(result) == 32`
+
+### `sha256_hex(data: bytes) -> bytes`
+
+Computes the 64-byte lowercase hexadecimal SHA-256 digest of `data` via `std/alloc/sha256`.
+
+- Returns `len(result) == 64`
+
+### `oci_validate_rel_path(rel: bytes) -> bool`
+
+Validates a POSIX relative path inside an OCI Plate archive via `cli/oci/tar`.
+
+- Given `len(rel) <= 4096`
+
+### `oci_encode_ustar(files_tlv: bytes) -> bytes`
+
+Encodes sorted `(path, data)` TLV entries as a deterministic POSIX USTAR archive via `cli/oci/tar`.
+
+- Given `len(files_tlv) <= 33554432`
+- Returns `len(result) >= 1`
+
+### `oci_pack_plate_tar() -> bytes`
+
+Packs canonical Plate files from the mounted filesystem root into a POSIX USTAR archive via `cli/oci/tar`.
+
+- Returns `len(result) >= 1`
+
+### `oci_unpack_plate_tar(tar_bytes: bytes) -> bytes`
+
+Validates and extracts a POSIX USTAR archive into the mounted filesystem root via `cli/oci/tar`.
+
+- Given `len(tar_bytes) <= 40000000`
+- Returns `len(result) >= 1`
+
+### `oci_parse_ref(raw: bytes) -> bytes`
+
+Parses and validates an OCI Plate reference string via `cli/oci/ref_codec`.
+
+- Given `len(raw) <= 4096`
 - Returns `len(result) >= 1`
