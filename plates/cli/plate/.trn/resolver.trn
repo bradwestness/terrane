@@ -305,7 +305,7 @@
 
   ; Scans a parsed module AST: computes canonical formatted IR bytes, total `fn_count`, and
   ; union of all declared `(eff ...)` bitmasks (storing `[fn_count, union_eff_mask]` in `info[0..2]`).
-  (fn analyze_and_format_module
+  (fn analyze_and_format_module_core
     (params (ref src bytes) (ref ast buf) (mut info buf))
     (eff alloc)
     (req (ge (len info) 2))
@@ -389,6 +389,52 @@
       (do (call emit_items_of_kind src ast node_count first_item "fn" sb))
       (do (call std/alloc/str_buf::str_buf_push_u8 sb 41))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
+
+  (fn analyze_and_format_module
+    (params (ref src bytes) (ref ast buf) (mut info buf))
+    (eff alloc)
+    (req (ge (len info) 2))
+    (ret bytes)
+    (body
+      (if (and (ge (len ast) 4) (eq (load ast 0) 0))
+        (then
+          (let nc (load ast 1))
+          (let root (load ast 2))
+          (if (and (ge nc 1) (le nc 10000000) (ge root 0) (lt root nc) (ge (len ast) (add 4 (mul nc 4))))
+            (then
+              (let mkw (load ast (add 6 (mul root 4))))
+              (if (and (ge mkw 0) (lt mkw nc))
+                (then
+                  (let mns (load ast (add 7 (mul mkw 4))))
+                  (if (and (ge mns 0) (lt mns nc))
+                    (then
+                      (let_mut cur (load ast (add 7 (mul mns 4))))
+                      (let_mut has_u 0)
+                      (let_mut g 0)
+                      (while
+                        (inv (and (ge g 0) (le g nc)))
+                        (decreases (sub nc g))
+                        (and (ge cur 0) (lt cur nc) (lt g nc))
+                        (let cb (add 4 (mul cur 4)))
+                        (if (eq (shr_u (load ast cb) 56) 1)
+                          (then
+                            (let hd (load ast (add cb 2)))
+                            (if (and (ge hd 0) (lt hd nc))
+                              (then
+                                (let hsp (load ast (add 5 (mul hd 4))))
+                                (if (call std/core/cursor::slices_eq src (shr_u hsp 32) (band hsp MASK32) "use" 0 3)
+                                  (then (set has_u 1) (break)))))))
+                        (set cur (load ast (add cb 3)))
+                        (set g (add g 1)))
+                      (if (ne has_u 0)
+                        (then
+                          (let exp (call compiler/plate_linker::expand_module_uses src ast))
+                          (if (or (eq (len exp) 0) (gt (len exp) 4194303))
+                            (then (ret (alloc_bytes 0))))
+                          (let etoks (call compiler/sexpr_lexer::tokenize exp))
+                          (let east (call compiler/sexpr_parser::parse_tokens etoks))
+                          (ret (call analyze_and_format_module_core exp east info))))))))))))
+      (ret (call analyze_and_format_module_core src ast info))))
 
   ; Resolves `<dir>/.trn/<stem>.trn` falling back to sibling `<dir>/<stem>.trn`.
   (fn resolve_companion_trn

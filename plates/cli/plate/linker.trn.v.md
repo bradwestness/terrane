@@ -2,10 +2,11 @@
 
 Capability-attenuated cross-plate dependency linker and call-graph tree-shaker. Resolves direct and
 transitive `## Dependencies` plates across one or more capability-confined filesystem search roots,
-verifies BLAKE3 Merkle hash pins on every edge, enforces visibility and monotonic per-call-edge
-capability attenuation (`allow: ...`), overlays imported `.trn.v.md` contracts and `## Invariants`,
-rewrites dependency IR namespaces, and merges only transitively reachable functions, structs, and
-enums into a linked `.trn` module.
+verifies BLAKE3 Merkle hash pins on every edge, expands `(use <module> as <alias>)` module aliases,
+imports referenced public `## Constants` (`ns::CONST` / `alias::CONST`), enforces visibility and
+monotonic per-call-edge capability attenuation (`allow: ...`), overlays imported `.trn.v.md`
+contracts and `## Invariants`, rewrites dependency IR namespaces, and merges only transitively
+reachable functions, structs, and enums into a linked `.trn` module.
 
 ## Dependencies
 - `std` (allow: `alloc, fs`)

@@ -52,7 +52,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
             "std/sim"
         ]
     );
-    assert_eq!(plate1.members.len(), 41);
+    assert_eq!(plate1.members.len(), 42);
     assert_eq!(plate1.merkle_hash, plate2.merkle_hash);
     assert_eq!(plate1.merkle_hash.len(), 64);
 
@@ -63,7 +63,7 @@ fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     )
     .expect("verify specs/std");
     assert!(report.passed, "std plate verification failed: {report:#?}");
-    assert_eq!(report.specs_checked, 41);
+    assert_eq!(report.specs_checked, 42);
     assert!(report.policies_loaded >= 13);
 }
 
@@ -1208,4 +1208,127 @@ fn self_hosted_plate_merkle_matches_rust_blake3_reference() {
             "Merkle root mismatch for plate '{plate_name}'"
         );
     }
+}
+
+#[test]
+fn use_aliases_std_ascii_and_cross_module_public_consts_end_to_end() {
+    let tmp = std::env::temp_dir().join(format!("terrane_use_aliases_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let plates_root = tmp.as_path();
+
+    // 1. Constant-only dependency plate `tags` (exports i64, bool, bytes constants in ## Constants, plus a private .trn const)
+    fs::create_dir_all(plates_root.join("tags/.trn")).expect("mkdir tags");
+    fs::write(
+        plates_root.join("tags/_plate.trn.v.md"),
+        "# tags\n\n## Permissions\n- Only: `pure`\n",
+    )
+    .expect("write tags plate");
+    fs::write(
+        plates_root.join("tags/codes.trn.v.md"),
+        "# tags/codes\n\n## Constants\n- `MAGIC = 42`\n- `ENABLED = true`\n- `PREFIX = \"ok:\"`\n\n## Behavior\n\n### `noop() -> int`\n",
+    )
+    .expect("write tags spec");
+    fs::write(
+        plates_root.join("tags/.trn/codes.trn"),
+        "(module tags/codes\n  (const MAGIC i64 42)\n  (const SECRET i64 99)\n  (fn noop (params) (eff) (ret i64) (body (ret MAGIC))))\n",
+    )
+    .expect("write tags trn");
+
+    // 2. Consumer using `(use ...)` aliases for `std/core/ascii`, `std/alloc/str_buf`, and `tags/codes` (no fn call to tags/codes!)
+    let consumer_spec = parse_spec(
+        "# alias_demo\n\
+         ## Permissions\n\
+         - Only: `alloc`\n\
+         ## Dependencies\n\
+         - `std` (allow: `alloc`)\n\
+         - `tags` (allow: `pure`)\n\
+         ## Behavior\n\
+         ### `classify_hex(b: int) -> bytes`\n\
+         - Returns `len(result) >= 2`\n\
+         | b | returns |\n\
+         | --- | --- |\n\
+         | 65 | \"ok:asc::hex\" |\n\
+         | 90 | \"no\" |\n\
+         ### `magic_plus(x: int) -> int`\n\
+         - Given `0 <= x <= 100`\n\
+         - Returns `result == x + 42`\n\
+         | x | returns |\n\
+         | --- | --- |\n\
+         | 8 | 50 |\n",
+    )
+    .expect("parse consumer spec");
+
+    let consumer_mod = parse_module(
+        "(module alias_demo
+           (use std/core/ascii as asc)
+           (use std/alloc/str_buf as sb)
+           (use tags/codes as t)
+           (fn push_label
+             (params (mut out sb::StrBuf))
+             (eff alloc)
+             (ret unit)
+             (body
+               (do (call sb::str_buf_push_bytes out t::PREFIX))
+               (do (call sb::str_buf_push_bytes out \"asc::hex\"))
+               (ret unit)))
+           (fn classify_hex
+             (params (val b i64))
+             (eff alloc)
+             (ret bytes)
+             (body
+               (if (and t::ENABLED (call asc::is_hex b))
+                 (then
+                   (let out (call sb::str_buf_new 32))
+                   (do (call push_label out))
+                   (let res (call sb::str_buf_finish out))
+                   (if (lt (len res) 2) (then (ret \"ok\")))
+                   (ret res)))
+               (ret \"no\")))
+           (fn magic_plus
+             (params (val x i64))
+             (eff)
+             (ret i64)
+             (body (ret (add x t::MAGIC)))))",
+    )
+    .expect("parse consumer mod");
+
+    let mut cfg = repo_verify_cfg();
+    cfg.plate_search_roots.push(plates_root.to_path_buf());
+    let rep = verify_module_against_spec(&consumer_spec, &consumer_mod, &cfg);
+    assert!(rep.passed, "alias_demo verify failed: {rep:#?}");
+    assert!(rep.scenarios_passed >= 3);
+
+    // Private `.trn` constant NOT in `## Constants` (`t::SECRET`) MUST be rejected!
+    let private_const_spec = parse_spec(
+        "# bad_priv_const\n## Permissions\n- Only: `pure`\n## Dependencies\n- `tags` (allow: `pure`)\n## Behavior\n### `leak() -> int`\n",
+    )
+    .expect("parse priv spec");
+    let private_const_mod = parse_module(
+        "(module bad_priv_const\n  (use tags/codes as t)\n  (fn leak (params) (eff) (ret i64) (body (ret t::SECRET))))",
+    )
+    .expect("parse priv mod");
+    let priv_rep = verify_module_against_spec(&private_const_spec, &private_const_mod, &cfg);
+    assert!(
+        !priv_rep.passed,
+        "private .trn constant not in ## Constants must be rejected"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn duplicate_and_malformed_use_aliases_are_rejected() {
+    assert!(
+        parse_module(
+            "(module dup_use\n  (use std/core/ascii as a)\n  (use std/core/cursor as a)\n  (fn f (params) (eff) (ret i64) (body (ret 0))))"
+        )
+        .is_err(),
+        "duplicate (use ...) alias must fail"
+    );
+    assert!(
+        parse_module(
+            "(module bad_use\n  (use std/core/ascii)\n  (fn f (params) (eff) (ret i64) (body (ret 0))))"
+        )
+        .is_err(),
+        "malformed (use ...) without `as <alias>` must fail"
+    );
 }

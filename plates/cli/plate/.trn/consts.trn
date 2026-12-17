@@ -1,0 +1,193 @@
+; Tree-shaken cross-plate public `## Constants` emitter for `cli/plate/linker`.
+(module cli/plate/consts
+  (use std/core/cursor as cur)
+  (use std/core/ascii as asc)
+  (use std/alloc/str_buf as sb)
+
+  (const MAX_PLATES i64 64)
+  (const PLATE_STRIDE i64 8)
+  (const MAX_CAT_MEMS i64 256)
+  (const CAT_MEM_STRIDE i64 14)
+  (const MAX_MEM_DEPS i64 512)
+  (const MEM_DEP_STRIDE i64 6)
+
+  (fn copy_slice
+    (params (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes n))
+      (copy_bytes out 0 src s n)
+      (ret out)))
+
+  (fn find_plate_idx
+    (params (ref plate_meta buf) (val plate_cnt i64) (ref cat_text bytes) (ref name bytes))
+    (eff)
+    (req (and (ge plate_cnt 0) (le plate_cnt MAX_PLATES) (le (mul plate_cnt PLATE_STRIDE) (len plate_meta))))
+    (ens (and (ge result -1) (lt result plate_cnt)))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i plate_cnt)))
+        (decreases (sub plate_cnt i))
+        (lt i plate_cnt)
+        (let pb (mul i PLATE_STRIDE))
+        (if (call cur::slices_eq cat_text (load plate_meta pb) (load plate_meta (add pb 1)) name 0 (len name))
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn mark_plate_members
+    (params (ref plate_meta buf) (val plate_cnt i64) (val pidx i64) (val cat_mem_cnt i64) (mut allowed buf))
+    (eff)
+    (req (and (ge plate_cnt 0) (le plate_cnt MAX_PLATES) (le (mul plate_cnt PLATE_STRIDE) (len plate_meta))
+              (ge cat_mem_cnt 0) (le cat_mem_cnt MAX_CAT_MEMS) (ge (len allowed) MAX_CAT_MEMS)))
+    (ret unit)
+    (body
+      (if (or (lt pidx 0) (ge pidx plate_cnt)) (then (ret unit)))
+      (let pb (mul pidx PLATE_STRIDE))
+      (let ms (load plate_meta (add pb 6)))
+      (let mc (load plate_meta (add pb 7)))
+      (if (or (lt ms 0) (lt mc 0) (gt ms cat_mem_cnt) (gt mc (sub cat_mem_cnt ms))) (then (ret unit)))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k mc)))
+        (decreases (sub mc k))
+        (lt k mc)
+        (store allowed (add ms k) 1)
+        (set k (add k 1)))
+      (ret unit)))
+
+  (fn emit_dep_consts_for_member
+    (params (ref cat_text bytes) (val ns_s i64) (val ns_n i64) (val c_s i64) (val c_n i64)
+            (ref body_text bytes) (mut out_sb sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let clen (len cat_text))
+      (if (or (lt ns_s 0) (le ns_n 0) (gt ns_s clen) (gt ns_n (sub clen ns_s))) (then (ret unit)))
+      (if (or (lt c_s 0) (le c_n 0) (gt c_s clen) (gt c_n (sub clen c_s))) (then (ret unit)))
+      (let pfx_sb (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_bytes pfx_sb "Dep_"))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k ns_n) (ge (get pfx_sb count) 0) (le (get pfx_sb count) (len (get pfx_sb data)))))
+        (decreases (sub ns_n k))
+        (lt k ns_n)
+        (let ch (load_u8 cat_text (add ns_s k)))
+        (do (call sb::str_buf_push_u8 pfx_sb (select (call asc::is_alnum ch) ch 95)))
+        (set k (add k 1)))
+      (do (call sb::str_buf_push_bytes pfx_sb "__"))
+      (let pfx (call sb::str_buf_finish pfx_sb))
+
+      (let cend (add c_s c_n))
+      (let_mut pos c_s)
+      (while
+        (inv (and (ge pos c_s) (le pos cend)
+                  (ge (get out_sb count) 0) (le (get out_sb count) (len (get out_sb data)))))
+        (decreases (sub cend pos))
+        (lt pos cend)
+        (let z1 (call cur::index_of_byte cat_text pos cend 0))
+        (if (lt z1 0) (then (break)))
+        (let v_s (add z1 1))
+        (if (ge v_s cend) (then (break)))
+        (let z2 (call cur::index_of_byte cat_text v_s cend 0))
+        (if (lt z2 0) (then (break)))
+        (let nm_n (sub z1 pos))
+        (let val_n (sub z2 v_s))
+        (if (and (gt nm_n 0) (gt val_n 0))
+          (then
+            (let fn_sb (call sb::str_buf_new 64))
+            (do (call sb::str_buf_push_bytes fn_sb pfx))
+            (do (call sb::str_buf_push_slice fn_sb cat_text pos nm_n))
+            (let full_nm (call sb::str_buf_finish fn_sb))
+            (if (ge (call cur::index_of_slice body_text 0 full_nm) 0)
+              (then
+                (do (call sb::str_buf_push_bytes out_sb "\n  (const "))
+                (do (call sb::str_buf_push_bytes out_sb full_nm))
+                (if (eq (load_u8 cat_text v_s) 34)
+                  (then (do (call sb::str_buf_push_bytes out_sb " bytes ")))
+                  (elif (or (call cur::slices_eq cat_text v_s val_n "true" 0 4)
+                            (call cur::slices_eq cat_text v_s val_n "false" 0 5))
+                    (do (call sb::str_buf_push_bytes out_sb " bool ")))
+                  (else (do (call sb::str_buf_push_bytes out_sb " i64 "))))
+                (do (call sb::str_buf_push_slice out_sb cat_text v_s val_n))
+                (do (call sb::str_buf_push_u8 out_sb 41))))))
+        (set pos (add z2 1)))
+      (ret unit)))
+
+  (fn collect_referenced_dep_consts
+    (params
+      (ref body_text bytes)
+      (ref direct_plate_ids buf) (val direct_plate_cnt i64)
+      (ref plate_meta buf) (val plate_cnt i64)
+      (ref cat_mems buf) (val cat_mem_cnt i64)
+      (ref mem_deps buf) (val mem_dep_cnt i64) (ref cat_text bytes))
+    (eff alloc)
+    (req (and (ge direct_plate_cnt 0) (le direct_plate_cnt MAX_PLATES) (le direct_plate_cnt (len direct_plate_ids))
+              (ge plate_cnt 0) (le plate_cnt MAX_PLATES) (le (mul plate_cnt PLATE_STRIDE) (len plate_meta))
+              (ge cat_mem_cnt 0) (le cat_mem_cnt MAX_CAT_MEMS) (le (mul cat_mem_cnt CAT_MEM_STRIDE) (len cat_mems))
+              (ge mem_dep_cnt 0) (le mem_dep_cnt MAX_MEM_DEPS) (le (mul mem_dep_cnt MEM_DEP_STRIDE) (len mem_deps))))
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let allowed (alloc MAX_CAT_MEMS))
+      (let_mut z 0)
+      (while
+        (inv (and (ge z 0) (le z MAX_CAT_MEMS)))
+        (decreases (sub MAX_CAT_MEMS z))
+        (lt z MAX_CAT_MEMS)
+        (store allowed z 0)
+        (set z (add z 1)))
+
+      (let_mut di 0)
+      (while
+        (inv (and (ge di 0) (le di direct_plate_cnt)))
+        (decreases (sub direct_plate_cnt di))
+        (lt di direct_plate_cnt)
+        (do (call mark_plate_members plate_meta plate_cnt (load direct_plate_ids di) cat_mem_cnt allowed))
+        (set di (add di 1)))
+
+      (let_mut om 0)
+      (while
+        (inv (and (ge om 0) (le om cat_mem_cnt)))
+        (decreases (sub cat_mem_cnt om))
+        (lt om cat_mem_cnt)
+        (let ob (mul om CAT_MEM_STRIDE))
+        (if (ge (load cat_mems (add ob 7)) 0)
+          (then
+            (let ds (load cat_mems (add ob 10)))
+            (let dc (load cat_mems (add ob 11)))
+            (if (and (ge ds 0) (ge dc 0) (le ds mem_dep_cnt) (le dc (sub mem_dep_cnt ds)))
+              (then
+                (let_mut dk 0)
+                (while
+                  (inv (and (ge dk 0) (le dk dc)))
+                  (decreases (sub dc dk))
+                  (lt dk dc)
+                  (let db (mul (add ds dk) MEM_DEP_STRIDE))
+                  (let dp_nm (call copy_slice cat_text (load mem_deps (add db 1)) (load mem_deps (add db 2))))
+                  (let pidx (call find_plate_idx plate_meta plate_cnt cat_text dp_nm))
+                  (do (call mark_plate_members plate_meta plate_cnt pidx cat_mem_cnt allowed))
+                  (set dk (add dk 1)))))))
+        (set om (add om 1)))
+
+      (let out_sb (call sb::str_buf_new 256))
+      (let_mut mi 0)
+      (while
+        (inv (and (ge mi 0) (le mi cat_mem_cnt)
+                  (ge (get out_sb count) 0) (le (get out_sb count) (len (get out_sb data)))))
+        (decreases (sub cat_mem_cnt mi))
+        (lt mi cat_mem_cnt)
+        (if (ne (load allowed mi) 0)
+          (then
+            (let mb (mul mi CAT_MEM_STRIDE))
+            (let cn (load cat_mems (add mb 13)))
+            (if (gt cn 0)
+              (then
+                (do (call emit_dep_consts_for_member cat_text (load cat_mems (add mb 1)) (load cat_mems (add mb 2)) (load cat_mems (add mb 12)) cn body_text out_sb))))))
+        (set mi (add mi 1)))
+      (ret (call sb::str_buf_finish out_sb)))))
