@@ -21,11 +21,12 @@ and `cli/bootstrap` (self-hosted 3-stage fixed-point compiler bootstrapper), and
 - `cli/verify`
 - `cli/init`
 - `cli/oci`
+- `cli/component`
 
 ## Entrypoint
 - `main`
 
 ## Limits
-- Wasm size: <= 320 KB
+- Wasm size: <= 512 KB
 - Memory: <= 32 MB
 - Fuel: <= 50,000,000

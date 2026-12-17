@@ -350,4 +350,24 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/oci/ref_codec::parse_oci_ref raw)))))
+      (ret (call cli/oci/ref_codec::parse_oci_ref raw))))
+
+  ; Exported shared-nothing WebAssembly Component Model composer.
+  (fn component_compose
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 33554432))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/component/compose::compose_components req_tlv))))
+
+  ; Exported WebAssembly Component Model binary emitter.
+  (fn component_emit
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 67108864))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/component/emit::emit_component req_tlv)))))

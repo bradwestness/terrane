@@ -1,0 +1,166 @@
+; Self-hosted Canonical ABI layout helpers, WIT kebab-case naming, and Wasm binary framing.
+(module cli/component/abi
+  (fn is_upper
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body (ret (and (ge c 65) (le c 90)))))
+
+  (fn is_lower
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body (ret (and (ge c 97) (le c 122)))))
+
+  (fn is_digit
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body (ret (and (ge c 48) (le c 57)))))
+
+  (fn to_wit_kebab
+    (params (ref raw bytes))
+    (eff alloc)
+    (req (le (len raw) 1024))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len raw))
+      (let sb (call std/alloc/str_buf::str_buf_new (add n 8)))
+      (let_mut last_dash false)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (load_u8 raw i))
+        (if (call is_upper b)
+          (then
+            (if (gt i 0)
+              (then
+                (let prev (load_u8 raw (sub i 1)))
+                (if (and (or (call is_lower prev) (call is_digit prev)) (not last_dash))
+                  (then
+                    (let _d (call std/alloc/str_buf::str_buf_push_u8 sb 45))))))
+            (let _c (call std/alloc/str_buf::str_buf_push_u8 sb (add b 32)))
+            (set last_dash false))
+          (else
+            (if (or (call is_lower b) (call is_digit b))
+              (then
+                (let _c (call std/alloc/str_buf::str_buf_push_u8 sb b))
+                (set last_dash false))
+              (else
+                (if (and (gt (get sb count) 0) (not last_dash))
+                  (then
+                    (let _d (call std/alloc/str_buf::str_buf_push_u8 sb 45))
+                    (set last_dash true)))))))
+        (set i (add i 1)))
+      (let raw_out (call std/alloc/str_buf::str_buf_finish sb))
+      (let_mut end (len raw_out))
+      (while
+        (inv (and (ge end 0) (le end (len raw_out))))
+        (decreases end)
+        (and (gt end 0) (eq (load_u8 raw_out (sub end 1)) 45))
+        (set end (sub end 1)))
+      (if (eq end 0)
+        (then (ret "x")))
+      (if (gt end 4096)
+        (then (set end 4096)))
+      (if (call is_digit (load_u8 raw_out 0))
+        (then
+          (let out (alloc_bytes (add end 2)))
+          (store_u8 out 0 118)
+          (store_u8 out 1 45)
+          (copy_bytes out 2 raw_out 0 end)
+          (ret out)))
+      (let out (alloc_bytes end))
+      (copy_bytes out 0 raw_out 0 end)
+      (ret out)))
+
+  (fn align_to
+    (params (val offset i64) (val align i64))
+    (eff)
+    (req (and (ge offset 0) (le offset 100000000) (ge align 0) (le align 64)))
+    (ens (ge result offset))
+    (ret i64)
+    (body
+      (let_mut a align)
+      (if (le a 1) (then (ret offset)))
+      (let r (rem offset a))
+      (if (eq r 0) (then (ret offset)))
+      (ret (add offset (sub a r)))))
+
+  (fn discriminant_size
+    (params (val case_count i64))
+    (eff)
+    (req (and (ge case_count 0) (le case_count 1000000)))
+    (ens (or (eq result 1) (or (eq result 2) (eq result 4))))
+    (ret i64)
+    (body
+      (if (le case_count 256) (then (ret 1)))
+      (if (le case_count 65536) (then (ret 2)))
+      (ret 4)))
+
+  (fn push_s32_leb
+    (params (mut sb std/alloc/str_buf::StrBuf) (val value i64))
+    (eff alloc)
+    (req (and (ge value -2147483648) (le value 2147483647)))
+    (ret unit)
+    (body
+      (let enc (call std/alloc/leb128::encode_sleb value))
+      (let _b (call std/alloc/str_buf::str_buf_push_bytes sb enc))
+      (ret unit)))
+
+  (fn push_name
+    (params (mut sb std/alloc/str_buf::StrBuf) (ref name bytes))
+    (eff alloc)
+    (req (le (len name) 65536))
+    (ret unit)
+    (body
+      (let _l (call std/alloc/str_buf::str_buf_push_uleb128 sb (len name)))
+      (let _n (call std/alloc/str_buf::str_buf_push_bytes sb name))
+      (ret unit)))
+
+  (fn push_section
+    (params (mut sb std/alloc/str_buf::StrBuf) (val sec_id i64) (ref payload bytes))
+    (eff alloc)
+    (req (and (ge sec_id 0) (le sec_id 255) (le (len payload) 33554432)))
+    (ret unit)
+    (body
+      (let _i (call std/alloc/str_buf::str_buf_push_u8 sb sec_id))
+      (let _l (call std/alloc/str_buf::str_buf_push_uleb128 sb (len payload)))
+      (let _p (call std/alloc/str_buf::str_buf_push_bytes sb payload))
+      (ret unit)))
+
+  (fn read_uleb128
+    (params (ref src bytes) (val pos i64) (mut out_pair buf))
+    (eff)
+    (req (and (ge pos 0) (le pos (len src)) (ge (len out_pair) 2)))
+    (ret bool)
+    (body
+      (let n (len src))
+      (let_mut cur pos)
+      (let_mut acc 0)
+      (let_mut shift 0)
+      (let_mut step 0)
+      (while
+        (inv (and (ge step 0) (le step 5) (ge cur pos) (le cur n) (eq shift (mul step 7)) (ge acc 0) (le acc 4294967295)))
+        (decreases (sub 5 step))
+        (lt step 5)
+        (if (ge cur n) (then (ret false)))
+        (let b (load_u8 src cur))
+        (set cur (add cur 1))
+        (let low (band b 127))
+        (if (and (eq step 4) (gt low 15))
+          (then (ret false)))
+        (let part (shl low shift))
+        (set acc (bor acc part))
+        (if (eq (band b 128) 0)
+          (then
+            (store out_pair 0 acc)
+            (store out_pair 1 cur)
+            (ret true)))
+        (set shift (add shift 7))
+        (set step (add step 1)))
+      (ret false)))
+)
