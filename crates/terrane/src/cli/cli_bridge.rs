@@ -105,6 +105,7 @@ struct RawFields {
     profile: Option<LintProfile>,
     logo: Option<PathBuf>,
     deps: Vec<String>,
+    hash: Option<String>,
 }
 
 impl RawFields {
@@ -165,6 +166,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
             }
             30 => f.logo = Some(PathBuf::from(val)),
             32 => f.deps.push(val),
+            33 => f.hash = Some(val),
             other => bail!("unknown CLI TLV tag {other}"),
         }
     }
@@ -275,7 +277,7 @@ fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
             ),
         },
         15 => Command::Mcp,
-        16..=22 => build_ext_command(cmd_id, &mut pos, f, z3, json, verify, fs_read_only)?,
+        16..=24 => build_ext_command(cmd_id, &mut pos, f, z3, json, verify, fs_read_only)?,
         other => bail!("unknown command id {other}"),
     })
 }
@@ -341,6 +343,26 @@ fn build_ext_command(
                 json,
             },
         },
+        23 => Command::Plate {
+            action: PlateAction::Pull {
+                oci_ref: pos.next().context("missing <oci-ref>")?,
+                hash: f.hash,
+                out: f.out,
+                json,
+            },
+        },
+        24 => {
+            let component = f.has(31);
+            Command::Plate {
+                action: PlateAction::Push {
+                    plate: pos.next().context("missing <plate>")?,
+                    oci_ref: pos.next().context("missing <oci-ref>")?,
+                    plates_dir: f.plates_dir,
+                    component,
+                    json,
+                },
+            }
+        }
         _ => Command::OpenApi {
             target: pos.next().map(PathBuf::from),
             out: f.out,

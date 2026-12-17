@@ -82,3 +82,7 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"check\x00a.trn\x00--component" | "0.1.0" | 2 |
 | b"plate\x00compose\x00app.wasm\x00--dep\x00clock=fake.wasm\x00-o\x00out.wasm" | "0.1.0" | 0 |
 | b"plate\x00compose\x00app.wasm" | "0.1.0" | 2 |
+| b"plate\x00pull\x00ghcr.io/org/math:0.1.0\x00--hash\x00blake3:abcd" | "0.1.0" | 0 |
+| b"plate\x00pull" | "0.1.0" | 2 |
+| b"plate\x00push\x00greeter\x00ghcr.io/org/greeter:0.1.0\x00--component" | "0.1.0" | 0 |
+| b"plate\x00push\x00greeter" | "0.1.0" | 2 |

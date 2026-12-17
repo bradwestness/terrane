@@ -17,6 +17,11 @@ mod markdown_cases;
 mod markdown_helpers;
 mod markdown_values;
 mod mermaid_verify;
+pub mod oci;
+pub mod oci_http;
+pub mod oci_ref;
+pub mod oci_sha256;
+pub mod oci_tar;
 pub mod plate;
 mod plate_discover;
 pub mod plate_plan;
@@ -50,6 +55,11 @@ pub use http_server::{HttpPlateServer, ServePlateConfig};
 pub use http_wire::{HttpResponse, validate_routes};
 pub use linker::{LinkedProgram, resolve_and_link};
 pub use markdown::parse_markdown_spec;
+pub use oci::{
+    MEDIA_TYPE_OCI_MANIFEST, MEDIA_TYPE_PLATE_CONFIG, MEDIA_TYPE_PLATE_TAR,
+    MEDIA_TYPE_WASM_COMPONENT, OciPullResult, OciPushResult, OciRef, default_oci_cache_dir,
+    default_oci_plates_root, pull_plate_oci, push_plate_oci, resolve_oci_token,
+};
 pub use plate::{
     MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, PlateManifest,
     PlateMember, PlateSummary, ResolvedPlate, TRN_DIR_NAME, discover_plate, load_plate,
