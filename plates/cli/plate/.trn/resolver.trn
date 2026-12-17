@@ -9,12 +9,60 @@
   (const MAX_DEPTH i64 32)
   (const MEM_STRIDE i64 20)
   (const SPEC_HDR i64 16)
+  (const POL_HDR i64 22)
   (const REC_STRIDE i64 6)
   (const REC_EXPORT i64 1)
   (const REC_INCLUDE i64 6)
   (const REC_ENTRYPOINT i64 30)
   (const REC_INTERFACE_SEC i64 35)
+  (const REC_COMPLEXITY i64 40)
   (const MASK32 i64 0xFFFF_FFFF)
+
+  (fn copy_policy_hdr
+    (params (ref sbuf buf) (mut dst buf))
+    (eff)
+    (req (and (ge (len sbuf) SPEC_HDR) (ge (len dst) POL_HDR)))
+    (ret unit)
+    (body
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k SPEC_HDR)))
+        (decreases (sub SPEC_HDR k))
+        (lt k SPEC_HDR)
+        (store dst k (load sbuf k))
+        (set k (add k 1)))
+      (store dst 8 1)
+      (store dst 16 REC_COMPLEXITY)
+      (set k 0)
+      (while
+        (inv (and (ge k 0) (le k 5)))
+        (decreases (sub 5 k))
+        (lt k 5)
+        (store dst (add 17 k) -1)
+        (set k (add k 1)))
+      (let n (len sbuf))
+      (if (lt n POL_HDR) (then (ret unit)))
+      (let max_rc (div (sub n SPEC_HDR) REC_STRIDE))
+      (let rc0 (load sbuf 8))
+      (let rc1 (select (lt rc0 0) 0 rc0))
+      (let rc (select (gt rc1 max_rc) max_rc rc1))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rc)))
+        (decreases (sub rc ri))
+        (lt ri rc)
+        (let rb (add SPEC_HDR (mul ri REC_STRIDE)))
+        (if (gt (add rb REC_STRIDE) n) (then (break)))
+        (if (eq (load sbuf rb) REC_COMPLEXITY)
+          (then
+            (store dst 17 (load sbuf (add rb 1)))
+            (store dst 18 (load sbuf (add rb 2)))
+            (store dst 19 (load sbuf (add rb 3)))
+            (store dst 20 (load sbuf (add rb 4)))
+            (store dst 21 (load sbuf (add rb 5)))
+            (break)))
+        (set ri (add ri 1)))
+      (ret unit)))
 
   (fn spec_has_interface
     (params (ref sbuf buf))
@@ -475,33 +523,27 @@
       (if (call std/fs/file::exists sib) (then (ret sib)))
       (ret primary)))
 
-  ; Composes ancestor `_plate.trn.v.md` ceilings from root downwards onto `eff_hdr[0..16]`.
+  ; Composes ancestor `_plate.trn.v.md` ceilings from root downwards onto `eff_hdr[0..22]`.
   ; Returns empty bytes on success or `[1, err...]` on policy violation / parse error.
   (fn apply_ancestors_for_spec
     (params (ref root_prefix bytes) (ref spec_path bytes) (ref ns bytes) (mut eff_hdr buf))
     (eff alloc fs)
-    (req (ge (len eff_hdr) 16))
+    (req (ge (len eff_hdr) POL_HDR))
     (ret bytes)
     (body
       (let n (len spec_path))
       (let dir_e (call parent_dir_end spec_path 0 n))
       ; Build list of ancestor `_plate.trn.v.md` paths outermost -> innermost
       ; First check root `_plate.trn.v.md` when unprefixed (`root_prefix` non-empty is checked as segment 0)
-      (let composed (alloc 16))
+      (let composed (alloc POL_HDR))
       (let_mut has_comp 0)
       (if (and (eq (len root_prefix) 0) (call std/fs/file::exists "_plate.trn.v.md"))
         (then
           (let praw (call strip_bom (call std/fs/file::read_bytes "_plate.trn.v.md")))
           (let pbuf (call compiler/spec_parser::parse_spec_md praw))
-          (if (ne (load pbuf 0) 0)
+          (if (or (lt (len pbuf) SPEC_HDR) (ne (load pbuf 0) 0))
             (then (ret (call err_bytes "failed to parse '_plate.trn.v.md'"))))
-          (let_mut k 0)
-          (while
-            (inv (and (ge k 0) (le k 16)))
-            (decreases (sub 16 k))
-            (lt k 16)
-            (store composed k (load pbuf k))
-            (set k (add k 1)))
+          (do (call copy_policy_hdr pbuf composed))
           (set has_comp 1)))
 
       ; Walk directory prefixes inside `spec_path[0..dir_e]`
@@ -529,17 +571,11 @@
               (then
                 (let praw (call strip_bom (call std/fs/file::read_bytes ppath)))
                 (let pbuf (call compiler/spec_parser::parse_spec_md praw))
-                (if (ne (load pbuf 0) 0)
+                (if (or (lt (len pbuf) SPEC_HDR) (ne (load pbuf 0) 0))
                   (then (ret (call err_prefix_mid_suffix "failed to parse '" ppath "'"))))
                 (if (eq has_comp 0)
                   (then
-                    (let_mut k 0)
-                    (while
-                      (inv (and (ge k 0) (le k 16)))
-                      (decreases (sub 16 k))
-                      (lt k 16)
-                      (store composed k (load pbuf k))
-                      (set k (add k 1)))
+                    (do (call copy_policy_hdr pbuf composed))
                     (set has_comp 1))
                   (else
                     (let cres (call compiler/plate_linker::apply_policy_ceiling composed pbuf))
@@ -548,7 +584,14 @@
                     (store composed 4 (load cres 2))
                     (store composed 5 (load cres 3))
                     (store composed 6 (load cres 4))
-                    (store composed 7 (load cres 5))))))
+                    (store composed 7 (load cres 5))
+                    (if (ge (len cres) 13)
+                      (then
+                        (store composed 17 (load cres 8))
+                        (store composed 18 (load cres 9))
+                        (store composed 19 (load cres 10))
+                        (store composed 20 (load cres 11))
+                        (store composed 21 (load cres 12))))))))
             (set scan seg_e))))
 
       (if (eq has_comp 1)
@@ -559,7 +602,14 @@
           (store eff_hdr 4 (load fres 2))
           (store eff_hdr 5 (load fres 3))
           (store eff_hdr 6 (load fres 4))
-          (store eff_hdr 7 (load fres 5))))
+          (store eff_hdr 7 (load fres 5))
+          (if (ge (len fres) 13)
+            (then
+              (store eff_hdr 17 (load fres 8))
+              (store eff_hdr 18 (load fres 9))
+              (store eff_hdr 19 (load fres 10))
+              (store eff_hdr 20 (load fres 11))
+              (store eff_hdr 21 (load fres 12))))))
       (ret (alloc_bytes 0))))
 
   ; Checks if `mem_meta[start..count]` all satisfy `cap_flags`, returning error bytes on violation.
@@ -623,14 +673,8 @@
       (let ns (call copy_slice spec_clean ns_s ns_n))
 
       ; Compose ancestor `_plate.trn.v.md` policy ceilings
-      (let eff_hdr (alloc 16))
-      (let_mut k 0)
-      (while
-        (inv (and (ge k 0) (le k 16)))
-        (decreases (sub 16 k))
-        (lt k 16)
-        (store eff_hdr k (load sbuf k))
-        (set k (add k 1)))
+      (let eff_hdr (alloc POL_HDR))
+      (do (call copy_policy_hdr sbuf eff_hdr))
       (let aerr (call apply_ancestors_for_spec root_prefix spec_path ns eff_hdr))
       (if (gt (len aerr) 0) (then (ret aerr)))
 

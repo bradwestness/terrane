@@ -39,20 +39,22 @@ Computes the bitmask of forbidden effects used by a module (`0` if all used effe
 
 ### `apply_policy_ceiling(policy_hdr: buf, child_hdr: buf) -> buf`
 
-Monotonically intersects a parent `_plate.trn.v.md` capability/budget ceiling onto a child spec header, reporting any violations.
+Monotonically intersects a parent `_plate.trn.v.md` capability, resource budget, SMT overflow mode, and structural complexity (`REC_COMPLEXITY = 40`, defaults `8 / 30 / 3 / 150 / 600`) ceiling onto a child spec header (`len >= 16`, optionally carrying records at `[16..]`), returning a 13-word result `[v_mask, v_cnt, eff_flags, eff_wasm, eff_arena, eff_fuel, bad_caps, bad_budgets, eff_params, eff_branches, eff_loop_depth, eff_fn_lines, eff_file_lines]`.
 
 - Given `len(policy_hdr) >= 16`
 - Given `len(child_hdr) >= 16`
-- Returns `len(result) == 8`
+- Returns `len(result) == 13`
 
 | policy_hdr | child_hdr | returns |
 | --- | --- | --- |
-| [0, 0, 0, 0, CAP_ALLOC_ONLY, 4096, 65536, 10000, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, CAP_NONE_ONLY, 2048, 0, 5000, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, CAP_NONE_ONLY, 2048, 0, 5000, 0, 0] |
-| [0, 0, 0, 0, CAP_ALLOC_ONLY, 2048, 65536, 5000, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, CAP_ALLOC_RNG_ONLY, 8192, 131072, 20000, 0, 0, 0, 0, 0, 0, 0, 0] | [29, 4, CAP_ALLOC_ONLY, 2048, 65536, 5000, 8, 7] |
-| [0, 0, 0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0] |
-| [0, 0, 0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, SMT_INT_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [32, 1, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 8] |
-| [0, 0, 0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, SMT_BV64_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [32, 1, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 8] |
-| [0, 0, 0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, SMT_BV64_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, SMT_BV64_EXPLICIT, -1, -1, -1, 0, 0] |
+| [0, 0, 0, 0, CAP_ALLOC_ONLY, 4096, 65536, 10000, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, CAP_NONE_ONLY, 2048, 0, 5000, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, CAP_NONE_ONLY, 2048, 0, 5000, 0, 0, -1, -1, -1, -1, -1] |
+| [0, 0, 0, 0, CAP_ALLOC_ONLY, 2048, 65536, 5000, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, CAP_ALLOC_RNG_ONLY, 8192, 131072, 20000, 0, 0, 0, 0, 0, 0, 0, 0] | [29, 4, CAP_ALLOC_ONLY, 2048, 65536, 5000, 8, 7, -1, -1, -1, -1, -1] |
+| [0, 0, 0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0, -1, -1, -1, -1, -1] |
+| [0, 0, 0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, SMT_INT_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [32, 1, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 8, -1, -1, -1, -1, -1] |
+| [0, 0, 0, 0, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, SMT_BV64_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [32, 1, SMT_CHECKED_EXPLICIT, -1, -1, -1, 0, 8, -1, -1, -1, -1, -1] |
+| [0, 0, 0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, SMT_BV64_EXPLICIT, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, SMT_BV64_EXPLICIT, -1, -1, -1, 0, 0, -1, -1, -1, -1, -1] |
+| [0, 0, 0, 0, 0, -1, -1, -1, 1, 0, 0, 0, 0, 0, 0, 0, 40, 12, 40, 3, 200, 800] | [0, 0, 0, 0, 0, -1, -1, -1, 1, 0, 0, 0, 0, 0, 0, 0, 40, 6, -1, 2, -1, 500] | [0, 0, 0, -1, -1, -1, 0, 0, 6, 40, 2, 200, 500] |
+| [0, 0, 0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [0, 0, 0, 0, 0, -1, -1, -1, 1, 0, 0, 0, 0, 0, 0, 0, 40, 12, 50, 4, 200, 900] | [64, 5, 0, -1, -1, -1, 0, 496, 8, 30, 3, 150, 600] |
 
 ### `detect_plate_cycle(node_count: int, edges: buf) -> int`
 
