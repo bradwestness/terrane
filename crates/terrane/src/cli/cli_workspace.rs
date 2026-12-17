@@ -4,49 +4,46 @@
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use terrane::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes, run_wasm_with_bytes_slices,
-    run_wasm_with_raw_args,
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_bytes, run_wasm_args,
 };
 
-fn ws_cfg() -> RunConfig {
-    RunConfig {
-        fuel_limit: 5_000_000,
-        ..RunConfig::default()
-    }
+const WS_FUEL: u64 = 5_000_000;
+
+fn call_ws_utf8(name: &str, args: &[WasmArg<'_>]) -> Result<String> {
+    let raw = call_cli_bytes(name, args, WS_FUEL)?;
+    String::from_utf8(raw).with_context(|| format!("cli.wasm::{name} emitted non-UTF-8"))
+}
+
+fn s_usize(v: usize) -> WasmArg<'static> {
+    WasmArg::Scalar(i64::try_from(v).unwrap_or(0))
 }
 
 /// Maps `<dir>/<name>.trn.v.md` -> `<dir>/.trn/<name>.trn` via `cli.wasm::resolve_spec_module_path`.
 pub(crate) fn resolve_spec_module_path_wasm(spec: &Path) -> PathBuf {
     let raw = spec.to_string_lossy();
-    if let Ok(res) = run_wasm_with_bytes(
-        BOOTSTRAP_CLI_WASM,
+    call_ws_utf8(
         "resolve_spec_module_path",
-        raw.as_bytes(),
-        &[],
-        OutputKind::Bytes,
-        &ws_cfg(),
-    ) && let Some(bytes) = res.output_bytes
-        && let Ok(mapped) = String::from_utf8(bytes)
-    {
-        return PathBuf::from(mapped);
-    }
-    spec.to_path_buf()
+        &[WasmArg::Bytes(raw.as_bytes())],
+    )
+    .map_or_else(|_| spec.to_path_buf(), PathBuf::from)
 }
 
 /// Parses comma-separated `i64` arguments via `cli.wasm::parse_i64_csv`.
 pub(crate) fn parse_i64_csv_wasm(raw: &str) -> Result<Vec<i64>> {
-    let res = run_wasm_with_bytes(
+    let cfg = RunConfig {
+        fuel_limit: WS_FUEL,
+        ..RunConfig::default()
+    };
+    let words = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "parse_i64_csv",
-        raw.as_bytes(),
-        &[],
+        &[WasmArg::Bytes(raw.as_bytes())],
         OutputKind::I64Buf,
-        &ws_cfg(),
+        &cfg,
     )
-    .context("cli.wasm::parse_i64_csv failed")?;
-    let words = res
-        .output_i64s
-        .ok_or_else(|| anyhow::anyhow!("cli.wasm::parse_i64_csv returned no buffer"))?;
+    .context("cli.wasm::parse_i64_csv failed")?
+    .output_i64s
+    .ok_or_else(|| anyhow::anyhow!("cli.wasm::parse_i64_csv returned no buffer"))?;
     let status = *words.first().unwrap_or(&1);
     if status != 0 {
         let s = usize::try_from(*words.get(1).unwrap_or(&0)).unwrap_or(0);
@@ -71,21 +68,17 @@ pub(crate) fn format_check_summary_wasm(
     fuel: u64,
     arena: u32,
 ) -> Result<String> {
-    let res = run_wasm_with_raw_args(
-        BOOTSTRAP_CLI_WASM,
+    call_ws_utf8(
         "format_check_summary",
-        &[i64::try_from(fn_count).unwrap_or(0)],
-        &[effects.as_bytes()],
         &[
-            i64::try_from(contract_count).unwrap_or(0),
-            i64::try_from(checker_bytes).unwrap_or(0),
-            i64::try_from(fuel).unwrap_or(0),
-            i64::from(arena),
+            s_usize(fn_count),
+            WasmArg::Bytes(effects.as_bytes()),
+            s_usize(contract_count),
+            s_usize(checker_bytes),
+            WasmArg::Scalar(i64::try_from(fuel).unwrap_or(0)),
+            WasmArg::Scalar(i64::from(arena)),
         ],
-        OutputKind::Bytes,
-        &ws_cfg(),
-    )?;
-    decode_utf8(res.output_bytes, "format_check_summary")
+    )
 }
 
 /// Formats `terrane prove` summary via `cli.wasm::format_prove_summary`.
@@ -97,21 +90,17 @@ pub(crate) fn format_prove_summary_wasm(
     fuel: u64,
     arena: u32,
 ) -> Result<String> {
-    let res = run_wasm_with_bytes_slices(
-        BOOTSTRAP_CLI_WASM,
+    call_ws_utf8(
         "format_prove_summary",
-        &[module.as_bytes()],
         &[
-            i64::try_from(proved).unwrap_or(0),
-            i64::try_from(total).unwrap_or(0),
-            i64::try_from(vcgen_bytes).unwrap_or(0),
-            i64::try_from(fuel).unwrap_or(0),
-            i64::from(arena),
+            WasmArg::Bytes(module.as_bytes()),
+            s_usize(proved),
+            s_usize(total),
+            s_usize(vcgen_bytes),
+            WasmArg::Scalar(i64::try_from(fuel).unwrap_or(0)),
+            WasmArg::Scalar(i64::from(arena)),
         ],
-        OutputKind::Bytes,
-        &ws_cfg(),
-    )?;
-    decode_utf8(res.output_bytes, "format_prove_summary")
+    )
 }
 
 /// Formats `terrane verify` summary via `cli.wasm::format_verify_summary`.
@@ -127,23 +116,20 @@ pub(crate) fn format_verify_summary_wasm(
     peak_fuel: u64,
     peak_arena: u32,
 ) -> Result<String> {
-    let res = run_wasm_with_raw_args(
-        BOOTSTRAP_CLI_WASM,
+    call_ws_utf8(
         "format_verify_summary",
-        &[i64::from(passed)],
-        &[module.as_bytes(), spec.as_bytes()],
         &[
-            i64::try_from(proved).unwrap_or(0),
-            i64::try_from(total).unwrap_or(0),
-            i64::try_from(scenarios).unwrap_or(0),
-            i64::try_from(wasm_bytes).unwrap_or(0),
-            i64::try_from(peak_fuel).unwrap_or(0),
-            i64::from(peak_arena),
+            WasmArg::Scalar(i64::from(passed)),
+            WasmArg::Bytes(module.as_bytes()),
+            WasmArg::Bytes(spec.as_bytes()),
+            s_usize(proved),
+            s_usize(total),
+            s_usize(scenarios),
+            s_usize(wasm_bytes),
+            WasmArg::Scalar(i64::try_from(peak_fuel).unwrap_or(0)),
+            WasmArg::Scalar(i64::from(peak_arena)),
         ],
-        OutputKind::Bytes,
-        &ws_cfg(),
-    )?;
-    decode_utf8(res.output_bytes, "format_verify_summary")
+    )
 }
 
 /// Formats `terrane doc` summary via `cli.wasm::format_doc_summary`.
@@ -153,20 +139,15 @@ pub(crate) fn format_doc_summary_wasm(
     functions: usize,
     out_dir: &str,
 ) -> Result<String> {
-    let res = run_wasm_with_raw_args(
-        BOOTSTRAP_CLI_WASM,
+    call_ws_utf8(
         "format_doc_summary",
         &[
-            i64::try_from(modules).unwrap_or(0),
-            i64::try_from(plates).unwrap_or(0),
-            i64::try_from(functions).unwrap_or(0),
+            s_usize(modules),
+            s_usize(plates),
+            s_usize(functions),
+            WasmArg::Bytes(out_dir.as_bytes()),
         ],
-        &[out_dir.as_bytes()],
-        &[],
-        OutputKind::Bytes,
-        &ws_cfg(),
-    )?;
-    decode_utf8(res.output_bytes, "format_doc_summary")
+    )
 }
 
 /// Formats `terrane plate inspect` multi-line output via `cli.wasm::format_plate_summary`.
@@ -179,25 +160,16 @@ pub(crate) fn format_plate_summary_wasm(
     members_nul: &str,
     member_count: usize,
 ) -> Result<String> {
-    let res = run_wasm_with_bytes_slices(
-        BOOTSTRAP_CLI_WASM,
+    call_ws_utf8(
         "format_plate_summary",
         &[
-            name.as_bytes(),
-            merkle.as_bytes(),
-            perms.as_bytes(),
-            entrypoint.as_bytes(),
-            includes_csv.as_bytes(),
-            members_nul.as_bytes(),
+            WasmArg::Bytes(name.as_bytes()),
+            WasmArg::Bytes(merkle.as_bytes()),
+            WasmArg::Bytes(perms.as_bytes()),
+            WasmArg::Bytes(entrypoint.as_bytes()),
+            WasmArg::Bytes(includes_csv.as_bytes()),
+            WasmArg::Bytes(members_nul.as_bytes()),
+            s_usize(member_count),
         ],
-        &[i64::try_from(member_count).unwrap_or(0)],
-        OutputKind::Bytes,
-        &ws_cfg(),
-    )?;
-    decode_utf8(res.output_bytes, "format_plate_summary")
-}
-
-fn decode_utf8(bytes: Option<Vec<u8>>, name: &str) -> Result<String> {
-    let raw = bytes.ok_or_else(|| anyhow::anyhow!("cli.wasm::{name} returned no bytes"))?;
-    String::from_utf8(raw).with_context(|| format!("cli.wasm::{name} emitted non-UTF-8"))
+    )
 }

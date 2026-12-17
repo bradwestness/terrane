@@ -3,7 +3,7 @@
 
 use serde_json::json;
 use terrane::spec::{DirectoryVerifyReport, VerifyFailure, VerifyReport};
-use terrane::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes};
+use terrane::wasm::{WasmArg, call_cli_bytes};
 
 fn push_u32(out: &mut Vec<u8>, v: usize) {
     out.extend_from_slice(&u32::try_from(v).unwrap_or(u32::MAX).to_le_bytes());
@@ -46,20 +46,12 @@ fn render_vm_json(
             push_u32(&mut buf, 0);
         }
     }
-    let cfg = RunConfig {
-        fuel_limit: 50_000_000,
-        ..RunConfig::default()
-    };
-    run_wasm_with_bytes(
-        BOOTSTRAP_CLI_WASM,
+    call_cli_bytes(
         "format_verifiedmark_report_json",
-        &buf,
-        &[],
-        OutputKind::Bytes,
-        &cfg,
+        &[WasmArg::Bytes(&buf)],
+        50_000_000,
     )
     .ok()
-    .and_then(|r| r.output_bytes)
     .and_then(|b| String::from_utf8(b).ok())
     .unwrap_or_else(|| "{}".to_owned())
 }

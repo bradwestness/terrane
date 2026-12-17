@@ -356,3 +356,12 @@ Parses the final `HTTP/...` header block from `curl --dump-header` output via `c
 
 - Given `len(hdr_text) <= 262144`
 - Returns `len(result) >= 1`
+
+### `resolve_interface_bindings(req_tlv: bytes) -> bytes`
+
+Resolves and verifies all reachable compile-time DI `## Interface` + `## Bindings` dependencies
+(capability ceilings, export signatures, transitive linking, and Z3 behavioral subtyping proofs)
+via `cli/verify/bindings`, returning VFS overlays or structured failures.
+
+- Given `len(req_tlv) <= 8388608`
+- Returns `len(result) >= 1`

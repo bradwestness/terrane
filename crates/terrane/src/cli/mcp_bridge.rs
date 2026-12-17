@@ -1,8 +1,8 @@
 //! Thin Wasmtime host bridge invoking `cli.wasm` for MCP JSON-RPC 2.0 routing and envelope framing.
 
-use crate::cli::cli_bridge::{cli_run_cfg, read_len_prefixed_str};
+use crate::cli::cli_bridge::{CLI_BRIDGE_FUEL, read_len_prefixed_str};
 use anyhow::{Context, Result, bail};
-use terrane::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, run_wasm_with_bytes_slices};
+use terrane::wasm::{WasmArg, call_cli_bytes};
 
 pub(crate) enum McpRouteAction {
     Ignore,
@@ -17,18 +17,12 @@ pub(crate) enum McpRouteAction {
 /// Routes a JSON-RPC 2.0 line through self-hosted `cli.wasm::mcp_route_line`.
 pub(crate) fn mcp_route_line_wasm(line: &[u8]) -> Result<McpRouteAction> {
     let version = env!("CARGO_PKG_VERSION").as_bytes();
-    let res = run_wasm_with_bytes_slices(
-        BOOTSTRAP_CLI_WASM,
+    let bytes = call_cli_bytes(
         "mcp_route_line",
-        &[line, version],
-        &[],
-        OutputKind::Bytes,
-        &cli_run_cfg(),
+        &[WasmArg::Bytes(line), WasmArg::Bytes(version)],
+        CLI_BRIDGE_FUEL,
     )
     .context("self-hosted cli.wasm::mcp_route_line failed")?;
-    let bytes = res
-        .output_bytes
-        .ok_or_else(|| anyhow::anyhow!("cli.wasm::mcp_route_line returned no bytes"))?;
     let Some((&act, rest)) = bytes.split_first() else {
         bail!("cli.wasm::mcp_route_line returned empty output");
     };
@@ -48,18 +42,16 @@ pub(crate) fn mcp_wrap_tool_result_wasm(
     payload_text: &str,
     is_error: bool,
 ) -> Result<String> {
-    let res = run_wasm_with_bytes_slices(
-        BOOTSTRAP_CLI_WASM,
+    let bytes = call_cli_bytes(
         "mcp_wrap_tool_result",
-        &[id_raw.as_bytes(), payload_text.as_bytes()],
-        &[i64::from(is_error)],
-        OutputKind::Bytes,
-        &cli_run_cfg(),
+        &[
+            WasmArg::Bytes(id_raw.as_bytes()),
+            WasmArg::Bytes(payload_text.as_bytes()),
+            WasmArg::Scalar(i64::from(is_error)),
+        ],
+        CLI_BRIDGE_FUEL,
     )
     .context("self-hosted cli.wasm::mcp_wrap_tool_result failed")?;
-    let bytes = res
-        .output_bytes
-        .ok_or_else(|| anyhow::anyhow!("cli.wasm::mcp_wrap_tool_result returned no bytes"))?;
     String::from_utf8(bytes).context("non-UTF-8 wrapped MCP tool result")
 }
 

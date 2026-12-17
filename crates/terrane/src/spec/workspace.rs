@@ -9,7 +9,7 @@ use crate::spec::policy::mask_to_effects;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, parse_module, run_wasm_with_bytes_slices,
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, WasmArg, parse_module, run_wasm_args,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -103,11 +103,13 @@ fn plan_workspace_self_hosted(
         fs_max_file_bytes: 4 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let raw = run_wasm_with_bytes_slices(
+    let raw = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "plan_workspace",
-        &[specs_label.as_bytes(), src_label.as_bytes()],
-        &[],
+        &[
+            WasmArg::Bytes(specs_label.as_bytes()),
+            WasmArg::Bytes(src_label.as_bytes()),
+        ],
         OutputKind::Bytes,
         &run_cfg,
     )

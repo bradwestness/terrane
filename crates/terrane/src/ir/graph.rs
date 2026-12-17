@@ -5,7 +5,7 @@
 use crate::ir::ast::{ConstDef, EnumDef, Function, Module, StructDef};
 use crate::ir::module_meta::format_function;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes};
+use crate::wasm::{WasmArg, call_cli_bytes};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,20 +19,12 @@ impl NodeHash {
     #[must_use]
     pub fn of_function(func: &Function) -> Self {
         let canonical = format_function(func);
-        let cfg = RunConfig {
-            fuel_limit: 50_000_000,
-            ..RunConfig::default()
-        };
-        let hex = run_wasm_with_bytes(
-            BOOTSTRAP_CLI_WASM,
+        let hex = call_cli_bytes(
             "graph_node_hash",
-            canonical.as_bytes(),
-            &[],
-            OutputKind::Bytes,
-            &cfg,
+            &[WasmArg::Bytes(canonical.as_bytes())],
+            50_000_000,
         )
         .ok()
-        .and_then(|r| r.output_bytes)
         .and_then(|b| String::from_utf8(b).ok())
         .unwrap_or_default();
         Self(hex)
@@ -242,20 +234,11 @@ impl GraphStore {
             w.push_u32_str(s);
         }
 
-        let cfg = RunConfig {
-            fuel_limit: 50_000_000,
-            ..RunConfig::default()
-        };
-        let raw = run_wasm_with_bytes(
-            BOOTSTRAP_CLI_WASM,
+        let raw = call_cli_bytes(
             "graph_analyze",
-            &w.into_vec(),
-            &[],
-            OutputKind::Bytes,
-            &cfg,
+            &[WasmArg::Bytes(&w.into_vec())],
+            50_000_000,
         )
-        .ok()
-        .and_then(|r| r.output_bytes)
         .unwrap_or_default();
 
         decode_graph_analysis(&raw, self.by_name.len())

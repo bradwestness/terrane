@@ -4,9 +4,7 @@
 
 use crate::spec::http_wire::percent_encode;
 use crate::wasm::tlv::TlvReader;
-use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes, run_wasm_with_bytes_slices,
-};
+use crate::wasm::{WasmArg, call_cli_bytes};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
@@ -17,13 +15,7 @@ use std::time::Duration;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 5;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
-
-fn oci_wasm_cfg() -> RunConfig {
-    RunConfig {
-        fuel_limit: 200_000_000,
-        ..RunConfig::default()
-    }
-}
+const OCI_FUEL: u64 = 200_000_000;
 
 /// Parsed HTTP response from an OCI registry endpoint.
 #[derive(Debug, Clone)]
@@ -80,16 +72,12 @@ pub fn oci_request(
 /// via `cli.wasm::http_parse_bearer_challenge`.
 #[must_use]
 pub fn parse_bearer_challenge(header: &str) -> Option<(String, Option<String>, Option<String>)> {
-    let raw = run_wasm_with_bytes(
-        BOOTSTRAP_CLI_WASM,
+    let raw = call_cli_bytes(
         "http_parse_bearer_challenge",
-        header.as_bytes(),
-        &[],
-        OutputKind::Bytes,
-        &oci_wasm_cfg(),
+        &[WasmArg::Bytes(header.as_bytes())],
+        OCI_FUEL,
     )
-    .ok()?
-    .output_bytes?;
+    .ok()?;
     let mut r = TlvReader::new(&raw, "http_parse_bearer_challenge");
     if r.read_u8().ok()? != 1 {
         return None;
@@ -173,17 +161,15 @@ fn send_http(
 }
 
 fn resolve_redirect_wasm(base: &str, loc: &str) -> Result<(bool, String), String> {
-    let raw = run_wasm_with_bytes_slices(
-        BOOTSTRAP_CLI_WASM,
+    let raw = call_cli_bytes(
         "http_resolve_redirect",
-        &[base.as_bytes(), loc.as_bytes()],
-        &[],
-        OutputKind::Bytes,
-        &oci_wasm_cfg(),
+        &[
+            WasmArg::Bytes(base.as_bytes()),
+            WasmArg::Bytes(loc.as_bytes()),
+        ],
+        OCI_FUEL,
     )
-    .map_err(|e| format!("cli.wasm::http_resolve_redirect failed: {e}"))?
-    .output_bytes
-    .ok_or_else(|| "cli.wasm::http_resolve_redirect returned no bytes".to_owned())?;
+    .map_err(|e| format!("cli.wasm::http_resolve_redirect failed: {e}"))?;
     let mut r = TlvReader::new(&raw, "http_resolve_redirect");
     let same_origin = r.read_u8().map_err(|e| e.to_string())? != 0;
     let next_url = r.read_str().map_err(|e| e.to_string())?;
@@ -257,17 +243,15 @@ fn send_plain_http_once(
         .take(u64::try_from(MAX_RESPONSE_BYTES).unwrap_or(u64::MAX))
         .read_to_end(&mut raw)
         .map_err(|e| format!("failed reading OCI HTTP response: {e}"))?;
-    let out = run_wasm_with_bytes(
-        BOOTSTRAP_CLI_WASM,
+    let out = call_cli_bytes(
         "http_parse_response",
-        &raw,
-        &[i64::from(method == "HEAD")],
-        OutputKind::Bytes,
-        &oci_wasm_cfg(),
+        &[
+            WasmArg::Bytes(&raw),
+            WasmArg::Scalar(i64::from(method == "HEAD")),
+        ],
+        OCI_FUEL,
     )
-    .map_err(|e| format!("cli.wasm::http_parse_response failed: {e}"))?
-    .output_bytes
-    .ok_or_else(|| "cli.wasm::http_parse_response returned no bytes".to_owned())?;
+    .map_err(|e| format!("cli.wasm::http_parse_response failed: {e}"))?;
     let mut r = TlvReader::new(&out, "http_parse_response");
     let (status, resp_headers) = decode_status_headers(&mut r)?;
     let resp_body = r.read_bytes().map_err(|e| e.to_string())?;
@@ -364,17 +348,12 @@ fn parse_curl_files(
 ) -> Result<HttpResponse, String> {
     let hdr_bytes = std::fs::read(hdr_file)
         .map_err(|e| format!("failed reading HTTPS response headers: {e}"))?;
-    let out = run_wasm_with_bytes(
-        BOOTSTRAP_CLI_WASM,
+    let out = call_cli_bytes(
         "http_parse_curl_headers",
-        &hdr_bytes,
-        &[],
-        OutputKind::Bytes,
-        &oci_wasm_cfg(),
+        &[WasmArg::Bytes(&hdr_bytes)],
+        OCI_FUEL,
     )
-    .map_err(|e| format!("cli.wasm::http_parse_curl_headers failed: {e}"))?
-    .output_bytes
-    .ok_or_else(|| "cli.wasm::http_parse_curl_headers returned no bytes".to_owned())?;
+    .map_err(|e| format!("cli.wasm::http_parse_curl_headers failed: {e}"))?;
     let mut r = TlvReader::new(&out, "http_parse_curl_headers");
     let (status, headers) = decode_status_headers(&mut r)?;
     let body = if is_head {

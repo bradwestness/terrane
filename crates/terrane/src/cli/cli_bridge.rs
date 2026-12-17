@@ -8,19 +8,11 @@ use crate::cli::lint_cmd::LintProfile;
 use crate::cli::plate_cmd::PlateAction;
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
-use terrane::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, run_wasm_with_bytes_slices,
-};
+use terrane::wasm::{SmtMode, WasmArg, call_cli_bytes};
 
 const DEFAULT_RUN_SEED: u64 = 0x5EED_CAFE_1234_5678;
 const DEFAULT_VERIFY_SEED: u64 = 0x7E44_A4E0_0000_0001;
-
-pub(crate) fn cli_run_cfg() -> RunConfig {
-    RunConfig {
-        fuel_limit: 5_000_000,
-        ..RunConfig::default()
-    }
-}
+pub(crate) const CLI_BRIDGE_FUEL: u64 = 5_000_000;
 
 /// Routes `raw_args` (excluding `argv[0]`) through self-hosted `cli.wasm::parse_argv`.
 pub(crate) fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
@@ -32,18 +24,12 @@ pub(crate) fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
         argv_nul.extend_from_slice(arg.as_bytes());
     }
     let version = env!("CARGO_PKG_VERSION").as_bytes();
-    let res = run_wasm_with_bytes_slices(
-        BOOTSTRAP_CLI_WASM,
+    let bytes = call_cli_bytes(
         "parse_argv",
-        &[&argv_nul, version],
-        &[],
-        OutputKind::Bytes,
-        &cli_run_cfg(),
+        &[WasmArg::Bytes(&argv_nul), WasmArg::Bytes(version)],
+        CLI_BRIDGE_FUEL,
     )
     .context("self-hosted cli.wasm::parse_argv failed")?;
-    let bytes = res
-        .output_bytes
-        .ok_or_else(|| anyhow::anyhow!("cli.wasm::parse_argv returned no bytes"))?;
     let Some((&status, rest)) = bytes.split_first() else {
         bail!("cli.wasm::parse_argv returned empty output");
     };

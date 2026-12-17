@@ -4,7 +4,6 @@
 //! deterministic scenarios, and executable Mermaid diagrams.
 
 pub mod ast;
-mod binding_proof;
 mod bindings;
 mod budget_stress;
 pub mod docgen;

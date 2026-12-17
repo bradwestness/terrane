@@ -2,7 +2,7 @@
 //! topology & FSM verification planners (`plate_linker.wasm`), and resumable algebraic
 //! property evaluation (`orchestrator.wasm`).
 
-use crate::wasm::bridge::{OutputKind, run_wasm_with_raw_bufs};
+use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
 use crate::wasm::runtime::RuntimeError;
 use crate::wasm::seed_override::{PASS_ORCHESTRATOR, PASS_PLATE_LINKER, active_seed};
 use crate::wasm::tlv::{TlvReader, call_wasm_bytes, pass_cfg, u32_len};
@@ -293,16 +293,15 @@ pub fn compare_prop_vals_self_hosted(
     rhs_tlv: &[u8],
     meta_tlv: &[u8],
 ) -> Result<bool, RuntimeError> {
-    let res = run_wasm_with_raw_bufs(
+    let res = run_wasm_args(
         &active_seed(PASS_ORCHESTRATOR),
         "compare_prop_vals",
-        &[op_code],
         &[
-            (lhs_tlv, u32_len(lhs_tlv.len(), "lhs_tlv")?),
-            (rhs_tlv, u32_len(rhs_tlv.len(), "rhs_tlv")?),
-            (meta_tlv, u32_len(meta_tlv.len(), "meta_tlv")?),
+            WasmArg::Scalar(op_code),
+            WasmArg::Bytes(lhs_tlv),
+            WasmArg::Bytes(rhs_tlv),
+            WasmArg::Bytes(meta_tlv),
         ],
-        &[],
         OutputKind::Scalar,
         &pass_cfg(),
     )?;

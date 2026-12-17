@@ -4,11 +4,11 @@
 //! Spec-authoritative invariant expansion (`expand_spec_invariants`) and contract overlay
 //! (`overlay_spec_contracts`) now execute directly inside `cli.wasm::run_compile_verify`.
 
-use crate::wasm::bridge::{OutputKind, run_wasm_with_raw_bufs};
+use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
 use crate::wasm::runtime::RuntimeError;
 use crate::wasm::seed_override::{PASS_LEXER, PASS_PARSER, PASS_SPEC_VERIFY, active_seed};
 use crate::wasm::self_host_parse::lex_and_parse_raw;
-use crate::wasm::tlv::{TlvReader, TlvWriter, pass_cfg, u32_len};
+use crate::wasm::tlv::{TlvReader, TlvWriter, pass_cfg};
 
 /// Synthesizes valid extremal boundary tuples via `spec_verify.wasm::synthesize_extremal_corners`.
 ///
@@ -33,21 +33,14 @@ pub fn synthesize_extremal_corners_self_hosted(
         &pass_cfg(),
     )?
     .ast_words;
-    let mut aw = TlvWriter::with_capacity(ast.len() * 8);
-    for &w in &ast {
-        aw.push_i64(w);
-    }
-    let ast_bytes = aw.into_vec();
-    let raw = run_wasm_with_raw_bufs(
+    let raw = run_wasm_args(
         &active_seed(PASS_SPEC_VERIFY),
         "synthesize_extremal_corners",
-        &[],
         &[
-            (&params_tlv, u32_len(params_tlv.len(), "params_tlv")?),
-            (req_sexpr.as_bytes(), u32_len(req_sexpr.len(), "req_sexpr")?),
-            (&ast_bytes, u32_len(ast.len(), "req_ast")?),
+            WasmArg::Bytes(&params_tlv),
+            WasmArg::Bytes(req_sexpr.as_bytes()),
+            WasmArg::I64Buf(&ast),
         ],
-        &[],
         OutputKind::Bytes,
         &pass_cfg(),
     )?

@@ -10,7 +10,7 @@ use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::markdown::is_valid_namespace;
 use crate::spec::plate::{PlateEntrypoint, PlateSummary, allowed_effects_summary};
 use crate::spec::policy::mask_to_effects;
-use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, run_wasm_with_bytes};
+use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, WasmArg, run_wasm_args};
 use std::path::Path;
 
 /// Lightweight per-member metadata returned by self-hosted `cli.wasm::resolve_plate`
@@ -86,11 +86,10 @@ pub fn inspect_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPla
         fs_max_file_bytes: 4 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let run = run_wasm_with_bytes(
+    let run = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "resolve_plate",
-        plate_name.as_bytes(),
-        &[],
+        &[WasmArg::Bytes(plate_name.as_bytes())],
         OutputKind::Bytes,
         &cfg,
     )
