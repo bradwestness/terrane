@@ -3685,6 +3685,8 @@
             (set li nj))
           (else (set li (add li 1)))))
 
+      ; Fail closed if `fn_buf` saturated by saturating `code_sec` cursor.
+      (if (ge hdr_end (len fn_buf)) (then (ret (len code_sec))))
       ; Append length-prefixed `(RLE header + body)` to `code_sec`
       (let hdr_len (select (ge hdr_end body_end) (sub hdr_end body_end) 0))
       (let_mut cpos (call write_uleb code_sec cpos_in (add hdr_len body_end)))
@@ -3823,6 +3825,8 @@
       (set body_end (call write_uleb fn_buf body_end target_fn_idx))
       (set body_end (call write_u8 fn_buf body_end 11))
 
+      ; Fail closed if `fn_buf` saturated by saturating `code_sec` cursor.
+      (if (ge body_end (len fn_buf)) (then (ret (len code_sec))))
       ; Prepend 0 local declaration groups (`0x00`) and length-prefix into `code_sec`
       (let_mut cpos (call write_uleb code_sec cpos_in (add 1 body_end)))
       (set cpos (call write_u8 code_sec cpos 0))
@@ -3929,6 +3933,7 @@
       (let data_sec (alloc_bytes 524288))
       (let str_tbl (alloc (add node_count 1)))
       (let data_len (call collect_strings src ast node_count data_sec str_tbl))
+      (if (ge data_len (len data_sec)) (then (ret (alloc_bytes 0))))
 
       ; Locate first item inside `(module <ns> ...)`
       (let top_child (load ast (add 6 (mul top_node 4))))
@@ -4165,9 +4170,9 @@
       (store imp_pos 2 0)
       (do (call emit_all_host_imports mod_info type_sec imp_sec imp_pos))
       (set tpos (load imp_pos 0))
-      (if (or (lt tpos 0) (gt tpos 65536)) (then (set tpos 0)))
+      (if (or (lt tpos 0) (ge tpos 65536)) (then (ret (alloc_bytes 0))))
       (set ipos (load imp_pos 1))
-      (if (or (lt ipos 0) (gt ipos 1024)) (then (set ipos 0)))
+      (if (or (lt ipos 0) (ge ipos 1024)) (then (ret (alloc_bytes 0))))
       (let_mut tidx (load imp_pos 2))
 
       ; Pass 1 over defined functions: populate fn_tbl, type_sec, fn_has_req
@@ -4385,6 +4390,15 @@
             (set cpos (call emit_req_wrapper src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl first_cl target_idx fn_buf code_sec cpos))))
         (set ri (add ri 1)))
 
+      ; Fail closed if any section scratch buffer saturated or overflowed (never emit truncated Wasm).
+      (if (or (ge tpos (len type_sec))
+              (ge ipos (len imp_sec))
+              (ge fpos (len func_sec))
+              (ge epos (len exp_sec))
+              (ge cpos (len code_sec))
+              (ge data_len (len data_sec)))
+        (then (ret (alloc_bytes 0))))
+
       ; Assemble final `.wasm` binary into dynamically sized `work` then copy exact slice to `final_out`
       (let work_cap (add 256 (add tpos (add ipos (add fpos (add epos (add cpos data_len)))))))
       (let work (alloc_bytes work_cap))
@@ -4442,6 +4456,7 @@
           (set dwpos (call copy_bytes data_wrap dwpos data_sec 0 data_len))
           (set wpos (call write_section work wpos 11 data_wrap dwpos))))
 
+      (if (ge wpos work_cap) (then (ret (alloc_bytes 0))))
       (let final_out (alloc_bytes wpos))
       (let _copied (call copy_bytes final_out 0 work 0 wpos))
       (ret final_out))))

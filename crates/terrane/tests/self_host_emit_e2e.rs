@@ -601,3 +601,71 @@ fn resolve_linked_trn_source_links_std_compiler_pass_and_override_restores_seeds
     let ok_after = check_source_self_hosted(trivial).expect("default seeds restored after scope");
     assert!(ok_after.ok);
 }
+
+#[test]
+fn ir_checker_rejects_unknown_ops_bare_host_ops_and_unknown_host_intrinsics() {
+    use terrane::wasm::SelfHostDiagCode;
+
+    let cases = [
+        (
+            "mod instead of rem",
+            "(module bad_mod (fn f (params (val x i64)) (eff) (ret i64) (body (ret (mod x 4)))))",
+        ),
+        (
+            "bare fs.exists without host",
+            "(module bad_bare (fn f (params) (eff alloc fs) (ret bool) (body (ret (fs.exists \"/a\")))))",
+        ),
+        (
+            "unknown host intrinsic",
+            "(module bad_host (fn f (params) (eff io) (ret i64) (body (ret (host bogus.op 1)))))",
+        ),
+    ];
+    for (label, src) in cases {
+        let out = check_source_self_hosted(src).expect("run checker");
+        assert!(
+            !out.ok,
+            "{label}: expected ir_checker to reject with EInvalidOp, but ok=true"
+        );
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.code == SelfHostDiagCode::EInvalidOp),
+            "{label}: expected EInvalidOp diagnostic, got {:?}",
+            out.diagnostics
+        );
+    }
+
+    let valid = "(module good_ops
+      (fn f (params (val x i64)) (eff alloc fs) (ret i64)
+        (body
+          (if (host fs.exists \"/a\") (then (ret (rem x 4))))
+          (ret 0))))";
+    let ok_out = check_source_self_hosted(valid).expect("run checker on valid ops");
+    assert!(ok_out.ok, "valid rem + host fs.exists failed: {ok_out:?}");
+}
+
+#[test]
+fn wasm_emit_fails_closed_on_section_buffer_overflow() {
+    use std::fmt::Write;
+
+    // 20 string literals x 30 KB = 600 KB > wasm_emit's 512 KB data_sec cap.
+    let chunk = "a".repeat(30_000);
+    let mut src = String::from("(module big_data\n");
+    for i in 0..20 {
+        let _ = writeln!(
+            src,
+            "  (fn s{i} (params) (eff alloc) (ret bytes) (body (ret \"{chunk}\")))"
+        );
+    }
+    src.push(')');
+    let res = emit_module_with_wasm(
+        BOOTSTRAP_PASSES[0].1,
+        BOOTSTRAP_PASSES[1].1,
+        BOOTSTRAP_PASSES[4].1,
+        &src,
+    );
+    assert!(
+        res.is_err(),
+        "wasm_emit must fail closed when data_sec overflows instead of emitting truncated Wasm"
+    );
+}
