@@ -2595,7 +2595,7 @@
                 (let carg (load ast (add 7 (mul cfc 4))))
                 (let klen (band kspan MASK_U32))
                 (let kh (call hash_slice src (shr_u kspan 32) klen))
-                (if (and (eq klen 3) (eq kh 12098725457))
+                (if (and (eq emit_checks 1) (eq klen 3) (eq kh 12098725457))
                   (then
                     (let ens_h (call encode_expr src ast node_count fn_tbl fn_count st pool out carg span_meta 0))
                     (let _a (call asm_push st ens_h))))))

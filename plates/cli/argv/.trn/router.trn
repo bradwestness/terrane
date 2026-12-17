@@ -294,13 +294,13 @@
     (body
       (ret (or (call std/core/cursor::slices_eq src s l "-V" 0 2) (call std/core/cursor::slices_eq src s l "--version" 0 9)))))
 
-  ; Returns `true` if `src[s..s+l]` is a valid `--smt-mode` (`int`, `checked`, or `bv64`).
+  ; Returns `true` if `src[s..s+l]` is a valid `--smt-mode` (`unbounded`, `checked`, or `bv`).
   (fn is_valid_smt_mode
     (params (ref src bytes) (val s i64) (val l i64))
     (eff)
     (ret bool)
     (body
-      (ret (or (call std/core/cursor::slices_eq src s l "int" 0 3) (call std/core/cursor::slices_eq src s l "checked" 0 7) (call std/core/cursor::slices_eq src s l "bv64" 0 4)))))
+      (ret (or (call std/core/cursor::slices_eq src s l "unbounded" 0 9) (call std/core/cursor::slices_eq src s l "checked" 0 7) (call std/core/cursor::slices_eq src s l "bv" 0 2)))))
 
   ; Returns `true` if `src[s..s+l]` is a valid `--profile` (`core` or `wasm`).
   (fn is_valid_lint_profile
@@ -532,7 +532,7 @@
                           (then
                             (set has_smt_mode 1)
                             (if (not (call is_valid_smt_mode argv_nul vs vl))
-                              (then (ret (call make_err_slice "error: invalid --smt-mode '" argv_nul vs vl "' (expected int, checked, or bv64)\n"))))))
+                              (then (ret (call make_err_slice "error: invalid --smt-mode '" argv_nul vs vl "' (expected unbounded, checked, or bv)\n"))))))
                         (if (eq tag TAG_PROFILE)
                           (then
                             (if (not (call is_valid_lint_profile argv_nul vs vl))

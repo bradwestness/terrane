@@ -408,7 +408,7 @@
                         (if (gt (load res 1) 0)
                           (then
                             (let vmask (load res 0))
-                            (let stg (select (ne (band vmask 1) 0) "capabilities" "budget"))
+                            (let stg (select (ne (band vmask 3) 0) "capabilities" "budget"))
                             (let msb (call std/alloc/str_buf::str_buf_new 128))
                             (let _0 (call std/alloc/str_buf::str_buf_push_bytes msb "spec '"))
                             (let _1 (call std/alloc/str_buf::str_buf_push_bytes msb ns))
@@ -735,7 +735,19 @@
               (ge (len ov_cnt) 1) (ge (len qtbl) 1024) (ge (len qcnt) 1) (ge (len fc) 1)))
     (ret unit)
     (body
-      (let tidx (call find_single_spec root_count target_ns))
+      ; Strip optional `::TypeName` qualifier from `target_ns` to obtain the module namespace.
+      (let tn_sz (len target_ns))
+      (let_mut tm_len tn_sz)
+      (let_mut qi 0)
+      (while
+        (inv (and (ge qi 0) (le qi tn_sz) (ge tm_len 0) (le tm_len tn_sz)))
+        (decreases (sub tn_sz qi))
+        (lt (add qi 1) tn_sz)
+        (if (and (eq (load_u8 target_ns qi) 58) (eq (load_u8 target_ns (add qi 1)) 58))
+          (then (set tm_len qi) (break)))
+        (set qi (add qi 1)))
+      (let target_mod (call copy_slice target_ns 0 tm_len))
+      (let tidx (call find_single_spec root_count target_mod))
       (if (lt tidx 0)
         (then
           (let msb (call std/alloc/str_buf::str_buf_new 128))
@@ -748,7 +760,7 @@
           (let _6 (call std/alloc/str_buf::str_buf_push_bytes msb ".trn.v.md' not found"))
           (do (call push_fail fails_sb fc "dependencies" (call std/alloc/str_buf::str_buf_finish msb)))
           (ret unit)))
-      (let tspec_path (call vfs_path root_count tidx (call ns_spec_rel target_ns)))
+      (let tspec_path (call vfs_path root_count tidx (call ns_spec_rel target_mod)))
       (let tspec_raw (host fs.read_bytes tspec_path))
       (if (or (eq (len tspec_raw) 0) (gt (len tspec_raw) 4194304))
         (then
@@ -778,7 +790,7 @@
           (do (call push_fail fails_sb fc "dependencies" (call std/alloc/str_buf::str_buf_finish msb)))
           (ret unit)))
       ; Read & parse target `.trn` (single file or multi-file `.trn/<stem>/*.trn` directory)
-      (let tmod_file (call vfs_path root_count tidx (call ns_trn_rel target_ns)))
+      (let tmod_file (call vfs_path root_count tidx (call ns_trn_rel target_mod)))
       (if (gt (len tmod_file) 2048)
         (then (do (call push_fail fails_sb fc "dependencies" "bound module path exceeds limit")) (ret unit)))
       (let tmod_dir (call copy_slice tmod_file 0 (select (gt (len tmod_file) 4) (sub (len tmod_file) 4) 0)))
@@ -815,23 +827,28 @@
       (store thdr 4 (call read_i64_le tsum 2)) (store thdr 5 (call read_i64_le tsum 10))
       (store thdr 6 (call read_i64_le tsum 18)) (store thdr 7 (call read_i64_le tsum 26))
       (let iv (call apply_ancestor_ceilings_vfs root_count iface_root_idx iface_ns ihdr fails_sb fc))
-      (let tv (call apply_ancestor_ceilings_vfs root_count tidx target_ns thdr fails_sb fc))
+      (let tv (call apply_ancestor_ceilings_vfs root_count tidx target_mod thdr fails_sb fc))
       (if (or (ne iv 0) (ne tv 0)) (then (ret unit)))
 
-      ; Extract `iface_exps_tlv`, `target_deps_tlv`, `target_invs_tlv` from `isum` & `tsum`
+      ; Extract `iface_invs`, `iface_exps_tlv`, `target_deps_tlv`, `target_invs_tlv` from `isum` & `tsum`
       (let_mut ipos 36)
       (let in_len (len isum))
-      ; skip iface name, deps, invs -> read exports
+      ; skip iface name, deps -> read invs -> read exports
       (let_mut ik 0)
       (while
-        (inv (and (ge ik 0) (le ik 3) (ge ipos 0) (le ipos in_len)))
-        (decreases (sub 3 ik))
-        (lt ik 3)
+        (inv (and (ge ik 0) (le ik 2) (ge ipos 0) (le ipos in_len)))
+        (decreases (sub 2 ik))
+        (lt ik 2)
         (if (lt (sub in_len ipos) 4) (then (ret unit)))
         (let l (call read_u32_le isum ipos)) (set ipos (add ipos 4))
         (if (gt l (sub in_len ipos)) (then (ret unit)))
         (set ipos (add ipos l))
         (set ik (add ik 1)))
+      (if (lt (sub in_len ipos) 4) (then (ret unit)))
+      (let iin_l (call read_u32_le isum ipos)) (set ipos (add ipos 4))
+      (if (or (gt iin_l (sub in_len ipos)) (gt iin_l 1048576)) (then (ret unit)))
+      (let iface_invs (call copy_slice isum ipos iin_l))
+      (set ipos (add ipos iin_l))
       (if (lt (sub in_len ipos) 4) (then (ret unit)))
       (let iex_l (call read_u32_le isum ipos)) (set ipos (add ipos 4))
       (if (or (gt iex_l (sub in_len ipos)) (gt iex_l 1048576)) (then (ret unit)))
@@ -853,19 +870,32 @@
       (if (or (gt til (sub tn_len tpos)) (gt til 1048576)) (then (ret unit)))
       (let target_invs (call copy_slice tsum tpos til))
 
-      ; 1. Declared capability subtyping check (`apply_policy_ceiling(ihdr, thdr)`)
+      ; 1. Declared capability & limits/overflow/complexity subtyping check (`apply_policy_ceiling(ihdr, thdr)`)
       (let_mut sub_ok true)
       (let pol_res (call compiler/plate_linker::apply_policy_ceiling ihdr thdr))
-      (if (and (ge (len pol_res) 8) (ne (band (load pol_res 0) 1) 0))
+      (if (and (ge (len pol_res) 8) (ne (load pol_res 0) 0))
         (then
-          (let msb (call std/alloc/str_buf::str_buf_new 128))
-          (let _0 (call std/alloc/str_buf::str_buf_push_bytes msb "bound implementation '"))
-          (let _1 (call std/alloc/str_buf::str_buf_push_bytes msb target_ns))
-          (let _2 (call std/alloc/str_buf::str_buf_push_bytes msb "' widens interface '"))
-          (let _3 (call std/alloc/str_buf::str_buf_push_bytes msb iface_ns))
-          (let _4 (call std/alloc/str_buf::str_buf_push_bytes msb "' capabilities"))
-          (do (call push_fail fails_sb fc "capabilities" (call std/alloc/str_buf::str_buf_finish msb)))
-          (set sub_ok false)))
+          (let pvm (load pol_res 0))
+          (if (ne (band pvm 3) 0)
+            (then
+              (let msb (call std/alloc/str_buf::str_buf_new 128))
+              (let _0 (call std/alloc/str_buf::str_buf_push_bytes msb "bound implementation '"))
+              (let _1 (call std/alloc/str_buf::str_buf_push_bytes msb target_ns))
+              (let _2 (call std/alloc/str_buf::str_buf_push_bytes msb "' widens interface '"))
+              (let _3 (call std/alloc/str_buf::str_buf_push_bytes msb iface_ns))
+              (let _4 (call std/alloc/str_buf::str_buf_push_bytes msb "' capabilities"))
+              (do (call push_fail fails_sb fc "capabilities" (call std/alloc/str_buf::str_buf_finish msb)))
+              (set sub_ok false)))
+          (if (ne (band pvm 124) 0)
+            (then
+              (let msb2 (call std/alloc/str_buf::str_buf_new 128))
+              (let _0 (call std/alloc/str_buf::str_buf_push_bytes msb2 "bound implementation '"))
+              (let _1 (call std/alloc/str_buf::str_buf_push_bytes msb2 target_ns))
+              (let _2 (call std/alloc/str_buf::str_buf_push_bytes msb2 "' weakens interface '"))
+              (let _3 (call std/alloc/str_buf::str_buf_push_bytes msb2 iface_ns))
+              (let _4 (call std/alloc/str_buf::str_buf_push_bytes msb2 "' limits or overflow mode"))
+              (do (call push_fail fails_sb fc "budget" (call std/alloc/str_buf::str_buf_finish msb2)))
+              (set sub_ok false)))))
 
       ; 2. Export signature check
       (if (le (len tmod_tlv) 4194304)
@@ -880,7 +910,7 @@
       ; 3. Link target module if `target_deps` is non-empty
       (let_mut linked_src tmod_raw)
       (let_mut linked_tlv tmod_tlv)
-      (let_mut all_invs target_invs)
+      (let_mut all_invs (call merge_invs_tlv target_invs iface_invs))
       (let_mut target_sec (alloc_bytes 4))
       (let_mut tdep_cnt 0)
       (if (ge (len target_deps) 4) (then (set tdep_cnt (call read_u32_le target_deps 0))))
@@ -902,7 +932,7 @@
               (if (and (le dil (sub (len ldec) (add inv_off 4))) (le dil 1048576))
                 (then
                   (let dep_invs (call copy_slice ldec (add inv_off 4) dil))
-                  (set all_invs (call merge_invs_tlv target_invs dep_invs))))))
+                  (set all_invs (call merge_invs_tlv all_invs dep_invs))))))
           (set linked_tlv (call cli/spec/ir_meta::parse_module_meta linked_src))
           (set target_sec (call build_local_targets_tlv tmod_tlv))))
 

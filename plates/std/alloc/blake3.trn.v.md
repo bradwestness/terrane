@@ -6,7 +6,7 @@ multi-chunk Merkle tree inputs with Z3-verified bounds safety.
 
 ## Limits
 - Fuel: <= 250,000
-- Overflow: bv64
+- Overflow: bv
 
 ## Behavior
 

@@ -260,6 +260,15 @@ fn prepare_effective_module(
     search_roots: &[PathBuf],
     z3: &Z3Config,
 ) -> Result<PreparedModule, Vec<VerifyFailure>> {
+    if spec.v02_flags != 0 {
+        let what = if spec.v02_flags & 1 != 0 {
+            "## Imports"
+        } else {
+            "## Implements"
+        };
+        let msg = format!("{what} verification is not yet supported (fail-closed)");
+        return Err(vec![VerifyFailure::new("dependencies", msg)]);
+    }
     if spec.deps.is_empty() && spec.bindings.is_empty() {
         return Ok((module.clone(), None, Vec::new()));
     }

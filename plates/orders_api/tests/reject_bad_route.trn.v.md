@@ -9,7 +9,7 @@ Negative route-validation test asserting `terrane verify` statically rejects `##
 - `GET /ghost` -> `missing_handler`
 
 ## Expect Failure
-- Stage: `routes`
+- Stage: `export`
 - Contains: `unknown handler`
 
 ## Tests

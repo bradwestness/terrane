@@ -125,21 +125,11 @@ fn covered_callees(spec: &Spec) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
     for sc in &spec.scenarios {
         match sc {
-            Scenario::AssertEq { callee, .. } => {
-                set.insert(callee.clone());
-            }
-            Scenario::TypedCall(c) => {
-                set.insert(c.callee.clone());
-            }
-            Scenario::StateMachine(sm) => {
-                set.insert(sm.callee.clone());
-            }
-            Scenario::Simulate(sim) => {
-                set.insert(sim.callee.clone());
-            }
-            Scenario::Property(p) => {
-                set.insert(p.callee.clone());
-            }
+            Scenario::AssertEq { callee, .. } => _ = set.insert(callee.clone()),
+            Scenario::TypedCall(c) => _ = set.insert(c.callee.clone()),
+            Scenario::StateMachine(sm) => _ = set.insert(sm.callee.clone()),
+            Scenario::Simulate(sim) => _ = set.insert(sim.callee.clone()),
+            Scenario::Property(p) => _ = set.insert(p.callee.clone()),
             Scenario::Stateful(s) => {
                 set.insert(s.owner.clone());
                 set.extend(s.steps.iter().map(|st| st.callee.clone()));
@@ -182,7 +172,13 @@ fn evaluate_expected_failure(
         .map_or_else(String::new, |c| format!(" containing '{c}'"));
     let matched = !report.passed
         && report.failures.iter().any(|f| {
-            f.stage.eq_ignore_ascii_case(&exp.stage)
+            let ns = match f.stage.as_str() {
+                "exports" | "routes" => "export",
+                "interface" => "check",
+                "policy" => "parse",
+                s => s,
+            };
+            (f.stage.eq_ignore_ascii_case(&exp.stage) || ns.eq_ignore_ascii_case(&exp.stage))
                 && exp
                     .contains
                     .as_deref()

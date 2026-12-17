@@ -39,24 +39,22 @@ fn mcp_oracle_roundtrip_put_check_prove_run() {
                    (ret i64)
                    (body (ret (add x 1)))))";
 
-    let (_, put_err) = call_tool(
-        &mut state,
-        1,
-        "terrane_graph_put",
-        &json!({ "source": src }),
+    assert!(
+        !call_tool(
+            &mut state,
+            1,
+            "terrane_graph_put",
+            &json!({ "source": src })
+        )
+        .1
     );
-    assert!(!put_err);
 
     let (proof_json, prove_err) = call_tool(&mut state, 2, "terrane_prove", &json!({}));
     assert!(!prove_err);
     assert_eq!(proof_json["all_proved"], json!(true));
 
-    let (run_json, run_err) = call_tool(
-        &mut state,
-        3,
-        "terrane_run",
-        &json!({ "function": "inc", "args": [41] }),
-    );
+    let run_arg = json!({ "function": "inc", "args": [41] });
+    let (run_json, run_err) = call_tool(&mut state, 3, "terrane_run", &run_arg);
     assert!(!run_err);
     assert_eq!(run_json["return_value"], json!("42"));
 }
@@ -64,36 +62,27 @@ fn mcp_oracle_roundtrip_put_check_prove_run() {
 #[test]
 fn mcp_graph_put_accepts_comment_prefixed_module_and_spaced_head() {
     let mut state = OracleState::new();
-    let commented_mod = "; leading comment\n  ; second comment\n(module ring\n  (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))";
-    let (put_json, put_err) = call_tool(
-        &mut state,
-        1,
-        "terrane_graph_put",
-        &json!({ "source": commented_mod }),
-    );
-    assert!(!put_err, "unexpected error: {put_json}");
-    assert_eq!(put_json["module"], json!("ring"));
-
-    let spaced_mod =
-        "( ; inline comment\n  module spaced\n  (fn zero (params) (eff) (ret i64) (body (ret 0))))";
-    let (spaced_json, spaced_err) = call_tool(
-        &mut state,
-        2,
-        "terrane_graph_put",
-        &json!({ "source": spaced_mod }),
-    );
-    assert!(!spaced_err, "unexpected error: {spaced_json}");
-    assert_eq!(spaced_json["module"], json!("spaced"));
-
-    let commented_fn = "; standalone function\n(fn one (params) (eff) (ret i64) (body (ret 1)))";
-    let (fn_json, fn_err) = call_tool(
-        &mut state,
-        3,
-        "terrane_graph_put",
-        &json!({ "source": commented_fn }),
-    );
-    assert!(!fn_err, "unexpected error: {fn_json}");
-    assert_eq!(fn_json["module"], json!("spaced"));
+    for (id, src, want_mod) in [
+        (
+            1,
+            "; leading comment\n  ; second comment\n(module ring\n  (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))",
+            "ring",
+        ),
+        (
+            2,
+            "( ; inline comment\n  module spaced\n  (fn zero (params) (eff) (ret i64) (body (ret 0))))",
+            "spaced",
+        ),
+        (
+            3,
+            "; standalone function\n(fn one (params) (eff) (ret i64) (body (ret 1)))",
+            "spaced",
+        ),
+    ] {
+        let arg = json!({ "source": src });
+        let (out, err) = call_tool(&mut state, id, "terrane_graph_put", &arg);
+        assert!(!err && out["module"] == json!(want_mod), "{out}");
+    }
 }
 
 #[test]
@@ -105,13 +94,15 @@ fn mcp_rejects_malformed_optional_tool_arguments() {
                    (eff)
                    (ret i64)
                    (body (ret (add x 1)))))";
-    let (_, put_err) = call_tool(
-        &mut state,
-        1,
-        "terrane_graph_put",
-        &json!({ "source": src }),
+    assert!(
+        !call_tool(
+            &mut state,
+            1,
+            "terrane_graph_put",
+            &json!({ "source": src })
+        )
+        .1
     );
-    assert!(!put_err);
 
     // Non-i64 element inside `args` must fail rather than being silently dropped.
     let (bad_elem, is_err) = call_tool(
@@ -261,7 +252,7 @@ fn mcp_prove_returns_is_error_when_static_check_fails() {
 }
 
 #[test]
-fn mcp_prove_supports_smt_mode_int_checked_bv64_and_rejects_invalid() {
+fn mcp_prove_supports_smt_mode_unbounded_checked_bv_and_rejects_invalid() {
     let mut state = OracleState::new();
     let src = "(module arith
       (fn ring_add_sub
@@ -270,45 +261,27 @@ fn mcp_prove_supports_smt_mode_int_checked_bv64_and_rejects_invalid() {
         (ens (eq result a))
         (ret i64)
         (body (ret (sub (add a b) b)))))";
-    let (_, put_err) = call_tool(
-        &mut state,
-        1,
-        "terrane_graph_put",
-        &json!({ "source": src }),
+    assert!(
+        !call_tool(
+            &mut state,
+            1,
+            "terrane_graph_put",
+            &json!({ "source": src })
+        )
+        .1
     );
-    assert!(!put_err);
 
-    let (int_rep, int_err) = call_tool(
-        &mut state,
-        2,
-        "terrane_prove",
-        &json!({ "smt_mode": "int" }),
-    );
-    assert!(!int_err && int_rep["all_proved"] == true, "{int_rep}");
-
-    let (chk_rep, chk_err) = call_tool(
-        &mut state,
-        3,
-        "terrane_prove",
-        &json!({ "smt_mode": "checked" }),
-    );
-    assert!(!chk_err && chk_rep["all_proved"] == false, "{chk_rep}");
-
-    let (bv_rep, bv_err) = call_tool(
-        &mut state,
-        4,
-        "terrane_prove",
-        &json!({ "smt_mode": "bv64" }),
-    );
-    assert!(!bv_err && bv_rep["all_proved"] == true, "{bv_rep}");
-
-    let (_, bad_err) = call_tool(
-        &mut state,
-        5,
-        "terrane_prove",
-        &json!({ "smt_mode": "bogus" }),
-    );
-    assert!(bad_err, "invalid smt_mode must return isError=true");
+    for (id, mode, want) in [
+        (2, "unbounded", true),
+        (3, "checked", false),
+        (4, "bv", true),
+    ] {
+        let arg = json!({ "smt_mode": mode });
+        let (rep, err) = call_tool(&mut state, id, "terrane_prove", &arg);
+        assert!(!err && rep["all_proved"] == want, "{mode}: {rep}");
+    }
+    let bad = json!({ "smt_mode": "bogus" });
+    assert!(call_tool(&mut state, 5, "terrane_prove", &bad).1);
 }
 
 #[test]

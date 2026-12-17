@@ -6,7 +6,7 @@ union/intersection, and Z3-proved bit-indexing bounds safety.
 ## Limits
 - Wasm size: <= 4 KB
 - Fuel: <= 300,000
-- Overflow: bv64
+- Overflow: bv
 
 ## Invariants
 - `BitSet`: `0 <= nbits <= 1048576 and len(words) >= (nbits + 63) / 64 and len(words) <= 65536`

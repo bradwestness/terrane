@@ -1,6 +1,6 @@
 # Shop/Api
 
-Sample WebAssembly Profile (`verifiedmark-wasm/0.1`) HTTP service specification.
+Sample WebAssembly Profile (`verifiedmark-wasm/0.2`) HTTP service specification.
 
 ## Permissions
 - Only: `alloc, http`

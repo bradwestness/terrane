@@ -62,6 +62,9 @@ pub struct Spec {
     /// Declarative HTTP routes declared under `## Routes` (`METHOD /path -> handler`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<RouteSpec>,
+    /// VerifiedMark 0.2 section presence bitmask (bit 0 = `## Imports`, bit 1 = `## Implements`).
+    #[serde(default, skip)]
+    pub v02_flags: u8,
 }
 
 /// An HTTP route binding declared under `## Routes` (`METHOD /path -> handler`).
@@ -158,7 +161,7 @@ pub struct Budget {
     pub max_arena_bytes: Option<u32>,
     /// Maximum permitted Wasm instruction fuel per invocation.
     pub max_fuel: Option<u64>,
-    /// Optional SMT arithmetic proof mode (`int`, `checked`, or `bv64`) from `- Overflow:`.
+    /// Optional SMT arithmetic proof mode (`unbounded`, `checked`, or `bv`) from `- Overflow:`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smt_mode: Option<SmtMode>,
     /// Maximum parameters per function (`- Max fn params: <= N`; default `8`).

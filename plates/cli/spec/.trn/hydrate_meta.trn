@@ -36,6 +36,24 @@
         (set i (add i 1)))
       (ret true)))
 
+  (fn is_ns_seg_span
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (if (ge s e) (then (ret false)))
+      (if (not (call is_ident_start (load_u8 src s))) (then (ret false)))
+      (let_mut i (add s 1))
+      (while
+        (inv (and (ge i (add s 1)) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (let c (load_u8 src i))
+        (if (and (not (call is_ident_cont c)) (ne c 45)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn is_valid_ns_span
     (params (ref src bytes) (val s i64) (val e i64))
     (eff)
@@ -51,10 +69,10 @@
         (lt i e)
         (if (eq (load_u8 src i) 47)
           (then
-            (if (not (call is_valid_ident_span src seg_s i)) (then (ret false)))
+            (if (not (call is_ns_seg_span src seg_s i)) (then (ret false)))
             (set seg_s (add i 1))))
         (set i (add i 1)))
-      (ret (call is_valid_ident_span src seg_s e))))
+      (ret (call is_ns_seg_span src seg_s e))))
 
   (fn slice_eq_lit
     (params (ref src bytes) (val s i64) (val e i64) (ref lit bytes))
@@ -140,11 +158,11 @@
       (if (ge s e) (then (ret "")))
       (if (call slice_eq_lit src s e "i32") (then (ret "i32")))
       (if (or (call slice_eq_lit src s e "i64") (call slice_eq_lit src s e "int")) (then (ret "i64")))
-      (if (or (call slice_eq_lit src s e "f64") (call slice_eq_lit src s e "float")) (then (ret "f64")))
+      (if (call slice_eq_lit src s e "f64") (then (ret "f64")))
       (if (call slice_eq_lit src s e "bool") (then (ret "bool")))
-      (if (or (call slice_eq_lit src s e "unit") (call slice_eq_lit src s e "void")) (then (ret "unit")))
-      (if (or (call slice_eq_lit src s e "buf") (call slice_eq_lit src s e "buffer") (call slice_eq_lit src s e "list")) (then (ret "buf")))
-      (if (or (call slice_eq_lit src s e "bytes") (call slice_eq_lit src s e "string") (call slice_eq_lit src s e "str") (call slice_eq_lit src s e "text")) (then (ret "bytes")))
+      (if (call slice_eq_lit src s e "unit") (then (ret "unit")))
+      (if (call slice_eq_lit src s e "buf") (then (ret "buf")))
+      (if (or (call slice_eq_lit src s e "bytes") (call slice_eq_lit src s e "string")) (then (ret "bytes")))
       ; Unqualified uppercase struct/enum
       (let b0 (load_u8 src s))
       (if (and (ge b0 65) (le b0 90) (call is_valid_ident_span src s e))

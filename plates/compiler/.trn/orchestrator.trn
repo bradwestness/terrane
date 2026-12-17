@@ -934,9 +934,6 @@
     (eff)
     (ret i64)
     (body
-      (if (and (eq c0 61) (eq c1 62)) (then (ret TK_FATARROW)))
-      (if (and (eq c0 124) (eq c1 124)) (then (ret TK_OROR)))
-      (if (and (eq c0 38) (eq c1 38)) (then (ret TK_ANDAND)))
       (if (and (eq c0 61) (eq c1 61)) (then (ret TK_EQEQ)))
       (if (and (eq c0 33) (eq c1 61)) (then (ret TK_BANGEQ)))
       (if (and (eq c0 60) (eq c1 61)) (then (ret TK_LTEQ)))
@@ -961,7 +958,6 @@
       (if (eq c0 42) (then (ret TK_STAR)))
       (if (eq c0 47) (then (ret TK_SLASH)))
       (if (eq c0 37) (then (ret TK_PERCENT)))
-      (if (eq c0 33) (then (ret TK_BANG)))
       (if (eq c0 40) (then (ret TK_LPAREN)))
       (if (eq c0 41) (then (ret TK_RPAREN)))
       (if (eq c0 123) (then (ret TK_LBRACE)))
@@ -1032,22 +1028,49 @@
             (let s i)
             (let_mut acc (sub c0 48))
             (set i (add i 1))
-            (while
-              (inv (and (gt i s) (le i n) (ge acc 0)))
-              (decreases (sub n i))
-              (lt i n)
-              (let ch (load_u8 src i))
-              (if (and (ge ch 48) (le ch 57))
-                (then
-                  (let d (sub ch 48))
-                  (if (gt acc (div (sub 9223372036854775807 d) 10))
-                    (then (ret -1)))
-                  (set acc (add (mul acc 10) d))
-                  (set i (add i 1)))
-                (else
-                  (if (eq ch 95)
-                    (then (set i (add i 1)))
-                    (else (break))))))
+            (let_mut is_hex false)
+            (if (and (eq c0 48) (lt i n))
+              (then
+                (let cx (load_u8 src i))
+                (if (or (eq cx 120) (eq cx 88))
+                  (then (set is_hex true) (set i (add i 1))))))
+            (if is_hex
+              (then
+                (let_mut hdigs 0)
+                (while
+                  (inv (and (gt i s) (le i n) (ge acc 0) (ge hdigs 0)))
+                  (decreases (sub n i))
+                  (lt i n)
+                  (let ch (load_u8 src i))
+                  (let_mut d -1)
+                  (if (and (ge ch 48) (le ch 57)) (then (set d (sub ch 48))))
+                  (if (and (ge ch 97) (le ch 102)) (then (set d (sub ch 87))))
+                  (if (and (ge ch 65) (le ch 70)) (then (set d (sub ch 55))))
+                  (if (ge d 0)
+                    (then
+                      (if (gt acc (div (sub 9223372036854775807 d) 16)) (then (ret -1)))
+                      (set acc (add (mul acc 16) d))
+                      (set hdigs (add hdigs 1))
+                      (set i (add i 1)))
+                    (else (if (eq ch 95) (then (set i (add i 1))) (else (break))))))
+                (if (eq hdigs 0) (then (ret -1))))
+              (else
+                (while
+                  (inv (and (gt i s) (le i n) (ge acc 0)))
+                  (decreases (sub n i))
+                  (lt i n)
+                  (let ch (load_u8 src i))
+                  (if (and (ge ch 48) (le ch 57))
+                    (then
+                      (let d (sub ch 48))
+                      (if (gt acc (div (sub 9223372036854775807 d) 10))
+                        (then (ret -1)))
+                      (set acc (add (mul acc 10) d))
+                      (set i (add i 1)))
+                    (else
+                      (if (eq ch 95)
+                        (then (set i (add i 1)))
+                        (else (break))))))))
             (let off (mul cnt 3))
             (store toks off TK_INT)
             (store toks (add off 1) acc)
@@ -1170,14 +1193,12 @@
                         (then (ret (call ex_slice_eq src s e kw))))))))))))
       (ret false)))
 
-  ; Maps a comparison token kind to `EX_OP_*`, or `0` if not a comparison operator.
+  ; Maps an ordering token kind to `EX_OP_*`, or `0` if not `<`, `<=`, `>`, `>=`.
   (fn ex_cmp_op
     (params (val tk i64))
     (eff)
     (ret i64)
     (body
-      (if (eq tk TK_EQEQ) (then (ret EX_OP_EQ)))
-      (if (eq tk TK_BANGEQ) (then (ret EX_OP_NE)))
       (if (eq tk TK_LT) (then (ret EX_OP_LT)))
       (if (eq tk TK_LTEQ) (then (ret EX_OP_LE)))
       (if (eq tk TK_GT) (then (ret EX_OP_GT)))
@@ -1233,7 +1254,19 @@
           (if (call ex_slice_eq src ts te "if")
             (then
               (let cond (call ex_parse_implies src toks nodes st (add depth 1)))
-              (if (or (lt cond 0) (ne (call ex_peek toks st) TK_LBRACE))
+              (if (lt cond 0) (then (store st 4 1) (ret -1)))
+              (let is_then (call ex_peek_kw src toks st "then"))
+              (if is_then
+                (then
+                  (do (call ex_bump st))
+                  (let tv (call ex_parse_implies src toks nodes st (add depth 1)))
+                  (if (or (lt tv 0) (not (call ex_peek_kw src toks st "else")))
+                    (then (store st 4 1) (ret -1)))
+                  (do (call ex_bump st))
+                  (let ev (call ex_parse_implies src toks nodes st (add depth 1)))
+                  (if (lt ev 0) (then (store st 4 1) (ret -1)))
+                  (ret (call ex_mk_node nodes st EX_SELECT cond tv ev))))
+              (if (ne (call ex_peek toks st) TK_LBRACE)
                 (then (store st 4 1) (ret -1)))
               (do (call ex_bump st))
               (let tv (call ex_parse_implies src toks nodes st (add depth 1)))
@@ -1298,25 +1331,6 @@
                     (then (ret (call ex_mk_node nodes st EX_ENUMTAG a0 0 0))))
                   (if (call ex_slice_eq src ts te "old")
                     (then (ret (call ex_mk_node nodes st EX_OLD a0 0 0))))))
-              (if (and (eq argc 2) (call ex_slice_eq src ts te "is")
-                       (ge head 0) (le (add (mul head 4) 3) (len nodes)))
-                (then
-                  (let a0 (load nodes (add (mul head 4) 1)))
-                  (let next_c (load nodes (add (mul head 4) 2)))
-                  (if (and (ge next_c 0) (le (add (mul next_c 4) 2) (len nodes)))
-                    (then
-                      (let a1 (load nodes (add (mul next_c 4) 1)))
-                      (if (and (ge a1 0) (le (add (mul a1 4) 4) (len nodes)))
-                        (then
-                          (let k1 (load nodes (mul a1 4)))
-                          (let kw1 (load nodes (add (mul a1 4) 3)))
-                          (if (and (eq k1 EX_IDENT) (eq kw1 0))
-                            (then
-                              (let vs (load nodes (add (mul a1 4) 1)))
-                              (let ve (load nodes (add (mul a1 4) 2)))
-                              (ret (call ex_mk_node nodes st EX_ISVAR a0 vs ve))))))))
-                  (store st 4 1)
-                  (ret -1)))
               (if (and (eq argc 2) (or (call ex_slice_eq src ts te "load") (call ex_slice_eq src ts te "load_u8"))
                        (ge head 0) (le (add (mul head 4) 3) (len nodes)))
                 (then
@@ -1338,6 +1352,8 @@
                         (then (ret (call ex_mk_node nodes st EX_FORALL v_id (load nodes (add (mul head 4) 2)) 0))))))
                   (store st 4 1)
                   (ret -1)))
+              (if (call ex_slice_eq src ts te "is")
+                (then (store st 4 1) (ret -1)))
               (ret (call ex_mk_node nodes st EX_CALL ts te head))))
           ; Struct literal: `TypeName { field: expr, ... }` (look ahead past `{` to distinguish from `if cond { ... }`)
           (if (eq (call ex_peek toks st) TK_LBRACE)
@@ -1633,6 +1649,11 @@
                 (then (store st 4 1) (ret -1)))
               (let vs (load toks (add (mul vp 3) 1)))
               (let ve (load toks (add (mul vp 3) 2)))
+              (if (or (lt vs 0) (gt vs ve) (gt ve (len src))
+                      (call ex_slice_eq src vs ve "true")
+                      (call ex_slice_eq src vs ve "false")
+                      (call ex_slice_eq src vs ve "unit"))
+                (then (store st 4 1) (ret -1)))
               (do (call ex_bump st))
               (let iv (call ex_mk_node nodes st EX_ISVAR first vs ve))
               (if (lt iv 0) (then (ret -1)))
@@ -1677,14 +1698,33 @@
         (set guard (add guard 1)))
       (ret comb)))
 
-  ; Parses `&&`.
+  ; Parses non-chaining equality `==`, `!=` (Prec 11, lower than ordering Prec 10).
+  (fn ex_parse_eq
+    (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
+    (eff)
+    (req (ge (len st) 7))
+    (ret i64)
+    (body
+      (let lhs (call ex_parse_cmp src toks nodes st depth))
+      (if (lt lhs 0) (then (ret -1)))
+      (let tk (call ex_peek toks st))
+      (if (or (eq tk TK_EQEQ) (eq tk TK_BANGEQ))
+        (then
+          (do (call ex_bump st))
+          (let rhs (call ex_parse_cmp src toks nodes st depth))
+          (if (lt rhs 0) (then (ret -1)))
+          (let op (select (eq tk TK_EQEQ) EX_OP_EQ EX_OP_NE))
+          (ret (call ex_mk_node nodes st EX_BINARY op lhs rhs))))
+      (ret lhs)))
+
+  ; Parses `and`.
   (fn ex_parse_and
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
     (req (ge (len st) 7))
     (ret i64)
     (body
-      (let_mut lhs (call ex_parse_cmp src toks nodes st depth))
+      (let_mut lhs (call ex_parse_eq src toks nodes st depth))
       (if (lt lhs 0) (then (ret -1)))
       (let_mut guard 0)
       (let tlim (load st 1))
@@ -1693,7 +1733,7 @@
         (decreases (sub tlim guard))
         (and (eq (call ex_peek toks st) TK_ANDAND) (lt guard tlim))
         (do (call ex_bump st))
-        (let rhs (call ex_parse_cmp src toks nodes st depth))
+        (let rhs (call ex_parse_eq src toks nodes st depth))
         (if (lt rhs 0) (then (ret -1)))
         (set lhs (call ex_mk_node nodes st EX_BINARY EX_OP_AND lhs rhs))
         (if (lt lhs 0) (then (ret -1)))
@@ -1723,27 +1763,22 @@
         (set guard (add guard 1)))
       (ret lhs)))
 
-  ; Parses `=>` (implication).
+  ; Parses `implies` (right-associative: `a implies b implies c` -> `(implies a (implies b c))`).
   (fn ex_parse_implies
     (params (ref src bytes) (ref toks buf) (mut nodes buf) (mut st buf) (val depth i64))
     (eff)
     (req (ge (len st) 7))
     (ret i64)
     (body
-      (let_mut lhs (call ex_parse_or src toks nodes st depth))
+      (let lhs (call ex_parse_or src toks nodes st depth))
       (if (lt lhs 0) (then (ret -1)))
-      (let_mut guard 0)
-      (let tlim (load st 1))
-      (while
-        (inv (ge guard 0))
-        (decreases (sub tlim guard))
-        (and (eq (call ex_peek toks st) TK_FATARROW) (lt guard tlim))
-        (do (call ex_bump st))
-        (let rhs (call ex_parse_or src toks nodes st depth))
-        (if (lt rhs 0) (then (ret -1)))
-        (set lhs (call ex_mk_node nodes st EX_BINARY EX_OP_IMPLIES lhs rhs))
-        (if (lt lhs 0) (then (ret -1)))
-        (set guard (add guard 1)))
+      (if (eq (call ex_peek toks st) TK_FATARROW)
+        (then
+          (if (gt depth 64) (then (store st 4 1) (ret -1)))
+          (do (call ex_bump st))
+          (let rhs (call ex_parse_implies src toks nodes st (add depth 1)))
+          (if (lt rhs 0) (then (ret -1)))
+          (ret (call ex_mk_node nodes st EX_BINARY EX_OP_IMPLIES lhs rhs))))
       (ret lhs)))
 
   ; Appends literal `lit` into `out` at cursor `st[5]`, latching `st[6] = 1` on overflow.
@@ -2844,7 +2879,7 @@
                   (else (if (eq e 114) (then (do (call pr_pool_byte pool st 13)))
                     (else (if (eq e 116) (then (do (call pr_pool_byte pool st 9)))
                       (else (if (eq e 48) (then (do (call pr_pool_byte pool st 0)))
-                        (else (if (or (eq e 92) (eq e 34)) (then (do (call pr_pool_byte pool st e)))
+                        (else (if (or (eq e 92) (or (eq e 34) (or (eq e 39) (eq e 124)))) (then (do (call pr_pool_byte pool st e)))
                           (else (if (eq e 120)
                             (then
                               (if (gt 2 (sub n p)) (then (ret (call pr_set_err pool st "short hex escape"))))
@@ -2853,7 +2888,30 @@
                               (if (or (lt h1 0) (lt h2 0)) (then (ret (call pr_set_err pool st "invalid hex escape"))))
                               (set p (add p 2))
                               (do (call pr_pool_byte pool st (bor (shl h1 4) h2))))
-                            (else (do (call pr_pool_byte pool st e)))))))))))))))
+                            (else (if (eq e 117)
+                              (then
+                                (if (gt 4 (sub n p)) (then (ret (call pr_set_err pool st "short unicode escape"))))
+                                (let u1 (call pr_hex_digit (load_u8 src p)))
+                                (let u2 (call pr_hex_digit (load_u8 src (add p 1))))
+                                (let u3 (call pr_hex_digit (load_u8 src (add p 2))))
+                                (let u4 (call pr_hex_digit (load_u8 src (add p 3))))
+                                (if (or (lt u1 0) (or (lt u2 0) (or (lt u3 0) (lt u4 0))))
+                                  (then (ret (call pr_set_err pool st "invalid unicode escape"))))
+                                (let cp (bor (shl u1 12) (bor (shl u2 8) (bor (shl u3 4) u4))))
+                                (if (and (ge cp 55296) (le cp 57343))
+                                  (then (ret (call pr_set_err pool st "invalid surrogate unicode escape"))))
+                                (set p (add p 4))
+                                (if (le cp 127)
+                                  (then (do (call pr_pool_byte pool st cp)))
+                                  (else (if (le cp 2047)
+                                    (then
+                                      (do (call pr_pool_byte pool st (bor 192 (shr_u cp 6))))
+                                      (do (call pr_pool_byte pool st (bor 128 (band cp 63)))))
+                                    (else
+                                      (do (call pr_pool_byte pool st (bor 224 (shr_u cp 12))))
+                                      (do (call pr_pool_byte pool st (bor 128 (band (shr_u cp 6) 63))))
+                                      (do (call pr_pool_byte pool st (bor 128 (band cp 63)))))))))
+                              (else (do (call pr_pool_byte pool st e)))))))))))))))))
               (else (do (call pr_pool_byte pool st c)))))))
       (if (eq closed 0) (then (ret (call pr_set_err pool st "unterminated string literal"))))
       (store st 5 p)

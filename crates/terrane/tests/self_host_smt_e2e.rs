@@ -467,7 +467,7 @@ fn spec_overflow_directive_and_policy_ceiling_enforcement() {
         "expected 8-pass self-hosted pipeline to catch checked overflow: {orch:#?}"
     );
 
-    // Policy ceiling monotonicity: parent `- Overflow: checked` propagates to unset child, rejects weakening to `int` or `bv64`
+    // Policy ceiling monotonicity: parent `- Overflow: checked` propagates to unset child, rejects weakening to `unbounded` or `bv`
     let policy = parse_spec("# demo\n## Limits\n- Overflow: checked\n").expect("policy");
     let child_unset =
         parse_spec("# demo/a\n## Behavior\n### `f(x: int) -> int`\n").expect("child unset");
@@ -476,16 +476,17 @@ fn spec_overflow_directive_and_policy_ceiling_enforcement() {
     assert_eq!(viols_unset, []);
     assert_eq!(eff_unset.budget.smt_mode, Some(SmtMode::Checked));
 
-    let child_int =
-        parse_spec("# demo/a\n## Limits\n- Overflow: int\n## Behavior\n### `f(x: int) -> int`\n")
-            .expect("child int");
+    let child_int = parse_spec(
+        "# demo/a\n## Limits\n- Overflow: unbounded\n## Behavior\n### `f(x: int) -> int`\n",
+    )
+    .expect("child int");
     let (eff_int, viols_int) = apply_policy_ceiling(&policy, "demo/_plate.trn.v.md", &child_int);
     assert_eq!(viols_int.len(), 1);
     assert_eq!(viols_int[0].stage, "policy");
     assert_eq!(eff_int.budget.smt_mode, Some(SmtMode::Checked));
 
     let child_bv =
-        parse_spec("# demo/a\n## Limits\n- Overflow: bv64\n## Behavior\n### `f(x: int) -> int`\n")
+        parse_spec("# demo/a\n## Limits\n- Overflow: bv\n## Behavior\n### `f(x: int) -> int`\n")
             .expect("child bv64");
     let (eff_bv, viols_bv) = apply_policy_ceiling(&policy, "demo/_plate.trn.v.md", &child_bv);
     assert_eq!(viols_bv.len(), 1);

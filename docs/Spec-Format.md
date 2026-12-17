@@ -4,7 +4,7 @@ In Terrane, humans do not review parenthesized `.trn` implementation bodies. Ins
 
 `.trn.v.md` renders natively on GitHub PRs, Wiki, and editors with Markdown tables, prose notes, human byte units (`1 KB`, `8 KB`), chained comparisons (`0 <= n <= 1024`), executable Mermaid diagrams, and multi-seed simulation sweeps—compiling directly into the canonical `Spec` AST for Z3 + Wasmtime enforcement and `.wit` world export.
 
-> Terrane's `.trn.v.md` format implements **[VerifiedMark Core `v0.1` (Level 2)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** and the canonical **[VerifiedMark WebAssembly Profile (`verifiedmark-wasm/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)**. See [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] for Terrane's runtime and tooling bindings.
+> Terrane's `.trn.v.md` format implements **[VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** and the canonical **[VerifiedMark WebAssembly Profile (`verifiedmark-wasm/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)**. See [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] for Terrane's runtime and tooling bindings.
 
 ---
 
@@ -49,7 +49,7 @@ Key readability conveniences in `.trn.v.md`:
 - **Human-friendly permissions & Plate inheritance:** `Only: pure`, `Only: console` (`alloc, io`), `time` (`clock`), `filesystem` (`fs`), `database` (`db`), `network`/`sockets` (`net`), `random` (`rng`), `async`, `http`, `alloc`—automatically allowing listed capabilities and denying everything else. Leaf specs inside a Plate automatically inherit `## Permissions` and `## Limits` from their ancestor `_plate.trn.v.md` manifests; declare them on a leaf only when tightening below the Plate ceiling.
 - **Type aliases:** `int` (`i64`), `float` (`f64`), `text`/`string`/`str` (`bytes`), and `list`/`buffer` (`buf`) alongside `i32`/`i64`/`f64`/`bool`/`unit`/`buf`/`bytes`.
 - **BDD contracts (`Given` / `When ..., returns ...` / `Returns`) & struct `## Invariants`:** Preconditions use `- Given \`...\``; unconditional postconditions use `- Returns \`...\`` (shorthand `- Then \`>= 0\`` → `result >= 0`); conditional postconditions use `- When \`cond\`, then \`post\`` (desugaring to `(cond) implies (post)`). Module-level `## Invariants` (`- \`StructName\`: \`0 <= count <= len(data)\``) are automatically assumed on every input parameter of that struct type and Z3-proved on matching return values and `mut` parameters. Expressions support plain-English `and`, `or`, `not`, `implies`, `x between lo and hi`, `state is Variant` / `state is not Variant`, chained comparisons (`0 <= a <= max`), struct field access (`v.count`, `len(v.data)`), and slice quantifiers (`forall(i, 0, len(result), load(result, i) == 0)`).
-- **Optional named resource profiles (`Profile:`) & structural complexity ceilings:** Instead of specifying raw byte/fuel limits on every leaf spec, declare `- Profile: embedded` (`4 KB` Wasm / `4 KB` memory / `10,000` fuel / `checked` overflow), `- Profile: standard` (`64 KB` / `1 MB` / `1,000,000` / `checked`), or `- Profile: heavy` (`128 KB` / `16 MB` / `50,000,000` / `checked`) once in `_plate.trn.v.md` (with any explicit `Wasm size:`, `Memory:`, `Fuel:`, or `Overflow: checked | bv64 | int` overriding that individual field). Terrane also enforces monotonic structural complexity defaults (`- Max fn params: <= 8`, `- Max fn branches: <= 30`, `- Max loop depth: <= 3`, `- Max fn lines: <= 150`, `- Max file lines: <= 600`) via `compiler/ir_checker` (`E0401`–`E0405`); a child spec can tighten them, and only an ancestor `_plate.trn.v.md` can ratchet a legacy ceiling above defaults.
+- **Optional named resource profiles (`Profile:`) & structural complexity ceilings:** Instead of specifying raw byte/fuel limits on every leaf spec, declare `- Profile: embedded` (`4 KB` Wasm / `4 KB` memory / `10,000` fuel / `checked` overflow), `- Profile: standard` (`64 KB` / `1 MB` / `1,000,000` / `checked`), or `- Profile: heavy` (`128 KB` / `16 MB` / `50,000,000` / `checked`) once in `_plate.trn.v.md` (with any explicit `Wasm size:`, `Memory:`, `Fuel:`, or `Overflow: checked | bv | unbounded` overriding that individual field). Terrane also enforces monotonic structural complexity defaults (`- Max fn params: <= 8`, `- Max fn branches: <= 30`, `- Max loop depth: <= 3`, `- Max fn lines: <= 150`, `- Max file lines: <= 600`) via `compiler/ir_checker` (`E0401`–`E0405`); a child spec can tighten them, and only an ancestor `_plate.trn.v.md` can ratchet a legacy ceiling above defaults.
 - **Inline example tables & uniform `#### Fuzz` sweeps:** Standard Markdown tables sit directly under `### \`fn(...)\``, and `#### Fuzz (N runs, ...)` combines uniform generators (`\`n\`: int(0..=1024)`, `\`s\`: bytes(0..=64)`, `\`s\`: ascii(0..=32)`, `\`xs\`: buf(0..=16, -50..=50)`) with single-backtick relational or boolean rules (`- \`decrypt(encrypt(s, k), k) == s\``, `- \`is_non_neg(n)\``).
 
 ### Generating Rustdoc-Style API Docs (`terrane doc`)
@@ -217,7 +217,7 @@ For side-effectful or distributed systems built on `std/sim/world` or `std/rand/
 - Supports optional `- Given ...` virtual host pre-state bullets (`db`, `fs`, `http`, `clock`) placed before the property bullets and applied fresh before every seed (`Given seed = ...` is rejected inside `#### Simulate` because the header governs the seed sweep).
 - Automatically runs the first seed twice and asserts bit-identical `(return_val, stdout, fuel_consumed, arena_bytes_used)` replay determinism.
 - Supports `==`, `!=`, `<`, `<=`, `>`, and `>=` invariant checks (with full typed arguments and `## Constants`), enforcing `max_fuel` and `max_arena_bytes` on every seed.
-- On failure, returns `stage: "simulate"` with `witness: { "kind": "simulate", "seed": <failing_seed> }` in `verifiedmark-report/0.1` JSON for instant 1-seed replay (`terrane run --seed <failing_seed>`).
+- On failure, returns `stage: "simulate"` with `witness: { "kind": "simulate", "seed": <failing_seed> }` in `verifiedmark-report/0.2` JSON for instant 1-seed replay (`terrane run --seed <failing_seed>`).
 
 ## Stateful Host Scenarios (`#### Scenario:`)
 
@@ -238,7 +238,7 @@ For capability-confined modules interacting with deterministic `SimDb`, `SimFs`,
 - Then `status == 409`
 ```
 
-Supported clauses (per [VerifiedMark Core Level 2](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + [WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)):
+Supported clauses (per [VerifiedMark Core v0.2](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + [WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)):
 - **Setup (`- Given ...`):** `db["k"] = "bytes"`, `db["k"] is absent`, `fs["path"] = "bytes"`, `fs["path"] is absent`, `http METHOD "url" -> <status> "body"`, `http METHOD "url" -> timeout` (deterministic `504` timeout response), `clock = "<rfc3339-utc>"` (pins the virtual clock to a fixed UTC timestamp in ms), `seed = N`.
 - **Invocation (`- When ...`):** `<fn>(args...)` or `advance_clock(<N><ms|s|m|h>)` (one or more sequential steps per scenario, sharing a single persistent `SimDb`/`SimFs`/`SimHttp`/virtual-clock state and invoking any export of the module).
 - **Assertions (`- Then ...`):** `returns == <val>`, `returns contains "bytes"`, `status == <u16>` (HTTP response envelope shorthand), `stdout == "text"`, `stdout contains "text"`, `db["k"] == "bytes"`, `db["k"] is absent`, `fs["path"] == "bytes"`, `fs["path"] is absent`, `http METHOD "url" was called`, `http METHOD "url" was called with "body"`, `http METHOD "url" was not called`.
@@ -283,7 +283,7 @@ Before linking, Terrane proves **behavioral subtyping** for every bound implemen
 5. **Deterministic Scenarios, Seeded Properties & Resource Budgets (`scenario` + `budget`):**
    - Executes every example and seeded property (always including range endpoints) inside Wasmtime and enforces `max_fuel` and `max_arena_bytes`.
 6. **Canonical Machine-Readable Report (`terrane verify --json`):**
-   - Emits JSON conforming to the canonical [`verifiedmark-report/0.1`](https://github.com/bradwestness/verifiedmark/blob/main/schemas/verify-report.v0.1.schema.json) schema (`schema_version`, `profile: "verifiedmark-wasm/0.1"`, `tool`, `passed`, `stage`, `message`, optional `witness`, `summary`, `diagnostics`, and Terrane telemetry in `extensions`).
+   - Emits JSON conforming to the canonical [`verifiedmark-report/0.2`](https://github.com/bradwestness/verifiedmark/blob/main/schemas/verify-report.v0.2.schema.json) schema (`schema_version`, `profile: "verifiedmark-wasm/0.2"`, `tool`, `passed`, `stage`, `message`, `summary`, `diagnostics`, optional `reports`, and Terrane telemetry in `extensions`; witnesses live strictly on `diagnostics[].witness`).
 
 ## Namespaces & Directory Policies (`_plate.trn.v.md`)
 

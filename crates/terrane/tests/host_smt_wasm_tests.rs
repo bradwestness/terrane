@@ -349,9 +349,9 @@ fn smt_and_wasm_capabilities_are_confined_statically_and_at_runtime() {
     let missing_wasm = "(module bad/wasm (fn f (params (ref w bytes) (ref r bytes)) (eff alloc) (ret bytes) (body (ret (host wasm.exec w r)))))";
     assert!(!check_source_self_hosted(missing_wasm).expect("check").ok);
 
-    // 2. Spec with `Only: console, fs` rejects both `smt` and `wasm`
+    // 2. Spec with `Only: alloc, io, fs` rejects both `smt` and `wasm`
     let spec = parse_spec(
-        "# bad/confined\n\n## Permissions\n- Only: `console, fs`\n\n## Behavior\n\n### `f(b: bytes) -> bytes`\n",
+        "# bad/confined\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Behavior\n\n### `f(b: bytes) -> bytes`\n",
     )
     .expect("parse spec");
     let smt_mod = parse_module(

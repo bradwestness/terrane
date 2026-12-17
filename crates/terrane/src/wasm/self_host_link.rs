@@ -29,7 +29,7 @@ pub struct SelfHostPolicyResult {
     pub effective_max_arena_bytes: Option<u32>,
     /// Tightened `max_fuel` ceiling (`None` if unset).
     pub effective_max_fuel: Option<u64>,
-    /// Tightened SMT arithmetic proof mode (`int`, `checked`, `bv64`).
+    /// Tightened SMT arithmetic proof mode (`unbounded`, `checked`, `bv`).
     pub effective_smt_mode: SmtMode,
     /// Whether the tightened effective policy has an explicit SMT mode.
     pub effective_smt_mode_explicit: bool,

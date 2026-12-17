@@ -17,4 +17,4 @@ amounts are always declined.
 Attempts to charge `cents` for `order_id`. Must decline empty order IDs or non-positive amounts.
 
 - Given `len(order_id) <= 64`
-- Returns `(len(order_id) == 0 or cents <= 0) => (result == false)`
+- Returns `(len(order_id) == 0 or cents <= 0) implies (result == false)`

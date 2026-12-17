@@ -38,13 +38,13 @@ impl SmtMode {
         }
     }
 
-    /// Returns the canonical lowercase CLI/spec name (`"int"`, `"checked"`, `"bv64"`).
+    /// Returns the canonical lowercase CLI/spec name (`"unbounded"`, `"checked"`, `"bv"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Int => "int",
+            Self::Int => "unbounded",
             Self::Checked => "checked",
-            Self::Bv64 => "bv64",
+            Self::Bv64 => "bv",
         }
     }
 }
@@ -60,11 +60,11 @@ impl FromStr for SmtMode {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "int" | "unbounded" => Ok(Self::Int),
+            "unbounded" => Ok(Self::Int),
             "checked" => Ok(Self::Checked),
-            "bv64" | "wrapping" => Ok(Self::Bv64),
+            "bv" => Ok(Self::Bv64),
             other => Err(format!(
-                "invalid SMT proof mode '{other}'; expected 'int', 'checked', or 'bv64'"
+                "invalid SMT proof mode '{other}'; expected 'unbounded', 'checked', or 'bv'"
             )),
         }
     }

@@ -3,11 +3,11 @@
 Greets the supplied name (or `"Terrane"` when invoked with no arguments) on the console.
 
 ## Dependencies
-- `std` (allow: `console`)
+- `std` (allow: `alloc, io`)
 
 ## Behavior
 
-### `main(args: text) -> int`
+### `main(args: string) -> int`
 
 Prints `"Hello, <name>!\n"` using the supplied argument (or `"Terrane"` when empty)
 and returns exit code `0`.

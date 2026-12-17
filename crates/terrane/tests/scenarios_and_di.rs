@@ -132,7 +132,7 @@ fn setup_di_workspace(root: &Path) {
 
 Charges `cents`. Must reject non-positive amounts.
 
-- Returns `(cents <= 0) => (result == false)`
+- Returns `(cents <= 0) implies (result == false)`
 ",
     );
 
@@ -147,7 +147,7 @@ Charges `cents`. Must reject non-positive amounts.
     );
     write_file(
         &root.join("billing_impl/good_gateway.trn.v.md"),
-        "# billing_impl/good_gateway\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `charge(cents: int) -> bool`\n\n- Returns `(cents <= 0) => (result == false)`\n",
+        "# billing_impl/good_gateway\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `charge(cents: int) -> bool`\n\n- Returns `(cents <= 0) implies (result == false)`\n",
     );
     write_file(
         &root.join("billing_impl/.trn/good_gateway.trn"),
@@ -171,7 +171,7 @@ Charges `cents`. Must reject non-positive amounts.
     );
     write_file(
         &root.join("billing_impl/http_gateway.trn.v.md"),
-        "# billing_impl/http_gateway\n\n## Permissions\n- Only: `alloc, http`\n\n## Behavior\n\n### `charge(cents: int) -> bool`\n\n- Returns `(cents <= 0) => (result == false)`\n",
+        "# billing_impl/http_gateway\n\n## Permissions\n- Only: `alloc, http`\n\n## Behavior\n\n### `charge(cents: int) -> bool`\n\n- Returns `(cents <= 0) implies (result == false)`\n",
     );
     write_file(
         &root.join("billing_impl/.trn/http_gateway.trn"),
@@ -194,7 +194,7 @@ Charges `cents`. Must reject non-positive amounts.
 
 ### `pay(cents: int) -> bool`
 
-- Returns `(cents <= 0) => (result == false)`
+- Returns `(cents <= 0) implies (result == false)`
 
 | cents | returns |
 | --- | --- |

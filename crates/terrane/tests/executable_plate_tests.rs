@@ -89,7 +89,7 @@ fn explicit_entrypoint_and_single_plate_root_repo_work() {
         build_executable_plate(&name, &plates_root, &[], None).expect("build explicit entrypoint");
     assert_eq!(built.entrypoint.module, "calc/cli");
     assert_eq!(built.entrypoint.function, "run");
-    assert_eq!(built.allowed_effects_mask, Some(0)); // Only: none
+    assert_eq!(built.allowed_effects_mask, Some(0)); // Only: pure
 
     let zero =
         run_executable_plate(&built, &["-5".to_owned(), "5".to_owned()], 1, None).expect("run 0");
@@ -173,7 +173,7 @@ Human-friendly behavior spec with named profile, English contracts, and inline t
 
 ## Limits
 - Profile: `standard`
-- Overflow: `bv64`
+- Overflow: `bv`
 
 ## Behavior
 

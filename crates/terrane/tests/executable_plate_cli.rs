@@ -221,7 +221,7 @@ fn cli_run_executable_plate_with_confined_host_fs_root() {
     .expect("write _plate");
     fs::write(
         plate_dir.join("main.trn.v.md"),
-        "# fs_echo/main\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Behavior\n\n### `main(path: text) -> int`\n",
+        "# fs_echo/main\n\n## Permissions\n- Only: `alloc, io, fs`\n\n## Behavior\n\n### `main(path: string) -> int`\n",
     )
     .expect("write main.trn.v.md");
     fs::write(

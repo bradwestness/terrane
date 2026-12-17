@@ -12,7 +12,7 @@ OCI reference codecs), `cli/component` (WebAssembly Component Model emitter & co
 route validator & OCI client codecs).
 
 ## Permissions
-- Only: `console, fs, smt, wasm`
+- Only: `alloc, io, fs, smt, wasm`
 
 ## Includes
 - `cli/argv`

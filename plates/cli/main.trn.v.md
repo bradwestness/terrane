@@ -23,7 +23,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 
 ## Behavior
 
-### `main(args: text) -> int`
+### `main(args: string) -> int`
 
 Executable Plate entrypoint for `terrane run cli -- <args...>`: converts space-delimited arguments to NUL-delimited `argv`, routes via `cli/argv/router::parse_argv`, prints help/version/error output via `std/io/console::print`, and returns `0` on success or `2` on usage error.
 
@@ -277,7 +277,7 @@ Decodes a standalone Terrane `(fn ...)` S-expression into flat binary metadata T
 
 ### `format_verifiedmark_report_json(req_tlv: bytes) -> bytes`
 
-Formats a verification report TLV into canonical `verifiedmark-report/0.1` JSON via `cli/workspace/vm_report`.
+Formats a verification report TLV into canonical `verifiedmark-report/0.2` JSON via `cli/workspace/vm_report`.
 
 - Given `len(req_tlv) <= 16777216`
 - Returns `len(result) >= 2`

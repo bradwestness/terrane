@@ -203,18 +203,28 @@ fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
     let routes = decode_routes(r)?;
     let scenarios = decode_scenarios(r)?;
     let opt_u32 = |v: i64| (v >= 0).then(|| u32::try_from(v).unwrap_or(u32::MAX));
-    let (max_fn_params, max_fn_branches, max_loop_depth, max_fn_lines, max_file_lines) =
-        if r.rest().is_empty() {
-            (None, None, None, None, None)
-        } else {
-            (
-                opt_u32(r.read_i64().map_err(rt_err)?),
-                opt_u32(r.read_i64().map_err(rt_err)?),
-                opt_u32(r.read_i64().map_err(rt_err)?),
-                opt_u32(r.read_i64().map_err(rt_err)?),
-                opt_u32(r.read_i64().map_err(rt_err)?),
-            )
-        };
+    let read_opt = |r: &mut TlvReader<'_>| r.read_i64().map(opt_u32).map_err(rt_err);
+    let [
+        max_fn_params,
+        max_fn_branches,
+        max_loop_depth,
+        max_fn_lines,
+        max_file_lines,
+    ] = if r.rest().is_empty() {
+        [None; 5]
+    } else {
+        [
+            read_opt(r)?,
+            read_opt(r)?,
+            read_opt(r)?,
+            read_opt(r)?,
+            read_opt(r)?,
+        ]
+    };
+    let vflags = r.rest().first().copied().unwrap_or(0);
+    if !r.rest().is_empty() {
+        let _ = r.read_u8().map_err(rt_err)?;
+    }
     r.expect_eof().map_err(rt_err)?;
 
     Ok(Spec {
@@ -247,6 +257,7 @@ fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
         bindings,
         expect_failure,
         routes,
+        v02_flags: vflags,
     })
 }
 
@@ -358,7 +369,9 @@ fn decode_routes(r: &mut TlvReader<'_>) -> Result<Vec<RouteSpec>, SpecParseError
 }
 
 pub(crate) fn is_valid_namespace(s: &str) -> bool {
-    !s.is_empty() && s.split('/').all(is_valid_ident)
+    !s.is_empty()
+        && s.split('/')
+            .all(|p| !p.starts_with('-') && is_valid_ident(&p.replace('-', "_")))
 }
 
 pub(crate) fn is_valid_ident(s: &str) -> bool {

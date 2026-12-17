@@ -4,7 +4,7 @@ Minimal capability-confined executable Plate demonstrating convention `main.trn.
 entrypoints (`terrane run`, `terrane run -- Alice`, `terrane build`).
 
 ## Permissions
-- Only: `console`
+- Only: `alloc, io`
 
 ## Limits
 - Profile: `embedded`
