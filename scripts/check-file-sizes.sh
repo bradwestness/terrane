@@ -7,6 +7,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BASELINE_FILE="$ROOT_DIR/scripts/file-size-baseline.txt"
+RUST_BUDGET_FILE="$ROOT_DIR/scripts/rust-loc-budget.txt"
 MAX_LINES="${MAX_LINES:-500}"
 
 # Customize per repository: space-separated relative directories (globs expanded below).
@@ -61,11 +62,15 @@ find "${search_dirs[@]}" -type f \
 
 checked=0
 failures=0
+total_rust_lines=0
 
 while IFS= read -r -d '' file; do
   rel="${file#"$ROOT_DIR/"}"
   lines="$(awk 'END { print NR }' < "$file")"
   checked=$((checked + 1))
+  if [[ "$rel" == *.rs ]]; then
+    total_rust_lines=$((total_rust_lines + lines))
+  fi
 
   if baseline_cap="$(lookup_baseline "$rel")"; then
     cap="$baseline_cap"
@@ -95,4 +100,20 @@ if (( failures > 0 )); then
   exit 1
 fi
 
-echo "File-size gate passed (${checked} source files checked; default ceiling ${MAX_LINES} lines)."
+if [[ -f "$RUST_BUDGET_FILE" ]]; then
+  rust_budget="$(awk '/^[[:space:]]*(#|$)/ { next } { print $1; exit }' "$RUST_BUDGET_FILE")"
+  if [[ ! "$rust_budget" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: invalid budget in $RUST_BUDGET_FILE (got: '$rust_budget')." >&2
+    exit 2
+  fi
+  if (( total_rust_lines > rust_budget )); then
+    echo "FAIL  Rust LOC budget exceeded: ${total_rust_lines} > ${rust_budget} lines."
+    echo "Write new logic in self-hosted .trn Plates instead of expanding Stage-0 Rust."
+    exit 1
+  elif (( total_rust_lines < rust_budget )); then
+    echo "TIP   Rust LOC is ${total_rust_lines} < budget ${rust_budget} (ratchet scripts/rust-loc-budget.txt down!)."
+  fi
+  echo "File-size gate passed (${checked} source files checked; default ceiling ${MAX_LINES} lines; Rust LOC ${total_rust_lines}/${rust_budget})."
+else
+  echo "File-size gate passed (${checked} source files checked; default ceiling ${MAX_LINES} lines)."
+fi
