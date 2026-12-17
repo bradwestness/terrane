@@ -370,4 +370,14 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/component/emit::emit_component req_tlv)))))
+      (ret (call cli/component/emit::emit_component req_tlv))))
+
+  ; Exported full `.trn.v.md` specification parser and hydrator.
+  (fn parse_spec_full
+    (params (ref md_in bytes))
+    (eff alloc)
+    (req (le (len md_in) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/spec/hydrate::parse_spec_full md_in)))))

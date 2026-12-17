@@ -224,21 +224,6 @@ impl TlvWriter {
         self.0.extend_from_slice(bytes);
     }
 
-    pub(crate) fn push_str_list(&mut self, items: &[&str]) {
-        self.push_u32(items.len());
-        for s in items {
-            self.push_u32_str(s);
-        }
-    }
-
-    pub(crate) fn push_int_consts(&mut self, int_consts: &[(&str, i64)]) {
-        self.push_u32(int_consts.len());
-        for (name, val) in int_consts {
-            self.push_u16_str(name);
-            self.push_i64(*val);
-        }
-    }
-
     #[must_use]
     pub(crate) fn into_vec(self) -> Vec<u8> {
         self.0

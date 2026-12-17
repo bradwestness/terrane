@@ -2,8 +2,7 @@
 
 use crate::ir::{Module, SExpr, Type, format_expr};
 use crate::spec::ast::{Budget, CaseValue, PropertyScenario, Scenario, Spec, TypedCallScenario};
-use crate::spec::markdown_cases::{resolve_case_stdout, resolve_case_value};
-use crate::spec::markdown_values::typed_vals_match;
+use crate::spec::markdown_values::{resolve_case_stdout, resolve_case_value, typed_vals_match};
 use crate::spec::mermaid_verify::{
     verify_sequence_scenario, verify_state_machine, verify_topology_diagram,
 };

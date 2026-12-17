@@ -1,159 +1,227 @@
-//! Single-pass Executable Markdown (`.trn.v.md`) specification hydrator.
+//! Self-hosted Executable Markdown (`.trn.v.md`) specification parser bridge.
 //!
-//! All structural Markdown scanning (headings, fences, permissions, limits, dependencies,
-//! constants, contracts, example tables, `Case` bullets/fences, Mermaid `stateDiagram-v2` /
-//! `flowchart` / `sequenceDiagram`, `Simulate`, `Fuzz`, and `Property`) runs exclusively in
-//! Terrane's self-hosted `compiler/bootstrap/spec_parser.wasm`. This module hydrates the
-//! emitted flat record stream into the canonical [`Spec`] AST.
+//! All structural Markdown scanning, constant/value resolution, inline infix
+//! lowering, scenario/case/FSM/sequence/property/simulate hydration, and
+//! constant substitution run in-process inside Terrane's self-hosted
+//! `cli.wasm::parse_spec_full` (`plates/cli/spec/`). This module decodes the
+//! returned binary TLV frame into the canonical [`Spec`] AST.
 
+use crate::ir::{SExpr, Type};
 use crate::spec::ast::{
-    Budget, CapabilityPolicy, ExpectFailure, ExportSpec, RouteSpec, Scenario, Spec, SpecParseError,
-    TopologyDiagram, TopologyEdge, TypeInvariant,
+    Budget, CapabilityPolicy, CaseValue, DepSpec, ExpectFailure, ExportSpec, ParamSpec, RouteSpec,
+    Spec, SpecParseError, TypeInvariant,
 };
-use crate::spec::markdown_cases::{CaseBuilder, parse_const_entry, resolve_spec_constants};
-use crate::spec::markdown_helpers::{
-    StateMachineBuilder, hydrate_header, hydrate_sequences, md_err, parse_contract_bullet,
-    parse_inline_expr, parse_table_header, parse_table_row,
-};
+use crate::spec::markdown_values::decode_scenarios;
 use crate::spec::policy::mask_to_effects;
-use crate::spec::property_parse::{PropertyHeader, parse_property_bullet, parse_property_heading};
-use crate::spec::scenario_parse::StatefulScenarioBuilder;
-use crate::spec::simulate::{SimulateHeader, parse_simulate_bullet, parse_simulate_heading};
-use crate::wasm::{
-    SelfHostSpecOutput, SelfHostSpecRecord, SelfHostTableCol, TypedVal,
-    parse_markdown_spec_self_hosted,
-};
+use crate::wasm::tlv::{TlvReader, call_wasm_bytes};
+use crate::wasm::{BOOTSTRAP_CLI_WASM, SmtMode, TypedVal, parse_sexprs};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-enum PendingBlock {
-    None,
-    Case {
-        exp_idx: usize,
-        builder: Box<CaseBuilder>,
-    },
-    StateMachine {
-        exp_idx: usize,
-        builder: Box<StateMachineBuilder>,
-    },
-    StatefulScenario {
-        exp_idx: usize,
-        builder: Box<StatefulScenarioBuilder>,
-    },
-}
+const TAG_INT: u8 = 1;
+const TAG_BOOL: u8 = 2;
+const TAG_UNIT: u8 = 3;
+const TAG_BYTES: u8 = 4;
+const TAG_BUF: u8 = 5;
+const TAG_STRUCT: u8 = 6;
+const TAG_ENUM: u8 = 7;
+const TAG_FILE: u8 = 9;
 
-struct Hydrator<'a> {
-    parsed: &'a SelfHostSpecOutput,
-    constants: BTreeMap<String, TypedVal>,
-    invariants: Vec<TypeInvariant>,
-    exports: Vec<ExportSpec>,
-    scenarios: Vec<Scenario>,
-    saw_topology: bool,
-    is_test_spec: bool,
-    is_interface: bool,
-    bindings: BTreeMap<String, String>,
-    expect_stage: Option<(String, usize)>,
-    expect_contains: Option<(String, usize)>,
-    routes: Vec<RouteSpec>,
-    active_table: Option<(usize, Vec<SelfHostTableCol>)>,
-    active_sim: Option<(usize, SimulateHeader)>,
-    active_fuzz: Option<(usize, PropertyHeader)>,
-    pending: PendingBlock,
+pub(crate) fn md_err(line: usize, msg: impl Into<String>) -> SpecParseError {
+    SpecParseError {
+        line: line.max(1),
+        col: 1,
+        message: msg.into(),
+    }
 }
 
 /// Parses an Executable Markdown (`.trn.v.md`) specification into a [`Spec`].
 pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
-    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-    let parsed = parse_markdown_spec_self_hosted(input)
-        .map_err(|e| md_err(1, format!("self-hosted spec_parser.wasm failed: {e}")))?
-        .map_err(|e| md_err(e.line.max(1), e.describe()))?;
+    let raw = call_wasm_bytes(
+        BOOTSTRAP_CLI_WASM,
+        "parse_spec_full",
+        &[],
+        &[input.as_bytes()],
+        &[],
+    )
+    .map_err(|e| {
+        md_err(
+            1,
+            format!("self-hosted cli.wasm::parse_spec_full failed: {e}"),
+        )
+    })?;
 
-    let (deps, exports) = hydrate_header(&parsed)?;
-    let mut h = Hydrator {
-        parsed: &parsed,
-        constants: BTreeMap::new(),
-        invariants: Vec::new(),
-        exports,
-        scenarios: Vec::new(),
-        saw_topology: false,
-        is_test_spec: false,
-        is_interface: false,
-        bindings: BTreeMap::new(),
-        expect_stage: None,
-        expect_contains: None,
-        routes: Vec::new(),
-        active_table: None,
-        active_sim: None,
-        active_fuzz: None,
-        pending: PendingBlock::None,
-    };
-
-    for rec in &parsed.records {
-        h.apply_record(rec)?;
+    let mut r = TlvReader::new(&raw, "parse_spec_full");
+    let status = r.read_u8().map_err(rt_err)?;
+    if status != 0 {
+        let line = r.read_u32().map_err(rt_err)?;
+        let msg = String::from_utf8(r.rest().to_vec())
+            .map_err(|e| md_err(line, format!("invalid UTF-8 error message: {e}")))?;
+        return Err(md_err(line, msg));
     }
-    h.flush_pending()?;
+    decode_spec_tlv(&mut r)
+}
 
-    let Hydrator {
-        constants,
-        mut invariants,
-        mut exports,
-        mut scenarios,
-        saw_topology,
-        is_test_spec,
-        is_interface,
-        bindings,
-        expect_stage,
-        expect_contains,
-        routes,
-        ..
-    } = h;
+pub(crate) fn rt_err(e: impl std::fmt::Display) -> SpecParseError {
+    md_err(1, format!("parse_spec_full TLV decode failed: {e}"))
+}
 
-    let expect_failure = match (expect_stage, expect_contains) {
-        (Some((stage, _)), contains) => Some(ExpectFailure {
-            stage,
-            contains: contains.map(|(c, _)| c),
-        }),
-        (None, Some((_, line))) => {
-            return Err(md_err(
-                line,
-                "## Expect Failure requires a '- Stage: <stage>' bullet",
-            ));
+pub(crate) fn read_opt_str(r: &mut TlvReader<'_>) -> Result<Option<String>, SpecParseError> {
+    if r.read_u8().map_err(rt_err)? != 0 {
+        Ok(Some(r.read_str().map_err(rt_err)?))
+    } else {
+        Ok(None)
+    }
+}
+
+fn parse_type_name(s: String) -> Type {
+    match s.as_str() {
+        "i64" => Type::I64,
+        "i32" => Type::I32,
+        "f64" => Type::F64,
+        "bool" => Type::Bool,
+        "unit" => Type::Unit,
+        "buf" => Type::Buf,
+        "bytes" => Type::Bytes,
+        _ => Type::Named(s),
+    }
+}
+
+pub(crate) fn parse_single_sexpr(src: &str) -> Result<SExpr, SpecParseError> {
+    let mut parsed = parse_sexprs(src)
+        .map_err(|e| md_err(1, format!("self-hosted S-expr parse failed: {e}")))?
+        .map_err(|e| md_err(1, e.to_string()))?;
+    if parsed.exprs.len() != 1 {
+        return Err(md_err(
+            1,
+            format!(
+                "expected single lowered expression, got {}",
+                parsed.exprs.len()
+            ),
+        ));
+    }
+    Ok(parsed.exprs.remove(0))
+}
+
+fn decode_spec_val(r: &mut TlvReader<'_>) -> Result<TypedVal, SpecParseError> {
+    match r.read_u8().map_err(rt_err)? {
+        TAG_INT => Ok(TypedVal::I64(r.read_i64().map_err(rt_err)?)),
+        TAG_BOOL => Ok(TypedVal::Bool(r.read_u8().map_err(rt_err)? != 0)),
+        TAG_UNIT => Ok(TypedVal::Unit),
+        TAG_BYTES => {
+            let _is_b_lit = r.read_u8().map_err(rt_err)?;
+            Ok(TypedVal::Bytes(r.read_bytes().map_err(rt_err)?))
         }
-        (None, None) => None,
+        TAG_BUF => {
+            let cnt = r.read_u32().map_err(rt_err)?;
+            let mut elems = Vec::with_capacity(cnt.min(r.remaining() / 9));
+            for _ in 0..cnt {
+                let etag = r.read_u8().map_err(rt_err)?;
+                if etag != TAG_INT {
+                    return Err(md_err(1, format!("unexpected buf element tag {etag}")));
+                }
+                elems.push(r.read_i64().map_err(rt_err)?);
+            }
+            Ok(TypedVal::Buf(elems))
+        }
+        TAG_STRUCT => {
+            let raw_name = r.read_str().map_err(rt_err)?;
+            let cnt = r.read_u32().map_err(rt_err)?;
+            let mut fields = Vec::with_capacity(cnt.min(64));
+            for _ in 0..cnt {
+                let k = r.read_str().map_err(rt_err)?;
+                let v = decode_spec_val(r)?;
+                fields.push((k, v));
+            }
+            Ok(TypedVal::Struct {
+                name: (!raw_name.is_empty()).then_some(raw_name),
+                fields,
+            })
+        }
+        TAG_ENUM => {
+            let variant = r.read_str().map_err(rt_err)?;
+            let cnt = r.read_u32().map_err(rt_err)?;
+            let mut fields = Vec::with_capacity(cnt.min(64));
+            for _ in 0..cnt {
+                fields.push(decode_spec_val(r)?);
+            }
+            Ok(TypedVal::Enum { variant, fields })
+        }
+        tag => Err(md_err(1, format!("unknown spec value tag {tag}"))),
+    }
+}
+
+pub(crate) fn decode_case_val(r: &mut TlvReader<'_>) -> Result<CaseValue, SpecParseError> {
+    let peek = *r
+        .rest()
+        .first()
+        .ok_or_else(|| md_err(1, "truncated CaseValue TLV"))?;
+    if peek == TAG_FILE {
+        let _ = r.read_u8().map_err(rt_err)?;
+        return Ok(CaseValue::FileBytes(r.read_str().map_err(rt_err)?));
+    }
+    Ok(CaseValue::Val(decode_spec_val(r)?))
+}
+
+pub(crate) fn decode_case_val_list(
+    r: &mut TlvReader<'_>,
+) -> Result<Vec<CaseValue>, SpecParseError> {
+    let cnt = r.read_u32().map_err(rt_err)?;
+    let mut out = Vec::with_capacity(cnt.min(64));
+    for _ in 0..cnt {
+        out.push(decode_case_val(r)?);
+    }
+    Ok(out)
+}
+
+fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
+    let name = r.read_str().map_err(rt_err)?;
+    let doc = read_opt_str(r)?;
+    let has_allowlist = r.read_u8().map_err(rt_err)? != 0;
+    let allow_mask = u16::try_from(r.read_u16().map_err(rt_err)?).unwrap_or(0);
+    let deny_mask = u16::try_from(r.read_u16().map_err(rt_err)?).unwrap_or(0);
+    let max_wasm = r.read_i64().map_err(rt_err)?;
+    let max_arena = r.read_i64().map_err(rt_err)?;
+    let max_fuel = r.read_i64().map_err(rt_err)?;
+    let smt_explicit = r.read_u8().map_err(rt_err)? != 0;
+    let smt_bits = r.read_u8().map_err(rt_err)?;
+    let is_test_spec = r.read_u8().map_err(rt_err)? != 0;
+    let is_interface = r.read_u8().map_err(rt_err)? != 0;
+    let expect_failure = if r.read_u8().map_err(rt_err)? != 0 {
+        let stage = r.read_str().map_err(rt_err)?;
+        let contains = read_opt_str(r)?;
+        Some(ExpectFailure { stage, contains })
+    } else {
+        None
     };
 
-    if saw_topology || !parsed.topology_edges.is_empty() {
-        let edges = parsed
-            .topology_edges
-            .iter()
-            .map(|e| TopologyEdge {
-                from: e.from.clone(),
-                to: e.to.clone(),
-                allow: e.allow_mask.map(mask_to_effects),
-            })
-            .collect();
-        scenarios.push(Scenario::Topology(TopologyDiagram { edges }));
-    }
-    hydrate_sequences(&parsed.sequence_scenarios, &constants, &mut scenarios)?;
-    resolve_spec_constants(&constants, &mut invariants, &mut exports, &mut scenarios);
+    let deps = decode_deps(r)?;
+    let constants = decode_constants(r)?;
+    let invariants = decode_invariants(r)?;
+    let exports = decode_exports(r)?;
+    let bindings = decode_bindings(r)?;
+    let routes = decode_routes(r)?;
+    let scenarios = decode_scenarios(r)?;
+    r.expect_eof().map_err(rt_err)?;
 
     Ok(Spec {
-        name: parsed.name,
+        name,
         version: "v1".to_owned(),
-        doc: parsed.doc,
+        doc,
         capabilities: CapabilityPolicy {
-            has_allowlist: parsed.has_allowlist,
-            allow: mask_to_effects(parsed.allow_mask),
-            deny: mask_to_effects(parsed.deny_mask),
+            has_allowlist,
+            allow: mask_to_effects(allow_mask),
+            deny: mask_to_effects(deny_mask),
         },
         deps,
         constants,
         invariants,
         exports,
         budget: Budget {
-            max_wasm_bytes: parsed.max_wasm_bytes,
-            max_arena_bytes: parsed.max_arena_bytes,
-            max_fuel: parsed.max_fuel,
-            smt_mode: parsed.smt_mode_explicit.then_some(parsed.smt_mode),
+            max_wasm_bytes: (max_wasm >= 0).then(|| usize::try_from(max_wasm).unwrap_or(0)),
+            max_arena_bytes: (max_arena >= 0).then(|| u32::try_from(max_arena).unwrap_or(0)),
+            max_fuel: (max_fuel >= 0).then(|| u64::try_from(max_fuel).unwrap_or(0)),
+            smt_mode: smt_explicit.then(|| SmtMode::from_bits(u64::from(smt_bits))),
         },
         scenarios,
         is_test_spec,
@@ -164,297 +232,111 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     })
 }
 
-impl Hydrator<'_> {
-    fn flush_pending(&mut self) -> Result<(), SpecParseError> {
-        match std::mem::replace(&mut self.pending, PendingBlock::None) {
-            PendingBlock::None => Ok(()),
-            PendingBlock::Case { exp_idx, builder } => {
-                self.scenarios
-                    .push(Scenario::TypedCall(builder.finish(&self.exports[exp_idx])?));
-                Ok(())
-            }
-            PendingBlock::StateMachine { exp_idx, builder } => {
-                self.scenarios.push(Scenario::StateMachine(
-                    builder.finish(&self.exports[exp_idx], &self.parsed.exports[exp_idx])?,
-                ));
-                Ok(())
-            }
-            PendingBlock::StatefulScenario { exp_idx, builder } => {
-                self.scenarios
-                    .push(Scenario::Stateful(builder.finish(&self.exports[exp_idx])?));
-                Ok(())
-            }
-        }
+fn decode_deps(r: &mut TlvReader<'_>) -> Result<Vec<DepSpec>, SpecParseError> {
+    let cnt = r.read_u32().map_err(rt_err)?;
+    let mut deps = Vec::with_capacity(cnt.min(64));
+    for _ in 0..cnt {
+        let plate = r.read_str().map_err(rt_err)?;
+        let hash = read_opt_str(r)?;
+        let raw_mask = r.read_u32().map_err(rt_err)?;
+        let allow = (raw_mask != u32::MAX as usize)
+            .then(|| mask_to_effects(u16::try_from(raw_mask).unwrap_or(0)));
+        deps.push(DepSpec { plate, hash, allow });
     }
+    Ok(deps)
+}
 
-    fn apply_record(&mut self, rec: &SelfHostSpecRecord) -> Result<(), SpecParseError> {
-        match rec {
-            SelfHostSpecRecord::CaseBullet {
-                exp_idx,
-                bullet,
-                line,
-            } => {
-                if let PendingBlock::Case { builder, .. } = &mut self.pending {
-                    builder.handle_bullet(
-                        bullet,
-                        *line,
-                        &self.exports[*exp_idx],
-                        &self.constants,
-                    )?;
-                }
-                return Ok(());
-            }
-            SelfHostSpecRecord::CaseFence { raw_body, line, .. } => {
-                if let PendingBlock::Case { builder, .. } = &mut self.pending {
-                    builder.apply_fence(raw_body, *line)?;
-                }
-                return Ok(());
-            }
-            SelfHostSpecRecord::StateMachineBullet { bullet, line, .. } => {
-                if let PendingBlock::StateMachine { builder, .. } = &mut self.pending {
-                    builder.handle_bullet(bullet, *line)?;
-                }
-                return Ok(());
-            }
-            SelfHostSpecRecord::StateMachineFence { .. } => {
-                if let PendingBlock::StateMachine { builder, .. } = &mut self.pending {
-                    builder.mark_diagram();
-                }
-                return Ok(());
-            }
-            SelfHostSpecRecord::ScenarioBullet {
-                exp_idx,
-                bullet,
-                line,
-            } => {
-                if let PendingBlock::StatefulScenario { builder, .. } = &mut self.pending {
-                    builder.handle_bullet(
-                        bullet,
-                        *line,
-                        &self.exports,
-                        *exp_idx,
-                        &self.constants,
-                    )?;
-                }
-                return Ok(());
-            }
-            _ => self.flush_pending()?,
-        }
-        self.apply_top_record(rec)
+fn decode_constants(r: &mut TlvReader<'_>) -> Result<BTreeMap<String, TypedVal>, SpecParseError> {
+    let cnt = r.read_u32().map_err(rt_err)?;
+    let mut constants = BTreeMap::new();
+    for _ in 0..cnt {
+        let k = r.read_str().map_err(rt_err)?;
+        let v = decode_spec_val(r)?;
+        constants.insert(k, v);
     }
+    Ok(constants)
+}
 
-    fn apply_top_record(&mut self, rec: &SelfHostSpecRecord) -> Result<(), SpecParseError> {
-        match rec {
-            SelfHostSpecRecord::Const { name, value, line } => {
-                parse_const_entry(name, value, *line, &mut self.constants)
-            }
-            SelfHostSpecRecord::Invariant {
-                type_name,
-                expr,
-                line,
-            } => {
-                self.invariants.push(TypeInvariant {
-                    type_name: type_name.clone(),
-                    expr: parse_inline_expr(expr, *line)?,
-                });
-                Ok(())
-            }
-            SelfHostSpecRecord::Contract {
-                exp_idx,
-                bullet,
-                line,
-            } => parse_contract_bullet(bullet, *line, &mut self.exports[*exp_idx]),
-            SelfHostSpecRecord::ExampleHeader { exp_idx, row, line } => {
-                let schema = parse_table_header(row, *line, &self.exports[*exp_idx])?;
-                self.active_table = Some((*exp_idx, schema));
-                Ok(())
-            }
-            SelfHostSpecRecord::ExampleRow { exp_idx, row, line } => {
-                if let Some((tbl_exp, schema)) = &self.active_table
-                    && *tbl_exp == *exp_idx
-                {
-                    let sc = parse_table_row(
-                        row,
-                        *line,
-                        &self.exports[*exp_idx],
-                        schema,
-                        &self.constants,
-                    )?;
-                    self.scenarios.push(sc);
-                }
-                Ok(())
-            }
-            SelfHostSpecRecord::TopologyStart => {
-                self.saw_topology = true;
-                Ok(())
-            }
-            SelfHostSpecRecord::TestsSection => {
-                self.is_test_spec = true;
-                Ok(())
-            }
-            SelfHostSpecRecord::InterfaceSection => {
-                self.is_interface = true;
-                Ok(())
-            }
-            SelfHostSpecRecord::Binding {
-                iface,
-                target,
-                line,
-            } => {
-                if self
-                    .bindings
-                    .insert(iface.clone(), target.clone())
-                    .is_some()
-                {
-                    return Err(md_err(
-                        *line,
-                        format!("duplicate binding for interface '{iface}'"),
-                    ));
-                }
-                Ok(())
-            }
-            SelfHostSpecRecord::Route {
-                method,
-                path,
-                handler,
-            } => {
-                self.routes.push(RouteSpec {
-                    method: method.clone(),
-                    path: path.clone(),
-                    handler: handler.clone(),
-                });
-                Ok(())
-            }
-            SelfHostSpecRecord::ExpectFailure {
-                is_contains,
-                value,
-                line,
-            } => self.apply_expect_failure(*is_contains, value, *line),
-            _ => self.apply_scenario_record(rec),
-        }
+fn decode_invariants(r: &mut TlvReader<'_>) -> Result<Vec<TypeInvariant>, SpecParseError> {
+    let cnt = r.read_u32().map_err(rt_err)?;
+    let mut invariants = Vec::with_capacity(cnt.min(64));
+    for _ in 0..cnt {
+        let type_name = r.read_str().map_err(rt_err)?;
+        let expr_src = r.read_str().map_err(rt_err)?;
+        invariants.push(TypeInvariant {
+            type_name,
+            expr: parse_single_sexpr(&expr_src)?,
+        });
     }
+    Ok(invariants)
+}
 
-    fn apply_expect_failure(
-        &mut self,
-        is_contains: bool,
-        value: &str,
-        line: usize,
-    ) -> Result<(), SpecParseError> {
-        if is_contains {
-            self.expect_contains = Some((value.to_owned(), line));
-            return Ok(());
+fn decode_exports(r: &mut TlvReader<'_>) -> Result<Vec<ExportSpec>, SpecParseError> {
+    let cnt = r.read_u32().map_err(rt_err)?;
+    let mut exports = Vec::with_capacity(cnt.min(128));
+    for _ in 0..cnt {
+        let name = r.read_str().map_err(rt_err)?;
+        let doc = read_opt_str(r)?;
+        let pcnt = r.read_u32().map_err(rt_err)?;
+        let mut params = Vec::with_capacity(pcnt.min(32));
+        for _ in 0..pcnt {
+            let pname = r.read_str().map_err(rt_err)?;
+            let pty = parse_type_name(r.read_str().map_err(rt_err)?);
+            let pdoc = read_opt_str(r)?;
+            params.push(ParamSpec {
+                name: pname,
+                ty: pty,
+                doc: pdoc,
+            });
         }
-        let stage = value.to_ascii_lowercase();
-        if !matches!(
-            stage.as_str(),
-            "check"
-                | "capabilities"
-                | "dependencies"
-                | "proof"
-                | "budget"
-                | "scenario"
-                | "export"
-                | "exports"
-                | "routes"
-                | "interface"
-        ) {
-            return Err(md_err(
-                line,
-                format!(
-                    "invalid Expect Failure stage '{value}' (expected check, capabilities, dependencies, proof, budget, scenario, exports, routes, or interface)"
-                ),
-            ));
+        let ret = parse_type_name(r.read_str().map_err(rt_err)?);
+        let rcnt = r.read_u32().map_err(rt_err)?;
+        let mut requires = Vec::with_capacity(rcnt.min(64));
+        for _ in 0..rcnt {
+            requires.push(parse_single_sexpr(&r.read_str().map_err(rt_err)?)?);
         }
-        self.expect_stage = Some((stage, line));
-        Ok(())
+        let ecnt = r.read_u32().map_err(rt_err)?;
+        let mut ensures = Vec::with_capacity(ecnt.min(64));
+        for _ in 0..ecnt {
+            ensures.push(parse_single_sexpr(&r.read_str().map_err(rt_err)?)?);
+        }
+        exports.push(ExportSpec {
+            name,
+            doc,
+            params,
+            ret,
+            requires,
+            ensures,
+        });
     }
+    Ok(exports)
+}
 
-    fn apply_scenario_record(&mut self, rec: &SelfHostSpecRecord) -> Result<(), SpecParseError> {
-        match rec {
-            SelfHostSpecRecord::CaseStart {
-                exp_idx,
-                label,
-                line,
-            } => {
-                let param_count = self.exports[*exp_idx].params.len();
-                self.pending = PendingBlock::Case {
-                    exp_idx: *exp_idx,
-                    builder: Box::new(CaseBuilder::from_label(label.clone(), *line, param_count)),
-                };
-                Ok(())
-            }
-            SelfHostSpecRecord::StateMachineStart { exp_idx, line } => {
-                self.pending = PendingBlock::StateMachine {
-                    exp_idx: *exp_idx,
-                    builder: Box::new(StateMachineBuilder::new(*line)),
-                };
-                Ok(())
-            }
-            SelfHostSpecRecord::ScenarioStart {
-                exp_idx,
-                label,
-                line,
-            } => {
-                self.pending = PendingBlock::StatefulScenario {
-                    exp_idx: *exp_idx,
-                    builder: Box::new(StatefulScenarioBuilder::from_label(label.clone(), *line)),
-                };
-                Ok(())
-            }
-            SelfHostSpecRecord::SimulateHeader {
-                exp_idx,
-                heading,
-                line,
-            } => {
-                let hdr = parse_simulate_heading(heading, *line, &self.constants)?;
-                self.active_sim = Some((*exp_idx, hdr));
-                Ok(())
-            }
-            SelfHostSpecRecord::SimulateBullet {
-                exp_idx,
-                bullet,
-                line,
-            } => {
-                if let Some((sim_exp, hdr)) = self.active_sim
-                    && sim_exp == *exp_idx
-                {
-                    let sim = parse_simulate_bullet(
-                        bullet,
-                        *line,
-                        hdr,
-                        &self.exports[*exp_idx],
-                        &self.constants,
-                    )?;
-                    self.scenarios.push(Scenario::Simulate(sim));
-                }
-                Ok(())
-            }
-            SelfHostSpecRecord::FuzzHeader {
-                exp_idx,
-                heading,
-                line,
-            } => {
-                let hdr = parse_property_heading(heading, *line, &self.constants)?;
-                self.active_fuzz = Some((*exp_idx, hdr));
-                Ok(())
-            }
-            SelfHostSpecRecord::FuzzBullet {
-                exp_idx,
-                bullet,
-                line,
-            } => {
-                if let Some((f_exp, hdr)) = &self.active_fuzz
-                    && *f_exp == *exp_idx
-                {
-                    let sc =
-                        parse_property_bullet(bullet, *line, hdr, &self.exports[*exp_idx].name)?;
-                    self.scenarios.push(sc);
-                }
-                Ok(())
-            }
-            _ => Ok(()),
-        }
+fn decode_bindings(r: &mut TlvReader<'_>) -> Result<BTreeMap<String, String>, SpecParseError> {
+    let cnt = r.read_u32().map_err(rt_err)?;
+    let mut bindings = BTreeMap::new();
+    for _ in 0..cnt {
+        let iface = r.read_str().map_err(rt_err)?;
+        let target = r.read_str().map_err(rt_err)?;
+        bindings.insert(iface, target);
     }
+    Ok(bindings)
+}
+
+fn decode_routes(r: &mut TlvReader<'_>) -> Result<Vec<RouteSpec>, SpecParseError> {
+    let cnt = r.read_u32().map_err(rt_err)?;
+    let mut routes = Vec::with_capacity(cnt.min(128));
+    for _ in 0..cnt {
+        let method = r.read_str().map_err(rt_err)?;
+        let path = r.read_str().map_err(rt_err)?;
+        let handler = r.read_str().map_err(rt_err)?;
+        routes.push(RouteSpec {
+            method,
+            path,
+            handler,
+        });
+    }
+    Ok(routes)
 }
 
 pub(crate) fn is_valid_namespace(s: &str) -> bool {
@@ -468,4 +350,29 @@ pub(crate) fn is_valid_ident(s: &str) -> bool {
     };
     (first.is_ascii_alphabetic() || first == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+pub(crate) fn canonical_dep_type_name(raw: &str) -> Cow<'_, str> {
+    let Some((ns, ty)) = raw.split_once("::") else {
+        return Cow::Borrowed(raw);
+    };
+    if ns.is_empty()
+        || !ns.split('/').all(is_valid_ident)
+        || !is_valid_ident(ty)
+        || !ty.as_bytes()[0].is_ascii_uppercase()
+    {
+        return Cow::Borrowed(raw);
+    }
+    let mut out = String::with_capacity(6 + ns.len() + ty.len());
+    out.push_str("Dep_");
+    for b in ns.bytes() {
+        out.push(if b.is_ascii_alphanumeric() {
+            char::from(b)
+        } else {
+            '_'
+        });
+    }
+    out.push_str("__");
+    out.push_str(ty);
+    Cow::Owned(out)
 }

@@ -9,8 +9,7 @@
 
 use crate::ir::Module;
 use crate::spec::ast::{Budget, CapabilityPolicy, Spec, SpecParseError};
-use crate::spec::markdown::is_valid_namespace;
-use crate::spec::markdown_helpers::md_err;
+use crate::spec::markdown::{is_valid_namespace, md_err};
 use crate::spec::parse_spec;
 use crate::spec::plate_plan::inspect_plate;
 use crate::spec::policy::mask_to_effects;
