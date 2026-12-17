@@ -35,8 +35,18 @@ pub struct SelfHostPolicyResult {
     pub effective_smt_mode_explicit: bool,
     /// Bitmask of child capabilities that violated the ancestor policy.
     pub offending_cap_mask: u16,
-    /// Bitmask of budget fields (`1=wasm, 2=arena, 4=fuel, 8=smt_mode`) that violated ancestor ceilings.
-    pub offending_budget_mask: u8,
+    /// Bitmask of budget/complexity fields (`1=wasm, 2=arena, 4=fuel, 8=smt_mode, 16=params, 32=branches, 64=loop_depth, 128=fn_lines, 256=file_lines`) that violated ancestor ceilings.
+    pub offending_budget_mask: u16,
+    /// Tightened `max_fn_params` ceiling (`None` if unset).
+    pub effective_max_fn_params: Option<u32>,
+    /// Tightened `max_fn_branches` ceiling (`None` if unset).
+    pub effective_max_fn_branches: Option<u32>,
+    /// Tightened `max_loop_depth` ceiling (`None` if unset).
+    pub effective_max_loop_depth: Option<u32>,
+    /// Tightened `max_fn_lines` ceiling (`None` if unset).
+    pub effective_max_fn_lines: Option<u32>,
+    /// Tightened `max_file_lines` ceiling (`None` if unset).
+    pub effective_max_file_lines: Option<u32>,
     /// Exact Wasm instruction fuel consumed.
     pub fuel_consumed: u64,
 }
@@ -105,6 +115,13 @@ pub fn apply_policy_ceiling_with_wasm(
     }
     let eff_flags = words[2];
     let eff_u64 = u64::try_from(eff_flags).unwrap_or(0);
+    let opt_u32 = |idx: usize| {
+        words
+            .get(idx)
+            .copied()
+            .filter(|&w| w >= 0)
+            .map(|w| u32::try_from(w).unwrap_or(u32::MAX))
+    };
     Ok(SelfHostPolicyResult {
         violation_mask: u64::try_from(words[0]).unwrap_or(0),
         violation_count: usize::try_from(words[1]).unwrap_or(0),
@@ -118,7 +135,12 @@ pub fn apply_policy_ceiling_with_wasm(
         effective_smt_mode: SmtMode::from_bits(eff_u64 >> 33),
         effective_smt_mode_explicit: ((eff_u64 >> 35) & 1) != 0,
         offending_cap_mask: u16::try_from(words[6]).unwrap_or(0),
-        offending_budget_mask: u8::try_from(words[7]).unwrap_or(0),
+        offending_budget_mask: u16::try_from(words[7]).unwrap_or(0),
+        effective_max_fn_params: opt_u32(8),
+        effective_max_fn_branches: opt_u32(9),
+        effective_max_loop_depth: opt_u32(10),
+        effective_max_fn_lines: opt_u32(11),
+        effective_max_file_lines: opt_u32(12),
         fuel_consumed: run.fuel_consumed,
     })
 }

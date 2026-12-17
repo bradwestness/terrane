@@ -14,6 +14,8 @@
   (const VIOL_MAX_ARENA i64 8)
   (const VIOL_MAX_FUEL i64 16)
   (const VIOL_SMT_MODE i64 32)
+  (const VIOL_COMPLEXITY i64 64)
+  (const REC_COMPLEXITY i64 40)
 
   ; Tree-shaker status codes (`tree_shake_graph` out[0])
   (const STATUS_OK i64 0)
@@ -58,15 +60,55 @@
           (set allow_hits (band module_eff_mask not_allowed))))
       (ret (band (bor denied_hits allow_hits) CAP_MASK_16))))
 
-  ; Applies ancestor policy header `policy_hdr` onto `child_hdr` (both 16-word `spec_parser` headers).
-  ; Returns an 8-word buffer:
+  ; Reads optional `REC_COMPLEXITY` (kind 40) record from `spec_parser` buffer `hdr` into 5-word `out5`
+  ; (`[max_fn_params, max_fn_branches, max_loop_depth, max_fn_lines, max_file_lines]`, `-1` if unset).
+  (fn read_sbuf_complexity
+    (params (ref hdr buf) (mut out5 buf))
+    (eff)
+    (req (and (ge (len hdr) 16) (ge (len out5) 5)))
+    (ret unit)
+    (body
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k 5)))
+        (decreases (sub 5 k))
+        (lt k 5)
+        (store out5 k -1)
+        (set k (add k 1)))
+      (let hlen (len hdr))
+      (if (lt hlen 22) (then (ret unit)))
+      (let max_rc (div (sub hlen 16) 6))
+      (let rc0 (load hdr 8))
+      (let rc1 (select (lt rc0 0) 0 rc0))
+      (let rc (select (gt rc1 max_rc) max_rc rc1))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rc)))
+        (decreases (sub rc ri))
+        (lt ri rc)
+        (let rb (add 16 (mul ri 6)))
+        (if (gt (add rb 6) hlen) (then (break)))
+        (if (eq (load hdr rb) REC_COMPLEXITY)
+          (then
+            (store out5 0 (load hdr (add rb 1)))
+            (store out5 1 (load hdr (add rb 2)))
+            (store out5 2 (load hdr (add rb 3)))
+            (store out5 3 (load hdr (add rb 4)))
+            (store out5 4 (load hdr (add rb 5)))
+            (break)))
+        (set ri (add ri 1)))
+      (ret unit)))
+
+  ; Applies ancestor policy header `policy_hdr` onto `child_hdr` (16-word header or full `spec_parser` sbuf).
+  ; Returns a 13-word buffer:
   ;   [violation_mask, violation_count, eff_cap_flags, eff_wasm, eff_arena, eff_fuel,
-  ;    offending_cap_mask, offending_budget_mask]
+  ;    offending_cap_mask, offending_budget_mask,
+  ;    eff_params, eff_branches, eff_loop_depth, eff_fn_lines, eff_file_lines]
   (fn apply_policy_ceiling
     (params (ref policy_hdr buf) (ref child_hdr buf))
     (eff alloc)
     (req (and (ge (len policy_hdr) 16) (ge (len child_hdr) 16)))
-    (ens (eq (len result) 8))
+    (ens (eq (len result) 13))
     (ret buf)
     (body
       (let p_flags (load policy_hdr 4))
@@ -183,7 +225,41 @@
                   (set bad_budgets (bor bad_budgets 4))
                   (set eff_fuel p_fuel)))))))
 
-      (let out (alloc 8))
+      ; 4. Tighten structural complexity ceilings monotonically (defaults: 8 / 30 / 3 / 150 / 600).
+      (let p_comp (alloc 5))
+      (let c_comp (alloc 5))
+      (do (call read_sbuf_complexity policy_hdr p_comp))
+      (do (call read_sbuf_complexity child_hdr c_comp))
+      (let defs (alloc 5))
+      (store defs 0 8)
+      (store defs 1 30)
+      (store defs 2 3)
+      (store defs 3 150)
+      (store defs 4 600)
+
+      (let out (alloc 13))
+      (let_mut ci 0)
+      (while
+        (inv (and (ge ci 0) (le ci 5)))
+        (decreases (sub 5 ci))
+        (lt ci 5)
+        (let pv (load p_comp ci))
+        (let cv (load c_comp ci))
+        (let p_eff (select (ge pv 0) pv (load defs ci)))
+        (let_mut ev pv)
+        (if (ge cv 0)
+          (then
+            (if (gt cv p_eff)
+              (then
+                (set v_mask (bor v_mask VIOL_COMPLEXITY))
+                (set v_cnt (add v_cnt 1))
+                (set bad_budgets (bor bad_budgets (shl 1 (add 4 ci))))
+                (set ev p_eff))
+              (else
+                (set ev cv)))))
+        (store out (add 8 ci) ev)
+        (set ci (add ci 1)))
+
       (store out 0 v_mask)
       (store out 1 v_cnt)
       (store out 2 eff_flags)

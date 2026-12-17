@@ -61,8 +61,8 @@ pub fn pack_cap_flags(policy: &CapabilityPolicy) -> i64 {
     has_allow | (allow << 1) | (deny << 17)
 }
 
-fn spec_to_linker_header(spec: &Spec) -> [i64; 16] {
-    let mut hdr = [0i64; 16];
+fn spec_to_linker_header(spec: &Spec) -> [i64; 22] {
+    let mut hdr = [0i64; 22];
     let smt_bits = match spec.budget.smt_mode {
         Some(mode) => (mode.as_i64() << 33) | (1i64 << 35),
         None => 0,
@@ -77,6 +77,13 @@ fn spec_to_linker_header(spec: &Spec) -> [i64; 16] {
         .budget
         .max_fuel
         .map_or(-1, |v| i64::try_from(v).unwrap_or(i64::MAX));
+    hdr[8] = 1;
+    hdr[16] = 40;
+    hdr[17] = spec.budget.max_fn_params.map_or(-1, i64::from);
+    hdr[18] = spec.budget.max_fn_branches.map_or(-1, i64::from);
+    hdr[19] = spec.budget.max_loop_depth.map_or(-1, i64::from);
+    hdr[20] = spec.budget.max_fn_lines.map_or(-1, i64::from);
+    hdr[21] = spec.budget.max_file_lines.map_or(-1, i64::from);
     hdr
 }
 
@@ -104,64 +111,39 @@ pub fn apply_policy_ceiling(
     };
 
     for eff in mask_to_effects(res.offending_cap_mask) {
-        if policy.capabilities.deny.contains(&eff) {
-            violations.push(policy_failure(format!(
-                "spec allows capability '{eff}' which is denied by ancestor policy '{policy_label}'"
-            )));
+        let reason = if policy.capabilities.deny.contains(&eff) {
+            "is denied by"
         } else {
-            violations.push(policy_failure(format!(
-                "spec allows capability '{eff}' which exceeds allowlist of ancestor policy '{policy_label}'"
-            )));
-        }
-    }
-    let checks = [
-        (
-            1,
-            "max_wasm_bytes",
-            child.budget.max_wasm_bytes.map(|v| v as u64),
-            policy.budget.max_wasm_bytes.map(|v| v as u64),
-        ),
-        (
-            2,
-            "max_arena_bytes",
-            child.budget.max_arena_bytes.map(u64::from),
-            policy.budget.max_arena_bytes.map(u64::from),
-        ),
-        (4, "max_fuel", child.budget.max_fuel, policy.budget.max_fuel),
-    ];
-    for (bit, name, c_opt, p_opt) in checks {
-        if (res.offending_budget_mask & bit) != 0
-            && let (Some(c_max), Some(p_max)) = (c_opt, p_opt)
-        {
-            violations.push(policy_failure(format!(
-                "spec {name} ({c_max}) exceeds ancestor policy '{policy_label}' ceiling ({p_max})"
-            )));
-        }
-    }
-    if (res.offending_budget_mask & 8) != 0
-        && let (Some(c_mode), Some(p_mode)) = (child.budget.smt_mode, policy.budget.smt_mode)
-    {
+            "exceeds allowlist of"
+        };
         violations.push(policy_failure(format!(
-            "spec overflow mode '{c_mode}' conflicts with or weakens ancestor policy '{policy_label}' mode '{p_mode}'"
+            "spec allows capability '{eff}' which {reason} ancestor policy '{policy_label}'"
         )));
     }
+    collect_budget_violations(
+        &policy.budget,
+        &child.budget,
+        policy_label,
+        res.offending_budget_mask,
+        &mut violations,
+    );
 
     effective.capabilities.has_allowlist = res.effective_has_allowlist;
     effective.capabilities.allow = mask_to_effects(res.effective_allow_mask);
     effective.capabilities.deny = mask_to_effects(res.effective_deny_mask);
-    effective.budget.max_wasm_bytes = res.effective_max_wasm_bytes;
-    effective.budget.max_arena_bytes = res.effective_max_arena_bytes;
-    effective.budget.max_fuel = res.effective_max_fuel;
-    effective.budget.smt_mode = res
-        .effective_smt_mode_explicit
-        .then_some(res.effective_smt_mode);
-    compose_complexity_budgets(
-        &policy.budget,
-        policy_label,
-        &child.budget,
-        &mut effective.budget,
-        &mut violations,
-    );
+    effective.budget = Budget {
+        max_wasm_bytes: res.effective_max_wasm_bytes,
+        max_arena_bytes: res.effective_max_arena_bytes,
+        max_fuel: res.effective_max_fuel,
+        smt_mode: res
+            .effective_smt_mode_explicit
+            .then_some(res.effective_smt_mode),
+        max_fn_params: res.effective_max_fn_params,
+        max_fn_branches: res.effective_max_fn_branches,
+        max_loop_depth: res.effective_max_loop_depth,
+        max_fn_lines: res.effective_max_fn_lines,
+        max_file_lines: res.effective_max_file_lines,
+    };
 
     // Inherit ancestor `## Bindings` (child bindings override ancestor bindings for the same interface).
     if !policy.bindings.is_empty() {
@@ -175,138 +157,106 @@ pub fn apply_policy_ceiling(
     (effective, violations)
 }
 
+fn collect_budget_violations(
+    p: &Budget,
+    c: &Budget,
+    policy_label: &str,
+    mask: u16,
+    violations: &mut Vec<VerifyFailure>,
+) {
+    let comp = |v: Option<u32>, def: u32| Some(u64::from(v.unwrap_or(def)));
+    let checks = [
+        (
+            1u16,
+            "max_wasm_bytes",
+            c.max_wasm_bytes.map(|v| v as u64),
+            p.max_wasm_bytes.map(|v| v as u64),
+        ),
+        (
+            2,
+            "max_arena_bytes",
+            c.max_arena_bytes.map(u64::from),
+            p.max_arena_bytes.map(u64::from),
+        ),
+        (4, "max_fuel", c.max_fuel, p.max_fuel),
+        (
+            16,
+            "max_fn_params",
+            c.max_fn_params.map(u64::from),
+            comp(p.max_fn_params, DEFAULT_MAX_FN_PARAMS),
+        ),
+        (
+            32,
+            "max_fn_branches",
+            c.max_fn_branches.map(u64::from),
+            comp(p.max_fn_branches, DEFAULT_MAX_FN_BRANCHES),
+        ),
+        (
+            64,
+            "max_loop_depth",
+            c.max_loop_depth.map(u64::from),
+            comp(p.max_loop_depth, DEFAULT_MAX_LOOP_DEPTH),
+        ),
+        (
+            128,
+            "max_fn_lines",
+            c.max_fn_lines.map(u64::from),
+            comp(p.max_fn_lines, DEFAULT_MAX_FN_LINES),
+        ),
+        (
+            256,
+            "max_file_lines",
+            c.max_file_lines.map(u64::from),
+            comp(p.max_file_lines, DEFAULT_MAX_FILE_LINES),
+        ),
+    ];
+    for (bit, name, c_opt, p_opt) in checks {
+        if (mask & bit) != 0
+            && let (Some(c_max), Some(p_max)) = (c_opt, p_opt)
+        {
+            violations.push(policy_failure(format!(
+                "spec {name} ({c_max}) exceeds ancestor policy '{policy_label}' ceiling ({p_max})"
+            )));
+        }
+    }
+    if (mask & 8) != 0
+        && let (Some(c_mode), Some(p_mode)) = (c.smt_mode, p.smt_mode)
+    {
+        violations.push(policy_failure(format!(
+            "spec overflow mode '{c_mode}' conflicts with or weakens ancestor policy '{policy_label}' mode '{p_mode}'"
+        )));
+    }
+}
+
 fn policy_failure(message: String) -> VerifyFailure {
     VerifyFailure::new("policy", message)
 }
 
-fn compose_one_limit(
-    p_opt: Option<u32>,
-    c_opt: Option<u32>,
-    default_val: u32,
-    name: &str,
-    policy_label: &str,
-    violations: &mut Vec<VerifyFailure>,
-) -> Option<u32> {
-    let p_eff = p_opt.unwrap_or(default_val);
-    match c_opt {
-        Some(c) if c > p_eff => {
-            violations.push(policy_failure(format!(
-                "spec {name} ({c}) exceeds ancestor policy '{policy_label}' ceiling ({p_eff})"
-            )));
-            Some(p_eff)
-        }
-        Some(c) => Some(c),
-        None => p_opt,
-    }
-}
-
-pub(crate) fn compose_complexity_budgets(
-    policy: &Budget,
-    policy_label: &str,
-    child: &Budget,
-    effective: &mut Budget,
-    violations: &mut Vec<VerifyFailure>,
-) {
-    let slots = [
-        (
-            policy.max_fn_params,
-            child.max_fn_params,
-            &mut effective.max_fn_params,
-            DEFAULT_MAX_FN_PARAMS,
-            "max_fn_params",
-        ),
-        (
-            policy.max_fn_branches,
-            child.max_fn_branches,
-            &mut effective.max_fn_branches,
-            DEFAULT_MAX_FN_BRANCHES,
-            "max_fn_branches",
-        ),
-        (
-            policy.max_loop_depth,
-            child.max_loop_depth,
-            &mut effective.max_loop_depth,
-            DEFAULT_MAX_LOOP_DEPTH,
-            "max_loop_depth",
-        ),
-        (
-            policy.max_fn_lines,
-            child.max_fn_lines,
-            &mut effective.max_fn_lines,
-            DEFAULT_MAX_FN_LINES,
-            "max_fn_lines",
-        ),
-        (
-            policy.max_file_lines,
-            child.max_file_lines,
-            &mut effective.max_file_lines,
-            DEFAULT_MAX_FILE_LINES,
-            "max_file_lines",
-        ),
-    ];
-    for (p_opt, c_opt, dst, default_val, name) in slots {
-        *dst = compose_one_limit(p_opt, c_opt, default_val, name, policy_label, violations);
-    }
-}
-
-/// Composes an outermost -> innermost chain of ancestor complexity ceilings onto `leaf`.
-pub(crate) fn apply_complexity_chain(
-    ancestors: &[(String, Budget)],
-    leaf: &mut Budget,
-) -> Vec<VerifyFailure> {
-    let Some((first_lbl, first_b)) = ancestors.first() else {
-        return Vec::new();
-    };
-    let mut violations = Vec::new();
-    let mut composed = first_b.clone();
-    let mut composed_label = first_lbl.as_str();
-    for (label, child_b) in &ancestors[1..] {
-        let mut next = composed.clone();
-        compose_complexity_budgets(
-            &composed,
-            composed_label,
-            child_b,
-            &mut next,
-            &mut violations,
-        );
-        composed = next;
-        composed_label = label.as_str();
-    }
-    let child_snapshot = leaf.clone();
-    compose_complexity_budgets(
-        &composed,
-        composed_label,
-        &child_snapshot,
-        leaf,
-        &mut violations,
-    );
-    violations
-}
-
-/// Composes an outermost -> innermost chain of ancestor `_plate.trn.v.md` specs into a single
-/// effective ancestor ceiling, then applies it onto `leaf`.
-///
-/// Composing ancestors first ensures a leaf spec that omits `## Permissions` inherits its
-/// immediate Plate's narrowed allowlist rather than transiently inheriting a broader grandparent
-/// meta-plate allowlist.
-#[must_use]
-pub(crate) fn apply_policy_chain(
-    ancestors: &[(String, Spec)],
-    leaf: &Spec,
-) -> (Spec, Vec<VerifyFailure>) {
-    let Some((_, first)) = ancestors.first() else {
-        return (leaf.clone(), Vec::new());
-    };
+fn compose_ancestors(ancestors: &[(String, Spec)]) -> Option<(String, Spec, Vec<VerifyFailure>)> {
+    let (first_lbl, first) = ancestors.first()?;
     let mut violations = Vec::new();
     let mut composed = first.clone();
-    let mut composed_label = ancestors[0].0.clone();
+    let mut composed_label = first_lbl.clone();
     for (label, child_pol) in &ancestors[1..] {
         let (next, viols) = apply_policy_ceiling(&composed, &composed_label, child_pol);
         violations.extend(viols);
         composed = next;
         composed_label.clone_from(label);
     }
-    let (effective, leaf_viols) = apply_policy_ceiling(&composed, &composed_label, leaf);
+    Some((composed_label, composed, violations))
+}
+
+/// Composes an outermost -> innermost chain of ancestor `_plate.trn.v.md` specs into a single
+/// effective ancestor ceiling, then applies it onto `leaf`.
+#[must_use]
+pub(crate) fn apply_policy_chain(
+    ancestors: &[(String, Spec)],
+    leaf: &Spec,
+) -> (Spec, Vec<VerifyFailure>) {
+    let Some((label, composed, mut violations)) = compose_ancestors(ancestors) else {
+        return (leaf.clone(), Vec::new());
+    };
+    let (effective, leaf_viols) = apply_policy_ceiling(&composed, &label, leaf);
     violations.extend(leaf_viols);
     (effective, violations)
 }
@@ -336,20 +286,16 @@ pub(crate) fn ancestor_plate_specs(start_dir: &std::path::Path) -> Vec<(String, 
 /// for a standalone `.trn` path (used by `terrane check`).
 #[must_use]
 pub fn resolve_ancestor_complexity_limits(path: &std::path::Path) -> [i64; 5] {
-    let Some(start_dir) = (if path.is_dir() {
+    let start_dir = if path.is_dir() {
         Some(path)
     } else {
         path.parent()
-    }) else {
+    };
+    let Some(dir) = start_dir else {
         return [0; 5];
     };
-    let ancestors: Vec<(String, Budget)> = ancestor_plate_specs(start_dir)
-        .into_iter()
-        .map(|(l, s)| (l, s.budget))
-        .collect();
-    let mut eff = Budget::default();
-    let _ = apply_complexity_chain(&ancestors, &mut eff);
-    budget_complexity_limits(&eff)
+    compose_ancestors(&ancestor_plate_specs(dir))
+        .map_or([0; 5], |(_, c, _)| budget_complexity_limits(&c.budget))
 }
 
 /// Packs a [`Budget`]'s five complexity limits into `[params, branches, loop_depth, fn_lines, file_lines]` (`0` = default).

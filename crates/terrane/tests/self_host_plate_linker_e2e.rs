@@ -60,12 +60,9 @@ fn assert_policy_parity(
     let c_wasm = parse_markdown_spec_with_wasm(spec_parser_wasm, child_md)
         .expect("wasm run child")
         .expect("wasm parse child");
-    let res = apply_policy_ceiling_with_wasm(
-        plate_linker_wasm,
-        &p_wasm.header_words,
-        &c_wasm.header_words,
-    )
-    .expect("wasm policy ceiling");
+    let res =
+        apply_policy_ceiling_with_wasm(plate_linker_wasm, &p_wasm.raw_words, &c_wasm.raw_words)
+            .expect("wasm policy ceiling");
 
     assert_eq!(
         res.violation_count,
@@ -92,6 +89,14 @@ fn assert_policy_parity(
         eff_rust.budget.max_arena_bytes
     );
     assert_eq!(res.effective_max_fuel, eff_rust.budget.max_fuel);
+    assert_eq!(res.effective_max_fn_params, eff_rust.budget.max_fn_params);
+    assert_eq!(
+        res.effective_max_fn_branches,
+        eff_rust.budget.max_fn_branches
+    );
+    assert_eq!(res.effective_max_loop_depth, eff_rust.budget.max_loop_depth);
+    assert_eq!(res.effective_max_fn_lines, eff_rust.budget.max_fn_lines);
+    assert_eq!(res.effective_max_file_lines, eff_rust.budget.max_file_lines);
 }
 
 #[test]

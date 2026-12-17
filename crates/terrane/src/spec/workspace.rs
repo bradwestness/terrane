@@ -6,7 +6,6 @@ use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::bindings::collect_ancestor_bindings;
 use crate::spec::parse_spec;
 use crate::spec::plate_plan::unpack_policy_and_budget;
-use crate::spec::policy::apply_complexity_chain;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{
@@ -75,8 +74,7 @@ pub fn verify_directory(
         .map_err(|e| format!("failed to read directory '{}': {e}", src_dir.display()))?;
 
     let (policies_loaded, plan) = plan_workspace_self_hosted(specs_dir, src_dir)?;
-    let policy_budgets = load_policy_budgets(specs_dir, &plan);
-    let results = verify_planned_parallel(specs_dir, src_dir, &plan, &policy_budgets, cfg)?;
+    let results = verify_planned_parallel(specs_dir, src_dir, &plan, cfg)?;
     let passed = results.iter().all(|r| r.report.passed);
 
     Ok(DirectoryVerifyReport {
@@ -149,12 +147,18 @@ fn decode_workspace_plan(raw: &[u8]) -> Result<(usize, Vec<PlannedSpec>), String
                 witness: None,
             });
         }
-        let (capabilities, budget) = unpack_policy_and_budget(
+        let (capabilities, mut budget) = unpack_policy_and_budget(
             r.read_i64().map_err(map_e)?,
             r.read_i64().map_err(map_e)?,
             r.read_i64().map_err(map_e)?,
             r.read_i64().map_err(map_e)?,
         );
+        let opt_u32 = |v: i64| (v >= 0).then(|| u32::try_from(v).unwrap_or(u32::MAX));
+        budget.max_fn_params = opt_u32(r.read_i64().map_err(map_e)?);
+        budget.max_fn_branches = opt_u32(r.read_i64().map_err(map_e)?);
+        budget.max_loop_depth = opt_u32(r.read_i64().map_err(map_e)?);
+        budget.max_fn_lines = opt_u32(r.read_i64().map_err(map_e)?);
+        budget.max_file_lines = opt_u32(r.read_i64().map_err(map_e)?);
         entries.push(PlannedSpec {
             spec_rel,
             spec_name,
@@ -169,34 +173,16 @@ fn decode_workspace_plan(raw: &[u8]) -> Result<(usize, Vec<PlannedSpec>), String
     Ok((policies_loaded, entries))
 }
 
-fn load_policy_budgets(specs_dir: &Path, plan: &[PlannedSpec]) -> BTreeMap<String, Budget> {
-    let mut budgets = BTreeMap::new();
-    for entry in plan {
-        for rel in &entry.applied_policies {
-            if budgets.contains_key(rel) {
-                continue;
-            }
-            if let Ok(raw) = fs::read_to_string(specs_dir.join(rel))
-                && let Ok(spec) = parse_spec(&raw)
-            {
-                budgets.insert(rel.clone(), spec.budget);
-            }
-        }
-    }
-    budgets
-}
-
 fn verify_planned_parallel(
     specs_dir: &Path,
     src_dir: &Path,
     plan: &[PlannedSpec],
-    policy_budgets: &BTreeMap<String, Budget>,
     cfg: &VerifyConfig,
 ) -> Result<Vec<SpecCheckEntry>, String> {
     if plan.len() <= 1 {
         return plan
             .iter()
-            .map(|p| verify_one_planned(specs_dir, src_dir, p, policy_budgets, cfg))
+            .map(|p| verify_one_planned(specs_dir, src_dir, p, cfg))
             .collect();
     }
 
@@ -218,8 +204,7 @@ fn verify_planned_parallel(
                     if idx >= plan.len() {
                         break;
                     }
-                    let res =
-                        verify_one_planned(specs_dir, src_dir, &plan[idx], policy_budgets, cfg);
+                    let res = verify_one_planned(specs_dir, src_dir, &plan[idx], cfg);
                     let mut guard = slots_ref
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -243,7 +228,6 @@ fn verify_one_planned(
     specs_dir: &Path,
     src_dir: &Path,
     planned: &PlannedSpec,
-    policy_budgets: &BTreeMap<String, Budget>,
     cfg: &VerifyConfig,
 ) -> Result<SpecCheckEntry, String> {
     let spec_path = specs_dir.join(&planned.spec_rel);
@@ -271,23 +255,7 @@ fn verify_one_planned(
         ));
     }
     effective_spec.capabilities = planned.capabilities.clone();
-    let mut effective_budget = planned.budget.clone();
-    effective_budget.max_fn_params = effective_spec.budget.max_fn_params;
-    effective_budget.max_fn_branches = effective_spec.budget.max_fn_branches;
-    effective_budget.max_loop_depth = effective_spec.budget.max_loop_depth;
-    effective_budget.max_fn_lines = effective_spec.budget.max_fn_lines;
-    effective_budget.max_file_lines = effective_spec.budget.max_file_lines;
-    let anc_budgets: Vec<(String, Budget)> = planned
-        .applied_policies
-        .iter()
-        .filter_map(|rel| {
-            policy_budgets
-                .get(rel)
-                .map(|b| (specs_dir.join(rel).display().to_string(), b.clone()))
-        })
-        .collect();
-    let complexity_viols = apply_complexity_chain(&anc_budgets, &mut effective_budget);
-    effective_spec.budget = effective_budget;
+    effective_spec.budget = planned.budget.clone();
     collect_ancestor_bindings(&spec_path, &mut effective_spec.bindings);
 
     let module_path = src_dir.join(mod_rel);
@@ -313,9 +281,8 @@ fn verify_one_planned(
     }
 
     let mut report = verify_module_against_spec(&effective_spec, &module, &effective_cfg);
-    if !planned.failures.is_empty() || !complexity_viols.is_empty() {
+    if !planned.failures.is_empty() {
         let mut combined = planned.failures.clone();
-        combined.extend(complexity_viols);
         combined.extend(report.failures);
         report.failures = combined;
         report.passed = false;

@@ -272,6 +272,15 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
             ));
         }
     }
+    let mut comp = [None; 5];
+    for rec in parsed.raw_words.get(16..).unwrap_or(&[]).as_chunks::<6>().0 {
+        if rec[0] == 40 {
+            for (dst, &val) in comp.iter_mut().zip(&rec[1..6]) {
+                *dst = u32::try_from(val).ok();
+            }
+            break;
+        }
+    }
     Ok(PlateManifest {
         name: parsed.name,
         capabilities: CapabilityPolicy {
@@ -284,7 +293,11 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
             max_arena_bytes: parsed.max_arena_bytes,
             max_fuel: parsed.max_fuel,
             smt_mode: parsed.smt_mode_explicit.then_some(parsed.smt_mode),
-            ..Budget::default()
+            max_fn_params: comp[0],
+            max_fn_branches: comp[1],
+            max_loop_depth: comp[2],
+            max_fn_lines: comp[3],
+            max_file_lines: comp[4],
         },
         includes,
         entrypoint: parsed.entrypoint.map(|e| PlateEntrypoint {
