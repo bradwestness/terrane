@@ -63,7 +63,7 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
         "ir_checker rejected wasm_emit.trn: {:?}",
         self_chk.diagnostics
     );
-    assert_eq!(self_chk.fn_count, 55);
+    assert_eq!(self_chk.fn_count, emitter_mod.functions.len());
 
     let ring_src =
         fs::read_to_string(repo_file("plates/examples/.trn/ring_math.trn")).expect("ring_math");
@@ -350,7 +350,13 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     assert_eq!(s2_parse.node_count, 747);
     let s2_chk = check_module_with_wasm(&s2[0], &s2[1], &s2[2], &sources[3].1).expect("s2 check");
     assert!(s2_chk.ok);
-    assert_eq!(s2_chk.fn_count, 55);
+    assert_eq!(
+        s2_chk.fn_count,
+        parse_module(&sources[3].1)
+            .expect("parse wasm_emit")
+            .functions
+            .len()
+    );
     let own_spec =
         fs::read_to_string(repo_file("plates/compiler/spec_parser.trn.v.md")).expect("own spec");
     let s2_spec = parse_markdown_spec_with_wasm(&s2[5], &own_spec)

@@ -35,7 +35,8 @@
 ;     out[6 + d * 3 + 2] = detail
 (module compiler/ir_checker
   (const OUT_WORDS i64 198)
-  (const ST_WORDS i64 56019)
+  (const ST_WORDS i64 57043)
+  (const CONST_VALS_BASE i64 56019)
   (const ST_SHORT_CIRCUIT i64 56018)
   (const ST_ARENA_ENV_FLOOR i64 55984)
   (const ST_ARENA_LOOP_FLOOR i64 55985)
@@ -1438,6 +1439,212 @@
             (set vi (add vi 1)))))
       (ret (select (and (gt arm_count 0) (ne exhaustive 0) (ne all_arms_ret 0)) 1 0))))
 
+  ; Parses an optional-sign decimal or `0x`/`0X` hex integer literal (ignoring `_`).
+  (fn parse_int_lit
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret i64)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (le length 0) (gt (add start length) src_len))
+        (then (ret 0)))
+      (let_mut i 0)
+      (let_mut neg 0)
+      (if (eq (load_u8 src start) 45)
+        (then
+          (set neg 1)
+          (set i 1)))
+      (let_mut is_hex 0)
+      (if (lt (add i 1) length)
+        (then
+          (let p0 (load_u8 src (add start i)))
+          (let p1 (load_u8 src (add start (add i 1))))
+          (if (and (eq p0 48) (or (eq p1 120) (eq p1 88)))
+            (then
+              (set is_hex 1)
+              (set i (add i 2))))))
+      (let_mut acc 0)
+      (while
+        (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
+        (lt i length)
+        (let ch (load_u8 src (add start i)))
+        (if (eq is_hex 1)
+          (then
+            (if (and (ge ch 48) (le ch 57))
+              (then (set acc (add (shl acc 4) (sub ch 48)))))
+            (if (and (ge ch 65) (le ch 70))
+              (then (set acc (add (shl acc 4) (add (sub ch 65) 10)))))
+            (if (and (ge ch 97) (le ch 102))
+              (then (set acc (add (shl acc 4) (add (sub ch 97) 10))))))
+          (else
+            (if (and (ge ch 48) (le ch 57))
+              (then (set acc (add (mul acc 10) (sub ch 48)))))))
+        (set i (add i 1)))
+      (if (eq neg 1)
+        (then (ret (sub 0 acc)))
+        (else (ret acc)))))
+
+  ; Resolves a `(case K ...)` key node (signed decimal/hex literal or module `i64`/`i32` const).
+  ; Sets `ok_out[0]` to 1 on success and returns the resolved `i64` key value.
+  (fn resolve_switch_case_key
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref st buf) (val kid i64) (mut ok_out buf))
+    (eff)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len ok_out) 1)))
+    (ret i64)
+    (body
+      (store ok_out 0 0)
+      (if (or (lt kid 0) (ge kid node_count)) (then (ret 0)))
+      (let km (load ast (add 4 (mul kid 4))))
+      (if (ne (shr_u km 56) 3) (then (ret 0)))
+      (let ks (load ast (add 5 (mul kid 4))))
+      (let kstart (shr_u ks 32))
+      (let klen (band ks MASK_U32))
+      (if (eq (call numeric_lit_tid src kstart klen) 2)
+        (then
+          (store ok_out 0 1)
+          (ret (call parse_int_lit src kstart klen))))
+      (let kh (call hash_slice src kstart klen))
+      (let_mut cc (load st 6))
+      (if (lt cc 0) (then (set cc 0)))
+      (if (gt cc MAX_CONSTS) (then (set cc MAX_CONSTS)))
+      (let_mut ci 0)
+      (while
+        (inv (and (ge ci 0) (le ci cc)))
+        (decreases (sub cc ci))
+        (lt ci cc)
+        (let cb (add CONSTS_BASE (mul ci 3)))
+        (if (and (eq (load st cb) kh) (eq (load st (add cb 1)) klen))
+          (then
+            (let ctid (load st (add cb 2)))
+            (if (or (eq ctid 1) (eq ctid 2))
+              (then
+                (store ok_out 0 1)
+                (ret (load st (add CONST_VALS_BASE ci)))))))
+        (set ci (add ci 1)))
+      (ret 0)))
+
+  ; Checks `(switch expr (case K body...) ... [(default body...)])` with duplicate-key, post-default, and move-state checks.
+  (fn check_switch_stmt
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val scrut_id i64) (val fm i64))
+    (eff alloc)
+    (req (and (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge (len st) ST_WORDS) (ge (len out) OUT_WORDS)))
+    (ret i64)
+    (body
+      (if (or (lt scrut_id 0) (ge scrut_id node_count))
+        (then
+          (let _ds (call record_diag out 13 fm 0))
+          (ret 0)))
+      (let st_ty (call check_expr src ast node_count st out scrut_id))
+      (if (and (gt st_ty 0) (ne st_ty 1) (ne st_ty 2))
+        (then (let _dt (call record_diag out 12 fm 0))))
+
+      (let_mut sn (load st 7))
+      (if (lt sn 0) (then (set sn 0)))
+      (if (gt sn MAX_ENV) (then (set sn MAX_ENV)))
+      (let base_mv (alloc (add sn 1)))
+      (let merged_mv (alloc (add sn 1)))
+      (let_mut mi 0)
+      (while
+        (inv (and (ge mi 0) (le mi sn)))
+        (decreases (sub sn mi))
+        (lt mi sn)
+        (let mv0 (load st (add ENV_MV_BASE (mul mi 5))))
+        (store base_mv mi mv0)
+        (store merged_mv mi mv0)
+        (set mi (add mi 1)))
+
+      (let seen_keys (alloc 256))
+      (let ok_box (alloc 1))
+      (let_mut seen_cnt 0)
+      (let_mut has_default 0)
+      (let_mut arm_count 0)
+      (let_mut all_arms_ret 1)
+      (let_mut arm (load ast (add 7 (mul scrut_id 4))))
+      (let_mut ag 0)
+      (while
+        (inv (and (ge ag 0) (le ag node_count) (ge seen_cnt 0) (le seen_cnt 256)))
+        (decreases (sub node_count ag))
+        (and (ge arm 0) (lt arm node_count) (lt ag node_count))
+        (let ameta (load ast (add 4 (mul arm 4))))
+        (let afc (load ast (add 6 (mul arm 4))))
+        (let anext (load ast (add 7 (mul arm 4))))
+        (if (or (ne (shr_u ameta 56) 1) (lt afc 0) (ge afc node_count))
+          (then (let _di (call record_diag out 13 ameta 0)))
+          (else
+            (let aspan (load ast (add 5 (mul afc 4))))
+            (let alen (band aspan MASK_U32))
+            (let ah (call hash_slice src (shr_u aspan 32) alen))
+            (let saved_env (load st 7))
+            (let_mut body_first -1)
+            (let_mut valid_arm 0)
+            (if (and (eq alen 4) (eq ah 1584928315693))
+              (then
+                (set valid_arm 1)
+                (if (ne has_default 0)
+                  (then (let _du (call record_diag out 22 ameta 0))))
+                (let kid (load ast (add 7 (mul afc 4))))
+                (if (and (ge kid 0) (lt kid node_count))
+                  (then
+                    (set body_first (load ast (add 7 (mul kid 4))))
+                    (let kv (call resolve_switch_case_key src ast node_count st kid ok_box))
+                    (if (eq (load ok_box 0) 0)
+                      (then (let _dk (call record_diag out 13 ameta 0)))
+                      (else
+                        (let_mut dup 0)
+                        (let_mut si 0)
+                        (while
+                          (inv (and (ge si 0) (le si seen_cnt)))
+                          (decreases (sub seen_cnt si))
+                          (lt si seen_cnt)
+                          (if (eq (load seen_keys si) kv) (then (set dup 1)))
+                          (set si (add si 1)))
+                        (if (ne dup 0)
+                          (then (let _dd (call record_diag out 21 ameta 0)))
+                          (else
+                            (if (lt seen_cnt 256)
+                              (then
+                                (store seen_keys seen_cnt kv)
+                                (set seen_cnt (add seen_cnt 1)))
+                              (else (let _dc (call record_diag out 32 ameta 0)))))))))
+                  (else (let _dk2 (call record_diag out 13 ameta 0))))))
+            (if (and (eq alen 7) (eq ah 5224580927533872))
+              (then
+                (set valid_arm 1)
+                (if (ne has_default 0)
+                  (then (let _dd2 (call record_diag out 21 ameta 0))))
+                (set has_default 1)
+                (set body_first (load ast (add 7 (mul afc 4))))))
+            (if (eq valid_arm 0)
+              (then (let _db (call record_diag out 13 ameta 0)))
+              (else
+                (let arm_ret (call check_stmt_list src ast node_count st out body_first))
+                (set arm_count (add arm_count 1))
+                (if (eq arm_ret 0) (then (set all_arms_ret 0)))
+                (set mi 0)
+                (while
+                  (inv (and (ge mi 0) (le mi sn)))
+                  (decreases (sub sn mi))
+                  (lt mi sn)
+                  (if (eq arm_ret 0)
+                    (then (store merged_mv mi (bor (load merged_mv mi) (load st (add ENV_MV_BASE (mul mi 5)))))))
+                  (store st (add ENV_MV_BASE (mul mi 5)) (load base_mv mi))
+                  (set mi (add mi 1)))
+                (store st 7 saved_env)))))
+        (set arm anext)
+        (set ag (add ag 1)))
+
+      (if (eq arm_count 0)
+        (then (let _de (call record_diag out 13 fm 0))))
+      (set mi 0)
+      (while
+        (inv (and (ge mi 0) (le mi sn)))
+        (decreases (sub sn mi))
+        (lt mi sn)
+        (store st (add ENV_MV_BASE (mul mi 5)) (load merged_mv mi))
+        (set mi (add mi 1)))
+      (ret (select (and (gt arm_count 0) (ne has_default 0) (ne all_arms_ret 0)) 1 0))))
+
   ; Checks an `(if cond (then ...) (elif cond2 ...)* [(else ...)])` chain recursively.
   (fn check_if_chain
     (params (ref src bytes) (ref ast buf) (val node_count i64) (mut st buf) (mut out buf) (val cond_id i64) (val then_first i64) (val next_br i64) (val fm i64))
@@ -1473,8 +1680,9 @@
       (let_mut r_else 0)
       (if (and (ge next_br 0) (lt next_br node_count))
         (then
+          (let b2m (load ast (add 4 (mul next_br 4))))
           (let b2c (load ast (add 6 (mul next_br 4))))
-          (if (and (ge b2c 0) (lt b2c node_count))
+          (if (and (eq (shr_u b2m 56) 1) (ge b2c 0) (lt b2c node_count))
             (then
               (let b2span (load ast (add 5 (mul b2c 4))))
               (let b2len (band b2span MASK_U32))
@@ -1486,9 +1694,17 @@
                     (then
                       (let eb (load ast (add 7 (mul ec 4))))
                       (let en (load ast (add 7 (mul next_br 4))))
-                      (set r_else (call check_if_chain src ast node_count st out ec eb en fm)))))
+                      (set r_else (call check_if_chain src ast node_count st out ec eb en fm)))
+                    (else (let _de1 (call record_diag out 13 b2m 0)))))
                 (else
-                  (set r_else (call check_stmt_list src ast node_count st out (load ast (add 7 (mul b2c 4)))))))))))
+                  (if (and (eq b2len 4) (eq b2h 1584933000646))
+                    (then
+                      (let after_else (load ast (add 7 (mul next_br 4))))
+                      (if (and (ge after_else 0) (lt after_else node_count))
+                        (then (let _de2 (call record_diag out 13 (load ast (add 4 (mul after_else 4))) 0))))
+                      (set r_else (call check_stmt_list src ast node_count st out (load ast (add 7 (mul b2c 4))))))
+                    (else (let _de3 (call record_diag out 13 b2m 0)))))))
+            (else (let _de4 (call record_diag out 13 b2m 0))))))
       (set mi 0)
       (while
         (inv (and (ge mi 0) (le mi sn)))
@@ -1689,13 +1905,28 @@
           (let br1 (load ast (add 7 (mul a1 4))))
           (let_mut then_first -1)
           (let_mut next_br -1)
+          (let_mut valid_then 0)
           (if (and (ge br1 0) (lt br1 node_count))
             (then
+              (let b1m (load ast (add 4 (mul br1 4))))
               (let b1c (load ast (add 6 (mul br1 4))))
-              (if (and (ge b1c 0) (lt b1c node_count))
-                (then (set then_first (load ast (add 7 (mul b1c 4))))))
+              (if (and (eq (shr_u b1m 56) 1) (ge b1c 0) (lt b1c node_count))
+                (then
+                  (let b1s (load ast (add 5 (mul b1c 4))))
+                  (let b1l (band b1s MASK_U32))
+                  (let b1h (call hash_slice src (shr_u b1s 32) b1l))
+                  (if (and (eq b1l 4) (eq b1h 1584966651542))
+                    (then
+                      (set valid_then 1)
+                      (set then_first (load ast (add 7 (mul b1c 4))))))))
               (set next_br (load ast (add 7 (mul br1 4))))))
+          (if (eq valid_then 0)
+            (then (let _dt (call record_diag out 13 fm 0))))
           (ret (call check_if_chain src ast node_count st out a1 then_first next_br fm))))
+
+      ; (switch expr (case K ...) ... [(default ...)])
+      (if (and (eq klen 6) (eq kh 177980790006853))
+        (then (ret (call check_switch_stmt src ast node_count st out a1 fm))))
 
       ; (while [(inv ...)] cond body...)
       (if (and (eq klen 5) (eq kh 207631514920248) (ge a1 0) (lt a1 node_count))
@@ -2110,6 +2341,9 @@
                             (store st cb ch)
                             (store st (add cb 1) clen)
                             (store st (add cb 2) ctid)
+                            (let cvs (load ast (add 5 (mul cval_id 4))))
+                            (let cv_int (select (or (eq ctid 1) (eq ctid 2)) (call parse_int_lit src (shr_u cvs 32) (band cvs MASK_U32)) 0))
+                            (store st (add CONST_VALS_BASE cc) cv_int)
                             (store st 6 (add cc 1)))
                           (else (let _dcap (call record_diag out 32 cm 3))))))))))
 

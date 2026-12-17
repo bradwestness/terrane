@@ -2914,6 +2914,29 @@
                           (let _rm (call havoc_mutated_vars src ast node_count fn_tbl fn_count st pool (load ast (add 7 (mul pat_id 4)))))))))
                   (set arm (load ast (add 7 (mul arm 4))))
                   (set mg (add mg 1)))))
+            ; (switch scrut (case K body...) ... [(default body...)])
+            (if (and (eq klen 6) (eq kh 177980790006853) (ge a1 0) (lt a1 node_count))
+              (then
+                (let _hcs (call havoc_call_mut_args src ast node_count fn_tbl fn_count st pool a1))
+                (let_mut sarm (load ast (add 7 (mul a1 4))))
+                (let_mut sg 0)
+                (while
+                  (inv (and (ge sg 0) (le sg node_count)))
+                  (decreases (sub node_count sg))
+                  (and (ge sarm 0) (lt sarm node_count) (lt sg node_count))
+                  (let afc (load ast (add 6 (mul sarm 4))))
+                  (if (and (ge afc 0) (lt afc node_count))
+                    (then
+                      (let aspan (load ast (add 5 (mul afc 4))))
+                      (let alen (band aspan MASK_U32))
+                      (let ah (call hash_slice src (shr_u aspan 32) alen))
+                      (let arg1 (load ast (add 7 (mul afc 4))))
+                      (if (and (eq alen 4) (eq ah 1584928315693) (ge arg1 0) (lt arg1 node_count))
+                        (then (let _rs1 (call havoc_mutated_vars src ast node_count fn_tbl fn_count st pool (load ast (add 7 (mul arg1 4)))))))
+                      (if (and (eq alen 7) (eq ah 5224580927533872))
+                        (then (let _rs2 (call havoc_mutated_vars src ast node_count fn_tbl fn_count st pool arg1))))))
+                  (set sarm (load ast (add 7 (mul sarm 4))))
+                  (set sg (add sg 1)))))
             ; (scope s1 s2 ...) / (arena_scope s1 s2 ...)
             (if (and (or (and (eq klen 5) (eq kh 207630325783599)) (and (eq klen 11) (eq kh 1763877732144027))) (ge a1 0) (lt a1 node_count))
               (then (let _rs (call havoc_mutated_vars src ast node_count fn_tbl fn_count st pool a1))))
@@ -3009,6 +3032,31 @@
                             (then (ret 1)))))))
                   (set arm (load ast (add 7 (mul arm 4))))
                   (set mg (add mg 1)))))
+            (if (and (eq klen 6) (eq kh 177980790006853) (ge a1 0) (lt a1 node_count))
+              (then
+                (let_mut sarm (load ast (add 7 (mul a1 4))))
+                (let_mut sg 0)
+                (while
+                  (inv (and (ge sg 0) (le sg node_count)))
+                  (decreases (sub node_count sg))
+                  (and (ge sarm 0) (lt sarm node_count) (lt sg node_count))
+                  (let afc (load ast (add 6 (mul sarm 4))))
+                  (if (and (ge afc 0) (lt afc node_count))
+                    (then
+                      (let aspan (load ast (add 5 (mul afc 4))))
+                      (let alen (band aspan MASK_U32))
+                      (let ah (call hash_slice src (shr_u aspan 32) alen))
+                      (let arg1 (load ast (add 7 (mul afc 4))))
+                      (if (and (eq alen 4) (eq ah 1584928315693) (ge arg1 0) (lt arg1 node_count))
+                        (then
+                          (if (eq (call body_has_break src ast node_count (load ast (add 7 (mul arg1 4)))) 1)
+                            (then (ret 1)))))
+                      (if (and (eq alen 7) (eq ah 5224580927533872))
+                        (then
+                          (if (eq (call body_has_break src ast node_count arg1) 1)
+                            (then (ret 1)))))))
+                  (set sarm (load ast (add 7 (mul sarm 4))))
+                  (set sg (add sg 1)))))
             (if (and (eq klen 2) (eq kh 92357198) (ge a1 0) (lt a1 node_count))
               (then
                 (let_mut br (load ast (add 7 (mul a1 4))))
@@ -3686,10 +3734,25 @@
         (set arm anext)
         (set ag (add ag 1)))
 
+      (ret (call merge_live_arms st pool saved_env_n saved_asm_n live_conds live_envs live_n))))
+
+  ; Merges `live_n` non-exiting multi-way arms (shared by `walk_match` and `walk_switch`).
+  (fn merge_live_arms
+    (params (mut st buf) (mut pool bytes) (val saved_env_n i64) (val saved_asm_n i64) (ref live_conds buf) (ref live_envs buf) (val live_n i64))
+    (eff)
+    (req (and
+      (ge (len st) ST_WORDS)
+      (ge saved_env_n 0) (le saved_env_n 256)
+      (ge saved_asm_n 0) (le saved_asm_n 1024)
+      (ge live_n 0) (le live_n (len live_conds))
+      (le (mul live_n (add saved_env_n 1)) (len live_envs))))
+    (ret i64)
+    (body
       (if (eq live_n 0) (then (ret 1)))
       (store st 8 saved_env_n)
       (store st 10 saved_asm_n)
       (let stride (add saved_env_n 1))
+      (let_mut i 0)
       (if (eq live_n 1)
         (then
           (let _p0 (call asm_push st (load live_conds 0)))
@@ -3732,6 +3795,31 @@
             (let eq_h (call pool_sexpr2 st pool "=" phi acc))
             (let _pa (call asm_push st eq_h))
             (store st (add 2354 (mul i 3)) phi)
+            ; Merge buffer length (`blen`) across all live arms when present
+            (let_mut all_bl 1)
+            (let_mut bli 0)
+            (while
+              (inv (and (ge bli 0) (le bli live_n)))
+              (decreases (sub live_n bli))
+              (lt bli live_n)
+              (if (lt (call blen_get st (load live_envs (add (mul bli stride) i))) 0)
+                (then (set all_bl 0)))
+              (set bli (add bli 1)))
+            (if (eq all_bl 1)
+              (then
+                (let_mut blacc (call blen_get st (load live_envs (add (mul (sub live_n 1) stride) i))))
+                (let_mut blr (sub live_n 2))
+                (while
+                  (inv (and (ge blr -1) (lt blr live_n)))
+                  (decreases blr)
+                  (ge blr 0)
+                  (let arm_bl (call blen_get st (load live_envs (add (mul blr stride) i))))
+                  (set blacc (call pool_sexpr3 st pool "ite" (load live_conds blr) arm_bl blacc))
+                  (set blr (sub blr 1)))
+                (let pbl (call pool_fresh st pool "phi_len" 0))
+                (let bleq (call pool_sexpr2 st pool "=" pbl blacc))
+                (let _pbla (call asm_push st bleq))
+                (let _pbls (call blen_set st phi pbl))))
             ; Merge enum_id (-2) and enum tag (-1) across all live arms
             (let_mut m_eid -1)
             (let_mut all_tags 1)
@@ -3761,7 +3849,7 @@
                 (let teq (call pool_sexpr2 st pool "=" ptag tacc))
                 (let _pta (call asm_push st teq))
                 (let _ptf (call fld_set st phi -1 ptag))))
-            ; Merge struct fields (`key >= 0`) across all live match arms
+            ; Merge struct fields (`key >= 0`) across all live arms
             (let_mut fn0 (load st 12))
             (if (lt fn0 0) (then (set fn0 0)))
             (if (gt fn0 MAX_FLDS) (then (set fn0 MAX_FLDS)))
@@ -3841,6 +3929,158 @@
             (store st (add 2354 (mul i 3)) first_v)))
         (set i (add i 1)))
       (ret 0)))
+
+  ; Builds `(and (not (= scrut_h k_0)) ... (not (= scrut_h k_{n-1})))` or `"true"` when `n == 0`.
+  (fn build_not_eq_conj
+    (params (mut st buf) (mut pool bytes) (val scrut_h i64) (ref keys buf) (val n i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge n 0) (le n (len keys))))
+    (ret i64)
+    (body
+      (let_mut cond (call pool_intern_str st pool "true"))
+      (let_mut mi 0)
+      (while
+        (inv (and (ge mi 0) (le mi n)))
+        (decreases (sub n mi))
+        (lt mi n)
+        (let meq (call pool_sexpr2 st pool "=" scrut_h (load keys mi)))
+        (let mneq (call pool_sexpr1 st pool "not" meq))
+        (if (eq mi 0)
+          (then (set cond mneq))
+          (else (set cond (call pool_sexpr2 st pool "and" cond mneq))))
+        (set mi (add mi 1)))
+      (ret cond)))
+
+  ; Walks a flat multi-way `(switch scrut (case K body...) ... [(default body...)])` with single-level equality guards.
+  (fn walk_switch
+    (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val scrut_id i64) (val span_meta i64))
+    (eff alloc)
+    (req (and
+      (ge node_count 0)
+      (ge (len ast) (add 4 (mul node_count 4)))
+      (ge fn_count 0)
+      (ge (len fn_tbl) (mul fn_count 4))
+      (ge (len st) ST_WORDS)))
+    (ret i64)
+    (body
+      (if (or (lt scrut_id 0) (ge scrut_id node_count)) (then (ret 0)))
+      (let scrut_h (call encode_expr src ast node_count fn_tbl fn_count st pool out scrut_id span_meta 1))
+
+      (let_mut saved_env_n (load st 8))
+      (if (lt saved_env_n 0) (then (set saved_env_n 0)))
+      (if (gt saved_env_n 256) (then (set saved_env_n 256)))
+      (let_mut saved_asm_n (load st 10))
+      (if (lt saved_asm_n 0) (then (set saved_asm_n 0)))
+      (if (gt saved_asm_n 1024) (then (set saved_asm_n 1024)))
+
+      ; Count arms to size live-arm buffers tightly (capped at 257 including implicit fallthrough).
+      (let_mut arm_cnt 0)
+      (let_mut ca (load ast (add 7 (mul scrut_id 4))))
+      (let_mut cg 0)
+      (while
+        (inv (and (ge cg 0) (le cg node_count) (ge arm_cnt 0) (le arm_cnt 256)))
+        (decreases (sub node_count cg))
+        (and (ge ca 0) (lt ca node_count) (lt cg node_count))
+        (if (lt arm_cnt 256) (then (set arm_cnt (add arm_cnt 1))))
+        (set ca (load ast (add 7 (mul ca 4))))
+        (set cg (add cg 1)))
+      (let arm_cap (add arm_cnt 1))
+      (let stride (add saved_env_n 1))
+
+      (let base_env (alloc stride))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i saved_env_n)))
+        (decreases (sub saved_env_n i))
+        (lt i saved_env_n)
+        (store base_env i (load st (add 2354 (mul i 3))))
+        (set i (add i 1)))
+
+      (let matched_keys (alloc arm_cap))
+      (let_mut matched_n 0)
+      (let live_conds (alloc arm_cap))
+      (let live_envs (alloc (add (mul arm_cap stride) 1)))
+      (let_mut live_n 0)
+      (let_mut has_default 0)
+
+      (let_mut arm (load ast (add 7 (mul scrut_id 4))))
+      (let_mut ag 0)
+      (while
+        (inv (and (ge ag 0) (le ag node_count) (ge matched_n 0) (le matched_n arm_cap) (ge live_n 0) (le live_n arm_cap)))
+        (decreases (sub node_count ag))
+        (and (ge arm 0) (lt arm node_count) (lt ag node_count))
+        (let afc (load ast (add 6 (mul arm 4))))
+        (let anext (load ast (add 7 (mul arm 4))))
+        (if (and (ge afc 0) (lt afc node_count))
+          (then
+            (let aspan (load ast (add 5 (mul afc 4))))
+            (let alen (band aspan MASK_U32))
+            (let ah (call hash_slice src (shr_u aspan 32) alen))
+            (let arg1 (load ast (add 7 (mul afc 4))))
+            (let_mut is_valid 0)
+            (let_mut body_first -1)
+            (let_mut arm_cond (call pool_intern_str st pool "true"))
+
+            ; Restore base env & assumptions for this arm
+            (store st 8 saved_env_n)
+            (store st 10 saved_asm_n)
+            (set i 0)
+            (while
+              (inv (and (ge i 0) (le i saved_env_n)))
+              (decreases (sub saved_env_n i))
+              (lt i saved_env_n)
+              (store st (add 2354 (mul i 3)) (load base_env i))
+              (set i (add i 1)))
+
+            (if (and (eq alen 4) (eq ah 1584928315693) (ge arg1 0) (lt arg1 node_count))
+              (then
+                (set is_valid 1)
+                (set body_first (load ast (add 7 (mul arg1 4))))
+                (let k_h (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta 0))
+                (set arm_cond (call pool_sexpr2 st pool "=" scrut_h k_h))
+                (if (lt matched_n arm_cap)
+                  (then
+                    (store matched_keys matched_n k_h)
+                    (set matched_n (add matched_n 1))))))
+            (if (and (eq alen 7) (eq ah 5224580927533872))
+              (then
+                (set is_valid 1)
+                (set has_default 1)
+                (set body_first arg1)
+                (set arm_cond (call build_not_eq_conj st pool scrut_h matched_keys matched_n))))
+            (if (eq is_valid 1)
+              (then
+                (let _ac (call asm_push st arm_cond))
+                (let arm_ret (call walk_block src ast node_count fn_tbl fn_count st pool out body_first))
+                (if (and (eq arm_ret 0) (lt live_n arm_cap))
+                  (then
+                    (store live_conds live_n arm_cond)
+                    (set i 0)
+                    (while
+                      (inv (and (ge i 0) (le i saved_env_n)))
+                      (decreases (sub saved_env_n i))
+                      (lt i saved_env_n)
+                      (store live_envs (add (mul live_n stride) i) (load st (add 2354 (mul i 3))))
+                      (set i (add i 1)))
+                    (set live_n (add live_n 1))))))))
+        (set arm anext)
+        (set ag (add ag 1)))
+
+      ; When no `(default ...)` arm is present, record the implicit fallthrough arm with base env.
+      (if (and (eq has_default 0) (lt live_n arm_cap))
+        (then
+          (let def_cond (call build_not_eq_conj st pool scrut_h matched_keys matched_n))
+          (store live_conds live_n def_cond)
+          (set i 0)
+          (while
+            (inv (and (ge i 0) (le i saved_env_n)))
+            (decreases (sub saved_env_n i))
+            (lt i saved_env_n)
+            (store live_envs (add (mul live_n stride) i) (load base_env i))
+            (set i (add i 1)))
+          (set live_n (add live_n 1))))
+
+      (ret (call merge_live_arms st pool saved_env_n saved_asm_n live_conds live_envs live_n))))
 
   ; Verifies a loop (`while` or `loop`) with entry, havoc, preservation, and exit assumptions.
   (fn walk_loop
@@ -4167,6 +4407,10 @@
       ; (match scrutinee (case pat body...) ...)
       (if (and (eq klen 5) (eq kh 207628554371996))
         (then (ret (call walk_match src ast node_count fn_tbl fn_count st pool out a1 sm))))
+
+      ; (switch scrut (case K body...) ... [(default body...)])
+      (if (and (eq klen 6) (eq kh 177980790006853))
+        (then (ret (call walk_switch src ast node_count fn_tbl fn_count st pool out a1 sm))))
 
       ; (while [(inv ...)] cond body...)
       (if (and (eq klen 5) (eq kh 207631514920248) (ge a1 0) (lt a1 node_count))

@@ -205,4 +205,28 @@
       (if (not (call contains_seq3 wasm 2 126 126)) (then (ret false)))
       ; Pure value-struct module must NOT export linear memory
       (if (call contains wasm "memory") (then (ret false)))
+      (ret true)))
+
+  (fn test_switch_br_table_emission
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "(module t (fn disp (params (val k i64)) (eff) (ret i64) (body (switch k (case -1 (ret 10)) (case 1 (ret 20)) (case 2 (ret 30)) (default (ret 99))))))")
+      (let wasm (call emit_src src))
+      (if (lt (len wasm) 8) (then (ret false)))
+      ; Dense span [-1..2] (span=3, tbl_len=4) lowers to `i32.wrap_i64 (0xA7); br_table (0x0E); uleb(4)`
+      (if (not (call contains_seq3 wasm 167 14 4)) (then (ret false)))
+      (ret true)))
+
+  (fn test_switch_const_scrutinee_folding
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let src "(module t (const MODE i64 2) (fn pick (params) (eff) (ret i64) (body (switch (add MODE 1) (case 1 (ret 11)) (case 3 (ret 33)) (default (ret 99))))))")
+      (let opt (call opt_src src))
+      (if (eq (len opt) 0) (then (ret false)))
+      (if (call contains opt "(switch ") (then (ret false)))
+      (if (not (call contains opt "(ret 33)")) (then (ret false)))
       (ret true))))

@@ -1055,3 +1055,130 @@ fn context_struct_mut_field_passing_rejects_stale_call_and_loop_havoc() {
         terrane::wasm::generate_vcs_for_source(stale_loop_src).map_or_default(|o| o.smt_bundle)
     );
 }
+
+#[test]
+fn switch_proves_dense_sparse_const_keys_loop_break_and_executes_br_table() {
+    let ok_src = "
+(module switch_e2e_ok
+  (const TAG_HI i64 3)
+  (fn dense_dispatch
+    (params (val k i64))
+    (eff)
+    (ens (and (ge result 10) (le result 99)))
+    (ret i64)
+    (body
+      (let_mut out 99)
+      (switch k
+        (case -1 (set out 10))
+        (case 0 (set out 20))
+        (case TAG_HI (set out 40))
+        (default (set out 99)))
+      (ret out)))
+
+  (fn sparse_and_fallthrough
+    (params (val k i64))
+    (eff)
+    (ens (and (ge result 0) (le result 1000)))
+    (ret i64)
+    (body
+      (let_mut acc 5)
+      (switch k
+        (case -500 (set acc 100))
+        (case 500 (set acc 200)))
+      (ret acc)))
+
+  (fn loop_switch_break
+    (params (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n 10)))
+    (ens (and (ge result 0) (le result 200)))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (let_mut acc 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge acc 0) (le acc (mul i 20))))
+        (decreases (sub n i))
+        (lt i n)
+        (switch i
+          (case 0 (set acc (add acc 5)))
+          (case 1 (set acc (add acc 15)))
+          (case 2 (set acc (add acc 10)) (set i (add i 1)) (break))
+          (default (set acc (add acc 1))))
+        (set i (add i 1)))
+      (ret acc))))";
+    let ok_mod = parse_module(ok_src).expect("parse switch_e2e_ok");
+    let rep = prove_module(&ok_mod, &Z3Config::default()).expect("prove switch_e2e_ok");
+    assert!(rep.all_proved, "switch_e2e_ok must prove cleanly: {rep:#?}");
+
+    // Emit Wasm (confirming `br_table` opcode 0x0E) and verify exact runtime behavior on all cases!
+    let wasm = terrane::wasm::emit_wasm(&ok_mod).expect("emit switch wasm");
+    assert!(
+        wasm.windows(3).any(|w| w == [0xA7, 0x0E, 0x05]),
+        "dense switch [-1..3] (tbl_len=5) must emit i32.wrap_i64 + br_table"
+    );
+    let cfg = terrane::wasm::RunConfig::default();
+    for (arg, expect) in [
+        (-2, "99"),
+        (-1, "10"),
+        (0, "20"),
+        (1, "99"),
+        (2, "99"),
+        (3, "40"),
+        (4, "99"),
+    ] {
+        let r = terrane::wasm::run_wasm(&wasm, "dense_dispatch", &[arg], &cfg).expect("run dense");
+        assert_eq!(r.return_value.as_deref(), Some(expect), "dense({arg})");
+    }
+    for (arg, expect) in [(-500, "100"), (0, "5"), (500, "200")] {
+        let r = terrane::wasm::run_wasm(&wasm, "sparse_and_fallthrough", &[arg], &cfg)
+            .expect("run sparse");
+        assert_eq!(r.return_value.as_deref(), Some(expect), "sparse({arg})");
+    }
+    for (arg, expect) in [(0, "0"), (1, "5"), (2, "20"), (5, "30")] {
+        let r =
+            terrane::wasm::run_wasm(&wasm, "loop_switch_break", &[arg], &cfg).expect("run loop");
+        assert_eq!(r.return_value.as_deref(), Some(expect), "loop({arg})");
+    }
+}
+
+#[test]
+fn switch_rejects_bogus_postcondition_and_loop_havoc() {
+    let bad_src = "
+(module switch_e2e_bad
+  (fn bad_post
+    (params (val k i64))
+    (eff)
+    (ens (eq result 10))
+    (ret i64)
+    (body
+      (let_mut out 0)
+      (switch k
+        (case 1 (set out 10))
+        (default (set out 20)))
+      (ret out)))
+  (fn bad_loop_havoc
+    (params (val n i64))
+    (eff)
+    (req (and (ge n 0) (le n 5)))
+    (ret i64)
+    (body
+      (let_mut x 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (switch i
+          (case 0 (set x 1))
+          (default (set x 2)))
+        (set i (add i 1)))
+      (assert (eq x 0))
+      (ret x))))";
+    let bad_mod = parse_module(bad_src).expect("parse switch_e2e_bad");
+    let bad_rep = prove_module(&bad_mod, &Z3Config::default()).expect("prove switch_e2e_bad");
+    assert!(
+        !bad_rep.all_proved && bad_rep.failed >= 2,
+        "both bogus switch assertions must fail: {bad_rep:#?}"
+    );
+}

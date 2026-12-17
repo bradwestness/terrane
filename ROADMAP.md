@@ -4,7 +4,6 @@ Forward-looking priorities for **Terrane** on the path to **zero-Rust, turtles-a
 
 ## Now
 1. **Pit-of-Success Language Ergonomics & Structural Complexity Guardrails (Pure `.trn`, Zero New Rust):** Steer agents toward small, composable, Z3-friendly modules on the first try before continuing the Rust burn-down:
-   - **Flat Multi-Way Dispatch (`(switch expr (case K ...) (default ...))`):** Lower dense integer-tag dispatch to Wasm `br_table` and disjoint single-level Z3 guards across `ir_checker`, `smt_vcgen`, `ir_opt`, and `wasm_emit`.
    - **Compiler-Enforced Complexity & Proof-Cost Guards (`compiler/ir_checker`, `_plate.trn.v.md` `## Limits`):** Enforce monotonic default ceilings (`max_fn_params <= 8`, `max_fn_branches <= 30`, `max_loop_depth <= 3`, `max_fn_lines <= 150`, `max_file_lines <= 600` with ratcheted legacy ceilings in `plates/{compiler,cli}/_plate.trn.v.md`) plus per-function Z3 proof telemetry (`obligations`, `smt_vcgen` pool %, slowest query ms).
 2. **Stage-0 Rust Burn-Down (25.05k -> ~4k LOC, Pure `.trn` Self-Hosting):** Stop expanding `crates/terrane/` (enforced by the ratcheting `scripts/rust-loc-budget.txt` gate) and migrate all remaining non-kernel Rust into verified `.trn` Plates:
    - **Scenario, Mermaid, Property, Contract Verification & Test Runner -> `plates/cli/spec/`** (retires ~6k remaining lines across `spec/` and `wasm/self_host_*.rs`).

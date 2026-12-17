@@ -48,3 +48,11 @@ Verifies that `compiler/wasm_emit::emit_module` hoists the `(handle >> 32) as i3
 ### `test_wasm_emit_pure_multivalue_struct() -> bool`
 
 Verifies that `compiler/wasm_emit::emit_module` lowers a pure 2-field scalar struct (`Point2D`) to a WebAssembly 2.0 multi-value signature (`0x60 0x04 0x7E 0x7E 0x7E 0x7E 0x02 0x7E 0x7E`) with zero linear memory section (`memory` export absent).
+
+### `test_switch_br_table_emission() -> bool`
+
+Verifies that `compiler/wasm_emit::emit_module` lowers dense integer `(switch ...)` statements (including negative keys and holes) to WebAssembly `br_table` (`0x0E`) preceded by `i32.wrap_i64` (`0xA7`).
+
+### `test_switch_const_scrutinee_folding() -> bool`
+
+Verifies that `compiler/ir_opt::optimize_ir` folds a `(switch ...)` with a constant scrutinee directly into its matching arm body, eliminating the `(switch ...)` form completely.
