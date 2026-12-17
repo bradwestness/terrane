@@ -20,7 +20,7 @@
 
   (fn copy_policy_hdr
     (params (ref sbuf buf) (mut dst buf))
-    (eff)
+    (eff alloc)
     (req (and (ge (len sbuf) SPEC_HDR) (ge (len dst) POL_HDR)))
     (ret unit)
     (body
@@ -31,37 +31,14 @@
         (lt k SPEC_HDR)
         (store dst k (load sbuf k))
         (set k (add k 1)))
+      (let comp (call compiler/plate_linker::read_sbuf_complexity sbuf))
       (store dst 8 1)
       (store dst 16 REC_COMPLEXITY)
-      (set k 0)
-      (while
-        (inv (and (ge k 0) (le k 5)))
-        (decreases (sub 5 k))
-        (lt k 5)
-        (store dst (add 17 k) -1)
-        (set k (add k 1)))
-      (let n (len sbuf))
-      (if (lt n POL_HDR) (then (ret unit)))
-      (let max_rc (div (sub n SPEC_HDR) REC_STRIDE))
-      (let rc0 (load sbuf 8))
-      (let rc1 (select (lt rc0 0) 0 rc0))
-      (let rc (select (gt rc1 max_rc) max_rc rc1))
-      (let_mut ri 0)
-      (while
-        (inv (and (ge ri 0) (le ri rc)))
-        (decreases (sub rc ri))
-        (lt ri rc)
-        (let rb (add SPEC_HDR (mul ri REC_STRIDE)))
-        (if (gt (add rb REC_STRIDE) n) (then (break)))
-        (if (eq (load sbuf rb) REC_COMPLEXITY)
-          (then
-            (store dst 17 (load sbuf (add rb 1)))
-            (store dst 18 (load sbuf (add rb 2)))
-            (store dst 19 (load sbuf (add rb 3)))
-            (store dst 20 (load sbuf (add rb 4)))
-            (store dst 21 (load sbuf (add rb 5)))
-            (break)))
-        (set ri (add ri 1)))
+      (store dst 17 (load comp 0))
+      (store dst 18 (load comp 1))
+      (store dst 19 (load comp 2))
+      (store dst 20 (load comp 3))
+      (store dst 21 (load comp 4))
       (ret unit)))
 
   (fn spec_has_interface

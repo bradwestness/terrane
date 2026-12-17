@@ -37,6 +37,18 @@ Computes the bitmask of forbidden effects used by a module (`0` if all used effe
 | CAP_ALLOC_RNG_ONLY | 9 | 0 |
 | CAP_ALLOC_RNG_ONLY | 11 | 2 |
 
+### `read_sbuf_complexity(hdr: buf) -> buf`
+
+Reads the optional `REC_COMPLEXITY` (`kind = 40`) record from a `spec_parser` buffer `hdr`, returning a 5-word buffer `[max_fn_params, max_fn_branches, max_loop_depth, max_fn_lines, max_file_lines]` with `-1` for unset fields.
+
+- Given `len(hdr) >= 16`
+- Returns `len(result) == 5`
+
+| hdr | returns |
+| --- | --- |
+| [0, 0, 0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0] | [-1, -1, -1, -1, -1] |
+| [0, 0, 0, 0, 0, -1, -1, -1, 1, 0, 0, 0, 0, 0, 0, 0, 40, 12, 40, 3, -1, 800] | [12, 40, 3, -1, 800] |
+
 ### `apply_policy_ceiling(policy_hdr: buf, child_hdr: buf) -> buf`
 
 Monotonically intersects a parent `_plate.trn.v.md` capability, resource budget, SMT overflow mode, and structural complexity (`REC_COMPLEXITY = 40`, defaults `8 / 30 / 3 / 150 / 600`) ceiling onto a child spec header (`len >= 16`, optionally carrying records at `[16..]`), returning a 13-word result `[v_mask, v_cnt, eff_flags, eff_wasm, eff_arena, eff_fuel, bad_caps, bad_budgets, eff_params, eff_branches, eff_loop_depth, eff_fn_lines, eff_file_lines]`.

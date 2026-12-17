@@ -19,39 +19,16 @@
 
   (fn extract_sbuf_complexity
     (params (ref sbuf buf) (mut dst buf) (val off i64))
-    (eff)
-    (req (and (ge off 0) (le (add off 5) (len dst))))
+    (eff alloc)
+    (req (and (ge (len sbuf) SPEC_HDR) (ge off 0) (le (add off 5) (len dst))))
     (ret unit)
     (body
-      (let_mut k 0)
-      (while
-        (inv (and (ge k 0) (le k 5)))
-        (decreases (sub 5 k))
-        (lt k 5)
-        (store dst (add off k) -1)
-        (set k (add k 1)))
-      (let n (len sbuf))
-      (if (lt n POL_HDR) (then (ret unit)))
-      (let max_rc (div (sub n SPEC_HDR) REC_STRIDE))
-      (let rc0 (load sbuf 8))
-      (let rc1 (select (lt rc0 0) 0 rc0))
-      (let rc (select (gt rc1 max_rc) max_rc rc1))
-      (let_mut ri 0)
-      (while
-        (inv (and (ge ri 0) (le ri rc)))
-        (decreases (sub rc ri))
-        (lt ri rc)
-        (let rb (add SPEC_HDR (mul ri REC_STRIDE)))
-        (if (gt (add rb REC_STRIDE) n) (then (break)))
-        (if (eq (load sbuf rb) REC_COMPLEXITY)
-          (then
-            (store dst off (load sbuf (add rb 1)))
-            (store dst (add off 1) (load sbuf (add rb 2)))
-            (store dst (add off 2) (load sbuf (add rb 3)))
-            (store dst (add off 3) (load sbuf (add rb 4)))
-            (store dst (add off 4) (load sbuf (add rb 5)))
-            (break)))
-        (set ri (add ri 1)))
+      (let comp (call compiler/plate_linker::read_sbuf_complexity sbuf))
+      (store dst off (load comp 0))
+      (store dst (add off 1) (load comp 1))
+      (store dst (add off 2) (load comp 2))
+      (store dst (add off 3) (load comp 3))
+      (store dst (add off 4) (load comp 4))
       (ret unit)))
 
   (fn complexity_limit_name
