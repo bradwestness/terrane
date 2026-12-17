@@ -83,7 +83,7 @@ fn check_declared_caps(
     let mut ok = true;
     for v in cap_viols {
         if v.message.contains("capability") {
-            failures.push(fail(
+            failures.push(VerifyFailure::new(
                 "capabilities",
                 format!(
                     "bound implementation '{}' widens interface '{}' capabilities: {}",
@@ -105,7 +105,7 @@ fn check_export_signatures(
     let mut ok = true;
     for iexp in &iface_spec.exports {
         let Some(tfunc) = target_mod.functions.iter().find(|f| f.name == iexp.name) else {
-            failures.push(fail(
+            failures.push(VerifyFailure::new(
                 "exports",
                 format!(
                     "bound implementation '{}' is missing required interface export '{}'",
@@ -122,7 +122,7 @@ fn check_export_signatures(
                 .zip(iexp.params.iter())
                 .all(|(tp, ip)| tp.name == ip.name && tp.ty == ip.ty);
         if !params_match || tfunc.ret != iexp.ret {
-            failures.push(fail(
+            failures.push(VerifyFailure::new(
                 "exports",
                 format!(
                     "bound implementation '{}' export '{}' signature does not match interface '{}'",
@@ -152,7 +152,7 @@ fn check_linked_module_caps(
             && bad_mask != 0
         {
             for eff in mask_to_effects(bad_mask) {
-                failures.push(fail(
+                failures.push(VerifyFailure::new(
                     "capabilities",
                     format!(
                         "bound implementation '{}' function '{}' uses capability '{eff}' outside interface '{}' permissions",
@@ -217,7 +217,7 @@ fn prove_interface_contracts(
     let compiled = match run_compile_verify_self_hosted(&req) {
         Ok(c) => c,
         Err(e) => {
-            failures.push(fail(
+            failures.push(VerifyFailure::new(
                 "proof",
                 format!(
                     "behavioral subtyping verification failed for '{}' -> '{}': {e}",
@@ -248,12 +248,12 @@ fn check_compile_outcome(
         CompileVerifyOutcome::Ok => true,
         CompileVerifyOutcome::OverlayFailed(msgs) => {
             for m in msgs {
-                failures.push(fail("exports", m.clone()));
+                failures.push(VerifyFailure::new("exports", m.clone()));
             }
             false
         }
         CompileVerifyOutcome::CheckFailed | CompileVerifyOutcome::ContractCheckFailed(_) => {
-            failures.push(fail(
+            failures.push(VerifyFailure::new(
                 "check",
                 format!(
                     "bound implementation '{}' failed static check against interface '{}'",
@@ -272,7 +272,7 @@ fn collect_subtyping_smt_report(
     failures: &mut Vec<VerifyFailure>,
 ) -> bool {
     let Some(smt_res) = smt_report else {
-        failures.push(fail(
+        failures.push(VerifyFailure::new(
             "proof",
             "behavioral subtyping verifier returned no SMT report".to_owned(),
         ));
@@ -284,8 +284,13 @@ fn collect_subtyping_smt_report(
             for ob in report.obligations {
                 if ob.status != ObligationStatus::Proved {
                     let mut msg = format!(
-                        "bound implementation '{}' violates interface '{}' contract on {} ({}): {}",
-                        b.target_spec.name, b.iface_spec.name, ob.function, ob.kind, ob.description
+                        "bound implementation '{}' violates interface '{}' contract on {} ({}) {}: {}",
+                        b.target_spec.name,
+                        b.iface_spec.name,
+                        ob.function,
+                        ob.kind,
+                        ob.status.failure_label(),
+                        ob.description
                     );
                     if let Some(snippet) =
                         format_source_snippet(proof_src, ob.span.line, ob.span.col)
@@ -304,16 +309,8 @@ fn collect_subtyping_smt_report(
             all_proved
         }
         Err(e) => {
-            failures.push(fail("proof", e));
+            failures.push(VerifyFailure::new("proof", e));
             false
         }
-    }
-}
-
-fn fail(stage: &str, message: String) -> VerifyFailure {
-    VerifyFailure {
-        stage: stage.to_owned(),
-        message,
-        witness: None,
     }
 }

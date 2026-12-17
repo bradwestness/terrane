@@ -79,4 +79,51 @@
       (if (ne (load_u8 out 2) 98) (then (ret false)))
       (if (ne (load_u8 out 5) 98) (then (ret false)))
       (ret true)))
+
+  ; Private helpers mutating `buf`/`bytes` without manual `(ens (ge (len ...) ...))` boilerplate.
+  (fn bump_slot
+    (params (mut b buf) (val idx i64) (val delta i64))
+    (eff)
+    (req (and (ge (len b) 4) (ge idx 0) (lt idx 4) (ge delta 0) (le delta 100)))
+    (ret unit)
+    (body
+      (let cur (load b idx))
+      (if (and (ge cur 0) (le cur 1000000))
+        (then (store b idx (add cur delta))))
+      (ret unit)))
+
+  (fn poke_byte
+    (params (mut bs bytes) (val idx i64) (val v i64))
+    (eff)
+    (req (and (ge (len bs) 4) (ge idx 0) (lt idx 4)))
+    (ret unit)
+    (body
+      (store_u8 bs idx v)
+      (ret unit)))
+
+  (fn test_mut_buf_len_preserved_across_helpers
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let b (alloc 4))
+      (let bs (alloc_bytes 4))
+      (do (call bump_slot b 0 5))
+      (if (eq (load b 0) 5)
+        (then (do (call poke_byte bs 1 42)))
+        (else (do (call poke_byte bs 1 7))))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 4)))
+        (decreases (sub 4 i))
+        (lt i 4)
+        (do (call bump_slot b i 1))
+        (do (call poke_byte bs i (add 65 i)))
+        (set i (add i 1)))
+      (do (call bump_slot b 3 10))
+      (if (ne (load b 0) 6) (then (ret false)))
+      (if (ne (load b 3) 11) (then (ret false)))
+      (if (ne (load_u8 bs 0) 65) (then (ret false)))
+      (if (ne (load_u8 bs 3) 68) (then (ret false)))
+      (ret true)))
 )

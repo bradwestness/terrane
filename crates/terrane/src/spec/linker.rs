@@ -247,9 +247,5 @@ fn decode_link_response(
 }
 
 fn dep_fail(message: String) -> VerifyFailure {
-    VerifyFailure {
-        stage: "dependencies".to_owned(),
-        message,
-        witness: None,
-    }
+    VerifyFailure::new("dependencies", message)
 }

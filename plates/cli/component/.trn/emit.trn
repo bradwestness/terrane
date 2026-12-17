@@ -87,7 +87,6 @@
     (params (mut sp std/alloc/str_buf::StrBuf) (ref src bytes) (val off i64) (val length i64) (mut out_pair buf))
     (eff alloc)
     (req (and (ge off 0) (ge length 0) (le off (len src)) (le length (sub (len src) off)) (ge (len out_pair) 2)))
-    (ens (and (ge (get sp count) 0) (le (get sp count) (len (get sp data))) (ge (len out_pair) 2)))
     (ret unit)
     (body
       (let o (get sp count))
@@ -100,7 +99,6 @@
     (params (mut sp std/alloc/str_buf::StrBuf) (ref src bytes) (val off i64) (val length i64) (mut out_pair buf))
     (eff alloc)
     (req (and (ge off 0) (ge length 0) (le off (len src)) (le length (sub (len src) off)) (le length 4096) (ge (len out_pair) 2)))
-    (ens (and (ge (get sp count) 0) (le (get sp count) (len (get sp data))) (ge (len out_pair) 2)))
     (ret unit)
     (body
       (let_mut use_len length)
@@ -143,7 +141,6 @@
     (eff alloc)
     (req (and (ge start 0) (le start end) (le end (len wasm))
               (ge (len scalar_caps) 32) (ge (len mem_caps) 32) (ge (len counts) 8)))
-    (ens (and (ge (len scalar_caps) 32) (ge (len mem_caps) 32) (ge (len counts) 8)))
     (ret i64)
     (body
       (let pair (alloc 2))
@@ -228,7 +225,6 @@
     (params (ref wasm bytes) (val start i64) (val end i64) (mut core_exps buf) (mut counts buf))
     (eff alloc)
     (req (and (ge start 0) (le start end) (le end (len wasm)) (ge (len core_exps) 512) (ge (len counts) 8)))
-    (ens (and (ge (len core_exps) 512) (ge (len counts) 8)))
     (ret i64)
     (body
       (let pair (alloc 2))
@@ -273,7 +269,6 @@
     (params (ref wasm bytes) (mut scalar_caps buf) (mut mem_caps buf) (mut core_exps buf) (mut counts buf))
     (eff alloc)
     (req (and (ge (len scalar_caps) 32) (ge (len mem_caps) 32) (ge (len core_exps) 512) (ge (len counts) 8)))
-    (ens (and (ge (len scalar_caps) 32) (ge (len mem_caps) 32) (ge (len core_exps) 512) (ge (len counts) 8)))
     (ret i64)
     (body
       (let n (len wasm))
@@ -310,7 +305,6 @@
     (params (ref req bytes) (val pos i64) (mut out4 buf))
     (eff)
     (req (and (ge pos 0) (le pos (len req)) (ge (len out4) 4)))
-    (ens (ge (len out4) 4))
     (ret bool)
     (body
       (let n (len req))
@@ -344,7 +338,6 @@
     (eff alloc)
     (req (and (ge start_pos 0) (le start_pos (len req))
               (ge (len rs_tbl) 640) (ge (len rs_fields) 5120) (ge (len raw_counts) 8)))
-    (ens (and (ge (len rs_tbl) 640) (ge (len rs_fields) 5120) (ge (len raw_counts) 8)))
     (ret i64)
     (body
       (let n (len req))
@@ -408,7 +401,6 @@
     (eff alloc)
     (req (and (ge start_pos 0) (le start_pos (len req))
               (ge (len re_tbl) 640) (ge (len re_vars) 4096) (ge (len re_vfields) 3072) (ge (len raw_counts) 8)))
-    (ens (and (ge (len re_tbl) 640) (ge (len re_vars) 4096) (ge (len re_vfields) 3072) (ge (len raw_counts) 8)))
     (ret i64)
     (body
       (let n (len req))
@@ -492,8 +484,6 @@
     (params (mut flat_pool_sb std/alloc/str_buf::StrBuf) (mut ty_tbl buf) (mut arena_cnts buf))
     (eff alloc)
     (req (and (ge (len ty_tbl) 3584) (ge (len arena_cnts) 4)))
-    (ens (and (ge (get flat_pool_sb count) 0) (le (get flat_pool_sb count) (len (get flat_pool_sb data)))
-              (ge (len ty_tbl) 3584) (ge (len arena_cnts) 4)))
     (ret unit)
     (body
       (let _f0 (call std/alloc/str_buf::str_buf_push_u8 flat_pool_sb VAL_I32))
@@ -527,9 +517,6 @@
     (req (and (ge depth 0) (le depth 17) (ge tno 0) (ge tnl 0) (le tno (len req)) (le tnl (sub (len req) tno)) (le tnl 4096)
               (ge (len rs_tbl) 640) (ge (len rs_fields) 5120) (ge (len re_tbl) 640) (ge (len re_vars) 4096)
               (ge (len re_vfields) 3072) (ge (len raw_counts) 8)
-              (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)))
-    (ens (and (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (get flat_pool_sb count) 0) (le (get flat_pool_sb count) (len (get flat_pool_sb data)))
               (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)))
     (ret i64)
     (body
@@ -607,9 +594,6 @@
     (req (and (ge si 0) (lt si 128) (ge depth 0) (le depth 16)
               (ge (len rs_tbl) 640) (ge (len rs_fields) 5120) (ge (len re_tbl) 640) (ge (len re_vars) 4096)
               (ge (len re_vfields) 3072) (ge (len raw_counts) 8)
-              (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)))
-    (ens (and (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (get flat_pool_sb count) 0) (le (get flat_pool_sb count) (len (get flat_pool_sb data)))
               (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)))
     (ret i64)
     (body
@@ -720,8 +704,6 @@
     (eff alloc)
     (req (and (ge ei 0) (lt ei 128) (ge (len re_tbl) 640) (ge (len re_vars) 4096)
               (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len arena_cnts) 4)))
-    (ens (and (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len arena_cnts) 4)))
     (ret i64)
     (body
       (let eo (mul ei 5))
@@ -789,9 +771,6 @@
               (ge (len rs_tbl) 640) (ge (len rs_fields) 5120) (ge (len re_tbl) 640) (ge (len re_vars) 4096)
               (ge (len re_vfields) 3072) (ge (len raw_counts) 8)
               (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)))
-    (ens (and (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (get flat_pool_sb count) 0) (le (get flat_pool_sb count) (len (get flat_pool_sb data)))
-              (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)))
     (ret i64)
     (body
       (let eo (mul ei 5))
@@ -849,9 +828,6 @@
               (ge vstart 0) (ge vcnt 0) (le vcnt 256) (le vstart 1024) (le vcnt (sub 1024 vstart))
               (ge max_pfields 0) (le max_pfields 64)
               (ge (len res_ptids) 512) (ge (len case_off) 256) (ge (len case_cnt) 256) (ge (len re_vars) 4096)
-              (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)))
-    (ens (and (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (get flat_pool_sb count) 0) (le (get flat_pool_sb count) (len (get flat_pool_sb data)))
               (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)))
     (ret i64)
     (body
@@ -1028,10 +1004,6 @@
               (ge (len re_vfields) 3072) (ge (len raw_counts) 8)
               (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)
               (ge (len exp_tbl) 1792) (ge (len exp_params) 3072) (ge (len res_tbl) 1024) (ge (len out_cnts) 4)))
-    (ens (and (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (get flat_pool_sb count) 0) (le (get flat_pool_sb count) (len (get flat_pool_sb data)))
-              (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048) (ge (len arena_cnts) 4)
-              (ge (len exp_tbl) 1792) (ge (len exp_params) 3072) (ge (len res_tbl) 1024) (ge (len out_cnts) 4)))
     (ret i64)
     (body
       (let n (len req))
@@ -1138,8 +1110,6 @@
     (req (and (ge (len res_tbl) 1024) (ge (len out_cnts) 4)
               (ge scalar_cnt 0) (le scalar_cnt 32) (ge (len scalar_caps) 32)
               (ge mem_cnt 0) (le mem_cnt 32) (ge (len mem_caps) 32)))
-    (ens (and (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (len res_tbl) 1024) (ge (len out_cnts) 4)))
     (ret unit)
     (body
       (let_mut rc (load out_cnts 1))

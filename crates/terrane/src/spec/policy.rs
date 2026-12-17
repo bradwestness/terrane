@@ -186,11 +186,7 @@ pub fn apply_policy_ceiling(
 }
 
 fn policy_failure(message: String) -> VerifyFailure {
-    VerifyFailure {
-        stage: "policy".to_owned(),
-        message,
-        witness: None,
-    }
+    VerifyFailure::new("policy", message)
 }
 
 /// Composes an outermost -> innermost chain of ancestor `_plate.trn.v.md` specs into a single

@@ -77,7 +77,6 @@
   (fn push_comp_preamble
     (params (mut out std/alloc/str_buf::StrBuf))
     (eff alloc)
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
     (ret unit)
     (body
       (let _0 (call std/alloc/str_buf::str_buf_push_u8 out 0))
@@ -93,7 +92,6 @@
   (fn encode_valtype_ref
     (params (mut out std/alloc/str_buf::StrBuf) (val vref i64))
     (eff alloc)
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
     (ret unit)
     (body
       (if (and (lt vref 0) (ge vref -255))
@@ -110,7 +108,6 @@
     (params (mut out std/alloc/str_buf::StrBuf) (mut st buf) (ref wasm bytes))
     (eff alloc)
     (req (and (ge (len st) 16) (le (len wasm) 33554432)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data))) (ge (len st) 16)))
     (ret i64)
     (body
       (do (call cli/component/abi::push_section out SEC_CORE_MODULE wasm))
@@ -122,7 +119,6 @@
     (params (mut out std/alloc/str_buf::StrBuf) (mut st buf) (val mod_idx i64))
     (eff alloc)
     (req (ge (len st) 16))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data))) (ge (len st) 16)))
     (ret i64)
     (body
       (let sec (call std/alloc/str_buf::str_buf_new 32))
@@ -140,7 +136,6 @@
     (params (mut out std/alloc/str_buf::StrBuf) (mut st buf) (val mod_idx i64) (ref arg_name bytes) (val arg_inst i64))
     (eff alloc)
     (req (and (ge (len st) 16) (le (len arg_name) 65536)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data))) (ge (len st) 16)))
     (ret i64)
     (body
       (let sec (call std/alloc/str_buf::str_buf_new 64))
@@ -162,7 +157,6 @@
             (val i0 i64) (val i1 i64) (val i2 i64) (val i3 i64))
     (eff alloc)
     (req (ge (len st) 16))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data))) (ge (len st) 16)))
     (ret i64)
     (body
       (let sec (call std/alloc/str_buf::str_buf_new 128))
@@ -192,7 +186,6 @@
     (params (mut out std/alloc/str_buf::StrBuf) (mut st buf) (ref name bytes) (val kind i64) (val idx i64))
     (eff alloc)
     (req (and (ge (len st) 16) (le (len name) 65536)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data))) (ge (len st) 16)))
     (ret i64)
     (body
       (let sec (call std/alloc/str_buf::str_buf_new 64))
@@ -212,7 +205,6 @@
     (params (mut out std/alloc/str_buf::StrBuf) (mut st buf) (val core_sort i64) (val inst_idx i64) (ref name bytes))
     (eff alloc)
     (req (and (ge (len st) 16) (le (len name) 65536)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data))) (ge (len st) 16)))
     (ret i64)
     (body
       (let sec (call std/alloc/str_buf::str_buf_new 64))
@@ -238,7 +230,6 @@
     (params (mut out std/alloc/str_buf::StrBuf) (mut st buf) (ref body_bytes bytes))
     (eff alloc)
     (req (and (ge (len st) 16) (le (len body_bytes) 1048576)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data))) (ge (len st) 16)))
     (ret i64)
     (body
       (let sec (call std/alloc/str_buf::str_buf_new 64))
@@ -255,9 +246,6 @@
             (mut res_tbl buf) (val wit_off i64) (val wit_len i64) (val raw_id i64))
     (eff alloc)
     (req (and (ge (len st) 16) (ge (len res_tbl) 2048)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))
-              (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (len st) 16) (ge (len res_tbl) 2048)))
     (ret i64)
     (body
       (let cand_sb (call std/alloc/str_buf::str_buf_new 64))
@@ -310,9 +298,6 @@
     (eff alloc)
     (req (and (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))
-              (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)))
     (ret i64)
     (body
       (if (or (lt depth 0) (gt depth 16) (lt tid 0) (ge tid ty_cnt)) (then (ret -127)))
@@ -430,9 +415,6 @@
     (req (and (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048)
               (ge tid 0) (lt tid 256) (ge depth 0) (le depth 16)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))
-              (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)))
     (ret i64)
     (body
       (if (not (and (ge istart 0) (ge icnt 0) (le icnt 256) (le istart 1024) (le icnt (sub 1024 istart))))
@@ -525,9 +507,6 @@
     (req (and (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048)
               (ge cid 0) (le cid 26)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))
-              (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)))
     (ret i64)
     (body
       (let pc (call cli/component/caps::cap_param_count cid))
@@ -577,9 +556,6 @@
     (req (and (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048)
               (ge (len exp_params) 3072)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))
-              (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)))
     (ret i64)
     (body
       (let prefs (alloc 256))
@@ -640,7 +616,6 @@
     (params (mut out std/alloc/str_buf::StrBuf) (mut st buf) (ref wit_name bytes) (val fty i64))
     (eff alloc)
     (req (and (ge (len st) 16) (le (len wit_name) 65536)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data))) (ge (len st) 16)))
     (ret i64)
     (body
       (let sec (call std/alloc/str_buf::str_buf_new 64))
@@ -659,7 +634,6 @@
     (params (mut out std/alloc/str_buf::StrBuf) (mut st buf) (val comp_fn i64) (val mem_opt i64) (val realloc_opt i64))
     (eff alloc)
     (req (ge (len st) 16))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data))) (ge (len st) 16)))
     (ret i64)
     (body
       (let sec (call std/alloc/str_buf::str_buf_new 32))
@@ -689,7 +663,6 @@
     (params (mut out std/alloc/str_buf::StrBuf) (mut st buf) (val core_fn i64) (val fty i64) (val mem_opt i64) (val realloc_opt i64))
     (eff alloc)
     (req (ge (len st) 16))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data))) (ge (len st) 16)))
     (ret i64)
     (body
       (let sec (call std/alloc/str_buf::str_buf_new 32))
@@ -720,7 +693,6 @@
     (params (mut out std/alloc/str_buf::StrBuf) (mut st buf) (ref wit_name bytes) (val comp_fn i64))
     (eff alloc)
     (req (and (ge (len st) 16) (le (len wit_name) 65536)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data))) (ge (len st) 16)))
     (ret unit)
     (body
       (let sec (call std/alloc/str_buf::str_buf_new 64))
@@ -749,10 +721,6 @@
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048)
               (ge scalar_cnt 0) (le scalar_cnt 32) (ge (len scalar_caps) 32)
               (ge mem_cnt 0) (le mem_cnt 32) (ge (len mem_caps) 32) (ge (len out_ids) 4)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))
-              (ge (get str_pool_sb count) 0) (le (get str_pool_sb count) (len (get str_pool_sb data)))
-              (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)
-              (ge (len host_comp_fns) 32) (ge (len out_ids) 4)))
     (ret unit)
     (body
       (let_mut i 0)
@@ -859,8 +827,6 @@
     (req (and (ge (len st) 16) (ge exp_cnt 0) (le exp_cnt 256) (ge (len exp_tbl) 1792)
               (ge mem_cnt 0) (le mem_cnt 32) (ge (len mem_caps) 32) (ge (len host_comp_fns) 32)
               (ge (len cabi_fns) 256) (ge (len adapter_ids) 2)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))
-              (ge (len st) 16) (ge (len cabi_fns) 256) (ge (len adapter_ids) 2)))
     (ret unit)
     (body
       (let slen (len str_pool_in))
@@ -977,7 +943,6 @@
     (req (and (ge (len st) 16) (ge (len res_tbl) 2048) (ge (len nominal_tys) 256)
               (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048)
               (ge exp_cnt 0) (le exp_cnt 256) (ge (len exp_tbl) 1792) (ge (len exp_params) 3072) (ge (len cabi_fns) 256)))
-    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
     (ret unit)
     (body
       (let_mut i 0)

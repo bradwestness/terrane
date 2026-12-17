@@ -65,6 +65,16 @@ pub struct VerifyFailure {
     pub witness: Option<BTreeMap<String, String>>,
 }
 
+impl VerifyFailure {
+    pub(crate) fn new(stage: &str, message: impl Into<String>) -> Self {
+        Self {
+            stage: stage.to_owned(),
+            message: message.into(),
+            witness: None,
+        }
+    }
+}
+
 /// Complete machine-readable report from verifying a Terrane module against a `.trn.v.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifyReport {
@@ -143,11 +153,11 @@ pub fn verify_module_against_spec(
     let compiled = match run_compile_verify_self_hosted(&driver_req) {
         Ok(out) => out,
         Err(e) => {
-            failures.push(VerifyFailure {
-                stage: "check".to_owned(),
-                message: format!("self-hosted cli.wasm verification driver failed: {e}"),
-                witness: None,
-            });
+            push_fail(
+                &mut failures,
+                "check",
+                format!("self-hosted cli.wasm verification driver failed: {e}"),
+            );
             failures.extend(cap_failures);
             return failed_report(spec, module, failures);
         }
@@ -174,14 +184,14 @@ pub fn verify_module_against_spec(
     if let Some(max_bytes) = spec.budget.max_wasm_bytes
         && wasm.len() > max_bytes
     {
-        failures.push(VerifyFailure {
-            stage: "budget".to_owned(),
-            message: format!(
+        push_fail(
+            &mut failures,
+            "budget",
+            format!(
                 "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max_bytes}",
                 wasm.len()
             ),
-            witness: None,
-        });
+        );
     }
 
     // 6. Deterministic scenarios, seeded properties & extremal boundary budget stress.
@@ -245,11 +255,7 @@ fn apply_driver_outcome(
         CompileVerifyOutcome::OverlayFailed(msgs) => {
             failures.extend(cap_failures);
             for message in msgs {
-                failures.push(VerifyFailure {
-                    stage: "exports".to_owned(),
-                    message: message.clone(),
-                    witness: None,
-                });
+                push_fail(failures, "exports", message.clone());
             }
             false
         }
@@ -263,6 +269,10 @@ fn apply_driver_outcome(
             true
         }
     }
+}
+
+fn push_fail(failures: &mut Vec<VerifyFailure>, stage: &str, message: String) {
+    failures.push(VerifyFailure::new(stage, message));
 }
 
 fn push_check_failures(
@@ -286,11 +296,7 @@ fn push_check_failures(
             message.push('\n');
             message.push_str(snippet);
         }
-        failures.push(VerifyFailure {
-            stage: stage.to_owned(),
-            message,
-            witness: None,
-        });
+        push_fail(failures, stage, message);
     }
 }
 
@@ -300,19 +306,24 @@ fn collect_proof_failures(
     failures: &mut Vec<VerifyFailure>,
 ) -> (usize, usize) {
     let Some(res) = smt_report else {
-        failures.push(VerifyFailure {
-            stage: "proof".to_owned(),
-            message: "self-hosted verification driver returned no SMT report".to_owned(),
-            witness: None,
-        });
+        push_fail(
+            failures,
+            "proof",
+            "self-hosted verification driver returned no SMT report".to_owned(),
+        );
         return (0, 0);
     };
     match res {
         Ok(report) => {
             for ob in report.obligations {
                 if ob.status != ObligationStatus::Proved {
-                    let mut message =
-                        format!("{} ({}) failed: {}", ob.function, ob.kind, ob.description);
+                    let mut message = format!(
+                        "{} ({}) {}: {}",
+                        ob.function,
+                        ob.kind,
+                        ob.status.failure_label(),
+                        ob.description
+                    );
                     if let Some(snippet) =
                         format_source_snippet(proof_src, ob.span.line, ob.span.col)
                     {
@@ -329,11 +340,7 @@ fn collect_proof_failures(
             (report.proved, report.total)
         }
         Err(msg) => {
-            failures.push(VerifyFailure {
-                stage: "proof".to_owned(),
-                message: msg,
-                witness: None,
-            });
+            push_fail(failures, "proof", msg);
             (0, 0)
         }
     }
@@ -358,11 +365,11 @@ fn failed_report(spec: &Spec, module: &Module, failures: Vec<VerifyFailure>) -> 
 fn check_capabilities(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFailure>) {
     for eff in &spec.capabilities.allow {
         if spec.capabilities.deny.contains(eff) {
-            failures.push(VerifyFailure {
-                stage: "capabilities".to_owned(),
-                message: format!("spec conflict: capability '{eff}' is both allowed and denied"),
-                witness: None,
-            });
+            push_fail(
+                failures,
+                "capabilities",
+                format!("spec conflict: capability '{eff}' is both allowed and denied"),
+            );
         }
     }
 
@@ -387,18 +394,14 @@ fn check_capabilities(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFai
                             func.name
                         )
                     };
-                    failures.push(VerifyFailure {
-                        stage: "capabilities".to_owned(),
-                        message: msg,
-                        witness: None,
-                    });
+                    push_fail(failures, "capabilities", msg);
                 }
             }
-            Err(e) => failures.push(VerifyFailure {
-                stage: "capabilities".to_owned(),
-                message: format!("self-hosted plate_linker.wasm cap check failed: {e}"),
-                witness: None,
-            }),
+            Err(e) => push_fail(
+                failures,
+                "capabilities",
+                format!("self-hosted plate_linker.wasm cap check failed: {e}"),
+            ),
         }
     }
 }
