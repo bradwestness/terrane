@@ -202,6 +202,19 @@ fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
     let bindings = decode_bindings(r)?;
     let routes = decode_routes(r)?;
     let scenarios = decode_scenarios(r)?;
+    let opt_u32 = |v: i64| (v >= 0).then(|| u32::try_from(v).unwrap_or(u32::MAX));
+    let (max_fn_params, max_fn_branches, max_loop_depth, max_fn_lines, max_file_lines) =
+        if r.rest().is_empty() {
+            (None, None, None, None, None)
+        } else {
+            (
+                opt_u32(r.read_i64().map_err(rt_err)?),
+                opt_u32(r.read_i64().map_err(rt_err)?),
+                opt_u32(r.read_i64().map_err(rt_err)?),
+                opt_u32(r.read_i64().map_err(rt_err)?),
+                opt_u32(r.read_i64().map_err(rt_err)?),
+            )
+        };
     r.expect_eof().map_err(rt_err)?;
 
     Ok(Spec {
@@ -222,6 +235,11 @@ fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
             max_arena_bytes: (max_arena >= 0).then(|| u32::try_from(max_arena).unwrap_or(0)),
             max_fuel: (max_fuel >= 0).then(|| u64::try_from(max_fuel).unwrap_or(0)),
             smt_mode: smt_explicit.then(|| SmtMode::from_bits(u64::from(smt_bits))),
+            max_fn_params,
+            max_fn_branches,
+            max_loop_depth,
+            max_fn_lines,
+            max_file_lines,
         },
         scenarios,
         is_test_spec,

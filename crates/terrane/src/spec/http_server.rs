@@ -8,20 +8,19 @@ use crate::ir::{Module, Type, format_module};
 use crate::smt::Z3Config;
 use crate::spec::ast::{Budget, RouteSpec, Spec};
 use crate::spec::bindings::collect_ancestor_bindings;
+use crate::spec::executable::{compute_runtime_sandbox_self_hosted, enforce_effective_caps};
 use crate::spec::http_wire::{
     HttpResponse, decode_response_envelope, json_error_response, match_route_pattern,
     percent_decode, read_http_request, validate_routes, write_http_response,
 };
 use crate::spec::linker::resolve_and_link;
 use crate::spec::parse_spec;
-use crate::spec::plate::PLATE_FILENAME;
 use crate::spec::plate_discover::resolve_plate_target;
 use crate::spec::plate_plan::inspect_plate;
-use crate::spec::policy::{effects_to_mask, pack_cap_flags};
 use crate::spec::verify::{VerifyConfig, verify_module_against_spec};
 use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, TypedVal,
-    check_module_caps_self_hosted, parse_module, run_compile_verify_self_hosted, run_wasm_typed,
+    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, TypedVal, parse_module,
+    run_compile_verify_self_hosted, run_wasm_typed,
 };
 use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
@@ -108,7 +107,8 @@ impl HttpPlateServer {
 
         let (linked_mod, wasm_bytes) =
             compile_routes_plate(&plan.name, &spec, &module, &search_roots)?;
-        let allowed_effects_mask = compute_sandbox_mask(&spec);
+        let (_, allowed_effects_mask) =
+            compute_runtime_sandbox_self_hosted(&spec.capabilities).map_err(anyhow::Error::msg)?;
         let listener = TcpListener::bind((cfg.host.as_str(), cfg.port))
             .with_context(|| format!("failed to bind {}:{}", cfg.host, cfg.port))?;
 
@@ -391,38 +391,16 @@ fn compile_routes_plate(
         .map_err(|fs| anyhow::anyhow!("link failed: {}", fs[0].message))?;
     let formatted_src = format_module(&linked.module);
     let public_exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
-    let req = CompileVerifyRequest {
-        module_name: &linked.module.name,
-        mod_src: &formatted_src,
-        do_overlay: false,
-        do_prove: false,
-        do_emit: true,
-        invs_tlv: None,
-        exports_tlv: None,
-        filter_exports: Some(&public_exports),
-        smt_mode: SmtMode::Int,
-        proof_targets: None,
-        z3: None,
-    };
+    let mut req = CompileVerifyRequest::new(&linked.module.name, &formatted_src);
+    req.do_emit = true;
+    req.filter_exports = Some(&public_exports);
     let compiled =
         run_compile_verify_self_hosted(&req).map_err(|e| anyhow::anyhow!("compile failed: {e}"))?;
     if compiled.outcome != CompileVerifyOutcome::Ok {
         bail!("plate '{plate_name}' failed compilation for serve");
     }
-    let mut used_effs = BTreeSet::new();
-    for f in &linked.module.functions {
-        for e in &f.effects {
-            used_effs.insert(*e);
-        }
-    }
-    let bad_caps = check_module_caps_self_hosted(
-        pack_cap_flags(&spec.capabilities),
-        effects_to_mask(&used_effs),
-    )
-    .map_err(|e| anyhow::anyhow!("capability check failed: {e}"))?;
-    if bad_caps != 0 {
-        bail!("plate '{plate_name}' violated capability policy (disallowed mask {bad_caps:#x})");
-    }
+    enforce_effective_caps(&spec.capabilities, &linked.module)
+        .map_err(|e| anyhow::anyhow!("plate '{plate_name}': {e}"))?;
     Ok((linked.module, compiled.wasm_bytes))
 }
 
@@ -459,40 +437,13 @@ fn load_routes_member(
 }
 
 fn collect_search_roots(plates_root: &Path) -> Vec<PathBuf> {
-    let mut roots = vec![plates_root.to_path_buf()];
-    let abs = fs::canonicalize(plates_root).unwrap_or_else(|_| plates_root.to_path_buf());
-    for anc in abs.ancestors().skip(1) {
-        if anc.file_name().and_then(|n| n.to_str()) == Some("plates")
-            && !roots.iter().any(|r| r == anc)
-        {
-            roots.push(anc.to_path_buf());
-        }
-        if anc.join(PLATE_FILENAME).is_file() && !roots.iter().any(|r| r == anc) {
-            roots.push(anc.to_path_buf());
-        }
-    }
+    let mut roots = crate::spec::test_runner::infer_plate_search_roots(
+        plates_root,
+        &[plates_root.to_path_buf()],
+    );
     let std_plates = PathBuf::from("plates");
     if std_plates.is_dir() && !roots.iter().any(|r| r == &std_plates) {
         roots.push(std_plates);
     }
     roots
-}
-
-fn compute_sandbox_mask(spec: &Spec) -> Option<u16> {
-    let cap_flags = pack_cap_flags(&spec.capabilities);
-    let res = crate::wasm::run_wasm(
-        BOOTSTRAP_CLI_WASM,
-        "compute_runtime_sandbox_mask",
-        &[cap_flags],
-        &RunConfig::default(),
-    )
-    .ok()?;
-    let raw = res.return_value?.parse::<i64>().ok()?;
-    if raw >= 0 {
-        u16::try_from(raw).ok()
-    } else if spec.capabilities.has_allowlist {
-        Some(effects_to_mask(&spec.capabilities.allow))
-    } else {
-        None
-    }
 }

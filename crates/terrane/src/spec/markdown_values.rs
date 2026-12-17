@@ -42,32 +42,25 @@ fn decode_one_scenario(r: &mut TlvReader<'_>) -> Result<Scenario, SpecParseError
     }
 }
 
+fn read_opt<T>(
+    r: &mut TlvReader<'_>,
+    f: impl FnOnce(&mut TlvReader<'_>) -> Result<T, SpecParseError>,
+) -> Result<Option<T>, SpecParseError> {
+    if r.read_u8().map_err(rt_err)? != 0 {
+        Ok(Some(f(r)?))
+    } else {
+        Ok(None)
+    }
+}
+
 fn decode_typed_call(r: &mut TlvReader<'_>) -> Result<Scenario, SpecParseError> {
-    let callee = r.read_str().map_err(rt_err)?;
-    let label = read_opt_str(r)?;
-    let args = decode_case_val_list(r)?;
-    let expected_return = if r.read_u8().map_err(rt_err)? != 0 {
-        Some(decode_case_val(r)?)
-    } else {
-        None
-    };
-    let expected_stdout = if r.read_u8().map_err(rt_err)? != 0 {
-        Some(decode_case_val(r)?)
-    } else {
-        None
-    };
-    let seed = if r.read_u8().map_err(rt_err)? != 0 {
-        Some(r.read_u64().map_err(rt_err)?)
-    } else {
-        None
-    };
     Ok(Scenario::TypedCall(TypedCallScenario {
-        callee,
-        label,
-        args,
-        expected_return,
-        expected_stdout,
-        seed,
+        callee: r.read_str().map_err(rt_err)?,
+        label: read_opt_str(r)?,
+        args: decode_case_val_list(r)?,
+        expected_return: read_opt(r, decode_case_val)?,
+        expected_stdout: read_opt(r, decode_case_val)?,
+        seed: read_opt(r, |r| r.read_u64().map_err(rt_err))?,
     }))
 }
 
@@ -161,31 +154,15 @@ fn decode_topology(r: &mut TlvReader<'_>) -> Result<Scenario, SpecParseError> {
 
 fn decode_sequence(r: &mut TlvReader<'_>) -> Result<Scenario, SpecParseError> {
     let label = read_opt_str(r)?;
-    let seed = if r.read_u8().map_err(rt_err)? != 0 {
-        Some(r.read_u64().map_err(rt_err)?)
-    } else {
-        None
-    };
+    let seed = read_opt(r, |r| r.read_u64().map_err(rt_err))?;
     let scnt = r.read_u32().map_err(rt_err)?;
     let mut steps = Vec::with_capacity(scnt.min(64));
     for _ in 0..scnt {
-        let callee = r.read_str().map_err(rt_err)?;
-        let args = decode_case_val_list(r)?;
-        let expected_return = if r.read_u8().map_err(rt_err)? != 0 {
-            Some(decode_case_val(r)?)
-        } else {
-            None
-        };
-        let expected_stdout = if r.read_u8().map_err(rt_err)? != 0 {
-            Some(decode_case_val(r)?)
-        } else {
-            None
-        };
         steps.push(SequenceStep {
-            callee,
-            args,
-            expected_return,
-            expected_stdout,
+            callee: r.read_str().map_err(rt_err)?,
+            args: decode_case_val_list(r)?,
+            expected_return: read_opt(r, decode_case_val)?,
+            expected_stdout: read_opt(r, decode_case_val)?,
         });
     }
     Ok(Scenario::Sequence(SequenceScenario { label, seed, steps }))

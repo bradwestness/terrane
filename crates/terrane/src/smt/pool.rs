@@ -94,6 +94,7 @@ impl WorkerLease {
     }
 
     fn execute(&mut self, query: &SmtQuery, timeout_ms: u32) -> Result<SolverOutcome, SmtError> {
+        let t0 = std::time::Instant::now();
         for attempt in 0..2 {
             let worker = if let Some(w) = self.worker.as_mut() {
                 w
@@ -106,8 +107,10 @@ impl WorkerLease {
             };
 
             match worker.run_query(query, timeout_ms) {
-                Ok(outcome) => {
+                Ok(mut outcome) => {
                     self.from_idle = false;
+                    outcome.elapsed_ms =
+                        u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
                     return Ok(outcome);
                 }
                 Err(WorkerErr::HardTimeout) => {
@@ -115,6 +118,7 @@ impl WorkerLease {
                     return Ok(SolverOutcome {
                         status: ObligationStatus::Unknown,
                         counterexample: None,
+                        elapsed_ms: u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX),
                     });
                 }
                 Err(WorkerErr::Protocol(msg)) => {
@@ -177,6 +181,7 @@ pub(crate) fn run_pooled_query(
         return Ok(SolverOutcome {
             status: ObligationStatus::Proved,
             counterexample: None,
+            elapsed_ms: 0,
         });
     }
 
@@ -241,6 +246,7 @@ fn partition_cached(
                 outcomes[idx] = Some(SolverOutcome {
                     status: ObligationStatus::Proved,
                     counterexample: None,
+                    elapsed_ms: 0,
                 });
                 continue;
             }

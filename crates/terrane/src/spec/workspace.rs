@@ -5,11 +5,12 @@
 use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::bindings::collect_ancestor_bindings;
 use crate::spec::parse_spec;
-use crate::spec::policy::mask_to_effects;
+use crate::spec::plate_plan::unpack_policy_and_budget;
+use crate::spec::policy::apply_complexity_chain;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, WasmArg, parse_module, run_wasm_args,
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, parse_module, run_wasm_args,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -74,7 +75,8 @@ pub fn verify_directory(
         .map_err(|e| format!("failed to read directory '{}': {e}", src_dir.display()))?;
 
     let (policies_loaded, plan) = plan_workspace_self_hosted(specs_dir, src_dir)?;
-    let results = verify_planned_parallel(specs_dir, src_dir, &plan, cfg)?;
+    let policy_budgets = load_policy_budgets(specs_dir, &plan);
+    let results = verify_planned_parallel(specs_dir, src_dir, &plan, &policy_budgets, cfg)?;
     let passed = results.iter().all(|r| r.report.passed);
 
     Ok(DirectoryVerifyReport {
@@ -147,44 +149,54 @@ fn decode_workspace_plan(raw: &[u8]) -> Result<(usize, Vec<PlannedSpec>), String
                 witness: None,
             });
         }
-        let eff_flags = u64::try_from(r.read_i64().map_err(map_e)?).unwrap_or(0);
-        let eff_wasm = r.read_i64().map_err(map_e)?;
-        let eff_arena = r.read_i64().map_err(map_e)?;
-        let eff_fuel = r.read_i64().map_err(map_e)?;
+        let (capabilities, budget) = unpack_policy_and_budget(
+            r.read_i64().map_err(map_e)?,
+            r.read_i64().map_err(map_e)?,
+            r.read_i64().map_err(map_e)?,
+            r.read_i64().map_err(map_e)?,
+        );
         entries.push(PlannedSpec {
             spec_rel,
             spec_name,
             module_rel: has_mod.then_some(mod_str),
             applied_policies,
             failures,
-            capabilities: CapabilityPolicy {
-                has_allowlist: (eff_flags & 1) != 0,
-                allow: mask_to_effects(u16::try_from((eff_flags >> 1) & 0xFFFF).unwrap_or(0)),
-                deny: mask_to_effects(u16::try_from((eff_flags >> 17) & 0xFFFF).unwrap_or(0)),
-            },
-            budget: Budget {
-                max_wasm_bytes: (eff_wasm >= 0).then(|| usize::try_from(eff_wasm).unwrap_or(0)),
-                max_arena_bytes: (eff_arena >= 0).then(|| u32::try_from(eff_arena).unwrap_or(0)),
-                max_fuel: (eff_fuel >= 0).then(|| u64::try_from(eff_fuel).unwrap_or(0)),
-                smt_mode: (((eff_flags >> 35) & 1) != 0)
-                    .then(|| SmtMode::from_bits(eff_flags >> 33)),
-            },
+            capabilities,
+            budget,
         });
     }
     r.expect_eof().map_err(map_e)?;
     Ok((policies_loaded, entries))
 }
 
+fn load_policy_budgets(specs_dir: &Path, plan: &[PlannedSpec]) -> BTreeMap<String, Budget> {
+    let mut budgets = BTreeMap::new();
+    for entry in plan {
+        for rel in &entry.applied_policies {
+            if budgets.contains_key(rel) {
+                continue;
+            }
+            if let Ok(raw) = fs::read_to_string(specs_dir.join(rel))
+                && let Ok(spec) = parse_spec(&raw)
+            {
+                budgets.insert(rel.clone(), spec.budget);
+            }
+        }
+    }
+    budgets
+}
+
 fn verify_planned_parallel(
     specs_dir: &Path,
     src_dir: &Path,
     plan: &[PlannedSpec],
+    policy_budgets: &BTreeMap<String, Budget>,
     cfg: &VerifyConfig,
 ) -> Result<Vec<SpecCheckEntry>, String> {
     if plan.len() <= 1 {
         return plan
             .iter()
-            .map(|p| verify_one_planned(specs_dir, src_dir, p, cfg))
+            .map(|p| verify_one_planned(specs_dir, src_dir, p, policy_budgets, cfg))
             .collect();
     }
 
@@ -206,7 +218,8 @@ fn verify_planned_parallel(
                     if idx >= plan.len() {
                         break;
                     }
-                    let res = verify_one_planned(specs_dir, src_dir, &plan[idx], cfg);
+                    let res =
+                        verify_one_planned(specs_dir, src_dir, &plan[idx], policy_budgets, cfg);
                     let mut guard = slots_ref
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -230,6 +243,7 @@ fn verify_one_planned(
     specs_dir: &Path,
     src_dir: &Path,
     planned: &PlannedSpec,
+    policy_budgets: &BTreeMap<String, Budget>,
     cfg: &VerifyConfig,
 ) -> Result<SpecCheckEntry, String> {
     let spec_path = specs_dir.join(&planned.spec_rel);
@@ -257,7 +271,23 @@ fn verify_one_planned(
         ));
     }
     effective_spec.capabilities = planned.capabilities.clone();
-    effective_spec.budget = planned.budget.clone();
+    let mut effective_budget = planned.budget.clone();
+    effective_budget.max_fn_params = effective_spec.budget.max_fn_params;
+    effective_budget.max_fn_branches = effective_spec.budget.max_fn_branches;
+    effective_budget.max_loop_depth = effective_spec.budget.max_loop_depth;
+    effective_budget.max_fn_lines = effective_spec.budget.max_fn_lines;
+    effective_budget.max_file_lines = effective_spec.budget.max_file_lines;
+    let anc_budgets: Vec<(String, Budget)> = planned
+        .applied_policies
+        .iter()
+        .filter_map(|rel| {
+            policy_budgets
+                .get(rel)
+                .map(|b| (specs_dir.join(rel).display().to_string(), b.clone()))
+        })
+        .collect();
+    let complexity_viols = apply_complexity_chain(&anc_budgets, &mut effective_budget);
+    effective_spec.budget = effective_budget;
     collect_ancestor_bindings(&spec_path, &mut effective_spec.bindings);
 
     let module_path = src_dir.join(mod_rel);
@@ -266,6 +296,7 @@ fn verify_one_planned(
         .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
 
     let mut effective_cfg = cfg.clone();
+    effective_cfg.local_source_path = Some(module_path.clone());
     if !effective_spec.deps.is_empty() {
         let mut anc = spec_path.parent();
         while let Some(dir) = anc {
@@ -282,8 +313,9 @@ fn verify_one_planned(
     }
 
     let mut report = verify_module_against_spec(&effective_spec, &module, &effective_cfg);
-    if !planned.failures.is_empty() {
+    if !planned.failures.is_empty() || !complexity_viols.is_empty() {
         let mut combined = planned.failures.clone();
+        combined.extend(complexity_viols);
         combined.extend(report.failures);
         report.failures = combined;
         report.passed = false;
@@ -311,23 +343,12 @@ fn missing_module_entry(
         spec_path: spec_path.display().to_string(),
         module_path: None,
         applied_policies,
-        report: VerifyReport {
-            spec: planned.spec_name.clone(),
-            module: if is_iface {
-                "<interface>".to_owned()
-            } else {
-                "<missing>".to_owned()
-            },
+        report: VerifyReport::empty(
+            planned.spec_name.clone(),
+            if is_iface { "<interface>" } else { "<missing>" }.to_owned(),
             passed,
-            obligations_proved: 0,
-            obligations_total: 0,
-            scenarios_passed: 0,
-            extremal_probes_passed: 0,
-            wasm_bytes: None,
-            peak_fuel: 0,
-            peak_arena_bytes: 0,
-            failures: planned.failures.clone(),
-        },
+            planned.failures.clone(),
+        ),
     }
 }
 
@@ -352,18 +373,11 @@ fn forbidden_interface_impl_entry(
         spec_path: spec_path.display().to_string(),
         module_path: Some(mod_path.display().to_string()),
         applied_policies,
-        report: VerifyReport {
-            spec: spec_name.to_owned(),
-            module: "<interface>".to_owned(),
-            passed: false,
-            obligations_proved: 0,
-            obligations_total: 0,
-            scenarios_passed: 0,
-            extremal_probes_passed: 0,
-            wasm_bytes: None,
-            peak_fuel: 0,
-            peak_arena_bytes: 0,
+        report: VerifyReport::empty(
+            spec_name.to_owned(),
+            "<interface>".to_owned(),
+            false,
             failures,
-        },
+        ),
     }
 }

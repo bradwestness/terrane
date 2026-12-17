@@ -50,26 +50,7 @@ fn decode_type_name(tok: String) -> Type {
 }
 
 fn decode_effect_mask(mask: u16) -> BTreeSet<Effect> {
-    let bits: [(u16, Effect); 11] = [
-        (1, Effect::Alloc),
-        (2, Effect::Io),
-        (4, Effect::Clock),
-        (8, Effect::Rng),
-        (16, Effect::Async),
-        (32, Effect::Fs),
-        (64, Effect::Http),
-        (128, Effect::Db),
-        (256, Effect::Net),
-        (512, Effect::Smt),
-        (1024, Effect::Wasm),
-    ];
-    let mut out = BTreeSet::new();
-    for (bit, eff) in bits {
-        if (mask & bit) != 0 {
-            out.insert(eff);
-        }
-    }
-    out
+    crate::spec::policy::mask_to_effects(mask)
 }
 
 fn decode_header_status(r: &mut TlvReader<'_>) -> Result<(), ParseError> {

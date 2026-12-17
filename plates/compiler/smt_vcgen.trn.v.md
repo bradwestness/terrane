@@ -13,7 +13,7 @@ Lowers a parsed Terrane module into a stream of self-contained SMT-LIB2 verifica
 
 ### `generate_vcs_mode(src: bytes, ast: buf, mode: int) -> bytes`
 
-Lowers a parsed Terrane module into SMT-LIB2 verification queries under the requested arithmetic proof mode: `0` = unbounded mathematical `Int`, `1` = checked 64-bit signed overflow (`add`/`sub`/`mul`/`neg`/`div`/`rem` + 64 MiB `alloc` bounds), `2` = exact 64-bit two's-complement `(_ BitVec 64)` (wrapping arithmetic, truncating `bvsdiv`/`bvsrem`, masked shifts, `div_no_overflow`, and 64 MiB `alloc` bounds). Emits a `;@@ERROR ...` sentinel line if the internal string pool or query output buffer overflows.
+Lowers a parsed Terrane module into SMT-LIB2 verification queries under the requested arithmetic proof mode: `0` = unbounded mathematical `Int`, `1` = checked 64-bit signed overflow (`add`/`sub`/`mul`/`neg`/`div`/`rem` + 64 MiB `alloc` bounds), `2` = exact 64-bit two's-complement `(_ BitVec 64)` (wrapping arithmetic, truncating `bvsdiv`/`bvsrem`, masked shifts, `div_no_overflow`, and 64 MiB `alloc` bounds). Appends a `;@@STATS pool_used=<U> pool_cap=<C>` telemetry footer on success, or emits a `;@@ERROR ...` sentinel line if the internal string pool or query output buffer overflows.
 
 - Given `0 <= mode <= 2`
 - Returns `len(result) >= 0`

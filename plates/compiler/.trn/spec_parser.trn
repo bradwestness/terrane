@@ -82,7 +82,9 @@
   ;   35=REC_INTERFACE_SEC ([35, line_no, 0, 0, 0, 0]),
   ;   36=REC_BINDING       ([36, iface_s, iface_e, impl_s, impl_e, line_no]),
   ;   37=REC_SCENARIO      ([37, exp_idx, label_s, label_e, line_no, 0]),
-  ;   38=REC_SCENARIO_BULLET ([38, exp_idx, bullet_s, bullet_e, line_no, 0])
+  ;   38=REC_SCENARIO_BULLET ([38, exp_idx, bullet_s, bullet_e, line_no, 0]),
+  ;   39=REC_SIM_GIVEN     ([39, exp_idx, kind, a_s, a_e, b_s]),
+  ;   40=REC_COMPLEXITY    ([40, max_fn_params, max_fn_branches, max_loop_depth, max_fn_lines, max_file_lines])
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -149,11 +151,16 @@
   (const CH_LOWER_Z i64 122)
   (const CH_PIPE i64 124)
 
-  ; Scratch state slots (`st[0..41]`; 36=entry_count, 37=entry_line, 38=core_only, 39=sim_rules, 40=sim_line)
-  (const ST_WORDS i64 41)
+  ; Scratch state slots (`st[0..46]`; 36=entry_count, 37=entry_line, 38=core_only, 39=sim_rules, 40=sim_line, 41..45=complexity)
+  (const ST_WORDS i64 46)
   (const ST_CORE_ONLY i64 38)
   (const ST_SIM_RULES i64 39)
   (const ST_SIM_LINE i64 40)
+  (const ST_MAX_PARAMS i64 41)
+  (const ST_MAX_BRANCHES i64 42)
+  (const ST_MAX_LOOP_DEPTH i64 43)
+  (const ST_MAX_FN_LINES i64 44)
+  (const ST_MAX_FILE_LINES i64 45)
   (const ST_SECTION i64 0)
   (const ST_SUB i64 1)
   (const ST_SEEN_SECS i64 2)
@@ -883,6 +890,25 @@
           (if (ne (band seen 4) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (store st ST_SEEN_LIMITS (bor seen 4))
           (store out 7 lim)
+          (ret STATUS_OK)))
+      (let_mut cbit 0)
+      (let_mut cslot 0)
+      (if (or (call slice_eq_ci src ks ke "max fn params") (call slice_eq_ci src ks ke "max params"))
+        (then (set cbit 32) (set cslot ST_MAX_PARAMS))
+        (elif (or (call slice_eq_ci src ks ke "max fn branches") (call slice_eq_ci src ks ke "max branches"))
+          (set cbit 64) (set cslot ST_MAX_BRANCHES))
+        (elif (call slice_eq_ci src ks ke "max loop depth")
+          (set cbit 128) (set cslot ST_MAX_LOOP_DEPTH))
+        (elif (call slice_eq_ci src ks ke "max fn lines")
+          (set cbit 256) (set cslot ST_MAX_FN_LINES))
+        (elif (call slice_eq_ci src ks ke "max file lines")
+          (set cbit 512) (set cslot ST_MAX_FILE_LINES)))
+      (if (ne cbit 0)
+        (then
+          (if (or (ne (band seen cbit) 0) (lt lim 1) (gt lim 0xFFFF_FFFF))
+            (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
+          (store st ST_SEEN_LIMITS (bor seen cbit))
+          (store st cslot lim)
           (ret STATUS_OK)))
       (ret (call fail_at out ERR_BAD_LIMIT line_no))))
 
@@ -2223,6 +2249,11 @@
         (store st si 0)
         (set si (add si 1)))
       (store st ST_CORE_ONLY core_only)
+      (store st ST_MAX_PARAMS -1)
+      (store st ST_MAX_BRANCHES -1)
+      (store st ST_MAX_LOOP_DEPTH -1)
+      (store st ST_MAX_FN_LINES -1)
+      (store st ST_MAX_FILE_LINES -1)
 
       ; Skip optional UTF-8 BOM (0xEF 0xBB 0xBF).
       (let_mut pos 0)
@@ -2421,7 +2452,16 @@
                     (else
                       (if (and (ne (band (load st ST_SEEN_SECS) 128) 0) (eq (load st 36) 0))
                         (then (let _f (call fail_at out ERR_BAD_DEP (load st 37))))
-                        (else (let _c (call close_active_seq st out))))))))))))
+                        (else
+                          (let _c (call close_active_seq st out))
+                          (if (and (eq (load out 0) STATUS_OK) (ne (band (load st ST_SEEN_LIMITS) 992) 0))
+                            (then
+                              (do (call emit_rec out 40
+                                        (load st ST_MAX_PARAMS)
+                                        (load st ST_MAX_BRANCHES)
+                                        (load st ST_MAX_LOOP_DEPTH)
+                                        (load st ST_MAX_FN_LINES)
+                                        (load st ST_MAX_FILE_LINES)))))))))))))))
       (ret unit)))
 
   ; Parses a VerifiedMark (`.trn.v.md`) byte slice into the packed header + record `buf`.

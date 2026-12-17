@@ -114,7 +114,9 @@ pub(crate) fn cmd_verify(
         verify_interface_spec_file(&spec, file)
     } else {
         let module = load_module(file)?;
-        verify_module_against_spec(&spec, &module, &cfg)
+        let mut single_cfg = cfg.clone();
+        single_cfg.local_source_path = Some(file.to_path_buf());
+        verify_module_against_spec(&spec, &module, &single_cfg)
     };
     if !policy_viols.is_empty() {
         report.passed = false;
@@ -122,41 +124,27 @@ pub(crate) fn cmd_verify(
     }
     if json {
         println!("{}", format_verifiedmark_report(&report));
-    } else if report.passed {
-        println!(
-            "{}",
-            format_verify_summary_wasm(
-                true,
-                &report.module,
-                &report.spec,
-                report.obligations_proved,
-                report.obligations_total,
-                report.scenarios_passed,
-                report.wasm_bytes.unwrap_or(0),
-                report.peak_fuel,
-                report.peak_arena_bytes,
-            )?
-        );
     } else {
-        eprintln!(
-            "{} ({} failure(s))",
-            format_verify_summary_wasm(
-                false,
-                &report.module,
-                &report.spec,
-                report.obligations_proved,
-                report.obligations_total,
-                report.scenarios_passed,
-                report.wasm_bytes.unwrap_or(0),
-                report.peak_fuel,
-                report.peak_arena_bytes,
-            )?,
-            report.failures.len()
-        );
-        for f in &report.failures {
-            eprintln!("  [{}] {}", f.stage, f.message);
-            if let Some(w) = &f.witness {
-                eprintln!("    witness: {w:?}");
+        let summary = format_verify_summary_wasm(
+            report.passed,
+            &report.module,
+            &report.spec,
+            report.obligations_proved,
+            report.obligations_total,
+            report.scenarios_passed,
+            report.wasm_bytes.unwrap_or(0),
+            report.peak_fuel,
+            report.peak_arena_bytes,
+        )?;
+        if report.passed {
+            println!("{summary}");
+        } else {
+            eprintln!("{summary} ({} failure(s))", report.failures.len());
+            for f in &report.failures {
+                eprintln!("  [{}] {}", f.stage, f.message);
+                if let Some(w) = &f.witness {
+                    eprintln!("    witness: {w:?}");
+                }
             }
         }
     }
@@ -182,19 +170,13 @@ fn verify_interface_spec_file(
             witness: None,
         });
     }
-    terrane::spec::VerifyReport {
-        spec: spec.name.clone(),
-        module: "<interface>".to_owned(),
-        passed: failures.is_empty(),
-        obligations_proved: 0,
-        obligations_total: 0,
-        scenarios_passed: 0,
-        extremal_probes_passed: 0,
-        wasm_bytes: None,
-        peak_fuel: 0,
-        peak_arena_bytes: 0,
+    let passed = failures.is_empty();
+    terrane::spec::VerifyReport::empty(
+        spec.name.clone(),
+        "<interface>".to_owned(),
+        passed,
         failures,
-    }
+    )
 }
 
 fn cmd_verify_dir(specs_dir: &Path, src_dir: &Path, json: bool, cfg: &VerifyConfig) -> Result<()> {

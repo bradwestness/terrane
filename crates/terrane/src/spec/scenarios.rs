@@ -88,79 +88,61 @@ pub(crate) fn run_all_scenarios(
                 args,
                 expected,
             } => {
-                if runner.execute_and_check(callee, args, *expected, None) {
-                    runner.metrics.passed += 1;
-                }
+                runner.metrics.passed +=
+                    usize::from(runner.execute_and_check(callee, args, *expected, None));
             }
             Scenario::TypedCall(call) => {
-                if runner.execute_typed_call(call) {
-                    runner.metrics.passed += 1;
-                }
+                runner.metrics.passed += usize::from(runner.execute_typed_call(call));
             }
-            Scenario::Stateful(sc) => {
-                let s = run_stateful_scenario(
-                    sc,
-                    runner.module,
-                    runner.wasm,
-                    &runner.run_cfg,
-                    &runner.spec.budget,
-                    runner.fixture_roots,
-                    runner.failures,
-                );
-                runner.metrics.merge(s);
-            }
-            Scenario::StateMachine(fsm) => {
-                let s = verify_state_machine(
-                    fsm,
-                    runner.module,
-                    runner.wasm,
-                    &runner.run_cfg,
-                    &runner.spec.budget,
-                    runner.failures,
-                );
-                runner.metrics.merge(s);
-            }
-            Scenario::Sequence(seq) => {
-                let s = verify_sequence_scenario(
-                    seq,
-                    runner.module,
-                    runner.wasm,
-                    &runner.run_cfg,
-                    &runner.spec.budget,
-                    runner.fixture_roots,
-                    runner.failures,
-                );
-                runner.metrics.merge(s);
-            }
+            Scenario::Stateful(sc) => runner.metrics.merge(run_stateful_scenario(
+                sc,
+                runner.module,
+                runner.wasm,
+                &runner.run_cfg,
+                &runner.spec.budget,
+                runner.fixture_roots,
+                runner.failures,
+            )),
+            Scenario::StateMachine(fsm) => runner.metrics.merge(verify_state_machine(
+                fsm,
+                runner.module,
+                runner.wasm,
+                &runner.run_cfg,
+                &runner.spec.budget,
+                runner.failures,
+            )),
+            Scenario::Sequence(seq) => runner.metrics.merge(verify_sequence_scenario(
+                seq,
+                runner.module,
+                runner.wasm,
+                &runner.run_cfg,
+                &runner.spec.budget,
+                runner.fixture_roots,
+                runner.failures,
+            )),
             Scenario::Topology(topo) => {
                 runner.metrics.passed +=
                     verify_topology_diagram(topo, runner.spec, runner.failures);
             }
-            Scenario::Simulate(sim) => {
-                let s = run_simulate_scenario(
-                    sim,
-                    runner.module,
-                    runner.wasm,
-                    &runner.run_cfg,
-                    &runner.spec.budget,
-                    runner.fixture_roots,
-                    runner.failures,
-                );
-                runner.metrics.merge(s);
-            }
+            Scenario::Simulate(sim) => runner.metrics.merge(run_simulate_scenario(
+                sim,
+                runner.module,
+                runner.wasm,
+                &runner.run_cfg,
+                &runner.spec.budget,
+                runner.fixture_roots,
+                runner.failures,
+            )),
             Scenario::Property(prop) => runner.run_property(prop),
-            Scenario::AlgebraicProperty(prop) => {
-                let s = run_algebraic_property(
-                    prop,
-                    runner.module,
-                    runner.wasm,
-                    &runner.run_cfg,
-                    &runner.spec.budget,
-                    runner.property_seed,
-                    runner.failures,
-                );
-                runner.metrics.merge(s);
-            }
+            Scenario::AlgebraicProperty(prop) => runner.metrics.merge(run_algebraic_property(
+                prop,
+                runner.module,
+                runner.wasm,
+                &runner.run_cfg,
+                &runner.spec.budget,
+                runner.property_seed,
+                runner.failures,
+            )),
         }
     }
 
@@ -391,46 +373,35 @@ fn resolve_step_values(
     roots: &[PathBuf],
     failures: &mut Vec<VerifyFailure>,
 ) -> Option<(Vec<TypedVal>, Option<TypedVal>, Option<String>)> {
-    let args = step
-        .args
-        .iter()
-        .map(|a| resolve_case_value(a, roots))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|m| {
-            push_fail(
-                failures,
-                "scenario",
-                format!("{prefix} fixture load failed: {m}"),
-                None,
-            );
-        })
-        .ok()?;
-    let ret = step
-        .expected_return
-        .map(|cv| resolve_case_value(cv, roots))
-        .transpose()
-        .map_err(|m| {
-            push_fail(
-                failures,
-                "scenario",
-                format!("{prefix} expected fixture load failed: {m}"),
-                None,
-            );
-        })
-        .ok()?;
-    let out = step
-        .expected_stdout
-        .map(|cv| resolve_case_stdout(cv, roots))
-        .transpose()
-        .map_err(|m| {
-            push_fail(
-                failures,
-                "scenario",
-                format!("{prefix} stdout fixture load failed: {m}"),
-                None,
-            );
-        })
-        .ok()?;
+    fn rec<T>(f: &mut Vec<VerifyFailure>, p: &str, k: &str, r: Result<T, String>) -> Option<T> {
+        r.map_err(|m| push_fail(f, "scenario", format!("{p} {k} load failed: {m}"), None))
+            .ok()
+    }
+    let args = rec(
+        failures,
+        prefix,
+        "fixture",
+        step.args
+            .iter()
+            .map(|a| resolve_case_value(a, roots))
+            .collect(),
+    )?;
+    let ret = rec(
+        failures,
+        prefix,
+        "expected fixture",
+        step.expected_return
+            .map(|cv| resolve_case_value(cv, roots))
+            .transpose(),
+    )?;
+    let out = rec(
+        failures,
+        prefix,
+        "stdout fixture",
+        step.expected_stdout
+            .map(|cv| resolve_case_stdout(cv, roots))
+            .transpose(),
+    )?;
     Some((args, ret, out))
 }
 

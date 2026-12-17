@@ -44,7 +44,16 @@ fn self_hosted_smt_vcgen_proves_examples_and_compiler_passes_with_stage0_parity(
         fs::read_to_string(repo_file("plates/compiler/smt_vcgen.trn.v.md")).expect("spec");
 
     let vcgen_mod = parse_module(&vcgen_src).expect("parse vcgen");
-    let spec = parse_spec(&spec_src).expect("parse spec");
+    let plate_spec = parse_spec(
+        &fs::read_to_string(repo_file("plates/compiler/_plate.trn.v.md")).expect("read plate"),
+    )
+    .expect("parse plate");
+    let (spec, viols) = apply_policy_ceiling(
+        &plate_spec,
+        "plates/compiler/_plate.trn.v.md",
+        &parse_spec(&spec_src).expect("parse spec"),
+    );
+    assert!(viols.is_empty(), "policy violations: {viols:?}");
     let verify = verify_module_against_spec(&spec, &vcgen_mod, &VerifyConfig::default());
     assert!(
         verify.passed,

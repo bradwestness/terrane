@@ -5,13 +5,13 @@ use serde_json::json;
 use terrane::spec::{DirectoryVerifyReport, VerifyFailure, VerifyReport};
 use terrane::wasm::{WasmArg, call_cli_bytes};
 
-fn push_u32(out: &mut Vec<u8>, v: usize) {
-    out.extend_from_slice(&u32::try_from(v).unwrap_or(u32::MAX).to_le_bytes());
+fn push_str(out: &mut Vec<u8>, s: &str) {
+    out.extend_from_slice(&u32::try_from(s.len()).unwrap_or(u32::MAX).to_le_bytes());
+    out.extend_from_slice(s.as_bytes());
 }
 
-fn push_str(out: &mut Vec<u8>, s: &str) {
-    push_u32(out, s.len());
-    out.extend_from_slice(s.as_bytes());
+fn push_u32(out: &mut Vec<u8>, v: usize) {
+    out.extend_from_slice(&u32::try_from(v).unwrap_or(u32::MAX).to_le_bytes());
 }
 
 fn render_vm_json(
@@ -83,6 +83,7 @@ pub(crate) fn format_verifiedmark_report(r: &VerifyReport) -> String {
         "wasm_bytes": r.wasm_bytes,
         "peak_fuel": r.peak_fuel,
         "peak_arena_bytes": r.peak_arena_bytes,
+        "proof_telemetry": r.proof_telemetry,
     })
     .to_string();
     render_vm_json(

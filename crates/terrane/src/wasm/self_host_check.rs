@@ -4,6 +4,10 @@
 use crate::ir::Span;
 use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
 use crate::wasm::runtime::RuntimeError;
+pub use crate::wasm::self_host_check_fmt::format_source_snippet;
+use crate::wasm::self_host_check_fmt::{
+    code_str_for, decode_diag_code, decode_effect_mask, decode_span, format_diag_message,
+};
 use crate::wasm::self_host_parse::lex_and_parse_raw;
 use crate::wasm::tlv::pass_cfg;
 use serde::{Deserialize, Serialize};
@@ -76,46 +80,23 @@ pub enum SelfHostDiagCode {
     EArenaEscape,
     /// Compiler fixed table capacity exceeded (`E0003`).
     ECapacityExceeded,
+    /// Function parameter count exceeds structural complexity ceiling (`E0401`).
+    EMaxFnParams,
+    /// Function decision branch count exceeds structural complexity ceiling (`E0402`).
+    EMaxFnBranches,
+    /// Function loop nesting depth exceeds structural complexity ceiling (`E0403`).
+    EMaxLoopDepth,
+    /// Function source line count exceeds structural complexity ceiling (`E0404`).
+    EMaxFnLines,
+    /// Source file line count exceeds structural complexity ceiling (`E0405`).
+    EMaxFileLines,
 }
 
 impl SelfHostDiagCode {
     /// Returns the stable Terrane error code string (e.g. `"E0102"`, `"E0204"`, `"E0301"`, `"HOLE"`).
     #[must_use]
     pub const fn code_str(self) -> &'static str {
-        match self {
-            Self::ENotModule
-            | Self::EInvalidNamespace
-            | Self::EInvalidFn
-            | Self::EInvalidParam
-            | Self::EUnknownEffect
-            | Self::EInvalidRet
-            | Self::EMissingBody => "E0001",
-            Self::EDuplicateDecl => "E0002",
-            Self::EArenaEscape => "E0205",
-            Self::ECapacityExceeded => "E0003",
-            Self::EMissingEffect => "E0301",
-            Self::EEffectInContract => "E0302",
-            Self::EBreakOutsideLoop => "E0110",
-            Self::EUnresolvedHole => "HOLE",
-            Self::EUndefinedVar => "E0101",
-            Self::ETypeMismatch => "E0102",
-            Self::EInvalidOp => "E0103",
-            Self::EUndefinedFn => "E0104",
-            Self::EWrongArity => "E0105",
-            Self::EUnknownType => "E0106",
-            Self::EUnknownField => "E0107",
-            Self::EUnknownVariant => "E0108",
-            Self::EMissingReturn => "E0109",
-            Self::ENonExhaustiveMatch => "E0111",
-            Self::EDuplicateMatchArm => "E0112",
-            Self::EUnreachableMatchArm => "E0113",
-            Self::ERedundantWildcard => "E0114",
-            Self::EDuplicateConst => "E0120",
-            Self::EUseAfterMove => "E0201",
-            Self::ERefBorrowViolation => "E0202",
-            Self::ESetImmutable => "E0203",
-            Self::EAliasingConflict => "E0204",
-        }
+        code_str_for(self)
     }
 }
 
@@ -133,30 +114,6 @@ pub struct SelfHostDiagnostic {
     /// Optional single-line source excerpt with caret pointing at `span`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
-}
-
-/// Formats a compact source-line + caret excerpt for a 1-based `(line, col)` span.
-#[must_use]
-pub fn format_source_snippet(source: &str, line: usize, col: usize) -> Option<String> {
-    if line == 0 {
-        return None;
-    }
-    let raw = source.lines().nth(line - 1)?;
-    let trimmed_start = raw.trim_start();
-    if trimmed_start.is_empty() {
-        return None;
-    }
-    let indent_chars = raw
-        .chars()
-        .count()
-        .saturating_sub(trimmed_start.chars().count());
-    let display: String = trimmed_start.chars().take(120).collect();
-    let max_caret = display.chars().count();
-    let caret_offset = col
-        .saturating_sub(1)
-        .saturating_sub(indent_chars)
-        .min(max_caret);
-    Some(format!("  | {display}\n  | {}^", " ".repeat(caret_offset)))
 }
 
 /// Complete result and resource profile from running the 3-stage self-hosted Wasm checker.
@@ -188,6 +145,33 @@ pub struct SelfHostCheckOutput {
     pub checker_wasm_bytes: usize,
 }
 
+fn run_checker_pass(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    checker_wasm: &[u8],
+    fn_name: &str,
+    source: &str,
+    extra: &[WasmArg<'_>],
+) -> Result<SelfHostCheckOutput, RuntimeError> {
+    let run_cfg = pass_cfg();
+    let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
+    let mut args = Vec::with_capacity(2 + extra.len());
+    args.push(WasmArg::Bytes(source.as_bytes()));
+    args.push(WasmArg::I64Buf(&raw.ast_words));
+    args.extend_from_slice(extra);
+    let res = run_wasm_args(checker_wasm, fn_name, &args, OutputKind::I64Buf, &run_cfg)?;
+    let words = res.output_i64s.ok_or_else(|| {
+        RuntimeError::Wasmtime(format!("ir_checker.wasm::{fn_name} returned no buffer"))
+    })?;
+    decode_check_words(
+        source,
+        &words,
+        (raw.lex_fuel, raw.parse_fuel, res.fuel_consumed),
+        raw.total_arena_bytes.saturating_add(res.arena_bytes_used),
+        checker_wasm.len(),
+    )
+}
+
 /// Runs the 3-stage self-hosted WebAssembly pipeline:
 /// `source` → `sexpr_lexer.wasm::tokenize` → `sexpr_parser.wasm::parse_tokens` → `ir_checker.wasm::check_module`.
 pub fn check_module_with_wasm(
@@ -196,28 +180,33 @@ pub fn check_module_with_wasm(
     checker_wasm: &[u8],
     source: &str,
 ) -> Result<SelfHostCheckOutput, RuntimeError> {
-    let run_cfg = pass_cfg();
-    let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
-    let check_res = run_wasm_args(
+    run_checker_pass(
+        lexer_wasm,
+        parser_wasm,
         checker_wasm,
         "check_module",
-        &[
-            WasmArg::Bytes(source.as_bytes()),
-            WasmArg::I64Buf(&raw.ast_words),
-        ],
-        OutputKind::I64Buf,
-        &run_cfg,
-    )?;
-    let words = check_res.output_i64s.ok_or_else(|| {
-        RuntimeError::Wasmtime("ir_checker.wasm did not return report buffer".to_owned())
-    })?;
-    decode_check_words(
         source,
-        &words,
-        (raw.lex_fuel, raw.parse_fuel, check_res.fuel_consumed),
-        raw.total_arena_bytes
-            .saturating_add(check_res.arena_bytes_used),
-        checker_wasm.len(),
+        &[],
+    )
+}
+
+/// Runs `ir_checker.wasm::check_complexity` on unlinked `source` with 5 structural ceilings
+/// (`[max_params, max_branches, max_loop_depth, max_fn_lines, max_file_lines]`; `<= 0` = default).
+pub fn check_complexity_with_wasm(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    checker_wasm: &[u8],
+    source: &str,
+    limits: [i64; 5],
+) -> Result<SelfHostCheckOutput, RuntimeError> {
+    let extra = limits.map(WasmArg::Scalar);
+    run_checker_pass(
+        lexer_wasm,
+        parser_wasm,
+        checker_wasm,
+        "check_complexity",
+        source,
+        &extra,
     )
 }
 
@@ -282,204 +271,4 @@ pub(crate) fn decode_check_words(
         total_arena_bytes,
         checker_wasm_bytes,
     })
-}
-
-fn decode_span(meta_word: i64) -> Span {
-    let bits = u64::from_ne_bytes(meta_word.to_ne_bytes());
-    let line = usize::try_from((bits >> 28) & 0x0FFF_FFFF).unwrap_or(0);
-    let col = usize::try_from(bits & 0x0FFF_FFFF).unwrap_or(0);
-    Span { line, col }
-}
-
-fn slice_packed_span(source: &str, packed: i64) -> Option<&str> {
-    if packed <= 0 {
-        return None;
-    }
-    let bits = u64::from_ne_bytes(packed.to_ne_bytes());
-    let start = usize::try_from(bits >> 32).ok()?;
-    let len = usize::try_from(bits & 0xFFFF_FFFF).ok()?;
-    if len == 0 {
-        return None;
-    }
-    let end = start.checked_add(len)?;
-    std::str::from_utf8(source.as_bytes().get(start..end)?).ok()
-}
-
-fn decode_diag_code(raw: i64) -> Result<SelfHostDiagCode, RuntimeError> {
-    match raw {
-        1 => Ok(SelfHostDiagCode::ENotModule),
-        2 => Ok(SelfHostDiagCode::EInvalidNamespace),
-        3 => Ok(SelfHostDiagCode::EInvalidFn),
-        4 => Ok(SelfHostDiagCode::EInvalidParam),
-        5 => Ok(SelfHostDiagCode::EUnknownEffect),
-        6 => Ok(SelfHostDiagCode::EInvalidRet),
-        7 => Ok(SelfHostDiagCode::EMissingBody),
-        8 => Ok(SelfHostDiagCode::EMissingEffect),
-        9 => Ok(SelfHostDiagCode::EBreakOutsideLoop),
-        10 => Ok(SelfHostDiagCode::EUnresolvedHole),
-        11 => Ok(SelfHostDiagCode::EUndefinedVar),
-        12 => Ok(SelfHostDiagCode::ETypeMismatch),
-        13 => Ok(SelfHostDiagCode::EInvalidOp),
-        14 => Ok(SelfHostDiagCode::EUndefinedFn),
-        15 => Ok(SelfHostDiagCode::EWrongArity),
-        16 => Ok(SelfHostDiagCode::EUnknownType),
-        17 => Ok(SelfHostDiagCode::EUnknownField),
-        18 => Ok(SelfHostDiagCode::EUnknownVariant),
-        19 => Ok(SelfHostDiagCode::EMissingReturn),
-        20 => Ok(SelfHostDiagCode::ENonExhaustiveMatch),
-        21 => Ok(SelfHostDiagCode::EDuplicateMatchArm),
-        22 => Ok(SelfHostDiagCode::EUnreachableMatchArm),
-        23 => Ok(SelfHostDiagCode::ERedundantWildcard),
-        24 => Ok(SelfHostDiagCode::EDuplicateConst),
-        25 => Ok(SelfHostDiagCode::EUseAfterMove),
-        26 => Ok(SelfHostDiagCode::ERefBorrowViolation),
-        27 => Ok(SelfHostDiagCode::ESetImmutable),
-        28 => Ok(SelfHostDiagCode::EAliasingConflict),
-        29 => Ok(SelfHostDiagCode::EEffectInContract),
-        30 => Ok(SelfHostDiagCode::EDuplicateDecl),
-        31 => Ok(SelfHostDiagCode::EArenaEscape),
-        32 => Ok(SelfHostDiagCode::ECapacityExceeded),
-        other => Err(RuntimeError::Wasmtime(format!(
-            "unknown diagnostic code {other} from ir_checker.wasm"
-        ))),
-    }
-}
-
-fn decode_effect_mask(mask: i64) -> Vec<String> {
-    let mut out = Vec::new();
-    if (mask & 1) != 0 {
-        out.push("io".to_owned());
-    }
-    if (mask & 2) != 0 {
-        out.push("clock".to_owned());
-    }
-    if (mask & 4) != 0 {
-        out.push("rng".to_owned());
-    }
-    if (mask & 8) != 0 {
-        out.push("alloc".to_owned());
-    }
-    if (mask & 16) != 0 {
-        out.push("async".to_owned());
-    }
-    if (mask & 32) != 0 {
-        out.push("fs".to_owned());
-    }
-    if (mask & 64) != 0 {
-        out.push("http".to_owned());
-    }
-    if (mask & 128) != 0 {
-        out.push("db".to_owned());
-    }
-    if (mask & 256) != 0 {
-        out.push("net".to_owned());
-    }
-    if (mask & 512) != 0 {
-        out.push("smt".to_owned());
-    }
-    if (mask & 1024) != 0 {
-        out.push("wasm".to_owned());
-    }
-    out
-}
-
-fn format_effect_names(mask: i64) -> String {
-    let names = decode_effect_mask(mask);
-    if names.is_empty() {
-        "unknown".to_owned()
-    } else {
-        names.join(", ")
-    }
-}
-
-fn format_diag_message(code: SelfHostDiagCode, detail: i64, source: &str) -> String {
-    match code {
-        SelfHostDiagCode::ENotModule => "expected single top-level `(module <ns> ...)`".to_owned(),
-        SelfHostDiagCode::EInvalidNamespace => "invalid module namespace".to_owned(),
-        SelfHostDiagCode::EInvalidFn => "invalid or duplicate `(fn <name> ...)` item".to_owned(),
-        SelfHostDiagCode::EInvalidParam => {
-            "invalid ownership mode, duplicate parameter, or unknown parameter type".to_owned()
-        }
-        SelfHostDiagCode::EUnknownEffect => "unknown capability in `(eff ...)`".to_owned(),
-        SelfHostDiagCode::EInvalidRet => "missing or invalid return type in `(ret ...)`".to_owned(),
-        SelfHostDiagCode::EMissingBody => "function is missing required `(body ...)`".to_owned(),
-        SelfHostDiagCode::EMissingEffect => {
-            format!(
-                "operation requires undeclared capability '{}'",
-                format_effect_names(detail)
-            )
-        }
-        SelfHostDiagCode::EBreakOutsideLoop => {
-            "`(break)` or `(continue)` used outside a loop".to_owned()
-        }
-        SelfHostDiagCode::EUnresolvedHole => match slice_packed_span(source, detail) {
-            Some(hole) => format!("unresolved typed hole '{hole}' in body"),
-            None => "unresolved typed hole `?name` in body".to_owned(),
-        },
-        SelfHostDiagCode::EUndefinedVar => "undefined variable or constant".to_owned(),
-        SelfHostDiagCode::ETypeMismatch => "type mismatch".to_owned(),
-        SelfHostDiagCode::EInvalidOp => "invalid operand type for operator".to_owned(),
-        SelfHostDiagCode::EUndefinedFn => "call to undefined function".to_owned(),
-        SelfHostDiagCode::EWrongArity => {
-            "wrong number of arguments, fields, or bindings".to_owned()
-        }
-        SelfHostDiagCode::EUnknownType => "unknown named struct or enum type".to_owned(),
-        SelfHostDiagCode::EUnknownField => "unknown struct field".to_owned(),
-        SelfHostDiagCode::EUnknownVariant => "unknown enum variant".to_owned(),
-        SelfHostDiagCode::EMissingReturn => {
-            "function body does not return on all control-flow paths".to_owned()
-        }
-        SelfHostDiagCode::ENonExhaustiveMatch => match slice_packed_span(source, detail) {
-            Some(variant) => format!("non-exhaustive match: missing variant '{variant}'"),
-            None => "non-exhaustive match: missing enum variant".to_owned(),
-        },
-        SelfHostDiagCode::EDuplicateMatchArm => "duplicate variant arm in `(match ...)`".to_owned(),
-        SelfHostDiagCode::EUnreachableMatchArm => {
-            "unreachable match arm after wildcard `_`".to_owned()
-        }
-        SelfHostDiagCode::ERedundantWildcard => {
-            "redundant wildcard `_` arm: all enum variants are already covered".to_owned()
-        }
-        SelfHostDiagCode::EDuplicateConst => {
-            "duplicate or colliding module `(const ...)`".to_owned()
-        }
-        SelfHostDiagCode::EUseAfterMove => "use of linear value after move".to_owned(),
-        SelfHostDiagCode::ERefBorrowViolation => {
-            "cannot pass `ref` borrow or `const bytes` as `mut`/`mv`".to_owned()
-        }
-        SelfHostDiagCode::ESetImmutable => {
-            "cannot assign with `(set ...)` to immutable binding or `const`".to_owned()
-        }
-        SelfHostDiagCode::EAliasingConflict => {
-            if detail == 1 {
-                "cannot pass `mut`/`mv` argument inside short-circuiting `(and ...)` / `(or ...)` / `(implies ...)` operand".to_owned()
-            } else {
-                "exclusive aliasing or concurrent `join`/`race` conflict".to_owned()
-            }
-        }
-        SelfHostDiagCode::EEffectInContract => {
-            format!(
-                "effectful operation ('{}') is forbidden inside pure contract",
-                format_effect_names(detail)
-            )
-        }
-        SelfHostDiagCode::EDuplicateDecl => {
-            "duplicate binding, type, field, or variant declaration".to_owned()
-        }
-        SelfHostDiagCode::EArenaEscape => {
-            "cannot escape `(arena_scope ...)` via return, outer loop jump, or mutating outer resources/structs".to_owned()
-        }
-        SelfHostDiagCode::ECapacityExceeded => {
-            let table = match detail {
-                1 => "functions (max 2048)",
-                2 => "parameters (max 16384)",
-                3 => "constants (max 1024)",
-                4 => "structs (max 32)",
-                5 => "enums (max 32)",
-                6 => "locals (max 1024)",
-                _ => "symbol table",
-            };
-            format!("compiler capacity exceeded for {table}")
-        }
-    }
 }

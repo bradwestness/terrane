@@ -27,7 +27,7 @@ pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<(
     let spec_ast = parse_spec(&raw)?;
     let (effective, _) = apply_ancestor_plate_ceilings(&spec_path, &spec_ast);
     if parsed.raw_words.len() >= 8 {
-        parsed.raw_words[4] = pack_effective_cap_flags(&effective.capabilities);
+        parsed.raw_words[4] = terrane::spec::pack_cap_flags(&effective.capabilities);
         if let Some(w) = effective.budget.max_wasm_bytes {
             parsed.raw_words[5] = i64::try_from(w).unwrap_or(i64::MAX);
         }
@@ -104,34 +104,5 @@ fn resolve_routes_spec_path(target: Option<&Path>) -> Result<PathBuf> {
             "plate '{}' has {n} modules declaring '## Routes'; pass a specific .trn.v.md file",
             plan.name
         ),
-    }
-}
-
-fn pack_effective_cap_flags(caps: &terrane::spec::CapabilityPolicy) -> i64 {
-    let mut allow = 0u64;
-    for e in &caps.allow {
-        allow |= effect_bit(*e);
-    }
-    let mut deny = 0u64;
-    for e in &caps.deny {
-        deny |= effect_bit(*e);
-    }
-    let flags = u64::from(caps.has_allowlist) | (allow << 1) | (deny << 17);
-    i64::try_from(flags).unwrap_or(0)
-}
-
-const fn effect_bit(e: terrane::ir::Effect) -> u64 {
-    match e {
-        terrane::ir::Effect::Alloc => 1,
-        terrane::ir::Effect::Io => 2,
-        terrane::ir::Effect::Clock => 4,
-        terrane::ir::Effect::Rng => 8,
-        terrane::ir::Effect::Async => 16,
-        terrane::ir::Effect::Fs => 32,
-        terrane::ir::Effect::Http => 64,
-        terrane::ir::Effect::Db => 128,
-        terrane::ir::Effect::Net => 256,
-        terrane::ir::Effect::Smt => 512,
-        terrane::ir::Effect::Wasm => 1024,
     }
 }

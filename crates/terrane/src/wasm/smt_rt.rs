@@ -132,6 +132,21 @@ fn execute_smt_request(
             w.push_u32(0);
         }
     }
+    if let Some(tel) = &report.telemetry {
+        w.push_u8(1);
+        w.push_raw(&tel.pool_used.to_le_bytes());
+        w.push_raw(&tel.pool_cap.to_le_bytes());
+        w.push_u8(tel.pool_pct);
+        w.push_raw(&tel.total_ms.to_le_bytes());
+        w.push_u32(tel.per_fn.len());
+        for f in &tel.per_fn {
+            w.push_u32_str(&f.function);
+            w.push_u32(f.obligations);
+            w.push_u32(f.proved);
+            w.push_raw(&f.elapsed_ms.to_le_bytes());
+            w.push_raw(&f.max_obligation_ms.to_le_bytes());
+        }
+    }
     Ok(w.into_vec())
 }
 

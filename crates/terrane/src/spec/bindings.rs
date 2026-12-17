@@ -4,7 +4,6 @@
 
 use crate::smt::Z3Config;
 use crate::spec::ast::Spec;
-use crate::spec::plate::{PLATE_FILENAME, parse_plate_manifest};
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::seed_override::{
     PASS_CHECKER, PASS_LEXER, PASS_PARSER, PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
@@ -13,7 +12,6 @@ use crate::wasm::self_host_orch::CLI_VERIFY_CAP_MASK;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Resolves all `## Interface` dependencies transitively reachable from `spec`, proves behavioral
@@ -136,20 +134,12 @@ pub(crate) fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<Str
     let Some(start_dir) = spec_path.parent() else {
         return;
     };
-    let mut cur = Some(start_dir);
-    while let Some(dir) = cur {
-        let manifest_path = dir.join(PLATE_FILENAME);
-        if manifest_path.is_file()
-            && let Ok(raw) = fs::read_to_string(&manifest_path)
-            && let Ok(m) = parse_plate_manifest(&raw)
-        {
-            for (k, v) in m.bindings {
-                out.entry(k).or_insert(v);
-            }
-        }
-        cur = dir.parent();
-        if cur.is_some_and(|p| p.as_os_str().is_empty()) {
-            break;
+    for (_, pol) in crate::spec::policy::ancestor_plate_specs(start_dir)
+        .into_iter()
+        .rev()
+    {
+        for (k, v) in pol.bindings {
+            out.entry(k).or_insert(v);
         }
     }
 }

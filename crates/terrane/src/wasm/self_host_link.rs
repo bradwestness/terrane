@@ -215,12 +215,28 @@ pub fn tree_shake_graph_with_wasm(
     })
 }
 
-fn lex_and_parse_ast(
+fn run_linker_ast_utf8(
     lexer_wasm: &[u8],
     parser_wasm: &[u8],
+    plate_linker_wasm: &[u8],
+    fn_name: &str,
     source: &str,
-) -> Result<Vec<i64>, RuntimeError> {
-    Ok(lex_and_parse_raw(lexer_wasm, parser_wasm, source, &pass_cfg())?.ast_words)
+    extra: Option<&[u8]>,
+) -> Result<String, RuntimeError> {
+    let ast = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &pass_cfg())?.ast_words;
+    let mut args = vec![WasmArg::Bytes(source.as_bytes()), WasmArg::I64Buf(&ast)];
+    if let Some(b) = extra {
+        args.push(WasmArg::Bytes(b));
+    }
+    let cfg = RunConfig {
+        fuel_limit: 50_000_000,
+        ..RunConfig::default()
+    };
+    let raw = run_wasm_args(plate_linker_wasm, fn_name, &args, OutputKind::Bytes, &cfg)?
+        .output_bytes
+        .unwrap_or_default();
+    String::from_utf8(raw)
+        .map_err(|e| RuntimeError::Wasmtime(format!("plate_linker::{fn_name} invalid UTF-8: {e}")))
 }
 
 /// Collects `(fn_name, callee_name)` pairs from `source` using `sexpr_lexer` -> `sexpr_parser` ->
@@ -231,31 +247,21 @@ pub fn collect_module_callees_with_wasm(
     plate_linker_wasm: &[u8],
     source: &str,
 ) -> Result<Vec<(String, String)>, RuntimeError> {
-    let ast = lex_and_parse_ast(lexer_wasm, parser_wasm, source)?;
-    let cfg = RunConfig {
-        fuel_limit: 50_000_000,
-        ..RunConfig::default()
-    };
-    let run = run_wasm_args(
+    let text = run_linker_ast_utf8(
+        lexer_wasm,
+        parser_wasm,
         plate_linker_wasm,
         "collect_module_callees",
-        &[WasmArg::Bytes(source.as_bytes()), WasmArg::I64Buf(&ast)],
-        OutputKind::Bytes,
-        &cfg,
+        source,
+        None,
     )?;
-    let raw = run.output_bytes.unwrap_or_default();
-    let text = String::from_utf8(raw).map_err(|e| {
-        RuntimeError::Wasmtime(format!(
-            "plate_linker::collect_module_callees returned invalid UTF-8: {e}"
-        ))
-    })?;
-    let mut pairs = Vec::new();
-    for line in text.lines() {
-        if let Some((caller, callee)) = line.split_once('\t') {
-            pairs.push((caller.to_owned(), callee.to_owned()));
-        }
-    }
-    Ok(pairs)
+    Ok(text
+        .lines()
+        .filter_map(|l| {
+            l.split_once('\t')
+                .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        })
+        .collect())
 }
 
 /// Rewrites a dependency `.trn` module under namespace `ns` using `sexpr_lexer` -> `sexpr_parser`
@@ -267,31 +273,18 @@ pub fn rewrite_dep_module_with_wasm(
     source: &str,
     ns: &str,
 ) -> Result<String, RuntimeError> {
-    let ast = lex_and_parse_ast(lexer_wasm, parser_wasm, source)?;
-    let cfg = RunConfig {
-        fuel_limit: 50_000_000,
-        ..RunConfig::default()
-    };
-    let run = run_wasm_args(
+    let out = run_linker_ast_utf8(
+        lexer_wasm,
+        parser_wasm,
         plate_linker_wasm,
         "rewrite_dep_module",
-        &[
-            WasmArg::Bytes(source.as_bytes()),
-            WasmArg::I64Buf(&ast),
-            WasmArg::Bytes(ns.as_bytes()),
-        ],
-        OutputKind::Bytes,
-        &cfg,
+        source,
+        Some(ns.as_bytes()),
     )?;
-    let raw = run.output_bytes.unwrap_or_default();
-    if raw.is_empty() {
+    if out.is_empty() {
         return Err(RuntimeError::Wasmtime(format!(
             "plate_linker::rewrite_dep_module returned empty output for '{ns}'"
         )));
     }
-    String::from_utf8(raw).map_err(|e| {
-        RuntimeError::Wasmtime(format!(
-            "plate_linker::rewrite_dep_module returned invalid UTF-8: {e}"
-        ))
-    })
+    Ok(out)
 }

@@ -48,6 +48,8 @@ pub struct SolverOutcome {
     pub status: ObligationStatus,
     /// Witness parameter values if `Counterexample`.
     pub counterexample: Option<BTreeMap<String, String>>,
+    /// Wall-clock Z3 solve time for this obligation in milliseconds (`0` on BLAKE3 cache hit).
+    pub elapsed_ms: u64,
 }
 
 /// Executes a single [`SmtQuery`] against the persistent Z3 worker pool (with sound BLAKE3

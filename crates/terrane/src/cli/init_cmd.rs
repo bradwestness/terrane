@@ -1,6 +1,7 @@
 //! Thin native CLI/MCP host shims for `terrane init` (`cli.wasm::init_project`) and
 //! `terrane std list` / MCP `terrane_std_catalog` (`cli.wasm::list_std_catalog`).
 
+use crate::cli::cli_bridge::read_len_prefixed_str;
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 use std::fs;
@@ -55,35 +56,11 @@ fn decode_created_paths(payload: &[u8]) -> Result<Vec<String>> {
     if payload.len() < 4 {
         bail!("cli.wasm::init_project returned truncated file count");
     }
-    let count = usize::try_from(u32::from_le_bytes([
-        payload[0], payload[1], payload[2], payload[3],
-    ]))
-    .unwrap_or(0);
+    let count = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
     let mut pos = 4usize;
     let mut paths = Vec::with_capacity(count);
     for _ in 0..count {
-        let end_len = pos
-            .checked_add(4)
-            .context("init_project TLV offset overflow")?;
-        let len_bytes = payload
-            .get(pos..end_len)
-            .context("init_project truncated path length")?;
-        let plen = usize::try_from(u32::from_le_bytes([
-            len_bytes[0],
-            len_bytes[1],
-            len_bytes[2],
-            len_bytes[3],
-        ]))
-        .unwrap_or(0);
-        pos = end_len;
-        let end_str = pos
-            .checked_add(plen)
-            .context("init_project path length overflow")?;
-        let slice = payload
-            .get(pos..end_str)
-            .context("init_project truncated path bytes")?;
-        pos = end_str;
-        paths.push(String::from_utf8(slice.to_vec()).context("non-UTF-8 scaffold path")?);
+        paths.push(read_len_prefixed_str(payload, &mut pos)?);
     }
     Ok(paths)
 }

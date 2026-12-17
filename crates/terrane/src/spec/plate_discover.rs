@@ -182,17 +182,7 @@ pub fn resolve_linked_trn_source(trn_path: &Path) -> Result<String, String> {
         return Ok(raw);
     }
 
-    let mut roots: Vec<PathBuf> = Vec::new();
-    let mut anc = plate_dir.parent();
-    while let Some(dir) = anc {
-        if !dir.as_os_str().is_empty() {
-            roots.push(dir.to_path_buf());
-        }
-        if dir.file_name().and_then(|n| n.to_str()) == Some("plates") {
-            break;
-        }
-        anc = dir.parent();
-    }
+    let mut roots = crate::spec::test_runner::infer_plate_search_roots(&spec_path, &[]);
     if roots.is_empty() {
         roots.push(PathBuf::from("plates"));
     }
