@@ -1,4 +1,4 @@
-; Pure `verifiedmark-report/0.1` JSON serializer for `terrane verify --json`.
+; Pure `verifiedmark-report/0.2` JSON serializer for `terrane verify --json`.
 (module cli/workspace/vm_report
   (fn read_u32_le
     (params (ref b bytes) (val pos i64))
@@ -36,7 +36,7 @@
     (req (and (ge o 0) (ge l 0) (le o (len src)) (le l (sub (len src) o))))
     (ret bytes)
     (body
-      (if (call slice_eq src o l "parse") (then (ret "parse")))
+      (if (or (call slice_eq src o l "parse") (call slice_eq src o l "policy")) (then (ret "parse")))
       (if (call slice_eq src o l "dependencies") (then (ret "dependencies")))
       (if (or (call slice_eq src o l "check") (call slice_eq src o l "interface")) (then (ret "check")))
       (if (call slice_eq src o l "capabilities") (then (ret "capabilities")))
@@ -45,6 +45,8 @@
       (if (call slice_eq src o l "budget") (then (ret "budget")))
       (if (call slice_eq src o l "scenario") (then (ret "scenario")))
       (if (call slice_eq src o l "simulate") (then (ret "simulate")))
+      (if (call slice_eq src o l "coverage") (then (ret "coverage")))
+      (if (call slice_eq src o l "mutation") (then (ret "mutation")))
       (ret "tool")))
 
   (fn witness_kind_for_stage
@@ -54,6 +56,8 @@
     (body
       (if (call slice_eq stg 0 (len stg) "simulate") (then (ret "simulate")))
       (if (call slice_eq stg 0 (len stg) "scenario") (then (ret "scenario")))
+      (if (call slice_eq stg 0 (len stg) "coverage") (then (ret "coverage")))
+      (if (call slice_eq stg 0 (len stg) "mutation") (then (ret "mutation")))
       (ret "smt")))
 
   (fn is_uint_digits
@@ -165,8 +169,6 @@
       (if (gt diag_cnt 4096) (then (ret "{}")))
 
       (let diags_sb (call std/alloc/str_buf::str_buf_new 128))
-      (let top_wit_sb (call std/alloc/str_buf::str_buf_new 64))
-      (let_mut has_top_wit false)
       (let_mut first_stg "tool")
       (let_mut has_first_stg false)
       (let_mut emitted_diags 0)
@@ -211,11 +213,7 @@
             (set pos (call emit_witness_json req pos wc norm_stg wsb))
             (let wb (call std/alloc/str_buf::str_buf_finish wsb))
             (let _w1 (call std/alloc/str_buf::str_buf_push_bytes diags_sb ",\"witness\":"))
-            (let _w2 (call std/alloc/str_buf::str_buf_push_bytes diags_sb wb))
-            (if (not has_top_wit)
-              (then
-                (let _tw (call std/alloc/str_buf::str_buf_push_bytes top_wit_sb wb))
-                (set has_top_wit true)))))
+            (let _w2 (call std/alloc/str_buf::str_buf_push_bytes diags_sb wb))))
         (let _de (call std/alloc/str_buf::str_buf_push_u8 diags_sb 125))
         (set emitted_diags (add emitted_diags 1))
         (set di (add di 1)))
@@ -225,7 +223,7 @@
           (let _fb (call std/alloc/str_buf::str_buf_push_bytes diags_sb "{\"stage\":\"tool\",\"severity\":\"error\",\"message\":\"verification failed\"}"))))
 
       (let out_sb (call std/alloc/str_buf::str_buf_new 512))
-      (let _0 (call std/alloc/str_buf::str_buf_push_bytes out_sb "{\"schema_version\":\"verifiedmark-report/0.1\",\"profile\":\"verifiedmark-wasm/0.1\",\"tool\":{\"name\":\"terrane\",\"version\":"))
+      (let _0 (call std/alloc/str_buf::str_buf_push_bytes out_sb "{\"schema_version\":\"verifiedmark-report/0.2\",\"profile\":\"verifiedmark-wasm/0.2\",\"tool\":{\"name\":\"terrane\",\"version\":"))
       (do (call push_json_slice out_sb req ver_o ver_l))
       (let _1 (call std/alloc/str_buf::str_buf_push_bytes out_sb "},\"passed\":"))
       (if passed
@@ -238,11 +236,6 @@
       (if (gt msg_l 0)
         (then (do (call push_json_slice out_sb req msg_o msg_l)))
         (else (let _mfb (call std/alloc/str_buf::str_buf_push_bytes out_sb "\"verification complete\""))))
-      (if has_top_wit
-        (then
-          (let _tw1 (call std/alloc/str_buf::str_buf_push_bytes out_sb ",\"witness\":"))
-          (let twb (call std/alloc/str_buf::str_buf_finish top_wit_sb))
-          (let _tw2 (call std/alloc/str_buf::str_buf_push_bytes out_sb twb))))
       (let _s0 (call std/alloc/str_buf::str_buf_push_bytes out_sb ",\"summary\":{\"specs_checked\":"))
       (let _s1 (call std/alloc/str_buf::str_buf_push_i64 out_sb specs_checked))
       (let _s2 (call std/alloc/str_buf::str_buf_push_bytes out_sb ",\"proofs_proved\":"))

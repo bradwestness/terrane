@@ -6,7 +6,7 @@ tombstone deletion, and Z3-proved memory safety.
 ## Limits
 - Wasm size: <= 4 KB
 - Fuel: <= 300,000
-- Overflow: bv64
+- Overflow: bv
 
 ## Invariants
 - `MapI64`: `cap > 0 and len(keys) >= cap and len(vals) >= cap and len(states) >= cap`

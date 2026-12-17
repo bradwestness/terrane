@@ -201,8 +201,8 @@
     (ret bytes)
     (body
       (if (eq mode 1) (then (ret "checked"))
-        (elif (eq mode 2) (ret "bv64"))
-        (else (ret "int")))))
+        (elif (eq mode 2) (ret "bv"))
+        (else (ret "unbounded")))))
 
   ; Writes normalized relative stem of `rel[rs..rs+rn]` (stripping `.trn` path components and trailing `.trn`) into `sb`.
   (fn push_norm_trn_stem

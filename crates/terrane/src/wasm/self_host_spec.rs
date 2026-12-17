@@ -140,7 +140,7 @@ pub struct SelfHostSpecOutput {
     pub max_arena_bytes: Option<u32>,
     /// Optional `Fuel` limit.
     pub max_fuel: Option<u64>,
-    /// Arithmetic SMT proof mode declared in `## Limits` (`int`, `checked`, or `bv64`).
+    /// Arithmetic SMT proof mode declared in `## Limits` (`unbounded`, `checked`, or `bv`).
     pub smt_mode: SmtMode,
     /// Whether `- Overflow:` was explicitly declared in `## Limits`.
     pub smt_mode_explicit: bool,

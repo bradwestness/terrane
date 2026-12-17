@@ -27,10 +27,10 @@
 
 - [[Getting Started|Getting-Started]] — Install prerequisites and run your first verified workflow.
 - [[Human Spec Format (.trn.v.md)|Spec-Format]] — Authoring `.trn.v.md` boundaries, `_plate.trn.v.md` ceilings, executable Mermaid diagrams, and `.wit` export.
-- [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] — How Terrane implements [VerifiedMark Core `v0.1`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md).
+- [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] — How Terrane implements [VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md).
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — Mechanical verification guarantees replacing code-review loops & the 12-pass self-hosted fixed point.
 - [[Terranes & Plates|Modules-and-Packages]] — Standalone Plate layout (`plates/<name>/` + `.trn/`), BLAKE3 Merkle pinning, capability attenuation, and tree-shaking.
 - [[Standard Library & Async|Standard-Library-and-Async]] — Capability-stratified `std` meta-plate (40 terranes), structured `scope`/`join`/`race`/`SimChan`, and DST.
-- [[Verification & Wasm AOT|Verification-and-Wasm]] — Z3 SMT encoding (`int`/`checked`/`bv64` + Array theory), runtime export guards, Wasm linear arenas, and Cranelift AOT.
+- [[Verification & Wasm AOT|Verification-and-Wasm]] — Z3 SMT encoding (`unbounded`/`checked`/`bv` + Array theory), runtime export guards, Wasm linear arenas, and Cranelift AOT.
 - [[Language IR & Graph|Language-IR]] — Canonical prefix SSA/ANF syntax, ownership modes, effects, and BLAKE3 content addressing (for agents and compiler contributors).
 - [[MCP Compiler Oracle|MCP-Oracle]] — Connecting AI coding agents to `terrane mcp`.

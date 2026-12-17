@@ -15,7 +15,7 @@ terrane mcp
 | `terrane_graph_put` | Upsert a full `(module ...)` or single `(fn ...)` node into the BLAKE3 semantic graph; returns changed/unchanged hashes and transitively invalidated callers. |
 | `terrane_graph_snapshot` | Inspect the current content-addressed DAG, root hash, effects, contracts, and call edges. |
 | `terrane_check` | Run type, ownership, region, and capability checks; returns structured diagnostics and typed-hole contexts (`expected_type`, `available_effects`, `bindings_in_scope`). |
-| `terrane_prove` | Run Z3 SMT verification on the active graph (optional `smt_mode`: `"int"`, `"checked"`, or `"bv64"`) and return per-obligation verdicts + concrete JSON counterexamples. |
+| `terrane_prove` | Run Z3 SMT verification on the active graph (optional `smt_mode`: `"unbounded"`, `"checked"`, or `"bv"`) and return per-obligation verdicts + concrete JSON counterexamples. |
 | `terrane_prove_fn` | Read a `.trn` file from disk and Z3-prove a single function (`function`) or subset (`functions`) using the BLAKE3 proof cache (optional `smt_mode`, `no_cache`). |
 | `terrane_verify_spec` | Verify the active graph against a human-authored `.trn.v.md` boundary (capabilities, anti-cheat Z3 contracts with optional `smt_mode`, Wasm/fuel/arena budgets, and scenarios). |
 | `terrane_verify_file` | Verify a `.trn.v.md` spec file on disk (auto-resolving `.trn/<stem>.trn` and Plate dependencies) and return structured JSON verification results. |

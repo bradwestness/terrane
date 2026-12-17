@@ -9,7 +9,7 @@ Pure zero-allocation deterministic hashing primitives (`rolling53`, `fnv1a64`, `
 ## Limits
 - Wasm size: <= 2 KB
 - Fuel: <= 10,000
-- Overflow: bv64
+- Overflow: bv
 
 ## Behavior
 

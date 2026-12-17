@@ -26,14 +26,14 @@ Acquires `m` for `owner > 0` iff currently unlocked, returning `true` on acquisi
 
 - Given `owner > 0`
 - Returns `m.value == old(m.value)`
-- When `result == true`, returns `m.locked == true and m.owner_id == owner`
+- Returns `result == true implies (m.locked == true and m.owner_id == owner)`
 
 ### `mutex_lock_with_backoff(m: AsyncMutexI64, owner: int, max_retries: int, wait_ms: int) -> bool`
 
 Attempts to acquire `m` for `owner > 0`, retrying up to `max_retries` times with `wait_ms` virtual backoff.
 
 - Given `owner > 0 and 1 <= max_retries <= 16 and 0 <= wait_ms <= 10000`
-- When `result == true`, returns `m.locked == true and m.owner_id == owner`
+- Returns `result == true implies (m.locked == true and m.owner_id == owner)`
 
 ### `mutex_get_locked(m: AsyncMutexI64, owner: int) -> int`
 
@@ -67,7 +67,7 @@ Allocates an unlocked `AsyncRwLockI64` guarding `initial`.
 Acquires a shared reader guard iff no writer holds `rw` (`rw.writer_owner == 0`) and reader count is below `65536`.
 
 - Returns `rw.value == old(rw.value)`
-- When `result == true`, returns `rw.readers > 0 and rw.writer_owner == 0`
+- Returns `result == true implies (rw.readers > 0 and rw.writer_owner == 0)`
 
 ### `rwlock_read_val(rw: AsyncRwLockI64) -> int`
 
@@ -89,7 +89,7 @@ Acquires the exclusive writer guard for `owner > 0` iff `rw.readers == 0 and rw.
 - Given `owner > 0`
 - Returns `rw.value == old(rw.value)`
 - When `old(rw.readers) == 0 and old(rw.writer_owner) == 0`, returns `result == true`
-- When `result == true`, returns `rw.writer_owner == owner and rw.readers == 0`
+- Returns `result == true implies (rw.writer_owner == owner and rw.readers == 0)`
 
 ### `rwlock_write_val(rw: AsyncRwLockI64, owner: int, next_val: int) -> unit`
 

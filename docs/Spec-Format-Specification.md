@@ -1,10 +1,10 @@
 # Terrane VerifiedMark Conformance & Runtime Bindings
 
 **Implements:**
-- [VerifiedMark Core `v0.1` (Level 2)](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)
-- [VerifiedMark WebAssembly Profile (`verifiedmark-wasm/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)
+- [VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)
+- [VerifiedMark WebAssembly Profile (`verifiedmark-wasm/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)
 
-The canonical `*.trn.v.md` specification grammar, WebAssembly resource ceilings (`## Limits`: `Profile`, `Wasm size`, `Memory`, `Fuel`, `Overflow: bv64`), `buf` / cross-plate `ns::Type` types, Merkle-pinned & capability-attenuated `## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`, and `.wit` mapping are defined in the tool-agnostic **[VerifiedMark WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)**.
+The canonical `*.trn.v.md` specification grammar, WebAssembly resource ceilings (`## Limits`: `Profile`, `Wasm size`, `Memory`, `Fuel`, `Overflow: bv`), `buf` / cross-plate `ns::Type` types, Merkle-pinned & capability-attenuated `## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`, and `.wit` mapping are defined in the tool-agnostic **[VerifiedMark WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)**.
 
 This page documents **Terrane's tool-specific implementation bindings** (file layout, self-hosted compiler passes, nested-compiler capabilities, CLI/MCP drivers, and Cranelift AOT). For a tutorial walkthrough, see [[Human Spec Format (.trn.v.md)|Spec-Format]].
 
@@ -40,7 +40,7 @@ During WebAssembly emission (`wasm_emit.wasm`), Terrane statically strips every 
 
 All 12 compiler, optimizer, spec, linking, verification, value-oracle, and docgen passes are themselves VerifiedMark-specified Terranes compiled to bit-exact `Stage 2 == Stage 3` WebAssembly seeds:
 
-- **Verification (`terrane verify` / `terrane mcp`):** Runs `spec_parser.wasm` -> `plate_linker.wasm` -> `ir_checker.wasm` -> `spec_verify.wasm` (anti-cheat contract & `## Invariants` overlay) -> `smt_vcgen.wasm` + Z3 -> `ir_opt.wasm` (constant folding, strength reduction, leaf inlining, struct SRA) -> `wasm_emit.wasm` (hoisted base pointers, folded memargs, runtime export precondition guards) -> `spec_values.wasm` + Wasmtime deterministic execution. Passing `--json` emits canonical [`verifiedmark-report/0.1`](https://github.com/bradwestness/verifiedmark/blob/main/schemas/verify-report.v0.1.schema.json) diagnostics and counterexample witnesses (`profile: "verifiedmark-wasm/0.1"`).
+- **Verification (`terrane verify` / `terrane mcp`):** Runs `spec_parser.wasm` -> `plate_linker.wasm` -> `ir_checker.wasm` -> `spec_verify.wasm` (anti-cheat contract & `## Invariants` overlay) -> `smt_vcgen.wasm` + Z3 -> `ir_opt.wasm` (constant folding, strength reduction, leaf inlining, struct SRA) -> `wasm_emit.wasm` (hoisted base pointers, folded memargs, runtime export precondition guards) -> `spec_values.wasm` + Wasmtime deterministic execution. Passing `--json` emits canonical [`verifiedmark-report/0.2`](https://github.com/bradwestness/verifiedmark/blob/main/schemas/verify-report.v0.2.schema.json) diagnostics and counterexample witnesses (`profile: "verifiedmark-wasm/0.2"`).
 - **Native Test Runner (`terrane test`):** Discovers `<plate>/tests/*.trn.v.md`, executes zero-argument `## Tests` exports, and verifies `## Expect Failure` negative proofs/capability rejections.
 - **HTTP Serving (`terrane serve`):** Serves `## Routes` over a zero-extra-dependency HTTP/1.1 bridge with per-request Wasmtime sandboxing, `headers: bytes` / `body: bytes` / `query: bytes` binding, and transactional `SimDb` persistence.
 - **Exports & Native AOT:** `terrane wit` (documented `.wit`), `terrane openapi` (OpenAPI 3.1.0 + JSON Schema 2020-12 from `## Routes`, contracts, and scenarios via `doc_emit.wasm`), `terrane doc` (static HTML API reference via `doc_emit.wasm`), and `terrane emit --aot` / `terrane build --aot --release` (Cranelift `.cwasm` AOT).
@@ -50,7 +50,7 @@ All 12 compiler, optimizer, spec, linking, verification, value-oracle, and docge
 
 ## 4. Portable `spec_parser.wasm` Linter & Cross-Implementation Conformance
 
-`plates/compiler/.trn/bootstrap/spec_parser.wasm` is a standalone, **zero-import** (~27 KB) pure WebAssembly module implementing both VerifiedMark Core `v0.1` and the WebAssembly Profile (`verifiedmark-wasm/0.1`). Any WebAssembly host can instantiate it with an empty import object and call `lint_spec_md(src, core_only)` or `lint_spec_status(src, core_only)`.
+`plates/compiler/.trn/bootstrap/spec_parser.wasm` is a standalone, **zero-import** (~27 KB) pure WebAssembly module implementing both VerifiedMark Core `v0.2` and the WebAssembly Profile (`verifiedmark-wasm/0.2`). Any WebAssembly host can instantiate it with an empty import object and call `lint_spec_md(src, core_only)` or `lint_spec_status(src, core_only)`.
 
 From the Terrane CLI:
 
@@ -58,7 +58,7 @@ From the Terrane CLI:
 # Lint Terrane specs against the WebAssembly Profile (default)
 terrane lint plates --profile wasm
 
-# Lint portable specs strictly against VerifiedMark Core v0.1 (rejecting Wasm-only extensions)
+# Lint portable specs strictly against VerifiedMark Core v0.2 (rejecting Wasm-only extensions)
 terrane lint path/to/specs --profile core --json
 ```
 

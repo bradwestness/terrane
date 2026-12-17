@@ -137,7 +137,7 @@
       (let sb (call std/alloc/str_buf::str_buf_new 256))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb "# "))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\n\nCapability-confined Terrane executable Plate.\n\n## Permissions\n- Only: `console`\n\n## Entrypoint\n- `main`\n\n## Limits\n- Wasm size: <= 16 KB\n- Memory: <= 64 KB\n- Fuel: <= 100,000\n- Overflow: checked\n"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "\n\nCapability-confined Terrane executable Plate.\n\n## Permissions\n- Only: `alloc, io`\n\n## Entrypoint\n- `main`\n\n## Limits\n- Wasm size: <= 16 KB\n- Memory: <= 64 KB\n- Fuel: <= 100,000\n- Overflow: checked\n"))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
   (fn build_lib_plate_md
@@ -161,7 +161,7 @@
       (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb "/main\n\nExecutable entrypoint for `"))
       (do (call std/alloc/str_buf::str_buf_push_bytes sb ident))
-      (do (call std/alloc/str_buf::str_buf_push_bytes sb "`.\n\n## Behavior\n\n### `main(name: text) -> int`\n\nPrints a greeting for `name` (defaulting to `world` when empty) and returns exit code `0`.\n\n- Given `len(name) <= 1024`\n- Returns `result == 0`\n\n| name | returns |\n| --- | --- |\n| \"Terrane\" | 0 |\n| \"\" | 0 |\n\n### `clamp_score(value: int, lo: int, hi: int) -> int`\n\nClamps `value` into the inclusive range `[lo, hi]`.\n\n- Given `lo <= hi`\n- Returns `lo <= result <= hi`\n\n| value | lo | hi | returns |\n| --- | --- | --- | --- |\n| 50 | 0 | 100 | 50 |\n| -5 | 0 | 100 | 0 |\n| 150 | 0 | 100 | 100 |\n"))
+      (do (call std/alloc/str_buf::str_buf_push_bytes sb "`.\n\n## Behavior\n\n### `main(name: string) -> int`\n\nPrints a greeting for `name` (defaulting to `world` when empty) and returns exit code `0`.\n\n- Given `len(name) <= 1024`\n- Returns `result == 0`\n\n| name | returns |\n| --- | --- |\n| \"Terrane\" | 0 |\n| \"\" | 0 |\n\n### `clamp_score(value: int, lo: int, hi: int) -> int`\n\nClamps `value` into the inclusive range `[lo, hi]`.\n\n- Given `lo <= hi`\n- Returns `lo <= result <= hi`\n\n| value | lo | hi | returns |\n| --- | --- | --- | --- |\n| 50 | 0 | 100 | 50 |\n| -5 | 0 | 100 | 0 |\n| 150 | 0 | 100 | 100 |\n"))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
   (fn build_app_main_trn

@@ -84,7 +84,9 @@
   ;   37=REC_SCENARIO      ([37, exp_idx, label_s, label_e, line_no, 0]),
   ;   38=REC_SCENARIO_BULLET ([38, exp_idx, bullet_s, bullet_e, line_no, 0]),
   ;   39=REC_SIM_GIVEN     ([39, exp_idx, kind, a_s, a_e, b_s]),
-  ;   40=REC_COMPLEXITY    ([40, max_fn_params, max_fn_branches, max_loop_depth, max_fn_lines, max_file_lines])
+  ;   40=REC_COMPLEXITY    ([40, max_fn_params, max_fn_branches, max_loop_depth, max_fn_lines, max_file_lines]),
+  ;   41=REC_IMPLEMENTS    ([41, tgt_s, tgt_e, iface_s, iface_e, line_no]),
+  ;   42=REC_IMPORT        ([42, alias_s, alias_e, path_s, path_e, allow_mask])
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -151,8 +153,8 @@
   (const CH_LOWER_Z i64 122)
   (const CH_PIPE i64 124)
 
-  ; Scratch state slots (`st[0..46]`; 36=entry_count, 37=entry_line, 38=core_only, 39=sim_rules, 40=sim_line, 41..45=complexity)
-  (const ST_WORDS i64 46)
+  ; Scratch state slots (`st[0..47]`; 36=entry_count, 37=entry_line, 38=core_only, 39=sim_rules, 40=sim_line, 41..45=complexity, 46=implements_line)
+  (const ST_WORDS i64 47)
   (const ST_CORE_ONLY i64 38)
   (const ST_SIM_RULES i64 39)
   (const ST_SIM_LINE i64 40)
@@ -516,6 +518,31 @@
         (set i (add i 1)))
       (ret true)))
 
+  ; Validates a slash-separated namespace segment `[A-Za-z_][A-Za-z0-9_-]*` in `src[s..e]`.
+  (fn is_ns_seg_slice
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (if (ge s e) (then (ret false)))
+      (let c0 (load_u8 src s))
+      (let ok0 (or (and (ge c0 CH_UPPER_A) (le c0 CH_UPPER_Z))
+                   (or (and (ge c0 CH_LOWER_A) (le c0 CH_LOWER_Z)) (eq c0 CH_UNDERSCORE))))
+      (if (not ok0) (then (ret false)))
+      (let_mut i (add s 1))
+      (while
+        (inv (and (ge i (add s 1)) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (let c (load_u8 src i))
+        (let ok (or (and (ge c CH_UPPER_A) (le c CH_UPPER_Z))
+                    (or (and (ge c CH_LOWER_A) (le c CH_LOWER_Z))
+                        (or (and (ge c CH_ZERO) (le c CH_NINE)) (or (eq c CH_UNDERSCORE) (eq c CH_MINUS))))))
+        (if (not ok) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   ; Validates a slash-separated namespace `seg(/seg)*` in `src[s..e]`.
   (fn is_namespace_slice
     (params (ref src bytes) (val s i64) (val e i64))
@@ -532,10 +559,10 @@
         (lt i e)
         (if (eq (load_u8 src i) CH_SLASH)
           (then
-            (if (not (call is_ident_slice src seg_s i)) (then (ret false)))
+            (if (not (call is_ns_seg_slice src seg_s i)) (then (ret false)))
             (set seg_s (add i 1))))
         (set i (add i 1)))
-      (ret (call is_ident_slice src seg_s e))))
+      (ret (call is_ns_seg_slice src seg_s e))))
 
   ; Validates an export type token: plain identifier `[A-Za-z_][A-Za-z0-9_]*` or
   ; qualified cross-plate type `<ns>::<PascalType>` (e.g. `std/html/builder::HtmlBuilder`).
@@ -611,7 +638,7 @@
           (ret (mul acc 1048576))))
       (ret -1)))
 
-  ; Maps a single capability token (`alloc`/`io`/`clock`/`rng`/`async`/`fs`/`none`) to bitmask, or `-1`.
+  ; Maps a single canonical capability token (`pure`/`alloc`/`io`/`clock`/`rng`/`async`/`fs`/`http`/`db`/`net`/`smt`/`wasm`) to bitmask, or `-1`.
   (fn parse_cap_token
     (params (ref src bytes) (val s i64) (val e i64))
     (eff)
@@ -621,17 +648,16 @@
       (let a (call unquote_left src s e))
       (let b (call unquote_right src a e))
       (if (ge a b) (then (ret -1)))
-      (if (or (call slice_eq_ci src a b "none") (call slice_eq_ci src a b "pure")) (then (ret 0)))
-      (if (or (call slice_eq_ci src a b "alloc") (call slice_eq_ci src a b "memory")) (then (ret CAP_ALLOC)))
-      (if (or (call slice_eq_ci src a b "io") (call slice_eq_ci src a b "i/o")) (then (ret CAP_IO)))
-      (if (call slice_eq_ci src a b "console") (then (ret (bor CAP_ALLOC CAP_IO))))
-      (if (or (call slice_eq_ci src a b "clock") (call slice_eq_ci src a b "time")) (then (ret CAP_CLOCK)))
-      (if (or (call slice_eq_ci src a b "rng") (call slice_eq_ci src a b "random")) (then (ret CAP_RNG)))
+      (if (call slice_eq_ci src a b "pure") (then (ret 0)))
+      (if (call slice_eq_ci src a b "alloc") (then (ret CAP_ALLOC)))
+      (if (call slice_eq_ci src a b "io") (then (ret CAP_IO)))
+      (if (call slice_eq_ci src a b "clock") (then (ret CAP_CLOCK)))
+      (if (call slice_eq_ci src a b "rng") (then (ret CAP_RNG)))
       (if (call slice_eq_ci src a b "async") (then (ret CAP_ASYNC)))
-      (if (or (call slice_eq_ci src a b "fs") (call slice_eq_ci src a b "filesystem")) (then (ret CAP_FS)))
+      (if (call slice_eq_ci src a b "fs") (then (ret CAP_FS)))
       (if (call slice_eq_ci src a b "http") (then (ret CAP_HTTP)))
-      (if (or (call slice_eq_ci src a b "db") (call slice_eq_ci src a b "database")) (then (ret CAP_DB)))
-      (if (or (call slice_eq_ci src a b "net") (or (call slice_eq_ci src a b "network") (call slice_eq_ci src a b "sockets"))) (then (ret CAP_NET)))
+      (if (call slice_eq_ci src a b "db") (then (ret CAP_DB)))
+      (if (call slice_eq_ci src a b "net") (then (ret CAP_NET)))
       (if (call slice_eq_ci src a b "smt") (then (ret 512)))
       (if (call slice_eq_ci src a b "wasm") (then (ret 1024)))
       (ret -1)))
@@ -789,28 +815,17 @@
               (let deny_bits (band (bxor ALL_CORE_CAPS mask) ALL_CORE_CAPS))
               (store out 4 (bor cur (bor CAP_HAS_ALLOWLIST (bor (shl mask 1) (shl deny_bits 17)))))
               (ret STATUS_OK)))
-          (if (or (call slice_eq_ci src ks ke "allow") (call slice_eq_ci src ks ke "allows"))
+          (if (call slice_eq_ci src ks ke "allow")
             (then
               (if (ne (load st ST_HAS_ONLY) 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
               (store out 4 (bor cur (bor CAP_HAS_ALLOWLIST (shl mask 1))))
               (ret STATUS_OK)))
-          (if (or (call slice_eq_ci src ks ke "deny")
-                  (or (call slice_eq_ci src ks ke "denies")
-                      (or (call slice_eq_ci src ks ke "forbid") (call slice_eq_ci src ks ke "forbids"))))
+          (if (call slice_eq_ci src ks ke "deny")
             (then
               (if (ne (load st ST_HAS_ONLY) 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
               (store out 4 (bor cur (shl mask 17)))
               (ret STATUS_OK)))
           (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
-      (if (call slice_starts_ci src s e "no ")
-        (then
-          (if (ne (load st ST_HAS_ONLY) 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
-          (let bit (call parse_cap_token src (add s 3) e))
-          (if (lt bit 0) (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
-          (if (and (ne (load st ST_CORE_ONLY) 0) (ne (band bit 1536) 0))
-            (then (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
-          (store out 4 (bor (load out 4) (shl bit 17)))
-          (ret STATUS_OK)))
       (ret (call fail_at out ERR_BAD_PERMISSION line_no))))
 
   ; Handles a `## Limits` bullet line `src[s..e]`.
@@ -825,7 +840,7 @@
       (let ks (call unquote_left src s col))
       (let ke (call unquote_right src ks col))
       (let seen (load st ST_SEEN_LIMITS))
-      (if (or (call slice_eq_ci src ks ke "profile") (call slice_eq_ci src ks ke "preset"))
+      (if (call slice_eq_ci src ks ke "profile")
         (then
           (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (if (ne (band seen 16) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
@@ -834,11 +849,11 @@
           (let_mut pw -1)
           (let_mut pm -1)
           (let_mut pf -1)
-          (if (or (call slice_eq_ci src vs ve "embedded") (call slice_eq_ci src vs ve "strict"))
+          (if (call slice_eq_ci src vs ve "embedded")
             (then (set pw 4096) (set pm 4096) (set pf 10000)))
-          (if (or (call slice_eq_ci src vs ve "standard") (call slice_eq_ci src vs ve "default"))
+          (if (call slice_eq_ci src vs ve "standard")
             (then (set pw 65536) (set pm 1048576) (set pf 1000000)))
-          (if (or (call slice_eq_ci src vs ve "heavy") (call slice_eq_ci src vs ve "compiler"))
+          (if (call slice_eq_ci src vs ve "heavy")
             (then (set pw 131072) (set pm 16777216) (set pf 50000000)))
           (if (lt pw 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (store st ST_SEEN_LIMITS (bor seen 16))
@@ -848,21 +863,18 @@
           (if (eq (band seen 8) 0)
             (then (store out 4 (bor (band (load out 4) 0x1_FFFF_FFFF) (bor (shl 1 33) (shl 1 35))))))
           (ret STATUS_OK)))
-      (if (or (call slice_eq_ci src ks ke "overflow")
-              (or (call slice_eq_ci src ks ke "smt mode") (call slice_eq_ci src ks ke "arithmetic")))
+      (if (call slice_eq_ci src ks ke "overflow")
         (then
           (if (ne (band seen 8) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (let vs (call unquote_left src (add col 1) e))
           (let ve (call unquote_right src vs e))
           (let_mut smt_mode -1)
-          (if (or (call slice_eq_ci src vs ve "int") (call slice_eq_ci src vs ve "unbounded"))
+          (if (call slice_eq_ci src vs ve "unbounded")
             (then (set smt_mode 0)))
           (if (call slice_eq_ci src vs ve "checked")
             (then (set smt_mode 1)))
-          (if (or (call slice_eq_ci src vs ve "bv64") (call slice_eq_ci src vs ve "wrapping"))
-            (then
-              (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
-              (set smt_mode 2)))
+          (if (call slice_eq_ci src vs ve "bv")
+            (then (set smt_mode 2)))
           (if (lt smt_mode 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (store st ST_SEEN_LIMITS (bor seen 8))
           (store out 4 (bor (band (load out 4) 0x1_FFFF_FFFF) (bor (shl smt_mode 33) (shl 1 35))))
@@ -870,22 +882,20 @@
       (if (ne (load st ST_CORE_ONLY) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
       (let lim (call parse_byte_limit src (add col 1) e))
       (if (lt lim 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
-      (if (or (call slice_eq_ci src ks ke "wasm size")
-              (or (call slice_eq_ci src ks ke "wasm") (call slice_eq_ci src ks ke "binary size")))
+      (if (call slice_eq_ci src ks ke "wasm size")
         (then
           (if (ne (band seen 1) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (store st ST_SEEN_LIMITS (bor seen 1))
           (store out 5 lim)
           (ret STATUS_OK)))
-      (if (or (call slice_eq_ci src ks ke "memory")
-              (or (call slice_eq_ci src ks ke "arena") (call slice_eq_ci src ks ke "arena memory")))
+      (if (call slice_eq_ci src ks ke "memory")
         (then
           (if (or (ne (band seen 2) 0) (gt lim 0xFFFF_FFFF))
             (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (store st ST_SEEN_LIMITS (bor seen 2))
           (store out 6 lim)
           (ret STATUS_OK)))
-      (if (or (call slice_eq_ci src ks ke "fuel") (call slice_eq_ci src ks ke "instructions"))
+      (if (call slice_eq_ci src ks ke "fuel")
         (then
           (if (ne (band seen 4) 0) (then (ret (call fail_at out ERR_BAD_LIMIT line_no))))
           (store st ST_SEEN_LIMITS (bor seen 4))
@@ -912,7 +922,26 @@
           (ret STATUS_OK)))
       (ret (call fail_at out ERR_BAD_LIMIT line_no))))
 
-  ; Handles a `## Dependencies` bullet: `` `plate` `` or `` `plate` (`blake3:...`, allow: `...`) ``.
+  ; Handles a `## Dependencies` bullet: `` `plate` ``, `` `plate` #<hex> (allow: `...`) ``, or `` `plate` (`blake3:...`, allow: `...`) ``.
+  (fn is_hex_hash_slice
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let ln (sub e s))
+      (if (or (lt ln 8) (gt ln 64)) (then (ret false)))
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (let c (load_u8 src i))
+        (if (not (or (and (ge c CH_ZERO) (le c CH_NINE)) (and (ge c CH_LOWER_A) (le c 102))))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
   (fn handle_dep_bullet
     (params (ref src bytes) (val s i64) (val e i64) (val line_no i64) (mut out buf))
     (eff)
@@ -921,12 +950,23 @@
     (body
       (let lp (call find_byte src s e CH_LPAREN))
       (let name_limit (select (ge lp 0) lp e))
-      (let ps (call unquote_left src s name_limit))
-      (let pe (call unquote_right src ps name_limit))
-      (if (not (call is_namespace_slice src ps pe))
-        (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+      (let hp (call find_byte src s name_limit CH_HASH))
       (let_mut hash_s 0)
       (let_mut hash_e 0)
+      (let_mut pkg_end name_limit)
+      (if (ge hp 0)
+        (then
+          (let hs (add hp 1))
+          (let he (call trim_right src hs name_limit))
+          (if (not (call is_hex_hash_slice src hs he))
+            (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+          (set hash_s hs)
+          (set hash_e he)
+          (set pkg_end hp)))
+      (let ps (call unquote_left src s pkg_end))
+      (let pe (call unquote_right src ps pkg_end))
+      (if (not (call is_namespace_slice src ps pe))
+        (then (ret (call fail_at out ERR_BAD_DEP line_no))))
       (let_mut allow_mask -1)
       (if (ge lp 0)
         (then
@@ -1174,7 +1214,7 @@
       (if (call slice_eq_ci src a b "tests")
         (then
           (if (ne (band seen 64) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
-          (store st ST_SEEN_SECS (bor seen 64))
+          (store st ST_SEEN_SECS (bor seen 16448))
           (store st ST_SECTION SEC_FUNCTIONS)
           (store st ST_EXP_NESTED 0)
           (do (call emit_rec out 33 line_no 0 0 0 0))
@@ -1182,7 +1222,7 @@
       (if (call slice_eq_ci src a b "interface")
         (then
           (if (ne (band seen 64) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
-          (store st ST_SEEN_SECS (bor seen 64))
+          (store st ST_SEEN_SECS (bor seen 32832))
           (store st ST_SECTION SEC_FUNCTIONS)
           (store st ST_EXP_NESTED 0)
           (do (call emit_rec out 35 line_no 0 0 0 0))
@@ -1192,6 +1232,27 @@
           (if (ne (band seen 2048) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
           (store st ST_SEEN_SECS (bor seen 2048))
           (store st ST_SECTION 14)
+          (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "implements")
+        (then
+          (if (ne (band seen 4096) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 4096))
+          (store st ST_SECTION 16)
+          (store st 46 line_no)
+          (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "imports")
+        (then
+          (if (ne (band seen 8192) 0) (then (ret (call fail_at out ERR_DUP_SECTION line_no))))
+          (store st ST_SEEN_SECS (bor seen 8192))
+          (store st ST_SECTION 17)
+          (ret STATUS_OK)))
+      (if (call slice_eq_ci src a b "state machine")
+        (then
+          (do (call emit_rec out 24 -1 line_no 0 0 0))
+          (store st ST_SECTION 15)
+          (store st ST_CUR_EXP -1)
+          (store st ST_MM_HDR 0)
+          (store st ST_MM_HAS 0)
           (ret STATUS_OK)))
       (if (call slice_eq_ci src a b "expect failure")
         (then
@@ -1754,6 +1815,62 @@
         (then (ret (call handle_seq_resp src fs fe ts te ms me line_no st out))))
       (ret (call handle_seq_call src fs fe ts te ms me line_no st out))))
 
+  ; Returns true iff bare identifier `result` appears in `src[s..e]` outside string literals and not after `.`.
+  (fn contains_bare_result
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let_mut i s)
+      (let_mut q 0)
+      (let_mut esc false)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (lt i e)
+        (let ch (load_u8 src i))
+        (if (ne q 0)
+          (then
+            (if esc
+              (then (set esc false))
+              (else
+                (if (eq ch CH_BSLASH) (then (set esc true))
+                  (else (if (eq ch q) (then (set q 0)))))))
+            (set i (add i 1))
+            (continue)))
+        (if (or (eq ch CH_DQUOTE) (eq ch 39))
+          (then (set q ch) (set i (add i 1)) (continue)))
+        (if (or (and (ge ch CH_UPPER_A) (le ch CH_UPPER_Z))
+                (or (and (ge ch CH_LOWER_A) (le ch CH_LOWER_Z)) (eq ch CH_UNDERSCORE)))
+          (then
+            (let id_s i)
+            (set i (add i 1))
+            (while
+              (inv (and (gt i id_s) (le i e)))
+              (decreases (sub e i))
+              (lt i e)
+              (let c2 (load_u8 src i))
+              (if (or (and (ge c2 CH_UPPER_A) (le c2 CH_UPPER_Z))
+                      (or (and (ge c2 CH_LOWER_A) (le c2 CH_LOWER_Z))
+                          (or (and (ge c2 CH_ZERO) (le c2 CH_NINE)) (eq c2 CH_UNDERSCORE))))
+                (then (set i (add i 1)))
+                (else (break))))
+            (if (and (eq (sub i id_s) 6)
+                     (eq (load_u8 src id_s) 114)
+                     (eq (load_u8 src (add id_s 1)) 101)
+                     (eq (load_u8 src (add id_s 2)) 115)
+                     (eq (load_u8 src (add id_s 3)) 117)
+                     (eq (load_u8 src (add id_s 4)) 108)
+                     (eq (load_u8 src (add id_s 5)) 116))
+              (then
+                (let mut_p (call trim_right src s id_s))
+                (if (or (le mut_p s) (ne (load_u8 src (sub mut_p 1)) 46))
+                  (then (ret true)))))
+            (continue)))
+        (set i (add i 1)))
+      (ret false)))
+
   ; Handles a body line inside `SEC_EXPORT`.
   (fn handle_export_body
     (params (ref src bytes) (val a i64) (val b i64) (val is_bul bool) (val bs i64) (val line_no i64) (mut st buf) (mut out buf))
@@ -1780,11 +1897,30 @@
             (then
               (if (call slice_starts_ci src bs b "given")
                 (then
+                  (if (call contains_bare_result src (add bs 5) b)
+                    (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
                   (do (call emit_rec out REC_CONTRACT exp_idx 0 bs b line_no))
                   (store out 14 (add (load out 14) 1))
                   (ret STATUS_OK)))
-              (if (or (call slice_starts_ci src bs b "returns")
-                      (call slice_starts_ci src bs b "when"))
+              (if (call slice_starts_ci src bs b "when")
+                (then
+                  (let ws (add bs 4))
+                  (let bt1 (call find_byte src ws b CH_BACKTICK))
+                  (let_mut ce b)
+                  (let_mut cs ws)
+                  (if (ge bt1 0)
+                    (then
+                      (let bt2 (call find_byte src (add bt1 1) b CH_BACKTICK))
+                      (if (ge bt2 0) (then (set cs (add bt1 1)) (set ce bt2))))
+                    (else
+                      (let cm (call find_byte src ws b CH_COMMA))
+                      (if (ge cm 0) (then (set ce cm)))))
+                  (if (call contains_bare_result src cs ce)
+                    (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+                  (do (call emit_rec out REC_CONTRACT exp_idx 1 bs b line_no))
+                  (store out 14 (add (load out 14) 1))
+                  (ret STATUS_OK)))
+              (if (call slice_starts_ci src bs b "returns")
                 (then
                   (do (call emit_rec out REC_CONTRACT exp_idx 1 bs b line_no))
                   (store out 14 (add (load out 14) 1))
@@ -1868,16 +2004,20 @@
           (ret STATUS_OK)))
       (ret STATUS_OK)))
 
-  ; Returns true iff `src[ps..pe]` is an unsafe `@file("...")` path (empty, absolute,
-  ; contains backslash/colon/NUL, or contains any `..` path component).
-  (fn is_unsafe_file_path
-    (params (ref src bytes) (val ps i64) (val pe i64))
+  ; Returns true iff `src[ps..pe]` violates the Safe Relative Path rule (SPEC.md §2.5):
+  ; empty, leading/trailing whitespace, ASCII control char < 0x20, `:`, leading `/` or `\`,
+  ; or (when `not allow_parent`) backslash or any `..` path component.
+  (fn is_unsafe_file_path_ex
+    (params (ref src bytes) (val ps i64) (val pe i64) (val allow_parent bool))
     (eff)
     (req (and (ge ps 0) (le ps pe) (le pe (len src))))
     (ret bool)
     (body
       (if (ge ps pe) (then (ret true)))
-      (if (eq (load_u8 src ps) CH_SLASH) (then (ret true)))
+      (let c0 (load_u8 src ps))
+      (let cl (load_u8 src (sub pe 1)))
+      (if (or (le c0 CH_SPACE) (or (le cl CH_SPACE) (or (eq c0 CH_SLASH) (eq c0 CH_BSLASH))))
+        (then (ret true)))
       (let_mut seg_s ps)
       (let_mut i ps)
       (while
@@ -1885,19 +2025,150 @@
         (decreases (sub pe i))
         (lt i pe)
         (let ch (load_u8 src i))
-        (if (or (eq ch 0) (or (eq ch CH_BSLASH) (eq ch CH_COLON)))
+        (if (or (lt ch CH_SPACE) (eq ch CH_COLON))
           (then (ret true)))
-        (if (eq ch CH_SLASH)
+        (if (and (not allow_parent) (eq ch CH_BSLASH))
+          (then (ret true)))
+        (if (and (not allow_parent) (eq ch CH_SLASH))
           (then
             (if (and (eq (sub i seg_s) 2)
                      (and (eq (load_u8 src seg_s) 46) (eq (load_u8 src (add seg_s 1)) 46)))
               (then (ret true)))
             (set seg_s (add i 1))))
         (set i (add i 1)))
-      (if (and (eq (sub pe seg_s) 2)
+      (if (and (not allow_parent) (eq (sub pe seg_s) 2)
                (and (eq (load_u8 src seg_s) 46) (eq (load_u8 src (add seg_s 1)) 46)))
         (then (ret true)))
       (ret false)))
+
+  (fn is_unsafe_file_path
+    (params (ref src bytes) (val ps i64) (val pe i64))
+    (eff)
+    (req (and (ge ps 0) (le ps pe) (le pe (len src))))
+    (ret bool)
+    (body (ret (call is_unsafe_file_path_ex src ps pe false))))
+
+  ; Handles a `## Implements` bullet: `` `Type` : `iface` `` or `` `iface` ``.
+  (fn handle_implements_bullet
+    (params (ref src bytes) (val bs i64) (val b i64) (val line_no i64) (mut out buf))
+    (eff)
+    (req (and (ge bs 0) (le bs b) (le b (len src)) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (let a (call trim_left src bs b))
+      (let e (call trim_right src a b))
+      (if (ge a e) (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+      (let_mut col -1)
+      (let_mut in_tk false)
+      (let_mut i a)
+      (while
+        (inv (and (ge i a) (le i e) (or (eq col -1) (and (ge col a) (lt col e)))))
+        (decreases (sub e i))
+        (lt i e)
+        (let ch (load_u8 src i))
+        (if (eq ch CH_BACKTICK)
+          (then (set in_tk (not in_tk)))
+          (else
+            (if (and (not in_tk) (eq ch CH_COLON))
+              (then (set col i) (break)))))
+        (set i (add i 1)))
+      (if (ge col 0)
+        (then
+          (let ts0 (call trim_left src a col))
+          (let te0 (call trim_right src ts0 col))
+          (let is0 (call trim_left src (add col 1) e))
+          (let ie0 (call trim_right src is0 e))
+          (let ts (call unquote_left src ts0 te0))
+          (let te (call unquote_right src ts te0))
+          (let is_ (call unquote_left src is0 ie0))
+          (let ie_ (call unquote_right src is_ ie0))
+          (if (or (lt (sub te0 ts0) 3) (ne (load_u8 src ts0) CH_BACKTICK) (ne (load_u8 src (sub te0 1)) CH_BACKTICK)
+                  (lt (sub ie0 is0) 3) (ne (load_u8 src is0) CH_BACKTICK) (ne (load_u8 src (sub ie0 1)) CH_BACKTICK)
+                  (not (call is_type_slice src ts te)) (not (call is_namespace_slice src is_ ie_)))
+            (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+          (do (call emit_rec out 41 ts te is_ ie_ line_no))
+          (ret STATUS_OK)))
+      (if (or (lt (sub e a) 3) (ne (load_u8 src a) CH_BACKTICK) (ne (load_u8 src (sub e 1)) CH_BACKTICK))
+        (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+      (let is_ (call unquote_left src a e))
+      (let ie_ (call unquote_right src is_ e))
+      (if (not (call is_namespace_slice src is_ ie_))
+        (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+      (do (call emit_rec out 41 0 0 is_ ie_ line_no))
+      (ret STATUS_OK)))
+
+  ; Handles a `## Imports` bullet: `` `alias` from `path` [(allow: `...`)] `` or `` `path` [(allow: `...`)] ``.
+  (fn handle_import_bullet
+    (params (ref src bytes) (val bs i64) (val b i64) (val line_no i64) (ref st buf) (mut out buf))
+    (eff)
+    (req (and (ge bs 0) (le bs b) (le b (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (let a (call trim_left src bs b))
+      (let_mut body_e (call trim_right src a b))
+      (if (ge a body_e) (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+      (let_mut allow_mask -1)
+      (if (eq (load_u8 src (sub body_e 1)) CH_RPAREN)
+        (then
+          (let lp (call rfind_byte src a (sub body_e 1) CH_LPAREN))
+          (if (ge lp a)
+            (then
+              (let ins (call trim_left src (add lp 1) (sub body_e 1)))
+              (let ine (call trim_right src ins (sub body_e 1)))
+              (if (call slice_starts_ci src ins ine "allow:")
+                (then
+                  (let m (call parse_cap_list src (add ins 6) ine))
+                  (if (or (lt m 0) (and (ne (load st ST_CORE_ONLY) 0) (ne (band m 1536) 0)))
+                    (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+                  (set allow_mask m)
+                  (set body_e (call trim_right src a lp))))))))
+      (let_mut from_p -1)
+      (let_mut in_tk false)
+      (let_mut i a)
+      (while
+        (inv (and (ge i a) (le i body_e) (or (eq from_p -1) (and (ge from_p a) (le (add from_p 4) body_e)))))
+        (decreases (sub body_e i))
+        (lt i body_e)
+        (let ch (load_u8 src i))
+        (if (eq ch CH_BACKTICK)
+          (then (set in_tk (not in_tk)))
+          (else
+            (if (and (not in_tk) (le (add i 4) body_e) (call slice_starts_ci src i body_e "from"))
+              (then
+                (let lok (or (gt i a) false))
+                (if (and lok (lt (add i 4) body_e))
+                  (then
+                    (let pc (load_u8 src (sub i 1)))
+                    (let nc (load_u8 src (add i 4)))
+                    (if (and (or (call is_ws pc) (eq pc CH_BACKTICK))
+                             (or (call is_ws nc) (eq nc CH_BACKTICK)))
+                      (then (set from_p i) (break)))))))))
+        (set i (add i 1)))
+      (let_mut als 0)
+      (let_mut ale 0)
+      (let_mut raw_ps a)
+      (let_mut raw_pe body_e)
+      (if (ge from_p 0)
+        (then
+          (let ls0 (call trim_left src a from_p))
+          (let le0 (call trim_right src ls0 from_p))
+          (if (or (lt (sub le0 ls0) 3) (ne (load_u8 src ls0) CH_BACKTICK) (ne (load_u8 src (sub le0 1)) CH_BACKTICK))
+            (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+          (set als (add ls0 1))
+          (set ale (sub le0 1))
+          (if (not (call is_ident_slice src als ale))
+            (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+          (set raw_ps (call trim_left src (add from_p 4) body_e))
+          (set raw_pe body_e)))
+      (if (or (lt (sub raw_pe raw_ps) 3) (ne (load_u8 src raw_ps) CH_BACKTICK) (ne (load_u8 src (sub raw_pe 1)) CH_BACKTICK))
+        (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+      (let ps (add raw_ps 1))
+      (let pe (sub raw_pe 1))
+      (if (or (ge (call find_byte src ps pe CH_BACKTICK) 0)
+              (call is_unsafe_file_path_ex src ps pe true))
+        (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+      (do (call emit_rec out 42 als ale ps pe allow_mask))
+      (ret STATUS_OK)))
 
   ; Scans non-fenced line `src[a..b]` for unquoted `@file("...")` references with unsafe paths.
   (fn has_unsafe_file_ref
@@ -1970,9 +2241,16 @@
               (if (ne csq1 STATUS_OK) (then (ret csq1)))
               (if (ne (load st ST_HAS_TITLE) 0) (then (ret (call fail_at out ERR_DUP_TITLE line_no))))
               (let ns (call unquote_left src (add a 2) b))
-              (let ne_ (call unquote_right src ns b))
+              (let ne0 (call unquote_right src ns b))
+              (let sp (call find_byte src ns ne0 CH_SPACE))
+              (let ne_ (select (ge sp 0) sp ne0))
               (if (not (call is_namespace_slice src ns ne_))
                 (then (ret (call fail_at out ERR_BAD_NAMESPACE line_no))))
+              (if (ge sp 0)
+                (then
+                  (let vs (call trim_left src (add sp 1) ne0))
+                  (if (or (ge vs ne0) (ge (call find_byte src vs ne0 CH_SPACE) 0))
+                    (then (ret (call fail_at out ERR_BAD_NAMESPACE line_no))))))
               (store st ST_HAS_TITLE 1)
               (store out 2 ns)
               (store out 3 ne_)
@@ -2182,9 +2460,41 @@
               (let rs (call unquote_left src (add eqp 1) b))
               (let re (call unquote_right src rs b))
               (if (or (not (call is_namespace_slice src ls le))
-                      (not (call is_namespace_slice src rs re)))
+                      (not (or (call is_namespace_slice src rs re) (call is_type_slice src rs re))))
                 (then (ret (call fail_at out ERR_BAD_DEP line_no))))
+              (let rc_b (load out 8))
+              (if (and (gt rc_b 0) (le rc_b 8192))
+                (then
+                  (let_mut bi 0)
+                  (while
+                    (inv (and (ge bi 0) (le bi rc_b)))
+                    (decreases (sub rc_b bi))
+                    (lt bi rc_b)
+                    (let base (add HEADER_LEN (mul bi RECORD_STRIDE)))
+                    (if (le (add base RECORD_STRIDE) (len out))
+                      (then
+                        (if (eq (load out base) 36)
+                          (then
+                            (let ps (load out (add base 1)))
+                            (let pe (load out (add base 2)))
+                            (if (and (ge ps 0) (le ps pe) (le pe (len src)))
+                              (then
+                                (if (call slice_eq_slices src ps pe ls le)
+                                  (then (ret (call fail_at out ERR_BAD_DEP line_no))))))))))
+                    (set bi (add bi 1)))))
               (do (call emit_rec out 36 ls le rs re line_no))))
+          (ret STATUS_OK)))
+      (if (eq sec 15)
+        (then
+          (if is_bul (then (do (call emit_rec out 25 -1 bs b line_no 0))))
+          (ret STATUS_OK)))
+      (if (eq sec 16)
+        (then
+          (if is_bul (then (ret (call handle_implements_bullet src bs b line_no out))))
+          (ret STATUS_OK)))
+      (if (eq sec 17)
+        (then
+          (if is_bul (then (ret (call handle_import_bullet src bs b line_no st out))))
           (ret STATUS_OK)))
       (if (eq sec SEC_SEQUENCE)
         (then
@@ -2329,8 +2639,9 @@
               (else
                 (store st ST_IN_FENCE 1)
                 (store st ST_FENCE_LINE line_no)
-                (if (and (eq (load st ST_SECTION) SEC_EXPORT)
-                         (eq (load st ST_SUB) SUB_STATE_MACHINE))
+                (if (or (and (eq (load st ST_SECTION) SEC_EXPORT)
+                             (eq (load st ST_SUB) SUB_STATE_MACHINE))
+                        (eq (load st ST_SECTION) 15))
                   (then
                     (if (ne (load st ST_MM_HAS) 0)
                       (then
@@ -2454,6 +2765,9 @@
                         (then (let _f (call fail_at out ERR_BAD_DEP (load st 37))))
                         (else
                           (let _c (call close_active_seq st out))
+                          (let fseen (load st ST_SEEN_SECS))
+                          (if (and (eq (load out 0) STATUS_OK) (ne (band fseen 4096) 0) (ne (band fseen 49152) 0))
+                            (then (let _fi (call fail_at out ERR_DUP_SECTION (load st 46)))))
                           (if (and (eq (load out 0) STATUS_OK) (ne (band (load st ST_SEEN_LIMITS) 992) 0))
                             (then
                               (do (call emit_rec out 40

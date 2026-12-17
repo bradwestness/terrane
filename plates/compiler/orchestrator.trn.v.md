@@ -116,7 +116,7 @@ Formats a parsed `.trn.v.md` specification (`spec_src`, `spec_buf` from `spec_pa
 
 ### `lower_inline_expr(src: bytes) -> bytes`
 
-Lexes and parses a `.trn.v.md` inline contract or property expression into a canonical Terrane prefix S-expression (supporting `=>`, `||`, `&&`, chained comparisons, arithmetic, unary `!`/`-`, postfix `.field`, struct literals `Type { k: v }`, `if c { a } else { b }`, `len`, `tag`, `is`, `old`, `forall`, and function calls). Returns a NUL-prefixed error message on invalid syntax.
+Lexes and parses a `.trn.v.md` inline contract or property expression into a canonical Terrane prefix S-expression (supporting `implies`, `or`, `and`, chained ordering, equality, arithmetic, unary `not`/`-`, postfix `.field`, struct literals `Type { k: v }`, `if c then a else b`, `len`, `tag`, `is [not]`, `old`, `forall`, and function calls). Returns a NUL-prefixed error message on invalid syntax.
 
 - Returns `len(result) > 0`
 
@@ -124,11 +124,11 @@ Lexes and parses a `.trn.v.md` inline contract or property expression into a can
 | --- | --- |
 | "0 <= n <= 1024" | "(and (le 0 n) (le n 1024))" |
 | "a + b * 2" | "(add a (mul b 2))" |
-| "!flag && x != -5" | "(and (not flag) (ne x -5))" |
-| "a => b || c" | "(implies a (or b c))" |
-| "if x > 0 { x } else { -x }" | "(select (gt x 0) x (neg x))" |
-| "len(buf) >= 1 && r.len == 4" | "(and (ge (len buf) 1) (eq (get r len) 4))" |
-| "is(res, Ok) && tag(res) == 0" | "(and (is res Ok) (eq (tag res) 0))" |
+| "not flag and x != -5" | "(and (not flag) (ne x -5))" |
+| "a implies b or c" | "(implies a (or b c))" |
+| "if x > 0 then x else -x" | "(select (gt x 0) x (neg x))" |
+| "len(buf) >= 1 and r.len == 4" | "(and (ge (len buf) 1) (eq (get r len) 4))" |
+| "res is Ok and tag(res) == 0" | "(and (is res Ok) (eq (tag res) 0))" |
 | "clamp(x, 0, 1_000)" | "(call clamp x 0 1000)" |
 | "a.b.c" | "(get (get a b) c)" |
 | "load(arr, i) >= 0" | "(ge (load arr i) 0)" |
@@ -141,7 +141,8 @@ Lexes and parses a `.trn.v.md` inline contract or property expression into a can
 | "increment(Counter { value: v }, d).value" | "(get (call increment (struct Counter (value v)) d) value)" |
 | "Point { x: 1, y: a + 2 }" | "(struct Point (x 1) (y (add a 2)))" |
 | "(1 << result) == v" | "(eq (shl 1 result) v)" |
-| "x & 1 == 0 && (x >> 1) >= 0" | "(and (eq (band x 1) 0) (ge (shr x 1) 0))" |
+| "x & 1 == 0 and (x >> 1) >= 0" | "(and (eq (band x 1) 0) (ge (shr x 1) 0))" |
+| "a implies b implies c" | "(implies a (implies b c))" |
 | "a | b ^ c & d << 1" | "(bor a (bxor b (band c (shl d 1))))" |
 
 ### `eval_prop_step(expr_src: bytes, env_tlv: bytes, call_cache_tlv: bytes, meta_tlv: bytes) -> bytes`

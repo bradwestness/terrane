@@ -19,19 +19,19 @@ Hardened tagged sum types (`OptionI64` and `ResultI64`) with exhaustive `match` 
 
 Wraps `v` in `OptionI64::Some(v)`.
 
-- Returns `is(result, Some)`
+- Returns `result is Some`
 
 ### `none() -> OptionI64`
 
 Constructs an empty `OptionI64::None`.
 
-- Returns `is(result, None)`
+- Returns `result is None`
 
 ### `option_is_some(opt: OptionI64) -> bool`
 
 Returns `true` if `opt` is `Some(_)`.
 
-- Returns `result == is(opt, Some)`
+- Returns `result == (opt is Some)`
 
 ### `option_unwrap_or(opt: OptionI64, fallback: int) -> int`
 
@@ -41,19 +41,19 @@ Unwraps `Some(v)` to `v`, or returns `fallback` when `opt` is `None`.
 
 Wraps `v` in `ResultI64::Ok(v)`.
 
-- Returns `is(result, Ok)`
+- Returns `result is Ok`
 
 ### `err(code: int) -> ResultI64`
 
 Wraps `code` in `ResultI64::Err(code)`.
 
-- Returns `is(result, Err)`
+- Returns `result is Err`
 
 ### `result_is_ok(res: ResultI64) -> bool`
 
 Returns `true` if `res` is `Ok(_)`.
 
-- Returns `result == is(res, Ok)`
+- Returns `result == (res is Ok)`
 
 ### `result_unwrap_or(res: ResultI64, fallback: int) -> int`
 

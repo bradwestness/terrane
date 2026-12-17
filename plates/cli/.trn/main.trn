@@ -402,7 +402,7 @@
     (body
       (ret (call cli/spec/ir_meta::parse_function_meta src))))
 
-  ; Exported canonical `verifiedmark-report/0.1` JSON serializer.
+  ; Exported canonical `verifiedmark-report/0.2` JSON serializer.
   (fn format_verifiedmark_report_json
     (params (ref req_tlv bytes))
     (eff alloc)

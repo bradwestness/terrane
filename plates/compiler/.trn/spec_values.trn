@@ -408,11 +408,8 @@
     (body
       (if (ge s e) (then (ret false)))
       (let first (load_u8 data s))
-      (if (or (eq first CH_SLASH) (eq first CH_BSLASH)) (then (ret false)))
-      (if (ge (sub e s) 2)
-        (then
-          (if (and (call is_alpha first) (eq (load_u8 data (add s 1)) CH_COLON))
-            (then (ret false)))))
+      (let last (load_u8 data (sub e 1)))
+      (if (or (le first 32) (or (le last 32) (or (eq first CH_SLASH) (eq first CH_BSLASH)))) (then (ret false)))
       (let_mut seg_s s)
       (let_mut i s)
       (while
@@ -420,7 +417,7 @@
         (decreases (sub e i))
         (lt i e)
         (let c (load_u8 data i))
-        (if (eq c 0) (then (ret false)))
+        (if (or (lt c 32) (eq c CH_COLON)) (then (ret false)))
         (if (or (eq c CH_SLASH) (eq c CH_BSLASH))
           (then
             (if (eq (sub i seg_s) 2)
@@ -803,7 +800,32 @@
                                     (if (or (lt h1 0) (lt h2 0)) (then (ret VERR_STR_HEX_BAD)))
                                     (do (call w_u8 out wr (bor (shl h1 4) h2)))
                                     (set i (add i 4)))
-                                  (else (ret VERR_STR_ESC))))))))))))))
+                                  (else
+                                    (if (eq esc 117)
+                                      (then
+                                        (if (gt (add i 6) inner_end) (then (ret VERR_STR_HEX_INC)))
+                                        (let u1 (call hex_digit (load_u8 src (add i 2))))
+                                        (let u2 (call hex_digit (load_u8 src (add i 3))))
+                                        (let u3 (call hex_digit (load_u8 src (add i 4))))
+                                        (let u4 (call hex_digit (load_u8 src (add i 5))))
+                                        (if (or (lt u1 0) (or (lt u2 0) (or (lt u3 0) (lt u4 0))))
+                                          (then (ret VERR_STR_HEX_BAD)))
+                                        (let cp (bor (shl u1 12) (bor (shl u2 8) (bor (shl u3 4) u4))))
+                                        (if (and (ge cp 55296) (le cp 57343))
+                                          (then (ret VERR_STR_HEX_BAD)))
+                                        (if (le cp 127)
+                                          (then (do (call w_u8 out wr cp)))
+                                          (else
+                                            (if (le cp 2047)
+                                              (then
+                                                (do (call w_u8 out wr (bor 192 (shr_u cp 6))))
+                                                (do (call w_u8 out wr (bor 128 (band cp 63)))))
+                                              (else
+                                                (do (call w_u8 out wr (bor 224 (shr_u cp 12))))
+                                                (do (call w_u8 out wr (bor 128 (band (shr_u cp 6) 63))))
+                                                (do (call w_u8 out wr (bor 128 (band cp 63))))))))
+                                        (set i (add i 6)))
+                                      (else (ret VERR_STR_ESC))))))))))))))))
           (else
             (if (eq c quote_ch) (then (ret VERR_STR_UNTERM)))
             (do (call w_u8 out wr c))
@@ -1944,21 +1966,6 @@
                                                   (then (set rp (call trim_left bullet (add rp 1) n))))
                                                 (store sp 0 i)
                                                 (store sp 1 rp)
-                                                (ret true)))))))
-                                    ; Match whitespace + `returns` + ws/colon
-                                    (if (or (eq c CH_SPACE) (eq c CH_TAB))
-                                      (then
-                                        (let tw2 (call trim_left bullet i n))
-                                        (if (and (le (add tw2 8) n) (call slice_eq_ci bullet tw2 (add tw2 7) "returns"))
-                                          (then
-                                            (let ch7b (load_u8 bullet (add tw2 7)))
-                                            (if (or (eq ch7b CH_SPACE) (or (eq ch7b CH_TAB) (eq ch7b CH_COLON)))
-                                              (then
-                                                (let_mut rp2 (call trim_left bullet (add tw2 7) n))
-                                                (if (and (lt rp2 n) (eq (load_u8 bullet rp2) CH_COLON))
-                                                  (then (set rp2 (call trim_left bullet (add rp2 1) n))))
-                                                (store sp 0 i)
-                                                (store sp 1 rp2)
                                                 (ret true)))))))))))))))))
                 (set i (add i 1)))))))
       (ret false)))

@@ -946,10 +946,8 @@
                           (then
                             (let_mut nxt -1)
                             (if (lt (add i 1) b) (then (set nxt (load_u8 s (add i 1)))))
-                            ; Boolean combinators: `&&`, `||`, `=>`, or word-bounded `and`/`or`/`implies`
-                            (if (or (and (eq c 38) (eq nxt 38))
-                                    (or (and (eq c 124) (eq nxt 124))
-                                        (and (eq c CH_EQ) (eq nxt CH_GT))))
+                            ; Boolean combinators: word-bounded `and`/`or`/`implies`
+                            (if false
                               (then
                                 (set has_comb true)
                                 (set i (add i 2)))

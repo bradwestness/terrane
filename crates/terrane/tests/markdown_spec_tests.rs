@@ -1109,10 +1109,10 @@ fn self_hosted_inline_expr_lowering_handles_edge_cases_and_long_chains() {
         .expect("70-op + chain must lower");
     assert!(lowered_add.starts_with("(add "));
 
-    let long_conj = vec!["c"; 71].join(" && ");
+    let long_conj = vec!["c"; 71].join(" and ");
     let lowered_conj = terrane::wasm::lower_inline_expr_self_hosted(&long_conj)
         .expect("wasm run")
-        .expect("70-op && chain must lower");
+        .expect("70-op and chain must lower");
     assert!(lowered_conj.starts_with("(and "));
 
     // Invalid inputs must fail cleanly.
@@ -1120,8 +1120,8 @@ fn self_hosted_inline_expr_lowering_handles_edge_cases_and_long_chains() {
         "",
         "   // comment only",
         "9223372036854775808",
-        "is(x, 123)",
-        "is(x, true)",
+        "x is 123",
+        "x is true",
         "a.123",
         "(a + b",
         "if x { 1 } else { 2",
@@ -1461,7 +1461,7 @@ Returns true when `n >= 0`.
 #### Fuzz (10 runs, `n`: int(0..=50))
 - `is_non_neg(n)`
 
-### `echo_len(s: text, xs: list) -> int`
+### `echo_len(s: string, xs: buf) -> int`
 
 Returns combined length of `s` and `xs`.
 

@@ -20,7 +20,7 @@ Parses VerifiedMark / Terrane (`.trn.v.md`) specifications, spec-only interfaces
 - `ERR_BAD_DEP = 14`
 
 ## Limits
-- Wasm size: <= 28 KB
+- Wasm size: <= 36 KB
 - Memory: <= 256 KB
 
 ## Behavior
@@ -53,10 +53,10 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Permissions\n- Only: alloc, smt, wasm\n" | STATUS_OK |
 | "# a\n## Limits\n- Frobs: <= 5\n" | ERR_BAD_LIMIT |
 | "# a\n## Limits\n- Overflow: checked\n" | STATUS_OK |
-| "# a\n## Limits\n- Overflow: bv64\n" | STATUS_OK |
-| "# a\n## Limits\n- Overflow: int\n" | STATUS_OK |
+| "# a\n## Limits\n- Overflow: bv\n" | STATUS_OK |
+| "# a\n## Limits\n- Overflow: unbounded\n" | STATUS_OK |
 | "# a\n## Limits\n- Overflow: bogus\n" | ERR_BAD_LIMIT |
-| "# a\n## Limits\n- Overflow: checked\n- Overflow: bv64\n" | ERR_BAD_LIMIT |
+| "# a\n## Limits\n- Overflow: checked\n- Overflow: bv\n" | ERR_BAD_LIMIT |
 | "# a\n### Examples\n" | ERR_BAD_SUBSECTION |
 | "# a\n## Topology\n```mermaid\nflowchart LR\n  a -->|pure| b\n```\n" | STATUS_OK |
 | "# a\n## Sequence: demo\n```mermaid\nsequenceDiagram\n  C->>S: f()\n  S-->>C: 0\n```\n" | STATUS_OK |
@@ -91,9 +91,9 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Entrypoint\n- `app/main::1bad`\n" | ERR_BAD_DEP |
 | "# a\n## Entrypoint\n- `main`\n## Entrypoint\n- `main`\n" | ERR_DUP_SECTION |
 | "# a\n## Permissions\n- Only: pure\n" | STATUS_OK |
-| "# a\n## Permissions\n- Only: console, time\n" | STATUS_OK |
+| "# a\n## Permissions\n- Only: alloc, io, clock\n" | STATUS_OK |
 | "# a\n## Limits\n- Profile: embedded\n" | STATUS_OK |
-| "# a\n## Limits\n- Profile: standard\n- Overflow: bv64\n" | STATUS_OK |
+| "# a\n## Limits\n- Profile: standard\n- Overflow: bv\n" | STATUS_OK |
 | "# a\n## Limits\n- Profile: heavy\n" | STATUS_OK |
 | "# a\n## Limits\n- Profile: bogus\n" | ERR_BAD_LIMIT |
 | "# a\n## Limits\n- Max fn params: <= 8\n- Max fn branches: <= 30\n- Max loop depth: <= 3\n- Max fn lines: <= 150\n- Max file lines: <= 600\n" | STATUS_OK |
@@ -150,13 +150,13 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 
 ### `lint_spec_md(src: bytes, core_only: bool) -> buf`
 
-Portable VerifiedMark linter entry point returning the 16-word diagnostic header (`out[0]` = status `0..=16`, `out[1]` = 1-based error line, `out[2..4]` = name span, `out[9]` = export count, `out[12]` = scenario count, `out[14]` = contract count). When `core_only` is `true`, rejects WebAssembly-profile-only sections (`## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`), Wasm-only limits (`Profile`, `Wasm size`, `Memory`, `Fuel`, `Overflow: bv64`), and self-hosting capabilities (`smt`, `wasm`).
+Portable VerifiedMark linter entry point returning the 16-word diagnostic header (`out[0]` = status `0..=16`, `out[1]` = 1-based error line, `out[2..4]` = name span, `out[9]` = export count, `out[12]` = scenario count, `out[14]` = contract count). When `core_only` is `true`, rejects WebAssembly-profile-only sections (`## Dependencies`, `## Includes`, `## Entrypoint`, `## Routes`), Wasm-only limits (`Profile`, `Wasm size`, `Memory`, `Fuel`), and self-hosting capabilities (`smt`, `wasm`).
 
 - Returns `len(result) >= HEADER_LEN`
 
 ### `lint_spec_status(src: bytes, core_only: bool) -> int`
 
-Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid specs or an error code (`1..=16`), enforcing strict VerifiedMark Core v0.1 when `core_only == true` and the full WebAssembly Profile (`verifiedmark-wasm/0.1`) when `core_only == false`.
+Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid specs or an error code (`1..=16`), enforcing strict VerifiedMark Core v0.2 when `core_only == true` and the full WebAssembly Profile (`verifiedmark-wasm/0.2`) when `core_only == false`.
 
 - Returns `result >= 0`
 
@@ -168,7 +168,7 @@ Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid 
 | "# Shop/Api\n## Routes\n- `GET /health` -> `h`\n" | true | ERR_BAD_SUBSECTION |
 | "# Shop/Api\n## Limits\n- Wasm size: <= 16 KB\n" | true | ERR_BAD_LIMIT |
 | "# Shop/Api\n## Limits\n- Max file lines: <= 600\n" | true | ERR_BAD_LIMIT |
-| "# Shop/Api\n## Limits\n- Overflow: bv64\n" | true | ERR_BAD_LIMIT |
+| "# Shop/Api\n## Limits\n- Overflow: bv\n" | true | STATUS_OK |
 | "# Shop/Api\n## Permissions\n- Only: `alloc, smt`\n" | true | ERR_BAD_PERMISSION |
 | "# Invalid/Traversal\n## Behavior\n### `f(s: bytes) -> bytes`\n#### Case: bad\n- `s`: `@file(\"../secret.txt\")`\n" | true | ERR_BAD_CONTRACT |
 

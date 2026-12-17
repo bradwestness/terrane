@@ -1,7 +1,7 @@
 //! Portable `VerifiedMark` linter bridge backed by zero-import `compiler/bootstrap/spec_parser.wasm`.
 //!
-//! Invokes `spec_parser.wasm::lint_spec_md(src, core_only)` to validate any `VerifiedMark` Core v0.1
-//! (`core_only = true`) or WebAssembly Profile (`verifiedmark-wasm/0.1`, `core_only = false`)
+//! Invokes `spec_parser.wasm::lint_spec_md(src, core_only)` to validate any `VerifiedMark` Core v0.2
+//! (`core_only = true`) or WebAssembly Profile (`verifiedmark-wasm/0.2`, `core_only = false`)
 //! Markdown specification without running Stage-0 Markdown parsing or Z3.
 
 use crate::wasm::seed_override::{PASS_SPEC_PARSER, active_seed};

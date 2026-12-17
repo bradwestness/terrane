@@ -9,7 +9,7 @@ a packed growable key arena, tombstone deletion, and automatic power-of-two reha
 
 ## Limits
 - Fuel: <= 300,000
-- Overflow: bv64
+- Overflow: bv
 
 ## Invariants
 - `StrMapI64`: `cap > 0 and len(offs) >= cap and len(lens) >= cap and len(hashes) >= cap and len(vals) >= cap and len(states) >= cap and 0 <= arena_len <= len(arena)`

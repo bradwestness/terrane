@@ -25,8 +25,8 @@ Parses NUL-delimited CLI arguments (`arg1\0arg2\0...`, without `argv[0]`) into a
 | "-V" | "0.1.0" | b"\x01terrane 0.1.0\n" |
 | "mcp" | "0.1.0" | b"\x00\x0f" |
 | b"check\x00foo.trn\x00--json" | "0.1.0" | b"\x00\x01\x01\x07\x00\x00\x00foo.trn\x02\x00\x00\x00\x00" |
-| b"prove\x00a.trn\x00--overflow\x00--smt-mode\x00bv64" | "0.1.0" | b"\x02error: '--overflow' cannot be combined with '--smt-mode'\n" |
-| b"prove\x00a.trn\x00--smt-mode\x00bogus" | "0.1.0" | b"\x02error: invalid --smt-mode 'bogus' (expected int, checked, or bv64)\n" |
+| b"prove\x00a.trn\x00--overflow\x00--smt-mode\x00bv" | "0.1.0" | b"\x02error: '--overflow' cannot be combined with '--smt-mode'\n" |
+| b"prove\x00a.trn\x00--smt-mode\x00bogus" | "0.1.0" | b"\x02error: invalid --smt-mode 'bogus' (expected unbounded, checked, or bv)\n" |
 | "bogus" | "0.1.0" | b"\x02error: unknown command 'bogus' (run 'terrane --help')\n" |
 | "check" | "0.1.0" | b"\x02error: missing required argument <file> for 'check'\n" |
 | b"doc\x00plates" | "0.1.0" | b"\x02error: missing required option --out <path> for 'doc'\n" |

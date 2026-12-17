@@ -17,8 +17,8 @@ charges.
 Approves charges when `1 <= len(order_id) <= 64` and `1 <= cents <= 1_000_000`; declines otherwise.
 
 - Given `len(order_id) <= 64`
-- Returns `(len(order_id) == 0 or cents <= 0) => (result == false)`
-- Returns `(cents > 1000000) => (result == false)`
+- Returns `(len(order_id) == 0 or cents <= 0) implies (result == false)`
+- Returns `(cents > 1000000) implies (result == false)`
 
 | order_id | cents | returns |
 | --- | --- | --- |
