@@ -1395,6 +1395,8 @@ fn structured_property_falsification_witness_and_invalid_generators() {
                         && w.contains_key("k")
                         && w.contains_key("lhs")
                         && w.contains_key("rhs")
+                        && w.get("seed")
+                            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
                 })
         }),
         "expected property falsification with full witness, got: {bad_rep:#?}"

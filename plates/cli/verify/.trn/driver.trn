@@ -60,7 +60,7 @@
     (eff alloc)
     (ret bytes)
     (body
-      (if (or (lt off 0) (le length 0) (gt off (len src)) (gt length (sub (len src) off)) (gt length 16777216))
+      (if (or (lt off 0) (le length 0) (gt off (len src)) (gt length (sub (len src) off)) (gt length 67108864))
         (then (ret (alloc_bytes 0))))
       (let out (alloc_bytes length))
       (copy_bytes out 0 src off length)
@@ -222,7 +222,7 @@
         (then (do (call add_metric metrics fuel_slot child_fuel))))
       (do (call add_metric metrics M_ARENA child_arena))
       (let plen (call std/core/cursor::read_u32_le resp 21))
-      (if (or (lt plen 0) (gt plen (sub rlen 25)) (gt plen 33554432))
+      (if (or (lt plen 0) (gt plen (sub rlen 25)) (gt plen 67108864))
         (then (ret (call err_wrap "wasm.exec truncated payload"))))
       (let out (alloc_bytes (add 1 plen)))
       (store_u8 out 0 0)

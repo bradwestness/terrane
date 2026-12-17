@@ -25,6 +25,9 @@
       "message": "1 surviving mutant below failure threshold."
     }
   ],
+  "digests": {
+    "Orders/Pricing.cs.v.md": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  },
   "reports": [
     {
       "schema_version": "verifiedmark-report/0.2",

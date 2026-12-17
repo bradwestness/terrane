@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Stage-0 Rust Burn-Down — Batch C Wave 2 (Self-Hosted Typed, Sequence, Range-Property, Stateful & `Expect Failure` Runners, -519 Rust LOC):**
+  - Extended `plates/cli/verify/scenarios.trn.v.md` (`2,035/2,035` Z3 proofs, `110,037 B` Wasm, strict `8/30/3/150/600` complexity ceilings) with private fragments `50_typed_and_prop.trn` and `60_stateful.trn` (plus shared TLV/tail/KV helpers in `00_common.trn`), exporting `run_typed_steps` (`AssertEq`, `TypedCall`, `Sequence`), `run_range_property` (via `compiler/spec_values::{sample_range,eval_oracle_sexpr}`), `run_stateful_scenario` (persistent `SimDb`/`SimFs`/`SimHttp`/clock carry-forward, reusing `cli/http/wire::http_decode_envelope` and `compiler/orchestrator::compare_prop_vals`), and `eval_expect_failure` through `plates/cli/main`.
+  - Added backwards-compatible `VHOST_FLAG_CLOCK_START` (`4`) in `crates/terrane/src/wasm/wasm_exec_typed.rs` to preserve default `clock_step = 10` across multi-step stateful scenarios when no `Given clock` is specified.
+  - Raised `copy_slice`/`exec_pass` payload headroom in `plates/cli/verify/.trn/driver.trn` (`64 MB`) and `plates/cli/bootstrap/.trn/driver.trn` (`48 MB`, preserving Z3's `64 MiB` `alloc_size_bound`) so `cli/main`'s post-overlay AST (`17.28 MB`) and token stream (`31.29 MB`) don't truncate silently, and raised `out_cap` in `plates/compiler/.trn/smt_vcgen.trn` from `24 MB` to `48 MB` so `cli/verify/bindings` (`1,719/1,719` proofs) verifies cleanly.
+  - Synced `tests/conformance/verifiedmark/` to the frozen `verifiedmark` `v0.2.0` tag (`3dcc215`, adding `invalid/23_removed_capability_alias.v.md`, `reports/invalid_digest_format.json`, and the `digests` field in `reports/valid_v02_completeness_spans_federated.json`), validated optional `digests` in `crates/terrane/tests/verifiedmark_conformance.rs`, and emitted unsigned-decimal `seed` witnesses on `run_range_property`, `run_algebraic_property`, and `run_simulate_scenario` failures via `sb_push_seed_wit` (`ORACLE.md` §1.6; confirmed `spec_parser::contains_bare_result` already permits `.result` member access per `SPEC.md` §6.2).
+  - Deleted `crates/terrane/src/spec/scenario_exec.rs` (`344` lines), retired `typed_vals_match` from `markdown_values.rs`, replaced `scenarios.rs` with a thin TLV bridge sharing `resolve_args_tlv`/`encode_vhost_state` with `scenario_bridge.rs`, and delegated `evaluate_expected_failure` in `test_runner.rs` to `cli.wasm::eval_expect_failure` for net **-519 Stage-0 Rust LOC** (`106` -> `105` files; ratcheting `scripts/rust-loc-budget.txt` from `24,328` to `23,809`; `cli.wasm = 700,637 B`).
+
 ## [0.2.0] - 2026-12-17
 
 ### Changed

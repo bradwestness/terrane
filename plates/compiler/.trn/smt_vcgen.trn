@@ -5108,7 +5108,7 @@
       (let pool (alloc_bytes pool_cap))
       (let scaled (mul node_count 1024))
       (let_mut out_cap (select (gt scaled 65536) scaled 65536))
-      (if (gt out_cap 25165824) (then (set out_cap 25165824)))
+      (if (gt out_cap 50331648) (then (set out_cap 50331648)))
       (let out_buf (alloc_bytes out_cap))
 
       ; Verify every local function in the module (skip already-verified linked dependency `ns::fn` bodies;

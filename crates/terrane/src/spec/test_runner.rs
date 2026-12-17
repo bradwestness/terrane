@@ -166,49 +166,7 @@ fn evaluate_expected_failure(
     exp: &ExpectFailure,
     report: &VerifyReport,
 ) -> TestSpecReport {
-    let contains_note = exp
-        .contains
-        .as_deref()
-        .map_or_else(String::new, |c| format!(" containing '{c}'"));
-    let matched = !report.passed
-        && report.failures.iter().any(|f| {
-            let ns = match f.stage.as_str() {
-                "exports" | "routes" => "export",
-                "interface" => "check",
-                "policy" => "parse",
-                s => s,
-            };
-            (f.stage.eq_ignore_ascii_case(&exp.stage) || ns.eq_ignore_ascii_case(&exp.stage))
-                && exp
-                    .contains
-                    .as_deref()
-                    .is_none_or(|sub| f.message.contains(sub))
-        });
-    let failures = if matched {
-        Vec::new()
-    } else if report.passed {
-        vec![VerifyFailure::new(
-            "test",
-            format!(
-                "expected failure at stage '{}'{contains_note}, but verification passed",
-                exp.stage
-            ),
-        )]
-    } else {
-        let actual = report
-            .failures
-            .iter()
-            .map(|f| format!("[{}] {}", f.stage, f.message))
-            .collect::<Vec<_>>()
-            .join("; ");
-        vec![VerifyFailure::new(
-            "test",
-            format!(
-                "expected failure at stage '{}'{contains_note}, got: {actual}",
-                exp.stage
-            ),
-        )]
-    };
+    let (matched, failures) = crate::spec::scenarios::eval_expect_failure(exp, report);
     TestSpecReport {
         spec_path: spec_path.display().to_string(),
         spec: spec_name.to_owned(),

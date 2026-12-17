@@ -408,3 +408,31 @@ Runs a multi-seed deterministic chaos simulation via `cli/verify/scenarios` and 
 
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 1`
+
+### `run_typed_steps(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Runs `AssertEq`, `TypedCall`, or `Sequence` scenario steps via `cli/verify/scenarios` and `wasm.exec` v2.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
+### `run_range_property(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Runs a range-sampled oracle property via `cli/verify/scenarios` and `wasm.exec` v2.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
+
+### `run_stateful_scenario(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Runs a stateful virtual-host scenario via `cli/verify/scenarios` and `wasm.exec` v2.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
+### `eval_expect_failure(req_tlv: bytes) -> bytes`
+
+Evaluates a `## Expect Failure` contract via `cli/verify/scenarios`.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
