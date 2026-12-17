@@ -81,6 +81,24 @@ Returns `true` if `a[a_start..a_start+a_len]` and `b[b_start..b_start+b_len]` ar
 #### Fuzz (25 runs, `s`: bytes(0..=32))
 - `slices_eq(s, 0, len(s), s, 0, len(s))`
 
+### `cmp_slices(a: bytes, a_start: int, a_len: int, b: bytes, b_start: int, b_len: int) -> int`
+
+Lexicographically compares unsigned byte slices `a[a_start..a_start+a_len]` and `b[b_start..b_start+b_len]`, returning `-1`, `0`, or `1` (or `0` if either range is out of bounds).
+
+- Returns `-1 <= result <= 1`
+
+| a | a_start | a_len | b | b_start | b_len | returns |
+| --- | --- | --- | --- | --- | --- | --- |
+| "abc" | 0 | 3 | "abd" | 0 | 3 | -1 |
+| "abd" | 0 | 3 | "abc" | 0 | 3 | 1 |
+| "abc" | 0 | 2 | "abc" | 0 | 3 | -1 |
+| "abc" | 0 | 3 | "abc" | 0 | 2 | 1 |
+| "hello world" | 6 | 5 | "world!" | 0 | 5 | 0 |
+| "" | 0 | 0 | "" | 0 | 0 | 0 |
+
+#### Fuzz (25 runs, `s`: bytes(0..=32))
+- `cmp_slices(s, 0, len(s), s, 0, len(s)) == 0`
+
 ### `trim_start(src: bytes, start: int, end: int) -> int`
 
 Advances `start` past ASCII whitespace (`' '`, `'\t'`, `'\r'`, `'\n'`) within `src[start..end)`.

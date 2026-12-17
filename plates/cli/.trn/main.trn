@@ -634,4 +634,21 @@
       (let plan (call cli/plate/resolver::resolve_plate target))
       (if (gt (len plan) 4194304)
         (then (ret "\x01resolve_plate plan exceeds 4 MB")))
-      (ret (call cli/doc/openapi::export_openapi_from_plan plan)))))
+      (ret (call cli/doc/openapi::export_openapi_from_plan plan))))
+
+  (fn format_source_snippet
+    (params (ref source bytes) (val line i64) (val col i64))
+    (eff alloc)
+    (req (and (le (len source) 16777216) (ge line 0) (le line 10000000) (ge col 0) (le col 10000000)))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/diag_fmt::format_source_snippet source line col))))
+
+  (fn format_check_report
+    (params (ref source bytes) (ref words buf))
+    (eff alloc)
+    (req (and (le (len source) 16777216) (le (len words) 1024)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/diag_fmt::format_check_report source words)))))

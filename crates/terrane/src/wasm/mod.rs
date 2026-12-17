@@ -26,7 +26,6 @@ pub mod seed_override;
 mod seeds;
 pub mod self_host;
 pub mod self_host_check;
-mod self_host_check_fmt;
 pub mod self_host_driver;
 pub mod self_host_emit;
 pub mod self_host_link;

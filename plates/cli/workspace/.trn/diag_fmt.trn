@@ -1,0 +1,383 @@
+; Self-hosted diagnostic decoder, message formatter, effect-mask decoder, and UTF-8
+; source-line caret snippet renderer for `compiler/ir_checker.wasm`.
+(module cli/workspace/diag_fmt
+  (use std/alloc/str_buf as sb)
+
+  (fn mk_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_u8 out 1))
+      (do (call sb::str_buf_push_bytes out msg))
+      (let fin (call sb::str_buf_finish out))
+      (if (lt (len fin) 1) (then (ret "\x01diag_fmt: error overflow")))
+      (ret fin)))
+
+  (fn eff_name
+    (params (val idx i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch idx
+        (case 0 (ret "io"))
+        (case 1 (ret "clock"))
+        (case 2 (ret "rng"))
+        (case 3 (ret "alloc"))
+        (case 4 (ret "async"))
+        (case 5 (ret "fs"))
+        (case 6 (ret "http"))
+        (case 7 (ret "db"))
+        (case 8 (ret "net"))
+        (case 9 (ret "smt"))
+        (case 10 (ret "wasm"))
+        (default (ret "")))))
+
+  (fn push_effect_names
+    (params (mut out sb::StrBuf) (val mask i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let_mut any false)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i 11)))
+        (decreases (sub 11 i))
+        (lt i 11)
+        (if (ne (band mask (shl 1 i)) 0)
+          (then
+            (if any (then (do (call sb::str_buf_push_bytes out ", "))))
+            (do (call sb::str_buf_push_bytes out (call eff_name i)))
+            (set any true)))
+        (set i (add i 1)))
+      (if (not any) (then (do (call sb::str_buf_push_bytes out "unknown"))))
+      (ret unit)))
+
+  (fn push_packed_span_or
+    (params (mut out sb::StrBuf) (ref source bytes) (val packed i64)
+            (ref pfx bytes) (ref sfx bytes) (ref fallback bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (gt packed 0)
+        (then
+          (let start (shr_u packed 32))
+          (let slen (band packed 4294967295))
+          (if (and (gt slen 0) (ge start 0) (le start (len source)) (le slen (sub (len source) start)))
+            (then
+              (do (call sb::str_buf_push_bytes out pfx))
+              (do (call sb::str_buf_push_slice out source start slen))
+              (do (call sb::str_buf_push_bytes out sfx))
+              (ret unit)))))
+      (do (call sb::str_buf_push_bytes out fallback))
+      (ret unit)))
+
+  (fn static_msg_low
+    (params (val code i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch code
+        (case 1 (ret "expected single top-level `(module <ns> ...)`"))
+        (case 2 (ret "invalid module namespace"))
+        (case 3 (ret "invalid or duplicate `(fn <name> ...)` item"))
+        (case 4 (ret "invalid ownership mode, duplicate parameter, or unknown parameter type"))
+        (case 5 (ret "unknown capability in `(eff ...)`"))
+        (case 6 (ret "missing or invalid return type in `(ret ...)`"))
+        (case 7 (ret "function is missing required `(body ...)`"))
+        (case 9 (ret "`(break)` or `(continue)` used outside a loop"))
+        (case 11 (ret "undefined variable or constant"))
+        (case 12 (ret "type mismatch"))
+        (case 13 (ret "invalid operand type for operator"))
+        (case 14 (ret "call to undefined function"))
+        (case 15 (ret "wrong number of arguments, fields, or bindings"))
+        (case 16 (ret "unknown named struct or enum type"))
+        (case 17 (ret "unknown struct field"))
+        (case 18 (ret "unknown enum variant"))
+        (case 19 (ret "function body does not return on all control-flow paths"))
+        (default (ret "")))))
+
+  (fn static_msg_high
+    (params (val code i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch code
+        (case 21 (ret "duplicate variant arm in `(match ...)`"))
+        (case 22 (ret "unreachable match arm after wildcard `_`"))
+        (case 23 (ret "redundant wildcard `_` arm: all enum variants are already covered"))
+        (case 24 (ret "duplicate or colliding module `(const ...)`"))
+        (case 25 (ret "use of linear value after move"))
+        (case 26 (ret "cannot pass `ref` borrow or `const bytes` as `mut`/`mv`"))
+        (case 27 (ret "cannot assign with `(set ...)` to immutable binding or `const`"))
+        (case 30 (ret "duplicate binding, type, field, or variant declaration"))
+        (case 31 (ret "cannot escape `(arena_scope ...)` via return, outer loop jump, or mutating outer resources/structs"))
+        (default (ret "")))))
+
+  (fn cap_table_name
+    (params (val detail i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch detail
+        (case 1 (ret "functions (max 2048)"))
+        (case 2 (ret "parameters (max 16384)"))
+        (case 3 (ret "constants (max 1024)"))
+        (case 4 (ret "structs (max 32)"))
+        (case 5 (ret "enums (max 32)"))
+        (case 6 (ret "locals (max 1024)"))
+        (default (ret "symbol table")))))
+
+  (fn format_complexity_msg
+    (params (mut out sb::StrBuf) (val code i64) (val detail i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let actual (shr_u detail 32))
+      (let lim (band detail 4294967295))
+      (let_mut what "complexity")
+      (let_mut hint "decompose into smaller units")
+      (switch code
+        (case 33
+          (set what "function parameters")
+          (set hint "group state into a `mut` context struct"))
+        (case 34
+          (set what "function decision branches")
+          (set hint "split into helpers or flat `(switch ...)`"))
+        (case 35
+          (set what "function loop nesting depth")
+          (set hint "extract inner loops into helper functions"))
+        (case 36
+          (set what "function lines")
+          (set hint "decompose into smaller helper functions"))
+        (case 37
+          (set what "source file lines")
+          (set hint "split into private `.trn/<module>/*.trn` files")))
+      (do (call sb::str_buf_push_bytes out what))
+      (do (call sb::str_buf_push_bytes out " ("))
+      (do (call sb::str_buf_push_u64 out actual))
+      (do (call sb::str_buf_push_bytes out ") exceeds limit "))
+      (do (call sb::str_buf_push_u64 out lim))
+      (do (call sb::str_buf_push_bytes out " ("))
+      (do (call sb::str_buf_push_bytes out hint))
+      (do (call sb::str_buf_push_u8 out 41))
+      (ret unit)))
+
+  (fn format_diag_message
+    (params (val code i64) (val detail i64) (ref source bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let low (call static_msg_low code))
+      (if (gt (len low) 0) (then (ret low)))
+      (let high (call static_msg_high code))
+      (if (gt (len high) 0) (then (ret high)))
+      (let out (call sb::str_buf_new 128))
+      (switch code
+        (case 8
+          (do (call sb::str_buf_push_bytes out "operation requires undeclared capability '"))
+          (do (call push_effect_names out detail))
+          (do (call sb::str_buf_push_u8 out 39)))
+        (case 29
+          (do (call sb::str_buf_push_bytes out "effectful operation ('"))
+          (do (call push_effect_names out detail))
+          (do (call sb::str_buf_push_bytes out "') is forbidden inside pure contract")))
+        (case 10
+          (do (call push_packed_span_or out source detail "unresolved typed hole '" "' in body" "unresolved typed hole `?name` in body")))
+        (case 20
+          (do (call push_packed_span_or out source detail "non-exhaustive match: missing variant '" "'" "non-exhaustive match: missing enum variant")))
+        (case 28
+          (if (eq detail 1)
+            (then (do (call sb::str_buf_push_bytes out "cannot pass `mut`/`mv` argument inside short-circuiting `(and ...)` / `(or ...)` / `(implies ...)` operand")))
+            (else (do (call sb::str_buf_push_bytes out "exclusive aliasing or concurrent `join`/`race` conflict")))))
+        (case 32
+          (do (call sb::str_buf_push_bytes out "compiler capacity exceeded for "))
+          (do (call sb::str_buf_push_bytes out (call cap_table_name detail))))
+        (default
+          (do (call format_complexity_msg out code detail))))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn is_ascii_ws
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body (ret (or (eq c 32) (eq c 9) (eq c 13) (eq c 11) (eq c 12)))))
+
+  (fn find_line_span
+    (params (ref source bytes) (val target_line i64) (mut out_span buf))
+    (eff)
+    (req (and (le (len source) 16777216) (ge target_line 1) (le target_line 10000000) (ge (len out_span) 2)))
+    (ret bool)
+    (body
+      (let n (len source))
+      (let_mut cur_line 1)
+      (let_mut ls 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge ls 0) (le ls i) (ge cur_line 1) (le cur_line target_line)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (eq (load_u8 source i) 10)
+          (then
+            (if (eq cur_line target_line)
+              (then
+                (let le (select (and (gt i ls) (eq (load_u8 source (sub i 1)) 13)) (sub i 1) i))
+                (store out_span 0 ls)
+                (store out_span 1 le)
+                (ret true)))
+            (set cur_line (add cur_line 1))
+            (set ls (add i 1))))
+        (set i (add i 1)))
+      (if (and (eq cur_line target_line) (lt ls n))
+        (then
+          (let le (select (and (gt n ls) (eq (load_u8 source (sub n 1)) 13)) (sub n 1) n))
+          (store out_span 0 ls)
+          (store out_span 1 le)
+          (ret true)))
+      (ret false)))
+
+  (fn format_source_snippet
+    (params (ref source bytes) (val line i64) (val col i64))
+    (eff alloc)
+    (req (and (le (len source) 16777216) (ge line 0) (le line 10000000) (ge col 0) (le col 10000000)))
+    (ret bytes)
+    (body
+      (if (le line 0) (then (ret "")))
+      (let span_buf (alloc 2))
+      (if (not (call find_line_span source line span_buf)) (then (ret "")))
+      (let ls (load span_buf 0))
+      (let le (load span_buf 1))
+      (if (or (lt ls 0) (lt le ls) (gt le (len source))) (then (ret "")))
+
+      ; Trim leading ASCII whitespace and count indent chars
+      (let_mut ts ls)
+      (while
+        (inv (and (ge ts ls) (le ts le)))
+        (decreases (sub le ts))
+        (and (lt ts le) (call is_ascii_ws (load_u8 source ts)))
+        (set ts (add ts 1)))
+      (if (ge ts le) (then (ret "")))
+      (let indent (sub ts ls))
+
+      ; Take up to 120 UTF-8 scalar values from `source[ts..le]`
+      (let_mut disp_end ts)
+      (let_mut disp_chars 0)
+      (while
+        (inv (and (ge disp_end ts) (le disp_end le) (ge disp_chars 0) (le disp_chars 120)))
+        (decreases (sub le disp_end))
+        (lt disp_end le)
+        (let b (load_u8 source disp_end))
+        (if (ne (band b 192) 128)
+          (then
+            (if (ge disp_chars 120) (then (break)))
+            (set disp_chars (add disp_chars 1))))
+        (set disp_end (add disp_end 1)))
+
+      (let c0 (select (gt col 0) (sub col 1) 0))
+      (let c1 (select (gt c0 indent) (sub c0 indent) 0))
+      (let caret (select (lt c1 disp_chars) c1 disp_chars))
+
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes out "  | "))
+      (do (call sb::str_buf_push_slice out source ts (sub disp_end ts)))
+      (do (call sb::str_buf_push_bytes out "\n  | "))
+      (let_mut sp 0)
+      (while
+        (inv (and (ge sp 0) (le sp caret)))
+        (decreases (sub caret sp))
+        (lt sp caret)
+        (do (call sb::str_buf_push_u8 out 32))
+        (set sp (add sp 1)))
+      (do (call sb::str_buf_push_u8 out 94))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn format_check_report
+    (params (ref source bytes) (ref words buf))
+    (eff alloc)
+    (req (and (le (len source) 16777216) (le (len words) 1024)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let wlen (len words))
+      (if (lt wlen 6)
+        (then (ret (call mk_err "ir_checker.wasm returned truncated report header"))))
+      (let status (load words 0))
+      (if (eq status 2)
+        (then (ret (call mk_err "ir_checker.wasm rejected malformed or failed parse AST"))))
+
+      (let fn_cnt (select (ge (load words 1) 0) (load words 1) 0))
+      (let diag_cnt (select (ge (load words 2) 0) (load words 2) 0))
+      (let hole_cnt (select (ge (load words 3) 0) (load words 3) 0))
+      (let eff_mask (load words 4))
+      (let contract_cnt (select (ge (load words 5) 0) (load words 5) 0))
+
+      (let out (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_u8 out 0))
+      (do (call sb::str_buf_push_u8 out (select (and (eq status 0) (eq diag_cnt 0)) 1 0)))
+      (do (call sb::str_buf_push_u32_le out fn_cnt))
+      (do (call sb::str_buf_push_u32_le out diag_cnt))
+      (do (call sb::str_buf_push_u32_le out hole_cnt))
+      (do (call sb::str_buf_push_u32_le out contract_cnt))
+
+      ; Count & emit effect names
+      (let_mut ecnt 0)
+      (let_mut ei 0)
+      (while
+        (inv (and (ge ei 0) (le ei 11) (ge ecnt 0) (le ecnt ei)))
+        (decreases (sub 11 ei))
+        (lt ei 11)
+        (if (ne (band eff_mask (shl 1 ei)) 0) (then (set ecnt (add ecnt 1))))
+        (set ei (add ei 1)))
+      (do (call sb::str_buf_push_u32_le out ecnt))
+      (set ei 0)
+      (while
+        (inv (and (ge ei 0) (le ei 11)))
+        (decreases (sub 11 ei))
+        (lt ei 11)
+        (if (ne (band eff_mask (shl 1 ei)) 0)
+          (then (do (call sb::str_buf_push_u32_bytes out (call eff_name ei)))))
+        (set ei (add ei 1)))
+
+      ; Count & emit diagnostics (up to 64 and available words)
+      (let max_by_words (div (sub wlen 6) 3))
+      (let cap64 (select (lt diag_cnt 64) diag_cnt 64))
+      (let raw_stored (select (lt cap64 max_by_words) cap64 max_by_words))
+      (let stored (select (gt raw_stored 0) raw_stored 0))
+      (do (call sb::str_buf_push_u32_le out stored))
+
+      (let_mut d 0)
+      (while
+        (inv (and (ge d 0) (le d stored)))
+        (decreases (sub stored d))
+        (lt d stored)
+        (let base (add 6 (mul d 3)))
+        (if (ge (add base 2) wlen) (then (break)))
+        (let raw_code (load words base))
+        (if (or (lt raw_code 1) (gt raw_code 37))
+          (then
+            (let eb (call sb::str_buf_new 64))
+            (do (call sb::str_buf_push_bytes eb "unknown diagnostic code "))
+            (do (call sb::str_buf_push_i64 eb raw_code))
+            (do (call sb::str_buf_push_bytes eb " from ir_checker.wasm"))
+            (ret (call mk_err (call sb::str_buf_finish eb)))))
+        (let meta (load words (add base 1)))
+        (let detail (load words (add base 2)))
+        (let line (band (shr_u meta 28) 268435455))
+        (let col (band meta 268435455))
+        (let msg (call format_diag_message raw_code detail source))
+        (let_mut snip "")
+        (if (and (ge line 0) (le line 10000000) (ge col 0) (le col 10000000))
+          (then (set snip (call format_source_snippet source line col))))
+        (do (call sb::str_buf_push_u8 out raw_code))
+        (do (call sb::str_buf_push_u32_le out line))
+        (do (call sb::str_buf_push_u32_le out col))
+        (do (call sb::str_buf_push_i64_le out detail))
+        (do (call sb::str_buf_push_u32_bytes out msg))
+        (do (call sb::str_buf_push_u32_bytes out snip))
+        (set d (add d 1)))
+
+      (let fin (call sb::str_buf_finish out))
+      (if (lt (len fin) 1) (then (ret (call mk_err "diag_fmt: report overflow"))))
+      (ret fin))))
