@@ -2653,6 +2653,10 @@
       (if (and (eq klen 5) (eq kh 207628554371996) (ge a1 0) (lt a1 node_count))
         (then (ret (call emit_match src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))))
 
+      ; (switch scrut (case K body...) ... [(default body...)])
+      (if (and (eq klen 6) (eq kh 177980790006853) (ge a1 0) (lt a1 node_count))
+        (then (ret (call emit_switch src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl a1 out pos))))
+
       ; (if cond (then ...) (elif cond2 ...)* [(else ...)])
       (if (and (eq klen 2) (eq kh 92357198) (ge a1 0) (lt a1 node_count))
         (then
@@ -3053,6 +3057,261 @@
         (store loc_tbl 2 (sub (load loc_tbl 2) 1))
         (set open_ifs (sub open_ifs 1)))
       (store loc_tbl 5 md)
+      (ret pos)))
+
+  ; Resolves a `(case K ...)` key atom (integer literal or module `i64`/`i32` const) to its `i64` value.
+  (fn resolve_switch_key
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (val node_count i64) (val kid i64))
+    (eff)
+    (req (and (ge (len mod_info) MOD_INFO_WORDS) (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4)))))
+    (ret i64)
+    (body
+      (if (or (lt kid 0) (ge kid node_count)) (then (ret 0)))
+      (let sp (load ast (add 5 (mul kid 4))))
+      (let start (shr_u sp 32))
+      (let length (band sp MASK_U32))
+      (if (call is_int_literal src start length)
+        (then (ret (call parse_int src start length))))
+      (let h (call hash_slice src start length))
+      (let cidx (call lookup_const_idx mod_info h length))
+      (if (and (ge cidx 0) (lt cidx MAX_CONSTS))
+        (then (ret (load mod_info (add (add CONSTS_BASE 3) (mul cidx 4))))))
+      (ret 0)))
+
+  ; Scans `(switch ...)` arms for a `(case K ...)` matching `target_k`; returns arm index `0..case_cnt-1` or `default_idx`.
+  (fn find_switch_arm_idx
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (val node_count i64) (val first_arm i64) (val target_k i64) (val default_idx i64))
+    (eff)
+    (req (and (ge (len mod_info) MOD_INFO_WORDS) (ge node_count 0) (ge (len ast) (add 4 (mul node_count 4))) (ge default_idx 0)))
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let_mut arm first_arm)
+      (let_mut idx 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count) (ge idx 0)))
+        (decreases (sub node_count g))
+        (and (ge arm 0) (lt arm node_count) (lt g node_count))
+        (let afc (load ast (add 6 (mul arm 4))))
+        (if (and (ge afc 0) (lt afc node_count))
+          (then
+            (let aspan (load ast (add 5 (mul afc 4))))
+            (let alen (band aspan MASK_U32))
+            (let ah (call hash_slice src (shr_u aspan 32) alen))
+            (if (and (eq alen 4) (eq ah 1584928315693))
+              (then
+                (let kid (load ast (add 7 (mul afc 4))))
+                (if (eq (call resolve_switch_key src ast mod_info node_count kid) target_k)
+                  (then (ret idx)))
+                (set idx (add idx 1))))))
+        (set arm (load ast (add 7 (mul arm 4))))
+        (set g (add g 1)))
+      (ret default_idx)))
+
+  ; Emits `(switch scrut (case K body...) ... [(default body...)])` via Wasm `br_table` on dense spans (`<= 256`) or flat `block/if` fallback.
+  (fn emit_switch
+    (params (ref src bytes) (ref ast buf) (ref mod_info buf) (ref str_tbl buf) (val node_count i64) (val fn_count i64) (ref fn_tbl buf) (mut loc_tbl buf) (val scrut_id i64) (mut out bytes) (val pos_in i64))
+    (eff)
+    (req (and
+      (ge (len mod_info) MOD_INFO_WORDS)
+      (ge node_count 0)
+      (ge (len str_tbl) node_count)
+      (ge (len ast) (add 4 (mul node_count 4)))
+      (ge fn_count 0)
+      (ge (len fn_tbl) (mul fn_count 5))
+      (ge (len loc_tbl) LOC_TBL_WORDS)
+      (ge pos_in 0)
+      (le pos_in (len out))))
+    (ens (and (ge result 0) (le result (len out))))
+    (ret i64)
+    (body
+      (if (or (lt scrut_id 0) (ge scrut_id node_count)) (then (ret pos_in)))
+      (let scrut_wt (call infer_expr_wtype src ast node_count mod_info fn_tbl fn_count loc_tbl scrut_id))
+      (let scrut_loc (call push_local loc_tbl 0 999 126))
+      (let_mut pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl scrut_id out pos_in))
+      (if (eq scrut_wt 127)
+        (then (set pos (call write_u8 out pos 172))))
+      (set pos (call write_u8 out pos 33))
+      (set pos (call write_uleb out pos scrut_loc))
+
+      ; Pass 1: count `(case ...)` arms, compute `[min_k, max_k]`, and locate optional `(default ...)`.
+      (let first_arm (load ast (add 7 (mul scrut_id 4))))
+      (let_mut case_cnt 0)
+      (let_mut min_k 0)
+      (let_mut max_k 0)
+      (let_mut def_body -1)
+      (let_mut arm first_arm)
+      (let_mut ag 0)
+      (while
+        (inv (and (ge ag 0) (le ag node_count) (ge case_cnt 0) (le case_cnt ag)))
+        (decreases (sub node_count ag))
+        (and (ge arm 0) (lt arm node_count) (lt ag node_count))
+        (let afc (load ast (add 6 (mul arm 4))))
+        (if (and (ge afc 0) (lt afc node_count))
+          (then
+            (let aspan (load ast (add 5 (mul afc 4))))
+            (let alen (band aspan MASK_U32))
+            (let ah (call hash_slice src (shr_u aspan 32) alen))
+            (let arg1 (load ast (add 7 (mul afc 4))))
+            (if (and (eq alen 4) (eq ah 1584928315693) (ge arg1 0) (lt arg1 node_count))
+              (then
+                (let kv (call resolve_switch_key src ast mod_info node_count arg1))
+                (if (eq case_cnt 0)
+                  (then
+                    (set min_k kv)
+                    (set max_k kv))
+                  (else
+                    (if (lt kv min_k) (then (set min_k kv)))
+                    (if (gt kv max_k) (then (set max_k kv)))))
+                (set case_cnt (add case_cnt 1))))
+            (if (and (eq alen 7) (eq ah 5224580927533872))
+              (then (set def_body arg1)))))
+        (set arm (load ast (add 7 (mul arm 4))))
+        (set ag (add ag 1)))
+
+      ; Dense `br_table` lowering when 2 <= case_cnt <= 256 and 0 <= max_k - min_k <= 256.
+      (let_mut use_br_table 0)
+      (let_mut span 0)
+      (if (and (ge case_cnt 2) (le case_cnt 256) (ge min_k -1000000000) (le max_k 1000000000) (le min_k max_k))
+        (then
+          (let d (sub max_k min_k))
+          (if (le d 256)
+            (then
+              (set span d)
+              (set use_br_table 1)))))
+
+      (if (eq use_br_table 1)
+        (then
+          ; Open `(case_cnt + 2)` nested void blocks: `$done`, `$default`, `$arm_{N-1}` .. `$arm_0`.
+          (let total_blks (add case_cnt 2))
+          (let_mut bi 0)
+          (while
+            (inv (and (ge pos 0) (le pos (len out)) (ge bi 0) (le bi total_blks)))
+            (decreases (sub total_blks bi))
+            (lt bi total_blks)
+            (set pos (call write_u8 out pos 2))
+            (set pos (call write_u8 out pos 64))
+            (set bi (add bi 1)))
+          (store loc_tbl 2 (add (load loc_tbl 2) total_blks))
+
+          ; Dispatch: `idx = scrut - min_k`; `if idx >u span { br $default }`; `br_table [L_0..L_span] $default`
+          (set pos (call write_u8 out pos 32))
+          (set pos (call write_uleb out pos scrut_loc))
+          (if (ne min_k 0)
+            (then
+              (set pos (call write_u8 out pos 66))
+              (set pos (call write_sleb out pos min_k))
+              (set pos (call write_u8 out pos 125))))
+          (set pos (call write_u8 out pos 34))
+          (set pos (call write_uleb out pos scrut_loc))
+          (set pos (call write_u8 out pos 66))
+          (set pos (call write_sleb out pos span))
+          (set pos (call write_u8 out pos 86))
+          (set pos (call write_u8 out pos 13))
+          (set pos (call write_uleb out pos case_cnt))
+          (set pos (call write_u8 out pos 32))
+          (set pos (call write_uleb out pos scrut_loc))
+          (set pos (call write_u8 out pos 167))
+          (set pos (call write_u8 out pos 14))
+          (let tbl_len (add span 1))
+          (set pos (call write_uleb out pos tbl_len))
+          (let_mut tj 0)
+          (while
+            (inv (and (ge pos 0) (le pos (len out)) (ge tj 0) (le tj tbl_len)))
+            (decreases (sub tbl_len tj))
+            (lt tj tbl_len)
+            (let lbl (call find_switch_arm_idx src ast mod_info node_count first_arm (add min_k tj) case_cnt))
+            (set pos (call write_uleb out pos lbl))
+            (set tj (add tj 1)))
+          (set pos (call write_uleb out pos case_cnt))
+
+          ; Emit each `(case ...)` arm body right after closing its target block, ending with `br $done`.
+          (set arm first_arm)
+          (let_mut cidx 0)
+          (set ag 0)
+          (while
+            (inv (and (ge pos 0) (le pos (len out)) (ge ag 0) (le ag node_count) (ge cidx 0) (le cidx case_cnt)))
+            (decreases (sub node_count ag))
+            (and (ge arm 0) (lt arm node_count) (lt ag node_count))
+            (let afc (load ast (add 6 (mul arm 4))))
+            (if (and (ge afc 0) (lt afc node_count))
+              (then
+                (let aspan (load ast (add 5 (mul afc 4))))
+                (let alen (band aspan MASK_U32))
+                (let ah (call hash_slice src (shr_u aspan 32) alen))
+                (let arg1 (load ast (add 7 (mul afc 4))))
+                (if (and (eq alen 4) (eq ah 1584928315693) (ge arg1 0) (lt arg1 node_count) (lt cidx case_cnt))
+                  (then
+                    (set pos (call write_u8 out pos 11))
+                    (store loc_tbl 2 (sub (load loc_tbl 2) 1))
+                    (let saved_arm_n (load loc_tbl 0))
+                    (let body_first (load ast (add 7 (mul arg1 4))))
+                    (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first out pos))
+                    (do (call hide_locals_from loc_tbl saved_arm_n))
+                    (set pos (call write_u8 out pos 12))
+                    (set pos (call write_uleb out pos (sub case_cnt cidx)))
+                    (set cidx (add cidx 1))))))
+            (set arm (load ast (add 7 (mul arm 4))))
+            (set ag (add ag 1)))
+
+          ; Close `$default` block, emit optional `(default ...)` body, then close `$done`.
+          (set pos (call write_u8 out pos 11))
+          (store loc_tbl 2 (sub (load loc_tbl 2) 1))
+          (if (and (ge def_body 0) (lt def_body node_count))
+            (then
+              (let saved_def_n (load loc_tbl 0))
+              (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl def_body out pos))
+              (do (call hide_locals_from loc_tbl saved_def_n))))
+          (set pos (call write_u8 out pos 11))
+          (store loc_tbl 2 (sub (load loc_tbl 2) 1))
+          (ret pos)))
+
+      ; Sparse fallback: `block $done { if (scrut == K_i) { body_i; br 1 } ... default_body }`
+      (set pos (call write_u8 out pos 2))
+      (set pos (call write_u8 out pos 64))
+      (store loc_tbl 2 (add (load loc_tbl 2) 1))
+      (set arm first_arm)
+      (set ag 0)
+      (while
+        (inv (and (ge pos 0) (le pos (len out)) (ge ag 0) (le ag node_count)))
+        (decreases (sub node_count ag))
+        (and (ge arm 0) (lt arm node_count) (lt ag node_count))
+        (let afc (load ast (add 6 (mul arm 4))))
+        (if (and (ge afc 0) (lt afc node_count))
+          (then
+            (let aspan (load ast (add 5 (mul afc 4))))
+            (let alen (band aspan MASK_U32))
+            (let ah (call hash_slice src (shr_u aspan 32) alen))
+            (let arg1 (load ast (add 7 (mul afc 4))))
+            (if (and (eq alen 4) (eq ah 1584928315693) (ge arg1 0) (lt arg1 node_count))
+              (then
+                (let kv (call resolve_switch_key src ast mod_info node_count arg1))
+                (set pos (call write_u8 out pos 32))
+                (set pos (call write_uleb out pos scrut_loc))
+                (set pos (call write_u8 out pos 66))
+                (set pos (call write_sleb out pos kv))
+                (set pos (call write_u8 out pos 81))
+                (set pos (call write_u8 out pos 4))
+                (set pos (call write_u8 out pos 64))
+                (store loc_tbl 2 (add (load loc_tbl 2) 1))
+                (let saved_arm_n (load loc_tbl 0))
+                (let body_first (load ast (add 7 (mul arg1 4))))
+                (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl body_first out pos))
+                (do (call hide_locals_from loc_tbl saved_arm_n))
+                (set pos (call write_u8 out pos 12))
+                (set pos (call write_u8 out pos 1))
+                (set pos (call write_u8 out pos 11))
+                (store loc_tbl 2 (sub (load loc_tbl 2) 1))))))
+        (set arm (load ast (add 7 (mul arm 4))))
+        (set ag (add ag 1)))
+      (if (and (ge def_body 0) (lt def_body node_count))
+        (then
+          (let saved_def_n (load loc_tbl 0))
+          (set pos (call emit_stmt_list src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl def_body out pos))
+          (do (call hide_locals_from loc_tbl saved_def_n))))
+      (set pos (call write_u8 out pos 11))
+      (store loc_tbl 2 (sub (load loc_tbl 2) 1))
       (ret pos)))
 
   ; Decodes all quoted string literal AST atoms into `data_sec` (starting at linear memory offset 16)

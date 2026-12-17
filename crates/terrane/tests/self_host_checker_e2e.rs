@@ -323,3 +323,87 @@ fn checker_allows_mut_struct_field_and_rejects_ref_or_mv_of_resource_field() {
         mv_out.diagnostics
     );
 }
+
+#[test]
+fn checker_enforces_strict_if_branch_shape_and_switch_rules() {
+    let bad_if_cases = [
+        (
+            "trailing stmt after else",
+            "(module if_bad1 (fn f (params (val c bool)) (eff) (ret i64) (body (if c (then (ret 1)) (else (ret 2)) (ret 3)))))",
+        ),
+        (
+            "else without then",
+            "(module if_bad2 (fn f (params (val c bool)) (eff) (ret i64) (body (if c (else (ret 1))))))",
+        ),
+        (
+            "unknown branch after then",
+            "(module if_bad3 (fn f (params (val c bool)) (eff) (ret i64) (body (if c (then (ret 1)) (ret 2)))))",
+        ),
+    ];
+    for (label, src) in bad_if_cases {
+        let res = check_source_self_hosted(src).expect("check bad if");
+        assert!(
+            !res.ok
+                && res
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == SelfHostDiagCode::EInvalidOp),
+            "case '{label}': expected EInvalidOp, got {:?}",
+            res.diagnostics
+        );
+    }
+
+    // Valid switch with default + all arms returning passes without trailing ret.
+    let ok_switch = "
+(module sw_ok
+  (const TAG_B i64 2)
+  (fn f (params (val k i64)) (eff) (ret i64)
+    (body
+      (switch k
+        (case -1 (ret 10))
+        (case TAG_B (ret 20))
+        (default (ret 30))))))";
+    let ok_res = check_source_self_hosted(ok_switch).expect("check ok switch");
+    assert!(
+        ok_res.ok,
+        "valid switch must pass: {:?}",
+        ok_res.diagnostics
+    );
+
+    // Switch negative checks: dup literal/const key, arm after default, dup default, bad scrutinee, missing ret.
+    let bad_sw_cases = [
+        (
+            "dup literal and const key",
+            "(module sw_b1 (const TWO i64 2) (fn f (params (val k i64)) (eff) (ret i64) (body (switch k (case 2 (ret 1)) (case TWO (ret 2)) (default (ret 0))))))",
+            SelfHostDiagCode::EDuplicateMatchArm,
+        ),
+        (
+            "case after default",
+            "(module sw_b2 (fn f (params (val k i64)) (eff) (ret i64) (body (switch k (default (ret 0)) (case 1 (ret 1))))))",
+            SelfHostDiagCode::EUnreachableMatchArm,
+        ),
+        (
+            "duplicate default",
+            "(module sw_b3 (fn f (params (val k i64)) (eff) (ret i64) (body (switch k (case 1 (ret 1)) (default (ret 0)) (default (ret 2))))))",
+            SelfHostDiagCode::EDuplicateMatchArm,
+        ),
+        (
+            "bool scrutinee",
+            "(module sw_b4 (fn f (params (val b bool)) (eff) (ret i64) (body (switch b (case 1 (ret 1)) (default (ret 0))))))",
+            SelfHostDiagCode::ETypeMismatch,
+        ),
+        (
+            "missing ret without default",
+            "(module sw_b5 (fn f (params (val k i64)) (eff) (ret i64) (body (switch k (case 1 (ret 1))))))",
+            SelfHostDiagCode::EMissingReturn,
+        ),
+    ];
+    for (label, src, expect_code) in bad_sw_cases {
+        let res = check_source_self_hosted(src).expect("check bad switch");
+        assert!(
+            !res.ok && res.diagnostics.iter().any(|d| d.code == expect_code),
+            "case '{label}': expected {expect_code:?}, got {:?}",
+            res.diagnostics
+        );
+    }
+}
