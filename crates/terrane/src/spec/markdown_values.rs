@@ -1,7 +1,6 @@
 //! Scenario TLV decoders, runtime [`TypedVal`] structural comparison, and
 //! fixture-file resolution for executable `.trn.v.md` scenarios.
 
-use crate::ir::{Module, Type};
 use crate::spec::ast::{
     AlgebraicPropertyScenario, CaseValue, PropertyScenario, Scenario, ScenarioAssert,
     ScenarioSetup, ScenarioStep, SequenceScenario, SequenceStep, SimulateOp, SimulateScenario,
@@ -9,14 +8,12 @@ use crate::spec::ast::{
     TopologyDiagram, TopologyEdge, TypedCallScenario,
 };
 use crate::spec::markdown::{
-    canonical_dep_type_name, decode_case_val, decode_case_val_list, md_err, parse_single_sexpr,
-    read_opt_str, rt_err,
+    decode_case_val, decode_case_val_list, md_err, parse_single_sexpr, read_opt_str, rt_err,
 };
 use crate::spec::policy::mask_to_effects;
 use crate::wasm::TypedVal;
 use crate::wasm::self_host_verify::decode_fuzz_var;
 use crate::wasm::tlv::TlvReader;
-use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 pub(crate) fn decode_scenarios(r: &mut TlvReader<'_>) -> Result<Vec<Scenario>, SpecParseError> {
@@ -365,100 +362,4 @@ fn read_safe_fixture(rel: &str, roots: &[PathBuf]) -> Result<Vec<u8>, String> {
         }
     }
     Err(format!("fixture file '{rel}' not found"))
-}
-
-/// Compares a runtime [`TypedVal`] against an expected spec [`TypedVal`], accounting for
-/// scalar integer/bool coercion and structural enum/struct field matching against `module`.
-pub(crate) fn typed_vals_match(
-    actual: &TypedVal,
-    expected: &TypedVal,
-    ty: &Type,
-    module: &Module,
-) -> bool {
-    if actual == expected {
-        return true;
-    }
-    match (actual, expected) {
-        (TypedVal::I32(a), TypedVal::I64(b)) => i64::from(*a) == *b,
-        (TypedVal::Bool(a), TypedVal::I64(b)) => i64::from(*a) == *b,
-        (TypedVal::Enum { variant, fields }, TypedVal::I64(tag)) if fields.is_empty() => {
-            if let Type::Named(ename) = ty {
-                let canon = canonical_dep_type_name(ename);
-                if let Some(en) = module.enums.iter().find(|e| e.name == canon)
-                    && let Some((idx, _)) = en.variant_index(variant)
-                {
-                    return i64::try_from(idx).ok() == Some(*tag);
-                }
-            }
-            false
-        }
-        (
-            TypedVal::Enum {
-                variant: av,
-                fields: af,
-            },
-            TypedVal::Enum {
-                variant: ev,
-                fields: ef,
-            },
-        ) => {
-            if av != ev || af.len() != ef.len() {
-                return false;
-            }
-            let field_tys: Vec<Type> = match ty {
-                Type::Named(ename) => {
-                    let canon = canonical_dep_type_name(ename);
-                    module
-                        .enums
-                        .iter()
-                        .find(|e| e.name == canon)
-                        .and_then(|en| en.variant_index(av))
-                        .map_or_default(|(_, v)| v.fields.clone())
-                }
-                _ => Vec::new(),
-            };
-            af.iter().zip(ef.iter()).enumerate().all(|(i, (a, e))| {
-                let fty = field_tys.get(i).unwrap_or(&Type::I64);
-                typed_vals_match(a, e, fty, module)
-            })
-        }
-        (
-            TypedVal::Struct {
-                name: an,
-                fields: af,
-            },
-            TypedVal::Struct {
-                name: en,
-                fields: ef,
-            },
-        ) => {
-            if let (Some(a_name), Some(e_name)) = (an, en)
-                && a_name != e_name
-            {
-                return false;
-            }
-            if af.len() != ef.len() {
-                return false;
-            }
-            let expected_map: BTreeMap<&str, &TypedVal> =
-                ef.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            let struct_def = match ty {
-                Type::Named(sname) => {
-                    let canon = canonical_dep_type_name(sname);
-                    module.structs.iter().find(|s| s.name == canon)
-                }
-                _ => None,
-            };
-            af.iter().all(|(k, av)| {
-                let Some(ev) = expected_map.get(k.as_str()) else {
-                    return false;
-                };
-                let fty = struct_def
-                    .and_then(|sd| sd.fields.iter().find(|f| f.name == *k))
-                    .map_or(&Type::I64, |f| &f.ty);
-                typed_vals_match(av, ev, fty, module)
-            })
-        }
-        _ => false,
-    }
 }

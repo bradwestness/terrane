@@ -573,4 +573,40 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/verify/scenarios::run_simulate_scenario wasm req_tlv)))))
+      (ret (call cli/verify/scenarios::run_simulate_scenario wasm req_tlv))))
+
+  (fn run_typed_steps
+    (params (ref wasm bytes) (ref req_tlv bytes))
+    (eff alloc wasm)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/scenarios::run_typed_steps wasm req_tlv))))
+
+  (fn run_range_property
+    (params (ref wasm bytes) (ref req_tlv bytes))
+    (eff alloc wasm)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/scenarios::run_range_property wasm req_tlv))))
+
+  (fn run_stateful_scenario
+    (params (ref wasm bytes) (ref req_tlv bytes))
+    (eff alloc wasm)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/scenarios::run_stateful_scenario wasm req_tlv))))
+
+  (fn eval_expect_failure
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/scenarios::eval_expect_failure req_tlv)))))

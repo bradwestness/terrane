@@ -1,8 +1,10 @@
 # cli/verify/scenarios
 
 Self-hosted verification scenario runners (extremal budget stress, Mermaid `flowchart` topology,
-Mermaid `stateDiagram-v2` FSM grids, algebraic/round-trip properties, and multi-seed chaos
-simulations) executing target Wasm modules via `(host wasm.exec ...)` protocol v2.
+Mermaid `stateDiagram-v2` FSM grids, algebraic/round-trip properties, multi-seed chaos
+simulations, typed/sequence/assert calls, range-sampled oracle properties, stateful virtual-host
+scenarios, and `## Expect Failure` evaluation) executing target Wasm modules via
+`(host wasm.exec ...)` protocol v2.
 
 ## Permissions
 - Only: `alloc, wasm`
@@ -11,6 +13,7 @@ simulations) executing target Wasm modules via `(host wasm.exec ...)` protocol v
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `compiler` (allow: `alloc`)
+- `cli/http` (allow: `alloc`)
 
 ## Limits
 - Overflow: checked
@@ -64,6 +67,43 @@ Runs a multi-seed deterministic chaos simulation (`0..seeds`) with virtual-host 
 `wasm.exec` v2, verifies replay determinism on seed 0, compares return values via
 `compiler/orchestrator::compare_prop_vals`, enforces budgets, and returns the standard scenario
 result envelope.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
+
+### `run_typed_steps(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Executes one or more independent or sequential typed call steps (`AssertEq`, `TypedCall`, and
+`Sequence`) via `wasm.exec` v2, comparing return values via `compiler/orchestrator::compare_prop_vals`
+and optional `stdout` bytes, enforcing budgets, and returning the standard scenario result envelope.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
+### `run_range_property(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Generates deterministic range samples via `compiler/spec_values::sample_range`, evaluates canonical
+prefix S-expression argument and expected-value oracles via `compiler/spec_values::eval_oracle_sexpr`,
+executes each sample via `wasm.exec` v2, enforces budgets with witnesses, and returns the standard
+scenario result envelope.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
+
+### `run_stateful_scenario(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Executes a single- or multi-step stateful `#### Scenario:` fixture against persistent deterministic
+virtual-host state (`SimDb`, `SimFs`, `SimHttp`, virtual clock) via `wasm.exec` v2, evaluating all
+return/status/stdout/db/fs/http assertions and resource budgets, and returning the standard scenario
+result envelope.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
+### `eval_expect_failure(req_tlv: bytes) -> bytes`
+
+Evaluates a `## Expect Failure` contract (`stage`, optional `contains`, and verification report
+status/failures) and returns the standard scenario result envelope (`passed = 1` iff matched).
 
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 1`

@@ -15,6 +15,7 @@
 
   (const VHOST_SEED i64 1)
   (const VHOST_CLOCK i64 2)
+  (const VHOST_CLOCK_START i64 4)
 
   ; Result accumulator context: [passed, peak_fuel, peak_arena, fail_cnt]
   (fn mk_err_env
@@ -166,6 +167,31 @@
       (store pos 1 0)
       (ret v)))
 
+  (fn read_u16_at
+    (params (ref src bytes) (mut pos buf))
+    (eff)
+    (req (ge (len pos) 4))
+    (ret i64)
+    (body
+      (let p (load pos 0))
+      (let n (len src))
+      (if (or (lt p 0) (gt p n) (lt (sub n p) 2))
+        (then (store pos 1 1) (ret 0)))
+      (let v (call cur::read_u16_le src p))
+      (store pos 0 (add p 2))
+      (store pos 1 0)
+      (ret v)))
+
+  (fn read_u32_bytes
+    (params (ref src bytes) (mut pos buf))
+    (eff alloc)
+    (req (ge (len pos) 4))
+    (ret bytes)
+    (body
+      (do (call read_u32_span src pos))
+      (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+      (ret (call safe_slice src (load pos 2) (load pos 3)))))
+
   (fn read_u8_at
     (params (ref src bytes) (mut pos buf))
     (eff)
@@ -262,29 +288,11 @@
     (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
     (ret bool)
     (body
-      (let_mut ok true)
-      (let empty (alloc_bytes 0))
-      (if (and (ge max_fuel 0) (gt fuel max_fuel))
-        (then
-          (let m (call sb::str_buf_new 128))
-          (do (call sb::str_buf_push_bytes m label))
-          (do (call sb::str_buf_push_bytes m " consumed "))
-          (do (call sb::str_buf_push_i64 m fuel))
-          (do (call sb::str_buf_push_bytes m " fuel, exceeding budget max_fuel "))
-          (do (call sb::str_buf_push_i64 m max_fuel))
-          (do (call push_fail fail_sb stats "budget" (call sb::str_buf_finish m) 0 empty))
-          (set ok false)))
-      (if (and (ge max_arena 0) (gt arena max_arena))
-        (then
-          (let m (call sb::str_buf_new 128))
-          (do (call sb::str_buf_push_bytes m label))
-          (do (call sb::str_buf_push_bytes m " used "))
-          (do (call sb::str_buf_push_i64 m arena))
-          (do (call sb::str_buf_push_bytes m " arena bytes, exceeding budget max_arena_bytes "))
-          (do (call sb::str_buf_push_i64 m max_arena))
-          (do (call push_fail fail_sb stats "budget" (call sb::str_buf_finish m) 0 empty))
-          (set ok false)))
-      (ret ok)))
+      (let bounds (alloc 3))
+      (store bounds 0 max_fuel)
+      (store bounds 1 max_arena)
+      (store bounds 2 0)
+      (ret (call check_budget_cfg fail_sb stats bounds label fuel arena (alloc_bytes 0)))))
 
   (fn op_symbol
     (params (val op i64))
@@ -351,4 +359,174 @@
         (default
           (do (call sb::str_buf_push_bytes out "<val>"))))
       (ret (call sb::str_buf_finish out))))
+
+  ; Checks `fuel <= bounds[0]` and `arena <= bounds[1]` (`-1` = unset), attaching `bounds[2]` witness entries.
+  (fn check_budget_cfg
+    (params (mut fail_sb sb::StrBuf) (mut stats buf) (ref bounds buf) (ref label bytes)
+            (val fuel i64) (val arena i64) (ref wit_tlv bytes))
+    (eff alloc)
+    (req (and (ge (len stats) 4) (ge (len bounds) 3)
+              (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ret bool)
+    (body
+      (let max_fuel (load bounds 0))
+      (let max_arena (load bounds 1))
+      (let wcnt (load bounds 2))
+      (let_mut ok true)
+      (if (and (ge max_fuel 0) (gt fuel max_fuel))
+        (then
+          (let m (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes m label))
+          (do (call sb::str_buf_push_bytes m " consumed "))
+          (do (call sb::str_buf_push_i64 m fuel))
+          (do (call sb::str_buf_push_bytes m " fuel, exceeding budget max_fuel "))
+          (do (call sb::str_buf_push_i64 m max_fuel))
+          (do (call push_fail fail_sb stats "budget" (call sb::str_buf_finish m) wcnt wit_tlv))
+          (set ok false)))
+      (if (and (ge max_arena 0) (gt arena max_arena))
+        (then
+          (let m (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes m label))
+          (do (call sb::str_buf_push_bytes m " used "))
+          (do (call sb::str_buf_push_i64 m arena))
+          (do (call sb::str_buf_push_bytes m " arena bytes, exceeding budget max_arena_bytes "))
+          (do (call sb::str_buf_push_i64 m max_arena))
+          (do (call push_fail fail_sb stats "budget" (call sb::str_buf_finish m) wcnt wit_tlv))
+          (set ok false)))
+      (ret ok)))
+
+  (fn sb_push_quoted
+    (params (mut out sb::StrBuf) (ref s bytes))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 out 34))
+      (do (call sb::str_buf_push_bytes out s))
+      (do (call sb::str_buf_push_u8 out 34))
+      (ret unit)))
+
+  ; Appends a `("seed", unsigned-decimal(seed))` witness TLV entry for `ORACLE.md` §1.6.
+  (fn sb_push_seed_wit
+    (params (mut out sb::StrBuf) (val seed i64))
+    (eff alloc)
+    (req (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ens (and (ge (get out count) 0) (le (get out count) (len (get out data)))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u32_bytes out "seed"))
+      (let d (call sb::str_buf_new 24))
+      (if (ge seed 0)
+        (then (do (call sb::str_buf_push_i64 d seed)))
+        (else
+          (let h (shr_u seed 1))
+          (do (call sb::str_buf_push_i64 d (div h 5)))
+          (do (call sb::str_buf_push_u8 d (add 48 (add (mul (rem h 5) 2) (band seed 1)))))))
+      (do (call sb::str_buf_push_u32_bytes out (call sb::str_buf_finish d)))
+      (ret unit)))
+
+  (fn sb_push_trap_fail
+    (params (mut fail_sb sb::StrBuf) (mut stats buf) (ref label bytes) (ref resp bytes)
+            (ref meta buf) (val wcnt i64) (ref wit_tlv bytes))
+    (eff alloc)
+    (req (and (ge (len stats) 4) (ge (len meta) 8)
+              (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ret unit)
+    (body
+      (let m (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes m label))
+      (do (call sb::str_buf_push_bytes m " trapped/failed: "))
+      (do (call sb::str_buf_push_bytes m (call safe_slice resp (load meta 4) (load meta 5))))
+      (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) wcnt wit_tlv))
+      (ret unit)))
+
+  ; Skips `cnt` tuples of `cols` length-prefixed `[u32 len][bytes]` fields starting at `pos[0]`.
+  ; Returns `cnt` on success, or `-1` on EOF/bounds error.
+  (fn skip_tlv_tuples
+    (params (ref src bytes) (mut pos buf) (val cols i64))
+    (eff)
+    (req (and (ge (len pos) 4) (ge cols 1) (le cols 4)))
+    (ret i64)
+    (body
+      (let cnt (call read_u32_at src pos))
+      (if (or (ne (load pos 1) 0) (lt cnt 0) (gt cnt 4096)) (then (ret -1)))
+      (let total (mul cnt cols))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i total)))
+        (decreases (sub total i))
+        (lt i total)
+        (do (call read_u32_span src pos))
+        (if (ne (load pos 1) 0) (then (ret -1)))
+        (set i (add i 1)))
+      (ret cnt)))
+
+  ; Parses `wasm.exec` v2 response tail (`db_tlv`, `fs_tlv`, `http_log`) starting at `off`.
+  ; Writes `[db_s, db_n, fs_s, fs_n, http_cnt, http_s, http_n]` into `spans`.
+  (fn parse_exec_v2_tail
+    (params (ref resp bytes) (val off i64) (mut spans buf))
+    (eff alloc)
+    (req (ge (len spans) 7))
+    (ret bool)
+    (body
+      (let n (len resp))
+      (if (or (lt off 0) (gt off n)) (then (ret false)))
+      (let pos (alloc 4))
+      (store pos 0 off)
+      (let db_s off)
+      (if (lt (call skip_tlv_tuples resp pos 2) 0) (then (ret false)))
+      (let db_e (load pos 0))
+      (if (or (lt db_e 0) (lt db_e db_s) (gt db_e n)) (then (ret false)))
+      (let fs_s db_e)
+      (if (lt (call skip_tlv_tuples resp pos 2) 0) (then (ret false)))
+      (let fs_e (load pos 0))
+      (if (or (lt fs_e 0) (lt fs_e fs_s) (gt fs_e n)) (then (ret false)))
+      (let http_hdr fs_e)
+      (if (or (lt http_hdr 0) (lt (sub n http_hdr) 4)) (then (ret false)))
+      (let http_s (add http_hdr 4))
+      (let hcnt (call skip_tlv_tuples resp pos 3))
+      (let http_e (load pos 0))
+      (if (or (lt hcnt 0) (lt http_e 0) (lt http_e http_s) (gt http_e n))
+        (then (ret false)))
+      (store spans 0 db_s)
+      (store spans 1 (sub db_e db_s))
+      (store spans 2 fs_s)
+      (store spans 3 (sub fs_e fs_s))
+      (store spans 4 hcnt)
+      (store spans 5 http_s)
+      (store spans 6 (sub http_e http_s))
+      (ret true)))
+
+  ; Looks up `key` inside a `[u32 cnt, (u32 k, u32 v)*]` map, writing `(val_s, val_n)` into `out`.
+  (fn kv_find
+    (params (ref kv bytes) (ref key bytes) (mut out buf))
+    (eff alloc)
+    (req (ge (len out) 2))
+    (ret bool)
+    (body
+      (let pos (alloc 4))
+      (let cnt (call read_u32_at kv pos))
+      (if (or (ne (load pos 1) 0) (lt cnt 0) (gt cnt 4096)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (do (call read_u32_span kv pos))
+        (if (ne (load pos 1) 0) (then (ret false)))
+        (let ks (load pos 2))
+        (let kn (load pos 3))
+        (let kbytes (call safe_slice kv ks kn))
+        (do (call read_u32_span kv pos))
+        (if (ne (load pos 1) 0) (then (ret false)))
+        (if (call cur::bytes_eq kbytes key)
+          (then
+            (store out 0 (load pos 2))
+            (store out 1 (load pos 3))
+            (ret true)))
+        (set i (add i 1)))
+      (ret false)))
 )

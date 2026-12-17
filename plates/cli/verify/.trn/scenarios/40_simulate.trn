@@ -10,10 +10,7 @@
     (ret bytes)
     (body
       (let w (call sb::str_buf_new 32))
-      (do (call sb::str_buf_push_u32_bytes w "seed"))
-      (let sv (call sb::str_buf_new 24))
-      (do (call sb::str_buf_push_i64 sv seed))
-      (do (call sb::str_buf_push_u32_bytes w (call sb::str_buf_finish sv)))
+      (do (call sb_push_seed_wit w seed))
       (ret (call sb::str_buf_finish w))))
 
   (fn sim_label

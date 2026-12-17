@@ -9,8 +9,7 @@ use crate::spec::ast::{
 };
 use crate::spec::markdown_values::resolve_case_value;
 use crate::spec::policy::{effects_to_mask, pack_cap_flags};
-use crate::spec::scenario_exec::apply_scenario_givens;
-use crate::spec::scenarios::ScenarioMetrics;
+use crate::spec::scenarios::{ScenarioMetrics, encode_vhost_state, resolve_args_tlv};
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{
@@ -23,7 +22,7 @@ use std::sync::Arc;
 const SCENARIO_CLI_FUEL: u64 = 10_000_000_000;
 const CLI_SCENARIO_CAP_MASK: u16 = 2047;
 
-fn invoke_runner(
+pub(crate) fn invoke_runner(
     fn_name: &str,
     wasm: Option<&[u8]>,
     req_tlv: &[u8],
@@ -114,7 +113,7 @@ fn decode_env(
     }
 }
 
-fn push_budget_hdr(w: &mut TlvWriter, exec_fuel: u64, budget: &Budget) {
+pub(crate) fn push_budget_hdr(w: &mut TlvWriter, exec_fuel: u64, budget: &Budget) {
     w.push_i64(i64::from_ne_bytes(exec_fuel.to_ne_bytes()));
     w.push_i64(
         budget
@@ -124,7 +123,7 @@ fn push_budget_hdr(w: &mut TlvWriter, exec_fuel: u64, budget: &Budget) {
     w.push_i64(budget.max_arena_bytes.map_or(-1, i64::from));
 }
 
-fn push_module_meta(w: &mut TlvWriter, module: &Module) {
+pub(crate) fn push_module_meta(w: &mut TlvWriter, module: &Module) {
     let mut mw = TlvWriter::with_capacity(128);
     mw.push_u32(module.functions.len());
     for f in &module.functions {
@@ -418,20 +417,11 @@ pub(crate) fn run_simulate_scenario(
     fixture_roots: &[PathBuf],
     failures: &mut Vec<VerifyFailure>,
 ) -> ScenarioMetrics {
-    let mut args_raw = Vec::new();
-    args_raw.extend_from_slice(&(u32::try_from(sim.args.len()).unwrap_or(0)).to_le_bytes());
-    for a in &sim.args {
-        let Ok(v) = resolve_case_value(a, fixture_roots) else {
-            failures.push(VerifyFailure::new(
-                "simulate",
-                format!("{} fixture load failed", sim.callee),
-            ));
-            return ScenarioMetrics::default();
-        };
-        if encode_typed_val_tlv(&v, &mut args_raw).is_err() {
-            return ScenarioMetrics::default();
-        }
-    }
+    let Some((args_raw, _)) =
+        resolve_args_tlv(&sim.args, fixture_roots, "simulate", &sim.callee, failures)
+    else {
+        return ScenarioMetrics::default();
+    };
     let mut exp_raw = Vec::new();
     let Ok(ev) = resolve_case_value(&sim.expected, fixture_roots) else {
         failures.push(VerifyFailure::new(
@@ -443,26 +433,19 @@ pub(crate) fn run_simulate_scenario(
     if encode_typed_val_tlv(&ev, &mut exp_raw).is_err() {
         return ScenarioMetrics::default();
     }
-    let mut vh = base_cfg.clone();
-    apply_scenario_givens(&sim.givens, &mut vh);
-    let mut hw = TlvWriter::with_capacity(64);
-    hw.push_u32(vh.http_routes.len());
-    for (k, r) in &vh.http_routes {
-        hw.push_u32_str(k);
-        hw.push_u16_raw(r.status);
-        hw.push_u32_bytes(&r.body);
-    }
+    let (vflags, _seed, start_clock, db_tlv, fs_tlv, http_tlv) =
+        encode_vhost_state(&sim.givens, base_cfg);
     let mut w = TlvWriter::with_capacity(256);
     push_budget_hdr(&mut w, base_cfg.fuel_limit, budget);
     w.push_u32_str(&sim.callee);
     w.push_u32(sim.seeds as usize);
     w.push_i64(i64::from_ne_bytes(sim.seed_start.to_ne_bytes()));
     w.push_u8(op_code(sim.op));
-    w.push_u8(if vh.clock_step == 0 { 2 } else { 0 });
-    w.push_i64(vh.start_clock);
-    w.push_u32_bytes(&encode_kv_map(&vh.db_entries));
-    w.push_u32_bytes(&encode_kv_map(&vh.fs_files));
-    w.push_u32_bytes(&hw.into_vec());
+    w.push_u8(vflags & 2);
+    w.push_i64(start_clock);
+    w.push_u32_bytes(&db_tlv);
+    w.push_u32_bytes(&fs_tlv);
+    w.push_u32_bytes(&http_tlv);
     w.push_u32_bytes(&args_raw);
     w.push_u32_bytes(&exp_raw);
     push_module_meta(&mut w, module);
@@ -474,14 +457,4 @@ pub(crate) fn run_simulate_scenario(
         "simulate",
         failures,
     )
-}
-
-fn encode_kv_map(map: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
-    let mut w = TlvWriter::with_capacity(64);
-    w.push_u32(map.len());
-    for (k, v) in map {
-        w.push_u32_str(k);
-        w.push_u32_bytes(v);
-    }
-    w.into_vec()
 }

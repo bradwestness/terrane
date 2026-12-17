@@ -1,19 +1,19 @@
-//! Deterministic scenario and seeded property execution with Wasmtime fuel/arena budgets.
+//! Thin dispatcher and TLV bridge over Terrane's self-hosted scenario runners inside
+//! `plates/cli/.trn/bootstrap/cli.wasm` (`cli/verify/scenarios`).
 
-use crate::ir::{Module, SExpr, Type, format_expr};
+use crate::ir::{Module, format_expr};
 use crate::spec::ast::{
-    Budget, CaseValue, PropertyScenario, Scenario, SequenceScenario, Spec, TypedCallScenario,
+    CaseValue, ExpectFailure, PropertyScenario, Scenario, ScenarioAssert, ScenarioSetup,
+    SequenceScenario, Spec, StatefulScenario, TypedCallScenario,
 };
-use crate::spec::markdown_values::{resolve_case_stdout, resolve_case_value, typed_vals_match};
+use crate::spec::markdown_values::{resolve_case_stdout, resolve_case_value};
 use crate::spec::scenario_bridge::{
-    run_algebraic_property, run_simulate_scenario, verify_state_machine, verify_topology_diagram,
+    invoke_runner, push_budget_hdr, push_module_meta, run_algebraic_property,
+    run_simulate_scenario, verify_state_machine, verify_topology_diagram,
 };
-use crate::spec::scenario_exec::run_stateful_scenario;
-use crate::spec::verify::VerifyFailure;
-use crate::wasm::{
-    RunConfig, TypedVal, eval_oracle_sexpr_self_hosted, run_wasm, run_wasm_typed,
-    sample_range_self_hosted,
-};
+use crate::spec::verify::{VerifyFailure, VerifyReport};
+use crate::wasm::tlv::TlvWriter;
+use crate::wasm::{RunConfig, SimHttpResponse, encode_typed_val_tlv};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -25,74 +25,20 @@ pub(crate) struct ScenarioMetrics {
 }
 
 impl ScenarioMetrics {
-    pub(crate) fn record(&mut self, fuel: u64, arena: u32) {
-        self.peak_fuel = self.peak_fuel.max(fuel);
-        self.peak_arena_bytes = self.peak_arena_bytes.max(arena);
-    }
-
     fn merge(&mut self, other: Self) {
         self.passed += other.passed;
-        self.record(other.peak_fuel, other.peak_arena_bytes);
+        self.peak_fuel = self.peak_fuel.max(other.peak_fuel);
+        self.peak_arena_bytes = self.peak_arena_bytes.max(other.peak_arena_bytes);
     }
 }
 
-fn push_fail(
-    failures: &mut Vec<VerifyFailure>,
-    stage: &str,
-    message: String,
-    witness: Option<BTreeMap<String, String>>,
-) {
-    failures.push(VerifyFailure {
-        stage: stage.to_owned(),
-        message,
-        witness,
-    });
-}
-
-fn verify_sequence_scenario(
-    seq: &SequenceScenario,
-    module: &Module,
-    wasm: &[u8],
-    base_cfg: &RunConfig,
-    budget: &Budget,
-    fixture_roots: &[PathBuf],
-    failures: &mut Vec<VerifyFailure>,
-) -> ScenarioMetrics {
-    let mut stats = ScenarioMetrics::default();
-    let mut cfg = base_cfg.clone();
-    if let Some(seed) = seq.seed {
-        cfg.seed = seed;
-    }
-    let name = seq.label.as_deref().unwrap_or("unnamed");
-    for (idx, step) in seq.steps.iter().enumerate() {
-        let lbl = format!("sequence '{name}' step {} ({})", idx + 1, step.callee);
-        let ts = TypedStepSpec {
-            callee: &step.callee,
-            label: Some(&lbl),
-            args: &step.args,
-            expected_return: step.expected_return.as_ref(),
-            expected_stdout: step.expected_stdout.as_ref(),
-        };
-        if execute_typed_step(
-            &ts,
-            module,
-            wasm,
-            &cfg,
-            budget,
-            fixture_roots,
-            &mut stats,
-            failures,
-        ) {
-            stats.passed += 1;
-        }
-    }
-    stats
-}
-
-fn eval_i64(expr: &SExpr, var: Option<(&str, i64)>) -> Result<i64, String> {
-    let (var_name, var_val) = var.unwrap_or(("", 0));
-    eval_oracle_sexpr_self_hosted(&format_expr(expr), var_name, var_val)
-        .map_err(|e| format!("self-hosted property oracle failed: {e}"))?
+struct BridgeCtx<'a> {
+    spec: &'a Spec,
+    module: &'a Module,
+    wasm: &'a [u8],
+    cfg: RunConfig,
+    roots: &'a [PathBuf],
+    failures: &'a mut Vec<VerifyFailure>,
 }
 
 pub(crate) fn run_all_scenarios(
@@ -103,387 +49,432 @@ pub(crate) fn run_all_scenarios(
     fixture_roots: &[PathBuf],
     failures: &mut Vec<VerifyFailure>,
 ) -> ScenarioMetrics {
-    let exec_fuel_limit = spec
+    let fuel = spec
         .budget
         .max_fuel
         .map_or(1_000_000, |m| m.saturating_mul(2).max(1_000_000));
-    let mut runner = ScenarioRunner {
+    let mut ctx = BridgeCtx {
         spec,
         module,
         wasm,
-        run_cfg: RunConfig {
-            fuel_limit: exec_fuel_limit,
+        cfg: RunConfig {
+            fuel_limit: fuel,
             ..RunConfig::default()
         },
-        property_seed,
-        fixture_roots,
-        metrics: ScenarioMetrics::default(),
+        roots: fixture_roots,
         failures,
     };
-
-    for scenario in &spec.scenarios {
-        match scenario {
+    let mut metrics = ScenarioMetrics::default();
+    for sc in &spec.scenarios {
+        let m = match sc {
             Scenario::AssertEq {
                 callee,
                 args,
                 expected,
-            } => {
-                runner.metrics.passed +=
-                    usize::from(runner.execute_and_check(callee, args, *expected, None));
+            } => ctx.assert_eq(callee, args, *expected),
+            Scenario::TypedCall(c) => ctx.typed_call(c),
+            Scenario::Sequence(s) => ctx.sequence(s),
+            Scenario::Property(p) => ctx.property(p, property_seed),
+            Scenario::Stateful(s) => ctx.stateful(s),
+            Scenario::StateMachine(f) => {
+                verify_state_machine(f, module, wasm, &ctx.cfg, &spec.budget, ctx.failures)
             }
-            Scenario::TypedCall(call) => {
-                runner.metrics.passed += usize::from(runner.execute_typed_call(call));
-            }
-            Scenario::Stateful(sc) => runner.metrics.merge(run_stateful_scenario(
-                sc,
-                runner.module,
-                runner.wasm,
-                &runner.run_cfg,
-                &runner.spec.budget,
-                runner.fixture_roots,
-                runner.failures,
-            )),
-            Scenario::StateMachine(fsm) => runner.metrics.merge(verify_state_machine(
-                fsm,
-                runner.module,
-                runner.wasm,
-                &runner.run_cfg,
-                &runner.spec.budget,
-                runner.failures,
-            )),
-            Scenario::Sequence(seq) => runner.metrics.merge(verify_sequence_scenario(
-                seq,
-                runner.module,
-                runner.wasm,
-                &runner.run_cfg,
-                &runner.spec.budget,
-                runner.fixture_roots,
-                runner.failures,
-            )),
-            Scenario::Topology(topo) => {
-                runner.metrics.passed +=
-                    verify_topology_diagram(topo, runner.spec, runner.failures);
-            }
-            Scenario::Simulate(sim) => runner.metrics.merge(run_simulate_scenario(
-                sim,
-                runner.module,
-                runner.wasm,
-                &runner.run_cfg,
-                &runner.spec.budget,
-                runner.fixture_roots,
-                runner.failures,
-            )),
-            Scenario::Property(prop) => runner.run_property(prop),
-            Scenario::AlgebraicProperty(prop) => runner.metrics.merge(run_algebraic_property(
-                prop,
-                runner.module,
-                runner.wasm,
-                &runner.run_cfg,
-                &runner.spec.budget,
-                runner.property_seed,
-                runner.failures,
-            )),
-        }
+            Scenario::Topology(t) => ScenarioMetrics {
+                passed: verify_topology_diagram(t, spec, ctx.failures),
+                ..ScenarioMetrics::default()
+            },
+            Scenario::Simulate(s) => run_simulate_scenario(
+                s,
+                module,
+                wasm,
+                &ctx.cfg,
+                &spec.budget,
+                ctx.roots,
+                ctx.failures,
+            ),
+            Scenario::AlgebraicProperty(p) => run_algebraic_property(
+                p,
+                module,
+                wasm,
+                &ctx.cfg,
+                &spec.budget,
+                property_seed,
+                ctx.failures,
+            ),
+        };
+        metrics.merge(m);
     }
-
-    runner.metrics
+    metrics
 }
 
-struct ScenarioRunner<'a> {
-    spec: &'a Spec,
-    module: &'a Module,
-    wasm: &'a [u8],
-    run_cfg: RunConfig,
-    property_seed: u64,
-    fixture_roots: &'a [PathBuf],
-    metrics: ScenarioMetrics,
-    failures: &'a mut Vec<VerifyFailure>,
-}
-
-impl ScenarioRunner<'_> {
-    fn run_property(&mut self, prop: &PropertyScenario) {
-        let samples =
-            match sample_range_self_hosted(prop.lo, prop.hi, prop.seeds, self.property_seed) {
-                Ok(s) => s,
-                Err(e) => {
-                    push_fail(
-                        self.failures,
-                        "scenario",
-                        format!("property range sampling failed: {e}"),
-                        None,
-                    );
-                    return;
-                }
-            };
-        for val in samples {
-            let binding = Some((prop.var.as_str(), val));
-            let witness = || Some(BTreeMap::from([(prop.var.clone(), val.to_string())]));
-            let mut evaluated_args = Vec::with_capacity(prop.args.len());
-            for arg_expr in &prop.args {
-                match eval_i64(arg_expr, binding) {
-                    Ok(v) => evaluated_args.push(v),
-                    Err(e) => {
-                        push_fail(
-                            self.failures,
-                            "scenario",
-                            format!("property arg evaluation failed: {e}"),
-                            witness(),
-                        );
-                        return;
-                    }
-                }
-            }
-            let expected = match eval_i64(&prop.expected, binding) {
-                Ok(v) => v,
-                Err(e) => {
-                    push_fail(
-                        self.failures,
-                        "scenario",
-                        format!("property oracle evaluation failed: {e}"),
-                        witness(),
-                    );
-                    return;
-                }
-            };
-            if !self.execute_and_check(&prop.callee, &evaluated_args, expected, witness()) {
-                return;
-            }
-            self.metrics.passed += 1;
-        }
-    }
-
-    fn execute_and_check(
-        &mut self,
-        callee: &str,
-        args: &[i64],
-        expected: i64,
-        witness: Option<BTreeMap<String, String>>,
-    ) -> bool {
-        let res = match run_wasm(self.wasm, callee, args, &self.run_cfg) {
-            Ok(r) => r,
-            Err(e) => {
-                push_fail(
-                    self.failures,
-                    "scenario",
-                    format!("{callee}({args:?}) trapped/failed: {e}"),
-                    witness,
-                );
-                return false;
-            }
-        };
-
-        self.metrics.record(res.fuel_consumed, res.arena_bytes_used);
-
-        let mut ok = true;
-        let actual_str = res.return_value.as_deref().unwrap_or("unit");
-        if actual_str != expected.to_string() {
-            push_fail(
-                self.failures,
-                "scenario",
-                format!("{callee}({args:?}) returned {actual_str}, expected {expected}"),
-                witness.clone(),
-            );
-            ok = false;
-        }
-
-        let label = format!("{callee}({args:?})");
-        ok &= check_budget_limits_with_witness(
-            &label,
-            res.fuel_consumed,
-            res.arena_bytes_used,
-            &self.spec.budget,
-            witness,
-            self.failures,
-        );
-        ok
-    }
-
-    fn execute_typed_call(&mut self, call: &TypedCallScenario) -> bool {
-        let mut cfg = self.run_cfg.clone();
-        if let Some(seed) = call.seed {
-            cfg.seed = seed;
-        }
-        let step = TypedStepSpec {
-            callee: &call.callee,
-            label: call.label.as_deref(),
-            args: &call.args,
-            expected_return: call.expected_return.as_ref(),
-            expected_stdout: call.expected_stdout.as_ref(),
-        };
-        execute_typed_step(
-            &step,
-            self.module,
-            self.wasm,
-            &cfg,
-            &self.spec.budget,
-            self.fixture_roots,
-            &mut self.metrics,
+impl BridgeCtx<'_> {
+    fn invoke(&mut self, name: &str, w: TlvWriter) -> ScenarioMetrics {
+        let buf = w.into_vec();
+        invoke_runner(
+            name,
+            Some(self.wasm),
+            &buf,
+            Some(self.module),
+            "scenario",
             self.failures,
         )
     }
-}
 
-/// Parameters for executing and checking a single typed Wasm scenario step.
-pub(crate) struct TypedStepSpec<'a> {
-    pub(crate) callee: &'a str,
-    pub(crate) label: Option<&'a str>,
-    pub(crate) args: &'a [CaseValue],
-    pub(crate) expected_return: Option<&'a CaseValue>,
-    pub(crate) expected_stdout: Option<&'a CaseValue>,
-}
+    fn typed_hdr(&self, cap: usize, seed: Option<u64>, count: usize) -> TlvWriter {
+        let mut w = TlvWriter::with_capacity(cap);
+        push_budget_hdr(&mut w, self.cfg.fuel_limit, &self.spec.budget);
+        w.push_u8(u8::from(seed.is_some()));
+        w.push_i64(i64::from_ne_bytes(seed.unwrap_or(0).to_ne_bytes()));
+        push_module_meta(&mut w, self.module);
+        w.push_u32(count);
+        w
+    }
 
-/// Resolves fixtures, invokes `step.callee` via `run_wasm_typed`, checks return/stdout assertions,
-/// enforces fuel/arena budgets, and records telemetry into `metrics`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn execute_typed_step(
-    step: &TypedStepSpec<'_>,
-    module: &Module,
-    wasm: &[u8],
-    run_cfg: &RunConfig,
-    budget: &Budget,
-    fixture_roots: &[PathBuf],
-    metrics: &mut ScenarioMetrics,
-    failures: &mut Vec<VerifyFailure>,
-) -> bool {
-    let err_prefix = step.label.unwrap_or(step.callee);
-    let Some((args, expected_return, expected_stdout)) =
-        resolve_step_values(step, err_prefix, fixture_roots, failures)
-    else {
-        return false;
-    };
-    let call_label = match step.label {
-        Some(lbl) if lbl.starts_with("sequence '") => lbl.to_owned(),
-        Some(lbl) => format!("{} [case '{lbl}']", step.callee),
-        None => format_call_label(step.callee, &args),
-    };
-    let res = match run_wasm_typed(wasm, module, step.callee, &args, run_cfg) {
-        Ok(r) => r,
-        Err(e) => {
-            push_fail(
-                failures,
-                "scenario",
-                format!("{call_label} trapped/failed: {e}"),
-                None,
-            );
+    fn assert_eq(&mut self, callee: &str, args: &[i64], expected: i64) -> ScenarioMetrics {
+        let mut aw = TlvWriter::with_capacity(4 + args.len() * 9);
+        aw.push_u32(args.len());
+        for &a in args {
+            aw.push_u8(1);
+            aw.push_i64(a);
+        }
+        let mut ew = TlvWriter::with_capacity(9);
+        ew.push_u8(1);
+        ew.push_i64(expected);
+        let mut w = self.typed_hdr(128, None, 1);
+        w.push_u32_str(callee);
+        w.push_u32_str(&format!("{callee}({args:?})"));
+        w.push_u32_bytes(&aw.into_vec());
+        w.push_u8(1);
+        w.push_u32_bytes(&ew.into_vec());
+        w.push_u8(0);
+        self.invoke("run_typed_steps", w)
+    }
+
+    fn push_step(
+        &mut self,
+        w: &mut TlvWriter,
+        callee: &str,
+        label: Option<&str>,
+        args: &[CaseValue],
+        exp_ret: Option<&CaseValue>,
+        exp_out: Option<&CaseValue>,
+    ) -> bool {
+        let pfx = label.unwrap_or(callee);
+        let Some((atlv, rnd)) = resolve_args_tlv(args, self.roots, "scenario", pfx, self.failures)
+        else {
             return false;
+        };
+        let rtlv = match exp_ret.map(|c| resolve_val(c, self.roots, pfx, self.failures)) {
+            Some(Some(v)) => Some(v),
+            Some(None) => return false,
+            None => None,
+        };
+        let ostr = match exp_out.map(|c| resolve_case_stdout(c, self.roots)) {
+            Some(Ok(s)) => Some(s),
+            Some(Err(m)) => {
+                self.failures.push(VerifyFailure::new(
+                    "scenario",
+                    format!("{pfx} stdout fixture load failed: {m}"),
+                ));
+                return false;
+            }
+            None => None,
+        };
+        let lbl = match label {
+            Some(l) if l.starts_with("sequence '") => l.to_owned(),
+            Some(l) => format!("{callee} [case '{l}']"),
+            None => format!("{callee}({rnd})"),
+        };
+        w.push_u32_str(callee);
+        w.push_u32_str(&lbl);
+        w.push_u32_bytes(&atlv);
+        w.push_u8(u8::from(rtlv.is_some()));
+        if let Some(rt) = rtlv {
+            w.push_u32_bytes(&rt);
         }
-    };
-
-    metrics.record(res.fuel_consumed, res.arena_bytes_used);
-
-    let mut ok = true;
-    if let Some(expected_ret) = &expected_return {
-        let ret_ty = module
-            .functions
-            .iter()
-            .find(|f| f.name == step.callee)
-            .map_or(&Type::I64, |f| &f.ret);
-        if !typed_vals_match(&res.return_val, expected_ret, ret_ty, module) {
-            let msg = format!(
-                "{call_label} returned {}, expected {expected_ret}",
-                res.return_val
-            );
-            push_fail(failures, "scenario", msg, None);
-            ok = false;
+        w.push_u8(u8::from(ostr.is_some()));
+        if let Some(os) = ostr {
+            w.push_u32_str(&os);
         }
+        true
     }
-    if let Some(expected_out) = &expected_stdout
-        && res.stdout != *expected_out
-    {
-        let msg = format!(
-            "{call_label} stdout was {:?}, expected {expected_out:?}",
-            res.stdout
+
+    fn typed_call(&mut self, c: &TypedCallScenario) -> ScenarioMetrics {
+        let mut w = self.typed_hdr(192, c.seed, 1);
+        let ok = self.push_step(
+            &mut w,
+            &c.callee,
+            c.label.as_deref(),
+            &c.args,
+            c.expected_return.as_ref(),
+            c.expected_stdout.as_ref(),
         );
-        push_fail(failures, "scenario", msg, None);
-        ok = false;
+        if !ok {
+            return ScenarioMetrics::default();
+        }
+        self.invoke("run_typed_steps", w)
     }
-    ok &= check_budget_limits(
-        &call_label,
-        res.fuel_consumed,
-        res.arena_bytes_used,
-        budget,
-        failures,
-    );
-    ok
+
+    fn sequence(&mut self, seq: &SequenceScenario) -> ScenarioMetrics {
+        let name = seq.label.as_deref().unwrap_or("unnamed");
+        let mut sw = TlvWriter::with_capacity(256);
+        let mut cnt = 0usize;
+        for (i, st) in seq.steps.iter().enumerate() {
+            let lbl = format!("sequence '{name}' step {} ({})", i + 1, st.callee);
+            if self.push_step(
+                &mut sw,
+                &st.callee,
+                Some(&lbl),
+                &st.args,
+                st.expected_return.as_ref(),
+                st.expected_stdout.as_ref(),
+            ) {
+                cnt += 1;
+            }
+        }
+        if cnt == 0 {
+            return ScenarioMetrics::default();
+        }
+        let mut w = self.typed_hdr(256, seq.seed, cnt);
+        w.push_raw(&sw.into_vec());
+        self.invoke("run_typed_steps", w)
+    }
+
+    fn property(&mut self, p: &PropertyScenario, seed: u64) -> ScenarioMetrics {
+        let mut w = TlvWriter::with_capacity(256);
+        push_budget_hdr(&mut w, self.cfg.fuel_limit, &self.spec.budget);
+        w.push_u32_str(&p.callee);
+        w.push_u32_str(&p.var);
+        w.push_i64(p.lo);
+        w.push_i64(p.hi);
+        w.push_u32(p.seeds as usize);
+        w.push_i64(i64::from_ne_bytes(seed.to_ne_bytes()));
+        w.push_u32(p.args.len());
+        for a in &p.args {
+            w.push_u32_str(&format_expr(a));
+        }
+        w.push_u32_str(&format_expr(&p.expected));
+        self.invoke("run_range_property", w)
+    }
+
+    fn stateful(&mut self, sc: &StatefulScenario) -> ScenarioMetrics {
+        let base = sc.label.as_deref().map_or_else(
+            || format!("{} [scenario]", sc.owner),
+            |l| format!("{} [scenario '{l}']", sc.owner),
+        );
+        let (vf, seed, clk, db, fs, http) = encode_vhost_state(&sc.givens, &self.cfg);
+        let mut w = TlvWriter::with_capacity(384);
+        push_budget_hdr(&mut w, self.cfg.fuel_limit, &self.spec.budget);
+        w.push_u32_str(&base);
+        w.push_u8(vf);
+        w.push_i64(seed);
+        w.push_i64(clk);
+        w.push_u32_bytes(&db);
+        w.push_u32_bytes(&fs);
+        w.push_u32_bytes(&http);
+        push_module_meta(&mut w, self.module);
+        w.push_u32(sc.steps.len());
+        for (i, st) in sc.steps.iter().enumerate() {
+            if let Some(d) = st.advance_clock_ms {
+                w.push_u8(1);
+                w.push_i64(d);
+                continue;
+            }
+            let lbl = if sc.steps.len() > 1 {
+                format!("{base} step {} ({})", i + 1, st.callee)
+            } else {
+                base.clone()
+            };
+            let Some((atlv, _)) =
+                resolve_args_tlv(&st.args, self.roots, "scenario", &lbl, self.failures)
+            else {
+                return ScenarioMetrics::default();
+            };
+            w.push_u8(0);
+            w.push_u32_str(&st.callee);
+            w.push_u32_bytes(&atlv);
+            w.push_u32(st.assertions.len());
+            for a in &st.assertions {
+                if !push_assert(&mut w, a, &lbl, self.roots, self.failures) {
+                    return ScenarioMetrics::default();
+                }
+            }
+        }
+        self.invoke("run_stateful_scenario", w)
+    }
 }
 
-fn resolve_step_values(
-    step: &TypedStepSpec<'_>,
-    prefix: &str,
+fn push_assert(
+    w: &mut TlvWriter,
+    a: &ScenarioAssert,
+    lbl: &str,
     roots: &[PathBuf],
-    failures: &mut Vec<VerifyFailure>,
-) -> Option<(Vec<TypedVal>, Option<TypedVal>, Option<String>)> {
-    fn rec<T>(f: &mut Vec<VerifyFailure>, p: &str, k: &str, r: Result<T, String>) -> Option<T> {
-        r.map_err(|m| push_fail(f, "scenario", format!("{p} {k} load failed: {m}"), None))
-            .ok()
-    }
-    let args = rec(
-        failures,
-        prefix,
-        "fixture",
-        step.args
-            .iter()
-            .map(|a| resolve_case_value(a, roots))
-            .collect(),
-    )?;
-    let ret = rec(
-        failures,
-        prefix,
-        "expected fixture",
-        step.expected_return
-            .map(|cv| resolve_case_value(cv, roots))
-            .transpose(),
-    )?;
-    let out = rec(
-        failures,
-        prefix,
-        "stdout fixture",
-        step.expected_stdout
-            .map(|cv| resolve_case_stdout(cv, roots))
-            .transpose(),
-    )?;
-    Some((args, ret, out))
-}
-
-pub(crate) fn check_budget_limits(
-    label: &str,
-    fuel: u64,
-    arena: u32,
-    budget: &Budget,
-    failures: &mut Vec<VerifyFailure>,
+    fails: &mut Vec<VerifyFailure>,
 ) -> bool {
-    check_budget_limits_with_witness(label, fuel, arena, budget, None, failures)
+    let pair = |w: &mut TlvWriter, tag: u8, k: &str, v: &[u8]| {
+        w.push_u8(tag);
+        w.push_u32_str(k);
+        w.push_u32_bytes(v);
+    };
+    let one = |w: &mut TlvWriter, tag: u8, v: &[u8]| {
+        w.push_u8(tag);
+        w.push_u32_bytes(v);
+    };
+    match a {
+        ScenarioAssert::ReturnsEq(cv) => {
+            let Some(v) = resolve_val(cv, roots, lbl, fails) else {
+                return false;
+            };
+            one(w, 0, &v);
+        }
+        ScenarioAssert::ReturnsContains(n) => one(w, 1, n),
+        ScenarioAssert::StatusEq(st) => {
+            w.push_u8(2);
+            w.push_u16_raw(*st);
+        }
+        ScenarioAssert::StdoutEq(s) => one(w, 3, s.as_bytes()),
+        ScenarioAssert::StdoutContains(n) => one(w, 4, n.as_bytes()),
+        ScenarioAssert::DbEq { key, value } => pair(w, 5, key, value),
+        ScenarioAssert::DbAbsent { key } => one(w, 6, key.as_bytes()),
+        ScenarioAssert::FsEq { path, value } => pair(w, 7, path, value),
+        ScenarioAssert::FsAbsent { path } => one(w, 8, path.as_bytes()),
+        ScenarioAssert::HttpCalled { method, url } => pair(w, 9, method, url.as_bytes()),
+        ScenarioAssert::HttpCalledWith { method, url, body } => {
+            pair(w, 10, method, url.as_bytes());
+            w.push_u32_bytes(body);
+        }
+        ScenarioAssert::HttpNotCalled { method, url } => pair(w, 11, method, url.as_bytes()),
+    }
+    true
 }
 
-fn check_budget_limits_with_witness(
-    label: &str,
-    fuel: u64,
-    arena: u32,
-    budget: &Budget,
-    witness: Option<BTreeMap<String, String>>,
-    failures: &mut Vec<VerifyFailure>,
-) -> bool {
-    let mut ok = true;
-    if let Some(max_fuel) = budget.max_fuel
-        && fuel > max_fuel
-    {
-        let msg = format!("{label} consumed {fuel} fuel, exceeding budget max_fuel {max_fuel}");
-        push_fail(failures, "budget", msg, witness.clone());
-        ok = false;
+pub(crate) fn eval_expect_failure(
+    exp: &ExpectFailure,
+    rep: &VerifyReport,
+) -> (bool, Vec<VerifyFailure>) {
+    let mut w = TlvWriter::with_capacity(128);
+    w.push_u8(u8::from(rep.passed));
+    w.push_u32_str(&exp.stage);
+    w.push_u8(u8::from(exp.contains.is_some()));
+    if let Some(sub) = &exp.contains {
+        w.push_u32_str(sub);
     }
-    if let Some(max_arena) = budget.max_arena_bytes
-        && arena > max_arena
-    {
-        let msg = format!(
-            "{label} used {arena} arena bytes, exceeding budget max_arena_bytes {max_arena}"
-        );
-        push_fail(failures, "budget", msg, witness);
-        ok = false;
+    w.push_u32(rep.failures.len());
+    for f in &rep.failures {
+        w.push_u32_str(&f.stage);
+        w.push_u32_str(&f.message);
     }
-    ok
+    let mut fails = Vec::new();
+    let m = invoke_runner(
+        "eval_expect_failure",
+        None,
+        &w.into_vec(),
+        None,
+        "test",
+        &mut fails,
+    );
+    (m.passed > 0 && fails.is_empty(), fails)
 }
 
-fn format_call_label(callee: &str, args: &[TypedVal]) -> String {
-    let rendered: Vec<String> = args.iter().map(ToString::to_string).collect();
-    format!("{callee}({})", rendered.join(", "))
+pub(crate) fn resolve_args_tlv(
+    args: &[CaseValue],
+    roots: &[PathBuf],
+    stage: &str,
+    prefix: &str,
+    fails: &mut Vec<VerifyFailure>,
+) -> Option<(Vec<u8>, String)> {
+    let mut raw = u32::try_from(args.len())
+        .unwrap_or(0)
+        .to_le_bytes()
+        .to_vec();
+    let mut rendered = Vec::with_capacity(args.len());
+    for a in args {
+        match resolve_case_value(a, roots) {
+            Ok(v) => {
+                rendered.push(v.to_string());
+                encode_typed_val_tlv(&v, &mut raw).ok()?;
+            }
+            Err(m) => {
+                fails.push(VerifyFailure::new(
+                    stage,
+                    format!("{prefix} fixture load failed: {m}"),
+                ));
+                return None;
+            }
+        }
+    }
+    Some((raw, rendered.join(", ")))
+}
+
+fn resolve_val(
+    cv: &CaseValue,
+    roots: &[PathBuf],
+    prefix: &str,
+    fails: &mut Vec<VerifyFailure>,
+) -> Option<Vec<u8>> {
+    let v = resolve_case_value(cv, roots).map_err(|m| {
+        fails.push(VerifyFailure::new(
+            "scenario",
+            format!("{prefix} expected fixture load failed: {m}"),
+        ));
+    });
+    let mut raw = Vec::new();
+    encode_typed_val_tlv(&v.ok()?, &mut raw).ok()?;
+    Some(raw)
+}
+
+pub(crate) fn encode_vhost_state(
+    givens: &[ScenarioSetup],
+    base: &RunConfig,
+) -> (u8, i64, i64, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let (mut db, mut fs, mut http) = (
+        base.db_entries.clone(),
+        base.fs_files.clone(),
+        base.http_routes.clone(),
+    );
+    let (mut seed, mut clk) = (base.seed, base.start_clock);
+    let mut vf = if base.clock_step == 0 { 2u8 } else { 0u8 };
+    for g in givens {
+        match g {
+            ScenarioSetup::DbSet { key, value } => _ = db.insert(key.clone(), value.clone()),
+            ScenarioSetup::DbAbsent { key } => _ = db.remove(key),
+            ScenarioSetup::FsSet { path, value } => _ = fs.insert(path.clone(), value.clone()),
+            ScenarioSetup::FsAbsent { path } => _ = fs.remove(path),
+            ScenarioSetup::HttpMock {
+                method,
+                url,
+                status,
+                body,
+            } => {
+                let resp = SimHttpResponse::with_status(*status, body.clone());
+                http.insert(format!("{method} {url}"), resp);
+            }
+            ScenarioSetup::Seed(s) => (seed, vf) = (*s, vf | 1),
+            ScenarioSetup::Clock(ms) => (clk, vf) = (*ms, vf | 2),
+        }
+    }
+    let kv = |m: &BTreeMap<String, Vec<u8>>| {
+        let mut w = TlvWriter::with_capacity(64);
+        w.push_u32(m.len());
+        for (k, v) in m {
+            w.push_u32_str(k);
+            w.push_u32_bytes(v);
+        }
+        w.into_vec()
+    };
+    let mut hw = TlvWriter::with_capacity(64);
+    hw.push_u32(http.len());
+    for (k, r) in &http {
+        hw.push_u32_str(k);
+        hw.push_u16_raw(r.status);
+        hw.push_u32_bytes(&r.body);
+    }
+    (
+        vf,
+        i64::from_ne_bytes(seed.to_ne_bytes()),
+        clk,
+        kv(&db),
+        kv(&fs),
+        hw.into_vec(),
+    )
 }

@@ -491,6 +491,7 @@ fn assert_valid_verifiedmark_report_v0_2(val: &serde_json::Value) {
         "message",
         "summary",
         "diagnostics",
+        "digests",
         "reports",
         "extensions",
     ];
@@ -514,6 +515,22 @@ fn assert_valid_verifiedmark_report_v0_2(val: &serde_json::Value) {
             allowed_top.contains(&k.as_str()),
             "unexpected top-level key '{k}' (additionalProperties: false)"
         );
+    }
+    if let Some(digests) = obj.get("digests") {
+        let map = digests.as_object().expect("digests must be JSON object");
+        for (path, digest) in map {
+            let s = digest.as_str().expect("digest must be string");
+            let hex = s
+                .strip_prefix("sha256:")
+                .or_else(|| s.strip_prefix("blake3:"))
+                .unwrap_or_else(|| {
+                    panic!("digest for '{path}' must use sha256:/blake3: prefix: {s}")
+                });
+            assert!(
+                hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+                "digest for '{path}' must be 64 lowercase hex chars: {s}"
+            );
+        }
     }
     assert_eq!(val["schema_version"], "verifiedmark-report/0.2");
     assert_eq!(val["profile"], "verifiedmark-wasm/0.2");

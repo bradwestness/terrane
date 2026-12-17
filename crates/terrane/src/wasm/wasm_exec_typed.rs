@@ -17,6 +17,7 @@ const MAX_TYPED_ARGS: usize = 32;
 const MAX_VHOST_ENTRIES: usize = 256;
 const VHOST_FLAG_SEED: u8 = 1;
 const VHOST_FLAG_CLOCK: u8 = 2;
+const VHOST_FLAG_CLOCK_START: u8 = 4;
 
 /// Executes a v2 typed `wasm.exec` request against `wasm_bytes` using the host-attached `IrModule`.
 pub(crate) fn handle_typed_exec(
@@ -102,6 +103,8 @@ fn run_typed_exec(
     if (vhost_flags & VHOST_FLAG_CLOCK) != 0 {
         child_cfg.start_clock = start_clock;
         child_cfg.clock_step = 0;
+    } else if (vhost_flags & VHOST_FLAG_CLOCK_START) != 0 {
+        child_cfg.start_clock = start_clock;
     }
 
     let res = run_wasm_typed(wasm_bytes, module_ir, &fn_name, &args, &child_cfg)

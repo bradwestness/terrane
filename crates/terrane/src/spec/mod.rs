@@ -23,7 +23,6 @@ pub mod plate_plan;
 pub mod policy;
 mod scenario_ast;
 mod scenario_bridge;
-mod scenario_exec;
 mod scenarios;
 pub mod test_runner;
 pub mod verify;
