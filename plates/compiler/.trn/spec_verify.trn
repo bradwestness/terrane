@@ -2527,12 +2527,426 @@
         (set k (add k 1)))
       (ret true)))
 
+  ; Returns true iff `mod_src[fns..fne]` contains `::` (i.e. an already-verified linked dependency fn).
+  (fn inv_fn_is_dep
+    (params (ref mod_src bytes) (val fns i64) (val fne i64))
+    (eff)
+    (req (and (ge fns 0) (le fns fne) (le fne (len mod_src))))
+    (ret bool)
+    (body
+      (let_mut i fns)
+      (while
+        (inv (and (ge i fns) (le i fne)))
+        (decreases (sub fne i))
+        (lt (add i 1) fne)
+        (if (and (eq (load_u8 mod_src i) 58) (eq (load_u8 mod_src (add i 1)) 58))
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Returns true iff struct `sidx` has at least one invariant entry in `itbl[0..inv_cnt]`.
+  (fn inv_struct_has_inv
+    (params (ref itbl buf) (val inv_cnt i64) (val sidx i64))
+    (eff)
+    (req (and (ge inv_cnt 0) (le inv_cnt 128) (ge (len itbl) 640)))
+    (ret bool)
+    (body
+      (if (lt sidx 0) (then (ret false)))
+      (let_mut k 0)
+      (while
+        (inv (and (ge k 0) (le k inv_cnt)))
+        (decreases (sub inv_cnt k))
+        (lt k inv_cnt)
+        (if (eq (load itbl (mul k 5)) sidx)
+          (then (ret true)))
+        (set k (add k 1)))
+      (ret false)))
+
+  ; Looks up `mod_src[ns..ne]` in `fn_tbl` (5 words/fn: [nid, name_s, name_e, ret_sidx, mut_mask]).
+  (fn inv_lookup_fn
+    (params (ref mod_src bytes) (val ns i64) (val ne i64) (ref fn_tbl buf) (val fn_cnt i64))
+    (eff)
+    (req (and (ge ns 0) (le ns ne) (le ne (len mod_src)) (ge fn_cnt 0) (le fn_cnt 1024) (ge (len fn_tbl) 5120)))
+    (ens (and (ge result -1) (lt result fn_cnt)))
+    (ret i64)
+    (body
+      (let mlen (len mod_src))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i fn_cnt)))
+        (decreases (sub fn_cnt i))
+        (lt i fn_cnt)
+        (let fo (mul i 5))
+        (let fs (load fn_tbl (add fo 1)))
+        (let fe (load fn_tbl (add fo 2)))
+        (if (and (ge fs 0) (le fs fe) (le fe mlen))
+          (then
+            (if (call slice_eq mod_src ns ne mod_src fs fe)
+              (then (ret i)))))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Looks up most recent lexical binding for `mod_src[vs..ve]` in `vars` (3 words/var: [vs, ve, sidx]).
+  (fn inv_lookup_var
+    (params (ref mod_src bytes) (val vs i64) (val ve i64) (ref vars buf) (val vcnt i64))
+    (eff)
+    (req (and (ge vs 0) (le vs ve) (le ve (len mod_src)) (ge vcnt 0) (le vcnt 128) (ge (len vars) 384)))
+    (ret i64)
+    (body
+      (let mlen (len mod_src))
+      (let_mut i vcnt)
+      (while
+        (inv (and (ge i 0) (le i vcnt)))
+        (decreases i)
+        (gt i 0)
+        (set i (sub i 1))
+        (let vo (mul i 3))
+        (let bs (load vars vo))
+        (let be (load vars (add vo 1)))
+        (if (and (ge bs 0) (le bs be) (le be mlen))
+          (then
+            (if (call slice_eq mod_src vs ve mod_src bs be)
+              (then (ret (load vars (add vo 2))))))))
+      (ret -1)))
+
+  ; Infers struct index in `stbl` produced by RHS AST expression `rhs` (`(call ...)`, `(struct ...)`, or var atom).
+  (fn inv_infer_rhs_sidx
+    (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val rhs i64) (ref fn_tbl buf) (val fn_cnt i64) (ref stbl buf) (val scnt i64) (ref vars buf) (val vcnt i64))
+    (eff)
+    (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
+              (ge fn_cnt 0) (le fn_cnt 1024) (ge (len fn_tbl) 5120)
+              (ge scnt 0) (le scnt 64) (ge (len stbl) 256)
+              (ge vcnt 0) (le vcnt 128) (ge (len vars) 384)))
+    (ret i64)
+    (body
+      (if (or (lt rhs 0) (ge rhs node_count)) (then (ret -1)))
+      (let mlen (len mod_src))
+      (let kind (shr_u (load mod_ast (add 4 (mul rhs 4))) 56))
+      (if (eq kind 3)
+        (then
+          (let sw (load mod_ast (add 5 (mul rhs 4))))
+          (let s (shr_u sw 32))
+          (let l (band sw MASK_U32))
+          (if (and (ge s 0) (ge l 0) (le l (sub mlen s)))
+            (then (ret (call inv_lookup_var mod_src s (add s l) vars vcnt))))
+          (ret -1)))
+      (if (ne kind 1) (then (ret -1)))
+      (let fc (load mod_ast (add 6 (mul rhs 4))))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret -1)))
+      (let a1 (load mod_ast (add 7 (mul fc 4))))
+      (if (or (lt a1 0) (ge a1 node_count)) (then (ret -1)))
+      (if (ne (shr_u (load mod_ast (add 4 (mul a1 4))) 56) 3) (then (ret -1)))
+      (let aw (load mod_ast (add 5 (mul a1 4))))
+      (let as0 (shr_u aw 32))
+      (let al0 (band aw MASK_U32))
+      (if (or (lt as0 0) (lt al0 0) (gt al0 (sub mlen as0))) (then (ret -1)))
+      (if (call ast_atom_eq mod_src mod_ast node_count fc "call")
+        (then
+          (let slot (call inv_lookup_fn mod_src as0 (add as0 al0) fn_tbl fn_cnt))
+          (if (ge slot 0)
+            (then (ret (load fn_tbl (add (mul slot 5) 3)))))
+          (ret -1)))
+      (if (call ast_atom_eq mod_src mod_ast node_count fc "struct")
+        (then (ret (call inv_find_struct mod_src as0 (add as0 al0) mod_src stbl scnt))))
+      (ret -1)))
+
+  ; Returns true iff loop AST `nid` mutates variable `mod_src[vs..ve]` (of struct `target_sidx`) via
+  ; a `mut` parameter in `(call ...)` or a struct-returning `(set <var> <rhs>)`.
+  (fn inv_loop_mutates_var
+    (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val nid i64) (val depth i64) (val is_loop_root bool)
+            (ref fn_tbl buf) (val fn_cnt i64) (ref stbl buf) (val scnt i64) (ref vars buf) (val vcnt i64)
+            (val vs i64) (val ve i64) (val target_sidx i64))
+    (eff)
+    (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
+              (ge fn_cnt 0) (le fn_cnt 1024) (ge (len fn_tbl) 5120)
+              (ge scnt 0) (le scnt 64) (ge (len stbl) 256)
+              (ge vcnt 0) (le vcnt 128) (ge (len vars) 384)
+              (ge vs 0) (le vs ve) (le ve (len mod_src))))
+    (ret bool)
+    (body
+      (if (or (gt depth 48) (lt nid 0) (ge nid node_count)) (then (ret false)))
+      (if (ne (shr_u (load mod_ast (add 4 (mul nid 4))) 56) 1) (then (ret false)))
+      (let fc (load mod_ast (add 6 (mul nid 4))))
+      (if (or (lt fc 0) (ge fc node_count)) (then (ret false)))
+      (let mlen (len mod_src))
+
+      ; Check `(call <callee> arg0 arg1 ...)`
+      (if (and (not is_loop_root) (call ast_atom_eq mod_src mod_ast node_count fc "call"))
+        (then
+          (let callee_id (load mod_ast (add 7 (mul fc 4))))
+          (if (and (ge callee_id 0) (lt callee_id node_count) (eq (shr_u (load mod_ast (add 4 (mul callee_id 4))) 56) 3))
+            (then
+              (let cw (load mod_ast (add 5 (mul callee_id 4))))
+              (let cs (shr_u cw 32))
+              (let cl (band cw MASK_U32))
+              (if (and (ge cs 0) (ge cl 0) (le cl (sub mlen cs)))
+                (then
+                  (let slot (call inv_lookup_fn mod_src cs (add cs cl) fn_tbl fn_cnt))
+                  (if (ge slot 0)
+                    (then
+                      (let mm (load fn_tbl (add (mul slot 5) 4)))
+                      (let_mut arg (load mod_ast (add 7 (mul callee_id 4))))
+                      (let_mut pi 0)
+                      (while
+                        (inv (and (ge pi 0) (le pi node_count)))
+                        (decreases (sub node_count pi))
+                        (and (ge arg 0) (lt arg node_count) (lt pi node_count))
+                        (if (and (lt pi 60) (ne (band (shr_u mm pi) 1) 0) (eq (shr_u (load mod_ast (add 4 (mul arg 4))) 56) 3))
+                          (then
+                            (let aw (load mod_ast (add 5 (mul arg 4))))
+                            (let as0 (shr_u aw 32))
+                            (let al0 (band aw MASK_U32))
+                            (if (and (ge as0 0) (ge al0 0) (le al0 (sub mlen as0)))
+                              (then
+                                (if (call slice_eq mod_src as0 (add as0 al0) mod_src vs ve)
+                                  (then (ret true)))))))
+                        (set arg (load mod_ast (add 7 (mul arg 4))))
+                        (set pi (add pi 1)))))))))))
+
+      ; Check `(set <var> <rhs>)` with struct-returning RHS matching `target_sidx`
+      (if (and (not is_loop_root) (call ast_atom_eq mod_src mod_ast node_count fc "set"))
+        (then
+          (let lhs (load mod_ast (add 7 (mul fc 4))))
+          (if (and (ge lhs 0) (lt lhs node_count) (eq (shr_u (load mod_ast (add 4 (mul lhs 4))) 56) 3))
+            (then
+              (let lw (load mod_ast (add 5 (mul lhs 4))))
+              (let ls (shr_u lw 32))
+              (let ll (band lw MASK_U32))
+              (if (and (ge ls 0) (ge ll 0) (le ll (sub mlen ls)))
+                (then
+                  (if (call slice_eq mod_src ls (add ls ll) mod_src vs ve)
+                    (then
+                      (let rhs (load mod_ast (add 7 (mul lhs 4))))
+                      (if (eq (call inv_infer_rhs_sidx mod_src mod_ast node_count rhs fn_tbl fn_cnt stbl scnt vars vcnt) target_sidx)
+                        (then (ret true)))))))))))
+
+      ; Recurse through children (skipping leading `(inv ...)` / `(decreases ...)` at loop root)
+      (let_mut ch (load mod_ast (add 7 (mul fc 4))))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count)))
+        (decreases (sub node_count g))
+        (and (ge ch 0) (lt ch node_count) (lt g node_count))
+        (let_mut skip false)
+        (if (and is_loop_root (eq (shr_u (load mod_ast (add 4 (mul ch 4))) 56) 1))
+          (then
+            (let chc (load mod_ast (add 6 (mul ch 4))))
+            (if (or (call ast_atom_eq mod_src mod_ast node_count chc "inv")
+                    (call ast_atom_eq mod_src mod_ast node_count chc "decreases"))
+              (then (set skip true)))))
+        (if (not skip)
+          (then
+            (if (call inv_loop_mutates_var mod_src mod_ast node_count ch (add depth 1) false fn_tbl fn_cnt stbl scnt vars vcnt vs ve target_sidx)
+              (then (ret true)))))
+        (set ch (load mod_ast (add 7 (mul ch 4))))
+        (set g (add g 1)))
+      (ret false)))
+
+  ; Emits automatic `(inv <expanded>)` clauses right after `(while`/`(loop` for every live struct
+  ; variable in `vars[0..vcnt]` mutated inside `loop_nid` via `mut` calls or struct-returning `(set ...)`.
+  (fn emit_loop_auto_invs
+    (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val loop_nid i64)
+            (ref fn_tbl buf) (val fn_cnt i64) (ref invs_tlv bytes) (val inv_cnt i64)
+            (ref stbl buf) (val scnt i64) (ref fspans buf) (ref itbl buf)
+            (ref vars buf) (val vcnt i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4))) (ge loop_nid 0) (lt loop_nid node_count)
+              (ge fn_cnt 0) (le fn_cnt 1024) (ge (len fn_tbl) 5120)
+              (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 64)
+              (ge (len stbl) 256) (ge (len fspans) 1024) (ge (len itbl) 640)
+              (ge vcnt 0) (le vcnt 128) (ge (len vars) 384) (ge (len wr) 2)))
+    (ret unit)
+    (body
+      (let mlen (len mod_src))
+      (let ilen (len invs_tlv))
+      (let inst_tmp (alloc_bytes 4096))
+      (let inst_wr (alloc 2))
+      (let shad (alloc 32))
+      (let scur (alloc 1))
+      (let_mut vi 0)
+      (while
+        (inv (and (ge vi 0) (le vi vcnt)))
+        (decreases (sub vcnt vi))
+        (lt vi vcnt)
+        (let vo (mul vi 3))
+        (let vs (load vars vo))
+        (let ve (load vars (add vo 1)))
+        (let sidx (load vars (add vo 2)))
+        (if (and (ge sidx 0) (lt sidx scnt) (ge vs 0) (le vs ve) (le ve mlen)
+                 (call inv_struct_has_inv itbl inv_cnt sidx))
+          (then
+            ; Skip if shadowed by a later lexical binding with the same variable name
+            (let_mut shadowed false)
+            (let_mut vj (add vi 1))
+            (while
+              (inv (and (ge vj (add vi 1)) (le vj vcnt)))
+              (decreases (sub vcnt vj))
+              (lt vj vcnt)
+              (let vjo (mul vj 3))
+              (let bs (load vars vjo))
+              (let be (load vars (add vjo 1)))
+              (if (and (ge bs 0) (le bs be) (le be mlen))
+                (then
+                  (if (call slice_eq mod_src vs ve mod_src bs be)
+                    (then (set shadowed true) (break)))))
+              (set vj (add vj 1)))
+            (if (and (not shadowed)
+                     (call inv_loop_mutates_var mod_src mod_ast node_count loop_nid 0 true fn_tbl fn_cnt stbl scnt vars vcnt vs ve sidx))
+              (then
+                (let so (mul sidx 4))
+                (let fstart (load stbl (add so 2)))
+                (let fs_cnt (load stbl (add so 3)))
+                (if (and (ge fstart 0) (ge fs_cnt 0) (le (mul (add fstart fs_cnt) 2) (len fspans)))
+                  (then
+                    (let_mut k 0)
+                    (while
+                      (inv (and (ge k 0) (le k inv_cnt)))
+                      (decreases (sub inv_cnt k))
+                      (lt k inv_cnt)
+                      (let io (mul k 5))
+                      (if (eq (load itbl io) sidx)
+                        (then
+                          (let es (load itbl (add io 3)))
+                          (let ee (load itbl (add io 4)))
+                          (if (and (ge es 0) (le es ee) (le ee ilen))
+                            (then
+                              (let elen_i (sub ee es))
+                              (let expr_copy (alloc_bytes elen_i))
+                              (if (gt elen_i 0) (then (copy_bytes expr_copy 0 invs_tlv es elen_i)))
+                              (store scur 0 0)
+                              (store inst_wr 0 0)
+                              (store inst_wr 1 0)
+                              (do (call inv_instantiate_item expr_copy scur 0 mod_src vs ve mod_src fspans fstart fs_cnt shad 0 inst_tmp inst_wr))
+                              (let il_out (load inst_wr 0))
+                              (if (and (eq (load inst_wr 1) 0) (gt il_out 0) (le il_out (len inst_tmp)))
+                                (then
+                                  (do (call w_lit out wr " (inv "))
+                                  (do (call w_slice out wr inst_tmp 0 il_out))
+                                  (do (call w_u8 out wr CH_RPAREN))))))))
+                      (set k (add k 1)))))))))
+        (set vi (add vi 1)))
+      (ret unit)))
+
+  ; Emits an AST node while tracking lexical struct bindings and auto-injecting struct invariants on `(while`/`(loop`.
+  (fn emit_node_with_loop_invs
+    (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val nid i64) (val depth i64)
+            (ref fn_tbl buf) (val fn_cnt i64) (ref invs_tlv bytes) (val inv_cnt i64)
+            (ref stbl buf) (val scnt i64) (ref fspans buf) (ref itbl buf)
+            (mut vars buf) (val vcnt i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
+              (ge fn_cnt 0) (le fn_cnt 1024) (ge (len fn_tbl) 5120)
+              (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 64)
+              (ge (len stbl) 256) (ge (len fspans) 1024) (ge (len itbl) 640)
+              (ge vcnt 0) (le vcnt 128) (ge (len vars) 384) (ge (len wr) 2)))
+    (ret unit)
+    (body
+      (if (or (gt depth 128) (lt nid 0) (ge nid node_count)) (then (ret unit)))
+      (let kind (shr_u (load mod_ast (add 4 (mul nid 4))) 56))
+      (if (ne kind 1)
+        (then
+          (do (call emit_ast_verbatim mod_src mod_ast node_count nid 0 out wr))
+          (ret unit)))
+      (let fc (load mod_ast (add 6 (mul nid 4))))
+      (if (or (lt fc 0) (ge fc node_count))
+        (then
+          (do (call emit_ast_verbatim mod_src mod_ast node_count nid 0 out wr))
+          (ret unit)))
+      (let mlen (len mod_src))
+      (let is_loop (or (call ast_atom_eq mod_src mod_ast node_count fc "while")
+                       (call ast_atom_eq mod_src mod_ast node_count fc "loop")))
+      (let is_scoped (or is_loop
+                         (or (call ast_atom_eq mod_src mod_ast node_count fc "body")
+                             (or (call ast_atom_eq mod_src mod_ast node_count fc "then")
+                                 (or (call ast_atom_eq mod_src mod_ast node_count fc "else")
+                                     (or (call ast_atom_eq mod_src mod_ast node_count fc "arm")
+                                         (call ast_atom_eq mod_src mod_ast node_count fc "arena_scope")))))))
+      (do (call w_u8 out wr CH_LPAREN))
+      (do (call emit_ast_verbatim mod_src mod_ast node_count fc 0 out wr))
+      (if is_loop
+        (then
+          (do (call emit_loop_auto_invs mod_src mod_ast node_count nid fn_tbl fn_cnt invs_tlv inv_cnt stbl scnt fspans itbl vars vcnt out wr))))
+      (let_mut cur_vcnt vcnt)
+      (let_mut ch (load mod_ast (add 7 (mul fc 4))))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g node_count) (ge cur_vcnt 0) (le cur_vcnt 128)))
+        (decreases (sub node_count g))
+        (and (ge ch 0) (lt ch node_count) (lt g node_count))
+        (do (call w_u8 out wr CH_SPACE))
+        (do (call emit_node_with_loop_invs mod_src mod_ast node_count ch (add depth 1) fn_tbl fn_cnt invs_tlv inv_cnt stbl scnt fspans itbl vars cur_vcnt out wr))
+        (if (and is_scoped (eq (shr_u (load mod_ast (add 4 (mul ch 4))) 56) 1) (lt cur_vcnt 128))
+          (then
+            (let sfc (load mod_ast (add 6 (mul ch 4))))
+            (if (and (ge sfc 0) (lt sfc node_count)
+                     (or (call ast_atom_eq mod_src mod_ast node_count sfc "let")
+                         (call ast_atom_eq mod_src mod_ast node_count sfc "let_mut")))
+              (then
+                (let vnid (load mod_ast (add 7 (mul sfc 4))))
+                (if (and (ge vnid 0) (lt vnid node_count) (eq (shr_u (load mod_ast (add 4 (mul vnid 4))) 56) 3))
+                  (then
+                    (let vw (load mod_ast (add 5 (mul vnid 4))))
+                    (let vs (shr_u vw 32))
+                    (let vl (band vw MASK_U32))
+                    (if (and (ge vs 0) (ge vl 0) (le vl (sub mlen vs)))
+                      (then
+                        (let rhs (load mod_ast (add 7 (mul vnid 4))))
+                        (let rsidx (call inv_infer_rhs_sidx mod_src mod_ast node_count rhs fn_tbl fn_cnt stbl scnt vars cur_vcnt))
+                        (let vo (mul cur_vcnt 3))
+                        (store vars vo vs)
+                        (store vars (add vo 1) (add vs vl))
+                        (store vars (add vo 2) rsidx)
+                        (set cur_vcnt (add cur_vcnt 1))))))))))
+        (set ch (load mod_ast (add 7 (mul ch 4))))
+        (set g (add g 1)))
+      (do (call w_u8 out wr CH_RPAREN))
+      (ret unit)))
+
+  ; Emits a `(body ...)` clause with parameter struct bindings seeded for automatic loop-invariant injection.
+  (fn emit_fn_body_with_loop_invs
+    (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val body_nid i64)
+            (ref mp_spans buf) (val mpc i64) (ref fn_tbl buf) (val fn_cnt i64)
+            (ref invs_tlv bytes) (val inv_cnt i64) (ref stbl buf) (val scnt i64)
+            (ref fspans buf) (ref itbl buf) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4)))
+              (ge mpc 0) (le mpc 32) (ge (len mp_spans) 128)
+              (ge fn_cnt 0) (le fn_cnt 1024) (ge (len fn_tbl) 5120)
+              (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 64)
+              (ge (len stbl) 256) (ge (len fspans) 1024) (ge (len itbl) 640) (ge (len wr) 2)))
+    (ret unit)
+    (body
+      (let mlen (len mod_src))
+      (let vars (alloc 384))
+      (let_mut vcnt 0)
+      (let_mut pi 0)
+      (while
+        (inv (and (ge pi 0) (le pi mpc) (ge vcnt 0) (le vcnt 128)))
+        (decreases (sub mpc pi))
+        (lt pi mpc)
+        (let mpns (load mp_spans (mul pi 4)))
+        (let mpne (load mp_spans (add (mul pi 4) 1)))
+        (let mpts (load mp_spans (add (mul pi 4) 2)))
+        (let mpte (load mp_spans (add (mul pi 4) 3)))
+        (if (and (ge mpns 0) (le mpns mpne) (le mpne mlen) (ge mpts 0) (le mpts mpte) (le mpte mlen) (lt vcnt 128))
+          (then
+            (let psidx (call inv_find_struct mod_src mpts mpte mod_src stbl scnt))
+            (let vo (mul vcnt 3))
+            (store vars vo mpns)
+            (store vars (add vo 1) mpne)
+            (store vars (add vo 2) psidx)
+            (set vcnt (add vcnt 1))))
+        (set pi (add pi 1)))
+      (do (call emit_node_with_loop_invs mod_src mod_ast node_count body_nid 0 fn_tbl fn_cnt invs_tlv inv_cnt stbl scnt fspans itbl vars vcnt out wr))
+      (ret unit)))
+
   ; Emits a non-exported top-level item `cur`, splicing matching struct `## Invariants` into internal `(fn ...)`
-  ; clauses while preserving all existing `(req ...)` and `(ens ...)` clauses verbatim.
+  ; clauses and auto-injecting struct invariants onto loops while preserving all existing `(req ...)` / `(ens ...)` clauses.
   (fn emit_internal_item_with_invs
-    (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val cur i64) (ref invs_tlv bytes) (val inv_cnt i64) (ref stbl buf) (val scnt i64) (ref fspans buf) (ref itbl buf) (mut out bytes) (mut wr buf))
+    (params (ref mod_src bytes) (ref mod_ast buf) (val node_count i64) (val cur i64) (ref fn_tbl buf) (val fn_cnt i64) (ref invs_tlv bytes) (val inv_cnt i64) (ref stbl buf) (val scnt i64) (ref fspans buf) (ref itbl buf) (mut out bytes) (mut wr buf))
     (eff alloc)
     (req (and (ge node_count 1) (ge (len mod_ast) (add 4 (mul node_count 4))) (ge cur 0) (lt cur node_count)
+              (ge fn_cnt 0) (le fn_cnt 1024) (ge (len fn_tbl) 5120)
               (ge inv_cnt 0) (le inv_cnt 128) (ge scnt 0) (le scnt 64)
               (ge (len stbl) 256) (ge (len fspans) 1024) (ge (len itbl) 640) (ge (len wr) 2)))
     (ret unit)
@@ -2606,7 +3020,8 @@
                     (if (eq (load itbl (mul k 5)) rsidx)
                       (then (set any_match true) (break)))
                     (set k (add k 1)))))))))
-      (if (not any_match)
+      (let is_dep_fn (call inv_fn_is_dep mod_src fns fne))
+      (if (and (not any_match) is_dep_fn)
         (then
           (do (call emit_ast_verbatim mod_src mod_ast node_count cur 0 out wr))
           (ret unit)))
@@ -2750,7 +3165,9 @@
             (if (and (eq (load ens_wr 1) 0) (gt ens_used 0) (le ens_used (len ens_tmp)))
               (then (do (call w_slice out wr ens_tmp 0 ens_used))))))
         (do (call w_u8 out wr CH_SPACE))
-        (do (call emit_ast_verbatim mod_src mod_ast node_count cl 0 out wr))
+        (if (and (not is_dep_fn) (call ast_atom_eq mod_src mod_ast node_count cfc "body"))
+          (then (do (call emit_fn_body_with_loop_invs mod_src mod_ast node_count cl mp_spans mpc fn_tbl fn_cnt invs_tlv inv_cnt stbl scnt fspans itbl out wr)))
+          (else (do (call emit_ast_verbatim mod_src mod_ast node_count cl 0 out wr))))
         (set cl (load mod_ast (add 7 (mul cl 4))))
         (set cg (add cg 1)))
       (do (call w_u8 out wr CH_RPAREN))
@@ -2795,8 +3212,8 @@
         (then (ret (call mk_err "missing module name"))))
       (let first_item (load mod_ast (add 7 (mul mod_ns 4))))
 
-      ; Index all top-level `(fn <name> ...)` in `mod_ast`: up to 1024 fns, 3 words each [nid, name_s, name_e]
-      (let fn_tbl (alloc 3072))
+      ; Index all top-level `(fn <name> ...)` in `mod_ast`: up to 1024 fns, 5 words each [nid, name_s, name_e, ret_sidx, mut_mask]
+      (let fn_tbl (alloc 5120))
       (let_mut fn_cnt 0)
       (let_mut cur first_item)
       (let_mut g 0)
@@ -2815,9 +3232,12 @@
                     (let sw (load mod_ast (add 5 (mul nid_nm 4))))
                     (let ns (shr_u sw 32))
                     (let nl (band sw MASK_U32))
-                    (store fn_tbl (mul fn_cnt 3) cur)
-                    (store fn_tbl (add (mul fn_cnt 3) 1) ns)
-                    (store fn_tbl (add (mul fn_cnt 3) 2) (add ns nl))
+                    (let fo (mul fn_cnt 5))
+                    (store fn_tbl fo cur)
+                    (store fn_tbl (add fo 1) ns)
+                    (store fn_tbl (add fo 2) (add ns nl))
+                    (store fn_tbl (add fo 3) -1)
+                    (store fn_tbl (add fo 4) 0)
                     (set fn_cnt (add fn_cnt 1))))))))
         (set cur (load mod_ast (add 7 (mul cur 4))))
         (set g (add g 1)))
@@ -2928,12 +3348,13 @@
               (inv (and (ge fi 0) (le fi fn_cnt)))
               (decreases (sub fn_cnt fi))
               (lt fi fn_cnt)
-              (let fns (load fn_tbl (add (mul fi 3) 1)))
-              (let fne (load fn_tbl (add (mul fi 3) 2)))
+              (let fo (mul fi 5))
+              (let fns (load fn_tbl (add fo 1)))
+              (let fne (load fn_tbl (add fo 2)))
               (if (and (ge fns 0) (le fns fne) (le fne mlen))
                 (then
                   (if (call slice_eq exports_tlv ns ne mod_src fns fne)
-                    (then (set matched_nid (load fn_tbl (mul fi 3))) (break)))))
+                    (then (set matched_nid (load fn_tbl fo)) (break)))))
               (set fi (add fi 1)))
             (if (lt matched_nid 0)
               (then
@@ -3114,10 +3535,30 @@
                 (store itbl (add io 4) ee)
                 (set ipos ee)
                 (set ii (add ii 1)))
-              (set inv_cnt ii)))))
+              (set inv_cnt ii)
+              ; Populate `ret_sidx` and `mut_mask` in `fn_tbl` for loop-invariant inference
+              (let_mut fmeta_i 0)
+              (while
+                (inv (and (ge fmeta_i 0) (le fmeta_i fn_cnt)))
+                (decreases (sub fn_cnt fmeta_i))
+                (lt fmeta_i fn_cnt)
+                (let fo (mul fmeta_i 5))
+                (let fn_nid (load fn_tbl fo))
+                (if (and (ge fn_nid 0) (lt fn_nid node_count))
+                  (then
+                    (let _pc (call inspect_ast_fn mod_src mod_ast node_count fn_nid mp_spans ret_span))
+                    (let rs0 (load ret_span 0))
+                    (let re0 (load ret_span 1))
+                    (let mm0 (load ret_span 2))
+                    (store fn_tbl (add fo 4) mm0)
+                    (if (and (ge rs0 0) (le rs0 re0) (le re0 mlen))
+                      (then
+                        (let rsidx (call inv_find_struct mod_src rs0 re0 mod_src stbl scnt))
+                        (store fn_tbl (add fo 3) rsidx)))))
+                (set fmeta_i (add fmeta_i 1)))))))
 
       ; Rewrite module with spec-authoritative (req ...) and (ens ...) clauses
-      (let out_cap (add (mul mlen 2) (add (mul elen 4) (add (mul ilen 16) 65536))))
+      (let out_cap (add (mul mlen 2) (add (mul elen 4) (add (mul ilen 32) 65536))))
       (let out (alloc_bytes out_cap))
       (let wr (alloc 2))
       (store wr 0 0)
@@ -3148,7 +3589,7 @@
           (set k (add k 1)))
         (if (lt match_ei 0)
           (then
-            (do (call emit_internal_item_with_invs mod_src mod_ast node_count cur invs_tlv inv_cnt stbl scnt fspans itbl out wr)))
+            (do (call emit_internal_item_with_invs mod_src mod_ast node_count cur fn_tbl fn_cnt invs_tlv inv_cnt stbl scnt fspans itbl out wr)))
           (else
             ; Build rename table for `match_ei`
             (let eo (mul match_ei 8))
@@ -3262,7 +3703,9 @@
                         (set ep ee)
                         (set eni (add eni 1)))))
                   (do (call w_u8 out wr CH_SPACE))
-                  (do (call emit_ast_verbatim mod_src mod_ast node_count cl 0 out wr))))
+                  (if (and (gt inv_cnt 0) (call ast_atom_eq mod_src mod_ast node_count cfc "body"))
+                    (then (do (call emit_fn_body_with_loop_invs mod_src mod_ast node_count cl mp_spans mpc fn_tbl fn_cnt invs_tlv inv_cnt stbl scnt fspans itbl out wr)))
+                    (else (do (call emit_ast_verbatim mod_src mod_ast node_count cl 0 out wr))))))
               (set cl (load mod_ast (add 7 (mul cl 4))))
               (set cg (add cg 1)))
             (do (call w_u8 out wr CH_RPAREN))))

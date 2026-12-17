@@ -3,7 +3,7 @@
 Self-hosted `.trn.v.md` verification analysis pass: parses canonical `#### Fuzz` headings and single-backtick relational/boolean rules, generates deterministic corpus + mutated fuzz batches (`XorShift64`), synthesizes valid extremal boundary corners from `Given` (`requires`) contracts, and validates/overlays spec-authoritative `(req ...)` / `(ens ...)` contracts directly on S-expression module ASTs.
 
 ## Limits
-- Wasm size: <= 56 KB
+- Wasm size: <= 62 KB
 
 ## Behavior
 
@@ -61,7 +61,7 @@ Validates all spec-declared export signatures against `mod_ast` (duplicate expor
 
 ### `overlay_spec_contracts_with_invs(mod_src: bytes, mod_ast: buf, exports_tlv: bytes, invs_tlv: bytes) -> bytes`
 
-Performs full spec-authoritative contract overlay for exported functions and additionally injects matching struct `## Invariants` from `invs_tlv` onto non-exported internal functions (preserving their existing `(req ...)` / `(ens ...)` clauses).
+Performs full spec-authoritative contract overlay for exported functions, injects matching struct `## Invariants` from `invs_tlv` onto non-exported internal functions (preserving their existing `(req ...)` / `(ens ...)` clauses), and automatically injects `(inv ...)` loop invariants onto `(while ...)` and `(loop ...)` blocks for live struct variables whose types declare `## Invariants` and that are mutated inside the loop via `mut` calls or struct-returning `(set ...)` reassignments.
 
 - Returns `len(result) >= 1`
 
