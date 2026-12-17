@@ -9,7 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
-    SelfHostDiagCode, check_module_with_wasm, emit_wasm, parse_module, precompile_aot,
+    SelfHostDiagCode, check_module_with_wasm, check_source_self_hosted, emit_wasm, parse_module,
+    precompile_aot,
 };
 
 fn repo_file(rel: &str) -> PathBuf {
@@ -187,4 +188,71 @@ fn self_hosted_checker_catches_capabilities_loops_holes_and_structure_errors() {
             res.diagnostics
         );
     }
+}
+
+#[test]
+fn checker_rejects_mut_and_mv_calls_in_short_circuit_operands() {
+    let base = "
+      (fn touch_mut (params (mut b buf)) (eff) (ret bool) (body (ret true)))
+      (fn take_mv (params (mv b buf)) (eff) (ret bool) (body (ret true)))
+    ";
+    let rejected = [
+        (
+            "mut in and rhs",
+            format!(
+                "(module sc_bad1 {base} (fn f (params (val flag bool) (mut b buf)) (eff) (ret bool) (body (ret (and flag (call touch_mut b))))))"
+            ),
+        ),
+        (
+            "mut in or rhs",
+            format!(
+                "(module sc_bad2 {base} (fn f (params (val flag bool) (mut b buf)) (eff) (ret bool) (body (ret (or flag (call touch_mut b))))))"
+            ),
+        ),
+        (
+            "mut in implies rhs",
+            format!(
+                "(module sc_bad3 {base} (fn f (params (val flag bool) (mut b buf)) (eff) (ret bool) (body (ret (implies flag (call touch_mut b))))))"
+            ),
+        ),
+        (
+            "mv in and rhs",
+            format!(
+                "(module sc_bad4 {base} (fn f (params (val flag bool) (mv b buf)) (eff) (ret bool) (body (ret (and flag (call take_mv b))))))"
+            ),
+        ),
+    ];
+    for (label, src) in rejected {
+        let res = check_source_self_hosted(&src).expect("check");
+        assert!(!res.ok, "expected failure for '{label}', got ok");
+        assert!(
+            res.diagnostics
+                .iter()
+                .any(|d| d.code == SelfHostDiagCode::EAliasingConflict
+                    && d.message.contains("short-circuiting")),
+            "case '{label}': expected EAliasingConflict short-circuit diagnostic, got {:?}",
+            res.diagnostics
+        );
+    }
+
+    // First operand executes unconditionally; explicit `if` control flow is also permitted.
+    let ok_first = format!(
+        "(module sc_ok1 {base} (fn f (params (val flag bool) (mut b buf)) (eff) (ret bool) (body (ret (and (call touch_mut b) flag)))))"
+    );
+    let res1 = check_source_self_hosted(&ok_first).expect("check ok1");
+    assert!(
+        res1.ok,
+        "first operand must be allowed: {:?}",
+        res1.diagnostics
+    );
+
+    let ok_if = format!(
+        "(module sc_ok2 {base} (fn f (params (val flag bool) (mut b buf)) (eff) (ret bool) (body (if flag (then (ret (call touch_mut b))) (else (ret false))))))"
+    );
+    let res2 = check_source_self_hosted(&ok_if).expect("check ok2");
+    assert!(
+        res2.ok,
+        "explicit if must be allowed: {:?}",
+        res2.diagnostics
+    );
 }

@@ -8,9 +8,9 @@ use terrane::smt::{ObligationStatus, Z3Config};
 use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
     BOOTSTRAP_CLI_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PASSES, CompileVerifyOutcome,
-    CompileVerifyRequest, OutputKind, RunConfig, RuntimeError, SmtMode, check_source_self_hosted,
-    emit_wasm, parse_module, run_compile_verify_self_hosted, run_wasm, run_wasm_with_bytes,
-    run_wasm_with_bytes_slices, run_wasm_with_raw_args,
+    CompileVerifyRequest, OutputKind, RunConfig, RuntimeError, SmtMode, WasmArg,
+    check_source_self_hosted, emit_wasm, parse_module, run_compile_verify_self_hosted, run_wasm,
+    run_wasm_args, run_wasm_with_bytes,
 };
 
 fn build_smt_req_tlv(targets: &[&str], bundle: &str) -> Vec<u8> {
@@ -200,11 +200,10 @@ fn host_wasm_exec_runs_arithmetic_and_lexer_children() {
         allowed_effects_mask: Some(1 | 1024), // alloc | wasm (NO io!)
         ..RunConfig::default()
     };
-    let run = run_wasm_with_bytes_slices(
+    let run = run_wasm_args(
         &parent_wasm,
         "exec_child",
-        &[&add_child_wasm, &req_add],
-        &[],
+        &[WasmArg::Bytes(&add_child_wasm), WasmArg::Bytes(&req_add)],
         OutputKind::Bytes,
         &cfg,
     )
@@ -223,11 +222,13 @@ fn host_wasm_exec_runs_arithmetic_and_lexer_children() {
         1, // alloc only
         &[ExecArg::Bytes(b"(module hi)")],
     );
-    let run_lex = run_wasm_with_bytes_slices(
+    let run_lex = run_wasm_args(
         &parent_wasm,
         "exec_child",
-        &[BOOTSTRAP_LEXER_WASM, &req_lex],
-        &[],
+        &[
+            WasmArg::Bytes(BOOTSTRAP_LEXER_WASM),
+            WasmArg::Bytes(&req_lex),
+        ],
         OutputKind::Bytes,
         &cfg,
     )
@@ -260,11 +261,13 @@ fn host_wasm_exec_enforces_monotonic_attenuation_and_depth_cap() {
 ";
     let io_child_wasm = emit_wasm(&parse_module(io_child_src).expect("parse")).expect("emit");
     let req_escalate = build_wasm_exec_req_tlv("loud", 0, 0, 0, 2047, &[]);
-    let esc_run = run_wasm_with_bytes_slices(
+    let esc_run = run_wasm_args(
         &parent_wasm,
         "exec_child",
-        &[&io_child_wasm, &req_escalate],
-        &[],
+        &[
+            WasmArg::Bytes(&io_child_wasm),
+            WasmArg::Bytes(&req_escalate),
+        ],
         OutputKind::Bytes,
         &cfg,
     )
@@ -290,11 +293,13 @@ fn host_wasm_exec_enforces_monotonic_attenuation_and_depth_cap() {
             ExecArg::Bytes(&req_escalate),
         ],
     );
-    let meta_run = run_wasm_with_bytes_slices(
+    let meta_run = run_wasm_args(
         &parent_wasm,
         "exec_child",
-        &[&parent_wasm, &req_default_meta],
-        &[],
+        &[
+            WasmArg::Bytes(&parent_wasm),
+            WasmArg::Bytes(&req_default_meta),
+        ],
         OutputKind::Bytes,
         &cfg,
     )
@@ -314,11 +319,13 @@ fn host_wasm_exec_enforces_monotonic_attenuation_and_depth_cap() {
         wasm_exec_depth: 4,
         ..RunConfig::default()
     };
-    let deep_run = run_wasm_with_bytes_slices(
+    let deep_run = run_wasm_args(
         &parent_wasm,
         "exec_child",
-        &[&io_child_wasm, &req_escalate],
-        &[],
+        &[
+            WasmArg::Bytes(&io_child_wasm),
+            WasmArg::Bytes(&req_escalate),
+        ],
         OutputKind::Bytes,
         &deep_cfg,
     )
@@ -382,11 +389,10 @@ fn smt_and_wasm_capabilities_are_confined_statically_and_at_runtime() {
     )
     .expect("parse wasm mod");
     let wasm_bin = emit_wasm(&wasm_mod).expect("emit wasm");
-    let wasm_err = run_wasm_with_bytes_slices(
+    let wasm_err = run_wasm_args(
         &wasm_bin,
         "f",
-        &[b"", b""],
-        &[],
+        &[WasmArg::Bytes(b""), WasmArg::Bytes(b"")],
         OutputKind::Bytes,
         &std_cfg,
     )
@@ -431,12 +437,15 @@ fn self_hosted_cli_wasm_run_bootstrap_check_passes_bit_exact() {
         ..RunConfig::default()
     };
 
-    let run = run_wasm_with_raw_args(
+    let run = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "run_bootstrap",
-        &[1, 1, 1],
-        &[b"plates/compiler/.trn/bootstrap"],
-        &[],
+        &[
+            WasmArg::Scalar(1),
+            WasmArg::Scalar(1),
+            WasmArg::Scalar(1),
+            WasmArg::Bytes(b"plates/compiler/.trn/bootstrap"),
+        ],
         OutputKind::Bytes,
         &cfg,
     )

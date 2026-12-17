@@ -3,7 +3,8 @@
 ; and emits a self-contained UTF-8 SMT-LIB2 query bundle (`bytes`) delimited by `;@@QUERY ` headers,
 ; proved 100% bounds-safe by Z3 and consumable directly by native `z3` or browser `z3.wasm`.
 (module compiler/smt_vcgen
-  (const ST_WORDS i64 17489)
+  (const ST_WORDS i64 17490)
+  (const ST_OVERFLOW i64 17489)
   (const ST_OLD_ENV_N i64 11144)
   (const ST_OLD_ENV_BASE i64 11145)
   (const MAX_OLD_ENV i64 64)
@@ -490,7 +491,9 @@
         (then (ret pos)))
       (let_mut n length)
       (if (gt (add pos n) plen)
-        (then (set n (sub plen pos))))
+        (then
+          (if (eq (load st ST_OVERFLOW) 0) (then (store st ST_OVERFLOW 1)))
+          (set n (sub plen pos))))
       (copy_bytes pool pos pool off n)
       (set pos (add pos n))
       (store st 0 pos)
@@ -507,6 +510,8 @@
       (let_mut pos (load st 0))
       (if (lt pos 0) (then (set pos 0)))
       (if (gt pos plen) (then (set pos plen)))
+      (if (gt (add pos (len s)) plen)
+        (then (if (eq (load st ST_OVERFLOW) 0) (then (store st ST_OVERFLOW 1)))))
       (set pos (call buf_write_bytes pool pos s))
       (store st 0 pos)
       (ret pos)))
@@ -522,6 +527,8 @@
       (let_mut pos (load st 0))
       (if (lt pos 0) (then (set pos 0)))
       (if (gt pos plen) (then (set pos plen)))
+      (if (ge pos plen)
+        (then (if (eq (load st ST_OVERFLOW) 0) (then (store st ST_OVERFLOW 1)))))
       (set pos (call buf_write_u64 pool pos v))
       (store st 0 pos)
       (ret pos)))
@@ -1250,6 +1257,7 @@
       (let_mut pos (load st 1))
       (if (lt pos 0) (then (set pos 0)))
       (if (gt pos olen) (then (set pos olen)))
+      (if (ne (load st ST_OVERFLOW) 0) (then (ret pos)))
 
       ; Header: `;@@QUERY <fn>|<kind>|<line>:<col>|<witness_csv>\n`
       (let fn_span (load st 5))
@@ -1353,6 +1361,8 @@
       ; Negated goal + (check-sat)
       (set pos (call buf_write_bytes out pos "(assert (not "))
       (set pos (call buf_write_handle out pos pool goal_h))
+      (if (gt (add pos 15) olen)
+        (then (store st ST_OVERFLOW 2)))
       (set pos (call buf_write_bytes out pos "))\n(check-sat)\n"))
 
       (store st 1 pos)
@@ -4487,6 +4497,7 @@
       (store st ST_CONST_COUNT 0)
       (store st ST_SMT_MODE mode)
       (store st ST_REAL_COUNT 0)
+      (store st ST_OVERFLOW 0)
 
       ; Pass 0: collect `(struct ...)`, `(enum ...)`, and `(const ...)` definitions and count `(fn ...)` items
       (let_mut fn_count 0)
@@ -4736,10 +4747,10 @@
         (set cur_fn fnext)
         (set p1g (add p1g 1)))
 
-      ; Allocate proportional string pool (256 KB .. 2 MB) and output buffer (64 KB .. 12 MB)
+      ; Allocate proportional string pool (256 KB .. 4 MB) and output buffer (64 KB .. 24 MB)
       (let pool_scaled (mul node_count 256))
       (let_mut pool_cap (select (gt pool_scaled 262144) pool_scaled 262144))
-      (if (gt pool_cap 2097152) (then (set pool_cap 2097152)))
+      (if (gt pool_cap 4194304) (then (set pool_cap 4194304)))
       (let pool (alloc_bytes pool_cap))
       (let scaled (mul node_count 1024))
       (let_mut out_cap (select (gt scaled 65536) scaled 65536))
@@ -4773,7 +4784,23 @@
           (then
             (arena_scope
               (let _vf (call verify_single_fn src ast node_count fn_tbl fn_count st pool out_buf fspan first_cl fmeta)))))
+        (if (ne (load st ST_OVERFLOW) 0) (then (break)))
         (set fi (add fi 1)))
+
+      ; Fail closed with an explicit `;@@ERROR ` sentinel if pool or output buffer saturated
+      (let ovf (load st ST_OVERFLOW))
+      (if (eq ovf 1)
+        (then
+          (let msg ";@@ERROR smt_vcgen string pool capacity exceeded; decompose large functions or nested loops into smaller helpers\n")
+          (let err_out (alloc_bytes (len msg)))
+          (let _ce (call buf_write_bytes err_out 0 msg))
+          (ret err_out)))
+      (if (eq ovf 2)
+        (then
+          (let msg ";@@ERROR smt_vcgen query buffer capacity exceeded; decompose large functions or nested loops into smaller helpers\n")
+          (let err_out (alloc_bytes (len msg)))
+          (let _ce (call buf_write_bytes err_out 0 msg))
+          (ret err_out)))
 
       ; Copy exact emitted slice into tightly sized output buffer
       (let_mut out_len (load st 1))

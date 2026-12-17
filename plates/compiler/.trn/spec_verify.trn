@@ -1647,14 +1647,18 @@
       (if (or (lt a2 0) (ge a2 node_count)) (then (ret unit)))
       (let s1 (call ast_bound_slot psrc ptbl pcnt src ast node_count a1))
       (let s2 (call ast_bound_slot psrc ptbl pcnt src ast node_count a2))
-      (if (and (ge s1 0) (call ast_const_int src ast node_count a2 0 tmp))
+      (if (ge s1 0)
         (then
-          (do (call apply_const_bound dom s1 op (load tmp 0)))
-          (ret unit)))
-      (if (and (ge s2 0) (call ast_const_int src ast node_count a1 0 tmp))
+          (if (call ast_const_int src ast node_count a2 0 tmp)
+            (then
+              (do (call apply_const_bound dom s1 op (load tmp 0)))
+              (ret unit)))))
+      (if (ge s2 0)
         (then
-          (do (call apply_const_bound dom s2 (call flip_cmp op) (load tmp 0)))
-          (ret unit)))
+          (if (call ast_const_int src ast node_count a1 0 tmp)
+            (then
+              (do (call apply_const_bound dom s2 (call flip_cmp op) (load tmp 0)))
+              (ret unit)))))
       (if (and (ge s1 0) (ge s2 0))
         (then
           (let rc (load rel_cnt 0))

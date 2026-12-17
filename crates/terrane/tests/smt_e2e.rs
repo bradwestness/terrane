@@ -900,3 +900,30 @@ Triggers an undecidable / nonlinear solver timeout under a tiny timeout budget.
         report.failures
     );
 }
+
+#[test]
+fn smt_bundle_error_sentinel_and_truncated_query_fail_closed() {
+    let err = prove_smt_bundle(
+        "overflow_mod",
+        ";@@ERROR smt_vcgen string pool capacity exceeded; decompose large functions\n",
+        &Z3Config::default(),
+    )
+    .expect_err("expected ;@@ERROR sentinel to fail closed");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("string pool capacity exceeded"),
+        "expected overflow message, got: {msg}"
+    );
+
+    let trunc = prove_smt_bundle(
+        "truncated_mod",
+        ";@@QUERY big_fn|ens|42:7|\n(set-logic ALL)\n(assert (not true))\n",
+        &Z3Config::default(),
+    )
+    .expect_err("expected query missing (check-sat) to fail closed");
+    let trunc_msg = trunc.to_string();
+    assert!(
+        trunc_msg.contains("truncated SMT-LIB2 script") && trunc_msg.contains("big_fn"),
+        "expected explicit truncation diagnostic naming big_fn, got: {trunc_msg}"
+    );
+}
