@@ -86,6 +86,35 @@
           (set pos (add pos 1))))
       (ret pos)))
 
+  ; Computes the exact ASCII byte length (1..=20) of unsigned 64-bit bit-pattern `v_in` in base 10.
+  (fn u64_decimal_len
+    (params (val v_in i64))
+    (eff)
+    (ens (and (ge result 1) (le result 20)))
+    (ret i64)
+    (body
+      (if (ge v_in 0) (then (ret (call i64_decimal_len v_in))))
+      (let ql (call i64_decimal_len (div (shr_u v_in 1) 5)))
+      (if (lt ql 20) (then (ret (add ql 1))))
+      (ret 20)))
+
+  ; Formats unsigned 64-bit bit-pattern `v_in` in base 10 into `dst[pos_in..]`, clamped safely to `len(dst)`.
+  (fn write_u64
+    (params (mut dst bytes) (val pos_in i64) (val v_in i64))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in (len dst))))
+    (ens (and (ge result pos_in) (le result (len dst))))
+    (ret i64)
+    (body
+      (if (ge v_in 0) (then (ret (call write_i64 dst pos_in v_in))))
+      (let h (shr_u v_in 1))
+      (let_mut pos (call write_i64 dst pos_in (div h 5)))
+      (if (lt pos (len dst))
+        (then
+          (store_u8 dst pos (add 48 (add (mul (rem h 5) 2) (band v_in 1))))
+          (set pos (add pos 1))))
+      (ret pos)))
+
   ; Formats unsigned 64-bit bit-pattern `v_in` as 16-digit lowercase hex into `dst[pos_in..]`.
   (fn write_hex64
     (params (mut dst bytes) (val pos_in i64) (val v_in i64))

@@ -90,6 +90,12 @@ Formats signed 64-bit `value` in base 10 via `std/core/fmt::write_i64` into `b` 
 
 - Returns `result == b.count and b.count >= old(b.count)`
 
+### `str_buf_push_u64(b: StrBuf, value: int) -> int`
+
+Formats unsigned 64-bit bit-pattern `value` in base 10 via `std/core/fmt::write_u64` into `b` and returns the new length.
+
+- Returns `result == b.count and b.count >= old(b.count)`
+
 ### `str_buf_push_json_str(b: StrBuf, src: bytes) -> int`
 
 Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00XX` for control bytes `< 0x20`; no-op if `len(src) > 1 MiB` or the 64 MiB buffer cap would be exceeded).

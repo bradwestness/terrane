@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Unsigned 64-Bit Decimal Formatting (`std/core/fmt`, `std/alloc/str_buf`):** Added `u64_decimal_len` and overflow-safe `write_u64` to `plates/std/core/fmt` (plus `str_buf_push_u64` to `plates/std/alloc/str_buf`), backed by native `plates/std/core/tests/core_suite` cases (covering `0`, `9`, `42`, `i64::MAX`, `i64::MIN`, `-1`, and clamped buffers), and dogfooded `sb::str_buf_push_u64` inside `plates/cli/verify/.trn/scenarios/00_common.trn::sb_push_seed_wit`.
+
+### Fixed
+- **Z3-Proved Non-Truncating `copy_slice` & Explicit Cap Errors (`cli/verify/driver`):** Replaced the silent empty-slice fallback in `plates/cli/verify/.trn/driver.trn::copy_slice` with a Z3-enforced `MAX_SLICE_BYTES` (`64 MiB`) precondition and exact-length postcondition propagated from `exec_pass` and its callers into `unwrap_ok_copy`, and split `exec_pass`'s oversized-payload error from `wasm.exec truncated payload` so cap mismatches fail explicitly instead of passing empty ASTs downstream.
+
 ### Changed
 - **Stage-0 Rust Burn-Down — Batch C Wave 2 (Self-Hosted Typed, Sequence, Range-Property, Stateful & `Expect Failure` Runners, -519 Rust LOC):**
   - Extended `plates/cli/verify/scenarios.trn.v.md` (`2,035/2,035` Z3 proofs, `110,037 B` Wasm, strict `8/30/3/150/600` complexity ceilings) with private fragments `50_typed_and_prop.trn` and `60_stateful.trn` (plus shared TLV/tail/KV helpers in `00_common.trn`), exporting `run_typed_steps` (`AssertEq`, `TypedCall`, `Sequence`), `run_range_property` (via `compiler/spec_values::{sample_range,eval_oracle_sexpr}`), `run_stateful_scenario` (persistent `SimDb`/`SimFs`/`SimHttp`/clock carry-forward, reusing `cli/http/wire::http_decode_envelope` and `compiler/orchestrator::compare_prop_vals`), and `eval_expect_failure` through `plates/cli/main`.

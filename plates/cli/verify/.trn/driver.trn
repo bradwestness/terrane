@@ -10,9 +10,10 @@
   (const FLAG_VALIDATE_WASM i64 1)
   (const MASK_ALLOC_ONLY i64 1)
 
-  ; Fuel budgets for child compiler passes
+  ; Fuel & slice budgets for child compiler passes
   (const PASS_FUEL i64 1000000000)
   (const VCGEN_FUEL i64 1000000000)
+  (const MAX_SLICE_BYTES i64 67108864)
 
   ; `run_compile_verify` mode_flags bits
   (const OPT_OVERLAY i64 1)
@@ -58,18 +59,18 @@
   (fn copy_slice
     (params (ref src bytes) (val off i64) (val length i64))
     (eff alloc)
+    (req (and (ge off 0) (ge length 0) (le off (len src)) (le length (sub (len src) off)) (le length MAX_SLICE_BYTES)))
+    (ens (eq (len result) length))
     (ret bytes)
     (body
-      (if (or (lt off 0) (le length 0) (gt off (len src)) (gt length (sub (len src) off)) (gt length 67108864))
-        (then (ret (alloc_bytes 0))))
       (let out (alloc_bytes length))
-      (copy_bytes out 0 src off length)
+      (if (gt length 0) (then (copy_bytes out 0 src off length)))
       (ret out)))
 
   (fn err_wrap
     (params (ref msg bytes))
     (eff alloc)
-    (ens (ge (len result) 1))
+    (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
       (let n (select (le (len msg) 4096) (len msg) 4096))
@@ -195,7 +196,7 @@
     (params (ref wasm_bytes bytes) (ref req bytes) (mut metrics buf) (val fuel_slot i64))
     (eff alloc wasm)
     (req (and (ge (len metrics) 8) (ge fuel_slot 0) (lt fuel_slot 8)))
-    (ens (ge (len result) 1))
+    (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
       (let resp (host wasm.exec wasm_bytes req))
@@ -222,8 +223,10 @@
         (then (do (call add_metric metrics fuel_slot child_fuel))))
       (do (call add_metric metrics M_ARENA child_arena))
       (let plen (call std/core/cursor::read_u32_le resp 21))
-      (if (or (lt plen 0) (gt plen (sub rlen 25)) (gt plen 67108864))
+      (if (or (lt plen 0) (gt plen (sub rlen 25)))
         (then (ret (call err_wrap "wasm.exec truncated payload"))))
+      (if (gt plen MAX_SLICE_BYTES)
+        (then (ret (call err_wrap "wasm.exec payload exceeds MAX_SLICE_BYTES"))))
       (let out (alloc_bytes (add 1 plen)))
       (store_u8 out 0 0)
       (if (gt plen 0)
@@ -234,6 +237,8 @@
   (fn unwrap_ok_copy
     (params (ref framed bytes))
     (eff alloc)
+    (req (le (len framed) (add 1 MAX_SLICE_BYTES)))
+    (ens (eq (len result) (select (le (len framed) 1) 0 (sub (len framed) 1))))
     (ret bytes)
     (body
       (let n (len framed))
@@ -282,7 +287,7 @@
     (params (ref lexer_wasm bytes) (ref parser_wasm bytes) (ref mod_src bytes) (mut metrics buf))
     (eff alloc wasm)
     (req (ge (len metrics) 8))
-    (ens (ge (len result) 1))
+    (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
       (let lsb (call req_begin "tokenize" OUT_I64_BUF 0 PASS_FUEL 1))
@@ -327,7 +332,7 @@
     (params (ref ir_opt_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (mut metrics buf))
     (eff alloc wasm)
     (req (ge (len metrics) 8))
-    (ens (ge (len result) 1))
+    (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
       (let sb (call req_begin "optimize_ir" OUT_BYTES 0 PASS_FUEL 2))
@@ -340,7 +345,7 @@
     (params (ref emitter_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (val validate_flag i64) (mut metrics buf))
     (eff alloc wasm)
     (req (ge (len metrics) 8))
-    (ens (ge (len result) 1))
+    (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
       (let sb (call req_begin "emit_module" OUT_BYTES validate_flag PASS_FUEL 2))
@@ -353,7 +358,7 @@
     (params (ref linker_wasm bytes) (ref raw_wasm bytes) (ref allow_uleb bytes) (mut metrics buf))
     (eff alloc wasm)
     (req (ge (len metrics) 8))
-    (ens (ge (len result) 1))
+    (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
       (let sb (call req_begin "filter_wasm_exports" OUT_BYTES FLAG_VALIDATE_WASM PASS_FUEL 2))
@@ -366,7 +371,7 @@
     (params (ref spec_verify_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (ref invs_tlv bytes) (ref exports_tlv bytes) (mut metrics buf))
     (eff alloc wasm)
     (req (ge (len metrics) 8))
-    (ens (ge (len result) 1))
+    (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
       (let sb (call req_begin "expand_spec_invariants" OUT_BYTES 0 PASS_FUEL 4))
@@ -381,7 +386,7 @@
     (params (ref spec_verify_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (ref exports_tlv bytes) (ref invs_tlv bytes) (mut metrics buf))
     (eff alloc wasm)
     (req (ge (len metrics) 8))
-    (ens (ge (len result) 1))
+    (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
       (if (gt (len invs_tlv) 0)
@@ -420,7 +425,7 @@
     (params (ref vcgen_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (val mode i64) (ref target_section bytes) (mut metrics buf))
     (eff alloc smt wasm)
     (req (ge (len metrics) 8))
-    (ens (ge (len result) 1))
+    (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
       (let vc_res (call call_generate_vcs vcgen_wasm mod_src ast_raw mode metrics))
