@@ -80,13 +80,53 @@ fn module_stem(file: &Path) -> &str {
         .unwrap_or("module")
 }
 
+fn load_source_and_exports(
+    file: &Path,
+    spec_path: Option<&Path>,
+) -> Result<(
+    String,
+    Option<terrane::ir::Module>,
+    Option<BTreeSet<String>>,
+)> {
+    let Some(sp) = spec_path else {
+        let source = terrane::spec::resolve_linked_trn_source(file)
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("failed to load '{}'", file.display()))?;
+        return Ok((source, None, None));
+    };
+    let raw = terrane::spec::read_module_source(file).map_err(anyhow::Error::msg)?;
+    let module = parse_module(&raw).map_err(anyhow::Error::from)?;
+    let spec_src =
+        fs::read_to_string(sp).with_context(|| format!("failed to read '{}'", sp.display()))?;
+    let spec = terrane::spec::parse_spec(&spec_src)?;
+    let public_exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
+    let effective = if spec.deps.is_empty() {
+        module
+    } else {
+        terrane::spec::resolve_and_link(
+            &spec,
+            &module,
+            &terrane::spec::VerifyConfig::default().plate_search_roots,
+        )
+        .map_err(|errs| {
+            let msgs: Vec<String> = errs.into_iter().map(|e| e.message).collect();
+            anyhow::anyhow!("dependency linking failed:\n  {}", msgs.join("\n  "))
+        })?
+        .module
+    };
+    let source = terrane::ir::format_module(&effective);
+    Ok((source, Some(effective), Some(public_exports)))
+}
+
 fn run_simple_compile(
     file: &Path,
     source: &str,
     do_emit: bool,
+    filter_exports: Option<&BTreeSet<String>>,
 ) -> Result<terrane::wasm::CompileVerifyOutput> {
     let mut req = CompileVerifyRequest::new(module_stem(file), source);
     req.do_emit = do_emit;
+    req.filter_exports = filter_exports;
     Ok(run_compile_verify_self_hosted(&req)?)
 }
 
@@ -94,7 +134,7 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
     let source = terrane::spec::resolve_linked_trn_source(file)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", file.display()))?;
-    let mut out = run_simple_compile(file, &source, false)?;
+    let mut out = run_simple_compile(file, &source, false, None)?;
     let limits = terrane::spec::resolve_ancestor_complexity_limits(file);
     for (_, diag) in terrane::spec::check_path_complexity_diagnostics(file, limits) {
         out.check.ok = false;
@@ -204,15 +244,14 @@ pub(crate) fn run_and_print_wasm(
 #[allow(clippy::fn_params_excessive_bools)]
 pub(crate) fn cmd_emit_self_hosted(
     file: &Path,
+    spec: Option<&Path>,
     out: &Path,
     component: bool,
     aot: bool,
     release: bool,
 ) -> Result<()> {
-    let source = terrane::spec::resolve_linked_trn_source(file)
-        .map_err(anyhow::Error::msg)
-        .with_context(|| format!("failed to load '{}'", file.display()))?;
-    let compiled = run_simple_compile(file, &source, true)?;
+    let (source, module, filter_exports) = load_source_and_exports(file, spec)?;
+    let compiled = run_simple_compile(file, &source, true, filter_exports.as_ref())?;
     if compiled.outcome == CompileVerifyOutcome::CheckFailed {
         print_check_diagnostics(file, &compiled.check);
         bail!(
@@ -222,7 +261,7 @@ pub(crate) fn cmd_emit_self_hosted(
     }
     let (bytes, kind) = finalize_wasm_artifact(
         compiled.wasm_bytes,
-        None,
+        module.as_ref(),
         Some(&source),
         component,
         aot,
@@ -241,8 +280,10 @@ pub(crate) fn cmd_emit_self_hosted(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_run_self_hosted(
     file: &Path,
+    spec: Option<&Path>,
     function: &str,
     args: &[i64],
     seed: u64,
@@ -250,10 +291,8 @@ pub(crate) fn cmd_run_self_hosted(
     release: bool,
     json: bool,
 ) -> Result<()> {
-    let source = terrane::spec::resolve_linked_trn_source(file)
-        .map_err(anyhow::Error::msg)
-        .with_context(|| format!("failed to load '{}'", file.display()))?;
-    let compiled = run_simple_compile(file, &source, true)?;
+    let (source, _, filter_exports) = load_source_and_exports(file, spec)?;
+    let compiled = run_simple_compile(file, &source, true, filter_exports.as_ref())?;
     if compiled.outcome == CompileVerifyOutcome::CheckFailed {
         print_check_diagnostics(file, &compiled.check);
         bail!(

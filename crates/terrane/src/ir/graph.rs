@@ -155,19 +155,6 @@ impl GraphStore {
         }
     }
 
-    /// Looks up the active function bound to `name`.
-    #[must_use]
-    pub fn get_by_name(&self, name: &str) -> Option<&Function> {
-        let hash = self.by_name.get(name)?;
-        self.by_hash.get(hash)
-    }
-
-    /// Looks up a historical or active function by its content hash.
-    #[must_use]
-    pub fn get_by_hash(&self, hash: &NodeHash) -> Option<&Function> {
-        self.by_hash.get(hash)
-    }
-
     /// Materializes the active graph bindings back into a deterministic [`Module`].
     #[must_use]
     pub fn to_module(&self) -> Module {

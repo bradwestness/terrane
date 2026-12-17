@@ -56,15 +56,16 @@ pub(crate) fn split_status_frame<'a>(
 }
 
 /// Checked little-endian TLV byte-stream cursor.
-pub(crate) struct TlvReader<'a> {
+pub struct TlvReader<'a> {
     data: &'a [u8],
     pos: usize,
     ctx: &'a str,
 }
 
 impl<'a> TlvReader<'a> {
+    /// Creates a new cursor over `data` tagged with `ctx` for diagnostics.
     #[must_use]
-    pub(crate) const fn new(data: &'a [u8], ctx: &'a str) -> Self {
+    pub const fn new(data: &'a [u8], ctx: &'a str) -> Self {
         Self { data, pos: 0, ctx }
     }
 
@@ -73,8 +74,9 @@ impl<'a> TlvReader<'a> {
         self.pos
     }
 
+    /// Returns the number of unread bytes remaining.
     #[must_use]
-    pub(crate) const fn remaining(&self) -> usize {
+    pub const fn remaining(&self) -> usize {
         self.data.len().saturating_sub(self.pos)
     }
 
@@ -96,7 +98,8 @@ impl<'a> TlvReader<'a> {
         Ok(slice)
     }
 
-    pub(crate) fn read_u8(&mut self) -> Result<u8, RuntimeError> {
+    /// Reads one unsigned byte.
+    pub fn read_u8(&mut self) -> Result<u8, RuntimeError> {
         Ok(self.take(1)?[0])
     }
 
@@ -129,7 +132,8 @@ impl<'a> TlvReader<'a> {
         Ok(self.take(len)?.to_vec())
     }
 
-    pub(crate) fn read_str(&mut self) -> Result<String, RuntimeError> {
+    /// Reads a `u32` length-prefixed UTF-8 string.
+    pub fn read_str(&mut self) -> Result<String, RuntimeError> {
         let len = self.read_u32()?;
         let bytes = self.take(len)?;
         std::str::from_utf8(bytes)
@@ -145,7 +149,8 @@ impl<'a> TlvReader<'a> {
             .map_err(|_| RuntimeError::Wasmtime(format!("{}: invalid UTF-8", self.ctx)))
     }
 
-    pub(crate) fn read_str_list(&mut self) -> Result<Vec<String>, RuntimeError> {
+    /// Reads a `u32` count followed by that many `u32` length-prefixed UTF-8 strings.
+    pub fn read_str_list(&mut self) -> Result<Vec<String>, RuntimeError> {
         let count = self.read_u32()?;
         let mut out = Vec::with_capacity(count.min(self.remaining() / 4));
         for _ in 0..count {
@@ -166,15 +171,17 @@ impl<'a> TlvReader<'a> {
 }
 
 /// Little-endian TLV byte-stream builder.
-pub(crate) struct TlvWriter(Vec<u8>);
+pub struct TlvWriter(Vec<u8>);
 
 impl TlvWriter {
+    /// Creates a new builder with preallocated capacity `cap`.
     #[must_use]
-    pub(crate) fn with_capacity(cap: usize) -> Self {
+    pub fn with_capacity(cap: usize) -> Self {
         Self(Vec::with_capacity(cap))
     }
 
-    pub(crate) fn push_u8(&mut self, v: u8) {
+    /// Appends one unsigned byte.
+    pub fn push_u8(&mut self, v: u8) {
         self.0.push(v);
     }
 
@@ -187,7 +194,8 @@ impl TlvWriter {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
 
-    pub(crate) fn push_u32(&mut self, v: usize) {
+    /// Appends a little-endian `u32`.
+    pub fn push_u32(&mut self, v: usize) {
         self.0
             .extend_from_slice(&u32::try_from(v).unwrap_or(u32::MAX).to_le_bytes());
     }
@@ -202,7 +210,8 @@ impl TlvWriter {
         self.0.extend_from_slice(&s.as_bytes()[..usize::from(len)]);
     }
 
-    pub(crate) fn push_u32_str(&mut self, s: &str) {
+    /// Appends a `u32` length-prefixed UTF-8 string.
+    pub fn push_u32_str(&mut self, s: &str) {
         self.push_u32_bytes(s.as_bytes());
     }
 
@@ -216,8 +225,9 @@ impl TlvWriter {
         self.0.extend_from_slice(bytes);
     }
 
+    /// Consumes the builder and returns the encoded byte buffer.
     #[must_use]
-    pub(crate) fn into_vec(self) -> Vec<u8> {
+    pub fn into_vec(self) -> Vec<u8> {
         self.0
     }
 }

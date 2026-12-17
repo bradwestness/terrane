@@ -23,24 +23,6 @@ impl SExpr {
             Self::Atom(_, span) | Self::List(_, span) => *span,
         }
     }
-
-    /// Returns the inner atom string if this node is an [`SExpr::Atom`].
-    #[must_use]
-    pub fn as_atom(&self) -> Option<&str> {
-        match self {
-            Self::Atom(s, _) => Some(s.as_str()),
-            Self::List(..) => None,
-        }
-    }
-
-    /// Returns the inner slice if this node is an [`SExpr::List`].
-    #[must_use]
-    pub fn as_list(&self) -> Option<&[Self]> {
-        match self {
-            Self::List(items, _) => Some(items.as_slice()),
-            Self::Atom(..) => None,
-        }
-    }
 }
 
 /// Formats an [`SExpr`] canonically into single-space-separated Terrane S-expression syntax.

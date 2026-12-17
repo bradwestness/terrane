@@ -51,12 +51,6 @@ pub struct FuzzVar {
     pub generator: FuzzGen,
 }
 
-/// Back-compat alias for [`FuzzGen`].
-pub type SelfHostFuzzGen = FuzzGen;
-
-/// Back-compat alias for [`FuzzVar`].
-pub type SelfHostFuzzVar = FuzzVar;
-
 pub(crate) fn decode_fuzz_var(r: &mut TlvReader<'_>) -> Result<FuzzVar, RuntimeError> {
     let name = r.read_u16_str()?;
     let generator = match r.read_u8()? {

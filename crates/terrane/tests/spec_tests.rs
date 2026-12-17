@@ -1,8 +1,8 @@
 //! Integration tests for `.trn.v.md` parsing, WIT export, capability enforcement,
 //! anti-cheat Z3 contract verification, budgets, and seeded property scenarios.
 
-use terrane::spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_spec};
-use terrane::wasm::parse_module;
+use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+use terrane::wasm::{export_wit_self_hosted, parse_module};
 
 #[test]
 fn verifies_valid_module_and_exports_wit() {
@@ -54,7 +54,7 @@ fn verifies_valid_module_and_exports_wit() {
     assert_eq!(report.obligations_proved, 2);
     assert_eq!(report.scenarios_passed, 32); // 2 examples + 30 property runs
 
-    let wit = export_wit(&spec);
+    let wit = export_wit_self_hosted(spec_src).expect("export wit");
     assert!(wit.contains("package terrane:ring-math@0.1.0;"));
     assert!(wit.contains("export clamp-add: func(a: s64, b: s64, max: s64) -> s64;"));
 }

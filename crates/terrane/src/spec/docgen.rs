@@ -3,7 +3,6 @@
 //! (`cli/doc/generator` composing `std/fs/file`, `compiler/spec_parser`,
 //! `compiler/plate_linker`, and `compiler/doc_emit`).
 
-use crate::spec::plate::TRN_DIR_NAME;
 use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -44,8 +43,12 @@ pub fn generate_api_docs_with_logo(
     out_dir: &Path,
     logo_path: Option<&Path>,
 ) -> Result<DocGenReport, String> {
-    let mut fs_files = BTreeMap::new();
-    mount_spec_files(specs_dir, specs_dir, &mut fs_files)?;
+    if !specs_dir.is_dir() {
+        return Err(format!(
+            "failed to read directory '{}': not a directory",
+            specs_dir.display()
+        ));
+    }
 
     let logo_asset = match logo_path {
         Some(path) => {
@@ -65,9 +68,18 @@ pub fn generate_api_docs_with_logo(
     };
     let logo_name = logo_asset.as_ref().map_or("", |(name, _)| name.as_str());
 
+    fs::create_dir_all(out_dir.join("modules")).map_err(|e| {
+        format!(
+            "failed to create '{}': {e}",
+            out_dir.join("modules").display()
+        )
+    })?;
     let cfg = RunConfig {
         fuel_limit: 500_000_000,
-        fs_files,
+        fs_host_mounts: BTreeMap::from([
+            ("in".to_owned(), specs_dir.to_path_buf()),
+            ("out".to_owned(), out_dir.to_path_buf()),
+        ]),
         ..RunConfig::default()
     };
     let version = env!("CARGO_PKG_VERSION").as_bytes();
@@ -92,8 +104,7 @@ pub fn generate_api_docs_with_logo(
         .split_first()
         .ok_or_else(|| "cli.wasm::generate_docs returned empty status".to_owned())?;
     if status != 0 {
-        let msg = String::from_utf8_lossy(payload).into_owned();
-        return Err(msg);
+        return Err(String::from_utf8_lossy(payload).into_owned());
     }
     if payload.len() < 12 {
         return Err("cli.wasm::generate_docs returned truncated summary".to_owned());
@@ -105,27 +116,10 @@ pub fn generate_api_docs_with_logo(
     let functions_documented =
         u32::from_le_bytes([payload[8], payload[9], payload[10], payload[11]]) as usize;
 
-    fs::create_dir_all(out_dir.join("modules")).map_err(|e| {
-        format!(
-            "failed to create '{}': {e}",
-            out_dir.join("modules").display()
-        )
-    })?;
     if let Some((name, bytes)) = logo_asset {
         let dest = out_dir.join(&name);
         fs::write(&dest, bytes)
             .map_err(|e| format!("failed to write logo '{}': {e}", dest.display()))?;
-    }
-    for (vfs_path, data) in &run.fs_files {
-        let Some(rel) = vfs_path.strip_prefix("out/") else {
-            continue;
-        };
-        let dest = out_dir.join(rel);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-        }
-        fs::write(&dest, data).map_err(|e| format!("failed to write '{}': {e}", dest.display()))?;
     }
 
     Ok(DocGenReport {
@@ -134,42 +128,4 @@ pub fn generate_api_docs_with_logo(
         plates_indexed,
         functions_documented,
     })
-}
-
-fn mount_spec_files(
-    root: &Path,
-    dir: &Path,
-    fs_files: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    let entries = fs::read_dir(dir)
-        .map_err(|e| format!("failed to read directory '{}': {e}", dir.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("dir entry error in '{}': {e}", dir.display()))?;
-        let ft = entry
-            .file_type()
-            .map_err(|e| format!("failed to inspect '{}': {e}", entry.path().display()))?;
-        let path = entry.path();
-        if ft.is_symlink() {
-            continue;
-        }
-        if ft.is_dir() {
-            if path.file_name().and_then(|n| n.to_str()) != Some(TRN_DIR_NAME) {
-                mount_spec_files(root, &path, fs_files)?;
-            }
-            continue;
-        }
-        if path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with(".trn.v.md"))
-            && let Ok(rel) = path.strip_prefix(root)
-            && let Some(rel_str) = rel.to_str()
-        {
-            let vfs_key = format!("in/{}", rel_str.replace('\\', "/"));
-            let bytes =
-                fs::read(&path).map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
-            fs_files.insert(vfs_key, bytes);
-        }
-    }
-    Ok(())
 }

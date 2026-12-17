@@ -146,7 +146,7 @@ pub(crate) fn instantiate_cached(
     match mode {
         EngineMode::DebugFuel => {
             store
-                .set_fuel(run_cfg.fuel_limit)
+                .set_fuel(run_cfg.fuel_limit.max(1_000_000))
                 .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
         }
         EngineMode::ReleaseFast => {}
@@ -186,6 +186,13 @@ pub(crate) fn instantiate_cached(
             .instantiate(&mut store, &module)
             .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?
     };
+    // Reset fuel after instantiation so host-page-dependent `memory.init` (e.g. 16 KB pages on
+    // macOS arm64 vs 4 KB CoW pages on Linux x86_64) never skews function execution fuel.
+    if mode == EngineMode::DebugFuel {
+        store
+            .set_fuel(run_cfg.fuel_limit)
+            .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+    }
     Ok((store, instance))
 }
 

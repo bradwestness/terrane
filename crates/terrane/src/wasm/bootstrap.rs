@@ -6,9 +6,7 @@ use crate::ir::sexpr::SExprError;
 use crate::ir::{
     Function, Module, ParseError, decode_function_meta_tlv, decode_module_meta_tlv, format_module,
 };
-use crate::wasm::bridge::{
-    OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
-};
+use crate::wasm::bridge::{OutputKind, WasmArg, call_cli_bytes, run_wasm_args};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::seed_override::{
     PASS_CHECKER, PASS_DOC_EMIT, PASS_EMITTER, PASS_IR_OPT, PASS_LEXER, PASS_ORCHESTRATOR,
@@ -17,11 +15,10 @@ use crate::wasm::seed_override::{
 use crate::wasm::self_host_check::{
     SelfHostCheckOutput, check_complexity_with_wasm, check_module_with_wasm,
 };
-use crate::wasm::self_host_emit::{emit_module_optimized_with_wasm, optimize_ir_with_wasm};
+use crate::wasm::self_host_emit::emit_module_optimized_with_wasm;
 use crate::wasm::self_host_link::{
-    SelfHostPolicyResult, SelfHostTreeShakeOutput, apply_policy_ceiling_with_wasm,
-    check_module_caps_with_wasm, collect_module_callees_with_wasm, detect_plate_cycle_with_wasm,
-    rewrite_dep_module_with_wasm, tree_shake_graph_with_wasm,
+    SelfHostPolicyResult, apply_policy_ceiling_with_wasm, check_module_caps_with_wasm,
+    collect_module_callees_with_wasm, rewrite_dep_module_with_wasm,
 };
 use crate::wasm::self_host_orch::SelfHostPipeline;
 use crate::wasm::self_host_parse::{ParseRunOutput, parse_sexprs_with_wasm};
@@ -128,8 +125,7 @@ fn run_seed_bytes(
     .ok_or_else(|| RuntimeError::Wasmtime(format!("{fn_name} returned no bytes")))
 }
 
-/// Emits a `.wit` package + world string using embedded `orchestrator.wasm::emit_wit`.
-pub fn emit_wit_self_hosted(spec_src: &[u8], spec_buf: &[i64]) -> Result<String, RuntimeError> {
+fn emit_wit_self_hosted(spec_src: &[u8], spec_buf: &[i64]) -> Result<String, RuntimeError> {
     let bytes = run_seed_bytes(
         PASS_ORCHESTRATOR,
         "emit_wit",
@@ -172,14 +168,6 @@ pub fn lower_inline_expr_self_hosted(input: &str) -> Result<Result<String, Strin
     Ok(Ok(sexpr))
 }
 
-/// Emits the static `style.css` stylesheet for `terrane doc` via embedded `doc_emit.wasm`.
-pub fn emit_doc_css_self_hosted() -> Result<String, RuntimeError> {
-    decode_doc_utf8(
-        "emit_doc_css",
-        run_seed_bytes(PASS_DOC_EMIT, "emit_doc_css", &[], 2_000_000)?,
-    )
-}
-
 /// Renders the `terrane doc` `index.html` page from a TLV payload via embedded `doc_emit.wasm`.
 pub fn render_doc_index_self_hosted(tlv: &[u8]) -> Result<String, RuntimeError> {
     decode_doc_utf8(
@@ -191,23 +179,6 @@ pub fn render_doc_index_self_hosted(tlv: &[u8]) -> Result<String, RuntimeError> 
             50_000_000,
         )?,
     )
-}
-
-/// Parses a `.trn.v.md` spec into the raw flat 6-word `spec_parser.wasm` buffer.
-pub fn parse_markdown_spec_raw_self_hosted(input: &str) -> Result<Vec<i64>, RuntimeError> {
-    run_wasm_with_bytes(
-        &active_seed(PASS_SPEC_PARSER),
-        "parse_spec_md",
-        input.as_bytes(),
-        &[],
-        OutputKind::I64Buf,
-        &RunConfig {
-            fuel_limit: 50_000_000,
-            ..RunConfig::default()
-        },
-    )?
-    .output_i64s
-    .ok_or_else(|| RuntimeError::Wasmtime("spec_parser::parse_spec_md returned no buf".to_owned()))
 }
 
 /// Renders a `terrane doc` module page directly from raw `.trn.v.md` source bytes,
@@ -273,30 +244,6 @@ pub fn apply_policy_ceiling_self_hosted(
     child_hdr: &[i64],
 ) -> Result<SelfHostPolicyResult, RuntimeError> {
     apply_policy_ceiling_with_wasm(&active_seed(PASS_PLATE_LINKER), policy_hdr, child_hdr)
-}
-
-/// Detects whether a Plate include graph has a cycle using embedded `plate_linker.wasm`.
-pub fn detect_plate_cycle_self_hosted(
-    node_count: usize,
-    edges: &[(usize, usize)],
-) -> Result<bool, RuntimeError> {
-    detect_plate_cycle_with_wasm(&active_seed(PASS_PLATE_LINKER), node_count, edges)
-}
-
-/// Runs capability-attenuated call-graph tree-shaking using embedded `plate_linker.wasm`.
-pub fn tree_shake_graph_self_hosted(
-    fn_count: usize,
-    local_count: usize,
-    fn_effs: &[u16],
-    edges: &[(usize, usize, Option<u16>)],
-) -> Result<SelfHostTreeShakeOutput, RuntimeError> {
-    tree_shake_graph_with_wasm(
-        &active_seed(PASS_PLATE_LINKER),
-        fn_count,
-        local_count,
-        fn_effs,
-        edges,
-    )
 }
 
 /// Collects `(fn_name, callee_name)` pairs from `source` using embedded `plate_linker.wasm`.
@@ -389,16 +336,6 @@ pub fn generate_vcs_for_module_mode(
 ) -> Result<SelfHostVcOutput, RuntimeError> {
     let source = format_module(module);
     generate_vcs_for_source_mode(&source, mode)
-}
-
-/// Optimizes Terrane IR `source` using Terrane's embedded self-hosted `ir_opt.wasm` pass.
-pub fn optimize_ir_self_hosted(source: &str) -> Result<String, RuntimeError> {
-    optimize_ir_with_wasm(
-        &active_seed(PASS_LEXER),
-        &active_seed(PASS_PARSER),
-        &active_seed(PASS_IR_OPT),
-        source,
-    )
 }
 
 /// Compiles `module` into an optimized, validated `.wasm` binary using Terrane's embedded
