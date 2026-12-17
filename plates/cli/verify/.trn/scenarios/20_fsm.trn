@@ -136,13 +136,13 @@
       (if (ge to_idx 0)
         (then
           (let exp (call sb::str_buf_new 48))
-          (if (eq rmode 0)
-            (then
+          (switch rmode
+            (case 0
               (do (call sb::str_buf_push_u8 exp TAG_INT))
               (do (call sb::str_buf_push_i64_le exp to_idx)))
-            (elif (eq rmode 1)
+            (case 1
               (do (call push_unit_enum_tlv exp to_nm)))
-            (else
+            (default
               (do (call push_wrapped_enum_tlv exp acc_nm to_nm))))
           (if (call cur::bytes_eq act (call sb::str_buf_finish exp))
             (then (ret (alloc_bytes 0))))

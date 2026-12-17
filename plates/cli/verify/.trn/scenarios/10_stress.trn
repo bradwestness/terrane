@@ -80,17 +80,17 @@
         (let v (select (and (le off clen) (ge (sub clen off) 8)) (call cur::read_i64_le corners off) 0))
         (let vs (call sb::str_buf_new 32))
         (let tag (load tags pi))
-        (if (eq tag 3)
-          (then (do (call sb::str_buf_push_bytes vs (select (ne v 0) "true" "false"))))
-          (elif (eq tag 4)
+        (switch tag
+          (case 3 (do (call sb::str_buf_push_bytes vs (select (ne v 0) "true" "false"))))
+          (case 4
             (do (call sb::str_buf_push_bytes vs "bytes(len="))
             (do (call sb::str_buf_push_i64 vs v))
             (do (call sb::str_buf_push_u8 vs 41)))
-          (elif (eq tag 5)
+          (case 5
             (do (call sb::str_buf_push_bytes vs "buf(len="))
             (do (call sb::str_buf_push_i64 vs v))
             (do (call sb::str_buf_push_u8 vs 41)))
-          (else
+          (default
             (do (call sb::str_buf_push_i64 vs v))))
         (do (call sb::str_buf_push_u32_bytes w (call sb::str_buf_finish vs)))
         (set pi (add pi 1)))
