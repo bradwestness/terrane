@@ -14,6 +14,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `cli/verify` (allow: `alloc, fs, smt, wasm`)
 - `cli/init` (allow: `alloc, fs`)
 - `cli/oci` (allow: `alloc, fs`)
+- `cli/component` (allow: `alloc`)
 
 ## Limits
 - Overflow: checked
@@ -235,4 +236,18 @@ Validates and extracts a POSIX USTAR archive into the mounted filesystem root vi
 Parses and validates an OCI Plate reference string via `cli/oci/ref_codec`.
 
 - Given `len(raw) <= 4096`
+- Returns `len(result) >= 1`
+
+### `component_compose(req_tlv: bytes) -> bytes`
+
+Composes a consumer WebAssembly Component with zero or more named provider Components in isolated linear memories via `cli/component/compose`.
+
+- Given `len(req_tlv) <= 33554432`
+- Returns `len(result) >= 1`
+
+### `component_emit(req_tlv: bytes) -> bytes`
+
+Wraps a Terrane Core WebAssembly binary and serialized IR metadata into a WebAssembly Component Model binary via `cli/component/emit`.
+
+- Given `len(req_tlv) <= 67108864`
 - Returns `len(result) >= 1`
