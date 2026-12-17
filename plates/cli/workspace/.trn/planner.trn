@@ -1033,6 +1033,7 @@
         (do (call std/alloc/str_buf::str_buf_push_i64_le entries_sb (load eff_comp 2)))
         (do (call std/alloc/str_buf::str_buf_push_i64_le entries_sb (load eff_comp 3)))
         (do (call std/alloc/str_buf::str_buf_push_i64_le entries_sb (load eff_comp 4)))
+        (do (call std/alloc/str_buf::str_buf_push_u8 entries_sb (select (call spec_has_interface sbuf) 1 0)))
 
         (set si (add si 1)))
 

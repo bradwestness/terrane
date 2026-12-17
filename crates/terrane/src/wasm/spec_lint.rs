@@ -22,10 +22,8 @@ pub struct SelfHostLintSummary {
     pub contracts: usize,
 }
 
-/// Lints `src` with an explicit `spec_parser.wasm` binary in Core-only (`core_only = true`) or
-/// WebAssembly Profile (`core_only = false`) mode.
-pub fn lint_markdown_spec_with_wasm(
-    spec_parser_wasm: &[u8],
+/// Lints `src` using the embedded zero-import `compiler/bootstrap/spec_parser.wasm` module.
+pub fn lint_markdown_spec_self_hosted(
     src: &str,
     core_only: bool,
 ) -> Result<Result<SelfHostLintSummary, SelfHostSpecError>, RuntimeError> {
@@ -34,7 +32,7 @@ pub fn lint_markdown_spec_with_wasm(
         ..RunConfig::default()
     };
     let run = run_wasm_with_bytes(
-        spec_parser_wasm,
+        &active_seed(PASS_SPEC_PARSER),
         "lint_spec_md",
         src.as_bytes(),
         &[i64::from(core_only)],
@@ -71,12 +69,4 @@ pub fn lint_markdown_spec_with_wasm(
         scenarios: usize::try_from(words[12]).unwrap_or(0),
         contracts: usize::try_from(words[14]).unwrap_or(0),
     }))
-}
-
-/// Lints `src` using the embedded zero-import `compiler/bootstrap/spec_parser.wasm` module.
-pub fn lint_markdown_spec_self_hosted(
-    src: &str,
-    core_only: bool,
-) -> Result<Result<SelfHostLintSummary, SelfHostSpecError>, RuntimeError> {
-    lint_markdown_spec_with_wasm(&active_seed(PASS_SPEC_PARSER), src, core_only)
 }

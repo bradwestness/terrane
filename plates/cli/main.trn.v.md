@@ -436,3 +436,17 @@ Evaluates a `## Expect Failure` contract via `cli/verify/scenarios`.
 
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 1`
+
+### `lint_specs(req_tlv: bytes) -> bytes`
+
+Discovers and lints VerifiedMark `.trn.v.md` / `.v.md` specifications across mounted target roots via `cli/workspace/lint`, formatting either human-readable text or JSON diagnostics.
+
+- Given `len(req_tlv) <= 1048576`
+- Returns `len(result) >= 1`
+
+### `export_openapi(mode: int, target: bytes, display_label: bytes) -> bytes`
+
+Exports OpenAPI 3.1.0 + JSON Schema 2020-12 JSON for a standalone spec (`mode == 0`) or Plate (`mode == 1`) with ancestor `_plate.trn.v.md` ceiling composition via `cli/doc/openapi` and `cli/plate/resolver`.
+
+- Given `len(target) <= 4096 and len(display_label) <= 4096`
+- Returns `len(result) >= 1`

@@ -54,6 +54,7 @@ struct PlannedSpec {
     failures: Vec<VerifyFailure>,
     capabilities: CapabilityPolicy,
     budget: Budget,
+    is_interface: bool,
 }
 
 /// Recursively verifies all `.trn.v.md` files under `specs_dir` against matching
@@ -159,6 +160,7 @@ fn decode_workspace_plan(raw: &[u8]) -> Result<(usize, Vec<PlannedSpec>), String
         budget.max_loop_depth = opt_u32(r.read_i64().map_err(map_e)?);
         budget.max_fn_lines = opt_u32(r.read_i64().map_err(map_e)?);
         budget.max_file_lines = opt_u32(r.read_i64().map_err(map_e)?);
+        let is_interface = r.read_u8().map_err(map_e)? != 0;
         entries.push(PlannedSpec {
             spec_rel,
             spec_name,
@@ -167,6 +169,7 @@ fn decode_workspace_plan(raw: &[u8]) -> Result<(usize, Vec<PlannedSpec>), String
             failures,
             capabilities,
             budget,
+            is_interface,
         });
     }
     r.expect_eof().map_err(map_e)?;
@@ -238,22 +241,42 @@ fn verify_one_planned(
         .collect();
 
     let Some(mod_rel) = &planned.module_rel else {
-        return Ok(missing_module_entry(&spec_path, planned, applied_policies));
+        let passed = planned.is_interface && planned.failures.is_empty();
+        let mod_lbl = if planned.is_interface {
+            "<interface>"
+        } else {
+            "<missing>"
+        };
+        return Ok(SpecCheckEntry {
+            spec_path: spec_path.display().to_string(),
+            module_path: None,
+            applied_policies,
+            report: VerifyReport::empty(
+                planned.spec_name.clone(),
+                mod_lbl.to_owned(),
+                passed,
+                planned.failures.clone(),
+            ),
+        });
     };
+    if planned.is_interface {
+        return Ok(SpecCheckEntry {
+            spec_path: spec_path.display().to_string(),
+            module_path: Some(src_dir.join(mod_rel).display().to_string()),
+            applied_policies,
+            report: VerifyReport::empty(
+                planned.spec_name.clone(),
+                "<interface>".to_owned(),
+                false,
+                planned.failures.clone(),
+            ),
+        });
+    }
 
     let spec_src = fs::read_to_string(&spec_path)
         .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
     let mut effective_spec = parse_spec(&spec_src)
         .map_err(|e| format!("failed to parse spec '{}': {e}", spec_path.display()))?;
-    if effective_spec.is_interface {
-        return Ok(forbidden_interface_impl_entry(
-            &spec_path,
-            &src_dir.join(mod_rel),
-            &effective_spec.name,
-            planned,
-            applied_policies,
-        ));
-    }
     effective_spec.capabilities = planned.capabilities.clone();
     effective_spec.budget = planned.budget.clone();
     collect_ancestor_bindings(&spec_path, &mut effective_spec.bindings);
@@ -294,57 +317,4 @@ fn verify_one_planned(
         applied_policies,
         report,
     })
-}
-
-fn missing_module_entry(
-    spec_path: &Path,
-    planned: &PlannedSpec,
-    applied_policies: Vec<String>,
-) -> SpecCheckEntry {
-    let is_iface = fs::read_to_string(spec_path)
-        .ok()
-        .and_then(|s| parse_spec(&s).ok())
-        .is_some_and(|sp| sp.is_interface);
-    let passed = is_iface && planned.failures.is_empty();
-    SpecCheckEntry {
-        spec_path: spec_path.display().to_string(),
-        module_path: None,
-        applied_policies,
-        report: VerifyReport::empty(
-            planned.spec_name.clone(),
-            if is_iface { "<interface>" } else { "<missing>" }.to_owned(),
-            passed,
-            planned.failures.clone(),
-        ),
-    }
-}
-
-fn forbidden_interface_impl_entry(
-    spec_path: &Path,
-    mod_path: &Path,
-    spec_name: &str,
-    planned: &PlannedSpec,
-    applied_policies: Vec<String>,
-) -> SpecCheckEntry {
-    let mut failures = planned.failures.clone();
-    if !failures.iter().any(|f| f.stage == "interface") {
-        failures.push(VerifyFailure {
-            stage: "interface".to_owned(),
-            message: format!(
-                "interface spec '{spec_name}' must not have a companion .trn implementation"
-            ),
-            witness: None,
-        });
-    }
-    SpecCheckEntry {
-        spec_path: spec_path.display().to_string(),
-        module_path: Some(mod_path.display().to_string()),
-        applied_policies,
-        report: VerifyReport::empty(
-            spec_name.to_owned(),
-            "<interface>".to_owned(),
-            false,
-            failures,
-        ),
-    }
 }

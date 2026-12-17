@@ -74,7 +74,7 @@ pub use host_config::{
 };
 pub use http_rt::sanitize_http_url;
 pub use net_rt::sanitize_net_addr;
-pub use openapi::{emit_openapi_json_self_hosted, export_openapi_self_hosted};
+pub use openapi::export_openapi_self_hosted;
 pub use runtime::{precompile_aot, precompile_aot_release, run_wasm};
 pub use seed_override::with_bootstrap_override;
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
@@ -113,8 +113,6 @@ pub use self_host_values::{
     sample_range_self_hosted, split_table_row_self_hosted, split_top_level_self_hosted,
 };
 pub use self_host_verify::{FuzzGen, FuzzVar};
-pub use spec_lint::{
-    SelfHostLintSummary, lint_markdown_spec_self_hosted, lint_markdown_spec_with_wasm,
-};
+pub use spec_lint::{SelfHostLintSummary, lint_markdown_spec_self_hosted};
 pub use typed_bridge::run_wasm_typed;
 pub use typed_val::{TypedRunResult, TypedVal};

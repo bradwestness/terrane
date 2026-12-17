@@ -1,54 +1,62 @@
-//! CLI handler for `terrane openapi [target] [-o <path>]`.
-//!
-//! Resolves either a standalone `.trn.v.md` spec file or an HTTP API Plate declaring `## Routes`,
-//! composes ancestor `_plate.trn.v.md` capability and limit ceilings into `spec_parser.wasm`'s
-//! header words, and invokes self-hosted `doc_emit.wasm::emit_openapi_json` to emit a validated,
-//! pretty-printed `OpenAPI` 3.1.0 + JSON Schema 2020-12 document.
+//! CLI handler for `terrane openapi [target] [-o <path>]`, delegating Plate route discovery,
+//! ancestor `_plate.trn.v.md` ceiling composition, and `OpenAPI` 3.1.0 JSON emission to
+//! self-hosted `cli.wasm::export_openapi`.
 
 use crate::cli::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane::spec::{
-    apply_ancestor_plate_ceilings, inspect_plate, parse_spec, resolve_plate_target,
-};
-use terrane::wasm::{emit_openapi_json_self_hosted, parse_markdown_spec_self_hosted};
+use terrane::spec::{PLATE_FILENAME, resolve_plate_target};
+use terrane::wasm::tlv::TlvReader;
+use terrane::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
 
 pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<()> {
-    let spec_path = resolve_routes_spec_path(target)?;
-    let raw = fs::read_to_string(&spec_path)
-        .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
+    let (mode, mount_root, vfs_target, display_label) = match target {
+        Some(p) if p.is_file() => {
+            let (root, rel) = find_spec_mount_root(p);
+            (0i64, root, rel, p.display().to_string())
+        }
+        _ => {
+            let default_root = default_plates_root();
+            let (plate_name, plates_root) =
+                resolve_plate_target(target, &default_root).map_err(anyhow::Error::msg)?;
+            (1i64, plates_root, plate_name.clone(), plate_name)
+        }
+    };
 
-    let mut parsed = parse_markdown_spec_self_hosted(&raw)
-        .context("self-hosted spec_parser.wasm failed")?
-        .map_err(|e| anyhow::anyhow!("spec parse error at line {}: {}", e.line, e.describe()))?;
+    let cfg = RunConfig {
+        fuel_limit: 500_000_000,
+        fs_host_root: Some(mount_root.clone()),
+        fs_read_only: true,
+        ..RunConfig::default()
+    };
+    let raw = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
+        "export_openapi",
+        &[
+            WasmArg::Scalar(mode),
+            WasmArg::Bytes(vfs_target.as_bytes()),
+            WasmArg::Bytes(display_label.as_bytes()),
+        ],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .context("self-hosted cli.wasm::export_openapi failed")?
+    .output_bytes
+    .unwrap_or_default();
 
-    // Compose ancestor `_plate.trn.v.md` capability & limit ceilings into header words `4..8`.
-    let spec_ast = parse_spec(&raw)?;
-    let (effective, _) = apply_ancestor_plate_ceilings(&spec_path, &spec_ast);
-    if parsed.raw_words.len() >= 8 {
-        parsed.raw_words[4] = terrane::spec::pack_cap_flags(&effective.capabilities);
-        if let Some(w) = effective.budget.max_wasm_bytes {
-            parsed.raw_words[5] = i64::try_from(w).unwrap_or(i64::MAX);
-        }
-        if let Some(a) = effective.budget.max_arena_bytes {
-            parsed.raw_words[6] = i64::from(a);
-        }
-        if let Some(f) = effective.budget.max_fuel {
-            parsed.raw_words[7] = i64::try_from(f).unwrap_or(i64::MAX);
-        }
+    let Some((&status, rest)) = raw.split_first() else {
+        bail!("cli.wasm::export_openapi returned empty output");
+    };
+    if status != 0 {
+        bail!("{}", String::from_utf8_lossy(rest));
     }
-
-    let compact = emit_openapi_json_self_hosted(raw.as_bytes(), &parsed.raw_words)?;
-    if compact.is_empty() {
-        bail!(
-            "'{}' declares no '## Routes' section; nothing to export as OpenAPI 3.1",
-            spec_path.display()
-        );
-    }
-
+    let mut r = TlvReader::new(rest, "export_openapi");
+    let spec_rel = r.read_str()?;
+    let compact = std::str::from_utf8(&rest[rest.len() - r.remaining()..])
+        .context("cli.wasm::export_openapi produced invalid UTF-8")?;
     let value: serde_json::Value =
-        serde_json::from_str(&compact).context("doc_emit::emit_openapi_json produced bad JSON")?;
+        serde_json::from_str(compact).context("doc_emit::emit_openapi_json produced bad JSON")?;
     let pretty = format!("{}\n", serde_json::to_string_pretty(&value)?);
 
     if let Some(out_path) = out {
@@ -60,9 +68,13 @@ pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<(
         }
         fs::write(out_path, &pretty)
             .with_context(|| format!("failed to write '{}'", out_path.display()))?;
+        let shown = if mode == 0 {
+            display_label
+        } else {
+            mount_root.join(&spec_rel).display().to_string()
+        };
         println!(
-            "openapi ok: exported OpenAPI 3.1 from '{}' -> {} ({} bytes)",
-            spec_path.display(),
+            "openapi ok: exported OpenAPI 3.1 from '{shown}' -> {} ({} bytes)",
             out_path.display(),
             pretty.len()
         );
@@ -72,37 +84,25 @@ pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<(
     Ok(())
 }
 
-fn resolve_routes_spec_path(target: Option<&Path>) -> Result<PathBuf> {
-    if let Some(p) = target
-        && p.is_file()
-    {
-        return Ok(p.to_path_buf());
-    }
-    let default_root = default_plates_root();
-    let (plate_name, plates_root) =
-        resolve_plate_target(target, &default_root).map_err(anyhow::Error::msg)?;
-    let plan = inspect_plate(&plate_name, &plates_root)
-        .map_err(|e| anyhow::anyhow!("failed to inspect plate '{plate_name}': {e}"))?;
-    let mut matches = Vec::new();
-    for member in &plan.members {
-        let spec_path = plates_root.join(&member.spec_rel);
-        let raw = fs::read_to_string(&spec_path)
-            .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
-        if let Ok(spec) = parse_spec(&raw)
-            && !spec.routes.is_empty()
-        {
-            matches.push(spec_path);
+fn find_spec_mount_root(spec_path: &Path) -> (PathBuf, String) {
+    let abs = fs::canonicalize(spec_path).unwrap_or_else(|_| spec_path.to_path_buf());
+    let mut mount = abs.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+    for anc in abs.ancestors().skip(1) {
+        if anc.join(PLATE_FILENAME).is_file() {
+            mount = anc.to_path_buf();
+        }
+        if matches!(
+            anc.file_name().and_then(|n| n.to_str()),
+            Some("plates" | "specs")
+        ) {
+            mount = anc.to_path_buf();
+            break;
         }
     }
-    match matches.len() {
-        0 => bail!(
-            "plate '{}' contains no member module declaring '## Routes'",
-            plan.name
-        ),
-        1 => Ok(matches.remove(0)),
-        n => bail!(
-            "plate '{}' has {n} modules declaring '## Routes'; pass a specific .trn.v.md file",
-            plan.name
-        ),
-    }
+    let rel = abs
+        .strip_prefix(&mount)
+        .unwrap_or(&abs)
+        .to_string_lossy()
+        .replace('\\', "/");
+    (mount, rel)
 }
