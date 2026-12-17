@@ -58,7 +58,7 @@ pub use oci::{
 pub use plate::{
     MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, PlateManifest,
     PlateMember, PlateSummary, ResolvedPlate, TRN_DIR_NAME, discover_plate, load_plate,
-    parse_plate_manifest, resolve_spec_module_path,
+    parse_plate_manifest, read_module_source, resolve_spec_module_path,
 };
 pub use plate_discover::{resolve_linked_trn_source, resolve_plate_target};
 pub use plate_plan::{PlateMemberMetadata, ResolvedPlatePlan, inspect_plate};

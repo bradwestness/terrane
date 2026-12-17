@@ -444,8 +444,7 @@ fn load_routes_member(
         spec.capabilities = m.capabilities.clone();
         spec.budget = m.budget.clone();
         collect_ancestor_bindings(&spec_path, &mut spec.bindings);
-        let mod_src = fs::read_to_string(&mod_path)
-            .with_context(|| format!("failed to read '{}'", mod_path.display()))?;
+        let mod_src = crate::spec::read_module_source(&mod_path).map_err(anyhow::Error::msg)?;
         let module = parse_module(&mod_src)
             .with_context(|| format!("failed to parse '{}'", mod_path.display()))?;
         if found.is_some() {

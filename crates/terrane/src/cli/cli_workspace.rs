@@ -2,7 +2,6 @@
 //! formatting backed by `plates/cli/.trn/bootstrap/cli.wasm` (`cli/workspace/paths`).
 
 use anyhow::{Context, Result, bail};
-use std::path::{Path, PathBuf};
 use terrane::wasm::{
     BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_bytes, run_wasm_args,
 };
@@ -16,16 +15,6 @@ fn call_ws_utf8(name: &str, args: &[WasmArg<'_>]) -> Result<String> {
 
 fn s_usize(v: usize) -> WasmArg<'static> {
     WasmArg::Scalar(i64::try_from(v).unwrap_or(0))
-}
-
-/// Maps `<dir>/<name>.trn.v.md` -> `<dir>/.trn/<name>.trn` via `cli.wasm::resolve_spec_module_path`.
-pub(crate) fn resolve_spec_module_path_wasm(spec: &Path) -> PathBuf {
-    let raw = spec.to_string_lossy();
-    call_ws_utf8(
-        "resolve_spec_module_path",
-        &[WasmArg::Bytes(raw.as_bytes())],
-    )
-    .map_or_else(|_| spec.to_path_buf(), PathBuf::from)
 }
 
 /// Parses comma-separated `i64` arguments via `cli.wasm::parse_i64_csv`.

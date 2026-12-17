@@ -1,7 +1,7 @@
 //! Host runner for Terrane's 4-stage Stage-2A self-hosted WebAssembly compilation pipeline:
 //! `source` → `sexpr_lexer.wasm` → `sexpr_parser.wasm` → `wasm_emit.wasm` → validated `.wasm` bytes.
 
-use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes_and_i64s};
+use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::self_host_parse::lex_and_parse_raw;
 use serde::{Deserialize, Serialize};
@@ -36,11 +36,13 @@ pub fn optimize_ir_with_wasm(
         ..RunConfig::default()
     };
     let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
-    let opt_res = run_wasm_with_bytes_and_i64s(
+    let opt_res = run_wasm_args(
         ir_opt_wasm,
         "optimize_ir",
-        source.as_bytes(),
-        &raw.ast_words,
+        &[
+            WasmArg::Bytes(source.as_bytes()),
+            WasmArg::I64Buf(&raw.ast_words),
+        ],
         OutputKind::Bytes,
         &run_cfg,
     )?;
@@ -81,11 +83,13 @@ pub fn emit_module_with_wasm(
     };
 
     let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
-    let emit_res = run_wasm_with_bytes_and_i64s(
+    let emit_res = run_wasm_args(
         emitter_wasm,
         "emit_module",
-        source.as_bytes(),
-        &raw.ast_words,
+        &[
+            WasmArg::Bytes(source.as_bytes()),
+            WasmArg::I64Buf(&raw.ast_words),
+        ],
         OutputKind::Bytes,
         &run_cfg,
     )?;

@@ -30,7 +30,7 @@
   (const VIS_STRIDE i64 3)
   (const MAX_RW_MODS i64 128)
   (const RW_MOD_STRIDE i64 6)
-  (const MAX_EMITTED i64 1024)
+  (const MAX_EMITTED i64 2048)
   (const EMIT_STRIDE i64 2)
   (const MAX_SHAKEN_TYPES i64 256)
   (const TYPE_STRIDE i64 4)
@@ -1280,7 +1280,16 @@
       (let ridx (load rw_cnt_b 0))
       (if (or (lt ridx 0) (ge ridx MAX_RW_MODS)) (then (ret -1)))
 
-      (let mod_raw0 (call std/fs/file::read_bytes mod_rel))
+      (if (gt (len mod_rel) 2048)
+        (then
+          (do (call push_err err_spans err_cnt err_sb "dependency module path exceeds limit"))
+          (ret -1)))
+      (let mod_res (call cli/plate/parts::read_module_at_path mod_rel))
+      (if (ne (load_u8 mod_res 0) 0)
+        (then
+          (do (call push_err err_spans err_cnt err_sb (call copy_slice mod_res 1 (sub (len mod_res) 1))))
+          (ret -1)))
+      (let mod_raw0 (call copy_slice mod_res 1 (sub (len mod_res) 1)))
       (if (gt (len mod_raw0) MAX_LEX_BYTES)
         (then
           (do (call push_err err_spans err_cnt err_sb "dependency module exceeds size limit"))

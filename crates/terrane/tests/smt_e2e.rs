@@ -927,3 +927,131 @@ fn smt_bundle_error_sentinel_and_truncated_query_fail_closed() {
         "expected explicit truncation diagnostic naming big_fn, got: {trunc_msg}"
     );
 }
+
+#[test]
+fn context_struct_mut_field_passing_proves_framing_executes_and_rejects_stale_reads() {
+    let ok_src = "
+(module ctx_mut_field_ok
+  (struct Counter
+    (field n i64))
+  (struct Ctx
+    (field ctr Counter)
+    (field tag i64))
+
+  (fn bump
+    (params (mut c Counter) (val delta i64))
+    (eff)
+    (req (and (ge (get c n) 0) (le (get c n) 100000) (ge delta 0) (le delta 1000)))
+    (ens (eq (get c n) (add (old (get c n)) delta)))
+    (ret unit)
+    (body
+      (set_field c n (add (get c n) delta))
+      (ret unit)))
+
+  (fn step_and_loop
+    (params (val init_n i64) (val tag0 i64) (val steps i64))
+    (eff alloc)
+    (req (and (ge init_n 0) (le init_n 1000) (ge steps 0) (le steps 20) (ge tag0 0) (le tag0 1000)))
+    (ens (eq result (add (add init_n 5) (add steps tag0))))
+    (ret i64)
+    (body
+      (let c (new Counter init_n))
+      (let ctx (new Ctx c tag0))
+      (do (call bump (get ctx ctr) 5))
+      (assert (eq (get (get ctx ctr) n) (add init_n 5)))
+      (assert (eq (get ctx tag) tag0))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i steps) (eq (get (get ctx ctr) n) (add (add init_n 5) i))))
+        (decreases (sub steps i))
+        (lt i steps)
+        (do (call bump (get ctx ctr) 1))
+        (set i (add i 1)))
+      (assert (eq (get ctx tag) tag0))
+      (ret (add (get (get ctx ctr) n) (get ctx tag))))))";
+    let ok_mod = parse_module(ok_src).expect("parse ok_mod");
+    let rep_ok = prove_module(&ok_mod, &Z3Config::default()).expect("prove ok_mod");
+    assert!(
+        rep_ok.all_proved,
+        "context-struct mut field passing must prove cleanly: {rep_ok:#?}"
+    );
+
+    // Execute emitted Wasm to verify runtime behavior matches Z3 proof.
+    let wasm = terrane::wasm::emit_wasm(&ok_mod).expect("emit wasm");
+    let run = terrane::wasm::run_wasm(
+        &wasm,
+        "step_and_loop",
+        &[10, 7, 4],
+        &terrane::wasm::RunConfig::default(),
+    )
+    .expect("run step_and_loop");
+    assert_eq!(run.return_value.as_deref(), Some("26"));
+}
+
+#[test]
+fn context_struct_mut_field_passing_rejects_stale_call_and_loop_havoc() {
+    // Negative 1: stale pre-call field assertion MUST be rejected.
+    let stale_call_src = "
+(module ctx_mut_field_stale
+  (struct Counter (field n i64))
+  (struct Ctx (field ctr Counter) (field tag i64))
+  (fn bump
+    (params (mut c Counter) (val delta i64))
+    (eff)
+    (req (and (ge (get c n) 0) (le (get c n) 1000) (ge delta 1) (le delta 10)))
+    (ens (eq (get c n) (add (old (get c n)) delta)))
+    (ret unit)
+    (body (set_field c n (add (get c n) delta)) (ret unit)))
+  (fn bad_stale
+    (params (val n0 i64))
+    (eff alloc)
+    (req (and (ge n0 0) (le n0 100)))
+    (ret i64)
+    (body
+      (let ctx (new Ctx (new Counter n0) 1))
+      (do (call bump (get ctx ctr) 1))
+      (assert (eq (get (get ctx ctr) n) n0))
+      (ret (get (get ctx ctr) n)))))";
+    let stale_mod = parse_module(stale_call_src).expect("parse stale_mod");
+    let stale_rep = prove_module(&stale_mod, &Z3Config::default()).expect("prove stale_mod");
+    assert!(
+        !stale_rep.all_proved,
+        "stale assertion after mut field call must fail"
+    );
+
+    // Negative 2: loop havoc on mut field call MUST invalidate un-preserved field assumptions.
+    let stale_loop_src = "
+(module ctx_mut_field_loop_havoc
+  (struct Counter (field n i64))
+  (struct Ctx (field ctr Counter))
+  (fn bump
+    (params (mut c Counter))
+    (eff)
+    (req (and (ge (get c n) 0) (le (get c n) 1000)))
+    (ens (eq (get c n) (add (old (get c n)) 1)))
+    (ret unit)
+    (body (set_field c n (add (get c n) 1)) (ret unit)))
+  (fn bad_loop_stale
+    (params (val k i64))
+    (eff alloc)
+    (req (and (ge k 0) (le k 5)))
+    (ret i64)
+    (body
+      (let ctx (new Ctx (new Counter 0)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i k) (ge (get (get ctx ctr) n) 0) (le (get (get ctx ctr) n) 100)))
+        (decreases (sub k i))
+        (lt i k)
+        (do (call bump (get ctx ctr)))
+        (set i (add i 1)))
+      (assert (eq (get (get ctx ctr) n) 0))
+      (ret (get (get ctx ctr) n)))))";
+    let loop_mod = parse_module(stale_loop_src).expect("parse loop_mod");
+    let loop_rep = prove_module(&loop_mod, &Z3Config::default()).expect("prove loop_mod");
+    assert!(
+        !loop_rep.all_proved,
+        "stale field assertion after loop mutating struct field must fail\nVCS:\n{}",
+        terrane::wasm::generate_vcs_for_source(stale_loop_src).map_or_default(|o| o.smt_bundle)
+    );
+}

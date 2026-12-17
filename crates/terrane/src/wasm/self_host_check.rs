@@ -2,7 +2,7 @@
 //! `sexpr_lexer.wasm` → `sexpr_parser.wasm` → `ir_checker.wasm`.
 
 use crate::ir::Span;
-use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes_and_i64s};
+use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
 use crate::wasm::runtime::RuntimeError;
 use crate::wasm::self_host_parse::lex_and_parse_raw;
 use crate::wasm::tlv::pass_cfg;
@@ -198,11 +198,13 @@ pub fn check_module_with_wasm(
 ) -> Result<SelfHostCheckOutput, RuntimeError> {
     let run_cfg = pass_cfg();
     let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
-    let check_res = run_wasm_with_bytes_and_i64s(
+    let check_res = run_wasm_args(
         checker_wasm,
         "check_module",
-        source.as_bytes(),
-        &raw.ast_words,
+        &[
+            WasmArg::Bytes(source.as_bytes()),
+            WasmArg::I64Buf(&raw.ast_words),
+        ],
         OutputKind::I64Buf,
         &run_cfg,
     )?;
@@ -469,8 +471,8 @@ fn format_diag_message(code: SelfHostDiagCode, detail: i64, source: &str) -> Str
         }
         SelfHostDiagCode::ECapacityExceeded => {
             let table = match detail {
-                1 => "functions (max 1024)",
-                2 => "parameters (max 4096)",
+                1 => "functions (max 2048)",
+                2 => "parameters (max 16384)",
                 3 => "constants (max 1024)",
                 4 => "structs (max 32)",
                 5 => "enums (max 32)",

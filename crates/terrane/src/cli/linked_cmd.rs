@@ -17,8 +17,7 @@ pub(crate) fn load_module_maybe_linked(
     file: &Path,
     spec_path: Option<&Path>,
 ) -> Result<(Module, Option<BTreeSet<String>>)> {
-    let src =
-        fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let src = terrane::spec::read_module_source(file).map_err(anyhow::Error::msg)?;
     let module = parse_module(&src).map_err(anyhow::Error::from)?;
     let Some(sp) = spec_path else {
         return Ok((module, None));

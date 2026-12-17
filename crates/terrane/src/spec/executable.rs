@@ -131,8 +131,7 @@ fn load_entrypoint_member(
         ));
     }
 
-    let mod_src = fs::read_to_string(&mod_path)
-        .map_err(|e| format!("failed to read '{}': {e}", mod_path.display()))?;
+    let mod_src = crate::spec::read_module_source(&mod_path)?;
     let member_module = parse_module(&mod_src)
         .map_err(|e| format!("failed to parse '{}': {e}", mod_path.display()))?;
     Ok((member_spec, member_module))

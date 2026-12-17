@@ -10,6 +10,7 @@ them), resolves executable `## Entrypoint` declarations, and computes determinis
 ## Dependencies
 - `std` (allow: `alloc, fs`)
 - `compiler` (allow: `alloc`)
+- `cli/plate` (allow: `alloc, fs`)
 
 ## Limits
 - Overflow: checked

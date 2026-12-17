@@ -9,9 +9,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 use terrane::wasm::{
     BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_IR_OPT_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM,
-    OutputKind, RunConfig, TypedVal, check_source_self_hosted, emit_module_optimized_with_wasm,
-    emit_module_with_wasm, parse_module, run_wasm, run_wasm_typed, run_wasm_with_bytes,
-    run_wasm_with_i64s,
+    OutputKind, RunConfig, TypedVal, WasmArg, check_source_self_hosted,
+    emit_module_optimized_with_wasm, emit_module_with_wasm, parse_module, run_wasm, run_wasm_args,
+    run_wasm_typed, run_wasm_with_bytes,
 };
 
 fn repo_root() -> &'static Path {
@@ -242,20 +242,18 @@ fn differential_compiler_self_opt_lexer_and_parser() {
     assert_eq!(o_toks.output_i64s, u_toks.output_i64s);
 
     let toks = u_toks.output_i64s.expect("token words");
-    let u_ast = run_wasm_with_i64s(
+    let u_ast = run_wasm_args(
         &u_parse,
         "parse_tokens",
-        &toks,
-        &[],
+        &[WasmArg::I64Buf(&toks)],
         OutputKind::I64Buf,
         &cfg,
     )
     .unwrap();
-    let o_ast = run_wasm_with_i64s(
+    let o_ast = run_wasm_args(
         &o_parse,
         "parse_tokens",
-        &toks,
-        &[],
+        &[WasmArg::I64Buf(&toks)],
         OutputKind::I64Buf,
         &cfg,
     )

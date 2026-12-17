@@ -94,8 +94,7 @@ pub(crate) fn tool_verify_file(args: &Value) -> Result<Value, String> {
 
     let spec_src = fs::read_to_string(spec_path)
         .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
-    let mod_src = fs::read_to_string(&mod_path)
-        .map_err(|e| format!("failed to read '{}': {e}", mod_path.display()))?;
+    let mod_src = terrane::spec::read_module_source(&mod_path)?;
     let spec = parse_spec(&spec_src).map_err(|e| e.to_string())?;
     let module = parse_module(&mod_src).map_err(|e| e.to_string())?;
 

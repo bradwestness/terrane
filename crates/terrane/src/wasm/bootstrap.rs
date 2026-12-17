@@ -8,7 +8,6 @@ use crate::ir::{
 };
 use crate::wasm::bridge::{
     OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
-    run_wasm_with_bytes_and_i64s,
 };
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::seed_override::{
@@ -109,11 +108,10 @@ pub fn parse_markdown_spec_self_hosted(
 
 /// Emits a `.wit` package + world string using embedded `orchestrator.wasm::emit_wit`.
 pub fn emit_wit_self_hosted(spec_src: &[u8], spec_buf: &[i64]) -> Result<String, RuntimeError> {
-    let run = run_wasm_with_bytes_and_i64s(
+    let run = run_wasm_args(
         &active_seed(PASS_ORCHESTRATOR),
         "emit_wit",
-        spec_src,
-        spec_buf,
+        &[WasmArg::Bytes(spec_src), WasmArg::I64Buf(spec_buf)],
         OutputKind::Bytes,
         &RunConfig {
             fuel_limit: 5_000_000,

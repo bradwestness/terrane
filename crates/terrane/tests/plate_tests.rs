@@ -1332,3 +1332,134 @@ fn duplicate_and_malformed_use_aliases_are_rejected() {
         "malformed (use ...) without `as <alias>` must fail"
     );
 }
+
+fn write_multifile_mathkit(plates_root: &Path) -> (PathBuf, PathBuf) {
+    let mk_dir = plates_root.join("mathkit");
+    let calc_dir = mk_dir.join(".trn/calc");
+    fs::create_dir_all(&calc_dir).expect("mkdir calc parts");
+    fs::write(
+        mk_dir.join("_plate.trn.v.md"),
+        "# mathkit\n## Permissions\n- Only: `pure`\n",
+    )
+    .expect("write plate manifest");
+    fs::write(
+        mk_dir.join("calc.trn.v.md"),
+        "# mathkit/calc\n\
+         ## Permissions\n\
+         - Only: `pure`\n\
+         ## Dependencies\n\
+         - `std` (allow: `pure`)\n\
+         ## Behavior\n\
+         ### `digit_bonus(b: int) -> int`\n\
+         - Given `b >= 0 and b <= 255`\n\
+         - Returns `result >= 0 and result <= 10`\n\
+         | b | returns |\n\
+         | --- | --- |\n\
+         | 53 | 5 |\n\
+         | 65 | 0 |\n",
+    )
+    .expect("write calc spec");
+    fs::write(
+        calc_dir.join("01_consts.trn"),
+        "(module mathkit/calc\n  (const ZERO_ASCII i64 48))\n",
+    )
+    .expect("write part 1");
+    fs::write(
+        calc_dir.join("02_helpers.trn"),
+        "(module mathkit/calc\n\
+           (use std/core/ascii as asc)\n\
+           (fn is_dec (params (val b i64)) (eff) (ret bool)\n\
+             (body (ret (call asc::is_digit b)))))\n",
+    )
+    .expect("write part 2");
+    fs::write(
+        calc_dir.join("03_main.trn"),
+        "(module mathkit/calc\n\
+           (use std/core/ascii as a2)\n\
+           (fn digit_bonus\n\
+             (params (val b i64))\n\
+             (eff)\n\
+             (req (and (ge b 0) (le b 255)))\n\
+             (ens (and (ge result 0) (le result 10)))\n\
+             (ret i64)\n\
+             (body\n\
+               (if (call is_dec b)\n\
+                 (then\n\
+                   (let v (call a2::hex_val b))\n\
+                   (if (and (ge v 0) (le v 10)) (then (ret v)) (else (ret 0))))\n\
+                 (else (ret 0))))))\n",
+    )
+    .expect("write part 3");
+    (mk_dir, calc_dir)
+}
+
+#[test]
+fn multifile_private_trn_directory_verifies_links_and_rejects_ambiguity() {
+    let tmp = std::env::temp_dir().join(format!("terrane_multifile_trn_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let plates_root = tmp.join("plates");
+    let (mk_dir, calc_dir) = write_multifile_mathkit(&plates_root);
+
+    let resolved = terrane::spec::resolve_spec_module_path(&mk_dir.join("calc.trn.v.md"));
+    assert_eq!(resolved, calc_dir);
+    let merged = terrane::spec::read_module_source(&resolved).expect("merge parts");
+    assert!(merged.contains("std/core/ascii::is_digit"));
+    assert!(merged.contains("std/core/ascii::hex_val"));
+
+    let mut cfg = repo_verify_cfg();
+    cfg.plate_search_roots.push(plates_root.clone());
+    let plate = load_plate("mathkit", &plates_root).expect("load multifile plate");
+    assert_eq!(plate.members.len(), 1);
+    assert!(plate.members.contains_key("mathkit/calc"));
+    let dir_rep = terrane::spec::verify_directory(&mk_dir, &mk_dir, &cfg).expect("verify_dir");
+    assert!(
+        dir_rep.passed,
+        "multifile verify_directory failed: {dir_rep:#?}"
+    );
+
+    let app_spec = parse_spec(
+        "# app_uses_mf\n## Permissions\n- Only: `pure`\n## Dependencies\n- `mathkit` (allow: `pure`)\n\
+         ## Behavior\n### `double_bonus(b: int) -> int`\n- Given `b >= 0 and b <= 255`\n\
+         - Returns `result >= 0 and result <= 20`\n| b | returns |\n| --- | --- |\n| 55 | 14 |\n",
+    )
+    .expect("parse app spec");
+    let app_mod = parse_module(
+        "(module app_uses_mf\n  (use mathkit/calc as c)\n  (fn double_bonus (params (val b i64)) (eff) (ret i64)\n    (body (ret (mul (call c::digit_bonus b) 2)))))",
+    )
+    .expect("parse app mod");
+    let app_rep = verify_module_against_spec(&app_spec, &app_mod, &cfg);
+    assert!(
+        app_rep.passed,
+        "consumer linking multifile dep failed: {app_rep:#?}"
+    );
+
+    fs::write(
+        calc_dir.join("04_bad.trn"),
+        "(module mathkit/wrong (fn bad (params) (eff) (ret i64) (body (ret 0))))\n",
+    )
+    .expect("write bad ns part");
+    let ns_err = terrane::spec::read_module_source(&calc_dir)
+        .expect_err("mismatched module namespace in fragment must fail");
+    assert!(ns_err.contains("namespace"), "expected namespace: {ns_err}");
+    fs::remove_file(calc_dir.join("04_bad.trn")).expect("remove bad ns part");
+
+    let dup_file = mk_dir.join(".trn/calc.trn");
+    fs::write(
+        &dup_file,
+        "(module mathkit/calc (fn digit_bonus (params (val b i64)) (eff) (ret i64) (body (ret 0))))\n",
+    )
+    .expect("write conflicting single file");
+    let amb_err = terrane::spec::read_module_source(&dup_file)
+        .expect_err("coexisting single file and multi-file dir must fail");
+    assert!(
+        amb_err.contains("ambiguous"),
+        "expected ambiguity: {amb_err}"
+    );
+    let plate_amb =
+        load_plate("mathkit", &plates_root).expect_err("load_plate must reject ambiguous member");
+    assert!(
+        plate_amb.contains("ambiguous"),
+        "expected plate ambiguity error, got: {plate_amb}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
