@@ -318,8 +318,7 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
     collect_ancestor_bindings(spec_path, &mut spec.bindings);
 
     let mod_path = resolve_spec_module_path(spec_path);
-    let mod_src = fs::read_to_string(&mod_path)
-        .with_context(|| format!("failed to read test module '{}'", mod_path.display()))?;
+    let mod_src = crate::spec::read_module_source(&mod_path).map_err(anyhow::Error::msg)?;
     let module = parse_module(&mod_src)
         .with_context(|| format!("failed to parse test module '{}'", mod_path.display()))?;
 

@@ -6,8 +6,8 @@ use std::path::Path;
 use terrane::smt::{Z3Config, prove_smt_bundle};
 use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
-    OutputKind, RunConfig, SelfHostDiagCode, check_source_self_hosted, emit_wasm,
-    generate_vcs_for_source, parse_module, run_wasm, run_wasm_with_bytes, run_wasm_with_i64s,
+    OutputKind, RunConfig, SelfHostDiagCode, WasmArg, check_source_self_hosted, emit_wasm,
+    generate_vcs_for_source, parse_module, run_wasm, run_wasm_args, run_wasm_with_bytes,
 };
 
 #[test]
@@ -61,11 +61,14 @@ fn subslice_bytes_and_buf_are_zero_alloc_proved_and_reject_oob_and_mutation() {
         "only the 6-byte input aligned to 8B should be in arena (0 extra alloc)"
     );
 
-    let ri = run_wasm_with_i64s(
+    let ri = run_wasm_args(
         &wasm,
         "slice_buf_sum",
-        &[10, 20, 30, 40, 50],
-        &[2, 3],
+        &[
+            WasmArg::I64Buf(&[10, 20, 30, 40, 50]),
+            WasmArg::Scalar(2),
+            WasmArg::Scalar(3),
+        ],
         OutputKind::Scalar,
         &RunConfig::default(),
     )

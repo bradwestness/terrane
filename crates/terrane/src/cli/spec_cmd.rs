@@ -2,7 +2,6 @@
 
 use crate::cli::cli_workspace::{
     format_doc_summary_wasm, format_verify_summary_wasm, parse_i64_csv_wasm,
-    resolve_spec_module_path_wasm,
 };
 use crate::cli::vm_report::{
     format_parse_error_report, format_verifiedmark_dir_report, format_verifiedmark_report,
@@ -19,8 +18,7 @@ use terrane::spec::{
 use terrane::wasm::{SmtMode, export_wit_self_hosted, parse_module};
 
 fn load_module(path: &Path) -> Result<Module> {
-    let src =
-        fs::read_to_string(path).with_context(|| format!("failed to read '{}'", path.display()))?;
+    let src = terrane::spec::read_module_source(path).map_err(anyhow::Error::msg)?;
     parse_module(&src).map_err(anyhow::Error::from)
 }
 
@@ -37,21 +35,9 @@ pub(crate) fn default_plates_root() -> PathBuf {
     plates
 }
 
-/// Resolves the companion `.trn` file or single-root plate directory for a spec path:
-/// `<dir>/<name>.trn.v.md` -> `<dir>/.trn/<name>.trn` (with sibling `<dir>/<name>.trn` fallback),
-/// and directories resolve to themselves (`plates/std` -> `plates/std`).
+/// Resolves the companion `.trn` file, multi-file `.trn/<name>/` directory, or plate directory.
 pub(crate) fn resolve_trn_companion(spec: &Path) -> PathBuf {
-    let resolved = resolve_spec_module_path_wasm(spec);
-    if resolved != spec && !resolved.is_file() {
-        // Fallback to sibling `<dir>/<name>.trn` if `.trn/` subfolder doesn't exist
-        if let Some(raw) = spec.to_str().and_then(|s| s.strip_suffix(".trn.v.md")) {
-            let sibling = PathBuf::from(format!("{raw}.trn"));
-            if sibling.is_file() {
-                return sibling;
-            }
-        }
-    }
-    resolved
+    terrane::spec::resolve_spec_module_path(spec)
 }
 
 pub(crate) fn cmd_graph(file: &Path, json: bool) -> Result<()> {
@@ -93,10 +79,10 @@ pub(crate) fn cmd_verify(
         smt_mode,
         ..VerifyConfig::default()
     };
-    if spec_path.is_dir() || file.is_dir() {
-        if !spec_path.is_dir() || !file.is_dir() {
+    if spec_path.is_dir() {
+        if !file.is_dir() {
             bail!(
-                "mismatched paths: both '{}' and '{}' must be files, or both must be directories",
+                "mismatched paths: both '{}' and '{}' must be directories",
                 spec_path.display(),
                 file.display()
             );
@@ -185,7 +171,7 @@ fn verify_interface_spec_file(
     file: &Path,
 ) -> terrane::spec::VerifyReport {
     let mut failures = Vec::new();
-    if file.is_file() {
+    if file.is_file() || file.is_dir() {
         failures.push(terrane::spec::VerifyFailure {
             stage: "interface".to_owned(),
             message: format!(

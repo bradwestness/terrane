@@ -365,3 +365,11 @@ via `cli/verify/bindings`, returning VFS overlays or structured failures.
 
 - Given `len(req_tlv) <= 8388608`
 - Returns `len(result) >= 1`
+
+### `merge_module_parts(req_tlv: bytes) -> bytes`
+
+Merges 1..=64 private `.trn/<module>/*.trn` fragment files into one canonical `(module <ns> ...)`
+source via `cli/plate/parts`, expanding per-part `(use ...)` aliases and checking namespace parity.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`

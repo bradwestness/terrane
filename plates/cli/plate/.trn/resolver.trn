@@ -436,7 +436,7 @@
                           (ret (call analyze_and_format_module_core exp east info))))))))))))
       (ret (call analyze_and_format_module_core src ast info))))
 
-  ; Resolves `<dir>/.trn/<stem>.trn` falling back to sibling `<dir>/<stem>.trn`.
+  ; Resolves `<dir>/.trn/<stem>.trn`, then multi-file `<dir>/.trn/<stem>` dir, falling back to sibling `<dir>/<stem>.trn`.
   (fn resolve_companion_trn
     (params (ref spec_path bytes))
     (eff alloc fs)
@@ -454,9 +454,15 @@
           (do (call std/alloc/str_buf::str_buf_push_bytes primary_sb "/.trn/")))
         (else (do (call std/alloc/str_buf::str_buf_push_bytes primary_sb ".trn/"))))
       (do (call std/alloc/str_buf::str_buf_push_slice primary_sb spec_path stem_s (sub stem_e stem_s)))
-      (do (call std/alloc/str_buf::str_buf_push_bytes primary_sb ".trn"))
-      (let primary (call std/alloc/str_buf::str_buf_finish primary_sb))
+      (let dir_cand (call std/alloc/str_buf::str_buf_finish primary_sb))
+
+      (let file_sb (call std/alloc/str_buf::str_buf_new 128))
+      (do (call std/alloc/str_buf::str_buf_push_bytes file_sb dir_cand))
+      (do (call std/alloc/str_buf::str_buf_push_bytes file_sb ".trn"))
+      (let primary (call std/alloc/str_buf::str_buf_finish file_sb))
       (if (call std/fs/file::exists primary) (then (ret primary)))
+      (if (and (le (len dir_cand) 2048) (call cli/plate/parts::has_module_at_path dir_cand))
+        (then (ret dir_cand)))
 
       (let sib_sb (call std/alloc/str_buf::str_buf_new 128))
       (if has_dir
@@ -628,11 +634,12 @@
       (let aerr (call apply_ancestors_for_spec root_prefix spec_path ns eff_hdr))
       (if (gt (len aerr) 0) (then (ret aerr)))
 
-      ; Resolve and read companion `.trn` implementation (or validate spec-only `## Interface`)
+      ; Resolve and read companion `.trn` implementation (single file or multi-file `.trn/<stem>/*.trn`)
       (let mod_path (call resolve_companion_trn spec_path))
+      (let has_mod (and (le (len mod_path) 2048) (call cli/plate/parts::has_module_at_path mod_path)))
       (if (call spec_has_interface sbuf)
         (then
-          (if (call std/fs/file::exists mod_path)
+          (if has_mod
             (then
               (let sb (call std/alloc/str_buf::str_buf_new 160))
               (do (call std/alloc/str_buf::str_buf_push_u8 sb 1))
@@ -643,7 +650,7 @@
               (do (call std/alloc/str_buf::str_buf_push_bytes sb "'"))
               (ret (call std/alloc/str_buf::str_buf_finish sb))))
           (ret (alloc_bytes 0))))
-      (if (not (call std/fs/file::exists mod_path))
+      (if (not has_mod)
         (then
           (let sb (call std/alloc/str_buf::str_buf_new 160))
           (do (call std/alloc/str_buf::str_buf_push_u8 sb 1))
@@ -653,7 +660,9 @@
           (do (call std/alloc/str_buf::str_buf_push_bytes sb mod_path))
           (do (call std/alloc/str_buf::str_buf_push_bytes sb "'"))
           (ret (call std/alloc/str_buf::str_buf_finish sb))))
-      (let mod_raw (call std/fs/file::read_bytes mod_path))
+      (let mod_res (call cli/plate/parts::read_module_at_path mod_path))
+      (if (ne (load_u8 mod_res 0) 0) (then (ret mod_res)))
+      (let mod_raw (call copy_slice mod_res 1 (sub (len mod_res) 1)))
       (if (gt (len mod_raw) MAX_MOD_BYTES)
         (then (ret (call err_prefix_mid_suffix "module '" mod_path "' exceeds 4 MB limit"))))
       (let toks (call compiler/sexpr_lexer::tokenize mod_raw))

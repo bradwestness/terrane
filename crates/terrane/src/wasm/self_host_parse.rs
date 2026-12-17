@@ -3,7 +3,7 @@
 
 use crate::ir::Span;
 use crate::ir::sexpr::{SExpr, SExprError};
-use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes, run_wasm_with_i64s};
+use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use serde::{Deserialize, Serialize};
 
@@ -89,11 +89,10 @@ pub(crate) fn lex_and_parse_raw(
         RuntimeError::Wasmtime("sexpr_lexer.wasm did not return token buffer".to_owned())
     })?;
 
-    let parse_res = run_wasm_with_i64s(
+    let parse_res = run_wasm_args(
         parser_wasm,
         "parse_tokens",
-        &tok_words,
-        &[],
+        &[WasmArg::I64Buf(&tok_words)],
         OutputKind::I64Buf,
         run_cfg,
     )?;

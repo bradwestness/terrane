@@ -256,3 +256,70 @@ fn checker_rejects_mut_and_mv_calls_in_short_circuit_operands() {
         res2.diagnostics
     );
 }
+
+#[test]
+fn checker_allows_mut_struct_field_and_rejects_ref_or_mv_of_resource_field() {
+    let ok_src = "
+(module ctx_field_borrow_ok
+  (struct Ctx (field b buf) (field tag i64))
+  (fn touch_mut (params (mut b buf)) (eff) (ret i64) (body (ret (len b))))
+  (fn take_val (params (val x i64)) (eff) (ret i64) (body (ret x)))
+  (fn run
+    (params (mut ctx Ctx))
+    (eff)
+    (ret i64)
+    (body
+      (let n (call touch_mut (get ctx b)))
+      (ret (add n (call take_val (get ctx tag)))))))";
+    let ok_res = check_source_self_hosted(ok_src).expect("check ok");
+    assert!(
+        ok_res.ok,
+        "passing (get ctx b) from mut ctx to mut callee must be allowed: {:?}",
+        ok_res.diagnostics
+    );
+
+    let bad_ref_src = "
+(module ctx_field_ref_bad
+  (struct Ctx (field b buf))
+  (fn touch_mut (params (mut b buf)) (eff) (ret i64) (body (ret (len b))))
+  (fn run
+    (params (ref ctx Ctx))
+    (eff)
+    (ret i64)
+    (body
+      (ret (call touch_mut (get ctx b))))))";
+    let bad_ref = check_source_self_hosted(bad_ref_src).expect("check bad ref");
+    assert!(
+        !bad_ref.ok
+            && bad_ref
+                .diagnostics
+                .iter()
+                .any(|d| d.code == SelfHostDiagCode::ERefBorrowViolation),
+        "passing (get ctx b) from ref ctx to mut callee must fail with ERefBorrowViolation: {:?}",
+        bad_ref.diagnostics
+    );
+
+    let bad_mv_src = "
+(module ctx_field_mv_bad
+  (struct Ctx (field b buf))
+  (fn take_mv (params (mv b buf)) (eff) (ret i64) (body (ret (len b))))
+  (fn run
+    (params (mut ctx Ctx))
+    (eff)
+    (ret i64)
+    (body
+      (ret (call take_mv (get ctx b))))))";
+    let mv_out = check_source_self_hosted(bad_mv_src).expect("check bad mv");
+    assert!(
+        !mv_out.ok,
+        "moving a resource field out of a struct must fail"
+    );
+    assert!(
+        mv_out
+            .diagnostics
+            .iter()
+            .any(|d| d.code == SelfHostDiagCode::ERefBorrowViolation),
+        "expected ERefBorrowViolation for mv of resource field, got: {:?}",
+        mv_out.diagnostics
+    );
+}

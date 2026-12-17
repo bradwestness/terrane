@@ -261,8 +261,7 @@ fn verify_one_planned(
     collect_ancestor_bindings(&spec_path, &mut effective_spec.bindings);
 
     let module_path = src_dir.join(mod_rel);
-    let mod_src = fs::read_to_string(&module_path)
-        .map_err(|e| format!("failed to read '{}': {e}", module_path.display()))?;
+    let mod_src = crate::spec::read_module_source(&module_path)?;
     let module = parse_module(&mod_src)
         .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
 

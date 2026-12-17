@@ -1,0 +1,422 @@
+; Multi-file private `.trn/<module>/*.trn` loader and canonical fragment merger.
+(module cli/plate/parts
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use std/fs/file as fs)
+  (use compiler/sexpr_lexer as lex)
+  (use compiler/sexpr_parser as par)
+  (use compiler/plate_linker as pl)
+
+  (const MASK32 i64 4294967295)
+  (const MAX_PARTS i64 64)
+  (const MAX_LEX_BYTES i64 4194303)
+
+  (fn copy_slice
+    (params (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt s 0) (le n 0) (gt s (len src)) (gt n (sub (len src) s)))
+        (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes n))
+      (copy_bytes out 0 src s n)
+      (ret out)))
+
+  (fn strip_bom
+    (params (ref raw bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len raw))
+      (if (and (ge n 3) (eq (load_u8 raw 0) 239) (eq (load_u8 raw 1) 187) (eq (load_u8 raw 2) 191))
+        (then (ret (call copy_slice raw 3 (sub n 3)))))
+      (ret (call copy_slice raw 0 n))))
+
+  (fn mk_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (select (gt (len msg) 65536) 65536 (len msg)))
+      (let out (alloc_bytes (add n 1)))
+      (store_u8 out 0 1)
+      (if (gt n 0) (then (copy_bytes out 1 msg 0 n)))
+      (ret out)))
+
+  (fn mk_ok
+    (params (ref payload bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (select (gt (len payload) 16777216) 16777216 (len payload)))
+      (let out (alloc_bytes (add n 1)))
+      (store_u8 out 0 0)
+      (if (gt n 0) (then (copy_bytes out 1 payload 0 n)))
+      (ret out)))
+
+  (fn err_part
+    (params (ref prefix bytes) (ref path bytes) (ref suffix bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes b prefix))
+      (do (call sb::str_buf_push_bytes b path))
+      (do (call sb::str_buf_push_bytes b suffix))
+      (ret (call mk_err (call sb::str_buf_finish b)))))
+
+  (fn emit_sexpr_raw
+    (params (ref src bytes) (ref ast buf) (val nc i64) (val idx i64) (val depth i64) (mut out sb::StrBuf))
+    (eff alloc)
+    (req (and (ge nc 0) (le nc 10000000) (le (add 4 (mul nc 4)) (len ast)) (ge depth 0)))
+    (ret unit)
+    (body
+      (if (or (lt idx 0) (ge idx nc) (gt depth 128)) (then (ret unit)))
+      (let b (add 4 (mul idx 4)))
+      (let tag (shr_u (load ast b) 56))
+      (if (eq tag 1)
+        (then
+          (do (call sb::str_buf_push_u8 out 40))
+          (let_mut ch (load ast (add b 2)))
+          (let_mut first 1)
+          (let_mut g 0)
+          (while
+            (inv (and (ge g 0) (le g nc) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+            (decreases (sub nc g))
+            (and (ge ch 0) (lt ch nc) (lt g nc))
+            (if (eq first 0) (then (do (call sb::str_buf_push_u8 out 32))))
+            (do (call emit_sexpr_raw src ast nc ch (add depth 1) out))
+            (set first 0)
+            (set ch (load ast (add 7 (mul ch 4))))
+            (set g (add g 1)))
+          (do (call sb::str_buf_push_u8 out 41)))
+        (else
+          (let sp (load ast (add b 1)))
+          (do (call sb::str_buf_push_slice out src (shr_u sp 32) (band sp MASK32)))))
+      (ret unit)))
+
+  (fn has_use_item
+    (params (ref src bytes) (ref ast buf) (val nc i64) (val first_item i64))
+    (eff)
+    (req (and (ge nc 0) (le nc 10000000) (le (add 4 (mul nc 4)) (len ast))))
+    (ret bool)
+    (body
+      (let_mut cur first_item)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt cur nc) (lt g nc))
+        (let cb (add 4 (mul cur 4)))
+        (if (eq (shr_u (load ast cb) 56) 1)
+          (then
+            (let hd (load ast (add cb 2)))
+            (if (and (ge hd 0) (lt hd nc))
+              (then
+                (let hsp (load ast (add 5 (mul hd 4))))
+                (if (call cur::slices_eq src (shr_u hsp 32) (band hsp MASK32) "use" 0 3)
+                  (then (ret true)))))))
+        (set cur (load ast (add cb 3)))
+        (set g (add g 1)))
+      (ret false)))
+
+  ; Appends one part's top-level `const`/`struct`/`enum`/`fn` items into grouped builders.
+  ; Returns empty bytes on success or `[1][err]` on malformed header/item.
+  (fn ingest_part_items
+    (params (ref path bytes) (ref src bytes) (ref ast buf)
+            (mut consts_sb sb::StrBuf) (mut structs_sb sb::StrBuf)
+            (mut enums_sb sb::StrBuf) (mut fns_sb sb::StrBuf))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt (len ast) 4) (ne (load ast 0) 0))
+        (then (ret (call err_part "failed to parse module part '" path "'"))))
+      (let nc (load ast 1))
+      (let root (load ast 2))
+      (if (or (lt nc 1) (gt nc 10000000) (lt root 0) (ge root nc) (lt (len ast) (add 4 (mul nc 4))))
+        (then (ret (call err_part "invalid AST in module part '" path "'"))))
+      (let mkw (load ast (add 6 (mul root 4))))
+      (if (or (lt mkw 0) (ge mkw nc))
+        (then (ret (call err_part "expected (module <ns> ...) in '" path "'"))))
+      (let mns (load ast (add 7 (mul mkw 4))))
+      (if (or (lt mns 0) (ge mns nc))
+        (then (ret (call err_part "expected (module <ns> ...) in '" path "'"))))
+      (let_mut cur (load ast (add 7 (mul mns 4))))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc)
+                  (ge (get consts_sb count) 0) (le (get consts_sb count) (len (get consts_sb data)))
+                  (ge (get structs_sb count) 0) (le (get structs_sb count) (len (get structs_sb data)))
+                  (ge (get enums_sb count) 0) (le (get enums_sb count) (len (get enums_sb data)))
+                  (ge (get fns_sb count) 0) (le (get fns_sb count) (len (get fns_sb data)))))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt cur nc) (lt g nc))
+        (let cb (add 4 (mul cur 4)))
+        (if (ne (shr_u (load ast cb) 56) 1)
+          (then (ret (call err_part "unexpected atom item in '" path "'"))))
+        (let hd (load ast (add cb 2)))
+        (if (or (lt hd 0) (ge hd nc))
+          (then (ret (call err_part "empty item in '" path "'"))))
+        (let hsp (load ast (add 5 (mul hd 4))))
+        (let hs (shr_u hsp 32))
+        (let hn (band hsp MASK32))
+        (if (call cur::slices_eq src hs hn "const" 0 5)
+          (then
+            (do (call sb::str_buf_push_bytes consts_sb "\n  "))
+            (do (call emit_sexpr_raw src ast nc cur 0 consts_sb)))
+          (elif (call cur::slices_eq src hs hn "struct" 0 6)
+            (do (call sb::str_buf_push_bytes structs_sb "\n  "))
+            (do (call emit_sexpr_raw src ast nc cur 0 structs_sb)))
+          (elif (call cur::slices_eq src hs hn "enum" 0 4)
+            (do (call sb::str_buf_push_bytes enums_sb "\n  "))
+            (do (call emit_sexpr_raw src ast nc cur 0 enums_sb)))
+          (elif (call cur::slices_eq src hs hn "fn" 0 2)
+            (do (call sb::str_buf_push_bytes fns_sb "\n  "))
+            (do (call emit_sexpr_raw src ast nc cur 0 fns_sb)))
+          (else
+            (ret (call err_part "unknown top-level item in '" path "'"))))
+        (set cur (load ast (add cb 3)))
+        (set g (add g 1)))
+      (ret (alloc_bytes 0))))
+
+  ; Extracts `<ns>` from a parsed `(module <ns> ...)` AST; returns empty bytes if invalid.
+  (fn extract_part_ns
+    (params (ref src bytes) (ref ast buf))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (or (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret (alloc_bytes 0))))
+      (let nc (load ast 1))
+      (let root (load ast 2))
+      (if (or (lt nc 1) (gt nc 10000000) (lt root 0) (ge root nc) (lt (len ast) (add 4 (mul nc 4))))
+        (then (ret (alloc_bytes 0))))
+      (let rb (add 4 (mul root 4)))
+      (if (or (ne (shr_u (load ast rb) 56) 1) (ge (load ast (add rb 3)) 0)) (then (ret (alloc_bytes 0))))
+      (let mkw (load ast (add rb 2)))
+      (if (or (lt mkw 0) (ge mkw nc)) (then (ret (alloc_bytes 0))))
+      (let ksp (load ast (add 5 (mul mkw 4))))
+      (if (not (call cur::slices_eq src (shr_u ksp 32) (band ksp MASK32) "module" 0 6))
+        (then (ret (alloc_bytes 0))))
+      (let mns (load ast (add 7 (mul mkw 4))))
+      (if (or (lt mns 0) (ge mns nc) (ne (shr_u (load ast (add 4 (mul mns 4))) 56) 3))
+        (then (ret (alloc_bytes 0))))
+      (let nsp (load ast (add 5 (mul mns 4))))
+      (ret (call copy_slice src (shr_u nsp 32) (band nsp MASK32)))))
+
+  (fn merge_module_parts
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let rlen (len req_tlv))
+      (if (lt rlen 4) (then (ret (call mk_err "truncated module parts request"))))
+      (let cnt (call cur::read_u32_le req_tlv 0))
+      (if (or (le cnt 0) (gt cnt MAX_PARTS))
+        (then (ret (call mk_err "module part count must be in 1..=64"))))
+
+      (let consts_sb (call sb::str_buf_new 256))
+      (let structs_sb (call sb::str_buf_new 256))
+      (let enums_sb (call sb::str_buf_new 256))
+      (let fns_sb (call sb::str_buf_new 4096))
+      (let_mut expected_ns (alloc_bytes 0))
+      (let_mut pos 4)
+      (let_mut pi 0)
+      (while
+        (inv (and (ge pi 0) (le pi cnt) (ge pos 4) (le pos rlen)
+                  (ge (get consts_sb count) 0) (le (get consts_sb count) (len (get consts_sb data)))
+                  (ge (get structs_sb count) 0) (le (get structs_sb count) (len (get structs_sb data)))
+                  (ge (get enums_sb count) 0) (le (get enums_sb count) (len (get enums_sb data)))
+                  (ge (get fns_sb count) 0) (le (get fns_sb count) (len (get fns_sb data)))))
+        (decreases (sub cnt pi))
+        (lt pi cnt)
+        (if (gt pos (sub rlen 4)) (then (ret (call mk_err "truncated module parts request"))))
+        (let plen (call cur::read_u32_le req_tlv pos))
+        (set pos (add pos 4))
+        (if (gt plen (sub rlen pos)) (then (ret (call mk_err "truncated module parts request"))))
+        (let path (call copy_slice req_tlv pos plen))
+        (set pos (add pos plen))
+        (if (gt pos (sub rlen 4)) (then (ret (call mk_err "truncated module parts request"))))
+        (let slen (call cur::read_u32_le req_tlv pos))
+        (set pos (add pos 4))
+        (if (gt slen (sub rlen pos)) (then (ret (call mk_err "truncated module parts request"))))
+        (let raw_part (call strip_bom (call copy_slice req_tlv pos slen)))
+        (set pos (add pos slen))
+        (if (gt (len raw_part) MAX_LEX_BYTES)
+          (then (ret (call err_part "module part '" path "' exceeds size limit"))))
+
+        (let toks0 (call lex::tokenize raw_part))
+        (let ast0 (call par::parse_tokens toks0))
+        (let pns (call extract_part_ns raw_part ast0))
+        (if (eq (len pns) 0)
+          (then (ret (call err_part "failed to parse (module <ns> ...) in '" path "'"))))
+        (if (eq pi 0)
+          (then (set expected_ns pns))
+          (else
+            (if (not (call cur::bytes_eq expected_ns pns))
+              (then (ret (call err_part "multi-file module part '" path "' has mismatched namespace"))))))
+
+        (let_mut eff_src raw_part)
+        (let_mut eff_ast ast0)
+        (if (ge (len ast0) 4)
+          (then
+            (let nc0 (load ast0 1))
+            (let root0 (load ast0 2))
+            (if (and (ge nc0 1) (le nc0 10000000) (ge root0 0) (lt root0 nc0) (ge (len ast0) (add 4 (mul nc0 4))))
+              (then
+                (let mkw0 (load ast0 (add 6 (mul root0 4))))
+                (if (and (ge mkw0 0) (lt mkw0 nc0))
+                  (then
+                    (let mns0 (load ast0 (add 7 (mul mkw0 4))))
+                    (if (and (ge mns0 0) (lt mns0 nc0))
+                      (then
+                        (if (call has_use_item raw_part ast0 nc0 (load ast0 (add 7 (mul mns0 4))))
+                          (then
+                            (let exp (call pl::expand_module_uses raw_part ast0))
+                            (if (or (eq (len exp) 0) (gt (len exp) MAX_LEX_BYTES))
+                              (then (ret (call err_part "invalid (use ...) in module part '" path "'"))))
+                            (let etoks (call lex::tokenize exp))
+                            (let east (call par::parse_tokens etoks))
+                            (set eff_src exp)
+                            (set eff_ast east)))))))))))
+
+        (let ierr (call ingest_part_items path eff_src eff_ast consts_sb structs_sb enums_sb fns_sb))
+        (if (gt (len ierr) 0) (then (ret ierr)))
+        (set pi (add pi 1)))
+
+      (let out (call sb::str_buf_new 4096))
+      (do (call sb::str_buf_push_bytes out "(module "))
+      (do (call sb::str_buf_push_bytes out expected_ns))
+      (do (call sb::str_buf_push_bytes out (call sb::str_buf_finish consts_sb)))
+      (do (call sb::str_buf_push_bytes out (call sb::str_buf_finish structs_sb)))
+      (do (call sb::str_buf_push_bytes out (call sb::str_buf_finish enums_sb)))
+      (do (call sb::str_buf_push_bytes out (call sb::str_buf_finish fns_sb)))
+      (do (call sb::str_buf_push_u8 out 41))
+      (ret (call mk_ok (call sb::str_buf_finish out)))))
+
+  ; Returns true if `line[s..e]` is a direct `*.trn` child of `dir_pfx` (i.e. starts with `dir_pfx`, has no further `/`, ends with `.trn`).
+  (fn is_direct_trn_child
+    (params (ref listing bytes) (val s i64) (val e i64) (ref dir_pfx bytes))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len listing))))
+    (ret bool)
+    (body
+      (let plen (len dir_pfx))
+      (let ln (sub e s))
+      (if (le ln (add plen 4)) (then (ret false)))
+      (if (not (call cur::slices_eq listing s plen dir_pfx 0 plen)) (then (ret false)))
+      (if (not (call cur::slices_eq listing (sub e 4) 4 ".trn" 0 4)) (then (ret false)))
+      (let rest_s (add s plen))
+      (ret (lt (call cur::index_of_byte listing rest_s e 47) 0))))
+
+  ; Returns `dir_path + "/"` (avoiding double trailing slash).
+  (fn make_dir_prefix
+    (params (ref dir_path bytes))
+    (eff alloc)
+    (req (le (len dir_path) 2048))
+    (ret bytes)
+    (body
+      (let n (len dir_path))
+      (let b (call sb::str_buf_new (add n 2)))
+      (do (call sb::str_buf_push_bytes b dir_path))
+      (if (and (gt n 0) (ne (load_u8 dir_path (sub n 1)) 47))
+        (then (do (call sb::str_buf_push_u8 b 47))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn dir_has_trn_parts
+    (params (ref dir_path bytes))
+    (eff alloc fs)
+    (req (le (len dir_path) 2048))
+    (ret bool)
+    (body
+      (let pfx (call make_dir_prefix dir_path))
+      (let listing (call fs::list_files dir_path))
+      (let n (len listing))
+      (let_mut ls 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge ls 0) (le ls i)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (eq (load_u8 listing i) 10)
+          (then
+            (if (call is_direct_trn_child listing ls i pfx) (then (ret true)))
+            (set ls (add i 1))))
+        (set i (add i 1)))
+      (if (and (lt ls n) (call is_direct_trn_child listing ls n pfx)) (then (ret true)))
+      (ret false)))
+
+  (fn has_module_at_path
+    (params (ref mod_path bytes))
+    (eff alloc fs)
+    (req (le (len mod_path) 2048))
+    (ret bool)
+    (body
+      (if (call fs::exists mod_path) (then (ret true)))
+      (ret (call dir_has_trn_parts mod_path))))
+
+  (fn read_module_at_path
+    (params (ref mod_path bytes))
+    (eff alloc fs)
+    (req (le (len mod_path) 2048))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len mod_path))
+      (if (call fs::exists mod_path)
+        (then
+          ; Fail closed if BOTH `<stem>.trn` AND `<stem>/*.trn` exist!
+          (if (and (gt n 4) (call cur::slices_eq mod_path (sub n 4) 4 ".trn" 0 4))
+            (then
+              (let stem_dir (call copy_slice mod_path 0 (sub n 4)))
+              (if (and (le (len stem_dir) 2048) (call dir_has_trn_parts stem_dir))
+                (then (ret (call err_part "ambiguous module implementation: both '" mod_path "' and multi-file directory exist"))))))
+          (ret (call mk_ok (call fs::read_bytes mod_path)))))
+
+      ; Otherwise try multi-file directory `<mod_path>/*.trn`
+      (let pfx (call make_dir_prefix mod_path))
+      (let listing (call fs::list_files mod_path))
+      (let ln (len listing))
+      (let parts_sb (call sb::str_buf_new 4096))
+      (let_mut pcnt 0)
+      (let_mut ls 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i ln) (ge ls 0) (le ls i) (ge pcnt 0) (le pcnt MAX_PARTS)
+                  (ge (get parts_sb count) 0) (le (get parts_sb count) (len (get parts_sb data)))))
+        (decreases (sub ln i))
+        (lt i ln)
+        (if (eq (load_u8 listing i) 10)
+          (then
+            (if (and (call is_direct_trn_child listing ls i pfx) (lt pcnt MAX_PARTS))
+              (then
+                (let ppath (call copy_slice listing ls (sub i ls)))
+                (let psrc (call fs::read_bytes ppath))
+                (do (call sb::str_buf_push_u32_bytes parts_sb ppath))
+                (do (call sb::str_buf_push_u32_bytes parts_sb psrc))
+                (set pcnt (add pcnt 1))))
+            (set ls (add i 1))))
+        (set i (add i 1)))
+      (if (and (lt ls ln) (call is_direct_trn_child listing ls ln pfx) (lt pcnt MAX_PARTS))
+        (then
+          (let ppath (call copy_slice listing ls (sub ln ls)))
+          (let psrc (call fs::read_bytes ppath))
+          (do (call sb::str_buf_push_u32_bytes parts_sb ppath))
+          (do (call sb::str_buf_push_u32_bytes parts_sb psrc))
+          (set pcnt (add pcnt 1))))
+
+      (if (eq pcnt 0)
+        (then (ret (call err_part "missing module implementation '" mod_path "'"))))
+
+      (let body_bytes (call sb::str_buf_finish parts_sb))
+      (let req_sb (call sb::str_buf_new 4096))
+      (do (call sb::str_buf_push_u32_le req_sb pcnt))
+      (do (call sb::str_buf_push_bytes req_sb body_bytes))
+      (let req (call sb::str_buf_finish req_sb))
+      (if (gt (len req) 4194304)
+        (then (ret (call err_part "merged module parts in '" mod_path "' exceed 4 MB limit"))))
+      (ret (call merge_module_parts req)))))

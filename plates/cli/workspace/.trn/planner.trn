@@ -199,6 +199,36 @@
           (do (call std/alloc/str_buf::str_buf_push_slice sb rel seg_s tail_n))))
       (ret unit)))
 
+  ; If `src[s..s+n]` is a multi-file part path `<prefix>.trn/<stem>/<file>.trn` (with no nested subdirs
+  ; under `<stem>/`), returns the length of `<prefix>.trn/<stem>` (> 0); otherwise returns -1.
+  (fn multifile_dir_len
+    (params (ref src bytes) (val s i64) (val n i64))
+    (eff)
+    (req (and (ge s 0) (ge n 0) (le s (len src)) (le n (sub (len src) s))))
+    (ens (and (ge result -1) (le result n)))
+    (ret i64)
+    (body
+      (let e (add s n))
+      (let_mut trn_end -1)
+      (if (and (ge n 5) (call std/core/cursor::slices_eq src s 5 ".trn/" 0 5))
+        (then (set trn_end (add s 5)))
+        (else
+          (let_mut i s)
+          (while
+            (inv (and (ge i s) (le i e) (or (eq trn_end -1) (and (ge trn_end s) (le trn_end e)))))
+            (decreases (sub e i))
+            (le (add i 6) e)
+            (if (call std/core/cursor::slices_eq src i 6 "/.trn/" 0 6)
+              (then (set trn_end (add i 6)) (break)))
+            (set i (add i 1)))))
+      (if (or (lt trn_end 0) (ge trn_end e)) (then (ret -1)))
+      (let sl (call std/core/cursor::index_of_byte src trn_end e 47))
+      (if (or (lt sl 0) (le sl trn_end)) (then (ret -1)))
+      ; Ensure `<file>.trn` is a direct child of `<stem>/` (no second `/`)
+      (let sl2 (call std/core/cursor::index_of_byte src (add sl 1) e 47))
+      (if (ge sl2 0) (then (ret -1)))
+      (ret (sub sl s))))
+
   ; Extracts `<name>` from `(module <name> ...)` into `out_span[0..2]` (`[ns, nn]`), returning `true` on success.
   (fn extract_module_name
     (params (ref raw bytes) (mut out_span buf))
@@ -600,12 +630,14 @@
           (set trn_raw_cnt (add trn_raw_cnt 1))))
 
       ; Parse `(module <name>)` + compute normalized relative stem for every `.trn` file
+      ; (grouping multi-file `.trn/<stem>/*.trn` fragments under their directory `<dir>/.trn/<stem>`)
       (let trn_pool (call std/alloc/str_buf::str_buf_new 4096))
       (let trn_meta (alloc (mul MAX_TRNS 6))) ; [rel_s, rel_n, name_s, name_n, stem_s, stem_n]
+      (let_mut trn_cnt 0)
       (let nm_span (alloc 2))
       (let_mut ti 0)
       (while
-        (inv (and (ge ti 0) (le ti trn_raw_cnt)
+        (inv (and (ge ti 0) (le ti trn_raw_cnt) (ge trn_cnt 0) (le trn_cnt ti)
                   (ge (get trn_pool count) 0) (le (get trn_pool count) (len (get trn_pool data)))))
         (decreases (sub trn_raw_cnt ti))
         (lt ti trn_raw_cnt)
@@ -624,22 +656,55 @@
                 (do (call push_display_path em src_label src_raw trs trn))
                 (do (call std/alloc/str_buf::str_buf_push_bytes em "': invalid module header"))
                 (ret (call mk_err (call std/alloc/str_buf::str_buf_finish em)))))
-            (let rel_s (get trn_pool count))
-            (do (call std/alloc/str_buf::str_buf_push_slice trn_pool src_raw trs trn))
-            (let rel_n (sub (get trn_pool count) rel_s))
-            (let name_s (get trn_pool count))
-            (do (call std/alloc/str_buf::str_buf_push_slice trn_pool mraw (load nm_span 0) (load nm_span 1)))
-            (let name_n (sub (get trn_pool count) name_s))
-            (let stem_s (get trn_pool count))
-            (do (call push_norm_trn_stem trn_pool src_raw trs trn))
-            (let stem_n (sub (get trn_pool count) stem_s))
-            (let tb (mul ti 6))
-            (store trn_meta tb rel_s)
-            (store trn_meta (add tb 1) rel_n)
-            (store trn_meta (add tb 2) name_s)
-            (store trn_meta (add tb 3) name_n)
-            (store trn_meta (add tb 4) stem_s)
-            (store trn_meta (add tb 5) stem_n)))
+            (let mdir_len (call multifile_dir_len src_raw trs trn))
+            (let eff_rel_n (select (gt mdir_len 0) mdir_len trn))
+            (let_mut dup_idx -1)
+            (if (gt mdir_len 0)
+              (then
+                (let_mut di 0)
+                (while
+                  (inv (and (ge di 0) (le di trn_cnt) (ge dup_idx -1) (lt dup_idx trn_cnt)))
+                  (decreases (sub trn_cnt di))
+                  (lt di trn_cnt)
+                  (let db (mul di 6))
+                  (if (call std/core/cursor::slices_eq (get trn_pool data) (load trn_meta db) (load trn_meta (add db 1)) src_raw trs eff_rel_n)
+                    (then (set dup_idx di) (break)))
+                  (set di (add di 1)))))
+            (if (ge dup_idx 0)
+              (then
+                (let db (mul dup_idx 6))
+                (if (not (call std/core/cursor::slices_eq (get trn_pool data) (load trn_meta (add db 2)) (load trn_meta (add db 3)) mraw (load nm_span 0) (load nm_span 1)))
+                  (then
+                    (let em (call std/alloc/str_buf::str_buf_new 256))
+                    (do (call std/alloc/str_buf::str_buf_push_bytes em "multi-file module part '"))
+                    (do (call push_display_path em src_label src_raw trs trn))
+                    (do (call std/alloc/str_buf::str_buf_push_bytes em "' has mismatched namespace"))
+                    (ret (call mk_err (call std/alloc/str_buf::str_buf_finish em))))))
+              (else
+                (let rel_s (get trn_pool count))
+                (do (call std/alloc/str_buf::str_buf_push_slice trn_pool src_raw trs eff_rel_n))
+                (let rel_n (sub (get trn_pool count) rel_s))
+                (let name_s (get trn_pool count))
+                (do (call std/alloc/str_buf::str_buf_push_slice trn_pool mraw (load nm_span 0) (load nm_span 1)))
+                (let name_n (sub (get trn_pool count) name_s))
+                (let stem_s (get trn_pool count))
+                (if (gt mdir_len 0)
+                  (then
+                    (let fake_sb (call std/alloc/str_buf::str_buf_new 256))
+                    (do (call std/alloc/str_buf::str_buf_push_slice fake_sb src_raw trs eff_rel_n))
+                    (do (call std/alloc/str_buf::str_buf_push_bytes fake_sb ".trn"))
+                    (let fake_p (call std/alloc/str_buf::str_buf_finish fake_sb))
+                    (do (call push_norm_trn_stem trn_pool fake_p 0 (len fake_p))))
+                  (else (do (call push_norm_trn_stem trn_pool src_raw trs trn))))
+                (let stem_n (sub (get trn_pool count) stem_s))
+                (let tb (mul trn_cnt 6))
+                (store trn_meta tb rel_s)
+                (store trn_meta (add tb 1) rel_n)
+                (store trn_meta (add tb 2) name_s)
+                (store trn_meta (add tb 3) name_n)
+                (store trn_meta (add tb 4) stem_s)
+                (store trn_meta (add tb 5) stem_n)
+                (set trn_cnt (add trn_cnt 1))))))
         (set ti (add ti 1)))
 
       ; 3. Plan every spec: ancestor policies + monotonic ceilings + module resolution
@@ -758,9 +823,9 @@
         (let_mut nm_first -1)
         (let_mut mi 0)
         (while
-          (inv (and (ge mi 0) (le mi trn_raw_cnt) (ge nm_matches 0) (le nm_matches mi) (ge nm_first -1) (lt nm_first trn_raw_cnt)))
-          (decreases (sub trn_raw_cnt mi))
-          (lt mi trn_raw_cnt)
+          (inv (and (ge mi 0) (le mi trn_cnt) (ge nm_matches 0) (le nm_matches mi) (ge nm_first -1) (lt nm_first trn_cnt)))
+          (decreases (sub trn_cnt mi))
+          (lt mi trn_cnt)
           (let tb (mul mi 6))
           (if (call std/core/cursor::slices_eq (get trn_pool data) (load trn_meta (add tb 2)) (load trn_meta (add tb 3)) sname 0 (len sname))
             (then
@@ -779,9 +844,9 @@
             (let_mut first_p true)
             (set mi 0)
             (while
-              (inv (and (ge mi 0) (le mi trn_raw_cnt) (ge (get msb count) 0) (le (get msb count) (len (get msb data)))))
-              (decreases (sub trn_raw_cnt mi))
-              (lt mi trn_raw_cnt)
+              (inv (and (ge mi 0) (le mi trn_cnt) (ge (get msb count) 0) (le (get msb count) (len (get msb data)))))
+              (decreases (sub trn_cnt mi))
+              (lt mi trn_cnt)
               (let tb (mul mi 6))
               (if (call std/core/cursor::slices_eq (get trn_pool data) (load trn_meta (add tb 2)) (load trn_meta (add tb 3)) sname 0 (len sname))
                 (then
@@ -796,9 +861,9 @@
             (let sstem_n (select (ge srn 9) (sub srn 9) srn))
             (set mi 0)
             (while
-              (inv (and (ge mi 0) (le mi trn_raw_cnt) (ge resolved_idx -1) (lt resolved_idx trn_raw_cnt)))
-              (decreases (sub trn_raw_cnt mi))
-              (lt mi trn_raw_cnt)
+              (inv (and (ge mi 0) (le mi trn_cnt) (ge resolved_idx -1) (lt resolved_idx trn_cnt)))
+              (decreases (sub trn_cnt mi))
+              (lt mi trn_cnt)
               (let tb (mul mi 6))
               (if (call std/core/cursor::slices_eq (get trn_pool data) (load trn_meta (add tb 4)) (load trn_meta (add tb 5)) specs_raw srs sstem_n)
                 (then (set resolved_idx mi)))

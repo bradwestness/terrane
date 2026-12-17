@@ -156,8 +156,7 @@ fn discover_executable_plates(root: &Path) -> Result<Vec<String>, String> {
 /// For standalone `.trn` files or modules whose sibling spec has no `## Dependencies`, returns
 /// the raw file text unchanged.
 pub fn resolve_linked_trn_source(trn_path: &Path) -> Result<String, String> {
-    let raw = fs::read_to_string(trn_path)
-        .map_err(|e| format!("failed to read '{}': {e}", trn_path.display()))?;
+    let raw = crate::spec::read_module_source(trn_path)?;
     let Some(trn_dir) = trn_path.parent() else {
         return Ok(raw);
     };

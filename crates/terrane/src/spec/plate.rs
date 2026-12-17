@@ -48,26 +48,90 @@ impl std::fmt::Display for PlateEntrypoint {
 
 /// Resolves the companion `.trn` implementation path for a `.trn.v.md` spec file.
 ///
-/// Prefers the standalone-plate convention `<dir>/.trn/<name>.trn`, falling back to a sibling
-/// `<dir>/<name>.trn` only if the sibling exists and the `.trn/` file does not.
+/// Prefers `<dir>/.trn/<name>.trn`, then multi-file private `<dir>/.trn/<name>/` directory,
+/// falling back to sibling `<dir>/<name>.trn`.
 #[must_use]
 pub fn resolve_spec_module_path(spec_path: &Path) -> PathBuf {
-    let dir = spec_path.parent().unwrap_or_else(|| Path::new(""));
-    let stem = spec_path
+    let Some(stem) = spec_path
         .file_name()
         .and_then(|n| n.to_str())
         .and_then(|n| n.strip_suffix(".trn.v.md"))
-        .unwrap_or("module");
+    else {
+        return spec_path.to_path_buf();
+    };
+    let dir = spec_path.parent().unwrap_or_else(|| Path::new(""));
     let trn_name = format!("{stem}.trn");
     let primary = dir.join(TRN_DIR_NAME).join(&trn_name);
     if primary.is_file() {
         return primary;
     }
-    let sibling = dir.join(&trn_name);
-    if sibling.is_file() {
-        return sibling;
+    let dir_cand = dir.join(TRN_DIR_NAME).join(stem);
+    if dir_cand.is_dir() {
+        return dir_cand;
     }
-    primary
+    let sibling = dir.join(&trn_name);
+    if sibling.is_file() { sibling } else { primary }
+}
+
+fn dir_trn_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut parts: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|e| format!("failed to read directory '{}': {e}", dir.display()))?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("trn"))
+        .collect();
+    parts.sort();
+    Ok(parts)
+}
+
+/// Loads a Terrane module source from either a single `.trn` file or a multi-file private
+/// `.trn/<name>/` directory (merging sorted `*.trn` fragments via `cli.wasm::merge_module_parts`).
+pub fn read_module_source(path: &Path) -> Result<String, String> {
+    if path.is_file() {
+        if path.extension().and_then(|e| e.to_str()) == Some("trn") {
+            let dir_sib = path.with_extension("");
+            if dir_sib.is_dir() && !dir_trn_files(&dir_sib)?.is_empty() {
+                return Err(format!(
+                    "ambiguous module implementation: both '{}' and '{}' exist",
+                    path.display(),
+                    dir_sib.display()
+                ));
+            }
+        }
+        return fs::read_to_string(path)
+            .map_err(|e| format!("failed to read '{}': {e}", path.display()));
+    }
+    if !path.is_dir() {
+        return Err(format!("failed to read '{}': not found", path.display()));
+    }
+    let parts = dir_trn_files(path)?;
+    if parts.is_empty() {
+        return Err(format!(
+            "multi-file module directory '{}' contains no .trn files",
+            path.display()
+        ));
+    }
+    let mut w = crate::wasm::tlv::TlvWriter::with_capacity(4096);
+    w.push_u32(parts.len());
+    for p in &parts {
+        let src =
+            fs::read_to_string(p).map_err(|e| format!("failed to read '{}': {e}", p.display()))?;
+        w.push_u32_str(&p.display().to_string());
+        w.push_u32_str(&src);
+    }
+    let req = w.into_vec();
+    let raw = crate::wasm::call_cli_bytes(
+        "merge_module_parts",
+        &[crate::wasm::WasmArg::Bytes(&req)],
+        50_000_000,
+    )
+    .map_err(|e| format!("merge_module_parts failed: {e}"))?;
+    let (&status, body) = raw
+        .split_first()
+        .ok_or_else(|| "merge_module_parts returned empty output".to_owned())?;
+    let text = String::from_utf8(body.to_vec())
+        .map_err(|e| format!("merge_module_parts returned non-UTF-8: {e}"))?;
+    if status == 0 { Ok(text) } else { Err(text) }
 }
 
 /// Parsed `_plate.trn.v.md` manifest declaring a plate's capability ceiling and bundled sub-plates.
@@ -276,8 +340,7 @@ pub fn load_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlate,
         spec.capabilities = m.capabilities;
         spec.budget = m.budget;
         crate::spec::bindings::collect_ancestor_bindings(&spec_path, &mut spec.bindings);
-        let mod_raw = fs::read_to_string(&module_path)
-            .map_err(|e| format!("failed to read '{}': {e}", module_path.display()))?;
+        let mod_raw = read_module_source(&module_path)?;
         let module = parse_module(&mod_raw)
             .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
         members.insert(

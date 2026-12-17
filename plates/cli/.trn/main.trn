@@ -519,4 +519,13 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/verify/bindings::resolve_interface_bindings req_tlv)))))
+      (ret (call cli/verify/bindings::resolve_interface_bindings req_tlv))))
+
+  (fn merge_module_parts
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/plate/parts::merge_module_parts req_tlv)))))

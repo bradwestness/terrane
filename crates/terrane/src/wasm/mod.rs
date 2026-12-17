@@ -63,7 +63,6 @@ pub use bootstrap::{
 };
 pub use bridge::{
     BytesRunResult, OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
-    run_wasm_with_bytes_and_i64s, run_wasm_with_i64s,
 };
 pub use component_abi::{is_wasm_component, to_wit_kebab};
 pub use component_compose::compose_components;

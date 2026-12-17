@@ -3,8 +3,7 @@
 
 use crate::wasm::seed_override::{PASS_DOC_EMIT, active_seed};
 use crate::wasm::{
-    OutputKind, RunConfig, RuntimeError, parse_markdown_spec_self_hosted,
-    run_wasm_with_bytes_and_i64s,
+    OutputKind, RunConfig, RuntimeError, WasmArg, parse_markdown_spec_self_hosted, run_wasm_args,
 };
 
 /// Emits an `OpenAPI` 3.1.0 + JSON Schema 2020-12 JSON string from raw `.trn.v.md` bytes and
@@ -14,11 +13,10 @@ pub fn emit_openapi_json_self_hosted(
     spec_src: &[u8],
     spec_buf: &[i64],
 ) -> Result<String, RuntimeError> {
-    let run = run_wasm_with_bytes_and_i64s(
+    let run = run_wasm_args(
         &active_seed(PASS_DOC_EMIT),
         "emit_openapi_json",
-        spec_src,
-        spec_buf,
+        &[WasmArg::Bytes(spec_src), WasmArg::I64Buf(spec_buf)],
         OutputKind::Bytes,
         &RunConfig {
             fuel_limit: 20_000_000,
