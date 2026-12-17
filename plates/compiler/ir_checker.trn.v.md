@@ -3,7 +3,7 @@
 Full static semantic checker validating module structure, types, linear ownership (`val`/`mv`/`mut`/`ref`, including permitting `mut` struct-field passing `(get ctx field)` while rejecting moving a resource field out of a struct with `E0202`), exclusive & concurrent (`join`/`race`) aliasing (including rejecting `mut`/`mv` calls inside short-circuiting `(and ...)`, `(or ...)`, and `(implies ...)` operands with `E0204`), zero-copy borrowed subslices (`subslice_bytes`/`subslice_buf`), scoped arena non-escape (`arena_scope`), pure scalar value structs (`1..=8` scalar fields, non-nested, non-`mut`-param, zero `alloc` required) alongside arena-backed structs, enum exhaustiveness (`match`), flat multi-way integer dispatch (`(switch expr (case K ...) [(default ...)])` with duplicate-key and post-default arm checks), strict `(if cond (then ...) (elif ...)* [(else ...)])` branch-shape validation, up to 1024 `const` declarations & immutability (1024-slot lexical environment) with explicit table-capacity diagnostics, capability/effect boundaries (including contract-only `(forall ...)` and `(old ...)` framing checks), unrecognized expression operators and unknown `(host ...)` intrinsics (`E0103`), structured loops, and typed holes over `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser`.
 
 ## Limits
-- Wasm size: <= 36 KB
+- Wasm size: <= 40 KB
 - Fuel: <= 10,000
 
 ## Behavior
@@ -11,6 +11,10 @@ Full static semantic checker validating module structure, types, linear ownershi
 ### `check_module(src: bytes, ast: buf) -> buf`
 
 Validates a parsed Terrane module's structure, types, linear ownership, aliasing, enum exhaustiveness, capabilities/effects, constants, loops, and typed holes, returning a structured diagnostic summary buffer.
+
+### `check_complexity(src: bytes, ast: buf, max_params: int, max_branches: int, max_loop_depth: int, max_fn_lines: int, max_file_lines: int) -> buf`
+
+Validates structural complexity and proof-cost ceilings on an unlinked Terrane module (`E0401` max fn params, `E0402` max fn branches, `E0403` max loop depth, `E0404` max fn lines, `E0405` max file lines), applying Pit-of-Success defaults (`8`, `30`, `3`, `150`, `600`) for any non-positive ceiling argument.
 
 ### `effect_bit(h: int, length: int) -> int`
 

@@ -118,10 +118,12 @@ impl Z3Worker {
             "unsat" => Ok(SolverOutcome {
                 status: ObligationStatus::Proved,
                 counterexample: None,
+                elapsed_ms: 0,
             }),
             "unknown" => Ok(SolverOutcome {
                 status: ObligationStatus::Unknown,
                 counterexample: None,
+                elapsed_ms: 0,
             }),
             "sat" => {
                 let model = if query.witness_symbols.is_empty() {
@@ -132,6 +134,7 @@ impl Z3Worker {
                 Ok(SolverOutcome {
                     status: ObligationStatus::Counterexample,
                     counterexample: Some(model),
+                    elapsed_ms: 0,
                 })
             }
             "" => {

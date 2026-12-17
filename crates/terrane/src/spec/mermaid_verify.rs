@@ -37,11 +37,7 @@ fn push_opt_str(w: &mut TlvWriter, opt: Option<&str>) {
 }
 
 fn push_err(failures: &mut Vec<VerifyFailure>, stage: &str, message: String) {
-    failures.push(VerifyFailure {
-        stage: stage.to_owned(),
-        message,
-        witness: None,
-    });
+    failures.push(VerifyFailure::new(stage, message));
 }
 
 fn unit_enum(name: &str) -> TypedVal {
@@ -290,8 +286,7 @@ fn verify_terminal_predicate(
                 continue;
             }
         };
-        stats.peak_fuel = stats.peak_fuel.max(res.fuel_consumed);
-        stats.peak_arena_bytes = stats.peak_arena_bytes.max(res.arena_bytes_used);
+        stats.record(res.fuel_consumed, res.arena_bytes_used);
         let expected = term_set.contains(st.name.as_str());
         let mut ok = expect_eq(
             &res.return_val,

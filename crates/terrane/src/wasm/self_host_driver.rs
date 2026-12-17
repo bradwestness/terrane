@@ -2,7 +2,9 @@
 //! driver inside `plates/cli/.trn/bootstrap/cli.wasm` (`cli/verify/driver::run_compile_verify`).
 
 use crate::ir::Span;
-use crate::smt::{ObligationResult, ObligationStatus, ProofReport, Z3Config};
+use crate::smt::{
+    FnProofTelemetry, ObligationResult, ObligationStatus, ProofReport, ProofTelemetry, Z3Config,
+};
 use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
 use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
@@ -47,6 +49,26 @@ pub struct CompileVerifyRequest<'a> {
     pub proof_targets: Option<&'a BTreeSet<String>>,
     /// Optional Z3 solver configuration (used when `do_prove` is true).
     pub z3: Option<&'a Z3Config>,
+}
+
+impl<'a> CompileVerifyRequest<'a> {
+    /// Creates a minimal check-only request with all optional stages disabled.
+    #[must_use]
+    pub const fn new(module_name: &'a str, mod_src: &'a str) -> Self {
+        Self {
+            module_name,
+            mod_src,
+            do_overlay: false,
+            do_prove: false,
+            do_emit: false,
+            invs_tlv: None,
+            exports_tlv: None,
+            filter_exports: None,
+            smt_mode: SmtMode::Int,
+            proof_targets: None,
+            z3: None,
+        }
+    }
 }
 
 /// Stage outcome returned by `cli.wasm::run_compile_verify`.
@@ -380,6 +402,30 @@ fn decode_smt_solve_resp(
             counterexample,
         });
     }
+    let telemetry = if !r.rest().is_empty() && r.read_u8()? != 0 {
+        let (pool_used, pool_cap, pool_pct, total_ms) =
+            (r.read_u64()?, r.read_u64()?, r.read_u8()?, r.read_u64()?);
+        let fn_cnt = r.read_u32()?;
+        let mut per_fn = Vec::with_capacity(fn_cnt.min(4096));
+        for _ in 0..fn_cnt {
+            per_fn.push(FnProofTelemetry {
+                function: r.read_str()?,
+                obligations: r.read_u32()?,
+                proved: r.read_u32()?,
+                elapsed_ms: r.read_u64()?,
+                max_obligation_ms: r.read_u64()?,
+            });
+        }
+        Some(ProofTelemetry {
+            pool_used,
+            pool_cap,
+            pool_pct,
+            total_ms,
+            per_fn,
+        })
+    } else {
+        None
+    };
     Ok(Ok(ProofReport {
         module: module_name.to_owned(),
         all_proved: failed == 0,
@@ -387,5 +433,6 @@ fn decode_smt_solve_resp(
         proved,
         failed,
         obligations,
+        telemetry,
     }))
 }

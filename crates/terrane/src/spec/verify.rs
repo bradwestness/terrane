@@ -5,24 +5,28 @@
 //! invocation, leaving Stage-0 Rust with only capability checks and typed scenario/fuzz execution.
 
 use crate::ir::{Module, format_module};
-use crate::smt::{ObligationStatus, ProofReport, Z3Config};
+use crate::smt::{ObligationStatus, ProofReport, ProofTelemetry, Z3Config};
 use crate::spec::ast::Spec;
 use crate::spec::budget_stress::run_extremal_budget_stress;
 use crate::spec::http_wire::validate_routes;
 use crate::spec::linker::resolve_and_link_with_z3;
-use crate::spec::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
+use crate::spec::plate::dir_trn_files;
+use crate::spec::policy::{
+    budget_complexity_limits, effects_to_mask, mask_to_effects, pack_cap_flags,
+};
 use crate::spec::scenarios::run_all_scenarios;
 use crate::spec::verify_contracts::{
     encode_exports_tlv, encode_invariants_tlv, hydrate_expanded_requires,
 };
 use crate::wasm::{
     CompileVerifyOutcome, CompileVerifyRequest, SelfHostCheckOutput, SmtMode,
-    check_module_caps_self_hosted, format_source_snippet, run_compile_verify_self_hosted,
+    check_complexity_self_hosted, check_module_caps_self_hosted, format_source_snippet,
+    run_compile_verify_self_hosted,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Configuration for running [`verify_module_against_spec`].
 #[derive(Debug, Clone)]
@@ -35,6 +39,8 @@ pub struct VerifyConfig {
     pub plate_search_roots: Vec<PathBuf>,
     /// Optional SMT arithmetic proof mode override (`None` uses the spec's `- Overflow:` setting).
     pub smt_mode: Option<SmtMode>,
+    /// Optional path to the unlinked local `.trn` file or `.trn/<module>/` directory for raw-line complexity checks.
+    pub local_source_path: Option<PathBuf>,
 }
 
 impl Default for VerifyConfig {
@@ -49,6 +55,7 @@ impl Default for VerifyConfig {
             property_seed: 0x7E44_A4E0_0000_0001,
             plate_search_roots,
             smt_mode: None,
+            local_source_path: None,
         }
     }
 }
@@ -99,8 +106,32 @@ pub struct VerifyReport {
     pub peak_fuel: u64,
     /// Peak linear-memory arena bytes observed across scenarios.
     pub peak_arena_bytes: u32,
+    /// Optional per-function Z3 proof and VC-generator telemetry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_telemetry: Option<ProofTelemetry>,
     /// Structured failures (empty when `passed == true`).
     pub failures: Vec<VerifyFailure>,
+}
+
+impl VerifyReport {
+    /// Creates an empty report (no proofs, scenarios, or Wasm) with the given failures.
+    #[must_use]
+    pub fn empty(spec: String, module: String, passed: bool, failures: Vec<VerifyFailure>) -> Self {
+        Self {
+            spec,
+            module,
+            passed,
+            obligations_proved: 0,
+            obligations_total: 0,
+            scenarios_passed: 0,
+            extremal_probes_passed: 0,
+            wasm_bytes: None,
+            peak_fuel: 0,
+            peak_arena_bytes: 0,
+            proof_telemetry: None,
+            failures,
+        }
+    }
 }
 
 /// Verifies `module` against every boundary rule in `spec`.
@@ -110,14 +141,19 @@ pub fn verify_module_against_spec(
     module: &Module,
     cfg: &VerifyConfig,
 ) -> VerifyReport {
+    let mut cap_failures = Vec::new();
+    check_local_complexity(spec, module, cfg, &mut cap_failures);
+
     // 0. Resolve & tree-shake any declared `## Dependencies` plates (and verify `## Bindings`).
     let (effective_module, proof_targets, inherited_invariants) =
         match prepare_effective_module(spec, module, &cfg.plate_search_roots, &cfg.z3) {
             Ok(prepared) => prepared,
-            Err(dep_failures) => return failed_report(spec, module, dep_failures),
+            Err(mut dep_failures) => {
+                cap_failures.append(&mut dep_failures);
+                return failed_report(spec, module, cap_failures);
+            }
         };
 
-    let mut cap_failures = Vec::new();
     check_capabilities(spec, &effective_module, &mut cap_failures);
     if !spec.routes.is_empty() {
         validate_routes(spec, &mut cap_failures);
@@ -130,24 +166,19 @@ pub fn verify_module_against_spec(
         .then(|| encode_invariants_tlv(spec, &inherited_invariants));
     let exports_tlv = encode_exports_tlv(spec);
     let public_exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
-    let effective_smt_mode = cfg
+    let mut driver_req = CompileVerifyRequest::new(&effective_module.name, &formatted_src);
+    driver_req.do_overlay = true;
+    driver_req.do_prove = true;
+    driver_req.do_emit = true;
+    driver_req.invs_tlv = invs_tlv.as_deref();
+    driver_req.exports_tlv = Some(&exports_tlv);
+    driver_req.filter_exports = Some(&public_exports);
+    driver_req.smt_mode = cfg
         .smt_mode
         .or(spec.budget.smt_mode)
         .unwrap_or(SmtMode::Int);
-
-    let driver_req = CompileVerifyRequest {
-        module_name: &effective_module.name,
-        mod_src: &formatted_src,
-        do_overlay: true,
-        do_prove: true,
-        do_emit: true,
-        invs_tlv: invs_tlv.as_deref(),
-        exports_tlv: Some(&exports_tlv),
-        filter_exports: Some(&public_exports),
-        smt_mode: effective_smt_mode,
-        proof_targets: proof_targets.as_ref(),
-        z3: Some(&cfg.z3),
-    };
+    driver_req.proof_targets = proof_targets.as_ref();
+    driver_req.z3 = Some(&cfg.z3);
 
     let mut failures = Vec::new();
     let compiled = match run_compile_verify_self_hosted(&driver_req) {
@@ -172,26 +203,25 @@ pub fn verify_module_against_spec(
         return failed_report(spec, module, failures);
     }
 
-    let expanded_spec = match compiled.expanded_exports_tlv.as_deref() {
-        Some(tlv) => Cow::Owned(hydrate_expanded_requires(spec, tlv)),
-        None => Cow::Borrowed(spec),
-    };
+    let expanded_spec = compiled
+        .expanded_exports_tlv
+        .as_deref()
+        .map_or(Cow::Borrowed(spec), |tlv| {
+            Cow::Owned(hydrate_expanded_requires(spec, tlv))
+        });
     let proof_src = compiled.contracted_src.as_deref().unwrap_or(&formatted_src);
-    let (obligations_proved, obligations_total) =
+    let (obligations_proved, obligations_total, proof_telemetry) =
         collect_proof_failures(compiled.smt_report, proof_src, &mut failures);
 
     let wasm = compiled.wasm_bytes;
-    if let Some(max_bytes) = spec.budget.max_wasm_bytes
-        && wasm.len() > max_bytes
+    if let Some(max) = spec.budget.max_wasm_bytes
+        && wasm.len() > max
     {
-        push_fail(
-            &mut failures,
-            "budget",
-            format!(
-                "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max_bytes}",
-                wasm.len()
-            ),
+        let msg = format!(
+            "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max}",
+            wasm.len()
         );
+        push_fail(&mut failures, "budget", msg);
     }
 
     // 6. Deterministic scenarios, seeded properties & extremal boundary budget stress.
@@ -217,6 +247,7 @@ pub fn verify_module_against_spec(
         wasm_bytes: Some(wasm.len()),
         peak_fuel: metrics.peak_fuel.max(stress.peak_fuel),
         peak_arena_bytes: metrics.peak_arena_bytes.max(stress.peak_arena_bytes),
+        proof_telemetry,
         failures,
     }
 }
@@ -304,14 +335,14 @@ fn collect_proof_failures(
     smt_report: Option<Result<ProofReport, String>>,
     proof_src: &str,
     failures: &mut Vec<VerifyFailure>,
-) -> (usize, usize) {
+) -> (usize, usize, Option<ProofTelemetry>) {
     let Some(res) = smt_report else {
         push_fail(
             failures,
             "proof",
             "self-hosted verification driver returned no SMT report".to_owned(),
         );
-        return (0, 0);
+        return (0, 0, None);
     };
     match res {
         Ok(report) => {
@@ -337,28 +368,73 @@ fn collect_proof_failures(
                     });
                 }
             }
-            (report.proved, report.total)
+            (report.proved, report.total, report.telemetry)
         }
         Err(msg) => {
             push_fail(failures, "proof", msg);
-            (0, 0)
+            (0, 0, None)
         }
     }
 }
 
 fn failed_report(spec: &Spec, module: &Module, failures: Vec<VerifyFailure>) -> VerifyReport {
-    VerifyReport {
-        spec: spec.name.clone(),
-        module: module.name.clone(),
-        passed: false,
-        obligations_proved: 0,
-        obligations_total: 0,
-        scenarios_passed: 0,
-        extremal_probes_passed: 0,
-        wasm_bytes: None,
-        peak_fuel: 0,
-        peak_arena_bytes: 0,
-        failures,
+    VerifyReport::empty(spec.name.clone(), module.name.clone(), false, failures)
+}
+
+/// Runs complexity checks across a `.trn` file or `.trn/<module>/` directory, returning `(optional_file_label, diag)` pairs.
+#[must_use]
+pub fn check_path_complexity_diagnostics(
+    path: &Path,
+    limits: [i64; 5],
+) -> Vec<(Option<String>, crate::wasm::SelfHostDiagnostic)> {
+    let mut sources: Vec<(Option<String>, String)> = Vec::new();
+    if path.is_dir() {
+        for p in dir_trn_files(path).unwrap_or_default() {
+            if let Ok(raw) = std::fs::read_to_string(&p) {
+                sources.push((Some(p.display().to_string()), raw));
+            }
+        }
+    } else if path.is_file()
+        && let Ok(raw) = std::fs::read_to_string(path)
+    {
+        sources.push((None, raw));
+    }
+    let mut diags = Vec::new();
+    for (label, src) in sources {
+        if let Ok(out) = check_complexity_self_hosted(&src, limits)
+            && !out.ok
+        {
+            diags.extend(out.diagnostics.into_iter().map(|d| (label.clone(), d)));
+        }
+    }
+    diags
+}
+
+fn check_local_complexity(
+    spec: &Spec,
+    module: &Module,
+    cfg: &VerifyConfig,
+    failures: &mut Vec<VerifyFailure>,
+) {
+    let limits = budget_complexity_limits(&spec.budget);
+    let diags = match cfg.local_source_path.as_deref() {
+        Some(p) if p.is_dir() || p.is_file() => check_path_complexity_diagnostics(p, limits),
+        _ => check_complexity_self_hosted(&format_module(module), limits)
+            .ok()
+            .filter(|o| !o.ok)
+            .map_or_default(|o| o.diagnostics.into_iter().map(|d| (None, d)).collect()),
+    };
+    for (label, d) in diags {
+        let loc = match label.as_deref() {
+            Some(p) => format!("{p} ({}:{})", d.span.line, d.span.col),
+            None => format!("({}:{})", d.span.line, d.span.col),
+        };
+        let mut msg = format!("[{}] {loc}: {}", d.code.code_str(), d.message);
+        if let Some(snippet) = &d.snippet {
+            msg.push('\n');
+            msg.push_str(snippet);
+        }
+        push_fail(failures, "check", msg);
     }
 }
 

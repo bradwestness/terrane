@@ -96,6 +96,9 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# a\n## Limits\n- Profile: standard\n- Overflow: bv64\n" | STATUS_OK |
 | "# a\n## Limits\n- Profile: heavy\n" | STATUS_OK |
 | "# a\n## Limits\n- Profile: bogus\n" | ERR_BAD_LIMIT |
+| "# a\n## Limits\n- Max fn params: <= 8\n- Max fn branches: <= 30\n- Max loop depth: <= 3\n- Max fn lines: <= 150\n- Max file lines: <= 600\n" | STATUS_OK |
+| "# a\n## Limits\n- Max fn params: <= 8\n- Max fn params: <= 10\n" | ERR_BAD_LIMIT |
+| "# a\n## Limits\n- Max file lines: <= 0\n" | ERR_BAD_LIMIT |
 | "# a\n## Invariants\n- `StrBuf`: `0 <= count <= len(data)`\n## Behavior\n### `f(x: int) -> int`\n- Given `x >= 0`\n- When `x > 0`, returns `result > 0`\n- Returns `result >= 0`\n" | STATUS_OK |
 | "# a\n## Invariants\n- `bad`: `x >= 0`\n" | ERR_BAD_CONTRACT |
 | "# a\n## Invariants\n## Invariants\n" | ERR_DUP_SECTION |
@@ -164,6 +167,7 @@ Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid 
 | "# Shop/Api\n## Dependencies\n- `std` (allow: `alloc`)\n" | true | ERR_BAD_SUBSECTION |
 | "# Shop/Api\n## Routes\n- `GET /health` -> `h`\n" | true | ERR_BAD_SUBSECTION |
 | "# Shop/Api\n## Limits\n- Wasm size: <= 16 KB\n" | true | ERR_BAD_LIMIT |
+| "# Shop/Api\n## Limits\n- Max file lines: <= 600\n" | true | ERR_BAD_LIMIT |
 | "# Shop/Api\n## Limits\n- Overflow: bv64\n" | true | ERR_BAD_LIMIT |
 | "# Shop/Api\n## Permissions\n- Only: `alloc, smt`\n" | true | ERR_BAD_PERMISSION |
 | "# Invalid/Traversal\n## Behavior\n### `f(s: bytes) -> bytes`\n#### Case: bad\n- `s`: `@file(\"../secret.txt\")`\n" | true | ERR_BAD_CONTRACT |

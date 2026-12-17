@@ -80,23 +80,27 @@ fn module_stem(file: &Path) -> &str {
         .unwrap_or("module")
 }
 
+fn run_simple_compile(
+    file: &Path,
+    source: &str,
+    do_emit: bool,
+) -> Result<terrane::wasm::CompileVerifyOutput> {
+    let mut req = CompileVerifyRequest::new(module_stem(file), source);
+    req.do_emit = do_emit;
+    Ok(run_compile_verify_self_hosted(&req)?)
+}
+
 pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
     let source = terrane::spec::resolve_linked_trn_source(file)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", file.display()))?;
-    let out = run_compile_verify_self_hosted(&CompileVerifyRequest {
-        module_name: module_stem(file),
-        mod_src: &source,
-        do_overlay: false,
-        do_prove: false,
-        do_emit: false,
-        invs_tlv: None,
-        exports_tlv: None,
-        filter_exports: None,
-        smt_mode: SmtMode::Int,
-        proof_targets: None,
-        z3: None,
-    })?;
+    let mut out = run_simple_compile(file, &source, false)?;
+    let limits = terrane::spec::resolve_ancestor_complexity_limits(file);
+    for (_, diag) in terrane::spec::check_path_complexity_diagnostics(file, limits) {
+        out.check.ok = false;
+        out.check.diag_count += 1;
+        out.check.diagnostics.push(diag);
+    }
     let report = &out.check;
     if json {
         println!("{}", serde_json::to_string_pretty(report)?);
@@ -125,6 +129,79 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
 }
 
 #[allow(clippy::fn_params_excessive_bools)]
+pub(crate) fn finalize_wasm_artifact(
+    wasm: Vec<u8>,
+    module: Option<&terrane::ir::Module>,
+    source: Option<&str>,
+    component: bool,
+    aot: bool,
+    release: bool,
+) -> Result<(Vec<u8>, &'static str)> {
+    let payload = if component {
+        match module {
+            Some(m) => emit_component(&wasm, m)?,
+            None => emit_component(&wasm, &parse_module(source.unwrap_or(""))?)?,
+        }
+    } else {
+        wasm
+    };
+    let bytes = if aot {
+        if component {
+            precompile_component_aot(&payload, release)?
+        } else if release {
+            precompile_aot_release(&payload)?
+        } else {
+            precompile_aot(&payload)?
+        }
+    } else {
+        payload
+    };
+    let kind = match (component, aot, release) {
+        (true, true, true) => "WebAssembly Component AOT release (.cwasm)",
+        (true, true, false) => "WebAssembly Component AOT (.cwasm)",
+        (true, false, _) => "WebAssembly Component (.wasm)",
+        (false, true, true) => "Cranelift AOT release (.cwasm)",
+        (false, true, false) => "Cranelift AOT (.cwasm)",
+        (false, false, _) => "WebAssembly (.wasm)",
+    };
+    Ok((bytes, kind))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_and_print_wasm(
+    wasm: &[u8],
+    function: &str,
+    args: &[i64],
+    seed: u64,
+    fuel: u64,
+    release: bool,
+    json: bool,
+) -> Result<()> {
+    let cfg = RunConfig {
+        seed,
+        fuel_limit: fuel,
+        release,
+        ..RunConfig::default()
+    };
+    let result = run_wasm(wasm, function, args, &cfg)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        if !result.stdout.is_empty() {
+            print!("{}", result.stdout);
+        }
+        println!(
+            "result={}  fuel={}  arena_bytes={}  io_log={:?}",
+            result.return_value.as_deref().unwrap_or("unit"),
+            result.fuel_consumed,
+            result.arena_bytes_used,
+            result.io_log
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::fn_params_excessive_bools)]
 pub(crate) fn cmd_emit_self_hosted(
     file: &Path,
     out: &Path,
@@ -135,19 +212,7 @@ pub(crate) fn cmd_emit_self_hosted(
     let source = terrane::spec::resolve_linked_trn_source(file)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", file.display()))?;
-    let compiled = run_compile_verify_self_hosted(&CompileVerifyRequest {
-        module_name: module_stem(file),
-        mod_src: &source,
-        do_overlay: false,
-        do_prove: false,
-        do_emit: true,
-        invs_tlv: None,
-        exports_tlv: None,
-        filter_exports: None,
-        smt_mode: SmtMode::Int,
-        proof_targets: None,
-        z3: None,
-    })?;
+    let compiled = run_simple_compile(file, &source, true)?;
     if compiled.outcome == CompileVerifyOutcome::CheckFailed {
         print_check_diagnostics(file, &compiled.check);
         bail!(
@@ -155,33 +220,16 @@ pub(crate) fn cmd_emit_self_hosted(
             compiled.check.diag_count
         );
     }
-    let wasm = if component {
-        let module = parse_module(&source).map_err(anyhow::Error::from)?;
-        emit_component(&compiled.wasm_bytes, &module)?
-    } else {
-        compiled.wasm_bytes
-    };
-    let bytes = if aot {
-        if component {
-            precompile_component_aot(&wasm, release)?
-        } else if release {
-            precompile_aot_release(&wasm)?
-        } else {
-            precompile_aot(&wasm)?
-        }
-    } else {
-        wasm
-    };
+    let (bytes, kind) = finalize_wasm_artifact(
+        compiled.wasm_bytes,
+        None,
+        Some(&source),
+        component,
+        aot,
+        release,
+    )?;
     fs::write(out, &bytes)
         .with_context(|| format!("failed to write output '{}'", out.display()))?;
-    let kind = match (component, aot, release) {
-        (true, true, true) => "WebAssembly Component AOT release (.cwasm)",
-        (true, true, false) => "WebAssembly Component AOT (.cwasm)",
-        (true, false, _) => "WebAssembly Component (.wasm)",
-        (false, true, true) => "Cranelift AOT release (.cwasm)",
-        (false, true, false) => "Cranelift AOT (.cwasm)",
-        (false, false, _) => "WebAssembly (.wasm)",
-    };
     println!(
         "self-hosted emit ok ({kind}): {} ({} bytes; emitter={}B, fuel={}, arena={}B)",
         out.display(),
@@ -205,19 +253,7 @@ pub(crate) fn cmd_run_self_hosted(
     let source = terrane::spec::resolve_linked_trn_source(file)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", file.display()))?;
-    let compiled = run_compile_verify_self_hosted(&CompileVerifyRequest {
-        module_name: module_stem(file),
-        mod_src: &source,
-        do_overlay: false,
-        do_prove: false,
-        do_emit: true,
-        invs_tlv: None,
-        exports_tlv: None,
-        filter_exports: None,
-        smt_mode: SmtMode::Int,
-        proof_targets: None,
-        z3: None,
-    })?;
+    let compiled = run_simple_compile(file, &source, true)?;
     if compiled.outcome == CompileVerifyOutcome::CheckFailed {
         print_check_diagnostics(file, &compiled.check);
         bail!(
@@ -225,28 +261,15 @@ pub(crate) fn cmd_run_self_hosted(
             compiled.check.diag_count
         );
     }
-    let cfg = RunConfig {
+    run_and_print_wasm(
+        &compiled.wasm_bytes,
+        function,
+        args,
         seed,
-        fuel_limit: fuel,
+        fuel,
         release,
-        ..RunConfig::default()
-    };
-    let result = run_wasm(&compiled.wasm_bytes, function, args, &cfg)?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&result)?);
-    } else {
-        if !result.stdout.is_empty() {
-            print!("{}", result.stdout);
-        }
-        println!(
-            "result={}  fuel={}  arena_bytes={}  io_log={:?}",
-            result.return_value.as_deref().unwrap_or("unit"),
-            result.fuel_consumed,
-            result.arena_bytes_used,
-            result.io_log
-        );
-    }
-    Ok(())
+        json,
+    )
 }
 
 pub(crate) fn cmd_prove_self_hosted(
@@ -266,19 +289,12 @@ pub(crate) fn cmd_prove_self_hosted(
         ..Z3Config::default()
     };
     let targets: BTreeSet<String> = fn_filter.iter().cloned().collect();
-    let compiled = run_compile_verify_self_hosted(&CompileVerifyRequest {
-        module_name: module_stem(file),
-        mod_src: &source,
-        do_overlay: false,
-        do_prove: true,
-        do_emit: false,
-        invs_tlv: None,
-        exports_tlv: None,
-        filter_exports: None,
-        smt_mode,
-        proof_targets: (!targets.is_empty()).then_some(&targets),
-        z3: Some(&cfg),
-    })?;
+    let mut req = CompileVerifyRequest::new(module_stem(file), &source);
+    req.do_prove = true;
+    req.smt_mode = smt_mode;
+    req.proof_targets = (!targets.is_empty()).then_some(&targets);
+    req.z3 = Some(&cfg);
+    let compiled = run_compile_verify_self_hosted(&req)?;
     if compiled.outcome == CompileVerifyOutcome::CheckFailed {
         print_check_diagnostics(file, &compiled.check);
         bail!(
@@ -304,6 +320,22 @@ pub(crate) fn cmd_prove_self_hosted(
                 compiled.total_child_arena,
             )?
         );
+        if let Some(tel) = &report.telemetry {
+            println!(
+                "  telemetry: vcgen_pool={}/{}B ({}%), z3_total={}ms, functions={}",
+                tel.pool_used,
+                tel.pool_cap,
+                tel.pool_pct,
+                tel.total_ms,
+                tel.per_fn.len()
+            );
+            for f in tel.per_fn.iter().take(5) {
+                println!(
+                    "    - {}: {}/{} proved, {}ms (max {}ms)",
+                    f.function, f.proved, f.obligations, f.elapsed_ms, f.max_obligation_ms
+                );
+            }
+        }
         for ob in &report.obligations {
             let tag = match ob.status {
                 ObligationStatus::Proved => "PROVED",
@@ -338,29 +370,29 @@ pub(crate) fn cmd_verify_self_hosted(
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", mod_path.display()))?;
 
-    let mut policy_paths = Vec::new();
-    let mut cur = spec_path.parent();
-    while let Some(dir) = cur {
-        let pol = dir.join("_plate.trn.v.md");
-        if pol.is_file() {
-            policy_paths.push(pol);
-        }
-        if matches!(
-            dir.file_name().and_then(|n| n.to_str()),
-            Some("plates" | "specs")
-        ) {
-            break;
-        }
-        cur = dir.parent();
-    }
+    let mut policy_paths: Vec<_> = spec_path
+        .parent()
+        .into_iter()
+        .flat_map(|start| {
+            std::iter::successors(Some(start), |d| {
+                (!matches!(
+                    d.file_name().and_then(|n| n.to_str()),
+                    Some("plates" | "specs")
+                ))
+                .then(|| d.parent())
+                .flatten()
+            })
+        })
+        .map(|d| d.join("_plate.trn.v.md"))
+        .filter(|p| p.is_file())
+        .collect();
     policy_paths.reverse();
-    let mut policy_srcs = Vec::with_capacity(policy_paths.len());
-    for pol in &policy_paths {
-        policy_srcs.push(
-            fs::read_to_string(pol)
-                .with_context(|| format!("failed to read '{}'", pol.display()))?,
-        );
-    }
+    let policy_srcs: Vec<String> = policy_paths
+        .iter()
+        .map(|pol| {
+            fs::read_to_string(pol).with_context(|| format!("failed to read '{}'", pol.display()))
+        })
+        .collect::<Result<_>>()?;
     let policy_refs: Vec<&str> = policy_srcs.iter().map(String::as_str).collect();
 
     let pipeline = bootstrap_pipeline();

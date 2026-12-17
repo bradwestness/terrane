@@ -3,6 +3,7 @@
 use crate::cli::cli_workspace::format_plate_summary_wasm;
 use crate::cli::component_cmd::cmd_compose_plate;
 use crate::cli::oci_cmd::{cmd_pull_plate, cmd_push_plate};
+use crate::cli::self_host_cmd::finalize_wasm_artifact;
 use crate::cli::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -13,10 +14,7 @@ use terrane::spec::{
     VerifyConfig, build_executable_plate, default_build_output_path, inspect_plate,
     resolve_plate_target, run_executable_plate_with_config, verify_directory,
 };
-use terrane::wasm::{
-    RunConfig, TypedVal, emit_component, precompile_aot, precompile_aot_release,
-    precompile_component_aot,
-};
+use terrane::wasm::{RunConfig, TypedVal};
 
 pub(crate) enum PlateAction {
     Inspect {
@@ -245,22 +243,14 @@ pub(crate) fn cmd_build_plate(
             .with_context(|| format!("failed to create '{}'", parent.display()))?;
     }
 
-    let payload_wasm = if component {
-        emit_component(&built.wasm_bytes, &built.module)?
-    } else {
-        built.wasm_bytes.clone()
-    };
-    let bytes = if aot {
-        if component {
-            precompile_component_aot(&payload_wasm, release)?
-        } else if release {
-            precompile_aot_release(&payload_wasm)?
-        } else {
-            precompile_aot(&payload_wasm)?
-        }
-    } else {
-        payload_wasm
-    };
+    let (bytes, kind) = finalize_wasm_artifact(
+        built.wasm_bytes.clone(),
+        Some(&built.module),
+        None,
+        component,
+        aot,
+        release,
+    )?;
     fs::write(&out_path, &bytes)
         .with_context(|| format!("failed to write '{}'", out_path.display()))?;
 
@@ -279,14 +269,6 @@ pub(crate) fn cmd_build_plate(
     if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
-        let kind = match (component, aot, release) {
-            (true, true, true) => ".cwasm (Component AOT release)",
-            (true, true, false) => ".cwasm (Component AOT)",
-            (true, false, _) => ".wasm (Component)",
-            (false, true, true) => ".cwasm (AOT release)",
-            (false, true, false) => ".cwasm (AOT)",
-            (false, false, _) => ".wasm",
-        };
         let perms = format_permissions(summary.allowed_effects.as_deref());
         println!(
             "build ok: {} ({}) -> {} ({} B {kind}, permissions={perms})",

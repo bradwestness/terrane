@@ -72,6 +72,36 @@ pub struct ObligationResult {
     pub counterexample: Option<BTreeMap<String, String>>,
 }
 
+/// Per-function Z3 proof telemetry summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FnProofTelemetry {
+    /// Function name.
+    pub function: String,
+    /// Total proof obligations checked for this function.
+    pub obligations: usize,
+    /// Number of proved obligations for this function.
+    pub proved: usize,
+    /// Cumulative Z3 solve time across this function's obligations in milliseconds.
+    pub elapsed_ms: u64,
+    /// Slowest single obligation for this function in milliseconds.
+    pub max_obligation_ms: u64,
+}
+
+/// Module-level Z3 proof and VC-generator resource telemetry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProofTelemetry {
+    /// Peak `smt_vcgen` string-pool bytes used by any single function.
+    pub pool_used: u64,
+    /// Total `smt_vcgen` string-pool capacity in bytes.
+    pub pool_cap: u64,
+    /// Peak `smt_vcgen` string-pool utilization percentage (`0..=100`).
+    pub pool_pct: u8,
+    /// Cumulative Z3 solve time across all obligations in milliseconds.
+    pub total_ms: u64,
+    /// Per-function breakdown sorted by slowest / highest-cost first.
+    pub per_fn: Vec<FnProofTelemetry>,
+}
+
 /// Complete verification report for a Terrane module.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProofReport {
@@ -87,6 +117,9 @@ pub struct ProofReport {
     pub failed: usize,
     /// Per-obligation results.
     pub obligations: Vec<ObligationResult>,
+    /// Optional per-function proof and VC-generator telemetry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<ProofTelemetry>,
 }
 
 /// Parses a `;@@QUERY <fn>|<kind>|<line>:<col>|<witness_csv>` bundle emitted by
@@ -138,6 +171,8 @@ pub fn parse_smt_bundle(bundle: &str) -> Vec<SmtQuery> {
                 script: String::new(),
                 witness_symbols,
             });
+        } else if line.starts_with(";@@STATS ") {
+            // Telemetry footer emitted by `smt_vcgen.wasm`; excluded from SMT-LIB2 scripts so cache keys stay stable.
         } else if let Some(q) = current.as_mut() {
             q.script.push_str(line);
             q.script.push('\n');
@@ -173,6 +208,7 @@ pub fn prove_smt_bundle_subset(
     {
         return Err(SmtError::SolverProtocol(err.trim().to_owned()));
     }
+    let pool_stats = parse_bundle_stats(bundle);
     let queries = match target_functions {
         Some(targets) => parse_smt_bundle(bundle)
             .into_iter()
@@ -180,24 +216,63 @@ pub fn prove_smt_bundle_subset(
             .collect(),
         None => parse_smt_bundle(bundle),
     };
-    prove_queries(module_name, queries, config)
+    prove_queries(module_name, queries, pool_stats, config)
+}
+
+fn parse_bundle_stats(bundle: &str) -> (u64, u64) {
+    let Some(rest) = bundle
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix(";@@STATS "))
+    else {
+        return (0, 0);
+    };
+    let mut out = (0u64, 0u64);
+    for tok in rest.split_whitespace() {
+        if let Some(v) = tok.strip_prefix("pool_used=") {
+            out.0 = v.parse().unwrap_or(0);
+        } else if let Some(v) = tok.strip_prefix("pool_cap=") {
+            out.1 = v.parse().unwrap_or(0);
+        }
+    }
+    out
 }
 
 fn prove_queries(
     module_name: &str,
     queries: Vec<SmtQuery>,
+    (pool_used, pool_cap): (u64, u64),
     config: &Z3Config,
 ) -> Result<ProofReport, SmtError> {
     let outcomes = pool::prove_queries_parallel(&queries, config)?;
     let mut results = Vec::with_capacity(queries.len());
     let mut proved = 0usize;
     let mut failed = 0usize;
+    let mut total_ms = 0u64;
+    let mut by_fn: BTreeMap<String, FnProofTelemetry> = BTreeMap::new();
 
     for (query, outcome) in queries.into_iter().zip(outcomes) {
-        match outcome.status {
-            ObligationStatus::Proved => proved += 1,
-            ObligationStatus::Counterexample | ObligationStatus::Unknown => failed += 1,
+        let is_proved = outcome.status == ObligationStatus::Proved;
+        if is_proved {
+            proved += 1;
+        } else {
+            failed += 1;
         }
+        total_ms = total_ms.saturating_add(outcome.elapsed_ms);
+        let entry = by_fn
+            .entry(query.function.clone())
+            .or_insert_with(|| FnProofTelemetry {
+                function: query.function.clone(),
+                obligations: 0,
+                proved: 0,
+                elapsed_ms: 0,
+                max_obligation_ms: 0,
+            });
+        entry.obligations += 1;
+        entry.proved += usize::from(is_proved);
+        entry.elapsed_ms = entry.elapsed_ms.saturating_add(outcome.elapsed_ms);
+        entry.max_obligation_ms = entry.max_obligation_ms.max(outcome.elapsed_ms);
+
         results.push(ObligationResult {
             function: query.function,
             kind: query.kind,
@@ -208,6 +283,18 @@ fn prove_queries(
         });
     }
 
+    let mut per_fn: Vec<FnProofTelemetry> = by_fn.into_values().collect();
+    per_fn.sort_by(|a, b| {
+        b.elapsed_ms
+            .cmp(&a.elapsed_ms)
+            .then_with(|| b.obligations.cmp(&a.obligations))
+            .then_with(|| a.function.cmp(&b.function))
+    });
+    let pool_pct = pool_used
+        .saturating_mul(100)
+        .checked_div(pool_cap)
+        .map_or(0, |v| u8::try_from(v.min(100)).unwrap_or(100));
+
     Ok(ProofReport {
         module: module_name.to_owned(),
         all_proved: failed == 0,
@@ -215,5 +302,12 @@ fn prove_queries(
         proved,
         failed,
         obligations: results,
+        telemetry: Some(ProofTelemetry {
+            pool_used,
+            pool_cap,
+            pool_pct,
+            total_ms,
+            per_fn,
+        }),
     })
 }

@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+use terrane::spec::{VerifyConfig, apply_policy_ceiling, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
     SelfHostDiagCode, check_module_with_wasm, check_source_self_hosted, emit_wasm, parse_module,
     precompile_aot,
@@ -36,7 +36,15 @@ fn self_hosted_checker_proves_and_matches_stage0_on_every_trn_including_itself()
     let lexer_mod = parse_module(&lexer_src).expect("parse lexer");
     let parser_mod = parse_module(&parser_src).expect("parse parser");
     let checker_mod = parse_module(&checker_src).expect("parse checker");
-    let spec = parse_spec(&spec_src).expect("parse spec");
+    let plate_src =
+        fs::read_to_string(repo_file("plates/compiler/_plate.trn.v.md")).expect("read plate");
+    let plate_spec = parse_spec(&plate_src).expect("parse plate");
+    let (spec, viols) = apply_policy_ceiling(
+        &plate_spec,
+        "plates/compiler/_plate.trn.v.md",
+        &parse_spec(&spec_src).expect("parse spec"),
+    );
+    assert!(viols.is_empty(), "policy violations: {viols:?}");
 
     let verify = verify_module_against_spec(&spec, &checker_mod, &VerifyConfig::default());
     assert!(

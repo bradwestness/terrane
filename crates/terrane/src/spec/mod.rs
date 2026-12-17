@@ -62,11 +62,17 @@ pub use plate::{
 };
 pub use plate_discover::{resolve_linked_trn_source, resolve_plate_target};
 pub use plate_plan::{PlateMemberMetadata, ResolvedPlatePlan, inspect_plate};
-pub use policy::{apply_ancestor_plate_ceilings, apply_policy_ceiling};
+pub use policy::{
+    apply_ancestor_plate_ceilings, apply_policy_ceiling, pack_cap_flags,
+    resolve_ancestor_complexity_limits,
+};
 pub use test_runner::{
     TestSpecReport, TestSuiteReport, discover_test_specs, run_test_spec, run_test_suite,
 };
-pub use verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
+pub use verify::{
+    VerifyConfig, VerifyFailure, VerifyReport, check_path_complexity_diagnostics,
+    verify_module_against_spec,
+};
 pub use wit::export_wit;
 pub use workspace::{DirectoryVerifyReport, SpecCheckEntry, verify_directory};
 

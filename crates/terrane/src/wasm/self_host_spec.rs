@@ -188,29 +188,30 @@ pub struct SelfHostSpecError {
 impl SelfHostSpecError {
     /// Returns a concise human-readable description of this error code.
     #[must_use]
-    pub const fn describe(&self) -> &'static str {
-        match self.code {
-            1 => "missing top-level '# <spec_name>' heading",
-            2 => "duplicate '# <spec_name>' heading",
-            3 => "invalid spec namespace",
-            4 => "unclosed fenced code block '```'",
-            5 => {
-                "duplicate or conflicting Permissions, Limits, Dependencies, Constants, Bindings, or Behavior/Interface/Tests section"
-            }
-            6 => "invalid or conflicting Permissions directive",
-            7 => "invalid, duplicate, or out-of-range/overflow Limits directive",
-            8 => "invalid export signature or reserved parameter name 'result'",
-            9 => "invalid or misplaced subsection heading",
-            10 => "invalid contract bullet or unsafe @file(...) fixture path",
-            11 => "invalid Examples Markdown table",
-            12 => "invalid Mermaid block (stateDiagram-v2, flowchart, or sequenceDiagram)",
-            13 => "invalid Constants bullet",
-            14 => "invalid Dependencies, Includes, Entrypoint, or Bindings bullet",
-            15 => "invalid Simulate section",
-            16 => "invalid Fuzz section",
-            17 => "spec record buffer capacity exceeded",
-            _ => "spec parse error",
-        }
+    pub fn describe(&self) -> &'static str {
+        const MSGS: [&str; 17] = [
+            "missing top-level '# <spec_name>' heading",
+            "duplicate '# <spec_name>' heading",
+            "invalid spec namespace",
+            "unclosed fenced code block '```'",
+            "duplicate or conflicting Permissions, Limits, Dependencies, Constants, Bindings, or Behavior/Interface/Tests section",
+            "invalid or conflicting Permissions directive",
+            "invalid, duplicate, or out-of-range/overflow Limits directive",
+            "invalid export signature or reserved parameter name 'result'",
+            "invalid or misplaced subsection heading",
+            "invalid contract bullet or unsafe @file(...) fixture path",
+            "invalid Examples Markdown table",
+            "invalid Mermaid block (stateDiagram-v2, flowchart, or sequenceDiagram)",
+            "invalid Constants bullet",
+            "invalid Dependencies, Includes, Entrypoint, or Bindings bullet",
+            "invalid Simulate section",
+            "invalid Fuzz section",
+            "spec record buffer capacity exceeded",
+        ];
+        usize::try_from(self.code.saturating_sub(1))
+            .ok()
+            .and_then(|idx| MSGS.get(idx).copied())
+            .unwrap_or("spec parse error")
     }
 }
 

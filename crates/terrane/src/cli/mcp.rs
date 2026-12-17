@@ -109,20 +109,8 @@ impl OracleState {
     fn tool_check(&self) -> Result<Value, String> {
         let module = self.graph.to_module();
         let src = format_module(&module);
-        let out = run_compile_verify_self_hosted(&CompileVerifyRequest {
-            module_name: &module.name,
-            mod_src: &src,
-            do_overlay: false,
-            do_prove: false,
-            do_emit: false,
-            invs_tlv: None,
-            exports_tlv: None,
-            filter_exports: None,
-            smt_mode: SmtMode::Int,
-            proof_targets: None,
-            z3: None,
-        })
-        .map_err(|e| e.to_string())?;
+        let out = run_compile_verify_self_hosted(&CompileVerifyRequest::new(&module.name, &src))
+            .map_err(|e| e.to_string())?;
         serde_json::to_value(out.check).map_err(|e| e.to_string())
     }
 
@@ -135,20 +123,11 @@ impl OracleState {
             binary,
             ..Z3Config::default()
         };
-        let out = run_compile_verify_self_hosted(&CompileVerifyRequest {
-            module_name: &module.name,
-            mod_src: &src,
-            do_overlay: false,
-            do_prove: true,
-            do_emit: false,
-            invs_tlv: None,
-            exports_tlv: None,
-            filter_exports: None,
-            smt_mode,
-            proof_targets: None,
-            z3: Some(&z3),
-        })
-        .map_err(|e| e.to_string())?;
+        let mut req = CompileVerifyRequest::new(&module.name, &src);
+        req.do_prove = true;
+        req.smt_mode = smt_mode;
+        req.z3 = Some(&z3);
+        let out = run_compile_verify_self_hosted(&req).map_err(|e| e.to_string())?;
         if out.outcome == CompileVerifyOutcome::CheckFailed {
             let details = serde_json::to_string(&out.check).map_err(|e| e.to_string())?;
             return Err(format!(
@@ -198,20 +177,9 @@ impl OracleState {
 
         let module = self.graph.to_module();
         let src = format_module(&module);
-        let out = run_compile_verify_self_hosted(&CompileVerifyRequest {
-            module_name: &module.name,
-            mod_src: &src,
-            do_overlay: false,
-            do_prove: false,
-            do_emit: true,
-            invs_tlv: None,
-            exports_tlv: None,
-            filter_exports: None,
-            smt_mode: SmtMode::Int,
-            proof_targets: None,
-            z3: None,
-        })
-        .map_err(|e| e.to_string())?;
+        let mut req = CompileVerifyRequest::new(&module.name, &src);
+        req.do_emit = true;
+        let out = run_compile_verify_self_hosted(&req).map_err(|e| e.to_string())?;
         if out.outcome == CompileVerifyOutcome::CheckFailed {
             return Err("module failed static check; run terrane_check first".to_owned());
         }
@@ -281,7 +249,7 @@ fn is_module_source(source: &str) -> bool {
     &head_start[..end] == "module"
 }
 
-fn optional_smt_mode_arg(args: &Value) -> Result<Option<SmtMode>, String> {
+pub(crate) fn optional_smt_mode_arg(args: &Value) -> Result<Option<SmtMode>, String> {
     match args.get("smt_mode") {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v
@@ -292,7 +260,11 @@ fn optional_smt_mode_arg(args: &Value) -> Result<Option<SmtMode>, String> {
     }
 }
 
-fn optional_str_arg<'a>(args: &'a Value, key: &str, default: &'a str) -> Result<&'a str, String> {
+pub(crate) fn optional_str_arg<'a>(
+    args: &'a Value,
+    key: &str,
+    default: &'a str,
+) -> Result<&'a str, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v
@@ -301,7 +273,7 @@ fn optional_str_arg<'a>(args: &'a Value, key: &str, default: &'a str) -> Result<
     }
 }
 
-fn optional_u64_arg(args: &Value, key: &str, default: u64) -> Result<u64, String> {
+pub(crate) fn optional_u64_arg(args: &Value, key: &str, default: u64) -> Result<u64, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v

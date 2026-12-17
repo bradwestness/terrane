@@ -10,6 +10,7 @@ use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::markdown::is_valid_namespace;
 use crate::spec::plate::{PlateEntrypoint, PlateSummary, allowed_effects_summary};
 use crate::spec::policy::mask_to_effects;
+use crate::wasm::tlv::TlvReader;
 use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, WasmArg, run_wasm_args};
 use std::path::Path;
 
@@ -101,86 +102,26 @@ pub fn inspect_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPla
     decode_plate_plan(&raw)
 }
 
-fn unpack_policy_and_budget(
+pub(crate) fn unpack_policy_and_budget(
     cap_flags: i64,
     max_wasm: i64,
     max_arena: i64,
     max_fuel: i64,
 ) -> (CapabilityPolicy, Budget) {
     let bits = u64::from_ne_bytes(cap_flags.to_ne_bytes());
-    let has_allowlist = (bits & 1) != 0;
-    let allow_mask = ((bits >> 1) & 0xFFFF) as u16;
-    let deny_mask = ((bits >> 17) & 0xFFFF) as u16;
-    let smt_mode_explicit = ((bits >> 35) & 1) != 0;
-    let smt_mode = smt_mode_explicit.then(|| SmtMode::from_bits(bits >> 33));
     let capabilities = CapabilityPolicy {
-        has_allowlist,
-        allow: mask_to_effects(allow_mask),
-        deny: mask_to_effects(deny_mask),
+        has_allowlist: (bits & 1) != 0,
+        allow: mask_to_effects(((bits >> 1) & 0xFFFF) as u16),
+        deny: mask_to_effects(((bits >> 17) & 0xFFFF) as u16),
     };
     let budget = Budget {
         max_wasm_bytes: usize::try_from(max_wasm).ok(),
         max_arena_bytes: u32::try_from(max_arena).ok(),
         max_fuel: u64::try_from(max_fuel).ok(),
-        smt_mode,
+        smt_mode: (((bits >> 35) & 1) != 0).then(|| SmtMode::from_bits(bits >> 33)),
+        ..Budget::default()
     };
     (capabilities, budget)
-}
-
-struct TlvCursor<'a> {
-    data: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> TlvCursor<'a> {
-    const fn new(data: &'a [u8]) -> Self {
-        Self { data, pos: 0 }
-    }
-
-    fn read_u8(&mut self) -> Result<u8, String> {
-        let &b = self
-            .data
-            .get(self.pos)
-            .ok_or_else(|| "truncated plate TLV (u8)".to_owned())?;
-        self.pos += 1;
-        Ok(b)
-    }
-
-    fn read_u32(&mut self) -> Result<usize, String> {
-        let end = self.pos + 4;
-        let bytes = self
-            .data
-            .get(self.pos..end)
-            .ok_or_else(|| "truncated plate TLV (u32)".to_owned())?;
-        self.pos = end;
-        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize)
-    }
-
-    fn read_i64(&mut self) -> Result<i64, String> {
-        let end = self.pos + 8;
-        let bytes = self
-            .data
-            .get(self.pos..end)
-            .ok_or_else(|| "truncated plate TLV (i64)".to_owned())?;
-        self.pos = end;
-        Ok(i64::from_le_bytes([
-            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-        ]))
-    }
-
-    fn read_str(&mut self) -> Result<String, String> {
-        let len = self.read_u32()?;
-        let end = self
-            .pos
-            .checked_add(len)
-            .ok_or_else(|| "plate TLV string length overflow".to_owned())?;
-        let slice = self
-            .data
-            .get(self.pos..end)
-            .ok_or_else(|| "truncated plate TLV (str)".to_owned())?;
-        self.pos = end;
-        Ok(String::from_utf8_lossy(slice).into_owned())
-    }
 }
 
 fn decode_plate_plan(raw: &[u8]) -> Result<ResolvedPlatePlan, String> {
@@ -190,45 +131,40 @@ fn decode_plate_plan(raw: &[u8]) -> Result<ResolvedPlatePlan, String> {
     if status != 0 {
         return Err(String::from_utf8_lossy(payload).into_owned());
     }
-    let mut cur = TlvCursor::new(payload);
-    let name = cur.read_str()?;
-    let is_root = cur.read_u8()? != 0;
-    let has_manifest = cur.read_u8()? != 0;
+    let mut cur = TlvReader::new(payload, "resolve_plate");
+    let map_e = |e: crate::wasm::RuntimeError| e.to_string();
+    let name = cur.read_str().map_err(map_e)?;
+    let is_root = cur.read_u8().map_err(map_e)? != 0;
+    let has_manifest = cur.read_u8().map_err(map_e)? != 0;
     let (capabilities, budget) = unpack_policy_and_budget(
-        cur.read_i64()?,
-        cur.read_i64()?,
-        cur.read_i64()?,
-        cur.read_i64()?,
+        cur.read_i64().map_err(map_e)?,
+        cur.read_i64().map_err(map_e)?,
+        cur.read_i64().map_err(map_e)?,
+        cur.read_i64().map_err(map_e)?,
     );
-    let merkle_hash = cur.read_str()?;
-    let entrypoint = if cur.read_u8()? != 0 {
-        let module = cur.read_str()?;
-        let function = cur.read_str()?;
+    let merkle_hash = cur.read_str().map_err(map_e)?;
+    let entrypoint = if cur.read_u8().map_err(map_e)? != 0 {
+        let module = cur.read_str().map_err(map_e)?;
+        let function = cur.read_str().map_err(map_e)?;
         Some(PlateEntrypoint { module, function })
     } else {
         None
     };
-
-    let inc_cnt = cur.read_u32()?;
-    let mut includes = Vec::with_capacity(inc_cnt);
-    for _ in 0..inc_cnt {
-        includes.push(cur.read_str()?);
-    }
-
-    let mem_cnt = cur.read_u32()?;
+    let includes = cur.read_str_list().map_err(map_e)?;
+    let mem_cnt = cur.read_u32().map_err(map_e)?;
     let mut members = Vec::with_capacity(mem_cnt);
     for _ in 0..mem_cnt {
-        let namespace = cur.read_str()?;
-        let spec_rel = cur.read_str()?;
-        let module_rel = cur.read_str()?;
-        let spec_hash = cur.read_str()?;
-        let module_hash = cur.read_str()?;
-        let fn_count = cur.read_u32()?;
+        let namespace = cur.read_str().map_err(map_e)?;
+        let spec_rel = cur.read_str().map_err(map_e)?;
+        let module_rel = cur.read_str().map_err(map_e)?;
+        let spec_hash = cur.read_str().map_err(map_e)?;
+        let module_hash = cur.read_str().map_err(map_e)?;
+        let fn_count = cur.read_u32().map_err(map_e)?;
         let (m_caps, m_budget) = unpack_policy_and_budget(
-            cur.read_i64()?,
-            cur.read_i64()?,
-            cur.read_i64()?,
-            cur.read_i64()?,
+            cur.read_i64().map_err(map_e)?,
+            cur.read_i64().map_err(map_e)?,
+            cur.read_i64().map_err(map_e)?,
+            cur.read_i64().map_err(map_e)?,
         );
         members.push(PlateMemberMetadata {
             namespace,

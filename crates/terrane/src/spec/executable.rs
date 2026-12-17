@@ -14,7 +14,7 @@ use crate::spec::plate::{
 use crate::spec::plate_plan::inspect_plate;
 use crate::spec::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
 use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, TypedVal,
+    BOOTSTRAP_CLI_WASM, CompileVerifyOutcome, CompileVerifyRequest, RunConfig, TypedVal,
     check_module_caps_self_hosted, parse_module, run_compile_verify_self_hosted, run_wasm,
     run_wasm_typed,
 };
@@ -181,20 +181,11 @@ pub fn build_executable_plate(
     let public_exports: BTreeSet<String> =
         member_spec.exports.iter().map(|e| e.name.clone()).collect();
     let formatted_src = format_module(&linked_module);
-    let built_out = run_compile_verify_self_hosted(&CompileVerifyRequest {
-        module_name: &linked_module.name,
-        mod_src: &formatted_src,
-        do_overlay: false,
-        do_prove: false,
-        do_emit: true,
-        invs_tlv: None,
-        exports_tlv: None,
-        filter_exports: Some(&public_exports),
-        smt_mode: SmtMode::Int,
-        proof_targets: None,
-        z3: None,
-    })
-    .map_err(|e| format!("self-hosted cli.wasm build failed: {e}"))?;
+    let mut req = CompileVerifyRequest::new(&linked_module.name, &formatted_src);
+    req.do_emit = true;
+    req.filter_exports = Some(&public_exports);
+    let built_out = run_compile_verify_self_hosted(&req)
+        .map_err(|e| format!("self-hosted cli.wasm build failed: {e}"))?;
     if built_out.outcome == CompileVerifyOutcome::CheckFailed {
         let msgs: Vec<String> = built_out
             .check
@@ -322,7 +313,10 @@ pub fn run_executable_plate_with_config(
     })
 }
 
-fn enforce_effective_caps(policy: &CapabilityPolicy, module: &Module) -> Result<(), String> {
+pub(crate) fn enforce_effective_caps(
+    policy: &CapabilityPolicy,
+    module: &Module,
+) -> Result<(), String> {
     let cap_flags = pack_cap_flags(policy);
     for func in &module.functions {
         let fn_mask = effects_to_mask(&func.effects);
@@ -341,7 +335,7 @@ fn enforce_effective_caps(policy: &CapabilityPolicy, module: &Module) -> Result<
     Ok(())
 }
 
-fn compute_runtime_sandbox_self_hosted(
+pub(crate) fn compute_runtime_sandbox_self_hosted(
     policy: &CapabilityPolicy,
 ) -> Result<(Option<Vec<String>>, Option<u16>), String> {
     let cap_flags = pack_cap_flags(policy);

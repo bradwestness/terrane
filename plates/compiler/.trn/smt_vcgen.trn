@@ -5087,9 +5087,10 @@
 
       ; Verify every local function in the module (skip already-verified linked dependency `ns::fn` bodies;
       ; their signatures and `(req)`/`(ens)` contracts remain active in `fn_tbl` for modular call checking).
+      (let_mut peak_pool 0)
       (set fi 0)
       (while
-        (inv (and (ge fi 0) (le fi fn_count)))
+        (inv (and (ge fi 0) (le fi fn_count) (ge peak_pool 0)))
         (decreases (sub fn_count fi))
         (lt fi fn_count)
         (let first_cl (load fn_tbl (add (mul fi 4) 2)))
@@ -5111,7 +5112,9 @@
         (if (and (ge first_cl 0) (eq is_dep_fn 0))
           (then
             (arena_scope
-              (let _vf (call verify_single_fn src ast node_count fn_tbl fn_count st pool out_buf fspan first_cl fmeta)))))
+              (let _vf (call verify_single_fn src ast node_count fn_tbl fn_count st pool out_buf fspan first_cl fmeta)))
+            (let used_fn (load st 0))
+            (if (gt used_fn peak_pool) (then (set peak_pool used_fn)))))
         (if (ne (load st ST_OVERFLOW) 0) (then (break)))
         (set fi (add fi 1)))
 
@@ -5130,9 +5133,15 @@
           (let _ce (call buf_write_bytes err_out 0 msg))
           (ret err_out)))
 
-      ; Copy exact emitted slice into tightly sized output buffer
+      ; Append `;@@STATS pool_used=<U> pool_cap=<C>\n` telemetry footer and copy exact emitted slice
       (let_mut out_len (load st 1))
       (if (lt out_len 0) (then (set out_len 0)))
+      (if (gt out_len out_cap) (then (set out_len out_cap)))
+      (set out_len (call buf_write_bytes out_buf out_len ";@@STATS pool_used="))
+      (set out_len (call buf_write_u64 out_buf out_len peak_pool))
+      (set out_len (call buf_write_bytes out_buf out_len " pool_cap="))
+      (set out_len (call buf_write_u64 out_buf out_len pool_cap))
+      (set out_len (call buf_write_bytes out_buf out_len "\n"))
       (if (gt out_len out_cap) (then (set out_len out_cap)))
       (let final_out (alloc_bytes out_len))
       (let _c (call buf_write_slice final_out 0 out_buf 0 out_len))

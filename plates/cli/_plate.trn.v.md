@@ -35,3 +35,7 @@ route validator & OCI client codecs).
 - Wasm size: <= 1 MB
 - Memory: <= 32 MB
 - Fuel: <= 50,000,000
+- Max fn params: <= 32
+- Max fn branches: <= 75
+- Max fn lines: <= 380
+- Max file lines: <= 2,500

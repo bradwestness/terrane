@@ -23,6 +23,42 @@ pub struct SelfHostEmitOutput {
     pub emitter_wasm_bytes: usize,
 }
 
+fn run_ast_bytes_pass(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    pass_wasm: &[u8],
+    fn_name: &str,
+    source: &str,
+) -> Result<
+    (
+        crate::wasm::self_host_parse::RawAstOutput,
+        crate::wasm::bridge::BytesRunResult,
+        Vec<u8>,
+    ),
+    RuntimeError,
+> {
+    let run_cfg = RunConfig {
+        fuel_limit: 200_000_000,
+        ..RunConfig::default()
+    };
+    let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
+    let res = run_wasm_args(
+        pass_wasm,
+        fn_name,
+        &[
+            WasmArg::Bytes(source.as_bytes()),
+            WasmArg::I64Buf(&raw.ast_words),
+        ],
+        OutputKind::Bytes,
+        &run_cfg,
+    )?;
+    let bytes = res
+        .output_bytes
+        .clone()
+        .ok_or_else(|| RuntimeError::Wasmtime(format!("{fn_name} did not return byte buffer")))?;
+    Ok((raw, res, bytes))
+}
+
 /// Runs Terrane's self-hosted IR optimizer pass (`sexpr_lexer.wasm` → `sexpr_parser.wasm` →
 /// `ir_opt.wasm::optimize_ir`) on `source`, returning semantics-preserving optimized `.trn` source.
 pub fn optimize_ir_with_wasm(
@@ -31,24 +67,8 @@ pub fn optimize_ir_with_wasm(
     ir_opt_wasm: &[u8],
     source: &str,
 ) -> Result<String, RuntimeError> {
-    let run_cfg = RunConfig {
-        fuel_limit: 200_000_000,
-        ..RunConfig::default()
-    };
-    let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
-    let opt_res = run_wasm_args(
-        ir_opt_wasm,
-        "optimize_ir",
-        &[
-            WasmArg::Bytes(source.as_bytes()),
-            WasmArg::I64Buf(&raw.ast_words),
-        ],
-        OutputKind::Bytes,
-        &run_cfg,
-    )?;
-    let opt_bytes = opt_res.output_bytes.ok_or_else(|| {
-        RuntimeError::Wasmtime("ir_opt.wasm did not return optimized source bytes".to_owned())
-    })?;
+    let (_, _, opt_bytes) =
+        run_ast_bytes_pass(lexer_wasm, parser_wasm, ir_opt_wasm, "optimize_ir", source)?;
     if opt_bytes.is_empty() {
         return Ok(source.to_owned());
     }
@@ -77,31 +97,13 @@ pub fn emit_module_with_wasm(
     emitter_wasm: &[u8],
     source: &str,
 ) -> Result<SelfHostEmitOutput, RuntimeError> {
-    let run_cfg = RunConfig {
-        fuel_limit: 200_000_000,
-        ..RunConfig::default()
-    };
-
-    let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
-    let emit_res = run_wasm_args(
-        emitter_wasm,
-        "emit_module",
-        &[
-            WasmArg::Bytes(source.as_bytes()),
-            WasmArg::I64Buf(&raw.ast_words),
-        ],
-        OutputKind::Bytes,
-        &run_cfg,
-    )?;
-    let wasm_bytes = emit_res.output_bytes.ok_or_else(|| {
-        RuntimeError::Wasmtime("wasm_emit.wasm did not return .wasm byte buffer".to_owned())
-    })?;
+    let (raw, emit_res, wasm_bytes) =
+        run_ast_bytes_pass(lexer_wasm, parser_wasm, emitter_wasm, "emit_module", source)?;
     if wasm_bytes.is_empty() {
         return Err(RuntimeError::Wasmtime(
             "wasm_emit.wasm returned empty output (invalid or unparsed module)".to_owned(),
         ));
     }
-
     wasmparser::Validator::new()
         .validate_all(&wasm_bytes)
         .map_err(|e| {
@@ -109,7 +111,6 @@ pub fn emit_module_with_wasm(
                 "self-hosted wasm_emit.wasm produced invalid WebAssembly: {e}"
             ))
         })?;
-
     Ok(SelfHostEmitOutput {
         wasm_bytes,
         lex_fuel: raw.lex_fuel,

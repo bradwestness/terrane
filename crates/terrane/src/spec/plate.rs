@@ -73,7 +73,7 @@ pub fn resolve_spec_module_path(spec_path: &Path) -> PathBuf {
     if sibling.is_file() { sibling } else { primary }
 }
 
-fn dir_trn_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn dir_trn_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut parts: Vec<PathBuf> = fs::read_dir(dir)
         .map_err(|e| format!("failed to read directory '{}': {e}", dir.display()))?
         .filter_map(Result::ok)
@@ -284,6 +284,7 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
             max_arena_bytes: parsed.max_arena_bytes,
             max_fuel: parsed.max_fuel,
             smt_mode: parsed.smt_mode_explicit.then_some(parsed.smt_mode),
+            ..Budget::default()
         },
         includes,
         entrypoint: parsed.entrypoint.map(|e| PlateEntrypoint {

@@ -1280,7 +1280,7 @@
         (let w4 (load sbuf (add base 4)))
         (let w5 (load sbuf (add base 5)))
         (if (or (eq kind REC_EXPORT) (eq kind REC_PARAM) (eq kind REC_DEP) (eq kind REC_DOC)
-                (eq kind 6) (eq kind 30) (eq kind REC_MERMAID_EDGE) (eq kind REC_MERMAID_TO)
+                (eq kind 6) (eq kind 30) (eq kind 40) (eq kind REC_MERMAID_EDGE) (eq kind REC_MERMAID_TO)
                 (eq kind REC_TOPO_ALIAS) (eq kind REC_TOPO_EDGE)
                 (and (ge kind REC_SEQ_START) (le kind REC_SEQ_NOTE)))
           (then (set ri (add ri 1)))

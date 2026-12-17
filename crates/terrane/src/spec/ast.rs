@@ -149,7 +149,7 @@ pub struct ExportSpec {
     pub ensures: Vec<SExpr>,
 }
 
-/// Hard resource ceilings verified against emitted Wasm and Wasmtime execution.
+/// Hard resource and structural complexity ceilings verified against emitted Wasm and source.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Budget {
     /// Maximum permitted `.wasm` binary size in bytes.
@@ -161,6 +161,21 @@ pub struct Budget {
     /// Optional SMT arithmetic proof mode (`int`, `checked`, or `bv64`) from `- Overflow:`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smt_mode: Option<SmtMode>,
+    /// Maximum parameters per function (`- Max fn params: <= N`; default `8`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_fn_params: Option<u32>,
+    /// Maximum decision branches per function (`- Max fn branches: <= N`; default `30`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_fn_branches: Option<u32>,
+    /// Maximum nested loop depth per function (`- Max loop depth: <= N`; default `3`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_loop_depth: Option<u32>,
+    /// Maximum source lines per function (`- Max fn lines: <= N`; default `150`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_fn_lines: Option<u32>,
+    /// Maximum source lines per `.trn` file (`- Max file lines: <= N`; default `600`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_file_lines: Option<u32>,
 }
 
 pub use crate::spec::scenario_ast::{

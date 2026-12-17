@@ -8,10 +8,10 @@
 use crate::ir::Type;
 use crate::spec::ast::{CaseValue, ExpectFailure, Scenario, Spec, TypedCallScenario};
 use crate::spec::bindings::collect_ancestor_bindings;
+use crate::spec::parse_spec;
 use crate::spec::plate::{PLATE_FILENAME, resolve_spec_module_path};
 use crate::spec::policy::apply_policy_ceiling;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
-use crate::spec::{parse_plate_manifest, parse_spec};
 use crate::wasm::{TypedVal, parse_module};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -98,7 +98,7 @@ fn collect_tests_recursive(dir: &Path, in_tests_dir: bool, out: &mut Vec<PathBuf
     Ok(())
 }
 
-fn infer_plate_search_roots(spec_path: &Path, extra_roots: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn infer_plate_search_roots(spec_path: &Path, extra_roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = extra_roots.to_vec();
     let abs = fs::canonicalize(spec_path).unwrap_or_else(|_| spec_path.to_path_buf());
     for anc in abs.ancestors().skip(1) {
@@ -131,12 +131,6 @@ fn covered_callees(spec: &Spec) -> BTreeSet<String> {
             Scenario::TypedCall(c) => {
                 set.insert(c.callee.clone());
             }
-            Scenario::Stateful(s) => {
-                set.insert(s.owner.clone());
-                for step in &s.steps {
-                    set.insert(step.callee.clone());
-                }
-            }
             Scenario::StateMachine(sm) => {
                 set.insert(sm.callee.clone());
             }
@@ -146,11 +140,11 @@ fn covered_callees(spec: &Spec) -> BTreeSet<String> {
             Scenario::Property(p) => {
                 set.insert(p.callee.clone());
             }
-            Scenario::Sequence(seq) => {
-                for step in &seq.steps {
-                    set.insert(step.callee.clone());
-                }
+            Scenario::Stateful(s) => {
+                set.insert(s.owner.clone());
+                set.extend(s.steps.iter().map(|st| st.callee.clone()));
             }
+            Scenario::Sequence(seq) => set.extend(seq.steps.iter().map(|st| st.callee.clone())),
             Scenario::AlgebraicProperty(_) | Scenario::Topology(_) => {}
         }
     }
@@ -182,53 +176,28 @@ fn evaluate_expected_failure(
     exp: &ExpectFailure,
     report: &VerifyReport,
 ) -> TestSpecReport {
-    let display = spec_path.display().to_string();
-    if report.passed {
-        return TestSpecReport {
-            spec_path: display,
-            spec: spec_name.to_owned(),
-            passed: false,
-            expected_failure: true,
-            obligations_proved: report.obligations_proved,
-            obligations_total: report.obligations_total,
-            scenarios_passed: 0,
-            peak_fuel: report.peak_fuel,
-            peak_arena_bytes: report.peak_arena_bytes,
-            failures: vec![VerifyFailure {
-                stage: "test".to_owned(),
-                message: format!(
-                    "expected failure at stage '{}'{}, but verification passed",
-                    exp.stage,
-                    exp.contains
-                        .as_deref()
-                        .map_or_else(String::new, |c| format!(" containing '{c}'"))
-                ),
-                witness: None,
-            }],
-        };
-    }
-
-    let matched = report.failures.iter().any(|f| {
-        f.stage.eq_ignore_ascii_case(&exp.stage)
-            && exp
-                .contains
-                .as_deref()
-                .is_none_or(|sub| f.message.contains(sub))
-    });
-
-    if matched {
-        TestSpecReport {
-            spec_path: display,
-            spec: spec_name.to_owned(),
-            passed: true,
-            expected_failure: true,
-            obligations_proved: report.obligations_proved,
-            obligations_total: report.obligations_total,
-            scenarios_passed: 1,
-            peak_fuel: report.peak_fuel,
-            peak_arena_bytes: report.peak_arena_bytes,
-            failures: Vec::new(),
-        }
+    let contains_note = exp
+        .contains
+        .as_deref()
+        .map_or_else(String::new, |c| format!(" containing '{c}'"));
+    let matched = !report.passed
+        && report.failures.iter().any(|f| {
+            f.stage.eq_ignore_ascii_case(&exp.stage)
+                && exp
+                    .contains
+                    .as_deref()
+                    .is_none_or(|sub| f.message.contains(sub))
+        });
+    let failures = if matched {
+        Vec::new()
+    } else if report.passed {
+        vec![VerifyFailure::new(
+            "test",
+            format!(
+                "expected failure at stage '{}'{contains_note}, but verification passed",
+                exp.stage
+            ),
+        )]
     } else {
         let actual = report
             .failures
@@ -236,28 +205,25 @@ fn evaluate_expected_failure(
             .map(|f| format!("[{}] {}", f.stage, f.message))
             .collect::<Vec<_>>()
             .join("; ");
-        TestSpecReport {
-            spec_path: display,
-            spec: spec_name.to_owned(),
-            passed: false,
-            expected_failure: true,
-            obligations_proved: report.obligations_proved,
-            obligations_total: report.obligations_total,
-            scenarios_passed: 0,
-            peak_fuel: report.peak_fuel,
-            peak_arena_bytes: report.peak_arena_bytes,
-            failures: vec![VerifyFailure {
-                stage: "test".to_owned(),
-                message: format!(
-                    "expected failure at stage '{}'{}, got: {actual}",
-                    exp.stage,
-                    exp.contains
-                        .as_deref()
-                        .map_or_else(String::new, |c| format!(" containing '{c}'"))
-                ),
-                witness: None,
-            }],
-        }
+        vec![VerifyFailure::new(
+            "test",
+            format!(
+                "expected failure at stage '{}'{contains_note}, got: {actual}",
+                exp.stage
+            ),
+        )]
+    };
+    TestSpecReport {
+        spec_path: spec_path.display().to_string(),
+        spec: spec_name.to_owned(),
+        passed: matched,
+        expected_failure: true,
+        obligations_proved: report.obligations_proved,
+        obligations_total: report.obligations_total,
+        scenarios_passed: usize::from(matched),
+        peak_fuel: report.peak_fuel,
+        peak_arena_bytes: report.peak_arena_bytes,
+        failures,
     }
 }
 
@@ -276,24 +242,8 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
         if local_plate.is_file() {
             let psrc = fs::read_to_string(&local_plate)
                 .with_context(|| format!("failed to read '{}'", local_plate.display()))?;
-            let policy = parse_plate_manifest(&psrc)?;
-            let pol_spec = Spec {
-                name: policy.name,
-                version: "v1".to_owned(),
-                doc: None,
-                capabilities: policy.capabilities,
-                deps: Vec::new(),
-                constants: std::collections::BTreeMap::new(),
-                invariants: Vec::new(),
-                exports: Vec::new(),
-                budget: policy.budget,
-                scenarios: Vec::new(),
-                is_test_spec: false,
-                is_interface: false,
-                bindings: policy.bindings,
-                expect_failure: None,
-                routes: Vec::new(),
-            };
+            let pol_spec = parse_spec(&psrc)
+                .with_context(|| format!("failed to parse '{}'", local_plate.display()))?;
             let (updated, pol_failures) =
                 apply_policy_ceiling(&pol_spec, &local_plate.display().to_string(), &spec);
             spec = updated;
@@ -323,6 +273,7 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
         .with_context(|| format!("failed to parse test module '{}'", mod_path.display()))?;
 
     let mut effective_cfg = cfg.clone();
+    effective_cfg.local_source_path = Some(mod_path);
     effective_cfg.plate_search_roots = infer_plate_search_roots(spec_path, &cfg.plate_search_roots);
     if let Some(dir) = spec_path.parent()
         && !effective_cfg.plate_search_roots.iter().any(|r| r == dir)

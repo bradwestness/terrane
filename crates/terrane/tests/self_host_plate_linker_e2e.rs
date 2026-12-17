@@ -115,7 +115,16 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
         proof.proved
     );
 
-    let spec = parse_spec(&linker_spec_src).expect("parse spec");
+    let plate_spec = parse_spec(
+        &fs::read_to_string(root.join("plates/compiler/_plate.trn.v.md")).expect("read plate"),
+    )
+    .expect("parse plate");
+    let (spec, viols) = apply_policy_ceiling(
+        &plate_spec,
+        "plates/compiler/_plate.trn.v.md",
+        &parse_spec(&linker_spec_src).expect("parse spec"),
+    );
+    assert!(viols.is_empty(), "policy violations: {viols:?}");
     let verify = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
     assert!(verify.passed, "spec verify failed: {:?}", verify.failures);
 

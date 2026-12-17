@@ -6,7 +6,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::spec::{
-    VerifyConfig, parse_spec, resolve_linked_trn_source, verify_module_against_spec,
+    VerifyConfig, apply_policy_ceiling, parse_spec, resolve_linked_trn_source,
+    verify_module_against_spec,
 };
 use terrane::wasm::{
     BOOTSTRAP_PASSES, OutputKind, RunConfig, check_module_caps_with_wasm, check_module_with_wasm,
@@ -45,7 +46,16 @@ fn self_hosted_wasm_emitter_compiles_and_executes_examples() {
         fs::read_to_string(repo_file("plates/compiler/wasm_emit.trn.v.md")).expect("emitter spec");
 
     let emitter_mod = parse_module(&emitter_src).expect("parse emitter");
-    let spec = parse_spec(&spec_src).expect("parse spec");
+    let plate_spec = parse_spec(
+        &fs::read_to_string(repo_file("plates/compiler/_plate.trn.v.md")).expect("read plate"),
+    )
+    .expect("parse plate");
+    let (spec, viols) = apply_policy_ceiling(
+        &plate_spec,
+        "plates/compiler/_plate.trn.v.md",
+        &parse_spec(&spec_src).expect("parse spec"),
+    );
+    assert!(viols.is_empty(), "policy violations: {viols:?}");
     let verify = verify_module_against_spec(&spec, &emitter_mod, &VerifyConfig::default());
     assert!(
         verify.passed,

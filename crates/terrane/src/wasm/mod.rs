@@ -26,6 +26,7 @@ pub mod seed_override;
 mod seeds;
 pub mod self_host;
 pub mod self_host_check;
+mod self_host_check_fmt;
 pub mod self_host_contracts;
 pub mod self_host_driver;
 pub mod self_host_emit;
@@ -51,15 +52,15 @@ pub use bootstrap::{
     BOOTSTRAP_PARSER_WASM, BOOTSTRAP_PASSES, BOOTSTRAP_PLATE_LINKER_WASM,
     BOOTSTRAP_SPEC_PARSER_WASM, BOOTSTRAP_SPEC_VALUES_WASM, BOOTSTRAP_SPEC_VERIFY_WASM,
     BOOTSTRAP_VCGEN_WASM, EmitError, ParseModuleError, apply_policy_ceiling_self_hosted,
-    bootstrap_pipeline, check_module_caps_self_hosted, check_module_self_hosted,
-    check_source_self_hosted, collect_module_callees_self_hosted, detect_plate_cycle_self_hosted,
-    emit_doc_css_self_hosted, emit_wasm, emit_wasm_with_exports, emit_wit_self_hosted,
-    export_wit_self_hosted, generate_vcs_for_module, generate_vcs_for_module_mode,
-    generate_vcs_for_source, generate_vcs_for_source_mode, lower_inline_expr_self_hosted,
-    optimize_ir_self_hosted, parse_function, parse_markdown_spec_raw_self_hosted,
-    parse_markdown_spec_self_hosted, parse_module, parse_sexprs, render_doc_index_self_hosted,
-    render_doc_module_from_spec_self_hosted, rewrite_dep_module_self_hosted,
-    tree_shake_graph_self_hosted,
+    bootstrap_pipeline, check_complexity_self_hosted, check_module_caps_self_hosted,
+    check_module_self_hosted, check_source_self_hosted, collect_module_callees_self_hosted,
+    detect_plate_cycle_self_hosted, emit_doc_css_self_hosted, emit_wasm, emit_wasm_with_exports,
+    emit_wit_self_hosted, export_wit_self_hosted, generate_vcs_for_module,
+    generate_vcs_for_module_mode, generate_vcs_for_source, generate_vcs_for_source_mode,
+    lower_inline_expr_self_hosted, optimize_ir_self_hosted, parse_function,
+    parse_markdown_spec_raw_self_hosted, parse_markdown_spec_self_hosted, parse_module,
+    parse_sexprs, render_doc_index_self_hosted, render_doc_module_from_spec_self_hosted,
+    rewrite_dep_module_self_hosted, tree_shake_graph_self_hosted,
 };
 pub use bridge::{
     BytesRunResult, OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
@@ -80,8 +81,8 @@ pub use runtime::{precompile_aot, precompile_aot_release, run_wasm};
 pub use seed_override::with_bootstrap_override;
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
 pub use self_host_check::{
-    SelfHostCheckOutput, SelfHostDiagCode, SelfHostDiagnostic, check_module_with_wasm,
-    format_source_snippet,
+    SelfHostCheckOutput, SelfHostDiagCode, SelfHostDiagnostic, check_complexity_with_wasm,
+    check_module_with_wasm, format_source_snippet,
 };
 pub use self_host_contracts::synthesize_extremal_corners_self_hosted;
 pub use self_host_driver::{

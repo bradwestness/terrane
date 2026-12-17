@@ -2,6 +2,7 @@
 //! enabling fast single-function proofs and spec verification without inlining large
 //! `.trn` files into JSON-RPC payloads.
 
+use crate::cli::mcp::{optional_smt_mode_arg, optional_str_arg, optional_u64_arg};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
@@ -95,7 +96,9 @@ pub(crate) fn tool_verify_file(args: &Value) -> Result<Value, String> {
     let spec_src = fs::read_to_string(spec_path)
         .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
     let mod_src = terrane::spec::read_module_source(&mod_path)?;
-    let spec = parse_spec(&spec_src).map_err(|e| e.to_string())?;
+    let parsed_spec = parse_spec(&spec_src).map_err(|e| e.to_string())?;
+    let (spec, policy_viols) =
+        terrane::spec::apply_ancestor_plate_ceilings(spec_path, &parsed_spec);
     let module = parse_module(&mod_src).map_err(|e| e.to_string())?;
 
     let mut cfg = VerifyConfig {
@@ -105,6 +108,7 @@ pub(crate) fn tool_verify_file(args: &Value) -> Result<Value, String> {
         },
         property_seed,
         smt_mode,
+        local_source_path: Some(mod_path),
         ..VerifyConfig::default()
     };
     if let Some(parent) = spec_path.parent()
@@ -113,7 +117,11 @@ pub(crate) fn tool_verify_file(args: &Value) -> Result<Value, String> {
         cfg.plate_search_roots.push(parent.to_path_buf());
     }
 
-    let report = verify_module_against_spec(&spec, &module, &cfg);
+    let mut report = verify_module_against_spec(&spec, &module, &cfg);
+    if !policy_viols.is_empty() {
+        report.passed = false;
+        report.failures.extend(policy_viols);
+    }
     serde_json::to_value(report).map_err(|e| e.to_string())
 }
 
@@ -141,33 +149,4 @@ fn parse_fn_targets(args: &Value) -> Result<BTreeSet<String>, String> {
         }
     }
     Ok(targets)
-}
-
-fn optional_smt_mode_arg(args: &Value) -> Result<Option<SmtMode>, String> {
-    match args.get("smt_mode") {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v
-            .as_str()
-            .ok_or_else(|| "argument 'smt_mode' must be a string".to_owned())?
-            .parse::<SmtMode>()
-            .map(Some),
-    }
-}
-
-fn optional_str_arg<'a>(args: &'a Value, key: &str, default: &'a str) -> Result<&'a str, String> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(v) => v
-            .as_str()
-            .ok_or_else(|| format!("argument '{key}' must be a string")),
-    }
-}
-
-fn optional_u64_arg(args: &Value, key: &str, default: u64) -> Result<u64, String> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(v) => v
-            .as_u64()
-            .ok_or_else(|| format!("argument '{key}' must be a non-negative integer (u64)")),
-    }
 }

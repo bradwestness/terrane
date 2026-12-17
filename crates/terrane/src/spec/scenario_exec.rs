@@ -184,25 +184,13 @@ fn check_assertion(
             label,
             failures,
         ),
-        ScenarioAssert::StdoutEq(expected) => {
-            if res.stdout != *expected {
-                push_scenario_fail(
-                    failures,
-                    format!("{label} stdout was {:?}, expected {expected:?}", res.stdout),
-                );
-                return false;
-            }
-            true
-        }
+        ScenarioAssert::StdoutEq(expected) => check_cond(res.stdout == *expected, failures, || {
+            format!("{label} stdout was {:?}, expected {expected:?}", res.stdout)
+        }),
         ScenarioAssert::StdoutContains(needle) => {
-            if !res.stdout.contains(needle.as_str()) {
-                push_scenario_fail(
-                    failures,
-                    format!("{label} stdout {:?} did not contain {needle:?}", res.stdout),
-                );
-                return false;
-            }
-            true
+            check_cond(res.stdout.contains(needle.as_str()), failures, || {
+                format!("{label} stdout {:?} did not contain {needle:?}", res.stdout)
+            })
         }
         ScenarioAssert::DbEq { key, value } => {
             check_map_eq("db", key, value, res.db_entries.get(key), label, failures)
@@ -224,36 +212,32 @@ fn check_assertion(
     }
 }
 
+fn check_cond(ok: bool, failures: &mut Vec<VerifyFailure>, msg: impl FnOnce() -> String) -> bool {
+    if !ok {
+        push_scenario_fail(failures, msg());
+    }
+    ok
+}
+
 fn check_returns_contains(
     return_val: &TypedVal,
     needle: &[u8],
     label: &str,
     failures: &mut Vec<VerifyFailure>,
 ) -> bool {
-    match return_val {
-        TypedVal::Bytes(hay) => {
-            let found = needle.is_empty() || hay.windows(needle.len()).any(|w| w == needle);
-            if !found {
-                push_scenario_fail(
-                    failures,
-                    format!(
-                        "{label} return bytes {:?} did not contain {:?}",
-                        String::from_utf8_lossy(hay),
-                        String::from_utf8_lossy(needle)
-                    ),
-                );
-                return false;
-            }
-            true
-        }
-        other => {
-            push_scenario_fail(
-                failures,
-                format!("{label} 'returns contains' requires bytes return, got {other}"),
-            );
-            false
-        }
-    }
+    let TypedVal::Bytes(hay) = return_val else {
+        return check_cond(false, failures, || {
+            format!("{label} 'returns contains' requires bytes return, got {return_val}")
+        });
+    };
+    let found = needle.is_empty() || hay.windows(needle.len()).any(|w| w == needle);
+    check_cond(found, failures, || {
+        format!(
+            "{label} return bytes {:?} did not contain {:?}",
+            String::from_utf8_lossy(hay),
+            String::from_utf8_lossy(needle)
+        )
+    })
 }
 
 fn check_status_eq(
@@ -263,30 +247,19 @@ fn check_status_eq(
     label: &str,
     failures: &mut Vec<VerifyFailure>,
 ) -> bool {
-    match return_val {
-        TypedVal::Bytes(env) => {
-            let decoded = decode_response_envelope(env, fuel_consumed);
-            if decoded.status != expected_status {
-                push_scenario_fail(
-                    failures,
-                    format!(
-                        "{label} HTTP status was {}, expected {expected_status} (body: {:?})",
-                        decoded.status,
-                        String::from_utf8_lossy(&decoded.body)
-                    ),
-                );
-                return false;
-            }
-            true
-        }
-        other => {
-            push_scenario_fail(
-                failures,
-                format!("{label} 'status ==' requires bytes HTTP envelope return, got {other}"),
-            );
-            false
-        }
-    }
+    let TypedVal::Bytes(env) = return_val else {
+        return check_cond(false, failures, || {
+            format!("{label} 'status ==' requires bytes HTTP envelope return, got {return_val}")
+        });
+    };
+    let decoded = decode_response_envelope(env, fuel_consumed);
+    check_cond(decoded.status == expected_status, failures, || {
+        format!(
+            "{label} HTTP status was {}, expected {expected_status} (body: {:?})",
+            decoded.status,
+            String::from_utf8_lossy(&decoded.body)
+        )
+    })
 }
 
 fn check_http_assertion(
@@ -296,50 +269,32 @@ fn check_http_assertion(
     failures: &mut Vec<VerifyFailure>,
 ) -> bool {
     match assertion {
-        ScenarioAssert::HttpCalled { method, url } => {
-            if !http_log
+        ScenarioAssert::HttpCalled { method, url } => check_cond(
+            http_log
                 .iter()
-                .any(|r| r.method == *method && r.url == *url)
-            {
-                push_scenario_fail(
-                    failures,
-                    format!(
-                        "{label} expected HTTP {method} {url:?} to be called (log: {http_log:?})"
-                    ),
-                );
-                return false;
-            }
-            true
-        }
-        ScenarioAssert::HttpCalledWith { method, url, body } => {
-            let matched = http_log
+                .any(|r| r.method == *method && r.url == *url),
+            failures,
+            || format!("{label} expected HTTP {method} {url:?} to be called (log: {http_log:?})"),
+        ),
+        ScenarioAssert::HttpCalledWith { method, url, body } => check_cond(
+            http_log
                 .iter()
-                .any(|r| r.method == *method && r.url == *url && r.body == *body);
-            if !matched {
-                push_scenario_fail(
-                    failures,
-                    format!(
-                        "{label} expected HTTP {method} {url:?} to be called with {:?} (log: {http_log:?})",
-                        String::from_utf8_lossy(body)
-                    ),
-                );
-                return false;
-            }
-            true
-        }
-        ScenarioAssert::HttpNotCalled { method, url } => {
-            if http_log
+                .any(|r| r.method == *method && r.url == *url && r.body == *body),
+            failures,
+            || {
+                format!(
+                    "{label} expected HTTP {method} {url:?} to be called with {:?} (log: {http_log:?})",
+                    String::from_utf8_lossy(body)
+                )
+            },
+        ),
+        ScenarioAssert::HttpNotCalled { method, url } => check_cond(
+            !http_log
                 .iter()
-                .any(|r| r.method == *method && r.url == *url)
-            {
-                push_scenario_fail(
-                    failures,
-                    format!("{label} expected HTTP {method} {url:?} not to be called, but it was"),
-                );
-                return false;
-            }
-            true
-        }
+                .any(|r| r.method == *method && r.url == *url),
+            failures,
+            || format!("{label} expected HTTP {method} {url:?} not to be called, but it was"),
+        ),
         _ => true,
     }
 }
@@ -352,18 +307,17 @@ fn check_map_eq(
     label: &str,
     failures: &mut Vec<VerifyFailure>,
 ) -> bool {
-    if actual.map(Vec::as_slice) != Some(expected) {
-        push_scenario_fail(
-            failures,
+    check_cond(
+        actual.map(Vec::as_slice) == Some(expected),
+        failures,
+        || {
             format!(
                 "{label} {store}[{key:?}] was {:?}, expected {:?}",
                 actual.map(|v| String::from_utf8_lossy(v)),
                 String::from_utf8_lossy(expected)
-            ),
-        );
-        return false;
-    }
-    true
+            )
+        },
+    )
 }
 
 fn check_map_absent(
@@ -373,17 +327,12 @@ fn check_map_absent(
     label: &str,
     failures: &mut Vec<VerifyFailure>,
 ) -> bool {
-    if let Some(found) = actual {
-        push_scenario_fail(
-            failures,
-            format!(
-                "{label} expected {store}[{key:?}] to be absent, found {:?}",
-                String::from_utf8_lossy(found)
-            ),
-        );
-        return false;
-    }
-    true
+    check_cond(actual.is_none(), failures, || {
+        format!(
+            "{label} expected {store}[{key:?}] to be absent, found {:?}",
+            actual.map(|f| String::from_utf8_lossy(f))
+        )
+    })
 }
 
 fn push_scenario_fail(failures: &mut Vec<VerifyFailure>, message: String) {

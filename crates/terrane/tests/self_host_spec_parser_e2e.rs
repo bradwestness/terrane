@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use terrane::ir::{Effect, Type};
 use terrane::smt::{Z3Config, prove_smt_bundle};
 use terrane::spec::{
-    PLATE_FILENAME, VerifyConfig, parse_plate_manifest, parse_spec, verify_module_against_spec,
+    PLATE_FILENAME, VerifyConfig, apply_policy_ceiling, parse_plate_manifest, parse_spec,
+    verify_module_against_spec,
 };
 use terrane::wasm::{
     SelfHostSpecOutput, check_module_self_hosted, emit_wasm, generate_vcs_for_module,
@@ -170,7 +171,16 @@ fn self_hosted_spec_parser_proves_and_matches_stage0_on_every_trn_md() {
         proof.proved
     );
 
-    let spec = parse_spec(&spec_src).expect("parse spec");
+    let plate_spec = parse_spec(
+        &fs::read_to_string(root.join("plates/compiler/_plate.trn.v.md")).expect("read plate"),
+    )
+    .expect("parse plate");
+    let (spec, viols) = apply_policy_ceiling(
+        &plate_spec,
+        "plates/compiler/_plate.trn.v.md",
+        &parse_spec(&spec_src).expect("parse spec"),
+    );
+    assert!(viols.is_empty(), "policy violations: {viols:?}");
     let verify = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
     assert!(verify.passed, "spec verify failed: {:?}", verify.failures);
 
