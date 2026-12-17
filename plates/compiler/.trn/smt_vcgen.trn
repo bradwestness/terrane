@@ -3218,14 +3218,8 @@
       (if (gt saved_fld_n MAX_FLDS) (then (set saved_fld_n MAX_FLDS)))
       (let base_fld (alloc (add saved_fld_n 1)))
       (let base_env (alloc (add saved_env_n 1)))
+      (do (call save_env st base_env saved_env_n))
       (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i saved_env_n)))
-        (decreases (sub saved_env_n i))
-        (lt i saved_env_n)
-        (store base_env i (load st (add 2354 (mul i 3))))
-        (set i (add i 1)))
-      (set i 0)
       (while
         (inv (and (ge i 0) (le i saved_fld_n)))
         (decreases (sub saved_fld_n i))
@@ -3238,13 +3232,7 @@
       (let then_ret (call walk_block src ast node_count fn_tbl fn_count st pool out then_first))
       (let then_env (alloc (add saved_env_n 1)))
       (let then_fld (alloc (add saved_fld_n 1)))
-      (set i 0)
-      (while
-        (inv (and (ge i 0) (le i saved_env_n)))
-        (decreases (sub saved_env_n i))
-        (lt i saved_env_n)
-        (store then_env i (load st (add 2354 (mul i 3))))
-        (set i (add i 1)))
+      (do (call save_env st then_env saved_env_n))
       (set i 0)
       (while
         (inv (and (ge i 0) (le i saved_fld_n)))
@@ -3283,13 +3271,7 @@
         (then
           (store st 9 saved_blen_n)
           (store st 12 saved_fld_n)))
-      (set i 0)
-      (while
-        (inv (and (ge i 0) (le i saved_env_n)))
-        (decreases (sub saved_env_n i))
-        (lt i saved_env_n)
-        (store st (add 2354 (mul i 3)) (load base_env i))
-        (set i (add i 1)))
+      (do (call restore_env st base_env saved_env_n))
       (set i 0)
       (while
         (inv (and (ge i 0) (le i saved_fld_n)))
@@ -3327,13 +3309,7 @@
           (store st 9 then_blen_n)
           (store st 10 saved_asm_n)
           (store st 12 then_fld_n)
-          (set i 0)
-          (while
-            (inv (and (ge i 0) (le i saved_env_n)))
-            (decreases (sub saved_env_n i))
-            (lt i saved_env_n)
-            (store st (add 2354 (mul i 3)) (load then_env i))
-            (set i (add i 1)))
+          (do (call restore_env st then_env saved_env_n))
           (set i 0)
           (while
             (inv (and (ge i 0) (le i saved_fld_n)))
@@ -3354,13 +3330,7 @@
       ; Both branches fall through: snapshot else env & extra assumptions, merge with guards + phi ite
       (let else_env (alloc (add saved_env_n 1)))
       (let else_fld (alloc (add saved_fld_n 1)))
-      (set i 0)
-      (while
-        (inv (and (ge i 0) (le i saved_env_n)))
-        (decreases (sub saved_env_n i))
-        (lt i saved_env_n)
-        (store else_env i (load st (add 2354 (mul i 3))))
-        (set i (add i 1)))
+      (do (call save_env st else_env saved_env_n))
       (set i 0)
       (while
         (inv (and (ge i 0) (le i saved_fld_n)))
@@ -3591,24 +3561,21 @@
       (if (gt saved_asm_n 1024) (then (set saved_asm_n 1024)))
 
       (let base_env (alloc (add saved_env_n 1)))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i saved_env_n)))
-        (decreases (sub saved_env_n i))
-        (lt i saved_env_n)
-        (store base_env i (load st (add 2354 (mul i 3))))
-        (set i (add i 1)))
+      (do (call save_env st base_env saved_env_n))
 
       (let matched_tags (alloc 32))
       (let_mut matched_n 0)
       (let live_conds (alloc 32))
+      (let live_asms (alloc 32))
       (let live_envs (alloc (add (mul 32 (add saved_env_n 1)) 1)))
       (let_mut live_n 0)
+      (let_mut live_asm_n 0)
+      (let_mut emit_or 0)
 
       (let_mut arm (load ast (add 7 (mul scrut_id 4))))
       (let_mut ag 0)
       (while
-        (inv (and (ge ag 0) (le ag node_count) (ge matched_n 0) (le matched_n 32) (ge live_n 0) (le live_n 32)))
+        (inv (and (ge ag 0) (le ag node_count) (ge matched_n 0) (le matched_n 32) (ge live_n 0) (le live_n 32) (ge live_asm_n 0) (le live_asm_n 32)))
         (decreases (sub node_count ag))
         (and (ge arm 0) (lt arm node_count) (lt ag node_count))
         (let afc (load ast (add 6 (mul arm 4))))
@@ -3622,13 +3589,7 @@
                 ; Restore base env & assumptions for this arm
                 (store st 8 saved_env_n)
                 (store st 10 saved_asm_n)
-                (set i 0)
-                (while
-                  (inv (and (ge i 0) (le i saved_env_n)))
-                  (decreases (sub saved_env_n i))
-                  (lt i saved_env_n)
-                  (store st (add 2354 (mul i 3)) (load base_env i))
-                  (set i (add i 1)))
+                (do (call restore_env st base_env saved_env_n))
 
                 (let pm (load ast (add 4 (mul pat_id 4))))
                 (let_mut arm_cond (call pool_intern_str st pool "true"))
@@ -3718,34 +3679,94 @@
                           (set bg (add bg 1)))))))
 
                 (let _ac (call asm_push st arm_cond))
+                (let arm_asm_base (load st 10))
                 (let arm_ret (call walk_block src ast node_count fn_tbl fn_count st pool out body_first))
                 (if (and (eq arm_ret 0) (lt live_n 32))
                   (then
                     (store live_conds live_n arm_cond)
+                    (set live_asm_n (call collect_arm_asms st pool arm_asm_base arm_cond live_asms live_asm_n))
                     (let stride (add saved_env_n 1))
-                    (set i 0)
+                    (let_mut i 0)
                     (while
                       (inv (and (ge i 0) (le i saved_env_n)))
                       (decreases (sub saved_env_n i))
                       (lt i saved_env_n)
                       (store live_envs (add (mul live_n stride) i) (load st (add 2354 (mul i 3))))
                       (set i (add i 1)))
-                    (set live_n (add live_n 1))))))))
+                    (set live_n (add live_n 1)))
+                  (else
+                    (if (eq arm_ret 0) (then (set emit_or -1)) (else (if (ge emit_or 0) (then (set emit_or 1)))))))))))
         (set arm anext)
         (set ag (add ag 1)))
 
-      (ret (call merge_live_arms st pool saved_env_n saved_asm_n live_conds live_envs live_n))))
+      (ret (call merge_live_arms st pool saved_env_n saved_asm_n live_conds live_envs live_n live_asms live_asm_n emit_or))))
+
+  ; Copies `n` active env value handles between `st` and `env_buf`.
+  (fn save_env
+    (params (ref st buf) (mut env_buf buf) (val n i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge n 0) (le n 256) (le n (len env_buf))))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (store env_buf i (load st (add 2354 (mul i 3))))
+        (set i (add i 1)))
+      (ret 0)))
+
+  (fn restore_env
+    (params (mut st buf) (ref env_buf buf) (val n i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge n 0) (le n 256) (le n (len env_buf))))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (store st (add 2354 (mul i 3)) (load env_buf i))
+        (set i (add i 1)))
+      (ret 0)))
+
+  ; Wraps extra assumptions `st[3632 + base .. end]` as `(=> guard ...)` and appends to `dst[n]`.
+  (fn collect_arm_asms
+    (params (mut st buf) (mut pool bytes) (val base i64) (val guard i64) (mut dst buf) (val n i64))
+    (eff)
+    (req (and (ge (len st) ST_WORDS) (ge n 0) (le n (len dst))))
+    (ens (and (ge result n) (le result (len dst))))
+    (ret i64)
+    (body
+      (let b (select (lt base 0) 0 (select (gt base 1024) 1024 base)))
+      (let raw_e (load st 10))
+      (let e (select (lt raw_e 0) 0 (select (gt raw_e 1024) 1024 raw_e)))
+      (if (or (le e b) (ge n (len dst))) (then (ret n)))
+      (let_mut h 0)
+      (if (eq (sub e b) 1)
+        (then (set h (call pool_sexpr2 st pool "=>" guard (load st (add 3632 b)))))
+        (else
+          (let start (load st 0))
+          (do (call pool_append_str st pool "(=> "))
+          (do (call pool_append_handle st pool guard))
+          (do (call pool_append_str st pool " (and"))
+          (let_mut k b)
+          (while (inv (and (ge k b) (le k e) (le e 1024) (ge b 0))) (decreases (sub e k)) (lt k e)
+            (do (call pool_append_str st pool " "))
+            (do (call pool_append_handle st pool (load st (add 3632 k))))
+            (set k (add k 1)))
+          (let end (call pool_append_str st pool "))"))
+          (set h (bor (shl start 32) (band (select (ge end start) (sub end start) 0) MASK_U32)))))
+      (store dst n h)
+      (ret (add n 1))))
 
   ; Merges `live_n` non-exiting multi-way arms (shared by `walk_match` and `walk_switch`).
   (fn merge_live_arms
-    (params (mut st buf) (mut pool bytes) (val saved_env_n i64) (val saved_asm_n i64) (ref live_conds buf) (ref live_envs buf) (val live_n i64))
+    (params (mut st buf) (mut pool bytes) (val saved_env_n i64) (val saved_asm_n i64) (ref live_conds buf) (ref live_envs buf) (val live_n i64) (ref live_asms buf) (val live_asm_n i64) (val emit_or i64))
     (eff)
     (req (and
       (ge (len st) ST_WORDS)
       (ge saved_env_n 0) (le saved_env_n 256)
       (ge saved_asm_n 0) (le saved_asm_n 1024)
       (ge live_n 0) (le live_n (len live_conds))
-      (le (mul live_n (add saved_env_n 1)) (len live_envs))))
+      (le (mul live_n (add saved_env_n 1)) (len live_envs))
+      (ge live_asm_n 0) (le live_asm_n (len live_asms))))
     (ret i64)
     (body
       (if (eq live_n 0) (then (ret 1)))
@@ -3753,16 +3774,24 @@
       (store st 10 saved_asm_n)
       (let stride (add saved_env_n 1))
       (let_mut i 0)
+      (while (inv (and (ge i 0) (le i live_asm_n))) (decreases (sub live_asm_n i)) (lt i live_asm_n)
+        (do (call asm_push st (load live_asms i)))
+        (set i (add i 1)))
+      (if (and (ge live_n 2) (eq emit_or 1))
+        (then
+          (let os (load st 0))
+          (do (call pool_append_str st pool "(or"))
+          (set i 0)
+          (while (inv (and (ge i 0) (le i live_n))) (decreases (sub live_n i)) (lt i live_n)
+            (do (call pool_append_str st pool " "))
+            (do (call pool_append_handle st pool (load live_conds i)))
+            (set i (add i 1)))
+          (let oe (call pool_append_str st pool ")"))
+          (do (call asm_push st (bor (shl os 32) (band (select (ge oe os) (sub oe os) 0) MASK_U32))))))
       (if (eq live_n 1)
         (then
-          (let _p0 (call asm_push st (load live_conds 0)))
-          (set i 0)
-          (while
-            (inv (and (ge i 0) (le i saved_env_n)))
-            (decreases (sub saved_env_n i))
-            (lt i saved_env_n)
-            (store st (add 2354 (mul i 3)) (load live_envs i))
-            (set i (add i 1)))
+          (do (call asm_push st (load live_conds 0)))
+          (do (call restore_env st live_envs saved_env_n))
           (ret 0)))
 
       (set i 0)
@@ -3988,25 +4017,22 @@
       (let stride (add saved_env_n 1))
 
       (let base_env (alloc stride))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i saved_env_n)))
-        (decreases (sub saved_env_n i))
-        (lt i saved_env_n)
-        (store base_env i (load st (add 2354 (mul i 3))))
-        (set i (add i 1)))
+      (do (call save_env st base_env saved_env_n))
 
       (let matched_keys (alloc arm_cap))
       (let_mut matched_n 0)
       (let live_conds (alloc arm_cap))
+      (let live_asms (alloc arm_cap))
       (let live_envs (alloc (add (mul arm_cap stride) 1)))
       (let_mut live_n 0)
+      (let_mut live_asm_n 0)
+      (let_mut emit_or 0)
       (let_mut has_default 0)
 
       (let_mut arm (load ast (add 7 (mul scrut_id 4))))
       (let_mut ag 0)
       (while
-        (inv (and (ge ag 0) (le ag node_count) (ge matched_n 0) (le matched_n arm_cap) (ge live_n 0) (le live_n arm_cap)))
+        (inv (and (ge ag 0) (le ag node_count) (ge matched_n 0) (le matched_n arm_cap) (ge live_n 0) (le live_n arm_cap) (ge live_asm_n 0) (le live_asm_n arm_cap)))
         (decreases (sub node_count ag))
         (and (ge arm 0) (lt arm node_count) (lt ag node_count))
         (let afc (load ast (add 6 (mul arm 4))))
@@ -4024,13 +4050,7 @@
             ; Restore base env & assumptions for this arm
             (store st 8 saved_env_n)
             (store st 10 saved_asm_n)
-            (set i 0)
-            (while
-              (inv (and (ge i 0) (le i saved_env_n)))
-              (decreases (sub saved_env_n i))
-              (lt i saved_env_n)
-              (store st (add 2354 (mul i 3)) (load base_env i))
-              (set i (add i 1)))
+            (do (call restore_env st base_env saved_env_n))
 
             (if (and (eq alen 4) (eq ah 1584928315693) (ge arg1 0) (lt arg1 node_count))
               (then
@@ -4051,36 +4071,42 @@
             (if (eq is_valid 1)
               (then
                 (let _ac (call asm_push st arm_cond))
+                (let arm_asm_base (load st 10))
                 (let arm_ret (call walk_block src ast node_count fn_tbl fn_count st pool out body_first))
                 (if (and (eq arm_ret 0) (lt live_n arm_cap))
                   (then
                     (store live_conds live_n arm_cond)
-                    (set i 0)
+                    (set live_asm_n (call collect_arm_asms st pool arm_asm_base arm_cond live_asms live_asm_n))
+                    (let_mut i 0)
                     (while
                       (inv (and (ge i 0) (le i saved_env_n)))
                       (decreases (sub saved_env_n i))
                       (lt i saved_env_n)
                       (store live_envs (add (mul live_n stride) i) (load st (add 2354 (mul i 3))))
                       (set i (add i 1)))
-                    (set live_n (add live_n 1))))))))
+                    (set live_n (add live_n 1)))
+                  (else
+                    (if (eq arm_ret 0) (then (set emit_or -1)) (else (if (ge emit_or 0) (then (set emit_or 1)))))))))))
         (set arm anext)
         (set ag (add ag 1)))
 
       ; When no `(default ...)` arm is present, record the implicit fallthrough arm with base env.
-      (if (and (eq has_default 0) (lt live_n arm_cap))
+      (if (eq has_default 0)
         (then
-          (let def_cond (call build_not_eq_conj st pool scrut_h matched_keys matched_n))
-          (store live_conds live_n def_cond)
-          (set i 0)
-          (while
-            (inv (and (ge i 0) (le i saved_env_n)))
-            (decreases (sub saved_env_n i))
-            (lt i saved_env_n)
-            (store live_envs (add (mul live_n stride) i) (load base_env i))
-            (set i (add i 1)))
-          (set live_n (add live_n 1))))
+          (if (lt live_n arm_cap)
+            (then
+              (store live_conds live_n (call build_not_eq_conj st pool scrut_h matched_keys matched_n))
+              (let_mut i 0)
+              (while
+                (inv (and (ge i 0) (le i saved_env_n)))
+                (decreases (sub saved_env_n i))
+                (lt i saved_env_n)
+                (store live_envs (add (mul live_n stride) i) (load base_env i))
+                (set i (add i 1)))
+              (set live_n (add live_n 1)))
+            (else (set emit_or -1)))))
 
-      (ret (call merge_live_arms st pool saved_env_n saved_asm_n live_conds live_envs live_n))))
+      (ret (call merge_live_arms st pool saved_env_n saved_asm_n live_conds live_envs live_n live_asms live_asm_n emit_or))))
 
   ; Verifies a loop (`while` or `loop`) with entry, havoc, preservation, and exit assumptions.
   (fn walk_loop

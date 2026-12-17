@@ -107,14 +107,14 @@
       (do (call sb::str_buf_push_u32_bytes env_sb vnm))
       (do (call sb::str_buf_push_u32_bytes wit_sb vnm))
       (let vs (call sb::str_buf_new 32))
-      (if (eq kind 1)
-        (then
+      (switch kind
+        (case 1
           (let v (call read_i64_at batch bpos))
           (if (ne (load bpos 1) 0) (then (ret false)))
           (do (call sb::str_buf_push_u8 env_sb TAG_INT))
           (do (call sb::str_buf_push_i64_le env_sb v))
           (do (call sb::str_buf_push_i64 vs v)))
-        (elif (eq kind 2)
+        (case 2
           (do (call read_u32_span batch bpos))
           (if (ne (load bpos 1) 0) (then (ret false)))
           (let bl (load bpos 3))
@@ -123,7 +123,7 @@
           (do (call sb::str_buf_push_bytes vs "bytes(len="))
           (do (call sb::str_buf_push_i64 vs bl))
           (do (call sb::str_buf_push_u8 vs 41)))
-        (elif (eq kind 3)
+        (case 3
           (let bl (call read_u32_at batch bpos))
           (if (or (ne (load bpos 1) 0) (lt bl 0) (gt bl 131072)) (then (ret false)))
           (let bp (load bpos 0))
@@ -137,7 +137,7 @@
           (do (call sb::str_buf_push_bytes vs "buf(len="))
           (do (call sb::str_buf_push_i64 vs bl))
           (do (call sb::str_buf_push_u8 vs 41)))
-        (else (ret false)))
+        (default (ret false)))
       (do (call sb::str_buf_push_u32_bytes wit_sb (call sb::str_buf_finish vs)))
       (ret true)))
 

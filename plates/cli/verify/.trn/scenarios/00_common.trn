@@ -309,29 +309,29 @@
         (then (ret "<invalid>")))
       (let tag (load_u8 src s))
       (let out (call sb::str_buf_new 48))
-      (if (eq tag 1)
-        (then
+      (switch tag
+        (case 1
           (if (ge n 9)
             (then (do (call sb::str_buf_push_i64 out (call cur::read_i64_le src (add s 1)))))))
-        (elif (eq tag 2)
+        (case 2
           (if (and (ge n 2) (ne (load_u8 src (add s 1)) 0))
             (then (do (call sb::str_buf_push_bytes out "true")))
             (else (do (call sb::str_buf_push_bytes out "false")))))
-        (elif (eq tag 3)
+        (case 3
           (do (call sb::str_buf_push_bytes out "unit")))
-        (elif (eq tag 4)
+        (case 4
           (if (ge n 5)
             (then
               (do (call sb::str_buf_push_bytes out "bytes(len="))
               (do (call sb::str_buf_push_i64 out (call cur::read_u32_le src (add s 1))))
               (do (call sb::str_buf_push_u8 out 41)))))
-        (elif (eq tag 5)
+        (case 5
           (if (ge n 5)
             (then
               (do (call sb::str_buf_push_bytes out "buf(len="))
               (do (call sb::str_buf_push_i64 out (call cur::read_u32_le src (add s 1))))
               (do (call sb::str_buf_push_u8 out 41)))))
-        (elif (eq tag 6)
+        (case 6
           (if (ge n 5)
             (then
               (let nl (call cur::read_u32_le src (add s 1)))
@@ -339,7 +339,7 @@
                 (then (do (call sb::str_buf_push_slice out src (add s 5) nl)))
                 (else (do (call sb::str_buf_push_bytes out "struct"))))
               (do (call sb::str_buf_push_bytes out " { ... }")))))
-        (elif (eq tag 7)
+        (case 7
           (if (ge n 5)
             (then
               (let vl (call cur::read_u32_le src (add s 1)))
@@ -348,7 +348,7 @@
                   (do (call sb::str_buf_push_slice out src (add s 5) vl))
                   (if (gt (call cur::read_u32_le src (add (add s 5) vl)) 0)
                     (then (do (call sb::str_buf_push_bytes out "(...)")))))))))
-        (else
+        (default
           (do (call sb::str_buf_push_bytes out "<val>"))))
       (ret (call sb::str_buf_finish out))))
 )

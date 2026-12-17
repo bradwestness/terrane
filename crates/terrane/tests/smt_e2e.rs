@@ -1182,3 +1182,97 @@ fn switch_rejects_bogus_postcondition_and_loop_havoc() {
         "both bogus switch assertions must fail: {bad_rep:#?}"
     );
 }
+
+#[test]
+fn switch_and_match_preserve_mut_struct_postconditions_and_exit_disjunctions() {
+    let ok_src = "
+(module switch_match_struct_ok
+  (struct Buf (field data bytes) (field count i64))
+  (enum Kind (variant One) (variant Two) (variant Three))
+  (fn mk
+    (params)
+    (eff alloc)
+    (ens (and (ge (get result count) 0) (le (get result count) (len (get result data)))))
+    (ret Buf)
+    (body (ret (new Buf (alloc_bytes 8) 0))))
+  (fn touch
+    (params (mut b Buf))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ret i64)
+    (body (ret (get b count))))
+  (fn finish
+    (params (ref b Buf))
+    (eff)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (ge result 0))
+    (ret i64)
+    (body (ret (get b count))))
+  (fn sw_with_default
+    (params (val tag i64))
+    (eff alloc)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let b (call mk))
+      (switch tag
+        (case 1 (do (call touch b)))
+        (case 2 (do (call touch b)) (do (call touch b)))
+        (default (do (call touch b))))
+      (ret (call finish b))))
+  (fn sw_no_default
+    (params (val tag i64))
+    (eff alloc)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let b (call mk))
+      (switch tag
+        (case 1 (do (call touch b)))
+        (case 2 (do (call touch b))))
+      (ret (call finish b))))
+  (fn sw_early_default
+    (params (val tag i64))
+    (eff alloc)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let b (call mk))
+      (switch tag
+        (case 1 (do (call touch b)))
+        (case 2 (do (call touch b)))
+        (case 3 (do (call touch b)))
+        (default (ret 0)))
+      (assert (or (eq tag 1) (eq tag 2) (eq tag 3)))
+      (ret (call finish b))))
+  (fn sw_single_live
+    (params (val tag i64))
+    (eff alloc)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let b (call mk))
+      (switch tag
+        (case 1 (do (call touch b)))
+        (default (ret 0)))
+      (ret (call finish b))))
+  (fn match_early_exit
+    (params (val k Kind))
+    (eff alloc)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let b (call mk))
+      (match k
+        (case One (do (call touch b)))
+        (case Two (do (call touch b)))
+        (case _ (ret 0)))
+      (ret (call finish b)))))";
+    let ok_mod = parse_module(ok_src).expect("parse switch_match_struct_ok");
+    let ok_rep = prove_module(&ok_mod, &Z3Config::default()).expect("prove switch_match_struct_ok");
+    assert!(
+        ok_rep.all_proved,
+        "mut struct postconditions must survive switch/match joins: {ok_rep:#?}"
+    );
+}
