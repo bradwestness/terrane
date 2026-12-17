@@ -14,7 +14,7 @@ Composes monotonic `_plate.trn.v.md` capability and budget ceilings, verifies mo
 - `ERR_INVALID_EDGE = 2`
 
 ## Limits
-- Wasm size: <= 44 KB
+- Wasm size: <= 52 KB
 - Memory: <= 256 KB
 
 ## Behavior
@@ -111,7 +111,7 @@ Scans a parsed `.trn` module AST (`sexpr_lexer` -> `sexpr_parser`) and returns n
 
 ### `rewrite_dep_module(src: bytes, ast: buf, ns: bytes) -> bytes`
 
-Rewrites a parsed dependency `.trn` module for cross-plate linking under namespace `ns`: mangles local `struct`/`enum` names (`Dep_<ns>__<Name>`) and field/param/return/constructor references, qualifies intra-module `(call ...)` targets with `<ns>::`, and inlines module `(const ...)` literals while respecting lexical shadowing (`params`, `result` in `ens`, `let`/`let_mut`/`join`, `match` bindings, and `forall` binders). Returns empty `bytes` if `ast` is malformed or output exceeds bounds.
+Rewrites a parsed dependency `.trn` module for cross-plate linking under namespace `ns`: mangles local `struct`/`enum` names (`Dep_<ns>__<Name>`), qualified `dep::Type` / `dep::CONST` references, qualifies intra-module `(call ...)` targets with `<ns>::`, and inlines module `(const ...)` literals while respecting lexical shadowing (`params`, `result` in `ens`, `let`/`let_mut`/`join`, `match` bindings, and `forall` binders). Returns empty `bytes` if `ast` is malformed or output exceeds bounds.
 
 - Returns `len(result) >= 0`
 
@@ -119,6 +119,17 @@ Rewrites a parsed dependency `.trn` module for cross-plate linking under namespa
 | --- | --- | --- | --- |
 | "" | [] | "a/b" | "" |
 | "(module m)" | [1, 0, 0, 0] | "a/b" | "" |
+
+### `expand_module_uses(src: bytes, ast: buf) -> bytes`
+
+Expands top-level `(use <target_ns> as <alias>)` module aliases inside a parsed `(module ...)` AST, stripping the `(use ...)` forms and rewriting every non-string `<alias>::<member>` atom into `<target_ns>::<member>`. Returns `src` verbatim when no `(use ...)` forms are present, or empty `bytes` if `ast` or any `(use ...)` declaration is malformed, duplicate, or overflows output bounds.
+
+- Returns `len(result) >= 0`
+
+| src | ast | returns |
+| --- | --- | --- |
+| "" | [] | "" |
+| "(module m)" | [1, 0, 0, 0] | "" |
 
 ### `validate_const_name(name: bytes) -> int`
 

@@ -702,16 +702,46 @@
       (let _cc (call std/alloc/str_buf::str_buf_push_u32_le out_sb (band im MASK_LC)))
       (ret "")))
 
-  (fn parse_module_meta
-    (params (ref src bytes))
+  (fn has_use_item
+    (params (ref src bytes) (ref ast buf) (val nc i64) (val first_item i64))
+    (eff)
+    (req (and (ge nc 0) (le nc 524288) (ge (len ast) (add 4 (mul nc 4)))))
+    (ret bool)
+    (body
+      (let n (len src))
+      (let_mut it first_item)
+      (let_mut ig 0)
+      (while
+        (inv (and (ge ig 0) (le ig nc)))
+        (decreases (sub nc ig))
+        (and (ge it 0) (lt it nc) (lt ig nc))
+        (let ib (add 4 (mul it 4)))
+        (let im (load ast ib))
+        (if (eq (shr_u im 56) 1)
+          (then
+            (let ifc (load ast (add ib 2)))
+            (if (and (ge ifc 0) (lt ifc nc))
+              (then
+                (let ifb (add 4 (mul ifc 4)))
+                (if (eq (shr_u (load ast ifb) 56) 3)
+                  (then
+                    (let ifs (load ast (add ifb 1)))
+                    (let ifo (shr_u ifs 32))
+                    (let ifl (band ifs MASK_U32))
+                    (if (and (ge ifo 0) (ge ifl 0) (le ifo n) (le ifl (sub n ifo)) (call slice_eq_lit src ifo ifl "use"))
+                      (then (ret true)))))))))
+        (set it (load ast (add ib 3)))
+        (set ig (add ig 1)))
+      (ret false)))
+
+  (fn parse_module_meta_decoded
+    (params (ref src bytes) (ref ast buf))
     (eff alloc)
     (req (le (len src) 4194303))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
       (let n (len src))
-      (let toks (call compiler/sexpr_lexer::tokenize src))
-      (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (if (lt (len ast) 4) (then (ret (call err_syntax 0 "sexpr_parser returned truncated header"))))
       (let status (load ast 0))
       (if (eq status 1) (then (ret (call err_bracket 2 (load ast 1)))))
@@ -813,6 +843,38 @@
       (let out (call std/alloc/str_buf::str_buf_finish out_sb))
       (if (eq (len out) 0) (then (ret (call err_syntax 0 "empty module metadata"))))
       (ret out)))
+
+  (fn parse_module_meta
+    (params (ref src bytes))
+    (eff alloc)
+    (req (le (len src) 4194303))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (if (and (ge (len ast) 4) (eq (load ast 0) 0))
+        (then
+          (let nc (load ast 1))
+          (let top (load ast 2))
+          (if (and (ge nc 1) (le nc 524288) (ge (len ast) (add 4 (mul nc 4))) (ge top 0) (lt top nc))
+            (then
+              (let h0 (load ast (add 6 (mul top 4))))
+              (if (and (ge h0 0) (lt h0 nc))
+                (then
+                  (let nm_id (load ast (add 7 (mul h0 4))))
+                  (if (and (ge nm_id 0) (lt nm_id nc))
+                    (then
+                      (let first_it (load ast (add 7 (mul nm_id 4))))
+                      (if (call has_use_item src ast nc first_it)
+                        (then
+                          (let exp (call compiler/plate_linker::expand_module_uses src ast))
+                          (if (or (eq (len exp) 0) (gt (len exp) 4194303))
+                            (then (ret (call err_syntax 0 "invalid (use <module> as <alias>) declaration"))))
+                          (let etoks (call compiler/sexpr_lexer::tokenize exp))
+                          (let east (call compiler/sexpr_parser::parse_tokens etoks))
+                          (ret (call parse_module_meta_decoded exp east))))))))))))
+      (ret (call parse_module_meta_decoded src ast))))
 
   (fn parse_function_meta
     (params (ref src bytes))

@@ -1,0 +1,82 @@
+; Pure zero-allocation ASCII byte classification and conversion helpers.
+(module std/core/ascii
+  (fn is_ws
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (eq b 32) (eq b 9) (eq b 10) (eq b 13)))))
+
+  (fn is_digit
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (ge b 48) (le b 57)))))
+
+  (fn is_upper
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (ge b 65) (le b 90)))))
+
+  (fn is_lower
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (ge b 97) (le b 122)))))
+
+  (fn is_alpha
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge b 65) (le b 90)) (and (ge b 97) (le b 122))))))
+
+  (fn is_alnum
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge b 48) (le b 57)) (and (ge b 65) (le b 90)) (and (ge b 97) (le b 122))))))
+
+  (fn is_hex
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge b 48) (le b 57)) (and (ge b 65) (le b 70)) (and (ge b 97) (le b 102))))))
+
+  (fn hex_val
+    (params (val b i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge b 48) (le b 57)) (then (ret (sub b 48))))
+      (if (and (ge b 65) (le b 70)) (then (ret (sub b 55))))
+      (if (and (ge b 97) (le b 102)) (then (ret (sub b 87))))
+      (ret -1)))
+
+  (fn to_lower
+    (params (val b i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge b 65) (le b 90)) (then (ret (add b 32))))
+      (ret b)))
+
+  (fn is_ident_start
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge b 65) (le b 90)) (and (ge b 97) (le b 122)) (eq b 95)))))
+
+  (fn is_ident_cont
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge b 48) (le b 57)) (and (ge b 65) (le b 90)) (and (ge b 97) (le b 122)) (eq b 95))))))

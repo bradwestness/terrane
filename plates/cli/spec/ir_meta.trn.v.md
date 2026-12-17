@@ -15,7 +15,7 @@ Self-hosted Terrane IR module and standalone function metadata decoder composing
 
 ### `parse_module_meta(src: bytes) -> bytes`
 
-Lexes, parses, validates string escapes/identifiers/clauses, collects direct callees, and formats
+Lexes, parses, expands any top-level `(use <module> as <alias>)` aliases, validates string escapes/identifiers/clauses, collects direct callees, and formats
 canonical `(fn ...)` S-expressions for a Terrane `(module ...)` source into a flat binary TLV
 (`[0x00][module_tlv]`, `[0x01][u32 line][u32 col][u32 mlen][msg]`, `[0x02][u32 line][u32 col]`
 unexpected `)`, or `[0x03][u32 line][u32 col]` unclosed `(`).
