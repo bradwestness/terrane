@@ -81,7 +81,7 @@ fn call_ir_meta(fn_name: &str, source: &str) -> Result<Vec<u8>, ParseModuleError
     Ok(call_cli_bytes(
         fn_name,
         &[WasmArg::Bytes(source.as_bytes())],
-        400_000_000,
+        1_000_000_000,
     )?)
 }
 

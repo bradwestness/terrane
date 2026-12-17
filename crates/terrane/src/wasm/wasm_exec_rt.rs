@@ -16,7 +16,7 @@ use wasmtime::{Caller, Linker, Val};
 const WASM_EXEC_PROTO_VERSION: u8 = 1;
 const MAX_NESTING_DEPTH: u8 = 4;
 const MAX_ARGS: usize = 16;
-const DEFAULT_CHILD_FUEL: u64 = 1_000_000_000;
+pub(crate) const DEFAULT_CHILD_FUEL: u64 = 1_000_000_000;
 const CAP_META_MASK: u16 = 512 | 1024;
 const ALL_CAP_BITS: u16 = 2047;
 
@@ -37,16 +37,18 @@ pub(crate) struct WasmExecHostState {
     pub(crate) max_child_fuel: u64,
     pub(crate) parent_allowed_mask: Option<u16>,
     pub(crate) offline: bool,
+    pub(crate) typed_module: Option<std::sync::Arc<crate::ir::Module>>,
     pub(crate) calls: u64,
 }
 
 impl WasmExecHostState {
-    pub(crate) const fn new(cfg: &RunConfig) -> Self {
+    pub(crate) fn new(cfg: &RunConfig) -> Self {
         Self {
             nesting_depth: cfg.wasm_exec_depth,
             max_child_fuel: cfg.wasm_exec_max_fuel,
             parent_allowed_mask: cfg.allowed_effects_mask,
             offline: cfg.wasm_exec_offline,
+            typed_module: cfg.wasm_exec_typed_module.clone(),
             calls: 0,
         }
     }
@@ -67,7 +69,7 @@ struct ExecRequest {
     args: Vec<DecodedArg>,
 }
 
-fn encode_exec_error(msg: &str) -> Vec<u8> {
+pub(crate) fn encode_exec_error(msg: &str) -> Vec<u8> {
     let mut w = TlvWriter::with_capacity(5 + msg.len());
     w.push_u8(1);
     w.push_u32_str(msg);
@@ -129,7 +131,7 @@ fn decode_exec_request(req_bytes: &[u8]) -> Result<ExecRequest, String> {
     })
 }
 
-fn attenuate_child_mask(parent_mask: Option<u16>, requested_mask: i64) -> u16 {
+pub(crate) fn attenuate_child_mask(parent_mask: Option<u16>, requested_mask: i64) -> u16 {
     let parent_bits = parent_mask.unwrap_or(ALL_CAP_BITS);
     if requested_mask < 0 {
         // Default child mask inherits parent non-meta capabilities (attenuates `smt` & `wasm`).
@@ -287,7 +289,7 @@ fn handle_wasm_exec(
     let wasm_bytes = read_guest_bytes(caller, wasm_handle, "wasm.exec")?;
     let req_bytes = read_guest_bytes(caller, req_handle, "wasm.exec")?;
 
-    let (depth, max_fuel, parent_mask, offline) = {
+    let (depth, max_fuel, parent_mask, offline, typed_module) = {
         let state = &mut caller.data_mut().wasm_exec_state;
         state.calls += 1;
         (
@@ -295,6 +297,7 @@ fn handle_wasm_exec(
             state.max_child_fuel,
             state.parent_allowed_mask,
             state.offline,
+            state.typed_module.clone(),
         )
     };
 
@@ -304,6 +307,18 @@ fn handle_wasm_exec(
     }
     if depth >= MAX_NESTING_DEPTH {
         let resp = encode_exec_error("wasm.exec nesting depth limit exceeded");
+        return alloc_guest_bytes(caller, &resp, "wasm.exec");
+    }
+
+    if req_bytes.first().copied() == Some(crate::wasm::wasm_exec_typed::WASM_EXEC_PROTO_TYPED) {
+        let resp = crate::wasm::wasm_exec_typed::handle_typed_exec(
+            &wasm_bytes,
+            &req_bytes,
+            typed_module.as_ref(),
+            depth,
+            max_fuel,
+            parent_mask,
+        );
         return alloc_guest_bytes(caller, &resp, "wasm.exec");
     }
 

@@ -7,13 +7,13 @@
 use crate::ir::{Module, format_module};
 use crate::smt::{ObligationStatus, ProofReport, ProofTelemetry, Z3Config};
 use crate::spec::ast::Spec;
-use crate::spec::budget_stress::run_extremal_budget_stress;
 use crate::spec::http_wire::validate_routes;
 use crate::spec::linker::resolve_and_link_with_z3;
 use crate::spec::plate::dir_trn_files;
 use crate::spec::policy::{
     budget_complexity_limits, effects_to_mask, mask_to_effects, pack_cap_flags,
 };
+use crate::spec::scenario_bridge::run_extremal_budget_stress;
 use crate::spec::scenarios::run_all_scenarios;
 use crate::spec::verify_contracts::{
     encode_exports_tlv, encode_invariants_tlv, hydrate_expanded_requires,
@@ -243,7 +243,7 @@ pub fn verify_module_against_spec(
         obligations_proved,
         obligations_total,
         scenarios_passed: metrics.passed,
-        extremal_probes_passed: stress.probes_passed,
+        extremal_probes_passed: stress.passed,
         wasm_bytes: Some(wasm.len()),
         peak_fuel: metrics.peak_fuel.max(stress.peak_fuel),
         peak_arena_bytes: metrics.peak_arena_bytes.max(stress.peak_arena_bytes),

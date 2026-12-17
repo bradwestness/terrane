@@ -254,6 +254,9 @@ pub struct RunConfig {
     /// DST fault injection: when `true`, `(host wasm.exec ...)` fails deterministically.
     #[serde(default)]
     pub wasm_exec_offline: bool,
+    /// Optional parsed IR module attached for protocol v2 typed `(host wasm.exec ...)` calls.
+    #[serde(skip)]
+    pub wasm_exec_typed_module: Option<std::sync::Arc<crate::ir::Module>>,
 }
 
 const fn default_max_payload_bytes() -> usize {
@@ -313,6 +316,7 @@ impl Default for RunConfig {
             wasm_exec_depth: 0,
             wasm_exec_max_fuel: default_wasm_exec_max_fuel(),
             wasm_exec_offline: false,
+            wasm_exec_typed_module: None,
         }
     }
 }

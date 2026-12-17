@@ -1,11 +1,8 @@
-//! Host bridges for self-hosted `.trn.v.md` constant/case/substitution helpers, Mermaid
-//! topology & FSM verification planners (`plate_linker.wasm`), and resumable algebraic
-//! property evaluation (`orchestrator.wasm`).
+//! Canonical self-hosted `TypedVal` TLV encoder and decoder shared between Stage-0 Rust
+//! (`wasm.exec` protocol v2) and Terrane's self-hosted scenario runners (`cli/verify/scenarios`).
 
-use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
 use crate::wasm::runtime::RuntimeError;
-use crate::wasm::seed_override::{PASS_ORCHESTRATOR, PASS_PLATE_LINKER, active_seed};
-use crate::wasm::tlv::{TlvReader, call_wasm_bytes, pass_cfg, u32_len};
+use crate::wasm::tlv::{TlvReader, u32_len};
 use crate::wasm::typed_val::TypedVal;
 
 const TAG_INT: u8 = 1;
@@ -15,126 +12,6 @@ const TAG_BYTES: u8 = 4;
 const TAG_BUF: u8 = 5;
 const TAG_STRUCT: u8 = 6;
 const TAG_ENUM: u8 = 7;
-
-/// Validated FSM return-mode plan returned by `plate_linker.wasm::plan_fsm_verification`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SelfHostFsmRetMode {
-    /// Function returns an integer state tag (`< 0` for forbidden transitions).
-    IntCode,
-    /// Function returns the state enum directly (stays in `from` for forbidden transitions).
-    DirectState,
-    /// Function returns a tagged result enum with an accepted variant carrying the state payload.
-    TaggedResult {
-        /// Accepted variant name.
-        accepted: String,
-        /// Optional explicit rejected variant name.
-        rejected: Option<String>,
-    },
-}
-
-/// Complete validated Mermaid `stateDiagram-v2` verification plan.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SelfHostFsmPlan {
-    /// Index of the state enum in `module.enums`.
-    pub state_enum_idx: usize,
-    /// Index of the event enum in `module.enums`.
-    pub event_enum_idx: usize,
-    /// Resolved return-value convention.
-    pub ret_mode: SelfHostFsmRetMode,
-    /// Flattened `|States| * |Events|` expected target state indices (`None` = forbidden transition).
-    pub expected_to: Vec<Option<usize>>,
-}
-
-/// Outcome of one step of `orchestrator.wasm::eval_prop_step`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SelfHostPropStep {
-    /// Evaluation finished with a final [`TypedVal`].
-    Done(TypedVal),
-    /// Evaluation requires the host to invoke Wasm function `callee(args...)` and append its result.
-    NeedCall {
-        /// Exported function name.
-        callee: String,
-        /// Evaluated arguments.
-        args: Vec<TypedVal>,
-    },
-    /// Evaluation failed with a structured error message.
-    Error(String),
-}
-
-/// Verifies a closed-world Mermaid `flowchart` (`## Topology`) via `plate_linker.wasm::verify_topology_edges`.
-pub fn verify_topology_edges_self_hosted(input: &[u8]) -> Result<Vec<String>, RuntimeError> {
-    let raw = call_wasm_bytes(
-        &active_seed(PASS_PLATE_LINKER),
-        "verify_topology_edges",
-        &[],
-        &[input],
-        &[],
-    )?;
-    TlvReader::new(&raw, "verify_topology_edges").read_str_list()
-}
-
-/// Validates and builds a Mermaid `stateDiagram-v2` verification plan via `plate_linker.wasm::plan_fsm_verification`.
-pub fn plan_fsm_verification_self_hosted(
-    input: &[u8],
-) -> Result<Result<SelfHostFsmPlan, Vec<String>>, RuntimeError> {
-    let raw = call_wasm_bytes(
-        &active_seed(PASS_PLATE_LINKER),
-        "plan_fsm_verification",
-        &[],
-        &[input],
-        &[],
-    )?;
-    let Some((&tag, rest)) = raw.split_first() else {
-        return Err(RuntimeError::Wasmtime(
-            "plan_fsm_verification empty output".to_owned(),
-        ));
-    };
-    let mut r = TlvReader::new(rest, "plan_fsm_verification");
-    if tag == 0 {
-        return Ok(Err(r.read_str_list()?));
-    }
-    if tag != 1 {
-        return Err(RuntimeError::Wasmtime(format!(
-            "plan_fsm_verification bad status {tag}"
-        )));
-    }
-    let state_enum_idx = r.read_u32()?;
-    let event_enum_idx = r.read_u32()?;
-    let rmode = r.read_u8()?;
-    let acc = r.read_str()?;
-    let has_rej = r.read_u8()?;
-    let rej = r.read_str()?;
-    let ret_mode = match rmode {
-        0 => SelfHostFsmRetMode::IntCode,
-        1 => SelfHostFsmRetMode::DirectState,
-        2 => SelfHostFsmRetMode::TaggedResult {
-            accepted: acc,
-            rejected: (has_rej != 0).then_some(rej),
-        },
-        m => {
-            return Err(RuntimeError::Wasmtime(format!(
-                "fsm_plan unknown ret mode {m}"
-            )));
-        }
-    };
-    let cell_cnt = r.read_u32()?;
-    let mut expected_to = Vec::with_capacity(cell_cnt);
-    for _ in 0..cell_cnt {
-        let raw_v = r.read_u32()?;
-        let signed = i32::from_le_bytes(
-            u32::try_from(raw_v)
-                .map_err(|_| RuntimeError::Wasmtime("fsm_plan cell overflow".to_owned()))?
-                .to_le_bytes(),
-        );
-        expected_to.push(usize::try_from(signed).ok());
-    }
-    Ok(Ok(SelfHostFsmPlan {
-        state_enum_idx,
-        event_enum_idx,
-        ret_mode,
-        expected_to,
-    }))
-}
 
 fn push_len_str(out: &mut Vec<u8>, s: &str) -> Result<(), RuntimeError> {
     out.extend_from_slice(&u32_len(s.len(), "tlv_str")?.to_le_bytes());
@@ -243,67 +120,4 @@ pub fn decode_typed_val_tlv(data: &[u8], pos: &mut usize) -> Result<TypedVal, Ru
     let val = decode_typed_val_reader(&mut r)?;
     *pos += r.pos();
     Ok(val)
-}
-
-/// Runs one resumable step of `orchestrator.wasm::eval_prop_step`.
-pub fn eval_prop_step_self_hosted(
-    expr_src: &str,
-    env_tlv: &[u8],
-    cache_tlv: &[u8],
-    meta_tlv: &[u8],
-) -> Result<SelfHostPropStep, RuntimeError> {
-    let raw = call_wasm_bytes(
-        &active_seed(PASS_ORCHESTRATOR),
-        "eval_prop_step",
-        &[],
-        &[expr_src.as_bytes(), env_tlv, cache_tlv, meta_tlv],
-        &[],
-    )?;
-    let Some((&tag, rest)) = raw.split_first() else {
-        return Err(RuntimeError::Wasmtime(
-            "eval_prop_step empty output".to_owned(),
-        ));
-    };
-    let mut r = TlvReader::new(rest, "eval_prop_step");
-    match tag {
-        0 => Ok(SelfHostPropStep::Error(
-            String::from_utf8_lossy(rest).into_owned(),
-        )),
-        1 => Ok(SelfHostPropStep::Done(decode_typed_val_reader(&mut r)?)),
-        2 => {
-            let callee = r.read_str()?;
-            let nargs = r.read_u32()?;
-            let mut args = Vec::with_capacity(nargs.min(16));
-            for _ in 0..nargs {
-                args.push(decode_typed_val_reader(&mut r)?);
-            }
-            Ok(SelfHostPropStep::NeedCall { callee, args })
-        }
-        t => Err(RuntimeError::Wasmtime(format!(
-            "eval_prop_step bad status tag {t}"
-        ))),
-    }
-}
-
-/// Compares two canonical `TypedVal` TLV values under `op_code` (`0=Eq..5=Ge`) via
-/// `orchestrator.wasm::compare_prop_vals`.
-pub fn compare_prop_vals_self_hosted(
-    op_code: i64,
-    lhs_tlv: &[u8],
-    rhs_tlv: &[u8],
-    meta_tlv: &[u8],
-) -> Result<bool, RuntimeError> {
-    let res = run_wasm_args(
-        &active_seed(PASS_ORCHESTRATOR),
-        "compare_prop_vals",
-        &[
-            WasmArg::Scalar(op_code),
-            WasmArg::Bytes(lhs_tlv),
-            WasmArg::Bytes(rhs_tlv),
-            WasmArg::Bytes(meta_tlv),
-        ],
-        OutputKind::Scalar,
-        &pass_cfg(),
-    )?;
-    Ok(res.return_i64 != 0)
 }

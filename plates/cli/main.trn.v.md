@@ -373,3 +373,38 @@ source via `cli/plate/parts`, expanding per-part `(use ...)` aliases and checkin
 
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 1`
+
+### `run_budget_stress(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Runs automatic extremal boundary budget stress probes via `cli/verify/scenarios` and `wasm.exec` v2.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
+### `run_mermaid_topology(req_tlv: bytes) -> bytes`
+
+Verifies a closed-world Mermaid `flowchart` (`## Topology`) via `cli/verify/scenarios`.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
+
+### `run_mermaid_fsm(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Runs a Mermaid `stateDiagram-v2` transition grid via `cli/verify/scenarios` and `wasm.exec` v2.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
+
+### `run_algebraic_property(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Runs a fuzz-backed algebraic/round-trip property via `cli/verify/scenarios` and `wasm.exec` v2.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
+
+### `run_simulate_scenario(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Runs a multi-seed deterministic chaos simulation via `cli/verify/scenarios` and `wasm.exec` v2.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
