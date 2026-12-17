@@ -43,6 +43,17 @@ pub enum ObligationStatus {
     Unknown,
 }
 
+impl ObligationStatus {
+    /// Returns a concise failure label distinguishing `Unknown` (solver timeout) from `Counterexample`.
+    #[must_use]
+    pub const fn failure_label(self) -> &'static str {
+        match self {
+            Self::Unknown => "failed (solver timeout/unknown)",
+            Self::Counterexample | Self::Proved => "failed",
+        }
+    }
+}
+
 /// Outcome of verifying a single proof obligation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObligationResult {

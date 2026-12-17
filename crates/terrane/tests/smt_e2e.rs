@@ -836,3 +836,67 @@ fn z3_proves_nested_bitwise_laws_and_rejects_false_claims_in_checked_mode() {
         "false bitwise equality must produce a counterexample in Checked mode: {rep_bad:#?}"
     );
 }
+
+#[test]
+fn verify_labels_solver_unknown_timeout_explicitly() {
+    use terrane::spec::{VerifyConfig, parse_markdown_spec, verify_module_against_spec};
+
+    assert_eq!(
+        ObligationStatus::Unknown.failure_label(),
+        "failed (solver timeout/unknown)"
+    );
+    assert_eq!(ObligationStatus::Counterexample.failure_label(), "failed");
+
+    let spec = parse_markdown_spec(
+        "# nonlinear_timeout_test
+
+## Permissions
+- Only: `pure`
+
+## Limits
+- Overflow: checked
+
+## Behavior
+
+### `hard(x: int, y: int, z: int) -> int`
+
+Triggers an undecidable / nonlinear solver timeout under a tiny timeout budget.
+
+- Given `x >= 2 and y >= 2 and z >= 2 and x <= 100000 and y <= 100000 and z <= 100000`
+- Returns `result >= 0`
+",
+    )
+    .expect("parse spec");
+    // Unprovable nonlinear Diophantine-like arithmetic with a 1ms Z3 timeout yields `Unknown`.
+    let module = parse_module(
+        "(module nonlinear_timeout_test
+           (fn hard
+             (params (val x i64) (val y i64) (val z i64))
+             (eff)
+             (ret i64)
+             (body
+               (let a (mul (mul x x) x))
+               (let b (mul (mul y y) y))
+               (let c (mul (mul z z) z))
+               (ret (sub (add a b) c)))))",
+    )
+    .expect("parse module");
+    let cfg = VerifyConfig {
+        z3: Z3Config {
+            timeout_ms: 1,
+            ..Z3Config::default()
+        },
+        ..VerifyConfig::default()
+    };
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    assert!(!report.passed);
+    let has_unknown_or_ce = report.failures.iter().any(|f| {
+        f.stage == "proof"
+            && (f.message.contains("failed (solver timeout/unknown)") || f.witness.is_some())
+    });
+    assert!(
+        has_unknown_or_ce,
+        "proof failures must either include a witness or explicitly say 'failed (solver timeout/unknown)': {:#?}",
+        report.failures
+    );
+}

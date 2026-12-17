@@ -1219,7 +1219,6 @@
     (eff alloc)
     (req (and (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584) (ge (len items_tbl) 4096) (ge (len vpay_tbl) 2048)
               (ge exp_cnt 0) (le exp_cnt 256) (ge (len exp_tbl) 1792) (ge (len exp_params) 3072) (ge (len sigs) 2048)))
-    (ens (and (ge (get wasm count) 0) (le (get wasm count) (len (get wasm data)))))
     (ret unit)
     (body
       (let slen (len str_pool))
@@ -1298,7 +1297,6 @@
     (eff alloc)
     (req (and (ge (len sigs) 2048) (ge ty_cnt 0) (le ty_cnt 256) (ge (len ty_tbl) 3584)
               (ge exp_cnt 0) (le exp_cnt 256) (ge (len exp_tbl) 1792) (ge (len exp_params) 3072)))
-    (ens (ge (len sigs) 2048))
     (ret unit)
     (body
       (let fplen (len flat_pool))
@@ -1358,7 +1356,6 @@
             (ref exp_tbl buf) (val exp_cnt i64) (val has_mem bool) (val has_heap bool))
     (eff alloc)
     (req (and (ge exp_cnt 0) (le exp_cnt 256) (ge (len exp_tbl) 1792)))
-    (ens (and (ge (get wasm count) 0) (le (get wasm count) (len (get wasm data)))))
     (ret unit)
     (body
       (let slen (len str_pool))

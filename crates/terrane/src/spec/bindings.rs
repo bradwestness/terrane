@@ -71,7 +71,7 @@ pub(crate) fn prepare_interface_overlays(
             && let Ok(iface_spec) = parse_spec(&iface_raw)
         {
             if !iface_spec.is_interface {
-                ctx.failures.push(fail(
+                ctx.failures.push(VerifyFailure::new(
                     "dependencies",
                     format!("binding target '{iface_ns}' is not a '## Interface' spec"),
                 ));
@@ -112,7 +112,7 @@ impl BindResolver<'_> {
             return;
         }
         if resolve_spec_module_path(spec_path).is_file() {
-            self.failures.push(fail(
+            self.failures.push(VerifyFailure::new(
                 "interface",
                 format!(
                     "interface spec '{dep_name}' must not have a companion .trn implementation"
@@ -126,7 +126,7 @@ impl BindResolver<'_> {
             .or_else(|| self.fallback_bindings.get(dep_name))
             .cloned()
         else {
-            self.failures.push(fail(
+            self.failures.push(VerifyFailure::new(
                 "dependencies",
                 format!(
                     "unbound interface '{dep_name}'; add '- `{dep_name}` = `<impl>`' under '## Bindings' in '_plate.trn.v.md' or this spec"
@@ -189,7 +189,7 @@ impl BindResolver<'_> {
     ) {
         let iface_ns = iface_spec.name.as_str();
         if resolve_spec_module_path(spec_path).is_file() {
-            self.failures.push(fail(
+            self.failures.push(VerifyFailure::new(
                 "interface",
                 format!(
                     "interface spec '{iface_ns}' must not have a companion .trn implementation"
@@ -209,7 +209,7 @@ impl BindResolver<'_> {
                 self.bind_interface(iface_ns, spec_path, raw, iface_spec, root_idx, &target_ns);
             }
         } else if is_referenced {
-            self.failures.push(fail(
+            self.failures.push(VerifyFailure::new(
                 "dependencies",
                 format!(
                     "unbound interface '{iface_ns}'; add '- `{iface_ns}` = `<impl>`' under '## Bindings' in '_plate.trn.v.md' or this spec"
@@ -229,7 +229,7 @@ impl BindResolver<'_> {
     ) {
         let Some((_, target_spec_path)) = find_single_module_spec(target_ns, self.unique_roots)
         else {
-            self.failures.push(fail(
+            self.failures.push(VerifyFailure::new(
                 "dependencies",
                 format!(
                     "binding '{iface_ns}' = '{target_ns}' failed: target spec '{target_ns}.trn.v.md' not found"
@@ -238,7 +238,7 @@ impl BindResolver<'_> {
             return;
         };
         let Ok(target_spec_raw) = fs::read_to_string(&target_spec_path) else {
-            self.failures.push(fail(
+            self.failures.push(VerifyFailure::new(
                 "dependencies",
                 format!("failed to read bound spec '{}'", target_spec_path.display()),
             ));
@@ -247,7 +247,7 @@ impl BindResolver<'_> {
         let target_spec = match parse_spec(&target_spec_raw) {
             Ok(s) => s,
             Err(e) => {
-                self.failures.push(fail(
+                self.failures.push(VerifyFailure::new(
                     "dependencies",
                     format!("failed to parse bound spec '{target_ns}': {e}"),
                 ));
@@ -255,7 +255,7 @@ impl BindResolver<'_> {
             }
         };
         if target_spec.is_interface {
-            self.failures.push(fail(
+            self.failures.push(VerifyFailure::new(
                 "dependencies",
                 format!(
                     "binding '{iface_ns}' = '{target_ns}' failed: '{target_ns}' is itself an interface, not an implementation"
@@ -265,7 +265,7 @@ impl BindResolver<'_> {
         }
         let target_mod_path = resolve_spec_module_path(&target_spec_path);
         let Ok(target_mod_raw) = fs::read_to_string(&target_mod_path) else {
-            self.failures.push(fail(
+            self.failures.push(VerifyFailure::new(
                 "dependencies",
                 format!(
                     "binding '{iface_ns}' = '{target_ns}' missing implementation '{}'",
@@ -277,7 +277,7 @@ impl BindResolver<'_> {
         let target_mod = match parse_module(&target_mod_raw) {
             Ok(m) => m,
             Err(e) => {
-                self.failures.push(fail(
+                self.failures.push(VerifyFailure::new(
                     "check",
                     format!("failed to parse bound module '{target_ns}': {e}"),
                 ));
@@ -431,13 +431,5 @@ pub(crate) fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<Str
         if cur.is_some_and(|p| p.as_os_str().is_empty()) {
             break;
         }
-    }
-}
-
-fn fail(stage: &str, message: String) -> VerifyFailure {
-    VerifyFailure {
-        stage: stage.to_owned(),
-        message,
-        witness: None,
     }
 }
