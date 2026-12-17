@@ -2,14 +2,10 @@
 //! `sexpr_lexer.wasm` → `sexpr_parser.wasm` → `ir_checker.wasm`.
 
 use crate::ir::Span;
-use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
+use crate::wasm::bridge::{OutputKind, WasmArg, call_cli_bytes, run_wasm_args};
 use crate::wasm::runtime::RuntimeError;
-pub use crate::wasm::self_host_check_fmt::format_source_snippet;
-use crate::wasm::self_host_check_fmt::{
-    code_str_for, decode_diag_code, decode_effect_mask, decode_span, format_diag_message,
-};
 use crate::wasm::self_host_parse::lex_and_parse_raw;
-use crate::wasm::tlv::pass_cfg;
+use crate::wasm::tlv::{TlvReader, pass_cfg, split_status_frame};
 use serde::{Deserialize, Serialize};
 
 /// Diagnostic code emitted by `compiler/ir_checker.trn`.
@@ -92,12 +88,108 @@ pub enum SelfHostDiagCode {
     EMaxFileLines,
 }
 
+const ALL_DIAG_CODES: [SelfHostDiagCode; 37] = [
+    SelfHostDiagCode::ENotModule,
+    SelfHostDiagCode::EInvalidNamespace,
+    SelfHostDiagCode::EInvalidFn,
+    SelfHostDiagCode::EInvalidParam,
+    SelfHostDiagCode::EUnknownEffect,
+    SelfHostDiagCode::EInvalidRet,
+    SelfHostDiagCode::EMissingBody,
+    SelfHostDiagCode::EMissingEffect,
+    SelfHostDiagCode::EBreakOutsideLoop,
+    SelfHostDiagCode::EUnresolvedHole,
+    SelfHostDiagCode::EUndefinedVar,
+    SelfHostDiagCode::ETypeMismatch,
+    SelfHostDiagCode::EInvalidOp,
+    SelfHostDiagCode::EUndefinedFn,
+    SelfHostDiagCode::EWrongArity,
+    SelfHostDiagCode::EUnknownType,
+    SelfHostDiagCode::EUnknownField,
+    SelfHostDiagCode::EUnknownVariant,
+    SelfHostDiagCode::EMissingReturn,
+    SelfHostDiagCode::ENonExhaustiveMatch,
+    SelfHostDiagCode::EDuplicateMatchArm,
+    SelfHostDiagCode::EUnreachableMatchArm,
+    SelfHostDiagCode::ERedundantWildcard,
+    SelfHostDiagCode::EDuplicateConst,
+    SelfHostDiagCode::EUseAfterMove,
+    SelfHostDiagCode::ERefBorrowViolation,
+    SelfHostDiagCode::ESetImmutable,
+    SelfHostDiagCode::EAliasingConflict,
+    SelfHostDiagCode::EEffectInContract,
+    SelfHostDiagCode::EDuplicateDecl,
+    SelfHostDiagCode::EArenaEscape,
+    SelfHostDiagCode::ECapacityExceeded,
+    SelfHostDiagCode::EMaxFnParams,
+    SelfHostDiagCode::EMaxFnBranches,
+    SelfHostDiagCode::EMaxLoopDepth,
+    SelfHostDiagCode::EMaxFnLines,
+    SelfHostDiagCode::EMaxFileLines,
+];
+
 impl SelfHostDiagCode {
     /// Returns the stable Terrane error code string (e.g. `"E0102"`, `"E0204"`, `"E0301"`, `"HOLE"`).
     #[must_use]
     pub const fn code_str(self) -> &'static str {
-        code_str_for(self)
+        match self {
+            Self::ENotModule
+            | Self::EInvalidNamespace
+            | Self::EInvalidFn
+            | Self::EInvalidParam
+            | Self::EUnknownEffect
+            | Self::EInvalidRet
+            | Self::EMissingBody => "E0001",
+            Self::EDuplicateDecl => "E0002",
+            Self::ECapacityExceeded => "E0003",
+            Self::EUndefinedVar => "E0101",
+            Self::ETypeMismatch => "E0102",
+            Self::EInvalidOp => "E0103",
+            Self::EUndefinedFn => "E0104",
+            Self::EWrongArity => "E0105",
+            Self::EUnknownType => "E0106",
+            Self::EUnknownField => "E0107",
+            Self::EUnknownVariant => "E0108",
+            Self::EMissingReturn => "E0109",
+            Self::EBreakOutsideLoop => "E0110",
+            Self::ENonExhaustiveMatch => "E0111",
+            Self::EDuplicateMatchArm => "E0112",
+            Self::EUnreachableMatchArm => "E0113",
+            Self::ERedundantWildcard => "E0114",
+            Self::EDuplicateConst => "E0120",
+            Self::EUseAfterMove => "E0201",
+            Self::ERefBorrowViolation => "E0202",
+            Self::ESetImmutable => "E0203",
+            Self::EAliasingConflict => "E0204",
+            Self::EArenaEscape => "E0205",
+            Self::EMissingEffect => "E0301",
+            Self::EEffectInContract => "E0302",
+            Self::EMaxFnParams => "E0401",
+            Self::EMaxFnBranches => "E0402",
+            Self::EMaxLoopDepth => "E0403",
+            Self::EMaxFnLines => "E0404",
+            Self::EMaxFileLines => "E0405",
+            Self::EUnresolvedHole => "HOLE",
+        }
     }
+}
+
+/// Formats a compact source-line + caret excerpt for a 1-based `(line, col)` span via `cli.wasm`.
+#[must_use]
+pub fn format_source_snippet(source: &str, line: usize, col: usize) -> Option<String> {
+    let raw = call_cli_bytes(
+        "format_source_snippet",
+        &[
+            WasmArg::Bytes(source.as_bytes()),
+            WasmArg::Scalar(i64::try_from(line).unwrap_or(0)),
+            WasmArg::Scalar(i64::try_from(col).unwrap_or(0)),
+        ],
+        50_000_000,
+    )
+    .ok()?;
+    (!raw.is_empty())
+        .then(|| String::from_utf8(raw).ok())
+        .flatten()
 }
 
 /// Structured diagnostic decoded from `ir_checker.wasm`.
@@ -211,7 +303,7 @@ pub fn check_complexity_with_wasm(
 }
 
 /// Decodes raw little-endian `i64` words produced by `ir_checker.wasm::check_module`
-/// into a structured [`SelfHostCheckOutput`].
+/// into a structured [`SelfHostCheckOutput`] via `cli.wasm::format_check_report`.
 pub(crate) fn decode_check_words(
     source: &str,
     words: &[i64],
@@ -219,50 +311,53 @@ pub(crate) fn decode_check_words(
     total_arena_bytes: u32,
     checker_wasm_bytes: usize,
 ) -> Result<SelfHostCheckOutput, RuntimeError> {
-    if words.len() < 6 {
-        return Err(RuntimeError::Wasmtime(
-            "ir_checker.wasm returned truncated report header".to_owned(),
-        ));
-    }
-
-    let status = words[0];
-    if status == 2 {
-        return Err(RuntimeError::Wasmtime(
-            "ir_checker.wasm rejected malformed or failed parse AST".to_owned(),
-        ));
-    }
-
-    let fn_count = usize::try_from(words[1]).unwrap_or(0);
-    let diag_count = usize::try_from(words[2]).unwrap_or(0);
-    let hole_count = usize::try_from(words[3]).unwrap_or(0);
-    let eff_mask = words[4];
-    let contract_count = usize::try_from(words[5]).unwrap_or(0);
-
-    let stored = diag_count.min(64);
+    let raw = call_cli_bytes(
+        "format_check_report",
+        &[WasmArg::Bytes(source.as_bytes()), WasmArg::I64Buf(words)],
+        100_000_000,
+    )?;
+    let body =
+        split_status_frame("format_check_report", &raw, 0, 1)?.map_err(RuntimeError::Wasmtime)?;
+    let mut r = TlvReader::new(body, "format_check_report");
+    let ok = r.read_u8()? != 0;
+    let fn_count = r.read_u32()?;
+    let diag_count = r.read_u32()?;
+    let hole_count = r.read_u32()?;
+    let contract_count = r.read_u32()?;
+    let effects = r.read_str_list()?;
+    let stored = r.read_u32()?;
     let mut diagnostics = Vec::with_capacity(stored);
-    for d in 0..stored {
-        let base = 6 + d * 3;
-        if base + 2 >= words.len() {
-            break;
-        }
-        let code = decode_diag_code(words[base])?;
-        let span = decode_span(words[base + 1]);
-        let detail = words[base + 2];
+    for _ in 0..stored {
+        let raw_code = r.read_u8()?;
+        let code = ALL_DIAG_CODES
+            .get(usize::from(raw_code.wrapping_sub(1)))
+            .copied()
+            .ok_or_else(|| {
+                RuntimeError::Wasmtime(format!(
+                    "unknown diagnostic code {raw_code} from ir_checker.wasm"
+                ))
+            })?;
+        let span = Span {
+            line: r.read_u32()?,
+            col: r.read_u32()?,
+        };
+        let detail = r.read_i64()?;
+        let message = r.read_str()?;
+        let snip = r.read_str()?;
         diagnostics.push(SelfHostDiagnostic {
             code,
             span,
-            message: format_diag_message(code, detail, source),
+            message,
             detail,
-            snippet: format_source_snippet(source, span.line, span.col),
+            snippet: (!snip.is_empty()).then_some(snip),
         });
     }
-
     Ok(SelfHostCheckOutput {
-        ok: status == 0 && diag_count == 0,
+        ok,
         fn_count,
         diag_count,
         hole_count,
-        effects: decode_effect_mask(eff_mask),
+        effects,
         contract_count,
         diagnostics,
         lex_fuel: fuels.0,

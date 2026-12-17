@@ -79,6 +79,32 @@
         (set i (add i 1)))
       (ret true)))
 
+  ; Lexicographically compares `a[a_start..a_start+a_len]` and `b[b_start..b_start+b_len]` (-1, 0, 1).
+  (fn cmp_slices
+    (params (ref a bytes) (val a_start i64) (val a_len i64) (ref b bytes) (val b_start i64) (val b_len i64))
+    (eff)
+    (ens (and (ge result -1) (le result 1)))
+    (ret i64)
+    (body
+      (if (or (lt a_start 0) (lt a_len 0) (gt a_start (len a)) (gt a_len (sub (len a) a_start)))
+        (then (ret 0)))
+      (if (or (lt b_start 0) (lt b_len 0) (gt b_start (len b)) (gt b_len (sub (len b) b_start)))
+        (then (ret 0)))
+      (let lim (select (lt a_len b_len) a_len b_len))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i lim)))
+        (decreases (sub lim i))
+        (lt i lim)
+        (let ca (load_u8 a (add a_start i)))
+        (let cb (load_u8 b (add b_start i)))
+        (if (lt ca cb) (then (ret -1)))
+        (if (gt ca cb) (then (ret 1)))
+        (set i (add i 1)))
+      (if (lt a_len b_len) (then (ret -1)))
+      (if (gt a_len b_len) (then (ret 1)))
+      (ret 0)))
+
   ; Advances `start` past ASCII whitespace within `[start, end)`.
   (fn trim_start
     (params (ref src bytes) (val start i64) (val end i64))

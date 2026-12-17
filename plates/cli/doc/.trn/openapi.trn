@@ -1,6 +1,7 @@
 ; Self-hosted OpenAPI 3.1.0 + JSON Schema 2020-12 exporter (`terrane openapi`).
 (module cli/doc/openapi
   (use std/alloc/str_buf as sb)
+  (use std/core/cursor as cur)
   (use std/fs/file as fs)
   (use compiler/spec_parser as sp)
   (use compiler/plate_linker as pl)
@@ -33,28 +34,6 @@
       (if (lt (len fin) 1) (then (ret "\x01openapi: output buffer overflow")))
       (ret fin)))
 
-  (fn read_u32_le
-    (params (ref b bytes) (val pos i64))
-    (eff)
-    (req (and (ge pos 0) (le pos (len b)) (ge (sub (len b) pos) 4)))
-    (ens (and (ge result 0) (le result 4294967295)))
-    (ret i64)
-    (body
-      (let b0 (load_u8 b pos))
-      (let b1 (load_u8 b (add pos 1)))
-      (let b2 (load_u8 b (add pos 2)))
-      (let b3 (load_u8 b (add pos 3)))
-      (ret (bor (bor b0 (shl b1 8)) (bor (shl b2 16) (shl b3 24))))))
-
-  (fn read_i64_le
-    (params (ref b bytes) (val pos i64))
-    (eff)
-    (req (and (ge pos 0) (le pos (len b)) (ge (sub (len b) pos) 8)))
-    (ret i64)
-    (body
-      (let lo (call read_u32_le b pos))
-      (let hi (call read_u32_le b (add pos 4)))
-      (ret (bor lo (shl hi 32)))))
 
   (fn copy_slice
     (params (ref src bytes) (val s i64) (val n i64))
@@ -76,7 +55,7 @@
     (body
       (let n (len b))
       (if (lt (sub n pos) 4) (then (ret -1)))
-      (let sl (call read_u32_le b pos))
+      (let sl (call cur::read_u32_le b pos))
       (let s (add pos 4))
       (if (gt sl (sub n s)) (then (ret -1)))
       (ret (add s sl))))
@@ -211,7 +190,7 @@
           (set cur (call skip_str plan cur))
           (if (lt cur 0) (then (ret -1)))))
       (if (lt (sub n cur) 4) (then (ret -1)))
-      (let inc_cnt (call read_u32_le plan cur))
+      (let inc_cnt (call cur::read_u32_le plan cur))
       (set cur (add cur 4))
       (if (gt inc_cnt 4096) (then (ret -1)))
       (let_mut ii 0)
@@ -267,14 +246,14 @@
       (if (eq n 0) (then (ret (call mk_err "resolve_plate returned empty buffer"))))
       (if (ne (load_u8 plan_tlv 0) 0) (then (ret plan_tlv)))
       (if (lt n 5) (then (ret (call mk_err "resolve_plate returned truncated plan"))))
-      (let pnl (call read_u32_le plan_tlv 1))
+      (let pnl (call cur::read_u32_le plan_tlv 1))
       (if (or (gt pnl (sub n 5)) (gt pnl 4096))
         (then (ret (call mk_err "resolve_plate returned malformed plate name"))))
       (let pname (call copy_slice plan_tlv 5 pnl))
       (let mpos (call seek_plan_members plan_tlv))
       (if (or (lt mpos 0) (lt (sub n mpos) 4))
         (then (ret (call mk_err "resolve_plate returned malformed plan header"))))
-      (let mem_cnt (call read_u32_le plan_tlv mpos))
+      (let mem_cnt (call cur::read_u32_le plan_tlv mpos))
       (if (gt mem_cnt 4096) (then (ret (call mk_err "resolve_plate member count overflow"))))
 
       (let_mut cur (add mpos 4))
@@ -289,7 +268,7 @@
         (let p_ns (call skip_str plan_tlv cur))
         (if (or (lt p_ns 0) (lt (sub n p_ns) 4))
           (then (ret (call mk_err "resolve_plate malformed member namespace"))))
-        (let rl (call read_u32_le plan_tlv p_ns))
+        (let rl (call cur::read_u32_le plan_tlv p_ns))
         (let rs (add p_ns 4))
         (if (or (gt rl (sub n rs)) (gt rl 4096))
           (then (ret (call mk_err "resolve_plate malformed member spec_rel"))))
@@ -302,10 +281,10 @@
         (if (or (lt p_mh 0) (lt (sub n p_mh) 36))
           (then (ret (call mk_err "resolve_plate malformed member hashes"))))
         (let c_off (add p_mh 4))
-        (let cap_f (call read_i64_le plan_tlv c_off))
-        (let max_w (call read_i64_le plan_tlv (add c_off 8)))
-        (let max_a (call read_i64_le plan_tlv (add c_off 16)))
-        (let max_f (call read_i64_le plan_tlv (add c_off 24)))
+        (let cap_f (call cur::read_i64_le plan_tlv c_off))
+        (let max_w (call cur::read_i64_le plan_tlv (add c_off 8)))
+        (let max_a (call cur::read_i64_le plan_tlv (add c_off 16)))
+        (let max_f (call cur::read_i64_le plan_tlv (add c_off 24)))
         (set cur (add c_off 32))
         (let compact (call try_member_openapi spec_rel cap_f max_w max_a max_f))
         (if (gt (len compact) 0)

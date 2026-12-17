@@ -450,3 +450,16 @@ Exports OpenAPI 3.1.0 + JSON Schema 2020-12 JSON for a standalone spec (`mode ==
 
 - Given `len(target) <= 4096 and len(display_label) <= 4096`
 - Returns `len(result) >= 1`
+
+### `format_source_snippet(source: bytes, line: int, col: int) -> bytes`
+
+Formats a 1-based `(line, col)` single-line source excerpt with a UTF-8 aligned caret (`  | <line>\n  | <spaces>^`) via `cli/workspace/diag_fmt`, returning `""` when blank or out of range.
+
+- Given `len(source) <= 16777216 and 0 <= line <= 10000000 and 0 <= col <= 10000000`
+
+### `format_check_report(source: bytes, words: buf) -> bytes`
+
+Decodes and formats an `ir_checker.wasm` output buffer (`[status, fn_count, diag_count, hole_count, eff_mask, contract_count, (code, meta, detail)*]`) into a binary TLV diagnostic report via `cli/workspace/diag_fmt`.
+
+- Given `len(source) <= 16777216 and len(words) <= 1024`
+- Returns `len(result) >= 1`

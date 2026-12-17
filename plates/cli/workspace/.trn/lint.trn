@@ -21,18 +21,6 @@
       (if (lt (len fin) 1) (then (ret "\x02lint_specs: output buffer overflow")))
       (ret fin)))
 
-  (fn read_u32_le
-    (params (ref b bytes) (val pos i64))
-    (eff)
-    (req (and (ge pos 0) (le pos (len b)) (ge (sub (len b) pos) 4)))
-    (ens (and (ge result 0) (le result 4294967295)))
-    (ret i64)
-    (body
-      (let b0 (load_u8 b pos))
-      (let b1 (load_u8 b (add pos 1)))
-      (let b2 (load_u8 b (add pos 2)))
-      (let b3 (load_u8 b (add pos 3)))
-      (ret (bor (bor b0 (shl b1 8)) (bor (shl b2 16) (shl b3 24))))))
 
   (fn copy_slice
     (params (ref src bytes) (val s i64) (val n i64))
@@ -74,27 +62,6 @@
         (set i (add i 1)))
       (ret false)))
 
-  (fn cmp_slices
-    (params (ref a bytes) (val a_s i64) (val a_n i64) (ref b bytes) (val b_s i64) (val b_n i64))
-    (eff)
-    (req (and (ge a_s 0) (ge a_n 0) (le a_s (len a)) (le a_n (sub (len a) a_s))
-              (ge b_s 0) (ge b_n 0) (le b_s (len b)) (le b_n (sub (len b) b_s))))
-    (ret i64)
-    (body
-      (let lim (select (lt a_n b_n) a_n b_n))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i lim)))
-        (decreases (sub lim i))
-        (lt i lim)
-        (let ca (load_u8 a (add a_s i)))
-        (let cb (load_u8 b (add b_s i)))
-        (if (lt ca cb) (then (ret -1)))
-        (if (gt ca cb) (then (ret 1)))
-        (set i (add i 1)))
-      (if (lt a_n b_n) (then (ret -1)))
-      (if (gt a_n b_n) (then (ret 1)))
-      (ret 0)))
 
   (fn push_target
     (params (mut pool sb::StrBuf) (mut meta buf) (mut cnt_buf buf)
@@ -244,7 +211,7 @@
           (if (or (lt ps 0) (lt pn 0) (gt ps (len pool)) (gt pn (sub (len pool) ps))
                   (lt cs 0) (lt cn 0) (gt cs (len pool)) (gt cn (sub (len pool) cs)))
             (then (break)))
-          (if (le (call cmp_slices pool ps pn pool cs cn) 0) (then (break)))
+          (if (le (call cur::cmp_slices pool ps pn pool cs cn) 0) (then (break)))
           (store order j pi)
           (set j (sub j 1)))
         (store order j ci)
@@ -342,12 +309,12 @@
         (lt ri root_cnt)
         (if (lt (sub n pos) 5) (then (ret false)))
         (let is_dir (load_u8 req pos))
-        (let mlen (call read_u32_le req (add pos 1)))
+        (let mlen (call cur::read_u32_le req (add pos 1)))
         (let ms (add pos 5))
         (if (or (gt mlen (sub n ms)) (gt mlen 4096)) (then (ret false)))
         (let m_end (add ms mlen))
         (if (lt (sub n m_end) 4) (then (ret false)))
-        (let dlen (call read_u32_le req m_end))
+        (let dlen (call cur::read_u32_le req m_end))
         (let ds (add m_end 4))
         (if (or (gt dlen (sub n ds)) (gt dlen 4096)) (then (ret false)))
         (let m_b (call copy_slice req ms mlen))
@@ -370,7 +337,7 @@
         (then (ret (call mk_status 2 "lint_specs: truncated request"))))
       (let core_only (ne (load_u8 req_tlv 0) 0))
       (let is_json (ne (load_u8 req_tlv 1) 0))
-      (let root_cnt (call read_u32_le req_tlv 2))
+      (let root_cnt (call cur::read_u32_le req_tlv 2))
       (if (gt root_cnt 1024)
         (then (ret (call mk_status 2 "lint_specs: too many root paths"))))
 

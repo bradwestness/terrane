@@ -293,30 +293,6 @@
         (set i prev))
       (ret s)))
 
-  ; Unsigned lexicographical comparison of `a[as..as+an]` vs `b[bs..bs+bn]` (-1, 0, 1).
-  (fn cmp_slices
-    (params (ref a bytes) (val a_s i64) (val a_n i64) (ref b bytes) (val b_s i64) (val b_n i64))
-    (eff)
-    (ret i64)
-    (body
-      (if (or (lt a_s 0) (lt a_n 0) (gt a_s (len a)) (gt a_n (sub (len a) a_s)))
-        (then (ret 0)))
-      (if (or (lt b_s 0) (lt b_n 0) (gt b_s (len b)) (gt b_n (sub (len b) b_s)))
-        (then (ret 0)))
-      (let lim (select (lt a_n b_n) a_n b_n))
-      (let_mut i 0)
-      (while
-        (inv (and (ge i 0) (le i lim)))
-        (decreases (sub lim i))
-        (lt i lim)
-        (let ca (load_u8 a (add a_s i)))
-        (let cb (load_u8 b (add b_s i)))
-        (if (lt ca cb) (then (ret -1)))
-        (if (gt ca cb) (then (ret 1)))
-        (set i (add i 1)))
-      (if (lt a_n b_n) (then (ret -1)))
-      (if (gt a_n b_n) (then (ret 1)))
-      (ret 0)))
 
   ; Insertion sort on `order[0..count]` by comparing `text[meta[idx*stride+name_off]..]`.
   (fn sort_order_by_name
@@ -352,7 +328,7 @@
           (let pn (load meta (add pb (add name_off 1))))
           (let cs (load meta (add cb name_off)))
           (let cn (load meta (add cb (add name_off 1))))
-          (if (le (call cmp_slices text ps pn text cs cn) 0)
+          (if (le (call std/core/cursor::cmp_slices text ps pn text cs cn) 0)
             (then (break)))
           (store order j prev_idx)
           (set j (sub j 1)))
