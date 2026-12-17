@@ -171,10 +171,14 @@ impl FsHostState {
 
     fn list_files(&mut self, prefix: &str) -> Vec<u8> {
         self.reads += 1;
-        let clean_prefix = if prefix.is_empty() {
+        let trimmed = prefix
+            .strip_suffix('/')
+            .filter(|p| !p.is_empty())
+            .unwrap_or(prefix);
+        let clean_prefix = if trimmed.is_empty() {
             None
         } else {
-            let Some(clean) = sanitize_vfs_path(prefix) else {
+            let Some(clean) = sanitize_vfs_path(trimmed) else {
                 return Vec::new();
             };
             Some(clean)
@@ -318,6 +322,15 @@ pub fn sanitize_vfs_path(raw: &str) -> Option<String> {
     Some(raw.to_owned())
 }
 
+fn read_clean_path(
+    caller: &mut Caller<'_, VirtualHost>,
+    handle: i64,
+    op: &str,
+) -> wasmtime::Result<Option<String>> {
+    let raw = read_guest_bytes(caller, handle, op)?;
+    Ok(std::str::from_utf8(&raw).ok().and_then(sanitize_vfs_path))
+}
+
 /// Registers `env.fs.{exists, read_bytes, write_bytes, delete, list}` on the Wasmtime linker.
 pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
     linker
@@ -325,11 +338,7 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
             "env",
             "fs.exists",
             |mut caller: Caller<'_, VirtualHost>, path_handle: i64| -> wasmtime::Result<i32> {
-                let raw = read_guest_bytes(&mut caller, path_handle, "fs.exists")?;
-                let Ok(path_str) = std::str::from_utf8(&raw) else {
-                    return Ok(0);
-                };
-                let Some(clean) = sanitize_vfs_path(path_str) else {
+                let Some(clean) = read_clean_path(&mut caller, path_handle, "fs.exists")? else {
                     return Ok(0);
                 };
                 Ok(i32::from(caller.data().fs_state.exists(&clean)))
@@ -342,14 +351,10 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
             "env",
             "fs.read_bytes",
             |mut caller: Caller<'_, VirtualHost>, path_handle: i64| -> wasmtime::Result<i64> {
-                let raw = read_guest_bytes(&mut caller, path_handle, "fs.read_bytes")?;
-                let Ok(path_str) = std::str::from_utf8(&raw) else {
-                    return alloc_guest_bytes(&mut caller, &[], "fs.read_bytes");
+                let data = match read_clean_path(&mut caller, path_handle, "fs.read_bytes")? {
+                    Some(clean) => caller.data_mut().fs_state.read_bytes(&clean),
+                    None => Vec::new(),
                 };
-                let Some(clean) = sanitize_vfs_path(path_str) else {
-                    return alloc_guest_bytes(&mut caller, &[], "fs.read_bytes");
-                };
-                let data = caller.data_mut().fs_state.read_bytes(&clean);
                 alloc_guest_bytes(&mut caller, &data, "fs.read_bytes")
             },
         )
@@ -363,14 +368,11 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
              path_handle: i64,
              data_handle: i64|
              -> wasmtime::Result<i32> {
-                let raw_path = read_guest_bytes(&mut caller, path_handle, "fs.write_bytes")?;
+                let Some(clean) = read_clean_path(&mut caller, path_handle, "fs.write_bytes")?
+                else {
+                    return Ok(0);
+                };
                 let data = read_guest_bytes(&mut caller, data_handle, "fs.write_bytes")?;
-                let Ok(path_str) = std::str::from_utf8(&raw_path) else {
-                    return Ok(0);
-                };
-                let Some(clean) = sanitize_vfs_path(path_str) else {
-                    return Ok(0);
-                };
                 Ok(i32::from(
                     caller.data_mut().fs_state.write_bytes(clean, data),
                 ))
@@ -383,11 +385,7 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
             "env",
             "fs.delete",
             |mut caller: Caller<'_, VirtualHost>, path_handle: i64| -> wasmtime::Result<i32> {
-                let raw = read_guest_bytes(&mut caller, path_handle, "fs.delete")?;
-                let Ok(path_str) = std::str::from_utf8(&raw) else {
-                    return Ok(0);
-                };
-                let Some(clean) = sanitize_vfs_path(path_str) else {
+                let Some(clean) = read_clean_path(&mut caller, path_handle, "fs.delete")? else {
                     return Ok(0);
                 };
                 Ok(i32::from(caller.data_mut().fs_state.delete(&clean)))
@@ -401,10 +399,8 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
             "fs.list",
             |mut caller: Caller<'_, VirtualHost>, prefix_handle: i64| -> wasmtime::Result<i64> {
                 let raw = read_guest_bytes(&mut caller, prefix_handle, "fs.list")?;
-                let Ok(prefix_str) = std::str::from_utf8(&raw) else {
-                    return alloc_guest_bytes(&mut caller, &[], "fs.list");
-                };
-                let data = caller.data_mut().fs_state.list_files(prefix_str);
+                let data = std::str::from_utf8(&raw)
+                    .map_or_else(|_| Vec::new(), |p| caller.data_mut().fs_state.list_files(p));
                 alloc_guest_bytes(&mut caller, &data, "fs.list")
             },
         )
@@ -443,6 +439,8 @@ mod tests {
         assert_eq!(st.read_bytes("sub/hello.txt"), b"terrane");
         assert_eq!(st.list_files(""), b"sub/hello.txt");
         assert_eq!(st.list_files("sub"), b"sub/hello.txt");
+        assert_eq!(st.list_files("sub/"), b"sub/hello.txt");
+        assert!(st.list_files("/").is_empty() && st.list_files("sub//").is_empty());
         assert_eq!(st.list_files("../escape"), b"");
         // Reject oversized writes
         assert!(!st.write_bytes("big.txt".to_owned(), vec![b'x'; 32]));
@@ -473,7 +471,8 @@ mod tests {
         assert_eq!(mounted.read_bytes("r0/sub/hello.txt"), b"terrane");
         assert!(!mounted.exists("r1/sub/hello.txt"));
         assert_eq!(mounted.list_files("r0"), b"r0/sub/hello.txt");
-        assert_eq!(mounted.list_files("r0/sub"), b"r0/sub/hello.txt");
+        assert_eq!(mounted.list_files("r0/"), b"r0/sub/hello.txt");
+        assert_eq!(mounted.list_files("r0/sub/"), b"r0/sub/hello.txt");
         assert!(!mounted.write_bytes("r0/ro.txt".to_owned(), b"no".to_vec()));
 
         // Read-only mode blocks write & delete

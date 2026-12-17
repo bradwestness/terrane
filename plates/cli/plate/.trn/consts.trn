@@ -82,6 +82,8 @@
         (set k (add k 1)))
       (do (call sb::str_buf_push_bytes pfx_sb "__"))
       (let pfx (call sb::str_buf_finish pfx_sb))
+      (let pfx_hit (call cur::index_of_slice body_text 0 pfx))
+      (if (lt pfx_hit 0) (then (ret unit)))
 
       (let cend (add c_s c_n))
       (let_mut pos c_s)
@@ -104,7 +106,14 @@
             (do (call sb::str_buf_push_bytes fn_sb pfx))
             (do (call sb::str_buf_push_slice fn_sb cat_text pos nm_n))
             (let full_nm (call sb::str_buf_finish fn_sb))
-            (if (ge (call cur::index_of_slice body_text 0 full_nm) 0)
+            (let decl_sb (call sb::str_buf_new 80))
+            (do (call sb::str_buf_push_bytes decl_sb "(const "))
+            (do (call sb::str_buf_push_bytes decl_sb full_nm))
+            (do (call sb::str_buf_push_u8 decl_sb 32))
+            (let decl_pat (call sb::str_buf_finish decl_sb))
+            (if (and (ge (call cur::index_of_slice body_text pfx_hit full_nm) 0)
+                     (lt (call cur::index_of_slice body_text 0 decl_pat) 0)
+                     (lt (call cur::index_of_slice (subslice_bytes (get out_sb data) 0 (get out_sb count)) 0 decl_pat) 0))
               (then
                 (do (call sb::str_buf_push_bytes out_sb "\n  (const "))
                 (do (call sb::str_buf_push_bytes out_sb full_nm))
@@ -185,9 +194,25 @@
         (if (ne (load allowed mi) 0)
           (then
             (let mb (mul mi CAT_MEM_STRIDE))
+            (let ns_s (load cat_mems (add mb 1)))
+            (let ns_n (load cat_mems (add mb 2)))
             (let cn (load cat_mems (add mb 13)))
             (if (gt cn 0)
               (then
-                (do (call emit_dep_consts_for_member cat_text (load cat_mems (add mb 1)) (load cat_mems (add mb 2)) (load cat_mems (add mb 12)) cn body_text out_sb))))))
+                (let_mut dup_ns 0)
+                (let_mut pi 0)
+                (while
+                  (inv (and (ge pi 0) (le pi mi)))
+                  (decreases (sub mi pi))
+                  (lt pi mi)
+                  (if (ne (load allowed pi) 0)
+                    (then
+                      (let pb2 (mul pi CAT_MEM_STRIDE))
+                      (if (call cur::slices_eq cat_text (load cat_mems (add pb2 1)) (load cat_mems (add pb2 2)) cat_text ns_s ns_n)
+                        (then (set dup_ns 1) (break)))))
+                  (set pi (add pi 1)))
+                (if (eq dup_ns 0)
+                  (then
+                    (do (call emit_dep_consts_for_member cat_text ns_s ns_n (load cat_mems (add mb 12)) cn body_text out_sb))))))))
         (set mi (add mi 1)))
       (ret (call sb::str_buf_finish out_sb)))))
