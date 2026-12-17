@@ -1,6 +1,6 @@
 # Agentic Coding Confidence
 
-Terrane is designed so humans author and review concise Executable Markdown specs (`.trn.v.md`) while AI coding agents write the `.trn` implementations—**without relying on line-by-line human code review or multi-round LLM review loops**.
+Terrane is designed so humans author and review concise VerifiedMark specs (`.trn.v.md`) while AI coding agents write the `.trn` implementations—**without relying on line-by-line human code review or multi-round LLM review loops**.
 
 Instead of asking another LLM to guess whether an implementation is safe or matches its spec, Terrane enforces five mechanical verification pillars directly in its self-hosted compiler and runtime:
 

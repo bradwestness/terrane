@@ -12,9 +12,45 @@ use crate::wasm::{
 };
 use std::path::PathBuf;
 
+/// Applies `- Given ...` virtual host setup directives to `cfg`.
+pub(crate) fn apply_scenario_givens(givens: &[ScenarioSetup], cfg: &mut RunConfig) {
+    for given in givens {
+        match given {
+            ScenarioSetup::DbSet { key, value } => {
+                cfg.db_entries.insert(key.clone(), value.clone());
+            }
+            ScenarioSetup::DbAbsent { key } => {
+                cfg.db_entries.remove(key);
+            }
+            ScenarioSetup::FsSet { path, value } => {
+                cfg.fs_files.insert(path.clone(), value.clone());
+            }
+            ScenarioSetup::FsAbsent { path } => {
+                cfg.fs_files.remove(path);
+            }
+            ScenarioSetup::HttpMock {
+                method,
+                url,
+                status,
+                body,
+            } => {
+                cfg.http_routes.insert(
+                    format!("{method} {url}"),
+                    SimHttpResponse::with_status(*status, body.clone()),
+                );
+            }
+            ScenarioSetup::Seed(s) => cfg.seed = *s,
+            ScenarioSetup::Clock(ms) => {
+                cfg.start_clock = *ms;
+                cfg.clock_step = 0;
+            }
+        }
+    }
+}
+
 /// Executes a single [`StatefulScenario`] against a persistent deterministic virtual host
-/// (`SimDb`, `SimFs`, `SimHttp`), carrying state across all `When` steps and checking every
-/// post-condition and resource budget.
+/// (`SimDb`, `SimFs`, `SimHttp`, virtual clock), carrying state across all `When` steps and
+/// checking every post-condition and resource budget.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_stateful_scenario(
     sc: &StatefulScenario,
@@ -32,39 +68,17 @@ pub(crate) fn run_stateful_scenario(
     };
 
     let mut cfg = base_cfg.clone();
-    for given in &sc.givens {
-        match given {
-            ScenarioSetup::DbSet { key, value } => {
-                cfg.db_entries.insert(key.clone(), value.clone());
-            }
-            ScenarioSetup::DbAbsent { key } => {
-                cfg.db_entries.remove(key);
-            }
-            ScenarioSetup::FsSet { path, value } => {
-                cfg.fs_files.insert(path.clone(), value.clone());
-            }
-            ScenarioSetup::HttpMock {
-                method,
-                url,
-                status,
-                body,
-            } => {
-                cfg.http_routes.insert(
-                    format!("{method} {url}"),
-                    SimHttpResponse::with_status(*status, body.clone()),
-                );
-            }
-            ScenarioSetup::Seed(s) => {
-                cfg.seed = *s;
-            }
-        }
-    }
+    apply_scenario_givens(&sc.givens, &mut cfg);
 
     let mut accumulated_http_log: Vec<SimHttpRequest> = Vec::new();
     let multi_step = sc.steps.len() > 1;
     let mut all_ok = true;
 
     for (idx, step) in sc.steps.iter().enumerate() {
+        if let Some(delta_ms) = step.advance_clock_ms {
+            cfg.start_clock = cfg.start_clock.saturating_add(delta_ms);
+            continue;
+        }
         let label = if multi_step {
             format!("{base_label} step {} ({})", idx + 1, step.callee)
         } else {
@@ -93,6 +107,7 @@ pub(crate) fn run_stateful_scenario(
         // Carry virtual host state forward into any subsequent `When` step.
         cfg.db_entries.clone_from(&res.db_entries);
         cfg.fs_files.clone_from(&res.fs_files);
+        cfg.start_clock = res.final_clock;
         accumulated_http_log.extend(res.http_log.iter().cloned());
 
         let ret_ty = module
@@ -174,6 +189,16 @@ fn check_assertion(
                 push_scenario_fail(
                     failures,
                     format!("{label} stdout was {:?}, expected {expected:?}", res.stdout),
+                );
+                return false;
+            }
+            true
+        }
+        ScenarioAssert::StdoutContains(needle) => {
+            if !res.stdout.contains(needle.as_str()) {
+                push_scenario_fail(
+                    failures,
+                    format!("{label} stdout {:?} did not contain {needle:?}", res.stdout),
                 );
                 return false;
             }

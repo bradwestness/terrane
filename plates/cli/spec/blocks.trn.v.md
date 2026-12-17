@@ -36,11 +36,11 @@ Hydrates a `### State Machine` block and validates its Mermaid `stateDiagram-v2`
 - Given `0 <= callee_off <= len(md) and 0 <= callee_len <= len(md) - callee_off and callee_len <= 4096 and 0 <= param_cnt <= 32 and 0 <= bullet_cnt <= 32 and len(bullets_tbl) >= 96 and 0 <= init_cnt <= 64 and len(init_tbl) >= 128 and 0 <= term_cnt <= 64 and len(term_tbl) >= 128 and 0 <= edge_cnt <= 256 and len(edge_tbl) >= 1536`
 - Returns `len(result) >= 1`
 
-### `parse_simulate_bullet_block(md: bytes, callee_off: int, callee_len: int, param_cnt: int, seeds: int, seed_start: int, bullet_off: int, bullet_len: int, line_no: int, const_pool: bytes, const_tbl: buf, const_cnt: int) -> bytes`
+### `parse_simulate_bullet_block(md: bytes, callee_off: int, callee_len: int, param_cnt: int, seeds: int, seed_start: int, bullet_off: int, bullet_len: int, line_no: int, given_cnt: int, givens_tlv: bytes, const_pool: bytes, const_tbl: buf, const_cnt: int) -> bytes`
 
-Hydrates a single `### Simulate` rule bullet into `[0x00][4][SimulateScenario TLV]` or `[0x01][u32_le line][utf8_msg]`.
+Hydrates a single `### Simulate` rule bullet (with optional `- Given ...` pre-state TLV) into `[0x00][4][SimulateScenario TLV]` or `[0x01][u32_le line][utf8_msg]`.
 
-- Given `0 <= callee_off <= len(md) and 0 <= callee_len <= len(md) - callee_off and callee_len <= 4096 and 0 <= param_cnt <= 32 and 0 <= bullet_off <= len(md) and 0 <= bullet_len <= len(md) - bullet_off and bullet_len <= 65536 and 0 <= const_cnt <= 128 and len(const_tbl) >= 512`
+- Given `0 <= callee_off <= len(md) and 0 <= callee_len <= len(md) - callee_off and callee_len <= 4096 and 0 <= param_cnt <= 32 and 0 <= bullet_off <= len(md) and 0 <= bullet_len <= len(md) - bullet_off and bullet_len <= 65536 and 0 <= given_cnt <= 64 and len(givens_tlv) <= 65536 and 0 <= const_cnt <= 128 and len(const_tbl) >= 512`
 - Returns `len(result) >= 1`
 
 ### `parse_fuzz_bullet_block(md: bytes, callee_off: int, callee_len: int, bullet_off: int, bullet_len: int, line_no: int, hdr_tlv: bytes) -> bytes`

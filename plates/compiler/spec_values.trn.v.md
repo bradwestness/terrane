@@ -1,6 +1,6 @@
 # compiler/spec_values
 
-Parses Executable Markdown (`.trn.v.md`) table rows, top-level comma lists, and typed scenario value literals (`int`, `bool`, `unit`, `bytes`/`string`, `buf`, `struct`, `enum`, `@file(...)`, and constant identifiers) into compact TLV streams, and evaluates deterministic property fuzz ranges and pure S-expression oracles.
+Parses VerifiedMark (`.trn.v.md`) table rows, top-level comma lists, and typed scenario value literals (`int`, `bool`, `unit`, `bytes`/`string`, `buf`, `struct`, `enum`, `@file(...)`, and constant identifiers) into compact TLV streams, and evaluates deterministic property fuzz ranges and pure S-expression oracles.
 
 ## Constants
 - `STATUS_ERR = 0`

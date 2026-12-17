@@ -1,4 +1,4 @@
-//! Host bridge for the Stage 3A self-hosted Executable Markdown spec parser
+//! Host bridge for the Stage 3A self-hosted VerifiedMark spec parser
 //! (`compiler/spec_parser.trn` -> `spec_parser.wasm`).
 
 use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes};
@@ -110,189 +110,15 @@ pub struct SelfHostSequenceScenario {
     pub steps: Vec<SelfHostSequenceStep>,
 }
 
-/// Typed body record emitted in document order by `compiler/spec_parser.wasm`.
+/// Parsed `## Bindings` entry (`iface = target`) from `compiler/spec_parser.wasm`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SelfHostSpecRecord {
-    /// `## Constants` entry (`name = value`).
-    Const {
-        /// Constant identifier.
-        name: String,
-        /// Raw value expression slice.
-        value: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// `## Invariants` entry (`TypeName: expr`).
-    Invariant {
-        /// Struct type name.
-        type_name: String,
-        /// Raw invariant expression slice.
-        expr: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// `Given`, `Returns`, or `Param` bullet under an export.
-    Contract {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Raw bullet text (without leading `- `).
-        bullet: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// `#### Examples` Markdown table header row.
-    ExampleHeader {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Raw pipe-delimited header row.
-        row: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// `#### Examples` Markdown table data row.
-    ExampleRow {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Raw pipe-delimited data row.
-        row: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// `#### Case` block start.
-    CaseStart {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Optional case label (after `Case:` / `Case `).
-        label: Option<String>,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// Bullet inside `#### Case`.
-    CaseBullet {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Raw bullet text (without leading `- `).
-        bullet: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// Fenced code payload closed inside `#### Case`.
-    CaseFence {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Raw byte slice between opening and closing fence lines.
-        raw_body: String,
-        /// 1-based source line number of the closing fence.
-        line: usize,
-    },
-    /// `#### State Machine` subsection start.
-    StateMachineStart {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// Metadata bullet inside `#### State Machine`.
-    StateMachineBullet {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Raw bullet text (without leading `- `).
-        bullet: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// Valid `stateDiagram-v2` fence closed inside `#### State Machine`.
-    StateMachineFence {
-        /// Enclosing export index.
-        exp_idx: usize,
-    },
-    /// `#### Simulate (...)` heading.
-    SimulateHeader {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Raw subsection heading text.
-        heading: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// Rule bullet under `#### Simulate`.
-    SimulateBullet {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Raw bullet text (without leading `- `).
-        bullet: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// `#### Fuzz (...)` or `#### Property (...)` heading.
-    FuzzHeader {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Raw subsection heading text.
-        heading: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// Rule bullet under `#### Fuzz` / `#### Property`.
-    FuzzBullet {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Raw bullet text (without leading `- `).
-        bullet: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// `## Topology` section marker.
-    TopologyStart,
-    /// `## Expect Failure` directive (`Stage:` or `Contains:`).
-    ExpectFailure {
-        /// `false` for `Stage:`, `true` for `Contains:`.
-        is_contains: bool,
-        /// Unquoted directive value.
-        value: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// `## Tests` section marker (identifies a test suite spec).
-    TestsSection,
-    /// `## Routes` entry (`METHOD /path -> handler`).
-    Route {
-        /// Uppercase HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`).
-        method: String,
-        /// Route path pattern starting with `/` (e.g. `/orders/:id`).
-        path: String,
-        /// Target exported handler function name.
-        handler: String,
-    },
-    /// `## Interface` section marker (identifies a spec-only interface contract).
-    InterfaceSection,
-    /// `## Bindings` entry (`iface = target`).
-    Binding {
-        /// Interface namespace being bound (e.g. `payments/gateway`).
-        iface: String,
-        /// Concrete implementation namespace (e.g. `payments/stub_gateway`).
-        target: String,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// `#### Scenario: <label>` block start.
-    ScenarioStart {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Optional human-readable scenario label.
-        label: Option<String>,
-        /// 1-based source line number.
-        line: usize,
-    },
-    /// Bullet inside `#### Scenario:`.
-    ScenarioBullet {
-        /// Enclosing export index.
-        exp_idx: usize,
-        /// Raw bullet text (without leading `- `).
-        bullet: String,
-        /// 1-based source line number.
-        line: usize,
-    },
+pub struct SelfHostSpecBinding {
+    /// Interface namespace being bound (e.g. `payments/gateway`).
+    pub iface: String,
+    /// Concrete implementation namespace (e.g. `payments/stub_gateway`).
+    pub target: String,
+    /// 1-based source line number.
+    pub line: usize,
 }
 
 /// Complete structured parse output returned by `compiler/spec_parser.wasm`.
@@ -338,8 +164,8 @@ pub struct SelfHostSpecOutput {
     pub topology_edges: Vec<SelfHostTopologyEdge>,
     /// Parsed `## Sequence` / `### Sequence` Mermaid `sequenceDiagram` scenarios.
     pub sequence_scenarios: Vec<SelfHostSequenceScenario>,
-    /// Ordered body records emitted by `compiler/spec_parser.wasm` for single-pass hydration.
-    pub records: Vec<SelfHostSpecRecord>,
+    /// Parsed `## Bindings` entries (`iface = target`) for `_plate.trn.v.md` manifests.
+    pub bindings: Vec<SelfHostSpecBinding>,
     /// Raw 16-word header emitted by `compiler/spec_parser.wasm` (for chaining into `plate_linker.wasm`).
     pub header_words: Vec<i64>,
     /// Complete flat buffer emitted by `compiler/spec_parser.wasm` (for chaining into `orchestrator.wasm`).
@@ -457,7 +283,7 @@ pub fn parse_markdown_spec_with_wasm(
         mermaid_transitions: decoded.mermaid_transitions,
         topology_edges: decoded.topology_edges,
         sequence_scenarios: decoded.sequence_scenarios,
-        records: decoded.records,
+        bindings: decoded.bindings,
         header_words: words[..HEADER_LEN].to_vec(),
         raw_words: words,
         fuel_consumed: run.fuel_consumed,

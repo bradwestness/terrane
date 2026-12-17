@@ -1,4 +1,4 @@
-//! Tests for the Executable Markdown (`.trn.v.md`) dialect and chained comparisons.
+//! Tests for the VerifiedMark (`.trn.v.md`) dialect and chained comparisons.
 
 use terrane::spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_spec};
 use terrane::wasm::parse_module;

@@ -1,4 +1,4 @@
-; Stage 3A self-hosted component: Executable Markdown (`.trn.v.md`) parser written in Terrane.
+; Stage 3A self-hosted component: VerifiedMark (`.trn.v.md`) parser written in Terrane.
 ; Parses specs, `_policy.trn.v.md` ceilings, and `_plate.trn.v.md` manifests directly from
 ; UTF-8 bytes into a flat `i64` arena buffer with zero-copy source spans, proved 100% bounds-safe by Z3.
 ;
@@ -1816,9 +1816,13 @@
         (then
           (if is_bul
             (then
-              (if (and (not (call slice_starts_ci src bs b "given "))
-                       (not (call slice_starts_ci src bs b "given:")))
+              (if (or (call slice_starts_ci src bs b "given ")
+                      (call slice_starts_ci src bs b "given:"))
                 (then
+                  (if (gt (load st ST_SIM_RULES) 0)
+                    (then (ret (call fail_at out ERR_BAD_SIMULATE line_no))))
+                  (do (call emit_rec out 39 exp_idx bs b line_no 0)))
+                (else
                   (do (call emit_rec out REC_SIMULATE exp_idx (load st ST_SIM_SEEDS) line_no bs b))
                   (store out 12 (add (load out 12) 1))
                   (let prev_r (load st ST_SIM_RULES))
@@ -2420,7 +2424,7 @@
                         (else (let _c (call close_active_seq st out))))))))))))
       (ret unit)))
 
-  ; Parses an Executable Markdown (`.trn.v.md`) byte slice into the packed header + record `buf`.
+  ; Parses a VerifiedMark (`.trn.v.md`) byte slice into the packed header + record `buf`.
   (fn parse_spec_md
     (params (ref src bytes))
     (eff alloc)

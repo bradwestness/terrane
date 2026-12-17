@@ -3,6 +3,7 @@
 use crate::ir::{Module, Type};
 use crate::spec::ast::{Budget, SimulateOp, SimulateScenario};
 use crate::spec::markdown_values::{resolve_case_value, typed_vals_match};
+use crate::spec::scenario_exec::apply_scenario_givens;
 use crate::spec::scenarios::{ScenarioMetrics, check_budget_limits};
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::{RunConfig, TypedVal, run_wasm_typed};
@@ -33,6 +34,7 @@ pub(crate) fn run_simulate_scenario(
     for offset in 0..u64::from(sim.seeds) {
         let seed = sim.seed_start.wrapping_add(offset);
         let mut cfg = base_cfg.clone();
+        apply_scenario_givens(&sim.givens, &mut cfg);
         cfg.seed = seed;
         let label = format!("{} [seed {seed}]", sim.callee);
         let res = match run_wasm_typed(wasm, module, &sim.callee, &resolved_args, &cfg) {

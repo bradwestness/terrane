@@ -1,6 +1,6 @@
 # Terrane
 
-**Terrane** is an experimental, agent-first, self-hosted systems programming language built for **agentic coding confidence**. Humans author Executable Markdown specs (`.trn.v.md`), AI agents write canonical `.trn` implementations inside each Plate's hidden `.trn/` folder, and Z3 formal proofs + runtime export guards + deterministic WebAssembly execution verify every boundary mechanically.
+**Terrane** is an experimental, agent-first, self-hosted systems programming language built for **agentic coding confidence**. Humans author VerifiedMark specs (`.trn.v.md`), AI agents write canonical `.trn` implementations inside each Plate's hidden `.trn/` folder, and Z3 formal proofs + runtime export guards + deterministic WebAssembly execution verify every boundary mechanically.
 
 > In geology, a *terrane* is a distinct crustal fragment that accretes onto a continent along a fault boundary—much like capability-confined WebAssembly modules docking into a minimal host kernel.
 

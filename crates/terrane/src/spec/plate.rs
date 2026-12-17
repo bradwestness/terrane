@@ -194,25 +194,18 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
         }
     }
     let mut bindings = BTreeMap::new();
-    for rec in &parsed.records {
-        if let crate::wasm::SelfHostSpecRecord::Binding {
-            iface,
-            target,
-            line,
-        } = rec
-        {
-            if !is_valid_namespace(iface) || !is_valid_namespace(target) {
-                return Err(md_err(
-                    *line,
-                    format!("invalid binding '{iface}' = '{target}'"),
-                ));
-            }
-            if bindings.insert(iface.clone(), target.clone()).is_some() {
-                return Err(md_err(
-                    *line,
-                    format!("duplicate binding for interface '{iface}'"),
-                ));
-            }
+    for b in &parsed.bindings {
+        if !is_valid_namespace(&b.iface) || !is_valid_namespace(&b.target) {
+            return Err(md_err(
+                b.line,
+                format!("invalid binding '{}' = '{}'", b.iface, b.target),
+            ));
+        }
+        if bindings.insert(b.iface.clone(), b.target.clone()).is_some() {
+            return Err(md_err(
+                b.line,
+                format!("duplicate binding for interface '{}'", b.iface),
+            ));
         }
     }
     Ok(PlateManifest {

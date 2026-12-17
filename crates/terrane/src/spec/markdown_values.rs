@@ -129,6 +129,11 @@ fn decode_simulate(r: &mut TlvReader<'_>) -> Result<Scenario, SpecParseError> {
     let op = SimulateOp::from_tag(op_tag)
         .ok_or_else(|| md_err(1, format!("unknown Simulate op tag {op_tag}")))?;
     let expected = decode_case_val(r)?;
+    let gcnt = r.read_u32().map_err(rt_err)?;
+    let mut givens = Vec::with_capacity(gcnt.min(64));
+    for _ in 0..gcnt {
+        givens.push(decode_scenario_setup(r)?);
+    }
     Ok(Scenario::Simulate(SimulateScenario {
         callee,
         seeds,
@@ -136,6 +141,7 @@ fn decode_simulate(r: &mut TlvReader<'_>) -> Result<Scenario, SpecParseError> {
         args,
         op,
         expected,
+        givens,
     }))
 }
 
@@ -217,6 +223,17 @@ fn decode_stateful_scenario(r: &mut TlvReader<'_>) -> Result<Scenario, SpecParse
     let scnt = r.read_u32().map_err(rt_err)?;
     let mut steps = Vec::with_capacity(scnt.min(64));
     for _ in 0..scnt {
+        let kind = r.read_u8().map_err(rt_err)?;
+        if kind == 1 {
+            let delta_ms = r.read_i64().map_err(rt_err)?;
+            steps.push(ScenarioStep {
+                callee: String::new(),
+                args: Vec::new(),
+                assertions: Vec::new(),
+                advance_clock_ms: Some(delta_ms),
+            });
+            continue;
+        }
         let callee = r.read_str().map_err(rt_err)?;
         let args = decode_case_val_list(r)?;
         let acnt = r.read_u32().map_err(rt_err)?;
@@ -228,6 +245,7 @@ fn decode_stateful_scenario(r: &mut TlvReader<'_>) -> Result<Scenario, SpecParse
             callee,
             args,
             assertions,
+            advance_clock_ms: None,
         });
     }
     Ok(Scenario::Stateful(StatefulScenario {
@@ -258,6 +276,10 @@ fn decode_scenario_setup(r: &mut TlvReader<'_>) -> Result<ScenarioSetup, SpecPar
             body: r.read_bytes().map_err(rt_err)?,
         }),
         5 => Ok(ScenarioSetup::Seed(r.read_u64().map_err(rt_err)?)),
+        6 => Ok(ScenarioSetup::Clock(r.read_i64().map_err(rt_err)?)),
+        7 => Ok(ScenarioSetup::FsAbsent {
+            path: r.read_str().map_err(rt_err)?,
+        }),
         t => Err(md_err(1, format!("unknown ScenarioSetup tag {t}"))),
     }
 }
@@ -299,6 +321,9 @@ fn decode_scenario_assert(r: &mut TlvReader<'_>) -> Result<ScenarioAssert, SpecP
             method: r.read_str().map_err(rt_err)?,
             url: r.read_str().map_err(rt_err)?,
         }),
+        12 => Ok(ScenarioAssert::StdoutContains(
+            r.read_str().map_err(rt_err)?,
+        )),
         t => Err(md_err(1, format!("unknown ScenarioAssert tag {t}"))),
     }
 }

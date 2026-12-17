@@ -14,7 +14,7 @@ Terrane uses **standalone Plates with local hidden `.trn/` folders** (supporting
   - `src/ir/` — Lightweight module/signature metadata, canonical `SExpr` types/formatting, and BLAKE3 content-addressed semantic graph store.
   - `src/smt/` — Minimal Z3 solver subprocess bridge + BLAKE3 `Proved` verdict cache returning structured JSON counterexamples.
   - `src/wasm/` — Embedded fixed-point `.wasm` compiler seeds, `wasmparser` validation, Cranelift AOT precompilation, and deterministic/host-confined `wasmtime` capability runtime (`io`, `clock`, `rng`, `async`/`SimChan`, `fs`, `http`, `db`, `net`).
-  - `src/spec/` — Executable Markdown (`.trn.v.md`) verification harness, Plate linker, executable Plate runner/builder, `.wit` exporter, and API doc driver.
+  - `src/spec/` — VerifiedMark (`.trn.v.md`) verification harness, Plate linker, executable Plate runner/builder, `.wit` exporter, and API doc driver.
   - `src/cli/` & `src/main.rs` — Thin native I/O driver executing `plates/cli/.trn/bootstrap/cli.wasm` for CLI argv routing, workspace formatting, and JSON-RPC 2.0 MCP framing.
 - `docs/` — User-facing documentation synced automatically to the GitHub Wiki via `.github/workflows/publish-wiki.yml`.
 - `scripts/check-file-sizes.sh` — Zero-cost 500-line ceiling enforced on the remaining Stage-0 Rust host kernel (`crates/*/src/**/*.rs`).

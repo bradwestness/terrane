@@ -75,7 +75,7 @@ fn parses_hierarchical_namespaces_and_qualified_callees_across_dialects() {
     let module = parse_module(ir).expect("parse namespaced module");
     assert_eq!(module.name, "compiler/sexpr/lexer");
 
-    // Executable Markdown namespace + WIT mapping.
+    // VerifiedMark namespace + WIT mapping.
     let md_spec = parse_spec(
         r"# compiler/sexpr/lexer
 

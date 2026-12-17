@@ -388,3 +388,248 @@ fn verifiedmark_core_fixtures_verify_end_to_end_with_z3_and_struct_fuzz() {
         bit_rep.scenarios_passed
     );
 }
+
+#[test]
+fn verifiedmark_level2_clock_fs_absent_http_timeout_stdout_contains_and_simulate_givens() {
+    let spec_md = r#"# Level2/HostDemo
+
+## Permissions
+- Only: `alloc, io, clock, rng, fs, http, db`
+
+## Behavior
+
+### `check_env(url: bytes) -> int`
+
+#### Scenario: virtual clock, advance_clock, fs is absent, http timeout, stdout contains
+- Given `clock = "2026-01-01T00:00:00Z"`
+- Given `fs["/tmp/lock"] is absent`
+- Given `http POST "https://api.example/charge" -> timeout`
+- When `check_env("https://api.example/charge")`
+- Then `returns == 1767225600000`
+- Then `stdout contains "timeout:504"`
+- Then `http POST "https://api.example/charge" was called`
+- When `advance_clock(6m)`
+- When `check_env("https://api.example/charge")`
+- Then `returns == 1767225960000`
+
+### `sim_probe(tag: int) -> int`
+
+#### Simulate (5 seeds, seed_start: 100)
+- Given `clock = "2026-01-01T00:00:00Z"`
+- Given `db["ready"] = "yes"`
+- `sim_probe(1) >= 1767225600000`
+"#;
+
+    let module_src = r#"(module Level2/HostDemo
+      (fn check_env
+        (params (ref url bytes))
+        (eff alloc io clock fs http)
+        (ret i64)
+        (body
+          (if (host fs.exists "/tmp/lock") (then (ret -1)))
+          (let _body (host http.post url "ping"))
+          (let st (host http.last_status))
+          (if (eq st 504)
+            (then (do (host io.write_bytes "event=timeout:504\n")))
+            (else (do (host io.write_bytes "event=other\n"))))
+          (ret (host clock.now))))
+      (fn sim_probe
+        (params (val tag i64))
+        (eff alloc clock rng db)
+        (ret i64)
+        (body
+          (if (not (host db.has "ready")) (then (ret -1)))
+          (let r (band (host rng.next_i64) 255))
+          (ret (add (host clock.now) (add tag r))))))"#;
+
+    let spec = parse_spec(spec_md).expect("parse Level 2 HostDemo spec");
+    let module = parse_module(module_src).expect("parse Level 2 HostDemo module");
+    let rep = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(
+        rep.passed,
+        "Level 2 HostDemo should pass all clock/fs/http/stdout/simulate checks: {:?}",
+        rep.failures
+    );
+    assert_eq!(
+        rep.scenarios_passed, 6,
+        "1 stateful scenario + 5 simulate seeds"
+    );
+
+    // Negative parse checks mandated by VerifiedMark Core v0.1 §8.3 / §8.5:
+    let bad_sim_seed = "# Bad/SimSeed\n## Behavior\n### `f(x: int) -> int`\n#### Simulate (3 seeds)\n- Given `seed = 42`\n- `f(1) == 1`\n";
+    assert!(
+        parse_spec(bad_sim_seed).is_err(),
+        "Given seed = ... must be rejected inside #### Simulate"
+    );
+
+    let bad_sim_order = "# Bad/SimOrder\n## Behavior\n### `f(x: int) -> int`\n#### Simulate (3 seeds)\n- `f(1) == 1`\n- Given `clock = \"2026-01-01T00:00:00Z\"`\n";
+    assert!(
+        parse_spec(bad_sim_order).is_err(),
+        "Given after a property rule bullet must be rejected inside #### Simulate"
+    );
+
+    let bad_clock = "# Bad/Clock\n## Behavior\n### `f() -> int`\n#### Scenario: bad\n- Given `clock = \"2026-13-40T99:00:00Z\"`\n- When `f()`\n- Then `returns == 0`\n";
+    assert!(
+        parse_spec(bad_clock).is_err(),
+        "invalid RFC 3339 timestamp must be rejected"
+    );
+
+    let bad_dur = "# Bad/Dur\n## Behavior\n### `f() -> int`\n#### Scenario: bad\n- When `advance_clock(10x)`\n- When `f()`\n- Then `returns == 0`\n";
+    assert!(
+        parse_spec(bad_dur).is_err(),
+        "invalid advance_clock duration unit must be rejected"
+    );
+}
+
+fn assert_valid_verifiedmark_report_v0_1(val: &serde_json::Value) {
+    let allowed_top = [
+        "schema_version",
+        "profile",
+        "tool",
+        "passed",
+        "stage",
+        "message",
+        "witness",
+        "summary",
+        "diagnostics",
+        "extensions",
+    ];
+    let allowed_stages = [
+        "parse",
+        "dependencies",
+        "check",
+        "capabilities",
+        "export",
+        "proof",
+        "budget",
+        "scenario",
+        "simulate",
+        "tool",
+    ];
+    let obj = val.as_object().expect("report root must be JSON object");
+    for k in obj.keys() {
+        assert!(
+            allowed_top.contains(&k.as_str()),
+            "unexpected top-level key '{k}' (additionalProperties: false)"
+        );
+    }
+    assert_eq!(val["schema_version"], "verifiedmark-report/0.1");
+    assert_eq!(val["profile"], "verifiedmark-wasm/0.1");
+    assert_eq!(val["tool"]["name"], "terrane");
+    assert_ne!(val["tool"]["version"].as_str().unwrap_or(""), "");
+    let passed = val["passed"].as_bool().expect("passed bool");
+    let stage = val["stage"].as_str().expect("stage string");
+    if passed {
+        assert_eq!(stage, "ok");
+    } else {
+        assert!(
+            allowed_stages.contains(&stage),
+            "invalid failing stage '{stage}'"
+        );
+    }
+    assert_ne!(val["message"].as_str().unwrap_or(""), "");
+    let diags = val["diagnostics"].as_array().expect("diagnostics array");
+    if !passed {
+        assert!(!diags.is_empty(), "failed report must have >= 1 diagnostic");
+    }
+    for d in diags {
+        let ds = d["stage"].as_str().expect("diagnostic stage");
+        assert!(
+            allowed_stages.contains(&ds),
+            "invalid diagnostic stage '{ds}'"
+        );
+        assert_ne!(d["message"].as_str().unwrap_or(""), "");
+    }
+}
+
+#[test]
+fn terrane_verify_json_conforms_to_verifiedmark_report_v0_1() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("repo root");
+
+    // 1. Passing single-file report.
+    let ok_out = Command::new(terrane_bin())
+        .current_dir(repo_root)
+        .args(["verify", "plates/examples/arena_sum.trn.v.md", "--json"])
+        .output()
+        .expect("run terrane verify --json");
+    assert!(
+        ok_out.status.success(),
+        "verify ok failed: {}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+    let ok_json: serde_json::Value =
+        serde_json::from_slice(&ok_out.stdout).expect("parse passing verifiedmark-report/0.1");
+    assert_valid_verifiedmark_report_v0_1(&ok_json);
+    assert_eq!(ok_json["passed"], true);
+    assert!(ok_json["summary"]["proofs_proved"].as_u64().unwrap_or(0) >= 1);
+
+    // 2. Passing directory report.
+    let dir_out = Command::new(terrane_bin())
+        .current_dir(repo_root)
+        .args(["verify", "plates/greeter", "--json"])
+        .output()
+        .expect("run terrane verify dir --json");
+    assert!(
+        dir_out.status.success(),
+        "verify dir failed: {}",
+        String::from_utf8_lossy(&dir_out.stderr)
+    );
+    let dir_json: serde_json::Value =
+        serde_json::from_slice(&dir_out.stdout).expect("parse dir verifiedmark-report/0.1");
+    assert_valid_verifiedmark_report_v0_1(&dir_json);
+    assert_eq!(dir_json["passed"], true);
+
+    // 3. Failing Z3 proof report (must include witness + non-empty diagnostics).
+    let tmp = std::env::temp_dir().join(format!("terrane_vm_report_{}", std::process::id()));
+    let _ = fs::create_dir_all(tmp.join(".trn"));
+    let bad_spec = tmp.join("fail_proof.trn.v.md");
+    let bad_mod = tmp.join(".trn/fail_proof.trn");
+    fs::write(
+        &bad_spec,
+        "# fail_proof\n## Permissions\n- Only: `pure`\n## Behavior\n### `inc(x: int) -> int`\n- Given `0 <= x <= 10`\n- Returns `result > x`\n",
+    )
+    .expect("write bad spec");
+    fs::write(
+        &bad_mod,
+        "(module fail_proof (fn inc (params (val x i64)) (eff) (ret i64) (body (ret x))))\n",
+    )
+    .expect("write bad mod");
+    let fail_out = Command::new(terrane_bin())
+        .current_dir(repo_root)
+        .args(["verify", bad_spec.to_str().expect("utf8"), "--json"])
+        .output()
+        .expect("run failing terrane verify --json");
+    assert!(
+        !fail_out.status.success(),
+        "failing spec must exit non-zero"
+    );
+    let fail_json: serde_json::Value =
+        serde_json::from_slice(&fail_out.stdout).expect("parse failing verifiedmark-report/0.1");
+    assert_valid_verifiedmark_report_v0_1(&fail_json);
+    assert_eq!(fail_json["passed"], false);
+    assert_eq!(fail_json["stage"], "proof");
+    assert_eq!(fail_json["witness"]["kind"], "smt");
+
+    // 4. Parse error report via `--json`.
+    let parse_bad = tmp.join("bad_parse.trn.v.md");
+    fs::write(&parse_bad, "not a heading\n").expect("write parse bad");
+    let parse_out = Command::new(terrane_bin())
+        .current_dir(repo_root)
+        .args(["verify", parse_bad.to_str().expect("utf8"), "--json"])
+        .output()
+        .expect("run parse-error terrane verify --json");
+    assert!(
+        !parse_out.status.success(),
+        "parse error must exit non-zero"
+    );
+    let parse_json: serde_json::Value =
+        serde_json::from_slice(&parse_out.stdout).expect("parse-error verifiedmark-report/0.1");
+    assert_valid_verifiedmark_report_v0_1(&parse_json);
+    assert_eq!(parse_json["passed"], false);
+    assert_eq!(parse_json["stage"], "parse");
+
+    let _ = fs::remove_dir_all(&tmp);
+}

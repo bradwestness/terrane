@@ -1,4 +1,4 @@
-; Self-hosted Executable Markdown (`.trn.v.md`) value/table/list parser and
+; Self-hosted VerifiedMark (`.trn.v.md`) value/table/list parser and
 ; deterministic property-oracle evaluator + PRNG range sampler.
 ;
 ; Binary output framing for byte-returning entry points:

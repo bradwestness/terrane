@@ -156,6 +156,7 @@ fn build_typed_run_result(
         net_recvs: host.net_state.recvs,
         net_drops: host.net_state.drops,
         net_blocked: host.net_state.blocked,
+        final_clock: host.clock,
     }
 }
 
