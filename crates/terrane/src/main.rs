@@ -12,7 +12,6 @@ use cli::bootstrap_cmd::cmd_bootstrap;
 use cli::cli_bridge::{CliOutcome, Command, parse_cli_argv};
 use cli::component_cmd::cmd_run_component_file;
 use cli::init_cmd::{cmd_init, cmd_std_list};
-use cli::linked_cmd::{cmd_emit_linked, cmd_run_linked};
 use cli::lint_cmd::cmd_lint;
 use cli::mcp;
 use cli::openapi_cmd::cmd_openapi;
@@ -71,13 +70,7 @@ fn dispatch_command(command: Command) -> Result<()> {
             component,
             aot,
             release,
-        } => {
-            if spec.is_some() {
-                cmd_emit_linked(&file, spec.as_deref(), &out, component, aot, release)
-            } else {
-                cmd_emit_self_hosted(&file, &out, component, aot, release)
-            }
-        }
+        } => cmd_emit_self_hosted(&file, spec.as_deref(), &out, component, aot, release),
         Command::Build {
             target,
             out,
@@ -277,20 +270,16 @@ fn dispatch_run(
         };
         let parsed_args = parse_i64_args(args)?;
         let fuel_limit = fuel.unwrap_or(1_000_000);
-        if spec.is_some() {
-            cmd_run_linked(
-                file,
-                spec,
-                fn_name,
-                &parsed_args,
-                seed,
-                fuel_limit,
-                release,
-                json,
-            )
-        } else {
-            cmd_run_self_hosted(file, fn_name, &parsed_args, seed, fuel_limit, release, json)
-        }
+        cmd_run_self_hosted(
+            file,
+            spec,
+            fn_name,
+            &parsed_args,
+            seed,
+            fuel_limit,
+            release,
+            json,
+        )
     } else {
         cmd_run_plate(
             target,

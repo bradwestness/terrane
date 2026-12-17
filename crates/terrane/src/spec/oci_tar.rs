@@ -93,24 +93,3 @@ pub fn unpack_plate_tar(tar_bytes: &[u8], dst_dir: &Path) -> Result<Vec<String>,
     paths.sort();
     Ok(paths)
 }
-
-/// Strictly validates a POSIX relative path inside a Plate archive.
-pub fn validate_rel_path(rel: &str) -> Result<(), String> {
-    let cfg = RunConfig {
-        fuel_limit: 1_000_000,
-        ..RunConfig::default()
-    };
-    let run = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
-        "oci_validate_rel_path",
-        &[WasmArg::Bytes(rel.as_bytes())],
-        OutputKind::Scalar,
-        &cfg,
-    )
-    .map_err(|e| format!("self-hosted oci_validate_rel_path failed: {e}"))?;
-    if run.return_i64 == 1 {
-        Ok(())
-    } else {
-        Err(format!("unsafe archive path '{rel}'"))
-    }
-}

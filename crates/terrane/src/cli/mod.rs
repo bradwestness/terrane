@@ -6,7 +6,6 @@ pub mod cli_workspace;
 pub mod command;
 pub mod component_cmd;
 pub mod init_cmd;
-pub mod linked_cmd;
 pub mod lint_cmd;
 pub mod mcp;
 pub mod mcp_bridge;

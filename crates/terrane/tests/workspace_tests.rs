@@ -6,7 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use terrane::ir::Effect;
-use terrane::spec::{VerifyConfig, apply_policy_ceiling, export_wit, parse_spec, verify_directory};
+use terrane::spec::{VerifyConfig, apply_policy_ceiling, parse_spec, verify_directory};
+use terrane::wasm::export_wit_self_hosted;
 use terrane::wasm::parse_module;
 
 static NEXT_TMP_ID: AtomicU64 = AtomicU64::new(1);
@@ -76,8 +77,7 @@ fn parses_hierarchical_namespaces_and_qualified_callees_across_dialects() {
     assert_eq!(module.name, "compiler/sexpr/lexer");
 
     // VerifiedMark namespace + WIT mapping.
-    let md_spec = parse_spec(
-        r"# compiler/sexpr/lexer
+    let md_raw = r"# compiler/sexpr/lexer
 
 ## Permissions
 - Only: `alloc`
@@ -85,11 +85,10 @@ fn parses_hierarchical_namespaces_and_qualified_callees_across_dialects() {
 ## Behavior
 
 ### `tokenize(x: int) -> int`
-",
-    )
-    .expect("parse namespaced markdown spec");
+";
+    let md_spec = parse_spec(md_raw).expect("parse namespaced markdown spec");
     assert_eq!(md_spec.name, "compiler/sexpr/lexer");
-    let wit = export_wit(&md_spec);
+    let wit = export_wit_self_hosted(md_raw).expect("export wit");
     assert!(
         wit.contains("package compiler:sexpr-lexer@0.1.0;"),
         "unexpected WIT header:\n{wit}"
@@ -100,18 +99,20 @@ fn parses_hierarchical_namespaces_and_qualified_callees_across_dialects() {
     );
 
     // Multi-segment namespace + WIT mapping.
-    let billing_spec = parse_spec(
-        "# billing/ledger/vat\n\n## Permissions\n- Only: pure\n\n## Behavior\n\n### `calc(a: i64) -> i64`\n",
-    )
-    .expect("parse namespaced .trn.v.md");
+    let billing_raw = "# billing/ledger/vat\n\n## Permissions\n- Only: pure\n\n## Behavior\n\n### `calc(a: i64) -> i64`\n";
+    let billing_spec = parse_spec(billing_raw).expect("parse namespaced .trn.v.md");
     assert_eq!(billing_spec.name, "billing/ledger/vat");
-    let billing_wit = export_wit(&billing_spec);
+    let billing_wit = export_wit_self_hosted(billing_raw).expect("export wit");
     assert!(billing_wit.contains("package billing:ledger-vat@0.1.0;"));
 
     // Backward-compatible single-segment WIT mapping.
-    let flat_spec =
-        parse_spec("# arena_sum\n\n## Behavior\n\n### `sum(n: int) -> int`\n").expect("flat spec");
-    assert!(export_wit(&flat_spec).contains("package terrane:arena-sum@0.1.0;"));
+    let flat_raw = "# arena_sum\n\n## Behavior\n\n### `sum(n: int) -> int`\n";
+    let _flat_spec = parse_spec(flat_raw).expect("flat spec");
+    assert!(
+        export_wit_self_hosted(flat_raw)
+            .expect("export wit")
+            .contains("package terrane:arena-sum@0.1.0;")
+    );
 }
 
 #[test]

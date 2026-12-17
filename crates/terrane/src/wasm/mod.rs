@@ -40,7 +40,7 @@ pub mod self_host_values;
 pub mod self_host_verify;
 mod smt_rt;
 pub mod spec_lint;
-pub(crate) mod tlv;
+pub mod tlv;
 mod typed_bridge;
 mod typed_val;
 mod wasm_exec_rt;
@@ -54,13 +54,11 @@ pub use bootstrap::{
     BOOTSTRAP_VCGEN_WASM, EmitError, ParseModuleError, apply_policy_ceiling_self_hosted,
     bootstrap_pipeline, check_complexity_self_hosted, check_module_caps_self_hosted,
     check_module_self_hosted, check_source_self_hosted, collect_module_callees_self_hosted,
-    detect_plate_cycle_self_hosted, emit_doc_css_self_hosted, emit_wasm, emit_wasm_with_exports,
-    emit_wit_self_hosted, export_wit_self_hosted, generate_vcs_for_module,
+    emit_wasm, emit_wasm_with_exports, export_wit_self_hosted, generate_vcs_for_module,
     generate_vcs_for_module_mode, generate_vcs_for_source, generate_vcs_for_source_mode,
-    lower_inline_expr_self_hosted, optimize_ir_self_hosted, parse_function,
-    parse_markdown_spec_raw_self_hosted, parse_markdown_spec_self_hosted, parse_module,
+    lower_inline_expr_self_hosted, parse_function, parse_markdown_spec_self_hosted, parse_module,
     parse_sexprs, render_doc_index_self_hosted, render_doc_module_from_spec_self_hosted,
-    rewrite_dep_module_self_hosted, tree_shake_graph_self_hosted,
+    rewrite_dep_module_self_hosted,
 };
 pub use bridge::{
     BytesRunResult, OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
@@ -114,7 +112,7 @@ pub use self_host_values::{
     eval_oracle_sexpr_self_hosted, parse_int_val_self_hosted, parse_value_tlv_self_hosted,
     sample_range_self_hosted, split_table_row_self_hosted, split_top_level_self_hosted,
 };
-pub use self_host_verify::{FuzzGen, FuzzVar, SelfHostFuzzGen, SelfHostFuzzVar};
+pub use self_host_verify::{FuzzGen, FuzzVar};
 pub use spec_lint::{
     SelfHostLintSummary, lint_markdown_spec_self_hosted, lint_markdown_spec_with_wasm,
 };

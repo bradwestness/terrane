@@ -3,16 +3,8 @@
 
 use serde_json::json;
 use terrane::spec::{DirectoryVerifyReport, VerifyFailure, VerifyReport};
+use terrane::wasm::tlv::TlvWriter;
 use terrane::wasm::{WasmArg, call_cli_bytes};
-
-fn push_str(out: &mut Vec<u8>, s: &str) {
-    out.extend_from_slice(&u32::try_from(s.len()).unwrap_or(u32::MAX).to_le_bytes());
-    out.extend_from_slice(s.as_bytes());
-}
-
-fn push_u32(out: &mut Vec<u8>, v: usize) {
-    out.extend_from_slice(&u32::try_from(v).unwrap_or(u32::MAX).to_le_bytes());
-}
 
 fn render_vm_json(
     passed: bool,
@@ -23,32 +15,32 @@ fn render_vm_json(
     extensions_json: &str,
     diagnostics: &[(&str, &VerifyFailure)],
 ) -> String {
-    let mut buf = Vec::with_capacity(512);
-    buf.push(u8::from(passed));
-    push_str(&mut buf, env!("CARGO_PKG_VERSION"));
-    push_str(&mut buf, message);
-    push_u32(&mut buf, specs_checked);
-    push_u32(&mut buf, proofs_proved);
-    push_u32(&mut buf, examples_checked);
-    push_str(&mut buf, extensions_json);
-    push_u32(&mut buf, diagnostics.len());
+    let mut w = TlvWriter::with_capacity(512);
+    w.push_u8(u8::from(passed));
+    w.push_u32_str(env!("CARGO_PKG_VERSION"));
+    w.push_u32_str(message);
+    w.push_u32(specs_checked);
+    w.push_u32(proofs_proved);
+    w.push_u32(examples_checked);
+    w.push_u32_str(extensions_json);
+    w.push_u32(diagnostics.len());
     for (spec_name, f) in diagnostics {
-        push_str(&mut buf, &f.stage);
-        push_str(&mut buf, spec_name);
-        push_str(&mut buf, &f.message);
+        w.push_u32_str(&f.stage);
+        w.push_u32_str(spec_name);
+        w.push_u32_str(&f.message);
         if let Some(wit) = &f.witness {
-            push_u32(&mut buf, wit.len());
+            w.push_u32(wit.len());
             for (k, v) in wit {
-                push_str(&mut buf, k);
-                push_str(&mut buf, v);
+                w.push_u32_str(k);
+                w.push_u32_str(v);
             }
         } else {
-            push_u32(&mut buf, 0);
+            w.push_u32(0);
         }
     }
     call_cli_bytes(
         "format_verifiedmark_report_json",
-        &[WasmArg::Bytes(&buf)],
+        &[WasmArg::Bytes(&w.into_vec())],
         50_000_000,
     )
     .ok()

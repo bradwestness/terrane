@@ -8,6 +8,7 @@ use crate::cli::lint_cmd::LintProfile;
 use crate::cli::plate_cmd::PlateAction;
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
+use terrane::wasm::tlv::TlvReader;
 use terrane::wasm::{SmtMode, WasmArg, call_cli_bytes};
 
 const DEFAULT_RUN_SEED: u64 = 0x5EED_CAFE_1234_5678;
@@ -45,30 +46,6 @@ pub(crate) fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
     }
 }
 
-fn read_u32_le(buf: &[u8], pos: &mut usize) -> Result<usize> {
-    let end = pos
-        .checked_add(4)
-        .ok_or_else(|| anyhow::anyhow!("TLV offset overflow"))?;
-    let slice = buf
-        .get(*pos..end)
-        .ok_or_else(|| anyhow::anyhow!("truncated TLV length"))?;
-    *pos = end;
-    let val = u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
-    Ok(usize::try_from(val).unwrap_or(0))
-}
-
-pub(crate) fn read_len_prefixed_str(buf: &[u8], pos: &mut usize) -> Result<String> {
-    let len = read_u32_le(buf, pos)?;
-    let end = pos
-        .checked_add(len)
-        .ok_or_else(|| anyhow::anyhow!("TLV length overflow"))?;
-    let slice = buf
-        .get(*pos..end)
-        .ok_or_else(|| anyhow::anyhow!("truncated TLV payload"))?;
-    *pos = end;
-    String::from_utf8(slice.to_vec()).context("non-UTF-8 TLV payload")
-}
-
 #[derive(Default)]
 struct RawFields {
     pos: Vec<String>,
@@ -101,15 +78,12 @@ impl RawFields {
 }
 
 fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
-    let Some((&cmd_id, body)) = rest.split_first() else {
-        bail!("truncated TLV command id");
-    };
+    let mut r = TlvReader::new(rest, "parse_argv");
+    let cmd_id = r.read_u8()?;
     let mut f = RawFields::default();
-    let mut pos = 0usize;
-    while pos < body.len() {
-        let tag = body[pos];
-        pos += 1;
-        let val = read_len_prefixed_str(body, &mut pos)?;
+    while r.remaining() > 0 {
+        let tag = r.read_u8()?;
+        let val = r.read_str()?;
         match tag {
             1 => f.pos.push(val),
             2..=9 | 22..=24 | 29 | 31 => f.flags |= 1u64 << u32::from(tag),

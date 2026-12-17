@@ -136,21 +136,6 @@ pub enum Type {
     Named(String),
 }
 
-impl Type {
-    /// Returns `true` if this type is conservatively a linear-memory resource rather than a copyable scalar.
-    /// (Note: unit-only `enum`s are zero-allocation copyable scalars; check `EnumDef::has_payload` when available.)
-    #[must_use]
-    pub const fn is_resource(&self) -> bool {
-        matches!(self, Self::Buf | Self::Bytes | Self::Named(_))
-    }
-
-    /// Returns `true` if this type is a signed integer (`i32` or `i64`).
-    #[must_use]
-    pub const fn is_int(&self) -> bool {
-        matches!(self, Self::I32 | Self::I64)
-    }
-}
-
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

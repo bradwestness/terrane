@@ -56,7 +56,7 @@ pub fn run_component_typed(
     let mut store = Store::new(engine, VirtualHost::new(run_cfg));
     if !run_cfg.release {
         store
-            .set_fuel(run_cfg.fuel_limit)
+            .set_fuel(run_cfg.fuel_limit.max(1_000_000))
             .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
     } else if let Some(deadline_ms) = run_cfg.epoch_deadline_ms {
         let ticks = (deadline_ms / 10).max(1);
@@ -66,6 +66,11 @@ pub fn run_component_typed(
     let instance = linker
         .instantiate(&mut store, &component)
         .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+    if !run_cfg.release {
+        store
+            .set_fuel(run_cfg.fuel_limit)
+            .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    }
 
     let kebab = to_wit_kebab(fn_name);
     let func = instance

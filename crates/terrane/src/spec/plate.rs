@@ -308,32 +308,6 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
     })
 }
 
-/// Searches `search_roots` to locate and resolve `plate_name`.
-///
-/// Each root may be a multi-plate directory (containing `<root>/<plate_name>/`) or a
-/// standalone single-plate root directory whose `_plate.trn.v.md` declares `# <plate_name>`.
-pub fn discover_plate(plate_name: &str, search_roots: &[PathBuf]) -> Result<ResolvedPlate, String> {
-    if !is_valid_namespace(plate_name) {
-        return Err(format!("invalid plate namespace '{plate_name}'"));
-    }
-    for root in search_roots {
-        if root.join(plate_name).is_dir() || is_matching_root_plate(root, plate_name) {
-            return load_plate(plate_name, root);
-        }
-    }
-    Err(format!(
-        "plate '{plate_name}' not found in any configured search root"
-    ))
-}
-
-fn is_matching_root_plate(root: &Path, plate_name: &str) -> bool {
-    let manifest = root.join(PLATE_FILENAME);
-    let Ok(raw) = fs::read_to_string(&manifest) else {
-        return false;
-    };
-    parse_plate_manifest(&raw).is_ok_and(|m| m.name == plate_name)
-}
-
 /// Resolves a standalone plate (and any recursively included sub-plates) under `plates_root`.
 pub fn load_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlate, String> {
     let plan = inspect_plate(plate_name, plates_root)?;

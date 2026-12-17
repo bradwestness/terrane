@@ -1,7 +1,7 @@
 //! Tests for the VerifiedMark (`.trn.v.md`) dialect and chained comparisons.
 
-use terrane::spec::{VerifyConfig, export_wit, parse_spec, verify_module_against_spec};
-use terrane::wasm::parse_module;
+use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+use terrane::wasm::{export_wit_self_hosted, parse_module};
 
 #[test]
 fn markdown_spec_verifies_chained_comparisons_tables_fuzz_and_wit() {
@@ -58,7 +58,7 @@ Explanatory prose paragraphs are ignored by the verifier.
     assert_eq!(report.obligations_proved, 3);
     assert_eq!(report.scenarios_passed, 33); // 3 table rows + 30 property runs
 
-    let wit = export_wit(&spec);
+    let wit = export_wit_self_hosted(md).expect("export wit");
     assert!(wit.contains("export clamp: func(x: s64, lo: s64, hi: s64) -> s64;"));
 }
 
@@ -903,7 +903,7 @@ Clamps `x` into the closed interval `[lo, hi]`.
     assert_eq!(exp.ensures.len(), 2);
     assert_eq!(spec.scenarios.len(), 4);
 
-    let wit = terrane::spec::export_wit(&spec);
+    let wit = export_wit_self_hosted(md).expect("export wit");
     assert!(wit.contains("/// Deterministic clamping utilities with rich documentation."));
     assert!(wit.contains("/// Clamps `x` into the closed interval `[lo, hi]`."));
 

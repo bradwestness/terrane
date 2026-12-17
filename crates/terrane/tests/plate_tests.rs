@@ -674,7 +674,7 @@ fn build_quote_fetcher_fixture(
          - Returns `len(result) >= 0`\n\
          ### `submit_order(url: bytes, body: bytes) -> int`\n";
     let spec = parse_spec(spec_text).expect("parse spec");
-    let wit = terrane::spec::export_wit(&spec);
+    let wit = terrane::wasm::export_wit_self_hosted(spec_text).expect("export wit");
     assert!(wit.contains("import http-get: func(url: list<u8>) -> list<u8>;"));
     assert!(wit.contains("import http-post: func(url: list<u8>, body: list<u8>) -> list<u8>;"));
     assert!(wit.contains("import http-last-status: func() -> s64;"));
@@ -835,7 +835,7 @@ fn links_and_executes_std_db_with_virtual_simdb_prefix_confinement_cas_and_atten
          ### `upsert_and_swap(key: bytes, init_v: bytes, next_v: bytes) -> bytes`\n\
          - Returns `len(result) >= 0`\n";
     let spec = parse_spec(spec_text).expect("parse spec");
-    let wit = terrane::spec::export_wit(&spec);
+    let wit = terrane::wasm::export_wit_self_hosted(spec_text).expect("export wit");
     assert!(wit.contains("import db-has: func(key: list<u8>) -> bool;"));
     assert!(wit.contains("import db-get: func(key: list<u8>) -> list<u8>;"));
     assert!(wit.contains("import db-put: func(key: list<u8>, value: list<u8>) -> bool;"));
@@ -942,7 +942,7 @@ fn links_and_executes_std_async_stream_with_backpressure_pipe_and_wit() {
          ### `pump_bounded(first: bytes, second: bytes, third: bytes) -> bytes`\n\
          - Returns `len(result) >= 0`\n";
     let spec = parse_spec(spec_text).expect("parse spec");
-    let wit = terrane::spec::export_wit(&spec);
+    let wit = terrane::wasm::export_wit_self_hosted(spec_text).expect("export wit");
     assert!(wit.contains("WASI 0.3 structured async & stream<list<u8>> ABI enabled"));
     assert!(wit.contains("import chan-new: func(cap: s64) -> s64;"));
     assert!(wit.contains("import chan-send: func(ch: s64, chunk: list<u8>) -> bool;"));
@@ -1017,7 +1017,7 @@ fn build_rpc_client_fixture(
          - Returns `len(result) >= 0`\n\
          ### `fastest_peer(a: bytes, b: bytes) -> int`\n";
     let spec = parse_spec(spec_text).expect("parse spec");
-    let wit = terrane::spec::export_wit(&spec);
+    let wit = terrane::wasm::export_wit_self_hosted(spec_text).expect("export wit");
     assert!(wit.contains("import net-connect: func(addr: list<u8>) -> s64;"));
     assert!(wit.contains("import net-send: func(sock: s64, data: list<u8>) -> bool;"));
     assert!(wit.contains("import net-recv: func(sock: s64) -> list<u8>;"));

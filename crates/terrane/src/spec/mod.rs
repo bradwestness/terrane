@@ -27,7 +27,6 @@ mod scenarios;
 pub mod test_runner;
 pub mod verify;
 mod verify_contracts;
-pub mod wit;
 pub mod workspace;
 
 pub use ast::{
@@ -53,8 +52,8 @@ pub use oci::{
 };
 pub use plate::{
     MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, PlateManifest,
-    PlateMember, PlateSummary, ResolvedPlate, TRN_DIR_NAME, discover_plate, load_plate,
-    parse_plate_manifest, read_module_source, resolve_spec_module_path,
+    PlateMember, PlateSummary, ResolvedPlate, TRN_DIR_NAME, load_plate, parse_plate_manifest,
+    read_module_source, resolve_spec_module_path,
 };
 pub use plate_discover::{resolve_linked_trn_source, resolve_plate_target};
 pub use plate_plan::{PlateMemberMetadata, ResolvedPlatePlan, inspect_plate};
@@ -69,7 +68,6 @@ pub use verify::{
     VerifyConfig, VerifyFailure, VerifyReport, check_path_complexity_diagnostics,
     verify_module_against_spec,
 };
-pub use wit::export_wit;
 pub use workspace::{DirectoryVerifyReport, SpecCheckEntry, verify_directory};
 
 /// Parses a VerifiedMark (`.trn.v.md`) specification into the canonical [`Spec`] AST.

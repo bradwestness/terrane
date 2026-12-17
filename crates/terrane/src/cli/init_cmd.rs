@@ -1,12 +1,12 @@
 //! Thin native CLI/MCP host shims for `terrane init` (`cli.wasm::init_project`) and
 //! `terrane std list` / MCP `terrane_std_catalog` (`cli.wasm::list_std_catalog`).
 
-use crate::cli::cli_bridge::read_len_prefixed_str;
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::spec::EMBEDDED_STD_SPECS;
+use terrane::wasm::tlv::TlvReader;
 use terrane::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
 
 /// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` with `smt`/`wasm` disabled
@@ -53,16 +53,7 @@ fn derive_project_slug(name_opt: Option<&str>) -> Result<(PathBuf, String)> {
 }
 
 fn decode_created_paths(payload: &[u8]) -> Result<Vec<String>> {
-    if payload.len() < 4 {
-        bail!("cli.wasm::init_project returned truncated file count");
-    }
-    let count = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
-    let mut pos = 4usize;
-    let mut paths = Vec::with_capacity(count);
-    for _ in 0..count {
-        paths.push(read_len_prefixed_str(payload, &mut pos)?);
-    }
-    Ok(paths)
+    Ok(TlvReader::new(payload, "init_project").read_str_list()?)
 }
 
 /// Project skeleton mode for `terrane init`.

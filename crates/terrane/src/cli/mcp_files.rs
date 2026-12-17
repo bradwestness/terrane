@@ -7,13 +7,13 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane::smt::{Z3Config, prove_smt_bundle, prove_smt_bundle_subset};
+use terrane::smt::Z3Config;
 use terrane::spec::{
     VerifyConfig, parse_spec, resolve_spec_module_path, verify_module_against_spec,
 };
 use terrane::wasm::{
-    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_VCGEN_WASM,
-    SmtMode, check_module_with_wasm, generate_vcs_with_wasm_mode, parse_module,
+    CompileVerifyOutcome, CompileVerifyRequest, SmtMode, parse_module,
+    run_compile_verify_self_hosted,
 };
 
 /// Proves a `.trn` file on disk, optionally restricted to a single function (`function`)
@@ -32,28 +32,6 @@ pub(crate) fn tool_prove_fn(args: &Value) -> Result<Value, String> {
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let check = check_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_CHECKER_WASM,
-        &source,
-    )
-    .map_err(|e| e.to_string())?;
-    if !check.ok {
-        let details = serde_json::to_string(&check).map_err(|e| e.to_string())?;
-        return Err(format!(
-            "module failed static check; cannot prove: {details}"
-        ));
-    }
-
-    let vcs = generate_vcs_with_wasm_mode(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_VCGEN_WASM,
-        &source,
-        smt_mode,
-    )
-    .map_err(|e| e.to_string())?;
     let mod_name = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -63,14 +41,22 @@ pub(crate) fn tool_prove_fn(args: &Value) -> Result<Value, String> {
         use_cache,
         ..Z3Config::default()
     };
-
     let targets = parse_fn_targets(args)?;
-    let report = if targets.is_empty() {
-        prove_smt_bundle(mod_name, &vcs.smt_bundle, &cfg).map_err(|e| e.to_string())?
-    } else {
-        prove_smt_bundle_subset(mod_name, &vcs.smt_bundle, Some(&targets), &cfg)
-            .map_err(|e| e.to_string())?
-    };
+    let mut req = CompileVerifyRequest::new(mod_name, &source);
+    req.do_prove = true;
+    req.smt_mode = smt_mode;
+    req.proof_targets = (!targets.is_empty()).then_some(&targets);
+    req.z3 = Some(&cfg);
+    let compiled = run_compile_verify_self_hosted(&req).map_err(|e| e.to_string())?;
+    if compiled.outcome == CompileVerifyOutcome::CheckFailed {
+        let details = serde_json::to_string(&compiled.check).map_err(|e| e.to_string())?;
+        return Err(format!(
+            "module failed static check; cannot prove: {details}"
+        ));
+    }
+    let report = compiled
+        .smt_report
+        .ok_or_else(|| "self-hosted proof driver returned no SMT report".to_owned())??;
     serde_json::to_value(report).map_err(|e| e.to_string())
 }
 

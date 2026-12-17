@@ -1,7 +1,8 @@
 //! Thin Wasmtime host bridge invoking `cli.wasm` for MCP JSON-RPC 2.0 routing and envelope framing.
 
-use crate::cli::cli_bridge::{CLI_BRIDGE_FUEL, read_len_prefixed_str};
+use crate::cli::cli_bridge::CLI_BRIDGE_FUEL;
 use anyhow::{Context, Result, bail};
+use terrane::wasm::tlv::TlvReader;
 use terrane::wasm::{WasmArg, call_cli_bytes};
 
 pub(crate) enum McpRouteAction {
@@ -56,12 +57,10 @@ pub(crate) fn mcp_wrap_tool_result_wasm(
 }
 
 fn decode_mcp_dispatch(rest: &[u8]) -> Result<McpRouteAction> {
-    let Some((&tool_id, body)) = rest.split_first() else {
-        bail!("truncated MCP dispatch payload");
-    };
-    let mut pos = 0usize;
-    let id_raw = read_len_prefixed_str(body, &mut pos)?;
-    let args_json = read_len_prefixed_str(body, &mut pos)?;
+    let mut r = TlvReader::new(rest, "mcp_route_line");
+    let tool_id = r.read_u8()?;
+    let id_raw = r.read_str()?;
+    let args_json = r.read_str()?;
     Ok(McpRouteAction::Dispatch {
         tool_id,
         id_raw,
