@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
 ### Changed
 - **Strict VerifiedMark 0.2.0 Conformance (`verifiedmark-core/0.2`, `verifiedmark-wasm/0.2`, `verifiedmark-report/0.2`):**
   - Updated `plates/cli/workspace/.trn/vm_report.trn` to emit `verifiedmark-report/0.2` / `verifiedmark-wasm/0.2`, remove the forbidden top-level `witness` field (keeping witnesses on `diagnostics[].witness`), map `policy` failures to `parse`, and support `coverage` and `mutation` stages and witness kinds.
