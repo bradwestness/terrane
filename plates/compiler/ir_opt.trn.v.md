@@ -2,6 +2,9 @@
 
 Self-hosted IR optimization pass consuming `(src: bytes, ast: buf)` from `compiler/sexpr_lexer` and `compiler/sexpr_parser` (after static checking and Z3 verification) and emitting semantics-preserving optimized Terrane IR (`bytes`) prior to `compiler/wasm_emit`. Performs 64-bit constant folding & `(const ...)` / immutable-`let` propagation, algebraic identities & power-of-two multiply strength reduction (`(mul x 2^k) -> (shl x k)`), constant control-flow folding (including `(if ...)` and constant-scrutinee `(switch ...)` folding), call-count- and loop-aware hygienic pure leaf helper inlining (bottom-up up to depth 3, including single-expression `if`-condition inlining), and scalar replacement of small non-escaping local value structs (`<= 8` fields).
 
+## Dependencies
+- `compiler/tokens` (allow: `pure`)
+
 ## Limits
 - Wasm size: <= 48 KB
 

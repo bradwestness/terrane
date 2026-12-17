@@ -70,7 +70,7 @@ Deletes the file at `path`, returning `true` iff a file was present and removed.
 
 Lists all non-symlink files in the virtual filesystem under `prefix` (or all files when `prefix` is empty), sorted lexicographically and separated by `\n`. Returns empty bytes if `prefix` is invalid or escapes the sandbox.
 
-- Param `prefix`: Optional relative directory prefix (e.g. `"plates"` or `""`).
+- Param `prefix`: Optional relative directory prefix (e.g. `"plates"`, `"plates/"`, or `""`; a single trailing `/` is normalized).
 
 - Returns `len(result) >= 0`
 

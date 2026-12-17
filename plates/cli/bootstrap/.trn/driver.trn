@@ -18,26 +18,27 @@
   (const REC_EXPORT i64 1)
   (const REC_DEP i64 4)
 
-  ; Returns canonical stem for compiler pass `idx` (`0..=10`), or empty bytes.
+  ; Returns canonical stem for compiler pass `idx` (`0..=11`), or empty bytes.
   (fn pass_name
     (params (val idx i64))
     (eff)
     (ens (le (len result) 16))
     (ret bytes)
     (body
-      (if (eq idx 0) (then (ret "sexpr_lexer"))
-        (elif (eq idx 1) (ret "sexpr_parser"))
-        (elif (eq idx 2) (ret "ir_checker"))
-        (elif (eq idx 3) (ret "smt_vcgen"))
-        (elif (eq idx 4) (ret "wasm_emit"))
-        (elif (eq idx 5) (ret "spec_parser"))
-        (elif (eq idx 6) (ret "plate_linker"))
-        (elif (eq idx 7) (ret "orchestrator"))
-        (elif (eq idx 8) (ret "doc_emit"))
-        (elif (eq idx 9) (ret "spec_values"))
-        (elif (eq idx 10) (ret "spec_verify"))
-        (elif (eq idx 11) (ret "ir_opt"))
-        (else (ret "")))))
+      (switch idx
+        (case 0 (ret "sexpr_lexer"))
+        (case 1 (ret "sexpr_parser"))
+        (case 2 (ret "ir_checker"))
+        (case 3 (ret "smt_vcgen"))
+        (case 4 (ret "wasm_emit"))
+        (case 5 (ret "spec_parser"))
+        (case 6 (ret "plate_linker"))
+        (case 7 (ret "orchestrator"))
+        (case 8 (ret "doc_emit"))
+        (case 9 (ret "spec_values"))
+        (case 10 (ret "spec_verify"))
+        (case 11 (ret "ir_opt"))
+        (default (ret "")))))
 
   ; --- Low-level StrBuf & binary codec helpers ---
 
@@ -700,10 +701,14 @@
         (decreases (sub PASS_COUNT i))
         (lt i PASS_COUNT)
         (let name (call pass_name i))
-        (let src_path (call path_join3 "compiler/" name ".trn"))
-        (if (not (call std/fs/file::exists src_path))
-          (then (ret (call err_msg3 "failed to load compiler pass '" src_path "'"))))
-        (let raw_src (call std/fs/file::read_bytes src_path))
+        (let src_file (call path_join3 "compiler/" name ".trn"))
+        (let src_dir (call path_join2 "compiler/" name))
+        (let mod_target (select (call std/fs/file::exists src_file) src_file src_dir))
+        (if (or (gt (len mod_target) 2048) (not (call cli/plate/parts::has_module_at_path mod_target)))
+          (then (ret (call err_msg3 "failed to load compiler pass '" src_file "'"))))
+        (let mod_res (call cli/plate/parts::read_module_at_path mod_target))
+        (if (ne (load_u8 mod_res 0) 0) (then (ret mod_res)))
+        (let raw_src (call slice_bytes mod_res 1 (sub (len mod_res) 1)))
         (let_mut linked_in_scratch false)
         (if has_r0
           (then
