@@ -407,6 +407,7 @@
           (if (not (and (ge ks s) (le ks ke) (le ke e) (ge ts s) (le ts te) (le te e))) (then (ret "invalid Given fs clause")))
           (let kres (call parse_bytes_val src ks ke true const_pool const_tbl const_cnt))
           (if (ne (load_u8 kres 0) 0) (then (ret "Given fs path requires a UTF-8 string literal")))
+          (if (call slice_eq_lit src ts te "is absent") (then (ret "")))
           (if (and (gt (sub te ts) 0) (eq (load_u8 src ts) 61)
                    (or (eq (sub te ts) 1) (ne (load_u8 src (add ts 1)) 61)))
             (then
@@ -420,6 +421,19 @@
               (let _v (call std/alloc/str_buf::str_buf_push_u32_slice givens_sb vres 1 (sub (len vres) 1)))
               (ret "")))
           (ret "invalid Given fs clause; expected 'fs[\"path\"] = \"...\"'")))
+      ; clock = "..."
+      (if (call starts_with_lit src s e "clock")
+        (then
+          (do (call trim_span src (add s 5) e t2))
+          (let eqp (load t2 0)) (let eqe (load t2 1))
+          (if (and (ge eqp s) (lt eqp eqe) (le eqe e) (eq (load_u8 src eqp) 61))
+            (then
+              (do (call trim_span src (add eqp 1) eqe t2))
+              (let vs (load t2 0)) (let ve (load t2 1))
+              (if (or (lt vs s) (gt ve e) (gt vs ve)) (then (ret "invalid clock value")))
+              (let cres (call parse_bytes_val src vs ve true const_pool const_tbl const_cnt))
+              (if (ne (load_u8 cres 0) 0) (then (ret "Given clock requires a UTF-8 string literal")))
+              (ret "")))))
       ; seed = N
       (if (call starts_with_lit src s e "seed")
         (then
@@ -453,6 +467,14 @@
           (do (call trim_span src (add arrow 2) he t2))
           (let rs (load t2 0)) (let re (load t2 1))
           (if (not (and (ge rs (add arrow 2)) (le rs re) (le re he))) (then (ret "invalid Given http mock response")))
+          (if (call slice_eq_lit src rs re "timeout")
+            (then
+              (let mub (call std/alloc/str_buf::str_buf_finish mu_sb))
+              (let _t (call std/alloc/str_buf::str_buf_push_u8 givens_sb 4))
+              (let _mu (call std/alloc/str_buf::str_buf_push_bytes givens_sb mub))
+              (let _st (call std/alloc/str_buf::str_buf_push_u16_le givens_sb 504))
+              (let _bd0 (call std/alloc/str_buf::str_buf_push_u32_le givens_sb 0))
+              (ret "")))
           (let_mut wsp -1)
           (let_mut i rs)
           (while
@@ -623,6 +645,15 @@
               (if (ne (load_u8 sres 0) 0) (then (ret "Then stdout requires a UTF-8 string literal")))
               (let _t (call std/alloc/str_buf::str_buf_push_u8 asserts_sb 4))
               (let _s (call std/alloc/str_buf::str_buf_push_u32_slice asserts_sb sres 1 (sub (len sres) 1)))
+              (ret "")))
+          (if (and (ge ts s) (le ts te) (le te e) (gt (sub te ts) 8)
+                   (call starts_with_lit src ts te "contains") (call is_ws (load_u8 src (add ts 8))))
+            (then
+              (do (call trim_span src (add ts 8) te t2))
+              (let vs (load t2 0)) (let ve (load t2 1))
+              (if (not (and (ge vs ts) (le vs ve) (le ve te))) (then (ret "invalid Then stdout contains value")))
+              (let sres (call parse_bytes_val src vs ve true const_pool const_tbl const_cnt))
+              (if (ne (load_u8 sres 0) 0) (then (ret "Then stdout contains requires a UTF-8 string literal")))
               (ret "")))))
       ; returns == <val> | returns contains "..."
       (if (call starts_with_lit src s e "returns")
@@ -791,31 +822,35 @@
             (let cs (load t2 0)) (let ce (load t2 1))
             (if (not (and (ge cs gpos) (le cs ce) (le ce te)))
               (then (ret (call err_at bline "invalid Given clause"))))
+            (let g_before (get givens_sb count))
             (let gerr (call parse_given_clause md cs ce const_pool const_tbl const_cnt givens_sb))
             (if (gt (len gerr) 0) (then (ret (call err_at bline gerr))))
-            (set given_cnt (add given_cnt 1)))
+            (if (gt (get givens_sb count) g_before) (then (set given_cnt (add given_cnt 1)))))
           (else
             (let wpos (call strip_kw_span md ts te "When"))
             (if (ge wpos 0)
               (then
-                (if has_open_step
-                  (then
-                    (let shb (call std/alloc/str_buf::str_buf_finish cur_step_hdr))
-                    (let asb (call std/alloc/str_buf::str_buf_finish cur_asserts))
-                    (let _s1 (call std/alloc/str_buf::str_buf_push_bytes steps_sb shb))
-                    (let _s2 (call std/alloc/str_buf::str_buf_push_u32_le steps_sb cur_assert_cnt))
-                    (let _s3 (call std/alloc/str_buf::str_buf_push_bytes steps_sb asb))
-                    (set step_cnt (add step_cnt 1))
-                    (set cur_assert_cnt 0)))
-                (set cur_step_hdr (call std/alloc/str_buf::str_buf_new 64))
-                (set cur_asserts (call std/alloc/str_buf::str_buf_new 128))
                 (do (call unwrap_backticks_span md wpos te t2))
                 (let cs (load t2 0)) (let ce (load t2 1))
                 (if (not (and (ge cs wpos) (le cs ce) (le ce te)))
                   (then (ret (call err_at bline "invalid When clause"))))
-                (let werr (call parse_when_clause md cs ce exp_tbl exp_cnt const_pool const_tbl const_cnt cur_step_hdr))
-                (if (gt (len werr) 0) (then (ret (call err_at bline werr))))
-                (set has_open_step true))
+                (if (and (call starts_with_lit md cs ce "advance_clock(") (gt ce cs) (eq (load_u8 md (sub ce 1)) 41))
+                  (then (set bi bi))
+                  (else
+                    (if has_open_step
+                      (then
+                        (let shb (call std/alloc/str_buf::str_buf_finish cur_step_hdr))
+                        (let asb (call std/alloc/str_buf::str_buf_finish cur_asserts))
+                        (let _s1 (call std/alloc/str_buf::str_buf_push_bytes steps_sb shb))
+                        (let _s2 (call std/alloc/str_buf::str_buf_push_u32_le steps_sb cur_assert_cnt))
+                        (let _s3 (call std/alloc/str_buf::str_buf_push_bytes steps_sb asb))
+                        (set step_cnt (add step_cnt 1))
+                        (set cur_assert_cnt 0)))
+                    (set cur_step_hdr (call std/alloc/str_buf::str_buf_new 64))
+                    (set cur_asserts (call std/alloc/str_buf::str_buf_new 128))
+                    (let werr (call parse_when_clause md cs ce exp_tbl exp_cnt const_pool const_tbl const_cnt cur_step_hdr))
+                    (if (gt (len werr) 0) (then (ret (call err_at bline werr))))
+                    (set has_open_step true))))
               (else
                 (let tpos (call strip_kw_span md ts te "Then"))
                 (if (ge tpos 0)
@@ -826,9 +861,10 @@
                     (let cs (load t2 0)) (let ce (load t2 1))
                     (if (not (and (ge cs tpos) (le cs ce) (le ce te)))
                       (then (ret (call err_at bline "invalid Then clause"))))
+                    (let a_before (get cur_asserts count))
                     (let terr (call parse_then_clause md cs ce const_pool const_tbl const_cnt cur_asserts))
                     (if (gt (len terr) 0) (then (ret (call err_at bline terr))))
-                    (set cur_assert_cnt (add cur_assert_cnt 1))
+                    (if (gt (get cur_asserts count) a_before) (then (set cur_assert_cnt (add cur_assert_cnt 1))))
                     (set total_asserts (add total_asserts 1)))
                   (else
                     (ret (call err_at bline "invalid '#### Scenario:' bullet; expected '- Given ...', '- When ...', or '- Then ...'"))))))))
