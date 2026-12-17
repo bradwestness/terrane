@@ -1,6 +1,6 @@
 # std/alloc
 
-Arena-backed standard library containers and codecs (`bitset`, `blake3`, `btree_map`, `byte_buf`, `clock_cache`, `deque`, `heap`, `leb128`, `map`, `result`, `set`, `str_buf`, `str_map`, `vec`).
+Arena-backed standard library containers and codecs (`bitset`, `blake3`, `btree_map`, `byte_buf`, `clock_cache`, `deque`, `heap`, `leb128`, `map`, `result`, `set`, `sha256`, `str_buf`, `str_map`, `vec`).
 
 ## Permissions
 - Only: `alloc`

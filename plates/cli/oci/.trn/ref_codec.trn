@@ -1,0 +1,169 @@
+; Self-hosted OCI reference parser (`[oci://|http://|https://]<registry>/<repo>[:<tag>|@<digest>]`).
+(module cli/oci/ref_codec
+  (fn err_msg
+    (params (ref msg bytes))
+    (eff alloc)
+    (req (le (len msg) 4096))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sb (call std/alloc/str_buf::str_buf_new (add (len msg) 1)))
+      (let _t (call std/alloc/str_buf::str_buf_push_u8 sb 1))
+      (let _m (call std/alloc/str_buf::str_buf_push_bytes sb msg))
+      (let out (call std/alloc/str_buf::str_buf_finish sb))
+      (if (lt (len out) 1)
+        (then
+          (let fb (alloc_bytes 1))
+          (store_u8 fb 0 1)
+          (ret fb)))
+      (ret out)))
+
+  (fn has_prefix
+    (params (ref s bytes) (val start i64) (val end i64) (ref pfx bytes))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len s))))
+    (ens (or (not result) (ge (sub end start) (len pfx))))
+    (ret bool)
+    (body
+      (let plen (len pfx))
+      (if (lt (sub end start) plen) (then (ret false)))
+      (ret (call std/core/cursor::slices_eq s start plen pfx 0 plen))))
+
+  (fn contains_byte
+    (params (ref s bytes) (val start i64) (val end i64) (val needle i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len s))))
+    (ret bool)
+    (body
+      (let idx (call std/core/cursor::index_of_byte s start end needle))
+      (ret (ge idx 0))))
+
+  (fn rfind_byte
+    (params (ref s bytes) (val start i64) (val end i64) (val needle i64))
+    (eff)
+    (req (and (ge start 0) (le start end) (le end (len s))))
+    (ens (or (eq result -1) (and (ge result start) (lt result end))))
+    (ret i64)
+    (body
+      (let_mut i end)
+      (while
+        (inv (and (ge i start) (le i end)))
+        (decreases (sub i start))
+        (gt i start)
+        (set i (sub i 1))
+        (if (eq (load_u8 s i) needle)
+          (then (ret i))))
+      (ret -1)))
+
+  (fn parse_oci_ref
+    (params (ref raw bytes))
+    (eff alloc)
+    (req (le (len raw) 4096))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len raw))
+      (let start (call std/core/cursor::trim_start raw 0 n))
+      (let end (call std/core/cursor::trim_end raw start n))
+      (if (eq start end)
+        (then (ret (call err_msg "invalid OCI reference: empty"))))
+      (let_mut k start)
+      (while
+        (inv (and (ge k start) (le k end)))
+        (decreases (sub end k))
+        (lt k end)
+        (let ch (load_u8 raw k))
+        (if (or (le ch 32) (eq ch 127))
+          (then (ret (call err_msg "invalid OCI reference: control or whitespace character"))))
+        (set k (add k 1)))
+
+      ; Optional scheme prefix: 0 = auto, 1 = http, 2 = https.
+      (let_mut explicit_scheme 0)
+      (let_mut rest_start start)
+      (if (call has_prefix raw start end "https://")
+        (then
+          (set explicit_scheme 2)
+          (set rest_start (add start 8)))
+        (else
+          (if (call has_prefix raw start end "http://")
+            (then
+              (set explicit_scheme 1)
+              (set rest_start (add start 7)))
+            (else
+              (if (call has_prefix raw start end "oci://")
+                (then (set rest_start (add start 6))))))))
+
+      (let slash (call std/core/cursor::index_of_byte raw rest_start end 47))
+      (if (lt slash 0)
+        (then (ret (call err_msg "invalid OCI reference: expected <registry>/<repo>[:<tag>]"))))
+      (let reg_start rest_start)
+      (let reg_end slash)
+      (let rr_start (add slash 1))
+      (let rr_end end)
+      (if (or (eq reg_start reg_end)
+              (eq rr_start rr_end)
+              (call contains_byte raw reg_start reg_end 64)
+              (call contains_byte raw reg_start reg_end 92))
+        (then (ret (call err_msg "invalid OCI registry/repository"))))
+
+      (let_mut repo_start rr_start)
+      (let_mut repo_end rr_end)
+      (let_mut ref_start 0)
+      (let_mut ref_end 0)
+      (let_mut use_latest false)
+
+      (let at_pos (call std/core/cursor::index_of_byte raw rr_start rr_end 64))
+      (if (ge at_pos 0)
+        (then
+          (set repo_end at_pos)
+          (set ref_start (add at_pos 1))
+          (set ref_end rr_end)
+          (if (or (ne (sub ref_end ref_start) 71)
+                  (not (call has_prefix raw ref_start ref_end "sha256:")))
+            (then (ret (call err_msg "invalid OCI digest")))))
+        (else
+          (let colon_pos (call rfind_byte raw rr_start rr_end 58))
+          (if (ge colon_pos 0)
+            (then
+              (set repo_end colon_pos)
+              (set ref_start (add colon_pos 1))
+              (set ref_end rr_end)
+              (if (or (eq ref_start ref_end)
+                      (call contains_byte raw ref_start ref_end 47))
+                (then (ret (call err_msg "invalid OCI tag")))))
+            (else
+              (set use_latest true)))))
+
+      (let dotdot (call std/core/cursor::index_of_slice raw repo_start ".."))
+      (if (or (eq repo_start repo_end)
+              (eq (load_u8 raw repo_start) 47)
+              (eq (load_u8 raw (sub repo_end 1)) 47)
+              (and (ge dotdot 0) (le (add dotdot 2) repo_end)))
+        (then (ret (call err_msg "invalid OCI repository"))))
+
+      (let is_loopback
+        (or (call has_prefix raw reg_start reg_end "127.0.0.1")
+            (or (call has_prefix raw reg_start reg_end "localhost")
+                (call has_prefix raw reg_start reg_end "[::1]"))))
+      (let_mut is_http false)
+      (if (eq explicit_scheme 1)
+        (then (set is_http true))
+        (else
+          (if (eq explicit_scheme 0)
+            (then (set is_http is_loopback)))))
+
+      (let sb (call std/alloc/str_buf::str_buf_new (add n 64)))
+      (let _ok (call std/alloc/str_buf::str_buf_push_u8 sb 0))
+      (if is_http
+        (then (let _s (call std/alloc/str_buf::str_buf_push_u32_bytes sb "http")))
+        (else (let _s (call std/alloc/str_buf::str_buf_push_u32_bytes sb "https"))))
+      (let _r (call std/alloc/str_buf::str_buf_push_u32_slice sb raw reg_start (sub reg_end reg_start)))
+      (let _p (call std/alloc/str_buf::str_buf_push_u32_slice sb raw repo_start (sub repo_end repo_start)))
+      (if use_latest
+        (then (let _t (call std/alloc/str_buf::str_buf_push_u32_bytes sb "latest")))
+        (else (let _t (call std/alloc/str_buf::str_buf_push_u32_slice sb raw ref_start (sub ref_end ref_start)))))
+      (let out (call std/alloc/str_buf::str_buf_finish sb))
+      (if (lt (len out) 1)
+        (then (ret (call err_msg "OCI ref buffer overflow"))))
+      (ret out)))
+)

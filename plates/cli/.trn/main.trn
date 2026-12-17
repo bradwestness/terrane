@@ -284,4 +284,70 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/init/catalog::list_std_catalog filter json)))))
+      (ret (call cli/init/catalog::list_std_catalog filter json))))
+
+  ; Exported FIPS 180-4 SHA-256 raw digest via `std/alloc/sha256`.
+  (fn sha256_digest
+    (params (ref data bytes))
+    (eff alloc)
+    (ens (eq (len result) 32))
+    (ret bytes)
+    (body
+      (ret (call std/alloc/sha256::sha256_digest data))))
+
+  ; Exported FIPS 180-4 SHA-256 hex digest via `std/alloc/sha256`.
+  (fn sha256_hex
+    (params (ref data bytes))
+    (eff alloc)
+    (ens (eq (len result) 64))
+    (ret bytes)
+    (body
+      (ret (call std/alloc/sha256::sha256_hex data))))
+
+  ; Exported OCI Plate archive relative path validator.
+  (fn oci_validate_rel_path
+    (params (ref rel bytes))
+    (eff)
+    (req (le (len rel) 4096))
+    (ret bool)
+    (body
+      (ret (call cli/oci/tar::validate_rel_path rel))))
+
+  ; Exported OCI Plate POSIX USTAR encoder.
+  (fn oci_encode_ustar
+    (params (ref files_tlv bytes))
+    (eff alloc)
+    (req (le (len files_tlv) 33554432))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/oci/tar::encode_ustar files_tlv))))
+
+  ; Exported OCI Plate directory USTAR bundler.
+  (fn oci_pack_plate_tar
+    (params)
+    (eff alloc fs)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/oci/tar::pack_plate_tar))))
+
+  ; Exported OCI Plate hardened USTAR extractor.
+  (fn oci_unpack_plate_tar
+    (params (ref tar_bytes bytes))
+    (eff alloc fs)
+    (req (le (len tar_bytes) 40000000))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/oci/tar::unpack_plate_tar tar_bytes))))
+
+  ; Exported OCI registry reference parser.
+  (fn oci_parse_ref
+    (params (ref raw bytes))
+    (eff alloc)
+    (req (le (len raw) 4096))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/oci/ref_codec::parse_oci_ref raw)))))
