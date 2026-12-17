@@ -6,17 +6,23 @@ use crate::wasm::{
     OutputKind, RunConfig, RuntimeError, WasmArg, parse_markdown_spec_self_hosted, run_wasm_args,
 };
 
-/// Emits an `OpenAPI` 3.1.0 + JSON Schema 2020-12 JSON string from raw `.trn.v.md` bytes and
-/// `spec_parser.wasm`'s flat 6-word record buffer (with effective policy header words `4..8`).
-/// Returns an empty string when the spec declares zero `## Routes`.
-pub fn emit_openapi_json_self_hosted(
-    spec_src: &[u8],
-    spec_buf: &[i64],
-) -> Result<String, RuntimeError> {
+/// Parses `.trn.v.md` source via `spec_parser.wasm` and emits its `OpenAPI` 3.1.0 JSON via
+/// `doc_emit.wasm::emit_openapi_json` (empty string when the spec declares zero `## Routes`).
+pub fn export_openapi_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
+    let parsed = parse_markdown_spec_self_hosted(spec_md)?.map_err(|e| {
+        RuntimeError::Wasmtime(format!(
+            "spec parse error at line {}: {}",
+            e.line,
+            e.describe()
+        ))
+    })?;
     let run = run_wasm_args(
         &active_seed(PASS_DOC_EMIT),
         "emit_openapi_json",
-        &[WasmArg::Bytes(spec_src), WasmArg::I64Buf(spec_buf)],
+        &[
+            WasmArg::Bytes(spec_md.as_bytes()),
+            WasmArg::I64Buf(&parsed.raw_words),
+        ],
         OutputKind::Bytes,
         &RunConfig {
             fuel_limit: 20_000_000,
@@ -31,17 +37,4 @@ pub fn emit_openapi_json_self_hosted(
             "doc_emit::emit_openapi_json returned invalid UTF-8: {e}"
         ))
     })
-}
-
-/// Parses `.trn.v.md` source via `spec_parser.wasm` and emits its `OpenAPI` 3.1.0 JSON via
-/// `doc_emit.wasm::emit_openapi_json`.
-pub fn export_openapi_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
-    let parsed = parse_markdown_spec_self_hosted(spec_md)?.map_err(|e| {
-        RuntimeError::Wasmtime(format!(
-            "spec parse error at line {}: {}",
-            e.line,
-            e.describe()
-        ))
-    })?;
-    emit_openapi_json_self_hosted(spec_md.as_bytes(), &parsed.raw_words)
 }

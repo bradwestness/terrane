@@ -1,10 +1,12 @@
 //! Portable `VerifiedMark` spec linter (`terrane lint [path...] [--profile core|wasm] [--json]`),
-//! powered directly by Terrane's zero-import `compiler/bootstrap/spec_parser.wasm`.
+//! delegating discovery, linting, and report formatting to self-hosted `cli.wasm::lint_specs`.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
-use terrane::wasm::lint_markdown_spec_self_hosted;
+use std::path::PathBuf;
+use terrane::wasm::tlv::TlvWriter;
+use terrane::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LintProfile {
@@ -12,142 +14,74 @@ pub(crate) enum LintProfile {
     Wasm,
 }
 
-impl LintProfile {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Core => "core",
-            Self::Wasm => "wasm",
-        }
-    }
-
-    pub(crate) const fn is_core_only(self) -> bool {
-        matches!(self, Self::Core)
-    }
-}
-
-/// Lints one or more `VerifiedMark` spec files or directories via `spec_parser.wasm`.
+/// Lints one or more `VerifiedMark` spec files or directories via `cli.wasm::lint_specs`.
 pub(crate) fn cmd_lint(paths: &[PathBuf], profile: LintProfile, json: bool) -> Result<()> {
-    let targets = collect_lint_targets(paths)?;
-    let core_only = profile.is_core_only();
-    let mut diagnostics = Vec::new();
-    let mut passed = 0usize;
-
-    for file in &targets {
-        let raw = fs::read_to_string(file)
-            .with_context(|| format!("failed to read spec '{}'", file.display()))?;
-        match lint_markdown_spec_self_hosted(&raw, core_only)
-            .with_context(|| format!("spec_parser.wasm failed on '{}'", file.display()))?
-        {
-            Ok(_) => passed += 1,
-            Err(err) => {
-                diagnostics.push(serde_json::json!({
-                    "file": file.display().to_string(),
-                    "line": err.line,
-                    "code": err.code,
-                    "message": err.describe(),
-                }));
-            }
-        }
-    }
-
-    let ok = diagnostics.is_empty();
-    if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "profile": profile.as_str(),
-                "checked": targets.len(),
-                "passed": passed,
-                "failed": diagnostics.len(),
-                "ok": ok,
-                "diagnostics": diagnostics,
-            }))?
-        );
-    } else if ok {
-        println!(
-            "lint ok: {} spec(s) conform to VerifiedMark ({})",
-            targets.len(),
-            profile.as_str()
-        );
-    } else {
-        for d in &diagnostics {
-            eprintln!(
-                "lint error: {}:{}: [E{}] {}",
-                d["file"].as_str().unwrap_or(""),
-                d["line"].as_u64().unwrap_or(1),
-                d["code"].as_i64().unwrap_or(0),
-                d["message"].as_str().unwrap_or("spec parse error")
-            );
-        }
-        eprintln!(
-            "lint failed: {}/{} spec(s) failed VerifiedMark ({}) checks",
-            diagnostics.len(),
-            targets.len(),
-            profile.as_str()
-        );
-    }
-
-    if !ok {
-        std::process::exit(1);
-    }
-    Ok(())
-}
-
-fn collect_lint_targets(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let roots: Vec<PathBuf> = if paths.is_empty() {
         vec![PathBuf::from("plates")]
     } else {
         paths.to_vec()
     };
-    let mut out = Vec::new();
-    for root in roots {
+    let mut fs_files = BTreeMap::new();
+    let mut fs_host_mounts = BTreeMap::new();
+    let mut req = TlvWriter::with_capacity(256);
+    req.push_u8(u8::from(matches!(profile, LintProfile::Core)));
+    req.push_u8(u8::from(json));
+    req.push_u32(roots.len());
+    for (idx, root) in roots.iter().enumerate() {
+        let disp = root.display().to_string();
         if root.is_file() {
-            out.push(root);
-            continue;
-        }
-        if !root.is_dir() {
-            anyhow::bail!("lint target '{}' does not exist", root.display());
-        }
-        let mut trn_md = Vec::new();
-        let mut any_md = Vec::new();
-        walk_md_dir(&root, &mut trn_md, &mut any_md)?;
-        if trn_md.is_empty() {
-            out.extend(any_md);
+            let key = format!("f{idx}");
+            let bytes = fs::read(root)
+                .with_context(|| format!("failed to read spec '{}'", root.display()))?;
+            fs_files.insert(key.clone(), bytes);
+            req.push_u8(0);
+            req.push_u32_str(&key);
+            req.push_u32_str(&disp);
+        } else if root.is_dir() {
+            let key = format!("r{idx}");
+            fs_host_mounts.insert(key.clone(), root.clone());
+            req.push_u8(1);
+            req.push_u32_str(&key);
+            req.push_u32_str(&disp);
         } else {
-            out.extend(trn_md);
+            bail!("lint target '{}' does not exist", root.display());
         }
     }
-    out.sort();
-    out.dedup();
-    if out.is_empty() {
-        anyhow::bail!("no VerifiedMark Markdown files found under target path(s)");
-    }
-    Ok(out)
-}
 
-fn walk_md_dir(dir: &Path, trn_md: &mut Vec<PathBuf>, any_md: &mut Vec<PathBuf>) -> Result<()> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .with_context(|| format!("failed to read directory '{}'", dir.display()))?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .collect();
-    entries.sort();
-    for p in entries {
-        if p.is_dir() {
-            let hidden = p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with('.'));
-            if !hidden {
-                walk_md_dir(&p, trn_md, any_md)?;
-            }
-        } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-            if name.ends_with(".trn.v.md") {
-                trn_md.push(p);
-            } else if name.ends_with(".v.md") {
-                any_md.push(p);
-            }
+    let cfg = RunConfig {
+        fuel_limit: 500_000_000,
+        fs_files,
+        fs_host_mounts,
+        fs_read_only: true,
+        ..RunConfig::default()
+    };
+    let out = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
+        "lint_specs",
+        &[WasmArg::Bytes(&req.into_vec())],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .context("self-hosted cli.wasm::lint_specs failed")?
+    .output_bytes
+    .unwrap_or_default();
+    let Some((&status, body)) = out.split_first() else {
+        bail!("cli.wasm::lint_specs returned empty output");
+    };
+    let text = String::from_utf8_lossy(body);
+    match status {
+        0 => {
+            print!("{text}");
+            Ok(())
         }
+        1 => {
+            if json {
+                print!("{text}");
+            } else {
+                eprint!("{text}");
+            }
+            std::process::exit(1);
+        }
+        _ => bail!("{text}"),
     }
-    Ok(())
 }

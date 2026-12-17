@@ -26,8 +26,8 @@ Walks virtual mounts `specs` and `src`, validates ancestor `_plate.trn.v.md` pol
 monotonic capability, resource-budget, SMT overflow mode, and structural complexity ceilings for
 every discovered `.trn.v.md` spec, resolves matching `.trn` modules by unique module name or
 normalized relative stem, and returns a TLV plan `[0, u32 policies_loaded, u32 spec_count, ...]`
-(with each entry carrying effective capabilities, wasm/arena/fuel budgets, and the 5 complexity
-limits) or a hard-error payload `[1, utf8_msg...]`.
+(with each entry carrying effective capabilities, wasm/arena/fuel budgets, the 5 complexity
+limits, and a 1-byte `is_interface` flag) or a hard-error payload `[1, utf8_msg...]`.
 
 - Given `len(specs_label) <= 2048 and len(src_label) <= 2048`
 - Returns `len(result) >= 1`
