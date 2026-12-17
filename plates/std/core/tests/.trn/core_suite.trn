@@ -41,4 +41,24 @@
       (if (ne (call std/core/sort::lower_bound arr 20) 1) (then (ret false)))
       (if (ne (call std/core/sort::binary_search arr 30) 3) (then (ret false)))
       (if (ne (call std/core/sort::binary_search arr 99) -1) (then (ret false)))
-      (ret true))))
+      (ret true)))
+
+  (fn format_u64_case
+    (params (val v i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call std/alloc/str_buf::str_buf_new 24))
+      (do (call std/alloc/str_buf::str_buf_push_u64 b v))
+      (ret (call std/alloc/str_buf::str_buf_finish b))))
+
+  (fn format_u64_clamped
+    (params (val v i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let dst (alloc_bytes 4))
+      (let end (call std/core/fmt::write_u64 dst 0 v))
+      (let out (alloc_bytes end))
+      (if (gt end 0) (then (copy_bytes out 0 dst 0 end)))
+      (ret out))))

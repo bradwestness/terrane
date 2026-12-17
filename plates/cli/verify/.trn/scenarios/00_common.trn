@@ -418,12 +418,7 @@
     (body
       (do (call sb::str_buf_push_u32_bytes out "seed"))
       (let d (call sb::str_buf_new 24))
-      (if (ge seed 0)
-        (then (do (call sb::str_buf_push_i64 d seed)))
-        (else
-          (let h (shr_u seed 1))
-          (do (call sb::str_buf_push_i64 d (div h 5)))
-          (do (call sb::str_buf_push_u8 d (add 48 (add (mul (rem h 5) 2) (band seed 1)))))))
+      (do (call sb::str_buf_push_u64 d seed))
       (do (call sb::str_buf_push_u32_bytes out (call sb::str_buf_finish d)))
       (ret unit)))
 

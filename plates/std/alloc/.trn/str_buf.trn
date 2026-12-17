@@ -242,6 +242,23 @@
       (set_field b count end_pos)
       (ret end_pos)))
 
+  ; Appends unsigned base-10 decimal representation of `value` via `std/core/fmt::write_u64`.
+  (fn str_buf_push_u64
+    (params (mut b StrBuf) (val value i64))
+    (eff alloc)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (and (eq result (get b count)) (ge (get b count) (old (get b count))) (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ret i64)
+    (body
+      (let used (get b count))
+      (if (gt used (sub MAX_BYTES 20)) (then (ret used)))
+      (let need (add used 20))
+      (do (call ensure_cap b need))
+      (let buf_ref (get b data))
+      (let end_pos (call std/core/fmt::write_u64 buf_ref used value))
+      (set_field b count end_pos)
+      (ret end_pos)))
+
   ; Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping (no-op if cap exceeded).
   (fn str_buf_push_json_str
     (params (mut b StrBuf) (ref src bytes))
