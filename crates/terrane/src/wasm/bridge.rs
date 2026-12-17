@@ -181,43 +181,6 @@ pub fn run_wasm_with_bytes(
     run_wasm_args(wasm_bytes, fn_name, &args, output_kind, run_cfg)
 }
 
-/// Copies `slices` into linear memory and calls `fn_name(b0, b1, ..., extra_args...)`.
-pub fn run_wasm_with_bytes_slices(
-    wasm_bytes: &[u8],
-    fn_name: &str,
-    slices: &[&[u8]],
-    extra_args: &[i64],
-    output_kind: OutputKind,
-    run_cfg: &RunConfig,
-) -> Result<BytesRunResult, RuntimeError> {
-    run_wasm_with_raw_args(
-        wasm_bytes,
-        fn_name,
-        &[],
-        slices,
-        extra_args,
-        output_kind,
-        run_cfg,
-    )
-}
-
-/// Copies `slices` into linear memory and calls `fn_name(prefix_args..., b0, ..., extra_args...)`.
-pub fn run_wasm_with_raw_args(
-    wasm_bytes: &[u8],
-    fn_name: &str,
-    prefix_args: &[i64],
-    slices: &[&[u8]],
-    extra_args: &[i64],
-    output_kind: OutputKind,
-    run_cfg: &RunConfig,
-) -> Result<BytesRunResult, RuntimeError> {
-    let mut args = Vec::with_capacity(prefix_args.len() + slices.len() + extra_args.len());
-    args.extend(prefix_args.iter().copied().map(WasmArg::Scalar));
-    args.extend(slices.iter().copied().map(WasmArg::Bytes));
-    args.extend(extra_args.iter().copied().map(WasmArg::Scalar));
-    run_wasm_args(wasm_bytes, fn_name, &args, output_kind, run_cfg)
-}
-
 /// Copies `input_i64s` into linear memory as a `buf` handle and invokes `fn_name(buf, extra_args...)`.
 pub fn run_wasm_with_i64s(
     wasm_bytes: &[u8],
@@ -249,23 +212,6 @@ pub fn run_wasm_with_bytes_and_i64s(
         output_kind,
         run_cfg,
     )
-}
-
-/// Copies `input_bytes` and `input_i64s` and invokes `fn_name(bytes, buf, extra_args...)`.
-pub fn run_wasm_with_bytes_i64s_and_args(
-    wasm_bytes: &[u8],
-    fn_name: &str,
-    input_bytes: &[u8],
-    input_i64s: &[i64],
-    extra_args: &[i64],
-    output_kind: OutputKind,
-    run_cfg: &RunConfig,
-) -> Result<BytesRunResult, RuntimeError> {
-    let mut args = Vec::with_capacity(2 + extra_args.len());
-    args.push(WasmArg::Bytes(input_bytes));
-    args.push(WasmArg::I64Buf(input_i64s));
-    args.extend(extra_args.iter().copied().map(WasmArg::Scalar));
-    run_wasm_args(wasm_bytes, fn_name, &args, output_kind, run_cfg)
 }
 
 pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {

@@ -449,7 +449,11 @@ fn format_diag_message(code: SelfHostDiagCode, detail: i64, source: &str) -> Str
             "cannot assign with `(set ...)` to immutable binding or `const`".to_owned()
         }
         SelfHostDiagCode::EAliasingConflict => {
-            "exclusive aliasing or concurrent `join`/`race` conflict".to_owned()
+            if detail == 1 {
+                "cannot pass `mut`/`mv` argument inside short-circuiting `(and ...)` / `(or ...)` / `(implies ...)` operand".to_owned()
+            } else {
+                "exclusive aliasing or concurrent `join`/`race` conflict".to_owned()
+            }
         }
         SelfHostDiagCode::EEffectInContract => {
             format!(

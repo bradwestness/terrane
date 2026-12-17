@@ -84,11 +84,17 @@ impl Z3Worker {
         query: &SmtQuery,
         timeout_ms: u32,
     ) -> Result<SolverOutcome, WorkerErr> {
+        let script = query.script.trim_end();
+        if !script.contains("(check-sat)") {
+            return Err(WorkerErr::Protocol(format!(
+                "truncated SMT-LIB2 script for '{}' ({} at {}:{}) missing (check-sat)",
+                query.function, query.kind, query.span.line, query.span.col
+            )));
+        }
         let deadline = Instant::now() + hard_query_timeout(timeout_ms);
         writeln!(
             self.stdin,
-            "(reset)\n(set-option :timeout {timeout_ms})\n{}\n(echo \"{STATUS_SENTINEL}\")",
-            query.script.trim_end()
+            "(reset)\n(set-option :timeout {timeout_ms})\n{script}\n(echo \"{STATUS_SENTINEL}\")",
         )
         .and_then(|()| self.stdin.flush())
         .map_err(WorkerErr::Broken)?;
@@ -128,10 +134,18 @@ impl Z3Worker {
                     counterexample: Some(model),
                 })
             }
+            "" => {
+                self.tainted = true;
+                Err(WorkerErr::Protocol(format!(
+                    "Z3 returned empty verdict for '{}' ({} at {}:{})",
+                    query.function, query.kind, query.span.line, query.span.col
+                )))
+            }
             other => {
                 self.tainted = true;
                 Err(WorkerErr::Protocol(format!(
-                    "unexpected Z3 response '{other}'"
+                    "unexpected Z3 response '{other}' for '{}' ({})",
+                    query.function, query.kind
                 )))
             }
         }

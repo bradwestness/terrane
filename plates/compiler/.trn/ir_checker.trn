@@ -35,7 +35,8 @@
 ;     out[6 + d * 3 + 2] = detail
 (module compiler/ir_checker
   (const OUT_WORDS i64 198)
-  (const ST_WORDS i64 24914)
+  (const ST_WORDS i64 24915)
+  (const ST_SHORT_CIRCUIT i64 24914)
   (const ST_ARENA_ENV_FLOOR i64 24880)
   (const ST_ARENA_LOOP_FLOOR i64 24881)
   (const STRUCT_VAL_BASE i64 24882)
@@ -746,6 +747,8 @@
             (let pb (add PARAMS_BASE (mul (add fp ai) 2)))
             (let pmode (load st pb))
             (let ptid (load st (add pb 1)))
+            (if (and (or (eq pmode 1) (eq pmode 2)) (ne (load st ST_SHORT_CIRCUIT) 0))
+              (then (let _dsc (call record_diag out 28 meta 1))))
             (if (and (gt atid 0) (gt ptid 0) (ne atid ptid))
               (then (let _dt (call record_diag out 12 meta 0))))
             (let rv (call root_var_node src ast node_count arg))
@@ -1189,7 +1192,10 @@
             (inv (and (ge bg 0) (le bg node_count)))
             (decreases (sub node_count bg))
             (and (ge cur 0) (lt cur node_count) (lt bg node_count))
+            (let prev_sc (load st ST_SHORT_CIRCUIT))
+            (if (eq bk 5) (then (store st ST_SHORT_CIRCUIT 1)))
             (let tk (call check_expr src ast node_count st out cur))
+            (store st ST_SHORT_CIRCUIT prev_sc)
             (if (eq bk 5)
               (then
                 (if (and (gt tk 0) (ne tk 4))
@@ -2366,6 +2372,7 @@
                 (store st 15 0)
                 (store st ST_ARENA_ENV_FLOOR -1)
                 (store st ST_ARENA_LOOP_FLOOR 0)
+                (store st ST_SHORT_CIRCUIT 0)
 
                 ; Seed `env` with all module-level `const` bindings (mode 7=const_bytes, 6=const_scalar)
                 (let_mut cc (load st 6))

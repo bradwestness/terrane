@@ -167,6 +167,12 @@ pub fn prove_smt_bundle_subset(
     target_functions: Option<&BTreeSet<String>>,
     config: &Z3Config,
 ) -> Result<ProofReport, SmtError> {
+    if let Some(err) = bundle
+        .lines()
+        .find_map(|line| line.strip_prefix(";@@ERROR "))
+    {
+        return Err(SmtError::SolverProtocol(err.trim().to_owned()));
+    }
     let queries = match target_functions {
         Some(targets) => parse_smt_bundle(bundle)
             .into_iter()

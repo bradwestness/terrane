@@ -1,7 +1,7 @@
 //! Host runner for Terrane's Stage-2B self-hosted SMT-LIB2 VC generator pipeline:
 //! `source` → `sexpr_lexer.wasm` → `sexpr_parser.wasm` → `smt_vcgen.wasm` → `;@@QUERY` SMT-LIB2 bundle.
 
-use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes_i64s_and_args};
+use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::self_host_parse::lex_and_parse_raw;
 use serde::{Deserialize, Serialize};
@@ -114,12 +114,14 @@ pub fn generate_vcs_with_wasm_mode(
     };
 
     let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
-    let vc_res = run_wasm_with_bytes_i64s_and_args(
+    let vc_res = run_wasm_args(
         vcgen_wasm,
         "generate_vcs_mode",
-        source.as_bytes(),
-        &raw.ast_words,
-        &[mode.as_i64()],
+        &[
+            WasmArg::Bytes(source.as_bytes()),
+            WasmArg::I64Buf(&raw.ast_words),
+            WasmArg::Scalar(mode.as_i64()),
+        ],
         OutputKind::Bytes,
         &run_cfg,
     )?;
