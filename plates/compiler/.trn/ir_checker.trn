@@ -1139,6 +1139,10 @@
           (let hlen (band hspan MASK_U32))
           (let hh (call hash_slice src (shr_u hspan 32) hlen))
           (let need (call host_op_effect_bit hh hlen))
+          (if (eq need 0)
+            (then
+              (let _du (call record_diag out 13 fm 0))
+              (ret 0)))
           (let _re (call require_effect st out need fm))
           (let_mut cur (load ast (add 7 (mul a1 4))))
           (let_mut hg 0)
@@ -1203,9 +1207,9 @@
           (if (or (eq bk 3) (eq bk 4)) (then (ret 4)))
           (ret t1)))
 
-      ; Bare host-op shorthand: (io.write_i64 ...), (clock.now), (rng.next_i64), (async.sleep_ms ...)
+      ; Bare host-op shorthand: (io.write_i64 ...), (io.write_bytes ...), (clock.now), (rng.next_i64)
       (let bh_bit (call host_op_effect_bit fh flen))
-      (if (ne bh_bit 0)
+      (if (and (ge bh_bit 1) (le bh_bit 4))
         (then
           (let _re (call require_effect st out bh_bit fm))
           (let_mut cur a1)
@@ -1219,6 +1223,8 @@
             (set hg (add hg 1)))
           (ret (call host_op_ret_tid fh flen))))
 
+      ; Fail closed on unrecognized expression operator (e.g. `(mod ...)` instead of `(rem ...)` or bare `(fs.exists ...)` without `host`).
+      (let _du (call record_diag out 13 fm 0))
       (ret 0)))
 
   ; Checks a sequence of statements linked by `next_sibling`; returns 1 iff definitely returns.

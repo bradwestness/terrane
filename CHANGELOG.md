@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Compiler Guardrails (`compiler/ir_checker`, `compiler/wasm_emit`) & `cli.wasm` Headroom:**
+  - Hardened `plates/compiler/.trn/ir_checker.trn` (`1,049/1,049` proofs, `46` scenarios) to reject unrecognized expression operators (e.g., `(mod ...)` instead of `(rem ...)`), unknown `(host <op> ...)` intrinsics, and bare host-op calls outside `wasm_emit`'s supported shorthands (`io.*`, `clock.now`, `rng.next_i64`) with explicit `E0103` (`EInvalidOp`) diagnostics instead of silently falling through to Wasm validation.
+  - Hardened `plates/compiler/.trn/wasm_emit.trn` (`2,016/2,016` proofs, `9` scenarios; bit-exact `12/12` `Stage 2 == Stage 3` seeds) to fail closed (returning an empty binary error rather than silently emitting truncated WebAssembly) whenever any section or function scratch buffer (`data_sec`, `type_sec`, `imp_sec`, `func_sec`, `exp_sec`, `code_sec`, `fn_buf`, or final `work`) saturates, while keeping total single-module arena usage under `2 MB`.
+  - Raised the unified `plates/cli/_plate.trn.v.md` bundle Wasm ceiling from `512 KB` to `1 MB` (keeping per-subplate budgets tight) for remaining Rust burn-down waves, backed by regression tests in `crates/terrane/tests/self_host_emit_e2e.rs`.
+
 ### Changed
 - **Standardized "VerifiedMark" Terminology Across Docs, Specs, Plates & Code:** Replaced remaining active "Executable Markdown" references across `README.md`, `AGENTS.md`, `docs/`, `plates/`, and `crates/terrane/` with **VerifiedMark** (keeping historical changelog entries intact), and updated `docs/Spec-Format.md` and `docs/Spec-Format-Specification.md` for VerifiedMark Core `v0.1` Level 2 and `verifiedmark-report/0.1`.
 - **Adopted VerifiedMark `*.trn.v.md` Specification Suffix:** Migrated all 133 Terrane specifications and Plate manifests (`*.trn.v.md`, `_plate.trn.v.md`), vendored `tests/conformance/verifiedmark/` fixtures (`*.v.md` / `*.wasm.v.md`), self-hosted `plates/cli/` & `plates/compiler/` passes (with fresh bit-exact `Stage 2 == Stage 3` compiler and `cli.wasm` seeds), Stage-0 Rust host kernel, `terrane lint` (`*.v.md`), docs, and playground site to the canonical VerifiedMark `*.v.md` / `*.<ext>.v.md` convention.
