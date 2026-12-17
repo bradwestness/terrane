@@ -22,6 +22,7 @@ and `cli/bootstrap` (self-hosted 3-stage fixed-point compiler bootstrapper), and
 - `cli/init`
 - `cli/oci`
 - `cli/component`
+- `cli/spec`
 
 ## Entrypoint
 - `main`

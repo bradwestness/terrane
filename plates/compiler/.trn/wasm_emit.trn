@@ -3926,7 +3926,7 @@
       (store mod_info 12 0)
       (store mod_info 13 0)
       (let imp_count (call scan_module_caps src ast node_count mod_info))
-      (let data_sec (alloc_bytes 65536))
+      (let data_sec (alloc_bytes 524288))
       (let str_tbl (alloc (add node_count 1)))
       (let data_len (call collect_strings src ast node_count data_sec str_tbl))
 

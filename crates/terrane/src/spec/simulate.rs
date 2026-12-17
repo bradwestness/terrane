@@ -1,86 +1,13 @@
-//! Multi-seed deterministic chaos simulation (`### Simulate (N seeds)`) parser and verifier.
+//! Multi-seed deterministic chaos simulation (`### Simulate (N seeds)`) verifier.
 
 use crate::ir::{Module, Type};
-use crate::spec::ast::{Budget, ExportSpec, SimulateOp, SimulateScenario, SpecParseError};
-use crate::spec::markdown_cases::resolve_case_value;
-use crate::spec::markdown_helpers::md_err;
-use crate::spec::markdown_values::parse_case_value;
-use crate::spec::markdown_values::typed_vals_match;
+use crate::spec::ast::{Budget, SimulateOp, SimulateScenario};
+use crate::spec::markdown_values::{resolve_case_value, typed_vals_match};
 use crate::spec::scenarios::{ScenarioMetrics, check_budget_limits};
 use crate::spec::verify::VerifyFailure;
-use crate::wasm::{
-    RunConfig, TypedVal, parse_simulate_bullet_self_hosted, parse_simulate_heading_self_hosted,
-    run_wasm_typed,
-};
+use crate::wasm::{RunConfig, TypedVal, run_wasm_typed};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct SimulateHeader {
-    pub(crate) seeds: u32,
-    pub(crate) seed_start: u64,
-}
-
-pub(crate) fn parse_simulate_heading(
-    heading: &str,
-    line_no: usize,
-    consts: &BTreeMap<String, TypedVal>,
-) -> Result<SimulateHeader, SpecParseError> {
-    let int_consts: Vec<(&str, i64)> = consts
-        .iter()
-        .filter_map(|(k, v)| match v {
-            TypedVal::I64(n) => Some((k.as_str(), *n)),
-            TypedVal::I32(n) => Some((k.as_str(), i64::from(*n))),
-            _ => None,
-        })
-        .collect();
-    let (seeds, seed_start) = parse_simulate_heading_self_hosted(heading, &int_consts)
-        .map_err(|e| md_err(line_no, format!("self-hosted Simulate heading failed: {e}")))?
-        .map_err(|msg| md_err(line_no, msg))?;
-    Ok(SimulateHeader { seeds, seed_start })
-}
-
-pub(crate) fn parse_simulate_bullet(
-    bullet: &str,
-    line_no: usize,
-    hdr: SimulateHeader,
-    exp: &ExportSpec,
-    consts: &BTreeMap<String, TypedVal>,
-) -> Result<SimulateScenario, SpecParseError> {
-    let parsed = parse_simulate_bullet_self_hosted(bullet, &exp.name)
-        .map_err(|e| md_err(line_no, format!("self-hosted Simulate bullet failed: {e}")))?
-        .map_err(|msg| md_err(line_no, msg))?;
-    let op = SimulateOp::from_tag(parsed.op_tag).ok_or_else(|| {
-        md_err(
-            line_no,
-            format!("unknown Simulate op tag {}", parsed.op_tag),
-        )
-    })?;
-    if parsed.args.len() != exp.params.len() {
-        return Err(md_err(
-            line_no,
-            format!(
-                "Simulate call '{}' passed {} arg(s), expected {}",
-                exp.name,
-                parsed.args.len(),
-                exp.params.len()
-            ),
-        ));
-    }
-    let mut args = Vec::with_capacity(parsed.args.len());
-    for raw in &parsed.args {
-        args.push(parse_case_value(raw, line_no, consts)?);
-    }
-    let expected = parse_case_value(&parsed.rhs, line_no, consts)?;
-    Ok(SimulateScenario {
-        callee: exp.name.clone(),
-        seeds: hdr.seeds,
-        seed_start: hdr.seed_start,
-        args,
-        op,
-        expected,
-    })
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_simulate_scenario(

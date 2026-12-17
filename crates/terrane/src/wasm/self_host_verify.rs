@@ -1,5 +1,4 @@
-//! Host bridge for `spec_verify.wasm` property & fuzzing passes
-//! (`parse_property_heading`, `split_property_bullet`, `generate_fuzz_batch`).
+//! Host bridge for `spec_verify.wasm` fuzz batch generation (`generate_fuzz_batch`).
 
 use crate::wasm::runtime::RuntimeError;
 use crate::wasm::seed_override::{PASS_SPEC_VERIFY, active_seed};
@@ -59,33 +58,7 @@ pub type SelfHostFuzzGen = FuzzGen;
 /// Back-compat alias for [`FuzzVar`].
 pub type SelfHostFuzzVar = FuzzVar;
 
-/// Decoded `#### Fuzz (...)` / `#### Property (...)` heading.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SelfHostPropertyHeader {
-    /// Run count (`0..=100_000`).
-    pub seeds: u32,
-    /// Declared variable generators.
-    pub vars: Vec<FuzzVar>,
-    /// `true` for `Property (...)`, `false` for `Fuzz (...)`.
-    pub is_property_heading: bool,
-}
-
-/// Decoded top-level relational split from `spec_verify.wasm::split_property_bullet`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SelfHostBulletSplit {
-    /// Relational operator tag (`1=Eq, 2=Ne, 3=Lt, 4=Le, 5=Gt, 6=Ge`).
-    pub op_tag: u8,
-    /// LHS byte range start.
-    pub lhs_start: usize,
-    /// LHS byte range end.
-    pub lhs_end: usize,
-    /// RHS byte range start.
-    pub rhs_start: usize,
-    /// RHS byte range end.
-    pub rhs_end: usize,
-}
-
-fn decode_fuzz_var(r: &mut TlvReader<'_>) -> Result<FuzzVar, RuntimeError> {
+pub(crate) fn decode_fuzz_var(r: &mut TlvReader<'_>) -> Result<FuzzVar, RuntimeError> {
     let name = r.read_u16_str()?;
     let generator = match r.read_u8()? {
         1 => FuzzGen::IntRange {
@@ -113,68 +86,6 @@ fn decode_fuzz_var(r: &mut TlvReader<'_>) -> Result<FuzzVar, RuntimeError> {
         }
     };
     Ok(FuzzVar { name, generator })
-}
-
-/// Parses a `Fuzz (...)` or `Property (...)` heading via `spec_verify.wasm::parse_property_heading`.
-pub fn parse_property_heading_self_hosted(
-    heading: &str,
-    int_consts: &[(&str, i64)],
-) -> Result<Result<SelfHostPropertyHeader, String>, RuntimeError> {
-    let mut w = TlvWriter::with_capacity(4 + int_consts.len() * 16);
-    w.push_int_consts(int_consts);
-    let consts_tlv = w.into_vec();
-    let raw = call_wasm_bytes(
-        &active_seed(PASS_SPEC_VERIFY),
-        "parse_property_heading",
-        &[],
-        &[heading.as_bytes(), &consts_tlv],
-        &[],
-    )?;
-    let rest = match split_status_frame("parse_property_heading", &raw, 0, 1)? {
-        Ok(p) => p,
-        Err(msg) => return Ok(Err(msg)),
-    };
-    let mut r = TlvReader::new(rest, "parse_property_heading");
-    let is_property_heading = r.read_u8()? != 0;
-    let seeds = u32::try_from(r.read_u32()?)
-        .map_err(|_| RuntimeError::Wasmtime("parse_property_heading seeds overflow".to_owned()))?;
-    let vcnt = r.read_u32()?;
-    let mut vars = Vec::with_capacity(vcnt);
-    for _ in 0..vcnt {
-        vars.push(decode_fuzz_var(&mut r)?);
-    }
-    Ok(Ok(SelfHostPropertyHeader {
-        seeds,
-        vars,
-        is_property_heading,
-    }))
-}
-
-/// Splits a `Fuzz` / `Property` bullet on its top-level relational operator via `spec_verify.wasm`.
-pub fn split_property_bullet_self_hosted(
-    bullet: &str,
-) -> Result<Result<SelfHostBulletSplit, String>, RuntimeError> {
-    let raw = call_wasm_bytes(
-        &active_seed(PASS_SPEC_VERIFY),
-        "split_property_bullet",
-        &[],
-        &[bullet.as_bytes()],
-        &[],
-    )?;
-    let rest = match split_status_frame("split_property_bullet", &raw, 0, 1)? {
-        Ok(p) => p,
-        Err(msg) => return Ok(Err(msg)),
-    };
-    let mut r = TlvReader::new(rest, "split_property_bullet");
-    let split = SelfHostBulletSplit {
-        op_tag: r.read_u8()?,
-        lhs_start: r.read_u32()?,
-        lhs_end: r.read_u32()?,
-        rhs_start: r.read_u32()?,
-        rhs_end: r.read_u32()?,
-    };
-    r.expect_eof()?;
-    Ok(Ok(split))
 }
 
 fn encode_fuzz_gens(gens: &[FuzzGen]) -> Vec<u8> {

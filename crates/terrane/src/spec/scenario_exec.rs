@@ -4,8 +4,7 @@
 use crate::ir::{Module, Type};
 use crate::spec::ast::{Budget, ScenarioAssert, ScenarioSetup, StatefulScenario};
 use crate::spec::http_wire::decode_response_envelope;
-use crate::spec::markdown_cases::resolve_case_value;
-use crate::spec::markdown_values::typed_vals_match;
+use crate::spec::markdown_values::{resolve_case_value, typed_vals_match};
 use crate::spec::scenarios::{ScenarioMetrics, check_budget_limits};
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::{

@@ -3,7 +3,7 @@
 
 use crate::ir::format_expr;
 use crate::spec::ast::Spec;
-use crate::spec::markdown_helpers::canonical_dep_type_name;
+use crate::spec::markdown::canonical_dep_type_name;
 use crate::wasm::parse_sexprs;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 

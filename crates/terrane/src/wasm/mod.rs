@@ -104,11 +104,9 @@ pub use self_host_orch::{
 };
 pub use self_host_parse::{ParseRunOutput, ParseSummary, parse_sexprs_with_wasm};
 pub use self_host_prop::{
-    SelfHostCaseTarget, SelfHostFsmPlan, SelfHostFsmRetMode, SelfHostPropStep,
-    compare_prop_vals_self_hosted, decode_typed_val_tlv, encode_typed_val_tlv,
-    eval_prop_step_self_hosted, parse_case_bullet_self_hosted, plan_fsm_verification_self_hosted,
-    substitute_sexpr_consts_self_hosted, validate_const_name_self_hosted,
-    verify_topology_edges_self_hosted,
+    SelfHostFsmPlan, SelfHostFsmRetMode, SelfHostPropStep, compare_prop_vals_self_hosted,
+    decode_typed_val_tlv, encode_typed_val_tlv, eval_prop_step_self_hosted,
+    plan_fsm_verification_self_hosted, verify_topology_edges_self_hosted,
 };
 pub use self_host_smt::{
     SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
@@ -119,17 +117,11 @@ pub use self_host_spec::{
     SelfHostSpecRecord, SelfHostTopologyEdge, parse_markdown_spec_with_wasm,
 };
 pub use self_host_values::{
-    SelfHostContractDirective, SelfHostSimulateBullet, SelfHostSmBullet, SelfHostTableCol,
-    eval_oracle_sexpr_self_hosted, parse_contract_bullet_self_hosted, parse_int_val_self_hosted,
-    parse_simulate_bullet_self_hosted, parse_simulate_heading_self_hosted,
-    parse_sm_bullet_self_hosted, parse_table_header_self_hosted, parse_value_tlv_self_hosted,
+    eval_oracle_sexpr_self_hosted, parse_int_val_self_hosted, parse_value_tlv_self_hosted,
     sample_range_self_hosted, split_table_row_self_hosted, split_top_level_self_hosted,
-    validate_sm_transitions_self_hosted,
 };
 pub use self_host_verify::{
-    FuzzGen, FuzzVar, SelfHostBulletSplit, SelfHostFuzzGen, SelfHostFuzzVar,
-    SelfHostPropertyHeader, generate_fuzz_batch_self_hosted, parse_property_heading_self_hosted,
-    split_property_bullet_self_hosted,
+    FuzzGen, FuzzVar, SelfHostFuzzGen, SelfHostFuzzVar, generate_fuzz_batch_self_hosted,
 };
 pub use spec_lint::{
     SelfHostLintSummary, lint_markdown_spec_self_hosted, lint_markdown_spec_with_wasm,

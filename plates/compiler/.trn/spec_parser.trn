@@ -149,9 +149,11 @@
   (const CH_LOWER_Z i64 122)
   (const CH_PIPE i64 124)
 
-  ; Scratch state slots (`st[0..39]`; 36=entry_count, 37=entry_line, 38=core_only)
-  (const ST_WORDS i64 39)
+  ; Scratch state slots (`st[0..41]`; 36=entry_count, 37=entry_line, 38=core_only, 39=sim_rules, 40=sim_line)
+  (const ST_WORDS i64 41)
   (const ST_CORE_ONLY i64 38)
+  (const ST_SIM_RULES i64 39)
+  (const ST_SIM_LINE i64 40)
   (const ST_SECTION i64 0)
   (const ST_SUB i64 1)
   (const ST_SEEN_SECS i64 2)
@@ -1265,6 +1267,8 @@
           (do (call emit_rec out 27 (load st ST_CUR_EXP) a b line_no 0))
           (store st ST_SUB SUB_SIMULATE)
           (store st ST_SIM_SEEDS n)
+          (store st ST_SIM_RULES 0)
+          (store st ST_SIM_LINE line_no)
           (ret STATUS_OK)))
       (if (call slice_starts_ci src a b "fuzz")
         (then
@@ -1498,6 +1502,11 @@
           (store st ST_SEQ_ACTIVE 0)
           (if (eq (load st ST_SEQ_HAS) 0)
             (then (ret (call fail_at out ERR_BAD_MERMAID (load st ST_SEQ_LINE)))))))
+      (if (and (eq (load st ST_SECTION) SEC_EXPORT) (eq (load st ST_SUB) SUB_SIMULATE))
+        (then
+          (store st ST_SUB SUB_CONTRACTS)
+          (if (eq (load st ST_SIM_RULES) 0)
+            (then (ret (call fail_at out ERR_BAD_SIMULATE (load st ST_SIM_LINE)))))))
       (ret STATUS_OK)))
 
   ; Starts a `## Sequence` or `### Sequence` section and emits `REC_SEQ_START`.
@@ -1807,8 +1816,14 @@
         (then
           (if is_bul
             (then
-              (do (call emit_rec out REC_SIMULATE exp_idx (load st ST_SIM_SEEDS) line_no bs b))
-              (store out 12 (add (load out 12) 1))))
+              (if (and (not (call slice_starts_ci src bs b "given "))
+                       (not (call slice_starts_ci src bs b "given:")))
+                (then
+                  (do (call emit_rec out REC_SIMULATE exp_idx (load st ST_SIM_SEEDS) line_no bs b))
+                  (store out 12 (add (load out 12) 1))
+                  (let prev_r (load st ST_SIM_RULES))
+                  (if (and (ge prev_r 0) (lt prev_r 1000000))
+                    (then (store st ST_SIM_RULES (add prev_r 1))))))))
           (ret STATUS_OK)))
       (if (eq sub SUB_SEQUENCE)
         (then

@@ -2,12 +2,10 @@
 //! topology & FSM verification planners (`plate_linker.wasm`), and resumable algebraic
 //! property evaluation (`orchestrator.wasm`).
 
-use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes, run_wasm_with_raw_bufs};
+use crate::wasm::bridge::{OutputKind, run_wasm_with_raw_bufs};
 use crate::wasm::runtime::RuntimeError;
 use crate::wasm::seed_override::{PASS_ORCHESTRATOR, PASS_PLATE_LINKER, active_seed};
-use crate::wasm::tlv::{
-    TlvReader, TlvWriter, call_wasm_bytes, pass_cfg, split_status_frame, u32_len,
-};
+use crate::wasm::tlv::{TlvReader, call_wasm_bytes, pass_cfg, u32_len};
 use crate::wasm::typed_val::TypedVal;
 
 const TAG_INT: u8 = 1;
@@ -17,19 +15,6 @@ const TAG_BYTES: u8 = 4;
 const TAG_BUF: u8 = 5;
 const TAG_STRUCT: u8 = 6;
 const TAG_ENUM: u8 = 7;
-
-/// Parsed `### Case` bullet target returned by `plate_linker.wasm::parse_case_bullet`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SelfHostCaseTarget {
-    /// `- seed: <u64>`
-    Seed,
-    /// `- returns:` / `- result:`
-    Returns,
-    /// `- stdout:`
-    Stdout,
-    /// Parameter by 0-based index.
-    Param(usize),
-}
 
 /// Validated FSM return-mode plan returned by `plate_linker.wasm::plan_fsm_verification`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,85 +59,6 @@ pub enum SelfHostPropStep {
     },
     /// Evaluation failed with a structured error message.
     Error(String),
-}
-
-/// Validates a `.trn.v.md` `## Constants` name via `plate_linker.wasm::validate_const_name`.
-/// Returns `0` (valid), `1` (invalid identifier), or `2` (reserved keyword).
-pub fn validate_const_name_self_hosted(name: &str) -> Result<i64, RuntimeError> {
-    Ok(run_wasm_with_bytes(
-        &active_seed(PASS_PLATE_LINKER),
-        "validate_const_name",
-        name.as_bytes(),
-        &[],
-        OutputKind::Scalar,
-        &pass_cfg(),
-    )?
-    .return_i64)
-}
-
-/// Parses a `### Case` bullet via `plate_linker.wasm::parse_case_bullet`.
-pub fn parse_case_bullet_self_hosted(
-    bullet: &str,
-    param_names: &[&str],
-) -> Result<Result<(SelfHostCaseTarget, String), String>, RuntimeError> {
-    let joined = param_names.join("\n");
-    let raw = call_wasm_bytes(
-        &active_seed(PASS_PLATE_LINKER),
-        "parse_case_bullet",
-        &[],
-        &[bullet.as_bytes(), joined.as_bytes()],
-        &[],
-    )?;
-    let rest = match split_status_frame("parse_case_bullet", &raw, 1, 0)? {
-        Ok(p) => p,
-        Err(msg) => return Ok(Err(msg)),
-    };
-    let mut r = TlvReader::new(rest, "parse_case_bullet");
-    let kind = r.read_u8()?;
-    let idx = r.read_u16()?;
-    let target = match kind {
-        0 => SelfHostCaseTarget::Seed,
-        1 => SelfHostCaseTarget::Returns,
-        2 => SelfHostCaseTarget::Stdout,
-        3 => SelfHostCaseTarget::Param(idx),
-        t => {
-            return Err(RuntimeError::Wasmtime(format!(
-                "parse_case_bullet bad target tag {t}"
-            )));
-        }
-    };
-    let val = String::from_utf8(r.rest().to_vec())
-        .map_err(|e| RuntimeError::Wasmtime(format!("parse_case_bullet UTF-8: {e}")))?;
-    Ok(Ok((target, val)))
-}
-
-/// Performs capture-avoiding `## Constants` substitution on a canonical S-expression string
-/// via `plate_linker.wasm::substitute_sexpr_consts`.
-pub fn substitute_sexpr_consts_self_hosted(
-    expr_src: &str,
-    consts: &[(&str, String)],
-    shadowed: &[&str],
-) -> Result<String, RuntimeError> {
-    let mut cw = TlvWriter::with_capacity(consts.len() * 24);
-    for (k, v) in consts {
-        cw.push_u32_str(k);
-        cw.push_u32_str(v);
-    }
-    let mut sw = TlvWriter::with_capacity(shadowed.len() * 12);
-    for s in shadowed {
-        sw.push_u32_str(s);
-    }
-    let ctlv = cw.into_vec();
-    let stlv = sw.into_vec();
-    let raw = call_wasm_bytes(
-        &active_seed(PASS_PLATE_LINKER),
-        "substitute_sexpr_consts",
-        &[],
-        &[expr_src.as_bytes(), &ctlv, &stlv],
-        &[],
-    )?;
-    String::from_utf8(raw)
-        .map_err(|e| RuntimeError::Wasmtime(format!("substitute_sexpr_consts UTF-8: {e}")))
 }
 
 /// Verifies a closed-world Mermaid `flowchart` (`## Topology`) via `plate_linker.wasm::verify_topology_edges`.

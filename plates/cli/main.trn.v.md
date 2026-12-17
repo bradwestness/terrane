@@ -15,6 +15,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `cli/init` (allow: `alloc, fs`)
 - `cli/oci` (allow: `alloc, fs`)
 - `cli/component` (allow: `alloc`)
+- `cli/spec` (allow: `alloc`)
 
 ## Limits
 - Overflow: checked
@@ -250,4 +251,11 @@ Composes a consumer WebAssembly Component with zero or more named provider Compo
 Wraps a Terrane Core WebAssembly binary and serialized IR metadata into a WebAssembly Component Model binary via `cli/component/emit`.
 
 - Given `len(req_tlv) <= 67108864`
+- Returns `len(result) >= 1`
+
+### `parse_spec_full(md_in: bytes) -> bytes`
+
+Parses and hydrates a `.trn.v.md` specification document into a single self-contained `Spec` binary TLV (`[0x00][spec_tlv...]`) or structured error (`[0x01][u32_le line][utf8_msg...]`) via `cli/spec/hydrate`.
+
+- Given `len(md_in) <= 16777216`
 - Returns `len(result) >= 1`
