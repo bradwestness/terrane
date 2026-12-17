@@ -1,10 +1,7 @@
 //! Host bridge for the Stage 3B self-hosted policy ceiling & Plate call-graph tree-shaker
 //! (`compiler/plate_linker.trn` -> `plate_linker.wasm`).
 
-use crate::wasm::bridge::{
-    OutputKind, run_wasm_with_bytes_and_i64s, run_wasm_with_bytes_i64s_and_bytes,
-    run_wasm_with_prefix_and_i64_bufs,
-};
+use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
 use crate::wasm::runtime::{RunConfig, RuntimeError, run_wasm};
 use crate::wasm::self_host_parse::lex_and_parse_raw;
 use crate::wasm::self_host_smt::SmtMode;
@@ -90,11 +87,10 @@ pub fn apply_policy_ceiling_with_wasm(
     policy_hdr: &[i64],
     child_hdr: &[i64],
 ) -> Result<SelfHostPolicyResult, RuntimeError> {
-    let run = run_wasm_with_prefix_and_i64_bufs(
+    let run = run_wasm_args(
         plate_linker_wasm,
         "apply_policy_ceiling",
-        &[],
-        &[policy_hdr, child_hdr],
+        &[WasmArg::I64Buf(policy_hdr), WasmArg::I64Buf(child_hdr)],
         OutputKind::I64Buf,
         &RunConfig::default(),
     )?;
@@ -146,11 +142,10 @@ pub fn detect_plate_cycle_with_wasm(
                 .map_err(|_| RuntimeError::Wasmtime("edge v exceeds i64".to_owned()))?,
         );
     }
-    let run = run_wasm_with_prefix_and_i64_bufs(
+    let run = run_wasm_args(
         plate_linker_wasm,
         "detect_plate_cycle",
-        &[nc],
-        &[&flat],
+        &[WasmArg::Scalar(nc), WasmArg::I64Buf(&flat)],
         OutputKind::Scalar,
         &RunConfig::default(),
     )?;
@@ -182,11 +177,15 @@ pub fn tree_shake_graph_with_wasm(
         );
         flat_edges.push(allow.map_or(-1, i64::from));
     }
-    let run = run_wasm_with_prefix_and_i64_bufs(
+    let run = run_wasm_args(
         plate_linker_wasm,
         "tree_shake_graph",
-        &[fc, lc],
-        &[&effs_i64, &flat_edges],
+        &[
+            WasmArg::Scalar(fc),
+            WasmArg::Scalar(lc),
+            WasmArg::I64Buf(&effs_i64),
+            WasmArg::I64Buf(&flat_edges),
+        ],
         OutputKind::I64Buf,
         &RunConfig::default(),
     )?;
@@ -237,11 +236,10 @@ pub fn collect_module_callees_with_wasm(
         fuel_limit: 50_000_000,
         ..RunConfig::default()
     };
-    let run = run_wasm_with_bytes_and_i64s(
+    let run = run_wasm_args(
         plate_linker_wasm,
         "collect_module_callees",
-        source.as_bytes(),
-        &ast,
+        &[WasmArg::Bytes(source.as_bytes()), WasmArg::I64Buf(&ast)],
         OutputKind::Bytes,
         &cfg,
     )?;
@@ -274,12 +272,14 @@ pub fn rewrite_dep_module_with_wasm(
         fuel_limit: 50_000_000,
         ..RunConfig::default()
     };
-    let run = run_wasm_with_bytes_i64s_and_bytes(
+    let run = run_wasm_args(
         plate_linker_wasm,
         "rewrite_dep_module",
-        source.as_bytes(),
-        &ast,
-        ns.as_bytes(),
+        &[
+            WasmArg::Bytes(source.as_bytes()),
+            WasmArg::I64Buf(&ast),
+            WasmArg::Bytes(ns.as_bytes()),
+        ],
         OutputKind::Bytes,
         &cfg,
     )?;

@@ -3,7 +3,7 @@
 
 use crate::spec::plate::{PLATE_FILENAME, TRN_DIR_NAME, parse_plate_manifest};
 use crate::wasm::tlv::TlvReader;
-use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes_slices};
+use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_args};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -126,10 +126,9 @@ fn discover_executable_plates(root: &Path) -> Result<Vec<String>, String> {
         fs_max_file_bytes: 4 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let raw = run_wasm_with_bytes_slices(
+    let raw = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "discover_executable_plates",
-        &[],
         &[],
         OutputKind::Bytes,
         &cfg,

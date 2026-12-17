@@ -510,4 +510,13 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/http/client::http_parse_curl_headers hdr_text)))))
+      (ret (call cli/http/client::http_parse_curl_headers hdr_text))))
+
+  (fn resolve_interface_bindings
+    (params (ref req_tlv bytes))
+    (eff alloc fs smt wasm)
+    (req (le (len req_tlv) 8388608))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/bindings::resolve_interface_bindings req_tlv)))))

@@ -4,7 +4,7 @@
 //! `compiler/plate_linker`, and `compiler/doc_emit`).
 
 use crate::spec::plate::TRN_DIR_NAME;
-use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes_slices};
+use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -71,11 +71,15 @@ pub fn generate_api_docs_with_logo(
         ..RunConfig::default()
     };
     let version = env!("CARGO_PKG_VERSION").as_bytes();
-    let run = run_wasm_with_bytes_slices(
+    let run = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "generate_docs",
-        &[b"in", b"out", version, logo_name.as_bytes()],
-        &[],
+        &[
+            WasmArg::Bytes(b"in"),
+            WasmArg::Bytes(b"out"),
+            WasmArg::Bytes(version),
+            WasmArg::Bytes(logo_name.as_bytes()),
+        ],
         OutputKind::Bytes,
         &cfg,
     )

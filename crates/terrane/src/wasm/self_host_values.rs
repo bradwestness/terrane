@@ -2,7 +2,7 @@
 //! (`.trn.v.md` table/list splitting, typed value TLV parsing, property oracle evaluation,
 //! and deterministic xorshift64* range sampling).
 
-use crate::wasm::bridge::{OutputKind, run_wasm_with_raw_bufs};
+use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
 use crate::wasm::runtime::RuntimeError;
 use crate::wasm::seed_override::{PASS_SPEC_VALUES, active_seed};
 use crate::wasm::tlv::{TlvReader, call_wasm_bytes, pass_cfg, split_status_frame};
@@ -60,14 +60,10 @@ pub fn split_top_level_self_hosted(
 
 /// Parses a signed 64-bit decimal or `0x` hex integer literal via `spec_values.wasm::parse_int_val`.
 pub fn parse_int_val_self_hosted(raw: &str) -> Result<Option<i64>, RuntimeError> {
-    let len = u32::try_from(raw.len())
-        .map_err(|_| RuntimeError::Wasmtime("parse_int_val input > u32".to_owned()))?;
-    let words = run_wasm_with_raw_bufs(
+    let words = run_wasm_args(
         &active_seed(PASS_SPEC_VALUES),
         "parse_int_val",
-        &[],
-        &[(raw.as_bytes(), len)],
-        &[],
+        &[WasmArg::Bytes(raw.as_bytes())],
         OutputKind::I64Buf,
         &pass_cfg(),
     )?
@@ -123,18 +119,15 @@ pub fn sample_range_self_hosted(
             "spec_values::sample_range requires count <= 100000, got {count}"
         )));
     }
-    let prefix = [
-        lo,
-        hi,
-        i64::from(count),
-        i64::from_ne_bytes(seed.to_ne_bytes()),
-    ];
-    run_wasm_with_raw_bufs(
+    run_wasm_args(
         &active_seed(PASS_SPEC_VALUES),
         "sample_range",
-        &prefix,
-        &[],
-        &[],
+        &[
+            WasmArg::Scalar(lo),
+            WasmArg::Scalar(hi),
+            WasmArg::Scalar(i64::from(count)),
+            WasmArg::Scalar(i64::from_ne_bytes(seed.to_ne_bytes())),
+        ],
         OutputKind::I64Buf,
         &pass_cfg(),
     )?

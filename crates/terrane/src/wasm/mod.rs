@@ -62,9 +62,9 @@ pub use bootstrap::{
     tree_shake_graph_self_hosted,
 };
 pub use bridge::{
-    BytesRunResult, OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
-    run_wasm_with_bytes_i64s_and_args, run_wasm_with_bytes_slices, run_wasm_with_i64s,
-    run_wasm_with_raw_args,
+    BytesRunResult, OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
+    run_wasm_with_bytes_and_i64s, run_wasm_with_bytes_i64s_and_args, run_wasm_with_bytes_slices,
+    run_wasm_with_i64s, run_wasm_with_raw_args,
 };
 pub use component_abi::{is_wasm_component, to_wit_kebab};
 pub use component_compose::compose_components;

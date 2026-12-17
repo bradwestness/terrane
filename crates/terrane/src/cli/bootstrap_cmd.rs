@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use terrane::wasm::{
-    BOOTSTRAP_CLI_WASM, BOOTSTRAP_PASSES, OutputKind, RunConfig, run_wasm_with_raw_args,
+    BOOTSTRAP_CLI_WASM, BOOTSTRAP_PASSES, OutputKind, RunConfig, WasmArg, run_wasm_args,
 };
 
 /// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` (`alloc | io | fs | smt | wasm`).
@@ -59,16 +59,15 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
     };
 
     let out_label = out_dir.display().to_string();
-    let run = run_wasm_with_raw_args(
+    let run = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "run_bootstrap",
         &[
-            i64::from(check_only),
-            i64::from(bootstrap_cli),
-            i64::from(has_r0),
+            WasmArg::Scalar(i64::from(check_only)),
+            WasmArg::Scalar(i64::from(bootstrap_cli)),
+            WasmArg::Scalar(i64::from(has_r0)),
+            WasmArg::Bytes(out_label.as_bytes()),
         ],
-        &[out_label.as_bytes()],
-        &[],
         OutputKind::Bytes,
         &cfg,
     )

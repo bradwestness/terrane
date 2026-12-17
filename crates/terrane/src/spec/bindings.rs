@@ -1,413 +1,133 @@
-//! Compile-time dependency injection (`## Interface` + `## Bindings`):
-//! discovers interface dependencies across the transitive dependency graph, invokes
-//! [`crate::spec::binding_proof::verify_binding_subtyping`], and synthesizes zero-overhead
-//! read-only VFS overlays for `cli.wasm::link_module`.
+//! Thin Wasmtime host bridge over Terrane's whole-pipeline self-hosted compile-time DI
+//! (`## Interface` + `## Bindings`) resolver and behavioral-subtyping verifier
+//! (`cli.wasm::resolve_interface_bindings`, `plates/cli/verify/bindings.trn`).
 
-use crate::ir::{Effect, format_module};
 use crate::smt::Z3Config;
-use crate::spec::ast::{DepSpec, Spec};
-use crate::spec::binding_proof::{BindingTarget, verify_binding_subtyping};
-use crate::spec::parse_spec;
-use crate::spec::plate::{PLATE_FILENAME, parse_plate_manifest, resolve_spec_module_path};
-use crate::spec::policy::apply_ancestor_plate_ceilings;
+use crate::spec::ast::Spec;
+use crate::spec::plate::{PLATE_FILENAME, parse_plate_manifest};
 use crate::spec::verify::VerifyFailure;
-use crate::wasm::parse_module;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use crate::wasm::seed_override::{
+    PASS_CHECKER, PASS_LEXER, PASS_PARSER, PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
+};
+use crate::wasm::self_host_orch::CLI_VERIFY_CAP_MASK;
+use crate::wasm::tlv::{TlvReader, TlvWriter};
+use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-struct BindResolver<'a> {
-    primary_bindings: &'a BTreeMap<String, String>,
-    fallback_bindings: BTreeMap<String, String>,
-    unique_roots: &'a [PathBuf],
-    z3: &'a Z3Config,
-    bound_ifaces: BTreeSet<String>,
-    overlays: BTreeMap<String, Vec<u8>>,
-    queue: VecDeque<String>,
-    referenced_sources: Vec<String>,
-    failures: Vec<VerifyFailure>,
-}
-
-/// Resolves all `## Interface` dependencies transitively reachable from `spec`, verifies every
-/// bound implementation for behavioral subtyping, and synthesizes read-only VFS overlay entries
-/// for `cli.wasm::link_module`.
+/// Resolves all `## Interface` dependencies transitively reachable from `spec`, proves behavioral
+/// subtyping (capabilities, signatures, Z3 contracts), and synthesizes read-only VFS overlays for
+/// `cli.wasm::link_module` via a single self-hosted `cli.wasm::resolve_interface_bindings` call.
 pub(crate) fn prepare_interface_overlays(
     spec: &Spec,
     consumer_src: &str,
-    unique_roots: &[PathBuf],
+    fs_host_root: Option<PathBuf>,
+    fs_host_mounts: BTreeMap<String, PathBuf>,
+    root_count: usize,
     z3: &Z3Config,
 ) -> Result<BTreeMap<String, Vec<u8>>, Vec<VerifyFailure>> {
-    let mut ctx = BindResolver {
-        primary_bindings: &spec.bindings,
-        fallback_bindings: BTreeMap::new(),
-        unique_roots,
-        z3,
-        bound_ifaces: BTreeSet::new(),
-        overlays: BTreeMap::new(),
-        queue: spec.deps.iter().map(|d| d.plate.clone()).collect(),
-        referenced_sources: vec![consumer_src.to_owned()],
-        failures: Vec::new(),
+    let mut w = TlvWriter::with_capacity(consumer_src.len() + 256);
+    w.push_u32(root_count);
+    w.push_u32_str(consumer_src);
+    w.push_u32(spec.deps.len());
+    for d in &spec.deps {
+        w.push_u32_str(&d.plate);
+    }
+    w.push_u32(spec.bindings.len());
+    for (iface, target) in &spec.bindings {
+        w.push_u32_str(iface);
+        w.push_u32_str(target);
+    }
+
+    let mut fs_files = BTreeMap::new();
+    for (vfs_key, pass) in [
+        ("seed/sexpr_lexer.wasm", PASS_LEXER),
+        ("seed/sexpr_parser.wasm", PASS_PARSER),
+        ("seed/ir_checker.wasm", PASS_CHECKER),
+        ("seed/spec_verify.wasm", PASS_SPEC_VERIFY),
+        ("seed/smt_vcgen.wasm", PASS_VCGEN),
+    ] {
+        fs_files.insert(vfs_key.to_owned(), active_seed(pass).into_owned());
+    }
+
+    let cfg = RunConfig {
+        fuel_limit: 10_000_000_000,
+        fs_files,
+        fs_host_root,
+        fs_host_mounts,
+        fs_read_only: true,
+        fs_max_file_bytes: 16 * 1024 * 1024,
+        allowed_effects_mask: Some(CLI_VERIFY_CAP_MASK),
+        smt_z3_binary: z3.binary.clone(),
+        smt_use_cache: z3.use_cache,
+        smt_timeout_ms: z3.timeout_ms,
+        smt_offline: false,
+        ..RunConfig::default()
     };
-    let mut visited: BTreeSet<String> = BTreeSet::new();
 
-    while let Some(dep_name) = ctx.queue.pop_front() {
-        if !visited.insert(dep_name.clone()) {
-            continue;
-        }
-        if let Some((root_idx, spec_path)) = find_single_module_spec(&dep_name, unique_roots) {
-            ctx.inspect_single_dep(&dep_name, &spec_path, root_idx);
-        } else if let Some((root_idx, plate_dir)) = find_dir_plate(&dep_name, unique_roots) {
-            ctx.inspect_dir_plate(&plate_dir, root_idx);
-        }
-    }
+    let raw = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
+        "resolve_interface_bindings",
+        &[WasmArg::Bytes(&w.into_vec())],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .map_err(|e| {
+        vec![VerifyFailure::new(
+            "dependencies",
+            format!("self-hosted cli.wasm::resolve_interface_bindings failed: {e}"),
+        )]
+    })?
+    .output_bytes
+    .ok_or_else(|| {
+        vec![VerifyFailure::new(
+            "dependencies",
+            "cli.wasm::resolve_interface_bindings returned no bytes",
+        )]
+    })?;
 
-    // Eagerly validate any explicitly declared `## Bindings` entry not already checked above.
-    for (iface_ns, target_ns) in &spec.bindings {
-        if ctx.bound_ifaces.contains(iface_ns) {
-            continue;
-        }
-        if let Some((root_idx, spec_path)) = find_single_module_spec(iface_ns, unique_roots)
-            && let Ok(iface_raw) = fs::read_to_string(&spec_path)
-            && let Ok(iface_spec) = parse_spec(&iface_raw)
-        {
-            if !iface_spec.is_interface {
-                ctx.failures.push(VerifyFailure::new(
-                    "dependencies",
-                    format!("binding target '{iface_ns}' is not a '## Interface' spec"),
-                ));
-                continue;
-            }
-            ctx.bind_interface(
-                iface_ns,
-                &spec_path,
-                &iface_raw,
-                &iface_spec,
-                root_idx,
-                target_ns,
-            );
-        }
-    }
-
-    if ctx.failures.is_empty() {
-        Ok(ctx.overlays)
-    } else {
-        Err(ctx.failures)
-    }
+    decode_binding_response(&raw)
 }
 
-impl BindResolver<'_> {
-    fn inspect_single_dep(&mut self, dep_name: &str, spec_path: &Path, root_idx: usize) {
-        let Ok(raw) = fs::read_to_string(spec_path) else {
-            return;
-        };
-        let Ok(dep_spec) = parse_spec(&raw) else {
-            return;
-        };
-        collect_ancestor_bindings(spec_path, &mut self.fallback_bindings);
-
-        if !dep_spec.is_interface {
-            for d in &dep_spec.deps {
-                self.queue.push_back(d.plate.clone());
-            }
-            return;
+fn decode_binding_response(raw: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, Vec<VerifyFailure>> {
+    let mut r = TlvReader::new(raw, "resolve_interface_bindings");
+    let map_e = |e| vec![VerifyFailure::new("dependencies", format!("{e}"))];
+    let status = r.read_u8().map_err(map_e)?;
+    if status == 0 {
+        let cnt = r.read_u32().map_err(map_e)?;
+        let mut overlays = BTreeMap::new();
+        for _ in 0..cnt {
+            let k = r.read_str().map_err(map_e)?;
+            let v = r.read_bytes().map_err(map_e)?;
+            overlays.insert(k, v);
         }
-        if resolve_spec_module_path(spec_path).is_file() {
-            self.failures.push(VerifyFailure::new(
-                "interface",
-                format!(
-                    "interface spec '{dep_name}' must not have a companion .trn implementation"
-                ),
-            ));
-            return;
-        }
-        let Some(target_ns) = self
-            .primary_bindings
-            .get(dep_name)
-            .or_else(|| self.fallback_bindings.get(dep_name))
-            .cloned()
-        else {
-            self.failures.push(VerifyFailure::new(
-                "dependencies",
-                format!(
-                    "unbound interface '{dep_name}'; add '- `{dep_name}` = `<impl>`' under '## Bindings' in '_plate.trn.v.md' or this spec"
-                ),
-            ));
-            return;
-        };
-        self.bound_ifaces.insert(dep_name.to_owned());
-        self.bind_interface(dep_name, spec_path, &raw, &dep_spec, root_idx, &target_ns);
+        return Ok(overlays);
     }
-
-    fn inspect_dir_plate(&mut self, plate_dir: &Path, root_idx: usize) {
-        let manifest_path = plate_dir.join(PLATE_FILENAME);
-        if manifest_path.is_file()
-            && let Ok(raw) = fs::read_to_string(&manifest_path)
-            && let Ok(manifest) = parse_plate_manifest(&raw)
-        {
-            for (k, v) in manifest.bindings {
-                self.fallback_bindings.entry(k).or_insert(v);
-            }
-            for inc in manifest.includes {
-                self.queue.push_back(inc);
-            }
-        }
-        let Ok(entries) = fs::read_dir(plate_dir) else {
-            return;
-        };
-        let mut paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
-        paths.sort();
-        for p in paths {
-            let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if p.is_file()
-                && name.ends_with(".trn.v.md")
-                && name != PLATE_FILENAME
-                && let Ok(raw) = fs::read_to_string(&p)
-                && let Ok(mspec) = parse_spec(&raw)
-            {
-                if mspec.is_interface {
-                    self.handle_plate_interface(&mspec, &p, &raw, root_idx);
-                    continue;
-                }
-                if let Ok(mod_raw) = fs::read_to_string(resolve_spec_module_path(&p)) {
-                    self.referenced_sources.push(mod_raw);
-                }
-                for d in &mspec.deps {
-                    self.queue.push_back(d.plate.clone());
-                }
-            }
-        }
-    }
-
-    fn handle_plate_interface(
-        &mut self,
-        iface_spec: &Spec,
-        spec_path: &Path,
-        raw: &str,
-        root_idx: usize,
-    ) {
-        let iface_ns = iface_spec.name.as_str();
-        if resolve_spec_module_path(spec_path).is_file() {
-            self.failures.push(VerifyFailure::new(
-                "interface",
-                format!(
-                    "interface spec '{iface_ns}' must not have a companion .trn implementation"
-                ),
-            ));
-            return;
-        }
-        let bound_target = self
-            .primary_bindings
-            .get(iface_ns)
-            .or_else(|| self.fallback_bindings.get(iface_ns))
-            .cloned();
-        let needle = format!("{iface_ns}::");
-        let is_referenced = self.referenced_sources.iter().any(|s| s.contains(&needle));
-        if let Some(target_ns) = bound_target {
-            if self.bound_ifaces.insert(iface_ns.to_owned()) {
-                self.bind_interface(iface_ns, spec_path, raw, iface_spec, root_idx, &target_ns);
-            }
-        } else if is_referenced {
-            self.failures.push(VerifyFailure::new(
-                "dependencies",
-                format!(
-                    "unbound interface '{iface_ns}'; add '- `{iface_ns}` = `<impl>`' under '## Bindings' in '_plate.trn.v.md' or this spec"
-                ),
-            ));
-        }
-    }
-
-    fn bind_interface(
-        &mut self,
-        iface_ns: &str,
-        iface_spec_path: &Path,
-        iface_raw: &str,
-        iface_spec: &Spec,
-        iface_root_idx: usize,
-        target_ns: &str,
-    ) {
-        let Some((_, target_spec_path)) = find_single_module_spec(target_ns, self.unique_roots)
-        else {
-            self.failures.push(VerifyFailure::new(
-                "dependencies",
-                format!(
-                    "binding '{iface_ns}' = '{target_ns}' failed: target spec '{target_ns}.trn.v.md' not found"
-                ),
-            ));
-            return;
-        };
-        let Ok(target_spec_raw) = fs::read_to_string(&target_spec_path) else {
-            self.failures.push(VerifyFailure::new(
-                "dependencies",
-                format!("failed to read bound spec '{}'", target_spec_path.display()),
-            ));
-            return;
-        };
-        let target_spec = match parse_spec(&target_spec_raw) {
-            Ok(s) => s,
-            Err(e) => {
-                self.failures.push(VerifyFailure::new(
-                    "dependencies",
-                    format!("failed to parse bound spec '{target_ns}': {e}"),
-                ));
-                return;
-            }
-        };
-        if target_spec.is_interface {
-            self.failures.push(VerifyFailure::new(
-                "dependencies",
-                format!(
-                    "binding '{iface_ns}' = '{target_ns}' failed: '{target_ns}' is itself an interface, not an implementation"
-                ),
-            ));
-            return;
-        }
-        let target_mod_path = resolve_spec_module_path(&target_spec_path);
-        let Ok(target_mod_raw) = fs::read_to_string(&target_mod_path) else {
-            self.failures.push(VerifyFailure::new(
-                "dependencies",
-                format!(
-                    "binding '{iface_ns}' = '{target_ns}' missing implementation '{}'",
-                    target_mod_path.display()
-                ),
-            ));
-            return;
-        };
-        let target_mod = match parse_module(&target_mod_raw) {
-            Ok(m) => m,
-            Err(e) => {
-                self.failures.push(VerifyFailure::new(
-                    "check",
-                    format!("failed to parse bound module '{target_ns}': {e}"),
-                ));
-                return;
-            }
-        };
-
-        let (iface_eff, iface_viols) = apply_ancestor_plate_ceilings(iface_spec_path, iface_spec);
-        let (target_eff, target_viols) =
-            apply_ancestor_plate_ceilings(&target_spec_path, &target_spec);
-        if !iface_viols.is_empty() || !target_viols.is_empty() {
-            self.failures.extend(iface_viols);
-            self.failures.extend(target_viols);
-            return;
-        }
-
-        let target = BindingTarget {
-            iface_spec: &iface_eff,
-            iface_raw,
-            target_spec: &target_eff,
-            target_spec_raw: &target_spec_raw,
-            target_mod: &target_mod,
-            target_mod_raw: &target_mod_raw,
-        };
-        if !verify_binding_subtyping(&target, self.unique_roots, self.z3, &mut self.failures) {
-            return;
-        }
-
-        let prefix = if self.unique_roots.len() > 1 {
-            format!("r{iface_root_idx}/")
+    let fcnt = r.read_u32().map_err(map_e)?;
+    let mut failures = Vec::with_capacity(fcnt.min(64));
+    for _ in 0..fcnt {
+        let stage = r.read_str().map_err(map_e)?;
+        let message = r.read_str().map_err(map_e)?;
+        let wcnt = r.read_u32().map_err(map_e)?;
+        let witness = if wcnt == 0 {
+            None
         } else {
-            String::new()
-        };
-        let spec_key = format!("{prefix}{iface_ns}.trn.v.md");
-        let trn_key = format!("{prefix}{}", interface_trn_rel(iface_ns));
-
-        let overlay_spec_src = synthesize_overlay_spec(iface_raw, &target_eff.deps);
-        let mut renamed_mod = target_mod;
-        iface_ns.clone_into(&mut renamed_mod.name);
-
-        self.overlays
-            .insert(spec_key, overlay_spec_src.into_bytes());
-        self.overlays
-            .insert(trn_key, format_module(&renamed_mod).into_bytes());
-
-        for d in &target_eff.deps {
-            self.queue.push_back(d.plate.clone());
-        }
-    }
-}
-
-fn synthesize_overlay_spec(iface_raw: &str, target_deps: &[DepSpec]) -> String {
-    let mut out = String::with_capacity(iface_raw.len() + 128);
-    let mut inserted_deps = target_deps.is_empty();
-    for line in iface_raw.lines() {
-        if line.trim() == "## Interface" {
-            if !inserted_deps {
-                out.push_str("## Dependencies\n");
-                for d in target_deps {
-                    out.push_str(&format_dep_line(d));
-                    out.push('\n');
-                }
-                out.push('\n');
-                inserted_deps = true;
+            let mut map = BTreeMap::new();
+            for _ in 0..wcnt {
+                let k = r.read_str().map_err(map_e)?;
+                let v = r.read_str().map_err(map_e)?;
+                map.insert(k, v);
             }
-            out.push_str("## Behavior\n");
-        } else {
-            out.push_str(line);
-            out.push('\n');
-        }
+            Some(map)
+        };
+        failures.push(VerifyFailure {
+            stage,
+            message,
+            witness,
+        });
     }
-    out
-}
-
-fn format_dep_line(dep: &DepSpec) -> String {
-    let mut line = format!("- `{}`", dep.plate);
-    let mut extras = Vec::new();
-    if let Some(h) = &dep.hash {
-        extras.push(format!("blake3:{h}"));
-    }
-    if let Some(allow) = &dep.allow {
-        if allow.is_empty() {
-            extras.push("allow: `pure`".to_owned());
-        } else {
-            let names: Vec<String> = allow.iter().map(Effect::to_string).collect();
-            extras.push(format!("allow: `{}`", names.join(", ")));
-        }
-    }
-    if !extras.is_empty() {
-        line.push_str(" (");
-        line.push_str(&extras.join(", "));
-        line.push(')');
-    }
-    line
-}
-
-fn interface_trn_rel(iface_ns: &str) -> String {
-    match iface_ns.rsplit_once('/') {
-        Some((dir, stem)) => format!("{dir}/.trn/{stem}.trn"),
-        None => format!(".trn/{iface_ns}.trn"),
-    }
-}
-
-fn find_single_module_spec(ns: &str, unique_roots: &[PathBuf]) -> Option<(usize, PathBuf)> {
-    let rel = format!("{ns}.trn.v.md");
-    for (idx, root) in unique_roots.iter().enumerate() {
-        let cand = root.join(&rel);
-        if cand.is_file() {
-            return Some((idx, cand));
-        }
-    }
-    None
-}
-
-fn find_dir_plate(ns: &str, unique_roots: &[PathBuf]) -> Option<(usize, PathBuf)> {
-    for (idx, root) in unique_roots.iter().enumerate() {
-        let dir = root.join(ns);
-        if dir.is_dir() {
-            return Some((idx, dir));
-        }
-        let root_manifest = root.join(PLATE_FILENAME);
-        if root_manifest.is_file()
-            && let Ok(raw) = fs::read_to_string(&root_manifest)
-            && let Ok(m) = parse_plate_manifest(&raw)
-            && m.name == ns
-        {
-            return Some((idx, root.clone()));
-        }
-    }
-    None
+    Err(failures)
 }
 
 /// Collects ancestor `_plate.trn.v.md` `## Bindings` (innermost first, without overwriting keys

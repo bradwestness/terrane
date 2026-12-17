@@ -2,7 +2,7 @@
 //! and OCI Distribution Spec v1.1 manifest / config JSON schemas.
 
 use crate::wasm::tlv::TlvReader;
-use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes};
+use crate::wasm::{WasmArg, call_cli_bytes};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -32,20 +32,12 @@ pub struct OciRef {
 impl OciRef {
     /// Parses and validates an OCI Plate reference string via self-hosted `cli/oci/ref_codec`.
     pub fn parse(raw: &str) -> Result<Self, String> {
-        let cfg = RunConfig {
-            fuel_limit: 5_000_000,
-            ..RunConfig::default()
-        };
-        let run = run_wasm_with_bytes(
-            BOOTSTRAP_CLI_WASM,
+        let out = call_cli_bytes(
             "oci_parse_ref",
-            raw.as_bytes(),
-            &[],
-            OutputKind::Bytes,
-            &cfg,
+            &[WasmArg::Bytes(raw.as_bytes())],
+            5_000_000,
         )
         .map_err(|e| format!("self-hosted oci_parse_ref failed: {e}"))?;
-        let out = run.output_bytes.unwrap_or_default();
         match out.first().copied() {
             Some(0) => {
                 let mut r = TlvReader::new(&out[1..], "oci_parse_ref");

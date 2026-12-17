@@ -5,35 +5,17 @@ use crate::ir::Type;
 use crate::spec::ast::Spec;
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes, run_wasm_with_bytes_slices,
-    run_wasm_with_raw_args,
-};
+use crate::wasm::{WasmArg, call_cli_bytes};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
-
-fn wire_cfg() -> RunConfig {
-    RunConfig {
-        fuel_limit: 50_000_000,
-        ..RunConfig::default()
-    }
-}
+const WIRE_FUEL: u64 = 50_000_000;
 
 fn call_wire_bytes(func: &str, input: &[u8]) -> Result<Vec<u8>, String> {
-    run_wasm_with_bytes(
-        BOOTSTRAP_CLI_WASM,
-        func,
-        input,
-        &[],
-        OutputKind::Bytes,
-        &wire_cfg(),
-    )
-    .map_err(|e| format!("cli.wasm::{func} failed: {e}"))?
-    .output_bytes
-    .ok_or_else(|| format!("cli.wasm::{func} returned no bytes"))
+    call_cli_bytes(func, &[WasmArg::Bytes(input)], WIRE_FUEL)
+        .map_err(|e| format!("cli.wasm::{func} failed: {e}"))
 }
 
 /// Decoded HTTP response returned by [`crate::spec::HttpPlateServer::dispatch_virtual`].
@@ -158,28 +140,20 @@ pub(crate) fn write_http_response(
         hw.push_u32_str(v);
     }
     let htlv = hw.into_vec();
-    let res = run_wasm_with_raw_args(
-        BOOTSTRAP_CLI_WASM,
+    let head_bytes = call_cli_bytes(
         "http_format_response_head",
         &[
-            i64::from(resp.status),
-            i64::try_from(resp.body.len()).unwrap_or(0),
-            i64::try_from(resp.fuel_consumed).unwrap_or(0),
+            WasmArg::Scalar(i64::from(resp.status)),
+            WasmArg::Scalar(i64::try_from(resp.body.len()).unwrap_or(0)),
+            WasmArg::Scalar(i64::try_from(resp.fuel_consumed).unwrap_or(0)),
+            WasmArg::Bytes(resp.content_type.as_bytes()),
+            WasmArg::Bytes(resp.allow.as_deref().unwrap_or("").as_bytes()),
+            WasmArg::Bytes(&htlv),
         ],
-        &[
-            resp.content_type.as_bytes(),
-            resp.allow.as_deref().unwrap_or("").as_bytes(),
-            &htlv,
-        ],
-        &[],
-        OutputKind::Bytes,
-        &wire_cfg(),
+        WIRE_FUEL,
     )
     .map_err(|e| {
         std::io::Error::other(format!("cli.wasm::http_format_response_head failed: {e}"))
-    })?;
-    let head_bytes = res.output_bytes.ok_or_else(|| {
-        std::io::Error::other("cli.wasm::http_format_response_head returned no bytes")
     })?;
     stream.write_all(&head_bytes)?;
     stream.write_all(&resp.body)?;
@@ -236,16 +210,15 @@ pub(crate) fn json_error_response(status: u16, msg: &str) -> HttpResponse {
 }
 
 pub(crate) fn match_route_pattern(pattern: &str, path: &str) -> Option<BTreeMap<String, String>> {
-    let res = run_wasm_with_bytes_slices(
-        BOOTSTRAP_CLI_WASM,
+    let res = call_cli_bytes(
         "http_match_route",
-        &[pattern.as_bytes(), path.as_bytes()],
-        &[],
-        OutputKind::Bytes,
-        &wire_cfg(),
+        &[
+            WasmArg::Bytes(pattern.as_bytes()),
+            WasmArg::Bytes(path.as_bytes()),
+        ],
+        WIRE_FUEL,
     )
-    .ok()?
-    .output_bytes?;
+    .ok()?;
     let mut r = TlvReader::new(&res, "http_match_route");
     if r.read_u8().ok()? == 0 {
         return None;

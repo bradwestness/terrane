@@ -7,8 +7,8 @@ use crate::ir::{
     Function, Module, ParseError, decode_function_meta_tlv, decode_module_meta_tlv, format_module,
 };
 use crate::wasm::bridge::{
-    OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
-    run_wasm_with_bytes_i64s_and_bytes, run_wasm_with_raw_bufs,
+    OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
+    run_wasm_with_bytes_and_i64s,
 };
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::seed_override::{
@@ -77,20 +77,11 @@ fn call_ir_meta(fn_name: &str, source: &str) -> Result<Vec<u8>, ParseModuleError
         }
         .into());
     }
-    let cfg = RunConfig {
-        fuel_limit: 400_000_000,
-        ..RunConfig::default()
-    };
-    run_wasm_with_bytes(
-        BOOTSTRAP_CLI_WASM,
+    Ok(call_cli_bytes(
         fn_name,
-        source.as_bytes(),
-        &[],
-        OutputKind::Bytes,
-        &cfg,
-    )?
-    .output_bytes
-    .ok_or_else(|| RuntimeError::Wasmtime(format!("cli.wasm::{fn_name} returned no bytes")).into())
+        &[WasmArg::Bytes(source.as_bytes())],
+        400_000_000,
+    )?)
 }
 
 /// Parses a complete Terrane `(module ...)` using self-hosted `cli.wasm::parse_module_meta`.
@@ -182,11 +173,9 @@ pub fn lower_inline_expr_self_hosted(input: &str) -> Result<Result<String, Strin
 
 /// Emits the static `style.css` stylesheet for `terrane doc` via embedded `doc_emit.wasm`.
 pub fn emit_doc_css_self_hosted() -> Result<String, RuntimeError> {
-    let run = run_wasm_with_raw_bufs(
+    let run = run_wasm_args(
         &active_seed(PASS_DOC_EMIT),
         "emit_doc_css",
-        &[],
-        &[],
         &[],
         OutputKind::Bytes,
         &RunConfig {
@@ -238,12 +227,14 @@ pub fn render_doc_module_from_spec_self_hosted(
     spec_buf: &[i64],
     meta_tlv: &[u8],
 ) -> Result<String, RuntimeError> {
-    let run = run_wasm_with_bytes_i64s_and_bytes(
+    let run = run_wasm_args(
         &active_seed(PASS_DOC_EMIT),
         "render_module_from_spec",
-        spec_src,
-        spec_buf,
-        meta_tlv,
+        &[
+            WasmArg::Bytes(spec_src),
+            WasmArg::I64Buf(spec_buf),
+            WasmArg::Bytes(meta_tlv),
+        ],
         OutputKind::Bytes,
         &RunConfig {
             fuel_limit: 50_000_000,
@@ -463,16 +454,10 @@ fn filter_wasm_func_exports(
         }
         allow_buf.extend_from_slice(name.as_bytes());
     }
-    let wasm_len = u32::try_from(wasm.len())
-        .map_err(|_| EmitError::ValidationFailed("Wasm module exceeds u32 length".to_owned()))?;
-    let allow_len = u32::try_from(allow_buf.len())
-        .map_err(|_| EmitError::ValidationFailed("allowlist exceeds u32 length".to_owned()))?;
-    let run = run_wasm_with_raw_bufs(
+    let run = run_wasm_args(
         &active_seed(PASS_PLATE_LINKER),
         "filter_wasm_exports",
-        &[],
-        &[(wasm, wasm_len), (&allow_buf, allow_len)],
-        &[],
+        &[WasmArg::Bytes(wasm), WasmArg::Bytes(&allow_buf)],
         OutputKind::Bytes,
         &RunConfig {
             fuel_limit: 50_000_000,

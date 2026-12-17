@@ -3,7 +3,7 @@
 
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes, run_wasm_with_raw_args,
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_bytes, run_wasm_args,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -32,11 +32,9 @@ pub fn pack_plate_tar(plate_dir: &Path) -> Result<Vec<u8>, String> {
         fs_max_file_bytes: 32 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let run = run_wasm_with_raw_args(
+    let run = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "oci_pack_plate_tar",
-        &[],
-        &[],
         &[],
         OutputKind::Bytes,
         &cfg,
@@ -53,20 +51,13 @@ pub fn encode_ustar(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String
         w.push_u32_str(rel);
         w.push_u32_bytes(data);
     }
-    let cfg = RunConfig {
-        fuel_limit: 2_000_000_000,
-        ..RunConfig::default()
-    };
-    let run = run_wasm_with_bytes(
-        BOOTSTRAP_CLI_WASM,
+    let out = call_cli_bytes(
         "oci_encode_ustar",
-        &w.into_vec(),
-        &[],
-        OutputKind::Bytes,
-        &cfg,
+        &[WasmArg::Bytes(&w.into_vec())],
+        2_000_000_000,
     )
     .map_err(|e| format!("self-hosted oci_encode_ustar failed: {e}"))?;
-    decode_status_bytes(&run.output_bytes.unwrap_or_default(), "oci_encode_ustar")
+    decode_status_bytes(&out, "oci_encode_ustar")
 }
 
 /// Validates and extracts a POSIX USTAR `.tar` archive into `dst_dir`, strictly rejecting
@@ -81,11 +72,10 @@ pub fn unpack_plate_tar(tar_bytes: &[u8], dst_dir: &Path) -> Result<Vec<String>,
         fs_max_file_bytes: 32 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let run = run_wasm_with_bytes(
+    let run = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "oci_unpack_plate_tar",
-        tar_bytes,
-        &[],
+        &[WasmArg::Bytes(tar_bytes)],
         OutputKind::Bytes,
         &cfg,
     )
@@ -110,11 +100,10 @@ pub fn validate_rel_path(rel: &str) -> Result<(), String> {
         fuel_limit: 1_000_000,
         ..RunConfig::default()
     };
-    let run = run_wasm_with_bytes(
+    let run = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "oci_validate_rel_path",
-        rel.as_bytes(),
-        &[],
+        &[WasmArg::Bytes(rel.as_bytes())],
         OutputKind::Scalar,
         &cfg,
     )

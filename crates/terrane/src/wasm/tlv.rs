@@ -1,6 +1,6 @@
 //! Shared checked binary TLV reader/writer and framed self-hosted Wasm call helpers.
 
-use crate::wasm::bridge::{OutputKind, run_wasm_with_raw_bufs};
+use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 
 /// Default fuel configuration for self-hosted spec/linker/verification Wasm passes.
@@ -25,21 +25,13 @@ pub(crate) fn call_wasm_bytes(
     inputs: &[&[u8]],
     extra: &[i64],
 ) -> Result<Vec<u8>, RuntimeError> {
-    let bufs: Vec<(&[u8], u32)> = inputs
-        .iter()
-        .map(|s| u32_len(s.len(), fn_name).map(|l| (*s, l)))
-        .collect::<Result<_, _>>()?;
-    run_wasm_with_raw_bufs(
-        wasm,
-        fn_name,
-        prefix,
-        &bufs,
-        extra,
-        OutputKind::Bytes,
-        &pass_cfg(),
-    )?
-    .output_bytes
-    .ok_or_else(|| RuntimeError::Wasmtime(format!("{fn_name} returned no bytes")))
+    let mut args = Vec::with_capacity(prefix.len() + inputs.len() + extra.len());
+    args.extend(prefix.iter().copied().map(WasmArg::Scalar));
+    args.extend(inputs.iter().copied().map(WasmArg::Bytes));
+    args.extend(extra.iter().copied().map(WasmArg::Scalar));
+    run_wasm_args(wasm, fn_name, &args, OutputKind::Bytes, &pass_cfg())?
+        .output_bytes
+        .ok_or_else(|| RuntimeError::Wasmtime(format!("{fn_name} returned no bytes")))
 }
 
 /// Splits a 1-byte status-framed payload (`ok_tag` -> `Ok(rest)`, `err_tag` -> `Err(utf8(rest))`).

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::spec::EMBEDDED_STD_SPECS;
-use terrane::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_raw_args};
+use terrane::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
 
 /// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` with `smt`/`wasm` disabled
 /// dynamically via `smt_offline`/`wasm_exec_offline`.
@@ -135,12 +135,14 @@ pub(crate) fn cmd_init(name: Option<&str>, mode: InitMode, force: bool, json: bo
         ..RunConfig::default()
     };
 
-    let run = run_wasm_with_raw_args(
+    let run = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "init_project",
-        &[],
-        &[slug.as_bytes()],
-        &[mode.as_i64(), i64::from(force)],
+        &[
+            WasmArg::Bytes(slug.as_bytes()),
+            WasmArg::Scalar(mode.as_i64()),
+            WasmArg::Scalar(i64::from(force)),
+        ],
         OutputKind::Bytes,
         &cfg,
     )
@@ -228,12 +230,13 @@ pub(crate) fn query_std_catalog(
         ..RunConfig::default()
     };
 
-    let run = run_wasm_with_raw_args(
+    let run = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "list_std_catalog",
-        &[],
-        &[filter.as_bytes()],
-        &[i64::from(json)],
+        &[
+            WasmArg::Bytes(filter.as_bytes()),
+            WasmArg::Scalar(i64::from(json)),
+        ],
         OutputKind::Bytes,
         &cfg,
     )

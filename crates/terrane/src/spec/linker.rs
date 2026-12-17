@@ -15,7 +15,9 @@ use crate::spec::plate::PlateSummary;
 use crate::spec::policy::{effects_to_mask, mask_to_effects};
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, parse_module, run_wasm_with_bytes};
+use crate::wasm::{
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, parse_module, run_wasm_args,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -67,9 +69,16 @@ pub fn resolve_and_link_with_z3(
     }
 
     let mod_src = format_module(module);
-    let (unique_roots, fs_host_root, fs_host_mounts, root_count) =
+    let (_unique_roots, fs_host_root, fs_host_mounts, root_count) =
         prepare_search_mounts(search_roots);
-    let overlays = prepare_interface_overlays(spec, &mod_src, &unique_roots, z3)?;
+    let overlays = prepare_interface_overlays(
+        spec,
+        &mod_src,
+        fs_host_root.clone(),
+        fs_host_mounts.clone(),
+        root_count,
+        z3,
+    )?;
     if spec.deps.is_empty() {
         return Ok(LinkedProgram {
             module: module.clone(),
@@ -102,11 +111,10 @@ pub fn resolve_and_link_with_z3(
         fs_max_file_bytes: 4 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let run = run_wasm_with_bytes(
+    let run = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "link_module",
-        &w.into_vec(),
-        &[],
+        &[WasmArg::Bytes(&w.into_vec())],
         OutputKind::Bytes,
         &cfg,
     )
