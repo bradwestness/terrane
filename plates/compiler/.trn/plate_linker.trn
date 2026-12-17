@@ -60,14 +60,17 @@
           (set allow_hits (band module_eff_mask not_allowed))))
       (ret (band (bor denied_hits allow_hits) CAP_MASK_16))))
 
-  ; Reads optional `REC_COMPLEXITY` (kind 40) record from `spec_parser` buffer `hdr` into 5-word `out5`
-  ; (`[max_fn_params, max_fn_branches, max_loop_depth, max_fn_lines, max_file_lines]`, `-1` if unset).
+  ; Reads optional `REC_COMPLEXITY` (kind 40) record from `spec_parser` buffer `hdr`, returning a
+  ; 5-word buffer `[max_fn_params, max_fn_branches, max_loop_depth, max_fn_lines, max_file_lines]`
+  ; (`-1` for unset fields).
   (fn read_sbuf_complexity
-    (params (ref hdr buf) (mut out5 buf))
-    (eff)
-    (req (and (ge (len hdr) 16) (ge (len out5) 5)))
-    (ret unit)
+    (params (ref hdr buf))
+    (eff alloc)
+    (req (ge (len hdr) 16))
+    (ens (eq (len result) 5))
+    (ret buf)
     (body
+      (let out5 (alloc 5))
       (let_mut k 0)
       (while
         (inv (and (ge k 0) (le k 5)))
@@ -76,7 +79,7 @@
         (store out5 k -1)
         (set k (add k 1)))
       (let hlen (len hdr))
-      (if (lt hlen 22) (then (ret unit)))
+      (if (lt hlen 22) (then (ret out5)))
       (let max_rc (div (sub hlen 16) 6))
       (let rc0 (load hdr 8))
       (let rc1 (select (lt rc0 0) 0 rc0))
@@ -97,7 +100,7 @@
             (store out5 4 (load hdr (add rb 5)))
             (break)))
         (set ri (add ri 1)))
-      (ret unit)))
+      (ret out5)))
 
   ; Applies ancestor policy header `policy_hdr` onto `child_hdr` (16-word header or full `spec_parser` sbuf).
   ; Returns a 13-word buffer:
@@ -226,10 +229,8 @@
                   (set eff_fuel p_fuel)))))))
 
       ; 4. Tighten structural complexity ceilings monotonically (defaults: 8 / 30 / 3 / 150 / 600).
-      (let p_comp (alloc 5))
-      (let c_comp (alloc 5))
-      (do (call read_sbuf_complexity policy_hdr p_comp))
-      (do (call read_sbuf_complexity child_hdr c_comp))
+      (let p_comp (call read_sbuf_complexity policy_hdr))
+      (let c_comp (call read_sbuf_complexity child_hdr))
       (let defs (alloc 5))
       (store defs 0 8)
       (store defs 1 30)
