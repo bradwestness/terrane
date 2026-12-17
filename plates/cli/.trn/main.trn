@@ -380,4 +380,134 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/spec/hydrate::parse_spec_full md_in)))))
+      (ret (call cli/spec/hydrate::parse_spec_full md_in))))
+
+  ; Exported Terrane IR module metadata decoder.
+  (fn parse_module_meta
+    (params (ref src bytes))
+    (eff alloc)
+    (req (le (len src) 4194303))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/spec/ir_meta::parse_module_meta src))))
+
+  ; Exported standalone Terrane IR function metadata decoder.
+  (fn parse_function_meta
+    (params (ref src bytes))
+    (eff alloc)
+    (req (le (len src) 4194303))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/spec/ir_meta::parse_function_meta src))))
+
+  ; Exported canonical `verifiedmark-report/0.1` JSON serializer.
+  (fn format_verifiedmark_report_json
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 2))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/vm_report::format_verifiedmark_report_json req_tlv))))
+
+  ; Exported HTTP/1.1 wire & OCI client codecs.
+  (fn http_percent_decode
+    (params (ref raw bytes))
+    (eff alloc)
+    (req (le (len raw) 65536))
+    (ret bytes)
+    (body
+      (ret (call cli/http/wire::http_percent_decode raw))))
+
+  (fn http_percent_encode
+    (params (ref raw bytes))
+    (eff alloc)
+    (req (le (len raw) 65536))
+    (ret bytes)
+    (body
+      (ret (call cli/http/wire::http_percent_encode raw))))
+
+  (fn http_match_route
+    (params (ref pattern bytes) (ref path bytes))
+    (eff alloc)
+    (req (and (le (len pattern) 4096) (le (len path) 4096)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/http/wire::http_match_route pattern path))))
+
+  (fn http_decode_envelope
+    (params (ref env bytes))
+    (eff alloc)
+    (req (le (len env) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/http/wire::http_decode_envelope env))))
+
+  (fn http_parse_request_head
+    (params (ref head bytes))
+    (eff alloc)
+    (req (le (len head) 65536))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/http/wire::http_parse_request_head head))))
+
+  (fn http_format_response_head
+    (params (val status i64) (val body_len i64) (val fuel i64) (ref content_type bytes) (ref allow bytes) (ref headers_tlv bytes))
+    (eff alloc)
+    (req (and (ge status 0) (le status 999) (ge body_len 0) (le body_len 1073741824)
+              (ge fuel 0) (le fuel 9000000000000000000)
+              (le (len content_type) 1024) (le (len allow) 1024) (le (len headers_tlv) 65536)))
+    (ens (ge (len result) 16))
+    (ret bytes)
+    (body
+      (ret (call cli/http/wire::http_format_response_head status body_len fuel content_type allow headers_tlv))))
+
+  (fn http_validate_routes
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 1048576))
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body
+      (ret (call cli/http/wire::http_validate_routes req_tlv))))
+
+  (fn http_parse_bearer_challenge
+    (params (ref header bytes))
+    (eff alloc)
+    (req (le (len header) 8192))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/http/client::http_parse_bearer_challenge header))))
+
+  (fn http_resolve_redirect
+    (params (ref base bytes) (ref loc bytes))
+    (eff alloc)
+    (req (and (le (len base) 4096) (le (len loc) 4096)))
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body
+      (ret (call cli/http/client::http_resolve_redirect base loc))))
+
+  (fn http_parse_response
+    (params (ref raw bytes) (val is_head bool))
+    (eff alloc)
+    (req (le (len raw) 67108864))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/http/client::http_parse_response raw is_head))))
+
+  (fn http_parse_curl_headers
+    (params (ref hdr_text bytes))
+    (eff alloc)
+    (req (le (len hdr_text) 262144))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/http/client::http_parse_curl_headers hdr_text)))))

@@ -4,8 +4,7 @@
 
 use crate::ir::sexpr::SExprError;
 use crate::ir::{
-    Function, Module, ParseError, format_module, parse_function_from_sexprs,
-    parse_module_from_sexprs,
+    Function, Module, ParseError, decode_function_meta_tlv, decode_module_meta_tlv, format_module,
 };
 use crate::wasm::bridge::{
     OutputKind, run_wasm_with_bytes, run_wasm_with_bytes_and_i64s,
@@ -69,16 +68,45 @@ pub fn parse_sexprs(source: &str) -> Result<Result<ParseRunOutput, SExprError>, 
     parse_sexprs_with_wasm(&active_seed(PASS_LEXER), &active_seed(PASS_PARSER), source)
 }
 
-/// Parses a complete Terrane `(module ...)` using `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
-pub fn parse_module(source: &str) -> Result<Module, ParseModuleError> {
-    let parsed = parse_sexprs(source)?.map_err(ParseError::SExpr)?;
-    Ok(parse_module_from_sexprs(&parsed.exprs)?)
+fn call_ir_meta(fn_name: &str, source: &str) -> Result<Vec<u8>, ParseModuleError> {
+    if source.len() > 4_194_303 {
+        return Err(ParseError::Syntax {
+            line: 1,
+            col: 1,
+            message: "IR source exceeds 4 MiB parser limit".to_owned(),
+        }
+        .into());
+    }
+    let cfg = RunConfig {
+        fuel_limit: 400_000_000,
+        ..RunConfig::default()
+    };
+    run_wasm_with_bytes(
+        BOOTSTRAP_CLI_WASM,
+        fn_name,
+        source.as_bytes(),
+        &[],
+        OutputKind::Bytes,
+        &cfg,
+    )?
+    .output_bytes
+    .ok_or_else(|| RuntimeError::Wasmtime(format!("cli.wasm::{fn_name} returned no bytes")).into())
 }
 
-/// Parses a single standalone Terrane `(fn ...)` using `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
+/// Parses a complete Terrane `(module ...)` using self-hosted `cli.wasm::parse_module_meta`.
+pub fn parse_module(source: &str) -> Result<Module, ParseModuleError> {
+    Ok(decode_module_meta_tlv(&call_ir_meta(
+        "parse_module_meta",
+        source,
+    )?)?)
+}
+
+/// Parses a single standalone Terrane `(fn ...)` using self-hosted `cli.wasm::parse_function_meta`.
 pub fn parse_function(source: &str) -> Result<Function, ParseModuleError> {
-    let parsed = parse_sexprs(source)?.map_err(ParseError::SExpr)?;
-    Ok(parse_function_from_sexprs(&parsed.exprs)?)
+    Ok(decode_function_meta_tlv(&call_ir_meta(
+        "parse_function_meta",
+        source,
+    )?)?)
 }
 
 /// Parses a `.trn.v.md` spec, policy, or plate manifest using embedded `spec_parser.wasm`.

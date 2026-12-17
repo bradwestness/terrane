@@ -1,12 +1,12 @@
 //! Minimal zero-dependency HTTP/HTTPS transport and OCI Distribution Spec v1.1
-//! `WWW-Authenticate: Bearer` token exchange client.
-//!
-//! - Plain `http://` URLs (including loopback mock registries in tests) execute natively
-//!   over `std::net::TcpStream` with zero subprocesses.
-//! - `https://` URLs (such as `ghcr.io`) delegate TLS transport to system `curl`, passing
-//!   URLs and `Authorization` headers strictly over stdin (`--config -`) so credentials
-//!   never appear in process `argv`.
+//! `WWW-Authenticate: Bearer` token exchange client backed by self-hosted
+//! `cli.wasm::http_*` codecs (`plates/cli/http/client.trn`).
 
+use crate::spec::http_wire::percent_encode;
+use crate::wasm::tlv::TlvReader;
+use crate::wasm::{
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes, run_wasm_with_bytes_slices,
+};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
@@ -17,6 +17,13 @@ use std::time::Duration;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 5;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+fn oci_wasm_cfg() -> RunConfig {
+    RunConfig {
+        fuel_limit: 200_000_000,
+        ..RunConfig::default()
+    }
+}
 
 /// Parsed HTTP response from an OCI registry endpoint.
 #[derive(Debug, Clone)]
@@ -69,47 +76,28 @@ pub fn oci_request(
     send_http(method, url, &retry_headers, body)
 }
 
-/// Parses `WWW-Authenticate: Bearer realm="...",service="...",scope="..."`.
+/// Parses `WWW-Authenticate: Bearer realm="...",service="...",scope="..."`
+/// via `cli.wasm::http_parse_bearer_challenge`.
 #[must_use]
 pub fn parse_bearer_challenge(header: &str) -> Option<(String, Option<String>, Option<String>)> {
-    let rest = header
-        .trim()
-        .strip_prefix("Bearer ")
-        .or_else(|| header.trim().strip_prefix("bearer "))?;
-    let mut realm = None;
-    let mut service = None;
-    let mut scope = None;
-    for part in split_auth_params(rest) {
-        if let Some((k, v)) = part.split_once('=') {
-            let key = k.trim().to_ascii_lowercase();
-            let val = v.trim().trim_matches('"').to_owned();
-            match key.as_str() {
-                "realm" => realm = Some(val),
-                "service" => service = Some(val),
-                "scope" => scope = Some(val),
-                _ => {}
-            }
-        }
+    let raw = run_wasm_with_bytes(
+        BOOTSTRAP_CLI_WASM,
+        "http_parse_bearer_challenge",
+        header.as_bytes(),
+        &[],
+        OutputKind::Bytes,
+        &oci_wasm_cfg(),
+    )
+    .ok()?
+    .output_bytes?;
+    let mut r = TlvReader::new(&raw, "http_parse_bearer_challenge");
+    if r.read_u8().ok()? != 1 {
+        return None;
     }
-    realm.map(|r| (r, service, scope))
-}
-
-fn split_auth_params(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    let mut in_quotes = false;
-    for (i, ch) in s.char_indices() {
-        if ch == '"' {
-            in_quotes = !in_quotes;
-        } else if ch == ',' && !in_quotes {
-            out.push(&s[start..i]);
-            start = i + 1;
-        }
-    }
-    if start < s.len() {
-        out.push(&s[start..]);
-    }
-    out
+    let realm = r.read_str().ok()?;
+    let (has_s, svc) = (r.read_u8().ok()? != 0, r.read_str().ok()?);
+    let (has_c, scope) = (r.read_u8().ok()? != 0, r.read_str().ok()?);
+    Some((realm, has_s.then_some(svc), has_c.then_some(scope)))
 }
 
 fn fetch_bearer_token(
@@ -153,18 +141,6 @@ fn fetch_bearer_token(
         .ok_or_else(|| "OCI token response missing 'token' / 'access_token'".to_owned())
 }
 
-fn percent_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
-}
-
 fn send_http(
     method: &str,
     url: &str,
@@ -181,9 +157,8 @@ fn send_http(
         if matches!(resp.status, 301 | 302 | 303 | 307 | 308)
             && let Some(loc) = resp.headers.get("location")
         {
-            let next_url = resolve_redirect(&cur_url, loc);
-            // Strip Authorization header on cross-origin redirects (e.g., CDN blob downloads).
-            if origin_of(&next_url) != origin_of(&cur_url) {
+            let (same_origin, next_url) = resolve_redirect_wasm(&cur_url, loc)?;
+            if !same_origin {
                 cur_headers.retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
             }
             if next_url.starts_with("https://") {
@@ -197,29 +172,41 @@ fn send_http(
     Err(format!("too many HTTP redirects requesting '{url}'"))
 }
 
-fn origin_of(url: &str) -> &str {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .unwrap_or(url);
-    rest.split('/').next().unwrap_or(rest)
+fn resolve_redirect_wasm(base: &str, loc: &str) -> Result<(bool, String), String> {
+    let raw = run_wasm_with_bytes_slices(
+        BOOTSTRAP_CLI_WASM,
+        "http_resolve_redirect",
+        &[base.as_bytes(), loc.as_bytes()],
+        &[],
+        OutputKind::Bytes,
+        &oci_wasm_cfg(),
+    )
+    .map_err(|e| format!("cli.wasm::http_resolve_redirect failed: {e}"))?
+    .output_bytes
+    .ok_or_else(|| "cli.wasm::http_resolve_redirect returned no bytes".to_owned())?;
+    let mut r = TlvReader::new(&raw, "http_resolve_redirect");
+    let same_origin = r.read_u8().map_err(|e| e.to_string())? != 0;
+    let next_url = r.read_str().map_err(|e| e.to_string())?;
+    Ok((same_origin, next_url))
 }
 
-fn resolve_redirect(base: &str, loc: &str) -> String {
-    if loc.starts_with("http://") || loc.starts_with("https://") {
-        return loc.to_owned();
+fn decode_status_headers(r: &mut TlvReader<'_>) -> Result<(u16, BTreeMap<String, String>), String> {
+    let tag = r.read_u8().map_err(|e| e.to_string())?;
+    if tag != 0 {
+        let msg = r
+            .read_str()
+            .unwrap_or_else(|_| "malformed HTTP response".to_owned());
+        return Err(msg);
     }
-    let scheme = if base.starts_with("https://") {
-        "https://"
-    } else {
-        "http://"
-    };
-    let origin = origin_of(base);
-    if loc.starts_with('/') {
-        format!("{scheme}{origin}{loc}")
-    } else {
-        format!("{scheme}{origin}/{loc}")
+    let status = u16::try_from(r.read_u16().map_err(|e| e.to_string())?).unwrap_or(0);
+    let hcnt = r.read_u32().map_err(|e| e.to_string())?;
+    let mut headers = BTreeMap::new();
+    for _ in 0..hcnt {
+        let k = r.read_str().map_err(|e| e.to_string())?;
+        let v = r.read_str().map_err(|e| e.to_string())?;
+        headers.insert(k, v);
     }
+    Ok((status, headers))
 }
 
 fn send_plain_http_once(
@@ -252,10 +239,7 @@ fn send_plain_http_once(
         if k.contains('\r') || k.contains('\n') || v.contains('\r') || v.contains('\n') {
             return Err("invalid CR/LF in HTTP header".to_owned());
         }
-        req.push_str(k);
-        req.push_str(": ");
-        req.push_str(v);
-        req.push_str("\r\n");
+        let _ = write!(req, "{k}: {v}\r\n");
     }
     if body.is_some() || matches!(method, "POST" | "PUT") {
         let _ = write!(req, "Content-Length: {}\r\n", payload.len());
@@ -273,72 +257,25 @@ fn send_plain_http_once(
         .take(u64::try_from(MAX_RESPONSE_BYTES).unwrap_or(u64::MAX))
         .read_to_end(&mut raw)
         .map_err(|e| format!("failed reading OCI HTTP response: {e}"))?;
-    parse_http_response(&raw, method == "HEAD")
-}
-
-fn parse_http_response(raw: &[u8], is_head: bool) -> Result<HttpResponse, String> {
-    let sep = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| "malformed HTTP response (missing header terminator)".to_owned())?;
-    let head_str = std::str::from_utf8(&raw[..sep])
-        .map_err(|e| format!("non-UTF-8 HTTP response headers: {e}"))?;
-    let mut lines = head_str.lines();
-    let status_line = lines
-        .next()
-        .ok_or_else(|| "empty HTTP response status line".to_owned())?;
-    let status: u16 = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| format!("invalid HTTP status line '{status_line}'"))?;
-    let mut headers = BTreeMap::new();
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
-        }
-    }
-    let body_raw = if is_head { &[][..] } else { &raw[sep + 4..] };
-    let is_chunked = headers
-        .get("transfer-encoding")
-        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
-    let body = if is_chunked {
-        decode_chunked(body_raw)?
-    } else {
-        body_raw.to_vec()
-    };
+    let out = run_wasm_with_bytes(
+        BOOTSTRAP_CLI_WASM,
+        "http_parse_response",
+        &raw,
+        &[i64::from(method == "HEAD")],
+        OutputKind::Bytes,
+        &oci_wasm_cfg(),
+    )
+    .map_err(|e| format!("cli.wasm::http_parse_response failed: {e}"))?
+    .output_bytes
+    .ok_or_else(|| "cli.wasm::http_parse_response returned no bytes".to_owned())?;
+    let mut r = TlvReader::new(&out, "http_parse_response");
+    let (status, resp_headers) = decode_status_headers(&mut r)?;
+    let resp_body = r.read_bytes().map_err(|e| e.to_string())?;
     Ok(HttpResponse {
         status,
-        headers,
-        body,
+        headers: resp_headers,
+        body: resp_body,
     })
-}
-
-fn decode_chunked(mut src: &[u8]) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    loop {
-        let Some(crlf) = src.windows(2).position(|w| w == b"\r\n") else {
-            return Err("truncated chunked HTTP body".to_owned());
-        };
-        let size_str = std::str::from_utf8(&src[..crlf])
-            .map_err(|_| "invalid chunk size encoding".to_owned())?
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim();
-        let chunk_len = usize::from_str_radix(size_str, 16)
-            .map_err(|_| format!("invalid hex chunk size '{size_str}'"))?;
-        src = &src[crlf + 2..];
-        if chunk_len == 0 {
-            break;
-        }
-        if src.len() < chunk_len + 2 {
-            return Err("truncated chunked HTTP payload".to_owned());
-        }
-        out.extend_from_slice(&src[..chunk_len]);
-        src = &src[chunk_len + 2..];
-    }
-    Ok(out)
 }
 
 fn send_https_via_curl(
@@ -425,29 +362,21 @@ fn parse_curl_files(
     body_file: &std::path::Path,
     is_head: bool,
 ) -> Result<HttpResponse, String> {
-    let hdr_text = std::fs::read_to_string(hdr_file)
+    let hdr_bytes = std::fs::read(hdr_file)
         .map_err(|e| format!("failed reading HTTPS response headers: {e}"))?;
-    // When redirects occur, curl dumps multiple header blocks separated by blank lines; take the last.
-    let last_block = hdr_text
-        .replace("\r\n", "\n")
-        .split("\n\n")
-        .filter(|b| b.trim_start().starts_with("HTTP/"))
-        .last()
-        .ok_or_else(|| "missing HTTP status block from curl".to_owned())?
-        .to_owned();
-    let mut lines = last_block.lines();
-    let status_line = lines.next().unwrap_or("");
-    let status: u16 = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| format!("invalid HTTPS status line '{status_line}'"))?;
-    let mut headers = BTreeMap::new();
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
-        }
-    }
+    let out = run_wasm_with_bytes(
+        BOOTSTRAP_CLI_WASM,
+        "http_parse_curl_headers",
+        &hdr_bytes,
+        &[],
+        OutputKind::Bytes,
+        &oci_wasm_cfg(),
+    )
+    .map_err(|e| format!("cli.wasm::http_parse_curl_headers failed: {e}"))?
+    .output_bytes
+    .ok_or_else(|| "cli.wasm::http_parse_curl_headers returned no bytes".to_owned())?;
+    let mut r = TlvReader::new(&out, "http_parse_curl_headers");
+    let (status, headers) = decode_status_headers(&mut r)?;
     let body = if is_head {
         Vec::new()
     } else {

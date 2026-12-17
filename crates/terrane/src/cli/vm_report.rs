@@ -1,135 +1,75 @@
-//! Canonical `verifiedmark-report/0.1` JSON serializer for `terrane verify --json`.
+//! Thin Wasmtime bridge over self-hosted `cli.wasm::format_verifiedmark_report_json`
+//! (`plates/cli/workspace/vm_report.trn`).
 
-use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use serde_json::json;
 use terrane::spec::{DirectoryVerifyReport, VerifyFailure, VerifyReport};
+use terrane::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, run_wasm_with_bytes};
 
-fn normalize_vm_stage(raw: &str) -> &'static str {
-    match raw {
-        "parse" => "parse",
-        "dependencies" => "dependencies",
-        "check" | "interface" => "check",
-        "capabilities" => "capabilities",
-        "export" | "exports" | "routes" => "export",
-        "proof" => "proof",
-        "budget" => "budget",
-        "scenario" => "scenario",
-        "simulate" => "simulate",
-        _ => "tool",
-    }
+fn push_u32(out: &mut Vec<u8>, v: usize) {
+    out.extend_from_slice(&u32::try_from(v).unwrap_or(u32::MAX).to_le_bytes());
 }
 
-fn to_vm_witness(stage: &str, raw: &BTreeMap<String, String>) -> Value {
-    let kind = match stage {
-        "simulate" => "simulate",
-        "scenario" => "scenario",
-        _ => "smt",
-    };
-    let mut obj = Map::new();
-    obj.insert("kind".to_owned(), json!(kind));
-    let mut inputs = Map::new();
-    for (k, v) in raw {
-        if k == "seed"
-            && let Ok(n) = v.parse::<u64>()
-        {
-            obj.insert("seed".to_owned(), json!(n));
-            continue;
-        }
-        inputs.insert(k.clone(), json!(v));
-    }
-    if !inputs.is_empty() {
-        obj.insert("inputs".to_owned(), Value::Object(inputs));
-    }
-    Value::Object(obj)
+fn push_str(out: &mut Vec<u8>, s: &str) {
+    push_u32(out, s.len());
+    out.extend_from_slice(s.as_bytes());
 }
 
-fn to_vm_diagnostic(spec_name: &str, f: &VerifyFailure) -> Value {
-    let stage = normalize_vm_stage(&f.stage);
-    let mut diag = Map::new();
-    diag.insert("stage".to_owned(), json!(stage));
-    diag.insert("severity".to_owned(), json!("error"));
-    if !spec_name.is_empty() {
-        diag.insert("spec".to_owned(), json!(spec_name));
-    }
-    diag.insert(
-        "message".to_owned(),
-        json!(if f.message.is_empty() {
-            "verification failed"
-        } else {
-            &f.message
-        }),
-    );
-    if let Some(w) = &f.witness {
-        diag.insert("witness".to_owned(), to_vm_witness(stage, w));
-    }
-    Value::Object(diag)
-}
-
-fn build_vm_envelope(
+fn render_vm_json(
     passed: bool,
-    stage: &str,
     message: &str,
-    summary: Value,
-    diagnostics: Vec<Value>,
-    extensions: Value,
-) -> Value {
-    let top_witness = diagnostics.iter().find_map(|d| d.get("witness").cloned());
-    let mut root = Map::new();
-    root.insert(
-        "schema_version".to_owned(),
-        json!("verifiedmark-report/0.1"),
-    );
-    root.insert("profile".to_owned(), json!("verifiedmark-wasm/0.1"));
-    root.insert(
-        "tool".to_owned(),
-        json!({ "name": "terrane", "version": env!("CARGO_PKG_VERSION") }),
-    );
-    root.insert("passed".to_owned(), json!(passed));
-    root.insert("stage".to_owned(), json!(stage));
-    root.insert("message".to_owned(), json!(message));
-    if let Some(w) = top_witness {
-        root.insert("witness".to_owned(), w);
+    specs_checked: usize,
+    proofs_proved: usize,
+    examples_checked: usize,
+    extensions_json: &str,
+    diagnostics: &[(&str, &VerifyFailure)],
+) -> String {
+    let mut buf = Vec::with_capacity(512);
+    buf.push(u8::from(passed));
+    push_str(&mut buf, env!("CARGO_PKG_VERSION"));
+    push_str(&mut buf, message);
+    push_u32(&mut buf, specs_checked);
+    push_u32(&mut buf, proofs_proved);
+    push_u32(&mut buf, examples_checked);
+    push_str(&mut buf, extensions_json);
+    push_u32(&mut buf, diagnostics.len());
+    for (spec_name, f) in diagnostics {
+        push_str(&mut buf, &f.stage);
+        push_str(&mut buf, spec_name);
+        push_str(&mut buf, &f.message);
+        if let Some(wit) = &f.witness {
+            push_u32(&mut buf, wit.len());
+            for (k, v) in wit {
+                push_str(&mut buf, k);
+                push_str(&mut buf, v);
+            }
+        } else {
+            push_u32(&mut buf, 0);
+        }
     }
-    root.insert("summary".to_owned(), summary);
-    root.insert("diagnostics".to_owned(), Value::Array(diagnostics));
-    root.insert("extensions".to_owned(), extensions);
-    Value::Object(root)
-}
-
-pub(crate) fn format_parse_error_report(spec_name: &str, diag: &VerifyFailure) -> Value {
-    build_vm_envelope(
-        false,
-        "parse",
-        &diag.message,
-        json!({ "specs_checked": 1, "proofs_proved": 0, "examples_checked": 0 }),
-        vec![to_vm_diagnostic(spec_name, diag)],
-        json!({ "spec": spec_name }),
-    )
-}
-
-pub(crate) fn format_verifiedmark_report(r: &VerifyReport) -> Value {
-    let mut diagnostics: Vec<Value> = r
-        .failures
-        .iter()
-        .map(|f| to_vm_diagnostic(&r.spec, f))
-        .collect();
-    if !r.passed && diagnostics.is_empty() {
-        diagnostics.push(to_vm_diagnostic(
-            &r.spec,
-            &VerifyFailure {
-                stage: "tool".to_owned(),
-                message: "spec verification failed".to_owned(),
-                witness: None,
-            },
-        ));
-    }
-    let stage = if r.passed {
-        "ok"
-    } else {
-        r.failures
-            .first()
-            .map_or("tool", |f| normalize_vm_stage(&f.stage))
+    let cfg = RunConfig {
+        fuel_limit: 50_000_000,
+        ..RunConfig::default()
     };
+    run_wasm_with_bytes(
+        BOOTSTRAP_CLI_WASM,
+        "format_verifiedmark_report_json",
+        &buf,
+        &[],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .ok()
+    .and_then(|r| r.output_bytes)
+    .and_then(|b| String::from_utf8(b).ok())
+    .unwrap_or_else(|| "{}".to_owned())
+}
+
+pub(crate) fn format_parse_error_report(spec_name: &str, diag: &VerifyFailure) -> String {
+    let ext = json!({ "spec": spec_name }).to_string();
+    render_vm_json(false, &diag.message, 1, 0, 0, &ext, &[(spec_name, diag)])
+}
+
+pub(crate) fn format_verifiedmark_report(r: &VerifyReport) -> String {
     let message = if r.passed {
         format!(
             "'{}' satisfies '{}' ({}/{} proofs, {} scenarios)",
@@ -141,77 +81,57 @@ pub(crate) fn format_verifiedmark_report(r: &VerifyReport) -> Value {
             |f| f.message.clone(),
         )
     };
-    build_vm_envelope(
+    let diags: Vec<(&str, &VerifyFailure)> =
+        r.failures.iter().map(|f| (r.spec.as_str(), f)).collect();
+    let ext = json!({
+        "spec": r.spec,
+        "module": r.module,
+        "obligations_total": r.obligations_total,
+        "extremal_probes_passed": r.extremal_probes_passed,
+        "wasm_bytes": r.wasm_bytes,
+        "peak_fuel": r.peak_fuel,
+        "peak_arena_bytes": r.peak_arena_bytes,
+    })
+    .to_string();
+    render_vm_json(
         r.passed,
-        stage,
         &message,
-        json!({
-            "specs_checked": 1,
-            "proofs_proved": r.obligations_proved,
-            "examples_checked": r.scenarios_passed,
-        }),
-        diagnostics,
-        json!({
-            "spec": r.spec,
-            "module": r.module,
-            "obligations_total": r.obligations_total,
-            "extremal_probes_passed": r.extremal_probes_passed,
-            "wasm_bytes": r.wasm_bytes,
-            "peak_fuel": r.peak_fuel,
-            "peak_arena_bytes": r.peak_arena_bytes,
-        }),
+        1,
+        r.obligations_proved,
+        r.scenarios_passed,
+        &ext,
+        &diags,
     )
 }
 
-pub(crate) fn format_verifiedmark_dir_report(dr: &DirectoryVerifyReport) -> Value {
-    let mut diagnostics = Vec::new();
+pub(crate) fn format_verifiedmark_dir_report(dr: &DirectoryVerifyReport) -> String {
     let mut proofs_proved = 0usize;
     let mut examples_checked = 0usize;
+    let mut diags: Vec<(&str, &VerifyFailure)> = Vec::new();
     for entry in &dr.results {
         proofs_proved += entry.report.obligations_proved;
         examples_checked += entry.report.scenarios_passed;
         for f in &entry.report.failures {
-            diagnostics.push(to_vm_diagnostic(&entry.report.spec, f));
+            diags.push((entry.report.spec.as_str(), f));
         }
     }
-    if !dr.passed && diagnostics.is_empty() {
-        diagnostics.push(to_vm_diagnostic(
-            "",
-            &VerifyFailure {
-                stage: "tool".to_owned(),
-                message: "directory spec verification failed".to_owned(),
-                witness: None,
-            },
-        ));
-    }
-    let stage = if dr.passed {
-        "ok".to_owned()
-    } else {
-        diagnostics
-            .first()
-            .and_then(|d| d.get("stage"))
-            .and_then(Value::as_str)
-            .unwrap_or("tool")
-            .to_owned()
-    };
     let ok_cnt = dr.results.iter().filter(|e| e.report.passed).count();
     let message = format!(
         "verified {ok_cnt}/{} spec(s) ({} policy file(s) applied)",
         dr.specs_checked, dr.policies_loaded
     );
-    build_vm_envelope(
+    let ext = json!({
+        "policies_loaded": dr.policies_loaded,
+        "results": dr.results,
+    })
+    .to_string();
+    render_vm_json(
         dr.passed,
-        &stage,
         &message,
-        json!({
-            "specs_checked": dr.specs_checked,
-            "proofs_proved": proofs_proved,
-            "examples_checked": examples_checked,
-        }),
-        diagnostics,
-        json!({
-            "policies_loaded": dr.policies_loaded,
-            "results": dr.results,
-        }),
+        dr.specs_checked,
+        proofs_proved,
+        examples_checked,
+        &ext,
+        &diags,
     )
 }

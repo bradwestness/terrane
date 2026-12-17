@@ -117,10 +117,7 @@ pub(crate) fn cmd_verify(
                 };
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&format_parse_error_report(
-                        &spec_path.display().to_string(),
-                        &diag
-                    ))?
+                    format_parse_error_report(&spec_path.display().to_string(), &diag)
                 );
             }
             return Err(e.into());
@@ -138,10 +135,7 @@ pub(crate) fn cmd_verify(
         report.failures.extend(policy_viols);
     }
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&format_verifiedmark_report(&report))?
-        );
+        println!("{}", format_verifiedmark_report(&report));
     } else if report.passed {
         println!(
             "{}",
@@ -221,10 +215,7 @@ fn cmd_verify_dir(specs_dir: &Path, src_dir: &Path, json: bool, cfg: &VerifyConf
     let dir_report =
         verify_directory(specs_dir, src_dir, cfg).map_err(|e| anyhow::anyhow!("{e}"))?;
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&format_verifiedmark_dir_report(&dir_report))?
-        );
+        println!("{}", format_verifiedmark_dir_report(&dir_report));
     } else {
         for entry in &dir_report.results {
             let r = &entry.report;

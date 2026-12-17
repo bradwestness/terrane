@@ -3,10 +3,10 @@
 //! Full type/ownership checking, SMT VC generation, WebAssembly emission, and IR rewriting
 //! execute inside Terrane's self-hosted `.wasm` passes (`compiler/bootstrap/*.wasm`).
 //! Stage-0 Rust retains only signature metadata (`Module`, `Function`, `StructDef`, `EnumDef`,
-//! `ConstDef`) plus each function's canonical [`SExpr`] tree for BLAKE3 hashing and Wasmtime
+//! `ConstDef`) plus each function's canonical `(fn ...)` source string emitted by
+//! `cli.wasm::parse_module_meta` / `parse_function_meta` for BLAKE3 hashing and Wasmtime
 //! typed host marshalling.
 
-use crate::ir::sexpr::SExpr;
 pub use crate::ir::types::{
     ConstDef, Effect, EnumDef, FieldDef, ParamMode, StructDef, Type, VariantDef,
 };
@@ -58,7 +58,7 @@ pub struct Param {
     pub span: Span,
 }
 
-/// Function signature metadata paired with its canonical `(fn ...)` [`SExpr`] tree.
+/// Function signature metadata paired with its canonical `(fn ...)` S-expression source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Function {
     /// Function identifier (may be namespace-qualified `ns::fn` after plate linking).
@@ -69,74 +69,12 @@ pub struct Function {
     pub effects: BTreeSet<Effect>,
     /// Return type (`(ret ...)`).
     pub ret: Type,
-    /// Canonical `(fn ...)` S-expression parsed by `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
-    pub sexpr: SExpr,
+    /// Canonical `(fn ...)` S-expression formatted by `cli.wasm::parse_module_meta`.
+    pub canonical_src: String,
     /// Direct `(call <callee> ...)` targets referenced in this function.
     pub callees: BTreeSet<String>,
     /// Total number of `(req ...)` + `(ens ...)` contract clauses.
     pub contract_count: usize,
     /// Source span of the function declaration.
     pub span: Span,
-}
-
-impl Function {
-    /// Renames this function in both metadata and its canonical `(fn <name> ...)` S-expression.
-    pub fn set_name(&mut self, new_name: String) {
-        self.name.clone_from(&new_name);
-        if let SExpr::List(items, _) = &mut self.sexpr
-            && items.len() >= 2
-            && let SExpr::Atom(tok, _) = &mut items[1]
-        {
-            *tok = new_name;
-        }
-    }
-
-    /// Replaces `(req ...)` / `(ens ...)` clauses in this function's canonical S-expression.
-    pub fn replace_contracts(&mut self, reqs: Option<&[SExpr]>, ens: Option<&[SExpr]>) {
-        let SExpr::List(items, span) = &mut self.sexpr else {
-            return;
-        };
-        let sp = *span;
-        if let Some(new_reqs) = reqs {
-            items.retain(|cl| cl.as_list().and_then(|l| l.first()?.as_atom()) != Some("req"));
-            let insert_at = items
-                .iter()
-                .position(|cl| {
-                    matches!(
-                        cl.as_list().and_then(|l| l.first()?.as_atom()),
-                        Some("ens" | "ret" | "body")
-                    )
-                })
-                .unwrap_or(items.len());
-            for (offset, req) in new_reqs.iter().enumerate() {
-                let clause = SExpr::List(vec![SExpr::Atom("req".to_owned(), sp), req.clone()], sp);
-                items.insert(insert_at + offset, clause);
-            }
-        }
-        if let Some(new_ens) = ens {
-            items.retain(|cl| cl.as_list().and_then(|l| l.first()?.as_atom()) != Some("ens"));
-            let insert_at = items
-                .iter()
-                .position(|cl| {
-                    matches!(
-                        cl.as_list().and_then(|l| l.first()?.as_atom()),
-                        Some("ret" | "body")
-                    )
-                })
-                .unwrap_or(items.len());
-            for (offset, e) in new_ens.iter().enumerate() {
-                let clause = SExpr::List(vec![SExpr::Atom("ens".to_owned(), sp), e.clone()], sp);
-                items.insert(insert_at + offset, clause);
-            }
-        }
-        self.contract_count = items
-            .iter()
-            .filter(|cl| {
-                matches!(
-                    cl.as_list().and_then(|l| l.first()?.as_atom()),
-                    Some("req" | "ens")
-                )
-            })
-            .count();
-    }
 }
