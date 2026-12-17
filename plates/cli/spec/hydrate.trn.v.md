@@ -1,6 +1,6 @@
 # cli/spec/hydrate
 
-Top-level self-hosted Executable Markdown (`.trn.v.md`) specification parser and hydrator
+Top-level self-hosted VerifiedMark (`.trn.v.md`) specification parser and hydrator
 composing `compiler/{spec_parser,spec_values,spec_verify,orchestrator,plate_linker}` and
 `cli/spec/{values,scenario_parse,blocks,hydrate_meta,hydrate_emit}` into a single in-process `cli.wasm` pass.
 

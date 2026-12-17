@@ -1,4 +1,4 @@
-//! AST definitions for Executable Markdown (`.trn.v.md`) boundary specifications.
+//! AST definitions for VerifiedMark (`.trn.v.md`) boundary specifications.
 
 use crate::ir::{Effect, SExpr, Type};
 pub use crate::wasm::{FuzzGen, FuzzVar};

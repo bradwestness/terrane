@@ -1,6 +1,6 @@
 # Human Spec Format (`.trn.v.md`)
 
-In Terrane, humans do not review parenthesized `.trn` implementation bodies. Instead, humans author and audit concise **Executable Markdown (`.trn.v.md`)** boundary specifications verified mechanically by `terrane verify`.
+In Terrane, humans do not review parenthesized `.trn` implementation bodies. Instead, humans author and audit concise **VerifiedMark (`.trn.v.md`)** boundary specifications verified mechanically by `terrane verify`.
 
 `.trn.v.md` renders natively on GitHub PRs, Wiki, and editors with Markdown tables, prose notes, human byte units (`1 KB`, `8 KB`), chained comparisons (`0 <= n <= 1024`), executable Mermaid diagrams, and multi-seed simulation sweeps—compiling directly into the canonical `Spec` AST for Z3 + Wasmtime enforcement and `.wit` world export.
 
@@ -214,9 +214,10 @@ For side-effectful or distributed systems built on `std/sim/world` or `std/rand/
 ```
 
 - Runs `N` sequential seeds (`seed_start .. seed_start + N`, default `seed_start = 1`, `1 <= N <= 10,000`).
+- Supports optional `- Given ...` virtual host pre-state bullets (`db`, `fs`, `http`, `clock`) placed before the property bullets and applied fresh before every seed (`Given seed = ...` is rejected inside `#### Simulate` because the header governs the seed sweep).
 - Automatically runs the first seed twice and asserts bit-identical `(return_val, stdout, fuel_consumed, arena_bytes_used)` replay determinism.
 - Supports `==`, `!=`, `<`, `<=`, `>`, and `>=` invariant checks (with full typed arguments and `## Constants`), enforcing `max_fuel` and `max_arena_bytes` on every seed.
-- On failure, returns `stage: "simulate"` with `witness: { "seed": "<failing_seed>" }` for instant 1-seed replay (`terrane run --seed <failing_seed>`).
+- On failure, returns `stage: "simulate"` with `witness: { "kind": "simulate", "seed": <failing_seed> }` in `verifiedmark-report/0.1` JSON for instant 1-seed replay (`terrane run --seed <failing_seed>`).
 
 ## Stateful Host Scenarios (`#### Scenario:`)
 
@@ -238,9 +239,9 @@ For capability-confined modules interacting with deterministic `SimDb`, `SimFs`,
 ```
 
 Supported clauses (per [VerifiedMark Core Level 2](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + [WebAssembly Profile](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md)):
-- **Setup (`- Given ...`):** `db["k"] = "bytes"`, `db["k"] is absent`, `fs["path"] = "bytes"`, `http METHOD "url" -> <status> "body"`, `seed = N`.
-- **Invocation (`- When ...`):** `<fn>(args...)` (one or more sequential steps per scenario, sharing a single persistent `SimDb`/`SimFs`/`SimHttp` state and invoking any export of the module).
-- **Assertions (`- Then ...`):** `returns == <val>`, `returns contains "bytes"`, `status == <u16>` (HTTP response envelope shorthand), `stdout == "text"`, `db["k"] == "bytes"`, `db["k"] is absent`, `fs["path"] == "bytes"`, `fs["path"] is absent`, `http METHOD "url" was called`, `http METHOD "url" was called with "body"`, `http METHOD "url" was not called`.
+- **Setup (`- Given ...`):** `db["k"] = "bytes"`, `db["k"] is absent`, `fs["path"] = "bytes"`, `fs["path"] is absent`, `http METHOD "url" -> <status> "body"`, `http METHOD "url" -> timeout` (deterministic `504` timeout response), `clock = "<rfc3339-utc>"` (pins the virtual clock to a fixed UTC timestamp in ms), `seed = N`.
+- **Invocation (`- When ...`):** `<fn>(args...)` or `advance_clock(<N><ms|s|m|h>)` (one or more sequential steps per scenario, sharing a single persistent `SimDb`/`SimFs`/`SimHttp`/virtual-clock state and invoking any export of the module).
+- **Assertions (`- Then ...`):** `returns == <val>`, `returns contains "bytes"`, `status == <u16>` (HTTP response envelope shorthand), `stdout == "text"`, `stdout contains "text"`, `db["k"] == "bytes"`, `db["k"] is absent`, `fs["path"] == "bytes"`, `fs["path"] is absent`, `http METHOD "url" was called`, `http METHOD "url" was called with "body"`, `http METHOD "url" was not called`.
 - **Single-quoted strings (`'...'`):** UTF-8 literals where `"` requires no escaping, keeping inline JSON and HTML payloads readable.
 
 ## Spec-Only Interfaces (`## Interface`) & Compile-Time DI (`## Bindings`)
@@ -281,6 +282,8 @@ Before linking, Terrane proves **behavioral subtyping** for every bound implemen
 4. **Wasm Size Budget (`budget`):** Emits and validates `.wasm`, enforcing `max_wasm_bytes`.
 5. **Deterministic Scenarios, Seeded Properties & Resource Budgets (`scenario` + `budget`):**
    - Executes every example and seeded property (always including range endpoints) inside Wasmtime and enforces `max_fuel` and `max_arena_bytes`.
+6. **Canonical Machine-Readable Report (`terrane verify --json`):**
+   - Emits JSON conforming to the canonical [`verifiedmark-report/0.1`](https://github.com/bradwestness/verifiedmark/blob/main/schemas/verify-report.v0.1.schema.json) schema (`schema_version`, `profile: "verifiedmark-wasm/0.1"`, `tool`, `passed`, `stage`, `message`, optional `witness`, `summary`, `diagnostics`, and Terrane telemetry in `extensions`).
 
 ## Namespaces & Directory Policies (`_plate.trn.v.md`)
 

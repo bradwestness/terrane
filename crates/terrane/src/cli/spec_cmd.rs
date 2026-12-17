@@ -4,14 +4,17 @@ use crate::cli::cli_workspace::{
     format_doc_summary_wasm, format_verify_summary_wasm, parse_i64_csv_wasm,
     resolve_spec_module_path_wasm,
 };
+use crate::cli::vm_report::{
+    format_parse_error_report, format_verifiedmark_dir_report, format_verifiedmark_report,
+};
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::ir::{GraphStore, Module};
 use terrane::smt::Z3Config;
 use terrane::spec::{
-    PLATE_FILENAME, VerifyConfig, apply_ancestor_plate_ceilings, generate_api_docs_with_logo,
-    parse_spec, verify_directory, verify_module_against_spec,
+    PLATE_FILENAME, VerifyConfig, VerifyFailure, apply_ancestor_plate_ceilings,
+    generate_api_docs_with_logo, parse_spec, verify_directory, verify_module_against_spec,
 };
 use terrane::wasm::{SmtMode, export_wit_self_hosted, parse_module};
 
@@ -103,7 +106,26 @@ pub(crate) fn cmd_verify(
 
     let spec_src = fs::read_to_string(spec_path)
         .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
-    let parsed_spec = parse_spec(&spec_src)?;
+    let parsed_spec = match parse_spec(&spec_src) {
+        Ok(s) => s,
+        Err(e) => {
+            if json {
+                let diag = VerifyFailure {
+                    stage: "parse".to_owned(),
+                    message: e.to_string(),
+                    witness: None,
+                };
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&format_parse_error_report(
+                        &spec_path.display().to_string(),
+                        &diag
+                    ))?
+                );
+            }
+            return Err(e.into());
+        }
+    };
     let (spec, policy_viols) = apply_ancestor_plate_ceilings(spec_path, &parsed_spec);
     let mut report = if spec.is_interface {
         verify_interface_spec_file(&spec, file)
@@ -116,7 +138,10 @@ pub(crate) fn cmd_verify(
         report.failures.extend(policy_viols);
     }
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&format_verifiedmark_report(&report))?
+        );
     } else if report.passed {
         println!(
             "{}",
@@ -196,7 +221,10 @@ fn cmd_verify_dir(specs_dir: &Path, src_dir: &Path, json: bool, cfg: &VerifyConf
     let dir_report =
         verify_directory(specs_dir, src_dir, cfg).map_err(|e| anyhow::anyhow!("{e}"))?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&dir_report)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&format_verifiedmark_dir_report(&dir_report))?
+        );
     } else {
         for entry in &dir_report.results {
             let r = &entry.report;

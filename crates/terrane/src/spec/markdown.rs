@@ -1,4 +1,4 @@
-//! Self-hosted Executable Markdown (`.trn.v.md`) specification parser bridge.
+//! Self-hosted VerifiedMark (`.trn.v.md`) specification parser bridge.
 //!
 //! All structural Markdown scanning, constant/value resolution, inline infix
 //! lowering, scenario/case/FSM/sequence/property/simulate hydration, and
@@ -35,7 +35,7 @@ pub(crate) fn md_err(line: usize, msg: impl Into<String>) -> SpecParseError {
     }
 }
 
-/// Parses an Executable Markdown (`.trn.v.md`) specification into a [`Spec`].
+/// Parses a VerifiedMark (`.trn.v.md`) specification into a [`Spec`].
 pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     let raw = call_wasm_bytes(
         BOOTSTRAP_CLI_WASM,

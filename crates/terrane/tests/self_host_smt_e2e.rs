@@ -706,7 +706,7 @@ fn forall_slice_contracts_prove_loop_fill_and_md_specs() {
         );
     }
 
-    // 2. End-to-end Executable Markdown `.trn.v.md` spec with `forall(i, 0, len(result), load(result, i) == 42)`.
+    // 2. End-to-end VerifiedMark `.trn.v.md` spec with `forall(i, 0, len(result), load(result, i) == 42)`.
     let md_spec = parse_spec(
         "# fill42\n\n## Permissions\n- Only: alloc\n\n## Limits\n- Fuel: <= 10,000\n\n## Behavior\n### `make_42(n: int) -> buf`\n- Given `0 <= n <= 16`\n- Returns `len(result) == n and forall(i, 0, len(result), load(result, i) == 42)`\n| n | returns |\n| --- | --- |\n| 0 | [] |\n| 3 | [42, 42, 42] |\n",
     )

@@ -138,6 +138,9 @@ pub struct SimulateScenario {
     pub op: SimulateOp,
     /// Right-hand expected value / bound.
     pub expected: CaseValue,
+    /// Optional `- Given ...` virtual host pre-state directives applied before each seed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub givens: Vec<ScenarioSetup>,
 }
 
 /// A single directed capability edge in a Mermaid `flowchart` (`## Topology`).
@@ -224,6 +227,11 @@ pub enum ScenarioSetup {
         /// Initial file content bytes.
         value: Vec<u8>,
     },
+    /// Ensure a virtual filesystem file is absent (`fs["path"] is absent`).
+    FsAbsent {
+        /// Virtual filesystem path.
+        path: String,
+    },
     /// Register a mocked HTTP route (`http METHOD "url" -> status "body"`).
     HttpMock {
         /// HTTP method (e.g. `GET`, `POST`).
@@ -237,6 +245,8 @@ pub enum ScenarioSetup {
     },
     /// Set deterministic RNG/clock seed (`seed = N`).
     Seed(u64),
+    /// Pin the virtual clock to a fixed Unix epoch timestamp in milliseconds (`clock = "<rfc3339-utc>"`).
+    Clock(i64),
 }
 
 /// Post-execution assertion (`- Then ...`) inside a `#### Scenario:` block.
@@ -250,6 +260,8 @@ pub enum ScenarioAssert {
     StatusEq(u16),
     /// Captured UTF-8 `stdout` equality (`stdout == "..."`).
     StdoutEq(String),
+    /// Captured UTF-8 `stdout` substring containment (`stdout contains "..."`).
+    StdoutContains(String),
     /// Post-invocation virtual database key equality (`db["k"] == "bytes"`).
     DbEq {
         /// Virtual database key.
@@ -299,15 +311,18 @@ pub enum ScenarioAssert {
     },
 }
 
-/// A single `When` invocation and its associated `Then` assertions inside a [`StatefulScenario`].
+/// A single `When` invocation (or virtual clock advance) and its associated `Then` assertions inside a [`StatefulScenario`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScenarioStep {
-    /// Exported function invoked by this `- When` bullet.
+    /// Exported function invoked by this `- When` bullet (empty when `advance_clock_ms` is `Some`).
     pub callee: String,
     /// Typed invocation arguments in parameter declaration order.
     pub args: Vec<CaseValue>,
     /// Post-invocation assertions checked immediately after this step.
     pub assertions: Vec<ScenarioAssert>,
+    /// Optional virtual clock advance in milliseconds (`When advance_clock(<duration>)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advance_clock_ms: Option<i64>,
 }
 
 /// Stateful host fixture scenario (`#### Scenario: <label>`) supporting single- or multi-step

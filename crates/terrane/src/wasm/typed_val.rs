@@ -148,6 +148,9 @@ pub struct TypedRunResult {
     /// Number of `SimNet` calls blocked by address confinement or offline mode.
     #[serde(default)]
     pub net_blocked: u64,
+    /// Final deterministic virtual clock value (ms) after execution.
+    #[serde(default)]
+    pub final_clock: i64,
 }
 
 pub(crate) fn low_i32(v: i64) -> i32 {

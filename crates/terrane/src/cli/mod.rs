@@ -18,3 +18,4 @@ pub mod self_host_cmd;
 pub mod serve_cmd;
 pub mod spec_cmd;
 pub mod test_cmd;
+pub mod vm_report;

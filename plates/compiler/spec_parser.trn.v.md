@@ -27,7 +27,7 @@ Parses VerifiedMark / Terrane (`.trn.v.md`) specifications, spec-only interfaces
 
 ### `parse_spec_md(src: bytes) -> buf`
 
-Parses an Executable Markdown `.trn.v.md` document into a flat linear-memory header + 6-word record table with zero-copy source spans.
+Parses a VerifiedMark `.trn.v.md` document into a flat linear-memory header + 6-word record table with zero-copy source spans.
 
 - Returns `len(result) >= HEADER_LEN`
 
