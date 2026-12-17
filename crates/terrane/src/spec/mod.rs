@@ -5,7 +5,6 @@
 
 pub mod ast;
 mod bindings;
-mod budget_stress;
 pub mod docgen;
 pub mod executable;
 pub mod http_server;
@@ -13,7 +12,6 @@ pub mod http_wire;
 pub mod linker;
 pub mod markdown;
 mod markdown_values;
-mod mermaid_verify;
 pub mod oci;
 pub mod oci_http;
 pub mod oci_ref;
@@ -23,11 +21,10 @@ pub mod plate;
 mod plate_discover;
 pub mod plate_plan;
 pub mod policy;
-mod property_exec;
 mod scenario_ast;
+mod scenario_bridge;
 mod scenario_exec;
 mod scenarios;
-mod simulate;
 pub mod test_runner;
 pub mod verify;
 mod verify_contracts;

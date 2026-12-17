@@ -7,7 +7,7 @@ use crate::wasm::runtime::{RunConfig, RuntimeError};
 #[must_use]
 pub(crate) fn pass_cfg() -> RunConfig {
     RunConfig {
-        fuel_limit: 400_000_000,
+        fuel_limit: 1_000_000_000,
         ..RunConfig::default()
     }
 }

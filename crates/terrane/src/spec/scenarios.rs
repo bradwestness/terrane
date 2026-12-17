@@ -1,14 +1,14 @@
 //! Deterministic scenario and seeded property execution with Wasmtime fuel/arena budgets.
 
 use crate::ir::{Module, SExpr, Type, format_expr};
-use crate::spec::ast::{Budget, CaseValue, PropertyScenario, Scenario, Spec, TypedCallScenario};
-use crate::spec::markdown_values::{resolve_case_stdout, resolve_case_value, typed_vals_match};
-use crate::spec::mermaid_verify::{
-    verify_sequence_scenario, verify_state_machine, verify_topology_diagram,
+use crate::spec::ast::{
+    Budget, CaseValue, PropertyScenario, Scenario, SequenceScenario, Spec, TypedCallScenario,
 };
-use crate::spec::property_exec::run_algebraic_property;
+use crate::spec::markdown_values::{resolve_case_stdout, resolve_case_value, typed_vals_match};
+use crate::spec::scenario_bridge::{
+    run_algebraic_property, run_simulate_scenario, verify_state_machine, verify_topology_diagram,
+};
 use crate::spec::scenario_exec::run_stateful_scenario;
-use crate::spec::simulate::run_simulate_scenario;
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::{
     RunConfig, TypedVal, eval_oracle_sexpr_self_hosted, run_wasm, run_wasm_typed,
@@ -47,6 +47,46 @@ fn push_fail(
         message,
         witness,
     });
+}
+
+fn verify_sequence_scenario(
+    seq: &SequenceScenario,
+    module: &Module,
+    wasm: &[u8],
+    base_cfg: &RunConfig,
+    budget: &Budget,
+    fixture_roots: &[PathBuf],
+    failures: &mut Vec<VerifyFailure>,
+) -> ScenarioMetrics {
+    let mut stats = ScenarioMetrics::default();
+    let mut cfg = base_cfg.clone();
+    if let Some(seed) = seq.seed {
+        cfg.seed = seed;
+    }
+    let name = seq.label.as_deref().unwrap_or("unnamed");
+    for (idx, step) in seq.steps.iter().enumerate() {
+        let lbl = format!("sequence '{name}' step {} ({})", idx + 1, step.callee);
+        let ts = TypedStepSpec {
+            callee: &step.callee,
+            label: Some(&lbl),
+            args: &step.args,
+            expected_return: step.expected_return.as_ref(),
+            expected_stdout: step.expected_stdout.as_ref(),
+        };
+        if execute_typed_step(
+            &ts,
+            module,
+            wasm,
+            &cfg,
+            budget,
+            fixture_roots,
+            &mut stats,
+            failures,
+        ) {
+            stats.passed += 1;
+        }
+    }
+    stats
 }
 
 fn eval_i64(expr: &SExpr, var: Option<(&str, i64)>) -> Result<i64, String> {

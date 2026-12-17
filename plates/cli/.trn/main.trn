@@ -528,4 +528,49 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/plate/parts::merge_module_parts req_tlv)))))
+      (ret (call cli/plate/parts::merge_module_parts req_tlv))))
+
+  (fn run_budget_stress
+    (params (ref wasm bytes) (ref req_tlv bytes))
+    (eff alloc wasm)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/scenarios::run_budget_stress wasm req_tlv))))
+
+  (fn run_mermaid_topology
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/scenarios::run_mermaid_topology req_tlv))))
+
+  (fn run_mermaid_fsm
+    (params (ref wasm bytes) (ref req_tlv bytes))
+    (eff alloc wasm)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/scenarios::run_mermaid_fsm wasm req_tlv))))
+
+  (fn run_algebraic_property
+    (params (ref wasm bytes) (ref req_tlv bytes))
+    (eff alloc wasm)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/scenarios::run_algebraic_property wasm req_tlv))))
+
+  (fn run_simulate_scenario
+    (params (ref wasm bytes) (ref req_tlv bytes))
+    (eff alloc wasm)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/scenarios::run_simulate_scenario wasm req_tlv)))))
