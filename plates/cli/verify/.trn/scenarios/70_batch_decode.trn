@@ -1,0 +1,479 @@
+; Batch scenario decoding, `@file(...)` fixture loading, CaseValue -> TypedVal TLV conversion,
+; virtual-host `Given` map encoding, and envelope merging for `run_all_spec_scenarios`.
+(module cli/verify/scenarios
+  (use std/alloc/str_buf as sb)
+  (use std/core/cursor as cur)
+  (use std/fs/file as fs)
+
+  (const TAG_FILE i64 9)
+  (const MAX_VAL_DEPTH i64 16)
+
+  ; Shared immutable batch context passed to every per-kind dispatcher.
+  (struct BatchCtx
+    (field budget_hdr bytes)
+    (field prop_seed i64)
+    (field cap_flags i64)
+    (field spec_name bytes)
+    (field deps_tlv bytes)
+    (field full_meta bytes)
+    (field short_meta bytes)
+    (field fix_cnt i64))
+
+  (fn batch_is_safe_rel
+    (params (ref rel bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len rel))
+      (if (or (le n 0) (gt n 2048)) (then (ret false)))
+      (if (or (eq (load_u8 rel 0) 47) (eq (load_u8 rel 0) 92)) (then (ret false)))
+      (let_mut seg_start 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge seg_start 0) (le seg_start i)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 rel i))
+        (if (or (eq c 92) (eq c 0)) (then (ret false)))
+        (if (eq c 47)
+          (then
+            (let sl (sub i seg_start))
+            (if (and (eq sl 2) (eq (load_u8 rel seg_start) 46) (eq (load_u8 rel (add seg_start 1)) 46))
+              (then (ret false)))
+            (set seg_start (add i 1))))
+        (set i (add i 1)))
+      (let tail (sub n seg_start))
+      (if (and (eq tail 2) (eq (load_u8 rel seg_start) 46) (eq (load_u8 rel (add seg_start 1)) 46))
+        (then (ret false)))
+      (ret true)))
+
+  ; Reads a relative `@file(...)` fixture from confined read-only mounts `fix0/`..`fix{N-1}/`.
+  ; Sets `ok_buf[0] = 1` on success, or `0` with error message appended to `err_sb`.
+  (fn batch_read_fixture
+    (params (ref rel bytes) (val fix_cnt i64) (mut ok_buf buf) (mut err_sb sb::StrBuf))
+    (eff alloc fs)
+    (req (and (ge (len ok_buf) 1) (ge fix_cnt 0) (le fix_cnt 64)))
+    (ret bytes)
+    (body
+      (store ok_buf 0 0)
+      (if (not (call batch_is_safe_rel rel))
+        (then
+          (do (call sb::str_buf_push_bytes err_sb "unsafe fixture path '"))
+          (do (call sb::str_buf_push_bytes err_sb rel))
+          (do (call sb::str_buf_push_u8 err_sb 39))
+          (ret (alloc_bytes 0))))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri fix_cnt)))
+        (decreases (sub fix_cnt ri))
+        (lt ri fix_cnt)
+        (let pb (call sb::str_buf_new 128))
+        (do (call sb::str_buf_push_bytes pb "fix"))
+        (do (call sb::str_buf_push_i64 pb ri))
+        (do (call sb::str_buf_push_u8 pb 47))
+        (do (call sb::str_buf_push_bytes pb rel))
+        (let vpath (call sb::str_buf_finish pb))
+        (if (call fs::exists vpath)
+          (then
+            (store ok_buf 0 1)
+            (ret (call fs::read_bytes vpath))))
+        (set ri (add ri 1)))
+      (do (call sb::str_buf_push_bytes err_sb "fixture file '"))
+      (do (call sb::str_buf_push_bytes err_sb rel))
+      (do (call sb::str_buf_push_bytes err_sb "' not found"))
+      (ret (alloc_bytes 0))))
+
+  ; Converts one hydrated `CaseValue` TLV at `(src, pos)` into canonical `TypedVal` TLV appended to `dst`.
+  (fn batch_conv_val
+    (params (ref src bytes) (mut pos buf) (mut dst sb::StrBuf)
+            (val fix_cnt i64) (mut err_sb sb::StrBuf) (val depth i64))
+    (eff alloc fs)
+    (req (and (ge (len pos) 4) (ge fix_cnt 0) (le fix_cnt 64) (ge depth 0) (le depth MAX_VAL_DEPTH)))
+    (ret bool)
+    (body
+      (let tag (call read_u8_at src pos))
+      (if (ne (load pos 1) 0) (then (ret false)))
+      (switch tag
+        (case 1
+          (let v (call read_i64_at src pos))
+          (if (ne (load pos 1) 0) (then (ret false)))
+          (do (call sb::str_buf_push_u8 dst TAG_INT))
+          (do (call sb::str_buf_push_i64_le dst v))
+          (ret true))
+        (case 2
+          (let b (call read_u8_at src pos))
+          (if (ne (load pos 1) 0) (then (ret false)))
+          (do (call sb::str_buf_push_u8 dst TAG_BOOL))
+          (do (call sb::str_buf_push_u8 dst (select (ne b 0) 1 0)))
+          (ret true))
+        (case 3
+          (do (call sb::str_buf_push_u8 dst TAG_UNIT))
+          (ret true))
+        (case 4
+          (let _is_b (call read_u8_at src pos))
+          (if (ne (load pos 1) 0) (then (ret false)))
+          (let bs (call read_u32_bytes src pos))
+          (if (ne (load pos 1) 0) (then (ret false)))
+          (do (call sb::str_buf_push_u8 dst TAG_BYTES))
+          (do (call sb::str_buf_push_u32_bytes dst bs))
+          (ret true))
+        (case 5
+          (ret (call batch_conv_buf_val src pos dst)))
+        (case 6
+          (if (ge depth MAX_VAL_DEPTH) (then (ret false)))
+          (ret (call batch_conv_struct_val src pos dst fix_cnt err_sb (add depth 1))))
+        (case 7
+          (if (ge depth MAX_VAL_DEPTH) (then (ret false)))
+          (ret (call batch_conv_enum_val src pos dst fix_cnt err_sb (add depth 1))))
+        (case 9
+          (let rel (call read_u32_bytes src pos))
+          (if (ne (load pos 1) 0) (then (ret false)))
+          (let okb (alloc 1))
+          (let fdata (call batch_read_fixture rel fix_cnt okb err_sb))
+          (if (eq (load okb 0) 0) (then (ret false)))
+          (do (call sb::str_buf_push_u8 dst TAG_BYTES))
+          (do (call sb::str_buf_push_u32_bytes dst fdata))
+          (ret true))
+        (default (ret false)))))
+
+  (fn batch_conv_buf_val
+    (params (ref src bytes) (mut pos buf) (mut dst sb::StrBuf))
+    (eff alloc)
+    (req (ge (len pos) 4))
+    (ret bool)
+    (body
+      (let cnt (call read_u32_at src pos))
+      (if (or (ne (load pos 1) 0) (lt cnt 0) (gt cnt 65536)) (then (ret false)))
+      (do (call sb::str_buf_push_u8 dst TAG_BUF))
+      (do (call sb::str_buf_push_u32_le dst cnt))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let et (call read_u8_at src pos))
+        (if (or (ne (load pos 1) 0) (ne et TAG_INT)) (then (ret false)))
+        (let ev (call read_i64_at src pos))
+        (if (ne (load pos 1) 0) (then (ret false)))
+        (do (call sb::str_buf_push_i64_le dst ev))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn batch_conv_struct_val
+    (params (ref src bytes) (mut pos buf) (mut dst sb::StrBuf)
+            (val fix_cnt i64) (mut err_sb sb::StrBuf) (val next_d i64))
+    (eff alloc fs)
+    (req (and (ge (len pos) 4) (ge fix_cnt 0) (le fix_cnt 64) (ge next_d 1) (le next_d MAX_VAL_DEPTH)))
+    (ret bool)
+    (body
+      (let nm (call read_u32_bytes src pos))
+      (if (ne (load pos 1) 0) (then (ret false)))
+      (let cnt (call read_u32_at src pos))
+      (if (or (ne (load pos 1) 0) (lt cnt 0) (gt cnt 64)) (then (ret false)))
+      (do (call sb::str_buf_push_u8 dst TAG_STRUCT))
+      (do (call sb::str_buf_push_u32_bytes dst nm))
+      (do (call sb::str_buf_push_u32_le dst cnt))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let fnm (call read_u32_bytes src pos))
+        (if (ne (load pos 1) 0) (then (ret false)))
+        (do (call sb::str_buf_push_u32_bytes dst fnm))
+        (if (not (call batch_conv_val src pos dst fix_cnt err_sb next_d)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn batch_conv_enum_val
+    (params (ref src bytes) (mut pos buf) (mut dst sb::StrBuf)
+            (val fix_cnt i64) (mut err_sb sb::StrBuf) (val next_d i64))
+    (eff alloc fs)
+    (req (and (ge (len pos) 4) (ge fix_cnt 0) (le fix_cnt 64) (ge next_d 1) (le next_d MAX_VAL_DEPTH)))
+    (ret bool)
+    (body
+      (let vn (call read_u32_bytes src pos))
+      (if (ne (load pos 1) 0) (then (ret false)))
+      (let cnt (call read_u32_at src pos))
+      (if (or (ne (load pos 1) 0) (lt cnt 0) (gt cnt 64)) (then (ret false)))
+      (do (call sb::str_buf_push_u8 dst TAG_ENUM))
+      (do (call sb::str_buf_push_u32_bytes dst vn))
+      (do (call sb::str_buf_push_u32_le dst cnt))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (if (not (call batch_conv_val src pos dst fix_cnt err_sb next_d)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Converts a `[u32 arg_cnt, CaseValue...]` list into `[u32 arg_cnt, TypedVal...]`, optionally
+  ; building a rendered argument list `"a, b"` in `disp_sb`.
+  (fn batch_conv_args
+    (params (ref src bytes) (mut pos buf) (val fix_cnt i64)
+            (mut disp_sb sb::StrBuf) (mut err_sb sb::StrBuf) (mut ok_buf buf))
+    (eff alloc fs)
+    (req (and (ge (len pos) 4) (ge fix_cnt 0) (le fix_cnt 64) (ge (len ok_buf) 1)))
+    (ret bytes)
+    (body
+      (store ok_buf 0 0)
+      (let cnt (call read_u32_at src pos))
+      (if (or (ne (load pos 1) 0) (lt cnt 0) (gt cnt 64)) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_u32_le out cnt))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let one (call sb::str_buf_new 64))
+        (if (not (call batch_conv_val src pos one fix_cnt err_sb 0))
+          (then (ret (alloc_bytes 0))))
+        (let vb (call sb::str_buf_finish one))
+        (do (call sb::str_buf_push_bytes out vb))
+        (if (gt i 0) (then (do (call sb::str_buf_push_bytes disp_sb ", "))))
+        (do (call sb::str_buf_push_bytes disp_sb (call fmt_typed_val vb 0 (len vb))))
+        (set i (add i 1)))
+      (store ok_buf 0 1)
+      (ret (call sb::str_buf_finish out))))
+
+  ; Resolves a `CaseValue` stdout expectation into raw UTF-8 bytes.
+  (fn batch_conv_stdout
+    (params (ref src bytes) (mut pos buf) (val fix_cnt i64) (mut err_sb sb::StrBuf) (mut ok_buf buf))
+    (eff alloc fs)
+    (req (and (ge (len pos) 4) (ge fix_cnt 0) (le fix_cnt 64) (ge (len ok_buf) 1)))
+    (ret bytes)
+    (body
+      (store ok_buf 0 0)
+      (let tag (call read_u8_at src pos))
+      (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+      (if (eq tag TAG_BYTES)
+        (then
+          (let _ib (call read_u8_at src pos))
+          (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+          (let bs (call read_u32_bytes src pos))
+          (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+          (store ok_buf 0 1)
+          (ret bs)))
+      (if (eq tag TAG_FILE)
+        (then
+          (let rel (call read_u32_bytes src pos))
+          (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+          (ret (call batch_read_fixture rel fix_cnt ok_buf err_sb))))
+      (do (call sb::str_buf_push_bytes err_sb "expected bytes/string for stdout"))
+      (ret (alloc_bytes 0))))
+
+  ; Rebuilds `[u32 cnt, (u32 k, u32 v)*]` with `(key, val)` inserted/replaced (`mode=1`) or removed (`mode=0`).
+  (fn batch_kv_mutate
+    (params (ref kv bytes) (ref key bytes) (ref val_b bytes) (val mode i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let pos (alloc 4))
+      (let cnt (call read_u32_at kv pos))
+      (if (or (ne (load pos 1) 0) (lt cnt 0) (gt cnt 4096))
+        (then (ret (alloc_bytes 4))))
+      (let body_sb (call sb::str_buf_new 128))
+      (let_mut ncnt 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt) (ge ncnt 0) (le ncnt i)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let k (call read_u32_bytes kv pos))
+        (if (ne (load pos 1) 0) (then (break)))
+        (let v (call read_u32_bytes kv pos))
+        (if (ne (load pos 1) 0) (then (break)))
+        (if (not (call cur::bytes_eq k key))
+          (then
+            (do (call sb::str_buf_push_u32_bytes body_sb k))
+            (do (call sb::str_buf_push_u32_bytes body_sb v))
+            (set ncnt (add ncnt 1))))
+        (set i (add i 1)))
+      (if (ne mode 0)
+        (then
+          (do (call sb::str_buf_push_u32_bytes body_sb key))
+          (do (call sb::str_buf_push_u32_bytes body_sb val_b))
+          (set ncnt (add ncnt 1))))
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_u32_le out ncnt))
+      (do (call sb::str_buf_push_bytes out (call sb::str_buf_finish body_sb)))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Rebuilds `[u32 cnt, (u32 key, u16 status, u32 body)*]` replacing or adding `key`.
+  (fn batch_http_upsert
+    (params (ref tbl bytes) (ref key bytes) (val status i64) (ref body bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let pos (alloc 4))
+      (let cnt (call read_u32_at tbl pos))
+      (if (or (ne (load pos 1) 0) (lt cnt 0) (gt cnt 4096))
+        (then (ret (alloc_bytes 4))))
+      (let body_sb (call sb::str_buf_new 128))
+      (let_mut ncnt 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt) (ge ncnt 0) (le ncnt i)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let k (call read_u32_bytes tbl pos))
+        (if (ne (load pos 1) 0) (then (break)))
+        (let st (call read_u16_at tbl pos))
+        (if (ne (load pos 1) 0) (then (break)))
+        (let b (call read_u32_bytes tbl pos))
+        (if (ne (load pos 1) 0) (then (break)))
+        (if (not (call cur::bytes_eq k key))
+          (then
+            (do (call sb::str_buf_push_u32_bytes body_sb k))
+            (do (call sb::str_buf_push_u16_le body_sb st))
+            (do (call sb::str_buf_push_u32_bytes body_sb b))
+            (set ncnt (add ncnt 1))))
+        (set i (add i 1)))
+      (do (call sb::str_buf_push_u32_bytes body_sb key))
+      (do (call sb::str_buf_push_u16_le body_sb status))
+      (do (call sb::str_buf_push_u32_bytes body_sb body))
+      (set ncnt (add ncnt 1))
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_u32_le out ncnt))
+      (do (call sb::str_buf_push_bytes out (call sb::str_buf_finish body_sb)))
+      (ret (call sb::str_buf_finish out))))
+
+  ; Parses `[u32 gcnt, ScenarioSetup...]` into `vh = [vflags, seed, clk]` and returns
+  ; packed `[u32 db_tlv, u32 fs_tlv, u32 http_tlv]`.
+  (fn batch_parse_givens
+    (params (ref src bytes) (mut pos buf) (mut vh buf))
+    (eff alloc)
+    (req (and (ge (len pos) 4) (ge (len vh) 3)))
+    (ret bytes)
+    (body
+      (let gcnt (call read_u32_at src pos))
+      (if (or (ne (load pos 1) 0) (lt gcnt 0) (gt gcnt 256))
+        (then (store pos 1 1) (ret (alloc_bytes 0))))
+      (let_mut db (alloc_bytes 4))
+      (let_mut fs_m (alloc_bytes 4))
+      (let_mut http_m (alloc_bytes 4))
+      (let_mut vf 0)
+      (let_mut seed 1)
+      (let_mut clk 0)
+      (let empty (alloc_bytes 0))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i gcnt)))
+        (decreases (sub gcnt i))
+        (lt i gcnt)
+        (let t (call read_u8_at src pos))
+        (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+        (switch t
+          (case 1
+            (let k (call read_u32_bytes src pos))
+            (let v (call read_u32_bytes src pos))
+            (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+            (set db (call batch_kv_mutate db k v 1)))
+          (case 2
+            (let k (call read_u32_bytes src pos))
+            (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+            (set db (call batch_kv_mutate db k empty 0)))
+          (case 3
+            (let p (call read_u32_bytes src pos))
+            (let v (call read_u32_bytes src pos))
+            (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+            (set fs_m (call batch_kv_mutate fs_m p v 1)))
+          (case 4
+            (let m (call read_u32_bytes src pos))
+            (let u (call read_u32_bytes src pos))
+            (let st (call read_u16_at src pos))
+            (let b (call read_u32_bytes src pos))
+            (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+            (let kb (call sb::str_buf_new 96))
+            (do (call sb::str_buf_push_bytes kb m))
+            (do (call sb::str_buf_push_u8 kb 32))
+            (do (call sb::str_buf_push_bytes kb u))
+            (set http_m (call batch_http_upsert http_m (call sb::str_buf_finish kb) st b)))
+          (case 5
+            (set seed (call read_i64_at src pos))
+            (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+            (set vf (bor vf 1)))
+          (case 6
+            (set clk (call read_i64_at src pos))
+            (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+            (set vf (bor vf 2)))
+          (case 7
+            (let p (call read_u32_bytes src pos))
+            (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+            (set fs_m (call batch_kv_mutate fs_m p empty 0)))
+          (default (store pos 1 1) (ret (alloc_bytes 0))))
+        (set i (add i 1)))
+      (store vh 0 vf)
+      (store vh 1 seed)
+      (store vh 2 clk)
+      (let packed (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_u32_bytes packed db))
+      (do (call sb::str_buf_push_u32_bytes packed fs_m))
+      (do (call sb::str_buf_push_u32_bytes packed http_m))
+      (ret (call sb::str_buf_finish packed))))
+
+  ; Merges a sub-runner result envelope into `(stats, fail_sb)`.
+  (fn batch_merge_env
+    (params (ref env bytes) (ref stage bytes) (mut stats buf) (mut fail_sb sb::StrBuf))
+    (eff alloc)
+    (req (and (ge (len stats) 4)
+              (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ret unit)
+    (body
+      (let empty (alloc_bytes 0))
+      (let pos (alloc 4))
+      (let st (call read_u8_at env pos))
+      (if (ne (load pos 1) 0)
+        (then
+          (do (call push_fail fail_sb stats stage "sub-runner returned empty envelope" 0 empty))
+          (ret unit)))
+      (if (ne st 0)
+        (then
+          (let msg (call read_u32_bytes env pos))
+          (do (call push_fail fail_sb stats stage msg 0 empty))
+          (ret unit)))
+      (let passed (call read_u32_at env pos))
+      (let fuel (call read_i64_at env pos))
+      (let arena (call read_u32_at env pos))
+      (let fcnt (call read_u32_at env pos))
+      (if (ne (load pos 1) 0) (then (ret unit)))
+      (let cur_p (load stats 0))
+      (if (and (ge passed 0) (ge cur_p 0) (le passed 10000000) (le cur_p 10000000))
+        (then (store stats 0 (add cur_p passed))))
+      (do (call record_metrics stats fuel arena))
+      (let tail_s (load pos 0))
+      (if (and (gt fcnt 0) (le fcnt 1000000) (ge tail_s 0) (lt tail_s (len env)))
+        (then
+          (let tail_n (sub (len env) tail_s))
+          (do (call sb::str_buf_push_slice fail_sb env tail_s tail_n))
+          (let cur_f (load stats 3))
+          (if (and (ge cur_f 0) (le cur_f 1000000))
+            (then (store stats 3 (add cur_f fcnt))))))
+      (ret unit)))
+
+  ; Records a callee name into NUL-delimited `cov_sb` (`\0name\0`) for `## Tests` auto-execution dedup.
+  (fn batch_mark_covered
+    (params (mut cov_sb sb::StrBuf) (ref name bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 cov_sb 0))
+      (do (call sb::str_buf_push_bytes cov_sb name))
+      (do (call sb::str_buf_push_u8 cov_sb 0))
+      (ret unit)))
+
+  (fn batch_is_covered
+    (params (ref cov bytes) (ref name bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let needle_sb (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u8 needle_sb 0))
+      (do (call sb::str_buf_push_bytes needle_sb name))
+      (do (call sb::str_buf_push_u8 needle_sb 0))
+      (let needle (call sb::str_buf_finish needle_sb))
+      (ret (ge (call cur::index_of_slice cov 0 needle) 0))))
+)

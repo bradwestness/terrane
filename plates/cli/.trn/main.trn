@@ -660,6 +660,15 @@
     (body
       (ret (call cli/verify/scenarios::eval_expect_failure req_tlv))))
 
+  (fn run_all_spec_scenarios
+    (params (ref wasm bytes) (ref req_tlv bytes))
+    (eff alloc fs wasm)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/scenarios::run_all_spec_scenarios wasm req_tlv))))
+
   (fn lint_specs
     (params (ref req_tlv bytes))
     (eff alloc fs)

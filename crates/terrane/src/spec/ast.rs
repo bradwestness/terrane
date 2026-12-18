@@ -1,7 +1,6 @@
 //! AST definitions for VerifiedMark (`.trn.v.md`) boundary specifications.
 
 use crate::ir::{Effect, Type};
-pub use crate::wasm::{FuzzGen, FuzzVar};
 use crate::wasm::{SmtMode, TypedVal};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,8 +44,15 @@ pub struct Spec {
     pub exports: Vec<ExportSpec>,
     /// Hard bare-metal Wasm/fuel/arena ceilings.
     pub budget: Budget,
-    /// Executable acceptance assertions and seeded property checks.
-    pub scenarios: Vec<Scenario>,
+    /// Total executable acceptance, property, FSM, topology, simulation, and stateful scenarios.
+    #[serde(default)]
+    pub scenario_count: usize,
+    /// Raw hydrated scenario batch TLV (`[u32 sc_cnt, (u8 kind, ...)*]`) from `cli/spec/hydrate`.
+    #[serde(default, skip)]
+    pub(crate) scenarios_tlv: Vec<u8>,
+    /// Optional zero-arg `() -> bool` `## Tests` exports for automatic execution inside `cli.wasm`.
+    #[serde(default, skip)]
+    pub(crate) auto_test_exports: Vec<String>,
     /// `true` when the spec uses `## Tests` instead of `## Behavior`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_test_spec: bool,
@@ -180,10 +186,3 @@ pub struct Budget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_file_lines: Option<u32>,
 }
-
-pub use crate::spec::scenario_ast::{
-    AlgebraicPropertyScenario, CaseValue, PropertyScenario, Scenario, ScenarioAssert,
-    ScenarioSetup, ScenarioStep, SequenceScenario, SequenceStep, SimulateOp, SimulateScenario,
-    StateMachineScenario, StateMachineTransition, StatefulScenario, TopologyDiagram, TopologyEdge,
-    TypedCallScenario,
-};

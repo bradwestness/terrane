@@ -11,7 +11,6 @@ pub mod http_server;
 pub mod http_wire;
 pub mod linker;
 pub mod markdown;
-mod markdown_values;
 pub mod oci;
 pub mod oci_http;
 pub mod oci_ref;
@@ -21,8 +20,6 @@ pub mod plate;
 mod plate_discover;
 pub mod plate_plan;
 pub mod policy;
-mod scenario_ast;
-mod scenario_bridge;
 mod scenarios;
 pub mod test_runner;
 pub mod verify;
@@ -30,11 +27,8 @@ mod verify_contracts;
 pub mod workspace;
 
 pub use ast::{
-    AlgebraicPropertyScenario, Budget, CapabilityPolicy, CaseValue, DepSpec, ExpectFailure,
-    ExportSpec, FuzzGen, FuzzVar, ParamSpec, PropertyScenario, RouteSpec, Scenario, ScenarioAssert,
-    ScenarioSetup, ScenarioStep, SequenceScenario, SequenceStep, SimulateOp, SimulateScenario,
-    Spec, SpecParseError, StateMachineScenario, StateMachineTransition, StatefulScenario,
-    TopologyDiagram, TopologyEdge, TypeInvariant, TypedCallScenario,
+    Budget, CapabilityPolicy, DepSpec, ExpectFailure, ExportSpec, ParamSpec, RouteSpec, Spec,
+    SpecParseError, TypeInvariant,
 };
 pub use docgen::{DocGenReport, generate_api_docs, generate_api_docs_with_logo};
 pub use executable::{

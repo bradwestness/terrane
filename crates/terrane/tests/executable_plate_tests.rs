@@ -193,7 +193,7 @@ Adds `a` and `b`, clamping at `max`.
     assert_eq!(spec.budget.max_fuel, Some(1_000_000));
     assert_eq!(spec.budget.smt_mode, Some(SmtMode::Bv64));
     assert_eq!(spec.exports.len(), 1);
-    assert_eq!(spec.scenarios.len(), 2);
+    assert_eq!(spec.scenario_count, 2);
 
     let module_src = "(module clamp_demo
       (fn clamp_add
