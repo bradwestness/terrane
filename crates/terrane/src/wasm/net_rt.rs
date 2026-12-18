@@ -10,8 +10,6 @@ use crate::wasm::{RunConfig, RuntimeError, SimNetPeer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use wasmtime::{Caller, Linker};
 
-/// Maximum allowed virtual network address length (`host:port`) in bytes.
-const MAX_ADDR_BYTES: usize = 256;
 /// Maximum number of virtual sockets openable per sandbox execution.
 const MAX_SOCKETS: usize = 256;
 
@@ -77,24 +75,28 @@ impl NetHostState {
     }
 }
 
-/// Validates a `host:port` or `[ipv6]:port` socket address.
-///
-/// Rejects empty or oversized (`> 256` bytes) addresses, control/whitespace bytes, invalid hosts,
-/// missing/zero/out-of-range ports (`1..=65535`), and path/scheme characters.
+/// Validates a `host:port` or `[ipv6]:port` socket address via `cli.wasm::http_sanitize_authority`.
 #[must_use]
 pub fn sanitize_net_addr(raw: &str) -> Option<(String, u16, String)> {
-    if raw.is_empty() || raw.len() > MAX_ADDR_BYTES || raw.bytes().any(|b| b <= 0x20 || b == 0x7F) {
+    if raw.len() > 256 {
         return None;
     }
-    let (host_lc, Some(port), is_ipv6) = crate::wasm::http_rt::parse_host_port(raw, true)? else {
+    let bytes = crate::wasm::call_cli_bytes(
+        "http_sanitize_authority",
+        &[
+            crate::wasm::WasmArg::Bytes(raw.as_bytes()),
+            crate::wasm::WasmArg::Scalar(1),
+        ],
+        2_000_000,
+    )
+    .ok()?;
+    let mut r = crate::wasm::tlv::TlvReader::new(&bytes, "http_sanitize_authority");
+    if r.read_u8().ok()? != 0 {
         return None;
-    };
-    let normalized = if is_ipv6 {
-        format!("[{host_lc}]:{port}")
-    } else {
-        format!("{host_lc}:{port}")
-    };
-    Some((host_lc, port, normalized))
+    }
+    let host = r.read_str().ok()?;
+    let port = u16::try_from(r.read_u16().ok()?).ok()?;
+    Some((host, port, r.read_str().ok()?))
 }
 
 fn handle_net_connect(
@@ -299,9 +301,7 @@ impl DbHostState {
             return false;
         }
         let ok = self.entries.remove(&k).is_some();
-        if ok {
-            self.writes += 1;
-        }
+        self.writes += u64::from(ok);
         ok
     }
 }

@@ -6,8 +6,8 @@ use crate::wasm::net_rt::sanitize_net_addr;
 use crate::wasm::runtime::{
     EngineMode, VirtualHost, engine_mode, prepare_store, read_fuel_consumed, shared_runtime,
 };
-use crate::wasm::typed_val::to_wit_kebab;
-use crate::wasm::typed_val::{TypedRunResult, TypedVal};
+use crate::wasm::tlv::rt_err;
+use crate::wasm::typed_val::{TypedRunResult, TypedVal, to_wit_kebab};
 use crate::wasm::{RunConfig, RuntimeError};
 use std::collections::BTreeMap;
 use wasmtime::component::{
@@ -30,7 +30,7 @@ pub fn precompile_component_aot(
     shared_runtime(mode)?
         .engine
         .precompile_component(component_bytes)
-        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))
+        .map_err(|e| rt_err(format!("{e:#}")))
 }
 
 /// Executes exported WIT function `fn_name` inside a WebAssembly Component Model binary
@@ -43,8 +43,8 @@ pub fn run_component_typed(
 ) -> Result<TypedRunResult, RuntimeError> {
     let mode = engine_mode(run_cfg);
     let engine = &shared_runtime(mode)?.engine;
-    let component = Component::new(engine, component_bytes)
-        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+    let component =
+        Component::new(engine, component_bytes).map_err(|e| rt_err(format!("{e:#}")))?;
     if let Some(mask) = run_cfg.allowed_effects_mask {
         for (name, _) in component.component_type().imports(engine) {
             crate::wasm::runtime::check_import_cap("wit", name, mask, name.to_owned())?;
@@ -55,11 +55,11 @@ pub fn run_component_typed(
 
     let instance = linker
         .instantiate(&mut store, &component)
-        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+        .map_err(|e| rt_err(format!("{e:#}")))?;
     if !run_cfg.release {
         store
             .set_fuel(run_cfg.fuel_limit)
-            .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+            .map_err(|e| rt_err(e.to_string()))?;
     }
 
     let kebab = to_wit_kebab(fn_name);
@@ -87,7 +87,7 @@ pub fn run_component_typed(
     let result_tys: Vec<CompType> = func_ty.results().collect();
     let mut comp_results = vec![CompVal::Bool(false); result_tys.len()];
     func.call(&mut store, &comp_args, &mut comp_results)
-        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+        .map_err(|e| rt_err(format!("{e:#}")))?;
 
     let return_val = match comp_results.as_slice() {
         [] => TypedVal::Unit,
@@ -119,90 +119,82 @@ fn typed_to_comp_val(val: &TypedVal, ty: &CompType) -> Result<CompVal, RuntimeEr
         (CompType::S32, TypedVal::I32(v)) => Ok(CompVal::S32(*v)),
         (CompType::S32, TypedVal::I64(v)) => i32::try_from(*v)
             .map(CompVal::S32)
-            .map_err(|_| RuntimeError::Wasmtime(format!("s32 argument {v} out of range"))),
+            .map_err(|_| rt_err(format!("s32 argument {v} out of range"))),
         (CompType::S64, TypedVal::I64(v)) => Ok(CompVal::S64(*v)),
         (CompType::S64, TypedVal::I32(v)) => Ok(CompVal::S64(i64::from(*v))),
         (CompType::String, TypedVal::Bytes(b)) => String::from_utf8(b.clone())
             .map(CompVal::String)
-            .map_err(|e| RuntimeError::Wasmtime(format!("non-UTF-8 string argument: {e}"))),
-        (CompType::List(list_ty), TypedVal::Bytes(b)) if list_ty.ty() == CompType::U8 => {
+            .map_err(|e| rt_err(format!("non-UTF-8 string argument: {e}"))),
+        (CompType::List(l), TypedVal::Bytes(b)) if l.ty() == CompType::U8 => {
             Ok(CompVal::List(b.iter().map(|&x| CompVal::U8(x)).collect()))
         }
-        (CompType::List(list_ty), TypedVal::Buf(v)) if list_ty.ty() == CompType::S64 => {
+        (CompType::List(l), TypedVal::Buf(v)) if l.ty() == CompType::S64 => {
             Ok(CompVal::List(v.iter().map(|&x| CompVal::S64(x)).collect()))
         }
         (CompType::Record(rec_ty), TypedVal::Struct { fields, .. }) => {
-            let by_kebab: BTreeMap<String, &TypedVal> =
+            let by_k: BTreeMap<String, &TypedVal> =
                 fields.iter().map(|(k, v)| (to_wit_kebab(k), v)).collect();
-            let mut out = Vec::new();
-            for field in rec_ty.fields() {
-                let fval = by_kebab.get(field.name).ok_or_else(|| {
-                    RuntimeError::Wasmtime(format!(
-                        "missing record field '{}' in argument {val}",
-                        field.name
-                    ))
-                })?;
-                out.push((field.name.to_owned(), typed_to_comp_val(fval, &field.ty)?));
-            }
+            let out = rec_ty
+                .fields()
+                .map(|f| {
+                    let fv = by_k.get(f.name).ok_or_else(|| {
+                        rt_err(format!(
+                            "missing record field '{}' in argument {val}",
+                            f.name
+                        ))
+                    })?;
+                    Ok((f.name.to_owned(), typed_to_comp_val(fv, &f.ty)?))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             Ok(CompVal::Record(out))
         }
         (CompType::Enum(en_ty), TypedVal::Enum { variant, fields }) if fields.is_empty() => {
-            let kebab = to_wit_kebab(variant);
-            if en_ty.names().any(|n| n == kebab) {
-                Ok(CompVal::Enum(kebab))
-            } else {
-                Err(RuntimeError::Wasmtime(format!(
-                    "unknown WIT enum variant '{variant}'"
-                )))
-            }
+            let k = to_wit_kebab(variant);
+            en_ty
+                .names()
+                .any(|n| n == k)
+                .then_some(CompVal::Enum(k))
+                .ok_or_else(|| rt_err(format!("unknown WIT enum variant '{variant}'")))
         }
-        (CompType::Enum(en_ty), TypedVal::I64(idx)) => {
-            let names: Vec<&str> = en_ty.names().collect();
-            usize::try_from(*idx)
-                .ok()
-                .and_then(|i| names.get(i))
-                .map(|&n| CompVal::Enum(n.to_owned()))
-                .ok_or_else(|| {
-                    RuntimeError::Wasmtime(format!("enum discriminant {idx} out of range"))
-                })
-        }
+        (CompType::Enum(en_ty), TypedVal::I64(idx)) => usize::try_from(*idx)
+            .ok()
+            .and_then(|i| en_ty.names().nth(i))
+            .map(|n| CompVal::Enum(n.to_owned()))
+            .ok_or_else(|| rt_err(format!("enum discriminant {idx} out of range"))),
         (CompType::Variant(var_ty), TypedVal::Enum { variant, fields }) => {
-            let kebab = to_wit_kebab(variant);
-            let case = var_ty.cases().find(|c| c.name == kebab).ok_or_else(|| {
-                RuntimeError::Wasmtime(format!("unknown WIT variant case '{variant}'"))
-            })?;
+            let k = to_wit_kebab(variant);
+            let case = var_ty
+                .cases()
+                .find(|c| c.name == k)
+                .ok_or_else(|| rt_err(format!("unknown WIT variant case '{variant}'")))?;
             let payload = match (&case.ty, fields.as_slice()) {
                 (None, []) => None,
                 (Some(CompType::Tuple(tup_ty)), vals) => {
-                    let elem_tys: Vec<CompType> = tup_ty.types().collect();
-                    if elem_tys.len() != vals.len() {
-                        return Err(RuntimeError::Wasmtime(format!(
+                    let tys: Vec<CompType> = tup_ty.types().collect();
+                    if tys.len() != vals.len() {
+                        return Err(rt_err(format!(
                             "variant '{variant}' expects {} payload field(s), got {}",
-                            elem_tys.len(),
+                            tys.len(),
                             vals.len()
                         )));
                     }
                     let elems = vals
                         .iter()
-                        .zip(elem_tys.iter())
+                        .zip(&tys)
                         .map(|(v, t)| typed_to_comp_val(v, t))
                         .collect::<Result<Vec<_>, _>>()?;
                     Some(Box::new(CompVal::Tuple(elems)))
                 }
-                (Some(single_ty), [single_val]) => {
-                    Some(Box::new(typed_to_comp_val(single_val, single_ty)?))
-                }
+                (Some(t), [v]) => Some(Box::new(typed_to_comp_val(v, t)?)),
                 _ => {
-                    return Err(RuntimeError::Wasmtime(format!(
+                    return Err(rt_err(format!(
                         "variant '{variant}' payload arity mismatch"
                     )));
                 }
             };
-            Ok(CompVal::Variant(kebab, payload))
+            Ok(CompVal::Variant(k, payload))
         }
-        _ => Err(RuntimeError::Wasmtime(format!(
-            "cannot convert {val} to WIT type {ty:?}"
-        ))),
+        _ => Err(rt_err(format!("cannot convert {val} to WIT type {ty:?}"))),
     }
 }
 
@@ -260,9 +252,7 @@ fn comp_val_to_typed(val: &CompVal) -> Result<TypedVal, RuntimeError> {
                 fields,
             })
         }
-        other => Err(RuntimeError::Wasmtime(format!(
-            "unsupported WIT return value: {other:?}"
-        ))),
+        other => Err(rt_err(format!("unsupported WIT return value: {other:?}"))),
     }
 }
 
@@ -276,8 +266,7 @@ where
     R: ComponentNamedList + Lower + 'static,
     F: Fn(StoreContextMut<'_, VirtualHost>, P) -> wasmtime::Result<R> + Send + Sync + 'static,
 {
-    root.func_wrap(name, f)
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))
+    root.func_wrap(name, f).map_err(|e| rt_err(e.to_string()))
 }
 
 fn build_component_host_linker(

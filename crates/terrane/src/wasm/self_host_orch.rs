@@ -10,7 +10,7 @@ use crate::wasm::self_host_driver::{
     PASS_CHECKER, PASS_EMITTER, PASS_LEXER, PASS_ORCHESTRATOR, PASS_PARSER, PASS_PLATE_LINKER,
     PASS_SPEC_PARSER, PASS_VCGEN, SmtMode, active_seed,
 };
-use crate::wasm::tlv::{TlvReader, TlvWriter};
+use crate::wasm::tlv::{TlvReader, TlvWriter, rt_err};
 use crate::wasm::{RunConfig, RuntimeError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -67,53 +67,33 @@ pub fn lex_with_wasm(lexer_wasm: &[u8], source: &str) -> Result<LexRunOutput, Ru
     )?;
     let words = res
         .output_i64s
-        .ok_or_else(|| RuntimeError::Wasmtime("self-hosted lexer returned no buffer".to_owned()))?;
-    let count = usize::try_from(*words.first().unwrap_or(&-1))
-        .map_err(|_| RuntimeError::Wasmtime("invalid lexer token count".to_owned()))?;
-    let needed = count
-        .checked_mul(2)
-        .and_then(|v| v.checked_add(1))
-        .ok_or_else(|| RuntimeError::Wasmtime("token count overflow".to_owned()))?;
-    if words.len() < needed {
-        return Err(RuntimeError::Wasmtime("token buffer truncated".to_owned()));
-    }
-    let bytes = source.as_bytes();
-    let mut tokens = Vec::with_capacity(count);
-    for (k, pair) in words[1..needed].as_chunks::<2>().0.iter().enumerate() {
-        let (meta, span_word) = (pair[0].cast_unsigned(), pair[1].cast_unsigned());
-        let kind = match meta >> 56 {
+        .ok_or_else(|| rt_err("self-hosted lexer returned no buffer"))?;
+    let body = crate::wasm::call_cli_framed_default(
+        "decode_lex_tokens",
+        &[WasmArg::Bytes(source.as_bytes()), WasmArg::I64Buf(&words)],
+        100_000_000,
+    )
+    .map_err(rt_err)?;
+    let mut r = TlvReader::new(&body, "decode_lex_tokens");
+    let tokens = r.read_list(usize::MAX, |r| {
+        let kind = match r.read_u8()? {
             1 => LexTokenKind::LParen,
             2 => LexTokenKind::RParen,
-            3 => LexTokenKind::Atom,
-            other => {
-                return Err(RuntimeError::Wasmtime(format!(
-                    "unknown token kind tag {other} at index {k}"
-                )));
-            }
+            _ => LexTokenKind::Atom,
         };
-        let (line, col) = (
-            usize::try_from((meta >> 28) & 0x0FFF_FFFF).unwrap_or(0),
-            usize::try_from(meta & 0x0FFF_FFFF).unwrap_or(0),
-        );
-        let (start, len) = (
-            usize::try_from(span_word >> 32).unwrap_or(usize::MAX),
-            usize::try_from(span_word & 0xFFFF_FFFF).unwrap_or(usize::MAX),
-        );
-        let slice = start
-            .checked_add(len)
-            .and_then(|end| bytes.get(start..end))
-            .ok_or_else(|| RuntimeError::Wasmtime(format!("token #{k} out of bounds")))?;
-        let text = std::str::from_utf8(slice)
-            .map_err(|e| RuntimeError::Wasmtime(format!("invalid UTF-8 in token #{k}: {e}")))?
+        let (start, len, line, col) = (r.read_u32()?, r.read_u32()?, r.read_u32()?, r.read_u32()?);
+        let text = source
+            .get(start..start + len)
+            .ok_or_else(|| rt_err("invalid UTF-8 token slice"))?
             .to_owned();
-        tokens.push(LexToken {
+        Ok(LexToken {
             kind,
             text,
             start,
             len,
             span: Span { line, col },
-        });
-    }
+        })
+    })?;
     Ok(LexRunOutput {
         tokens,
         fuel_consumed: res.fuel_consumed,
@@ -162,9 +142,9 @@ pub(crate) fn lex_and_parse_raw(
         OutputKind::I64Buf,
         run_cfg,
     )?;
-    let toks = lex.output_i64s.ok_or_else(|| {
-        RuntimeError::Wasmtime("sexpr_lexer.wasm returned no token buffer".to_owned())
-    })?;
+    let toks = lex
+        .output_i64s
+        .ok_or_else(|| rt_err("sexpr_lexer returned no buffer"))?;
     let parse = run_wasm_args(
         parser_wasm,
         "parse_tokens",
@@ -172,9 +152,9 @@ pub(crate) fn lex_and_parse_raw(
         OutputKind::I64Buf,
         run_cfg,
     )?;
-    let ast_words = parse.output_i64s.ok_or_else(|| {
-        RuntimeError::Wasmtime("sexpr_parser.wasm returned no AST buffer".to_owned())
-    })?;
+    let ast_words = parse
+        .output_i64s
+        .ok_or_else(|| rt_err("sexpr_parser returned no buffer"))?;
     Ok(RawAstOutput {
         ast_words,
         lex_fuel: lex.fuel_consumed,
@@ -197,37 +177,28 @@ pub fn parse_sexpr_summary_with_wasm(
         &RunConfig::with_fuel(400_000_000),
     )?;
     let ast_words = raw.ast_words;
-    if ast_words.len() < 4 {
-        return Err(RuntimeError::Wasmtime(
-            "sexpr_parser.wasm returned truncated header".to_owned(),
-        ));
-    }
-    let u = u64::from_ne_bytes(ast_words[1].to_ne_bytes());
-    let (line, col) = (
-        usize::try_from((u >> 28) & 0x0FFF_FFFF).unwrap_or(1),
-        usize::try_from(u & 0x0FFF_FFFF).unwrap_or(1),
-    );
-    match ast_words[0] {
-        1 => return Ok(Err(SExprError::UnexpectedClose { line, col })),
-        2 => return Ok(Err(SExprError::UnclosedList { line, col })),
-        0 => {}
-        other => {
-            return Err(RuntimeError::Wasmtime(format!(
-                "sexpr_parser.wasm unknown status {other}"
-            )));
+    let dec = crate::wasm::call_cli_bytes(
+        "decode_parse_summary",
+        &[WasmArg::I64Buf(&ast_words)],
+        50_000_000,
+    )?;
+    let mut r = TlvReader::new(&dec, "decode_parse_summary");
+    let (top_level_forms, node_count) = match r.read_u8()? {
+        0 => (r.read_u32()?, r.read_u32()?),
+        1 => {
+            return Ok(Err(SExprError::UnexpectedClose {
+                line: r.read_u32()?,
+                col: r.read_u32()?,
+            }));
         }
-    }
-    let node_count = usize::try_from(ast_words[1])
-        .map_err(|_| RuntimeError::Wasmtime("sexpr_parser.wasm negative node_count".to_owned()))?;
-    let (mut top_level_forms, mut cur) = (0usize, ast_words[2]);
-    while let Ok(idx) = usize::try_from(cur)
-        && idx < node_count
-        && 4 + idx * 4 + 3 < ast_words.len()
-        && top_level_forms < node_count
-    {
-        top_level_forms += 1;
-        cur = ast_words[4 + idx * 4 + 3];
-    }
+        2 => {
+            return Ok(Err(SExprError::UnclosedList {
+                line: r.read_u32()?,
+                col: r.read_u32()?,
+            }));
+        }
+        _ => return Err(rt_err(String::from_utf8_lossy(r.rest()).into_owned())),
+    };
     Ok(Ok((
         ParseSummary {
             top_level_forms,
@@ -292,10 +263,11 @@ pub fn generate_vcs_with_wasm_mode(
         OutputKind::Bytes,
         &run_cfg,
     )?;
-    let smt_bundle = String::from_utf8(vc_res.output_bytes.ok_or_else(|| {
-        RuntimeError::Wasmtime("smt_vcgen.wasm returned no SMT-LIB2 byte buffer".to_owned())
-    })?)
-    .map_err(|e| RuntimeError::Wasmtime(format!("smt_vcgen.wasm emitted non-UTF-8: {e}")))?;
+    let raw_bytes = vc_res
+        .output_bytes
+        .ok_or_else(|| rt_err("smt_vcgen returned no buffer"))?;
+    let smt_bundle =
+        String::from_utf8(raw_bytes).map_err(|e| rt_err(format!("smt_vcgen non-UTF-8: {e}")))?;
     let query_count = smt_bundle
         .lines()
         .filter(|l| l.starts_with(";@@QUERY "))

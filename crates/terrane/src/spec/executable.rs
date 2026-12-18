@@ -286,29 +286,33 @@ fn compile_plate_member_mode(
     search_roots: &[PathBuf],
     emit_wasm: bool,
 ) -> Result<(Module, Vec<u8>), String> {
-    let linked_module = if member_spec.deps.is_empty() {
+    let linked = if member_spec.deps.is_empty() {
         member_module.clone()
     } else {
         resolve_and_link(member_spec, member_module, search_roots)
-            .map_err(|errs| {
-                let msgs: Vec<String> = errs.into_iter().map(|e| e.message).collect();
-                format!("dependency linking failed:\n  {}", msgs.join("\n  "))
+            .map_err(|e| {
+                let m: Vec<_> = e.into_iter().map(|f| f.message).collect();
+                format!("dependency linking failed:\n  {}", m.join("\n  "))
             })?
             .module
     };
-    enforce_effective_caps(&member_spec.capabilities, &linked_module)?;
-    let public_exports: BTreeSet<String> =
-        member_spec.exports.iter().map(|e| e.name.clone()).collect();
-    let formatted_src = format_module(&linked_module);
+    if let Some(first) = check_module_capabilities_wasm(&member_spec.capabilities, &linked, 1)?
+        .into_iter()
+        .next()
+    {
+        return Err(first);
+    }
+    let exports: BTreeSet<String> = member_spec.exports.iter().map(|e| e.name.clone()).collect();
+    let src = format_module(&linked);
     let req = CompileVerifyRequest {
         do_emit: emit_wasm,
-        filter_exports: Some(&public_exports),
-        ..CompileVerifyRequest::new(&linked_module.name, &formatted_src)
+        filter_exports: Some(&exports),
+        ..CompileVerifyRequest::new(&linked.name, &src)
     };
-    let built_out = run_compile_verify_self_hosted(&req)
-        .map_err(|e| format!("self-hosted cli.wasm build failed: {e}"))?;
-    if built_out.outcome == CompileVerifyOutcome::CheckFailed {
-        let msgs: Vec<String> = built_out
+    let out =
+        run_compile_verify_self_hosted(&req).map_err(|e| format!("cli.wasm build failed: {e}"))?;
+    if out.outcome == CompileVerifyOutcome::CheckFailed {
+        let m: Vec<_> = out
             .check
             .diagnostics
             .iter()
@@ -316,21 +320,10 @@ fn compile_plate_member_mode(
             .collect();
         return Err(format!(
             "static check failed for plate '{plate_name}':\n  {}",
-            msgs.join("\n  ")
+            m.join("\n  ")
         ));
     }
-    Ok((linked_module, built_out.wasm_bytes))
-}
-
-pub(crate) fn enforce_effective_caps(
-    policy: &CapabilityPolicy,
-    module: &Module,
-) -> Result<(), String> {
-    let msgs = check_module_capabilities_wasm(policy, module, 1)?;
-    if let Some(first) = msgs.into_iter().next() {
-        return Err(first);
-    }
-    Ok(())
+    Ok((linked, out.wasm_bytes))
 }
 
 pub(crate) fn compute_runtime_sandbox_self_hosted(

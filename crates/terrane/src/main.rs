@@ -30,26 +30,24 @@ fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
     let Some((&status, rest)) = bytes.split_first() else {
         bail!("cli.wasm::parse_argv returned empty output");
     };
+    let txt = || String::from_utf8_lossy(rest).into_owned();
     match status {
-        1 => Ok(CliOutcome::Print(
-            String::from_utf8_lossy(rest).into_owned(),
-        )),
-        2 => Ok(CliOutcome::UsageError(
-            String::from_utf8_lossy(rest).into_owned(),
-        )),
+        1 => Ok(CliOutcome::Print(txt())),
+        2 => Ok(CliOutcome::UsageError(txt())),
         0 => {
-            let mut r = TlvReader::new(rest, "parse_argv");
+            let (mut r, mut pos, mut f) = (
+                TlvReader::new(rest, "parse_argv"),
+                Vec::new(),
+                CliFields::default(),
+            );
             let cmd_id = r.read_u8()?;
-            let (mut pos, mut f) = (Vec::new(), CliFields::default());
             while r.remaining() > 0 {
                 let (tag, val) = (r.read_u8()?, r.read_str()?);
                 match tag {
                     1 => pos.push(val),
                     2..=9 | 22..=24 | 29 | 31 | 34 => f.flags |= 1u64 << u32::from(tag),
                     12 | 20 | 32 => f.lists.entry(tag).or_default().push(val),
-                    10 | 11 | 13..=19 | 21 | 25..=28 | 30 | 33 => {
-                        f.vals.insert(tag, val);
-                    }
+                    10 | 11 | 13..=19 | 21 | 25..=28 | 30 | 33 => _ = f.vals.insert(tag, val),
                     other => bail!("unknown CLI TLV tag {other}"),
                 }
             }
@@ -113,14 +111,15 @@ fn dispatch_command(cmd_id: u8, f: &mut CliFields) -> Result<()> {
             );
             Ok(())
         }
-        11 => cmd_lex(&f.next_path("<file>")?, f.json()),
-        12 => cmd_parse(&f.next_path("<file>")?, f.json()),
-        13 => {
-            plate_cmd::cmd_plate_inspect(&f.next_str("<name>")?, &f.plates_or_default(), f.json())
-        }
+        11 | 12 => cmd_lex_or_parse(cmd_id == 12, &f.next_path("<file>")?, f.json()),
+        13 => plate_cmd::cmd_plate_inspect(
+            &f.next_str("<name>")?,
+            &f.path(19).unwrap_or_else(|| PathBuf::from("plates")),
+            f.json(),
+        ),
         14 => plate_cmd::cmd_plate_verify(
             &f.next_str("<name>")?,
-            &f.plates_or_default(),
+            &f.path(19).unwrap_or_else(|| PathBuf::from("plates")),
             f.z3_bin(),
             f.json(),
         ),
@@ -168,9 +167,7 @@ fn dispatch_command(cmd_id: u8, f: &mut CliFields) -> Result<()> {
 
 fn dispatch_run(f: &mut CliFields) -> Result<()> {
     let target = f.opt_path();
-    if let Some(file) = target.as_deref()
-        && file.is_file()
-    {
+    if let Some(file) = target.as_deref().filter(|p| p.is_file()) {
         match file.extension().and_then(|e| e.to_str()) {
             Some("wasm") if std::fs::read(file).is_ok_and(|b| is_wasm_component(&b)) => {
                 return plate_cmd::cmd_run_component_file(file, f);
@@ -182,51 +179,48 @@ fn dispatch_run(f: &mut CliFields) -> Result<()> {
     plate_cmd::cmd_run_plate(target.as_deref(), f)
 }
 
-fn cmd_lex(file: &std::path::Path, json: bool) -> Result<()> {
-    let out =
-        terrane::wasm::lex_with_wasm(terrane::wasm::BOOTSTRAP_LEXER_WASM, &cli::read_file(file)?)?;
-    if json {
-        return cli::print_json(&out);
+fn cmd_lex_or_parse(parse: bool, file: &std::path::Path, json: bool) -> Result<()> {
+    let src = cli::read_file(file)?;
+    if parse {
+        let (s, _) = terrane::wasm::parse_sexpr_summary_with_wasm(
+            terrane::wasm::BOOTSTRAP_LEXER_WASM,
+            terrane::wasm::BOOTSTRAP_PARSER_WASM,
+            &src,
+        )??;
+        if json {
+            return cli::print_json(&s);
+        }
+        println!(
+            "self-hosted parse ok: {} form(s), {} AST nodes (lexer={}B/{} fuel, parser={}B/{} fuel, arena={}B)",
+            s.top_level_forms,
+            s.node_count,
+            s.lexer_wasm_bytes,
+            s.lex_fuel,
+            s.parser_wasm_bytes,
+            s.parse_fuel,
+            s.total_arena_bytes
+        );
+    } else {
+        let out = terrane::wasm::lex_with_wasm(terrane::wasm::BOOTSTRAP_LEXER_WASM, &src)?;
+        if json {
+            return cli::print_json(&out);
+        }
+        println!(
+            "self-hosted lex ok: {} tokens (lexer_wasm={}B, fuel={}, arena={}B)",
+            out.tokens.len(),
+            out.wasm_bytes,
+            out.fuel_consumed,
+            out.arena_bytes_used
+        );
     }
-    println!(
-        "self-hosted lex ok: {} tokens (lexer_wasm={}B, fuel={}, arena={}B)",
-        out.tokens.len(),
-        out.wasm_bytes,
-        out.fuel_consumed,
-        out.arena_bytes_used
-    );
-    Ok(())
-}
-
-fn cmd_parse(file: &std::path::Path, json: bool) -> Result<()> {
-    let (s, _) = terrane::wasm::parse_sexpr_summary_with_wasm(
-        terrane::wasm::BOOTSTRAP_LEXER_WASM,
-        terrane::wasm::BOOTSTRAP_PARSER_WASM,
-        &cli::read_file(file)?,
-    )??;
-    if json {
-        return cli::print_json(&s);
-    }
-    println!(
-        "self-hosted parse ok: {} form(s), {} AST nodes (lexer={}B/{} fuel, parser={}B/{} fuel, arena={}B)",
-        s.top_level_forms,
-        s.node_count,
-        s.lexer_wasm_bytes,
-        s.lex_fuel,
-        s.parser_wasm_bytes,
-        s.parse_fuel,
-        s.total_arena_bytes
-    );
     Ok(())
 }
 
 fn cmd_init(f: &mut CliFields) -> Result<()> {
     let mode: u8 = if f.has(22) {
         1
-    } else if f.has(23) {
-        2
     } else {
-        0
+        u8::from(f.has(23)) * 2
     };
     let mode_name = ["app", "lib", "workspace"][usize::from(mode)];
     let (target_dir, slug) = if let Some(raw) = f.pos.next() {
@@ -333,18 +327,19 @@ pub(crate) fn format_prove_report(
     fuel: u64,
     arena: u32,
 ) -> String {
+    use terrane::smt::ObligationStatus::{Counterexample, Proved, Unknown};
     let mut w = terrane::wasm::tlv::TlvWriter::with_capacity(256);
     w.push_u32_str(&r.module);
-    w.push_u32(r.proved);
-    w.push_u32(r.total);
-    w.push_u32(vcgen_bytes);
+    for n in [r.proved, r.total, vcgen_bytes] {
+        w.push_u32(n);
+    }
     w.push_u64(fuel);
     w.push_u32(arena as usize);
     w.push_u8(u8::from(r.telemetry.is_some()));
     if let Some(t) = &r.telemetry {
-        w.push_u32(usize::try_from(t.pool_used).unwrap_or(usize::MAX));
-        w.push_u32(usize::try_from(t.pool_cap).unwrap_or(usize::MAX));
-        w.push_u32(usize::from(t.pool_pct));
+        for n in [t.pool_used, t.pool_cap, u64::from(t.pool_pct)] {
+            w.push_u32(usize::try_from(n).unwrap_or(usize::MAX));
+        }
         w.push_u64(t.total_ms);
         w.push_u32(t.per_fn.len());
         for f in &t.per_fn {
@@ -358,13 +353,13 @@ pub(crate) fn format_prove_report(
     w.push_u32(r.obligations.len());
     for ob in &r.obligations {
         w.push_u8(match ob.status {
-            terrane::smt::ObligationStatus::Proved => 0,
-            terrane::smt::ObligationStatus::Counterexample => 1,
-            terrane::smt::ObligationStatus::Unknown => 2,
+            Proved => 0,
+            Counterexample => 1,
+            Unknown => 2,
         });
-        w.push_u32_str(&ob.function);
-        w.push_u32_str(&ob.kind);
-        w.push_u32_str(&ob.description);
+        for s in [&ob.function, &ob.kind, &ob.description] {
+            w.push_u32_str(s);
+        }
         w.push_u32_str(
             &ob.counterexample
                 .as_ref()

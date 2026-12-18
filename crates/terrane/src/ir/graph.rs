@@ -84,51 +84,46 @@ fn decode_header_status(r: &mut TlvReader<'_>) -> Result<(), ParseError> {
 }
 
 fn decode_fn_inner(r: &mut TlvReader<'_>) -> Result<Function, RuntimeError> {
-    let (name, span, pcnt) = (r.read_str()?, read_span(r)?, r.read_u32()?);
-    let mut params = Vec::with_capacity(pcnt.min(64));
-    for _ in 0..pcnt {
+    let (name, span) = (r.read_str()?, read_span(r)?);
+    let params = r.read_vec(|r| {
         let mode = match r.read_u8()? {
             0 => ParamMode::Val,
             1 => ParamMode::Mv,
             2 => ParamMode::Mut,
             3 => ParamMode::Ref,
             m => {
-                return Err(RuntimeError::Wasmtime(format!(
+                return Err(crate::wasm::tlv::rt_err(format!(
                     "invalid param mode tag {m}"
                 )));
             }
         };
-        params.push(Param {
+        Ok(Param {
             mode,
             name: r.read_str()?,
             ty: Type::from_name(r.read_str()?),
             span: read_span(r)?,
-        });
-    }
+        })
+    })?;
     let eff_mask = u16::try_from(r.read_u16()?).unwrap_or(0);
-    let ret = Type::from_name(r.read_str()?);
-    let contract_count = r.read_u32()?;
-    let callees = r.read_str_list()?.into_iter().collect();
-    let canonical_src = r.read_str()?;
     Ok(Function {
         name,
         params,
         effects: crate::spec::policy::mask_to_effects(eff_mask),
-        ret,
-        canonical_src,
-        callees,
-        contract_count,
+        ret: Type::from_name(r.read_str()?),
+        contract_count: r.read_u32()?,
+        callees: r.read_str_list()?.into_iter().collect(),
+        canonical_src: r.read_str()?,
         span,
     })
 }
 
 fn decode_mod_inner(r: &mut TlvReader<'_>) -> Result<Module, RuntimeError> {
     let name = r.read_str()?;
-    let structs = r.read_list(usize::MAX, |r| {
+    let structs = r.read_vec(|r| {
         Ok(StructDef {
             name: r.read_str()?,
             span: read_span(r)?,
-            fields: r.read_list(usize::MAX, |r| {
+            fields: r.read_vec(|r| {
                 Ok(FieldDef {
                     name: r.read_str()?,
                     ty: Type::from_name(r.read_str()?),
@@ -136,19 +131,19 @@ fn decode_mod_inner(r: &mut TlvReader<'_>) -> Result<Module, RuntimeError> {
             })?,
         })
     })?;
-    let enums = r.read_list(usize::MAX, |r| {
+    let enums = r.read_vec(|r| {
         Ok(EnumDef {
             name: r.read_str()?,
             span: read_span(r)?,
-            variants: r.read_list(usize::MAX, |r| {
+            variants: r.read_vec(|r| {
                 Ok(VariantDef {
                     name: r.read_str()?,
-                    fields: r.read_list(usize::MAX, |r| Ok(Type::from_name(r.read_str()?)))?,
+                    fields: r.read_vec(|r| Ok(Type::from_name(r.read_str()?)))?,
                 })
             })?,
         })
     })?;
-    let consts = r.read_list(usize::MAX, |r| {
+    let consts = r.read_vec(|r| {
         Ok(ConstDef {
             name: r.read_str()?,
             ty: Type::from_name(r.read_str()?),
@@ -156,7 +151,7 @@ fn decode_mod_inner(r: &mut TlvReader<'_>) -> Result<Module, RuntimeError> {
             span: read_span(r)?,
         })
     })?;
-    let functions = r.read_list(usize::MAX, decode_fn_inner)?;
+    let functions = r.read_vec(decode_fn_inner)?;
     Ok(Module {
         name,
         structs,

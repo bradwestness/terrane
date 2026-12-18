@@ -58,65 +58,66 @@ impl OracleState {
         match act {
             0 => None,
             1 => String::from_utf8(rest.to_vec()).ok(),
-            2 => {
-                let mut r = TlvReader::new(rest, "mcp_route_line");
-                let (Ok(tool_id), Ok(id_raw), Ok(args_json)) =
-                    (r.read_u8(), r.read_str(), r.read_str())
-                else {
-                    return Some(rpc_err(
-                        &Value::Null,
-                        -32603,
-                        "malformed mcp_route_line TLV",
-                    ));
-                };
-                let Some(args) = serde_json::from_str::<Value>(&args_json)
-                    .ok()
-                    .filter(Value::is_object)
-                else {
-                    let id = serde_json::from_str::<Value>(&id_raw).unwrap_or(Value::Null);
-                    return Some(rpc_err(
-                        &id,
-                        -32602,
-                        "tools/call 'arguments' must be an object",
-                    ));
-                };
-                let payload = match tool_id {
-                    1 => self.tool_graph_put(&args),
-                    2 => serde_json::to_value(self.graph.snapshot()).map_err(|e| e.to_string()),
-                    3 => self.tool_check(),
-                    4 => self.tool_prove(&args),
-                    5 => tool_prove_fn(&args),
-                    6 => self.tool_verify_spec(&args),
-                    7 => tool_verify_file(&args),
-                    8 => self.tool_run(&args),
-                    9 => tool_std_catalog(&args),
-                    other => Err(format!("unknown tool id {other}")),
-                };
-                let (text, is_error) = match payload {
-                    Ok(val) => (
-                        serde_json::to_string_pretty(&val).unwrap_or_default(),
-                        false,
-                    ),
-                    Err(msg) => (msg, true),
-                };
-                call_cli_bytes(
-                    "mcp_wrap_tool_result",
-                    &[
-                        WasmArg::Bytes(id_raw.as_bytes()),
-                        WasmArg::Bytes(text.as_bytes()),
-                        WasmArg::Scalar(i64::from(is_error)),
-                    ],
-                    CLI_BRIDGE_FUEL,
-                )
-                .ok()
-                .and_then(|b| String::from_utf8(b).ok())
-            }
+            2 => self.dispatch_tool_call(rest),
             other => Some(rpc_err(
                 &Value::Null,
                 -32603,
                 &format!("unknown mcp_route_line action {other}"),
             )),
         }
+    }
+
+    fn dispatch_tool_call(&mut self, rest: &[u8]) -> Option<String> {
+        let mut r = TlvReader::new(rest, "mcp_route_line");
+        let (Ok(tool_id), Ok(id_raw), Ok(args_json)) = (r.read_u8(), r.read_str(), r.read_str())
+        else {
+            return Some(rpc_err(
+                &Value::Null,
+                -32603,
+                "malformed mcp_route_line TLV",
+            ));
+        };
+        let Some(args) = serde_json::from_str::<Value>(&args_json)
+            .ok()
+            .filter(Value::is_object)
+        else {
+            let id = serde_json::from_str::<Value>(&id_raw).unwrap_or(Value::Null);
+            return Some(rpc_err(
+                &id,
+                -32602,
+                "tools/call 'arguments' must be an object",
+            ));
+        };
+        let payload = match tool_id {
+            1 => self.tool_graph_put(&args),
+            2 => serde_json::to_value(self.graph.snapshot()).map_err(|e| e.to_string()),
+            3 => self.tool_check(),
+            4 => self.tool_prove(&args),
+            5 => tool_prove_fn(&args),
+            6 => self.tool_verify_spec(&args),
+            7 => tool_verify_file(&args),
+            8 => self.tool_run(&args),
+            9 => tool_std_catalog(&args),
+            other => Err(format!("unknown tool id {other}")),
+        };
+        let (text, is_error) = match payload {
+            Ok(val) => (
+                serde_json::to_string_pretty(&val).unwrap_or_default(),
+                false,
+            ),
+            Err(msg) => (msg, true),
+        };
+        call_cli_bytes(
+            "mcp_wrap_tool_result",
+            &[
+                WasmArg::Bytes(id_raw.as_bytes()),
+                WasmArg::Bytes(text.as_bytes()),
+                WasmArg::Scalar(i64::from(is_error)),
+            ],
+            CLI_BRIDGE_FUEL,
+        )
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
     }
 
     fn tool_graph_put(&mut self, args: &Value) -> Result<Value, String> {
@@ -224,12 +225,10 @@ fn tool_prove_fn(args: &Value) -> Result<Value, String> {
         targets.insert(optional_str(args, "function", "")?.to_owned());
     }
     if let Some(list) = non_null(args, "functions") {
-        for (i, item) in list
+        let arr = list
             .as_array()
-            .ok_or_else(|| "argument 'functions' must be an array of strings".to_owned())?
-            .iter()
-            .enumerate()
-        {
+            .ok_or("argument 'functions' must be an array of strings")?;
+        for (i, item) in arr.iter().enumerate() {
             targets.insert(
                 item.as_str()
                     .ok_or_else(|| format!("argument 'functions[{i}]' must be a string"))?

@@ -122,53 +122,42 @@ pub struct ProofReport {
     pub telemetry: Option<ProofTelemetry>,
 }
 
-/// Parses a `;@@QUERY <fn>|<kind>|<line>:<col>|<witness_csv>` bundle emitted by
-/// `compiler/smt_vcgen.wasm` into executable [`SmtQuery`] items.
+fn decode_smt_bundle(bundle: &str) -> Result<(u64, u64, Vec<SmtQuery>), String> {
+    let raw = crate::wasm::call_cli_bytes(
+        "smt_parse_bundle",
+        &[crate::wasm::WasmArg::Bytes(bundle.as_bytes())],
+        2_000_000_000,
+    )
+    .map_err(|e| e.to_string())?;
+    let mut r = crate::wasm::tlv::TlvReader::new(&raw, "smt_parse_bundle");
+    let e = |err: crate::wasm::RuntimeError| err.to_string();
+    if r.read_u8().map_err(e)? != 0 {
+        return Err(r.read_str().map_err(e)?);
+    }
+    let (pool_used, pool_cap) = (r.read_u64().map_err(e)?, r.read_u64().map_err(e)?);
+    let queries = r
+        .read_list(usize::MAX, |r| {
+            let (function, kind, line, col) =
+                (r.read_str()?, r.read_str()?, r.read_u32()?, r.read_u32()?);
+            let witness_symbols =
+                r.read_list(usize::MAX, |r| Ok((r.read_str()?, r.read_str()?)))?;
+            Ok(SmtQuery {
+                description: format!("{kind} at {line}:{col}"),
+                function,
+                kind,
+                span: Span::new(line, col),
+                witness_symbols,
+                script: r.read_str()?,
+            })
+        })
+        .map_err(e)?;
+    Ok((pool_used, pool_cap, queries))
+}
+
+/// Parses a `;@@QUERY <fn>|<kind>|<line>:<col>|<witness_csv>` bundle via `cli.wasm::smt_parse_bundle`.
 #[must_use]
 pub fn parse_smt_bundle(bundle: &str) -> Vec<SmtQuery> {
-    let mut queries = Vec::new();
-    let mut current: Option<SmtQuery> = None;
-    for line in bundle.lines() {
-        if let Some(header) = line.strip_prefix(";@@QUERY ") {
-            queries.extend(current.take());
-            let mut p = header.splitn(4, '|');
-            let (function, kind) = (
-                p.next().unwrap_or("").to_owned(),
-                p.next().unwrap_or("").to_owned(),
-            );
-            let (l, c) = p
-                .next()
-                .unwrap_or("1:1")
-                .split_once(':')
-                .unwrap_or(("1", "1"));
-            let (line_no, col_no) = (l.parse().unwrap_or(1), c.parse().unwrap_or(1));
-            let witness_symbols = p
-                .next()
-                .unwrap_or("")
-                .split(',')
-                .filter_map(|kv| {
-                    kv.split_once('=')
-                        .filter(|(u, s)| !u.is_empty() && !s.is_empty())
-                })
-                .map(|(u, s)| (u.to_owned(), s.to_owned()))
-                .collect();
-            current = Some(SmtQuery {
-                function,
-                description: format!("{kind} at {line_no}:{col_no}"),
-                kind,
-                span: Span::new(line_no, col_no),
-                script: String::new(),
-                witness_symbols,
-            });
-        } else if !line.starts_with(";@@STATS ")
-            && let Some(q) = current.as_mut()
-        {
-            q.script.push_str(line);
-            q.script.push('\n');
-        }
-    }
-    queries.extend(current);
-    queries
+    decode_smt_bundle(bundle).map_or_else(|_| Vec::new(), |(_, _, q)| q)
 }
 
 /// Verifies every SMT-LIB2 obligation in a `;@@QUERY` bundle emitted by `compiler/smt_vcgen.wasm`.
@@ -187,65 +176,48 @@ pub fn prove_smt_bundle_subset(
     target_functions: Option<&BTreeSet<String>>,
     config: &Z3Config,
 ) -> Result<ProofReport, SmtError> {
-    if let Some(err) = bundle.lines().find_map(|l| l.strip_prefix(";@@ERROR ")) {
-        return Err(SmtError::SolverProtocol(err.trim().to_owned()));
-    }
-    let (pool_used, pool_cap): (u64, u64) = bundle
-        .lines()
-        .rev()
-        .find_map(|l| l.strip_prefix(";@@STATS "))
-        .map_or((0, 0), |rest| {
-            let get = |k| {
-                rest.split_whitespace()
-                    .find_map(|t| t.strip_prefix(k)?.parse().ok())
-                    .unwrap_or(0)
-            };
-            (get("pool_used="), get("pool_cap="))
-        });
-    let mut queries = parse_smt_bundle(bundle);
+    let (pool_used, pool_cap, mut queries) =
+        decode_smt_bundle(bundle).map_err(SmtError::SolverProtocol)?;
     if let Some(targets) = target_functions {
         queries.retain(|q| targets.contains(&q.function));
     }
     let outcomes = prove_queries_parallel(&queries, config)?;
-    let (mut results, mut proved, mut failed, mut total_ms) =
-        (Vec::with_capacity(queries.len()), 0usize, 0usize, 0u64);
-    let mut by_fn: BTreeMap<String, FnProofTelemetry> = BTreeMap::new();
-    for (q, o) in queries.into_iter().zip(outcomes) {
-        let ok = o.status == ObligationStatus::Proved;
-        if ok {
-            proved += 1;
-        } else {
-            failed += 1;
-        }
-        total_ms = total_ms.saturating_add(o.elapsed_ms);
-        let e = by_fn
-            .entry(q.function.clone())
-            .or_insert_with(|| FnProofTelemetry {
-                function: q.function.clone(),
-                obligations: 0,
-                proved: 0,
-                elapsed_ms: 0,
-                max_obligation_ms: 0,
-            });
-        e.obligations += 1;
-        e.proved += usize::from(ok);
-        e.elapsed_ms = e.elapsed_ms.saturating_add(o.elapsed_ms);
-        e.max_obligation_ms = e.max_obligation_ms.max(o.elapsed_ms);
-        results.push(ObligationResult {
-            function: q.function,
-            kind: q.kind,
-            description: q.description,
-            span: q.span,
-            status: o.status,
-            counterexample: o.counterexample,
-        });
-    }
-    let mut per_fn: Vec<FnProofTelemetry> = by_fn.into_values().collect();
+    let (mut proved, mut total_ms, mut by_fn) =
+        (0usize, 0u64, BTreeMap::<String, FnProofTelemetry>::new());
+    let results: Vec<_> = queries
+        .into_iter()
+        .zip(outcomes)
+        .map(|(q, o)| {
+            let ok = usize::from(o.status == ObligationStatus::Proved);
+            proved += ok;
+            total_ms = total_ms.saturating_add(o.elapsed_ms);
+            let e = by_fn
+                .entry(q.function.clone())
+                .or_insert_with(|| FnProofTelemetry {
+                    function: q.function.clone(),
+                    obligations: 0,
+                    proved: 0,
+                    elapsed_ms: 0,
+                    max_obligation_ms: 0,
+                });
+            e.obligations += 1;
+            e.proved += ok;
+            e.elapsed_ms = e.elapsed_ms.saturating_add(o.elapsed_ms);
+            e.max_obligation_ms = e.max_obligation_ms.max(o.elapsed_ms);
+            ObligationResult {
+                function: q.function,
+                kind: q.kind,
+                description: q.description,
+                span: q.span,
+                status: o.status,
+                counterexample: o.counterexample,
+            }
+        })
+        .collect();
+    let failed = results.len() - proved;
+    let mut per_fn: Vec<_> = by_fn.into_values().collect();
     per_fn.sort_by(|a, b| {
-        b.elapsed_ms
-            .cmp(&a.elapsed_ms)
-            .then_with(|| b.obligations.cmp(&a.obligations))
-            .then_with(|| a.function.cmp(&b.function))
+        (b.elapsed_ms, b.obligations, &a.function).cmp(&(a.elapsed_ms, a.obligations, &b.function))
     });
     let pool_pct = pool_used
         .saturating_mul(100)
@@ -343,13 +315,13 @@ impl WorkerLease {
                 self.worker = Some(Z3Worker::spawn(&self.binary)?);
                 self.from_idle = false;
             }
-            let Some(worker) = self.worker.as_mut() else {
-                return Err(SmtError::SolverProtocol(
-                    "failed to initialize Z3 worker".to_owned(),
-                ));
-            };
             let elapsed = || u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
-            match worker.run_query(query, timeout_ms) {
+            let res = self
+                .worker
+                .as_mut()
+                .expect("worker initialized")
+                .run_query(query, timeout_ms);
+            match res {
                 Ok(mut out) => {
                     self.from_idle = false;
                     out.elapsed_ms = elapsed();
@@ -368,9 +340,8 @@ impl WorkerLease {
                     return Err(SmtError::SolverProtocol(msg));
                 }
                 Err(WorkerErr::Broken(source)) => {
-                    let retry = self.from_idle && attempt == 0;
+                    let retry = std::mem::replace(&mut self.from_idle, false) && attempt == 0;
                     self.worker = None;
-                    self.from_idle = false;
                     if !retry {
                         return Err(SmtError::SpawnFailed {
                             binary: self.binary.clone(),
@@ -405,12 +376,50 @@ fn release_slot(binary: &str, healthy_worker: Option<Z3Worker>) {
     Z3_POOL.1.notify_one();
 }
 
-fn record_if_proved(outcome: &SolverOutcome, key: Option<[u8; 32]>) {
-    if outcome.status == ObligationStatus::Proved
-        && let Some(k) = key
-    {
-        worker::record_proved_cached(k);
+pub(crate) fn parallel_work<T: Send, E: Send, S>(
+    count: usize,
+    workers: usize,
+    init: impl Fn() -> Result<S, E> + Sync,
+    work: impl Fn(&mut S, usize) -> Result<T, E> + Sync,
+    incomplete: impl Fn() -> E,
+) -> Result<Vec<T>, E> {
+    if count == 0 {
+        return Ok(Vec::new());
     }
+    if count == 1 || workers <= 1 {
+        let mut st = init()?;
+        return (0..count).map(|i| work(&mut st, i)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let slots: Mutex<Vec<Option<Result<T, E>>>> = Mutex::new((0..count).map(|_| None).collect());
+    std::thread::scope(|scope| {
+        for _ in 0..count.min(workers) {
+            let (next, slots, init, work) = (&next, &slots, &init, &work);
+            scope.spawn(move || {
+                let mut st = match init() {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i < count {
+                            lock_unpoisoned(slots)[i] = Some(Err(e));
+                        }
+                        return;
+                    }
+                };
+                while let i = next.fetch_add(1, Ordering::Relaxed)
+                    && i < count
+                {
+                    lock_unpoisoned(slots)[i] = Some(work(&mut st, i));
+                }
+            });
+        }
+    });
+    slots
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .into_iter()
+        .map(|s| s.ok_or_else(&incomplete)?)
+        .collect()
 }
 
 fn prove_queries_parallel(
@@ -423,8 +432,7 @@ fn prove_queries_parallel(
     let z3_ver = (config.use_cache && !worker::disabled_by_env())
         .then(|| worker::probe_z3_version(&config.binary))
         .transpose()?;
-    let mut outcomes: Vec<Option<SolverOutcome>> = vec![None; queries.len()];
-    let mut pending = Vec::new();
+    let (mut outcomes, mut pending) = (vec![None; queries.len()], Vec::new());
     for (idx, q) in queries.iter().enumerate() {
         let key = z3_ver.as_deref().map(|v| proof_cache_key(v, &q.script));
         if key.is_some_and(worker::is_proved_cached) {
@@ -437,54 +445,24 @@ fn prove_queries_parallel(
             pending.push((idx, key));
         }
     }
-    if pending.len() == 1 {
-        let (idx, key) = pending[0];
-        let out =
-            WorkerLease::acquire(&config.binary)?.execute(&queries[idx], config.timeout_ms)?;
-        record_if_proved(&out, key);
-        outcomes[idx] = Some(out);
-    } else if pending.len() > 1 {
-        let next = AtomicUsize::new(0);
-        let results: Mutex<Vec<Option<Result<SolverOutcome, SmtError>>>> =
-            Mutex::new((0..pending.len()).map(|_| None).collect());
-        std::thread::scope(|scope| {
-            for _ in 0..pending.len().min(max_z3_workers()) {
-                let (next_ref, results_ref, pending_ref) = (&next, &results, &pending);
-                scope.spawn(move || {
-                    let mut lease = match WorkerLease::acquire(&config.binary) {
-                        Ok(l) => l,
-                        Err(e) => {
-                            let pos = next_ref.fetch_add(1, Ordering::Relaxed);
-                            if pos < pending_ref.len() {
-                                lock_unpoisoned(results_ref)[pos] = Some(Err(e));
-                            }
-                            return;
-                        }
-                    };
-                    while let pos = next_ref.fetch_add(1, Ordering::Relaxed)
-                        && pos < pending_ref.len()
-                    {
-                        let (q_idx, key) = pending_ref[pos];
-                        let res = lease.execute(&queries[q_idx], config.timeout_ms);
-                        if let Ok(ref out) = res {
-                            record_if_proved(out, key);
-                        }
-                        lock_unpoisoned(results_ref)[pos] = Some(res);
-                    }
-                });
+    let solved = parallel_work(
+        pending.len(),
+        max_z3_workers(),
+        || WorkerLease::acquire(&config.binary),
+        |lease, pos| {
+            let (q_idx, key) = pending[pos];
+            let out = lease.execute(&queries[q_idx], config.timeout_ms)?;
+            if out.status == ObligationStatus::Proved
+                && let Some(k) = key
+            {
+                worker::record_proved_cached(k);
             }
-        });
-        for (&(q_idx, _), maybe_res) in pending.iter().zip(
-            results
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        ) {
-            outcomes[q_idx] = Some(maybe_res.ok_or_else(|| {
-                SmtError::SolverProtocol(
-                    "parallel Z3 worker exited before completing batch".to_owned(),
-                )
-            })??);
-        }
+            Ok(out)
+        },
+        || SmtError::SolverProtocol("parallel Z3 worker exited before completing batch".to_owned()),
+    )?;
+    for ((q_idx, _), out) in pending.into_iter().zip(solved) {
+        outcomes[q_idx] = Some(out);
     }
     Ok(outcomes.into_iter().flatten().collect())
 }

@@ -29,3 +29,35 @@ Decodes a standalone `(fn ...)` S-expression into `[0x00][fn_tlv]` or structured
 
 - Given `len(src) <= 4194303`
 - Returns `len(result) >= 1`
+
+### `encode_scenario_module_meta(src: bytes) -> bytes`
+
+Encodes a Terrane `(module ...)` source into the compact `[fns][enums]` metadata TLV consumed by
+`cli/verify/scenarios::run_all_spec_scenarios`.
+
+- Given `len(src) <= 4194303`
+- Returns `len(result) >= 8`
+
+### `encode_component_req(core_wasm: bytes, mod_src: bytes) -> bytes`
+
+Parses `mod_src`, classifies multi-value ABI structs, and builds the `[0][req_tlv]` payload for
+`cli/component/emit::emit_component` (or `[1][err]` on parse error).
+
+- Given `len(core_wasm) <= 33554432 and len(mod_src) <= 4194303`
+- Returns `len(result) >= 1`
+
+### `decode_lex_tokens(src: bytes, words: buf) -> bytes`
+
+Validates and unpacks the raw `i64` token buffer emitted by `compiler/sexpr_lexer::tokenize` into
+`[0][u32 count][(u8 kind, u32 start, u32 len, u32 line, u32 col)*]` or `[1][utf8_err]`.
+
+- Given `len(src) <= 4194303 and len(words) <= 2097152`
+- Returns `len(result) >= 1`
+
+### `decode_parse_summary(ast: buf) -> bytes`
+
+Validates and unpacks the raw `i64` AST buffer emitted by `compiler/sexpr_parser::parse_tokens`
+into `[0][u32 top_level_forms][u32 node_count]`, `[1|2][u32 line][u32 col]`, or `[3][utf8_err]`.
+
+- Given `len(ast) <= 2097152`
+- Returns `len(result) >= 1`

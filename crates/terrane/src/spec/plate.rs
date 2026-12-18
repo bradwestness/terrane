@@ -58,18 +58,24 @@ pub fn resolve_spec_module_path(spec_path: &Path) -> PathBuf {
     else {
         return spec_path.to_path_buf();
     };
-    let dir = spec_path.parent().unwrap_or_else(|| Path::new(""));
-    let trn_name = format!("{stem}.trn");
-    let primary = dir.join(TRN_DIR_NAME).join(&trn_name);
+    let (dir, trn_name) = (
+        spec_path.parent().unwrap_or_else(|| Path::new("")),
+        format!("{stem}.trn"),
+    );
+    let (primary, dir_cand, sibling) = (
+        dir.join(TRN_DIR_NAME).join(&trn_name),
+        dir.join(TRN_DIR_NAME).join(stem),
+        dir.join(&trn_name),
+    );
     if primary.is_file() {
-        return primary;
+        primary
+    } else if dir_cand.is_dir() {
+        dir_cand
+    } else if sibling.is_file() {
+        sibling
+    } else {
+        primary
     }
-    let dir_cand = dir.join(TRN_DIR_NAME).join(stem);
-    if dir_cand.is_dir() {
-        return dir_cand;
-    }
-    let sibling = dir.join(&trn_name);
-    if sibling.is_file() { sibling } else { primary }
 }
 
 pub(crate) fn dir_trn_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
@@ -192,19 +198,17 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
     let name = r.read_str().map_err(e)?;
     let (capabilities, budget) =
         crate::spec::policy::read_hdr9(&mut r).map_err(|e| md_err(1, e.to_string()))?;
-    let (includes, entrypoint, bindings) = (|| -> Result<_, crate::wasm::RuntimeError> {
-        let inc = r.read_str_list()?;
-        let ep = (r.read_u8()? != 0)
-            .then(|| {
-                Ok::<_, crate::wasm::RuntimeError>(PlateEntrypoint {
-                    module: r.read_str()?,
-                    function: r.read_str()?,
-                })
+    let includes = r.read_str_list().map_err(e)?;
+    let entrypoint = (r.read_u8().map_err(e)? != 0)
+        .then(|| {
+            Ok(PlateEntrypoint {
+                module: r.read_str()?,
+                function: r.read_str()?,
             })
-            .transpose()?;
-        Ok((inc, ep, r.read_str_map()?))
-    })()
-    .map_err(e)?;
+        })
+        .transpose()
+        .map_err(e)?;
+    let bindings = r.read_str_map().map_err(e)?;
     Ok(PlateManifest {
         name,
         capabilities,

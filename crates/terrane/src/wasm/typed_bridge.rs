@@ -6,8 +6,10 @@ use crate::ir::{EnumDef, Module as IrModule, StructDef, Type};
 use crate::wasm::bridge::{
     encode_i64_slice, read_packed_bytes, read_packed_i64s, unpack_handle, write_input_buf,
 };
-use crate::wasm::runtime::{RunConfig, RuntimeError, VirtualHost};
-use crate::wasm::runtime::{instantiate_cached, read_fuel_consumed};
+use crate::wasm::runtime::{
+    RunConfig, RuntimeError, VirtualHost, instantiate_cached, read_fuel_consumed,
+};
+use crate::wasm::tlv::rt_err;
 use crate::wasm::typed_val::{
     TypedRunResult, TypedVal, classify_value_structs, low_i32, slot_to_val, val_to_i64,
 };
@@ -100,7 +102,7 @@ pub fn run_wasm_typed(
         .collect();
 
     func.call(&mut store, &wasm_args, &mut results)
-        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+        .map_err(|e| rt_err(format!("{e:#}")))?;
 
     let return_val = if let Type::Named(sname) = &ir_fn.ret
         && val_structs.contains(sname.as_str())
@@ -167,14 +169,18 @@ fn read_heap_ptr(ctx: &BridgeCtx<'_>, store: &mut Store<VirtualHost>) -> u32 {
         .unwrap_or(0)
 }
 
-fn require_mem(ctx: &BridgeCtx<'_>) -> Result<(Memory, Global), RuntimeError> {
-    let mem = ctx
-        .memory
-        .ok_or_else(|| RuntimeError::Wasmtime("module does not export linear memory".to_owned()))?;
-    let heap = ctx.heap_global.ok_or_else(|| {
-        RuntimeError::Wasmtime("module does not export '__terrane_heap_ptr'".to_owned())
-    })?;
-    Ok((mem, heap))
+fn write_buf_checked(
+    ctx: &BridgeCtx<'_>,
+    store: &mut Store<VirtualHost>,
+    data: &[u8],
+    elem_len: usize,
+) -> Result<i64, RuntimeError> {
+    let mem = require_only_mem(ctx)?;
+    let heap = ctx
+        .heap_global
+        .ok_or_else(|| rt_err("module does not export '__terrane_heap_ptr'"))?;
+    let len = u32::try_from(elem_len).map_err(|_| rt_err("buffer arg exceeds u32 length"))?;
+    write_input_buf(store, mem, heap, data, len)
 }
 
 fn marshal_slot_i64(
@@ -188,24 +194,16 @@ fn marshal_slot_i64(
         (Type::I32, TypedVal::I32(v)) => Ok(i64::from(*v)),
         (Type::I32, TypedVal::I64(v)) => i32::try_from(*v)
             .map(i64::from)
-            .map_err(|_| RuntimeError::Wasmtime(format!("i32 argument {v} out of range"))),
+            .map_err(|_| rt_err(format!("i32 argument {v} out of range"))),
         (Type::Bool, TypedVal::Bool(b)) => Ok(i64::from(*b)),
         (Type::Bool, TypedVal::I64(v)) if *v == 0 || *v == 1 => Ok(*v),
         (Type::Unit, TypedVal::Unit) => Ok(0),
-        (Type::Bytes, TypedVal::Bytes(b)) => {
-            let (mem, heap) = require_mem(ctx)?;
-            let len = u32::try_from(b.len())
-                .map_err(|_| RuntimeError::Wasmtime("bytes arg exceeds u32 length".to_owned()))?;
-            write_input_buf(store, mem, heap, b, len)
-        }
+        (Type::Bytes, TypedVal::Bytes(b)) => write_buf_checked(ctx, store, b, b.len()),
         (Type::Buf, TypedVal::Buf(v)) => {
-            let (mem, heap) = require_mem(ctx)?;
-            let len = u32::try_from(v.len())
-                .map_err(|_| RuntimeError::Wasmtime("buf arg exceeds u32 length".to_owned()))?;
-            write_input_buf(store, mem, heap, &encode_i64_slice(v), len)
+            write_buf_checked(ctx, store, &encode_i64_slice(v), v.len())
         }
         (Type::Named(tname), _) => marshal_named_val(tname, val, ctx, store),
-        _ => Err(RuntimeError::Wasmtime(format!(
+        _ => Err(rt_err(format!(
             "argument type mismatch: expected '{ty}', got {val}"
         ))),
     }
@@ -221,11 +219,10 @@ fn marshal_named_val(
         return marshal_enum_val(en, val, ctx, store);
     }
     if let Some(st) = ctx.structs.get(tname) {
-        return marshal_struct_val(st, val, ctx, store);
+        let slots = marshal_struct_slots(st, val, ctx, store)?;
+        return write_buf_checked(ctx, store, &encode_i64_slice(&slots), slots.len());
     }
-    Err(RuntimeError::Wasmtime(format!(
-        "unknown named type '{tname}'"
-    )))
+    Err(rt_err(format!("unknown named type '{tname}'")))
 }
 
 fn marshal_enum_val(
@@ -237,26 +234,23 @@ fn marshal_enum_val(
     if let TypedVal::I64(raw_tag) = val
         && !en.has_payload()
     {
-        let idx = usize::try_from(*raw_tag).ok();
-        if idx.is_some_and(|i| i < en.variants.len()) {
-            return Ok(*raw_tag);
-        }
-        return Err(RuntimeError::Wasmtime(format!(
-            "tag {raw_tag} out of range for enum '{}'",
-            en.name
-        )));
+        return usize::try_from(*raw_tag)
+            .ok()
+            .filter(|&i| i < en.variants.len())
+            .map(|_| *raw_tag)
+            .ok_or_else(|| rt_err(format!("tag {raw_tag} out of range for enum '{}'", en.name)));
     }
     let TypedVal::Enum { variant, fields } = val else {
-        return Err(RuntimeError::Wasmtime(format!(
+        return Err(rt_err(format!(
             "expected enum '{}' variant, got {val}",
             en.name
         )));
     };
-    let (tag, vdef) = en.variant_index(variant).ok_or_else(|| {
-        RuntimeError::Wasmtime(format!("unknown variant '{variant}' on enum '{}'", en.name))
-    })?;
+    let (tag, vdef) = en
+        .variant_index(variant)
+        .ok_or_else(|| rt_err(format!("unknown variant '{variant}' on enum '{}'", en.name)))?;
     if fields.len() != vdef.fields.len() {
-        return Err(RuntimeError::Wasmtime(format!(
+        return Err(rt_err(format!(
             "variant '{}::{}' expects {} field(s), got {}",
             en.name,
             variant,
@@ -273,9 +267,7 @@ fn marshal_enum_val(
     for (i, (fval, fty)) in fields.iter().zip(vdef.fields.iter()).enumerate() {
         slots[1 + i] = marshal_slot_i64(fval, fty, ctx, store)?;
     }
-    let (mem, heap) = require_mem(ctx)?;
-    let len = u32::try_from(slots.len()).unwrap_or(1);
-    write_input_buf(store, mem, heap, &encode_i64_slice(&slots), len)
+    write_buf_checked(ctx, store, &encode_i64_slice(&slots), slots.len())
 }
 
 fn unmarshal_val_struct(
@@ -285,18 +277,24 @@ fn unmarshal_val_struct(
     store: &Store<VirtualHost>,
 ) -> Result<TypedVal, RuntimeError> {
     if results.len() != st.fields.len() {
-        return Err(RuntimeError::Wasmtime(format!(
+        return Err(rt_err(format!(
             "multi-value struct '{}' expected {} result(s), got {}",
             st.name,
             st.fields.len(),
             results.len()
         )));
     }
-    let mut fields = Vec::with_capacity(st.fields.len());
-    for (fdef, rval) in st.fields.iter().zip(results.iter()) {
-        let decoded = unmarshal_slot_i64(val_to_i64(rval), &fdef.ty, ctx, store, 1)?;
-        fields.push((fdef.name.clone(), decoded));
-    }
+    let fields = st
+        .fields
+        .iter()
+        .zip(results)
+        .map(|(f, rv)| {
+            Ok((
+                f.name.clone(),
+                unmarshal_slot_i64(val_to_i64(rv), &f.ty, ctx, store, 1)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(TypedVal::Struct {
         name: Some(st.name.clone()),
         fields,
@@ -310,51 +308,35 @@ fn marshal_struct_slots(
     store: &mut Store<VirtualHost>,
 ) -> Result<Vec<i64>, RuntimeError> {
     let TypedVal::Struct { name, fields } = val else {
-        return Err(RuntimeError::Wasmtime(format!(
-            "expected struct '{}', got {val}",
-            st.name
-        )));
+        return Err(rt_err(format!("expected struct '{}', got {val}", st.name)));
     };
-    if let Some(n) = name
-        && n != &st.name
-    {
-        return Err(RuntimeError::Wasmtime(format!(
+    if let Some(n) = name.as_deref().filter(|&n| n != st.name) {
+        return Err(rt_err(format!(
             "struct type mismatch: expected '{}', got '{n}'",
             st.name
         )));
     }
     let by_name: BTreeMap<&str, &TypedVal> = fields.iter().map(|(k, v)| (k.as_str(), v)).collect();
     if by_name.len() != st.fields.len() || fields.len() != st.fields.len() {
-        return Err(RuntimeError::Wasmtime(format!(
+        return Err(rt_err(format!(
             "struct '{}' expects {} distinct field(s), got {}",
             st.name,
             st.fields.len(),
             fields.len()
         )));
     }
-    let mut slots = Vec::with_capacity(st.fields.len());
-    for fdef in &st.fields {
-        let fval = by_name.get(fdef.name.as_str()).ok_or_else(|| {
-            RuntimeError::Wasmtime(format!(
-                "missing field '{}' for struct '{}'",
-                fdef.name, st.name
-            ))
-        })?;
-        slots.push(marshal_slot_i64(fval, &fdef.ty, ctx, store)?);
-    }
-    Ok(slots)
-}
-
-fn marshal_struct_val(
-    st: &StructDef,
-    val: &TypedVal,
-    ctx: &BridgeCtx<'_>,
-    store: &mut Store<VirtualHost>,
-) -> Result<i64, RuntimeError> {
-    let slots = marshal_struct_slots(st, val, ctx, store)?;
-    let (mem, heap) = require_mem(ctx)?;
-    let len = u32::try_from(slots.len()).unwrap_or(0);
-    write_input_buf(store, mem, heap, &encode_i64_slice(&slots), len)
+    st.fields
+        .iter()
+        .map(|f| {
+            let v = by_name.get(f.name.as_str()).ok_or_else(|| {
+                rt_err(format!(
+                    "missing field '{}' for struct '{}'",
+                    f.name, st.name
+                ))
+            })?;
+            marshal_slot_i64(v, &f.ty, ctx, store)
+        })
+        .collect()
 }
 
 fn unmarshal_slot_i64(
@@ -365,9 +347,7 @@ fn unmarshal_slot_i64(
     depth: usize,
 ) -> Result<TypedVal, RuntimeError> {
     if depth > MAX_DECODE_DEPTH {
-        return Err(RuntimeError::Wasmtime(
-            "typed return value exceeded maximum nesting depth".to_owned(),
-        ));
+        return Err(rt_err("typed return value exceeded maximum nesting depth"));
     }
     match ty {
         Type::Unit => Ok(TypedVal::Unit),
@@ -385,8 +365,8 @@ fn unmarshal_slot_i64(
             raw,
         )?)),
         Type::Named(tname) => unmarshal_named_val(tname, raw, ctx, store, depth),
-        Type::F64 => Err(RuntimeError::Wasmtime(
-            "f64 return decoding is not yet supported in typed bridge".to_owned(),
+        Type::F64 => Err(rt_err(
+            "f64 return decoding is not yet supported in typed bridge",
         )),
     }
 }
@@ -399,25 +379,26 @@ fn unmarshal_named_val(
     depth: usize,
 ) -> Result<TypedVal, RuntimeError> {
     if let Some(en) = ctx.enums.get(tname) {
-        let (tag_raw, payload_words) = if en.has_payload() {
-            let words = read_words_at_handle(ctx, store, raw, en.slot_count())?;
-            (words[0], words)
+        let (tag_raw, words) = if en.has_payload() {
+            let w = read_words_at_handle(ctx, store, raw, en.slot_count())?;
+            (w[0], w)
         } else {
             (raw, Vec::new())
         };
         let tag = usize::try_from(tag_raw).map_err(|_| {
-            RuntimeError::Wasmtime(format!(
+            rt_err(format!(
                 "negative discriminant {tag_raw} for enum '{tname}'"
             ))
         })?;
-        let vdef = en.variants.get(tag).ok_or_else(|| {
-            RuntimeError::Wasmtime(format!("invalid discriminant {tag} for enum '{tname}'"))
-        })?;
+        let vdef = en
+            .variants
+            .get(tag)
+            .ok_or_else(|| rt_err(format!("invalid discriminant {tag} for enum '{tname}'")))?;
         let fields = vdef
             .fields
             .iter()
             .enumerate()
-            .map(|(i, fty)| unmarshal_slot_i64(payload_words[1 + i], fty, ctx, store, depth + 1))
+            .map(|(i, fty)| unmarshal_slot_i64(words[1 + i], fty, ctx, store, depth + 1))
             .collect::<Result<Vec<_>, _>>()?;
         return Ok(TypedVal::Enum {
             variant: vdef.name.clone(),
@@ -426,24 +407,28 @@ fn unmarshal_named_val(
     }
     if let Some(st) = ctx.structs.get(tname) {
         let words = read_words_at_handle(ctx, store, raw, st.fields.len())?;
-        let mut fields = Vec::with_capacity(st.fields.len());
-        for (i, fdef) in st.fields.iter().enumerate() {
-            let v = unmarshal_slot_i64(words[i], &fdef.ty, ctx, store, depth + 1)?;
-            fields.push((fdef.name.clone(), v));
-        }
+        let fields = st
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                Ok((
+                    f.name.clone(),
+                    unmarshal_slot_i64(words[i], &f.ty, ctx, store, depth + 1)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         return Ok(TypedVal::Struct {
             name: Some(st.name.clone()),
             fields,
         });
     }
-    Err(RuntimeError::Wasmtime(format!(
-        "unknown named type '{tname}'"
-    )))
+    Err(rt_err(format!("unknown named type '{tname}'")))
 }
 
 fn require_only_mem(ctx: &BridgeCtx<'_>) -> Result<Memory, RuntimeError> {
     ctx.memory
-        .ok_or_else(|| RuntimeError::Wasmtime("module does not export linear memory".to_owned()))
+        .ok_or_else(|| rt_err("module does not export linear memory"))
 }
 
 fn read_words_at_handle(

@@ -365,14 +365,16 @@ type SpecSections = (
 
 fn decode_spec_sections(r: &mut TlvReader<'_>) -> Result<SpecSections, RuntimeError> {
     use crate::spec::policy::mask_to_effects;
-    let deps = r.read_list(usize::MAX, |r| {
-        let (plate, hash, raw_mask) = (r.read_str()?, r.read_opt_str()?, r.read_u32()?);
-        let allow = (raw_mask != u32::MAX as usize)
-            .then(|| mask_to_effects(u16::try_from(raw_mask).unwrap_or(0)));
-        Ok(DepSpec { plate, hash, allow })
+    let deps = r.read_vec(|r| {
+        let (plate, hash, m) = (r.read_str()?, r.read_opt_str()?, r.read_u32()?);
+        Ok(DepSpec {
+            plate,
+            hash,
+            allow: (m != u32::MAX as usize).then(|| mask_to_effects(u16::try_from(m).unwrap_or(0))),
+        })
     })?;
     let constants = r
-        .read_list(usize::MAX, |r| {
+        .read_vec(|r| {
             Ok((
                 r.read_str()?,
                 crate::wasm::typed_val::decode_typed_val_reader(r, true)?,
@@ -380,15 +382,15 @@ fn decode_spec_sections(r: &mut TlvReader<'_>) -> Result<SpecSections, RuntimeEr
         })?
         .into_iter()
         .collect();
-    let invariants = r.read_list(usize::MAX, |r| {
+    let invariants = r.read_vec(|r| {
         Ok(TypeInvariant {
             type_name: r.read_str()?,
             expr: r.read_str()?,
         })
     })?;
-    let exports = r.read_list(usize::MAX, |r| {
+    let exports = r.read_vec(|r| {
         let (name, doc) = (r.read_str()?, r.read_opt_str()?);
-        let params = r.read_list(usize::MAX, |r| {
+        let params = r.read_vec(|r| {
             Ok(ParamSpec {
                 name: r.read_str()?,
                 ty: Type::from_name(r.read_str()?),
@@ -405,7 +407,7 @@ fn decode_spec_sections(r: &mut TlvReader<'_>) -> Result<SpecSections, RuntimeEr
         })
     })?;
     let bindings = r.read_str_map()?;
-    let routes = r.read_list(usize::MAX, |r| {
+    let routes = r.read_vec(|r| {
         Ok(RouteSpec {
             method: r.read_str()?,
             path: r.read_str()?,
