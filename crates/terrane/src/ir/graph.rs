@@ -1,7 +1,7 @@
 //! BLAKE3 content-addressed semantic graph store, `cli.wasm::parse_*_meta` TLV decoders,
 //! and canonical module printer for Terrane IR.
 
-use crate::ir::types::{
+use crate::ir::{
     ConstDef, EnumDef, FieldDef, Function, Module, Param, ParamMode, Span, StructDef, Type,
     VariantDef,
 };

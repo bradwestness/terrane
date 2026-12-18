@@ -6,8 +6,8 @@
 
 use crate::ir::{Module, format_module};
 use crate::smt::{ObligationStatus, ProofReport, ProofTelemetry, Z3Config};
-use crate::spec::ast::Spec;
-use crate::spec::http_wire::validate_routes;
+use crate::spec::Spec;
+use crate::spec::http_server::validate_routes;
 use crate::spec::linker::resolve_and_link_with_z3;
 use crate::spec::plate::dir_trn_files;
 use crate::spec::policy::{budget_complexity_limits, check_module_capabilities_wasm};
@@ -191,11 +191,10 @@ pub fn verify_module_against_spec(
     let compiled = match run_compile_verify_self_hosted(&driver_req) {
         Ok(out) => out,
         Err(e) => {
-            push_fail(
-                &mut failures,
+            failures.push(VerifyFailure::new(
                 "check",
                 format!("self-hosted cli.wasm verification driver failed: {e}"),
-            );
+            ));
             failures.extend(cap_failures);
             return failed_report(spec, module, failures);
         }
@@ -226,7 +225,7 @@ pub fn verify_module_against_spec(
             "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max}",
             wasm.len()
         );
-        push_fail(&mut failures, "budget", msg);
+        failures.push(VerifyFailure::new("budget", msg));
     }
 
     // 6. Deterministic scenarios, seeded properties & extremal boundary budget stress.
@@ -281,11 +280,10 @@ fn collect_public_exports(spec: &Spec, failures: &mut Vec<VerifyFailure>) -> BTr
     let mut exports = BTreeSet::new();
     for exp in &spec.exports {
         if !exports.insert(exp.name.clone()) {
-            push_fail(
-                failures,
+            failures.push(VerifyFailure::new(
                 "exports",
                 format!("duplicate export '{}'", exp.name),
-            );
+            ));
         }
     }
     exports
@@ -334,7 +332,7 @@ fn apply_driver_outcome(
         CompileVerifyOutcome::OverlayFailed(msgs) => {
             failures.extend(cap_failures);
             for message in msgs {
-                push_fail(failures, "exports", message.clone());
+                failures.push(VerifyFailure::new("exports", message.clone()));
             }
             false
         }
@@ -348,10 +346,6 @@ fn apply_driver_outcome(
             true
         }
     }
-}
-
-fn push_fail(failures: &mut Vec<VerifyFailure>, stage: &str, message: String) {
-    failures.push(VerifyFailure::new(stage, message));
 }
 
 fn push_check_failures(
@@ -370,7 +364,7 @@ fn push_check_failures(
             }
             None => d.format_with_prefix(None, true),
         };
-        push_fail(failures, stage, msg);
+        failures.push(VerifyFailure::new(stage, msg));
     }
 }
 
@@ -380,11 +374,10 @@ fn collect_proof_failures(
     failures: &mut Vec<VerifyFailure>,
 ) -> (usize, usize, Option<ProofTelemetry>) {
     let Some(res) = smt_report else {
-        push_fail(
-            failures,
+        failures.push(VerifyFailure::new(
             "proof",
-            "self-hosted verification driver returned no SMT report".to_owned(),
-        );
+            "self-hosted verification driver returned no SMT report",
+        ));
         return (0, 0, None);
     };
     match res {
@@ -414,7 +407,7 @@ fn collect_proof_failures(
             (report.proved, report.total, report.telemetry)
         }
         Err(msg) => {
-            push_fail(failures, "proof", msg);
+            failures.push(VerifyFailure::new("proof", msg));
             (0, 0, None)
         }
     }
@@ -468,11 +461,10 @@ fn check_local_complexity(
             .map_or_default(|o| o.diagnostics.into_iter().map(|d| (None, d)).collect()),
     };
     for (label, d) in diags {
-        push_fail(
-            failures,
+        failures.push(VerifyFailure::new(
             "check",
             d.format_with_prefix(label.as_deref(), true),
-        );
+        ));
     }
 }
 
@@ -482,6 +474,6 @@ fn check_capabilities(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFai
             msgs.into_iter()
                 .map(|m| VerifyFailure::new("capabilities", m)),
         ),
-        Err(e) => push_fail(failures, "capabilities", e),
+        Err(e) => failures.push(VerifyFailure::new("capabilities", e)),
     }
 }

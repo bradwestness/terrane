@@ -8,10 +8,9 @@
 //! [`crate::spec::linker`]).
 
 use crate::ir::Module;
-use crate::spec::ast::md_err;
-use crate::spec::ast::{Budget, CapabilityPolicy, Spec, SpecParseError};
 use crate::spec::linker::PlateMemberMetadata;
 use crate::spec::parse_spec;
+use crate::spec::{Budget, CapabilityPolicy, Spec, SpecParseError, md_err};
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{RunConfig, WasmArg, call_cli_bytes, call_cli_framed, parse_module};
 use serde::{Deserialize, Serialize};

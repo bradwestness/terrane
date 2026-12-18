@@ -12,71 +12,47 @@ use crate::wasm::self_host_check::{
     SelfHostCheckOutput, check_complexity_with_wasm, check_module_with_wasm,
 };
 use crate::wasm::self_host_driver::{
-    CompileVerifyOutcome, CompileVerifyRequest, run_compile_verify_self_hosted,
+    CompileVerifyOutcome, CompileVerifyRequest, SmtMode, run_compile_verify_self_hosted,
 };
-use crate::wasm::self_host_orch::SelfHostPipeline;
-use crate::wasm::self_host_orch::{SelfHostVcOutput, SmtMode, generate_vcs_with_wasm_mode};
-use crate::wasm::self_host_parse::{ParseSummary, parse_sexpr_summary_with_wasm};
+use crate::wasm::self_host_orch::{
+    ParseSummary, SelfHostPipeline, SelfHostVcOutput, generate_vcs_with_wasm_mode,
+    parse_sexpr_summary_with_wasm,
+};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use thiserror::Error;
 
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/sexpr_lexer.trn`.
-pub const BOOTSTRAP_LEXER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/sexpr_lexer.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/sexpr_parser.trn`.
-pub const BOOTSTRAP_PARSER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/sexpr_parser.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/ir_checker.trn`.
-pub const BOOTSTRAP_CHECKER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/ir_checker.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/smt_vcgen.trn`.
-pub const BOOTSTRAP_VCGEN_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/smt_vcgen.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/wasm_emit.trn`.
-pub const BOOTSTRAP_EMITTER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/wasm_emit.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/spec_parser.trn`.
-pub const BOOTSTRAP_SPEC_PARSER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/spec_parser.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/plate_linker.trn`.
-pub const BOOTSTRAP_PLATE_LINKER_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/plate_linker.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/orchestrator.trn`.
-pub const BOOTSTRAP_ORCHESTRATOR_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/orchestrator.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/doc_emit.trn`.
-pub const BOOTSTRAP_DOC_EMIT_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/doc_emit.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/spec_values.trn`.
-pub const BOOTSTRAP_SPEC_VALUES_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/spec_values.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/spec_verify.trn`.
-pub const BOOTSTRAP_SPEC_VERIFY_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/spec_verify.wasm");
-/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/ir_opt.trn`.
-pub const BOOTSTRAP_IR_OPT_WASM: &[u8] =
-    include_bytes!("../../../../plates/compiler/.trn/bootstrap/ir_opt.wasm");
+macro_rules! bootstrap_seeds {
+    ($(($const_name:ident, $name:literal)),+ $(,)?) => {
+        $(
+            #[doc = concat!("Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/", $name, ".trn`.")]
+            pub const $const_name: &[u8] =
+                include_bytes!(concat!("../../../../plates/compiler/.trn/bootstrap/", $name, ".wasm"));
+        )+
+        /// All 12 embedded fixed-point bootstrap passes in canonical pipeline order.
+        pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 12] = [$(($name, $const_name)),+];
+    };
+}
+
+bootstrap_seeds![
+    (BOOTSTRAP_LEXER_WASM, "sexpr_lexer"),
+    (BOOTSTRAP_PARSER_WASM, "sexpr_parser"),
+    (BOOTSTRAP_CHECKER_WASM, "ir_checker"),
+    (BOOTSTRAP_VCGEN_WASM, "smt_vcgen"),
+    (BOOTSTRAP_EMITTER_WASM, "wasm_emit"),
+    (BOOTSTRAP_SPEC_PARSER_WASM, "spec_parser"),
+    (BOOTSTRAP_PLATE_LINKER_WASM, "plate_linker"),
+    (BOOTSTRAP_ORCHESTRATOR_WASM, "orchestrator"),
+    (BOOTSTRAP_DOC_EMIT_WASM, "doc_emit"),
+    (BOOTSTRAP_SPEC_VALUES_WASM, "spec_values"),
+    (BOOTSTRAP_SPEC_VERIFY_WASM, "spec_verify"),
+    (BOOTSTRAP_IR_OPT_WASM, "ir_opt"),
+];
+
 /// Fixed-point bootstrap `.wasm` for `plates/cli/`.
 pub const BOOTSTRAP_CLI_WASM: &[u8] =
     include_bytes!("../../../../plates/cli/.trn/bootstrap/cli.wasm");
-
-/// All 12 embedded fixed-point bootstrap passes in canonical pipeline order.
-pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 12] = [
-    ("sexpr_lexer", BOOTSTRAP_LEXER_WASM),
-    ("sexpr_parser", BOOTSTRAP_PARSER_WASM),
-    ("ir_checker", BOOTSTRAP_CHECKER_WASM),
-    ("smt_vcgen", BOOTSTRAP_VCGEN_WASM),
-    ("wasm_emit", BOOTSTRAP_EMITTER_WASM),
-    ("spec_parser", BOOTSTRAP_SPEC_PARSER_WASM),
-    ("plate_linker", BOOTSTRAP_PLATE_LINKER_WASM),
-    ("orchestrator", BOOTSTRAP_ORCHESTRATOR_WASM),
-    ("doc_emit", BOOTSTRAP_DOC_EMIT_WASM),
-    ("spec_values", BOOTSTRAP_SPEC_VALUES_WASM),
-    ("spec_verify", BOOTSTRAP_SPEC_VERIFY_WASM),
-    ("ir_opt", BOOTSTRAP_IR_OPT_WASM),
-];
 
 pub(crate) const PASS_LEXER: usize = 0;
 pub(crate) const PASS_PARSER: usize = 1;

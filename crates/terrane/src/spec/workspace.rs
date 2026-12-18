@@ -2,10 +2,10 @@
 //! trees and `.trn` modules, backed by Terrane's self-hosted `cli.wasm::plan_workspace`
 //! (`cli/workspace/planner`).
 
-use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::parse_spec;
 use crate::spec::policy::collect_ancestor_bindings;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
+use crate::spec::{Budget, CapabilityPolicy};
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{RunConfig, WasmArg, call_cli_framed, parse_module};
 use serde::{Deserialize, Serialize};

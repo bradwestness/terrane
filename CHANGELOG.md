@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Stage-0 Rust Burn-Down Below 15k (`15,166 -> 14,738 LOC`, `-428 LOC`, `44 -> 38` files, Wave N3):**
+  - Consolidated 6 single-purpose Stage-0 Rust modules (`ir/types.rs -> ir/mod.rs`, `spec/ast.rs -> spec/mod.rs`, `spec/http_wire.rs -> spec/http_server.rs`, `smt/pool.rs -> smt/mod.rs`, `wasm/host_config.rs -> wasm/mod.rs`, `wasm/self_host_parse.rs -> wasm/self_host_orch.rs`), keeping every remaining file <= 500 lines (`38` files total, down from `105`).
+  - Removed dead `smt.solve` `telemetry` TLV serialization in `wasm/wasm_exec_rt.rs`, stripped unused `Deserialize` & `default_*` serde boilerplate from `RunConfig`, macro-generated `BOOTSTRAP_*_WASM` / `BOOTSTRAP_PASSES` in `wasm/bootstrap.rs`, unified `check_import_cap` across `runtime.rs`/`component_rt.rs`, and replaced `main.rs`'s 21-field `CliFields` + `InitMode`/`LintProfile` enums with a 4-field map-backed dispatcher — bringing Stage-0 Rust down `-38.1%` cumulatively (`23,809 -> 14,738` LOC, `105 -> 38` files).
 - **Direct-Kernel `(host fs.exec <path>)`, Bare-Metal `terrane-native run`, & Native Executable `## Tests` Runner (Wave N2):**
   - Added direct-kernel POSIX `fork`+`execve`+`wait4` syscall `(host fs.exec <path>) -> int` across `plates/compiler/.trn/ir_checker.trn` (bit-exact `ir_checker.wasm` + `cli.wasm` refreshed) and `plates/native/.trn/emit/{19b_arm64_cli,29b_x86_64_cli}.trn` (macOS ARM64 Mach-O & Linux x86-64 ELF64, `3,392/3,392` Z3 proofs).
   - Scaled `plates/native` rodata capacity from `128 KiB` to `256 KiB` (`MAX_RO = 262144`, `MAX_BODY = 3407872`; `native/macho` `191/191`, `native/elf64` `55/55`) and dogfood-fixed `intern_str_lit`'s stale `65535` rodata offset guard in `plates/native/.trn/emit/00_common.trn`.

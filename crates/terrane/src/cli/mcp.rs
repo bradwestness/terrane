@@ -169,9 +169,7 @@ impl OracleState {
 
     fn tool_verify_spec(&self, args: &Value) -> Result<Value, String> {
         let spec = parse_spec(req_str(args, "spec")?).map_err(|e| e.to_string())?;
-        let mut cfg = VerifyConfig::with_z3(optional_str(args, "z3", "z3")?.to_owned());
-        cfg.property_seed = optional_u64(args, "seed", cfg.property_seed)?;
-        cfg.smt_mode = optional_smt_mode(args)?;
+        let cfg = mcp_verify_cfg(args)?;
         serde_json::to_value(verify_module_against_spec(
             &spec,
             &self.graph.to_module(),
@@ -280,9 +278,7 @@ fn tool_verify_file(args: &Value) -> Result<Value, String> {
         &parse_spec(&spec_src).map_err(|e| e.to_string())?,
     );
     let module = parse_module(&mod_src).map_err(|e| e.to_string())?;
-    let mut cfg = VerifyConfig::with_z3(optional_str(args, "z3", "z3")?.to_owned());
-    cfg.property_seed = optional_u64(args, "seed", cfg.property_seed)?;
-    cfg.smt_mode = optional_smt_mode(args)?;
+    let mut cfg = mcp_verify_cfg(args)?;
     cfg.local_source_path = Some(mod_path);
     if let Some(parent) = spec_path.parent()
         && !parent.as_os_str().is_empty()
@@ -324,6 +320,13 @@ pub fn serve_stdio() -> Result<()> {
     Ok(())
 }
 
+fn mcp_verify_cfg(args: &Value) -> Result<VerifyConfig, String> {
+    let mut cfg = VerifyConfig::with_z3(optional_str(args, "z3", "z3")?.to_owned());
+    cfg.property_seed = optional_u64(args, "seed", cfg.property_seed)?;
+    cfg.smt_mode = optional_smt_mode(args)?;
+    Ok(cfg)
+}
+
 fn is_module_source(source: &str) -> bool {
     terrane::wasm::call_cli_scalar(
         "is_module_source",
@@ -343,21 +346,17 @@ fn non_null<'a>(args: &'a Value, key: &str) -> Option<&'a Value> {
     args.get(key).filter(|v| !v.is_null())
 }
 
-fn optional_smt_mode(args: &Value) -> Result<Option<SmtMode>, String> {
-    non_null(args, "smt_mode")
-        .map(|v| {
-            v.as_str()
-                .ok_or_else(|| "argument 'smt_mode' must be a string".to_owned())?
-                .parse()
-        })
-        .transpose()
-}
-
 fn optional_str<'a>(args: &'a Value, key: &str, default: &'a str) -> Result<&'a str, String> {
     non_null(args, key).map_or(Ok(default), |v| {
         v.as_str()
             .ok_or_else(|| format!("argument '{key}' must be a string"))
     })
+}
+
+fn optional_smt_mode(args: &Value) -> Result<Option<SmtMode>, String> {
+    non_null(args, "smt_mode")
+        .map(|_| optional_str(args, "smt_mode", "")?.parse())
+        .transpose()
 }
 
 fn optional_u64(args: &Value, key: &str, default: u64) -> Result<u64, String> {
@@ -384,20 +383,14 @@ fn optional_i64_array(args: &Value, key: &str) -> Result<Vec<i64>, String> {
 
 fn parse_fn_targets(args: &Value) -> Result<BTreeSet<String>, String> {
     let mut targets = BTreeSet::new();
-    if let Some(s) = non_null(args, "function") {
-        targets.insert(
-            s.as_str()
-                .ok_or_else(|| "argument 'function' must be a string".to_owned())?
-                .to_owned(),
-        );
+    if non_null(args, "function").is_some() {
+        targets.insert(optional_str(args, "function", "")?.to_owned());
     }
     if let Some(list) = non_null(args, "functions") {
-        for (i, item) in list
+        let arr = list
             .as_array()
-            .ok_or_else(|| "argument 'functions' must be an array of strings".to_owned())?
-            .iter()
-            .enumerate()
-        {
+            .ok_or_else(|| "argument 'functions' must be an array of strings".to_owned())?;
+        for (i, item) in arr.iter().enumerate() {
             targets.insert(
                 item.as_str()
                     .ok_or_else(|| format!("argument 'functions[{i}]' must be a string"))?

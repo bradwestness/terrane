@@ -4,7 +4,7 @@
 use crate::ir::Span;
 use crate::wasm::bridge::{OutputKind, WasmArg, call_cli_bytes, run_wasm_args};
 use crate::wasm::runtime::RuntimeError;
-use crate::wasm::self_host_parse::lex_and_parse_raw;
+use crate::wasm::self_host_orch::lex_and_parse_raw;
 use crate::wasm::tlv::{TlvReader, split_status_frame};
 use serde::{Deserialize, Serialize};
 
@@ -230,7 +230,7 @@ fn run_checker_pass(
     source: &str,
     extra: &[WasmArg<'_>],
 ) -> Result<SelfHostCheckOutput, RuntimeError> {
-    let run_cfg = crate::wasm::host_config::RunConfig::with_fuel(1_000_000_000);
+    let run_cfg = crate::wasm::RunConfig::with_fuel(1_000_000_000);
     let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
     let mut args = Vec::with_capacity(2 + extra.len());
     args.push(WasmArg::Bytes(source.as_bytes()));
@@ -383,7 +383,7 @@ fn run_spec_parser_words(
     src: &str,
     extra: &[i64],
 ) -> Result<Result<Vec<i64>, SelfHostSpecError>, RuntimeError> {
-    let cfg = crate::wasm::host_config::RunConfig::with_fuel(5_000_000);
+    let cfg = crate::wasm::RunConfig::with_fuel(5_000_000);
     let run = crate::wasm::bridge::run_wasm_with_bytes(
         wasm,
         fn_name,

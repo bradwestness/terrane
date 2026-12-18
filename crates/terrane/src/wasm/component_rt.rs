@@ -2,14 +2,13 @@
 //! (`TypedVal <-> wasmtime::component::Val`) with capability-attenuated WIT host imports.
 
 use crate::wasm::fs_rt::sanitize_vfs_path;
-use crate::wasm::host_config::{RunConfig, RuntimeError};
 use crate::wasm::net_rt::sanitize_net_addr;
 use crate::wasm::runtime::{
-    EngineMode, VirtualHost, engine_mode, import_capability, prepare_store, read_fuel_consumed,
-    shared_runtime,
+    EngineMode, VirtualHost, engine_mode, prepare_store, read_fuel_consumed, shared_runtime,
 };
 use crate::wasm::typed_val::to_wit_kebab;
 use crate::wasm::typed_val::{TypedRunResult, TypedVal};
+use crate::wasm::{RunConfig, RuntimeError};
 use std::collections::BTreeMap;
 use wasmtime::component::{
     Component, ComponentNamedList, Lift, Linker, LinkerInstance, Lower, Type as CompType,
@@ -116,21 +115,7 @@ fn verify_component_imports(
     allowed_mask: u16,
 ) -> Result<(), RuntimeError> {
     for (name, _) in component.component_type().imports(engine) {
-        match import_capability("wit", name) {
-            Some((bit, cap)) if (allowed_mask & bit) == 0 => {
-                return Err(RuntimeError::CapabilityDenied {
-                    capability: cap.to_owned(),
-                    import: name.to_owned(),
-                });
-            }
-            None => {
-                return Err(RuntimeError::CapabilityDenied {
-                    capability: "unknown".to_owned(),
-                    import: name.to_owned(),
-                });
-            }
-            Some(_) => {}
-        }
+        crate::wasm::runtime::check_import_cap("wit", name, allowed_mask, name.to_owned())?;
     }
     Ok(())
 }

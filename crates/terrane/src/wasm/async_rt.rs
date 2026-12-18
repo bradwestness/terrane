@@ -1,8 +1,8 @@
 //! Deterministic virtual async runtime for structured concurrency (`async.sleep_ms`,
 //! `async.yield`, `join`, and `race`) inside Wasmtime.
 
+use crate::wasm::RunConfig;
 use crate::wasm::fs_rt::{alloc_guest_bytes, read_guest_bytes};
-use crate::wasm::host_config::RunConfig;
 use crate::wasm::runtime::{RuntimeError, VirtualHost, wrap_env};
 use std::collections::VecDeque;
 use wasmtime::{Caller, Linker};

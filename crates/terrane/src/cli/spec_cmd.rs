@@ -13,7 +13,7 @@ use terrane::ir::{GraphStore, Module};
 use terrane::spec::{
     PLATE_FILENAME, VerifyConfig, VerifyFailure, VerifyReport, apply_ancestor_plate_ceilings,
     generate_api_docs_with_logo, parse_spec, read_module_source, resolve_plate_target,
-    resolve_spec_module_path, run_test_suite, verify_directory, verify_module_against_spec,
+    run_test_suite, verify_directory, verify_module_against_spec,
 };
 use terrane::wasm::tlv::{TlvReader, TlvWriter};
 use terrane::wasm::{
@@ -33,10 +33,6 @@ pub(crate) fn default_plates_root() -> PathBuf {
     } else {
         plates
     }
-}
-
-pub(crate) fn resolve_trn_companion(spec: &Path) -> PathBuf {
-    resolve_spec_module_path(spec)
 }
 
 pub(crate) fn cmd_graph(file: &Path, json: bool) -> Result<()> {
@@ -277,13 +273,7 @@ fn find_spec_mount_root(spec_path: &Path) -> (PathBuf, String) {
     (mount, rel)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LintProfile {
-    Core,
-    Wasm,
-}
-
-pub(crate) fn cmd_lint(paths: &[PathBuf], profile: LintProfile, json: bool) -> Result<()> {
+pub(crate) fn cmd_lint(paths: &[PathBuf], core_only: bool, json: bool) -> Result<()> {
     let roots = if paths.is_empty() {
         vec![PathBuf::from("plates")]
     } else {
@@ -291,7 +281,7 @@ pub(crate) fn cmd_lint(paths: &[PathBuf], profile: LintProfile, json: bool) -> R
     };
     let (mut fs_files, mut fs_host_mounts) = (BTreeMap::new(), BTreeMap::new());
     let mut req = TlvWriter::with_capacity(256);
-    req.push_u8(u8::from(matches!(profile, LintProfile::Core)));
+    req.push_u8(u8::from(core_only));
     req.push_u8(u8::from(json));
     req.push_u32(roots.len());
     for (idx, root) in roots.iter().enumerate() {
@@ -361,18 +351,18 @@ pub(crate) fn cmd_test(
     json: bool,
 ) -> Result<()> {
     let root = target.map_or_else(default_plates_root, Path::to_path_buf);
-    let mut plate_search_roots = Vec::new();
-    if let Some(pd) = plates_dir {
-        plate_search_roots.push(pd.to_path_buf());
+    let plate_search_roots = if let Some(pd) = plates_dir {
+        vec![pd.to_path_buf()]
     } else {
-        let def = default_plates_root();
-        if def.is_dir() {
-            plate_search_roots.push(def);
+        let mut r = vec![default_plates_root()]
+            .into_iter()
+            .filter(|d| d.is_dir())
+            .collect::<Vec<_>>();
+        if !r.iter().any(|p| p == Path::new(".")) {
+            r.push(PathBuf::from("."));
         }
-        if !plate_search_roots.iter().any(|p| p == Path::new(".")) {
-            plate_search_roots.push(PathBuf::from("."));
-        }
-    }
+        r
+    };
     let mut cfg = VerifyConfig::with_z3(z3);
     cfg.property_seed = seed;
     cfg.plate_search_roots = plate_search_roots;

@@ -5,13 +5,13 @@
 //! from `_plate.trn.v.md` `## Permissions` and `## Limits`.
 
 use crate::ir::{Module, Type, format_module};
-use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::linker::resolve_and_link;
 use crate::spec::linker::{ResolvedPlatePlan, inspect_plate};
 use crate::spec::plate::{
     MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, TRN_DIR_NAME,
 };
 use crate::spec::policy::{check_module_capabilities_wasm, mask_to_effects, pack_cap_flags};
+use crate::spec::{Budget, CapabilityPolicy};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{
     CompileVerifyOutcome, CompileVerifyRequest, RunConfig, TypedVal, WasmArg,
@@ -96,7 +96,7 @@ fn load_entrypoint_member(
     plan: &ResolvedPlatePlan,
     plates_root: &Path,
     entrypoint: &PlateEntrypoint,
-) -> Result<(crate::spec::ast::Spec, Module), String> {
+) -> Result<(crate::spec::Spec, Module), String> {
     let member_meta = plan
         .members
         .iter()
@@ -277,7 +277,7 @@ pub fn run_executable_plate_with_config(
 
 pub(crate) fn compile_plate_member(
     plate_name: &str,
-    member_spec: &crate::spec::ast::Spec,
+    member_spec: &crate::spec::Spec,
     member_module: &Module,
     search_roots: &[PathBuf],
 ) -> Result<(Module, Vec<u8>), String> {
@@ -286,7 +286,7 @@ pub(crate) fn compile_plate_member(
 
 fn compile_plate_member_mode(
     plate_name: &str,
-    member_spec: &crate::spec::ast::Spec,
+    member_spec: &crate::spec::Spec,
     member_module: &Module,
     search_roots: &[PathBuf],
     emit_wasm: bool,

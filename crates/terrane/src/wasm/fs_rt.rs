@@ -5,8 +5,8 @@
 //! and per-file byte caps.
 
 pub(crate) use crate::wasm::bridge::{alloc_guest_bytes, read_guest_bytes};
-use crate::wasm::host_config::{RunConfig, RuntimeError};
 use crate::wasm::runtime::{VirtualHost, wrap_env};
+use crate::wasm::{RunConfig, RuntimeError};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
