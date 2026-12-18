@@ -6,16 +6,18 @@ use crate::ir::{
     Function, Module, ParseError, SExprError, decode_function_meta_tlv, decode_module_meta_tlv,
     format_module,
 };
-use crate::wasm::bridge::{OutputKind, WasmArg, call_cli_bytes, run_wasm_args};
-use crate::wasm::runtime::{RunConfig, RuntimeError};
+use crate::wasm::bridge::{WasmArg, call_cli_bytes};
+use crate::wasm::runtime::RuntimeError;
 use crate::wasm::seed_override::{
-    PASS_CHECKER, PASS_EMITTER, PASS_IR_OPT, PASS_LEXER, PASS_ORCHESTRATOR, PASS_PARSER,
-    PASS_PLATE_LINKER, PASS_SPEC_PARSER, PASS_VCGEN, active_seed,
+    PASS_CHECKER, PASS_EMITTER, PASS_LEXER, PASS_ORCHESTRATOR, PASS_PARSER, PASS_PLATE_LINKER,
+    PASS_SPEC_PARSER, PASS_VCGEN, active_seed,
 };
 use crate::wasm::self_host_check::{
     SelfHostCheckOutput, check_complexity_with_wasm, check_module_with_wasm,
 };
-use crate::wasm::self_host_emit::emit_module_optimized_with_wasm;
+use crate::wasm::self_host_driver::{
+    CompileVerifyOutcome, CompileVerifyRequest, run_compile_verify_self_hosted,
+};
 use crate::wasm::self_host_orch::SelfHostPipeline;
 use crate::wasm::self_host_parse::{ParseSummary, parse_sexpr_summary_with_wasm};
 use crate::wasm::self_host_smt::{
@@ -94,26 +96,6 @@ pub fn parse_function(source: &str) -> Result<Function, ParseModuleError> {
     )?)?)
 }
 
-fn run_seed_bytes(
-    pass: usize,
-    fn_name: &str,
-    args: &[WasmArg<'_>],
-    fuel_limit: u64,
-) -> Result<Vec<u8>, RuntimeError> {
-    run_wasm_args(
-        &active_seed(pass),
-        fn_name,
-        args,
-        OutputKind::Bytes,
-        &RunConfig {
-            fuel_limit,
-            ..RunConfig::default()
-        },
-    )?
-    .output_bytes
-    .ok_or_else(|| RuntimeError::Wasmtime(format!("{fn_name} returned no bytes")))
-}
-
 fn call_cli_spec_export(fn_name: &str, spec_md: &str) -> Result<String, RuntimeError> {
     let raw =
         crate::wasm::call_cli_bytes(fn_name, &[WasmArg::Bytes(spec_md.as_bytes())], 50_000_000)?;
@@ -132,26 +114,6 @@ pub fn export_openapi_self_hosted(spec_md: &str) -> Result<String, RuntimeError>
 /// Parses `.trn.v.md` source and emits its `.wit` world via `cli.wasm::export_wit_md`.
 pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
     call_cli_spec_export("export_wit_md", spec_md)
-}
-
-/// Lowers a `.trn.v.md` inline contract/property expression into a canonical Terrane prefix
-/// S-expression via embedded `orchestrator.wasm::lower_inline_expr`.
-pub fn lower_inline_expr_self_hosted(input: &str) -> Result<Result<String, String>, RuntimeError> {
-    let bytes = run_seed_bytes(
-        PASS_ORCHESTRATOR,
-        "lower_inline_expr",
-        &[WasmArg::Bytes(input.as_bytes())],
-        5_000_000,
-    )?;
-    if bytes.first() == Some(&0) {
-        return Ok(Err(String::from_utf8_lossy(&bytes[1..]).into_owned()));
-    }
-    let sexpr = String::from_utf8(bytes).map_err(|e| {
-        RuntimeError::Wasmtime(format!(
-            "orchestrator::lower_inline_expr returned invalid UTF-8: {e}"
-        ))
-    })?;
-    Ok(Ok(sexpr))
 }
 
 /// Checks structural complexity & proof-cost ceilings on unlinked Terrane `source` using
@@ -255,60 +217,26 @@ pub fn emit_wasm_with_exports(
     public_exports: Option<&BTreeSet<String>>,
 ) -> Result<Vec<u8>, EmitError> {
     let source = format_module(module);
-    let emitted = emit_module_optimized_with_wasm(
-        &active_seed(PASS_LEXER),
-        &active_seed(PASS_PARSER),
-        &active_seed(PASS_IR_OPT),
-        &active_seed(PASS_EMITTER),
-        &source,
-    )?;
-    match public_exports {
-        None => Ok(emitted.wasm_bytes),
-        Some(allowed) => filter_wasm_func_exports(&emitted.wasm_bytes, allowed),
+    let mut req = CompileVerifyRequest::new(&module.name, &source);
+    req.do_emit = true;
+    req.filter_exports = public_exports;
+    let out = run_compile_verify_self_hosted(&req)?;
+    if out.outcome == CompileVerifyOutcome::CheckFailed {
+        let msgs: Vec<String> = out
+            .check
+            .diagnostics
+            .iter()
+            .map(|d| {
+                format!(
+                    "[{}] ({}:{}): {}",
+                    d.code.code_str(),
+                    d.span.line,
+                    d.span.col,
+                    d.message
+                )
+            })
+            .collect();
+        return Err(EmitError::ValidationFailed(msgs.join("; ")));
     }
-}
-
-/// Filters function exports (kind `0x00`) in a WebAssembly 1.0 module's Export Section
-/// (section ID `7`) via Terrane's self-hosted `compiler/bootstrap/plate_linker.wasm::filter_wasm_exports`,
-/// preserving all non-function exports (`memory`, `__arena_ptr`, etc.).
-fn filter_wasm_func_exports(
-    wasm: &[u8],
-    allowed_funcs: &BTreeSet<String>,
-) -> Result<Vec<u8>, EmitError> {
-    let mut allow_buf = Vec::new();
-    for name in allowed_funcs {
-        let mut nlen = u32::try_from(name.len()).map_err(|_| {
-            EmitError::ValidationFailed("export name exceeds u32 length".to_owned())
-        })?;
-        loop {
-            let mut b = (nlen & 0x7F) as u8;
-            nlen >>= 7;
-            if nlen != 0 {
-                b |= 0x80;
-            }
-            allow_buf.push(b);
-            if nlen == 0 {
-                break;
-            }
-        }
-        allow_buf.extend_from_slice(name.as_bytes());
-    }
-    let run = run_wasm_args(
-        &active_seed(PASS_PLATE_LINKER),
-        "filter_wasm_exports",
-        &[WasmArg::Bytes(wasm), WasmArg::Bytes(&allow_buf)],
-        OutputKind::Bytes,
-        &RunConfig {
-            fuel_limit: 50_000_000,
-            ..RunConfig::default()
-        },
-    )?;
-    let out = run
-        .output_bytes
-        .filter(|b| !b.is_empty())
-        .ok_or_else(|| EmitError::ValidationFailed("malformed WebAssembly binary".to_owned()))?;
-    wasmparser::Validator::new()
-        .validate_all(&out)
-        .map_err(|e| EmitError::ValidationFailed(e.to_string()))?;
-    Ok(out)
+    Ok(out.wasm_bytes)
 }

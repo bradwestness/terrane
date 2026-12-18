@@ -3,7 +3,7 @@
 Forward-looking priorities for **Terrane** on the path to **zero-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Stage-0 Rust Burn-Down (19.90k -> ~4k LOC, Pure `.trn` Self-Hosting):** Stop expanding `crates/terrane/` (enforced by the ratcheting `scripts/rust-loc-budget.txt` gate) and migrate all remaining non-kernel Rust into verified `.trn` Plates:
+1. **Stage-0 Rust Burn-Down (19.37k -> ~4k LOC, Pure `.trn` Self-Hosting):** Stop expanding `crates/terrane/` (enforced by the ratcheting `scripts/rust-loc-budget.txt` gate) and migrate all remaining non-kernel Rust into verified `.trn` Plates:
    - **Remaining Spec Verification & Test Runner Orchestration -> `plates/cli/`** (retires remaining glue in `spec/{verify,markdown,test_runner,plate}.rs` and `wasm/self_host_*.rs`; direct-TLV batch scenario execution, `@file(...)` confined-FS fixture loading, `## Tests` auto-execution, policy-chain/ancestor composition, `_plate.trn.v.md` manifest parsing, test discovery, lint, OpenAPI, WIT, HTTP route dispatch, and checker diagnostic formatting already live in `plates/cli/`).
    - **End-to-End CLI & MCP Pipeline inside `plates/cli/`** (retires ~8k–9k lines across `cli/`, `ir/`, and `wasm/self_host_*.rs`, leaving only the minimal Wasmtime + capability syscall kernel).
    - **Remaining OCI Registry Transport -> `plates/cli/oci/`** (manifest/config/Bearer codecs already live in `plates/cli/oci/manifest`; remaining `spec/oci.rs` & `oci_http.rs` blob upload/pull orchestration moves once `cli` gains capability-confined HTTP client transport).

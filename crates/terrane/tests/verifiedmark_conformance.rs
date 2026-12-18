@@ -725,10 +725,29 @@ fn verifiedmark_v02_strict_aliases_and_new_constructs() {
     );
 }
 
+fn lower_inline_expr_self_hosted(
+    input: &str,
+) -> Result<Result<String, String>, terrane::wasm::RuntimeError> {
+    let bytes = terrane::wasm::run_wasm_args(
+        terrane::wasm::BOOTSTRAP_ORCHESTRATOR_WASM,
+        "lower_inline_expr",
+        &[terrane::wasm::WasmArg::Bytes(input.as_bytes())],
+        terrane::wasm::OutputKind::Bytes,
+        &terrane::wasm::RunConfig {
+            fuel_limit: 5_000_000,
+            ..terrane::wasm::RunConfig::default()
+        },
+    )?
+    .output_bytes
+    .unwrap_or_default();
+    if bytes.first() == Some(&0) {
+        return Ok(Err(String::from_utf8_lossy(&bytes[1..]).into_owned()));
+    }
+    Ok(Ok(String::from_utf8(bytes).expect("valid utf8")))
+}
+
 #[test]
 fn verifiedmark_v02_expr_ops_escapes_and_fail_closed_verification() {
-    use terrane::wasm::lower_inline_expr_self_hosted;
-
     // 4. Inline expression operators, precedence, hex literals, and `if c then a else b`.
     for bad_expr in ["a && b", "a || b", "a => b", "!a", "is(x, Ok)"] {
         assert!(

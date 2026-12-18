@@ -9,9 +9,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 use terrane::wasm::{
     BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_IR_OPT_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM,
-    OutputKind, RunConfig, TypedVal, WasmArg, check_source_self_hosted,
-    emit_module_optimized_with_wasm, emit_module_with_wasm, parse_module, run_wasm, run_wasm_args,
-    run_wasm_typed, run_wasm_with_bytes,
+    OutputKind, RunConfig, TypedVal, WasmArg, check_source_self_hosted, parse_module, run_wasm,
+    run_wasm_args, run_wasm_typed, run_wasm_with_bytes,
 };
 
 fn repo_root() -> &'static Path {
@@ -22,25 +21,61 @@ fn repo_root() -> &'static Path {
         .expect("repo root")
 }
 
+fn run_pass_bytes(pass_wasm: &[u8], fn_name: &str, src: &str) -> Vec<u8> {
+    let cfg = RunConfig {
+        fuel_limit: 2_000_000_000,
+        ..RunConfig::default()
+    };
+    let toks = run_wasm_args(
+        BOOTSTRAP_LEXER_WASM,
+        "tokenize",
+        &[WasmArg::Bytes(src.as_bytes())],
+        OutputKind::I64Buf,
+        &cfg,
+    )
+    .expect("tokenize")
+    .output_i64s
+    .expect("tokens");
+    let ast = run_wasm_args(
+        BOOTSTRAP_PARSER_WASM,
+        "parse_tokens",
+        &[WasmArg::I64Buf(&toks)],
+        OutputKind::I64Buf,
+        &cfg,
+    )
+    .expect("parse_tokens")
+    .output_i64s
+    .expect("ast");
+    run_wasm_args(
+        pass_wasm,
+        fn_name,
+        &[WasmArg::Bytes(src.as_bytes()), WasmArg::I64Buf(&ast)],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .expect(fn_name)
+    .output_bytes
+    .expect("output bytes")
+}
+
+fn emit_unopt(src: &str) -> Vec<u8> {
+    let wasm = run_pass_bytes(BOOTSTRAP_EMITTER_WASM, "emit_module", src);
+    wasmparser::Validator::new()
+        .validate_all(&wasm)
+        .expect("valid unopt wasm");
+    wasm
+}
+
+fn emit_opt(src: &str) -> Vec<u8> {
+    let opt_bytes = run_pass_bytes(BOOTSTRAP_IR_OPT_WASM, "optimize_ir", src);
+    let opt_src = String::from_utf8(opt_bytes).expect("utf8 optimized IR");
+    emit_unopt(&opt_src)
+}
+
 fn compile_pair(rel_path: &str) -> (Vec<u8>, Vec<u8>) {
     let src = std::fs::read_to_string(repo_root().join(rel_path))
         .unwrap_or_else(|e| panic!("failed to read {rel_path}: {e}"));
-    let unopt = emit_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_EMITTER_WASM,
-        &src,
-    )
-    .unwrap_or_else(|e| panic!("unopt emit failed for {rel_path}: {e}"));
-    let opt = emit_module_optimized_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_IR_OPT_WASM,
-        BOOTSTRAP_EMITTER_WASM,
-        &src,
-    )
-    .unwrap_or_else(|e| panic!("opt emit failed for {rel_path}: {e}"));
-    (unopt.wasm_bytes, opt.wasm_bytes)
+    (emit_unopt(&src), emit_opt(&src))
 }
 
 #[test]
@@ -412,23 +447,10 @@ fn pure_multi_value_structs_run_with_zero_linear_memory_and_req_guards() {
         chk.effects
     );
 
-    let unopt = emit_module_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_EMITTER_WASM,
-        PURE_GEOM_SRC,
-    )
-    .expect("unopt emit pure_geom");
-    let opt = emit_module_optimized_with_wasm(
-        BOOTSTRAP_LEXER_WASM,
-        BOOTSTRAP_PARSER_WASM,
-        BOOTSTRAP_IR_OPT_WASM,
-        BOOTSTRAP_EMITTER_WASM,
-        PURE_GEOM_SRC,
-    )
-    .expect("opt emit pure_geom");
+    let unopt = emit_unopt(PURE_GEOM_SRC);
+    let opt = emit_opt(PURE_GEOM_SRC);
 
     let ir = parse_module(PURE_GEOM_SRC).expect("parse pure_geom IR");
-    assert_pure_geom_behavior(&unopt.wasm_bytes, &ir);
-    assert_pure_geom_behavior(&opt.wasm_bytes, &ir);
+    assert_pure_geom_behavior(&unopt, &ir);
+    assert_pure_geom_behavior(&opt, &ir);
 }
