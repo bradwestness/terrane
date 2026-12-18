@@ -7,15 +7,16 @@ external linker, zero `codesign`).
 
 Supports module `const` declarations (decimal, `0x...` hex with `_`, and `bytes` string constants),
 `struct` (`new`, `get`, `set_field`), `enum` (`make`, `match` with unit/payload bindings & `_`),
-`switch` (`case`/`default`), multi-function calls & recursion (up to 6 args), `let`/`let_mut`/`set`,
+`switch` (`case`/`default`), multi-function calls & recursion (up to 16 args), `let`/`let_mut`/`set`,
 `add`/`sub`/`mul`/`div`/`rem`/`neg`/`bnot`/`band`/`bor`/`bxor`/`shl`/`shr`/`shr_s`/`shr_u`,
 `eq`/`ne`/`lt`/`le`/`gt`/`ge`, `and`/`or`/`not`, `select`, `if`/`elif`/`else`,
 `while`/`break`/`continue`, `do`, `ret`, `assert`, kernel `SYS_mmap` 16 MiB bump-arena allocation
 (`alloc`, `alloc_bytes`, `len`, `load`, `store`, `load_u8`, `store_u8`, `copy_bytes`, zero-copy
 `subslice_bytes`/`subslice_buf`, `arena_scope`), first-class string literal `bytes` expressions,
-dynamic `(host io.write_bytes <expr>)`, `(host io.write_i64 <expr>)`, and direct-kernel POSIX file
-syscalls (`(host fs.write_bytes <path> <data>)`, `(host fs.read_bytes <path>)`,
-`(host fs.exists <path>)`, `(host fs.delete <path>)`).
+dynamic `(host io.write_bytes <expr>)`, `(host io.write_i64 <expr>)`, `(host io.write_err <expr>)`,
+`(host io.args)`, `(host io.read_stdin)`, and direct-kernel POSIX file syscalls
+(`(host fs.write_bytes <path> <data>)`, `(host fs.read_bytes <path>)`, `(host fs.exists <path>)`,
+`(host fs.delete <path>)`, `(host fs.mkdir <path>)`).
 
 ## Permissions
 - Only: `alloc`
@@ -32,7 +33,7 @@ syscalls (`(host fs.write_bytes <path> <data>)`, `(host fs.read_bytes <path>)`,
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 32 and len(code) == 327680 and len(ro) == 65536 and len(tables) == 16384`
+- `EmitState`: `len(st) == 32 and len(code) == 327680 and len(ro) == 65536 and len(tables) == 24576`
 
 ## Behavior
 
@@ -42,7 +43,7 @@ Compiles a Terrane `.trn` module with a zero-arg `main` entrypoint into a standa
 Apple Silicon ARM64 Mach-O executable. Returns `[0][macho_bytes]` on success or `[1][utf8_error]`
 on parse/compile failure.
 
-- Given `len(source) <= 262144`
+- Given `len(source) <= 524288`
 - Returns `len(result) >= 1`
 
 | source | returns |
@@ -55,7 +56,7 @@ Compiles a Terrane `.trn` module with a zero-arg `main` entrypoint into a standa
 Linux x86-64 ELF64 executable. Returns `[0][elf64_bytes]` on success or `[1][utf8_error]`
 on parse/compile failure.
 
-- Given `len(source) <= 262144`
+- Given `len(source) <= 524288`
 - Returns `len(result) >= 1`
 
 | source | returns |

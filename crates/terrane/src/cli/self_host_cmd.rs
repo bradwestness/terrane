@@ -234,17 +234,20 @@ pub(crate) fn run_and_print_wasm(
     Ok(())
 }
 
+type CheckedWasm = (
+    String,
+    Option<terrane::ir::Module>,
+    terrane::wasm::CompileVerifyOutput,
+);
+
 fn compile_checked_wasm(
     file: &Path,
     spec: Option<&Path>,
     action: &str,
-) -> Result<(
-    String,
-    Option<terrane::ir::Module>,
-    terrane::wasm::CompileVerifyOutput,
-)> {
+    emit_wasm: bool,
+) -> Result<CheckedWasm> {
     let (source, module, filter_exports) = load_source_and_exports(file, spec)?;
-    let compiled = run_simple_compile(file, &source, true, filter_exports.as_ref())?;
+    let compiled = run_simple_compile(file, &source, emit_wasm, filter_exports.as_ref())?;
     if compiled.outcome == CompileVerifyOutcome::CheckFailed {
         print_check_diagnostics(file, &compiled.check);
         bail!(
@@ -275,14 +278,16 @@ pub(crate) fn emit_native_binary(source: &str) -> Result<(Vec<u8>, &'static str)
     Ok((payload.to_vec(), kind))
 }
 
-pub(crate) fn write_executable_file(out: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_artifact_file(out: &Path, bytes: &[u8], exec: bool) -> Result<()> {
     fs::write(out, bytes).with_context(|| format!("failed to write '{}'", out.display()))?;
     #[cfg(unix)]
-    {
+    if exec {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(out, fs::Permissions::from_mode(0o755))
             .with_context(|| format!("failed to chmod '{}'", out.display()))?;
     }
+    #[cfg(not(unix))]
+    let _ = exec;
     Ok(())
 }
 
@@ -296,7 +301,7 @@ pub(crate) fn cmd_emit_self_hosted(
     release: bool,
     native: bool,
 ) -> Result<()> {
-    let (source, module, compiled) = compile_checked_wasm(file, spec, "emit Wasm")?;
+    let (source, module, compiled) = compile_checked_wasm(file, spec, "emit Wasm", !native)?;
     let (bytes, kind) = if native {
         emit_native_binary(&source)?
     } else {
@@ -309,12 +314,7 @@ pub(crate) fn cmd_emit_self_hosted(
             release,
         )?
     };
-    if native {
-        write_executable_file(out, &bytes)?;
-    } else {
-        fs::write(out, &bytes)
-            .with_context(|| format!("failed to write output '{}'", out.display()))?;
-    }
+    write_artifact_file(out, &bytes, native)?;
     println!(
         "self-hosted emit ok ({kind}): {} ({} bytes; emitter={}B, fuel={}, arena={}B)",
         out.display(),
@@ -337,7 +337,7 @@ pub(crate) fn cmd_run_self_hosted(
     release: bool,
     json: bool,
 ) -> Result<()> {
-    let (_, _, compiled) = compile_checked_wasm(file, spec, "run")?;
+    let (_, _, compiled) = compile_checked_wasm(file, spec, "run", true)?;
     run_and_print_wasm(
         &compiled.wasm_bytes,
         function,

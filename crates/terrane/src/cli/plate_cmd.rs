@@ -1,9 +1,7 @@
 //! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trn.v.md`).
 
 use crate::cli::cli_workspace::{format_plate_summary_wasm, format_verify_dir_report_wasm};
-use crate::cli::self_host_cmd::{
-    emit_native_binary, finalize_wasm_artifact, write_executable_file,
-};
+use crate::cli::self_host_cmd::{emit_native_binary, finalize_wasm_artifact, write_artifact_file};
 use crate::cli::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -182,12 +180,7 @@ pub(crate) fn cmd_build_plate(
             release,
         )?
     };
-    if native {
-        write_executable_file(&out_path, &bytes)?;
-    } else {
-        fs::write(&out_path, &bytes)
-            .with_context(|| format!("failed to write '{}'", out_path.display()))?;
-    }
+    write_artifact_file(&out_path, &bytes, native)?;
 
     let summary = PlateBuildSummary {
         plate: built.plate.clone(),

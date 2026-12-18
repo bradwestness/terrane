@@ -248,6 +248,7 @@
           (do (call a64_patch_bl ctx bl_off (load st 10)))
           (ret unit)))
       (if (call a64_emit_fs_host ctx src ast op_n arg_n depth) (then (ret unit)))
+      (if (call a64_emit_cli_host ctx src ast op_n arg_n depth) (then (ret unit)))
       (do (call fail_emit ctx 4))))
 
   (fn a64_emit_call
@@ -267,23 +268,37 @@
       (let_mut argc 0)
       (let_mut g 0)
       (while
-        (inv (and (ge g 0) (le g nc) (ge argc 0)))
+        (inv (and (ge g 0) (le g nc) (ge argc 0) (le argc 16)))
         (decreases (sub nc g))
-        (and (ge cur 0) (lt g nc) (lt argc 8))
+        (and (ge cur 0) (lt g nc) (lt argc 16))
         (do (call a64_emit_expr ctx src ast cur (add depth 1)))
         (do (call a64_push_x0 ctx))
         (set argc (add argc 1))
         (set cur (call ast_next ast cur))
         (set g (add g 1)))
-      (let_mut i (sub argc 1))
-      (while
-        (inv (and (ge i -1) (lt i argc)))
-        (decreases (add i 1))
-        (ge i 0)
-        (do (call a64_pop_reg ctx i))
-        (set i (sub i 1)))
-      (do (call add_call_reloc ctx (load st 0) fidx))
-      (do (call a64_insn ctx 2483027968))))
+      (if (le argc 8)
+        (then
+          (let_mut i (sub argc 1))
+          (while
+            (inv (and (ge i -1) (lt i argc)))
+            (decreases (add i 1))
+            (ge i 0)
+            (do (call a64_pop_reg ctx i))
+            (set i (sub i 1)))
+          (do (call add_call_reloc ctx (load st 0) fidx))
+          (do (call a64_insn ctx 2483027968)))
+        (else
+          (let_mut k 0)
+          (while
+            (inv (and (ge k 0) (le k 8)))
+            (decreases (sub 8 k))
+            (lt k 8)
+            (let off_w (mul (sub (sub argc 1) k) 2))
+            (do (call a64_insn ctx (bor (bor 4181722080 (shl off_w 10)) k)))
+            (set k (add k 1)))
+          (do (call add_call_reloc ctx (load st 0) fidx))
+          (do (call a64_insn ctx 2483027968))
+          (do (call a64_insn ctx (bor 2432697343 (shl (mul argc 16) 10))))))))
 
   (fn a64_emit_short_circuit
     (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val hd i64) (val is_and bool) (val depth i64))
@@ -635,6 +650,7 @@
       (do (call a64_emit_rt_alloc_zero ctx))
       (do (call a64_emit_rt_copy_bytes ctx))
       (do (call a64_emit_rt_fs ctx))
+      (do (call a64_emit_rt_cli ctx))
       ; Compile each module function
       (let fcnt (load st 2))
       (if (or (lt fcnt 0) (gt fcnt MAX_FNS)) (then (do (call fail_emit ctx 6)) (ret unit)))
@@ -662,7 +678,19 @@
               (decreases (sub plim pi))
               (lt pi plim)
               (do (call a64_store_local_reg ctx pi pi))
-              (set pi (add pi 1)))))
+              (set pi (add pi 1)))
+            (if (gt pcnt 8)
+              (then
+                (let pmax (select (gt pcnt 16) 16 pcnt))
+                (let_mut si 8)
+                (while
+                  (inv (and (ge si 8) (le si pmax)))
+                  (decreases (sub pmax si))
+                  (lt si pmax)
+                  (let off_w (add 2 (mul (sub (sub pmax 1) si) 2)))
+                  (do (call a64_insn ctx (bor 4181722016 (shl off_w 10))))
+                  (do (call a64_store_local_reg ctx 0 si))
+                  (set si (add si 1)))))))
         (if (and (ge body_n 0) (eq (call ast_kind ast body_n) 1))
           (then (do (call a64_emit_stmt_list ctx src ast (call ast_next ast (call ast_a ast body_n)) 0))))
         (do (call a64_insn ctx 3531603968))
