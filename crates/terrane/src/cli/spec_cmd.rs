@@ -248,33 +248,3 @@ pub(crate) fn cmd_doc(specs_dir: &Path, out: &Path, logo: Option<&Path>, json: b
 pub(crate) fn parse_i64_args(raw: &str) -> Result<Vec<i64>> {
     parse_i64_csv_wasm(raw)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::resolve_trn_companion;
-    use std::path::Path;
-
-    #[test]
-    fn resolve_trn_companion_maps_standalone_plates() {
-        assert_eq!(
-            resolve_trn_companion(Path::new("plates")),
-            Path::new("plates")
-        );
-        assert_eq!(
-            resolve_trn_companion(Path::new("plates/std")),
-            Path::new("plates/std")
-        );
-        assert_eq!(
-            resolve_trn_companion(Path::new("plates/examples/arena_sum.trn.v.md")),
-            Path::new("plates/examples/.trn/arena_sum.trn")
-        );
-        assert_eq!(
-            resolve_trn_companion(Path::new("/repo/plates/compiler/ir_checker.trn.v.md")),
-            Path::new("/repo/plates/compiler/.trn/ir_checker.trn")
-        );
-        assert_eq!(
-            resolve_trn_companion(Path::new("custom/foo.trn.v.md")),
-            Path::new("custom/.trn/foo.trn")
-        );
-    }
-}

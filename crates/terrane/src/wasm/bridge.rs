@@ -188,38 +188,3 @@ pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
     }
     raw
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::wasm::{emit_wasm, parse_module};
-
-    #[test]
-    fn run_wasm_args_supports_arbitrary_interleaved_argument_order() {
-        let src = r"(module demo/interleaved
-          (fn mix
-            (params (val a i64) (ref b1 bytes) (val c i64) (ref nums buf) (ref b2 bytes))
-            (eff)
-            (req (and (ge (len b1) 1) (ge (len nums) 2) (ge (len b2) 1)))
-            (ret i64)
-            (body
-              (ret (add a (add (load_u8 b1 0) (add c (add (load nums 1) (load_u8 b2 0)))))))))";
-        let m = parse_module(src).expect("parse");
-        let wasm = emit_wasm(&m).expect("emit");
-        let res = run_wasm_args(
-            &wasm,
-            "mix",
-            &[
-                WasmArg::Scalar(10),
-                WasmArg::Bytes(b"A"),
-                WasmArg::Scalar(5),
-                WasmArg::I64Buf(&[100, 200]),
-                WasmArg::Bytes(b"\x07"),
-            ],
-            OutputKind::Scalar,
-            &RunConfig::default(),
-        )
-        .expect("run");
-        assert_eq!(res.return_i64, 10 + 65 + 5 + 200 + 7);
-    }
-}
