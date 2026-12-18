@@ -24,6 +24,7 @@ Allocates an empty growable `StrBuf` with initial byte capacity `cap`.
 - Given `0 <= cap <= 65536`
 - Returns `result.count == 0 and len(result.data) == cap`
 
+
 ### `str_buf_push_u8(b: StrBuf, byte: int) -> int`
 
 Appends the low 8 bits of `byte` to `b` (auto-growing backing storage if needed, no-op at the 64 MiB cap) and returns the new length.
@@ -105,6 +106,12 @@ Appends `src` wrapped in double quotes with full RFC 8259 JSON escaping (`\"`, `
 ### `str_buf_finish(b: StrBuf) -> bytes`
 
 Returns a tightly sized copy of the written bytes `b.data[0..b.count]`.
+
+- Returns `len(result) == b.count`
+
+### `str_buf_as_bytes(b: StrBuf) -> bytes`
+
+Returns a zero-copy `bytes` view over the written prefix `b.data[0..b.count]`.
 
 - Returns `len(result) == b.count`
 

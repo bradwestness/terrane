@@ -87,3 +87,14 @@ fn graph_tracks_transitive_invalidation() {
     assert!(mid_node.callers.contains("top"));
     assert!(mid_node.callees.contains("leaf"));
 }
+
+#[test]
+fn invalid_use_declaration_reports_source_line_and_col() {
+    let bad = "(module demo\n  (use std/core/cursor cur)\n  (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))";
+    let err = parse_module(bad).expect_err("missing `as` in (use ...) must fail");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("at 2:3:") && msg.contains("invalid (use <module> as <alias>)"),
+        "expected exact 2:3 span, got: {msg}"
+    );
+}

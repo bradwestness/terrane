@@ -88,4 +88,18 @@
         (then (ret false)))
       (if (not (call std/alloc/btree_map::btree_remove bt 30)) (then (ret false)))
       (if (ne (call std/alloc/btree_map::btree_len bt) 2) (then (ret false)))
-      (ret true))))
+      (ret true)))
+
+  (fn test_str_buf_as_bytes
+    (params)
+    (eff alloc)
+    (ret bool)
+    (body
+      (let_mut b (call std/alloc/str_buf::str_buf_new 64))
+      (let _1 (call std/alloc/str_buf::str_buf_push_bytes b "hello "))
+      (let _2 (call std/alloc/str_buf::str_buf_push_u64 b 12345))
+      (let view (call std/alloc/str_buf::str_buf_as_bytes b))
+      (let copy (call std/alloc/str_buf::str_buf_finish b))
+      (ret (and (eq (len view) 11)
+                (call std/core/cursor::bytes_eq view "hello 12345")
+                (call std/core/cursor::bytes_eq view copy))))))

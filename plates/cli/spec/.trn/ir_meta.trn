@@ -702,11 +702,12 @@
       (let _cc (call std/alloc/str_buf::str_buf_push_u32_le out_sb (band im MASK_LC)))
       (ret "")))
 
-  (fn has_use_item
+  ; Returns the AST meta word (`line:col`) of the first `(use ...)` item, or `0` if none.
+  (fn first_use_item_meta
     (params (ref src bytes) (ref ast buf) (val nc i64) (val first_item i64))
     (eff)
     (req (and (ge nc 0) (le nc 524288) (ge (len ast) (add 4 (mul nc 4)))))
-    (ret bool)
+    (ret i64)
     (body
       (let n (len src))
       (let_mut it first_item)
@@ -729,10 +730,10 @@
                     (let ifo (shr_u ifs 32))
                     (let ifl (band ifs MASK_U32))
                     (if (and (ge ifo 0) (ge ifl 0) (le ifo n) (le ifl (sub n ifo)) (call slice_eq_lit src ifo ifl "use"))
-                      (then (ret true)))))))))
+                      (then (ret im)))))))))
         (set it (load ast (add ib 3)))
         (set ig (add ig 1)))
-      (ret false)))
+      (ret 0)))
 
   (fn parse_module_meta_decoded
     (params (ref src bytes) (ref ast buf))
@@ -866,11 +867,12 @@
                   (if (and (ge nm_id 0) (lt nm_id nc))
                     (then
                       (let first_it (load ast (add 7 (mul nm_id 4))))
-                      (if (call has_use_item src ast nc first_it)
+                      (let use_meta (call first_use_item_meta src ast nc first_it))
+                      (if (ne use_meta 0)
                         (then
                           (let exp (call compiler/plate_linker::expand_module_uses src ast))
                           (if (or (eq (len exp) 0) (gt (len exp) 4194303))
-                            (then (ret (call err_syntax 0 "invalid (use <module> as <alias>) declaration"))))
+                            (then (ret (call err_syntax use_meta "invalid (use <module> as <alias>) declaration"))))
                           (let etoks (call compiler/sexpr_lexer::tokenize exp))
                           (let east (call compiler/sexpr_parser::parse_tokens etoks))
                           (ret (call parse_module_meta_decoded exp east))))))))))))
