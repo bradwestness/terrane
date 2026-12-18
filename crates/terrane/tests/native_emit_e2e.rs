@@ -1113,7 +1113,50 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
             String::from_utf8_lossy(&hi_run.stdout),
             "hello-from-zero-rust-terrane\n"
         );
+
+        assert_native_mcp_stdio(&native_cli, &root);
     }
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn assert_native_mcp_stdio(native_cli: &std::path::Path, root: &std::path::Path) {
+    use std::io::Write;
+    let mcp_req = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_prove_fn\",\"arguments\":{\"path\":\"plates/std/core/.trn/fmt.trn\"}}}\n"
+    );
+    let mut mcp = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .arg("mcp")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn terrane-native mcp");
+    mcp.stdin
+        .take()
+        .expect("mcp stdin")
+        .write_all(mcp_req.as_bytes())
+        .expect("write mcp");
+    let mcp_out = mcp.wait_with_output().expect("wait terrane-native mcp");
+    assert_eq!(mcp_out.status.code(), Some(0));
+    let mcp_lines: Vec<&str> = std::str::from_utf8(&mcp_out.stdout)
+        .expect("utf8 mcp stdout")
+        .lines()
+        .collect();
+    assert_eq!(
+        mcp_lines.len(),
+        3,
+        "expected 3 JSON-RPC responses: {mcp_lines:?}"
+    );
+    assert!(mcp_lines[0].contains("\"terrane-oracle\""));
+    assert!(mcp_lines[1].contains("\"terrane_prove_fn\""));
+    assert!(mcp_lines[2].contains("\\\"proved\\\":43,\\\"total\\\":43"));
 }

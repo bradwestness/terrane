@@ -23,7 +23,7 @@ linker or `codesign` required).
 Packs ARM64 machine `code` (placed at file offset `0x1000`, `vmaddr = 0x100001000`) and
 16-byte-aligned `rodata` immediately following `code` into a standalone 16 KB page-aligned,
 ad-hoc SHA-256 signed Mach-O 64-bit executable for `aarch64-apple-darwin`.
-Returns empty bytes if `code` is empty or `code + rodata` exceeds `1032192` bytes.
+Returns empty bytes if `code` is empty or `code + rodata` exceeds `2097152` bytes.
 
 - Given `len(code) <= 2097152 and len(rodata) <= 65536`
 - Returns `len(result) >= 0`
