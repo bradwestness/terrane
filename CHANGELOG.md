@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the released Terrane CLI path in CI.
 
 ### Added
+- **Bare-Metal `terrane-native verify --json` (`verifiedmark-report/0.2`) & CI Gate (Wave R3):**
+  - Wired `cli/workspace/vm_report::format_verifiedmark_report_json` into `plates/terrane_native/.trn/main/20_verify.trn` (`verify <spec|dir> --json` and `plate verify <name> --json`), emitting canonical `verifiedmark-report/0.2` JSON directly on bare metal with zero Rust and zero Wasmtime (`Stage 1 == Stage 2` bit-exact at `2,575,995 B`).
+  - Added bare-metal `verify --json` schema validation in both `crates/terrane/tests/native_emit_e2e.rs` and `.github/workflows/ci.yml`, and ratcheted `scripts/rust-loc-budget.txt` to `13,457` LOC.
 - **Stage-0 Rust Burn-Down & `terrane build` Diagnostic Dogfooding Fix (`13,615 -> 13,460` LOC, `-155` LOC, Wave R2):**
   - Retired zero-test-caller `TestSpecReport`/`TestSuiteReport`/`discover_test_specs`/`run_test_spec`/`run_test_suite` public library wrappers from `crates/terrane/src/spec/test_runner.rs` (`403 -> 223` LOC, `-180` LOC), unused `check_complexity_with_wasm`/`format_source_snippet`/`COMPONENT_PREAMBLE`/`to_wit_kebab` public wrappers in `wasm/{self_host_check,typed_val,mod}.rs`, and compacted `cli/{mcp,spec_cmd,plate_cmd,mod}.rs`, `main.rs`, and `spec/oci.rs`; ratcheted `scripts/rust-loc-budget.txt` from `13,615` -> `13,460` LOC (`-43.5%` from `23,809`, `35` files).
   - Fixed a Wave R1 dogfooding issue in `crates/terrane/src/spec/executable.rs`: `terrane build` static check failures now format full `[E0104] (line:col): ...` diagnostics with caret source snippets via `d.format_with_prefix(None, true)` instead of bare `Debug` enum names.

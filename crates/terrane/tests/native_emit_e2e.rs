@@ -1833,4 +1833,16 @@ fn assert_native_serve_orders_api(native_cli: &std::path::Path, root: &std::path
 
     let _ = child.kill();
     let _ = child.wait();
+
+    let vj = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .args(["verify", "plates/orders_api/api.trn.v.md", "--json"])
+        .output()
+        .expect("run native verify --json");
+    assert!(vj.status.success(), "native verify --json failed");
+    let vval: serde_json::Value =
+        serde_json::from_slice(&vj.stdout).expect("valid verifiedmark-report/0.2 JSON");
+    assert_eq!(vval["schema_version"], "verifiedmark-report/0.2");
+    assert_eq!(vval["passed"], true);
+    assert!(vval["summary"]["proofs_proved"].as_u64().unwrap_or(0) >= 40);
 }

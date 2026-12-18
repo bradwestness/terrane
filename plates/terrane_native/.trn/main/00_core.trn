@@ -429,7 +429,7 @@
           (let mstr (call find_tlv_bytes res 11))
           (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
           (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
-          (ret (call run_verify_target file mode))))
+          (ret (call run_verify_target_fmt file mode (call has_tlv_tag res 2)))))
       (if (eq cmd 8)
         (then (ret (call run_bootstrap_native (call find_tlv_bytes res 18) (call find_tlv_bytes res 14) (call has_tlv_tag res 8)))))
       (if (eq cmd 9)
@@ -442,7 +442,7 @@
         (then
           (let pdir (call find_tlv_bytes res 19))
           (let root (select (gt (len pdir) 0) pdir "plates"))
-          (ret (call run_verify_target (call path_join2 root file) -1))))
+          (ret (call run_verify_target_fmt (call path_join2 root file) -1 (call has_tlv_tag res 2)))))
       (if (eq cmd 15)
         (then (ret (call run_mcp_stdio))))
       (if (eq cmd 16)

@@ -234,40 +234,40 @@ pub struct SelfHostVcOutput {
 
 /// Runs Terrane's self-hosted SMT-LIB2 VC generator pipeline in default `Int` mode.
 pub fn generate_vcs_with_wasm(
-    lexer_wasm: &[u8],
-    parser_wasm: &[u8],
-    vcgen_wasm: &[u8],
-    source: &str,
+    lexer: &[u8],
+    parser: &[u8],
+    vcgen: &[u8],
+    src: &str,
 ) -> Result<SelfHostVcOutput, RuntimeError> {
-    generate_vcs_with_wasm_mode(lexer_wasm, parser_wasm, vcgen_wasm, source, SmtMode::Int)
+    generate_vcs_with_wasm_mode(lexer, parser, vcgen, src, SmtMode::Int)
 }
 
 /// Runs Terrane's self-hosted SMT-LIB2 VC generator pipeline under `mode`.
 pub fn generate_vcs_with_wasm_mode(
-    lexer_wasm: &[u8],
-    parser_wasm: &[u8],
-    vcgen_wasm: &[u8],
-    source: &str,
+    lexer: &[u8],
+    parser: &[u8],
+    vcgen: &[u8],
+    src: &str,
     mode: SmtMode,
 ) -> Result<SelfHostVcOutput, RuntimeError> {
-    let run_cfg = RunConfig::with_fuel(400_000_000);
-    let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
-    let vc_res = run_wasm_args(
-        vcgen_wasm,
+    let cfg = RunConfig::with_fuel(400_000_000);
+    let raw = lex_and_parse_raw(lexer, parser, src, &cfg)?;
+    let vc = run_wasm_args(
+        vcgen,
         "generate_vcs_mode",
         &[
-            WasmArg::Bytes(source.as_bytes()),
+            WasmArg::Bytes(src.as_bytes()),
             WasmArg::I64Buf(&raw.ast_words),
             WasmArg::Scalar(mode.as_i64()),
         ],
         OutputKind::Bytes,
-        &run_cfg,
+        &cfg,
     )?;
-    let raw_bytes = vc_res
-        .output_bytes
-        .ok_or_else(|| rt_err("smt_vcgen returned no buffer"))?;
-    let smt_bundle =
-        String::from_utf8(raw_bytes).map_err(|e| rt_err(format!("smt_vcgen non-UTF-8: {e}")))?;
+    let smt_bundle = String::from_utf8(
+        vc.output_bytes
+            .ok_or_else(|| rt_err("smt_vcgen returned no buffer"))?,
+    )
+    .map_err(|e| rt_err(format!("smt_vcgen non-UTF-8: {e}")))?;
     let query_count = smt_bundle
         .lines()
         .filter(|l| l.starts_with(";@@QUERY "))
@@ -277,11 +277,9 @@ pub fn generate_vcs_with_wasm_mode(
         query_count,
         lex_fuel: raw.lex_fuel,
         parse_fuel: raw.parse_fuel,
-        vcgen_fuel: vc_res.fuel_consumed,
-        total_arena_bytes: raw
-            .total_arena_bytes
-            .saturating_add(vc_res.arena_bytes_used),
-        vcgen_wasm_bytes: vcgen_wasm.len(),
+        vcgen_fuel: vc.fuel_consumed,
+        total_arena_bytes: raw.total_arena_bytes.saturating_add(vc.arena_bytes_used),
+        vcgen_wasm_bytes: vcgen.len(),
     })
 }
 

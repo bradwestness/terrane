@@ -82,22 +82,24 @@ pub(crate) fn check_module_capabilities_wasm(
 }
 
 fn push_spec_hdr9(w: &mut TlvWriter, spec: &Spec) {
-    let smt = spec
-        .budget
-        .smt_mode
-        .map_or(0, |m| (m.as_i64() << 33) | (1i64 << 35));
-    let u_opt = |v: Option<usize>| v.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX));
-    let u64_opt = |v: Option<u64>| v.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX));
+    let b = &spec.budget;
+    let smt = b.smt_mode.map_or(0, |m| (m.as_i64() << 33) | (1i64 << 35));
     w.push_i64(pack_cap_flags(&spec.capabilities) | smt);
-    w.push_i64(u_opt(spec.budget.max_wasm_bytes));
-    w.push_i64(spec.budget.max_arena_bytes.map_or(-1, i64::from));
-    w.push_i64(u64_opt(spec.budget.max_fuel));
+    w.push_i64(
+        b.max_wasm_bytes
+            .map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX)),
+    );
+    w.push_i64(b.max_arena_bytes.map_or(-1, i64::from));
+    w.push_i64(
+        b.max_fuel
+            .map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX)),
+    );
     for v in [
-        spec.budget.max_fn_params,
-        spec.budget.max_fn_branches,
-        spec.budget.max_loop_depth,
-        spec.budget.max_fn_lines,
-        spec.budget.max_file_lines,
+        b.max_fn_params,
+        b.max_fn_branches,
+        b.max_loop_depth,
+        b.max_fn_lines,
+        b.max_file_lines,
     ] {
         w.push_i64(v.map_or(-1, i64::from));
     }
