@@ -1265,33 +1265,21 @@ fn assert_native_stage2_bootstrap_test_graph(
         run_s2(&["run", "plates/greeter", "--", "World"]),
         "Hello, World!\n"
     );
-    let tc = run_s2(&["test", "plates/std/core"]);
-    assert!(
-        tc.contains("native_tests=1, proofs=40/40")
-            && tc.contains("test ok: 1/1 test suite(s) passed"),
-        "core test stdout={tc}"
-    );
-    let ta = run_s2(&["test", "plates/std/alloc"]);
-    assert!(
-        ta.contains("cross_plate_invariants_suite.trn.v.md (native_tests=3, proofs=71/71)")
-            && ta
-                .contains("reject_broken_internal_invariant.trn.v.md (native_tests=0, proofs=2/3)")
-            && ta.contains("test ok: 3/3 test suite(s) passed"),
-        "alloc test stdout={ta}"
-    );
-    let th = run_s2(&["test", "plates/htmx"]);
-    assert!(
-        th.contains("htmx_suite.trn.v.md (native_tests=2, proofs=36/36)")
-            && th.contains("test ok: 2/2 test suite(s) passed"),
-        "htmx test stdout={th}"
-    );
-    let topt = run_s2(&["test", "plates/compiler"]);
-    assert!(
-        topt.contains("optimizer_suite.trn.v.md (native_tests=9, proofs=89/89)")
-            && topt.contains("test ok: 1/1 test suite(s) passed"),
-        "compiler test stdout={topt}"
-    );
-    assert!(run_s2(&["test", "plates/std/tests"]).contains("test ok: 2/2 test suite(s) passed"));
+    let tall = run_s2(&["test", "plates"]);
+    for needle in [
+        "core_suite.trn.v.md (native_tests=1, proofs=40/40)",
+        "cross_plate_invariants_suite.trn.v.md (native_tests=3, proofs=71/71)",
+        "reject_broken_internal_invariant.trn.v.md (native_tests=0, proofs=2/3)",
+        "htmx_suite.trn.v.md (native_tests=2, proofs=36/36)",
+        "optimizer_suite.trn.v.md (native_tests=9, proofs=89/89)",
+        "reject_bad_route.trn.v.md",
+        "api_suite.trn.v.md (native_tests=0, proofs=10/10)",
+        "test ok: 23/23 test suite(s) passed",
+    ] {
+        assert!(tall.contains(needle), "missing '{needle}' in stdout={tall}");
+    }
+    let vord = run_s2(&["verify", "plates/orders_api/api.trn.v.md"]);
+    assert!(vord.contains("48/48 proofs"), "orders_api verify={vord}");
     // Verify a failing zero-arg `-> bool` test is genuinely caught by bare-metal native execution.
     let bad_dir =
         std::env::temp_dir().join(format!("terrane_native_fail_test_{}", std::process::id()));

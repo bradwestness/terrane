@@ -7,7 +7,7 @@ with multi-file `.trn/`, cross-plate dependency linking, `## Invariants` expansi
 `wit <spec>`, `openapi <spec> [-o <out>]`, `doc <specs_dir> --out <dir>`, `init [name] [--lib|--workspace] [--force]`,
 `std list [filter] [--plates-dir <dir>] [--json]`, `bootstrap [--check] [--compiler-dir <dir>] [--out <dir>]`
 (compiles all 12 compiler passes + `cli.wasm` directly on bare metal and verifies bit-exact seed equality),
-`test [dir] [--filter <sub_str>]` (discovers `tests/*.trn.v.md` suites including `## Expect Failure` specs and executes pure/`alloc`/`io` zero-arg `-> bool` `## Tests` natively on bare metal via `(host fs.exec ...)`),
+`test [dir] [--filter <sub_str>]` (discovers `tests/*.trn.v.md` suites including `## Expect Failure` specs, `## Routes` validation via `cli/http/wire`, and `## Bindings` DI linking, executing pure/`alloc`/`io` zero-arg `-> bool` `## Tests` natively on bare metal via `(host fs.exec ...)`),
 `run <plate|file> [-- <args...>]` (compiles to a temporary native executable and runs it directly with forwarded arguments via `(host fs.exec_args ...)`),
 `build <plate> [--native] [-o <out>]`
 (multi-module Plate resolution, cross-plate dependency linking, and bit-exact self-rebuilding),
@@ -26,6 +26,7 @@ binaries), and `mcp` (JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp
 - `cli/mcp` (allow: `alloc`)
 - `cli/plate` (allow: `alloc, fs`)
 - `cli/spec` (allow: `alloc`)
+- `cli/http` (allow: `alloc`)
 - `compiler` (allow: `alloc`)
 - `native` (allow: `alloc`)
 
