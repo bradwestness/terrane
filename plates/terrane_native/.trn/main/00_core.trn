@@ -137,12 +137,20 @@
       (let chk (call compiler/ir_checker::check_module src ast))
       (if (or (lt (len chk) 2) (gt (load chk 0) 0))
         (then (do (host io.write_err "emit failed: static check error\n")) (ret 1)))
+      (ret (call emit_checked_src src ast out_path is_native))))
+
+  (fn emit_checked_src
+    (params (ref src bytes) (ref ast buf) (ref out_path bytes) (val is_native bool))
+    (eff alloc io fs)
+    (ret i64)
+    (body
       (if is_native
         (then
           (let is_mac (host fs.exists "/System/Library/CoreServices/SystemVersion.plist"))
-          (let res (select is_mac
-            (call native/emit::emit_native_macho_arm64 src)
-            (call native/emit::emit_native_elf64_x86_64 src)))
+          (let_mut res (alloc_bytes 0))
+          (if is_mac
+            (then (set res (call native/emit::emit_native_macho_arm64 src)))
+            (else (set res (call native/emit::emit_native_elf64_x86_64 src))))
           (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
             (then
               (if (gt (len res) 1)
@@ -215,53 +223,6 @@
       (if (lt sl fl) (then (ret false)))
       (ret (call cur::slices_eq s (sub sl fl) fl suf 0 fl))))
 
-  (fn lint_walk_dir
-    (params (ref dir bytes) (val depth i64) (mut counts buf))
-    (eff alloc io fs)
-    (req (and (ge (len counts) 2) (ge depth 0) (le depth 16)))
-    (ret unit)
-    (body
-      (if (ge depth 16) (then (ret unit)))
-      (let listing (host fs.list dir))
-      (let n (len listing))
-      (let_mut pos 0)
-      (let_mut g 0)
-      (while
-        (inv (and (ge pos 0) (le pos n) (ge g 0) (le g 4096)))
-        (decreases (sub 4096 g))
-        (and (lt pos n) (lt g 4096))
-        (let_mut nl pos)
-        (while
-          (inv (and (ge nl pos) (le nl n)))
-          (decreases (sub n nl))
-          (and (lt nl n) (ne (load_u8 listing nl) 10))
-          (set nl (add nl 1)))
-        (let elen (sub nl pos))
-        (if (gt elen 0)
-          (then
-            (let is_dir (eq (load_u8 listing (sub nl 1)) 47))
-            (if is_dir
-              (then
-                (let dname (subslice_bytes listing pos (sub elen 1)))
-                (if (and (gt (len dname) 0) (ne (load_u8 dname 0) 46))
-                  (then
-                    (let child (call join_path dir dname))
-                    (do (call lint_walk_dir child (add depth 1) counts)))))
-              (else
-                (let fname (subslice_bytes listing pos elen))
-                (if (call has_suffix fname ".trn.v.md")
-                  (then
-                    (let full (call join_path dir fname))
-                    (let src (host fs.read_bytes full))
-                    (let parsed (call compiler/spec_parser::lint_spec_md src false))
-                    (store counts 0 (add (load counts 0) 1))
-                    (if (or (lt (len parsed) 2) (ne (load parsed 0) 0))
-                      (then
-                        (store counts 1 (add (load counts 1) 1))
-                        (do (host io.write_err "lint failed: ") (host io.write_err full) (host io.write_err " code=") (host io.write_i64 (load parsed 0)) (host io.write_bytes " line=") (host io.write_i64 (load parsed 1)) (host io.write_bytes "\n"))))))))))
-        (set pos (select (lt nl n) (add nl 1) n))
-        (set g (add g 1)))))
-
   (fn run_lint_target
     (params (ref path bytes))
     (eff alloc io fs)
@@ -269,12 +230,38 @@
     (body
       (let p (select (eq (len path) 0) "plates" path))
       (let listing (host fs.list p))
-      (if (gt (len listing) 0)
+      (let n (len listing))
+      (if (gt n 0)
         (then
-          (let counts (alloc 2))
-          (do (call lint_walk_dir p 0 counts))
-          (let checked (load counts 0))
-          (let errs (load counts 1))
+          (let_mut checked 0)
+          (let_mut errs 0)
+          (let_mut pos 0)
+          (let_mut g 0)
+          (while
+            (inv (and (ge pos 0) (le pos n) (ge g 0) (le g 8192)))
+            (decreases (sub 8192 g))
+            (and (lt pos n) (lt g 8192))
+            (let_mut nl pos)
+            (while
+              (inv (and (ge nl pos) (le nl n)))
+              (decreases (sub n nl))
+              (and (lt nl n) (ne (load_u8 listing nl) 10))
+              (set nl (add nl 1)))
+            (let elen (sub nl pos))
+            (if (gt elen 0)
+              (then
+                (let full (subslice_bytes listing pos elen))
+                (if (call has_suffix full ".trn.v.md")
+                  (then
+                    (let src (host fs.read_bytes full))
+                    (let parsed (call compiler/spec_parser::lint_spec_md src false))
+                    (set checked (add checked 1))
+                    (if (or (lt (len parsed) 2) (ne (load parsed 0) 0))
+                      (then
+                        (set errs (add errs 1))
+                        (do (host io.write_err "lint failed: ") (host io.write_err full) (host io.write_err " code=") (host io.write_i64 (load parsed 0)) (host io.write_bytes " line=") (host io.write_i64 (load parsed 1)) (host io.write_bytes "\n"))))))))
+            (set pos (select (lt nl n) (add nl 1) n))
+            (set g (add g 1)))
           (if (eq errs 0)
             (then
               (do (host io.write_bytes "lint ok: ") (host io.write_i64 checked) (host io.write_bytes " spec(s)\n"))
@@ -513,6 +500,11 @@
           (let out_p (call find_tlv_bytes res 14))
           (let is_nat (call has_tlv_tag res 34))
           (ret (call run_emit file out_p is_nat))))
+      (if (eq cmd 5)
+        (then
+          (let out_p (call find_tlv_bytes res 14))
+          (let is_nat (call has_tlv_tag res 34))
+          (ret (call run_build_plate file out_p is_nat))))
       (if (eq cmd 7)
         (then
           (let_mut mode 0)

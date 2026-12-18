@@ -1115,9 +1115,70 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
         );
 
         assert_native_mcp_stdio(&native_cli, &root);
+        assert_native_plate_build_and_self_rebuild(&native_cli, &root, &dir);
     }
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn assert_native_plate_build_and_self_rebuild(
+    native_cli: &std::path::Path,
+    root: &std::path::Path,
+    dir: &std::path::Path,
+) {
+    let greeter_bin = dir.join("greeter_from_native");
+    let gb = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .args(["build", "plates/greeter", "--native", "-o"])
+        .arg(&greeter_bin)
+        .output()
+        .expect("terrane-native build plates/greeter --native");
+    assert_eq!(
+        gb.status.code(),
+        Some(0),
+        "greeter build stderr={}",
+        String::from_utf8_lossy(&gb.stderr)
+    );
+    let gr = std::process::Command::new(&greeter_bin)
+        .output()
+        .expect("exec greeter_from_native");
+    assert_eq!(gr.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&gr.stdout), "Hello, Terrane!\n");
+
+    // Zero-Rust Stage 1 == Stage 2 bit-exact self-rebuild of terrane-native itself!
+    let stage2_cli = dir.join("terrane_native_stage2");
+    let s2 = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .args(["build", "plates/terrane_native", "--native", "-o"])
+        .arg(&stage2_cli)
+        .output()
+        .expect("terrane-native self-rebuild");
+    assert_eq!(
+        s2.status.code(),
+        Some(0),
+        "self-rebuild stderr={}",
+        String::from_utf8_lossy(&s2.stderr)
+    );
+    let b1 = fs::read(native_cli).expect("read stage1");
+    let b2 = fs::read(&stage2_cli).expect("read stage2");
+    assert_eq!(
+        b1,
+        b2,
+        "zero-Rust Stage 1 ({} B) and Stage 2 ({} B) terrane-native binaries must be bit-for-bit identical",
+        b1.len(),
+        b2.len()
+    );
+    let s2_ver = std::process::Command::new(&stage2_cli)
+        .current_dir(root)
+        .arg("--version")
+        .output()
+        .expect("exec stage2 --version");
+    assert_eq!(s2_ver.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&s2_ver.stdout).contains("terrane"));
 }
 
 #[cfg(any(

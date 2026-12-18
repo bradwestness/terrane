@@ -842,7 +842,10 @@
     (ret bytes)
     (body
       (if (eq root_count 0)
-        (then (ret (call cli/plate/resolver::resolve_plate_at "" plate_name))))
+        (then
+          (if (call root_has_plate "plates" plate_name)
+            (then (ret (call cli/plate/resolver::resolve_plate_at "plates" plate_name))))
+          (ret (call cli/plate/resolver::resolve_plate_at "" plate_name))))
       (let_mut r 0)
       (while
         (inv (and (ge r 0) (le r root_count)))

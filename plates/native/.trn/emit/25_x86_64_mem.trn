@@ -1,7 +1,7 @@
 ; Linux x86-64 kernel SYS_mmap bump-arena runtime & bytes/buf/subslice/copy/arena_scope codegen.
 (module native/emit
 
-  ; Emit Linux x86-64 SYS_mmap(0, 64 MiB) saving kernel stack (argc, argv) at [r15+0..16], r14=base+16.
+  ; Emit Linux x86-64 SYS_mmap(0, 2 GiB demand-paged) saving kernel stack (argc, argv) at [r15+0..16], r14=base+16.
   (fn x64_emit_mmap_init
     (params (mut ctx EmitState))
     (eff)
@@ -12,7 +12,7 @@
       (do (call x64_emit2 ctx 8 184))
       (do (call emit_u32_le ctx 9))
       (do (call x64_emit3 ctx 49 255 190))
-      (do (call emit_u32_le ctx 67108864))
+      (do (call emit_u32_le ctx 2147483648))
       (do (call emit_u8 ctx 186))
       (do (call emit_u32_le ctx 3))
       (do (call x64_emit2 ctx 65 186))

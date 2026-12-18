@@ -22,9 +22,9 @@ direct Linux `syscall` ABI).
 Packs x86-64 machine `code` (placed at file offset `0x78`, `vaddr = 0x400078`) and
 16-byte-aligned `rodata` immediately following `code` into a standalone static ELF64 executable
 (`ET_EXEC`, `EM_X86_64`, single `PT_LOAD` `PF_R | PF_X` segment at `0x400000`).
-Returns empty bytes if `code` is empty or `code + rodata` exceeds `2162688` bytes.
+Returns empty bytes if `code` is empty or `code + rodata` exceeds `3276800` bytes.
 
-- Given `len(code) <= 2097152 and len(rodata) <= 65536`
+- Given `len(code) <= 3145728 and len(rodata) <= 131072`
 - Returns `len(result) >= 0`
 
 | code | rodata | returns |
