@@ -1,19 +1,64 @@
 //! Thin host bridge into Terrane's self-hosted `plates/cli` WebAssembly binary (`cli.wasm`),
-//! executing CLI argument routing (`parse_argv`) and JSON-RPC 2.0 / MCP framing (`mcp_route_line`,
-//! `mcp_wrap_tool_result`) inside Wasmtime with zero `clap` or manual JSON-RPC boilerplate.
+//! executing CLI argument routing (`parse_argv`) inside Wasmtime and returning the decoded
+//! command ID and parsed TLV fields directly for dispatch.
 
-pub(crate) use crate::cli::command::{CliOutcome, Command};
-use crate::cli::init_cmd::InitMode;
 use crate::cli::lint_cmd::LintProfile;
-use crate::cli::plate_cmd::PlateAction;
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 use terrane::wasm::tlv::TlvReader;
 use terrane::wasm::{SmtMode, WasmArg, call_cli_bytes};
 
-const DEFAULT_RUN_SEED: u64 = 0x5EED_CAFE_1234_5678;
-const DEFAULT_VERIFY_SEED: u64 = 0x7E44_A4E0_0000_0001;
+pub(crate) const DEFAULT_RUN_SEED: u64 = 0x5EED_CAFE_1234_5678;
+pub(crate) const DEFAULT_VERIFY_SEED: u64 = 0x7E44_A4E0_0000_0001;
 pub(crate) const CLI_BRIDGE_FUEL: u64 = 5_000_000;
+
+pub(crate) enum CliOutcome {
+    Command(u8, Box<CliFields>),
+    Print(String),
+    UsageError(String),
+}
+
+#[derive(Default)]
+pub(crate) struct CliFields {
+    pub(crate) pos: std::vec::IntoIter<String>,
+    pub(crate) flags: u64,
+    pub(crate) z3: Option<String>,
+    pub(crate) smt_mode: Option<SmtMode>,
+    pub(crate) fns: Vec<String>,
+    pub(crate) spec: Option<PathBuf>,
+    pub(crate) out: Option<PathBuf>,
+    pub(crate) args: Option<String>,
+    pub(crate) seed: Option<u64>,
+    pub(crate) fuel: Option<u64>,
+    pub(crate) compiler_dir: Option<PathBuf>,
+    pub(crate) plates_dir: Option<PathBuf>,
+    pub(crate) plate_args: Vec<String>,
+    pub(crate) fs_root: Option<PathBuf>,
+    pub(crate) filter: Option<String>,
+    pub(crate) host: Option<String>,
+    pub(crate) port: Option<u16>,
+    pub(crate) profile: Option<LintProfile>,
+    pub(crate) logo: Option<PathBuf>,
+    pub(crate) deps: Vec<String>,
+    pub(crate) hash: Option<String>,
+}
+
+impl CliFields {
+    pub(crate) fn has(&self, tag: u8) -> bool {
+        (self.flags & (1u64 << u32::from(tag))) != 0
+    }
+
+    pub(crate) fn next_path(&mut self, label: &str) -> Result<PathBuf> {
+        self.pos
+            .next()
+            .map(PathBuf::from)
+            .with_context(|| format!("missing {label}"))
+    }
+
+    pub(crate) fn z3_bin(&mut self) -> String {
+        self.z3.take().unwrap_or_else(|| "z3".to_owned())
+    }
+}
 
 /// Routes `raw_args` (excluding `argv[0]`) through self-hosted `cli.wasm::parse_argv`.
 pub(crate) fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
@@ -41,51 +86,21 @@ pub(crate) fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
         2 => Ok(CliOutcome::UsageError(
             String::from_utf8_lossy(rest).into_owned(),
         )),
-        0 => decode_command_tlv(rest).map(CliOutcome::Command),
+        0 => decode_command_tlv(rest).map(|(id, f)| CliOutcome::Command(id, Box::new(f))),
         other => bail!("cli.wasm::parse_argv returned unknown status {other}"),
     }
 }
 
-#[derive(Default)]
-struct RawFields {
-    pos: Vec<String>,
-    flags: u64,
-    z3: Option<String>,
-    smt_mode: Option<SmtMode>,
-    fns: Vec<String>,
-    spec: Option<PathBuf>,
-    out: Option<PathBuf>,
-    args: Option<String>,
-    seed: Option<u64>,
-    fuel: Option<u64>,
-    compiler_dir: Option<PathBuf>,
-    plates_dir: Option<PathBuf>,
-    plate_args: Vec<String>,
-    fs_root: Option<PathBuf>,
-    filter: Option<String>,
-    host: Option<String>,
-    port: Option<u16>,
-    profile: Option<LintProfile>,
-    logo: Option<PathBuf>,
-    deps: Vec<String>,
-    hash: Option<String>,
-}
-
-impl RawFields {
-    fn has(&self, tag: u8) -> bool {
-        (self.flags & (1u64 << u32::from(tag))) != 0
-    }
-}
-
-fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
+fn decode_command_tlv(rest: &[u8]) -> Result<(u8, CliFields)> {
     let mut r = TlvReader::new(rest, "parse_argv");
     let cmd_id = r.read_u8()?;
-    let mut f = RawFields::default();
+    let mut pos = Vec::new();
+    let mut f = CliFields::default();
     while r.remaining() > 0 {
         let tag = r.read_u8()?;
         let val = r.read_str()?;
         match tag {
-            1 => f.pos.push(val),
+            1 => pos.push(val),
             2..=9 | 22..=24 | 29 | 31 => f.flags |= 1u64 << u32::from(tag),
             10 => f.z3 = Some(val),
             11 => f.smt_mode = Some(val.parse::<SmtMode>().map_err(anyhow::Error::msg)?),
@@ -130,248 +145,6 @@ fn decode_command_tlv(rest: &[u8]) -> Result<Command> {
             other => bail!("unknown CLI TLV tag {other}"),
         }
     }
-    build_command(cmd_id, f)
-}
-
-fn next_path(pos: &mut std::vec::IntoIter<String>, label: &str) -> Result<PathBuf> {
-    pos.next()
-        .map(PathBuf::from)
-        .with_context(|| format!("missing {label}"))
-}
-
-fn build_command(cmd_id: u8, mut f: RawFields) -> Result<Command> {
-    let (json, self_hosted, overflow, no_cache, aot, verify, check, fs_read_only) = (
-        f.has(2),
-        f.has(3),
-        f.has(4),
-        f.has(5),
-        f.has(6),
-        f.has(7),
-        f.has(8),
-        f.has(9),
-    );
-    let release = f.has(29);
-    let component = f.has(31);
-    let mut pos = std::mem::take(&mut f.pos).into_iter();
-    let z3 = f.z3.take().unwrap_or_else(|| "z3".to_owned());
-    Ok(match cmd_id {
-        1 => Command::Check {
-            file: next_path(&mut pos, "<file>")?,
-            json,
-        },
-        2 => Command::Prove {
-            file: next_path(&mut pos, "<file>")?,
-            json,
-            z3,
-            smt_mode: f.smt_mode,
-            overflow,
-            fn_filter: f.fns,
-            no_cache,
-        },
-        3 => Command::Graph {
-            file: next_path(&mut pos, "<file>")?,
-            json,
-        },
-        4 => Command::Emit {
-            file: next_path(&mut pos, "<file>")?,
-            spec: f.spec,
-            out: f.out.context("missing --out")?,
-            component,
-            aot,
-            release,
-        },
-        5 => Command::Build {
-            target: pos.next().map(PathBuf::from),
-            out: f.out,
-            component,
-            aot,
-            release,
-            verify,
-            z3,
-            json,
-        },
-        6 => build_run_command(&mut pos, f, json, fs_read_only, release),
-        7 => Command::Verify {
-            spec: pos.next().map(PathBuf::from),
-            file: pos.next().map(PathBuf::from),
-            json,
-            z3,
-            seed: f.seed.unwrap_or(DEFAULT_VERIFY_SEED),
-            smt_mode: f.smt_mode,
-            overflow,
-            self_hosted,
-        },
-        8 => Command::Bootstrap {
-            compiler_dir: f
-                .compiler_dir
-                .unwrap_or_else(|| PathBuf::from("plates/compiler/.trn")),
-            out: f
-                .out
-                .unwrap_or_else(|| PathBuf::from("plates/compiler/.trn/bootstrap")),
-            check,
-        },
-        9 => Command::Wit {
-            spec: next_path(&mut pos, "<spec>")?,
-        },
-        10 => Command::Doc {
-            plates_dir: pos.next().map(PathBuf::from),
-            out: f.out.context("missing --out")?,
-            logo: f.logo,
-            json,
-        },
-        11 => Command::Lex {
-            file: next_path(&mut pos, "<file>")?,
-            json,
-        },
-        12 => Command::Parse {
-            file: next_path(&mut pos, "<file>")?,
-            json,
-        },
-        13 | 14 => Command::Plate {
-            action: build_plate_action(
-                cmd_id,
-                pos.next().context("missing <name>")?,
-                f.plates_dir,
-                z3,
-                json,
-            ),
-        },
-        15 => Command::Mcp,
-        16..=24 => build_ext_command(cmd_id, &mut pos, f, z3, json, verify, fs_read_only)?,
-        other => bail!("unknown command id {other}"),
-    })
-}
-
-fn build_ext_command(
-    cmd_id: u8,
-    pos: &mut std::vec::IntoIter<String>,
-    f: RawFields,
-    z3: String,
-    json: bool,
-    verify: bool,
-    fs_read_only: bool,
-) -> Result<Command> {
-    Ok(match cmd_id {
-        16 => Command::Init {
-            name: pos.next(),
-            mode: if f.has(22) {
-                InitMode::Lib
-            } else if f.has(23) {
-                InitMode::Workspace
-            } else {
-                InitMode::App
-            },
-            force: f.has(24),
-            json,
-        },
-        17 => Command::StdList {
-            filter: pos.next(),
-            plates_dir: f.plates_dir,
-            json,
-        },
-        18 => Command::Test {
-            target: pos.next().map(PathBuf::from),
-            filter: f.filter,
-            plates_dir: f.plates_dir,
-            z3,
-            seed: f.seed.unwrap_or(DEFAULT_VERIFY_SEED),
-            json,
-        },
-        19 => {
-            let release = f.has(29);
-            Command::Serve {
-                target: pos.next().map(PathBuf::from),
-                host: f.host,
-                port: f.port,
-                verify,
-                z3,
-                fs_root: f.fs_root,
-                fs_read_only,
-                release,
-            }
-        }
-        20 => Command::Lint {
-            paths: pos.map(PathBuf::from).collect(),
-            profile: f.profile.unwrap_or(LintProfile::Wasm),
-            json,
-        },
-        22 => Command::Plate {
-            action: PlateAction::Compose {
-                consumer: next_path(pos, "<consumer.wasm>")?,
-                deps: f.deps,
-                out: f.out.context("missing --out")?,
-                json,
-            },
-        },
-        23 => Command::Plate {
-            action: PlateAction::Pull {
-                oci_ref: pos.next().context("missing <oci-ref>")?,
-                hash: f.hash,
-                out: f.out,
-                json,
-            },
-        },
-        24 => {
-            let component = f.has(31);
-            Command::Plate {
-                action: PlateAction::Push {
-                    plate: pos.next().context("missing <plate>")?,
-                    oci_ref: pos.next().context("missing <oci-ref>")?,
-                    plates_dir: f.plates_dir,
-                    component,
-                    json,
-                },
-            }
-        }
-        _ => Command::OpenApi {
-            target: pos.next().map(PathBuf::from),
-            out: f.out,
-        },
-    })
-}
-
-fn build_run_command(
-    pos: &mut std::vec::IntoIter<String>,
-    f: RawFields,
-    json: bool,
-    fs_read_only: bool,
-    release: bool,
-) -> Command {
-    Command::Run {
-        target: pos.next().map(PathBuf::from),
-        spec: f.spec,
-        function: f.fns.into_iter().last(),
-        args: f.args.unwrap_or_default(),
-        seed: f.seed.unwrap_or(DEFAULT_RUN_SEED),
-        fuel: f.fuel,
-        json,
-        plate_args: f.plate_args,
-        fs_root: f.fs_root,
-        fs_read_only,
-        release,
-    }
-}
-
-fn build_plate_action(
-    cmd_id: u8,
-    name: String,
-    plates_dir: Option<PathBuf>,
-    z3: String,
-    json: bool,
-) -> PlateAction {
-    let plates_dir = plates_dir.unwrap_or_else(|| PathBuf::from("plates"));
-    if cmd_id == 13 {
-        PlateAction::Inspect {
-            name,
-            plates_dir,
-            json,
-        }
-    } else {
-        PlateAction::Verify {
-            name,
-            plates_dir,
-            z3,
-            json,
-        }
-    }
+    f.pos = pos.into_iter();
+    Ok((cmd_id, f))
 }

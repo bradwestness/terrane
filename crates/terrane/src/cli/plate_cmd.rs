@@ -1,8 +1,6 @@
 //! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trn.v.md`).
 
 use crate::cli::cli_workspace::format_plate_summary_wasm;
-use crate::cli::component_cmd::cmd_compose_plate;
-use crate::cli::oci_cmd::{cmd_pull_plate, cmd_push_plate};
 use crate::cli::self_host_cmd::finalize_wasm_artifact;
 use crate::cli::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
@@ -16,109 +14,48 @@ use terrane::spec::{
 };
 use terrane::wasm::{RunConfig, TypedVal};
 
-pub(crate) enum PlateAction {
-    Inspect {
-        name: String,
-        plates_dir: PathBuf,
-        json: bool,
-    },
-    Verify {
-        name: String,
-        plates_dir: PathBuf,
-        z3: String,
-        json: bool,
-    },
-    Compose {
-        consumer: PathBuf,
-        deps: Vec<String>,
-        out: PathBuf,
-        json: bool,
-    },
-    Pull {
-        oci_ref: String,
-        hash: Option<String>,
-        out: Option<PathBuf>,
-        json: bool,
-    },
-    Push {
-        plate: String,
-        oci_ref: String,
-        plates_dir: Option<PathBuf>,
-        component: bool,
-        json: bool,
-    },
-}
-
-pub(crate) fn cmd_plate(action: PlateAction) -> Result<()> {
-    match action {
-        PlateAction::Inspect {
-            name,
-            plates_dir,
-            json,
-        } => {
-            let plan = inspect_plate(&name, &plates_dir).map_err(anyhow::Error::msg)?;
-            let summary = plan.summary();
-            if json {
-                println!("{}", serde_json::to_string_pretty(&summary)?);
-            } else {
-                let effs = format_permissions(summary.allowed_effects.as_deref());
-                let ep = summary.entrypoint.as_deref().unwrap_or("");
-                let includes_csv = summary.includes.join(", ");
-                let members_nul = plan
-                    .members
-                    .iter()
-                    .map(|m| {
-                        format!(
-                            "{}  (fns={}, mod=blake3:{})",
-                            m.namespace,
-                            m.fn_count,
-                            &m.module_hash[..12]
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\0");
-                let text = format_plate_summary_wasm(
-                    &summary.name,
-                    &summary.merkle_hash,
-                    &effs,
-                    ep,
-                    &includes_csv,
-                    &members_nul,
-                    summary.members.len(),
-                )?;
-                print!("{text}");
-            }
-            Ok(())
-        }
-        PlateAction::Verify {
-            name,
-            plates_dir,
-            z3,
-            json,
-        } => cmd_plate_verify(&name, &plates_dir, z3, json),
-        PlateAction::Compose {
-            consumer,
-            deps,
-            out,
-            json,
-        } => cmd_compose_plate(&consumer, &deps, &out, json),
-        PlateAction::Pull {
-            oci_ref,
-            hash,
-            out,
-            json,
-        } => cmd_pull_plate(&oci_ref, hash.as_deref(), out.as_deref(), json),
-        PlateAction::Push {
-            plate,
-            oci_ref,
-            plates_dir,
-            component,
-            json,
-        } => cmd_push_plate(&plate, &oci_ref, plates_dir.as_deref(), component, json),
+pub(crate) fn cmd_plate_inspect(name: &str, plates_dir: &Path, json: bool) -> Result<()> {
+    let plan = inspect_plate(name, plates_dir).map_err(anyhow::Error::msg)?;
+    let summary = plan.summary();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+    } else {
+        let effs = format_permissions(summary.allowed_effects.as_deref());
+        let ep = summary.entrypoint.as_deref().unwrap_or("");
+        let includes_csv = summary.includes.join(", ");
+        let members_nul = plan
+            .members
+            .iter()
+            .map(|m| {
+                format!(
+                    "{}  (fns={}, mod=blake3:{})",
+                    m.namespace,
+                    m.fn_count,
+                    &m.module_hash[..12]
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\0");
+        let text = format_plate_summary_wasm(
+            &summary.name,
+            &summary.merkle_hash,
+            &effs,
+            ep,
+            &includes_csv,
+            &members_nul,
+            summary.members.len(),
+        )?;
+        print!("{text}");
     }
+    Ok(())
 }
 
-fn cmd_plate_verify(name: &str, plates_dir: &Path, z3: String, json: bool) -> Result<()> {
+pub(crate) fn cmd_plate_verify(
+    name: &str,
+    plates_dir: &Path,
+    z3: String,
+    json: bool,
+) -> Result<()> {
     let plan = inspect_plate(name, plates_dir).map_err(anyhow::Error::msg)?;
     let target_dir = if plan.is_root {
         plates_dir.to_path_buf()
