@@ -861,7 +861,7 @@
   (fn emit_native_macho_arm64
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 524288))
+    (req (le (len source) 1572864))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -870,7 +870,7 @@
   (fn emit_native_elf64_x86_64
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 524288))
+    (req (le (len source) 1572864))
     (ens (ge (len result) 1))
     (ret bytes)
     (body

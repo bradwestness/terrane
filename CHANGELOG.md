@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Standalone Zero-Rust Native `terrane` CLI Plate (`plates/terrane_native/`):**
+  - Scaled `plates/native/{macho,elf64,emit}` (`960 KB` code / `64 KB` rodata = `1 MiB`, `640` fns, `512` consts, `12,288` relocs, `65,536`-word `EmitState.tables`, `1.5 MiB` source cap; `macho`: `190/190` proofs, `elf64`: `55/55` proofs, `emit`: `3,331/3,331` proofs).
+  - Added executable Plate `plates/terrane_native/` (`terrane build plates/terrane_native --native -o terrane-native`), compiling `cli/argv/router` + `compiler/{sexpr_lexer,sexpr_parser,ir_checker,smt_vcgen,wasm_emit,spec_parser}` + `native/emit` into a single standalone ~900 KB native ARM64 Mach-O or Linux x86-64 ELF64 binary with **zero Rust, zero libc, and zero Wasmtime**.
+  - Verified live end-to-end on both Apple Silicon macOS ARM64 and Linux x86-64 CI (`standalone_zero_rust_native_terrane_cli_executes_full_toolchain`): `--version`, `lint`, `check`, `prove` (`43/43` Z3 proofs on `std/core/fmt` via direct-kernel `smt.z3`), `emit` (`wasmparser`-validated `.wasm`), and `emit --native` (emitting and executing a standalone native binary).
+  - Consolidated `crates/terrane/src/cli/{lint_cmd,test_cmd}.rs` into `spec_cmd.rs` and `bootstrap_cmd.rs` into `plate_cmd.rs` (`78 -> 75` Rust files), ratcheting `scripts/rust-loc-budget.txt` from `17,954` to `17,929` (`-5,880` Rust LOC cumulative).
 - **Bare-Metal Direct-Kernel Z3 SMT Proofs (`(host smt.z3 <smt2>)`, Zero Rust):**
   - Added direct-kernel `(host smt.z3 <smt2>)` via POSIX `pipe` + `fork` + `dup2` + `execve` (`z3 -smt2 -in`) + `wait4` in `plates/native/.trn/emit/{19b_arm64_cli,29b_x86_64_cli}.trn` (using compact `emit_raw_bytes` position-independent machine code blobs, zero rodata relocations) and registered `smt.z3` (`smt` capability) in `plates/compiler/.trn/ir_checker.trn` (`1,264/1,264` proofs).
   - Scaled `native/emit` to `256` locals per function (`2048`-byte stack frames on ARM64 & x86-64; `3,331/3,331` Z3 proofs, `59,341 B` Wasm; `cli.wasm = 882,277 B`).

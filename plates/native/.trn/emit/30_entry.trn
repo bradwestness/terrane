@@ -4,7 +4,7 @@
   (fn emit_native_target
     (params (ref source bytes) (val target i64))
     (eff alloc)
-    (req (le (len source) 524288))
+    (req (le (len source) 1572864))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -33,7 +33,7 @@
         (call native/macho::pack_macho_arm64 code_slice ro_slice)
         (call native/elf64::pack_elf64_x86_64 code_slice ro_slice)))
       (let blen (len bin))
-      (if (or (eq blen 0) (gt blen 524288)) (then (ret (call emit_err_bytes 3))))
+      (if (or (eq blen 0) (gt blen 1114112)) (then (ret (call emit_err_bytes 3))))
       (let out (alloc_bytes (add 1 blen)))
       (store_u8 out 0 0)
       (copy_bytes out 1 bin 0 blen)
@@ -42,13 +42,13 @@
   (fn emit_native_macho_arm64
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 524288))
+    (req (le (len source) 1572864))
     (ret bytes)
     (body (ret (call emit_native_target source 1))))
 
   (fn emit_native_elf64_x86_64
     (params (ref source bytes))
     (eff alloc)
-    (req (le (len source) 524288))
+    (req (le (len source) 1572864))
     (ret bytes)
     (body (ret (call emit_native_target source 2)))))

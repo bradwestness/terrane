@@ -266,7 +266,7 @@ pub(crate) fn emit_native_binary(source: &str) -> Result<(Vec<u8>, &'static str)
     let raw = terrane::wasm::call_cli_bytes(
         export,
         &[terrane::wasm::WasmArg::Bytes(source.as_bytes())],
-        200_000_000,
+        4_000_000_000,
     )
     .with_context(|| format!("self-hosted cli.wasm::{export} failed"))?;
     let Some((&status, payload)) = raw.split_first() else {

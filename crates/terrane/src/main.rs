@@ -8,27 +8,24 @@
 mod cli;
 
 use anyhow::{Context, Result, bail};
-use cli::bootstrap_cmd::cmd_bootstrap;
 use cli::cli_bridge::{
     CliFields, CliOutcome, DEFAULT_RUN_SEED, DEFAULT_VERIFY_SEED, parse_cli_argv,
 };
 use cli::component_cmd::{cmd_compose_plate, cmd_run_component_file};
 use cli::init_cmd::{InitMode, cmd_init, cmd_std_list};
-use cli::lint_cmd::{LintProfile, cmd_lint};
 use cli::mcp;
 use cli::plate_cmd::{
-    cmd_build_plate, cmd_plate_inspect, cmd_plate_verify, cmd_pull_plate, cmd_push_plate,
-    cmd_run_plate, cmd_serve,
+    cmd_bootstrap, cmd_build_plate, cmd_plate_inspect, cmd_plate_verify, cmd_pull_plate,
+    cmd_push_plate, cmd_run_plate, cmd_serve,
 };
 use cli::self_host_cmd::{
     cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse, cmd_prove_self_hosted,
     cmd_run_self_hosted, cmd_verify_self_hosted,
 };
 use cli::spec_cmd::{
-    cmd_doc, cmd_graph, cmd_openapi, cmd_verify, cmd_wit, default_plates_root, parse_i64_args,
-    resolve_trn_companion,
+    LintProfile, cmd_doc, cmd_graph, cmd_lint, cmd_openapi, cmd_test, cmd_verify, cmd_wit,
+    default_plates_root, parse_i64_args, resolve_trn_companion,
 };
-use cli::test_cmd::cmd_test;
 use std::path::PathBuf;
 use terrane::wasm::{SmtMode, is_wasm_component};
 

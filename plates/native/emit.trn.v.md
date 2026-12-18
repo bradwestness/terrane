@@ -34,7 +34,7 @@ dynamic `(host io.write_bytes <expr>)`, `(host io.write_i64 <expr>)`, `(host io.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 32 and len(code) == 327680 and len(ro) == 65536 and len(tables) == 24576`
+- `EmitState`: `len(st) == 32 and len(code) == 983040 and len(ro) == 65536 and len(tables) == 65536`
 
 ## Behavior
 
@@ -44,7 +44,7 @@ Compiles a Terrane `.trn` module with a zero-arg `main` entrypoint into a standa
 Apple Silicon ARM64 Mach-O executable. Returns `[0][macho_bytes]` on success or `[1][utf8_error]`
 on parse/compile failure.
 
-- Given `len(source) <= 524288`
+- Given `len(source) <= 1572864`
 - Returns `len(result) >= 1`
 
 | source | returns |
@@ -57,7 +57,7 @@ Compiles a Terrane `.trn` module with a zero-arg `main` entrypoint into a standa
 Linux x86-64 ELF64 executable. Returns `[0][elf64_bytes]` on success or `[1][utf8_error]`
 on parse/compile failure.
 
-- Given `len(source) <= 524288`
+- Given `len(source) <= 1572864`
 - Returns `len(result) >= 1`
 
 | source | returns |

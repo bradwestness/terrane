@@ -987,3 +987,98 @@ fn native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
+    let bin = env!("CARGO_BIN_EXE_terrane");
+    let root = repo_root();
+    let dir = std::env::temp_dir().join(format!("terrane_native_cli_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+
+    let native_cli = dir.join("terrane-native");
+    let build = std::process::Command::new(bin)
+        .current_dir(&root)
+        .args(["build", "plates/terrane_native", "--native", "-o"])
+        .arg(&native_cli)
+        .output()
+        .expect("terrane build plates/terrane_native --native");
+    assert!(
+        build.status.success(),
+        "building terrane-native failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    {
+        let run_cli = |args: &[&str]| {
+            std::process::Command::new(&native_cli)
+                .current_dir(&root)
+                .args(args)
+                .output()
+                .expect("run terrane-native")
+        };
+
+        let ver = run_cli(&["--version"]);
+        assert_eq!(ver.status.code(), Some(0));
+        assert_eq!(String::from_utf8_lossy(&ver.stdout), "terrane 0.2.0\n");
+
+        let lint = run_cli(&["lint", "plates/std/core/fmt.trn.v.md"]);
+        assert_eq!(lint.status.code(), Some(0));
+
+        let chk = run_cli(&["check", "plates/std/core/.trn/fmt.trn"]);
+        assert_eq!(chk.status.code(), Some(0));
+        assert!(String::from_utf8_lossy(&chk.stdout).contains("0 errors"));
+
+        let prv = run_cli(&["prove", "plates/std/core/.trn/fmt.trn"]);
+        assert_eq!(prv.status.code(), Some(0));
+        assert!(
+            String::from_utf8_lossy(&prv.stdout).contains("43/43 proved"),
+            "prove stdout={}",
+            String::from_utf8_lossy(&prv.stdout)
+        );
+
+        let wasm_out = dir.join("fmt.wasm");
+        let wasm_s = wasm_out.to_string_lossy().to_string();
+        let emw = run_cli(&["emit", "plates/std/core/.trn/fmt.trn", "-o", &wasm_s]);
+        assert_eq!(emw.status.code(), Some(0));
+        let wasm_bytes = fs::read(&wasm_out).expect("read emitted wasm");
+        wasmparser::Validator::new()
+            .validate_all(&wasm_bytes)
+            .expect("zero-Rust terrane-native emitted valid WebAssembly");
+
+        let hi_trn = dir.join("hi.trn");
+        let hi_bin = dir.join("hi_bin");
+        fs::write(
+            &hi_trn,
+            "(module hi (fn main (params) (eff io) (ret i64) (body (do (host io.write_bytes \"hello-from-zero-rust-terrane\\n\")) (ret 0))))",
+        )
+        .expect("write hi.trn");
+        let emn = run_cli(&[
+            "emit",
+            &hi_trn.to_string_lossy(),
+            "-o",
+            &hi_bin.to_string_lossy(),
+            "--native",
+        ]);
+        assert_eq!(emn.status.code(), Some(0));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hi_bin, fs::Permissions::from_mode(0o755)).expect("chmod hi_bin");
+        }
+        let hi_run = std::process::Command::new(&hi_bin)
+            .output()
+            .expect("exec hi_bin");
+        assert_eq!(hi_run.status.code(), Some(0));
+        assert_eq!(
+            String::from_utf8_lossy(&hi_run.stdout),
+            "hello-from-zero-rust-terrane\n"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -28,8 +28,8 @@ pub use ast::{
 };
 pub use docgen::{DocGenReport, generate_api_docs, generate_api_docs_with_logo};
 pub use executable::{
-    PlateBuildResult, PlateExecResult, build_executable_plate, default_build_output_path,
-    run_executable_plate, run_executable_plate_with_config,
+    PlateBuildResult, PlateExecResult, build_executable_plate, build_executable_plate_with_mode,
+    default_build_output_path, run_executable_plate, run_executable_plate_with_config,
 };
 pub use http_server::{HttpPlateServer, ServePlateConfig};
 pub use http_wire::{HttpResponse, validate_routes};

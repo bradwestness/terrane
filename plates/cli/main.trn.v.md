@@ -629,14 +629,14 @@ Formats `terrane graph` output via `cli/workspace/fmt`.
 
 Compiles a Terrane `.trn` module directly into a standalone self-signed Apple Silicon ARM64 Mach-O executable via `native/emit`.
 
-- Given `len(source) <= 524288`
+- Given `len(source) <= 1572864`
 - Returns `len(result) >= 1`
 
 ### `emit_native_elf64_x86_64(source: bytes) -> bytes`
 
 Compiles a Terrane `.trn` module directly into a standalone static Linux x86-64 ELF64 executable via `native/emit`.
 
-- Given `len(source) <= 524288`
+- Given `len(source) <= 1572864`
 - Returns `len(result) >= 1`
 
 ### `parse_entrypoint_args(req_tlv: bytes) -> bytes`

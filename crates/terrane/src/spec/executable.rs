@@ -144,6 +144,17 @@ pub fn build_executable_plate(
     search_roots: &[PathBuf],
     fn_override: Option<&str>,
 ) -> Result<PlateBuildResult, String> {
+    build_executable_plate_with_mode(plate_name, plates_root, search_roots, fn_override, true)
+}
+
+/// Builds and statically checks an executable Plate, optionally skipping Wasm emission for `--native`.
+pub fn build_executable_plate_with_mode(
+    plate_name: &str,
+    plates_root: &Path,
+    search_roots: &[PathBuf],
+    fn_override: Option<&str>,
+    emit_wasm: bool,
+) -> Result<PlateBuildResult, String> {
     let plan = inspect_plate(plate_name, plates_root)?;
     let mut entrypoint = plan.entrypoint.clone().ok_or_else(|| {
         format!(
@@ -154,9 +165,7 @@ pub fn build_executable_plate(
     if let Some(fn_name) = fn_override {
         fn_name.clone_into(&mut entrypoint.function);
     }
-
     let (member_spec, member_module) = load_entrypoint_member(&plan, plates_root, &entrypoint)?;
-
     let mut effective_roots = Vec::with_capacity(search_roots.len() + 1);
     effective_roots.push(plates_root.to_path_buf());
     for r in search_roots {
@@ -164,9 +173,13 @@ pub fn build_executable_plate(
             effective_roots.push(r.clone());
         }
     }
-
-    let (linked_module, wasm_bytes) =
-        compile_plate_member(&plan.name, &member_spec, &member_module, &effective_roots)?;
+    let (linked_module, wasm_bytes) = compile_plate_member_mode(
+        &plan.name,
+        &member_spec,
+        &member_module,
+        &effective_roots,
+        emit_wasm,
+    )?;
 
     if let Some(max_wasm) = member_spec.budget.max_wasm_bytes
         && wasm_bytes.len() > max_wasm
@@ -286,6 +299,16 @@ pub(crate) fn compile_plate_member(
     member_module: &Module,
     search_roots: &[PathBuf],
 ) -> Result<(Module, Vec<u8>), String> {
+    compile_plate_member_mode(plate_name, member_spec, member_module, search_roots, true)
+}
+
+fn compile_plate_member_mode(
+    plate_name: &str,
+    member_spec: &crate::spec::ast::Spec,
+    member_module: &Module,
+    search_roots: &[PathBuf],
+    emit_wasm: bool,
+) -> Result<(Module, Vec<u8>), String> {
     let linked_module = if member_spec.deps.is_empty() {
         member_module.clone()
     } else {
@@ -301,7 +324,7 @@ pub(crate) fn compile_plate_member(
         member_spec.exports.iter().map(|e| e.name.clone()).collect();
     let formatted_src = format_module(&linked_module);
     let mut req = CompileVerifyRequest::new(&linked_module.name, &formatted_src);
-    req.do_emit = true;
+    req.do_emit = emit_wasm;
     req.filter_exports = Some(&public_exports);
     let built_out = run_compile_verify_self_hosted(&req)
         .map_err(|e| format!("self-hosted cli.wasm build failed: {e}"))?;

@@ -6,32 +6,32 @@
   (use native/macho as macho)
   (use native/elf64 as elf)
 
-  (const MAX_CODE i64 327680)
+  (const MAX_CODE i64 983040)
   (const MAX_RO i64 65536)
-  (const MAX_FNS i64 256)
-  (const MAX_CONSTS i64 128)
+  (const MAX_FNS i64 640)
+  (const MAX_CONSTS i64 512)
   (const MAX_LOCALS i64 256)
-  (const MAX_RELOCS i64 4096)
+  (const MAX_RELOCS i64 12288)
   (const MAX_LOOP_DEPTH i64 8)
   (const MAX_LOOP_PATCHES i64 128)
   (const MAX_RECUR i64 64)
-  (const MAX_STRUCTS i64 32)
-  (const MAX_FIELDS i64 256)
-  (const MAX_ENUMS i64 32)
-  (const MAX_VARS i64 256)
+  (const MAX_STRUCTS i64 64)
+  (const MAX_FIELDS i64 512)
+  (const MAX_ENUMS i64 64)
+  (const MAX_VARS i64 512)
 
-  ; Flat table offsets inside `ctx.tables` (24576 i64 words total):
+  ; Flat table offsets inside `ctx.tables` (65536 i64 words total):
   (const OFF_FN i64 0)
-  (const OFF_CONST i64 1792)
-  (const OFF_LOC i64 2304)
-  (const OFF_CALL_REL i64 3072)
-  (const OFF_RO_REL i64 11264)
-  (const OFF_BRK i64 19456)
-  (const OFF_CONT i64 19712)
-  (const OFF_STRUCT i64 19968)
-  (const OFF_FIELD i64 20096)
-  (const OFF_ENUM i64 21120)
-  (const OFF_VAR i64 21248)
+  (const OFF_CONST i64 4480)
+  (const OFF_LOC i64 6528)
+  (const OFF_CALL_REL i64 7296)
+  (const OFF_RO_REL i64 31872)
+  (const OFF_BRK i64 56448)
+  (const OFF_CONT i64 56704)
+  (const OFF_STRUCT i64 56960)
+  (const OFF_FIELD i64 57216)
+  (const OFF_ENUM i64 59264)
+  (const OFF_VAR i64 59520)
 
   ; Packed codegen state (`st` buf, 32 slots):
   ;  0: code_pos      1: ok (1=ok, 0=err)  2: fn_cnt        3: const_cnt
@@ -60,7 +60,7 @@
         st
         (alloc_bytes MAX_CODE)
         (alloc_bytes MAX_RO)
-        (alloc 24576)))))
+        (alloc 65536)))))
 
   (fn fail_emit
     (params (mut ctx EmitState) (val code i64))
@@ -504,7 +504,7 @@
   (fn parse_source_ast
     (params (ref src bytes))
     (eff alloc)
-    (req (le (len src) 524288))
+    (req (le (len src) 1572864))
     (ret buf)
     (body
       (let toks (call lex::tokenize src))
