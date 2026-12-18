@@ -11,14 +11,12 @@ use crate::wasm::runtime::{VirtualHost, wrap_env};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{RunConfig, RuntimeError, SimHttpRequest, SimHttpResponse};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use wasmtime::{Caller, Linker};
 
-const MAX_URL_BYTES: usize = 4096;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Deterministic virtual (and optional live) HTTP client state attached to [`VirtualHost`].
@@ -58,60 +56,25 @@ impl HttpHostState {
     }
 }
 
-pub(crate) fn parse_host_port(
-    authority: &str,
-    require_port: bool,
-) -> Option<(String, Option<u16>, bool)> {
-    let (host, port_s, ipv6) = if let Some(rest) = authority.strip_prefix('[') {
-        let (h, after) = rest.split_once(']')?;
-        (
-            h,
-            if after.is_empty() {
-                None
-            } else {
-                Some(after.strip_prefix(':')?)
-            },
-            true,
-        )
-    } else if let Some((h, p)) = authority.split_once(':') {
-        (h, Some(p), false)
-    } else {
-        (authority, None, false)
-    };
-    let port = match port_s {
-        Some(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => {
-            let n: u16 = p.parse().ok()?;
-            (n > 0).then_some(n)?
-        }
-        Some(_) => return None,
-        None if require_port => return None,
-        None => 0,
-    };
-    let ok = !host.is_empty()
-        && if ipv6 {
-            host.bytes()
-                .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'))
-        } else {
-            host.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-        };
-    ok.then(|| (host.to_ascii_lowercase(), (port > 0).then_some(port), ipv6))
-}
-
-/// Validates an HTTP/HTTPS URL and extracts its lowercase host (without port).
+/// Validates an HTTP/HTTPS URL via `cli.wasm::http_sanitize_authority` and extracts its lowercase host.
 #[must_use]
 pub fn sanitize_http_url(raw: &str) -> Option<(String, String)> {
-    if raw.is_empty() || raw.len() > MAX_URL_BYTES || raw.bytes().any(|b| b <= 0x20 || b == 0x7F) {
+    if raw.len() > 8192 {
         return None;
     }
-    let rest = raw
-        .strip_prefix("https://")
-        .or_else(|| raw.strip_prefix("http://"))?;
-    let auth = rest.split(['/', '?', '#']).next()?;
-    if auth.is_empty() || auth.contains('@') || auth.contains('\\') {
-        return None;
-    }
-    parse_host_port(auth, false).map(|(h, _, _)| (h, raw.to_owned()))
+    let bytes = crate::wasm::call_cli_bytes(
+        "http_sanitize_authority",
+        &[
+            crate::wasm::WasmArg::Bytes(raw.as_bytes()),
+            crate::wasm::WasmArg::Scalar(0),
+        ],
+        2_000_000,
+    )
+    .ok()?;
+    let mut r = crate::wasm::tlv::TlvReader::new(&bytes, "http_sanitize_authority");
+    (r.read_u8().ok()? == 0)
+        .then(|| Some((r.read_str().ok()?, r.read_str().ok()?)))
+        .flatten()
 }
 
 impl HttpHostState {
@@ -266,6 +229,29 @@ fn handle_http_request_tlv(
     }
 }
 
+fn build_live_req_wasm(
+    mode: u8,
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&[u8]>,
+    body_path: &str,
+) -> Result<Vec<u8>, String> {
+    let mut w = TlvWriter::with_capacity(128 + url.len() + body_path.len() + headers.len() * 32);
+    w.push_u8(mode);
+    w.push_u32_str(method);
+    w.push_u32_str(url);
+    w.push_u8(u8::from(body.is_some()));
+    w.push_u32(body.map_or(0, <[u8]>::len));
+    w.push_u32_str(body_path);
+    w.push_str_pairs(headers.iter().map(|(k, v)| (k, v)));
+    crate::wasm::call_cli_framed_default(
+        "http_build_live_req",
+        &[crate::wasm::WasmArg::Bytes(&w.into_vec())],
+        10_000_000,
+    )
+}
+
 fn send_live_http_tcp(
     method: &str,
     url: &str,
@@ -273,37 +259,17 @@ fn send_live_http_tcp(
     body: Option<&[u8]>,
     max_bytes: usize,
 ) -> Result<Vec<u8>, String> {
-    let rest = url
-        .strip_prefix("http://")
-        .ok_or_else(|| format!("expected http:// URL, got '{url}'"))?;
-    let (authority, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
-    };
-    let addr = if authority.contains(':') {
-        authority.to_owned()
-    } else {
-        format!("{authority}:80")
-    };
+    let built = build_live_req_wasm(0, method, url, headers, body, "")?;
+    let mut r = TlvReader::new(&built, "http_build_live_req");
+    let e = |err: RuntimeError| err.to_string();
+    let (addr, head) = (r.read_str().map_err(e)?, r.read_bytes().map_err(e)?);
     let mut stream =
         TcpStream::connect(&addr).map_err(|e| format!("failed to connect to '{addr}': {e}"))?;
     let _ = stream.set_read_timeout(Some(HTTP_TIMEOUT));
     let _ = stream.set_write_timeout(Some(HTTP_TIMEOUT));
-    let payload = body.unwrap_or(&[]);
-    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n");
-    for (k, v) in headers {
-        if k.contains('\r') || k.contains('\n') || v.contains('\r') || v.contains('\n') {
-            return Err("invalid CR/LF in HTTP header".to_owned());
-        }
-        let _ = write!(req, "{k}: {v}\r\n");
-    }
-    if body.is_some() || matches!(method, "POST" | "PUT") {
-        let _ = write!(req, "Content-Length: {}\r\n", payload.len());
-    }
-    req.push_str("\r\n");
     stream
-        .write_all(req.as_bytes())
-        .and_then(|()| stream.write_all(payload))
+        .write_all(&head)
+        .and_then(|()| stream.write_all(body.unwrap_or(&[])))
         .and_then(|()| stream.flush())
         .map_err(|e| format!("failed sending HTTP request: {e}"))?;
     let mut raw = Vec::new();
@@ -324,42 +290,23 @@ fn send_live_https_curl(
     headers: &[(String, String)],
     body: Option<&[u8]>,
 ) -> Result<Vec<u8>, String> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let tmp_dir = std::env::temp_dir().join(format!("terrane_http_{}_{nanos}", std::process::id()));
-    std::fs::create_dir_all(&tmp_dir)
-        .map_err(|e| format!("failed to create temp dir for HTTPS transport: {e}"))?;
+    let tmp_dir = crate::spec::oci::unique_temp_dir("terrane_http")?;
     let (hdr_file, body_out, body_in) = (
         tmp_dir.join("headers.txt"),
         tmp_dir.join("body.bin"),
         tmp_dir.join("req.bin"),
     );
-    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-    let mut cfg = format!(
-        "url = \"{}\"\nrequest = \"{}\"\nmax-time = 60\nsilent\nshow-error\n",
-        esc(url),
-        esc(method)
-    );
-    if method == "HEAD" {
-        cfg.push_str("head\n");
-    }
-    for (k, v) in headers {
-        let _ = writeln!(cfg, "header = \"{}: {}\"", esc(k), esc(v));
-    }
     if let Some(payload) = body {
-        std::fs::write(&body_in, payload)
-            .map_err(|e| format!("failed to write request body: {e}"))?;
-        let _ = writeln!(
-            cfg,
-            "data-binary = \"@{}\"",
-            esc(&body_in.to_string_lossy())
-        );
+        std::fs::write(&body_in, payload).map_err(|e| format!("write request body: {e}"))?;
     }
+    let built = build_live_req_wasm(1, method, url, headers, body, &body_in.to_string_lossy())?;
+    let cfg = TlvReader::new(&built, "http_build_live_req")
+        .read_bytes()
+        .map_err(|e| e.to_string())?;
     let mut child = Command::new("curl")
         .args(["--config", "-", "--dump-header"])
         .arg(&hdr_file)
-        .arg("--output")
+        .args(["--output"])
         .arg(&body_out)
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
@@ -367,15 +314,14 @@ fn send_live_https_curl(
         .map_err(|e| format!("failed to invoke 'curl' for HTTPS request: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
-            .write_all(cfg.as_bytes())
-            .map_err(|e| format!("failed writing curl config: {e}"))?;
+            .write_all(&cfg)
+            .map_err(|e| format!("curl stdin: {e}"))?;
     }
     let out = child
         .wait_with_output()
-        .map_err(|e| format!("curl process failed: {e}"))?;
+        .map_err(|e| format!("curl failed: {e}"))?;
     let res = if out.status.success() {
-        let h = std::fs::read(&hdr_file)
-            .map_err(|e| format!("failed reading HTTPS response headers: {e}"))?;
+        let h = std::fs::read(&hdr_file).map_err(|e| format!("read HTTPS headers: {e}"))?;
         let b = if method == "HEAD" {
             Vec::new()
         } else {

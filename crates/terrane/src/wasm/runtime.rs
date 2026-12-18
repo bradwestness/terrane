@@ -166,10 +166,8 @@ pub(crate) fn build_host_linker_for_mask(
             &mut linker,
             "io.write_bytes",
             |mut c: Caller<'_, VirtualHost>, h: i64| {
-                let bytes = read_guest_bytes(&mut c, h, "io.write_bytes")?;
-                c.data_mut()
-                    .stdout
-                    .push_str(&String::from_utf8_lossy(&bytes));
+                let b = read_guest_bytes(&mut c, h, "io.write_bytes")?;
+                c.data_mut().stdout.push_str(&String::from_utf8_lossy(&b));
                 Ok(())
             },
         )?;
@@ -188,7 +186,7 @@ pub(crate) fn build_host_linker_for_mask(
             |mut c: Caller<'_, VirtualHost>| c.data_mut().next_rng(),
         )?;
     }
-    for (bit, register) in [
+    for (bit, reg) in [
         (
             16u16,
             register_async_host_fns as fn(&mut Linker<VirtualHost>) -> Result<(), RuntimeError>,
@@ -201,7 +199,7 @@ pub(crate) fn build_host_linker_for_mask(
         (1024, register_wasm_exec_host_fns),
     ] {
         if allow(bit) {
-            register(&mut linker)?;
+            reg(&mut linker)?;
         }
     }
     Ok(linker)
@@ -316,31 +314,21 @@ static EPOCH_TICKER_STARTED: OnceLock<()> = OnceLock::new();
 
 fn build_runtime(mode: EngineMode) -> Result<SharedRuntime, String> {
     let mut cfg = Config::new();
-    cfg.wasm_component_model(true);
-    match mode {
-        EngineMode::DebugFuel => {
-            cfg.consume_fuel(true);
-        }
-        EngineMode::ReleaseFast => {
-            cfg.consume_fuel(false);
-            cfg.cranelift_opt_level(OptLevel::Speed);
-            cfg.epoch_interruption(false);
-        }
-        EngineMode::ReleaseEpoch => {
-            cfg.consume_fuel(false);
-            cfg.cranelift_opt_level(OptLevel::Speed);
-            cfg.epoch_interruption(true);
-        }
+    cfg.wasm_component_model(true)
+        .consume_fuel(mode == EngineMode::DebugFuel)
+        .epoch_interruption(mode == EngineMode::ReleaseEpoch);
+    if mode != EngineMode::DebugFuel {
+        cfg.cranelift_opt_level(OptLevel::Speed);
     }
     let engine = Engine::new(&cfg).map_err(|e| e.to_string())?;
     let linker = build_host_linker_for_mask(&engine, None).map_err(|e| e.to_string())?;
     let pinned_keys = if mode == EngineMode::DebugFuel {
-        let mut keys: HashSet<[u8; 32]> = crate::wasm::BOOTSTRAP_PASSES
+        crate::wasm::BOOTSTRAP_PASSES
             .iter()
-            .map(|(_, b)| *blake3::hash(b).as_bytes())
-            .collect();
-        keys.insert(*blake3::hash(crate::wasm::BOOTSTRAP_CLI_WASM).as_bytes());
-        keys
+            .map(|&(_, b)| b)
+            .chain([crate::wasm::BOOTSTRAP_CLI_WASM])
+            .map(|b| *blake3::hash(b).as_bytes())
+            .collect()
     } else {
         HashSet::new()
     };
@@ -431,14 +419,14 @@ pub(crate) fn instantiate_cached(
     let module = if let Some(m) = cached {
         m
     } else {
-        let compiled = Module::new(&rt.engine, wasm_bytes)
-            .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+        let m = Module::new(&rt.engine, wasm_bytes)
+            .map_err(|e| crate::wasm::tlv::rt_err(format!("{e:#}")))?;
         let mut g = lock(cache_map);
         if !is_pinned && g.len() >= MAX_CACHED_MODULES {
             g.clear();
         }
-        g.insert(key, compiled.clone());
-        compiled
+        g.insert(key, m.clone());
+        m
     };
     let mut store = prepare_store(&rt.engine, mode, run_cfg)?;
     let instance = if let Some(mask) = run_cfg.allowed_effects_mask {
@@ -447,15 +435,15 @@ pub(crate) fn instantiate_cached(
         let linker = if let Some(l) = cached_l {
             l
         } else {
-            let built = build_host_linker_for_mask(&rt.engine, Some(mask))?;
-            lock(&rt.masked_linkers).insert(mask, built.clone());
-            built
+            let l = build_host_linker_for_mask(&rt.engine, Some(mask))?;
+            lock(&rt.masked_linkers).insert(mask, l.clone());
+            l
         };
         linker.instantiate(&mut store, &module)
     } else {
         rt.linker.instantiate(&mut store, &module)
     }
-    .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    .map_err(|e| crate::wasm::tlv::rt_err(e.to_string()))?;
     if mode == EngineMode::DebugFuel {
         store
             .set_fuel(run_cfg.fuel_limit)

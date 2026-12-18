@@ -12,7 +12,7 @@ report formatters (`check`, `prove`, `verify`, `doc`, `plate inspect`) built on
 - `std` (allow: `alloc`)
 
 ## Limits
-- Wasm size: <= 16 KB
+- Wasm size: <= 24 KB
 - Memory: <= 512 KB
 - Fuel: <= 200,000
 - Overflow: checked
@@ -172,3 +172,22 @@ Formats the multi-line CLI output for `terrane test` from a binary report TLV
 
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 0`
+
+### `smt_parse_get_value(req_tlv: bytes) -> bytes`
+
+Parses Z3 `(get-value ...)` stdout against `(display_name, smt_name)` witness symbol pairs
+(`[u32 stdout_len][stdout][u32 sym_cnt]([u32 disp][u32 smt])*`), extracting balanced values and
+normalizing `(- N)`, 16-hex `#x...`, and 64-bit `#b...` literals into signed decimal strings.
+Returns `[u32 cnt]([u32 disp][u32 value])*`.
+
+- Given `len(req_tlv) <= 1048576`
+- Returns `len(result) >= 4`
+
+### `smt_parse_bundle(bundle: bytes) -> bytes`
+
+Parses a `;@@QUERY` SMT-LIB2 obligation bundle (plus `;@@ERROR` and `;@@STATS pool_used=U pool_cap=C`)
+into `[0][u64 pool_used][u64 pool_cap][u32 qcnt]([u32 fn][u32 kind][u32 line][u32 col][u32 scnt]([u32 u][u32 s])*[u32 script])*`
+or `[1][u32 err_msg]` when `;@@ERROR ` is present.
+
+- Given `len(bundle) <= 134217728`
+- Returns `len(result) >= 1`

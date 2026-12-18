@@ -59,12 +59,31 @@ enum DecodedArg {
 
 use crate::wasm::tlv::encode_err_frame as encode_exec_error;
 
-fn attenuate_child_mask(parent_mask: Option<u16>, requested_mask: i64) -> u16 {
+fn child_run_cfg(
+    req_fuel: u64,
+    default_fuel: u64,
+    max_fuel: u64,
+    depth: u8,
+    parent_mask: Option<u16>,
+    requested_mask: i64,
+) -> RunConfig {
     let parent_bits = parent_mask.unwrap_or(ALL_CAP_BITS);
-    if requested_mask < 0 {
+    let mask = if requested_mask < 0 {
         parent_bits & !CAP_META_MASK
     } else {
         parent_bits & (u16::try_from(requested_mask).unwrap_or(0) & ALL_CAP_BITS)
+    };
+    RunConfig {
+        fuel_limit: (if req_fuel == 0 {
+            default_fuel
+        } else {
+            req_fuel
+        })
+        .min(max_fuel),
+        allowed_effects_mask: Some(mask),
+        wasm_exec_depth: depth.saturating_add(1),
+        wasm_exec_max_fuel: max_fuel,
+        ..RunConfig::default()
     }
 }
 
@@ -117,17 +136,14 @@ fn run_v1_exec(
             DecodedArg::I64Buf(w) => WasmArg::I64Buf(w),
         })
         .collect();
-    let child_cfg = RunConfig {
-        fuel_limit: if req_fuel == 0 {
-            max_fuel
-        } else {
-            req_fuel.min(max_fuel)
-        },
-        allowed_effects_mask: Some(attenuate_child_mask(parent_mask, requested_mask)),
-        wasm_exec_depth: depth.saturating_add(1),
-        wasm_exec_max_fuel: max_fuel,
-        ..RunConfig::default()
-    };
+    let child_cfg = child_run_cfg(
+        req_fuel,
+        max_fuel,
+        max_fuel,
+        depth,
+        parent_mask,
+        requested_mask,
+    );
     let run = run_wasm_args(wasm_bytes, &fn_name, &wasm_args, out_kind, &child_cfg)?;
     let payload = match out_kind {
         OutputKind::Bytes => {
@@ -179,21 +195,17 @@ fn run_v2_exec(
         .into_iter()
         .collect();
     let args = r.read_list(MAX_TYPED_ARGS, |r| decode_typed_val_reader(r, false))?;
-    let mut child_cfg = RunConfig {
-        fuel_limit: if req_fuel == 0 {
-            DEFAULT_CHILD_FUEL
-        } else {
-            req_fuel
-        }
-        .min(max_fuel),
-        allowed_effects_mask: Some(attenuate_child_mask(parent_mask, requested_mask)),
-        wasm_exec_depth: depth.saturating_add(1),
-        wasm_exec_max_fuel: max_fuel,
-        db_entries,
-        fs_files,
-        http_routes,
-        ..RunConfig::default()
-    };
+    let mut child_cfg = child_run_cfg(
+        req_fuel,
+        DEFAULT_CHILD_FUEL,
+        max_fuel,
+        depth,
+        parent_mask,
+        requested_mask,
+    );
+    child_cfg.db_entries = db_entries;
+    child_cfg.fs_files = fs_files;
+    child_cfg.http_routes = http_routes;
     if (vhost_flags & VHOST_FLAG_SEED) != 0 {
         child_cfg.seed = seed;
     }
@@ -344,10 +356,14 @@ fn execute_smt_request(
         .map_err(|err| err.to_string())?;
     let mut w = TlvWriter::with_capacity(17 + report.obligations.len() * 64);
     w.push_u8(0);
-    w.push_u32(report.proved);
-    w.push_u32(report.total);
-    w.push_u32(report.failed);
-    w.push_u32(report.obligations.len());
+    for n in [
+        report.proved,
+        report.total,
+        report.failed,
+        report.obligations.len(),
+    ] {
+        w.push_u32(n);
+    }
     for ob in &report.obligations {
         w.push_u8(match ob.status {
             ObligationStatus::Proved => 0,
@@ -356,9 +372,9 @@ fn execute_smt_request(
         });
         w.push_u32(ob.span.line);
         w.push_u32(ob.span.col);
-        w.push_u32_str(&ob.function);
-        w.push_u32_str(&ob.kind);
-        w.push_u32_str(&ob.description);
+        for s in [&ob.function, &ob.kind, &ob.description] {
+            w.push_u32_str(s);
+        }
         if let Some(ce) = ob.counterexample.as_ref() {
             w.push_str_pairs(ce.iter());
         } else {

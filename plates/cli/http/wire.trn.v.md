@@ -73,3 +73,30 @@ Statically validates `## Routes` entries against declared `## Behavior` exports,
 
 - Given `len(req_tlv) <= 1048576`
 - Returns `len(result) >= 4`
+
+### `http_sanitize_authority(raw: bytes, mode: int) -> bytes`
+
+Validates and normalizes either an HTTP/HTTPS URL (`mode == 0`, returning `[0][u32 host][u32 url]`)
+or a `host:port` / `[ipv6]:port` socket address (`mode == 1`, returning `[0][u32 host][u16 port][u32 norm]`).
+Returns `[1]` on invalid input.
+
+- Given `len(raw) <= 8192 and 0 <= mode <= 1`
+- Returns `len(result) >= 1`
+
+| raw | mode | returns |
+| --- | --- | --- |
+| "https://Example.COM:8443/a?b=1" | 0 | b"\x00\x0b\x00\x00\x00example.com\x1e\x00\x00\x00https://Example.COM:8443/a?b=1" |
+| "ftp://example.com" | 0 | b"\x01" |
+| "LocalHost:8080" | 1 | b"\x00\x09\x00\x00\x00localhost\x90\x1f\x0e\x00\x00\x00localhost:8080" |
+| "[::1]:443" | 1 | b"\x00\x03\x00\x00\x00::1\xbb\x01\x09\x00\x00\x00[::1]:443" |
+| "example.com:0" | 1 | b"\x01" |
+
+### `http_build_live_req(req_tlv: bytes) -> bytes`
+
+Builds either a raw HTTP/1.1 TCP request head (`mode == 0`, returning `[0][u32 addr][u32 head]`,
+rejecting CR/LF header injection) or an escaped `curl --config -` payload (`mode == 1`, returning
+`[0][u32 cfg]`) from `[u8 mode][u32 method][u32 url][u8 has_body][u32 body_len][u32 body_path][u32 hcnt][(u32 k, u32 v)*]`.
+Returns `[1][utf8_err]` on invalid input.
+
+- Given `len(req_tlv) <= 65536`
+- Returns `len(result) >= 1`

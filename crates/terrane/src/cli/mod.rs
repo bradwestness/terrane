@@ -44,7 +44,7 @@ impl CliFields {
         self.pos.next().map(PathBuf::from)
     }
     pub(crate) fn next_path(&mut self, lbl: &str) -> Result<PathBuf> {
-        self.opt_path().with_context(|| format!("missing {lbl}"))
+        self.next_str(lbl).map(PathBuf::from)
     }
     pub(crate) fn str(&self, tag: u8) -> Option<&str> {
         self.vals.get(&tag).map(String::as_str)
@@ -57,9 +57,6 @@ impl CliFields {
     }
     pub(crate) fn z3_bin(&self) -> String {
         self.str(10).unwrap_or("z3").to_owned()
-    }
-    pub(crate) fn plates_or_default(&self) -> PathBuf {
-        self.path(19).unwrap_or_else(|| PathBuf::from("plates"))
     }
     pub(crate) fn seed(&self, default: u64) -> Result<u64> {
         Ok(self.parse(16, "--seed")?.unwrap_or(default))
@@ -92,13 +89,16 @@ impl CliFields {
         })
     }
     pub(crate) fn collect_args(&self) -> Vec<String> {
-        let trailing = self.list(20);
-        if !trailing.is_empty() {
-            trailing.to_vec()
-        } else if let Some(raw) = self.str(15).filter(|s| !s.trim().is_empty()) {
-            raw.split(',').map(|s| s.trim().to_owned()).collect()
+        if self.list(20).is_empty() {
+            self.str(15)
+                .into_iter()
+                .flat_map(|s| s.split(','))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
         } else {
-            Vec::new()
+            self.list(20).to_vec()
         }
     }
 }
@@ -349,11 +349,8 @@ pub(crate) fn cmd_run_self_hosted(file: &Path, f: &CliFields) -> Result<()> {
         .map(String::as_str)
         .context("--fn <FUNCTION> is required when running a raw '.trn' file")?;
     let args: Vec<i64> = f
-        .str(15)
-        .unwrap_or("")
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .collect_args()
+        .iter()
         .map(|s| {
             s.parse()
                 .map_err(|_| anyhow::anyhow!("invalid integer argument '{s}'"))

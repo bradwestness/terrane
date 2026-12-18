@@ -68,9 +68,9 @@ pub fn validate_routes(spec: &Spec, failures: &mut Vec<VerifyFailure>) {
     }
     w.push_u32(spec.routes.len());
     for r in &spec.routes {
-        w.push_u32_str(&r.method);
-        w.push_u32_str(&r.path);
-        w.push_u32_str(&r.handler);
+        for s in [&r.method, &r.path, &r.handler] {
+            w.push_u32_str(s);
+        }
     }
     if let Ok(out) = call_wire_bytes("http_validate_routes", &w.into_vec())
         && let Ok(msgs) = TlvReader::new(&out, "http_validate_routes").read_str_list()
@@ -145,12 +145,12 @@ impl HttpPlateServer {
         let mut rerrs = Vec::new();
         validate_routes(&spec, &mut rerrs);
         if !rerrs.is_empty() {
-            let msgs = rerrs
-                .iter()
-                .map(|f| f.message.as_str())
-                .collect::<Vec<_>>()
-                .join("; ");
-            bail!("invalid ## Routes in plate '{}': {msgs}", plan.name);
+            let msgs: Vec<_> = rerrs.iter().map(|f| f.message.as_str()).collect();
+            bail!(
+                "invalid ## Routes in plate '{}': {}",
+                plan.name,
+                msgs.join("; ")
+            );
         }
         let mut search_roots = crate::spec::test_runner::infer_plate_search_roots(
             &plates_root,
@@ -206,24 +206,20 @@ impl HttpPlateServer {
     pub fn plate_name(&self) -> &str {
         &self.plate
     }
-
     /// Returns the Plate's deterministic BLAKE3 Merkle root.
     #[must_use]
     pub fn merkle_hash(&self) -> &str {
         &self.merkle_hash
     }
-
     /// Returns the bound local TCP socket address.
     pub fn local_addr(&self) -> Result<SocketAddr> {
         self.listener.local_addr().context("read local_addr")
     }
-
     /// Returns the declared `## Routes`.
     #[must_use]
     pub fn routes(&self) -> &[RouteSpec] {
         &self.spec.routes
     }
-
     /// Dispatches a single HTTP request in-process against the compiled Wasm handlers.
     #[must_use]
     pub fn dispatch_virtual(&self, method: &str, target: &str, body: &[u8]) -> HttpResponse {
@@ -261,10 +257,15 @@ impl HttpPlateServer {
                 Ok(r) => r,
                 Err(e) => {
                     let msg = e.to_string();
-                    let busy = ["fuel", "epoch", "interrupt"]
+                    let code = if ["fuel", "epoch", "interrupt"]
                         .iter()
-                        .any(|k| msg.contains(k));
-                    return json_error_response(if busy { 503 } else { 500 }, &msg);
+                        .any(|k| msg.contains(k))
+                    {
+                        503
+                    } else {
+                        500
+                    };
+                    return json_error_response(code, &msg);
                 }
             };
         *db_guard = run_res.db_entries;
@@ -314,16 +315,12 @@ fn load_routes_member(plan: &ResolvedPlatePlan, plates_root: &Path) -> Result<(S
     for m in &plan.members {
         let (_, _, spec, module) =
             load_planned_member(plates_root, m).map_err(anyhow::Error::msg)?;
-        if spec.routes.is_empty() {
-            continue;
-        }
-        if found.is_some() {
+        if !spec.routes.is_empty() && found.replace((spec, module)).is_some() {
             bail!(
-                "plate '{}' has multiple modules declaring ## Routes; keep ## Routes in a single entrypoint module",
+                "plate '{}' has multiple modules declaring ## Routes",
                 plan.name
             );
         }
-        found = Some((spec, module));
     }
     found.ok_or_else(|| anyhow::anyhow!("plate '{}' has no module declaring ## Routes", plan.name))
 }
@@ -348,18 +345,22 @@ fn read_http_request(stream: TcpStream) -> Result<RawHttpReq, (u16, String)> {
     }
     let raw = call_wire_bytes("http_parse_request_head", &head_buf).map_err(|e| (400, e))?;
     let mut r = TlvReader::new(&raw, "http_parse_request_head");
-    let e400 = |err: RuntimeError| (400, err.to_string());
-    if r.read_u8().map_err(e400)? != 0 {
-        let code = u16::try_from(r.read_u16().unwrap_or(400)).unwrap_or(400);
-        return Err((
-            code,
-            r.read_str().unwrap_or_else(|_| "bad request".to_owned()),
-        ));
-    }
-    let method = r.read_str().map_err(e400)?;
-    let target = r.read_str().map_err(e400)?;
-    let content_len = r.read_u32().map_err(e400)?;
-    let headers = r.read_bytes().map_err(e400)?;
+    let (method, target, content_len, headers) = (|| -> Result<_, (u16, String)> {
+        let e400 = |err: RuntimeError| (400, err.to_string());
+        if r.read_u8().map_err(e400)? != 0 {
+            let code = u16::try_from(r.read_u16().unwrap_or(400)).unwrap_or(400);
+            return Err((
+                code,
+                r.read_str().unwrap_or_else(|_| "bad request".to_owned()),
+            ));
+        }
+        Ok((
+            r.read_str().map_err(e400)?,
+            r.read_str().map_err(e400)?,
+            r.read_u32().map_err(e400)?,
+            r.read_bytes().map_err(e400)?,
+        ))
+    })()?;
     let mut body = vec![0u8; content_len];
     if content_len > 0 {
         reader
@@ -402,15 +403,14 @@ fn decode_response_envelope(env: &[u8], fuel_consumed: u64) -> HttpResponse {
                 .unwrap_or_else(|_| "malformed response envelope".to_owned()),
         );
     }
-    let (Ok(status_u), Ok(content_type), Ok(body)) = (r.read_u16(), r.read_str(), r.read_bytes())
-    else {
+    let (Ok(st), Ok(content_type), Ok(body)) = (r.read_u16(), r.read_str(), r.read_bytes()) else {
         return json_error_response(500, "truncated response envelope");
     };
     let headers = r
         .read_list(usize::MAX, |r| Ok((r.read_str()?, r.read_str()?)))
         .unwrap_or_default();
     HttpResponse {
-        status: u16::try_from(status_u).unwrap_or(500),
+        status: u16::try_from(st).unwrap_or(500),
         content_type,
         headers,
         body,
@@ -474,14 +474,14 @@ fn dispatch_route(
         resp.allow = (!allow.is_empty()).then_some(allow);
         return Err(resp);
     }
-    (|| -> Result<_, RuntimeError> {
-        let handler = r.read_str()?;
-        let args = r.read_list(usize::MAX, |r| match r.read_u8()? {
+    let e500 = |e: RuntimeError| json_error_response(500, &e.to_string());
+    let handler = r.read_str().map_err(e500)?;
+    let args = r
+        .read_list(usize::MAX, |r| match r.read_u8()? {
             1 => Ok(TypedVal::I64(r.read_i64()?)),
             4 => Ok(TypedVal::Bytes(r.read_bytes()?)),
-            _ => Err(RuntimeError::Wasmtime("unsupported arg tag".to_owned())),
-        })?;
-        Ok((handler, args))
-    })()
-    .map_err(|e| json_error_response(500, &e.to_string()))
+            _ => Err(crate::wasm::tlv::rt_err("unsupported arg tag")),
+        })
+        .map_err(e500)?;
+    Ok((handler, args))
 }

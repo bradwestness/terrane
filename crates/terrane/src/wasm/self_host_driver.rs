@@ -6,7 +6,7 @@ use crate::smt::{ProofReport, Z3Config};
 use crate::wasm::bridge::{OutputKind, decode_le_i64s, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::self_host_check::{SelfHostCheckOutput, decode_check_words};
-use crate::wasm::tlv::{TlvReader, TlvWriter, split_status_frame};
+use crate::wasm::tlv::{TlvReader, TlvWriter, rt_err, split_status_frame};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -356,6 +356,10 @@ fn decode_compile_verify_output(
 ) -> Result<CompileVerifyOutput, RuntimeError> {
     let mut r = TlvReader::new(payload, "run_compile_verify");
     let outcome_tag = r.read_u8()?;
+    let mut f6 = [0u64; 6];
+    for s in &mut f6 {
+        *s = r.read_u64()?;
+    }
     let [
         total_fuel,
         lex_fuel,
@@ -363,15 +367,12 @@ fn decode_compile_verify_output(
         check_fuel,
         vcgen_fuel,
         emit_fuel,
-    ] = [
-        r.read_u64()?,
-        r.read_u64()?,
-        r.read_u64()?,
-        r.read_u64()?,
-        r.read_u64()?,
-        r.read_u64()?,
-    ];
+    ] = f6;
     let total_child_arena = u32::try_from(r.read_u32()?).unwrap_or(u32::MAX);
+    let mut b7 = Vec::with_capacity(7);
+    for _ in 0..7 {
+        b7.push(r.read_bytes()?);
+    }
     let [
         chk_raw,
         overlay_err_raw,
@@ -380,15 +381,7 @@ fn decode_compile_verify_output(
         contracted_raw,
         smt_raw,
         wasm_bytes,
-    ] = [
-        r.read_bytes()?,
-        r.read_bytes()?,
-        r.read_bytes()?,
-        r.read_bytes()?,
-        r.read_bytes()?,
-        r.read_bytes()?,
-        r.read_bytes()?,
-    ];
+    ]: [Vec<u8>; 7] = b7.try_into().expect("7 byte fields");
     let check = decode_check_words(
         req.mod_src,
         &decode_le_i64s(&chk_raw),
@@ -398,9 +391,8 @@ fn decode_compile_verify_output(
     )?;
     let contracted_src = (!contracted_raw.is_empty())
         .then(|| {
-            String::from_utf8(contracted_raw).map_err(|e| {
-                RuntimeError::Wasmtime(format!("run_compile_verify bad contracted UTF-8: {e}"))
-            })
+            String::from_utf8(contracted_raw)
+                .map_err(|e| rt_err(format!("run_compile_verify bad contracted UTF-8: {e}")))
         })
         .transpose()?;
     let outcome = match outcome_tag {
@@ -418,26 +410,28 @@ fn decode_compile_verify_output(
             )?)
         }
         other => {
-            return Err(RuntimeError::Wasmtime(format!(
+            return Err(rt_err(format!(
                 "run_compile_verify unknown outcome {other}"
             )));
         }
     };
-    let smt_report = if smt_raw.is_empty() {
-        None
-    } else if let Some(res) = last_smt {
-        Some(res.map(|mut r| {
-            req.module_name.clone_into(&mut r.module);
-            r
-        }))
-    } else {
-        let mut sr = TlvReader::new(&smt_raw, "smt.solve");
-        Some(Err(if sr.read_u8()? != 0 {
-            sr.read_str()?
-        } else {
-            "missing host smt.solve report".to_owned()
-        }))
-    };
+    let smt_report = (!smt_raw.is_empty())
+        .then(|| -> Result<_, RuntimeError> {
+            Ok(if let Some(res) = last_smt {
+                res.map(|mut r| {
+                    req.module_name.clone_into(&mut r.module);
+                    r
+                })
+            } else {
+                let mut sr = TlvReader::new(&smt_raw, "smt.solve");
+                Err(if sr.read_u8()? != 0 {
+                    sr.read_str()?
+                } else {
+                    "missing host smt.solve report".to_owned()
+                })
+            })
+        })
+        .transpose()?;
     Ok(CompileVerifyOutput {
         outcome,
         check,
@@ -455,16 +449,12 @@ fn decode_compile_verify_output(
 fn encode_allow_exports_uleb(allowed: Option<&BTreeSet<String>>) -> Result<Vec<u8>, RuntimeError> {
     let mut out = Vec::new();
     for name in allowed.into_iter().flatten() {
-        let mut nlen = u32::try_from(name.len())
-            .map_err(|_| RuntimeError::Wasmtime("export name exceeds u32 length".to_owned()))?;
-        loop {
-            let b = (nlen & 0x7F) as u8;
-            nlen >>= 7;
-            out.push(if nlen != 0 { b | 0x80 } else { b });
-            if nlen == 0 {
-                break;
-            }
+        let mut n = u32::try_from(name.len()).map_err(|_| rt_err("export name exceeds u32"))?;
+        while n >= 0x80 {
+            out.push(u8::try_from(n & 0x7F).unwrap_or(0) | 0x80);
+            n >>= 7;
         }
+        out.push(u8::try_from(n & 0x7F).unwrap_or(0));
         out.extend_from_slice(name.as_bytes());
     }
     Ok(out)

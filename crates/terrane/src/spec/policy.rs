@@ -137,6 +137,22 @@ fn read_violations(r: &mut TlvReader<'_>) -> Result<Vec<VerifyFailure>, String> 
         .collect())
 }
 
+fn merge_policy_onto(
+    child: &Spec,
+    caps: CapabilityPolicy,
+    budget: Budget,
+    mut bindings: BTreeMap<String, String>,
+) -> Spec {
+    let mut effective = child.clone();
+    effective.capabilities = caps;
+    effective.budget = budget;
+    if !bindings.is_empty() {
+        bindings.extend(child.bindings.iter().map(|(k, v)| (k.clone(), v.clone())));
+        effective.bindings = bindings;
+    }
+    effective
+}
+
 /// Applies an ancestor policy ceiling onto `child` via `cli.wasm::compose_policy_chain`.
 #[must_use]
 pub fn apply_policy_ceiling(
@@ -144,7 +160,6 @@ pub fn apply_policy_ceiling(
     policy_label: &str,
     child: &Spec,
 ) -> (Spec, Vec<VerifyFailure>) {
-    let mut effective = child.clone();
     let mut w = TlvWriter::with_capacity(200);
     w.push_u32(1);
     w.push_u32_str(policy_label);
@@ -157,21 +172,17 @@ pub fn apply_policy_ceiling(
         POLICY_FUEL,
     ) {
         Ok(b) => b,
-        Err(msg) => return (effective, vec![VerifyFailure::new("policy", msg)]),
+        Err(msg) => return (child.clone(), vec![VerifyFailure::new("policy", msg)]),
     };
     let mut r = TlvReader::new(&rest, "compose_policy_chain");
     let Ok((caps, budget)) = read_hdr9(&mut r) else {
-        return (effective, Vec::new());
+        return (child.clone(), Vec::new());
     };
-    let violations = read_violations(&mut r).unwrap_or_default();
-    effective.capabilities = caps;
-    effective.budget = budget;
-    if !policy.bindings.is_empty() {
-        let mut merged = policy.bindings.clone();
-        merged.extend(child.bindings.iter().map(|(k, v)| (k.clone(), v.clone())));
-        effective.bindings = merged;
-    }
-    (effective, violations)
+    let viols = read_violations(&mut r).unwrap_or_default();
+    (
+        merge_policy_onto(child, caps, budget, policy.bindings.clone()),
+        viols,
+    )
 }
 
 /// Collects ancestor `_plate.trn.v.md` files from `start_dir` upward (outermost first).
@@ -259,18 +270,10 @@ pub(crate) fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<Str
 /// Applies all ancestor `_plate.trn.v.md` manifests above `spec_path` onto `spec`.
 #[must_use]
 pub fn apply_ancestor_plate_ceilings(spec_path: &Path, spec: &Spec) -> (Spec, Vec<VerifyFailure>) {
-    let Some((caps, budget, viols, mut bindings)) = load_ancestor_plates(spec_path, Some(spec))
-    else {
-        return (spec.clone(), Vec::new());
-    };
-    let mut effective = spec.clone();
-    effective.capabilities = caps;
-    effective.budget = budget;
-    if !bindings.is_empty() {
-        bindings.extend(spec.bindings.iter().map(|(k, v)| (k.clone(), v.clone())));
-        effective.bindings = bindings;
-    }
-    (effective, viols)
+    load_ancestor_plates(spec_path, Some(spec)).map_or_else(
+        || (spec.clone(), Vec::new()),
+        |(caps, budget, viols, bindings)| (merge_policy_onto(spec, caps, budget, bindings), viols),
+    )
 }
 
 /// Resolves all `## Interface` dependencies transitively reachable from `spec`, proves behavioral

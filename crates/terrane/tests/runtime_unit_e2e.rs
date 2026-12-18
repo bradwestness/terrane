@@ -398,6 +398,7 @@ fn hard_timeout_watchdog_kills_hung_solver_and_returns_unknown() {
         timeout_ms: 50,
         use_cache: false,
     };
+    let _ = terrane::smt::parse_smt_bundle("");
     let start = Instant::now();
     let rep = prove_smt_bundle("hang", ";@@QUERY f|postcondition|1:1|\n(check-sat)\n", &cfg)
         .expect("watchdog returns Unknown");

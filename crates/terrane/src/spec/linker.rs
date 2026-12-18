@@ -203,14 +203,15 @@ pub fn resolve_and_link_with_z3(
 ) -> Result<LinkedProgram, Vec<VerifyFailure>> {
     let local_functions: BTreeSet<String> =
         module.functions.iter().map(|f| f.name.clone()).collect();
+    let empty_linked = || LinkedProgram {
+        module: module.clone(),
+        local_functions: local_functions.clone(),
+        imported_functions: Vec::new(),
+        resolved_plates: Vec::new(),
+        inherited_invariants: Vec::new(),
+    };
     if spec.deps.is_empty() && spec.bindings.is_empty() {
-        return Ok(LinkedProgram {
-            module: module.clone(),
-            local_functions,
-            imported_functions: Vec::new(),
-            resolved_plates: Vec::new(),
-            inherited_invariants: Vec::new(),
-        });
+        return Ok(empty_linked());
     }
     let mod_src = format_module(module);
     let (fs_host_root, fs_host_mounts, root_count) = prepare_search_mounts(search_roots);
@@ -223,13 +224,7 @@ pub fn resolve_and_link_with_z3(
         z3,
     )?;
     if spec.deps.is_empty() {
-        return Ok(LinkedProgram {
-            module: module.clone(),
-            local_functions,
-            imported_functions: Vec::new(),
-            resolved_plates: Vec::new(),
-            inherited_invariants: Vec::new(),
-        });
+        return Ok(empty_linked());
     }
     let mut w = TlvWriter::with_capacity(mod_src.len() + 256);
     w.push_u32(root_count);
@@ -344,21 +339,16 @@ fn dep_fail(message: String) -> VerifyFailure {
 /// Reads a `.trn` module file and links any sibling spec's `## Dependencies` into formatted IR.
 pub fn resolve_linked_trn_source(trn_path: &Path) -> Result<String, String> {
     let raw = crate::spec::read_module_source(trn_path)?;
-    let (Some(trn_dir), Some(stem)) = (
-        trn_path.parent(),
-        trn_path.file_stem().and_then(|s| s.to_str()),
-    ) else {
+    let Some(spec_path) = trn_path
+        .parent()
+        .filter(|d| d.file_name().and_then(|n| n.to_str()) == Some(crate::spec::TRN_DIR_NAME))
+        .and_then(Path::parent)
+        .zip(trn_path.file_stem().and_then(|s| s.to_str()))
+        .map(|(d, s)| d.join(format!("{s}.trn.v.md")))
+        .filter(|p| p.is_file())
+    else {
         return Ok(raw);
     };
-    if trn_dir.file_name().and_then(|n| n.to_str()) != Some(crate::spec::TRN_DIR_NAME) {
-        return Ok(raw);
-    }
-    let Some(spec_path) = trn_dir.parent().map(|d| d.join(format!("{stem}.trn.v.md"))) else {
-        return Ok(raw);
-    };
-    if !spec_path.is_file() {
-        return Ok(raw);
-    }
     let spec_src = fs::read_to_string(&spec_path)
         .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
     let mut spec = crate::spec::parse_spec(&spec_src)

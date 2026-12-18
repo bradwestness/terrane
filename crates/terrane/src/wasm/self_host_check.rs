@@ -439,12 +439,8 @@ pub fn lint_markdown_spec_self_hosted(
         usize::try_from(words[3]).unwrap_or(0),
     );
     let name = src
-        .as_bytes()
         .get(ns..ne)
-        .and_then(|b| std::str::from_utf8(b).ok())
-        .ok_or_else(|| {
-            RuntimeError::Wasmtime(format!("invalid name span [{ns}..{ne}] from lint_spec_md"))
-        })?
+        .ok_or_else(|| crate::wasm::tlv::rt_err(format!("invalid name span [{ns}..{ne}]")))?
         .to_owned();
     Ok(Ok(SelfHostLintSummary {
         name,
