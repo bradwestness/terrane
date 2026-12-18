@@ -67,14 +67,18 @@ impl VirtualHost {
     }
 
     pub(crate) fn next_rng(&mut self) -> i64 {
-        let mut x = self.rng_state;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.rng_state = x;
         self.rng_draws += 1;
-        i64::from_ne_bytes(x.wrapping_mul(0x2545_F491_4F6C_DD1D).to_ne_bytes())
+        xorshift64star(&mut self.rng_state).cast_signed()
     }
+}
+
+pub(crate) const fn xorshift64star(state: &mut u64) -> u64 {
+    let mut x = *state;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *state = x;
+    x.wrapping_mul(0x2545_F491_4F6C_DD1D)
 }
 
 pub(crate) fn import_capability(module: &str, name: &str) -> Option<(u16, &'static str)> {
@@ -161,7 +165,7 @@ pub(crate) fn build_host_linker_for_mask(
         wrap_env(
             &mut linker,
             "io.write_bytes",
-            |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<()> {
+            |mut c: Caller<'_, VirtualHost>, h: i64| {
                 let bytes = read_guest_bytes(&mut c, h, "io.write_bytes")?;
                 c.data_mut()
                     .stdout

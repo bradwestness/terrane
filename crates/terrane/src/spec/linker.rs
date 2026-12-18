@@ -8,10 +8,7 @@ use crate::spec::policy::{effects_to_mask, mask_to_effects, prepare_interface_ov
 use crate::spec::verify::VerifyFailure;
 use crate::spec::{Budget, CapabilityPolicy, Spec};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, RuntimeError, SmtMode, WasmArg, call_cli_framed,
-    parse_module, run_wasm_args,
-};
+use crate::wasm::{RunConfig, RuntimeError, SmtMode, WasmArg, call_cli_framed, parse_module};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -115,9 +112,7 @@ fn decode_plate_plan(payload: &[u8]) -> Result<ResolvedPlatePlan, RuntimeError> 
         })
         .transpose()?;
     let includes = r.read_str_list()?;
-    let mem_cnt = r.read_u32()?;
-    let mut members = Vec::with_capacity(mem_cnt);
-    for _ in 0..mem_cnt {
+    let members = r.read_list(usize::MAX, |r| {
         let (namespace, spec_rel, module_rel, spec_hash, module_hash, fn_count) = (
             r.read_str()?,
             r.read_str()?,
@@ -128,7 +123,7 @@ fn decode_plate_plan(payload: &[u8]) -> Result<ResolvedPlatePlan, RuntimeError> 
         );
         let (capabilities, budget) =
             unpack_policy_and_budget(r.read_i64()?, r.read_i64()?, r.read_i64()?, r.read_i64()?);
-        members.push(PlateMemberMetadata {
+        Ok(PlateMemberMetadata {
             namespace,
             spec_rel,
             module_rel,
@@ -137,8 +132,8 @@ fn decode_plate_plan(payload: &[u8]) -> Result<ResolvedPlatePlan, RuntimeError> 
             fn_count,
             capabilities,
             budget,
-        });
-    }
+        })
+    })?;
     Ok(ResolvedPlatePlan {
         name,
         is_root,
@@ -258,24 +253,8 @@ pub fn resolve_and_link_with_z3(
         fs_max_file_bytes: 4 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let raw = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
-        "link_module",
-        &[WasmArg::Bytes(&w.into_vec())],
-        OutputKind::Bytes,
-        &cfg,
-    )
-    .map_err(|e| {
-        vec![dep_fail(format!(
-            "self-hosted cli.wasm::link_module failed: {e}"
-        ))]
-    })?
-    .output_bytes
-    .ok_or_else(|| {
-        vec![dep_fail(
-            "cli.wasm::link_module returned no bytes".to_owned(),
-        )]
-    })?;
+    let raw = crate::wasm::call_cli_raw("link_module", &[WasmArg::Bytes(&w.into_vec())], &cfg)
+        .map_err(|e| vec![dep_fail(format!("{e}"))])?;
     decode_link_response(&raw, local_functions)
 }
 
@@ -304,68 +283,51 @@ fn prepare_search_mounts(
     }
 }
 
-type LinkPayload = (
-    String,
-    Vec<String>,
-    Vec<PlateSummary>,
-    Vec<(String, String)>,
-);
-
-fn decode_link_inner(raw: &[u8]) -> Result<Result<LinkPayload, Vec<String>>, RuntimeError> {
-    let mut r = TlvReader::new(raw, "cli.wasm::link_module");
-    if r.read_u8()? != 0 {
-        return Ok(Err(r.read_str_list()?));
-    }
-    let (linked_src, imported_functions, plate_cnt) =
-        (r.read_str()?, r.read_str_list()?, r.read_u32()?);
-    let mut resolved_plates = Vec::with_capacity(plate_cnt);
-    for _ in 0..plate_cnt {
-        let (name, merkle_hash, has_allowlist) = (r.read_str()?, r.read_str()?, r.read_u8()? != 0);
-        let allow_mask = u16::try_from(r.read_u32()? & 0xFFFF).unwrap_or(0);
-        let allowed_effects = has_allowlist.then(|| {
-            mask_to_effects(allow_mask)
-                .into_iter()
-                .map(|e| e.to_string())
-                .collect()
-        });
-        let (entrypoint, includes, members) =
-            (r.read_opt_str()?, r.read_str_list()?, r.read_str_list()?);
-        resolved_plates.push(PlateSummary {
-            name,
-            merkle_hash,
-            includes,
-            entrypoint,
-            members,
-            allowed_effects,
-        });
-    }
-    let mut inherited_invariants = Vec::new();
-    if r.remaining() >= 4 {
-        let inv_cnt = r.read_u32()?;
-        inherited_invariants.reserve(inv_cnt);
-        for _ in 0..inv_cnt {
-            inherited_invariants.push((r.read_u16_str()?, r.read_str()?));
-        }
-    }
-    Ok(Ok((
-        linked_src,
-        imported_functions,
-        resolved_plates,
-        inherited_invariants,
-    )))
-}
-
 fn decode_link_response(
     raw: &[u8],
     local_functions: BTreeSet<String>,
 ) -> Result<LinkedProgram, Vec<VerifyFailure>> {
-    let (linked_src, imported_functions, resolved_plates, inherited_invariants) =
-        match decode_link_inner(raw).map_err(|e| vec![dep_fail(e.to_string())])? {
-            Ok(v) => v,
-            Err(msgs) => return Err(msgs.into_iter().map(dep_fail).collect()),
-        };
+    let mut r = TlvReader::new(raw, "cli.wasm::link_module");
+    let e = |err: RuntimeError| vec![dep_fail(err.to_string())];
+    if r.read_u8().map_err(e)? != 0 {
+        return Err(r
+            .read_str_list()
+            .map_err(e)?
+            .into_iter()
+            .map(dep_fail)
+            .collect());
+    }
+    let linked_src = r.read_str().map_err(e)?;
+    let imported_functions = r.read_str_list().map_err(e)?;
+    let resolved_plates = r
+        .read_list(usize::MAX, |r| {
+            let (name, merkle_hash, has_allowlist) =
+                (r.read_str()?, r.read_str()?, r.read_u8()? != 0);
+            let allow_mask = u16::try_from(r.read_u32()? & 0xFFFF).unwrap_or(0);
+            let allowed_effects = has_allowlist.then(|| {
+                mask_to_effects(allow_mask)
+                    .into_iter()
+                    .map(|ef| ef.to_string())
+                    .collect()
+            });
+            Ok(PlateSummary {
+                name,
+                merkle_hash,
+                entrypoint: r.read_opt_str()?,
+                includes: r.read_str_list()?,
+                members: r.read_str_list()?,
+                allowed_effects,
+            })
+        })
+        .map_err(e)?;
+    let inherited_invariants = if r.remaining() >= 4 {
+        r.read_list(usize::MAX, |r| Ok((r.read_u16_str()?, r.read_str()?)))
+            .map_err(e)?
+    } else {
+        Vec::new()
+    };
     let module = parse_module(&linked_src)
-        .map_err(|e| vec![dep_fail(format!("failed to parse linked module: {e}"))])?;
+        .map_err(|err| vec![dep_fail(format!("failed to parse linked module: {err}"))])?;
     Ok(LinkedProgram {
         module,
         local_functions,

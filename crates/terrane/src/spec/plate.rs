@@ -215,6 +215,25 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
     })
 }
 
+pub(crate) fn load_effective_spec_and_module(
+    spec_path: &Path,
+    module_path: &Path,
+    caps: &CapabilityPolicy,
+    budget: &Budget,
+) -> Result<(Spec, Module), String> {
+    let spec_raw = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
+    let mut spec = parse_spec(&spec_raw)
+        .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
+    spec.capabilities = caps.clone();
+    spec.budget = budget.clone();
+    crate::spec::policy::collect_ancestor_bindings(spec_path, &mut spec.bindings);
+    let mod_raw = read_module_source(module_path)?;
+    let module = parse_module(&mod_raw)
+        .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
+    Ok((spec, module))
+}
+
 pub(crate) fn load_planned_member(
     plates_root: &Path,
     m: &PlateMemberMetadata,
@@ -223,16 +242,8 @@ pub(crate) fn load_planned_member(
         plates_root.join(&m.spec_rel),
         plates_root.join(&m.module_rel),
     );
-    let spec_raw = fs::read_to_string(&spec_path)
-        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
-    let mut spec = parse_spec(&spec_raw)
-        .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
-    spec.capabilities = m.capabilities.clone();
-    spec.budget = m.budget.clone();
-    crate::spec::policy::collect_ancestor_bindings(&spec_path, &mut spec.bindings);
-    let mod_raw = read_module_source(&module_path)?;
-    let module = parse_module(&mod_raw)
-        .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
+    let (spec, module) =
+        load_effective_spec_and_module(&spec_path, &module_path, &m.capabilities, &m.budget)?;
     Ok((spec_path, module_path, spec, module))
 }
 
@@ -250,6 +261,19 @@ fn non_empty_root(p: &Path) -> PathBuf {
     } else {
         p.to_path_buf()
     }
+}
+
+pub(crate) fn dedup_roots(
+    primary: &Path,
+    extras: impl IntoIterator<Item = PathBuf>,
+) -> Vec<PathBuf> {
+    let mut roots = vec![primary.to_path_buf()];
+    for r in extras {
+        if !roots.contains(&r) {
+            roots.push(r);
+        }
+    }
+    roots
 }
 
 /// Resolves an optional CLI Plate target into `(plate_name, plates_root)`.
@@ -271,18 +295,19 @@ pub fn resolve_plate_target(
             RunConfig::with_fs_root(default_plates_dir.to_path_buf(), true, 4_000_000_000);
         cfg.fs_max_file_bytes = 4 * 1024 * 1024;
         let rest = call_cli_framed("discover_executable_plates", &[], &cfg)?;
-        let mut r = TlvReader::new(&rest, "discover_executable_plates");
-        let found = r.read_str_list().map_err(|e| e.to_string())?;
-        r.expect_eof().map_err(|e| e.to_string())?;
-        if found.len() == 1 {
-            return Ok((found[0].clone(), default_plates_dir.to_path_buf()));
-        }
-        if found.len() > 1 {
-            return Err(format!(
-                "multiple executable plates found under '{}': {}; specify one explicitly",
-                default_plates_dir.display(),
-                found.join(", ")
-            ));
+        let found = TlvReader::new(&rest, "discover_executable_plates")
+            .read_str_list()
+            .map_err(|e| e.to_string())?;
+        match found.as_slice() {
+            [one] => return Ok((one.clone(), default_plates_dir.to_path_buf())),
+            many if many.len() > 1 => {
+                return Err(format!(
+                    "multiple executable plates found under '{}': {}; specify one explicitly",
+                    default_plates_dir.display(),
+                    many.join(", ")
+                ));
+            }
+            _ => {}
         }
     }
     Err(format!(
@@ -300,10 +325,9 @@ fn resolve_explicit_target(
         if mp.is_file() {
             let name = read_manifest_name(&mp)?;
             let root = if raw.ends_with(&name) {
-                let mut cur = raw;
-                for _ in name.split('/') {
-                    cur = cur.parent().unwrap_or(Path::new(""));
-                }
+                let cur = name
+                    .split('/')
+                    .fold(raw, |c, _| c.parent().unwrap_or(Path::new("")));
                 non_empty_root(cur)
             } else {
                 raw.to_path_buf()

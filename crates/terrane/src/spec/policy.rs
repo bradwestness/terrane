@@ -7,12 +7,12 @@ use crate::spec::linker::unpack_policy_and_budget;
 use crate::spec::plate::PLATE_FILENAME;
 use crate::spec::verify::VerifyFailure;
 use crate::spec::{Budget, CapabilityPolicy, Spec};
-use crate::wasm::bootstrap::{
+use crate::wasm::call_cli_framed_default;
+use crate::wasm::self_host_driver::{
     PASS_CHECKER, PASS_LEXER, PASS_PARSER, PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
 };
-use crate::wasm::call_cli_framed_default;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
+use crate::wasm::{RunConfig, WasmArg};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -103,18 +103,30 @@ fn push_spec_hdr9(w: &mut TlvWriter, spec: &Spec) {
     }
 }
 
+pub(crate) fn read_complexity_limits(
+    r: &mut TlvReader<'_>,
+) -> Result<[Option<u32>; 5], crate::wasm::RuntimeError> {
+    let mut out = [None; 5];
+    for slot in &mut out {
+        let v = r.read_i64()?;
+        *slot = (v >= 0).then(|| u32::try_from(v).unwrap_or(u32::MAX));
+    }
+    Ok(out)
+}
+
 pub(crate) fn read_hdr9(
     r: &mut TlvReader<'_>,
 ) -> Result<(CapabilityPolicy, Budget), crate::wasm::RuntimeError> {
-    let (caps, mut budget) =
+    let (caps, mut b) =
         unpack_policy_and_budget(r.read_i64()?, r.read_i64()?, r.read_i64()?, r.read_i64()?);
-    let opt = |v: i64| (v >= 0).then(|| u32::try_from(v).unwrap_or(u32::MAX));
-    budget.max_fn_params = opt(r.read_i64()?);
-    budget.max_fn_branches = opt(r.read_i64()?);
-    budget.max_loop_depth = opt(r.read_i64()?);
-    budget.max_fn_lines = opt(r.read_i64()?);
-    budget.max_file_lines = opt(r.read_i64()?);
-    Ok((caps, budget))
+    [
+        b.max_fn_params,
+        b.max_fn_branches,
+        b.max_loop_depth,
+        b.max_fn_lines,
+        b.max_file_lines,
+    ] = read_complexity_limits(r)?;
+    Ok((caps, b))
 }
 
 fn read_violations(r: &mut TlvReader<'_>) -> Result<Vec<VerifyFailure>, String> {
@@ -165,34 +177,32 @@ pub fn apply_policy_ceiling(
 /// Collects ancestor `_plate.trn.v.md` files from `start_dir` upward (outermost first).
 #[must_use]
 pub fn ancestor_plate_files(start_dir: &Path) -> Vec<PathBuf> {
-    let mut chain = Vec::new();
-    let mut cur = Some(start_dir);
-    while let Some(dir) = cur {
-        let candidate = dir.join(PLATE_FILENAME);
-        if candidate.is_file() {
-            chain.push(candidate);
-        }
-        cur = dir.parent().filter(|p| !p.as_os_str().is_empty());
-    }
+    let mut chain: Vec<_> = std::iter::successors(Some(start_dir), |d| {
+        d.parent().filter(|p| !p.as_os_str().is_empty())
+    })
+    .map(|d| d.join(PLATE_FILENAME))
+    .filter(|p| p.is_file())
+    .collect();
     chain.reverse();
     chain
 }
 
-struct AncestorPlateResult {
-    had_any: bool,
-    caps: CapabilityPolicy,
-    budget: Budget,
-    viols: Vec<VerifyFailure>,
-    bindings: BTreeMap<String, String>,
-}
+type AncestorPlateResult = (
+    CapabilityPolicy,
+    Budget,
+    Vec<VerifyFailure>,
+    BTreeMap<String, String>,
+);
 
-fn run_ancestor_plates_wasm(
-    files: &[PathBuf],
-    child: Option<&Spec>,
-) -> Option<AncestorPlateResult> {
+fn load_ancestor_plates(path: &Path, child: Option<&Spec>) -> Option<AncestorPlateResult> {
+    let dir = if path.is_dir() { path } else { path.parent()? };
+    let files = ancestor_plate_files(dir);
+    if files.is_empty() {
+        return None;
+    }
     let mut w = TlvWriter::with_capacity(512);
     w.push_u32(files.len());
-    for p in files {
+    for p in &files {
         w.push_u32_str(&p.display().to_string());
         w.push_u32_bytes(&std::fs::read(p).unwrap_or_default());
     }
@@ -207,32 +217,22 @@ fn run_ancestor_plates_wasm(
     )
     .ok()?;
     let mut r = TlvReader::new(&rest, "compose_ancestor_plates");
-    let had_any = r.read_u8().ok()? != 0;
+    if r.read_u8().ok()? == 0 {
+        return None;
+    }
     let (caps, budget) = read_hdr9(&mut r).ok()?;
-    let viols = read_violations(&mut r).ok()?;
-    let bindings = r.read_str_map().ok()?;
-    Some(AncestorPlateResult {
-        had_any,
+    Some((
         caps,
         budget,
-        viols,
-        bindings,
-    })
-}
-
-fn load_ancestor_plates(path: &Path, child: Option<&Spec>) -> Option<AncestorPlateResult> {
-    let dir = if path.is_dir() { path } else { path.parent()? };
-    let files = ancestor_plate_files(dir);
-    (!files.is_empty())
-        .then(|| run_ancestor_plates_wasm(&files, child))
-        .flatten()
-        .filter(|r| r.had_any)
+        read_violations(&mut r).ok()?,
+        r.read_str_map().ok()?,
+    ))
 }
 
 /// Resolves effective ancestor `_plate.trn.v.md` complexity limits for a standalone `.trn` path.
 #[must_use]
 pub fn resolve_ancestor_complexity_limits(path: &Path) -> [i64; 5] {
-    load_ancestor_plates(path, None).map_or([0; 5], |r| budget_complexity_limits(&r.budget))
+    load_ancestor_plates(path, None).map_or([0; 5], |(_, b, _, _)| budget_complexity_limits(&b))
 }
 
 #[must_use]
@@ -249,8 +249,8 @@ pub(crate) fn budget_complexity_limits(budget: &Budget) -> [i64; 5] {
 
 /// Collects ancestor `_plate.trn.v.md` `## Bindings` (innermost first without overwriting `out`).
 pub(crate) fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<String, String>) {
-    if let Some(res) = load_ancestor_plates(spec_path, None) {
-        for (k, v) in res.bindings {
+    if let Some((_, _, _, bindings)) = load_ancestor_plates(spec_path, None) {
+        for (k, v) in bindings {
             out.entry(k).or_insert(v);
         }
     }
@@ -259,18 +259,18 @@ pub(crate) fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<Str
 /// Applies all ancestor `_plate.trn.v.md` manifests above `spec_path` onto `spec`.
 #[must_use]
 pub fn apply_ancestor_plate_ceilings(spec_path: &Path, spec: &Spec) -> (Spec, Vec<VerifyFailure>) {
-    let Some(mut res) = load_ancestor_plates(spec_path, Some(spec)) else {
+    let Some((caps, budget, viols, mut bindings)) = load_ancestor_plates(spec_path, Some(spec))
+    else {
         return (spec.clone(), Vec::new());
     };
     let mut effective = spec.clone();
-    effective.capabilities = res.caps;
-    effective.budget = res.budget;
-    if !res.bindings.is_empty() {
-        res.bindings
-            .extend(spec.bindings.iter().map(|(k, v)| (k.clone(), v.clone())));
-        effective.bindings = res.bindings;
+    effective.capabilities = caps;
+    effective.budget = budget;
+    if !bindings.is_empty() {
+        bindings.extend(spec.bindings.iter().map(|(k, v)| (k.clone(), v.clone())));
+        effective.bindings = bindings;
     }
-    (effective, res.viols)
+    (effective, viols)
 }
 
 /// Resolves all `## Interface` dependencies transitively reachable from `spec`, proves behavioral
@@ -290,11 +290,7 @@ pub(crate) fn prepare_interface_overlays(
     for d in &spec.deps {
         w.push_u32_str(&d.plate);
     }
-    w.push_u32(spec.bindings.len());
-    for (iface, target) in &spec.bindings {
-        w.push_u32_str(iface);
-        w.push_u32_str(target);
-    }
+    w.push_str_pairs(spec.bindings.iter());
     let fs_files = [
         ("seed/sexpr_lexer.wasm", PASS_LEXER),
         ("seed/sexpr_parser.wasm", PASS_PARSER),
@@ -308,26 +304,12 @@ pub(crate) fn prepare_interface_overlays(
     let mut cfg = RunConfig::for_compiler_driver(fs_files, z3, 10_000_000_000, false);
     cfg.fs_host_root = fs_host_root;
     cfg.fs_host_mounts = fs_host_mounts;
-    let raw = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
+    let raw = crate::wasm::call_cli_raw(
         "resolve_interface_bindings",
         &[WasmArg::Bytes(&w.into_vec())],
-        OutputKind::Bytes,
         &cfg,
     )
-    .map_err(|e| {
-        vec![VerifyFailure::new(
-            "dependencies",
-            format!("resolve_interface_bindings failed: {e}"),
-        )]
-    })?
-    .output_bytes
-    .ok_or_else(|| {
-        vec![VerifyFailure::new(
-            "dependencies",
-            "resolve_interface_bindings returned no bytes",
-        )]
-    })?;
+    .map_err(|e| vec![VerifyFailure::new("dependencies", format!("{e}"))])?;
     let mut r = TlvReader::new(&raw, "resolve_interface_bindings");
     let map_e = |e| vec![VerifyFailure::new("dependencies", format!("{e}"))];
     if r.read_u8().map_err(map_e)? == 0 {

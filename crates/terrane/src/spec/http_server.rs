@@ -356,10 +356,10 @@ fn read_http_request(stream: TcpStream) -> Result<RawHttpReq, (u16, String)> {
             r.read_str().unwrap_or_else(|_| "bad request".to_owned()),
         ));
     }
-    let (method, target, content_len, headers) = (|| -> Result<_, RuntimeError> {
-        Ok((r.read_str()?, r.read_str()?, r.read_u32()?, r.read_bytes()?))
-    })()
-    .map_err(e400)?;
+    let method = r.read_str().map_err(e400)?;
+    let target = r.read_str().map_err(e400)?;
+    let content_len = r.read_u32().map_err(e400)?;
+    let headers = r.read_bytes().map_err(e400)?;
     let mut body = vec![0u8; content_len];
     if content_len > 0 {
         reader
@@ -371,11 +371,7 @@ fn read_http_request(stream: TcpStream) -> Result<RawHttpReq, (u16, String)> {
 
 fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::Result<()> {
     let mut hw = TlvWriter::with_capacity(64);
-    hw.push_u32(resp.headers.len());
-    for (k, v) in &resp.headers {
-        hw.push_u32_str(k);
-        hw.push_u32_str(v);
-    }
+    hw.push_str_pairs(resp.headers.iter().map(|(k, v)| (k, v)));
     let head = call_cli_bytes(
         "http_format_response_head",
         &[
@@ -410,10 +406,9 @@ fn decode_response_envelope(env: &[u8], fuel_consumed: u64) -> HttpResponse {
     else {
         return json_error_response(500, "truncated response envelope");
     };
-    let hcnt = r.read_u32().unwrap_or(0);
-    let headers = (0..hcnt)
-        .filter_map(|_| Some((r.read_str().ok()?, r.read_str().ok()?)))
-        .collect();
+    let headers = r
+        .read_list(usize::MAX, |r| Ok((r.read_str()?, r.read_str()?)))
+        .unwrap_or_default();
     HttpResponse {
         status: u16::try_from(status_u).unwrap_or(500),
         content_type,
@@ -480,15 +475,12 @@ fn dispatch_route(
         return Err(resp);
     }
     (|| -> Result<_, RuntimeError> {
-        let (handler, cnt) = (r.read_str()?, r.read_u32()?);
-        let mut args = Vec::with_capacity(cnt);
-        for _ in 0..cnt {
-            args.push(match r.read_u8()? {
-                1 => TypedVal::I64(r.read_i64()?),
-                4 => TypedVal::Bytes(r.read_bytes()?),
-                _ => return Err(RuntimeError::Wasmtime("unsupported arg tag".to_owned())),
-            });
-        }
+        let handler = r.read_str()?;
+        let args = r.read_list(usize::MAX, |r| match r.read_u8()? {
+            1 => Ok(TypedVal::I64(r.read_i64()?)),
+            4 => Ok(TypedVal::Bytes(r.read_bytes()?)),
+            _ => Err(RuntimeError::Wasmtime("unsupported arg tag".to_owned())),
+        })?;
         Ok((handler, args))
     })()
     .map_err(|e| json_error_response(500, &e.to_string()))

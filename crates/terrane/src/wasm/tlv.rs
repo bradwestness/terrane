@@ -115,14 +115,28 @@ impl<'a> TlvReader<'a> {
             .map_err(|_| RuntimeError::Wasmtime(format!("{}: invalid UTF-8", self.ctx)))
     }
 
-    /// Reads a `u32` count followed by that many `u32` length-prefixed UTF-8 strings.
-    pub fn read_str_list(&mut self) -> Result<Vec<String>, RuntimeError> {
+    pub(crate) fn read_list<T>(
+        &mut self,
+        max: usize,
+        mut f: impl FnMut(&mut Self) -> Result<T, RuntimeError>,
+    ) -> Result<Vec<T>, RuntimeError> {
         let count = self.read_u32()?;
-        let mut out = Vec::with_capacity(count.min(self.remaining() / 4));
+        if count > max {
+            return Err(RuntimeError::Wasmtime(format!(
+                "{}: list count {count} exceeds limit {max}",
+                self.ctx
+            )));
+        }
+        let mut out = Vec::with_capacity(count.min(self.remaining()));
         for _ in 0..count {
-            out.push(self.read_str()?);
+            out.push(f(self)?);
         }
         Ok(out)
+    }
+
+    /// Reads a `u32` count followed by that many `u32` length-prefixed UTF-8 strings.
+    pub fn read_str_list(&mut self) -> Result<Vec<String>, RuntimeError> {
+        self.read_list(usize::MAX, Self::read_str)
     }
 
     pub(crate) fn read_str_map(&mut self) -> Result<BTreeMap<String, String>, RuntimeError> {
@@ -193,7 +207,8 @@ impl TlvWriter {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
 
-    pub(crate) fn push_u64(&mut self, v: u64) {
+    /// Appends a little-endian `u64`.
+    pub fn push_u64(&mut self, v: u64) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
 
@@ -221,6 +236,17 @@ impl TlvWriter {
         }
     }
 
+    pub(crate) fn push_str_pairs<S: AsRef<str>, V: AsRef<str>>(
+        &mut self,
+        pairs: impl ExactSizeIterator<Item = (S, V)>,
+    ) {
+        self.push_u32(pairs.len());
+        for (k, v) in pairs {
+            self.push_u32_str(k.as_ref());
+            self.push_u32_str(v.as_ref());
+        }
+    }
+
     pub(crate) fn push_bytes_map(&mut self, map: &BTreeMap<String, Vec<u8>>) {
         self.push_u32(map.len());
         for (k, v) in map {
@@ -238,4 +264,11 @@ impl TlvWriter {
     pub fn into_vec(self) -> Vec<u8> {
         self.0
     }
+}
+
+pub(crate) fn encode_err_frame(msg: &str) -> Vec<u8> {
+    let mut w = TlvWriter::with_capacity(5 + msg.len());
+    w.push_u8(1);
+    w.push_u32_str(msg);
+    w.into_vec()
 }

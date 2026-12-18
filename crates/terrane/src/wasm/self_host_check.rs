@@ -1,135 +1,102 @@
 //! Host runner for Terrane's 3-stage self-hosted WebAssembly compiler pipeline:
 //! `sexpr_lexer.wasm` → `sexpr_parser.wasm` → `ir_checker.wasm`.
 
-use crate::ir::Span;
+use crate::ir::{Module, Span, format_module};
 use crate::wasm::bridge::{OutputKind, WasmArg, call_cli_bytes, run_wasm_args};
 use crate::wasm::runtime::RuntimeError;
+use crate::wasm::self_host_driver::{
+    PASS_CHECKER, PASS_LEXER, PASS_PARSER, PASS_SPEC_PARSER, active_seed,
+};
 use crate::wasm::self_host_orch::lex_and_parse_raw;
 use crate::wasm::tlv::{TlvReader, split_status_frame};
 use serde::{Deserialize, Serialize};
 
-/// Diagnostic code emitted by `compiler/ir_checker.trn`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum SelfHostDiagCode {
-    /// Top-level form is not a single `(module <ns> ...)`.
-    ENotModule,
-    /// Invalid slash-separated module namespace.
-    EInvalidNamespace,
-    /// Malformed `(fn ...)` item or invalid/duplicate function name.
-    EInvalidFn,
-    /// Invalid ownership mode, parameter name, duplicate parameter, or unknown type.
-    EInvalidParam,
-    /// Unknown capability declared in `(eff ...)`.
-    EUnknownEffect,
-    /// Missing or unknown return type in `(ret <type>)`.
-    EInvalidRet,
-    /// Function is missing a `(body ...)` clause.
-    EMissingBody,
-    /// Body invokes an effectful operation not declared in `(eff ...)`.
-    EMissingEffect,
-    /// `(break)` or `(continue)` used outside a `(while ...)` or `(loop ...)`.
-    EBreakOutsideLoop,
-    /// Unresolved `?name` typed hole present in function body.
-    EUnresolvedHole,
-    /// Undefined variable or constant (`E0101`).
-    EUndefinedVar,
-    /// Type mismatch (`E0102`).
-    ETypeMismatch,
-    /// Invalid operator operand types (`E0103`).
-    EInvalidOp,
-    /// Call to undefined function (`E0104`).
-    EUndefinedFn,
-    /// Wrong argument, field, or pattern binding count (`E0105`).
-    EWrongArity,
-    /// Unknown named struct or enum type (`E0106`).
-    EUnknownType,
-    /// Unknown struct field name (`E0107`).
-    EUnknownField,
-    /// Unknown enum variant name (`E0108`).
-    EUnknownVariant,
-    /// Function body does not return on all control-flow paths (`E0109`).
-    EMissingReturn,
-    /// Non-exhaustive `(match ...)` missing at least one enum variant (`E0111`).
-    ENonExhaustiveMatch,
-    /// Duplicate variant arm in `(match ...)` (`E0112`).
-    EDuplicateMatchArm,
-    /// Unreachable arm after wildcard `_` in `(match ...)` (`E0113`).
-    EUnreachableMatchArm,
-    /// Redundant wildcard `_` arm when all variants are already covered (`E0114`).
-    ERedundantWildcard,
-    /// Duplicate or colliding module-level `(const ...)` (`E0120`).
-    EDuplicateConst,
-    /// Use of a linear resource after move (`E0201`).
-    EUseAfterMove,
-    /// Illegal `mut` or `mv` pass of a `ref` borrow or `const bytes` (`E0202`).
-    ERefBorrowViolation,
-    /// Assignment `(set ...)` to an immutable binding or `const` (`E0203`).
-    ESetImmutable,
-    /// Exclusive aliasing in the same call or concurrent `join`/`race` data race (`E0204`).
-    EAliasingConflict,
-    /// Effectful operation invoked inside a pure `req`/`ens`/`inv` contract (`E0302`).
-    EEffectInContract,
-    /// Duplicate binding, struct/enum, field, or variant declaration (`E0002`).
-    EDuplicateDecl,
-    /// Value, outer-struct mutation, or control-flow escapes an `(arena_scope ...)` block (`E0205`).
-    EArenaEscape,
-    /// Compiler fixed table capacity exceeded (`E0003`).
-    ECapacityExceeded,
-    /// Function parameter count exceeds structural complexity ceiling (`E0401`).
-    EMaxFnParams,
-    /// Function decision branch count exceeds structural complexity ceiling (`E0402`).
-    EMaxFnBranches,
-    /// Function loop nesting depth exceeds structural complexity ceiling (`E0403`).
-    EMaxLoopDepth,
-    /// Function source line count exceeds structural complexity ceiling (`E0404`).
-    EMaxFnLines,
-    /// Source file line count exceeds structural complexity ceiling (`E0405`).
-    EMaxFileLines,
+macro_rules! diag_codes {
+    ($(#[doc = $doc:literal] $name:ident => $code:literal),+ $(,)?) => {
+        /// Diagnostic code emitted by `compiler/ir_checker.trn`.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+        pub enum SelfHostDiagCode { $(#[doc = $doc] $name),+ }
+        const DIAG_TABLE: &[(SelfHostDiagCode, &str)] = &[ $((SelfHostDiagCode::$name, $code)),+ ];
+    };
 }
 
-const DIAG_TABLE: [(SelfHostDiagCode, &str); 37] = {
-    use SelfHostDiagCode as D;
-    [
-        (D::ENotModule, "E0001"),
-        (D::EInvalidNamespace, "E0001"),
-        (D::EInvalidFn, "E0001"),
-        (D::EInvalidParam, "E0001"),
-        (D::EUnknownEffect, "E0001"),
-        (D::EInvalidRet, "E0001"),
-        (D::EMissingBody, "E0001"),
-        (D::EMissingEffect, "E0301"),
-        (D::EBreakOutsideLoop, "E0110"),
-        (D::EUnresolvedHole, "HOLE"),
-        (D::EUndefinedVar, "E0101"),
-        (D::ETypeMismatch, "E0102"),
-        (D::EInvalidOp, "E0103"),
-        (D::EUndefinedFn, "E0104"),
-        (D::EWrongArity, "E0105"),
-        (D::EUnknownType, "E0106"),
-        (D::EUnknownField, "E0107"),
-        (D::EUnknownVariant, "E0108"),
-        (D::EMissingReturn, "E0109"),
-        (D::ENonExhaustiveMatch, "E0111"),
-        (D::EDuplicateMatchArm, "E0112"),
-        (D::EUnreachableMatchArm, "E0113"),
-        (D::ERedundantWildcard, "E0114"),
-        (D::EDuplicateConst, "E0120"),
-        (D::EUseAfterMove, "E0201"),
-        (D::ERefBorrowViolation, "E0202"),
-        (D::ESetImmutable, "E0203"),
-        (D::EAliasingConflict, "E0204"),
-        (D::EEffectInContract, "E0302"),
-        (D::EDuplicateDecl, "E0002"),
-        (D::EArenaEscape, "E0205"),
-        (D::ECapacityExceeded, "E0003"),
-        (D::EMaxFnParams, "E0401"),
-        (D::EMaxFnBranches, "E0402"),
-        (D::EMaxLoopDepth, "E0403"),
-        (D::EMaxFnLines, "E0404"),
-        (D::EMaxFileLines, "E0405"),
-    ]
-};
+diag_codes![
+    /// Top-level form is not a single `(module <ns> ...)`.
+    ENotModule => "E0001",
+    /// Invalid slash-separated module namespace.
+    EInvalidNamespace => "E0001",
+    /// Malformed `(fn ...)` item or invalid/duplicate function name.
+    EInvalidFn => "E0001",
+    /// Invalid ownership mode, parameter name, duplicate parameter, or unknown type.
+    EInvalidParam => "E0001",
+    /// Unknown capability declared in `(eff ...)`.
+    EUnknownEffect => "E0001",
+    /// Missing or unknown return type in `(ret <type>)`.
+    EInvalidRet => "E0001",
+    /// Function is missing a `(body ...)` clause.
+    EMissingBody => "E0001",
+    /// Body invokes an effectful operation not declared in `(eff ...)`.
+    EMissingEffect => "E0301",
+    /// `(break)` or `(continue)` used outside a `(while ...)` or `(loop ...)`.
+    EBreakOutsideLoop => "E0110",
+    /// Unresolved `?name` typed hole present in function body.
+    EUnresolvedHole => "HOLE",
+    /// Undefined variable or constant (`E0101`).
+    EUndefinedVar => "E0101",
+    /// Type mismatch (`E0102`).
+    ETypeMismatch => "E0102",
+    /// Invalid operator operand types (`E0103`).
+    EInvalidOp => "E0103",
+    /// Call to undefined function (`E0104`).
+    EUndefinedFn => "E0104",
+    /// Wrong argument, field, or pattern binding count (`E0105`).
+    EWrongArity => "E0105",
+    /// Unknown named struct or enum type (`E0106`).
+    EUnknownType => "E0106",
+    /// Unknown struct field name (`E0107`).
+    EUnknownField => "E0107",
+    /// Unknown enum variant name (`E0108`).
+    EUnknownVariant => "E0108",
+    /// Function body does not return on all control-flow paths (`E0109`).
+    EMissingReturn => "E0109",
+    /// Non-exhaustive `(match ...)` missing at least one enum variant (`E0111`).
+    ENonExhaustiveMatch => "E0111",
+    /// Duplicate variant arm in `(match ...)` (`E0112`).
+    EDuplicateMatchArm => "E0112",
+    /// Unreachable arm after wildcard `_` in `(match ...)` (`E0113`).
+    EUnreachableMatchArm => "E0113",
+    /// Redundant wildcard `_` arm when all variants are already covered (`E0114`).
+    ERedundantWildcard => "E0114",
+    /// Duplicate or colliding module-level `(const ...)` (`E0120`).
+    EDuplicateConst => "E0120",
+    /// Use of a linear resource after move (`E0201`).
+    EUseAfterMove => "E0201",
+    /// Illegal `mut` or `mv` pass of a `ref` borrow or `const bytes` (`E0202`).
+    ERefBorrowViolation => "E0202",
+    /// Assignment `(set ...)` to an immutable binding or `const` (`E0203`).
+    ESetImmutable => "E0203",
+    /// Exclusive aliasing in the same call or concurrent `join`/`race` data race (`E0204`).
+    EAliasingConflict => "E0204",
+    /// Effectful operation invoked inside a pure `req`/`ens`/`inv` contract (`E0302`).
+    EEffectInContract => "E0302",
+    /// Duplicate binding, struct/enum, field, or variant declaration (`E0002`).
+    EDuplicateDecl => "E0002",
+    /// Value, outer-struct mutation, or control-flow escapes an `(arena_scope ...)` block (`E0205`).
+    EArenaEscape => "E0205",
+    /// Compiler fixed table capacity exceeded (`E0003`).
+    ECapacityExceeded => "E0003",
+    /// Function parameter count exceeds structural complexity ceiling (`E0401`).
+    EMaxFnParams => "E0401",
+    /// Function decision branch count exceeds structural complexity ceiling (`E0402`).
+    EMaxFnBranches => "E0402",
+    /// Function loop nesting depth exceeds structural complexity ceiling (`E0403`).
+    EMaxLoopDepth => "E0403",
+    /// Function source line count exceeds structural complexity ceiling (`E0404`).
+    EMaxFnLines => "E0404",
+    /// Source file line count exceeds structural complexity ceiling (`E0405`).
+    EMaxFileLines => "E0405",
+];
 
 impl SelfHostDiagCode {
     /// Returns the stable Terrane error code string (e.g. `"E0102"`, `"E0204"`, `"E0301"`, `"HOLE"`).
@@ -276,14 +243,13 @@ pub fn check_complexity_with_wasm(
     source: &str,
     limits: [i64; 5],
 ) -> Result<SelfHostCheckOutput, RuntimeError> {
-    let extra = limits.map(WasmArg::Scalar);
     run_checker_pass(
         lexer_wasm,
         parser_wasm,
         checker_wasm,
         "check_complexity",
         source,
-        &extra,
+        &limits.map(WasmArg::Scalar),
     )
 }
 
@@ -304,15 +270,15 @@ pub(crate) fn decode_check_words(
     let body =
         split_status_frame("format_check_report", &raw, 0, 1)?.map_err(RuntimeError::Wasmtime)?;
     let mut r = TlvReader::new(body, "format_check_report");
-    let ok = r.read_u8()? != 0;
-    let fn_count = r.read_u32()?;
-    let diag_count = r.read_u32()?;
-    let hole_count = r.read_u32()?;
-    let contract_count = r.read_u32()?;
+    let (ok, fn_count, diag_count, hole_count, contract_count) = (
+        r.read_u8()? != 0,
+        r.read_u32()?,
+        r.read_u32()?,
+        r.read_u32()?,
+        r.read_u32()?,
+    );
     let effects = r.read_str_list()?;
-    let stored = r.read_u32()?;
-    let mut diagnostics = Vec::with_capacity(stored);
-    for _ in 0..stored {
+    let diagnostics = r.read_list(usize::MAX, |r| {
         let raw_code = r.read_u8()?;
         let code = DIAG_TABLE
             .get(usize::from(raw_code.wrapping_sub(1)))
@@ -322,21 +288,21 @@ pub(crate) fn decode_check_words(
                     "unknown diagnostic code {raw_code} from ir_checker.wasm"
                 ))
             })?;
-        let span = Span {
-            line: r.read_u32()?,
-            col: r.read_u32()?,
-        };
-        let detail = r.read_i64()?;
-        let message = r.read_str()?;
-        let snip = r.read_str()?;
-        diagnostics.push(SelfHostDiagnostic {
+        let (line, col, detail, message, snip) = (
+            r.read_u32()?,
+            r.read_u32()?,
+            r.read_i64()?,
+            r.read_str()?,
+            r.read_str()?,
+        );
+        Ok(SelfHostDiagnostic {
             code,
-            span,
+            span: Span { line, col },
             message,
             detail,
             snippet: (!snip.is_empty()).then_some(snip),
-        });
-    }
+        })
+    })?;
     Ok(SelfHostCheckOutput {
         ok,
         fn_count,
@@ -418,14 +384,40 @@ pub fn parse_spec_words_with_wasm(
     run_spec_parser_words(spec_parser_wasm, "parse_spec_md", src, &[])
 }
 
+/// Checks structural complexity & proof-cost ceilings on unlinked Terrane `source`.
+pub fn check_complexity_self_hosted(
+    source: &str,
+    limits: [i64; 5],
+) -> Result<SelfHostCheckOutput, RuntimeError> {
+    check_complexity_with_wasm(
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
+        &active_seed(PASS_CHECKER),
+        source,
+        limits,
+    )
+}
+
+/// Runs the embedded self-hosted 3-pass checker (`sexpr_lexer` -> `sexpr_parser` -> `ir_checker`).
+pub fn check_source_self_hosted(source: &str) -> Result<SelfHostCheckOutput, RuntimeError> {
+    check_module_with_wasm(
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
+        &active_seed(PASS_CHECKER),
+        source,
+    )
+}
+
+/// Formats `module` canonically and runs the embedded self-hosted 3-pass checker.
+pub fn check_module_self_hosted(module: &Module) -> Result<SelfHostCheckOutput, RuntimeError> {
+    check_source_self_hosted(&format_module(module))
+}
+
 /// Runs the embedded `spec_parser.wasm::parse_spec_md` on `src`.
 pub fn parse_spec_words_self_hosted(
     src: &str,
 ) -> Result<Result<Vec<i64>, SelfHostSpecError>, RuntimeError> {
-    parse_spec_words_with_wasm(
-        &crate::wasm::bootstrap::active_seed(crate::wasm::bootstrap::PASS_SPEC_PARSER),
-        src,
-    )
+    parse_spec_words_with_wasm(&active_seed(PASS_SPEC_PARSER), src)
 }
 
 /// Lints `src` using the embedded zero-import `compiler/bootstrap/spec_parser.wasm` module.
@@ -434,7 +426,7 @@ pub fn lint_markdown_spec_self_hosted(
     core_only: bool,
 ) -> Result<Result<SelfHostLintSummary, SelfHostSpecError>, RuntimeError> {
     let words = match run_spec_parser_words(
-        &crate::wasm::bootstrap::active_seed(crate::wasm::bootstrap::PASS_SPEC_PARSER),
+        &active_seed(PASS_SPEC_PARSER),
         "lint_spec_md",
         src,
         &[i64::from(core_only)],

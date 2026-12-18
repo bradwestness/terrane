@@ -1,10 +1,13 @@
 //! Host ↔ WebAssembly linear-memory byte and `i64` buffer bridge for self-hosting components.
 
-use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
-use crate::wasm::runtime::{RunConfig, RuntimeError, VirtualHost};
-use crate::wasm::runtime::{instantiate_cached, read_fuel_consumed};
+use crate::ir::{Function, Module, ParseError, decode_function_meta_tlv, decode_module_meta_tlv};
+use crate::wasm::runtime::{
+    RunConfig, RuntimeError, VirtualHost, instantiate_cached, read_fuel_consumed,
+};
+use crate::wasm::self_host_driver::BOOTSTRAP_CLI_WASM;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use thiserror::Error;
 use wasmtime::{AsContextMut, Caller, Store, Val};
 
 /// Ordered argument passed to [`run_wasm_args`] (scalars, `bytes`, and `buf` may interleave freely).
@@ -81,20 +84,18 @@ pub fn run_wasm_args(
     };
 
     let (func, ty) = resolve_export_func(&mut store, &instance, fn_name, args.len())?;
-
     let mut wasm_args = Vec::with_capacity(args.len());
-    for (pt, arg) in ty.params().zip(args.iter()) {
-        let val = match *arg {
-            WasmArg::Scalar(v) => match pt {
-                wasmtime::ValType::I32 => Val::I32(i32::try_from(v).map_err(|_| {
+    for (pt, &arg) in ty.params().zip(args.iter()) {
+        let val = match arg {
+            WasmArg::Scalar(v) if matches!(pt, wasmtime::ValType::I32) => {
+                Val::I32(i32::try_from(v).map_err(|_| {
                     RuntimeError::Wasmtime(format!("i32 argument {v} out of range"))
-                })?),
-                _ => Val::I64(v),
-            },
+                })?)
+            }
+            WasmArg::Scalar(v) => Val::I64(v),
             WasmArg::Bytes(b) => {
-                let len = u32::try_from(b.len()).map_err(|_| {
-                    RuntimeError::Wasmtime("input byte slice exceeds u32 length".to_owned())
-                })?;
+                let len = u32::try_from(b.len())
+                    .map_err(|_| RuntimeError::Wasmtime("input slice exceeds u32".to_owned()))?;
                 Val::I64(write_input_buf(
                     &mut store,
                     req_mem()?,
@@ -104,15 +105,13 @@ pub fn run_wasm_args(
                 )?)
             }
             WasmArg::I64Buf(s) => {
-                let len = u32::try_from(s.len()).map_err(|_| {
-                    RuntimeError::Wasmtime("input i64 slice exceeds u32 length".to_owned())
-                })?;
-                let raw = encode_i64_slice(s);
+                let len = u32::try_from(s.len())
+                    .map_err(|_| RuntimeError::Wasmtime("input slice exceeds u32".to_owned()))?;
                 Val::I64(write_input_buf(
                     &mut store,
                     req_mem()?,
                     req_heap()?,
-                    &raw,
+                    &encode_i64_slice(s),
                     len,
                 )?)
             }
@@ -158,16 +157,23 @@ pub fn run_wasm_args(
     })
 }
 
+pub(crate) fn call_cli_raw(
+    fn_name: &str,
+    args: &[WasmArg<'_>],
+    cfg: &RunConfig,
+) -> Result<Vec<u8>, RuntimeError> {
+    run_wasm_args(BOOTSTRAP_CLI_WASM, fn_name, args, OutputKind::Bytes, cfg)?
+        .output_bytes
+        .ok_or_else(|| RuntimeError::Wasmtime(format!("cli.wasm::{fn_name} returned no bytes")))
+}
+
 /// Invokes a bytes-returning export on embedded [`BOOTSTRAP_CLI_WASM`] with ordered [`WasmArg`]s.
 pub fn call_cli_bytes(
     fn_name: &str,
     args: &[WasmArg<'_>],
     fuel_limit: u64,
 ) -> Result<Vec<u8>, RuntimeError> {
-    let cfg = RunConfig::with_fuel(fuel_limit);
-    run_wasm_args(BOOTSTRAP_CLI_WASM, fn_name, args, OutputKind::Bytes, &cfg)?
-        .output_bytes
-        .ok_or_else(|| RuntimeError::Wasmtime(format!("cli.wasm::{fn_name} returned no bytes")))
+    call_cli_raw(fn_name, args, &RunConfig::with_fuel(fuel_limit))
 }
 
 /// Invokes a status-framed (`[0|payload]` / `[!=0|utf8_err]`) export on `BOOTSTRAP_CLI_WASM`.
@@ -176,15 +182,74 @@ pub fn call_cli_framed(
     args: &[WasmArg<'_>],
     cfg: &RunConfig,
 ) -> Result<Vec<u8>, String> {
-    let raw = run_wasm_args(BOOTSTRAP_CLI_WASM, fn_name, args, OutputKind::Bytes, cfg)
-        .map_err(|e| format!("self-hosted cli.wasm::{fn_name} failed: {e}"))?
-        .output_bytes
-        .ok_or_else(|| format!("cli.wasm::{fn_name} returned no bytes"))?;
+    let raw = call_cli_raw(fn_name, args, cfg)
+        .map_err(|e| format!("self-hosted cli.wasm::{fn_name} failed: {e}"))?;
     match raw.split_first() {
         Some((&0, rest)) => Ok(rest.to_vec()),
         Some((_, rest)) => Err(String::from_utf8_lossy(rest).into_owned()),
         None => Err(format!("cli.wasm::{fn_name} returned empty response")),
     }
+}
+
+/// Errors encountered during self-hosted S-expression lexing/parsing and IR decoding.
+#[derive(Debug, Error)]
+pub enum ParseModuleError {
+    /// Self-hosted `sexpr_lexer.wasm` / `sexpr_parser.wasm` runtime failure.
+    #[error("self-hosted parser runtime error: {0}")]
+    Runtime(#[from] RuntimeError),
+    /// Syntax or structural IR parse error.
+    #[error("{0}")]
+    Parse(#[from] ParseError),
+}
+
+fn call_ir_meta(fn_name: &str, source: &str) -> Result<Vec<u8>, ParseModuleError> {
+    if source.len() > 4_194_303 {
+        return Err(ParseError::Syntax {
+            line: 1,
+            col: 1,
+            message: "IR source exceeds 4 MiB parser limit".to_owned(),
+        }
+        .into());
+    }
+    Ok(call_cli_bytes(
+        fn_name,
+        &[WasmArg::Bytes(source.as_bytes())],
+        1_000_000_000,
+    )?)
+}
+
+/// Parses a complete Terrane `(module ...)` using self-hosted `cli.wasm::parse_module_meta`.
+pub fn parse_module(source: &str) -> Result<Module, ParseModuleError> {
+    Ok(decode_module_meta_tlv(&call_ir_meta(
+        "parse_module_meta",
+        source,
+    )?)?)
+}
+
+/// Parses a single standalone Terrane `(fn ...)` using self-hosted `cli.wasm::parse_function_meta`.
+pub fn parse_function(source: &str) -> Result<Function, ParseModuleError> {
+    Ok(decode_function_meta_tlv(&call_ir_meta(
+        "parse_function_meta",
+        source,
+    )?)?)
+}
+
+fn call_cli_spec_export(fn_name: &str, spec_md: &str) -> Result<String, RuntimeError> {
+    let payload =
+        call_cli_framed_default(fn_name, &[WasmArg::Bytes(spec_md.as_bytes())], 50_000_000)
+            .map_err(RuntimeError::Wasmtime)?;
+    String::from_utf8(payload)
+        .map_err(|e| RuntimeError::Wasmtime(format!("cli.wasm::{fn_name} invalid UTF-8: {e}")))
+}
+
+/// Parses `.trn.v.md` source and emits `OpenAPI` 3.1.0 JSON via `cli.wasm::export_openapi_md`.
+pub fn export_openapi_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
+    call_cli_spec_export("export_openapi_md", spec_md)
+}
+
+/// Parses `.trn.v.md` source and emits its `.wit` world via `cli.wasm::export_wit_md`.
+pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
+    call_cli_spec_export("export_wit_md", spec_md)
 }
 
 /// Invokes a status-framed export on `BOOTSTRAP_CLI_WASM` using default config with `fuel_limit`.
@@ -238,11 +303,7 @@ pub(crate) fn decode_le_i64s(raw: &[u8]) -> Vec<i64> {
 }
 
 pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
-    let mut raw = Vec::with_capacity(input_i64s.len().saturating_mul(8));
-    for &v in input_i64s {
-        raw.extend_from_slice(&v.to_le_bytes());
-    }
-    raw
+    input_i64s.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
 pub(crate) fn resolve_export_func(
@@ -275,7 +336,7 @@ pub(crate) fn read_arena_bytes(
 }
 
 pub(crate) fn unpack_handle(handle: i64) -> (usize, usize) {
-    let bits = u64::from_ne_bytes(handle.to_ne_bytes());
+    let bits = handle.cast_unsigned();
     (
         usize::try_from(bits >> 32).unwrap_or(usize::MAX),
         usize::try_from(bits & 0xFFFF_FFFF).unwrap_or(usize::MAX),
@@ -320,9 +381,7 @@ fn alloc_and_write<C: AsContextMut<Data = VirtualHost>>(
     heap_global
         .set(&mut ctx, Val::I32(next_i32))
         .map_err(|e| e.to_string())?;
-    Ok(i64::from_ne_bytes(
-        ((u64::from(ptr) << 32) | u64::from(handle_len)).to_ne_bytes(),
-    ))
+    Ok(((u64::from(ptr) << 32) | u64::from(handle_len)).cast_signed())
 }
 
 fn read_mem_slice<'a>(

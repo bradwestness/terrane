@@ -46,18 +46,30 @@ impl AsyncHostState {
         }
     }
 
-    fn next_bit(&mut self) -> i32 {
-        let mut x = self.sched_rng;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.sched_rng = x;
-        let out = x.wrapping_mul(0x2545_F491_4F6C_DD1D);
-        i32::from((out >> 63) != 0)
+    const fn next_bit(&mut self) -> i32 {
+        if (crate::wasm::runtime::xorshift64star(&mut self.sched_rng) >> 63) != 0 {
+            1
+        } else {
+            0
+        }
     }
 }
 
 impl VirtualHost {
+    fn take_branch_snap(&mut self, frame: &ForkFrame) -> BranchSnap {
+        BranchSnap {
+            dt: self.clock.saturating_sub(frame.base_clock),
+            io: self.io_log.split_off(frame.base_io_len),
+            stdout: self.stdout.split_off(frame.base_stdout_len),
+            http_status: self.http_state.last_status,
+        }
+    }
+
+    fn apply_branch_snap(&mut self, snap: BranchSnap) {
+        self.io_log.extend(snap.io);
+        self.stdout.push_str(&snap.stdout);
+        self.http_state.last_status = snap.http_status;
+    }
     pub(crate) fn async_sleep_ms(&mut self, ms: i64) -> wasmtime::Result<()> {
         if ms < 0 {
             return Err(wasmtime::Error::msg(format!(
@@ -91,21 +103,15 @@ impl VirtualHost {
 
     pub(crate) fn async_fork_branch(&mut self) -> wasmtime::Result<()> {
         let frame =
-            self.async_state.forks.last_mut().ok_or_else(|| {
+            self.async_state.forks.pop().ok_or_else(|| {
                 wasmtime::Error::msg("async.fork_branch called without active fork")
             })?;
-        let dt = self.clock.saturating_sub(frame.base_clock);
-        let io = self.io_log.split_off(frame.base_io_len);
-        let stdout = self.stdout.split_off(frame.base_stdout_len);
-        let http_status = self.http_state.last_status;
-        frame.branch1 = Some(BranchSnap {
-            dt,
-            io,
-            stdout,
-            http_status,
-        });
+        let snap = self.take_branch_snap(&frame);
         self.clock = frame.base_clock;
         self.http_state.last_status = frame.base_http_status;
+        let mut frame = frame;
+        frame.branch1 = Some(snap);
+        self.async_state.forks.push(frame);
         Ok(())
     }
 
@@ -115,27 +121,12 @@ impl VirtualHost {
             .forks
             .pop()
             .ok_or_else(|| wasmtime::Error::msg("async.join_end called without active fork"))?;
-        let b2 = BranchSnap {
-            dt: self.clock.saturating_sub(frame.base_clock),
-            io: self.io_log.split_off(frame.base_io_len),
-            stdout: self.stdout.split_off(frame.base_stdout_len),
-            http_status: self.http_state.last_status,
-        };
+        let b2 = self.take_branch_snap(&frame);
         let b1 = frame.branch1.unwrap_or_default();
         self.clock = frame.base_clock.saturating_add(b1.dt.max(b2.dt));
-        if b1.dt <= b2.dt {
-            self.io_log.extend(b1.io);
-            self.io_log.extend(b2.io);
-            self.stdout.push_str(&b1.stdout);
-            self.stdout.push_str(&b2.stdout);
-            self.http_state.last_status = b2.http_status;
-        } else {
-            self.io_log.extend(b2.io);
-            self.io_log.extend(b1.io);
-            self.stdout.push_str(&b2.stdout);
-            self.stdout.push_str(&b1.stdout);
-            self.http_state.last_status = b1.http_status;
-        }
+        let (first, second) = if b1.dt <= b2.dt { (b1, b2) } else { (b2, b1) };
+        self.apply_branch_snap(first);
+        self.apply_branch_snap(second);
         Ok(())
     }
 
@@ -145,12 +136,7 @@ impl VirtualHost {
             .forks
             .pop()
             .ok_or_else(|| wasmtime::Error::msg("async.race_end called without active fork"))?;
-        let b2 = BranchSnap {
-            dt: self.clock.saturating_sub(frame.base_clock),
-            io: self.io_log.split_off(frame.base_io_len),
-            stdout: self.stdout.split_off(frame.base_stdout_len),
-            http_status: self.http_state.last_status,
-        };
+        let b2 = self.take_branch_snap(&frame);
         let b1 = frame.branch1.unwrap_or_default();
         let (lhs, rhs) = if order == 0 { (b1, b2) } else { (b2, b1) };
         let lhs_wins = match lhs.dt.cmp(&rhs.dt) {
@@ -160,9 +146,7 @@ impl VirtualHost {
         };
         let winner = if lhs_wins { lhs } else { rhs };
         self.clock = frame.base_clock.saturating_add(winner.dt);
-        self.io_log.extend(winner.io);
-        self.stdout.push_str(&winner.stdout);
-        self.http_state.last_status = winner.http_status;
+        self.apply_branch_snap(winner);
         self.async_state.cancellations += 1;
         Ok(i32::from(!lhs_wins))
     }
@@ -199,15 +183,59 @@ pub(crate) fn register_async_host_fns(
         "async.race_end",
         |mut c: Caller<'_, VirtualHost>, o: i32| c.data_mut().async_race_end(o),
     )?;
+    register_chan_host_fns(linker)
+}
+
+fn register_chan_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
     wrap_env(
         linker,
         "chan.new",
-        |mut c: Caller<'_, VirtualHost>, cap: i64| handle_chan_new(&mut c, cap),
+        |mut c: Caller<'_, VirtualHost>, cap: i64| {
+            let cap_usize = usize::try_from(cap)
+                .ok()
+                .filter(|&n| (1..=MAX_CHAN_CAPACITY).contains(&n))
+                .ok_or_else(|| {
+                    wasmtime::Error::msg(format!(
+                        "chan.new capacity must be in 1..={MAX_CHAN_CAPACITY}, got {cap}"
+                    ))
+                })?;
+            let state = &mut c.data_mut().chan_state;
+            if state.channels.len() >= MAX_CHANNELS {
+                return Err(wasmtime::Error::msg(format!(
+                    "chan.new exceeded maximum channel limit ({MAX_CHANNELS})"
+                )));
+            }
+            let id = i64::try_from(state.channels.len())
+                .map_err(|_| wasmtime::Error::msg("chan.new handle overflow"))?;
+            state.channels.push(BoundedChan {
+                cap: cap_usize,
+                closed: false,
+                queue: VecDeque::with_capacity(cap_usize.min(64)),
+            });
+            Ok(id)
+        },
     )?;
     wrap_env(
         linker,
         "chan.send",
-        |mut c: Caller<'_, VirtualHost>, ch: i64, d: i64| handle_chan_send(&mut c, ch, d),
+        |mut c: Caller<'_, VirtualHost>, ch: i64, dh: i64| {
+            let data = read_guest_bytes(&mut c, dh, "chan.send")?;
+            let state = &mut c.data_mut().chan_state;
+            if data.len() > state.max_chunk_bytes {
+                state.backpressure_events += 1;
+                return Ok(0);
+            }
+            let Some(chan) = state.get_chan_mut(ch) else {
+                return Ok(0);
+            };
+            if chan.closed || chan.queue.len() >= chan.cap {
+                state.backpressure_events += 1;
+                return Ok(0);
+            }
+            chan.queue.push_back(data);
+            state.sends += 1;
+            Ok(1)
+        },
     )?;
     wrap_env(
         linker,
@@ -288,51 +316,4 @@ impl ChanHostState {
     fn get_chan_mut(&mut self, handle: i64) -> Option<&mut BoundedChan> {
         self.channels.get_mut(usize::try_from(handle).ok()?)
     }
-}
-
-fn handle_chan_new(caller: &mut Caller<'_, VirtualHost>, cap: i64) -> wasmtime::Result<i64> {
-    let cap_usize = usize::try_from(cap)
-        .map_err(|_| wasmtime::Error::msg(format!("chan.new capacity must be >= 1, got {cap}")))?;
-    if cap_usize == 0 || cap_usize > MAX_CHAN_CAPACITY {
-        return Err(wasmtime::Error::msg(format!(
-            "chan.new capacity must be in 1..={MAX_CHAN_CAPACITY}, got {cap}"
-        )));
-    }
-    let state = &mut caller.data_mut().chan_state;
-    if state.channels.len() >= MAX_CHANNELS {
-        return Err(wasmtime::Error::msg(format!(
-            "chan.new exceeded maximum channel limit ({MAX_CHANNELS})"
-        )));
-    }
-    let id = i64::try_from(state.channels.len())
-        .map_err(|_| wasmtime::Error::msg("chan.new handle overflow"))?;
-    state.channels.push(BoundedChan {
-        cap: cap_usize,
-        closed: false,
-        queue: VecDeque::with_capacity(cap_usize.min(64)),
-    });
-    Ok(id)
-}
-
-fn handle_chan_send(
-    caller: &mut Caller<'_, VirtualHost>,
-    ch: i64,
-    data_handle: i64,
-) -> wasmtime::Result<i32> {
-    let data = read_guest_bytes(caller, data_handle, "chan.send")?;
-    let state = &mut caller.data_mut().chan_state;
-    if data.len() > state.max_chunk_bytes {
-        state.backpressure_events += 1;
-        return Ok(0);
-    }
-    let Some(chan) = state.get_chan_mut(ch) else {
-        return Ok(0);
-    };
-    if chan.closed || chan.queue.len() >= chan.cap {
-        state.backpressure_events += 1;
-        return Ok(0);
-    }
-    chan.queue.push_back(data);
-    state.sends += 1;
-    Ok(1)
 }

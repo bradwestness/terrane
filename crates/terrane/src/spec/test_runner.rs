@@ -11,10 +11,7 @@ use crate::spec::policy::{
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use crate::spec::{Budget, ExpectFailure, Spec};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_framed, parse_module,
-    run_wasm_args,
-};
+use crate::wasm::{RunConfig, WasmArg, call_cli_framed, parse_module};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -85,8 +82,8 @@ pub fn discover_test_specs(root: &Path) -> Result<Vec<PathBuf>> {
 }
 
 pub(crate) fn infer_plate_search_roots(spec_path: &Path, extra_roots: &[PathBuf]) -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = extra_roots.to_vec();
-    let mut push_unique = |p: &Path| {
+    let mut roots = extra_roots.to_vec();
+    let mut push = |p: &Path| {
         if !roots.iter().any(|r| r == p) {
             roots.push(p.to_path_buf());
         }
@@ -94,12 +91,12 @@ pub(crate) fn infer_plate_search_roots(spec_path: &Path, extra_roots: &[PathBuf]
     let abs = fs::canonicalize(spec_path).unwrap_or_else(|_| spec_path.to_path_buf());
     for anc in abs.ancestors().skip(1) {
         if anc.file_name().and_then(|n| n.to_str()) == Some("plates") {
-            push_unique(anc);
+            push(anc);
         }
         if anc.join(PLATE_FILENAME).is_file() {
-            push_unique(anc);
+            push(anc);
             if let Some(parent) = anc.parent() {
-                push_unique(parent);
+                push(parent);
             }
         }
     }
@@ -261,15 +258,10 @@ fn invoke_runner(
         args.push(WasmArg::Bytes(w));
     }
     args.push(WasmArg::Bytes(req_tlv));
-    let raw = match run_wasm_args(BOOTSTRAP_CLI_WASM, fn_name, &args, OutputKind::Bytes, &cfg)
-        .map_err(|e| format!("{fn_name} failed: {e}"))
-        .and_then(|r| {
-            r.output_bytes
-                .ok_or_else(|| format!("{fn_name} returned empty"))
-        }) {
+    let raw = match crate::wasm::call_cli_raw(fn_name, &args, &cfg) {
         Ok(bytes) => bytes,
-        Err(msg) => {
-            failures.push(VerifyFailure::new(stage, msg));
+        Err(e) => {
+            failures.push(VerifyFailure::new(stage, e.to_string()));
             return ScenarioMetrics::default();
         }
     };
@@ -294,7 +286,7 @@ fn invoke_runner(
     let Ok(passed) = r.read_u32() else {
         return ScenarioMetrics::default();
     };
-    let peak_fuel = u64::from_ne_bytes(r.read_i64().unwrap_or(0).to_ne_bytes());
+    let peak_fuel = r.read_u64().unwrap_or(0);
     let peak_arena_bytes = u32::try_from(r.read_u32().unwrap_or(0)).unwrap_or(u32::MAX);
     decode_verify_failures(&mut r, failures);
     ScenarioMetrics {
@@ -305,7 +297,7 @@ fn invoke_runner(
 }
 
 fn push_budget_hdr(w: &mut TlvWriter, exec_fuel: u64, budget: &Budget) {
-    w.push_i64(i64::from_ne_bytes(exec_fuel.to_ne_bytes()));
+    w.push_u64(exec_fuel);
     w.push_i64(
         budget
             .max_fuel
@@ -396,7 +388,7 @@ pub(crate) fn run_all_scenarios(
     };
     let mut w = TlvWriter::with_capacity(512 + sc_tlv.len());
     push_budget_hdr(&mut w, exec_fuel, &spec.budget);
-    w.push_i64(i64::from_ne_bytes(property_seed.to_ne_bytes()));
+    w.push_u64(property_seed);
     w.push_i64(pack_cap_flags(&spec.capabilities));
     w.push_u32_str(&spec.name);
     w.push_u32_bytes(&deps_w.into_vec());
@@ -450,11 +442,7 @@ fn eval_expect_failure(exp: &ExpectFailure, rep: &VerifyReport) -> (bool, Vec<Ve
     if let Some(sub) = &exp.contains {
         w.push_u32_str(sub);
     }
-    w.push_u32(rep.failures.len());
-    for f in &rep.failures {
-        w.push_u32_str(&f.stage);
-        w.push_u32_str(&f.message);
-    }
+    w.push_str_pairs(rep.failures.iter().map(|f| (&f.stage, &f.message)));
     let mut fails = Vec::new();
     let m = invoke_runner(
         "eval_expect_failure",

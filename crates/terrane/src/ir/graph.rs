@@ -123,60 +123,40 @@ fn decode_fn_inner(r: &mut TlvReader<'_>) -> Result<Function, RuntimeError> {
 }
 
 fn decode_mod_inner(r: &mut TlvReader<'_>) -> Result<Module, RuntimeError> {
-    let (name, scnt) = (r.read_str()?, r.read_u32()?);
-    let mut structs = Vec::with_capacity(scnt.min(64));
-    for _ in 0..scnt {
-        let (sname, span, fcnt) = (r.read_str()?, read_span(r)?, r.read_u32()?);
-        let mut fields = Vec::with_capacity(fcnt.min(64));
-        for _ in 0..fcnt {
-            fields.push(FieldDef {
-                name: r.read_str()?,
-                ty: Type::from_name(r.read_str()?),
-            });
-        }
-        structs.push(StructDef {
-            name: sname,
-            fields,
-            span,
-        });
-    }
-    let ecnt = r.read_u32()?;
-    let mut enums = Vec::with_capacity(ecnt.min(64));
-    for _ in 0..ecnt {
-        let (ename, span, vcnt) = (r.read_str()?, read_span(r)?, r.read_u32()?);
-        let mut variants = Vec::with_capacity(vcnt.min(64));
-        for _ in 0..vcnt {
-            let (vname, tfcnt) = (r.read_str()?, r.read_u32()?);
-            let mut fields = Vec::with_capacity(tfcnt.min(16));
-            for _ in 0..tfcnt {
-                fields.push(Type::from_name(r.read_str()?));
-            }
-            variants.push(VariantDef {
-                name: vname,
-                fields,
-            });
-        }
-        enums.push(EnumDef {
-            name: ename,
-            variants,
-            span,
-        });
-    }
-    let ccnt = r.read_u32()?;
-    let mut consts = Vec::with_capacity(ccnt.min(64));
-    for _ in 0..ccnt {
-        consts.push(ConstDef {
+    let name = r.read_str()?;
+    let structs = r.read_list(usize::MAX, |r| {
+        Ok(StructDef {
+            name: r.read_str()?,
+            span: read_span(r)?,
+            fields: r.read_list(usize::MAX, |r| {
+                Ok(FieldDef {
+                    name: r.read_str()?,
+                    ty: Type::from_name(r.read_str()?),
+                })
+            })?,
+        })
+    })?;
+    let enums = r.read_list(usize::MAX, |r| {
+        Ok(EnumDef {
+            name: r.read_str()?,
+            span: read_span(r)?,
+            variants: r.read_list(usize::MAX, |r| {
+                Ok(VariantDef {
+                    name: r.read_str()?,
+                    fields: r.read_list(usize::MAX, |r| Ok(Type::from_name(r.read_str()?)))?,
+                })
+            })?,
+        })
+    })?;
+    let consts = r.read_list(usize::MAX, |r| {
+        Ok(ConstDef {
             name: r.read_str()?,
             ty: Type::from_name(r.read_str()?),
             raw_value: r.read_str()?,
             span: read_span(r)?,
-        });
-    }
-    let fcnt = r.read_u32()?;
-    let mut functions = Vec::with_capacity(fcnt.min(256));
-    for _ in 0..fcnt {
-        functions.push(decode_fn_inner(r)?);
-    }
+        })
+    })?;
+    let functions = r.read_list(usize::MAX, decode_fn_inner)?;
     Ok(Module {
         name,
         structs,
@@ -333,6 +313,16 @@ impl GraphStore {
         }
     }
 
+    fn finish_patch(&self, changed: Vec<String>, unchanged: Vec<String>) -> PatchSummary {
+        let (_, _, invalidated) = self.analyze_self_hosted(&changed);
+        PatchSummary {
+            module: self.module_name.clone(),
+            changed,
+            unchanged,
+            invalidated,
+        }
+    }
+
     /// Upserts every function in `module`, returning changed/unchanged/invalidated names.
     pub fn upsert_module(&mut self, module: &Module) -> PatchSummary {
         self.module_name.clone_from(&module.name);
@@ -343,26 +333,14 @@ impl GraphStore {
         for func in &module.functions {
             self.insert_one(func.clone(), &mut changed, &mut unchanged);
         }
-        let (_, _, invalidated) = self.analyze_self_hosted(&changed);
-        PatchSummary {
-            module: self.module_name.clone(),
-            changed,
-            unchanged,
-            invalidated,
-        }
+        self.finish_patch(changed, unchanged)
     }
 
     /// Atomically upserts a single function node into the graph.
     pub fn upsert_function(&mut self, func: Function) -> PatchSummary {
         let (mut changed, mut unchanged) = (Vec::new(), Vec::new());
         self.insert_one(func, &mut changed, &mut unchanged);
-        let (_, _, invalidated) = self.analyze_self_hosted(&changed);
-        PatchSummary {
-            module: self.module_name.clone(),
-            changed,
-            unchanged,
-            invalidated,
-        }
+        self.finish_patch(changed, unchanged)
     }
 
     /// Materializes the active graph bindings back into a deterministic [`Module`].

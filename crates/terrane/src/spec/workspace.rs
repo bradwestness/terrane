@@ -2,12 +2,10 @@
 //! trees and `.trn` modules, backed by Terrane's self-hosted `cli.wasm::plan_workspace`
 //! (`cli/workspace/planner`).
 
-use crate::spec::parse_spec;
-use crate::spec::policy::collect_ancestor_bindings;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use crate::spec::{Budget, CapabilityPolicy};
 use crate::wasm::tlv::TlvReader;
-use crate::wasm::{RunConfig, WasmArg, call_cli_framed, parse_module};
+use crate::wasm::{RunConfig, WasmArg, call_cli_framed};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -114,44 +112,36 @@ fn plan_workspace_self_hosted(
 
 fn decode_workspace_plan(rest: &[u8]) -> Result<(usize, Vec<PlannedSpec>), String> {
     let mut r = TlvReader::new(rest, "plan_workspace");
-    let map_e =
-        |e: crate::wasm::RuntimeError| format!("cli.wasm::plan_workspace malformed TLV: {e}");
-    let (policies_loaded, count) = (r.read_u32().map_err(map_e)?, r.read_u32().map_err(map_e)?);
-    let mut entries = Vec::with_capacity(count);
-    for _ in 0..count {
-        let (spec_rel, spec_name, has_mod, mod_str, applied_policies, failures) =
-            (|| -> Result<_, crate::wasm::RuntimeError> {
-                let (sr, sn, hm, ms, ap) = (
-                    r.read_str()?,
-                    r.read_str()?,
-                    r.read_u8()? != 0,
-                    r.read_str()?,
-                    r.read_str_list()?,
-                );
-                let fcnt = r.read_u32()?;
-                let mut fails = Vec::with_capacity(fcnt);
-                for _ in 0..fcnt {
-                    fails.push(VerifyFailure::new(&r.read_str()?, r.read_str()?));
-                }
-                Ok((sr, sn, hm, ms, ap, fails))
-            })()
-            .map_err(map_e)?;
-        let (capabilities, budget) =
-            crate::spec::policy::read_hdr9(&mut r).map_err(|e| e.to_string())?;
-        let is_interface = r.read_u8().map_err(map_e)? != 0;
-        entries.push(PlannedSpec {
-            spec_rel,
-            spec_name,
-            module_rel: has_mod.then_some(mod_str),
-            applied_policies,
-            failures,
-            capabilities,
-            budget,
-            is_interface,
-        });
-    }
-    r.expect_eof().map_err(map_e)?;
-    Ok((policies_loaded, entries))
+    let parse = |r: &mut TlvReader<'_>| -> Result<_, crate::wasm::RuntimeError> {
+        let policies_loaded = r.read_u32()?;
+        let entries = r.read_list(usize::MAX, |r| {
+            let (spec_rel, spec_name, has_mod, mod_str, applied_policies) = (
+                r.read_str()?,
+                r.read_str()?,
+                r.read_u8()? != 0,
+                r.read_str()?,
+                r.read_str_list()?,
+            );
+            let failures = r.read_list(usize::MAX, |r| {
+                Ok(VerifyFailure::new(&r.read_str()?, r.read_str()?))
+            })?;
+            let (capabilities, budget) = crate::spec::policy::read_hdr9(r)?;
+            let is_interface = r.read_u8()? != 0;
+            Ok(PlannedSpec {
+                spec_rel,
+                spec_name,
+                module_rel: has_mod.then_some(mod_str),
+                applied_policies,
+                failures,
+                capabilities,
+                budget,
+                is_interface,
+            })
+        })?;
+        r.expect_eof()?;
+        Ok((policies_loaded, entries))
+    };
+    parse(&mut r).map_err(|e| format!("cli.wasm::plan_workspace malformed TLV: {e}"))
 }
 
 fn verify_planned_parallel(
@@ -167,42 +157,34 @@ fn verify_planned_parallel(
             .collect();
     }
 
-    let worker_count = std::thread::available_parallelism()
+    let workers = std::thread::available_parallelism()
         .map_or(4, std::num::NonZeroUsize::get)
         .clamp(1, 8)
         .min(plan.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let slots: std::sync::Mutex<Vec<Option<Result<SpecCheckEntry, String>>>> =
         std::sync::Mutex::new((0..plan.len()).map(|_| None).collect());
-
     std::thread::scope(|scope| {
-        for _ in 0..worker_count {
-            let next_ref = &next;
-            let slots_ref = &slots;
+        for _ in 0..workers {
+            let (next_ref, slots_ref) = (&next, &slots);
             scope.spawn(move || {
-                loop {
-                    let idx = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if idx >= plan.len() {
-                        break;
-                    }
+                while let idx = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    && idx < plan.len()
+                {
                     let res = verify_one_planned(specs_dir, src_dir, &plan[idx], cfg);
-                    let mut guard = slots_ref
+                    slots_ref
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard[idx] = Some(res);
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)[idx] = Some(res);
                 }
             });
         }
     });
-
-    let finished = slots
+    slots
         .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut results = Vec::with_capacity(plan.len());
-    for slot in finished {
-        results.push(slot.ok_or_else(|| "parallel spec worker exited early".to_owned())??);
-    }
-    Ok(results)
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .into_iter()
+        .map(|s| s.ok_or_else(|| "parallel spec worker exited early".to_owned())?)
+        .collect()
 }
 
 fn verify_one_planned(
@@ -241,20 +223,13 @@ fn verify_one_planned(
             ),
         });
     }
-    let mod_rel = planned.module_rel.as_deref().unwrap_or("");
-
-    let spec_src = fs::read_to_string(&spec_path)
-        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
-    let mut effective_spec = parse_spec(&spec_src)
-        .map_err(|e| format!("failed to parse spec '{}': {e}", spec_path.display()))?;
-    effective_spec.capabilities = planned.capabilities.clone();
-    effective_spec.budget = planned.budget.clone();
-    collect_ancestor_bindings(&spec_path, &mut effective_spec.bindings);
-
-    let module_path = src_dir.join(mod_rel);
-    let mod_src = crate::spec::read_module_source(&module_path)?;
-    let module = parse_module(&mod_src)
-        .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
+    let module_path = src_dir.join(planned.module_rel.as_deref().unwrap_or(""));
+    let (effective_spec, module) = crate::spec::plate::load_effective_spec_and_module(
+        &spec_path,
+        &module_path,
+        &planned.capabilities,
+        &planned.budget,
+    )?;
 
     let mut effective_cfg = cfg.clone();
     effective_cfg.local_source_path = Some(module_path.clone());
