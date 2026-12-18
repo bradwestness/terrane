@@ -121,28 +121,24 @@ pub(crate) fn cmd_verify_dispatch(f: &mut CliFields) -> Result<()> {
         }
         return Ok(());
     }
-    let report = match verify_spec_file(&spec_path, &target, cfg, false) {
-        Ok(r) => r,
-        Err(e) => {
-            if f.json() && e.downcast_ref::<terrane::spec::SpecParseError>().is_some() {
-                let diag = VerifyFailure::new("parse", e.to_string());
-                let name = spec_path.display().to_string();
-                println!(
-                    "{}",
-                    render_vm_json(
-                        false,
-                        &diag.message,
-                        1,
-                        0,
-                        0,
-                        &serde_json::json!({ "spec": name }),
-                        &[(&name, &diag)]
-                    )
-                );
-            }
-            return Err(e);
+    let report = verify_spec_file(&spec_path, &target, cfg, false).inspect_err(|e| {
+        if f.json() && e.downcast_ref::<terrane::spec::SpecParseError>().is_some() {
+            let (diag, name) = (
+                VerifyFailure::new("parse", e.to_string()),
+                spec_path.display().to_string(),
+            );
+            println!(
+                "{}",
+                render_vm_json(
+                    false,
+                    &diag.message,
+                    [1, 0, 0],
+                    &serde_json::json!({ "spec": name }),
+                    &[(&name, &diag)]
+                )
+            );
         }
-    };
+    })?;
     if f.json() {
         println!("{}", format_verifiedmark_report(&report));
     } else if report.passed {
@@ -181,19 +177,23 @@ pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<(
     let (mode, mount_root, vfs_target, display_label) = match target {
         Some(p) if p.is_file() => {
             let abs = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-            let mut mount = abs.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
-            for anc in abs.ancestors().skip(1) {
-                if anc.join(PLATE_FILENAME).is_file() {
-                    mount = anc.to_path_buf();
-                }
-                if matches!(
-                    anc.file_name().and_then(|n| n.to_str()),
-                    Some("plates" | "specs")
-                ) {
-                    mount = anc.to_path_buf();
-                    break;
-                }
-            }
+            let mount = abs
+                .ancestors()
+                .skip(1)
+                .find(|a| {
+                    matches!(
+                        a.file_name().and_then(|n| n.to_str()),
+                        Some("plates" | "specs")
+                    )
+                })
+                .or_else(|| {
+                    abs.ancestors()
+                        .skip(1)
+                        .filter(|a| a.join(PLATE_FILENAME).is_file())
+                        .last()
+                })
+                .unwrap_or_else(|| abs.parent().unwrap_or_else(|| Path::new(".")))
+                .to_path_buf();
             let rel = abs
                 .strip_prefix(&mount)
                 .unwrap_or(&abs)
@@ -320,14 +320,12 @@ pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
     let root = f.opt_path().unwrap_or_else(default_plates_root);
     let plate_search_roots = f.path(19).map_or_else(
         || {
-            let mut r: Vec<_> = [default_plates_root()]
-                .into_iter()
-                .filter(|d| d.is_dir())
-                .collect();
-            if !r.contains(&PathBuf::from(".")) {
-                r.push(PathBuf::from("."));
+            let d = default_plates_root();
+            if d.is_dir() && d != Path::new(".") {
+                vec![d, PathBuf::from(".")]
+            } else {
+                vec![PathBuf::from(".")]
             }
-            r
         },
         |pd| vec![pd],
     );
@@ -344,9 +342,9 @@ pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
             } else {
                 "tests"
             };
+            let st = if r.passed { "PASS" } else { "FAIL" };
             println!(
-                "  [{}] {} ({kind}={}, proofs={}/{}, peak_fuel={}, peak_arena={}B)",
-                if r.passed { "PASS" } else { "FAIL" },
+                "  [{st}] {} ({kind}={}, proofs={}/{}, peak_fuel={}, peak_arena={}B)",
                 r.spec,
                 r.scenarios_passed,
                 r.obligations_proved,
@@ -358,12 +356,10 @@ pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
                 println!("    [{}] {}", fail.stage, fail.message);
             }
         }
+        let st = if report.passed { "ok" } else { "FAILED" };
         println!(
-            "test {}: {}/{} test suite(s) passed ({} tests)",
-            if report.passed { "ok" } else { "FAILED" },
-            report.specs_passed,
-            report.specs_run,
-            report.tests_passed
+            "test {st}: {}/{} test suite(s) passed ({} tests)",
+            report.specs_passed, report.specs_run, report.tests_passed
         );
     }
     if !report.passed {
@@ -375,9 +371,7 @@ pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
 fn render_vm_json(
     passed: bool,
     message: &str,
-    specs: usize,
-    proved: usize,
-    examples: usize,
+    counts: [usize; 3],
     extensions: &serde_json::Value,
     diags: &[(&str, &VerifyFailure)],
 ) -> String {
@@ -385,7 +379,7 @@ fn render_vm_json(
     w.push_u8(u8::from(passed));
     w.push_u32_str(env!("CARGO_PKG_VERSION"));
     w.push_u32_str(message);
-    for n in [specs, proved, examples] {
+    for n in counts {
         w.push_u32(n);
     }
     w.push_u32_str(&extensions.to_string());
@@ -432,26 +426,25 @@ fn format_verifiedmark_report(r: &VerifyReport) -> String {
     render_vm_json(
         r.passed,
         &msg,
-        1,
-        r.obligations_proved,
-        r.scenarios_passed,
+        [1, r.obligations_proved, r.scenarios_passed],
         &ext,
         &diags,
     )
 }
 
 fn format_verifiedmark_dir_report(dr: &DirectoryVerifyReport) -> String {
-    let (mut proved, mut examples, mut diags) = (0usize, 0usize, Vec::new());
-    for e in &dr.results {
-        proved += e.report.obligations_proved;
-        examples += e.report.scenarios_passed;
-        diags.extend(
+    let proved: usize = dr.results.iter().map(|e| e.report.obligations_proved).sum();
+    let examples: usize = dr.results.iter().map(|e| e.report.scenarios_passed).sum();
+    let diags: Vec<_> = dr
+        .results
+        .iter()
+        .flat_map(|e| {
             e.report
                 .failures
                 .iter()
-                .map(|f| (e.report.spec.as_str(), f)),
-        );
-    }
+                .map(|f| (e.report.spec.as_str(), f))
+        })
+        .collect();
     let ok_cnt = dr.results.iter().filter(|e| e.report.passed).count();
     let msg = format!(
         "verified {ok_cnt}/{} spec(s) ({} policy file(s) applied)",
@@ -460,9 +453,7 @@ fn format_verifiedmark_dir_report(dr: &DirectoryVerifyReport) -> String {
     render_vm_json(
         dr.passed,
         &msg,
-        dr.specs_checked,
-        proved,
-        examples,
+        [dr.specs_checked, proved, examples],
         &serde_json::json!({ "policies_loaded": dr.policies_loaded, "results": dr.results }),
         &diags,
     )

@@ -3,6 +3,10 @@
 use crate::wasm::runtime::RuntimeError;
 use std::collections::BTreeMap;
 
+pub(crate) fn rt_err(msg: impl Into<String>) -> RuntimeError {
+    RuntimeError::Wasmtime(msg.into())
+}
+
 /// Splits a 1-byte status-framed payload (`ok_tag` -> `Ok(rest)`, `err_tag` -> `Err(utf8(rest))`).
 pub(crate) fn split_status_frame<'a>(
     ctx: &str,
@@ -78,17 +82,15 @@ impl<'a> TlvReader<'a> {
     }
 
     pub(crate) fn read_i64(&mut self) -> Result<i64, RuntimeError> {
-        let s = self.take(8)?;
-        Ok(i64::from_le_bytes([
-            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
-        ]))
+        Ok(i64::from_le_bytes(
+            self.take(8)?.try_into().unwrap_or([0; 8]),
+        ))
     }
 
     pub(crate) fn read_u64(&mut self) -> Result<u64, RuntimeError> {
-        let s = self.take(8)?;
-        Ok(u64::from_le_bytes([
-            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
-        ]))
+        Ok(u64::from_le_bytes(
+            self.take(8)?.try_into().unwrap_or([0; 8]),
+        ))
     }
 
     pub(crate) fn read_bytes(&mut self) -> Result<Vec<u8>, RuntimeError> {
@@ -96,12 +98,16 @@ impl<'a> TlvReader<'a> {
         Ok(self.take(len)?.to_vec())
     }
 
+    fn read_utf8(&mut self, len: usize) -> Result<String, RuntimeError> {
+        std::str::from_utf8(self.take(len)?)
+            .map(str::to_owned)
+            .map_err(|_| rt_err(format!("{}: invalid UTF-8", self.ctx)))
+    }
+
     /// Reads a `u32` length-prefixed UTF-8 string.
     pub fn read_str(&mut self) -> Result<String, RuntimeError> {
         let len = self.read_u32()?;
-        std::str::from_utf8(self.take(len)?)
-            .map(str::to_owned)
-            .map_err(|_| RuntimeError::Wasmtime(format!("{}: invalid UTF-8", self.ctx)))
+        self.read_utf8(len)
     }
 
     pub(crate) fn read_opt_str(&mut self) -> Result<Option<String>, RuntimeError> {
@@ -110,9 +116,7 @@ impl<'a> TlvReader<'a> {
 
     pub(crate) fn read_u16_str(&mut self) -> Result<String, RuntimeError> {
         let len = self.read_u16()?;
-        std::str::from_utf8(self.take(len)?)
-            .map(str::to_owned)
-            .map_err(|_| RuntimeError::Wasmtime(format!("{}: invalid UTF-8", self.ctx)))
+        self.read_utf8(len)
     }
 
     pub(crate) fn read_list<T>(
@@ -134,9 +138,16 @@ impl<'a> TlvReader<'a> {
         Ok(out)
     }
 
+    pub(crate) fn read_vec<T>(
+        &mut self,
+        f: impl FnMut(&mut Self) -> Result<T, RuntimeError>,
+    ) -> Result<Vec<T>, RuntimeError> {
+        self.read_list(usize::MAX, f)
+    }
+
     /// Reads a `u32` count followed by that many `u32` length-prefixed UTF-8 strings.
     pub fn read_str_list(&mut self) -> Result<Vec<String>, RuntimeError> {
-        self.read_list(usize::MAX, Self::read_str)
+        self.read_vec(Self::read_str)
     }
 
     pub(crate) fn read_str_map(&mut self) -> Result<BTreeMap<String, String>, RuntimeError> {

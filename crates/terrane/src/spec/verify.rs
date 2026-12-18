@@ -161,14 +161,13 @@ pub fn verify_module_against_spec(
                 return fail(cap_failures);
             }
         };
-    check_caps_and_routes(spec, &effective_module, &mut cap_failures);
+    let (invs_tlv, public_exports) = prepare_caps_and_overlays(
+        spec,
+        &effective_module,
+        &inherited_invariants,
+        &mut cap_failures,
+    );
     let formatted_src = format_module(&effective_module);
-    let invs_tlv = merge_invariants_tlv(spec, &inherited_invariants);
-    let public_exports = collect_public_exports(spec, &mut cap_failures);
-    let smt_mode = cfg
-        .smt_mode
-        .or(spec.budget.smt_mode)
-        .unwrap_or(SmtMode::Int);
     let driver_req = CompileVerifyRequest {
         do_overlay: true,
         do_prove: true,
@@ -176,7 +175,10 @@ pub fn verify_module_against_spec(
         invs_tlv: invs_tlv.as_deref(),
         exports_tlv: Some(&spec.exports_overlay_tlv),
         filter_exports: Some(&public_exports),
-        smt_mode,
+        smt_mode: cfg
+            .smt_mode
+            .or(spec.budget.smt_mode)
+            .unwrap_or(SmtMode::Int),
         proof_targets: proof_targets.as_ref(),
         z3: Some(&cfg.z3),
         ..CompileVerifyRequest::new(&effective_module.name, &formatted_src)
@@ -187,7 +189,7 @@ pub fn verify_module_against_spec(
         Err(e) => {
             failures.push(VerifyFailure::new(
                 "check",
-                format!("self-hosted cli.wasm verification driver failed: {e}"),
+                format!("cli.wasm verification driver failed: {e}"),
             ));
             failures.extend(cap_failures);
             return fail(failures);
@@ -201,7 +203,6 @@ pub fn verify_module_against_spec(
     ) {
         return fail(failures);
     }
-
     let stress_exports = compiled
         .expanded_exports_tlv
         .as_deref()
@@ -211,11 +212,13 @@ pub fn verify_module_against_spec(
         collect_proof_failures(compiled.smt_report, proof_src, &mut failures);
     let wasm = compiled.wasm_bytes;
     if let Some(max) = spec.budget.max_wasm_bytes.filter(|&m| wasm.len() > m) {
-        let msg = format!(
-            "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max}",
-            wasm.len()
-        );
-        failures.push(VerifyFailure::new("budget", msg));
+        failures.push(VerifyFailure::new(
+            "budget",
+            format!(
+                "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max}",
+                wasm.len()
+            ),
+        ));
     }
     let metrics = run_all_scenarios(
         spec,
@@ -249,22 +252,34 @@ pub fn verify_module_against_spec(
     }
 }
 
-fn merge_invariants_tlv(spec: &Spec, inherited: &[(String, String)]) -> Option<Vec<u8>> {
-    if spec.invariants.is_empty() && inherited.is_empty() {
-        return None;
+fn prepare_caps_and_overlays(
+    spec: &Spec,
+    module: &Module,
+    inherited: &[(String, String)],
+    failures: &mut Vec<VerifyFailure>,
+) -> (Option<Vec<u8>>, BTreeSet<String>) {
+    match check_module_capabilities_wasm(&spec.capabilities, module, 0) {
+        Ok(msgs) => failures.extend(
+            msgs.into_iter()
+                .map(|m| VerifyFailure::new("capabilities", m)),
+        ),
+        Err(e) => failures.push(VerifyFailure::new("capabilities", e)),
     }
-    let mut w =
-        TlvWriter::with_capacity(4 + spec.invariants_overlay_entries.len() + inherited.len() * 32);
-    w.push_u32(spec.invariants.len() + inherited.len());
-    w.push_raw(&spec.invariants_overlay_entries);
-    for (ty_name, expr) in inherited {
-        w.push_u16_str(ty_name);
-        w.push_u32_str(expr);
+    if !spec.routes.is_empty() {
+        validate_routes(spec, failures);
     }
-    Some(w.into_vec())
-}
-
-fn collect_public_exports(spec: &Spec, failures: &mut Vec<VerifyFailure>) -> BTreeSet<String> {
+    let invs = (!spec.invariants.is_empty() || !inherited.is_empty()).then(|| {
+        let mut w = TlvWriter::with_capacity(
+            4 + spec.invariants_overlay_entries.len() + inherited.len() * 32,
+        );
+        w.push_u32(spec.invariants.len() + inherited.len());
+        w.push_raw(&spec.invariants_overlay_entries);
+        for (ty, expr) in inherited {
+            w.push_u16_str(ty);
+            w.push_u32_str(expr);
+        }
+        w.into_vec()
+    });
     let mut exports = BTreeSet::new();
     for exp in &spec.exports {
         if !exports.insert(exp.name.clone()) {
@@ -274,7 +289,7 @@ fn collect_public_exports(spec: &Spec, failures: &mut Vec<VerifyFailure>) -> BTr
             ));
         }
     }
-    exports
+    (invs, exports)
 }
 
 type PreparedModule = (Module, Option<BTreeSet<String>>, Vec<(String, String)>);
@@ -358,17 +373,17 @@ fn collect_proof_failures(
     proof_src: &str,
     failures: &mut Vec<VerifyFailure>,
 ) -> (usize, usize, Option<ProofTelemetry>) {
-    let Some(res) = smt_report else {
-        failures.push(VerifyFailure::new(
-            "proof",
-            "self-hosted verification driver returned no SMT report",
-        ));
-        return (0, 0, None);
-    };
-    let report = match res {
-        Ok(r) => r,
-        Err(msg) => {
+    let report = match smt_report {
+        Some(Ok(r)) => r,
+        Some(Err(msg)) => {
             failures.push(VerifyFailure::new("proof", msg));
+            return (0, 0, None);
+        }
+        None => {
+            failures.push(VerifyFailure::new(
+                "proof",
+                "verification driver returned no SMT report",
+            ));
             return (0, 0, None);
         }
     };
@@ -446,17 +461,4 @@ fn check_local_complexity(
             .into_iter()
             .map(|(l, d)| VerifyFailure::new("check", d.format_with_prefix(l.as_deref(), true))),
     );
-}
-
-fn check_caps_and_routes(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFailure>) {
-    match check_module_capabilities_wasm(&spec.capabilities, module, 0) {
-        Ok(msgs) => failures.extend(
-            msgs.into_iter()
-                .map(|m| VerifyFailure::new("capabilities", m)),
-        ),
-        Err(e) => failures.push(VerifyFailure::new("capabilities", e)),
-    }
-    if !spec.routes.is_empty() {
-        validate_routes(spec, failures);
-    }
 }

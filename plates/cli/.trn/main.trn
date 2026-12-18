@@ -883,4 +883,89 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/workspace/paths::parse_entrypoint_args req_tlv)))))
+      (ret (call cli/workspace/paths::parse_entrypoint_args req_tlv))))
+
+  (fn to_wit_kebab
+    (params (ref raw bytes))
+    (eff alloc)
+    (req (le (len raw) 1024))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/component/abi::to_wit_kebab raw))))
+
+  (fn http_sanitize_authority
+    (params (ref raw bytes) (val mode i64))
+    (eff alloc)
+    (req (and (le (len raw) 8192) (ge mode 0) (le mode 1)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/http/wire::http_sanitize_authority raw mode))))
+
+  (fn http_build_live_req
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 65536))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/http/wire::http_build_live_req req_tlv))))
+
+  (fn smt_parse_get_value
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 1048576))
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/paths::smt_parse_get_value req_tlv))))
+
+  (fn smt_parse_bundle
+    (params (ref bundle bytes))
+    (eff alloc)
+    (req (le (len bundle) 134217728))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/paths::smt_parse_bundle bundle))))
+
+  (fn encode_scenario_module_meta
+    (params (ref src bytes))
+    (eff alloc)
+    (req (le (len src) 4194303))
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (ret (call cli/spec/ir_meta::encode_scenario_module_meta src))))
+
+  (fn component_emit_src
+    (params (ref core_wasm bytes) (ref mod_src bytes))
+    (eff alloc)
+    (req (and (le (len core_wasm) 33554432) (le (len mod_src) 4194303)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let req_env (call cli/spec/ir_meta::encode_component_req core_wasm mod_src))
+      (if (or (lt (len req_env) 2) (ne (load_u8 req_env 0) 0)) (then (ret req_env)))
+      (let req (subslice_bytes req_env 1 (sub (len req_env) 1)))
+      (if (gt (len req) 67108864) (then (ret req_env)))
+      (ret (call cli/component/emit::emit_component req))))
+
+  (fn decode_lex_tokens
+    (params (ref src bytes) (ref words buf))
+    (eff alloc)
+    (req (and (le (len src) 4194303) (le (len words) 2097152)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/spec/ir_meta::decode_lex_tokens src words))))
+
+  (fn decode_parse_summary
+    (params (ref ast buf))
+    (eff alloc)
+    (req (le (len ast) 2097152))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/spec/ir_meta::decode_parse_summary ast)))))

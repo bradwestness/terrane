@@ -75,8 +75,9 @@ pub(crate) fn cmd_plate_verify(
 
 fn plate_search_roots(plates_root: &Path) -> Vec<PathBuf> {
     let mut roots = vec![plates_root.to_path_buf()];
-    for r in
-        std::iter::once(default_plates_root()).chain(VerifyConfig::default().plate_search_roots)
+    for r in [default_plates_root()]
+        .into_iter()
+        .chain(VerifyConfig::default().plate_search_roots)
     {
         if !roots.contains(&r) {
             roots.push(r);
@@ -220,9 +221,11 @@ pub(crate) fn cmd_compose_plate(
                 .with_context(|| {
                     format!("invalid --dep '{raw}': expected <alias>=<provider.wasm>")
                 })?;
-            let bytes =
-                fs::read(p).with_context(|| format!("failed to read provider component '{p}'"))?;
-            Ok((a.to_owned(), p.to_owned(), bytes))
+            Ok((
+                a.to_owned(),
+                p.to_owned(),
+                fs::read(p).with_context(|| format!("failed to read provider '{p}'"))?,
+            ))
         })
         .collect::<Result<_>>()?;
     let refs: Vec<_> = loaded

@@ -145,47 +145,53 @@ impl FsHostState {
             .strip_suffix('/')
             .filter(|p| !p.is_empty())
             .unwrap_or(prefix);
-        let clean_prefix = if trimmed.is_empty() {
+        let clean = if trimmed.is_empty() {
             None
+        } else if let Some(c) = sanitize_vfs_path(trimmed) {
+            Some(c)
         } else {
-            Some(match sanitize_vfs_path(trimmed) {
-                Some(c) => c,
-                None => return Vec::new(),
-            })
+            return Vec::new();
         };
         let mut paths = Vec::new();
-        if !self.host_mounts.is_empty() {
-            for (mprefix, root) in &self.host_mounts {
-                let start_dir = match clean_prefix.as_deref() {
-                    None => Some(root.clone()),
-                    Some(p) if p == mprefix => Some(root.clone()),
-                    Some(p) => p
-                        .strip_prefix(mprefix.as_str())
+        if self.has_host() {
+            let single = self.host_root.as_deref().map(|r| ("", r));
+            let mounts: Vec<(&str, &Path)> = if self.host_mounts.is_empty() {
+                single.into_iter().collect()
+            } else {
+                self.host_mounts
+                    .iter()
+                    .map(|(p, r)| (p.as_str(), r.as_path()))
+                    .collect()
+            };
+            for (mpfx, root) in mounts {
+                let start = match (mpfx, clean.as_deref()) {
+                    (_, None) => Some(root.to_path_buf()),
+                    ("", Some(p)) => resolve_confined_host_path(root, p, false),
+                    (m, Some(p)) if p == m => Some(root.to_path_buf()),
+                    (m, Some(p)) => p
+                        .strip_prefix(m)
                         .and_then(|r| r.strip_prefix('/'))
                         .and_then(|rel| resolve_confined_host_path(root, rel, false)),
                 };
-                if let Some(dir) = start_dir {
+                if let Some(dir) = start {
                     let mut sub = Vec::new();
                     collect_confined_host_files(root, &dir, &mut sub);
-                    paths.extend(sub.into_iter().map(|rel| format!("{mprefix}/{rel}")));
+                    paths.extend(sub.into_iter().map(|r| {
+                        if mpfx.is_empty() {
+                            r
+                        } else {
+                            format!("{mpfx}/{r}")
+                        }
+                    }));
                 }
             }
-            paths.sort();
-        } else if let Some(root) = &self.host_root {
-            let Some(start_dir) = clean_prefix.as_deref().map_or_else(
-                || Some(root.clone()),
-                |p| resolve_confined_host_path(root, p, false),
-            ) else {
-                return Vec::new();
-            };
-            collect_confined_host_files(root, &start_dir, &mut paths);
             paths.sort();
         } else {
             paths.extend(
                 self.files
                     .keys()
                     .filter(|k| {
-                        clean_prefix.as_deref().is_none_or(|p| {
+                        clean.as_deref().is_none_or(|p| {
                             k.as_str() == p || k.strip_prefix(p).is_some_and(|r| r.starts_with('/'))
                         })
                     })

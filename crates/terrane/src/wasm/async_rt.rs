@@ -101,26 +101,25 @@ impl VirtualHost {
         Ok(self.async_state.next_bit())
     }
 
+    fn pop_fork(&mut self, op: &str) -> wasmtime::Result<ForkFrame> {
+        self.async_state
+            .forks
+            .pop()
+            .ok_or_else(|| wasmtime::Error::msg(format!("{op} called without active fork")))
+    }
+
     pub(crate) fn async_fork_branch(&mut self) -> wasmtime::Result<()> {
-        let frame =
-            self.async_state.forks.pop().ok_or_else(|| {
-                wasmtime::Error::msg("async.fork_branch called without active fork")
-            })?;
+        let mut frame = self.pop_fork("async.fork_branch")?;
         let snap = self.take_branch_snap(&frame);
         self.clock = frame.base_clock;
         self.http_state.last_status = frame.base_http_status;
-        let mut frame = frame;
         frame.branch1 = Some(snap);
         self.async_state.forks.push(frame);
         Ok(())
     }
 
     pub(crate) fn async_join_end(&mut self) -> wasmtime::Result<()> {
-        let frame = self
-            .async_state
-            .forks
-            .pop()
-            .ok_or_else(|| wasmtime::Error::msg("async.join_end called without active fork"))?;
+        let frame = self.pop_fork("async.join_end")?;
         let b2 = self.take_branch_snap(&frame);
         let b1 = frame.branch1.unwrap_or_default();
         self.clock = frame.base_clock.saturating_add(b1.dt.max(b2.dt));
@@ -131,11 +130,7 @@ impl VirtualHost {
     }
 
     pub(crate) fn async_race_end(&mut self, order: i32) -> wasmtime::Result<i32> {
-        let frame = self
-            .async_state
-            .forks
-            .pop()
-            .ok_or_else(|| wasmtime::Error::msg("async.race_end called without active fork"))?;
+        let frame = self.pop_fork("async.race_end")?;
         let b2 = self.take_branch_snap(&frame);
         let b1 = frame.branch1.unwrap_or_default();
         let (lhs, rhs) = if order == 0 { (b1, b2) } else { (b2, b1) };
@@ -190,63 +185,26 @@ fn register_chan_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), Runtim
     wrap_env(
         linker,
         "chan.new",
-        |mut c: Caller<'_, VirtualHost>, cap: i64| {
-            let cap_usize = usize::try_from(cap)
-                .ok()
-                .filter(|&n| (1..=MAX_CHAN_CAPACITY).contains(&n))
-                .ok_or_else(|| {
-                    wasmtime::Error::msg(format!(
-                        "chan.new capacity must be in 1..={MAX_CHAN_CAPACITY}, got {cap}"
-                    ))
-                })?;
-            let state = &mut c.data_mut().chan_state;
-            if state.channels.len() >= MAX_CHANNELS {
-                return Err(wasmtime::Error::msg(format!(
-                    "chan.new exceeded maximum channel limit ({MAX_CHANNELS})"
-                )));
-            }
-            let id = i64::try_from(state.channels.len())
-                .map_err(|_| wasmtime::Error::msg("chan.new handle overflow"))?;
-            state.channels.push(BoundedChan {
-                cap: cap_usize,
-                closed: false,
-                queue: VecDeque::with_capacity(cap_usize.min(64)),
-            });
-            Ok(id)
-        },
+        |mut c: Caller<'_, VirtualHost>, cap: i64| c.data_mut().chan_state.create(cap),
     )?;
     wrap_env(
         linker,
         "chan.send",
         |mut c: Caller<'_, VirtualHost>, ch: i64, dh: i64| {
             let data = read_guest_bytes(&mut c, dh, "chan.send")?;
-            let state = &mut c.data_mut().chan_state;
-            if data.len() > state.max_chunk_bytes {
-                state.backpressure_events += 1;
-                return Ok(0);
-            }
-            let Some(chan) = state.get_chan_mut(ch) else {
-                return Ok(0);
-            };
-            if chan.closed || chan.queue.len() >= chan.cap {
-                state.backpressure_events += 1;
-                return Ok(0);
-            }
-            chan.queue.push_back(data);
-            state.sends += 1;
-            Ok(1)
+            Ok(i32::from(c.data_mut().chan_state.send(ch, data)))
         },
     )?;
     wrap_env(
         linker,
         "chan.recv",
         |mut c: Caller<'_, VirtualHost>, ch: i64| -> wasmtime::Result<i64> {
-            let state = &mut c.data_mut().chan_state;
-            let data = state
+            let s = &mut c.data_mut().chan_state;
+            let data = s
                 .get_chan_mut(ch)
                 .and_then(|q| q.queue.pop_front())
                 .map_or_else(Vec::new, |chunk| {
-                    state.recvs += 1;
+                    s.recvs += 1;
                     chunk
                 });
             alloc_guest_bytes(&mut c, &data, "chan.recv")
@@ -315,5 +273,44 @@ impl ChanHostState {
     }
     fn get_chan_mut(&mut self, handle: i64) -> Option<&mut BoundedChan> {
         self.channels.get_mut(usize::try_from(handle).ok()?)
+    }
+    fn create(&mut self, cap: i64) -> wasmtime::Result<i64> {
+        let n = usize::try_from(cap)
+            .ok()
+            .filter(|&n| (1..=MAX_CHAN_CAPACITY).contains(&n))
+            .ok_or_else(|| {
+                wasmtime::Error::msg(format!(
+                    "chan.new capacity must be in 1..={MAX_CHAN_CAPACITY}, got {cap}"
+                ))
+            })?;
+        if self.channels.len() >= MAX_CHANNELS {
+            return Err(wasmtime::Error::msg(format!(
+                "chan.new exceeded maximum channel limit ({MAX_CHANNELS})"
+            )));
+        }
+        let id = i64::try_from(self.channels.len())
+            .map_err(|_| wasmtime::Error::msg("chan.new handle overflow"))?;
+        self.channels.push(BoundedChan {
+            cap: n,
+            closed: false,
+            queue: VecDeque::with_capacity(n.min(64)),
+        });
+        Ok(id)
+    }
+    fn send(&mut self, ch: i64, data: Vec<u8>) -> bool {
+        if data.len() > self.max_chunk_bytes {
+            self.backpressure_events += 1;
+            return false;
+        }
+        let Some(chan) = self.get_chan_mut(ch) else {
+            return false;
+        };
+        if chan.closed || chan.queue.len() >= chan.cap {
+            self.backpressure_events += 1;
+            return false;
+        }
+        chan.queue.push_back(data);
+        self.sends += 1;
+        true
     }
 }

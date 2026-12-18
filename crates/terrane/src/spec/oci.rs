@@ -66,15 +66,19 @@ impl OciRef {
     }
 }
 
+pub(crate) fn resolve_cache_dir(env_key: &str, subdir: &str) -> Option<PathBuf> {
+    let env_ne = |k| std::env::var(k).ok().filter(|s| !s.trim().is_empty());
+    env_ne(env_key)
+        .map(PathBuf::from)
+        .or_else(|| env_ne("XDG_CACHE_HOME").map(|p| PathBuf::from(p).join("terrane").join(subdir)))
+        .or_else(|| env_ne("HOME").map(|p| PathBuf::from(p).join(".cache/terrane").join(subdir)))
+}
+
 /// Returns the local OCI Plate cache directory (`TERRANE_OCI_CACHE`, `$XDG_CACHE_HOME/terrane/oci`,
 /// or `$HOME/.cache/terrane/oci`).
 #[must_use]
 pub fn default_oci_cache_dir() -> PathBuf {
-    let env_ne = |k| std::env::var(k).ok().filter(|s| !s.trim().is_empty());
-    env_ne("TERRANE_OCI_CACHE")
-        .map(PathBuf::from)
-        .or_else(|| env_ne("XDG_CACHE_HOME").map(|p| PathBuf::from(p).join("terrane/oci")))
-        .or_else(|| env_ne("HOME").map(|p| PathBuf::from(p).join(".cache/terrane/oci")))
+    resolve_cache_dir("TERRANE_OCI_CACHE", "oci")
         .unwrap_or_else(|| PathBuf::from(".terrane/oci-cache"))
 }
 
@@ -236,12 +240,7 @@ pub fn pull_plate_oci(
         )
         .map_err(|e| e.to_string())?;
     }
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let staging =
-        std::env::temp_dir().join(format!("terrane_oci_stage_{}_{nanos}", std::process::id()));
-    fs::create_dir_all(&staging).map_err(|e| format!("failed to create staging dir: {e}"))?;
+    let staging = unique_temp_dir("terrane_oci_stage")?;
     let res = (|| -> Result<OciPullResult, String> {
         let staged = staging.join(&plate_name);
         let unpacked = unpack_plate_tar(&tar_bytes, &staged)?;
@@ -341,6 +340,15 @@ pub fn unpack_plate_tar(tar_bytes: &[u8], dst_dir: &Path) -> Result<Vec<String>,
         .map_err(|e| e.to_string())?;
     paths.sort();
     Ok(paths)
+}
+
+pub(crate) fn unique_temp_dir(prefix: &str) -> Result<PathBuf, String> {
+    let ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("{prefix}_{}_{ns}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create temp dir: {e}"))?;
+    Ok(dir)
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {

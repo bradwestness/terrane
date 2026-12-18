@@ -98,11 +98,7 @@ pub fn record_proved_cached(key: [u8; 32]) {
 }
 
 fn disk_entry_path(key: [u8; 32]) -> Option<PathBuf> {
-    let env_ne = |k| std::env::var(k).ok().filter(|s| !s.trim().is_empty());
-    let root = env_ne("TERRANE_Z3_CACHE")
-        .map(PathBuf::from)
-        .or_else(|| env_ne("XDG_CACHE_HOME").map(|p| PathBuf::from(p).join("terrane/z3-proved-v1")))
-        .or_else(|| env_ne("HOME").map(|p| PathBuf::from(p).join(".cache/terrane/z3-proved-v1")))?;
+    let root = crate::spec::oci::resolve_cache_dir("TERRANE_Z3_CACHE", "z3-proved-v1")?;
     let hex = blake3::Hash::from_bytes(key).to_hex();
     let s = hex.as_str();
     Some(root.join(&s[..2]).join(format!("{s}.ok")))
@@ -161,56 +157,19 @@ pub(crate) fn parse_get_value(
     stdout: &str,
     symbols: &[(String, String)],
 ) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    let rest: String = stdout.lines().skip(1).collect::<Vec<_>>().join(" ");
-    for (display_name, smt_name) in symbols {
-        let needle = format!("({smt_name} ");
-        if let Some(start) = rest.find(&needle) {
-            let extracted = extract_balanced_value(&rest[start + needle.len()..]);
-            map.insert(display_name.clone(), normalize_smt_value(&extracted));
-        }
-    }
-    map
-}
-
-fn extract_balanced_value(s: &str) -> String {
-    let trimmed = s.trim_start();
-    if trimmed.starts_with('(') {
-        let (mut depth, mut out) = (0usize, String::new());
-        for ch in trimmed.chars() {
-            out.push(ch);
-            if ch == '(' {
-                depth += 1;
-            } else if ch == ')' {
-                depth -= 1;
-                if depth == 0 {
-                    break;
-                }
-            }
-        }
-        out
-    } else {
-        trimmed
-            .chars()
-            .take_while(|c| !c.is_whitespace() && *c != ')')
-            .collect()
-    }
-}
-
-fn normalize_smt_value(raw: &str) -> String {
-    let s = raw.trim();
-    if let Some(inner) = s.strip_prefix("(- ").and_then(|v| v.strip_suffix(')')) {
-        return format!("-{}", inner.trim());
-    }
-    for (pfx, len, radix) in [("#x", 16, 16), ("#b", 64, 2)] {
-        if let Some(digits) = s.strip_prefix(pfx)
-            && digits.len() == len
-            && let Ok(bits) = u64::from_str_radix(digits, radix)
-        {
-            return bits.cast_signed().to_string();
-        }
-    }
-    s.to_owned()
+    let mut w = crate::wasm::tlv::TlvWriter::with_capacity(stdout.len() + symbols.len() * 32 + 16);
+    w.push_u32_str(stdout);
+    w.push_str_pairs(symbols.iter().map(|(d, s)| (d, s)));
+    let Ok(raw) = crate::wasm::call_cli_bytes(
+        "smt_parse_get_value",
+        &[crate::wasm::WasmArg::Bytes(&w.into_vec())],
+        10_000_000,
+    ) else {
+        return BTreeMap::new();
+    };
+    crate::wasm::tlv::TlvReader::new(&raw, "smt_parse_get_value")
+        .read_str_map()
+        .unwrap_or_default()
 }
 
 pub(crate) fn hard_query_timeout(timeout_ms: u32) -> Duration {
@@ -301,46 +260,35 @@ impl Z3Worker {
                 err_line.trim()
             )));
         }
-        let status_line = lines
+        let verdict = lines
             .iter()
-            .map(|s| s.trim())
+            .map(String::as_str)
+            .map(str::trim)
             .find(|l| !l.is_empty())
             .unwrap_or("");
-        match status_line {
-            "unsat" => Ok(SolverOutcome {
-                status: ObligationStatus::Proved,
-                counterexample: None,
+        let mk = |status, counterexample| {
+            Ok(SolverOutcome {
+                status,
+                counterexample,
                 elapsed_ms: 0,
-            }),
-            "unknown" => Ok(SolverOutcome {
-                status: ObligationStatus::Unknown,
-                counterexample: None,
-                elapsed_ms: 0,
-            }),
+            })
+        };
+        match verdict {
+            "unsat" => mk(ObligationStatus::Proved, None),
+            "unknown" => mk(ObligationStatus::Unknown, None),
             "sat" => {
                 let model = if query.witness_symbols.is_empty() {
                     BTreeMap::new()
                 } else {
                     self.fetch_witness_model(&query.witness_symbols, deadline)?
                 };
-                Ok(SolverOutcome {
-                    status: ObligationStatus::Counterexample,
-                    counterexample: Some(model),
-                    elapsed_ms: 0,
-                })
-            }
-            "" => {
-                self.tainted = true;
-                Err(WorkerErr::Protocol(format!(
-                    "Z3 returned empty verdict for '{}' ({} at {}:{})",
-                    query.function, query.kind, query.span.line, query.span.col
-                )))
+                mk(ObligationStatus::Counterexample, Some(model))
             }
             other => {
                 self.tainted = true;
                 Err(WorkerErr::Protocol(format!(
-                    "unexpected Z3 response '{other}' for '{}' ({})",
-                    query.function, query.kind
+                    "unexpected Z3 response '{other}' for '{}' ({} at {}:{})",
+                    query.function, query.kind, query.span.line, query.span.col
                 )))
             }
         }

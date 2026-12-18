@@ -105,66 +105,55 @@ pub(crate) fn infer_plate_search_roots(spec_path: &Path, extra_roots: &[PathBuf]
 
 /// Runs a single Terrane test specification against its companion `.trn` implementation.
 pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecReport> {
-    let raw_spec = fs::read_to_string(spec_path)
-        .with_context(|| format!("failed to read test spec '{}'", spec_path.display()))?;
-    let mut spec = parse_spec(&raw_spec)
-        .with_context(|| format!("failed to parse test spec '{}'", spec_path.display()))?;
+    let read_spec = |p: &Path| -> Result<Spec> {
+        let raw =
+            fs::read_to_string(p).with_context(|| format!("failed to read '{}'", p.display()))?;
+        parse_spec(&raw).with_context(|| format!("failed to parse '{}'", p.display()))
+    };
+    let mut spec = read_spec(spec_path)?;
+    let mut pol_failures = Vec::new();
     if let Some(local_plate) = spec_path
         .parent()
         .map(|d| d.join(PLATE_FILENAME))
         .filter(|p| p.is_file())
     {
-        let psrc = fs::read_to_string(&local_plate)
-            .with_context(|| format!("failed to read '{}'", local_plate.display()))?;
-        let pol = parse_spec(&psrc)
-            .with_context(|| format!("failed to parse '{}'", local_plate.display()))?;
-        let (updated, pol_failures) =
+        let pol = read_spec(&local_plate)?;
+        (spec, pol_failures) =
             apply_policy_ceiling(&pol, &local_plate.display().to_string(), &spec);
-        spec = updated;
-        if !pol_failures.is_empty() {
-            return Ok(TestSpecReport {
-                spec_path: spec_path.display().to_string(),
-                spec: spec.name,
-                passed: false,
-                expected_failure: spec.expect_failure.is_some(),
-                obligations_proved: 0,
-                obligations_total: 0,
-                scenarios_passed: 0,
-                peak_fuel: 0,
-                peak_arena_bytes: 0,
-                failures: pol_failures,
-            });
+    }
+    let had_pol_fail = !pol_failures.is_empty();
+    let report = if had_pol_fail {
+        VerifyReport::empty(spec.name.clone(), spec.name.clone(), false, pol_failures)
+    } else {
+        if spec.expect_failure.is_none() {
+            spec.auto_test_exports = spec
+                .exports
+                .iter()
+                .filter(|e| e.params.is_empty() && e.ret == Type::Bool)
+                .map(|e| e.name.clone())
+                .collect();
         }
-    }
-    if spec.expect_failure.is_none() {
-        spec.auto_test_exports = spec
-            .exports
-            .iter()
-            .filter(|e| e.params.is_empty() && e.ret == Type::Bool)
-            .map(|e| e.name.clone())
-            .collect();
-    }
-    collect_ancestor_bindings(spec_path, &mut spec.bindings);
-
-    let mod_path = resolve_spec_module_path(spec_path);
-    let mod_src = crate::spec::read_module_source(&mod_path).map_err(anyhow::Error::msg)?;
-    let module = parse_module(&mod_src)
-        .with_context(|| format!("failed to parse test module '{}'", mod_path.display()))?;
-
-    let mut effective_cfg = cfg.clone();
-    effective_cfg.local_source_path = Some(mod_path);
-    effective_cfg.plate_search_roots = infer_plate_search_roots(spec_path, &cfg.plate_search_roots);
-    if let Some(dir) = spec_path.parent()
-        && !effective_cfg.plate_search_roots.iter().any(|r| r == dir)
-    {
-        effective_cfg.plate_search_roots.push(dir.to_path_buf());
-    }
-    let report = verify_module_against_spec(&spec, &module, &effective_cfg);
+        collect_ancestor_bindings(spec_path, &mut spec.bindings);
+        let mod_path = resolve_spec_module_path(spec_path);
+        let module =
+            parse_module(&crate::spec::read_module_source(&mod_path).map_err(anyhow::Error::msg)?)
+                .with_context(|| format!("failed to parse test module '{}'", mod_path.display()))?;
+        let mut ecfg = cfg.clone();
+        ecfg.local_source_path = Some(mod_path);
+        ecfg.plate_search_roots = infer_plate_search_roots(spec_path, &cfg.plate_search_roots);
+        if let Some(dir) = spec_path.parent()
+            && !ecfg.plate_search_roots.iter().any(|r| r == dir)
+        {
+            ecfg.plate_search_roots.push(dir.to_path_buf());
+        }
+        verify_module_against_spec(&spec, &module, &ecfg)
+    };
     let (passed, expected_failure, scenarios_passed, failures) = match &spec.expect_failure {
-        Some(exp) => {
+        Some(exp) if !had_pol_fail => {
             let (matched, fails) = eval_expect_failure(exp, &report);
             (matched, true, usize::from(matched), fails)
         }
+        Some(_) => (false, true, 0, report.failures),
         None => (
             report.passed,
             false,
@@ -268,18 +257,14 @@ fn invoke_runner(
     let mut r = TlvReader::new(&raw, fn_name);
     match r.read_u8() {
         Ok(0) => {}
-        Ok(_) => {
-            let msg = r
-                .read_str()
-                .unwrap_or_else(|_| "unknown runner error".to_owned());
+        tag => {
+            let msg = if tag.is_ok() {
+                r.read_str()
+                    .unwrap_or_else(|_| "unknown runner error".to_owned())
+            } else {
+                "empty envelope".to_owned()
+            };
             failures.push(VerifyFailure::new(stage, format!("{fn_name}: {msg}")));
-            return ScenarioMetrics::default();
-        }
-        Err(_) => {
-            failures.push(VerifyFailure::new(
-                stage,
-                format!("{fn_name}: empty envelope"),
-            ));
             return ScenarioMetrics::default();
         }
     }
@@ -296,7 +281,10 @@ fn invoke_runner(
     }
 }
 
-fn push_budget_hdr(w: &mut TlvWriter, exec_fuel: u64, budget: &Budget) {
+fn push_budget_hdr(w: &mut TlvWriter, budget: &Budget) {
+    let exec_fuel = budget
+        .max_fuel
+        .map_or(1_000_000, |m| m.saturating_mul(2).max(1_000_000));
     w.push_u64(exec_fuel);
     w.push_i64(
         budget
@@ -306,49 +294,14 @@ fn push_budget_hdr(w: &mut TlvWriter, exec_fuel: u64, budget: &Budget) {
     w.push_i64(budget.max_arena_bytes.map_or(-1, i64::from));
 }
 
-fn push_type_tag(w: &mut TlvWriter, ty: &Type) {
-    match ty {
-        Type::Named(n) => {
-            w.push_u8(1);
-            w.push_u32_str(n);
-        }
-        other => {
-            w.push_u8(0);
-            w.push_u32_str(&other.to_string());
-        }
-    }
-}
-
 fn encode_full_module_meta(module: &Module) -> Vec<u8> {
-    let mut mw = TlvWriter::with_capacity(256);
-    mw.push_u32(module.functions.len());
-    for f in &module.functions {
-        mw.push_u32_str(&f.name);
-        mw.push_u32(f.params.len());
-        for p in &f.params {
-            push_type_tag(&mut mw, &p.ty);
-        }
-        let (rk, rn) = match &f.ret {
-            Type::I64 => (0u8, "i64".to_owned()),
-            Type::Named(n) => (1u8, n.clone()),
-            other => (2u8, other.to_string()),
-        };
-        mw.push_u8(rk);
-        mw.push_u32_str(&rn);
-    }
-    mw.push_u32(module.enums.len());
-    for en in &module.enums {
-        mw.push_u32_str(&en.name);
-        mw.push_u32(en.variants.len());
-        for v in &en.variants {
-            mw.push_u32_str(&v.name);
-            mw.push_u32(v.fields.len());
-            for fty in &v.fields {
-                push_type_tag(&mut mw, fty);
-            }
-        }
-    }
-    mw.into_vec()
+    let src = crate::ir::format_module(module);
+    crate::wasm::call_cli_bytes(
+        "encode_scenario_module_meta",
+        &[WasmArg::Bytes(src.as_bytes())],
+        500_000_000,
+    )
+    .unwrap_or_else(|_| vec![0u8; 8])
 }
 
 pub(crate) fn run_all_scenarios(
@@ -368,10 +321,6 @@ pub(crate) fn run_all_scenarios(
     } else {
         fixture_roots
     };
-    let exec_fuel = spec
-        .budget
-        .max_fuel
-        .map_or(1_000_000, |m| m.saturating_mul(2).max(1_000_000));
     let mut deps_w = TlvWriter::with_capacity(64);
     deps_w.push_u32(spec.deps.len());
     for dep in &spec.deps {
@@ -382,12 +331,12 @@ pub(crate) fn run_all_scenarios(
     let mut auto_w = TlvWriter::with_capacity(32);
     auto_w.push_str_list(&spec.auto_test_exports);
     let sc_tlv = if spec.scenarios_tlv.is_empty() {
-        [0u8; 4].as_slice()
+        &[0u8; 4][..]
     } else {
         &spec.scenarios_tlv
     };
     let mut w = TlvWriter::with_capacity(512 + sc_tlv.len());
-    push_budget_hdr(&mut w, exec_fuel, &spec.budget);
+    push_budget_hdr(&mut w, &spec.budget);
     w.push_u64(property_seed);
     w.push_i64(pack_cap_flags(&spec.capabilities));
     w.push_u32_str(&spec.name);
@@ -417,11 +366,8 @@ pub(crate) fn run_extremal_budget_stress(
     if budget.max_fuel.is_none() && budget.max_arena_bytes.is_none() {
         return ScenarioMetrics::default();
     }
-    let exec_fuel = budget
-        .max_fuel
-        .map_or(1_000_000, |m| m.saturating_mul(2).max(1_000_000));
     let mut w = TlvWriter::with_capacity(32 + exports_tlv.len());
-    push_budget_hdr(&mut w, exec_fuel, budget);
+    push_budget_hdr(&mut w, budget);
     w.push_u32_bytes(exports_tlv);
     invoke_runner(
         "run_budget_stress_exports",

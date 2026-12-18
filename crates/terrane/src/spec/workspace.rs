@@ -150,41 +150,16 @@ fn verify_planned_parallel(
     plan: &[PlannedSpec],
     cfg: &VerifyConfig,
 ) -> Result<Vec<SpecCheckEntry>, String> {
-    if plan.len() <= 1 {
-        return plan
-            .iter()
-            .map(|p| verify_one_planned(specs_dir, src_dir, p, cfg))
-            .collect();
-    }
-
     let workers = std::thread::available_parallelism()
         .map_or(4, std::num::NonZeroUsize::get)
-        .clamp(1, 8)
-        .min(plan.len());
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let slots: std::sync::Mutex<Vec<Option<Result<SpecCheckEntry, String>>>> =
-        std::sync::Mutex::new((0..plan.len()).map(|_| None).collect());
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            let (next_ref, slots_ref) = (&next, &slots);
-            scope.spawn(move || {
-                while let idx = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                    && idx < plan.len()
-                {
-                    let res = verify_one_planned(specs_dir, src_dir, &plan[idx], cfg);
-                    slots_ref
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)[idx] = Some(res);
-                }
-            });
-        }
-    });
-    slots
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .into_iter()
-        .map(|s| s.ok_or_else(|| "parallel spec worker exited early".to_owned())?)
-        .collect()
+        .clamp(1, 8);
+    crate::smt::parallel_work(
+        plan.len(),
+        workers,
+        || Ok(()),
+        |(), idx| verify_one_planned(specs_dir, src_dir, &plan[idx], cfg),
+        || "parallel spec worker exited early".to_owned(),
+    )
 }
 
 fn verify_one_planned(
@@ -286,8 +261,8 @@ pub fn generate_api_docs_with_logo(
             specs_dir.display()
         ));
     }
-    let logo_asset = match logo_path {
-        Some(path) => {
+    let logo_asset = logo_path
+        .map(|path| {
             let bytes = fs::read(path)
                 .map_err(|e| format!("failed to read logo '{}': {e}", path.display()))?;
             let ext = path
@@ -298,10 +273,9 @@ pub fn generate_api_docs_with_logo(
                     !e.is_empty() && e.len() <= 10 && e.bytes().all(|b| b.is_ascii_alphanumeric())
                 })
                 .unwrap_or_else(|| "png".to_owned());
-            Some((format!("logo.{ext}"), bytes))
-        }
-        None => None,
-    };
+            Ok::<_, String>((format!("logo.{ext}"), bytes))
+        })
+        .transpose()?;
     let logo_name = logo_asset.as_ref().map_or("", |(n, _)| n.as_str());
     fs::create_dir_all(out_dir.join("modules")).map_err(|e| {
         format!(

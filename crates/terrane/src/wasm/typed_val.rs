@@ -158,44 +158,36 @@ pub(crate) const fn val_to_i64(val: &wasmtime::Val) -> i64 {
     }
 }
 
-/// Classifies structs eligible for Terrane's zero-allocation WebAssembly 2.0 multi-value ABI
-/// (`1..=8` scalar fields, non-nested, not used as an enum payload, and never passed `mut`).
-pub(crate) fn classify_value_structs(
-    module_ir: &crate::ir::Module,
-) -> std::collections::BTreeSet<&str> {
+/// Classifies structs eligible for Terrane's zero-allocation WebAssembly 2.0 multi-value ABI.
+pub(crate) fn classify_value_structs(m: &crate::ir::Module) -> std::collections::BTreeSet<&str> {
     use crate::ir::{ParamMode, Type};
     use std::collections::BTreeSet;
-
-    let unit_enums: BTreeSet<&str> = module_ir
+    let unit_enums: BTreeSet<&str> = m
         .enums
         .iter()
         .filter(|e| !e.has_payload())
         .map(|e| e.name.as_str())
         .collect();
-    let mut eligible: BTreeSet<&str> = module_ir
+    let is_scalar = |t: &Type| {
+        matches!(t, Type::I32 | Type::I64 | Type::Bool)
+            || matches!(t, Type::Named(n) if unit_enums.contains(n.as_str()))
+    };
+    let mut eligible: BTreeSet<&str> = m
         .structs
         .iter()
-        .filter(|st| {
-            (1..=8).contains(&st.fields.len())
-                && st.fields.iter().all(|f| match &f.ty {
-                    Type::I32 | Type::I64 | Type::Bool => true,
-                    Type::Named(n) => unit_enums.contains(n.as_str()),
-                    _ => false,
-                })
-        })
-        .map(|st| st.name.as_str())
+        .filter(|s| (1..=8).contains(&s.fields.len()) && s.fields.iter().all(|f| is_scalar(&f.ty)))
+        .map(|s| s.name.as_str())
         .collect();
-    let excluded = module_ir
+    let excluded = m
         .structs
         .iter()
         .flat_map(|s| s.fields.iter().map(|f| &f.ty))
         .chain(
-            module_ir
-                .enums
+            m.enums
                 .iter()
                 .flat_map(|e| e.variants.iter().flat_map(|v| &v.fields)),
         )
-        .chain(module_ir.functions.iter().flat_map(|f| {
+        .chain(m.functions.iter().flat_map(|f| {
             f.params
                 .iter()
                 .filter(|p| p.mode == ParamMode::Mut)
@@ -319,34 +311,19 @@ pub fn is_wasm_component(bytes: &[u8]) -> bool {
     bytes.len() >= 8 && bytes[..8] == COMPONENT_PREAMBLE
 }
 
-/// Converts a Terrane identifier into a valid WIT kebab-case identifier.
+/// Converts a Terrane identifier into a valid WIT kebab-case identifier via `cli.wasm::to_wit_kebab`.
 #[must_use]
 pub fn to_wit_kebab(raw: &str) -> String {
-    let (mut out, bytes) = (String::with_capacity(raw.len() + 4), raw.as_bytes());
-    for (i, &b) in bytes.iter().enumerate() {
-        if b.is_ascii_uppercase() {
-            if i > 0
-                && bytes[i - 1].is_ascii_alphanumeric()
-                && !bytes[i - 1].is_ascii_uppercase()
-                && !out.ends_with('-')
-            {
-                out.push('-');
-            }
-            out.push(b.to_ascii_lowercase() as char);
-        } else if b.is_ascii_alphanumeric() {
-            out.push(b as char);
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    let trimmed = out.trim_end_matches('-');
-    if trimmed.is_empty() {
-        "x".to_owned()
-    } else if trimmed.as_bytes()[0].is_ascii_digit() {
-        format!("v-{trimmed}")
-    } else {
-        trimmed.to_owned()
-    }
+    crate::wasm::call_cli_bytes(
+        "to_wit_kebab",
+        &[crate::wasm::WasmArg::Bytes(
+            &raw.as_bytes()[..raw.len().min(1024)],
+        )],
+        1_000_000,
+    )
+    .ok()
+    .and_then(|b| String::from_utf8(b).ok())
+    .unwrap_or_else(|| "x".to_owned())
 }
 
 pub(crate) fn validate_component(
@@ -359,35 +336,13 @@ pub(crate) fn validate_component(
     Ok(())
 }
 
-fn push_comp_type_tag(w: &mut crate::wasm::tlv::TlvWriter, ty: &crate::ir::Type) {
-    use crate::ir::Type;
-    let tag = match ty {
-        Type::Unit => 0,
-        Type::Bool => 1,
-        Type::I32 => 2,
-        Type::I64 => 3,
-        Type::Bytes => 4,
-        Type::Buf => 5,
-        Type::F64 => 6,
-        Type::Named(_) => 7,
-    };
-    w.push_u8(tag);
-    if let Type::Named(name) = ty {
-        w.push_u32_str(name);
-    }
-}
-
 fn call_component_cli(
     export: &str,
-    req: &[u8],
+    args: &[crate::wasm::WasmArg<'_>],
     label: &str,
 ) -> Result<Vec<u8>, crate::wasm::RuntimeError> {
-    let comp = crate::wasm::bridge::call_cli_framed_default(
-        export,
-        &[crate::wasm::WasmArg::Bytes(req)],
-        2_000_000_000,
-    )
-    .map_err(crate::wasm::RuntimeError::Wasmtime)?;
+    let comp = crate::wasm::bridge::call_cli_framed_default(export, args, 2_000_000_000)
+        .map_err(crate::wasm::RuntimeError::Wasmtime)?;
     validate_component(&comp, label)?;
     Ok(comp)
 }
@@ -398,42 +353,15 @@ pub fn emit_component(
     core_wasm: &[u8],
     module_ir: &crate::ir::Module,
 ) -> Result<Vec<u8>, crate::wasm::RuntimeError> {
-    let val_structs = classify_value_structs(module_ir);
-    let mut w = crate::wasm::tlv::TlvWriter::with_capacity(core_wasm.len() + 256);
-    w.push_u32_bytes(core_wasm);
-    w.push_u32(module_ir.structs.len());
-    for st in &module_ir.structs {
-        w.push_u32_str(&st.name);
-        w.push_u8(u8::from(val_structs.contains(st.name.as_str())));
-        w.push_u32(st.fields.len());
-        for f in &st.fields {
-            w.push_u32_str(&f.name);
-            push_comp_type_tag(&mut w, &f.ty);
-        }
-    }
-    w.push_u32(module_ir.enums.len());
-    for en in &module_ir.enums {
-        w.push_u32_str(&en.name);
-        w.push_u32(en.variants.len());
-        for v in &en.variants {
-            w.push_u32_str(&v.name);
-            w.push_u32(v.fields.len());
-            for fty in &v.fields {
-                push_comp_type_tag(&mut w, fty);
-            }
-        }
-    }
-    w.push_u32(module_ir.functions.len());
-    for f in &module_ir.functions {
-        w.push_u32_str(&f.name);
-        w.push_u32(f.params.len());
-        for p in &f.params {
-            w.push_u32_str(&p.name);
-            push_comp_type_tag(&mut w, &p.ty);
-        }
-        push_comp_type_tag(&mut w, &f.ret);
-    }
-    call_component_cli("component_emit", &w.into_vec(), "invalid component binary")
+    let src = crate::ir::format_module(module_ir);
+    call_component_cli(
+        "component_emit_src",
+        &[
+            crate::wasm::WasmArg::Bytes(core_wasm),
+            crate::wasm::WasmArg::Bytes(src.as_bytes()),
+        ],
+        "invalid component binary",
+    )
 }
 
 /// Composes `consumer` with one or more named `providers` into a single standalone,
@@ -455,9 +383,10 @@ pub fn compose_components(
         w.push_u32_str(alias);
         w.push_u32_bytes(bytes);
     }
+    let req = w.into_vec();
     call_component_cli(
         "component_compose",
-        &w.into_vec(),
+        &[crate::wasm::WasmArg::Bytes(&req)],
         "invalid composed component",
     )
 }

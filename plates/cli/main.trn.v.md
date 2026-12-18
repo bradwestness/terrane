@@ -645,3 +645,66 @@ Parses CLI string arguments against an executable Plate entrypoint parameter sch
 
 - Given `len(req_tlv) <= 1048576`
 - Returns `len(result) >= 1`
+
+### `to_wit_kebab(raw: bytes) -> bytes`
+
+Converts a Terrane identifier into a valid WIT kebab-case identifier via `cli/component/abi`.
+
+- Given `len(raw) <= 1024`
+- Returns `len(result) >= 1`
+
+### `http_sanitize_authority(raw: bytes, mode: int) -> bytes`
+
+Validates and normalizes an HTTP/HTTPS URL (`mode == 0`) or `host:port` socket address (`mode == 1`) via `cli/http/wire`.
+
+- Given `len(raw) <= 8192 and 0 <= mode <= 1`
+- Returns `len(result) >= 1`
+
+### `http_build_live_req(req_tlv: bytes) -> bytes`
+
+Builds raw HTTP/1.1 TCP request headers or escaped `curl --config` payloads via `cli/http/wire`.
+
+- Given `len(req_tlv) <= 65536`
+- Returns `len(result) >= 1`
+
+### `smt_parse_get_value(req_tlv: bytes) -> bytes`
+
+Parses Z3 `(get-value ...)` witness output via `cli/workspace/paths`.
+
+- Given `len(req_tlv) <= 1048576`
+- Returns `len(result) >= 4`
+
+### `smt_parse_bundle(bundle: bytes) -> bytes`
+
+Parses a `;@@QUERY` / `;@@STATS` / `;@@ERROR` SMT-LIB2 bundle via `cli/workspace/paths`.
+
+- Given `len(bundle) <= 134217728`
+- Returns `len(result) >= 1`
+
+### `encode_scenario_module_meta(src: bytes) -> bytes`
+
+Encodes a Terrane `(module ...)` source into the `[fns][enums]` TLV consumed by `run_all_spec_scenarios` via `cli/spec/ir_meta`.
+
+- Given `len(src) <= 4194303`
+- Returns `len(result) >= 8`
+
+### `component_emit_src(core_wasm: bytes, mod_src: bytes) -> bytes`
+
+Parses `mod_src` via `cli/spec/ir_meta` and emits a WebAssembly Component Model binary via `cli/component/emit`.
+
+- Given `len(core_wasm) <= 33554432 and len(mod_src) <= 4194303`
+- Returns `len(result) >= 1`
+
+### `decode_lex_tokens(src: bytes, words: buf) -> bytes`
+
+Unpacks `sexpr_lexer` token words via `cli/spec/ir_meta`.
+
+- Given `len(src) <= 4194303 and len(words) <= 2097152`
+- Returns `len(result) >= 1`
+
+### `decode_parse_summary(ast: buf) -> bytes`
+
+Unpacks `sexpr_parser` AST header summary via `cli/spec/ir_meta`.
+
+- Given `len(ast) <= 2097152`
+- Returns `len(result) >= 1`

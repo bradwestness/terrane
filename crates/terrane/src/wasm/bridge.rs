@@ -72,46 +72,32 @@ pub fn run_wasm_args(
 
     let memory = instance.get_memory(&mut store, "memory");
     let heap_global = instance.get_global(&mut store, "__terrane_heap_ptr");
-    let req_mem = || {
-        memory.ok_or_else(|| {
-            RuntimeError::Wasmtime("module does not export linear memory".to_owned())
-        })
-    };
-    let req_heap = || {
-        heap_global.ok_or_else(|| {
-            RuntimeError::Wasmtime("module does not export '__terrane_heap_ptr'".to_owned())
-        })
-    };
+    let req_mem = || memory.ok_or_else(|| crate::wasm::tlv::rt_err("missing linear memory"));
+    let req_heap =
+        || heap_global.ok_or_else(|| crate::wasm::tlv::rt_err("missing __terrane_heap_ptr"));
 
     let (func, ty) = resolve_export_func(&mut store, &instance, fn_name, args.len())?;
     let mut wasm_args = Vec::with_capacity(args.len());
     for (pt, &arg) in ty.params().zip(args.iter()) {
         let val = match arg {
-            WasmArg::Scalar(v) if matches!(pt, wasmtime::ValType::I32) => {
-                Val::I32(i32::try_from(v).map_err(|_| {
-                    RuntimeError::Wasmtime(format!("i32 argument {v} out of range"))
-                })?)
-            }
+            WasmArg::Scalar(v) if matches!(pt, wasmtime::ValType::I32) => Val::I32(
+                i32::try_from(v)
+                    .map_err(|_| crate::wasm::tlv::rt_err(format!("i32 arg {v} out of range")))?,
+            ),
             WasmArg::Scalar(v) => Val::I64(v),
-            WasmArg::Bytes(b) => {
-                let len = u32::try_from(b.len())
-                    .map_err(|_| RuntimeError::Wasmtime("input slice exceeds u32".to_owned()))?;
+            WasmArg::Bytes(_) | WasmArg::I64Buf(_) => {
+                let (raw, count) = match arg {
+                    WasmArg::Bytes(b) => (std::borrow::Cow::Borrowed(b), b.len()),
+                    WasmArg::I64Buf(s) => (std::borrow::Cow::Owned(encode_i64_slice(s)), s.len()),
+                    WasmArg::Scalar(_) => unreachable!(),
+                };
+                let len = u32::try_from(count)
+                    .map_err(|_| crate::wasm::tlv::rt_err("slice exceeds u32"))?;
                 Val::I64(write_input_buf(
                     &mut store,
                     req_mem()?,
                     req_heap()?,
-                    b,
-                    len,
-                )?)
-            }
-            WasmArg::I64Buf(s) => {
-                let len = u32::try_from(s.len())
-                    .map_err(|_| RuntimeError::Wasmtime("input slice exceeds u32".to_owned()))?;
-                Val::I64(write_input_buf(
-                    &mut store,
-                    req_mem()?,
-                    req_heap()?,
-                    &encode_i64_slice(s),
+                    &raw,
                     len,
                 )?)
             }
@@ -353,31 +339,30 @@ fn alloc_and_write<C: AsContextMut<Data = VirtualHost>>(
     let raw_ptr = heap_global
         .get(&mut ctx)
         .i32()
-        .ok_or_else(|| "invalid __terrane_heap_ptr global".to_owned())?;
-    let ptr = u32::try_from(raw_ptr).map_err(|_| "negative __terrane_heap_ptr".to_owned())?;
-    let byte_len = u32::try_from(input.len()).map_err(|_| "buffer exceeds u32".to_owned())?;
-    let aligned = byte_len
-        .checked_add(7)
+        .ok_or("invalid __terrane_heap_ptr")?;
+    let ptr = u32::try_from(raw_ptr).map_err(|_| "negative __terrane_heap_ptr")?;
+    let aligned = u32::try_from(input.len())
+        .ok()
+        .and_then(|n| n.checked_add(7))
         .map(|v| v & !7)
-        .ok_or_else(|| "alignment overflow".to_owned())?;
+        .ok_or("buffer overflow")?;
     let next_ptr = ptr
         .checked_add(aligned)
-        .ok_or_else(|| "linear memory arena overflow".to_owned())?;
-    let needed = usize::try_from(next_ptr).map_err(|_| "linear memory size overflow".to_owned())?;
+        .ok_or("linear memory arena overflow")?;
+    let needed = usize::try_from(next_ptr).map_err(|_| "linear memory size overflow")?;
     let cur = memory.data_size(&ctx);
     if needed > cur {
-        let pages = u64::try_from((needed - cur).div_ceil(65_536))
-            .map_err(|_| "page count overflow".to_owned())?;
+        let pages =
+            u64::try_from((needed - cur).div_ceil(65_536)).map_err(|_| "page count overflow")?;
         memory
             .grow(&mut ctx, pages)
             .map_err(|e| format!("failed to grow Wasm memory: {e}"))?;
     }
     if !input.is_empty() {
-        let start = usize::try_from(ptr).map_err(|_| "invalid memory pointer".to_owned())?;
+        let start = usize::try_from(ptr).map_err(|_| "invalid memory pointer")?;
         memory.data_mut(&mut ctx)[start..start + input.len()].copy_from_slice(input);
     }
-    let next_i32 =
-        i32::try_from(next_ptr).map_err(|_| "arena pointer exceeded 2 GiB".to_owned())?;
+    let next_i32 = i32::try_from(next_ptr).map_err(|_| "arena pointer exceeded 2 GiB")?;
     heap_global
         .set(&mut ctx, Val::I32(next_i32))
         .map_err(|e| e.to_string())?;
@@ -441,17 +426,20 @@ pub(crate) fn read_packed_i64s(
     read_i64_slice_at(store, memory, ptr, len)
 }
 
+fn guest_mem(caller: &mut Caller<'_, VirtualHost>, op: &str) -> wasmtime::Result<wasmtime::Memory> {
+    match caller.get_export("memory") {
+        Some(wasmtime::Extern::Memory(m)) => Ok(m),
+        _ => Err(wasmtime::Error::msg(format!("{op}: missing linear memory"))),
+    }
+}
+
 pub(crate) fn read_guest_bytes(
     caller: &mut Caller<'_, VirtualHost>,
     handle: i64,
     op_name: &str,
 ) -> wasmtime::Result<Vec<u8>> {
     let (ptr, len) = unpack_handle(handle);
-    let Some(wasmtime::Extern::Memory(mem)) = caller.get_export("memory") else {
-        return Err(wasmtime::Error::msg(format!(
-            "{op_name}: missing linear memory"
-        )));
-    };
+    let mem = guest_mem(caller, op_name)?;
     read_mem_slice(mem.data(&*caller), ptr, len, op_name)
         .map(<[u8]>::to_vec)
         .map_err(wasmtime::Error::msg)
@@ -462,18 +450,13 @@ pub(crate) fn alloc_guest_bytes(
     data: &[u8],
     op_name: &str,
 ) -> wasmtime::Result<i64> {
-    let Some(wasmtime::Extern::Memory(mem)) = caller.get_export("memory") else {
+    let mem = guest_mem(caller, op_name)?;
+    let Some(wasmtime::Extern::Global(heap)) = caller.get_export("__terrane_heap_ptr") else {
         return Err(wasmtime::Error::msg(format!(
-            "{op_name} requires exported linear memory"
+            "{op_name}: missing __terrane_heap_ptr"
         )));
     };
-    let Some(wasmtime::Extern::Global(heap_global)) = caller.get_export("__terrane_heap_ptr")
-    else {
-        return Err(wasmtime::Error::msg(format!(
-            "{op_name} requires exported '__terrane_heap_ptr'"
-        )));
-    };
-    let handle_len = u32::try_from(data.len()).map_err(|_| wasmtime::Error::msg("len overflow"))?;
-    alloc_and_write(caller, mem, heap_global, data, handle_len)
+    let n = u32::try_from(data.len()).map_err(|_| wasmtime::Error::msg("len overflow"))?;
+    alloc_and_write(caller, mem, heap, data, n)
         .map_err(|e| wasmtime::Error::msg(format!("{op_name}: {e}")))
 }
