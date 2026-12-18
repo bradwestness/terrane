@@ -2,8 +2,7 @@
 
 Standalone zero-Rust native `terrane` CLI entrypoint supporting `--help`, `--version`, `lex`,
 `parse`, `check`, `graph <file>`, `prove` (via direct-kernel POSIX `smt.z3`), recursive `lint <dir|file>` (via
-direct-kernel `fs.list`), `verify <spec|dir>` (single-spec and recursive directory verification
-with multi-file `.trn/`, cross-plate dependency linking, `## Invariants` expansion, and spec-authoritative contract overlay via `cli/spec/hydrate` + `compiler/spec_verify`), `plate inspect <name>`, `plate verify <name>`,
+direct-kernel `fs.list`), `verify <spec|dir>` (single-spec and recursive directory verification with multi-file `.trn/`, cross-plate dependency linking, monotonic ancestor `_plate.trn.v.md` policy/capability/budget composition, structural complexity guards `E0401`–`E0405`, `## Invariants` expansion, and spec-authoritative contract overlay via `cli/workspace/policy` + `cli/spec/hydrate` + `compiler/spec_verify`), `plate inspect <name>`, `plate verify <name>`,
 `wit <spec>`, `openapi <spec> [-o <out>]`, `doc <specs_dir> --out <dir>`, `init [name] [--lib|--workspace] [--force]`,
 `std list [filter] [--plates-dir <dir>] [--json]`, `bootstrap [--check] [--compiler-dir <dir>] [--out <dir>]`
 (compiles all 12 compiler passes + `cli.wasm` directly on bare metal and verifies bit-exact seed equality),
@@ -27,6 +26,7 @@ binaries), and `mcp` (JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp
 - `cli/plate` (allow: `alloc, fs`)
 - `cli/spec` (allow: `alloc`)
 - `cli/http` (allow: `alloc`)
+- `cli/workspace` (allow: `alloc, fs`)
 - `compiler` (allow: `alloc`)
 - `native` (allow: `alloc`)
 

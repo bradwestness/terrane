@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Bare-Metal Monotonic Policy, Capability & Complexity (`E0401`–`E0405`) Enforcement (`plates/terrane_native/.trn/main/26_policy.trn`, Wave P2):**
+  - Wired `cli/workspace/policy::compose_ancestor_plates`, `compiler/plate_linker::{read_sbuf_complexity,check_module_caps}`, `compiler/ir_checker::check_complexity`, and `max_wasm_bytes` budget enforcement directly into zero-Rust bare-metal `terrane-native verify` (`26_policy.trn` + `20_verify.trn`; `Stage 1 == Stage 2` bit-exact at `2,163,195 B`).
+  - Added end-to-end negative bare-metal tests in `crates/terrane/tests/native_emit_e2e.rs` proving Stage-2 `terrane-native verify` rejects ancestor `_plate.trn.v.md` policy widening, forbidden capabilities, and `E0401` complexity violations while passing all `23/23` repo test suites.
 - **100% (23/23) Bare-Metal Test Suite Parity — `## Bindings` DI Linking & `## Routes` Validation (Wave P1):**
   - Added optional trailing `## Bindings` DI resolution & `_plate.trn.v.md` binding harvesting in `plates/cli/plate/{parts,linker}` (`cli/plate/parts`: `583/583` proofs; `cli/plate/linker`: `2,133/2,133` proofs; `cli.wasm = 892,836 B`), resolving `## Interface` dependencies (such as `payments/gateway` → `payments/stub_gateway` in `orders_api`) natively with zero temp files or `SimFs` overlays.
   - Wired `cli/http/wire::http_validate_routes` and ancestor `_plate.trn.v.md` binding collection into `plates/terrane_native/.trn/main/{10_build,20_verify,25_overlay}.trn` — achieving **23/23 (100% of all repository test suites)** passing bare-metal via `/tmp/terrane-native-s2 test plates` plus `orders_api/api` (`48/48` Z3 proofs) enforced directly in `.github/workflows/ci.yml`.

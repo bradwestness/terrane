@@ -1230,6 +1230,7 @@ fn assert_native_plate_build_and_self_rebuild(
     assert!(iv.contains("4/4 proofs"), "init verify stdout={iv}");
 
     assert_native_stage2_bootstrap_test_graph(&stage2_cli, root);
+    assert_native_policy_caps_and_complexity(&stage2_cli, root);
 }
 
 #[cfg(any(
@@ -1380,4 +1381,62 @@ fn assert_native_mcp_stdio(native_cli: &std::path::Path, root: &std::path::Path)
         "mcp[4]={}",
         mcp_lines[4]
     );
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn assert_native_policy_caps_and_complexity(native_cli: &std::path::Path, root: &std::path::Path) {
+    let tmp = std::env::temp_dir().join(format!("terrane_native_policy_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join(".trn")).expect("mkdir policy test");
+    fs::write(
+        tmp.join("_plate.trn.v.md"),
+        "# ptest\n\n## Permissions\n- Only: `pure`\n",
+    )
+    .expect("write plate");
+    let run_v = |spec: &str, trn: &str| {
+        fs::write(tmp.join("m.trn.v.md"), spec).expect("write spec");
+        fs::write(tmp.join(".trn/m.trn"), trn).expect("write trn");
+        std::process::Command::new(native_cli)
+            .current_dir(root)
+            .args(["verify", &tmp.join("m.trn.v.md").display().to_string()])
+            .output()
+            .expect("run terrane-native verify")
+            .status
+            .code()
+    };
+    let ok_spec =
+        "# ptest/m\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `f(x: int) -> int`\n";
+    let ok_trn = "(module ptest/m (fn f (params (val x i64)) (eff) (ret i64) (body (ret x))))\n";
+    assert_eq!(
+        run_v(ok_spec, ok_trn),
+        Some(0),
+        "baseline pure module must pass"
+    );
+    // 1. Ancestor policy widening (`Only: alloc` under `Only: pure` parent) must be rejected.
+    let wide_spec =
+        "# ptest/m\n\n## Permissions\n- Only: `alloc`\n\n## Behavior\n\n### `f(x: int) -> int`\n";
+    assert_ne!(
+        run_v(wide_spec, ok_trn),
+        Some(0),
+        "policy widening must fail"
+    );
+    // 2. Forbidden capability (`alloc` used in `Only: pure` spec) must be rejected.
+    let cap_trn = "(module ptest/m (fn f (params (val x i64)) (eff alloc) (ret i64) (body (let _b (alloc_bytes 4)) (ret x))))\n";
+    assert_ne!(
+        run_v(ok_spec, cap_trn),
+        Some(0),
+        "forbidden capability must fail"
+    );
+    // 3. Structural complexity violation (`E0401`: 9 params > default 8) must be rejected.
+    let cpx_spec = "# ptest/m\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `f(a: int, b: int, c: int, d: int, e: int, g: int, h: int, i: int, j: int) -> int`\n";
+    let cpx_trn = "(module ptest/m (fn f (params (val a i64) (val b i64) (val c i64) (val d i64) (val e i64) (val g i64) (val h i64) (val i i64) (val j i64)) (eff) (ret i64) (body (ret a))))\n";
+    assert_ne!(
+        run_v(cpx_spec, cpx_trn),
+        Some(0),
+        "E0401 complexity violation must fail"
+    );
+    let _ = fs::remove_dir_all(&tmp);
 }
