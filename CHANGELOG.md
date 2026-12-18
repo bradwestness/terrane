@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Bare-Metal Recursive Directory `verify` & MCP `terrane_verify_file` (`plates/terrane_native/.trn/main/20_verify.trn`):**
+  - Added multi-file `.trn/` and cross-plate dependency-linked single-spec + recursive directory verification (`terrane-native verify <spec|dir>`) respecting spec `Overflow: checked|bv` limits and verifying all `8/8` `plates/std/core` specs directly from the **Stage-2 self-rebuilt zero-Rust binary** via direct-kernel `fs.*` + `smt.z3` + `wasm_emit`.
+  - Enabled live `terrane_verify_file` (`tool_id = 7`) in bare-metal `terrane-native mcp` (verified end-to-end on cross-plate `plates/greeter/main.trn.v.md`).
 - **Zero-Rust Bit-Exact `Stage 1 == Stage 2` Bare-Metal Self-Rebuilding `terrane-native` (`plates/native/`, `plates/terrane_native/`, `plates/cli/plate/`):**
   - Upgraded bare-metal `rt_fs_exists` (directory-rejecting `open` + `read(1) >= 0` + `close`) and `rt_fs_list` (recursive `SimFs::list_files`-compatible `getdirentries64`/`getdents64`) across both Apple Silicon ARM64 Mach-O and Linux x86-64 ELF64 so `cli/plate/{resolver,linker,parts}` execute unmodified on bare metal.
   - Scaled `native/emit` to 3 MiB code / 128 KiB rodata / 1,024 functions / 16,384 relocs / 2 GiB demand-paged `SYS_mmap` virtual arena, and dogfood-fixed the native call/param ABI from 16 to **32 arguments** (with x86-64 `disp32` stack loads) uncovered by self-compiling `compiler/plate_linker`.
