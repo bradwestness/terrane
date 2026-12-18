@@ -186,9 +186,9 @@
       (ret (or (call has_substring p "/tests/")
                (and (ge (len p) 6) (call cur::slices_eq p 0 6 "tests/" 0 6))))))
 
-  ; `terrane-native run <plate|file>` — compiles to a temporary native binary and executes via `fs.exec`.
+  ; `terrane-native run <plate|file> [-- <args...>]` — compiles to native binary and executes via `fs.exec_args`.
   (fn run_native_exec
-    (params (ref target bytes))
+    (params (ref target bytes) (ref argv_nul bytes))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -209,7 +209,7 @@
         (then (do (host io.write_err "run failed: static check error\n")) (ret 1)))
       (let tmp "/tmp/terrane_native_run_bin")
       (if (lt (call emit_native_quiet src tmp) 0) (then (ret 1)))
-      (let ec (host fs.exec tmp))
+      (let ec (host fs.exec_args tmp argv_nul))
       (let _rm (host fs.delete tmp))
       (ret (select (lt ec 0) 1 ec))))
 

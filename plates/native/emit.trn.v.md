@@ -16,7 +16,7 @@ Supports module `const` declarations (decimal, `0x...` hex with `_`, and `bytes`
 dynamic `(host io.write_bytes <expr>)`, `(host io.write_i64 <expr>)`, `(host io.write_err <expr>)`,
 `(host io.args)`, `(host io.read_stdin)`, and direct-kernel POSIX file syscalls
 (`(host fs.write_bytes <path> <data>)`, `(host fs.read_bytes <path>)`, `(host fs.exists <path>)`,
-`(host fs.delete <path>)`, `(host fs.mkdir <path>)`, `(host fs.chmod_exec <path>)`, `(host fs.list <dir>)`, `(host fs.exec <path>)`), and direct-kernel Z3 SMT subprocess proofs
+`(host fs.delete <path>)`, `(host fs.mkdir <path>)`, `(host fs.chmod_exec <path>)`, `(host fs.list <dir>)`, `(host fs.exec <path>)`, `(host fs.exec_args <path> <argv_nul>)`), `_start` CLI argument forwarding into `(fn main (params (ref args bytes)))`, and direct-kernel Z3 SMT subprocess proofs
 (`(host smt.z3 <smt2>)` via POSIX `pipe`+`fork`+`dup2`+`execve`+`wait4`).
 
 ## Permissions

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Direct-Kernel `(host fs.exec_args)` & Native `_start` CLI Argument Forwarding (Wave O2):**
+  - Updated `plates/native/.trn/emit/{10_arm64,20_x86_64}.trn` `_start` stubs to invoke `rt_io_args` (`st[26]`) before `main`, forwarding OS `argv[1..]` directly into `(fn main (params (ref args bytes)))` for standalone native binaries (e.g. `./greeter Alice` → `Hello, Alice!`).
+  - Added direct-kernel `(host fs.exec_args <path> <argv_nul>) -> int` across `plates/compiler/.trn/ir_checker.trn` (`1,267/1,267` proofs; bit-exact `ir_checker.wasm` + `cli.wasm = 888,888 B`), `plates/native/.trn/emit/{19b_arm64_cli,29b_x86_64_cli}.trn` (`3,434/3,434` proofs), and `plates/terrane_native/.trn/main/{00_core,40_bootstrap_test}.trn` so `terrane-native run <plate> -- <args...>` forwards CLI arguments natively on macOS ARM64 and Linux x86-64 CI.
 - **Bare-Metal `## Invariants` & Spec Contract Overlay Verification (`plates/terrane_native/.trn/main/25_overlay.trn`, Wave O1):**
   - Wired `cli/spec/hydrate::parse_spec_full`, inherited cross-plate invariant extraction from `cli/plate/linker::link_module`, and `compiler/spec_verify::{expand_spec_invariants, overlay_spec_contracts_with_invs}` directly into bare-metal `terrane-native verify` and `terrane-native test` (`20_verify.trn` + `25_overlay.trn`).
   - Scaled `plates/native` symbol/relocation capacity (`MAX_FNS = 1536`, `MAX_CONSTS = 1536`, `MAX_RELOCS = 32768`, `tables = 163840`; `native/emit` `3,392/3,392` Z3 proofs, `cli.wasm = 887,492 B`) so Stage-2 `terrane-native` (`2,097,147 B`, bit-exact `Stage 1 == Stage 2`) now passes **21/23** repository test suites on bare metal with exact Z3 proof parity — **100% of `plates/std` (`18/18`), `plates/htmx` (`2/2`), and `plates/compiler` (`1/1`, `9` native optimizer tests + `89/89` proofs)** — enforced directly in `.github/workflows/ci.yml` and `native_emit_e2e`.
