@@ -263,6 +263,7 @@ fn native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64() {
     );
 
     check_arena_and_mem_programs(&compiler_wasm);
+    check_adt_switch_and_std_sha256(&compiler_wasm);
 
     // Error handling: missing main & invalid source.
     let no_main = compile_native(
@@ -333,4 +334,79 @@ fn check_arena_and_mem_programs(compiler_wasm: &[u8]) {
       (ret (select (eq ok 1) 50 1)))))
 ";
     check_program(compiler_wasm, "scope", prog_scope, 50, "");
+}
+
+fn check_adt_switch_and_std_sha256(compiler_wasm: &[u8]) {
+    // 7. Structs with colliding field names, payload enums + match, and switch with hex consts.
+    let prog_adt = r"
+(module prog/adt
+  (const KEY_HEX i64 0x00_2A)
+  (struct Pair (field count i64) (field val i64))
+  (struct Rev  (field val i64)   (field count i64))
+  (enum Shape (variant Circle i64) (variant Rect i64 i64) (variant Empty))
+  (fn area (params (ref s Shape)) (eff) (ret i64)
+    (body
+      (match s
+        (case (Circle r) (ret (mul 3 (mul r r))))
+        (case (Rect w h) (ret (mul w h)))
+        (case _ (ret 0)))))
+  (fn bump_pair (params (mut p Pair)) (eff) (ret unit)
+    (body (set_field p count (add (get p count) 10))))
+  (fn main (params) (eff alloc) (ret i64)
+    (body
+      (let p (new Pair 5 100))
+      (let r (new Rev 200 7))
+      (do (call bump_pair p))
+      (let s1 (call area (make Shape Circle 3)))
+      (let s2 (call area (make Shape Rect 4 5)))
+      (let s3 (call area (make Shape Empty)))
+      (let_mut bonus 0)
+      (switch (add (get p count) (get r count))
+        (case KEY_HEX (set bonus 1))
+        (case 22 (set bonus 13))
+        (default (set bonus 99)))
+      ; p.count=15, r.count=7 -> sum=22 -> bonus=13; s1=27, s2=20, s3=0 -> 27+20+13 = 60
+      (ret (add (add s1 s2) (add s3 bonus))))))
+";
+    check_program(compiler_wasm, "adt", prog_adt, 60, "");
+
+    // 8. Real cross-plate linked Terrane stdlib program (`std/alloc/str_buf` + `std/alloc/sha256`)
+    //    compiled directly into a standalone native executable computing FIPS 180-4 SHA-256("abc")!
+    let spec_md = r"
+# prog/native_sha256
+## Permissions
+- Only: `alloc, io`
+## Dependencies
+- `std/alloc` (allow: `alloc`)
+## Behavior
+### `main() -> int`
+- Returns `result == 0`
+";
+    let mod_src = r#"
+(module prog/native_sha256
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/sha256 as sha)
+  (fn main (params) (eff alloc io) (ret i64)
+    (body
+      (let b (call sb::str_buf_new 16))
+      (do (call sb::str_buf_push_bytes b "ab"))
+      (do (call sb::str_buf_push_u8 b 99))
+      (let msg (call sb::str_buf_finish b))
+      (let hex (call sha::sha256_hex msg))
+      (do (host io.write_bytes hex))
+      (do (host io.write_bytes "\n"))
+      (ret 0))))
+"#;
+    let spec = parse_spec(spec_md).expect("parse native_sha256 spec");
+    let module = terrane::wasm::parse_module(mod_src).expect("parse native_sha256 module");
+    let linked = terrane::spec::resolve_and_link(&spec, &module, &[repo_root().join("plates")])
+        .expect("link std/alloc/str_buf + std/alloc/sha256");
+    let linked_src = terrane::ir::format_module(&linked.module);
+    check_program(
+        compiler_wasm,
+        "std_sha256",
+        &linked_src,
+        0,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n",
+    );
 }
