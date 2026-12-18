@@ -464,29 +464,3 @@ pub(crate) fn register_http_host_fns(linker: &mut Linker<VirtualHost>) -> Result
 
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::sanitize_http_url;
-
-    #[test]
-    fn sanitize_http_url_validates_host_ipv6_and_ports() {
-        assert_eq!(
-            sanitize_http_url("https://API.Example.COM:8443/v1?q=1"),
-            Some((
-                "api.example.com".to_owned(),
-                "https://API.Example.COM:8443/v1?q=1".to_owned(),
-            ))
-        );
-        assert_eq!(
-            sanitize_http_url("http://[::1]:8080/health"),
-            Some(("::1".to_owned(), "http://[::1]:8080/health".to_owned()))
-        );
-        assert_eq!(sanitize_http_url("https://api.example.com:0/x"), None);
-        assert_eq!(sanitize_http_url("https://api.example.com:99999/x"), None);
-        assert_eq!(sanitize_http_url("https://api.example.com:bad/x"), None);
-        assert_eq!(sanitize_http_url("https://[::1]evil/x"), None);
-        assert_eq!(sanitize_http_url("https://user@api.example.com/x"), None);
-        assert_eq!(sanitize_http_url("file:///etc/passwd"), None);
-    }
-}

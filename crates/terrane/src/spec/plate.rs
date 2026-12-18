@@ -13,7 +13,9 @@ use crate::spec::markdown::md_err;
 use crate::spec::parse_spec;
 use crate::spec::plate_plan::{inspect_plate, unpack_policy_and_budget};
 use crate::wasm::tlv::TlvReader;
-use crate::wasm::{WasmArg, call_cli_bytes, parse_module};
+use crate::wasm::{
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_bytes, parse_module, run_wasm_args,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -337,4 +339,129 @@ pub fn load_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlate,
         members,
         merkle_hash: plan.merkle_hash,
     })
+}
+
+/// Resolves an optional CLI Plate target (name, directory path, or `None` for auto-detection)
+/// into `(plate_name, plates_root)` for both multi-Plate workspaces and single-Plate root repos.
+pub fn resolve_plate_target(
+    target: Option<&Path>,
+    default_plates_dir: &Path,
+) -> Result<(String, PathBuf), String> {
+    if let Some(raw) = target {
+        return resolve_explicit_target(raw, default_plates_dir);
+    }
+    let root_manifest = Path::new(PLATE_FILENAME);
+    if root_manifest.is_file() {
+        let raw = fs::read_to_string(root_manifest)
+            .map_err(|e| format!("failed to read '{PLATE_FILENAME}': {e}"))?;
+        let manifest = parse_plate_manifest(&raw)
+            .map_err(|e| format!("failed to parse '{PLATE_FILENAME}': {e}"))?;
+        return Ok((manifest.name, PathBuf::from(".")));
+    }
+    if default_plates_dir.is_dir() {
+        let executables = discover_executable_plates(default_plates_dir)?;
+        if executables.len() == 1 {
+            return Ok((executables[0].clone(), default_plates_dir.to_path_buf()));
+        }
+        if executables.len() > 1 {
+            return Err(format!(
+                "multiple executable plates found under '{}': {}; specify one explicitly",
+                default_plates_dir.display(),
+                executables.join(", ")
+            ));
+        }
+    }
+    Err(format!(
+        "no executable plate found in '.' or '{}'; add 'main.trn.v.md' exporting 'main' or declare '## Entrypoint' in '_plate.trn.v.md'",
+        default_plates_dir.display()
+    ))
+}
+
+fn non_empty_root(p: &Path) -> PathBuf {
+    if p.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        p.to_path_buf()
+    }
+}
+
+fn resolve_explicit_target(
+    raw: &Path,
+    default_plates_dir: &Path,
+) -> Result<(String, PathBuf), String> {
+    if raw.is_dir() {
+        let mp = raw.join(PLATE_FILENAME);
+        if mp.is_file() {
+            let text = fs::read_to_string(&mp)
+                .map_err(|e| format!("failed to read '{}': {e}", mp.display()))?;
+            let m = parse_plate_manifest(&text)
+                .map_err(|e| format!("failed to parse '{}': {e}", mp.display()))?;
+            let root = if raw.ends_with(&m.name) {
+                let mut cur = raw;
+                for _ in m.name.split('/') {
+                    cur = cur.parent().unwrap_or(Path::new(""));
+                }
+                non_empty_root(cur)
+            } else {
+                raw.to_path_buf()
+            };
+            return Ok((m.name, root));
+        }
+        if let Ok(rel) = raw.strip_prefix(default_plates_dir) {
+            let name = rel.to_string_lossy().replace('\\', "/");
+            if !name.is_empty() {
+                return Ok((name, default_plates_dir.to_path_buf()));
+            }
+        }
+        if let (Some(parent), Some(leaf)) = (raw.parent(), raw.file_name().and_then(|n| n.to_str()))
+        {
+            return Ok((leaf.to_owned(), non_empty_root(parent)));
+        }
+    }
+    let plate_name = raw.to_string_lossy().replace('\\', "/");
+    if default_plates_dir.join(&plate_name).is_dir() {
+        return Ok((plate_name, default_plates_dir.to_path_buf()));
+    }
+    if Path::new(PLATE_FILENAME).is_file()
+        && let Ok(text) = fs::read_to_string(PLATE_FILENAME)
+        && let Ok(m) = parse_plate_manifest(&text)
+        && m.name == plate_name
+    {
+        return Ok((plate_name, PathBuf::from(".")));
+    }
+    Err(format!(
+        "plate '{}' not found (checked '{}' and '{}/{}')",
+        raw.display(),
+        raw.display(),
+        default_plates_dir.display(),
+        plate_name
+    ))
+}
+
+fn discover_executable_plates(root: &Path) -> Result<Vec<String>, String> {
+    let _ = fs::read_dir(root).map_err(|e| format!("failed to read '{}': {e}", root.display()))?;
+    let cfg = RunConfig {
+        fuel_limit: 4_000_000_000,
+        fs_host_root: Some(root.to_path_buf()),
+        fs_read_only: true,
+        fs_max_file_bytes: 4 * 1024 * 1024,
+        ..RunConfig::default()
+    };
+    let raw = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
+        "discover_executable_plates",
+        &[],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .map_err(|e| format!("self-hosted cli.wasm::discover_executable_plates failed: {e}"))?
+    .output_bytes
+    .ok_or_else(|| "cli.wasm::discover_executable_plates returned no bytes".to_owned())?;
+    let Some((&0, rest)) = raw.split_first() else {
+        return Err("cli.wasm::discover_executable_plates returned error status".to_owned());
+    };
+    let mut r = TlvReader::new(rest, "discover_executable_plates");
+    let found = r.read_str_list().map_err(|e| e.to_string())?;
+    r.expect_eof().map_err(|e| e.to_string())?;
+    Ok(found)
 }

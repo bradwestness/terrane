@@ -257,3 +257,48 @@ fn decode_link_response(
 fn dep_fail(message: String) -> VerifyFailure {
     VerifyFailure::new("dependencies", message)
 }
+
+/// Reads a `.trn` module file and, when it lives inside a Plate's `.trn/` folder alongside a
+/// sibling `<name>.trn.v.md` spec declaring `## Dependencies`, resolves and tree-shakes those Plate
+/// dependencies into a self-contained formatted Terrane module source string.
+pub fn resolve_linked_trn_source(trn_path: &std::path::Path) -> Result<String, String> {
+    let raw = crate::spec::read_module_source(trn_path)?;
+    let (Some(trn_dir), Some(stem)) = (
+        trn_path.parent(),
+        trn_path.file_stem().and_then(|s| s.to_str()),
+    ) else {
+        return Ok(raw);
+    };
+    if trn_dir.file_name().and_then(|n| n.to_str()) != Some(crate::spec::TRN_DIR_NAME) {
+        return Ok(raw);
+    }
+    let Some(spec_path) = trn_dir.parent().map(|d| d.join(format!("{stem}.trn.v.md"))) else {
+        return Ok(raw);
+    };
+    if !spec_path.is_file() {
+        return Ok(raw);
+    }
+    let spec_src = std::fs::read_to_string(&spec_path)
+        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
+    let mut spec = crate::spec::parse_spec(&spec_src)
+        .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
+    crate::spec::bindings::collect_ancestor_bindings(&spec_path, &mut spec.bindings);
+    if spec.deps.is_empty() {
+        return Ok(raw);
+    }
+    let mut roots = crate::spec::test_runner::infer_plate_search_roots(&spec_path, &[]);
+    if roots.is_empty() {
+        roots.push(PathBuf::from("plates"));
+    }
+    let module = crate::wasm::parse_module(&raw)
+        .map_err(|e| format!("failed to parse '{}': {e}", trn_path.display()))?;
+    let linked = resolve_and_link(&spec, &module, &roots).map_err(|fails| {
+        let msgs: Vec<String> = fails.into_iter().map(|f| f.message).collect();
+        format!(
+            "dependency linking failed for '{}': {}",
+            trn_path.display(),
+            msgs.join("; ")
+        )
+    })?;
+    Ok(format_module(&linked.module))
+}

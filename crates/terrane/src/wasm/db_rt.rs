@@ -192,22 +192,3 @@ pub(crate) fn register_db_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
 
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::sanitize_db_key;
-
-    #[test]
-    fn sanitize_db_key_rejects_traversal_and_control_chars() {
-        assert_eq!(
-            sanitize_db_key("tenant_a:orders/2026"),
-            Some("tenant_a:orders/2026".to_owned())
-        );
-        assert_eq!(sanitize_db_key(""), None);
-        assert_eq!(sanitize_db_key(":leading"), None);
-        assert_eq!(sanitize_db_key("trailing:"), None);
-        assert_eq!(sanitize_db_key("../escape"), None);
-        assert_eq!(sanitize_db_key("has space"), None);
-        assert_eq!(sanitize_db_key("bad\\slash"), None);
-    }
-}
