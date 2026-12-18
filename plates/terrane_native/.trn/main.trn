@@ -193,22 +193,178 @@
           (do (host io.write_err "check failed: ") (host io.write_i64 errs) (host io.write_bytes " error(s)\n"))
           (ret 1)))))
 
-  (fn run_lint_file
+  (fn join_path
+    (params (ref dir bytes) (ref name bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new (add (len dir) (add (len name) 2))))
+      (do (call sb::str_buf_push_bytes b dir))
+      (if (and (gt (len dir) 0) (ne (load_u8 dir (sub (len dir) 1)) 47))
+        (then (do (call sb::str_buf_push_u8 b 47))))
+      (do (call sb::str_buf_push_bytes b name))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn has_suffix
+    (params (ref s bytes) (ref suf bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let sl (len s))
+      (let fl (len suf))
+      (if (lt sl fl) (then (ret false)))
+      (ret (call cur::slices_eq s (sub sl fl) fl suf 0 fl))))
+
+  (fn lint_walk_dir
+    (params (ref dir bytes) (val depth i64) (mut counts buf))
+    (eff alloc io fs)
+    (req (and (ge (len counts) 2) (ge depth 0) (le depth 16)))
+    (ret unit)
+    (body
+      (if (ge depth 16) (then (ret unit)))
+      (let listing (host fs.list dir))
+      (let n (len listing))
+      (let_mut pos 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge pos 0) (le pos n) (ge g 0) (le g 4096)))
+        (decreases (sub 4096 g))
+        (and (lt pos n) (lt g 4096))
+        (let_mut nl pos)
+        (while
+          (inv (and (ge nl pos) (le nl n)))
+          (decreases (sub n nl))
+          (and (lt nl n) (ne (load_u8 listing nl) 10))
+          (set nl (add nl 1)))
+        (let elen (sub nl pos))
+        (if (gt elen 0)
+          (then
+            (let is_dir (eq (load_u8 listing (sub nl 1)) 47))
+            (if is_dir
+              (then
+                (let dname (subslice_bytes listing pos (sub elen 1)))
+                (if (and (gt (len dname) 0) (ne (load_u8 dname 0) 46))
+                  (then
+                    (let child (call join_path dir dname))
+                    (do (call lint_walk_dir child (add depth 1) counts)))))
+              (else
+                (let fname (subslice_bytes listing pos elen))
+                (if (call has_suffix fname ".trn.v.md")
+                  (then
+                    (let full (call join_path dir fname))
+                    (let src (host fs.read_bytes full))
+                    (let parsed (call compiler/spec_parser::lint_spec_md src false))
+                    (store counts 0 (add (load counts 0) 1))
+                    (if (or (lt (len parsed) 2) (ne (load parsed 0) 0))
+                      (then
+                        (store counts 1 (add (load counts 1) 1))
+                        (do (host io.write_err "lint failed: ") (host io.write_err full) (host io.write_err " code=") (host io.write_i64 (load parsed 0)) (host io.write_bytes " line=") (host io.write_i64 (load parsed 1)) (host io.write_bytes "\n"))))))))))
+        (set pos (select (lt nl n) (add nl 1) n))
+        (set g (add g 1)))))
+
+  (fn run_lint_target
     (params (ref path bytes))
     (eff alloc io fs)
     (ret i64)
     (body
-      (if (not (host fs.exists path))
-        (then (do (host io.write_err "error: spec file not found\n")) (ret 1)))
-      (let src (host fs.read_bytes path))
-      (let parsed (call compiler/spec_parser::parse_spec_md src))
+      (let p (select (eq (len path) 0) "plates" path))
+      (let listing (host fs.list p))
+      (if (gt (len listing) 0)
+        (then
+          (let counts (alloc 2))
+          (do (call lint_walk_dir p 0 counts))
+          (let checked (load counts 0))
+          (let errs (load counts 1))
+          (if (eq errs 0)
+            (then
+              (do (host io.write_bytes "lint ok: ") (host io.write_i64 checked) (host io.write_bytes " spec(s)\n"))
+              (ret 0))
+            (else (ret 1)))))
+      (if (not (host fs.exists p))
+        (then (do (host io.write_err "error: spec target not found\n")) (ret 1)))
+      (let src (host fs.read_bytes p))
+      (let parsed (call compiler/spec_parser::lint_spec_md src false))
       (if (and (ge (len parsed) 2) (eq (load parsed 0) 0))
         (then
-          (do (host io.write_bytes "lint ok: ") (host io.write_bytes path) (host io.write_bytes "\n"))
+          (do (host io.write_bytes "lint ok: ") (host io.write_bytes p) (host io.write_bytes "\n"))
           (ret 0))
         (else
-          (do (host io.write_err "lint failed: ") (host io.write_err path) (host io.write_err "\n"))
+          (do (host io.write_err "lint failed: ") (host io.write_err p) (host io.write_err "\n"))
           (ret 1)))))
+
+  ; Derives `<dir>/.trn/<stem>.trn` from `<dir>/<stem>.trn.v.md`.
+  (fn resolve_companion_trn
+    (params (ref spec_path bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len spec_path))
+      (let_mut slash -1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (eq (load_u8 spec_path i) 47) (then (set slash i)))
+        (set i (add i 1)))
+      (let stem_start (add slash 1))
+      (let stem_raw_len (sub n stem_start))
+      (let stem_len (select (and (ge stem_raw_len 9) (call has_suffix spec_path ".trn.v.md")) (sub stem_raw_len 9) stem_raw_len))
+      (let b (call sb::str_buf_new (add n 16)))
+      (if (ge slash 0)
+        (then (do (call sb::str_buf_push_bytes b (subslice_bytes spec_path 0 (add slash 1))))))
+      (do (call sb::str_buf_push_bytes b ".trn/"))
+      (do (call sb::str_buf_push_bytes b (subslice_bytes spec_path stem_start stem_len)))
+      (do (call sb::str_buf_push_bytes b ".trn"))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn run_verify_single
+    (params (ref spec_path bytes) (val mode i64))
+    (eff alloc io fs smt)
+    (ret i64)
+    (body
+      (if (not (host fs.exists spec_path))
+        (then (do (host io.write_err "error: spec not found\n")) (ret 1)))
+      (let spec_src (host fs.read_bytes spec_path))
+      (let parsed (call compiler/spec_parser::parse_spec_md spec_src))
+      (if (or (lt (len parsed) 2) (ne (load parsed 0) 0))
+        (then (do (host io.write_err "verify failed: invalid spec\n")) (ret 1)))
+      (let mod_path (call resolve_companion_trn spec_path))
+      (if (not (host fs.exists mod_path))
+        (then (do (host io.write_err "error: companion .trn not found\n")) (ret 1)))
+      (let src (host fs.read_bytes mod_path))
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (let chk (call compiler/ir_checker::check_module src ast))
+      (if (or (lt (len chk) 2) (gt (load chk 0) 0))
+        (then (do (host io.write_err "verify failed: static check error\n")) (ret 1)))
+      (let smt (call compiler/smt_vcgen::generate_vcs_mode src ast mode))
+      (let n (len smt))
+      (let_mut qstart (call find_next_query smt 0))
+      (let_mut total 0)
+      (let_mut proved 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g 2048)))
+        (decreases (sub 2048 g))
+        (and (ge qstart 0) (lt qstart n) (lt g 2048))
+        (let nxt (call find_next_query smt (add qstart 8)))
+        (let qend (select (ge nxt 0) nxt n))
+        (let query (subslice_bytes smt qstart (sub qend qstart)))
+        (let ans (host smt.z3 query))
+        (set total (add total 1))
+        (if (call is_unsat_response ans) (then (set proved (add proved 1))))
+        (set qstart nxt)
+        (set g (add g 1)))
+      (if (ne proved total)
+        (then
+          (do (host io.write_err "verify failed: ") (host io.write_i64 proved) (host io.write_bytes "/") (host io.write_i64 total) (host io.write_bytes " proved\n"))
+          (ret 1)))
+      (let wasm (call compiler/wasm_emit::emit_module src ast))
+      (if (eq (len wasm) 0)
+        (then (do (host io.write_err "verify failed: wasm emit error\n")) (ret 1)))
+      (do (host io.write_bytes "verify ok: ") (host io.write_bytes spec_path) (host io.write_bytes " (") (host io.write_i64 proved) (host io.write_bytes "/") (host io.write_i64 total) (host io.write_bytes " proofs, ") (host io.write_i64 (len wasm)) (host io.write_bytes " B wasm)\n"))
+      (ret 0)))
 
   (fn main
     (params)
@@ -244,7 +400,15 @@
           (let out_p (call find_tlv_bytes res 14))
           (let is_nat (call has_tlv_tag res 34))
           (ret (call run_emit file out_p is_nat))))
+      (if (eq cmd 7)
+        (then
+          (let_mut mode 0)
+          (if (call has_tlv_tag res 4) (then (set mode 1)))
+          (let mstr (call find_tlv_bytes res 11))
+          (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
+          (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
+          (ret (call run_verify_single file mode))))
       (if (eq cmd 20)
-        (then (ret (call run_lint_file file))))
+        (then (ret (call run_lint_target file))))
       (do (host io.write_err "error: command not yet enabled in terrane_native\n"))
       (ret 2))))

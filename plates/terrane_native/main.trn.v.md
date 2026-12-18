@@ -1,8 +1,9 @@
 # terrane_native/main
 
 Standalone zero-Rust native `terrane` CLI entrypoint supporting `--help`, `--version`, `lex`,
-`parse`, `check`, `prove` (via direct-kernel POSIX `smt.z3`), `lint`, `emit` (`.wasm`), and
-`emit --native` (standalone ARM64 Mach-O & Linux x86-64 ELF64 executables).
+`parse`, `check`, `prove` (via direct-kernel POSIX `smt.z3`), recursive `lint <dir|file>` (via
+direct-kernel `fs.list`), `verify <spec> [<mod>]`, `emit` (`.wasm`), and `emit --native`
+(directly executable `0755` ARM64 Mach-O & Linux x86-64 ELF64 binaries).
 
 ## Permissions
 - Only: `alloc, io, fs, smt`

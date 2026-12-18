@@ -52,7 +52,7 @@
     (req (ge node_cnt 0))
     (ret EmitState)
     (body
-      (let st (alloc 32))
+      (let st (alloc 64))
       (store st 1 1)
       (store st 11 -1)
       (store st 12 node_cnt)

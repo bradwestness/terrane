@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Direct-Kernel `fs.list`, Recursive Bare-Metal `lint plates`, & Bare-Metal `verify` (`plates/native/`, `plates/terrane_native/`):**
+  - Added direct-kernel `(host fs.list <dir>)` via macOS ARM64 `SYS_getdirentries64` (`344`) and Linux x86-64 `SYS_getdents64` (`217`) in `plates/native/.trn/emit/{19b_arm64_cli,29b_x86_64_cli}.trn` (expanding `EmitState.st` to `64` slots; `3,377/3,377` Z3 proofs, `60,843 B` Wasm; `cli.wasm = 884,570 B`).
+  - **Dogfooding fix:** caught and fixed `(elif <cond> <stmt...>)` direct-body lowering (without nested `(then ...)`) in both ARM64 & x86-64 native backends while linting all 180 specs in `plates/` on bare metal.
+  - Wired recursive `terrane-native lint <dir>` (`180 spec(s)` across `plates/` via `compiler/spec_parser::lint_spec_md`) and full bare-metal `terrane-native verify <spec>` (`spec_parser` + `ir_checker` + `smt_vcgen` + direct-kernel OS `z3` + `wasm_emit`, e.g. `43/43 proofs, 1061 B wasm` on `std/core/fmt`), verified live on both Apple Silicon macOS ARM64 and Linux x86-64 CI.
 - **Direct-Kernel `fs.chmod_exec` & Stage-0 Rust Burn-Down (`17,871` LOC, `71` files):**
   - Added direct-kernel `(host fs.chmod_exec <path>)` (`0755` via macOS ARM64 `SYS_chmod = 15` and Linux x86-64 `SYS_chmod = 90`) to `plates/native/.trn/emit/{19b_arm64_cli,29b_x86_64_cli}.trn` (`3,351/3,351` Z3 proofs, `59,775 B` Wasm) and `plates/compiler/.trn/ir_checker.trn` (`1,265/1,265` proofs), and wired it into `plates/terrane_native/.trn/main.trn` so `terrane-native emit --native` produces directly executable binaries without external `chmod +x`.
   - Consolidated `crates/terrane/src/wasm/{seeds,seed_override}.rs` into `bootstrap.rs`, `smt/solver.rs` into `cache.rs`, and `cli/component_cmd.rs` into `init_cmd.rs` (`75 -> 71` Rust files), ratcheting `scripts/rust-loc-budget.txt` from `17,929` to `17,871` (`-5,938` Rust LOC cumulative).
