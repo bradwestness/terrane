@@ -3,8 +3,8 @@
 use crate::ir::Type;
 use crate::spec::parse_spec;
 use crate::spec::plate::{PLATE_FILENAME, resolve_spec_module_path};
-use crate::spec::policy::apply_policy_ceiling;
-use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
+use crate::spec::policy::{apply_policy_ceiling, collect_ancestor_bindings};
+use crate::spec::verify::{VerifyConfig, VerifyFailure, verify_module_against_spec};
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, parse_module, run_wasm_args};
 use anyhow::{Context, Result};
@@ -115,34 +115,31 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
         .with_context(|| format!("failed to read test spec '{}'", spec_path.display()))?;
     let mut spec = parse_spec(&raw_spec)
         .with_context(|| format!("failed to parse test spec '{}'", spec_path.display()))?;
-
-    // Only apply a `_plate.trn.v.md` living directly inside the `tests/` directory itself
-    // (never the production parent plate's capability ceiling, so `pure` plates can have
-    // `alloc`-enabled test harnesses).
-    if let Some(dir) = spec_path.parent() {
-        let local_plate = dir.join(PLATE_FILENAME);
-        if local_plate.is_file() {
-            let psrc = fs::read_to_string(&local_plate)
-                .with_context(|| format!("failed to read '{}'", local_plate.display()))?;
-            let pol_spec = parse_spec(&psrc)
-                .with_context(|| format!("failed to parse '{}'", local_plate.display()))?;
-            let (updated, pol_failures) =
-                apply_policy_ceiling(&pol_spec, &local_plate.display().to_string(), &spec);
-            spec = updated;
-            if !pol_failures.is_empty() {
-                return Ok(TestSpecReport {
-                    spec_path: spec_path.display().to_string(),
-                    spec: spec.name,
-                    passed: false,
-                    expected_failure: spec.expect_failure.is_some(),
-                    obligations_proved: 0,
-                    obligations_total: 0,
-                    scenarios_passed: 0,
-                    peak_fuel: 0,
-                    peak_arena_bytes: 0,
-                    failures: pol_failures,
-                });
-            }
+    if let Some(local_plate) = spec_path
+        .parent()
+        .map(|d| d.join(PLATE_FILENAME))
+        .filter(|p| p.is_file())
+    {
+        let psrc = fs::read_to_string(&local_plate)
+            .with_context(|| format!("failed to read '{}'", local_plate.display()))?;
+        let pol = parse_spec(&psrc)
+            .with_context(|| format!("failed to parse '{}'", local_plate.display()))?;
+        let (updated, pol_failures) =
+            apply_policy_ceiling(&pol, &local_plate.display().to_string(), &spec);
+        spec = updated;
+        if !pol_failures.is_empty() {
+            return Ok(TestSpecReport {
+                spec_path: spec_path.display().to_string(),
+                spec: spec.name,
+                passed: false,
+                expected_failure: spec.expect_failure.is_some(),
+                obligations_proved: 0,
+                obligations_total: 0,
+                scenarios_passed: 0,
+                peak_fuel: 0,
+                peak_arena_bytes: 0,
+                failures: pol_failures,
+            });
         }
     }
     if spec.expect_failure.is_none() {
@@ -169,12 +166,18 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
         effective_cfg.plate_search_roots.push(dir.to_path_buf());
     }
     let report = verify_module_against_spec(&spec, &module, &effective_cfg);
-    if let Some(exp) = &spec.expect_failure {
-        return Ok(evaluate_expected_failure(
-            spec_path, &spec.name, exp, &report,
-        ));
-    }
-
+    let (passed, expected_failure, scenarios_passed, failures) = match &spec.expect_failure {
+        Some(exp) => {
+            let (matched, fails) = crate::spec::scenarios::eval_expect_failure(exp, &report);
+            (matched, true, usize::from(matched), fails)
+        }
+        None => (
+            report.passed,
+            false,
+            report.scenarios_passed,
+            report.failures,
+        ),
+    };
     Ok(TestSpecReport {
         spec_path: spec_path.display().to_string(),
         spec: spec.name,

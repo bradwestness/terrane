@@ -53,6 +53,7 @@ pub use verify::{
     verify_module_against_spec,
 };
 pub use workspace::{DirectoryVerifyReport, SpecCheckEntry, verify_directory};
+pub use workspace::{DocGenReport, generate_api_docs, generate_api_docs_with_logo};
 
 /// Parses a VerifiedMark (`.trn.v.md`) specification into the canonical [`Spec`] AST.
 pub fn parse_spec(input: &str) -> Result<Spec, SpecParseError> {

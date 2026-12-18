@@ -5,6 +5,7 @@ use crate::wasm::engine::{instantiate_cached, read_fuel_consumed};
 use crate::wasm::runtime::{RunConfig, RuntimeError, VirtualHost};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use wasmtime::{Caller, Store, Val};
 
 /// Ordered argument passed to [`run_wasm_args`] (scalars, `bytes`, and `buf` may interleave freely).
 #[derive(Debug, Clone, Copy)]

@@ -4,6 +4,7 @@
 
 use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::parse_spec;
+use crate::spec::policy::collect_ancestor_bindings;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{
@@ -303,5 +304,105 @@ fn verify_one_planned(
         module_path: Some(module_path.display().to_string()),
         applied_policies,
         report,
+    })
+}
+
+/// Summary returned after generating a static HTML API documentation site.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocGenReport {
+    /// Output directory where HTML & CSS files were written.
+    pub out_dir: String,
+    /// Number of `.trn.v.md` module specs documented.
+    pub modules_documented: usize,
+    /// Number of `_plate.trn.v.md` manifests indexed.
+    pub plates_indexed: usize,
+    /// Total exported functions documented across all modules.
+    pub functions_documented: usize,
+}
+
+/// Walks `specs_dir` recursively and generates a static HTML API docs site in `out_dir`.
+pub fn generate_api_docs(specs_dir: &Path, out_dir: &Path) -> Result<DocGenReport, String> {
+    generate_api_docs_with_logo(specs_dir, out_dir, None)
+}
+
+/// Walks `specs_dir` recursively and generates a static HTML API docs site with optional logo.
+pub fn generate_api_docs_with_logo(
+    specs_dir: &Path,
+    out_dir: &Path,
+    logo_path: Option<&Path>,
+) -> Result<DocGenReport, String> {
+    if !specs_dir.is_dir() {
+        return Err(format!(
+            "failed to read directory '{}': not a directory",
+            specs_dir.display()
+        ));
+    }
+    let logo_asset = match logo_path {
+        Some(path) => {
+            let bytes = fs::read(path)
+                .map_err(|e| format!("failed to read logo '{}': {e}", path.display()))?;
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .filter(|e| {
+                    !e.is_empty() && e.len() <= 10 && e.bytes().all(|b| b.is_ascii_alphanumeric())
+                })
+                .unwrap_or_else(|| "png".to_owned());
+            Some((format!("logo.{ext}"), bytes))
+        }
+        None => None,
+    };
+    let logo_name = logo_asset.as_ref().map_or("", |(n, _)| n.as_str());
+    fs::create_dir_all(out_dir.join("modules")).map_err(|e| {
+        format!(
+            "failed to create '{}': {e}",
+            out_dir.join("modules").display()
+        )
+    })?;
+    let cfg = RunConfig {
+        fuel_limit: 500_000_000,
+        fs_host_mounts: std::collections::BTreeMap::from([
+            ("in".to_owned(), specs_dir.to_path_buf()),
+            ("out".to_owned(), out_dir.to_path_buf()),
+        ]),
+        ..RunConfig::default()
+    };
+    let run = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
+        "generate_docs",
+        &[
+            WasmArg::Bytes(b"in"),
+            WasmArg::Bytes(b"out"),
+            WasmArg::Bytes(env!("CARGO_PKG_VERSION").as_bytes()),
+            WasmArg::Bytes(logo_name.as_bytes()),
+        ],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .map_err(|e| format!("self-hosted cli.wasm::generate_docs failed: {e}"))?;
+    let raw = run
+        .output_bytes
+        .ok_or_else(|| "cli.wasm::generate_docs returned no status bytes".to_owned())?;
+    let (&status, p) = raw
+        .split_first()
+        .ok_or_else(|| "cli.wasm::generate_docs returned empty status".to_owned())?;
+    if status != 0 {
+        return Err(String::from_utf8_lossy(p).into_owned());
+    }
+    if p.len() < 12 {
+        return Err("cli.wasm::generate_docs returned truncated summary".to_owned());
+    }
+    let u32_at = |o: usize| u32::from_le_bytes([p[o], p[o + 1], p[o + 2], p[o + 3]]) as usize;
+    if let Some((name, bytes)) = logo_asset {
+        let dest = out_dir.join(&name);
+        fs::write(&dest, bytes)
+            .map_err(|e| format!("failed to write logo '{}': {e}", dest.display()))?;
+    }
+    Ok(DocGenReport {
+        out_dir: out_dir.display().to_string(),
+        modules_documented: u32_at(0),
+        plates_indexed: u32_at(4),
+        functions_documented: u32_at(8),
     })
 }

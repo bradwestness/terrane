@@ -42,7 +42,28 @@ impl InitMode {
 
 /// Scaffolds an idiomatic Terrane project via self-hosted `cli.wasm::init_project`.
 pub(crate) fn cmd_init(name: Option<&str>, mode: InitMode, force: bool, json: bool) -> Result<()> {
-    let (target_dir, slug) = derive_project_slug(name)?;
+    let (target_dir, slug) = if let Some(raw) = name {
+        let dir = PathBuf::from(raw);
+        let slug = dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(raw)
+            .to_owned();
+        (dir, slug)
+    } else {
+        let cwd = std::env::current_dir().context("failed to read current working directory")?;
+        let leaf = cwd.file_name().and_then(|s| s.to_str()).unwrap_or("app");
+        let bytes = call_cli_bytes(
+            "derive_project_slug",
+            &[WasmArg::Bytes(leaf.as_bytes())],
+            5_000_000,
+        )
+        .context("cli.wasm::derive_project_slug failed")?;
+        (
+            PathBuf::from("."),
+            String::from_utf8(bytes).unwrap_or_else(|_| "app".to_owned()),
+        )
+    };
     if !target_dir.exists() {
         fs::create_dir_all(&target_dir)
             .with_context(|| format!("failed to create '{}'", target_dir.display()))?;
@@ -81,15 +102,13 @@ pub(crate) fn cmd_init(name: Option<&str>, mode: InitMode, force: bool, json: bo
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
-                "project": slug,
-                "mode": mode_label,
-                "dir": target_dir.display().to_string(),
-                "files": files,
+                "project": slug, "mode": mode.as_str(), "dir": target_dir.display().to_string(), "files": files,
             }))?
         );
     } else {
         println!(
-            "Initialized Terrane {mode_label} '{slug}' in {} ({} files):",
+            "Initialized Terrane {} '{slug}' in {} ({} files):",
+            mode.as_str(),
             target_dir.display(),
             files.len()
         );
@@ -105,19 +124,38 @@ pub(crate) fn cmd_init(name: Option<&str>, mode: InitMode, force: bool, json: bo
     Ok(())
 }
 
-fn resolve_std_mount(plates_dir: Option<&Path>) -> (Option<PathBuf>, BTreeMap<String, Vec<u8>>) {
-    let candidate = if let Some(dir) = plates_dir {
-        let sub = dir.join("std");
-        if sub.is_dir() {
-            Some(sub)
-        } else if dir.is_dir() {
-            Some(dir.to_path_buf())
-        } else {
-            None
-        }
+/// Queries the verified `std/` library catalog via self-hosted `cli.wasm::list_std_catalog`.
+pub(crate) fn query_std_catalog(
+    filter: &str,
+    plates_dir: Option<&Path>,
+    json: bool,
+) -> Result<String> {
+    let candidate = plates_dir.map_or_else(
+        || {
+            let local = PathBuf::from("plates/std");
+            local.is_dir().then_some(local)
+        },
+        |d| {
+            let sub = d.join("std");
+            if sub.is_dir() {
+                Some(sub)
+            } else if d.is_dir() {
+                Some(d.to_path_buf())
+            } else {
+                None
+            }
+        },
+    );
+    let (fs_host_root, fs_files) = if let Some(root) = candidate {
+        (Some(root), BTreeMap::new())
     } else {
-        let local = PathBuf::from("plates/std");
-        local.is_dir().then_some(local)
+        (
+            None,
+            EMBEDDED_STD_SPECS
+                .iter()
+                .map(|&(k, v)| (k.to_owned(), v.as_bytes().to_vec()))
+                .collect(),
+        )
     };
     let cfg = RunConfig {
         fuel_limit: 500_000_000,
@@ -159,8 +197,10 @@ pub(crate) fn cmd_std_list(
 ) -> Result<()> {
     let out = query_std_catalog(filter.unwrap_or(""), plates_dir, json)?;
     if json {
-        let parsed: serde_json::Value = serde_json::from_str(&out)?;
-        println!("{}", serde_json::to_string_pretty(&parsed)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::from_str::<serde_json::Value>(&out)?)?
+        );
     } else {
         print!("{out}");
     }
@@ -188,7 +228,7 @@ pub(crate) fn cmd_compose_plate(
             .with_context(|| format!("failed to read provider component '{}'", p.display()))?;
         loaded.push((alias.trim().to_owned(), p, bytes));
     }
-    let provider_refs: Vec<(&str, &[u8])> = loaded
+    let refs: Vec<(&str, &[u8])> = loaded
         .iter()
         .map(|(a, _, b)| (a.as_str(), b.as_slice()))
         .collect();
@@ -204,15 +244,22 @@ pub(crate) fn cmd_compose_plate(
         .with_context(|| format!("failed to write composed component '{}'", out.display()))?;
     let hash = blake3::hash(&composed).to_hex().to_string();
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "consumer": consumer.display().to_string(),
+                "providers": loaded.iter().map(|(a, p, _)| format!("{a}={}", p.display())).collect::<Vec<_>>(),
+                "out": out.display().to_string(), "bytes": composed.len(), "blake3": hash,
+            }))?
+        );
     } else {
         println!(
             "compose ok: {} + {} provider(s) -> {} ({} B, blake3:{})",
-            summary.consumer,
-            summary.providers.len(),
-            summary.out,
-            summary.bytes,
-            &summary.blake3[..16]
+            consumer.display(),
+            loaded.len(),
+            out.display(),
+            composed.len(),
+            &hash[..16]
         );
     }
     Ok(())
@@ -241,16 +288,12 @@ pub(crate) fn cmd_run_component_file(
     };
     let typed_args: Vec<TypedVal> = raw_args
         .iter()
-        .map(|s| {
-            if s == "true" {
-                terrane::wasm::TypedVal::Bool(true)
-            } else if s == "false" {
-                terrane::wasm::TypedVal::Bool(false)
-            } else if let Ok(v) = s.parse::<i64>() {
-                terrane::wasm::TypedVal::I64(v)
-            } else {
-                terrane::wasm::TypedVal::Bytes(s.as_bytes().to_vec())
-            }
+        .map(|s| match s.as_str() {
+            "true" => TypedVal::Bool(true),
+            "false" => TypedVal::Bool(false),
+            _ => s
+                .parse::<i64>()
+                .map_or_else(|_| TypedVal::Bytes(s.as_bytes().to_vec()), TypedVal::I64),
         })
         .collect();
     let cfg = RunConfig {

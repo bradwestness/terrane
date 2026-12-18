@@ -331,8 +331,23 @@ pub fn load_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlate,
     })
 }
 
-/// Resolves an optional CLI Plate target (name, directory path, or `None` for auto-detection)
-/// into `(plate_name, plates_root)` for both multi-Plate workspaces and single-Plate root repos.
+fn read_manifest_name(manifest_path: &Path) -> Result<String, String> {
+    let raw = fs::read_to_string(manifest_path)
+        .map_err(|e| format!("failed to read '{}': {e}", manifest_path.display()))?;
+    parse_plate_manifest(&raw)
+        .map(|m| m.name)
+        .map_err(|e| format!("failed to parse '{}': {e}", manifest_path.display()))
+}
+
+fn non_empty_root(p: &Path) -> PathBuf {
+    if p.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        p.to_path_buf()
+    }
+}
+
+/// Resolves an optional CLI Plate target into `(plate_name, plates_root)`.
 pub fn resolve_plate_target(
     target: Option<&Path>,
     default_plates_dir: &Path,
@@ -345,15 +360,39 @@ pub fn resolve_plate_target(
         return Ok((read_manifest_name(root_manifest)?, PathBuf::from(".")));
     }
     if default_plates_dir.is_dir() {
-        let executables = discover_executable_plates(default_plates_dir)?;
-        if executables.len() == 1 {
-            return Ok((executables[0].clone(), default_plates_dir.to_path_buf()));
+        let _ = fs::read_dir(default_plates_dir)
+            .map_err(|e| format!("failed to read '{}': {e}", default_plates_dir.display()))?;
+        let cfg = RunConfig {
+            fuel_limit: 4_000_000_000,
+            fs_host_root: Some(default_plates_dir.to_path_buf()),
+            fs_read_only: true,
+            fs_max_file_bytes: 4 * 1024 * 1024,
+            ..RunConfig::default()
+        };
+        let raw = run_wasm_args(
+            BOOTSTRAP_CLI_WASM,
+            "discover_executable_plates",
+            &[],
+            OutputKind::Bytes,
+            &cfg,
+        )
+        .map_err(|e| format!("discover_executable_plates failed: {e}"))?
+        .output_bytes
+        .ok_or_else(|| "discover_executable_plates returned no bytes".to_owned())?;
+        let Some((&0, rest)) = raw.split_first() else {
+            return Err("discover_executable_plates returned error status".to_owned());
+        };
+        let mut r = TlvReader::new(rest, "discover_executable_plates");
+        let found = r.read_str_list().map_err(|e| e.to_string())?;
+        r.expect_eof().map_err(|e| e.to_string())?;
+        if found.len() == 1 {
+            return Ok((found[0].clone(), default_plates_dir.to_path_buf()));
         }
         if found.len() > 1 {
             return Err(format!(
                 "multiple executable plates found under '{}': {}; specify one explicitly",
                 default_plates_dir.display(),
-                executables.join(", ")
+                found.join(", ")
             ));
         }
     }

@@ -99,8 +99,10 @@ pub(crate) fn read_http_request(
     let e400 = |err: crate::wasm::RuntimeError| (400, err.to_string());
     if r.read_u8().map_err(e400)? != 0 {
         let code = u16::try_from(r.read_u16().unwrap_or(400)).unwrap_or(400);
-        let msg = r.read_str().unwrap_or_else(|_| "bad request".to_owned());
-        return Err((code, msg));
+        return Err((
+            code,
+            r.read_str().unwrap_or_else(|_| "bad request".to_owned()),
+        ));
     }
     let (method, target, content_len, headers) = (
         r.read_str().map_err(e400)?,
@@ -158,11 +160,12 @@ pub(crate) fn decode_response_envelope(env: &[u8], fuel_consumed: u64) -> HttpRe
     if r.read_u8().unwrap_or(1) != 0 {
         let msg = r
             .read_str()
-            .unwrap_or_else(|_| "malformed std/http/server response envelope".to_owned());
+            .unwrap_or_else(|_| "malformed response envelope".to_owned());
         return json_error_response(500, &msg);
     }
-    let Ok(status_u) = r.read_u16() else {
-        return json_error_response(500, "truncated envelope status");
+    let (Ok(status_u), Ok(content_type), Ok(body)) = (r.read_u16(), r.read_str(), r.read_bytes())
+    else {
+        return json_error_response(500, "truncated response envelope");
     };
     let hcnt = r.read_u32().unwrap_or(0);
     let mut headers = Vec::with_capacity(hcnt.min(32));
@@ -223,17 +226,17 @@ pub(crate) fn dispatch_route_self_hosted(
     let raw = call_wire_bytes("http_dispatch_route", &w.into_vec())
         .map_err(|e| json_error_response(500, &e))?;
     let mut r = TlvReader::new(&raw, "http_dispatch_route");
-    let tag = r
-        .read_u8()
-        .map_err(|_| json_error_response(500, "empty dispatch reply"))?;
-    if tag != 0 {
+    if r.read_u8()
+        .map_err(|_| json_error_response(500, "empty dispatch reply"))?
+        != 0
+    {
         let status = u16::try_from(r.read_u16().unwrap_or(500)).unwrap_or(500);
         let allow = r.read_str().unwrap_or_default();
-        let msg = r.read_str().unwrap_or_else(|_| "dispatch error".to_owned());
-        let mut resp = json_error_response(status, &msg);
-        if !allow.is_empty() {
-            resp.allow = Some(allow);
-        }
+        let mut resp = json_error_response(
+            status,
+            &r.read_str().unwrap_or_else(|_| "dispatch error".to_owned()),
+        );
+        resp.allow = (!allow.is_empty()).then_some(allow);
         return Err(resp);
     }
     let handler = r
@@ -244,21 +247,22 @@ pub(crate) fn dispatch_route_self_hosted(
         .map_err(|_| json_error_response(500, "truncated argc"))?;
     let mut args = Vec::with_capacity(param_count);
     for _ in 0..param_count {
-        let vtag = r
-            .read_u8()
-            .map_err(|_| json_error_response(500, "truncated arg tag"))?;
-        let val = match vtag {
-            1 => TypedVal::I64(
-                r.read_i64()
-                    .map_err(|_| json_error_response(500, "truncated i64 arg"))?,
-            ),
-            4 => TypedVal::Bytes(
-                r.read_bytes()
-                    .map_err(|_| json_error_response(500, "truncated bytes arg"))?,
-            ),
-            _ => return Err(json_error_response(500, "unsupported arg tag")),
-        };
-        args.push(val);
+        args.push(
+            match r
+                .read_u8()
+                .map_err(|_| json_error_response(500, "truncated arg tag"))?
+            {
+                1 => TypedVal::I64(
+                    r.read_i64()
+                        .map_err(|_| json_error_response(500, "truncated i64 arg"))?,
+                ),
+                4 => TypedVal::Bytes(
+                    r.read_bytes()
+                        .map_err(|_| json_error_response(500, "truncated bytes arg"))?,
+                ),
+                _ => return Err(json_error_response(500, "unsupported arg tag")),
+            },
+        );
     }
     Ok((handler, args))
 }

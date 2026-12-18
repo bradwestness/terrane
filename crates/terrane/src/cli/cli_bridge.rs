@@ -63,7 +63,10 @@ pub(crate) fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
     let argv_nul = raw_args.join("\0");
     let bytes = call_cli_bytes(
         "parse_argv",
-        &[WasmArg::Bytes(&argv_nul), WasmArg::Bytes(version)],
+        &[
+            WasmArg::Bytes(argv_nul.as_bytes()),
+            WasmArg::Bytes(env!("CARGO_PKG_VERSION").as_bytes()),
+        ],
         CLI_BRIDGE_FUEL,
     )
     .context("self-hosted cli.wasm::parse_argv failed")?;
@@ -99,13 +102,13 @@ fn decode_command_tlv(rest: &[u8]) -> Result<(u8, CliFields)> {
             15 => f.args = Some(val),
             16 => {
                 f.seed = Some(
-                    val.parse::<u64>()
+                    val.parse()
                         .with_context(|| format!("invalid --seed value '{val}'"))?,
                 );
             }
             17 => {
                 f.fuel = Some(
-                    val.parse::<u64>()
+                    val.parse()
                         .with_context(|| format!("invalid --fuel value '{val}'"))?,
                 );
             }
@@ -117,7 +120,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<(u8, CliFields)> {
             26 => f.host = Some(val),
             27 => {
                 f.port = Some(
-                    val.parse::<u16>()
+                    val.parse()
                         .with_context(|| format!("invalid --port value '{val}'"))?,
                 );
             }

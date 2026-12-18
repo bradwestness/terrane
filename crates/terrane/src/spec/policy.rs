@@ -12,7 +12,9 @@ use crate::wasm::bootstrap::{
 };
 use crate::wasm::self_host_orch::CLI_VERIFY_CAP_MASK;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{WasmArg, call_cli_bytes};
+use crate::wasm::{
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_bytes, run_wasm_args,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -157,7 +159,7 @@ pub fn apply_policy_ceiling(
                 effective,
                 vec![VerifyFailure::new(
                     "policy",
-                    format!("self-hosted cli.wasm::compose_policy_chain failed: {e}"),
+                    format!("compose_policy_chain failed: {e}"),
                 )],
             );
         }
@@ -251,12 +253,11 @@ fn run_ancestor_plates_wasm(
 /// Resolves effective ancestor `_plate.trn.v.md` complexity limits for a standalone `.trn` path.
 #[must_use]
 pub fn resolve_ancestor_complexity_limits(path: &Path) -> [i64; 5] {
-    let start_dir = if path.is_dir() {
+    let Some(dir) = (if path.is_dir() {
         Some(path)
     } else {
         path.parent()
-    };
-    let Some(dir) = start_dir else {
+    }) else {
         return [0; 5];
     };
     let files = ancestor_plate_files(dir);
@@ -320,4 +321,106 @@ pub fn apply_ancestor_plate_ceilings(spec_path: &Path, spec: &Spec) -> (Spec, Ve
         effective.bindings = res.bindings;
     }
     (effective, res.viols)
+}
+
+/// Resolves all `## Interface` dependencies transitively reachable from `spec`, proves behavioral
+/// subtyping, and synthesizes read-only VFS overlays via `cli.wasm::resolve_interface_bindings`.
+pub(crate) fn prepare_interface_overlays(
+    spec: &Spec,
+    consumer_src: &str,
+    fs_host_root: Option<PathBuf>,
+    fs_host_mounts: BTreeMap<String, PathBuf>,
+    root_count: usize,
+    z3: &Z3Config,
+) -> Result<BTreeMap<String, Vec<u8>>, Vec<VerifyFailure>> {
+    let mut w = TlvWriter::with_capacity(consumer_src.len() + 256);
+    w.push_u32(root_count);
+    w.push_u32_str(consumer_src);
+    w.push_u32(spec.deps.len());
+    for d in &spec.deps {
+        w.push_u32_str(&d.plate);
+    }
+    w.push_u32(spec.bindings.len());
+    for (iface, target) in &spec.bindings {
+        w.push_u32_str(iface);
+        w.push_u32_str(target);
+    }
+    let fs_files = [
+        ("seed/sexpr_lexer.wasm", PASS_LEXER),
+        ("seed/sexpr_parser.wasm", PASS_PARSER),
+        ("seed/ir_checker.wasm", PASS_CHECKER),
+        ("seed/spec_verify.wasm", PASS_SPEC_VERIFY),
+        ("seed/smt_vcgen.wasm", PASS_VCGEN),
+    ]
+    .into_iter()
+    .map(|(k, p)| (k.to_owned(), active_seed(p).into_owned()))
+    .collect();
+    let cfg = RunConfig {
+        fuel_limit: 10_000_000_000,
+        fs_files,
+        fs_host_root,
+        fs_host_mounts,
+        fs_read_only: true,
+        fs_max_file_bytes: 16 * 1024 * 1024,
+        allowed_effects_mask: Some(CLI_VERIFY_CAP_MASK),
+        smt_z3_binary: z3.binary.clone(),
+        smt_use_cache: z3.use_cache,
+        smt_timeout_ms: z3.timeout_ms,
+        smt_offline: false,
+        ..RunConfig::default()
+    };
+    let raw = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
+        "resolve_interface_bindings",
+        &[WasmArg::Bytes(&w.into_vec())],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .map_err(|e| {
+        vec![VerifyFailure::new(
+            "dependencies",
+            format!("resolve_interface_bindings failed: {e}"),
+        )]
+    })?
+    .output_bytes
+    .ok_or_else(|| {
+        vec![VerifyFailure::new(
+            "dependencies",
+            "resolve_interface_bindings returned no bytes",
+        )]
+    })?;
+    let mut r = TlvReader::new(&raw, "resolve_interface_bindings");
+    let map_e = |e| vec![VerifyFailure::new("dependencies", format!("{e}"))];
+    if r.read_u8().map_err(map_e)? == 0 {
+        let cnt = r.read_u32().map_err(map_e)?;
+        let mut overlays = BTreeMap::new();
+        for _ in 0..cnt {
+            overlays.insert(r.read_str().map_err(map_e)?, r.read_bytes().map_err(map_e)?);
+        }
+        return Ok(overlays);
+    }
+    let fcnt = r.read_u32().map_err(map_e)?;
+    let mut failures = Vec::with_capacity(fcnt.min(64));
+    for _ in 0..fcnt {
+        let (stage, message, wcnt) = (
+            r.read_str().map_err(map_e)?,
+            r.read_str().map_err(map_e)?,
+            r.read_u32().map_err(map_e)?,
+        );
+        let witness = (wcnt > 0).then(|| {
+            let mut m = BTreeMap::new();
+            for _ in 0..wcnt {
+                if let (Ok(k), Ok(v)) = (r.read_str(), r.read_str()) {
+                    m.insert(k, v);
+                }
+            }
+            m
+        });
+        failures.push(VerifyFailure {
+            stage,
+            message,
+            witness,
+        });
+    }
+    Err(failures)
 }

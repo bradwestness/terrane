@@ -11,6 +11,24 @@ use crate::wasm::runtime::VirtualHost;
 use wasmtime::component::{ComponentNamedList, Lift, Linker, LinkerInstance, Lower};
 use wasmtime::{Engine, StoreContextMut};
 
+fn wrap<P, R, F>(
+    root: &mut LinkerInstance<'_, VirtualHost>,
+    name: &str,
+    f: F,
+) -> Result<(), RuntimeError>
+where
+    P: ComponentNamedList + Lift + 'static,
+    R: ComponentNamedList + Lower + 'static,
+    F: Fn(StoreContextMut<'_, VirtualHost>, P) -> wasmtime::Result<R> + Send + Sync + 'static,
+{
+    root.func_wrap(name, f)
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))
+}
+
+fn clean_key(raw: &[u8], f: fn(&str) -> Option<String>) -> Option<String> {
+    std::str::from_utf8(raw).ok().and_then(f)
+}
+
 /// Builds a Wasmtime Component `Linker` registering typed WIT host capability functions
 /// filtered strictly by `allowed_mask` (`None` enables all virtualized capabilities).
 pub(crate) fn build_component_host_linker(
@@ -66,48 +84,40 @@ pub(crate) fn build_component_host_linker(
 }
 
 fn register_fs_wit(root: &mut LinkerInstance<'_, VirtualHost>) -> Result<(), RuntimeError> {
-    root.func_wrap(
-        "fs-exists",
-        |store: StoreContextMut<'_, VirtualHost>,
-         (path,): (Vec<u8>,)|
-         -> wasmtime::Result<(bool,)> {
-            let ok = std::str::from_utf8(&path)
-                .ok()
-                .and_then(sanitize_vfs_path)
-                .is_some_and(|clean| store.data().fs_state.files.contains_key(&clean));
-            Ok((ok,))
-        },
-    )
-    .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    root.func_wrap(
-        "fs-read-bytes",
-        |mut store: StoreContextMut<'_, VirtualHost>,
-         (path,): (Vec<u8>,)|
-         -> wasmtime::Result<(Vec<u8>,)> {
-            let fs = &mut store.data_mut().fs_state;
-            fs.reads += 1;
-            let bytes = std::str::from_utf8(&path)
-                .ok()
-                .and_then(sanitize_vfs_path)
-                .and_then(|clean| fs.files.get(&clean).cloned())
-                .unwrap_or_default();
-            Ok((bytes,))
-        },
-    )
-    .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    root.func_wrap(
+    wrap(root, "fs-exists", |s, (p,): (Vec<u8>,)| {
+        Ok((clean_key(&p, sanitize_vfs_path)
+            .is_some_and(|c| s.data().fs_state.files.contains_key(&c)),))
+    })?;
+    wrap(root, "fs-read-bytes", |mut s, (p,): (Vec<u8>,)| {
+        let fs = &mut s.data_mut().fs_state;
+        fs.reads += 1;
+        Ok((clean_key(&p, sanitize_vfs_path)
+            .and_then(|c| fs.files.get(&c).cloned())
+            .unwrap_or_default(),))
+    })?;
+    wrap(
+        root,
         "fs-write-bytes",
-        |mut store: StoreContextMut<'_, VirtualHost>,
-         (path, data): (Vec<u8>, Vec<u8>)|
-         -> wasmtime::Result<(bool,)> {
-            let fs = &mut store.data_mut().fs_state;
-            if fs.read_only || data.len() > fs.max_file_bytes {
+        |mut s, (p, d): (Vec<u8>, Vec<u8>)| {
+            let fs = &mut s.data_mut().fs_state;
+            if fs.read_only || d.len() > fs.max_file_bytes {
                 return Ok((false,));
             }
-            let Some(clean) = std::str::from_utf8(&path).ok().and_then(sanitize_vfs_path) else {
+            let Some(c) = clean_key(&p, sanitize_vfs_path) else {
                 return Ok((false,));
             };
-            fs.files.insert(clean, data);
+            fs.files.insert(c, d);
+            fs.writes += 1;
+            Ok((true,))
+        },
+    )?;
+    wrap(root, "fs-delete", |mut s, (p,): (Vec<u8>,)| {
+        let fs = &mut s.data_mut().fs_state;
+        if fs.read_only {
+            return Ok((false,));
+        }
+        let ok = clean_key(&p, sanitize_vfs_path).is_some_and(|c| fs.files.remove(&c).is_some());
+        if ok {
             fs.writes += 1;
         }
         Ok((ok,))
@@ -204,51 +214,27 @@ fn register_db_wit(root: &mut LinkerInstance<'_, VirtualHost>) -> Result<(), Run
 }
 
 fn register_net_wit(root: &mut LinkerInstance<'_, VirtualHost>) -> Result<(), RuntimeError> {
-    root.func_wrap(
-        "net-connect",
-        |mut store: StoreContextMut<'_, VirtualHost>,
-         (addr,): (Vec<u8>,)|
-         -> wasmtime::Result<(i64,)> {
-            let net = &mut store.data_mut().net_state;
-            net.connects += 1;
-            let valid = std::str::from_utf8(&addr)
-                .ok()
-                .and_then(sanitize_net_addr)
-                .is_some();
-            if !valid || net.offline {
-                net.blocked += 1;
-                return Ok((-1,));
-            }
-            Ok((1,))
-        },
-    )
-    .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    root.func_wrap(
-        "net-send",
-        |mut store: StoreContextMut<'_, VirtualHost>,
-         (_sock, _data): (i64, Vec<u8>)|
-         -> wasmtime::Result<(bool,)> {
-            store.data_mut().net_state.sends += 1;
-            Ok((!store.data().net_state.offline,))
-        },
-    )
-    .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    root.func_wrap(
-        "net-recv",
-        |mut store: StoreContextMut<'_, VirtualHost>,
-         (_sock,): (i64,)|
-         -> wasmtime::Result<(Vec<u8>,)> {
-            store.data_mut().net_state.recvs += 1;
-            Ok((Vec::new(),))
-        },
-    )
-    .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    root.func_wrap(
-        "net-close",
-        |_store: StoreContextMut<'_, VirtualHost>, (_sock,): (i64,)| -> wasmtime::Result<()> {
-            Ok(())
-        },
-    )
-    .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    Ok(())
+    wrap(root, "net-connect", |mut s, (a,): (Vec<u8>,)| {
+        let net = &mut s.data_mut().net_state;
+        net.connects += 1;
+        if std::str::from_utf8(&a)
+            .ok()
+            .and_then(sanitize_net_addr)
+            .is_none()
+            || net.offline
+        {
+            net.blocked += 1;
+            return Ok((-1,));
+        }
+        Ok((1,))
+    })?;
+    wrap(root, "net-send", |mut s, (_fd, _d): (i64, Vec<u8>)| {
+        s.data_mut().net_state.sends += 1;
+        Ok((!s.data().net_state.offline,))
+    })?;
+    wrap(root, "net-recv", |mut s, (_fd,): (i64,)| {
+        s.data_mut().net_state.recvs += 1;
+        Ok((Vec::<u8>::new(),))
+    })?;
+    wrap(root, "net-close", |_s, (_fd,): (i64,)| Ok(()))
 }

@@ -33,14 +33,8 @@ pub(crate) fn format_check_summary_wasm(
     )
 }
 
-/// Formats checker diagnostics via `cli.wasm::format_check_diagnostics`.
-pub(crate) fn format_check_diagnostics_wasm(
-    file: &str,
-    report: &SelfHostCheckOutput,
-) -> Result<String> {
-    let mut w = TlvWriter::with_capacity(256);
-    w.push_u32_str(file);
-    w.push_u32(report.diagnostics.len());
+pub(crate) fn format_check_diagnostics_wasm(file: &str, report: &SelfHostCheckOutput) -> String {
+    let mut out = String::new();
     for d in &report.diagnostics {
         let _ = writeln!(
             out,
@@ -154,12 +148,11 @@ pub(crate) fn format_verify_dir_report_wasm(
     (stdout, stderr)
 }
 
-/// Formats `terrane graph` output via `cli.wasm::format_graph_snapshot`.
-pub(crate) fn format_graph_snapshot_wasm(snap: &GraphSnapshot) -> Result<String> {
-    let mut w = TlvWriter::with_capacity(256);
-    w.push_u32_str(&snap.module);
-    w.push_u32_str(&snap.root_hash.0);
-    w.push_u32(snap.nodes.len());
+pub(crate) fn format_graph_snapshot_wasm(snap: &GraphSnapshot) -> String {
+    let mut out = format!(
+        "module {}\nroot   blake3:{}\n",
+        snap.module, snap.root_hash.0
+    );
     for n in &snap.nodes {
         let h = &n.hash.0[..n.hash.0.len().min(12)];
         let _ = writeln!(
@@ -194,7 +187,6 @@ pub(crate) fn format_verify_summary_wasm(
         format!("verify FAILED: '{module}' violated spec '{spec}'")
     }
 }
-
 
 pub(crate) fn format_plate_summary_wasm(
     name: &str,
@@ -241,6 +233,11 @@ fn render_vm_json(
         w.push_u32_str(&f.stage);
         w.push_u32_str(spec);
         w.push_u32_str(&f.message);
+        let wcnt = f
+            .witness
+            .as_ref()
+            .map_or(0, std::collections::BTreeMap::len);
+        w.push_u32(wcnt);
         if let Some(wit) = &f.witness {
             for (k, v) in wit {
                 w.push_u32_str(k);
@@ -260,8 +257,15 @@ fn render_vm_json(
 }
 
 pub(crate) fn format_parse_error_report(spec_name: &str, diag: &VerifyFailure) -> String {
-    let ext = json!({ "spec": spec_name }).to_string();
-    render_vm_json(false, &diag.message, 1, 0, 0, &ext, &[(spec_name, diag)])
+    render_vm_json(
+        false,
+        &diag.message,
+        1,
+        0,
+        0,
+        &json!({ "spec": spec_name }),
+        &[(spec_name, diag)],
+    )
 }
 
 pub(crate) fn format_verifiedmark_report(r: &VerifyReport) -> String {
@@ -315,7 +319,7 @@ pub(crate) fn format_verifiedmark_dir_report(dr: &DirectoryVerifyReport) -> Stri
         dr.specs_checked,
         proved,
         examples,
-        &ext,
+        &json!({ "policies_loaded": dr.policies_loaded, "results": dr.results }),
         &diags,
     )
 }

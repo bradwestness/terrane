@@ -76,6 +76,123 @@ impl VirtualHost {
     }
 }
 
+pub(crate) fn import_capability(module: &str, name: &str) -> Option<(u16, &'static str)> {
+    const PREFIXES: [(&str, u16, &str); 11] = [
+        ("io.", 2, "io"),
+        ("clock.", 4, "clock"),
+        ("rng.", 8, "rng"),
+        ("async.", 16, "async"),
+        ("chan.", 16, "async"),
+        ("fs.", 32, "fs"),
+        ("http.", 64, "http"),
+        ("db.", 128, "db"),
+        ("net.", 256, "net"),
+        ("smt.", 512, "smt"),
+        ("wasm.", 1024, "wasm"),
+    ];
+    if module != "env" {
+        return None;
+    }
+    PREFIXES
+        .iter()
+        .find(|(p, _, _)| name.starts_with(p))
+        .map(|&(_, b, c)| (b, c))
+}
+
+pub(crate) fn verify_module_imports(
+    module: &Module,
+    allowed_mask: u16,
+) -> Result<(), RuntimeError> {
+    for imp in module.imports() {
+        match import_capability(imp.module(), imp.name()) {
+            Some((bit, cap)) if (allowed_mask & bit) == 0 => {
+                return Err(RuntimeError::CapabilityDenied {
+                    capability: cap.to_owned(),
+                    import: format!("{}::{}", imp.module(), imp.name()),
+                });
+            }
+            None => {
+                return Err(RuntimeError::CapabilityDenied {
+                    capability: "unknown".to_owned(),
+                    import: format!("{}::{}", imp.module(), imp.name()),
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn build_host_linker_for_mask(
+    engine: &Engine,
+    allowed_mask: Option<u16>,
+) -> Result<Linker<VirtualHost>, RuntimeError> {
+    let allow = |bit: u16| allowed_mask.is_none_or(|m| (m & bit) != 0);
+    let mut linker: Linker<VirtualHost> = Linker::new(engine);
+    let map_e = |e: wasmtime::Error| RuntimeError::Wasmtime(e.to_string());
+    if allow(2) {
+        linker
+            .func_wrap(
+                "env",
+                "io.write_i64",
+                |mut c: Caller<'_, VirtualHost>, v: i64| {
+                    c.data_mut().io_log.push(v);
+                },
+            )
+            .map_err(map_e)?;
+        linker
+            .func_wrap(
+                "env",
+                "io.write_bytes",
+                |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<()> {
+                    let bytes = read_guest_bytes(&mut c, h, "io.write_bytes")?;
+                    c.data_mut()
+                        .stdout
+                        .push_str(&String::from_utf8_lossy(&bytes));
+                    Ok(())
+                },
+            )
+            .map_err(map_e)?;
+    }
+    if allow(4) {
+        linker
+            .func_wrap("env", "clock.now", |mut c: Caller<'_, VirtualHost>| {
+                c.data_mut().tick_clock()
+            })
+            .map_err(map_e)?;
+    }
+    if allow(8) {
+        linker
+            .func_wrap("env", "rng.next_i64", |mut c: Caller<'_, VirtualHost>| {
+                c.data_mut().next_rng()
+            })
+            .map_err(map_e)?;
+    }
+    if allow(16) {
+        register_async_host_fns(&mut linker)?;
+        register_chan_host_fns(&mut linker)?;
+    }
+    if allow(32) {
+        register_fs_host_fns(&mut linker)?;
+    }
+    if allow(64) {
+        register_http_host_fns(&mut linker)?;
+    }
+    if allow(128) {
+        register_db_host_fns(&mut linker)?;
+    }
+    if allow(256) {
+        register_net_host_fns(&mut linker)?;
+    }
+    if allow(512) {
+        register_smt_host_fns(&mut linker)?;
+    }
+    if allow(1024) {
+        register_wasm_exec_host_fns(&mut linker)?;
+    }
+    Ok(linker)
+}
+
 /// Precompiles a `.wasm` binary to native Cranelift AOT machine code (`.cwasm`) with fuel metering.
 pub fn precompile_aot(wasm_bytes: &[u8]) -> Result<Vec<u8>, RuntimeError> {
     shared_runtime(EngineMode::DebugFuel)?

@@ -91,8 +91,24 @@ impl GraphStore {
         store
     }
 
-    /// Upserts every function in `module`, returning which hashes changed and which dependents
-    /// require incremental re-verification.
+    fn insert_one(
+        &mut self,
+        func: Function,
+        changed: &mut Vec<String>,
+        unchanged: &mut Vec<String>,
+    ) {
+        let hash = NodeHash::of_function(&func);
+        let name = func.name.clone();
+        if self.by_name.get(&name) == Some(&hash) {
+            unchanged.push(name);
+        } else {
+            self.by_hash.insert(hash.clone(), func);
+            self.by_name.insert(name.clone(), hash);
+            changed.push(name);
+        }
+    }
+
+    /// Upserts every function in `module`, returning changed/unchanged/invalidated names.
     pub fn upsert_module(&mut self, module: &Module) -> PatchSummary {
         self.module_name.clone_from(&module.name);
         self.structs.clone_from(&module.structs);
@@ -194,35 +210,14 @@ impl GraphStore {
             50_000_000,
         )
         .unwrap_or_default();
-
-        decode_graph_analysis(&raw, self.by_name.len())
-    }
-}
-
-fn decode_graph_analysis(
-    raw: &[u8],
-    expected_nodes: usize,
-) -> (String, Vec<BTreeSet<String>>, BTreeSet<String>) {
-    let fallback = || {
-        (
-            String::new(),
-            vec![BTreeSet::new(); expected_nodes],
-            BTreeSet::new(),
-        )
-    };
-    let Some((&0, rest)) = raw.split_first() else {
-        return fallback();
-    };
-    let mut r = TlvReader::new(rest, "graph_analyze");
-    let Ok(root_hash) = r.read_str() else {
-        return fallback();
-    };
-    let Ok(ncnt) = r.read_u32() else {
-        return fallback();
-    };
-    let mut callers = Vec::with_capacity(ncnt);
-    for _ in 0..ncnt {
-        let Ok(list) = r.read_str_list() else {
+        let fallback = || {
+            (
+                String::new(),
+                vec![BTreeSet::new(); self.by_name.len()],
+                BTreeSet::new(),
+            )
+        };
+        let Some((&0, rest)) = raw.split_first() else {
             return fallback();
         };
         let mut r = TlvReader::new(rest, "graph_analyze");

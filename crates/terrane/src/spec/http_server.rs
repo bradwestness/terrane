@@ -15,6 +15,7 @@ use crate::spec::http_wire::{
 use crate::spec::parse_spec;
 use crate::spec::plate::resolve_plate_target;
 use crate::spec::plate_plan::inspect_plate;
+use crate::spec::policy::collect_ancestor_bindings;
 use crate::spec::verify::{VerifyConfig, verify_module_against_spec};
 use crate::wasm::{RunConfig, TypedVal, parse_module, run_wasm_typed};
 use anyhow::{Context, Result, bail};

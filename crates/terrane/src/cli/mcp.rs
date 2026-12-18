@@ -208,18 +208,115 @@ impl OracleState {
     }
 }
 
-    fn tool_std_catalog(args: &Value) -> Result<Value, String> {
-        let filter = optional_str_arg(args, "filter", "")?;
-        let plates_dir_raw = optional_str_arg(args, "plates_dir", "")?;
-        let plates_dir = (!plates_dir_raw.is_empty()).then(|| std::path::Path::new(plates_dir_raw));
-        let json_str = crate::cli::init_cmd::query_std_catalog(filter, plates_dir, true)
-            .map_err(|e| e.to_string())?;
-        serde_json::from_str(&json_str).map_err(|e| e.to_string())
+fn invalid_args_json(id_raw: &str) -> String {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": serde_json::from_str::<Value>(id_raw).unwrap_or(Value::Null),
+        "error": { "code": -32602, "message": "tools/call 'arguments' must be an object" }
+    })
+    .to_string()
+}
+
+fn prove_source_mcp(
+    mod_name: &str,
+    source: &str,
+    z3_bin: &str,
+    smt_mode: SmtMode,
+    use_cache: bool,
+    targets: Option<&BTreeSet<String>>,
+) -> Result<Value, String> {
+    let cfg = Z3Config {
+        binary: z3_bin.to_owned(),
+        use_cache,
+        ..Z3Config::default()
+    };
+    let mut req = CompileVerifyRequest::new(mod_name, source);
+    req.do_prove = true;
+    req.smt_mode = smt_mode;
+    req.proof_targets = targets;
+    req.z3 = Some(&cfg);
+    let out = run_compile_verify_self_hosted(&req).map_err(|e| e.to_string())?;
+    if out.outcome == CompileVerifyOutcome::CheckFailed {
+        let details = serde_json::to_string(&out.check).map_err(|e| e.to_string())?;
+        return Err(format!(
+            "module failed static check; cannot prove: {details}"
+        ));
     }
     let report = out
         .smt_report
         .ok_or_else(|| "self-hosted proof driver returned no SMT report".to_owned())??;
     serde_json::to_value(report).map_err(|e| e.to_string())
+}
+
+fn tool_prove_fn(args: &Value) -> Result<Value, String> {
+    let path = Path::new(req_str(args, "path")?);
+    let source = terrane::spec::resolve_linked_trn_source(path)?;
+    let use_cache = !args
+        .get("no_cache")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mod_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("module");
+    let targets = parse_fn_targets(args)?;
+    prove_source_mcp(
+        mod_name,
+        &source,
+        optional_str(args, "z3", "z3")?,
+        optional_smt_mode(args)?.unwrap_or(SmtMode::Int),
+        use_cache,
+        (!targets.is_empty()).then_some(&targets),
+    )
+}
+
+fn tool_verify_file(args: &Value) -> Result<Value, String> {
+    let spec_path = Path::new(req_str(args, "spec_path")?);
+    let mod_path = match args.get("module_path") {
+        None | Some(Value::Null) => resolve_spec_module_path(spec_path),
+        Some(v) => PathBuf::from(
+            v.as_str()
+                .ok_or_else(|| "argument 'module_path' must be a string".to_owned())?,
+        ),
+    };
+    let spec_src = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
+    let mod_src = terrane::spec::read_module_source(&mod_path)?;
+    let (spec, policy_viols) = terrane::spec::apply_ancestor_plate_ceilings(
+        spec_path,
+        &parse_spec(&spec_src).map_err(|e| e.to_string())?,
+    );
+    let module = parse_module(&mod_src).map_err(|e| e.to_string())?;
+    let mut cfg = VerifyConfig {
+        z3: Z3Config {
+            binary: optional_str(args, "z3", "z3")?.to_owned(),
+            ..Z3Config::default()
+        },
+        property_seed: optional_u64(args, "seed", VerifyConfig::default().property_seed)?,
+        smt_mode: optional_smt_mode(args)?,
+        local_source_path: Some(mod_path),
+        ..VerifyConfig::default()
+    };
+    if let Some(parent) = spec_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        cfg.plate_search_roots.push(parent.to_path_buf());
+    }
+    let mut report = verify_module_against_spec(&spec, &module, &cfg);
+    if !policy_viols.is_empty() {
+        report.passed = false;
+        report.failures.extend(policy_viols);
+    }
+    serde_json::to_value(report).map_err(|e| e.to_string())
+}
+
+fn tool_std_catalog(args: &Value) -> Result<Value, String> {
+    let filter = optional_str(args, "filter", "")?;
+    let raw = optional_str(args, "plates_dir", "")?;
+    let dir = (!raw.is_empty()).then(|| Path::new(raw));
+    let json_str =
+        crate::cli::init_cmd::query_std_catalog(filter, dir, true).map_err(|e| e.to_string())?;
+    serde_json::from_str(&json_str).map_err(|e| e.to_string())
 }
 
 /// Runs the newline-delimited JSON-RPC 2.0 stdio loop for `terrane mcp`.

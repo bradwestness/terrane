@@ -11,6 +11,7 @@ use crate::ir::{Module, format_module};
 use crate::smt::Z3Config;
 use crate::spec::ast::Spec;
 use crate::spec::plate::PlateSummary;
+use crate::spec::policy::prepare_interface_overlays;
 use crate::spec::policy::{effects_to_mask, mask_to_effects};
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::tlv::{TlvReader, TlvWriter};

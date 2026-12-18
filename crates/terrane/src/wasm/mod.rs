@@ -65,13 +65,9 @@ pub use self_host_orch::{
     generate_vcs_with_wasm_mode, verify_with_self_hosted_pipeline,
     verify_with_self_hosted_pipeline_mode,
 };
-pub use self_host_parse::{ParseSummary, parse_sexpr_summary_with_wasm};
 pub use self_host_parse::{
     LexRunOutput, LexToken, LexTokenKind, ParseSummary, lex_with_wasm,
     parse_sexpr_summary_with_wasm,
 };
-    SelfHostLintSummary, SelfHostSpecError, lint_markdown_spec_self_hosted,
-    parse_spec_words_self_hosted, parse_spec_words_with_wasm,
-};
 pub use typed_bridge::run_wasm_typed;
-pub use typed_val::{TypedRunResult, TypedVal};
+pub use typed_val::{TypedRunResult, TypedVal, decode_typed_val_tlv, encode_typed_val_tlv};

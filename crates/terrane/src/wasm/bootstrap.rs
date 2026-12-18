@@ -15,10 +15,10 @@ use crate::wasm::self_host_driver::{
     CompileVerifyOutcome, CompileVerifyRequest, run_compile_verify_self_hosted,
 };
 use crate::wasm::self_host_orch::SelfHostPipeline;
-use crate::wasm::self_host_parse::{ParseSummary, parse_sexpr_summary_with_wasm};
 use crate::wasm::self_host_orch::{
     SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
 };
+use crate::wasm::self_host_parse::{ParseSummary, parse_sexpr_summary_with_wasm};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeSet;

@@ -9,6 +9,7 @@ use crate::wasm::{
     is_wasm_component, run_wasm_args,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use wasmparser::{Validator, WasmFeatures};
@@ -24,6 +25,131 @@ pub const MEDIA_TYPE_WASM_COMPONENT: &str = "application/vnd.wasm.component.v1+w
 
 const OCI_REMOTE_FUEL: u64 = 2_000_000_000;
 const OCI_MAX_HTTP_BYTES: usize = 64 * 1024 * 1024;
+
+/// Parsed OCI registry reference (`[oci://|http://|https://]<registry>/<repo>[:<tag>|@<digest>]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OciRef {
+    /// Transport scheme (`"https"` or `"http"`).
+    pub scheme: String,
+    /// Registry authority (`"ghcr.io"`, `"127.0.0.1:5000"`, etc.).
+    pub registry: String,
+    /// Repository path (e.g. `"bradwestness/terrane-greeter"`).
+    pub repository: String,
+    /// Tag (`"0.1.0"`, `"latest"`) or digest (`"sha256:..."`).
+    pub reference: String,
+}
+
+impl OciRef {
+    /// Parses and validates an OCI Plate reference string via self-hosted `cli/oci/ref_codec`.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let out = call_cli_bytes(
+            "oci_parse_ref",
+            &[WasmArg::Bytes(raw.as_bytes())],
+            5_000_000,
+        )
+        .map_err(|e| format!("self-hosted oci_parse_ref failed: {e}"))?;
+        let payload = decode_status(&out, "oci_parse_ref")?;
+        let mut r = TlvReader::new(&payload, "oci_parse_ref");
+        let e = |err: crate::wasm::RuntimeError| err.to_string();
+        Ok(Self {
+            scheme: r.read_str().map_err(e)?,
+            registry: r.read_str().map_err(e)?,
+            repository: r.read_str().map_err(e)?,
+            reference: r.read_str().map_err(e)?,
+        })
+    }
+
+    pub(crate) fn display_ref(&self) -> String {
+        let sep = if self.reference.starts_with("sha256:") {
+            "@"
+        } else {
+            ":"
+        };
+        format!(
+            "{}/{}{sep}{}",
+            self.registry, self.repository, self.reference
+        )
+    }
+}
+
+/// Returns the local OCI Plate cache directory (`TERRANE_OCI_CACHE`, `$XDG_CACHE_HOME/terrane/oci`,
+/// or `$HOME/.cache/terrane/oci`).
+#[must_use]
+pub fn default_oci_cache_dir() -> PathBuf {
+    let env_ne = |k| std::env::var(k).ok().filter(|s| !s.trim().is_empty());
+    env_ne("TERRANE_OCI_CACHE")
+        .map(PathBuf::from)
+        .or_else(|| env_ne("XDG_CACHE_HOME").map(|p| PathBuf::from(p).join("terrane/oci")))
+        .or_else(|| env_ne("HOME").map(|p| PathBuf::from(p).join(".cache/terrane/oci")))
+        .unwrap_or_else(|| PathBuf::from(".terrane/oci-cache"))
+}
+
+/// Returns `<default_oci_cache_dir()>/plates`, searched automatically for pulled Plates.
+#[must_use]
+pub fn default_oci_plates_root() -> PathBuf {
+    default_oci_cache_dir().join("plates")
+}
+
+/// Resolves an optional OCI auth token from `explicit` or `TERRANE_OCI_TOKEN` / `GITHUB_TOKEN`.
+#[must_use]
+pub fn resolve_oci_token(explicit: Option<&str>) -> Option<String> {
+    explicit
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            std::env::var("TERRANE_OCI_TOKEN")
+                .ok()
+                .or_else(|| std::env::var("GITHUB_TOKEN").ok())
+                .filter(|s| !s.trim().is_empty())
+        })
+}
+
+/// Summary returned after pushing a Plate to an OCI registry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OciPushResult {
+    /// Plate namespace pushed.
+    pub plate: String,
+    /// Target OCI reference string.
+    pub reference: String,
+    /// Canonical `terrane-plate-v1` BLAKE3 Merkle hash of the Plate.
+    pub merkle_blake3: String,
+    /// OCI manifest `sha256:...` digest.
+    pub manifest_digest: String,
+    /// Source tarball layer bytes.
+    pub plate_tar_bytes: usize,
+    /// Attached WebAssembly Component layer bytes (if `--component`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component_bytes: Option<usize>,
+}
+
+/// Summary returned after pulling and verifying a Plate from an OCI registry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OciPullResult {
+    /// Plate namespace pulled.
+    pub plate: String,
+    /// Source OCI reference string.
+    pub reference: String,
+    /// Verified canonical `terrane-plate-v1` BLAKE3 Merkle hash.
+    pub merkle_blake3: String,
+    /// OCI manifest `sha256:...` digest.
+    pub manifest_digest: String,
+    /// Installed Plate directory on disk.
+    pub installed_dir: String,
+    /// Number of Plate files unpacked.
+    pub files_unpacked: usize,
+    /// Path to verified `.component.wasm` artifact if present in the OCI manifest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component_path: Option<String>,
+}
+
+fn decode_status(out: &[u8], label: &str) -> Result<Vec<u8>, String> {
+    match out.first().copied() {
+        Some(0) => Ok(out[1..].to_vec()),
+        Some(_) => Err(String::from_utf8_lossy(&out[1..]).into_owned()),
+        None => Err(format!("cli.wasm::{label} returned empty response")),
+    }
+}
 
 fn call_oci_remote(fn_name: &str, req: &[u8]) -> Result<Vec<u8>, String> {
     let cfg = RunConfig {
@@ -95,9 +221,9 @@ pub fn push_plate_oci(
     w.push_u8(u8::from(component_bytes.is_some()));
     w.push_u32_bytes(component_bytes.as_deref().unwrap_or(&[]));
     let payload = call_oci_remote("oci_push_remote", &w.into_vec())?;
-    let mut r = TlvReader::new(&payload, "oci_push_remote");
-    let manifest_digest = r.read_str().map_err(|e| e.to_string())?;
-
+    let manifest_digest = TlvReader::new(&payload, "oci_push_remote")
+        .read_str()
+        .map_err(|e| e.to_string())?;
     Ok(OciPushResult {
         plate: plan.name,
         reference: oci_ref.display_ref(),
@@ -182,18 +308,18 @@ fn stage_verify_and_install(
         && ann != actual
     {
         return Err(format!(
-            "OCI plate BLAKE3 integrity failure: manifest declared blake3:{norm_ann}, unpacked plate computed blake3:{actual_blake3}"
+            "OCI plate BLAKE3 integrity failure: manifest declared blake3:{ann}, unpacked computed blake3:{actual}"
         ));
     }
     if let Some(pin) = expected_blake3 {
-        let norm_pin = pin
+        let norm = pin
             .trim()
             .strip_prefix("blake3:")
             .or_else(|| pin.trim().strip_prefix("BLAKE3:"))
             .unwrap_or(pin.trim());
         if norm != actual {
             return Err(format!(
-                "OCI plate BLAKE3 pin mismatch: expected blake3:{norm_pin}, got blake3:{actual_blake3}"
+                "OCI plate BLAKE3 pin mismatch: expected blake3:{norm}, got blake3:{actual}"
             ));
         }
     }
@@ -213,8 +339,7 @@ fn stage_verify_and_install(
     let component_path = if let Some(cb) = comp_bytes {
         let leaf = plate_name.rsplit('/').next().unwrap_or(plate_name);
         let cpath = install_dir
-            .join(".trn")
-            .join("build")
+            .join(".trn/build")
             .join(format!("{leaf}.component.wasm"));
         if let Some(parent) = cpath.parent() {
             fs::create_dir_all(parent)
@@ -236,17 +361,30 @@ fn stage_verify_and_install(
     })
 }
 
-fn make_staging_dir() -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!(
-        "terrane_oci_stage_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos())
-    ));
-    fs::create_dir_all(&dir)
-        .map_err(|e| format!("failed to create staging dir '{}': {e}", dir.display()))?;
-    Ok(dir)
+/// Packs canonical Terrane Plate files inside `plate_dir` into a deterministic POSIX USTAR `.tar`.
+pub fn pack_plate_tar(plate_dir: &Path) -> Result<Vec<u8>, String> {
+    if !plate_dir.is_dir() {
+        return Err(format!(
+            "plate directory '{}' does not exist",
+            plate_dir.display()
+        ));
+    }
+    let cfg = RunConfig {
+        fuel_limit: OCI_REMOTE_FUEL,
+        fs_host_root: Some(plate_dir.to_path_buf()),
+        fs_read_only: true,
+        fs_max_file_bytes: 32 * 1024 * 1024,
+        ..RunConfig::default()
+    };
+    let run = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
+        "oci_pack_plate_tar",
+        &[],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .map_err(|e| format!("self-hosted oci_pack_plate_tar failed: {e}"))?;
+    decode_status(&run.output_bytes.unwrap_or_default(), "oci_pack_plate_tar")
 }
 
 /// Encodes `files` (sorted POSIX relative paths -> bytes) as a deterministic POSIX USTAR archive.
@@ -257,7 +395,43 @@ pub fn encode_ustar(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String
         w.push_u32_str(rel);
         w.push_u32_bytes(data);
     }
-    copy_dir_recursive(src, dst)
+    let out = call_cli_bytes(
+        "oci_encode_ustar",
+        &[WasmArg::Bytes(&w.into_vec())],
+        OCI_REMOTE_FUEL,
+    )
+    .map_err(|e| format!("self-hosted oci_encode_ustar failed: {e}"))?;
+    decode_status(&out, "oci_encode_ustar")
+}
+
+/// Validates and extracts a POSIX USTAR `.tar` archive into `dst_dir`.
+pub fn unpack_plate_tar(tar_bytes: &[u8], dst_dir: &Path) -> Result<Vec<String>, String> {
+    fs::create_dir_all(dst_dir)
+        .map_err(|e| format!("failed to create '{}': {e}", dst_dir.display()))?;
+    let cfg = RunConfig {
+        fuel_limit: OCI_REMOTE_FUEL,
+        fs_host_root: Some(dst_dir.to_path_buf()),
+        fs_read_only: false,
+        fs_max_file_bytes: 32 * 1024 * 1024,
+        ..RunConfig::default()
+    };
+    let run = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
+        "oci_unpack_plate_tar",
+        &[WasmArg::Bytes(tar_bytes)],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .map_err(|e| format!("self-hosted oci_unpack_plate_tar failed: {e}"))?;
+    let payload = decode_status(
+        &run.output_bytes.unwrap_or_default(),
+        "oci_unpack_plate_tar",
+    )?;
+    let mut paths = TlvReader::new(&payload, "oci_unpack_plate_tar")
+        .read_str_list()
+        .map_err(|e| e.to_string())?;
+    paths.sort();
+    Ok(paths)
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
@@ -270,13 +444,8 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         if from.is_dir() {
             copy_dir_recursive(&from, &to)?;
         } else {
-            fs::copy(&from, &to).map_err(|e| {
-                format!(
-                    "failed to copy '{}' -> '{}': {e}",
-                    from.display(),
-                    to.display()
-                )
-            })?;
+            fs::copy(&from, &to)
+                .map_err(|e| format!("failed to copy '{}': {e}", from.display()))?;
         }
     }
     Ok(())

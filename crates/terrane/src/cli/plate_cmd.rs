@@ -38,16 +38,18 @@ pub(crate) fn cmd_plate_inspect(name: &str, plates_dir: &Path, json: bool) -> Re
             })
             .collect::<Vec<_>>()
             .join("\0");
-        let text = format_plate_summary_wasm(
-            &summary.name,
-            &summary.merkle_hash,
-            &effs,
-            ep,
-            &includes_csv,
-            &members_nul,
-            summary.members.len(),
-        )?;
-        print!("{text}");
+        print!(
+            "{}",
+            format_plate_summary_wasm(
+                &summary.name,
+                &summary.merkle_hash,
+                &format_permissions(summary.allowed_effects.as_deref()),
+                summary.entrypoint.as_deref().unwrap_or(""),
+                &summary.includes.join(", "),
+                &members_nul,
+                summary.members.len(),
+            )
+        );
     }
     Ok(())
 }
@@ -89,11 +91,9 @@ pub(crate) fn cmd_plate_verify(
 
 fn plate_search_roots(plates_root: &Path) -> Vec<PathBuf> {
     let mut roots = vec![plates_root.to_path_buf()];
-    let default_root = default_plates_root();
-    if !roots.contains(&default_root) {
-        roots.push(default_root);
-    }
-    for r in VerifyConfig::default().plate_search_roots {
+    for r in
+        std::iter::once(default_plates_root()).chain(VerifyConfig::default().plate_search_roots)
+    {
         if !roots.contains(&r) {
             roots.push(r);
         }
@@ -128,9 +128,10 @@ pub(crate) fn cmd_build_plate(
             plate_search_roots: search_roots,
             ..VerifyConfig::default()
         };
-        let report = verify_directory(&built.plate_dir, &built.plate_dir, &cfg)
-            .map_err(anyhow::Error::msg)?;
-        if !report.passed {
+        if !verify_directory(&built.plate_dir, &built.plate_dir, &cfg)
+            .map_err(anyhow::Error::msg)?
+            .passed
+        {
             bail!(
                 "plate verification failed before build for '{}'",
                 built.plate
@@ -164,12 +165,23 @@ pub(crate) fn cmd_build_plate(
     };
     write_artifact_file(&out_path, &bytes, native)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "plate": built.plate, "entrypoint": built.entrypoint.to_string(),
+                "merkle_hash": built.merkle_hash, "allowed_effects": built.allowed_effects,
+                "out": out_path.display().to_string(), "bytes": bytes.len(),
+                "component": component, "aot": aot, "native": native, "release": release, "verified": verify,
+            }))?
+        );
     } else {
         let perms = format_permissions(built.allowed_effects.as_deref());
         println!(
             "build ok: {} ({}) -> {} ({} B {kind}, permissions={perms})",
-            summary.plate, summary.entrypoint, summary.out, summary.bytes
+            built.plate,
+            built.entrypoint,
+            out_path.display(),
+            bytes.len()
         );
     }
     Ok(())
@@ -189,11 +201,14 @@ pub(crate) fn cmd_run_plate(
     release: bool,
 ) -> Result<()> {
     let (plate_name, plates_root) =
-        resolve_plate_target(target, &default_root).map_err(anyhow::Error::msg)?;
-    let search_roots = plate_search_roots(&plates_root);
-    let built = build_executable_plate(&plate_name, &plates_root, &search_roots, fn_override)
-        .map_err(anyhow::Error::msg)?;
-
+        resolve_plate_target(target, &default_plates_root()).map_err(anyhow::Error::msg)?;
+    let built = build_executable_plate(
+        &plate_name,
+        &plates_root,
+        &plate_search_roots(&plates_root),
+        fn_override,
+    )
+    .map_err(anyhow::Error::msg)?;
     let raw_args: Vec<String> = if !trailing_args.is_empty() {
         trailing_args.to_vec()
     } else if !comma_args.trim().is_empty() {
@@ -258,8 +273,9 @@ pub(crate) fn cmd_serve(
     let server = HttpPlateServer::bind(target, &cfg)?;
     let addr = server.local_addr()?;
     println!(
-        "terrane serve: '{}' (mode={mode}, merkle=#{}) listening on http://{addr}",
+        "terrane serve: '{}' (mode={}, merkle=#{}) listening on http://{addr}",
         server.plate_name(),
+        if release { "release" } else { "debug" },
         &server.merkle_hash()[..16.min(server.merkle_hash().len())]
     );
     for r in server.routes() {
@@ -275,9 +291,13 @@ pub(crate) fn cmd_pull_plate(
     json: bool,
 ) -> Result<()> {
     let oci_ref = OciRef::parse(oci_ref_raw).map_err(anyhow::Error::msg)?;
-    let token = resolve_oci_token(None);
-    let res = pull_plate_oci(&oci_ref, expected_hash, out_dir, token.as_deref())
-        .map_err(anyhow::Error::msg)?;
+    let res = pull_plate_oci(
+        &oci_ref,
+        expected_hash,
+        out_dir,
+        resolve_oci_token(None).as_deref(),
+    )
+    .map_err(anyhow::Error::msg)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&res)?);
     } else {
@@ -311,10 +331,10 @@ pub(crate) fn cmd_push_plate(
     let res = push_plate_oci(
         &plate_name,
         &plates_root,
-        &search_roots,
+        &plate_search_roots(&plates_root),
         &oci_ref,
         include_component,
-        token.as_deref(),
+        resolve_oci_token(None).as_deref(),
     )
     .map_err(anyhow::Error::msg)?;
     if json {

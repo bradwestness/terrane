@@ -157,42 +157,30 @@ fn mount_compile_verify_seeds(
 ) -> (BTreeMap<String, Vec<u8>>, usize) {
     let checker = active_seed(PASS_CHECKER).into_owned();
     let checker_len = checker.len();
-    let mut fs_files = BTreeMap::new();
-    fs_files.insert(
-        "seed/sexpr_lexer.wasm".to_owned(),
-        active_seed(PASS_LEXER).into_owned(),
-    );
-    fs_files.insert(
-        "seed/sexpr_parser.wasm".to_owned(),
-        active_seed(PASS_PARSER).into_owned(),
-    );
-    fs_files.insert("seed/ir_checker.wasm".to_owned(), checker);
-    if req.do_overlay {
-        fs_files.insert(
-            "seed/spec_verify.wasm".to_owned(),
-            active_seed(PASS_SPEC_VERIFY).into_owned(),
-        );
-    }
-    if req.do_prove {
-        fs_files.insert(
-            "seed/smt_vcgen.wasm".to_owned(),
-            active_seed(PASS_VCGEN).into_owned(),
-        );
-    }
-    if req.do_emit {
-        fs_files.insert(
-            "seed/ir_opt.wasm".to_owned(),
-            active_seed(PASS_IR_OPT).into_owned(),
-        );
-        fs_files.insert(
-            "seed/wasm_emit.wasm".to_owned(),
-            active_seed(PASS_EMITTER).into_owned(),
-        );
-        if req.filter_exports.is_some() {
-            fs_files.insert(
-                "seed/plate_linker.wasm".to_owned(),
-                active_seed(PASS_PLATE_LINKER).into_owned(),
-            );
+    let mut fs_files = BTreeMap::from([
+        (
+            "seed/sexpr_lexer.wasm".to_owned(),
+            active_seed(PASS_LEXER).into_owned(),
+        ),
+        (
+            "seed/sexpr_parser.wasm".to_owned(),
+            active_seed(PASS_PARSER).into_owned(),
+        ),
+        ("seed/ir_checker.wasm".to_owned(), checker),
+    ]);
+    for (enabled, key, pass) in [
+        (req.do_overlay, "seed/spec_verify.wasm", PASS_SPEC_VERIFY),
+        (req.do_prove, "seed/smt_vcgen.wasm", PASS_VCGEN),
+        (req.do_emit, "seed/ir_opt.wasm", PASS_IR_OPT),
+        (req.do_emit, "seed/wasm_emit.wasm", PASS_EMITTER),
+        (
+            req.do_emit && req.filter_exports.is_some(),
+            "seed/plate_linker.wasm",
+            PASS_PLATE_LINKER,
+        ),
+    ] {
+        if enabled {
+            fs_files.insert(key.to_owned(), active_seed(pass).into_owned());
         }
     }
     (fs_files, checker_len)
@@ -205,6 +193,9 @@ fn decode_compile_verify_output(
     last_smt: Option<Result<ProofReport, String>>,
 ) -> Result<CompileVerifyOutput, RuntimeError> {
     let mut r = TlvReader::new(payload, "run_compile_verify");
+    let read_u64 = |r: &mut TlvReader<'_>| {
+        Ok::<_, RuntimeError>(u64::from_ne_bytes(r.read_i64()?.to_ne_bytes()))
+    };
     let outcome_tag = r.read_u8()?;
     let (total_fuel, lex_fuel, parse_fuel, check_fuel, vcgen_fuel, emit_fuel) = (
         read_u64(&mut r)?,
@@ -342,4 +333,3 @@ fn decode_overlay_errors(rest: &[u8]) -> Vec<String> {
     }
     vec![String::from_utf8_lossy(rest).into_owned()]
 }
-
