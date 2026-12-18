@@ -6,12 +6,12 @@ use crate::smt::{
     FnProofTelemetry, ObligationResult, ObligationStatus, ProofReport, ProofTelemetry, Z3Config,
 };
 use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
-use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes};
-use crate::wasm::runtime::{RunConfig, RuntimeError};
-use crate::wasm::seed_override::{
+use crate::wasm::bootstrap::{
     PASS_CHECKER, PASS_EMITTER, PASS_IR_OPT, PASS_LEXER, PASS_PARSER, PASS_PLATE_LINKER,
     PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
 };
+use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes};
+use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::self_host_check::{SelfHostCheckOutput, decode_check_words};
 use crate::wasm::self_host_orch::CLI_VERIFY_CAP_MASK;
 use crate::wasm::self_host_smt::SmtMode;

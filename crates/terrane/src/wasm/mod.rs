@@ -19,8 +19,6 @@ pub mod http_rt;
 pub mod net_rt;
 mod runtime;
 mod sandbox;
-pub mod seed_override;
-mod seeds;
 pub mod self_host;
 pub mod self_host_check;
 pub mod self_host_driver;
@@ -36,6 +34,7 @@ mod typed_val;
 mod wasm_exec_rt;
 mod wasm_exec_typed;
 
+pub use bootstrap::with_bootstrap_override;
 pub use bootstrap::{
     BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_CLI_WASM, BOOTSTRAP_DOC_EMIT_WASM, BOOTSTRAP_EMITTER_WASM,
     BOOTSTRAP_IR_OPT_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_ORCHESTRATOR_WASM,
@@ -60,7 +59,6 @@ pub use host_config::{
 pub use http_rt::sanitize_http_url;
 pub use net_rt::sanitize_net_addr;
 pub use runtime::{precompile_aot, precompile_aot_release, run_wasm};
-pub use seed_override::with_bootstrap_override;
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};
 pub use self_host_check::{
     SelfHostCheckOutput, SelfHostDiagCode, SelfHostDiagnostic, check_complexity_with_wasm,

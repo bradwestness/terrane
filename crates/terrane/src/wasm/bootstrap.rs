@@ -8,10 +8,6 @@ use crate::ir::{
 };
 use crate::wasm::bridge::{WasmArg, call_cli_bytes};
 use crate::wasm::runtime::RuntimeError;
-use crate::wasm::seed_override::{
-    PASS_CHECKER, PASS_EMITTER, PASS_LEXER, PASS_ORCHESTRATOR, PASS_PARSER, PASS_PLATE_LINKER,
-    PASS_SPEC_PARSER, PASS_VCGEN, active_seed,
-};
 use crate::wasm::self_host_check::{
     SelfHostCheckOutput, check_complexity_with_wasm, check_module_with_wasm,
 };
@@ -23,16 +19,113 @@ use crate::wasm::self_host_parse::{ParseSummary, parse_sexpr_summary_with_wasm};
 use crate::wasm::self_host_smt::{
     SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
 };
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use thiserror::Error;
 
-pub use crate::wasm::seeds::{
-    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_CLI_WASM, BOOTSTRAP_DOC_EMIT_WASM, BOOTSTRAP_EMITTER_WASM,
-    BOOTSTRAP_IR_OPT_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_ORCHESTRATOR_WASM,
-    BOOTSTRAP_PARSER_WASM, BOOTSTRAP_PASSES, BOOTSTRAP_PLATE_LINKER_WASM,
-    BOOTSTRAP_SPEC_PARSER_WASM, BOOTSTRAP_SPEC_VALUES_WASM, BOOTSTRAP_SPEC_VERIFY_WASM,
-    BOOTSTRAP_VCGEN_WASM,
-};
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/sexpr_lexer.trn`.
+pub const BOOTSTRAP_LEXER_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/sexpr_lexer.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/sexpr_parser.trn`.
+pub const BOOTSTRAP_PARSER_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/sexpr_parser.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/ir_checker.trn`.
+pub const BOOTSTRAP_CHECKER_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/ir_checker.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/smt_vcgen.trn`.
+pub const BOOTSTRAP_VCGEN_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/smt_vcgen.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/wasm_emit.trn`.
+pub const BOOTSTRAP_EMITTER_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/wasm_emit.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/spec_parser.trn`.
+pub const BOOTSTRAP_SPEC_PARSER_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/spec_parser.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/plate_linker.trn`.
+pub const BOOTSTRAP_PLATE_LINKER_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/plate_linker.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/orchestrator.trn`.
+pub const BOOTSTRAP_ORCHESTRATOR_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/orchestrator.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/doc_emit.trn`.
+pub const BOOTSTRAP_DOC_EMIT_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/doc_emit.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/spec_values.trn`.
+pub const BOOTSTRAP_SPEC_VALUES_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/spec_values.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/spec_verify.trn`.
+pub const BOOTSTRAP_SPEC_VERIFY_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/spec_verify.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/ir_opt.trn`.
+pub const BOOTSTRAP_IR_OPT_WASM: &[u8] =
+    include_bytes!("../../../../plates/compiler/.trn/bootstrap/ir_opt.wasm");
+/// Fixed-point bootstrap `.wasm` for `plates/cli/`.
+pub const BOOTSTRAP_CLI_WASM: &[u8] =
+    include_bytes!("../../../../plates/cli/.trn/bootstrap/cli.wasm");
+
+/// All 12 embedded fixed-point bootstrap passes in canonical pipeline order.
+pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 12] = [
+    ("sexpr_lexer", BOOTSTRAP_LEXER_WASM),
+    ("sexpr_parser", BOOTSTRAP_PARSER_WASM),
+    ("ir_checker", BOOTSTRAP_CHECKER_WASM),
+    ("smt_vcgen", BOOTSTRAP_VCGEN_WASM),
+    ("wasm_emit", BOOTSTRAP_EMITTER_WASM),
+    ("spec_parser", BOOTSTRAP_SPEC_PARSER_WASM),
+    ("plate_linker", BOOTSTRAP_PLATE_LINKER_WASM),
+    ("orchestrator", BOOTSTRAP_ORCHESTRATOR_WASM),
+    ("doc_emit", BOOTSTRAP_DOC_EMIT_WASM),
+    ("spec_values", BOOTSTRAP_SPEC_VALUES_WASM),
+    ("spec_verify", BOOTSTRAP_SPEC_VERIFY_WASM),
+    ("ir_opt", BOOTSTRAP_IR_OPT_WASM),
+];
+
+pub(crate) const PASS_LEXER: usize = 0;
+pub(crate) const PASS_PARSER: usize = 1;
+pub(crate) const PASS_CHECKER: usize = 2;
+pub(crate) const PASS_VCGEN: usize = 3;
+pub(crate) const PASS_EMITTER: usize = 4;
+pub(crate) const PASS_SPEC_PARSER: usize = 5;
+pub(crate) const PASS_PLATE_LINKER: usize = 6;
+pub(crate) const PASS_ORCHESTRATOR: usize = 7;
+pub(crate) const PASS_SPEC_VERIFY: usize = 10;
+pub(crate) const PASS_IR_OPT: usize = 11;
+
+thread_local! {
+    static ACTIVE_OVERRIDE: RefCell<Option<Vec<Vec<u8>>>> = const { RefCell::new(None) };
+}
+
+#[must_use]
+pub(crate) fn active_seed(pass_idx: usize) -> Cow<'static, [u8]> {
+    ACTIVE_OVERRIDE.with(|cell| {
+        if let Some(ref seeds) = *cell.borrow()
+            && let Some(bytes) = seeds.get(pass_idx)
+        {
+            return Cow::Owned(bytes.clone());
+        }
+        Cow::Borrowed(BOOTSTRAP_PASSES[pass_idx].1)
+    })
+}
+
+struct OverrideGuard {
+    prev: Option<Vec<Vec<u8>>>,
+}
+
+impl Drop for OverrideGuard {
+    fn drop(&mut self) {
+        ACTIVE_OVERRIDE.with(|cell| {
+            *cell.borrow_mut() = self.prev.take();
+        });
+    }
+}
+
+/// Executes `f` with all `*_self_hosted` compiler calls on the current thread routed to `seeds`
+/// (in [`BOOTSTRAP_PASSES`] order) instead of the compiled-in embedded `.wasm` bytes.
+pub fn with_bootstrap_override<T>(seeds: &[Vec<u8>], f: impl FnOnce() -> T) -> T {
+    let prev = ACTIVE_OVERRIDE.with(|cell| cell.borrow_mut().replace(seeds.to_vec()));
+    let _guard = OverrideGuard { prev };
+    f()
+}
 
 /// Errors encountered during self-hosted WebAssembly emission or export filtering.
 #[derive(Debug, Error)]

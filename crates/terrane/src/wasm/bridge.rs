@@ -1,11 +1,11 @@
 //! Host ↔ WebAssembly linear-memory byte and `i64` buffer bridge for self-hosting components.
 
+use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
 pub(crate) use crate::wasm::bridge_mem::{
     read_packed_bytes, read_packed_i64s, unpack_handle, write_input_buf,
 };
 use crate::wasm::engine::{instantiate_cached, read_fuel_consumed};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
-use crate::wasm::seeds::BOOTSTRAP_CLI_WASM;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use wasmtime::Val;

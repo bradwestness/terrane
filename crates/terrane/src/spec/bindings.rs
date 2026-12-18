@@ -5,7 +5,7 @@
 use crate::smt::Z3Config;
 use crate::spec::ast::Spec;
 use crate::spec::verify::VerifyFailure;
-use crate::wasm::seed_override::{
+use crate::wasm::bootstrap::{
     PASS_CHECKER, PASS_LEXER, PASS_PARSER, PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
 };
 use crate::wasm::self_host_orch::CLI_VERIFY_CAP_MASK;

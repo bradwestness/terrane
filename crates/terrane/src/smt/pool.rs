@@ -5,7 +5,7 @@
 //! BLAKE3 `Proved` caching and deterministic result ordering.
 
 use crate::smt::cache;
-use crate::smt::solver::{SmtQuery, SolverOutcome, Z3Config};
+use crate::smt::cache::{SmtQuery, SolverOutcome, Z3Config};
 use crate::smt::worker::{WorkerErr, Z3Worker};
 use crate::smt::{ObligationStatus, SmtError};
 use std::collections::HashMap;

@@ -5,7 +5,7 @@
 //! v0.2 (`core_only = true`) or WebAssembly Profile (`verifiedmark-wasm/0.2`, `core_only = false`)
 //! Markdown specification without running Stage-0 Markdown parsing or Z3.
 
-use crate::wasm::seed_override::{PASS_SPEC_PARSER, active_seed};
+use crate::wasm::bootstrap::{PASS_SPEC_PARSER, active_seed};
 use crate::wasm::{OutputKind, RunConfig, RuntimeError, run_wasm_with_bytes};
 use serde::{Deserialize, Serialize};
 

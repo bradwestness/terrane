@@ -1096,11 +1096,7 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
             "--native",
         ]);
         assert_eq!(emn.status.code(), Some(0));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&hi_bin, fs::Permissions::from_mode(0o755)).expect("chmod hi_bin");
-        }
+        // Directly executable without external chmod (terrane-native calls direct-kernel fs.chmod_exec)!
         let hi_run = std::process::Command::new(&hi_bin)
             .output()
             .expect("exec hi_bin");

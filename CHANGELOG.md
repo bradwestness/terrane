@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Direct-Kernel `fs.chmod_exec` & Stage-0 Rust Burn-Down (`17,871` LOC, `71` files):**
+  - Added direct-kernel `(host fs.chmod_exec <path>)` (`0755` via macOS ARM64 `SYS_chmod = 15` and Linux x86-64 `SYS_chmod = 90`) to `plates/native/.trn/emit/{19b_arm64_cli,29b_x86_64_cli}.trn` (`3,351/3,351` Z3 proofs, `59,775 B` Wasm) and `plates/compiler/.trn/ir_checker.trn` (`1,265/1,265` proofs), and wired it into `plates/terrane_native/.trn/main.trn` so `terrane-native emit --native` produces directly executable binaries without external `chmod +x`.
+  - Consolidated `crates/terrane/src/wasm/{seeds,seed_override}.rs` into `bootstrap.rs`, `smt/solver.rs` into `cache.rs`, and `cli/component_cmd.rs` into `init_cmd.rs` (`75 -> 71` Rust files), ratcheting `scripts/rust-loc-budget.txt` from `17,929` to `17,871` (`-5,938` Rust LOC cumulative).
 - **Standalone Zero-Rust Native `terrane` CLI Plate (`plates/terrane_native/`):**
   - Scaled `plates/native/{macho,elf64,emit}` (`960 KB` code / `64 KB` rodata = `1 MiB`, `640` fns, `512` consts, `12,288` relocs, `65,536`-word `EmitState.tables`, `1.5 MiB` source cap; `macho`: `190/190` proofs, `elf64`: `55/55` proofs, `emit`: `3,331/3,331` proofs).
   - Added executable Plate `plates/terrane_native/` (`terrane build plates/terrane_native --native -o terrane-native`), compiling `cli/argv/router` + `compiler/{sexpr_lexer,sexpr_parser,ir_checker,smt_vcgen,wasm_emit,spec_parser}` + `native/emit` into a single standalone ~900 KB native ARM64 Mach-O or Linux x86-64 ELF64 binary with **zero Rust, zero libc, and zero Wasmtime**.
