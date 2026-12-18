@@ -718,3 +718,169 @@ fn cli_emit_and_build_native_produce_runnable_executables() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn native_cli_syscalls_and_argv_router_execute_bare_metal() {
+    let bin = env!("CARGO_BIN_EXE_terrane");
+    let dir = std::env::temp_dir().join(format!("terrane_native_cli_sys_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+
+    // 1. Direct-kernel io.args, io.read_stdin, io.write_err, and fs.mkdir via `terrane emit --native`
+    let sub_dir = dir.join("nested_mk");
+    let sub_file = sub_dir.join("ok.txt");
+    let sub_dir_s = sub_dir.to_string_lossy().replace('\\', "/");
+    let sub_file_s = sub_file.to_string_lossy().replace('\\', "/");
+    let sys_src = format!(
+        r#"(module cli_sys
+  (fn main (params) (eff alloc io fs) (ret i64)
+    (body
+      (let a (host io.args))
+      (let sin (host io.read_stdin))
+      (let mk1 (host fs.mkdir "{sub_dir_s}"))
+      (let mk2 (host fs.mkdir "{sub_dir_s}"))
+      (let wr (host fs.write_bytes "{sub_file_s}" sin))
+      (let ex (host fs.exists "{sub_file_s}"))
+      (do (host io.write_i64 (len a)) (host io.write_bytes ":") (host io.write_bytes a) (host io.write_bytes "|") (host io.write_bytes sin) (host io.write_err "err-ok\n"))
+      (if (and mk1 mk2 wr ex) (then (ret 0)) (else (ret 9))))))"#
+    );
+    let sys_trn = dir.join("cli_sys.trn");
+    let sys_bin = dir.join("cli_sys_bin");
+    fs::write(&sys_trn, &sys_src).expect("write cli_sys.trn");
+    let emit_sys = std::process::Command::new(bin)
+        .args(["emit"])
+        .arg(&sys_trn)
+        .args(["-o"])
+        .arg(&sys_bin)
+        .arg("--native")
+        .output()
+        .expect("terrane emit --native cli_sys");
+    assert!(
+        emit_sys.status.success(),
+        "terrane emit --native cli_sys failed: {}",
+        String::from_utf8_lossy(&emit_sys.stderr)
+    );
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    {
+        use std::io::Write;
+        let mut child = std::process::Command::new(&sys_bin)
+            .args(["alpha", "beta", "gamma"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn cli_sys_bin");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(b"piped-hello")
+            .expect("write stdin");
+        let out = child.wait_with_output().expect("wait cli_sys_bin");
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(out.stdout, b"16:alpha\0beta\0gamma|piped-hello");
+        assert_eq!(out.stderr, b"err-ok\n");
+        assert_eq!(fs::read(&sub_file).expect("read ok.txt"), b"piped-hello");
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn native_cli_argv_router_executes_bare_metal() {
+    let bin = env!("CARGO_BIN_EXE_terrane");
+    let dir = std::env::temp_dir().join(format!("terrane_native_router_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+
+    let router_spec = terrane::spec::parse_spec(
+        "# native_router\n\n## Permissions\n- Only: `alloc, io`\n\n## Dependencies\n- `cli/argv` (allow: `alloc`)\n\n## Behavior\n\n### `main() -> int`\n\n- Returns `result >= 0`\n",
+    )
+    .expect("parse router spec");
+    let router_src = r#"(module native_router
+  (fn main (params) (eff alloc io) (ret i64)
+    (body
+      (let argv (host io.args))
+      (let res (call cli/argv/router::parse_argv argv "0.2.0"))
+      (if (eq (len res) 0) (then (ret 99)))
+      (let st (load_u8 res 0))
+      (if (eq st 1)
+        (then
+          (let msg (subslice_bytes res 1 (sub (len res) 1)))
+          (do (host io.write_bytes msg))
+          (ret 0)))
+      (if (eq st 2)
+        (then
+          (let msg (subslice_bytes res 1 (sub (len res) 1)))
+          (do (host io.write_err msg))
+          (ret 2)))
+      (let cmd (load_u8 res 1))
+      (do (host io.write_bytes "cmd=") (host io.write_i64 cmd) (host io.write_bytes "\n"))
+      (ret 0))))"#;
+    let router_mod = terrane::wasm::parse_module(router_src).expect("parse native_router");
+    let linked_router =
+        terrane::spec::resolve_and_link(&router_spec, &router_mod, &[repo_root().join("plates")])
+            .expect("link cli/argv/router");
+    let router_trn = dir.join("native_router.trn");
+    let router_bin = dir.join("native_router_bin");
+    fs::write(
+        &router_trn,
+        terrane::ir::format_module(&linked_router.module),
+    )
+    .expect("write native_router.trn");
+    let emit_router = std::process::Command::new(bin)
+        .args(["emit"])
+        .arg(&router_trn)
+        .args(["-o"])
+        .arg(&router_bin)
+        .arg("--native")
+        .output()
+        .expect("terrane emit --native native_router");
+    assert!(
+        emit_router.status.success(),
+        "terrane emit --native native_router failed: {}",
+        String::from_utf8_lossy(&emit_router.stderr)
+    );
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    {
+        let r_ver = std::process::Command::new(&router_bin)
+            .arg("--version")
+            .output()
+            .expect("exec native_router --version");
+        assert_eq!(r_ver.status.code(), Some(0));
+        assert_eq!(String::from_utf8_lossy(&r_ver.stdout), "terrane 0.2.0\n");
+
+        let r_cmd = std::process::Command::new(&router_bin)
+            .args(["build", "greeter", "--native"])
+            .output()
+            .expect("exec native_router build");
+        assert_eq!(
+            r_cmd.status.code(),
+            Some(0),
+            "native_router build stderr={}",
+            String::from_utf8_lossy(&r_cmd.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&r_cmd.stdout), "cmd=5\n");
+
+        let r_err = std::process::Command::new(&router_bin)
+            .args(["check", "a.trn", "--native"])
+            .output()
+            .expect("exec native_router bad flag");
+        assert_eq!(r_err.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&r_err.stderr).contains("--native"),
+            "expected --native error on stderr, got: {}",
+            String::from_utf8_lossy(&r_err.stderr)
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

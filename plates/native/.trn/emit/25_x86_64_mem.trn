@@ -1,16 +1,17 @@
 ; Linux x86-64 kernel SYS_mmap bump-arena runtime & bytes/buf/subslice/copy/arena_scope codegen.
 (module native/emit
 
-  ; Emit Linux x86-64 SYS_mmap(0, 16 MiB, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) -> r14.
+  ; Emit Linux x86-64 SYS_mmap(0, 64 MiB) saving kernel stack (argc, argv) at [r15+0..16], r14=base+16.
   (fn x64_emit_mmap_init
     (params (mut ctx EmitState))
     (eff)
     (ret unit)
     (body
-      (do (call emit_u8 ctx 184))
+      (do (call x64_emit4 ctx 76 139 36 36))
+      (do (call x64_emit4 ctx 76 141 108 36))
+      (do (call x64_emit2 ctx 8 184))
       (do (call emit_u32_le ctx 9))
-      (do (call x64_emit2 ctx 49 255))
-      (do (call emit_u8 ctx 190))
+      (do (call x64_emit3 ctx 49 255 190))
       (do (call emit_u32_le ctx 67108864))
       (do (call emit_u8 ctx 186))
       (do (call emit_u32_le ctx 3))
@@ -18,9 +19,11 @@
       (do (call emit_u32_le ctx 34))
       (do (call x64_emit3 ctx 73 199 192))
       (do (call emit_u32_le ctx -1))
-      (do (call x64_emit3 ctx 69 49 201))
-      (do (call x64_emit2 ctx 15 5))
-      (do (call x64_emit3 ctx 73 137 198))))
+      (do (call x64_emit4 ctx 69 49 201 15))
+      (do (call x64_emit4 ctx 5 76 137 32))
+      (do (call x64_emit4 ctx 76 137 104 8))
+      (do (call x64_emit4 ctx 73 137 199 76))
+      (do (call x64_emit3 ctx 141 112 16))))
 
   ; Emit __rt_alloc_zero(rax = nbytes) -> rax = zeroed 16B-aligned ptr (advances r14).
   (fn x64_emit_rt_alloc_zero

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Bare-Metal Native CLI Syscalls & 16-Param Call ABI (`plates/native/emit`, `plates/compiler/ir_checker`):**
+  - Added direct-kernel `(host io.args)` (capturing macOS `LC_MAIN` `x0/x1` and Linux ELF64 `[rsp]`/`[rsp+8]` `(argc, argv)` into a 16-byte arena runtime header at `x26`/`r15`), `(host io.write_err <bytes>)` (stderr fd `2`), `(host io.read_stdin)` (up to 1 MiB from stdin fd `0`), and `(host fs.mkdir <path>)` (`0755`, idempotent on `EEXIST`) to `plates/native/.trn/emit/{19b_arm64_cli,29b_x86_64_cli}.trn` and `plates/compiler/.trn/ir_checker.trn` (`1,263/1,263` proofs).
+  - Upgraded both ARM64 & x86-64 native backends to a full **16-parameter stack-overflow call ABI**, `4,096` relocations (`24,576`-word `EmitState.tables`), and `512 KB` source cap (`native/emit`: `3,297/3,297` Z3 proofs, `57,711 B` Wasm; `cli.wasm = 880,269 B`; `12/12` bit-exact bootstrap passes `458,711 B`).
+  - Verified live bare-metal execution of Terrane's real `plates/cli/argv/router` (linked with `std/alloc/str_map` 10-param rehash + `std/core/hash::fnv1a64`) on both Apple Silicon macOS ARM64 and Linux x86-64 CI (`native_cli_syscalls_and_argv_router_execute_bare_metal`).
 - **`terrane emit --native` & `terrane build --native` CLI Integration (`plates/cli/`):**
   - Added `--native` (`TAG_NATIVE = 34`) to `plates/cli/argv/router` (`296/296` proofs, `58` scenarios) and exported `emit_native_macho_arm64` / `emit_native_elf64_x86_64` through `plates/cli/main` (`cli.wasm = 874,866 B`, 173 KB under its 1 MB cap), and fixed multi-expression `(do e1 e2 ...)` lowering in both ARM64 & x86-64 native backends (`2,981/2,981` proofs, `53,932 B` Wasm).
   - Wired `terrane emit <file> -o <out> --native` and `terrane build [plate] --native [-o <out>]` to emit directly executable (`chmod +x`) standalone Apple Silicon ARM64 Mach-O or Linux x86-64 ELF64 binaries via `cli.wasm` — verified end-to-end on both macOS ARM64 and Linux x86-64 CI (including cross-plate linked `std/alloc/sha256`).
