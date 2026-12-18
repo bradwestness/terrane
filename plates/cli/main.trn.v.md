@@ -13,7 +13,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `cli/bootstrap` (allow: `alloc, fs, wasm`)
 - `cli/verify` (allow: `alloc, fs, smt, wasm`)
 - `cli/init` (allow: `alloc, fs`)
-- `cli/oci` (allow: `alloc, fs`)
+- `cli/oci` (allow: `alloc, fs, http`)
 - `cli/component` (allow: `alloc`)
 - `cli/spec` (allow: `alloc`)
 - `cli/http` (allow: `alloc`)
@@ -259,6 +259,20 @@ Validates and parses an OCI Distribution Spec v1.1 manifest JSON document, check
 Extracts `"token"` or `"access_token"` from an OCI Bearer token endpoint JSON response via `cli/oci/manifest`.
 
 - Given `len(raw_json) <= 1048576`
+- Returns `len(result) >= 1`
+
+### `oci_push_remote(req_tlv: bytes) -> bytes`
+
+Executes the OCI Distribution Spec v1.1 push protocol (config/tar/component blob upload + manifest PUT + Bearer token exchange) over capability-confined `http.request` via `cli/oci/registry`.
+
+- Given `len(req_tlv) <= 67108864`
+- Returns `len(result) >= 1`
+
+### `oci_pull_remote(req_tlv: bytes) -> bytes`
+
+Executes the OCI Distribution Spec v1.1 pull protocol (manifest GET + Bearer token exchange + SHA-256 verified blob downloads) over capability-confined `http.request` via `cli/oci/registry`.
+
+- Given `len(req_tlv) <= 65536`
 - Returns `len(result) >= 1`
 
 ### `oci_build_token_url(realm: bytes, service: bytes, scope: bytes) -> bytes`

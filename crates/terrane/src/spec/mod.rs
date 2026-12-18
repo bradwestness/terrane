@@ -12,7 +12,6 @@ pub mod http_wire;
 pub mod linker;
 pub mod markdown;
 pub mod oci;
-pub mod oci_http;
 pub mod oci_ref;
 pub mod oci_sha256;
 pub mod oci_tar;

@@ -16,8 +16,8 @@ use std::collections::BTreeMap;
 
 const VERIFY_PROTO_V1: u8 = 1;
 
-/// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` (`alloc | io | fs | smt | wasm`).
-pub(crate) const CLI_VERIFY_CAP_MASK: u16 = 1 | 2 | 32 | 512 | 1024;
+/// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` (`alloc | io | fs | http | smt | wasm`).
+pub(crate) const CLI_VERIFY_CAP_MASK: u16 = 1 | 2 | 32 | 64 | 512 | 1024;
 
 /// Bundle of all 8 self-hosted WebAssembly compiler passes for zero-Rust end-to-end verification.
 #[derive(Debug, Clone)]

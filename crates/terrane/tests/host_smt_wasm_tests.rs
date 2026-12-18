@@ -432,7 +432,7 @@ fn self_hosted_cli_wasm_run_bootstrap_check_passes_bit_exact() {
         fs_host_mounts,
         fs_read_only: true,
         fs_max_file_bytes: 16 * 1024 * 1024,
-        allowed_effects_mask: Some(1 | 2 | 32 | 512 | 1024),
+        allowed_effects_mask: Some(1 | 2 | 32 | 64 | 512 | 1024),
         smt_offline: true,
         ..RunConfig::default()
     };

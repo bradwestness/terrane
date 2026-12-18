@@ -13,7 +13,7 @@ use terrane::wasm::{
 
 /// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` with `smt`/`wasm` disabled
 /// dynamically via `smt_offline`/`wasm_exec_offline`.
-const CLI_FS_CAP_MASK: u16 = 1 | 2 | 32 | 512 | 1024;
+const CLI_FS_CAP_MASK: u16 = 1 | 2 | 32 | 64 | 512 | 1024;
 
 fn derive_project_slug(name_opt: Option<&str>) -> Result<(PathBuf, String)> {
     if let Some(raw) = name_opt {
