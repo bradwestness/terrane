@@ -158,10 +158,10 @@ fn check_program(compiler_wasm: &[u8], tag: &str, src: &str, want_exit: i32, wan
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         let (code, stdout) = run_native_binary(&macho, tag);
-        assert_eq!(code, want_exit, "ARM64 Mach-O exit code mismatch for {tag}");
         assert_eq!(
-            stdout, want_stdout,
-            "ARM64 Mach-O stdout mismatch for {tag}"
+            (code, stdout.as_str()),
+            (want_exit, want_stdout),
+            "ARM64 Mach-O mismatch for {tag}"
         );
     }
 
@@ -262,7 +262,9 @@ fn native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64() {
         "terrane native: 0,123456,-42,-9223372036854775808\n",
     );
 
-    // 5. Error handling: missing main & invalid source.
+    check_arena_and_mem_programs(&compiler_wasm);
+
+    // Error handling: missing main & invalid source.
     let no_main = compile_native(
         &compiler_wasm,
         "emit_native_macho_arm64",
@@ -272,4 +274,63 @@ fn native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64() {
         no_main.is_err() && no_main.unwrap_err().contains("missing (fn main"),
         "expected missing main diagnostic"
     );
+}
+
+fn check_arena_and_mem_programs(compiler_wasm: &[u8]) {
+    // 5. Kernel SYS_mmap bump-arena, bytes/buf, overlapping copy_bytes, zero-copy subslice,
+    //    first-class string literal expressions, and dynamic io.write_bytes.
+    let prog_mem = r#"
+(module prog/mem
+  (fn echo_len (params (ref s bytes)) (eff io) (ret i64)
+    (body
+      (do (host io.write_bytes s))
+      (ret (len s))))
+  (fn main (params) (eff alloc io) (ret i64)
+    (body
+      (let b (alloc 6))
+      (let_mut i 0)
+      (while (lt i 6)
+        (store b i (mul (add i 1) 10))
+        (set i (add i 1)))
+      (let sb (subslice_buf b 2 3))
+      (store sb 1 99)
+      (let sum (add (load b 3) (len sb)))
+      (let dst (alloc_bytes 8))
+      (store_u8 dst 0 65)
+      (store_u8 dst 1 66)
+      (store_u8 dst 2 67)
+      (store_u8 dst 3 68)
+      (store_u8 dst 4 69)
+      (store_u8 dst 5 70)
+      (copy_bytes dst 2 dst 0 6)
+      (do (host io.write_bytes dst))
+      (do (host io.write_bytes "|"))
+      (let mid (subslice_bytes dst 2 4))
+      (do (host io.write_bytes mid))
+      (do (host io.write_bytes "|"))
+      (let n (call echo_len "hi!"))
+      (do (host io.write_bytes "\n"))
+      (ret (add sum n)))))
+"#;
+    // b[3] mutated via subslice_buf -> 99; len(sb)=3 -> sum=102; n=len("hi!")=3 -> 105
+    check_program(compiler_wasm, "mem", prog_mem, 105, "ABABCDEF|ABCD|hi!\n");
+
+    // 6. arena_scope bump-pointer reclamation: 50,000 x 1 KiB (> 50 MiB total inside 16 MiB mmap)
+    //    and fresh zero-initialization across reused arena memory.
+    let prog_scope = r"
+(module prog/scope
+  (fn main (params) (eff alloc) (ret i64)
+    (body
+      (let_mut iter 0)
+      (let_mut ok 1)
+      (while (lt iter 50000)
+        (arena_scope
+          (let scratch (alloc_bytes 1024))
+          (if (ne (load_u8 scratch 0) 0) (then (set ok 0)))
+          (store_u8 scratch 0 77)
+          (store_u8 scratch 1023 88))
+        (set iter (add iter 1)))
+      (ret (select (eq ok 1) 50 1)))))
+";
+    check_program(compiler_wasm, "scope", prog_scope, 50, "");
 }

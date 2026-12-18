@@ -1,0 +1,257 @@
+; Linux x86-64 kernel SYS_mmap bump-arena runtime & bytes/buf/subslice/copy/arena_scope codegen.
+(module native/emit
+
+  ; Emit Linux x86-64 SYS_mmap(0, 16 MiB, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) -> r14.
+  (fn x64_emit_mmap_init
+    (params (mut ctx EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (do (call emit_u8 ctx 184))
+      (do (call emit_u32_le ctx 9))
+      (do (call x64_emit2 ctx 49 255))
+      (do (call emit_u8 ctx 190))
+      (do (call emit_u32_le ctx 16777216))
+      (do (call emit_u8 ctx 186))
+      (do (call emit_u32_le ctx 3))
+      (do (call x64_emit2 ctx 65 186))
+      (do (call emit_u32_le ctx 34))
+      (do (call x64_emit3 ctx 73 199 192))
+      (do (call emit_u32_le ctx -1))
+      (do (call x64_emit3 ctx 69 49 201))
+      (do (call x64_emit2 ctx 15 5))
+      (do (call x64_emit3 ctx 73 137 198))))
+
+  ; Emit __rt_alloc_zero(rax = nbytes) -> rax = zeroed 16B-aligned ptr (advances r14).
+  (fn x64_emit_rt_alloc_zero
+    (params (mut ctx EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (store st 15 (load st 0))
+      (do (call x64_emit3 ctx 72 133 192))
+      (do (call x64_emit4 ctx 121 2 49 192))
+      (do (call x64_emit4 ctx 72 131 192 15))
+      (do (call x64_emit4 ctx 72 131 224 240))
+      (do (call x64_emit3 ctx 73 137 195))
+      (do (call x64_emit3 ctx 76 137 240))
+      (do (call x64_emit3 ctx 77 1 222))
+      (do (call x64_emit3 ctx 73 137 194))
+      (do (call x64_emit3 ctx 77 133 219))
+      (do (call x64_emit2 ctx 116 17))
+      (do (call x64_emit3 ctx 73 199 2))
+      (do (call emit_u32_le ctx 0))
+      (do (call x64_emit4 ctx 73 131 194 8))
+      (do (call x64_emit4 ctx 73 131 235 8))
+      (do (call x64_emit3 ctx 117 239 195))))
+
+  ; Emit memmove-safe __rt_copy_bytes(rdi=dst, rsi=doff, rdx=src, rcx=soff, r8=cnt) -> rax=0.
+  (fn x64_emit_rt_copy_bytes
+    (params (mut ctx EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (store st 16 (load st 0))
+      (do (call x64_emit3 ctx 77 133 192))
+      (do (call x64_emit2 ctx 126 57))
+      (do (call x64_emit4 ctx 72 139 127 8))
+      (do (call x64_emit3 ctx 72 1 247))
+      (do (call x64_emit4 ctx 72 139 114 8))
+      (do (call x64_emit3 ctx 72 1 206))
+      (do (call x64_emit3 ctx 72 57 247))
+      (do (call x64_emit2 ctx 119 17))
+      ; fwd loop
+      (do (call x64_emit4 ctx 138 6 136 7))
+      (do (call x64_emit3 ctx 72 255 198))
+      (do (call x64_emit3 ctx 72 255 199))
+      (do (call x64_emit3 ctx 73 255 200))
+      (do (call x64_emit4 ctx 117 241 235 21))
+      ; backward loop
+      (do (call x64_emit3 ctx 76 1 199))
+      (do (call x64_emit3 ctx 76 1 198))
+      (do (call x64_emit3 ctx 72 255 206))
+      (do (call x64_emit3 ctx 72 255 207))
+      (do (call x64_emit4 ctx 138 6 136 7))
+      (do (call x64_emit3 ctx 73 255 200))
+      (do (call x64_emit2 ctx 117 241))
+      ; done: xor eax, eax; ret
+      (do (call x64_emit3 ctx 49 192 195))))
+
+  (fn x64_call_rt
+    (params (mut ctx EmitState) (val slot i64))
+    (eff)
+    (req (and (ge slot 0) (lt slot 32)))
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (do (call emit_u8 ctx 232))
+      (let doff (load st 0))
+      (do (call emit_u32_le ctx 0))
+      (do (call x64_patch_rel32 ctx doff (load st slot)))))
+
+  ; String literal `"..."` expression -> 16-byte descriptor [ro_len, lea(ro_off)].
+  (fn x64_emit_str_lit
+    (params (mut ctx EmitState) (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret unit)
+    (body
+      (let packed (call intern_str_lit ctx src off ln))
+      (if (lt packed 0) (then (ret unit)))
+      (let ro_off (shr_u packed 32))
+      (let ro_len (band packed 4294967295))
+      ; mov eax, 16; call __rt_alloc_zero -> rax = hdr
+      (do (call emit_u8 ctx 184))
+      (do (call emit_u32_le ctx 16))
+      (do (call x64_call_rt ctx 15))
+      ; mov rcx, ro_len (48 b9 <i64>); mov [rax], rcx (48 89 08)
+      (do (call x64_emit2 ctx 72 185))
+      (do (call emit_i64_le ctx ro_len))
+      (do (call x64_emit3 ctx 72 137 8))
+      ; lea rsi, [rip + disp32] (48 8d 35 <i32>); mov [rax + 8], rsi (48 89 70 08)
+      (do (call x64_emit3 ctx 72 141 53))
+      (let st (get ctx st))
+      (do (call add_ro_reloc ctx (load st 0) ro_off))
+      (do (call emit_u32_le ctx 0))
+      (do (call x64_emit4 ctx 72 137 112 8))))
+
+  ; (alloc n) [is_buf=true] / (alloc_bytes n) [is_buf=false]
+  (fn x64_emit_alloc
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val a1 i64) (val is_buf bool) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth MAX_RECUR)))
+    (ret unit)
+    (body
+      (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      ; clamp rax >= 0: test rax,rax; jns +2; xor eax,eax
+      (do (call x64_emit3 ctx 72 133 192))
+      (do (call x64_emit4 ctx 121 2 49 192))
+      ; if is_buf: shl rax, 3 (48 c1 e0 03)
+      (if is_buf (then (do (call x64_emit4 ctx 72 193 224 3))))
+      ; add rax, 16 (48 83 c0 10); call __rt_alloc_zero
+      (do (call x64_emit4 ctx 72 131 192 16))
+      (do (call x64_call_rt ctx 15))
+      ; pop rcx (59); mov [rax], rcx (48 89 08); lea rdx, [rax+16] (48 8d 50 10); mov [rax+8], rdx (48 89 50 08)
+      (do (call x64_emit4 ctx 89 72 137 8))
+      (do (call x64_emit4 ctx 72 141 80 16))
+      (do (call x64_emit4 ctx 72 137 80 8))))
+
+  ; (load b idx) / (load_u8 b idx)
+  (fn x64_emit_load
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val a1 i64) (val is_u8 bool) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth MAX_RECUR)))
+    (ret unit)
+    (body
+      (let a2 (call ast_next ast a1))
+      (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
+      ; pop rcx (59 = b_hdr); mov rcx, [rcx+8] (48 8b 49 08 = data_ptr)
+      (do (call emit_u8 ctx 89))
+      (do (call x64_emit4 ctx 72 139 73 8))
+      (if is_u8
+        ; movzx rax, byte ptr [rcx + rax] (48 0f b6 04 01)
+        (then (do (call x64_emit4 ctx 72 15 182 4)) (do (call emit_u8 ctx 1)))
+        ; mov rax, qword ptr [rcx + rax*8] (48 8b 04 c1)
+        (else (do (call x64_emit4 ctx 72 139 4 193))))))
+
+  ; (store b idx val) / (store_u8 b idx val)
+  (fn x64_emit_store
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val a1 i64) (val is_u8 bool) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth MAX_RECUR)))
+    (ret unit)
+    (body
+      (let a2 (call ast_next ast a1))
+      (let a3 (call ast_next ast a2))
+      (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a3 (add depth 1)))
+      ; rax = val; pop rdx (5a = idx); pop rcx (59 = b_hdr); mov rcx, [rcx+8] (48 8b 49 08)
+      (do (call x64_emit2 ctx 90 89))
+      (do (call x64_emit4 ctx 72 139 73 8))
+      (if is_u8
+        ; mov byte ptr [rcx + rdx], al (88 04 11)
+        (then (do (call x64_emit3 ctx 136 4 17)))
+        ; mov qword ptr [rcx + rdx*8], rax (48 89 04 d1)
+        (else (do (call x64_emit4 ctx 72 137 4 209))))))
+
+  ; (subslice_bytes src off cnt) / (subslice_buf src off cnt)
+  (fn x64_emit_subslice
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val a1 i64) (val is_buf bool) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth MAX_RECUR)))
+    (ret unit)
+    (body
+      (let a2 (call ast_next ast a1))
+      (let a3 (call ast_next ast a2))
+      (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a3 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      ; mov eax, 16; call __rt_alloc_zero -> rax = hdr
+      (do (call emit_u8 ctx 184))
+      (do (call emit_u32_le ctx 16))
+      (do (call x64_call_rt ctx 15))
+      ; pop rsi (5e = cnt); pop rdx (5a = off); pop rcx (59 = src_hdr)
+      (do (call x64_emit3 ctx 94 90 89))
+      ; mov [rax], rsi (48 89 30); mov rcx, [rcx+8] (48 8b 49 08)
+      (do (call x64_emit3 ctx 72 137 48))
+      (do (call x64_emit4 ctx 72 139 73 8))
+      (if is_buf
+        ; lea rcx, [rcx + rdx*8] (48 8d 0c d1)
+        (then (do (call x64_emit4 ctx 72 141 12 209)))
+        ; add rcx, rdx (48 01 d1)
+        (else (do (call x64_emit3 ctx 72 1 209))))
+      ; mov [rax+8], rcx (48 89 48 08)
+      (do (call x64_emit4 ctx 72 137 72 8))))
+
+  ; (copy_bytes dst dst_off src src_off cnt)
+  (fn x64_emit_copy_bytes
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val a1 i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth MAX_RECUR)))
+    (ret unit)
+    (body
+      (let a2 (call ast_next ast a1))
+      (let a3 (call ast_next ast a2))
+      (let a4 (call ast_next ast a3))
+      (let a5 (call ast_next ast a4))
+      (do (call x64_emit_expr ctx src ast a1 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a3 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a4 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      (do (call x64_emit_expr ctx src ast a5 (add depth 1)))
+      (do (call emit_u8 ctx 80))
+      (do (call x64_pop_param_reg ctx 4))
+      (do (call x64_pop_param_reg ctx 3))
+      (do (call x64_pop_param_reg ctx 2))
+      (do (call x64_pop_param_reg ctx 1))
+      (do (call x64_pop_param_reg ctx 0))
+      (do (call x64_call_rt ctx 16))))
+
+  ; (arena_scope stmt...) -> push r14 (41 56), execute stmts, pop r14 (41 5e)
+  (fn x64_emit_arena_scope
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val first_n i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth MAX_RECUR)))
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (do (call x64_emit2 ctx 65 86))
+      (let saved_loc (load st 4))
+      (do (call x64_emit_stmt_list ctx src ast first_n (add depth 1)))
+      (store st 4 saved_loc)
+      (do (call x64_emit2 ctx 65 94))))
+)

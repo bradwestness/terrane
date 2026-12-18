@@ -197,6 +197,8 @@
     (eff alloc)
     (ret unit)
     (body
+      (if (and (ge off 0) (lt off (len src)) (ge ln 2) (eq (load_u8 src off) 34))
+        (then (do (call a64_emit_str_lit ctx src off ln)) (ret unit)))
       (let tmp (alloc 2))
       (if (call try_parse_int src off ln tmp)
         (then (do (call a64_mov_i64_reg ctx 0 (load tmp 1))) (ret unit)))
@@ -221,17 +223,11 @@
       (let arg_n (call ast_next ast op_n))
       (if (call node_eq_lit src ast op_n "io.write_bytes")
         (then
-          (if (ne (call ast_kind ast arg_n) 0) (then (do (call fail_emit ctx 4)) (ret unit)))
-          (let packed (call intern_str_lit ctx src (call ast_a ast arg_n) (call ast_b ast arg_n)))
-          (if (lt packed 0) (then (ret unit)))
-          (let ro_off (shr_u packed 32))
-          (let ro_len (band packed 4294967295))
-          ; movz x0, #1; adr x1, <reloc>; mov x2, #len; movz x16, #4; svc #0x80; movz x0, #0
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          ; x0 = bytes hdr: ldr x1,[x0,#8]; ldr x2,[x0,#0]; movz x0,#1; movz x16,#4; svc #0x80; movz x0,#0
+          (do (call a64_insn ctx 4181722113))
+          (do (call a64_insn ctx 4181721090))
           (do (call a64_insn ctx 3531604000))
-          (let st (get ctx st))
-          (do (call add_ro_reloc ctx (load st 0) ro_off))
-          (do (call a64_insn ctx 268435457))
-          (do (call a64_mov_i64_reg ctx 2 ro_len))
           (do (call a64_insn ctx 3531604112))
           (do (call a64_insn ctx 3556773889))
           (do (call a64_insn ctx 3531603968))
@@ -338,6 +334,17 @@
       (let hl (call ast_b ast hd))
       (let a1 (call ast_next ast hd))
       (if (call span_eq_lit src ho hl "unit") (then (do (call a64_insn ctx 3531603968)) (ret unit)))
+      (if (call span_eq_lit src ho hl "alloc") (then (do (call a64_emit_alloc ctx src ast a1 true depth)) (ret unit)))
+      (if (call span_eq_lit src ho hl "alloc_bytes") (then (do (call a64_emit_alloc ctx src ast a1 false depth)) (ret unit)))
+      (if (call span_eq_lit src ho hl "len")
+        (then
+          (do (call a64_emit_expr ctx src ast a1 (add depth 1)))
+          (do (call a64_insn ctx 4181721088))
+          (ret unit)))
+      (if (call span_eq_lit src ho hl "load") (then (do (call a64_emit_load ctx src ast a1 false depth)) (ret unit)))
+      (if (call span_eq_lit src ho hl "load_u8") (then (do (call a64_emit_load ctx src ast a1 true depth)) (ret unit)))
+      (if (call span_eq_lit src ho hl "subslice_bytes") (then (do (call a64_emit_subslice ctx src ast a1 false depth)) (ret unit)))
+      (if (call span_eq_lit src ho hl "subslice_buf") (then (do (call a64_emit_subslice ctx src ast a1 true depth)) (ret unit)))
       (if (call span_eq_lit src ho hl "call") (then (do (call a64_emit_call ctx src ast hd depth)) (ret unit)))
       (if (call span_eq_lit src ho hl "host") (then (do (call a64_emit_host ctx src ast hd depth)) (ret unit)))
       (if (call span_eq_lit src ho hl "and") (then (do (call a64_emit_short_circuit ctx src ast hd true depth)) (ret unit)))
@@ -560,6 +567,10 @@
           (ret unit)))
       (if (call span_eq_lit src ho hl "do")
         (then (do (call a64_emit_expr ctx src ast a1 (add depth 1))) (ret unit)))
+      (if (call span_eq_lit src ho hl "store") (then (do (call a64_emit_store ctx src ast a1 false depth)) (ret unit)))
+      (if (call span_eq_lit src ho hl "store_u8") (then (do (call a64_emit_store ctx src ast a1 true depth)) (ret unit)))
+      (if (call span_eq_lit src ho hl "copy_bytes") (then (do (call a64_emit_copy_bytes ctx src ast a1 depth)) (ret unit)))
+      (if (call span_eq_lit src ho hl "arena_scope") (then (do (call a64_emit_arena_scope ctx src ast a1 depth)) (ret unit)))
       (if (call span_eq_lit src ho hl "ret")
         (then
           (if (ge a1 0)
@@ -591,13 +602,16 @@
       (let st (get ctx st))
       (let main_idx (load st 11))
       (if (lt main_idx 0) (then (do (call fail_emit ctx 2)) (ret unit)))
-      ; _start: bl main; movz x16, #1; svc #0x80
+      ; _start: SYS_mmap 16 MiB arena -> x27; bl main; SYS_exit(x0)
+      (do (call a64_emit_mmap_init ctx))
       (do (call add_call_reloc ctx (load st 0) main_idx))
       (do (call a64_insn ctx 2483027968))
       (do (call a64_insn ctx 3531604016))
       (do (call a64_insn ctx 3556773889))
-      ; Shared __rt_write_i64 runtime helper
+      ; Shared runtime helpers
       (do (call a64_emit_rt_write_i64 ctx))
+      (do (call a64_emit_rt_alloc_zero ctx))
+      (do (call a64_emit_rt_copy_bytes ctx))
       ; Compile each module function
       (let fcnt (load st 2))
       (if (or (lt fcnt 0) (gt fcnt MAX_FNS)) (then (do (call fail_emit ctx 6)) (ret unit)))

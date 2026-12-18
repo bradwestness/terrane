@@ -7,9 +7,11 @@ external linker, zero `codesign`).
 
 Supports module `const` declarations, multi-function calls (up to 6 parameters, including
 recursion), `let`/`let_mut`/`set`, `add`/`sub`/`mul`/`div`/`rem`/`neg`/`bnot`/`band`/`bor`/
-`bxor`/`shl`/`shr_s`/`shr_u`, `eq`/`ne`/`lt`/`le`/`gt`/`ge`, `and`/`or`/`not`, `select`,
-`if`/`elif`/`else`, `while`/`break`/`continue`, `do`, `ret`, string literals,
-`(host io.write_bytes ...)`, and `(host io.write_i64 ...)`.
+`bxor`/`shl`/`shr`/`shr_s`/`shr_u`, `eq`/`ne`/`lt`/`le`/`gt`/`ge`, `and`/`or`/`not`, `select`,
+`if`/`elif`/`else`, `while`/`break`/`continue`, `do`, `ret`, kernel `SYS_mmap` 16 MiB bump-arena
+allocation (`alloc`, `alloc_bytes`, `len`, `load`, `store`, `load_u8`, `store_u8`, `copy_bytes`,
+zero-copy `subslice_bytes`/`subslice_buf`, `arena_scope`), first-class string literal `bytes`
+expressions, dynamic `(host io.write_bytes <expr>)`, and `(host io.write_i64 <expr>)`.
 
 ## Permissions
 - Only: `alloc`
