@@ -9,7 +9,7 @@ SMT-LIB2 Verification Condition (VC) generator supporting unbounded mathematical
 
 ### `generate_vcs(src: bytes, ast: buf) -> bytes`
 
-Lowers a parsed Terrane module into a stream of self-contained SMT-LIB2 verification queries (`;@@QUERY ...`) using default mathematical `Int` semantics (`mode = 0`). Fails closed with a `;@@ERROR ...` sentinel line if the internal string pool or query output buffer saturates instead of silently truncating a query.
+Lowers a parsed Terrane module into a stream of self-contained SMT-LIB2 verification queries (`;@@QUERY ...`) using default mathematical `Int` semantics (`mode = 0`), accounting for `\n`, `\r`, `\t`, `\0`, `\\`, `\"`, and `\xHH` string literal escape byte lengths. Fails closed with a `;@@ERROR ...` sentinel line if the internal string pool or query output buffer saturates instead of silently truncating a query.
 
 ### `generate_vcs_mode(src: bytes, ast: buf, mode: int) -> bytes`
 

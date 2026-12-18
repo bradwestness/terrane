@@ -679,16 +679,10 @@
       (if (eq mode 0)
         (then (ret (call cli/doc/openapi::export_openapi_file target display_label))))
       (if (gt (len target) 256)
-        (then
-          (let fb (alloc_bytes 1))
-          (store_u8 fb 0 1)
-          (ret fb)))
+        (then (ret "\x01plate name exceeds 256 bytes")))
       (let plan (call cli/plate/resolver::resolve_plate target))
       (if (gt (len plan) 4194304)
-        (then
-          (let fb (alloc_bytes 1))
-          (store_u8 fb 0 1)
-          (ret fb)))
+        (then (ret "\x01resolve_plate plan exceeds 4 MB")))
       (ret (call cli/doc/openapi::export_openapi_from_plan plan))))
 
   (fn format_source_snippet

@@ -10,7 +10,7 @@ Direct WebAssembly 1.0/2.0 binary encoder supporting up to 512 `const` declarati
 
 ### `emit_module(src: bytes, ast: buf) -> bytes`
 
-Compiles a parsed Terrane module directly into a validated WebAssembly 1.0/2.0 binary module.
+Compiles a parsed Terrane module directly into a validated WebAssembly 1.0/2.0 binary module, decoding string literal escapes (`\n`, `\r`, `\t`, `\0`, `\\`, `\"`, and `\xHH`).
 
 ### `type_wcode(h: int, length: int) -> int`
 

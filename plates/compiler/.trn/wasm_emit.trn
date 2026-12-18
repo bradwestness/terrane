@@ -3314,6 +3314,17 @@
       (store loc_tbl 2 (sub (load loc_tbl 2) 1))
       (ret pos)))
 
+  ; Decodes a single ASCII hex digit (`0-9`, `a-f`, `A-F`) into `0..=15`, or `-1`.
+  (fn hex_nibble
+    (params (val b i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge b 48) (le b 57)) (then (ret (sub b 48))))
+      (if (and (ge b 97) (le b 102)) (then (ret (add 10 (sub b 97)))))
+      (if (and (ge b 65) (le b 70)) (then (ret (add 10 (sub b 65)))))
+      (ret -1)))
+
   ; Decodes all quoted string literal AST atoms into `data_sec` (starting at linear memory offset 16)
   ; and records each node's packed `(offset << 32) | decoded_len` handle in `str_tbl`.
   (fn collect_strings
@@ -3360,8 +3371,17 @@
                           (if (eq esc 110) (then (set ob 10)))
                           (if (eq esc 114) (then (set ob 13)))
                           (if (eq esc 116) (then (set ob 9)))
+                          (if (eq esc 48) (then (set ob 0)))
                           (if (eq esc 92) (then (set ob 92)))
                           (if (eq esc 34) (then (set ob 34)))
+                          (if (and (eq esc 120) (lt (add k 2) inner_end))
+                            (then
+                              (let hi (call hex_nibble (load_u8 src (add start (add k 1)))))
+                              (let lo (call hex_nibble (load_u8 src (add start (add k 2)))))
+                              (if (and (ge hi 0) (ge lo 0))
+                                (then
+                                  (set ob (bor (shl hi 4) lo))
+                                  (set k (add k 2))))))
                           (if (lt dpos dcap)
                             (then
                               (store_u8 data_sec dpos ob)
