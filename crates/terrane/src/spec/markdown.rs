@@ -14,7 +14,6 @@ use crate::spec::ast::{
 use crate::spec::policy::mask_to_effects;
 use crate::wasm::tlv::{TlvReader, call_wasm_bytes};
 use crate::wasm::{BOOTSTRAP_CLI_WASM, SmtMode, TypedVal};
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 const TAG_INT: u8 = 1;
@@ -161,6 +160,8 @@ fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
     let bindings = decode_bindings(r)?;
     let routes = decode_routes(r)?;
     let scenarios_tlv = r.read_bytes().map_err(rt_err)?;
+    let exports_overlay_tlv = r.read_bytes().map_err(rt_err)?;
+    let invariants_overlay_entries = r.read_bytes().map_err(rt_err)?;
     let scenario_count = scenarios_tlv
         .get(..4)
         .and_then(|b| <[u8; 4]>::try_from(b).ok())
@@ -216,6 +217,8 @@ fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
         },
         scenario_count,
         scenarios_tlv,
+        exports_overlay_tlv,
+        invariants_overlay_entries,
         auto_test_exports: Vec::new(),
         is_test_spec,
         is_interface,
@@ -328,44 +331,4 @@ fn decode_routes(r: &mut TlvReader<'_>) -> Result<Vec<RouteSpec>, SpecParseError
         });
     }
     Ok(routes)
-}
-
-pub(crate) fn is_valid_namespace(s: &str) -> bool {
-    !s.is_empty()
-        && s.split('/')
-            .all(|p| !p.starts_with('-') && is_valid_ident(&p.replace('-', "_")))
-}
-
-pub(crate) fn is_valid_ident(s: &str) -> bool {
-    let mut chars = s.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-pub(crate) fn canonical_dep_type_name(raw: &str) -> Cow<'_, str> {
-    let Some((ns, ty)) = raw.split_once("::") else {
-        return Cow::Borrowed(raw);
-    };
-    if ns.is_empty()
-        || !ns.split('/').all(is_valid_ident)
-        || !is_valid_ident(ty)
-        || !ty.as_bytes()[0].is_ascii_uppercase()
-    {
-        return Cow::Borrowed(raw);
-    }
-    let mut out = String::with_capacity(6 + ns.len() + ty.len());
-    out.push_str("Dep_");
-    for b in ns.bytes() {
-        out.push(if b.is_ascii_alphanumeric() {
-            char::from(b)
-        } else {
-            '_'
-        });
-    }
-    out.push_str("__");
-    out.push_str(ty);
-    Cow::Owned(out)
 }

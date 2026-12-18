@@ -27,6 +27,122 @@
       (if (gt slen 0) (then (copy_bytes out 0 src off slen)))
       (ret out)))
 
+  (fn is_ident_start_b
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 65) (le c 90)) (and (ge c 97) (le c 122)) (eq c 95)))))
+
+  (fn is_ident_cont_b
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (call is_ident_start_b c) (and (ge c 48) (le c 57))))))
+
+  (fn is_valid_ident_slice
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (req (and (ge s 0) (ge l 0) (le s (len src)) (le l (sub (len src) s))))
+    (ret bool)
+    (body
+      (if (le l 0) (then (ret false)))
+      (if (not (call is_ident_start_b (load_u8 src s))) (then (ret false)))
+      (let_mut i 1)
+      (while
+        (inv (and (ge i 1) (le i l)))
+        (decreases (sub l i))
+        (lt i l)
+        (if (not (call is_ident_cont_b (load_u8 src (add s i)))) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_valid_ns_slice
+    (params (ref src bytes) (val s i64) (val l i64))
+    (eff)
+    (req (and (ge s 0) (ge l 0) (le s (len src)) (le l (sub (len src) s))))
+    (ret bool)
+    (body
+      (if (le l 0) (then (ret false)))
+      (let_mut seg_s 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i l) (ge seg_s 0) (le seg_s i)))
+        (decreases (sub l i))
+        (lt i l)
+        (if (eq (load_u8 src (add s i)) 47)
+          (then
+            (if (not (call is_valid_ident_slice src (add s seg_s) (sub i seg_s)))
+              (then (ret false)))
+            (set seg_s (add i 1))))
+        (set i (add i 1)))
+      (ret (call is_valid_ident_slice src (add s seg_s) (sub l seg_s)))))
+
+  (fn push_u16_bytes
+    (params (mut dst std/alloc/str_buf::StrBuf) (ref s bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call std/alloc/str_buf::str_buf_push_u16_le dst (len s)))
+      (do (call std/alloc/str_buf::str_buf_push_bytes dst s))
+      (ret unit)))
+
+  ; Pushes `[u16 len][canon_type]` matching `parse_type_name` + `canonical_dep_type_name`.
+  (fn push_canon_type_u16
+    (params (mut dst std/alloc/str_buf::StrBuf) (ref src bytes) (val s i64) (val l i64))
+    (eff alloc)
+    (req (and (ge s 0) (ge l 0) (le s (len src)) (le l (sub (len src) s))))
+    (ret unit)
+    (body
+      (if (call std/core/cursor::slices_eq src s l "int" 0 3) (then (do (call push_u16_bytes dst "i64")) (ret unit)))
+      (if (call std/core/cursor::slices_eq src s l "float" 0 5) (then (do (call push_u16_bytes dst "f64")) (ret unit)))
+      (if (or (call std/core/cursor::slices_eq src s l "string" 0 6)
+              (call std/core/cursor::slices_eq src s l "str" 0 3)
+              (call std/core/cursor::slices_eq src s l "text" 0 4))
+        (then (do (call push_u16_bytes dst "bytes")) (ret unit)))
+      (if (or (call std/core/cursor::slices_eq src s l "buffer" 0 6)
+              (call std/core/cursor::slices_eq src s l "list" 0 4))
+        (then (do (call push_u16_bytes dst "buf")) (ret unit)))
+      (let_mut sep -1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i l)))
+        (decreases (sub l i))
+        (lt i l)
+        (if (and (lt (add i 1) l)
+                 (eq (load_u8 src (add s i)) 58)
+                 (eq (load_u8 src (add s (add i 1))) 58))
+          (then (set sep i) (break)))
+        (set i (add i 1)))
+      (if (and (gt sep 0) (lt (add sep 2) l))
+        (then
+          (let ty_s (add s (add sep 2)))
+          (let ty_l (sub l (add sep 2)))
+          (let c0 (load_u8 src ty_s))
+          (if (and (ge c0 65) (le c0 90)
+                   (call is_valid_ns_slice src s sep)
+                   (call is_valid_ident_slice src ty_s ty_l))
+            (then
+              (let tb (call std/alloc/str_buf::str_buf_new 64))
+              (do (call std/alloc/str_buf::str_buf_push_bytes tb "Dep_"))
+              (let_mut k 0)
+              (while
+                (inv (and (ge k 0) (le k sep)))
+                (decreases (sub sep k))
+                (lt k sep)
+                (let b (load_u8 src (add s k)))
+                (let is_an (or (and (ge b 48) (le b 57)) (and (ge b 65) (le b 90)) (and (ge b 97) (le b 122))))
+                (do (call std/alloc/str_buf::str_buf_push_u8 tb (select is_an b 95)))
+                (set k (add k 1)))
+              (do (call std/alloc/str_buf::str_buf_push_bytes tb "__"))
+              (do (call std/alloc/str_buf::str_buf_push_slice tb src ty_s ty_l))
+              (do (call push_u16_bytes dst (call std/alloc/str_buf::str_buf_finish tb)))
+              (ret unit)))))
+      (do (call std/alloc/str_buf::str_buf_push_u16_le dst l))
+      (do (call std/alloc/str_buf::str_buf_push_slice dst src s l))
+      (ret unit)))
+
   (fn route_method_name
     (params (val mid i64))
     (eff)
@@ -60,7 +176,9 @@
       (let tplen (len type_pool))
       (let pdlen (len pdoc_pool))
       (let cplen (len contract_pool))
-      ; 10. exports
+      ; 10. exports (plus parallel `spec_verify` overlay TLV `exp_ov`)
+      (let exp_ov (call std/alloc/str_buf::str_buf_new 256))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le exp_ov exp_cnt))
       (let _ec (call std/alloc/str_buf::str_buf_push_u32_le out exp_cnt))
       (let_mut ei 0)
       (while
@@ -72,8 +190,16 @@
         (let rto (load exp_tbl (add eo 2))) (let rtl (load exp_tbl (add eo 3)))
         (let ps (load exp_tbl (add eo 4))) (let pc (load exp_tbl (add eo 5)))
         (if (and (ge no 0) (ge nl 0) (le no n) (le nl (sub n no)))
-          (then (let _nw (call std/alloc/str_buf::str_buf_push_u32_slice out md no nl)))
-          (else (let _n0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))))
+          (then
+            (let _nw (call std/alloc/str_buf::str_buf_push_u32_slice out md no nl))
+            (do (call std/alloc/str_buf::str_buf_push_u16_le exp_ov nl))
+            (do (call std/alloc/str_buf::str_buf_push_slice exp_ov md no nl)))
+          (else
+            (let _n0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))
+            (do (call std/alloc/str_buf::str_buf_push_u16_le exp_ov 0))))
+        (if (and (ge rto 0) (ge rtl 0) (le rto tplen) (le rtl (sub tplen rto)))
+          (then (do (call push_canon_type_u16 exp_ov type_pool rto rtl)))
+          (else (do (call push_u16_bytes exp_ov "unit"))))
         ; export doc
         (let_mut edc 0)
         (let_mut i 0)
@@ -98,6 +224,7 @@
         (if (and (ge ps 0) (le ps 512) (ge pc 0) (le pc 32) (le (add ps pc) 512))
           (then
             (let _pcw (call std/alloc/str_buf::str_buf_push_u32_le out pc))
+            (do (call std/alloc/str_buf::str_buf_push_u16_le exp_ov pc))
             (let_mut pi 0)
             (while
               (inv (and (ge pi 0) (le pi pc)))
@@ -110,18 +237,28 @@
               (if (and (ge pno 0) (ge pnl 0) (le pno n) (le pnl (sub n pno)))
                 (then
                   (let _pnw (call std/alloc/str_buf::str_buf_push_u32_slice out md pno pnl))
+                  (do (call std/alloc/str_buf::str_buf_push_u16_le exp_ov pnl))
+                  (do (call std/alloc/str_buf::str_buf_push_slice exp_ov md pno pnl))
                   (let _shw (call std/alloc/str_buf::str_buf_push_u32_slice req_shad_sb md pno pnl)))
-                (else (let _pn0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))))
+                (else
+                  (let _pn0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))
+                  (do (call std/alloc/str_buf::str_buf_push_u16_le exp_ov 0))))
               (if (and (ge pto 0) (ge ptl 0) (le pto tplen) (le ptl (sub tplen pto)))
-                (then (let _ptw (call std/alloc/str_buf::str_buf_push_u32_slice out type_pool pto ptl)))
-                (else (let _pt0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))))
+                (then
+                  (let _ptw (call std/alloc/str_buf::str_buf_push_u32_slice out type_pool pto ptl))
+                  (do (call push_canon_type_u16 exp_ov type_pool pto ptl)))
+                (else
+                  (let _pt0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))
+                  (do (call std/alloc/str_buf::str_buf_push_u16_le exp_ov 0))))
               (if (and (ge pdo 0) (ge pdl 0) (le pdo pdlen) (le pdl (sub pdlen pdo)))
                 (then
                   (let _hd1 (call std/alloc/str_buf::str_buf_push_u8 out 1))
                   (let _pdw (call std/alloc/str_buf::str_buf_push_u32_slice out pdoc_pool pdo pdl)))
                 (else (let _hd0 (call std/alloc/str_buf::str_buf_push_u8 out 0))))
               (set pi (add pi 1))))
-          (else (let _pc0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))))
+          (else
+            (let _pc0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))
+            (do (call std/alloc/str_buf::str_buf_push_u16_le exp_ov 0))))
         ; ret type
         (if (and (ge rto 0) (ge rtl 0) (le rto tplen) (le rtl (sub tplen rto)))
           (then (let _rtw (call std/alloc/str_buf::str_buf_push_u32_slice out type_pool rto rtl)))
@@ -143,6 +280,7 @@
                 (else (set ecnt (add ecnt 1))))))
           (set i (add i 1)))
         (let _rcw (call std/alloc/str_buf::str_buf_push_u32_le out rcnt))
+        (do (call std/alloc/str_buf::str_buf_push_u16_le exp_ov rcnt))
         (set i 0)
         (while
           (inv (and (ge i 0) (le i contract_cnt)))
@@ -158,10 +296,14 @@
                   (let_mut sub_sx raw_sx)
                   (if (gt (len sexpr_consts) 0)
                     (then (set sub_sx (call compiler/plate_linker::substitute_sexpr_consts raw_sx sexpr_consts req_shad))))
-                  (let _sw (call std/alloc/str_buf::str_buf_push_u32_bytes out sub_sx)))
-                (else (let _s0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))))))
+                  (let _sw (call std/alloc/str_buf::str_buf_push_u32_bytes out sub_sx))
+                  (do (call std/alloc/str_buf::str_buf_push_u32_bytes exp_ov sub_sx)))
+                (else
+                  (let _s0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))
+                  (do (call std/alloc/str_buf::str_buf_push_u32_le exp_ov 0))))))
           (set i (add i 1)))
         (let _ecw (call std/alloc/str_buf::str_buf_push_u32_le out ecnt))
+        (do (call std/alloc/str_buf::str_buf_push_u16_le exp_ov ecnt))
         (set i 0)
         (while
           (inv (and (ge i 0) (le i contract_cnt)))
@@ -177,8 +319,11 @@
                   (let_mut sub_sx raw_sx)
                   (if (gt (len sexpr_consts) 0)
                     (then (set sub_sx (call compiler/plate_linker::substitute_sexpr_consts raw_sx sexpr_consts ens_shad))))
-                  (let _sw (call std/alloc/str_buf::str_buf_push_u32_bytes out sub_sx)))
-                (else (let _s0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))))))
+                  (let _sw (call std/alloc/str_buf::str_buf_push_u32_bytes out sub_sx))
+                  (do (call std/alloc/str_buf::str_buf_push_u32_bytes exp_ov sub_sx)))
+                (else
+                  (let _s0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))
+                  (do (call std/alloc/str_buf::str_buf_push_u32_le exp_ov 0))))))
           (set i (add i 1)))
         (set ei (add ei 1)))
 
@@ -240,6 +385,7 @@
               (else (let _sw (call std/alloc/str_buf::str_buf_push_slice sc_sb scenarios_pool so sl))))))
         (set si (add si 1)))
       (let _scb (call std/alloc/str_buf::str_buf_push_u32_bytes out (call std/alloc/str_buf::str_buf_finish sc_sb)))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes out (call std/alloc/str_buf::str_buf_finish exp_ov)))
       (ret unit)))
 
   (fn emit_spec_tlv
@@ -364,8 +510,9 @@
         (set i (add i 1)))
 
       (let sexpr_consts (call cli/spec/values::build_sexpr_consts_tlv const_pool const_tbl const_cnt))
-      ; 9. invariants (with const substitution)
+      ; 9. invariants (with const substitution + parallel `invs_ov` overlay entries)
       (let iplen (len inv_pool))
+      (let invs_ov (call std/alloc/str_buf::str_buf_new 128))
       (let _ic (call std/alloc/str_buf::str_buf_push_u32_le out inv_cnt))
       (set i 0)
       (while
@@ -376,19 +523,27 @@
         (let to (load inv_tbl io)) (let tl (load inv_tbl (add io 1)))
         (let so (load inv_tbl (add io 2))) (let sl (load inv_tbl (add io 3)))
         (if (and (ge to 0) (ge tl 0) (le to n) (le tl (sub n to)))
-          (then (let _tw (call std/alloc/str_buf::str_buf_push_u32_slice out md to tl)))
-          (else (let _t0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))))
+          (then
+            (let _tw (call std/alloc/str_buf::str_buf_push_u32_slice out md to tl))
+            (do (call push_canon_type_u16 invs_ov md to tl)))
+          (else
+            (let _t0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))
+            (do (call std/alloc/str_buf::str_buf_push_u16_le invs_ov 0))))
         (if (and (ge so 0) (ge sl 0) (le sl 65536) (le so iplen) (le sl (sub iplen so)))
           (then
             (let raw_sx (call copy_slice inv_pool so sl))
             (let_mut sub_sx raw_sx)
             (if (gt (len sexpr_consts) 0)
               (then (set sub_sx (call compiler/plate_linker::substitute_sexpr_consts raw_sx sexpr_consts ""))))
-            (let _sw (call std/alloc/str_buf::str_buf_push_u32_bytes out sub_sx)))
-          (else (let _s0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))))
+            (let _sw (call std/alloc/str_buf::str_buf_push_u32_bytes out sub_sx))
+            (do (call std/alloc/str_buf::str_buf_push_u32_bytes invs_ov sub_sx)))
+          (else
+            (let _s0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))
+            (do (call std/alloc/str_buf::str_buf_push_u32_le invs_ov 0))))
         (set i (add i 1)))
 
       (do (call emit_exports_and_tail out md exp_tbl exp_cnt exp_params type_pool pdoc_pool doc_lines doc_cnt dtmp contract_pool contract_tbl contract_cnt bind_tbl bind_cnt route_tbl route_cnt scenarios_pool scenarios_tbl sc_cnt sexpr_consts))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes out (call std/alloc/str_buf::str_buf_finish invs_ov)))
       ; 14. Optional complexity limits trailer (5 x i64 from REC_COMPLEXITY = 40, -1 if unset)
       (let_mut c_params -1)
       (let_mut c_branches -1)

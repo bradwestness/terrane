@@ -7,7 +7,6 @@
 //! capability-confined filesystem root.
 
 use crate::spec::ast::{Budget, CapabilityPolicy};
-use crate::spec::markdown::is_valid_namespace;
 use crate::spec::plate::{PlateEntrypoint, PlateSummary, allowed_effects_summary};
 use crate::spec::policy::mask_to_effects;
 use crate::wasm::tlv::TlvReader;
@@ -77,7 +76,7 @@ impl ResolvedPlatePlan {
 /// Resolves a Plate directly via self-hosted `cli.wasm::resolve_plate` under a read-only
 /// capability-confined filesystem rooted at `plates_root`, without hydrating Rust ASTs.
 pub fn inspect_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlatePlan, String> {
-    if plate_name.len() > 256 || !is_valid_namespace(plate_name) {
+    if plate_name.len() > 256 {
         return Err(format!("invalid plate namespace '{plate_name}'"));
     }
     let cfg = RunConfig {

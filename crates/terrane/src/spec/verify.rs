@@ -12,7 +12,7 @@ use crate::spec::linker::resolve_and_link_with_z3;
 use crate::spec::plate::dir_trn_files;
 use crate::spec::policy::{budget_complexity_limits, check_module_capabilities_wasm};
 use crate::spec::scenarios::{run_all_scenarios, run_extremal_budget_stress};
-use crate::spec::verify_contracts::{encode_exports_tlv, encode_invariants_tlv};
+use crate::wasm::tlv::TlvWriter;
 use crate::wasm::{
     CompileVerifyOutcome, CompileVerifyRequest, SelfHostCheckOutput, SmtMode,
     check_complexity_self_hosted, format_source_snippet, run_compile_verify_self_hosted,
@@ -155,16 +155,15 @@ pub fn verify_module_against_spec(
     // 1–5. Single self-hosted `cli.wasm::run_compile_verify` pass:
     //      static check + invariant expansion + contract overlay + Z3 proof + Wasm emission.
     let formatted_src = format_module(&effective_module);
-    let invs_tlv = (!spec.invariants.is_empty() || !inherited_invariants.is_empty())
-        .then(|| encode_invariants_tlv(spec, &inherited_invariants));
-    let exports_tlv = encode_exports_tlv(spec);
-    let public_exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
+    let invs_tlv = merge_invariants_tlv(spec, &inherited_invariants);
+    let exports_tlv = &spec.exports_overlay_tlv;
+    let public_exports = collect_public_exports(spec, &mut cap_failures);
     let mut driver_req = CompileVerifyRequest::new(&effective_module.name, &formatted_src);
     driver_req.do_overlay = true;
     driver_req.do_prove = true;
     driver_req.do_emit = true;
     driver_req.invs_tlv = invs_tlv.as_deref();
-    driver_req.exports_tlv = Some(&exports_tlv);
+    driver_req.exports_tlv = Some(exports_tlv);
     driver_req.filter_exports = Some(&public_exports);
     driver_req.smt_mode = cfg
         .smt_mode
@@ -199,7 +198,7 @@ pub fn verify_module_against_spec(
     let stress_exports_tlv = compiled
         .expanded_exports_tlv
         .as_deref()
-        .unwrap_or(&exports_tlv);
+        .unwrap_or(exports_tlv);
     let proof_src = compiled.contracted_src.as_deref().unwrap_or(&formatted_src);
     let (obligations_proved, obligations_total, proof_telemetry) =
         collect_proof_failures(compiled.smt_report, proof_src, &mut failures);
@@ -246,6 +245,35 @@ pub fn verify_module_against_spec(
         proof_telemetry,
         failures,
     }
+}
+
+fn merge_invariants_tlv(spec: &Spec, inherited: &[(String, String)]) -> Option<Vec<u8>> {
+    if spec.invariants.is_empty() && inherited.is_empty() {
+        return None;
+    }
+    let mut w =
+        TlvWriter::with_capacity(4 + spec.invariants_overlay_entries.len() + inherited.len() * 32);
+    w.push_u32(spec.invariants.len() + inherited.len());
+    w.push_raw(&spec.invariants_overlay_entries);
+    for (ty_name, expr) in inherited {
+        w.push_u16_str(ty_name);
+        w.push_u32_str(expr);
+    }
+    Some(w.into_vec())
+}
+
+fn collect_public_exports(spec: &Spec, failures: &mut Vec<VerifyFailure>) -> BTreeSet<String> {
+    let mut exports = BTreeSet::new();
+    for exp in &spec.exports {
+        if !exports.insert(exp.name.clone()) {
+            push_fail(
+                failures,
+                "exports",
+                format!("duplicate export '{}'", exp.name),
+            );
+        }
+    }
+    exports
 }
 
 type PreparedModule = (Module, Option<BTreeSet<String>>, Vec<(String, String)>);

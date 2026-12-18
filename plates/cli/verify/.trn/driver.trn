@@ -138,13 +138,34 @@
 
   ; --- `wasm.exec` TLV request builders & response unpacker ---
 
-  (fn req_begin
-    (params (ref fn_name bytes) (val out_kind i64) (val flags i64) (val fuel i64) (val argc i64))
+  ; Allocates an exact-sized `StrBuf` (up to `MAX_SLICE_BYTES`) to avoid doubling copies on large pass requests.
+  (fn sb_with_cap
+    (params (val cap i64))
     (eff alloc)
     (ens (and (ge (get result count) 0) (le (get result count) (len (get result data)))))
     (ret std/alloc/str_buf::StrBuf)
     (body
-      (let sb (call std/alloc/str_buf::str_buf_new 128))
+      (let c (select (lt cap 128) 128 (select (gt cap MAX_SLICE_BYTES) MAX_SLICE_BYTES cap)))
+      (let data (alloc_bytes c))
+      (ret (new std/alloc/str_buf::StrBuf data 0))))
+
+  (fn sb_view
+    (params (ref sb std/alloc/str_buf::StrBuf))
+    (eff)
+    (req (and (ge (get sb count) 0) (le (get sb count) (len (get sb data)))))
+    (ret bytes)
+    (body
+      (ret (subslice_bytes (get sb data) 0 (get sb count)))))
+
+  (fn req_begin
+    (params (ref fn_name bytes) (val out_kind i64) (val flags i64) (val fuel i64) (val argc i64) (val payload_est i64))
+    (eff alloc)
+    (ens (and (ge (get result count) 0) (le (get result count) (len (get result data)))))
+    (ret std/alloc/str_buf::StrBuf)
+    (body
+      (let clamped (select (lt payload_est 0) 0 (select (gt payload_est MAX_SLICE_BYTES) MAX_SLICE_BYTES payload_est)))
+      (let est (add 64 (add (len fn_name) clamped)))
+      (let sb (call sb_with_cap est))
       (do (call std/alloc/str_buf::str_buf_push_u8 sb PROTO_V1))
       (do (call std/alloc/str_buf::str_buf_push_u32_bytes sb fn_name))
       (do (call std/alloc/str_buf::str_buf_push_u8 sb out_kind))
@@ -233,17 +254,17 @@
         (then (copy_bytes out 1 resp 25 plen)))
       (ret out)))
 
-  ; Extracts `[1..]` from an `exec_pass` result after caller checked `res[0] == 0`.
+  ; Extracts `[1..]` from an `exec_pass` result after caller checked `res[0] == 0` (zero-copy view).
   (fn unwrap_ok_copy
     (params (ref framed bytes))
-    (eff alloc)
+    (eff)
     (req (le (len framed) (add 1 MAX_SLICE_BYTES)))
     (ens (eq (len result) (select (le (len framed) 1) 0 (sub (len framed) 1))))
     (ret bytes)
     (body
       (let n (len framed))
-      (if (le n 1) (then (ret (alloc_bytes 0))))
-      (ret (call copy_slice framed 1 (sub n 1)))))
+      (if (le n 1) (then (ret (subslice_bytes framed 0 0))))
+      (ret (subslice_bytes framed 1 (sub n 1)))))
 
   ; Loads a seed binary from `seed/<name>.wasm` or returns empty bytes.
   (fn load_seed
@@ -264,10 +285,9 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let sb (call req_begin "parse_spec_md" OUT_I64_BUF 0 PASS_FUEL 1))
+      (let sb (call req_begin "parse_spec_md" OUT_I64_BUF 0 PASS_FUEL 1 (add 16 (len spec_src))))
       (do (call req_arg_bytes sb spec_src))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass spec_parser_wasm req metrics M_TOTAL_FUEL))))
+      (ret (call exec_pass spec_parser_wasm (call sb_view sb) metrics M_TOTAL_FUEL))))
 
   (fn call_apply_policy_ceiling
     (params (ref linker_wasm bytes) (ref pol_hdr bytes) (ref child_hdr bytes) (mut metrics buf))
@@ -276,11 +296,10 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let sb (call req_begin "apply_policy_ceiling" OUT_I64_BUF 0 PASS_FUEL 2))
+      (let sb (call req_begin "apply_policy_ceiling" OUT_I64_BUF 0 PASS_FUEL 2 (add 32 (add (len pol_hdr) (len child_hdr)))))
       (do (call req_arg_i64_raw sb pol_hdr))
       (do (call req_arg_i64_raw sb child_hdr))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass linker_wasm req metrics M_TOTAL_FUEL))))
+      (ret (call exec_pass linker_wasm (call sb_view sb) metrics M_TOTAL_FUEL))))
 
   ; Lexes and parses `mod_src` into `[0][ast_raw_bytes]` or `[1][err]`.
   (fn call_lex_and_parse
@@ -290,16 +309,14 @@
     (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
-      (let lsb (call req_begin "tokenize" OUT_I64_BUF 0 PASS_FUEL 1))
+      (let lsb (call req_begin "tokenize" OUT_I64_BUF 0 PASS_FUEL 1 (add 16 (len mod_src))))
       (do (call req_arg_bytes lsb mod_src))
-      (let lreq (call std/alloc/str_buf::str_buf_finish lsb))
-      (let lres (call exec_pass lexer_wasm lreq metrics M_LEX_FUEL))
+      (let lres (call exec_pass lexer_wasm (call sb_view lsb) metrics M_LEX_FUEL))
       (if (ne (load_u8 lres 0) 0) (then (ret lres)))
       (let tok_view (subslice_bytes lres 1 (sub (len lres) 1)))
-      (let psb (call req_begin "parse_tokens" OUT_I64_BUF 0 PASS_FUEL 1))
+      (let psb (call req_begin "parse_tokens" OUT_I64_BUF 0 PASS_FUEL 1 (add 16 (len tok_view))))
       (do (call req_arg_i64_raw psb tok_view))
-      (let preq (call std/alloc/str_buf::str_buf_finish psb))
-      (ret (call exec_pass parser_wasm preq metrics M_PARSE_FUEL))))
+      (ret (call exec_pass parser_wasm (call sb_view psb) metrics M_PARSE_FUEL))))
 
   (fn call_check_module
     (params (ref checker_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (mut metrics buf))
@@ -308,11 +325,10 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let sb (call req_begin "check_module" OUT_I64_BUF 0 PASS_FUEL 2))
+      (let sb (call req_begin "check_module" OUT_I64_BUF 0 PASS_FUEL 2 (add 32 (add (len mod_src) (len ast_raw)))))
       (do (call req_arg_bytes sb mod_src))
       (do (call req_arg_i64_raw sb ast_raw))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass checker_wasm req metrics M_CHECK_FUEL))))
+      (ret (call exec_pass checker_wasm (call sb_view sb) metrics M_CHECK_FUEL))))
 
   (fn call_generate_vcs
     (params (ref vcgen_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (val mode i64) (mut metrics buf))
@@ -321,12 +337,11 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let sb (call req_begin "generate_vcs_mode" OUT_BYTES 0 VCGEN_FUEL 3))
+      (let sb (call req_begin "generate_vcs_mode" OUT_BYTES 0 VCGEN_FUEL 3 (add 48 (add (len mod_src) (len ast_raw)))))
       (do (call req_arg_bytes sb mod_src))
       (do (call req_arg_i64_raw sb ast_raw))
       (do (call req_arg_i64 sb mode))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass vcgen_wasm req metrics M_VCGEN_FUEL))))
+      (ret (call exec_pass vcgen_wasm (call sb_view sb) metrics M_VCGEN_FUEL))))
 
   (fn call_optimize_ir
     (params (ref ir_opt_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (mut metrics buf))
@@ -335,11 +350,10 @@
     (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
-      (let sb (call req_begin "optimize_ir" OUT_BYTES 0 PASS_FUEL 2))
+      (let sb (call req_begin "optimize_ir" OUT_BYTES 0 PASS_FUEL 2 (add 32 (add (len mod_src) (len ast_raw)))))
       (do (call req_arg_bytes sb mod_src))
       (do (call req_arg_i64_raw sb ast_raw))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass ir_opt_wasm req metrics M_EMIT_FUEL))))
+      (ret (call exec_pass ir_opt_wasm (call sb_view sb) metrics M_EMIT_FUEL))))
 
   (fn call_emit_module
     (params (ref emitter_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (val validate_flag i64) (mut metrics buf))
@@ -348,11 +362,10 @@
     (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
-      (let sb (call req_begin "emit_module" OUT_BYTES validate_flag PASS_FUEL 2))
+      (let sb (call req_begin "emit_module" OUT_BYTES validate_flag PASS_FUEL 2 (add 32 (add (len mod_src) (len ast_raw)))))
       (do (call req_arg_bytes sb mod_src))
       (do (call req_arg_i64_raw sb ast_raw))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass emitter_wasm req metrics M_EMIT_FUEL))))
+      (ret (call exec_pass emitter_wasm (call sb_view sb) metrics M_EMIT_FUEL))))
 
   (fn call_filter_exports
     (params (ref linker_wasm bytes) (ref raw_wasm bytes) (ref allow_uleb bytes) (mut metrics buf))
@@ -361,11 +374,10 @@
     (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
-      (let sb (call req_begin "filter_wasm_exports" OUT_BYTES FLAG_VALIDATE_WASM PASS_FUEL 2))
+      (let sb (call req_begin "filter_wasm_exports" OUT_BYTES FLAG_VALIDATE_WASM PASS_FUEL 2 (add 32 (add (len raw_wasm) (len allow_uleb)))))
       (do (call req_arg_bytes sb raw_wasm))
       (do (call req_arg_bytes sb allow_uleb))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass linker_wasm req metrics M_TOTAL_FUEL))))
+      (ret (call exec_pass linker_wasm (call sb_view sb) metrics M_TOTAL_FUEL))))
 
   (fn call_expand_invariants
     (params (ref spec_verify_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (ref invs_tlv bytes) (ref exports_tlv bytes) (mut metrics buf))
@@ -374,13 +386,12 @@
     (ens (and (ge (len result) 1) (le (len result) (add 1 MAX_SLICE_BYTES))))
     (ret bytes)
     (body
-      (let sb (call req_begin "expand_spec_invariants" OUT_BYTES 0 PASS_FUEL 4))
+      (let sb (call req_begin "expand_spec_invariants" OUT_BYTES 0 PASS_FUEL 4 (add 64 (add (add (len mod_src) (len ast_raw)) (add (len invs_tlv) (len exports_tlv))))))
       (do (call req_arg_bytes sb mod_src))
       (do (call req_arg_i64_raw sb ast_raw))
       (do (call req_arg_bytes sb invs_tlv))
       (do (call req_arg_bytes sb exports_tlv))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass spec_verify_wasm req metrics M_TOTAL_FUEL))))
+      (ret (call exec_pass spec_verify_wasm (call sb_view sb) metrics M_TOTAL_FUEL))))
 
   (fn call_overlay_contracts
     (params (ref spec_verify_wasm bytes) (ref mod_src bytes) (ref ast_raw bytes) (ref exports_tlv bytes) (ref invs_tlv bytes) (mut metrics buf))
@@ -391,33 +402,30 @@
     (body
       (if (gt (len invs_tlv) 0)
         (then
-          (let sb (call req_begin "overlay_spec_contracts_with_invs" OUT_BYTES 0 PASS_FUEL 4))
+          (let sb (call req_begin "overlay_spec_contracts_with_invs" OUT_BYTES 0 PASS_FUEL 4 (add 64 (add (add (len mod_src) (len ast_raw)) (add (len exports_tlv) (len invs_tlv))))))
           (do (call req_arg_bytes sb mod_src))
           (do (call req_arg_i64_raw sb ast_raw))
           (do (call req_arg_bytes sb exports_tlv))
           (do (call req_arg_bytes sb invs_tlv))
-          (let req (call std/alloc/str_buf::str_buf_finish sb))
-          (ret (call exec_pass spec_verify_wasm req metrics M_TOTAL_FUEL))))
-      (let sb (call req_begin "overlay_spec_contracts" OUT_BYTES 0 PASS_FUEL 3))
+          (ret (call exec_pass spec_verify_wasm (call sb_view sb) metrics M_TOTAL_FUEL))))
+      (let sb (call req_begin "overlay_spec_contracts" OUT_BYTES 0 PASS_FUEL 3 (add 48 (add (add (len mod_src) (len ast_raw)) (len exports_tlv)))))
       (do (call req_arg_bytes sb mod_src))
       (do (call req_arg_i64_raw sb ast_raw))
       (do (call req_arg_bytes sb exports_tlv))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass spec_verify_wasm req metrics M_TOTAL_FUEL))))
+      (ret (call exec_pass spec_verify_wasm (call sb_view sb) metrics M_TOTAL_FUEL))))
 
   (fn call_smt_solve_raw
     (params (ref target_section bytes) (ref smt_bundle bytes))
     (eff alloc smt)
     (ret bytes)
     (body
-      (let sb (call std/alloc/str_buf::str_buf_new 256))
+      (let sb (call sb_with_cap (add 32 (add (len target_section) (len smt_bundle)))))
       (do (call std/alloc/str_buf::str_buf_push_u8 sb PROTO_V1))
       (if (ge (len target_section) 4)
         (then (do (call std/alloc/str_buf::str_buf_push_bytes sb target_section)))
         (else (do (call std/alloc/str_buf::str_buf_push_u32_le sb 0))))
       (do (call std/alloc/str_buf::str_buf_push_u32_bytes sb smt_bundle))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (host smt.solve req))))
+      (ret (host smt.solve (call sb_view sb)))))
 
   ; Generates VCs via `smt_vcgen.wasm` and solves them via `(host smt.solve ...)`.
   ; Returns `[0][raw_smt_resp]` or `[1][err_msg]`.
@@ -453,13 +461,12 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let sb (call req_begin "verify_exports" OUT_I64_BUF 0 PASS_FUEL 4))
+      (let sb (call req_begin "verify_exports" OUT_I64_BUF 0 PASS_FUEL 4 (add 64 (add (add (len spec_src) (len spec_raw)) (add (len mod_src) (len ast_raw))))))
       (do (call req_arg_bytes sb spec_src))
       (do (call req_arg_i64_raw sb spec_raw))
       (do (call req_arg_bytes sb mod_src))
       (do (call req_arg_i64_raw sb ast_raw))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass orch_wasm req metrics M_TOTAL_FUEL))))
+      (ret (call exec_pass orch_wasm (call sb_view sb) metrics M_TOTAL_FUEL))))
 
   (fn call_eval_verdict
     (params (ref orch_wasm bytes) (ref pol_raw bytes) (ref chk_hdr bytes) (ref exp_raw bytes) (val proved i64) (val total i64) (val wasm_len i64) (mut metrics buf))
@@ -468,7 +475,7 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let sb (call req_begin "evaluate_pipeline_verdict" OUT_I64_BUF 0 PASS_FUEL 8))
+      (let sb (call req_begin "evaluate_pipeline_verdict" OUT_I64_BUF 0 PASS_FUEL 8 (add 128 (add (len pol_raw) (add (len chk_hdr) (len exp_raw))))))
       (do (call req_arg_i64_raw sb pol_raw))
       (do (call req_arg_i64_raw sb chk_hdr))
       (do (call req_arg_i64_raw sb exp_raw))
@@ -477,8 +484,7 @@
       (do (call req_arg_i64 sb wasm_len))
       (do (call req_arg_i64 sb 0))
       (do (call req_arg_i64 sb 0))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass orch_wasm req metrics M_TOTAL_FUEL))))
+      (ret (call exec_pass orch_wasm (call sb_view sb) metrics M_TOTAL_FUEL))))
 
   (fn call_format_verdict_json
     (params (ref orch_wasm bytes) (ref verdict_raw bytes) (val proved i64) (val total i64) (val wasm_len i64) (mut metrics buf))
@@ -487,13 +493,12 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let sb (call req_begin "format_verdict_json" OUT_BYTES 0 PASS_FUEL 4))
+      (let sb (call req_begin "format_verdict_json" OUT_BYTES 0 PASS_FUEL 4 (add 64 (len verdict_raw))))
       (do (call req_arg_i64_raw sb verdict_raw))
       (do (call req_arg_i64 sb proved))
       (do (call req_arg_i64 sb total))
       (do (call req_arg_i64 sb wasm_len))
-      (let req (call std/alloc/str_buf::str_buf_finish sb))
-      (ret (call exec_pass orch_wasm req metrics M_TOTAL_FUEL))))
+      (ret (call exec_pass orch_wasm (call sb_view sb) metrics M_TOTAL_FUEL))))
 
   ; Composes ancestor policy sources onto `spec_raw[0..128]`.
   ; Writes 8-word `policy_res` (64 bytes) into `out_pol` (`len == 64`), returning `[0]` or `[1][err]`.
@@ -751,7 +756,10 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let out (call std/alloc/str_buf::str_buf_new 512))
+      (let s0 (add (len chk_raw) (len overlay_err)))
+      (let s1 (add (len c_chk_raw) (len expanded_exports)))
+      (let s2 (add (len contracted_src) (add (len smt_resp) (len wasm_bytes))))
+      (let out (call sb_with_cap (add 128 (add s0 (add s1 s2)))))
       (do (call std/alloc/str_buf::str_buf_push_u8 out 0))
       (do (call std/alloc/str_buf::str_buf_push_u8 out outcome))
       (do (call std/alloc/str_buf::str_buf_push_i64_le out (load metrics M_TOTAL_FUEL)))
@@ -768,7 +776,7 @@
       (do (call std/alloc/str_buf::str_buf_push_u32_bytes out contracted_src))
       (do (call std/alloc/str_buf::str_buf_push_u32_bytes out smt_resp))
       (do (call std/alloc/str_buf::str_buf_push_u32_bytes out wasm_bytes))
-      (let res (call std/alloc/str_buf::str_buf_finish out))
+      (let res (call sb_view out))
       (if (lt (len res) 1) (then (ret (call err_wrap "compile_verify: empty output"))))
       (ret res)))
 
