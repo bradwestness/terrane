@@ -62,3 +62,17 @@ jobs:
           cargo run --release --bin terrane -- lint plates --profile wasm
           cargo run --release --bin terrane -- lint _verifiedmark/conformance/valid --profile core
           cargo run --release --bin terrane -- lint _verifiedmark/conformance/profiles/wasm --profile wasm
+
+      - name: Zero-Rust bare-metal self-hosting gate
+        run: |
+          ./target/release/terrane build plates/terrane_native --native -o /tmp/terrane-native-s1
+          /tmp/terrane-native-s1 build plates/terrane_native --native -o /tmp/terrane-native-s2
+          cmp /tmp/terrane-native-s1 /tmp/terrane-native-s2
+          /tmp/terrane-native-s2 bootstrap --check
+          /tmp/terrane-native-s2 lint plates --profile wasm
+          /tmp/terrane-native-s2 lint _verifiedmark/conformance/valid --profile core
+          /tmp/terrane-native-s2 lint _verifiedmark/conformance/profiles/wasm --profile wasm
+          /tmp/terrane-native-s2 verify plates/std/core
+          /tmp/terrane-native-s2 test plates/std/core
+          /tmp/terrane-native-s2 test plates/std/tests
+          /tmp/terrane-native-s2 graph plates/std/core/.trn/fmt.trn

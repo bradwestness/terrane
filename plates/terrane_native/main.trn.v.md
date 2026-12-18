@@ -1,7 +1,7 @@
 # terrane_native/main
 
 Standalone zero-Rust native `terrane` CLI entrypoint supporting `--help`, `--version`, `lex`,
-`parse`, `check`, `prove` (via direct-kernel POSIX `smt.z3`), recursive `lint <dir|file>` (via
+`parse`, `check`, `graph <file>`, `prove` (via direct-kernel POSIX `smt.z3`), recursive `lint <dir|file>` (via
 direct-kernel `fs.list`), `verify <spec|dir>` (single-spec and recursive directory verification
 with multi-file `.trn/` and cross-plate dependency linking), `plate inspect <name>`, `plate verify <name>`,
 `wit <spec>`, `openapi <spec> [-o <out>]`, `doc <specs_dir> --out <dir>`, `init [name] [--lib|--workspace] [--force]`,
@@ -24,6 +24,7 @@ binaries), and `mcp` (JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp
 - `cli/init` (allow: `alloc, fs`)
 - `cli/mcp` (allow: `alloc`)
 - `cli/plate` (allow: `alloc, fs`)
+- `cli/spec` (allow: `alloc`)
 - `compiler` (allow: `alloc`)
 - `native` (allow: `alloc`)
 

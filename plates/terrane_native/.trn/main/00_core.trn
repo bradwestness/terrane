@@ -224,7 +224,7 @@
       (ret (call cur::slices_eq s (sub sl fl) fl suf 0 fl))))
 
   (fn run_lint_target
-    (params (ref path bytes))
+    (params (ref path bytes) (val core_only bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -251,10 +251,10 @@
             (if (gt elen 0)
               (then
                 (let full (subslice_bytes listing pos elen))
-                (if (call has_suffix full ".trn.v.md")
+                (if (call has_suffix full ".v.md")
                   (then
                     (let src (host fs.read_bytes full))
-                    (let parsed (call compiler/spec_parser::lint_spec_md src false))
+                    (let parsed (call compiler/spec_parser::lint_spec_md src core_only))
                     (set checked (add checked 1))
                     (if (or (lt (len parsed) 2) (ne (load parsed 0) 0))
                       (then
@@ -270,7 +270,7 @@
       (if (not (host fs.exists p))
         (then (do (host io.write_err "error: spec target not found\n")) (ret 1)))
       (let src (host fs.read_bytes p))
-      (let parsed (call compiler/spec_parser::lint_spec_md src false))
+      (let parsed (call compiler/spec_parser::lint_spec_md src core_only))
       (if (and (ge (len parsed) 2) (eq (load parsed 0) 0))
         (then
           (do (host io.write_bytes "lint ok: ") (host io.write_bytes p) (host io.write_bytes "\n"))
@@ -451,6 +451,7 @@
           (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
           (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
           (ret (call run_prove file mode))))
+      (if (eq cmd 3) (then (ret (call run_graph_native file))))
       (if (eq cmd 4)
         (then
           (let out_p (call find_tlv_bytes res 14))
@@ -495,7 +496,10 @@
       (if (eq cmd 18)
         (then (ret (call run_test_native file (call find_tlv_bytes res 25)))))
       (if (eq cmd 20)
-        (then (ret (call run_lint_target file))))
+        (then
+          (let prof (call find_tlv_bytes res 28))
+          (let is_core (call cur::slices_eq prof 0 (len prof) "core" 0 4))
+          (ret (call run_lint_target file is_core))))
       (if (eq cmd 21)
         (then (ret (call run_openapi file (call find_tlv_bytes res 14)))))
       (do (host io.write_err "error: command not yet enabled in terrane_native\n"))
