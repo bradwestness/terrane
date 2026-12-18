@@ -13,7 +13,9 @@ Supports module `const` declarations (decimal, `0x...` hex with `_`, and `bytes`
 `while`/`break`/`continue`, `do`, `ret`, `assert`, kernel `SYS_mmap` 16 MiB bump-arena allocation
 (`alloc`, `alloc_bytes`, `len`, `load`, `store`, `load_u8`, `store_u8`, `copy_bytes`, zero-copy
 `subslice_bytes`/`subslice_buf`, `arena_scope`), first-class string literal `bytes` expressions,
-dynamic `(host io.write_bytes <expr>)`, and `(host io.write_i64 <expr>)`.
+dynamic `(host io.write_bytes <expr>)`, `(host io.write_i64 <expr>)`, and direct-kernel POSIX file
+syscalls (`(host fs.write_bytes <path> <data>)`, `(host fs.read_bytes <path>)`,
+`(host fs.exists <path>)`, `(host fs.delete <path>)`).
 
 ## Permissions
 - Only: `alloc`
