@@ -243,6 +243,15 @@
           (if (eq asort 2) (then (let _r (call real_expr_add st nh))))
           (ret nh)))
 
+      ; (bnot x) -> (bvnot a) in bv64, (- (- 1) a) in Int
+      (if (and (eq flen 4) (eq fh 1584926290186))
+        (then
+          (let a (call encode_expr src ast node_count fn_tbl fn_count st pool out arg1 span_meta emit_checks))
+          (if (eq (load st ST_SMT_MODE) MODE_BV64)
+            (then (ret (call pool_sexpr1 st pool "bvnot" a))))
+          (let neg1 (call pool_intern_str st pool "(- 1)"))
+          (ret (call pool_sexpr2 st pool "-" neg1 a))))
+
       ; Variadic short-circuiting (and a b c...) / (or a b c...)
       (if (or (and (eq flen 3) (eq fh 12098656798)) (and (eq flen 2) (eq fh 92357996)))
         (then

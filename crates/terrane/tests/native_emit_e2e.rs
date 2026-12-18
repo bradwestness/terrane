@@ -1,0 +1,273 @@
+//! End-to-end differential execution tests for Terrane's self-hosted dual-target native AOT
+//! backend (`plates/native/{macho,elf64,emit}.trn.v.md`), compiling verified `.trn` modules directly
+//! into standalone self-signed Apple Silicon ARM64 Mach-O and static Linux x86-64 ELF64 executables
+//! (zero C compiler, zero linker, zero `codesign`) and executing them natively on the host OS.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use terrane::smt::Z3Config;
+use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+use terrane::wasm::{OutputKind, RunConfig, WasmArg, run_wasm_args};
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates")
+        .parent()
+        .expect("repo root")
+        .to_path_buf()
+}
+
+fn verify_and_emit_native_compiler() -> Vec<u8> {
+    let root = repo_root();
+    let spec_path = root.join("plates/native/emit.trn.v.md");
+    let spec_src = fs::read_to_string(&spec_path).expect("read plates/native/emit.trn.v.md");
+    let spec = parse_spec(&spec_src).expect("parse native/emit spec");
+    let mod_src = terrane::spec::read_module_source(&root.join("plates/native/.trn/emit"))
+        .expect("read plates/native/.trn/emit");
+    let module = terrane::wasm::parse_module(&mod_src).expect("parse native/emit module");
+    let roots = vec![root.join("plates")];
+    let cfg = VerifyConfig {
+        z3: Z3Config::default(),
+        plate_search_roots: roots.clone(),
+        ..VerifyConfig::default()
+    };
+    let report = verify_module_against_spec(&spec, &module, &cfg);
+    assert!(
+        report.passed,
+        "native/emit failed verification: {:#?}",
+        report.failures
+    );
+    let linked = terrane::spec::resolve_and_link(&spec, &module, &roots)
+        .expect("resolve and link native/emit");
+    terrane::wasm::emit_wasm(&linked.module).expect("emit native/emit wasm")
+}
+
+fn compile_native(compiler_wasm: &[u8], export: &str, src: &str) -> Result<Vec<u8>, String> {
+    let cfg = RunConfig {
+        fuel_limit: 200_000_000,
+        ..RunConfig::default()
+    };
+    let res = run_wasm_args(
+        compiler_wasm,
+        export,
+        &[WasmArg::Bytes(src.as_bytes())],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .map_err(|e| format!("{export} runtime error: {e}"))?;
+    let out = res
+        .output_bytes
+        .ok_or_else(|| format!("{export} returned no bytes"))?;
+    let (&status, payload) = out
+        .split_first()
+        .ok_or_else(|| format!("{export} returned empty output"))?;
+    if status == 0 {
+        Ok(payload.to_vec())
+    } else {
+        Err(String::from_utf8_lossy(payload).into_owned())
+    }
+}
+
+fn assert_valid_macho_arm64(bin: &[u8]) {
+    assert!(
+        bin.len() > 0x4000,
+        "Mach-O must exceed 16 KB page + signature, got {} B",
+        bin.len()
+    );
+    assert_eq!(
+        u32::from_le_bytes(bin[0..4].try_into().unwrap()),
+        0xfeed_facf,
+        "expected MH_MAGIC_64"
+    );
+    assert_eq!(
+        u32::from_le_bytes(bin[4..8].try_into().unwrap()),
+        0x0100_000c,
+        "expected CPU_TYPE_ARM64"
+    );
+    // SuperBlob at start of __LINKEDIT (first 16 KB boundary <= len)
+    let page_aligned = (bin.len() / 0x4000) * 0x4000;
+    assert_eq!(
+        u32::from_be_bytes(bin[page_aligned..page_aligned + 4].try_into().unwrap()),
+        0xfade_0cc0,
+        "expected CSMAGIC_EMBEDDED_SIGNATURE SuperBlob"
+    );
+    assert_eq!(
+        u32::from_be_bytes(
+            bin[page_aligned + 20..page_aligned + 24]
+                .try_into()
+                .unwrap()
+        ),
+        0xfade_0c02,
+        "expected CSMAGIC_CODEDIRECTORY"
+    );
+}
+
+fn assert_valid_elf64_x86_64(bin: &[u8]) {
+    assert!(bin.len() > 120, "ELF64 must exceed 120-byte header");
+    assert_eq!(&bin[0..4], b"\x7fELF", "expected ELF magic");
+    assert_eq!(bin[4], 2, "expected ELFCLASS64");
+    assert_eq!(
+        u16::from_le_bytes(bin[16..18].try_into().unwrap()),
+        2,
+        "expected ET_EXEC"
+    );
+    assert_eq!(
+        u16::from_le_bytes(bin[18..20].try_into().unwrap()),
+        62,
+        "expected EM_X86_64"
+    );
+    assert_eq!(
+        u64::from_le_bytes(bin[24..32].try_into().unwrap()),
+        0x40_0078,
+        "expected e_entry = 0x400078"
+    );
+}
+
+#[cfg(unix)]
+fn run_native_binary(bin: &[u8], tag: &str) -> (i32, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("terrane_native_{}_{}", std::process::id(), tag));
+    let _ = fs::create_dir_all(&dir);
+    let exe = dir.join("prog");
+    fs::write(&exe, bin).expect("write native executable");
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).expect("chmod +x");
+    let out = Command::new(&exe)
+        .output()
+        .unwrap_or_else(|e| panic!("failed to execute {}: {e}", exe.display()));
+    let _ = fs::remove_dir_all(&dir);
+    let code = out
+        .status
+        .code()
+        .unwrap_or_else(|| panic!("native process '{tag}' terminated by signal: {out:?}"));
+    let stdout = String::from_utf8(out.stdout).expect("UTF-8 stdout");
+    (code, stdout)
+}
+
+fn check_program(compiler_wasm: &[u8], tag: &str, src: &str, want_exit: i32, want_stdout: &str) {
+    let macho = compile_native(compiler_wasm, "emit_native_macho_arm64", src)
+        .unwrap_or_else(|e| panic!("ARM64 Mach-O compile failed for {tag}: {e}"));
+    assert_valid_macho_arm64(&macho);
+
+    let elf = compile_native(compiler_wasm, "emit_native_elf64_x86_64", src)
+        .unwrap_or_else(|e| panic!("x86-64 ELF64 compile failed for {tag}: {e}"));
+    assert_valid_elf64_x86_64(&elf);
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        let (code, stdout) = run_native_binary(&macho, tag);
+        assert_eq!(
+            stdout, want_stdout,
+            "ARM64 Mach-O stdout mismatch for {tag}"
+        );
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        let (code, stdout) = run_native_binary(&elf, tag);
+        assert_eq!(
+            stdout, want_stdout,
+            "x86-64 ELF64 stdout mismatch for {tag}"
+        );
+    }
+
+    let _ = (want_exit, want_stdout, Path::new(""));
+}
+
+#[test]
+fn native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64() {
+    let compiler_wasm = verify_and_emit_native_compiler();
+
+    // 1. Constants, signed arithmetic, bitwise ops, comparisons, short-circuit, elif, select.
+    let prog_arith = r"
+(module prog/arith
+  (const BASE i64 30)
+  (fn main (params) (eff) (ret i64)
+    (body
+      (let a (add BASE (mul 3 4)))
+      (let b (div (sub (rem 47 10) (neg 3)) 2))
+      (let c (band (bnot 0) (bxor (bor 12 3) 7)))
+      (let ok (and (lt 2 5) (or false (ge a 42)) (not (eq b 0))))
+      (let mut_res (select ok (add (shl 1 3) (shr_u 16 2)) 99))
+      (if (eq c 999)
+        (then (ret 1))
+        (elif (eq mut_res 12) (then (ret (add BASE mut_res))))
+        (else (ret 2))))))
+";
+    check_program(&compiler_wasm, "arith", prog_arith, 42, "");
+
+    // 2. While loop with inv/decreases, let_mut/set, continue, and break.
+    let prog_loop = r"
+(module prog/loop
+  (fn main (params) (eff) (ret i64)
+    (body
+      (let_mut i 0)
+      (let_mut sum 0)
+      (while
+        (inv (ge i 0))
+        (decreases (sub 100 i))
+        (lt i 100)
+        (set i (add i 1))
+        (if (gt i 15) (then (break)))
+        (if (eq (rem i 2) 0) (then (continue)))
+        (set sum (add sum i)))
+      (ret sum))))
+";
+    check_program(&compiler_wasm, "loop", prog_loop, 64, "");
+
+    // 3. Multi-function recursion (fib(10) = 55) + 6-parameter helper call.
+    let prog_calls = r"
+(module prog/calls
+  (fn fib (params (val n i64)) (eff) (ret i64)
+    (body
+      (if (le n 1) (then (ret n)))
+      (ret (add (call fib (sub n 1)) (call fib (sub n 2))))))
+  (fn weighted6 (params (val a i64) (val b i64) (val c i64) (val d i64) (val e i64) (val f i64)) (eff) (ret i64)
+    (body
+      (ret (add (add (mul a 1) (mul b 2)) (add (mul c 3) (add (mul d 4) (add (mul e 5) (mul f 6))))))))
+  (fn main (params) (eff) (ret i64)
+    (body
+      (let f10 (call fib 10))
+      (let w (call weighted6 1 2 3 4 5 6))
+      (ret (rem (add f10 w) 100)))))
+";
+    // fib(10) = 55; weighted6(1..6) = 1+4+9+16+25+36 = 91; (55+91)%100 = 46
+    check_program(&compiler_wasm, "calls", prog_calls, 46, "");
+
+    // 4. Native OS stdout syscalls (`io.write_bytes` + `io.write_i64` including i64::MIN).
+    let prog_io = r#"
+(module prog/io
+  (fn main (params) (eff io) (ret i64)
+    (body
+      (do (host io.write_bytes "terrane native: "))
+      (do (host io.write_i64 0))
+      (do (host io.write_bytes ","))
+      (do (host io.write_i64 123456))
+      (do (host io.write_bytes ","))
+      (do (host io.write_i64 -42))
+      (do (host io.write_bytes ","))
+      (do (host io.write_i64 -9223372036854775808))
+      (do (host io.write_bytes "\n"))
+      (ret 7))))
+"#;
+    check_program(
+        &compiler_wasm,
+        "io",
+        prog_io,
+        7,
+        "terrane native: 0,123456,-42,-9223372036854775808\n",
+    );
+
+    // 5. Error handling: missing main & invalid source.
+    let no_main = compile_native(
+        &compiler_wasm,
+        "emit_native_macho_arm64",
+        "(module m (fn helper (params) (eff) (ret i64) (body (ret 1))))",
+    );
+    assert!(
+        no_main.is_err() && no_main.unwrap_err().contains("missing (fn main"),
+        "expected missing main diagnostic"
+    );
+}

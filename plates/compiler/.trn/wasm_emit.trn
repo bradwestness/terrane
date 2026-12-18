@@ -1577,13 +1577,15 @@
           (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
           (ret (call write_u8 out pos 69))))
 
-      ; (neg x) -> i64.const 0; x; i64.sub
+      ; (neg x) -> i64.const 0; x; i64.sub; (bnot x) -> x; i64.const -1; i64.xor
       (if (and (eq flen 3) (eq fh 12098878715))
         (then
-          (set pos (call write_u8 out pos 66))
-          (set pos (call write_u8 out pos 0))
+          (set pos (call write_u8 out (call write_u8 out pos 66) 0))
+          (ret (call write_u8 out (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos) 125))))
+      (if (and (eq flen 4) (eq fh 1584926290186))
+        (then
           (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl arg1 out pos))
-          (ret (call write_u8 out pos 125))))
+          (ret (call write_u8 out (call write_u8 out (call write_u8 out pos 66) 127) 133))))
 
       ; Short-circuiting (and a b c...) / (or a b c...) — supports variadic 2+ operands!
       ; (and a b) -> a; if (result i32) { b } else { i32.const 0 } end
