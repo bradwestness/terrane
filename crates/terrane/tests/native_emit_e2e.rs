@@ -1346,7 +1346,14 @@ fn assert_native_mcp_stdio(native_cli: &std::path::Path, root: &std::path::Path)
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_prove_fn\",\"arguments\":{\"path\":\"plates/std/core/.trn/fmt.trn\"}}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_verify_file\",\"arguments\":{\"spec_path\":\"plates/greeter/main.trn.v.md\"}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_std_catalog\",\"arguments\":{\"filter\":\"fmt\"}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_std_catalog\",\"arguments\":{\"filter\":\"fmt\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_graph_put\",\"arguments\":{\"source\":\"(module demo (fn inc (params (val x i64)) (eff) (req (ge x 0)) (ens (gt result x)) (ret i64) (body (ret (add x 1)))))\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_graph_put\",\"arguments\":{\"source\":\"(fn dbl (params (val x i64)) (eff) (ret i64) (body (ret (add x x))))\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_graph_snapshot\",\"arguments\":{}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_check\",\"arguments\":{}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_prove\",\"arguments\":{}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_verify_spec\",\"arguments\":{\"spec\":\"# demo\\n\\n## Permissions\\n- Only: `pure`\\n\\n## Behavior\\n\\n### `inc(x: int) -> int`\\n- Given `x >= 0`\\n- Returns `result > x`\\n\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_run\",\"arguments\":{\"function\":\"inc\",\"args\":[41]}}}\n"
     );
     let mut mcp = std::process::Command::new(native_cli)
         .current_dir(root)
@@ -1369,21 +1376,36 @@ fn assert_native_mcp_stdio(native_cli: &std::path::Path, root: &std::path::Path)
         .collect();
     assert_eq!(
         mcp_lines.len(),
-        5,
-        "expected 5 JSON-RPC responses: {mcp_lines:?}"
+        12,
+        "expected 12 JSON-RPC responses: {mcp_lines:?}"
     );
     assert!(mcp_lines[0].contains("\"terrane-oracle\""));
     assert!(mcp_lines[1].contains("\"terrane_prove_fn\""));
     assert!(mcp_lines[2].contains("\\\"proved\\\":43,\\\"total\\\":43"));
     assert!(
-        mcp_lines[3].contains("\\\"ok\\\":true") && mcp_lines[3].contains("\\\"wasm_bytes\\\":"),
-        "mcp[3]={}",
-        mcp_lines[3]
+        mcp_lines[3].contains("\\\"ok\\\":true") && mcp_lines[3].contains("\\\"wasm_bytes\\\":")
+    );
+    assert!(mcp_lines[4].contains("std/core/fmt") && mcp_lines[4].contains("pure"));
+    assert!(
+        mcp_lines[5].contains("\\\"module\\\":\\\"demo\\\"")
+            && mcp_lines[5].contains("\\\"inc\\\"")
+    );
+    assert!(mcp_lines[6].contains("\\\"dbl\\\""));
+    assert!(
+        mcp_lines[7].contains("\\\"root_hash\\\":") && mcp_lines[7].contains("\\\"nodes\\\":[")
+    );
+    assert!(mcp_lines[8].contains("\\\"ok\\\":true,\\\"functions\\\":2"));
+    assert!(
+        mcp_lines[9].contains("\\\"all_proved\\\":true")
+            && mcp_lines[9].contains("\\\"proved\\\":1")
     );
     assert!(
-        mcp_lines[4].contains("std/core/fmt") && mcp_lines[4].contains("pure"),
-        "mcp[4]={}",
-        mcp_lines[4]
+        mcp_lines[10].contains("\\\"passed\\\":true")
+            && mcp_lines[10].contains("\\\"obligations_proved\\\":1")
+    );
+    assert!(
+        mcp_lines[11].contains("\\\"return_value\\\":\\\"42\\\"")
+            && mcp_lines[11].contains("\\\"exit_code\\\":0")
     );
 }
 
