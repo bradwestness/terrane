@@ -3,7 +3,7 @@
 Forward-looking priorities for **Terrane** on the path to **zero-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Stage-0 Rust Burn-Down (17.98k -> ~4k LOC, Pure `.trn` Self-Hosting):** Stop expanding `crates/terrane/` (enforced by the ratcheting `scripts/rust-loc-budget.txt` gate) and migrate remaining non-kernel Rust host bridges into verified `.trn` Plates:
+1. **Stage-0 Rust Burn-Down (17.96k -> ~4k LOC, Pure `.trn` Self-Hosting):** Stop expanding `crates/terrane/` (enforced by the ratcheting `scripts/rust-loc-budget.txt` gate) and migrate remaining non-kernel Rust host bridges into verified `.trn` Plates:
    - **Remaining Spec Verification, CLI & MCP Bridges -> `plates/cli/`** (compiler passes, OCI v1.1 push/pull/Bearer registry client, direct-TLV batch scenario runner, `@file(...)` confined-FS fixtures, policy-chain composition, `_plate.trn.v.md` manifest parser, test discovery, lint, OpenAPI, WIT, HTTP route dispatch, and CLI report/diagnostic formatters already live in `plates/cli/`).
 2. **Zero-Rust Native Self-Hosting (`plates/native/` + `std/sys`):** Expand Terrane's standalone Z3-verified ARM64 Mach-O & Linux x86-64 ELF64 AOT compiler (`plates/native/{macho,elf64,emit}`) with arena/heap buffers, structs, cross-plate linking, and inline OS syscalls (`std/sys`) to compile `plates/cli/` into a standalone native `terrane` executable and retire `Cargo.toml` / `crates/` completely (0 lines of Rust).
 

@@ -9,7 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::smt::Z3Config;
 use terrane::spec::{
-    VerifyConfig, build_executable_plate, default_build_output_path, inspect_plate,
+    HttpPlateServer, OciRef, ServePlateConfig, VerifyConfig, build_executable_plate,
+    default_build_output_path, inspect_plate, pull_plate_oci, push_plate_oci, resolve_oci_token,
     resolve_plate_target, run_executable_plate_with_config, verify_directory,
 };
 use terrane::wasm::{RunConfig, TypedVal};
@@ -251,6 +252,115 @@ pub(crate) fn cmd_run_plate(
     }
     if res.exit_code != 0 {
         std::process::exit(res.exit_code);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cmd_serve(
+    target: Option<&Path>,
+    host: Option<String>,
+    port: Option<u16>,
+    verify: bool,
+    z3: String,
+    fs_root: Option<&Path>,
+    fs_read_only: bool,
+    release: bool,
+) -> Result<()> {
+    let cfg = ServePlateConfig {
+        host: host.unwrap_or_else(|| "127.0.0.1".to_owned()),
+        port: port.unwrap_or(8080),
+        plates_root: default_plates_root(),
+        fs_root: fs_root.map(Path::to_path_buf),
+        fs_read_only,
+        verify_before_serve: verify,
+        z3_binary: z3,
+        release,
+    };
+    let server = HttpPlateServer::bind(target, &cfg)?;
+    let addr = server.local_addr()?;
+    let mode = if release { "release" } else { "debug" };
+    println!(
+        "terrane serve: '{}' (mode={mode}, merkle=#{}) listening on http://{addr}",
+        server.plate_name(),
+        &server.merkle_hash()[..16.min(server.merkle_hash().len())]
+    );
+    for r in server.routes() {
+        println!("  {:7} {:<24} -> {}", r.method, r.path, r.handler);
+    }
+    server.serve_forever()
+}
+
+pub(crate) fn cmd_pull_plate(
+    oci_ref_raw: &str,
+    expected_hash: Option<&str>,
+    out_dir: Option<&Path>,
+    json: bool,
+) -> Result<()> {
+    let oci_ref = OciRef::parse(oci_ref_raw).map_err(anyhow::Error::msg)?;
+    let token = resolve_oci_token(None);
+    let res = pull_plate_oci(&oci_ref, expected_hash, out_dir, token.as_deref())
+        .map_err(anyhow::Error::msg)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&res)?);
+    } else {
+        let comp = res
+            .component_path
+            .as_deref()
+            .map_or_else(String::new, |p| format!(", component={p}"));
+        println!(
+            "plate pull ok: '{}' ({} file(s), blake3:{}) -> {}{comp}",
+            res.plate,
+            res.files_unpacked,
+            &res.merkle_blake3[..16],
+            res.installed_dir
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn cmd_push_plate(
+    plate_target: &str,
+    oci_ref_raw: &str,
+    plates_dir: Option<&Path>,
+    include_component: bool,
+    json: bool,
+) -> Result<()> {
+    let oci_ref = OciRef::parse(oci_ref_raw).map_err(anyhow::Error::msg)?;
+    let default_root = plates_dir.map_or_else(default_plates_root, Path::to_path_buf);
+    let (plate_name, plates_root) =
+        resolve_plate_target(Some(Path::new(plate_target)), &default_root)
+            .map_err(anyhow::Error::msg)?;
+    let mut search_roots = vec![plates_root.clone()];
+    for r in VerifyConfig::default().plate_search_roots {
+        if !search_roots.contains(&r) {
+            search_roots.push(r);
+        }
+    }
+    let token = resolve_oci_token(None);
+    let res = push_plate_oci(
+        &plate_name,
+        &plates_root,
+        &search_roots,
+        &oci_ref,
+        include_component,
+        token.as_deref(),
+    )
+    .map_err(anyhow::Error::msg)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&res)?);
+    } else {
+        let comp = res
+            .component_bytes
+            .map_or_else(String::new, |n| format!(", component={n}B"));
+        println!(
+            "plate push ok: '{}' -> {} (tar={}B{comp}, blake3:{}, {})",
+            res.plate,
+            res.reference,
+            res.plate_tar_bytes,
+            &res.merkle_blake3[..16],
+            res.manifest_digest
+        );
     }
     Ok(())
 }

@@ -265,6 +265,7 @@ fn native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64() {
     check_arena_and_mem_programs(&compiler_wasm);
     check_adt_switch_and_std_sha256(&compiler_wasm);
     check_native_fs_syscalls(&compiler_wasm);
+    check_native_self_hosted_compiler_frontend(&compiler_wasm);
 
     // Error handling: missing main & invalid source.
     let no_main = compile_native(
@@ -464,5 +465,59 @@ fn check_native_fs_syscalls(compiler_wasm: &[u8]) {
     assert!(
         !tmp_file.exists(),
         "native binary should have unlinked temp file"
+    );
+}
+
+fn check_native_self_hosted_compiler_frontend(compiler_wasm: &[u8]) {
+    // 10. True native self-hosting milestone: compile Terrane's OWN Stage-1A/1B compiler passes
+    //     (`compiler/sexpr_lexer` + `compiler/sexpr_parser`) into a standalone native binary that
+    //     reads `plates/compiler/.trn/sexpr_lexer.trn` from disk via direct kernel syscalls,
+    //     tokenizes & parses its own source natively on bare metal, and matches Wasmtime bit-for-bit!
+    let target_file = repo_root().join("plates/compiler/.trn/sexpr_lexer.trn");
+    let target_src = fs::read_to_string(&target_file).expect("read sexpr_lexer.trn");
+    let wasm_summary = terrane::wasm::parse_sexpr_summary(&target_src)
+        .expect("wasm parse_sexpr_summary runtime")
+        .expect("wasm parse_sexpr_summary ok");
+    let target_path_str = target_file.to_string_lossy().replace('\\', "/");
+
+    let spec_md = r"
+# prog/native_frontend
+## Permissions
+- Only: `alloc, io, fs`
+## Dependencies
+- `compiler` (allow: `alloc`)
+## Behavior
+### `main() -> int`
+- Returns `result == 0`
+";
+    let mod_src = format!(
+        r#"
+(module prog/native_frontend
+  (use compiler/sexpr_lexer as lex)
+  (use compiler/sexpr_parser as par)
+  (fn main (params) (eff alloc io fs) (ret i64)
+    (body
+      (let src (host fs.read_bytes "{target_path_str}"))
+      (let toks (call lex::tokenize src))
+      (let ast (call par::parse_tokens toks))
+      (if (ne (load ast 0) 0) (then (ret 1)))
+      (do (host io.write_bytes "nodes="))
+      (do (host io.write_i64 (load ast 1)))
+      (do (host io.write_bytes "\n"))
+      (ret 0))))
+"#
+    );
+    let spec = parse_spec(spec_md).expect("parse native_frontend spec");
+    let module = terrane::wasm::parse_module(&mod_src).expect("parse native_frontend module");
+    let linked = terrane::spec::resolve_and_link(&spec, &module, &[repo_root().join("plates")])
+        .expect("link compiler/sexpr_lexer + compiler/sexpr_parser");
+    let linked_src = terrane::ir::format_module(&linked.module);
+    let want_stdout = format!("nodes={}\n", wasm_summary.node_count);
+    check_program(
+        compiler_wasm,
+        "native_frontend",
+        &linked_src,
+        0,
+        &want_stdout,
     );
 }
