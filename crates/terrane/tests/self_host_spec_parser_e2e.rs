@@ -144,7 +144,7 @@ fn assert_spec_parity(rel: &Path, text: &str, sh: &SelfHostSpecOutput) {
     }
     assert_eq!(
         sh.scenario_count,
-        rust_spec.scenarios.len(),
+        rust_spec.scenario_count,
         "scenario count mismatch on {}",
         rel.display()
     );

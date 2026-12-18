@@ -6,19 +6,16 @@
 //! reports structured per-spec results.
 
 use crate::ir::Type;
-use crate::spec::ast::{CaseValue, ExpectFailure, Scenario, Spec, TypedCallScenario};
+use crate::spec::ast::{ExpectFailure, Spec};
 use crate::spec::bindings::collect_ancestor_bindings;
 use crate::spec::parse_spec;
 use crate::spec::plate::{PLATE_FILENAME, resolve_spec_module_path};
 use crate::spec::policy::apply_policy_ceiling;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use crate::wasm::tlv::TlvReader;
-use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, TypedVal, parse_module, run_wasm_args,
-};
+use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, parse_module, run_wasm_args};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -118,43 +115,16 @@ pub(crate) fn infer_plate_search_roots(spec_path: &Path, extra_roots: &[PathBuf]
     roots
 }
 
-fn covered_callees(spec: &Spec) -> BTreeSet<String> {
-    let mut set = BTreeSet::new();
-    for sc in &spec.scenarios {
-        match sc {
-            Scenario::AssertEq { callee, .. } => _ = set.insert(callee.clone()),
-            Scenario::TypedCall(c) => _ = set.insert(c.callee.clone()),
-            Scenario::StateMachine(sm) => _ = set.insert(sm.callee.clone()),
-            Scenario::Simulate(sim) => _ = set.insert(sim.callee.clone()),
-            Scenario::Property(p) => _ = set.insert(p.callee.clone()),
-            Scenario::Stateful(s) => {
-                set.insert(s.owner.clone());
-                set.extend(s.steps.iter().map(|st| st.callee.clone()));
-            }
-            Scenario::Sequence(seq) => set.extend(seq.steps.iter().map(|st| st.callee.clone())),
-            Scenario::AlgebraicProperty(_) | Scenario::Topology(_) => {}
-        }
-    }
-    set
-}
-
 fn synthesize_auto_test_scenarios(spec: &mut Spec) {
     if spec.expect_failure.is_some() {
         return;
     }
-    let covered = covered_callees(spec);
-    for exp in &spec.exports {
-        if exp.params.is_empty() && exp.ret == Type::Bool && !covered.contains(&exp.name) {
-            spec.scenarios.push(Scenario::TypedCall(TypedCallScenario {
-                callee: exp.name.clone(),
-                label: Some(format!("test {}", exp.name)),
-                args: Vec::new(),
-                expected_return: Some(CaseValue::Val(TypedVal::Bool(true))),
-                expected_stdout: None,
-                seed: None,
-            }));
-        }
-    }
+    spec.auto_test_exports = spec
+        .exports
+        .iter()
+        .filter(|e| e.params.is_empty() && e.ret == Type::Bool)
+        .map(|e| e.name.clone())
+        .collect();
 }
 
 fn evaluate_expected_failure(

@@ -437,8 +437,8 @@ fn markdown_spec_rejects_unsafe_file_fixtures() {
             sym_rep
                 .failures
                 .iter()
-                .any(|f| f.message.contains("outside fixture root")),
-            "expected outside-root error, got: {sym_rep:#?}"
+                .any(|f| f.stage == "scenario" && f.message.contains("fixture load failed")),
+            "expected confined-fs fixture load rejection, got: {sym_rep:#?}"
         );
     }
 }
@@ -901,7 +901,7 @@ Clamps `x` into the closed interval `[lo, hi]`.
     );
     assert_eq!(exp.requires.len(), 1);
     assert_eq!(exp.ensures.len(), 2);
-    assert_eq!(spec.scenarios.len(), 4);
+    assert_eq!(spec.scenario_count, 4);
 
     let wit = export_wit_self_hosted(md).expect("export wit");
     assert!(wit.contains("/// Deterministic clamping utilities with rich documentation."));
@@ -1140,30 +1140,62 @@ fn fuzz_run_cap_and_sampler_errors_fail_verification_explicitly() {
         "Property run count > 100_000 must fail at parse time"
     );
 
-    // Programmatic invalid AlgebraicPropertyScenario (`lo > hi`) must fail verification rather than silently passing.
-    let mut spec = parse_spec(
-        "# bad_prop\n\n## Permissions\n- Only: pure\n\n## Behavior\n\n### `id(x: int) -> int`\n\n#### Fuzz (5 runs, `x`: int(0..=10))\n- `id(x) == x`\n",
-    )
-    .expect("parse valid spec");
-    if let terrane::spec::Scenario::AlgebraicProperty(p) = &mut spec.scenarios[0] {
-        p.vars[0].generator = terrane::spec::FuzzGen::IntRange { lo: 10, hi: 5 };
-    }
+    // Direct invalid generator range (`lo > hi`) must fail inside `cli.wasm::run_algebraic_property`.
     let module = parse_module(
         "(module bad_prop (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))",
     )
     .expect("parse module");
-    let report = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    let wasm = terrane::wasm::emit_wasm(&module).expect("emit wasm");
+    let mut gens = Vec::new();
+    gens.extend_from_slice(&1u32.to_le_bytes());
+    gens.push(1u8); // IntRange
+    gens.extend_from_slice(&10i64.to_le_bytes());
+    gens.extend_from_slice(&5i64.to_le_bytes());
+    let mut meta = Vec::new();
+    meta.extend_from_slice(&1u32.to_le_bytes());
+    meta.extend_from_slice(&2u32.to_le_bytes());
+    meta.extend_from_slice(b"id");
+    meta.extend_from_slice(&0u32.to_le_bytes());
+    let mut req = Vec::new();
+    req.extend_from_slice(&1_000_000i64.to_le_bytes());
+    req.extend_from_slice(&(-1i64).to_le_bytes());
+    req.extend_from_slice(&(-1i64).to_le_bytes());
+    req.extend_from_slice(&5u32.to_le_bytes());
+    req.extend_from_slice(&1i64.to_le_bytes());
+    req.push(0u8); // Eq
+    req.extend_from_slice(&1u32.to_le_bytes());
+    req.extend_from_slice(&1u32.to_le_bytes());
+    req.extend_from_slice(b"x");
+    req.extend_from_slice(&u32::try_from(gens.len()).unwrap().to_le_bytes());
+    req.extend_from_slice(&gens);
+    req.extend_from_slice(&6u32.to_le_bytes());
+    req.extend_from_slice(b"(id x)");
+    req.extend_from_slice(&1u32.to_le_bytes());
+    req.extend_from_slice(b"x");
+    req.extend_from_slice(&u32::try_from(meta.len()).unwrap().to_le_bytes());
+    req.extend_from_slice(&meta);
+    let out = terrane::wasm::run_wasm_args(
+        terrane::wasm::BOOTSTRAP_CLI_WASM,
+        "run_algebraic_property",
+        &[
+            terrane::wasm::WasmArg::Bytes(&wasm),
+            terrane::wasm::WasmArg::Bytes(&req),
+        ],
+        terrane::wasm::OutputKind::Bytes,
+        &terrane::wasm::RunConfig {
+            fuel_limit: 100_000_000,
+            allowed_effects_mask: Some(2047),
+            wasm_exec_typed_module: Some(std::sync::Arc::new(module)),
+            ..terrane::wasm::RunConfig::default()
+        },
+    )
+    .expect("run_algebraic_property")
+    .output_bytes
+    .expect("bytes");
+    let text = String::from_utf8_lossy(&out);
     assert!(
-        !report.passed,
-        "invalid property range must fail verification"
-    );
-    assert!(
-        report
-            .failures
-            .iter()
-            .any(|f| f.stage == "property" && f.message.contains("empty integer range")),
-        "expected invalid range diagnostic, got: {:#?}",
-        report.failures
+        text.contains("empty integer range"),
+        "expected empty integer range diagnostic, got: {text:?}"
     );
 }
 

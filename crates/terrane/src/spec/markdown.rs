@@ -8,10 +8,9 @@
 
 use crate::ir::Type;
 use crate::spec::ast::{
-    Budget, CapabilityPolicy, CaseValue, DepSpec, ExpectFailure, ExportSpec, ParamSpec, RouteSpec,
-    Spec, SpecParseError, TypeInvariant,
+    Budget, CapabilityPolicy, DepSpec, ExpectFailure, ExportSpec, ParamSpec, RouteSpec, Spec,
+    SpecParseError, TypeInvariant,
 };
-use crate::spec::markdown_values::decode_scenarios;
 use crate::spec::policy::mask_to_effects;
 use crate::wasm::tlv::{TlvReader, call_wasm_bytes};
 use crate::wasm::{BOOTSTRAP_CLI_WASM, SmtMode, TypedVal};
@@ -25,7 +24,6 @@ const TAG_BYTES: u8 = 4;
 const TAG_BUF: u8 = 5;
 const TAG_STRUCT: u8 = 6;
 const TAG_ENUM: u8 = 7;
-const TAG_FILE: u8 = 9;
 
 pub(crate) fn md_err(line: usize, msg: impl Into<String>) -> SpecParseError {
     SpecParseError {
@@ -135,29 +133,6 @@ fn decode_spec_val(r: &mut TlvReader<'_>) -> Result<TypedVal, SpecParseError> {
     }
 }
 
-pub(crate) fn decode_case_val(r: &mut TlvReader<'_>) -> Result<CaseValue, SpecParseError> {
-    let peek = *r
-        .rest()
-        .first()
-        .ok_or_else(|| md_err(1, "truncated CaseValue TLV"))?;
-    if peek == TAG_FILE {
-        let _ = r.read_u8().map_err(rt_err)?;
-        return Ok(CaseValue::FileBytes(r.read_str().map_err(rt_err)?));
-    }
-    Ok(CaseValue::Val(decode_spec_val(r)?))
-}
-
-pub(crate) fn decode_case_val_list(
-    r: &mut TlvReader<'_>,
-) -> Result<Vec<CaseValue>, SpecParseError> {
-    let cnt = r.read_u32().map_err(rt_err)?;
-    let mut out = Vec::with_capacity(cnt.min(64));
-    for _ in 0..cnt {
-        out.push(decode_case_val(r)?);
-    }
-    Ok(out)
-}
-
 fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
     let name = r.read_str().map_err(rt_err)?;
     let doc = read_opt_str(r)?;
@@ -185,7 +160,11 @@ fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
     let exports = decode_exports(r)?;
     let bindings = decode_bindings(r)?;
     let routes = decode_routes(r)?;
-    let scenarios = decode_scenarios(r)?;
+    let scenarios_tlv = r.read_bytes().map_err(rt_err)?;
+    let scenario_count = scenarios_tlv
+        .get(..4)
+        .and_then(|b| <[u8; 4]>::try_from(b).ok())
+        .map_or(0, |b| u32::from_le_bytes(b) as usize);
     let opt_u32 = |v: i64| (v >= 0).then(|| u32::try_from(v).unwrap_or(u32::MAX));
     let read_opt = |r: &mut TlvReader<'_>| r.read_i64().map(opt_u32).map_err(rt_err);
     let [
@@ -235,7 +214,9 @@ fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
             max_fn_lines,
             max_file_lines,
         },
-        scenarios,
+        scenario_count,
+        scenarios_tlv,
+        auto_test_exports: Vec::new(),
         is_test_spec,
         is_interface,
         bindings,

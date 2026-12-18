@@ -35,7 +35,6 @@ pub mod self_host_smt;
 pub mod self_host_spec;
 mod self_host_spec_decode;
 pub mod self_host_values;
-pub mod self_host_verify;
 mod smt_rt;
 pub mod spec_lint;
 pub mod tlv;
@@ -108,7 +107,6 @@ pub use self_host_values::{
     eval_oracle_sexpr_self_hosted, parse_int_val_self_hosted, parse_value_tlv_self_hosted,
     sample_range_self_hosted, split_table_row_self_hosted, split_top_level_self_hosted,
 };
-pub use self_host_verify::{FuzzGen, FuzzVar};
 pub use spec_lint::{SelfHostLintSummary, lint_markdown_spec_self_hosted};
 pub use typed_bridge::run_wasm_typed;
 pub use typed_val::{TypedRunResult, TypedVal};

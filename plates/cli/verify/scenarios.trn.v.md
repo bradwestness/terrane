@@ -7,11 +7,12 @@ scenarios, and `## Expect Failure` evaluation) executing target Wasm modules via
 `(host wasm.exec ...)` protocol v2.
 
 ## Permissions
-- Only: `alloc, wasm`
+- Only: `alloc, fs, wasm`
 
 ## Dependencies
 - `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
+- `std/fs` (allow: `alloc, fs`)
 - `compiler` (allow: `alloc`)
 - `cli/http` (allow: `alloc`)
 
@@ -106,4 +107,15 @@ Evaluates a `## Expect Failure` contract (`stage`, optional `contains`, and veri
 status/failures) and returns the standard scenario result envelope (`passed = 1` iff matched).
 
 - Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
+
+### `run_all_spec_scenarios(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Executes an entire hydrated `.trn.v.md` scenario batch (raw `cli/spec/hydrate` scenarios TLV plus
+optional auto-generated zero-arg `() -> bool` `## Tests` calls), resolving `@file(...)` fixtures
+against confined read-only `fix0/`..`fixN/` mounts via `std/fs/file`, dispatching all 8 scenario
+kinds (`TypedCall`, `Property`, `StateMachine`, `Simulate`, `Topology`, `Sequence`,
+`AlgebraicProperty`, `Stateful`), and returning a single merged scenario result envelope.
+
+- Given `len(req_tlv) <= 16777216`
 - Returns `len(result) >= 1`

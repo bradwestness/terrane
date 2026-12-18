@@ -13,8 +13,7 @@ use crate::spec::plate::dir_trn_files;
 use crate::spec::policy::{
     budget_complexity_limits, effects_to_mask, mask_to_effects, pack_cap_flags,
 };
-use crate::spec::scenario_bridge::run_extremal_budget_stress;
-use crate::spec::scenarios::run_all_scenarios;
+use crate::spec::scenarios::{run_all_scenarios, run_extremal_budget_stress};
 use crate::spec::verify_contracts::{
     encode_exports_tlv, encode_invariants_tlv, hydrate_expanded_requires,
 };

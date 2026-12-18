@@ -472,6 +472,14 @@ Evaluates a `## Expect Failure` contract via `cli/verify/scenarios`.
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 1`
 
+### `run_all_spec_scenarios(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Executes a complete hydrated `.trn.v.md` scenario batch (including `@file(...)` fixture resolution
+and `## Tests` auto-execution) via `cli/verify/scenarios`.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
 ### `lint_specs(req_tlv: bytes) -> bytes`
 
 Discovers and lints VerifiedMark `.trn.v.md` / `.v.md` specifications across mounted target roots via `cli/workspace/lint`, formatting either human-readable text or JSON diagnostics.

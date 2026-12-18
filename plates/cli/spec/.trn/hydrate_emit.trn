@@ -218,9 +218,10 @@
           (then (let _hw (call std/alloc/str_buf::str_buf_push_u32_slice out md ho hl)))
           (else (let _h0 (call std/alloc/str_buf::str_buf_push_u32_le out 0))))
         (set ri (add ri 1)))
-      ; 13. scenarios (substituting constants into Property & AlgebraicProperty)
+      ; 13. scenarios (length-prefixed `[u32 byte_len][u32 sc_cnt][scenarios...]`, substituting constants)
       (let spl (len scenarios_pool))
-      (let _scc (call std/alloc/str_buf::str_buf_push_u32_le out sc_cnt))
+      (let sc_sb (call std/alloc/str_buf::str_buf_new 256))
+      (let _scc (call std/alloc/str_buf::str_buf_push_u32_le sc_sb sc_cnt))
       (let_mut si 0)
       (while
         (inv (and (ge si 0) (le si sc_cnt)))
@@ -235,9 +236,10 @@
               (then
                 (let raw_sc (call copy_slice scenarios_pool so sl))
                 (let sub_sc (call cli/spec/hydrate_meta::subst_property_scenario_consts raw_sc sexpr_consts))
-                (let _sw (call std/alloc/str_buf::str_buf_push_bytes out sub_sc)))
-              (else (let _sw (call std/alloc/str_buf::str_buf_push_slice out scenarios_pool so sl))))))
+                (let _sw (call std/alloc/str_buf::str_buf_push_bytes sc_sb sub_sc)))
+              (else (let _sw (call std/alloc/str_buf::str_buf_push_slice sc_sb scenarios_pool so sl))))))
         (set si (add si 1)))
+      (let _scb (call std/alloc/str_buf::str_buf_push_u32_bytes out (call std/alloc/str_buf::str_buf_finish sc_sb)))
       (ret unit)))
 
   (fn emit_spec_tlv
