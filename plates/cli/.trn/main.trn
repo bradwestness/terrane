@@ -858,6 +858,24 @@
     (body
       (ret (call cli/workspace/fmt::format_graph_snapshot req_tlv))))
 
+  (fn emit_native_macho_arm64
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 262144))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call native/emit::emit_native_macho_arm64 source))))
+
+  (fn emit_native_elf64_x86_64
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 262144))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call native/emit::emit_native_elf64_x86_64 source))))
+
   (fn parse_entrypoint_args
     (params (ref req_tlv bytes))
     (eff alloc)

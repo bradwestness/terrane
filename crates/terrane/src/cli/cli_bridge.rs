@@ -101,7 +101,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<(u8, CliFields)> {
         let val = r.read_str()?;
         match tag {
             1 => pos.push(val),
-            2..=9 | 22..=24 | 29 | 31 => f.flags |= 1u64 << u32::from(tag),
+            2..=9 | 22..=24 | 29 | 31 | 34 => f.flags |= 1u64 << u32::from(tag),
             10 => f.z3 = Some(val),
             11 => f.smt_mode = Some(val.parse::<SmtMode>().map_err(anyhow::Error::msg)?),
             12 => f.fns.push(val),

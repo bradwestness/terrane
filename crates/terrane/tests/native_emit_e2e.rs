@@ -635,3 +635,86 @@ fn native_compiler_reaches_bit_exact_stage2_eq_stage3_fixed_point() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_emit_and_build_native_produce_runnable_executables() {
+    let bin = env!("CARGO_BIN_EXE_terrane");
+    let dir = std::env::temp_dir().join(format!("terrane_cli_native_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("demo/.trn")).expect("create demo plate dir");
+
+    // 1. `terrane emit <file> -o <out> --native`
+    let trn_file = dir.join("hello.trn");
+    let emit_out = dir.join("hello_native");
+    fs::write(
+        &trn_file,
+        "(module hello (fn main (params) (eff io) (ret i64) (body (do (host io.write_bytes \"terrane-native-ok\\n\")) (ret 0))))",
+    )
+    .expect("write hello.trn");
+    let emit_res = std::process::Command::new(bin)
+        .args(["emit"])
+        .arg(&trn_file)
+        .args(["-o"])
+        .arg(&emit_out)
+        .arg("--native")
+        .output()
+        .expect("run terrane emit --native");
+    assert!(
+        emit_res.status.success(),
+        "terrane emit --native failed: {}",
+        String::from_utf8_lossy(&emit_res.stderr)
+    );
+
+    // 2. `terrane build <plate> --native -o <out>` (cross-plate linked std/alloc/sha256!)
+    fs::write(
+        dir.join("demo/_plate.trn.v.md"),
+        "# demo\n\n## Permissions\n- Only: `alloc, io`\n\n## Entrypoint\n- `demo/main::main`\n",
+    )
+    .expect("write _plate.trn.v.md");
+    fs::write(
+        dir.join("demo/main.trn.v.md"),
+        "# demo/main\n\n## Permissions\n- Only: `alloc, io`\n\n## Dependencies\n- `std/alloc` (allow: `alloc`)\n\n## Behavior\n\n### `main() -> int`\n\n- Returns `result == 0`\n",
+    )
+    .expect("write main.trn.v.md");
+    fs::write(
+        dir.join("demo/.trn/main.trn"),
+        "(module demo/main (fn main (params) (eff alloc io) (ret i64) (body (let hex (call std/alloc/sha256::sha256_hex \"abc\")) (do (host io.write_bytes hex) (host io.write_bytes \"\\n\")) (ret 0))))",
+    )
+    .expect("write main.trn");
+    let build_out = dir.join("demo_native");
+    let build_res = std::process::Command::new(bin)
+        .current_dir(repo_root())
+        .args(["build"])
+        .arg(dir.join("demo"))
+        .args(["--native", "-o"])
+        .arg(&build_out)
+        .output()
+        .expect("run terrane build --native");
+    assert!(
+        build_res.status.success(),
+        "terrane build --native failed: {}",
+        String::from_utf8_lossy(&build_res.stderr)
+    );
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    {
+        let r1 = std::process::Command::new(&emit_out)
+            .output()
+            .expect("exec hello_native");
+        assert_eq!(r1.status.code(), Some(0));
+        assert_eq!(String::from_utf8_lossy(&r1.stdout), "terrane-native-ok\n");
+        let r2 = std::process::Command::new(&build_out)
+            .output()
+            .expect("exec demo_native");
+        assert_eq!(r2.status.code(), Some(0));
+        assert_eq!(
+            String::from_utf8_lossy(&r2.stdout),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

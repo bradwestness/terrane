@@ -1,7 +1,7 @@
 //! Native Wasmtime WebAssembly Component Model runtime and zero-TLV typed host bridge
 //! (`TypedVal <-> wasmtime::component::Val`) with capability-attenuated WIT host imports.
 
-use crate::wasm::component_abi::{lookup_host_cap_by_wit, to_wit_kebab};
+use crate::wasm::component_emit::{lookup_host_cap_by_wit, to_wit_kebab};
 use crate::wasm::component_host::build_component_host_linker;
 use crate::wasm::engine::{EngineMode, read_fuel_consumed, shared_runtime};
 use crate::wasm::host_config::{RunConfig, RuntimeError};

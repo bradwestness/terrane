@@ -4,7 +4,7 @@ use crate::cli::cli_workspace::{
     format_doc_summary_wasm, format_graph_snapshot_wasm, format_verify_dir_report_wasm,
     format_verify_summary_wasm, parse_i64_csv_wasm,
 };
-use crate::cli::vm_report::{
+use crate::cli::cli_workspace::{
     format_parse_error_report, format_verifiedmark_dir_report, format_verifiedmark_report,
 };
 use anyhow::{Context, Result, bail};
@@ -213,4 +213,99 @@ pub(crate) fn cmd_doc(specs_dir: &Path, out: &Path, logo: Option<&Path>, json: b
 
 pub(crate) fn parse_i64_args(raw: &str) -> Result<Vec<i64>> {
     parse_i64_csv_wasm(raw)
+}
+
+pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<()> {
+    let (mode, mount_root, vfs_target, display_label) = match target {
+        Some(p) if p.is_file() => {
+            let (root, rel) = find_spec_mount_root(p);
+            (0i64, root, rel, p.display().to_string())
+        }
+        _ => {
+            let default_root = default_plates_root();
+            let (plate_name, plates_root) =
+                terrane::spec::resolve_plate_target(target, &default_root)
+                    .map_err(anyhow::Error::msg)?;
+            (1i64, plates_root, plate_name.clone(), plate_name)
+        }
+    };
+    let cfg = terrane::wasm::RunConfig {
+        fuel_limit: 500_000_000,
+        fs_host_root: Some(mount_root.clone()),
+        fs_read_only: true,
+        ..terrane::wasm::RunConfig::default()
+    };
+    let raw = terrane::wasm::run_wasm_args(
+        terrane::wasm::BOOTSTRAP_CLI_WASM,
+        "export_openapi",
+        &[
+            terrane::wasm::WasmArg::Scalar(mode),
+            terrane::wasm::WasmArg::Bytes(vfs_target.as_bytes()),
+            terrane::wasm::WasmArg::Bytes(display_label.as_bytes()),
+        ],
+        terrane::wasm::OutputKind::Bytes,
+        &cfg,
+    )
+    .context("self-hosted cli.wasm::export_openapi failed")?
+    .output_bytes
+    .unwrap_or_default();
+    let Some((&status, rest)) = raw.split_first() else {
+        bail!("cli.wasm::export_openapi returned empty output");
+    };
+    if status != 0 {
+        bail!("{}", String::from_utf8_lossy(rest));
+    }
+    let mut r = terrane::wasm::tlv::TlvReader::new(rest, "export_openapi");
+    let spec_rel = r.read_str()?;
+    let compact = std::str::from_utf8(&rest[rest.len() - r.remaining()..])
+        .context("cli.wasm::export_openapi produced invalid UTF-8")?;
+    let value: serde_json::Value =
+        serde_json::from_str(compact).context("doc_emit::emit_openapi_json produced bad JSON")?;
+    let pretty = format!("{}\n", serde_json::to_string_pretty(&value)?);
+    if let Some(out_path) = out {
+        if let Some(parent) = out_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create '{}'", parent.display()))?;
+        }
+        fs::write(out_path, &pretty)
+            .with_context(|| format!("failed to write '{}'", out_path.display()))?;
+        let shown = if mode == 0 {
+            display_label
+        } else {
+            mount_root.join(&spec_rel).display().to_string()
+        };
+        println!(
+            "openapi ok: exported OpenAPI 3.1 from '{shown}' -> {} ({} bytes)",
+            out_path.display(),
+            pretty.len()
+        );
+    } else {
+        print!("{pretty}");
+    }
+    Ok(())
+}
+
+fn find_spec_mount_root(spec_path: &Path) -> (PathBuf, String) {
+    let abs = fs::canonicalize(spec_path).unwrap_or_else(|_| spec_path.to_path_buf());
+    let mut mount = abs.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+    for anc in abs.ancestors().skip(1) {
+        if anc.join(terrane::spec::PLATE_FILENAME).is_file() {
+            mount = anc.to_path_buf();
+        }
+        if matches!(
+            anc.file_name().and_then(|n| n.to_str()),
+            Some("plates" | "specs")
+        ) {
+            mount = anc.to_path_buf();
+            break;
+        }
+    }
+    let rel = abs
+        .strip_prefix(&mount)
+        .unwrap_or(&abs)
+        .to_string_lossy()
+        .replace('\\', "/");
+    (mount, rel)
 }
