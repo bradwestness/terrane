@@ -700,10 +700,10 @@
         (let params_n (load t (add base 2)))
         (let body_n (load t (add base 3)))
         (let pcnt (call bind_fn_params ctx src ast params_n))
-        ; Prologue: push rbp; mov rbp, rsp; sub rsp, 512
+        ; Prologue: push rbp; mov rbp, rsp; sub rsp, 2048
         (do (call x64_emit4 ctx 85 72 137 229))
         (do (call x64_emit3 ctx 72 129 236))
-        (do (call emit_u32_le ctx 512))
+        (do (call emit_u32_le ctx 2048))
         (if (gt pcnt 0)
           (then
             (let plim (select (gt pcnt 8) 8 pcnt))

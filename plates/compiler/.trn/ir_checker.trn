@@ -283,6 +283,7 @@
       (if (and (eq length 8) (eq h 6494109452122584)) (then (ret 256)))
       (if (and (eq length 9) (eq h 4051603880848718)) (then (ret 256)))
       (if (and (eq length 9) (eq h 1646363437469722)) (then (ret 512)))
+      (if (and (eq length 6) (eq h 177977868538334)) (then (ret 512)))
       (if (and (eq length 9) (eq h 7353409677200226)) (then (ret 1024)))
       (ret 0)))
 
@@ -326,6 +327,7 @@
       (if (and (eq length 8) (eq h 6494109452122584)) (then (ret 7)))
       (if (and (eq length 9) (eq h 4051603880848718)) (then (ret 5)))
       (if (and (eq length 9) (eq h 1646363437469722)) (then (ret 7)))
+      (if (and (eq length 6) (eq h 177977868538334)) (then (ret 7)))
       (if (and (eq length 9) (eq h 7353409677200226)) (then (ret 7)))
       (ret 0)))
 
