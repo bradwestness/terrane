@@ -62,11 +62,7 @@ impl SimHttpResponse {
     /// Creates an HTTP `200 OK` response with zero virtual latency.
     #[must_use]
     pub fn ok(body: impl Into<Vec<u8>>) -> Self {
-        Self {
-            status: 200,
-            body: body.into(),
-            latency_ms: 0,
-        }
+        Self::with_status(200, body)
     }
 
     /// Creates a mock HTTP response with a custom status code and zero virtual latency.
@@ -280,6 +276,49 @@ const fn default_smt_timeout_ms() -> u32 {
 
 const fn default_wasm_exec_max_fuel() -> u64 {
     2_000_000_000
+}
+
+impl RunConfig {
+    /// Creates a default [`RunConfig`] with an explicit Wasm instruction `fuel_limit`.
+    #[must_use]
+    pub fn with_fuel(fuel_limit: u64) -> Self {
+        Self {
+            fuel_limit,
+            ..Self::default()
+        }
+    }
+
+    /// Creates a [`RunConfig`] mounting `root` as `fs_host_root` with `read_only` and `fuel_limit`.
+    #[must_use]
+    pub fn with_fs_root(root: PathBuf, read_only: bool, fuel_limit: u64) -> Self {
+        Self {
+            fuel_limit,
+            fs_host_root: Some(root),
+            fs_read_only: read_only,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn for_compiler_driver(
+        fs_files: BTreeMap<String, Vec<u8>>,
+        z3: &crate::smt::Z3Config,
+        fuel_limit: u64,
+        smt_offline: bool,
+    ) -> Self {
+        Self {
+            fuel_limit,
+            wasm_exec_max_fuel: 4_000_000_000,
+            fs_files,
+            fs_read_only: true,
+            fs_max_file_bytes: 16 * 1024 * 1024,
+            allowed_effects_mask: Some(crate::wasm::self_host_orch::CLI_VERIFY_CAP_MASK),
+            smt_z3_binary: z3.binary.clone(),
+            smt_use_cache: z3.use_cache,
+            smt_timeout_ms: z3.timeout_ms,
+            smt_offline,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for RunConfig {

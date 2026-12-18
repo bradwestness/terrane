@@ -1,18 +1,19 @@
 //! Embedded Wasmtime deterministic sandbox, capability-confined linker, fuel profiler,
 //! and Cranelift AOT precompilation.
 
-use crate::wasm::async_rt::{AsyncHostState, register_async_host_fns};
+use crate::wasm::async_rt::{AsyncHostState, ChanHostState, register_async_host_fns};
 use crate::wasm::bridge::read_guest_bytes;
-use crate::wasm::chan_rt::{ChanHostState, register_chan_host_fns};
-use crate::wasm::db_rt::{DbHostState, register_db_host_fns};
-use crate::wasm::engine::{EngineMode, instantiate_cached, read_fuel_consumed, shared_runtime};
 use crate::wasm::fs_rt::{FsHostState, register_fs_host_fns};
 pub use crate::wasm::host_config::{RunConfig, RunResult, RuntimeError};
 use crate::wasm::http_rt::{HttpHostState, register_http_host_fns};
-use crate::wasm::net_rt::{NetHostState, register_net_host_fns};
-use crate::wasm::smt_rt::{SmtHostState, register_smt_host_fns};
-use crate::wasm::wasm_exec_rt::{WasmExecHostState, register_wasm_exec_host_fns};
-use wasmtime::{Caller, Engine, Linker, Module, Val};
+use crate::wasm::net_rt::{DbHostState, NetHostState, register_db_host_fns, register_net_host_fns};
+use crate::wasm::wasm_exec_rt::{
+    SmtHostState, WasmExecHostState, register_smt_host_fns, register_wasm_exec_host_fns,
+};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+use wasmtime::{Caller, Config, Engine, Instance, Linker, Module, OptLevel, Store, Val};
 
 pub(crate) struct VirtualHost {
     pub(crate) io_log: Vec<i64>,
@@ -78,24 +79,27 @@ impl VirtualHost {
 
 pub(crate) fn import_capability(module: &str, name: &str) -> Option<(u16, &'static str)> {
     const PREFIXES: [(&str, u16, &str); 11] = [
-        ("io.", 2, "io"),
-        ("clock.", 4, "clock"),
-        ("rng.", 8, "rng"),
-        ("async.", 16, "async"),
-        ("chan.", 16, "async"),
-        ("fs.", 32, "fs"),
-        ("http.", 64, "http"),
-        ("db.", 128, "db"),
-        ("net.", 256, "net"),
-        ("smt.", 512, "smt"),
-        ("wasm.", 1024, "wasm"),
+        ("io", 2, "io"),
+        ("clock", 4, "clock"),
+        ("rng", 8, "rng"),
+        ("async", 16, "async"),
+        ("chan", 16, "async"),
+        ("fs", 32, "fs"),
+        ("http", 64, "http"),
+        ("db", 128, "db"),
+        ("net", 256, "net"),
+        ("smt", 512, "smt"),
+        ("wasm", 1024, "wasm"),
     ];
-    if module != "env" {
-        return None;
-    }
+    let sep = match module {
+        "env" => '.',
+        "wit" => '-',
+        _ => return None,
+    };
+    let head = name.split(sep).next()?;
     PREFIXES
         .iter()
-        .find(|(p, _, _)| name.starts_with(p))
+        .find(|&&(p, b, _)| p == head && (module == "env" || b <= 256))
         .map(|&(_, b, c)| (b, c))
 }
 
@@ -174,27 +178,21 @@ pub(crate) fn build_host_linker_for_mask(
             |mut c: Caller<'_, VirtualHost>| c.data_mut().next_rng(),
         )?;
     }
-    if allow(16) {
-        register_async_host_fns(&mut linker)?;
-        register_chan_host_fns(&mut linker)?;
-    }
-    if allow(32) {
-        register_fs_host_fns(&mut linker)?;
-    }
-    if allow(64) {
-        register_http_host_fns(&mut linker)?;
-    }
-    if allow(128) {
-        register_db_host_fns(&mut linker)?;
-    }
-    if allow(256) {
-        register_net_host_fns(&mut linker)?;
-    }
-    if allow(512) {
-        register_smt_host_fns(&mut linker)?;
-    }
-    if allow(1024) {
-        register_wasm_exec_host_fns(&mut linker)?;
+    for (bit, register) in [
+        (
+            16u16,
+            register_async_host_fns as fn(&mut Linker<VirtualHost>) -> Result<(), RuntimeError>,
+        ),
+        (32, register_fs_host_fns),
+        (64, register_http_host_fns),
+        (128, register_db_host_fns),
+        (256, register_net_host_fns),
+        (512, register_smt_host_fns),
+        (1024, register_wasm_exec_host_fns),
+    ] {
+        if allow(bit) {
+            register(&mut linker)?;
+        }
     }
     Ok(linker)
 }
@@ -223,20 +221,10 @@ pub fn run_wasm(
     run_cfg: &RunConfig,
 ) -> Result<RunResult, RuntimeError> {
     let (mut store, instance) = instantiate_cached(wasm_bytes, run_cfg)?;
-    let func = instance
-        .get_func(&mut store, fn_name)
-        .ok_or_else(|| RuntimeError::MissingExport(fn_name.to_owned()))?;
-    let ty = func.ty(&store);
-    let param_types: Vec<_> = ty.params().collect();
-    if param_types.len() != raw_args.len() {
-        return Err(RuntimeError::ArityMismatch {
-            name: fn_name.to_owned(),
-            expected: param_types.len(),
-            actual: raw_args.len(),
-        });
-    }
-    let wasm_args: Vec<Val> = param_types
-        .iter()
+    let (func, ty) =
+        crate::wasm::bridge::resolve_export_func(&mut store, &instance, fn_name, raw_args.len())?;
+    let wasm_args: Vec<Val> = ty
+        .params()
         .zip(raw_args.iter())
         .map(|(pt, &v)| match pt {
             wasmtime::ValType::I32 => Val::I32(i32::try_from(v).unwrap_or(0)),
@@ -248,11 +236,8 @@ pub fn run_wasm(
     func.call(&mut store, &wasm_args, &mut results)
         .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
     let fuel_consumed = read_fuel_consumed(&store, run_cfg)?;
-    let arena_bytes_used = instance
-        .get_global(&mut store, "__terrane_heap_ptr")
-        .and_then(|g| g.get(&mut store).i32())
-        .and_then(|ptr| u32::try_from(ptr.saturating_sub(16)).ok())
-        .unwrap_or(0);
+    let heap = instance.get_global(&mut store, "__terrane_heap_ptr");
+    let arena_bytes_used = crate::wasm::bridge::read_arena_bytes(&mut store, heap);
     let return_value = results.first().map(|val| match val {
         Val::I32(v) => v.to_string(),
         Val::I64(v) => v.to_string(),
@@ -293,4 +278,201 @@ pub fn run_wasm(
 #[allow(clippy::cast_precision_loss)]
 const fn int_arg_to_f64_bits(v: i64) -> u64 {
     (v as f64).to_bits()
+}
+
+const MAX_CACHED_MODULES: usize = 256;
+const EPOCH_TICK_MS: u64 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EngineMode {
+    DebugFuel,
+    ReleaseFast,
+    ReleaseEpoch,
+}
+
+pub(crate) struct SharedRuntime {
+    pub(crate) engine: Engine,
+    linker: Linker<VirtualHost>,
+    masked_linkers: Mutex<HashMap<u16, Linker<VirtualHost>>>,
+    pinned_keys: HashSet<[u8; 32]>,
+    pinned_modules: Mutex<HashMap<[u8; 32], Module>>,
+    modules: Mutex<HashMap<[u8; 32], Module>>,
+}
+
+static DEBUG_RUNTIME: OnceLock<Result<SharedRuntime, String>> = OnceLock::new();
+static RELEASE_FAST_RUNTIME: OnceLock<Result<SharedRuntime, String>> = OnceLock::new();
+static RELEASE_EPOCH_RUNTIME: OnceLock<Result<SharedRuntime, String>> = OnceLock::new();
+static EPOCH_TICKER_STARTED: OnceLock<()> = OnceLock::new();
+
+fn build_runtime(mode: EngineMode) -> Result<SharedRuntime, String> {
+    let mut cfg = Config::new();
+    cfg.wasm_component_model(true);
+    match mode {
+        EngineMode::DebugFuel => {
+            cfg.consume_fuel(true);
+        }
+        EngineMode::ReleaseFast => {
+            cfg.consume_fuel(false);
+            cfg.cranelift_opt_level(OptLevel::Speed);
+            cfg.epoch_interruption(false);
+        }
+        EngineMode::ReleaseEpoch => {
+            cfg.consume_fuel(false);
+            cfg.cranelift_opt_level(OptLevel::Speed);
+            cfg.epoch_interruption(true);
+        }
+    }
+    let engine = Engine::new(&cfg).map_err(|e| e.to_string())?;
+    let linker = build_host_linker_for_mask(&engine, None).map_err(|e| e.to_string())?;
+    let pinned_keys = if mode == EngineMode::DebugFuel {
+        let mut keys: HashSet<[u8; 32]> = crate::wasm::BOOTSTRAP_PASSES
+            .iter()
+            .map(|(_, b)| *blake3::hash(b).as_bytes())
+            .collect();
+        keys.insert(*blake3::hash(crate::wasm::BOOTSTRAP_CLI_WASM).as_bytes());
+        keys
+    } else {
+        HashSet::new()
+    };
+    Ok(SharedRuntime {
+        engine,
+        linker,
+        masked_linkers: Mutex::new(HashMap::new()),
+        pinned_keys,
+        pinned_modules: Mutex::new(HashMap::new()),
+        modules: Mutex::new(HashMap::new()),
+    })
+}
+
+pub(crate) fn shared_runtime(mode: EngineMode) -> Result<&'static SharedRuntime, RuntimeError> {
+    let cell = match mode {
+        EngineMode::DebugFuel => &DEBUG_RUNTIME,
+        EngineMode::ReleaseFast => &RELEASE_FAST_RUNTIME,
+        EngineMode::ReleaseEpoch => &RELEASE_EPOCH_RUNTIME,
+    };
+    cell.get_or_init(|| build_runtime(mode))
+        .as_ref()
+        .map_err(|m| RuntimeError::Wasmtime(m.clone()))
+}
+
+pub(crate) const fn engine_mode(run_cfg: &RunConfig) -> EngineMode {
+    if !run_cfg.release {
+        EngineMode::DebugFuel
+    } else if run_cfg.epoch_deadline_ms.is_some() {
+        EngineMode::ReleaseEpoch
+    } else {
+        EngineMode::ReleaseFast
+    }
+}
+
+pub(crate) fn prepare_store(
+    engine: &Engine,
+    mode: EngineMode,
+    run_cfg: &RunConfig,
+) -> Result<Store<VirtualHost>, RuntimeError> {
+    let mut store = Store::new(engine, VirtualHost::new(run_cfg));
+    match mode {
+        EngineMode::DebugFuel => store
+            .set_fuel(run_cfg.fuel_limit.max(1_000_000))
+            .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?,
+        EngineMode::ReleaseFast => {}
+        EngineMode::ReleaseEpoch => {
+            EPOCH_TICKER_STARTED.get_or_init(|| {
+                let eng = engine.clone();
+                let _ = std::thread::Builder::new()
+                    .name("terrane-epoch-ticker".to_owned())
+                    .spawn(move || {
+                        loop {
+                            std::thread::sleep(Duration::from_millis(EPOCH_TICK_MS));
+                            eng.increment_epoch();
+                        }
+                    });
+            });
+            store.set_epoch_deadline(
+                run_cfg
+                    .epoch_deadline_ms
+                    .unwrap_or(5_000)
+                    .div_ceil(EPOCH_TICK_MS)
+                    .max(1),
+            );
+        }
+    }
+    Ok(store)
+}
+
+pub(crate) fn instantiate_cached(
+    wasm_bytes: &[u8],
+    run_cfg: &RunConfig,
+) -> Result<(Store<VirtualHost>, Instance), RuntimeError> {
+    let mode = engine_mode(run_cfg);
+    let rt = shared_runtime(mode)?;
+    let key = *blake3::hash(wasm_bytes).as_bytes();
+    let is_pinned = rt.pinned_keys.contains(&key);
+    let cache_map = if is_pinned {
+        &rt.pinned_modules
+    } else {
+        &rt.modules
+    };
+    let cached = cache_map
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)
+        .cloned();
+    let module = if let Some(m) = cached {
+        m
+    } else {
+        let compiled = Module::new(&rt.engine, wasm_bytes)
+            .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+        let mut g = cache_map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !is_pinned && g.len() >= MAX_CACHED_MODULES {
+            g.clear();
+        }
+        g.insert(key, compiled.clone());
+        compiled
+    };
+    let mut store = prepare_store(&rt.engine, mode, run_cfg)?;
+    let instance = if let Some(mask) = run_cfg.allowed_effects_mask {
+        verify_module_imports(&module, mask)?;
+        let cached_l = rt
+            .masked_linkers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&mask)
+            .cloned();
+        let linker = if let Some(l) = cached_l {
+            l
+        } else {
+            let built = build_host_linker_for_mask(&rt.engine, Some(mask))?;
+            rt.masked_linkers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(mask, built.clone());
+            built
+        };
+        linker.instantiate(&mut store, &module)
+    } else {
+        rt.linker.instantiate(&mut store, &module)
+    }
+    .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    if mode == EngineMode::DebugFuel {
+        store
+            .set_fuel(run_cfg.fuel_limit)
+            .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+    }
+    Ok((store, instance))
+}
+
+pub(crate) fn read_fuel_consumed(
+    store: &Store<VirtualHost>,
+    run_cfg: &RunConfig,
+) -> Result<u64, RuntimeError> {
+    if run_cfg.release {
+        return Ok(0);
+    }
+    let rem = store
+        .get_fuel()
+        .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+    Ok(run_cfg.fuel_limit.saturating_sub(rem))
 }

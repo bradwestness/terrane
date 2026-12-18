@@ -9,7 +9,11 @@ use crate::smt::{ObligationStatus, SmtError};
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
+
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 const MAX_DEFAULT_WORKERS: usize = 12;
 
@@ -35,17 +39,13 @@ struct GlobalZ3Pool {
     cvar: Condvar,
 }
 
-static Z3_POOL: OnceLock<GlobalZ3Pool> = OnceLock::new();
-
-fn global_pool() -> &'static GlobalZ3Pool {
-    Z3_POOL.get_or_init(|| GlobalZ3Pool {
-        state: Mutex::new(PoolState {
-            active_slots: 0,
-            idle: HashMap::new(),
-        }),
-        cvar: Condvar::new(),
-    })
-}
+static Z3_POOL: LazyLock<GlobalZ3Pool> = LazyLock::new(|| GlobalZ3Pool {
+    state: Mutex::new(PoolState {
+        active_slots: 0,
+        idle: HashMap::new(),
+    }),
+    cvar: Condvar::new(),
+});
 
 struct WorkerLease {
     binary: String,
@@ -55,15 +55,11 @@ struct WorkerLease {
 
 impl WorkerLease {
     fn acquire(binary: &str) -> Result<Self, SmtError> {
-        let pool = global_pool();
         let cap = max_z3_workers();
         let idle_worker = {
-            let mut st = pool
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut st = lock_unpoisoned(&Z3_POOL.state);
             while st.active_slots >= cap {
-                st = pool
+                st = Z3_POOL
                     .cvar
                     .wait(st)
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -150,12 +146,8 @@ impl Drop for WorkerLease {
 }
 
 fn release_slot(binary: &str, healthy_worker: Option<Z3Worker>) {
-    let pool = global_pool();
     let cap = max_z3_workers();
-    let mut st = pool
-        .state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut st = lock_unpoisoned(&Z3_POOL.state);
     st.active_slots = st.active_slots.saturating_sub(1);
     if let Some(worker) = healthy_worker {
         let list = st.idle.entry(binary.to_owned()).or_default();
@@ -163,18 +155,7 @@ fn release_slot(binary: &str, healthy_worker: Option<Z3Worker>) {
             list.push(worker);
         }
     }
-    pool.cvar.notify_one();
-}
-
-/// Executes a single [`SmtQuery`] via the persistent Z3 worker pool with BLAKE3 caching.
-pub(crate) fn run_pooled_query(
-    query: &SmtQuery,
-    config: &Z3Config,
-) -> Result<SolverOutcome, SmtError> {
-    prove_queries_parallel(std::slice::from_ref(query), config)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| SmtError::SolverProtocol("empty pooled query outcome".to_owned()))
+    Z3_POOL.cvar.notify_one();
 }
 
 /// Executes a batch of [`SmtQuery`] items in parallel across persistent pooled Z3 workers,
@@ -268,10 +249,7 @@ fn solve_pending_in_parallel(
                     Err(e) => {
                         let pos = next_ref.fetch_add(1, Ordering::Relaxed);
                         if pos < pending.len() {
-                            let mut guard = results_ref
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            guard[pos] = Some(Err(e));
+                            lock_unpoisoned(results_ref)[pos] = Some(Err(e));
                         }
                         return;
                     }
@@ -286,10 +264,7 @@ fn solve_pending_in_parallel(
                     if let Ok(ref out) = res {
                         record_if_proved(out, cache_key);
                     }
-                    let mut guard = results_ref
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard[pos] = Some(res);
+                    lock_unpoisoned(results_ref)[pos] = Some(res);
                 }
             });
         }

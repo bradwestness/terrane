@@ -1,8 +1,8 @@
 //! Host ↔ WebAssembly linear-memory byte and `i64` buffer bridge for self-hosting components.
 
 use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
-use crate::wasm::engine::{instantiate_cached, read_fuel_consumed};
 use crate::wasm::runtime::{RunConfig, RuntimeError, VirtualHost};
+use crate::wasm::runtime::{instantiate_cached, read_fuel_consumed};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use wasmtime::{AsContextMut, Caller, Store, Val};
@@ -80,18 +80,7 @@ pub fn run_wasm_args(
         })
     };
 
-    let func = instance
-        .get_func(&mut store, fn_name)
-        .ok_or_else(|| RuntimeError::MissingExport(fn_name.to_owned()))?;
-    let ty = func.ty(&store);
-    let expected_arity = ty.params().len();
-    if expected_arity != args.len() {
-        return Err(RuntimeError::ArityMismatch {
-            name: fn_name.to_owned(),
-            expected: expected_arity,
-            actual: args.len(),
-        });
-    }
+    let (func, ty) = resolve_export_func(&mut store, &instance, fn_name, args.len())?;
 
     let mut wasm_args = Vec::with_capacity(args.len());
     for (pt, arg) in ty.params().zip(args.iter()) {
@@ -154,10 +143,7 @@ pub fn run_wasm_args(
     };
 
     let fuel_consumed = read_fuel_consumed(&store, run_cfg)?;
-    let arena_bytes_used = heap_global
-        .and_then(|g| g.get(&mut store).i32())
-        .and_then(|ptr| u32::try_from(ptr.saturating_sub(16)).ok())
-        .unwrap_or(0);
+    let arena_bytes_used = read_arena_bytes(&mut store, heap_global);
 
     Ok(BytesRunResult {
         function: fn_name.to_owned(),
@@ -178,10 +164,7 @@ pub fn call_cli_bytes(
     args: &[WasmArg<'_>],
     fuel_limit: u64,
 ) -> Result<Vec<u8>, RuntimeError> {
-    let cfg = RunConfig {
-        fuel_limit,
-        ..RunConfig::default()
-    };
+    let cfg = RunConfig::with_fuel(fuel_limit);
     run_wasm_args(BOOTSTRAP_CLI_WASM, fn_name, args, OutputKind::Bytes, &cfg)?
         .output_bytes
         .ok_or_else(|| RuntimeError::Wasmtime(format!("cli.wasm::{fn_name} returned no bytes")))
@@ -210,14 +193,23 @@ pub fn call_cli_framed_default(
     args: &[WasmArg<'_>],
     fuel_limit: u64,
 ) -> Result<Vec<u8>, String> {
-    call_cli_framed(
+    call_cli_framed(fn_name, args, &RunConfig::with_fuel(fuel_limit))
+}
+
+/// Invokes a scalar-returning export on `BOOTSTRAP_CLI_WASM` with `fuel_limit`.
+pub fn call_cli_scalar(
+    fn_name: &str,
+    args: &[WasmArg<'_>],
+    fuel_limit: u64,
+) -> Result<i64, RuntimeError> {
+    Ok(run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
         fn_name,
         args,
-        &RunConfig {
-            fuel_limit,
-            ..RunConfig::default()
-        },
-    )
+        OutputKind::Scalar,
+        &RunConfig::with_fuel(fuel_limit),
+    )?
+    .return_i64)
 }
 
 /// Copies `input_bytes` into linear memory, invokes `fn_name(bytes_handle, extra_args...)`,
@@ -236,12 +228,50 @@ pub fn run_wasm_with_bytes(
     run_wasm_args(wasm_bytes, fn_name, &args, output_kind, run_cfg)
 }
 
+pub(crate) fn decode_le_i64s(raw: &[u8]) -> Vec<i64> {
+    raw.as_chunks::<8>()
+        .0
+        .iter()
+        .copied()
+        .map(i64::from_le_bytes)
+        .collect()
+}
+
 pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
     let mut raw = Vec::with_capacity(input_i64s.len().saturating_mul(8));
     for &v in input_i64s {
         raw.extend_from_slice(&v.to_le_bytes());
     }
     raw
+}
+
+pub(crate) fn resolve_export_func(
+    store: &mut Store<VirtualHost>,
+    instance: &wasmtime::Instance,
+    fn_name: &str,
+    actual_arity: usize,
+) -> Result<(wasmtime::Func, wasmtime::FuncType), RuntimeError> {
+    let func = instance
+        .get_func(&mut *store, fn_name)
+        .ok_or_else(|| RuntimeError::MissingExport(fn_name.to_owned()))?;
+    let ty = func.ty(&*store);
+    if ty.params().len() != actual_arity {
+        return Err(RuntimeError::ArityMismatch {
+            name: fn_name.to_owned(),
+            expected: ty.params().len(),
+            actual: actual_arity,
+        });
+    }
+    Ok((func, ty))
+}
+
+pub(crate) fn read_arena_bytes(
+    store: &mut Store<VirtualHost>,
+    heap: Option<wasmtime::Global>,
+) -> u32 {
+    heap.and_then(|g| g.get(&mut *store).i32())
+        .and_then(|ptr| u32::try_from(ptr.saturating_sub(16)).ok())
+        .unwrap_or(0)
 }
 
 pub(crate) fn unpack_handle(handle: i64) -> (usize, usize) {
@@ -295,6 +325,19 @@ fn alloc_and_write<C: AsContextMut<Data = VirtualHost>>(
     ))
 }
 
+fn read_mem_slice<'a>(
+    data: &'a [u8],
+    ptr: usize,
+    len: usize,
+    label: &str,
+) -> Result<&'a [u8], String> {
+    let end = ptr
+        .checked_add(len)
+        .ok_or_else(|| format!("{label} handle overflow"))?;
+    data.get(ptr..end)
+        .ok_or_else(|| format!("{label} handle ({ptr}..{end}) out of bounds"))
+}
+
 pub(crate) fn write_input_buf(
     store: &mut Store<VirtualHost>,
     memory: wasmtime::Memory,
@@ -311,18 +354,9 @@ pub(crate) fn read_packed_bytes(
     handle: i64,
 ) -> Result<Vec<u8>, RuntimeError> {
     let (ptr, len) = unpack_handle(handle);
-    let end = ptr
-        .checked_add(len)
-        .ok_or_else(|| RuntimeError::Wasmtime("returned bytes handle overflowed".to_owned()))?;
-    memory
-        .data(store)
-        .get(ptr..end)
+    read_mem_slice(memory.data(store), ptr, len, "returned bytes")
         .map(<[u8]>::to_vec)
-        .ok_or_else(|| {
-            RuntimeError::Wasmtime(format!(
-                "returned bytes handle ({ptr}..{end}) out of bounds"
-            ))
-        })
+        .map_err(RuntimeError::Wasmtime)
 }
 
 pub(crate) fn read_i64_slice_at(
@@ -334,18 +368,9 @@ pub(crate) fn read_i64_slice_at(
     let byte_len = len
         .checked_mul(8)
         .ok_or_else(|| RuntimeError::Wasmtime("buf handle byte-length overflow".to_owned()))?;
-    let end = ptr
-        .checked_add(byte_len)
-        .ok_or_else(|| RuntimeError::Wasmtime("buf handle overflowed".to_owned()))?;
-    let slice = memory.data(store).get(ptr..end).ok_or_else(|| {
-        RuntimeError::Wasmtime(format!("buf handle ({ptr}..{end}) out of bounds"))
-    })?;
-    Ok(slice
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|&c| i64::from_le_bytes(c))
-        .collect())
+    read_mem_slice(memory.data(store), ptr, byte_len, "buf")
+        .map(decode_le_i64s)
+        .map_err(RuntimeError::Wasmtime)
 }
 
 pub(crate) fn read_packed_i64s(
@@ -368,15 +393,9 @@ pub(crate) fn read_guest_bytes(
             "{op_name}: missing linear memory"
         )));
     };
-    let end = ptr
-        .checked_add(len)
-        .ok_or_else(|| wasmtime::Error::msg(format!("{op_name} handle overflow")))?;
-    mem.data(&*caller)
-        .get(ptr..end)
+    read_mem_slice(mem.data(&*caller), ptr, len, op_name)
         .map(<[u8]>::to_vec)
-        .ok_or_else(|| {
-            wasmtime::Error::msg(format!("{op_name} handle ({ptr}..{end}) out of bounds"))
-        })
+        .map_err(wasmtime::Error::msg)
 }
 
 pub(crate) fn alloc_guest_bytes(

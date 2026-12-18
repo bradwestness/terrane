@@ -5,11 +5,7 @@
 mod async_rt;
 pub mod bootstrap;
 mod bridge;
-pub mod chan_rt;
-pub mod component_emit;
 pub mod component_rt;
-pub mod db_rt;
-mod engine;
 pub mod fs_rt;
 mod host_config;
 pub mod http_rt;
@@ -19,10 +15,9 @@ pub mod self_host_check;
 pub mod self_host_driver;
 pub mod self_host_orch;
 pub mod self_host_parse;
-mod smt_rt;
 pub mod tlv;
 mod typed_bridge;
-mod typed_val;
+pub(crate) mod typed_val;
 mod wasm_exec_rt;
 
 pub use bootstrap::{
@@ -33,22 +28,20 @@ pub use bootstrap::{
     BOOTSTRAP_VCGEN_WASM, EmitError, ParseModuleError, bootstrap_pipeline,
     check_complexity_self_hosted, check_module_self_hosted, check_source_self_hosted, emit_wasm,
     emit_wasm_with_exports, export_openapi_self_hosted, export_wit_self_hosted,
-    generate_vcs_for_module, generate_vcs_for_module_mode, generate_vcs_for_source,
-    generate_vcs_for_source_mode, parse_function, parse_module, parse_sexpr_summary,
-    with_bootstrap_override,
+    generate_vcs_for_module, generate_vcs_for_source, generate_vcs_for_source_mode, parse_function,
+    parse_module, parse_sexpr_summary, with_bootstrap_override,
 };
 pub use bridge::{
     BytesRunResult, OutputKind, WasmArg, call_cli_bytes, call_cli_framed, call_cli_framed_default,
-    run_wasm_args, run_wasm_with_bytes,
+    call_cli_scalar, run_wasm_args, run_wasm_with_bytes,
 };
-pub use component_emit::{compose_components, emit_component, is_wasm_component, to_wit_kebab};
 pub use component_rt::{precompile_component_aot, run_component_typed};
-pub use db_rt::sanitize_db_key;
 pub use fs_rt::sanitize_vfs_path;
 pub use host_config::{
     RunConfig, RunResult, RuntimeError, SimHttpRequest, SimHttpResponse, SimNetPeer,
 };
 pub use http_rt::sanitize_http_url;
+pub use net_rt::sanitize_db_key;
 pub use net_rt::sanitize_net_addr;
 pub use runtime::{precompile_aot, precompile_aot_release, run_wasm};
 pub use self_host_check::{
@@ -69,4 +62,5 @@ pub use self_host_parse::{
     parse_sexpr_summary_with_wasm,
 };
 pub use typed_bridge::run_wasm_typed;
-pub use typed_val::{TypedRunResult, TypedVal, decode_typed_val_tlv, encode_typed_val_tlv};
+pub use typed_val::{TypedRunResult, TypedVal};
+pub use typed_val::{compose_components, emit_component, is_wasm_component, to_wit_kebab};

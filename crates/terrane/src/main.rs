@@ -45,15 +45,28 @@ impl CliFields {
     fn has(&self, tag: u8) -> bool {
         (self.flags & (1u64 << u32::from(tag))) != 0
     }
+    fn opt_path(&mut self) -> Option<PathBuf> {
+        self.pos.next().map(PathBuf::from)
+    }
     fn next_path(&mut self, label: &str) -> Result<PathBuf> {
-        self.pos
-            .next()
-            .map(PathBuf::from)
-            .with_context(|| format!("missing {label}"))
+        self.opt_path().with_context(|| format!("missing {label}"))
     }
     fn z3_bin(&mut self) -> String {
         self.z3.take().unwrap_or_else(|| "z3".to_owned())
     }
+    fn plates_or_default(&mut self) -> PathBuf {
+        self.plates_dir
+            .take()
+            .unwrap_or_else(|| PathBuf::from("plates"))
+    }
+}
+
+fn parse_flag<T: std::str::FromStr>(flag: &str, val: &str) -> Result<T>
+where
+    T::Err: std::error::Error + Send + Sync + 'static,
+{
+    val.parse()
+        .with_context(|| format!("invalid {flag} '{val}'"))
 }
 
 fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
@@ -92,30 +105,15 @@ fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
                     13 => f.spec = Some(PathBuf::from(val)),
                     14 => f.out = Some(PathBuf::from(val)),
                     15 => f.args = Some(val),
-                    16 => {
-                        f.seed = Some(
-                            val.parse()
-                                .with_context(|| format!("invalid --seed '{val}'"))?,
-                        );
-                    }
-                    17 => {
-                        f.fuel = Some(
-                            val.parse()
-                                .with_context(|| format!("invalid --fuel '{val}'"))?,
-                        );
-                    }
+                    16 => f.seed = Some(parse_flag("--seed", &val)?),
+                    17 => f.fuel = Some(parse_flag("--fuel", &val)?),
                     18 => f.compiler_dir = Some(PathBuf::from(val)),
                     19 => f.plates_dir = Some(PathBuf::from(val)),
                     20 => f.plate_args.push(val),
                     21 => f.fs_root = Some(PathBuf::from(val)),
                     25 => f.filter = Some(val),
                     26 => f.host = Some(val),
-                    27 => {
-                        f.port = Some(
-                            val.parse()
-                                .with_context(|| format!("invalid --port '{val}'"))?,
-                        );
-                    }
+                    27 => f.port = Some(parse_flag("--port", &val)?),
                     28 => {
                         f.profile = Some(match val.as_str() {
                             "core" => LintProfile::Core,
@@ -172,19 +170,20 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
     match cmd_id {
         1 => cmd_check_self_hosted(&f.next_path("<file>")?, json),
         2 => {
-            let file = f.next_path("<file>")?;
+            let (file, z3) = (f.next_path("<file>")?, f.z3_bin());
             let mode = if f.has(4) {
                 SmtMode::Checked
             } else {
                 f.smt_mode.unwrap_or(SmtMode::Int)
             };
-            let z3 = f.z3_bin();
             cmd_prove_self_hosted(&file, json, z3, mode, &f.fns, f.has(5))
         }
         3 => cmd_graph(&f.next_path("<file>")?, json),
         4 => {
-            let file = f.next_path("<file>")?;
-            let out = f.out.take().context("missing --out")?;
+            let (file, out) = (
+                f.next_path("<file>")?,
+                f.out.take().context("missing --out")?,
+            );
             cmd_emit_self_hosted(
                 &file,
                 f.spec.as_deref(),
@@ -196,8 +195,7 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
             )
         }
         5 => {
-            let target = f.pos.next().map(PathBuf::from);
-            let z3 = f.z3_bin();
+            let (target, z3) = (f.opt_path(), f.z3_bin());
             cmd_build_plate(
                 target.as_deref(),
                 f.out.as_deref(),
@@ -213,11 +211,10 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
         6 => dispatch_run(f, json),
         7 => {
             let mode = f.has(4).then_some(SmtMode::Checked).or(f.smt_mode);
-            let spec_path = f.pos.next().map_or_else(default_plates_root, PathBuf::from);
+            let spec_path = f.opt_path().unwrap_or_else(default_plates_root);
             let target = f
-                .pos
-                .next()
-                .map_or_else(|| resolve_trn_companion(&spec_path), PathBuf::from);
+                .opt_path()
+                .unwrap_or_else(|| resolve_trn_companion(&spec_path));
             let z3 = f.z3_bin();
             if f.has(3) {
                 cmd_verify_self_hosted(&spec_path, &target, json, z3, mode)
@@ -245,7 +242,7 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
         }
         9 => cmd_wit(&f.next_path("<spec>")?),
         10 => {
-            let plates = f.pos.next().map_or_else(default_plates_root, PathBuf::from);
+            let plates = f.opt_path().unwrap_or_else(default_plates_root);
             cmd_doc(
                 &plates,
                 &f.out.context("missing --out")?,
@@ -262,23 +259,23 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
 
 fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> {
     match cmd_id {
-        13 => cmd_plate_inspect(
-            &f.pos.next().context("missing <name>")?,
-            &f.plates_dir.unwrap_or_else(|| PathBuf::from("plates")),
-            json,
-        ),
+        13 => {
+            let (name, dir) = (
+                f.pos.next().context("missing <name>")?,
+                f.plates_or_default(),
+            );
+            cmd_plate_inspect(&name, &dir, json)
+        }
         14 => {
-            let name = f.pos.next().context("missing <name>")?;
-            let dir = f
-                .plates_dir
-                .take()
-                .unwrap_or_else(|| PathBuf::from("plates"));
-            let z3 = f.z3_bin();
+            let (name, dir, z3) = (
+                f.pos.next().context("missing <name>")?,
+                f.plates_or_default(),
+                f.z3_bin(),
+            );
             cmd_plate_verify(&name, &dir, z3, json)
         }
         15 => mcp::serve_stdio(),
         16 => {
-            let name = f.pos.next();
             let mode = if f.has(22) {
                 InitMode::Lib
             } else if f.has(23) {
@@ -286,12 +283,11 @@ fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> 
             } else {
                 InitMode::App
             };
-            cmd_init(name.as_deref(), mode, f.has(24), json)
+            cmd_init(f.pos.next().as_deref(), mode, f.has(24), json)
         }
         17 => cmd_std_list(f.pos.next().as_deref(), f.plates_dir.as_deref(), json),
         18 => {
-            let target = f.pos.next().map(PathBuf::from);
-            let z3 = f.z3_bin();
+            let (target, z3) = (f.opt_path(), f.z3_bin());
             cmd_test(
                 target.as_deref(),
                 f.filter.as_deref(),
@@ -302,8 +298,7 @@ fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> 
             )
         }
         19 => {
-            let target = f.pos.next().map(PathBuf::from);
-            let (z3, host) = (f.z3_bin(), f.host.take());
+            let (target, z3, host) = (f.opt_path(), f.z3_bin(), f.host.take());
             cmd_serve(
                 target.as_deref(),
                 host,
@@ -320,7 +315,7 @@ fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> 
             f.profile.unwrap_or(LintProfile::Wasm),
             json,
         ),
-        21 => cmd_openapi(f.pos.next().map(PathBuf::from).as_deref(), f.out.as_deref()),
+        21 => cmd_openapi(f.opt_path().as_deref(), f.out.as_deref()),
         22 => cmd_compose_plate(
             &f.next_path("<consumer.wasm>")?,
             &f.deps,
@@ -334,8 +329,10 @@ fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> 
             json,
         ),
         24 => {
-            let plate = f.pos.next().context("missing <plate>")?;
-            let oci_ref = f.pos.next().context("missing <oci-ref>")?;
+            let (plate, oci_ref) = (
+                f.pos.next().context("missing <plate>")?,
+                f.pos.next().context("missing <oci-ref>")?,
+            );
             cmd_push_plate(&plate, &oci_ref, f.plates_dir.as_deref(), f.has(31), json)
         }
         other => bail!("unknown command id {other}"),

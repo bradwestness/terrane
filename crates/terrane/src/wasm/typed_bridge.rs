@@ -6,8 +6,8 @@ use crate::ir::{EnumDef, Module as IrModule, StructDef, Type};
 use crate::wasm::bridge::{
     encode_i64_slice, read_packed_bytes, read_packed_i64s, unpack_handle, write_input_buf,
 };
-use crate::wasm::engine::{instantiate_cached, read_fuel_consumed};
 use crate::wasm::runtime::{RunConfig, RuntimeError, VirtualHost};
+use crate::wasm::runtime::{instantiate_cached, read_fuel_consumed};
 use crate::wasm::typed_val::{
     TypedRunResult, TypedVal, classify_value_structs, low_i32, slot_to_val, val_to_i64,
 };
@@ -374,18 +374,16 @@ fn unmarshal_slot_i64(
         Type::I64 => Ok(TypedVal::I64(raw)),
         Type::I32 => Ok(TypedVal::I32(low_i32(raw))),
         Type::Bool => Ok(TypedVal::Bool(low_i32(raw) != 0)),
-        Type::Bytes => {
-            let mem = ctx.memory.ok_or_else(|| {
-                RuntimeError::Wasmtime("module does not export linear memory".to_owned())
-            })?;
-            Ok(TypedVal::Bytes(read_packed_bytes(store, mem, raw)?))
-        }
-        Type::Buf => {
-            let mem = ctx.memory.ok_or_else(|| {
-                RuntimeError::Wasmtime("module does not export linear memory".to_owned())
-            })?;
-            Ok(TypedVal::Buf(read_packed_i64s(store, mem, raw)?))
-        }
+        Type::Bytes => Ok(TypedVal::Bytes(read_packed_bytes(
+            store,
+            require_only_mem(ctx)?,
+            raw,
+        )?)),
+        Type::Buf => Ok(TypedVal::Buf(read_packed_i64s(
+            store,
+            require_only_mem(ctx)?,
+            raw,
+        )?)),
         Type::Named(tname) => unmarshal_named_val(tname, raw, ctx, store, depth),
         Type::F64 => Err(RuntimeError::Wasmtime(
             "f64 return decoding is not yet supported in typed bridge".to_owned(),
@@ -443,14 +441,21 @@ fn unmarshal_named_val(
     )))
 }
 
+fn require_only_mem(ctx: &BridgeCtx<'_>) -> Result<Memory, RuntimeError> {
+    ctx.memory
+        .ok_or_else(|| RuntimeError::Wasmtime("module does not export linear memory".to_owned()))
+}
+
 fn read_words_at_handle(
     ctx: &BridgeCtx<'_>,
     store: &Store<VirtualHost>,
     handle: i64,
     slot_count: usize,
 ) -> Result<Vec<i64>, RuntimeError> {
-    let mem = ctx
-        .memory
-        .ok_or_else(|| RuntimeError::Wasmtime("module does not export linear memory".to_owned()))?;
-    crate::wasm::bridge::read_i64_slice_at(store, mem, unpack_handle(handle).0, slot_count)
+    crate::wasm::bridge::read_i64_slice_at(
+        store,
+        require_only_mem(ctx)?,
+        unpack_handle(handle).0,
+        slot_count,
+    )
 }

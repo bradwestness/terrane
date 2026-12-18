@@ -114,26 +114,30 @@ fn plan_workspace_self_hosted(
 
 fn decode_workspace_plan(rest: &[u8]) -> Result<(usize, Vec<PlannedSpec>), String> {
     let mut r = TlvReader::new(rest, "plan_workspace");
-    let map_e = |e| format!("cli.wasm::plan_workspace malformed TLV: {e}");
-    let policies_loaded = r.read_u32().map_err(map_e)?;
-    let count = r.read_u32().map_err(map_e)?;
+    let map_e =
+        |e: crate::wasm::RuntimeError| format!("cli.wasm::plan_workspace malformed TLV: {e}");
+    let (policies_loaded, count) = (r.read_u32().map_err(map_e)?, r.read_u32().map_err(map_e)?);
     let mut entries = Vec::with_capacity(count);
     for _ in 0..count {
-        let spec_rel = r.read_str().map_err(map_e)?;
-        let spec_name = r.read_str().map_err(map_e)?;
-        let has_mod = r.read_u8().map_err(map_e)? != 0;
-        let mod_str = r.read_str().map_err(map_e)?;
-        let applied_policies = r.read_str_list().map_err(map_e)?;
-        let fail_cnt = r.read_u32().map_err(map_e)?;
-        let mut failures = Vec::with_capacity(fail_cnt);
-        for _ in 0..fail_cnt {
-            failures.push(VerifyFailure {
-                stage: r.read_str().map_err(map_e)?,
-                message: r.read_str().map_err(map_e)?,
-                witness: None,
-            });
-        }
-        let (capabilities, budget) = crate::spec::policy::read_hdr9(&mut r)?;
+        let (spec_rel, spec_name, has_mod, mod_str, applied_policies, failures) =
+            (|| -> Result<_, crate::wasm::RuntimeError> {
+                let (sr, sn, hm, ms, ap) = (
+                    r.read_str()?,
+                    r.read_str()?,
+                    r.read_u8()? != 0,
+                    r.read_str()?,
+                    r.read_str_list()?,
+                );
+                let fcnt = r.read_u32()?;
+                let mut fails = Vec::with_capacity(fcnt);
+                for _ in 0..fcnt {
+                    fails.push(VerifyFailure::new(&r.read_str()?, r.read_str()?));
+                }
+                Ok((sr, sn, hm, ms, ap, fails))
+            })()
+            .map_err(map_e)?;
+        let (capabilities, budget) =
+            crate::spec::policy::read_hdr9(&mut r).map_err(|e| e.to_string())?;
         let is_interface = r.read_u8().map_err(map_e)? != 0;
         entries.push(PlannedSpec {
             spec_rel,
@@ -214,8 +218,12 @@ fn verify_one_planned(
         .map(|rel| specs_dir.join(rel).display().to_string())
         .collect();
 
-    let Some(mod_rel) = &planned.module_rel else {
-        let passed = planned.is_interface && planned.failures.is_empty();
+    if planned.is_interface || planned.module_rel.is_none() {
+        let module_path = planned
+            .module_rel
+            .as_ref()
+            .map(|r| src_dir.join(r).display().to_string());
+        let passed = planned.is_interface && module_path.is_none() && planned.failures.is_empty();
         let mod_lbl = if planned.is_interface {
             "<interface>"
         } else {
@@ -223,7 +231,7 @@ fn verify_one_planned(
         };
         return Ok(SpecCheckEntry {
             spec_path: spec_path.display().to_string(),
-            module_path: None,
+            module_path,
             applied_policies,
             report: VerifyReport::empty(
                 planned.spec_name.clone(),
@@ -232,20 +240,8 @@ fn verify_one_planned(
                 planned.failures.clone(),
             ),
         });
-    };
-    if planned.is_interface {
-        return Ok(SpecCheckEntry {
-            spec_path: spec_path.display().to_string(),
-            module_path: Some(src_dir.join(mod_rel).display().to_string()),
-            applied_policies,
-            report: VerifyReport::empty(
-                planned.spec_name.clone(),
-                "<interface>".to_owned(),
-                false,
-                planned.failures.clone(),
-            ),
-        });
     }
+    let mod_rel = planned.module_rel.as_deref().unwrap_or("");
 
     let spec_src = fs::read_to_string(&spec_path)
         .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
@@ -263,18 +259,10 @@ fn verify_one_planned(
     let mut effective_cfg = cfg.clone();
     effective_cfg.local_source_path = Some(module_path.clone());
     if !effective_spec.deps.is_empty() {
-        let mut anc = spec_path.parent();
-        while let Some(dir) = anc {
-            if !dir.as_os_str().is_empty()
-                && !effective_cfg.plate_search_roots.iter().any(|p| p == dir)
-            {
-                effective_cfg.plate_search_roots.push(dir.to_path_buf());
-            }
-            if dir.file_name().and_then(|n| n.to_str()) == Some("plates") {
-                break;
-            }
-            anc = dir.parent();
-        }
+        effective_cfg.plate_search_roots = crate::spec::test_runner::infer_plate_search_roots(
+            &spec_path,
+            &effective_cfg.plate_search_roots,
+        );
     }
 
     let mut report = verify_module_against_spec(&effective_spec, &module, &effective_cfg);

@@ -115,10 +115,7 @@ pub fn generate_vcs_with_wasm_mode(
     source: &str,
     mode: SmtMode,
 ) -> Result<SelfHostVcOutput, RuntimeError> {
-    let run_cfg = RunConfig {
-        fuel_limit: 400_000_000,
-        ..RunConfig::default()
-    };
+    let run_cfg = RunConfig::with_fuel(400_000_000);
     let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
     let vc_res = run_wasm_args(
         vcgen_wasm,
@@ -244,52 +241,21 @@ pub fn verify_with_self_hosted_pipeline_mode(
     w.push_u32_str(spec_src);
     w.push_u32_str(mod_src);
 
-    let fs_files = BTreeMap::from([
-        (
-            "seed/spec_parser.wasm".to_owned(),
-            pipeline.spec_parser_wasm.clone(),
-        ),
-        (
-            "seed/plate_linker.wasm".to_owned(),
-            pipeline.plate_linker_wasm.clone(),
-        ),
-        (
-            "seed/sexpr_lexer.wasm".to_owned(),
-            pipeline.lexer_wasm.clone(),
-        ),
-        (
-            "seed/sexpr_parser.wasm".to_owned(),
-            pipeline.parser_wasm.clone(),
-        ),
-        (
-            "seed/ir_checker.wasm".to_owned(),
-            pipeline.checker_wasm.clone(),
-        ),
-        (
-            "seed/orchestrator.wasm".to_owned(),
-            pipeline.orchestrator_wasm.clone(),
-        ),
-        (
-            "seed/smt_vcgen.wasm".to_owned(),
-            pipeline.vcgen_wasm.clone(),
-        ),
-        (
-            "seed/wasm_emit.wasm".to_owned(),
-            pipeline.emitter_wasm.clone(),
-        ),
-    ]);
+    let fs_files: BTreeMap<String, Vec<u8>> = [
+        ("seed/spec_parser.wasm", &pipeline.spec_parser_wasm),
+        ("seed/plate_linker.wasm", &pipeline.plate_linker_wasm),
+        ("seed/sexpr_lexer.wasm", &pipeline.lexer_wasm),
+        ("seed/sexpr_parser.wasm", &pipeline.parser_wasm),
+        ("seed/ir_checker.wasm", &pipeline.checker_wasm),
+        ("seed/orchestrator.wasm", &pipeline.orchestrator_wasm),
+        ("seed/smt_vcgen.wasm", &pipeline.vcgen_wasm),
+        ("seed/wasm_emit.wasm", &pipeline.emitter_wasm),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.clone()))
+    .collect();
 
-    let cfg = RunConfig {
-        fuel_limit: 5_000_000_000,
-        fs_files,
-        fs_read_only: true,
-        fs_max_file_bytes: 16 * 1024 * 1024,
-        allowed_effects_mask: Some(CLI_VERIFY_CAP_MASK),
-        smt_z3_binary: z3.binary.clone(),
-        smt_use_cache: z3.use_cache,
-        smt_timeout_ms: z3.timeout_ms,
-        ..RunConfig::default()
-    };
+    let cfg = RunConfig::for_compiler_driver(fs_files, z3, 5_000_000_000, false);
 
     let run = run_wasm_with_bytes(
         BOOTSTRAP_CLI_WASM,

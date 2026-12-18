@@ -58,6 +58,44 @@ impl HttpHostState {
     }
 }
 
+pub(crate) fn parse_host_port(
+    authority: &str,
+    require_port: bool,
+) -> Option<(String, Option<u16>, bool)> {
+    let (host, port_s, ipv6) = if let Some(rest) = authority.strip_prefix('[') {
+        let end = rest.find(']')?;
+        let after = &rest[end + 1..];
+        let port = if after.is_empty() {
+            None
+        } else {
+            Some(after.strip_prefix(':')?)
+        };
+        (&rest[..end], port, true)
+    } else if let Some((h, p)) = authority.split_once(':') {
+        (h, Some(p), false)
+    } else {
+        (authority, None, false)
+    };
+    let port = match port_s {
+        Some(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => {
+            let n: u16 = p.parse().ok()?;
+            (n > 0).then_some(n)?
+        }
+        Some(_) => return None,
+        None if require_port => return None,
+        None => 0,
+    };
+    let ok = !host.is_empty()
+        && if ipv6 {
+            host.bytes()
+                .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'))
+        } else {
+            host.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        };
+    ok.then(|| (host.to_ascii_lowercase(), (port > 0).then_some(port), ipv6))
+}
+
 /// Validates an HTTP/HTTPS URL and extracts its lowercase host (without port).
 #[must_use]
 pub fn sanitize_http_url(raw: &str) -> Option<(String, String)> {
@@ -67,43 +105,75 @@ pub fn sanitize_http_url(raw: &str) -> Option<(String, String)> {
     let rest = raw
         .strip_prefix("https://")
         .or_else(|| raw.strip_prefix("http://"))?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+    let auth = rest.split(['/', '?', '#']).next()?;
+    if auth.is_empty() || auth.contains('@') || auth.contains('\\') {
         return None;
     }
-    let (host_part, port_part, is_ipv6) = if let Some(after_open) = authority.strip_prefix('[') {
-        let end = after_open.find(']')?;
-        let rest_after = &after_open[end + 1..];
-        let port = if rest_after.is_empty() {
-            None
-        } else {
-            Some(rest_after.strip_prefix(':')?)
+    parse_host_port(auth, false).map(|(h, _, _)| (h, raw.to_owned()))
+}
+
+impl HttpHostState {
+    pub(crate) fn dispatch_sim(
+        &mut self,
+        method: &str,
+        raw_url: &[u8],
+        raw_body: &[u8],
+        truncate_oversize: bool,
+    ) -> (Vec<u8>, i64) {
+        self.requests += 1;
+        let Some((host, clean_url)) = std::str::from_utf8(raw_url)
+            .ok()
+            .and_then(sanitize_http_url)
+        else {
+            self.blocked += 1;
+            self.last_status = 400;
+            return (Vec::new(), 0);
         };
-        (&after_open[..end], port, true)
-    } else if let Some((h, p)) = authority.split_once(':') {
-        (h, Some(p), false)
-    } else {
-        (authority, None, false)
-    };
-    if let Some(p) = port_part {
-        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
+        if self.offline {
+            self.blocked += 1;
+            self.last_status = 503;
+            return (Vec::new(), 0);
         }
-        if p.parse::<u16>().ok()? == 0 {
-            return None;
+        if method == "POST" && self.read_only {
+            self.blocked += 1;
+            self.last_status = 405;
+            return (Vec::new(), 0);
         }
+        if !self.allowed_hosts.is_empty() && !self.allowed_hosts.contains(&host) {
+            self.blocked += 1;
+            self.last_status = 403;
+            return (Vec::new(), 0);
+        }
+        self.request_log.push(SimHttpRequest {
+            method: method.to_owned(),
+            url: clean_url.clone(),
+            body: raw_body.to_vec(),
+        });
+        let method_key = format!("{method} {clean_url}");
+        let matched = self
+            .routes
+            .get(&method_key)
+            .or_else(|| self.routes.get(&clean_url))
+            .cloned();
+        let Some(resp) = matched else {
+            self.last_status = 404;
+            return (Vec::new(), 0);
+        };
+        if resp.body.len() > self.max_response_bytes {
+            if truncate_oversize {
+                self.last_status = i64::from(resp.status);
+                return (
+                    resp.body[..self.max_response_bytes].to_vec(),
+                    resp.latency_ms.max(0),
+                );
+            }
+            self.blocked += 1;
+            self.last_status = 502;
+            return (Vec::new(), 0);
+        }
+        self.last_status = i64::from(resp.status);
+        (resp.body, resp.latency_ms.max(0))
     }
-    let valid_host = !host_part.is_empty()
-        && if is_ipv6 {
-            host_part
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'))
-        } else {
-            host_part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-        };
-    valid_host.then(|| (host_part.to_ascii_lowercase(), raw.to_owned()))
 }
 
 fn dispatch_http(
@@ -113,67 +183,13 @@ fn dispatch_http(
     raw_body: &[u8],
     op_name: &str,
 ) -> wasmtime::Result<i64> {
-    let Ok(url_str) = std::str::from_utf8(raw_url) else {
-        let http = &mut caller.data_mut().http_state;
-        http.requests += 1;
-        http.blocked += 1;
-        http.last_status = 400;
-        return alloc_guest_bytes(caller, &[], op_name);
-    };
-    let Some((host, clean_url)) = sanitize_http_url(url_str) else {
-        let http = &mut caller.data_mut().http_state;
-        http.requests += 1;
-        http.blocked += 1;
-        http.last_status = 400;
-        return alloc_guest_bytes(caller, &[], op_name);
-    };
-
-    let (body, latency_ms) = {
-        let http = &mut caller.data_mut().http_state;
-        http.requests += 1;
-        if http.offline {
-            http.blocked += 1;
-            http.last_status = 503;
-            (Vec::new(), 0)
-        } else if !http.allowed_hosts.is_empty() && !http.allowed_hosts.contains(&host) {
-            http.blocked += 1;
-            http.last_status = 403;
-            (Vec::new(), 0)
-        } else if method == "POST" && http.read_only {
-            http.blocked += 1;
-            http.last_status = 405;
-            (Vec::new(), 0)
-        } else {
-            http.request_log.push(SimHttpRequest {
-                method: method.to_owned(),
-                url: clean_url.clone(),
-                body: raw_body.to_vec(),
-            });
-            let method_key = format!("{method} {clean_url}");
-            let matched = http
-                .routes
-                .get(&method_key)
-                .or_else(|| http.routes.get(&clean_url))
-                .cloned();
-            if let Some(resp) = matched {
-                if resp.body.len() > http.max_response_bytes {
-                    http.blocked += 1;
-                    http.last_status = 502;
-                    (Vec::new(), 0)
-                } else {
-                    http.last_status = i64::from(resp.status);
-                    (resp.body, resp.latency_ms.max(0))
-                }
-            } else {
-                http.last_status = 404;
-                (Vec::new(), 0)
-            }
-        }
-    };
-
+    let (body, latency_ms) = caller
+        .data_mut()
+        .http_state
+        .dispatch_sim(method, raw_url, raw_body, false);
     if latency_ms > 0 {
-        let host_data = caller.data_mut();
-        host_data.clock = host_data.clock.saturating_add(latency_ms);
+        let host = caller.data_mut();
+        host.clock = host.clock.saturating_add(latency_ms);
     }
     alloc_guest_bytes(caller, &body, op_name)
 }
@@ -196,82 +212,70 @@ fn dispatch_http_request(
     alloc_guest_bytes(caller, &resp, "http.request")
 }
 
+type DecodedHttpReq = (String, String, Vec<(String, String)>, bool, Vec<u8>);
+
+fn decode_http_req_tlv(req_bytes: &[u8]) -> Result<DecodedHttpReq, RuntimeError> {
+    let mut r = TlvReader::new(req_bytes, "http.request");
+    if r.read_u8()? != 1 {
+        return Err(RuntimeError::Wasmtime(
+            "http.request: unsupported protocol version".to_owned(),
+        ));
+    }
+    let (method, url, hcnt) = (r.read_str()?, r.read_str()?, r.read_u32()?);
+    if hcnt > 128 {
+        return Err(RuntimeError::Wasmtime(
+            "http.request: too many headers".to_owned(),
+        ));
+    }
+    let mut headers = Vec::with_capacity(hcnt);
+    for _ in 0..hcnt {
+        headers.push((r.read_str()?, r.read_str()?));
+    }
+    Ok((method, url, headers, r.read_u8()? != 0, r.read_bytes()?))
+}
+
 fn handle_http_request_tlv(
     caller: &mut Caller<'_, VirtualHost>,
     req_bytes: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let mut r = TlvReader::new(req_bytes, "http.request");
-    let map_e = |e: RuntimeError| e.to_string();
-    if r.read_u8().map_err(map_e)? != 1 {
-        return Err("http.request: unsupported protocol version".to_owned());
-    }
-    let method = r.read_str().map_err(map_e)?;
-    let url = r.read_str().map_err(map_e)?;
-    let hcnt = r.read_u32().map_err(map_e)?;
-    if hcnt > 128 {
-        return Err("http.request: too many headers".to_owned());
-    }
-    let mut headers = Vec::with_capacity(hcnt);
-    for _ in 0..hcnt {
-        headers.push((r.read_str().map_err(map_e)?, r.read_str().map_err(map_e)?));
-    }
-    let has_body = r.read_u8().map_err(map_e)? != 0;
-    let body = r.read_bytes().map_err(map_e)?;
+    let (method, url, headers, has_body, body) =
+        decode_http_req_tlv(req_bytes).map_err(|e| e.to_string())?;
+    let http = &mut caller.data_mut().http_state;
     let Some((host, clean_url)) = sanitize_http_url(&url) else {
-        let http = &mut caller.data_mut().http_state;
         http.requests += 1;
         http.blocked += 1;
         return Err(format!("http.request: invalid URL '{url}'"));
     };
-
-    let (live, max_bytes) = {
-        let http = &mut caller.data_mut().http_state;
+    if http.offline {
         http.requests += 1;
-        if http.offline {
-            http.blocked += 1;
-            return Err("http.request blocked: HTTP offline".to_owned());
-        }
-        if !http.allowed_hosts.is_empty() && !http.allowed_hosts.contains(&host) {
-            http.blocked += 1;
-            return Err(format!("http.request blocked: host '{host}' not allowed"));
-        }
-        if http.read_only && !matches!(method.as_str(), "GET" | "HEAD") {
-            http.blocked += 1;
-            return Err(format!(
-                "http.request blocked: read-only mode denies {method}"
-            ));
-        }
-        if !http.live {
-            http.request_log.push(SimHttpRequest {
-                method: method.clone(),
-                url: clean_url.clone(),
-                body: body.clone(),
-            });
-            let key = format!("{method} {clean_url}");
-            let matched = http
-                .routes
-                .get(&key)
-                .or_else(|| http.routes.get(&clean_url))
-                .cloned();
-            let (status, rbody) = match matched {
-                Some(resp) if resp.body.len() <= http.max_response_bytes => {
-                    (resp.status, resp.body)
-                }
-                Some(_) => (502, Vec::new()),
-                None => (404, Vec::new()),
-            };
-            http.last_status = i64::from(status);
-            let mut w = TlvWriter::with_capacity(16 + rbody.len());
-            w.push_u8(0);
-            w.push_u8(0);
-            w.push_u16_raw(status);
-            w.push_u32(0);
-            w.push_u32_bytes(&rbody);
-            return Ok(w.into_vec());
-        }
-        (true, http.max_response_bytes)
-    };
-    debug_assert!(live);
+        http.blocked += 1;
+        return Err("http.request blocked: HTTP offline".to_owned());
+    }
+    if !http.allowed_hosts.is_empty() && !http.allowed_hosts.contains(&host) {
+        http.requests += 1;
+        http.blocked += 1;
+        return Err(format!("http.request blocked: host '{host}' not allowed"));
+    }
+    if http.read_only && !matches!(method.as_str(), "GET" | "HEAD") {
+        http.requests += 1;
+        http.blocked += 1;
+        return Err(format!(
+            "http.request blocked: read-only mode denies {method}"
+        ));
+    }
+    if !http.live {
+        let (rbody, _) = http.dispatch_sim(&method, clean_url.as_bytes(), &body, false);
+        let status = u16::try_from(http.last_status).unwrap_or(500);
+        let mut w = TlvWriter::with_capacity(16 + rbody.len());
+        w.push_u8(0);
+        w.push_u8(0);
+        w.push_u16_raw(status);
+        w.push_u32(0);
+        w.push_u32_bytes(&rbody);
+        return Ok(w.into_vec());
+    }
+    http.requests += 1;
+    let max_bytes = http.max_response_bytes;
     let body_opt = has_body.then_some(body.as_slice());
     if clean_url.starts_with("https://") {
         send_live_https_curl(&method, &clean_url, &headers, body_opt)
@@ -388,10 +392,10 @@ fn send_live_https_curl(
             .write_all(cfg.as_bytes())
             .map_err(|e| format!("failed writing curl config: {e}"))?;
     }
-    let output = child
+    let out = child
         .wait_with_output()
         .map_err(|e| format!("curl process failed: {e}"))?;
-    let res = if output.status.success() {
+    let res = if out.status.success() {
         let h = std::fs::read(&hdr_file)
             .map_err(|e| format!("failed reading HTTPS response headers: {e}"))?;
         let b = if method == "HEAD" {
@@ -408,7 +412,7 @@ fn send_live_https_curl(
     } else {
         Err(format!(
             "HTTPS request failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            String::from_utf8_lossy(&out.stderr).trim()
         ))
     };
     let _ = std::fs::remove_dir_all(&tmp_dir);

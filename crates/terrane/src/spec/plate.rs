@@ -5,13 +5,13 @@
 //! policy ceiling composition, capability enforcement, executable `## Entrypoint` resolution,
 //! and canonical `terrane-plate-v1` BLAKE3 Merkle hashing are all executed inside Terrane's
 //! self-hosted `plates/cli/.trn/bootstrap/cli.wasm` (`cli/plate/resolver`, bridged by
-//! [`crate::spec::plate_plan`]).
+//! [`crate::spec::linker`]).
 
 use crate::ir::Module;
+use crate::spec::ast::md_err;
 use crate::spec::ast::{Budget, CapabilityPolicy, Spec, SpecParseError};
-use crate::spec::markdown::md_err;
+use crate::spec::linker::PlateMemberMetadata;
 use crate::spec::parse_spec;
-use crate::spec::plate_plan::inspect_plate;
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{RunConfig, WasmArg, call_cli_bytes, call_cli_framed, parse_module};
 use serde::{Deserialize, Serialize};
@@ -146,48 +146,6 @@ pub struct PlateManifest {
     pub bindings: BTreeMap<String, String>,
 }
 
-/// A single verified module member inside a resolved plate.
-#[derive(Debug, Clone)]
-pub struct PlateMember {
-    /// Canonical module namespace (e.g. `std/core/hash`).
-    pub namespace: String,
-    /// Spec file path.
-    pub spec_path: PathBuf,
-    /// Source `.trn` module path.
-    pub module_path: PathBuf,
-    /// Parsed human boundary spec (with ancestor policies applied).
-    pub spec: Spec,
-    /// Parsed Terrane IR module.
-    pub module: Module,
-    /// BLAKE3 hex hash of canonical spec text.
-    pub spec_hash: String,
-    /// BLAKE3 hex hash of canonical formatted IR module.
-    pub module_hash: String,
-}
-
-/// A fully resolved plate (including any transitively bundled sub-plates) and its Merkle root.
-#[derive(Debug, Clone)]
-pub struct ResolvedPlate {
-    /// Plate namespace.
-    pub name: String,
-    /// Root filesystem directory of this plate.
-    pub plate_dir: PathBuf,
-    /// Optional explicit `_plate.trn.v.md` manifest path.
-    pub manifest_path: Option<PathBuf>,
-    /// Effective capability ceiling of the plate.
-    pub capabilities: CapabilityPolicy,
-    /// Optional resource budget ceiling declared in `_plate.trn.v.md`.
-    pub budget: Budget,
-    /// Direct sub-plates bundled by this plate.
-    pub includes: Vec<String>,
-    /// Resolved executable entrypoint (explicit `## Entrypoint` or convention `main.trn.v.md::main`).
-    pub entrypoint: Option<PlateEntrypoint>,
-    /// All leaf modules transitively belonging to this plate, keyed by module namespace.
-    pub members: BTreeMap<String, PlateMember>,
-    /// Deterministic BLAKE3 Merkle hash over sorted `(namespace, spec_hash, module_hash)`.
-    pub merkle_hash: String,
-}
-
 /// Compact serializable summary of a resolved plate (for CLI / JSON / reports).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlateSummary {
@@ -212,21 +170,6 @@ pub(crate) fn allowed_effects_summary(policy: &CapabilityPolicy) -> Option<Vec<S
         .then(|| policy.allow.iter().map(ToString::to_string).collect())
 }
 
-impl ResolvedPlate {
-    /// Builds a compact JSON-friendly summary of this resolved plate.
-    #[must_use]
-    pub fn summary(&self) -> PlateSummary {
-        PlateSummary {
-            name: self.name.clone(),
-            merkle_hash: self.merkle_hash.clone(),
-            includes: self.includes.clone(),
-            entrypoint: self.entrypoint.as_ref().map(ToString::to_string),
-            members: self.members.keys().cloned().collect(),
-            allowed_effects: allowed_effects_summary(&self.capabilities),
-        }
-    }
-}
-
 /// Parses a `_plate.trn.v.md` manifest file via self-hosted `cli.wasm::parse_plate_manifest`.
 pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError> {
     let raw = call_cli_bytes(
@@ -249,17 +192,20 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
     }
     let name = r.read_str().map_err(e)?;
     let (capabilities, budget) =
-        crate::spec::policy::read_hdr9(&mut r).map_err(|msg| md_err(1, msg))?;
-    let includes = r.read_str_list().map_err(e)?;
-    let entrypoint = if r.read_u8().map_err(e)? != 0 {
-        Some(PlateEntrypoint {
-            module: r.read_str().map_err(e)?,
-            function: r.read_str().map_err(e)?,
-        })
-    } else {
-        None
-    };
-    let bindings = r.read_str_map().map_err(e)?;
+        crate::spec::policy::read_hdr9(&mut r).map_err(|e| md_err(1, e.to_string()))?;
+    let (includes, entrypoint, bindings) = (|| -> Result<_, crate::wasm::RuntimeError> {
+        let inc = r.read_str_list()?;
+        let ep = (r.read_u8()? != 0)
+            .then(|| {
+                Ok::<_, crate::wasm::RuntimeError>(PlateEntrypoint {
+                    module: r.read_str()?,
+                    function: r.read_str()?,
+                })
+            })
+            .transpose()?;
+        Ok((inc, ep, r.read_str_map()?))
+    })()
+    .map_err(e)?;
     Ok(PlateManifest {
         name,
         capabilities,
@@ -272,7 +218,7 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
 
 pub(crate) fn load_planned_member(
     plates_root: &Path,
-    m: &crate::spec::plate_plan::PlateMemberMetadata,
+    m: &PlateMemberMetadata,
 ) -> Result<(PathBuf, PathBuf, Spec, Module), String> {
     let (spec_path, module_path) = (
         plates_root.join(&m.spec_rel),
@@ -289,44 +235,6 @@ pub(crate) fn load_planned_member(
     let module = parse_module(&mod_raw)
         .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
     Ok((spec_path, module_path, spec, module))
-}
-
-/// Resolves a standalone plate (and any recursively included sub-plates) under `plates_root`.
-pub fn load_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlate, String> {
-    let plan = inspect_plate(plate_name, plates_root)?;
-    let plate_dir = if plan.is_root {
-        plates_root.to_path_buf()
-    } else {
-        plates_root.join(plate_name)
-    };
-    let manifest_path = plan.has_manifest.then(|| plate_dir.join(PLATE_FILENAME));
-    let mut members = BTreeMap::new();
-    for m in plan.members {
-        let (spec_path, module_path, spec, module) = load_planned_member(plates_root, &m)?;
-        members.insert(
-            m.namespace.clone(),
-            PlateMember {
-                namespace: m.namespace,
-                spec_path,
-                module_path,
-                spec,
-                module,
-                spec_hash: m.spec_hash,
-                module_hash: m.module_hash,
-            },
-        );
-    }
-    Ok(ResolvedPlate {
-        name: plan.name,
-        plate_dir,
-        manifest_path,
-        capabilities: plan.capabilities,
-        budget: plan.budget,
-        includes: plan.includes,
-        entrypoint: plan.entrypoint,
-        members,
-        merkle_hash: plan.merkle_hash,
-    })
 }
 
 fn read_manifest_name(manifest_path: &Path) -> Result<String, String> {
@@ -360,13 +268,9 @@ pub fn resolve_plate_target(
     if default_plates_dir.is_dir() {
         let _ = fs::read_dir(default_plates_dir)
             .map_err(|e| format!("failed to read '{}': {e}", default_plates_dir.display()))?;
-        let cfg = RunConfig {
-            fuel_limit: 4_000_000_000,
-            fs_host_root: Some(default_plates_dir.to_path_buf()),
-            fs_read_only: true,
-            fs_max_file_bytes: 4 * 1024 * 1024,
-            ..RunConfig::default()
-        };
+        let mut cfg =
+            RunConfig::with_fs_root(default_plates_dir.to_path_buf(), true, 4_000_000_000);
+        cfg.fs_max_file_bytes = 4 * 1024 * 1024;
         let rest = call_cli_framed("discover_executable_plates", &[], &cfg)?;
         let mut r = TlvReader::new(&rest, "discover_executable_plates");
         let found = r.read_str_list().map_err(|e| e.to_string())?;

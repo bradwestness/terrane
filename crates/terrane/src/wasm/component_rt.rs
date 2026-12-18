@@ -1,15 +1,14 @@
 //! Native Wasmtime WebAssembly Component Model runtime and zero-TLV typed host bridge
 //! (`TypedVal <-> wasmtime::component::Val`) with capability-attenuated WIT host imports.
 
-use crate::wasm::component_emit::{lookup_host_cap_by_wit, to_wit_kebab};
-use crate::wasm::engine::{
-    EngineMode, engine_mode, prepare_store, read_fuel_consumed, shared_runtime,
-};
 use crate::wasm::fs_rt::sanitize_vfs_path;
-use crate::wasm::host_config::{RunConfig, RuntimeError, SimHttpRequest};
-use crate::wasm::http_rt::sanitize_http_url;
+use crate::wasm::host_config::{RunConfig, RuntimeError};
 use crate::wasm::net_rt::sanitize_net_addr;
-use crate::wasm::runtime::VirtualHost;
+use crate::wasm::runtime::{
+    EngineMode, VirtualHost, engine_mode, import_capability, prepare_store, read_fuel_consumed,
+    shared_runtime,
+};
+use crate::wasm::typed_val::to_wit_kebab;
 use crate::wasm::typed_val::{TypedRunResult, TypedVal};
 use std::collections::BTreeMap;
 use wasmtime::component::{
@@ -116,12 +115,11 @@ fn verify_component_imports(
     component: &Component,
     allowed_mask: u16,
 ) -> Result<(), RuntimeError> {
-    let comp_ty = component.component_type();
-    for (name, _) in comp_ty.imports(engine) {
-        match lookup_host_cap_by_wit(name) {
-            Some(spec) if (allowed_mask & spec.cap_bit) == 0 => {
+    for (name, _) in component.component_type().imports(engine) {
+        match import_capability("wit", name) {
+            Some((bit, cap)) if (allowed_mask & bit) == 0 => {
                 return Err(RuntimeError::CapabilityDenied {
-                    capability: spec.cap_name.to_owned(),
+                    capability: cap.to_owned(),
                     import: name.to_owned(),
                 });
             }
@@ -239,41 +237,34 @@ fn comp_val_to_typed(val: &CompVal) -> Result<TypedVal, RuntimeError> {
         CompVal::U8(v) => Ok(TypedVal::I64(i64::from(*v))),
         CompVal::U32(v) => Ok(TypedVal::I64(i64::from(*v))),
         CompVal::String(s) => Ok(TypedVal::Bytes(s.as_bytes().to_vec())),
-        CompVal::List(items) => {
-            if let Some(bytes) = items
-                .iter()
-                .map(|v| match v {
-                    CompVal::U8(b) => Some(*b),
-                    _ => None,
-                })
-                .collect::<Option<Vec<u8>>>()
-            {
-                return Ok(TypedVal::Bytes(bytes));
-            }
-            if let Some(nums) = items
-                .iter()
-                .map(|v| match v {
-                    CompVal::S64(n) => Some(*n),
-                    _ => None,
-                })
-                .collect::<Option<Vec<i64>>>()
-            {
-                return Ok(TypedVal::Buf(nums));
-            }
-            Err(RuntimeError::Wasmtime(format!(
-                "unsupported WIT list element type in {val:?}"
-            )))
-        }
-        CompVal::Record(fields) => {
-            let mut out = Vec::with_capacity(fields.len());
-            for (k, v) in fields {
-                out.push((k.clone(), comp_val_to_typed(v)?));
-            }
-            Ok(TypedVal::Struct {
-                name: None,
-                fields: out,
+        CompVal::List(items) => items
+            .iter()
+            .map(|v| match v {
+                CompVal::U8(b) => Some(*b),
+                _ => None,
             })
-        }
+            .collect::<Option<Vec<u8>>>()
+            .map(TypedVal::Bytes)
+            .or_else(|| {
+                items
+                    .iter()
+                    .map(|v| match v {
+                        CompVal::S64(n) => Some(*n),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<i64>>>()
+                    .map(TypedVal::Buf)
+            })
+            .ok_or_else(|| {
+                RuntimeError::Wasmtime(format!("unsupported WIT list element type in {val:?}"))
+            }),
+        CompVal::Record(fields) => Ok(TypedVal::Struct {
+            name: None,
+            fields: fields
+                .iter()
+                .map(|(k, v)| Ok((k.clone(), comp_val_to_typed(v)?)))
+                .collect::<Result<Vec<_>, RuntimeError>>()?,
+        }),
         CompVal::Enum(name) => Ok(TypedVal::Enum {
             variant: name.clone(),
             fields: Vec::new(),
@@ -349,34 +340,26 @@ fn build_component_host_linker(
         })?;
     }
     if allow(32) {
-        wrap_wit(&mut root, "fs-exists", |s, (p,): (Vec<u8>,)| {
-            Ok((std::str::from_utf8(&p)
-                .ok()
-                .and_then(sanitize_vfs_path)
-                .is_some_and(|c| s.data().fs_state.exists(&c)),))
-        })?;
-        wrap_wit(&mut root, "fs-read-bytes", |mut s, (p,): (Vec<u8>,)| {
-            let out = std::str::from_utf8(&p)
-                .ok()
-                .and_then(sanitize_vfs_path)
-                .map_or_else(Vec::new, |c| s.data_mut().fs_state.read_bytes(&c));
-            Ok((out,))
+        let vfs = |p: &[u8]| std::str::from_utf8(p).ok().and_then(sanitize_vfs_path);
+        wrap_wit(&mut root, "fs-exists", move |s, (p,): (Vec<u8>,)| {
+            Ok((vfs(&p).is_some_and(|c| s.data().fs_state.exists(&c)),))
         })?;
         wrap_wit(
             &mut root,
-            "fs-write-bytes",
-            |mut s, (p, d): (Vec<u8>, Vec<u8>)| {
-                Ok((std::str::from_utf8(&p)
-                    .ok()
-                    .and_then(sanitize_vfs_path)
-                    .is_some_and(|c| s.data_mut().fs_state.write_bytes(c, d)),))
+            "fs-read-bytes",
+            move |mut s, (p,): (Vec<u8>,)| {
+                Ok((vfs(&p).map_or_else(Vec::new, |c| s.data_mut().fs_state.read_bytes(&c)),))
             },
         )?;
-        wrap_wit(&mut root, "fs-delete", |mut s, (p,): (Vec<u8>,)| {
-            Ok((std::str::from_utf8(&p)
-                .ok()
-                .and_then(sanitize_vfs_path)
-                .is_some_and(|c| s.data_mut().fs_state.delete(&c)),))
+        wrap_wit(
+            &mut root,
+            "fs-write-bytes",
+            move |mut s, (p, d): (Vec<u8>, Vec<u8>)| {
+                Ok((vfs(&p).is_some_and(|c| s.data_mut().fs_state.write_bytes(c, d)),))
+            },
+        )?;
+        wrap_wit(&mut root, "fs-delete", move |mut s, (p,): (Vec<u8>,)| {
+            Ok((vfs(&p).is_some_and(|c| s.data_mut().fs_state.delete(&c)),))
         })?;
     }
     register_wit_io_caps(&mut root, allow)?;
@@ -389,10 +372,10 @@ fn register_wit_io_caps(
 ) -> Result<(), RuntimeError> {
     if allow(64) {
         wrap_wit(root, "http-get", |mut s, (u,): (Vec<u8>,)| {
-            Ok((dispatch_wit_http(s.data_mut(), "GET", &u, &[]),))
+            Ok((s.data_mut().http_state.dispatch_sim("GET", &u, &[], true).0,))
         })?;
         wrap_wit(root, "http-post", |mut s, (u, b): (Vec<u8>, Vec<u8>)| {
-            Ok((dispatch_wit_http(s.data_mut(), "POST", &u, &b),))
+            Ok((s.data_mut().http_state.dispatch_sim("POST", &u, &b, true).0,))
         })?;
         wrap_wit(root, "http-last-status", |s, (): ()| {
             Ok((s.data().http_state.last_status,))
@@ -438,37 +421,4 @@ fn register_wit_io_caps(
         wrap_wit(root, "net-close", |_s, (_fd,): (i64,)| Ok(()))?;
     }
     Ok(())
-}
-
-fn dispatch_wit_http(host: &mut VirtualHost, method: &str, url: &[u8], body: &[u8]) -> Vec<u8> {
-    let http = &mut host.http_state;
-    http.requests += 1;
-    let Some((host_name, clean_url)) = std::str::from_utf8(url).ok().and_then(sanitize_http_url)
-    else {
-        http.blocked += 1;
-        http.last_status = 400;
-        return Vec::new();
-    };
-    if http.offline || (method == "POST" && http.read_only) {
-        http.blocked += 1;
-        http.last_status = if http.offline { 503 } else { 405 };
-        return Vec::new();
-    }
-    if !http.allowed_hosts.is_empty() && !http.allowed_hosts.contains(&host_name) {
-        http.blocked += 1;
-        http.last_status = 403;
-        return Vec::new();
-    }
-    http.request_log.push(SimHttpRequest {
-        method: method.to_owned(),
-        url: clean_url.clone(),
-        body: body.to_vec(),
-    });
-    if let Some(resp) = http.routes.get(&clean_url) {
-        http.last_status = i64::from(resp.status);
-        resp.body[..resp.body.len().min(http.max_response_bytes)].to_vec()
-    } else {
-        http.last_status = 404;
-        Vec::new()
-    }
 }

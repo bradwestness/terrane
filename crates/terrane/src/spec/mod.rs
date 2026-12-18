@@ -8,19 +8,16 @@ pub mod executable;
 pub mod http_server;
 pub mod http_wire;
 pub mod linker;
-pub mod markdown;
 pub mod oci;
 pub mod plate;
-pub mod plate_plan;
 pub mod policy;
-mod scenarios;
 pub mod test_runner;
 pub mod verify;
 pub mod workspace;
 
 pub use ast::{
     Budget, CapabilityPolicy, DepSpec, ExpectFailure, ExportSpec, ParamSpec, RouteSpec, Spec,
-    SpecParseError, TypeInvariant,
+    SpecParseError, TypeInvariant, parse_markdown_spec,
 };
 pub use executable::{
     PlateBuildResult, PlateExecResult, build_executable_plate, build_executable_plate_with_mode,
@@ -28,19 +25,20 @@ pub use executable::{
 };
 pub use http_server::{HttpPlateServer, ServePlateConfig};
 pub use http_wire::{HttpResponse, validate_routes};
-pub use linker::{LinkedProgram, resolve_and_link, resolve_linked_trn_source};
-pub use markdown::parse_markdown_spec;
+pub use linker::{
+    LinkedProgram, PlateMemberMetadata, ResolvedPlatePlan, inspect_plate, resolve_and_link,
+    resolve_linked_trn_source,
+};
 pub use oci::{
-    MEDIA_TYPE_OCI_MANIFEST, MEDIA_TYPE_PLATE_CONFIG, MEDIA_TYPE_PLATE_TAR,
-    MEDIA_TYPE_WASM_COMPONENT, OciPullResult, OciPushResult, OciRef, default_oci_cache_dir,
-    default_oci_plates_root, pull_plate_oci, push_plate_oci, resolve_oci_token,
+    MEDIA_TYPE_OCI_MANIFEST, MEDIA_TYPE_PLATE_TAR, MEDIA_TYPE_WASM_COMPONENT, OciPullResult,
+    OciPushResult, OciRef, default_oci_cache_dir, default_oci_plates_root, pull_plate_oci,
+    push_plate_oci, resolve_oci_token,
 };
 pub use plate::{
     MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, PlateManifest,
-    PlateMember, PlateSummary, ResolvedPlate, TRN_DIR_NAME, load_plate, parse_plate_manifest,
-    read_module_source, resolve_plate_target, resolve_spec_module_path,
+    PlateSummary, TRN_DIR_NAME, parse_plate_manifest, read_module_source, resolve_plate_target,
+    resolve_spec_module_path,
 };
-pub use plate_plan::{PlateMemberMetadata, ResolvedPlatePlan, inspect_plate};
 pub use policy::{
     apply_ancestor_plate_ceilings, apply_policy_ceiling, pack_cap_flags,
     resolve_ancestor_complexity_limits,

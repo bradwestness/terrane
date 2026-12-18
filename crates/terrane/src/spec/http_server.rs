@@ -5,15 +5,14 @@
 //! capability confinement, fuel/memory ceilings, and atomic transactional `SimDb` persistence.
 
 use crate::ir::Module;
-use crate::smt::Z3Config;
 use crate::spec::ast::{Budget, RouteSpec, Spec};
 use crate::spec::executable::{compile_plate_member, compute_runtime_sandbox_self_hosted};
 use crate::spec::http_wire::{
     HttpResponse, decode_response_envelope, dispatch_route_self_hosted, json_error_response,
     read_http_request, validate_routes, write_http_response,
 };
+use crate::spec::linker::{ResolvedPlatePlan, inspect_plate};
 use crate::spec::plate::{load_planned_member, resolve_plate_target};
-use crate::spec::plate_plan::inspect_plate;
 use crate::spec::verify::{VerifyConfig, verify_module_against_spec};
 use crate::wasm::{RunConfig, TypedVal, run_wasm_typed};
 use anyhow::{Context, Result, bail};
@@ -266,14 +265,8 @@ fn verify_before_serve(
     search_roots: &[PathBuf],
     z3_binary: &str,
 ) -> Result<()> {
-    let vcfg = VerifyConfig {
-        z3: Z3Config {
-            binary: z3_binary.to_owned(),
-            ..Z3Config::default()
-        },
-        plate_search_roots: search_roots.to_vec(),
-        ..VerifyConfig::default()
-    };
+    let mut vcfg = VerifyConfig::with_z3(z3_binary.to_owned());
+    vcfg.plate_search_roots = search_roots.to_vec();
     let vrep = verify_module_against_spec(spec, module, &vcfg);
     if !vrep.passed {
         let msgs = vrep
@@ -287,10 +280,7 @@ fn verify_before_serve(
     Ok(())
 }
 
-fn load_routes_member(
-    plan: &crate::spec::plate_plan::ResolvedPlatePlan,
-    plates_root: &Path,
-) -> Result<(Spec, Module)> {
+fn load_routes_member(plan: &ResolvedPlatePlan, plates_root: &Path) -> Result<(Spec, Module)> {
     let mut found: Option<(Spec, Module)> = None;
     for m in &plan.members {
         let (_, _, spec, module) =

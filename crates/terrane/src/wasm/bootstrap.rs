@@ -273,15 +273,7 @@ pub fn generate_vcs_for_source_mode(
 
 /// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle.
 pub fn generate_vcs_for_module(module: &Module) -> Result<SelfHostVcOutput, RuntimeError> {
-    generate_vcs_for_module_mode(module, SmtMode::Int)
-}
-
-/// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle under `mode`.
-pub fn generate_vcs_for_module_mode(
-    module: &Module,
-    mode: SmtMode,
-) -> Result<SelfHostVcOutput, RuntimeError> {
-    generate_vcs_for_source_mode(&format_module(module), mode)
+    generate_vcs_for_source_mode(&format_module(module), SmtMode::Int)
 }
 
 /// Compiles `module` into an optimized, validated `.wasm` binary exporting every function.
@@ -304,15 +296,7 @@ pub fn emit_wasm_with_exports(
             .check
             .diagnostics
             .iter()
-            .map(|d| {
-                format!(
-                    "[{}] ({}:{}): {}",
-                    d.code.code_str(),
-                    d.span.line,
-                    d.span.col,
-                    d.message
-                )
-            })
+            .map(|d| d.format_with_prefix(None, false))
             .collect();
         return Err(EmitError::ValidationFailed(msgs.join("; ")));
     }

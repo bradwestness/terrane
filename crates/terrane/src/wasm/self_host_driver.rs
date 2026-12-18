@@ -6,10 +6,10 @@ use crate::wasm::bootstrap::{
     BOOTSTRAP_CLI_WASM, PASS_CHECKER, PASS_EMITTER, PASS_IR_OPT, PASS_LEXER, PASS_PARSER,
     PASS_PLATE_LINKER, PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
 };
-use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes};
+use crate::wasm::bridge::{OutputKind, decode_le_i64s, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::self_host_check::{SelfHostCheckOutput, decode_check_words};
-use crate::wasm::self_host_orch::{CLI_VERIFY_CAP_MASK, SmtMode};
+use crate::wasm::self_host_orch::SmtMode;
 use crate::wasm::tlv::{TlvReader, TlvWriter, split_status_frame};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -122,19 +122,7 @@ pub fn run_compile_verify_self_hosted(
     let (fs_files, checker_len) = mount_compile_verify_seeds(req);
     let default_z3 = Z3Config::default();
     let z3 = req.z3.unwrap_or(&default_z3);
-    let cfg = RunConfig {
-        fuel_limit: 5_000_000_000,
-        wasm_exec_max_fuel: 4_000_000_000,
-        fs_files,
-        fs_read_only: true,
-        fs_max_file_bytes: 16 * 1024 * 1024,
-        allowed_effects_mask: Some(CLI_VERIFY_CAP_MASK),
-        smt_z3_binary: z3.binary.clone(),
-        smt_use_cache: z3.use_cache,
-        smt_timeout_ms: z3.timeout_ms,
-        smt_offline: !req.do_prove,
-        ..RunConfig::default()
-    };
+    let cfg = RunConfig::for_compiler_driver(fs_files, z3, 5_000_000_000, !req.do_prove);
     let run = run_wasm_with_bytes(
         BOOTSTRAP_CLI_WASM,
         "run_compile_verify",
@@ -155,20 +143,11 @@ pub fn run_compile_verify_self_hosted(
 fn mount_compile_verify_seeds(
     req: &CompileVerifyRequest<'_>,
 ) -> (BTreeMap<String, Vec<u8>>, usize) {
-    let checker = active_seed(PASS_CHECKER).into_owned();
-    let checker_len = checker.len();
-    let mut fs_files = BTreeMap::from([
-        (
-            "seed/sexpr_lexer.wasm".to_owned(),
-            active_seed(PASS_LEXER).into_owned(),
-        ),
-        (
-            "seed/sexpr_parser.wasm".to_owned(),
-            active_seed(PASS_PARSER).into_owned(),
-        ),
-        ("seed/ir_checker.wasm".to_owned(), checker),
-    ]);
+    let mut fs_files = BTreeMap::new();
     for (enabled, key, pass) in [
+        (true, "seed/sexpr_lexer.wasm", PASS_LEXER),
+        (true, "seed/sexpr_parser.wasm", PASS_PARSER),
+        (true, "seed/ir_checker.wasm", PASS_CHECKER),
         (req.do_overlay, "seed/spec_verify.wasm", PASS_SPEC_VERIFY),
         (req.do_prove, "seed/smt_vcgen.wasm", PASS_VCGEN),
         (req.do_emit, "seed/ir_opt.wasm", PASS_IR_OPT),
@@ -183,6 +162,7 @@ fn mount_compile_verify_seeds(
             fs_files.insert(key.to_owned(), active_seed(pass).into_owned());
         }
     }
+    let checker_len = fs_files.get("seed/ir_checker.wasm").map_or(0, Vec::len);
     (fs_files, checker_len)
 }
 
@@ -279,13 +259,12 @@ fn decode_compile_verify_output(
 }
 
 fn encode_target_section(targets: Option<&BTreeSet<String>>) -> Vec<u8> {
-    let Some(set) = targets else {
-        return 0u32.to_le_bytes().to_vec();
-    };
-    let mut w = TlvWriter::with_capacity(4 + set.len() * 16);
-    w.push_u32(set.len());
-    for name in set {
-        w.push_u32_str(name);
+    let mut w = TlvWriter::with_capacity(4 + targets.map_or(0, |s| s.len() * 16));
+    w.push_u32(targets.map_or(0, BTreeSet::len));
+    if let Some(set) = targets {
+        for name in set {
+            w.push_u32_str(name);
+        }
     }
     w.into_vec()
 }
@@ -312,15 +291,6 @@ fn encode_allow_exports_uleb(allowed: Option<&BTreeSet<String>>) -> Result<Vec<u
         out.extend_from_slice(name.as_bytes());
     }
     Ok(out)
-}
-
-fn decode_le_i64s(raw: &[u8]) -> Vec<i64> {
-    raw.as_chunks::<8>()
-        .0
-        .iter()
-        .copied()
-        .map(i64::from_le_bytes)
-        .collect()
 }
 
 fn decode_overlay_errors(rest: &[u8]) -> Vec<String> {

@@ -1,12 +1,238 @@
-//! BLAKE3 content-addressed semantic graph store for Terrane functions,
-//! backed by self-hosted `cli.wasm::graph_analyze`.
+//! BLAKE3 content-addressed semantic graph store, `cli.wasm::parse_*_meta` TLV decoders,
+//! and canonical module printer for Terrane IR.
 
-use crate::ir::module_meta::format_function;
-use crate::ir::types::{ConstDef, EnumDef, Function, Module, StructDef};
-use crate::wasm::WasmArg;
+use crate::ir::types::{
+    ConstDef, EnumDef, FieldDef, Function, Module, Param, ParamMode, Span, StructDef, Type,
+    VariantDef,
+};
+use crate::wasm::RuntimeError;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
+use crate::wasm::{WasmArg, call_cli_framed_default};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use thiserror::Error;
+
+/// Syntax error returned while parsing raw S-expressions.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum SExprError {
+    /// Encountered `)` with no matching `(`.
+    #[error("unexpected ')' at {line}:{col}")]
+    UnexpectedClose {
+        /// 1-based line number.
+        line: usize,
+        /// 1-based column number.
+        col: usize,
+    },
+    /// Reached EOF with an open `(`.
+    #[error("unclosed '(' opened at {line}:{col}")]
+    UnclosedList {
+        /// 1-based line number.
+        line: usize,
+        /// 1-based column number.
+        col: usize,
+    },
+}
+
+/// Errors produced when decoding module/function metadata from self-hosted `ir_meta`.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum ParseError {
+    /// S-expression lexing or bracket-matching error.
+    #[error(transparent)]
+    SExpr(#[from] SExprError),
+    /// Structural IR metadata error at a specific source location.
+    #[error("parse error at {line}:{col}: {message}")]
+    Syntax {
+        /// 1-based line.
+        line: usize,
+        /// 1-based column.
+        col: usize,
+        /// Diagnostic message.
+        message: String,
+    },
+}
+
+fn tlv_err(e: impl std::fmt::Display) -> ParseError {
+    ParseError::Syntax {
+        line: 0,
+        col: 0,
+        message: e.to_string(),
+    }
+}
+
+fn read_span(r: &mut TlvReader<'_>) -> Result<Span, RuntimeError> {
+    Ok(Span::new(r.read_u32()?, r.read_u32()?))
+}
+
+fn decode_header_status(r: &mut TlvReader<'_>) -> Result<(), ParseError> {
+    match r.read_u8().map_err(tlv_err)? {
+        0 => Ok(()),
+        1 => Err(ParseError::Syntax {
+            line: r.read_u32().map_err(tlv_err)?,
+            col: r.read_u32().map_err(tlv_err)?,
+            message: r.read_str().map_err(tlv_err)?,
+        }),
+        2 => Err(ParseError::SExpr(SExprError::UnexpectedClose {
+            line: r.read_u32().map_err(tlv_err)?,
+            col: r.read_u32().map_err(tlv_err)?,
+        })),
+        3 => Err(ParseError::SExpr(SExprError::UnclosedList {
+            line: r.read_u32().map_err(tlv_err)?,
+            col: r.read_u32().map_err(tlv_err)?,
+        })),
+        other => Err(tlv_err(format!("unexpected ir_meta status tag {other}"))),
+    }
+}
+
+fn decode_fn_inner(r: &mut TlvReader<'_>) -> Result<Function, RuntimeError> {
+    let (name, span, pcnt) = (r.read_str()?, read_span(r)?, r.read_u32()?);
+    let mut params = Vec::with_capacity(pcnt.min(64));
+    for _ in 0..pcnt {
+        let mode = match r.read_u8()? {
+            0 => ParamMode::Val,
+            1 => ParamMode::Mv,
+            2 => ParamMode::Mut,
+            3 => ParamMode::Ref,
+            m => {
+                return Err(RuntimeError::Wasmtime(format!(
+                    "invalid param mode tag {m}"
+                )));
+            }
+        };
+        params.push(Param {
+            mode,
+            name: r.read_str()?,
+            ty: Type::from_name(r.read_str()?),
+            span: read_span(r)?,
+        });
+    }
+    let eff_mask = u16::try_from(r.read_u16()?).unwrap_or(0);
+    let ret = Type::from_name(r.read_str()?);
+    let contract_count = r.read_u32()?;
+    let callees = r.read_str_list()?.into_iter().collect();
+    let canonical_src = r.read_str()?;
+    Ok(Function {
+        name,
+        params,
+        effects: crate::spec::policy::mask_to_effects(eff_mask),
+        ret,
+        canonical_src,
+        callees,
+        contract_count,
+        span,
+    })
+}
+
+fn decode_mod_inner(r: &mut TlvReader<'_>) -> Result<Module, RuntimeError> {
+    let (name, scnt) = (r.read_str()?, r.read_u32()?);
+    let mut structs = Vec::with_capacity(scnt.min(64));
+    for _ in 0..scnt {
+        let (sname, span, fcnt) = (r.read_str()?, read_span(r)?, r.read_u32()?);
+        let mut fields = Vec::with_capacity(fcnt.min(64));
+        for _ in 0..fcnt {
+            fields.push(FieldDef {
+                name: r.read_str()?,
+                ty: Type::from_name(r.read_str()?),
+            });
+        }
+        structs.push(StructDef {
+            name: sname,
+            fields,
+            span,
+        });
+    }
+    let ecnt = r.read_u32()?;
+    let mut enums = Vec::with_capacity(ecnt.min(64));
+    for _ in 0..ecnt {
+        let (ename, span, vcnt) = (r.read_str()?, read_span(r)?, r.read_u32()?);
+        let mut variants = Vec::with_capacity(vcnt.min(64));
+        for _ in 0..vcnt {
+            let (vname, tfcnt) = (r.read_str()?, r.read_u32()?);
+            let mut fields = Vec::with_capacity(tfcnt.min(16));
+            for _ in 0..tfcnt {
+                fields.push(Type::from_name(r.read_str()?));
+            }
+            variants.push(VariantDef {
+                name: vname,
+                fields,
+            });
+        }
+        enums.push(EnumDef {
+            name: ename,
+            variants,
+            span,
+        });
+    }
+    let ccnt = r.read_u32()?;
+    let mut consts = Vec::with_capacity(ccnt.min(64));
+    for _ in 0..ccnt {
+        consts.push(ConstDef {
+            name: r.read_str()?,
+            ty: Type::from_name(r.read_str()?),
+            raw_value: r.read_str()?,
+            span: read_span(r)?,
+        });
+    }
+    let fcnt = r.read_u32()?;
+    let mut functions = Vec::with_capacity(fcnt.min(256));
+    for _ in 0..fcnt {
+        functions.push(decode_fn_inner(r)?);
+    }
+    Ok(Module {
+        name,
+        structs,
+        enums,
+        consts,
+        functions,
+    })
+}
+
+/// Decodes a Terrane [`Module`] from the binary TLV emitted by `cli.wasm::parse_module_meta`.
+pub fn decode_module_meta_tlv(raw: &[u8]) -> Result<Module, ParseError> {
+    let mut r = TlvReader::new(raw, "parse_module_meta");
+    decode_header_status(&mut r)?;
+    decode_mod_inner(&mut r).map_err(tlv_err)
+}
+
+/// Decodes a standalone Terrane [`Function`] from the binary TLV emitted by `cli.wasm::parse_function_meta`.
+pub fn decode_function_meta_tlv(raw: &[u8]) -> Result<Function, ParseError> {
+    let mut r = TlvReader::new(raw, "parse_function_meta");
+    decode_header_status(&mut r)?;
+    decode_fn_inner(&mut r).map_err(tlv_err)
+}
+
+/// Formats a complete [`Module`] canonically into Terrane S-expression source.
+#[must_use]
+pub fn format_module(module: &Module) -> String {
+    use std::fmt::Write as _;
+    let mut out = format!("(module {}", module.name);
+    for c in &module.consts {
+        let _ = write!(out, "\n  (const {} {} {})", c.name, c.ty, c.raw_value);
+    }
+    for s in &module.structs {
+        let _ = write!(out, "\n  (struct {}", s.name);
+        for f in &s.fields {
+            let _ = write!(out, " (field {} {})", f.name, f.ty);
+        }
+        out.push(')');
+    }
+    for e in &module.enums {
+        let _ = write!(out, "\n  (enum {}", e.name);
+        for v in &e.variants {
+            let _ = write!(out, " (variant {}", v.name);
+            for ty in &v.fields {
+                let _ = write!(out, " {ty}");
+            }
+            out.push(')');
+        }
+        out.push(')');
+    }
+    for f in &module.functions {
+        out.push_str("\n  ");
+        out.push_str(&f.canonical_src);
+    }
+    out.push(')');
+    out
+}
 
 /// Short hex BLAKE3 content hash identifying a canonical Terrane function node.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -16,8 +242,7 @@ impl NodeHash {
     /// Computes the deterministic 16-hex-char BLAKE3 content hash of a function's canonical IR.
     #[must_use]
     pub fn of_function(func: &Function) -> Self {
-        let hex = blake3::hash(format_function(func).as_bytes()).to_hex();
-        Self(hex[..16].to_owned())
+        Self(blake3::hash(func.canonical_src.as_bytes()).to_hex()[..16].to_owned())
     }
 }
 
@@ -200,10 +425,7 @@ impl GraphStore {
                 }
             }
         }
-        w.push_u32(seeds.len());
-        for s in seeds {
-            w.push_u32_str(s);
-        }
+        w.push_str_list(seeds);
         let fallback = || {
             (
                 String::new(),
@@ -211,7 +433,7 @@ impl GraphStore {
                 BTreeSet::new(),
             )
         };
-        let Ok(rest) = crate::wasm::call_cli_framed_default(
+        let Ok(rest) = call_cli_framed_default(
             "graph_analyze",
             &[WasmArg::Bytes(&w.into_vec())],
             50_000_000,
@@ -219,10 +441,7 @@ impl GraphStore {
             return fallback();
         };
         let mut r = TlvReader::new(&rest, "graph_analyze");
-        let Ok(root_hash) = r.read_str() else {
-            return fallback();
-        };
-        let Ok(ncnt) = r.read_u32() else {
+        let (Ok(root_hash), Ok(ncnt)) = (r.read_str(), r.read_u32()) else {
             return fallback();
         };
         let Ok(callers) = (0..ncnt)
