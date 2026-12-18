@@ -474,8 +474,8 @@ fn confined_host_fs_supports_crud_read_only_size_cap_and_rejects_symlinks() {
     assert_eq!(fs_call_bytes(&wasm, &cfg, "l", ""), b"sub/hello.txt");
     assert_eq!(fs_call_bytes(&wasm, &cfg, "l", "sub"), b"sub/hello.txt");
     assert_eq!(fs_call_bytes(&wasm, &cfg, "l", "sub/"), b"sub/hello.txt");
-    assert!(fs_call_bytes(&wasm, &cfg, "l", "/").is_empty());
-    assert!(fs_call_bytes(&wasm, &cfg, "l", "sub//").is_empty());
+    assert_eq!(fs_call_bytes(&wasm, &cfg, "l", "/"), b"");
+    assert_eq!(fs_call_bytes(&wasm, &cfg, "l", "sub//"), b"");
     assert_eq!(fs_call_bytes(&wasm, &cfg, "l", "../escape"), b"");
     assert_eq!(fs_call_i64(&wasm, &cfg, "w", &[b"big.txt", &[b'x'; 32]]), 0);
 
