@@ -8,9 +8,10 @@ direct-kernel `fs.list`), `verify <spec|dir>` (single-spec and recursive directo
 (compiles all 12 compiler passes + `cli.wasm` directly on bare metal and verifies bit-exact seed equality),
 `test [dir] [--filter <sub_str>]` (discovers `tests/*.trn.v.md` suites including `## Expect Failure` specs, `## Routes` validation via `cli/http/wire`, and `## Bindings` DI linking, executing pure/`alloc`/`io` zero-arg `-> bool` `## Tests` natively on bare metal via `(host fs.exec ...)`),
 `run <plate|file> [-- <args...>]` (compiles to a temporary native executable and runs it directly with forwarded arguments via `(host fs.exec_args ...)`),
-`build <plate> [--native] [-o <out>]`
-(multi-module Plate resolution, cross-plate dependency linking, and bit-exact self-rebuilding),
-`emit` (`.wasm`), `emit --native` (directly executable `0755` ARM64 Mach-O & Linux x86-64 ELF64
+`build <plate> [--native|--component] [-o <out>]`
+(multi-module Plate resolution, cross-plate dependency linking, WebAssembly Component emission, and bit-exact self-rebuilding),
+`plate compose <consumer.wasm> --dep <alias>=<provider.wasm> --out <out.wasm>` (shared-nothing WebAssembly Component composition via `cli/component/compose`),
+`emit` (`.wasm`), `emit --component` (WebAssembly Component via `cli/component/emit`), `emit --native` (directly executable `0755` ARM64 Mach-O & Linux x86-64 ELF64
 binaries), and `mcp` (JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp/proto`, supporting
 `terrane_check`, `terrane_prove`, `terrane_prove_fn`, `terrane_verify_file`, and `terrane_std_catalog`).
 
@@ -20,6 +21,7 @@ binaries), and `mcp` (JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp
 ## Dependencies
 - `std` (allow: `alloc, fs`)
 - `cli/argv` (allow: `alloc`)
+- `cli/component` (allow: `alloc`)
 - `cli/doc` (allow: `alloc, fs`)
 - `cli/init` (allow: `alloc, fs`)
 - `cli/mcp` (allow: `alloc`)

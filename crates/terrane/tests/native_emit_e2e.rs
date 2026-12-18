@@ -1231,6 +1231,7 @@ fn assert_native_plate_build_and_self_rebuild(
 
     assert_native_stage2_bootstrap_test_graph(&stage2_cli, root);
     assert_native_policy_caps_and_complexity(&stage2_cli, root);
+    assert_native_component_emit_and_compose(&stage2_cli, root);
 }
 
 #[cfg(any(
@@ -1438,5 +1439,70 @@ fn assert_native_policy_caps_and_complexity(native_cli: &std::path::Path, root: 
         Some(0),
         "E0401 complexity violation must fail"
     );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn assert_native_component_emit_and_compose(native_cli: &std::path::Path, root: &std::path::Path) {
+    let tmp = std::env::temp_dir().join(format!("terrane_native_comp_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir comp test");
+    let g_out = tmp.join("greeter.comp.wasm");
+    let f_out = tmp.join("fmt.comp.wasm");
+    let c_out = tmp.join("composed.comp.wasm");
+    let run_ok = |args: &[&str]| {
+        let out = std::process::Command::new(native_cli)
+            .current_dir(root)
+            .args(args)
+            .output()
+            .expect("run terrane-native");
+        assert!(
+            out.status.success(),
+            "args={args:?} failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let g_s = g_out.display().to_string();
+    let f_s = f_out.display().to_string();
+    let c_s = c_out.display().to_string();
+    let dep = format!("fmt={f_s}");
+    assert!(
+        run_ok(&["build", "plates/greeter", "--component", "-o", &g_s])
+            .contains("component emit ok:")
+    );
+    assert!(
+        run_ok(&[
+            "emit",
+            "plates/std/core/.trn/fmt.trn",
+            "--component",
+            "-o",
+            &f_s
+        ])
+        .contains("component emit ok:")
+    );
+    assert!(
+        run_ok(&["plate", "compose", &g_s, "--dep", &dep, "--out", &c_s]).contains("compose ok:")
+    );
+
+    let g_bytes = fs::read(&g_out).expect("read greeter comp");
+    let f_bytes = fs::read(&f_out).expect("read fmt comp");
+    let c_bytes = fs::read(&c_out).expect("read composed comp");
+    assert!(terrane::wasm::is_wasm_component(&g_bytes));
+    assert!(terrane::wasm::is_wasm_component(&f_bytes));
+    assert!(terrane::wasm::is_wasm_component(&c_bytes));
+
+    let res = terrane::wasm::run_component_typed(
+        &c_bytes,
+        "main",
+        &[terrane::wasm::TypedVal::Bytes(b"Terrane".to_vec())],
+        &terrane::wasm::RunConfig::default(),
+    )
+    .expect("execute composed component");
+    assert_eq!(res.stdout, "Hello, Terrane!\n");
     let _ = fs::remove_dir_all(&tmp);
 }
