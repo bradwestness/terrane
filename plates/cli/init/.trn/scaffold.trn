@@ -103,17 +103,22 @@
   ; Appends `[u32_le len][path]` to `rec_sb` and increments `rec_cnt[0]`.
   ; Returns empty bytes on success, or `[1][err]` on failure.
   (fn write_scaffold_file
-    (params (ref path bytes) (ref content bytes) (val force bool) (mut rec_sb std/alloc/str_buf::StrBuf) (mut rec_cnt buf))
+    (params (ref root bytes) (ref rel bytes) (ref content bytes) (val force bool) (mut rec_sb std/alloc/str_buf::StrBuf) (mut rec_cnt buf))
     (eff alloc fs)
     (req (and (ge (get rec_sb count) 0) (le (get rec_sb count) (len (get rec_sb data))) (ge (len rec_cnt) 1)))
     (ens (and (ge (get rec_sb count) 0) (le (get rec_sb count) (len (get rec_sb data)))))
     (ret bytes)
     (body
+      (let_mut path (call join2 "" rel))
+      (if (gt (len root) 0)
+        (then
+          (let p0 (call join2 root "/"))
+          (set path (call join2 p0 rel))))
       (if (and (not force) (call std/fs/file::exists path))
-        (then (ret (call err_path_msg "refusing to overwrite existing file '" path "' (re-run with --force)"))))
+        (then (ret (call err_path_msg "refusing to overwrite existing file '" rel "' (re-run with --force)"))))
       (if (not (call std/fs/file::write_bytes path content))
         (then (ret (call err_path_msg "failed to write '" path "'"))))
-      (do (call std/alloc/str_buf::str_buf_push_u32_bytes rec_sb path))
+      (do (call std/alloc/str_buf::str_buf_push_u32_bytes rec_sb rel))
       (let cur (load rec_cnt 0))
       (if (and (ge cur 0) (lt cur 1000))
         (then (store rec_cnt 0 (add cur 1))))
@@ -203,10 +208,10 @@
       (do (call std/alloc/str_buf::str_buf_push_bytes sb "/lib\n  (fn clamp\n    (params (val value i64) (val lo i64) (val hi i64))\n    (eff)\n    (req (le lo hi))\n    (ens (and (ge result lo) (le result hi)))\n    (ret i64)\n    (body\n      (if (lt value lo) (then (ret lo)))\n      (if (gt value hi) (then (ret hi)))\n      (ret value))))\n"))
       (ret (call std/alloc/str_buf::str_buf_finish sb))))
 
-  (fn init_project
-    (params (ref name bytes) (val mode i64) (val force bool))
+  (fn init_project_at
+    (params (ref root bytes) (ref name bytes) (val mode i64) (val force bool))
     (eff alloc fs)
-    (req (le (len name) 256))
+    (req (and (le (len root) 256) (le (len name) 256)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
@@ -220,19 +225,19 @@
       (let rec_cnt (alloc 1))
 
       ; 1. Shared repository hygiene & agent-guidance files
-      (let e1 (call write_scaffold_file ".gitattributes" GITATTRIBUTES_BODY force rec_sb rec_cnt))
+      (let e1 (call write_scaffold_file root ".gitattributes" GITATTRIBUTES_BODY force rec_sb rec_cnt))
       (if (gt (len e1) 0) (then (ret e1)))
-      (let e2 (call write_scaffold_file ".gitignore" GITIGNORE_BODY force rec_sb rec_cnt))
+      (let e2 (call write_scaffold_file root ".gitignore" GITIGNORE_BODY force rec_sb rec_cnt))
       (if (gt (len e2) 0) (then (ret e2)))
-      (let e3 (call write_scaffold_file ".editorconfig" EDITORCONFIG_BODY force rec_sb rec_cnt))
+      (let e3 (call write_scaffold_file root ".editorconfig" EDITORCONFIG_BODY force rec_sb rec_cnt))
       (if (gt (len e3) 0) (then (ret e3)))
-      (let e4 (call write_scaffold_file ".mcp.json" MCP_JSON_BODY force rec_sb rec_cnt))
+      (let e4 (call write_scaffold_file root ".mcp.json" MCP_JSON_BODY force rec_sb rec_cnt))
       (if (gt (len e4) 0) (then (ret e4)))
-      (let e_vsc (call write_scaffold_file ".vscode/settings.json" VSCODE_SETTINGS_BODY force rec_sb rec_cnt))
+      (let e_vsc (call write_scaffold_file root ".vscode/settings.json" VSCODE_SETTINGS_BODY force rec_sb rec_cnt))
       (if (gt (len e_vsc) 0) (then (ret e_vsc)))
-      (let e5 (call write_scaffold_file ".github/workflows/ci.yml" CI_YML_BODY force rec_sb rec_cnt))
+      (let e5 (call write_scaffold_file root ".github/workflows/ci.yml" CI_YML_BODY force rec_sb rec_cnt))
       (if (gt (len e5) 0) (then (ret e5)))
-      (let e6 (call write_scaffold_file "AGENTS.md" AGENTS_MD_BODY force rec_sb rec_cnt))
+      (let e6 (call write_scaffold_file root "AGENTS.md" AGENTS_MD_BODY force rec_sb rec_cnt))
       (if (gt (len e6) 0) (then (ret e6)))
 
       ; 2. Plate files according to mode (0=app, 1=lib, 2=workspace)
@@ -241,11 +246,11 @@
           (let pmd (call build_lib_plate_md ident))
           (let lmd (call build_lib_md ident))
           (let ltrn (call build_lib_trn ident))
-          (let e7 (call write_scaffold_file "_plate.trn.v.md" pmd force rec_sb rec_cnt))
+          (let e7 (call write_scaffold_file root "_plate.trn.v.md" pmd force rec_sb rec_cnt))
           (if (gt (len e7) 0) (then (ret e7)))
-          (let e8 (call write_scaffold_file "lib.trn.v.md" lmd force rec_sb rec_cnt))
+          (let e8 (call write_scaffold_file root "lib.trn.v.md" lmd force rec_sb rec_cnt))
           (if (gt (len e8) 0) (then (ret e8)))
-          (let e9 (call write_scaffold_file ".trn/lib.trn" ltrn force rec_sb rec_cnt))
+          (let e9 (call write_scaffold_file root ".trn/lib.trn" ltrn force rec_sb rec_cnt))
           (if (gt (len e9) 0) (then (ret e9))))
         (else
           (let_mut pfx (alloc_bytes 0))
@@ -259,11 +264,11 @@
           (let p_plate (call join2 pfx "_plate.trn.v.md"))
           (let p_main_md (call join2 pfx "main.trn.v.md"))
           (let p_main_trn (call join2 pfx ".trn/main.trn"))
-          (let e7 (call write_scaffold_file p_plate pmd force rec_sb rec_cnt))
+          (let e7 (call write_scaffold_file root p_plate pmd force rec_sb rec_cnt))
           (if (gt (len e7) 0) (then (ret e7)))
-          (let e8 (call write_scaffold_file p_main_md mmd force rec_sb rec_cnt))
+          (let e8 (call write_scaffold_file root p_main_md mmd force rec_sb rec_cnt))
           (if (gt (len e8) 0) (then (ret e8)))
-          (let e9 (call write_scaffold_file p_main_trn mtrn force rec_sb rec_cnt))
+          (let e9 (call write_scaffold_file root p_main_trn mtrn force rec_sb rec_cnt))
           (if (gt (len e9) 0) (then (ret e9)))))
 
       ; Return `[0][u32_le count][paths...]`
@@ -272,4 +277,13 @@
       (do (call std/alloc/str_buf::str_buf_push_u8 out 0))
       (do (call std/alloc/str_buf::str_buf_push_u32_le out (load rec_cnt 0)))
       (do (call std/alloc/str_buf::str_buf_push_bytes out paths_raw))
-      (ret (call std/alloc/str_buf::str_buf_finish out)))))
+      (ret (call std/alloc/str_buf::str_buf_finish out))))
+
+  (fn init_project
+    (params (ref name bytes) (val mode i64) (val force bool))
+    (eff alloc fs)
+    (req (le (len name) 256))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call init_project_at "" name mode force)))))

@@ -42,3 +42,15 @@ Scaffolds a complete Terrane project in the mounted target root (`mode`: `0` = s
 | "" | 0 | false | b"\x01invalid project name (use lowercase [a-z][a-z0-9_-]*, 1..=64 chars)" |
 | "../bad" | 0 | false | b"\x01invalid project name (use lowercase [a-z][a-z0-9_-]*, 1..=64 chars)" |
 | "demo" | 9 | false | b"\x01invalid init mode (expected 0=app, 1=lib, 2=workspace)" |
+
+### `init_project_at(root: bytes, name: bytes, mode: int, force: bool) -> bytes`
+
+Same as `init_project`, prefixing written file paths under `root/` when `len(root) > 0` (for bare-metal scaffolding into an arbitrary target directory). Returns `[0][u32_le file_count][paths...]` on success or `[1][utf8 error]` on failure.
+
+- Given `len(root) <= 256 and len(name) <= 256`
+- Returns `len(result) >= 1`
+
+| root | name | mode | force | returns |
+| --- | --- | --- | --- | --- |
+| "" | "" | 0 | false | b"\x01invalid project name (use lowercase [a-z][a-z0-9_-]*, 1..=64 chars)" |
+| "/tmp/x" | "demo" | 9 | false | b"\x01invalid init mode (expected 0=app, 1=lib, 2=workspace)" |

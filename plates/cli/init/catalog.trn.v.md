@@ -40,3 +40,15 @@ Lists all verified `std/` modules in the mounted filesystem whose namespace matc
 | --- | --- | --- |
 | "" | true | b"\x00{\"count\":0,\"modules\":[]}" |
 | "" | false | b"\x00No std modules found.\n" |
+
+### `list_std_catalog_at(prefix: bytes, filter: bytes, json: bool) -> bytes`
+
+Same as `list_std_catalog`, scanning specs under `prefix` (e.g. `"plates/std"` on bare metal). Returns `[0][utf8 output]` on success or `[1][utf8 error]` on failure.
+
+- Given `len(prefix) <= 256 and len(filter) <= 256`
+- Returns `len(result) >= 1`
+
+| prefix | filter | json | returns |
+| --- | --- | --- | --- |
+| "" | "" | true | b"\x00{\"count\":0,\"modules\":[]}" |
+| "missing" | "" | false | b"\x00No std modules found.\n" |

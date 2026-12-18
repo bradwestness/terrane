@@ -1194,6 +1194,40 @@ fn assert_native_plate_build_and_self_rebuild(
         "stdout={}",
         String::from_utf8_lossy(&s2_vdir.stdout)
     );
+
+    // Stage 2 bare-metal tools parity: wit, openapi, plate inspect/verify, std list, doc, init + verify!
+    let run_s2 = |args: &[&str]| {
+        let out = std::process::Command::new(&stage2_cli)
+            .current_dir(root)
+            .args(args)
+            .output()
+            .expect("exec stage2 tool");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "stage2 {args:?} failed: stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    assert!(run_s2(&["wit", "plates/greeter/main.trn.v.md"]).contains("world main {"));
+    assert!(
+        run_s2(&["openapi", "plates/orders_api/api.trn.v.md"]).contains("\"openapi\":\"3.1.0\"")
+    );
+    let pi = run_s2(&["plate", "inspect", "greeter"]);
+    assert!(pi.contains("plate: greeter") && pi.contains("entrypoint: greeter/main::main"));
+    assert!(run_s2(&["plate", "verify", "greeter"]).contains("verify dir ok: 1/1 spec(s) passed"));
+    let sl = run_s2(&["std", "list", "fmt"]);
+    assert!(sl.contains("std/core/fmt [pure]"), "std list stdout={sl}");
+    let docs_dir = dir.join("s2_docs");
+    let doc_out = run_s2(&["doc", "plates/greeter", "--out", docs_dir.to_str().unwrap()]);
+    assert!(doc_out.contains("doc ok:") && docs_dir.join("modules/greeter__main.html").is_file());
+    let init_dir = dir.join("nested/hello_app");
+    assert!(
+        run_s2(&["init", init_dir.to_str().unwrap()]).contains("Initialized Terrane 'hello_app'")
+    );
+    let iv = run_s2(&["verify", init_dir.join("main.trn.v.md").to_str().unwrap()]);
+    assert!(iv.contains("4/4 proofs"), "init verify stdout={iv}");
 }
 
 #[cfg(any(
@@ -1207,7 +1241,8 @@ fn assert_native_mcp_stdio(native_cli: &std::path::Path, root: &std::path::Path)
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_prove_fn\",\"arguments\":{\"path\":\"plates/std/core/.trn/fmt.trn\"}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_verify_file\",\"arguments\":{\"spec_path\":\"plates/greeter/main.trn.v.md\"}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_verify_file\",\"arguments\":{\"spec_path\":\"plates/greeter/main.trn.v.md\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_std_catalog\",\"arguments\":{\"filter\":\"fmt\"}}}\n"
     );
     let mut mcp = std::process::Command::new(native_cli)
         .current_dir(root)
@@ -1230,8 +1265,8 @@ fn assert_native_mcp_stdio(native_cli: &std::path::Path, root: &std::path::Path)
         .collect();
     assert_eq!(
         mcp_lines.len(),
-        4,
-        "expected 4 JSON-RPC responses: {mcp_lines:?}"
+        5,
+        "expected 5 JSON-RPC responses: {mcp_lines:?}"
     );
     assert!(mcp_lines[0].contains("\"terrane-oracle\""));
     assert!(mcp_lines[1].contains("\"terrane_prove_fn\""));
@@ -1240,5 +1275,10 @@ fn assert_native_mcp_stdio(native_cli: &std::path::Path, root: &std::path::Path)
         mcp_lines[3].contains("\\\"ok\\\":true") && mcp_lines[3].contains("\\\"wasm_bytes\\\":"),
         "mcp[3]={}",
         mcp_lines[3]
+    );
+    assert!(
+        mcp_lines[4].contains("std/core/fmt") && mcp_lines[4].contains("pure"),
+        "mcp[4]={}",
+        mcp_lines[4]
     );
 }
