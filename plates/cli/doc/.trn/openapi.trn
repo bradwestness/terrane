@@ -1,5 +1,6 @@
 ; Self-hosted OpenAPI 3.1.0 + JSON Schema 2020-12 exporter (`terrane openapi`).
 (module cli/doc/openapi
+  (use std/alloc/byte_buf as bb)
   (use std/alloc/str_buf as sb)
   (use std/core/cursor as cur)
   (use std/fs/file as fs)
@@ -35,16 +36,6 @@
       (ret fin)))
 
 
-  (fn copy_slice
-    (params (ref src bytes) (val s i64) (val n i64))
-    (eff alloc)
-    (req (and (ge s 0) (ge n 0) (le s (len src)) (le n (sub (len src) s)) (le n 65536)))
-    (ens (eq (len result) n))
-    (ret bytes)
-    (body
-      (let out (alloc_bytes n))
-      (if (gt n 0) (then (copy_bytes out 0 src s n)))
-      (ret out)))
 
   (fn skip_str
     (params (ref b bytes) (val pos i64))
@@ -249,7 +240,7 @@
       (let pnl (call cur::read_u32_le plan_tlv 1))
       (if (or (gt pnl (sub n 5)) (gt pnl 4096))
         (then (ret (call mk_err "resolve_plate returned malformed plate name"))))
-      (let pname (call copy_slice plan_tlv 5 pnl))
+      (let pname (call bb::slice_copy plan_tlv 5 pnl))
       (let mpos (call seek_plan_members plan_tlv))
       (if (or (lt mpos 0) (lt (sub n mpos) 4))
         (then (ret (call mk_err "resolve_plate returned malformed plan header"))))
@@ -272,7 +263,7 @@
         (let rs (add p_ns 4))
         (if (or (gt rl (sub n rs)) (gt rl 4096))
           (then (ret (call mk_err "resolve_plate malformed member spec_rel"))))
-        (let spec_rel (call copy_slice plan_tlv rs rl))
+        (let spec_rel (call bb::slice_copy plan_tlv rs rl))
         (let p_mod (call skip_str plan_tlv (add rs rl)))
         (if (lt p_mod 0) (then (ret (call mk_err "resolve_plate malformed member module_rel"))))
         (let p_sh (call skip_str plan_tlv p_mod))

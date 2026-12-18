@@ -2,7 +2,6 @@
 //! `WWW-Authenticate: Bearer` token exchange client backed by self-hosted
 //! `cli.wasm::http_*` codecs (`plates/cli/http/client.trn`).
 
-use crate::spec::http_wire::percent_encode;
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{WasmArg, call_cli_bytes};
 use std::collections::BTreeMap;
@@ -94,19 +93,17 @@ fn fetch_bearer_token(
     scope: Option<&str>,
     auth_token: Option<&str>,
 ) -> Result<String, String> {
-    let mut token_url = realm.to_owned();
-    let mut sep = if token_url.contains('?') { '&' } else { '?' };
-    if let Some(svc) = service {
-        token_url.push(sep);
-        token_url.push_str("service=");
-        token_url.push_str(&percent_encode(svc));
-        sep = '&';
-    }
-    if let Some(sc) = scope {
-        token_url.push(sep);
-        token_url.push_str("scope=");
-        token_url.push_str(&percent_encode(sc));
-    }
+    let url_bytes = call_cli_bytes(
+        "oci_build_token_url",
+        &[
+            WasmArg::Bytes(realm.as_bytes()),
+            WasmArg::Bytes(service.unwrap_or("").as_bytes()),
+            WasmArg::Bytes(scope.unwrap_or("").as_bytes()),
+        ],
+        OCI_FUEL,
+    )
+    .map_err(|e| format!("cli.wasm::oci_build_token_url failed: {e}"))?;
+    let token_url = String::from_utf8(url_bytes).map_err(|e| e.to_string())?;
     let mut hdrs = vec![("Accept".to_owned(), "application/json".to_owned())];
     if let Some(tok) = auth_token
         && !tok.is_empty()
@@ -120,13 +117,19 @@ fn fetch_bearer_token(
             resp.status
         ));
     }
-    let val: serde_json::Value = serde_json::from_slice(&resp.body)
-        .map_err(|e| format!("invalid JSON from OCI token endpoint: {e}"))?;
-    val.get("token")
-        .or_else(|| val.get("access_token"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| "OCI token response missing 'token' / 'access_token'".to_owned())
+    let parsed = call_cli_bytes(
+        "oci_parse_token_response",
+        &[WasmArg::Bytes(&resp.body)],
+        OCI_FUEL,
+    )
+    .map_err(|e| format!("cli.wasm::oci_parse_token_response failed: {e}"))?;
+    let Some((&status, payload)) = parsed.split_first() else {
+        return Err("cli.wasm::oci_parse_token_response returned empty response".to_owned());
+    };
+    if status != 0 {
+        return Err(String::from_utf8_lossy(payload).into_owned());
+    }
+    String::from_utf8(payload.to_vec()).map_err(|e| e.to_string())
 }
 
 fn send_http(

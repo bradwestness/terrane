@@ -89,4 +89,16 @@
         (lt i count)
         (store_u8 out i bval)
         (set i (add i 1)))
+      (ret out)))
+
+  ; Copies `src[start..start+length]` into a fresh tightly sized `bytes` buffer.
+  (fn slice_copy
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff alloc)
+    (req (and (ge start 0) (ge length 0) (le start (len src)) (le length (sub (len src) start)) (le length 67108864)))
+    (ens (eq (len result) length))
+    (ret bytes)
+    (body
+      (let out (alloc_bytes length))
+      (if (gt length 0) (then (copy_bytes out 0 src start length)))
       (ret out))))

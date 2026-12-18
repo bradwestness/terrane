@@ -3,22 +3,30 @@
 //! and optional `application/vnd.wasm.component.v1+wasm` layers).
 
 use crate::spec::executable::build_executable_plate;
-use crate::spec::markdown::is_valid_namespace;
 use crate::spec::oci_http::oci_request;
 pub use crate::spec::oci_ref::{
     MEDIA_TYPE_OCI_MANIFEST, MEDIA_TYPE_PLATE_CONFIG, MEDIA_TYPE_PLATE_TAR,
     MEDIA_TYPE_WASM_COMPONENT, OciPullResult, OciPushResult, OciRef, default_oci_cache_dir,
     default_oci_plates_root, resolve_oci_token,
 };
-use crate::spec::oci_ref::{OciDescriptor, OciManifest, PlateOciConfig};
 use crate::spec::oci_sha256::sha256_digest;
 use crate::spec::oci_tar::{pack_plate_tar, unpack_plate_tar};
 use crate::spec::plate_plan::inspect_plate;
-use crate::wasm::{emit_component, is_wasm_component};
-use std::collections::BTreeMap;
+use crate::wasm::tlv::{TlvReader, TlvWriter};
+use crate::wasm::{WasmArg, call_cli_bytes, emit_component, is_wasm_component};
 use std::fs;
 use std::path::{Path, PathBuf};
 use wasmparser::{Validator, WasmFeatures};
+
+const OCI_CODEC_FUEL: u64 = 200_000_000;
+
+struct ParsedManifest {
+    manifest_digest: String,
+    plate_name: String,
+    tar_digest: String,
+    comp_digest: Option<String>,
+    annotated_blake3: Option<String>,
+}
 
 /// Packs, verifies, and pushes a standalone Terrane Plate (and optional WebAssembly Component)
 /// to an OCI Distribution Spec v1.1 registry.
@@ -47,37 +55,21 @@ pub fn push_plate_oci(
         None
     };
 
-    let cfg_bytes = serde_json::to_vec_pretty(&PlateOciConfig {
-        plate: summary.name.clone(),
-        merkle_blake3: summary.merkle_hash.clone(),
-        entrypoint: summary.entrypoint.clone(),
-        allowed_effects: summary.allowed_effects.clone(),
-        has_component: comp_bytes.is_some(),
-    })
-    .map_err(|e| format!("failed to serialize OCI config: {e}"))?;
-    let cfg_digest = sha256_digest(&cfg_bytes);
     let tar_digest = sha256_digest(&tar_bytes);
+    let comp_digest = comp_bytes.as_deref().map(sha256_digest);
+    let (cfg_digest, cfg_bytes, manifest_digest, manifest_bytes) = encode_push_payloads_wasm(
+        &summary,
+        &tar_digest,
+        tar_bytes.len(),
+        comp_digest.as_deref(),
+        comp_bytes.as_ref().map_or(0, Vec::len),
+    )?;
 
     upload_blob(oci_ref, &cfg_digest, &cfg_bytes, auth_token)?;
     upload_blob(oci_ref, &tar_digest, &tar_bytes, auth_token)?;
-
-    let layers = upload_and_describe_layers(
-        oci_ref,
-        &summary.name,
-        &tar_digest,
-        tar_bytes.len(),
-        comp_bytes.as_deref(),
-        auth_token,
-    )?;
-
-    let manifest_bytes = encode_plate_manifest(
-        &summary.name,
-        &summary.merkle_hash,
-        cfg_digest,
-        cfg_bytes.len(),
-        layers,
-    )?;
-    let manifest_digest = sha256_digest(&manifest_bytes);
+    if let (Some(cd), Some(cb)) = (comp_digest.as_deref(), comp_bytes.as_deref()) {
+        upload_blob(oci_ref, cd, cb, auth_token)?;
+    }
 
     let resp = oci_request(
         "PUT",
@@ -104,70 +96,50 @@ pub fn push_plate_oci(
     })
 }
 
-fn upload_and_describe_layers(
-    oci_ref: &OciRef,
-    plate_name: &str,
+fn encode_push_payloads_wasm(
+    summary: &crate::spec::PlateSummary,
     tar_digest: &str,
-    tar_len: usize,
-    comp_bytes: Option<&[u8]>,
-    auth_token: Option<&str>,
-) -> Result<Vec<OciDescriptor>, String> {
-    let mut layers = vec![OciDescriptor {
-        media_type: MEDIA_TYPE_PLATE_TAR.to_owned(),
-        digest: tar_digest.to_owned(),
-        size: tar_len,
-        annotations: BTreeMap::from([(
-            "org.opencontainers.image.title".to_owned(),
-            format!("{}.tar", plate_name.replace('/', "_")),
-        )]),
-    }];
-    if let Some(cb) = comp_bytes {
-        let c_digest = sha256_digest(cb);
-        upload_blob(oci_ref, &c_digest, cb, auth_token)?;
-        layers.push(OciDescriptor {
-            media_type: MEDIA_TYPE_WASM_COMPONENT.to_owned(),
-            digest: c_digest,
-            size: cb.len(),
-            annotations: BTreeMap::from([(
-                "org.opencontainers.image.title".to_owned(),
-                format!("{}.component.wasm", plate_name.replace('/', "_")),
-            )]),
-        });
+    tar_size: usize,
+    comp_digest: Option<&str>,
+    comp_size: usize,
+) -> Result<(String, Vec<u8>, String, Vec<u8>), String> {
+    let mut w = TlvWriter::with_capacity(512);
+    w.push_u32_str(&summary.name);
+    w.push_u32_str(&summary.merkle_hash);
+    w.push_u8(u8::from(summary.entrypoint.is_some()));
+    w.push_u32_str(summary.entrypoint.as_deref().unwrap_or(""));
+    w.push_u8(u8::from(summary.allowed_effects.is_some()));
+    let effs = summary.allowed_effects.as_deref().unwrap_or(&[]);
+    w.push_u32(effs.len());
+    for eff in effs {
+        w.push_u32_str(eff);
     }
-    Ok(layers)
-}
+    w.push_u32_str(tar_digest);
+    w.push_i64(i64::try_from(tar_size).unwrap_or(i64::MAX));
+    w.push_u8(u8::from(comp_digest.is_some()));
+    w.push_u32_str(comp_digest.unwrap_or(""));
+    w.push_i64(i64::try_from(comp_size).unwrap_or(i64::MAX));
 
-fn encode_plate_manifest(
-    plate_name: &str,
-    merkle_hash: &str,
-    cfg_digest: String,
-    cfg_len: usize,
-    layers: Vec<OciDescriptor>,
-) -> Result<Vec<u8>, String> {
-    let mut annotations = BTreeMap::new();
-    annotations.insert("org.terrane.plate.name".to_owned(), plate_name.to_owned());
-    annotations.insert(
-        "org.terrane.plate.blake3".to_owned(),
-        merkle_hash.to_owned(),
-    );
-    annotations.insert(
-        "org.opencontainers.image.title".to_owned(),
-        plate_name.to_owned(),
-    );
-    let manifest = OciManifest {
-        schema_version: 2,
-        media_type: MEDIA_TYPE_OCI_MANIFEST.to_owned(),
-        config: OciDescriptor {
-            media_type: MEDIA_TYPE_PLATE_CONFIG.to_owned(),
-            digest: cfg_digest,
-            size: cfg_len,
-            annotations: BTreeMap::new(),
-        },
-        layers,
-        annotations,
+    let raw = call_cli_bytes(
+        "oci_encode_push_payloads",
+        &[WasmArg::Bytes(&w.into_vec())],
+        OCI_CODEC_FUEL,
+    )
+    .map_err(|e| format!("cli.wasm::oci_encode_push_payloads failed: {e}"))?;
+    let Some((&status, payload)) = raw.split_first() else {
+        return Err("cli.wasm::oci_encode_push_payloads returned empty response".to_owned());
     };
-    serde_json::to_vec_pretty(&manifest)
-        .map_err(|e| format!("failed to serialize OCI manifest: {e}"))
+    if status != 0 {
+        return Err(String::from_utf8_lossy(payload).into_owned());
+    }
+    let mut r = TlvReader::new(payload, "oci_encode_push_payloads");
+    let map_e = |e: crate::wasm::RuntimeError| e.to_string();
+    Ok((
+        r.read_str().map_err(map_e)?,
+        r.read_bytes().map_err(map_e)?,
+        r.read_str().map_err(map_e)?,
+        r.read_bytes().map_err(map_e)?,
+    ))
 }
 
 /// Pulls a Terrane Plate from an OCI registry, verifies SHA-256 digests on every blob,
@@ -180,24 +152,15 @@ pub fn pull_plate_oci(
     out_dir: Option<&Path>,
     auth_token: Option<&str>,
 ) -> Result<OciPullResult, String> {
-    let (manifest, manifest_digest) = fetch_oci_manifest(oci_ref, auth_token)?;
-    let plate_layer = manifest
-        .layers
-        .iter()
-        .find(|l| l.media_type == MEDIA_TYPE_PLATE_TAR)
-        .ok_or_else(|| {
-            format!("OCI manifest missing required '{MEDIA_TYPE_PLATE_TAR}' plate layer")
-        })?;
-    let tar_bytes = download_verified_blob(oci_ref, &plate_layer.digest, auth_token)?;
-    let comp_bytes = download_optional_component(&manifest, oci_ref, auth_token)?;
+    let manifest = fetch_oci_manifest(oci_ref, auth_token)?;
+    let tar_bytes = download_verified_blob(oci_ref, &manifest.tar_digest, auth_token)?;
+    let comp_bytes =
+        download_optional_component(manifest.comp_digest.as_deref(), oci_ref, auth_token)?;
 
-    let plate_name = resolve_manifest_plate_name(&manifest, oci_ref)?;
     let staging = make_staging_dir()?;
     let result = stage_verify_and_install(
         &staging,
-        &plate_name,
         &manifest,
-        &manifest_digest,
         oci_ref,
         &tar_bytes,
         comp_bytes.as_deref(),
@@ -211,7 +174,7 @@ pub fn pull_plate_oci(
 fn fetch_oci_manifest(
     oci_ref: &OciRef,
     auth_token: Option<&str>,
-) -> Result<(OciManifest, String), String> {
+) -> Result<ParsedManifest, String> {
     let accept =
         format!("{MEDIA_TYPE_OCI_MANIFEST}, application/vnd.docker.distribution.manifest.v2+json");
     let m_resp = oci_request(
@@ -228,31 +191,49 @@ fn fetch_oci_manifest(
             m_resp.status
         ));
     }
-    let manifest_digest = sha256_digest(&m_resp.body);
-    if oci_ref.reference.starts_with("sha256:") && manifest_digest != oci_ref.reference {
-        return Err(format!(
-            "OCI manifest digest mismatch: expected {}, got {manifest_digest}",
-            oci_ref.reference
-        ));
+    let raw = call_cli_bytes(
+        "oci_parse_manifest",
+        &[
+            WasmArg::Bytes(&m_resp.body),
+            WasmArg::Bytes(oci_ref.repository.as_bytes()),
+            WasmArg::Bytes(oci_ref.reference.as_bytes()),
+        ],
+        OCI_CODEC_FUEL,
+    )
+    .map_err(|e| format!("cli.wasm::oci_parse_manifest failed: {e}"))?;
+    let Some((&status, payload)) = raw.split_first() else {
+        return Err("cli.wasm::oci_parse_manifest returned empty response".to_owned());
+    };
+    if status != 0 {
+        return Err(String::from_utf8_lossy(payload).into_owned());
     }
-    let manifest: OciManifest = serde_json::from_slice(&m_resp.body)
-        .map_err(|e| format!("invalid OCI manifest JSON: {e}"))?;
-    Ok((manifest, manifest_digest))
+    let mut r = TlvReader::new(payload, "oci_parse_manifest");
+    let map_e = |e: crate::wasm::RuntimeError| e.to_string();
+    let manifest_digest = r.read_str().map_err(map_e)?;
+    let plate_name = r.read_str().map_err(map_e)?;
+    let tar_digest = r.read_str().map_err(map_e)?;
+    let has_comp = r.read_u8().map_err(map_e)? != 0;
+    let comp_str = r.read_str().map_err(map_e)?;
+    let has_ann = r.read_u8().map_err(map_e)? != 0;
+    let ann_str = r.read_str().map_err(map_e)?;
+    Ok(ParsedManifest {
+        manifest_digest,
+        plate_name,
+        tar_digest,
+        comp_digest: has_comp.then_some(comp_str),
+        annotated_blake3: has_ann.then_some(ann_str),
+    })
 }
 
 fn download_optional_component(
-    manifest: &OciManifest,
+    comp_digest: Option<&str>,
     oci_ref: &OciRef,
     auth_token: Option<&str>,
 ) -> Result<Option<Vec<u8>>, String> {
-    let Some(cl) = manifest
-        .layers
-        .iter()
-        .find(|l| l.media_type == MEDIA_TYPE_WASM_COMPONENT)
-    else {
+    let Some(digest) = comp_digest else {
         return Ok(None);
     };
-    let raw = download_verified_blob(oci_ref, &cl.digest, auth_token)?;
+    let raw = download_verified_blob(oci_ref, digest, auth_token)?;
     if !is_wasm_component(&raw) {
         return Err("OCI component layer is not a valid WebAssembly Component".to_owned());
     }
@@ -266,30 +247,32 @@ fn download_optional_component(
 #[allow(clippy::too_many_arguments)]
 fn stage_verify_and_install(
     staging: &Path,
-    plate_name: &str,
-    manifest: &OciManifest,
-    manifest_digest: &str,
+    manifest: &ParsedManifest,
     oci_ref: &OciRef,
     tar_bytes: &[u8],
     comp_bytes: Option<&[u8]>,
     expected_blake3: Option<&str>,
     out_dir: Option<&Path>,
 ) -> Result<OciPullResult, String> {
+    let plate_name = manifest.plate_name.as_str();
     let staged_plate_dir = staging.join(plate_name);
     let unpacked = unpack_plate_tar(tar_bytes, &staged_plate_dir)?;
     let verified_plan = inspect_plate(plate_name, staging)?;
     let actual_blake3 = verified_plan.merkle_hash;
 
-    if let Some(annotated) = manifest.annotations.get("org.terrane.plate.blake3") {
-        let norm_ann = strip_blake3_prefix(annotated);
-        if norm_ann != actual_blake3 {
-            return Err(format!(
-                "OCI plate BLAKE3 integrity failure: manifest declared blake3:{norm_ann}, unpacked plate computed blake3:{actual_blake3}"
-            ));
-        }
+    if let Some(norm_ann) = manifest.annotated_blake3.as_deref()
+        && norm_ann != actual_blake3
+    {
+        return Err(format!(
+            "OCI plate BLAKE3 integrity failure: manifest declared blake3:{norm_ann}, unpacked plate computed blake3:{actual_blake3}"
+        ));
     }
     if let Some(pin) = expected_blake3 {
-        let norm_pin = strip_blake3_prefix(pin);
+        let norm_pin = pin
+            .trim()
+            .strip_prefix("blake3:")
+            .or_else(|| pin.trim().strip_prefix("BLAKE3:"))
+            .unwrap_or(pin.trim());
         if norm_pin != actual_blake3 {
             return Err(format!(
                 "OCI plate BLAKE3 pin mismatch: expected blake3:{norm_pin}, got blake3:{actual_blake3}"
@@ -323,39 +306,11 @@ fn stage_verify_and_install(
         plate: plate_name.to_owned(),
         reference: oci_ref.display_ref(),
         merkle_blake3: actual_blake3,
-        manifest_digest: manifest_digest.to_owned(),
+        manifest_digest: manifest.manifest_digest.clone(),
         installed_dir: install_dir.display().to_string(),
         files_unpacked: unpacked.len(),
         component_path,
     })
-}
-
-fn resolve_manifest_plate_name(manifest: &OciManifest, oci_ref: &OciRef) -> Result<String, String> {
-    let name = manifest
-        .annotations
-        .get("org.terrane.plate.name")
-        .cloned()
-        .unwrap_or_else(|| {
-            oci_ref
-                .repository
-                .rsplit('/')
-                .next()
-                .unwrap_or("plate")
-                .to_owned()
-        });
-    if !is_valid_namespace(&name) {
-        return Err(format!(
-            "unsafe or invalid plate namespace '{name}' in OCI manifest"
-        ));
-    }
-    Ok(name)
-}
-
-fn strip_blake3_prefix(raw: &str) -> &str {
-    raw.trim()
-        .strip_prefix("blake3:")
-        .or_else(|| raw.trim().strip_prefix("BLAKE3:"))
-        .unwrap_or(raw.trim())
 }
 
 fn upload_blob(

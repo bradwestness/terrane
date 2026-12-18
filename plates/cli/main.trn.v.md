@@ -240,6 +240,34 @@ Parses and validates an OCI Plate reference string via `cli/oci/ref_codec`.
 - Given `len(raw) <= 4096`
 - Returns `len(result) >= 1`
 
+### `oci_encode_push_payloads(req_tlv: bytes) -> bytes`
+
+Serializes OCI Plate config + Distribution Spec v1.1 manifest JSON and computes their `sha256:` digests via `cli/oci/manifest`.
+
+- Given `len(req_tlv) <= 1048576`
+- Returns `len(result) >= 1`
+
+### `oci_parse_manifest(raw_json: bytes, fallback_repo: bytes, expected_ref_digest: bytes) -> bytes`
+
+Validates and parses an OCI Distribution Spec v1.1 manifest JSON document, checking optional digest pinning, locating plate/component layers, and validating plate metadata via `cli/oci/manifest`.
+
+- Given `len(raw_json) <= 16777216 and len(fallback_repo) <= 4096 and len(expected_ref_digest) <= 256`
+- Returns `len(result) >= 1`
+
+### `oci_parse_token_response(raw_json: bytes) -> bytes`
+
+Extracts `"token"` or `"access_token"` from an OCI Bearer token endpoint JSON response via `cli/oci/manifest`.
+
+- Given `len(raw_json) <= 1048576`
+- Returns `len(result) >= 1`
+
+### `oci_build_token_url(realm: bytes, service: bytes, scope: bytes) -> bytes`
+
+Constructs a percent-encoded OCI Bearer token exchange URL from `realm`, optional `service`, and optional `scope` via `cli/oci/manifest`.
+
+- Given `len(realm) <= 4096 and len(service) <= 1024 and len(scope) <= 1024`
+- Returns `len(result) >= len(realm)`
+
 ### `component_compose(req_tlv: bytes) -> bytes`
 
 Composes a consumer WebAssembly Component with zero or more named provider Components in isolated linear memories via `cli/component/compose`.

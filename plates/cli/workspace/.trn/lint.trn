@@ -1,5 +1,6 @@
 ; Self-hosted portable VerifiedMark linter (`terrane lint`).
 (module cli/workspace/lint
+  (use std/alloc/byte_buf as bb)
   (use std/alloc/str_buf as sb)
   (use std/core/cursor as cur)
   (use std/fs/file as fs)
@@ -22,16 +23,6 @@
       (ret fin)))
 
 
-  (fn copy_slice
-    (params (ref src bytes) (val s i64) (val n i64))
-    (eff alloc)
-    (req (and (ge s 0) (ge n 0) (le s (len src)) (le n (sub (len src) s)) (le n 1048576)))
-    (ens (eq (len result) n))
-    (ret bytes)
-    (body
-      (let out (alloc_bytes n))
-      (if (gt n 0) (then (copy_bytes out 0 src s n)))
-      (ret out)))
 
   (fn ends_with
     (params (ref src bytes) (val s i64) (val e i64) (ref suf bytes))
@@ -168,7 +159,7 @@
               (call ends_with listing rs e ".v.md")))
             (if matched
               (then
-                (let vfs_b (call copy_slice listing pos (sub e pos)))
+                (let vfs_b (call bb::slice_copy listing pos (sub e pos)))
                 (let disp_b (call join_disp_path disp_lbl listing rs e))
                 (do (call push_target pool meta cnt_buf vfs_b disp_b))))))
         (set pos (select (lt e llen) (add e 1) llen)))
@@ -317,8 +308,8 @@
         (let dlen (call cur::read_u32_le req m_end))
         (let ds (add m_end 4))
         (if (or (gt dlen (sub n ds)) (gt dlen 4096)) (then (ret false)))
-        (let m_b (call copy_slice req ms mlen))
-        (let d_b (call copy_slice req ds dlen))
+        (let m_b (call bb::slice_copy req ms mlen))
+        (let d_b (call bb::slice_copy req ds dlen))
         (if (ne is_dir 0)
           (then (do (call collect_dir_targets m_b d_b pool meta cnt_buf)))
           (else (do (call push_target pool meta cnt_buf m_b d_b))))
@@ -387,8 +378,8 @@
                     (set prev_ds ds)
                     (set prev_dn dn)
                     (set checked (add checked 1))
-                    (let vfs_b (call copy_slice pool_b vs vn))
-                    (let disp_b (call copy_slice pool_b ds dn))
+                    (let vfs_b (call bb::slice_copy pool_b vs vn))
+                    (let disp_b (call bb::slice_copy pool_b ds dn))
                     (let raw (call fs::read_bytes vfs_b))
                     (let sbuf (call sp::lint_spec_md raw core_only))
                     (if (and (ge (len sbuf) 16) (eq (load sbuf 0) 0))

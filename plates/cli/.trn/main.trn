@@ -352,6 +352,46 @@
     (body
       (ret (call cli/oci/ref_codec::parse_oci_ref raw))))
 
+  ; Exported OCI Distribution Spec v1.1 config + manifest JSON encoder.
+  (fn oci_encode_push_payloads
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 1048576))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/oci/manifest::oci_encode_push_payloads req_tlv))))
+
+  ; Exported OCI Distribution Spec v1.1 manifest parser & validator.
+  (fn oci_parse_manifest
+    (params (ref raw_json bytes) (ref fallback_repo bytes) (ref expected_ref_digest bytes))
+    (eff alloc)
+    (req (and (le (len raw_json) 16777216) (le (len fallback_repo) 4096) (le (len expected_ref_digest) 256)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/oci/manifest::oci_parse_manifest raw_json fallback_repo expected_ref_digest))))
+
+  ; Exported OCI Bearer token JSON parser.
+  (fn oci_parse_token_response
+    (params (ref raw_json bytes))
+    (eff alloc)
+    (req (le (len raw_json) 1048576))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/oci/manifest::oci_parse_token_response raw_json))))
+
+  ; Exported OCI Bearer token URL builder.
+  (fn oci_build_token_url
+    (params (ref realm bytes) (ref service bytes) (ref scope bytes))
+    (eff alloc)
+    (req (and (le (len realm) 4096) (le (len service) 1024) (le (len scope) 1024)))
+    (ens (ge (len result) (len realm)))
+    (ret bytes)
+    (body
+      (ret (call cli/oci/manifest::oci_build_token_url realm service scope))))
+
   ; Exported shared-nothing WebAssembly Component Model composer.
   (fn component_compose
     (params (ref req_tlv bytes))
