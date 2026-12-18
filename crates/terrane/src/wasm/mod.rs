@@ -3,7 +3,6 @@
 //! `wasmtime` execution with instruction fuel profiling and virtualized host capabilities.
 
 mod async_rt;
-pub mod bootstrap;
 mod bridge;
 pub mod component_rt;
 pub mod fs_rt;
@@ -18,20 +17,11 @@ mod typed_bridge;
 pub(crate) mod typed_val;
 mod wasm_exec_rt;
 
-pub use bootstrap::{
-    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_CLI_WASM, BOOTSTRAP_DOC_EMIT_WASM, BOOTSTRAP_EMITTER_WASM,
-    BOOTSTRAP_IR_OPT_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_ORCHESTRATOR_WASM,
-    BOOTSTRAP_PARSER_WASM, BOOTSTRAP_PASSES, BOOTSTRAP_PLATE_LINKER_WASM,
-    BOOTSTRAP_SPEC_PARSER_WASM, BOOTSTRAP_SPEC_VALUES_WASM, BOOTSTRAP_SPEC_VERIFY_WASM,
-    BOOTSTRAP_VCGEN_WASM, EmitError, ParseModuleError, bootstrap_pipeline,
-    check_complexity_self_hosted, check_module_self_hosted, check_source_self_hosted, emit_wasm,
-    emit_wasm_with_exports, export_openapi_self_hosted, export_wit_self_hosted,
-    generate_vcs_for_module, generate_vcs_for_source, generate_vcs_for_source_mode, parse_function,
-    parse_module, parse_sexpr_summary, with_bootstrap_override,
-};
+pub(crate) use bridge::call_cli_raw;
 pub use bridge::{
-    BytesRunResult, OutputKind, WasmArg, call_cli_bytes, call_cli_framed, call_cli_framed_default,
-    call_cli_scalar, run_wasm_args, run_wasm_with_bytes,
+    BytesRunResult, OutputKind, ParseModuleError, WasmArg, call_cli_bytes, call_cli_framed,
+    call_cli_framed_default, call_cli_scalar, export_openapi_self_hosted, export_wit_self_hosted,
+    parse_function, parse_module, run_wasm_args, run_wasm_with_bytes,
 };
 pub use component_rt::{precompile_component_aot, run_component_typed};
 pub use fs_rt::sanitize_vfs_path;
@@ -40,18 +30,26 @@ pub use net_rt::{sanitize_db_key, sanitize_net_addr};
 pub use runtime::{precompile_aot, precompile_aot_release, run_wasm};
 pub use self_host_check::{
     SelfHostCheckOutput, SelfHostDiagCode, SelfHostDiagnostic, SelfHostLintSummary,
-    SelfHostSpecError, check_complexity_with_wasm, check_module_with_wasm, format_source_snippet,
-    lint_markdown_spec_self_hosted, parse_spec_words_self_hosted, parse_spec_words_with_wasm,
+    SelfHostSpecError, check_complexity_self_hosted, check_complexity_with_wasm,
+    check_module_self_hosted, check_module_with_wasm, check_source_self_hosted,
+    format_source_snippet, lint_markdown_spec_self_hosted, parse_spec_words_self_hosted,
+    parse_spec_words_with_wasm,
 };
 pub use self_host_driver::{
-    CompileVerifyOutcome, CompileVerifyOutput, CompileVerifyRequest, SmtMode,
-    run_compile_verify_self_hosted,
+    BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_CLI_WASM, BOOTSTRAP_DOC_EMIT_WASM, BOOTSTRAP_EMITTER_WASM,
+    BOOTSTRAP_IR_OPT_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_ORCHESTRATOR_WASM,
+    BOOTSTRAP_PARSER_WASM, BOOTSTRAP_PASSES, BOOTSTRAP_PLATE_LINKER_WASM,
+    BOOTSTRAP_SPEC_PARSER_WASM, BOOTSTRAP_SPEC_VALUES_WASM, BOOTSTRAP_SPEC_VERIFY_WASM,
+    BOOTSTRAP_VCGEN_WASM, CompileVerifyOutcome, CompileVerifyOutput, CompileVerifyRequest,
+    EmitError, SmtMode, emit_wasm, emit_wasm_with_exports, run_compile_verify_self_hosted,
+    with_bootstrap_override,
 };
 pub use self_host_orch::{
     LexRunOutput, LexToken, LexTokenKind, ParseSummary, SelfHostPipeline, SelfHostVcOutput,
-    SelfHostVerifyOutput, generate_vcs_with_wasm, generate_vcs_with_wasm_mode, lex_with_wasm,
-    parse_sexpr_summary_with_wasm, verify_with_self_hosted_pipeline,
-    verify_with_self_hosted_pipeline_mode,
+    SelfHostVerifyOutput, bootstrap_pipeline, generate_vcs_for_module, generate_vcs_for_source,
+    generate_vcs_for_source_mode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
+    lex_with_wasm, parse_sexpr_summary, parse_sexpr_summary_with_wasm,
+    verify_with_self_hosted_pipeline, verify_with_self_hosted_pipeline_mode,
 };
 pub use typed_bridge::run_wasm_typed;
 pub use typed_val::{
@@ -121,7 +119,6 @@ impl SimHttpResponse {
     pub fn ok(body: impl Into<Vec<u8>>) -> Self {
         Self::with_status(200, body)
     }
-
     /// Creates a mock HTTP response with a custom status code and zero virtual latency.
     #[must_use]
     pub fn with_status(status: u16, body: impl Into<Vec<u8>>) -> Self {
@@ -131,7 +128,6 @@ impl SimHttpResponse {
             latency_ms: 0,
         }
     }
-
     /// Sets the deterministic virtual latency (in ms) for this mock HTTP response.
     #[must_use]
     pub const fn with_latency(mut self, latency_ms: i64) -> Self {

@@ -30,25 +30,23 @@ pub(crate) struct FsHostState {
 
 impl FsHostState {
     pub(crate) fn new(cfg: &RunConfig) -> Self {
-        let mut files = BTreeMap::new();
-        for (k, v) in &cfg.fs_files {
-            if let Some(clean) = sanitize_vfs_path(k) {
-                files.insert(clean, v.clone());
-            }
-        }
+        let files = cfg
+            .fs_files
+            .iter()
+            .filter_map(|(k, v)| sanitize_vfs_path(k).map(|c| (c, v.clone())))
+            .collect();
         let host_root = cfg
             .fs_host_root
             .as_ref()
             .and_then(|p| fs::canonicalize(p).ok());
-        let mut host_mounts = Vec::new();
-        for (prefix, dir) in &cfg.fs_host_mounts {
-            if let Some(clean_prefix) = sanitize_vfs_path(prefix)
-                && !clean_prefix.contains('/')
-                && let Ok(canon) = fs::canonicalize(dir)
-            {
-                host_mounts.push((clean_prefix, canon));
-            }
-        }
+        let host_mounts = cfg
+            .fs_host_mounts
+            .iter()
+            .filter_map(|(pfx, dir)| {
+                let cp = sanitize_vfs_path(pfx).filter(|s| !s.contains('/'))?;
+                Some((cp, fs::canonicalize(dir).ok()?))
+            })
+            .collect();
         Self {
             files,
             host_root,
@@ -245,23 +243,14 @@ fn resolve_confined_host_path(root: &Path, clean_rel: &str, for_write: bool) -> 
             Err(_) => return None,
         }
     }
-    if for_write {
-        let mut check = cur.as_path();
-        while !check.exists() {
-            check = check.parent()?;
-        }
-        let canon = fs::canonicalize(check).ok()?;
-        if !canon.starts_with(root) {
-            return None;
-        }
-        Some(cur)
-    } else {
-        let canon = fs::canonicalize(&cur).ok()?;
-        if !canon.starts_with(root) {
-            return None;
-        }
-        Some(canon)
+    let mut check = cur.as_path();
+    while for_write && !check.exists() {
+        check = check.parent()?;
     }
+    let canon = fs::canonicalize(check).ok()?;
+    canon
+        .starts_with(root)
+        .then_some(if for_write { cur } else { canon })
 }
 
 /// Validates and normalizes a relative virtual filesystem path.
@@ -270,21 +259,13 @@ fn resolve_confined_host_path(root: &Path, clean_rel: &str, for_write: bool) -> 
 /// `.` / `..` traversal segments, and paths longer than 256 bytes.
 #[must_use]
 pub fn sanitize_vfs_path(raw: &str) -> Option<String> {
-    if raw.is_empty()
+    let bad = raw.is_empty()
         || raw.len() > MAX_PATH_BYTES
         || raw.starts_with('/')
         || raw.ends_with('/')
-        || raw.contains('\\')
-        || raw.contains('\0')
-    {
-        return None;
-    }
-    for seg in raw.split('/') {
-        if seg.is_empty() || seg == "." || seg == ".." {
-            return None;
-        }
-    }
-    Some(raw.to_owned())
+        || raw.contains(['\\', '\0'])
+        || raw.split('/').any(|s| matches!(s, "" | "." | ".."));
+    (!bad).then(|| raw.to_owned())
 }
 
 fn read_clean_path(
@@ -296,12 +277,11 @@ fn read_clean_path(
     Ok(std::str::from_utf8(&raw).ok().and_then(sanitize_vfs_path))
 }
 
-/// Registers `env.fs.{exists, read_bytes, write_bytes, delete, list}` on the Wasmtime linker.
 pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
     wrap_env(
         linker,
         "fs.exists",
-        |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<i32> {
+        |mut c: Caller<'_, VirtualHost>, h: i64| {
             Ok(i32::from(
                 read_clean_path(&mut c, h, "fs.exists")?
                     .is_some_and(|p| c.data().fs_state.exists(&p)),
@@ -311,7 +291,7 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
     wrap_env(
         linker,
         "fs.read_bytes",
-        |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<i64> {
+        |mut c: Caller<'_, VirtualHost>, h: i64| {
             let data = read_clean_path(&mut c, h, "fs.read_bytes")?
                 .map_or_else(Vec::new, |p| c.data_mut().fs_state.read_bytes(&p));
             alloc_guest_bytes(&mut c, &data, "fs.read_bytes")
@@ -320,7 +300,7 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
     wrap_env(
         linker,
         "fs.write_bytes",
-        |mut c: Caller<'_, VirtualHost>, ph: i64, dh: i64| -> wasmtime::Result<i32> {
+        |mut c: Caller<'_, VirtualHost>, ph: i64, dh: i64| {
             let Some(clean) = read_clean_path(&mut c, ph, "fs.write_bytes")? else {
                 return Ok(0);
             };
@@ -331,7 +311,7 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
     wrap_env(
         linker,
         "fs.delete",
-        |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<i32> {
+        |mut c: Caller<'_, VirtualHost>, h: i64| {
             Ok(i32::from(
                 read_clean_path(&mut c, h, "fs.delete")?
                     .is_some_and(|p| c.data_mut().fs_state.delete(&p)),
@@ -341,7 +321,7 @@ pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
     wrap_env(
         linker,
         "fs.list",
-        |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<i64> {
+        |mut c: Caller<'_, VirtualHost>, h: i64| {
             let raw = read_guest_bytes(&mut c, h, "fs.list")?;
             let data = std::str::from_utf8(&raw)
                 .map_or_else(|_| Vec::new(), |p| c.data_mut().fs_state.list_files(p));

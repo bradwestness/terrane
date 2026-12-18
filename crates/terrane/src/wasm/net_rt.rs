@@ -102,23 +102,15 @@ fn handle_net_connect(
     addr_handle: i64,
 ) -> wasmtime::Result<i64> {
     let raw = read_guest_bytes(caller, addr_handle, "net.connect")?;
-    let Ok(addr_str) = std::str::from_utf8(&raw) else {
-        caller.data_mut().net_state.blocked += 1;
-        return Ok(-1);
-    };
-    let Some((host, _port, clean_addr)) = sanitize_net_addr(addr_str) else {
-        caller.data_mut().net_state.blocked += 1;
-        return Ok(-1);
-    };
+    let parsed = std::str::from_utf8(&raw).ok().and_then(sanitize_net_addr);
     let (handle, latency_ms) = {
         let net = &mut caller.data_mut().net_state;
-        if net.offline
-            || !net.is_addr_allowed(&host, &clean_addr)
-            || net.sockets.len() >= MAX_SOCKETS
-        {
+        let Some((_, _, clean_addr)) = parsed.filter(|(h, _, a)| {
+            !net.offline && net.is_addr_allowed(h, a) && net.sockets.len() < MAX_SOCKETS
+        }) else {
             net.blocked += 1;
             return Ok(-1);
-        }
+        };
         let latency = net
             .peers
             .get(&clean_addr)
@@ -135,8 +127,7 @@ fn handle_net_connect(
         (id, latency)
     };
     if latency_ms > 0 {
-        let host_data = caller.data_mut();
-        host_data.clock = host_data.clock.saturating_add(latency_ms);
+        caller.data_mut().clock = caller.data().clock.saturating_add(latency_ms);
     }
     Ok(handle)
 }
@@ -147,35 +138,28 @@ fn handle_net_send(
     data_handle: i64,
 ) -> wasmtime::Result<i32> {
     let data = read_guest_bytes(caller, data_handle, "net.send")?;
-    let (ok, latency_ms) = {
+    let latency_ms = {
         let net = &mut caller.data_mut().net_state;
         if net.offline || data.len() > net.max_frame_bytes {
             net.blocked += 1;
             return Ok(0);
         }
-        let Some(s) = net.get_sock_mut(sock) else {
+        let Some(s) = net.get_sock_mut(sock).filter(|s| !s.closed) else {
             net.blocked += 1;
             return Ok(0);
         };
-        if s.closed {
-            net.blocked += 1;
-            return Ok(0);
-        }
         s.send_attempts += 1;
-        let attempt = s.send_attempts;
-        let addr = s.addr.clone();
+        let (attempt, addr) = (s.send_attempts, s.addr.clone());
         let peer = net.peers.get(&addr).cloned();
-        if let Some(ref p) = peer
-            && p.drop_every > 0
-            && attempt.is_multiple_of(p.drop_every)
+        if peer
+            .as_ref()
+            .is_some_and(|p| p.drop_every > 0 && attempt.is_multiple_of(p.drop_every))
         {
             net.drops += 1;
             return Ok(0);
         }
         let latency = peer.as_ref().map_or(0, |p| p.latency_ms.max(0));
-        if let Some(s_mut) = net.get_sock_mut(sock)
-            && let Some(ref p) = peer
-        {
+        if let (Some(s_mut), Some(p)) = (net.get_sock_mut(sock), peer.as_ref()) {
             if s_mut.reply_cursor < p.replies.len() {
                 s_mut.inbox.push_back(p.replies[s_mut.reply_cursor].clone());
                 s_mut.reply_cursor += 1;
@@ -184,16 +168,14 @@ fn handle_net_send(
             }
         }
         net.sends += 1;
-        (1, latency)
+        latency
     };
     if latency_ms > 0 {
-        let host_data = caller.data_mut();
-        host_data.clock = host_data.clock.saturating_add(latency_ms);
+        caller.data_mut().clock = caller.data().clock.saturating_add(latency_ms);
     }
-    Ok(ok)
+    Ok(1)
 }
 
-/// Registers `env.net.{connect, send, recv, close}` on the Wasmtime linker.
 pub(crate) fn register_net_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
     wrap_env(
         linker,
@@ -208,7 +190,7 @@ pub(crate) fn register_net_host_fns(linker: &mut Linker<VirtualHost>) -> Result<
     wrap_env(
         linker,
         "net.recv",
-        |mut c: Caller<'_, VirtualHost>, s: i64| -> wasmtime::Result<i64> {
+        |mut c: Caller<'_, VirtualHost>, s: i64| {
             let data = {
                 let net = &mut c.data_mut().net_state;
                 if net.offline {
@@ -327,26 +309,21 @@ impl DbHostState {
 /// Validates a namespaced virtual database key (e.g. `"users:42"`, `"orders/2026/inv-1"`).
 #[must_use]
 pub fn sanitize_db_key(raw: &str) -> Option<String> {
-    if raw.is_empty()
+    let bad = raw.is_empty()
         || raw.len() > MAX_KEY_BYTES
-        || raw.starts_with(':')
-        || raw.ends_with(':')
-        || raw.starts_with('/')
-        || raw.ends_with('/')
+        || raw.starts_with([':', '/'])
+        || raw.ends_with([':', '/'])
         || raw.contains('\\')
         || raw.contains("..")
-        || raw.bytes().any(|b| b <= 0x20 || b == 0x7F)
-    {
-        return None;
-    }
-    Some(raw.to_owned())
+        || raw.bytes().any(|b| b <= 0x20 || b == 0x7F);
+    (!bad).then(|| raw.to_owned())
 }
 
 pub(crate) fn register_db_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
     wrap_env(
         linker,
         "db.has",
-        |mut c: Caller<'_, VirtualHost>, kh: i64| -> wasmtime::Result<i32> {
+        |mut c: Caller<'_, VirtualHost>, kh: i64| {
             let raw = read_guest_bytes(&mut c, kh, "db.has")?;
             Ok(i32::from(c.data_mut().db_state.has(&raw)))
         },
@@ -354,7 +331,7 @@ pub(crate) fn register_db_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
     wrap_env(
         linker,
         "db.get",
-        |mut c: Caller<'_, VirtualHost>, kh: i64| -> wasmtime::Result<i64> {
+        |mut c: Caller<'_, VirtualHost>, kh: i64| {
             let raw = read_guest_bytes(&mut c, kh, "db.get")?;
             let data = c.data_mut().db_state.get(&raw);
             alloc_guest_bytes(&mut c, &data, "db.get")
@@ -363,18 +340,16 @@ pub(crate) fn register_db_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(
     wrap_env(
         linker,
         "db.put",
-        |mut c: Caller<'_, VirtualHost>, kh: i64, vh: i64| -> wasmtime::Result<i32> {
-            let (raw, val) = (
-                read_guest_bytes(&mut c, kh, "db.put")?,
-                read_guest_bytes(&mut c, vh, "db.put")?,
-            );
+        |mut c: Caller<'_, VirtualHost>, kh: i64, vh: i64| {
+            let raw = read_guest_bytes(&mut c, kh, "db.put")?;
+            let val = read_guest_bytes(&mut c, vh, "db.put")?;
             Ok(i32::from(c.data_mut().db_state.put(&raw, val)))
         },
     )?;
     wrap_env(
         linker,
         "db.delete",
-        |mut c: Caller<'_, VirtualHost>, kh: i64| -> wasmtime::Result<i32> {
+        |mut c: Caller<'_, VirtualHost>, kh: i64| {
             let raw = read_guest_bytes(&mut c, kh, "db.delete")?;
             Ok(i32::from(c.data_mut().db_state.delete(&raw)))
         },

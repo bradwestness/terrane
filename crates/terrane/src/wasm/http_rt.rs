@@ -63,14 +63,16 @@ pub(crate) fn parse_host_port(
     require_port: bool,
 ) -> Option<(String, Option<u16>, bool)> {
     let (host, port_s, ipv6) = if let Some(rest) = authority.strip_prefix('[') {
-        let end = rest.find(']')?;
-        let after = &rest[end + 1..];
-        let port = if after.is_empty() {
-            None
-        } else {
-            Some(after.strip_prefix(':')?)
-        };
-        (&rest[..end], port, true)
+        let (h, after) = rest.split_once(']')?;
+        (
+            h,
+            if after.is_empty() {
+                None
+            } else {
+                Some(after.strip_prefix(':')?)
+            },
+            true,
+        )
     } else if let Some((h, p)) = authority.split_once(':') {
         (h, Some(p), false)
     } else {
@@ -121,29 +123,18 @@ impl HttpHostState {
         truncate_oversize: bool,
     ) -> (Vec<u8>, i64) {
         self.requests += 1;
-        let Some((host, clean_url)) = std::str::from_utf8(raw_url)
+        let clean_url = match std::str::from_utf8(raw_url)
             .ok()
-            .and_then(sanitize_http_url)
-        else {
-            self.blocked += 1;
-            self.last_status = 400;
-            return (Vec::new(), 0);
+            .ok_or((400, String::new()))
+            .and_then(|u| self.check_request_policy(method, u))
+        {
+            Ok(url) => url,
+            Err((status, _)) => {
+                self.blocked += 1;
+                self.last_status = status;
+                return (Vec::new(), 0);
+            }
         };
-        if self.offline {
-            self.blocked += 1;
-            self.last_status = 503;
-            return (Vec::new(), 0);
-        }
-        if method == "POST" && self.read_only {
-            self.blocked += 1;
-            self.last_status = 405;
-            return (Vec::new(), 0);
-        }
-        if !self.allowed_hosts.is_empty() && !self.allowed_hosts.contains(&host) {
-            self.blocked += 1;
-            self.last_status = 403;
-            return (Vec::new(), 0);
-        }
         self.request_log.push(SimHttpRequest {
             method: method.to_owned(),
             url: clean_url.clone(),
@@ -174,6 +165,28 @@ impl HttpHostState {
         self.last_status = i64::from(resp.status);
         (resp.body, resp.latency_ms.max(0))
     }
+
+    fn check_request_policy(&self, method: &str, url: &str) -> Result<String, (i64, String)> {
+        let Some((host, clean_url)) = sanitize_http_url(url) else {
+            return Err((400, format!("http.request: invalid URL '{url}'")));
+        };
+        if self.offline {
+            return Err((503, "http.request blocked: HTTP offline".to_owned()));
+        }
+        if !self.allowed_hosts.is_empty() && !self.allowed_hosts.contains(&host) {
+            return Err((
+                403,
+                format!("http.request blocked: host '{host}' not allowed"),
+            ));
+        }
+        if self.read_only && !matches!(method, "GET" | "HEAD") {
+            return Err((
+                405,
+                format!("http.request blocked: read-only mode denies {method}"),
+            ));
+        }
+        Ok(clean_url)
+    }
 }
 
 fn dispatch_http(
@@ -194,21 +207,12 @@ fn dispatch_http(
     alloc_guest_bytes(caller, &body, op_name)
 }
 
-fn encode_req_err(msg: &str) -> Vec<u8> {
-    let mut w = TlvWriter::with_capacity(8 + msg.len());
-    w.push_u8(1);
-    w.push_u32_str(msg);
-    w.into_vec()
-}
-
 fn dispatch_http_request(
     caller: &mut Caller<'_, VirtualHost>,
     req_bytes: &[u8],
 ) -> wasmtime::Result<i64> {
-    let resp = match handle_http_request_tlv(caller, req_bytes) {
-        Ok(ok) => ok,
-        Err(msg) => encode_req_err(&msg),
-    };
+    let resp = handle_http_request_tlv(caller, req_bytes)
+        .unwrap_or_else(|msg| crate::wasm::tlv::encode_err_frame(&msg));
     alloc_guest_bytes(caller, &resp, "http.request")
 }
 
@@ -221,16 +225,8 @@ fn decode_http_req_tlv(req_bytes: &[u8]) -> Result<DecodedHttpReq, RuntimeError>
             "http.request: unsupported protocol version".to_owned(),
         ));
     }
-    let (method, url, hcnt) = (r.read_str()?, r.read_str()?, r.read_u32()?);
-    if hcnt > 128 {
-        return Err(RuntimeError::Wasmtime(
-            "http.request: too many headers".to_owned(),
-        ));
-    }
-    let mut headers = Vec::with_capacity(hcnt);
-    for _ in 0..hcnt {
-        headers.push((r.read_str()?, r.read_str()?));
-    }
+    let (method, url) = (r.read_str()?, r.read_str()?);
+    let headers = r.read_list(128, |r| Ok((r.read_str()?, r.read_str()?)))?;
     Ok((method, url, headers, r.read_u8()? != 0, r.read_bytes()?))
 }
 
@@ -241,28 +237,14 @@ fn handle_http_request_tlv(
     let (method, url, headers, has_body, body) =
         decode_http_req_tlv(req_bytes).map_err(|e| e.to_string())?;
     let http = &mut caller.data_mut().http_state;
-    let Some((host, clean_url)) = sanitize_http_url(&url) else {
-        http.requests += 1;
-        http.blocked += 1;
-        return Err(format!("http.request: invalid URL '{url}'"));
+    let clean_url = match http.check_request_policy(&method, &url) {
+        Ok(u) => u,
+        Err((_, msg)) => {
+            http.requests += 1;
+            http.blocked += 1;
+            return Err(msg);
+        }
     };
-    if http.offline {
-        http.requests += 1;
-        http.blocked += 1;
-        return Err("http.request blocked: HTTP offline".to_owned());
-    }
-    if !http.allowed_hosts.is_empty() && !http.allowed_hosts.contains(&host) {
-        http.requests += 1;
-        http.blocked += 1;
-        return Err(format!("http.request blocked: host '{host}' not allowed"));
-    }
-    if http.read_only && !matches!(method.as_str(), "GET" | "HEAD") {
-        http.requests += 1;
-        http.blocked += 1;
-        return Err(format!(
-            "http.request blocked: read-only mode denies {method}"
-        ));
-    }
     if !http.live {
         let (rbody, _) = http.dispatch_sim(&method, clean_url.as_bytes(), &body, false);
         let status = u16::try_from(http.last_status).unwrap_or(500);
@@ -342,14 +324,10 @@ fn send_live_https_curl(
     headers: &[(String, String)],
     body: Option<&[u8]>,
 ) -> Result<Vec<u8>, String> {
-    let nonce = format!(
-        "terrane_http_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos())
-    );
-    let tmp_dir = std::env::temp_dir().join(nonce);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let tmp_dir = std::env::temp_dir().join(format!("terrane_http_{}_{nanos}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir)
         .map_err(|e| format!("failed to create temp dir for HTTPS transport: {e}"))?;
     let (hdr_file, body_out, body_in) = (
@@ -419,12 +397,11 @@ fn send_live_https_curl(
     res
 }
 
-/// Registers `env.http.{get, post, request, last_status}` on the Wasmtime linker.
 pub(crate) fn register_http_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
     wrap_env(
         linker,
         "http.get",
-        |mut c: Caller<'_, VirtualHost>, uh: i64| -> wasmtime::Result<i64> {
+        |mut c: Caller<'_, VirtualHost>, uh: i64| {
             let u = read_guest_bytes(&mut c, uh, "http.get")?;
             dispatch_http(&mut c, "GET", &u, &[], "http.get")
         },
@@ -432,7 +409,7 @@ pub(crate) fn register_http_host_fns(linker: &mut Linker<VirtualHost>) -> Result
     wrap_env(
         linker,
         "http.post",
-        |mut c: Caller<'_, VirtualHost>, uh: i64, bh: i64| -> wasmtime::Result<i64> {
+        |mut c: Caller<'_, VirtualHost>, uh: i64, bh: i64| {
             let u = read_guest_bytes(&mut c, uh, "http.post")?;
             let b = read_guest_bytes(&mut c, bh, "http.post")?;
             dispatch_http(&mut c, "POST", &u, &b, "http.post")
@@ -441,7 +418,7 @@ pub(crate) fn register_http_host_fns(linker: &mut Linker<VirtualHost>) -> Result
     wrap_env(
         linker,
         "http.request",
-        |mut c: Caller<'_, VirtualHost>, rh: i64| -> wasmtime::Result<i64> {
+        |mut c: Caller<'_, VirtualHost>, rh: i64| {
             let r = read_guest_bytes(&mut c, rh, "http.request")?;
             dispatch_http_request(&mut c, &r)
         },

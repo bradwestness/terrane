@@ -44,15 +44,13 @@ impl OciRef {
             5_000_000,
         )?;
         let mut r = TlvReader::new(&payload, "oci_parse_ref");
-        (|| -> Result<_, crate::wasm::RuntimeError> {
-            Ok(Self {
-                scheme: r.read_str()?,
-                registry: r.read_str()?,
-                repository: r.read_str()?,
-                reference: r.read_str()?,
-            })
-        })()
-        .map_err(|e| e.to_string())
+        let e = |err: crate::wasm::RuntimeError| err.to_string();
+        Ok(Self {
+            scheme: r.read_str().map_err(e)?,
+            registry: r.read_str().map_err(e)?,
+            repository: r.read_str().map_err(e)?,
+            reference: r.read_str().map_err(e)?,
+        })
     }
 
     pub(crate) fn display_ref(&self) -> String {
@@ -186,11 +184,7 @@ pub fn push_plate_oci(
     w.push_u8(u8::from(summary.entrypoint.is_some()));
     w.push_u32_str(summary.entrypoint.as_deref().unwrap_or(""));
     w.push_u8(u8::from(summary.allowed_effects.is_some()));
-    let effs = summary.allowed_effects.as_deref().unwrap_or(&[]);
-    w.push_u32(effs.len());
-    for eff in effs {
-        w.push_u32_str(eff);
-    }
+    w.push_str_list(summary.allowed_effects.as_deref().unwrap_or(&[]));
     w.push_u32_bytes(&tar_bytes);
     w.push_u8(u8::from(component_bytes.is_some()));
     w.push_u32_bytes(component_bytes.as_deref().unwrap_or(&[]));
@@ -232,7 +226,7 @@ pub fn pull_plate_oci(
             ))
         })()
         .map_err(|e| e.to_string())?;
-    let comp_bytes = if has_comp {
+    if has_comp {
         if !is_wasm_component(&comp_raw) {
             return Err("OCI component layer is not a valid WebAssembly Component".to_owned());
         }
@@ -240,105 +234,75 @@ pub fn pull_plate_oci(
             &comp_raw,
             "OCI component layer failed wasmparser validation",
         )
-        .map_err(|err| err.to_string())?;
-        Some(comp_raw)
-    } else {
-        None
-    };
-    let staging = std::env::temp_dir().join(format!(
-        "terrane_oci_stage_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos())
-    ));
-    fs::create_dir_all(&staging).map_err(|err| format!("failed to create staging dir: {err}"))?;
-    let res = stage_verify_and_install(
-        &staging,
-        &plate_name,
-        &manifest_digest,
-        has_ann.then_some(ann_str.as_str()),
-        oci_ref,
-        &tar_bytes,
-        comp_bytes.as_deref(),
-        expected_blake3,
-        out_dir,
-    );
-    let _ = fs::remove_dir_all(&staging);
-    res
-}
-
-#[allow(clippy::too_many_arguments)]
-fn stage_verify_and_install(
-    staging: &Path,
-    plate_name: &str,
-    manifest_digest: &str,
-    annotated_blake3: Option<&str>,
-    oci_ref: &OciRef,
-    tar_bytes: &[u8],
-    comp_bytes: Option<&[u8]>,
-    expected_blake3: Option<&str>,
-    out_dir: Option<&Path>,
-) -> Result<OciPullResult, String> {
-    let staged_plate_dir = staging.join(plate_name);
-    let unpacked = unpack_plate_tar(tar_bytes, &staged_plate_dir)?;
-    let actual = inspect_plate(plate_name, staging)?.merkle_hash;
-    if let Some(ann) = annotated_blake3
-        && ann != actual
-    {
-        return Err(format!(
-            "OCI plate BLAKE3 integrity failure: manifest declared blake3:{ann}, unpacked computed blake3:{actual}"
-        ));
+        .map_err(|e| e.to_string())?;
     }
-    if let Some(pin) = expected_blake3 {
-        let t = pin.trim();
-        let norm = t
-            .strip_prefix("blake3:")
-            .or_else(|| t.strip_prefix("BLAKE3:"))
-            .unwrap_or(t);
-        if norm != actual {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let staging =
+        std::env::temp_dir().join(format!("terrane_oci_stage_{}_{nanos}", std::process::id()));
+    fs::create_dir_all(&staging).map_err(|e| format!("failed to create staging dir: {e}"))?;
+    let res = (|| -> Result<OciPullResult, String> {
+        let staged = staging.join(&plate_name);
+        let unpacked = unpack_plate_tar(&tar_bytes, &staged)?;
+        let actual = inspect_plate(&plate_name, &staging)?.merkle_hash;
+        if has_ann && ann_str != actual {
             return Err(format!(
-                "OCI plate BLAKE3 pin mismatch: expected blake3:{norm}, got blake3:{actual}"
+                "OCI plate BLAKE3 integrity failure: manifest declared blake3:{ann_str}, unpacked computed blake3:{actual}"
             ));
         }
-    }
-    let install_dir = out_dir.map_or_else(
-        || default_oci_plates_root().join(plate_name),
-        Path::to_path_buf,
-    );
-    if install_dir.exists() {
-        fs::remove_dir_all(&install_dir).map_err(|e| format!("failed to clean target dir: {e}"))?;
-    }
-    if let Some(parent) = install_dir.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("failed to create parent dir: {e}"))?;
-    }
-    if fs::rename(&staged_plate_dir, &install_dir).is_err() {
-        copy_dir_recursive(&staged_plate_dir, &install_dir)?;
-    }
-    let component_path = comp_bytes
-        .map(|cb| -> Result<String, String> {
-            let leaf = plate_name.rsplit('/').next().unwrap_or(plate_name);
-            let cpath = install_dir
-                .join(".trn/build")
-                .join(format!("{leaf}.component.wasm"));
-            if let Some(p) = cpath.parent() {
-                fs::create_dir_all(p)
-                    .map_err(|e| format!("failed creating '{}': {e}", p.display()))?;
+        if let Some(pin) = expected_blake3.map(str::trim) {
+            let norm = pin
+                .strip_prefix("blake3:")
+                .or_else(|| pin.strip_prefix("BLAKE3:"))
+                .unwrap_or(pin);
+            if norm != actual {
+                return Err(format!(
+                    "OCI plate BLAKE3 pin mismatch: expected blake3:{norm}, got blake3:{actual}"
+                ));
             }
-            fs::write(&cpath, cb)
-                .map_err(|e| format!("failed writing '{}': {e}", cpath.display()))?;
-            Ok(cpath.display().to_string())
+        }
+        let install_dir = out_dir.map_or_else(
+            || default_oci_plates_root().join(&plate_name),
+            Path::to_path_buf,
+        );
+        if install_dir.exists() {
+            fs::remove_dir_all(&install_dir)
+                .map_err(|e| format!("failed to clean target dir: {e}"))?;
+        }
+        if let Some(parent) = install_dir.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("failed to create parent dir: {e}"))?;
+        }
+        if fs::rename(&staged, &install_dir).is_err() {
+            copy_dir_recursive(&staged, &install_dir)?;
+        }
+        let component_path = has_comp
+            .then(|| {
+                let leaf = plate_name.rsplit('/').next().unwrap_or(&plate_name);
+                let cpath = install_dir
+                    .join(".trn/build")
+                    .join(format!("{leaf}.component.wasm"));
+                if let Some(p) = cpath.parent() {
+                    fs::create_dir_all(p)
+                        .map_err(|e| format!("failed creating '{}': {e}", p.display()))?;
+                }
+                fs::write(&cpath, &comp_raw)
+                    .map_err(|e| format!("failed writing '{}': {e}", cpath.display()))?;
+                Ok::<_, String>(cpath.display().to_string())
+            })
+            .transpose()?;
+        Ok(OciPullResult {
+            plate: plate_name,
+            reference: oci_ref.display_ref(),
+            merkle_blake3: actual,
+            manifest_digest,
+            installed_dir: install_dir.display().to_string(),
+            files_unpacked: unpacked.len(),
+            component_path,
         })
-        .transpose()?;
-    Ok(OciPullResult {
-        plate: plate_name.to_owned(),
-        reference: oci_ref.display_ref(),
-        merkle_blake3: actual,
-        manifest_digest: manifest_digest.to_owned(),
-        installed_dir: install_dir.display().to_string(),
-        files_unpacked: unpacked.len(),
-        component_path,
-    })
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    res
 }
 
 /// Packs canonical Terrane Plate files inside `plate_dir` into a deterministic POSIX USTAR `.tar`.

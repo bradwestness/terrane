@@ -1,21 +1,134 @@
 //! Host bridge for Terrane's unified self-hosted check / contract-overlay / Z3-proof / Wasm-emit
 //! driver inside `plates/cli/.trn/bootstrap/cli.wasm` (`cli/verify/driver::run_compile_verify`).
 
+use crate::ir::{Module, format_module};
 use crate::smt::{ProofReport, Z3Config};
-use crate::wasm::bootstrap::{
-    BOOTSTRAP_CLI_WASM, PASS_CHECKER, PASS_EMITTER, PASS_IR_OPT, PASS_LEXER, PASS_PARSER,
-    PASS_PLATE_LINKER, PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
-};
 use crate::wasm::bridge::{OutputKind, decode_le_i64s, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::self_host_check::{SelfHostCheckOutput, decode_check_words};
 use crate::wasm::tlv::{TlvReader, TlvWriter, split_status_frame};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
+use thiserror::Error;
 
 const VERIFY_PROTO_V1: u8 = 1;
+
+macro_rules! bootstrap_seeds {
+    ($(($const_name:ident, $name:literal)),+ $(,)?) => {
+        $(
+            #[doc = concat!("Fixed-point bootstrap `.wasm` for `plates/compiler/.trn/", $name, ".trn`.")]
+            pub const $const_name: &[u8] =
+                include_bytes!(concat!("../../../../plates/compiler/.trn/bootstrap/", $name, ".wasm"));
+        )+
+        /// All 12 embedded fixed-point bootstrap passes in canonical pipeline order.
+        pub const BOOTSTRAP_PASSES: [(&str, &[u8]); 12] = [$(($name, $const_name)),+];
+    };
+}
+
+bootstrap_seeds![
+    (BOOTSTRAP_LEXER_WASM, "sexpr_lexer"),
+    (BOOTSTRAP_PARSER_WASM, "sexpr_parser"),
+    (BOOTSTRAP_CHECKER_WASM, "ir_checker"),
+    (BOOTSTRAP_VCGEN_WASM, "smt_vcgen"),
+    (BOOTSTRAP_EMITTER_WASM, "wasm_emit"),
+    (BOOTSTRAP_SPEC_PARSER_WASM, "spec_parser"),
+    (BOOTSTRAP_PLATE_LINKER_WASM, "plate_linker"),
+    (BOOTSTRAP_ORCHESTRATOR_WASM, "orchestrator"),
+    (BOOTSTRAP_DOC_EMIT_WASM, "doc_emit"),
+    (BOOTSTRAP_SPEC_VALUES_WASM, "spec_values"),
+    (BOOTSTRAP_SPEC_VERIFY_WASM, "spec_verify"),
+    (BOOTSTRAP_IR_OPT_WASM, "ir_opt"),
+];
+
+/// Fixed-point bootstrap `.wasm` for `plates/cli/`.
+pub const BOOTSTRAP_CLI_WASM: &[u8] =
+    include_bytes!("../../../../plates/cli/.trn/bootstrap/cli.wasm");
+
+pub(crate) const PASS_LEXER: usize = 0;
+pub(crate) const PASS_PARSER: usize = 1;
+pub(crate) const PASS_CHECKER: usize = 2;
+pub(crate) const PASS_VCGEN: usize = 3;
+pub(crate) const PASS_EMITTER: usize = 4;
+pub(crate) const PASS_SPEC_PARSER: usize = 5;
+pub(crate) const PASS_PLATE_LINKER: usize = 6;
+pub(crate) const PASS_ORCHESTRATOR: usize = 7;
+pub(crate) const PASS_SPEC_VERIFY: usize = 10;
+pub(crate) const PASS_IR_OPT: usize = 11;
+
+thread_local! {
+    static ACTIVE_OVERRIDE: RefCell<Option<Vec<Vec<u8>>>> = const { RefCell::new(None) };
+}
+
+#[must_use]
+pub(crate) fn active_seed(pass_idx: usize) -> Cow<'static, [u8]> {
+    ACTIVE_OVERRIDE.with(|cell| {
+        if let Some(ref seeds) = *cell.borrow()
+            && let Some(bytes) = seeds.get(pass_idx)
+        {
+            return Cow::Owned(bytes.clone());
+        }
+        Cow::Borrowed(BOOTSTRAP_PASSES[pass_idx].1)
+    })
+}
+
+struct OverrideGuard(Option<Vec<Vec<u8>>>);
+impl Drop for OverrideGuard {
+    fn drop(&mut self) {
+        ACTIVE_OVERRIDE.with(|cell| *cell.borrow_mut() = self.0.take());
+    }
+}
+
+/// Executes `f` with all `*_self_hosted` compiler calls on the current thread routed to `seeds`
+/// (in [`BOOTSTRAP_PASSES`] order) instead of the compiled-in embedded `.wasm` bytes.
+pub fn with_bootstrap_override<T>(seeds: &[Vec<u8>], f: impl FnOnce() -> T) -> T {
+    let prev = ACTIVE_OVERRIDE.with(|cell| cell.borrow_mut().replace(seeds.to_vec()));
+    let _guard = OverrideGuard(prev);
+    f()
+}
+
+/// Errors encountered during self-hosted WebAssembly emission or export filtering.
+#[derive(Debug, Error)]
+pub enum EmitError {
+    /// Self-hosted compiler pipeline failed at runtime.
+    #[error("self-hosted Wasm emission failed: {0}")]
+    Runtime(#[from] RuntimeError),
+    /// Emitted or export-filtered WebAssembly failed `wasmparser` validation.
+    #[error("emitted WebAssembly failed validation: {0}")]
+    ValidationFailed(String),
+}
+
+/// Compiles `module` into an optimized, validated `.wasm` binary exporting every function.
+pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
+    emit_wasm_with_exports(module, None)
+}
+
+/// Compiles `module` into an optimized, validated `.wasm` binary with optional export filtering.
+pub fn emit_wasm_with_exports(
+    module: &Module,
+    public_exports: Option<&BTreeSet<String>>,
+) -> Result<Vec<u8>, EmitError> {
+    let source = format_module(module);
+    let req = CompileVerifyRequest {
+        do_emit: true,
+        filter_exports: public_exports,
+        ..CompileVerifyRequest::new(&module.name, &source)
+    };
+    let out = run_compile_verify_self_hosted(&req)?;
+    if out.outcome == CompileVerifyOutcome::CheckFailed {
+        let msgs: Vec<String> = out
+            .check
+            .diagnostics
+            .iter()
+            .map(|d| d.format_with_prefix(None, false))
+            .collect();
+        return Err(EmitError::ValidationFailed(msgs.join("; ")));
+    }
+    Ok(out.wasm_bytes)
+}
 
 /// Arithmetic proof mode used by `compiler/smt_vcgen.wasm`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -180,7 +293,12 @@ pub fn run_compile_verify_self_hosted(
     w.push_u32_str(req.mod_src);
     w.push_u32_bytes(req.invs_tlv.unwrap_or(&[]));
     w.push_u32_bytes(req.exports_tlv.unwrap_or(&[]));
-    w.push_u32_bytes(&encode_target_section(req.proof_targets));
+    let mut tw = TlvWriter::with_capacity(4 + req.proof_targets.map_or(0, |s| s.len() * 16));
+    tw.push_u32(req.proof_targets.map_or(0, BTreeSet::len));
+    for name in req.proof_targets.into_iter().flatten() {
+        tw.push_u32_str(name);
+    }
+    w.push_u32_bytes(&tw.into_vec());
     w.push_u32_bytes(&encode_allow_exports_uleb(req.filter_exports)?);
 
     let (fs_files, checker_len) = mount_compile_verify_seeds(req);
@@ -237,20 +355,32 @@ fn decode_compile_verify_output(
     last_smt: Option<Result<ProofReport, String>>,
 ) -> Result<CompileVerifyOutput, RuntimeError> {
     let mut r = TlvReader::new(payload, "run_compile_verify");
-    let read_u64 = |r: &mut TlvReader<'_>| {
-        Ok::<_, RuntimeError>(u64::from_ne_bytes(r.read_i64()?.to_ne_bytes()))
-    };
     let outcome_tag = r.read_u8()?;
-    let (total_fuel, lex_fuel, parse_fuel, check_fuel, vcgen_fuel, emit_fuel) = (
-        read_u64(&mut r)?,
-        read_u64(&mut r)?,
-        read_u64(&mut r)?,
-        read_u64(&mut r)?,
-        read_u64(&mut r)?,
-        read_u64(&mut r)?,
-    );
+    let [
+        total_fuel,
+        lex_fuel,
+        parse_fuel,
+        check_fuel,
+        vcgen_fuel,
+        emit_fuel,
+    ] = [
+        r.read_u64()?,
+        r.read_u64()?,
+        r.read_u64()?,
+        r.read_u64()?,
+        r.read_u64()?,
+        r.read_u64()?,
+    ];
     let total_child_arena = u32::try_from(r.read_u32()?).unwrap_or(u32::MAX);
-    let (chk_raw, overlay_err_raw, c_chk_raw, expanded_raw, contracted_raw, smt_raw, wasm_bytes) = (
+    let [
+        chk_raw,
+        overlay_err_raw,
+        c_chk_raw,
+        expanded_raw,
+        contracted_raw,
+        smt_raw,
+        wasm_bytes,
+    ] = [
         r.read_bytes()?,
         r.read_bytes()?,
         r.read_bytes()?,
@@ -258,7 +388,7 @@ fn decode_compile_verify_output(
         r.read_bytes()?,
         r.read_bytes()?,
         r.read_bytes()?,
-    );
+    ];
     let check = decode_check_words(
         req.mod_src,
         &decode_le_i64s(&chk_raw),
@@ -322,30 +452,15 @@ fn decode_compile_verify_output(
     })
 }
 
-fn encode_target_section(targets: Option<&BTreeSet<String>>) -> Vec<u8> {
-    let mut w = TlvWriter::with_capacity(4 + targets.map_or(0, |s| s.len() * 16));
-    w.push_u32(targets.map_or(0, BTreeSet::len));
-    for name in targets.into_iter().flatten() {
-        w.push_u32_str(name);
-    }
-    w.into_vec()
-}
-
 fn encode_allow_exports_uleb(allowed: Option<&BTreeSet<String>>) -> Result<Vec<u8>, RuntimeError> {
-    let Some(names) = allowed else {
-        return Ok(Vec::new());
-    };
     let mut out = Vec::new();
-    for name in names {
+    for name in allowed.into_iter().flatten() {
         let mut nlen = u32::try_from(name.len())
             .map_err(|_| RuntimeError::Wasmtime("export name exceeds u32 length".to_owned()))?;
         loop {
-            let mut b = (nlen & 0x7F) as u8;
+            let b = (nlen & 0x7F) as u8;
             nlen >>= 7;
-            if nlen != 0 {
-                b |= 0x80;
-            }
-            out.push(b);
+            out.push(if nlen != 0 { b | 0x80 } else { b });
             if nlen == 0 {
                 break;
             }

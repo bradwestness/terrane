@@ -424,25 +424,18 @@ fn prove_queries_parallel(
         .then(|| worker::probe_z3_version(&config.binary))
         .transpose()?;
     let mut outcomes: Vec<Option<SolverOutcome>> = vec![None; queries.len()];
-    let mut pending: Vec<(usize, Option<[u8; 32]>)> = Vec::new();
+    let mut pending = Vec::new();
     for (idx, q) in queries.iter().enumerate() {
-        if let Some(ver) = z3_ver.as_deref() {
-            let key = proof_cache_key(ver, &q.script);
-            if worker::is_proved_cached(key) {
-                outcomes[idx] = Some(SolverOutcome {
-                    status: ObligationStatus::Proved,
-                    counterexample: None,
-                    elapsed_ms: 0,
-                });
-                continue;
-            }
-            pending.push((idx, Some(key)));
+        let key = z3_ver.as_deref().map(|v| proof_cache_key(v, &q.script));
+        if key.is_some_and(worker::is_proved_cached) {
+            outcomes[idx] = Some(SolverOutcome {
+                status: ObligationStatus::Proved,
+                counterexample: None,
+                elapsed_ms: 0,
+            });
         } else {
-            pending.push((idx, None));
+            pending.push((idx, key));
         }
-    }
-    if pending.is_empty() {
-        return Ok(outcomes.into_iter().flatten().collect());
     }
     if pending.len() == 1 {
         let (idx, key) = pending[0];
@@ -450,48 +443,48 @@ fn prove_queries_parallel(
             WorkerLease::acquire(&config.binary)?.execute(&queries[idx], config.timeout_ms)?;
         record_if_proved(&out, key);
         outcomes[idx] = Some(out);
-        return Ok(outcomes.into_iter().flatten().collect());
-    }
-    let next = AtomicUsize::new(0);
-    let results: Mutex<Vec<Option<Result<SolverOutcome, SmtError>>>> =
-        Mutex::new((0..pending.len()).map(|_| None).collect());
-    std::thread::scope(|scope| {
-        for _ in 0..pending.len().min(max_z3_workers()) {
-            let (next_ref, results_ref, pending_ref) = (&next, &results, &pending);
-            scope.spawn(move || {
-                let mut lease = match WorkerLease::acquire(&config.binary) {
-                    Ok(l) => l,
-                    Err(e) => {
-                        let pos = next_ref.fetch_add(1, Ordering::Relaxed);
-                        if pos < pending_ref.len() {
-                            lock_unpoisoned(results_ref)[pos] = Some(Err(e));
+    } else if pending.len() > 1 {
+        let next = AtomicUsize::new(0);
+        let results: Mutex<Vec<Option<Result<SolverOutcome, SmtError>>>> =
+            Mutex::new((0..pending.len()).map(|_| None).collect());
+        std::thread::scope(|scope| {
+            for _ in 0..pending.len().min(max_z3_workers()) {
+                let (next_ref, results_ref, pending_ref) = (&next, &results, &pending);
+                scope.spawn(move || {
+                    let mut lease = match WorkerLease::acquire(&config.binary) {
+                        Ok(l) => l,
+                        Err(e) => {
+                            let pos = next_ref.fetch_add(1, Ordering::Relaxed);
+                            if pos < pending_ref.len() {
+                                lock_unpoisoned(results_ref)[pos] = Some(Err(e));
+                            }
+                            return;
                         }
-                        return;
+                    };
+                    while let pos = next_ref.fetch_add(1, Ordering::Relaxed)
+                        && pos < pending_ref.len()
+                    {
+                        let (q_idx, key) = pending_ref[pos];
+                        let res = lease.execute(&queries[q_idx], config.timeout_ms);
+                        if let Ok(ref out) = res {
+                            record_if_proved(out, key);
+                        }
+                        lock_unpoisoned(results_ref)[pos] = Some(res);
                     }
-                };
-                loop {
-                    let pos = next_ref.fetch_add(1, Ordering::Relaxed);
-                    if pos >= pending_ref.len() {
-                        break;
-                    }
-                    let (q_idx, key) = pending_ref[pos];
-                    let res = lease.execute(&queries[q_idx], config.timeout_ms);
-                    if let Ok(ref out) = res {
-                        record_if_proved(out, key);
-                    }
-                    lock_unpoisoned(results_ref)[pos] = Some(res);
-                }
-            });
+                });
+            }
+        });
+        for (&(q_idx, _), maybe_res) in pending.iter().zip(
+            results
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ) {
+            outcomes[q_idx] = Some(maybe_res.ok_or_else(|| {
+                SmtError::SolverProtocol(
+                    "parallel Z3 worker exited before completing batch".to_owned(),
+                )
+            })??);
         }
-    });
-    for (&(q_idx, _), maybe_res) in pending.iter().zip(
-        results
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    ) {
-        outcomes[q_idx] = Some(maybe_res.ok_or_else(|| {
-            SmtError::SolverProtocol("parallel Z3 worker exited before completing batch".to_owned())
-        })??);
     }
     Ok(outcomes.into_iter().flatten().collect())
 }

@@ -202,17 +202,13 @@ fn normalize_smt_value(raw: &str) -> String {
     if let Some(inner) = s.strip_prefix("(- ").and_then(|v| v.strip_suffix(')')) {
         return format!("-{}", inner.trim());
     }
-    if let Some(hex) = s.strip_prefix("#x")
-        && hex.len() == 16
-        && let Ok(bits) = u64::from_str_radix(hex, 16)
-    {
-        return i64::from_ne_bytes(bits.to_ne_bytes()).to_string();
-    }
-    if let Some(bin) = s.strip_prefix("#b")
-        && bin.len() == 64
-        && let Ok(bits) = u64::from_str_radix(bin, 2)
-    {
-        return i64::from_ne_bytes(bits.to_ne_bytes()).to_string();
+    for (pfx, len, radix) in [("#x", 16, 16), ("#b", 64, 2)] {
+        if let Some(digits) = s.strip_prefix(pfx)
+            && digits.len() == len
+            && let Ok(bits) = u64::from_str_radix(digits, radix)
+        {
+            return bits.cast_signed().to_string();
+        }
     }
     s.to_owned()
 }
@@ -355,16 +351,14 @@ impl Z3Worker {
         symbols: &[(String, String)],
         deadline: Instant,
     ) -> Result<BTreeMap<String, String>, WorkerErr> {
-        write!(self.stdin, "(get-value (").map_err(WorkerErr::Broken)?;
-        for (i, (_, smt_name)) in symbols.iter().enumerate() {
-            if i > 0 {
-                write!(self.stdin, " ").map_err(WorkerErr::Broken)?;
-            }
-            write!(self.stdin, "{smt_name}").map_err(WorkerErr::Broken)?;
-        }
-        writeln!(self.stdin, "))\n(echo \"{MODEL_SENTINEL}\")")
-            .and_then(|()| self.stdin.flush())
-            .map_err(WorkerErr::Broken)?;
+        let names: Vec<&str> = symbols.iter().map(|(_, s)| s.as_str()).collect();
+        writeln!(
+            self.stdin,
+            "(get-value ({}))\n(echo \"{MODEL_SENTINEL}\")",
+            names.join(" ")
+        )
+        .and_then(|()| self.stdin.flush())
+        .map_err(WorkerErr::Broken)?;
         let model_lines = self.read_until_sentinel(MODEL_SENTINEL, deadline)?;
         Ok(parse_get_value(
             &format!("sat\n{}", model_lines.join("\n")),
@@ -379,12 +373,12 @@ impl Z3Worker {
     ) -> Result<Vec<String>, WorkerErr> {
         let mut collected = Vec::new();
         loop {
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                self.tainted = true;
-                let _ = self.child.kill();
-                return Err(WorkerErr::HardTimeout);
-            };
-            match self.rx.recv_timeout(remaining) {
+            let received = deadline
+                .checked_duration_since(Instant::now())
+                .map_or(Err(RecvTimeoutError::Timeout), |rem| {
+                    self.rx.recv_timeout(rem)
+                });
+            match received {
                 Ok(Ok(line)) => {
                     let trimmed = line.trim();
                     if trimmed.trim_matches('"') == sentinel {

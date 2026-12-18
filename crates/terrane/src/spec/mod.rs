@@ -278,18 +278,6 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     decode_spec_inner(&mut r).map_err(rt_err)
 }
 
-fn decode_list<T>(
-    r: &mut TlvReader<'_>,
-    cap: usize,
-    f: impl Fn(&mut TlvReader<'_>) -> Result<T, RuntimeError>,
-) -> Result<Vec<T>, RuntimeError> {
-    let cnt = r.read_u32()?;
-    (0..cnt).try_fold(Vec::with_capacity(cnt.min(cap)), |mut out, _| {
-        out.push(f(r)?);
-        Ok(out)
-    })
-}
-
 fn decode_spec_inner(r: &mut TlvReader<'_>) -> Result<Spec, RuntimeError> {
     use crate::spec::policy::mask_to_effects;
     let (name, doc, has_allowlist) = (r.read_str()?, r.read_opt_str()?, r.read_u8()? != 0);
@@ -315,7 +303,6 @@ fn decode_spec_inner(r: &mut TlvReader<'_>) -> Result<Spec, RuntimeError> {
         .get(..4)
         .and_then(|b| <[u8; 4]>::try_from(b).ok())
         .map_or(0, |b| u32::from_le_bytes(b) as usize);
-    let opt_u32 = |v: i64| (v >= 0).then(|| u32::try_from(v).unwrap_or(u32::MAX));
     let [
         max_fn_params,
         max_fn_branches,
@@ -325,13 +312,7 @@ fn decode_spec_inner(r: &mut TlvReader<'_>) -> Result<Spec, RuntimeError> {
     ] = if r.rest().is_empty() {
         [None; 5]
     } else {
-        [
-            opt_u32(r.read_i64()?),
-            opt_u32(r.read_i64()?),
-            opt_u32(r.read_i64()?),
-            opt_u32(r.read_i64()?),
-            opt_u32(r.read_i64()?),
-        ]
+        crate::spec::policy::read_complexity_limits(r)?
     };
     let v02_flags = if r.rest().is_empty() { 0 } else { r.read_u8()? };
     r.expect_eof()?;
@@ -384,30 +365,30 @@ type SpecSections = (
 
 fn decode_spec_sections(r: &mut TlvReader<'_>) -> Result<SpecSections, RuntimeError> {
     use crate::spec::policy::mask_to_effects;
-    let deps = decode_list(r, 64, |r| {
+    let deps = r.read_list(usize::MAX, |r| {
         let (plate, hash, raw_mask) = (r.read_str()?, r.read_opt_str()?, r.read_u32()?);
         let allow = (raw_mask != u32::MAX as usize)
             .then(|| mask_to_effects(u16::try_from(raw_mask).unwrap_or(0)));
         Ok(DepSpec { plate, hash, allow })
     })?;
-    let ccnt = r.read_u32()?;
-    let constants =
-        (0..ccnt).try_fold(BTreeMap::new(), |mut out, _| -> Result<_, RuntimeError> {
-            out.insert(
+    let constants = r
+        .read_list(usize::MAX, |r| {
+            Ok((
                 r.read_str()?,
                 crate::wasm::typed_val::decode_typed_val_reader(r, true)?,
-            );
-            Ok(out)
-        })?;
-    let invariants = decode_list(r, 64, |r| {
+            ))
+        })?
+        .into_iter()
+        .collect();
+    let invariants = r.read_list(usize::MAX, |r| {
         Ok(TypeInvariant {
             type_name: r.read_str()?,
             expr: r.read_str()?,
         })
     })?;
-    let exports = decode_list(r, 128, |r| {
+    let exports = r.read_list(usize::MAX, |r| {
         let (name, doc) = (r.read_str()?, r.read_opt_str()?);
-        let params = decode_list(r, 32, |r| {
+        let params = r.read_list(usize::MAX, |r| {
             Ok(ParamSpec {
                 name: r.read_str()?,
                 ty: Type::from_name(r.read_str()?),
@@ -424,7 +405,7 @@ fn decode_spec_sections(r: &mut TlvReader<'_>) -> Result<SpecSections, RuntimeEr
         })
     })?;
     let bindings = r.read_str_map()?;
-    let routes = decode_list(r, 128, |r| {
+    let routes = r.read_list(usize::MAX, |r| {
         Ok(RouteSpec {
             method: r.read_str()?,
             path: r.read_str()?,

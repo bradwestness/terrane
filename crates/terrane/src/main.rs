@@ -3,82 +3,17 @@
 mod cli;
 
 use anyhow::{Context, Result, bail};
+use cli::{CliFields, mcp, plate_cmd, spec_cmd};
+use std::path::PathBuf;
 use terrane::wasm::tlv::TlvReader;
-use terrane::wasm::{WasmArg, call_cli_bytes};
+use terrane::wasm::{WasmArg, call_cli_bytes, is_wasm_component};
 
-const DEFAULT_RUN_SEED: u64 = 0x5EED_CAFE_1234_5678;
-const DEFAULT_VERIFY_SEED: u64 = 0x7E44_A4E0_0000_0001;
 const CLI_BRIDGE_FUEL: u64 = 5_000_000;
 
 enum CliOutcome {
     Command(u8, Box<CliFields>),
     Print(String),
     UsageError(String),
-}
-
-use cli::init_cmd::{cmd_compose_plate, cmd_init, cmd_run_component_file, cmd_std_list};
-use cli::mcp;
-use cli::plate_cmd::{
-    cmd_bootstrap, cmd_build_plate, cmd_plate_inspect, cmd_plate_verify, cmd_pull_plate,
-    cmd_push_plate, cmd_run_plate, cmd_serve,
-};
-use cli::self_host_cmd::{
-    cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse, cmd_prove_self_hosted,
-    cmd_run_self_hosted, cmd_verify_self_hosted,
-};
-use cli::spec_cmd::{
-    cmd_doc, cmd_graph, cmd_lint, cmd_openapi, cmd_test, cmd_verify, cmd_wit, default_plates_root,
-    parse_i64_args,
-};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use terrane::spec::resolve_spec_module_path;
-use terrane::wasm::{SmtMode, is_wasm_component};
-
-#[derive(Default)]
-struct CliFields {
-    pos: std::vec::IntoIter<String>,
-    flags: u64,
-    vals: BTreeMap<u8, String>,
-    lists: BTreeMap<u8, Vec<String>>,
-}
-
-impl CliFields {
-    fn has(&self, tag: u8) -> bool {
-        (self.flags & (1u64 << u32::from(tag))) != 0
-    }
-    fn opt_path(&mut self) -> Option<PathBuf> {
-        self.pos.next().map(PathBuf::from)
-    }
-    fn next_path(&mut self, label: &str) -> Result<PathBuf> {
-        self.opt_path().with_context(|| format!("missing {label}"))
-    }
-    fn str(&self, tag: u8) -> Option<&str> {
-        self.vals.get(&tag).map(String::as_str)
-    }
-    fn path(&self, tag: u8) -> Option<PathBuf> {
-        self.vals.get(&tag).map(PathBuf::from)
-    }
-    fn parse<T: std::str::FromStr>(&self, tag: u8, flag: &str) -> Result<Option<T>>
-    where
-        T::Err: std::fmt::Display,
-    {
-        self.str(tag)
-            .map(|v| {
-                v.parse()
-                    .map_err(|e| anyhow::anyhow!("invalid {flag} '{v}': {e}"))
-            })
-            .transpose()
-    }
-    fn list(&self, tag: u8) -> &[String] {
-        self.lists.get(&tag).map_or(&[], Vec::as_slice)
-    }
-    fn z3_bin(&self) -> String {
-        self.str(10).unwrap_or("z3").to_owned()
-    }
-    fn plates_or_default(&self) -> PathBuf {
-        self.path(19).unwrap_or_else(|| PathBuf::from("plates"))
-    }
 }
 
 fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
@@ -136,220 +71,311 @@ fn main() -> Result<()> {
             eprint!("{msg}");
             std::process::exit(2);
         }
-        CliOutcome::Command(cmd_id, fields) => dispatch_command(cmd_id, *fields),
+        CliOutcome::Command(cmd_id, mut f) => dispatch_command(cmd_id, &mut f),
     }
 }
 
-fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
-    let json = f.has(2);
+fn dispatch_command(cmd_id: u8, f: &mut CliFields) -> Result<()> {
     match cmd_id {
-        1 => cmd_check_self_hosted(&f.next_path("<file>")?, json),
-        2 => {
-            let (file, z3) = (f.next_path("<file>")?, f.z3_bin());
-            let mode = if f.has(4) {
-                SmtMode::Checked
-            } else {
-                f.parse(11, "--smt-mode")?.unwrap_or(SmtMode::Int)
-            };
-            cmd_prove_self_hosted(&file, json, z3, mode, f.list(12), f.has(5))
-        }
-        3 => cmd_graph(&f.next_path("<file>")?, json),
-        4 => cmd_emit_self_hosted(
-            &f.next_path("<file>")?,
-            f.path(13).as_deref(),
-            &f.path(14).context("missing --out")?,
-            f.has(31),
-            f.has(6),
-            f.has(29),
-            f.has(34),
-        ),
-        5 => cmd_build_plate(
-            f.opt_path().as_deref(),
-            f.path(14).as_deref(),
-            f.has(31),
-            f.has(6),
-            f.has(29),
-            f.has(34),
-            f.has(7),
-            f.z3_bin(),
-            json,
-        ),
-        6 => dispatch_run(f, json),
-        7 => {
-            let mode = f
-                .has(4)
-                .then_some(SmtMode::Checked)
-                .or(f.parse(11, "--smt-mode")?);
-            let spec_path = f.opt_path().unwrap_or_else(default_plates_root);
-            let target = f
-                .opt_path()
-                .unwrap_or_else(|| resolve_spec_module_path(&spec_path));
-            let z3 = f.z3_bin();
-            if f.has(3) {
-                cmd_verify_self_hosted(&spec_path, &target, json, z3, mode)
-            } else {
-                let seed = f.parse(16, "--seed")?.unwrap_or(DEFAULT_VERIFY_SEED);
-                cmd_verify(&spec_path, &target, json, z3, seed, mode)
-            }
-        }
-        8 => cmd_bootstrap(
+        1 => cli::cmd_check_self_hosted(&f.next_path("<file>")?, f.json()),
+        2 => cli::cmd_prove_self_hosted(f),
+        3 => spec_cmd::cmd_graph(&f.next_path("<file>")?, f.json()),
+        4 => cli::cmd_emit_self_hosted(f),
+        5 => plate_cmd::cmd_build_plate(f),
+        6 => dispatch_run(f),
+        7 => spec_cmd::cmd_verify_dispatch(f),
+        8 => plate_cmd::cmd_bootstrap(
             &f.path(18)
                 .unwrap_or_else(|| PathBuf::from("plates/compiler/.trn")),
             &f.path(14)
                 .unwrap_or_else(|| PathBuf::from("plates/compiler/.trn/bootstrap")),
             f.has(8),
         ),
-        9 => cmd_wit(&f.next_path("<spec>")?),
-        10 => cmd_doc(
-            &f.opt_path().unwrap_or_else(default_plates_root),
-            &f.path(14).context("missing --out")?,
-            f.path(30).as_deref(),
-            json,
-        ),
-        11 => cmd_lex(&f.next_path("<file>")?, json),
-        12 => cmd_parse(&f.next_path("<file>")?, json),
-        13..=24 => dispatch_ext_command(cmd_id, f, json),
-        other => bail!("unknown command id {other}"),
-    }
-}
-
-fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> {
-    match cmd_id {
+        9 => {
+            let p = f.next_path("<spec>")?;
+            print!(
+                "{}",
+                terrane::wasm::export_wit_self_hosted(&cli::read_file(&p)?)?
+            );
+            Ok(())
+        }
+        10 => {
+            let dir = f.opt_path().unwrap_or_else(spec_cmd::default_plates_root);
+            let out = f.path(14).context("missing --out")?;
+            let r = terrane::spec::generate_api_docs_with_logo(&dir, &out, f.path(30).as_deref())
+                .map_err(anyhow::Error::msg)?;
+            if f.json() {
+                return cli::print_json(&r);
+            }
+            println!(
+                "doc ok: generated API docs for {} module(s), {} plate(s), {} function(s) -> {}",
+                r.modules_documented, r.plates_indexed, r.functions_documented, r.out_dir
+            );
+            Ok(())
+        }
+        11 => cmd_lex(&f.next_path("<file>")?, f.json()),
+        12 => cmd_parse(&f.next_path("<file>")?, f.json()),
         13 => {
-            let (name, dir) = (
-                f.pos.next().context("missing <name>")?,
-                f.plates_or_default(),
-            );
-            cmd_plate_inspect(&name, &dir, json)
+            plate_cmd::cmd_plate_inspect(&f.next_str("<name>")?, &f.plates_or_default(), f.json())
         }
-        14 => {
-            let (name, dir, z3) = (
-                f.pos.next().context("missing <name>")?,
-                f.plates_or_default(),
-                f.z3_bin(),
-            );
-            cmd_plate_verify(&name, &dir, z3, json)
-        }
+        14 => plate_cmd::cmd_plate_verify(
+            &f.next_str("<name>")?,
+            &f.plates_or_default(),
+            f.z3_bin(),
+            f.json(),
+        ),
         15 => mcp::serve_stdio(),
-        16 => {
-            let mode = if f.has(22) {
-                1
-            } else if f.has(23) {
-                2
+        16 => cmd_init(f),
+        17 => {
+            let out = query_std_catalog(
+                f.pos.next().as_deref().unwrap_or(""),
+                f.path(19).as_deref(),
+                f.json(),
+            )?;
+            if f.json() {
+                cli::print_json(&serde_json::from_str::<serde_json::Value>(&out)?)
             } else {
-                0
-            };
-            cmd_init(f.pos.next().as_deref(), mode, f.has(24), json)
+                print!("{out}");
+                Ok(())
+            }
         }
-        17 => cmd_std_list(f.pos.next().as_deref(), f.path(19).as_deref(), json),
-        18 => cmd_test(
-            f.opt_path().as_deref(),
-            f.str(25),
-            f.path(19).as_deref(),
-            f.z3_bin(),
-            f.parse(16, "--seed")?.unwrap_or(DEFAULT_VERIFY_SEED),
-            json,
-        ),
-        19 => cmd_serve(
-            f.opt_path().as_deref(),
-            f.str(26).map(str::to_owned),
-            f.parse(27, "--port")?,
-            f.has(7),
-            f.z3_bin(),
-            f.path(21).as_deref(),
-            f.has(9),
-            f.has(29),
-        ),
-        20 => {
-            let core_only = match f.str(28).unwrap_or("wasm") {
-                "core" => true,
-                "wasm" => false,
-                other => bail!("invalid --profile '{other}'"),
-            };
-            cmd_lint(
-                &f.pos.map(PathBuf::from).collect::<Vec<_>>(),
-                core_only,
-                json,
-            )
-        }
-        21 => cmd_openapi(f.opt_path().as_deref(), f.path(14).as_deref()),
-        22 => cmd_compose_plate(
+        18 => spec_cmd::cmd_test(f),
+        19 => plate_cmd::cmd_serve(f),
+        20 => spec_cmd::cmd_lint_dispatch(f),
+        21 => spec_cmd::cmd_openapi(f.opt_path().as_deref(), f.path(14).as_deref()),
+        22 => plate_cmd::cmd_compose_plate(
             &f.next_path("<consumer.wasm>")?,
             f.list(32),
             &f.path(14).context("missing --out")?,
-            json,
+            f.json(),
         ),
-        23 => cmd_pull_plate(
-            &f.pos.next().context("missing <oci-ref>")?,
+        23 => plate_cmd::cmd_pull_plate(
+            &f.next_str("<oci-ref>")?,
             f.str(33),
             f.path(14).as_deref(),
-            json,
+            f.json(),
         ),
-        24 => {
-            let (plate, oci_ref) = (
-                f.pos.next().context("missing <plate>")?,
-                f.pos.next().context("missing <oci-ref>")?,
-            );
-            cmd_push_plate(&plate, &oci_ref, f.path(19).as_deref(), f.has(31), json)
-        }
+        24 => plate_cmd::cmd_push_plate(
+            &f.next_str("<plate>")?,
+            &f.next_str("<oci-ref>")?,
+            f.path(19).as_deref(),
+            f.has(31),
+            f.json(),
+        ),
         other => bail!("unknown command id {other}"),
     }
 }
 
-fn dispatch_run(mut f: CliFields, json: bool) -> Result<()> {
-    let (fs_read_only, release) = (f.has(9), f.has(29));
-    let target = f.pos.next().map(PathBuf::from);
-    let function = f.list(12).last().map(String::as_str);
-    let args = f.str(15).unwrap_or("");
-    let seed = f.parse(16, "--seed")?.unwrap_or(DEFAULT_RUN_SEED);
-    let fuel = f.parse(17, "--fuel")?;
-    let fs_root = f.path(21);
+fn dispatch_run(f: &mut CliFields) -> Result<()> {
+    let target = f.opt_path();
     if let Some(file) = target.as_deref()
-        && file.extension().and_then(|e| e.to_str()) == Some("wasm")
         && file.is_file()
-        && std::fs::read(file).is_ok_and(|b| is_wasm_component(&b))
     {
-        return cmd_run_component_file(
-            file,
-            function,
-            args,
-            f.list(20),
-            seed,
-            fuel,
-            fs_root.as_deref(),
-            fs_read_only,
-            release,
-            json,
+        match file.extension().and_then(|e| e.to_str()) {
+            Some("wasm") if std::fs::read(file).is_ok_and(|b| is_wasm_component(&b)) => {
+                return plate_cmd::cmd_run_component_file(file, f);
+            }
+            Some("trn") => return cli::cmd_run_self_hosted(file, f),
+            _ => {}
+        }
+    }
+    plate_cmd::cmd_run_plate(target.as_deref(), f)
+}
+
+fn cmd_lex(file: &std::path::Path, json: bool) -> Result<()> {
+    let out =
+        terrane::wasm::lex_with_wasm(terrane::wasm::BOOTSTRAP_LEXER_WASM, &cli::read_file(file)?)?;
+    if json {
+        return cli::print_json(&out);
+    }
+    println!(
+        "self-hosted lex ok: {} tokens (lexer_wasm={}B, fuel={}, arena={}B)",
+        out.tokens.len(),
+        out.wasm_bytes,
+        out.fuel_consumed,
+        out.arena_bytes_used
+    );
+    Ok(())
+}
+
+fn cmd_parse(file: &std::path::Path, json: bool) -> Result<()> {
+    let (s, _) = terrane::wasm::parse_sexpr_summary_with_wasm(
+        terrane::wasm::BOOTSTRAP_LEXER_WASM,
+        terrane::wasm::BOOTSTRAP_PARSER_WASM,
+        &cli::read_file(file)?,
+    )??;
+    if json {
+        return cli::print_json(&s);
+    }
+    println!(
+        "self-hosted parse ok: {} form(s), {} AST nodes (lexer={}B/{} fuel, parser={}B/{} fuel, arena={}B)",
+        s.top_level_forms,
+        s.node_count,
+        s.lexer_wasm_bytes,
+        s.lex_fuel,
+        s.parser_wasm_bytes,
+        s.parse_fuel,
+        s.total_arena_bytes
+    );
+    Ok(())
+}
+
+fn cmd_init(f: &mut CliFields) -> Result<()> {
+    let mode: u8 = if f.has(22) {
+        1
+    } else if f.has(23) {
+        2
+    } else {
+        0
+    };
+    let mode_name = ["app", "lib", "workspace"][usize::from(mode)];
+    let (target_dir, slug) = if let Some(raw) = f.pos.next() {
+        let dir = PathBuf::from(&raw);
+        let slug = dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&raw)
+            .to_owned();
+        (dir, slug)
+    } else {
+        let cwd = std::env::current_dir().context("failed to read current working directory")?;
+        let leaf = cwd.file_name().and_then(|s| s.to_str()).unwrap_or("app");
+        let bytes = call_cli_bytes(
+            "derive_project_slug",
+            &[WasmArg::Bytes(leaf.as_bytes())],
+            CLI_BRIDGE_FUEL,
+        )
+        .context("cli.wasm::derive_project_slug failed")?;
+        (
+            PathBuf::from("."),
+            String::from_utf8(bytes).unwrap_or_else(|_| "app".to_owned()),
+        )
+    };
+    std::fs::create_dir_all(&target_dir)
+        .with_context(|| format!("failed to create '{}'", target_dir.display()))?;
+    let cfg = cli::cli_fs_cfg(
+        Some(target_dir.clone()),
+        std::collections::BTreeMap::new(),
+        false,
+        50_000_000,
+    );
+    let rest = terrane::wasm::call_cli_framed(
+        "init_project",
+        &[
+            WasmArg::Bytes(slug.as_bytes()),
+            WasmArg::Scalar(i64::from(mode)),
+            WasmArg::Scalar(i64::from(f.has(24))),
+        ],
+        &cfg,
+    )
+    .map_err(anyhow::Error::msg)?;
+    let files = TlvReader::new(&rest, "init_project").read_str_list()?;
+    if f.json() {
+        return cli::print_json(&serde_json::json!({
+            "project": slug, "mode": mode_name, "dir": target_dir.display().to_string(), "files": files,
+        }));
+    }
+    println!(
+        "Initialized Terrane {mode_name} '{slug}' in {} ({} files):",
+        target_dir.display(),
+        files.len()
+    );
+    for file in &files {
+        println!("  {file}");
+    }
+    let next = if target_dir == std::path::Path::new(".") {
+        "terrane verify".to_owned()
+    } else {
+        format!("cd {} && terrane verify", target_dir.display())
+    };
+    println!("Next: {next}");
+    Ok(())
+}
+
+pub(crate) fn query_std_catalog(
+    filter: &str,
+    plates_dir: Option<&std::path::Path>,
+    json: bool,
+) -> Result<String> {
+    let candidate = match plates_dir {
+        Some(d) if d.join("std").is_dir() => Some(d.join("std")),
+        Some(d) if d.is_dir() => Some(d.to_path_buf()),
+        Some(_) => None,
+        None => Some(PathBuf::from("plates/std")).filter(|p| p.is_dir()),
+    };
+    let (fs_host_root, fs_files) = if let Some(root) = candidate {
+        (Some(root), std::collections::BTreeMap::new())
+    } else {
+        (
+            None,
+            terrane::spec::EMBEDDED_STD_SPECS
+                .iter()
+                .map(|&(k, v)| (k.to_owned(), v.as_bytes().to_vec()))
+                .collect(),
+        )
+    };
+    let cfg = cli::cli_fs_cfg(fs_host_root, fs_files, true, 500_000_000);
+    let rest = terrane::wasm::call_cli_framed(
+        "list_std_catalog",
+        &[
+            WasmArg::Bytes(filter.as_bytes()),
+            WasmArg::Scalar(i64::from(json)),
+        ],
+        &cfg,
+    )
+    .map_err(anyhow::Error::msg)?;
+    String::from_utf8(rest).context("non-UTF-8 std catalog output")
+}
+
+pub(crate) fn format_prove_report(
+    r: &terrane::smt::ProofReport,
+    vcgen_bytes: usize,
+    fuel: u64,
+    arena: u32,
+) -> String {
+    let mut w = terrane::wasm::tlv::TlvWriter::with_capacity(256);
+    w.push_u32_str(&r.module);
+    w.push_u32(r.proved);
+    w.push_u32(r.total);
+    w.push_u32(vcgen_bytes);
+    w.push_u64(fuel);
+    w.push_u32(arena as usize);
+    w.push_u8(u8::from(r.telemetry.is_some()));
+    if let Some(t) = &r.telemetry {
+        w.push_u32(usize::try_from(t.pool_used).unwrap_or(usize::MAX));
+        w.push_u32(usize::try_from(t.pool_cap).unwrap_or(usize::MAX));
+        w.push_u32(usize::from(t.pool_pct));
+        w.push_u64(t.total_ms);
+        w.push_u32(t.per_fn.len());
+        for f in &t.per_fn {
+            w.push_u32_str(&f.function);
+            w.push_u32(f.proved);
+            w.push_u32(f.obligations);
+            w.push_u64(f.elapsed_ms);
+            w.push_u64(f.max_obligation_ms);
+        }
+    }
+    w.push_u32(r.obligations.len());
+    for ob in &r.obligations {
+        w.push_u8(match ob.status {
+            terrane::smt::ObligationStatus::Proved => 0,
+            terrane::smt::ObligationStatus::Counterexample => 1,
+            terrane::smt::ObligationStatus::Unknown => 2,
+        });
+        w.push_u32_str(&ob.function);
+        w.push_u32_str(&ob.kind);
+        w.push_u32_str(&ob.description);
+        w.push_u32_str(
+            &ob.counterexample
+                .as_ref()
+                .map_or_else(String::new, |c| format!("{c:?}")),
         );
     }
-    if let Some(file) = target.as_deref()
-        && file.extension().and_then(|e| e.to_str()) == Some("trn")
-        && file.is_file()
-    {
-        let fn_name =
-            function.context("--fn <FUNCTION> is required when running a raw '.trn' file")?;
-        cmd_run_self_hosted(
-            file,
-            f.path(13).as_deref(),
-            fn_name,
-            &parse_i64_args(args)?,
-            seed,
-            fuel.unwrap_or(1_000_000),
-            release,
-            json,
-        )
-    } else {
-        cmd_run_plate(
-            target.as_deref(),
-            function,
-            args,
-            f.list(20),
-            seed,
-            fuel,
-            json,
-            fs_root.as_deref(),
-            fs_read_only,
-            release,
-        )
-    }
+    let raw = call_cli_bytes(
+        "format_prove_report",
+        &[WasmArg::Bytes(&w.into_vec())],
+        50_000_000,
+    )
+    .unwrap_or_default();
+    String::from_utf8(raw).unwrap_or_default()
 }

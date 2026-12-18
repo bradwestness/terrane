@@ -57,12 +57,7 @@ enum DecodedArg {
     I64Buf(Vec<i64>),
 }
 
-fn encode_exec_error(msg: &str) -> Vec<u8> {
-    let mut w = TlvWriter::with_capacity(5 + msg.len());
-    w.push_u8(1);
-    w.push_u32_str(msg);
-    w.into_vec()
-}
+use crate::wasm::tlv::encode_err_frame as encode_exec_error;
 
 fn attenuate_child_mask(parent_mask: Option<u16>, requested_mask: i64) -> u16 {
     let parent_bits = parent_mask.unwrap_or(ALL_CAP_BITS);
@@ -95,34 +90,25 @@ fn run_v1_exec(
         2 => OutputKind::I64Buf,
         other => return Err(err(format!("invalid wasm.exec output kind {other}"))),
     };
-    let (flags, req_fuel, requested_mask, arg_count) = (
+    let (flags, req_fuel, requested_mask) = (
         r.read_u8()?,
         u64::try_from(r.read_i64()?).unwrap_or(0),
         r.read_i64()?,
-        r.read_u32()?,
     );
-    if arg_count > MAX_ARGS {
-        return Err(err(format!(
-            "wasm.exec arg count {arg_count} exceeds limit {MAX_ARGS}"
-        )));
-    }
-    let mut decoded = Vec::with_capacity(arg_count);
-    for _ in 0..arg_count {
-        match r.read_u8()? {
-            0 => decoded.push(DecodedArg::Scalar(r.read_i64()?)),
-            1 => decoded.push(DecodedArg::Bytes(r.read_bytes()?)),
-            2 => {
-                let blen = r
-                    .read_u32()?
-                    .checked_mul(8)
-                    .ok_or_else(|| err("i64 buf length overflow".to_owned()))?;
-                decoded.push(DecodedArg::I64Buf(crate::wasm::bridge::decode_le_i64s(
-                    r.take(blen)?,
-                )));
-            }
-            other => return Err(err(format!("unknown wasm.exec arg kind {other}"))),
+    let decoded = r.read_list(MAX_ARGS, |r| match r.read_u8()? {
+        0 => Ok(DecodedArg::Scalar(r.read_i64()?)),
+        1 => Ok(DecodedArg::Bytes(r.read_bytes()?)),
+        2 => {
+            let blen = r
+                .read_u32()?
+                .checked_mul(8)
+                .ok_or_else(|| err("i64 buf length overflow".to_owned()))?;
+            Ok(DecodedArg::I64Buf(crate::wasm::bridge::decode_le_i64s(
+                r.take(blen)?,
+            )))
         }
-    }
+        other => Err(err(format!("unknown wasm.exec arg kind {other}"))),
+    })?;
     let wasm_args: Vec<WasmArg<'_>> = decoded
         .iter()
         .map(|a| match a {
@@ -183,31 +169,16 @@ fn run_v2_exec(
         r.read_u64()?,
         r.read_i64()?,
     );
-    let (db_entries, fs_files, hcnt) = (
-        r.read_bytes_map(MAX_VHOST_ENTRIES)?,
-        r.read_bytes_map(MAX_VHOST_ENTRIES)?,
-        r.read_u32()?,
-    );
-    if hcnt > MAX_VHOST_ENTRIES {
-        return Err(RuntimeError::Wasmtime(format!(
-            "wasm.exec v2 http mock count {hcnt} exceeds limit"
-        )));
-    }
-    let mut http_routes = BTreeMap::new();
-    for _ in 0..hcnt {
-        let (key, status) = (r.read_str()?, u16::try_from(r.read_u16()?).unwrap_or(200));
-        http_routes.insert(key, SimHttpResponse::with_status(status, r.read_bytes()?));
-    }
-    let arg_cnt = r.read_u32()?;
-    if arg_cnt > MAX_TYPED_ARGS {
-        return Err(RuntimeError::Wasmtime(format!(
-            "wasm.exec v2 arg count {arg_cnt} exceeds limit"
-        )));
-    }
-    let mut args = Vec::with_capacity(arg_cnt);
-    for _ in 0..arg_cnt {
-        args.push(decode_typed_val_reader(&mut r, false)?);
-    }
+    let db_entries = r.read_bytes_map(MAX_VHOST_ENTRIES)?;
+    let fs_files = r.read_bytes_map(MAX_VHOST_ENTRIES)?;
+    let http_routes: BTreeMap<_, _> = r
+        .read_list(MAX_VHOST_ENTRIES, |r| {
+            let (key, status) = (r.read_str()?, u16::try_from(r.read_u16()?).unwrap_or(200));
+            Ok((key, SimHttpResponse::with_status(status, r.read_bytes()?)))
+        })?
+        .into_iter()
+        .collect();
+    let args = r.read_list(MAX_TYPED_ARGS, |r| decode_typed_val_reader(r, false))?;
     let mut child_cfg = RunConfig {
         fuel_limit: if req_fuel == 0 {
             DEFAULT_CHILD_FUEL
@@ -332,22 +303,19 @@ fn handle_smt_solve(
         s.queries += 1;
         (s.z3_binary.clone(), s.use_cache, s.timeout_ms, s.offline)
     };
-    let resp = if offline {
-        let msg = "smt.solve disabled in offline mode".to_owned();
-        caller.data_mut().smt_state.last_report = Some(Err(msg.clone()));
-        encode_exec_error(&msg)
+    let outcome = if offline {
+        Err("smt.solve disabled in offline mode".to_owned())
     } else {
-        match execute_smt_request(&req_bytes, z3_binary, use_cache, timeout_ms) {
-            Ok((report, bytes)) => {
-                caller.data_mut().smt_state.last_report = Some(Ok(report));
-                bytes
-            }
-            Err(msg) => {
-                caller.data_mut().smt_state.last_report = Some(Err(msg.clone()));
-                encode_exec_error(&msg)
-            }
+        execute_smt_request(&req_bytes, z3_binary, use_cache, timeout_ms)
+    };
+    let (stored, resp) = match outcome {
+        Ok((report, bytes)) => (Ok(report), bytes),
+        Err(msg) => {
+            let err_bytes = encode_exec_error(&msg);
+            (Err(msg), err_bytes)
         }
     };
+    caller.data_mut().smt_state.last_report = Some(stored);
     alloc_guest_bytes(caller, &resp, "smt.solve")
 }
 
@@ -363,21 +331,9 @@ fn execute_smt_request(
     if version != 1 {
         return Err(format!("unsupported smt.solve protocol version {version}"));
     }
-    let target_cnt = r.read_u32().map_err(e)?;
-    if target_cnt > 4096 {
-        return Err(format!(
-            "smt.solve target filter count {target_cnt} exceeds limit"
-        ));
-    }
-    let targets = if target_cnt == 0 {
-        None
-    } else {
-        let mut set = BTreeSet::new();
-        for _ in 0..target_cnt {
-            set.insert(r.read_str().map_err(e)?);
-        }
-        Some(set)
-    };
+    let raw_targets = r.read_list(4096, TlvReader::read_str).map_err(e)?;
+    let targets: Option<BTreeSet<String>> =
+        (!raw_targets.is_empty()).then(|| raw_targets.into_iter().collect());
     let bundle = r.read_str().map_err(e)?;
     let cfg = Z3Config {
         binary: z3_binary,
@@ -403,11 +359,10 @@ fn execute_smt_request(
         w.push_u32_str(&ob.function);
         w.push_u32_str(&ob.kind);
         w.push_u32_str(&ob.description);
-        let ce = ob.counterexample.as_ref();
-        w.push_u32(ce.map_or(0, BTreeMap::len));
-        for (k, v) in ce.into_iter().flatten() {
-            w.push_u32_str(k);
-            w.push_u32_str(v);
+        if let Some(ce) = ob.counterexample.as_ref() {
+            w.push_str_pairs(ce.iter());
+        } else {
+            w.push_u32(0);
         }
     }
     Ok((report, w.into_vec()))

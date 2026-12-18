@@ -1,75 +1,28 @@
 //! Minimal JSON-RPC 2.0 stdio MCP compiler oracle host bridge backed by `cli.wasm` (`cli/mcp/proto`).
 
-const CLI_BRIDGE_FUEL: u64 = 5_000_000;
-use anyhow::{Context, Result, bail};
+use crate::cli::spec_cmd::verify_spec_file;
+use crate::cli::{module_stem, run_prove_source};
+use crate::query_std_catalog;
+use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use terrane::ir::{GraphStore, format_module};
-use terrane::smt::Z3Config;
 use terrane::spec::{
     VerifyConfig, parse_spec, resolve_spec_module_path, verify_module_against_spec,
 };
 use terrane::wasm::tlv::TlvReader;
 use terrane::wasm::{
     CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, WasmArg, call_cli_bytes,
-    parse_function, parse_module, run_compile_verify_self_hosted, run_wasm,
+    call_cli_scalar, parse_function, parse_module, run_compile_verify_self_hosted, run_wasm,
 };
 
-enum McpRouteAction {
-    Ignore,
-    Respond(String),
-    Dispatch {
-        tool_id: u8,
-        id_raw: String,
-        args_json: String,
-    },
-}
+const CLI_BRIDGE_FUEL: u64 = 5_000_000;
 
-fn mcp_route_line_wasm(line: &[u8]) -> Result<McpRouteAction> {
-    let bytes = call_cli_bytes(
-        "mcp_route_line",
-        &[
-            WasmArg::Bytes(line),
-            WasmArg::Bytes(env!("CARGO_PKG_VERSION").as_bytes()),
-        ],
-        CLI_BRIDGE_FUEL,
-    )
-    .context("self-hosted cli.wasm::mcp_route_line failed")?;
-    let Some((&act, rest)) = bytes.split_first() else {
-        bail!("cli.wasm::mcp_route_line returned empty output");
-    };
-    match act {
-        0 => Ok(McpRouteAction::Ignore),
-        1 => Ok(McpRouteAction::Respond(
-            String::from_utf8(rest.to_vec()).context("non-UTF-8 MCP response")?,
-        )),
-        2 => {
-            let mut r = TlvReader::new(rest, "mcp_route_line");
-            Ok(McpRouteAction::Dispatch {
-                tool_id: r.read_u8()?,
-                id_raw: r.read_str()?,
-                args_json: r.read_str()?,
-            })
-        }
-        other => bail!("cli.wasm::mcp_route_line returned unknown action {other}"),
-    }
-}
-
-fn mcp_wrap_tool_result_wasm(id_raw: &str, payload_text: &str, is_error: bool) -> Result<String> {
-    let bytes = call_cli_bytes(
-        "mcp_wrap_tool_result",
-        &[
-            WasmArg::Bytes(id_raw.as_bytes()),
-            WasmArg::Bytes(payload_text.as_bytes()),
-            WasmArg::Scalar(i64::from(is_error)),
-        ],
-        CLI_BRIDGE_FUEL,
-    )
-    .context("self-hosted cli.wasm::mcp_wrap_tool_result failed")?;
-    String::from_utf8(bytes).context("non-UTF-8 wrapped MCP tool result")
+fn rpc_err(id: &Value, code: i32, msg: &str) -> String {
+    serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": msg } })
+        .to_string()
 }
 
 struct OracleState {
@@ -84,32 +37,48 @@ impl OracleState {
     }
 
     fn handle_line(&mut self, line: &str) -> Option<String> {
-        let action = match mcp_route_line_wasm(line.as_bytes()) {
-            Ok(act) => act,
+        let bytes = match call_cli_bytes(
+            "mcp_route_line",
+            &[
+                WasmArg::Bytes(line.as_bytes()),
+                WasmArg::Bytes(env!("CARGO_PKG_VERSION").as_bytes()),
+            ],
+            CLI_BRIDGE_FUEL,
+        ) {
+            Ok(b) => b,
             Err(e) => {
-                return Some(
-                    serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": null,
-                        "error": { "code": -32603, "message": format!("cli.wasm error: {e}") }
-                    })
-                    .to_string(),
-                );
+                return Some(rpc_err(
+                    &Value::Null,
+                    -32603,
+                    &format!("cli.wasm error: {e}"),
+                ));
             }
         };
-        match action {
-            McpRouteAction::Ignore => None,
-            McpRouteAction::Respond(resp_json) => Some(resp_json),
-            McpRouteAction::Dispatch {
-                tool_id,
-                id_raw,
-                args_json,
-            } => {
+        let (&act, rest) = bytes.split_first()?;
+        match act {
+            0 => None,
+            1 => String::from_utf8(rest.to_vec()).ok(),
+            2 => {
+                let mut r = TlvReader::new(rest, "mcp_route_line");
+                let (Ok(tool_id), Ok(id_raw), Ok(args_json)) =
+                    (r.read_u8(), r.read_str(), r.read_str())
+                else {
+                    return Some(rpc_err(
+                        &Value::Null,
+                        -32603,
+                        "malformed mcp_route_line TLV",
+                    ));
+                };
                 let Some(args) = serde_json::from_str::<Value>(&args_json)
                     .ok()
                     .filter(Value::is_object)
                 else {
-                    return Some(invalid_args_json(&id_raw));
+                    let id = serde_json::from_str::<Value>(&id_raw).unwrap_or(Value::Null);
+                    return Some(rpc_err(
+                        &id,
+                        -32602,
+                        "tools/call 'arguments' must be an object",
+                    ));
                 };
                 let payload = match tool_id {
                     1 => self.tool_graph_put(&args),
@@ -130,14 +99,35 @@ impl OracleState {
                     ),
                     Err(msg) => (msg, true),
                 };
-                mcp_wrap_tool_result_wasm(&id_raw, &text, is_error).ok()
+                call_cli_bytes(
+                    "mcp_wrap_tool_result",
+                    &[
+                        WasmArg::Bytes(id_raw.as_bytes()),
+                        WasmArg::Bytes(text.as_bytes()),
+                        WasmArg::Scalar(i64::from(is_error)),
+                    ],
+                    CLI_BRIDGE_FUEL,
+                )
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
             }
+            other => Some(rpc_err(
+                &Value::Null,
+                -32603,
+                &format!("unknown mcp_route_line action {other}"),
+            )),
         }
     }
 
     fn tool_graph_put(&mut self, args: &Value) -> Result<Value, String> {
         let source = req_str(args, "source")?;
-        let summary = if is_module_source(source) {
+        let is_mod = call_cli_scalar(
+            "is_module_source",
+            &[WasmArg::Bytes(source.as_bytes())],
+            CLI_BRIDGE_FUEL,
+        )
+        .is_ok_and(|v| v != 0);
+        let summary = if is_mod {
             self.graph
                 .upsert_module(&parse_module(source).map_err(|e| e.to_string())?)
         } else {
@@ -157,7 +147,7 @@ impl OracleState {
 
     fn tool_prove(&self, args: &Value) -> Result<Value, String> {
         let module = self.graph.to_module();
-        prove_source_mcp(
+        prove_to_json(
             &module.name,
             &format_module(&module),
             optional_str(args, "z3", "z3")?,
@@ -183,8 +173,10 @@ impl OracleState {
         let fn_args = optional_i64_array(args, "args")?;
         let module = self.graph.to_module();
         let src = format_module(&module);
-        let mut req = CompileVerifyRequest::new(&module.name, &src);
-        req.do_emit = true;
+        let req = CompileVerifyRequest {
+            do_emit: true,
+            ..CompileVerifyRequest::new(&module.name, &src)
+        };
         let out = run_compile_verify_self_hosted(&req).map_err(|e| e.to_string())?;
         if out.outcome == CompileVerifyOutcome::CheckFailed {
             return Err("module failed static check; run terrane_check first".to_owned());
@@ -199,16 +191,7 @@ impl OracleState {
     }
 }
 
-fn invalid_args_json(id_raw: &str) -> String {
-    serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": serde_json::from_str::<Value>(id_raw).unwrap_or(Value::Null),
-        "error": { "code": -32602, "message": "tools/call 'arguments' must be an object" }
-    })
-    .to_string()
-}
-
-fn prove_source_mcp(
+fn prove_to_json(
     mod_name: &str,
     source: &str,
     z3_bin: &str,
@@ -216,17 +199,7 @@ fn prove_source_mcp(
     use_cache: bool,
     targets: Option<&BTreeSet<String>>,
 ) -> Result<Value, String> {
-    let cfg = Z3Config {
-        binary: z3_bin.to_owned(),
-        use_cache,
-        ..Z3Config::default()
-    };
-    let mut req = CompileVerifyRequest::new(mod_name, source);
-    req.do_prove = true;
-    req.smt_mode = smt_mode;
-    req.proof_targets = targets;
-    req.z3 = Some(&cfg);
-    let out = run_compile_verify_self_hosted(&req).map_err(|e| e.to_string())?;
+    let out = run_prove_source(mod_name, source, z3_bin, smt_mode, use_cache, targets)?;
     if out.outcome == CompileVerifyOutcome::CheckFailed {
         let details = serde_json::to_string(&out.check).map_err(|e| e.to_string())?;
         return Err(format!(
@@ -246,13 +219,26 @@ fn tool_prove_fn(args: &Value) -> Result<Value, String> {
         .get("no_cache")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let mod_name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("module");
-    let targets = parse_fn_targets(args)?;
-    prove_source_mcp(
-        mod_name,
+    let mut targets = BTreeSet::new();
+    if non_null(args, "function").is_some() {
+        targets.insert(optional_str(args, "function", "")?.to_owned());
+    }
+    if let Some(list) = non_null(args, "functions") {
+        for (i, item) in list
+            .as_array()
+            .ok_or_else(|| "argument 'functions' must be an array of strings".to_owned())?
+            .iter()
+            .enumerate()
+        {
+            targets.insert(
+                item.as_str()
+                    .ok_or_else(|| format!("argument 'functions[{i}]' must be a string"))?
+                    .to_owned(),
+            );
+        }
+    }
+    prove_to_json(
+        module_stem(path),
         &source,
         optional_str(args, "z3", "z3")?,
         optional_smt_mode(args)?.unwrap_or(SmtMode::Int),
@@ -263,42 +249,23 @@ fn tool_prove_fn(args: &Value) -> Result<Value, String> {
 
 fn tool_verify_file(args: &Value) -> Result<Value, String> {
     let spec_path = Path::new(req_str(args, "spec_path")?);
-    let mod_path = match args.get("module_path") {
-        None | Some(Value::Null) => resolve_spec_module_path(spec_path),
+    let mod_path = match non_null(args, "module_path") {
+        None => resolve_spec_module_path(spec_path),
         Some(v) => PathBuf::from(
             v.as_str()
                 .ok_or_else(|| "argument 'module_path' must be a string".to_owned())?,
         ),
     };
-    let spec_src = fs::read_to_string(spec_path)
-        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
-    let mod_src = terrane::spec::read_module_source(&mod_path)?;
-    let (spec, policy_viols) = terrane::spec::apply_ancestor_plate_ceilings(
-        spec_path,
-        &parse_spec(&spec_src).map_err(|e| e.to_string())?,
-    );
-    let module = parse_module(&mod_src).map_err(|e| e.to_string())?;
-    let mut cfg = mcp_verify_cfg(args)?;
-    cfg.local_source_path = Some(mod_path);
-    if let Some(parent) = spec_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        cfg.plate_search_roots.push(parent.to_path_buf());
-    }
-    let mut report = verify_module_against_spec(&spec, &module, &cfg);
-    if !policy_viols.is_empty() {
-        report.passed = false;
-        report.failures.extend(policy_viols);
-    }
+    let report = verify_spec_file(spec_path, &mod_path, mcp_verify_cfg(args)?, true)
+        .map_err(|e| format!("{e:#}"))?;
     serde_json::to_value(report).map_err(|e| e.to_string())
 }
 
 fn tool_std_catalog(args: &Value) -> Result<Value, String> {
     let filter = optional_str(args, "filter", "")?;
     let raw = optional_str(args, "plates_dir", "")?;
-    let dir = (!raw.is_empty()).then(|| Path::new(raw));
-    let json_str =
-        crate::cli::init_cmd::query_std_catalog(filter, dir, true).map_err(|e| e.to_string())?;
+    let json_str = query_std_catalog(filter, (!raw.is_empty()).then(|| Path::new(raw)), true)
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&json_str).map_err(|e| e.to_string())
 }
 
@@ -327,23 +294,14 @@ fn mcp_verify_cfg(args: &Value) -> Result<VerifyConfig, String> {
     Ok(cfg)
 }
 
-fn is_module_source(source: &str) -> bool {
-    terrane::wasm::call_cli_scalar(
-        "is_module_source",
-        &[WasmArg::Bytes(source.as_bytes())],
-        5_000_000,
-    )
-    .is_ok_and(|v| v != 0)
+fn non_null<'a>(args: &'a Value, key: &str) -> Option<&'a Value> {
+    args.get(key).filter(|v| !v.is_null())
 }
 
 fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("missing string argument '{key}'"))
-}
-
-fn non_null<'a>(args: &'a Value, key: &str) -> Option<&'a Value> {
-    args.get(key).filter(|v| !v.is_null())
 }
 
 fn optional_str<'a>(args: &'a Value, key: &str, default: &'a str) -> Result<&'a str, String> {
@@ -379,24 +337,4 @@ fn optional_i64_array(args: &Value, key: &str) -> Result<Vec<i64>, String> {
                 .ok_or_else(|| format!("argument '{key}[{i}]' must be an i64 integer"))
         })
         .collect()
-}
-
-fn parse_fn_targets(args: &Value) -> Result<BTreeSet<String>, String> {
-    let mut targets = BTreeSet::new();
-    if non_null(args, "function").is_some() {
-        targets.insert(optional_str(args, "function", "")?.to_owned());
-    }
-    if let Some(list) = non_null(args, "functions") {
-        let arr = list
-            .as_array()
-            .ok_or_else(|| "argument 'functions' must be an array of strings".to_owned())?;
-        for (i, item) in arr.iter().enumerate() {
-            targets.insert(
-                item.as_str()
-                    .ok_or_else(|| format!("argument 'functions[{i}]' must be a string"))?
-                    .to_owned(),
-            );
-        }
-    }
-    Ok(targets)
 }

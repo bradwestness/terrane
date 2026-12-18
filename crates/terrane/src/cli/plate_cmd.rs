@@ -1,8 +1,10 @@
-//! CLI subcommands for inspecting, verifying, building, serving, pulling, pushing, and bootstrapping Terrane Plates.
+//! CLI subcommands for inspecting, verifying, building, composing, running, serving,
+//! pulling, pushing, and bootstrapping Terrane Plates and WebAssembly Components.
 
-use crate::cli::init_cmd::{collect_cli_args, ensure_parent_dir, print_json};
-use crate::cli::self_host_cmd::{emit_native_binary, finalize_wasm_artifact, write_artifact_file};
 use crate::cli::spec_cmd::default_plates_root;
+use crate::cli::{
+    CliFields, DEFAULT_RUN_SEED, emit_and_write_artifact, ensure_parent_dir, print_json,
+};
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -14,35 +16,37 @@ use terrane::spec::{
     push_plate_oci, resolve_oci_token, resolve_plate_target, run_executable_plate_with_config,
     verify_directory,
 };
-use terrane::wasm::{BOOTSTRAP_CLI_WASM, BOOTSTRAP_PASSES, RunConfig, TypedVal, WasmArg};
+use terrane::wasm::{
+    BOOTSTRAP_CLI_WASM, BOOTSTRAP_PASSES, RunConfig, TypedVal, WasmArg, call_cli_framed,
+    compose_components, run_component_typed,
+};
 
 pub(crate) fn cmd_plate_inspect(name: &str, plates_dir: &Path, json: bool) -> Result<()> {
     let plan = inspect_plate(name, plates_dir).map_err(anyhow::Error::msg)?;
     let summary = plan.summary();
     if json {
-        print_json(&summary)?;
-    } else {
+        return print_json(&summary);
+    }
+    println!(
+        "plate: {}\nmerkle: blake3:{}\npermissions: {}",
+        summary.name,
+        summary.merkle_hash,
+        format_permissions(summary.allowed_effects.as_deref())
+    );
+    if let Some(ep) = &summary.entrypoint {
+        println!("entrypoint: {ep}");
+    }
+    if !summary.includes.is_empty() {
+        println!("includes: {}", summary.includes.join(", "));
+    }
+    println!("members ({}):", summary.members.len());
+    for m in &plan.members {
         println!(
-            "plate: {}\nmerkle: blake3:{}\npermissions: {}",
-            summary.name,
-            summary.merkle_hash,
-            format_permissions(summary.allowed_effects.as_deref())
+            "  - {}  (fns={}, mod=blake3:{})",
+            m.namespace,
+            m.fn_count,
+            &m.module_hash[..12]
         );
-        if let Some(ep) = &summary.entrypoint {
-            println!("entrypoint: {ep}");
-        }
-        if !summary.includes.is_empty() {
-            println!("includes: {}", summary.includes.join(", "));
-        }
-        println!("members ({}):", summary.members.len());
-        for m in &plan.members {
-            println!(
-                "  - {}  (fns={}, mod=blake3:{})",
-                m.namespace,
-                m.fn_count,
-                &m.module_hash[..12]
-            );
-        }
     }
     Ok(())
 }
@@ -81,26 +85,18 @@ fn plate_search_roots(plates_root: &Path) -> Vec<PathBuf> {
     roots
 }
 
-#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
-pub(crate) fn cmd_build_plate(
-    target: Option<&Path>,
-    out: Option<&Path>,
-    component: bool,
-    aot: bool,
-    release: bool,
-    native: bool,
-    verify: bool,
-    z3: String,
-    json: bool,
-) -> Result<()> {
-    let (plate_name, plates_root) =
-        resolve_plate_target(target, &default_plates_root()).map_err(anyhow::Error::msg)?;
+pub(crate) fn cmd_build_plate(f: &mut CliFields) -> Result<()> {
+    let (target, out) = (f.opt_path(), f.path(14));
+    let (component, aot, release, native, verify) =
+        (f.has(31), f.has(6), f.has(29), f.has(34), f.has(7));
+    let (plate_name, plates_root) = resolve_plate_target(target.as_deref(), &default_plates_root())
+        .map_err(anyhow::Error::msg)?;
     let search_roots = plate_search_roots(&plates_root);
     let built =
         build_executable_plate_with_mode(&plate_name, &plates_root, &search_roots, None, !native)
             .map_err(anyhow::Error::msg)?;
     if verify {
-        let mut cfg = VerifyConfig::with_z3(z3);
+        let mut cfg = VerifyConfig::with_z3(f.z3_bin());
         cfg.plate_search_roots = search_roots;
         if !verify_directory(&built.plate_dir, &built.plate_dir, &cfg)
             .map_err(anyhow::Error::msg)?
@@ -112,86 +108,57 @@ pub(crate) fn cmd_build_plate(
             );
         }
     }
-    let out_path = out.map_or_else(
-        || {
-            let p = default_build_output_path(&built, aot);
-            if native { p.with_extension("") } else { p }
-        },
-        Path::to_path_buf,
-    );
-    ensure_parent_dir(&out_path)?;
-    let (bytes, kind) = if native {
-        emit_native_binary(&terrane::ir::format_module(&built.module))?
+    let out_path = out.unwrap_or_else(|| {
+        let p = default_build_output_path(&built, aot);
+        if native { p.with_extension("") } else { p }
+    });
+    let src = if native {
+        terrane::ir::format_module(&built.module)
     } else {
-        finalize_wasm_artifact(
-            built.wasm_bytes.clone(),
-            Some(&built.module),
-            None,
-            component,
-            aot,
-            release,
-        )?
+        String::new()
     };
-    write_artifact_file(&out_path, &bytes, native)?;
-    if json {
-        print_json(&json!({
+    let (nbytes, kind) = emit_and_write_artifact(
+        &out_path,
+        built.wasm_bytes.clone(),
+        Some(&built.module),
+        &src,
+        f,
+    )?;
+    if f.json() {
+        return print_json(&json!({
             "plate": built.plate, "entrypoint": built.entrypoint.to_string(),
             "merkle_hash": built.merkle_hash, "allowed_effects": built.allowed_effects,
-            "out": out_path.display().to_string(), "bytes": bytes.len(),
+            "out": out_path.display().to_string(), "bytes": nbytes,
             "component": component, "aot": aot, "native": native, "release": release, "verified": verify,
-        }))?;
-    } else {
-        let perms = format_permissions(built.allowed_effects.as_deref());
-        println!(
-            "build ok: {} ({}) -> {} ({} B {kind}, permissions={perms})",
-            built.plate,
-            built.entrypoint,
-            out_path.display(),
-            bytes.len()
-        );
+        }));
     }
+    let perms = format_permissions(built.allowed_effects.as_deref());
+    println!(
+        "build ok: {} ({}) -> {} ({nbytes} B {kind}, permissions={perms})",
+        built.plate,
+        built.entrypoint,
+        out_path.display()
+    );
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn cmd_run_plate(
-    target: Option<&Path>,
-    fn_override: Option<&str>,
-    comma_args: &str,
-    trailing_args: &[String],
-    seed: u64,
-    fuel: Option<u64>,
-    json: bool,
-    fs_root: Option<&Path>,
-    fs_read_only: bool,
-    release: bool,
-) -> Result<()> {
+pub(crate) fn cmd_run_plate(target: Option<&Path>, f: &CliFields) -> Result<()> {
     let (plate_name, plates_root) =
         resolve_plate_target(target, &default_plates_root()).map_err(anyhow::Error::msg)?;
     let built = build_executable_plate(
         &plate_name,
         &plates_root,
         &plate_search_roots(&plates_root),
-        fn_override,
+        f.list(12).last().map(String::as_str),
     )
     .map_err(anyhow::Error::msg)?;
-    let raw_args = collect_cli_args(comma_args, trailing_args);
-    let base_cfg = RunConfig {
-        seed,
-        fuel_limit: fuel.unwrap_or(1_000_000),
-        release,
-        fs_host_root: fs_root.map(Path::to_path_buf),
-        fs_read_only,
-        ..RunConfig::default()
-    };
-    let res = run_executable_plate_with_config(&built, &raw_args, &base_cfg)
-        .map_err(anyhow::Error::msg)?;
-    if json {
+    let res =
+        run_executable_plate_with_config(&built, &f.collect_args(), &f.run_cfg(DEFAULT_RUN_SEED)?)
+            .map_err(anyhow::Error::msg)?;
+    if f.json() {
         print_json(&res)?;
     } else {
-        if !res.stdout.is_empty() {
-            print!("{}", res.stdout);
-        }
+        print!("{}", res.stdout);
         if let Some(text) = &res.output_text {
             print!("{text}");
         } else if res.stdout.is_empty()
@@ -209,28 +176,98 @@ pub(crate) fn cmd_run_plate(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn cmd_serve(
-    target: Option<&Path>,
-    host: Option<String>,
-    port: Option<u16>,
-    verify: bool,
-    z3: String,
-    fs_root: Option<&Path>,
-    fs_read_only: bool,
-    release: bool,
+pub(crate) fn cmd_run_component_file(file: &Path, f: &CliFields) -> Result<()> {
+    let bytes = fs::read(file).with_context(|| format!("failed to read '{}'", file.display()))?;
+    let typed_args: Vec<TypedVal> = f
+        .collect_args()
+        .iter()
+        .map(|s| match s.as_str() {
+            "true" => TypedVal::Bool(true),
+            "false" => TypedVal::Bool(false),
+            _ => s
+                .parse::<i64>()
+                .map_or_else(|_| TypedVal::Bytes(s.as_bytes().to_vec()), TypedVal::I64),
+        })
+        .collect();
+    let fn_name = f.list(12).last().map_or("main", String::as_str);
+    let res = run_component_typed(&bytes, fn_name, &typed_args, &f.run_cfg(DEFAULT_RUN_SEED)?)?;
+    if f.json() {
+        return print_json(&res);
+    }
+    print!("{}", res.stdout);
+    println!(
+        "result={}  fuel={}  io_log={:?}",
+        res.return_val, res.fuel_consumed, res.io_log
+    );
+    Ok(())
+}
+
+pub(crate) fn cmd_compose_plate(
+    consumer: &Path,
+    deps: &[String],
+    out: &Path,
+    json: bool,
 ) -> Result<()> {
+    let consumer_bytes = fs::read(consumer)
+        .with_context(|| format!("failed to read consumer component '{}'", consumer.display()))?;
+    let loaded: Vec<_> = deps
+        .iter()
+        .map(|raw| {
+            let (a, p) = raw
+                .split_once('=')
+                .map(|(a, p)| (a.trim(), p.trim()))
+                .filter(|(a, p)| !a.is_empty() && !p.is_empty())
+                .with_context(|| {
+                    format!("invalid --dep '{raw}': expected <alias>=<provider.wasm>")
+                })?;
+            let bytes =
+                fs::read(p).with_context(|| format!("failed to read provider component '{p}'"))?;
+            Ok((a.to_owned(), p.to_owned(), bytes))
+        })
+        .collect::<Result<_>>()?;
+    let refs: Vec<_> = loaded
+        .iter()
+        .map(|(a, _, b)| (a.as_str(), b.as_slice()))
+        .collect();
+    let composed = compose_components(&consumer_bytes, &refs)
+        .map_err(|e| anyhow::anyhow!("component composition failed: {e}"))?;
+    ensure_parent_dir(out)?;
+    fs::write(out, &composed)
+        .with_context(|| format!("failed to write composed component '{}'", out.display()))?;
+    let hash = blake3::hash(&composed).to_hex().to_string();
+    if json {
+        print_json(&json!({
+            "consumer": consumer.display().to_string(),
+            "providers": loaded.iter().map(|(a, p, _)| format!("{a}={p}")).collect::<Vec<_>>(),
+            "out": out.display().to_string(), "bytes": composed.len(), "blake3": hash,
+        }))?;
+    } else {
+        println!(
+            "compose ok: {} + {} provider(s) -> {} ({} B, blake3:{})",
+            consumer.display(),
+            loaded.len(),
+            out.display(),
+            composed.len(),
+            &hash[..16]
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn cmd_serve(f: &mut CliFields) -> Result<()> {
+    let target = f.opt_path();
+    let release = f.has(29);
     let cfg = ServePlateConfig {
-        host: host.unwrap_or_else(|| "127.0.0.1".to_owned()),
-        port: port.unwrap_or(8080),
+        host: f.str(26).unwrap_or("127.0.0.1").to_owned(),
+        port: f.parse(27, "--port")?.unwrap_or(8080),
         plates_root: default_plates_root(),
-        fs_root: fs_root.map(Path::to_path_buf),
-        fs_read_only,
-        verify_before_serve: verify,
-        z3_binary: z3,
+        fs_root: f.path(21),
+        fs_read_only: f.has(9),
+        verify_before_serve: f.has(7),
+        z3_binary: f.z3_bin(),
         release,
     };
-    let server = HttpPlateServer::bind(target, &cfg)?;
+    let server = HttpPlateServer::bind(target.as_deref(), &cfg)?;
     let addr = server.local_addr()?;
     println!(
         "terrane serve: '{}' (mode={}, merkle=#{}) listening on http://{addr}",
@@ -259,20 +296,19 @@ pub(crate) fn cmd_pull_plate(
     )
     .map_err(anyhow::Error::msg)?;
     if json {
-        print_json(&res)?;
-    } else {
-        let comp = res
-            .component_path
-            .as_deref()
-            .map_or_else(String::new, |p| format!(", component={p}"));
-        println!(
-            "plate pull ok: '{}' ({} file(s), blake3:{}) -> {}{comp}",
-            res.plate,
-            res.files_unpacked,
-            &res.merkle_blake3[..16],
-            res.installed_dir
-        );
+        return print_json(&res);
     }
+    let comp = res
+        .component_path
+        .as_deref()
+        .map_or_else(String::new, |p| format!(", component={p}"));
+    println!(
+        "plate pull ok: '{}' ({} file(s), blake3:{}) -> {}{comp}",
+        res.plate,
+        res.files_unpacked,
+        &res.merkle_blake3[..16],
+        res.installed_dir
+    );
     Ok(())
 }
 
@@ -298,20 +334,19 @@ pub(crate) fn cmd_push_plate(
     )
     .map_err(anyhow::Error::msg)?;
     if json {
-        print_json(&res)?;
-    } else {
-        let comp = res
-            .component_bytes
-            .map_or_else(String::new, |n| format!(", component={n}B"));
-        println!(
-            "plate push ok: '{}' -> {} (tar={}B{comp}, blake3:{}, {})",
-            res.plate,
-            res.reference,
-            res.plate_tar_bytes,
-            &res.merkle_blake3[..16],
-            res.manifest_digest
-        );
+        return print_json(&res);
     }
+    let comp = res
+        .component_bytes
+        .map_or_else(String::new, |n| format!(", component={n}B"));
+    println!(
+        "plate push ok: '{}' -> {} (tar={}B{comp}, blake3:{}, {})",
+        res.plate,
+        res.reference,
+        res.plate_tar_bytes,
+        &res.merkle_blake3[..16],
+        res.manifest_digest
+    );
     Ok(())
 }
 
@@ -328,22 +363,22 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
         fs::create_dir_all(out_dir)
             .with_context(|| format!("failed to create '{}'", out_dir.display()))?;
     }
-    let mut fs_host_mounts = BTreeMap::from([("compiler".to_owned(), compiler_dir.to_path_buf())]);
-    if out_dir.exists() {
-        fs_host_mounts.insert("out".to_owned(), out_dir.to_path_buf());
-    }
     let plates_dir = Path::new("plates");
     let has_r0 = plates_dir.is_dir();
-    if has_r0 {
-        fs_host_mounts.insert("r0".to_owned(), plates_dir.to_path_buf());
+    let mut fs_host_mounts = BTreeMap::from([("compiler".to_owned(), compiler_dir.to_path_buf())]);
+    for (k, d) in [("out", out_dir), ("r0", plates_dir)] {
+        if d.exists() {
+            fs_host_mounts.insert(k.to_owned(), d.to_path_buf());
+        }
     }
     let bootstrap_cli = compiler_dir == Path::new("plates/compiler/.trn")
         && plates_dir.join("cli/_plate.trn.v.md").is_file();
-    let mut fs_files: BTreeMap<String, Vec<u8>> = BOOTSTRAP_PASSES
+    let fs_files: BTreeMap<String, Vec<u8>> = BOOTSTRAP_PASSES
         .iter()
-        .map(|&(name, bytes)| (format!("seed/{name}.wasm"), bytes.to_vec()))
+        .copied()
+        .chain([("cli", BOOTSTRAP_CLI_WASM)])
+        .map(|(name, bytes)| (format!("seed/{name}.wasm"), bytes.to_vec()))
         .collect();
-    fs_files.insert("seed/cli.wasm".to_owned(), BOOTSTRAP_CLI_WASM.to_vec());
     let cfg = RunConfig {
         fuel_limit: 50_000_000_000,
         wasm_exec_max_fuel: 8_000_000_000,
@@ -356,7 +391,7 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
         ..RunConfig::default()
     };
     let out_label = out_dir.display().to_string();
-    let msg_bytes = terrane::wasm::call_cli_framed(
+    let msg_bytes = call_cli_framed(
         "run_bootstrap",
         &[
             WasmArg::Scalar(i64::from(check_only)),
@@ -378,18 +413,18 @@ pub(crate) fn print_verify_dir_report(
     merkle16: &str,
 ) {
     let ok_cnt = report.results.iter().filter(|r| r.report.passed).count();
-    for entry in &report.results {
-        let r = &entry.report;
-        let tag = if r.passed { "OK" } else { "FAILED" };
+    for e in &report.results {
+        let r = &e.report;
         println!(
-            "  [{tag}] {} -> {} (proofs={}/{}, scenarios={}, wasm={}B, policies={})",
+            "  [{}] {} -> {} (proofs={}/{}, scenarios={}, wasm={}B, policies={})",
+            if r.passed { "OK" } else { "FAILED" },
             r.spec,
             r.module,
             r.obligations_proved,
             r.obligations_total,
             r.scenarios_passed,
             r.wasm_bytes.unwrap_or(0),
-            entry.applied_policies.len()
+            e.applied_policies.len()
         );
         for f in &r.failures {
             eprintln!("    [{}] {}", f.stage, f.message);

@@ -152,41 +152,35 @@ pub fn verify_module_against_spec(
     let mut cap_failures = Vec::new();
     check_local_complexity(spec, module, cfg, &mut cap_failures);
 
-    // 0. Resolve & tree-shake any declared `## Dependencies` plates (and verify `## Bindings`).
+    let fail = |f| VerifyReport::empty(spec.name.clone(), module.name.clone(), false, f);
     let (effective_module, proof_targets, inherited_invariants) =
         match prepare_effective_module(spec, module, &cfg.plate_search_roots, &cfg.z3) {
-            Ok(prepared) => prepared,
-            Err(mut dep_failures) => {
-                cap_failures.append(&mut dep_failures);
-                return failed_report(spec, module, cap_failures);
+            Ok(p) => p,
+            Err(mut d) => {
+                cap_failures.append(&mut d);
+                return fail(cap_failures);
             }
         };
-
-    check_capabilities(spec, &effective_module, &mut cap_failures);
-    if !spec.routes.is_empty() {
-        validate_routes(spec, &mut cap_failures);
-    }
-
-    // 1–5. Single self-hosted `cli.wasm::run_compile_verify` pass:
-    //      static check + invariant expansion + contract overlay + Z3 proof + Wasm emission.
+    check_caps_and_routes(spec, &effective_module, &mut cap_failures);
     let formatted_src = format_module(&effective_module);
     let invs_tlv = merge_invariants_tlv(spec, &inherited_invariants);
-    let exports_tlv = &spec.exports_overlay_tlv;
     let public_exports = collect_public_exports(spec, &mut cap_failures);
-    let mut driver_req = CompileVerifyRequest::new(&effective_module.name, &formatted_src);
-    driver_req.do_overlay = true;
-    driver_req.do_prove = true;
-    driver_req.do_emit = true;
-    driver_req.invs_tlv = invs_tlv.as_deref();
-    driver_req.exports_tlv = Some(exports_tlv);
-    driver_req.filter_exports = Some(&public_exports);
-    driver_req.smt_mode = cfg
+    let smt_mode = cfg
         .smt_mode
         .or(spec.budget.smt_mode)
         .unwrap_or(SmtMode::Int);
-    driver_req.proof_targets = proof_targets.as_ref();
-    driver_req.z3 = Some(&cfg.z3);
-
+    let driver_req = CompileVerifyRequest {
+        do_overlay: true,
+        do_prove: true,
+        do_emit: true,
+        invs_tlv: invs_tlv.as_deref(),
+        exports_tlv: Some(&spec.exports_overlay_tlv),
+        filter_exports: Some(&public_exports),
+        smt_mode,
+        proof_targets: proof_targets.as_ref(),
+        z3: Some(&cfg.z3),
+        ..CompileVerifyRequest::new(&effective_module.name, &formatted_src)
+    };
     let mut failures = Vec::new();
     let compiled = match run_compile_verify_self_hosted(&driver_req) {
         Ok(out) => out,
@@ -196,39 +190,33 @@ pub fn verify_module_against_spec(
                 format!("self-hosted cli.wasm verification driver failed: {e}"),
             ));
             failures.extend(cap_failures);
-            return failed_report(spec, module, failures);
+            return fail(failures);
         }
     };
-
     if !apply_driver_outcome(
         &compiled.outcome,
         &compiled.check,
         cap_failures,
         &mut failures,
     ) {
-        return failed_report(spec, module, failures);
+        return fail(failures);
     }
 
-    let stress_exports_tlv = compiled
+    let stress_exports = compiled
         .expanded_exports_tlv
         .as_deref()
-        .unwrap_or(exports_tlv);
+        .unwrap_or(&spec.exports_overlay_tlv);
     let proof_src = compiled.contracted_src.as_deref().unwrap_or(&formatted_src);
     let (obligations_proved, obligations_total, proof_telemetry) =
         collect_proof_failures(compiled.smt_report, proof_src, &mut failures);
-
     let wasm = compiled.wasm_bytes;
-    if let Some(max) = spec.budget.max_wasm_bytes
-        && wasm.len() > max
-    {
+    if let Some(max) = spec.budget.max_wasm_bytes.filter(|&m| wasm.len() > m) {
         let msg = format!(
             "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max}",
             wasm.len()
         );
         failures.push(VerifyFailure::new("budget", msg));
     }
-
-    // 6. Deterministic scenarios, seeded properties & extremal boundary budget stress.
     let metrics = run_all_scenarios(
         spec,
         &effective_module,
@@ -239,7 +227,7 @@ pub fn verify_module_against_spec(
     );
     let stress = run_extremal_budget_stress(
         &spec.budget,
-        stress_exports_tlv,
+        stress_exports,
         &effective_module,
         &wasm,
         &mut failures,
@@ -323,29 +311,26 @@ fn apply_driver_outcome(
     cap_failures: Vec<VerifyFailure>,
     failures: &mut Vec<VerifyFailure>,
 ) -> bool {
-    match outcome {
+    let ok = match outcome {
         CompileVerifyOutcome::CheckFailed => {
             push_check_failures(check, "check", None, failures);
-            failures.extend(cap_failures);
             false
         }
         CompileVerifyOutcome::OverlayFailed(msgs) => {
-            failures.extend(cap_failures);
-            for message in msgs {
-                failures.push(VerifyFailure::new("exports", message.clone()));
-            }
+            failures.extend(
+                msgs.iter()
+                    .map(|m| VerifyFailure::new("exports", m.clone())),
+            );
             false
         }
         CompileVerifyOutcome::ContractCheckFailed(c_check) => {
-            failures.extend(cap_failures);
             push_check_failures(c_check, "exports", Some("spec contract error"), failures);
             false
         }
-        CompileVerifyOutcome::Ok => {
-            failures.extend(cap_failures);
-            true
-        }
-    }
+        CompileVerifyOutcome::Ok => true,
+    };
+    failures.extend(cap_failures);
+    ok
 }
 
 fn push_check_failures(
@@ -380,41 +365,36 @@ fn collect_proof_failures(
         ));
         return (0, 0, None);
     };
-    match res {
-        Ok(report) => {
-            for ob in report.obligations {
-                if ob.status != ObligationStatus::Proved {
-                    let mut message = format!(
-                        "{} ({}) {}: {}",
-                        ob.function,
-                        ob.kind,
-                        ob.status.failure_label(),
-                        ob.description
-                    );
-                    if let Some(snippet) =
-                        format_source_snippet(proof_src, ob.span.line, ob.span.col)
-                    {
-                        message.push('\n');
-                        message.push_str(&snippet);
-                    }
-                    failures.push(VerifyFailure {
-                        stage: "proof".to_owned(),
-                        message,
-                        witness: ob.counterexample,
-                    });
-                }
-            }
-            (report.proved, report.total, report.telemetry)
-        }
+    let report = match res {
+        Ok(r) => r,
         Err(msg) => {
             failures.push(VerifyFailure::new("proof", msg));
-            (0, 0, None)
+            return (0, 0, None);
         }
+    };
+    for ob in report
+        .obligations
+        .into_iter()
+        .filter(|o| o.status != ObligationStatus::Proved)
+    {
+        let mut message = format!(
+            "{} ({}) {}: {}",
+            ob.function,
+            ob.kind,
+            ob.status.failure_label(),
+            ob.description
+        );
+        if let Some(snippet) = format_source_snippet(proof_src, ob.span.line, ob.span.col) {
+            message.push('\n');
+            message.push_str(&snippet);
+        }
+        failures.push(VerifyFailure {
+            stage: "proof".to_owned(),
+            message,
+            witness: ob.counterexample,
+        });
     }
-}
-
-fn failed_report(spec: &Spec, module: &Module, failures: Vec<VerifyFailure>) -> VerifyReport {
-    VerifyReport::empty(spec.name.clone(), module.name.clone(), false, failures)
+    (report.proved, report.total, report.telemetry)
 }
 
 /// Runs complexity checks across a `.trn` file or `.trn/<module>/` directory, returning `(optional_file_label, diag)` pairs.
@@ -423,27 +403,28 @@ pub fn check_path_complexity_diagnostics(
     path: &Path,
     limits: [i64; 5],
 ) -> Vec<(Option<String>, crate::wasm::SelfHostDiagnostic)> {
-    let mut sources: Vec<(Option<String>, String)> = Vec::new();
-    if path.is_dir() {
-        for p in dir_trn_files(path).unwrap_or_default() {
-            if let Ok(raw) = std::fs::read_to_string(&p) {
-                sources.push((Some(p.display().to_string()), raw));
-            }
-        }
-    } else if path.is_file()
-        && let Ok(raw) = std::fs::read_to_string(path)
-    {
-        sources.push((None, raw));
-    }
-    let mut diags = Vec::new();
-    for (label, src) in sources {
-        if let Ok(out) = check_complexity_self_hosted(&src, limits)
-            && !out.ok
-        {
-            diags.extend(out.diagnostics.into_iter().map(|d| (label.clone(), d)));
-        }
-    }
-    diags
+    let files: Vec<(Option<String>, PathBuf)> = if path.is_dir() {
+        dir_trn_files(path)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| (Some(p.display().to_string()), p))
+            .collect()
+    } else if path.is_file() {
+        vec![(None, path.to_path_buf())]
+    } else {
+        Vec::new()
+    };
+    files
+        .into_iter()
+        .filter_map(|(lbl, p)| Some((lbl, std::fs::read_to_string(&p).ok()?)))
+        .filter_map(|(lbl, src)| {
+            let out = check_complexity_self_hosted(&src, limits)
+                .ok()
+                .filter(|o| !o.ok)?;
+            Some(out.diagnostics.into_iter().map(move |d| (lbl.clone(), d)))
+        })
+        .flatten()
+        .collect()
 }
 
 fn check_local_complexity(
@@ -460,20 +441,22 @@ fn check_local_complexity(
             .filter(|o| !o.ok)
             .map_or_default(|o| o.diagnostics.into_iter().map(|d| (None, d)).collect()),
     };
-    for (label, d) in diags {
-        failures.push(VerifyFailure::new(
-            "check",
-            d.format_with_prefix(label.as_deref(), true),
-        ));
-    }
+    failures.extend(
+        diags
+            .into_iter()
+            .map(|(l, d)| VerifyFailure::new("check", d.format_with_prefix(l.as_deref(), true))),
+    );
 }
 
-fn check_capabilities(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFailure>) {
+fn check_caps_and_routes(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFailure>) {
     match check_module_capabilities_wasm(&spec.capabilities, module, 0) {
         Ok(msgs) => failures.extend(
             msgs.into_iter()
                 .map(|m| VerifyFailure::new("capabilities", m)),
         ),
         Err(e) => failures.push(VerifyFailure::new("capabilities", e)),
+    }
+    if !spec.routes.is_empty() {
+        validate_routes(spec, failures);
     }
 }

@@ -263,7 +263,6 @@ pub(crate) fn write_typed_val(w: &mut crate::wasm::tlv::TlvWriter, val: &TypedVa
     }
 }
 
-/// Decodes a [`TypedVal`] from canonical self-hosted TLV bytes (`spec_wire` skips the `is_b_lit` byte on `Bytes` and accepts tag `8` for `@file`).
 pub(crate) fn decode_typed_val_reader(
     r: &mut crate::wasm::tlv::TlvReader<'_>,
     spec_wire: bool,
@@ -279,29 +278,22 @@ pub(crate) fn decode_typed_val_reader(
             Ok(TypedVal::Bytes(r.read_bytes()?))
         }
         8 if spec_wire => Ok(TypedVal::Bytes(r.read_bytes()?)),
-        TLV_BUF => {
-            let cnt = r.read_u32()?;
-            let mut out = Vec::with_capacity(cnt.min(r.remaining() / 8));
-            for _ in 0..cnt {
-                if spec_wire {
-                    let etag = r.read_u8()?;
-                    if etag != TLV_INT {
-                        return Err(crate::wasm::runtime::RuntimeError::Wasmtime(format!(
-                            "unexpected buf element tag {etag}"
-                        )));
-                    }
+        TLV_BUF => Ok(TypedVal::Buf(r.read_list(usize::MAX, |r| {
+            if spec_wire {
+                let etag = r.read_u8()?;
+                if etag != TLV_INT {
+                    return Err(crate::wasm::runtime::RuntimeError::Wasmtime(format!(
+                        "unexpected buf element tag {etag}"
+                    )));
                 }
-                out.push(r.read_i64()?);
             }
-            Ok(TypedVal::Buf(out))
-        }
+            r.read_i64()
+        })?)),
         TLV_STRUCT => {
             let raw_name = r.read_str()?;
-            let cnt = r.read_u32()?;
-            let mut fields = Vec::with_capacity(cnt.min(64));
-            for _ in 0..cnt {
-                fields.push((r.read_str()?, decode_typed_val_reader(r, spec_wire)?));
-            }
+            let fields = r.read_list(usize::MAX, |r| {
+                Ok((r.read_str()?, decode_typed_val_reader(r, spec_wire)?))
+            })?;
             Ok(TypedVal::Struct {
                 name: (!raw_name.is_empty()).then_some(raw_name),
                 fields,
@@ -309,11 +301,7 @@ pub(crate) fn decode_typed_val_reader(
         }
         TLV_ENUM => {
             let variant = r.read_str()?;
-            let cnt = r.read_u32()?;
-            let mut fields = Vec::with_capacity(cnt.min(64));
-            for _ in 0..cnt {
-                fields.push(decode_typed_val_reader(r, spec_wire)?);
-            }
+            let fields = r.read_list(usize::MAX, |r| decode_typed_val_reader(r, spec_wire))?;
             Ok(TypedVal::Enum { variant, fields })
         }
         t => Err(crate::wasm::runtime::RuntimeError::Wasmtime(format!(
@@ -334,32 +322,31 @@ pub fn is_wasm_component(bytes: &[u8]) -> bool {
 /// Converts a Terrane identifier into a valid WIT kebab-case identifier.
 #[must_use]
 pub fn to_wit_kebab(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() + 4);
-    let bytes = raw.as_bytes();
+    let (mut out, bytes) = (String::with_capacity(raw.len() + 4), raw.as_bytes());
     for (i, &b) in bytes.iter().enumerate() {
         if b.is_ascii_uppercase() {
             if i > 0
-                && (bytes[i - 1].is_ascii_lowercase() || bytes[i - 1].is_ascii_digit())
+                && bytes[i - 1].is_ascii_alphanumeric()
+                && !bytes[i - 1].is_ascii_uppercase()
                 && !out.ends_with('-')
             {
                 out.push('-');
             }
             out.push(b.to_ascii_lowercase() as char);
-        } else if b.is_ascii_lowercase() || b.is_ascii_digit() {
+        } else if b.is_ascii_alphanumeric() {
             out.push(b as char);
         } else if !out.is_empty() && !out.ends_with('-') {
             out.push('-');
         }
     }
-    while out.ends_with('-') {
-        out.pop();
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "x".to_owned()
+    } else if trimmed.as_bytes()[0].is_ascii_digit() {
+        format!("v-{trimmed}")
+    } else {
+        trimmed.to_owned()
     }
-    if out.is_empty() {
-        out.push('x');
-    } else if out.as_bytes()[0].is_ascii_digit() {
-        out.insert_str(0, "v-");
-    }
-    out
 }
 
 pub(crate) fn validate_component(
@@ -374,18 +361,19 @@ pub(crate) fn validate_component(
 
 fn push_comp_type_tag(w: &mut crate::wasm::tlv::TlvWriter, ty: &crate::ir::Type) {
     use crate::ir::Type;
-    match ty {
-        Type::Unit => w.push_u8(0),
-        Type::Bool => w.push_u8(1),
-        Type::I32 => w.push_u8(2),
-        Type::I64 => w.push_u8(3),
-        Type::Bytes => w.push_u8(4),
-        Type::Buf => w.push_u8(5),
-        Type::F64 => w.push_u8(6),
-        Type::Named(name) => {
-            w.push_u8(7);
-            w.push_u32_str(name);
-        }
+    let tag = match ty {
+        Type::Unit => 0,
+        Type::Bool => 1,
+        Type::I32 => 2,
+        Type::I64 => 3,
+        Type::Bytes => 4,
+        Type::Buf => 5,
+        Type::F64 => 6,
+        Type::Named(_) => 7,
+    };
+    w.push_u8(tag);
+    if let Type::Named(name) = ty {
+        w.push_u32_str(name);
     }
 }
 

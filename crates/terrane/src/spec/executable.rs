@@ -152,13 +152,8 @@ pub fn build_executable_plate_with_mode(
         fn_name.clone_into(&mut entrypoint.function);
     }
     let (member_spec, member_module) = load_entrypoint_member(&plan, plates_root, &entrypoint)?;
-    let mut effective_roots = Vec::with_capacity(search_roots.len() + 1);
-    effective_roots.push(plates_root.to_path_buf());
-    for r in search_roots {
-        if !effective_roots.contains(r) {
-            effective_roots.push(r.clone());
-        }
-    }
+    let effective_roots =
+        crate::spec::plate::dedup_roots(plates_root, search_roots.iter().cloned());
     let (linked_module, wasm_bytes) = compile_plate_member_mode(
         &plan.name,
         &member_spec,
@@ -305,9 +300,11 @@ fn compile_plate_member_mode(
     let public_exports: BTreeSet<String> =
         member_spec.exports.iter().map(|e| e.name.clone()).collect();
     let formatted_src = format_module(&linked_module);
-    let mut req = CompileVerifyRequest::new(&linked_module.name, &formatted_src);
-    req.do_emit = emit_wasm;
-    req.filter_exports = Some(&public_exports);
+    let req = CompileVerifyRequest {
+        do_emit: emit_wasm,
+        filter_exports: Some(&public_exports),
+        ..CompileVerifyRequest::new(&linked_module.name, &formatted_src)
+    };
     let built_out = run_compile_verify_self_hosted(&req)
         .map_err(|e| format!("self-hosted cli.wasm build failed: {e}"))?;
     if built_out.outcome == CompileVerifyOutcome::CheckFailed {
@@ -374,34 +371,22 @@ fn parse_entrypoint_args(
         w.push_u8(tag);
         w.push_u32_str(&p.ty.to_string());
     }
-    w.push_u32(raw_args.len());
-    for a in raw_args {
-        w.push_u32_str(a);
-    }
+    w.push_str_list(raw_args);
     let rest = call_cli_framed_default(
         "parse_entrypoint_args",
         &[WasmArg::Bytes(&w.into_vec())],
         50_000_000,
     )?;
     let mut r = TlvReader::new(&rest, "parse_entrypoint_args");
-    (|| -> Result<_, crate::wasm::RuntimeError> {
-        let cnt = r.read_u32()?;
-        let mut out = Vec::with_capacity(cnt);
-        for _ in 0..cnt {
-            out.push(match r.read_u8()? {
-                1 => TypedVal::I64(r.read_i64()?),
-                2 => TypedVal::I32(i32::try_from(r.read_i64()?).unwrap_or(0)),
-                3 => TypedVal::Bool(r.read_u8()? != 0),
-                4 => TypedVal::Bytes(r.read_bytes()?),
-                t => {
-                    return Err(crate::wasm::RuntimeError::Wasmtime(format!(
-                        "unsupported entrypoint arg tag {t}"
-                    )));
-                }
-            });
-        }
-        Ok(out)
-    })()
+    r.read_list(usize::MAX, |r| match r.read_u8()? {
+        1 => Ok(TypedVal::I64(r.read_i64()?)),
+        2 => Ok(TypedVal::I32(i32::try_from(r.read_i64()?).unwrap_or(0))),
+        3 => Ok(TypedVal::Bool(r.read_u8()? != 0)),
+        4 => Ok(TypedVal::Bytes(r.read_bytes()?)),
+        t => Err(crate::wasm::RuntimeError::Wasmtime(format!(
+            "unsupported entrypoint arg tag {t}"
+        ))),
+    })
     .map_err(|e| e.to_string())
 }
 

@@ -1,12 +1,16 @@
 //! Host bridges for Terrane's self-hosted S-expression lexer/parser, SMT-LIB2 VC generator,
 //! and 8-pass verification pipeline inside `plates/cli/.trn/bootstrap/cli.wasm`.
 
-use crate::ir::{SExprError, Span};
+use crate::ir::{Module, SExprError, Span, format_module};
 use crate::smt::Z3Config;
-use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
-use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args, run_wasm_with_bytes};
-use crate::wasm::self_host_driver::SmtMode;
-use crate::wasm::tlv::{TlvReader, TlvWriter, split_status_frame};
+use crate::wasm::bridge::{
+    OutputKind, WasmArg, call_cli_framed, run_wasm_args, run_wasm_with_bytes,
+};
+use crate::wasm::self_host_driver::{
+    PASS_CHECKER, PASS_EMITTER, PASS_LEXER, PASS_ORCHESTRATOR, PASS_PARSER, PASS_PLATE_LINKER,
+    PASS_SPEC_PARSER, PASS_VCGEN, SmtMode, active_seed,
+};
+use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{RunConfig, RuntimeError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -75,9 +79,8 @@ pub fn lex_with_wasm(lexer_wasm: &[u8], source: &str) -> Result<LexRunOutput, Ru
     }
     let bytes = source.as_bytes();
     let mut tokens = Vec::with_capacity(count);
-    for k in 0..count {
-        let meta = u64::from_ne_bytes(words[1 + k * 2].to_ne_bytes());
-        let span_word = u64::from_ne_bytes(words[2 + k * 2].to_ne_bytes());
+    for (k, pair) in words[1..needed].as_chunks::<2>().0.iter().enumerate() {
+        let (meta, span_word) = (pair[0].cast_unsigned(), pair[1].cast_unsigned());
         let kind = match meta >> 56 {
             1 => LexTokenKind::LParen,
             2 => LexTokenKind::RParen,
@@ -96,11 +99,9 @@ pub fn lex_with_wasm(lexer_wasm: &[u8], source: &str) -> Result<LexRunOutput, Ru
             usize::try_from(span_word >> 32).unwrap_or(usize::MAX),
             usize::try_from(span_word & 0xFFFF_FFFF).unwrap_or(usize::MAX),
         );
-        let end = start
+        let slice = start
             .checked_add(len)
-            .ok_or_else(|| RuntimeError::Wasmtime("token span overflow".to_owned()))?;
-        let slice = bytes
-            .get(start..end)
+            .and_then(|end| bytes.get(start..end))
             .ok_or_else(|| RuntimeError::Wasmtime(format!("token #{k} out of bounds")))?;
         let text = std::str::from_utf8(slice)
             .map_err(|e| RuntimeError::Wasmtime(format!("invalid UTF-8 in token #{k}: {e}")))?
@@ -153,7 +154,7 @@ pub(crate) fn lex_and_parse_raw(
     source: &str,
     run_cfg: &RunConfig,
 ) -> Result<RawAstOutput, RuntimeError> {
-    let lex_res = run_wasm_with_bytes(
+    let lex = run_wasm_with_bytes(
         lexer_wasm,
         "tokenize",
         source.as_bytes(),
@@ -161,26 +162,24 @@ pub(crate) fn lex_and_parse_raw(
         OutputKind::I64Buf,
         run_cfg,
     )?;
-    let tok_words = lex_res.output_i64s.ok_or_else(|| {
+    let toks = lex.output_i64s.ok_or_else(|| {
         RuntimeError::Wasmtime("sexpr_lexer.wasm returned no token buffer".to_owned())
     })?;
-    let parse_res = run_wasm_args(
+    let parse = run_wasm_args(
         parser_wasm,
         "parse_tokens",
-        &[WasmArg::I64Buf(&tok_words)],
+        &[WasmArg::I64Buf(&toks)],
         OutputKind::I64Buf,
         run_cfg,
     )?;
-    let ast_words = parse_res.output_i64s.ok_or_else(|| {
+    let ast_words = parse.output_i64s.ok_or_else(|| {
         RuntimeError::Wasmtime("sexpr_parser.wasm returned no AST buffer".to_owned())
     })?;
     Ok(RawAstOutput {
         ast_words,
-        lex_fuel: lex_res.fuel_consumed,
-        parse_fuel: parse_res.fuel_consumed,
-        total_arena_bytes: lex_res
-            .arena_bytes_used
-            .saturating_add(parse_res.arena_bytes_used),
+        lex_fuel: lex.fuel_consumed,
+        parse_fuel: parse.fuel_consumed,
+        total_arena_bytes: lex.arena_bytes_used.saturating_add(parse.arena_bytes_used),
     })
 }
 
@@ -417,24 +416,13 @@ pub fn verify_with_self_hosted_pipeline_mode(
     .map(|(k, v)| (k.to_owned(), v.clone()))
     .collect();
     let cfg = RunConfig::for_compiler_driver(fs_files, z3, 5_000_000_000, false);
-    let raw = run_wasm_with_bytes(
-        BOOTSTRAP_CLI_WASM,
-        "run_verify_pipeline",
-        &w.into_vec(),
-        &[],
-        OutputKind::Bytes,
-        &cfg,
-    )?
-    .output_bytes
-    .ok_or_else(|| {
-        RuntimeError::Wasmtime("cli.wasm::run_verify_pipeline returned no bytes".to_owned())
-    })?;
-    let payload =
-        split_status_frame("run_verify_pipeline", &raw, 0, 1)?.map_err(RuntimeError::Wasmtime)?;
-    let mut r = TlvReader::new(payload, "run_verify_pipeline");
+    let req_bytes = w.into_vec();
+    let payload = call_cli_framed("run_verify_pipeline", &[WasmArg::Bytes(&req_bytes)], &cfg)
+        .map_err(RuntimeError::Wasmtime)?;
+    let mut r = TlvReader::new(&payload, "run_verify_pipeline");
     Ok(SelfHostVerifyOutput {
         passed: r.read_u8()? != 0,
-        fail_mask: u64::from_ne_bytes(r.read_i64()?.to_ne_bytes()),
+        fail_mask: r.read_u64()?,
         disallowed_caps: r.read_u8()?,
         policy_violations: r.read_u32()?,
         matched_exports: r.read_u32()?,
@@ -444,8 +432,55 @@ pub fn verify_with_self_hosted_pipeline_mode(
         dup_exports: r.read_u32()?,
         obligations_proved: r.read_u32()?,
         obligations_total: r.read_u32()?,
-        total_compiler_fuel: u64::from_ne_bytes(r.read_i64()?.to_ne_bytes()),
+        total_compiler_fuel: r.read_u64()?,
         verdict_json: r.read_str()?,
         wasm_bytes: r.read_bytes()?,
     })
+}
+
+/// Parses raw S-expressions using Terrane's embedded `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
+pub fn parse_sexpr_summary(source: &str) -> Result<Result<ParseSummary, SExprError>, RuntimeError> {
+    Ok(
+        parse_sexpr_summary_with_wasm(&active_seed(PASS_LEXER), &active_seed(PASS_PARSER), source)?
+            .map(|(s, _)| s),
+    )
+}
+
+/// Builds a [`SelfHostPipeline`] backed by the 8 embedded fixed-point bootstrap seeds.
+#[must_use]
+pub fn bootstrap_pipeline() -> SelfHostPipeline {
+    SelfHostPipeline {
+        lexer_wasm: active_seed(PASS_LEXER).into_owned(),
+        parser_wasm: active_seed(PASS_PARSER).into_owned(),
+        checker_wasm: active_seed(PASS_CHECKER).into_owned(),
+        vcgen_wasm: active_seed(PASS_VCGEN).into_owned(),
+        emitter_wasm: active_seed(PASS_EMITTER).into_owned(),
+        spec_parser_wasm: active_seed(PASS_SPEC_PARSER).into_owned(),
+        plate_linker_wasm: active_seed(PASS_PLATE_LINKER).into_owned(),
+        orchestrator_wasm: active_seed(PASS_ORCHESTRATOR).into_owned(),
+    }
+}
+
+/// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` using embedded `smt_vcgen.wasm`.
+pub fn generate_vcs_for_source(source: &str) -> Result<SelfHostVcOutput, RuntimeError> {
+    generate_vcs_for_source_mode(source, SmtMode::Int)
+}
+
+/// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` under `mode`.
+pub fn generate_vcs_for_source_mode(
+    source: &str,
+    mode: SmtMode,
+) -> Result<SelfHostVcOutput, RuntimeError> {
+    generate_vcs_with_wasm_mode(
+        &active_seed(PASS_LEXER),
+        &active_seed(PASS_PARSER),
+        &active_seed(PASS_VCGEN),
+        source,
+        mode,
+    )
+}
+
+/// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle.
+pub fn generate_vcs_for_module(module: &Module) -> Result<SelfHostVcOutput, RuntimeError> {
+    generate_vcs_for_source_mode(&format_module(module), SmtMode::Int)
 }

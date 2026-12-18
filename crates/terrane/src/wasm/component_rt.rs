@@ -27,8 +27,8 @@ pub fn precompile_component_aot(
     } else {
         EngineMode::DebugFuel
     };
-    let rt = shared_runtime(mode)?;
-    rt.engine
+    shared_runtime(mode)?
+        .engine
         .precompile_component(component_bytes)
         .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))
 }
@@ -46,7 +46,9 @@ pub fn run_component_typed(
     let component = Component::new(engine, component_bytes)
         .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
     if let Some(mask) = run_cfg.allowed_effects_mask {
-        verify_component_imports(engine, &component, mask)?;
+        for (name, _) in component.component_type().imports(engine) {
+            crate::wasm::runtime::check_import_cap("wit", name, mask, name.to_owned())?;
+        }
     }
     let linker = build_component_host_linker(engine, run_cfg.allowed_effects_mask)?;
     let mut store = prepare_store(engine, mode, run_cfg)?;
@@ -76,10 +78,11 @@ pub fn run_component_typed(
         });
     }
 
-    let mut comp_args = Vec::with_capacity(args.len());
-    for (val, ty) in args.iter().zip(param_tys.iter()) {
-        comp_args.push(typed_to_comp_val(val, ty)?);
-    }
+    let comp_args = args
+        .iter()
+        .zip(param_tys.iter())
+        .map(|(v, t)| typed_to_comp_val(v, t))
+        .collect::<Result<Vec<_>, _>>()?;
 
     let result_tys: Vec<CompType> = func_ty.results().collect();
     let mut comp_results = vec![CompVal::Bool(false); result_tys.len()];
@@ -107,17 +110,6 @@ pub fn run_component_typed(
         0,
         store.data(),
     ))
-}
-
-fn verify_component_imports(
-    engine: &Engine,
-    component: &Component,
-    allowed_mask: u16,
-) -> Result<(), RuntimeError> {
-    for (name, _) in component.component_type().imports(engine) {
-        crate::wasm::runtime::check_import_cap("wit", name, allowed_mask, name.to_owned())?;
-    }
-    Ok(())
 }
 
 fn typed_to_comp_val(val: &TypedVal, ty: &CompType) -> Result<CompVal, RuntimeError> {
@@ -294,116 +286,112 @@ fn build_component_host_linker(
 ) -> Result<Linker<VirtualHost>, RuntimeError> {
     let allow = |bit: u16| allowed_mask.is_none_or(|m| (m & bit) != 0);
     let mut linker: Linker<VirtualHost> = Linker::new(engine);
-    let mut root = linker.root();
+    let mut r = linker.root();
     if allow(2) {
-        wrap_wit(&mut root, "io-write-i64", |mut s, (v,): (i64,)| {
+        wrap_wit(&mut r, "io-write-i64", |mut s, (v,): (i64,)| {
             s.data_mut().io_log.push(v);
             Ok(())
         })?;
-        wrap_wit(&mut root, "io-write-bytes", |mut s, (d,): (Vec<u8>,)| {
+        wrap_wit(&mut r, "io-write-bytes", |mut s, (d,): (Vec<u8>,)| {
             s.data_mut().stdout.push_str(&String::from_utf8_lossy(&d));
             Ok(())
         })?;
     }
     if allow(4) {
-        wrap_wit(&mut root, "clock-now", |mut s, (): ()| {
+        wrap_wit(&mut r, "clock-now", |mut s, (): ()| {
             Ok((s.data_mut().tick_clock(),))
         })?;
     }
     if allow(8) {
-        wrap_wit(&mut root, "rng-next-i64", |mut s, (): ()| {
+        wrap_wit(&mut r, "rng-next-i64", |mut s, (): ()| {
             Ok((s.data_mut().next_rng(),))
         })?;
     }
     if allow(16) {
-        wrap_wit(&mut root, "async-sleep-ms", |mut s, (ms,): (i64,)| {
+        wrap_wit(&mut r, "async-sleep-ms", |mut s, (ms,): (i64,)| {
             s.data_mut().async_sleep_ms(ms)
         })?;
-        wrap_wit(&mut root, "async-yield", |mut s, (): ()| {
+        wrap_wit(&mut r, "async-yield", |mut s, (): ()| {
             s.data_mut().async_yield();
             Ok(())
         })?;
     }
     if allow(32) {
         let vfs = |p: &[u8]| std::str::from_utf8(p).ok().and_then(sanitize_vfs_path);
-        wrap_wit(&mut root, "fs-exists", move |s, (p,): (Vec<u8>,)| {
+        wrap_wit(&mut r, "fs-exists", move |s, (p,): (Vec<u8>,)| {
             Ok((vfs(&p).is_some_and(|c| s.data().fs_state.exists(&c)),))
         })?;
+        wrap_wit(&mut r, "fs-read-bytes", move |mut s, (p,): (Vec<u8>,)| {
+            Ok((vfs(&p).map_or_else(Vec::new, |c| s.data_mut().fs_state.read_bytes(&c)),))
+        })?;
         wrap_wit(
-            &mut root,
-            "fs-read-bytes",
-            move |mut s, (p,): (Vec<u8>,)| {
-                Ok((vfs(&p).map_or_else(Vec::new, |c| s.data_mut().fs_state.read_bytes(&c)),))
-            },
-        )?;
-        wrap_wit(
-            &mut root,
+            &mut r,
             "fs-write-bytes",
             move |mut s, (p, d): (Vec<u8>, Vec<u8>)| {
                 Ok((vfs(&p).is_some_and(|c| s.data_mut().fs_state.write_bytes(c, d)),))
             },
         )?;
-        wrap_wit(&mut root, "fs-delete", move |mut s, (p,): (Vec<u8>,)| {
+        wrap_wit(&mut r, "fs-delete", move |mut s, (p,): (Vec<u8>,)| {
             Ok((vfs(&p).is_some_and(|c| s.data_mut().fs_state.delete(&c)),))
         })?;
     }
-    register_wit_io_caps(&mut root, allow)?;
+    register_wit_io_caps(&mut r, allow)?;
     Ok(linker)
 }
 
 fn register_wit_io_caps(
-    root: &mut LinkerInstance<'_, VirtualHost>,
+    r: &mut LinkerInstance<'_, VirtualHost>,
     allow: impl Fn(u16) -> bool,
 ) -> Result<(), RuntimeError> {
     if allow(64) {
-        wrap_wit(root, "http-get", |mut s, (u,): (Vec<u8>,)| {
+        wrap_wit(r, "http-get", |mut s, (u,): (Vec<u8>,)| {
             Ok((s.data_mut().http_state.dispatch_sim("GET", &u, &[], true).0,))
         })?;
-        wrap_wit(root, "http-post", |mut s, (u, b): (Vec<u8>, Vec<u8>)| {
+        wrap_wit(r, "http-post", |mut s, (u, b): (Vec<u8>, Vec<u8>)| {
             Ok((s.data_mut().http_state.dispatch_sim("POST", &u, &b, true).0,))
         })?;
-        wrap_wit(root, "http-last-status", |s, (): ()| {
+        wrap_wit(r, "http-last-status", |s, (): ()| {
             Ok((s.data().http_state.last_status,))
         })?;
     }
     if allow(128) {
-        wrap_wit(root, "db-has", |mut s, (k,): (Vec<u8>,)| {
+        wrap_wit(r, "db-has", |mut s, (k,): (Vec<u8>,)| {
             Ok((s.data_mut().db_state.has(&k),))
         })?;
-        wrap_wit(root, "db-get", |mut s, (k,): (Vec<u8>,)| {
+        wrap_wit(r, "db-get", |mut s, (k,): (Vec<u8>,)| {
             Ok((s.data_mut().db_state.get(&k),))
         })?;
-        wrap_wit(root, "db-put", |mut s, (k, v): (Vec<u8>, Vec<u8>)| {
+        wrap_wit(r, "db-put", |mut s, (k, v): (Vec<u8>, Vec<u8>)| {
             Ok((s.data_mut().db_state.put(&k, v),))
         })?;
-        wrap_wit(root, "db-delete", |mut s, (k,): (Vec<u8>,)| {
+        wrap_wit(r, "db-delete", |mut s, (k,): (Vec<u8>,)| {
             Ok((s.data_mut().db_state.delete(&k),))
         })?;
     }
     if allow(256) {
-        wrap_wit(root, "net-connect", |mut s, (a,): (Vec<u8>,)| {
+        wrap_wit(r, "net-connect", |mut s, (a,): (Vec<u8>,)| {
             let net = &mut s.data_mut().net_state;
             net.connects += 1;
-            if std::str::from_utf8(&a)
-                .ok()
-                .and_then(sanitize_net_addr)
-                .is_none()
-                || net.offline
+            if net.offline
+                || std::str::from_utf8(&a)
+                    .ok()
+                    .and_then(sanitize_net_addr)
+                    .is_none()
             {
                 net.blocked += 1;
                 return Ok((-1,));
             }
             Ok((1,))
         })?;
-        wrap_wit(root, "net-send", |mut s, (_fd, _d): (i64, Vec<u8>)| {
+        wrap_wit(r, "net-send", |mut s, (_fd, _d): (i64, Vec<u8>)| {
             s.data_mut().net_state.sends += 1;
             Ok((!s.data().net_state.offline,))
         })?;
-        wrap_wit(root, "net-recv", |mut s, (_fd,): (i64,)| {
+        wrap_wit(r, "net-recv", |mut s, (_fd,): (i64,)| {
             s.data_mut().net_state.recvs += 1;
             Ok((Vec::<u8>::new(),))
         })?;
-        wrap_wit(root, "net-close", |_s, (_fd,): (i64,)| Ok(()))?;
+        wrap_wit(r, "net-close", |_s, (_fd,): (i64,)| Ok(()))?;
     }
     Ok(())
 }
