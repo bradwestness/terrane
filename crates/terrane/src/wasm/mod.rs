@@ -32,9 +32,6 @@ pub mod self_host_orch;
 pub mod self_host_parse;
 pub mod self_host_prop;
 pub mod self_host_smt;
-pub mod self_host_spec;
-mod self_host_spec_decode;
-pub mod self_host_values;
 mod smt_rt;
 pub mod spec_lint;
 pub mod tlv;
@@ -53,8 +50,8 @@ pub use bootstrap::{
     check_source_self_hosted, collect_module_callees_self_hosted, emit_wasm,
     emit_wasm_with_exports, export_openapi_self_hosted, export_wit_self_hosted,
     generate_vcs_for_module, generate_vcs_for_module_mode, generate_vcs_for_source,
-    generate_vcs_for_source_mode, lower_inline_expr_self_hosted, parse_function,
-    parse_markdown_spec_self_hosted, parse_module, parse_sexprs, rewrite_dep_module_self_hosted,
+    generate_vcs_for_source_mode, lower_inline_expr_self_hosted, parse_function, parse_module,
+    parse_sexprs, rewrite_dep_module_self_hosted,
 };
 pub use bridge::{
     BytesRunResult, OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
@@ -98,15 +95,9 @@ pub use self_host_prop::{decode_typed_val_tlv, encode_typed_val_tlv};
 pub use self_host_smt::{
     SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
 };
-pub use self_host_spec::{
-    SelfHostEntrypoint, SelfHostMermaidTransition, SelfHostSequenceScenario, SelfHostSequenceStep,
-    SelfHostSpecBinding, SelfHostSpecDep, SelfHostSpecError, SelfHostSpecExport,
-    SelfHostSpecOutput, SelfHostSpecParam, SelfHostTopologyEdge, parse_markdown_spec_with_wasm,
+pub use spec_lint::{
+    SelfHostLintSummary, SelfHostSpecError, lint_markdown_spec_self_hosted,
+    parse_spec_words_self_hosted, parse_spec_words_with_wasm,
 };
-pub use self_host_values::{
-    eval_oracle_sexpr_self_hosted, parse_int_val_self_hosted, parse_value_tlv_self_hosted,
-    sample_range_self_hosted, split_table_row_self_hosted, split_top_level_self_hosted,
-};
-pub use spec_lint::{SelfHostLintSummary, lint_markdown_spec_self_hosted};
 pub use typed_bridge::run_wasm_typed;
 pub use typed_val::{TypedRunResult, TypedVal};

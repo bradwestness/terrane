@@ -11,8 +11,8 @@ use terrane::spec::{
 };
 use terrane::wasm::{
     BOOTSTRAP_PASSES, OutputKind, RunConfig, check_module_caps_with_wasm, check_module_with_wasm,
-    check_source_self_hosted, emit_module_with_wasm, emit_wasm, lex_with_wasm,
-    parse_markdown_spec_with_wasm, parse_module, parse_sexprs_with_wasm, precompile_aot, run_wasm,
+    check_source_self_hosted, emit_module_with_wasm, emit_wasm, lex_with_wasm, parse_module,
+    parse_sexprs_with_wasm, parse_spec_words_with_wasm, precompile_aot, run_wasm,
     run_wasm_with_bytes, with_bootstrap_override,
 };
 
@@ -369,13 +369,16 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
     );
     let own_spec =
         fs::read_to_string(repo_file("plates/compiler/spec_parser.trn.v.md")).expect("own spec");
-    let s2_spec = parse_markdown_spec_with_wasm(&s2[5], &own_spec)
+    let s2_words = parse_spec_words_with_wasm(&s2[5], &own_spec)
         .expect("s2 spec run")
         .expect("s2 spec parse ok");
-    assert_eq!(s2_spec.name, "compiler/spec_parser");
-    assert_eq!(s2_spec.exports.len(), 6);
     assert_eq!(
-        check_module_caps_with_wasm(&s2[6], s2_spec.header_words[4], 1).expect("s2 cap check"),
+        &own_spec[usize::try_from(s2_words[2]).unwrap()..usize::try_from(s2_words[3]).unwrap()],
+        "compiler/spec_parser"
+    );
+    assert_eq!(s2_words[9], 6);
+    assert_eq!(
+        check_module_caps_with_wasm(&s2[6], s2_words[4], 1).expect("s2 cap check"),
         0
     );
 

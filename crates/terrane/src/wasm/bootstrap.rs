@@ -24,9 +24,6 @@ use crate::wasm::self_host_parse::{ParseRunOutput, parse_sexprs_with_wasm};
 use crate::wasm::self_host_smt::{
     SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
 };
-use crate::wasm::self_host_spec::{
-    SelfHostSpecError, SelfHostSpecOutput, parse_markdown_spec_with_wasm,
-};
 use std::collections::BTreeSet;
 use thiserror::Error;
 
@@ -95,13 +92,6 @@ pub fn parse_function(source: &str) -> Result<Function, ParseModuleError> {
         "parse_function_meta",
         source,
     )?)?)
-}
-
-/// Parses a `.trn.v.md` spec, policy, or plate manifest using embedded `spec_parser.wasm`.
-pub fn parse_markdown_spec_self_hosted(
-    source: &str,
-) -> Result<Result<SelfHostSpecOutput, SelfHostSpecError>, RuntimeError> {
-    parse_markdown_spec_with_wasm(&active_seed(PASS_SPEC_PARSER), source)
 }
 
 fn run_seed_bytes(

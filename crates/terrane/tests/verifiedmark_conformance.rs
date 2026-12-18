@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
-    BOOTSTRAP_SPEC_PARSER_WASM, lint_markdown_spec_self_hosted, parse_markdown_spec_self_hosted,
-    parse_module,
+    BOOTSTRAP_SPEC_PARSER_WASM, lint_markdown_spec_self_hosted, parse_module,
+    parse_spec_words_self_hosted,
 };
 
 fn terrane_bin() -> &'static str {
@@ -82,7 +82,7 @@ fn verifiedmark_core_valid_fixtures_pass_wasm_linter_and_full_parser() {
                 "spec_parser.wasm (core) rejected valid/{name}: {e:?}"
             ));
         }
-        if let Err(e) = parse_markdown_spec_self_hosted(&text).expect("wasm runtime") {
+        if let Err(e) = parse_spec_words_self_hosted(&text).expect("wasm runtime") {
             failures.push(format!(
                 "spec_parser.wasm (wasm) rejected valid/{name}: {e:?}"
             ));
@@ -157,7 +157,7 @@ fn verifiedmark_core_invalid_fixtures_fail_wasm_linter_and_full_parser() {
                 "spec_parser.wasm (core) unexpectedly accepted invalid/{name}"
             ));
         }
-        if parse_markdown_spec_self_hosted(&text)
+        if parse_spec_words_self_hosted(&text)
             .expect("wasm runtime")
             .is_ok()
         {
