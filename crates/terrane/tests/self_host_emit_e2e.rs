@@ -10,11 +10,58 @@ use terrane::spec::{
     verify_module_against_spec,
 };
 use terrane::wasm::{
-    BOOTSTRAP_PASSES, OutputKind, RunConfig, check_module_with_wasm, check_source_self_hosted,
-    emit_module_with_wasm, emit_wasm, lex_with_wasm, parse_module, parse_sexpr_summary_with_wasm,
-    parse_spec_words_with_wasm, precompile_aot, run_wasm, run_wasm_with_bytes,
-    with_bootstrap_override,
+    BOOTSTRAP_PASSES, OutputKind, RunConfig, RuntimeError, WasmArg, check_module_with_wasm,
+    check_source_self_hosted, emit_wasm, lex_with_wasm, parse_module,
+    parse_sexpr_summary_with_wasm, parse_spec_words_with_wasm, precompile_aot, run_wasm,
+    run_wasm_args, run_wasm_with_bytes, with_bootstrap_override,
 };
+
+struct EmitOut {
+    wasm_bytes: Vec<u8>,
+}
+
+fn emit_module_with_wasm(
+    lexer: &[u8],
+    parser: &[u8],
+    emitter: &[u8],
+    src: &str,
+) -> Result<EmitOut, RuntimeError> {
+    let cfg = RunConfig {
+        fuel_limit: 2_000_000_000,
+        ..RunConfig::default()
+    };
+    let toks = run_wasm_args(
+        lexer,
+        "tokenize",
+        &[WasmArg::Bytes(src.as_bytes())],
+        OutputKind::I64Buf,
+        &cfg,
+    )?
+    .output_i64s
+    .ok_or_else(|| RuntimeError::Wasmtime("tokenize returned no tokens".to_owned()))?;
+    let ast = run_wasm_args(
+        parser,
+        "parse_tokens",
+        &[WasmArg::I64Buf(&toks)],
+        OutputKind::I64Buf,
+        &cfg,
+    )?
+    .output_i64s
+    .ok_or_else(|| RuntimeError::Wasmtime("parse_tokens returned no ast".to_owned()))?;
+    let wasm_bytes = run_wasm_args(
+        emitter,
+        "emit_module",
+        &[WasmArg::Bytes(src.as_bytes()), WasmArg::I64Buf(&ast)],
+        OutputKind::Bytes,
+        &cfg,
+    )?
+    .output_bytes
+    .ok_or_else(|| RuntimeError::Wasmtime("emit_module returned no bytes".to_owned()))?;
+    wasmparser::Validator::new()
+        .validate_all(&wasm_bytes)
+        .map_err(|e| RuntimeError::Wasmtime(format!("invalid emitted wasm: {e}")))?;
+    Ok(EmitOut { wasm_bytes })
+}
 
 fn repo_file(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -1,35 +1,77 @@
-use super::*;
-use serde_json::json;
+//! End-to-end stdio JSON-RPC 2.0 integration tests for `terrane mcp`.
 
-fn send_rpc(state: &mut OracleState, req: &Value) -> Option<Value> {
-    let line = req.to_string();
-    state
-        .handle_line(&line)
-        .map(|s| serde_json::from_str(&s).expect("valid JSON-RPC response"))
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+struct McpClient {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
 }
 
-fn call_tool(state: &mut OracleState, id: i64, name: &str, arguments: &Value) -> (Value, bool) {
-    let resp = send_rpc(
-        state,
-        &json!({
+impl McpClient {
+    fn spawn() -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_terrane"))
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("spawn terrane mcp");
+        let stdin = child.stdin.take().expect("mcp stdin");
+        let stdout = BufReader::new(child.stdout.take().expect("mcp stdout"));
+        Self {
+            child,
+            stdin,
+            stdout,
+        }
+    }
+
+    fn send_raw_line(&mut self, line: &str) -> Value {
+        writeln!(self.stdin, "{line}").expect("write mcp line");
+        self.stdin.flush().expect("flush mcp stdin");
+        let mut resp = String::new();
+        let n = self.stdout.read_line(&mut resp).expect("read mcp stdout");
+        assert!(n > 0, "terrane mcp closed stdout unexpectedly");
+        serde_json::from_str(&resp).expect("valid JSON-RPC response")
+    }
+
+    fn send_notification(&mut self, req: &Value) {
+        writeln!(self.stdin, "{req}").expect("write notification");
+        self.stdin.flush().expect("flush notification");
+    }
+
+    fn send_rpc(&mut self, req: &Value) -> Value {
+        self.send_raw_line(&req.to_string())
+    }
+
+    fn call_tool(&mut self, id: i64, name: &str, arguments: &Value) -> (Value, bool) {
+        let resp = self.send_rpc(&json!({
             "jsonrpc": "2.0",
             "id": id,
             "method": "tools/call",
             "params": { "name": name, "arguments": arguments }
-        }),
-    )
-    .expect("response");
-    assert!(resp.get("error").is_none(), "unexpected RPC error: {resp}");
-    let result = &resp["result"];
-    let is_error = result["isError"].as_bool().expect("isError bool");
-    let text = result["content"][0]["text"].as_str().expect("content text");
-    let payload: Value = serde_json::from_str(text).expect("valid JSON text payload");
-    (payload, is_error)
+        }));
+        assert!(resp.get("error").is_none(), "unexpected RPC error: {resp}");
+        let result = &resp["result"];
+        let is_error = result["isError"].as_bool().expect("isError bool");
+        let text = result["content"][0]["text"].as_str().expect("content text");
+        let payload: Value = serde_json::from_str(text).expect("valid JSON text payload");
+        (payload, is_error)
+    }
+}
+
+impl Drop for McpClient {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 #[test]
 fn mcp_oracle_roundtrip_put_check_prove_run() {
-    let mut state = OracleState::new();
+    let mut mcp = McpClient::spawn();
     let src = "(module demo
                  (fn inc
                    (params (val x i64))
@@ -40,28 +82,23 @@ fn mcp_oracle_roundtrip_put_check_prove_run() {
                    (body (ret (add x 1)))))";
 
     assert!(
-        !call_tool(
-            &mut state,
-            1,
-            "terrane_graph_put",
-            &json!({ "source": src })
-        )
-        .1
+        !mcp.call_tool(1, "terrane_graph_put", &json!({ "source": src }))
+            .1
     );
 
-    let (proof_json, prove_err) = call_tool(&mut state, 2, "terrane_prove", &json!({}));
+    let (proof_json, prove_err) = mcp.call_tool(2, "terrane_prove", &json!({}));
     assert!(!prove_err);
     assert_eq!(proof_json["all_proved"], json!(true));
 
     let run_arg = json!({ "function": "inc", "args": [41] });
-    let (run_json, run_err) = call_tool(&mut state, 3, "terrane_run", &run_arg);
+    let (run_json, run_err) = mcp.call_tool(3, "terrane_run", &run_arg);
     assert!(!run_err);
     assert_eq!(run_json["return_value"], json!("42"));
 }
 
 #[test]
 fn mcp_graph_put_accepts_comment_prefixed_module_and_spaced_head() {
-    let mut state = OracleState::new();
+    let mut mcp = McpClient::spawn();
     for (id, src, want_mod) in [
         (
             1,
@@ -80,14 +117,14 @@ fn mcp_graph_put_accepts_comment_prefixed_module_and_spaced_head() {
         ),
     ] {
         let arg = json!({ "source": src });
-        let (out, err) = call_tool(&mut state, id, "terrane_graph_put", &arg);
+        let (out, err) = mcp.call_tool(id, "terrane_graph_put", &arg);
         assert!(!err && out["module"] == json!(want_mod), "{out}");
     }
 }
 
 #[test]
 fn mcp_rejects_malformed_optional_tool_arguments() {
-    let mut state = OracleState::new();
+    let mut mcp = McpClient::spawn();
     let src = "(module demo
                  (fn inc
                    (params (val x i64))
@@ -95,59 +132,43 @@ fn mcp_rejects_malformed_optional_tool_arguments() {
                    (ret i64)
                    (body (ret (add x 1)))))";
     assert!(
-        !call_tool(
-            &mut state,
-            1,
-            "terrane_graph_put",
-            &json!({ "source": src })
-        )
-        .1
+        !mcp.call_tool(1, "terrane_graph_put", &json!({ "source": src }))
+            .1
     );
 
-    // Non-i64 element inside `args` must fail rather than being silently dropped.
-    let (bad_elem, is_err) = call_tool(
-        &mut state,
+    let (bad_elem, is_err) = mcp.call_tool(
         2,
         "terrane_run",
         &json!({ "function": "inc", "args": ["41"] }),
     );
     assert!(is_err, "expected error for string in args: {bad_elem}");
 
-    // Non-array `args` must fail rather than silently defaulting to `[]`.
-    let (bad_arr, is_err) = call_tool(
-        &mut state,
+    let (bad_arr, is_err) = mcp.call_tool(
         3,
         "terrane_run",
         &json!({ "function": "inc", "args": "41" }),
     );
     assert!(is_err, "expected error for non-array args: {bad_arr}");
 
-    // Negative `fuel_limit` must fail rather than silently falling back to default.
-    let (bad_fuel, is_err) = call_tool(
-        &mut state,
+    let (bad_fuel, is_err) = mcp.call_tool(
         4,
         "terrane_run",
         &json!({ "function": "inc", "args": [1], "fuel_limit": -5 }),
     );
     assert!(is_err, "expected error for negative fuel_limit: {bad_fuel}");
 
-    // String `seed` on `terrane_run` must fail.
-    let (bad_seed, is_err) = call_tool(
-        &mut state,
+    let (bad_seed, is_err) = mcp.call_tool(
         5,
         "terrane_run",
         &json!({ "function": "inc", "args": [1], "seed": "123" }),
     );
     assert!(is_err, "expected error for non-u64 seed: {bad_seed}");
 
-    // Non-string `z3` on `terrane_prove` must fail.
-    let (bad_z3, is_err) = call_tool(&mut state, 6, "terrane_prove", &json!({ "z3": 42 }));
+    let (bad_z3, is_err) = mcp.call_tool(6, "terrane_prove", &json!({ "z3": 42 }));
     assert!(is_err, "expected error for non-string z3: {bad_z3}");
 
-    // Malformed `seed` and `z3` on `terrane_verify_spec` must fail.
     let spec = "spec demo v1 { export fn inc(x: i64) -> i64 }";
-    let (bad_spec_seed, is_err) = call_tool(
-        &mut state,
+    let (bad_spec_seed, is_err) = mcp.call_tool(
         7,
         "terrane_verify_spec",
         &json!({ "spec": spec, "seed": -1 }),
@@ -157,8 +178,7 @@ fn mcp_rejects_malformed_optional_tool_arguments() {
         "expected error for negative verify_spec seed: {bad_spec_seed}"
     );
 
-    let (bad_spec_z3, is_err) = call_tool(
-        &mut state,
+    let (bad_spec_z3, is_err) = mcp.call_tool(
         8,
         "terrane_verify_spec",
         &json!({ "spec": spec, "z3": false }),
@@ -168,78 +188,50 @@ fn mcp_rejects_malformed_optional_tool_arguments() {
         "expected error for non-string verify_spec z3: {bad_spec_z3}"
     );
 
-    // Non-object `arguments` must fail with JSON-RPC -32602 (handled inside cli.wasm).
-    let bad_args_resp = send_rpc(
-        &mut state,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 9,
-            "method": "tools/call",
-            "params": { "name": "terrane_check", "arguments": 123 }
-        }),
-    )
-    .expect("response");
+    let bad_args_resp = mcp.send_rpc(&json!({
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "tools/call",
+        "params": { "name": "terrane_check", "arguments": 123 }
+    }));
     assert_eq!(bad_args_resp["error"]["code"], json!(-32602));
 }
 
 #[test]
 fn mcp_self_hosted_protocol_initialize_catalog_and_errors() {
-    let mut state = OracleState::new();
-    let init = send_rpc(
-        &mut state,
-        &json!({ "jsonrpc": "2.0", "id": 100, "method": "initialize" }),
-    )
-    .expect("init response");
+    let mut mcp = McpClient::spawn();
+    let init = mcp.send_rpc(&json!({ "jsonrpc": "2.0", "id": 100, "method": "initialize" }));
     assert_eq!(
         init["result"]["serverInfo"]["name"],
         json!("terrane-oracle")
     );
 
-    let catalog = send_rpc(
-        &mut state,
-        &json!({ "jsonrpc": "2.0", "id": 101, "method": "tools/list" }),
-    )
-    .expect("tools/list response");
+    let catalog = mcp.send_rpc(&json!({ "jsonrpc": "2.0", "id": 101, "method": "tools/list" }));
     assert_eq!(
         catalog["result"]["tools"].as_array().expect("tools").len(),
         9
     );
 
-    assert!(
-        send_rpc(
-            &mut state,
-            &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
-        )
-        .is_none()
-    );
+    // Notification produces no response; next request's id proves it was silently ignored.
+    mcp.send_notification(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
 
-    let parse_err: Value = serde_json::from_str(
-        &state
-            .handle_line("{not valid json")
-            .expect("parse error response"),
-    )
-    .expect("valid error JSON");
+    let parse_err = mcp.send_raw_line("{not valid json");
     assert_eq!(parse_err["error"]["code"], json!(-32700));
 }
 
 #[test]
 fn mcp_prove_returns_is_error_when_static_check_fails() {
-    let mut state = OracleState::new();
+    let mut mcp = McpClient::spawn();
     let invalid_mod = "(module broken
                          (fn bad
                            (params (val x i64))
                            (eff)
                            (ret i64)
                            (body (ret ?todo))))";
-    let (_, put_err) = call_tool(
-        &mut state,
-        1,
-        "terrane_graph_put",
-        &json!({ "source": invalid_mod }),
-    );
+    let (_, put_err) = mcp.call_tool(1, "terrane_graph_put", &json!({ "source": invalid_mod }));
     assert!(!put_err);
 
-    let (prove_payload, is_err) = call_tool(&mut state, 2, "terrane_prove", &json!({}));
+    let (prove_payload, is_err) = mcp.call_tool(2, "terrane_prove", &json!({}));
     assert!(
         is_err,
         "terrane_prove must set isError=true when static checking fails, got: {prove_payload}"
@@ -253,7 +245,7 @@ fn mcp_prove_returns_is_error_when_static_check_fails() {
 
 #[test]
 fn mcp_prove_supports_smt_mode_unbounded_checked_bv_and_rejects_invalid() {
-    let mut state = OracleState::new();
+    let mut mcp = McpClient::spawn();
     let src = "(module arith
       (fn ring_add_sub
         (params (val a i64) (val b i64))
@@ -262,13 +254,8 @@ fn mcp_prove_supports_smt_mode_unbounded_checked_bv_and_rejects_invalid() {
         (ret i64)
         (body (ret (sub (add a b) b)))))";
     assert!(
-        !call_tool(
-            &mut state,
-            1,
-            "terrane_graph_put",
-            &json!({ "source": src })
-        )
-        .1
+        !mcp.call_tool(1, "terrane_graph_put", &json!({ "source": src }))
+            .1
     );
 
     for (id, mode, want) in [
@@ -277,16 +264,16 @@ fn mcp_prove_supports_smt_mode_unbounded_checked_bv_and_rejects_invalid() {
         (4, "bv", true),
     ] {
         let arg = json!({ "smt_mode": mode });
-        let (rep, err) = call_tool(&mut state, id, "terrane_prove", &arg);
+        let (rep, err) = mcp.call_tool(id, "terrane_prove", &arg);
         assert!(!err && rep["all_proved"] == want, "{mode}: {rep}");
     }
     let bad = json!({ "smt_mode": "bogus" });
-    assert!(call_tool(&mut state, 5, "terrane_prove", &bad).1);
+    assert!(mcp.call_tool(5, "terrane_prove", &bad).1);
 }
 
 #[test]
 fn mcp_file_backed_prove_fn_and_verify_file_tools() {
-    let mut state = OracleState::new();
+    let mut mcp = McpClient::spawn();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(|p| p.parent())
@@ -294,8 +281,7 @@ fn mcp_file_backed_prove_fn_and_verify_file_tools() {
         .to_path_buf();
 
     let trn_path = root.join("plates/examples/.trn/ring_math.trn");
-    let (prove_rep, prove_err) = call_tool(
-        &mut state,
+    let (prove_rep, prove_err) = mcp.call_tool(
         10,
         "terrane_prove_fn",
         &json!({
@@ -310,8 +296,7 @@ fn mcp_file_backed_prove_fn_and_verify_file_tools() {
     assert!(obs.iter().all(|o| o["function"] == "clamp_add"));
 
     let spec_path = root.join("plates/examples/ring_math.trn.v.md");
-    let (ver_rep, ver_err) = call_tool(
-        &mut state,
+    let (ver_rep, ver_err) = mcp.call_tool(
         11,
         "terrane_verify_file",
         &json!({
@@ -321,12 +306,8 @@ fn mcp_file_backed_prove_fn_and_verify_file_tools() {
     assert!(!ver_err, "terrane_verify_file failed: {ver_rep}");
     assert_eq!(ver_rep["passed"], true);
 
-    let (std_rep, std_err) = call_tool(
-        &mut state,
-        12,
-        "terrane_std_catalog",
-        &json!({ "filter": "btree" }),
-    );
+    let (std_rep, std_err) =
+        mcp.call_tool(12, "terrane_std_catalog", &json!({ "filter": "btree" }));
     assert!(!std_err, "terrane_std_catalog failed: {std_rep}");
     assert_eq!(std_rep["count"], json!(1));
     let mods = std_rep["modules"].as_array().expect("modules array");

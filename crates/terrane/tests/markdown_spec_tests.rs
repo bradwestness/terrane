@@ -1092,23 +1092,18 @@ fn self_hosted_inline_expr_lowering_handles_edge_cases_and_long_chains() {
         ("a.true", "(get a true)"),
         ("1 + 2 // trailing comment\n", "(add 1 2)"),
     ] {
-        let out = terrane::wasm::lower_inline_expr_self_hosted(expr)
-            .expect("wasm run")
+        let out = lower_inline_expr(expr)
             .unwrap_or_else(|e| panic!("expected '{expr}' to lower cleanly, got error: {e}"));
         assert_eq!(out, expected, "mismatch for '{expr}'");
     }
 
     // 70-operator left-associative chains must parse & emit without hitting depth caps.
     let long_add = vec!["a"; 71].join(" + ");
-    let lowered_add = terrane::wasm::lower_inline_expr_self_hosted(&long_add)
-        .expect("wasm run")
-        .expect("70-op + chain must lower");
+    let lowered_add = lower_inline_expr(&long_add).expect("70-op + chain must lower");
     assert!(lowered_add.starts_with("(add "));
 
     let long_conj = vec!["c"; 71].join(" and ");
-    let lowered_conj = terrane::wasm::lower_inline_expr_self_hosted(&long_conj)
-        .expect("wasm run")
-        .expect("70-op and chain must lower");
+    let lowered_conj = lower_inline_expr(&long_conj).expect("70-op and chain must lower");
     assert!(lowered_conj.starts_with("(and "));
 
     // Invalid inputs must fail cleanly.
@@ -1124,12 +1119,32 @@ fn self_hosted_inline_expr_lowering_handles_edge_cases_and_long_chains() {
         "a b",
         "true()",
     ] {
-        let res = terrane::wasm::lower_inline_expr_self_hosted(bad).expect("wasm run");
+        let res = lower_inline_expr(bad);
         assert!(
             res.is_err(),
             "expected '{bad}' to be rejected, got: {res:?}"
         );
     }
+}
+
+fn lower_inline_expr(input: &str) -> Result<String, String> {
+    let bytes = terrane::wasm::run_wasm_args(
+        terrane::wasm::BOOTSTRAP_ORCHESTRATOR_WASM,
+        "lower_inline_expr",
+        &[terrane::wasm::WasmArg::Bytes(input.as_bytes())],
+        terrane::wasm::OutputKind::Bytes,
+        &terrane::wasm::RunConfig {
+            fuel_limit: 5_000_000,
+            ..terrane::wasm::RunConfig::default()
+        },
+    )
+    .expect("wasm run")
+    .output_bytes
+    .expect("bytes");
+    if bytes.first() == Some(&0) {
+        return Err(String::from_utf8_lossy(&bytes[1..]).into_owned());
+    }
+    Ok(String::from_utf8(bytes).expect("valid utf8"))
 }
 
 #[test]

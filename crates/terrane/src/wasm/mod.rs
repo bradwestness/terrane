@@ -26,7 +26,6 @@ mod seeds;
 pub mod self_host;
 pub mod self_host_check;
 pub mod self_host_driver;
-pub mod self_host_emit;
 pub mod self_host_orch;
 pub mod self_host_parse;
 pub mod self_host_prop;
@@ -48,8 +47,7 @@ pub use bootstrap::{
     check_complexity_self_hosted, check_module_self_hosted, check_source_self_hosted, emit_wasm,
     emit_wasm_with_exports, export_openapi_self_hosted, export_wit_self_hosted,
     generate_vcs_for_module, generate_vcs_for_module_mode, generate_vcs_for_source,
-    generate_vcs_for_source_mode, lower_inline_expr_self_hosted, parse_function, parse_module,
-    parse_sexpr_summary,
+    generate_vcs_for_source_mode, parse_function, parse_module, parse_sexpr_summary,
 };
 pub use bridge::{
     BytesRunResult, OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
@@ -74,10 +72,6 @@ pub use self_host_check::{
 };
 pub use self_host_driver::{
     CompileVerifyOutcome, CompileVerifyOutput, CompileVerifyRequest, run_compile_verify_self_hosted,
-};
-pub use self_host_emit::{
-    SelfHostEmitOutput, emit_module_optimized_with_wasm, emit_module_with_wasm,
-    optimize_ir_with_wasm,
 };
 pub use self_host_orch::{
     SelfHostPipeline, SelfHostVerifyOutput, verify_with_self_hosted_pipeline,

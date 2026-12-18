@@ -9,9 +9,50 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::smt::Z3Config;
 use terrane::wasm::{
-    SelfHostPipeline, emit_module_with_wasm, emit_wasm, parse_module,
+    OutputKind, RunConfig, SelfHostPipeline, WasmArg, emit_wasm, parse_module, run_wasm_args,
     verify_with_self_hosted_pipeline,
 };
+
+fn emit_stage2_with_wasm(lexer: &[u8], parser: &[u8], emitter: &[u8], src: &str) -> Vec<u8> {
+    let cfg = RunConfig {
+        fuel_limit: 2_000_000_000,
+        ..RunConfig::default()
+    };
+    let toks = run_wasm_args(
+        lexer,
+        "tokenize",
+        &[WasmArg::Bytes(src.as_bytes())],
+        OutputKind::I64Buf,
+        &cfg,
+    )
+    .expect("tokenize")
+    .output_i64s
+    .expect("tokens");
+    let ast = run_wasm_args(
+        parser,
+        "parse_tokens",
+        &[WasmArg::I64Buf(&toks)],
+        OutputKind::I64Buf,
+        &cfg,
+    )
+    .expect("parse_tokens")
+    .output_i64s
+    .expect("ast");
+    let wasm = run_wasm_args(
+        emitter,
+        "emit_module",
+        &[WasmArg::Bytes(src.as_bytes()), WasmArg::I64Buf(&ast)],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .expect("emit_module")
+    .output_bytes
+    .expect("wasm bytes");
+    wasmparser::Validator::new()
+        .validate_all(&wasm)
+        .expect("valid stage2 wasm");
+    wasm
+}
 
 fn repo_file(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -33,9 +74,7 @@ fn build_stage2_pipeline() -> SelfHostPipeline {
 
     let emit_s2 = |rel: &str| {
         let src = fs::read_to_string(repo_file(rel)).expect("read s2 pass");
-        emit_module_with_wasm(&s1_lex, &s1_par, &s1_emit, &src)
-            .unwrap_or_else(|e| panic!("stage2 emit failed for {rel}: {e}"))
-            .wasm_bytes
+        emit_stage2_with_wasm(&s1_lex, &s1_par, &s1_emit, &src)
     };
 
     SelfHostPipeline {

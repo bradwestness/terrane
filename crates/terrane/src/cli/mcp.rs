@@ -284,7 +284,3 @@ fn optional_i64_array_arg(args: &Value, key: &str) -> Result<Vec<i64>, String> {
         Some(_) => Err(format!("argument '{key}' must be an array of i64 integers")),
     }
 }
-
-#[cfg(test)]
-#[path = "mcp_tests.rs"]
-mod tests;

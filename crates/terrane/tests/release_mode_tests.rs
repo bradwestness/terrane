@@ -178,7 +178,8 @@ fn cli_release_flag_works_for_build_run_emit_and_is_rejected_on_verify_test() {
 
     // 2. Compare `precompile_aot` vs `precompile_aot_release` directly.
     let greeter_src =
-        fs::read_to_string(root.join("plates/greeter/.trn/main.trn")).expect("read greeter");
+        terrane::spec::resolve_linked_trn_source(&root.join("plates/greeter/.trn/main.trn"))
+            .expect("resolve linked greeter");
     let greeter_wasm = emit_wasm(&parse_module(&greeter_src).expect("parse")).expect("emit");
     let aot_dbg = precompile_aot(&greeter_wasm).expect("aot debug");
     let aot_rel = precompile_aot_release(&greeter_wasm).expect("aot release");
