@@ -1,0 +1,327 @@
+; Bare-metal CLI tools (`wit`, `openapi`, `doc`, `plate inspect`, `plate verify`, `std list`, `init`)
+; and MCP `terrane_std_catalog` backed directly by verified `compiler/*` and `cli/*` plates.
+(module terrane_native/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (fn read_i64_le
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt off 0) (gt (add off 8) (len b))) (then (ret 0)))
+      (let lo (call read_u32_le b off))
+      (let hi (call read_u32_le b (add off 4)))
+      (ret (bor lo (shl hi 32)))))
+
+  (fn path_join2
+    (params (ref a bytes) (ref b bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new (add (len a) (add (len b) 4))))
+      (do (call sb::str_buf_push_bytes out a))
+      (if (and (gt (len a) 0) (gt (len b) 0) (ne (load_u8 a (sub (len a) 1)) 47))
+        (then (do (call sb::str_buf_push_u8 out 47))))
+      (do (call sb::str_buf_push_bytes out b))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn mkdir_p
+    (params (ref path bytes))
+    (eff alloc fs)
+    (ret unit)
+    (body
+      (let n (len path))
+      (let_mut i 1)
+      (while
+        (inv (and (ge i 1) (le i (select (gt n 0) n 1))))
+        (decreases (sub (select (gt n 0) n 1) i))
+        (lt i n)
+        (if (eq (load_u8 path i) 47)
+          (then (let _m (host fs.mkdir (subslice_bytes path 0 i)))))
+        (set i (add i 1)))
+      (if (gt n 0)
+        (then (let _m2 (host fs.mkdir path))))
+      (ret unit)))
+
+  (fn path_leaf
+    (params (ref p bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let_mut n (len p))
+      (while
+        (inv (and (ge n 0) (le n (len p))))
+        (decreases n)
+        (and (gt n 1) (eq (load_u8 p (sub n 1)) 47))
+        (set n (sub n 1)))
+      (let_mut slash -1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (eq (load_u8 p i) 47) (then (set slash i)))
+        (set i (add i 1)))
+      (let start (add slash 1))
+      (if (ge start n) (then (ret (alloc_bytes 0))))
+      (ret (subslice_bytes p start (sub n start)))))
+
+  ; `terrane-native wit <spec>`
+  (fn run_wit
+    (params (ref spec_path bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (not (host fs.exists spec_path))
+        (then (do (host io.write_err "error: spec file not found\n")) (ret 1)))
+      (let src (host fs.read_bytes spec_path))
+      (let sbuf (call compiler/spec_parser::parse_spec_md src))
+      (if (or (lt (len sbuf) 16) (ne (load sbuf 0) 0))
+        (then (do (host io.write_err "error: spec parse failed\n")) (ret 1)))
+      (let wit (call compiler/orchestrator::emit_wit src sbuf))
+      (if (eq (len wit) 0)
+        (then (do (host io.write_err "error: wit emission failed\n")) (ret 1)))
+      (do (host io.write_bytes wit))
+      (ret 0)))
+
+  ; `terrane-native openapi <spec> [--out <file>]`
+  (fn run_openapi
+    (params (ref target bytes) (ref out_path bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let_mut spec_path (call path_join2 "" target))
+      (if (not (host fs.exists spec_path))
+        (then
+          (let c1 (call path_join2 target "api.trn.v.md"))
+          (let c2 (call path_join2 target "main.trn.v.md"))
+          (if (host fs.exists c1)
+            (then (set spec_path c1))
+            (else (set spec_path c2)))))
+      (if (not (host fs.exists spec_path))
+        (then (do (host io.write_err "error: openapi spec file not found\n")) (ret 1)))
+      (let src (host fs.read_bytes spec_path))
+      (let sbuf (call compiler/spec_parser::parse_spec_md src))
+      (if (or (lt (len sbuf) 16) (ne (load sbuf 0) 0))
+        (then (do (host io.write_err "error: spec parse failed\n")) (ret 1)))
+      (let doc (call compiler/doc_emit::emit_openapi_json src sbuf))
+      (if (eq (len doc) 0)
+        (then (do (host io.write_err "error: spec declares no ## Routes\n")) (ret 1)))
+      (if (gt (len out_path) 0)
+        (then
+          (if (not (host fs.write_bytes out_path doc))
+            (then (do (host io.write_err "error: failed writing openapi output\n")) (ret 1)))
+          (do (host io.write_bytes "openapi ok: exported OpenAPI 3.1 -> ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len doc)) (host io.write_bytes " bytes)\n"))
+          (ret 0)))
+      (do (host io.write_bytes doc) (host io.write_bytes "\n"))
+      (ret 0)))
+
+  ; `terrane-native doc <specs_dir> --out <dir>`
+  (fn run_doc
+    (params (ref specs_dir bytes) (ref out_dir bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let in_dir (select (gt (len specs_dir) 0) specs_dir "plates"))
+      (if (or (eq (len out_dir) 0) (gt (len in_dir) 256) (gt (len out_dir) 256))
+        (then (do (host io.write_err "error: doc requires --out <dir>\n")) (ret 1)))
+      (do (call mkdir_p out_dir))
+      (let mod_dir (call path_join2 out_dir "modules"))
+      (do (call mkdir_p mod_dir))
+      (let res (call cli/doc/generator::generate_docs in_dir out_dir "0.2.0" ""))
+      (if (or (lt (len res) 13) (ne (load_u8 res 0) 0))
+        (then
+          (if (gt (len res) 1)
+            (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))) (host io.write_err "\n")))
+            (else (do (host io.write_err "error: doc generation failed\n"))))
+          (ret 1)))
+      (let mods (call read_u32_le res 1))
+      (let plates (call read_u32_le res 5))
+      (let fns (call read_u32_le res 9))
+      (do (host io.write_bytes "doc ok: generated API docs for ") (host io.write_i64 mods) (host io.write_bytes " module(s), ") (host io.write_i64 plates) (host io.write_bytes " plate(s), ") (host io.write_i64 fns) (host io.write_bytes " function(s) -> ") (host io.write_bytes out_dir) (host io.write_bytes "\n"))
+      (ret 0)))
+
+  (fn print_plate_members
+    (params (ref raw bytes) (val pos0 i64))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (let n (len raw))
+      (let_mut pos pos0)
+      (if (gt (add pos 4) n) (then (ret unit)))
+      (let mcnt (call read_u32_le raw pos))
+      (set pos (add pos 4))
+      (do (host io.write_bytes "members (") (host io.write_i64 mcnt) (host io.write_bytes "):\n"))
+      (let_mut mi 0)
+      (while
+        (inv (and (ge mi 0) (le mi mcnt) (ge pos 0) (le pos n)))
+        (decreases (sub mcnt mi))
+        (and (lt mi mcnt) (le (add pos 4) n))
+        (let ns_len (call read_u32_le raw pos))
+        (let ns_s (add pos 4))
+        (if (or (lt ns_len 0) (gt ns_len (sub n ns_s))) (then (break)))
+        (let ns (subslice_bytes raw ns_s ns_len))
+        (set pos (add ns_s ns_len))
+        (let_mut sk 0)
+        (while
+          (inv (and (ge sk 0) (le sk 3) (ge pos 0) (le pos n)))
+          (decreases (sub 3 sk))
+          (and (lt sk 3) (le (add pos 4) n))
+          (let sl (call read_u32_le raw pos))
+          (let ss (add pos 4))
+          (if (or (lt sl 0) (gt sl (sub n ss))) (then (set pos n) (break)))
+          (set pos (add ss sl))
+          (set sk (add sk 1)))
+        (if (gt (add pos 4) n) (then (break)))
+        (let mh_len (call read_u32_le raw pos))
+        (let mh_s (add pos 4))
+        (if (or (lt mh_len 0) (gt mh_len (sub n mh_s))) (then (break)))
+        (let mh (subslice_bytes raw mh_s (select (lt mh_len 12) mh_len 12)))
+        (set pos (add mh_s mh_len))
+        (if (gt (add pos 36) n) (then (break)))
+        (let fns (call read_u32_le raw pos))
+        (set pos (add pos 36))
+        (do (host io.write_bytes "  - ") (host io.write_bytes ns) (host io.write_bytes "  (fns=") (host io.write_i64 fns) (host io.write_bytes ", mod=blake3:") (host io.write_bytes mh) (host io.write_bytes ")\n"))
+        (set mi (add mi 1)))
+      (ret unit)))
+
+  ; `terrane-native plate inspect <name> [--plates-dir <dir>]`
+  (fn run_plate_inspect
+    (params (ref name bytes) (ref plates_dir bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let pdir (select (gt (len plates_dir) 0) plates_dir "plates"))
+      (if (or (eq (len name) 0) (gt (len name) 256) (gt (len pdir) 64))
+        (then (do (host io.write_err "error: plate inspect requires <name>\n")) (ret 1)))
+      (let raw (call cli/plate/resolver::resolve_plate_at pdir name))
+      (if (or (lt (len raw) 2) (ne (load_u8 raw 0) 0))
+        (then
+          (if (gt (len raw) 1)
+            (then (do (host io.write_err (subslice_bytes raw 1 (sub (len raw) 1))) (host io.write_err "\n")))
+            (else (do (host io.write_err "error: plate inspect failed\n"))))
+          (ret 1)))
+      (let n (len raw))
+      (let mut_pos (alloc 1))
+      (let name_len (call read_u32_le raw 1))
+      (let name_s 5)
+      (if (or (lt name_len 0) (gt name_len (sub n name_s))) (then (ret 1)))
+      (let pname (subslice_bytes raw name_s name_len))
+      (let p1 (add (add name_s name_len) 2))
+      (if (gt (add p1 36) n) (then (ret 1)))
+      (let cap_flags (call read_i64_le raw p1))
+      (let perms (call cli/init/catalog::format_caps_csv cap_flags))
+      (let mh_off (add p1 32))
+      (let mh_len (call read_u32_le raw mh_off))
+      (let mh_s (add mh_off 4))
+      (if (or (lt mh_len 0) (gt mh_len (sub n mh_s))) (then (ret 1)))
+      (let merkle (subslice_bytes raw mh_s mh_len))
+      (do (host io.write_bytes "plate: ") (host io.write_bytes pname) (host io.write_bytes "\nmerkle: blake3:") (host io.write_bytes merkle) (host io.write_bytes "\npermissions: ") (host io.write_bytes perms) (host io.write_bytes "\n"))
+      (let_mut pos (add mh_s mh_len))
+      (if (ge pos n) (then (ret 0)))
+      (let has_ep (load_u8 raw pos))
+      (set pos (add pos 1))
+      (if (eq has_ep 1)
+        (then
+          (if (le (add pos 4) n)
+            (then
+              (let ml (call read_u32_le raw pos))
+              (let ms (add pos 4))
+              (if (and (ge ml 0) (le ml (sub n ms)))
+                (then
+                  (set pos (add ms ml))
+                  (if (le (add pos 4) n)
+                    (then
+                      (let fl (call read_u32_le raw pos))
+                      (let fs (add pos 4))
+                      (if (and (ge fl 0) (le fl (sub n fs)))
+                        (then
+                          (do (host io.write_bytes "entrypoint: ") (host io.write_bytes (subslice_bytes raw ms ml)) (host io.write_bytes "::") (host io.write_bytes (subslice_bytes raw fs fl)) (host io.write_bytes "\n"))
+                          (set pos (add fs fl))))))))))))
+      (if (le (add pos 4) n)
+        (then
+          (let inc_cnt (call read_u32_le raw pos))
+          (set pos (add pos 4))
+          (if (gt inc_cnt 0) (then (do (host io.write_bytes "includes: "))))
+          (let_mut ii 0)
+          (while
+            (inv (and (ge ii 0) (le ii inc_cnt) (ge pos 0) (le pos n)))
+            (decreases (sub inc_cnt ii))
+            (and (lt ii inc_cnt) (le (add pos 4) n))
+            (let il (call read_u32_le raw pos))
+            (let is (add pos 4))
+            (if (or (lt il 0) (gt il (sub n is))) (then (break)))
+            (if (gt ii 0) (then (do (host io.write_bytes ", "))))
+            (do (host io.write_bytes (subslice_bytes raw is il)))
+            (set pos (add is il))
+            (set ii (add ii 1)))
+          (if (gt inc_cnt 0) (then (do (host io.write_bytes "\n"))))))
+      (store mut_pos 0 pos)
+      (do (call print_plate_members raw (load mut_pos 0)))
+      (ret 0)))
+
+  ; `terrane-native std list [filter] [--plates-dir <dir>] [--json]`
+  (fn run_std_list
+    (params (ref filter bytes) (ref plates_dir bytes) (val is_json bool))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let pdir (select (gt (len plates_dir) 0) (call path_join2 plates_dir "std") "plates/std"))
+      (if (or (gt (len pdir) 256) (gt (len filter) 256))
+        (then (do (host io.write_err "error: std list argument too long\n")) (ret 1)))
+      (let res (call cli/init/catalog::list_std_catalog_at pdir filter is_json))
+      (if (or (lt (len res) 1) (ne (load_u8 res 0) 0))
+        (then
+          (if (gt (len res) 1)
+            (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))) (host io.write_err "\n"))))
+          (ret 1)))
+      (if (gt (len res) 1)
+        (then (do (host io.write_bytes (subslice_bytes res 1 (sub (len res) 1))))))
+      (if is_json (then (do (host io.write_bytes "\n"))))
+      (ret 0)))
+
+  ; `terrane-native init [name] [--lib|--workspace] [--force]`
+  (fn run_init
+    (params (ref target bytes) (val mode i64) (val force bool))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let root (select (gt (len target) 0) target "."))
+      (let slug (select (gt (len target) 0) (call path_leaf target) "app"))
+      (if (or (gt (len root) 256) (gt (len slug) 256))
+        (then (do (host io.write_err "error: init path too long\n")) (ret 1)))
+      (do (call mkdir_p root))
+      (do (call mkdir_p (call path_join2 root ".vscode")))
+      (do (call mkdir_p (call path_join2 root ".github/workflows")))
+      (if (eq mode 2)
+        (then
+          (let ps (call path_join2 (call path_join2 root "plates") slug))
+          (do (call mkdir_p (call path_join2 ps ".trn"))))
+        (else
+          (do (call mkdir_p (call path_join2 root ".trn")))))
+      (let res (call cli/init/scaffold::init_project_at root slug mode force))
+      (if (or (lt (len res) 5) (ne (load_u8 res 0) 0))
+        (then
+          (if (gt (len res) 1)
+            (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))) (host io.write_err "\n")))
+            (else (do (host io.write_err "error: init failed\n"))))
+          (ret 1)))
+      (let fcnt (call read_u32_le res 1))
+      (do (host io.write_bytes "Initialized Terrane '") (host io.write_bytes slug) (host io.write_bytes "' in ") (host io.write_bytes root) (host io.write_bytes " (") (host io.write_i64 fcnt) (host io.write_bytes " files)\n"))
+      (ret 0)))
+
+  (fn mcp_std_catalog
+    (params (ref id_raw bytes) (ref args_raw bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let filter (call std/json/parser::get_string_or args_raw "filter" ""))
+      (let raw_dir (call std/json/parser::get_string_or args_raw "plates_dir" ""))
+      (let pdir (select (gt (len raw_dir) 0) (call path_join2 raw_dir "std") "plates/std"))
+      (if (or (gt (len pdir) 256) (gt (len filter) 256))
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "std catalog argument too long" true))))
+      (let res (call cli/init/catalog::list_std_catalog_at pdir filter true))
+      (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "std catalog failed" true))))
+      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw (subslice_bytes res 1 (sub (len res) 1)) false)))))

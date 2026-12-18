@@ -136,6 +136,32 @@
           (store child_hdr 6 (load res 4))
           (store child_hdr 7 (load res 5))))))
 
+  (fn apply_ancestor_policies
+    (params (ref rel_path bytes) (mut eff_hdr buf))
+    (eff alloc fs)
+    (req (ge (len eff_hdr) SPEC_HDR))
+    (ret unit)
+    (body
+      (do (call apply_plate_policy_if_exists "_plate.trn.v.md" eff_hdr))
+      (let rlen (len rel_path))
+      (let_mut scan 0)
+      (let_mut sg 0)
+      (while
+        (inv (and (ge scan 0) (le scan rlen) (ge sg 0) (le sg 16)))
+        (decreases (sub 16 sg))
+        (and (lt scan rlen) (lt sg 16))
+        (let sl (call std/core/cursor::index_of_byte rel_path scan rlen 47))
+        (if (lt sl 0) (then (break)))
+        (if (gt sl 0)
+          (then
+            (let psb (call std/alloc/str_buf::str_buf_new 96))
+            (do (call std/alloc/str_buf::str_buf_push_slice psb rel_path 0 (add sl 1)))
+            (do (call std/alloc/str_buf::str_buf_push_bytes psb "_plate.trn.v.md"))
+            (let sub_pol (call std/alloc/str_buf::str_buf_finish psb))
+            (do (call apply_plate_policy_if_exists sub_pol eff_hdr))))
+        (set scan (add sl 1))
+        (set sg (add sg 1)))))
+
   ; Formats a single export signature `fn_name(p1: t1, ...) -> ret` into `sig_sb`.
   (fn format_export_sig
     (params (ref raw bytes) (ref exp_meta buf) (val ei i64) (ref param_meta buf) (mut sig_sb std/alloc/str_buf::StrBuf))
@@ -210,15 +236,7 @@
         (lt hi SPEC_HDR)
         (store eff_hdr hi (load sbuf hi))
         (set hi (add hi 1)))
-      (do (call apply_plate_policy_if_exists "_plate.trn.v.md" eff_hdr))
-      (let slash (call std/core/cursor::index_of_byte rel_path 0 (len rel_path) 47))
-      (if (gt slash 0)
-        (then
-          (let psb (call std/alloc/str_buf::str_buf_new 64))
-          (do (call std/alloc/str_buf::str_buf_push_slice psb rel_path 0 (add slash 1)))
-          (do (call std/alloc/str_buf::str_buf_push_bytes psb "_plate.trn.v.md"))
-          (let sub_pol (call std/alloc/str_buf::str_buf_finish psb))
-          (do (call apply_plate_policy_if_exists sub_pol eff_hdr))))
+      (do (call apply_ancestor_policies rel_path eff_hdr))
 
       (let perms (call format_caps_csv (load eff_hdr 4)))
 
@@ -344,14 +362,14 @@
         (set i (add i 1)))
       (ret false)))
 
-  (fn list_std_catalog
-    (params (ref filter bytes) (val json bool))
+  (fn list_std_catalog_at
+    (params (ref prefix bytes) (ref filter bytes) (val json bool))
     (eff alloc fs)
-    (req (le (len filter) 256))
+    (req (and (le (len prefix) 256) (le (len filter) 256)))
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (let listing (call std/fs/file::list_files ""))
+      (let listing (call std/fs/file::list_files prefix))
       (let n (len listing))
       (let body_sb (call std/alloc/str_buf::str_buf_new 512))
       (let_mut count 0)
@@ -391,4 +409,13 @@
           (if (eq count 0)
             (then (do (call std/alloc/str_buf::str_buf_push_bytes out "No std modules found.\n")))
             (else (do (call std/alloc/str_buf::str_buf_push_bytes out body_bytes))))))
-      (ret (call std/alloc/str_buf::str_buf_finish out)))))
+      (ret (call std/alloc/str_buf::str_buf_finish out))))
+
+  (fn list_std_catalog
+    (params (ref filter bytes) (val json bool))
+    (eff alloc fs)
+    (req (le (len filter) 256))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call list_std_catalog_at "" filter json)))))

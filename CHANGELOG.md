@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Bare-Metal `terrane-native` Tool Parity (`wit`, `openapi`, `doc`, `plate inspect`, `plate verify`, `std list`, `init`, MCP `terrane_std_catalog`, Wave M1):**
+  - Added `plates/terrane_native/.trn/main/30_tools.trn` plus `cli/init/catalog::list_std_catalog_at` (with full multi-level ancestor `_plate.trn.v.md` policy composition) and `cli/init/scaffold::init_project_at`, bringing 7 more CLI commands and MCP `terrane_std_catalog` (`tool_id = 9`) onto the standalone Stage-2 self-rebuilt zero-Rust binary (`~1.67 MB`, bit-exact `Stage 1 == Stage 2`).
 - **Stage-0 Rust Burn-Down Below 16,000 LOC (`16,978 -> 15,992 LOC`, `-986 LOC`, `58 -> 54` files, Wave L3):**
   - Unified status-framed `cli.wasm` calls via `wasm::{call_cli_framed, call_cli_framed_default}`, unified Wasmtime `"env"` host binding via `wrap_env` across `fs_rt`, `http_rt`, `db_rt`, `net_rt`, `chan_rt`, `async_rt`, `smt_rt`, and `wasm_exec_rt`, and deduplicated `Type::from_name`, `TlvReader::{read_str_map, read_bytes_map}`, `decode_verify_failures`, and `load_planned_member`.
   - Folded 4 single-purpose glue modules (`wasm/wasm_exec_typed.rs` into `wasm_exec_rt.rs`, `wasm/component_host.rs` into `component_rt.rs`, `cli/cli_bridge.rs` into `main.rs`, and `smt/cache.rs` into `smt/worker.rs` with `LazyLock`), and removed single-caller formatting indirection in `cli/cli_workspace.rs`, cutting Stage-0 Rust from `23,809` LOC (`105` files) down to `15,992` LOC (`54` files, `-32.8%`) with zero public API regressions.

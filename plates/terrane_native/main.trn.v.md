@@ -3,11 +3,13 @@
 Standalone zero-Rust native `terrane` CLI entrypoint supporting `--help`, `--version`, `lex`,
 `parse`, `check`, `prove` (via direct-kernel POSIX `smt.z3`), recursive `lint <dir|file>` (via
 direct-kernel `fs.list`), `verify <spec|dir>` (single-spec and recursive directory verification
-with multi-file `.trn/` and cross-plate dependency linking), `build <plate> [--native] [-o <out>]`
+with multi-file `.trn/` and cross-plate dependency linking), `plate inspect <name>`, `plate verify <name>`,
+`wit <spec>`, `openapi <spec> [-o <out>]`, `doc <specs_dir> --out <dir>`, `init [name] [--lib|--workspace] [--force]`,
+`std list [filter] [--plates-dir <dir>] [--json]`, `build <plate> [--native] [-o <out>]`
 (multi-module Plate resolution, cross-plate dependency linking, and bit-exact self-rebuilding),
 `emit` (`.wasm`), `emit --native` (directly executable `0755` ARM64 Mach-O & Linux x86-64 ELF64
 binaries), and `mcp` (JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp/proto`, supporting
-`terrane_check`, `terrane_prove`, `terrane_prove_fn`, and `terrane_verify_file`).
+`terrane_check`, `terrane_prove`, `terrane_prove_fn`, `terrane_verify_file`, and `terrane_std_catalog`).
 
 ## Permissions
 - Only: `alloc, io, fs, smt`
@@ -15,6 +17,8 @@ binaries), and `mcp` (JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp
 ## Dependencies
 - `std` (allow: `alloc, fs`)
 - `cli/argv` (allow: `alloc`)
+- `cli/doc` (allow: `alloc, fs`)
+- `cli/init` (allow: `alloc, fs`)
 - `cli/mcp` (allow: `alloc`)
 - `cli/plate` (allow: `alloc, fs`)
 - `compiler` (allow: `alloc`)
