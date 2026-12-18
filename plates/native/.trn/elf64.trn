@@ -4,18 +4,18 @@
 
   (const BASE_VADDR i64 4194304)
   (const HDR_SIZE i64 120)
-  (const MAX_BODY i64 500000)
+  (const MAX_BODY i64 2162688)
 
   (fn pack_elf64_x86_64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 524288) (le (len rodata) 65536)))
+    (req (and (le (len code) 2097152) (le (len rodata) 65536)))
     (ret bytes)
     (body
       (let clen (len code))
       (let rlen (len rodata))
       (if (eq clen 0) (then (ret (alloc_bytes 0))))
-      (let code_aligned (band (add clen 15) (bnot 15)))
+      (let code_aligned (mul (div (add clen 15) 16) 16))
       (let pad (sub code_aligned clen))
       (let body_len (add code_aligned rlen))
       (if (gt body_len MAX_BODY) (then (ret (alloc_bytes 0))))

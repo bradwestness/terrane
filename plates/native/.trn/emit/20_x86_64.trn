@@ -100,7 +100,7 @@
     (eff)
     (ret unit)
     (body
-      (if (or (lt disp_off 0) (gt disp_off MAX_CODE) (lt target_off 0) (gt target_off 524288))
+      (if (or (lt disp_off 0) (gt disp_off MAX_CODE) (lt target_off 0) (gt target_off (add MAX_CODE MAX_RO)))
         (then (do (call fail_emit ctx 3)) (ret unit)))
       (do (call patch_u32_le ctx disp_off (sub target_off (add disp_off 4))))))
 

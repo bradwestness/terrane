@@ -6,7 +6,7 @@
   (const PAGE_SIZE i64 16384)
   (const CODE_OFF i64 4096)
   (const TEXT_VM i64 4294967296)
-  (const MAX_BODY i64 458752)
+  (const MAX_BODY i64 1032192)
 
   (fn push_u32_be
     (params (mut b sb::StrBuf) (val v i64))
@@ -70,7 +70,7 @@
   (fn build_load_commands
     (params (val text_sz i64) (val code_len i64) (val cs_len i64))
     (eff alloc)
-    (req (and (ge text_sz 0) (le text_sz 1048576) (ge code_len 0) (le code_len 524288) (ge cs_len 0) (le cs_len 65536)))
+    (req (and (ge text_sz 0) (le text_sz 1048576) (ge code_len 0) (le code_len 1032192) (ge cs_len 0) (le cs_len 65536)))
     (ret bytes)
     (body
       (let c (call sb::str_buf_new 512))
@@ -129,7 +129,7 @@
   (fn build_code_sig
     (params (ref text_seg bytes) (val text_sz i64) (val n_slots i64) (val cd_len i64) (val sb_len i64))
     (eff alloc)
-    (req (and (ge n_slots 1) (le n_slots 128) (eq (len text_seg) text_sz) (eq text_sz (mul n_slots 4096))))
+    (req (and (ge n_slots 1) (le n_slots 256) (eq (len text_seg) text_sz) (eq text_sz (mul n_slots 4096))))
     (ret bytes)
     (body
       (let out (call sb::str_buf_new 512))
@@ -177,13 +177,13 @@
   (fn pack_macho_arm64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 524288) (le (len rodata) 65536)))
+    (req (and (le (len code) 2097152) (le (len rodata) 65536)))
     (ret bytes)
     (body
       (let clen (len code))
       (let rlen (len rodata))
       (if (eq clen 0) (then (ret (alloc_bytes 0))))
-      (let code_aligned (band (add clen 15) (bnot 15)))
+      (let code_aligned (mul (div (add clen 15) 16) 16))
       (let body_len (add code_aligned rlen))
       (if (gt body_len MAX_BODY) (then (ret (alloc_bytes 0))))
       (let raw_end (add CODE_OFF body_len))
@@ -212,7 +212,7 @@
       (if (gt rlen 0) (then (copy_bytes seg (add CODE_OFF code_aligned) rodata 0 rlen)))
       (let sig (call build_code_sig seg text_sz n_slots cd_len sb_len))
       (let total (add text_sz (len sig)))
-      (if (gt total 524288) (then (ret (alloc_bytes 0))))
+      (if (gt total 1114112) (then (ret (alloc_bytes 0))))
       (let out (alloc_bytes total))
       (copy_bytes out 0 seg 0 text_sz)
       (copy_bytes out text_sz sig 0 (len sig))

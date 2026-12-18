@@ -309,3 +309,154 @@ fn find_spec_mount_root(spec_path: &Path) -> (PathBuf, String) {
         .replace('\\', "/");
     (mount, rel)
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LintProfile {
+    Core,
+    Wasm,
+}
+
+pub(crate) fn cmd_lint(paths: &[PathBuf], profile: LintProfile, json: bool) -> Result<()> {
+    let roots = if paths.is_empty() {
+        vec![PathBuf::from("plates")]
+    } else {
+        paths.to_vec()
+    };
+    let (mut fs_files, mut fs_host_mounts) = (
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    );
+    let mut req = terrane::wasm::tlv::TlvWriter::with_capacity(256);
+    req.push_u8(u8::from(matches!(profile, LintProfile::Core)));
+    req.push_u8(u8::from(json));
+    req.push_u32(roots.len());
+    for (idx, root) in roots.iter().enumerate() {
+        let disp = root.display().to_string();
+        if root.is_file() {
+            let key = format!("f{idx}");
+            fs_files.insert(
+                key.clone(),
+                fs::read(root)
+                    .with_context(|| format!("failed to read spec '{}'", root.display()))?,
+            );
+            req.push_u8(0);
+            req.push_u32_str(&key);
+            req.push_u32_str(&disp);
+        } else if root.is_dir() {
+            let key = format!("r{idx}");
+            fs_host_mounts.insert(key.clone(), root.clone());
+            req.push_u8(1);
+            req.push_u32_str(&key);
+            req.push_u32_str(&disp);
+        } else {
+            bail!("lint target '{}' does not exist", root.display());
+        }
+    }
+    let cfg = terrane::wasm::RunConfig {
+        fuel_limit: 500_000_000,
+        fs_files,
+        fs_host_mounts,
+        fs_read_only: true,
+        ..terrane::wasm::RunConfig::default()
+    };
+    let out = terrane::wasm::run_wasm_args(
+        terrane::wasm::BOOTSTRAP_CLI_WASM,
+        "lint_specs",
+        &[terrane::wasm::WasmArg::Bytes(&req.into_vec())],
+        terrane::wasm::OutputKind::Bytes,
+        &cfg,
+    )
+    .context("self-hosted cli.wasm::lint_specs failed")?
+    .output_bytes
+    .unwrap_or_default();
+    let Some((&status, body)) = out.split_first() else {
+        bail!("cli.wasm::lint_specs returned empty output");
+    };
+    let text = String::from_utf8_lossy(body);
+    match status {
+        0 => {
+            print!("{text}");
+            Ok(())
+        }
+        1 => {
+            if json {
+                print!("{text}");
+            } else {
+                eprint!("{text}");
+            }
+            std::process::exit(1);
+        }
+        _ => bail!("{text}"),
+    }
+}
+
+pub(crate) fn cmd_test(
+    target: Option<&Path>,
+    filter: Option<&str>,
+    plates_dir: Option<&Path>,
+    z3: String,
+    seed: u64,
+    json: bool,
+) -> Result<()> {
+    let root = target.map_or_else(default_plates_root, Path::to_path_buf);
+    let mut plate_search_roots = Vec::new();
+    if let Some(pd) = plates_dir {
+        plate_search_roots.push(pd.to_path_buf());
+    } else {
+        let def = default_plates_root();
+        if def.is_dir() {
+            plate_search_roots.push(def);
+        }
+        let cwd = PathBuf::from(".");
+        if !plate_search_roots.iter().any(|p| p == &cwd) {
+            plate_search_roots.push(cwd);
+        }
+    }
+    let cfg = VerifyConfig {
+        z3: Z3Config {
+            binary: z3,
+            ..Z3Config::default()
+        },
+        property_seed: seed,
+        plate_search_roots,
+        ..VerifyConfig::default()
+    };
+    let report = terrane::spec::run_test_suite(&root, filter, &cfg)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        let mut w = terrane::wasm::tlv::TlvWriter::with_capacity(512);
+        w.push_u8(u8::from(report.passed));
+        w.push_u32(report.specs_run);
+        w.push_u32(report.specs_passed);
+        w.push_u32(report.tests_passed);
+        w.push_u32_str(&root.display().to_string());
+        w.push_u8(u8::from(filter.is_some()));
+        w.push_u32_str(filter.unwrap_or(""));
+        for r in &report.results {
+            w.push_u8(u8::from(r.passed));
+            w.push_u8(u8::from(r.expected_failure));
+            w.push_u32_str(&r.spec);
+            w.push_u32(r.scenarios_passed);
+            w.push_u32(r.obligations_proved);
+            w.push_u32(r.obligations_total);
+            w.push_i64(i64::from_ne_bytes(r.peak_fuel.to_ne_bytes()));
+            w.push_u32(r.peak_arena_bytes as usize);
+            w.push_u32(r.failures.len());
+            for f in &r.failures {
+                w.push_u32_str(&f.stage);
+                w.push_u32_str(&f.message);
+            }
+        }
+        let out = terrane::wasm::call_cli_bytes(
+            "format_test_suite_report",
+            &[terrane::wasm::WasmArg::Bytes(&w.into_vec())],
+            100_000_000,
+        )?;
+        print!("{}", String::from_utf8_lossy(&out));
+    }
+    if !report.passed {
+        bail!("terrane test failed");
+    }
+    Ok(())
+}

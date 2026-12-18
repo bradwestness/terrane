@@ -1,0 +1,249 @@
+; Standalone zero-Rust native `terrane` CLI executable (`plates/terrane_native`).
+; Executes lex, parse, check, prove (via direct-kernel OS z3), lint, emit (.wasm), and emit --native.
+(module terrane_native/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (fn read_u32_le
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt off 0) (gt (add off 4) (len b))) (then (ret 0)))
+      (let b0 (load_u8 b off))
+      (let b1 (load_u8 b (add off 1)))
+      (let b2 (load_u8 b (add off 2)))
+      (let b3 (load_u8 b (add off 3)))
+      (ret (bor (bor b0 (shl b1 8)) (bor (shl b2 16) (shl b3 24))))))
+
+  ; Finds first TLV entry with `want_tag` in `router_res[2..]`, returning slice or empty bytes.
+  (fn find_tlv_bytes
+    (params (ref res bytes) (val want_tag i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len res))
+      (let_mut pos 2)
+      (let_mut g 0)
+      (while
+        (inv (and (ge pos 2) (le pos n) (ge g 0) (le g 256)))
+        (decreases (sub 256 g))
+        (and (le (add pos 5) n) (lt g 256))
+        (let tag (load_u8 res pos))
+        (let vlen (call read_u32_le res (add pos 1)))
+        (let vstart (add pos 5))
+        (if (or (lt vlen 0) (gt vlen (sub n vstart))) (then (break)))
+        (if (eq tag want_tag) (then (ret (subslice_bytes res vstart vlen))))
+        (set pos (add vstart vlen))
+        (set g (add g 1)))
+      (ret (alloc_bytes 0))))
+
+  ; Returns `true` iff `router_res[2..]` contains a TLV entry with `want_tag`.
+  (fn has_tlv_tag
+    (params (ref res bytes) (val want_tag i64))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len res))
+      (let_mut pos 2)
+      (let_mut g 0)
+      (while
+        (inv (and (ge pos 2) (le pos n) (ge g 0) (le g 256)))
+        (decreases (sub 256 g))
+        (and (le (add pos 5) n) (lt g 256))
+        (let tag (load_u8 res pos))
+        (let vlen (call read_u32_le res (add pos 1)))
+        (let vstart (add pos 5))
+        (if (or (lt vlen 0) (gt vlen (sub n vstart))) (then (break)))
+        (if (eq tag want_tag) (then (ret true)))
+        (set pos (add vstart vlen))
+        (set g (add g 1)))
+      (ret false)))
+
+  (fn is_unsat_response
+    (params (ref out bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (ge (len out) 5) (call cur::slices_eq out 0 5 "unsat" 0 5)))))
+
+  (fn find_next_query
+    (params (ref smt bytes) (val from i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len smt))
+      (let_mut i from)
+      (while
+        (inv (and (ge i from) (le i n)))
+        (decreases (sub n i))
+        (le (add i 8) n)
+        (if (and (or (eq i 0) (eq (load_u8 smt (sub i 1)) 10))
+                 (call cur::slices_eq smt i 8 ";@@QUERY" 0 8))
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn run_prove
+    (params (ref path bytes) (val mode i64))
+    (eff alloc io fs smt)
+    (ret i64)
+    (body
+      (if (not (host fs.exists path))
+        (then (do (host io.write_err "error: file not found\n")) (ret 1)))
+      (let src (host fs.read_bytes path))
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (let chk (call compiler/ir_checker::check_module src ast))
+      (if (or (lt (len chk) 2) (gt (load chk 0) 0))
+        (then (do (host io.write_err "prove failed: static check error\n")) (ret 1)))
+      (let smt (call compiler/smt_vcgen::generate_vcs_mode src ast mode))
+      (let n (len smt))
+      (let_mut qstart (call find_next_query smt 0))
+      (let_mut total 0)
+      (let_mut proved 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g 2048)))
+        (decreases (sub 2048 g))
+        (and (ge qstart 0) (lt qstart n) (lt g 2048))
+        (let nxt (call find_next_query smt (add qstart 8)))
+        (let qend (select (ge nxt 0) nxt n))
+        (let query (subslice_bytes smt qstart (sub qend qstart)))
+        (let ans (host smt.z3 query))
+        (set total (add total 1))
+        (if (call is_unsat_response ans)
+          (then (set proved (add proved 1))))
+        (set qstart nxt)
+        (set g (add g 1)))
+      (if (eq proved total)
+        (then
+          (do (host io.write_bytes "prove ok: ") (host io.write_i64 proved) (host io.write_bytes "/") (host io.write_i64 total) (host io.write_bytes " proved\n"))
+          (ret 0))
+        (else
+          (do (host io.write_err "prove failed: ") (host io.write_i64 proved) (host io.write_bytes "/") (host io.write_i64 total) (host io.write_bytes " proved\n"))
+          (ret 1)))))
+
+  (fn run_emit
+    (params (ref path bytes) (ref out_path bytes) (val is_native bool))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (or (eq (len out_path) 0) (not (host fs.exists path)))
+        (then (do (host io.write_err "error: emit requires existing <file> and -o <out>\n")) (ret 1)))
+      (let src (host fs.read_bytes path))
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (let chk (call compiler/ir_checker::check_module src ast))
+      (if (or (lt (len chk) 2) (gt (load chk 0) 0))
+        (then (do (host io.write_err "emit failed: static check error\n")) (ret 1)))
+      (if is_native
+        (then
+          (let is_mac (host fs.exists "/System/Library/CoreServices/SystemVersion.plist"))
+          (let res (select is_mac
+            (call native/emit::emit_native_macho_arm64 src)
+            (call native/emit::emit_native_elf64_x86_64 src)))
+          (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
+            (then
+              (if (gt (len res) 1)
+                (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))) (host io.write_err "\n"))))
+              (ret 1)))
+          (let payload (subslice_bytes res 1 (sub (len res) 1)))
+          (let ok (host fs.write_bytes out_path payload))
+          (if (not ok) (then (do (host io.write_err "error: failed writing output\n")) (ret 1)))
+          (do (host io.write_bytes "native emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len payload)) (host io.write_bytes " bytes)\n"))
+          (ret 0))
+        (else
+          (let wasm (call compiler/wasm_emit::emit_module src ast))
+          (if (eq (len wasm) 0) (then (do (host io.write_err "error: wasm emission failed\n")) (ret 1)))
+          (let ok (host fs.write_bytes out_path wasm))
+          (if (not ok) (then (do (host io.write_err "error: failed writing wasm\n")) (ret 1)))
+          (do (host io.write_bytes "wasm emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len wasm)) (host io.write_bytes " bytes)\n"))
+          (ret 0)))))
+
+  (fn run_check_or_lex_parse
+    (params (val cmd i64) (ref path bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (not (host fs.exists path))
+        (then (do (host io.write_err "error: file not found\n")) (ret 1)))
+      (let src (host fs.read_bytes path))
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (if (eq cmd 11)
+        (then
+          (let ntoks (select (ge (len toks) 2) (load toks 1) 0))
+          (do (host io.write_bytes "lex ok: ") (host io.write_i64 ntoks) (host io.write_bytes " tokens\n"))
+          (ret 0)))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (if (eq cmd 12)
+        (then
+          (let nnodes (select (ge (len ast) 2) (load ast 1) 0))
+          (do (host io.write_bytes "parse ok: ") (host io.write_i64 nnodes) (host io.write_bytes " nodes\n"))
+          (ret 0)))
+      (let chk (call compiler/ir_checker::check_module src ast))
+      (let errs (select (ge (len chk) 2) (load chk 0) 1))
+      (let fns (select (ge (len chk) 2) (load chk 1) 0))
+      (if (eq errs 0)
+        (then
+          (do (host io.write_bytes "check ok: ") (host io.write_i64 fns) (host io.write_bytes " fn(s), 0 errors\n"))
+          (ret 0))
+        (else
+          (do (host io.write_err "check failed: ") (host io.write_i64 errs) (host io.write_bytes " error(s)\n"))
+          (ret 1)))))
+
+  (fn run_lint_file
+    (params (ref path bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (not (host fs.exists path))
+        (then (do (host io.write_err "error: spec file not found\n")) (ret 1)))
+      (let src (host fs.read_bytes path))
+      (let parsed (call compiler/spec_parser::parse_spec_md src))
+      (if (and (ge (len parsed) 2) (eq (load parsed 0) 0))
+        (then
+          (do (host io.write_bytes "lint ok: ") (host io.write_bytes path) (host io.write_bytes "\n"))
+          (ret 0))
+        (else
+          (do (host io.write_err "lint failed: ") (host io.write_err path) (host io.write_err "\n"))
+          (ret 1)))))
+
+  (fn main
+    (params)
+    (eff alloc io fs smt)
+    (ret i64)
+    (body
+      (let argv (host io.args))
+      (let res (call cli/argv/router::parse_argv argv "0.2.0"))
+      (if (eq (len res) 0) (then (ret 2)))
+      (let st (load_u8 res 0))
+      (if (eq st 1)
+        (then
+          (do (host io.write_bytes (subslice_bytes res 1 (sub (len res) 1))))
+          (ret 0)))
+      (if (eq st 2)
+        (then
+          (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))))
+          (ret 2)))
+      (let cmd (load_u8 res 1))
+      (let file (call find_tlv_bytes res 1))
+      (if (or (eq cmd 1) (eq cmd 11) (eq cmd 12))
+        (then (ret (call run_check_or_lex_parse cmd file))))
+      (if (eq cmd 2)
+        (then
+          (let_mut mode 0)
+          (if (call has_tlv_tag res 4) (then (set mode 1)))
+          (let mstr (call find_tlv_bytes res 11))
+          (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
+          (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
+          (ret (call run_prove file mode))))
+      (if (eq cmd 4)
+        (then
+          (let out_p (call find_tlv_bytes res 14))
+          (let is_nat (call has_tlv_tag res 34))
+          (ret (call run_emit file out_p is_nat))))
+      (if (eq cmd 20)
+        (then (ret (call run_lint_file file))))
+      (do (host io.write_err "error: command not yet enabled in terrane_native\n"))
+      (ret 2))))

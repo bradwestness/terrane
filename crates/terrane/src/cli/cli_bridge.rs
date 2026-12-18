@@ -2,7 +2,7 @@
 //! executing CLI argument routing (`parse_argv`) inside Wasmtime and returning the decoded
 //! command ID and parsed TLV fields directly for dispatch.
 
-use crate::cli::lint_cmd::LintProfile;
+use crate::cli::spec_cmd::LintProfile;
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 use terrane::wasm::tlv::TlvReader;
