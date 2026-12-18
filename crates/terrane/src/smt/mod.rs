@@ -3,7 +3,6 @@
 
 mod cache;
 mod pool;
-mod solver;
 mod worker;
 
 use crate::ir::Span;
@@ -11,8 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
-pub use cache::proof_cache_key;
-pub use solver::{SmtQuery, Z3Config, run_z3_query};
+pub use cache::{SmtQuery, Z3Config, proof_cache_key, run_z3_query};
 
 /// Errors returned when invoking the external SMT solver.
 #[derive(Debug, Error)]

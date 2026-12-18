@@ -11,8 +11,7 @@ use anyhow::{Context, Result, bail};
 use cli::cli_bridge::{
     CliFields, CliOutcome, DEFAULT_RUN_SEED, DEFAULT_VERIFY_SEED, parse_cli_argv,
 };
-use cli::component_cmd::{cmd_compose_plate, cmd_run_component_file};
-use cli::init_cmd::{InitMode, cmd_init, cmd_std_list};
+use cli::init_cmd::{InitMode, cmd_compose_plate, cmd_init, cmd_run_component_file, cmd_std_list};
 use cli::mcp;
 use cli::plate_cmd::{
     cmd_bootstrap, cmd_build_plate, cmd_plate_inspect, cmd_plate_verify, cmd_pull_plate,

@@ -1,7 +1,7 @@
 //! Single persistent `z3 -in -smt2` subprocess with `(reset)` reuse, sentinel framing,
 //! and a hard wall-clock timeout watchdog.
 
-use crate::smt::solver::{SmtQuery, SolverOutcome, parse_get_value};
+use crate::smt::cache::{SmtQuery, SolverOutcome, parse_get_value};
 use crate::smt::{ObligationStatus, SmtError};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, BufWriter, Write};
