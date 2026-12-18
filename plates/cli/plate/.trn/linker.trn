@@ -866,6 +866,22 @@
       (if (lt (len res) 1) (then (ret (alloc_bytes 1))))
       (ret res)))
 
+  (fn discover_plate_bound
+    (params (val root_count i64) (ref plate_name bytes) (ref binds bytes))
+    (eff alloc fs)
+    (req (and (ge root_count 0) (le root_count 64) (le (len plate_name) 256) (le (len binds) 65536)))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let plan0 (call discover_plate_multi root_count plate_name))
+      (if (and (le (len plan0) 4194304) (call cli/plate/parts::plan_has_members plan0))
+        (then (ret plan0)))
+      (let target (call cli/plate/parts::lookup_binding binds plate_name))
+      (if (or (eq (len target) 0) (gt (len target) 256)) (then (ret plan0)))
+      (let plan1 (call discover_plate_multi root_count target))
+      (if (or (ne (load_u8 plan1 0) 0) (gt (len plan1) 4194304)) (then (ret plan0)))
+      (ret (call cli/plate/parts::alias_plate_plan plan1 plate_name))))
+
   ; Checks `merkle_hash.starts_with(pin)` and pushes a `Merkle hash mismatch` error if violated.
   (fn verify_hash_pin
     (params
@@ -2027,7 +2043,7 @@
   ; Phase 2: BFS-resolves transitive `## Dependencies` plates & verifies transitive hash pins.
   (fn resolve_transitive_deps
     (params
-      (val root_count i64)
+      (val root_count i64) (ref binds bytes)
       (mut plate_meta buf) (mut plate_cnt_b buf)
       (mut cat_mems buf) (mut cat_mem_cnt_b buf)
       (mut mem_deps buf) (mut mem_dep_cnt_b buf)
@@ -2035,7 +2051,7 @@
       (mut cat_sb std/alloc/str_buf::StrBuf)
       (mut err_spans buf) (mut err_cnt buf) (mut err_sb std/alloc/str_buf::StrBuf))
     (eff alloc fs)
-    (req (and (ge root_count 0) (le root_count 64)
+    (req (and (ge root_count 0) (le root_count 64) (le (len binds) 65536)
               (ge (len plate_meta) (mul MAX_PLATES PLATE_STRIDE)) (ge (len plate_cnt_b) 1)
               (ge (len cat_mems) (mul MAX_CAT_MEMS CAT_MEM_STRIDE)) (ge (len cat_mem_cnt_b) 1)
               (ge (len mem_deps) (mul MAX_MEM_DEPS MEM_DEP_STRIDE)) (ge (len mem_dep_cnt_b) 1)
@@ -2063,7 +2079,7 @@
             (let mh (call copy_slice csnap0 (load plate_meta (add pb 2)) (load plate_meta (add pb 3))))
             (do (call verify_hash_pin sub_name sub_hash mh err_spans err_cnt err_sb)))
           (elif (le (len sub_name) 256)
-            (let plan (call discover_plate_multi root_count sub_name))
+            (let plan (call discover_plate_bound root_count sub_name binds))
             (if (ne (load_u8 plan 0) 0)
               (then (do (call push_err err_spans err_cnt err_sb (call copy_slice plan 1 (sub (len plan) 1)))))
               (else
@@ -2338,11 +2354,12 @@
       (let_mut direct_plate_cnt 0)
       (let direct_mems (alloc (mul MAX_DIRECT DIRECT_STRIDE)))
       (let_mut direct_mem_cnt 0)
+      (let_mut binds (call cli/plate/parts::parse_link_bindings req_tlv pos dep_count))
 
       ; 1. Load direct `## Dependencies` plates, verify hash pins, populate `direct_mems`
       (let_mut di 0)
       (while
-        (inv (and (ge di 0) (le di dep_count) (ge pos 0) (le pos rlen)
+        (inv (and (ge di 0) (le di dep_count) (ge pos 0) (le pos rlen) (le (len binds) 65536)
                   (ge direct_plate_cnt 0) (le direct_plate_cnt MAX_PLATES)
                   (ge direct_mem_cnt 0) (le direct_mem_cnt MAX_DIRECT)
                   (ge (get cat_sb count) 0) (le (get cat_sb count) (len (get cat_sb data)))
@@ -2375,12 +2392,13 @@
             (let_mut pidx existing_p)
             (if (lt pidx 0)
               (then
-                (let plan (call discover_plate_multi root_count dp_name))
+                (let plan (call discover_plate_bound root_count dp_name binds))
                 (if (ne (load_u8 plan 0) 0)
                   (then
                     (do (call push_err err_spans err_cnt err_sb (call copy_slice plan 1 (sub (len plan) 1)))))
                   (else
-                    (set pidx (call ingest_plate_plan plan plate_meta plate_cnt_b cat_mems cat_mem_cnt_b mem_deps mem_dep_cnt_b pend_q pend_tail_b cat_sb))))))
+                    (set pidx (call ingest_plate_plan plan plate_meta plate_cnt_b cat_mems cat_mem_cnt_b mem_deps mem_dep_cnt_b pend_q pend_tail_b cat_sb))
+                    (set binds (call cli/plate/parts::harvest_plate_bindings root_count dp_name binds))))))
             (if (and (ge pidx 0) (lt pidx MAX_PLATES))
               (then
                 (let csnap (get cat_sb data))
@@ -2434,7 +2452,7 @@
         (then (ret (call finish_errs err_spans ec1 err_sb))))
 
       ; 2. BFS-resolve transitive `## Dependencies` plates & verify transitive hash pins
-      (do (call resolve_transitive_deps root_count plate_meta plate_cnt_b cat_mems cat_mem_cnt_b mem_deps mem_dep_cnt_b pend_q pend_tail_b cat_sb err_spans err_cnt err_sb))
+      (do (call resolve_transitive_deps root_count binds plate_meta plate_cnt_b cat_mems cat_mem_cnt_b mem_deps mem_dep_cnt_b pend_q pend_tail_b cat_sb err_spans err_cnt err_sb))
 
       (let ec2 (load err_cnt 0))
       (if (and (gt ec2 0) (le ec2 MAX_ERRS))

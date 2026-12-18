@@ -109,7 +109,7 @@
       (let_mut lres (alloc_bytes 0))
       (if (call spec_has_deps parsed)
         (then
-          (let lreq (call build_link_request spec_src raw_src))
+          (let lreq (call build_link_request_for_spec spec_path spec_src raw_src))
           (if (gt (len lreq) 4194304) (then (ret false)))
           (set lres (call cli/plate/linker::link_module lreq))
           (if (or (lt (len lres) 5) (ne (load_u8 lres 0) 0)) (then (ret false)))

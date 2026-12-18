@@ -75,7 +75,6 @@ jobs:
           /tmp/terrane-native-s2 verify plates/std/core
           /tmp/terrane-native-s2 run plates/greeter
           /tmp/terrane-native-s2 run plates/greeter -- World
-          /tmp/terrane-native-s2 test plates/std
-          /tmp/terrane-native-s2 test plates/htmx
-          /tmp/terrane-native-s2 test plates/compiler
+          /tmp/terrane-native-s2 verify plates/orders_api/api.trn.v.md
+          /tmp/terrane-native-s2 test plates
           /tmp/terrane-native-s2 graph plates/std/core/.trn/fmt.trn
