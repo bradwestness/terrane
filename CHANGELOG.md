@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the released Terrane CLI path in CI.
 
 ### Added
+- **Full 9/9 Bare-Metal MCP Tool Parity (`plates/terrane_native/.trn/main/{50_mcp_graph,55_mcp_tools}.trn`, Wave Q2):**
+  - Implemented stateful in-memory semantic graph storage (`terrane_graph_put` for both full modules and standalone `(fn ...)` upserts, `terrane_graph_snapshot` with deterministic BLAKE3 node & module root hashes), workspace-backed `terrane_check` / `terrane_prove`, inline `terrane_verify_spec`, and bare-metal native-compiled `terrane_run` (returning decoded `i64`/`bool`/`bytes`/`unit` values via `(host fs.exec ...)`), bringing zero-Rust `terrane-native mcp` to **9/9 (100%) MCP tool parity** (`Stage 1 == Stage 2` bit-exact at `2,410,875 B`).
+  - Expanded `assert_native_mcp_stdio` in `crates/terrane/tests/native_emit_e2e.rs` to test all 9/9 MCP tools (12 sequential JSON-RPC 2.0 requests) against Stage-2 `terrane-native`.
 - **Bare-Metal WebAssembly Component Emission (`--component`) & Composition (`plate compose`) (`plates/terrane_native/`, Wave Q1):**
   - Added `cli/component` dependency to `plates/terrane_native/main.trn.v.md` and wired `cli/spec/ir_meta::encode_component_req`, `cli/component/emit::emit_component`, and `cli/component/compose::compose_components` into zero-Rust bare-metal `terrane-native` (`emit --component`, `build --component`, and `plate compose --dep <alias>=<provider.wasm> --out <out.wasm>` — **21/24** CLI commands now run natively with zero Rust/Wasmtime; `Stage 1 == Stage 2` bit-exact at `2,377,851 B`).
   - Added end-to-end bare-metal Component emission & composition tests in `crates/terrane/tests/native_emit_e2e.rs` and enforced `build --component`, `emit --component`, and `plate compose` in `.github/workflows/ci.yml`'s Zero-Rust bare-metal self-hosting gate.
