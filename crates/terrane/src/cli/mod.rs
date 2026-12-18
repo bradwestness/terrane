@@ -7,7 +7,6 @@ pub mod component_cmd;
 pub mod init_cmd;
 pub mod lint_cmd;
 pub mod mcp;
-pub mod mcp_bridge;
 pub mod mcp_files;
 pub mod oci_cmd;
 pub mod openapi_cmd;

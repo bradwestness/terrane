@@ -4,17 +4,72 @@
 //! tool lookup, and MCP result envelope serialization execute inside Terrane's self-hosted
 //! `plates/cli/.trn/bootstrap/cli.wasm` (`cli/mcp/proto`).
 
-use crate::cli::mcp_bridge::{McpRouteAction, mcp_route_line_wasm, mcp_wrap_tool_result_wasm};
-use anyhow::Result;
+use crate::cli::cli_bridge::CLI_BRIDGE_FUEL;
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::io::{self, BufRead, Write};
 use terrane::ir::{GraphStore, format_module};
 use terrane::smt::Z3Config;
 use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+use terrane::wasm::tlv::TlvReader;
 use terrane::wasm::{
-    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, parse_function, parse_module,
-    run_compile_verify_self_hosted, run_wasm,
+    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, WasmArg, call_cli_bytes,
+    parse_function, parse_module, run_compile_verify_self_hosted, run_wasm,
 };
+
+enum McpRouteAction {
+    Ignore,
+    Respond(String),
+    Dispatch {
+        tool_id: u8,
+        id_raw: String,
+        args_json: String,
+    },
+}
+
+fn mcp_route_line_wasm(line: &[u8]) -> Result<McpRouteAction> {
+    let bytes = call_cli_bytes(
+        "mcp_route_line",
+        &[
+            WasmArg::Bytes(line),
+            WasmArg::Bytes(env!("CARGO_PKG_VERSION").as_bytes()),
+        ],
+        CLI_BRIDGE_FUEL,
+    )
+    .context("self-hosted cli.wasm::mcp_route_line failed")?;
+    let Some((&act, rest)) = bytes.split_first() else {
+        bail!("cli.wasm::mcp_route_line returned empty output");
+    };
+    match act {
+        0 => Ok(McpRouteAction::Ignore),
+        1 => Ok(McpRouteAction::Respond(
+            String::from_utf8(rest.to_vec()).context("non-UTF-8 MCP response")?,
+        )),
+        2 => {
+            let mut r = TlvReader::new(rest, "mcp_route_line");
+            Ok(McpRouteAction::Dispatch {
+                tool_id: r.read_u8()?,
+                id_raw: r.read_str()?,
+                args_json: r.read_str()?,
+            })
+        }
+        other => bail!("cli.wasm::mcp_route_line returned unknown action {other}"),
+    }
+}
+
+fn mcp_wrap_tool_result_wasm(id_raw: &str, payload_text: &str, is_error: bool) -> Result<String> {
+    let bytes = call_cli_bytes(
+        "mcp_wrap_tool_result",
+        &[
+            WasmArg::Bytes(id_raw.as_bytes()),
+            WasmArg::Bytes(payload_text.as_bytes()),
+            WasmArg::Scalar(i64::from(is_error)),
+        ],
+        CLI_BRIDGE_FUEL,
+    )
+    .context("self-hosted cli.wasm::mcp_wrap_tool_result failed")?;
+    String::from_utf8(bytes).context("non-UTF-8 wrapped MCP tool result")
+}
 
 struct OracleState {
     graph: GraphStore,
