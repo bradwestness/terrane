@@ -1235,6 +1235,7 @@ fn assert_native_plate_build_and_self_rebuild(
     assert_native_stage2_bootstrap_test_graph(&stage2_cli, root);
     assert_native_policy_caps_and_complexity(&stage2_cli, root);
     assert_native_component_emit_and_compose(&stage2_cli, root);
+    assert_native_oci_push_and_pull(&stage2_cli, root);
 }
 
 #[cfg(any(
@@ -1529,5 +1530,195 @@ fn assert_native_component_emit_and_compose(native_cli: &std::path::Path, root: 
     )
     .expect("execute composed component");
     assert_eq!(res.stdout, "Hello, Terrane!\n");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+#[allow(clippy::too_many_lines)]
+fn assert_native_oci_push_and_pull(native_cli: &std::path::Path, root: &std::path::Path) {
+    use std::collections::BTreeMap;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind native OCI mock");
+    let addr = listener.local_addr().expect("oci mock addr");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let blobs = Arc::new(Mutex::new(BTreeMap::<String, Vec<u8>>::new()));
+    let manifests = Arc::new(Mutex::new(BTreeMap::<String, Vec<u8>>::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (b_srv, m_srv, s_srv) = (
+        Arc::clone(&blobs),
+        Arc::clone(&manifests),
+        Arc::clone(&stop),
+    );
+    let srv = std::thread::spawn(move || {
+        while !s_srv.load(Ordering::Relaxed) {
+            let Ok((mut st, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            };
+            let _ = st.set_nonblocking(false);
+            let (mut buf, mut chunk) = (Vec::new(), [0u8; 4096]);
+            let Some(sep) = (loop {
+                match st.read(&mut chunk) {
+                    Ok(0) | Err(_) => break None,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break Some(p);
+                        }
+                    }
+                }
+            }) else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&buf[..sep]).into_owned();
+            let mut lines = head.lines();
+            let mut rl = lines.next().unwrap_or("").split_whitespace();
+            let (method, path) = (rl.next().unwrap_or(""), rl.next().unwrap_or(""));
+            let mut clen = 0usize;
+            let mut auth = String::new();
+            for l in lines {
+                if let Some((k, v)) = l.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        clen = v.trim().parse().unwrap_or(0);
+                    } else if k.eq_ignore_ascii_case("authorization") {
+                        v.trim().clone_into(&mut auth);
+                    }
+                }
+            }
+            let mut body = buf[sep + 4..].to_vec();
+            while body.len() < clen {
+                let Ok(n) = st.read(&mut chunk) else { break };
+                if n == 0 {
+                    break;
+                }
+                body.extend_from_slice(&chunk[..n]);
+            }
+            body.truncate(clen);
+            let send = |st: &mut std::net::TcpStream, code: u16, extra: &str, data: &[u8]| {
+                let h = format!(
+                    "HTTP/1.1 {code} OK\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",
+                    data.len()
+                );
+                let _ = st.write_all(h.as_bytes());
+                if method != "HEAD" {
+                    let _ = st.write_all(data);
+                }
+                let _ = st.flush();
+            };
+            if path.starts_with("/token") {
+                send(&mut st, 200, "", b"{\"token\":\"native-test-tok\"}");
+            } else if auth != "Bearer native-test-tok" {
+                let wa = format!(
+                    "WWW-Authenticate: Bearer realm=\"http://{addr}/token\",service=\"local\",scope=\"repo\"\r\n"
+                );
+                send(&mut st, 401, &wa, b"unauthorized");
+            } else if method == "POST" && path.ends_with("/blobs/uploads/") {
+                let loc = format!("Location: http://{addr}/v2/org/greeter/blobs/uploads/u1\r\n");
+                send(&mut st, 202, &loc, b"");
+            } else if method == "PUT" && path.contains("/blobs/uploads/") {
+                if let Some(d) = path.split("digest=").nth(1) {
+                    b_srv.lock().unwrap().insert(d.to_owned(), body);
+                }
+                send(&mut st, 201, "", b"");
+            } else if let Some(d) = path.split("/blobs/").nth(1) {
+                let found = b_srv.lock().unwrap().get(d).cloned();
+                match found {
+                    Some(v) => send(&mut st, 200, "", &v),
+                    None => send(&mut st, 404, "", b""),
+                }
+            } else if let Some(tag) = path.split("/manifests/").nth(1) {
+                if method == "PUT" {
+                    m_srv.lock().unwrap().insert(tag.to_owned(), body);
+                    send(&mut st, 201, "", b"");
+                } else {
+                    match m_srv.lock().unwrap().get(tag).cloned() {
+                        Some(v) => send(&mut st, 200, "", &v),
+                        None => send(&mut st, 404, "", b""),
+                    }
+                }
+            } else {
+                send(&mut st, 404, "", b"");
+            }
+        }
+    });
+
+    let oci_ref = format!("http://{addr}/org/greeter:v1");
+    let tmp = std::env::temp_dir().join(format!("terrane_native_oci_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let pull_dir = tmp.join("pulled");
+    let bad_dir = tmp.join("bad_pin");
+
+    let push_out = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .args(["plate", "push", "greeter", &oci_ref, "--component"])
+        .output()
+        .expect("run native plate push");
+    assert!(
+        push_out.status.success(),
+        "native plate push failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&push_out.stdout),
+        String::from_utf8_lossy(&push_out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&push_out.stdout).contains("plate push ok: 'greeter'"));
+
+    let pull_out = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .args([
+            "plate",
+            "pull",
+            &oci_ref,
+            "--out",
+            &pull_dir.display().to_string(),
+        ])
+        .output()
+        .expect("run native plate pull");
+    assert!(
+        pull_out.status.success(),
+        "native plate pull failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&pull_out.stdout),
+        String::from_utf8_lossy(&pull_out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&pull_out.stdout).contains("plate pull ok: 'greeter'"));
+    assert!(pull_dir.join("_plate.trn.v.md").is_file());
+    assert!(pull_dir.join(".trn/main.trn").is_file());
+    let comp_bytes =
+        fs::read(pull_dir.join(".trn/build/plate.component.wasm")).expect("read pulled component");
+    assert!(terrane::wasm::is_wasm_component(&comp_bytes));
+    let comp_res = terrane::wasm::run_component_typed(
+        &comp_bytes,
+        "main",
+        &[terrane::wasm::TypedVal::Bytes(b"OCI".to_vec())],
+        &terrane::wasm::RunConfig::default(),
+    )
+    .expect("execute pulled OCI component");
+    assert_eq!(comp_res.stdout, "Hello, OCI!\n");
+
+    let bad_out = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .args([
+            "plate",
+            "pull",
+            &oci_ref,
+            "--hash",
+            "blake3:0000000000000000000000000000000000000000000000000000000000000000",
+            "--out",
+            &bad_dir.display().to_string(),
+        ])
+        .output()
+        .expect("run native plate pull bad pin");
+    assert!(
+        !bad_out.status.success(),
+        "mismatched BLAKE3 pin must fail closed"
+    );
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = srv.join();
     let _ = fs::remove_dir_all(&tmp);
 }
