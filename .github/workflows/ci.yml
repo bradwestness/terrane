@@ -73,6 +73,9 @@ jobs:
           /tmp/terrane-native-s2 lint _verifiedmark/conformance/valid --profile core
           /tmp/terrane-native-s2 lint _verifiedmark/conformance/profiles/wasm --profile wasm
           /tmp/terrane-native-s2 verify plates/std/core
+          /tmp/terrane-native-s2 run plates/greeter
           /tmp/terrane-native-s2 test plates/std/core
+          /tmp/terrane-native-s2 test plates/std/alloc --filter containers
+          /tmp/terrane-native-s2 test plates/std/json --filter json_suite
           /tmp/terrane-native-s2 test plates/std/tests
           /tmp/terrane-native-s2 graph plates/std/core/.trn/fmt.trn
