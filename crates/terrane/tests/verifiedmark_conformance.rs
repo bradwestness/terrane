@@ -701,12 +701,33 @@ fn verifiedmark_fuzz_refutation_reports_scenario_with_replay_witness() {
         .arg(&spec)
         .output()
         .expect("run CLI test");
-    fs::remove_dir_all(&tmp).expect("remove paired workspace");
     assert!(
         expected.status.success(),
         "expected scenario failure: {}",
         String::from_utf8_lossy(&expected.stderr)
     );
+
+    let (contract, _) = markdown
+        .split_once("#### Fuzz")
+        .expect("fixture contains fuzz");
+    fs::write(
+        &spec,
+        format!(
+            "{contract}\n| value | returns | seed |\n| --- | --- | --- |\n| 7 | false | 21 |\n"
+        ),
+    )
+    .expect("write wrong table example");
+    let example = Command::new(terrane_bin())
+        .args(["verify", "--json"])
+        .arg(&spec)
+        .output()
+        .expect("verify wrong example");
+    fs::remove_dir_all(&tmp).expect("remove paired workspace");
+    assert_eq!(example.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&example.stdout).expect("report JSON");
+    assert_valid_verifiedmark_report_v0_2(&report);
+    assert_eq!(report["stage"], "scenario");
+    assert_eq!(report["diagnostics"][0]["witness"]["seed"], 21);
 }
 
 #[test]

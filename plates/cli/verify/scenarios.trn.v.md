@@ -83,6 +83,8 @@ result envelope.
 
 ### `run_typed_steps(wasm: bytes, req_tlv: bytes) -> bytes`
 
+Failed assertions carry the same replay seed used to run the typed step.
+
 Executes one or more independent or sequential typed call steps (`AssertEq`, `TypedCall`, and
 `Sequence`) via `wasm.exec` v2, comparing return values via `compiler/orchestrator::compare_prop_vals`
 and optional `stdout` bytes, enforcing budgets, and returning the standard scenario result envelope.

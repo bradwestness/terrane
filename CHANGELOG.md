@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Classify falsified fuzz properties as VerifiedMark scenario failures and emit
-  their replay seed and concrete inputs in the CLI report.
+  their replay seed and concrete inputs in the CLI report. Report replay seeds
+  for failed typed examples and sequence assertions.
 - Run the pinned VerifiedMark v0.2.2 shared proof, examples, and refutation
   through the released Terrane CLI path in CI.
 
