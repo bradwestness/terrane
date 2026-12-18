@@ -1259,8 +1259,12 @@ fn assert_native_stage2_bootstrap_test_graph(
             && bs.contains("cli.wasm="),
         "bootstrap stdout={bs}"
     );
-    // Stage 2 bare-metal `run` compiles and executes `plates/greeter` directly via `fs.exec`!
+    // Stage 2 bare-metal `run` compiles and executes `plates/greeter` with forwarded CLI args via `fs.exec_args`!
     assert_eq!(run_s2(&["run", "plates/greeter"]), "Hello, Terrane!\n");
+    assert_eq!(
+        run_s2(&["run", "plates/greeter", "--", "World"]),
+        "Hello, World!\n"
+    );
     let tc = run_s2(&["test", "plates/std/core"]);
     assert!(
         tc.contains("native_tests=1, proofs=40/40")
