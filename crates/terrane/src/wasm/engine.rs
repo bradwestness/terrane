@@ -102,17 +102,43 @@ fn ensure_epoch_ticker(engine: &Engine) {
 
 /// Instantiates `wasm_bytes` in a fresh isolated `Store` using the process-wide compiled-module
 /// cache (sharing only immutable `Engine`/`Linker`/`Module`; every run gets a fresh `Store` & `Instance`).
-pub(crate) fn instantiate_cached(
-    wasm_bytes: &[u8],
-    run_cfg: &RunConfig,
-) -> Result<(Store<VirtualHost>, Instance), RuntimeError> {
-    let mode = if !run_cfg.release {
+pub(crate) const fn engine_mode(run_cfg: &RunConfig) -> EngineMode {
+    if !run_cfg.release {
         EngineMode::DebugFuel
     } else if run_cfg.epoch_deadline_ms.is_some() {
         EngineMode::ReleaseEpoch
     } else {
         EngineMode::ReleaseFast
-    };
+    }
+}
+
+pub(crate) fn prepare_store(
+    engine: &Engine,
+    mode: EngineMode,
+    run_cfg: &RunConfig,
+) -> Result<Store<VirtualHost>, RuntimeError> {
+    let mut store = Store::new(engine, VirtualHost::new(run_cfg));
+    match mode {
+        EngineMode::DebugFuel => {
+            store
+                .set_fuel(run_cfg.fuel_limit.max(1_000_000))
+                .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
+        }
+        EngineMode::ReleaseFast => {}
+        EngineMode::ReleaseEpoch => {
+            let deadline_ms = run_cfg.epoch_deadline_ms.unwrap_or(5_000);
+            ensure_epoch_ticker(engine);
+            store.set_epoch_deadline(deadline_ms.div_ceil(EPOCH_TICK_MS).max(1));
+        }
+    }
+    Ok(store)
+}
+
+pub(crate) fn instantiate_cached(
+    wasm_bytes: &[u8],
+    run_cfg: &RunConfig,
+) -> Result<(Store<VirtualHost>, Instance), RuntimeError> {
+    let mode = engine_mode(run_cfg);
     let rt = shared_runtime(mode)?;
     let key = *blake3::hash(wasm_bytes).as_bytes();
     let is_pinned = rt.pinned_keys.contains(&key);
@@ -142,21 +168,7 @@ pub(crate) fn instantiate_cached(
         compiled
     };
 
-    let mut store = Store::new(&rt.engine, VirtualHost::new(run_cfg));
-    match mode {
-        EngineMode::DebugFuel => {
-            store
-                .set_fuel(run_cfg.fuel_limit.max(1_000_000))
-                .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
-        }
-        EngineMode::ReleaseFast => {}
-        EngineMode::ReleaseEpoch => {
-            let deadline_ms = run_cfg.epoch_deadline_ms.unwrap_or(5_000);
-            ensure_epoch_ticker(&rt.engine);
-            let ticks = deadline_ms.div_ceil(EPOCH_TICK_MS).max(1);
-            store.set_epoch_deadline(ticks);
-        }
-    }
+    let mut store = prepare_store(&rt.engine, mode, run_cfg)?;
 
     let instance = if let Some(mask) = run_cfg.allowed_effects_mask {
         verify_module_imports(&module, mask)?;

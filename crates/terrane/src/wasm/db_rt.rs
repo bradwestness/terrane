@@ -1,19 +1,13 @@
-//! Deterministic virtualized key-value/table database (`SimDb`) capability host for `Effect::Db`.
-//!
-//! Provides zero-ambient-connection in-memory database storage with strict key sanitization,
-//! prefix confinement (`db_allowed_prefixes`), read-only mode, value-size quotas, and DST
-//! offline fault injection.
+//! Deterministic virtualized key-value database (`SimDb`) capability host for `Effect::Db`.
 
 use crate::wasm::fs_rt::{alloc_guest_bytes, read_guest_bytes};
 use crate::wasm::host_config::{RunConfig, RuntimeError};
-use crate::wasm::runtime::VirtualHost;
+use crate::wasm::runtime::{VirtualHost, wrap_env};
 use std::collections::{BTreeMap, BTreeSet};
 use wasmtime::{Caller, Linker};
 
-/// Maximum allowed virtual database key length in bytes.
 const MAX_KEY_BYTES: usize = 256;
 
-/// Deterministic in-memory virtual database state attached to [`VirtualHost`].
 #[derive(Debug, Clone)]
 pub(crate) struct DbHostState {
     pub(crate) entries: BTreeMap<String, Vec<u8>>,
@@ -28,12 +22,11 @@ pub(crate) struct DbHostState {
 
 impl DbHostState {
     pub(crate) fn new(cfg: &RunConfig) -> Self {
-        let mut entries = BTreeMap::new();
-        for (k, v) in &cfg.db_entries {
-            if let Some(clean) = sanitize_db_key(k) {
-                entries.insert(clean, v.clone());
-            }
-        }
+        let entries = cfg
+            .db_entries
+            .iter()
+            .filter_map(|(k, v)| sanitize_db_key(k).map(|c| (c, v.clone())))
+            .collect();
         Self {
             entries,
             allowed_prefixes: cfg.db_allowed_prefixes.clone(),
@@ -46,19 +39,64 @@ impl DbHostState {
         }
     }
 
-    fn is_prefix_allowed(&self, key: &str) -> bool {
-        self.allowed_prefixes.is_empty()
-            || self
-                .allowed_prefixes
-                .iter()
-                .any(|prefix| key.starts_with(prefix))
+    fn clean_allowed(&mut self, raw: &[u8]) -> Option<String> {
+        let clean = std::str::from_utf8(raw).ok().and_then(sanitize_db_key);
+        let ok = clean.as_deref().is_some_and(|k| {
+            !self.offline
+                && (self.allowed_prefixes.is_empty()
+                    || self.allowed_prefixes.iter().any(|p| k.starts_with(p)))
+        });
+        if ok {
+            clean
+        } else {
+            self.blocked += 1;
+            None
+        }
+    }
+
+    pub(crate) fn has(&mut self, raw: &[u8]) -> bool {
+        self.clean_allowed(raw)
+            .is_some_and(|k| self.entries.contains_key(&k))
+    }
+
+    pub(crate) fn get(&mut self, raw: &[u8]) -> Vec<u8> {
+        let Some(k) = self.clean_allowed(raw) else {
+            return Vec::new();
+        };
+        self.reads += 1;
+        self.entries.get(&k).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn put(&mut self, raw: &[u8], val: Vec<u8>) -> bool {
+        let Some(k) = self.clean_allowed(raw) else {
+            return false;
+        };
+        if self.read_only || val.len() > self.max_value_bytes {
+            self.blocked += 1;
+            return false;
+        }
+        self.writes += 1;
+        self.entries.insert(k, val);
+        true
+    }
+
+    pub(crate) fn delete(&mut self, raw: &[u8]) -> bool {
+        let Some(k) = self.clean_allowed(raw) else {
+            return false;
+        };
+        if self.read_only {
+            self.blocked += 1;
+            return false;
+        }
+        let ok = self.entries.remove(&k).is_some();
+        if ok {
+            self.writes += 1;
+        }
+        ok
     }
 }
 
 /// Validates a namespaced virtual database key (e.g. `"users:42"`, `"orders/2026/inv-1"`).
-///
-/// Rejects empty or oversized (`> 256` bytes) keys, control characters/whitespace/NUL,
-/// backslashes, `..` traversal sequences, and leading/trailing `:` or `/`.
 #[must_use]
 pub fn sanitize_db_key(raw: &str) -> Option<String> {
     if raw.is_empty()
@@ -76,119 +114,39 @@ pub fn sanitize_db_key(raw: &str) -> Option<String> {
     Some(raw.to_owned())
 }
 
-fn read_sanitized_db_key(
-    caller: &mut Caller<'_, VirtualHost>,
-    key_handle: i64,
-    op_name: &str,
-) -> wasmtime::Result<Option<String>> {
-    let raw = read_guest_bytes(caller, key_handle, op_name)?;
-    let Ok(key_str) = std::str::from_utf8(&raw) else {
-        caller.data_mut().db_state.blocked += 1;
-        return Ok(None);
-    };
-    let Some(clean) = sanitize_db_key(key_str) else {
-        caller.data_mut().db_state.blocked += 1;
-        return Ok(None);
-    };
-    Ok(Some(clean))
-}
-
-/// Registers `env.db.{has, get, put, delete}` on the Wasmtime linker.
 pub(crate) fn register_db_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
-    linker
-        .func_wrap(
-            "env",
-            "db.has",
-            |mut caller: Caller<'_, VirtualHost>, key_handle: i64| -> wasmtime::Result<i32> {
-                let Some(clean) = read_sanitized_db_key(&mut caller, key_handle, "db.has")? else {
-                    return Ok(0);
-                };
-                let db = &mut caller.data_mut().db_state;
-                if db.offline || !db.is_prefix_allowed(&clean) {
-                    db.blocked += 1;
-                    return Ok(0);
-                }
-                Ok(i32::from(db.entries.contains_key(&clean)))
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "db.get",
-            |mut caller: Caller<'_, VirtualHost>, key_handle: i64| -> wasmtime::Result<i64> {
-                let Some(clean) = read_sanitized_db_key(&mut caller, key_handle, "db.get")? else {
-                    return alloc_guest_bytes(&mut caller, &[], "db.get");
-                };
-                let data = {
-                    let db = &mut caller.data_mut().db_state;
-                    if db.offline || !db.is_prefix_allowed(&clean) {
-                        db.blocked += 1;
-                        Vec::new()
-                    } else {
-                        db.reads += 1;
-                        db.entries.get(&clean).cloned().unwrap_or_default()
-                    }
-                };
-                alloc_guest_bytes(&mut caller, &data, "db.get")
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "db.put",
-            |mut caller: Caller<'_, VirtualHost>,
-             key_handle: i64,
-             val_handle: i64|
-             -> wasmtime::Result<i32> {
-                let Some(clean) = read_sanitized_db_key(&mut caller, key_handle, "db.put")? else {
-                    // Still validate value handle bounds so out-of-bounds handles always trap.
-                    let _ = read_guest_bytes(&mut caller, val_handle, "db.put")?;
-                    return Ok(0);
-                };
-                let val = read_guest_bytes(&mut caller, val_handle, "db.put")?;
-                let db = &mut caller.data_mut().db_state;
-                if db.offline
-                    || db.read_only
-                    || !db.is_prefix_allowed(&clean)
-                    || val.len() > db.max_value_bytes
-                {
-                    db.blocked += 1;
-                    return Ok(0);
-                }
-                db.writes += 1;
-                db.entries.insert(clean, val);
-                Ok(1)
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "db.delete",
-            |mut caller: Caller<'_, VirtualHost>, key_handle: i64| -> wasmtime::Result<i32> {
-                let Some(clean) = read_sanitized_db_key(&mut caller, key_handle, "db.delete")?
-                else {
-                    return Ok(0);
-                };
-                let db = &mut caller.data_mut().db_state;
-                if db.offline || db.read_only || !db.is_prefix_allowed(&clean) {
-                    db.blocked += 1;
-                    return Ok(0);
-                }
-                if db.entries.remove(&clean).is_some() {
-                    db.writes += 1;
-                    Ok(1)
-                } else {
-                    Ok(0)
-                }
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    Ok(())
+    wrap_env(
+        linker,
+        "db.has",
+        |mut c: Caller<'_, VirtualHost>, kh: i64| -> wasmtime::Result<i32> {
+            let raw = read_guest_bytes(&mut c, kh, "db.has")?;
+            Ok(i32::from(c.data_mut().db_state.has(&raw)))
+        },
+    )?;
+    wrap_env(
+        linker,
+        "db.get",
+        |mut c: Caller<'_, VirtualHost>, kh: i64| -> wasmtime::Result<i64> {
+            let raw = read_guest_bytes(&mut c, kh, "db.get")?;
+            let data = c.data_mut().db_state.get(&raw);
+            alloc_guest_bytes(&mut c, &data, "db.get")
+        },
+    )?;
+    wrap_env(
+        linker,
+        "db.put",
+        |mut c: Caller<'_, VirtualHost>, kh: i64, vh: i64| -> wasmtime::Result<i32> {
+            let raw = read_guest_bytes(&mut c, kh, "db.put")?;
+            let val = read_guest_bytes(&mut c, vh, "db.put")?;
+            Ok(i32::from(c.data_mut().db_state.put(&raw, val)))
+        },
+    )?;
+    wrap_env(
+        linker,
+        "db.delete",
+        |mut c: Caller<'_, VirtualHost>, kh: i64| -> wasmtime::Result<i32> {
+            let raw = read_guest_bytes(&mut c, kh, "db.delete")?;
+            Ok(i32::from(c.data_mut().db_state.delete(&raw)))
+        },
+    )
 }

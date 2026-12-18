@@ -48,32 +48,17 @@ impl fmt::Display for TypedVal {
                 Err(_) => write!(f, "b{b:02x?}"),
             },
             Self::Buf(v) => write!(f, "{v:?}"),
+            Self::Enum { variant, fields } if fields.is_empty() => f.write_str(variant),
             Self::Enum { variant, fields } => {
-                if fields.is_empty() {
-                    f.write_str(variant)
-                } else {
-                    write!(f, "{variant}(")?;
-                    for (i, fld) in fields.iter().enumerate() {
-                        if i > 0 {
-                            f.write_str(", ")?;
-                        }
-                        write!(f, "{fld}")?;
-                    }
-                    f.write_str(")")
-                }
+                let inner: Vec<String> = fields.iter().map(ToString::to_string).collect();
+                write!(f, "{variant}({})", inner.join(", "))
             }
             Self::Struct { name, fields } => {
                 if let Some(n) = name {
                     write!(f, "{n} ")?;
                 }
-                f.write_str("{ ")?;
-                for (i, (k, v)) in fields.iter().enumerate() {
-                    if i > 0 {
-                        f.write_str(", ")?;
-                    }
-                    write!(f, "{k}: {v}")?;
-                }
-                f.write_str(" }")
+                let inner: Vec<String> = fields.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+                write!(f, "{{ {} }}", inner.join(", "))
             }
         }
     }
@@ -236,10 +221,50 @@ const TLV_BUF: u8 = 5;
 const TLV_STRUCT: u8 = 6;
 const TLV_ENUM: u8 = 7;
 
-fn push_len_str(out: &mut Vec<u8>, s: &str) -> Result<(), crate::wasm::runtime::RuntimeError> {
-    out.extend_from_slice(&crate::wasm::tlv::u32_len(s.len(), "tlv_str")?.to_le_bytes());
-    out.extend_from_slice(s.as_bytes());
-    Ok(())
+fn write_typed_val(w: &mut crate::wasm::tlv::TlvWriter, val: &TypedVal) {
+    match val {
+        TypedVal::I64(v) => {
+            w.push_u8(TLV_INT);
+            w.push_i64(*v);
+        }
+        TypedVal::I32(v) => {
+            w.push_u8(TLV_INT);
+            w.push_i64(i64::from(*v));
+        }
+        TypedVal::Bool(b) => {
+            w.push_u8(TLV_BOOL);
+            w.push_u8(u8::from(*b));
+        }
+        TypedVal::Unit => w.push_u8(TLV_UNIT),
+        TypedVal::Bytes(b) => {
+            w.push_u8(TLV_BYTES);
+            w.push_u32_bytes(b);
+        }
+        TypedVal::Buf(b) => {
+            w.push_u8(TLV_BUF);
+            w.push_u32(b.len());
+            for &v in b {
+                w.push_i64(v);
+            }
+        }
+        TypedVal::Struct { name, fields } => {
+            w.push_u8(TLV_STRUCT);
+            w.push_u32_str(name.as_deref().unwrap_or(""));
+            w.push_u32(fields.len());
+            for (k, v) in fields {
+                w.push_u32_str(k);
+                write_typed_val(w, v);
+            }
+        }
+        TypedVal::Enum { variant, fields } => {
+            w.push_u8(TLV_ENUM);
+            w.push_u32_str(variant);
+            w.push_u32(fields.len());
+            for v in fields {
+                write_typed_val(w, v);
+            }
+        }
+    }
 }
 
 /// Appends a [`TypedVal`] in canonical self-hosted TLV format.
@@ -247,54 +272,9 @@ pub fn encode_typed_val_tlv(
     val: &TypedVal,
     out: &mut Vec<u8>,
 ) -> Result<(), crate::wasm::runtime::RuntimeError> {
-    match val {
-        TypedVal::I64(v) => {
-            out.push(TLV_INT);
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        TypedVal::I32(v) => {
-            out.push(TLV_INT);
-            out.extend_from_slice(&i64::from(*v).to_le_bytes());
-        }
-        TypedVal::Bool(b) => {
-            out.push(TLV_BOOL);
-            out.push(u8::from(*b));
-        }
-        TypedVal::Unit => out.push(TLV_UNIT),
-        TypedVal::Bytes(b) => {
-            out.push(TLV_BYTES);
-            out.extend_from_slice(&crate::wasm::tlv::u32_len(b.len(), "bytes_tlv")?.to_le_bytes());
-            out.extend_from_slice(b);
-        }
-        TypedVal::Buf(b) => {
-            out.push(TLV_BUF);
-            out.extend_from_slice(&crate::wasm::tlv::u32_len(b.len(), "buf_tlv")?.to_le_bytes());
-            for v in b {
-                out.extend_from_slice(&v.to_le_bytes());
-            }
-        }
-        TypedVal::Struct { name, fields } => {
-            out.push(TLV_STRUCT);
-            push_len_str(out, name.as_deref().unwrap_or(""))?;
-            out.extend_from_slice(
-                &crate::wasm::tlv::u32_len(fields.len(), "struct_tlv")?.to_le_bytes(),
-            );
-            for (k, v) in fields {
-                push_len_str(out, k)?;
-                encode_typed_val_tlv(v, out)?;
-            }
-        }
-        TypedVal::Enum { variant, fields } => {
-            out.push(TLV_ENUM);
-            push_len_str(out, variant)?;
-            out.extend_from_slice(
-                &crate::wasm::tlv::u32_len(fields.len(), "enum_tlv")?.to_le_bytes(),
-            );
-            for v in fields {
-                encode_typed_val_tlv(v, out)?;
-            }
-        }
-    }
+    let mut w = crate::wasm::tlv::TlvWriter::with_capacity(32);
+    write_typed_val(&mut w, val);
+    out.extend_from_slice(&w.into_vec());
     Ok(())
 }
 

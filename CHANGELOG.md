@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Stage-0 Rust Burn-Down Below 16,000 LOC (`16,978 -> 15,992 LOC`, `-986 LOC`, `58 -> 54` files, Wave L3):**
+  - Unified status-framed `cli.wasm` calls via `wasm::{call_cli_framed, call_cli_framed_default}`, unified Wasmtime `"env"` host binding via `wrap_env` across `fs_rt`, `http_rt`, `db_rt`, `net_rt`, `chan_rt`, `async_rt`, `smt_rt`, and `wasm_exec_rt`, and deduplicated `Type::from_name`, `TlvReader::{read_str_map, read_bytes_map}`, `decode_verify_failures`, and `load_planned_member`.
+  - Folded 4 single-purpose glue modules (`wasm/wasm_exec_typed.rs` into `wasm_exec_rt.rs`, `wasm/component_host.rs` into `component_rt.rs`, `cli/cli_bridge.rs` into `main.rs`, and `smt/cache.rs` into `smt/worker.rs` with `LazyLock`), and removed single-caller formatting indirection in `cli/cli_workspace.rs`, cutting Stage-0 Rust from `23,809` LOC (`105` files) down to `15,992` LOC (`54` files, `-32.8%`) with zero public API regressions.
 - **Bare-Metal Recursive Directory `verify` & MCP `terrane_verify_file` (`plates/terrane_native/.trn/main/20_verify.trn`):**
   - Added multi-file `.trn/` and cross-plate dependency-linked single-spec + recursive directory verification (`terrane-native verify <spec|dir>`) respecting spec `Overflow: checked|bv` limits and verifying all `8/8` `plates/std/core` specs directly from the **Stage-2 self-rebuilt zero-Rust binary** via direct-kernel `fs.*` + `smt.z3` + `wasm_emit`.
   - Enabled live `terrane_verify_file` (`tool_id = 7`) in bare-metal `terrane-native mcp` (verified end-to-end on cross-plate `plates/greeter/main.trn.v.md`).

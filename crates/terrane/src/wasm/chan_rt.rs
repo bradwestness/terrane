@@ -6,7 +6,7 @@
 
 use crate::wasm::fs_rt::{alloc_guest_bytes, read_guest_bytes};
 use crate::wasm::host_config::{RunConfig, RuntimeError};
-use crate::wasm::runtime::VirtualHost;
+use crate::wasm::runtime::{VirtualHost, wrap_env};
 use std::collections::VecDeque;
 use wasmtime::{Caller, Linker};
 
@@ -104,85 +104,56 @@ fn handle_chan_send(
 
 /// Registers `env.chan.{new, send, recv, close, len, is_closed}` on the Wasmtime linker.
 pub(crate) fn register_chan_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
-    linker
-        .func_wrap(
-            "env",
-            "chan.new",
-            |mut caller: Caller<'_, VirtualHost>, cap: i64| handle_chan_new(&mut caller, cap),
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "chan.send",
-            |mut caller: Caller<'_, VirtualHost>, ch: i64, data_handle: i64| {
-                handle_chan_send(&mut caller, ch, data_handle)
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "chan.recv",
-            |mut caller: Caller<'_, VirtualHost>, ch: i64| -> wasmtime::Result<i64> {
-                let data = {
-                    let state = &mut caller.data_mut().chan_state;
-                    if let Some(chunk) = state.get_chan_mut(ch).and_then(|c| c.queue.pop_front()) {
-                        state.recvs += 1;
-                        chunk
-                    } else {
-                        Vec::new()
-                    }
-                };
-                alloc_guest_bytes(&mut caller, &data, "chan.recv")
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "chan.close",
-            |mut caller: Caller<'_, VirtualHost>, ch: i64| {
-                if let Some(chan) = caller.data_mut().chan_state.get_chan_mut(ch) {
-                    chan.closed = true;
-                }
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "chan.len",
-            |caller: Caller<'_, VirtualHost>, ch: i64| -> i64 {
-                caller
-                    .data()
-                    .chan_state
-                    .get_chan(ch)
-                    .and_then(|c| i64::try_from(c.queue.len()).ok())
-                    .unwrap_or(0)
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "chan.is_closed",
-            |caller: Caller<'_, VirtualHost>, ch: i64| -> i32 {
-                i32::from(
-                    caller
-                        .data()
-                        .chan_state
-                        .get_chan(ch)
-                        .is_none_or(|c| c.closed),
-                )
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    Ok(())
+    wrap_env(
+        linker,
+        "chan.new",
+        |mut c: Caller<'_, VirtualHost>, cap: i64| handle_chan_new(&mut c, cap),
+    )?;
+    wrap_env(
+        linker,
+        "chan.send",
+        |mut c: Caller<'_, VirtualHost>, ch: i64, d: i64| handle_chan_send(&mut c, ch, d),
+    )?;
+    wrap_env(
+        linker,
+        "chan.recv",
+        |mut c: Caller<'_, VirtualHost>, ch: i64| -> wasmtime::Result<i64> {
+            let state = &mut c.data_mut().chan_state;
+            let data = state
+                .get_chan_mut(ch)
+                .and_then(|q| q.queue.pop_front())
+                .map_or_else(Vec::new, |chunk| {
+                    state.recvs += 1;
+                    chunk
+                });
+            alloc_guest_bytes(&mut c, &data, "chan.recv")
+        },
+    )?;
+    wrap_env(
+        linker,
+        "chan.close",
+        |mut c: Caller<'_, VirtualHost>, ch: i64| {
+            if let Some(q) = c.data_mut().chan_state.get_chan_mut(ch) {
+                q.closed = true;
+            }
+        },
+    )?;
+    wrap_env(
+        linker,
+        "chan.len",
+        |c: Caller<'_, VirtualHost>, ch: i64| -> i64 {
+            c.data()
+                .chan_state
+                .get_chan(ch)
+                .and_then(|q| i64::try_from(q.queue.len()).ok())
+                .unwrap_or(0)
+        },
+    )?;
+    wrap_env(
+        linker,
+        "chan.is_closed",
+        |c: Caller<'_, VirtualHost>, ch: i64| -> i32 {
+            i32::from(c.data().chan_state.get_chan(ch).is_none_or(|q| q.closed))
+        },
+    )
 }

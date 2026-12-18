@@ -12,15 +12,12 @@ use crate::spec::http_wire::{
     HttpResponse, decode_response_envelope, dispatch_route_self_hosted, json_error_response,
     read_http_request, validate_routes, write_http_response,
 };
-use crate::spec::parse_spec;
-use crate::spec::plate::resolve_plate_target;
+use crate::spec::plate::{load_planned_member, resolve_plate_target};
 use crate::spec::plate_plan::inspect_plate;
-use crate::spec::policy::collect_ancestor_bindings;
 use crate::spec::verify::{VerifyConfig, verify_module_against_spec};
-use crate::wasm::{RunConfig, TypedVal, parse_module, run_wasm_typed};
+use crate::wasm::{RunConfig, TypedVal, run_wasm_typed};
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
-use std::fs;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -296,21 +293,11 @@ fn load_routes_member(
 ) -> Result<(Spec, Module)> {
     let mut found: Option<(Spec, Module)> = None;
     for m in &plan.members {
-        let spec_path = plates_root.join(&m.spec_rel);
-        let mod_path = plates_root.join(&m.module_rel);
-        let spec_src = fs::read_to_string(&spec_path)
-            .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
-        let mut spec = parse_spec(&spec_src)
-            .with_context(|| format!("failed to parse '{}'", spec_path.display()))?;
+        let (_, _, spec, module) =
+            load_planned_member(plates_root, m).map_err(anyhow::Error::msg)?;
         if spec.routes.is_empty() {
             continue;
         }
-        spec.capabilities = m.capabilities.clone();
-        spec.budget = m.budget.clone();
-        collect_ancestor_bindings(&spec_path, &mut spec.bindings);
-        let mod_src = crate::spec::read_module_source(&mod_path).map_err(anyhow::Error::msg)?;
-        let module = parse_module(&mod_src)
-            .with_context(|| format!("failed to parse '{}'", mod_path.display()))?;
         if found.is_some() {
             bail!(
                 "plate '{}' has multiple modules declaring ## Routes; keep ## Routes in a single entrypoint module",

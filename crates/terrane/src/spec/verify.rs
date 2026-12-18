@@ -347,21 +347,23 @@ fn push_check_failures(
     failures: &mut Vec<VerifyFailure>,
 ) {
     for d in &check.diagnostics {
-        let mut message = match prefix {
-            Some(p) => format!("{p} ({}:{}): {}", d.span.line, d.span.col, d.message),
-            None => format!(
-                "[{}] ({}:{}): {}",
-                d.code.code_str(),
-                d.span.line,
-                d.span.col,
-                d.message
-            ),
-        };
-        if let Some(snippet) = &d.snippet {
-            message.push('\n');
-            message.push_str(snippet);
-        }
-        push_fail(failures, stage, message);
+        let head = prefix.map_or_else(
+            || {
+                format!(
+                    "[{}] ({}:{}): {}",
+                    d.code.code_str(),
+                    d.span.line,
+                    d.span.col,
+                    d.message
+                )
+            },
+            |p| format!("{p} ({}:{}): {}", d.span.line, d.span.col, d.message),
+        );
+        let msg = d
+            .snippet
+            .as_deref()
+            .map_or(head.clone(), |s| format!("{head}\n{s}"));
+        push_fail(failures, stage, msg);
     }
 }
 
@@ -459,26 +461,32 @@ fn check_local_complexity(
             .map_or_default(|o| o.diagnostics.into_iter().map(|d| (None, d)).collect()),
     };
     for (label, d) in diags {
-        let loc = match label.as_deref() {
-            Some(p) => format!("{p} ({}:{})", d.span.line, d.span.col),
-            None => format!("({}:{})", d.span.line, d.span.col),
-        };
-        let mut msg = format!("[{}] {loc}: {}", d.code.code_str(), d.message);
-        if let Some(snippet) = &d.snippet {
-            msg.push('\n');
-            msg.push_str(snippet);
-        }
-        push_fail(failures, "check", msg);
+        let pfx = label
+            .as_deref()
+            .map_or_else(String::new, |p| format!("{p} "));
+        let head = format!(
+            "[{}] {pfx}({}:{}): {}",
+            d.code.code_str(),
+            d.span.line,
+            d.span.col,
+            d.message
+        );
+        push_fail(
+            failures,
+            "check",
+            d.snippet
+                .as_deref()
+                .map_or(head.clone(), |s| format!("{head}\n{s}")),
+        );
     }
 }
 
 fn check_capabilities(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFailure>) {
     match check_module_capabilities_wasm(&spec.capabilities, module, 0) {
-        Ok(msgs) => {
-            for msg in msgs {
-                push_fail(failures, "capabilities", msg);
-            }
-        }
+        Ok(msgs) => failures.extend(
+            msgs.into_iter()
+                .map(|m| VerifyFailure::new("capabilities", m)),
+        ),
         Err(e) => push_fail(failures, "capabilities", e),
     }
 }

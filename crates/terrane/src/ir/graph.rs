@@ -3,8 +3,8 @@
 
 use crate::ir::module_meta::format_function;
 use crate::ir::types::{ConstDef, EnumDef, Function, Module, StructDef};
+use crate::wasm::WasmArg;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{WasmArg, call_cli_bytes};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -204,12 +204,6 @@ impl GraphStore {
         for s in seeds {
             w.push_u32_str(s);
         }
-        let raw = call_cli_bytes(
-            "graph_analyze",
-            &[WasmArg::Bytes(&w.into_vec())],
-            50_000_000,
-        )
-        .unwrap_or_default();
         let fallback = || {
             (
                 String::new(),
@@ -217,20 +211,26 @@ impl GraphStore {
                 BTreeSet::new(),
             )
         };
-        let Some((&0, rest)) = raw.split_first() else {
+        let Ok(rest) = crate::wasm::call_cli_framed_default(
+            "graph_analyze",
+            &[WasmArg::Bytes(&w.into_vec())],
+            50_000_000,
+        ) else {
             return fallback();
         };
-        let mut r = TlvReader::new(rest, "graph_analyze");
-        let (Ok(root_hash), Ok(ncnt)) = (r.read_str(), r.read_u32()) else {
+        let mut r = TlvReader::new(&rest, "graph_analyze");
+        let Ok(root_hash) = r.read_str() else {
             return fallback();
         };
-        let mut callers = Vec::with_capacity(ncnt);
-        for _ in 0..ncnt {
-            let Ok(list) = r.read_str_list() else {
-                return fallback();
-            };
-            callers.push(list.into_iter().collect());
-        }
+        let Ok(ncnt) = r.read_u32() else {
+            return fallback();
+        };
+        let Ok(callers) = (0..ncnt)
+            .map(|_| r.read_str_list().map(|v| v.into_iter().collect()))
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return fallback();
+        };
         let Ok(inv) = r.read_str_list() else {
             return fallback();
         };

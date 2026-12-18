@@ -6,7 +6,7 @@ use crate::spec::plate::{PLATE_FILENAME, resolve_spec_module_path};
 use crate::spec::policy::{apply_policy_ceiling, collect_ancestor_bindings};
 use crate::spec::verify::{VerifyConfig, VerifyFailure, verify_module_against_spec};
 use crate::wasm::tlv::TlvReader;
-use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, parse_module, run_wasm_args};
+use crate::wasm::{RunConfig, call_cli_framed, parse_module};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -68,19 +68,8 @@ pub fn discover_test_specs(root: &Path) -> Result<Vec<PathBuf>> {
         fs_read_only: true,
         ..RunConfig::default()
     };
-    let raw = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
-        "discover_test_specs",
-        &[],
-        OutputKind::Bytes,
-        &cfg,
-    )?
-    .output_bytes
-    .unwrap_or_default();
-    let Some((&0, rest)) = raw.split_first() else {
-        anyhow::bail!("cli.wasm::discover_test_specs returned error status");
-    };
-    Ok(TlvReader::new(rest, "discover_test_specs")
+    let rest = call_cli_framed("discover_test_specs", &[], &cfg).map_err(anyhow::Error::msg)?;
+    Ok(TlvReader::new(&rest, "discover_test_specs")
         .read_str_list()?
         .into_iter()
         .map(|rel| root.join(rel))

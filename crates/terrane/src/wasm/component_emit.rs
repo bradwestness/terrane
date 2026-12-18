@@ -4,10 +4,9 @@
 //! validating the emitted binary with `wasmparser`.
 
 use crate::ir::{Module as IrModule, Type};
-use crate::wasm::host_config::{RunConfig, RuntimeError};
+use crate::wasm::host_config::RuntimeError;
 use crate::wasm::tlv::TlvWriter;
 use crate::wasm::typed_val::classify_value_structs;
-use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, run_wasm_with_bytes};
 use wasmparser::{Validator, WasmFeatures};
 
 fn push_type_tag(w: &mut TlvWriter, ty: &Type) {
@@ -143,33 +142,12 @@ fn validate_component(bytes: &[u8], label: &str) -> Result<(), RuntimeError> {
 }
 
 fn call_component_cli(export: &str, req: &[u8], label: &str) -> Result<Vec<u8>, RuntimeError> {
-    let cfg = RunConfig {
-        fuel_limit: 2_000_000_000,
-        ..RunConfig::default()
-    };
-    let out = run_wasm_with_bytes(
-        BOOTSTRAP_CLI_WASM,
+    let comp = crate::wasm::bridge::call_cli_framed_default(
         export,
-        req,
-        &[],
-        OutputKind::Bytes,
-        &cfg,
-    )?
-    .output_bytes
-    .unwrap_or_default();
-    let comp = match out.first().copied() {
-        Some(0) => out[1..].to_vec(),
-        Some(_) => {
-            return Err(RuntimeError::Wasmtime(
-                String::from_utf8_lossy(&out[1..]).into_owned(),
-            ));
-        }
-        None => {
-            return Err(RuntimeError::Wasmtime(format!(
-                "cli.wasm::{export} returned empty response"
-            )));
-        }
-    };
+        &[crate::wasm::WasmArg::Bytes(req)],
+        2_000_000_000,
+    )
+    .map_err(RuntimeError::Wasmtime)?;
     validate_component(&comp, label)?;
     Ok(comp)
 }

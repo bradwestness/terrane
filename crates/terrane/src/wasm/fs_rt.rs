@@ -6,7 +6,7 @@
 
 pub(crate) use crate::wasm::bridge::{alloc_guest_bytes, read_guest_bytes};
 use crate::wasm::host_config::{RunConfig, RuntimeError};
-use crate::wasm::runtime::VirtualHost;
+use crate::wasm::runtime::{VirtualHost, wrap_env};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -75,7 +75,7 @@ impl FsHostState {
         self.host_root.as_deref().map(|root| (root, clean))
     }
 
-    fn exists(&self, clean: &str) -> bool {
+    pub(crate) fn exists(&self, clean: &str) -> bool {
         if self.files.contains_key(clean) {
             return true;
         }
@@ -88,7 +88,7 @@ impl FsHostState {
         false
     }
 
-    fn read_bytes(&mut self, clean: &str) -> Vec<u8> {
+    pub(crate) fn read_bytes(&mut self, clean: &str) -> Vec<u8> {
         self.reads += 1;
         if let Some(data) = self.files.get(clean) {
             return data.clone();
@@ -111,7 +111,7 @@ impl FsHostState {
         Vec::new()
     }
 
-    fn write_bytes(&mut self, clean: String, data: Vec<u8>) -> bool {
+    pub(crate) fn write_bytes(&mut self, clean: String, data: Vec<u8>) -> bool {
         if self.read_only || data.len() > self.max_file_bytes {
             return false;
         }
@@ -144,7 +144,7 @@ impl FsHostState {
         true
     }
 
-    fn delete(&mut self, clean: &str) -> bool {
+    pub(crate) fn delete(&mut self, clean: &str) -> bool {
         if self.read_only {
             return false;
         }
@@ -333,78 +333,54 @@ fn read_clean_path(
 
 /// Registers `env.fs.{exists, read_bytes, write_bytes, delete, list}` on the Wasmtime linker.
 pub(crate) fn register_fs_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
-    linker
-        .func_wrap(
-            "env",
-            "fs.exists",
-            |mut caller: Caller<'_, VirtualHost>, path_handle: i64| -> wasmtime::Result<i32> {
-                let Some(clean) = read_clean_path(&mut caller, path_handle, "fs.exists")? else {
-                    return Ok(0);
-                };
-                Ok(i32::from(caller.data().fs_state.exists(&clean)))
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "fs.read_bytes",
-            |mut caller: Caller<'_, VirtualHost>, path_handle: i64| -> wasmtime::Result<i64> {
-                let data = match read_clean_path(&mut caller, path_handle, "fs.read_bytes")? {
-                    Some(clean) => caller.data_mut().fs_state.read_bytes(&clean),
-                    None => Vec::new(),
-                };
-                alloc_guest_bytes(&mut caller, &data, "fs.read_bytes")
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "fs.write_bytes",
-            |mut caller: Caller<'_, VirtualHost>,
-             path_handle: i64,
-             data_handle: i64|
-             -> wasmtime::Result<i32> {
-                let Some(clean) = read_clean_path(&mut caller, path_handle, "fs.write_bytes")?
-                else {
-                    return Ok(0);
-                };
-                let data = read_guest_bytes(&mut caller, data_handle, "fs.write_bytes")?;
-                Ok(i32::from(
-                    caller.data_mut().fs_state.write_bytes(clean, data),
-                ))
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "fs.delete",
-            |mut caller: Caller<'_, VirtualHost>, path_handle: i64| -> wasmtime::Result<i32> {
-                let Some(clean) = read_clean_path(&mut caller, path_handle, "fs.delete")? else {
-                    return Ok(0);
-                };
-                Ok(i32::from(caller.data_mut().fs_state.delete(&clean)))
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "fs.list",
-            |mut caller: Caller<'_, VirtualHost>, prefix_handle: i64| -> wasmtime::Result<i64> {
-                let raw = read_guest_bytes(&mut caller, prefix_handle, "fs.list")?;
-                let data = std::str::from_utf8(&raw)
-                    .map_or_else(|_| Vec::new(), |p| caller.data_mut().fs_state.list_files(p));
-                alloc_guest_bytes(&mut caller, &data, "fs.list")
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    Ok(())
+    wrap_env(
+        linker,
+        "fs.exists",
+        |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<i32> {
+            Ok(i32::from(
+                read_clean_path(&mut c, h, "fs.exists")?
+                    .is_some_and(|p| c.data().fs_state.exists(&p)),
+            ))
+        },
+    )?;
+    wrap_env(
+        linker,
+        "fs.read_bytes",
+        |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<i64> {
+            let data = read_clean_path(&mut c, h, "fs.read_bytes")?
+                .map_or_else(Vec::new, |p| c.data_mut().fs_state.read_bytes(&p));
+            alloc_guest_bytes(&mut c, &data, "fs.read_bytes")
+        },
+    )?;
+    wrap_env(
+        linker,
+        "fs.write_bytes",
+        |mut c: Caller<'_, VirtualHost>, ph: i64, dh: i64| -> wasmtime::Result<i32> {
+            let Some(clean) = read_clean_path(&mut c, ph, "fs.write_bytes")? else {
+                return Ok(0);
+            };
+            let data = read_guest_bytes(&mut c, dh, "fs.write_bytes")?;
+            Ok(i32::from(c.data_mut().fs_state.write_bytes(clean, data)))
+        },
+    )?;
+    wrap_env(
+        linker,
+        "fs.delete",
+        |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<i32> {
+            Ok(i32::from(
+                read_clean_path(&mut c, h, "fs.delete")?
+                    .is_some_and(|p| c.data_mut().fs_state.delete(&p)),
+            ))
+        },
+    )?;
+    wrap_env(
+        linker,
+        "fs.list",
+        |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<i64> {
+            let raw = read_guest_bytes(&mut c, h, "fs.list")?;
+            let data = std::str::from_utf8(&raw)
+                .map_or_else(|_| Vec::new(), |p| c.data_mut().fs_state.list_files(p));
+            alloc_guest_bytes(&mut c, &data, "fs.list")
+        },
+    )
 }

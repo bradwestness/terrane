@@ -12,8 +12,8 @@ use crate::spec::ast::{
     SpecParseError, TypeInvariant,
 };
 use crate::spec::policy::mask_to_effects;
-use crate::wasm::tlv::{TlvReader, call_wasm_bytes};
-use crate::wasm::{BOOTSTRAP_CLI_WASM, SmtMode, TypedVal};
+use crate::wasm::tlv::TlvReader;
+use crate::wasm::{SmtMode, TypedVal, WasmArg, call_cli_bytes};
 use std::collections::BTreeMap;
 
 const TAG_INT: u8 = 1;
@@ -34,12 +34,10 @@ pub(crate) fn md_err(line: usize, msg: impl Into<String>) -> SpecParseError {
 
 /// Parses a VerifiedMark (`.trn.v.md`) specification into a [`Spec`].
 pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
-    let raw = call_wasm_bytes(
-        BOOTSTRAP_CLI_WASM,
+    let raw = call_cli_bytes(
         "parse_spec_full",
-        &[],
-        &[input.as_bytes()],
-        &[],
+        &[WasmArg::Bytes(input.as_bytes())],
+        1_000_000_000,
     )
     .map_err(|e| {
         md_err(
@@ -64,24 +62,7 @@ pub(crate) fn rt_err(e: impl std::fmt::Display) -> SpecParseError {
 }
 
 pub(crate) fn read_opt_str(r: &mut TlvReader<'_>) -> Result<Option<String>, SpecParseError> {
-    if r.read_u8().map_err(rt_err)? != 0 {
-        Ok(Some(r.read_str().map_err(rt_err)?))
-    } else {
-        Ok(None)
-    }
-}
-
-fn parse_type_name(s: String) -> Type {
-    match s.as_str() {
-        "i64" => Type::I64,
-        "i32" => Type::I32,
-        "f64" => Type::F64,
-        "bool" => Type::Bool,
-        "unit" => Type::Unit,
-        "buf" => Type::Buf,
-        "bytes" => Type::Bytes,
-        _ => Type::Named(s),
-    }
+    r.read_opt_str().map_err(rt_err)
 }
 
 fn decode_spec_val(r: &mut TlvReader<'_>) -> Result<TypedVal, SpecParseError> {
@@ -157,7 +138,7 @@ fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
     let constants = decode_constants(r)?;
     let invariants = decode_invariants(r)?;
     let exports = decode_exports(r)?;
-    let bindings = decode_bindings(r)?;
+    let bindings = r.read_str_map().map_err(rt_err)?;
     let routes = decode_routes(r)?;
     let scenarios_tlv = r.read_bytes().map_err(rt_err)?;
     let exports_overlay_tlv = r.read_bytes().map_err(rt_err)?;
@@ -229,106 +210,75 @@ fn decode_spec_tlv(r: &mut TlvReader<'_>) -> Result<Spec, SpecParseError> {
     })
 }
 
-fn decode_deps(r: &mut TlvReader<'_>) -> Result<Vec<DepSpec>, SpecParseError> {
+fn decode_list<T>(
+    r: &mut TlvReader<'_>,
+    cap: usize,
+    f: impl Fn(&mut TlvReader<'_>) -> Result<T, SpecParseError>,
+) -> Result<Vec<T>, SpecParseError> {
     let cnt = r.read_u32().map_err(rt_err)?;
-    let mut deps = Vec::with_capacity(cnt.min(64));
-    for _ in 0..cnt {
-        let plate = r.read_str().map_err(rt_err)?;
-        let hash = read_opt_str(r)?;
-        let raw_mask = r.read_u32().map_err(rt_err)?;
+    (0..cnt).try_fold(Vec::with_capacity(cnt.min(cap)), |mut out, _| {
+        out.push(f(r)?);
+        Ok(out)
+    })
+}
+
+fn decode_deps(r: &mut TlvReader<'_>) -> Result<Vec<DepSpec>, SpecParseError> {
+    decode_list(r, 64, |r| {
+        let (plate, hash, raw_mask) = (
+            r.read_str().map_err(rt_err)?,
+            read_opt_str(r)?,
+            r.read_u32().map_err(rt_err)?,
+        );
         let allow = (raw_mask != u32::MAX as usize)
             .then(|| mask_to_effects(u16::try_from(raw_mask).unwrap_or(0)));
-        deps.push(DepSpec { plate, hash, allow });
-    }
-    Ok(deps)
+        Ok(DepSpec { plate, hash, allow })
+    })
 }
 
 fn decode_constants(r: &mut TlvReader<'_>) -> Result<BTreeMap<String, TypedVal>, SpecParseError> {
     let cnt = r.read_u32().map_err(rt_err)?;
-    let mut constants = BTreeMap::new();
-    for _ in 0..cnt {
-        let k = r.read_str().map_err(rt_err)?;
-        let v = decode_spec_val(r)?;
-        constants.insert(k, v);
-    }
-    Ok(constants)
+    (0..cnt).try_fold(BTreeMap::new(), |mut out, _| {
+        out.insert(r.read_str().map_err(rt_err)?, decode_spec_val(r)?);
+        Ok(out)
+    })
 }
 
 fn decode_invariants(r: &mut TlvReader<'_>) -> Result<Vec<TypeInvariant>, SpecParseError> {
-    let cnt = r.read_u32().map_err(rt_err)?;
-    let mut invariants = Vec::with_capacity(cnt.min(64));
-    for _ in 0..cnt {
-        let type_name = r.read_str().map_err(rt_err)?;
-        let expr = r.read_str().map_err(rt_err)?;
-        invariants.push(TypeInvariant { type_name, expr });
-    }
-    Ok(invariants)
+    decode_list(r, 64, |r| {
+        Ok(TypeInvariant {
+            type_name: r.read_str().map_err(rt_err)?,
+            expr: r.read_str().map_err(rt_err)?,
+        })
+    })
 }
 
 fn decode_exports(r: &mut TlvReader<'_>) -> Result<Vec<ExportSpec>, SpecParseError> {
-    let cnt = r.read_u32().map_err(rt_err)?;
-    let mut exports = Vec::with_capacity(cnt.min(128));
-    for _ in 0..cnt {
-        let name = r.read_str().map_err(rt_err)?;
-        let doc = read_opt_str(r)?;
-        let pcnt = r.read_u32().map_err(rt_err)?;
-        let mut params = Vec::with_capacity(pcnt.min(32));
-        for _ in 0..pcnt {
-            let pname = r.read_str().map_err(rt_err)?;
-            let pty = parse_type_name(r.read_str().map_err(rt_err)?);
-            let pdoc = read_opt_str(r)?;
-            params.push(ParamSpec {
-                name: pname,
-                ty: pty,
-                doc: pdoc,
-            });
-        }
-        let ret = parse_type_name(r.read_str().map_err(rt_err)?);
-        let rcnt = r.read_u32().map_err(rt_err)?;
-        let mut requires = Vec::with_capacity(rcnt.min(64));
-        for _ in 0..rcnt {
-            requires.push(r.read_str().map_err(rt_err)?);
-        }
-        let ecnt = r.read_u32().map_err(rt_err)?;
-        let mut ensures = Vec::with_capacity(ecnt.min(64));
-        for _ in 0..ecnt {
-            ensures.push(r.read_str().map_err(rt_err)?);
-        }
-        exports.push(ExportSpec {
+    decode_list(r, 128, |r| {
+        let (name, doc) = (r.read_str().map_err(rt_err)?, read_opt_str(r)?);
+        let params = decode_list(r, 32, |r| {
+            Ok(ParamSpec {
+                name: r.read_str().map_err(rt_err)?,
+                ty: Type::from_name(r.read_str().map_err(rt_err)?),
+                doc: read_opt_str(r)?,
+            })
+        })?;
+        Ok(ExportSpec {
             name,
             doc,
             params,
-            ret,
-            requires,
-            ensures,
-        });
-    }
-    Ok(exports)
-}
-
-fn decode_bindings(r: &mut TlvReader<'_>) -> Result<BTreeMap<String, String>, SpecParseError> {
-    let cnt = r.read_u32().map_err(rt_err)?;
-    let mut bindings = BTreeMap::new();
-    for _ in 0..cnt {
-        let iface = r.read_str().map_err(rt_err)?;
-        let target = r.read_str().map_err(rt_err)?;
-        bindings.insert(iface, target);
-    }
-    Ok(bindings)
+            ret: Type::from_name(r.read_str().map_err(rt_err)?),
+            requires: r.read_str_list().map_err(rt_err)?,
+            ensures: r.read_str_list().map_err(rt_err)?,
+        })
+    })
 }
 
 fn decode_routes(r: &mut TlvReader<'_>) -> Result<Vec<RouteSpec>, SpecParseError> {
-    let cnt = r.read_u32().map_err(rt_err)?;
-    let mut routes = Vec::with_capacity(cnt.min(128));
-    for _ in 0..cnt {
-        let method = r.read_str().map_err(rt_err)?;
-        let path = r.read_str().map_err(rt_err)?;
-        let handler = r.read_str().map_err(rt_err)?;
-        routes.push(RouteSpec {
-            method,
-            path,
-            handler,
-        });
-    }
-    Ok(routes)
+    decode_list(r, 128, |r| {
+        Ok(RouteSpec {
+            method: r.read_str().map_err(rt_err)?,
+            path: r.read_str().map_err(rt_err)?,
+            handler: r.read_str().map_err(rt_err)?,
+        })
+    })
 }

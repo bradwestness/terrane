@@ -8,7 +8,7 @@
 
 use crate::wasm::fs_rt::{alloc_guest_bytes, read_guest_bytes};
 use crate::wasm::host_config::{RunConfig, RuntimeError, SimHttpRequest, SimHttpResponse};
-use crate::wasm::runtime::VirtualHost;
+use crate::wasm::runtime::{VirtualHost, wrap_env};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -417,50 +417,32 @@ fn send_live_https_curl(
 
 /// Registers `env.http.{get, post, request, last_status}` on the Wasmtime linker.
 pub(crate) fn register_http_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
-    linker
-        .func_wrap(
-            "env",
-            "http.get",
-            |mut caller: Caller<'_, VirtualHost>, url_handle: i64| -> wasmtime::Result<i64> {
-                let raw_url = read_guest_bytes(&mut caller, url_handle, "http.get")?;
-                dispatch_http(&mut caller, "GET", &raw_url, &[], "http.get")
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "http.post",
-            |mut caller: Caller<'_, VirtualHost>,
-             url_handle: i64,
-             body_handle: i64|
-             -> wasmtime::Result<i64> {
-                let raw_url = read_guest_bytes(&mut caller, url_handle, "http.post")?;
-                let raw_body = read_guest_bytes(&mut caller, body_handle, "http.post")?;
-                dispatch_http(&mut caller, "POST", &raw_url, &raw_body, "http.post")
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "http.request",
-            |mut caller: Caller<'_, VirtualHost>, req_handle: i64| -> wasmtime::Result<i64> {
-                let req = read_guest_bytes(&mut caller, req_handle, "http.request")?;
-                dispatch_http_request(&mut caller, &req)
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "http.last_status",
-            |caller: Caller<'_, VirtualHost>| caller.data().http_state.last_status,
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    Ok(())
+    wrap_env(
+        linker,
+        "http.get",
+        |mut c: Caller<'_, VirtualHost>, uh: i64| -> wasmtime::Result<i64> {
+            let u = read_guest_bytes(&mut c, uh, "http.get")?;
+            dispatch_http(&mut c, "GET", &u, &[], "http.get")
+        },
+    )?;
+    wrap_env(
+        linker,
+        "http.post",
+        |mut c: Caller<'_, VirtualHost>, uh: i64, bh: i64| -> wasmtime::Result<i64> {
+            let u = read_guest_bytes(&mut c, uh, "http.post")?;
+            let b = read_guest_bytes(&mut c, bh, "http.post")?;
+            dispatch_http(&mut c, "POST", &u, &b, "http.post")
+        },
+    )?;
+    wrap_env(
+        linker,
+        "http.request",
+        |mut c: Caller<'_, VirtualHost>, rh: i64| -> wasmtime::Result<i64> {
+            let r = read_guest_bytes(&mut c, rh, "http.request")?;
+            dispatch_http_request(&mut c, &r)
+        },
+    )?;
+    wrap_env(linker, "http.last_status", |c: Caller<'_, VirtualHost>| {
+        c.data().http_state.last_status
+    })
 }

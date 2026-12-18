@@ -202,6 +202,23 @@ pub enum Type {
     Named(String),
 }
 
+impl Type {
+    /// Parses a canonical IR type name (`i32`, `i64`, `f64`, `bool`, `unit`, `buf`, `bytes`, or named).
+    #[must_use]
+    pub fn from_name(tok: String) -> Self {
+        match tok.as_str() {
+            "i32" => Self::I32,
+            "i64" => Self::I64,
+            "f64" => Self::F64,
+            "bool" => Self::Bool,
+            "unit" => Self::Unit,
+            "buf" => Self::Buf,
+            "bytes" => Self::Bytes,
+            _ => Self::Named(tok),
+        }
+    }
+}
+
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

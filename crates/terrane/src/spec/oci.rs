@@ -5,8 +5,7 @@ use crate::spec::executable::build_executable_plate;
 use crate::spec::plate_plan::inspect_plate;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_bytes, emit_component,
-    is_wasm_component, run_wasm_args,
+    RunConfig, WasmArg, call_cli_framed, call_cli_framed_default, emit_component, is_wasm_component,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -42,13 +41,11 @@ pub struct OciRef {
 impl OciRef {
     /// Parses and validates an OCI Plate reference string via self-hosted `cli/oci/ref_codec`.
     pub fn parse(raw: &str) -> Result<Self, String> {
-        let out = call_cli_bytes(
+        let payload = call_cli_framed_default(
             "oci_parse_ref",
             &[WasmArg::Bytes(raw.as_bytes())],
             5_000_000,
-        )
-        .map_err(|e| format!("self-hosted oci_parse_ref failed: {e}"))?;
-        let payload = decode_status(&out, "oci_parse_ref")?;
+        )?;
         let mut r = TlvReader::new(&payload, "oci_parse_ref");
         let e = |err: crate::wasm::RuntimeError| err.to_string();
         Ok(Self {
@@ -143,14 +140,6 @@ pub struct OciPullResult {
     pub component_path: Option<String>,
 }
 
-fn decode_status(out: &[u8], label: &str) -> Result<Vec<u8>, String> {
-    match out.first().copied() {
-        Some(0) => Ok(out[1..].to_vec()),
-        Some(_) => Err(String::from_utf8_lossy(&out[1..]).into_owned()),
-        None => Err(format!("cli.wasm::{label} returned empty response")),
-    }
-}
-
 fn call_oci_remote(fn_name: &str, req: &[u8]) -> Result<Vec<u8>, String> {
     let cfg = RunConfig {
         fuel_limit: OCI_REMOTE_FUEL,
@@ -158,17 +147,7 @@ fn call_oci_remote(fn_name: &str, req: &[u8]) -> Result<Vec<u8>, String> {
         http_max_response_bytes: OCI_MAX_HTTP_BYTES,
         ..RunConfig::default()
     };
-    let raw = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
-        fn_name,
-        &[WasmArg::Bytes(req)],
-        OutputKind::Bytes,
-        &cfg,
-    )
-    .map_err(|e| format!("self-hosted cli.wasm::{fn_name} failed: {e}"))?
-    .output_bytes
-    .ok_or_else(|| format!("cli.wasm::{fn_name} returned no bytes"))?;
-    decode_status(&raw, fn_name)
+    call_cli_framed(fn_name, &[WasmArg::Bytes(req)], &cfg)
 }
 
 fn push_ref_hdr(w: &mut TlvWriter, oci_ref: &OciRef, auth_token: Option<&str>) {
@@ -376,32 +355,18 @@ pub fn pack_plate_tar(plate_dir: &Path) -> Result<Vec<u8>, String> {
         fs_max_file_bytes: 32 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let run = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
-        "oci_pack_plate_tar",
-        &[],
-        OutputKind::Bytes,
-        &cfg,
-    )
-    .map_err(|e| format!("self-hosted oci_pack_plate_tar failed: {e}"))?;
-    decode_status(&run.output_bytes.unwrap_or_default(), "oci_pack_plate_tar")
+    call_cli_framed("oci_pack_plate_tar", &[], &cfg)
 }
 
 /// Encodes `files` (sorted POSIX relative paths -> bytes) as a deterministic POSIX USTAR archive.
 pub fn encode_ustar(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
     let mut w = TlvWriter::with_capacity(256);
-    w.push_u32(files.len());
-    for (rel, data) in files {
-        w.push_u32_str(rel);
-        w.push_u32_bytes(data);
-    }
-    let out = call_cli_bytes(
+    w.push_bytes_map(files);
+    call_cli_framed_default(
         "oci_encode_ustar",
         &[WasmArg::Bytes(&w.into_vec())],
         OCI_REMOTE_FUEL,
     )
-    .map_err(|e| format!("self-hosted oci_encode_ustar failed: {e}"))?;
-    decode_status(&out, "oci_encode_ustar")
 }
 
 /// Validates and extracts a POSIX USTAR `.tar` archive into `dst_dir`.
@@ -415,18 +380,7 @@ pub fn unpack_plate_tar(tar_bytes: &[u8], dst_dir: &Path) -> Result<Vec<String>,
         fs_max_file_bytes: 32 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let run = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
-        "oci_unpack_plate_tar",
-        &[WasmArg::Bytes(tar_bytes)],
-        OutputKind::Bytes,
-        &cfg,
-    )
-    .map_err(|e| format!("self-hosted oci_unpack_plate_tar failed: {e}"))?;
-    let payload = decode_status(
-        &run.output_bytes.unwrap_or_default(),
-        "oci_unpack_plate_tar",
-    )?;
+    let payload = call_cli_framed("oci_unpack_plate_tar", &[WasmArg::Bytes(tar_bytes)], &cfg)?;
     let mut paths = TlvReader::new(&payload, "oci_unpack_plate_tar")
         .read_str_list()
         .map_err(|e| e.to_string())?;

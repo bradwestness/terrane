@@ -171,57 +171,36 @@ fn decode_link_response(
     local_functions: BTreeSet<String>,
 ) -> Result<LinkedProgram, Vec<VerifyFailure>> {
     let mut r = TlvReader::new(raw, "cli.wasm::link_module");
-    let status = r.read_u8().map_err(|e| vec![dep_fail(e.to_string())])?;
-    if status != 0 {
-        let err_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
-        let mut errs = Vec::with_capacity(err_cnt);
-        for _ in 0..err_cnt {
-            let msg = r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?;
-            errs.push(dep_fail(msg));
-        }
-        return Err(errs);
+    let me = |e: crate::wasm::RuntimeError| vec![dep_fail(e.to_string())];
+    if r.read_u8().map_err(me)? != 0 {
+        return Err(r
+            .read_str_list()
+            .map_err(me)?
+            .into_iter()
+            .map(dep_fail)
+            .collect());
     }
-
-    let linked_src = r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?;
+    let linked_src = r.read_str().map_err(me)?;
     let module = parse_module(&linked_src)
         .map_err(|e| vec![dep_fail(format!("failed to parse linked module: {e}"))])?;
-
-    let imp_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
-    let mut imported_functions = Vec::with_capacity(imp_cnt);
-    for _ in 0..imp_cnt {
-        imported_functions.push(r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?);
-    }
-
-    let plate_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
+    let imported_functions = r.read_str_list().map_err(me)?;
+    let plate_cnt = r.read_u32().map_err(me)?;
     let mut resolved_plates = Vec::with_capacity(plate_cnt);
     for _ in 0..plate_cnt {
-        let name = r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?;
-        let merkle_hash = r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?;
-        let has_allowlist = r.read_u8().map_err(|e| vec![dep_fail(e.to_string())])? != 0;
-        let allow_raw = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
-        let allow_mask = u16::try_from(allow_raw & 0xFFFF).unwrap_or(0);
+        let (name, merkle_hash) = (r.read_str().map_err(me)?, r.read_str().map_err(me)?);
+        let has_allowlist = r.read_u8().map_err(me)? != 0;
+        let allow_mask = u16::try_from(r.read_u32().map_err(me)? & 0xFFFF).unwrap_or(0);
         let allowed_effects = has_allowlist.then(|| {
             mask_to_effects(allow_mask)
                 .into_iter()
                 .map(|e| e.to_string())
                 .collect()
         });
-        let has_ep = r.read_u8().map_err(|e| vec![dep_fail(e.to_string())])? != 0;
-        let entrypoint = if has_ep {
-            Some(r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?)
-        } else {
-            None
-        };
-        let inc_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
-        let mut includes = Vec::with_capacity(inc_cnt);
-        for _ in 0..inc_cnt {
-            includes.push(r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?);
-        }
-        let mem_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
-        let mut members = Vec::with_capacity(mem_cnt);
-        for _ in 0..mem_cnt {
-            members.push(r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?);
-        }
+        let entrypoint = r.read_opt_str().map_err(me)?;
+        let (includes, members) = (
+            r.read_str_list().map_err(me)?,
+            r.read_str_list().map_err(me)?,
+        );
         resolved_plates.push(PlateSummary {
             name,
             merkle_hash,
@@ -231,20 +210,14 @@ fn decode_link_response(
             allowed_effects,
         });
     }
-
     let mut inherited_invariants = Vec::new();
     if r.remaining() >= 4 {
-        let inv_cnt = r.read_u32().map_err(|e| vec![dep_fail(e.to_string())])?;
+        let inv_cnt = r.read_u32().map_err(me)?;
         inherited_invariants.reserve(inv_cnt);
         for _ in 0..inv_cnt {
-            let ty = r
-                .read_u16_str()
-                .map_err(|e| vec![dep_fail(e.to_string())])?;
-            let expr = r.read_str().map_err(|e| vec![dep_fail(e.to_string())])?;
-            inherited_invariants.push((ty, expr));
+            inherited_invariants.push((r.read_u16_str().map_err(me)?, r.read_str().map_err(me)?));
         }
     }
-
     Ok(LinkedProgram {
         module,
         local_functions,
