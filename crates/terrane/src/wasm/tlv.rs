@@ -185,11 +185,6 @@ impl TlvWriter {
         self.0.push(v);
     }
 
-    pub(crate) fn push_u16(&mut self, v: usize) {
-        self.0
-            .extend_from_slice(&u16::try_from(v).unwrap_or(u16::MAX).to_le_bytes());
-    }
-
     pub(crate) fn push_u16_raw(&mut self, v: u16) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
@@ -200,7 +195,8 @@ impl TlvWriter {
             .extend_from_slice(&u32::try_from(v).unwrap_or(u32::MAX).to_le_bytes());
     }
 
-    pub(crate) fn push_i64(&mut self, v: i64) {
+    /// Appends a little-endian `i64`.
+    pub fn push_i64(&mut self, v: i64) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
 

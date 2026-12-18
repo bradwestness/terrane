@@ -5,6 +5,8 @@ use anyhow::{Result, bail};
 use std::path::{Path, PathBuf};
 use terrane::smt::Z3Config;
 use terrane::spec::{VerifyConfig, run_test_suite};
+use terrane::wasm::tlv::TlvWriter;
+use terrane::wasm::{WasmArg, call_cli_bytes};
 
 pub(crate) fn cmd_test(
     target: Option<&Path>,
@@ -42,47 +44,36 @@ pub(crate) fn cmd_test(
     let report = run_test_suite(&root, filter, &cfg)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
-    } else if report.specs_run == 0 {
-        if let Some(f) = filter {
-            println!(
-                "no Terrane test specs matching '{f}' under '{}'",
-                root.display()
-            );
-        } else {
-            println!("no Terrane test specs found under '{}'", root.display());
-        }
     } else {
+        let mut w = TlvWriter::with_capacity(512);
+        w.push_u8(u8::from(report.passed));
+        w.push_u32(report.specs_run);
+        w.push_u32(report.specs_passed);
+        w.push_u32(report.tests_passed);
+        w.push_u32_str(&root.display().to_string());
+        w.push_u8(u8::from(filter.is_some()));
+        w.push_u32_str(filter.unwrap_or(""));
         for r in &report.results {
-            let tag = if r.passed { "PASS" } else { "FAIL" };
-            let kind = if r.expected_failure {
-                "expect-fail"
-            } else {
-                "tests"
-            };
-            println!(
-                "  [{tag}] {} ({kind}={}, proofs={}/{}, peak_fuel={}, peak_arena={}B)",
-                r.spec,
-                r.scenarios_passed,
-                r.obligations_proved,
-                r.obligations_total,
-                r.peak_fuel,
-                r.peak_arena_bytes
-            );
+            w.push_u8(u8::from(r.passed));
+            w.push_u8(u8::from(r.expected_failure));
+            w.push_u32_str(&r.spec);
+            w.push_u32(r.scenarios_passed);
+            w.push_u32(r.obligations_proved);
+            w.push_u32(r.obligations_total);
+            w.push_i64(i64::from_ne_bytes(r.peak_fuel.to_ne_bytes()));
+            w.push_u32(r.peak_arena_bytes as usize);
+            w.push_u32(r.failures.len());
             for f in &r.failures {
-                println!("      [{}] {}", f.stage, f.message);
+                w.push_u32_str(&f.stage);
+                w.push_u32_str(&f.message);
             }
         }
-        if report.passed {
-            println!(
-                "test ok: {}/{} test suite(s) passed ({} tests)",
-                report.specs_passed, report.specs_run, report.tests_passed
-            );
-        } else {
-            println!(
-                "test FAILED: {}/{} test suite(s) passed",
-                report.specs_passed, report.specs_run
-            );
-        }
+        let out = call_cli_bytes(
+            "format_test_suite_report",
+            &[WasmArg::Bytes(&w.into_vec())],
+            100_000_000,
+        )?;
+        print!("{}", String::from_utf8_lossy(&out));
     }
 
     if !report.passed {

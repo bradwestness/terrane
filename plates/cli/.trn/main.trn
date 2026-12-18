@@ -799,6 +799,14 @@
     (body
       (ret (call cli/workspace/paths::derive_project_slug raw_leaf))))
 
+  (fn format_test_suite_report
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/paths::format_test_suite_report req_tlv))))
+
   (fn parse_entrypoint_args
     (params (ref req_tlv bytes))
     (eff alloc)

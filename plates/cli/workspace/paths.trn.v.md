@@ -164,3 +164,11 @@ Parses CLI string arguments against an executable Plate entrypoint's parameter s
 #### Case "empty request returns error"
 - req_tlv: b""
 - returns: b"\x01parse_entrypoint_args: truncated request"
+
+### `format_test_suite_report(req_tlv: bytes) -> bytes`
+
+Formats the multi-line CLI output for `terrane test` from a binary report TLV
+`[u8 passed, u32 specs_run, u32 specs_passed, u32 tests_passed, u32 root_len, root, u8 has_filter, u32 filter_len, filter, (u8 passed, u8 exp_fail, u32 spec, u32 sc_passed, u32 ob_proved, u32 ob_total, i64 fuel, u32 arena, u32 fcnt, (u32 stage, u32 msg)*)*]`.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 0`

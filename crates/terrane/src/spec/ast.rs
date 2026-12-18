@@ -50,6 +50,12 @@ pub struct Spec {
     /// Raw hydrated scenario batch TLV (`[u32 sc_cnt, (u8 kind, ...)*]`) from `cli/spec/hydrate`.
     #[serde(default, skip)]
     pub(crate) scenarios_tlv: Vec<u8>,
+    /// Pre-encoded `spec_verify` export-contract overlay TLV from `cli/spec/hydrate_emit`.
+    #[serde(default, skip)]
+    pub(crate) exports_overlay_tlv: Vec<u8>,
+    /// Pre-encoded `spec_verify` invariant entries (without leading count) from `cli/spec/hydrate_emit`.
+    #[serde(default, skip)]
+    pub(crate) invariants_overlay_entries: Vec<u8>,
     /// Optional zero-arg `() -> bool` `## Tests` exports for automatic execution inside `cli.wasm`.
     #[serde(default, skip)]
     pub(crate) auto_test_exports: Vec<String>,

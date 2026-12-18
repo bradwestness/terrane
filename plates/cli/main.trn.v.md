@@ -575,6 +575,13 @@ Sanitizes a directory basename into a valid project slug via `cli/workspace/path
 - Given `len(raw_leaf) <= 1024`
 - Returns `len(result) >= 1`
 
+### `format_test_suite_report(req_tlv: bytes) -> bytes`
+
+Formats `terrane test` CLI output via `cli/workspace/paths`.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 0`
+
 ### `parse_entrypoint_args(req_tlv: bytes) -> bytes`
 
 Parses CLI string arguments against an executable Plate entrypoint parameter schema via `cli/workspace/paths`.

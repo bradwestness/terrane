@@ -6,6 +6,7 @@ substitution to invariants, function contracts (`Given`/`Returns`), and
 response frame (`[0x00]` + 13 sections).
 
 ## Dependencies
+- `std/core` (allow: `pure`)
 - `std/alloc` (allow: `alloc`)
 - `compiler` (allow: `alloc`)
 - `cli/spec` (allow: `alloc`)

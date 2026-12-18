@@ -23,7 +23,6 @@ pub mod policy;
 mod scenarios;
 pub mod test_runner;
 pub mod verify;
-mod verify_contracts;
 pub mod workspace;
 
 pub use ast::{
