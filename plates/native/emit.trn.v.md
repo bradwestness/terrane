@@ -5,13 +5,15 @@ Mach-O (`emit_native_macho_arm64`) and static Linux x86-64 ELF64 (`emit_native_e
 binaries directly from Terrane `.trn` S-expression source (zero Rust, zero C compiler, zero
 external linker, zero `codesign`).
 
-Supports module `const` declarations, multi-function calls (up to 6 parameters, including
-recursion), `let`/`let_mut`/`set`, `add`/`sub`/`mul`/`div`/`rem`/`neg`/`bnot`/`band`/`bor`/
-`bxor`/`shl`/`shr`/`shr_s`/`shr_u`, `eq`/`ne`/`lt`/`le`/`gt`/`ge`, `and`/`or`/`not`, `select`,
-`if`/`elif`/`else`, `while`/`break`/`continue`, `do`, `ret`, kernel `SYS_mmap` 16 MiB bump-arena
-allocation (`alloc`, `alloc_bytes`, `len`, `load`, `store`, `load_u8`, `store_u8`, `copy_bytes`,
-zero-copy `subslice_bytes`/`subslice_buf`, `arena_scope`), first-class string literal `bytes`
-expressions, dynamic `(host io.write_bytes <expr>)`, and `(host io.write_i64 <expr>)`.
+Supports module `const` declarations (decimal, `0x...` hex with `_`, and `bytes` string constants),
+`struct` (`new`, `get`, `set_field`), `enum` (`make`, `match` with unit/payload bindings & `_`),
+`switch` (`case`/`default`), multi-function calls & recursion (up to 6 args), `let`/`let_mut`/`set`,
+`add`/`sub`/`mul`/`div`/`rem`/`neg`/`bnot`/`band`/`bor`/`bxor`/`shl`/`shr`/`shr_s`/`shr_u`,
+`eq`/`ne`/`lt`/`le`/`gt`/`ge`, `and`/`or`/`not`, `select`, `if`/`elif`/`else`,
+`while`/`break`/`continue`, `do`, `ret`, `assert`, kernel `SYS_mmap` 16 MiB bump-arena allocation
+(`alloc`, `alloc_bytes`, `len`, `load`, `store`, `load_u8`, `store_u8`, `copy_bytes`, zero-copy
+`subslice_bytes`/`subslice_buf`, `arena_scope`), first-class string literal `bytes` expressions,
+dynamic `(host io.write_bytes <expr>)`, and `(host io.write_i64 <expr>)`.
 
 ## Permissions
 - Only: `alloc`
@@ -28,7 +30,7 @@ expressions, dynamic `(host io.write_bytes <expr>)`, and `(host io.write_i64 <ex
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 32 and len(code) == 60000 and len(ro) == 32768 and len(fn_tbl) == 384 and len(const_tbl) == 192 and len(loc_tbl) == 128 and len(call_relocs) == 1024 and len(ro_relocs) == 1024 and len(brk_patches) == 256 and len(cont_patches) == 256`
+- `EmitState`: `len(st) == 32 and len(code) == 60000 and len(ro) == 32768 and len(tables) == 8192`
 
 ## Behavior
 
