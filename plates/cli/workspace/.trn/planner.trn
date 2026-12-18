@@ -31,29 +31,6 @@
       (store dst (add off 4) (load comp 4))
       (ret unit)))
 
-  (fn complexity_limit_name
-    (params (val ci i64))
-    (eff)
-    (ret bytes)
-    (body
-      (switch ci
-        (case 0 (ret "max_fn_params"))
-        (case 1 (ret "max_fn_branches"))
-        (case 2 (ret "max_loop_depth"))
-        (case 3 (ret "max_fn_lines"))
-        (default (ret "max_file_lines")))))
-
-  (fn complexity_default
-    (params (val ci i64))
-    (eff)
-    (ret i64)
-    (body
-      (switch ci
-        (case 0 (ret 8))
-        (case 1 (ret 30))
-        (case 2 (ret 3))
-        (case 3 (ret 150))
-        (default (ret 600)))))
 
   (fn spec_has_interface
     (params (ref sbuf buf))
@@ -177,32 +154,6 @@
         (then (ret true)))
       (ret false)))
 
-  (fn eff_name_for_bit
-    (params (val bit i64))
-    (eff)
-    (ret bytes)
-    (body
-      (if (eq bit 2) (then (ret "io"))
-        (elif (eq bit 4) (ret "clock"))
-        (elif (eq bit 8) (ret "rng"))
-        (elif (eq bit 1) (ret "alloc"))
-        (elif (eq bit 16) (ret "async"))
-        (elif (eq bit 32) (ret "fs"))
-        (elif (eq bit 64) (ret "http"))
-        (elif (eq bit 128) (ret "db"))
-        (elif (eq bit 256) (ret "net"))
-        (elif (eq bit 512) (ret "smt"))
-        (elif (eq bit 1024) (ret "wasm"))
-        (else (ret "unknown")))))
-
-  (fn smt_mode_name
-    (params (val mode i64))
-    (eff)
-    (ret bytes)
-    (body
-      (if (eq mode 1) (then (ret "checked"))
-        (elif (eq mode 2) (ret "bv"))
-        (else (ret "unbounded")))))
 
   ; Writes normalized relative stem of `rel[rs..rs+rn]` (stripping `.trn` path components and trailing `.trn`) into `sb`.
   (fn push_norm_trn_stem
@@ -327,116 +278,27 @@
     (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
     (ret unit)
     (body
-      (let off_cap (load res 6))
-      (let off_bud (load res 7))
-      (let pol_deny (band (shr_u (load pol_hdr 4) 17) MASK16))
-
-      (let bits (alloc 11))
-      (store bits 0 2)
-      (store bits 1 4)
-      (store bits 2 8)
-      (store bits 3 1)
-      (store bits 4 16)
-      (store bits 5 32)
-      (store bits 6 64)
-      (store bits 7 128)
-      (store bits 8 256)
-      (store bits 9 512)
-      (store bits 10 1024)
-
-      (let_mut bi 0)
+      (let_mut lbl pol_label)
+      (if (gt (len pol_label) 4096)
+        (then (set lbl (call std/alloc/byte_buf::slice_copy pol_label 0 4096))))
+      (let raw (call cli/workspace/policy::format_policy_violations pol_hdr lbl child_hdr res))
+      (let n (len raw))
+      (if (lt n 4) (then (ret unit)))
+      (let cnt (call std/core/cursor::read_u32_le raw 0))
+      (let_mut pos 4)
+      (let_mut i 0)
       (while
-        (inv (and (ge bi 0) (le bi 11) (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
-        (decreases (sub 11 bi))
-        (lt bi 11)
-        (let bit (load bits bi))
-        (if (ne (band off_cap bit) 0)
-          (then
-            (let msb (call std/alloc/str_buf::str_buf_new 160))
-            (do (call std/alloc/str_buf::str_buf_push_bytes msb "spec allows capability '"))
-            (do (call std/alloc/str_buf::str_buf_push_bytes msb (call eff_name_for_bit bit)))
-            (if (ne (band pol_deny bit) 0)
-              (then (do (call std/alloc/str_buf::str_buf_push_bytes msb "' which is denied by ancestor policy '")))
-              (else (do (call std/alloc/str_buf::str_buf_push_bytes msb "' which exceeds allowlist of ancestor policy '"))))
-            (do (call std/alloc/str_buf::str_buf_push_bytes msb pol_label))
-            (do (call std/alloc/str_buf::str_buf_push_u8 msb 39))
-            (do (call push_failure_tlv fail_sb fail_cnt "policy" (call std/alloc/str_buf::str_buf_finish msb)))))
-        (set bi (add bi 1)))
-
-      (if (and (ne (band off_bud 1) 0) (ge (load child_hdr 5) 0) (ge (load pol_hdr 5) 0))
-        (then
-          (let msb (call std/alloc/str_buf::str_buf_new 160))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb "spec max_wasm_bytes ("))
-          (do (call std/alloc/str_buf::str_buf_push_i64 msb (load child_hdr 5)))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb ") exceeds ancestor policy '"))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb pol_label))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb "' ceiling ("))
-          (do (call std/alloc/str_buf::str_buf_push_i64 msb (load pol_hdr 5)))
-          (do (call std/alloc/str_buf::str_buf_push_u8 msb 41))
-          (do (call push_failure_tlv fail_sb fail_cnt "policy" (call std/alloc/str_buf::str_buf_finish msb)))))
-
-      (if (and (ne (band off_bud 2) 0) (ge (load child_hdr 6) 0) (ge (load pol_hdr 6) 0))
-        (then
-          (let msb (call std/alloc/str_buf::str_buf_new 160))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb "spec max_arena_bytes ("))
-          (do (call std/alloc/str_buf::str_buf_push_i64 msb (load child_hdr 6)))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb ") exceeds ancestor policy '"))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb pol_label))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb "' ceiling ("))
-          (do (call std/alloc/str_buf::str_buf_push_i64 msb (load pol_hdr 6)))
-          (do (call std/alloc/str_buf::str_buf_push_u8 msb 41))
-          (do (call push_failure_tlv fail_sb fail_cnt "policy" (call std/alloc/str_buf::str_buf_finish msb)))))
-
-      (if (and (ne (band off_bud 4) 0) (ge (load child_hdr 7) 0) (ge (load pol_hdr 7) 0))
-        (then
-          (let msb (call std/alloc/str_buf::str_buf_new 160))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb "spec max_fuel ("))
-          (do (call std/alloc/str_buf::str_buf_push_i64 msb (load child_hdr 7)))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb ") exceeds ancestor policy '"))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb pol_label))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb "' ceiling ("))
-          (do (call std/alloc/str_buf::str_buf_push_i64 msb (load pol_hdr 7)))
-          (do (call std/alloc/str_buf::str_buf_push_u8 msb 41))
-          (do (call push_failure_tlv fail_sb fail_cnt "policy" (call std/alloc/str_buf::str_buf_finish msb)))))
-
-      (if (ne (band off_bud 8) 0)
-        (then
-          (let c_mode (band (shr_u (load child_hdr 4) 33) 3))
-          (let p_mode (band (shr_u (load pol_hdr 4) 33) 3))
-          (let msb (call std/alloc/str_buf::str_buf_new 160))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb "spec overflow mode '"))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb (call smt_mode_name c_mode)))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb "' conflicts with or weakens ancestor policy '"))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb pol_label))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb "' mode '"))
-          (do (call std/alloc/str_buf::str_buf_push_bytes msb (call smt_mode_name p_mode)))
-          (do (call std/alloc/str_buf::str_buf_push_u8 msb 39))
-          (do (call push_failure_tlv fail_sb fail_cnt "policy" (call std/alloc/str_buf::str_buf_finish msb)))))
-
-      (let_mut ci 0)
-      (while
-        (inv (and (ge ci 0) (le ci 5) (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
-        (decreases (sub 5 ci))
-        (lt ci 5)
-        (if (ne (band off_bud (shl 1 (add 4 ci))) 0)
-          (then
-            (let cv (load child_hdr (add 17 ci)))
-            (let pv (load pol_hdr (add 17 ci)))
-            (let p_eff (select (ge pv 0) pv (call complexity_default ci)))
-            (if (ge cv 0)
-              (then
-                (let msb (call std/alloc/str_buf::str_buf_new 160))
-                (do (call std/alloc/str_buf::str_buf_push_bytes msb "spec "))
-                (do (call std/alloc/str_buf::str_buf_push_bytes msb (call complexity_limit_name ci)))
-                (do (call std/alloc/str_buf::str_buf_push_bytes msb " ("))
-                (do (call std/alloc/str_buf::str_buf_push_i64 msb cv))
-                (do (call std/alloc/str_buf::str_buf_push_bytes msb ") exceeds ancestor policy '"))
-                (do (call std/alloc/str_buf::str_buf_push_bytes msb pol_label))
-                (do (call std/alloc/str_buf::str_buf_push_bytes msb "' ceiling ("))
-                (do (call std/alloc/str_buf::str_buf_push_i64 msb p_eff))
-                (do (call std/alloc/str_buf::str_buf_push_u8 msb 41))
-                (do (call push_failure_tlv fail_sb fail_cnt "policy" (call std/alloc/str_buf::str_buf_finish msb)))))))
-        (set ci (add ci 1)))
+        (inv (and (ge i 0) (le i cnt) (ge pos 4) (le pos n)
+                  (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+        (decreases (sub cnt i))
+        (and (lt i cnt) (le (add pos 4) n))
+        (let ml (call std/core/cursor::read_u32_le raw pos))
+        (let ms (add pos 4))
+        (if (or (gt ml (sub n ms)) (gt ml 67108864)) (then (break)))
+        (let msg (call std/alloc/byte_buf::slice_copy raw ms ml))
+        (do (call push_failure_tlv fail_sb fail_cnt "policy" msg))
+        (set pos (add ms ml))
+        (set i (add i 1)))
       (ret unit)))
 
   ; Loads (or retrieves cached) policy file `rel` under `specs/`, validating no exports/scenarios
@@ -540,7 +402,7 @@
           (do (call std/alloc/str_buf::str_buf_push_bytes err_sb "policy file '"))
           (do (call push_display_path err_sb specs_label rel 0 (len rel)))
           (do (call std/alloc/str_buf::str_buf_push_bytes err_sb "' has conflicting capability '"))
-          (do (call std/alloc/str_buf::str_buf_push_bytes err_sb (call eff_name_for_bit cbit)))
+          (do (call std/alloc/str_buf::str_buf_push_bytes err_sb (call cli/workspace/policy::eff_name_for_bit cbit)))
           (do (call std/alloc/str_buf::str_buf_push_bytes err_sb "' (both allowed and denied)"))
           (ret -1)))
 

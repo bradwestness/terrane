@@ -14,6 +14,7 @@ to its target module with ambiguity and missing-module diagnostics.
 ## Dependencies
 - `std` (allow: `alloc, fs`)
 - `compiler` (allow: `alloc`)
+- `cli/workspace` (allow: `alloc, fs`)
 
 ## Limits
 - Overflow: checked

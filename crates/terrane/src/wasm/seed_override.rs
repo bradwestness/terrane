@@ -24,8 +24,6 @@ pub(crate) const PASS_SPEC_PARSER: usize = 5;
 pub(crate) const PASS_PLATE_LINKER: usize = 6;
 /// Pass index for `orchestrator.wasm`.
 pub(crate) const PASS_ORCHESTRATOR: usize = 7;
-/// Pass index for `doc_emit.wasm`.
-pub(crate) const PASS_DOC_EMIT: usize = 8;
 /// Pass index for `spec_values.wasm`.
 pub(crate) const PASS_SPEC_VALUES: usize = 9;
 /// Pass index for `spec_verify.wasm`.

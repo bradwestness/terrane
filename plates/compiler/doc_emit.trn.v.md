@@ -40,11 +40,19 @@ Renders the searchable `index.html` landing page (sidebar with optional logo, li
 
 - Returns `len(result) > 0`
 
+| tlv | returns |
+| --- | --- |
+| b"\x01\x01\xff" | b"\x00" |
+
 ### `render_module_from_spec(spec_src: bytes, spec_buf: buf, meta_tlv: bytes) -> bytes`
 
 Renders a Terrane documentation page (`modules/<slug>.html`) directly from raw `.trn.v.md` source bytes, `spec_parser.wasm`'s flat 6-word record buffer (with effective policy-composed header words `4..8`), and a compact sidebar/policy/version/logo metadata TLV stream (supporting optional `TAG_VERSION = 25` and `TAG_LOGO = 26`).
 
 - Returns `len(result) > 0`
+
+| spec_src | spec_buf | meta_tlv | returns |
+| --- | --- | --- | --- |
+| "" | [] | b"\x63" | b"\x00" |
 
 ### `emit_openapi_json(spec_src: bytes, spec_buf: buf) -> bytes`
 

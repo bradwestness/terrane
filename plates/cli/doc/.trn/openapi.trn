@@ -289,4 +289,61 @@
 
       (if (ne matches 1)
         (then (ret (call format_multi_routes_err pname matches))))
-      (ret (call mk_ok best_rel best_json)))))
+      (ret (call mk_ok best_rel best_json))))
+
+  (fn mk_ok_raw
+    (params (ref payload bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_u8 out 0))
+      (do (call sb::str_buf_push_bytes out payload))
+      (let fin (call sb::str_buf_finish out))
+      (if (lt (len fin) 1) (then (let fb (alloc_bytes 1)) (store_u8 fb 0 1) (ret fb)))
+      (ret fin)))
+
+  (fn export_openapi_md
+    (params (ref spec_md bytes))
+    (eff alloc)
+    (req (le (len spec_md) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sbuf (call sp::parse_spec_md spec_md))
+      (if (lt (len sbuf) 16)
+        (then (ret (call mk_err "spec_parser returned truncated buffer"))))
+      (let status (load sbuf 0))
+      (if (ne status 0)
+        (then
+          (let eb (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes eb "spec parse error at line "))
+          (do (call sb::str_buf_push_i64 eb (select (gt (load sbuf 1) 0) (load sbuf 1) 1)))
+          (do (call sb::str_buf_push_bytes eb ": "))
+          (do (call sb::str_buf_push_bytes eb (call hm::spec_err_msg status)))
+          (ret (call mk_err (call sb::str_buf_finish eb)))))
+      (let json (call de::emit_openapi_json spec_md sbuf))
+      (ret (call mk_ok_raw json))))
+
+  (fn export_wit_md
+    (params (ref spec_md bytes))
+    (eff alloc)
+    (req (le (len spec_md) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let sbuf (call sp::parse_spec_md spec_md))
+      (if (lt (len sbuf) 16)
+        (then (ret (call mk_err "spec_parser returned truncated buffer"))))
+      (let status (load sbuf 0))
+      (if (ne status 0)
+        (then
+          (let eb (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes eb "spec parse error at line "))
+          (do (call sb::str_buf_push_i64 eb (select (gt (load sbuf 1) 0) (load sbuf 1) 1)))
+          (do (call sb::str_buf_push_bytes eb ": "))
+          (do (call sb::str_buf_push_bytes eb (call hm::spec_err_msg status)))
+          (ret (call mk_err (call sb::str_buf_finish eb)))))
+      (let wit (call compiler/orchestrator::emit_wit spec_md sbuf))
+      (ret (call mk_ok_raw wit)))))

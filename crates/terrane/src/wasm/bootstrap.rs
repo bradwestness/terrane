@@ -9,8 +9,8 @@ use crate::ir::{
 use crate::wasm::bridge::{OutputKind, WasmArg, call_cli_bytes, run_wasm_args};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::seed_override::{
-    PASS_CHECKER, PASS_DOC_EMIT, PASS_EMITTER, PASS_IR_OPT, PASS_LEXER, PASS_ORCHESTRATOR,
-    PASS_PARSER, PASS_PLATE_LINKER, PASS_SPEC_PARSER, PASS_VCGEN, active_seed,
+    PASS_CHECKER, PASS_EMITTER, PASS_IR_OPT, PASS_LEXER, PASS_ORCHESTRATOR, PASS_PARSER,
+    PASS_PLATE_LINKER, PASS_SPEC_PARSER, PASS_VCGEN, active_seed,
 };
 use crate::wasm::self_host_check::{
     SelfHostCheckOutput, check_complexity_with_wasm, check_module_with_wasm,
@@ -124,27 +124,24 @@ fn run_seed_bytes(
     .ok_or_else(|| RuntimeError::Wasmtime(format!("{fn_name} returned no bytes")))
 }
 
-fn emit_wit_self_hosted(spec_src: &[u8], spec_buf: &[i64]) -> Result<String, RuntimeError> {
-    let bytes = run_seed_bytes(
-        PASS_ORCHESTRATOR,
-        "emit_wit",
-        &[WasmArg::Bytes(spec_src), WasmArg::I64Buf(spec_buf)],
-        5_000_000,
-    )?;
-    String::from_utf8(bytes)
-        .map_err(|e| RuntimeError::Wasmtime(format!("orchestrator::emit_wit invalid UTF-8: {e}")))
+fn call_cli_spec_export(fn_name: &str, spec_md: &str) -> Result<String, RuntimeError> {
+    let raw =
+        crate::wasm::call_cli_bytes(fn_name, &[WasmArg::Bytes(spec_md.as_bytes())], 50_000_000)?;
+    let payload = crate::wasm::tlv::split_status_frame(fn_name, &raw, 0, 1)?
+        .map_err(RuntimeError::Wasmtime)?;
+    String::from_utf8(payload.to_vec())
+        .map_err(|e| RuntimeError::Wasmtime(format!("cli.wasm::{fn_name} invalid UTF-8: {e}")))
 }
 
-/// Parses `.trn.v.md` source via `spec_parser.wasm` and emits its `.wit` world via `orchestrator.wasm`.
+/// Parses `.trn.v.md` source and emits `OpenAPI` 3.1.0 JSON via `cli.wasm::export_openapi_md`
+/// (empty string when the spec declares zero `## Routes`).
+pub fn export_openapi_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
+    call_cli_spec_export("export_openapi_md", spec_md)
+}
+
+/// Parses `.trn.v.md` source and emits its `.wit` world via `cli.wasm::export_wit_md`.
 pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
-    let parsed = parse_markdown_spec_self_hosted(spec_md)?.map_err(|e| {
-        RuntimeError::Wasmtime(format!(
-            "spec parse error at line {}: {}",
-            e.line,
-            e.describe()
-        ))
-    })?;
-    emit_wit_self_hosted(spec_md.as_bytes(), &parsed.raw_words)
+    call_cli_spec_export("export_wit_md", spec_md)
 }
 
 /// Lowers a `.trn.v.md` inline contract/property expression into a canonical Terrane prefix
@@ -165,53 +162,6 @@ pub fn lower_inline_expr_self_hosted(input: &str) -> Result<Result<String, Strin
         ))
     })?;
     Ok(Ok(sexpr))
-}
-
-/// Renders the `terrane doc` `index.html` page from a TLV payload via embedded `doc_emit.wasm`.
-pub fn render_doc_index_self_hosted(tlv: &[u8]) -> Result<String, RuntimeError> {
-    decode_doc_utf8(
-        "render_index_html",
-        run_seed_bytes(
-            PASS_DOC_EMIT,
-            "render_index_html",
-            &[WasmArg::Bytes(tlv)],
-            50_000_000,
-        )?,
-    )
-}
-
-/// Renders a `terrane doc` module page directly from raw `.trn.v.md` source bytes,
-/// `spec_parser.wasm`'s output buffer (with effective policy header words `4..8`),
-/// and a sidebar/policy metadata TLV stream via embedded `doc_emit.wasm`.
-pub fn render_doc_module_from_spec_self_hosted(
-    spec_src: &[u8],
-    spec_buf: &[i64],
-    meta_tlv: &[u8],
-) -> Result<String, RuntimeError> {
-    decode_doc_utf8(
-        "render_module_from_spec",
-        run_seed_bytes(
-            PASS_DOC_EMIT,
-            "render_module_from_spec",
-            &[
-                WasmArg::Bytes(spec_src),
-                WasmArg::I64Buf(spec_buf),
-                WasmArg::Bytes(meta_tlv),
-            ],
-            50_000_000,
-        )?,
-    )
-}
-
-fn decode_doc_utf8(fn_name: &str, raw: Vec<u8>) -> Result<String, RuntimeError> {
-    if raw.as_slice() == [0] {
-        return Err(RuntimeError::Wasmtime(format!(
-            "doc_emit::{fn_name} rejected malformed TLV or output buffer overflow"
-        )));
-    }
-    String::from_utf8(raw).map_err(|e| {
-        RuntimeError::Wasmtime(format!("doc_emit::{fn_name} returned invalid UTF-8: {e}"))
-    })
 }
 
 /// Checks structural complexity & proof-cost ceilings on unlinked Terrane `source` using

@@ -49,3 +49,25 @@ declaring `## Routes`, applies its composed policy/budget ceiling words `4..8`, 
 #### Case "error plan forwards error"
 - plan_tlv: b"\x01plate not found"
 - returns: b"\x01plate not found"
+
+### `export_openapi_md(spec_md: bytes) -> bytes`
+
+Parses raw `.trn.v.md` bytes with `compiler/spec_parser::parse_spec_md` and emits OpenAPI 3.1.0 JSON via `compiler/doc_emit::emit_openapi_json`. Returns `[0, json...]` (empty JSON when no `## Routes`) or `[1, utf8_error...]`.
+
+- Given `len(spec_md) <= 16777216`
+- Returns `len(result) >= 1`
+
+| spec_md | returns |
+| --- | --- |
+| "# pure/math\n## Permissions\n- Only: `pure`\n" | b"\x00" |
+
+### `export_wit_md(spec_md: bytes) -> bytes`
+
+Parses raw `.trn.v.md` bytes with `compiler/spec_parser::parse_spec_md` and emits its WebAssembly Interface Type (`.wit`) world via `compiler/orchestrator::emit_wit`. Returns `[0, wit...]` or `[1, utf8_error...]`.
+
+- Given `len(spec_md) <= 16777216`
+- Returns `len(result) >= 1`
+
+#### Case "invalid spec returns error"
+- spec_md: ""
+- returns: b"\x01spec parse error at line 1: missing top-level '# <spec_name>' heading"

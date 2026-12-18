@@ -46,6 +46,28 @@ or `[1, utf8_error]`.
 - req_tlv: b""
 - returns: b"\x01compose_ancestor_plates: truncated request"
 
+### `eff_name_for_bit(bit: int) -> bytes`
+
+Returns the canonical lowercase Terrane capability name for a single effect bit (`1..=1024`), or `"unknown"`.
+
+- Returns `len(result) >= 2`
+
+| bit | returns |
+| --- | --- |
+| 1 | "alloc" |
+| 2 | "io" |
+| 64 | "http" |
+| 1024 | "wasm" |
+| 0 | "unknown" |
+
+### `format_policy_violations(pol_hdr: buf, pol_label: bytes, child_hdr: buf, res: buf) -> bytes`
+
+Formats all capability, resource-budget, SMT overflow mode, and complexity ceiling violations
+from `compiler/plate_linker::apply_policy_ceiling` result `res` as `[u32 count, (u32 msg)*]`.
+
+- Given `len(pol_hdr) >= 22 and len(child_hdr) >= 22 and len(res) >= 13 and len(pol_label) <= 4096`
+- Returns `len(result) >= 4`
+
 ### `discover_test_specs() -> bytes`
 
 Walks the confined filesystem root via `std/fs/file::list_files`, returning sorted relative paths

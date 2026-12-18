@@ -28,6 +28,7 @@
   (fn eff_name_for_bit
     (params (val bit i64))
     (eff)
+    (ens (ge (len result) 2))
     (ret bytes)
     (body
       (switch bit
@@ -174,6 +175,24 @@
           (do (call sb::str_buf_push_u8 msb 39))
           (do (call push_viol vsb vcnt (call sb::str_buf_finish msb)))))
       (ret unit)))
+
+  (fn format_policy_violations
+    (params (ref pol_hdr buf) (ref pol_label bytes) (ref child_hdr buf) (ref res buf))
+    (eff alloc)
+    (req (and (ge (len pol_hdr) POL_HDR) (ge (len child_hdr) POL_HDR) (ge (len res) 13) (le (len pol_label) 4096)))
+    (ens (ge (len result) 4))
+    (ret bytes)
+    (body
+      (let vsb (call sb::str_buf_new 256))
+      (let vcnt (alloc 1))
+      (store vcnt 0 0)
+      (do (call emit_violations vsb vcnt pol_hdr pol_label child_hdr res))
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_u32_le out (load vcnt 0)))
+      (do (call sb::str_buf_push_slice out (get vsb data) 0 (get vsb count)))
+      (let fin (call sb::str_buf_finish out))
+      (if (lt (len fin) 4) (then (ret (alloc_bytes 4))))
+      (ret fin)))
 
   (fn read_hdr9
     (params (ref req bytes) (val pos i64) (mut dst buf))
