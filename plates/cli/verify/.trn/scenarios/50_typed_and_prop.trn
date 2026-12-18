@@ -45,10 +45,9 @@
       (let empty_cnt (alloc_bytes 4))
       (let resp (call exec_typed_full wasm callee (load hdr 0) vh empty_cnt empty_cnt empty_cnt args_tlv))
       (let rm (alloc 8))
-      (let empty (alloc_bytes 0))
       (if (not (call parse_exec_v2_resp resp rm))
         (then
-          (do (call sb_push_trap_fail fail_sb stats label resp rm 0 empty))
+          (do (call sb_push_trap_fail fail_sb stats label resp rm 1 (call seed_witness_tlv (load hdr 4))))
           (ret true)))
       (let fuel (load rm 1))
       (let arena (load rm 2))
@@ -65,7 +64,7 @@
               (do (call sb::str_buf_push_bytes m (call fmt_typed_val act_val 0 (len act_val))))
               (do (call sb::str_buf_push_bytes m ", expected "))
               (do (call sb::str_buf_push_bytes m (call fmt_typed_val exp_ret 0 (len exp_ret))))
-              (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 0 empty))
+              (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 1 (call seed_witness_tlv (load hdr 4))))
               (set ok false)))))
       (if (ne has_out 0)
         (then
@@ -78,7 +77,7 @@
               (do (call sb_push_quoted m act_out))
               (do (call sb::str_buf_push_bytes m ", expected "))
               (do (call sb_push_quoted m exp_out))
-              (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 0 empty))
+              (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 1 (call seed_witness_tlv (load hdr 4))))
               (set ok false)))))
       (if (not (call check_budget fail_sb stats label fuel arena (load hdr 1) (load hdr 2)))
         (then (set ok false)))
@@ -309,6 +308,7 @@
       (if (or (call cur::bytes_eq s "exports") (call cur::bytes_eq s "routes")) (then (ret "export")))
       (if (call cur::bytes_eq s "interface") (then (ret "check")))
       (if (call cur::bytes_eq s "policy") (then (ret "parse")))
+      (if (call cur::bytes_eq s "property") (then (ret "scenario")))
       (ret s)))
 
   ; Evaluates `## Expect Failure` contract:

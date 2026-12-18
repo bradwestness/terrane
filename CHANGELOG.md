@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
+### Fixed
+- Classify falsified fuzz properties as VerifiedMark scenario failures and emit
+  their replay seed and concrete inputs in the CLI report. Report replay seeds
+  for failed typed examples and sequence assertions.
+- Run the pinned VerifiedMark v0.2.2 shared proof, examples, and refutation
+  through the released Terrane CLI path in CI.
+
 ### Added
 - **Bare-Metal WebAssembly Component Emission (`--component`) & Composition (`plate compose`) (`plates/terrane_native/`, Wave Q1):**
   - Added `cli/component` dependency to `plates/terrane_native/main.trn.v.md` and wired `cli/spec/ir_meta::encode_component_req`, `cli/component/emit::emit_component`, and `cli/component/compose::compose_components` into zero-Rust bare-metal `terrane-native` (`emit --component`, `build --component`, and `plate compose --dep <alias>=<provider.wasm> --out <out.wasm>` — **21/24** CLI commands now run natively with zero Rust/Wasmtime; `Stage 1 == Stage 2` bit-exact at `2,377,851 B`).

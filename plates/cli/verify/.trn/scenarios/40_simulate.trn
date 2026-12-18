@@ -4,7 +4,7 @@
   (use std/core/cursor as cur)
   (use compiler/orchestrator as orch)
 
-  (fn sim_seed_witness
+  (fn seed_witness_tlv
     (params (val seed i64))
     (eff alloc)
     (ret bytes)
@@ -76,7 +76,7 @@
           (then (set seed (add seed_start off))))
         (store vh 1 seed)
         (let lbl (call sim_label callee seed))
-        (let wit (call sim_seed_witness seed))
+        (let wit (call seed_witness_tlv seed))
         (let r1 (call exec_typed_full wasm callee fuel_lim vh db_tlv fs_tlv http_tlv args_tlv))
         (if (not (call parse_exec_v2_resp r1 m1))
           (then

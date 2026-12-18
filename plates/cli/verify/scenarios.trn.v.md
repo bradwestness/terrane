@@ -83,6 +83,8 @@ result envelope.
 
 ### `run_typed_steps(wasm: bytes, req_tlv: bytes) -> bytes`
 
+Failed assertions carry the same replay seed used to run the typed step.
+
 Executes one or more independent or sequential typed call steps (`AssertEq`, `TypedCall`, and
 `Sequence`) via `wasm.exec` v2, comparing return values via `compiler/orchestrator::compare_prop_vals`
 and optional `stdout` bytes, enforcing budgets, and returning the standard scenario result envelope.
@@ -111,6 +113,8 @@ result envelope.
 - Returns `len(result) >= 1`
 
 ### `eval_expect_failure(req_tlv: bytes) -> bytes`
+
+A fuzz property failure matches the canonical `scenario` stage.
 
 Evaluates a `## Expect Failure` contract (`stage`, optional `contains`, and verification report
 status/failures) and returns the standard scenario result envelope (`passed = 1` iff matched).

@@ -15,6 +15,8 @@ direct-kernel `fs.list`), `verify <spec|dir>` (single-spec and recursive directo
 binaries), and `mcp` (JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp/proto`, supporting
 `terrane_check`, `terrane_prove`, `terrane_prove_fn`, `terrane_verify_file`, and `terrane_std_catalog`).
 
+The native version flag, MCP identity, and generated docs use the Terrane release version.
+
 ## Permissions
 - Only: `alloc, io, fs, smt`
 
