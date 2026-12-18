@@ -19,6 +19,7 @@
       (let data (alloc_bytes cap))
       (ret (new StrBuf data 0))))
 
+
   ; Ensures `b.data` has capacity at least `need`, doubling amortised capacity via `copy_bytes`.
   (fn ensure_cap
     (params (mut b StrBuf) (val need i64))
@@ -356,6 +357,16 @@
       (let out (alloc_bytes used))
       (copy_bytes out 0 (get b data) 0 used)
       (ret out)))
+
+  ; Returns a zero-copy `bytes` view over the written prefix `b.data[0..b.count]`.
+  (fn str_buf_as_bytes
+    (params (ref b StrBuf))
+    (eff)
+    (req (and (ge (get b count) 0) (le (get b count) (len (get b data)))))
+    (ens (eq (len result) (get b count)))
+    (ret bytes)
+    (body
+      (ret (subslice_bytes (get b data) 0 (get b count)))))
 
   ; Builds `{"<escaped key>":<val_num>}` via `StrBuf`.
   (fn str_buf_json_kv_demo

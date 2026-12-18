@@ -8,9 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Zero-Copy `str_buf_as_bytes` (`std/alloc/str_buf`, `cli/verify/driver`):** Added zero-copy `str_buf_as_bytes(b: StrBuf) -> bytes` (`238/238` proofs, `5,764 B` Wasm) with native coverage in `plates/std/alloc/tests/containers_suite` (`7` tests, `68/68` proofs), and dogfooded it across `plates/cli/verify/.trn/driver.trn` (`632/632` proofs), retiring its private `sb_view` helper.
 - **Unsigned 64-Bit Decimal Formatting (`std/core/fmt`, `std/alloc/str_buf`):** Added `u64_decimal_len` and overflow-safe `write_u64` to `plates/std/core/fmt` (plus `str_buf_push_u64` to `plates/std/alloc/str_buf`), backed by native `plates/std/core/tests/core_suite` cases (covering `0`, `9`, `42`, `i64::MAX`, `i64::MIN`, `-1`, and clamped buffers), and dogfooded `sb::str_buf_push_u64` inside `plates/cli/verify/.trn/scenarios/00_common.trn::sb_push_seed_wit`.
 
 ### Fixed
+- **Source `line:col` Span on Invalid `(use ...)` Declarations (`cli/spec/ir_meta`):** Replaced the hardcoded `0:0` span in `plates/cli/spec/.trn/ir_meta.trn` (`920/920` proofs) with `first_use_item_meta`, so malformed `(use <module> as <alias>)` declarations report their exact 1-based source location (covered by `tests/ir_parse_e2e::invalid_use_declaration_reports_source_line_and_col`).
 - **Deterministic Fuel Across Host Page Sizes (`wasm/engine.rs`, `wasm/component_rt.rs`):** Reset store fuel immediately after Wasmtime module/component instantiation so Wasmtime's internal `memory.init` data-segment startup (which consumes 16,384 fuel on 16 KB-page macOS ARM64 hosts where `memory-init-cow` does not apply vs. 0 fuel on 4 KB-page Linux x86_64) never skews function execution fuel budgets.
 - **Z3-Proved Non-Truncating `copy_slice` & Explicit Cap Errors (`cli/verify/driver`):** Replaced the silent empty-slice fallback in `plates/cli/verify/.trn/driver.trn::copy_slice` with a Z3-enforced `MAX_SLICE_BYTES` (`64 MiB`) precondition and exact-length postcondition propagated from `exec_pass` and its callers into `unwrap_ok_copy`, and split `exec_pass`'s oversized-payload error from `wasm.exec truncated payload` so cap mismatches fail explicitly instead of passing empty ASTs downstream.
 

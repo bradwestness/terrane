@@ -40,3 +40,7 @@ Composes `std/core/cursor`, `std/alloc/str_map`, `std/alloc/set`, `std/alloc/deq
 ### `test_btree_clock_cache_bitset_and_sort() -> bool`
 
 Composes `std/core/sort`, `std/alloc/bitset`, `std/alloc/clock_cache`, and `std/alloc/btree_map` in a single linked module.
+
+### `test_str_buf_as_bytes() -> bool`
+
+Exercises zero-copy `std/alloc/str_buf::str_buf_as_bytes` parity with `str_buf_finish`.
