@@ -73,7 +73,7 @@ fn build_stage2_pipeline() -> SelfHostPipeline {
     let s1_emit = emit_s1("plates/compiler/.trn/wasm_emit.trn");
 
     let emit_s2 = |rel: &str| {
-        let src = fs::read_to_string(repo_file(rel)).expect("read s2 pass");
+        let src = terrane::spec::read_module_source(&repo_file(rel)).expect("read s2 pass");
         emit_stage2_with_wasm(&s1_lex, &s1_par, &s1_emit, &src)
     };
 
@@ -81,7 +81,7 @@ fn build_stage2_pipeline() -> SelfHostPipeline {
         lexer_wasm: emit_s2("plates/compiler/.trn/sexpr_lexer.trn"),
         parser_wasm: emit_s2("plates/compiler/.trn/sexpr_parser.trn"),
         checker_wasm: emit_s2("plates/compiler/.trn/ir_checker.trn"),
-        vcgen_wasm: emit_s2("plates/compiler/.trn/smt_vcgen.trn"),
+        vcgen_wasm: emit_s2("plates/compiler/.trn/smt_vcgen"),
         emitter_wasm: emit_s2("plates/compiler/.trn/wasm_emit.trn"),
         spec_parser_wasm: emit_s2("plates/compiler/.trn/spec_parser.trn"),
         plate_linker_wasm: emit_s2("plates/compiler/.trn/plate_linker.trn"),

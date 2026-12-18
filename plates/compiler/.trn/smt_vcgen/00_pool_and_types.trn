@@ -1,0 +1,784 @@
+; Stage 2B self-hosted component: SMT-LIB2 Verification Condition (VC) generator written in Terrane itself.
+; Consumes `(src: bytes, ast: buf)` from `sexpr_lexer.wasm` -> `sexpr_parser.wasm`
+; and emits a self-contained UTF-8 SMT-LIB2 query bundle (`bytes`) delimited by `;@@QUERY ` headers,
+; proved 100% bounds-safe by Z3 and consumable directly by native `z3` or browser `z3.wasm`.
+(module compiler/smt_vcgen
+  (const ST_WORDS i64 17490)
+  (const ST_OVERFLOW i64 17489)
+  (const ST_OLD_ENV_N i64 11144)
+  (const ST_OLD_ENV_BASE i64 11145)
+  (const MAX_OLD_ENV i64 64)
+  (const ST_FLD_BASE i64 11344)
+  (const ST_FLD_VAL_BASE i64 11346)
+  (const MAX_FLDS i64 1024)
+  (const ST_BLEN_BASE i64 14416)
+  (const MAX_BLENS i64 1024)
+  (const ST_GASM_N i64 16464)
+  (const ST_GASM_BASE i64 16465)
+  (const MAX_GASMS i64 1024)
+  (const ST_TOTAL_VARIANTS i64 6398)
+  (const ST_CONST_COUNT i64 6399)
+  (const ST_CONSTS_BASE i64 7048)
+  (const MAX_CONSTS i64 1024)
+  (const ST_SMT_MODE i64 6912)
+  (const ST_REAL_COUNT i64 6913)
+  (const ST_REAL_BASE i64 6914)
+  (const ST_DEC_V0_STACK i64 6976)
+  (const ST_DEC_EXPR_STACK i64 7008)
+  (const ST_TRACK_ARRAYS i64 7040)
+  (const MODE_INT i64 0)
+  (const MODE_CHECKED i64 1)
+  (const MODE_BV64 i64 2)
+  (const MAX_ALLOC_WORDS i64 8388608)
+  (const MAX_ALLOC_BYTES i64 67108864)
+  (const MASK_U32 i64 0xFFFF_FFFF)
+  (const HASH_MASK i64 0x001F_FFFF_FFFF_FFFF)
+
+  ; 53-bit positive polynomial rolling hash matching `compiler/ir_checker` & `compiler/wasm_emit`.
+  (fn hash_slice
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret i64)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (lt length 0) (gt (add start length) src_len))
+        (then (ret 0)))
+      (let_mut h 5381)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
+        (lt i length)
+        (let ch (load_u8 src (add start i)))
+        (set h (band (add (mul h 131) ch) HASH_MASK))
+        (set i (add i 1)))
+      (ret h)))
+
+  ; Maps a Terrane type atom hash+len to SMT sort tag (0=Int, 1=Bool, 2=Real).
+  (fn sort_of_type
+    (params (val h i64) (val length i64))
+    (eff)
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body
+      (if (and (eq length 4) (eq h 1584926307339)) (then (ret 1)))
+      (if (and (eq length 3) (eq h 12098735219)) (then (ret 2)))
+      (ret 0)))
+
+  ; Maps a binary operator atom hash+len to a compact SMT tag (1..20, or 0 if unknown).
+  (fn binop_smt_tag
+    (params (val h i64) (val length i64))
+    (eff)
+    (ens (and (ge result 0) (le result 20)))
+    (ret i64)
+    (body
+      (if (and (eq length 3) (eq h 12098655488)) (then (ret 1)))
+      (if (and (eq length 3) (eq h 12098966611)) (then (ret 2)))
+      (if (and (eq length 3) (eq h 12098863655)) (then (ret 3)))
+      (if (and (eq length 3) (eq h 12098707644)) (then (ret 4)))
+      (if (and (eq length 3) (eq h 12098947365)) (then (ret 5)))
+      (if (and (eq length 4) (eq h 1584926066946)) (then (ret 6)))
+      (if (and (eq length 3) (eq h 12098674104)) (then (ret 7)))
+      (if (and (eq length 4) (eq h 1584926461794)) (then (ret 8)))
+      (if (and (eq length 3) (eq h 12098964918)) (then (ret 9)))
+      (if (and (eq length 3) (eq h 12098964924)) (then (ret 10)))
+      (if (and (eq length 5) (eq h 207630337073326)) (then (ret 11)))
+      (if (and (eq length 2) (eq h 92356685)) (then (ret 12)))
+      (if (and (eq length 2) (eq h 92357852)) (then (ret 13)))
+      (if (and (eq length 2) (eq h 92357605)) (then (ret 14)))
+      (if (and (eq length 2) (eq h 92357590)) (then (ret 15)))
+      (if (and (eq length 2) (eq h 92356950)) (then (ret 16)))
+      (if (and (eq length 2) (eq h 92356935)) (then (ret 17)))
+      (if (and (eq length 3) (eq h 12098656798)) (then (ret 18)))
+      (if (and (eq length 2) (eq h 92357996)) (then (ret 19)))
+      (if (and (eq length 7) (eq h 5250162098693846)) (then (ret 20)))
+      (ret 0)))
+
+  ; Returns true if `src[start..start+length]` is a decimal integer literal.
+  (fn is_int_literal
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret bool)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (le length 0) (gt (add start length) src_len))
+        (then (ret false)))
+      (let c0 (load_u8 src start))
+      (if (and (ge c0 48) (le c0 57))
+        (then (ret true)))
+      (if (and (eq c0 45) (gt length 1))
+        (then
+          (let c1 (load_u8 src (add start 1)))
+          (ret (and (ge c1 48) (le c1 57)))))
+      (ret false)))
+
+  ; Parses a signed 64-bit integer literal in decimal or `0x`/`0X` hex (ignoring `_` separators).
+  (fn parse_int_lit
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret i64)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (le length 0) (gt (add start length) src_len))
+        (then (ret 0)))
+      (let_mut i 0)
+      (let_mut neg 0)
+      (if (eq (load_u8 src start) 45)
+        (then
+          (set neg 1)
+          (set i 1)))
+      (let_mut is_hex 0)
+      (if (lt (add i 1) length)
+        (then
+          (let p0 (load_u8 src (add start i)))
+          (let p1 (load_u8 src (add start (add i 1))))
+          (if (and (eq p0 48) (or (eq p1 120) (eq p1 88)))
+            (then
+              (set is_hex 1)
+              (set i (add i 2))))))
+      (let_mut acc 0)
+      (while
+        (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
+        (lt i length)
+        (let ch (load_u8 src (add start i)))
+        (if (eq is_hex 1)
+          (then
+            (if (and (ge ch 48) (le ch 57))
+              (then (set acc (add (shl acc 4) (sub ch 48)))))
+            (if (and (ge ch 65) (le ch 70))
+              (then (set acc (add (shl acc 4) (add (sub ch 65) 10)))))
+            (if (and (ge ch 97) (le ch 102))
+              (then (set acc (add (shl acc 4) (add (sub ch 97) 10))))))
+          (else
+            (if (and (ge ch 48) (le ch 57))
+              (then (set acc (add (mul acc 10) (sub ch 48)))))))
+        (set i (add i 1)))
+      (if (eq neg 1)
+        (then (ret (sub 0 acc)))
+        (else (ret acc)))))
+
+  ; Returns true if `src[start..start+length]` is a decimal floating-point literal (contains '.').
+  (fn is_float_literal
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (not (call is_int_literal src start length))
+        (then (ret false)))
+      (let src_len (len src))
+      (if (or (lt start 0) (le length 0) (gt (add start length) src_len))
+        (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i length)))
+        (decreases (sub length i))
+        (lt i length)
+        (if (eq (load_u8 src (add start i)) 46)
+          (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Records a compound `Real` SMT handle in `st[ST_REAL_BASE..6976]` so `sym_sort` returns 2.
+  (fn real_expr_add
+    (params (mut st buf) (val sym_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let rc (load st ST_REAL_COUNT))
+      (if (and (ge rc 0) (lt rc 62))
+        (then
+          (store st (add ST_REAL_BASE rc) sym_h)
+          (store st ST_REAL_COUNT (add rc 1))))
+      (ret sym_h)))
+
+  ; Interns `0` (`0` in Int/Checked mode, `(_ bv0 64)` in BV64 mode).
+  (fn pool_zero
+    (params (mut st buf) (mut pool bytes))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+        (then (ret (call pool_intern_str st pool "(_ bv0 64)"))))
+      (ret (call pool_intern_str st pool "0"))))
+
+  ; Interns a signed 64-bit integer as SMT-LIB2 (`N` / `(- N)` in Int/Checked, `(_ bvN 64)` / `(bvneg ...)` in BV64).
+  (fn pool_int_handle
+    (params (mut st buf) (mut pool bytes) (val v i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+        (then
+          (if (eq v -9223372036854775808)
+            (then (ret (call pool_intern_str st pool "(_ bv9223372036854775808 64)"))))
+          (if (lt v 0)
+            (then
+              (let p0 (load st 0))
+              (let _a (call pool_append_str st pool "(bvneg (_ bv"))
+              (let _n (call pool_append_u64 st pool (sub 0 v)))
+              (let end (call pool_append_str st pool " 64))"))
+              (ret (bor (shl p0 32) (band (select (ge end p0) (sub end p0) 0) MASK_U32)))))
+          (ret (call pool_u64_handle st pool v))))
+      (if (eq v -9223372036854775808)
+        (then (ret (call pool_intern_str st pool "(- 9223372036854775808)"))))
+      (if (lt v 0)
+        (then
+          (let p0 (load st 0))
+          (let _a (call pool_append_str st pool "(- "))
+          (let _n (call pool_append_u64 st pool (sub 0 v)))
+          (let end (call pool_append_str st pool ")"))
+          (ret (bor (shl p0 32) (band (select (ge end p0) (sub end p0) 0) MASK_U32)))))
+      (ret (call pool_u64_handle st pool v))))
+
+  ; Compares two integer SMT handles using `<`/`<=`/`>`/`>=` (or `bvslt`/`bvsle`/`bvsgt`/`bvsge` in BV64 mode).
+  (fn pool_int_cmp
+    (params (mut st buf) (mut pool bytes) (val op_tag i64) (val l i64) (val r i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+        (then
+          (if (eq op_tag 14) (then (ret (call pool_sexpr2 st pool "bvslt" l r))))
+          (if (eq op_tag 15) (then (ret (call pool_sexpr2 st pool "bvsle" l r))))
+          (if (eq op_tag 16) (then (ret (call pool_sexpr2 st pool "bvsgt" l r))))
+          (ret (call pool_sexpr2 st pool "bvsge" l r))))
+      (if (eq op_tag 14) (then (ret (call pool_sexpr2 st pool "<" l r))))
+      (if (eq op_tag 15) (then (ret (call pool_sexpr2 st pool "<=" l r))))
+      (if (eq op_tag 16) (then (ret (call pool_sexpr2 st pool ">" l r))))
+      (ret (call pool_sexpr2 st pool ">=" l r))))
+
+  ; In Checked mode, pushes an `i64` signed range assumption on `sym_h`.
+  (fn emit_i64_range_asm
+    (params (mut st buf) (mut pool bytes) (val sym_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (ne (load st ST_SMT_MODE) MODE_CHECKED) (then (ret 0)))
+      (let lo (call pool_intern_str st pool "(- 9223372036854775808)"))
+      (let hi (call pool_intern_str st pool "9223372036854775807"))
+      (let g1 (call pool_sexpr2 st pool ">=" sym_h lo))
+      (let g2 (call pool_sexpr2 st pool "<=" sym_h hi))
+      (let rng (call pool_sexpr2 st pool "and" g1 g2))
+      (ret (call asm_push st rng))))
+
+  ; In Checked or BV64 mode, pushes an `i32` signed range assumption on `sym_h`.
+  (fn emit_i32_range_asm
+    (params (mut st buf) (mut pool bytes) (val sym_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (eq (load st ST_SMT_MODE) MODE_INT) (then (ret 0)))
+      (let lo (call pool_int_handle st pool -2147483648))
+      (let hi (call pool_int_handle st pool 2147483647))
+      (let g1 (call pool_int_cmp st pool 17 sym_h lo))
+      (let g2 (call pool_int_cmp st pool 15 sym_h hi))
+      (let rng (call pool_sexpr2 st pool "and" g1 g2))
+      (ret (call asm_push st rng))))
+
+  ; In Checked mode, emits a signed 64-bit overflow proof obligation on `expr_h`.
+  (fn emit_overflow_check
+    (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (ref kind bytes) (val span_meta i64) (val expr_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let lo (call pool_intern_str st pool "(- 9223372036854775808)"))
+      (let hi (call pool_intern_str st pool "9223372036854775807"))
+      (let g1 (call pool_sexpr2 st pool ">=" expr_h lo))
+      (let g2 (call pool_sexpr2 st pool "<=" expr_h hi))
+      (let goal (call pool_sexpr2 st pool "and" g1 g2))
+      (ret (call emit_obligation src st pool out kind span_meta goal))))
+
+  ; Emits `not (l == i64::MIN && r == -1)` in Checked or BV64 mode.
+  (fn emit_div_overflow_check
+    (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (ref kind bytes) (val span_meta i64) (val l_h i64) (val r_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let imin (call pool_int_handle st pool -9223372036854775808))
+      (let neg1 (call pool_int_handle st pool -1))
+      (let e1 (call pool_sexpr2 st pool "=" l_h imin))
+      (let e2 (call pool_sexpr2 st pool "=" r_h neg1))
+      (let both (call pool_sexpr2 st pool "and" e1 e2))
+      (let goal (call pool_sexpr1 st pool "not" both))
+      (ret (call emit_obligation src st pool out kind span_meta goal))))
+
+  ; Looks up a module constant index (0..MAX_CONSTS-1) in `st[ST_CONSTS_BASE..]`, or -1 if not found.
+  (fn lookup_const
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut cc (load st ST_CONST_COUNT))
+      (if (lt cc 0) (then (set cc 0)))
+      (if (gt cc MAX_CONSTS) (then (set cc MAX_CONSTS)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cc)))
+        (decreases (sub cc i))
+        (lt i cc)
+        (let b (add ST_CONSTS_BASE (mul i 4)))
+        (if (and (eq (load st b) h) (eq (load st (add b 1)) length))
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Computes the decoded byte length of a quoted string literal slice `src[start..start+length]`.
+  (fn decoded_str_len
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (lt length 2) (gt (add start length) src_len))
+        (then (ret 0)))
+      (let inner_end (sub length 1))
+      (let_mut k 1)
+      (let_mut cnt 0)
+      (while
+        (inv (and (ge k 1) (le k inner_end) (ge cnt 0)))
+        (decreases (sub inner_end k))
+        (lt k inner_end)
+        (let ch (load_u8 src (add start k)))
+        (if (and (eq ch 92) (lt (add k 1) inner_end))
+          (then
+            (set k (add k 1))
+            (let esc (load_u8 src (add start k)))
+            (if (and (eq esc 120) (lt (add k 2) inner_end))
+              (then
+                (let h1 (load_u8 src (add start (add k 1))))
+                (let h2 (load_u8 src (add start (add k 2))))
+                (let ok1 (or (and (ge h1 48) (le h1 57)) (and (ge h1 97) (le h1 102)) (and (ge h1 65) (le h1 70))))
+                (let ok2 (or (and (ge h2 48) (le h2 57)) (and (ge h2 97) (le h2 102)) (and (ge h2 65) (le h2 70))))
+                (if (and ok1 ok2)
+                  (then (set k (add k 2))))))))
+        (set cnt (add cnt 1))
+        (set k (add k 1)))
+      (ret cnt)))
+
+  ; Appends `s[0..len(s)]` into `dst[pos..]`, clamped to buffer capacity via Wasm `memory.copy`.
+  (fn buf_write_bytes
+    (params (mut dst bytes) (val pos_in i64) (ref s bytes))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in (len dst))))
+    (ens (and (ge result 0) (le result (len dst))))
+    (ret i64)
+    (body
+      (let dlen (len dst))
+      (let_mut n (len s))
+      (if (gt (add pos_in n) dlen)
+        (then (set n (sub dlen pos_in))))
+      (copy_bytes dst pos_in s 0 n)
+      (ret (add pos_in n))))
+
+  ; Appends `src[start..start+length]` into `dst[pos..]` via Wasm `memory.copy`.
+  (fn buf_write_slice
+    (params (mut dst bytes) (val pos_in i64) (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in (len dst))))
+    (ens (and (ge result 0) (le result (len dst))))
+    (ret i64)
+    (body
+      (let dlen (len dst))
+      (let slen (len src))
+      (if (or (lt start 0) (lt length 0) (gt (add start length) slen))
+        (then (ret pos_in)))
+      (let_mut n length)
+      (if (gt (add pos_in n) dlen)
+        (then (set n (sub dlen pos_in))))
+      (copy_bytes dst pos_in src start n)
+      (ret (add pos_in n))))
+
+  ; Appends `src[start..start+length]` with non-alphanumeric chars replaced by `_`.
+  (fn buf_write_sanitized
+    (params (mut dst bytes) (val pos_in i64) (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in (len dst))))
+    (ens (and (ge result 0) (le result (len dst))))
+    (ret i64)
+    (body
+      (let dlen (len dst))
+      (let slen (len src))
+      (if (or (lt start 0) (lt length 0) (gt (add start length) slen))
+        (then (ret pos_in)))
+      (let_mut pos pos_in)
+      (let_mut i 0)
+      (while
+        (inv (and (ge pos 0) (le pos dlen) (ge i 0) (le i length)))
+        (decreases (sub length i))
+        (lt i length)
+        (let ch (load_u8 src (add start i)))
+        (let ok (or
+          (and (ge ch 48) (le ch 57))
+          (and (ge ch 65) (le ch 90))
+          (and (ge ch 97) (le ch 122))
+          (eq ch 95)))
+        (if (lt pos dlen)
+          (then
+            (store_u8 dst pos (select ok ch 95))
+            (set pos (add pos 1))))
+        (set i (add i 1)))
+      (ret pos)))
+
+  ; Appends non-negative decimal integer `v` into `dst[pos..]`.
+  (fn buf_write_u64
+    (params (mut dst bytes) (val pos_in i64) (val v_in i64))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in (len dst))))
+    (ens (and (ge result 0) (le result (len dst))))
+    (ret i64)
+    (body
+      (let dlen (len dst))
+      (let_mut pos pos_in)
+      (if (le v_in 0)
+        (then
+          (if (lt pos dlen)
+            (then
+              (store_u8 dst pos 48)
+              (set pos (add pos 1))))
+          (ret pos)))
+      ; Find highest power of 10 <= v_in
+      (let_mut div10 1)
+      (let_mut g 0)
+      (while
+        (inv (and (ge div10 1) (ge g 0) (le g 18)))
+        (decreases (sub 18 g))
+        (and (lt g 18) (le div10 (div v_in 10)))
+        (set div10 (mul div10 10))
+        (set g (add g 1)))
+      (let_mut rem_v v_in)
+      (let_mut g2 0)
+      (while
+        (inv (and (ge pos 0) (le pos dlen) (ge div10 0) (ge g2 0) (le g2 20)))
+        (decreases (sub 20 g2))
+        (and (gt div10 0) (lt g2 20))
+        (let digit (div rem_v div10))
+        (set rem_v (rem rem_v div10))
+        (if (lt pos dlen)
+          (then
+            (store_u8 dst pos (add 48 (band digit 15)))
+            (set pos (add pos 1))))
+        (set div10 (div div10 10))
+        (set g2 (add g2 1)))
+      (ret pos)))
+
+  ; Appends a packed pool slice handle `(off << 32) | len` from `pool` into `dst[pos..]`.
+  (fn buf_write_handle
+    (params (mut dst bytes) (val pos_in i64) (ref pool bytes) (val h i64))
+    (eff)
+    (req (and (ge pos_in 0) (le pos_in (len dst))))
+    (ens (and (ge result 0) (le result (len dst))))
+    (ret i64)
+    (body
+      (let off (shr_u h 32))
+      (let length (band h MASK_U32))
+      (ret (call buf_write_slice dst pos_in pool off length))))
+
+  ; Copies a previously interned pool handle to the current pool tail `pool[st[0]..]`.
+  (fn pool_append_handle
+    (params (mut st buf) (mut pool bytes) (val h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let plen (len pool))
+      (let_mut pos (load st 0))
+      (if (lt pos 0) (then (set pos 0)))
+      (if (gt pos plen) (then (set pos plen)))
+      (let off (shr_u h 32))
+      (let length (band h MASK_U32))
+      (if (or (lt off 0) (lt length 0) (gt (add off length) plen))
+        (then (ret pos)))
+      (let_mut n length)
+      (if (gt (add pos n) plen)
+        (then
+          (if (eq (load st ST_OVERFLOW) 0) (then (store st ST_OVERFLOW 1)))
+          (set n (sub plen pos))))
+      (copy_bytes pool pos pool off n)
+      (set pos (add pos n))
+      (store st 0 pos)
+      (ret pos)))
+
+  ; Appends a literal `bytes` string to the pool tail and updates `st[0]`.
+  (fn pool_append_str
+    (params (mut st buf) (mut pool bytes) (ref s bytes))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let plen (len pool))
+      (let_mut pos (load st 0))
+      (if (lt pos 0) (then (set pos 0)))
+      (if (gt pos plen) (then (set pos plen)))
+      (if (gt (add pos (len s)) plen)
+        (then (if (eq (load st ST_OVERFLOW) 0) (then (store st ST_OVERFLOW 1)))))
+      (set pos (call buf_write_bytes pool pos s))
+      (store st 0 pos)
+      (ret pos)))
+
+  ; Appends a decimal u64 to the pool tail and updates `st[0]`.
+  (fn pool_append_u64
+    (params (mut st buf) (mut pool bytes) (val v i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let plen (len pool))
+      (let_mut pos (load st 0))
+      (if (lt pos 0) (then (set pos 0)))
+      (if (gt pos plen) (then (set pos plen)))
+      (if (ge pos plen)
+        (then (if (eq (load st ST_OVERFLOW) 0) (then (store st ST_OVERFLOW 1)))))
+      (set pos (call buf_write_u64 pool pos v))
+      (store st 0 pos)
+      (ret pos)))
+
+  ; Interns a string literal directly into `pool` and returns its packed `(off << 32) | len` handle.
+  (fn pool_intern_str
+    (params (mut st buf) (mut pool bytes) (ref s bytes))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let start (load st 0))
+      (let end (call pool_append_str st pool s))
+      (let length (select (ge end start) (sub end start) 0))
+      (ret (bor (shl start 32) (band length MASK_U32)))))
+
+  ; Declares a fresh SMT constant `<prefix>_<counter>` of `sort_id` (0=Int, 1=Bool, 2=Real).
+  (fn pool_fresh
+    (params (mut st buf) (mut pool bytes) (ref prefix bytes) (val sort_id i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let cnt (add (load st 2) 1))
+      (store st 2 cnt)
+      (let start (load st 0))
+      (let _1 (call pool_append_str st pool prefix))
+      (let _2 (call pool_append_str st pool "_"))
+      (let end (call pool_append_u64 st pool cnt))
+      (let length (select (ge end start) (sub end start) 0))
+      (let sym_h (bor (shl start 32) (band length MASK_U32)))
+      (let dc (load st 3))
+      (if (and (ge dc 0) (lt dc 1024))
+        (then
+          (let b (add 16 (mul dc 2)))
+          (store st b sym_h)
+          (store st (add b 1) sort_id)
+          (store st 3 (add dc 1))))
+      (ret sym_h)))
+
+  ; Builds `(<op> <a>)` in `pool`.
+  (fn pool_sexpr1
+    (params (mut st buf) (mut pool bytes) (ref op bytes) (val a i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let start (load st 0))
+      (let _1 (call pool_append_str st pool "("))
+      (let _2 (call pool_append_str st pool op))
+      (let _3 (call pool_append_str st pool " "))
+      (let _4 (call pool_append_handle st pool a))
+      (let end (call pool_append_str st pool ")"))
+      (let length (select (ge end start) (sub end start) 0))
+      (ret (bor (shl start 32) (band length MASK_U32)))))
+
+  ; Builds `(<op> <a> <b>)` in `pool`.
+  (fn pool_sexpr2
+    (params (mut st buf) (mut pool bytes) (ref op bytes) (val a i64) (val b i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let start (load st 0))
+      (let _1 (call pool_append_str st pool "("))
+      (let _2 (call pool_append_str st pool op))
+      (let _3 (call pool_append_str st pool " "))
+      (let _4 (call pool_append_handle st pool a))
+      (let _5 (call pool_append_str st pool " "))
+      (let _6 (call pool_append_handle st pool b))
+      (let end (call pool_append_str st pool ")"))
+      (let length (select (ge end start) (sub end start) 0))
+      (ret (bor (shl start 32) (band length MASK_U32)))))
+
+  ; Builds `(<op> <a> <b> <c>)` in `pool`.
+  (fn pool_sexpr3
+    (params (mut st buf) (mut pool bytes) (ref op bytes) (val a i64) (val b i64) (val c i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let start (load st 0))
+      (let _1 (call pool_append_str st pool "("))
+      (let _2 (call pool_append_str st pool op))
+      (let _3 (call pool_append_str st pool " "))
+      (let _4 (call pool_append_handle st pool a))
+      (let _5 (call pool_append_str st pool " "))
+      (let _6 (call pool_append_handle st pool b))
+      (let _7 (call pool_append_str st pool " "))
+      (let _8 (call pool_append_handle st pool c))
+      (let end (call pool_append_str st pool ")"))
+      (let length (select (ge end start) (sub end start) 0))
+      (ret (bor (shl start 32) (band length MASK_U32)))))
+
+  ; If `h` in `pool` is a well-balanced `(s64_of_bv <inner>)` term, returns the packed handle of `<inner>`, else -1.
+  ; Sound because `s64_of_bv : (_ BitVec 64) -> Int` is bijective on `[-2^63, 2^63-1]` and
+  ; `((_ int2bv 64) (s64_of_bv x)) == x` holds for every 64-bit bitvector `x`.
+  (fn unwrap_s64_of_bv
+    (params (ref pool bytes) (val h i64))
+    (eff)
+    (ret i64)
+    (body
+      (let off (shr_u h 32))
+      (let slen (band h MASK_U32))
+      (let plen (len pool))
+      (if (or (le slen 12) (lt off 0) (gt off plen) (gt slen (sub plen off)))
+        (then (ret -1)))
+      (if (or (ne (load_u8 pool off) 40)
+              (ne (load_u8 pool (add off 1)) 115)
+              (ne (load_u8 pool (add off 2)) 54)
+              (ne (load_u8 pool (add off 3)) 52)
+              (ne (load_u8 pool (add off 4)) 95)
+              (ne (load_u8 pool (add off 5)) 111)
+              (ne (load_u8 pool (add off 6)) 102)
+              (ne (load_u8 pool (add off 7)) 95)
+              (ne (load_u8 pool (add off 8)) 98)
+              (ne (load_u8 pool (add off 9)) 118)
+              (ne (load_u8 pool (add off 10)) 32)
+              (ne (load_u8 pool (add off (sub slen 1))) 41))
+        (then (ret -1)))
+      (let last (sub slen 1))
+      (let_mut depth 1)
+      (let_mut i 1)
+      (while
+        (inv (and (ge i 1) (le i last) (ge depth 0)))
+        (decreases (sub last i))
+        (lt i last)
+        (let ch (load_u8 pool (add off i)))
+        (if (eq ch 40) (then (set depth (add depth 1))))
+        (if (eq ch 41) (then (set depth (sub depth 1))))
+        (if (le depth 0) (then (ret -1)))
+        (set i (add i 1)))
+      (if (ne depth 1) (then (ret -1)))
+      (let ioff (add off 11))
+      (let ilen (sub slen 12))
+      (ret (bor (shl ioff 32) (band ilen MASK_U32)))))
+
+  ; Appends `h` as a `(_ BitVec 64)` argument in `pool`, collapsing `((_ int2bv 64) (s64_of_bv x))` -> `x`.
+  (fn pool_append_bv_arg
+    (params (mut st buf) (mut pool bytes) (val h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let inner (call unwrap_s64_of_bv pool h))
+      (if (ge inner 0)
+        (then (ret (call pool_append_handle st pool inner))))
+      (let _1 (call pool_append_str st pool "((_ int2bv 64) "))
+      (let _2 (call pool_append_handle st pool h))
+      (ret (call pool_append_str st pool ")"))))
+
+  ; Builds `(s64_of_bv (<bvop> <bv(a)> <bv(b)>))` in `pool`, collapsing nested `int2bv(s64_of_bv(...))`.
+  (fn pool_bv_binop
+    (params (mut st buf) (mut pool bytes) (ref bvop bytes) (val a i64) (val b i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let start (load st 0))
+      (let _1 (call pool_append_str st pool "(s64_of_bv ("))
+      (let _2 (call pool_append_str st pool bvop))
+      (let _3 (call pool_append_str st pool " "))
+      (let _4 (call pool_append_bv_arg st pool a))
+      (let _5 (call pool_append_str st pool " "))
+      (let _6 (call pool_append_bv_arg st pool b))
+      (let end (call pool_append_str st pool "))"))
+      (let length (select (ge end start) (sub end start) 0))
+      (ret (bor (shl start 32) (band length MASK_U32)))))
+
+  ; Infers the SMT sort (0=Int, 1=Bool, 2=Real, 3=Array) of an SMT handle `sym_h` from `decls`
+  ; or boolean literal/predicate syntax in `pool`.
+  (fn sym_sort
+    (params (ref st buf) (ref pool bytes) (val sym_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ens (and (ge result 0) (le result 3)))
+    (ret i64)
+    (body
+      (if (lt sym_h 0) (then (ret 0)))
+      (let_mut dc (load st 3))
+      (if (lt dc 0) (then (set dc 0)))
+      (if (gt dc 1024) (then (set dc 1024)))
+      (let_mut i (sub dc 1))
+      (while
+        (inv (and (ge i -1) (lt i dc)))
+        (decreases i)
+        (ge i 0)
+        (let b (add 16 (mul i 2)))
+        (if (eq (load st b) sym_h)
+          (then
+            (let s (load st (add b 1)))
+            (if (and (ge s 0) (le s 3)) (then (ret s)))))
+        (set i (sub i 1)))
+      (let_mut rc (load st ST_REAL_COUNT))
+      (if (lt rc 0) (then (set rc 0)))
+      (if (gt rc 62) (then (set rc 62)))
+      (let_mut ri (sub rc 1))
+      (while
+        (inv (and (ge ri -1) (lt ri rc)))
+        (decreases ri)
+        (ge ri 0)
+        (if (eq (load st (add ST_REAL_BASE ri)) sym_h)
+          (then (ret 2)))
+        (set ri (sub ri 1)))
+      (let off (shr_u sym_h 32))
+      (let slen (band sym_h MASK_U32))
+      (let plen (len pool))
+      (if (and (ge off 0) (gt slen 0) (le (add off slen) plen))
+        (then
+          (let_mut di 0)
+          (while
+            (inv (and (ge di 0) (le di slen)))
+            (decreases (sub slen di))
+            (lt di slen)
+            (if (eq (load_u8 pool (add off di)) 46)
+              (then (ret 2)))
+            (set di (add di 1)))
+          (let c0 (load_u8 pool off))
+          ; "true" (len 4, 't'=116) or "false" (len 5, 'f'=102)
+          (if (or (and (eq slen 4) (eq c0 116)) (and (eq slen 5) (eq c0 102)))
+            (then (ret 1)))
+          ; Boolean S-exprs: (= ..), (< ..), (> ..), (not ..), (and ..), (or ..), (=> ..)
+          (if (and (eq c0 40) (ge slen 4))
+            (then
+              (let c1 (load_u8 pool (add off 1)))
+              (let c2 (load_u8 pool (add off 2)))
+              (if (or (eq c1 61) (eq c1 60) (eq c1 62))
+                (then (ret 1)))
+              (if (or
+                (and (eq c1 110) (eq c2 111))
+                (and (eq c1 97) (eq c2 110))
+                (and (eq c1 111) (eq c2 114))
+                (and (eq c1 102) (eq c2 111)))
+                (then (ret 1)))
+              ; BitVec signed comparisons: (bvslt ..), (bvsle ..), (bvsgt ..), (bvsge ..)
+              (if (and (ge slen 7) (eq c1 98) (eq c2 118))
+                (then
+                  (let c3 (load_u8 pool (add off 3)))
+                  (let c4 (load_u8 pool (add off 4)))
+                  (if (and (eq c3 115) (or (eq c4 108) (eq c4 103)))
+                    (then (ret 1)))))))))
+      (ret 0)))
+)

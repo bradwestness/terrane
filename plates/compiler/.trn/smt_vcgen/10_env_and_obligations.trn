@@ -1,0 +1,682 @@
+; Symbolic environment, struct/enum fields, assumptions, and obligation emission for `compiler/smt_vcgen`.
+(module compiler/smt_vcgen
+  ; Pushes a new lexical binding `(h, length) -> smt_h` onto `st`'s env table (`st[2352..3120]`).
+  (fn env_push
+    (params (mut st buf) (val h i64) (val length i64) (val smt_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 8))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n 256) (then (set n 256)))
+      (if (lt n 256)
+        (then
+          (let b (add 2352 (mul n 3)))
+          (store st b h)
+          (store st (add b 1) length)
+          (store st (add b 2) smt_h)
+          (store st 8 (add n 1))
+          (ret n)))
+      (ret -1)))
+
+  ; Updates the innermost `(h, length) -> smt_h` in `st`'s env table, or appends if absent.
+  (fn env_set
+    (params (mut st buf) (val h i64) (val length i64) (val smt_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 8))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n 256) (then (set n 256)))
+      (let_mut i (sub n 1))
+      (while
+        (inv (and (ge i -1) (lt i n)))
+        (decreases i)
+        (ge i 0)
+        (let b (add 2352 (mul i 3)))
+        (if (and (eq (load st b) h) (eq (load st (add b 1)) length))
+          (then
+            (store st (add b 2) smt_h)
+            (ret i)))
+        (set i (sub i 1)))
+      (if (lt n 256)
+        (then
+          (let b (add 2352 (mul n 3)))
+          (store st b h)
+          (store st (add b 1) length)
+          (store st (add b 2) smt_h)
+          (store st 8 (add n 1))
+          (ret n)))
+      (ret -1)))
+
+  ; Looks up `(h, length)` in `st`'s env table (-1 if not found).
+  (fn env_get
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 8))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n 256) (then (set n 256)))
+      (let_mut i (sub n 1))
+      (while
+        (inv (and (ge i -1) (lt i n)))
+        (decreases i)
+        (ge i 0)
+        (let b (add 2352 (mul i 3)))
+        (if (and (eq (load st b) h) (eq (load st (add b 1)) length))
+          (then (ret (load st (add b 2)))))
+        (set i (sub i 1)))
+      (ret -1)))
+
+  ; Maps `buf_h -> len_h` in `st`'s buf_lens table (`st[ST_BLEN_BASE..ST_BLEN_BASE+MAX_BLENS*2]`).
+  (fn blen_set
+    (params (mut st buf) (val buf_h i64) (val len_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 9))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_BLENS) (then (set n MAX_BLENS)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (add ST_BLEN_BASE (mul i 2)))
+        (if (eq (load st b) buf_h)
+          (then
+            (store st (add b 1) len_h)
+            (ret i)))
+        (set i (add i 1)))
+      (if (lt n MAX_BLENS)
+        (then
+          (let b (add ST_BLEN_BASE (mul n 2)))
+          (store st b buf_h)
+          (store st (add b 1) len_h)
+          (store st 9 (add n 1))
+          (ret n)))
+      (ret -1)))
+
+  ; Looks up `buf_h` in `st`'s buf_lens table (-1 if not found).
+  (fn blen_get
+    (params (ref st buf) (val buf_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 9))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_BLENS) (then (set n MAX_BLENS)))
+      (let_mut i (sub n 1))
+      (while
+        (inv (and (ge i -1) (lt i n)))
+        (decreases i)
+        (ge i 0)
+        (let b (add ST_BLEN_BASE (mul i 2)))
+        (if (eq (load st b) buf_h)
+          (then (ret (load st (add b 1)))))
+        (set i (sub i 1)))
+      (ret -1)))
+
+  ; Updates or inserts `(tgt_h, fld_h) -> val_h` in `st[ST_FLD_BASE..ST_FLD_BASE+MAX_FLDS*3]`.
+  (fn fld_set
+    (params (mut st buf) (val tgt_h i64) (val fld_h i64) (val val_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 12))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_FLDS) (then (set n MAX_FLDS)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (add ST_FLD_BASE (mul i 3)))
+        (if (and (eq (load st b) tgt_h) (eq (load st (add b 1)) fld_h))
+          (then
+            (store st (add b 2) val_h)
+            (ret i)))
+        (set i (add i 1)))
+      (if (lt n MAX_FLDS)
+        (then
+          (let b (add ST_FLD_BASE (mul n 3)))
+          (store st b tgt_h)
+          (store st (add b 1) fld_h)
+          (store st (add b 2) val_h)
+          (store st 12 (add n 1))
+          (ret n)))
+      (ret -1)))
+
+  ; Looks up `(tgt_h, fld_h)` in `st[ST_FLD_BASE..ST_FLD_BASE+MAX_FLDS*3]` (-1 if not found).
+  (fn fld_get
+    (params (ref st buf) (val tgt_h i64) (val fld_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 12))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_FLDS) (then (set n MAX_FLDS)))
+      (let_mut i (sub n 1))
+      (while
+        (inv (and (ge i -1) (lt i n)))
+        (decreases i)
+        (ge i 0)
+        (let b (add ST_FLD_BASE (mul i 3)))
+        (if (and (eq (load st b) tgt_h) (eq (load st (add b 1)) fld_h))
+          (then (ret (load st (add b 2)))))
+        (set i (sub i 1)))
+      (ret -1)))
+
+  ; Copies all `fld` entries belonging to `src_h` onto `dst_h` (copy-on-write struct framing).
+  (fn copy_struct_fields
+    (params (mut st buf) (val src_h i64) (val dst_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut n (load st 12))
+      (if (lt n 0) (then (set n 0)))
+      (if (gt n MAX_FLDS) (then (set n MAX_FLDS)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (add ST_FLD_BASE (mul i 3)))
+        (if (eq (load st b) src_h)
+          (then
+            (let fk (load st (add b 1)))
+            (let fv (load st (add b 2)))
+            (let _fs (call fld_set st dst_h fk fv))))
+        (set i (add i 1)))
+      (ret 0)))
+
+  ; Looks up a declared `(struct ...)` index (`0..sc-1`) by `(h, length)`, or `-1` if not found.
+  (fn lookup_struct
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ens (and (ge result -1) (lt result 32)))
+    (ret i64)
+    (body
+      (let_mut sc (load st 13))
+      (if (lt sc 0) (then (set sc 0)))
+      (if (gt sc 32) (then (set sc 32)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i sc)))
+        (decreases (sub sc i))
+        (lt i sc)
+        (let sb (add 5056 (mul i 4)))
+        (if (and (eq (load st sb) h) (eq (load st (add sb 1)) length))
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Pre-populates all declared fields of struct `s_idx` on handle `sym` with fresh SMT symbols.
+  (fn init_struct_fields
+    (params (mut st buf) (mut pool bytes) (val sym i64) (val s_idx i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (or (lt s_idx 0) (ge s_idx 32)) (then (ret 0)))
+      (let sb (add 5056 (mul s_idx 4)))
+      (let_mut ff (load st (add sb 2)))
+      (let_mut nf (load st (add sb 3)))
+      (if (or (lt ff 0) (gt ff 120)) (then (set ff 0)))
+      (if (lt nf 0) (then (set nf 0)))
+      (if (gt (add ff nf) 120) (then (set nf (sub 120 ff))))
+      (let_mut fi 0)
+      (while
+        (inv (and (ge fi 0) (le fi nf)))
+        (decreases (sub nf fi))
+        (lt fi nf)
+        (let fbase (add 5184 (mul (add ff fi) 2)))
+        (let fh (load st fbase))
+        (let fsort (load st (add fbase 1)))
+        (let fsym (call pool_fresh st pool "fld" fsort))
+        (if (eq fsort 0)
+          (then (let _fr (call emit_i64_range_asm st pool fsym))))
+        (let _fs (call fld_set st sym fh fsym))
+        (set fi (add fi 1)))
+      (ret 0)))
+
+  ; Looks up the declared SMT sort (0=Int, 1=Bool, 2=Real) for a field hash in `st[5184..5424]`.
+  (fn struct_field_sort
+    (params (ref st buf) (val fld_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ens (and (ge result 0) (le result 2)))
+    (ret i64)
+    (body
+      (let_mut ft (load st 14))
+      (if (lt ft 0) (then (set ft 0)))
+      (if (gt ft 120) (then (set ft 120)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i ft)))
+        (decreases (sub ft i))
+        (lt i ft)
+        (let b (add 5184 (mul i 2)))
+        (if (eq (load st b) fld_h)
+          (then
+            (let s (load st (add b 1)))
+            (if (and (ge s 0) (le s 2)) (then (ret s)))))
+        (set i (add i 1)))
+      (ret 0)))
+
+  ; Looks up enum `(h, length)` in `st[5440..5600]` (`st[15]` count); returns 0..31 or -1.
+  (fn lookup_enum
+    (params (ref st buf) (val h i64) (val length i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ens (and (ge result -1) (lt result 32)))
+    (ret i64)
+    (body
+      (let_mut ec (load st 15))
+      (if (lt ec 0) (then (set ec 0)))
+      (if (gt ec 32) (then (set ec 32)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i ec)))
+        (decreases (sub ec i))
+        (lt i ec)
+        (let eb (add 5440 (mul i 5)))
+        (if (and (eq (load st eb) h) (eq (load st (add eb 1)) length))
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Looks up variant `(vh, vlen)` in enum `e_idx` (or across all enums if `e_idx < 0`); returns global slot 0..127 or -1.
+  (fn lookup_variant
+    (params (ref st buf) (val e_idx i64) (val vh i64) (val vlen i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ens (and (ge result -1) (lt result 128)))
+    (ret i64)
+    (body
+      (if (and (ge e_idx 0) (lt e_idx 32))
+        (then
+          (let eb (add 5440 (mul e_idx 5)))
+          (let_mut fv (load st (add eb 2)))
+          (let_mut vc (load st (add eb 3)))
+          (if (or (lt fv 0) (gt fv 128)) (then (set fv 0)))
+          (if (lt vc 0) (then (set vc 0)))
+          (if (gt (add fv vc) 128) (then (set vc (sub 128 fv))))
+          (let_mut i 0)
+          (while
+            (inv (and (ge i 0) (le i vc)))
+            (decreases (sub vc i))
+            (lt i vc)
+            (let idx (add fv i))
+            (let vb (add 5600 (mul idx 4)))
+            (if (and (eq (load st vb) vh) (eq (load st (add vb 1)) vlen))
+              (then (ret idx)))
+            (set i (add i 1)))
+          (ret -1)))
+      (let_mut total (load st ST_TOTAL_VARIANTS))
+      (if (lt total 0) (then (set total 0)))
+      (if (gt total 128) (then (set total 128)))
+      (let_mut j 0)
+      (while
+        (inv (and (ge j 0) (le j total)))
+        (decreases (sub total j))
+        (lt j total)
+        (let vb (add 5600 (mul j 4)))
+        (if (and (eq (load st vb) vh) (eq (load st (add vb 1)) vlen))
+          (then (ret j)))
+        (set j (add j 1)))
+      (ret -1)))
+
+  ; Interns a non-negative integer constant `n` into `pool` (`N` in Int/Checked, `(_ bvN 64)` in BV64).
+  (fn pool_u64_handle
+    (params (mut st buf) (mut pool bytes) (val n i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let p0 (load st 0))
+      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+        (then
+          (let _p (call pool_append_str st pool "(_ bv"))
+          (let _n (call pool_append_u64 st pool n))
+          (let p1 (call pool_append_str st pool " 64)"))
+          (let hlen (select (ge p1 p0) (sub p1 p0) 0))
+          (ret (bor (shl p0 32) (band hlen MASK_U32)))))
+      (let p1 (call pool_append_u64 st pool n))
+      (let hlen (select (ge p1 p0) (sub p1 p0) 0))
+      (ret (bor (shl p0 32) (band hlen MASK_U32)))))
+
+  ; Initializes enum discriminant tag + `[0, variant_count)` assumption for `sym_h` of enum `e_idx`.
+  (fn init_enum_sym
+    (params (mut st buf) (mut pool bytes) (val sym_h i64) (val e_idx i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (if (or (lt e_idx 0) (ge e_idx 32)) (then (ret sym_h)))
+      (let eb (add 5440 (mul e_idx 5)))
+      (let vc (load st (add eb 3)))
+      (let has_pay (load st (add eb 4)))
+      (let _se (call fld_set st sym_h -2 e_idx))
+      (let_mut tag_h sym_h)
+      (if (ne has_pay 0)
+        (then (set tag_h (call pool_fresh st pool "tag" 0))))
+      (let _st (call fld_set st sym_h -1 tag_h))
+      (if (gt vc 0)
+        (then
+          (let z0 (call pool_zero st pool))
+          (let vc_h (call pool_u64_handle st pool vc))
+          (let ge0 (call pool_int_cmp st pool 17 tag_h z0))
+          (let ltv (call pool_int_cmp st pool 14 tag_h vc_h))
+          (let rng (call pool_sexpr2 st pool "and" ge0 ltv))
+          (let _a (call gasm_push st rng))))
+      (ret tag_h)))
+
+  ; Returns the SMT discriminant tag handle for `sym_h` (allocating a cached fresh `tag_N` if needed).
+  (fn enum_tag_of
+    (params (mut st buf) (mut pool bytes) (val sym_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let existing (call fld_get st sym_h -1))
+      (if (ge existing 0) (then (ret existing)))
+      (let e_idx (call fld_get st sym_h -2))
+      (if (and (ge e_idx 0) (lt e_idx 32))
+        (then (ret (call init_enum_sym st pool sym_h e_idx))))
+      (let tag_h (call pool_fresh st pool "tag" 0))
+      (let _st (call fld_set st sym_h -1 tag_h))
+      (ret tag_h)))
+
+  ; Pushes an unconditional per-function domain axiom onto `st[ST_GASM_BASE..]`
+  ; (never guarded or popped by `if`/`match`/`while`/short-circuit scopes).
+  (fn gasm_push
+    (params (mut st buf) (val asm_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let n (load st ST_GASM_N))
+      (if (and (ge n 0) (lt n MAX_GASMS))
+        (then
+          (store st (add ST_GASM_BASE n) asm_h)
+          (store st ST_GASM_N (add n 1))
+          (ret n)))
+      (ret -1)))
+
+  ; Pushes an assumption handle onto `st`'s assumptions table (`st[3632..4656]`).
+  (fn asm_push
+    (params (mut st buf) (val asm_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let n (load st 10))
+      (if (and (ge n 0) (lt n 1024))
+        (then
+          (store st (add 3632 n) asm_h)
+          (store st 10 (add n 1))
+          (ret n)))
+      (ret -1)))
+
+  ; Pops a temporary short-circuit `guard` pushed at `base` and rewrites any extra
+  ; assumptions pushed after `base` (`base+1..end`) as `(=> guard extra)` starting at `base`.
+  (fn asm_guard_pop
+    (params (mut st buf) (mut pool bytes) (val base i64) (val guard i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let_mut b base)
+      (if (lt b 0) (then (set b 0)))
+      (if (gt b 1024) (then (set b 1024)))
+      (let_mut end_n (load st 10))
+      (if (lt end_n 0) (then (set end_n 0)))
+      (if (gt end_n 1024) (then (set end_n 1024)))
+      (if (le end_n b) (then (ret 0)))
+      (let_mut k (add b 1))
+      (while
+        (inv (and (ge k (add b 1)) (le k end_n) (le end_n 1024) (ge b 0)))
+        (decreases (sub end_n k))
+        (lt k end_n)
+        (let raw_a (load st (add 3632 k)))
+        (let ga (call pool_sexpr2 st pool "=>" guard raw_a))
+        (store st (add 3632 (sub k 1)) ga)
+        (set k (add k 1)))
+      (store st 10 (sub end_n 1))
+      (ret 0)))
+
+  ; Looks up a function entry index in `fn_tbl` (-1 if not found).
+  (fn lookup_fn_slot
+    (params (ref fn_tbl buf) (val fn_count i64) (val h i64) (val length i64))
+    (eff)
+    (req (and (ge fn_count 0) (ge (len fn_tbl) (mul fn_count 4))))
+    (ret i64)
+    (body
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i fn_count)))
+        (decreases (sub fn_count i))
+        (lt i fn_count)
+        (let b (mul i 4))
+        (if (and (eq (load fn_tbl b) h) (eq (load fn_tbl (add b 1)) length))
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Emits a complete SMT-LIB2 obligation script into `out[st[1]..]`.
+  (fn emit_obligation
+    (params (ref src bytes) (mut st buf) (ref pool bytes) (mut out bytes) (ref kind bytes) (val span_meta i64) (val goal_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let olen (len out))
+      (let_mut pos (load st 1))
+      (if (lt pos 0) (then (set pos 0)))
+      (if (gt pos olen) (then (set pos olen)))
+      (if (ne (load st ST_OVERFLOW) 0) (then (ret pos)))
+
+      ; Header: `;@@QUERY <fn>|<kind>|<line>:<col>|<witness_csv>\n`
+      (let fn_span (load st 5))
+      (let fn_start (shr_u fn_span 32))
+      (let fn_len (band fn_span MASK_U32))
+      (let line (band (shr_u span_meta 28) 268435455))
+      (let col (band span_meta 268435455))
+
+      (set pos (call buf_write_bytes out pos ";@@QUERY "))
+      (set pos (call buf_write_slice out pos src fn_start fn_len))
+      (set pos (call buf_write_bytes out pos "|"))
+      (set pos (call buf_write_bytes out pos kind))
+      (set pos (call buf_write_bytes out pos "|"))
+      (set pos (call buf_write_u64 out pos line))
+      (set pos (call buf_write_bytes out pos ":"))
+      (set pos (call buf_write_u64 out pos col))
+      (set pos (call buf_write_bytes out pos "|"))
+
+      (let_mut wc (load st 4))
+      (if (lt wc 0) (then (set wc 0)))
+      (if (gt wc 128) (then (set wc 128)))
+      (let_mut wi 0)
+      (while
+        (inv (and (ge pos 0) (le pos olen) (ge wi 0) (le wi wc)))
+        (decreases (sub wc wi))
+        (lt wi wc)
+        (if (gt wi 0)
+          (then (set pos (call buf_write_bytes out pos ","))))
+        (let wb (add 2064 (mul wi 2)))
+        (set pos (call buf_write_handle out pos pool (load st wb)))
+        (set pos (call buf_write_bytes out pos "="))
+        (set pos (call buf_write_handle out pos pool (load st (add wb 1))))
+        (set wi (add wi 1)))
+      (set pos (call buf_write_bytes out pos "\n"))
+
+      ; Prelude
+      (let smt_mode (load st ST_SMT_MODE))
+      (if (eq smt_mode MODE_BV64)
+        (then (set pos (call buf_write_bytes out pos "(set-logic ALL)\n")))
+        (else (set pos (call buf_write_bytes out pos "(set-logic ALL)\n(define-fun s64_of_bv ((b (_ BitVec 64))) Int (ite (bvslt b (_ bv0 64)) (- (bv2int b) 18446744073709551616) (bv2int b)))\n"))))
+
+      ; Declarations
+      (let_mut dc (load st 3))
+      (if (lt dc 0) (then (set dc 0)))
+      (if (gt dc 1024) (then (set dc 1024)))
+      (let_mut di 0)
+      (while
+        (inv (and (ge pos 0) (le pos olen) (ge di 0) (le di dc)))
+        (decreases (sub dc di))
+        (lt di dc)
+        (let db (add 16 (mul di 2)))
+        (let sym_h (load st db))
+        (let sort_id (load st (add db 1)))
+        (set pos (call buf_write_bytes out pos "(declare-const "))
+        (set pos (call buf_write_handle out pos pool sym_h))
+        (if (eq sort_id 1)
+          (then (set pos (call buf_write_bytes out pos " Bool)\n")))
+          (else
+            (if (eq sort_id 2)
+              (then (set pos (call buf_write_bytes out pos " Real)\n")))
+              (else
+                (if (eq sort_id 3)
+                  (then
+                    (if (eq smt_mode MODE_BV64)
+                      (then (set pos (call buf_write_bytes out pos " (Array (_ BitVec 64) (_ BitVec 64)))\n")))
+                      (else (set pos (call buf_write_bytes out pos " (Array Int Int))\n")))))
+                  (else
+                    (if (eq smt_mode MODE_BV64)
+                      (then (set pos (call buf_write_bytes out pos " (_ BitVec 64))\n")))
+                      (else (set pos (call buf_write_bytes out pos " Int)\n"))))))))))
+        (set di (add di 1)))
+
+      ; Global unconditional domain axioms (buffer lengths, enum tags)
+      (let_mut gc (load st ST_GASM_N))
+      (if (lt gc 0) (then (set gc 0)))
+      (if (gt gc MAX_GASMS) (then (set gc MAX_GASMS)))
+      (let_mut gi 0)
+      (while
+        (inv (and (ge pos 0) (le pos olen) (ge gi 0) (le gi gc)))
+        (decreases (sub gc gi))
+        (lt gi gc)
+        (set pos (call buf_write_bytes out pos "(assert "))
+        (set pos (call buf_write_handle out pos pool (load st (add ST_GASM_BASE gi))))
+        (set pos (call buf_write_bytes out pos ")\n"))
+        (set gi (add gi 1)))
+
+      ; Assumptions
+      (let_mut ac (load st 10))
+      (if (lt ac 0) (then (set ac 0)))
+      (if (gt ac 1024) (then (set ac 1024)))
+      (let_mut ai 0)
+      (while
+        (inv (and (ge pos 0) (le pos olen) (ge ai 0) (le ai ac)))
+        (decreases (sub ac ai))
+        (lt ai ac)
+        (set pos (call buf_write_bytes out pos "(assert "))
+        (set pos (call buf_write_handle out pos pool (load st (add 3632 ai))))
+        (set pos (call buf_write_bytes out pos ")\n"))
+        (set ai (add ai 1)))
+
+      ; Negated goal + (check-sat)
+      (set pos (call buf_write_bytes out pos "(assert (not "))
+      (set pos (call buf_write_handle out pos pool goal_h))
+      (if (gt (add pos 15) olen)
+        (then (store st ST_OVERFLOW 2)))
+      (set pos (call buf_write_bytes out pos "))\n(check-sat)\n"))
+
+      (store st 1 pos)
+      (store st 11 (add (load st 11) 1))
+      (ret pos)))
+
+  ; Looks up `buf_h`'s length in `st`, or initializes a fresh non-negative `buf_len_N` and caches it.
+  (fn blen_get_or_init
+    (params (mut st buf) (mut pool bytes) (val buf_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let found (call blen_get st buf_h))
+      (if (ge found 0) (then (ret found)))
+      (let len_sym (call pool_fresh st pool "buf_len" 0))
+      (let z0 (call pool_zero st pool))
+      (let _a (call gasm_push st (call pool_int_cmp st pool 17 len_sym z0)))
+      (if (ne (load st ST_SMT_MODE) MODE_INT)
+        (then
+          (let cap_h (call pool_u64_handle st pool MAX_ALLOC_BYTES))
+          (let _ac (call gasm_push st (call pool_int_cmp st pool 15 len_sym cap_h)))))
+      (let _b (call blen_set st buf_h len_sym))
+      (ret len_sym)))
+
+  ; Looks up `buf_h`'s SMT array handle (fld key `-3`), or initializes a fresh `arr_N` (`sort 3`).
+  (fn barr_get_or_init
+    (params (mut st buf) (mut pool bytes) (val buf_h i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let found (call fld_get st buf_h -3))
+      (if (ge found 0) (then (ret found)))
+      (let arr_sym (call pool_fresh st pool "arr" 3))
+      (let _s (call fld_set st buf_h -3 arr_sym))
+      (ret arr_sym)))
+
+  ; Emits a buffer bounds obligation `0 <= idx < len(buf)`.
+  (fn emit_buf_bounds
+    (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (val buf_h i64) (val idx_h i64) (val span_meta i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let zero_h (call pool_zero st pool))
+      (let len_h (call blen_get_or_init st pool buf_h))
+      (let ge0 (call pool_int_cmp st pool 17 idx_h zero_h))
+      (let lt_len (call pool_int_cmp st pool 14 idx_h len_h))
+      (let goal (call pool_sexpr2 st pool "and" ge0 lt_len))
+      (ret (call emit_obligation src st pool out "buf_bounds" span_meta goal))))
+
+  ; Emits the 3 `copy_bytes_bounds` obligations for `(copy_bytes dst dst_off src src_off count)`.
+  (fn emit_copy_bounds
+    (params (ref src bytes) (mut st buf) (mut pool bytes) (mut out bytes) (val d_h i64) (val do_h i64) (val s_h i64) (val so_h i64) (val c_h i64) (val span_meta i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let zero_h (call pool_zero st pool))
+      (let d_len (call blen_get_or_init st pool d_h))
+      (let s_len (call blen_get_or_init st pool s_h))
+      (let g_cnt (call pool_int_cmp st pool 17 c_h zero_h))
+      (let _o1 (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_cnt))
+      (if (eq (load st ST_SMT_MODE) MODE_BV64)
+        (then
+          (let s_ge0 (call pool_int_cmp st pool 17 so_h zero_h))
+          (let s_in (call pool_int_cmp st pool 15 so_h s_len))
+          (let s_rem (call pool_sexpr2 st pool "bvsub" s_len so_h))
+          (let s_le (call pool_int_cmp st pool 15 c_h s_rem))
+          (let g_src (call pool_sexpr2 st pool "and" s_ge0 (call pool_sexpr2 st pool "and" s_in s_le)))
+          (let _o2 (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_src))
+          (let d_ge0 (call pool_int_cmp st pool 17 do_h zero_h))
+          (let d_in (call pool_int_cmp st pool 15 do_h d_len))
+          (let d_rem (call pool_sexpr2 st pool "bvsub" d_len do_h))
+          (let d_le (call pool_int_cmp st pool 15 c_h d_rem))
+          (let g_dst (call pool_sexpr2 st pool "and" d_ge0 (call pool_sexpr2 st pool "and" d_in d_le)))
+          (ret (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_dst))))
+      (let s_ge0 (call pool_sexpr2 st pool ">=" so_h zero_h))
+      (let s_end (call pool_sexpr2 st pool "+" so_h c_h))
+      (let s_le (call pool_sexpr2 st pool "<=" s_end s_len))
+      (let g_src (call pool_sexpr2 st pool "and" s_ge0 s_le))
+      (let _o2 (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_src))
+      (let d_ge0 (call pool_sexpr2 st pool ">=" do_h zero_h))
+      (let d_end (call pool_sexpr2 st pool "+" do_h c_h))
+      (let d_le (call pool_sexpr2 st pool "<=" d_end d_len))
+      (let g_dst (call pool_sexpr2 st pool "and" d_ge0 d_le))
+      (ret (call emit_obligation src st pool out "copy_bytes_bounds" span_meta g_dst))))
+)

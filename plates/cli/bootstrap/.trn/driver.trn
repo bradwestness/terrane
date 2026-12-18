@@ -686,12 +686,12 @@
       (let seed_spec (call std/fs/file::read_bytes "seed/spec_parser.wasm"))
 
       ; Reusable scratch output/error buffers for `(arena_scope ...)` pass compilations & linking
-      (let scratch_wasm (alloc_bytes 262144))
+      (let scratch_wasm (alloc_bytes 524288))
       (let scratch_err (alloc_bytes 1024))
       (let_mut scratch_len 0)
       (let_mut scratch_ok true)
 
-      ; 1. Load & link all 11 compiler pass sources (reclaiming dependency-linking scratch via `arena_scope`)
+      ; 1. Load & link all 12 compiler pass sources (reclaiming multi-file merge & dep-link scratch via `arena_scope`)
       (let src_pool (call std/alloc/str_buf::str_buf_new 65536))
       (let src_meta (alloc (mul PASS_COUNT 2)))
       (let_mut i 0)
@@ -701,62 +701,75 @@
         (decreases (sub PASS_COUNT i))
         (lt i PASS_COUNT)
         (let name (call pass_name i))
-        (let src_file (call path_join3 "compiler/" name ".trn"))
-        (let src_dir (call path_join2 "compiler/" name))
-        (let mod_target (select (call std/fs/file::exists src_file) src_file src_dir))
-        (if (or (gt (len mod_target) 2048) (not (call cli/plate/parts::has_module_at_path mod_target)))
-          (then (ret (call err_msg3 "failed to load compiler pass '" src_file "'"))))
-        (let mod_res (call cli/plate/parts::read_module_at_path mod_target))
-        (if (ne (load_u8 mod_res 0) 0) (then (ret mod_res)))
-        (let raw_src (call slice_bytes mod_res 1 (sub (len mod_res) 1)))
-        (let_mut linked_in_scratch false)
-        (if has_r0
-          (then
-            (let spec_path (call path_join3 "r0/compiler/" name ".trn.v.md"))
-            (if (call std/fs/file::exists spec_path)
-              (then
-                (set scratch_ok true)
-                (set scratch_len 0)
-                (arena_scope
-                  (let sp_src (call std/fs/file::read_bytes spec_path))
-                  (let sp_res (call parse_spec_raw_wasm seed_spec sp_src))
-                  (if (ne (load_u8 sp_res 0) 0)
+        (set scratch_ok true)
+        (set scratch_len 0)
+        (arena_scope
+          (let src_file (call path_join3 "compiler/" name ".trn"))
+          (let src_dir (call path_join2 "compiler/" name))
+          (let mod_target (select (call std/fs/file::exists src_file) src_file src_dir))
+          (if (or (gt (len mod_target) 2048) (not (call cli/plate/parts::has_module_at_path mod_target)))
+            (then
+              (set scratch_ok false)
+              (let em (call err_msg3 "failed to load compiler pass '" src_file "'"))
+              (let elen (sub (len em) 1))
+              (let clen (select (le elen 1024) elen 1024))
+              (if (gt clen 0) (then (copy_bytes scratch_err 0 em 1 clen)))
+              (set scratch_len clen))
+            (else
+              (let mod_res (call cli/plate/parts::read_module_at_path mod_target))
+              (if (ne (load_u8 mod_res 0) 0)
+                (then
+                  (set scratch_ok false)
+                  (let elen (sub (len mod_res) 1))
+                  (let clen (select (le elen 1024) elen 1024))
+                  (if (gt clen 0) (then (copy_bytes scratch_err 0 mod_res 1 clen)))
+                  (set scratch_len clen))
+                (else
+                  (let_mut final_src (subslice_bytes mod_res 1 (sub (len mod_res) 1)))
+                  (if has_r0
                     (then
-                      (set scratch_ok false)
-                      (let elen (sub (len sp_res) 1))
-                      (let clen (select (le elen 1024) elen 1024))
-                      (if (gt clen 0) (then (copy_bytes scratch_err 0 sp_res 1 clen)))
-                      (set scratch_len clen))
-                    (else
-                      (let sp_raw (subslice_bytes sp_res 1 (sub (len sp_res) 1)))
-                      (let lnk_res (call link_with_spec_deps raw_src sp_src sp_raw))
-                      (let llen (sub (len lnk_res) 1))
-                      (if (ne (load_u8 lnk_res 0) 0)
+                      (let spec_path (call path_join3 "r0/compiler/" name ".trn.v.md"))
+                      (if (call std/fs/file::exists spec_path)
                         (then
-                          (set scratch_ok false)
-                          (let clen (select (le llen 1024) llen 1024))
-                          (if (gt clen 0) (then (copy_bytes scratch_err 0 lnk_res 1 clen)))
-                          (set scratch_len clen))
-                        (else
-                          (if (le llen 262144)
+                          (let sp_src (call std/fs/file::read_bytes spec_path))
+                          (let sp_res (call parse_spec_raw_wasm seed_spec sp_src))
+                          (if (ne (load_u8 sp_res 0) 0)
                             (then
-                              (if (gt llen 0) (then (copy_bytes scratch_wasm 0 lnk_res 1 llen)))
-                              (set scratch_len llen)
-                              (set linked_in_scratch true))
-                            (else
                               (set scratch_ok false)
-                              (let omsg "linked compiler pass exceeds 256 KB scratch buffer")
-                              (copy_bytes scratch_err 0 omsg 0 (len omsg))
-                              (set scratch_len (len omsg)))))))))
-                (if (not scratch_ok)
-                  (then
-                    (let safe_el (select (and (ge scratch_len 0) (le scratch_len 1024)) scratch_len 0))
-                    (ret (call err_wrap (subslice_bytes scratch_err 0 safe_el)))))))))
-        (if linked_in_scratch
+                              (let elen (sub (len sp_res) 1))
+                              (let clen (select (le elen 1024) elen 1024))
+                              (if (gt clen 0) (then (copy_bytes scratch_err 0 sp_res 1 clen)))
+                              (set scratch_len clen))
+                            (else
+                              (let sp_raw (subslice_bytes sp_res 1 (sub (len sp_res) 1)))
+                              (let lnk_res (call link_with_spec_deps final_src sp_src sp_raw))
+                              (let llen (sub (len lnk_res) 1))
+                              (if (ne (load_u8 lnk_res 0) 0)
+                                (then
+                                  (set scratch_ok false)
+                                  (let clen (select (le llen 1024) llen 1024))
+                                  (if (gt clen 0) (then (copy_bytes scratch_err 0 lnk_res 1 clen)))
+                                  (set scratch_len clen))
+                                (else
+                                  (set final_src (subslice_bytes lnk_res 1 llen))))))))))
+                  (if scratch_ok
+                    (then
+                      (let flen (len final_src))
+                      (if (le flen 524288)
+                        (then
+                          (if (gt flen 0) (then (copy_bytes scratch_wasm 0 final_src 0 flen)))
+                          (set scratch_len flen))
+                        (else
+                          (set scratch_ok false)
+                          (let omsg "compiler pass source exceeds 512 KB scratch buffer")
+                          (copy_bytes scratch_err 0 omsg 0 (len omsg))
+                          (set scratch_len (len omsg)))))))))))
+        (if (not scratch_ok)
           (then
-            (let safe_sl (select (and (ge scratch_len 0) (le scratch_len 262144)) scratch_len 0))
-            (do (call pool_put src_pool src_meta i (subslice_bytes scratch_wasm 0 safe_sl))))
-          (else (do (call pool_put src_pool src_meta i raw_src))))
+            (let safe_el (select (and (ge scratch_len 0) (le scratch_len 1024)) scratch_len 0))
+            (ret (call err_wrap (subslice_bytes scratch_err 0 safe_el)))))
+        (let safe_sl (select (and (ge scratch_len 0) (le scratch_len 524288)) scratch_len 0))
+        (do (call pool_put src_pool src_meta i (subslice_bytes scratch_wasm 0 safe_sl)))
         (set i (add i 1)))
 
       ; 2. Round 1 (core passes 0..5): compile with embedded seeds -> stage1_core

@@ -8,7 +8,7 @@ Forward-looking priorities for **Terrane** on the path to **zero-Rust, turtles-a
 2. **Zero-Rust Native Self-Hosting (`plates/compiler/native_emit.trn` + `std/sys`):** Emit standalone native x86-64/ARM64 ELF/Mach-O binaries directly from verified `.trn` with minimal inline OS syscall wrappers (`std/sys`), compiling `plates/cli/` into a native `terrane` executable and retiring `Cargo.toml` / `crates/` completely (0 lines of Rust).
 
 ## Next
-- **Compiler & `cli/main` Monorepo Scaling:** Compact `sexpr_lexer`/`sexpr_parser` token/AST record layouts (or compile `cli/*` plates separately rather than linking all 1,200+ functions into one `17 MB+` AST / `31 MB+` token stream), and split `plates/compiler/.trn/smt_vcgen.trn` (`5,174 / 5,200` lines) into private `.trn/smt_vcgen/*.trn` fragments when its next nontrivial change lands.
+- **Compiler & `cli/main` Monorepo Scaling:** Compact `sexpr_lexer`/`sexpr_parser` token/AST record layouts (or compile `cli/*` plates separately rather than linking all 1,200+ functions into one `17 MB+` AST / `31 MB+` token stream). (`smt_vcgen` is now split into 5 fragments under `plates/compiler/.trn/smt_vcgen/`.)
 - **Pure-Terrane WASI `z3.wasm` Solver Fallback (`--z3 wasm`):** Once the Rust host is retired (or via pure-Terrane WASI glue), execute a WASI-compiled `z3.wasm` SMT solver without requiring a native `z3` binary on `PATH`.
 - **Optional LLVM IR / Wasm SIMD128 Backend:** Emit LLVM IR (annotated with Z3-proved `inbounds`, `nsw`, and `noalias` metadata) or Wasm SIMD128 from Terrane's SSA/ANF IR to match `rustc -O3` auto-vectorization on CPU-bound kernels.
 

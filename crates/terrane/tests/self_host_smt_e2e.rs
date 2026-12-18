@@ -26,20 +26,20 @@ fn repo_file(rel: &str) -> PathBuf {
 
 fn load_vcgen_pipeline() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let emit_file = |rel: &str| {
-        let src = fs::read_to_string(repo_file(rel)).expect("read compiler src");
+        let src = terrane::spec::read_module_source(&repo_file(rel)).expect("read compiler src");
         emit_wasm(&parse_module(&src).expect("parse compiler src")).expect("emit stage1")
     };
     (
         emit_file("plates/compiler/.trn/sexpr_lexer.trn"),
         emit_file("plates/compiler/.trn/sexpr_parser.trn"),
-        emit_file("plates/compiler/.trn/smt_vcgen.trn"),
+        emit_file("plates/compiler/.trn/smt_vcgen"),
     )
 }
 
 #[test]
 fn self_hosted_smt_vcgen_proves_examples_and_compiler_passes_with_stage0_parity() {
-    let vcgen_src =
-        fs::read_to_string(repo_file("plates/compiler/.trn/smt_vcgen.trn")).expect("vcgen");
+    let vcgen_src = terrane::spec::read_module_source(&repo_file("plates/compiler/.trn/smt_vcgen"))
+        .expect("vcgen");
     let spec_src =
         fs::read_to_string(repo_file("plates/compiler/smt_vcgen.trn.v.md")).expect("spec");
 
