@@ -3,10 +3,10 @@
 
 use crate::ir::{Effect, Module};
 use crate::smt::Z3Config;
-use crate::spec::ast::{Budget, CapabilityPolicy, Spec};
 use crate::spec::linker::unpack_policy_and_budget;
 use crate::spec::plate::PLATE_FILENAME;
 use crate::spec::verify::VerifyFailure;
+use crate::spec::{Budget, CapabilityPolicy, Spec};
 use crate::wasm::bootstrap::{
     PASS_CHECKER, PASS_LEXER, PASS_PARSER, PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
 };

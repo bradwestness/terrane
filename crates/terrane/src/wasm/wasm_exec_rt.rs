@@ -5,11 +5,11 @@ use crate::smt::{ObligationStatus, ProofReport, Z3Config, prove_smt_bundle_subse
 use crate::wasm::bridge::{
     OutputKind, WasmArg, alloc_guest_bytes, encode_i64_slice, read_guest_bytes, run_wasm_args,
 };
-use crate::wasm::host_config::{RunConfig, RuntimeError, SimHttpResponse};
 use crate::wasm::runtime::{VirtualHost, wrap_env};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::typed_bridge::run_wasm_typed;
 use crate::wasm::typed_val::{decode_typed_val_reader, write_typed_val};
+use crate::wasm::{RunConfig, RuntimeError, SimHttpResponse};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use wasmtime::{Caller, Linker};
@@ -403,29 +403,11 @@ fn execute_smt_request(
         w.push_u32_str(&ob.function);
         w.push_u32_str(&ob.kind);
         w.push_u32_str(&ob.description);
-        if let Some(ce) = &ob.counterexample {
-            w.push_u32(ce.len());
-            for (k, v) in ce {
-                w.push_u32_str(k);
-                w.push_u32_str(v);
-            }
-        } else {
-            w.push_u32(0);
-        }
-    }
-    if let Some(tel) = &report.telemetry {
-        w.push_u8(1);
-        w.push_u64(tel.pool_used);
-        w.push_u64(tel.pool_cap);
-        w.push_u8(tel.pool_pct);
-        w.push_u64(tel.total_ms);
-        w.push_u32(tel.per_fn.len());
-        for f in &tel.per_fn {
-            w.push_u32_str(&f.function);
-            w.push_u32(f.obligations);
-            w.push_u32(f.proved);
-            w.push_u64(f.elapsed_ms);
-            w.push_u64(f.max_obligation_ms);
+        let ce = ob.counterexample.as_ref();
+        w.push_u32(ce.map_or(0, BTreeMap::len));
+        for (k, v) in ce.into_iter().flatten() {
+            w.push_u32_str(k);
+            w.push_u32_str(v);
         }
     }
     Ok((report, w.into_vec()))

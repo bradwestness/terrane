@@ -1,7 +1,7 @@
 //! Typed host value data model (`TypedVal`) and execution result (`TypedRunResult`)
 //! for the general Host ↔ WebAssembly marshalling bridge.
 
-use crate::wasm::host_config::SimHttpRequest;
+use crate::wasm::SimHttpRequest;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -365,10 +365,10 @@ pub fn to_wit_kebab(raw: &str) -> String {
 pub(crate) fn validate_component(
     bytes: &[u8],
     label: &str,
-) -> Result<(), crate::wasm::host_config::RuntimeError> {
+) -> Result<(), crate::wasm::RuntimeError> {
     wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
         .validate_all(bytes)
-        .map_err(|e| crate::wasm::host_config::RuntimeError::Wasmtime(format!("{label}: {e}")))?;
+        .map_err(|e| crate::wasm::RuntimeError::Wasmtime(format!("{label}: {e}")))?;
     Ok(())
 }
 
@@ -393,13 +393,13 @@ fn call_component_cli(
     export: &str,
     req: &[u8],
     label: &str,
-) -> Result<Vec<u8>, crate::wasm::host_config::RuntimeError> {
+) -> Result<Vec<u8>, crate::wasm::RuntimeError> {
     let comp = crate::wasm::bridge::call_cli_framed_default(
         export,
         &[crate::wasm::WasmArg::Bytes(req)],
         2_000_000_000,
     )
-    .map_err(crate::wasm::host_config::RuntimeError::Wasmtime)?;
+    .map_err(crate::wasm::RuntimeError::Wasmtime)?;
     validate_component(&comp, label)?;
     Ok(comp)
 }
@@ -409,7 +409,7 @@ fn call_component_cli(
 pub fn emit_component(
     core_wasm: &[u8],
     module_ir: &crate::ir::Module,
-) -> Result<Vec<u8>, crate::wasm::host_config::RuntimeError> {
+) -> Result<Vec<u8>, crate::wasm::RuntimeError> {
     let val_structs = classify_value_structs(module_ir);
     let mut w = crate::wasm::tlv::TlvWriter::with_capacity(core_wasm.len() + 256);
     w.push_u32_bytes(core_wasm);
@@ -453,7 +453,7 @@ pub fn emit_component(
 pub fn compose_components(
     consumer: &[u8],
     providers: &[(&str, &[u8])],
-) -> Result<Vec<u8>, crate::wasm::host_config::RuntimeError> {
+) -> Result<Vec<u8>, crate::wasm::RuntimeError> {
     validate_component(consumer, "invalid input component")?;
     let mut cap = 8 + consumer.len();
     for &(alias, bytes) in providers {

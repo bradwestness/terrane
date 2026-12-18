@@ -3,10 +3,10 @@
 
 use crate::ir::{Module, format_module};
 use crate::smt::Z3Config;
-use crate::spec::ast::{Budget, CapabilityPolicy, Spec};
 use crate::spec::plate::{PlateEntrypoint, PlateSummary, allowed_effects_summary};
 use crate::spec::policy::{effects_to_mask, mask_to_effects, prepare_interface_overlays};
 use crate::spec::verify::VerifyFailure;
+use crate::spec::{Budget, CapabilityPolicy, Spec};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{
     BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, RuntimeError, SmtMode, WasmArg, call_cli_framed,

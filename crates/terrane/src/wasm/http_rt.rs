@@ -7,9 +7,9 @@
 //! state machines execute in verified Terrane (`plates/cli/{http/client,oci/registry}.trn`).
 
 use crate::wasm::fs_rt::{alloc_guest_bytes, read_guest_bytes};
-use crate::wasm::host_config::{RunConfig, RuntimeError, SimHttpRequest, SimHttpResponse};
 use crate::wasm::runtime::{VirtualHost, wrap_env};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
+use crate::wasm::{RunConfig, RuntimeError, SimHttpRequest, SimHttpResponse};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{Read, Write};

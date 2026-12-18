@@ -2,7 +2,6 @@
 //! bridge over self-hosted scenario, budget-stress, and `## Expect Failure` runners in `cli.wasm`.
 
 use crate::ir::{Module, Type};
-use crate::spec::ast::{Budget, ExpectFailure, Spec};
 use crate::spec::parse_spec;
 use crate::spec::plate::{PLATE_FILENAME, resolve_spec_module_path};
 use crate::spec::policy::{
@@ -10,6 +9,7 @@ use crate::spec::policy::{
     pack_cap_flags,
 };
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
+use crate::spec::{Budget, ExpectFailure, Spec};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{
     BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_framed, parse_module,

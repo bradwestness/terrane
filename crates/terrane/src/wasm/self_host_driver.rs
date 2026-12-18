@@ -9,11 +9,75 @@ use crate::wasm::bootstrap::{
 use crate::wasm::bridge::{OutputKind, decode_le_i64s, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::self_host_check::{SelfHostCheckOutput, decode_check_words};
-use crate::wasm::self_host_orch::SmtMode;
 use crate::wasm::tlv::{TlvReader, TlvWriter, split_status_frame};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::str::FromStr;
 
 const VERIFY_PROTO_V1: u8 = 1;
+
+/// Arithmetic proof mode used by `compiler/smt_vcgen.wasm`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmtMode {
+    /// Unbounded mathematical `Int` arithmetic (default, fastest).
+    #[default]
+    Int = 0,
+    /// Checked 64-bit signed arithmetic with overflow and 64 MiB `alloc` proof obligations.
+    Checked = 1,
+    /// Exact 64-bit two's-complement `(_ BitVec 64)` arithmetic matching WebAssembly `i64`.
+    Bv64 = 2,
+}
+
+impl SmtMode {
+    /// Numeric mode tag passed to `smt_vcgen.wasm::generate_vcs_mode`.
+    #[must_use]
+    pub const fn as_i64(self) -> i64 {
+        self as i64
+    }
+
+    /// Decodes a 2-bit packed mode tag (`0 = Int`, `1 = Checked`, `2 = Bv64`).
+    #[must_use]
+    pub const fn from_bits(bits: u64) -> Self {
+        match bits & 3 {
+            1 => Self::Checked,
+            2 => Self::Bv64,
+            _ => Self::Int,
+        }
+    }
+
+    /// Canonical lowercase CLI/spec name (`"unbounded"`, `"checked"`, `"bv"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Int => "unbounded",
+            Self::Checked => "checked",
+            Self::Bv64 => "bv",
+        }
+    }
+}
+
+impl fmt::Display for SmtMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for SmtMode {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "unbounded" => Ok(Self::Int),
+            "checked" => Ok(Self::Checked),
+            "bv" => Ok(Self::Bv64),
+            other => Err(format!(
+                "invalid SMT proof mode '{other}'; expected 'unbounded', 'checked', or 'bv'"
+            )),
+        }
+    }
+}
 
 /// Request parameters for the unified self-hosted `cli.wasm::run_compile_verify` driver.
 #[derive(Debug, Clone)]
@@ -261,10 +325,8 @@ fn decode_compile_verify_output(
 fn encode_target_section(targets: Option<&BTreeSet<String>>) -> Vec<u8> {
     let mut w = TlvWriter::with_capacity(4 + targets.map_or(0, |s| s.len() * 16));
     w.push_u32(targets.map_or(0, BTreeSet::len));
-    if let Some(set) = targets {
-        for name in set {
-            w.push_u32_str(name);
-        }
+    for name in targets.into_iter().flatten() {
+        w.push_u32_str(name);
     }
     w.into_vec()
 }

@@ -1,7 +1,7 @@
 //! Thin native CLI/MCP host shims for `terrane init`, `terrane std list`, `terrane plate compose`,
 //! and running WebAssembly Components.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,34 +31,9 @@ fn cli_fs_cfg(
     }
 }
 
-/// Project skeleton mode for `terrane init`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum InitMode {
-    App,
-    Lib,
-    Workspace,
-}
-
-impl InitMode {
-    const fn as_i64(self) -> i64 {
-        match self {
-            Self::App => 0,
-            Self::Lib => 1,
-            Self::Workspace => 2,
-        }
-    }
-
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::App => "app",
-            Self::Lib => "lib",
-            Self::Workspace => "workspace",
-        }
-    }
-}
-
 /// Scaffolds an idiomatic Terrane project via self-hosted `cli.wasm::init_project`.
-pub(crate) fn cmd_init(name: Option<&str>, mode: InitMode, force: bool, json: bool) -> Result<()> {
+pub(crate) fn cmd_init(name: Option<&str>, mode: u8, force: bool, json: bool) -> Result<()> {
+    let mode_name = ["app", "lib", "workspace"][usize::from(mode.min(2))];
     let (target_dir, slug) = if let Some(raw) = name {
         let dir = PathBuf::from(raw);
         let slug = dir
@@ -90,7 +65,7 @@ pub(crate) fn cmd_init(name: Option<&str>, mode: InitMode, force: bool, json: bo
         "init_project",
         &[
             WasmArg::Bytes(slug.as_bytes()),
-            WasmArg::Scalar(mode.as_i64()),
+            WasmArg::Scalar(i64::from(mode)),
             WasmArg::Scalar(i64::from(force)),
         ],
         &cfg,
@@ -99,12 +74,11 @@ pub(crate) fn cmd_init(name: Option<&str>, mode: InitMode, force: bool, json: bo
     let files = TlvReader::new(&rest, "init_project").read_str_list()?;
     if json {
         print_json(&serde_json::json!({
-            "project": slug, "mode": mode.as_str(), "dir": target_dir.display().to_string(), "files": files,
+            "project": slug, "mode": mode_name, "dir": target_dir.display().to_string(), "files": files,
         }))?;
     } else {
         println!(
-            "Initialized Terrane {} '{slug}' in {} ({} files):",
-            mode.as_str(),
+            "Initialized Terrane {mode_name} '{slug}' in {} ({} files):",
             target_dir.display(),
             files.len()
         );
@@ -126,22 +100,12 @@ pub(crate) fn query_std_catalog(
     plates_dir: Option<&Path>,
     json: bool,
 ) -> Result<String> {
-    let candidate = plates_dir.map_or_else(
-        || {
-            let local = PathBuf::from("plates/std");
-            local.is_dir().then_some(local)
-        },
-        |d| {
-            let sub = d.join("std");
-            if sub.is_dir() {
-                Some(sub)
-            } else if d.is_dir() {
-                Some(d.to_path_buf())
-            } else {
-                None
-            }
-        },
-    );
+    let candidate = match plates_dir {
+        Some(d) if d.join("std").is_dir() => Some(d.join("std")),
+        Some(d) if d.is_dir() => Some(d.to_path_buf()),
+        Some(_) => None,
+        None => Some(PathBuf::from("plates/std")).filter(|p| p.is_dir()),
+    };
     let (fs_host_root, fs_files) = if let Some(root) = candidate {
         (Some(root), BTreeMap::new())
     } else {
@@ -188,20 +152,23 @@ pub(crate) fn cmd_compose_plate(
 ) -> Result<()> {
     let consumer_bytes = fs::read(consumer)
         .with_context(|| format!("failed to read consumer component '{}'", consumer.display()))?;
-    let mut loaded: Vec<(String, PathBuf, Vec<u8>)> = Vec::with_capacity(deps.len());
-    for raw in deps {
-        let Some((alias, path_str)) = raw.split_once('=') else {
-            bail!("invalid --dep '{raw}': expected <alias>=<provider.wasm>");
-        };
-        if alias.trim().is_empty() || path_str.trim().is_empty() {
-            bail!("invalid --dep '{raw}': both alias and path must be non-empty");
-        }
-        let p = PathBuf::from(path_str.trim());
-        let bytes = fs::read(&p)
-            .with_context(|| format!("failed to read provider component '{}'", p.display()))?;
-        loaded.push((alias.trim().to_owned(), p, bytes));
-    }
-    let refs: Vec<(&str, &[u8])> = loaded
+    let loaded = deps
+        .iter()
+        .map(|raw| {
+            let (alias, path_str) = raw
+                .split_once('=')
+                .map(|(a, p)| (a.trim(), p.trim()))
+                .filter(|(a, p)| !a.is_empty() && !p.is_empty())
+                .with_context(|| {
+                    format!("invalid --dep '{raw}': expected <alias>=<provider.wasm>")
+                })?;
+            let p = PathBuf::from(path_str);
+            let bytes = fs::read(&p)
+                .with_context(|| format!("failed to read provider component '{}'", p.display()))?;
+            Ok((alias.to_owned(), p, bytes))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let refs: Vec<_> = loaded
         .iter()
         .map(|(a, _, b)| (a.as_str(), b.as_slice()))
         .collect();

@@ -4,12 +4,12 @@
 use crate::wasm::async_rt::{AsyncHostState, ChanHostState, register_async_host_fns};
 use crate::wasm::bridge::read_guest_bytes;
 use crate::wasm::fs_rt::{FsHostState, register_fs_host_fns};
-pub use crate::wasm::host_config::{RunConfig, RunResult, RuntimeError};
 use crate::wasm::http_rt::{HttpHostState, register_http_host_fns};
 use crate::wasm::net_rt::{DbHostState, NetHostState, register_db_host_fns, register_net_host_fns};
 use crate::wasm::wasm_exec_rt::{
     SmtHostState, WasmExecHostState, register_smt_host_fns, register_wasm_exec_host_fns,
 };
+pub use crate::wasm::{RunConfig, RunResult, RuntimeError};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -103,26 +103,32 @@ pub(crate) fn import_capability(module: &str, name: &str) -> Option<(u16, &'stat
         .map(|&(_, b, c)| (b, c))
 }
 
+pub(crate) fn check_import_cap(
+    module: &str,
+    name: &str,
+    allowed_mask: u16,
+    label: String,
+) -> Result<(), RuntimeError> {
+    match import_capability(module, name) {
+        Some((bit, _)) if (allowed_mask & bit) != 0 => Ok(()),
+        other => Err(RuntimeError::CapabilityDenied {
+            capability: other.map_or("unknown", |(_, c)| c).to_owned(),
+            import: label,
+        }),
+    }
+}
+
 pub(crate) fn verify_module_imports(
     module: &Module,
     allowed_mask: u16,
 ) -> Result<(), RuntimeError> {
     for imp in module.imports() {
-        match import_capability(imp.module(), imp.name()) {
-            Some((bit, cap)) if (allowed_mask & bit) == 0 => {
-                return Err(RuntimeError::CapabilityDenied {
-                    capability: cap.to_owned(),
-                    import: format!("{}::{}", imp.module(), imp.name()),
-                });
-            }
-            None => {
-                return Err(RuntimeError::CapabilityDenied {
-                    capability: "unknown".to_owned(),
-                    import: format!("{}::{}", imp.module(), imp.name()),
-                });
-            }
-            Some(_) => {}
-        }
+        check_import_cap(
+            imp.module(),
+            imp.name(),
+            allowed_mask,
+            format!("{}::{}", imp.module(), imp.name()),
+        )?;
     }
     Ok(())
 }
@@ -400,6 +406,10 @@ pub(crate) fn prepare_store(
     Ok(store)
 }
 
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub(crate) fn instantiate_cached(
     wasm_bytes: &[u8],
     run_cfg: &RunConfig,
@@ -413,19 +423,13 @@ pub(crate) fn instantiate_cached(
     } else {
         &rt.modules
     };
-    let cached = cache_map
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&key)
-        .cloned();
+    let cached = lock(cache_map).get(&key).cloned();
     let module = if let Some(m) = cached {
         m
     } else {
         let compiled = Module::new(&rt.engine, wasm_bytes)
             .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
-        let mut g = cache_map
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut g = lock(cache_map);
         if !is_pinned && g.len() >= MAX_CACHED_MODULES {
             g.clear();
         }
@@ -435,20 +439,12 @@ pub(crate) fn instantiate_cached(
     let mut store = prepare_store(&rt.engine, mode, run_cfg)?;
     let instance = if let Some(mask) = run_cfg.allowed_effects_mask {
         verify_module_imports(&module, mask)?;
-        let cached_l = rt
-            .masked_linkers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&mask)
-            .cloned();
+        let cached_l = lock(&rt.masked_linkers).get(&mask).cloned();
         let linker = if let Some(l) = cached_l {
             l
         } else {
             let built = build_host_linker_for_mask(&rt.engine, Some(mask))?;
-            rt.masked_linkers
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(mask, built.clone());
+            lock(&rt.masked_linkers).insert(mask, built.clone());
             built
         };
         linker.instantiate(&mut store, &module)

@@ -5,8 +5,8 @@
 //! packet-drop fault injection, echo/scripted peer replies, and DST offline mode.
 
 use crate::wasm::fs_rt::{alloc_guest_bytes, read_guest_bytes};
-use crate::wasm::host_config::{RunConfig, RuntimeError, SimNetPeer};
 use crate::wasm::runtime::{VirtualHost, wrap_env};
+use crate::wasm::{RunConfig, RuntimeError, SimNetPeer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use wasmtime::{Caller, Linker};
 
