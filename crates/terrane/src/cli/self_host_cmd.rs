@@ -5,12 +5,14 @@
 //! and the embedded fixed-point `compiler/bootstrap/*.wasm` seeds with **zero Stage-0 Rust
 //! compiler orchestration** in the execution path.
 
-use crate::cli::cli_workspace::{format_check_summary_wasm, format_prove_summary_wasm};
+use crate::cli::cli_workspace::{
+    format_check_diagnostics_wasm, format_check_summary_wasm, format_prove_report_wasm,
+};
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use terrane::smt::{ObligationStatus, Z3Config};
+use terrane::smt::Z3Config;
 use terrane::wasm::{
     BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_VCGEN_WASM,
     CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SelfHostCheckOutput, SmtMode,
@@ -60,18 +62,8 @@ pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
 }
 
 pub(crate) fn print_check_diagnostics(file: &Path, report: &SelfHostCheckOutput) {
-    for d in &report.diagnostics {
-        eprintln!(
-            "[{}] ({}:{}:{}): {}",
-            d.code.code_str(),
-            file.display(),
-            d.span.line,
-            d.span.col,
-            d.message
-        );
-        if let Some(snippet) = &d.snippet {
-            eprintln!("{snippet}");
-        }
+    if let Ok(text) = format_check_diagnostics_wasm(&file.display().to_string(), report) {
+        eprint!("{text}");
     }
 }
 
@@ -349,47 +341,15 @@ pub(crate) fn cmd_prove_self_hosted(
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        println!(
+        print!(
             "{}",
-            format_prove_summary_wasm(
-                &report.module,
-                report.proved,
-                report.total,
+            format_prove_report_wasm(
+                &report,
                 BOOTSTRAP_VCGEN_WASM.len(),
                 compiled.vcgen_fuel,
                 compiled.total_child_arena,
             )?
         );
-        if let Some(tel) = &report.telemetry {
-            println!(
-                "  telemetry: vcgen_pool={}/{}B ({}%), z3_total={}ms, functions={}",
-                tel.pool_used,
-                tel.pool_cap,
-                tel.pool_pct,
-                tel.total_ms,
-                tel.per_fn.len()
-            );
-            for f in tel.per_fn.iter().take(5) {
-                println!(
-                    "    - {}: {}/{} proved, {}ms (max {}ms)",
-                    f.function, f.proved, f.obligations, f.elapsed_ms, f.max_obligation_ms
-                );
-            }
-        }
-        for ob in &report.obligations {
-            let tag = match ob.status {
-                ObligationStatus::Proved => "PROVED",
-                ObligationStatus::Counterexample => "COUNTEREXAMPLE",
-                ObligationStatus::Unknown => "UNKNOWN",
-            };
-            println!(
-                "  [{tag}] {} ({}) - {}",
-                ob.function, ob.kind, ob.description
-            );
-            if let Some(ce) = &ob.counterexample {
-                println!("    witness: {ce:?}");
-            }
-        }
     }
     if !report.all_proved {
         bail!("self-hosted proof failed ({} unproved)", report.failed);

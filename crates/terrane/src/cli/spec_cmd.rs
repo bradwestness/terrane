@@ -1,7 +1,8 @@
 //! Spec, graph, WIT, and API documentation CLI command handlers (`graph`, `verify`, `wit`, `doc`).
 
 use crate::cli::cli_workspace::{
-    format_doc_summary_wasm, format_verify_summary_wasm, parse_i64_csv_wasm,
+    format_doc_summary_wasm, format_graph_snapshot_wasm, format_verify_dir_report_wasm,
+    format_verify_summary_wasm, parse_i64_csv_wasm,
 };
 use crate::cli::vm_report::{
     format_parse_error_report, format_verifiedmark_dir_report, format_verifiedmark_report,
@@ -47,17 +48,7 @@ pub(crate) fn cmd_graph(file: &Path, json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&snap)?);
     } else {
-        println!("module {}  root=#{}", snap.module, snap.root_hash.0);
-        for n in &snap.nodes {
-            println!(
-                "  #{:<16} {:<20} eff=[{}] contracts={} callees={:?}",
-                n.hash.0,
-                n.name,
-                n.effects.join(","),
-                n.contract_count,
-                n.callees
-            );
-        }
+        print!("{}", format_graph_snapshot_wasm(&snap)?);
     }
     Ok(())
 }
@@ -185,34 +176,9 @@ fn cmd_verify_dir(specs_dir: &Path, src_dir: &Path, json: bool, cfg: &VerifyConf
     if json {
         println!("{}", format_verifiedmark_dir_report(&dir_report));
     } else {
-        for entry in &dir_report.results {
-            let r = &entry.report;
-            let status = if r.passed { "OK" } else { "FAILED" };
-            println!(
-                "  [{status}] {} -> {} (proofs={}/{}, scenarios={}, wasm={}B, policies={})",
-                r.spec,
-                r.module,
-                r.obligations_proved,
-                r.obligations_total,
-                r.scenarios_passed,
-                r.wasm_bytes.unwrap_or(0),
-                entry.applied_policies.len()
-            );
-            for f in &r.failures {
-                eprintln!("    [{}] {}", f.stage, f.message);
-            }
-        }
-        println!(
-            "verify dir {}: {}/{} spec(s) passed ({} policy file(s) applied)",
-            if dir_report.passed { "ok" } else { "FAILED" },
-            dir_report
-                .results
-                .iter()
-                .filter(|r| r.report.passed)
-                .count(),
-            dir_report.specs_checked,
-            dir_report.policies_loaded
-        );
+        let (out, err) = format_verify_dir_report_wasm(0, &dir_report, "", "")?;
+        print!("{out}");
+        eprint!("{err}");
     }
     if !dir_report.passed {
         bail!("directory spec verification failed");

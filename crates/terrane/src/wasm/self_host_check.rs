@@ -88,89 +88,51 @@ pub enum SelfHostDiagCode {
     EMaxFileLines,
 }
 
-const ALL_DIAG_CODES: [SelfHostDiagCode; 37] = [
-    SelfHostDiagCode::ENotModule,
-    SelfHostDiagCode::EInvalidNamespace,
-    SelfHostDiagCode::EInvalidFn,
-    SelfHostDiagCode::EInvalidParam,
-    SelfHostDiagCode::EUnknownEffect,
-    SelfHostDiagCode::EInvalidRet,
-    SelfHostDiagCode::EMissingBody,
-    SelfHostDiagCode::EMissingEffect,
-    SelfHostDiagCode::EBreakOutsideLoop,
-    SelfHostDiagCode::EUnresolvedHole,
-    SelfHostDiagCode::EUndefinedVar,
-    SelfHostDiagCode::ETypeMismatch,
-    SelfHostDiagCode::EInvalidOp,
-    SelfHostDiagCode::EUndefinedFn,
-    SelfHostDiagCode::EWrongArity,
-    SelfHostDiagCode::EUnknownType,
-    SelfHostDiagCode::EUnknownField,
-    SelfHostDiagCode::EUnknownVariant,
-    SelfHostDiagCode::EMissingReturn,
-    SelfHostDiagCode::ENonExhaustiveMatch,
-    SelfHostDiagCode::EDuplicateMatchArm,
-    SelfHostDiagCode::EUnreachableMatchArm,
-    SelfHostDiagCode::ERedundantWildcard,
-    SelfHostDiagCode::EDuplicateConst,
-    SelfHostDiagCode::EUseAfterMove,
-    SelfHostDiagCode::ERefBorrowViolation,
-    SelfHostDiagCode::ESetImmutable,
-    SelfHostDiagCode::EAliasingConflict,
-    SelfHostDiagCode::EEffectInContract,
-    SelfHostDiagCode::EDuplicateDecl,
-    SelfHostDiagCode::EArenaEscape,
-    SelfHostDiagCode::ECapacityExceeded,
-    SelfHostDiagCode::EMaxFnParams,
-    SelfHostDiagCode::EMaxFnBranches,
-    SelfHostDiagCode::EMaxLoopDepth,
-    SelfHostDiagCode::EMaxFnLines,
-    SelfHostDiagCode::EMaxFileLines,
+const DIAG_TABLE: [(SelfHostDiagCode, &str); 37] = [
+    (SelfHostDiagCode::ENotModule, "E0001"),
+    (SelfHostDiagCode::EInvalidNamespace, "E0001"),
+    (SelfHostDiagCode::EInvalidFn, "E0001"),
+    (SelfHostDiagCode::EInvalidParam, "E0001"),
+    (SelfHostDiagCode::EUnknownEffect, "E0001"),
+    (SelfHostDiagCode::EInvalidRet, "E0001"),
+    (SelfHostDiagCode::EMissingBody, "E0001"),
+    (SelfHostDiagCode::EMissingEffect, "E0301"),
+    (SelfHostDiagCode::EBreakOutsideLoop, "E0110"),
+    (SelfHostDiagCode::EUnresolvedHole, "HOLE"),
+    (SelfHostDiagCode::EUndefinedVar, "E0101"),
+    (SelfHostDiagCode::ETypeMismatch, "E0102"),
+    (SelfHostDiagCode::EInvalidOp, "E0103"),
+    (SelfHostDiagCode::EUndefinedFn, "E0104"),
+    (SelfHostDiagCode::EWrongArity, "E0105"),
+    (SelfHostDiagCode::EUnknownType, "E0106"),
+    (SelfHostDiagCode::EUnknownField, "E0107"),
+    (SelfHostDiagCode::EUnknownVariant, "E0108"),
+    (SelfHostDiagCode::EMissingReturn, "E0109"),
+    (SelfHostDiagCode::ENonExhaustiveMatch, "E0111"),
+    (SelfHostDiagCode::EDuplicateMatchArm, "E0112"),
+    (SelfHostDiagCode::EUnreachableMatchArm, "E0113"),
+    (SelfHostDiagCode::ERedundantWildcard, "E0114"),
+    (SelfHostDiagCode::EDuplicateConst, "E0120"),
+    (SelfHostDiagCode::EUseAfterMove, "E0201"),
+    (SelfHostDiagCode::ERefBorrowViolation, "E0202"),
+    (SelfHostDiagCode::ESetImmutable, "E0203"),
+    (SelfHostDiagCode::EAliasingConflict, "E0204"),
+    (SelfHostDiagCode::EEffectInContract, "E0302"),
+    (SelfHostDiagCode::EDuplicateDecl, "E0002"),
+    (SelfHostDiagCode::EArenaEscape, "E0205"),
+    (SelfHostDiagCode::ECapacityExceeded, "E0003"),
+    (SelfHostDiagCode::EMaxFnParams, "E0401"),
+    (SelfHostDiagCode::EMaxFnBranches, "E0402"),
+    (SelfHostDiagCode::EMaxLoopDepth, "E0403"),
+    (SelfHostDiagCode::EMaxFnLines, "E0404"),
+    (SelfHostDiagCode::EMaxFileLines, "E0405"),
 ];
 
 impl SelfHostDiagCode {
     /// Returns the stable Terrane error code string (e.g. `"E0102"`, `"E0204"`, `"E0301"`, `"HOLE"`).
     #[must_use]
     pub const fn code_str(self) -> &'static str {
-        match self {
-            Self::ENotModule
-            | Self::EInvalidNamespace
-            | Self::EInvalidFn
-            | Self::EInvalidParam
-            | Self::EUnknownEffect
-            | Self::EInvalidRet
-            | Self::EMissingBody => "E0001",
-            Self::EDuplicateDecl => "E0002",
-            Self::ECapacityExceeded => "E0003",
-            Self::EUndefinedVar => "E0101",
-            Self::ETypeMismatch => "E0102",
-            Self::EInvalidOp => "E0103",
-            Self::EUndefinedFn => "E0104",
-            Self::EWrongArity => "E0105",
-            Self::EUnknownType => "E0106",
-            Self::EUnknownField => "E0107",
-            Self::EUnknownVariant => "E0108",
-            Self::EMissingReturn => "E0109",
-            Self::EBreakOutsideLoop => "E0110",
-            Self::ENonExhaustiveMatch => "E0111",
-            Self::EDuplicateMatchArm => "E0112",
-            Self::EUnreachableMatchArm => "E0113",
-            Self::ERedundantWildcard => "E0114",
-            Self::EDuplicateConst => "E0120",
-            Self::EUseAfterMove => "E0201",
-            Self::ERefBorrowViolation => "E0202",
-            Self::ESetImmutable => "E0203",
-            Self::EAliasingConflict => "E0204",
-            Self::EArenaEscape => "E0205",
-            Self::EMissingEffect => "E0301",
-            Self::EEffectInContract => "E0302",
-            Self::EMaxFnParams => "E0401",
-            Self::EMaxFnBranches => "E0402",
-            Self::EMaxLoopDepth => "E0403",
-            Self::EMaxFnLines => "E0404",
-            Self::EMaxFileLines => "E0405",
-            Self::EUnresolvedHole => "HOLE",
-        }
+        DIAG_TABLE[self as usize].1
     }
 }
 
@@ -329,9 +291,9 @@ pub(crate) fn decode_check_words(
     let mut diagnostics = Vec::with_capacity(stored);
     for _ in 0..stored {
         let raw_code = r.read_u8()?;
-        let code = ALL_DIAG_CODES
+        let code = DIAG_TABLE
             .get(usize::from(raw_code.wrapping_sub(1)))
-            .copied()
+            .map(|(c, _)| *c)
             .ok_or_else(|| {
                 RuntimeError::Wasmtime(format!(
                     "unknown diagnostic code {raw_code} from ir_checker.wasm"
