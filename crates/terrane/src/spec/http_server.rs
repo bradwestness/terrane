@@ -14,7 +14,7 @@ use crate::spec::http_wire::{
     read_http_request, validate_routes, write_http_response,
 };
 use crate::spec::parse_spec;
-use crate::spec::plate_discover::resolve_plate_target;
+use crate::spec::plate::resolve_plate_target;
 use crate::spec::plate_plan::inspect_plate;
 use crate::spec::verify::{VerifyConfig, verify_module_against_spec};
 use crate::wasm::{RunConfig, TypedVal, parse_module, run_wasm_typed};

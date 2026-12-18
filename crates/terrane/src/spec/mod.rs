@@ -13,10 +13,8 @@ pub mod linker;
 pub mod markdown;
 pub mod oci;
 pub mod oci_ref;
-pub mod oci_sha256;
 pub mod oci_tar;
 pub mod plate;
-mod plate_discover;
 pub mod plate_plan;
 pub mod policy;
 mod scenarios;
@@ -35,7 +33,7 @@ pub use executable::{
 };
 pub use http_server::{HttpPlateServer, ServePlateConfig};
 pub use http_wire::{HttpResponse, validate_routes};
-pub use linker::{LinkedProgram, resolve_and_link};
+pub use linker::{LinkedProgram, resolve_and_link, resolve_linked_trn_source};
 pub use markdown::parse_markdown_spec;
 pub use oci::{
     MEDIA_TYPE_OCI_MANIFEST, MEDIA_TYPE_PLATE_CONFIG, MEDIA_TYPE_PLATE_TAR,
@@ -45,9 +43,8 @@ pub use oci::{
 pub use plate::{
     MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, PlateManifest,
     PlateMember, PlateSummary, ResolvedPlate, TRN_DIR_NAME, load_plate, parse_plate_manifest,
-    read_module_source, resolve_spec_module_path,
+    read_module_source, resolve_plate_target, resolve_spec_module_path,
 };
-pub use plate_discover::{resolve_linked_trn_source, resolve_plate_target};
 pub use plate_plan::{PlateMemberMetadata, ResolvedPlatePlan, inspect_plate};
 pub use policy::{
     apply_ancestor_plate_ceilings, apply_policy_ceiling, pack_cap_flags,

@@ -283,29 +283,3 @@ pub(crate) fn register_net_host_fns(linker: &mut Linker<VirtualHost>) -> Result<
 
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::sanitize_net_addr;
-
-    #[test]
-    fn sanitize_net_addr_validates_host_ipv6_and_ports() {
-        assert_eq!(
-            sanitize_net_addr("SVC.Internal:5432"),
-            Some((
-                "svc.internal".to_owned(),
-                5432,
-                "svc.internal:5432".to_owned()
-            ))
-        );
-        assert_eq!(
-            sanitize_net_addr("[::1]:9000"),
-            Some(("::1".to_owned(), 9000, "[::1]:9000".to_owned()))
-        );
-        assert_eq!(sanitize_net_addr("svc.internal"), None);
-        assert_eq!(sanitize_net_addr("svc.internal:0"), None);
-        assert_eq!(sanitize_net_addr("svc.internal:70000"), None);
-        assert_eq!(sanitize_net_addr("https://svc.internal:80"), None);
-        assert_eq!(sanitize_net_addr("bad host:80"), None);
-    }
-}

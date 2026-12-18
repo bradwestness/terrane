@@ -234,6 +234,27 @@ pub(crate) fn run_and_print_wasm(
     Ok(())
 }
 
+fn compile_checked_wasm(
+    file: &Path,
+    spec: Option<&Path>,
+    action: &str,
+) -> Result<(
+    String,
+    Option<terrane::ir::Module>,
+    terrane::wasm::CompileVerifyOutput,
+)> {
+    let (source, module, filter_exports) = load_source_and_exports(file, spec)?;
+    let compiled = run_simple_compile(file, &source, true, filter_exports.as_ref())?;
+    if compiled.outcome == CompileVerifyOutcome::CheckFailed {
+        print_check_diagnostics(file, &compiled.check);
+        bail!(
+            "self-hosted check failed ({} diagnostic(s)); cannot {action}",
+            compiled.check.diag_count
+        );
+    }
+    Ok((source, module, compiled))
+}
+
 #[allow(clippy::fn_params_excessive_bools)]
 pub(crate) fn cmd_emit_self_hosted(
     file: &Path,
@@ -243,15 +264,7 @@ pub(crate) fn cmd_emit_self_hosted(
     aot: bool,
     release: bool,
 ) -> Result<()> {
-    let (source, module, filter_exports) = load_source_and_exports(file, spec)?;
-    let compiled = run_simple_compile(file, &source, true, filter_exports.as_ref())?;
-    if compiled.outcome == CompileVerifyOutcome::CheckFailed {
-        print_check_diagnostics(file, &compiled.check);
-        bail!(
-            "self-hosted check failed ({} diagnostic(s)); cannot emit Wasm",
-            compiled.check.diag_count
-        );
-    }
+    let (source, module, compiled) = compile_checked_wasm(file, spec, "emit Wasm")?;
     let (bytes, kind) = finalize_wasm_artifact(
         compiled.wasm_bytes,
         module.as_ref(),
@@ -284,15 +297,7 @@ pub(crate) fn cmd_run_self_hosted(
     release: bool,
     json: bool,
 ) -> Result<()> {
-    let (source, _, filter_exports) = load_source_and_exports(file, spec)?;
-    let compiled = run_simple_compile(file, &source, true, filter_exports.as_ref())?;
-    if compiled.outcome == CompileVerifyOutcome::CheckFailed {
-        print_check_diagnostics(file, &compiled.check);
-        bail!(
-            "self-hosted check failed ({} diagnostic(s)); cannot run",
-            compiled.check.diag_count
-        );
-    }
+    let (_, _, compiled) = compile_checked_wasm(file, spec, "run")?;
     run_and_print_wasm(
         &compiled.wasm_bytes,
         function,
@@ -370,23 +375,9 @@ pub(crate) fn cmd_verify_self_hosted(
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", mod_path.display()))?;
 
-    let mut policy_paths: Vec<_> = spec_path
+    let policy_paths = spec_path
         .parent()
-        .into_iter()
-        .flat_map(|start| {
-            std::iter::successors(Some(start), |d| {
-                (!matches!(
-                    d.file_name().and_then(|n| n.to_str()),
-                    Some("plates" | "specs")
-                ))
-                .then(|| d.parent())
-                .flatten()
-            })
-        })
-        .map(|d| d.join("_plate.trn.v.md"))
-        .filter(|p| p.is_file())
-        .collect();
-    policy_paths.reverse();
+        .map_or_else(Vec::new, terrane::spec::policy::ancestor_plate_files);
     let policy_srcs: Vec<String> = policy_paths
         .iter()
         .map(|pol| {

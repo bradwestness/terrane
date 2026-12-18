@@ -5,7 +5,15 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use terrane::spec::oci_sha256::sha256_digest;
+fn sha256_digest(data: &[u8]) -> String {
+    let hex = terrane::wasm::call_cli_bytes(
+        "sha256_hex",
+        &[terrane::wasm::WasmArg::Bytes(data)],
+        500_000_000,
+    )
+    .expect("cli.wasm::sha256_hex");
+    format!("sha256:{}", String::from_utf8(hex).expect("utf8 hex"))
+}
 use terrane::spec::oci_tar::{encode_ustar, unpack_plate_tar};
 use terrane::spec::{
     MEDIA_TYPE_OCI_MANIFEST, MEDIA_TYPE_PLATE_TAR, MEDIA_TYPE_WASM_COMPONENT, OciRef, VerifyConfig,

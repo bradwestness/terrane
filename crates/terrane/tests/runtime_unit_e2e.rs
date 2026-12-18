@@ -267,3 +267,62 @@ fn resolve_trn_companion_maps_standalone_plates() {
         Path::new("custom/.trn/foo.trn")
     );
 }
+
+#[test]
+fn sanitize_http_url_validates_host_ipv6_and_ports() {
+    use terrane::wasm::sanitize_http_url;
+    assert_eq!(
+        sanitize_http_url("https://API.Example.COM:8443/v1?q=1"),
+        Some((
+            "api.example.com".to_owned(),
+            "https://API.Example.COM:8443/v1?q=1".to_owned(),
+        ))
+    );
+    assert_eq!(
+        sanitize_http_url("http://[::1]:8080/health"),
+        Some(("::1".to_owned(), "http://[::1]:8080/health".to_owned()))
+    );
+    assert_eq!(sanitize_http_url("https://api.example.com:0/x"), None);
+    assert_eq!(sanitize_http_url("https://api.example.com:99999/x"), None);
+    assert_eq!(sanitize_http_url("https://api.example.com:bad/x"), None);
+    assert_eq!(sanitize_http_url("https://[::1]evil/x"), None);
+    assert_eq!(sanitize_http_url("https://user@api.example.com/x"), None);
+    assert_eq!(sanitize_http_url("file:///etc/passwd"), None);
+}
+
+#[test]
+fn sanitize_db_key_rejects_traversal_and_control_chars() {
+    use terrane::wasm::sanitize_db_key;
+    assert_eq!(
+        sanitize_db_key("tenant_a:orders/2026"),
+        Some("tenant_a:orders/2026".to_owned())
+    );
+    assert_eq!(sanitize_db_key(""), None);
+    assert_eq!(sanitize_db_key(":leading"), None);
+    assert_eq!(sanitize_db_key("trailing:"), None);
+    assert_eq!(sanitize_db_key("../escape"), None);
+    assert_eq!(sanitize_db_key("has space"), None);
+    assert_eq!(sanitize_db_key("bad\\slash"), None);
+}
+
+#[test]
+fn sanitize_net_addr_validates_host_ipv6_and_ports() {
+    use terrane::wasm::sanitize_net_addr;
+    assert_eq!(
+        sanitize_net_addr("SVC.Internal:5432"),
+        Some((
+            "svc.internal".to_owned(),
+            5432,
+            "svc.internal:5432".to_owned()
+        ))
+    );
+    assert_eq!(
+        sanitize_net_addr("[::1]:9000"),
+        Some(("::1".to_owned(), 9000, "[::1]:9000".to_owned()))
+    );
+    assert_eq!(sanitize_net_addr("svc.internal"), None);
+    assert_eq!(sanitize_net_addr("svc.internal:0"), None);
+    assert_eq!(sanitize_net_addr("svc.internal:70000"), None);
+    assert_eq!(sanitize_net_addr("https://svc.internal:80"), None);
+    assert_eq!(sanitize_net_addr("bad host:80"), None);
+}

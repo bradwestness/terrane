@@ -186,7 +186,9 @@ pub fn apply_policy_ceiling(
     (effective, violations)
 }
 
-fn ancestor_plate_files(start_dir: &Path) -> Vec<PathBuf> {
+/// Collects ancestor `_plate.trn.v.md` files from `start_dir` upward (outermost first).
+#[must_use]
+pub fn ancestor_plate_files(start_dir: &Path) -> Vec<PathBuf> {
     let mut chain = Vec::new();
     let mut cur = Some(start_dir);
     while let Some(dir) = cur {
