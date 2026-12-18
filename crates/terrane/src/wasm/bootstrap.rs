@@ -17,8 +17,7 @@ use crate::wasm::self_host_check::{
 };
 use crate::wasm::self_host_emit::emit_module_optimized_with_wasm;
 use crate::wasm::self_host_link::{
-    SelfHostPolicyResult, apply_policy_ceiling_with_wasm, check_module_caps_with_wasm,
-    collect_module_callees_with_wasm, rewrite_dep_module_with_wasm,
+    check_module_caps_with_wasm, collect_module_callees_with_wasm, rewrite_dep_module_with_wasm,
 };
 use crate::wasm::self_host_orch::SelfHostPipeline;
 use crate::wasm::self_host_parse::{ParseRunOutput, parse_sexprs_with_wasm};
@@ -236,14 +235,6 @@ pub fn check_module_caps_self_hosted(
     module_eff_mask: u16,
 ) -> Result<u16, RuntimeError> {
     check_module_caps_with_wasm(&active_seed(PASS_PLATE_LINKER), cap_flags, module_eff_mask)
-}
-
-/// Applies ancestor policy header onto child header using embedded `plate_linker.wasm`.
-pub fn apply_policy_ceiling_self_hosted(
-    policy_hdr: &[i64],
-    child_hdr: &[i64],
-) -> Result<SelfHostPolicyResult, RuntimeError> {
-    apply_policy_ceiling_with_wasm(&active_seed(PASS_PLATE_LINKER), policy_hdr, child_hdr)
 }
 
 /// Collects `(fn_name, callee_name)` pairs from `source` using embedded `plate_linker.wasm`.

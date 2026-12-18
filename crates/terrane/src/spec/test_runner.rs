@@ -12,7 +12,10 @@ use crate::spec::parse_spec;
 use crate::spec::plate::{PLATE_FILENAME, resolve_spec_module_path};
 use crate::spec::policy::apply_policy_ceiling;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
-use crate::wasm::{TypedVal, parse_module};
+use crate::wasm::tlv::TlvReader;
+use crate::wasm::{
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, TypedVal, parse_module, run_wasm_args,
+};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -59,43 +62,37 @@ pub struct TestSuiteReport {
     pub results: Vec<TestSpecReport>,
 }
 
-/// Discovers all `**/tests/*.trn.v.md` test specs under `root` (or `[root]` if `root` is a single file).
+/// Discovers all `**/tests/*.trn.v.md` test specs under `root` (or `[root]` if `root` is a single file)
+/// via self-hosted `cli.wasm::discover_test_specs`.
 pub fn discover_test_specs(root: &Path) -> Result<Vec<PathBuf>> {
     if root.is_file() {
         return Ok(vec![root.to_path_buf()]);
     }
-    let mut out = Vec::new();
-    if root.is_dir() {
-        collect_tests_recursive(root, false, &mut out)?;
+    if !root.is_dir() {
+        return Ok(Vec::new());
     }
-    out.sort();
-    Ok(out)
-}
-
-fn collect_tests_recursive(dir: &Path, in_tests_dir: bool, out: &mut Vec<PathBuf>) -> Result<()> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .with_context(|| format!("failed to read directory '{}'", dir.display()))?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .collect();
-    entries.sort();
-    for path in entries {
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if path.is_dir() {
-            if matches!(
-                name,
-                ".git" | ".trn" | "target" | "site-dist" | "node_modules"
-            ) {
-                continue;
-            }
-            collect_tests_recursive(&path, in_tests_dir || name == "tests", out)?;
-        } else if in_tests_dir && name.ends_with(".trn.v.md") && name != PLATE_FILENAME {
-            out.push(path);
-        }
-    }
-    Ok(())
+    let _ = fs::read_dir(root)
+        .with_context(|| format!("failed to read directory '{}'", root.display()))?;
+    let cfg = RunConfig {
+        fuel_limit: 500_000_000,
+        fs_host_root: Some(root.to_path_buf()),
+        fs_read_only: true,
+        ..RunConfig::default()
+    };
+    let raw = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
+        "discover_test_specs",
+        &[],
+        OutputKind::Bytes,
+        &cfg,
+    )?
+    .output_bytes
+    .unwrap_or_default();
+    let Some((&0, rest)) = raw.split_first() else {
+        anyhow::bail!("cli.wasm::discover_test_specs returned error status");
+    };
+    let rels = TlvReader::new(rest, "discover_test_specs").read_str_list()?;
+    Ok(rels.into_iter().map(|rel| root.join(rel)).collect())
 }
 
 pub(crate) fn infer_plate_search_roots(spec_path: &Path, extra_roots: &[PathBuf]) -> Vec<PathBuf> {

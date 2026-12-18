@@ -134,12 +134,7 @@ pub(crate) fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<Str
     let Some(start_dir) = spec_path.parent() else {
         return;
     };
-    for (_, pol) in crate::spec::policy::ancestor_plate_specs(start_dir)
-        .into_iter()
-        .rev()
-    {
-        for (k, v) in pol.bindings {
-            out.entry(k).or_insert(v);
-        }
+    for (k, v) in crate::spec::policy::collect_ancestor_bindings_map(start_dir) {
+        out.entry(k).or_insert(v);
     }
 }
