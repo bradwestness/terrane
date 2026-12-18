@@ -1147,7 +1147,7 @@ fn assert_native_plate_build_and_self_rebuild(
         .output()
         .expect("exec greeter_from_native");
     assert_eq!(gr.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&gr.stdout).contains("Hello"));
+    assert_eq!(String::from_utf8_lossy(&gr.stdout), "Hello, Terrane!\n");
 
     // Zero-Rust Stage 1 == Stage 2 bit-exact self-rebuild of terrane-native itself!
     let stage2_cli = dir.join("terrane_native_stage2");
