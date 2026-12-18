@@ -1,18 +1,17 @@
-//! Spec, graph, WIT, `OpenAPI`, lint, test, init, std catalog, and API doc CLI handlers.
+//! Spec verification, graph, `OpenAPI`, lint, and test-suite CLI subcommands.
 
 use crate::cli::plate_cmd::print_verify_dir_report;
-use crate::cli::{
-    CliFields, DEFAULT_VERIFY_SEED, cmd_verify_self_hosted, ensure_parent_dir, print_json,
-};
+use crate::cli::{CliFields, DEFAULT_VERIFY_SEED, default_plates_root, print_json, read_file};
 use anyhow::{Context, Result, bail};
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane::ir::GraphStore;
 use terrane::spec::{
     DirectoryVerifyReport, PLATE_FILENAME, VerifyConfig, VerifyFailure, VerifyReport,
-    apply_ancestor_plate_ceilings, parse_spec, read_module_source, resolve_plate_target,
-    resolve_spec_module_path, run_test_suite, verify_directory, verify_module_against_spec,
+    apply_ancestor_plate_ceilings, apply_policy_ceiling, collect_ancestor_bindings,
+    eval_expect_failure, infer_plate_search_roots, parse_spec, read_module_source,
+    resolve_spec_module_path, verify_directory, verify_module_against_spec,
 };
 use terrane::wasm::tlv::{TlvReader, TlvWriter};
 use terrane::wasm::{
@@ -20,65 +19,40 @@ use terrane::wasm::{
     parse_module, run_wasm_args,
 };
 
-pub(crate) fn default_plates_root() -> PathBuf {
-    let plates = PathBuf::from("plates");
-    if !plates.is_dir() && Path::new(PLATE_FILENAME).is_file() {
-        PathBuf::from(".")
-    } else {
-        plates
-    }
-}
-
-pub(crate) fn cmd_graph(file: &Path, json: bool) -> Result<()> {
-    let m = parse_module(&read_module_source(file).map_err(anyhow::Error::msg)?)?;
-    let snap = GraphStore::from_module(&m).snapshot();
-    if json {
-        return print_json(&snap);
-    }
-    println!("module {}\nroot   blake3:{}", snap.module, snap.root_hash.0);
-    for n in &snap.nodes {
-        println!(
-            "  {}  {}  eff=[{}]  contracts={}  callees={:?}",
-            &n.hash.0[..n.hash.0.len().min(12)],
-            n.name,
-            n.effects.join(","),
-            n.contract_count,
-            n.callees
-        );
-    }
-    Ok(())
-}
-
 pub(crate) fn verify_spec_file(
     spec_path: &Path,
     mod_path: &Path,
     mut cfg: VerifyConfig,
     add_parent_root: bool,
 ) -> Result<VerifyReport> {
-    let parsed_spec = parse_spec(&crate::cli::read_file(spec_path)?)?;
-    let (spec, policy_viols) = apply_ancestor_plate_ceilings(spec_path, &parsed_spec);
+    let (spec, policy_viols) =
+        apply_ancestor_plate_ceilings(spec_path, &parse_spec(&read_file(spec_path)?)?);
     let mut report = if spec.is_interface {
-        let mut failures = Vec::new();
-        if mod_path.is_file() || mod_path.is_dir() {
-            failures.push(VerifyFailure::new(
-                "interface",
-                format!(
-                    "interface spec '{}' must not have a companion .trn implementation ({})",
-                    spec.name,
-                    mod_path.display()
-                ),
-            ));
-        }
-        let ok = failures.is_empty();
-        VerifyReport::empty(spec.name.clone(), "<interface>".to_owned(), ok, failures)
+        let failures = (mod_path.is_file() || mod_path.is_dir())
+            .then(|| {
+                VerifyFailure::new(
+                    "interface",
+                    format!(
+                        "interface spec '{}' must not have a companion .trn implementation ({})",
+                        spec.name,
+                        mod_path.display()
+                    ),
+                )
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        VerifyReport::empty(
+            spec.name.clone(),
+            "<interface>".to_owned(),
+            failures.is_empty(),
+            failures,
+        )
     } else {
         let module = parse_module(&read_module_source(mod_path).map_err(anyhow::Error::msg)?)?;
         cfg.local_source_path = Some(mod_path.to_path_buf());
-        if add_parent_root
-            && let Some(parent) = spec_path.parent()
-            && !parent.as_os_str().is_empty()
+        if add_parent_root && let Some(p) = spec_path.parent().filter(|p| !p.as_os_str().is_empty())
         {
-            cfg.plate_search_roots.push(parent.to_path_buf());
+            cfg.plate_search_roots.push(p.to_path_buf());
         }
         verify_module_against_spec(&spec, &module, &cfg)
     };
@@ -96,7 +70,7 @@ pub(crate) fn cmd_verify_dispatch(f: &mut CliFields) -> Result<()> {
         .opt_path()
         .unwrap_or_else(|| resolve_spec_module_path(&spec_path));
     if f.has(3) {
-        return cmd_verify_self_hosted(&spec_path, &target, f, mode);
+        return crate::cli::cmd_verify_self_hosted(&spec_path, &target, f, mode);
     }
     let mut cfg = VerifyConfig::with_z3(f.z3_bin());
     cfg.property_seed = f.seed(DEFAULT_VERIFY_SEED)?;
@@ -109,21 +83,21 @@ pub(crate) fn cmd_verify_dispatch(f: &mut CliFields) -> Result<()> {
                 target.display()
             );
         }
-        let dir_report =
-            verify_directory(&spec_path, &target, &cfg).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let dr = verify_directory(&spec_path, &target, &cfg).map_err(anyhow::Error::msg)?;
         if f.json() {
-            println!("{}", format_verifiedmark_dir_report(&dir_report));
+            println!("{}", format_vm_dir_report(&dr));
         } else {
-            print_verify_dir_report(0, &dir_report, "", "");
+            print_verify_dir_report(0, &dr, "", "");
         }
-        if !dir_report.passed {
-            bail!("directory spec verification failed");
-        }
-        return Ok(());
+        return if dr.passed {
+            Ok(())
+        } else {
+            bail!("directory spec verification failed")
+        };
     }
     let report = verify_spec_file(&spec_path, &target, cfg, false).inspect_err(|e| {
         if f.json() && e.downcast_ref::<terrane::spec::SpecParseError>().is_some() {
-            let (diag, name) = (
+            let (d, n) = (
                 VerifyFailure::new("parse", e.to_string()),
                 spec_path.display().to_string(),
             );
@@ -131,116 +105,78 @@ pub(crate) fn cmd_verify_dispatch(f: &mut CliFields) -> Result<()> {
                 "{}",
                 render_vm_json(
                     false,
-                    &diag.message,
+                    &d.message,
                     [1, 0, 0],
-                    &serde_json::json!({ "spec": name }),
-                    &[(&name, &diag)]
+                    &json!({ "spec": n }),
+                    &[(&n, &d)]
                 )
             );
         }
     })?;
-    if f.json() {
-        println!("{}", format_verifiedmark_report(&report));
-    } else if report.passed {
+    print_single_verify_report(&report, f.json());
+    if report.passed {
+        Ok(())
+    } else {
+        bail!("spec verification failed")
+    }
+}
+
+fn print_single_verify_report(r: &VerifyReport, json_out: bool) {
+    if json_out {
+        let msg = if r.passed {
+            format!(
+                "'{}' satisfies '{}' ({}/{} proofs, {} scenarios)",
+                r.module, r.spec, r.obligations_proved, r.obligations_total, r.scenarios_passed
+            )
+        } else {
+            r.failures.first().map_or_else(
+                || format!("'{}' violated '{}'", r.module, r.spec),
+                |f| f.message.clone(),
+            )
+        };
+        let diags: Vec<_> = r.failures.iter().map(|f| (r.spec.as_str(), f)).collect();
+        let ext = json!({
+            "spec": r.spec, "module": r.module, "obligations_total": r.obligations_total,
+            "extremal_probes_passed": r.extremal_probes_passed, "wasm_bytes": r.wasm_bytes,
+            "peak_fuel": r.peak_fuel, "peak_arena_bytes": r.peak_arena_bytes,
+            "proof_telemetry": r.proof_telemetry,
+        });
+        println!(
+            "{}",
+            render_vm_json(
+                r.passed,
+                &msg,
+                [1, r.obligations_proved, r.scenarios_passed],
+                &ext,
+                &diags
+            )
+        );
+    } else if r.passed {
         println!(
             "verify ok: '{}' satisfies spec '{}' (proofs={}/{}, scenarios={}, wasm={}B, peak_fuel={}, peak_arena={}B)",
-            report.module,
-            report.spec,
-            report.obligations_proved,
-            report.obligations_total,
-            report.scenarios_passed,
-            report.wasm_bytes.unwrap_or(0),
-            report.peak_fuel,
-            report.peak_arena_bytes
+            r.module,
+            r.spec,
+            r.obligations_proved,
+            r.obligations_total,
+            r.scenarios_passed,
+            r.wasm_bytes.unwrap_or(0),
+            r.peak_fuel,
+            r.peak_arena_bytes
         );
     } else {
         eprintln!(
             "verify FAILED: '{}' violated spec '{}' ({} failure(s))",
-            report.module,
-            report.spec,
-            report.failures.len()
+            r.module,
+            r.spec,
+            r.failures.len()
         );
-        for fail in &report.failures {
+        for fail in &r.failures {
             eprintln!("  [{}] {}", fail.stage, fail.message);
             if let Some(w) = &fail.witness {
                 eprintln!("    witness: {w:?}");
             }
         }
     }
-    if !report.passed {
-        bail!("spec verification failed");
-    }
-    Ok(())
-}
-
-pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<()> {
-    let (mode, mount_root, vfs_target, display_label) = match target {
-        Some(p) if p.is_file() => {
-            let abs = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-            let mount = abs
-                .ancestors()
-                .skip(1)
-                .find(|a| {
-                    matches!(
-                        a.file_name().and_then(|n| n.to_str()),
-                        Some("plates" | "specs")
-                    )
-                })
-                .or_else(|| {
-                    abs.ancestors()
-                        .skip(1)
-                        .filter(|a| a.join(PLATE_FILENAME).is_file())
-                        .last()
-                })
-                .unwrap_or_else(|| abs.parent().unwrap_or_else(|| Path::new(".")))
-                .to_path_buf();
-            let rel = abs
-                .strip_prefix(&mount)
-                .unwrap_or(&abs)
-                .to_string_lossy()
-                .replace('\\', "/");
-            (0i64, mount, rel, p.display().to_string())
-        }
-        _ => {
-            let (name, root) =
-                resolve_plate_target(target, &default_plates_root()).map_err(anyhow::Error::msg)?;
-            (1i64, root, name.clone(), name)
-        }
-    };
-    let cfg = RunConfig::with_fs_root(mount_root.clone(), true, 500_000_000);
-    let rest = call_cli_framed(
-        "export_openapi",
-        &[
-            WasmArg::Scalar(mode),
-            WasmArg::Bytes(vfs_target.as_bytes()),
-            WasmArg::Bytes(display_label.as_bytes()),
-        ],
-        &cfg,
-    )
-    .map_err(anyhow::Error::msg)?;
-    let mut r = TlvReader::new(&rest, "export_openapi");
-    let spec_rel = r.read_str()?;
-    let value: serde_json::Value = serde_json::from_slice(&rest[rest.len() - r.remaining()..])
-        .context("doc_emit::emit_openapi_json produced bad JSON")?;
-    let pretty = format!("{}\n", serde_json::to_string_pretty(&value)?);
-    let Some(out_path) = out else {
-        print!("{pretty}");
-        return Ok(());
-    };
-    ensure_parent_dir(out_path)?;
-    fs::write(out_path, &pretty)
-        .with_context(|| format!("failed to write '{}'", out_path.display()))?;
-    let shown = if mode == 0 {
-        display_label
-    } else {
-        mount_root.join(&spec_rel).display().to_string()
-    };
-    println!(
-        "openapi ok: exported OpenAPI 3.1 from '{shown}' -> {} ({} bytes)",
-        out_path.display(),
-        pretty.len()
-    );
-    Ok(())
 }
 
 pub(crate) fn cmd_lint_dispatch(f: &mut CliFields) -> Result<()> {
@@ -318,7 +254,9 @@ pub(crate) fn cmd_lint_dispatch(f: &mut CliFields) -> Result<()> {
 
 pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
     let root = f.opt_path().unwrap_or_else(default_plates_root);
-    let plate_search_roots = f.path(19).map_or_else(
+    let mut cfg = VerifyConfig::with_z3(f.z3_bin());
+    cfg.property_seed = f.seed(DEFAULT_VERIFY_SEED)?;
+    cfg.plate_search_roots = f.path(19).map_or_else(
         || {
             let d = default_plates_root();
             if d.is_dir() && d != Path::new(".") {
@@ -329,43 +267,138 @@ pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
         },
         |pd| vec![pd],
     );
-    let mut cfg = VerifyConfig::with_z3(f.z3_bin());
-    cfg.property_seed = f.seed(DEFAULT_VERIFY_SEED)?;
-    cfg.plate_search_roots = plate_search_roots;
-    let report = run_test_suite(&root, f.str(25), &cfg)?;
-    if f.json() {
-        print_json(&report)?;
+    let paths: Vec<PathBuf> = if root.is_file() {
+        vec![root.clone()]
+    } else if root.is_dir() {
+        let _ = fs::read_dir(&root)
+            .with_context(|| format!("failed to read directory '{}'", root.display()))?;
+        let rcfg = RunConfig::with_fs_root(root.clone(), true, 500_000_000);
+        let rest =
+            call_cli_framed("discover_test_specs", &[], &rcfg).map_err(anyhow::Error::msg)?;
+        TlvReader::new(&rest, "discover_test_specs")
+            .read_str_list()?
+            .into_iter()
+            .map(|rel| root.join(rel))
+            .collect()
     } else {
-        for r in &report.results {
-            let kind = if r.expected_failure {
-                "expect-fail"
-            } else {
-                "tests"
-            };
-            let st = if r.passed { "PASS" } else { "FAIL" };
-            println!(
-                "  [{st}] {} ({kind}={}, proofs={}/{}, peak_fuel={}, peak_arena={}B)",
-                r.spec,
-                r.scenarios_passed,
-                r.obligations_proved,
-                r.obligations_total,
-                r.peak_fuel,
-                r.peak_arena_bytes
-            );
-            for fail in &r.failures {
-                println!("    [{}] {}", fail.stage, fail.message);
-            }
+        Vec::new()
+    };
+    let flt = f.str(25).map(str::to_ascii_lowercase);
+    let (mut results, mut specs_passed, mut tests_passed) = (Vec::new(), 0usize, 0usize);
+    for path in paths {
+        if let Some(sub) = &flt
+            && !path
+                .display()
+                .to_string()
+                .to_ascii_lowercase()
+                .contains(sub)
+            && !fs::read_to_string(&path)
+                .ok()
+                .and_then(|s| s.lines().next().map(str::to_ascii_lowercase))
+                .is_some_and(|h| h.contains(sub))
+        {
+            continue;
         }
-        let st = if report.passed { "ok" } else { "FAILED" };
+        let (entry, ok, sc) = run_one_test_spec(&path, &cfg, f.json())?;
+        if ok {
+            specs_passed += 1;
+            tests_passed += sc;
+        }
+        results.push(entry);
+    }
+    let specs_run = results.len();
+    let passed = specs_run > 0 && specs_passed == specs_run;
+    if f.json() {
+        print_json(&json!({
+            "passed": passed, "specs_run": specs_run, "specs_passed": specs_passed,
+            "tests_passed": tests_passed, "results": results,
+        }))?;
+    } else {
+        let st = if passed { "ok" } else { "FAILED" };
         println!(
-            "test {st}: {}/{} test suite(s) passed ({} tests)",
-            report.specs_passed, report.specs_run, report.tests_passed
+            "test {st}: {specs_passed}/{specs_run} test suite(s) passed ({tests_passed} tests)"
         );
     }
-    if !report.passed {
-        bail!("terrane test failed");
+    if passed {
+        Ok(())
+    } else {
+        bail!("terrane test failed")
     }
-    Ok(())
+}
+
+fn run_one_test_spec(
+    path: &Path,
+    cfg: &VerifyConfig,
+    json_out: bool,
+) -> Result<(serde_json::Value, bool, usize)> {
+    let read_s = |p: &Path| {
+        parse_spec(&read_file(p)?).with_context(|| format!("failed to parse '{}'", p.display()))
+    };
+    let mut spec = read_s(path)?;
+    let mut pol_fails = Vec::new();
+    if let Some(lp) = path
+        .parent()
+        .map(|d| d.join(PLATE_FILENAME))
+        .filter(|p| p.is_file())
+    {
+        (spec, pol_fails) = apply_policy_ceiling(&read_s(&lp)?, &lp.display().to_string(), &spec);
+    }
+    let had_pol = !pol_fails.is_empty();
+    let rep = if had_pol {
+        VerifyReport::empty(spec.name.clone(), spec.name.clone(), false, pol_fails)
+    } else {
+        if spec.expect_failure.is_none() {
+            spec.enable_auto_test_exports();
+        }
+        collect_ancestor_bindings(path, &mut spec.bindings);
+        let mp = resolve_spec_module_path(path);
+        let m = parse_module(&read_module_source(&mp).map_err(anyhow::Error::msg)?)
+            .with_context(|| format!("failed to parse test module '{}'", mp.display()))?;
+        let mut ecfg = cfg.clone();
+        ecfg.local_source_path = Some(mp);
+        ecfg.plate_search_roots = infer_plate_search_roots(path, &cfg.plate_search_roots);
+        if let Some(d) = path.parent()
+            && !ecfg.plate_search_roots.iter().any(|r| r == d)
+        {
+            ecfg.plate_search_roots.push(d.to_path_buf());
+        }
+        verify_module_against_spec(&spec, &m, &ecfg)
+    };
+    let (passed, exp_fail, sc, fails) = match &spec.expect_failure {
+        Some(exp) if !had_pol => {
+            let (m, fl) = eval_expect_failure(exp, &rep);
+            (m, true, usize::from(m), fl)
+        }
+        Some(_) => (false, true, 0, rep.failures),
+        None => (rep.passed, false, rep.scenarios_passed, rep.failures),
+    };
+    if !json_out {
+        let (kind, st) = (
+            if exp_fail { "expect-fail" } else { "tests" },
+            if passed { "PASS" } else { "FAIL" },
+        );
+        println!(
+            "  [{st}] {} ({kind}={sc}, proofs={}/{}, peak_fuel={}, peak_arena={}B)",
+            spec.name,
+            rep.obligations_proved,
+            rep.obligations_total,
+            rep.peak_fuel,
+            rep.peak_arena_bytes
+        );
+        for fl in &fails {
+            println!("    [{}] {}", fl.stage, fl.message);
+        }
+    }
+    Ok((
+        json!({
+            "spec_path": path.display().to_string(), "spec": spec.name, "passed": passed,
+            "expected_failure": exp_fail, "obligations_proved": rep.obligations_proved,
+            "obligations_total": rep.obligations_total, "scenarios_passed": sc,
+            "peak_fuel": rep.peak_fuel, "peak_arena_bytes": rep.peak_arena_bytes, "failures": fails,
+        }),
+        passed,
+        sc,
+    ))
 }
 
 fn render_vm_json(
@@ -385,9 +418,9 @@ fn render_vm_json(
     w.push_u32_str(&extensions.to_string());
     w.push_u32(diags.len());
     for (spec, f) in diags {
-        w.push_u32_str(&f.stage);
-        w.push_u32_str(spec);
-        w.push_u32_str(&f.message);
+        for s in [f.stage.as_str(), *spec, f.message.as_str()] {
+            w.push_u32_str(s);
+        }
         w.push_u32(f.witness.as_ref().map_or(0, BTreeMap::len));
         for (k, v) in f.witness.iter().flatten() {
             w.push_u32_str(k);
@@ -405,34 +438,7 @@ fn render_vm_json(
         .unwrap_or_else(|_| String::from_utf8_lossy(&raw).into_owned())
 }
 
-fn format_verifiedmark_report(r: &VerifyReport) -> String {
-    let msg = if r.passed {
-        format!(
-            "'{}' satisfies '{}' ({}/{} proofs, {} scenarios)",
-            r.module, r.spec, r.obligations_proved, r.obligations_total, r.scenarios_passed
-        )
-    } else {
-        r.failures.first().map_or_else(
-            || format!("'{}' violated '{}'", r.module, r.spec),
-            |f| f.message.clone(),
-        )
-    };
-    let diags: Vec<_> = r.failures.iter().map(|f| (r.spec.as_str(), f)).collect();
-    let ext = serde_json::json!({
-        "spec": r.spec, "module": r.module, "obligations_total": r.obligations_total,
-        "extremal_probes_passed": r.extremal_probes_passed, "wasm_bytes": r.wasm_bytes,
-        "peak_fuel": r.peak_fuel, "peak_arena_bytes": r.peak_arena_bytes, "proof_telemetry": r.proof_telemetry,
-    });
-    render_vm_json(
-        r.passed,
-        &msg,
-        [1, r.obligations_proved, r.scenarios_passed],
-        &ext,
-        &diags,
-    )
-}
-
-fn format_verifiedmark_dir_report(dr: &DirectoryVerifyReport) -> String {
+fn format_vm_dir_report(dr: &DirectoryVerifyReport) -> String {
     let proved: usize = dr.results.iter().map(|e| e.report.obligations_proved).sum();
     let examples: usize = dr.results.iter().map(|e| e.report.scenarios_passed).sum();
     let diags: Vec<_> = dr
@@ -454,7 +460,7 @@ fn format_verifiedmark_dir_report(dr: &DirectoryVerifyReport) -> String {
         dr.passed,
         &msg,
         [dr.specs_checked, proved, examples],
-        &serde_json::json!({ "policies_loaded": dr.policies_loaded, "results": dr.results }),
+        &json!({ "policies_loaded": dr.policies_loaded, "results": dr.results }),
         &diags,
     )
 }

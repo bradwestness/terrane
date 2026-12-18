@@ -1,9 +1,8 @@
-//! CLI subcommands for inspecting, verifying, building, composing, running, serving,
-//! pulling, pushing, and bootstrapping Terrane Plates and WebAssembly Components.
+//! Plate inspection, verification, build, run, compose, serve, test, OCI, and bootstrap CLI handlers.
 
-use crate::cli::spec_cmd::default_plates_root;
 use crate::cli::{
-    CliFields, DEFAULT_RUN_SEED, emit_and_write_artifact, ensure_parent_dir, print_json,
+    CliFields, DEFAULT_RUN_SEED, default_plates_root, emit_and_write_artifact, ensure_parent_dir,
+    print_json,
 };
 use anyhow::{Context, Result, bail};
 use serde_json::json;
@@ -23,23 +22,23 @@ use terrane::wasm::{
 
 pub(crate) fn cmd_plate_inspect(name: &str, plates_dir: &Path, json: bool) -> Result<()> {
     let plan = inspect_plate(name, plates_dir).map_err(anyhow::Error::msg)?;
-    let summary = plan.summary();
+    let s = plan.summary();
     if json {
-        return print_json(&summary);
+        return print_json(&s);
     }
     println!(
         "plate: {}\nmerkle: blake3:{}\npermissions: {}",
-        summary.name,
-        summary.merkle_hash,
-        format_permissions(summary.allowed_effects.as_deref())
+        s.name,
+        s.merkle_hash,
+        format_permissions(s.allowed_effects.as_deref())
     );
-    if let Some(ep) = &summary.entrypoint {
+    if let Some(ep) = &s.entrypoint {
         println!("entrypoint: {ep}");
     }
-    if !summary.includes.is_empty() {
-        println!("includes: {}", summary.includes.join(", "));
+    if !s.includes.is_empty() {
+        println!("includes: {}", s.includes.join(", "));
     }
-    println!("members ({}):", summary.members.len());
+    println!("members ({}):", s.members.len());
     for m in &plan.members {
         println!(
             "  - {}  (fns={}, mod=blake3:{})",
@@ -133,12 +132,12 @@ pub(crate) fn cmd_build_plate(f: &mut CliFields) -> Result<()> {
             "component": component, "aot": aot, "native": native, "release": release, "verified": verify,
         }));
     }
-    let perms = format_permissions(built.allowed_effects.as_deref());
     println!(
-        "build ok: {} ({}) -> {} ({nbytes} B {kind}, permissions={perms})",
+        "build ok: {} ({}) -> {} ({nbytes} B {kind}, permissions={})",
         built.plate,
         built.entrypoint,
-        out_path.display()
+        out_path.display(),
+        format_permissions(built.allowed_effects.as_deref())
     );
     Ok(())
 }
@@ -290,9 +289,8 @@ pub(crate) fn cmd_pull_plate(
     out_dir: Option<&Path>,
     json: bool,
 ) -> Result<()> {
-    let oci_ref = OciRef::parse(oci_ref_raw).map_err(anyhow::Error::msg)?;
     let res = pull_plate_oci(
-        &oci_ref,
+        &OciRef::parse(oci_ref_raw).map_err(anyhow::Error::msg)?,
         expected_hash,
         out_dir,
         resolve_oci_token(None).as_deref(),
@@ -322,16 +320,12 @@ pub(crate) fn cmd_push_plate(
     include_component: bool,
     json: bool,
 ) -> Result<()> {
-    let oci_ref = OciRef::parse(oci_ref_raw).map_err(anyhow::Error::msg)?;
-    let default_root = plates_dir.map_or_else(default_plates_root, Path::to_path_buf);
-    let (plate_name, plates_root) =
-        resolve_plate_target(Some(Path::new(plate_target)), &default_root)
-            .map_err(anyhow::Error::msg)?;
+    let root = plates_dir.unwrap_or_else(|| Path::new("plates"));
     let res = push_plate_oci(
-        &plate_name,
-        &plates_root,
-        &plate_search_roots(&plates_root),
-        &oci_ref,
+        plate_target,
+        root,
+        &plate_search_roots(root),
+        &OciRef::parse(oci_ref_raw).map_err(anyhow::Error::msg)?,
         include_component,
         resolve_oci_token(None).as_deref(),
     )
@@ -353,14 +347,6 @@ pub(crate) fn cmd_push_plate(
     Ok(())
 }
 
-fn format_permissions(effs: Option<&[String]>) -> String {
-    match effs {
-        None => "unconstrained".to_owned(),
-        Some([]) => "none (pure)".to_owned(),
-        Some(e) => e.join(", "),
-    }
-}
-
 pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: bool) -> Result<()> {
     if !check_only {
         fs::create_dir_all(out_dir)
@@ -376,11 +362,11 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
     }
     let bootstrap_cli = compiler_dir == Path::new("plates/compiler/.trn")
         && plates_dir.join("cli/_plate.trn.v.md").is_file();
-    let fs_files: BTreeMap<String, Vec<u8>> = BOOTSTRAP_PASSES
+    let fs_files = BOOTSTRAP_PASSES
         .iter()
         .copied()
         .chain([("cli", BOOTSTRAP_CLI_WASM)])
-        .map(|(name, bytes)| (format!("seed/{name}.wasm"), bytes.to_vec()))
+        .map(|(n, b)| (format!("seed/{n}.wasm"), b.to_vec()))
         .collect();
     let cfg = RunConfig {
         fuel_limit: 50_000_000_000,
@@ -394,7 +380,7 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
         ..RunConfig::default()
     };
     let out_label = out_dir.display().to_string();
-    let msg_bytes = call_cli_framed(
+    let msg = call_cli_framed(
         "run_bootstrap",
         &[
             WasmArg::Scalar(i64::from(check_only)),
@@ -405,8 +391,16 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
         &cfg,
     )
     .map_err(anyhow::Error::msg)?;
-    println!("{}", String::from_utf8_lossy(&msg_bytes));
+    println!("{}", String::from_utf8_lossy(&msg));
     Ok(())
+}
+
+fn format_permissions(effs: Option<&[String]>) -> String {
+    match effs {
+        None => "unconstrained".to_owned(),
+        Some([]) => "none (pure)".to_owned(),
+        Some(e) => e.join(", "),
+    }
 }
 
 pub(crate) fn print_verify_dir_report(

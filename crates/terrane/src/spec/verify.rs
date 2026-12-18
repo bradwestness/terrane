@@ -14,8 +14,8 @@ use crate::spec::policy::{budget_complexity_limits, check_module_capabilities_wa
 use crate::spec::test_runner::{run_all_scenarios, run_extremal_budget_stress};
 use crate::wasm::tlv::TlvWriter;
 use crate::wasm::{
-    CompileVerifyOutcome, CompileVerifyRequest, SelfHostCheckOutput, SmtMode,
-    check_complexity_self_hosted, format_source_snippet, run_compile_verify_self_hosted,
+    CompileVerifyOutcome, CompileVerifyRequest, SelfHostCheckOutput, SmtMode, WasmArg,
+    call_cli_bytes, check_complexity_self_hosted, run_compile_verify_self_hosted,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -399,7 +399,17 @@ fn collect_proof_failures(
             ob.status.failure_label(),
             ob.description
         );
-        if let Some(snippet) = format_source_snippet(proof_src, ob.span.line, ob.span.col) {
+        if let Ok(raw) = call_cli_bytes(
+            "format_source_snippet",
+            &[
+                WasmArg::Bytes(proof_src.as_bytes()),
+                WasmArg::Scalar(i64::try_from(ob.span.line).unwrap_or(0)),
+                WasmArg::Scalar(i64::try_from(ob.span.col).unwrap_or(0)),
+            ],
+            50_000_000,
+        ) && !raw.is_empty()
+            && let Ok(snippet) = String::from_utf8(raw)
+        {
             message.push('\n');
             message.push_str(&snippet);
         }

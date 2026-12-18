@@ -30,10 +30,9 @@ pub use net_rt::{sanitize_db_key, sanitize_net_addr};
 pub use runtime::{precompile_aot, precompile_aot_release, run_wasm};
 pub use self_host_check::{
     SelfHostCheckOutput, SelfHostDiagCode, SelfHostDiagnostic, SelfHostLintSummary,
-    SelfHostSpecError, check_complexity_self_hosted, check_complexity_with_wasm,
-    check_module_self_hosted, check_module_with_wasm, check_source_self_hosted,
-    format_source_snippet, lint_markdown_spec_self_hosted, parse_spec_words_self_hosted,
-    parse_spec_words_with_wasm,
+    SelfHostSpecError, check_complexity_self_hosted, check_module_self_hosted,
+    check_module_with_wasm, check_source_self_hosted, lint_markdown_spec_self_hosted,
+    parse_spec_words_self_hosted, parse_spec_words_with_wasm,
 };
 pub use self_host_driver::{
     BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_CLI_WASM, BOOTSTRAP_DOC_EMIT_WASM, BOOTSTRAP_EMITTER_WASM,
@@ -53,7 +52,7 @@ pub use self_host_orch::{
 };
 pub use typed_bridge::run_wasm_typed;
 pub use typed_val::{
-    TypedRunResult, TypedVal, compose_components, emit_component, is_wasm_component, to_wit_kebab,
+    TypedRunResult, TypedVal, compose_components, emit_component, is_wasm_component,
 };
 
 use serde::{Deserialize, Serialize};

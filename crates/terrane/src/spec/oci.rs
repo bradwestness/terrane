@@ -217,28 +217,22 @@ pub fn pull_plate_oci(
     push_ref_hdr(&mut w, oci_ref, auth_token);
     let payload = call_oci_remote("oci_pull_remote", &w.into_vec())?;
     let mut r = TlvReader::new(&payload, "oci_pull_remote");
-    let (manifest_digest, plate_name, has_ann, ann_str, tar_bytes, has_comp, comp_raw) =
-        (|| -> Result<_, crate::wasm::RuntimeError> {
-            Ok((
-                r.read_str()?,
-                r.read_str()?,
-                r.read_u8()? != 0,
-                r.read_str()?,
-                r.read_bytes()?,
-                r.read_u8()? != 0,
-                r.read_bytes()?,
-            ))
-        })()
-        .map_err(|e| e.to_string())?;
+    let e = |err: crate::wasm::RuntimeError| err.to_string();
+    let (manifest_digest, plate_name, has_ann, ann_str, tar_bytes, has_comp, comp_raw) = (
+        r.read_str().map_err(e)?,
+        r.read_str().map_err(e)?,
+        r.read_u8().map_err(e)? != 0,
+        r.read_str().map_err(e)?,
+        r.read_bytes().map_err(e)?,
+        r.read_u8().map_err(e)? != 0,
+        r.read_bytes().map_err(e)?,
+    );
     if has_comp {
         if !is_wasm_component(&comp_raw) {
             return Err("OCI component layer is not a valid WebAssembly Component".to_owned());
         }
-        crate::wasm::typed_val::validate_component(
-            &comp_raw,
-            "OCI component layer failed wasmparser validation",
-        )
-        .map_err(|e| e.to_string())?;
+        crate::wasm::typed_val::validate_component(&comp_raw, "OCI component layer invalid")
+            .map_err(e)?;
     }
     let staging = unique_temp_dir("terrane_oci_stage")?;
     let res = (|| -> Result<OciPullResult, String> {
@@ -269,8 +263,8 @@ pub fn pull_plate_oci(
             fs::remove_dir_all(&install_dir)
                 .map_err(|e| format!("failed to clean target dir: {e}"))?;
         }
-        if let Some(parent) = install_dir.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("failed to create parent dir: {e}"))?;
+        if let Some(p) = install_dir.parent() {
+            fs::create_dir_all(p).map_err(|e| format!("failed to create parent dir: {e}"))?;
         }
         if fs::rename(&staged, &install_dir).is_err() {
             copy_dir_recursive(&staged, &install_dir)?;
@@ -282,11 +276,10 @@ pub fn pull_plate_oci(
                     .join(".trn/build")
                     .join(format!("{leaf}.component.wasm"));
                 if let Some(p) = cpath.parent() {
-                    fs::create_dir_all(p)
-                        .map_err(|e| format!("failed creating '{}': {e}", p.display()))?;
+                    fs::create_dir_all(p).map_err(|e| format!("mkdir '{}': {e}", p.display()))?;
                 }
                 fs::write(&cpath, &comp_raw)
-                    .map_err(|e| format!("failed writing '{}': {e}", cpath.display()))?;
+                    .map_err(|e| format!("write '{}': {e}", cpath.display()))?;
                 Ok::<_, String>(cpath.display().to_string())
             })
             .transpose()?;

@@ -302,18 +302,13 @@ pub(crate) fn decode_typed_val_reader(
     }
 }
 
-/// Standard 8-byte WebAssembly Component Model preamble (`\0asm`, version 13, layer 1).
-pub const COMPONENT_PREAMBLE: [u8; 8] = [0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00];
-
-/// Returns `true` iff `bytes` begins with the WebAssembly Component Model preamble.
+/// Returns `true` iff `bytes` begins with the WebAssembly Component Model preamble (`\0asm\x0d\0\x01\0`).
 #[must_use]
 pub fn is_wasm_component(bytes: &[u8]) -> bool {
-    bytes.len() >= 8 && bytes[..8] == COMPONENT_PREAMBLE
+    bytes.starts_with(&[0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00])
 }
 
-/// Converts a Terrane identifier into a valid WIT kebab-case identifier via `cli.wasm::to_wit_kebab`.
-#[must_use]
-pub fn to_wit_kebab(raw: &str) -> String {
+pub(crate) fn to_wit_kebab(raw: &str) -> String {
     crate::wasm::call_cli_bytes(
         "to_wit_kebab",
         &[crate::wasm::WasmArg::Bytes(

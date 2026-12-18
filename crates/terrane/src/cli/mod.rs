@@ -1,5 +1,4 @@
-//! Shared CLI field helpers, artifact emitters, and self-hosted compiler CLI subcommands
-//! (`lex`, `parse`, `check`, `prove`, `emit`, `run`, and `verify --self-hosted`).
+//! Shared CLI helpers, compiler/spec/lint/graph/OpenAPI subcommands, and artifact emitters.
 
 pub(crate) mod mcp;
 pub(crate) mod plate_cmd;
@@ -10,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::smt::Z3Config;
+use terrane::spec::{PLATE_FILENAME, VerifyConfig, parse_spec, read_module_source};
 use terrane::wasm::{
     BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_VCGEN_WASM, CompileVerifyOutcome, CompileVerifyOutput,
     CompileVerifyRequest, RunConfig, SelfHostCheckOutput, SmtMode, WasmArg, bootstrap_pipeline,
@@ -100,6 +100,15 @@ impl CliFields {
         } else {
             self.list(20).to_vec()
         }
+    }
+}
+
+pub(crate) fn default_plates_root() -> PathBuf {
+    let plates = PathBuf::from("plates");
+    if !plates.is_dir() && Path::new(PLATE_FILENAME).is_file() {
+        PathBuf::from(".")
+    } else {
+        plates
     }
 }
 
@@ -226,14 +235,14 @@ pub(crate) fn run_prove_source(
         use_cache,
         ..Z3Config::default()
     };
-    let req = CompileVerifyRequest {
+    run_compile_verify_self_hosted(&CompileVerifyRequest {
         do_prove: true,
         smt_mode,
         proof_targets: targets,
         z3: Some(&cfg),
         ..CompileVerifyRequest::new(mod_name, source)
-    };
-    run_compile_verify_self_hosted(&req).map_err(|e| e.to_string())
+    })
+    .map_err(|e| e.to_string())
 }
 
 fn load_linked_src(file: &Path) -> Result<String> {
@@ -260,14 +269,13 @@ fn compile_checked_wasm(
     do_emit: bool,
 ) -> Result<(String, Option<terrane::ir::Module>, CompileVerifyOutput)> {
     let (source, module, filter_exports) = if let Some(sp) = spec_path {
-        let module =
-            parse_module(&terrane::spec::read_module_source(file).map_err(anyhow::Error::msg)?)?;
-        let spec = terrane::spec::parse_spec(&read_file(sp)?)?;
+        let module = parse_module(&read_module_source(file).map_err(anyhow::Error::msg)?)?;
+        let spec = parse_spec(&read_file(sp)?)?;
         let exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
         let eff = if spec.deps.is_empty() {
             module
         } else {
-            let roots = terrane::spec::VerifyConfig::default().plate_search_roots;
+            let roots = VerifyConfig::default().plate_search_roots;
             terrane::spec::resolve_and_link(&spec, &module, &roots)
                 .map_err(|e| {
                     anyhow::anyhow!(
@@ -284,12 +292,11 @@ fn compile_checked_wasm(
     } else {
         (load_linked_src(file)?, None, None)
     };
-    let req = CompileVerifyRequest {
+    let compiled = run_compile_verify_self_hosted(&CompileVerifyRequest {
         do_emit,
         filter_exports: filter_exports.as_ref(),
         ..CompileVerifyRequest::new(module_stem(file), &source)
-    };
-    let compiled = run_compile_verify_self_hosted(&req)?;
+    })?;
     bail_if_check_failed(file, &compiled, action)?;
     Ok((source, module, compiled))
 }
@@ -379,11 +386,10 @@ pub(crate) fn cmd_run_self_hosted(file: &Path, f: &CliFields) -> Result<()> {
 
 pub(crate) fn cmd_prove_self_hosted(f: &mut CliFields) -> Result<()> {
     let file = f.next_path("<file>")?;
-    let source = load_linked_src(&file)?;
     let targets: BTreeSet<String> = f.list(12).iter().cloned().collect();
     let compiled = run_prove_source(
         module_stem(&file),
-        &source,
+        &load_linked_src(&file)?,
         &f.z3_bin(),
         f.smt_mode_opt()?.unwrap_or(SmtMode::Int),
         !f.has(5),
@@ -420,24 +426,22 @@ pub(crate) fn cmd_verify_self_hosted(
     f: &CliFields,
     smt_mode: Option<SmtMode>,
 ) -> Result<()> {
-    let spec_src = read_file(spec_path)?;
-    let mod_src = load_linked_src(mod_path)?;
     let policy_srcs: Vec<String> = spec_path
         .parent()
         .map_or_else(Vec::new, terrane::spec::policy::ancestor_plate_files)
         .iter()
         .map(|p| read_file(p))
         .collect::<Result<_>>()?;
-    let policy_refs: Vec<&str> = policy_srcs.iter().map(String::as_str).collect();
+    let refs: Vec<&str> = policy_srcs.iter().map(String::as_str).collect();
     let cfg = Z3Config {
         binary: f.z3_bin(),
         ..Z3Config::default()
     };
     let out = verify_with_self_hosted_pipeline_mode(
         &bootstrap_pipeline(),
-        &policy_refs,
-        &spec_src,
-        &mod_src,
+        &refs,
+        &read_file(spec_path)?,
+        &load_linked_src(mod_path)?,
         smt_mode,
         &cfg,
     )?;

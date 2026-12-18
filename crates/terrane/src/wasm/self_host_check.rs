@@ -106,24 +106,6 @@ impl SelfHostDiagCode {
     }
 }
 
-/// Formats a compact source-line + caret excerpt for a 1-based `(line, col)` span via `cli.wasm`.
-#[must_use]
-pub fn format_source_snippet(source: &str, line: usize, col: usize) -> Option<String> {
-    let raw = call_cli_bytes(
-        "format_source_snippet",
-        &[
-            WasmArg::Bytes(source.as_bytes()),
-            WasmArg::Scalar(i64::try_from(line).unwrap_or(0)),
-            WasmArg::Scalar(i64::try_from(col).unwrap_or(0)),
-        ],
-        50_000_000,
-    )
-    .ok()?;
-    (!raw.is_empty())
-        .then(|| String::from_utf8(raw).ok())
-        .flatten()
-}
-
 /// Structured diagnostic decoded from `ir_checker.wasm`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfHostDiagnostic {
@@ -231,25 +213,6 @@ pub fn check_module_with_wasm(
         "check_module",
         source,
         &[],
-    )
-}
-
-/// Runs `ir_checker.wasm::check_complexity` on unlinked `source` with 5 structural ceilings
-/// (`[max_params, max_branches, max_loop_depth, max_fn_lines, max_file_lines]`; `<= 0` = default).
-pub fn check_complexity_with_wasm(
-    lexer_wasm: &[u8],
-    parser_wasm: &[u8],
-    checker_wasm: &[u8],
-    source: &str,
-    limits: [i64; 5],
-) -> Result<SelfHostCheckOutput, RuntimeError> {
-    run_checker_pass(
-        lexer_wasm,
-        parser_wasm,
-        checker_wasm,
-        "check_complexity",
-        source,
-        &limits.map(WasmArg::Scalar),
     )
 }
 
@@ -389,12 +352,13 @@ pub fn check_complexity_self_hosted(
     source: &str,
     limits: [i64; 5],
 ) -> Result<SelfHostCheckOutput, RuntimeError> {
-    check_complexity_with_wasm(
+    run_checker_pass(
         &active_seed(PASS_LEXER),
         &active_seed(PASS_PARSER),
         &active_seed(PASS_CHECKER),
+        "check_complexity",
         source,
-        limits,
+        &limits.map(WasmArg::Scalar),
     )
 }
 
