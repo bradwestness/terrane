@@ -11,10 +11,76 @@ use terrane::ir::Effect;
 use terrane::smt::{Z3Config, prove_smt_bundle};
 use terrane::spec::{VerifyConfig, apply_policy_ceiling, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
-    apply_policy_ceiling_with_wasm, check_module_caps_with_wasm, check_module_self_hosted,
-    detect_plate_cycle_with_wasm, emit_wasm, generate_vcs_for_module, parse_module,
-    parse_spec_words_with_wasm, precompile_aot, tree_shake_graph_with_wasm,
+    BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_PLATE_LINKER_WASM, OutputKind,
+    RunConfig, WasmArg, check_module_self_hosted, emit_wasm, generate_vcs_for_module, parse_module,
+    parse_sexpr_summary_with_wasm, parse_spec_words_with_wasm, precompile_aot, run_wasm,
+    run_wasm_args,
 };
+
+fn check_caps_wasm(linker: &[u8], cap_flags: i64, mask: u16) -> u16 {
+    run_wasm(
+        linker,
+        "check_module_caps",
+        &[cap_flags, i64::from(mask)],
+        &RunConfig::default(),
+    )
+    .expect("check_module_caps")
+    .return_value
+    .as_deref()
+    .and_then(|s| s.parse().ok())
+    .expect("u16 return")
+}
+
+fn detect_cycle_wasm(linker: &[u8], node_count: usize, edges: &[(usize, usize)]) -> bool {
+    let mut flat = Vec::with_capacity(edges.len() * 2);
+    for &(u, v) in edges {
+        flat.push(i64::try_from(u).unwrap());
+        flat.push(i64::try_from(v).unwrap());
+    }
+    let run = run_wasm_args(
+        linker,
+        "detect_plate_cycle",
+        &[
+            WasmArg::Scalar(i64::try_from(node_count).unwrap()),
+            WasmArg::I64Buf(&flat),
+        ],
+        OutputKind::Scalar,
+        &RunConfig::default(),
+    )
+    .expect("detect_plate_cycle");
+    run.return_i64 != 0
+}
+
+fn tree_shake_wasm(
+    linker: &[u8],
+    fn_count: usize,
+    local_count: usize,
+    eff_masks: &[u16],
+    edges: &[(usize, usize, Option<u16>)],
+) -> Vec<i64> {
+    let effs: Vec<i64> = eff_masks.iter().map(|&m| i64::from(m)).collect();
+    let mut flat = Vec::with_capacity(edges.len() * 3);
+    for &(u, v, a) in edges {
+        flat.push(i64::try_from(u).unwrap());
+        flat.push(i64::try_from(v).unwrap());
+        flat.push(a.map_or(-1, i64::from));
+    }
+    run_wasm_args(
+        linker,
+        "tree_shake_graph",
+        &[
+            WasmArg::Scalar(i64::try_from(fn_count).unwrap()),
+            WasmArg::Scalar(i64::try_from(local_count).unwrap()),
+            WasmArg::I64Buf(&effs),
+            WasmArg::I64Buf(&flat),
+        ],
+        OutputKind::I64Buf,
+        &RunConfig::default(),
+    )
+    .expect("tree_shake_graph")
+    .output_i64s
+    .expect("buf")
+}
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -60,42 +126,61 @@ fn assert_policy_parity(
     let c_words = parse_spec_words_with_wasm(spec_parser_wasm, child_md)
         .expect("wasm run child")
         .expect("wasm parse child");
-    let res = apply_policy_ceiling_with_wasm(plate_linker_wasm, &p_words, &c_words)
-        .expect("wasm policy ceiling");
-
+    let words = run_wasm_args(
+        plate_linker_wasm,
+        "apply_policy_ceiling",
+        &[WasmArg::I64Buf(&p_words), WasmArg::I64Buf(&c_words)],
+        OutputKind::I64Buf,
+        &RunConfig::default(),
+    )
+    .expect("wasm policy ceiling")
+    .output_i64s
+    .expect("words");
+    let eff_u64 = u64::try_from(words[2]).unwrap_or(0);
     assert_eq!(
-        res.violation_count,
+        usize::try_from(words[1]).unwrap_or(0),
         viols_rust.len(),
         "violation_count mismatch on {label}"
     );
     assert_eq!(
-        res.effective_has_allowlist, eff_rust.capabilities.has_allowlist,
+        (eff_u64 & 1) != 0,
+        eff_rust.capabilities.has_allowlist,
         "has_allowlist mismatch on {label}"
     );
     assert_eq!(
-        res.effective_allow_mask,
+        u16::try_from((eff_u64 >> 1) & 0xFFFF).unwrap_or(0),
         effects_to_mask(&eff_rust.capabilities.allow),
         "allow_mask mismatch on {label}"
     );
     assert_eq!(
-        res.effective_deny_mask,
+        u16::try_from((eff_u64 >> 17) & 0xFFFF).unwrap_or(0),
         effects_to_mask(&eff_rust.capabilities.deny),
         "deny_mask mismatch on {label}"
     );
-    assert_eq!(res.effective_max_wasm_bytes, eff_rust.budget.max_wasm_bytes);
     assert_eq!(
-        res.effective_max_arena_bytes,
+        (words[3] >= 0).then(|| usize::try_from(words[3]).unwrap()),
+        eff_rust.budget.max_wasm_bytes
+    );
+    assert_eq!(
+        (words[4] >= 0).then(|| u32::try_from(words[4]).unwrap()),
         eff_rust.budget.max_arena_bytes
     );
-    assert_eq!(res.effective_max_fuel, eff_rust.budget.max_fuel);
-    assert_eq!(res.effective_max_fn_params, eff_rust.budget.max_fn_params);
     assert_eq!(
-        res.effective_max_fn_branches,
-        eff_rust.budget.max_fn_branches
+        (words[5] >= 0).then(|| u64::try_from(words[5]).unwrap()),
+        eff_rust.budget.max_fuel
     );
-    assert_eq!(res.effective_max_loop_depth, eff_rust.budget.max_loop_depth);
-    assert_eq!(res.effective_max_fn_lines, eff_rust.budget.max_fn_lines);
-    assert_eq!(res.effective_max_file_lines, eff_rust.budget.max_file_lines);
+    let opt_u32 = |i: usize| {
+        words
+            .get(i)
+            .copied()
+            .filter(|&w| w >= 0)
+            .map(|w| u32::try_from(w).unwrap())
+    };
+    assert_eq!(opt_u32(8), eff_rust.budget.max_fn_params);
+    assert_eq!(opt_u32(9), eff_rust.budget.max_fn_branches);
+    assert_eq!(opt_u32(10), eff_rust.budget.max_loop_depth);
+    assert_eq!(opt_u32(11), eff_rust.budget.max_fn_lines);
+    assert_eq!(opt_u32(12), eff_rust.budget.max_file_lines);
 }
 
 #[test]
@@ -192,14 +277,8 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
     )
     .expect("run")
     .expect("parse");
-    assert_eq!(
-        check_module_caps_with_wasm(&linker_wasm, core_words[4], 0).expect("pure"),
-        0
-    );
-    assert_eq!(
-        check_module_caps_with_wasm(&linker_wasm, core_words[4], 1).expect("alloc"),
-        1
-    );
+    assert_eq!(check_caps_wasm(&linker_wasm, core_words[4], 0), 0);
+    assert_eq!(check_caps_wasm(&linker_wasm, core_words[4], 1), 1);
 }
 
 #[test]
@@ -221,42 +300,42 @@ fn self_hosted_plate_linker_detects_cycles_and_tree_shakes_with_attenuation() {
         (6, 2),
         (6, 5),
     ];
-    assert!(!detect_plate_cycle_with_wasm(&linker_wasm, 7, &std_edges).expect("std dag"));
+    assert!(!detect_cycle_wasm(&linker_wasm, 7, &std_edges));
 
     // Mutual include cycle `a -> b -> a` and 3-cycle `0 -> 1 -> 2 -> 0` are detected.
-    assert!(detect_plate_cycle_with_wasm(&linker_wasm, 2, &[(0, 1), (1, 0)]).expect("2-cycle"));
-    assert!(
-        detect_plate_cycle_with_wasm(&linker_wasm, 3, &[(0, 1), (1, 2), (2, 0)]).expect("3-cycle")
-    );
+    assert!(detect_cycle_wasm(&linker_wasm, 2, &[(0, 1), (1, 0)]));
+    assert!(detect_cycle_wasm(
+        &linker_wasm,
+        3,
+        &[(0, 1), (1, 2), (2, 0)]
+    ));
 
     // Tree-shaking + monotonic transitive attenuation:
     // fn 0 (local) --(allow: alloc=1)--> fn 1 (pure) --(unconstrained)--> fn 2 (alloc=1) [OK]
     // fn 3 (io=2) & fn 4 (rng=8) are unreachable and tree-shaken away.
-    let ok_shake = tree_shake_graph_with_wasm(
+    let ok_shake = tree_shake_wasm(
         &linker_wasm,
         5,
         1,
         &[1, 0, 1, 2, 8],
         &[(0, 1, Some(1)), (1, 2, None), (3, 4, None)],
-    )
-    .expect("ok shake");
-    assert_eq!(ok_shake.status, 0);
-    assert_eq!(ok_shake.reachable_dep_count, 2);
-    assert_eq!(ok_shake.reachable, vec![true, true, true, false, false]);
-    assert_eq!(ok_shake.violating_fn, None);
+    );
+    assert_eq!(ok_shake[0], 0);
+    assert_eq!(ok_shake[1], 2);
+    assert_eq!(&ok_shake[4..9], &[1, 1, 1, 0, 0]);
+    assert_eq!(ok_shake[2], -1);
 
     // Tightening edge `(0 -> 1)` to `allow: none (0)` must transitively catch `fn 2` using `alloc`!
-    let bad_shake = tree_shake_graph_with_wasm(
+    let bad_shake = tree_shake_wasm(
         &linker_wasm,
         5,
         1,
         &[0, 0, 1, 2, 8],
         &[(0, 1, Some(0)), (1, 2, None)],
-    )
-    .expect("bad shake");
-    assert_eq!(bad_shake.status, 1);
-    assert_eq!(bad_shake.violating_fn, Some(2));
-    assert_eq!(bad_shake.disallowed_cap_mask, 1);
+    );
+    assert_eq!(bad_shake[0], 1);
+    assert_eq!(bad_shake[2], 2);
+    assert_eq!(bad_shake[3], 1);
 }
 
 #[test]
@@ -280,7 +359,32 @@ fn self_hosted_plate_linker_collects_callees_and_rewrites_consts_types_with_shad
             (case (Some k) (ret (call helper (get k val))))
             (case None (ret (call other/mod::fallback k)))))))";
 
-    let callees = terrane::wasm::collect_module_callees_self_hosted(src).expect("callees");
+    let (_, ast_words) =
+        parse_sexpr_summary_with_wasm(BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, src)
+            .expect("wasm run")
+            .expect("parse");
+    let cfg = RunConfig {
+        fuel_limit: 50_000_000,
+        ..RunConfig::default()
+    };
+    let callee_bytes = run_wasm_args(
+        BOOTSTRAP_PLATE_LINKER_WASM,
+        "collect_module_callees",
+        &[WasmArg::Bytes(src.as_bytes()), WasmArg::I64Buf(&ast_words)],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .expect("collect_module_callees")
+    .output_bytes
+    .expect("bytes");
+    let callees: Vec<(String, String)> = String::from_utf8(callee_bytes)
+        .expect("utf8")
+        .lines()
+        .filter_map(|line| {
+            let (f, c) = line.split_once('\t')?;
+            Some((f.to_owned(), c.to_owned()))
+        })
+        .collect();
     assert_eq!(
         callees,
         vec![
@@ -289,8 +393,21 @@ fn self_hosted_plate_linker_collects_callees_and_rewrites_consts_types_with_shad
         ]
     );
 
-    let rewritten =
-        terrane::wasm::rewrite_dep_module_self_hosted(src, "demo/dep").expect("rewrite");
+    let rw_bytes = run_wasm_args(
+        BOOTSTRAP_PLATE_LINKER_WASM,
+        "rewrite_dep_module",
+        &[
+            WasmArg::Bytes(src.as_bytes()),
+            WasmArg::I64Buf(&ast_words),
+            WasmArg::Bytes(b"demo/dep"),
+        ],
+        OutputKind::Bytes,
+        &cfg,
+    )
+    .expect("rewrite_dep_module")
+    .output_bytes
+    .expect("bytes");
+    let rewritten = String::from_utf8(rw_bytes).expect("utf8");
     assert!(rewritten.contains("(struct Dep_demo_dep__Box"));
     assert!(
         rewritten

@@ -472,6 +472,13 @@ Evaluates a `## Expect Failure` contract via `cli/verify/scenarios`.
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 1`
 
+### `run_budget_stress_exports(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Runs extremal boundary budget stress probes directly from `exports_tlv` via `cli/verify/scenarios`.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
 ### `run_all_spec_scenarios(wasm: bytes, req_tlv: bytes) -> bytes`
 
 Executes a complete hydrated `.trn.v.md` scenario batch (including `@file(...)` fixture resolution
@@ -533,6 +540,13 @@ Composes a chain of policy headers and formats all monotonic ceiling violations 
 Parses raw ancestor `_plate.trn.v.md` files, composes monotonic ceilings & complexity limits, and merges `## Bindings` via `cli/workspace/policy`.
 
 - Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
+
+### `check_module_capabilities(req_tlv: bytes) -> bytes`
+
+Validates capability allow/deny conflicts and per-function effect masks via `cli/workspace/policy`.
+
+- Given `len(req_tlv) <= 1048576`
 - Returns `len(result) >= 1`
 
 ### `discover_test_specs() -> bytes`

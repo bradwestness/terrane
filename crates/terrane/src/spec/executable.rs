@@ -12,12 +12,11 @@ use crate::spec::plate::{
     MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, TRN_DIR_NAME,
 };
 use crate::spec::plate_plan::inspect_plate;
-use crate::spec::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
+use crate::spec::policy::{check_module_capabilities_wasm, mask_to_effects, pack_cap_flags};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{
     BOOTSTRAP_CLI_WASM, CompileVerifyOutcome, CompileVerifyRequest, RunConfig, TypedVal, WasmArg,
-    call_cli_bytes, check_module_caps_self_hosted, parse_module, run_compile_verify_self_hosted,
-    run_wasm, run_wasm_typed,
+    call_cli_bytes, parse_module, run_compile_verify_self_hosted, run_wasm, run_wasm_typed,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -325,20 +324,9 @@ pub(crate) fn enforce_effective_caps(
     policy: &CapabilityPolicy,
     module: &Module,
 ) -> Result<(), String> {
-    let cap_flags = pack_cap_flags(policy);
-    for func in &module.functions {
-        let fn_mask = effects_to_mask(&func.effects);
-        if fn_mask == 0 {
-            continue;
-        }
-        let bad = check_module_caps_self_hosted(cap_flags, fn_mask)
-            .map_err(|e| format!("self-hosted plate_linker.wasm cap check failed: {e}"))?;
-        if let Some(eff) = mask_to_effects(bad).into_iter().next() {
-            return Err(format!(
-                "plate permissions deny capability '{eff}' used by '{}'",
-                func.name
-            ));
-        }
+    let msgs = check_module_capabilities_wasm(policy, module, 1)?;
+    if let Some(first) = msgs.into_iter().next() {
+        return Err(first);
     }
     Ok(())
 }

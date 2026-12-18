@@ -10,10 +10,10 @@ use terrane::spec::{
     verify_module_against_spec,
 };
 use terrane::wasm::{
-    BOOTSTRAP_PASSES, OutputKind, RunConfig, check_module_caps_with_wasm, check_module_with_wasm,
-    check_source_self_hosted, emit_module_with_wasm, emit_wasm, lex_with_wasm, parse_module,
-    parse_sexprs_with_wasm, parse_spec_words_with_wasm, precompile_aot, run_wasm,
-    run_wasm_with_bytes, with_bootstrap_override,
+    BOOTSTRAP_PASSES, OutputKind, RunConfig, check_module_with_wasm, check_source_self_hosted,
+    emit_module_with_wasm, emit_wasm, lex_with_wasm, parse_module, parse_sexpr_summary_with_wasm,
+    parse_spec_words_with_wasm, precompile_aot, run_wasm, run_wasm_with_bytes,
+    with_bootstrap_override,
 };
 
 fn repo_file(rel: &str) -> PathBuf {
@@ -354,7 +354,7 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
             .len()
             > 500
     );
-    let s2_parse = parse_sexprs_with_wasm(&s2[0], &s2[1], &sources[1].1)
+    let (s2_parse, _) = parse_sexpr_summary_with_wasm(&s2[0], &s2[1], &sources[1].1)
         .expect("s2 parse")
         .expect("s2 parse ok");
     assert_eq!(s2_parse.node_count, 747);
@@ -377,10 +377,14 @@ fn self_hosted_compiler_reaches_bit_exact_stage2_stage3_fixed_point() {
         "compiler/spec_parser"
     );
     assert_eq!(s2_words[9], 6);
-    assert_eq!(
-        check_module_caps_with_wasm(&s2[6], s2_words[4], 1).expect("s2 cap check"),
-        0
-    );
+    let cap_run = run_wasm(
+        &s2[6],
+        "check_module_caps",
+        &[s2_words[4], 1],
+        &RunConfig::default(),
+    )
+    .expect("s2 cap check");
+    assert_eq!(cap_run.return_value.as_deref(), Some("0"));
 
     // Stage 2 (Wasm, zero Rust compiler!) compiles all 10 compiler passes -> Stage 3
     for ((name, src), s2_bytes) in sources.iter().zip(s2.iter()) {

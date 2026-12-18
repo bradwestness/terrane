@@ -2,9 +2,9 @@
 //! and high-level compilation / VC-generation entry points backed exclusively by Terrane's
 //! own `.wasm` compiler passes (zero Stage-0 Rust compiler logic).
 
-use crate::ir::sexpr::SExprError;
 use crate::ir::{
-    Function, Module, ParseError, decode_function_meta_tlv, decode_module_meta_tlv, format_module,
+    Function, Module, ParseError, SExprError, decode_function_meta_tlv, decode_module_meta_tlv,
+    format_module,
 };
 use crate::wasm::bridge::{OutputKind, WasmArg, call_cli_bytes, run_wasm_args};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
@@ -16,11 +16,8 @@ use crate::wasm::self_host_check::{
     SelfHostCheckOutput, check_complexity_with_wasm, check_module_with_wasm,
 };
 use crate::wasm::self_host_emit::emit_module_optimized_with_wasm;
-use crate::wasm::self_host_link::{
-    check_module_caps_with_wasm, collect_module_callees_with_wasm, rewrite_dep_module_with_wasm,
-};
 use crate::wasm::self_host_orch::SelfHostPipeline;
-use crate::wasm::self_host_parse::{ParseRunOutput, parse_sexprs_with_wasm};
+use crate::wasm::self_host_parse::{ParseSummary, parse_sexpr_summary_with_wasm};
 use crate::wasm::self_host_smt::{
     SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
 };
@@ -57,9 +54,12 @@ pub enum ParseModuleError {
     Parse(#[from] ParseError),
 }
 
-/// Parses raw S-expression trees using Terrane's embedded `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
-pub fn parse_sexprs(source: &str) -> Result<Result<ParseRunOutput, SExprError>, RuntimeError> {
-    parse_sexprs_with_wasm(&active_seed(PASS_LEXER), &active_seed(PASS_PARSER), source)
+/// Parses raw S-expressions using Terrane's embedded `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
+pub fn parse_sexpr_summary(source: &str) -> Result<Result<ParseSummary, SExprError>, RuntimeError> {
+    Ok(
+        parse_sexpr_summary_with_wasm(&active_seed(PASS_LEXER), &active_seed(PASS_PARSER), source)?
+            .map(|(s, _)| s),
+    )
 }
 
 fn call_ir_meta(fn_name: &str, source: &str) -> Result<Vec<u8>, ParseModuleError> {
@@ -166,37 +166,6 @@ pub fn check_complexity_self_hosted(
         &active_seed(PASS_CHECKER),
         source,
         limits,
-    )
-}
-
-/// Checks `module_eff_mask` against packed `cap_flags` using embedded `plate_linker.wasm`.
-pub fn check_module_caps_self_hosted(
-    cap_flags: i64,
-    module_eff_mask: u16,
-) -> Result<u16, RuntimeError> {
-    check_module_caps_with_wasm(&active_seed(PASS_PLATE_LINKER), cap_flags, module_eff_mask)
-}
-
-/// Collects `(fn_name, callee_name)` pairs from `source` using embedded `plate_linker.wasm`.
-pub fn collect_module_callees_self_hosted(
-    source: &str,
-) -> Result<Vec<(String, String)>, RuntimeError> {
-    collect_module_callees_with_wasm(
-        &active_seed(PASS_LEXER),
-        &active_seed(PASS_PARSER),
-        &active_seed(PASS_PLATE_LINKER),
-        source,
-    )
-}
-
-/// Rewrites a dependency `.trn` module under namespace `ns` using embedded `plate_linker.wasm`.
-pub fn rewrite_dep_module_self_hosted(source: &str, ns: &str) -> Result<String, RuntimeError> {
-    rewrite_dep_module_with_wasm(
-        &active_seed(PASS_LEXER),
-        &active_seed(PASS_PARSER),
-        &active_seed(PASS_PLATE_LINKER),
-        source,
-        ns,
     )
 }
 

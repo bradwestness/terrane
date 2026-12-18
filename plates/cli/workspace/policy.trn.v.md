@@ -68,6 +68,20 @@ from `compiler/plate_linker::apply_policy_ceiling` result `res` as `[u32 count, 
 - Given `len(pol_hdr) >= 22 and len(child_hdr) >= 22 and len(res) >= 13 and len(pol_label) <= 4096`
 - Returns `len(result) >= 4`
 
+### `check_module_capabilities(req_tlv: bytes) -> bytes`
+
+Validates capability allow/deny conflicts and per-function effect masks against packed `cap_flags`
+via `compiler/plate_linker::check_module_caps`. Input:
+`[i64 cap_flags, u8 mode (0=verify, 1=plate_enforce), u32 fn_cnt, (u32 fn_name, u16 fn_mask)*]`.
+Returns `[0, u32 fail_cnt, (u32 msg)*]` or `[1, utf8_error...]`.
+
+- Given `len(req_tlv) <= 1048576`
+- Returns `len(result) >= 1`
+
+#### Case "empty request returns error"
+- req_tlv: b""
+- returns: b"\x01check_module_capabilities: truncated request"
+
 ### `discover_test_specs() -> bytes`
 
 Walks the confined filesystem root via `std/fs/file::list_files`, returning sorted relative paths

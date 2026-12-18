@@ -660,6 +660,15 @@
     (body
       (ret (call cli/verify/scenarios::eval_expect_failure req_tlv))))
 
+  (fn run_budget_stress_exports
+    (params (ref wasm bytes) (ref req_tlv bytes))
+    (eff alloc wasm)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/scenarios::run_budget_stress_exports wasm req_tlv))))
+
   (fn run_all_spec_scenarios
     (params (ref wasm bytes) (ref req_tlv bytes))
     (eff alloc fs wasm)
@@ -746,6 +755,15 @@
     (ret bytes)
     (body
       (ret (call cli/workspace/policy::compose_ancestor_plates req_tlv))))
+
+  (fn check_module_capabilities
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 1048576))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/policy::check_module_capabilities req_tlv))))
 
   (fn discover_test_specs
     (params)

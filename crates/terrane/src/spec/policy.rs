@@ -1,7 +1,7 @@
 //! Monotonic capability and budget ceiling composition for directory-level `_plate.trn.v.md`
 //! manifests, backed by Terrane's self-hosted `cli.wasm::compose_{policy_chain,ancestor_plates}`.
 
-use crate::ir::Effect;
+use crate::ir::{Effect, Module};
 use crate::spec::ast::{Budget, CapabilityPolicy, Spec};
 use crate::spec::plate::PLATE_FILENAME;
 use crate::spec::plate_plan::unpack_policy_and_budget;
@@ -54,6 +54,34 @@ pub fn pack_cap_flags(policy: &CapabilityPolicy) -> i64 {
     let allow = i64::from(effects_to_mask(&policy.allow));
     let deny = i64::from(effects_to_mask(&policy.deny));
     has_allow | (allow << 1) | (deny << 17)
+}
+
+/// Validates allow/deny conflicts and per-function effect masks against `policy` via
+/// self-hosted `cli.wasm::check_module_capabilities` (`mode`: `0 = verify`, `1 = plate_enforce`).
+pub(crate) fn check_module_capabilities_wasm(
+    policy: &CapabilityPolicy,
+    module: &Module,
+    mode: u8,
+) -> Result<Vec<String>, String> {
+    let mut w = TlvWriter::with_capacity(64 + module.functions.len() * 24);
+    w.push_i64(pack_cap_flags(policy));
+    w.push_u8(mode);
+    w.push_u32(module.functions.len());
+    for f in &module.functions {
+        w.push_u32_str(&f.name);
+        w.push_u16_raw(effects_to_mask(&f.effects));
+    }
+    let raw = call_cli_bytes(
+        "check_module_capabilities",
+        &[WasmArg::Bytes(&w.into_vec())],
+        POLICY_FUEL,
+    )
+    .map_err(|e| format!("self-hosted cli.wasm::check_module_capabilities failed: {e}"))?;
+    let Some((&0, rest)) = raw.split_first() else {
+        return Err(String::from_utf8_lossy(raw.get(1..).unwrap_or(&[])).into_owned());
+    };
+    let mut r = TlvReader::new(rest, "check_module_capabilities");
+    r.read_str_list().map_err(|e| e.to_string())
 }
 
 fn push_spec_hdr9(w: &mut TlvWriter, spec: &Spec) {

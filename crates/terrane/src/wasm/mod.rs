@@ -27,7 +27,6 @@ pub mod self_host;
 pub mod self_host_check;
 pub mod self_host_driver;
 pub mod self_host_emit;
-pub mod self_host_link;
 pub mod self_host_orch;
 pub mod self_host_parse;
 pub mod self_host_prop;
@@ -46,12 +45,11 @@ pub use bootstrap::{
     BOOTSTRAP_PARSER_WASM, BOOTSTRAP_PASSES, BOOTSTRAP_PLATE_LINKER_WASM,
     BOOTSTRAP_SPEC_PARSER_WASM, BOOTSTRAP_SPEC_VALUES_WASM, BOOTSTRAP_SPEC_VERIFY_WASM,
     BOOTSTRAP_VCGEN_WASM, EmitError, ParseModuleError, bootstrap_pipeline,
-    check_complexity_self_hosted, check_module_caps_self_hosted, check_module_self_hosted,
-    check_source_self_hosted, collect_module_callees_self_hosted, emit_wasm,
+    check_complexity_self_hosted, check_module_self_hosted, check_source_self_hosted, emit_wasm,
     emit_wasm_with_exports, export_openapi_self_hosted, export_wit_self_hosted,
     generate_vcs_for_module, generate_vcs_for_module_mode, generate_vcs_for_source,
     generate_vcs_for_source_mode, lower_inline_expr_self_hosted, parse_function, parse_module,
-    parse_sexprs, rewrite_dep_module_self_hosted,
+    parse_sexpr_summary,
 };
 pub use bridge::{
     BytesRunResult, OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
@@ -81,16 +79,11 @@ pub use self_host_emit::{
     SelfHostEmitOutput, emit_module_optimized_with_wasm, emit_module_with_wasm,
     optimize_ir_with_wasm,
 };
-pub use self_host_link::{
-    SelfHostPolicyResult, SelfHostTreeShakeOutput, apply_policy_ceiling_with_wasm,
-    check_module_caps_with_wasm, collect_module_callees_with_wasm, detect_plate_cycle_with_wasm,
-    rewrite_dep_module_with_wasm, tree_shake_graph_with_wasm,
-};
 pub use self_host_orch::{
     SelfHostPipeline, SelfHostVerifyOutput, verify_with_self_hosted_pipeline,
     verify_with_self_hosted_pipeline_mode,
 };
-pub use self_host_parse::{ParseRunOutput, ParseSummary, parse_sexprs_with_wasm};
+pub use self_host_parse::{ParseSummary, parse_sexpr_summary_with_wasm};
 pub use self_host_prop::{decode_typed_val_tlv, encode_typed_val_tlv};
 pub use self_host_smt::{
     SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,

@@ -35,6 +35,15 @@ returns `[0, u32 passed, i64 peak_fuel, u32 peak_arena, u32 fail_cnt, ...]` or `
 - Given `len(req_tlv) <= 16777216`
 - Returns `len(result) >= 1`
 
+### `run_budget_stress_exports(wasm: bytes, req_tlv: bytes) -> bytes`
+
+Runs extremal boundary budget stress probes directly from `[24B budget_hdr, u32 exports_tlv]`
+(using the exact `spec_verify` export TLV layout produced by `cli/verify/driver`), avoiding
+any Rust-side re-hydration or re-encoding of expanded `requires` clauses.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
 ### `run_mermaid_topology(req_tlv: bytes) -> bytes`
 
 Verifies a closed-world Mermaid `flowchart` (`## Topology`) via
