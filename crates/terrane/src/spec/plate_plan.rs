@@ -4,7 +4,7 @@ use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::plate::{PlateEntrypoint, PlateSummary, allowed_effects_summary};
 use crate::spec::policy::mask_to_effects;
 use crate::wasm::tlv::TlvReader;
-use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, WasmArg, run_wasm_args};
+use crate::wasm::{RunConfig, SmtMode, WasmArg, call_cli_framed};
 use std::path::Path;
 
 /// Lightweight per-member metadata returned by self-hosted `cli.wasm::resolve_plate`.
@@ -52,6 +52,16 @@ pub struct ResolvedPlatePlan {
 }
 
 impl ResolvedPlatePlan {
+    /// Returns the filesystem directory containing this Plate under `plates_root`.
+    #[must_use]
+    pub fn plate_dir(&self, plates_root: &Path) -> std::path::PathBuf {
+        if self.is_root {
+            plates_root.to_path_buf()
+        } else {
+            plates_root.join(&self.name)
+        }
+    }
+
     /// Builds a compact JSON-friendly [`PlateSummary`] directly from the self-hosted plan.
     #[must_use]
     pub fn summary(&self) -> PlateSummary {
@@ -78,23 +88,12 @@ pub fn inspect_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPla
         fs_max_file_bytes: 4 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let raw = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
+    let payload = call_cli_framed(
         "resolve_plate",
         &[WasmArg::Bytes(plate_name.as_bytes())],
-        OutputKind::Bytes,
         &cfg,
-    )
-    .map_err(|e| format!("self-hosted cli.wasm::resolve_plate failed: {e}"))?
-    .output_bytes
-    .ok_or_else(|| "cli.wasm::resolve_plate returned no bytes".to_owned())?;
-    let (&status, payload) = raw
-        .split_first()
-        .ok_or_else(|| "cli.wasm::resolve_plate returned empty buffer".to_owned())?;
-    if status != 0 {
-        return Err(String::from_utf8_lossy(payload).into_owned());
-    }
-    let mut cur = TlvReader::new(payload, "resolve_plate");
+    )?;
+    let mut cur = TlvReader::new(&payload, "resolve_plate");
     let e = |err: crate::wasm::RuntimeError| err.to_string();
     let (name, is_root, has_manifest) = (
         cur.read_str().map_err(e)?,

@@ -1,6 +1,6 @@
 //! CLI subcommands for inspecting, verifying, building, serving, pulling, pushing, and bootstrapping Terrane Plates.
 
-use crate::cli::cli_workspace::{format_plate_summary_wasm, format_verify_dir_report_wasm};
+use crate::cli::cli_workspace::print_verify_dir_report;
 use crate::cli::self_host_cmd::{emit_native_binary, finalize_wasm_artifact, write_artifact_file};
 use crate::cli::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
@@ -15,9 +15,7 @@ use terrane::spec::{
     push_plate_oci, resolve_oci_token, resolve_plate_target, run_executable_plate_with_config,
     verify_directory,
 };
-use terrane::wasm::{
-    BOOTSTRAP_CLI_WASM, BOOTSTRAP_PASSES, OutputKind, RunConfig, TypedVal, WasmArg, run_wasm_args,
-};
+use terrane::wasm::{BOOTSTRAP_CLI_WASM, BOOTSTRAP_PASSES, RunConfig, TypedVal, WasmArg};
 
 pub(crate) fn cmd_plate_inspect(name: &str, plates_dir: &Path, json: bool) -> Result<()> {
     let plan = inspect_plate(name, plates_dir).map_err(anyhow::Error::msg)?;
@@ -25,31 +23,27 @@ pub(crate) fn cmd_plate_inspect(name: &str, plates_dir: &Path, json: bool) -> Re
     if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
-        let members_nul = plan
-            .members
-            .iter()
-            .map(|m| {
-                format!(
-                    "{}  (fns={}, mod=blake3:{})",
-                    m.namespace,
-                    m.fn_count,
-                    &m.module_hash[..12]
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\0");
-        print!(
-            "{}",
-            format_plate_summary_wasm(
-                &summary.name,
-                &summary.merkle_hash,
-                &format_permissions(summary.allowed_effects.as_deref()),
-                summary.entrypoint.as_deref().unwrap_or(""),
-                &summary.includes.join(", "),
-                &members_nul,
-                summary.members.len(),
-            )
+        println!(
+            "plate: {}\nmerkle: blake3:{}\npermissions: {}",
+            summary.name,
+            summary.merkle_hash,
+            format_permissions(summary.allowed_effects.as_deref())
         );
+        if let Some(ep) = &summary.entrypoint {
+            println!("entrypoint: {ep}");
+        }
+        if !summary.includes.is_empty() {
+            println!("includes: {}", summary.includes.join(", "));
+        }
+        println!("members ({}):", summary.members.len());
+        for m in &plan.members {
+            println!(
+                "  - {}  (fns={}, mod=blake3:{})",
+                m.namespace,
+                m.fn_count,
+                &m.module_hash[..12]
+            );
+        }
     }
     Ok(())
 }
@@ -78,10 +72,7 @@ pub(crate) fn cmd_plate_verify(
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        let (out, err) =
-            format_verify_dir_report_wasm(1, &report, &plan.name, &plan.merkle_hash[..16]);
-        print!("{out}");
-        eprint!("{err}");
+        print_verify_dir_report(1, &report, &plan.name, &plan.merkle_hash[..16]);
     }
     if !report.passed {
         bail!("plate verification failed");
@@ -401,8 +392,7 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
         ..RunConfig::default()
     };
     let out_label = out_dir.display().to_string();
-    let raw = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
+    let msg_bytes = terrane::wasm::call_cli_framed(
         "run_bootstrap",
         &[
             WasmArg::Scalar(i64::from(check_only)),
@@ -410,19 +400,9 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
             WasmArg::Scalar(i64::from(has_r0)),
             WasmArg::Bytes(out_label.as_bytes()),
         ],
-        OutputKind::Bytes,
         &cfg,
     )
-    .context("self-hosted cli.wasm::run_bootstrap failed")?
-    .output_bytes
-    .context("cli.wasm::run_bootstrap returned no bytes")?;
-    let (&status, msg_bytes) = raw
-        .split_first()
-        .context("cli.wasm::run_bootstrap returned empty response")?;
-    let msg = String::from_utf8_lossy(msg_bytes);
-    if status != 0 {
-        bail!("{msg}");
-    }
-    println!("{msg}");
+    .map_err(anyhow::Error::msg)?;
+    println!("{}", String::from_utf8_lossy(&msg_bytes));
     Ok(())
 }

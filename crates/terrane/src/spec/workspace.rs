@@ -7,9 +7,7 @@ use crate::spec::parse_spec;
 use crate::spec::policy::collect_ancestor_bindings;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use crate::wasm::tlv::TlvReader;
-use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, parse_module, run_wasm_args,
-};
+use crate::wasm::{RunConfig, WasmArg, call_cli_framed, parse_module};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -103,30 +101,18 @@ fn plan_workspace_self_hosted(
         fs_max_file_bytes: 4 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let raw = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
+    let rest = call_cli_framed(
         "plan_workspace",
         &[
             WasmArg::Bytes(specs_label.as_bytes()),
             WasmArg::Bytes(src_label.as_bytes()),
         ],
-        OutputKind::Bytes,
         &run_cfg,
-    )
-    .map_err(|e| format!("self-hosted cli.wasm::plan_workspace failed: {e}"))?
-    .output_bytes
-    .ok_or_else(|| "cli.wasm::plan_workspace returned no bytes".to_owned())?;
-
-    decode_workspace_plan(&raw)
+    )?;
+    decode_workspace_plan(&rest)
 }
 
-fn decode_workspace_plan(raw: &[u8]) -> Result<(usize, Vec<PlannedSpec>), String> {
-    let Some((&status, rest)) = raw.split_first() else {
-        return Err("cli.wasm::plan_workspace returned empty output".to_owned());
-    };
-    if status != 0 {
-        return Err(String::from_utf8_lossy(rest).into_owned());
-    }
+fn decode_workspace_plan(rest: &[u8]) -> Result<(usize, Vec<PlannedSpec>), String> {
     let mut r = TlvReader::new(rest, "plan_workspace");
     let map_e = |e| format!("cli.wasm::plan_workspace malformed TLV: {e}");
     let policies_loaded = r.read_u32().map_err(map_e)?;
@@ -368,8 +354,7 @@ pub fn generate_api_docs_with_logo(
         ]),
         ..RunConfig::default()
     };
-    let run = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
+    let p = crate::wasm::call_cli_framed(
         "generate_docs",
         &[
             WasmArg::Bytes(b"in"),
@@ -377,23 +362,15 @@ pub fn generate_api_docs_with_logo(
             WasmArg::Bytes(env!("CARGO_PKG_VERSION").as_bytes()),
             WasmArg::Bytes(logo_name.as_bytes()),
         ],
-        OutputKind::Bytes,
         &cfg,
-    )
-    .map_err(|e| format!("self-hosted cli.wasm::generate_docs failed: {e}"))?;
-    let raw = run
-        .output_bytes
-        .ok_or_else(|| "cli.wasm::generate_docs returned no status bytes".to_owned())?;
-    let (&status, p) = raw
-        .split_first()
-        .ok_or_else(|| "cli.wasm::generate_docs returned empty status".to_owned())?;
-    if status != 0 {
-        return Err(String::from_utf8_lossy(p).into_owned());
-    }
-    if p.len() < 12 {
-        return Err("cli.wasm::generate_docs returned truncated summary".to_owned());
-    }
-    let u32_at = |o: usize| u32::from_le_bytes([p[o], p[o + 1], p[o + 2], p[o + 3]]) as usize;
+    )?;
+    let mut r = TlvReader::new(&p, "generate_docs");
+    let e = |err: crate::wasm::RuntimeError| err.to_string();
+    let (modules_documented, plates_indexed, functions_documented) = (
+        r.read_u32().map_err(e)?,
+        r.read_u32().map_err(e)?,
+        r.read_u32().map_err(e)?,
+    );
     if let Some((name, bytes)) = logo_asset {
         let dest = out_dir.join(&name);
         fs::write(&dest, bytes)
@@ -401,8 +378,8 @@ pub fn generate_api_docs_with_logo(
     }
     Ok(DocGenReport {
         out_dir: out_dir.display().to_string(),
-        modules_documented: u32_at(0),
-        plates_indexed: u32_at(4),
-        functions_documented: u32_at(8),
+        modules_documented,
+        plates_indexed,
+        functions_documented,
     })
 }

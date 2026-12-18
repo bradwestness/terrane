@@ -7,7 +7,6 @@ pub mod bootstrap;
 mod bridge;
 pub mod chan_rt;
 pub mod component_emit;
-mod component_host;
 pub mod component_rt;
 pub mod db_rt;
 mod engine;
@@ -25,7 +24,6 @@ pub mod tlv;
 mod typed_bridge;
 mod typed_val;
 mod wasm_exec_rt;
-mod wasm_exec_typed;
 
 pub use bootstrap::{
     BOOTSTRAP_CHECKER_WASM, BOOTSTRAP_CLI_WASM, BOOTSTRAP_DOC_EMIT_WASM, BOOTSTRAP_EMITTER_WASM,
@@ -40,7 +38,8 @@ pub use bootstrap::{
     with_bootstrap_override,
 };
 pub use bridge::{
-    BytesRunResult, OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
+    BytesRunResult, OutputKind, WasmArg, call_cli_bytes, call_cli_framed, call_cli_framed_default,
+    run_wasm_args, run_wasm_with_bytes,
 };
 pub use component_emit::{compose_components, emit_component, is_wasm_component, to_wit_kebab};
 pub use component_rt::{precompile_component_aot, run_component_typed};

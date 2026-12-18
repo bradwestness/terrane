@@ -1,9 +1,7 @@
 //! Self-hosted WebAssembly compiler pipeline CLI runners (`lex`, `parse`, `check`,
 //! `prove`, `emit`, `run`, and `verify --self-hosted`).
 
-use crate::cli::cli_workspace::{
-    format_check_diagnostics_wasm, format_check_summary_wasm, format_prove_report_wasm,
-};
+use crate::cli::cli_workspace::format_prove_report;
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeSet;
 use std::fs;
@@ -58,10 +56,19 @@ pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
 }
 
 pub(crate) fn print_check_diagnostics(file: &Path, report: &SelfHostCheckOutput) {
-    eprint!(
-        "{}",
-        format_check_diagnostics_wasm(&file.display().to_string(), report)
-    );
+    for d in &report.diagnostics {
+        eprintln!(
+            "[{}] ({}:{}:{}): {}",
+            d.code.code_str(),
+            file.display(),
+            d.span.line,
+            d.span.col,
+            d.message
+        );
+        if let Some(snip) = d.snippet.as_deref().filter(|s| !s.is_empty()) {
+            eprintln!("{snip}");
+        }
+    }
 }
 
 fn module_stem(file: &Path) -> &str {
@@ -143,16 +150,18 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(report)?);
     } else if report.ok {
+        let eff = if report.effects.is_empty() {
+            "pure".to_owned()
+        } else {
+            report.effects.join(",")
+        };
         println!(
-            "{}",
-            format_check_summary_wasm(
-                report.fn_count,
-                &report.effects.join(","),
-                report.contract_count,
-                report.checker_wasm_bytes,
-                report.check_fuel,
-                report.total_arena_bytes
-            )
+            "self-hosted check ok: {} function(s), effects=[{eff}], contracts={} (checker={}B, fuel={}, arena={}B)",
+            report.fn_count,
+            report.contract_count,
+            report.checker_wasm_bytes,
+            report.check_fuel,
+            report.total_arena_bytes
         );
     } else {
         print_check_diagnostics(file, report);
@@ -263,19 +272,13 @@ pub(crate) fn emit_native_binary(source: &str) -> Result<(Vec<u8>, &'static str)
     let (export, kind) = ("emit_native_macho_arm64", "native ARM64 Mach-O");
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     let (export, kind) = ("emit_native_elf64_x86_64", "native Linux x86-64 ELF64");
-    let raw = terrane::wasm::call_cli_bytes(
+    let payload = terrane::wasm::call_cli_framed_default(
         export,
         &[terrane::wasm::WasmArg::Bytes(source.as_bytes())],
         4_000_000_000,
     )
-    .with_context(|| format!("self-hosted cli.wasm::{export} failed"))?;
-    let Some((&status, payload)) = raw.split_first() else {
-        bail!("cli.wasm::{export} returned empty output");
-    };
-    if status != 0 {
-        bail!("{}", String::from_utf8_lossy(payload));
-    }
-    Ok((payload.to_vec(), kind))
+    .map_err(anyhow::Error::msg)?;
+    Ok((payload, kind))
 }
 
 pub(crate) fn write_artifact_file(out: &Path, bytes: &[u8], exec: bool) -> Result<()> {
@@ -388,7 +391,7 @@ pub(crate) fn cmd_prove_self_hosted(
     } else {
         print!(
             "{}",
-            format_prove_report_wasm(
+            format_prove_report(
                 &report,
                 BOOTSTRAP_VCGEN_WASM.len(),
                 compiled.vcgen_fuel,

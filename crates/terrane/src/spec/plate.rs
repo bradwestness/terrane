@@ -13,9 +13,7 @@ use crate::spec::markdown::md_err;
 use crate::spec::parse_spec;
 use crate::spec::plate_plan::inspect_plate;
 use crate::wasm::tlv::TlvReader;
-use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_bytes, parse_module, run_wasm_args,
-};
+use crate::wasm::{RunConfig, WasmArg, call_cli_bytes, call_cli_framed, parse_module};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -122,18 +120,12 @@ pub fn read_module_source(path: &Path) -> Result<String, String> {
         w.push_u32_str(&src);
     }
     let req = w.into_vec();
-    let raw = crate::wasm::call_cli_bytes(
+    let body = crate::wasm::call_cli_framed_default(
         "merge_module_parts",
-        &[crate::wasm::WasmArg::Bytes(&req)],
+        &[WasmArg::Bytes(&req)],
         500_000_000,
-    )
-    .map_err(|e| format!("merge_module_parts failed: {e}"))?;
-    let (&status, body) = raw
-        .split_first()
-        .ok_or_else(|| "merge_module_parts returned empty output".to_owned())?;
-    let text = String::from_utf8(body.to_vec())
-        .map_err(|e| format!("merge_module_parts returned non-UTF-8: {e}"))?;
-    if status == 0 { Ok(text) } else { Err(text) }
+    )?;
+    String::from_utf8(body).map_err(|e| format!("merge_module_parts returned non-UTF-8: {e}"))
 }
 
 /// Parsed `_plate.trn.v.md` manifest declaring a plate's capability ceiling and bundled sub-plates.
@@ -267,11 +259,7 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
     } else {
         None
     };
-    let bcnt = r.read_u32().map_err(e)?;
-    let mut bindings = BTreeMap::new();
-    for _ in 0..bcnt {
-        bindings.insert(r.read_str().map_err(e)?, r.read_str().map_err(e)?);
-    }
+    let bindings = r.read_str_map().map_err(e)?;
     Ok(PlateManifest {
         name,
         capabilities,
@@ -280,6 +268,27 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
         entrypoint,
         bindings,
     })
+}
+
+pub(crate) fn load_planned_member(
+    plates_root: &Path,
+    m: &crate::spec::plate_plan::PlateMemberMetadata,
+) -> Result<(PathBuf, PathBuf, Spec, Module), String> {
+    let (spec_path, module_path) = (
+        plates_root.join(&m.spec_rel),
+        plates_root.join(&m.module_rel),
+    );
+    let spec_raw = fs::read_to_string(&spec_path)
+        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
+    let mut spec = parse_spec(&spec_raw)
+        .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
+    spec.capabilities = m.capabilities.clone();
+    spec.budget = m.budget.clone();
+    crate::spec::policy::collect_ancestor_bindings(&spec_path, &mut spec.bindings);
+    let mod_raw = read_module_source(&module_path)?;
+    let module = parse_module(&mod_raw)
+        .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
+    Ok((spec_path, module_path, spec, module))
 }
 
 /// Resolves a standalone plate (and any recursively included sub-plates) under `plates_root`.
@@ -293,18 +302,7 @@ pub fn load_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlate,
     let manifest_path = plan.has_manifest.then(|| plate_dir.join(PLATE_FILENAME));
     let mut members = BTreeMap::new();
     for m in plan.members {
-        let spec_path = plates_root.join(&m.spec_rel);
-        let module_path = plates_root.join(&m.module_rel);
-        let spec_raw = fs::read_to_string(&spec_path)
-            .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
-        let mut spec = parse_spec(&spec_raw)
-            .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
-        spec.capabilities = m.capabilities;
-        spec.budget = m.budget;
-        crate::spec::policy::collect_ancestor_bindings(&spec_path, &mut spec.bindings);
-        let mod_raw = read_module_source(&module_path)?;
-        let module = parse_module(&mod_raw)
-            .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
+        let (spec_path, module_path, spec, module) = load_planned_member(plates_root, &m)?;
         members.insert(
             m.namespace.clone(),
             PlateMember {
@@ -369,20 +367,8 @@ pub fn resolve_plate_target(
             fs_max_file_bytes: 4 * 1024 * 1024,
             ..RunConfig::default()
         };
-        let raw = run_wasm_args(
-            BOOTSTRAP_CLI_WASM,
-            "discover_executable_plates",
-            &[],
-            OutputKind::Bytes,
-            &cfg,
-        )
-        .map_err(|e| format!("discover_executable_plates failed: {e}"))?
-        .output_bytes
-        .ok_or_else(|| "discover_executable_plates returned no bytes".to_owned())?;
-        let Some((&0, rest)) = raw.split_first() else {
-            return Err("discover_executable_plates returned error status".to_owned());
-        };
-        let mut r = TlvReader::new(rest, "discover_executable_plates");
+        let rest = call_cli_framed("discover_executable_plates", &[], &cfg)?;
+        let mut r = TlvReader::new(&rest, "discover_executable_plates");
         let found = r.read_str_list().map_err(|e| e.to_string())?;
         r.expect_eof().map_err(|e| e.to_string())?;
         if found.len() == 1 {

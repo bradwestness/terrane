@@ -6,7 +6,7 @@
 
 use crate::wasm::fs_rt::{alloc_guest_bytes, read_guest_bytes};
 use crate::wasm::host_config::{RunConfig, RuntimeError, SimNetPeer};
-use crate::wasm::runtime::VirtualHost;
+use crate::wasm::runtime::{VirtualHost, wrap_env};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use wasmtime::{Caller, Linker};
 
@@ -221,65 +221,46 @@ fn handle_net_send(
 
 /// Registers `env.net.{connect, send, recv, close}` on the Wasmtime linker.
 pub(crate) fn register_net_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
-    linker
-        .func_wrap(
-            "env",
-            "net.connect",
-            |mut caller: Caller<'_, VirtualHost>, addr_handle: i64| {
-                handle_net_connect(&mut caller, addr_handle)
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "net.send",
-            |mut caller: Caller<'_, VirtualHost>, sock: i64, data_handle: i64| {
-                handle_net_send(&mut caller, sock, data_handle)
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "net.recv",
-            |mut caller: Caller<'_, VirtualHost>, sock: i64| -> wasmtime::Result<i64> {
-                let data = {
-                    let net = &mut caller.data_mut().net_state;
-                    if net.offline {
-                        net.blocked += 1;
-                        Vec::new()
-                    } else if let Some(s) = net.get_sock_mut(sock) {
-                        if s.closed {
-                            Vec::new()
-                        } else if let Some(frame) = s.inbox.pop_front() {
-                            net.recvs += 1;
-                            frame
-                        } else {
-                            Vec::new()
-                        }
-                    } else {
-                        Vec::new()
-                    }
-                };
-                alloc_guest_bytes(&mut caller, &data, "net.recv")
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    linker
-        .func_wrap(
-            "env",
-            "net.close",
-            |mut caller: Caller<'_, VirtualHost>, sock: i64| {
-                if let Some(s) = caller.data_mut().net_state.get_sock_mut(sock) {
-                    s.closed = true;
+    wrap_env(
+        linker,
+        "net.connect",
+        |mut c: Caller<'_, VirtualHost>, a: i64| handle_net_connect(&mut c, a),
+    )?;
+    wrap_env(
+        linker,
+        "net.send",
+        |mut c: Caller<'_, VirtualHost>, s: i64, d: i64| handle_net_send(&mut c, s, d),
+    )?;
+    wrap_env(
+        linker,
+        "net.recv",
+        |mut c: Caller<'_, VirtualHost>, s: i64| -> wasmtime::Result<i64> {
+            let data = {
+                let net = &mut c.data_mut().net_state;
+                if net.offline {
+                    net.blocked += 1;
+                    Vec::new()
+                } else if let Some(frame) = net
+                    .get_sock_mut(s)
+                    .filter(|sk| !sk.closed)
+                    .and_then(|sk| sk.inbox.pop_front())
+                {
+                    net.recvs += 1;
+                    frame
+                } else {
+                    Vec::new()
                 }
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-
-    Ok(())
+            };
+            alloc_guest_bytes(&mut c, &data, "net.recv")
+        },
+    )?;
+    wrap_env(
+        linker,
+        "net.close",
+        |mut c: Caller<'_, VirtualHost>, s: i64| {
+            if let Some(sk) = c.data_mut().net_state.get_sock_mut(s) {
+                sk.closed = true;
+            }
+        },
+    )
 }

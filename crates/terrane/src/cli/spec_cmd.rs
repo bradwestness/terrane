@@ -1,9 +1,8 @@
 //! Spec, graph, WIT, `OpenAPI`, lint, test, and API documentation CLI command handlers.
 
 use crate::cli::cli_workspace::{
-    format_graph_snapshot_wasm, format_parse_error_report, format_verifiedmark_dir_report,
-    format_verifiedmark_report, format_verify_dir_report_wasm, format_verify_summary_wasm,
-    parse_i64_csv_wasm,
+    format_parse_error_report, format_verifiedmark_dir_report, format_verifiedmark_report,
+    print_verify_dir_report,
 };
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
@@ -47,7 +46,17 @@ pub(crate) fn cmd_graph(file: &Path, json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&snap)?);
     } else {
-        print!("{}", format_graph_snapshot_wasm(&snap));
+        println!("module {}\nroot   blake3:{}", snap.module, snap.root_hash.0);
+        for n in &snap.nodes {
+            println!(
+                "  {}  {}  eff=[{}]  contracts={}  callees={:?}",
+                &n.hash.0[..n.hash.0.len().min(12)],
+                n.name,
+                n.effects.join(","),
+                n.contract_count,
+                n.callees
+            );
+        }
     }
     Ok(())
 }
@@ -82,9 +91,7 @@ pub(crate) fn cmd_verify(
         if json {
             println!("{}", format_verifiedmark_dir_report(&dir_report));
         } else {
-            let (out, err) = format_verify_dir_report_wasm(0, &dir_report, "", "");
-            print!("{out}");
-            eprint!("{err}");
+            print_verify_dir_report(0, &dir_report, "", "");
         }
         if !dir_report.passed {
             bail!("directory spec verification failed");
@@ -142,23 +149,27 @@ pub(crate) fn cmd_verify(
     Ok(())
 }
 
-fn print_verify_outcome(report: &VerifyReport) {
-    let summary = format_verify_summary_wasm(
-        report.passed,
-        &report.module,
-        &report.spec,
-        report.obligations_proved,
-        report.obligations_total,
-        report.scenarios_passed,
-        report.wasm_bytes.unwrap_or(0),
-        report.peak_fuel,
-        report.peak_arena_bytes,
-    );
-    if report.passed {
-        println!("{summary}");
+fn print_verify_outcome(r: &VerifyReport) {
+    if r.passed {
+        println!(
+            "verify ok: '{}' satisfies spec '{}' (proofs={}/{}, scenarios={}, wasm={}B, peak_fuel={}, peak_arena={}B)",
+            r.module,
+            r.spec,
+            r.obligations_proved,
+            r.obligations_total,
+            r.scenarios_passed,
+            r.wasm_bytes.unwrap_or(0),
+            r.peak_fuel,
+            r.peak_arena_bytes
+        );
     } else {
-        eprintln!("{summary} ({} failure(s))", report.failures.len());
-        for f in &report.failures {
+        eprintln!(
+            "verify FAILED: '{}' violated spec '{}' ({} failure(s))",
+            r.module,
+            r.spec,
+            r.failures.len()
+        );
+        for f in &r.failures {
             eprintln!("  [{}] {}", f.stage, f.message);
             if let Some(w) = &f.witness {
                 eprintln!("    witness: {w:?}");
@@ -191,7 +202,14 @@ pub(crate) fn cmd_doc(specs_dir: &Path, out: &Path, logo: Option<&Path>, json: b
 }
 
 pub(crate) fn parse_i64_args(raw: &str) -> Result<Vec<i64>> {
-    parse_i64_csv_wasm(raw)
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse::<i64>()
+                .map_err(|_| anyhow::anyhow!("invalid integer argument '{s}'"))
+        })
+        .collect()
 }
 
 pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<()> {
@@ -212,27 +230,17 @@ pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<(
         fs_read_only: true,
         ..RunConfig::default()
     };
-    let raw = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
+    let rest = terrane::wasm::call_cli_framed(
         "export_openapi",
         &[
             WasmArg::Scalar(mode),
             WasmArg::Bytes(vfs_target.as_bytes()),
             WasmArg::Bytes(display_label.as_bytes()),
         ],
-        OutputKind::Bytes,
         &cfg,
     )
-    .context("self-hosted cli.wasm::export_openapi failed")?
-    .output_bytes
-    .unwrap_or_default();
-    let Some((&status, rest)) = raw.split_first() else {
-        bail!("cli.wasm::export_openapi returned empty output");
-    };
-    if status != 0 {
-        bail!("{}", String::from_utf8_lossy(rest));
-    }
-    let mut r = TlvReader::new(rest, "export_openapi");
+    .map_err(anyhow::Error::msg)?;
+    let mut r = TlvReader::new(&rest, "export_openapi");
     let spec_rel = r.read_str()?;
     let compact = std::str::from_utf8(&rest[rest.len() - r.remaining()..])
         .context("cli.wasm::export_openapi produced invalid UTF-8")?;

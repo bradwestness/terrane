@@ -3,9 +3,138 @@
 mod cli;
 
 use anyhow::{Context, Result, bail};
-use cli::cli_bridge::{
-    CliFields, CliOutcome, DEFAULT_RUN_SEED, DEFAULT_VERIFY_SEED, parse_cli_argv,
-};
+use terrane::wasm::tlv::TlvReader;
+use terrane::wasm::{WasmArg, call_cli_bytes};
+
+const DEFAULT_RUN_SEED: u64 = 0x5EED_CAFE_1234_5678;
+const DEFAULT_VERIFY_SEED: u64 = 0x7E44_A4E0_0000_0001;
+const CLI_BRIDGE_FUEL: u64 = 5_000_000;
+
+enum CliOutcome {
+    Command(u8, Box<CliFields>),
+    Print(String),
+    UsageError(String),
+}
+
+#[derive(Default)]
+struct CliFields {
+    pos: std::vec::IntoIter<String>,
+    flags: u64,
+    z3: Option<String>,
+    smt_mode: Option<SmtMode>,
+    fns: Vec<String>,
+    spec: Option<PathBuf>,
+    out: Option<PathBuf>,
+    args: Option<String>,
+    seed: Option<u64>,
+    fuel: Option<u64>,
+    compiler_dir: Option<PathBuf>,
+    plates_dir: Option<PathBuf>,
+    plate_args: Vec<String>,
+    fs_root: Option<PathBuf>,
+    filter: Option<String>,
+    host: Option<String>,
+    port: Option<u16>,
+    profile: Option<LintProfile>,
+    logo: Option<PathBuf>,
+    deps: Vec<String>,
+    hash: Option<String>,
+}
+
+impl CliFields {
+    fn has(&self, tag: u8) -> bool {
+        (self.flags & (1u64 << u32::from(tag))) != 0
+    }
+    fn next_path(&mut self, label: &str) -> Result<PathBuf> {
+        self.pos
+            .next()
+            .map(PathBuf::from)
+            .with_context(|| format!("missing {label}"))
+    }
+    fn z3_bin(&mut self) -> String {
+        self.z3.take().unwrap_or_else(|| "z3".to_owned())
+    }
+}
+
+fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
+    let argv_nul = raw_args.join("\0");
+    let bytes = call_cli_bytes(
+        "parse_argv",
+        &[
+            WasmArg::Bytes(argv_nul.as_bytes()),
+            WasmArg::Bytes(env!("CARGO_PKG_VERSION").as_bytes()),
+        ],
+        CLI_BRIDGE_FUEL,
+    )
+    .context("self-hosted cli.wasm::parse_argv failed")?;
+    let Some((&status, rest)) = bytes.split_first() else {
+        bail!("cli.wasm::parse_argv returned empty output");
+    };
+    match status {
+        1 => Ok(CliOutcome::Print(
+            String::from_utf8_lossy(rest).into_owned(),
+        )),
+        2 => Ok(CliOutcome::UsageError(
+            String::from_utf8_lossy(rest).into_owned(),
+        )),
+        0 => {
+            let mut r = TlvReader::new(rest, "parse_argv");
+            let cmd_id = r.read_u8()?;
+            let (mut pos, mut f) = (Vec::new(), CliFields::default());
+            while r.remaining() > 0 {
+                let (tag, val) = (r.read_u8()?, r.read_str()?);
+                match tag {
+                    1 => pos.push(val),
+                    2..=9 | 22..=24 | 29 | 31 | 34 => f.flags |= 1u64 << u32::from(tag),
+                    10 => f.z3 = Some(val),
+                    11 => f.smt_mode = Some(val.parse().map_err(anyhow::Error::msg)?),
+                    12 => f.fns.push(val),
+                    13 => f.spec = Some(PathBuf::from(val)),
+                    14 => f.out = Some(PathBuf::from(val)),
+                    15 => f.args = Some(val),
+                    16 => {
+                        f.seed = Some(
+                            val.parse()
+                                .with_context(|| format!("invalid --seed '{val}'"))?,
+                        );
+                    }
+                    17 => {
+                        f.fuel = Some(
+                            val.parse()
+                                .with_context(|| format!("invalid --fuel '{val}'"))?,
+                        );
+                    }
+                    18 => f.compiler_dir = Some(PathBuf::from(val)),
+                    19 => f.plates_dir = Some(PathBuf::from(val)),
+                    20 => f.plate_args.push(val),
+                    21 => f.fs_root = Some(PathBuf::from(val)),
+                    25 => f.filter = Some(val),
+                    26 => f.host = Some(val),
+                    27 => {
+                        f.port = Some(
+                            val.parse()
+                                .with_context(|| format!("invalid --port '{val}'"))?,
+                        );
+                    }
+                    28 => {
+                        f.profile = Some(match val.as_str() {
+                            "core" => LintProfile::Core,
+                            "wasm" => LintProfile::Wasm,
+                            other => bail!("invalid --profile '{other}'"),
+                        });
+                    }
+                    30 => f.logo = Some(PathBuf::from(val)),
+                    32 => f.deps.push(val),
+                    33 => f.hash = Some(val),
+                    other => bail!("unknown CLI TLV tag {other}"),
+                }
+            }
+            f.pos = pos.into_iter();
+            Ok(CliOutcome::Command(cmd_id, Box::new(f)))
+        }
+        other => bail!("cli.wasm::parse_argv returned unknown status {other}"),
+    }
+}
 use cli::init_cmd::{InitMode, cmd_compose_plate, cmd_init, cmd_run_component_file, cmd_std_list};
 use cli::mcp;
 use cli::plate_cmd::{

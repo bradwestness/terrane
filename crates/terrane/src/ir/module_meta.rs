@@ -2,7 +2,7 @@
 //! (`plates/cli/spec/ir_meta.trn`) and canonical module printer for Terrane IR.
 
 use crate::ir::types::{
-    ConstDef, Effect, EnumDef, FieldDef, Function, Module, Param, ParamMode, Span, StructDef, Type,
+    ConstDef, EnumDef, FieldDef, Function, Module, Param, ParamMode, Span, StructDef, Type,
     VariantDef,
 };
 use crate::wasm::tlv::TlvReader;
@@ -56,21 +56,11 @@ fn tlv_err(e: impl std::fmt::Display) -> ParseError {
     }
 }
 
-fn decode_type_name(tok: String) -> Type {
-    match tok.as_str() {
-        "i32" => Type::I32,
-        "i64" => Type::I64,
-        "f64" => Type::F64,
-        "bool" => Type::Bool,
-        "unit" => Type::Unit,
-        "buf" => Type::Buf,
-        "bytes" => Type::Bytes,
-        _ => Type::Named(tok),
-    }
-}
-
-fn decode_effect_mask(mask: u16) -> BTreeSet<Effect> {
-    crate::spec::policy::mask_to_effects(mask)
+fn read_span(r: &mut TlvReader<'_>) -> Result<Span, ParseError> {
+    Ok(Span::new(
+        r.read_u32().map_err(tlv_err)?,
+        r.read_u32().map_err(tlv_err)?,
+    ))
 }
 
 fn decode_header_status(r: &mut TlvReader<'_>) -> Result<(), ParseError> {
@@ -98,10 +88,7 @@ fn decode_header_status(r: &mut TlvReader<'_>) -> Result<(), ParseError> {
 
 fn decode_function_record(r: &mut TlvReader<'_>) -> Result<Function, ParseError> {
     let name = r.read_str().map_err(tlv_err)?;
-    let span = Span::new(
-        r.read_u32().map_err(tlv_err)?,
-        r.read_u32().map_err(tlv_err)?,
-    );
+    let span = read_span(r)?;
     let pcnt = r.read_u32().map_err(tlv_err)?;
     let mut params = Vec::with_capacity(pcnt.min(64));
     for _ in 0..pcnt {
@@ -113,11 +100,8 @@ fn decode_function_record(r: &mut TlvReader<'_>) -> Result<Function, ParseError>
             m => return Err(tlv_err(format!("invalid param mode tag {m}"))),
         };
         let pname = r.read_str().map_err(tlv_err)?;
-        let ty = decode_type_name(r.read_str().map_err(tlv_err)?);
-        let pspan = Span::new(
-            r.read_u32().map_err(tlv_err)?,
-            r.read_u32().map_err(tlv_err)?,
-        );
+        let ty = Type::from_name(r.read_str().map_err(tlv_err)?);
+        let pspan = read_span(r)?;
         params.push(Param {
             mode,
             name: pname,
@@ -126,18 +110,14 @@ fn decode_function_record(r: &mut TlvReader<'_>) -> Result<Function, ParseError>
         });
     }
     let eff_mask = u16::try_from(r.read_u16().map_err(tlv_err)?).unwrap_or(0);
-    let ret = decode_type_name(r.read_str().map_err(tlv_err)?);
+    let ret = Type::from_name(r.read_str().map_err(tlv_err)?);
     let contract_count = r.read_u32().map_err(tlv_err)?;
-    let ccnt = r.read_u32().map_err(tlv_err)?;
-    let mut callees = BTreeSet::new();
-    for _ in 0..ccnt {
-        callees.insert(r.read_str().map_err(tlv_err)?);
-    }
+    let callees: BTreeSet<String> = r.read_str_list().map_err(tlv_err)?.into_iter().collect();
     let canonical_src = r.read_str().map_err(tlv_err)?;
     Ok(Function {
         name,
         params,
-        effects: decode_effect_mask(eff_mask),
+        effects: crate::spec::policy::mask_to_effects(eff_mask),
         ret,
         canonical_src,
         callees,
@@ -155,16 +135,13 @@ pub fn decode_module_meta_tlv(raw: &[u8]) -> Result<Module, ParseError> {
     let mut structs = Vec::with_capacity(scnt.min(64));
     for _ in 0..scnt {
         let sname = r.read_str().map_err(tlv_err)?;
-        let span = Span::new(
-            r.read_u32().map_err(tlv_err)?,
-            r.read_u32().map_err(tlv_err)?,
-        );
+        let span = read_span(&mut r)?;
         let fcnt = r.read_u32().map_err(tlv_err)?;
         let mut fields = Vec::with_capacity(fcnt.min(64));
         for _ in 0..fcnt {
             fields.push(FieldDef {
                 name: r.read_str().map_err(tlv_err)?,
-                ty: decode_type_name(r.read_str().map_err(tlv_err)?),
+                ty: Type::from_name(r.read_str().map_err(tlv_err)?),
             });
         }
         structs.push(StructDef {
@@ -188,7 +165,7 @@ pub fn decode_module_meta_tlv(raw: &[u8]) -> Result<Module, ParseError> {
             let tfcnt = r.read_u32().map_err(tlv_err)?;
             let mut fields = Vec::with_capacity(tfcnt.min(16));
             for _ in 0..tfcnt {
-                fields.push(decode_type_name(r.read_str().map_err(tlv_err)?));
+                fields.push(Type::from_name(r.read_str().map_err(tlv_err)?));
             }
             variants.push(VariantDef {
                 name: vname,
@@ -205,7 +182,7 @@ pub fn decode_module_meta_tlv(raw: &[u8]) -> Result<Module, ParseError> {
     let mut consts = Vec::with_capacity(ccnt.min(64));
     for _ in 0..ccnt {
         let cname = r.read_str().map_err(tlv_err)?;
-        let ty = decode_type_name(r.read_str().map_err(tlv_err)?);
+        let ty = Type::from_name(r.read_str().map_err(tlv_err)?);
         let raw_value = r.read_str().map_err(tlv_err)?;
         let span = Span::new(
             r.read_u32().map_err(tlv_err)?,

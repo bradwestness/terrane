@@ -8,8 +8,7 @@ use std::path::{Path, PathBuf};
 use terrane::spec::EMBEDDED_STD_SPECS;
 use terrane::wasm::tlv::TlvReader;
 use terrane::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, TypedVal, WasmArg, call_cli_bytes,
-    compose_components, run_component_typed, run_wasm_args,
+    RunConfig, TypedVal, WasmArg, call_cli_bytes, compose_components, run_component_typed,
 };
 
 const CLI_FS_CAP_MASK: u16 = 1 | 2 | 32 | 64 | 512 | 1024;
@@ -77,27 +76,17 @@ pub(crate) fn cmd_init(name: Option<&str>, mode: InitMode, force: bool, json: bo
         wasm_exec_offline: true,
         ..RunConfig::default()
     };
-    let raw = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
+    let rest = terrane::wasm::call_cli_framed(
         "init_project",
         &[
             WasmArg::Bytes(slug.as_bytes()),
             WasmArg::Scalar(mode.as_i64()),
             WasmArg::Scalar(i64::from(force)),
         ],
-        OutputKind::Bytes,
         &cfg,
     )
-    .context("self-hosted cli.wasm::init_project failed")?
-    .output_bytes
-    .context("cli.wasm::init_project returned no bytes")?;
-    let (&status, rest) = raw
-        .split_first()
-        .context("cli.wasm::init_project returned empty output")?;
-    if status != 0 {
-        bail!("{}", String::from_utf8_lossy(rest));
-    }
-    let files = TlvReader::new(rest, "init_project").read_str_list()?;
+    .map_err(anyhow::Error::msg)?;
+    let files = TlvReader::new(&rest, "init_project").read_str_list()?;
     if json {
         println!(
             "{}",
@@ -167,27 +156,16 @@ pub(crate) fn query_std_catalog(
         wasm_exec_offline: true,
         ..RunConfig::default()
     };
-    let raw = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
+    let rest = terrane::wasm::call_cli_framed(
         "list_std_catalog",
         &[
             WasmArg::Bytes(filter.as_bytes()),
             WasmArg::Scalar(i64::from(json)),
         ],
-        OutputKind::Bytes,
         &cfg,
     )
-    .context("self-hosted cli.wasm::list_std_catalog failed")?
-    .output_bytes
-    .context("cli.wasm::list_std_catalog returned no bytes")?;
-    let (&status, rest) = raw
-        .split_first()
-        .context("cli.wasm::list_std_catalog returned empty output")?;
-    let text = String::from_utf8(rest.to_vec()).context("non-UTF-8 std catalog output")?;
-    if status != 0 {
-        bail!("{text}");
-    }
-    Ok(text)
+    .map_err(anyhow::Error::msg)?;
+    String::from_utf8(rest).context("non-UTF-8 std catalog output")
 }
 
 pub(crate) fn cmd_std_list(

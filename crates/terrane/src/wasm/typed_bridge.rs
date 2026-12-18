@@ -401,38 +401,26 @@ fn unmarshal_named_val(
     depth: usize,
 ) -> Result<TypedVal, RuntimeError> {
     if let Some(en) = ctx.enums.get(tname) {
-        if !en.has_payload() {
-            let tag = usize::try_from(raw).map_err(|_| {
-                RuntimeError::Wasmtime(format!("negative discriminant {raw} for enum '{tname}'"))
-            })?;
-            let vdef = en.variants.get(tag).ok_or_else(|| {
-                RuntimeError::Wasmtime(format!("invalid discriminant {tag} for enum '{tname}'"))
-            })?;
-            return Ok(TypedVal::Enum {
-                variant: vdef.name.clone(),
-                fields: Vec::new(),
-            });
-        }
-        let words = read_words_at_handle(ctx, store, raw, en.slot_count())?;
-        let tag = usize::try_from(words[0]).map_err(|_| {
+        let (tag_raw, payload_words) = if en.has_payload() {
+            let words = read_words_at_handle(ctx, store, raw, en.slot_count())?;
+            (words[0], words)
+        } else {
+            (raw, Vec::new())
+        };
+        let tag = usize::try_from(tag_raw).map_err(|_| {
             RuntimeError::Wasmtime(format!(
-                "negative discriminant {} for enum '{tname}'",
-                words[0]
+                "negative discriminant {tag_raw} for enum '{tname}'"
             ))
         })?;
         let vdef = en.variants.get(tag).ok_or_else(|| {
             RuntimeError::Wasmtime(format!("invalid discriminant {tag} for enum '{tname}'"))
         })?;
-        let mut fields = Vec::with_capacity(vdef.fields.len());
-        for (i, fty) in vdef.fields.iter().enumerate() {
-            fields.push(unmarshal_slot_i64(
-                words[1 + i],
-                fty,
-                ctx,
-                store,
-                depth + 1,
-            )?);
-        }
+        let fields = vdef
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(i, fty)| unmarshal_slot_i64(payload_words[1 + i], fty, ctx, store, depth + 1))
+            .collect::<Result<Vec<_>, _>>()?;
         return Ok(TypedVal::Enum {
             variant: vdef.name.clone(),
             fields,
@@ -464,21 +452,5 @@ fn read_words_at_handle(
     let mem = ctx
         .memory
         .ok_or_else(|| RuntimeError::Wasmtime("module does not export linear memory".to_owned()))?;
-    let (ptr, _) = unpack_handle(handle);
-    let byte_len = slot_count
-        .checked_mul(8)
-        .ok_or_else(|| RuntimeError::Wasmtime("record byte-length overflow".to_owned()))?;
-    let end = ptr
-        .checked_add(byte_len)
-        .ok_or_else(|| RuntimeError::Wasmtime("record address overflow".to_owned()))?;
-    let slice = mem.data(store).get(ptr..end).ok_or_else(|| {
-        RuntimeError::Wasmtime(format!(
-            "returned record handle ({ptr}..{end}) out of linear memory bounds"
-        ))
-    })?;
-    let mut out = Vec::with_capacity(slot_count);
-    for &chunk in slice.as_chunks::<8>().0 {
-        out.push(i64::from_le_bytes(chunk));
-    }
-    Ok(out)
+    crate::wasm::bridge::read_i64_slice_at(store, mem, unpack_handle(handle).0, slot_count)
 }

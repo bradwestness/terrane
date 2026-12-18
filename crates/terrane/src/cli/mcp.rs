@@ -1,6 +1,6 @@
 //! Minimal JSON-RPC 2.0 stdio MCP compiler oracle host bridge backed by `cli.wasm` (`cli/mcp/proto`).
 
-use crate::cli::cli_bridge::CLI_BRIDGE_FUEL;
+const CLI_BRIDGE_FUEL: u64 = 5_000_000;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -358,37 +358,37 @@ fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 }
 
 fn optional_smt_mode(args: &Value) -> Result<Option<SmtMode>, String> {
-    match args.get("smt_mode") {
-        None | Some(Value::Null) => Ok(None),
+    match args.get("smt_mode").filter(|v| !v.is_null()) {
+        None => Ok(None),
         Some(v) => v
             .as_str()
             .ok_or_else(|| "argument 'smt_mode' must be a string".to_owned())?
-            .parse::<SmtMode>()
+            .parse()
             .map(Some),
     }
 }
 
 fn optional_str<'a>(args: &'a Value, key: &str, default: &'a str) -> Result<&'a str, String> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(v) => v
-            .as_str()
-            .ok_or_else(|| format!("argument '{key}' must be a string")),
-    }
+    args.get(key)
+        .filter(|v| !v.is_null())
+        .map_or(Ok(default), |v| {
+            v.as_str()
+                .ok_or_else(|| format!("argument '{key}' must be a string"))
+        })
 }
 
 fn optional_u64(args: &Value, key: &str, default: u64) -> Result<u64, String> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(v) => v
-            .as_u64()
-            .ok_or_else(|| format!("argument '{key}' must be a non-negative integer (u64)")),
-    }
+    args.get(key)
+        .filter(|v| !v.is_null())
+        .map_or(Ok(default), |v| {
+            v.as_u64()
+                .ok_or_else(|| format!("argument '{key}' must be a non-negative integer (u64)"))
+        })
 }
 
 fn optional_i64_array(args: &Value, key: &str) -> Result<Vec<i64>, String> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(Vec::new()),
+    match args.get(key).filter(|v| !v.is_null()) {
+        None => Ok(Vec::new()),
         Some(Value::Array(arr)) => arr
             .iter()
             .enumerate()
@@ -403,18 +403,14 @@ fn optional_i64_array(args: &Value, key: &str) -> Result<Vec<i64>, String> {
 
 fn parse_fn_targets(args: &Value) -> Result<BTreeSet<String>, String> {
     let mut targets = BTreeSet::new();
-    if let Some(s) = args.get("function")
-        && !s.is_null()
-    {
+    if let Some(s) = args.get("function").filter(|v| !v.is_null()) {
         targets.insert(
             s.as_str()
                 .ok_or_else(|| "argument 'function' must be a string".to_owned())?
                 .to_owned(),
         );
     }
-    if let Some(list) = args.get("functions")
-        && !list.is_null()
-    {
+    if let Some(list) = args.get("functions").filter(|v| !v.is_null()) {
         let arr = list
             .as_array()
             .ok_or_else(|| "argument 'functions' must be an array of strings".to_owned())?;

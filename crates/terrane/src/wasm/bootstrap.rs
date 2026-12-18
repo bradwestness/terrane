@@ -15,9 +15,7 @@ use crate::wasm::self_host_driver::{
     CompileVerifyOutcome, CompileVerifyRequest, run_compile_verify_self_hosted,
 };
 use crate::wasm::self_host_orch::SelfHostPipeline;
-use crate::wasm::self_host_orch::{
-    SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
-};
+use crate::wasm::self_host_orch::{SelfHostVcOutput, SmtMode, generate_vcs_with_wasm_mode};
 use crate::wasm::self_host_parse::{ParseSummary, parse_sexpr_summary_with_wasm};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -190,10 +188,13 @@ pub fn parse_function(source: &str) -> Result<Function, ParseModuleError> {
 }
 
 fn call_cli_spec_export(fn_name: &str, spec_md: &str) -> Result<String, RuntimeError> {
-    let raw = call_cli_bytes(fn_name, &[WasmArg::Bytes(spec_md.as_bytes())], 50_000_000)?;
-    let payload = crate::wasm::tlv::split_status_frame(fn_name, &raw, 0, 1)?
-        .map_err(RuntimeError::Wasmtime)?;
-    String::from_utf8(payload.to_vec())
+    let payload = crate::wasm::call_cli_framed_default(
+        fn_name,
+        &[WasmArg::Bytes(spec_md.as_bytes())],
+        50_000_000,
+    )
+    .map_err(RuntimeError::Wasmtime)?;
+    String::from_utf8(payload)
         .map_err(|e| RuntimeError::Wasmtime(format!("cli.wasm::{fn_name} invalid UTF-8: {e}")))
 }
 
@@ -253,12 +254,7 @@ pub fn check_module_self_hosted(module: &Module) -> Result<SelfHostCheckOutput, 
 
 /// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` using embedded `smt_vcgen.wasm`.
 pub fn generate_vcs_for_source(source: &str) -> Result<SelfHostVcOutput, RuntimeError> {
-    generate_vcs_with_wasm(
-        &active_seed(PASS_LEXER),
-        &active_seed(PASS_PARSER),
-        &active_seed(PASS_VCGEN),
-        source,
-    )
+    generate_vcs_for_source_mode(source, SmtMode::Int)
 }
 
 /// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` under `mode`.

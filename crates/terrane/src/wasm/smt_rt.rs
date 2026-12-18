@@ -3,7 +3,7 @@
 use crate::smt::{ObligationStatus, ProofReport, Z3Config, prove_smt_bundle_subset};
 use crate::wasm::bridge::{alloc_guest_bytes, read_guest_bytes};
 use crate::wasm::host_config::{RunConfig, RuntimeError};
-use crate::wasm::runtime::VirtualHost;
+use crate::wasm::runtime::{VirtualHost, wrap_env};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use std::collections::BTreeSet;
 use wasmtime::{Caller, Linker};
@@ -161,14 +161,9 @@ fn execute_smt_request(
 
 /// Registers the capability-confined `smt.solve` host import on `linker`.
 pub(crate) fn register_smt_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
-    linker
-        .func_wrap(
-            "env",
-            "smt.solve",
-            |mut caller: Caller<'_, VirtualHost>, req_handle: i64| -> wasmtime::Result<i64> {
-                handle_smt_solve(&mut caller, req_handle)
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    Ok(())
+    wrap_env(
+        linker,
+        "smt.solve",
+        |mut c: Caller<'_, VirtualHost>, h: i64| handle_smt_solve(&mut c, h),
+    )
 }

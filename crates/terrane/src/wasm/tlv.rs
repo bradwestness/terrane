@@ -1,40 +1,16 @@
-//! Shared checked binary TLV reader/writer and framed self-hosted Wasm call helpers.
+//! Shared checked binary TLV reader/writer and status-frame helpers.
 
-use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args};
-use crate::wasm::runtime::{RunConfig, RuntimeError};
+use crate::wasm::runtime::RuntimeError;
+use std::collections::BTreeMap;
 
-/// Default fuel configuration for self-hosted spec/linker/verification Wasm passes.
-#[must_use]
-pub(crate) fn pass_cfg() -> RunConfig {
-    RunConfig {
+/// Splits a 1-byte status-framed payload (`ok_tag` -> `Ok(rest)`, `err_tag` -> `Err(utf8(rest))`).
+pub(crate) fn pass_cfg() -> crate::wasm::runtime::RunConfig {
+    crate::wasm::runtime::RunConfig {
         fuel_limit: 1_000_000_000,
-        ..RunConfig::default()
+        ..crate::wasm::runtime::RunConfig::default()
     }
 }
 
-/// Converts a length to `u32` or returns a structured `RuntimeError`.
-pub(crate) fn u32_len(len: usize, ctx: &str) -> Result<u32, RuntimeError> {
-    u32::try_from(len).map_err(|_| RuntimeError::Wasmtime(format!("{ctx}: length exceeds u32")))
-}
-
-/// Invokes a self-hosted `.wasm` export returning a `bytes` buffer.
-pub(crate) fn call_wasm_bytes(
-    wasm: &[u8],
-    fn_name: &str,
-    prefix: &[i64],
-    inputs: &[&[u8]],
-    extra: &[i64],
-) -> Result<Vec<u8>, RuntimeError> {
-    let mut args = Vec::with_capacity(prefix.len() + inputs.len() + extra.len());
-    args.extend(prefix.iter().copied().map(WasmArg::Scalar));
-    args.extend(inputs.iter().copied().map(WasmArg::Bytes));
-    args.extend(extra.iter().copied().map(WasmArg::Scalar));
-    run_wasm_args(wasm, fn_name, &args, OutputKind::Bytes, &pass_cfg())?
-        .output_bytes
-        .ok_or_else(|| RuntimeError::Wasmtime(format!("{fn_name} returned no bytes")))
-}
-
-/// Splits a 1-byte status-framed payload (`ok_tag` -> `Ok(rest)`, `err_tag` -> `Err(utf8(rest))`).
 pub(crate) fn split_status_frame<'a>(
     ctx: &str,
     raw: &'a [u8],
@@ -135,16 +111,18 @@ impl<'a> TlvReader<'a> {
     /// Reads a `u32` length-prefixed UTF-8 string.
     pub fn read_str(&mut self) -> Result<String, RuntimeError> {
         let len = self.read_u32()?;
-        let bytes = self.take(len)?;
-        std::str::from_utf8(bytes)
+        std::str::from_utf8(self.take(len)?)
             .map(str::to_owned)
             .map_err(|_| RuntimeError::Wasmtime(format!("{}: invalid UTF-8", self.ctx)))
     }
 
+    pub(crate) fn read_opt_str(&mut self) -> Result<Option<String>, RuntimeError> {
+        (self.read_u8()? != 0).then(|| self.read_str()).transpose()
+    }
+
     pub(crate) fn read_u16_str(&mut self) -> Result<String, RuntimeError> {
         let len = self.read_u16()?;
-        let bytes = self.take(len)?;
-        std::str::from_utf8(bytes)
+        std::str::from_utf8(self.take(len)?)
             .map(str::to_owned)
             .map_err(|_| RuntimeError::Wasmtime(format!("{}: invalid UTF-8", self.ctx)))
     }
@@ -155,6 +133,33 @@ impl<'a> TlvReader<'a> {
         let mut out = Vec::with_capacity(count.min(self.remaining() / 4));
         for _ in 0..count {
             out.push(self.read_str()?);
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn read_str_map(&mut self) -> Result<BTreeMap<String, String>, RuntimeError> {
+        let count = self.read_u32()?;
+        let mut out = BTreeMap::new();
+        for _ in 0..count {
+            out.insert(self.read_str()?, self.read_str()?);
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn read_bytes_map(
+        &mut self,
+        max: usize,
+    ) -> Result<BTreeMap<String, Vec<u8>>, RuntimeError> {
+        let count = self.read_u32()?;
+        if count > max {
+            return Err(RuntimeError::Wasmtime(format!(
+                "{}: map count {count} exceeds limit",
+                self.ctx
+            )));
+        }
+        let mut out = BTreeMap::new();
+        for _ in 0..count {
+            out.insert(self.read_str()?, self.read_bytes()?);
         }
         Ok(out)
     }
@@ -200,6 +205,10 @@ impl TlvWriter {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
 
+    pub(crate) fn push_u64(&mut self, v: u64) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+
     pub(crate) fn push_u16_str(&mut self, s: &str) {
         let len = u16::try_from(s.len()).unwrap_or(u16::MAX);
         self.0.extend_from_slice(&len.to_le_bytes());
@@ -215,6 +224,14 @@ impl TlvWriter {
         let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
         self.0.extend_from_slice(&len.to_le_bytes());
         self.0.extend_from_slice(&bytes[..len as usize]);
+    }
+
+    pub(crate) fn push_bytes_map(&mut self, map: &BTreeMap<String, Vec<u8>>) {
+        self.push_u32(map.len());
+        for (k, v) in map {
+            self.push_u32_str(k);
+            self.push_u32_bytes(v);
+        }
     }
 
     pub(crate) fn push_raw(&mut self, bytes: &[u8]) {

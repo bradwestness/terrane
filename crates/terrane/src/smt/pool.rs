@@ -4,9 +4,7 @@
 //! callers (`terrane prove`, parallel `terrane verify plates`, and MCP oracle requests) with
 //! BLAKE3 `Proved` caching and deterministic result ordering.
 
-use crate::smt::cache;
-use crate::smt::cache::{SmtQuery, SolverOutcome, Z3Config};
-use crate::smt::worker::{WorkerErr, Z3Worker};
+use crate::smt::worker::{self as cache, SmtQuery, SolverOutcome, WorkerErr, Z3Config, Z3Worker};
 use crate::smt::{ObligationStatus, SmtError};
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
@@ -168,31 +166,15 @@ fn release_slot(binary: &str, healthy_worker: Option<Z3Worker>) {
     pool.cvar.notify_one();
 }
 
-/// Executes a single [`SmtQuery`] via the persistent Z3 worker pool with BLAKE3 caching
-/// and hard wall-clock timeout protection.
+/// Executes a single [`SmtQuery`] via the persistent Z3 worker pool with BLAKE3 caching.
 pub(crate) fn run_pooled_query(
     query: &SmtQuery,
     config: &Z3Config,
 ) -> Result<SolverOutcome, SmtError> {
-    let cache_key = check_cache_key(query, config)?;
-    if let Some(key) = cache_key
-        && cache::is_proved_cached(key)
-    {
-        return Ok(SolverOutcome {
-            status: ObligationStatus::Proved,
-            counterexample: None,
-            elapsed_ms: 0,
-        });
-    }
-
-    let mut lease = WorkerLease::acquire(&config.binary)?;
-    let outcome = lease.execute(query, config.timeout_ms)?;
-    if outcome.status == ObligationStatus::Proved
-        && let Some(key) = cache_key
-    {
-        cache::record_proved_cached(key);
-    }
-    Ok(outcome)
+    prove_queries_parallel(std::slice::from_ref(query), config)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| SmtError::SolverProtocol("empty pooled query outcome".to_owned()))
 }
 
 /// Executes a batch of [`SmtQuery`] items in parallel across persistent pooled Z3 workers,
@@ -316,11 +298,6 @@ fn solve_pending_in_parallel(
     let solved = results_mutex
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for res in solved.iter().flatten() {
-        if let Err(e) = res {
-            return Err(clone_smt_error(e));
-        }
-    }
     for (&(q_idx, _), maybe_res) in pending.iter().zip(solved) {
         let outcome = maybe_res.ok_or_else(|| {
             SmtError::SolverProtocol("parallel Z3 worker exited before completing batch".to_owned())
@@ -328,23 +305,4 @@ fn solve_pending_in_parallel(
         outcomes[q_idx] = Some(outcome);
     }
     Ok(())
-}
-
-fn clone_smt_error(err: &SmtError) -> SmtError {
-    match err {
-        SmtError::SpawnFailed { binary, source } => SmtError::SpawnFailed {
-            binary: binary.clone(),
-            source: std::io::Error::new(source.kind(), source.to_string()),
-        },
-        SmtError::SolverProtocol(msg) => SmtError::SolverProtocol(msg.clone()),
-    }
-}
-
-fn check_cache_key(query: &SmtQuery, config: &Z3Config) -> Result<Option<[u8; 32]>, SmtError> {
-    if config.use_cache && !cache::disabled_by_env() {
-        let ver = cache::probe_z3_version(&config.binary)?;
-        Ok(Some(cache::proof_cache_key(&ver, &query.script)))
-    } else {
-        Ok(None)
-    }
 }

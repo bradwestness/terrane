@@ -1,6 +1,5 @@
 //! Native CLI and MCP I/O glue invoking `plates/cli/.trn/bootstrap/cli.wasm`.
 
-pub mod cli_bridge;
 pub mod cli_workspace;
 pub mod init_cmd;
 pub mod mcp;

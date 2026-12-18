@@ -91,28 +91,7 @@ fn decode_env(
     };
     let peak_fuel = u64::from_ne_bytes(r.read_i64().unwrap_or(0).to_ne_bytes());
     let peak_arena_bytes = u32::try_from(r.read_u32().unwrap_or(0)).unwrap_or(u32::MAX);
-    let fcnt = r.read_u32().unwrap_or(0);
-    for _ in 0..fcnt {
-        let (Ok(st), Ok(msg), Ok(wcnt)) = (r.read_str(), r.read_str(), r.read_u32()) else {
-            break;
-        };
-        let witness = if wcnt == 0 {
-            None
-        } else {
-            let mut map = BTreeMap::new();
-            for _ in 0..wcnt {
-                if let (Ok(k), Ok(v)) = (r.read_str(), r.read_str()) {
-                    map.insert(k, v);
-                }
-            }
-            Some(map)
-        };
-        failures.push(VerifyFailure {
-            stage: st,
-            message: msg,
-            witness,
-        });
-    }
+    crate::spec::policy::decode_verify_failures(&mut r, failures);
     ScenarioMetrics {
         passed,
         peak_fuel,

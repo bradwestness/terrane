@@ -10,11 +10,10 @@ use crate::spec::verify::VerifyFailure;
 use crate::wasm::bootstrap::{
     PASS_CHECKER, PASS_LEXER, PASS_PARSER, PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
 };
+use crate::wasm::call_cli_framed_default;
 use crate::wasm::self_host_orch::CLI_VERIFY_CAP_MASK;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_bytes, run_wasm_args,
-};
+use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -73,16 +72,12 @@ pub(crate) fn check_module_capabilities_wasm(
         w.push_u32_str(&f.name);
         w.push_u16_raw(effects_to_mask(&f.effects));
     }
-    let raw = call_cli_bytes(
+    let rest = call_cli_framed_default(
         "check_module_capabilities",
         &[WasmArg::Bytes(&w.into_vec())],
         POLICY_FUEL,
-    )
-    .map_err(|e| format!("self-hosted cli.wasm::check_module_capabilities failed: {e}"))?;
-    let Some((&0, rest)) = raw.split_first() else {
-        return Err(String::from_utf8_lossy(raw.get(1..).unwrap_or(&[])).into_owned());
-    };
-    TlvReader::new(rest, "check_module_capabilities")
+    )?;
+    TlvReader::new(&rest, "check_module_capabilities")
         .read_str_list()
         .map_err(|e| e.to_string())
 }
@@ -148,27 +143,15 @@ pub fn apply_policy_ceiling(
     push_spec_hdr9(&mut w, policy);
     w.push_u8(1);
     push_spec_hdr9(&mut w, child);
-    let raw = match call_cli_bytes(
+    let rest = match call_cli_framed_default(
         "compose_policy_chain",
         &[WasmArg::Bytes(&w.into_vec())],
         POLICY_FUEL,
     ) {
         Ok(b) => b,
-        Err(e) => {
-            return (
-                effective,
-                vec![VerifyFailure::new(
-                    "policy",
-                    format!("compose_policy_chain failed: {e}"),
-                )],
-            );
-        }
+        Err(msg) => return (effective, vec![VerifyFailure::new("policy", msg)]),
     };
-    let Some((&0, rest)) = raw.split_first() else {
-        let msg = String::from_utf8_lossy(raw.get(1..).unwrap_or(&[])).into_owned();
-        return (effective, vec![VerifyFailure::new("policy", msg)]);
-    };
-    let mut r = TlvReader::new(rest, "compose_policy_chain");
+    let mut r = TlvReader::new(&rest, "compose_policy_chain");
     let Ok((caps, budget)) = read_hdr9(&mut r) else {
         return (effective, Vec::new());
     };
@@ -221,26 +204,17 @@ fn run_ancestor_plates_wasm(
     if let Some(c) = child {
         push_spec_hdr9(&mut w, c);
     }
-    let out = call_cli_bytes(
+    let rest = call_cli_framed_default(
         "compose_ancestor_plates",
         &[WasmArg::Bytes(&w.into_vec())],
         POLICY_FUEL,
     )
     .ok()?;
-    let (&0, rest) = out.split_first()? else {
-        return None;
-    };
-    let mut r = TlvReader::new(rest, "compose_ancestor_plates");
+    let mut r = TlvReader::new(&rest, "compose_ancestor_plates");
     let had_any = r.read_u8().ok()? != 0;
     let (caps, budget) = read_hdr9(&mut r).ok()?;
     let viols = read_violations(&mut r).ok()?;
-    let bcnt = r.read_u32().ok()?;
-    let mut bindings = BTreeMap::new();
-    for _ in 0..bcnt {
-        if let (Ok(k), Ok(v)) = (r.read_str(), r.read_str()) {
-            bindings.insert(k, v);
-        }
-    }
+    let bindings = r.read_str_map().ok()?;
     Some(AncestorPlateResult {
         had_any,
         caps,
@@ -392,35 +366,24 @@ pub(crate) fn prepare_interface_overlays(
     let mut r = TlvReader::new(&raw, "resolve_interface_bindings");
     let map_e = |e| vec![VerifyFailure::new("dependencies", format!("{e}"))];
     if r.read_u8().map_err(map_e)? == 0 {
-        let cnt = r.read_u32().map_err(map_e)?;
-        let mut overlays = BTreeMap::new();
-        for _ in 0..cnt {
-            overlays.insert(r.read_str().map_err(map_e)?, r.read_bytes().map_err(map_e)?);
-        }
-        return Ok(overlays);
+        return r.read_bytes_map(usize::MAX).map_err(map_e);
     }
-    let fcnt = r.read_u32().map_err(map_e)?;
-    let mut failures = Vec::with_capacity(fcnt.min(64));
+    let mut failures = Vec::new();
+    decode_verify_failures(&mut r, &mut failures);
+    Err(failures)
+}
+
+pub(crate) fn decode_verify_failures(r: &mut TlvReader<'_>, out: &mut Vec<VerifyFailure>) {
+    let fcnt = r.read_u32().unwrap_or(0);
     for _ in 0..fcnt {
-        let (stage, message, wcnt) = (
-            r.read_str().map_err(map_e)?,
-            r.read_str().map_err(map_e)?,
-            r.read_u32().map_err(map_e)?,
-        );
-        let witness = (wcnt > 0).then(|| {
-            let mut m = BTreeMap::new();
-            for _ in 0..wcnt {
-                if let (Ok(k), Ok(v)) = (r.read_str(), r.read_str()) {
-                    m.insert(k, v);
-                }
-            }
-            m
-        });
-        failures.push(VerifyFailure {
+        let (Ok(stage), Ok(message), Ok(wit)) = (r.read_str(), r.read_str(), r.read_str_map())
+        else {
+            break;
+        };
+        out.push(VerifyFailure {
             stage,
             message,
-            witness,
+            witness: (!wit.is_empty()).then_some(wit),
         });
     }
-    Err(failures)
 }

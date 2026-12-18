@@ -1,7 +1,7 @@
 //! Deterministic virtual async runtime for structured concurrency (`async.sleep_ms`,
 //! `async.yield`, `join`, and `race`) inside Wasmtime.
 
-use crate::wasm::runtime::{RuntimeError, VirtualHost};
+use crate::wasm::runtime::{RuntimeError, VirtualHost, wrap_env};
 use wasmtime::{Caller, Linker};
 
 #[derive(Default)]
@@ -168,51 +168,32 @@ impl VirtualHost {
 pub(crate) fn register_async_host_fns(
     linker: &mut Linker<VirtualHost>,
 ) -> Result<(), RuntimeError> {
-    linker
-        .func_wrap(
-            "env",
-            "async.sleep_ms",
-            |mut caller: Caller<'_, VirtualHost>, ms: i64| caller.data_mut().async_sleep_ms(ms),
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap(
-            "env",
-            "async.yield",
-            |mut caller: Caller<'_, VirtualHost>| {
-                caller.data_mut().async_yield();
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap(
-            "env",
-            "async.fork_begin",
-            |mut caller: Caller<'_, VirtualHost>| caller.data_mut().async_fork_begin(),
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap(
-            "env",
-            "async.fork_branch",
-            |mut caller: Caller<'_, VirtualHost>| caller.data_mut().async_fork_branch(),
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap(
-            "env",
-            "async.join_end",
-            |mut caller: Caller<'_, VirtualHost>| caller.data_mut().async_join_end(),
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    linker
-        .func_wrap(
-            "env",
-            "async.race_end",
-            |mut caller: Caller<'_, VirtualHost>, order: i32| {
-                caller.data_mut().async_race_end(order)
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    Ok(())
+    wrap_env(
+        linker,
+        "async.sleep_ms",
+        |mut c: Caller<'_, VirtualHost>, ms: i64| c.data_mut().async_sleep_ms(ms),
+    )?;
+    wrap_env(linker, "async.yield", |mut c: Caller<'_, VirtualHost>| {
+        c.data_mut().async_yield();
+    })?;
+    wrap_env(
+        linker,
+        "async.fork_begin",
+        |mut c: Caller<'_, VirtualHost>| c.data_mut().async_fork_begin(),
+    )?;
+    wrap_env(
+        linker,
+        "async.fork_branch",
+        |mut c: Caller<'_, VirtualHost>| c.data_mut().async_fork_branch(),
+    )?;
+    wrap_env(
+        linker,
+        "async.join_end",
+        |mut c: Caller<'_, VirtualHost>| c.data_mut().async_join_end(),
+    )?;
+    wrap_env(
+        linker,
+        "async.race_end",
+        |mut c: Caller<'_, VirtualHost>, o: i32| c.data_mut().async_race_end(o),
+    )
 }

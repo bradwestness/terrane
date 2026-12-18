@@ -123,50 +123,56 @@ pub(crate) fn verify_module_imports(
     Ok(())
 }
 
+pub(crate) fn wrap_env<Params, Results>(
+    linker: &mut Linker<VirtualHost>,
+    name: &str,
+    func: impl wasmtime::IntoFunc<VirtualHost, Params, Results>,
+) -> Result<(), RuntimeError> {
+    linker
+        .func_wrap("env", name, func)
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    Ok(())
+}
+
 pub(crate) fn build_host_linker_for_mask(
     engine: &Engine,
     allowed_mask: Option<u16>,
 ) -> Result<Linker<VirtualHost>, RuntimeError> {
     let allow = |bit: u16| allowed_mask.is_none_or(|m| (m & bit) != 0);
     let mut linker: Linker<VirtualHost> = Linker::new(engine);
-    let map_e = |e: wasmtime::Error| RuntimeError::Wasmtime(e.to_string());
     if allow(2) {
-        linker
-            .func_wrap(
-                "env",
-                "io.write_i64",
-                |mut c: Caller<'_, VirtualHost>, v: i64| {
-                    c.data_mut().io_log.push(v);
-                },
-            )
-            .map_err(map_e)?;
-        linker
-            .func_wrap(
-                "env",
-                "io.write_bytes",
-                |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<()> {
-                    let bytes = read_guest_bytes(&mut c, h, "io.write_bytes")?;
-                    c.data_mut()
-                        .stdout
-                        .push_str(&String::from_utf8_lossy(&bytes));
-                    Ok(())
-                },
-            )
-            .map_err(map_e)?;
+        wrap_env(
+            &mut linker,
+            "io.write_i64",
+            |mut c: Caller<'_, VirtualHost>, v: i64| {
+                c.data_mut().io_log.push(v);
+            },
+        )?;
+        wrap_env(
+            &mut linker,
+            "io.write_bytes",
+            |mut c: Caller<'_, VirtualHost>, h: i64| -> wasmtime::Result<()> {
+                let bytes = read_guest_bytes(&mut c, h, "io.write_bytes")?;
+                c.data_mut()
+                    .stdout
+                    .push_str(&String::from_utf8_lossy(&bytes));
+                Ok(())
+            },
+        )?;
     }
     if allow(4) {
-        linker
-            .func_wrap("env", "clock.now", |mut c: Caller<'_, VirtualHost>| {
-                c.data_mut().tick_clock()
-            })
-            .map_err(map_e)?;
+        wrap_env(
+            &mut linker,
+            "clock.now",
+            |mut c: Caller<'_, VirtualHost>| c.data_mut().tick_clock(),
+        )?;
     }
     if allow(8) {
-        linker
-            .func_wrap("env", "rng.next_i64", |mut c: Caller<'_, VirtualHost>| {
-                c.data_mut().next_rng()
-            })
-            .map_err(map_e)?;
+        wrap_env(
+            &mut linker,
+            "rng.next_i64",
+            |mut c: Caller<'_, VirtualHost>| c.data_mut().next_rng(),
+        )?;
     }
     if allow(16) {
         register_async_host_fns(&mut linker)?;

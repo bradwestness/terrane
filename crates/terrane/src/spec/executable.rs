@@ -7,7 +7,6 @@
 use crate::ir::{Module, Type, format_module};
 use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::linker::resolve_and_link;
-use crate::spec::parse_spec;
 use crate::spec::plate::{
     MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, TRN_DIR_NAME,
 };
@@ -16,11 +15,10 @@ use crate::spec::policy::{check_module_capabilities_wasm, mask_to_effects, pack_
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{
     BOOTSTRAP_CLI_WASM, CompileVerifyOutcome, CompileVerifyRequest, RunConfig, TypedVal, WasmArg,
-    call_cli_bytes, parse_module, run_compile_verify_self_hosted, run_wasm, run_wasm_typed,
+    call_cli_framed_default, run_compile_verify_self_hosted, run_wasm, run_wasm_typed,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 const DEFAULT_RUN_FUEL: u64 = 1_000_000;
@@ -109,16 +107,8 @@ fn load_entrypoint_member(
                 plan.name, entrypoint.module
             )
         })?;
-    let spec_path = plates_root.join(&member_meta.spec_rel);
-    let mod_path = plates_root.join(&member_meta.module_rel);
-    let spec_src = fs::read_to_string(&spec_path)
-        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
-    let mut member_spec = parse_spec(&spec_src)
-        .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
-    member_spec.capabilities = member_meta.capabilities.clone();
-    member_spec.budget = member_meta.budget.clone();
-    crate::spec::policy::collect_ancestor_bindings(&spec_path, &mut member_spec.bindings);
-
+    let (spec_path, _, member_spec, member_module) =
+        crate::spec::plate::load_planned_member(plates_root, member_meta)?;
     if !member_spec
         .exports
         .iter()
@@ -130,10 +120,6 @@ fn load_entrypoint_member(
             spec_path.display()
         ));
     }
-
-    let mod_src = crate::spec::read_module_source(&mod_path)?;
-    let member_module = parse_module(&mod_src)
-        .map_err(|e| format!("failed to parse '{}': {e}", mod_path.display()))?;
     Ok((member_spec, member_module))
 }
 
@@ -403,19 +389,12 @@ fn parse_entrypoint_args(
     for a in raw_args {
         w.push_u32_str(a);
     }
-    let raw = call_cli_bytes(
+    let rest = call_cli_framed_default(
         "parse_entrypoint_args",
         &[WasmArg::Bytes(&w.into_vec())],
         50_000_000,
-    )
-    .map_err(|e| format!("cli.wasm::parse_entrypoint_args failed: {e}"))?;
-    let Some((&status, rest)) = raw.split_first() else {
-        return Err("cli.wasm::parse_entrypoint_args returned empty response".to_owned());
-    };
-    if status != 0 {
-        return Err(String::from_utf8_lossy(rest).into_owned());
-    }
-    let mut r = TlvReader::new(rest, "parse_entrypoint_args");
+    )?;
+    let mut r = TlvReader::new(&rest, "parse_entrypoint_args");
     let e = |err: crate::wasm::RuntimeError| err.to_string();
     let cnt = r.read_u32().map_err(e)?;
     let mut out = Vec::with_capacity(cnt);

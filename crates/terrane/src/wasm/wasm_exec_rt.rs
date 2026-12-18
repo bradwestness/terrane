@@ -1,43 +1,39 @@
-//! Capability-confined nested Wasmtime execution host runtime (`wasm.exec`) for `Effect::Wasm`.
-//!
-//! Shares the process-wide compiled-module cache ([`crate::wasm::bridge::instantiate_cached`]),
-//! enforces strictly monotonic capability attenuation (`child_mask = requested & parent_mask`),
-//! caps nested recursion depth (`MAX_NESTING_DEPTH`), and optionally validates emitted `.wasm`
-//! outputs via `wasmparser`.
+//! Capability-confined nested Wasmtime execution host runtime (`wasm.exec`, protocol v1 raw & v2 typed).
 
-use crate::wasm::bridge::{alloc_guest_bytes, read_guest_bytes};
-use crate::wasm::bridge::{read_packed_bytes, read_packed_i64s, write_input_buf};
-use crate::wasm::engine::instantiate_cached;
-use crate::wasm::host_config::{RunConfig, RuntimeError};
+use crate::ir::Module as IrModule;
+use crate::wasm::bridge::{
+    OutputKind, WasmArg, alloc_guest_bytes, encode_i64_slice, read_guest_bytes, run_wasm_args,
+};
+use crate::wasm::host_config::{RunConfig, RuntimeError, SimHttpResponse};
 use crate::wasm::runtime::VirtualHost;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use wasmtime::{Caller, Linker, Val};
+use crate::wasm::typed_bridge::run_wasm_typed;
+use crate::wasm::typed_val::{decode_typed_val_tlv, encode_typed_val_tlv};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use wasmtime::{Caller, Linker};
 
-const WASM_EXEC_PROTO_VERSION: u8 = 1;
+const WASM_EXEC_PROTO_V1: u8 = 1;
+const WASM_EXEC_PROTO_V2: u8 = 2;
 const MAX_NESTING_DEPTH: u8 = 4;
 const MAX_ARGS: usize = 16;
+const MAX_TYPED_ARGS: usize = 32;
+const MAX_VHOST_ENTRIES: usize = 256;
 pub(crate) const DEFAULT_CHILD_FUEL: u64 = 1_000_000_000;
 const CAP_META_MASK: u16 = 512 | 1024;
 const ALL_CAP_BITS: u16 = 2047;
-
-const ARG_I64: u8 = 0;
-const ARG_BYTES: u8 = 1;
-const ARG_I64_BUF: u8 = 2;
-
-const OUT_SCALAR: u8 = 0;
-const OUT_BYTES: u8 = 1;
-const OUT_I64_BUF: u8 = 2;
-
 const FLAG_VALIDATE_WASM_OUTPUT: u8 = 1;
+const VHOST_FLAG_SEED: u8 = 1;
+const VHOST_FLAG_CLOCK: u8 = 2;
+const VHOST_FLAG_CLOCK_START: u8 = 4;
 
-/// Host capability state for `(host wasm.exec ...)` attached to [`VirtualHost`].
 #[derive(Debug, Clone)]
 pub(crate) struct WasmExecHostState {
     pub(crate) nesting_depth: u8,
     pub(crate) max_child_fuel: u64,
     pub(crate) parent_allowed_mask: Option<u16>,
     pub(crate) offline: bool,
-    pub(crate) typed_module: Option<std::sync::Arc<crate::ir::Module>>,
+    pub(crate) typed_module: Option<Arc<IrModule>>,
     pub(crate) calls: u64,
 }
 
@@ -57,227 +53,203 @@ impl WasmExecHostState {
 enum DecodedArg {
     Scalar(i64),
     Bytes(Vec<u8>),
-    I64Buf { raw: Vec<u8>, word_count: u32 },
+    I64Buf(Vec<i64>),
 }
 
-struct ExecRequest {
-    fn_name: String,
-    out_kind: u8,
-    flags: u8,
-    fuel_limit: u64,
-    requested_mask: i64,
-    args: Vec<DecodedArg>,
-}
-
-pub(crate) fn encode_exec_error(msg: &str) -> Vec<u8> {
+fn encode_exec_error(msg: &str) -> Vec<u8> {
     let mut w = TlvWriter::with_capacity(5 + msg.len());
     w.push_u8(1);
     w.push_u32_str(msg);
     w.into_vec()
 }
 
-fn decode_exec_request(req_bytes: &[u8]) -> Result<ExecRequest, String> {
+fn attenuate_child_mask(parent_mask: Option<u16>, requested_mask: i64) -> u16 {
+    let parent_bits = parent_mask.unwrap_or(ALL_CAP_BITS);
+    if requested_mask < 0 {
+        parent_bits & !CAP_META_MASK
+    } else {
+        parent_bits & (u16::try_from(requested_mask).unwrap_or(0) & ALL_CAP_BITS)
+    }
+}
+
+fn run_v1_exec(
+    wasm_bytes: &[u8],
+    req_bytes: &[u8],
+    depth: u8,
+    max_fuel: u64,
+    parent_mask: Option<u16>,
+) -> Result<Vec<u8>, String> {
     let mut r = TlvReader::new(req_bytes, "wasm.exec");
-    let version = r.read_u8().map_err(|e| e.to_string())?;
-    if version != WASM_EXEC_PROTO_VERSION {
+    let e = |err: RuntimeError| err.to_string();
+    let version = r.read_u8().map_err(e)?;
+    if version != WASM_EXEC_PROTO_V1 {
         return Err(format!("unsupported wasm.exec protocol version {version}"));
     }
-    let fn_name = r.read_str().map_err(|e| e.to_string())?;
-    let out_kind = r.read_u8().map_err(|e| e.to_string())?;
-    if out_kind > OUT_I64_BUF {
-        return Err(format!("invalid wasm.exec output kind {out_kind}"));
-    }
-    let flags = r.read_u8().map_err(|e| e.to_string())?;
-    let fuel_raw = r.read_i64().map_err(|e| e.to_string())?;
-    let fuel_limit = u64::try_from(fuel_raw).unwrap_or(0);
-    let requested_mask = r.read_i64().map_err(|e| e.to_string())?;
-    let arg_count = r.read_u32().map_err(|e| e.to_string())?;
+    let fn_name = r.read_str().map_err(e)?;
+    let out_kind_tag = r.read_u8().map_err(e)?;
+    let out_kind = match out_kind_tag {
+        0 => OutputKind::Scalar,
+        1 => OutputKind::Bytes,
+        2 => OutputKind::I64Buf,
+        other => return Err(format!("invalid wasm.exec output kind {other}")),
+    };
+    let flags = r.read_u8().map_err(e)?;
+    let req_fuel = u64::try_from(r.read_i64().map_err(e)?).unwrap_or(0);
+    let requested_mask = r.read_i64().map_err(e)?;
+    let arg_count = r.read_u32().map_err(e)?;
     if arg_count > MAX_ARGS {
         return Err(format!(
             "wasm.exec arg count {arg_count} exceeds limit {MAX_ARGS}"
         ));
     }
-    let mut args = Vec::with_capacity(arg_count);
+    let mut decoded = Vec::with_capacity(arg_count);
     for _ in 0..arg_count {
-        let kind = r.read_u8().map_err(|e| e.to_string())?;
-        match kind {
-            ARG_I64 => args.push(DecodedArg::Scalar(r.read_i64().map_err(|e| e.to_string())?)),
-            ARG_BYTES => args.push(DecodedArg::Bytes(
-                r.read_bytes().map_err(|e| e.to_string())?,
-            )),
-            ARG_I64_BUF => {
-                let word_count = r.read_u32().map_err(|e| e.to_string())?;
-                let byte_len = word_count
+        match r.read_u8().map_err(e)? {
+            0 => decoded.push(DecodedArg::Scalar(r.read_i64().map_err(e)?)),
+            1 => decoded.push(DecodedArg::Bytes(r.read_bytes().map_err(e)?)),
+            2 => {
+                let wc = r.read_u32().map_err(e)?;
+                let blen = wc
                     .checked_mul(8)
-                    .ok_or_else(|| "wasm.exec i64 buf byte length overflow".to_owned())?;
-                let slice = r.take(byte_len).map_err(|e| e.to_string())?;
-                let wc_u32 = u32::try_from(word_count)
-                    .map_err(|_| "wasm.exec i64 buf word count exceeds u32".to_owned())?;
-                args.push(DecodedArg::I64Buf {
-                    raw: slice.to_vec(),
-                    word_count: wc_u32,
-                });
+                    .ok_or_else(|| "i64 buf length overflow".to_owned())?;
+                let words = r
+                    .take(blen)
+                    .map_err(e)?
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|&c| i64::from_le_bytes(c))
+                    .collect();
+                decoded.push(DecodedArg::I64Buf(words));
             }
             other => return Err(format!("unknown wasm.exec arg kind {other}")),
         }
     }
-    Ok(ExecRequest {
-        fn_name,
-        out_kind,
-        flags,
-        fuel_limit,
-        requested_mask,
-        args,
-    })
-}
-
-pub(crate) fn attenuate_child_mask(parent_mask: Option<u16>, requested_mask: i64) -> u16 {
-    let parent_bits = parent_mask.unwrap_or(ALL_CAP_BITS);
-    if requested_mask < 0 {
-        // Default child mask inherits parent non-meta capabilities (attenuates `smt` & `wasm`).
-        parent_bits & !CAP_META_MASK
-    } else {
-        let req_bits = u16::try_from(requested_mask).unwrap_or(0) & ALL_CAP_BITS;
-        parent_bits & req_bits
-    }
-}
-
-fn marshal_child_args(
-    store: &mut wasmtime::Store<VirtualHost>,
-    param_types: &[wasmtime::ValType],
-    args: &[DecodedArg],
-    mem_and_heap: Option<(wasmtime::Memory, wasmtime::Global)>,
-) -> Result<Vec<Val>, String> {
-    let mut wasm_args = Vec::with_capacity(args.len());
-    for (pt, arg) in param_types.iter().zip(args.iter()) {
-        match arg {
-            DecodedArg::Scalar(v) => {
-                let val = match pt {
-                    wasmtime::ValType::I32 => Val::I32(
-                        i32::try_from(*v).map_err(|_| format!("i32 argument {v} out of range"))?,
-                    ),
-                    _ => Val::I64(*v),
-                };
-                wasm_args.push(val);
-            }
-            DecodedArg::Bytes(bytes) => {
-                let (memory, heap_global) =
-                    mem_and_heap.ok_or_else(|| "missing child memory".to_owned())?;
-                let len = u32::try_from(bytes.len())
-                    .map_err(|_| "bytes arg exceeds u32 length".to_owned())?;
-                let handle = write_input_buf(store, memory, heap_global, bytes, len)
-                    .map_err(|e| e.to_string())?;
-                wasm_args.push(Val::I64(handle));
-            }
-            DecodedArg::I64Buf { raw, word_count } => {
-                let (memory, heap_global) =
-                    mem_and_heap.ok_or_else(|| "missing child memory".to_owned())?;
-                let handle = write_input_buf(store, memory, heap_global, raw, *word_count)
-                    .map_err(|e| e.to_string())?;
-                wasm_args.push(Val::I64(handle));
-            }
-        }
-    }
-    Ok(wasm_args)
-}
-
-fn read_child_output(
-    store: &wasmtime::Store<VirtualHost>,
-    req: &ExecRequest,
-    return_i64: i64,
-    mem_and_heap: Option<(wasmtime::Memory, wasmtime::Global)>,
-) -> Result<Vec<u8>, String> {
-    match req.out_kind {
-        OUT_BYTES => {
-            let (memory, _) = mem_and_heap.ok_or_else(|| "missing child memory".to_owned())?;
-            let bytes = read_packed_bytes(store, memory, return_i64).map_err(|e| e.to_string())?;
-            if (req.flags & FLAG_VALIDATE_WASM_OUTPUT) != 0 && !bytes.is_empty() {
+    let wasm_args: Vec<WasmArg<'_>> = decoded
+        .iter()
+        .map(|a| match a {
+            DecodedArg::Scalar(v) => WasmArg::Scalar(*v),
+            DecodedArg::Bytes(b) => WasmArg::Bytes(b),
+            DecodedArg::I64Buf(w) => WasmArg::I64Buf(w),
+        })
+        .collect();
+    let child_cfg = RunConfig {
+        fuel_limit: if req_fuel == 0 {
+            max_fuel
+        } else {
+            req_fuel.min(max_fuel)
+        },
+        allowed_effects_mask: Some(attenuate_child_mask(parent_mask, requested_mask)),
+        wasm_exec_depth: depth.saturating_add(1),
+        wasm_exec_max_fuel: max_fuel,
+        ..RunConfig::default()
+    };
+    let run = run_wasm_args(wasm_bytes, &fn_name, &wasm_args, out_kind, &child_cfg).map_err(e)?;
+    let payload = match out_kind {
+        OutputKind::Bytes => {
+            let bytes = run.output_bytes.unwrap_or_default();
+            if (flags & FLAG_VALIDATE_WASM_OUTPUT) != 0 && !bytes.is_empty() {
                 wasmparser::Validator::new()
                     .validate_all(&bytes)
-                    .map_err(|e| format!("invalid emitted wasm: {e}"))?;
+                    .map_err(|err| format!("invalid emitted wasm: {err}"))?;
             }
-            Ok(bytes)
+            bytes
         }
-        OUT_I64_BUF => {
-            let (memory, _) = mem_and_heap.ok_or_else(|| "missing child memory".to_owned())?;
-            let words = read_packed_i64s(store, memory, return_i64).map_err(|e| e.to_string())?;
-            let mut raw = Vec::with_capacity(words.len().saturating_mul(8));
-            for w in words {
-                raw.extend_from_slice(&w.to_le_bytes());
-            }
-            Ok(raw)
-        }
-        _ => Ok(Vec::new()),
-    }
+        OutputKind::I64Buf => encode_i64_slice(&run.output_i64s.unwrap_or_default()),
+        OutputKind::Scalar => Vec::new(),
+    };
+    let mut w = TlvWriter::with_capacity(25 + payload.len());
+    w.push_u8(0);
+    w.push_u64(run.fuel_consumed);
+    w.push_u32(usize::try_from(run.arena_bytes_used).unwrap_or(usize::MAX));
+    w.push_i64(run.return_i64);
+    w.push_u32_bytes(&payload);
+    Ok(w.into_vec())
 }
 
-fn run_child_wasm(
+fn run_v2_exec(
     wasm_bytes: &[u8],
-    req: &ExecRequest,
-    child_cfg: &RunConfig,
+    req_bytes: &[u8],
+    module_ir: &IrModule,
+    depth: u8,
+    max_fuel: u64,
+    parent_mask: Option<u16>,
 ) -> Result<Vec<u8>, String> {
-    let (mut store, instance) =
-        instantiate_cached(wasm_bytes, child_cfg).map_err(|e| e.to_string())?;
-
-    let needs_mem =
-        req.out_kind != OUT_SCALAR || req.args.iter().any(|a| !matches!(a, DecodedArg::Scalar(_)));
-
-    let mem_and_heap = if needs_mem {
-        let memory = instance
-            .get_memory(&mut store, "memory")
-            .ok_or_else(|| "child module does not export linear memory".to_owned())?;
-        let heap_global = instance
-            .get_global(&mut store, "__terrane_heap_ptr")
-            .ok_or_else(|| "child module does not export '__terrane_heap_ptr'".to_owned())?;
-        Some((memory, heap_global))
-    } else {
-        None
-    };
-
-    let func = instance.get_func(&mut store, &req.fn_name).ok_or_else(|| {
-        format!(
-            "exported function '{}' not found in child Wasm",
-            req.fn_name
-        )
-    })?;
-    let ty = func.ty(&store);
-    let param_types: Vec<_> = ty.params().collect();
-    if param_types.len() != req.args.len() {
-        return Err(format!(
-            "child function '{}' expects {} arg(s), got {}",
-            req.fn_name,
-            param_types.len(),
-            req.args.len()
-        ));
+    let mut r = TlvReader::new(req_bytes, "wasm.exec.v2");
+    let e = |err: RuntimeError| err.to_string();
+    let _ver = r.read_u8().map_err(e)?;
+    let fn_name = r.read_str().map_err(e)?;
+    let req_fuel = u64::try_from(r.read_i64().map_err(e)?).unwrap_or(0);
+    let requested_mask = r.read_i64().map_err(e)?;
+    let vhost_flags = r.read_u8().map_err(e)?;
+    let seed = r.read_u64().map_err(e)?;
+    let start_clock = r.read_i64().map_err(e)?;
+    let db_entries = r.read_bytes_map(MAX_VHOST_ENTRIES).map_err(e)?;
+    let fs_files = r.read_bytes_map(MAX_VHOST_ENTRIES).map_err(e)?;
+    let hcnt = r.read_u32().map_err(e)?;
+    if hcnt > MAX_VHOST_ENTRIES {
+        return Err(format!("wasm.exec v2 http mock count {hcnt} exceeds limit"));
     }
-
-    let wasm_args = marshal_child_args(&mut store, &param_types, &req.args, mem_and_heap)?;
-    let mut results = vec![Val::I64(0); ty.results().len()];
-    func.call(&mut store, &wasm_args, &mut results)
-        .map_err(|e| format!("{e:#}"))?;
-
-    let return_i64 = match results.first() {
-        Some(Val::I64(v)) => *v,
-        Some(Val::I32(v)) => i64::from(*v),
-        _ => 0,
+    let mut http_routes = BTreeMap::new();
+    for _ in 0..hcnt {
+        let key = r.read_str().map_err(e)?;
+        let status = u16::try_from(r.read_u16().map_err(e)?).unwrap_or(200);
+        http_routes.insert(
+            key,
+            SimHttpResponse::with_status(status, r.read_bytes().map_err(e)?),
+        );
+    }
+    let arg_cnt = r.read_u32().map_err(e)?;
+    if arg_cnt > MAX_TYPED_ARGS {
+        return Err(format!("wasm.exec v2 arg count {arg_cnt} exceeds limit"));
+    }
+    let mut pos = r.pos();
+    let mut args = Vec::with_capacity(arg_cnt);
+    for _ in 0..arg_cnt {
+        args.push(decode_typed_val_tlv(req_bytes, &mut pos).map_err(e)?);
+    }
+    let mut child_cfg = RunConfig {
+        fuel_limit: if req_fuel == 0 {
+            DEFAULT_CHILD_FUEL
+        } else {
+            req_fuel
+        }
+        .min(max_fuel),
+        allowed_effects_mask: Some(attenuate_child_mask(parent_mask, requested_mask)),
+        wasm_exec_depth: depth.saturating_add(1),
+        wasm_exec_max_fuel: max_fuel,
+        db_entries,
+        fs_files,
+        http_routes,
+        ..RunConfig::default()
     };
-    let output_payload = read_child_output(&store, req, return_i64, mem_and_heap)?;
-
-    let fuel_remaining = store.get_fuel().map_err(|e| format!("{e:#}"))?;
-    let fuel_consumed = child_cfg.fuel_limit.saturating_sub(fuel_remaining);
-    let arena_bytes_used = instance
-        .get_global(&mut store, "__terrane_heap_ptr")
-        .and_then(|g| g.get(&mut store).i32())
-        .and_then(|ptr| u32::try_from(ptr.saturating_sub(16)).ok())
-        .unwrap_or(0);
-
-    let mut w = TlvWriter::with_capacity(25 + output_payload.len());
+    if (vhost_flags & VHOST_FLAG_SEED) != 0 {
+        child_cfg.seed = seed;
+    }
+    if (vhost_flags & VHOST_FLAG_CLOCK) != 0 {
+        child_cfg.start_clock = start_clock;
+        child_cfg.clock_step = 0;
+    } else if (vhost_flags & VHOST_FLAG_CLOCK_START) != 0 {
+        child_cfg.start_clock = start_clock;
+    }
+    let res = run_wasm_typed(wasm_bytes, module_ir, &fn_name, &args, &child_cfg).map_err(e)?;
+    let mut ret_tlv = Vec::with_capacity(32);
+    encode_typed_val_tlv(&res.return_val, &mut ret_tlv).map_err(e)?;
+    let mut w = TlvWriter::with_capacity(64 + ret_tlv.len() + res.stdout.len());
     w.push_u8(0);
-    w.push_i64(i64::from_ne_bytes(fuel_consumed.to_ne_bytes()));
-    w.push_u32(usize::try_from(arena_bytes_used).unwrap_or(usize::MAX));
-    w.push_i64(return_i64);
-    w.push_u32(output_payload.len());
-    w.push_raw(&output_payload);
+    w.push_u64(res.fuel_consumed);
+    w.push_u32(usize::try_from(res.arena_bytes_used).unwrap_or(usize::MAX));
+    w.push_i64(res.final_clock);
+    w.push_u32_bytes(&ret_tlv);
+    w.push_u32_str(&res.stdout);
+    w.push_bytes_map(&res.db_entries);
+    w.push_bytes_map(&res.fs_files);
+    w.push_u32(res.http_log.len());
+    for req in &res.http_log {
+        w.push_u32_str(&req.method);
+        w.push_u32_str(&req.url);
+        w.push_u32_bytes(&req.body);
+    }
     Ok(w.into_vec())
 }
 
@@ -288,79 +260,40 @@ fn handle_wasm_exec(
 ) -> wasmtime::Result<i64> {
     let wasm_bytes = read_guest_bytes(caller, wasm_handle, "wasm.exec")?;
     let req_bytes = read_guest_bytes(caller, req_handle, "wasm.exec")?;
-
     let (depth, max_fuel, parent_mask, offline, typed_module) = {
-        let state = &mut caller.data_mut().wasm_exec_state;
-        state.calls += 1;
+        let s = &mut caller.data_mut().wasm_exec_state;
+        s.calls += 1;
         (
-            state.nesting_depth,
-            state.max_child_fuel,
-            state.parent_allowed_mask,
-            state.offline,
-            state.typed_module.clone(),
+            s.nesting_depth,
+            s.max_child_fuel,
+            s.parent_allowed_mask,
+            s.offline,
+            s.typed_module.clone(),
         )
     };
-
-    if offline {
-        let resp = encode_exec_error("wasm.exec disabled in offline mode");
-        return alloc_guest_bytes(caller, &resp, "wasm.exec");
-    }
-    if depth >= MAX_NESTING_DEPTH {
-        let resp = encode_exec_error("wasm.exec nesting depth limit exceeded");
-        return alloc_guest_bytes(caller, &resp, "wasm.exec");
-    }
-
-    if req_bytes.first().copied() == Some(crate::wasm::wasm_exec_typed::WASM_EXEC_PROTO_TYPED) {
-        let resp = crate::wasm::wasm_exec_typed::handle_typed_exec(
-            &wasm_bytes,
-            &req_bytes,
-            typed_module.as_ref(),
-            depth,
-            max_fuel,
-            parent_mask,
-        );
-        return alloc_guest_bytes(caller, &resp, "wasm.exec");
-    }
-
-    let resp = match decode_exec_request(&req_bytes) {
-        Ok(req) => {
-            let requested_fuel = if req.fuel_limit == 0 {
-                max_fuel
-            } else {
-                req.fuel_limit
-            };
-            let child_cfg = RunConfig {
-                fuel_limit: requested_fuel.min(max_fuel),
-                allowed_effects_mask: Some(attenuate_child_mask(parent_mask, req.requested_mask)),
-                wasm_exec_depth: depth.saturating_add(1),
-                wasm_exec_max_fuel: max_fuel,
-                ..RunConfig::default()
-            };
-            match run_child_wasm(&wasm_bytes, &req, &child_cfg) {
-                Ok(bytes) => bytes,
-                Err(msg) => encode_exec_error(&msg),
-            }
+    let resp = if offline {
+        encode_exec_error("wasm.exec disabled in offline mode")
+    } else if depth >= MAX_NESTING_DEPTH {
+        encode_exec_error("wasm.exec nesting depth limit exceeded")
+    } else if req_bytes.first().copied() == Some(WASM_EXEC_PROTO_V2) {
+        match typed_module.as_deref() {
+            Some(ir) => run_v2_exec(&wasm_bytes, &req_bytes, ir, depth, max_fuel, parent_mask)
+                .unwrap_or_else(|msg| encode_exec_error(&msg)),
+            None => encode_exec_error("wasm.exec v2 requires wasm_exec_typed_module on RunConfig"),
         }
-        Err(msg) => encode_exec_error(&msg),
+    } else {
+        run_v1_exec(&wasm_bytes, &req_bytes, depth, max_fuel, parent_mask)
+            .unwrap_or_else(|msg| encode_exec_error(&msg))
     };
     alloc_guest_bytes(caller, &resp, "wasm.exec")
 }
 
-/// Registers the capability-confined `wasm.exec` host import on `linker`.
 pub(crate) fn register_wasm_exec_host_fns(
     linker: &mut Linker<VirtualHost>,
 ) -> Result<(), RuntimeError> {
-    linker
-        .func_wrap(
-            "env",
-            "wasm.exec",
-            |mut caller: Caller<'_, VirtualHost>,
-             wasm_handle: i64,
-             req_handle: i64|
-             -> wasmtime::Result<i64> {
-                handle_wasm_exec(&mut caller, wasm_handle, req_handle)
-            },
-        )
-        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    Ok(())
+    crate::wasm::runtime::wrap_env(
+        linker,
+        "wasm.exec",
+        |mut caller: Caller<'_, VirtualHost>, w: i64, r: i64| handle_wasm_exec(&mut caller, w, r),
+    )
 }

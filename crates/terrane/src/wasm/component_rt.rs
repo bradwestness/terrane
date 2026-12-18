@@ -2,14 +2,21 @@
 //! (`TypedVal <-> wasmtime::component::Val`) with capability-attenuated WIT host imports.
 
 use crate::wasm::component_emit::{lookup_host_cap_by_wit, to_wit_kebab};
-use crate::wasm::component_host::build_component_host_linker;
-use crate::wasm::engine::{EngineMode, read_fuel_consumed, shared_runtime};
-use crate::wasm::host_config::{RunConfig, RuntimeError};
+use crate::wasm::engine::{
+    EngineMode, engine_mode, prepare_store, read_fuel_consumed, shared_runtime,
+};
+use crate::wasm::fs_rt::sanitize_vfs_path;
+use crate::wasm::host_config::{RunConfig, RuntimeError, SimHttpRequest};
+use crate::wasm::http_rt::sanitize_http_url;
+use crate::wasm::net_rt::sanitize_net_addr;
 use crate::wasm::runtime::VirtualHost;
 use crate::wasm::typed_val::{TypedRunResult, TypedVal};
 use std::collections::BTreeMap;
-use wasmtime::component::{Component, Type as CompType, Val as CompVal};
-use wasmtime::{Engine, Store};
+use wasmtime::component::{
+    Component, ComponentNamedList, Lift, Linker, LinkerInstance, Lower, Type as CompType,
+    Val as CompVal,
+};
+use wasmtime::{Engine, StoreContextMut};
 
 /// Precompiles a WebAssembly Component Model binary into native Cranelift AOT machine code
 /// (`--component --aot`). When `release` is `true`, uses `OptLevel::Speed` without fuel overhead.
@@ -36,32 +43,15 @@ pub fn run_component_typed(
     args: &[TypedVal],
     run_cfg: &RunConfig,
 ) -> Result<TypedRunResult, RuntimeError> {
-    let mode = if !run_cfg.release {
-        EngineMode::DebugFuel
-    } else if run_cfg.epoch_deadline_ms.is_some() {
-        EngineMode::ReleaseEpoch
-    } else {
-        EngineMode::ReleaseFast
-    };
-    let rt = shared_runtime(mode)?;
-    let engine = &rt.engine;
-
+    let mode = engine_mode(run_cfg);
+    let engine = &shared_runtime(mode)?.engine;
     let component = Component::new(engine, component_bytes)
         .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
     if let Some(mask) = run_cfg.allowed_effects_mask {
         verify_component_imports(engine, &component, mask)?;
     }
-
     let linker = build_component_host_linker(engine, run_cfg.allowed_effects_mask)?;
-    let mut store = Store::new(engine, VirtualHost::new(run_cfg));
-    if !run_cfg.release {
-        store
-            .set_fuel(run_cfg.fuel_limit.max(1_000_000))
-            .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
-    } else if let Some(deadline_ms) = run_cfg.epoch_deadline_ms {
-        let ticks = (deadline_ms / 10).max(1);
-        store.set_epoch_deadline(ticks);
-    }
+    let mut store = prepare_store(engine, mode, run_cfg)?;
 
     let instance = linker
         .instantiate(&mut store, &component)
@@ -250,24 +240,24 @@ fn comp_val_to_typed(val: &CompVal) -> Result<TypedVal, RuntimeError> {
         CompVal::U32(v) => Ok(TypedVal::I64(i64::from(*v))),
         CompVal::String(s) => Ok(TypedVal::Bytes(s.as_bytes().to_vec())),
         CompVal::List(items) => {
-            if items.iter().all(|v| matches!(v, CompVal::U8(_))) {
-                let bytes = items
-                    .iter()
-                    .map(|v| match v {
-                        CompVal::U8(b) => *b,
-                        _ => 0,
-                    })
-                    .collect();
+            if let Some(bytes) = items
+                .iter()
+                .map(|v| match v {
+                    CompVal::U8(b) => Some(*b),
+                    _ => None,
+                })
+                .collect::<Option<Vec<u8>>>()
+            {
                 return Ok(TypedVal::Bytes(bytes));
             }
-            if items.iter().all(|v| matches!(v, CompVal::S64(_))) {
-                let nums = items
-                    .iter()
-                    .map(|v| match v {
-                        CompVal::S64(n) => *n,
-                        _ => 0,
-                    })
-                    .collect();
+            if let Some(nums) = items
+                .iter()
+                .map(|v| match v {
+                    CompVal::S64(n) => Some(*n),
+                    _ => None,
+                })
+                .collect::<Option<Vec<i64>>>()
+            {
                 return Ok(TypedVal::Buf(nums));
             }
             Err(RuntimeError::Wasmtime(format!(
@@ -305,5 +295,180 @@ fn comp_val_to_typed(val: &CompVal) -> Result<TypedVal, RuntimeError> {
         other => Err(RuntimeError::Wasmtime(format!(
             "unsupported WIT return value: {other:?}"
         ))),
+    }
+}
+
+fn wrap_wit<P, R, F>(
+    root: &mut LinkerInstance<'_, VirtualHost>,
+    name: &str,
+    f: F,
+) -> Result<(), RuntimeError>
+where
+    P: ComponentNamedList + Lift + 'static,
+    R: ComponentNamedList + Lower + 'static,
+    F: Fn(StoreContextMut<'_, VirtualHost>, P) -> wasmtime::Result<R> + Send + Sync + 'static,
+{
+    root.func_wrap(name, f)
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))
+}
+
+fn build_component_host_linker(
+    engine: &Engine,
+    allowed_mask: Option<u16>,
+) -> Result<Linker<VirtualHost>, RuntimeError> {
+    let allow = |bit: u16| allowed_mask.is_none_or(|m| (m & bit) != 0);
+    let mut linker: Linker<VirtualHost> = Linker::new(engine);
+    let mut root = linker.root();
+    if allow(2) {
+        wrap_wit(&mut root, "io-write-i64", |mut s, (v,): (i64,)| {
+            s.data_mut().io_log.push(v);
+            Ok(())
+        })?;
+        wrap_wit(&mut root, "io-write-bytes", |mut s, (d,): (Vec<u8>,)| {
+            s.data_mut().stdout.push_str(&String::from_utf8_lossy(&d));
+            Ok(())
+        })?;
+    }
+    if allow(4) {
+        wrap_wit(&mut root, "clock-now", |mut s, (): ()| {
+            Ok((s.data_mut().tick_clock(),))
+        })?;
+    }
+    if allow(8) {
+        wrap_wit(&mut root, "rng-next-i64", |mut s, (): ()| {
+            Ok((s.data_mut().next_rng(),))
+        })?;
+    }
+    if allow(16) {
+        wrap_wit(&mut root, "async-sleep-ms", |mut s, (ms,): (i64,)| {
+            s.data_mut().async_sleep_ms(ms)
+        })?;
+        wrap_wit(&mut root, "async-yield", |mut s, (): ()| {
+            s.data_mut().async_yield();
+            Ok(())
+        })?;
+    }
+    if allow(32) {
+        wrap_wit(&mut root, "fs-exists", |s, (p,): (Vec<u8>,)| {
+            Ok((std::str::from_utf8(&p)
+                .ok()
+                .and_then(sanitize_vfs_path)
+                .is_some_and(|c| s.data().fs_state.exists(&c)),))
+        })?;
+        wrap_wit(&mut root, "fs-read-bytes", |mut s, (p,): (Vec<u8>,)| {
+            let out = std::str::from_utf8(&p)
+                .ok()
+                .and_then(sanitize_vfs_path)
+                .map_or_else(Vec::new, |c| s.data_mut().fs_state.read_bytes(&c));
+            Ok((out,))
+        })?;
+        wrap_wit(
+            &mut root,
+            "fs-write-bytes",
+            |mut s, (p, d): (Vec<u8>, Vec<u8>)| {
+                Ok((std::str::from_utf8(&p)
+                    .ok()
+                    .and_then(sanitize_vfs_path)
+                    .is_some_and(|c| s.data_mut().fs_state.write_bytes(c, d)),))
+            },
+        )?;
+        wrap_wit(&mut root, "fs-delete", |mut s, (p,): (Vec<u8>,)| {
+            Ok((std::str::from_utf8(&p)
+                .ok()
+                .and_then(sanitize_vfs_path)
+                .is_some_and(|c| s.data_mut().fs_state.delete(&c)),))
+        })?;
+    }
+    register_wit_io_caps(&mut root, allow)?;
+    Ok(linker)
+}
+
+fn register_wit_io_caps(
+    root: &mut LinkerInstance<'_, VirtualHost>,
+    allow: impl Fn(u16) -> bool,
+) -> Result<(), RuntimeError> {
+    if allow(64) {
+        wrap_wit(root, "http-get", |mut s, (u,): (Vec<u8>,)| {
+            Ok((dispatch_wit_http(s.data_mut(), "GET", &u, &[]),))
+        })?;
+        wrap_wit(root, "http-post", |mut s, (u, b): (Vec<u8>, Vec<u8>)| {
+            Ok((dispatch_wit_http(s.data_mut(), "POST", &u, &b),))
+        })?;
+        wrap_wit(root, "http-last-status", |s, (): ()| {
+            Ok((s.data().http_state.last_status,))
+        })?;
+    }
+    if allow(128) {
+        wrap_wit(root, "db-has", |mut s, (k,): (Vec<u8>,)| {
+            Ok((s.data_mut().db_state.has(&k),))
+        })?;
+        wrap_wit(root, "db-get", |mut s, (k,): (Vec<u8>,)| {
+            Ok((s.data_mut().db_state.get(&k),))
+        })?;
+        wrap_wit(root, "db-put", |mut s, (k, v): (Vec<u8>, Vec<u8>)| {
+            Ok((s.data_mut().db_state.put(&k, v),))
+        })?;
+        wrap_wit(root, "db-delete", |mut s, (k,): (Vec<u8>,)| {
+            Ok((s.data_mut().db_state.delete(&k),))
+        })?;
+    }
+    if allow(256) {
+        wrap_wit(root, "net-connect", |mut s, (a,): (Vec<u8>,)| {
+            let net = &mut s.data_mut().net_state;
+            net.connects += 1;
+            if std::str::from_utf8(&a)
+                .ok()
+                .and_then(sanitize_net_addr)
+                .is_none()
+                || net.offline
+            {
+                net.blocked += 1;
+                return Ok((-1,));
+            }
+            Ok((1,))
+        })?;
+        wrap_wit(root, "net-send", |mut s, (_fd, _d): (i64, Vec<u8>)| {
+            s.data_mut().net_state.sends += 1;
+            Ok((!s.data().net_state.offline,))
+        })?;
+        wrap_wit(root, "net-recv", |mut s, (_fd,): (i64,)| {
+            s.data_mut().net_state.recvs += 1;
+            Ok((Vec::<u8>::new(),))
+        })?;
+        wrap_wit(root, "net-close", |_s, (_fd,): (i64,)| Ok(()))?;
+    }
+    Ok(())
+}
+
+fn dispatch_wit_http(host: &mut VirtualHost, method: &str, url: &[u8], body: &[u8]) -> Vec<u8> {
+    let http = &mut host.http_state;
+    http.requests += 1;
+    let Some((host_name, clean_url)) = std::str::from_utf8(url).ok().and_then(sanitize_http_url)
+    else {
+        http.blocked += 1;
+        http.last_status = 400;
+        return Vec::new();
+    };
+    if http.offline || (method == "POST" && http.read_only) {
+        http.blocked += 1;
+        http.last_status = if http.offline { 503 } else { 405 };
+        return Vec::new();
+    }
+    if !http.allowed_hosts.is_empty() && !http.allowed_hosts.contains(&host_name) {
+        http.blocked += 1;
+        http.last_status = 403;
+        return Vec::new();
+    }
+    http.request_log.push(SimHttpRequest {
+        method: method.to_owned(),
+        url: clean_url.clone(),
+        body: body.to_vec(),
+    });
+    if let Some(resp) = http.routes.get(&clean_url) {
+        http.last_status = i64::from(resp.status);
+        resp.body[..resp.body.len().min(http.max_response_bytes)].to_vec()
+    } else {
+        http.last_status = 404;
+        Vec::new()
     }
 }
