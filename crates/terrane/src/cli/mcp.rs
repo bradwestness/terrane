@@ -223,30 +223,18 @@ pub fn serve_stdio() -> Result<()> {
     Ok(())
 }
 
-fn skip_ws_and_comments(mut s: &str) -> &str {
-    loop {
-        s = s.trim_start();
-        if let Some(rest) = s.strip_prefix(';') {
-            s = match rest.find('\n') {
-                Some(idx) => &rest[idx + 1..],
-                None => "",
-            };
-        } else {
-            return s;
-        }
-    }
-}
-
 fn is_module_source(source: &str) -> bool {
-    let rest = skip_ws_and_comments(source);
-    let Some(after_paren) = rest.strip_prefix('(') else {
-        return false;
-    };
-    let head_start = skip_ws_and_comments(after_paren);
-    let end = head_start
-        .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ';'))
-        .unwrap_or(head_start.len());
-    &head_start[..end] == "module"
+    terrane::wasm::run_wasm_args(
+        terrane::wasm::BOOTSTRAP_CLI_WASM,
+        "is_module_source",
+        &[terrane::wasm::WasmArg::Bytes(source.as_bytes())],
+        terrane::wasm::OutputKind::Scalar,
+        &terrane::wasm::RunConfig {
+            fuel_limit: 5_000_000,
+            ..terrane::wasm::RunConfig::default()
+        },
+    )
+    .is_ok_and(|r| r.return_i64 != 0)
 }
 
 pub(crate) fn optional_smt_mode_arg(args: &Value) -> Result<Option<SmtMode>, String> {

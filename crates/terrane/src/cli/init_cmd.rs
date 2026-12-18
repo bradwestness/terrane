@@ -7,7 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::spec::EMBEDDED_STD_SPECS;
 use terrane::wasm::tlv::TlvReader;
-use terrane::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
+use terrane::wasm::{
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_bytes, run_wasm_args,
+};
 
 /// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` with `smt`/`wasm` disabled
 /// dynamically via `smt_offline`/`wasm_exec_offline`.
@@ -24,31 +26,14 @@ fn derive_project_slug(name_opt: Option<&str>) -> Result<(PathBuf, String)> {
         return Ok((target_dir, slug));
     }
     let cwd = std::env::current_dir().context("failed to read current working directory")?;
-    let raw_leaf = cwd
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("app")
-        .to_ascii_lowercase();
-    let slug: String = raw_leaf
-        .chars()
-        .map(|c| {
-            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = slug.trim_matches('-').to_owned();
-    let valid_slug = if trimmed
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_lowercase())
-    {
-        trimmed
-    } else {
-        "app".to_owned()
-    };
+    let raw_leaf = cwd.file_name().and_then(|s| s.to_str()).unwrap_or("app");
+    let bytes = call_cli_bytes(
+        "derive_project_slug",
+        &[WasmArg::Bytes(raw_leaf.as_bytes())],
+        5_000_000,
+    )
+    .context("cli.wasm::derive_project_slug failed")?;
+    let valid_slug = String::from_utf8(bytes).unwrap_or_else(|_| "app".to_owned());
     Ok((PathBuf::from("."), valid_slug))
 }
 

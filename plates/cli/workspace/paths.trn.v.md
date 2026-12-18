@@ -117,3 +117,50 @@ Formats the full multi-line `terrane plate inspect` output.
 | name | merkle | perms | entrypoint | includes_csv | members_nul | member_count | returns |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | "greeter" | "abc123" | "io, alloc" | "greeter/main::main" | "" | "greeter/main  (fns=1, mod=blake3:deadbeef)" | 1 | "plate: greeter\nmerkle: blake3:abc123\npermissions: io, alloc\nentrypoint: greeter/main::main\nmembers (1):\n  - greeter/main  (fns=1, mod=blake3:deadbeef)\n" |
+
+### `is_module_source(source: bytes) -> bool`
+
+Returns `true` iff `source` begins (ignoring leading ASCII whitespace and `;` line comments) with `(module` followed by whitespace, `(`, `)`, `;`, or end-of-input.
+
+- Given `len(source) <= 4194304`
+
+| source | returns |
+| --- | --- |
+| "(module foo)" | true |
+| "  ; comment\n(  module bar)" | true |
+| "(fn f (params) (ret unit) (body))" | false |
+| "(module_extra foo)" | false |
+| "" | false |
+
+### `derive_project_slug(raw_leaf: bytes) -> bytes`
+
+Sanitizes a directory basename into a valid lowercase project slug (`a-z`, `0-9`, `-`, `_`, leading/trailing `-` trimmed; falling back to `"app"` if the result does not start with `a-z`).
+
+- Given `len(raw_leaf) <= 1024`
+- Returns `len(result) >= 1`
+
+| raw_leaf | returns |
+| --- | --- |
+| "My Cool App!" | "my-cool-app" |
+| "123-num" | "app" |
+| "terrane_demo" | "terrane_demo" |
+| "---" | "app" |
+
+### `parse_entrypoint_args(req_tlv: bytes) -> bytes`
+
+Parses CLI string arguments against an executable Plate entrypoint's parameter schema
+`[u32 pcnt, (u32 pname, u8 ty_tag, u32 ty_name)*, u32 acnt, (u32 arg)*]` (`ty_tag`: `1=i64`,
+`2=i32`, `3=bool`, `4=bytes`, `0=other`). Returns `[0, u32 out_cnt, (u8 val_tag, ...)*]`
+(`val_tag`: `1=i64`, `2=i32`, `3=bool`, `4=bytes`) or `[1, utf8_error...]`.
+
+- Given `len(req_tlv) <= 1048576`
+- Returns `len(result) >= 1`
+
+| req_tlv | returns |
+| --- | --- |
+| b"\x00\x00\x00\x00\x00\x00\x00\x00" | b"\x00\x00\x00\x00\x00" |
+| b"\x00\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00a" | b"\x01entrypoint takes 0 arguments, but 1 argument(s) were supplied" |
+
+#### Case "empty request returns error"
+- req_tlv: b""
+- returns: b"\x01parse_entrypoint_args: truncated request"

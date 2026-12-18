@@ -518,3 +518,30 @@ Parses raw ancestor `_plate.trn.v.md` files, composes monotonic ceilings & compl
 Discovers sorted `**/tests/*.trn.v.md` test specs under the mounted filesystem root via `cli/workspace/policy`.
 
 - Returns `len(result) >= 5`
+
+### `parse_plate_manifest(raw_md: bytes) -> bytes`
+
+Parses and validates a `_plate.trn.v.md` manifest document via `cli/workspace/manifest`.
+
+- Given `len(raw_md) <= 1048576`
+- Returns `len(result) >= 1`
+
+### `is_module_source(source: bytes) -> bool`
+
+Checks whether a Terrane IR snippet begins with a top-level `(module ...)` form via `cli/workspace/paths`.
+
+- Given `len(source) <= 4194304`
+
+### `derive_project_slug(raw_leaf: bytes) -> bytes`
+
+Sanitizes a directory basename into a valid project slug via `cli/workspace/paths`.
+
+- Given `len(raw_leaf) <= 1024`
+- Returns `len(result) >= 1`
+
+### `parse_entrypoint_args(req_tlv: bytes) -> bytes`
+
+Parses CLI string arguments against an executable Plate entrypoint parameter schema via `cli/workspace/paths`.
+
+- Given `len(req_tlv) <= 1048576`
+- Returns `len(result) >= 1`
