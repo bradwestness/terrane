@@ -11,6 +11,7 @@ direct-kernel `fs.list`), `verify <spec|dir>` (single-spec and recursive directo
 `build <plate> [--native|--component] [-o <out>]`
 (multi-module Plate resolution, cross-plate dependency linking, WebAssembly Component emission, and bit-exact self-rebuilding),
 `plate compose <consumer.wasm> --dep <alias>=<provider.wasm> --out <out.wasm>` (shared-nothing WebAssembly Component composition via `cli/component/compose`),
+`plate push <plate> <oci-ref> [--component]` and `plate pull <oci-ref> [--hash <blake3>] [--out <dir>]` (OCI Distribution Spec v1.1 push/pull with SHA-256 + BLAKE3 Merkle verification via `cli/oci` + direct-kernel `curl`),
 `emit` (`.wasm`), `emit --component` (WebAssembly Component via `cli/component/emit`), `emit --native` (directly executable `0755` ARM64 Mach-O & Linux x86-64 ELF64
 binaries), and `mcp` (full 9/9 JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp/proto`, supporting
 `terrane_graph_put`, `terrane_graph_snapshot`, `terrane_check`, `terrane_prove`, `terrane_prove_fn`, `terrane_verify_spec`, `terrane_verify_file`, `terrane_run`, and `terrane_std_catalog`).
@@ -27,6 +28,7 @@ The native version flag, MCP identity, and generated docs use the Terrane releas
 - `cli/doc` (allow: `alloc, fs`)
 - `cli/init` (allow: `alloc, fs`)
 - `cli/mcp` (allow: `alloc`)
+- `cli/oci` (allow: `alloc, fs`)
 - `cli/plate` (allow: `alloc, fs`)
 - `cli/spec` (allow: `alloc`)
 - `cli/http` (allow: `alloc`)

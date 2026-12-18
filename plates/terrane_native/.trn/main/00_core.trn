@@ -22,14 +22,15 @@
       (let b3 (load_u8 b (add off 3)))
       (ret (bor (bor b0 (shl b1 8)) (bor (shl b2 16) (shl b3 24))))))
 
-  ; Finds first TLV entry with `want_tag` in `router_res[2..]`, returning slice or empty bytes.
-  (fn find_tlv_bytes
-    (params (ref res bytes) (val want_tag i64))
+  ; Finds the `nth` (0-based) TLV entry with `want_tag` in `router_res[2..]`, returning slice or empty bytes.
+  (fn find_tlv_bytes_nth
+    (params (ref res bytes) (val want_tag i64) (val nth i64))
     (eff alloc)
     (ret bytes)
     (body
       (let n (len res))
       (let_mut pos 2)
+      (let_mut seen 0)
       (let_mut g 0)
       (while
         (inv (and (ge pos 2) (le pos n) (ge g 0) (le g 256)))
@@ -39,10 +40,20 @@
         (let vlen (call read_u32_le res (add pos 1)))
         (let vstart (add pos 5))
         (if (or (lt vlen 0) (gt vlen (sub n vstart))) (then (break)))
-        (if (eq tag want_tag) (then (ret (subslice_bytes res vstart vlen))))
+        (if (eq tag want_tag)
+          (then
+            (if (eq seen nth) (then (ret (subslice_bytes res vstart vlen))))
+            (set seen (add seen 1))))
         (set pos (add vstart vlen))
         (set g (add g 1)))
       (ret (alloc_bytes 0))))
+
+  ; Finds first TLV entry with `want_tag` in `router_res[2..]`, returning slice or empty bytes.
+  (fn find_tlv_bytes
+    (params (ref res bytes) (val want_tag i64))
+    (eff alloc)
+    (ret bytes)
+    (body (ret (call find_tlv_bytes_nth res want_tag 0))))
 
   ; Collects all TLV entries with `want_tag` in `router_res[2..]` joined by NUL bytes (`0x00`).
   (fn collect_tlv_bytes_nul
@@ -453,5 +464,9 @@
         (then (ret (call run_openapi file (call find_tlv_bytes res 14)))))
       (if (eq cmd 22)
         (then (ret (call run_plate_compose file (call collect_tlv_bytes_nul res 32) (call find_tlv_bytes res 14)))))
+      (if (eq cmd 23)
+        (then (ret (call run_plate_pull file (call find_tlv_bytes res 33) (call find_tlv_bytes res 14)))))
+      (if (eq cmd 24)
+        (then (ret (call run_plate_push file (call find_tlv_bytes_nth res 1 1) (call find_tlv_bytes res 19) (call has_tlv_tag res 31)))))
       (do (host io.write_err "error: command not yet enabled in terrane_native\n"))
       (ret 2))))
