@@ -236,48 +236,26 @@ pub(crate) fn run_all_scenarios(
     )
 }
 
-/// Runs automatic extremal boundary budget stress probes via `cli.wasm::run_budget_stress`.
+/// Runs automatic extremal boundary budget stress probes directly from `exports_tlv` via
+/// `cli.wasm::run_budget_stress_exports`.
 pub(crate) fn run_extremal_budget_stress(
-    spec: &Spec,
+    budget: &Budget,
+    exports_tlv: &[u8],
     module: &Module,
     wasm: &[u8],
     failures: &mut Vec<VerifyFailure>,
 ) -> ScenarioMetrics {
-    if spec.budget.max_fuel.is_none() && spec.budget.max_arena_bytes.is_none() {
+    if budget.max_fuel.is_none() && budget.max_arena_bytes.is_none() {
         return ScenarioMetrics::default();
     }
-    let exec_fuel = spec
-        .budget
+    let exec_fuel = budget
         .max_fuel
         .map_or(1_000_000, |m| m.saturating_mul(2).max(1_000_000));
-    let mut w = TlvWriter::with_capacity(256);
-    push_budget_hdr(&mut w, exec_fuel, &spec.budget);
-    let eligible: Vec<_> = spec
-        .exports
-        .iter()
-        .filter(|e| {
-            !e.params.is_empty()
-                && !e.requires.is_empty()
-                && e.params.iter().all(|p| stress_tag(&p.ty) != 0)
-        })
-        .collect();
-    w.push_u32(eligible.len());
-    for exp in eligible {
-        w.push_u32_str(&exp.name);
-        w.push_u32(exp.params.len());
-        for p in &exp.params {
-            w.push_u16_str(&p.name);
-            w.push_u8(stress_tag(&p.ty));
-        }
-        let req_src = if exp.requires.len() == 1 {
-            exp.requires[0].clone()
-        } else {
-            format!("(and {})", exp.requires.join(" "))
-        };
-        w.push_u32_str(&req_src);
-    }
+    let mut w = TlvWriter::with_capacity(32 + exports_tlv.len());
+    push_budget_hdr(&mut w, exec_fuel, budget);
+    w.push_u32_bytes(exports_tlv);
     invoke_runner(
-        "run_budget_stress",
+        "run_budget_stress_exports",
         Some(wasm),
         &w.into_vec(),
         Some(module),
@@ -285,17 +263,6 @@ pub(crate) fn run_extremal_budget_stress(
         "budget",
         failures,
     )
-}
-
-const fn stress_tag(ty: &Type) -> u8 {
-    match ty {
-        Type::I64 => 1,
-        Type::I32 => 2,
-        Type::Bool => 3,
-        Type::Bytes => 4,
-        Type::Buf => 5,
-        _ => 0,
-    }
 }
 
 pub(crate) fn eval_expect_failure(

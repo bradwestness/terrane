@@ -5,13 +5,12 @@
 
 use std::fs;
 use std::path::PathBuf;
-use terrane::ir::format_module;
-use terrane::ir::sexpr::{SExpr, SExprError};
+use terrane::ir::{SExprError, format_module};
 use terrane::smt::{Z3Config, prove_smt_bundle};
 use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
     BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, check_module_self_hosted, emit_wasm,
-    generate_vcs_for_module, parse_module, parse_sexprs_with_wasm, precompile_aot,
+    generate_vcs_for_module, parse_module, parse_sexpr_summary_with_wasm, precompile_aot,
 };
 
 fn repo_file(rel: &str) -> PathBuf {
@@ -59,14 +58,16 @@ fn self_hosted_parser_proves_and_parses_every_trn_including_itself() {
         "plates/compiler/.trn/sexpr_parser.trn",
     ] {
         let src = fs::read_to_string(repo_file(rel)).expect("read sample");
-        let fresh = parse_sexprs_with_wasm(&lexer_wasm, &parser_wasm, &src)
+        let (fresh, fresh_words) = parse_sexpr_summary_with_wasm(&lexer_wasm, &parser_wasm, &src)
             .expect("wasm host run")
             .expect("self-hosted parse ok");
-        let seed = parse_sexprs_with_wasm(BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, &src)
-            .expect("seed host run")
-            .expect("seed parse ok");
+        let (seed, seed_words) =
+            parse_sexpr_summary_with_wasm(BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, &src)
+                .expect("seed host run")
+                .expect("seed parse ok");
 
-        assert_eq!(fresh.exprs, seed.exprs, "seed AST mismatch on {rel}");
+        assert_eq!(fresh_words, seed_words, "seed AST words mismatch on {rel}");
+        assert_eq!(fresh.top_level_forms, seed.top_level_forms);
         let module = parse_module(&src).expect("parse module");
         let formatted = format_module(&module);
         let reparsed = parse_module(&formatted).expect("reparse formatted");
@@ -91,26 +92,27 @@ fn self_hosted_parser_proves_and_parses_every_trn_including_itself() {
         ("(a\n  (b c)", SExprError::UnclosedList { line: 1, col: 1 }),
     ];
     for (bad, expected) in error_cases {
-        let wasm_err = parse_sexprs_with_wasm(&lexer_wasm, &parser_wasm, bad)
+        let wasm_err = parse_sexpr_summary_with_wasm(&lexer_wasm, &parser_wasm, bad)
             .expect("wasm run")
             .expect_err("self-hosted parser must fail");
         assert_eq!(wasm_err, expected, "error mismatch on '{bad}'");
     }
 
     // Empty, comments-only, and multiple top-level forms.
-    let empty = parse_sexprs_with_wasm(&lexer_wasm, &parser_wasm, "")
+    let (empty, _) = parse_sexpr_summary_with_wasm(&lexer_wasm, &parser_wasm, "")
         .expect("run")
         .expect("ok");
-    assert_eq!(empty.exprs, []);
-    let comment_only = parse_sexprs_with_wasm(&lexer_wasm, &parser_wasm, "  ; only comment\n")
-        .expect("run")
-        .expect("ok");
-    assert_eq!(comment_only.exprs, []);
-    let multi = parse_sexprs_with_wasm(&lexer_wasm, &parser_wasm, "a () (b c)")
-        .expect("run")
-        .expect("ok");
-    assert_eq!(multi.exprs.len(), 3);
-    assert!(matches!(&multi.exprs[0], SExpr::Atom(s, _) if s == "a"));
-    assert!(matches!(&multi.exprs[1], SExpr::List(v, _) if v.is_empty()));
-    assert!(matches!(&multi.exprs[2], SExpr::List(v, _) if v.len() == 2));
+    assert_eq!(empty.top_level_forms, 0);
+    let (comment_only, _) =
+        parse_sexpr_summary_with_wasm(&lexer_wasm, &parser_wasm, "  ; only comment\n")
+            .expect("run")
+            .expect("ok");
+    assert_eq!(comment_only.top_level_forms, 0);
+    let (multi, multi_words) =
+        parse_sexpr_summary_with_wasm(&lexer_wasm, &parser_wasm, "a () (b c)")
+            .expect("run")
+            .expect("ok");
+    assert_eq!(multi.top_level_forms, 3);
+    assert_eq!(multi.node_count, 5);
+    assert_eq!(multi_words[0], 0);
 }

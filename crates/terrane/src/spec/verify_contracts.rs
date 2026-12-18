@@ -3,7 +3,7 @@
 
 use crate::spec::ast::Spec;
 use crate::spec::markdown::canonical_dep_type_name;
-use crate::wasm::tlv::{TlvReader, TlvWriter};
+use crate::wasm::tlv::TlvWriter;
 
 pub(crate) fn encode_invariants_tlv(spec: &Spec, inherited: &[(String, String)]) -> Vec<u8> {
     let total = spec.invariants.len() + inherited.len();
@@ -43,37 +43,4 @@ pub(crate) fn encode_exports_tlv(spec: &Spec) -> Vec<u8> {
         }
     }
     w.into_vec()
-}
-
-pub(crate) fn hydrate_expanded_requires(spec: &Spec, expanded_tlv: &[u8]) -> Spec {
-    let mut out = spec.clone();
-    let mut r = TlvReader::new(expanded_tlv, "expanded_exports_tlv");
-    let Ok(exp_cnt) = r.read_u32() else {
-        return out;
-    };
-    for ei in 0..exp_cnt.min(out.exports.len()) {
-        if r.read_u16_str().is_err() || r.read_u16_str().is_err() {
-            break;
-        }
-        let Ok(pcnt) = r.read_u16() else { break };
-        for _ in 0..pcnt {
-            if r.read_u16_str().is_err() || r.read_u16_str().is_err() {
-                return out;
-            }
-        }
-        let Ok(rcnt) = r.read_u16() else { break };
-        let mut reqs = Vec::with_capacity(rcnt);
-        for _ in 0..rcnt {
-            let Ok(src) = r.read_str() else { return out };
-            reqs.push(src);
-        }
-        out.exports[ei].requires = reqs;
-        let Ok(ecnt) = r.read_u16() else { break };
-        for _ in 0..ecnt {
-            if r.read_str().is_err() {
-                return out;
-            }
-        }
-    }
-    out
 }

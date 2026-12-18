@@ -1,20 +1,21 @@
 //! End-to-end IR S-expression parsing and BLAKE3 semantic graph tests backed by
 //! Terrane's embedded self-hosted `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
 
-use terrane::ir::sexpr::SExprError;
-use terrane::ir::{GraphStore, NodeHash, format_module};
-use terrane::wasm::{parse_function, parse_module, parse_sexprs};
+use terrane::ir::{GraphStore, NodeHash, SExprError, format_module};
+use terrane::wasm::{parse_function, parse_module, parse_sexpr_summary};
 
 #[test]
 fn parses_nested_sexpr_with_comments() {
     let src = "; header comment\n(fn add (ret 42)) ; inline\n";
-    let parsed = parse_sexprs(src).expect("wasm run").expect("should parse");
-    assert_eq!(parsed.exprs.len(), 1);
+    let parsed = parse_sexpr_summary(src)
+        .expect("wasm run")
+        .expect("should parse");
+    assert_eq!(parsed.top_level_forms, 1);
 }
 
 #[test]
 fn rejects_unclosed_paren() {
-    let err = parse_sexprs("(module a (fn f")
+    let err = parse_sexpr_summary("(module a (fn f")
         .expect("wasm run")
         .expect_err("must fail");
     assert!(matches!(err, SExprError::UnclosedList { .. }));

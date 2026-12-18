@@ -123,7 +123,7 @@ pub fn read_module_source(path: &Path) -> Result<String, String> {
     let raw = crate::wasm::call_cli_bytes(
         "merge_module_parts",
         &[crate::wasm::WasmArg::Bytes(&req)],
-        50_000_000,
+        500_000_000,
     )
     .map_err(|e| format!("merge_module_parts failed: {e}"))?;
     let (&status, body) = raw

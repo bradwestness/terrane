@@ -14,7 +14,7 @@ use terrane::smt::{ObligationStatus, Z3Config};
 use terrane::wasm::{
     BOOTSTRAP_EMITTER_WASM, BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, BOOTSTRAP_VCGEN_WASM,
     CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SelfHostCheckOutput, SmtMode,
-    bootstrap_pipeline, emit_component, lex_with_wasm, parse_module, parse_sexprs_with_wasm,
+    bootstrap_pipeline, emit_component, lex_with_wasm, parse_module, parse_sexpr_summary_with_wasm,
     precompile_aot, precompile_aot_release, precompile_component_aot,
     run_compile_verify_self_hosted, run_wasm, verify_with_self_hosted_pipeline_mode,
 };
@@ -40,19 +40,20 @@ pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
 pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
     let source =
         fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
-    let parsed = parse_sexprs_with_wasm(BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, &source)??;
+    let (summary, _) =
+        parse_sexpr_summary_with_wasm(BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, &source)??;
     if json {
-        println!("{}", serde_json::to_string_pretty(&parsed.summary())?);
+        println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
         println!(
             "self-hosted parse ok: {} form(s), {} AST nodes (lexer={}B/{} fuel, parser={}B/{} fuel, arena={}B)",
-            parsed.exprs.len(),
-            parsed.node_count,
-            parsed.lexer_wasm_bytes,
-            parsed.lex_fuel,
-            parsed.parser_wasm_bytes,
-            parsed.parse_fuel,
-            parsed.total_arena_bytes
+            summary.top_level_forms,
+            summary.node_count,
+            summary.lexer_wasm_bytes,
+            summary.lex_fuel,
+            summary.parser_wasm_bytes,
+            summary.parse_fuel,
+            summary.total_arena_bytes
         );
     }
     Ok(())

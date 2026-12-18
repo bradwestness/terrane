@@ -4,7 +4,6 @@
 pub mod ast;
 pub mod graph;
 pub mod module_meta;
-pub mod sexpr;
 pub mod types;
 
 pub use ast::{
@@ -13,6 +12,6 @@ pub use ast::{
 };
 pub use graph::{GraphNode, GraphSnapshot, GraphStore, NodeHash, PatchSummary};
 pub use module_meta::{
-    ParseError, decode_function_meta_tlv, decode_module_meta_tlv, format_function, format_module,
+    ParseError, SExprError, decode_function_meta_tlv, decode_module_meta_tlv, format_function,
+    format_module,
 };
-pub use sexpr::{SExpr, SExprError, format_sexpr};

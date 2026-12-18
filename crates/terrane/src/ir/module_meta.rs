@@ -5,10 +5,30 @@ use crate::ir::ast::{
     ConstDef, Effect, EnumDef, FieldDef, Function, Module, Param, ParamMode, Span, StructDef, Type,
     VariantDef,
 };
-use crate::ir::sexpr::SExprError;
 use crate::wasm::tlv::TlvReader;
 use std::collections::BTreeSet;
 use thiserror::Error;
+
+/// Syntax error returned while parsing raw S-expressions.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum SExprError {
+    /// Encountered `)` with no matching `(`.
+    #[error("unexpected ')' at {line}:{col}")]
+    UnexpectedClose {
+        /// 1-based line number.
+        line: usize,
+        /// 1-based column number.
+        col: usize,
+    },
+    /// Reached EOF with an open `(`.
+    #[error("unclosed '(' opened at {line}:{col}")]
+    UnclosedList {
+        /// 1-based line number.
+        line: usize,
+        /// 1-based column number.
+        col: usize,
+    },
+}
 
 /// Errors produced when decoding module/function metadata from self-hosted `ir_meta`.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

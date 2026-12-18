@@ -10,20 +10,14 @@ use crate::spec::ast::Spec;
 use crate::spec::http_wire::validate_routes;
 use crate::spec::linker::resolve_and_link_with_z3;
 use crate::spec::plate::dir_trn_files;
-use crate::spec::policy::{
-    budget_complexity_limits, effects_to_mask, mask_to_effects, pack_cap_flags,
-};
+use crate::spec::policy::{budget_complexity_limits, check_module_capabilities_wasm};
 use crate::spec::scenarios::{run_all_scenarios, run_extremal_budget_stress};
-use crate::spec::verify_contracts::{
-    encode_exports_tlv, encode_invariants_tlv, hydrate_expanded_requires,
-};
+use crate::spec::verify_contracts::{encode_exports_tlv, encode_invariants_tlv};
 use crate::wasm::{
     CompileVerifyOutcome, CompileVerifyRequest, SelfHostCheckOutput, SmtMode,
-    check_complexity_self_hosted, check_module_caps_self_hosted, format_source_snippet,
-    run_compile_verify_self_hosted,
+    check_complexity_self_hosted, format_source_snippet, run_compile_verify_self_hosted,
 };
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -202,12 +196,10 @@ pub fn verify_module_against_spec(
         return failed_report(spec, module, failures);
     }
 
-    let expanded_spec = compiled
+    let stress_exports_tlv = compiled
         .expanded_exports_tlv
         .as_deref()
-        .map_or(Cow::Borrowed(spec), |tlv| {
-            Cow::Owned(hydrate_expanded_requires(spec, tlv))
-        });
+        .unwrap_or(&exports_tlv);
     let proof_src = compiled.contracted_src.as_deref().unwrap_or(&formatted_src);
     let (obligations_proved, obligations_total, proof_telemetry) =
         collect_proof_failures(compiled.smt_report, proof_src, &mut failures);
@@ -232,8 +224,13 @@ pub fn verify_module_against_spec(
         &cfg.plate_search_roots,
         &mut failures,
     );
-    let stress =
-        run_extremal_budget_stress(&expanded_spec, &effective_module, &wasm, &mut failures);
+    let stress = run_extremal_budget_stress(
+        &spec.budget,
+        stress_exports_tlv,
+        &effective_module,
+        &wasm,
+        &mut failures,
+    );
 
     VerifyReport {
         spec: spec.name.clone(),
@@ -447,45 +444,12 @@ fn check_local_complexity(
 }
 
 fn check_capabilities(spec: &Spec, module: &Module, failures: &mut Vec<VerifyFailure>) {
-    for eff in &spec.capabilities.allow {
-        if spec.capabilities.deny.contains(eff) {
-            push_fail(
-                failures,
-                "capabilities",
-                format!("spec conflict: capability '{eff}' is both allowed and denied"),
-            );
-        }
-    }
-
-    let cap_flags = pack_cap_flags(&spec.capabilities);
-    for func in &module.functions {
-        let fn_mask = effects_to_mask(&func.effects);
-        if fn_mask == 0 {
-            continue;
-        }
-        match check_module_caps_self_hosted(cap_flags, fn_mask) {
-            Ok(0) => {}
-            Ok(bad_mask) => {
-                for eff in mask_to_effects(bad_mask) {
-                    let msg = if spec.capabilities.deny.contains(&eff) {
-                        format!(
-                            "function '{}' uses capability '{eff}' which is explicitly denied by spec",
-                            func.name
-                        )
-                    } else {
-                        format!(
-                            "function '{}' uses capability '{eff}' which is outside spec allowlist",
-                            func.name
-                        )
-                    };
-                    push_fail(failures, "capabilities", msg);
-                }
+    match check_module_capabilities_wasm(&spec.capabilities, module, 0) {
+        Ok(msgs) => {
+            for msg in msgs {
+                push_fail(failures, "capabilities", msg);
             }
-            Err(e) => push_fail(
-                failures,
-                "capabilities",
-                format!("self-hosted plate_linker.wasm cap check failed: {e}"),
-            ),
         }
+        Err(e) => push_fail(failures, "capabilities", e),
     }
 }
