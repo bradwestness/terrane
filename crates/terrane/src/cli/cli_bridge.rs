@@ -1,6 +1,4 @@
-//! Thin host bridge into Terrane's self-hosted `plates/cli` WebAssembly binary (`cli.wasm`),
-//! executing CLI argument routing (`parse_argv`) inside Wasmtime and returning the decoded
-//! command ID and parsed TLV fields directly for dispatch.
+//! Thin host bridge into Terrane's self-hosted `plates/cli` WebAssembly binary (`cli.wasm`).
 
 use crate::cli::spec_cmd::LintProfile;
 use anyhow::{Context, Result, bail};
@@ -62,17 +60,13 @@ impl CliFields {
 
 /// Routes `raw_args` (excluding `argv[0]`) through self-hosted `cli.wasm::parse_argv`.
 pub(crate) fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
-    let mut argv_nul = Vec::new();
-    for (i, arg) in raw_args.iter().enumerate() {
-        if i > 0 {
-            argv_nul.push(0);
-        }
-        argv_nul.extend_from_slice(arg.as_bytes());
-    }
-    let version = env!("CARGO_PKG_VERSION").as_bytes();
+    let argv_nul = raw_args.join("\0");
     let bytes = call_cli_bytes(
         "parse_argv",
-        &[WasmArg::Bytes(&argv_nul), WasmArg::Bytes(version)],
+        &[
+            WasmArg::Bytes(argv_nul.as_bytes()),
+            WasmArg::Bytes(env!("CARGO_PKG_VERSION").as_bytes()),
+        ],
         CLI_BRIDGE_FUEL,
     )
     .context("self-hosted cli.wasm::parse_argv failed")?;
@@ -94,29 +88,27 @@ pub(crate) fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
 fn decode_command_tlv(rest: &[u8]) -> Result<(u8, CliFields)> {
     let mut r = TlvReader::new(rest, "parse_argv");
     let cmd_id = r.read_u8()?;
-    let mut pos = Vec::new();
-    let mut f = CliFields::default();
+    let (mut pos, mut f) = (Vec::new(), CliFields::default());
     while r.remaining() > 0 {
-        let tag = r.read_u8()?;
-        let val = r.read_str()?;
+        let (tag, val) = (r.read_u8()?, r.read_str()?);
         match tag {
             1 => pos.push(val),
             2..=9 | 22..=24 | 29 | 31 | 34 => f.flags |= 1u64 << u32::from(tag),
             10 => f.z3 = Some(val),
-            11 => f.smt_mode = Some(val.parse::<SmtMode>().map_err(anyhow::Error::msg)?),
+            11 => f.smt_mode = Some(val.parse().map_err(anyhow::Error::msg)?),
             12 => f.fns.push(val),
             13 => f.spec = Some(PathBuf::from(val)),
             14 => f.out = Some(PathBuf::from(val)),
             15 => f.args = Some(val),
             16 => {
                 f.seed = Some(
-                    val.parse::<u64>()
+                    val.parse()
                         .with_context(|| format!("invalid --seed value '{val}'"))?,
                 );
             }
             17 => {
                 f.fuel = Some(
-                    val.parse::<u64>()
+                    val.parse()
                         .with_context(|| format!("invalid --fuel value '{val}'"))?,
                 );
             }
@@ -128,7 +120,7 @@ fn decode_command_tlv(rest: &[u8]) -> Result<(u8, CliFields)> {
             26 => f.host = Some(val),
             27 => {
                 f.port = Some(
-                    val.parse::<u16>()
+                    val.parse()
                         .with_context(|| format!("invalid --port value '{val}'"))?,
                 );
             }

@@ -1,9 +1,4 @@
 //! `terrane` CLI and JSON-RPC 2.0 stdio MCP compiler oracle server.
-//!
-//! CLI argument routing, flag validation, help/version formatting, and JSON-RPC 2.0 / MCP
-//! protocol framing all execute Terrane's embedded self-hosted `plates/cli` WebAssembly
-//! binary (`plates/cli/.trn/bootstrap/cli.wasm`), and all 12 compiler passes execute
-//! `plates/compiler/.trn/bootstrap/*.wasm`.
 
 mod cli;
 
@@ -98,12 +93,18 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
             if f.has(3) {
                 cmd_verify_self_hosted(&spec_path, &target, json, z3, mode)
             } else {
-                let seed = f.seed.unwrap_or(DEFAULT_VERIFY_SEED);
-                cmd_verify(&spec_path, &target, json, z3, seed, mode)
+                cmd_verify(
+                    &spec_path,
+                    &target,
+                    json,
+                    z3,
+                    f.seed.unwrap_or(DEFAULT_VERIFY_SEED),
+                    mode,
+                )
             }
         }
         8 => {
-            let compiler_dir = f
+            let cdir = f
                 .compiler_dir
                 .take()
                 .unwrap_or_else(|| PathBuf::from("plates/compiler/.trn"));
@@ -111,13 +112,17 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
                 .out
                 .take()
                 .unwrap_or_else(|| PathBuf::from("plates/compiler/.trn/bootstrap"));
-            cmd_bootstrap(&compiler_dir, &out, f.has(8))
+            cmd_bootstrap(&cdir, &out, f.has(8))
         }
         9 => cmd_wit(&f.next_path("<spec>")?),
         10 => {
-            let plates_dir = f.pos.next().map_or_else(default_plates_root, PathBuf::from);
-            let out = f.out.context("missing --out")?;
-            cmd_doc(&plates_dir, &out, f.logo.as_deref(), json)
+            let plates = f.pos.next().map_or_else(default_plates_root, PathBuf::from);
+            cmd_doc(
+                &plates,
+                &f.out.context("missing --out")?,
+                f.logo.as_deref(),
+                json,
+            )
         }
         11 => cmd_lex(&f.next_path("<file>")?, json),
         12 => cmd_parse(&f.next_path("<file>")?, json),
@@ -128,19 +133,19 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
 
 fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> {
     match cmd_id {
-        13 => {
-            let name = f.pos.next().context("missing <name>")?;
-            let plates_dir = f.plates_dir.unwrap_or_else(|| PathBuf::from("plates"));
-            cmd_plate_inspect(&name, &plates_dir, json)
-        }
+        13 => cmd_plate_inspect(
+            &f.pos.next().context("missing <name>")?,
+            &f.plates_dir.unwrap_or_else(|| PathBuf::from("plates")),
+            json,
+        ),
         14 => {
             let name = f.pos.next().context("missing <name>")?;
-            let plates_dir = f
+            let dir = f
                 .plates_dir
                 .take()
                 .unwrap_or_else(|| PathBuf::from("plates"));
             let z3 = f.z3_bin();
-            cmd_plate_verify(&name, &plates_dir, z3, json)
+            cmd_plate_verify(&name, &dir, z3, json)
         }
         15 => mcp::serve_stdio(),
         16 => {
@@ -158,20 +163,18 @@ fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> 
         18 => {
             let target = f.pos.next().map(PathBuf::from);
             let z3 = f.z3_bin();
-            let seed = f.seed.unwrap_or(DEFAULT_VERIFY_SEED);
             cmd_test(
                 target.as_deref(),
                 f.filter.as_deref(),
                 f.plates_dir.as_deref(),
                 z3,
-                seed,
+                f.seed.unwrap_or(DEFAULT_VERIFY_SEED),
                 json,
             )
         }
         19 => {
             let target = f.pos.next().map(PathBuf::from);
-            let z3 = f.z3_bin();
-            let host = f.host.take();
+            let (z3, host) = (f.z3_bin(), f.host.take());
             cmd_serve(
                 target.as_deref(),
                 host,
@@ -183,23 +186,24 @@ fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> 
                 f.has(29),
             )
         }
-        20 => {
-            let paths: Vec<PathBuf> = f.pos.map(PathBuf::from).collect();
-            cmd_lint(&paths, f.profile.unwrap_or(LintProfile::Wasm), json)
-        }
-        21 => {
-            let target = f.pos.next().map(PathBuf::from);
-            cmd_openapi(target.as_deref(), f.out.as_deref())
-        }
-        22 => {
-            let consumer = f.next_path("<consumer.wasm>")?;
-            let out = f.out.context("missing --out")?;
-            cmd_compose_plate(&consumer, &f.deps, &out, json)
-        }
-        23 => {
-            let oci_ref = f.pos.next().context("missing <oci-ref>")?;
-            cmd_pull_plate(&oci_ref, f.hash.as_deref(), f.out.as_deref(), json)
-        }
+        20 => cmd_lint(
+            &f.pos.map(PathBuf::from).collect::<Vec<_>>(),
+            f.profile.unwrap_or(LintProfile::Wasm),
+            json,
+        ),
+        21 => cmd_openapi(f.pos.next().map(PathBuf::from).as_deref(), f.out.as_deref()),
+        22 => cmd_compose_plate(
+            &f.next_path("<consumer.wasm>")?,
+            &f.deps,
+            &f.out.context("missing --out")?,
+            json,
+        ),
+        23 => cmd_pull_plate(
+            &f.pos.next().context("missing <oci-ref>")?,
+            f.hash.as_deref(),
+            f.out.as_deref(),
+            json,
+        ),
         24 => {
             let plate = f.pos.next().context("missing <plate>")?;
             let oci_ref = f.pos.next().context("missing <oci-ref>")?;
@@ -218,8 +222,7 @@ fn dispatch_run(mut f: CliFields, json: bool) -> Result<()> {
     if let Some(file) = target.as_deref()
         && file.extension().and_then(|e| e.to_str()) == Some("wasm")
         && file.is_file()
-        && let Ok(bytes) = std::fs::read(file)
-        && is_wasm_component(&bytes)
+        && std::fs::read(file).is_ok_and(|b| is_wasm_component(&b))
     {
         return cmd_run_component_file(
             file,
@@ -238,15 +241,14 @@ fn dispatch_run(mut f: CliFields, json: bool) -> Result<()> {
         && file.extension().and_then(|e| e.to_str()) == Some("trn")
         && file.is_file()
     {
-        let Some(fn_name) = function.as_deref() else {
-            bail!("--fn <FUNCTION> is required when running a raw '.trn' file");
-        };
-        let parsed_args = parse_i64_args(&args)?;
+        let fn_name = function
+            .as_deref()
+            .context("--fn <FUNCTION> is required when running a raw '.trn' file")?;
         cmd_run_self_hosted(
             file,
             f.spec.as_deref(),
             fn_name,
-            &parsed_args,
+            &parse_i64_args(&args)?,
             seed,
             f.fuel.unwrap_or(1_000_000),
             release,

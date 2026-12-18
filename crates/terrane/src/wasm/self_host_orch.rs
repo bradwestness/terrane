@@ -7,12 +7,150 @@
 
 use crate::smt::Z3Config;
 use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
-use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes};
+use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
-use crate::wasm::self_host_smt::SmtMode;
+use crate::wasm::self_host_parse::lex_and_parse_raw;
 use crate::wasm::tlv::{TlvReader, TlvWriter, split_status_frame};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
+
+/// Arithmetic proof mode used by `compiler/smt_vcgen.wasm`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmtMode {
+    /// Unbounded mathematical `Int` arithmetic (default, fastest).
+    #[default]
+    Int = 0,
+    /// Checked 64-bit signed arithmetic with overflow and 64 MiB `alloc` proof obligations.
+    Checked = 1,
+    /// Exact 64-bit two's-complement `(_ BitVec 64)` arithmetic matching WebAssembly `i64`.
+    Bv64 = 2,
+}
+
+impl SmtMode {
+    /// Numeric mode tag passed to `smt_vcgen.wasm::generate_vcs_mode`.
+    #[must_use]
+    pub const fn as_i64(self) -> i64 {
+        self as i64
+    }
+
+    /// Decodes a 2-bit packed mode tag (`0 = Int`, `1 = Checked`, `2 = Bv64`).
+    #[must_use]
+    pub const fn from_bits(bits: u64) -> Self {
+        match bits & 3 {
+            1 => Self::Checked,
+            2 => Self::Bv64,
+            _ => Self::Int,
+        }
+    }
+
+    /// Canonical lowercase CLI/spec name (`"unbounded"`, `"checked"`, `"bv"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Int => "unbounded",
+            Self::Checked => "checked",
+            Self::Bv64 => "bv",
+        }
+    }
+}
+
+impl fmt::Display for SmtMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for SmtMode {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "unbounded" => Ok(Self::Int),
+            "checked" => Ok(Self::Checked),
+            "bv" => Ok(Self::Bv64),
+            other => Err(format!(
+                "invalid SMT proof mode '{other}'; expected 'unbounded', 'checked', or 'bv'"
+            )),
+        }
+    }
+}
+
+/// Complete output and telemetry from running the self-hosted SMT-LIB2 VC generator pipeline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfHostVcOutput {
+    /// UTF-8 SMT-LIB2 query bundle delimited by `;@@QUERY ` header lines.
+    pub smt_bundle: String,
+    /// Number of `;@@QUERY ` obligations emitted.
+    pub query_count: usize,
+    /// Fuel consumed by `sexpr_lexer.wasm`.
+    pub lex_fuel: u64,
+    /// Fuel consumed by `sexpr_parser.wasm`.
+    pub parse_fuel: u64,
+    /// Fuel consumed by `smt_vcgen.wasm`.
+    pub vcgen_fuel: u64,
+    /// Combined arena bytes used across lex, parse, and vcgen stages.
+    pub total_arena_bytes: u32,
+    /// Size of the `smt_vcgen.wasm` binary itself.
+    pub vcgen_wasm_bytes: usize,
+}
+
+/// Runs Terrane's self-hosted SMT-LIB2 VC generator pipeline in default `Int` mode.
+pub fn generate_vcs_with_wasm(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    vcgen_wasm: &[u8],
+    source: &str,
+) -> Result<SelfHostVcOutput, RuntimeError> {
+    generate_vcs_with_wasm_mode(lexer_wasm, parser_wasm, vcgen_wasm, source, SmtMode::Int)
+}
+
+/// Runs Terrane's self-hosted SMT-LIB2 VC generator pipeline under `mode`.
+pub fn generate_vcs_with_wasm_mode(
+    lexer_wasm: &[u8],
+    parser_wasm: &[u8],
+    vcgen_wasm: &[u8],
+    source: &str,
+    mode: SmtMode,
+) -> Result<SelfHostVcOutput, RuntimeError> {
+    let run_cfg = RunConfig {
+        fuel_limit: 400_000_000,
+        ..RunConfig::default()
+    };
+    let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
+    let vc_res = run_wasm_args(
+        vcgen_wasm,
+        "generate_vcs_mode",
+        &[
+            WasmArg::Bytes(source.as_bytes()),
+            WasmArg::I64Buf(&raw.ast_words),
+            WasmArg::Scalar(mode.as_i64()),
+        ],
+        OutputKind::Bytes,
+        &run_cfg,
+    )?;
+    let smt_bundle = String::from_utf8(vc_res.output_bytes.ok_or_else(|| {
+        RuntimeError::Wasmtime("smt_vcgen.wasm returned no SMT-LIB2 byte buffer".to_owned())
+    })?)
+    .map_err(|e| RuntimeError::Wasmtime(format!("smt_vcgen.wasm emitted non-UTF-8: {e}")))?;
+    let query_count = smt_bundle
+        .lines()
+        .filter(|l| l.starts_with(";@@QUERY "))
+        .count();
+    Ok(SelfHostVcOutput {
+        smt_bundle,
+        query_count,
+        lex_fuel: raw.lex_fuel,
+        parse_fuel: raw.parse_fuel,
+        vcgen_fuel: vc_res.fuel_consumed,
+        total_arena_bytes: raw
+            .total_arena_bytes
+            .saturating_add(vc_res.arena_bytes_used),
+        vcgen_wasm_bytes: vcgen_wasm.len(),
+    })
+}
 
 const VERIFY_PROTO_V1: u8 = 1;
 
@@ -106,39 +244,40 @@ pub fn verify_with_self_hosted_pipeline_mode(
     w.push_u32_str(spec_src);
     w.push_u32_str(mod_src);
 
-    let mut fs_files = BTreeMap::new();
-    fs_files.insert(
-        "seed/spec_parser.wasm".to_owned(),
-        pipeline.spec_parser_wasm.clone(),
-    );
-    fs_files.insert(
-        "seed/plate_linker.wasm".to_owned(),
-        pipeline.plate_linker_wasm.clone(),
-    );
-    fs_files.insert(
-        "seed/sexpr_lexer.wasm".to_owned(),
-        pipeline.lexer_wasm.clone(),
-    );
-    fs_files.insert(
-        "seed/sexpr_parser.wasm".to_owned(),
-        pipeline.parser_wasm.clone(),
-    );
-    fs_files.insert(
-        "seed/ir_checker.wasm".to_owned(),
-        pipeline.checker_wasm.clone(),
-    );
-    fs_files.insert(
-        "seed/orchestrator.wasm".to_owned(),
-        pipeline.orchestrator_wasm.clone(),
-    );
-    fs_files.insert(
-        "seed/smt_vcgen.wasm".to_owned(),
-        pipeline.vcgen_wasm.clone(),
-    );
-    fs_files.insert(
-        "seed/wasm_emit.wasm".to_owned(),
-        pipeline.emitter_wasm.clone(),
-    );
+    let fs_files = BTreeMap::from([
+        (
+            "seed/spec_parser.wasm".to_owned(),
+            pipeline.spec_parser_wasm.clone(),
+        ),
+        (
+            "seed/plate_linker.wasm".to_owned(),
+            pipeline.plate_linker_wasm.clone(),
+        ),
+        (
+            "seed/sexpr_lexer.wasm".to_owned(),
+            pipeline.lexer_wasm.clone(),
+        ),
+        (
+            "seed/sexpr_parser.wasm".to_owned(),
+            pipeline.parser_wasm.clone(),
+        ),
+        (
+            "seed/ir_checker.wasm".to_owned(),
+            pipeline.checker_wasm.clone(),
+        ),
+        (
+            "seed/orchestrator.wasm".to_owned(),
+            pipeline.orchestrator_wasm.clone(),
+        ),
+        (
+            "seed/smt_vcgen.wasm".to_owned(),
+            pipeline.vcgen_wasm.clone(),
+        ),
+        (
+            "seed/wasm_emit.wasm".to_owned(),
+            pipeline.emitter_wasm.clone(),
+        ),
+    ]);
 
     let cfg = RunConfig {
         fuel_limit: 5_000_000_000,
@@ -167,35 +306,21 @@ pub fn verify_with_self_hosted_pipeline_mode(
         split_status_frame("run_verify_pipeline", &raw, 0, 1)?.map_err(RuntimeError::Wasmtime)?;
 
     let mut r = TlvReader::new(payload, "run_verify_pipeline");
-    let passed = r.read_u8()? != 0;
-    let fail_mask = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
-    let disallowed_caps = r.read_u8()?;
-    let policy_violations = r.read_u32()?;
-    let matched_exports = r.read_u32()?;
-    let missing_exports = r.read_u32()?;
-    let arity_mismatches = r.read_u32()?;
-    let result_param_cheats = r.read_u32()?;
-    let dup_exports = r.read_u32()?;
-    let obligations_proved = r.read_u32()?;
-    let obligations_total = r.read_u32()?;
-    let total_compiler_fuel = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
-    let verdict_json = r.read_str()?;
-    let wasm_bytes = r.read_bytes()?;
-
-    Ok(SelfHostVerifyOutput {
-        passed,
-        fail_mask,
-        disallowed_caps,
-        policy_violations,
-        matched_exports,
-        missing_exports,
-        arity_mismatches,
-        result_param_cheats,
-        dup_exports,
-        obligations_proved,
-        obligations_total,
-        wasm_bytes,
-        verdict_json,
-        total_compiler_fuel,
-    })
+    let out = SelfHostVerifyOutput {
+        passed: r.read_u8()? != 0,
+        fail_mask: u64::from_ne_bytes(r.read_i64()?.to_ne_bytes()),
+        disallowed_caps: r.read_u8()?,
+        policy_violations: r.read_u32()?,
+        matched_exports: r.read_u32()?,
+        missing_exports: r.read_u32()?,
+        arity_mismatches: r.read_u32()?,
+        result_param_cheats: r.read_u32()?,
+        dup_exports: r.read_u32()?,
+        obligations_proved: r.read_u32()?,
+        obligations_total: r.read_u32()?,
+        total_compiler_fuel: u64::from_ne_bytes(r.read_i64()?.to_ne_bytes()),
+        verdict_json: r.read_str()?,
+        wasm_bytes: r.read_bytes()?,
+    };
+    Ok(out)
 }

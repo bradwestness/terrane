@@ -14,7 +14,7 @@ fn sha256_digest(data: &[u8]) -> String {
     .expect("cli.wasm::sha256_hex");
     format!("sha256:{}", String::from_utf8(hex).expect("utf8 hex"))
 }
-use terrane::spec::oci_tar::{encode_ustar, unpack_plate_tar};
+use terrane::spec::oci::{encode_ustar, unpack_plate_tar};
 use terrane::spec::{
     MEDIA_TYPE_OCI_MANIFEST, MEDIA_TYPE_PLATE_TAR, MEDIA_TYPE_WASM_COMPONENT, OciRef, VerifyConfig,
     inspect_plate, parse_spec, pull_plate_oci, push_plate_oci, verify_module_against_spec,

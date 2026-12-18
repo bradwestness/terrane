@@ -7,7 +7,6 @@
 use crate::ir::Module;
 use crate::smt::Z3Config;
 use crate::spec::ast::{Budget, RouteSpec, Spec};
-use crate::spec::bindings::collect_ancestor_bindings;
 use crate::spec::executable::{compile_plate_member, compute_runtime_sandbox_self_hosted};
 use crate::spec::http_wire::{
     HttpResponse, decode_response_envelope, dispatch_route_self_hosted, json_error_response,
@@ -16,6 +15,7 @@ use crate::spec::http_wire::{
 use crate::spec::parse_spec;
 use crate::spec::plate::resolve_plate_target;
 use crate::spec::plate_plan::inspect_plate;
+use crate::spec::policy::collect_ancestor_bindings;
 use crate::spec::verify::{VerifyConfig, verify_module_against_spec};
 use crate::wasm::{RunConfig, TypedVal, parse_module, run_wasm_typed};
 use anyhow::{Context, Result, bail};

@@ -15,10 +15,10 @@ use crate::wasm::self_host_driver::{
     CompileVerifyOutcome, CompileVerifyRequest, run_compile_verify_self_hosted,
 };
 use crate::wasm::self_host_orch::SelfHostPipeline;
-use crate::wasm::self_host_parse::{ParseSummary, parse_sexpr_summary_with_wasm};
-use crate::wasm::self_host_smt::{
+use crate::wasm::self_host_orch::{
     SelfHostVcOutput, SmtMode, generate_vcs_with_wasm, generate_vcs_with_wasm_mode,
 };
+use crate::wasm::self_host_parse::{ParseSummary, parse_sexpr_summary_with_wasm};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -190,16 +190,14 @@ pub fn parse_function(source: &str) -> Result<Function, ParseModuleError> {
 }
 
 fn call_cli_spec_export(fn_name: &str, spec_md: &str) -> Result<String, RuntimeError> {
-    let raw =
-        crate::wasm::call_cli_bytes(fn_name, &[WasmArg::Bytes(spec_md.as_bytes())], 50_000_000)?;
+    let raw = call_cli_bytes(fn_name, &[WasmArg::Bytes(spec_md.as_bytes())], 50_000_000)?;
     let payload = crate::wasm::tlv::split_status_frame(fn_name, &raw, 0, 1)?
         .map_err(RuntimeError::Wasmtime)?;
     String::from_utf8(payload.to_vec())
         .map_err(|e| RuntimeError::Wasmtime(format!("cli.wasm::{fn_name} invalid UTF-8: {e}")))
 }
 
-/// Parses `.trn.v.md` source and emits `OpenAPI` 3.1.0 JSON via `cli.wasm::export_openapi_md`
-/// (empty string when the spec declares zero `## Routes`).
+/// Parses `.trn.v.md` source and emits `OpenAPI` 3.1.0 JSON via `cli.wasm::export_openapi_md`.
 pub fn export_openapi_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
     call_cli_spec_export("export_openapi_md", spec_md)
 }
@@ -209,8 +207,7 @@ pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
     call_cli_spec_export("export_wit_md", spec_md)
 }
 
-/// Checks structural complexity & proof-cost ceilings on unlinked Terrane `source` using
-/// embedded `sexpr_lexer.wasm` -> `sexpr_parser.wasm` -> `ir_checker.wasm::check_complexity`.
+/// Checks structural complexity & proof-cost ceilings on unlinked Terrane `source`.
 pub fn check_complexity_self_hosted(
     source: &str,
     limits: [i64; 5],
@@ -239,7 +236,7 @@ pub fn bootstrap_pipeline() -> SelfHostPipeline {
     }
 }
 
-/// Runs the embedded self-hosted 3-pass checker (`sexpr_lexer` → `sexpr_parser` → `ir_checker`).
+/// Runs the embedded self-hosted 3-pass checker (`sexpr_lexer` -> `sexpr_parser` -> `ir_checker`).
 pub fn check_source_self_hosted(source: &str) -> Result<SelfHostCheckOutput, RuntimeError> {
     check_module_with_wasm(
         &active_seed(PASS_LEXER),
@@ -251,11 +248,10 @@ pub fn check_source_self_hosted(source: &str) -> Result<SelfHostCheckOutput, Run
 
 /// Formats `module` canonically and runs the embedded self-hosted 3-pass checker.
 pub fn check_module_self_hosted(module: &Module) -> Result<SelfHostCheckOutput, RuntimeError> {
-    let source = format_module(module);
-    check_source_self_hosted(&source)
+    check_source_self_hosted(&format_module(module))
 }
 
-/// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` using the embedded `smt_vcgen.wasm` (default `Int` mode).
+/// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` using embedded `smt_vcgen.wasm`.
 pub fn generate_vcs_for_source(source: &str) -> Result<SelfHostVcOutput, RuntimeError> {
     generate_vcs_with_wasm(
         &active_seed(PASS_LEXER),
@@ -265,7 +261,7 @@ pub fn generate_vcs_for_source(source: &str) -> Result<SelfHostVcOutput, Runtime
     )
 }
 
-/// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` under the requested [`SmtMode`].
+/// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` under `mode`.
 pub fn generate_vcs_for_source_mode(
     source: &str,
     mode: SmtMode,
@@ -279,32 +275,25 @@ pub fn generate_vcs_for_source_mode(
     )
 }
 
-/// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle via `smt_vcgen.wasm` (default `Int` mode).
+/// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle.
 pub fn generate_vcs_for_module(module: &Module) -> Result<SelfHostVcOutput, RuntimeError> {
     generate_vcs_for_module_mode(module, SmtMode::Int)
 }
 
-/// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle under the requested [`SmtMode`].
+/// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle under `mode`.
 pub fn generate_vcs_for_module_mode(
     module: &Module,
     mode: SmtMode,
 ) -> Result<SelfHostVcOutput, RuntimeError> {
-    let source = format_module(module);
-    generate_vcs_for_source_mode(&source, mode)
+    generate_vcs_for_source_mode(&format_module(module), mode)
 }
 
-/// Compiles `module` into an optimized, validated `.wasm` binary using Terrane's embedded
-/// self-hosted `ir_opt.wasm` → `wasm_emit.wasm` compiler, exporting every function in `module`.
+/// Compiles `module` into an optimized, validated `.wasm` binary exporting every function.
 pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
     emit_wasm_with_exports(module, None)
 }
 
-/// Compiles `module` into an optimized, validated `.wasm` binary using Terrane's embedded
-/// self-hosted `ir_opt.wasm` → `wasm_emit.wasm` compiler.
-///
-/// When `public_exports` is `Some(allow)`, only function exports whose names appear in `allow`
-/// remain in the WebAssembly Export Section (non-function exports such as `memory` and
-/// `__arena_ptr` are always preserved).
+/// Compiles `module` into an optimized, validated `.wasm` binary with optional export filtering.
 pub fn emit_wasm_with_exports(
     module: &Module,
     public_exports: Option<&BTreeSet<String>>,

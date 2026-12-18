@@ -1,10 +1,11 @@
-//! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trn.v.md`).
+//! CLI subcommands for inspecting, verifying, building, serving, pulling, pushing, and bootstrapping Terrane Plates.
 
 use crate::cli::cli_workspace::{format_plate_summary_wasm, format_verify_dir_report_wasm};
 use crate::cli::self_host_cmd::{emit_native_binary, finalize_wasm_artifact, write_artifact_file};
 use crate::cli::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
-use serde::Serialize;
+use serde_json::json;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::smt::Z3Config;
@@ -14,7 +15,9 @@ use terrane::spec::{
     push_plate_oci, resolve_oci_token, resolve_plate_target, run_executable_plate_with_config,
     verify_directory,
 };
-use terrane::wasm::{RunConfig, TypedVal};
+use terrane::wasm::{
+    BOOTSTRAP_CLI_WASM, BOOTSTRAP_PASSES, OutputKind, RunConfig, TypedVal, WasmArg, run_wasm_args,
+};
 
 pub(crate) fn cmd_plate_inspect(name: &str, plates_dir: &Path, json: bool) -> Result<()> {
     let plan = inspect_plate(name, plates_dir).map_err(anyhow::Error::msg)?;
@@ -22,9 +25,6 @@ pub(crate) fn cmd_plate_inspect(name: &str, plates_dir: &Path, json: bool) -> Re
     if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
-        let effs = format_permissions(summary.allowed_effects.as_deref());
-        let ep = summary.entrypoint.as_deref().unwrap_or("");
-        let includes_csv = summary.includes.join(", ");
         let members_nul = plan
             .members
             .iter()
@@ -38,16 +38,18 @@ pub(crate) fn cmd_plate_inspect(name: &str, plates_dir: &Path, json: bool) -> Re
             })
             .collect::<Vec<_>>()
             .join("\0");
-        let text = format_plate_summary_wasm(
-            &summary.name,
-            &summary.merkle_hash,
-            &effs,
-            ep,
-            &includes_csv,
-            &members_nul,
-            summary.members.len(),
-        )?;
-        print!("{text}");
+        print!(
+            "{}",
+            format_plate_summary_wasm(
+                &summary.name,
+                &summary.merkle_hash,
+                &format_permissions(summary.allowed_effects.as_deref()),
+                summary.entrypoint.as_deref().unwrap_or(""),
+                &summary.includes.join(", "),
+                &members_nul,
+                summary.members.len(),
+            )
+        );
     }
     Ok(())
 }
@@ -77,7 +79,7 @@ pub(crate) fn cmd_plate_verify(
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         let (out, err) =
-            format_verify_dir_report_wasm(1, &report, &plan.name, &plan.merkle_hash[..16])?;
+            format_verify_dir_report_wasm(1, &report, &plan.name, &plan.merkle_hash[..16]);
         print!("{out}");
         eprint!("{err}");
     }
@@ -87,29 +89,11 @@ pub(crate) fn cmd_plate_verify(
     Ok(())
 }
 
-#[derive(Serialize)]
-#[allow(clippy::struct_excessive_bools)]
-struct PlateBuildSummary {
-    plate: String,
-    entrypoint: String,
-    merkle_hash: String,
-    allowed_effects: Option<Vec<String>>,
-    out: String,
-    bytes: usize,
-    component: bool,
-    aot: bool,
-    native: bool,
-    release: bool,
-    verified: bool,
-}
-
 fn plate_search_roots(plates_root: &Path) -> Vec<PathBuf> {
     let mut roots = vec![plates_root.to_path_buf()];
-    let default_root = default_plates_root();
-    if !roots.contains(&default_root) {
-        roots.push(default_root);
-    }
-    for r in VerifyConfig::default().plate_search_roots {
+    for r in
+        std::iter::once(default_plates_root()).chain(VerifyConfig::default().plate_search_roots)
+    {
         if !roots.contains(&r) {
             roots.push(r);
         }
@@ -129,14 +113,12 @@ pub(crate) fn cmd_build_plate(
     z3: String,
     json: bool,
 ) -> Result<()> {
-    let default_root = default_plates_root();
     let (plate_name, plates_root) =
-        resolve_plate_target(target, &default_root).map_err(anyhow::Error::msg)?;
+        resolve_plate_target(target, &default_plates_root()).map_err(anyhow::Error::msg)?;
     let search_roots = plate_search_roots(&plates_root);
     let built =
         build_executable_plate_with_mode(&plate_name, &plates_root, &search_roots, None, !native)
             .map_err(anyhow::Error::msg)?;
-
     if verify {
         let cfg = VerifyConfig {
             z3: Z3Config {
@@ -146,16 +128,16 @@ pub(crate) fn cmd_build_plate(
             plate_search_roots: search_roots,
             ..VerifyConfig::default()
         };
-        let report = verify_directory(&built.plate_dir, &built.plate_dir, &cfg)
-            .map_err(anyhow::Error::msg)?;
-        if !report.passed {
+        if !verify_directory(&built.plate_dir, &built.plate_dir, &cfg)
+            .map_err(anyhow::Error::msg)?
+            .passed
+        {
             bail!(
                 "plate verification failed before build for '{}'",
                 built.plate
             );
         }
     }
-
     let out_path = out.map_or_else(
         || {
             let p = default_build_output_path(&built, aot);
@@ -169,7 +151,6 @@ pub(crate) fn cmd_build_plate(
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create '{}'", parent.display()))?;
     }
-
     let (bytes, kind) = if native {
         emit_native_binary(&terrane::ir::format_module(&built.module))?
     } else {
@@ -183,27 +164,24 @@ pub(crate) fn cmd_build_plate(
         )?
     };
     write_artifact_file(&out_path, &bytes, native)?;
-
-    let summary = PlateBuildSummary {
-        plate: built.plate.clone(),
-        entrypoint: built.entrypoint.to_string(),
-        merkle_hash: built.merkle_hash.clone(),
-        allowed_effects: built.allowed_effects.clone(),
-        out: out_path.display().to_string(),
-        bytes: bytes.len(),
-        component,
-        aot,
-        native,
-        release,
-        verified: verify,
-    };
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "plate": built.plate, "entrypoint": built.entrypoint.to_string(),
+                "merkle_hash": built.merkle_hash, "allowed_effects": built.allowed_effects,
+                "out": out_path.display().to_string(), "bytes": bytes.len(),
+                "component": component, "aot": aot, "native": native, "release": release, "verified": verify,
+            }))?
+        );
     } else {
-        let perms = format_permissions(summary.allowed_effects.as_deref());
+        let perms = format_permissions(built.allowed_effects.as_deref());
         println!(
             "build ok: {} ({}) -> {} ({} B {kind}, permissions={perms})",
-            summary.plate, summary.entrypoint, summary.out, summary.bytes
+            built.plate,
+            built.entrypoint,
+            out_path.display(),
+            bytes.len()
         );
     }
     Ok(())
@@ -222,13 +200,15 @@ pub(crate) fn cmd_run_plate(
     fs_read_only: bool,
     release: bool,
 ) -> Result<()> {
-    let default_root = default_plates_root();
     let (plate_name, plates_root) =
-        resolve_plate_target(target, &default_root).map_err(anyhow::Error::msg)?;
-    let search_roots = plate_search_roots(&plates_root);
-    let built = build_executable_plate(&plate_name, &plates_root, &search_roots, fn_override)
-        .map_err(anyhow::Error::msg)?;
-
+        resolve_plate_target(target, &default_plates_root()).map_err(anyhow::Error::msg)?;
+    let built = build_executable_plate(
+        &plate_name,
+        &plates_root,
+        &plate_search_roots(&plates_root),
+        fn_override,
+    )
+    .map_err(anyhow::Error::msg)?;
     let raw_args: Vec<String> = if !trailing_args.is_empty() {
         trailing_args.to_vec()
     } else if !comma_args.trim().is_empty() {
@@ -236,7 +216,6 @@ pub(crate) fn cmd_run_plate(
     } else {
         Vec::new()
     };
-
     let base_cfg = RunConfig {
         seed,
         fuel_limit: fuel.unwrap_or(1_000_000),
@@ -293,10 +272,10 @@ pub(crate) fn cmd_serve(
     };
     let server = HttpPlateServer::bind(target, &cfg)?;
     let addr = server.local_addr()?;
-    let mode = if release { "release" } else { "debug" };
     println!(
-        "terrane serve: '{}' (mode={mode}, merkle=#{}) listening on http://{addr}",
+        "terrane serve: '{}' (mode={}, merkle=#{}) listening on http://{addr}",
         server.plate_name(),
+        if release { "release" } else { "debug" },
         &server.merkle_hash()[..16.min(server.merkle_hash().len())]
     );
     for r in server.routes() {
@@ -312,9 +291,13 @@ pub(crate) fn cmd_pull_plate(
     json: bool,
 ) -> Result<()> {
     let oci_ref = OciRef::parse(oci_ref_raw).map_err(anyhow::Error::msg)?;
-    let token = resolve_oci_token(None);
-    let res = pull_plate_oci(&oci_ref, expected_hash, out_dir, token.as_deref())
-        .map_err(anyhow::Error::msg)?;
+    let res = pull_plate_oci(
+        &oci_ref,
+        expected_hash,
+        out_dir,
+        resolve_oci_token(None).as_deref(),
+    )
+    .map_err(anyhow::Error::msg)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&res)?);
     } else {
@@ -345,20 +328,13 @@ pub(crate) fn cmd_push_plate(
     let (plate_name, plates_root) =
         resolve_plate_target(Some(Path::new(plate_target)), &default_root)
             .map_err(anyhow::Error::msg)?;
-    let mut search_roots = vec![plates_root.clone()];
-    for r in VerifyConfig::default().plate_search_roots {
-        if !search_roots.contains(&r) {
-            search_roots.push(r);
-        }
-    }
-    let token = resolve_oci_token(None);
     let res = push_plate_oci(
         &plate_name,
         &plates_root,
-        &search_roots,
+        &plate_search_roots(&plates_root),
         &oci_ref,
         include_component,
-        token.as_deref(),
+        resolve_oci_token(None).as_deref(),
     )
     .map_err(anyhow::Error::msg)?;
     if json {
@@ -397,8 +373,7 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
         fs::create_dir_all(out_dir)
             .with_context(|| format!("failed to create '{}'", out_dir.display()))?;
     }
-    let mut fs_host_mounts = std::collections::BTreeMap::new();
-    fs_host_mounts.insert("compiler".to_owned(), compiler_dir.to_path_buf());
+    let mut fs_host_mounts = BTreeMap::from([("compiler".to_owned(), compiler_dir.to_path_buf())]);
     if out_dir.exists() {
         fs_host_mounts.insert("out".to_owned(), out_dir.to_path_buf());
     }
@@ -409,14 +384,11 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
     }
     let bootstrap_cli = compiler_dir == Path::new("plates/compiler/.trn")
         && plates_dir.join("cli/_plate.trn.v.md").is_file();
-    let mut fs_files = std::collections::BTreeMap::new();
-    for (name, bytes) in terrane::wasm::BOOTSTRAP_PASSES {
-        fs_files.insert(format!("seed/{name}.wasm"), bytes.to_vec());
-    }
-    fs_files.insert(
-        "seed/cli.wasm".to_owned(),
-        terrane::wasm::BOOTSTRAP_CLI_WASM.to_vec(),
-    );
+    let mut fs_files: BTreeMap<String, Vec<u8>> = BOOTSTRAP_PASSES
+        .iter()
+        .map(|&(name, bytes)| (format!("seed/{name}.wasm"), bytes.to_vec()))
+        .collect();
+    fs_files.insert("seed/cli.wasm".to_owned(), BOOTSTRAP_CLI_WASM.to_vec());
     let cfg = RunConfig {
         fuel_limit: 50_000_000_000,
         wasm_exec_max_fuel: 8_000_000_000,
@@ -429,16 +401,16 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
         ..RunConfig::default()
     };
     let out_label = out_dir.display().to_string();
-    let raw = terrane::wasm::run_wasm_args(
-        terrane::wasm::BOOTSTRAP_CLI_WASM,
+    let raw = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
         "run_bootstrap",
         &[
-            terrane::wasm::WasmArg::Scalar(i64::from(check_only)),
-            terrane::wasm::WasmArg::Scalar(i64::from(bootstrap_cli)),
-            terrane::wasm::WasmArg::Scalar(i64::from(has_r0)),
-            terrane::wasm::WasmArg::Bytes(out_label.as_bytes()),
+            WasmArg::Scalar(i64::from(check_only)),
+            WasmArg::Scalar(i64::from(bootstrap_cli)),
+            WasmArg::Scalar(i64::from(has_r0)),
+            WasmArg::Bytes(out_label.as_bytes()),
         ],
-        terrane::wasm::OutputKind::Bytes,
+        OutputKind::Bytes,
         &cfg,
     )
     .context("self-hosted cli.wasm::run_bootstrap failed")?

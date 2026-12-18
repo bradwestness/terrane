@@ -1,28 +1,19 @@
 //! Host bridge for Terrane's unified self-hosted check / contract-overlay / Z3-proof / Wasm-emit
 //! driver inside `plates/cli/.trn/bootstrap/cli.wasm` (`cli/verify/driver::run_compile_verify`).
 
-use crate::ir::Span;
-use crate::smt::{
-    FnProofTelemetry, ObligationResult, ObligationStatus, ProofReport, ProofTelemetry, Z3Config,
-};
-use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
+use crate::smt::{ProofReport, Z3Config};
 use crate::wasm::bootstrap::{
-    PASS_CHECKER, PASS_EMITTER, PASS_IR_OPT, PASS_LEXER, PASS_PARSER, PASS_PLATE_LINKER,
-    PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
+    BOOTSTRAP_CLI_WASM, PASS_CHECKER, PASS_EMITTER, PASS_IR_OPT, PASS_LEXER, PASS_PARSER,
+    PASS_PLATE_LINKER, PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
 };
 use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use crate::wasm::self_host_check::{SelfHostCheckOutput, decode_check_words};
-use crate::wasm::self_host_orch::CLI_VERIFY_CAP_MASK;
-use crate::wasm::self_host_smt::SmtMode;
+use crate::wasm::self_host_orch::{CLI_VERIFY_CAP_MASK, SmtMode};
 use crate::wasm::tlv::{TlvReader, TlvWriter, split_status_frame};
 use std::collections::{BTreeMap, BTreeSet};
 
 const VERIFY_PROTO_V1: u8 = 1;
-const OPT_OVERLAY: u8 = 1;
-const OPT_PROVE: u8 = 2;
-const OPT_EMIT: u8 = 4;
-const OPT_FILTER_EXPORTS: u8 = 8;
 
 /// Request parameters for the unified self-hosted `cli.wasm::run_compile_verify` driver.
 #[derive(Debug, Clone)]
@@ -114,23 +105,10 @@ pub struct CompileVerifyOutput {
 pub fn run_compile_verify_self_hosted(
     req: &CompileVerifyRequest<'_>,
 ) -> Result<CompileVerifyOutput, RuntimeError> {
-    let mut mode_flags = 0u8;
-    if req.do_overlay {
-        mode_flags |= OPT_OVERLAY;
-    }
-    if req.do_prove {
-        mode_flags |= OPT_PROVE;
-    }
-    if req.do_emit {
-        mode_flags |= OPT_EMIT;
-    }
-    if req.filter_exports.is_some() {
-        mode_flags |= OPT_FILTER_EXPORTS;
-    }
-
-    let target_section = encode_target_section(req.proof_targets);
-    let allow_uleb = encode_allow_exports_uleb(req.filter_exports)?;
-
+    let mode_flags = u8::from(req.do_overlay)
+        | (u8::from(req.do_prove) << 1)
+        | (u8::from(req.do_emit) << 2)
+        | (u8::from(req.filter_exports.is_some()) << 3);
     let mut w = TlvWriter::with_capacity(64 + req.mod_src.len());
     w.push_u8(VERIFY_PROTO_V1);
     w.push_u8(mode_flags);
@@ -138,13 +116,12 @@ pub fn run_compile_verify_self_hosted(
     w.push_u32_str(req.mod_src);
     w.push_u32_bytes(req.invs_tlv.unwrap_or(&[]));
     w.push_u32_bytes(req.exports_tlv.unwrap_or(&[]));
-    w.push_u32_bytes(&target_section);
-    w.push_u32_bytes(&allow_uleb);
+    w.push_u32_bytes(&encode_target_section(req.proof_targets));
+    w.push_u32_bytes(&encode_allow_exports_uleb(req.filter_exports)?);
 
     let (fs_files, checker_len) = mount_compile_verify_seeds(req);
     let default_z3 = Z3Config::default();
     let z3 = req.z3.unwrap_or(&default_z3);
-
     let cfg = RunConfig {
         fuel_limit: 5_000_000_000,
         wasm_exec_max_fuel: 4_000_000_000,
@@ -158,7 +135,6 @@ pub fn run_compile_verify_self_hosted(
         smt_offline: !req.do_prove,
         ..RunConfig::default()
     };
-
     let run = run_wasm_with_bytes(
         BOOTSTRAP_CLI_WASM,
         "run_compile_verify",
@@ -167,13 +143,13 @@ pub fn run_compile_verify_self_hosted(
         OutputKind::Bytes,
         &cfg,
     )?;
+    let last_smt = run.last_smt_report;
     let raw = run.output_bytes.ok_or_else(|| {
         RuntimeError::Wasmtime("cli.wasm::run_compile_verify returned no bytes".to_owned())
     })?;
     let payload =
         split_status_frame("run_compile_verify", &raw, 0, 1)?.map_err(RuntimeError::Wasmtime)?;
-
-    decode_compile_verify_output(payload, req, checker_len)
+    decode_compile_verify_output(payload, req, checker_len, last_smt)
 }
 
 fn mount_compile_verify_seeds(
@@ -181,42 +157,30 @@ fn mount_compile_verify_seeds(
 ) -> (BTreeMap<String, Vec<u8>>, usize) {
     let checker = active_seed(PASS_CHECKER).into_owned();
     let checker_len = checker.len();
-    let mut fs_files = BTreeMap::new();
-    fs_files.insert(
-        "seed/sexpr_lexer.wasm".to_owned(),
-        active_seed(PASS_LEXER).into_owned(),
-    );
-    fs_files.insert(
-        "seed/sexpr_parser.wasm".to_owned(),
-        active_seed(PASS_PARSER).into_owned(),
-    );
-    fs_files.insert("seed/ir_checker.wasm".to_owned(), checker);
-    if req.do_overlay {
-        fs_files.insert(
-            "seed/spec_verify.wasm".to_owned(),
-            active_seed(PASS_SPEC_VERIFY).into_owned(),
-        );
-    }
-    if req.do_prove {
-        fs_files.insert(
-            "seed/smt_vcgen.wasm".to_owned(),
-            active_seed(PASS_VCGEN).into_owned(),
-        );
-    }
-    if req.do_emit {
-        fs_files.insert(
-            "seed/ir_opt.wasm".to_owned(),
-            active_seed(PASS_IR_OPT).into_owned(),
-        );
-        fs_files.insert(
-            "seed/wasm_emit.wasm".to_owned(),
-            active_seed(PASS_EMITTER).into_owned(),
-        );
-        if req.filter_exports.is_some() {
-            fs_files.insert(
-                "seed/plate_linker.wasm".to_owned(),
-                active_seed(PASS_PLATE_LINKER).into_owned(),
-            );
+    let mut fs_files = BTreeMap::from([
+        (
+            "seed/sexpr_lexer.wasm".to_owned(),
+            active_seed(PASS_LEXER).into_owned(),
+        ),
+        (
+            "seed/sexpr_parser.wasm".to_owned(),
+            active_seed(PASS_PARSER).into_owned(),
+        ),
+        ("seed/ir_checker.wasm".to_owned(), checker),
+    ]);
+    for (enabled, key, pass) in [
+        (req.do_overlay, "seed/spec_verify.wasm", PASS_SPEC_VERIFY),
+        (req.do_prove, "seed/smt_vcgen.wasm", PASS_VCGEN),
+        (req.do_emit, "seed/ir_opt.wasm", PASS_IR_OPT),
+        (req.do_emit, "seed/wasm_emit.wasm", PASS_EMITTER),
+        (
+            req.do_emit && req.filter_exports.is_some(),
+            "seed/plate_linker.wasm",
+            PASS_PLATE_LINKER,
+        ),
+    ] {
+        if enabled {
+            fs_files.insert(key.to_owned(), active_seed(pass).into_owned());
         }
     }
     (fs_files, checker_len)
@@ -226,52 +190,58 @@ fn decode_compile_verify_output(
     payload: &[u8],
     req: &CompileVerifyRequest<'_>,
     checker_len: usize,
+    last_smt: Option<Result<ProofReport, String>>,
 ) -> Result<CompileVerifyOutput, RuntimeError> {
     let mut r = TlvReader::new(payload, "run_compile_verify");
+    let read_u64 = |r: &mut TlvReader<'_>| {
+        Ok::<_, RuntimeError>(u64::from_ne_bytes(r.read_i64()?.to_ne_bytes()))
+    };
     let outcome_tag = r.read_u8()?;
-    let total_fuel = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
-    let lex_fuel = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
-    let parse_fuel = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
-    let check_fuel = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
-    let vcgen_fuel = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
-    let emit_fuel = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
+    let (total_fuel, lex_fuel, parse_fuel, check_fuel, vcgen_fuel, emit_fuel) = (
+        read_u64(&mut r)?,
+        read_u64(&mut r)?,
+        read_u64(&mut r)?,
+        read_u64(&mut r)?,
+        read_u64(&mut r)?,
+        read_u64(&mut r)?,
+    );
     let total_child_arena = u32::try_from(r.read_u32()?).unwrap_or(u32::MAX);
-
-    let chk_raw = r.read_bytes()?;
-    let overlay_err_raw = r.read_bytes()?;
-    let c_chk_raw = r.read_bytes()?;
-    let expanded_raw = r.read_bytes()?;
-    let contracted_raw = r.read_bytes()?;
-    let smt_raw = r.read_bytes()?;
-    let wasm_bytes = r.read_bytes()?;
-
-    let chk_words = decode_le_i64s(&chk_raw);
+    let (chk_raw, overlay_err_raw, c_chk_raw, expanded_raw, contracted_raw, smt_raw, wasm_bytes) = (
+        r.read_bytes()?,
+        r.read_bytes()?,
+        r.read_bytes()?,
+        r.read_bytes()?,
+        r.read_bytes()?,
+        r.read_bytes()?,
+        r.read_bytes()?,
+    );
     let check = decode_check_words(
         req.mod_src,
-        &chk_words,
+        &decode_le_i64s(&chk_raw),
         (lex_fuel, parse_fuel, check_fuel),
         total_child_arena,
         checker_len,
     )?;
-
-    let contracted_src = if contracted_raw.is_empty() {
-        None
-    } else {
-        Some(String::from_utf8(contracted_raw).map_err(|e| {
-            RuntimeError::Wasmtime(format!("run_compile_verify bad contracted UTF-8: {e}"))
-        })?)
-    };
-    let expanded_exports_tlv = (!expanded_raw.is_empty()).then_some(expanded_raw);
-
+    let contracted_src = (!contracted_raw.is_empty())
+        .then(|| {
+            String::from_utf8(contracted_raw).map_err(|e| {
+                RuntimeError::Wasmtime(format!("run_compile_verify bad contracted UTF-8: {e}"))
+            })
+        })
+        .transpose()?;
     let outcome = match outcome_tag {
         0 => CompileVerifyOutcome::Ok,
         1 => CompileVerifyOutcome::CheckFailed,
         2 => CompileVerifyOutcome::OverlayFailed(decode_overlay_errors(&overlay_err_raw)),
         3 => {
-            let src_for_diag = contracted_src.as_deref().unwrap_or(req.mod_src);
-            let c_words = decode_le_i64s(&c_chk_raw);
-            let c_check = decode_check_words(src_for_diag, &c_words, (0, 0, 0), 0, checker_len)?;
-            CompileVerifyOutcome::ContractCheckFailed(c_check)
+            let src = contracted_src.as_deref().unwrap_or(req.mod_src);
+            CompileVerifyOutcome::ContractCheckFailed(decode_check_words(
+                src,
+                &decode_le_i64s(&c_chk_raw),
+                (0, 0, 0),
+                0,
+                checker_len,
+            )?)
         }
         other => {
             return Err(RuntimeError::Wasmtime(format!(
@@ -279,17 +249,25 @@ fn decode_compile_verify_output(
             )));
         }
     };
-
     let smt_report = if smt_raw.is_empty() {
         None
+    } else if let Some(res) = last_smt {
+        Some(res.map(|mut r| {
+            req.module_name.clone_into(&mut r.module);
+            r
+        }))
     } else {
-        Some(decode_smt_solve_resp(req.module_name, &smt_raw)?)
+        let mut sr = TlvReader::new(&smt_raw, "smt.solve");
+        Some(Err(if sr.read_u8()? != 0 {
+            sr.read_str()?
+        } else {
+            "missing host smt.solve report".to_owned()
+        }))
     };
-
     Ok(CompileVerifyOutput {
         outcome,
         check,
-        expanded_exports_tlv,
+        expanded_exports_tlv: (!expanded_raw.is_empty()).then_some(expanded_raw),
         contracted_src,
         smt_report,
         wasm_bytes,
@@ -354,86 +332,4 @@ fn decode_overlay_errors(rest: &[u8]) -> Vec<String> {
         return msgs;
     }
     vec![String::from_utf8_lossy(rest).into_owned()]
-}
-
-fn decode_smt_solve_resp(
-    module_name: &str,
-    raw: &[u8],
-) -> Result<Result<ProofReport, String>, RuntimeError> {
-    let mut r = TlvReader::new(raw, "smt.solve");
-    let status = r.read_u8()?;
-    if status != 0 {
-        let msg = r.read_str()?;
-        return Ok(Err(msg));
-    }
-    let proved = r.read_u32()?;
-    let total = r.read_u32()?;
-    let failed = r.read_u32()?;
-    let ob_count = r.read_u32()?;
-    let mut obligations = Vec::with_capacity(ob_count);
-    for _ in 0..ob_count {
-        let ob_status = match r.read_u8()? {
-            0 => ObligationStatus::Proved,
-            1 => ObligationStatus::Counterexample,
-            _ => ObligationStatus::Unknown,
-        };
-        let line = r.read_u32()?;
-        let col = r.read_u32()?;
-        let function = r.read_str()?;
-        let kind = r.read_str()?;
-        let description = r.read_str()?;
-        let ce_cnt = r.read_u32()?;
-        let counterexample = if ce_cnt == 0 {
-            None
-        } else {
-            let mut map = BTreeMap::new();
-            for _ in 0..ce_cnt {
-                let k = r.read_str()?;
-                let v = r.read_str()?;
-                map.insert(k, v);
-            }
-            Some(map)
-        };
-        obligations.push(ObligationResult {
-            function,
-            kind,
-            description,
-            span: Span { line, col },
-            status: ob_status,
-            counterexample,
-        });
-    }
-    let telemetry = if !r.rest().is_empty() && r.read_u8()? != 0 {
-        let (pool_used, pool_cap, pool_pct, total_ms) =
-            (r.read_u64()?, r.read_u64()?, r.read_u8()?, r.read_u64()?);
-        let fn_cnt = r.read_u32()?;
-        let mut per_fn = Vec::with_capacity(fn_cnt.min(4096));
-        for _ in 0..fn_cnt {
-            per_fn.push(FnProofTelemetry {
-                function: r.read_str()?,
-                obligations: r.read_u32()?,
-                proved: r.read_u32()?,
-                elapsed_ms: r.read_u64()?,
-                max_obligation_ms: r.read_u64()?,
-            });
-        }
-        Some(ProofTelemetry {
-            pool_used,
-            pool_cap,
-            pool_pct,
-            total_ms,
-            per_fn,
-        })
-    } else {
-        None
-    };
-    Ok(Ok(ProofReport {
-        module: module_name.to_owned(),
-        all_proved: failed == 0,
-        total,
-        proved,
-        failed,
-        obligations,
-        telemetry,
-    }))
 }

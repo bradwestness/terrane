@@ -1,9 +1,5 @@
 //! Self-hosted WebAssembly compiler pipeline CLI runners (`lex`, `parse`, `check`,
 //! `prove`, `emit`, `run`, and `verify --self-hosted`).
-//!
-//! Executes directly through `plates/cli/.trn/bootstrap/cli.wasm` (`cli/verify/driver`)
-//! and the embedded fixed-point `compiler/bootstrap/*.wasm` seeds with **zero Stage-0 Rust
-//! compiler orchestration** in the execution path.
 
 use crate::cli::cli_workspace::{
     format_check_diagnostics_wasm, format_check_summary_wasm, format_prove_report_wasm,
@@ -42,29 +38,30 @@ pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
 pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
     let source =
         fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
-    let (summary, _) =
+    let (s, _) =
         parse_sexpr_summary_with_wasm(BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, &source)??;
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        println!("{}", serde_json::to_string_pretty(&s)?);
     } else {
         println!(
             "self-hosted parse ok: {} form(s), {} AST nodes (lexer={}B/{} fuel, parser={}B/{} fuel, arena={}B)",
-            summary.top_level_forms,
-            summary.node_count,
-            summary.lexer_wasm_bytes,
-            summary.lex_fuel,
-            summary.parser_wasm_bytes,
-            summary.parse_fuel,
-            summary.total_arena_bytes
+            s.top_level_forms,
+            s.node_count,
+            s.lexer_wasm_bytes,
+            s.lex_fuel,
+            s.parser_wasm_bytes,
+            s.parse_fuel,
+            s.total_arena_bytes
         );
     }
     Ok(())
 }
 
 pub(crate) fn print_check_diagnostics(file: &Path, report: &SelfHostCheckOutput) {
-    if let Ok(text) = format_check_diagnostics_wasm(&file.display().to_string(), report) {
-        eprint!("{text}");
-    }
+    eprint!(
+        "{}",
+        format_check_diagnostics_wasm(&file.display().to_string(), report)
+    );
 }
 
 fn module_stem(file: &Path) -> &str {
@@ -87,11 +84,11 @@ fn load_source_and_exports(
             .with_context(|| format!("failed to load '{}'", file.display()))?;
         return Ok((source, None, None));
     };
-    let raw = terrane::spec::read_module_source(file).map_err(anyhow::Error::msg)?;
-    let module = parse_module(&raw).map_err(anyhow::Error::from)?;
-    let spec_src =
-        fs::read_to_string(sp).with_context(|| format!("failed to read '{}'", sp.display()))?;
-    let spec = terrane::spec::parse_spec(&spec_src)?;
+    let module =
+        parse_module(&terrane::spec::read_module_source(file).map_err(anyhow::Error::msg)?)?;
+    let spec = terrane::spec::parse_spec(
+        &fs::read_to_string(sp).with_context(|| format!("failed to read '{}'", sp.display()))?,
+    )?;
     let public_exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
     let effective = if spec.deps.is_empty() {
         module
@@ -102,13 +99,21 @@ fn load_source_and_exports(
             &terrane::spec::VerifyConfig::default().plate_search_roots,
         )
         .map_err(|errs| {
-            let msgs: Vec<String> = errs.into_iter().map(|e| e.message).collect();
-            anyhow::anyhow!("dependency linking failed:\n  {}", msgs.join("\n  "))
+            anyhow::anyhow!(
+                "dependency linking failed:\n  {}",
+                errs.into_iter()
+                    .map(|e| e.message)
+                    .collect::<Vec<_>>()
+                    .join("\n  ")
+            )
         })?
         .module
     };
-    let source = terrane::ir::format_module(&effective);
-    Ok((source, Some(effective), Some(public_exports)))
+    Ok((
+        terrane::ir::format_module(&effective),
+        Some(effective),
+        Some(public_exports),
+    ))
 }
 
 fn run_simple_compile(
@@ -146,8 +151,8 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
                 report.contract_count,
                 report.checker_wasm_bytes,
                 report.check_fuel,
-                report.total_arena_bytes,
-            )?
+                report.total_arena_bytes
+            )
         );
     } else {
         print_check_diagnostics(file, report);
@@ -178,16 +183,11 @@ pub(crate) fn finalize_wasm_artifact(
     } else {
         wasm
     };
-    let bytes = if aot {
-        if component {
-            precompile_component_aot(&payload, release)?
-        } else if release {
-            precompile_aot_release(&payload)?
-        } else {
-            precompile_aot(&payload)?
-        }
-    } else {
-        payload
+    let bytes = match (component, aot, release) {
+        (true, true, _) => precompile_component_aot(&payload, release)?,
+        (false, true, true) => precompile_aot_release(&payload)?,
+        (false, true, false) => precompile_aot(&payload)?,
+        _ => payload,
     };
     let kind = match (component, aot, release) {
         (true, true, true) => "WebAssembly Component AOT release (.cwasm)",
@@ -392,8 +392,8 @@ pub(crate) fn cmd_prove_self_hosted(
                 &report,
                 BOOTSTRAP_VCGEN_WASM.len(),
                 compiled.vcgen_fuel,
-                compiled.total_child_arena,
-            )?
+                compiled.total_child_arena
+            )
         );
     }
     if !report.all_proved {
@@ -414,33 +414,25 @@ pub(crate) fn cmd_verify_self_hosted(
     let mod_src = terrane::spec::resolve_linked_trn_source(mod_path)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", mod_path.display()))?;
-
-    let policy_paths = spec_path
+    let policy_srcs: Vec<String> = spec_path
         .parent()
-        .map_or_else(Vec::new, terrane::spec::policy::ancestor_plate_files);
-    let policy_srcs: Vec<String> = policy_paths
+        .map_or_else(Vec::new, terrane::spec::policy::ancestor_plate_files)
         .iter()
-        .map(|pol| {
-            fs::read_to_string(pol).with_context(|| format!("failed to read '{}'", pol.display()))
-        })
+        .map(|p| fs::read_to_string(p).with_context(|| format!("failed to read '{}'", p.display())))
         .collect::<Result<_>>()?;
     let policy_refs: Vec<&str> = policy_srcs.iter().map(String::as_str).collect();
-
-    let pipeline = bootstrap_pipeline();
     let cfg = Z3Config {
         binary: z3,
         ..Z3Config::default()
     };
-
     let out = verify_with_self_hosted_pipeline_mode(
-        &pipeline,
+        &bootstrap_pipeline(),
         &policy_refs,
         &spec_src,
         &mod_src,
         smt_mode,
         &cfg,
     )?;
-
     if json {
         println!("{}", out.verdict_json);
     } else if out.passed {
@@ -455,7 +447,6 @@ pub(crate) fn cmd_verify_self_hosted(
     } else {
         eprintln!("self-hosted verify FAILED: {}", out.verdict_json);
     }
-
     if !out.passed {
         bail!("self-hosted verify failed (fail_mask={:#x})", out.fail_mask);
     }

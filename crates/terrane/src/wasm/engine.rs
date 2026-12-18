@@ -4,7 +4,7 @@
 
 use crate::wasm::host_config::{RunConfig, RuntimeError};
 use crate::wasm::runtime::VirtualHost;
-use crate::wasm::sandbox::{build_host_linker_for_mask, verify_module_imports};
+use crate::wasm::runtime::{build_host_linker_for_mask, verify_module_imports};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;

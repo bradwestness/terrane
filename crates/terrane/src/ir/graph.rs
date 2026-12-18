@@ -1,9 +1,8 @@
 //! BLAKE3 content-addressed semantic graph store for Terrane functions,
-//! backed by Terrane's self-hosted `cli.wasm::{graph_node_hash, graph_analyze}`
-//! (`cli/workspace/graph`).
+//! backed by self-hosted `cli.wasm::graph_analyze`.
 
-use crate::ir::ast::{ConstDef, EnumDef, Function, Module, StructDef};
 use crate::ir::module_meta::format_function;
+use crate::ir::types::{ConstDef, EnumDef, Function, Module, StructDef};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{WasmArg, call_cli_bytes};
 use serde::{Deserialize, Serialize};
@@ -14,20 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct NodeHash(pub String);
 
 impl NodeHash {
-    /// Computes the deterministic content hash of a function's canonical IR via
-    /// self-hosted `cli.wasm::graph_node_hash`.
+    /// Computes the deterministic 16-hex-char BLAKE3 content hash of a function's canonical IR.
     #[must_use]
     pub fn of_function(func: &Function) -> Self {
-        let canonical = format_function(func);
-        let hex = call_cli_bytes(
-            "graph_node_hash",
-            &[WasmArg::Bytes(canonical.as_bytes())],
-            50_000_000,
-        )
-        .ok()
-        .and_then(|b| String::from_utf8(b).ok())
-        .unwrap_or_default();
-        Self(hex)
+        let hex = blake3::hash(format_function(func).as_bytes()).to_hex();
+        Self(hex[..16].to_owned())
     }
 }
 
@@ -89,11 +79,7 @@ impl GraphStore {
     pub fn new(module_name: impl Into<String>) -> Self {
         Self {
             module_name: module_name.into(),
-            structs: Vec::new(),
-            enums: Vec::new(),
-            consts: Vec::new(),
-            by_name: BTreeMap::new(),
-            by_hash: BTreeMap::new(),
+            ..Self::default()
         }
     }
 
@@ -105,24 +91,32 @@ impl GraphStore {
         store
     }
 
-    /// Upserts every function in `module`, returning which hashes changed and which dependents
-    /// require incremental re-verification.
+    fn insert_one(
+        &mut self,
+        func: Function,
+        changed: &mut Vec<String>,
+        unchanged: &mut Vec<String>,
+    ) {
+        let hash = NodeHash::of_function(&func);
+        let name = func.name.clone();
+        if self.by_name.get(&name) == Some(&hash) {
+            unchanged.push(name);
+        } else {
+            self.by_hash.insert(hash.clone(), func);
+            self.by_name.insert(name.clone(), hash);
+            changed.push(name);
+        }
+    }
+
+    /// Upserts every function in `module`, returning changed/unchanged/invalidated names.
     pub fn upsert_module(&mut self, module: &Module) -> PatchSummary {
         self.module_name.clone_from(&module.name);
         self.structs.clone_from(&module.structs);
         self.enums.clone_from(&module.enums);
         self.consts.clone_from(&module.consts);
-        let mut changed = Vec::new();
-        let mut unchanged = Vec::new();
+        let (mut changed, mut unchanged) = (Vec::new(), Vec::new());
         for func in &module.functions {
-            let hash = NodeHash::of_function(func);
-            if self.by_name.get(&func.name) == Some(&hash) {
-                unchanged.push(func.name.clone());
-            } else {
-                self.by_hash.insert(hash.clone(), func.clone());
-                self.by_name.insert(func.name.clone(), hash);
-                changed.push(func.name.clone());
-            }
+            self.insert_one(func.clone(), &mut changed, &mut unchanged);
         }
         let (_, _, invalidated) = self.analyze_self_hosted(&changed);
         PatchSummary {
@@ -135,17 +129,8 @@ impl GraphStore {
 
     /// Atomically upserts a single function node into the graph.
     pub fn upsert_function(&mut self, func: Function) -> PatchSummary {
-        let name = func.name.clone();
-        let hash = NodeHash::of_function(&func);
-        let mut changed = Vec::new();
-        let mut unchanged = Vec::new();
-        if self.by_name.get(&name) == Some(&hash) {
-            unchanged.push(name);
-        } else {
-            self.by_hash.insert(hash.clone(), func);
-            self.by_name.insert(name.clone(), hash);
-            changed.push(name);
-        }
+        let (mut changed, mut unchanged) = (Vec::new(), Vec::new());
+        self.insert_one(func, &mut changed, &mut unchanged);
         let (_, _, invalidated) = self.analyze_self_hosted(&changed);
         PatchSummary {
             module: self.module_name.clone(),
@@ -158,38 +143,38 @@ impl GraphStore {
     /// Materializes the active graph bindings back into a deterministic [`Module`].
     #[must_use]
     pub fn to_module(&self) -> Module {
-        let functions = self
-            .by_name
-            .values()
-            .filter_map(|h| self.by_hash.get(h).cloned())
-            .collect();
         Module {
             name: self.module_name.clone(),
             structs: self.structs.clone(),
             enums: self.enums.clone(),
             consts: self.consts.clone(),
-            functions,
+            functions: self
+                .by_name
+                .values()
+                .filter_map(|h| self.by_hash.get(h).cloned())
+                .collect(),
         }
     }
 
-    /// Produces a deterministic JSON-serializable snapshot of the graph DAG via
-    /// self-hosted `cli.wasm::graph_analyze`.
+    /// Produces a deterministic JSON-serializable snapshot of the graph DAG via `cli.wasm::graph_analyze`.
     #[must_use]
     pub fn snapshot(&self) -> GraphSnapshot {
         let (root_hash, callers_list, _) = self.analyze_self_hosted(&[]);
-        let mut nodes = Vec::with_capacity(self.by_name.len());
-        for ((name, hash), callers) in self.by_name.iter().zip(callers_list) {
-            if let Some(func) = self.by_hash.get(hash) {
-                nodes.push(GraphNode {
+        let nodes = self
+            .by_name
+            .iter()
+            .zip(callers_list)
+            .filter_map(|((name, hash), callers)| {
+                self.by_hash.get(hash).map(|func| GraphNode {
                     name: name.clone(),
                     hash: hash.clone(),
                     callees: func.callees.clone(),
                     callers,
                     effects: func.effects.iter().map(ToString::to_string).collect(),
                     contract_count: func.contract_count,
-                });
-            }
-        }
+                })
+            })
+            .collect();
         GraphSnapshot {
             module: self.module_name.clone(),
             root_hash: NodeHash(root_hash),
@@ -207,61 +192,48 @@ impl GraphStore {
         for (name, hash) in &self.by_name {
             w.push_u32_str(name);
             w.push_u32_str(&hash.0);
-            if let Some(func) = self.by_hash.get(hash) {
-                w.push_u32(func.callees.len());
-                for c in &func.callees {
+            let callees = self.by_hash.get(hash).map(|f| &f.callees);
+            w.push_u32(callees.map_or(0, BTreeSet::len));
+            if let Some(cs) = callees {
+                for c in cs {
                     w.push_u32_str(c);
                 }
-            } else {
-                w.push_u32(0);
             }
         }
         w.push_u32(seeds.len());
         for s in seeds {
             w.push_u32_str(s);
         }
-
         let raw = call_cli_bytes(
             "graph_analyze",
             &[WasmArg::Bytes(&w.into_vec())],
             50_000_000,
         )
         .unwrap_or_default();
-
-        decode_graph_analysis(&raw, self.by_name.len())
-    }
-}
-
-fn decode_graph_analysis(
-    raw: &[u8],
-    expected_nodes: usize,
-) -> (String, Vec<BTreeSet<String>>, BTreeSet<String>) {
-    let fallback = || {
-        (
-            String::new(),
-            vec![BTreeSet::new(); expected_nodes],
-            BTreeSet::new(),
-        )
-    };
-    let Some((&0, rest)) = raw.split_first() else {
-        return fallback();
-    };
-    let mut r = TlvReader::new(rest, "graph_analyze");
-    let Ok(root_hash) = r.read_str() else {
-        return fallback();
-    };
-    let Ok(ncnt) = r.read_u32() else {
-        return fallback();
-    };
-    let mut callers = Vec::with_capacity(ncnt);
-    for _ in 0..ncnt {
-        let Ok(list) = r.read_str_list() else {
+        let fallback = || {
+            (
+                String::new(),
+                vec![BTreeSet::new(); self.by_name.len()],
+                BTreeSet::new(),
+            )
+        };
+        let Some((&0, rest)) = raw.split_first() else {
             return fallback();
         };
-        callers.push(list.into_iter().collect());
+        let mut r = TlvReader::new(rest, "graph_analyze");
+        let (Ok(root_hash), Ok(ncnt)) = (r.read_str(), r.read_u32()) else {
+            return fallback();
+        };
+        let mut callers = Vec::with_capacity(ncnt);
+        for _ in 0..ncnt {
+            let Ok(list) = r.read_str_list() else {
+                return fallback();
+            };
+            callers.push(list.into_iter().collect());
+        }
+        let Ok(inv) = r.read_str_list() else {
+            return fallback();
+        };
+        (root_hash, callers, inv.into_iter().collect())
     }
-    let Ok(inv_list) = r.read_str_list() else {
-        return fallback();
-    };
-    (root_hash, callers, inv_list.into_iter().collect())
 }

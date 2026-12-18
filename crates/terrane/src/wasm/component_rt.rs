@@ -112,34 +112,13 @@ pub fn run_component_typed(
     };
 
     let fuel_consumed = read_fuel_consumed(&store, run_cfg)?;
-    let host = store.data();
-    Ok(TypedRunResult {
-        function: fn_name.to_owned(),
+    Ok(crate::wasm::typed_bridge::build_typed_run_result(
+        fn_name,
         return_val,
         fuel_consumed,
-        io_log: host.io_log.clone(),
-        stdout: host.stdout.clone(),
-        arena_bytes_used: 0,
-        fs_reads: host.fs_state.reads,
-        fs_writes: host.fs_state.writes,
-        fs_files: host.fs_state.files.clone(),
-        http_requests: host.http_state.requests,
-        http_blocked: host.http_state.blocked,
-        http_log: host.http_state.request_log.clone(),
-        db_reads: host.db_state.reads,
-        db_writes: host.db_state.writes,
-        db_blocked: host.db_state.blocked,
-        db_entries: host.db_state.entries.clone(),
-        chan_sends: host.chan_state.sends,
-        chan_recvs: host.chan_state.recvs,
-        chan_backpressure: host.chan_state.backpressure_events,
-        net_connects: host.net_state.connects,
-        net_sends: host.net_state.sends,
-        net_recvs: host.net_state.recvs,
-        net_drops: host.net_state.drops,
-        net_blocked: host.net_state.blocked,
-        final_clock: host.clock,
-    })
+        0,
+        store.data(),
+    ))
 }
 
 fn verify_component_imports(

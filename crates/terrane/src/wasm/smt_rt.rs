@@ -1,7 +1,7 @@
 //! Capability-confined Z3 SMT solver host runtime (`smt.solve`) for `Effect::Smt`.
 
-use crate::smt::{ObligationStatus, Z3Config, prove_smt_bundle_subset};
-use crate::wasm::guest_mem::{alloc_guest_bytes, read_guest_bytes};
+use crate::smt::{ObligationStatus, ProofReport, Z3Config, prove_smt_bundle_subset};
+use crate::wasm::bridge::{alloc_guest_bytes, read_guest_bytes};
 use crate::wasm::host_config::{RunConfig, RuntimeError};
 use crate::wasm::runtime::VirtualHost;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
@@ -19,6 +19,7 @@ pub(crate) struct SmtHostState {
     pub(crate) timeout_ms: u32,
     pub(crate) offline: bool,
     pub(crate) queries: u64,
+    pub(crate) last_report: Option<Result<ProofReport, String>>,
 }
 
 impl SmtHostState {
@@ -29,6 +30,7 @@ impl SmtHostState {
             timeout_ms: cfg.smt_timeout_ms,
             offline: cfg.smt_offline,
             queries: 0,
+            last_report: None,
         }
     }
 }
@@ -57,13 +59,20 @@ fn handle_smt_solve(
     };
 
     if offline {
-        let resp = encode_smt_error("smt.solve disabled in offline mode");
-        return alloc_guest_bytes(caller, &resp, "smt.solve");
+        let msg = "smt.solve disabled in offline mode".to_owned();
+        caller.data_mut().smt_state.last_report = Some(Err(msg.clone()));
+        return alloc_guest_bytes(caller, &encode_smt_error(&msg), "smt.solve");
     }
 
     let resp = match execute_smt_request(&req_bytes, z3_binary, use_cache, timeout_ms) {
-        Ok(bytes) => bytes,
-        Err(msg) => encode_smt_error(&msg),
+        Ok((report, bytes)) => {
+            caller.data_mut().smt_state.last_report = Some(Ok(report));
+            bytes
+        }
+        Err(msg) => {
+            caller.data_mut().smt_state.last_report = Some(Err(msg.clone()));
+            encode_smt_error(&msg)
+        }
     };
     alloc_guest_bytes(caller, &resp, "smt.solve")
 }
@@ -73,7 +82,7 @@ fn execute_smt_request(
     z3_binary: String,
     use_cache: bool,
     timeout_ms: u32,
-) -> Result<Vec<u8>, String> {
+) -> Result<(ProofReport, Vec<u8>), String> {
     let mut r = TlvReader::new(req_bytes, "smt.solve");
     let version = r.read_u8().map_err(|e| e.to_string())?;
     if version != SMT_SOLVE_PROTO_VERSION {
@@ -147,7 +156,7 @@ fn execute_smt_request(
             w.push_raw(&f.max_obligation_ms.to_le_bytes());
         }
     }
-    Ok(w.into_vec())
+    Ok((report, w.into_vec()))
 }
 
 /// Registers the capability-confined `smt.solve` host import on `linker`.

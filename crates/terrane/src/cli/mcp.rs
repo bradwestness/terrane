@@ -1,20 +1,22 @@
-//! Minimal JSON-RPC 2.0 stdio MCP compiler oracle host bridge.
-//!
-//! All JSON-RPC 2.0 parsing, `initialize` / `tools/list` handling, error-code framing,
-//! tool lookup, and MCP result envelope serialization execute inside Terrane's self-hosted
-//! `plates/cli/.trn/bootstrap/cli.wasm` (`cli/mcp/proto`).
+//! Minimal JSON-RPC 2.0 stdio MCP compiler oracle host bridge backed by `cli.wasm` (`cli/mcp/proto`).
 
 use crate::cli::cli_bridge::CLI_BRIDGE_FUEL;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::fs;
 use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
 use terrane::ir::{GraphStore, format_module};
 use terrane::smt::Z3Config;
-use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+use terrane::spec::{
+    VerifyConfig, parse_spec, resolve_spec_module_path, verify_module_against_spec,
+};
 use terrane::wasm::tlv::TlvReader;
 use terrane::wasm::{
-    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, WasmArg, call_cli_bytes,
-    parse_function, parse_module, run_compile_verify_self_hosted, run_wasm,
+    BOOTSTRAP_CLI_WASM, CompileVerifyOutcome, CompileVerifyRequest, OutputKind, RunConfig, SmtMode,
+    WasmArg, call_cli_bytes, parse_function, parse_module, run_compile_verify_self_hosted,
+    run_wasm, run_wasm_args,
 };
 
 enum McpRouteAction {
@@ -96,7 +98,6 @@ impl OracleState {
                 );
             }
         };
-
         match action {
             McpRouteAction::Ignore => None,
             McpRouteAction::Respond(resp_json) => Some(resp_json),
@@ -105,29 +106,22 @@ impl OracleState {
                 id_raw,
                 args_json,
             } => {
-                let args: Value = match serde_json::from_str::<Value>(&args_json) {
-                    Ok(v) if v.is_object() => v,
-                    _ => {
-                        return Some(
-                            serde_json::json!({
-                                "jsonrpc": "2.0",
-                                "id": serde_json::from_str::<Value>(&id_raw).unwrap_or(Value::Null),
-                                "error": { "code": -32602, "message": "tools/call 'arguments' must be an object" }
-                            })
-                            .to_string(),
-                        );
-                    }
+                let Ok(args) = serde_json::from_str::<Value>(&args_json) else {
+                    return Some(invalid_args_json(&id_raw));
                 };
+                if !args.is_object() {
+                    return Some(invalid_args_json(&id_raw));
+                }
                 let payload = match tool_id {
                     1 => self.tool_graph_put(&args),
-                    2 => self.tool_graph_snapshot(),
+                    2 => serde_json::to_value(self.graph.snapshot()).map_err(|e| e.to_string()),
                     3 => self.tool_check(),
                     4 => self.tool_prove(&args),
-                    5 => crate::cli::mcp_files::tool_prove_fn(&args),
+                    5 => tool_prove_fn(&args),
                     6 => self.tool_verify_spec(&args),
-                    7 => crate::cli::mcp_files::tool_verify_file(&args),
+                    7 => tool_verify_file(&args),
                     8 => self.tool_run(&args),
-                    9 => Self::tool_std_catalog(&args),
+                    9 => tool_std_catalog(&args),
                     other => Err(format!("unknown tool id {other}")),
                 };
                 let (text, is_error) = match payload {
@@ -143,22 +137,15 @@ impl OracleState {
     }
 
     fn tool_graph_put(&mut self, args: &Value) -> Result<Value, String> {
-        let source = args
-            .get("source")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "missing string argument 'source'".to_owned())?;
+        let source = req_str(args, "source")?;
         let summary = if is_module_source(source) {
-            let m = parse_module(source).map_err(|e| e.to_string())?;
-            self.graph.upsert_module(&m)
+            self.graph
+                .upsert_module(&parse_module(source).map_err(|e| e.to_string())?)
         } else {
-            let f = parse_function(source).map_err(|e| e.to_string())?;
-            self.graph.upsert_function(f)
+            self.graph
+                .upsert_function(parse_function(source).map_err(|e| e.to_string())?)
         };
         serde_json::to_value(summary).map_err(|e| e.to_string())
-    }
-
-    fn tool_graph_snapshot(&self) -> Result<Value, String> {
-        serde_json::to_value(self.graph.snapshot()).map_err(|e| e.to_string())
     }
 
     fn tool_check(&self) -> Result<Value, String> {
@@ -170,66 +157,39 @@ impl OracleState {
     }
 
     fn tool_prove(&self, args: &Value) -> Result<Value, String> {
-        let binary = optional_str_arg(args, "z3", "z3")?.to_owned();
-        let smt_mode = optional_smt_mode_arg(args)?.unwrap_or(SmtMode::Int);
         let module = self.graph.to_module();
-        let src = format_module(&module);
-        let z3 = Z3Config {
-            binary,
-            ..Z3Config::default()
-        };
-        let mut req = CompileVerifyRequest::new(&module.name, &src);
-        req.do_prove = true;
-        req.smt_mode = smt_mode;
-        req.z3 = Some(&z3);
-        let out = run_compile_verify_self_hosted(&req).map_err(|e| e.to_string())?;
-        if out.outcome == CompileVerifyOutcome::CheckFailed {
-            let details = serde_json::to_string(&out.check).map_err(|e| e.to_string())?;
-            return Err(format!(
-                "module failed static check; cannot prove: {details}"
-            ));
-        }
-        let report = out
-            .smt_report
-            .ok_or_else(|| "self-hosted driver returned no SMT report".to_owned())??;
-        serde_json::to_value(report).map_err(|e| e.to_string())
+        prove_source_mcp(
+            &module.name,
+            &format_module(&module),
+            optional_str(args, "z3", "z3")?,
+            optional_smt_mode(args)?.unwrap_or(SmtMode::Int),
+            true,
+            None,
+        )
     }
 
     fn tool_verify_spec(&self, args: &Value) -> Result<Value, String> {
-        let spec_src = args
-            .get("spec")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "missing string argument 'spec'".to_owned())?;
-        let binary = optional_str_arg(args, "z3", "z3")?.to_owned();
-        let property_seed = optional_u64_arg(args, "seed", VerifyConfig::default().property_seed)?;
-        let smt_mode = optional_smt_mode_arg(args)?;
-        let spec = parse_spec(spec_src).map_err(|e| e.to_string())?;
-        let module = self.graph.to_module();
-        let report = verify_module_against_spec(
-            &spec,
-            &module,
-            &VerifyConfig {
-                z3: Z3Config {
-                    binary,
-                    ..Z3Config::default()
-                },
-                property_seed,
-                smt_mode,
-                ..VerifyConfig::default()
+        let spec = parse_spec(req_str(args, "spec")?).map_err(|e| e.to_string())?;
+        let cfg = VerifyConfig {
+            z3: Z3Config {
+                binary: optional_str(args, "z3", "z3")?.to_owned(),
+                ..Z3Config::default()
             },
-        );
-        serde_json::to_value(report).map_err(|e| e.to_string())
+            property_seed: optional_u64(args, "seed", VerifyConfig::default().property_seed)?,
+            smt_mode: optional_smt_mode(args)?,
+            ..VerifyConfig::default()
+        };
+        serde_json::to_value(verify_module_against_spec(
+            &spec,
+            &self.graph.to_module(),
+            &cfg,
+        ))
+        .map_err(|e| e.to_string())
     }
 
     fn tool_run(&self, args: &Value) -> Result<Value, String> {
-        let fn_name = args
-            .get("function")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "missing string argument 'function'".to_owned())?;
-        let fn_args = optional_i64_array_arg(args, "args")?;
-        let seed = optional_u64_arg(args, "seed", RunConfig::default().seed)?;
-        let fuel_limit = optional_u64_arg(args, "fuel_limit", RunConfig::default().fuel_limit)?;
-
+        let fn_name = req_str(args, "function")?;
+        let fn_args = optional_i64_array(args, "args")?;
         let module = self.graph.to_module();
         let src = format_module(&module);
         let mut req = CompileVerifyRequest::new(&module.name, &src);
@@ -239,22 +199,124 @@ impl OracleState {
             return Err("module failed static check; run terrane_check first".to_owned());
         }
         let cfg = RunConfig {
-            seed,
-            fuel_limit,
+            seed: optional_u64(args, "seed", RunConfig::default().seed)?,
+            fuel_limit: optional_u64(args, "fuel_limit", RunConfig::default().fuel_limit)?,
             ..RunConfig::default()
         };
         let res = run_wasm(&out.wasm_bytes, fn_name, &fn_args, &cfg).map_err(|e| e.to_string())?;
         serde_json::to_value(res).map_err(|e| e.to_string())
     }
+}
 
-    fn tool_std_catalog(args: &Value) -> Result<Value, String> {
-        let filter = optional_str_arg(args, "filter", "")?;
-        let plates_dir_raw = optional_str_arg(args, "plates_dir", "")?;
-        let plates_dir = (!plates_dir_raw.is_empty()).then(|| std::path::Path::new(plates_dir_raw));
-        let json_str = crate::cli::init_cmd::query_std_catalog(filter, plates_dir, true)
-            .map_err(|e| e.to_string())?;
-        serde_json::from_str(&json_str).map_err(|e| e.to_string())
+fn invalid_args_json(id_raw: &str) -> String {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": serde_json::from_str::<Value>(id_raw).unwrap_or(Value::Null),
+        "error": { "code": -32602, "message": "tools/call 'arguments' must be an object" }
+    })
+    .to_string()
+}
+
+fn prove_source_mcp(
+    mod_name: &str,
+    source: &str,
+    z3_bin: &str,
+    smt_mode: SmtMode,
+    use_cache: bool,
+    targets: Option<&BTreeSet<String>>,
+) -> Result<Value, String> {
+    let cfg = Z3Config {
+        binary: z3_bin.to_owned(),
+        use_cache,
+        ..Z3Config::default()
+    };
+    let mut req = CompileVerifyRequest::new(mod_name, source);
+    req.do_prove = true;
+    req.smt_mode = smt_mode;
+    req.proof_targets = targets;
+    req.z3 = Some(&cfg);
+    let out = run_compile_verify_self_hosted(&req).map_err(|e| e.to_string())?;
+    if out.outcome == CompileVerifyOutcome::CheckFailed {
+        let details = serde_json::to_string(&out.check).map_err(|e| e.to_string())?;
+        return Err(format!(
+            "module failed static check; cannot prove: {details}"
+        ));
     }
+    let report = out
+        .smt_report
+        .ok_or_else(|| "self-hosted proof driver returned no SMT report".to_owned())??;
+    serde_json::to_value(report).map_err(|e| e.to_string())
+}
+
+fn tool_prove_fn(args: &Value) -> Result<Value, String> {
+    let path = Path::new(req_str(args, "path")?);
+    let source = terrane::spec::resolve_linked_trn_source(path)?;
+    let use_cache = !args
+        .get("no_cache")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mod_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("module");
+    let targets = parse_fn_targets(args)?;
+    prove_source_mcp(
+        mod_name,
+        &source,
+        optional_str(args, "z3", "z3")?,
+        optional_smt_mode(args)?.unwrap_or(SmtMode::Int),
+        use_cache,
+        (!targets.is_empty()).then_some(&targets),
+    )
+}
+
+fn tool_verify_file(args: &Value) -> Result<Value, String> {
+    let spec_path = Path::new(req_str(args, "spec_path")?);
+    let mod_path = match args.get("module_path") {
+        None | Some(Value::Null) => resolve_spec_module_path(spec_path),
+        Some(v) => PathBuf::from(
+            v.as_str()
+                .ok_or_else(|| "argument 'module_path' must be a string".to_owned())?,
+        ),
+    };
+    let spec_src = fs::read_to_string(spec_path)
+        .map_err(|e| format!("failed to read '{}': {e}", spec_path.display()))?;
+    let mod_src = terrane::spec::read_module_source(&mod_path)?;
+    let (spec, policy_viols) = terrane::spec::apply_ancestor_plate_ceilings(
+        spec_path,
+        &parse_spec(&spec_src).map_err(|e| e.to_string())?,
+    );
+    let module = parse_module(&mod_src).map_err(|e| e.to_string())?;
+    let mut cfg = VerifyConfig {
+        z3: Z3Config {
+            binary: optional_str(args, "z3", "z3")?.to_owned(),
+            ..Z3Config::default()
+        },
+        property_seed: optional_u64(args, "seed", VerifyConfig::default().property_seed)?,
+        smt_mode: optional_smt_mode(args)?,
+        local_source_path: Some(mod_path),
+        ..VerifyConfig::default()
+    };
+    if let Some(parent) = spec_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        cfg.plate_search_roots.push(parent.to_path_buf());
+    }
+    let mut report = verify_module_against_spec(&spec, &module, &cfg);
+    if !policy_viols.is_empty() {
+        report.passed = false;
+        report.failures.extend(policy_viols);
+    }
+    serde_json::to_value(report).map_err(|e| e.to_string())
+}
+
+fn tool_std_catalog(args: &Value) -> Result<Value, String> {
+    let filter = optional_str(args, "filter", "")?;
+    let raw = optional_str(args, "plates_dir", "")?;
+    let dir = (!raw.is_empty()).then(|| Path::new(raw));
+    let json_str =
+        crate::cli::init_cmd::query_std_catalog(filter, dir, true).map_err(|e| e.to_string())?;
+    serde_json::from_str(&json_str).map_err(|e| e.to_string())
 }
 
 /// Runs the newline-delimited JSON-RPC 2.0 stdio loop for `terrane mcp`.
@@ -262,14 +324,11 @@ pub fn serve_stdio() -> Result<()> {
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     let mut state = OracleState::new();
-
     for line in stdin.lock().lines() {
-        let line = line?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some(resp) = state.handle_line(trimmed) {
+        let trimmed = line?;
+        if !trimmed.trim().is_empty()
+            && let Some(resp) = state.handle_line(trimmed.trim())
+        {
             stdout.write_all(resp.as_bytes())?;
             stdout.write_all(b"\n")?;
             stdout.flush()?;
@@ -279,20 +338,26 @@ pub fn serve_stdio() -> Result<()> {
 }
 
 fn is_module_source(source: &str) -> bool {
-    terrane::wasm::run_wasm_args(
-        terrane::wasm::BOOTSTRAP_CLI_WASM,
+    run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
         "is_module_source",
-        &[terrane::wasm::WasmArg::Bytes(source.as_bytes())],
-        terrane::wasm::OutputKind::Scalar,
-        &terrane::wasm::RunConfig {
+        &[WasmArg::Bytes(source.as_bytes())],
+        OutputKind::Scalar,
+        &RunConfig {
             fuel_limit: 5_000_000,
-            ..terrane::wasm::RunConfig::default()
+            ..RunConfig::default()
         },
     )
     .is_ok_and(|r| r.return_i64 != 0)
 }
 
-pub(crate) fn optional_smt_mode_arg(args: &Value) -> Result<Option<SmtMode>, String> {
+fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("missing string argument '{key}'"))
+}
+
+fn optional_smt_mode(args: &Value) -> Result<Option<SmtMode>, String> {
     match args.get("smt_mode") {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v
@@ -303,11 +368,7 @@ pub(crate) fn optional_smt_mode_arg(args: &Value) -> Result<Option<SmtMode>, Str
     }
 }
 
-pub(crate) fn optional_str_arg<'a>(
-    args: &'a Value,
-    key: &str,
-    default: &'a str,
-) -> Result<&'a str, String> {
+fn optional_str<'a>(args: &'a Value, key: &str, default: &'a str) -> Result<&'a str, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v
@@ -316,7 +377,7 @@ pub(crate) fn optional_str_arg<'a>(
     }
 }
 
-pub(crate) fn optional_u64_arg(args: &Value, key: &str, default: u64) -> Result<u64, String> {
+fn optional_u64(args: &Value, key: &str, default: u64) -> Result<u64, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v
@@ -325,17 +386,45 @@ pub(crate) fn optional_u64_arg(args: &Value, key: &str, default: u64) -> Result<
     }
 }
 
-fn optional_i64_array_arg(args: &Value, key: &str) -> Result<Vec<i64>, String> {
+fn optional_i64_array(args: &Value, key: &str) -> Result<Vec<i64>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(arr)) => arr
             .iter()
             .enumerate()
-            .map(|(idx, item)| {
-                item.as_i64()
-                    .ok_or_else(|| format!("argument '{key}[{idx}]' must be an i64 integer"))
+            .map(|(i, v)| {
+                v.as_i64()
+                    .ok_or_else(|| format!("argument '{key}[{i}]' must be an i64 integer"))
             })
             .collect(),
         Some(_) => Err(format!("argument '{key}' must be an array of i64 integers")),
     }
+}
+
+fn parse_fn_targets(args: &Value) -> Result<BTreeSet<String>, String> {
+    let mut targets = BTreeSet::new();
+    if let Some(s) = args.get("function")
+        && !s.is_null()
+    {
+        targets.insert(
+            s.as_str()
+                .ok_or_else(|| "argument 'function' must be a string".to_owned())?
+                .to_owned(),
+        );
+    }
+    if let Some(list) = args.get("functions")
+        && !list.is_null()
+    {
+        let arr = list
+            .as_array()
+            .ok_or_else(|| "argument 'functions' must be an array of strings".to_owned())?;
+        for (i, item) in arr.iter().enumerate() {
+            targets.insert(
+                item.as_str()
+                    .ok_or_else(|| format!("argument 'functions[{i}]' must be a string"))?
+                    .to_owned(),
+            );
+        }
+    }
+    Ok(targets)
 }

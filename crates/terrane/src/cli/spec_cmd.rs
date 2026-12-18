@@ -1,54 +1,53 @@
-//! Spec, graph, WIT, and API documentation CLI command handlers (`graph`, `verify`, `wit`, `doc`).
+//! Spec, graph, WIT, `OpenAPI`, lint, test, and API documentation CLI command handlers.
 
 use crate::cli::cli_workspace::{
-    format_doc_summary_wasm, format_graph_snapshot_wasm, format_verify_dir_report_wasm,
-    format_verify_summary_wasm, parse_i64_csv_wasm,
-};
-use crate::cli::cli_workspace::{
-    format_parse_error_report, format_verifiedmark_dir_report, format_verifiedmark_report,
+    format_graph_snapshot_wasm, format_parse_error_report, format_verifiedmark_dir_report,
+    format_verifiedmark_report, format_verify_dir_report_wasm, format_verify_summary_wasm,
+    parse_i64_csv_wasm,
 };
 use anyhow::{Context, Result, bail};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::ir::{GraphStore, Module};
 use terrane::smt::Z3Config;
 use terrane::spec::{
-    PLATE_FILENAME, VerifyConfig, VerifyFailure, apply_ancestor_plate_ceilings,
-    generate_api_docs_with_logo, parse_spec, verify_directory, verify_module_against_spec,
+    PLATE_FILENAME, VerifyConfig, VerifyFailure, VerifyReport, apply_ancestor_plate_ceilings,
+    generate_api_docs_with_logo, parse_spec, read_module_source, resolve_plate_target,
+    resolve_spec_module_path, run_test_suite, verify_directory, verify_module_against_spec,
 };
-use terrane::wasm::{SmtMode, export_wit_self_hosted, parse_module};
+use terrane::wasm::tlv::{TlvReader, TlvWriter};
+use terrane::wasm::{
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, WasmArg, export_wit_self_hosted,
+    parse_module, run_wasm_args,
+};
 
 fn load_module(path: &Path) -> Result<Module> {
-    let src = terrane::spec::read_module_source(path).map_err(anyhow::Error::msg)?;
-    parse_module(&src).map_err(anyhow::Error::from)
+    parse_module(&read_module_source(path).map_err(anyhow::Error::msg)?)
+        .map_err(anyhow::Error::from)
 }
 
-/// Auto-detects the default plates root: `plates` in a multi-plate workspace, or `.` in a
-/// standalone single-plate repository whose root contains `_plate.trn.v.md`.
 pub(crate) fn default_plates_root() -> PathBuf {
     let plates = PathBuf::from("plates");
     if plates.is_dir() {
-        return plates;
+        plates
+    } else if Path::new(PLATE_FILENAME).is_file() {
+        PathBuf::from(".")
+    } else {
+        plates
     }
-    if Path::new(PLATE_FILENAME).is_file() {
-        return PathBuf::from(".");
-    }
-    plates
 }
 
-/// Resolves the companion `.trn` file, multi-file `.trn/<name>/` directory, or plate directory.
 pub(crate) fn resolve_trn_companion(spec: &Path) -> PathBuf {
-    terrane::spec::resolve_spec_module_path(spec)
+    resolve_spec_module_path(spec)
 }
 
 pub(crate) fn cmd_graph(file: &Path, json: bool) -> Result<()> {
-    let module = load_module(file)?;
-    let store = GraphStore::from_module(&module);
-    let snap = store.snapshot();
+    let snap = GraphStore::from_module(&load_module(file)?).snapshot();
     if json {
         println!("{}", serde_json::to_string_pretty(&snap)?);
     } else {
-        print!("{}", format_graph_snapshot_wasm(&snap)?);
+        print!("{}", format_graph_snapshot_wasm(&snap));
     }
     Ok(())
 }
@@ -78,20 +77,27 @@ pub(crate) fn cmd_verify(
                 file.display()
             );
         }
-        return cmd_verify_dir(spec_path, file, json, &cfg);
+        let dir_report =
+            verify_directory(spec_path, file, &cfg).map_err(|e| anyhow::anyhow!("{e}"))?;
+        if json {
+            println!("{}", format_verifiedmark_dir_report(&dir_report));
+        } else {
+            let (out, err) = format_verify_dir_report_wasm(0, &dir_report, "", "");
+            print!("{out}");
+            eprint!("{err}");
+        }
+        if !dir_report.passed {
+            bail!("directory spec verification failed");
+        }
+        return Ok(());
     }
-
     let spec_src = fs::read_to_string(spec_path)
         .with_context(|| format!("failed to read '{}'", spec_path.display()))?;
     let parsed_spec = match parse_spec(&spec_src) {
         Ok(s) => s,
         Err(e) => {
             if json {
-                let diag = VerifyFailure {
-                    stage: "parse".to_owned(),
-                    message: e.to_string(),
-                    witness: None,
-                };
+                let diag = VerifyFailure::new("parse", e.to_string());
                 println!(
                     "{}",
                     format_parse_error_report(&spec_path.display().to_string(), &diag)
@@ -102,10 +108,22 @@ pub(crate) fn cmd_verify(
     };
     let (spec, policy_viols) = apply_ancestor_plate_ceilings(spec_path, &parsed_spec);
     let mut report = if spec.is_interface {
-        verify_interface_spec_file(&spec, file)
+        let mut failures = Vec::new();
+        if file.is_file() || file.is_dir() {
+            failures.push(VerifyFailure::new(
+                "interface",
+                format!(
+                    "interface spec '{}' must not have a companion .trn implementation ({})",
+                    spec.name,
+                    file.display()
+                ),
+            ));
+        }
+        let ok = failures.is_empty();
+        VerifyReport::empty(spec.name.clone(), "<interface>".to_owned(), ok, failures)
     } else {
         let module = load_module(file)?;
-        let mut single_cfg = cfg.clone();
+        let mut single_cfg = cfg;
         single_cfg.local_source_path = Some(file.to_path_buf());
         verify_module_against_spec(&spec, &module, &single_cfg)
     };
@@ -116,28 +134,7 @@ pub(crate) fn cmd_verify(
     if json {
         println!("{}", format_verifiedmark_report(&report));
     } else {
-        let summary = format_verify_summary_wasm(
-            report.passed,
-            &report.module,
-            &report.spec,
-            report.obligations_proved,
-            report.obligations_total,
-            report.scenarios_passed,
-            report.wasm_bytes.unwrap_or(0),
-            report.peak_fuel,
-            report.peak_arena_bytes,
-        )?;
-        if report.passed {
-            println!("{summary}");
-        } else {
-            eprintln!("{summary} ({} failure(s))", report.failures.len());
-            for f in &report.failures {
-                eprintln!("  [{}] {}", f.stage, f.message);
-                if let Some(w) = &f.witness {
-                    eprintln!("    witness: {w:?}");
-                }
-            }
-        }
+        print_verify_outcome(&report);
     }
     if !report.passed {
         bail!("spec verification failed");
@@ -145,45 +142,29 @@ pub(crate) fn cmd_verify(
     Ok(())
 }
 
-fn verify_interface_spec_file(
-    spec: &terrane::spec::Spec,
-    file: &Path,
-) -> terrane::spec::VerifyReport {
-    let mut failures = Vec::new();
-    if file.is_file() || file.is_dir() {
-        failures.push(terrane::spec::VerifyFailure {
-            stage: "interface".to_owned(),
-            message: format!(
-                "interface spec '{}' must not have a companion .trn implementation ({})",
-                spec.name,
-                file.display()
-            ),
-            witness: None,
-        });
-    }
-    let passed = failures.is_empty();
-    terrane::spec::VerifyReport::empty(
-        spec.name.clone(),
-        "<interface>".to_owned(),
-        passed,
-        failures,
-    )
-}
-
-fn cmd_verify_dir(specs_dir: &Path, src_dir: &Path, json: bool, cfg: &VerifyConfig) -> Result<()> {
-    let dir_report =
-        verify_directory(specs_dir, src_dir, cfg).map_err(|e| anyhow::anyhow!("{e}"))?;
-    if json {
-        println!("{}", format_verifiedmark_dir_report(&dir_report));
+fn print_verify_outcome(report: &VerifyReport) {
+    let summary = format_verify_summary_wasm(
+        report.passed,
+        &report.module,
+        &report.spec,
+        report.obligations_proved,
+        report.obligations_total,
+        report.scenarios_passed,
+        report.wasm_bytes.unwrap_or(0),
+        report.peak_fuel,
+        report.peak_arena_bytes,
+    );
+    if report.passed {
+        println!("{summary}");
     } else {
-        let (out, err) = format_verify_dir_report_wasm(0, &dir_report, "", "")?;
-        print!("{out}");
-        eprint!("{err}");
+        eprintln!("{summary} ({} failure(s))", report.failures.len());
+        for f in &report.failures {
+            eprintln!("  [{}] {}", f.stage, f.message);
+            if let Some(w) = &f.witness {
+                eprintln!("    witness: {w:?}");
+            }
+        }
     }
-    if !dir_report.passed {
-        bail!("directory spec verification failed");
-    }
-    Ok(())
 }
 
 pub(crate) fn cmd_wit(spec_path: &Path) -> Result<()> {
@@ -199,13 +180,11 @@ pub(crate) fn cmd_doc(specs_dir: &Path, out: &Path, logo: Option<&Path>, json: b
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
-            "{}",
-            format_doc_summary_wasm(
-                report.modules_documented,
-                report.plates_indexed,
-                report.functions_documented,
-                &report.out_dir,
-            )?
+            "doc ok: generated API docs for {} module(s), {} plate(s), {} function(s) -> {}",
+            report.modules_documented,
+            report.plates_indexed,
+            report.functions_documented,
+            report.out_dir
         );
     }
     Ok(())
@@ -222,28 +201,26 @@ pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<(
             (0i64, root, rel, p.display().to_string())
         }
         _ => {
-            let default_root = default_plates_root();
-            let (plate_name, plates_root) =
-                terrane::spec::resolve_plate_target(target, &default_root)
-                    .map_err(anyhow::Error::msg)?;
-            (1i64, plates_root, plate_name.clone(), plate_name)
+            let (name, root) =
+                resolve_plate_target(target, &default_plates_root()).map_err(anyhow::Error::msg)?;
+            (1i64, root, name.clone(), name)
         }
     };
-    let cfg = terrane::wasm::RunConfig {
+    let cfg = RunConfig {
         fuel_limit: 500_000_000,
         fs_host_root: Some(mount_root.clone()),
         fs_read_only: true,
-        ..terrane::wasm::RunConfig::default()
+        ..RunConfig::default()
     };
-    let raw = terrane::wasm::run_wasm_args(
-        terrane::wasm::BOOTSTRAP_CLI_WASM,
+    let raw = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
         "export_openapi",
         &[
-            terrane::wasm::WasmArg::Scalar(mode),
-            terrane::wasm::WasmArg::Bytes(vfs_target.as_bytes()),
-            terrane::wasm::WasmArg::Bytes(display_label.as_bytes()),
+            WasmArg::Scalar(mode),
+            WasmArg::Bytes(vfs_target.as_bytes()),
+            WasmArg::Bytes(display_label.as_bytes()),
         ],
-        terrane::wasm::OutputKind::Bytes,
+        OutputKind::Bytes,
         &cfg,
     )
     .context("self-hosted cli.wasm::export_openapi failed")?
@@ -255,7 +232,7 @@ pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<(
     if status != 0 {
         bail!("{}", String::from_utf8_lossy(rest));
     }
-    let mut r = terrane::wasm::tlv::TlvReader::new(rest, "export_openapi");
+    let mut r = TlvReader::new(rest, "export_openapi");
     let spec_rel = r.read_str()?;
     let compact = std::str::from_utf8(&rest[rest.len() - r.remaining()..])
         .context("cli.wasm::export_openapi produced invalid UTF-8")?;
@@ -291,7 +268,7 @@ fn find_spec_mount_root(spec_path: &Path) -> (PathBuf, String) {
     let abs = fs::canonicalize(spec_path).unwrap_or_else(|_| spec_path.to_path_buf());
     let mut mount = abs.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
     for anc in abs.ancestors().skip(1) {
-        if anc.join(terrane::spec::PLATE_FILENAME).is_file() {
+        if anc.join(PLATE_FILENAME).is_file() {
             mount = anc.to_path_buf();
         }
         if matches!(
@@ -322,11 +299,8 @@ pub(crate) fn cmd_lint(paths: &[PathBuf], profile: LintProfile, json: bool) -> R
     } else {
         paths.to_vec()
     };
-    let (mut fs_files, mut fs_host_mounts) = (
-        std::collections::BTreeMap::new(),
-        std::collections::BTreeMap::new(),
-    );
-    let mut req = terrane::wasm::tlv::TlvWriter::with_capacity(256);
+    let (mut fs_files, mut fs_host_mounts) = (BTreeMap::new(), BTreeMap::new());
+    let mut req = TlvWriter::with_capacity(256);
     req.push_u8(u8::from(matches!(profile, LintProfile::Core)));
     req.push_u8(u8::from(json));
     req.push_u32(roots.len());
@@ -352,18 +326,18 @@ pub(crate) fn cmd_lint(paths: &[PathBuf], profile: LintProfile, json: bool) -> R
             bail!("lint target '{}' does not exist", root.display());
         }
     }
-    let cfg = terrane::wasm::RunConfig {
+    let cfg = RunConfig {
         fuel_limit: 500_000_000,
         fs_files,
         fs_host_mounts,
         fs_read_only: true,
-        ..terrane::wasm::RunConfig::default()
+        ..RunConfig::default()
     };
-    let out = terrane::wasm::run_wasm_args(
-        terrane::wasm::BOOTSTRAP_CLI_WASM,
+    let out = run_wasm_args(
+        BOOTSTRAP_CLI_WASM,
         "lint_specs",
-        &[terrane::wasm::WasmArg::Bytes(&req.into_vec())],
-        terrane::wasm::OutputKind::Bytes,
+        &[WasmArg::Bytes(&req.into_vec())],
+        OutputKind::Bytes,
         &cfg,
     )
     .context("self-hosted cli.wasm::lint_specs failed")?
@@ -407,9 +381,8 @@ pub(crate) fn cmd_test(
         if def.is_dir() {
             plate_search_roots.push(def);
         }
-        let cwd = PathBuf::from(".");
-        if !plate_search_roots.iter().any(|p| p == &cwd) {
-            plate_search_roots.push(cwd);
+        if !plate_search_roots.iter().any(|p| p == Path::new(".")) {
+            plate_search_roots.push(PathBuf::from("."));
         }
     }
     let cfg = VerifyConfig {
@@ -421,39 +394,32 @@ pub(crate) fn cmd_test(
         plate_search_roots,
         ..VerifyConfig::default()
     };
-    let report = terrane::spec::run_test_suite(&root, filter, &cfg)?;
+    let report = run_test_suite(&root, filter, &cfg)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        let mut w = terrane::wasm::tlv::TlvWriter::with_capacity(512);
-        w.push_u8(u8::from(report.passed));
-        w.push_u32(report.specs_run);
-        w.push_u32(report.specs_passed);
-        w.push_u32(report.tests_passed);
-        w.push_u32_str(&root.display().to_string());
-        w.push_u8(u8::from(filter.is_some()));
-        w.push_u32_str(filter.unwrap_or(""));
         for r in &report.results {
-            w.push_u8(u8::from(r.passed));
-            w.push_u8(u8::from(r.expected_failure));
-            w.push_u32_str(&r.spec);
-            w.push_u32(r.scenarios_passed);
-            w.push_u32(r.obligations_proved);
-            w.push_u32(r.obligations_total);
-            w.push_i64(i64::from_ne_bytes(r.peak_fuel.to_ne_bytes()));
-            w.push_u32(r.peak_arena_bytes as usize);
-            w.push_u32(r.failures.len());
+            let tag = if r.passed { "PASS" } else { "FAIL" };
+            let kind = if r.expected_failure {
+                format!("expect-fail={}", r.scenarios_passed)
+            } else {
+                format!("tests={}", r.scenarios_passed)
+            };
+            println!(
+                "  [{tag}] {} ({kind}, proofs={}/{}, peak_fuel={}, peak_arena={}B)",
+                r.spec, r.obligations_proved, r.obligations_total, r.peak_fuel, r.peak_arena_bytes
+            );
             for f in &r.failures {
-                w.push_u32_str(&f.stage);
-                w.push_u32_str(&f.message);
+                println!("    [{}] {}", f.stage, f.message);
             }
         }
-        let out = terrane::wasm::call_cli_bytes(
-            "format_test_suite_report",
-            &[terrane::wasm::WasmArg::Bytes(&w.into_vec())],
-            100_000_000,
-        )?;
-        print!("{}", String::from_utf8_lossy(&out));
+        println!(
+            "test {}: {}/{} test suite(s) passed ({} tests)",
+            if report.passed { "ok" } else { "FAILED" },
+            report.specs_passed,
+            report.specs_run,
+            report.tests_passed
+        );
     }
     if !report.passed {
         bail!("terrane test failed");

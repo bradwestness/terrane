@@ -4,16 +4,12 @@
 //! deterministic scenarios, and executable Mermaid diagrams.
 
 pub mod ast;
-mod bindings;
-pub mod docgen;
 pub mod executable;
 pub mod http_server;
 pub mod http_wire;
 pub mod linker;
 pub mod markdown;
 pub mod oci;
-pub mod oci_ref;
-pub mod oci_tar;
 pub mod plate;
 pub mod plate_plan;
 pub mod policy;
@@ -26,7 +22,6 @@ pub use ast::{
     Budget, CapabilityPolicy, DepSpec, ExpectFailure, ExportSpec, ParamSpec, RouteSpec, Spec,
     SpecParseError, TypeInvariant,
 };
-pub use docgen::{DocGenReport, generate_api_docs, generate_api_docs_with_logo};
 pub use executable::{
     PlateBuildResult, PlateExecResult, build_executable_plate, build_executable_plate_with_mode,
     default_build_output_path, run_executable_plate, run_executable_plate_with_config,
@@ -58,6 +53,7 @@ pub use verify::{
     verify_module_against_spec,
 };
 pub use workspace::{DirectoryVerifyReport, SpecCheckEntry, verify_directory};
+pub use workspace::{DocGenReport, generate_api_docs, generate_api_docs_with_logo};
 
 /// Parses a VerifiedMark (`.trn.v.md`) specification into the canonical [`Spec`] AST.
 pub fn parse_spec(input: &str) -> Result<Spec, SpecParseError> {

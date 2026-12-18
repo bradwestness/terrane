@@ -1,7 +1,7 @@
 //! Thin TLV decoder over self-hosted `cli.wasm::parse_module_meta` / `parse_function_meta`
 //! (`plates/cli/spec/ir_meta.trn`) and canonical module printer for Terrane IR.
 
-use crate::ir::ast::{
+use crate::ir::types::{
     ConstDef, Effect, EnumDef, FieldDef, Function, Module, Param, ParamMode, Span, StructDef, Type,
     VariantDef,
 };

@@ -3,9 +3,9 @@
 
 use crate::ir::Module as IrModule;
 use crate::wasm::host_config::{RunConfig, SimHttpResponse};
-use crate::wasm::self_host_prop::{decode_typed_val_tlv, encode_typed_val_tlv};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::typed_bridge::run_wasm_typed;
+use crate::wasm::typed_val::{decode_typed_val_tlv, encode_typed_val_tlv};
 use crate::wasm::wasm_exec_rt::{DEFAULT_CHILD_FUEL, attenuate_child_mask, encode_exec_error};
 use std::collections::BTreeMap;
 use std::sync::Arc;

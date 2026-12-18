@@ -227,3 +227,130 @@ pub(crate) fn classify_value_structs(
     }
     eligible
 }
+
+const TLV_INT: u8 = 1;
+const TLV_BOOL: u8 = 2;
+const TLV_UNIT: u8 = 3;
+const TLV_BYTES: u8 = 4;
+const TLV_BUF: u8 = 5;
+const TLV_STRUCT: u8 = 6;
+const TLV_ENUM: u8 = 7;
+
+fn push_len_str(out: &mut Vec<u8>, s: &str) -> Result<(), crate::wasm::runtime::RuntimeError> {
+    out.extend_from_slice(&crate::wasm::tlv::u32_len(s.len(), "tlv_str")?.to_le_bytes());
+    out.extend_from_slice(s.as_bytes());
+    Ok(())
+}
+
+/// Appends a [`TypedVal`] in canonical self-hosted TLV format.
+pub fn encode_typed_val_tlv(
+    val: &TypedVal,
+    out: &mut Vec<u8>,
+) -> Result<(), crate::wasm::runtime::RuntimeError> {
+    match val {
+        TypedVal::I64(v) => {
+            out.push(TLV_INT);
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        TypedVal::I32(v) => {
+            out.push(TLV_INT);
+            out.extend_from_slice(&i64::from(*v).to_le_bytes());
+        }
+        TypedVal::Bool(b) => {
+            out.push(TLV_BOOL);
+            out.push(u8::from(*b));
+        }
+        TypedVal::Unit => out.push(TLV_UNIT),
+        TypedVal::Bytes(b) => {
+            out.push(TLV_BYTES);
+            out.extend_from_slice(&crate::wasm::tlv::u32_len(b.len(), "bytes_tlv")?.to_le_bytes());
+            out.extend_from_slice(b);
+        }
+        TypedVal::Buf(b) => {
+            out.push(TLV_BUF);
+            out.extend_from_slice(&crate::wasm::tlv::u32_len(b.len(), "buf_tlv")?.to_le_bytes());
+            for v in b {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        TypedVal::Struct { name, fields } => {
+            out.push(TLV_STRUCT);
+            push_len_str(out, name.as_deref().unwrap_or(""))?;
+            out.extend_from_slice(
+                &crate::wasm::tlv::u32_len(fields.len(), "struct_tlv")?.to_le_bytes(),
+            );
+            for (k, v) in fields {
+                push_len_str(out, k)?;
+                encode_typed_val_tlv(v, out)?;
+            }
+        }
+        TypedVal::Enum { variant, fields } => {
+            out.push(TLV_ENUM);
+            push_len_str(out, variant)?;
+            out.extend_from_slice(
+                &crate::wasm::tlv::u32_len(fields.len(), "enum_tlv")?.to_le_bytes(),
+            );
+            for v in fields {
+                encode_typed_val_tlv(v, out)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn decode_typed_val_reader(
+    r: &mut crate::wasm::tlv::TlvReader<'_>,
+) -> Result<TypedVal, crate::wasm::runtime::RuntimeError> {
+    match r.read_u8()? {
+        TLV_INT => Ok(TypedVal::I64(r.read_i64()?)),
+        TLV_BOOL => Ok(TypedVal::Bool(r.read_u8()? != 0)),
+        TLV_UNIT => Ok(TypedVal::Unit),
+        TLV_BYTES => Ok(TypedVal::Bytes(r.read_bytes()?)),
+        TLV_BUF => {
+            let cnt = r.read_u32()?;
+            let mut out = Vec::with_capacity(cnt.min(r.remaining() / 8));
+            for _ in 0..cnt {
+                out.push(r.read_i64()?);
+            }
+            Ok(TypedVal::Buf(out))
+        }
+        TLV_STRUCT => {
+            let raw_name = r.read_str()?;
+            let cnt = r.read_u32()?;
+            let mut fields = Vec::with_capacity(cnt.min(64));
+            for _ in 0..cnt {
+                fields.push((r.read_str()?, decode_typed_val_reader(r)?));
+            }
+            Ok(TypedVal::Struct {
+                name: (!raw_name.is_empty()).then_some(raw_name),
+                fields,
+            })
+        }
+        TLV_ENUM => {
+            let variant = r.read_str()?;
+            let cnt = r.read_u32()?;
+            let mut fields = Vec::with_capacity(cnt.min(64));
+            for _ in 0..cnt {
+                fields.push(decode_typed_val_reader(r)?);
+            }
+            Ok(TypedVal::Enum { variant, fields })
+        }
+        t => Err(crate::wasm::runtime::RuntimeError::Wasmtime(format!(
+            "unknown TypedVal TLV tag {t}"
+        ))),
+    }
+}
+
+/// Decodes a [`TypedVal`] from canonical self-hosted TLV bytes at `*pos`.
+pub fn decode_typed_val_tlv(
+    data: &[u8],
+    pos: &mut usize,
+) -> Result<TypedVal, crate::wasm::runtime::RuntimeError> {
+    let slice = data.get(*pos..).ok_or_else(|| {
+        crate::wasm::runtime::RuntimeError::Wasmtime("TypedVal TLV offset out of bounds".to_owned())
+    })?;
+    let mut r = crate::wasm::tlv::TlvReader::new(slice, "TypedVal");
+    let val = decode_typed_val_reader(&mut r)?;
+    *pos += r.pos();
+    Ok(val)
+}

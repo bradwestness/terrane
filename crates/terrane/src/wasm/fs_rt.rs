@@ -4,7 +4,7 @@
 //! leading `/`, `\`, NUL, `.` / `..` traversal, and oversized paths), optional read-only mode,
 //! and per-file byte caps.
 
-pub(crate) use crate::wasm::guest_mem::{alloc_guest_bytes, read_guest_bytes};
+pub(crate) use crate::wasm::bridge::{alloc_guest_bytes, read_guest_bytes};
 use crate::wasm::host_config::{RunConfig, RuntimeError};
 use crate::wasm::runtime::VirtualHost;
 use std::collections::BTreeMap;
