@@ -1,6 +1,6 @@
 //! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trn.v.md`).
 
-use crate::cli::cli_workspace::format_plate_summary_wasm;
+use crate::cli::cli_workspace::{format_plate_summary_wasm, format_verify_dir_report_wasm};
 use crate::cli::self_host_cmd::finalize_wasm_artifact;
 use crate::cli::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
@@ -74,31 +74,10 @@ pub(crate) fn cmd_plate_verify(
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        for entry in &report.results {
-            let tag = if entry.report.passed { "OK" } else { "FAIL" };
-            println!(
-                "  [{tag}] {} (proofs={}/{}, scenarios={}, wasm={}B)",
-                entry.report.spec,
-                entry.report.obligations_proved,
-                entry.report.obligations_total,
-                entry.report.scenarios_passed,
-                entry.report.wasm_bytes.unwrap_or(0),
-            );
-            for f in &entry.report.failures {
-                eprintln!("       [{}] {}", f.stage, f.message);
-            }
-        }
-        if report.passed {
-            println!(
-                "plate verify ok: '{}' ({}/{} modules passed, blake3:{})",
-                plan.name,
-                report.specs_checked,
-                report.specs_checked,
-                &plan.merkle_hash[..16]
-            );
-        } else {
-            eprintln!("plate verify FAILED: '{}'", plan.name);
-        }
+        let (out, err) =
+            format_verify_dir_report_wasm(1, &report, &plan.name, &plan.merkle_hash[..16])?;
+        print!("{out}");
+        eprint!("{err}");
     }
     if !report.passed {
         bail!("plate verification failed");

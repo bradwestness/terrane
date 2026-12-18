@@ -807,6 +807,39 @@
     (body
       (ret (call cli/workspace/paths::format_test_suite_report req_tlv))))
 
+  (fn format_check_diagnostics
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/fmt::format_check_diagnostics req_tlv))))
+
+  (fn format_prove_report
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/fmt::format_prove_report req_tlv))))
+
+  (fn format_verify_dir_report
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 8))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/fmt::format_verify_dir_report req_tlv))))
+
+  (fn format_graph_snapshot
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/fmt::format_graph_snapshot req_tlv))))
+
   (fn parse_entrypoint_args
     (params (ref req_tlv bytes))
     (eff alloc)

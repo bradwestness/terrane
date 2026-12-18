@@ -582,6 +582,34 @@ Formats `terrane test` CLI output via `cli/workspace/paths`.
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 0`
 
+### `format_check_diagnostics(req_tlv: bytes) -> bytes`
+
+Formats `ir_checker` diagnostics via `cli/workspace/fmt`.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 0`
+
+### `format_prove_report(req_tlv: bytes) -> bytes`
+
+Formats `terrane prove` summary, telemetry, and obligation lines via `cli/workspace/fmt`.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 0`
+
+### `format_verify_dir_report(req_tlv: bytes) -> bytes`
+
+Formats `terrane verify <dir>` / `terrane plate verify` stdout & stderr via `cli/workspace/fmt`.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 8`
+
+### `format_graph_snapshot(req_tlv: bytes) -> bytes`
+
+Formats `terrane graph` output via `cli/workspace/fmt`.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 0`
+
 ### `parse_entrypoint_args(req_tlv: bytes) -> bytes`
 
 Parses CLI string arguments against an executable Plate entrypoint parameter schema via `cli/workspace/paths`.
