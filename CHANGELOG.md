@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Stage-0 Rust Burn-Down Below 17k (`16,978` LOC, `58` files; `-893` Rust LOC & `-13` files in Wave K3, `-6,831` Rust LOC cumulative):**
+  - Eliminated redundant `ProofReport` Rust↔TLV round-trip (`smt_rt.rs` / `bridge.rs` / `self_host_driver.rs`), deduplicated `component_rt.rs` / `typed_bridge.rs` via shared `build_typed_run_result`, shared `policy::read_hdr9`, and compacted `component_host.rs`, `cli_workspace.rs`, `cli/{init_cmd,mcp,plate_cmd,self_host_cmd,spec_cmd,cli_bridge}.rs`, `spec/{policy,oci,http_wire,plate,plate_plan,test_runner}.rs`, `ir/graph.rs`, and `wasm/{runtime,self_host_driver,self_host_orch,self_host_parse,bootstrap}.rs`.
+  - Consolidated 13 small/redundant host wrapper files (`wasm/{bridge_mem,guest_mem,sandbox,self_host,self_host_prop,self_host_smt,spec_lint}.rs`, `spec/{bindings,docgen,oci_ref,oci_tar}.rs`, `cli/mcp_files.rs`, `ir/ast.rs`), reducing Stage-0 Rust from `105` files / `23,809` LOC to `58` files / `16,978` LOC.
 - **Bare-Metal Zero-Rust MCP Server (`terrane-native mcp`) & ARM64 `adrp+add` ±4 GiB Addressing:**
   - Upgraded ARM64 Mach-O rodata addressing in `plates/native/.trn/emit/{10_arm64,15_arm64_mem,18_arm64_adt}.trn` from `adr` (`±1 MiB`) to `adrp + add` (`±4 GiB`), raising `plates/native/macho` `MAX_BODY` to `2 MiB` (`190/190` proofs; `native/emit`: `3,381/3,381` proofs, `60,905 B` Wasm; `cli.wasm = 884,634 B`).
   - Added full JSON-RPC 2.0 stdio MCP compiler-oracle server (`terrane-native mcp`) to `plates/terrane_native/` composing `cli/mcp/proto` + `std/json/parser` + `compiler/{sexpr_lexer,sexpr_parser,ir_checker,smt_vcgen}` + direct-kernel `(host smt.z3 ...)` — verified live on both Apple Silicon macOS ARM64 and Linux x86-64 CI (`initialize`, `notifications/initialized`, `tools/list`, and live `tools/call` `terrane_prove_fn` proving `43/43` obligations on `std/core/fmt`).

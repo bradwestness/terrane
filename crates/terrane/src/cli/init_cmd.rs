@@ -1,5 +1,5 @@
-//! Thin native CLI/MCP host shims for `terrane init` (`cli.wasm::init_project`) and
-//! `terrane std list` / MCP `terrane_std_catalog` (`cli.wasm::list_std_catalog`).
+//! Thin native CLI/MCP host shims for `terrane init`, `terrane std list`, `terrane plate compose`,
+//! and running WebAssembly Components.
 
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
@@ -8,47 +8,17 @@ use std::path::{Path, PathBuf};
 use terrane::spec::EMBEDDED_STD_SPECS;
 use terrane::wasm::tlv::TlvReader;
 use terrane::wasm::{
-    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_bytes, run_wasm_args,
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, TypedVal, WasmArg, call_cli_bytes,
+    compose_components, run_component_typed, run_wasm_args,
 };
 
-/// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` with `smt`/`wasm` disabled
-/// dynamically via `smt_offline`/`wasm_exec_offline`.
 const CLI_FS_CAP_MASK: u16 = 1 | 2 | 32 | 64 | 512 | 1024;
-
-fn derive_project_slug(name_opt: Option<&str>) -> Result<(PathBuf, String)> {
-    if let Some(raw) = name_opt {
-        let target_dir = PathBuf::from(raw);
-        let slug = target_dir
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(raw)
-            .to_owned();
-        return Ok((target_dir, slug));
-    }
-    let cwd = std::env::current_dir().context("failed to read current working directory")?;
-    let raw_leaf = cwd.file_name().and_then(|s| s.to_str()).unwrap_or("app");
-    let bytes = call_cli_bytes(
-        "derive_project_slug",
-        &[WasmArg::Bytes(raw_leaf.as_bytes())],
-        5_000_000,
-    )
-    .context("cli.wasm::derive_project_slug failed")?;
-    let valid_slug = String::from_utf8(bytes).unwrap_or_else(|_| "app".to_owned());
-    Ok((PathBuf::from("."), valid_slug))
-}
-
-fn decode_created_paths(payload: &[u8]) -> Result<Vec<String>> {
-    Ok(TlvReader::new(payload, "init_project").read_str_list()?)
-}
 
 /// Project skeleton mode for `terrane init`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InitMode {
-    /// Single-Plate executable application (`_plate.trn.v.md` + `main.trn.v.md`).
     App,
-    /// Single-Plate pure library (`_plate.trn.v.md` + `lib.trn.v.md`).
     Lib,
-    /// Multi-Plate workspace (`plates/<name>/`).
     Workspace,
 }
 
@@ -77,7 +47,6 @@ pub(crate) fn cmd_init(name: Option<&str>, mode: InitMode, force: bool, json: bo
         fs::create_dir_all(&target_dir)
             .with_context(|| format!("failed to create '{}'", target_dir.display()))?;
     }
-
     let cfg = RunConfig {
         fuel_limit: 50_000_000,
         fs_host_root: Some(target_dir.clone()),
@@ -87,8 +56,7 @@ pub(crate) fn cmd_init(name: Option<&str>, mode: InitMode, force: bool, json: bo
         wasm_exec_offline: true,
         ..RunConfig::default()
     };
-
-    let run = run_wasm_args(
+    let raw = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "init_project",
         &[
@@ -99,20 +67,16 @@ pub(crate) fn cmd_init(name: Option<&str>, mode: InitMode, force: bool, json: bo
         OutputKind::Bytes,
         &cfg,
     )
-    .context("self-hosted cli.wasm::init_project failed")?;
-
-    let raw = run
-        .output_bytes
-        .context("cli.wasm::init_project returned no bytes")?;
+    .context("self-hosted cli.wasm::init_project failed")?
+    .output_bytes
+    .context("cli.wasm::init_project returned no bytes")?;
     let (&status, rest) = raw
         .split_first()
         .context("cli.wasm::init_project returned empty output")?;
     if status != 0 {
         bail!("{}", String::from_utf8_lossy(rest));
     }
-
-    let files = decode_created_paths(rest)?;
-    let mode_label = mode.as_str();
+    let files = TlvReader::new(rest, "init_project").read_str_list()?;
     if json {
         println!(
             "{}",
@@ -155,23 +119,6 @@ fn resolve_std_mount(plates_dir: Option<&Path>) -> (Option<PathBuf>, BTreeMap<St
         let local = PathBuf::from("plates/std");
         local.is_dir().then_some(local)
     };
-    if let Some(root) = candidate {
-        return (Some(root), BTreeMap::new());
-    }
-    let mut fs_files = BTreeMap::new();
-    for &(rel, body) in EMBEDDED_STD_SPECS {
-        fs_files.insert(rel.to_owned(), body.as_bytes().to_vec());
-    }
-    (None, fs_files)
-}
-
-/// Queries the verified `std/` library catalog via self-hosted `cli.wasm::list_std_catalog`.
-pub(crate) fn query_std_catalog(
-    filter: &str,
-    plates_dir: Option<&Path>,
-    json: bool,
-) -> Result<String> {
-    let (fs_host_root, fs_files) = resolve_std_mount(plates_dir);
     let cfg = RunConfig {
         fuel_limit: 500_000_000,
         fs_host_root,
@@ -182,8 +129,7 @@ pub(crate) fn query_std_catalog(
         wasm_exec_offline: true,
         ..RunConfig::default()
     };
-
-    let run = run_wasm_args(
+    let raw = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "list_std_catalog",
         &[
@@ -193,11 +139,9 @@ pub(crate) fn query_std_catalog(
         OutputKind::Bytes,
         &cfg,
     )
-    .context("self-hosted cli.wasm::list_std_catalog failed")?;
-
-    let raw = run
-        .output_bytes
-        .context("cli.wasm::list_std_catalog returned no bytes")?;
+    .context("self-hosted cli.wasm::list_std_catalog failed")?
+    .output_bytes
+    .context("cli.wasm::list_std_catalog returned no bytes")?;
     let (&status, rest) = raw
         .split_first()
         .context("cli.wasm::list_std_catalog returned empty output")?;
@@ -208,7 +152,6 @@ pub(crate) fn query_std_catalog(
     Ok(text)
 }
 
-/// Lists verified `std/` modules, signatures, and capabilities (`terrane std list`).
 pub(crate) fn cmd_std_list(
     filter: Option<&str>,
     plates_dir: Option<&Path>,
@@ -222,15 +165,6 @@ pub(crate) fn cmd_std_list(
         print!("{out}");
     }
     Ok(())
-}
-
-#[derive(serde::Serialize)]
-struct ComposeSummary {
-    consumer: String,
-    providers: Vec<String>,
-    out: String,
-    bytes: usize,
-    blake3: String,
 }
 
 pub(crate) fn cmd_compose_plate(
@@ -258,7 +192,7 @@ pub(crate) fn cmd_compose_plate(
         .iter()
         .map(|(a, _, b)| (a.as_str(), b.as_slice()))
         .collect();
-    let composed = terrane::wasm::compose_components(&consumer_bytes, &provider_refs)
+    let composed = compose_components(&consumer_bytes, &refs)
         .map_err(|e| anyhow::anyhow!("component composition failed: {e}"))?;
     if let Some(parent) = out.parent()
         && !parent.as_os_str().is_empty()
@@ -268,16 +202,7 @@ pub(crate) fn cmd_compose_plate(
     }
     fs::write(out, &composed)
         .with_context(|| format!("failed to write composed component '{}'", out.display()))?;
-    let summary = ComposeSummary {
-        consumer: consumer.display().to_string(),
-        providers: loaded
-            .iter()
-            .map(|(a, p, _)| format!("{a}={}", p.display()))
-            .collect(),
-        out: out.display().to_string(),
-        bytes: composed.len(),
-        blake3: blake3::hash(&composed).to_hex().to_string(),
-    };
+    let hash = blake3::hash(&composed).to_hex().to_string();
     if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
@@ -314,7 +239,7 @@ pub(crate) fn cmd_run_component_file(
     } else {
         Vec::new()
     };
-    let typed_args: Vec<terrane::wasm::TypedVal> = raw_args
+    let typed_args: Vec<TypedVal> = raw_args
         .iter()
         .map(|s| {
             if s == "true" {
@@ -336,8 +261,7 @@ pub(crate) fn cmd_run_component_file(
         fs_read_only,
         ..RunConfig::default()
     };
-    let res =
-        terrane::wasm::run_component_typed(&bytes, function.unwrap_or("main"), &typed_args, &cfg)?;
+    let res = run_component_typed(&bytes, function.unwrap_or("main"), &typed_args, &cfg)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&res)?);
     } else {

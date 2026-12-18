@@ -124,7 +124,7 @@ pub fn run_wasm_typed(
     ))
 }
 
-fn build_typed_run_result(
+pub(crate) fn build_typed_run_result(
     fn_name: &str,
     return_val: TypedVal,
     fuel_consumed: u64,

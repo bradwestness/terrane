@@ -1,9 +1,5 @@
 //! Self-hosted WebAssembly compiler pipeline CLI runners (`lex`, `parse`, `check`,
 //! `prove`, `emit`, `run`, and `verify --self-hosted`).
-//!
-//! Executes directly through `plates/cli/.trn/bootstrap/cli.wasm` (`cli/verify/driver`)
-//! and the embedded fixed-point `compiler/bootstrap/*.wasm` seeds with **zero Stage-0 Rust
-//! compiler orchestration** in the execution path.
 
 use crate::cli::cli_workspace::{
     format_check_diagnostics_wasm, format_check_summary_wasm, format_prove_report_wasm,
@@ -45,7 +41,7 @@ pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
     let (summary, _) =
         parse_sexpr_summary_with_wasm(BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, &source)??;
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        println!("{}", serde_json::to_string_pretty(&s)?);
     } else {
         println!(
             "self-hosted parse ok: {} form(s), {} AST nodes (lexer={}B/{} fuel, parser={}B/{} fuel, arena={}B)",
@@ -178,16 +174,11 @@ pub(crate) fn finalize_wasm_artifact(
     } else {
         wasm
     };
-    let bytes = if aot {
-        if component {
-            precompile_component_aot(&payload, release)?
-        } else if release {
-            precompile_aot_release(&payload)?
-        } else {
-            precompile_aot(&payload)?
-        }
-    } else {
-        payload
+    let bytes = match (component, aot, release) {
+        (true, true, _) => precompile_component_aot(&payload, release)?,
+        (false, true, true) => precompile_aot_release(&payload)?,
+        (false, true, false) => precompile_aot(&payload)?,
+        _ => payload,
     };
     let kind = match (component, aot, release) {
         (true, true, true) => "WebAssembly Component AOT release (.cwasm)",
@@ -414,24 +405,17 @@ pub(crate) fn cmd_verify_self_hosted(
     let mod_src = terrane::spec::resolve_linked_trn_source(mod_path)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", mod_path.display()))?;
-
-    let policy_paths = spec_path
+    let policy_srcs: Vec<String> = spec_path
         .parent()
-        .map_or_else(Vec::new, terrane::spec::policy::ancestor_plate_files);
-    let policy_srcs: Vec<String> = policy_paths
+        .map_or_else(Vec::new, terrane::spec::policy::ancestor_plate_files)
         .iter()
-        .map(|pol| {
-            fs::read_to_string(pol).with_context(|| format!("failed to read '{}'", pol.display()))
-        })
+        .map(|p| fs::read_to_string(p).with_context(|| format!("failed to read '{}'", p.display())))
         .collect::<Result<_>>()?;
     let policy_refs: Vec<&str> = policy_srcs.iter().map(String::as_str).collect();
-
-    let pipeline = bootstrap_pipeline();
     let cfg = Z3Config {
         binary: z3,
         ..Z3Config::default()
     };
-
     let out = verify_with_self_hosted_pipeline_mode(
         &pipeline,
         &policy_refs,
@@ -440,7 +424,6 @@ pub(crate) fn cmd_verify_self_hosted(
         smt_mode,
         &cfg,
     )?;
-
     if json {
         println!("{}", out.verdict_json);
     } else if out.passed {
@@ -455,7 +438,6 @@ pub(crate) fn cmd_verify_self_hosted(
     } else {
         eprintln!("self-hosted verify FAILED: {}", out.verdict_json);
     }
-
     if !out.passed {
         bail!("self-hosted verify failed (fail_mask={:#x})", out.fail_mask);
     }

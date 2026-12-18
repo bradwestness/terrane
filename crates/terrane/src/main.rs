@@ -1,9 +1,4 @@
 //! `terrane` CLI and JSON-RPC 2.0 stdio MCP compiler oracle server.
-//!
-//! CLI argument routing, flag validation, help/version formatting, and JSON-RPC 2.0 / MCP
-//! protocol framing all execute Terrane's embedded self-hosted `plates/cli` WebAssembly
-//! binary (`plates/cli/.trn/bootstrap/cli.wasm`), and all 12 compiler passes execute
-//! `plates/compiler/.trn/bootstrap/*.wasm`.
 
 mod cli;
 
@@ -111,7 +106,7 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
                 .out
                 .take()
                 .unwrap_or_else(|| PathBuf::from("plates/compiler/.trn/bootstrap"));
-            cmd_bootstrap(&compiler_dir, &out, f.has(8))
+            cmd_bootstrap(&cdir, &out, f.has(8))
         }
         9 => cmd_wit(&f.next_path("<spec>")?),
         10 => {
@@ -128,11 +123,11 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
 
 fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> {
     match cmd_id {
-        13 => {
-            let name = f.pos.next().context("missing <name>")?;
-            let plates_dir = f.plates_dir.unwrap_or_else(|| PathBuf::from("plates"));
-            cmd_plate_inspect(&name, &plates_dir, json)
-        }
+        13 => cmd_plate_inspect(
+            &f.pos.next().context("missing <name>")?,
+            &f.plates_dir.unwrap_or_else(|| PathBuf::from("plates")),
+            json,
+        ),
         14 => {
             let name = f.pos.next().context("missing <name>")?;
             let plates_dir = f
@@ -140,7 +135,7 @@ fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> 
                 .take()
                 .unwrap_or_else(|| PathBuf::from("plates"));
             let z3 = f.z3_bin();
-            cmd_plate_verify(&name, &plates_dir, z3, json)
+            cmd_plate_verify(&name, &dir, z3, json)
         }
         15 => mcp::serve_stdio(),
         16 => {
@@ -158,7 +153,6 @@ fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> 
         18 => {
             let target = f.pos.next().map(PathBuf::from);
             let z3 = f.z3_bin();
-            let seed = f.seed.unwrap_or(DEFAULT_VERIFY_SEED);
             cmd_test(
                 target.as_deref(),
                 f.filter.as_deref(),
@@ -170,8 +164,7 @@ fn dispatch_ext_command(cmd_id: u8, mut f: CliFields, json: bool) -> Result<()> 
         }
         19 => {
             let target = f.pos.next().map(PathBuf::from);
-            let z3 = f.z3_bin();
-            let host = f.host.take();
+            let (z3, host) = (f.z3_bin(), f.host.take());
             cmd_serve(
                 target.as_deref(),
                 host,
@@ -218,8 +211,7 @@ fn dispatch_run(mut f: CliFields, json: bool) -> Result<()> {
     if let Some(file) = target.as_deref()
         && file.extension().and_then(|e| e.to_str()) == Some("wasm")
         && file.is_file()
-        && let Ok(bytes) = std::fs::read(file)
-        && is_wasm_component(&bytes)
+        && std::fs::read(file).is_ok_and(|b| is_wasm_component(&b))
     {
         return cmd_run_component_file(
             file,

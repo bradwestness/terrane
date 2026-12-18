@@ -1,10 +1,4 @@
 //! Self-hosted `cli.wasm::resolve_plate` Wasm bridge and TLV plan decoder.
-//!
-//! Executes Plate directory & standalone root discovery, recursive `## Includes` cycle detection,
-//! ancestor `_plate.trn.v.md` policy ceiling composition, capability enforcement, executable
-//! `## Entrypoint` resolution, canonical IR formatting, and `terrane-plate-v1` BLAKE3 Merkle
-//! hashing strictly inside `plates/cli/.trn/bootstrap/cli.wasm` under a read-only
-//! capability-confined filesystem root.
 
 use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::plate::{PlateEntrypoint, PlateSummary, allowed_effects_summary};
@@ -13,8 +7,7 @@ use crate::wasm::tlv::TlvReader;
 use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, SmtMode, WasmArg, run_wasm_args};
 use std::path::Path;
 
-/// Lightweight per-member metadata returned by self-hosted `cli.wasm::resolve_plate`
-/// without hydrating Rust `Spec`/`Module` ASTs.
+/// Lightweight per-member metadata returned by self-hosted `cli.wasm::resolve_plate`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlateMemberMetadata {
     /// Canonical module namespace.
@@ -73,8 +66,7 @@ impl ResolvedPlatePlan {
     }
 }
 
-/// Resolves a Plate directly via self-hosted `cli.wasm::resolve_plate` under a read-only
-/// capability-confined filesystem rooted at `plates_root`, without hydrating Rust ASTs.
+/// Resolves a Plate directly via `cli.wasm::resolve_plate` under a read-only filesystem root.
 pub fn inspect_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlatePlan, String> {
     if plate_name.len() > 256 {
         return Err(format!("invalid plate namespace '{plate_name}'"));
@@ -86,19 +78,84 @@ pub fn inspect_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPla
         fs_max_file_bytes: 4 * 1024 * 1024,
         ..RunConfig::default()
     };
-    let run = run_wasm_args(
+    let raw = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "resolve_plate",
         &[WasmArg::Bytes(plate_name.as_bytes())],
         OutputKind::Bytes,
         &cfg,
     )
-    .map_err(|e| format!("self-hosted cli.wasm::resolve_plate failed: {e}"))?;
-
-    let raw = run
-        .output_bytes
-        .ok_or_else(|| "cli.wasm::resolve_plate returned no bytes".to_owned())?;
-    decode_plate_plan(&raw)
+    .map_err(|e| format!("self-hosted cli.wasm::resolve_plate failed: {e}"))?
+    .output_bytes
+    .ok_or_else(|| "cli.wasm::resolve_plate returned no bytes".to_owned())?;
+    let (&status, payload) = raw
+        .split_first()
+        .ok_or_else(|| "cli.wasm::resolve_plate returned empty buffer".to_owned())?;
+    if status != 0 {
+        return Err(String::from_utf8_lossy(payload).into_owned());
+    }
+    let mut cur = TlvReader::new(payload, "resolve_plate");
+    let e = |err: crate::wasm::RuntimeError| err.to_string();
+    let (name, is_root, has_manifest) = (
+        cur.read_str().map_err(e)?,
+        cur.read_u8().map_err(e)? != 0,
+        cur.read_u8().map_err(e)? != 0,
+    );
+    let (capabilities, budget) = unpack_policy_and_budget(
+        cur.read_i64().map_err(e)?,
+        cur.read_i64().map_err(e)?,
+        cur.read_i64().map_err(e)?,
+        cur.read_i64().map_err(e)?,
+    );
+    let merkle_hash = cur.read_str().map_err(e)?;
+    let entrypoint = (cur.read_u8().map_err(e)? != 0)
+        .then(|| -> Result<_, String> {
+            Ok(PlateEntrypoint {
+                module: cur.read_str().map_err(e)?,
+                function: cur.read_str().map_err(e)?,
+            })
+        })
+        .transpose()?;
+    let includes = cur.read_str_list().map_err(e)?;
+    let mem_cnt = cur.read_u32().map_err(e)?;
+    let mut members = Vec::with_capacity(mem_cnt);
+    for _ in 0..mem_cnt {
+        let (namespace, spec_rel, module_rel, spec_hash, module_hash, fn_count) = (
+            cur.read_str().map_err(e)?,
+            cur.read_str().map_err(e)?,
+            cur.read_str().map_err(e)?,
+            cur.read_str().map_err(e)?,
+            cur.read_str().map_err(e)?,
+            cur.read_u32().map_err(e)?,
+        );
+        let (capabilities, budget) = unpack_policy_and_budget(
+            cur.read_i64().map_err(e)?,
+            cur.read_i64().map_err(e)?,
+            cur.read_i64().map_err(e)?,
+            cur.read_i64().map_err(e)?,
+        );
+        members.push(PlateMemberMetadata {
+            namespace,
+            spec_rel,
+            module_rel,
+            spec_hash,
+            module_hash,
+            fn_count,
+            capabilities,
+            budget,
+        });
+    }
+    Ok(ResolvedPlatePlan {
+        name,
+        is_root,
+        has_manifest,
+        capabilities,
+        budget,
+        includes,
+        entrypoint,
+        members,
+        merkle_hash,
+    })
 }
 
 pub(crate) fn unpack_policy_and_budget(
@@ -121,71 +178,4 @@ pub(crate) fn unpack_policy_and_budget(
         ..Budget::default()
     };
     (capabilities, budget)
-}
-
-fn decode_plate_plan(raw: &[u8]) -> Result<ResolvedPlatePlan, String> {
-    let (&status, payload) = raw
-        .split_first()
-        .ok_or_else(|| "cli.wasm::resolve_plate returned empty buffer".to_owned())?;
-    if status != 0 {
-        return Err(String::from_utf8_lossy(payload).into_owned());
-    }
-    let mut cur = TlvReader::new(payload, "resolve_plate");
-    let map_e = |e: crate::wasm::RuntimeError| e.to_string();
-    let name = cur.read_str().map_err(map_e)?;
-    let is_root = cur.read_u8().map_err(map_e)? != 0;
-    let has_manifest = cur.read_u8().map_err(map_e)? != 0;
-    let (capabilities, budget) = unpack_policy_and_budget(
-        cur.read_i64().map_err(map_e)?,
-        cur.read_i64().map_err(map_e)?,
-        cur.read_i64().map_err(map_e)?,
-        cur.read_i64().map_err(map_e)?,
-    );
-    let merkle_hash = cur.read_str().map_err(map_e)?;
-    let entrypoint = if cur.read_u8().map_err(map_e)? != 0 {
-        let module = cur.read_str().map_err(map_e)?;
-        let function = cur.read_str().map_err(map_e)?;
-        Some(PlateEntrypoint { module, function })
-    } else {
-        None
-    };
-    let includes = cur.read_str_list().map_err(map_e)?;
-    let mem_cnt = cur.read_u32().map_err(map_e)?;
-    let mut members = Vec::with_capacity(mem_cnt);
-    for _ in 0..mem_cnt {
-        let namespace = cur.read_str().map_err(map_e)?;
-        let spec_rel = cur.read_str().map_err(map_e)?;
-        let module_rel = cur.read_str().map_err(map_e)?;
-        let spec_hash = cur.read_str().map_err(map_e)?;
-        let module_hash = cur.read_str().map_err(map_e)?;
-        let fn_count = cur.read_u32().map_err(map_e)?;
-        let (m_caps, m_budget) = unpack_policy_and_budget(
-            cur.read_i64().map_err(map_e)?,
-            cur.read_i64().map_err(map_e)?,
-            cur.read_i64().map_err(map_e)?,
-            cur.read_i64().map_err(map_e)?,
-        );
-        members.push(PlateMemberMetadata {
-            namespace,
-            spec_rel,
-            module_rel,
-            spec_hash,
-            module_hash,
-            fn_count,
-            capabilities: m_caps,
-            budget: m_budget,
-        });
-    }
-
-    Ok(ResolvedPlatePlan {
-        name,
-        is_root,
-        has_manifest,
-        capabilities,
-        budget,
-        includes,
-        entrypoint,
-        members,
-        merkle_hash,
-    })
 }

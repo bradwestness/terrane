@@ -11,7 +11,7 @@ use crate::ir::Module;
 use crate::spec::ast::{Budget, CapabilityPolicy, Spec, SpecParseError};
 use crate::spec::markdown::md_err;
 use crate::spec::parse_spec;
-use crate::spec::plate_plan::{inspect_plate, unpack_policy_and_budget};
+use crate::spec::plate_plan::inspect_plate;
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{
     BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_bytes, parse_module, run_wasm_args,
@@ -256,18 +256,8 @@ pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError
         return Err(md_err(line, msg));
     }
     let name = r.read_str().map_err(e)?;
-    let (capabilities, mut budget) = unpack_policy_and_budget(
-        r.read_i64().map_err(e)?,
-        r.read_i64().map_err(e)?,
-        r.read_i64().map_err(e)?,
-        r.read_i64().map_err(e)?,
-    );
-    let opt = |v: i64| (v >= 0).then(|| u32::try_from(v).unwrap_or(u32::MAX));
-    budget.max_fn_params = opt(r.read_i64().map_err(e)?);
-    budget.max_fn_branches = opt(r.read_i64().map_err(e)?);
-    budget.max_loop_depth = opt(r.read_i64().map_err(e)?);
-    budget.max_fn_lines = opt(r.read_i64().map_err(e)?);
-    budget.max_file_lines = opt(r.read_i64().map_err(e)?);
+    let (capabilities, budget) =
+        crate::spec::policy::read_hdr9(&mut r).map_err(|msg| md_err(1, msg))?;
     let includes = r.read_str_list().map_err(e)?;
     let entrypoint = if r.read_u8().map_err(e)? != 0 {
         Some(PlateEntrypoint {
@@ -311,7 +301,7 @@ pub fn load_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlate,
             .map_err(|e| format!("failed to parse '{}': {e}", spec_path.display()))?;
         spec.capabilities = m.capabilities;
         spec.budget = m.budget;
-        crate::spec::bindings::collect_ancestor_bindings(&spec_path, &mut spec.bindings);
+        crate::spec::policy::collect_ancestor_bindings(&spec_path, &mut spec.bindings);
         let mod_raw = read_module_source(&module_path)?;
         let module = parse_module(&mod_raw)
             .map_err(|e| format!("failed to parse '{}': {e}", module_path.display()))?;
@@ -352,18 +342,14 @@ pub fn resolve_plate_target(
     }
     let root_manifest = Path::new(PLATE_FILENAME);
     if root_manifest.is_file() {
-        let raw = fs::read_to_string(root_manifest)
-            .map_err(|e| format!("failed to read '{PLATE_FILENAME}': {e}"))?;
-        let manifest = parse_plate_manifest(&raw)
-            .map_err(|e| format!("failed to parse '{PLATE_FILENAME}': {e}"))?;
-        return Ok((manifest.name, PathBuf::from(".")));
+        return Ok((read_manifest_name(root_manifest)?, PathBuf::from(".")));
     }
     if default_plates_dir.is_dir() {
         let executables = discover_executable_plates(default_plates_dir)?;
         if executables.len() == 1 {
             return Ok((executables[0].clone(), default_plates_dir.to_path_buf()));
         }
-        if executables.len() > 1 {
+        if found.len() > 1 {
             return Err(format!(
                 "multiple executable plates found under '{}': {}; specify one explicitly",
                 default_plates_dir.display(),
@@ -377,14 +363,6 @@ pub fn resolve_plate_target(
     ))
 }
 
-fn non_empty_root(p: &Path) -> PathBuf {
-    if p.as_os_str().is_empty() {
-        PathBuf::from(".")
-    } else {
-        p.to_path_buf()
-    }
-}
-
 fn resolve_explicit_target(
     raw: &Path,
     default_plates_dir: &Path,
@@ -392,20 +370,17 @@ fn resolve_explicit_target(
     if raw.is_dir() {
         let mp = raw.join(PLATE_FILENAME);
         if mp.is_file() {
-            let text = fs::read_to_string(&mp)
-                .map_err(|e| format!("failed to read '{}': {e}", mp.display()))?;
-            let m = parse_plate_manifest(&text)
-                .map_err(|e| format!("failed to parse '{}': {e}", mp.display()))?;
-            let root = if raw.ends_with(&m.name) {
+            let name = read_manifest_name(&mp)?;
+            let root = if raw.ends_with(&name) {
                 let mut cur = raw;
-                for _ in m.name.split('/') {
+                for _ in name.split('/') {
                     cur = cur.parent().unwrap_or(Path::new(""));
                 }
                 non_empty_root(cur)
             } else {
                 raw.to_path_buf()
             };
-            return Ok((m.name, root));
+            return Ok((name, root));
         }
         if let Ok(rel) = raw.strip_prefix(default_plates_dir) {
             let name = rel.to_string_lossy().replace('\\', "/");
@@ -423,9 +398,7 @@ fn resolve_explicit_target(
         return Ok((plate_name, default_plates_dir.to_path_buf()));
     }
     if Path::new(PLATE_FILENAME).is_file()
-        && let Ok(text) = fs::read_to_string(PLATE_FILENAME)
-        && let Ok(m) = parse_plate_manifest(&text)
-        && m.name == plate_name
+        && read_manifest_name(Path::new(PLATE_FILENAME)).is_ok_and(|n| n == plate_name)
     {
         return Ok((plate_name, PathBuf::from(".")));
     }
@@ -436,32 +409,4 @@ fn resolve_explicit_target(
         default_plates_dir.display(),
         plate_name
     ))
-}
-
-fn discover_executable_plates(root: &Path) -> Result<Vec<String>, String> {
-    let _ = fs::read_dir(root).map_err(|e| format!("failed to read '{}': {e}", root.display()))?;
-    let cfg = RunConfig {
-        fuel_limit: 4_000_000_000,
-        fs_host_root: Some(root.to_path_buf()),
-        fs_read_only: true,
-        fs_max_file_bytes: 4 * 1024 * 1024,
-        ..RunConfig::default()
-    };
-    let raw = run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
-        "discover_executable_plates",
-        &[],
-        OutputKind::Bytes,
-        &cfg,
-    )
-    .map_err(|e| format!("self-hosted cli.wasm::discover_executable_plates failed: {e}"))?
-    .output_bytes
-    .ok_or_else(|| "cli.wasm::discover_executable_plates returned no bytes".to_owned())?;
-    let Some((&0, rest)) = raw.split_first() else {
-        return Err("cli.wasm::discover_executable_plates returned error status".to_owned());
-    };
-    let mut r = TlvReader::new(rest, "discover_executable_plates");
-    let found = r.read_str_list().map_err(|e| e.to_string())?;
-    r.expect_eof().map_err(|e| e.to_string())?;
-    Ok(found)
 }

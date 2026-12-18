@@ -7,7 +7,6 @@
 
 use crate::wasm::bridge::{read_packed_bytes, read_packed_i64s, write_input_buf};
 use crate::wasm::engine::instantiate_cached;
-use crate::wasm::guest_mem::{alloc_guest_bytes, read_guest_bytes};
 use crate::wasm::host_config::{RunConfig, RuntimeError};
 use crate::wasm::runtime::VirtualHost;
 use crate::wasm::tlv::{TlvReader, TlvWriter};

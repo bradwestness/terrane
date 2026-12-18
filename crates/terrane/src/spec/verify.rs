@@ -66,7 +66,8 @@ pub struct VerifyFailure {
 }
 
 impl VerifyFailure {
-    pub(crate) fn new(stage: &str, message: impl Into<String>) -> Self {
+    /// Creates a structured verification failure without a counterexample witness.
+    pub fn new(stage: &str, message: impl Into<String>) -> Self {
         Self {
             stage: stage.to_owned(),
             message: message.into(),

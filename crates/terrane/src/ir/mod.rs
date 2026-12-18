@@ -1,12 +1,10 @@
 //! Core S-expression types, lightweight module/signature metadata, canonical formatting,
 //! and BLAKE3 content-addressed semantic graph store for **Terrane**.
 
-pub mod ast;
 pub mod graph;
 pub mod module_meta;
 pub mod types;
 
-pub use ast::{
     ConstDef, Effect, EnumDef, FieldDef, Function, Module, Param, ParamMode, Span, StructDef, Type,
     VariantDef,
 };

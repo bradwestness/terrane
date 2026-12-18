@@ -7,12 +7,14 @@
 
 use crate::smt::Z3Config;
 use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
-use crate::wasm::bridge::{OutputKind, run_wasm_with_bytes};
+use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
-use crate::wasm::self_host_smt::SmtMode;
+use crate::wasm::self_host_parse::lex_and_parse_raw;
 use crate::wasm::tlv::{TlvReader, TlvWriter, split_status_frame};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
 
 const VERIFY_PROTO_V1: u8 = 1;
 
@@ -167,35 +169,21 @@ pub fn verify_with_self_hosted_pipeline_mode(
         split_status_frame("run_verify_pipeline", &raw, 0, 1)?.map_err(RuntimeError::Wasmtime)?;
 
     let mut r = TlvReader::new(payload, "run_verify_pipeline");
-    let passed = r.read_u8()? != 0;
-    let fail_mask = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
-    let disallowed_caps = r.read_u8()?;
-    let policy_violations = r.read_u32()?;
-    let matched_exports = r.read_u32()?;
-    let missing_exports = r.read_u32()?;
-    let arity_mismatches = r.read_u32()?;
-    let result_param_cheats = r.read_u32()?;
-    let dup_exports = r.read_u32()?;
-    let obligations_proved = r.read_u32()?;
-    let obligations_total = r.read_u32()?;
-    let total_compiler_fuel = u64::from_ne_bytes(r.read_i64()?.to_ne_bytes());
-    let verdict_json = r.read_str()?;
-    let wasm_bytes = r.read_bytes()?;
-
-    Ok(SelfHostVerifyOutput {
-        passed,
-        fail_mask,
-        disallowed_caps,
-        policy_violations,
-        matched_exports,
-        missing_exports,
-        arity_mismatches,
-        result_param_cheats,
-        dup_exports,
-        obligations_proved,
-        obligations_total,
-        wasm_bytes,
-        verdict_json,
-        total_compiler_fuel,
-    })
+    let out = SelfHostVerifyOutput {
+        passed: r.read_u8()? != 0,
+        fail_mask: u64::from_ne_bytes(r.read_i64()?.to_ne_bytes()),
+        disallowed_caps: r.read_u8()?,
+        policy_violations: r.read_u32()?,
+        matched_exports: r.read_u32()?,
+        missing_exports: r.read_u32()?,
+        arity_mismatches: r.read_u32()?,
+        result_param_cheats: r.read_u32()?,
+        dup_exports: r.read_u32()?,
+        obligations_proved: r.read_u32()?,
+        obligations_total: r.read_u32()?,
+        total_compiler_fuel: u64::from_ne_bytes(r.read_i64()?.to_ne_bytes()),
+        verdict_json: r.read_str()?,
+        wasm_bytes: r.read_bytes()?,
+    };
+    Ok(out)
 }

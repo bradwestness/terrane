@@ -3,9 +3,7 @@
 //! (`cli/workspace/planner`).
 
 use crate::spec::ast::{Budget, CapabilityPolicy};
-use crate::spec::bindings::collect_ancestor_bindings;
 use crate::spec::parse_spec;
-use crate::spec::plate_plan::unpack_policy_and_budget;
 use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{
@@ -148,18 +146,7 @@ fn decode_workspace_plan(raw: &[u8]) -> Result<(usize, Vec<PlannedSpec>), String
                 witness: None,
             });
         }
-        let (capabilities, mut budget) = unpack_policy_and_budget(
-            r.read_i64().map_err(map_e)?,
-            r.read_i64().map_err(map_e)?,
-            r.read_i64().map_err(map_e)?,
-            r.read_i64().map_err(map_e)?,
-        );
-        let opt_u32 = |v: i64| (v >= 0).then(|| u32::try_from(v).unwrap_or(u32::MAX));
-        budget.max_fn_params = opt_u32(r.read_i64().map_err(map_e)?);
-        budget.max_fn_branches = opt_u32(r.read_i64().map_err(map_e)?);
-        budget.max_loop_depth = opt_u32(r.read_i64().map_err(map_e)?);
-        budget.max_fn_lines = opt_u32(r.read_i64().map_err(map_e)?);
-        budget.max_file_lines = opt_u32(r.read_i64().map_err(map_e)?);
+        let (capabilities, budget) = crate::spec::policy::read_hdr9(&mut r)?;
         let is_interface = r.read_u8().map_err(map_e)? != 0;
         entries.push(PlannedSpec {
             spec_rel,

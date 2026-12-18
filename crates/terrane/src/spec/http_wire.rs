@@ -1,5 +1,4 @@
-//! Thin native TCP & Wasmtime bridge over self-hosted `cli.wasm::http_*` codecs
-//! (`plates/cli/http/wire.trn`).
+//! Thin native TCP & Wasmtime bridge over self-hosted `cli.wasm::http_*` codecs.
 
 use crate::ir::Type;
 use crate::spec::ast::Spec;
@@ -34,8 +33,7 @@ pub struct HttpResponse {
     pub fuel_consumed: u64,
 }
 
-/// Statically validates all `## Routes` bindings in `spec` against `spec.exports`
-/// via `cli.wasm::http_validate_routes`.
+/// Statically validates all `## Routes` bindings in `spec` via `cli.wasm::http_validate_routes`.
 pub fn validate_routes(spec: &Spec, failures: &mut Vec<VerifyFailure>) {
     if spec.routes.is_empty() {
         return;
@@ -49,12 +47,11 @@ pub fn validate_routes(spec: &Spec, failures: &mut Vec<VerifyFailure>) {
         w.push_u32(exp.params.len());
         for p in &exp.params {
             w.push_u32_str(&p.name);
-            let kind = match p.ty {
-                Type::Bytes => 1u8,
-                Type::I64 => 2u8,
-                _ => 0u8,
-            };
-            w.push_u8(kind);
+            w.push_u8(match p.ty {
+                Type::Bytes => 1,
+                Type::I64 => 2,
+                _ => 0,
+            });
             w.push_u32_str(&p.ty.to_string());
         }
     }
@@ -67,13 +64,8 @@ pub fn validate_routes(spec: &Spec, failures: &mut Vec<VerifyFailure>) {
     let Ok(out) = call_wire_bytes("http_validate_routes", &w.into_vec()) else {
         return;
     };
-    let mut r = TlvReader::new(&out, "http_validate_routes");
-    if let Ok(cnt) = r.read_u32() {
-        for _ in 0..cnt {
-            if let Ok(message) = r.read_str() {
-                failures.push(VerifyFailure::new("routes", message));
-            }
-        }
+    if let Ok(msgs) = TlvReader::new(&out, "http_validate_routes").read_str_list() {
+        failures.extend(msgs.into_iter().map(|m| VerifyFailure::new("routes", m)));
     }
 }
 
@@ -104,16 +96,18 @@ pub(crate) fn read_http_request(
     }
     let raw = call_wire_bytes("http_parse_request_head", &head_buf).map_err(|e| (400, e))?;
     let mut r = TlvReader::new(&raw, "http_parse_request_head");
-    let status_tag = r.read_u8().map_err(|e| (400, e.to_string()))?;
-    if status_tag != 0 {
+    let e400 = |err: crate::wasm::RuntimeError| (400, err.to_string());
+    if r.read_u8().map_err(e400)? != 0 {
         let code = u16::try_from(r.read_u16().unwrap_or(400)).unwrap_or(400);
         let msg = r.read_str().unwrap_or_else(|_| "bad request".to_owned());
         return Err((code, msg));
     }
-    let method = r.read_str().map_err(|e| (400, e.to_string()))?;
-    let target = r.read_str().map_err(|e| (400, e.to_string()))?;
-    let content_len = r.read_u32().map_err(|e| (400, e.to_string()))?;
-    let headers = r.read_bytes().map_err(|e| (400, e.to_string()))?;
+    let (method, target, content_len, headers) = (
+        r.read_str().map_err(e400)?,
+        r.read_str().map_err(e400)?,
+        r.read_u32().map_err(e400)?,
+        r.read_bytes().map_err(e400)?,
+    );
     let mut body = vec![0u8; content_len];
     if content_len > 0 {
         reader
@@ -138,8 +132,7 @@ pub(crate) fn write_http_response(
         hw.push_u32_str(k);
         hw.push_u32_str(v);
     }
-    let htlv = hw.into_vec();
-    let head_bytes = call_cli_bytes(
+    let head = call_cli_bytes(
         "http_format_response_head",
         &[
             WasmArg::Scalar(i64::from(resp.status)),
@@ -147,14 +140,12 @@ pub(crate) fn write_http_response(
             WasmArg::Scalar(i64::try_from(resp.fuel_consumed).unwrap_or(0)),
             WasmArg::Bytes(resp.content_type.as_bytes()),
             WasmArg::Bytes(resp.allow.as_deref().unwrap_or("").as_bytes()),
-            WasmArg::Bytes(&htlv),
+            WasmArg::Bytes(&hw.into_vec()),
         ],
         WIRE_FUEL,
     )
-    .map_err(|e| {
-        std::io::Error::other(format!("cli.wasm::http_format_response_head failed: {e}"))
-    })?;
-    stream.write_all(&head_bytes)?;
+    .map_err(|e| std::io::Error::other(format!("http_format_response_head failed: {e}")))?;
+    stream.write_all(&head)?;
     stream.write_all(&resp.body)?;
     stream.flush()
 }
@@ -172,12 +163,6 @@ pub(crate) fn decode_response_envelope(env: &[u8], fuel_consumed: u64) -> HttpRe
     }
     let Ok(status_u) = r.read_u16() else {
         return json_error_response(500, "truncated envelope status");
-    };
-    let Ok(content_type) = r.read_str() else {
-        return json_error_response(500, "truncated envelope content-type");
-    };
-    let Ok(body) = r.read_bytes() else {
-        return json_error_response(500, "truncated envelope body");
     };
     let hcnt = r.read_u32().unwrap_or(0);
     let mut headers = Vec::with_capacity(hcnt.min(32));
@@ -197,12 +182,11 @@ pub(crate) fn decode_response_envelope(env: &[u8], fuel_consumed: u64) -> HttpRe
 }
 
 pub(crate) fn json_error_response(status: u16, msg: &str) -> HttpResponse {
-    let body = serde_json::json!({ "error": msg }).to_string().into_bytes();
     HttpResponse {
         status,
         content_type: "application/json".to_owned(),
         headers: Vec::new(),
-        body,
+        body: serde_json::json!({ "error": msg }).to_string().into_bytes(),
         allow: None,
         fuel_consumed: 0,
     }

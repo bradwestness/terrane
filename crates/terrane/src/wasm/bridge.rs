@@ -1,14 +1,10 @@
 //! Host ↔ WebAssembly linear-memory byte and `i64` buffer bridge for self-hosting components.
 
 use crate::wasm::bootstrap::BOOTSTRAP_CLI_WASM;
-pub(crate) use crate::wasm::bridge_mem::{
-    read_packed_bytes, read_packed_i64s, unpack_handle, write_input_buf,
-};
 use crate::wasm::engine::{instantiate_cached, read_fuel_consumed};
-use crate::wasm::runtime::{RunConfig, RuntimeError};
+use crate::wasm::runtime::{RunConfig, RuntimeError, VirtualHost};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use wasmtime::Val;
 
 /// Ordered argument passed to [`run_wasm_args`] (scalars, `bytes`, and `buf` may interleave freely).
 #[derive(Debug, Clone, Copy)]
@@ -54,6 +50,9 @@ pub struct BytesRunResult {
     /// Virtual `SimFs` files present after execution (empty when unused or backed by `host_root`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fs_files: BTreeMap<String, Vec<u8>>,
+    /// Direct host-captured `smt.solve` [`crate::smt::ProofReport`], avoiding TLV re-decoding.
+    #[serde(skip)]
+    pub(crate) last_smt_report: Option<Result<crate::smt::ProofReport, String>>,
 }
 
 /// Copies any [`WasmArg::Bytes`] / [`WasmArg::I64Buf`] inputs into linear memory in declaration
@@ -147,6 +146,7 @@ pub fn run_wasm_args(
         io_log: store.data().io_log.clone(),
         arena_bytes_used,
         fs_files: store.data().fs_state.files.clone(),
+        last_smt_report: store.data().smt_state.last_report.clone(),
     })
 }
 
@@ -187,4 +187,173 @@ pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
         raw.extend_from_slice(&v.to_le_bytes());
     }
     raw
+}
+
+pub(crate) fn unpack_handle(handle: i64) -> (usize, usize) {
+    let bits = u64::from_ne_bytes(handle.to_ne_bytes());
+    (
+        usize::try_from(bits >> 32).unwrap_or(usize::MAX),
+        usize::try_from(bits & 0xFFFF_FFFF).unwrap_or(usize::MAX),
+    )
+}
+
+pub(crate) fn write_input_buf(
+    store: &mut Store<VirtualHost>,
+    memory: wasmtime::Memory,
+    heap_global: wasmtime::Global,
+    input: &[u8],
+    handle_len: u32,
+) -> Result<i64, RuntimeError> {
+    let raw_ptr = heap_global
+        .get(&mut *store)
+        .i32()
+        .ok_or_else(|| RuntimeError::Wasmtime("invalid __terrane_heap_ptr global".to_owned()))?;
+    let ptr = u32::try_from(raw_ptr)
+        .map_err(|_| RuntimeError::Wasmtime("negative __terrane_heap_ptr".to_owned()))?;
+    let byte_len = u32::try_from(input.len())
+        .map_err(|_| RuntimeError::Wasmtime("input buffer exceeds u32 byte length".to_owned()))?;
+    let aligned = byte_len
+        .checked_add(7)
+        .map(|v| v & !7)
+        .ok_or_else(|| RuntimeError::Wasmtime("input length alignment overflow".to_owned()))?;
+    let next_ptr = ptr
+        .checked_add(aligned)
+        .ok_or_else(|| RuntimeError::Wasmtime("linear memory arena overflow".to_owned()))?;
+    let needed = usize::try_from(next_ptr)
+        .map_err(|_| RuntimeError::Wasmtime("linear memory size overflow".to_owned()))?;
+    let cur = memory.data_size(&*store);
+    if needed > cur {
+        let pages = u64::try_from((needed - cur).div_ceil(65_536))
+            .map_err(|_| RuntimeError::Wasmtime("memory page count overflow".to_owned()))?;
+        memory
+            .grow(&mut *store, pages)
+            .map_err(|e| RuntimeError::Wasmtime(format!("failed to grow Wasm memory: {e}")))?;
+    }
+    let start = usize::try_from(ptr)
+        .map_err(|_| RuntimeError::Wasmtime("invalid memory pointer".to_owned()))?;
+    memory.data_mut(&mut *store)[start..start + input.len()].copy_from_slice(input);
+    let next_i32 = i32::try_from(next_ptr)
+        .map_err(|_| RuntimeError::Wasmtime("arena pointer exceeded 2 GiB i32 range".to_owned()))?;
+    heap_global
+        .set(&mut *store, Val::I32(next_i32))
+        .map_err(|e| RuntimeError::Wasmtime(e.to_string()))?;
+    Ok(i64::from_ne_bytes(
+        ((u64::from(ptr) << 32) | u64::from(handle_len)).to_ne_bytes(),
+    ))
+}
+
+pub(crate) fn read_packed_bytes(
+    store: &Store<VirtualHost>,
+    memory: wasmtime::Memory,
+    handle: i64,
+) -> Result<Vec<u8>, RuntimeError> {
+    let (ptr, len) = unpack_handle(handle);
+    let end = ptr
+        .checked_add(len)
+        .ok_or_else(|| RuntimeError::Wasmtime("returned bytes handle overflowed".to_owned()))?;
+    memory
+        .data(store)
+        .get(ptr..end)
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| {
+            RuntimeError::Wasmtime(format!(
+                "returned bytes handle ({ptr}..{end}) out of linear memory bounds"
+            ))
+        })
+}
+
+pub(crate) fn read_packed_i64s(
+    store: &Store<VirtualHost>,
+    memory: wasmtime::Memory,
+    handle: i64,
+) -> Result<Vec<i64>, RuntimeError> {
+    let (ptr, len) = unpack_handle(handle);
+    let byte_len = len.checked_mul(8).ok_or_else(|| {
+        RuntimeError::Wasmtime("returned buf handle byte-length overflow".to_owned())
+    })?;
+    let end = ptr
+        .checked_add(byte_len)
+        .ok_or_else(|| RuntimeError::Wasmtime("returned buf handle overflowed".to_owned()))?;
+    let slice = memory.data(store).get(ptr..end).ok_or_else(|| {
+        RuntimeError::Wasmtime(format!(
+            "returned buf handle ({ptr}..{end}) out of linear memory bounds"
+        ))
+    })?;
+    Ok(slice
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|&c| i64::from_le_bytes(c))
+        .collect())
+}
+
+pub(crate) fn read_guest_bytes(
+    caller: &mut Caller<'_, VirtualHost>,
+    handle: i64,
+    op_name: &str,
+) -> wasmtime::Result<Vec<u8>> {
+    let (ptr, len) = unpack_handle(handle);
+    let Some(wasmtime::Extern::Memory(mem)) = caller.get_export("memory") else {
+        return Err(wasmtime::Error::msg(format!(
+            "{op_name} called on module without exported linear memory"
+        )));
+    };
+    let end = ptr
+        .checked_add(len)
+        .ok_or_else(|| wasmtime::Error::msg(format!("{op_name} handle overflow")))?;
+    mem.data(&*caller)
+        .get(ptr..end)
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| {
+            wasmtime::Error::msg(format!(
+                "{op_name} handle ({ptr}..{end}) out of linear memory bounds"
+            ))
+        })
+}
+
+pub(crate) fn alloc_guest_bytes(
+    caller: &mut Caller<'_, VirtualHost>,
+    data: &[u8],
+    op_name: &str,
+) -> wasmtime::Result<i64> {
+    let Some(wasmtime::Extern::Memory(mem)) = caller.get_export("memory") else {
+        return Err(wasmtime::Error::msg(format!(
+            "{op_name} requires exported linear memory"
+        )));
+    };
+    let Some(wasmtime::Extern::Global(heap_global)) = caller.get_export("__terrane_heap_ptr")
+    else {
+        return Err(wasmtime::Error::msg(format!(
+            "{op_name} requires exported '__terrane_heap_ptr'"
+        )));
+    };
+    let ptr = usize::try_from(
+        heap_global
+            .get(&mut *caller)
+            .i32()
+            .ok_or_else(|| wasmtime::Error::msg("'__terrane_heap_ptr' is not i32"))?,
+    )
+    .map_err(|_| wasmtime::Error::msg("negative '__terrane_heap_ptr'"))?;
+    let next_ptr = ptr
+        .checked_add(data.len().saturating_add(7) & !7usize)
+        .ok_or_else(|| wasmtime::Error::msg(format!("{op_name} arena pointer overflow")))?;
+    let cur = mem.data_size(&*caller);
+    if next_ptr > cur {
+        let pages = u64::try_from((next_ptr - cur).div_ceil(65_536))
+            .map_err(|_| wasmtime::Error::msg(format!("{op_name} memory grow overflow")))?;
+        mem.grow(&mut *caller, pages)
+            .map_err(|e| wasmtime::Error::msg(format!("{op_name} memory.grow failed: {e}")))?;
+    }
+    if !data.is_empty() {
+        mem.write(&mut *caller, ptr, data)
+            .map_err(|e| wasmtime::Error::msg(format!("{op_name} memory write failed: {e}")))?;
+    }
+    let next_i32 = i32::try_from(next_ptr)
+        .map_err(|_| wasmtime::Error::msg(format!("{op_name} arena exceeded 2 GiB")))?;
+    heap_global
+        .set(&mut *caller, Val::I32(next_i32))
+        .map_err(|e| wasmtime::Error::msg(format!("{op_name} heap update failed: {e}")))?;
+    let packed = ((u64::try_from(ptr).map_err(|_| wasmtime::Error::msg("ptr overflow"))?) << 32)
+        | (u64::try_from(data.len()).map_err(|_| wasmtime::Error::msg("len overflow"))?);
+    Ok(i64::from_ne_bytes(packed.to_ne_bytes()))
 }

@@ -1,7 +1,7 @@
 //! Host runner for Terrane's Stage-1B self-hosted S-expression parser pipeline
 //! (`compiler/sexpr_lexer.trn` → `compiler/sexpr_parser.trn`).
 
-use crate::ir::SExprError;
+use crate::ir::{SExprError, Span};
 use crate::wasm::bridge::{OutputKind, WasmArg, run_wasm_args, run_wasm_with_bytes};
 use crate::wasm::runtime::{RunConfig, RuntimeError};
 use serde::{Deserialize, Serialize};
@@ -33,8 +33,6 @@ pub(crate) struct RawAstOutput {
     pub(crate) total_arena_bytes: u32,
 }
 
-/// Runs `sexpr_lexer.wasm::tokenize` followed by `sexpr_parser.wasm::parse_tokens`,
-/// returning the raw flat AST word buffer and combined fuel/arena metrics.
 pub(crate) fn lex_and_parse_raw(
     lexer_wasm: &[u8],
     parser_wasm: &[u8],
@@ -52,7 +50,6 @@ pub(crate) fn lex_and_parse_raw(
     let tok_words = lex_res.output_i64s.ok_or_else(|| {
         RuntimeError::Wasmtime("sexpr_lexer.wasm did not return token buffer".to_owned())
     })?;
-
     let parse_res = run_wasm_args(
         parser_wasm,
         "parse_tokens",
@@ -98,14 +95,8 @@ pub fn parse_sexpr_summary_with_wasm(
         (line, col)
     };
     match ast_words[0] {
-        1 => {
-            let (line, col) = unpack(ast_words[1]);
-            return Ok(Err(SExprError::UnexpectedClose { line, col }));
-        }
-        2 => {
-            let (line, col) = unpack(ast_words[1]);
-            return Ok(Err(SExprError::UnclosedList { line, col }));
-        }
+        1 => return Ok(Err(SExprError::UnexpectedClose { line, col })),
+        2 => return Ok(Err(SExprError::UnclosedList { line, col })),
         0 => {}
         other => {
             return Err(RuntimeError::Wasmtime(format!(
@@ -113,17 +104,14 @@ pub fn parse_sexpr_summary_with_wasm(
             )));
         }
     }
-    let node_count = usize::try_from(ast_words[1]).map_err(|_| {
-        RuntimeError::Wasmtime("sexpr_parser.wasm returned negative node_count".to_owned())
-    })?;
-    let mut top_level_forms = 0usize;
-    let mut cur = ast_words[2];
-    while cur >= 0 {
-        let idx = usize::try_from(cur).unwrap_or(node_count);
-        if idx >= node_count || 4 + idx * 4 + 3 >= ast_words.len() || top_level_forms >= node_count
-        {
-            break;
-        }
+    let node_count = usize::try_from(ast_words[1])
+        .map_err(|_| RuntimeError::Wasmtime("sexpr_parser.wasm negative node_count".to_owned()))?;
+    let (mut top_level_forms, mut cur) = (0usize, ast_words[2]);
+    while let Ok(idx) = usize::try_from(cur)
+        && idx < node_count
+        && 4 + idx * 4 + 3 < ast_words.len()
+        && top_level_forms < node_count
+    {
         top_level_forms += 1;
         cur = ast_words[4 + idx * 4 + 3];
     }

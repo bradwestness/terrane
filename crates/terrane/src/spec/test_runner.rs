@@ -1,13 +1,6 @@
 //! Native Terrane Plate test runner (`<plate>/tests/*.trn.v.md` and `## Tests` suites).
-//!
-//! Discovers test specifications under `tests/` directories (excluded from production Plate
-//! resolution, Merkle roots, API docs, and production `.wasm` binaries), auto-executes zero-arg
-//! `-> bool` test exports, enforces optional `## Expect Failure` negative test contracts, and
-//! reports structured per-spec results.
 
 use crate::ir::Type;
-use crate::spec::ast::{ExpectFailure, Spec};
-use crate::spec::bindings::collect_ancestor_bindings;
 use crate::spec::parse_spec;
 use crate::spec::plate::{PLATE_FILENAME, resolve_spec_module_path};
 use crate::spec::policy::apply_policy_ceiling;
@@ -59,8 +52,7 @@ pub struct TestSuiteReport {
     pub results: Vec<TestSpecReport>,
 }
 
-/// Discovers all `**/tests/*.trn.v.md` test specs under `root` (or `[root]` if `root` is a single file)
-/// via self-hosted `cli.wasm::discover_test_specs`.
+/// Discovers all `**/tests/*.trn.v.md` test specs under `root` via `cli.wasm::discover_test_specs`.
 pub fn discover_test_specs(root: &Path) -> Result<Vec<PathBuf>> {
     if root.is_file() {
         return Ok(vec![root.to_path_buf()]);
@@ -88,64 +80,33 @@ pub fn discover_test_specs(root: &Path) -> Result<Vec<PathBuf>> {
     let Some((&0, rest)) = raw.split_first() else {
         anyhow::bail!("cli.wasm::discover_test_specs returned error status");
     };
-    let rels = TlvReader::new(rest, "discover_test_specs").read_str_list()?;
-    Ok(rels.into_iter().map(|rel| root.join(rel)).collect())
+    Ok(TlvReader::new(rest, "discover_test_specs")
+        .read_str_list()?
+        .into_iter()
+        .map(|rel| root.join(rel))
+        .collect())
 }
 
 pub(crate) fn infer_plate_search_roots(spec_path: &Path, extra_roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = extra_roots.to_vec();
+    let mut push_unique = |p: &Path| {
+        if !roots.iter().any(|r| r == p) {
+            roots.push(p.to_path_buf());
+        }
+    };
     let abs = fs::canonicalize(spec_path).unwrap_or_else(|_| spec_path.to_path_buf());
     for anc in abs.ancestors().skip(1) {
-        if anc.file_name().and_then(|n| n.to_str()) == Some("plates")
-            && !roots.iter().any(|r| r == anc)
-        {
-            roots.push(anc.to_path_buf());
+        if anc.file_name().and_then(|n| n.to_str()) == Some("plates") {
+            push_unique(anc);
         }
         if anc.join(PLATE_FILENAME).is_file() {
-            if !roots.iter().any(|r| r == anc) {
-                roots.push(anc.to_path_buf());
-            }
-            if let Some(parent) = anc.parent()
-                && !roots.iter().any(|r| r == parent)
-            {
-                roots.push(parent.to_path_buf());
+            push_unique(anc);
+            if let Some(parent) = anc.parent() {
+                push_unique(parent);
             }
         }
     }
     roots
-}
-
-fn synthesize_auto_test_scenarios(spec: &mut Spec) {
-    if spec.expect_failure.is_some() {
-        return;
-    }
-    spec.auto_test_exports = spec
-        .exports
-        .iter()
-        .filter(|e| e.params.is_empty() && e.ret == Type::Bool)
-        .map(|e| e.name.clone())
-        .collect();
-}
-
-fn evaluate_expected_failure(
-    spec_path: &Path,
-    spec_name: &str,
-    exp: &ExpectFailure,
-    report: &VerifyReport,
-) -> TestSpecReport {
-    let (matched, failures) = crate::spec::scenarios::eval_expect_failure(exp, report);
-    TestSpecReport {
-        spec_path: spec_path.display().to_string(),
-        spec: spec_name.to_owned(),
-        passed: matched,
-        expected_failure: true,
-        obligations_proved: report.obligations_proved,
-        obligations_total: report.obligations_total,
-        scenarios_passed: usize::from(matched),
-        peak_fuel: report.peak_fuel,
-        peak_arena_bytes: report.peak_arena_bytes,
-        failures,
-    }
 }
 
 /// Runs a single Terrane test specification against its companion `.trn` implementation.
@@ -184,8 +145,14 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
             }
         }
     }
-
-    synthesize_auto_test_scenarios(&mut spec);
+    if spec.expect_failure.is_none() {
+        spec.auto_test_exports = spec
+            .exports
+            .iter()
+            .filter(|e| e.params.is_empty() && e.ret == Type::Bool)
+            .map(|e| e.name.clone())
+            .collect();
+    }
     collect_ancestor_bindings(spec_path, &mut spec.bindings);
 
     let mod_path = resolve_spec_module_path(spec_path);
@@ -201,7 +168,6 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
     {
         effective_cfg.plate_search_roots.push(dir.to_path_buf());
     }
-
     let report = verify_module_against_spec(&spec, &module, &effective_cfg);
     if let Some(exp) = &spec.expect_failure {
         return Ok(evaluate_expected_failure(
@@ -212,39 +178,33 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
     Ok(TestSpecReport {
         spec_path: spec_path.display().to_string(),
         spec: spec.name,
-        passed: report.passed,
-        expected_failure: false,
+        passed,
+        expected_failure,
         obligations_proved: report.obligations_proved,
         obligations_total: report.obligations_total,
-        scenarios_passed: report.scenarios_passed,
+        scenarios_passed,
         peak_fuel: report.peak_fuel,
         peak_arena_bytes: report.peak_arena_bytes,
-        failures: report.failures,
+        failures,
     })
 }
 
-/// Discovers and executes all Terrane test specifications under `root`, optionally filtered by
-/// case-insensitive substring `filter`.
+/// Discovers and executes all Terrane test specifications under `root`.
 pub fn run_test_suite(
     root: &Path,
     filter: Option<&str>,
     cfg: &VerifyConfig,
 ) -> Result<TestSuiteReport> {
-    let discovered = discover_test_specs(root)?;
     let filter_lc = filter.map(str::to_ascii_lowercase);
-    let mut results = Vec::new();
-    let mut specs_passed = 0usize;
-    let mut tests_passed = 0usize;
-
-    for path in discovered {
+    let (mut results, mut specs_passed, mut tests_passed) = (Vec::new(), 0, 0);
+    for path in discover_test_specs(root)? {
         if let Some(f) = &filter_lc {
-            let path_lc = path.display().to_string().to_ascii_lowercase();
-            let raw_match = path_lc.contains(f)
+            let matched = path.display().to_string().to_ascii_lowercase().contains(f)
                 || fs::read_to_string(&path)
                     .ok()
                     .and_then(|s| s.lines().next().map(str::to_ascii_lowercase))
                     .is_some_and(|h| h.contains(f));
-            if !raw_match {
+            if !matched {
                 continue;
             }
         }
@@ -255,11 +215,9 @@ pub fn run_test_suite(
         }
         results.push(rep);
     }
-
     let specs_run = results.len();
-    let passed = specs_run > 0 && specs_passed == specs_run;
     Ok(TestSuiteReport {
-        passed,
+        passed: specs_run > 0 && specs_passed == specs_run,
         specs_run,
         specs_passed,
         tests_passed,
