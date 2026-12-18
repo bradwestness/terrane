@@ -19,7 +19,6 @@ mod guest_mem;
 mod host_config;
 pub mod http_rt;
 pub mod net_rt;
-pub mod openapi;
 mod runtime;
 mod sandbox;
 pub mod seed_override;
@@ -53,11 +52,10 @@ pub use bootstrap::{
     BOOTSTRAP_VCGEN_WASM, EmitError, ParseModuleError, bootstrap_pipeline,
     check_complexity_self_hosted, check_module_caps_self_hosted, check_module_self_hosted,
     check_source_self_hosted, collect_module_callees_self_hosted, emit_wasm,
-    emit_wasm_with_exports, export_wit_self_hosted, generate_vcs_for_module,
-    generate_vcs_for_module_mode, generate_vcs_for_source, generate_vcs_for_source_mode,
-    lower_inline_expr_self_hosted, parse_function, parse_markdown_spec_self_hosted, parse_module,
-    parse_sexprs, render_doc_index_self_hosted, render_doc_module_from_spec_self_hosted,
-    rewrite_dep_module_self_hosted,
+    emit_wasm_with_exports, export_openapi_self_hosted, export_wit_self_hosted,
+    generate_vcs_for_module, generate_vcs_for_module_mode, generate_vcs_for_source,
+    generate_vcs_for_source_mode, lower_inline_expr_self_hosted, parse_function,
+    parse_markdown_spec_self_hosted, parse_module, parse_sexprs, rewrite_dep_module_self_hosted,
 };
 pub use bridge::{
     BytesRunResult, OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
@@ -73,7 +71,6 @@ pub use host_config::{
 };
 pub use http_rt::sanitize_http_url;
 pub use net_rt::sanitize_net_addr;
-pub use openapi::export_openapi_self_hosted;
 pub use runtime::{precompile_aot, precompile_aot_release, run_wasm};
 pub use seed_override::with_bootstrap_override;
 pub use self_host::{LexRunOutput, LexToken, LexTokenKind, lex_with_wasm};

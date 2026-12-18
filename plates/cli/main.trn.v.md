@@ -479,6 +479,20 @@ Discovers and lints VerifiedMark `.trn.v.md` / `.v.md` specifications across mou
 - Given `len(req_tlv) <= 1048576`
 - Returns `len(result) >= 1`
 
+### `export_openapi_md(spec_md: bytes) -> bytes`
+
+Parses raw `.trn.v.md` bytes and emits OpenAPI 3.1.0 JSON via `cli/doc/openapi`.
+
+- Given `len(spec_md) <= 16777216`
+- Returns `len(result) >= 1`
+
+### `export_wit_md(spec_md: bytes) -> bytes`
+
+Parses raw `.trn.v.md` bytes and emits `.wit` world text via `cli/doc/openapi`.
+
+- Given `len(spec_md) <= 16777216`
+- Returns `len(result) >= 1`
+
 ### `export_openapi(mode: int, target: bytes, display_label: bytes) -> bytes`
 
 Exports OpenAPI 3.1.0 + JSON Schema 2020-12 JSON for a standalone spec (`mode == 0`) or Plate (`mode == 1`) with ancestor `_plate.trn.v.md` ceiling composition via `cli/doc/openapi` and `cli/plate/resolver`.
