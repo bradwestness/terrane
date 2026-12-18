@@ -16,14 +16,15 @@ use cli::component_cmd::{cmd_compose_plate, cmd_run_component_file};
 use cli::init_cmd::{InitMode, cmd_init, cmd_std_list};
 use cli::lint_cmd::{LintProfile, cmd_lint};
 use cli::mcp;
-use cli::oci_cmd::{cmd_pull_plate, cmd_push_plate};
 use cli::openapi_cmd::cmd_openapi;
-use cli::plate_cmd::{cmd_build_plate, cmd_plate_inspect, cmd_plate_verify, cmd_run_plate};
+use cli::plate_cmd::{
+    cmd_build_plate, cmd_plate_inspect, cmd_plate_verify, cmd_pull_plate, cmd_push_plate,
+    cmd_run_plate, cmd_serve,
+};
 use cli::self_host_cmd::{
     cmd_check_self_hosted, cmd_emit_self_hosted, cmd_lex, cmd_parse, cmd_prove_self_hosted,
     cmd_run_self_hosted, cmd_verify_self_hosted,
 };
-use cli::serve_cmd::cmd_serve;
 use cli::spec_cmd::{
     cmd_doc, cmd_graph, cmd_verify, cmd_wit, default_plates_root, parse_i64_args,
     resolve_trn_companion,
