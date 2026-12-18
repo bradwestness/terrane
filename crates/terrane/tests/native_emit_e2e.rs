@@ -1229,17 +1229,58 @@ fn assert_native_plate_build_and_self_rebuild(
     let iv = run_s2(&["verify", init_dir.join("main.trn.v.md").to_str().unwrap()]);
     assert!(iv.contains("4/4 proofs"), "init verify stdout={iv}");
 
-    // Stage 2 zero-Rust `bootstrap --check` compiles all 12 compiler passes + `cli.wasm` on bare
-    // metal and proves bit-exact equality against every embedded seed (zero Rust, zero Wasmtime)!
+    assert_native_stage2_bootstrap_test_graph(&stage2_cli, root);
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn assert_native_stage2_bootstrap_test_graph(
+    self_rebuilt: &std::path::Path,
+    root: &std::path::Path,
+) {
+    let run_s2 = |args: &[&str]| -> String {
+        let out = std::process::Command::new(self_rebuilt)
+            .args(args)
+            .current_dir(root)
+            .output()
+            .expect("exec stage2");
+        assert!(
+            out.status.success(),
+            "stage2 {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
     let bs = run_s2(&["bootstrap", "--check"]);
     assert!(
         bs.contains("bootstrap check ok: all 12 passes match embedded seeds bit-for-bit")
             && bs.contains("cli.wasm="),
         "bootstrap stdout={bs}"
     );
-    // Stage 2 bare-metal `test` runner executes positive & `Expect Failure` test suites!
     assert!(run_s2(&["test", "plates/std/core"]).contains("test ok: 1/1 test suite(s) passed"));
     assert!(run_s2(&["test", "plates/std/tests"]).contains("test ok: 2/2 test suite(s) passed"));
+    let fmt_src = fs::read_to_string(root.join("plates/std/core/.trn/fmt.trn")).unwrap();
+    let expected_root =
+        terrane::ir::GraphStore::from_module(&terrane::wasm::parse_module(&fmt_src).unwrap())
+            .snapshot()
+            .root_hash
+            .0;
+    let gr = run_s2(&["graph", "plates/std/core/.trn/fmt.trn"]);
+    assert!(
+        gr.contains(&format!("root   blake3:{expected_root}"))
+            && gr.contains("i64_decimal_len")
+            && gr.contains("write_u64"),
+        "graph stdout={gr}"
+    );
+    let cl = run_s2(&[
+        "lint",
+        "tests/conformance/verifiedmark/valid",
+        "--profile",
+        "core",
+    ]);
+    assert!(cl.contains("lint ok:"), "core lint stdout={cl}");
 }
 
 #[cfg(any(
