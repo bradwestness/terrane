@@ -13,8 +13,8 @@ use terrane::wasm::{
     BOOTSTRAP_CLI_WASM, BOOTSTRAP_PASSES, OutputKind, RunConfig, WasmArg, run_wasm_args,
 };
 
-/// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` (`alloc | io | fs | smt | wasm`).
-const BOOTSTRAP_CAP_MASK: u16 = 1 | 2 | 32 | 512 | 1024;
+/// Least-privilege capability mask matching `plates/cli/_plate.trn.v.md` (`alloc | io | fs | http | smt | wasm`).
+const BOOTSTRAP_CAP_MASK: u16 = 1 | 2 | 32 | 64 | 512 | 1024;
 
 /// Self-compiles all 12 compiler passes in `compiler_dir` through 3 full stages via
 /// `cli.wasm::run_bootstrap`, verifies `Stage 2 == Stage 3` fixed-point convergence, and either

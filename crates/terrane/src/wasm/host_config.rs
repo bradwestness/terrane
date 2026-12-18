@@ -193,6 +193,9 @@ pub struct RunConfig {
     /// DST fault injection: when `true`, all HTTP requests fail with `503` and empty body.
     #[serde(default)]
     pub http_offline: bool,
+    /// Enables live single-hop HTTP/HTTPS transport for `(host http.request ...)` (`false` = offline `SimHttp` only).
+    #[serde(default)]
+    pub http_live: bool,
     /// Maximum byte size permitted for any HTTP response body.
     #[serde(default = "default_max_payload_bytes")]
     pub http_max_response_bytes: usize,
@@ -297,6 +300,7 @@ impl Default for RunConfig {
             http_allowed_hosts: BTreeSet::new(),
             http_read_only: false,
             http_offline: false,
+            http_live: false,
             http_max_response_bytes: default_max_payload_bytes(),
             db_entries: BTreeMap::new(),
             db_allowed_prefixes: BTreeSet::new(),

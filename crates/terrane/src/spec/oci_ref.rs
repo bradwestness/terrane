@@ -52,27 +52,6 @@ impl OciRef {
         }
     }
 
-    pub(crate) fn base_url(&self) -> String {
-        format!("{}://{}", self.scheme, self.registry)
-    }
-
-    pub(crate) fn manifest_url(&self) -> String {
-        format!(
-            "{}/v2/{}/manifests/{}",
-            self.base_url(),
-            self.repository,
-            self.reference
-        )
-    }
-
-    pub(crate) fn blob_url(&self, digest: &str) -> String {
-        format!("{}/v2/{}/blobs/{digest}", self.base_url(), self.repository)
-    }
-
-    pub(crate) fn upload_start_url(&self) -> String {
-        format!("{}/v2/{}/blobs/uploads/", self.base_url(), self.repository)
-    }
-
     pub(crate) fn display_ref(&self) -> String {
         if self.reference.starts_with("sha256:") {
             format!("{}/{}@{}", self.registry, self.repository, self.reference)

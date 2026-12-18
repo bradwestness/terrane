@@ -1906,7 +1906,8 @@
             (then
               (set ext_slot 2077)
               (set ext_arity 2)))
-          (if (and (ge ext_slot 2065) (le ext_slot 2077))
+          (if (and (eq hlen 12) (eq hh 4170996395583738)) (then (set ext_slot 2079)))
+          (if (or (and (ge ext_slot 2065) (le ext_slot 2077)) (eq ext_slot 2079))
             (then
               (set pos (call emit_expr src ast mod_info str_tbl node_count fn_count fn_tbl loc_tbl harg out pos))
               (if (and (eq ext_arity 2) (ge harg 0) (lt harg node_count))
@@ -3421,6 +3422,7 @@
       (let_mut use_http_get 0)
       (let_mut use_http_post 0)
       (let_mut use_http_status 0)
+      (let_mut use_http_req 0)
       (let_mut use_db_has 0)
       (let_mut use_db_get 0)
       (let_mut use_db_put 0)
@@ -3544,6 +3546,10 @@
             (if (and (eq length 9) (eq h 7353409677200226))
               (then
                 (set use_wasm_exec 1)
+                (set use_mem 1)))
+            (if (and (eq length 12) (eq h 4170996395583738))
+              (then
+                (set use_http_req 1)
                 (set use_mem 1)))
             (if (and (eq length 11) (eq h 1763877732144027))
               (then
@@ -3723,6 +3729,11 @@
           (store mod_info 2077 imp)
           (set imp (add imp 1)))
         (else (store mod_info 2077 -1)))
+      (if (eq use_http_req 1)
+        (then
+          (store mod_info 2079 imp)
+          (set imp (add imp 1)))
+        (else (store mod_info 2079 -1)))
       (store mod_info 2078 use_arena_scope)
       (store mod_info 6 imp)
       (ret imp)))
@@ -4184,6 +4195,7 @@
       (if (ge (load mod_info 2075) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "fs.list" 1 126 0 1 126))))
       (if (ge (load mod_info 2076) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "smt.solve" 1 126 0 1 126))))
       (if (ge (load mod_info 2077) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "wasm.exec" 2 126 126 1 126))))
+      (if (ge (load mod_info 2079) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "http.request" 1 126 0 1 126))))
       (ret unit)))
 
   ; Compiles `(src: bytes, ast: buf)` into a complete validated `.wasm` binary (`bytes`).

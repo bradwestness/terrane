@@ -383,6 +383,24 @@
       (ret (call cli/oci/manifest::oci_parse_token_response raw_json))))
 
   ; Exported OCI Bearer token URL builder.
+  (fn oci_push_remote
+    (params (ref req_tlv bytes))
+    (eff alloc http)
+    (req (le (len req_tlv) 67108864))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/oci/registry::oci_push_remote req_tlv))))
+
+  (fn oci_pull_remote
+    (params (ref req_tlv bytes))
+    (eff alloc http)
+    (req (le (len req_tlv) 65536))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/oci/registry::oci_pull_remote req_tlv))))
+
   (fn oci_build_token_url
     (params (ref realm bytes) (ref service bytes) (ref scope bytes))
     (eff alloc)

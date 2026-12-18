@@ -582,3 +582,88 @@ fn cli_plate_push_and_pull_end_to_end() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn http_request_enforces_fail_closed_sandbox_and_offline_sim_http() {
+    let src = "(module http_req_test
+      (fn call_req (params (ref req bytes)) (eff alloc http) (ret bytes)
+        (body (ret (host http.request req)))))";
+    let wasm = terrane::wasm::emit_wasm(&parse_module(src).expect("parse")).expect("emit");
+
+    let build_req = |method: &str, url: &str| {
+        let mut w = terrane::wasm::tlv::TlvWriter::with_capacity(64);
+        w.push_u8(1);
+        w.push_u32_str(method);
+        w.push_u32_str(url);
+        w.push_u32(0);
+        w.push_u8(0);
+        w.push_u32(0);
+        w.into_vec()
+    };
+
+    // 1. Default (`http_live == false`) routes deterministically through offline SimHttp.
+    let mut cfg = RunConfig::default();
+    cfg.http_routes.insert(
+        "GET https://registry.test/v2/".to_owned(),
+        terrane::wasm::SimHttpResponse::ok(b"ok-sim".to_vec()),
+    );
+    let r = terrane::wasm::run_wasm_args(
+        &wasm,
+        "call_req",
+        &[terrane::wasm::WasmArg::Bytes(&build_req(
+            "GET",
+            "https://registry.test/v2/",
+        ))],
+        terrane::wasm::OutputKind::Bytes,
+        &cfg,
+    )
+    .expect("sim http.request");
+    let out = r.output_bytes.expect("bytes");
+    assert_eq!(out[0], 0, "expected ok tag");
+    assert_eq!(out[1], 0, "expected mode 0 structured SimHttp");
+    assert_eq!(u16::from_le_bytes([out[2], out[3]]), 200);
+    assert!(out.ends_with(b"ok-sim"));
+
+    // 2. Host allowlist blocks unlisted hosts even in live mode.
+    let mut allow_cfg = RunConfig {
+        http_live: true,
+        ..RunConfig::default()
+    };
+    allow_cfg
+        .http_allowed_hosts
+        .insert("allowed.example".to_owned());
+    let denied = terrane::wasm::run_wasm_args(
+        &wasm,
+        "call_req",
+        &[terrane::wasm::WasmArg::Bytes(&build_req(
+            "GET",
+            "http://127.0.0.1:9/v2/",
+        ))],
+        terrane::wasm::OutputKind::Bytes,
+        &allow_cfg,
+    )
+    .expect("denied host");
+    let denied_out = denied.output_bytes.expect("bytes");
+    assert_eq!(denied_out[0], 1, "expected error tag for blocked host");
+    assert!(String::from_utf8_lossy(&denied_out).contains("not allowed"));
+
+    // 3. Read-only mode denies non-GET/HEAD methods.
+    let ro_cfg = RunConfig {
+        http_read_only: true,
+        ..RunConfig::default()
+    };
+    let ro = terrane::wasm::run_wasm_args(
+        &wasm,
+        "call_req",
+        &[terrane::wasm::WasmArg::Bytes(&build_req(
+            "PUT",
+            "https://registry.test/v2/x",
+        ))],
+        terrane::wasm::OutputKind::Bytes,
+        &ro_cfg,
+    )
+    .expect("read-only");
+    let ro_out = ro.output_bytes.expect("bytes");
+    assert_eq!(ro_out[0], 1, "expected error tag for read-only PUT");
+    assert!(String::from_utf8_lossy(&ro_out).contains("read-only"));
+}

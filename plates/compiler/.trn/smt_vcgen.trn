@@ -2003,7 +2003,8 @@
                                   (or (and (eq op_len 9) (eq op_h 6675103732443021))
                                       (or (and (eq op_len 8) (eq op_h 6494109452122584))
                                           (or (and (eq op_len 9) (eq op_h 1646363437469722))
-                                              (and (eq op_len 9) (eq op_h 7353409677200226))))))))))
+                                              (or (and (eq op_len 9) (eq op_h 7353409677200226))
+                                                  (and (eq op_len 12) (eq op_h 4170996395583738)))))))))))
             (then
               (let fbs (call pool_fresh st pool "host_bytes" 0))
               (let flen_sym (call pool_fresh st pool "host_len" 0))
