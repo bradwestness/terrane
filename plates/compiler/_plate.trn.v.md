@@ -14,4 +14,4 @@ Every spec under `plates/compiler/` inherits these bounds and cannot widen them.
 - Max fn branches: <= 150
 - Max loop depth: <= 4
 - Max fn lines: <= 850
-- Max file lines: <= 5,200
+- Max file lines: <= 4,800
