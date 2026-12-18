@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Zero-Rust Bare-Metal `bootstrap --check` & `test` Runner (`plates/terrane_native/.trn/main/40_bootstrap_test.trn`, Wave M2):**
+  - Added bare-metal `terrane-native bootstrap [--check]` compiling all **12/12 compiler `.wasm` passes (`458,826 B`)** and **`plates/cli/.trn/bootstrap/cli.wasm` (`886,538 B`)** directly from `.trn` source on bare metal (zero Rust, zero Wasmtime, zero libc) and verifying bit-exact byte-for-byte seed equality from the Stage-2 self-rebuilt native binary.
+  - Added bare-metal `terrane-native test [dir] [--filter <sub_str>]` discovering `tests/*.trn.v.md` suites, verifying Z3 contracts + `## Expect Failure` negative test suites on bare metal (`plates/std/core` `1/1`, `plates/std/tests` `2/2`), locked into `native_emit_e2e`.
 - **Bare-Metal `terrane-native` Tool Parity (`wit`, `openapi`, `doc`, `plate inspect`, `plate verify`, `std list`, `init`, MCP `terrane_std_catalog`, Wave M1):**
   - Added `plates/terrane_native/.trn/main/30_tools.trn` plus `cli/init/catalog::list_std_catalog_at` (with full multi-level ancestor `_plate.trn.v.md` policy composition) and `cli/init/scaffold::init_project_at`, bringing 7 more CLI commands and MCP `terrane_std_catalog` (`tool_id = 9`) onto the standalone Stage-2 self-rebuilt zero-Rust binary (`~1.67 MB`, bit-exact `Stage 1 == Stage 2`).
 - **Stage-0 Rust Burn-Down Below 16,000 LOC (`16,978 -> 15,992 LOC`, `-986 LOC`, `58 -> 54` files, Wave L3):**
