@@ -1259,8 +1259,48 @@ fn assert_native_stage2_bootstrap_test_graph(
             && bs.contains("cli.wasm="),
         "bootstrap stdout={bs}"
     );
-    assert!(run_s2(&["test", "plates/std/core"]).contains("test ok: 1/1 test suite(s) passed"));
+    // Stage 2 bare-metal `run` compiles and executes `plates/greeter` directly via `fs.exec`!
+    assert_eq!(run_s2(&["run", "plates/greeter"]), "Hello, Terrane!\n");
+    let tc = run_s2(&["test", "plates/std/core"]);
+    assert!(
+        tc.contains("native_tests=1, proofs=40/40")
+            && tc.contains("test ok: 1/1 test suite(s) passed"),
+        "core test stdout={tc}"
+    );
+    let tj = run_s2(&["test", "plates/std/json", "--filter", "json_suite"]);
+    assert!(
+        tj.contains("native_tests=5, proofs=148/148")
+            && tj.contains("test ok: 1/1 test suite(s) passed"),
+        "json test stdout={tj}"
+    );
     assert!(run_s2(&["test", "plates/std/tests"]).contains("test ok: 2/2 test suite(s) passed"));
+    // Verify a failing zero-arg `-> bool` test is genuinely caught by bare-metal native execution.
+    let bad_dir =
+        std::env::temp_dir().join(format!("terrane_native_fail_test_{}", std::process::id()));
+    fs::create_dir_all(bad_dir.join("tests/.trn")).expect("mkdir bad tests");
+    fs::write(
+        bad_dir.join("tests/bad_suite.trn.v.md"),
+        "# bad_suite\n\n## Permissions\n- Only: `alloc`\n\n## Tests\n\n### `test_fail() -> bool`\n",
+    )
+    .expect("write bad spec");
+    fs::write(
+        bad_dir.join("tests/.trn/bad_suite.trn"),
+        "(module bad_suite (fn test_fail (params) (eff alloc) (ret bool) (body (ret false))))\n",
+    )
+    .expect("write bad trn");
+    let bad_out = std::process::Command::new(self_rebuilt)
+        .args(["test", bad_dir.to_str().unwrap()])
+        .current_dir(root)
+        .output()
+        .expect("exec failing test");
+    let _ = fs::remove_dir_all(&bad_dir);
+    assert!(
+        !bad_out.status.success()
+            && String::from_utf8_lossy(&bad_out.stderr).contains("FAIL: test_fail"),
+        "expected native failing test rejection, got status={:?} stderr={}",
+        bad_out.status.code(),
+        String::from_utf8_lossy(&bad_out.stderr)
+    );
     let fmt_src = fs::read_to_string(root.join("plates/std/core/.trn/fmt.trn")).unwrap();
     let expected_root =
         terrane::ir::GraphStore::from_module(&terrane::wasm::parse_module(&fmt_src).unwrap())

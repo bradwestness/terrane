@@ -7,7 +7,8 @@ with multi-file `.trn/` and cross-plate dependency linking), `plate inspect <nam
 `wit <spec>`, `openapi <spec> [-o <out>]`, `doc <specs_dir> --out <dir>`, `init [name] [--lib|--workspace] [--force]`,
 `std list [filter] [--plates-dir <dir>] [--json]`, `bootstrap [--check] [--compiler-dir <dir>] [--out <dir>]`
 (compiles all 12 compiler passes + `cli.wasm` directly on bare metal and verifies bit-exact seed equality),
-`test [dir] [--filter <sub_str>]` (discovers `tests/*.trn.v.md` suites including `## Expect Failure` specs),
+`test [dir] [--filter <sub_str>]` (discovers `tests/*.trn.v.md` suites including `## Expect Failure` specs and executes pure/`alloc`/`io` zero-arg `-> bool` `## Tests` natively on bare metal via `(host fs.exec ...)`),
+`run <plate|file>` (compiles to a temporary native executable and runs it directly via `(host fs.exec ...)`),
 `build <plate> [--native] [-o <out>]`
 (multi-module Plate resolution, cross-plate dependency linking, and bit-exact self-rebuilding),
 `emit` (`.wasm`), `emit --native` (directly executable `0755` ARM64 Mach-O & Linux x86-64 ELF64

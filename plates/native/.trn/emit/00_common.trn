@@ -7,7 +7,7 @@
   (use native/elf64 as elf)
 
   (const MAX_CODE i64 3145728)
-  (const MAX_RO i64 131072)
+  (const MAX_RO i64 262144)
   (const MAX_FNS i64 1024)
   (const MAX_CONSTS i64 1024)
   (const MAX_LOCALS i64 256)
@@ -417,7 +417,7 @@
             (set i (add i 1)))))
       (store st 13 pos)
       (let slen (sub pos start))
-      (if (or (lt start 0) (gt start 65535) (lt slen 0) (gt slen 65535))
+      (if (or (lt start 0) (gt start MAX_RO) (lt slen 0) (gt slen MAX_RO))
         (then (do (call fail_emit ctx 3)) (ret -1)))
       (ret (bor (shl start 32) slen))))
 

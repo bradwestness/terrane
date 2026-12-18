@@ -139,6 +139,27 @@
         (then (do (host io.write_err "emit failed: static check error\n")) (ret 1)))
       (ret (call emit_checked_src src ast out_path is_native))))
 
+  (fn emit_native_quiet
+    (params (ref src bytes) (ref out_path bytes))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let is_mac (host fs.exists "/System/Library/CoreServices/SystemVersion.plist"))
+      (let_mut res (alloc_bytes 0))
+      (if is_mac
+        (then (set res (call native/emit::emit_native_macho_arm64 src)))
+        (else (set res (call native/emit::emit_native_elf64_x86_64 src))))
+      (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
+        (then
+          (if (gt (len res) 1)
+            (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))) (host io.write_err "\n"))))
+          (ret -1)))
+      (let payload (subslice_bytes res 1 (sub (len res) 1)))
+      (if (not (host fs.write_bytes out_path payload))
+        (then (do (host io.write_err "error: failed writing output\n")) (ret -1)))
+      (let _cm (host fs.chmod_exec out_path))
+      (ret (len payload))))
+
   (fn emit_checked_src
     (params (ref src bytes) (ref ast buf) (ref out_path bytes) (val is_native bool))
     (eff alloc io fs)
@@ -146,21 +167,9 @@
     (body
       (if is_native
         (then
-          (let is_mac (host fs.exists "/System/Library/CoreServices/SystemVersion.plist"))
-          (let_mut res (alloc_bytes 0))
-          (if is_mac
-            (then (set res (call native/emit::emit_native_macho_arm64 src)))
-            (else (set res (call native/emit::emit_native_elf64_x86_64 src))))
-          (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
-            (then
-              (if (gt (len res) 1)
-                (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))) (host io.write_err "\n"))))
-              (ret 1)))
-          (let payload (subslice_bytes res 1 (sub (len res) 1)))
-          (let ok (host fs.write_bytes out_path payload))
-          (if (not ok) (then (do (host io.write_err "error: failed writing output\n")) (ret 1)))
-          (let _cm (host fs.chmod_exec out_path))
-          (do (host io.write_bytes "native emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len payload)) (host io.write_bytes " bytes)\n"))
+          (let plen (call emit_native_quiet src out_path))
+          (if (lt plen 0) (then (ret 1)))
+          (do (host io.write_bytes "native emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 plen) (host io.write_bytes " bytes)\n"))
           (ret 0))
         (else
           (let wasm (call compiler/wasm_emit::emit_module src ast))
@@ -462,6 +471,7 @@
           (let out_p (call find_tlv_bytes res 14))
           (let is_nat (call has_tlv_tag res 34))
           (ret (call run_build_plate file out_p is_nat))))
+      (if (eq cmd 6) (then (ret (call run_native_exec file))))
       (if (eq cmd 7)
         (then
           (let_mut mode -1)
