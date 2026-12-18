@@ -8,10 +8,10 @@
 
   (const MAX_CODE i64 3145728)
   (const MAX_RO i64 262144)
-  (const MAX_FNS i64 1024)
-  (const MAX_CONSTS i64 1024)
+  (const MAX_FNS i64 1536)
+  (const MAX_CONSTS i64 1536)
   (const MAX_LOCALS i64 256)
-  (const MAX_RELOCS i64 16384)
+  (const MAX_RELOCS i64 32768)
   (const MAX_LOOP_DEPTH i64 8)
   (const MAX_LOOP_PATCHES i64 128)
   (const MAX_RECUR i64 64)
@@ -20,18 +20,18 @@
   (const MAX_ENUMS i64 64)
   (const MAX_VARS i64 512)
 
-  ; Flat table offsets inside `ctx.tables` (98304 i64 words total):
+  ; Flat table offsets inside `ctx.tables` (163840 i64 words total):
   (const OFF_FN i64 0)
-  (const OFF_CONST i64 7168)
-  (const OFF_LOC i64 11264)
-  (const OFF_CALL_REL i64 12032)
-  (const OFF_RO_REL i64 44800)
-  (const OFF_BRK i64 77568)
-  (const OFF_CONT i64 77824)
-  (const OFF_STRUCT i64 78080)
-  (const OFF_FIELD i64 78336)
-  (const OFF_ENUM i64 80384)
-  (const OFF_VAR i64 80640)
+  (const OFF_CONST i64 10752)
+  (const OFF_LOC i64 16896)
+  (const OFF_CALL_REL i64 17664)
+  (const OFF_RO_REL i64 83200)
+  (const OFF_BRK i64 148736)
+  (const OFF_CONT i64 148992)
+  (const OFF_STRUCT i64 149248)
+  (const OFF_FIELD i64 149504)
+  (const OFF_ENUM i64 151552)
+  (const OFF_VAR i64 151808)
 
   ; Packed codegen state (`st` buf, 32 slots):
   ;  0: code_pos      1: ok (1=ok, 0=err)  2: fn_cnt        3: const_cnt
@@ -60,7 +60,7 @@
         st
         (alloc_bytes MAX_CODE)
         (alloc_bytes MAX_RO)
-        (alloc 98304)))))
+        (alloc 163840)))))
 
   (fn fail_emit
     (params (mut ctx EmitState) (val code i64))

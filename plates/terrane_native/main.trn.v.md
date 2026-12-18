@@ -3,7 +3,7 @@
 Standalone zero-Rust native `terrane` CLI entrypoint supporting `--help`, `--version`, `lex`,
 `parse`, `check`, `graph <file>`, `prove` (via direct-kernel POSIX `smt.z3`), recursive `lint <dir|file>` (via
 direct-kernel `fs.list`), `verify <spec|dir>` (single-spec and recursive directory verification
-with multi-file `.trn/` and cross-plate dependency linking), `plate inspect <name>`, `plate verify <name>`,
+with multi-file `.trn/`, cross-plate dependency linking, `## Invariants` expansion, and spec-authoritative contract overlay via `cli/spec/hydrate` + `compiler/spec_verify`), `plate inspect <name>`, `plate verify <name>`,
 `wit <spec>`, `openapi <spec> [-o <out>]`, `doc <specs_dir> --out <dir>`, `init [name] [--lib|--workspace] [--force]`,
 `std list [filter] [--plates-dir <dir>] [--json]`, `bootstrap [--check] [--compiler-dir <dir>] [--out <dir>]`
 (compiles all 12 compiler passes + `cli.wasm` directly on bare metal and verifies bit-exact seed equality),
