@@ -2,7 +2,7 @@
 //! `plates/cli/.trn/bootstrap/cli.wasm` (`cli/verify/scenarios`), executing target exports via
 //! capability-confined `wasm.exec` protocol v2.
 
-use crate::ir::{Module, Type, format_expr, format_sexpr};
+use crate::ir::{Module, Type};
 use crate::spec::ast::{
     AlgebraicPropertyScenario, Budget, FuzzGen, SimulateOp, SimulateScenario, Spec,
     StateMachineScenario, TopologyDiagram,
@@ -185,10 +185,9 @@ pub(crate) fn run_extremal_budget_stress(
             w.push_u8(stress_tag(&p.ty));
         }
         let req_src = if exp.requires.len() == 1 {
-            format_expr(&exp.requires[0])
+            exp.requires[0].clone()
         } else {
-            let parts: Vec<String> = exp.requires.iter().map(format_expr).collect();
-            format!("(and {})", parts.join(" "))
+            format!("(and {})", exp.requires.join(" "))
         };
         w.push_u32_str(&req_src);
     }
@@ -393,8 +392,8 @@ pub(crate) fn run_algebraic_property(
         w.push_u32_str(&v.name);
     }
     w.push_u32_bytes(&vw.into_vec());
-    w.push_u32_str(&format_sexpr(&prop.lhs));
-    w.push_u32_str(&format_sexpr(&prop.rhs));
+    w.push_u32_str(&prop.lhs);
+    w.push_u32_str(&prop.rhs);
     push_module_meta(&mut w, module);
     invoke_runner(
         "run_algebraic_property",

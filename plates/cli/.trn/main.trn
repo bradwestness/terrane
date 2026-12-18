@@ -476,6 +476,15 @@
     (body
       (ret (call cli/http/wire::http_validate_routes req_tlv))))
 
+  (fn http_dispatch_route
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/http/dispatch::http_dispatch_route req_tlv))))
+
   (fn http_parse_bearer_challenge
     (params (ref header bytes))
     (eff alloc)

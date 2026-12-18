@@ -329,6 +329,13 @@ Statically validates `## Routes` entries via `cli/http/wire`.
 - Given `len(req_tlv) <= 1048576`
 - Returns `len(result) >= 4`
 
+### `http_dispatch_route(req_tlv: bytes) -> bytes`
+
+Resolves an HTTP request against compiled `## Routes` and binds handler arguments into canonical `TypedVal` TLV via `cli/http/dispatch`.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
 ### `http_parse_bearer_challenge(header: bytes) -> bytes`
 
 Parses `WWW-Authenticate: Bearer ...` via `cli/http/client`.

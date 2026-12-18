@@ -4,26 +4,22 @@
 //! incoming HTTP/1.1 requests over `std::net::TcpListener` with per-request Wasmtime sandboxing,
 //! capability confinement, fuel/memory ceilings, and atomic transactional `SimDb` persistence.
 
-use crate::ir::{Module, Type, format_module};
+use crate::ir::Module;
 use crate::smt::Z3Config;
 use crate::spec::ast::{Budget, RouteSpec, Spec};
 use crate::spec::bindings::collect_ancestor_bindings;
-use crate::spec::executable::{compute_runtime_sandbox_self_hosted, enforce_effective_caps};
+use crate::spec::executable::{compile_plate_member, compute_runtime_sandbox_self_hosted};
 use crate::spec::http_wire::{
-    HttpResponse, decode_response_envelope, json_error_response, match_route_pattern,
-    percent_decode, read_http_request, validate_routes, write_http_response,
+    HttpResponse, decode_response_envelope, dispatch_route_self_hosted, json_error_response,
+    read_http_request, validate_routes, write_http_response,
 };
-use crate::spec::linker::resolve_and_link;
 use crate::spec::parse_spec;
 use crate::spec::plate_discover::resolve_plate_target;
 use crate::spec::plate_plan::inspect_plate;
 use crate::spec::verify::{VerifyConfig, verify_module_against_spec};
-use crate::wasm::{
-    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, TypedVal, parse_module,
-    run_compile_verify_self_hosted, run_wasm_typed,
-};
+use crate::wasm::{RunConfig, TypedVal, parse_module, run_wasm_typed};
 use anyhow::{Context, Result, bail};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -106,7 +102,8 @@ impl HttpPlateServer {
         }
 
         let (linked_mod, wasm_bytes) =
-            compile_routes_plate(&plan.name, &spec, &module, &search_roots)?;
+            compile_plate_member(&plan.name, &spec, &module, &search_roots)
+                .map_err(anyhow::Error::msg)?;
         let (_, allowed_effects_mask) =
             compute_runtime_sandbox_self_hosted(&spec.capabilities).map_err(anyhow::Error::msg)?;
         let listener = TcpListener::bind((cfg.host.as_str(), cfg.port))
@@ -166,25 +163,11 @@ impl HttpPlateServer {
         headers: &[u8],
         body: &[u8],
     ) -> HttpResponse {
-        let method_upper = method.to_ascii_uppercase();
-        let (raw_path, query) = target.split_once('?').unwrap_or((target, ""));
-        let (route, params) = match resolve_route(&self.spec.routes, &method_upper, raw_path) {
-            Ok(m) => m,
-            Err(resp) => return resp,
-        };
-        let args = match bind_handler_args(
-            &self.spec,
-            route,
-            &params,
-            &method_upper,
-            raw_path,
-            query,
-            headers,
-            body,
-        ) {
-            Ok(a) => a,
-            Err(resp) => return resp,
-        };
+        let (handler, args) =
+            match dispatch_route_self_hosted(&self.spec, method, target, headers, body) {
+                Ok(m) => m,
+                Err(resp) => return resp,
+            };
 
         let Ok(mut db_guard) = self.db_state.lock() else {
             return json_error_response(500, "database lock poisoned");
@@ -200,25 +183,22 @@ impl HttpPlateServer {
             ..RunConfig::default()
         };
 
-        let run_res = match run_wasm_typed(
-            &self.wasm_bytes,
-            &self.module,
-            &route.handler,
-            &args,
-            &run_cfg,
-        ) {
-            Ok(r) => r,
-            Err(e) => {
-                let msg = format!("{e}");
-                let status =
-                    if msg.contains("fuel") || msg.contains("epoch") || msg.contains("interrupt") {
+        let run_res =
+            match run_wasm_typed(&self.wasm_bytes, &self.module, &handler, &args, &run_cfg) {
+                Ok(r) => r,
+                Err(e) => {
+                    let msg = format!("{e}");
+                    let status = if msg.contains("fuel")
+                        || msg.contains("epoch")
+                        || msg.contains("interrupt")
+                    {
                         503
                     } else {
                         500
                     };
-                return json_error_response(status, &msg);
-            }
-        };
+                    return json_error_response(status, &msg);
+                }
+            };
 
         *db_guard = run_res.db_entries;
         drop(db_guard);
@@ -246,77 +226,6 @@ impl HttpPlateServer {
         }
         Ok(())
     }
-}
-
-fn resolve_route<'a>(
-    routes: &'a [RouteSpec],
-    method_upper: &str,
-    raw_path: &str,
-) -> std::result::Result<(&'a RouteSpec, BTreeMap<String, String>), HttpResponse> {
-    let mut allowed_methods: Vec<&str> = Vec::new();
-    for route in routes {
-        if let Some(params) = match_route_pattern(&route.path, raw_path) {
-            if route.method == method_upper {
-                return Ok((route, params));
-            }
-            if !allowed_methods.contains(&route.method.as_str()) {
-                allowed_methods.push(&route.method);
-            }
-        }
-    }
-    if !allowed_methods.is_empty() {
-        return Err(HttpResponse {
-            status: 405,
-            content_type: "application/json".to_owned(),
-            headers: Vec::new(),
-            body: br#"{"error":"method not allowed"}"#.to_vec(),
-            allow: Some(allowed_methods.join(", ")),
-            fuel_consumed: 0,
-        });
-    }
-    Err(json_error_response(404, "not found"))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn bind_handler_args(
-    spec: &Spec,
-    route: &RouteSpec,
-    params: &BTreeMap<String, String>,
-    method_upper: &str,
-    raw_path: &str,
-    query: &str,
-    headers: &[u8],
-    body: &[u8],
-) -> std::result::Result<Vec<TypedVal>, HttpResponse> {
-    let Some(exp) = spec.exports.iter().find(|e| e.name == route.handler) else {
-        return Err(json_error_response(500, "route handler missing"));
-    };
-    let mut args = Vec::with_capacity(exp.params.len());
-    for p in &exp.params {
-        if let Some(raw_val) = params.get(&p.name) {
-            let decoded = percent_decode(raw_val);
-            if p.ty == Type::I64 {
-                let s = std::str::from_utf8(&decoded)
-                    .map_err(|_| json_error_response(400, "invalid integer path parameter"))?;
-                let n = s
-                    .parse::<i64>()
-                    .map_err(|_| json_error_response(400, "invalid integer path parameter"))?;
-                args.push(TypedVal::I64(n));
-            } else {
-                args.push(TypedVal::Bytes(decoded));
-            }
-        } else {
-            match p.name.as_str() {
-                "body" => args.push(TypedVal::Bytes(body.to_vec())),
-                "path" => args.push(TypedVal::Bytes(raw_path.as_bytes().to_vec())),
-                "query" => args.push(TypedVal::Bytes(query.as_bytes().to_vec())),
-                "method" => args.push(TypedVal::Bytes(method_upper.as_bytes().to_vec())),
-                "headers" => args.push(TypedVal::Bytes(headers.to_vec())),
-                _ => return Err(json_error_response(500, "unbound handler parameter")),
-            }
-        }
-    }
-    Ok(args)
 }
 
 fn handle_tcp_stream(server: &HttpPlateServer, stream: TcpStream) {
@@ -379,29 +288,6 @@ fn verify_before_serve(
         bail!("plate '{plate_name}' failed verification before serve: {msgs}");
     }
     Ok(())
-}
-
-fn compile_routes_plate(
-    plate_name: &str,
-    spec: &Spec,
-    module: &Module,
-    search_roots: &[PathBuf],
-) -> Result<(Module, Vec<u8>)> {
-    let linked = resolve_and_link(spec, module, search_roots)
-        .map_err(|fs| anyhow::anyhow!("link failed: {}", fs[0].message))?;
-    let formatted_src = format_module(&linked.module);
-    let public_exports: BTreeSet<String> = spec.exports.iter().map(|e| e.name.clone()).collect();
-    let mut req = CompileVerifyRequest::new(&linked.module.name, &formatted_src);
-    req.do_emit = true;
-    req.filter_exports = Some(&public_exports);
-    let compiled =
-        run_compile_verify_self_hosted(&req).map_err(|e| anyhow::anyhow!("compile failed: {e}"))?;
-    if compiled.outcome != CompileVerifyOutcome::Ok {
-        bail!("plate '{plate_name}' failed compilation for serve");
-    }
-    enforce_effective_caps(&spec.capabilities, &linked.module)
-        .map_err(|e| anyhow::anyhow!("plate '{plate_name}': {e}"))?;
-    Ok((linked.module, compiled.wasm_bytes))
 }
 
 fn load_routes_member(

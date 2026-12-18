@@ -7,9 +7,7 @@ use crate::spec::ast::{
     SpecParseError, StateMachineScenario, StateMachineTransition, StatefulScenario,
     TopologyDiagram, TopologyEdge, TypedCallScenario,
 };
-use crate::spec::markdown::{
-    decode_case_val, decode_case_val_list, md_err, parse_single_sexpr, read_opt_str, rt_err,
-};
+use crate::spec::markdown::{decode_case_val, decode_case_val_list, md_err, read_opt_str, rt_err};
 use crate::spec::policy::mask_to_effects;
 use crate::wasm::TypedVal;
 use crate::wasm::self_host_verify::decode_fuzz_var;
@@ -70,9 +68,9 @@ fn decode_property(r: &mut TlvReader<'_>) -> Result<Scenario, SpecParseError> {
     let acnt = r.read_u32().map_err(rt_err)?;
     let mut args = Vec::with_capacity(acnt.min(32));
     for _ in 0..acnt {
-        args.push(parse_single_sexpr(&r.read_str().map_err(rt_err)?)?);
+        args.push(r.read_str().map_err(rt_err)?);
     }
-    let expected = parse_single_sexpr(&r.read_str().map_err(rt_err)?)?;
+    let expected = r.read_str().map_err(rt_err)?;
     Ok(Scenario::Property(PropertyScenario {
         seeds,
         var,
@@ -172,11 +170,11 @@ fn decode_algebraic_property(r: &mut TlvReader<'_>) -> Result<Scenario, SpecPars
     for _ in 0..vcnt {
         vars.push(decode_fuzz_var(r).map_err(rt_err)?);
     }
-    let lhs = parse_single_sexpr(&r.read_str().map_err(rt_err)?)?;
+    let lhs = r.read_str().map_err(rt_err)?;
     let op_tag = r.read_u8().map_err(rt_err)?;
     let op = SimulateOp::from_tag(op_tag)
         .ok_or_else(|| md_err(1, format!("unknown AlgebraicProperty op tag {op_tag}")))?;
-    let rhs = parse_single_sexpr(&r.read_str().map_err(rt_err)?)?;
+    let rhs = r.read_str().map_err(rt_err)?;
     Ok(Scenario::AlgebraicProperty(AlgebraicPropertyScenario {
         seeds,
         vars,

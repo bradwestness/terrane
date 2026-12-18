@@ -5,8 +5,7 @@ use crate::ir::Type;
 use crate::spec::ast::Spec;
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{WasmArg, call_cli_bytes};
-use std::collections::BTreeMap;
+use crate::wasm::{TypedVal, WasmArg, call_cli_bytes};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 
@@ -209,31 +208,75 @@ pub(crate) fn json_error_response(status: u16, msg: &str) -> HttpResponse {
     }
 }
 
-pub(crate) fn match_route_pattern(pattern: &str, path: &str) -> Option<BTreeMap<String, String>> {
-    let res = call_cli_bytes(
-        "http_match_route",
-        &[
-            WasmArg::Bytes(pattern.as_bytes()),
-            WasmArg::Bytes(path.as_bytes()),
-        ],
-        WIRE_FUEL,
-    )
-    .ok()?;
-    let mut r = TlvReader::new(&res, "http_match_route");
-    if r.read_u8().ok()? == 0 {
-        return None;
+pub(crate) fn dispatch_route_self_hosted(
+    spec: &Spec,
+    method: &str,
+    target: &str,
+    headers: &[u8],
+    body: &[u8],
+) -> Result<(String, Vec<TypedVal>), HttpResponse> {
+    let mut w = TlvWriter::with_capacity(256 + body.len());
+    w.push_u32_str(method);
+    w.push_u32_str(target);
+    w.push_u32_bytes(headers);
+    w.push_u32_bytes(body);
+    w.push_u32(spec.routes.len());
+    for route in &spec.routes {
+        w.push_u32_str(&route.method);
+        w.push_u32_str(&route.path);
+        w.push_u32_str(&route.handler);
+        let params = spec
+            .exports
+            .iter()
+            .find(|e| e.name == route.handler)
+            .map_or(&[][..], |e| e.params.as_slice());
+        w.push_u32(params.len());
+        for p in params {
+            w.push_u32_str(&p.name);
+            w.push_u8(u8::from(p.ty == Type::I64));
+        }
     }
-    let cnt = r.read_u32().ok()?;
-    let mut params = BTreeMap::new();
-    for _ in 0..cnt {
-        params.insert(r.read_str().ok()?, r.read_str().ok()?);
+    let raw = call_wire_bytes("http_dispatch_route", &w.into_vec())
+        .map_err(|e| json_error_response(500, &e))?;
+    let mut r = TlvReader::new(&raw, "http_dispatch_route");
+    let tag = r
+        .read_u8()
+        .map_err(|_| json_error_response(500, "empty dispatch reply"))?;
+    if tag != 0 {
+        let status = u16::try_from(r.read_u16().unwrap_or(500)).unwrap_or(500);
+        let allow = r.read_str().unwrap_or_default();
+        let msg = r.read_str().unwrap_or_else(|_| "dispatch error".to_owned());
+        let mut resp = json_error_response(status, &msg);
+        if !allow.is_empty() {
+            resp.allow = Some(allow);
+        }
+        return Err(resp);
     }
-    Some(params)
-}
-
-pub(crate) fn percent_decode(raw: &str) -> Vec<u8> {
-    call_wire_bytes("http_percent_decode", raw.as_bytes())
-        .unwrap_or_else(|_| raw.as_bytes().to_vec())
+    let handler = r
+        .read_str()
+        .map_err(|_| json_error_response(500, "truncated handler"))?;
+    let param_count = r
+        .read_u32()
+        .map_err(|_| json_error_response(500, "truncated argc"))?;
+    let mut args = Vec::with_capacity(param_count);
+    for _ in 0..param_count {
+        let vtag = r
+            .read_u8()
+            .map_err(|_| json_error_response(500, "truncated arg tag"))?;
+        let val = match vtag {
+            1 => TypedVal::I64(
+                r.read_i64()
+                    .map_err(|_| json_error_response(500, "truncated i64 arg"))?,
+            ),
+            4 => TypedVal::Bytes(
+                r.read_bytes()
+                    .map_err(|_| json_error_response(500, "truncated bytes arg"))?,
+            ),
+            _ => return Err(json_error_response(500, "unsupported arg tag")),
+        };
+        args.push(val);
+    }
+    Ok((handler, args))
 }
 
 pub(crate) fn percent_encode(raw: &str) -> String {

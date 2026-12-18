@@ -1,6 +1,6 @@
 //! AST definitions for VerifiedMark (`.trn.v.md`) boundary specifications.
 
-use crate::ir::{Effect, SExpr, Type};
+use crate::ir::{Effect, Type};
 pub use crate::wasm::{FuzzGen, FuzzVar};
 use crate::wasm::{SmtMode, TypedVal};
 use serde::{Deserialize, Serialize};
@@ -118,8 +118,8 @@ pub struct DepSpec {
 pub struct TypeInvariant {
     /// Struct type name (e.g. `StrBuf`).
     pub type_name: String,
-    /// Lowered invariant predicate referencing struct fields directly.
-    pub expr: SExpr,
+    /// Canonical lowered invariant S-expression referencing struct fields directly.
+    pub expr: String,
 }
 
 /// Typed parameter declaration in a `.trn.v.md` export signature.
@@ -147,9 +147,9 @@ pub struct ExportSpec {
     /// Return type.
     pub ret: Type,
     /// Preconditions assumed by the spec (never weaker than the spec requires).
-    pub requires: Vec<SExpr>,
+    pub requires: Vec<String>,
     /// Postconditions proved against the implementation by Z3.
-    pub ensures: Vec<SExpr>,
+    pub ensures: Vec<String>,
 }
 
 /// Hard resource and structural complexity ceilings verified against emitted Wasm and source.

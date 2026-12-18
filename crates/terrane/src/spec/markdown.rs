@@ -6,7 +6,7 @@
 //! `cli.wasm::parse_spec_full` (`plates/cli/spec/`). This module decodes the
 //! returned binary TLV frame into the canonical [`Spec`] AST.
 
-use crate::ir::{SExpr, Type};
+use crate::ir::Type;
 use crate::spec::ast::{
     Budget, CapabilityPolicy, CaseValue, DepSpec, ExpectFailure, ExportSpec, ParamSpec, RouteSpec,
     Spec, SpecParseError, TypeInvariant,
@@ -14,7 +14,7 @@ use crate::spec::ast::{
 use crate::spec::markdown_values::decode_scenarios;
 use crate::spec::policy::mask_to_effects;
 use crate::wasm::tlv::{TlvReader, call_wasm_bytes};
-use crate::wasm::{BOOTSTRAP_CLI_WASM, SmtMode, TypedVal, parse_sexprs};
+use crate::wasm::{BOOTSTRAP_CLI_WASM, SmtMode, TypedVal};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -85,22 +85,6 @@ fn parse_type_name(s: String) -> Type {
         "bytes" => Type::Bytes,
         _ => Type::Named(s),
     }
-}
-
-pub(crate) fn parse_single_sexpr(src: &str) -> Result<SExpr, SpecParseError> {
-    let mut parsed = parse_sexprs(src)
-        .map_err(|e| md_err(1, format!("self-hosted S-expr parse failed: {e}")))?
-        .map_err(|e| md_err(1, e.to_string()))?;
-    if parsed.exprs.len() != 1 {
-        return Err(md_err(
-            1,
-            format!(
-                "expected single lowered expression, got {}",
-                parsed.exprs.len()
-            ),
-        ));
-    }
-    Ok(parsed.exprs.remove(0))
 }
 
 fn decode_spec_val(r: &mut TlvReader<'_>) -> Result<TypedVal, SpecParseError> {
@@ -291,11 +275,8 @@ fn decode_invariants(r: &mut TlvReader<'_>) -> Result<Vec<TypeInvariant>, SpecPa
     let mut invariants = Vec::with_capacity(cnt.min(64));
     for _ in 0..cnt {
         let type_name = r.read_str().map_err(rt_err)?;
-        let expr_src = r.read_str().map_err(rt_err)?;
-        invariants.push(TypeInvariant {
-            type_name,
-            expr: parse_single_sexpr(&expr_src)?,
-        });
+        let expr = r.read_str().map_err(rt_err)?;
+        invariants.push(TypeInvariant { type_name, expr });
     }
     Ok(invariants)
 }
@@ -322,12 +303,12 @@ fn decode_exports(r: &mut TlvReader<'_>) -> Result<Vec<ExportSpec>, SpecParseErr
         let rcnt = r.read_u32().map_err(rt_err)?;
         let mut requires = Vec::with_capacity(rcnt.min(64));
         for _ in 0..rcnt {
-            requires.push(parse_single_sexpr(&r.read_str().map_err(rt_err)?)?);
+            requires.push(r.read_str().map_err(rt_err)?);
         }
         let ecnt = r.read_u32().map_err(rt_err)?;
         let mut ensures = Vec::with_capacity(ecnt.min(64));
         for _ in 0..ecnt {
-            ensures.push(parse_single_sexpr(&r.read_str().map_err(rt_err)?)?);
+            ensures.push(r.read_str().map_err(rt_err)?);
         }
         exports.push(ExportSpec {
             name,

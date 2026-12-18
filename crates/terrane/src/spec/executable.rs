@@ -165,41 +165,8 @@ pub fn build_executable_plate(
         }
     }
 
-    let linked_module = if member_spec.deps.is_empty() {
-        member_module
-    } else {
-        resolve_and_link(&member_spec, &member_module, &effective_roots)
-            .map_err(|errs| {
-                let msgs: Vec<String> = errs.into_iter().map(|e| e.message).collect();
-                format!("dependency linking failed:\n  {}", msgs.join("\n  "))
-            })?
-            .module
-    };
-
-    enforce_effective_caps(&member_spec.capabilities, &linked_module)?;
-
-    let public_exports: BTreeSet<String> =
-        member_spec.exports.iter().map(|e| e.name.clone()).collect();
-    let formatted_src = format_module(&linked_module);
-    let mut req = CompileVerifyRequest::new(&linked_module.name, &formatted_src);
-    req.do_emit = true;
-    req.filter_exports = Some(&public_exports);
-    let built_out = run_compile_verify_self_hosted(&req)
-        .map_err(|e| format!("self-hosted cli.wasm build failed: {e}"))?;
-    if built_out.outcome == CompileVerifyOutcome::CheckFailed {
-        let msgs: Vec<String> = built_out
-            .check
-            .diagnostics
-            .iter()
-            .map(|d| format!("{:?}: {}", d.code, d.message))
-            .collect();
-        return Err(format!(
-            "static check failed for executable plate '{}':\n  {}",
-            plan.name,
-            msgs.join("\n  ")
-        ));
-    }
-    let wasm_bytes = built_out.wasm_bytes;
+    let (linked_module, wasm_bytes) =
+        compile_plate_member(&plan.name, &member_spec, &member_module, &effective_roots)?;
 
     if let Some(max_wasm) = member_spec.budget.max_wasm_bytes
         && wasm_bytes.len() > max_wasm
@@ -311,6 +278,46 @@ pub fn run_executable_plate_with_config(
         arena_bytes_used: res.arena_bytes_used,
         io_log: res.io_log,
     })
+}
+
+pub(crate) fn compile_plate_member(
+    plate_name: &str,
+    member_spec: &crate::spec::ast::Spec,
+    member_module: &Module,
+    search_roots: &[PathBuf],
+) -> Result<(Module, Vec<u8>), String> {
+    let linked_module = if member_spec.deps.is_empty() {
+        member_module.clone()
+    } else {
+        resolve_and_link(member_spec, member_module, search_roots)
+            .map_err(|errs| {
+                let msgs: Vec<String> = errs.into_iter().map(|e| e.message).collect();
+                format!("dependency linking failed:\n  {}", msgs.join("\n  "))
+            })?
+            .module
+    };
+    enforce_effective_caps(&member_spec.capabilities, &linked_module)?;
+    let public_exports: BTreeSet<String> =
+        member_spec.exports.iter().map(|e| e.name.clone()).collect();
+    let formatted_src = format_module(&linked_module);
+    let mut req = CompileVerifyRequest::new(&linked_module.name, &formatted_src);
+    req.do_emit = true;
+    req.filter_exports = Some(&public_exports);
+    let built_out = run_compile_verify_self_hosted(&req)
+        .map_err(|e| format!("self-hosted cli.wasm build failed: {e}"))?;
+    if built_out.outcome == CompileVerifyOutcome::CheckFailed {
+        let msgs: Vec<String> = built_out
+            .check
+            .diagnostics
+            .iter()
+            .map(|d| format!("{:?}: {}", d.code, d.message))
+            .collect();
+        return Err(format!(
+            "static check failed for plate '{plate_name}':\n  {}",
+            msgs.join("\n  ")
+        ));
+    }
+    Ok((linked_module, built_out.wasm_bytes))
 }
 
 pub(crate) fn enforce_effective_caps(
