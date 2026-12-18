@@ -1267,11 +1267,25 @@ fn assert_native_stage2_bootstrap_test_graph(
             && tc.contains("test ok: 1/1 test suite(s) passed"),
         "core test stdout={tc}"
     );
-    let tj = run_s2(&["test", "plates/std/json", "--filter", "json_suite"]);
+    let ta = run_s2(&["test", "plates/std/alloc"]);
     assert!(
-        tj.contains("native_tests=5, proofs=148/148")
-            && tj.contains("test ok: 1/1 test suite(s) passed"),
-        "json test stdout={tj}"
+        ta.contains("cross_plate_invariants_suite.trn.v.md (native_tests=3, proofs=71/71)")
+            && ta
+                .contains("reject_broken_internal_invariant.trn.v.md (native_tests=0, proofs=2/3)")
+            && ta.contains("test ok: 3/3 test suite(s) passed"),
+        "alloc test stdout={ta}"
+    );
+    let th = run_s2(&["test", "plates/htmx"]);
+    assert!(
+        th.contains("htmx_suite.trn.v.md (native_tests=2, proofs=36/36)")
+            && th.contains("test ok: 2/2 test suite(s) passed"),
+        "htmx test stdout={th}"
+    );
+    let topt = run_s2(&["test", "plates/compiler"]);
+    assert!(
+        topt.contains("optimizer_suite.trn.v.md (native_tests=9, proofs=89/89)")
+            && topt.contains("test ok: 1/1 test suite(s) passed"),
+        "compiler test stdout={topt}"
     );
     assert!(run_s2(&["test", "plates/std/tests"]).contains("test ok: 2/2 test suite(s) passed"));
     // Verify a failing zero-arg `-> bool` test is genuinely caught by bare-metal native execution.
