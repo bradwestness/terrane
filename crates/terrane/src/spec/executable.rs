@@ -316,11 +316,11 @@ fn compile_plate_member_mode(
             .check
             .diagnostics
             .iter()
-            .map(|d| format!("{:?}: {}", d.code, d.message))
+            .map(|d| d.format_with_prefix(None, true))
             .collect();
         return Err(format!(
-            "static check failed for plate '{plate_name}':\n  {}",
-            m.join("\n  ")
+            "static check failed for plate '{plate_name}':\n{}",
+            m.join("\n")
         ));
     }
     Ok((linked, out.wasm_bytes))

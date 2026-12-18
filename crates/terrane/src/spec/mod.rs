@@ -33,12 +33,10 @@ pub use plate::{
     resolve_spec_module_path,
 };
 pub use policy::{
-    apply_ancestor_plate_ceilings, apply_policy_ceiling, pack_cap_flags,
+    apply_ancestor_plate_ceilings, apply_policy_ceiling, collect_ancestor_bindings, pack_cap_flags,
     resolve_ancestor_complexity_limits,
 };
-pub use test_runner::{
-    TestSpecReport, TestSuiteReport, discover_test_specs, run_test_spec, run_test_suite,
-};
+pub use test_runner::{eval_expect_failure, infer_plate_search_roots};
 pub use verify::{
     VerifyConfig, VerifyFailure, VerifyReport, check_path_complexity_diagnostics,
     verify_module_against_spec,
@@ -249,7 +247,19 @@ pub(crate) fn md_err(line: usize, msg: impl Into<String>) -> SpecParseError {
     }
 }
 
-/// Parses a VerifiedMark (`.trn.v.md`) specification into the canonical [`Spec`] AST.
+impl Spec {
+    /// Populates automatic zero-arg `() -> bool` test exports for `terrane test` suites.
+    pub fn enable_auto_test_exports(&mut self) {
+        self.auto_test_exports = self
+            .exports
+            .iter()
+            .filter(|e| e.params.is_empty() && e.ret == Type::Bool)
+            .map(|e| e.name.clone())
+            .collect();
+    }
+}
+
+/// Parses a VerifiedMark (`.trn.v.md`) specification via self-hosted `cli.wasm`.
 pub fn parse_spec(input: &str) -> Result<Spec, SpecParseError> {
     parse_markdown_spec(input)
 }

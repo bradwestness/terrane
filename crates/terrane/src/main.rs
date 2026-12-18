@@ -4,19 +4,16 @@ mod cli;
 
 use anyhow::{Context, Result, bail};
 use cli::{CliFields, mcp, plate_cmd, spec_cmd};
-use std::path::PathBuf;
-use terrane::wasm::tlv::TlvReader;
-use terrane::wasm::{WasmArg, call_cli_bytes, is_wasm_component};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use terrane::wasm::tlv::{TlvReader, TlvWriter};
+use terrane::wasm::{WasmArg, call_cli_bytes, call_cli_framed, is_wasm_component};
 
 const CLI_BRIDGE_FUEL: u64 = 5_000_000;
 
-enum CliOutcome {
-    Command(u8, Box<CliFields>),
-    Print(String),
-    UsageError(String),
-}
+type ParsedArgv = Result<(u8, Box<CliFields>), (bool, String)>;
 
-fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
+fn parse_cli_argv(raw_args: &[String]) -> Result<ParsedArgv> {
     let argv_nul = raw_args.join("\0");
     let bytes = call_cli_bytes(
         "parse_argv",
@@ -30,10 +27,11 @@ fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
     let Some((&status, rest)) = bytes.split_first() else {
         bail!("cli.wasm::parse_argv returned empty output");
     };
-    let txt = || String::from_utf8_lossy(rest).into_owned();
     match status {
-        1 => Ok(CliOutcome::Print(txt())),
-        2 => Ok(CliOutcome::UsageError(txt())),
+        1 | 2 => Ok(Err((
+            status == 2,
+            String::from_utf8_lossy(rest).into_owned(),
+        ))),
         0 => {
             let (mut r, mut pos, mut f) = (
                 TlvReader::new(rest, "parse_argv"),
@@ -52,7 +50,7 @@ fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
                 }
             }
             f.pos = pos.into_iter();
-            Ok(CliOutcome::Command(cmd_id, Box::new(f)))
+            Ok(Ok((cmd_id, Box::new(f))))
         }
         other => bail!("cli.wasm::parse_argv returned unknown status {other}"),
     }
@@ -61,23 +59,24 @@ fn parse_cli_argv(raw_args: &[String]) -> Result<CliOutcome> {
 fn main() -> Result<()> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     match parse_cli_argv(&raw_args)? {
-        CliOutcome::Print(text) => {
+        Err((false, text)) => {
             print!("{text}");
             Ok(())
         }
-        CliOutcome::UsageError(msg) => {
+        Err((true, msg)) => {
             eprint!("{msg}");
             std::process::exit(2);
         }
-        CliOutcome::Command(cmd_id, mut f) => dispatch_command(cmd_id, &mut f),
+        Ok((cmd_id, mut f)) => dispatch_command(cmd_id, &mut f),
     }
 }
 
 fn dispatch_command(cmd_id: u8, f: &mut CliFields) -> Result<()> {
+    let plates_arg = |f: &CliFields| f.path(19).unwrap_or_else(|| PathBuf::from("plates"));
     match cmd_id {
         1 => cli::cmd_check_self_hosted(&f.next_path("<file>")?, f.json()),
         2 => cli::cmd_prove_self_hosted(f),
-        3 => spec_cmd::cmd_graph(&f.next_path("<file>")?, f.json()),
+        3 => cmd_graph(&f.next_path("<file>")?, f.json()),
         4 => cli::cmd_emit_self_hosted(f),
         5 => plate_cmd::cmd_build_plate(f),
         6 => dispatch_run(f),
@@ -98,7 +97,7 @@ fn dispatch_command(cmd_id: u8, f: &mut CliFields) -> Result<()> {
             Ok(())
         }
         10 => {
-            let dir = f.opt_path().unwrap_or_else(spec_cmd::default_plates_root);
+            let dir = f.opt_path().unwrap_or_else(cli::default_plates_root);
             let out = f.path(14).context("missing --out")?;
             let r = terrane::spec::generate_api_docs_with_logo(&dir, &out, f.path(30).as_deref())
                 .map_err(anyhow::Error::msg)?;
@@ -112,14 +111,10 @@ fn dispatch_command(cmd_id: u8, f: &mut CliFields) -> Result<()> {
             Ok(())
         }
         11 | 12 => cmd_lex_or_parse(cmd_id == 12, &f.next_path("<file>")?, f.json()),
-        13 => plate_cmd::cmd_plate_inspect(
-            &f.next_str("<name>")?,
-            &f.path(19).unwrap_or_else(|| PathBuf::from("plates")),
-            f.json(),
-        ),
+        13 => plate_cmd::cmd_plate_inspect(&f.next_str("<name>")?, &plates_arg(f), f.json()),
         14 => plate_cmd::cmd_plate_verify(
             &f.next_str("<name>")?,
-            &f.path(19).unwrap_or_else(|| PathBuf::from("plates")),
+            &plates_arg(f),
             f.z3_bin(),
             f.json(),
         ),
@@ -141,7 +136,7 @@ fn dispatch_command(cmd_id: u8, f: &mut CliFields) -> Result<()> {
         18 => spec_cmd::cmd_test(f),
         19 => plate_cmd::cmd_serve(f),
         20 => spec_cmd::cmd_lint_dispatch(f),
-        21 => spec_cmd::cmd_openapi(f.opt_path().as_deref(), f.path(14).as_deref()),
+        21 => cmd_openapi(f.opt_path().as_deref(), f.path(14).as_deref()),
         22 => plate_cmd::cmd_compose_plate(
             &f.next_path("<consumer.wasm>")?,
             f.list(32),
@@ -165,6 +160,98 @@ fn dispatch_command(cmd_id: u8, f: &mut CliFields) -> Result<()> {
     }
 }
 
+fn cmd_graph(file: &Path, json_out: bool) -> Result<()> {
+    let m = terrane::wasm::parse_module(
+        &terrane::spec::read_module_source(file).map_err(anyhow::Error::msg)?,
+    )?;
+    let snap = terrane::ir::GraphStore::from_module(&m).snapshot();
+    if json_out {
+        return cli::print_json(&snap);
+    }
+    println!("module {}\nroot   blake3:{}", snap.module, snap.root_hash.0);
+    for n in &snap.nodes {
+        println!(
+            "  {}  {}  eff=[{}]  contracts={}  callees={:?}",
+            &n.hash.0[..n.hash.0.len().min(12)],
+            n.name,
+            n.effects.join(","),
+            n.contract_count,
+            n.callees
+        );
+    }
+    Ok(())
+}
+
+fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<()> {
+    let (mode, mount_root, vfs_target, label) = match target {
+        Some(p) if p.is_file() => {
+            let abs = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            let mount = abs
+                .ancestors()
+                .skip(1)
+                .find(|a| {
+                    matches!(
+                        a.file_name().and_then(|n| n.to_str()),
+                        Some("plates" | "specs")
+                    )
+                })
+                .or_else(|| {
+                    abs.ancestors()
+                        .skip(1)
+                        .filter(|a| a.join(terrane::spec::PLATE_FILENAME).is_file())
+                        .last()
+                })
+                .unwrap_or_else(|| abs.parent().unwrap_or_else(|| Path::new(".")))
+                .to_path_buf();
+            let rel = abs
+                .strip_prefix(&mount)
+                .unwrap_or(&abs)
+                .to_string_lossy()
+                .replace('\\', "/");
+            (0i64, mount, rel, p.display().to_string())
+        }
+        _ => {
+            let (name, root) =
+                terrane::spec::resolve_plate_target(target, &cli::default_plates_root())
+                    .map_err(anyhow::Error::msg)?;
+            (1i64, root, name.clone(), name)
+        }
+    };
+    let rest = call_cli_framed(
+        "export_openapi",
+        &[
+            WasmArg::Scalar(mode),
+            WasmArg::Bytes(vfs_target.as_bytes()),
+            WasmArg::Bytes(label.as_bytes()),
+        ],
+        &terrane::wasm::RunConfig::with_fs_root(mount_root.clone(), true, 500_000_000),
+    )
+    .map_err(anyhow::Error::msg)?;
+    let mut r = TlvReader::new(&rest, "export_openapi");
+    let spec_rel = r.read_str()?;
+    let val: serde_json::Value = serde_json::from_slice(&rest[rest.len() - r.remaining()..])
+        .context("doc_emit::emit_openapi_json produced bad JSON")?;
+    let pretty = format!("{}\n", serde_json::to_string_pretty(&val)?);
+    let Some(out_path) = out else {
+        print!("{pretty}");
+        return Ok(());
+    };
+    cli::ensure_parent_dir(out_path)?;
+    std::fs::write(out_path, &pretty)
+        .with_context(|| format!("failed to write '{}'", out_path.display()))?;
+    let shown = if mode == 0 {
+        label
+    } else {
+        mount_root.join(&spec_rel).display().to_string()
+    };
+    println!(
+        "openapi ok: exported OpenAPI 3.1 from '{shown}' -> {} ({} bytes)",
+        out_path.display(),
+        pretty.len()
+    );
+    Ok(())
+}
+
 fn dispatch_run(f: &mut CliFields) -> Result<()> {
     let target = f.opt_path();
     if let Some(file) = target.as_deref().filter(|p| p.is_file()) {
@@ -179,7 +266,7 @@ fn dispatch_run(f: &mut CliFields) -> Result<()> {
     plate_cmd::cmd_run_plate(target.as_deref(), f)
 }
 
-fn cmd_lex_or_parse(parse: bool, file: &std::path::Path, json: bool) -> Result<()> {
+fn cmd_lex_or_parse(parse: bool, file: &Path, json: bool) -> Result<()> {
     let src = cli::read_file(file)?;
     if parse {
         let (s, _) = terrane::wasm::parse_sexpr_summary_with_wasm(
@@ -217,8 +304,8 @@ fn cmd_lex_or_parse(parse: bool, file: &std::path::Path, json: bool) -> Result<(
 }
 
 fn cmd_init(f: &mut CliFields) -> Result<()> {
-    let mode: u8 = if f.has(22) {
-        1
+    let mode = if f.has(22) {
+        1u8
     } else {
         u8::from(f.has(23)) * 2
     };
@@ -247,13 +334,8 @@ fn cmd_init(f: &mut CliFields) -> Result<()> {
     };
     std::fs::create_dir_all(&target_dir)
         .with_context(|| format!("failed to create '{}'", target_dir.display()))?;
-    let cfg = cli::cli_fs_cfg(
-        Some(target_dir.clone()),
-        std::collections::BTreeMap::new(),
-        false,
-        50_000_000,
-    );
-    let rest = terrane::wasm::call_cli_framed(
+    let cfg = cli::cli_fs_cfg(Some(target_dir.clone()), BTreeMap::new(), false, 50_000_000);
+    let rest = call_cli_framed(
         "init_project",
         &[
             WasmArg::Bytes(slug.as_bytes()),
@@ -277,7 +359,7 @@ fn cmd_init(f: &mut CliFields) -> Result<()> {
     for file in &files {
         println!("  {file}");
     }
-    let next = if target_dir == std::path::Path::new(".") {
+    let next = if target_dir == Path::new(".") {
         "terrane verify".to_owned()
     } else {
         format!("cd {} && terrane verify", target_dir.display())
@@ -288,7 +370,7 @@ fn cmd_init(f: &mut CliFields) -> Result<()> {
 
 pub(crate) fn query_std_catalog(
     filter: &str,
-    plates_dir: Option<&std::path::Path>,
+    plates_dir: Option<&Path>,
     json: bool,
 ) -> Result<String> {
     let candidate = match plates_dir {
@@ -297,19 +379,20 @@ pub(crate) fn query_std_catalog(
         Some(_) => None,
         None => Some(PathBuf::from("plates/std")).filter(|p| p.is_dir()),
     };
-    let (fs_host_root, fs_files) = if let Some(root) = candidate {
-        (Some(root), std::collections::BTreeMap::new())
-    } else {
-        (
-            None,
-            terrane::spec::EMBEDDED_STD_SPECS
-                .iter()
-                .map(|&(k, v)| (k.to_owned(), v.as_bytes().to_vec()))
-                .collect(),
-        )
-    };
+    let (fs_host_root, fs_files) = candidate.map_or_else(
+        || {
+            (
+                None,
+                terrane::spec::EMBEDDED_STD_SPECS
+                    .iter()
+                    .map(|&(k, v)| (k.to_owned(), v.as_bytes().to_vec()))
+                    .collect(),
+            )
+        },
+        |r| (Some(r), BTreeMap::new()),
+    );
     let cfg = cli::cli_fs_cfg(fs_host_root, fs_files, true, 500_000_000);
-    let rest = terrane::wasm::call_cli_framed(
+    let rest = call_cli_framed(
         "list_std_catalog",
         &[
             WasmArg::Bytes(filter.as_bytes()),
@@ -328,7 +411,7 @@ pub(crate) fn format_prove_report(
     arena: u32,
 ) -> String {
     use terrane::smt::ObligationStatus::{Counterexample, Proved, Unknown};
-    let mut w = terrane::wasm::tlv::TlvWriter::with_capacity(256);
+    let mut w = TlvWriter::with_capacity(256);
     w.push_u32_str(&r.module);
     for n in [r.proved, r.total, vcgen_bytes] {
         w.push_u32(n);
@@ -366,11 +449,12 @@ pub(crate) fn format_prove_report(
                 .map_or_else(String::new, |c| format!("{c:?}")),
         );
     }
-    let raw = call_cli_bytes(
+    call_cli_bytes(
         "format_prove_report",
         &[WasmArg::Bytes(&w.into_vec())],
         50_000_000,
     )
-    .unwrap_or_default();
-    String::from_utf8(raw).unwrap_or_default()
+    .ok()
+    .and_then(|b| String::from_utf8(b).ok())
+    .unwrap_or_default()
 }

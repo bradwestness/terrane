@@ -259,7 +259,7 @@ pub(crate) fn budget_complexity_limits(budget: &Budget) -> [i64; 5] {
 }
 
 /// Collects ancestor `_plate.trn.v.md` `## Bindings` (innermost first without overwriting `out`).
-pub(crate) fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<String, String>) {
+pub fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<String, String>) {
     if let Some((_, _, _, bindings)) = load_ancestor_plates(spec_path, None) {
         for (k, v) in bindings {
             out.entry(k).or_insert(v);
