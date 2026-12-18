@@ -328,8 +328,7 @@ fn load_routes_member(plan: &ResolvedPlatePlan, plates_root: &Path) -> Result<(S
 type RawHttpReq = (String, String, Vec<u8>, Vec<u8>);
 
 fn read_http_request(stream: TcpStream) -> Result<RawHttpReq, (u16, String)> {
-    let mut reader = BufReader::new(stream);
-    let mut head_buf = Vec::new();
+    let (mut reader, mut head_buf) = (BufReader::new(stream), Vec::new());
     loop {
         let mut line = Vec::new();
         let n = reader
@@ -345,22 +344,20 @@ fn read_http_request(stream: TcpStream) -> Result<RawHttpReq, (u16, String)> {
     }
     let raw = call_wire_bytes("http_parse_request_head", &head_buf).map_err(|e| (400, e))?;
     let mut r = TlvReader::new(&raw, "http_parse_request_head");
-    let (method, target, content_len, headers) = (|| -> Result<_, (u16, String)> {
-        let e400 = |err: RuntimeError| (400, err.to_string());
-        if r.read_u8().map_err(e400)? != 0 {
-            let code = u16::try_from(r.read_u16().unwrap_or(400)).unwrap_or(400);
-            return Err((
-                code,
-                r.read_str().unwrap_or_else(|_| "bad request".to_owned()),
-            ));
-        }
-        Ok((
-            r.read_str().map_err(e400)?,
-            r.read_str().map_err(e400)?,
-            r.read_u32().map_err(e400)?,
-            r.read_bytes().map_err(e400)?,
-        ))
-    })()?;
+    let e400 = |err: RuntimeError| (400, err.to_string());
+    if r.read_u8().map_err(e400)? != 0 {
+        let code = u16::try_from(r.read_u16().unwrap_or(400)).unwrap_or(400);
+        return Err((
+            code,
+            r.read_str().unwrap_or_else(|_| "bad request".to_owned()),
+        ));
+    }
+    let (method, target, content_len, headers) = (
+        r.read_str().map_err(e400)?,
+        r.read_str().map_err(e400)?,
+        r.read_u32().map_err(e400)?,
+        r.read_bytes().map_err(e400)?,
+    );
     let mut body = vec![0u8; content_len];
     if content_len > 0 {
         reader
