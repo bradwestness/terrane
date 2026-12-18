@@ -1,0 +1,241 @@
+; Bare-metal dependency-linked single-spec & recursive directory verification (`terrane-native verify`)
+; plus MCP `terrane_verify_file` (tool_id=7) backed by direct-kernel `fs.*` + `smt.z3`.
+(module terrane_native/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (fn has_substring
+    (params (ref s bytes) (ref needle bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (ge (call cur::index_of_slice s 0 needle) 0))))
+
+  ; Derives `<dir>/.trn/<stem>` (without `.trn` extension) from `<dir>/<stem>.trn.v.md`.
+  (fn resolve_companion_stem
+    (params (ref spec_path bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len spec_path))
+      (let_mut slash -1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (eq (load_u8 spec_path i) 47) (then (set slash i)))
+        (set i (add i 1)))
+      (let stem_start (add slash 1))
+      (let stem_raw_len (sub n stem_start))
+      (let stem_len (select (and (ge stem_raw_len 9) (call has_suffix spec_path ".trn.v.md")) (sub stem_raw_len 9) stem_raw_len))
+      (let b (call sb::str_buf_new (add n 16)))
+      (if (ge slash 0)
+        (then (do (call sb::str_buf_push_bytes b (subslice_bytes spec_path 0 (add slash 1))))))
+      (do (call sb::str_buf_push_bytes b ".trn/"))
+      (do (call sb::str_buf_push_bytes b (subslice_bytes spec_path stem_start stem_len)))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn spec_has_deps
+    (params (ref sbuf buf))
+    (eff)
+    (ret bool)
+    (body
+      (let slen (len sbuf))
+      (if (lt slen 16) (then (ret false)))
+      (let rc (load sbuf 8))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri 512)))
+        (decreases (sub 512 ri))
+        (and (lt ri rc) (lt ri 512))
+        (let rb (add 16 (mul ri 6)))
+        (if (gt (add rb 6) slen) (then (break)))
+        (if (eq (load sbuf rb) 4) (then (ret true)))
+        (set ri (add ri 1)))
+      (ret false)))
+
+  (fn spec_is_interface
+    (params (ref sbuf buf))
+    (eff)
+    (ret bool)
+    (body
+      (let slen (len sbuf))
+      (if (lt slen 16) (then (ret false)))
+      (let rc (load sbuf 8))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri 512)))
+        (decreases (sub 512 ri))
+        (and (lt ri rc) (lt ri 512))
+        (let rb (add 16 (mul ri 6)))
+        (if (gt (add rb 6) slen) (then (break)))
+        (if (eq (load sbuf rb) 35) (then (ret true)))
+        (set ri (add ri 1)))
+      (ret false)))
+
+  ; Verifies one `.trn.v.md` spec (with multi-file `.trn/` and cross-plate dependency linking).
+  ; Writes `[ok(1|0), proved, total, wasm_bytes]` into `out[0..4]`.
+  (fn verify_one_spec_metrics
+    (params (ref spec_path bytes) (val mode_override i64) (mut out buf))
+    (eff alloc io fs smt)
+    (req (ge (len out) 4))
+    (ret bool)
+    (body
+      (store out 0 0)
+      (store out 1 0)
+      (store out 2 0)
+      (store out 3 0)
+      (if (not (host fs.exists spec_path)) (then (ret false)))
+      (let spec_src (host fs.read_bytes spec_path))
+      (let parsed (call compiler/spec_parser::parse_spec_md spec_src))
+      (if (or (lt (len parsed) 16) (ne (load parsed 0) 0)) (then (ret false)))
+      (if (call spec_is_interface parsed)
+        (then
+          (store out 0 1)
+          (ret true)))
+      (let cap_flags (load parsed 4))
+      (let spec_has_smt (ne (band (shr_u cap_flags 35) 1) 0))
+      (let spec_smt (band (shr_u cap_flags 33) 3))
+      (let eff_mode (select (ge mode_override 0) mode_override (select spec_has_smt spec_smt 0)))
+      (let mod_file (call resolve_companion_trn spec_path))
+      (let mod_dir (call resolve_companion_stem spec_path))
+      (let mod_target (select (host fs.exists mod_file) mod_file mod_dir))
+      (if (gt (len mod_target) 2048) (then (ret false)))
+      (let mod_res (call cli/plate/parts::read_module_at_path mod_target))
+      (if (or (lt (len mod_res) 2) (ne (load_u8 mod_res 0) 0)) (then (ret false)))
+      (let raw_src (subslice_bytes mod_res 1 (sub (len mod_res) 1)))
+      (let_mut src raw_src)
+      (if (call spec_has_deps parsed)
+        (then
+          (let lreq (call build_link_request spec_src raw_src))
+          (if (gt (len lreq) 4194304) (then (ret false)))
+          (let lres (call cli/plate/linker::link_module lreq))
+          (if (or (lt (len lres) 5) (ne (load_u8 lres 0) 0)) (then (ret false)))
+          (let llen (call read_u32_le lres 1))
+          (if (or (le llen 0) (gt (add 5 llen) (len lres))) (then (ret false)))
+          (set src (subslice_bytes lres 5 llen))))
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (let chk (call compiler/ir_checker::check_module src ast))
+      (if (or (lt (len chk) 2) (gt (load chk 0) 0)) (then (ret false)))
+      (let smt (call compiler/smt_vcgen::generate_vcs_mode src ast eff_mode))
+      (let n (len smt))
+      (let_mut qstart (call find_next_query smt 0))
+      (let_mut total 0)
+      (let_mut proved 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g 4096)))
+        (decreases (sub 4096 g))
+        (and (ge qstart 0) (lt qstart n) (lt g 4096))
+        (let nxt (call find_next_query smt (add qstart 8)))
+        (let qend (select (ge nxt 0) nxt n))
+        (let query (subslice_bytes smt qstart (sub qend qstart)))
+        (let ans (host smt.z3 query))
+        (set total (add total 1))
+        (if (call is_unsat_response ans) (then (set proved (add proved 1))))
+        (set qstart nxt)
+        (set g (add g 1)))
+      (store out 1 proved)
+      (store out 2 total)
+      (if (ne proved total) (then (ret false)))
+      (let wasm (call compiler/wasm_emit::emit_module src ast))
+      (if (eq (len wasm) 0) (then (ret false)))
+      (store out 3 (len wasm))
+      (store out 0 1)
+      (ret true)))
+
+  (fn is_verifiable_dir_spec
+    (params (ref path bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (not (call has_suffix path ".trn.v.md")) (then (ret false)))
+      (if (call has_suffix path "_plate.trn.v.md") (then (ret false)))
+      (if (call has_substring path "/.trn/") (then (ret false)))
+      (if (call has_substring path "/tests/") (then (ret false)))
+      (if (and (ge (len path) 6) (call cur::slices_eq path 0 6 "tests/" 0 6)) (then (ret false)))
+      (ret true)))
+
+  (fn run_verify_target
+    (params (ref target bytes) (val mode_override i64))
+    (eff alloc io fs smt)
+    (ret i64)
+    (body
+      (let p (select (eq (len target) 0) "plates" target))
+      (let out (alloc 4))
+      (if (host fs.exists p)
+        (then
+          (let ok (call verify_one_spec_metrics p mode_override out))
+          (if ok
+            (then
+              (do (host io.write_bytes "verify ok: ") (host io.write_bytes p) (host io.write_bytes " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proofs, ") (host io.write_i64 (load out 3)) (host io.write_bytes " B wasm)\n"))
+              (ret 0))
+            (else
+              (do (host io.write_err "verify failed: ") (host io.write_err p) (host io.write_err " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proved)\n"))
+              (ret 1)))))
+      (let listing (host fs.list p))
+      (let n (len listing))
+      (if (eq n 0)
+        (then (do (host io.write_err "error: spec or directory not found\n")) (ret 1)))
+      (let_mut checked 0)
+      (let_mut passed 0)
+      (let_mut pos 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge pos 0) (le pos n) (ge g 0) (le g 4096)))
+        (decreases (sub 4096 g))
+        (and (lt pos n) (lt g 4096))
+        (let_mut nl pos)
+        (while
+          (inv (and (ge nl pos) (le nl n)))
+          (decreases (sub n nl))
+          (and (lt nl n) (ne (load_u8 listing nl) 10))
+          (set nl (add nl 1)))
+        (let elen (sub nl pos))
+        (if (gt elen 0)
+          (then
+            (let full (subslice_bytes listing pos elen))
+            (if (call is_verifiable_dir_spec full)
+              (then
+                (set checked (add checked 1))
+                (let ok (call verify_one_spec_metrics full mode_override out))
+                (if ok
+                  (then
+                    (set passed (add passed 1))
+                    (do (host io.write_bytes "  [OK] ") (host io.write_bytes full) (host io.write_bytes " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proofs, ") (host io.write_i64 (load out 3)) (host io.write_bytes " B wasm)\n")))
+                  (else
+                    (do (host io.write_err "  [FAILED] ") (host io.write_err full) (host io.write_err "\n"))))))))
+        (set pos (select (lt nl n) (add nl 1) n))
+        (set g (add g 1)))
+      (if (and (gt checked 0) (eq passed checked))
+        (then
+          (do (host io.write_bytes "verify dir ok: ") (host io.write_i64 passed) (host io.write_bytes "/") (host io.write_i64 checked) (host io.write_bytes " spec(s) passed\n"))
+          (ret 0))
+        (else
+          (do (host io.write_err "verify dir failed: ") (host io.write_i64 passed) (host io.write_bytes "/") (host io.write_i64 checked) (host io.write_bytes " spec(s) passed\n"))
+          (ret 1)))))
+
+  (fn mcp_verify_file
+    (params (ref id_raw bytes) (ref args_raw bytes))
+    (eff alloc io fs smt)
+    (ret bytes)
+    (body
+      (let sp (call std/json/parser::get_string_or args_raw "spec_path" ""))
+      (if (eq (len sp) 0)
+        (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "missing string argument 'spec_path'" true))))
+      (let out (alloc 4))
+      (let ok (call verify_one_spec_metrics sp -1 out))
+      (let jb (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes jb "{\"ok\":"))
+      (do (call sb::str_buf_push_bytes jb (select ok "true" "false")))
+      (do (call sb::str_buf_push_bytes jb ",\"proved\":"))
+      (do (call sb::str_buf_push_i64 jb (load out 1)))
+      (do (call sb::str_buf_push_bytes jb ",\"total\":"))
+      (do (call sb::str_buf_push_i64 jb (load out 2)))
+      (do (call sb::str_buf_push_bytes jb ",\"wasm_bytes\":"))
+      (do (call sb::str_buf_push_i64 jb (load out 3)))
+      (do (call sb::str_buf_push_u8 jb 125))
+      (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw (call sb::str_buf_finish jb) (not ok)))))
+)

@@ -1066,7 +1066,11 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
 
         let vfy = run_cli(&["verify", "plates/std/core/fmt.trn.v.md"]);
         assert_eq!(vfy.status.code(), Some(0));
-        assert!(String::from_utf8_lossy(&vfy.stdout).contains("43/43 proofs, 1061 B wasm"));
+        assert!(
+            String::from_utf8_lossy(&vfy.stdout).contains("77/77 proofs, 1061 B wasm"),
+            "verify stdout={}",
+            String::from_utf8_lossy(&vfy.stdout)
+        );
 
         let chk = run_cli(&["check", "plates/std/core/.trn/fmt.trn"]);
         assert_eq!(chk.status.code(), Some(0));
@@ -1172,13 +1176,24 @@ fn assert_native_plate_build_and_self_rebuild(
         b1.len(),
         b2.len()
     );
-    let s2_ver = std::process::Command::new(&stage2_cli)
+    // Stage 2 bare-metal binary verifies multi-file + cross-plate directory `plates/greeter`
+    // and all 8 `plates/std/core` specs recursively using direct-kernel Z3 + Wasm emit!
+    let s2_vdir = std::process::Command::new(&stage2_cli)
         .current_dir(root)
-        .arg("--version")
+        .args(["verify", "plates/std/core"])
         .output()
-        .expect("exec stage2 --version");
-    assert_eq!(s2_ver.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&s2_ver.stdout).contains("terrane"));
+        .expect("exec stage2 verify plates/std/core");
+    assert_eq!(
+        s2_vdir.status.code(),
+        Some(0),
+        "stage2 verify std/core stderr={}",
+        String::from_utf8_lossy(&s2_vdir.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&s2_vdir.stdout).contains("verify dir ok: 8/8 spec(s) passed"),
+        "stdout={}",
+        String::from_utf8_lossy(&s2_vdir.stdout)
+    );
 }
 
 #[cfg(any(
@@ -1191,7 +1206,8 @@ fn assert_native_mcp_stdio(native_cli: &std::path::Path, root: &std::path::Path)
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n",
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_prove_fn\",\"arguments\":{\"path\":\"plates/std/core/.trn/fmt.trn\"}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_prove_fn\",\"arguments\":{\"path\":\"plates/std/core/.trn/fmt.trn\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"terrane_verify_file\",\"arguments\":{\"spec_path\":\"plates/greeter/main.trn.v.md\"}}}\n"
     );
     let mut mcp = std::process::Command::new(native_cli)
         .current_dir(root)
@@ -1214,10 +1230,15 @@ fn assert_native_mcp_stdio(native_cli: &std::path::Path, root: &std::path::Path)
         .collect();
     assert_eq!(
         mcp_lines.len(),
-        3,
-        "expected 3 JSON-RPC responses: {mcp_lines:?}"
+        4,
+        "expected 4 JSON-RPC responses: {mcp_lines:?}"
     );
     assert!(mcp_lines[0].contains("\"terrane-oracle\""));
     assert!(mcp_lines[1].contains("\"terrane_prove_fn\""));
     assert!(mcp_lines[2].contains("\\\"proved\\\":43,\\\"total\\\":43"));
+    assert!(
+        mcp_lines[3].contains("\\\"ok\\\":true") && mcp_lines[3].contains("\\\"wasm_bytes\\\":"),
+        "mcp[3]={}",
+        mcp_lines[3]
+    );
 }
