@@ -268,9 +268,9 @@
       (let_mut argc 0)
       (let_mut g 0)
       (while
-        (inv (and (ge g 0) (le g nc) (ge argc 0) (le argc 16)))
+        (inv (and (ge g 0) (le g nc) (ge argc 0) (le argc 32)))
         (decreases (sub nc g))
-        (and (ge cur 0) (lt g nc) (lt argc 16))
+        (and (ge cur 0) (lt g nc) (lt argc 32))
         (do (call a64_emit_expr ctx src ast cur (add depth 1)))
         (do (call a64_push_x0 ctx))
         (set argc (add argc 1))
@@ -682,7 +682,7 @@
               (set pi (add pi 1)))
             (if (gt pcnt 8)
               (then
-                (let pmax (select (gt pcnt 16) 16 pcnt))
+                (let pmax (select (gt pcnt 32) 32 pcnt))
                 (let_mut si 8)
                 (while
                   (inv (and (ge si 8) (le si pmax)))

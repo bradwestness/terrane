@@ -4,12 +4,12 @@
 
   (const BASE_VADDR i64 4194304)
   (const HDR_SIZE i64 120)
-  (const MAX_BODY i64 2162688)
+  (const MAX_BODY i64 3276800)
 
   (fn pack_elf64_x86_64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 2097152) (le (len rodata) 65536)))
+    (req (and (le (len code) 3145728) (le (len rodata) 131072)))
     (ret bytes)
     (body
       (let clen (len code))

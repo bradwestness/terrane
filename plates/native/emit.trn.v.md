@@ -7,7 +7,7 @@ external linker, zero `codesign`).
 
 Supports module `const` declarations (decimal, `0x...` hex with `_`, and `bytes` string constants),
 `struct` (`new`, `get`, `set_field`), `enum` (`make`, `match` with unit/payload bindings & `_`),
-`switch` (`case`/`default`), multi-function calls & recursion (up to 16 args), `let`/`let_mut`/`set`,
+`switch` (`case`/`default`), multi-function calls & recursion (up to 32 args), `let`/`let_mut`/`set`,
 `add`/`sub`/`mul`/`div`/`rem`/`neg`/`bnot`/`band`/`bor`/`bxor`/`shl`/`shr`/`shr_s`/`shr_u`,
 `eq`/`ne`/`lt`/`le`/`gt`/`ge`, `and`/`or`/`not`, `select`, `if`/`elif`/`else`,
 `while`/`break`/`continue`, `do`, `ret`, `assert`, kernel `SYS_mmap` 16 MiB bump-arena allocation
@@ -34,7 +34,7 @@ dynamic `(host io.write_bytes <expr>)`, `(host io.write_i64 <expr>)`, `(host io.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 64 and len(code) == 2097152 and len(ro) == 65536 and len(tables) == 65536`
+- `EmitState`: `len(st) == 64 and len(code) == 3145728 and len(ro) == 131072 and len(tables) == 98304`
 
 ## Behavior
 
@@ -44,7 +44,7 @@ Compiles a Terrane `.trn` module with a zero-arg `main` entrypoint into a standa
 Apple Silicon ARM64 Mach-O executable. Returns `[0][macho_bytes]` on success or `[1][utf8_error]`
 on parse/compile failure.
 
-- Given `len(source) <= 1572864`
+- Given `len(source) <= 3145728`
 - Returns `len(result) >= 1`
 
 | source | returns |
@@ -57,7 +57,7 @@ Compiles a Terrane `.trn` module with a zero-arg `main` entrypoint into a standa
 Linux x86-64 ELF64 executable. Returns `[0][elf64_bytes]` on success or `[1][utf8_error]`
 on parse/compile failure.
 
-- Given `len(source) <= 1572864`
+- Given `len(source) <= 3145728`
 - Returns `len(result) >= 1`
 
 | source | returns |

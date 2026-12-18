@@ -2,17 +2,19 @@
 
 Standalone zero-Rust native `terrane` CLI entrypoint supporting `--help`, `--version`, `lex`,
 `parse`, `check`, `prove` (via direct-kernel POSIX `smt.z3`), recursive `lint <dir|file>` (via
-direct-kernel `fs.list`), `verify <spec> [<mod>]`, `emit` (`.wasm`), `emit --native`
-(directly executable `0755` ARM64 Mach-O & Linux x86-64 ELF64 binaries), and `mcp`
-(JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp/proto`).
+direct-kernel `fs.list`), `verify <spec> [<mod>]`, `build <plate> [--native] [-o <out>]`
+(multi-module Plate resolution, cross-plate dependency linking, and bit-exact self-rebuilding),
+`emit` (`.wasm`), `emit --native` (directly executable `0755` ARM64 Mach-O & Linux x86-64 ELF64
+binaries), and `mcp` (JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp/proto`).
 
 ## Permissions
 - Only: `alloc, io, fs, smt`
 
 ## Dependencies
-- `std` (allow: `alloc`)
+- `std` (allow: `alloc, fs`)
 - `cli/argv` (allow: `alloc`)
 - `cli/mcp` (allow: `alloc`)
+- `cli/plate` (allow: `alloc, fs`)
 - `compiler` (allow: `alloc`)
 - `native` (allow: `alloc`)
 

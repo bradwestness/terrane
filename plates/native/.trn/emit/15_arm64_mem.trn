@@ -1,7 +1,7 @@
 ; ARM64 kernel SYS_mmap bump-arena runtime & bytes/buf/subslice/copy/arena_scope codegen.
 (module native/emit
 
-  ; Emit macOS ARM64 SYS_mmap(0, 64 MiB) saving LC_MAIN (x0=argc, x1=argv) at [x26+0..16], x27=base+16.
+  ; Emit macOS ARM64 SYS_mmap(0, 2 GiB demand-paged) saving LC_MAIN (x0=argc, x1=argv) at [x26+0..16], x27=base+16.
   (fn a64_emit_mmap_init
     (params (mut ctx EmitState))
     (eff)
@@ -10,7 +10,7 @@
       (do (call a64_insn ctx 2852127737))
       (do (call a64_insn ctx 2852193274))
       (do (call a64_insn ctx 3531603968))
-      (do (call a64_insn ctx 3533733889))
+      (do (call a64_insn ctx 3534749697))
       (do (call a64_insn ctx 3531604066))
       (do (call a64_insn ctx 3531735107))
       (do (call a64_insn ctx 2457862148))
