@@ -455,6 +455,8 @@
         (then (ret (call run_std_list file (call find_tlv_bytes res 19) (call has_tlv_tag res 2)))))
       (if (eq cmd 18)
         (then (ret (call run_test_native file (call find_tlv_bytes res 25)))))
+      (if (eq cmd 19)
+        (then (ret (call run_serve file (call find_tlv_bytes res 26) (call find_tlv_bytes res 27) (call has_tlv_tag res 7) (call has_tlv_tag res 29)))))
       (if (eq cmd 20)
         (then
           (let prof (call find_tlv_bytes res 28))

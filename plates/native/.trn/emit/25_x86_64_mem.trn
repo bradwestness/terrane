@@ -23,7 +23,8 @@
       (do (call x64_emit4 ctx 5 76 137 32))
       (do (call x64_emit4 ctx 76 137 104 8))
       (do (call x64_emit4 ctx 73 137 199 76))
-      (do (call x64_emit3 ctx 141 112 16))))
+      (do (call x64_emit3 ctx 141 176 0))
+      (do (call x64_emit3 ctx 0 1 0))))
 
   ; Emit __rt_alloc_zero(rax = nbytes) -> rax = zeroed 16B-aligned ptr (advances r14).
   (fn x64_emit_rt_alloc_zero

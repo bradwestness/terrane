@@ -1236,6 +1236,7 @@ fn assert_native_plate_build_and_self_rebuild(
     assert_native_policy_caps_and_complexity(&stage2_cli, root);
     assert_native_component_emit_and_compose(&stage2_cli, root);
     assert_native_oci_push_and_pull(&stage2_cli, root);
+    assert_native_serve_orders_api(&stage2_cli, root);
 }
 
 #[cfg(any(
@@ -1721,4 +1722,115 @@ fn assert_native_oci_push_and_pull(native_cli: &std::path::Path, root: &std::pat
     stop.store(true, Ordering::Relaxed);
     let _ = srv.join();
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+#[allow(clippy::too_many_lines)]
+fn assert_native_serve_orders_api(native_cli: &std::path::Path, root: &std::path::Path) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpStream;
+
+    let mut child = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .args([
+            "serve",
+            "orders_api",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--verify",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn terrane-native serve orders_api");
+
+    let stdout = child.stdout.take().expect("piped stdout");
+    let mut reader = BufReader::new(stdout);
+    let mut port: Option<u16> = None;
+    for _ in 0..16 {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).expect("read banner line");
+        if n == 0 {
+            break;
+        }
+        if let Some((_, tail)) = line.split_once("listening on http://127.0.0.1:") {
+            port = tail.trim().parse::<u16>().ok();
+            break;
+        }
+    }
+    let Some(port) = port else {
+        let _ = child.kill();
+        let out = child.wait_with_output().expect("wait failed serve");
+        panic!(
+            "terrane-native serve failed to bind port: stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let addr = format!("127.0.0.1:{port}");
+    let send = |method: &str, path: &str, body: &str| -> (u16, String, String) {
+        let mut s = TcpStream::connect(&addr).expect("connect bare-metal TCP server");
+        let req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(req.as_bytes()).expect("write req");
+        s.flush().expect("flush");
+        let mut raw = String::new();
+        s.read_to_string(&mut raw).expect("read resp");
+        let (hdrs, rbody) = raw.split_once("\r\n\r\n").expect("split HTTP resp");
+        let st = hdrs
+            .lines()
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .nth(1)
+            .and_then(|c| c.parse::<u16>().ok())
+            .expect("HTTP status");
+        (st, hdrs.to_owned(), rbody.to_owned())
+    };
+
+    let (s1, h1, b1) = send("GET", "/health", "");
+    assert_eq!(s1, 200);
+    assert!(h1.contains("X-Terrane-Fuel:"), "missing fuel hdr: {h1}");
+    assert_eq!(b1, r#"{"service":"orders_api","status":"ok"}"#);
+
+    let (s2, _, b2) = send("POST", "/orders", r#"{"id":"ord-42","cents":1999}"#);
+    assert_eq!(s2, 201);
+    assert_eq!(b2, r#"{"id":"ord-42","cents":1999,"paid":false}"#);
+
+    let (s3, _, _) = send("POST", "/orders", r#"{"id":"ord-42","cents":1999}"#);
+    assert_eq!(s3, 409);
+
+    let (s4, _, b4) = send("GET", "/orders/ord-42", "");
+    assert_eq!(s4, 200);
+    assert_eq!(b4, r#"{"id":"ord-42","cents":1999,"paid":false}"#);
+
+    let (s5, _, b5) = send("POST", "/orders/ord-42/pay", "");
+    assert_eq!(s5, 200);
+    assert_eq!(b5, r#"{"id":"ord-42","cents":1999,"paid":true}"#);
+
+    let (s6, _, _) = send("POST", "/orders/ord-42/pay", "");
+    assert_eq!(s6, 409);
+
+    let (s7, h7, _) = send("PUT", "/orders/ord-42", "{}");
+    assert_eq!(s7, 405);
+    assert!(h7.contains("Allow: GET, DELETE"), "missing Allow: {h7}");
+
+    let (s8, _, _) = send("GET", "/missing", "");
+    assert_eq!(s8, 404);
+
+    let (s9, _, b9) = send("DELETE", "/orders/ord-42", "");
+    assert_eq!(s9, 204);
+    assert_eq!(b9, "");
+
+    let (s10, _, _) = send("GET", "/orders/ord-42", "");
+    assert_eq!(s10, 404);
+
+    let _ = child.kill();
+    let _ = child.wait();
 }
