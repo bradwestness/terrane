@@ -264,6 +264,7 @@ fn native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64() {
 
     check_arena_and_mem_programs(&compiler_wasm);
     check_adt_switch_and_std_sha256(&compiler_wasm);
+    check_native_fs_syscalls(&compiler_wasm);
 
     // Error handling: missing main & invalid source.
     let no_main = compile_native(
@@ -408,5 +409,60 @@ fn check_adt_switch_and_std_sha256(compiler_wasm: &[u8]) {
         &linked_src,
         0,
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n",
+    );
+}
+
+fn check_native_fs_syscalls(compiler_wasm: &[u8]) {
+    // 9. Direct-kernel POSIX fs.* syscalls (open/write/read/close/unlink) + std/alloc/sha256:
+    //    writes "abc" to a temp file, verifies exists -> reads back -> hashes with SHA-256 -> deletes -> verifies gone!
+    let tmp_file =
+        std::env::temp_dir().join(format!("terrane_native_fs_{}.txt", std::process::id()));
+    let _ = fs::remove_file(&tmp_file);
+    let tmp_path_str = tmp_file.to_string_lossy().replace('\\', "/");
+    let spec_md = r"
+# prog/native_fs
+## Permissions
+- Only: `alloc, io, fs`
+## Dependencies
+- `std/alloc` (allow: `alloc`)
+## Behavior
+### `main() -> int`
+- Returns `result == 0`
+";
+    let mod_src = format!(
+        r#"
+(module prog/native_fs
+  (use std/alloc/sha256 as sha)
+  (fn main (params) (eff alloc io fs) (ret i64)
+    (body
+      (let p "{tmp_path_str}")
+      (if (host fs.exists p) (then (ret 1)))
+      (if (not (host fs.write_bytes p "abc")) (then (ret 2)))
+      (if (not (host fs.exists p)) (then (ret 3)))
+      (let got (host fs.read_bytes p))
+      (let hex (call sha::sha256_hex got))
+      (do (host io.write_bytes hex))
+      (do (host io.write_bytes "\n"))
+      (if (not (host fs.delete p)) (then (ret 4)))
+      (if (host fs.exists p) (then (ret 5)))
+      (if (ne (len (host fs.read_bytes p)) 0) (then (ret 6)))
+      (ret 0))))
+"#
+    );
+    let spec = parse_spec(spec_md).expect("parse native_fs spec");
+    let module = terrane::wasm::parse_module(&mod_src).expect("parse native_fs module");
+    let linked = terrane::spec::resolve_and_link(&spec, &module, &[repo_root().join("plates")])
+        .expect("link std/alloc/sha256 for native_fs");
+    let linked_src = terrane::ir::format_module(&linked.module);
+    check_program(
+        compiler_wasm,
+        "native_fs",
+        &linked_src,
+        0,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n",
+    );
+    assert!(
+        !tmp_file.exists(),
+        "native binary should have unlinked temp file"
     );
 }

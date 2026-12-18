@@ -247,6 +247,7 @@
           (do (call a64_insn ctx 2483027968))
           (do (call a64_patch_bl ctx bl_off (load st 10)))
           (ret unit)))
+      (if (call a64_emit_fs_host ctx src ast op_n arg_n depth) (then (ret unit)))
       (do (call fail_emit ctx 4))))
 
   (fn a64_emit_call
@@ -626,6 +627,7 @@
       (do (call a64_emit_rt_write_i64 ctx))
       (do (call a64_emit_rt_alloc_zero ctx))
       (do (call a64_emit_rt_copy_bytes ctx))
+      (do (call a64_emit_rt_fs ctx))
       ; Compile each module function
       (let fcnt (load st 2))
       (if (or (lt fcnt 0) (gt fcnt MAX_FNS)) (then (do (call fail_emit ctx 6)) (ret unit)))
