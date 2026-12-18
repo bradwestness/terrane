@@ -278,10 +278,3 @@ pub(crate) fn dispatch_route_self_hosted(
     }
     Ok((handler, args))
 }
-
-pub(crate) fn percent_encode(raw: &str) -> String {
-    call_wire_bytes("http_percent_encode", raw.as_bytes())
-        .ok()
-        .and_then(|b| String::from_utf8(b).ok())
-        .unwrap_or_else(|| raw.to_owned())
-}

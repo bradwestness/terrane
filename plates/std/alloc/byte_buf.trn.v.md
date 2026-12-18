@@ -57,3 +57,17 @@ Allocates a `count`-byte buffer filled with the low 8 bits of `byte`.
 | 0x41 | 0 | "" |
 | 0x41 | 4 | "AAAA" |
 | 0xFF | 3 | b"\xff\xff\xff" |
+
+### `slice_copy(src: bytes, start: int, length: int) -> bytes`
+
+Copies `src[start..start+length]` into a fresh tightly sized `bytes` buffer via bulk `memory.copy`.
+
+- Given `0 <= start <= len(src) and 0 <= length <= len(src) - start and length <= 67108864`
+- Returns `len(result) == length`
+
+| src | start | length | returns |
+| --- | --- | --- | --- |
+| "terrane" | 0 | 7 | "terrane" |
+| "terrane" | 3 | 4 | "rane" |
+| "terrane" | 7 | 0 | "" |
+| "" | 0 | 0 | "" |

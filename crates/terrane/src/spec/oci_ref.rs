@@ -4,7 +4,6 @@
 use crate::wasm::tlv::TlvReader;
 use crate::wasm::{WasmArg, call_cli_bytes};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Standard OCI Image Manifest v1.1 media type.
@@ -127,39 +126,6 @@ pub fn resolve_oci_token(explicit: Option<&str>) -> Option<String> {
         .ok()
         .or_else(|| std::env::var("GITHUB_TOKEN").ok())
         .filter(|s| !s.trim().is_empty())
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct OciDescriptor {
-    #[serde(rename = "mediaType")]
-    pub(crate) media_type: String,
-    pub(crate) digest: String,
-    pub(crate) size: usize,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) annotations: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct OciManifest {
-    #[serde(rename = "schemaVersion")]
-    pub(crate) schema_version: u32,
-    #[serde(rename = "mediaType")]
-    pub(crate) media_type: String,
-    pub(crate) config: OciDescriptor,
-    pub(crate) layers: Vec<OciDescriptor>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) annotations: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct PlateOciConfig {
-    pub(crate) plate: String,
-    pub(crate) merkle_blake3: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) entrypoint: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) allowed_effects: Option<Vec<String>>,
-    pub(crate) has_component: bool,
 }
 
 /// Summary returned after pushing a Plate to an OCI registry.

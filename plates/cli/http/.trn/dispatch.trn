@@ -1,5 +1,6 @@
 ; Self-hosted HTTP/1.1 route dispatcher and handler argument binder.
 (module cli/http/dispatch
+  (use std/alloc/byte_buf as bb)
   (use std/alloc/str_buf as sb)
   (use std/core/cursor as cur)
   (use std/core/parse as parse)
@@ -23,16 +24,6 @@
       (if (lt (len fin) 1) (then (ret "\x01")))
       (ret fin)))
 
-  (fn copy_slice
-    (params (ref src bytes) (val s i64) (val n i64))
-    (eff alloc)
-    (req (and (ge s 0) (ge n 0) (le s (len src)) (le n (sub (len src) s)) (le n 16777216)))
-    (ens (eq (len result) n))
-    (ret bytes)
-    (body
-      (let out (alloc_bytes n))
-      (if (gt n 0) (then (copy_bytes out 0 src s n)))
-      (ret out)))
 
   (fn to_ascii_upper
     (params (ref src bytes) (val s i64) (val n i64))
@@ -183,7 +174,7 @@
             (let vn (load vsp 1))
             (if (or (lt vs 0) (lt vn 0) (gt vs (len matched)) (gt vn (sub (len matched) vs)) (gt vn 65536))
               (then (ret (call mk_err 400 "" "path parameter too large"))))
-            (let raw_v (call copy_slice matched vs vn))
+            (let raw_v (call bb::slice_copy matched vs vn))
             (let dec (call wire::http_percent_decode raw_v))
             (if (ne is_i64 0)
               (then
@@ -275,7 +266,7 @@
       (let qs (select (ge qpos 0) (add qpos 1) (add ts tn)))
       (let qn (select (ge qpos 0) (sub (add ts tn) (add qpos 1)) 0))
       (if (gt rpn 4096) (then (ret (call mk_err 404 "" "not found"))))
-      (let raw_path (call copy_slice req_tlv rps rpn))
+      (let raw_path (call bb::slice_copy req_tlv rps rpn))
 
       (let rcnt (call cur::read_u32_le req_tlv p4))
       (if (or (lt rcnt 0) (gt rcnt 4096)) (then (ret (call mk_err 500 "" "invalid route count"))))
@@ -316,7 +307,7 @@
         (if (and (ge r_ps 0) (ge r_pn 0) (le r_ps n) (le r_pn (sub n r_ps)) (le r_pn 4096)
                  (ge rms 0) (ge rmn 0) (le rms n) (le rmn (sub n rms)))
           (then
-            (let pat (call copy_slice req_tlv r_ps r_pn))
+            (let pat (call bb::slice_copy req_tlv r_ps r_pn))
             (let matched (call wire::http_match_route pat raw_path))
             (if (and (ge (len matched) 5) (eq (load_u8 matched 0) 1))
               (then
