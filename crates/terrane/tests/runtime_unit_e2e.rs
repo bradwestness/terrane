@@ -326,3 +326,206 @@ fn sanitize_net_addr_validates_host_ipv6_and_ports() {
     assert_eq!(sanitize_net_addr("https://svc.internal:80"), None);
     assert_eq!(sanitize_net_addr("bad host:80"), None);
 }
+
+#[test]
+fn proof_cache_key_is_deterministic_and_version_scoped() {
+    use terrane::smt::proof_cache_key;
+    let a = proof_cache_key("Z3 version 4.13.0", "(assert false)\n(check-sat)");
+    let b = proof_cache_key("Z3 version 4.13.0", "(assert false)\n(check-sat)");
+    let c = proof_cache_key("Z3 version 4.14.0", "(assert false)\n(check-sat)");
+    let d = proof_cache_key("Z3 version 4.13.0", "(assert true)\n(check-sat)");
+    assert_eq!(a, b);
+    assert_ne!(a, c);
+    assert_ne!(a, d);
+}
+
+#[test]
+fn pooled_parallel_z3_proves_sat_unsat_and_recovers_after_error() {
+    use terrane::smt::{ObligationStatus, SmtError, Z3Config, prove_smt_bundle};
+    let cfg = Z3Config {
+        use_cache: false,
+        ..Z3Config::default()
+    };
+    let bundle = "\
+;@@QUERY f|postcondition|1:1|x=x\n(declare-const x Int)\n(assert (not (= (+ x 0) x)))\n(check-sat)\n\
+;@@QUERY f|postcondition|1:1|x=x\n(declare-const x Int)\n(assert (not (>= x 0)))\n(check-sat)\n\
+;@@QUERY f|postcondition|1:1|x=x\n(declare-const x Int)\n(assert (not (>= (* x x) 0)))\n(check-sat)\n";
+    let rep = prove_smt_bundle("pool_test", bundle, &cfg).expect("parallel prove");
+    assert_eq!(rep.obligations.len(), 3);
+    assert_eq!(rep.obligations[0].status, ObligationStatus::Proved);
+    assert_eq!(rep.obligations[1].status, ObligationStatus::Counterexample);
+    let x_val: i64 = rep.obligations[1]
+        .counterexample
+        .as_ref()
+        .and_then(|m| m.get("x"))
+        .expect("x witness")
+        .parse()
+        .expect("i64 witness");
+    assert!(x_val < 0, "expected negative witness, got {x_val}");
+    assert_eq!(rep.obligations[2].status, ObligationStatus::Proved);
+
+    let bad = ";@@QUERY f|postcondition|1:1|x=x\n(declare-const x Int)\n(assert (no_such_fn x))\n(check-sat)\n";
+    assert!(matches!(
+        prove_smt_bundle("pool_test", bad, &cfg),
+        Err(SmtError::SolverProtocol(_))
+    ));
+    let after = prove_smt_bundle(
+        "pool_test",
+        ";@@QUERY f|postcondition|1:1|x=x\n(declare-const x Int)\n(assert (not (= (+ x 0) x)))\n(check-sat)\n",
+        &cfg,
+    )
+    .expect("worker recovers cleanly");
+    assert_eq!(after.obligations[0].status, ObligationStatus::Proved);
+}
+
+#[cfg(unix)]
+#[test]
+fn hard_timeout_watchdog_kills_hung_solver_and_returns_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+    use terrane::smt::{ObligationStatus, Z3Config, prove_smt_bundle};
+
+    let dir = std::env::temp_dir().join(format!("terrane_z3_hang_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let script_path = dir.join("hang_z3.sh");
+    std::fs::write(&script_path, "#!/bin/sh\nsleep 30\n").expect("write hang script");
+    let mut perms = std::fs::metadata(&script_path).expect("meta").permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&script_path, perms).expect("chmod");
+
+    let cfg = Z3Config {
+        binary: script_path.to_string_lossy().into_owned(),
+        timeout_ms: 50,
+        use_cache: false,
+    };
+    let start = Instant::now();
+    let rep = prove_smt_bundle("hang", ";@@QUERY f|postcondition|1:1|\n(check-sat)\n", &cfg)
+        .expect("watchdog returns Unknown");
+    let elapsed = start.elapsed();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(rep.obligations[0].status, ObligationStatus::Unknown);
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "watchdog took too long: {elapsed:?}"
+    );
+}
+
+fn fs_test_wasm() -> Vec<u8> {
+    let src = r"(module test/fs_rt
+      (fn w (params (ref p bytes) (ref d bytes)) (eff alloc fs) (ret i64) (body (ret (select (host fs.write_bytes p d) 1 0))))
+      (fn e (params (ref p bytes)) (eff alloc fs) (ret i64) (body (ret (select (host fs.exists p) 1 0))))
+      (fn r (params (ref p bytes)) (eff alloc fs) (ret bytes) (body (ret (host fs.read_bytes p))))
+      (fn l (params (ref p bytes)) (eff alloc fs) (ret bytes) (body (ret (host fs.list p))))
+      (fn d (params (ref p bytes)) (eff alloc fs) (ret i64) (body (ret (select (host fs.delete p) 1 0)))))";
+    terrane::wasm::emit_wasm(&terrane::wasm::parse_module(src).expect("parse")).expect("emit")
+}
+
+fn fs_call_i64(wasm: &[u8], cfg: &terrane::wasm::RunConfig, f: &str, args: &[&[u8]]) -> i64 {
+    let wargs: Vec<_> = args
+        .iter()
+        .map(|b| terrane::wasm::WasmArg::Bytes(b))
+        .collect();
+    terrane::wasm::run_wasm_args(wasm, f, &wargs, terrane::wasm::OutputKind::Scalar, cfg)
+        .expect(f)
+        .return_i64
+}
+
+fn fs_call_bytes(wasm: &[u8], cfg: &terrane::wasm::RunConfig, f: &str, p: &str) -> Vec<u8> {
+    terrane::wasm::run_wasm_args(
+        wasm,
+        f,
+        &[terrane::wasm::WasmArg::Bytes(p.as_bytes())],
+        terrane::wasm::OutputKind::Bytes,
+        cfg,
+    )
+    .expect(f)
+    .output_bytes
+    .unwrap_or_default()
+}
+
+#[test]
+fn confined_host_fs_supports_crud_read_only_size_cap_and_rejects_symlinks() {
+    use std::collections::BTreeMap;
+    use terrane::wasm::RunConfig;
+
+    let wasm = fs_test_wasm();
+    let root = std::env::temp_dir().join(format!(
+        "terrane_host_fs_e2e_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    let outside = root.with_extension("outside");
+    std::fs::create_dir_all(&root).expect("create root");
+    std::fs::write(&outside, b"secret").expect("write outside");
+
+    let cfg = RunConfig {
+        fs_host_root: Some(root.clone()),
+        fs_max_file_bytes: 16,
+        ..RunConfig::default()
+    };
+    assert_eq!(
+        fs_call_i64(&wasm, &cfg, "w", &[b"sub/hello.txt", b"terrane"]),
+        1
+    );
+    assert_eq!(fs_call_i64(&wasm, &cfg, "e", &[b"sub/hello.txt"]), 1);
+    assert_eq!(fs_call_bytes(&wasm, &cfg, "r", "sub/hello.txt"), b"terrane");
+    assert_eq!(fs_call_bytes(&wasm, &cfg, "l", ""), b"sub/hello.txt");
+    assert_eq!(fs_call_bytes(&wasm, &cfg, "l", "sub"), b"sub/hello.txt");
+    assert_eq!(fs_call_bytes(&wasm, &cfg, "l", "sub/"), b"sub/hello.txt");
+    assert!(fs_call_bytes(&wasm, &cfg, "l", "/").is_empty());
+    assert!(fs_call_bytes(&wasm, &cfg, "l", "sub//").is_empty());
+    assert_eq!(fs_call_bytes(&wasm, &cfg, "l", "../escape"), b"");
+    assert_eq!(fs_call_i64(&wasm, &cfg, "w", &[b"big.txt", &[b'x'; 32]]), 0);
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, root.join("escape_link")).expect("symlink");
+        assert_eq!(fs_call_i64(&wasm, &cfg, "e", &[b"escape_link"]), 0);
+        assert_eq!(fs_call_bytes(&wasm, &cfg, "r", "escape_link"), b"");
+        assert_eq!(fs_call_bytes(&wasm, &cfg, "l", ""), b"sub/hello.txt");
+        assert_eq!(fs_call_i64(&wasm, &cfg, "w", &[b"escape_link", b"x"]), 0);
+        assert_eq!(fs_call_i64(&wasm, &cfg, "d", &[b"escape_link"]), 0);
+    }
+
+    let mut mounts = BTreeMap::new();
+    mounts.insert("r0".to_owned(), root.clone());
+    let mounted = RunConfig {
+        fs_host_mounts: mounts,
+        fs_read_only: true,
+        ..RunConfig::default()
+    };
+    assert_eq!(fs_call_i64(&wasm, &mounted, "e", &[b"r0/sub/hello.txt"]), 1);
+    assert_eq!(
+        fs_call_bytes(&wasm, &mounted, "r", "r0/sub/hello.txt"),
+        b"terrane"
+    );
+    assert_eq!(fs_call_i64(&wasm, &mounted, "e", &[b"r1/sub/hello.txt"]), 0);
+    assert_eq!(
+        fs_call_bytes(&wasm, &mounted, "l", "r0"),
+        b"r0/sub/hello.txt"
+    );
+    assert_eq!(
+        fs_call_bytes(&wasm, &mounted, "l", "r0/"),
+        b"r0/sub/hello.txt"
+    );
+    assert_eq!(
+        fs_call_bytes(&wasm, &mounted, "l", "r0/sub/"),
+        b"r0/sub/hello.txt"
+    );
+    assert_eq!(fs_call_i64(&wasm, &mounted, "w", &[b"r0/ro.txt", b"no"]), 0);
+
+    let ro = RunConfig {
+        fs_host_root: Some(root.clone()),
+        fs_read_only: true,
+        ..RunConfig::default()
+    };
+    assert_eq!(fs_call_i64(&wasm, &ro, "w", &[b"ro.txt", b"no"]), 0);
+    assert_eq!(fs_call_i64(&wasm, &ro, "d", &[b"sub/hello.txt"]), 0);
+    assert_eq!(fs_call_i64(&wasm, &cfg, "d", &[b"sub/hello.txt"]), 1);
+    assert_eq!(fs_call_i64(&wasm, &cfg, "e", &[b"sub/hello.txt"]), 0);
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_file(&outside);
+}

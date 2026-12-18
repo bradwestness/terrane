@@ -132,19 +132,3 @@ fn disk_entry_path(key: [u8; 32]) -> Option<PathBuf> {
     let hex_str = hex.as_str();
     Some(root.join(&hex_str[..2]).join(format!("{hex_str}.ok")))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::proof_cache_key;
-
-    #[test]
-    fn proof_cache_key_is_deterministic_and_version_scoped() {
-        let a = proof_cache_key("Z3 version 4.13.0", "(assert false)\n(check-sat)");
-        let b = proof_cache_key("Z3 version 4.13.0", "(assert false)\n(check-sat)");
-        let c = proof_cache_key("Z3 version 4.14.0", "(assert false)\n(check-sat)");
-        let d = proof_cache_key("Z3 version 4.13.0", "(assert true)\n(check-sat)");
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-        assert_ne!(a, d);
-    }
-}

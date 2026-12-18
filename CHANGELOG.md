@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Z3-Proved Non-Truncating `copy_slice` & Explicit Cap Errors (`cli/verify/driver`):** Replaced the silent empty-slice fallback in `plates/cli/verify/.trn/driver.trn::copy_slice` with a Z3-enforced `MAX_SLICE_BYTES` (`64 MiB`) precondition and exact-length postcondition propagated from `exec_pass` and its callers into `unwrap_ok_copy`, and split `exec_pass`'s oversized-payload error from `wasm.exec truncated payload` so cap mismatches fail explicitly instead of passing empty ASTs downstream.
 
 ### Changed
+- **Stage-0 Rust Burn-Down — Batch G Wave 3 (Sub-18k Milestone: Merge `cli/mcp_bridge.rs` & Extract Final Inline `src/` Tests, -197 Rust LOC):**
+  - Merged `crates/terrane/src/cli/mcp_bridge.rs` (`54` LOC) into `crates/terrane/src/cli/mcp.rs` (`85 → 84` files).
+  - Extracted the final 3 inline `#[cfg(test)]` blocks from `crates/terrane/src/{smt/cache.rs, smt/pool.rs, wasm/fs_rt.rs}` (`-179` LOC) into `crates/terrane/tests/runtime_unit_e2e.rs` (testing `proof_cache_key`, parallel Z3 pool SAT/UNSAT + watchdog recovery via `prove_smt_bundle`, and confined host FS CRUD/mounts/read-only/size-cap/symlink-rejection end-to-end through `run_wasm_args`; zero inline `#[cfg(test)]` blocks remain in `crates/terrane/src/`).
+  - Ratcheted `scripts/rust-loc-budget.txt` from `18,180` to `17,983` (`-197` Rust LOC; `-5,826` Rust LOC cumulative).
 - **Stage-0 Rust Burn-Down — Batch G Wave 2 (Retire `spec/oci_sha256.rs` & `spec/plate_discover.rs`, Deduplicate CLI Bridges & Extract Sanitizer Tests, -131 Rust LOC):**
   - Deleted zero-caller `crates/terrane/src/spec/oci_sha256.rs` (`33` LOC) and `crates/terrane/src/spec/plate_discover.rs` (`201` LOC), folding slimmed `resolve_plate_target` into `spec/plate.rs` and `resolve_linked_trn_source` into `spec/linker.rs`.
   - Exposed `spec/policy::ancestor_plate_files` and deduplicated `cli/self_host_cmd.rs` (`compile_checked_wasm` + ancestor policy walking).
