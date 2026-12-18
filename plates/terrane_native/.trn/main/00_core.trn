@@ -160,7 +160,7 @@
           (ret 1)))))
 
   (fn run_emit
-    (params (ref path bytes) (ref out_path bytes) (val is_native bool))
+    (params (ref path bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -172,7 +172,7 @@
       (let chk (call compiler/ir_checker::check_module src ast))
       (if (or (lt (len chk) 2) (gt (load chk 0) 0))
         (then (do (host io.write_err "emit failed: static check error\n")) (ret 1)))
-      (ret (call emit_checked_src src ast out_path is_native))))
+      (ret (call emit_checked_src src ast out_path is_native is_comp))))
 
   (fn emit_native_quiet
     (params (ref src bytes) (ref out_path bytes))
@@ -196,7 +196,7 @@
       (ret (len payload))))
 
   (fn emit_checked_src
-    (params (ref src bytes) (ref ast buf) (ref out_path bytes) (val is_native bool))
+    (params (ref src bytes) (ref ast buf) (ref out_path bytes) (val is_native bool) (val is_comp bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -209,6 +209,29 @@
         (else
           (let wasm (call compiler/wasm_emit::emit_module src ast))
           (if (eq (len wasm) 0) (then (do (host io.write_err "error: wasm emission failed\n")) (ret 1)))
+          (if is_comp
+            (then
+              (if (or (gt (len wasm) 33554432) (gt (len src) 4194303))
+                (then (do (host io.write_err "error: module exceeds component input limit\n")) (ret 1)))
+              (let req_env (call cli/spec/ir_meta::encode_component_req wasm src))
+              (if (or (lt (len req_env) 2) (ne (load_u8 req_env 0) 0))
+                (then (do (host io.write_err "error: component metadata encode failed\n")) (ret 1)))
+              (let req (subslice_bytes req_env 1 (sub (len req_env) 1)))
+              (if (gt (len req) 67108864)
+                (then (do (host io.write_err "error: component request exceeds 64 MiB\n")) (ret 1)))
+              (let comp_env (call cli/component/emit::emit_component req))
+              (if (or (lt (len comp_env) 2) (ne (load_u8 comp_env 0) 0))
+                (then
+                  (do (host io.write_err "error: component emit failed: "))
+                  (if (gt (len comp_env) 1)
+                    (then (do (host io.write_err (subslice_bytes comp_env 1 (sub (len comp_env) 1))))))
+                  (do (host io.write_err "\n"))
+                  (ret 1)))
+              (let comp (subslice_bytes comp_env 1 (sub (len comp_env) 1)))
+              (if (not (host fs.write_bytes out_path comp))
+                (then (do (host io.write_err "error: failed writing component\n")) (ret 1)))
+              (do (host io.write_bytes "component emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len comp)) (host io.write_bytes " bytes)\n"))
+              (ret 0)))
           (let ok (host fs.write_bytes out_path wasm))
           (if (not ok) (then (do (host io.write_err "error: failed writing wasm\n")) (ret 1)))
           (do (host io.write_bytes "wasm emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len wasm)) (host io.write_bytes " bytes)\n"))
@@ -499,13 +522,11 @@
       (if (eq cmd 4)
         (then
           (let out_p (call find_tlv_bytes res 14))
-          (let is_nat (call has_tlv_tag res 34))
-          (ret (call run_emit file out_p is_nat))))
+          (ret (call run_emit file out_p (call has_tlv_tag res 34) (call has_tlv_tag res 31)))))
       (if (eq cmd 5)
         (then
           (let out_p (call find_tlv_bytes res 14))
-          (let is_nat (call has_tlv_tag res 34))
-          (ret (call run_build_plate file out_p is_nat))))
+          (ret (call run_build_plate file out_p (call has_tlv_tag res 34) (call has_tlv_tag res 31)))))
       (if (eq cmd 6) (then (ret (call run_native_exec file (call collect_tlv_bytes_nul res 20)))))
       (if (eq cmd 7)
         (then
@@ -547,5 +568,7 @@
           (ret (call run_lint_target file is_core))))
       (if (eq cmd 21)
         (then (ret (call run_openapi file (call find_tlv_bytes res 14)))))
+      (if (eq cmd 22)
+        (then (ret (call run_plate_compose file (call collect_tlv_bytes_nul res 32) (call find_tlv_bytes res 14)))))
       (do (host io.write_err "error: command not yet enabled in terrane_native\n"))
       (ret 2))))

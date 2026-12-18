@@ -82,3 +82,6 @@ jobs:
           /tmp/terrane-native-s2 verify plates/orders_api/api.trn.v.md
           /tmp/terrane-native-s2 test plates
           /tmp/terrane-native-s2 graph plates/std/core/.trn/fmt.trn
+          /tmp/terrane-native-s2 build plates/greeter --component -o /tmp/tn-greeter.comp.wasm
+          /tmp/terrane-native-s2 emit plates/std/core/.trn/fmt.trn --component -o /tmp/tn-fmt.comp.wasm
+          /tmp/terrane-native-s2 plate compose /tmp/tn-greeter.comp.wasm --dep fmt=/tmp/tn-fmt.comp.wasm --out /tmp/tn-composed.comp.wasm
