@@ -100,10 +100,11 @@
       ; x9 = ro_len; str x9, [x0, #0]
       (do (call a64_mov_i64_reg ctx 9 ro_len))
       (do (call a64_insn ctx 4177526793))
-      ; adr x1, <ro_reloc>; str x1, [x0, #8]
+      ; adrp x1, <ro_page>; add x1, x1, #<ro_page_off>; str x1, [x0, #8]
       (let st (get ctx st))
       (do (call add_ro_reloc ctx (load st 0) ro_off))
-      (do (call a64_insn ctx 268435457))
+      (do (call a64_insn ctx 2415919105))
+      (do (call a64_insn ctx 2432696353))
       (do (call a64_insn ctx 4177527809))))
 
   ; (alloc n) [is_buf=true -> n*8 bytes] / (alloc_bytes n) [is_buf=false -> n bytes]

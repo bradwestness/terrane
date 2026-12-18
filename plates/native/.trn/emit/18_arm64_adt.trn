@@ -12,7 +12,8 @@
       (do (call a64_insn ctx 4177526793))
       (let st (get ctx st))
       (do (call add_ro_reloc ctx (load st 0) ro_off))
-      (do (call a64_insn ctx 268435457))
+      (do (call a64_insn ctx 2415919105))
+      (do (call a64_insn ctx 2432696353))
       (do (call a64_insn ctx 4177527809))))
 
   (fn a64_patch_bne

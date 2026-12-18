@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Bare-Metal Zero-Rust MCP Server (`terrane-native mcp`) & ARM64 `adrp+add` ±4 GiB Addressing:**
+  - Upgraded ARM64 Mach-O rodata addressing in `plates/native/.trn/emit/{10_arm64,15_arm64_mem,18_arm64_adt}.trn` from `adr` (`±1 MiB`) to `adrp + add` (`±4 GiB`), raising `plates/native/macho` `MAX_BODY` to `2 MiB` (`190/190` proofs; `native/emit`: `3,381/3,381` proofs, `60,905 B` Wasm; `cli.wasm = 884,634 B`).
+  - Added full JSON-RPC 2.0 stdio MCP compiler-oracle server (`terrane-native mcp`) to `plates/terrane_native/` composing `cli/mcp/proto` + `std/json/parser` + `compiler/{sexpr_lexer,sexpr_parser,ir_checker,smt_vcgen}` + direct-kernel `(host smt.z3 ...)` — verified live on both Apple Silicon macOS ARM64 and Linux x86-64 CI (`initialize`, `notifications/initialized`, `tools/list`, and live `tools/call` `terrane_prove_fn` proving `43/43` obligations on `std/core/fmt`).
 - **Direct-Kernel `fs.list`, Recursive Bare-Metal `lint plates`, & Bare-Metal `verify` (`plates/native/`, `plates/terrane_native/`):**
   - Added direct-kernel `(host fs.list <dir>)` via macOS ARM64 `SYS_getdirentries64` (`344`) and Linux x86-64 `SYS_getdents64` (`217`) in `plates/native/.trn/emit/{19b_arm64_cli,29b_x86_64_cli}.trn` (expanding `EmitState.st` to `64` slots; `3,377/3,377` Z3 proofs, `60,843 B` Wasm; `cli.wasm = 884,570 B`).
   - **Dogfooding fix:** caught and fixed `(elif <cond> <stmt...>)` direct-body lowering (without nested `(then ...)`) in both ARM64 & x86-64 native backends while linting all 180 specs in `plates/` on bare metal.
