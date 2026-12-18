@@ -13,10 +13,11 @@ use crate::spec::plate::{
 };
 use crate::spec::plate_plan::inspect_plate;
 use crate::spec::policy::{effects_to_mask, mask_to_effects, pack_cap_flags};
+use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, CompileVerifyOutcome, CompileVerifyRequest, RunConfig, TypedVal,
-    check_module_caps_self_hosted, parse_module, run_compile_verify_self_hosted, run_wasm,
-    run_wasm_typed,
+    BOOTSTRAP_CLI_WASM, CompileVerifyOutcome, CompileVerifyRequest, RunConfig, TypedVal, WasmArg,
+    call_cli_bytes, check_module_caps_self_hosted, parse_module, run_compile_verify_self_hosted,
+    run_wasm, run_wasm_typed,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -373,48 +374,49 @@ fn parse_entrypoint_args(
     params: &[crate::ir::Param],
     raw_args: &[String],
 ) -> Result<Vec<TypedVal>, String> {
-    if params.is_empty() {
-        if !raw_args.is_empty() {
-            return Err(format!(
-                "entrypoint takes 0 arguments, but {} argument(s) were supplied",
-                raw_args.len()
-            ));
-        }
-        return Ok(Vec::new());
+    let mut w = TlvWriter::with_capacity(128);
+    w.push_u32(params.len());
+    for p in params {
+        w.push_u32_str(&p.name);
+        let tag = match p.ty {
+            Type::I64 => 1u8,
+            Type::I32 => 2,
+            Type::Bool => 3,
+            Type::Bytes => 4,
+            _ => 0,
+        };
+        w.push_u8(tag);
+        w.push_u32_str(&p.ty.to_string());
     }
-    if params.len() == 1 && params[0].ty == Type::Bytes {
-        let joined = raw_args.join("\n");
-        return Ok(vec![TypedVal::Bytes(joined.into_bytes())]);
+    w.push_u32(raw_args.len());
+    for a in raw_args {
+        w.push_u32_str(a);
     }
-    if params.len() != raw_args.len() {
-        return Err(format!(
-            "entrypoint expects {} argument(s), got {}",
-            params.len(),
-            raw_args.len()
-        ));
+    let raw = call_cli_bytes(
+        "parse_entrypoint_args",
+        &[WasmArg::Bytes(&w.into_vec())],
+        50_000_000,
+    )
+    .map_err(|e| format!("cli.wasm::parse_entrypoint_args failed: {e}"))?;
+    let Some((&status, rest)) = raw.split_first() else {
+        return Err("cli.wasm::parse_entrypoint_args returned empty response".to_owned());
+    };
+    if status != 0 {
+        return Err(String::from_utf8_lossy(rest).into_owned());
     }
-    let mut out = Vec::with_capacity(params.len());
-    for (p, raw) in params.iter().zip(raw_args.iter()) {
-        let val =
-            match p.ty {
-                Type::I64 => TypedVal::I64(raw.parse::<i64>().map_err(|e| {
-                    format!("invalid i64 argument '{}' for '{}': {e}", raw, p.name)
-                })?),
-                Type::I32 => TypedVal::I32(raw.parse::<i32>().map_err(|e| {
-                    format!("invalid i32 argument '{}' for '{}': {e}", raw, p.name)
-                })?),
-                Type::Bool => TypedVal::Bool(raw.parse::<bool>().map_err(|e| {
-                    format!("invalid bool argument '{}' for '{}': {e}", raw, p.name)
-                })?),
-                Type::Bytes => TypedVal::Bytes(raw.as_bytes().to_vec()),
-                ref other => {
-                    return Err(format!(
-                        "unsupported CLI entrypoint parameter type '{other}' for '{}'",
-                        p.name
-                    ));
-                }
-            };
-        out.push(val);
+    let mut r = TlvReader::new(rest, "parse_entrypoint_args");
+    let e = |err: crate::wasm::RuntimeError| err.to_string();
+    let cnt = r.read_u32().map_err(e)?;
+    let mut out = Vec::with_capacity(cnt);
+    for _ in 0..cnt {
+        let v = match r.read_u8().map_err(e)? {
+            1 => TypedVal::I64(r.read_i64().map_err(e)?),
+            2 => TypedVal::I32(i32::try_from(r.read_i64().map_err(e)?).unwrap_or(0)),
+            3 => TypedVal::Bool(r.read_u8().map_err(e)? != 0),
+            4 => TypedVal::Bytes(r.read_bytes().map_err(e)?),
+            t => return Err(format!("unsupported entrypoint arg tag {t}")),
+        };
+        out.push(v);
     }
     Ok(out)
 }

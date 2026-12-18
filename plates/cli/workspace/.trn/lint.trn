@@ -19,7 +19,7 @@
       (do (call sb::str_buf_push_u8 out st))
       (do (call sb::str_buf_push_bytes out msg))
       (let fin (call sb::str_buf_finish out))
-      (if (lt (len fin) 1) (then (ret "\x02lint_specs: output buffer overflow")))
+      (if (lt (len fin) 1) (then (let fb (alloc_bytes 1)) (store_u8 fb 0 2) (ret fb)))
       (ret fin)))
 
 
@@ -280,7 +280,7 @@
           (do (call sb::str_buf_push_bytes out prof))
           (do (call sb::str_buf_push_bytes out ") checks\n"))))
       (let fin (call sb::str_buf_finish out))
-      (if (lt (len fin) 1) (then (ret "\x02lint_specs: report overflow")))
+      (if (lt (len fin) 1) (then (let fb (alloc_bytes 1)) (store_u8 fb 0 2) (ret fb)))
       (ret fin)))
 
   (fn parse_roots

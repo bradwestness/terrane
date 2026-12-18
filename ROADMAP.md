@@ -3,10 +3,10 @@
 Forward-looking priorities for **Terrane** on the path to **zero-Rust, turtles-all-the-way-down self-hosting**, mechanical zero-review-loop verification, executable capability-confined Plates, and native AOT execution. Completed work lives in [CHANGELOG.md](CHANGELOG.md).
 
 ## Now
-1. **Stage-0 Rust Burn-Down (23.8k -> ~4k LOC, Pure `.trn` Self-Hosting):** Stop expanding `crates/terrane/` (enforced by the ratcheting `scripts/rust-loc-budget.txt` gate) and migrate all remaining non-kernel Rust into verified `.trn` Plates:
-   - **Remaining Spec Verification, Markdown Decoding & Test Runner Orchestration -> `plates/cli/`** (retires remaining glue in `spec/{verify,markdown,markdown_values,test_runner,plate,workspace}.rs` and `wasm/self_host_*.rs`; scenario, Mermaid, property, stress, stateful, and `Expect Failure` runners already live in `plates/cli/verify/scenarios`).
+1. **Stage-0 Rust Burn-Down (22.8k -> ~4k LOC, Pure `.trn` Self-Hosting):** Stop expanding `crates/terrane/` (enforced by the ratcheting `scripts/rust-loc-budget.txt` gate) and migrate all remaining non-kernel Rust into verified `.trn` Plates:
+   - **Remaining Spec Verification, Markdown Decoding & Test Runner Orchestration -> `plates/cli/`** (retires remaining glue in `spec/{verify,markdown,markdown_values,test_runner,plate}.rs` and `wasm/self_host_*.rs`; scenario runners, policy-chain/ancestor composition, `_plate.trn.v.md` manifest parsing, test discovery, lint, OpenAPI, HTTP route dispatch, and checker diagnostic formatting already live in `plates/cli/`).
    - **End-to-End CLI & MCP Pipeline inside `plates/cli/`** (retires ~8k–9k lines across `cli/`, `ir/`, and `wasm/self_host_*.rs`, leaving only the minimal Wasmtime + capability syscall kernel).
-   - **Remaining OCI Registry Client Protocol -> `plates/cli/oci/`** (retires remaining `spec/oci.rs` & `oci_http.rs` manifest/upload protocol orchestration).
+   - **Remaining OCI Registry Transport -> `plates/cli/oci/`** (manifest/config/Bearer codecs already live in `plates/cli/oci/manifest`; remaining `spec/oci.rs` & `oci_http.rs` blob upload/pull orchestration moves once `cli` gains capability-confined HTTP client transport).
 2. **Zero-Rust Native Self-Hosting (`plates/compiler/native_emit.trn` + `std/sys`):** Emit standalone native x86-64/ARM64 ELF/Mach-O binaries directly from verified `.trn` with minimal inline OS syscall wrappers (`std/sys`), compiling `plates/cli/` into a native `terrane` executable and retiring `Cargo.toml` / `crates/` completely (0 lines of Rust).
 
 ## Next

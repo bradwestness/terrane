@@ -18,7 +18,7 @@
       (do (call sb::str_buf_push_u8 out 1))
       (do (call sb::str_buf_push_bytes out msg))
       (let fin (call sb::str_buf_finish out))
-      (if (lt (len fin) 1) (then (ret "\x01openapi: error buffer overflow")))
+      (if (lt (len fin) 1) (then (let fb (alloc_bytes 1)) (store_u8 fb 0 1) (ret fb)))
       (ret fin)))
 
   (fn mk_ok
@@ -32,7 +32,7 @@
       (do (call sb::str_buf_push_u32_bytes out spec_rel))
       (do (call sb::str_buf_push_bytes out json))
       (let fin (call sb::str_buf_finish out))
-      (if (lt (len fin) 1) (then (ret "\x01openapi: output buffer overflow")))
+      (if (lt (len fin) 1) (then (let fb (alloc_bytes 1)) (store_u8 fb 0 1) (ret fb)))
       (ret fin)))
 
 
@@ -64,7 +64,7 @@
       (do (call sb::str_buf_push_bytes out ": "))
       (do (call sb::str_buf_push_bytes out (call hm::spec_err_msg code)))
       (let fin (call sb::str_buf_finish out))
-      (if (lt (len fin) 1) (then (ret "\x01spec parse error")))
+      (if (lt (len fin) 1) (then (ret (call mk_err "spec parse error"))))
       (ret fin)))
 
   (fn apply_one_policy_path

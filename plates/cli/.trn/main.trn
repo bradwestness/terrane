@@ -679,10 +679,16 @@
       (if (eq mode 0)
         (then (ret (call cli/doc/openapi::export_openapi_file target display_label))))
       (if (gt (len target) 256)
-        (then (ret "\x01plate name exceeds 256 bytes")))
+        (then
+          (let fb (alloc_bytes 1))
+          (store_u8 fb 0 1)
+          (ret fb)))
       (let plan (call cli/plate/resolver::resolve_plate target))
       (if (gt (len plan) 4194304)
-        (then (ret "\x01resolve_plate plan exceeds 4 MB")))
+        (then
+          (let fb (alloc_bytes 1))
+          (store_u8 fb 0 1)
+          (ret fb)))
       (ret (call cli/doc/openapi::export_openapi_from_plan plan))))
 
   (fn format_source_snippet
@@ -726,4 +732,39 @@
     (ens (ge (len result) 5))
     (ret bytes)
     (body
-      (ret (call cli/workspace/policy::discover_test_specs)))))
+      (ret (call cli/workspace/policy::discover_test_specs))))
+
+  (fn parse_plate_manifest
+    (params (ref raw_md bytes))
+    (eff alloc)
+    (req (le (len raw_md) 1048576))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/manifest::parse_plate_manifest raw_md))))
+
+  (fn is_module_source
+    (params (ref source bytes))
+    (eff)
+    (req (le (len source) 4194304))
+    (ret bool)
+    (body
+      (ret (call cli/workspace/paths::is_module_source source))))
+
+  (fn derive_project_slug
+    (params (ref raw_leaf bytes))
+    (eff alloc)
+    (req (le (len raw_leaf) 1024))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/paths::derive_project_slug raw_leaf))))
+
+  (fn parse_entrypoint_args
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 1048576))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/paths::parse_entrypoint_args req_tlv)))))

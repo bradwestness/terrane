@@ -147,6 +147,7 @@ pub fn run_compile_verify_self_hosted(
 
     let cfg = RunConfig {
         fuel_limit: 5_000_000_000,
+        wasm_exec_max_fuel: 4_000_000_000,
         fs_files,
         fs_read_only: true,
         fs_max_file_bytes: 16 * 1024 * 1024,

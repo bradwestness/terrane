@@ -325,7 +325,7 @@ fn handle_wasm_exec(
     let resp = match decode_exec_request(&req_bytes) {
         Ok(req) => {
             let requested_fuel = if req.fuel_limit == 0 {
-                DEFAULT_CHILD_FUEL
+                max_fuel
             } else {
                 req.fuel_limit
             };

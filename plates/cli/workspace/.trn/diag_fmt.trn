@@ -13,7 +13,7 @@
       (do (call sb::str_buf_push_u8 out 1))
       (do (call sb::str_buf_push_bytes out msg))
       (let fin (call sb::str_buf_finish out))
-      (if (lt (len fin) 1) (then (ret "\x01diag_fmt: error overflow")))
+      (if (lt (len fin) 1) (then (let fb (alloc_bytes 1)) (store_u8 fb 0 1) (ret fb)))
       (ret fin)))
 
   (fn eff_name

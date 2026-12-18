@@ -11,7 +11,7 @@
   (const MASK_ALLOC_ONLY i64 1)
 
   ; Fuel & slice budgets for child compiler passes
-  (const PASS_FUEL i64 1000000000)
+  (const PASS_FUEL i64 4000000000)
   (const VCGEN_FUEL i64 1000000000)
   (const MAX_SLICE_BYTES i64 67108864)
 

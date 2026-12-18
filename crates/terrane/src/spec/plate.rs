@@ -9,13 +9,13 @@
 
 use crate::ir::Module;
 use crate::spec::ast::{Budget, CapabilityPolicy, Spec, SpecParseError};
-use crate::spec::markdown::{is_valid_namespace, md_err};
+use crate::spec::markdown::md_err;
 use crate::spec::parse_spec;
-use crate::spec::plate_plan::inspect_plate;
-use crate::spec::policy::mask_to_effects;
-use crate::wasm::{parse_markdown_spec_self_hosted, parse_module};
+use crate::spec::plate_plan::{inspect_plate, unpack_policy_and_budget};
+use crate::wasm::tlv::TlvReader;
+use crate::wasm::{WasmArg, call_cli_bytes, parse_module};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -233,77 +233,59 @@ impl ResolvedPlate {
     }
 }
 
-/// Parses a `_plate.trn.v.md` manifest file using Terrane's self-hosted `spec_parser.wasm`.
+/// Parses a `_plate.trn.v.md` manifest file via self-hosted `cli.wasm::parse_plate_manifest`.
 pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError> {
-    let parsed = parse_markdown_spec_self_hosted(input)
-        .map_err(|e| md_err(1, format!("self-hosted spec_parser.wasm failed: {e}")))?
-        .map_err(|e| md_err(e.line.max(1), format!("plate manifest: {}", e.describe())))?;
-    if !is_valid_namespace(&parsed.name) {
-        return Err(md_err(
+    let raw = call_cli_bytes(
+        "parse_plate_manifest",
+        &[WasmArg::Bytes(input.as_bytes())],
+        100_000_000,
+    )
+    .map_err(|e| {
+        md_err(
             1,
-            format!("invalid plate namespace '{}'", parsed.name),
-        ));
+            format!("self-hosted cli.wasm::parse_plate_manifest failed: {e}"),
+        )
+    })?;
+    let mut r = TlvReader::new(&raw, "parse_plate_manifest");
+    let e = |err: crate::wasm::RuntimeError| md_err(1, err.to_string());
+    if r.read_u8().map_err(e)? != 0 {
+        let line = r.read_u32().map_err(e)?;
+        let msg = String::from_utf8_lossy(r.rest()).into_owned();
+        return Err(md_err(line, msg));
     }
-    let mut includes = Vec::new();
-    let mut seen_includes = BTreeSet::new();
-    for sub in parsed.includes {
-        if !is_valid_namespace(&sub) {
-            return Err(md_err(
-                1,
-                format!("invalid included sub-plate namespace '{sub}'"),
-            ));
-        }
-        if seen_includes.insert(sub.clone()) {
-            includes.push(sub);
-        }
-    }
+    let name = r.read_str().map_err(e)?;
+    let (capabilities, mut budget) = unpack_policy_and_budget(
+        r.read_i64().map_err(e)?,
+        r.read_i64().map_err(e)?,
+        r.read_i64().map_err(e)?,
+        r.read_i64().map_err(e)?,
+    );
+    let opt = |v: i64| (v >= 0).then(|| u32::try_from(v).unwrap_or(u32::MAX));
+    budget.max_fn_params = opt(r.read_i64().map_err(e)?);
+    budget.max_fn_branches = opt(r.read_i64().map_err(e)?);
+    budget.max_loop_depth = opt(r.read_i64().map_err(e)?);
+    budget.max_fn_lines = opt(r.read_i64().map_err(e)?);
+    budget.max_file_lines = opt(r.read_i64().map_err(e)?);
+    let includes = r.read_str_list().map_err(e)?;
+    let entrypoint = if r.read_u8().map_err(e)? != 0 {
+        Some(PlateEntrypoint {
+            module: r.read_str().map_err(e)?,
+            function: r.read_str().map_err(e)?,
+        })
+    } else {
+        None
+    };
+    let bcnt = r.read_u32().map_err(e)?;
     let mut bindings = BTreeMap::new();
-    for b in &parsed.bindings {
-        if !is_valid_namespace(&b.iface) || !is_valid_namespace(&b.target) {
-            return Err(md_err(
-                b.line,
-                format!("invalid binding '{}' = '{}'", b.iface, b.target),
-            ));
-        }
-        if bindings.insert(b.iface.clone(), b.target.clone()).is_some() {
-            return Err(md_err(
-                b.line,
-                format!("duplicate binding for interface '{}'", b.iface),
-            ));
-        }
-    }
-    let mut comp = [None; 5];
-    for rec in parsed.raw_words.get(16..).unwrap_or(&[]).as_chunks::<6>().0 {
-        if rec[0] == 40 {
-            for (dst, &val) in comp.iter_mut().zip(&rec[1..6]) {
-                *dst = u32::try_from(val).ok();
-            }
-            break;
-        }
+    for _ in 0..bcnt {
+        bindings.insert(r.read_str().map_err(e)?, r.read_str().map_err(e)?);
     }
     Ok(PlateManifest {
-        name: parsed.name,
-        capabilities: CapabilityPolicy {
-            has_allowlist: parsed.has_allowlist,
-            allow: mask_to_effects(parsed.allow_mask),
-            deny: mask_to_effects(parsed.deny_mask),
-        },
-        budget: Budget {
-            max_wasm_bytes: parsed.max_wasm_bytes,
-            max_arena_bytes: parsed.max_arena_bytes,
-            max_fuel: parsed.max_fuel,
-            smt_mode: parsed.smt_mode_explicit.then_some(parsed.smt_mode),
-            max_fn_params: comp[0],
-            max_fn_branches: comp[1],
-            max_loop_depth: comp[2],
-            max_fn_lines: comp[3],
-            max_file_lines: comp[4],
-        },
+        name,
+        capabilities,
+        budget,
         includes,
-        entrypoint: parsed.entrypoint.map(|e| PlateEntrypoint {
-            module: e.module,
-            function: e.function,
-        }),
+        entrypoint,
         bindings,
     })
 }
