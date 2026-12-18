@@ -1,13 +1,54 @@
-//! Portable `VerifiedMark` linter bridge backed by zero-import `compiler/bootstrap/spec_parser.wasm`.
+//! Portable `VerifiedMark` linter and raw-word parser bridge backed by zero-import
+//! `compiler/bootstrap/spec_parser.wasm`.
 //!
-//! Invokes `spec_parser.wasm::lint_spec_md(src, core_only)` to validate any `VerifiedMark` Core v0.2
-//! (`core_only = true`) or WebAssembly Profile (`verifiedmark-wasm/0.2`, `core_only = false`)
+//! Invokes `spec_parser.wasm::{lint_spec_md,parse_spec_md}` to validate any `VerifiedMark` Core
+//! v0.2 (`core_only = true`) or WebAssembly Profile (`verifiedmark-wasm/0.2`, `core_only = false`)
 //! Markdown specification without running Stage-0 Markdown parsing or Z3.
 
 use crate::wasm::seed_override::{PASS_SPEC_PARSER, active_seed};
-use crate::wasm::{OutputKind, RunConfig, RuntimeError, SelfHostSpecError, run_wasm_with_bytes};
+use crate::wasm::{OutputKind, RunConfig, RuntimeError, run_wasm_with_bytes};
+use serde::{Deserialize, Serialize};
 
 const HEADER_LEN: usize = 16;
+
+/// Parse error reported by `compiler/spec_parser.wasm`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfHostSpecError {
+    /// Numeric error code (`1..=17`).
+    pub code: i64,
+    /// 1-based line number where parsing failed.
+    pub line: usize,
+}
+
+impl SelfHostSpecError {
+    /// Returns a concise human-readable description of this error code.
+    #[must_use]
+    pub fn describe(&self) -> &'static str {
+        const MSGS: [&str; 17] = [
+            "missing top-level '# <spec_name>' heading",
+            "duplicate '# <spec_name>' heading",
+            "invalid spec namespace",
+            "unclosed fenced code block '```'",
+            "duplicate or conflicting Permissions, Limits, Dependencies, Constants, Bindings, or Behavior/Interface/Tests section",
+            "invalid or conflicting Permissions directive",
+            "invalid, duplicate, or out-of-range/overflow Limits directive",
+            "invalid export signature or reserved parameter name 'result'",
+            "invalid or misplaced subsection heading",
+            "invalid contract bullet or unsafe @file(...) fixture path",
+            "invalid Examples Markdown table",
+            "invalid Mermaid block (stateDiagram-v2, flowchart, or sequenceDiagram)",
+            "invalid Constants bullet",
+            "invalid Dependencies, Includes, Entrypoint, or Bindings bullet",
+            "invalid Simulate section",
+            "invalid Fuzz section",
+            "spec record buffer capacity exceeded",
+        ];
+        usize::try_from(self.code.saturating_sub(1))
+            .ok()
+            .and_then(|idx| MSGS.get(idx).copied())
+            .unwrap_or("spec parse error")
+    }
+}
 
 /// Summary metrics emitted by `spec_parser.wasm::lint_spec_md` on a valid `VerifiedMark` document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +61,49 @@ pub struct SelfHostLintSummary {
     pub scenarios: usize,
     /// Number of contract clauses (`Given`, `When`, `Returns`).
     pub contracts: usize,
+}
+
+/// Runs `spec_parser_wasm::parse_spec_md` and returns its flat 16-word header + 6-word record buffer.
+pub fn parse_spec_words_with_wasm(
+    spec_parser_wasm: &[u8],
+    src: &str,
+) -> Result<Result<Vec<i64>, SelfHostSpecError>, RuntimeError> {
+    let cfg = RunConfig {
+        fuel_limit: 5_000_000,
+        ..RunConfig::default()
+    };
+    let run = run_wasm_with_bytes(
+        spec_parser_wasm,
+        "parse_spec_md",
+        src.as_bytes(),
+        &[],
+        OutputKind::I64Buf,
+        &cfg,
+    )?;
+    let words = run
+        .output_i64s
+        .ok_or_else(|| RuntimeError::Wasmtime("spec_parser returned no i64 buffer".to_owned()))?;
+    if words.len() < HEADER_LEN {
+        return Err(RuntimeError::Wasmtime(format!(
+            "spec_parser returned truncated header ({} words)",
+            words.len()
+        )));
+    }
+    if words[0] != 0 {
+        let line = usize::try_from(words[1]).unwrap_or(1);
+        return Ok(Err(SelfHostSpecError {
+            code: words[0],
+            line,
+        }));
+    }
+    Ok(Ok(words))
+}
+
+/// Runs the embedded `spec_parser.wasm::parse_spec_md` on `src`.
+pub fn parse_spec_words_self_hosted(
+    src: &str,
+) -> Result<Result<Vec<i64>, SelfHostSpecError>, RuntimeError> {
+    parse_spec_words_with_wasm(&active_seed(PASS_SPEC_PARSER), src)
 }
 
 /// Lints `src` using the embedded zero-import `compiler/bootstrap/spec_parser.wasm` module.

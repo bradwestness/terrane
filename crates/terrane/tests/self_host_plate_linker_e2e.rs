@@ -12,8 +12,8 @@ use terrane::smt::{Z3Config, prove_smt_bundle};
 use terrane::spec::{VerifyConfig, apply_policy_ceiling, parse_spec, verify_module_against_spec};
 use terrane::wasm::{
     apply_policy_ceiling_with_wasm, check_module_caps_with_wasm, check_module_self_hosted,
-    detect_plate_cycle_with_wasm, emit_wasm, generate_vcs_for_module,
-    parse_markdown_spec_with_wasm, parse_module, precompile_aot, tree_shake_graph_with_wasm,
+    detect_plate_cycle_with_wasm, emit_wasm, generate_vcs_for_module, parse_module,
+    parse_spec_words_with_wasm, precompile_aot, tree_shake_graph_with_wasm,
 };
 
 fn repo_root() -> PathBuf {
@@ -54,15 +54,14 @@ fn assert_policy_parity(
     let c_rust = parse_spec(child_md).expect("stage0 child");
     let (eff_rust, viols_rust) = apply_policy_ceiling(&p_rust, label, &c_rust);
 
-    let p_wasm = parse_markdown_spec_with_wasm(spec_parser_wasm, policy_md)
+    let p_words = parse_spec_words_with_wasm(spec_parser_wasm, policy_md)
         .expect("wasm run policy")
         .expect("wasm parse policy");
-    let c_wasm = parse_markdown_spec_with_wasm(spec_parser_wasm, child_md)
+    let c_words = parse_spec_words_with_wasm(spec_parser_wasm, child_md)
         .expect("wasm run child")
         .expect("wasm parse child");
-    let res =
-        apply_policy_ceiling_with_wasm(plate_linker_wasm, &p_wasm.raw_words, &c_wasm.raw_words)
-            .expect("wasm policy ceiling");
+    let res = apply_policy_ceiling_with_wasm(plate_linker_wasm, &p_words, &c_words)
+        .expect("wasm policy ceiling");
 
     assert_eq!(
         res.violation_count,
@@ -187,18 +186,18 @@ fn self_hosted_plate_linker_proves_and_matches_stage0_policy_chains() {
     );
 
     // 3. Direct module capability check chained from `spec_parser.wasm` header.
-    let core_spec = parse_markdown_spec_with_wasm(
+    let core_words = parse_spec_words_with_wasm(
         &spec_parser_wasm,
         &fs::read_to_string(root.join("plates/std/core/_plate.trn.v.md")).expect("read"),
     )
     .expect("run")
     .expect("parse");
     assert_eq!(
-        check_module_caps_with_wasm(&linker_wasm, core_spec.header_words[4], 0).expect("pure"),
+        check_module_caps_with_wasm(&linker_wasm, core_words[4], 0).expect("pure"),
         0
     );
     assert_eq!(
-        check_module_caps_with_wasm(&linker_wasm, core_spec.header_words[4], 1).expect("alloc"),
+        check_module_caps_with_wasm(&linker_wasm, core_words[4], 1).expect("alloc"),
         1
     );
 }

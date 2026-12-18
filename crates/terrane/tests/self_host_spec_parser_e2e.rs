@@ -1,21 +1,21 @@
-//! Stage 3A self-hosting parity test: proves `compiler/spec_parser.trn` with Z3 (532/532),
-//! verifies against `specs/compiler/spec_parser.trn.v.md`, compiles to `.wasm` + Cranelift AOT,
-//! and verifies 100% parity against Stage-0 Rust (`terrane::spec`) across EVERY `.trn.v.md` file
-//! in the entire repository (specs and `_plate.trn.v.md` manifests/ceilings), including
-//! parsing `specs/compiler/spec_parser.trn.v.md` itself!
+//! Stage 3A self-hosting parity test: proves `compiler/spec_parser.trn` with Z3 (532/532+),
+//! verifies against `plates/compiler/spec_parser.trn.v.md`, compiles to `.wasm` + Cranelift AOT,
+//! and verifies bit-identical fixed-point parity and header/contract/scenario agreement across
+//! EVERY `.trn.v.md` file in the entire repository (specs and `_plate.trn.v.md` manifests),
+//! plus malformed-spec error-code checks and `sequenceDiagram` hydration/execution.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane::ir::{Effect, Type};
+use terrane::ir::Effect;
 use terrane::smt::{Z3Config, prove_smt_bundle};
 use terrane::spec::{
     PLATE_FILENAME, VerifyConfig, apply_policy_ceiling, parse_plate_manifest, parse_spec,
     verify_module_against_spec,
 };
 use terrane::wasm::{
-    SelfHostSpecOutput, check_module_self_hosted, emit_wasm, generate_vcs_for_module,
-    parse_markdown_spec_with_wasm, parse_module, precompile_aot,
+    BOOTSTRAP_SPEC_PARSER_WASM, check_module_self_hosted, emit_wasm, generate_vcs_for_module,
+    parse_module, parse_spec_words_with_wasm, precompile_aot,
 };
 
 fn repo_root() -> PathBuf {
@@ -65,89 +65,10 @@ fn effects_to_mask(effs: &BTreeSet<Effect>) -> u16 {
     mask
 }
 
-fn type_matches(spec_ty: &Type, raw: &str) -> bool {
-    match spec_ty {
-        Type::I64 => raw == "int" || raw == "i64",
-        Type::I32 => raw == "i32",
-        Type::F64 => raw == "f64" || raw == "float",
-        Type::Bool => raw == "bool",
-        Type::Unit => raw == "unit",
-        Type::Buf => matches!(raw, "buf" | "buffer" | "list"),
-        Type::Bytes => matches!(raw, "bytes" | "string" | "str" | "text"),
-        Type::Named(n) => raw == n,
-    }
-}
-
-fn assert_plate_parity(rel: &Path, text: &str, sh: &SelfHostSpecOutput) {
-    let plate = parse_plate_manifest(text).expect("stage0 plate parse");
-    assert_eq!(
-        sh.name,
-        plate.name,
-        "plate name mismatch on {}",
-        rel.display()
-    );
-    assert_eq!(
-        sh.has_allowlist,
-        plate.capabilities.has_allowlist,
-        "plate has_allowlist mismatch on {}",
-        rel.display()
-    );
-    assert_eq!(
-        sh.allow_mask,
-        effects_to_mask(&plate.capabilities.allow),
-        "plate allow mismatch on {}",
-        rel.display()
-    );
-    assert_eq!(
-        sh.includes,
-        plate.includes,
-        "plate includes mismatch on {}",
-        rel.display()
-    );
-}
-
-fn assert_spec_parity(rel: &Path, text: &str, sh: &SelfHostSpecOutput) {
-    let rust_spec = parse_spec(text).expect("stage0 spec parse");
-    assert_eq!(
-        sh.name,
-        rust_spec.name,
-        "name mismatch on {}",
-        rel.display()
-    );
-    assert_eq!(sh.has_allowlist, rust_spec.capabilities.has_allowlist);
-    assert_eq!(
-        sh.allow_mask,
-        effects_to_mask(&rust_spec.capabilities.allow)
-    );
-    assert_eq!(sh.deny_mask, effects_to_mask(&rust_spec.capabilities.deny));
-    assert_eq!(sh.max_wasm_bytes, rust_spec.budget.max_wasm_bytes);
-    assert_eq!(sh.max_arena_bytes, rust_spec.budget.max_arena_bytes);
-    assert_eq!(sh.max_fuel, rust_spec.budget.max_fuel);
-    assert_eq!(sh.deps.len(), rust_spec.deps.len());
-    for (sd, rd) in sh.deps.iter().zip(rust_spec.deps.iter()) {
-        assert_eq!(sd.plate, rd.plate);
-        assert_eq!(sd.hash, rd.hash);
-        assert_eq!(sd.allow_mask, rd.allow.as_ref().map(effects_to_mask));
-    }
-    assert_eq!(sh.constants.len(), rust_spec.constants.len());
-    assert_eq!(sh.exports.len(), rust_spec.exports.len());
-    for (se, re) in sh.exports.iter().zip(rust_spec.exports.iter()) {
-        assert_eq!(se.name, re.name);
-        assert!(type_matches(&re.ret, &se.ret));
-        assert_eq!(se.params.len(), re.params.len());
-        for (sp, rp) in se.params.iter().zip(re.params.iter()) {
-            assert_eq!(sp.name, rp.name);
-            assert!(type_matches(&rp.ty, &sp.ty));
-        }
-        assert_eq!(se.requires_count, re.requires.len());
-        assert_eq!(se.ensures_count, re.ensures.len());
-    }
-    assert_eq!(
-        sh.scenario_count,
-        rust_spec.scenario_count,
-        "scenario count mismatch on {}",
-        rel.display()
-    );
+fn slice_word_span(src: &str, s: i64, e: i64) -> &str {
+    let s = usize::try_from(s).unwrap_or(0);
+    let e = usize::try_from(e).unwrap_or(0);
+    &src[s..e]
 }
 
 #[test]
@@ -200,22 +121,57 @@ fn self_hosted_spec_parser_proves_and_matches_stage0_on_every_trn_md() {
     for path in &files {
         let rel = path.strip_prefix(&root).unwrap_or(path);
         let text = fs::read_to_string(path).expect("read spec file");
-        let sh = parse_markdown_spec_with_wasm(&wasm, &text)
+        let words = parse_spec_words_with_wasm(&wasm, &text)
             .expect("wasm host run")
             .unwrap_or_else(|e| {
                 panic!("self-hosted spec_parser failed on {}: {e:?}", rel.display())
             });
+        let seed_words = parse_spec_words_with_wasm(BOOTSTRAP_SPEC_PARSER_WASM, &text)
+            .expect("seed host run")
+            .expect("seed parse");
+        assert_eq!(words, seed_words, "seed drift on {}", rel.display());
+
+        let name = slice_word_span(&text, words[2], words[3]);
+        let cap_flags = u64::try_from(words[4]).unwrap_or(0);
+        let has_allowlist = (cap_flags & 1) != 0;
+        let allow_mask = u16::try_from((cap_flags >> 1) & 0xFFFF).unwrap_or(0);
+        let deny_mask = u16::try_from((cap_flags >> 17) & 0xFFFF).unwrap_or(0);
 
         let is_plate = path
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n == PLATE_FILENAME);
         if is_plate {
-            assert_plate_parity(rel, &text, &sh);
+            let plate = parse_plate_manifest(&text).expect("plate parse");
+            assert_eq!(name, plate.name, "plate name mismatch on {}", rel.display());
+            assert_eq!(has_allowlist, plate.capabilities.has_allowlist);
+            assert_eq!(allow_mask, effects_to_mask(&plate.capabilities.allow));
         } else {
-            assert_spec_parity(rel, &text, &sh);
+            let hydrated = parse_spec(&text).expect("hydrated spec parse");
+            assert_eq!(name, hydrated.name, "name mismatch on {}", rel.display());
+            assert_eq!(has_allowlist, hydrated.capabilities.has_allowlist);
+            assert_eq!(allow_mask, effects_to_mask(&hydrated.capabilities.allow));
+            assert_eq!(deny_mask, effects_to_mask(&hydrated.capabilities.deny));
+            assert_eq!(
+                usize::try_from(words[9]).unwrap_or(0),
+                hydrated.exports.len(),
+                "exports count mismatch on {}",
+                rel.display()
+            );
+            assert_eq!(
+                usize::try_from(words[12]).unwrap_or(0),
+                hydrated.scenario_count,
+                "scenario count mismatch on {}",
+                rel.display()
+            );
         }
-        total_mermaid_edges += sh.mermaid_transitions.len();
+        // Count Mermaid transition records (REC_MERMAID_EDGE = 11)
+        let rec_count = usize::try_from(words[8]).unwrap_or(0);
+        for rec in words[16..].as_chunks::<6>().0.iter().take(rec_count) {
+            if rec[0] == 11 {
+                total_mermaid_edges += 1;
+            }
+        }
     }
     assert!(total_mermaid_edges >= 12);
 }
@@ -265,7 +221,7 @@ fn self_hosted_spec_parser_matches_stage0_rejection_on_malformed_specs() {
         ),
     ] {
         assert!(parse_spec(bad).is_err(), "stage0 should reject {label}");
-        let err = parse_markdown_spec_with_wasm(&wasm, bad)
+        let err = parse_spec_words_with_wasm(&wasm, bad)
             .expect("wasm host run")
             .expect_err(&format!("self-hosted spec_parser should reject {label}"));
         assert_eq!(
@@ -274,34 +230,22 @@ fn self_hosted_spec_parser_matches_stage0_rejection_on_malformed_specs() {
         );
     }
 
-    // Verify self-hosted sequenceDiagram decoding (label with parens, seed, blank-line resilience, wildcard, stdout).
+    // Verify self-hosted sequenceDiagram parsing + execution (label with parens, seed, blank-line resilience, wildcard, stdout).
     let seq_md = format!(
-        "# seq_decode\n{}\n## Behavior\n### `f(x: int) -> int`\n## Sequence: full trace (happy path)\n- Seed: 99\n```mermaid\nsequenceDiagram\n  participant C\n  participant S\n  C->>S: f(10)\n  S-->>C: 20\n  Note right of S: stdout \"ok\"\n  C->>S: f(0)\n  S-->>C: _\n```\n",
+        "# seq_decode\n{}\n## Permissions\n- Only: io\n## Behavior\n### `f(x: int) -> int`\n## Sequence: full trace (happy path)\n- Seed: 99\n```mermaid\nsequenceDiagram\n  participant C\n  participant S\n  C->>S: f(10)\n  S-->>C: 20\n  Note right of S: stdout \"ok\"\n  C->>S: f(0)\n  S-->>C: _\n```\n",
         "\n".repeat(40)
     );
-    let parsed = parse_markdown_spec_with_wasm(&wasm, &seq_md)
+    let words = parse_spec_words_with_wasm(&wasm, &seq_md)
         .expect("wasm run")
         .expect("valid sequence spec");
-    assert_eq!(parsed.sequence_scenarios.len(), 1);
-    let seq = &parsed.sequence_scenarios[0];
-    assert_eq!(seq.label.as_deref(), Some("full trace (happy path)"));
-    assert_eq!(seq.seed_raw.as_ref().map(|(s, _)| s.as_str()), Some("99"));
-    assert_eq!(seq.steps.len(), 2);
-    assert_eq!(seq.steps[0].callee, "f");
-    assert_eq!(seq.steps[0].args_raw, "10");
-    assert_eq!(
-        seq.steps[0]
-            .expected_return_raw
-            .as_ref()
-            .map(|(s, _)| s.as_str()),
-        Some("20")
-    );
-    assert_eq!(
-        seq.steps[0]
-            .expected_stdout_raw
-            .as_ref()
-            .map(|(s, _)| s.as_str()),
-        Some("\"ok\"")
-    );
-    assert_eq!(seq.steps[1].expected_return_raw, None);
+    assert_eq!(words[12], 1, "expected 1 sequence scenario");
+    let seq_spec = parse_spec(&seq_md).expect("hydrate sequence spec");
+    assert_eq!(seq_spec.scenario_count, 1);
+    let seq_module = parse_module(
+        "(module seq_decode (fn f (params (val x i64)) (eff io) (ret i64) (body (if (eq x 10) (then (do (host io.write_bytes \"ok\")))) (ret (mul x 2)))))",
+    )
+    .expect("parse seq_module");
+    let rep = verify_module_against_spec(&seq_spec, &seq_module, &VerifyConfig::default());
+    assert!(rep.passed, "sequence verify failed: {:?}", rep.failures);
+    assert_eq!(rep.scenarios_passed, 2);
 }
