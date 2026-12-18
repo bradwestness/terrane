@@ -10,7 +10,7 @@
   (const MAX_RO i64 65536)
   (const MAX_FNS i64 256)
   (const MAX_CONSTS i64 128)
-  (const MAX_LOCALS i64 64)
+  (const MAX_LOCALS i64 256)
   (const MAX_RELOCS i64 4096)
   (const MAX_LOOP_DEPTH i64 8)
   (const MAX_LOOP_PATCHES i64 128)
@@ -24,14 +24,14 @@
   (const OFF_FN i64 0)
   (const OFF_CONST i64 1792)
   (const OFF_LOC i64 2304)
-  (const OFF_CALL_REL i64 2496)
-  (const OFF_RO_REL i64 10688)
-  (const OFF_BRK i64 18880)
-  (const OFF_CONT i64 19136)
-  (const OFF_STRUCT i64 19392)
-  (const OFF_FIELD i64 19520)
-  (const OFF_ENUM i64 20544)
-  (const OFF_VAR i64 20672)
+  (const OFF_CALL_REL i64 3072)
+  (const OFF_RO_REL i64 11264)
+  (const OFF_BRK i64 19456)
+  (const OFF_CONT i64 19712)
+  (const OFF_STRUCT i64 19968)
+  (const OFF_FIELD i64 20096)
+  (const OFF_ENUM i64 21120)
+  (const OFF_VAR i64 21248)
 
   ; Packed codegen state (`st` buf, 32 slots):
   ;  0: code_pos      1: ok (1=ok, 0=err)  2: fn_cnt        3: const_cnt
@@ -194,6 +194,20 @@
       (do (call emit_u8 ctx (band (shr_u v 8) 255)))
       (do (call emit_u8 ctx (band (shr_u v 16) 255)))
       (do (call emit_u8 ctx (band (shr_u v 24) 255)))))
+
+  (fn emit_raw_bytes
+    (params (mut ctx EmitState) (ref blob bytes))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let pos (load st 0))
+      (let n (len blob))
+      (let code (get ctx code))
+      (if (or (lt pos 0) (lt n 0) (gt pos (len code)) (gt n (sub (len code) pos)))
+        (then (do (call fail_emit ctx 3)) (ret unit)))
+      (copy_bytes code pos blob 0 n)
+      (store st 0 (add pos n))))
 
   (fn emit_i64_le
     (params (mut ctx EmitState) (val v i64))

@@ -28,18 +28,18 @@
     (eff)
     (ret unit)
     (body
-      ; sub x9, x29, #512; ldr x0, [x9, #slot*8]
-      (do (call a64_insn ctx 3506963369))
-      (do (call a64_insn ctx (bor 4181721376 (shl (band slot 63) 10))))))
+      ; sub x9, x29, #2048; ldr x0, [x9, #slot*8]
+      (do (call a64_insn ctx 3508536233))
+      (do (call a64_insn ctx (bor 4181721376 (shl (band slot 255) 10))))))
 
   (fn a64_store_local_reg
     (params (mut ctx EmitState) (val reg i64) (val slot i64))
     (eff)
     (ret unit)
     (body
-      ; sub x9, x29, #512; str xReg, [x9, #slot*8]
-      (do (call a64_insn ctx 3506963369))
-      (do (call a64_insn ctx (bor (bor 4177527072 (shl (band slot 63) 10)) (band reg 31))))))
+      ; sub x9, x29, #2048; str xReg, [x9, #slot*8]
+      (do (call a64_insn ctx 3508536233))
+      (do (call a64_insn ctx (bor (bor 4177527072 (shl (band slot 255) 10)) (band reg 31))))))
 
   (fn a64_push_x0
     (params (mut ctx EmitState))
@@ -665,10 +665,10 @@
         (let params_n (load t (add base 2)))
         (let body_n (load t (add base 3)))
         (let pcnt (call bind_fn_params ctx src ast params_n))
-        ; Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #512
+        ; Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp; sub sp, sp, #2048
         (do (call a64_insn ctx 2847898621))
         (do (call a64_insn ctx 2432697341))
-        (do (call a64_insn ctx 3506963455))
+        (do (call a64_insn ctx 3508536319))
         (if (gt pcnt 0)
           (then
             (let plim (select (gt pcnt 8) 8 pcnt))

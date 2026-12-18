@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Bare-Metal Direct-Kernel Z3 SMT Proofs (`(host smt.z3 <smt2>)`, Zero Rust):**
+  - Added direct-kernel `(host smt.z3 <smt2>)` via POSIX `pipe` + `fork` + `dup2` + `execve` (`z3 -smt2 -in`) + `wait4` in `plates/native/.trn/emit/{19b_arm64_cli,29b_x86_64_cli}.trn` (using compact `emit_raw_bytes` position-independent machine code blobs, zero rodata relocations) and registered `smt.z3` (`smt` capability) in `plates/compiler/.trn/ir_checker.trn` (`1,264/1,264` proofs).
+  - Scaled `native/emit` to `256` locals per function (`2048`-byte stack frames on ARM64 & x86-64; `3,331/3,331` Z3 proofs, `59,341 B` Wasm; `cli.wasm = 882,277 B`).
+  - Proved live bare-metal formal verification (`native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal`): compiled Terrane's real `compiler/{sexpr_lexer,sexpr_parser,smt_vcgen}` into a standalone native executable that reads `.trn` files from OS `argv` and proves valid contracts (`unsat`) / refutes broken contracts (`sat`) directly via OS `z3` on both Apple Silicon macOS ARM64 and Linux x86-64 CI.
 - **Bare-Metal Native CLI Syscalls & 16-Param Call ABI (`plates/native/emit`, `plates/compiler/ir_checker`):**
   - Added direct-kernel `(host io.args)` (capturing macOS `LC_MAIN` `x0/x1` and Linux ELF64 `[rsp]`/`[rsp+8]` `(argc, argv)` into a 16-byte arena runtime header at `x26`/`r15`), `(host io.write_err <bytes>)` (stderr fd `2`), `(host io.read_stdin)` (up to 1 MiB from stdin fd `0`), and `(host fs.mkdir <path>)` (`0755`, idempotent on `EEXIST`) to `plates/native/.trn/emit/{19b_arm64_cli,29b_x86_64_cli}.trn` and `plates/compiler/.trn/ir_checker.trn` (`1,263/1,263` proofs).
   - Upgraded both ARM64 & x86-64 native backends to a full **16-parameter stack-overflow call ABI**, `4,096` relocations (`24,576`-word `EmitState.tables`), and `512 KB` source cap (`native/emit`: `3,297/3,297` Z3 proofs, `57,711 B` Wasm; `cli.wasm = 880,269 B`; `12/12` bit-exact bootstrap passes `458,711 B`).

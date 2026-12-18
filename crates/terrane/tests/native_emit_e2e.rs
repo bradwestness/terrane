@@ -884,3 +884,106 @@ fn native_cli_argv_router_executes_bare_metal() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal() {
+    let bin = env!("CARGO_BIN_EXE_terrane");
+    let dir = std::env::temp_dir().join(format!("terrane_native_z3_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+
+    // Link Terrane's REAL self-hosted `sexpr_lexer` + `sexpr_parser` + `smt_vcgen` into a
+    // standalone bare-metal native binary that invokes OS `z3` via `(host smt.z3 ...)`!
+    let prover_spec = terrane::spec::parse_spec(
+        "# native_prover\n\n## Permissions\n- Only: `alloc, io, fs, smt`\n\n## Dependencies\n- `compiler` (allow: `alloc`)\n\n## Behavior\n\n### `main() -> int`\n\n- Returns `result >= 0`\n",
+    )
+    .expect("parse prover spec");
+    let prover_src = "(module native_prover
+  (fn main (params) (eff alloc io fs smt) (ret i64)
+    (body
+      (let path (host io.args))
+      (let src (host fs.read_bytes path))
+      (let toks (call compiler/sexpr_lexer::tokenize src))
+      (let ast (call compiler/sexpr_parser::parse_tokens toks))
+      (let smt (call compiler/smt_vcgen::generate_vcs_mode src ast 0))
+      (let out (host smt.z3 smt))
+      (do (host io.write_bytes out))
+      (if (and (ge (len out) 5) (eq (load_u8 out 0) 117) (eq (load_u8 out 1) 110) (eq (load_u8 out 2) 115) (eq (load_u8 out 3) 97) (eq (load_u8 out 4) 116))
+        (then (ret 0))
+        (else (ret 1))))))";
+    let prover_mod = terrane::wasm::parse_module(prover_src).expect("parse native_prover");
+    let linked =
+        terrane::spec::resolve_and_link(&prover_spec, &prover_mod, &[repo_root().join("plates")])
+            .expect("link compiler/{sexpr_lexer,sexpr_parser,smt_vcgen}");
+    let prover_trn = dir.join("native_prover.trn");
+    let prover_bin = dir.join("native_prover_bin");
+    fs::write(&prover_trn, terrane::ir::format_module(&linked.module))
+        .expect("write native_prover.trn");
+
+    let emit = std::process::Command::new(bin)
+        .args(["emit"])
+        .arg(&prover_trn)
+        .args(["-o"])
+        .arg(&prover_bin)
+        .arg("--native")
+        .output()
+        .expect("terrane emit --native native_prover");
+    assert!(
+        emit.status.success(),
+        "terrane emit --native native_prover failed: {}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+
+    let good_trn = dir.join("good.trn");
+    fs::write(
+        &good_trn,
+        "(module good (fn inc_pos (params (val x i64)) (eff) (req (ge x 0)) (ens (gt result x)) (ret i64) (body (ret (add x 1)))))",
+    )
+    .expect("write good.trn");
+    let bad_trn = dir.join("bad.trn");
+    fs::write(
+        &bad_trn,
+        "(module bad (fn broken (params (val x i64)) (eff) (req (ge x 0)) (ens (gt result x)) (ret i64) (body (ret (sub x 1)))))",
+    )
+    .expect("write bad.trn");
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    {
+        let r_good = std::process::Command::new(&prover_bin)
+            .arg(&good_trn)
+            .output()
+            .expect("exec native_prover good.trn");
+        assert_eq!(
+            r_good.status.code(),
+            Some(0),
+            "good.trn stdout={}",
+            String::from_utf8_lossy(&r_good.stdout)
+        );
+        assert!(
+            String::from_utf8_lossy(&r_good.stdout).starts_with("unsat"),
+            "expected unsat, got: {}",
+            String::from_utf8_lossy(&r_good.stdout)
+        );
+
+        let r_bad = std::process::Command::new(&prover_bin)
+            .arg(&bad_trn)
+            .output()
+            .expect("exec native_prover bad.trn");
+        assert_eq!(
+            r_bad.status.code(),
+            Some(1),
+            "bad.trn stdout={}",
+            String::from_utf8_lossy(&r_bad.stdout)
+        );
+        assert!(
+            String::from_utf8_lossy(&r_bad.stdout).starts_with("sat"),
+            "expected sat counterexample, got: {}",
+            String::from_utf8_lossy(&r_bad.stdout)
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
