@@ -96,6 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Z3-Proved Non-Truncating `copy_slice` & Explicit Cap Errors (`cli/verify/driver`):** Replaced the silent empty-slice fallback in `plates/cli/verify/.trn/driver.trn::copy_slice` with a Z3-enforced `MAX_SLICE_BYTES` (`64 MiB`) precondition and exact-length postcondition propagated from `exec_pass` and its callers into `unwrap_ok_copy`, and split `exec_pass`'s oversized-payload error from `wasm.exec truncated payload` so cap mismatches fail explicitly instead of passing empty ASTs downstream.
 
 ### Changed
+- Pin the VerifiedMark CI conformance corpus to the Core `v0.2.0` commit.
 - **Stage-0 Rust Burn-Down — Batch H Wave 4 (Consolidate `cli/{oci_cmd,serve_cmd}.rs` into `cli/plate_cmd.rs`, -16 Rust LOC):**
   - Folded `crates/terrane/src/cli/{oci_cmd,serve_cmd}.rs` into `crates/terrane/src/cli/plate_cmd.rs` (`84 → 82` files) and ratcheted `scripts/rust-loc-budget.txt` from `17,983` to `17,967` (`-5,842` Rust LOC cumulative).
 - **Stage-0 Rust Burn-Down — Batch G Wave 3 (Sub-18k Milestone: Merge `cli/mcp_bridge.rs` & Extract Final Inline `src/` Tests, -197 Rust LOC):**

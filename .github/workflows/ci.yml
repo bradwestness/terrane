@@ -21,10 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Checkout VerifiedMark conformance corpus
+      - name: Check out the frozen VerifiedMark corpus
         uses: actions/checkout@v7
         with:
           repository: bradwestness/verifiedmark
+          ref: 3dcc2150369b735473c713cfd31edaed0d92d289 # v0.2.0
           path: _verifiedmark
 
       - name: Install Z3 solver
