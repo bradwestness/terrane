@@ -7,8 +7,6 @@ pub mod bootstrap;
 mod bridge;
 mod bridge_mem;
 pub mod chan_rt;
-pub mod component_abi;
-pub mod component_compose;
 pub mod component_emit;
 mod component_host;
 pub mod component_rt;
@@ -52,9 +50,7 @@ pub use bootstrap::{
 pub use bridge::{
     BytesRunResult, OutputKind, WasmArg, call_cli_bytes, run_wasm_args, run_wasm_with_bytes,
 };
-pub use component_abi::{is_wasm_component, to_wit_kebab};
-pub use component_compose::compose_components;
-pub use component_emit::emit_component;
+pub use component_emit::{compose_components, emit_component, is_wasm_component, to_wit_kebab};
 pub use component_rt::{precompile_component_aot, run_component_typed};
 pub use db_rt::sanitize_db_key;
 pub use fs_rt::sanitize_vfs_path;

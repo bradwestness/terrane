@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`terrane emit --native` & `terrane build --native` CLI Integration (`plates/cli/`):**
+  - Added `--native` (`TAG_NATIVE = 34`) to `plates/cli/argv/router` (`296/296` proofs, `58` scenarios) and exported `emit_native_macho_arm64` / `emit_native_elf64_x86_64` through `plates/cli/main` (`cli.wasm = 874,866 B`, 173 KB under its 1 MB cap), and fixed multi-expression `(do e1 e2 ...)` lowering in both ARM64 & x86-64 native backends (`2,981/2,981` proofs, `53,932 B` Wasm).
+  - Wired `terrane emit <file> -o <out> --native` and `terrane build [plate] --native [-o <out>]` to emit directly executable (`chmod +x`) standalone Apple Silicon ARM64 Mach-O or Linux x86-64 ELF64 binaries via `cli.wasm` — verified end-to-end on both macOS ARM64 and Linux x86-64 CI (including cross-plate linked `std/alloc/sha256`).
+  - Consolidated `crates/terrane/src/cli/{openapi_cmd,vm_report}.rs` and `crates/terrane/src/wasm/{component_abi,component_compose}.rs` (`82 -> 78` Rust files), ratcheting `scripts/rust-loc-budget.txt` from `17,967` to `17,961` (`-5,848` Rust LOC cumulative).
 - **Self-Hosted Dual-Target Native AOT Backend (`plates/native/`, Zero Rust):**
   - Added standalone Z3-verified `plates/native/` (`native/macho`: `187/187` proofs, `8,132 B` Wasm; `native/elf64`: `52/52` proofs, `2,916 B` Wasm; `native/emit`: `2,967/2,967` proofs, `53,830 B` Wasm, strict `Overflow: checked` + VerifiedMark `## Invariants` on 4-field `EmitState`, scaled to `320 KB` code / `64 KB` rodata / `256` fns / `2048` relocs / `64 MiB` `SYS_mmap` arena / 8-arg register ABI on both ARM64 & x86-64).
   - Compiles Terrane `.trn` modules directly into **standalone, self-signed Apple Silicon ARM64 Mach-O executables** (inline FIPS 180-4 SHA-256 `LC_CODE_SIGNATURE` `CS_CodeDirectory` via `std/alloc/sha256`, zero `clang`/`ld`/`codesign`) and **static Linux x86-64 ELF64 executables** (direct Linux `syscall` ABI, zero libc/linker).

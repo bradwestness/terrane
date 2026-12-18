@@ -16,7 +16,6 @@ use cli::component_cmd::{cmd_compose_plate, cmd_run_component_file};
 use cli::init_cmd::{InitMode, cmd_init, cmd_std_list};
 use cli::lint_cmd::{LintProfile, cmd_lint};
 use cli::mcp;
-use cli::openapi_cmd::cmd_openapi;
 use cli::plate_cmd::{
     cmd_build_plate, cmd_plate_inspect, cmd_plate_verify, cmd_pull_plate, cmd_push_plate,
     cmd_run_plate, cmd_serve,
@@ -26,7 +25,7 @@ use cli::self_host_cmd::{
     cmd_run_self_hosted, cmd_verify_self_hosted,
 };
 use cli::spec_cmd::{
-    cmd_doc, cmd_graph, cmd_verify, cmd_wit, default_plates_root, parse_i64_args,
+    cmd_doc, cmd_graph, cmd_openapi, cmd_verify, cmd_wit, default_plates_root, parse_i64_args,
     resolve_trn_companion,
 };
 use cli::test_cmd::cmd_test;
@@ -73,6 +72,7 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
                 f.has(31),
                 f.has(6),
                 f.has(29),
+                f.has(34),
             )
         }
         5 => {
@@ -84,6 +84,7 @@ fn dispatch_command(cmd_id: u8, mut f: CliFields) -> Result<()> {
                 f.has(31),
                 f.has(6),
                 f.has(29),
+                f.has(34),
                 f.has(7),
                 z3,
                 json,

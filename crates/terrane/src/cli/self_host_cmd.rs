@@ -255,6 +255,37 @@ fn compile_checked_wasm(
     Ok((source, module, compiled))
 }
 
+pub(crate) fn emit_native_binary(source: &str) -> Result<(Vec<u8>, &'static str)> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let (export, kind) = ("emit_native_macho_arm64", "native ARM64 Mach-O");
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    let (export, kind) = ("emit_native_elf64_x86_64", "native Linux x86-64 ELF64");
+    let raw = terrane::wasm::call_cli_bytes(
+        export,
+        &[terrane::wasm::WasmArg::Bytes(source.as_bytes())],
+        200_000_000,
+    )
+    .with_context(|| format!("self-hosted cli.wasm::{export} failed"))?;
+    let Some((&status, payload)) = raw.split_first() else {
+        bail!("cli.wasm::{export} returned empty output");
+    };
+    if status != 0 {
+        bail!("{}", String::from_utf8_lossy(payload));
+    }
+    Ok((payload.to_vec(), kind))
+}
+
+pub(crate) fn write_executable_file(out: &Path, bytes: &[u8]) -> Result<()> {
+    fs::write(out, bytes).with_context(|| format!("failed to write '{}'", out.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(out, fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("failed to chmod '{}'", out.display()))?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::fn_params_excessive_bools)]
 pub(crate) fn cmd_emit_self_hosted(
     file: &Path,
@@ -263,18 +294,27 @@ pub(crate) fn cmd_emit_self_hosted(
     component: bool,
     aot: bool,
     release: bool,
+    native: bool,
 ) -> Result<()> {
     let (source, module, compiled) = compile_checked_wasm(file, spec, "emit Wasm")?;
-    let (bytes, kind) = finalize_wasm_artifact(
-        compiled.wasm_bytes,
-        module.as_ref(),
-        Some(&source),
-        component,
-        aot,
-        release,
-    )?;
-    fs::write(out, &bytes)
-        .with_context(|| format!("failed to write output '{}'", out.display()))?;
+    let (bytes, kind) = if native {
+        emit_native_binary(&source)?
+    } else {
+        finalize_wasm_artifact(
+            compiled.wasm_bytes,
+            module.as_ref(),
+            Some(&source),
+            component,
+            aot,
+            release,
+        )?
+    };
+    if native {
+        write_executable_file(out, &bytes)?;
+    } else {
+        fs::write(out, &bytes)
+            .with_context(|| format!("failed to write output '{}'", out.display()))?;
+    }
     println!(
         "self-hosted emit ok ({kind}): {} ({} bytes; emitter={}B, fuel={}, arena={}B)",
         out.display(),

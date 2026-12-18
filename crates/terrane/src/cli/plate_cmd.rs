@@ -1,7 +1,9 @@
 //! CLI subcommands for inspecting and verifying Terrane **Plates** (`_plate.trn.v.md`).
 
 use crate::cli::cli_workspace::{format_plate_summary_wasm, format_verify_dir_report_wasm};
-use crate::cli::self_host_cmd::finalize_wasm_artifact;
+use crate::cli::self_host_cmd::{
+    emit_native_binary, finalize_wasm_artifact, write_executable_file,
+};
 use crate::cli::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -97,6 +99,7 @@ struct PlateBuildSummary {
     bytes: usize,
     component: bool,
     aot: bool,
+    native: bool,
     release: bool,
     verified: bool,
 }
@@ -122,6 +125,7 @@ pub(crate) fn cmd_build_plate(
     component: bool,
     aot: bool,
     release: bool,
+    native: bool,
     verify: bool,
     z3: String,
     json: bool,
@@ -152,7 +156,13 @@ pub(crate) fn cmd_build_plate(
         }
     }
 
-    let out_path = out.map_or_else(|| default_build_output_path(&built, aot), Path::to_path_buf);
+    let out_path = out.map_or_else(
+        || {
+            let p = default_build_output_path(&built, aot);
+            if native { p.with_extension("") } else { p }
+        },
+        Path::to_path_buf,
+    );
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -160,16 +170,24 @@ pub(crate) fn cmd_build_plate(
             .with_context(|| format!("failed to create '{}'", parent.display()))?;
     }
 
-    let (bytes, kind) = finalize_wasm_artifact(
-        built.wasm_bytes.clone(),
-        Some(&built.module),
-        None,
-        component,
-        aot,
-        release,
-    )?;
-    fs::write(&out_path, &bytes)
-        .with_context(|| format!("failed to write '{}'", out_path.display()))?;
+    let (bytes, kind) = if native {
+        emit_native_binary(&terrane::ir::format_module(&built.module))?
+    } else {
+        finalize_wasm_artifact(
+            built.wasm_bytes.clone(),
+            Some(&built.module),
+            None,
+            component,
+            aot,
+            release,
+        )?
+    };
+    if native {
+        write_executable_file(&out_path, &bytes)?;
+    } else {
+        fs::write(&out_path, &bytes)
+            .with_context(|| format!("failed to write '{}'", out_path.display()))?;
+    }
 
     let summary = PlateBuildSummary {
         plate: built.plate.clone(),
@@ -180,6 +198,7 @@ pub(crate) fn cmd_build_plate(
         bytes: bytes.len(),
         component,
         aot,
+        native,
         release,
         verified: verify,
     };

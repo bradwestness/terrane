@@ -17,6 +17,7 @@ composing `cli/argv/router`, `cli/mcp/proto`, and `std/io/console`.
 - `cli/component` (allow: `alloc`)
 - `cli/spec` (allow: `alloc`)
 - `cli/http` (allow: `alloc`)
+- `native` (allow: `alloc`)
 
 ## Limits
 - Overflow: checked
@@ -623,6 +624,20 @@ Formats `terrane graph` output via `cli/workspace/fmt`.
 
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 0`
+
+### `emit_native_macho_arm64(source: bytes) -> bytes`
+
+Compiles a Terrane `.trn` module directly into a standalone self-signed Apple Silicon ARM64 Mach-O executable via `native/emit`.
+
+- Given `len(source) <= 262144`
+- Returns `len(result) >= 1`
+
+### `emit_native_elf64_x86_64(source: bytes) -> bytes`
+
+Compiles a Terrane `.trn` module directly into a standalone static Linux x86-64 ELF64 executable via `native/emit`.
+
+- Given `len(source) <= 262144`
+- Returns `len(result) >= 1`
 
 ### `parse_entrypoint_args(req_tlv: bytes) -> bytes`
 

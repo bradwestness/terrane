@@ -68,6 +68,7 @@
   (const TAG_COMPONENT i64 31)
   (const TAG_DEP i64 32)
   (const TAG_HASH i64 33)
+  (const TAG_NATIVE i64 34)
 
   ; Allowance bitmasks `(1 << cmd_id)`
   (const M_JSON i64 30899438)
@@ -276,6 +277,7 @@
       (let _31 (call std/alloc/str_map::str_map_insert m "--component" (call pack_flag 0 TAG_COMPONENT M_COMPONENT)))
       (let _32 (call std/alloc/str_map::str_map_insert m "--dep" (call pack_flag 1 TAG_DEP M_PLATE_COMPOSE_ONLY)))
       (let _33 (call std/alloc/str_map::str_map_insert m "--hash" (call pack_flag 1 TAG_HASH M_HASH)))
+      (let _34 (call std/alloc/str_map::str_map_insert m "--native" (call pack_flag 0 TAG_NATIVE M_AOT)))
       (ret m)))
 
   ; Returns `true` if `src[s..s+l]` is `"-h"` or `"--help"`.
