@@ -5,7 +5,10 @@ Standalone zero-Rust native `terrane` CLI entrypoint supporting `--help`, `--ver
 direct-kernel `fs.list`), `verify <spec|dir>` (single-spec and recursive directory verification
 with multi-file `.trn/` and cross-plate dependency linking), `plate inspect <name>`, `plate verify <name>`,
 `wit <spec>`, `openapi <spec> [-o <out>]`, `doc <specs_dir> --out <dir>`, `init [name] [--lib|--workspace] [--force]`,
-`std list [filter] [--plates-dir <dir>] [--json]`, `build <plate> [--native] [-o <out>]`
+`std list [filter] [--plates-dir <dir>] [--json]`, `bootstrap [--check] [--compiler-dir <dir>] [--out <dir>]`
+(compiles all 12 compiler passes + `cli.wasm` directly on bare metal and verifies bit-exact seed equality),
+`test [dir] [--filter <sub_str>]` (discovers `tests/*.trn.v.md` suites including `## Expect Failure` specs),
+`build <plate> [--native] [-o <out>]`
 (multi-module Plate resolution, cross-plate dependency linking, and bit-exact self-rebuilding),
 `emit` (`.wasm`), `emit --native` (directly executable `0755` ARM64 Mach-O & Linux x86-64 ELF64
 binaries), and `mcp` (JSON-RPC 2.0 stdio MCP compiler-oracle server via `cli/mcp/proto`, supporting

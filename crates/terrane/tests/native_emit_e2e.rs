@@ -1228,6 +1228,18 @@ fn assert_native_plate_build_and_self_rebuild(
     );
     let iv = run_s2(&["verify", init_dir.join("main.trn.v.md").to_str().unwrap()]);
     assert!(iv.contains("4/4 proofs"), "init verify stdout={iv}");
+
+    // Stage 2 zero-Rust `bootstrap --check` compiles all 12 compiler passes + `cli.wasm` on bare
+    // metal and proves bit-exact equality against every embedded seed (zero Rust, zero Wasmtime)!
+    let bs = run_s2(&["bootstrap", "--check"]);
+    assert!(
+        bs.contains("bootstrap check ok: all 12 passes match embedded seeds bit-for-bit")
+            && bs.contains("cli.wasm="),
+        "bootstrap stdout={bs}"
+    );
+    // Stage 2 bare-metal `test` runner executes positive & `Expect Failure` test suites!
+    assert!(run_s2(&["test", "plates/std/core"]).contains("test ok: 1/1 test suite(s) passed"));
+    assert!(run_s2(&["test", "plates/std/tests"]).contains("test ok: 2/2 test suite(s) passed"));
 }
 
 #[cfg(any(
