@@ -1,0 +1,581 @@
+; Shared AST helpers, symbol tables, patchable code buffer, and literal parsers for native/emit.
+(module native/emit
+  (use std/alloc/str_buf as sb)
+  (use compiler/sexpr_lexer as lex)
+  (use compiler/sexpr_parser as par)
+  (use native/macho as macho)
+  (use native/elf64 as elf)
+
+  (const MAX_CODE i64 60000)
+  (const MAX_RO i64 32768)
+  (const MAX_FNS i64 64)
+  (const MAX_CONSTS i64 64)
+  (const MAX_LOCALS i64 64)
+  (const MAX_RELOCS i64 512)
+  (const MAX_LOOP_DEPTH i64 8)
+  (const MAX_LOOP_PATCHES i64 128)
+  (const MAX_RECUR i64 64)
+
+  ; Packed codegen state (`st` i64 array, 32 slots):
+  ;  0: code_pos      1: ok (1=ok, 0=err)  2: fn_cnt        3: const_cnt
+  ;  4: loc_cnt       5: call_reloc_cnt    6: ro_reloc_cnt  7: loop_depth
+  ;  8: brk_cnt       9: cont_cnt         10: rt_i64_off   11: main_fn_idx
+  ; 12: node_cnt     13: ro_pos           14: err_code
+  ; err_code: 1=missing module, 2=missing main, 3=code overflow, 4=unsupported form,
+  ;           5=unknown symbol, 6=too many locals/fns/relocs, 7=bad literal, 8=loop nesting
+  (struct EmitState
+    (field st buf)
+    (field code bytes)
+    (field ro bytes)
+    (field fn_tbl buf)
+    (field const_tbl buf)
+    (field loc_tbl buf)
+    (field call_relocs buf)
+    (field ro_relocs buf)
+    (field brk_patches buf)
+    (field cont_patches buf))
+
+  (fn new_emit_state
+    (params (val node_cnt i64))
+    (eff alloc)
+    (req (ge node_cnt 0))
+    (ret EmitState)
+    (body
+      (let st (alloc 32))
+      (store st 1 1)
+      (store st 11 -1)
+      (store st 12 node_cnt)
+      (ret (new EmitState
+        st
+        (alloc_bytes MAX_CODE)
+        (alloc_bytes MAX_RO)
+        (alloc (mul MAX_FNS 6))
+        (alloc (mul MAX_CONSTS 3))
+        (alloc (mul MAX_LOCALS 2))
+        (alloc (mul MAX_RELOCS 2))
+        (alloc (mul MAX_RELOCS 2))
+        (alloc (mul MAX_LOOP_PATCHES 2))
+        (alloc (mul MAX_LOOP_PATCHES 2))))))
+
+  (fn fail_emit
+    (params (mut ctx EmitState) (val code i64))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (if (eq (load st 1) 1)
+        (then
+          (store st 1 0)
+          (store st 14 code)))))
+
+  (fn emit_err_bytes
+    (params (val code i64))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (switch code
+        (case 1 (ret "\x01native_emit: missing (module ...)"))
+        (case 2 (ret "\x01native_emit: missing (fn main ...)"))
+        (case 3 (ret "\x01native_emit: code or rodata buffer overflow"))
+        (case 4 (ret "\x01native_emit: unsupported IR form"))
+        (case 5 (ret "\x01native_emit: unknown symbol or function"))
+        (case 6 (ret "\x01native_emit: symbol or relocation table full"))
+        (case 7 (ret "\x01native_emit: invalid literal"))
+        (case 8 (ret "\x01native_emit: break/continue outside loop or depth exceeded"))
+        (default (ret "\x01native_emit: compilation failed")))))
+
+  (fn ast_kind
+    (params (ref ast buf) (val n i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt n 0) (gt n 1000000) (ge (add 4 (mul n 4)) (len ast))) (then (ret -1)))
+      (let rk (shr_u (load ast (add 4 (mul n 4))) 56))
+      (if (eq rk 3) (then (ret 0)))
+      (if (eq rk 1) (then (ret 1)))
+      (ret -1)))
+
+  (fn ast_a
+    (params (ref ast buf) (val n i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt n 0) (gt n 1000000) (ge (add 6 (mul n 4)) (len ast))) (then (ret -1)))
+      (let rk (shr_u (load ast (add 4 (mul n 4))) 56))
+      (if (eq rk 3) (then (ret (shr_u (load ast (add 5 (mul n 4))) 32))))
+      (ret (load ast (add 6 (mul n 4))))))
+
+  (fn ast_b
+    (params (ref ast buf) (val n i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt n 0) (gt n 1000000) (ge (add 5 (mul n 4)) (len ast))) (then (ret 0)))
+      (let rk (shr_u (load ast (add 4 (mul n 4))) 56))
+      (if (eq rk 3) (then (ret (band (load ast (add 5 (mul n 4))) 4294967295))))
+      (ret 0)))
+
+  (fn ast_next
+    (params (ref ast buf) (val n i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt n 0) (gt n 1000000) (ge (add 7 (mul n 4)) (len ast))) (then (ret -1)))
+      (ret (load ast (add 7 (mul n 4))))))
+
+  (fn src_span_eq
+    (params (ref src bytes) (val o1 i64) (val l1 i64) (val o2 i64) (val l2 i64))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne l1 l2) (then (ret false)))
+      (if (or (lt o1 0) (lt o2 0) (lt l1 0) (gt o1 (len src)) (gt o2 (len src)) (gt l1 (len src))) (then (ret false)))
+      (if (or (gt l1 (sub (len src) o1)) (gt l1 (sub (len src) o2))) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i l1)))
+        (decreases (sub l1 i))
+        (lt i l1)
+        (if (ne (load_u8 src (add o1 i)) (load_u8 src (add o2 i)))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn span_eq_lit
+    (params (ref src bytes) (val off i64) (val ln i64) (ref lit bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne ln (len lit)) (then (ret false)))
+      (if (or (lt off 0) (lt ln 0) (gt off (len src)) (gt ln (sub (len src) off))) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i ln)))
+        (decreases (sub ln i))
+        (lt i ln)
+        (if (ne (load_u8 src (add off i)) (load_u8 lit i))
+          (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn node_eq_lit
+    (params (ref src bytes) (ref ast buf) (val n i64) (ref lit bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (ne (call ast_kind ast n) 0) (then (ret false)))
+      (ret (call span_eq_lit src (call ast_a ast n) (call ast_b ast n) lit))))
+
+  (fn emit_u8
+    (params (mut ctx EmitState) (val b i64))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let pos (load st 0))
+      (let code (get ctx code))
+      (if (or (lt pos 0) (ge pos (len code)))
+        (then (do (call fail_emit ctx 3)) (ret unit)))
+      (store_u8 code pos (band b 255))
+      (store st 0 (add pos 1))))
+
+  (fn emit_u32_le
+    (params (mut ctx EmitState) (val v i64))
+    (eff)
+    (ret unit)
+    (body
+      (do (call emit_u8 ctx (band v 255)))
+      (do (call emit_u8 ctx (band (shr_u v 8) 255)))
+      (do (call emit_u8 ctx (band (shr_u v 16) 255)))
+      (do (call emit_u8 ctx (band (shr_u v 24) 255)))))
+
+  (fn emit_i64_le
+    (params (mut ctx EmitState) (val v i64))
+    (eff)
+    (ret unit)
+    (body
+      (do (call emit_u32_le ctx v))
+      (do (call emit_u32_le ctx (shr_u v 32)))))
+
+  (fn patch_u32_le
+    (params (mut ctx EmitState) (val off i64) (val v i64))
+    (eff)
+    (ret unit)
+    (body
+      (let code (get ctx code))
+      (if (or (lt off 0) (gt off (sub (len code) 4)))
+        (then (do (call fail_emit ctx 3)) (ret unit)))
+      (store_u8 code off (band v 255))
+      (store_u8 code (add off 1) (band (shr_u v 8) 255))
+      (store_u8 code (add off 2) (band (shr_u v 16) 255))
+      (store_u8 code (add off 3) (band (shr_u v 24) 255))))
+
+  (fn add_call_reloc
+    (params (mut ctx EmitState) (val code_off i64) (val fn_idx i64))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let cnt (load st 5))
+      (let rel (get ctx call_relocs))
+      (if (or (lt cnt 0) (ge cnt MAX_RELOCS))
+        (then (do (call fail_emit ctx 6)) (ret unit)))
+      (store rel (mul cnt 2) code_off)
+      (store rel (add (mul cnt 2) 1) fn_idx)
+      (store st 5 (add cnt 1))))
+
+  (fn add_ro_reloc
+    (params (mut ctx EmitState) (val code_off i64) (val ro_off i64))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let cnt (load st 6))
+      (let rel (get ctx ro_relocs))
+      (if (or (lt cnt 0) (ge cnt MAX_RELOCS))
+        (then (do (call fail_emit ctx 6)) (ret unit)))
+      (store rel (mul cnt 2) code_off)
+      (store rel (add (mul cnt 2) 1) ro_off)
+      (store st 6 (add cnt 1))))
+
+  (fn add_brk_patch
+    (params (mut ctx EmitState) (val code_off i64))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let d (load st 7))
+      (let cnt (load st 8))
+      (let tbl (get ctx brk_patches))
+      (if (or (le d 0) (lt cnt 0) (ge cnt MAX_LOOP_PATCHES))
+        (then (do (call fail_emit ctx 8)) (ret unit)))
+      (store tbl (mul cnt 2) d)
+      (store tbl (add (mul cnt 2) 1) code_off)
+      (store st 8 (add cnt 1))))
+
+  (fn add_cont_patch
+    (params (mut ctx EmitState) (val code_off i64))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let d (load st 7))
+      (let cnt (load st 9))
+      (let tbl (get ctx cont_patches))
+      (if (or (le d 0) (lt cnt 0) (ge cnt MAX_LOOP_PATCHES))
+        (then (do (call fail_emit ctx 8)) (ret unit)))
+      (store tbl (mul cnt 2) d)
+      (store tbl (add (mul cnt 2) 1) code_off)
+      (store st 9 (add cnt 1))))
+
+  (fn hex_val
+    (params (val c i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge c 48) (le c 57)) (then (ret (sub c 48))))
+      (if (and (ge c 97) (le c 102)) (then (ret (add 10 (sub c 97)))))
+      (if (and (ge c 65) (le c 70)) (then (ret (add 10 (sub c 65)))))
+      (ret -1)))
+
+  ; Parse integer literal atom; returns 1 in out[0] if valid and value in out[1].
+  (fn try_parse_int
+    (params (ref src bytes) (val off i64) (val ln i64) (mut res buf))
+    (eff)
+    (req (ge (len res) 2))
+    (ret bool)
+    (body
+      (store res 0 0)
+      (store res 1 0)
+      (if (or (lt off 0) (le ln 0) (gt off (len src)) (gt ln (sub (len src) off))) (then (ret false)))
+      (if (call span_eq_lit src off ln "true")
+        (then (store res 0 1) (store res 1 1) (ret true)))
+      (if (call span_eq_lit src off ln "false")
+        (then (store res 0 1) (store res 1 0) (ret true)))
+      (let_mut i 0)
+      (let_mut neg false)
+      (let c0 (load_u8 src off))
+      (if (eq c0 45)
+        (then
+          (if (le ln 1) (then (ret false)))
+          (set neg true)
+          (set i 1)))
+      (let_mut acc 0)
+      (while
+        (inv (and (ge i 0) (le i ln) (ge acc 0) (le acc 9223372036854775807)))
+        (decreases (sub ln i))
+        (lt i ln)
+        (let ch (load_u8 src (add off i)))
+        (if (or (lt ch 48) (gt ch 57)) (then (ret false)))
+        (let d (sub ch 48))
+        (if (gt acc 922337203685477580) (then (ret false)))
+        (if (and (eq acc 922337203685477580) (gt d (select neg 8 7))) (then (ret false)))
+        (if (and neg (eq acc 922337203685477580) (eq d 8))
+          (then
+            (set i (add i 1))
+            (if (ne i ln) (then (ret false)))
+            (store res 0 1)
+            (store res 1 (sub -9223372036854775807 1))
+            (ret true)))
+        (set acc (add (mul acc 10) d))
+        (set i (add i 1)))
+      (store res 0 1)
+      (store res 1 (select neg (neg acc) acc))
+      (ret true)))
+
+  ; Append decoded string literal `"..."` into ctx.ro; returns (start_off << 32) | byte_len, or -1.
+  (fn intern_str_lit
+    (params (mut ctx EmitState) (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (or (lt off 0) (lt ln 2) (gt off (len src)) (gt ln (sub (len src) off)))
+        (then (do (call fail_emit ctx 7)) (ret -1)))
+      (if (or (ne (load_u8 src off) 34) (ne (load_u8 src (sub (add off ln) 1)) 34))
+        (then (do (call fail_emit ctx 7)) (ret -1)))
+      (let st (get ctx st))
+      (let ro (get ctx ro))
+      (let start (load st 13))
+      (if (or (lt start 0) (gt start (len ro)))
+        (then (do (call fail_emit ctx 3)) (ret -1)))
+      (let_mut pos start)
+      (let_mut i 1)
+      (let end (sub ln 1))
+      (while
+        (inv (and (ge i 1) (le i end) (ge pos 0) (le pos (len ro))))
+        (decreases (sub end i))
+        (lt i end)
+        (if (ge pos (len ro)) (then (do (call fail_emit ctx 3)) (ret -1)))
+        (let ch (load_u8 src (add off i)))
+        (if (and (eq ch 92) (lt (add i 1) end))
+          (then
+            (let nx (load_u8 src (add off (add i 1))))
+            (let_mut out_b nx)
+            (let_mut step 2)
+            (if (eq nx 110) (then (set out_b 10)))
+            (if (eq nx 114) (then (set out_b 13)))
+            (if (eq nx 116) (then (set out_b 9)))
+            (if (eq nx 48) (then (set out_b 0)))
+            (if (and (eq nx 120) (lt (add i 3) end))
+              (then
+                (let hi (call hex_val (load_u8 src (add off (add i 2)))))
+                (let lo (call hex_val (load_u8 src (add off (add i 3)))))
+                (if (and (ge hi 0) (ge lo 0))
+                  (then (set out_b (bor (shl hi 4) lo)) (set step 4)))))
+            (store_u8 ro pos out_b)
+            (set pos (add pos 1))
+            (set i (add i step)))
+          (else
+            (store_u8 ro pos ch)
+            (set pos (add pos 1))
+            (set i (add i 1)))))
+      (store st 13 pos)
+      (let slen (sub pos start))
+      (if (or (lt start 0) (gt start 65535) (lt slen 0) (gt slen 65535))
+        (then (do (call fail_emit ctx 3)) (ret -1)))
+      (ret (bor (shl start 32) slen))))
+
+  (fn find_local
+    (params (ref ctx EmitState) (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let cnt (load st 4))
+      (if (or (le cnt 0) (gt cnt MAX_LOCALS)) (then (ret -1)))
+      (let tbl (get ctx loc_tbl))
+      (let_mut i (sub cnt 1))
+      (while
+        (inv (and (ge i -1) (lt i cnt)))
+        (decreases (add i 1))
+        (ge i 0)
+        (let lo (load tbl (mul i 2)))
+        (let ll (load tbl (add (mul i 2) 1)))
+        (if (call src_span_eq src lo ll off ln) (then (ret i)))
+        (set i (sub i 1)))
+      (ret -1)))
+
+  (fn add_local
+    (params (mut ctx EmitState) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let cnt (load st 4))
+      (let tbl (get ctx loc_tbl))
+      (if (or (lt cnt 0) (ge cnt MAX_LOCALS) (ge (add (mul cnt 2) 1) (len tbl)))
+        (then (do (call fail_emit ctx 6)) (ret -1)))
+      (store tbl (mul cnt 2) off)
+      (store tbl (add (mul cnt 2) 1) ln)
+      (store st 4 (add cnt 1))
+      (ret cnt)))
+
+  (fn find_const
+    (params (ref ctx EmitState) (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let cnt (load st 3))
+      (if (or (le cnt 0) (gt cnt MAX_CONSTS)) (then (ret -1)))
+      (let tbl (get ctx const_tbl))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let co (load tbl (mul i 3)))
+        (let cl (load tbl (add (mul i 3) 1)))
+        (if (call src_span_eq src co cl off ln) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn find_fn
+    (params (ref ctx EmitState) (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let cnt (load st 2))
+      (if (or (le cnt 0) (gt cnt MAX_FNS)) (then (ret -1)))
+      (let tbl (get ctx fn_tbl))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let fo (load tbl (mul i 6)))
+        (let fl (load tbl (add (mul i 6) 1)))
+        (if (call src_span_eq src fo fl off ln) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Collect top-level (const ...) and (fn ...) declarations from (module ...).
+  (fn collect_module_items
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val mod_node i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let nc (load st 12))
+      (if (or (lt nc 0) (gt nc 1000000)) (then (do (call fail_emit ctx 1)) (ret unit)))
+      (let tmp (alloc 2))
+      (let c0 (call ast_a ast mod_node))
+      (if (not (call node_eq_lit src ast c0 "module"))
+        (then (do (call fail_emit ctx 1)) (ret unit)))
+      (let mod_name (call ast_next ast c0))
+      (let_mut cur (call ast_next ast mod_name))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt g nc))
+        (if (eq (call ast_kind ast cur) 1)
+          (then
+            (let hd (call ast_a ast cur))
+            (if (call node_eq_lit src ast hd "const")
+              (then
+                (let n_id (call ast_next ast hd))
+                (let n_ty (call ast_next ast n_id))
+                (let n_val (call ast_next ast n_ty))
+                (if (and (eq (call ast_kind ast n_id) 0) (eq (call ast_kind ast n_val) 0))
+                  (then
+                    (if (call try_parse_int src (call ast_a ast n_val) (call ast_b ast n_val) tmp)
+                      (then
+                        (let cc (load st 3))
+                        (let ctbl (get ctx const_tbl))
+                        (if (and (ge cc 0) (lt cc MAX_CONSTS) (lt (add (mul cc 3) 2) (len ctbl)))
+                          (then
+                            (store ctbl (mul cc 3) (call ast_a ast n_id))
+                            (store ctbl (add (mul cc 3) 1) (call ast_b ast n_id))
+                            (store ctbl (add (mul cc 3) 2) (load tmp 1))
+                            (store st 3 (add cc 1))))))))))
+            (if (call node_eq_lit src ast hd "fn")
+              (then (do (call register_fn_decl ctx src ast cur))))))
+        (set cur (call ast_next ast cur))
+        (set g (add g 1)))))
+
+  (fn register_fn_decl
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val fn_node i64))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let nc (load st 12))
+      (if (or (lt nc 0) (gt nc 1000000)) (then (ret unit)))
+      (let hd (call ast_a ast fn_node))
+      (let name_n (call ast_next ast hd))
+      (if (ne (call ast_kind ast name_n) 0) (then (ret unit)))
+      (let_mut params_n -1)
+      (let_mut body_n -1)
+      (let_mut cur (call ast_next ast name_n))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt g nc))
+        (if (eq (call ast_kind ast cur) 1)
+          (then
+            (let ch (call ast_a ast cur))
+            (if (call node_eq_lit src ast ch "params") (then (set params_n cur)))
+            (if (call node_eq_lit src ast ch "body") (then (set body_n cur)))))
+        (set cur (call ast_next ast cur))
+        (set g (add g 1)))
+      (let fc (load st 2))
+      (let ftbl (get ctx fn_tbl))
+      (if (or (lt fc 0) (ge fc MAX_FNS) (ge (add (mul fc 6) 5) (len ftbl)))
+        (then (do (call fail_emit ctx 6)) (ret unit)))
+      (let base (mul fc 6))
+      (store ftbl base (call ast_a ast name_n))
+      (store ftbl (add base 1) (call ast_b ast name_n))
+      (store ftbl (add base 2) params_n)
+      (store ftbl (add base 3) body_n)
+      (store ftbl (add base 4) 0)
+      (store ftbl (add base 5) fn_node)
+      (if (call span_eq_lit src (call ast_a ast name_n) (call ast_b ast name_n) "main")
+        (then (store st 11 fc)))
+      (store st 2 (add fc 1))))
+
+  ; Bind function parameters into ctx.loc_tbl; returns parameter count.
+  (fn bind_fn_params
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val params_n i64))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let nc (load st 12))
+      (store st 4 0)
+      (if (or (lt nc 0) (gt nc 1000000)) (then (ret 0)))
+      (if (lt params_n 0) (then (ret 0)))
+      (let_mut cur (call ast_next ast (call ast_a ast params_n)))
+      (let_mut cnt 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc) (ge cnt 0) (le cnt g)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt g nc))
+        (if (eq (call ast_kind ast cur) 1)
+          (then
+            (let mode_n (call ast_a ast cur))
+            (let nm_n (call ast_next ast mode_n))
+            (if (eq (call ast_kind ast nm_n) 0)
+              (then
+                (let _s (call add_local ctx (call ast_a ast nm_n) (call ast_b ast nm_n)))
+                (set cnt (add cnt 1))))))
+        (set cur (call ast_next ast cur))
+        (set g (add g 1)))
+      (ret cnt)))
+
+  (fn parse_source_ast
+    (params (ref src bytes))
+    (eff alloc)
+    (req (le (len src) 65536))
+    (ret buf)
+    (body
+      (let toks (call lex::tokenize src))
+      (if (or (lt (len toks) 1) (le (load toks 0) 0)) (then (ret (alloc 0))))
+      (let ast (call par::parse_tokens toks))
+      (if (or (lt (len ast) 4) (ne (load ast 0) 0)) (then (ret (alloc 0))))
+      (ret ast)))
+)

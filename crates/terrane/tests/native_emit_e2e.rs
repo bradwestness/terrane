@@ -158,6 +158,7 @@ fn check_program(compiler_wasm: &[u8], tag: &str, src: &str, want_exit: i32, wan
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         let (code, stdout) = run_native_binary(&macho, tag);
+        assert_eq!(code, want_exit, "ARM64 Mach-O exit code mismatch for {tag}");
         assert_eq!(
             stdout, want_stdout,
             "ARM64 Mach-O stdout mismatch for {tag}"
@@ -167,6 +168,7 @@ fn check_program(compiler_wasm: &[u8], tag: &str, src: &str, want_exit: i32, wan
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         let (code, stdout) = run_native_binary(&elf, tag);
+        assert_eq!(code, want_exit, "x86-64 ELF64 exit code mismatch for {tag}");
         assert_eq!(
             stdout, want_stdout,
             "x86-64 ELF64 stdout mismatch for {tag}"
