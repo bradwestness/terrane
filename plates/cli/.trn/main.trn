@@ -700,4 +700,30 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call cli/workspace/diag_fmt::format_check_report source words)))))
+      (ret (call cli/workspace/diag_fmt::format_check_report source words))))
+
+  (fn compose_policy_chain
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 1048576))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/policy::compose_policy_chain req_tlv))))
+
+  (fn compose_ancestor_plates
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/policy::compose_ancestor_plates req_tlv))))
+
+  (fn discover_test_specs
+    (params)
+    (eff alloc fs)
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body
+      (ret (call cli/workspace/policy::discover_test_specs)))))

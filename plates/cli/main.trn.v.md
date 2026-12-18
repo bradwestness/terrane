@@ -498,3 +498,23 @@ Decodes and formats an `ir_checker.wasm` output buffer (`[status, fn_count, diag
 
 - Given `len(source) <= 16777216 and len(words) <= 1024`
 - Returns `len(result) >= 1`
+
+### `compose_policy_chain(req_tlv: bytes) -> bytes`
+
+Composes a chain of policy headers and formats all monotonic ceiling violations via `cli/workspace/policy`.
+
+- Given `len(req_tlv) <= 1048576`
+- Returns `len(result) >= 1`
+
+### `compose_ancestor_plates(req_tlv: bytes) -> bytes`
+
+Parses raw ancestor `_plate.trn.v.md` files, composes monotonic ceilings & complexity limits, and merges `## Bindings` via `cli/workspace/policy`.
+
+- Given `len(req_tlv) <= 4194304`
+- Returns `len(result) >= 1`
+
+### `discover_test_specs() -> bytes`
+
+Discovers sorted `**/tests/*.trn.v.md` test specs under the mounted filesystem root via `cli/workspace/policy`.
+
+- Returns `len(result) >= 5`

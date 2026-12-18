@@ -1,0 +1,530 @@
+; Self-hosted monotonic policy-chain composer, ancestor `_plate.trn.v.md` loader, and test spec discoverer.
+(module cli/workspace/policy
+  (use std/alloc/byte_buf as bb)
+  (use std/alloc/str_buf as sb)
+  (use std/core/cursor as cur)
+  (use std/fs/file as fs)
+  (use compiler/spec_parser as sp)
+  (use compiler/plate_linker as pl)
+
+  (const POL_HDR i64 22)
+  (const REC_COMPLEXITY i64 40)
+  (const REC_BINDING i64 36)
+  (const MASK16 i64 65535)
+
+  (fn mk_err
+    (params (ref msg bytes))
+    (eff alloc)
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_u8 out 1))
+      (do (call sb::str_buf_push_bytes out msg))
+      (let fin (call sb::str_buf_finish out))
+      (if (lt (len fin) 1) (then (ret "\x01policy: error overflow")))
+      (ret fin)))
+
+  (fn eff_name_for_bit
+    (params (val bit i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch bit
+        (case 1 (ret "alloc"))
+        (case 2 (ret "io"))
+        (case 4 (ret "clock"))
+        (case 8 (ret "rng"))
+        (case 16 (ret "async"))
+        (case 32 (ret "fs"))
+        (case 64 (ret "http"))
+        (case 128 (ret "db"))
+        (case 256 (ret "net"))
+        (case 512 (ret "smt"))
+        (case 1024 (ret "wasm"))
+        (default (ret "unknown")))))
+
+  (fn smt_mode_name
+    (params (val mode i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch mode
+        (case 1 (ret "checked"))
+        (case 2 (ret "bv"))
+        (default (ret "unbounded")))))
+
+  (fn comp_name
+    (params (val idx i64))
+    (eff)
+    (ret bytes)
+    (body
+      (switch idx
+        (case 0 (ret "max_fn_params"))
+        (case 1 (ret "max_fn_branches"))
+        (case 2 (ret "max_loop_depth"))
+        (case 3 (ret "max_fn_lines"))
+        (default (ret "max_file_lines")))))
+
+  (fn comp_default
+    (params (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (switch idx
+        (case 0 (ret 8))
+        (case 1 (ret 30))
+        (case 2 (ret 3))
+        (case 3 (ret 150))
+        (default (ret 600)))))
+
+  (fn push_viol
+    (params (mut vsb sb::StrBuf) (mut vcnt buf) (ref msg bytes))
+    (eff alloc)
+    (req (ge (len vcnt) 1))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u32_bytes vsb msg))
+      (let c (load vcnt 0))
+      (if (and (ge c 0) (lt c 1000000)) (then (store vcnt 0 (add c 1))))
+      (ret unit)))
+
+  (fn push_budget_viol
+    (params (mut vsb sb::StrBuf) (mut vcnt buf) (ref name bytes)
+            (val cv i64) (ref pol_label bytes) (val pv i64))
+    (eff alloc)
+    (req (ge (len vcnt) 1))
+    (ret unit)
+    (body
+      (let msb (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes msb "spec "))
+      (do (call sb::str_buf_push_bytes msb name))
+      (do (call sb::str_buf_push_bytes msb " ("))
+      (do (call sb::str_buf_push_i64 msb cv))
+      (do (call sb::str_buf_push_bytes msb ") exceeds ancestor policy '"))
+      (do (call sb::str_buf_push_bytes msb pol_label))
+      (do (call sb::str_buf_push_bytes msb "' ceiling ("))
+      (do (call sb::str_buf_push_i64 msb pv))
+      (do (call sb::str_buf_push_u8 msb 41))
+      (do (call push_viol vsb vcnt (call sb::str_buf_finish msb)))
+      (ret unit)))
+
+  (fn emit_violations
+    (params (mut vsb sb::StrBuf) (mut vcnt buf)
+            (ref pol_hdr buf) (ref pol_label bytes) (ref child_hdr buf) (ref res buf))
+    (eff alloc)
+    (req (and (ge (len vcnt) 1) (ge (len pol_hdr) POL_HDR) (ge (len child_hdr) POL_HDR) (ge (len res) 13)))
+    (ret unit)
+    (body
+      (let off_cap (load res 6))
+      (let off_bud (load res 7))
+      (let pol_deny (band (shr_u (load pol_hdr 4) 17) MASK16))
+
+      (let_mut bi 0)
+      (while
+        (inv (and (ge bi 0) (le bi 11)))
+        (decreases (sub 11 bi))
+        (lt bi 11)
+        (let bit (shl 1 bi))
+        (if (ne (band off_cap bit) 0)
+          (then
+            (let msb (call sb::str_buf_new 160))
+            (do (call sb::str_buf_push_bytes msb "spec allows capability '"))
+            (do (call sb::str_buf_push_bytes msb (call eff_name_for_bit bit)))
+            (if (ne (band pol_deny bit) 0)
+              (then (do (call sb::str_buf_push_bytes msb "' which is denied by ancestor policy '")))
+              (else (do (call sb::str_buf_push_bytes msb "' which exceeds allowlist of ancestor policy '"))))
+            (do (call sb::str_buf_push_bytes msb pol_label))
+            (do (call sb::str_buf_push_u8 msb 39))
+            (do (call push_viol vsb vcnt (call sb::str_buf_finish msb)))))
+        (set bi (add bi 1)))
+
+      (if (and (ne (band off_bud 1) 0) (ge (load child_hdr 5) 0) (ge (load pol_hdr 5) 0))
+        (then (do (call push_budget_viol vsb vcnt "max_wasm_bytes" (load child_hdr 5) pol_label (load pol_hdr 5)))))
+      (if (and (ne (band off_bud 2) 0) (ge (load child_hdr 6) 0) (ge (load pol_hdr 6) 0))
+        (then (do (call push_budget_viol vsb vcnt "max_arena_bytes" (load child_hdr 6) pol_label (load pol_hdr 6)))))
+      (if (and (ne (band off_bud 4) 0) (ge (load child_hdr 7) 0) (ge (load pol_hdr 7) 0))
+        (then (do (call push_budget_viol vsb vcnt "max_fuel" (load child_hdr 7) pol_label (load pol_hdr 7)))))
+
+      (let_mut ci 0)
+      (while
+        (inv (and (ge ci 0) (le ci 5)))
+        (decreases (sub 5 ci))
+        (lt ci 5)
+        (if (ne (band off_bud (shl 1 (add 4 ci))) 0)
+          (then
+            (let cv (load child_hdr (add 17 ci)))
+            (let pv (load pol_hdr (add 17 ci)))
+            (let p_eff (select (ge pv 0) pv (call comp_default ci)))
+            (if (ge cv 0)
+              (then (do (call push_budget_viol vsb vcnt (call comp_name ci) cv pol_label p_eff))))))
+        (set ci (add ci 1)))
+
+      (if (ne (band off_bud 8) 0)
+        (then
+          (let c_mode (band (shr_u (load child_hdr 4) 33) 3))
+          (let p_mode (band (shr_u (load pol_hdr 4) 33) 3))
+          (let msb (call sb::str_buf_new 160))
+          (do (call sb::str_buf_push_bytes msb "spec overflow mode '"))
+          (do (call sb::str_buf_push_bytes msb (call smt_mode_name c_mode)))
+          (do (call sb::str_buf_push_bytes msb "' conflicts with or weakens ancestor policy '"))
+          (do (call sb::str_buf_push_bytes msb pol_label))
+          (do (call sb::str_buf_push_bytes msb "' mode '"))
+          (do (call sb::str_buf_push_bytes msb (call smt_mode_name p_mode)))
+          (do (call sb::str_buf_push_u8 msb 39))
+          (do (call push_viol vsb vcnt (call sb::str_buf_finish msb)))))
+      (ret unit)))
+
+  (fn read_hdr9
+    (params (ref req bytes) (val pos i64) (mut dst buf))
+    (eff)
+    (req (and (ge pos 0) (le pos (len req)) (ge (sub (len req) pos) 72) (ge (len dst) POL_HDR)))
+    (ret unit)
+    (body
+      (store dst 4 (call cur::read_i64_le req pos))
+      (store dst 5 (call cur::read_i64_le req (add pos 8)))
+      (store dst 6 (call cur::read_i64_le req (add pos 16)))
+      (store dst 7 (call cur::read_i64_le req (add pos 24)))
+      (store dst 8 1)
+      (store dst 16 REC_COMPLEXITY)
+      (store dst 17 (call cur::read_i64_le req (add pos 32)))
+      (store dst 18 (call cur::read_i64_le req (add pos 40)))
+      (store dst 19 (call cur::read_i64_le req (add pos 48)))
+      (store dst 20 (call cur::read_i64_le req (add pos 56)))
+      (store dst 21 (call cur::read_i64_le req (add pos 64)))
+      (ret unit)))
+
+  (fn store_res_into_hdr
+    (params (ref res buf) (mut dst buf))
+    (eff)
+    (req (and (ge (len res) 13) (ge (len dst) POL_HDR)))
+    (ret unit)
+    (body
+      (store dst 4 (load res 2))
+      (store dst 5 (load res 3))
+      (store dst 6 (load res 4))
+      (store dst 7 (load res 5))
+      (store dst 8 1)
+      (store dst 16 REC_COMPLEXITY)
+      (store dst 17 (load res 8))
+      (store dst 18 (load res 9))
+      (store dst 19 (load res 10))
+      (store dst 20 (load res 11))
+      (store dst 21 (load res 12))
+      (ret unit)))
+
+  (fn push_hdr9
+    (params (mut out sb::StrBuf) (ref hdr buf))
+    (eff alloc)
+    (req (ge (len hdr) POL_HDR))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_i64_le out (load hdr 4)))
+      (do (call sb::str_buf_push_i64_le out (load hdr 5)))
+      (do (call sb::str_buf_push_i64_le out (load hdr 6)))
+      (do (call sb::str_buf_push_i64_le out (load hdr 7)))
+      (do (call sb::str_buf_push_i64_le out (load hdr 17)))
+      (do (call sb::str_buf_push_i64_le out (load hdr 18)))
+      (do (call sb::str_buf_push_i64_le out (load hdr 19)))
+      (do (call sb::str_buf_push_i64_le out (load hdr 20)))
+      (do (call sb::str_buf_push_i64_le out (load hdr 21)))
+      (ret unit)))
+
+  (fn compose_policy_chain
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 1048576))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len req_tlv))
+      (if (lt n 5) (then (ret (call mk_err "compose_policy_chain: truncated request"))))
+      (let pcnt (call cur::read_u32_le req_tlv 0))
+      (if (or (lt pcnt 0) (gt pcnt 256))
+        (then (ret (call mk_err "compose_policy_chain: invalid policy count"))))
+
+      (let comp_hdr (alloc POL_HDR))
+      (let cur_hdr (alloc POL_HDR))
+      (let vsb (call sb::str_buf_new 256))
+      (let vcnt (alloc 1))
+      (let_mut has_comp false)
+      (let_mut comp_lbl "")
+      (let_mut pos 4)
+      (let_mut pi 0)
+      (while
+        (inv (and (ge pi 0) (le pi pcnt) (ge pos 4) (le pos n)))
+        (decreases (sub pcnt pi))
+        (lt pi pcnt)
+        (if (lt (sub n pos) 4) (then (ret (call mk_err "compose_policy_chain: truncated label"))))
+        (let llen (call cur::read_u32_le req_tlv pos))
+        (let ls (add pos 4))
+        (if (or (lt llen 0) (gt llen (sub n ls)) (gt llen 4096))
+          (then (ret (call mk_err "compose_policy_chain: bad label"))))
+        (let hpos (add ls llen))
+        (if (lt (sub n hpos) 72) (then (ret (call mk_err "compose_policy_chain: truncated header"))))
+        (let lbl (call bb::slice_copy req_tlv ls llen))
+        (if (not has_comp)
+          (then
+            (do (call read_hdr9 req_tlv hpos comp_hdr))
+            (set comp_lbl lbl)
+            (set has_comp true))
+          (else
+            (do (call read_hdr9 req_tlv hpos cur_hdr))
+            (let res (call pl::apply_policy_ceiling comp_hdr cur_hdr))
+            (if (ge (len res) 13)
+              (then
+                (do (call emit_violations vsb vcnt comp_hdr comp_lbl cur_hdr res))
+                (do (call store_res_into_hdr res comp_hdr))))
+            (set comp_lbl lbl)))
+        (set pos (add hpos 72))
+        (set pi (add pi 1)))
+
+      (if (ge pos n) (then (ret (call mk_err "compose_policy_chain: missing has_child"))))
+      (let has_child (ne (load_u8 req_tlv pos) 0))
+      (set pos (add pos 1))
+      (if has_child
+        (then
+          (if (lt (sub n pos) 72) (then (ret (call mk_err "compose_policy_chain: truncated child"))))
+          (do (call read_hdr9 req_tlv pos cur_hdr))
+          (if has_comp
+            (then
+              (let res (call pl::apply_policy_ceiling comp_hdr cur_hdr))
+              (if (ge (len res) 13)
+                (then
+                  (do (call emit_violations vsb vcnt comp_hdr comp_lbl cur_hdr res))
+                  (do (call store_res_into_hdr res comp_hdr)))))
+            (else
+              (do (call read_hdr9 req_tlv pos comp_hdr))))))
+
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_u8 out 0))
+      (do (call push_hdr9 out comp_hdr))
+      (do (call sb::str_buf_push_u32_le out (load vcnt 0)))
+      (do (call sb::str_buf_push_slice out (get vsb data) 0 (get vsb count)))
+      (let fin (call sb::str_buf_finish out))
+      (if (lt (len fin) 1) (then (ret (call mk_err "compose_policy_chain: overflow"))))
+      (ret fin)))
+
+  (fn extract_sbuf_bindings
+    (params (ref raw bytes) (ref sbuf buf) (mut bsb sb::StrBuf) (mut bcnt buf))
+    (eff alloc)
+    (req (and (ge (len sbuf) 16) (ge (len bcnt) 1)))
+    (ret unit)
+    (body
+      (let rcnt (load sbuf 8))
+      (if (or (le rcnt 0) (gt rcnt 8192)) (then (ret unit)))
+      (let slen (len sbuf))
+      (let rlen (len raw))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rcnt)))
+        (decreases (sub rcnt ri))
+        (lt ri rcnt)
+        (let base (add 16 (mul ri 6)))
+        (if (ge (add base 5) slen) (then (break)))
+        (if (eq (load sbuf base) REC_BINDING)
+          (then
+            (let is0 (load sbuf (add base 1)))
+            (let ie0 (load sbuf (add base 2)))
+            (let ts0 (load sbuf (add base 3)))
+            (let te0 (load sbuf (add base 4)))
+            (if (and (ge is0 0) (le is0 ie0) (le ie0 rlen)
+                     (ge ts0 0) (le ts0 te0) (le te0 rlen))
+              (then
+                (do (call sb::str_buf_push_u32_slice bsb raw is0 (sub ie0 is0)))
+                (do (call sb::str_buf_push_u32_slice bsb raw ts0 (sub te0 ts0)))
+                (let c (load bcnt 0))
+                (if (and (ge c 0) (lt c 100000)) (then (store bcnt 0 (add c 1))))))))
+        (set ri (add ri 1)))
+      (ret unit)))
+
+  (fn load_sbuf_into_hdr
+    (params (ref sbuf buf) (mut dst buf))
+    (eff alloc)
+    (req (and (ge (len sbuf) 16) (ge (len dst) POL_HDR)))
+    (ret unit)
+    (body
+      (let comp (call pl::read_sbuf_complexity sbuf))
+      (store dst 4 (load sbuf 4))
+      (store dst 5 (load sbuf 5))
+      (store dst 6 (load sbuf 6))
+      (store dst 7 (load sbuf 7))
+      (store dst 8 1)
+      (store dst 16 REC_COMPLEXITY)
+      (if (ge (len comp) 5)
+        (then
+          (store dst 17 (load comp 0))
+          (store dst 18 (load comp 1))
+          (store dst 19 (load comp 2))
+          (store dst 20 (load comp 3))
+          (store dst 21 (load comp 4)))
+        (else
+          (store dst 17 -1)
+          (store dst 18 -1)
+          (store dst 19 -1)
+          (store dst 20 -1)
+          (store dst 21 -1)))
+      (ret unit)))
+
+  (fn compose_ancestor_plates
+    (params (ref req_tlv bytes))
+    (eff alloc)
+    (req (le (len req_tlv) 4194304))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let n (len req_tlv))
+      (if (lt n 5) (then (ret (call mk_err "compose_ancestor_plates: truncated request"))))
+      (let fcnt (call cur::read_u32_le req_tlv 0))
+      (if (or (lt fcnt 0) (gt fcnt 256))
+        (then (ret (call mk_err "compose_ancestor_plates: invalid file count"))))
+
+      (let comp_hdr (alloc POL_HDR))
+      (let cur_hdr (alloc POL_HDR))
+      (let vsb (call sb::str_buf_new 256))
+      (let vcnt (alloc 1))
+      (let bsb (call sb::str_buf_new 256))
+      (let bcnt (alloc 1))
+      (let_mut has_comp false)
+      (let_mut comp_lbl "")
+      (let_mut pos 4)
+      (let_mut fi 0)
+      (while
+        (inv (and (ge fi 0) (le fi fcnt) (ge pos 4) (le pos n)))
+        (decreases (sub fcnt fi))
+        (lt fi fcnt)
+        (if (lt (sub n pos) 4) (then (ret (call mk_err "compose_ancestor_plates: truncated label"))))
+        (let llen (call cur::read_u32_le req_tlv pos))
+        (let ls (add pos 4))
+        (if (or (lt llen 0) (gt llen (sub n ls)) (gt llen 4096))
+          (then (ret (call mk_err "compose_ancestor_plates: bad label"))))
+        (let mpos (add ls llen))
+        (if (lt (sub n mpos) 4) (then (ret (call mk_err "compose_ancestor_plates: truncated md"))))
+        (let mlen (call cur::read_u32_le req_tlv mpos))
+        (let ms (add mpos 4))
+        (if (or (lt mlen 0) (gt mlen (sub n ms)))
+          (then (ret (call mk_err "compose_ancestor_plates: bad md"))))
+        (let lbl (call bb::slice_copy req_tlv ls llen))
+        (let raw (call bb::slice_copy req_tlv ms mlen))
+        (let sbuf (call sp::parse_spec_md raw))
+        (if (and (ge (len sbuf) 16) (eq (load sbuf 0) 0))
+          (then
+            (do (call extract_sbuf_bindings raw sbuf bsb bcnt))
+            (if (not has_comp)
+              (then
+                (do (call load_sbuf_into_hdr sbuf comp_hdr))
+                (set comp_lbl lbl)
+                (set has_comp true))
+              (else
+                (do (call load_sbuf_into_hdr sbuf cur_hdr))
+                (let res (call pl::apply_policy_ceiling comp_hdr cur_hdr))
+                (if (ge (len res) 13)
+                  (then
+                    (do (call emit_violations vsb vcnt comp_hdr comp_lbl cur_hdr res))
+                    (do (call store_res_into_hdr res comp_hdr))))
+                (set comp_lbl lbl)))))
+        (set pos (add ms mlen))
+        (set fi (add fi 1)))
+
+      (if (ge pos n) (then (ret (call mk_err "compose_ancestor_plates: missing has_child"))))
+      (let has_child (ne (load_u8 req_tlv pos) 0))
+      (set pos (add pos 1))
+      (if has_child
+        (then
+          (if (lt (sub n pos) 72) (then (ret (call mk_err "compose_ancestor_plates: truncated child"))))
+          (do (call read_hdr9 req_tlv pos cur_hdr))
+          (if has_comp
+            (then
+              (let res (call pl::apply_policy_ceiling comp_hdr cur_hdr))
+              (if (ge (len res) 13)
+                (then
+                  (do (call emit_violations vsb vcnt comp_hdr comp_lbl cur_hdr res))
+                  (do (call store_res_into_hdr res comp_hdr)))))
+            (else
+              (do (call read_hdr9 req_tlv pos comp_hdr))))))
+
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_u8 out 0))
+      (do (call sb::str_buf_push_u8 out (select has_comp 1 0)))
+      (do (call push_hdr9 out comp_hdr))
+      (do (call sb::str_buf_push_u32_le out (load vcnt 0)))
+      (do (call sb::str_buf_push_slice out (get vsb data) 0 (get vsb count)))
+      (do (call sb::str_buf_push_u32_le out (load bcnt 0)))
+      (do (call sb::str_buf_push_slice out (get bsb data) 0 (get bsb count)))
+      (let fin (call sb::str_buf_finish out))
+      (if (lt (len fin) 1) (then (ret (call mk_err "compose_ancestor_plates: overflow"))))
+      (ret fin)))
+
+  (fn is_ignored_dir
+    (params (ref src bytes) (val s i64) (val n i64))
+    (eff)
+    (req (and (ge s 0) (ge n 0) (le s (len src)) (le n (sub (len src) s))))
+    (ret bool)
+    (body
+      (ret (or (call cur::slices_eq src s n ".git" 0 4)
+               (call cur::slices_eq src s n ".trn" 0 4)
+               (call cur::slices_eq src s n "target" 0 6)
+               (call cur::slices_eq src s n "site-dist" 0 9)
+               (call cur::slices_eq src s n "node_modules" 0 12)))))
+
+  (fn is_test_spec_path
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let_mut in_tests false)
+      (let_mut seg_s s)
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e) (ge seg_s s) (le seg_s i)))
+        (decreases (sub e i))
+        (lt i e)
+        (if (eq (load_u8 src i) 47)
+          (then
+            (let sn (sub i seg_s))
+            (if (call is_ignored_dir src seg_s sn) (then (ret false)))
+            (if (call cur::slices_eq src seg_s sn "tests" 0 5) (then (set in_tests true)))
+            (set seg_s (add i 1))))
+        (set i (add i 1)))
+      (if (not in_tests) (then (ret false)))
+      (let fn_n (sub e seg_s))
+      (if (or (lt fn_n 9) (call cur::slices_eq src seg_s fn_n "_plate.trn.v.md" 0 15))
+        (then (ret false)))
+      (ret (call cur::slices_eq src (sub e 9) 9 ".trn.v.md" 0 9))))
+
+  (fn discover_test_specs
+    (params)
+    (eff alloc fs)
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body
+      (let listing (call fs::list_files ""))
+      (let llen (len listing))
+      (let entries (call sb::str_buf_new 512))
+      (let_mut cnt 0)
+      (let_mut pos 0)
+      (while
+        (inv (and (ge pos 0) (le pos llen) (ge cnt 0) (le cnt 1000000)))
+        (decreases (sub llen pos))
+        (lt pos llen)
+        (let_mut e pos)
+        (while
+          (inv (and (ge e pos) (le e llen)))
+          (decreases (sub llen e))
+          (lt e llen)
+          (if (eq (load_u8 listing e) 10) (then (break)))
+          (set e (add e 1)))
+        (if (and (gt e pos) (call is_test_spec_path listing pos e) (lt cnt 1000000))
+          (then
+            (do (call sb::str_buf_push_u32_slice entries listing pos (sub e pos)))
+            (set cnt (add cnt 1))))
+        (set pos (select (lt e llen) (add e 1) llen)))
+
+      (let out (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_u8 out 0))
+      (do (call sb::str_buf_push_u32_le out cnt))
+      (do (call sb::str_buf_push_slice out (get entries data) 0 (get entries count)))
+      (let fin (call sb::str_buf_finish out))
+      (if (lt (len fin) 5) (then (ret "\x00\x00\x00\x00\x00")))
+      (ret fin))))
