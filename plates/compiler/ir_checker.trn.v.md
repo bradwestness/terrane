@@ -10,7 +10,7 @@ Full static semantic checker validating module structure, types, linear ownershi
 
 ### `check_module(src: bytes, ast: buf) -> buf`
 
-Validates a parsed Terrane module's structure, types, linear ownership, aliasing, enum exhaustiveness, capabilities/effects, constants, loops, and typed holes, returning a structured diagnostic summary buffer.
+Validates a parsed Terrane module's structure, types, linear ownership, aliasing, enum exhaustiveness, string literal escapes (`\n`, `\r`, `\t`, `\0`, `\\`, `\"`, `\xHH`), capabilities/effects, constants, loops, and typed holes, returning a structured diagnostic summary buffer.
 
 ### `check_complexity(src: bytes, ast: buf, max_params: int, max_branches: int, max_loop_depth: int, max_fn_lines: int, max_file_lines: int) -> buf`
 

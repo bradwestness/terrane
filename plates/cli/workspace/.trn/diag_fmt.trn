@@ -90,7 +90,6 @@
         (case 9 (ret "`(break)` or `(continue)` used outside a loop"))
         (case 11 (ret "undefined variable or constant"))
         (case 12 (ret "type mismatch"))
-        (case 13 (ret "invalid operand type for operator"))
         (case 14 (ret "call to undefined function"))
         (case 15 (ret "wrong number of arguments, fields, or bindings"))
         (case 16 (ret "unknown named struct or enum type"))
@@ -186,6 +185,10 @@
           (do (call sb::str_buf_push_bytes out "') is forbidden inside pure contract")))
         (case 10
           (do (call push_packed_span_or out source detail "unresolved typed hole '" "' in body" "unresolved typed hole `?name` in body")))
+        (case 13
+          (if (eq detail 1)
+            (then (do (call sb::str_buf_push_bytes out "invalid string literal escape sequence (expected \\n, \\r, \\t, \\0, \\\\, \\\", or \\xHH)")))
+            (else (do (call sb::str_buf_push_bytes out "invalid operand type for operator")))))
         (case 20
           (do (call push_packed_span_or out source detail "non-exhaustive match: missing variant '" "'" "non-exhaustive match: missing enum variant")))
         (case 28

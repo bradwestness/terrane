@@ -77,6 +77,52 @@
         (set i (add i 1)))
       (ret h)))
 
+  (fn is_hex_byte
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge b 48) (le b 57))
+               (and (ge b 97) (le b 102))
+               (and (ge b 65) (le b 70))))))
+
+  ; Validates that every escape sequence inside `"..."` is one of `\n`, `\r`, `\t`, `\0`, `\\`, `\"`, or `\xHH`.
+  (fn is_valid_str_escapes
+    (params (ref src bytes) (val start i64) (val length i64))
+    (eff)
+    (ret bool)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (lt length 2) (gt (add start length) src_len))
+        (then (ret false)))
+      (if (or (ne (load_u8 src start) 34) (ne (load_u8 src (sub (add start length) 1)) 34))
+        (then (ret false)))
+      (let inner_end (sub length 1))
+      (let_mut k 1)
+      (while
+        (inv (and (ge k 1) (le k inner_end)))
+        (decreases (sub inner_end k))
+        (lt k inner_end)
+        (let ch (load_u8 src (add start k)))
+        (if (eq ch 92)
+          (then
+            (if (ge (add k 1) inner_end) (then (ret false)))
+            (set k (add k 1))
+            (let esc (load_u8 src (add start k)))
+            (if (eq esc 120)
+              (then
+                (if (ge (add k 2) inner_end) (then (ret false)))
+                (let h1 (load_u8 src (add start (add k 1))))
+                (let h2 (load_u8 src (add start (add k 2))))
+                (if (not (and (call is_hex_byte h1) (call is_hex_byte h2)))
+                  (then (ret false)))
+                (set k (add k 2)))
+              (else
+                (if (not (or (eq esc 110) (eq esc 114) (eq esc 116) (eq esc 48) (eq esc 92) (eq esc 34)))
+                  (then (ret false)))))))
+        (set k (add k 1)))
+      (ret true)))
+
   (fn is_ident_start
     (params (val ch i64))
     (eff)
@@ -822,8 +868,12 @@
           (if (and (gt nlen 0) (ge nstart 0) (lt nstart src_len))
             (then
               (let c0 (load_u8 src nstart))
-              ; String literal `"..."` -> bytes (7)
-              (if (eq c0 34) (then (ret 7)))
+              ; String literal `"..."` -> bytes (7), validating escape sequences
+              (if (eq c0 34)
+                (then
+                  (if (not (call is_valid_str_escapes src nstart nlen))
+                    (then (let _de (call record_diag out 13 nm 1))))
+                  (ret 7)))
               ; Typed hole `?name`
               (if (eq c0 63)
                 (then
@@ -2345,6 +2395,12 @@
                             (store st (add cb 1) clen)
                             (store st (add cb 2) ctid)
                             (let cvs (load ast (add 5 (mul cval_id 4))))
+                            (if (eq ctid 7)
+                              (then
+                                (let cv_s (shr_u cvs 32))
+                                (let cv_l (band cvs MASK_U32))
+                                (if (not (call is_valid_str_escapes src cv_s cv_l))
+                                  (then (let _de (call record_diag out 13 (load ast (add 4 (mul cval_id 4))) 1))))))
                             (let cv_int (select (or (eq ctid 1) (eq ctid 2)) (call parse_int_lit src (shr_u cvs 32) (band cvs MASK_U32)) 0))
                             (store st (add CONST_VALS_BASE cc) cv_int)
                             (store st 6 (add cc 1)))

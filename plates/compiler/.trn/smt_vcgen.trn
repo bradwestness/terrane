@@ -351,7 +351,17 @@
         (lt k inner_end)
         (let ch (load_u8 src (add start k)))
         (if (and (eq ch 92) (lt (add k 1) inner_end))
-          (then (set k (add k 1))))
+          (then
+            (set k (add k 1))
+            (let esc (load_u8 src (add start k)))
+            (if (and (eq esc 120) (lt (add k 2) inner_end))
+              (then
+                (let h1 (load_u8 src (add start (add k 1))))
+                (let h2 (load_u8 src (add start (add k 2))))
+                (let ok1 (or (and (ge h1 48) (le h1 57)) (and (ge h1 97) (le h1 102)) (and (ge h1 65) (le h1 70))))
+                (let ok2 (or (and (ge h2 48) (le h2 57)) (and (ge h2 97) (le h2 102)) (and (ge h2 65) (le h2 70))))
+                (if (and ok1 ok2)
+                  (then (set k (add k 2))))))))
         (set cnt (add cnt 1))
         (set k (add k 1)))
       (ret cnt)))

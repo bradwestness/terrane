@@ -718,3 +718,74 @@ fn diagnostics_include_source_snippets_and_verify_short_circuits_broken_ir() {
         proof_rep.failures
     );
 }
+
+#[test]
+fn string_literal_hex_and_nul_escapes_prove_emit_and_reject_invalid() {
+    use terrane::spec::{VerifyConfig, parse_spec, verify_module_against_spec};
+    use terrane::wasm::{
+        OutputKind, RunConfig, check_source_self_hosted, emit_wasm, parse_module, run_wasm_args,
+    };
+
+    let src = r#"(module str_esc_demo
+      (const HDR bytes "\x00\x01\x7f\xFF\0")
+      (fn get_hdr (params) (eff) (ens (eq (len result) 5)) (ret bytes) (body (ret HDR)))
+      (fn get_lit (params) (eff) (ens (eq (len result) 7)) (ret bytes) (body (ret "\x02\n\r\t\\\"\0"))))"#;
+
+    let chk = check_source_self_hosted(src).expect("check valid escapes");
+    assert!(chk.ok, "valid escapes failed check: {:#?}", chk.diagnostics);
+
+    let spec = parse_spec(
+        "# str_esc_demo\n\n## Behavior\n\n### `get_hdr() -> bytes`\n- Returns `len(result) == 5`\n\n### `get_lit() -> bytes`\n- Returns `len(result) == 7`\n",
+    )
+    .expect("parse spec");
+    let module = parse_module(src).expect("parse module");
+    let rep = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(
+        rep.passed,
+        "Z3 proof/verify failed on \\xHH/\\0 escapes: {:#?}",
+        rep.failures
+    );
+
+    let wasm = emit_wasm(&module).expect("emit wasm");
+    let hdr = run_wasm_args(
+        &wasm,
+        "get_hdr",
+        &[],
+        OutputKind::Bytes,
+        &RunConfig::default(),
+    )
+    .expect("run get_hdr")
+    .output_bytes
+    .expect("hdr bytes");
+    assert_eq!(hdr, vec![0x00, 0x01, 0x7f, 0xff, 0x00]);
+
+    let lit = run_wasm_args(
+        &wasm,
+        "get_lit",
+        &[],
+        OutputKind::Bytes,
+        &RunConfig::default(),
+    )
+    .expect("run get_lit")
+    .output_bytes
+    .expect("lit bytes");
+    assert_eq!(lit, vec![0x02, b'\n', b'\r', b'\t', b'\\', b'"', 0x00]);
+
+    for bad_src in [
+        r#"(module bad_esc (fn f (params) (eff) (ret bytes) (body (ret "\q"))))"#,
+        r#"(module bad_esc (fn f (params) (eff) (ret bytes) (body (ret "\x1"))))"#,
+        r#"(module bad_esc (fn f (params) (eff) (ret bytes) (body (ret "\xZZ"))))"#,
+        r#"(module bad_esc (const B bytes "\x0g") (fn f (params) (eff) (ret bytes) (body (ret B))))"#,
+    ] {
+        let bad = check_source_self_hosted(bad_src).expect("check bad escape");
+        assert!(
+            !bad.ok
+                && bad.diagnostics.iter().any(|d| {
+                    d.code.code_str() == "E0103"
+                        && d.message.contains("invalid string literal escape sequence")
+                }),
+            "expected E0103 invalid string literal escape on {bad_src}, got: {:#?}",
+            bad.diagnostics
+        );
+    }
+}
