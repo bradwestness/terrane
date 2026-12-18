@@ -25,7 +25,7 @@ Packs ARM64 machine `code` (placed at file offset `0x1000`, `vmaddr = 0x10000100
 ad-hoc SHA-256 signed Mach-O 64-bit executable for `aarch64-apple-darwin`.
 Returns empty bytes if `code` is empty or `code + rodata` exceeds `1032192` bytes.
 
-- Given `len(code) <= 983040 and len(rodata) <= 65536`
+- Given `len(code) <= 2097152 and len(rodata) <= 65536`
 - Returns `len(result) >= 0`
 
 | code | rodata | returns |

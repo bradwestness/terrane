@@ -34,7 +34,7 @@ dynamic `(host io.write_bytes <expr>)`, `(host io.write_i64 <expr>)`, `(host io.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 32 and len(code) == 983040 and len(ro) == 65536 and len(tables) == 65536`
+- `EmitState`: `len(st) == 32 and len(code) == 2097152 and len(ro) == 65536 and len(tables) == 65536`
 
 ## Behavior
 

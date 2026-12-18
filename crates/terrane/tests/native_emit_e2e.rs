@@ -988,6 +988,36 @@ fn native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+fn assert_dual_target_native_cli(root: &std::path::Path) {
+    let built_plate = terrane::spec::build_executable_plate_with_mode(
+        "terrane_native",
+        &root.join("plates"),
+        &[root.join("plates")],
+        None,
+        false,
+    )
+    .expect("link terrane_native plate");
+    let linked_src = terrane::ir::format_module(&built_plate.module);
+    for (export, magic) in [
+        ("emit_native_macho_arm64", &[0xcf, 0xfa, 0xed, 0xfe][..]),
+        ("emit_native_elf64_x86_64", &[0x7f, b'E', b'L', b'F'][..]),
+    ] {
+        let raw = terrane::wasm::call_cli_bytes(
+            export,
+            &[terrane::wasm::WasmArg::Bytes(linked_src.as_bytes())],
+            4_000_000_000,
+        )
+        .unwrap_or_else(|e| panic!("cli.wasm::{export} failed: {e}"));
+        assert_eq!(
+            raw.first().copied(),
+            Some(0),
+            "{export} error: {}",
+            String::from_utf8_lossy(&raw[1..])
+        );
+        assert!(raw[1..].starts_with(magic), "{export} bad binary magic");
+    }
+}
+
 #[test]
 fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
     let bin = env!("CARGO_BIN_EXE_terrane");
@@ -995,6 +1025,7 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
     let dir = std::env::temp_dir().join(format!("terrane_native_cli_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp dir");
+    assert_dual_target_native_cli(&root);
 
     let native_cli = dir.join("terrane-native");
     let build = std::process::Command::new(bin)

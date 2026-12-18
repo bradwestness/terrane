@@ -6,7 +6,7 @@
   (use native/macho as macho)
   (use native/elf64 as elf)
 
-  (const MAX_CODE i64 983040)
+  (const MAX_CODE i64 2097152)
   (const MAX_RO i64 65536)
   (const MAX_FNS i64 640)
   (const MAX_CONSTS i64 512)
