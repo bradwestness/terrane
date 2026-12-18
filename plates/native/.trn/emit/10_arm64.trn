@@ -249,6 +249,7 @@
           (ret unit)))
       (if (call a64_emit_fs_host ctx src ast op_n arg_n depth) (then (ret unit)))
       (if (call a64_emit_cli_host ctx src ast op_n arg_n depth) (then (ret unit)))
+      (if (call a64_emit_net_db_host ctx src ast op_n arg_n depth) (then (ret unit)))
       (do (call fail_emit ctx 4))))
 
   (fn a64_emit_call
@@ -654,6 +655,7 @@
       (do (call a64_emit_rt_copy_bytes ctx))
       (do (call a64_emit_rt_fs ctx))
       (do (call a64_emit_rt_cli ctx))
+      (do (call a64_emit_rt_net_db ctx))
       (do (call a64_patch_bl ctx args_bl (load st 26)))
       ; Compile each module function
       (let fcnt (load st 2))

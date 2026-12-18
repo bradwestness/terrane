@@ -20,7 +20,7 @@
       (do (call a64_insn ctx 4177526809))
       (do (call a64_insn ctx 4177527834))
       (do (call a64_insn ctx 2852127738))
-      (do (call a64_insn ctx 2432712731))))
+      (do (call a64_insn ctx 2436907867))))
 
   ; Emit __rt_alloc_zero(x0 = nbytes) -> x0 = zeroed 16B-aligned ptr (advances x27).
   (fn a64_emit_rt_alloc_zero

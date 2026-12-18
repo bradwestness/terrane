@@ -7,6 +7,7 @@ direct-kernel `fs.list`), `verify <spec|dir>` (single-spec and recursive directo
 `std list [filter] [--plates-dir <dir>] [--json]`, `bootstrap [--check] [--compiler-dir <dir>] [--out <dir>]`
 (compiles all 12 compiler passes + `cli.wasm` directly on bare metal and verifies bit-exact seed equality),
 `test [dir] [--filter <sub_str>]` (discovers `tests/*.trn.v.md` suites including `## Expect Failure` specs, `## Routes` validation via `cli/http/wire`, and `## Bindings` DI linking, executing pure/`alloc`/`io` zero-arg `-> bool` `## Tests` natively on bare metal via `(host fs.exec ...)`),
+`serve <plate> [--host 127.0.0.1] [--port 8080] [--verify] [--release]` (synthesizes and executes a standalone bare-metal POSIX TCP HTTP/1.1 server via `cli/http/{wire,dispatch}`, `net.tcp_*`, and in-memory `db.*` with zero Rust or Wasmtime — completing **24/24 (100%)** CLI command parity),
 `run <plate|file> [-- <args...>]` (compiles to a temporary native executable and runs it directly with forwarded arguments via `(host fs.exec_args ...)`),
 `build <plate> [--native|--component] [-o <out>]`
 (multi-module Plate resolution, cross-plate dependency linking, WebAssembly Component emission, and bit-exact self-rebuilding),
