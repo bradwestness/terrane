@@ -11,7 +11,7 @@
       (do (call emit_u32_le ctx 9))
       (do (call x64_emit2 ctx 49 255))
       (do (call emit_u8 ctx 190))
-      (do (call emit_u32_le ctx 16777216))
+      (do (call emit_u32_le ctx 67108864))
       (do (call emit_u8 ctx 186))
       (do (call emit_u32_le ctx 3))
       (do (call x64_emit2 ctx 65 186))

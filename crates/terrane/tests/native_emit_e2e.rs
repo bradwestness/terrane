@@ -521,3 +521,117 @@ fn check_native_self_hosted_compiler_frontend(compiler_wasm: &[u8]) {
         &want_stdout,
     );
 }
+
+#[test]
+fn native_compiler_reaches_bit_exact_stage2_eq_stage3_fixed_point() {
+    let compiler_wasm = verify_and_emit_native_compiler();
+    let dir = std::env::temp_dir().join(format!("terrane_native_fp_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create fixed-point temp dir");
+    let in_path = dir.join("in.trn");
+    let out_path = dir.join("out.bin");
+    let in_str = in_path.to_string_lossy().replace('\\', "/");
+    let out_str = out_path.to_string_lossy().replace('\\', "/");
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let (emit_fn, wasm_export) = ("emit_native_macho_arm64", "emit_native_macho_arm64");
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    let (emit_fn, wasm_export) = ("emit_native_elf64_x86_64", "emit_native_elf64_x86_64");
+
+    let spec_md = r"
+# prog/native_self_host
+## Permissions
+- Only: `alloc, fs`
+## Dependencies
+- `native` (allow: `alloc`)
+## Behavior
+### `main() -> int`
+- Returns `result == 0`
+";
+    let mod_src = format!(
+        r#"
+(module prog/native_self_host
+  (use native/emit as emit)
+  (fn main (params) (eff alloc fs) (ret i64)
+    (body
+      (let src (host fs.read_bytes "{in_str}"))
+      (let res (call emit::{emit_fn} src))
+      (if (or (lt (len res) 2) (ne (load_u8 res 0) 0)) (then (ret 1)))
+      (let bin (subslice_bytes res 1 (sub (len res) 1)))
+      (if (not (host fs.write_bytes "{out_str}" bin)) (then (ret 2)))
+      (ret 0))))
+"#
+    );
+    let spec = parse_spec(spec_md).expect("parse native_self_host spec");
+    let module = terrane::wasm::parse_module(&mod_src).expect("parse native_self_host module");
+    let linked = terrane::spec::resolve_and_link(&spec, &module, &[repo_root().join("plates")])
+        .expect("link entire native compiler");
+    let self_src = terrane::ir::format_module(&linked.module);
+    fs::write(&in_path, self_src.as_bytes()).expect("write in.trn");
+
+    // Stage 1: compile the entire native compiler itself through Wasmtime -> Stage 1 native binary!
+    let stage1 = compile_native(&compiler_wasm, wasm_export, &self_src).unwrap_or_else(|e| {
+        panic!(
+            "Stage 1 native self-compile failed (src={} B): {e}",
+            self_src.len()
+        )
+    });
+    let other_export = if wasm_export == "emit_native_macho_arm64" {
+        "emit_native_elf64_x86_64"
+    } else {
+        "emit_native_macho_arm64"
+    };
+    let other_bin = compile_native(&compiler_wasm, other_export, &self_src)
+        .unwrap_or_else(|e| panic!("Cross-target native self-compile failed: {e}"));
+    if wasm_export == "emit_native_macho_arm64" {
+        assert_valid_macho_arm64(&stage1);
+        assert_valid_elf64_x86_64(&other_bin);
+    } else {
+        assert_valid_elf64_x86_64(&stage1);
+        assert_valid_macho_arm64(&other_bin);
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let run_stage = |bin: &[u8], name: &str| -> Vec<u8> {
+            let exe = dir.join(name);
+            let _ = fs::remove_file(&out_path);
+            fs::write(&exe, bin).expect("write stage exe");
+            fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).expect("chmod +x");
+            let out = Command::new(&exe)
+                .output()
+                .unwrap_or_else(|e| panic!("failed executing {name}: {e}"));
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{name} exited with {:?} (stderr={})",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            fs::read(&out_path).expect("read stage output binary")
+        };
+
+        // Stage 2: run bare-metal Stage 1 native compiler on its own source (ZERO Rust, ZERO Wasmtime!)
+        let stage2 = run_stage(&stage1, "terrane_stage1");
+        assert_eq!(
+            stage1,
+            stage2,
+            "Stage 1 (Wasm) and Stage 2 (bare-metal native) must match bit-for-bit ({} B vs {} B)",
+            stage1.len(),
+            stage2.len()
+        );
+
+        // Stage 3: run bare-metal Stage 2 native compiler on its own source -> bit-exact fixed point!
+        let stage3 = run_stage(&stage2, "terrane_stage2");
+        assert_eq!(
+            stage2, stage3,
+            "Stage 2 and Stage 3 bare-metal native compiler binaries must match bit-for-bit"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
