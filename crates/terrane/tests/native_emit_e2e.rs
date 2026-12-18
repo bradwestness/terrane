@@ -1060,6 +1060,14 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
         let lint = run_cli(&["lint", "plates/std/core/fmt.trn.v.md"]);
         assert_eq!(lint.status.code(), Some(0));
 
+        let lint_all = run_cli(&["lint", "plates"]);
+        assert_eq!(lint_all.status.code(), Some(0));
+        assert!(String::from_utf8_lossy(&lint_all.stdout).contains("180 spec(s)"));
+
+        let vfy = run_cli(&["verify", "plates/std/core/fmt.trn.v.md"]);
+        assert_eq!(vfy.status.code(), Some(0));
+        assert!(String::from_utf8_lossy(&vfy.stdout).contains("43/43 proofs, 1061 B wasm"));
+
         let chk = run_cli(&["check", "plates/std/core/.trn/fmt.trn"]);
         assert_eq!(chk.status.code(), Some(0));
         assert!(String::from_utf8_lossy(&chk.stdout).contains("0 errors"));

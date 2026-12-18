@@ -16,7 +16,7 @@ Supports module `const` declarations (decimal, `0x...` hex with `_`, and `bytes`
 dynamic `(host io.write_bytes <expr>)`, `(host io.write_i64 <expr>)`, `(host io.write_err <expr>)`,
 `(host io.args)`, `(host io.read_stdin)`, and direct-kernel POSIX file syscalls
 (`(host fs.write_bytes <path> <data>)`, `(host fs.read_bytes <path>)`, `(host fs.exists <path>)`,
-`(host fs.delete <path>)`, `(host fs.mkdir <path>)`, `(host fs.chmod_exec <path>)`), and direct-kernel Z3 SMT subprocess proofs
+`(host fs.delete <path>)`, `(host fs.mkdir <path>)`, `(host fs.chmod_exec <path>)`, `(host fs.list <dir>)`), and direct-kernel Z3 SMT subprocess proofs
 (`(host smt.z3 <smt2>)` via POSIX `pipe`+`fork`+`dup2`+`execve`+`wait4`).
 
 ## Permissions
@@ -34,7 +34,7 @@ dynamic `(host io.write_bytes <expr>)`, `(host io.write_i64 <expr>)`, `(host io.
 - Overflow: checked
 
 ## Invariants
-- `EmitState`: `len(st) == 32 and len(code) == 2097152 and len(ro) == 65536 and len(tables) == 65536`
+- `EmitState`: `len(st) == 64 and len(code) == 2097152 and len(ro) == 65536 and len(tables) == 65536`
 
 ## Behavior
 
