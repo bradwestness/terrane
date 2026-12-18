@@ -1,7 +1,7 @@
 //! Thin dispatcher and TLV bridge over Terrane's self-hosted scenario runners inside
 //! `plates/cli/.trn/bootstrap/cli.wasm` (`cli/verify/scenarios`).
 
-use crate::ir::{Module, format_expr};
+use crate::ir::Module;
 use crate::spec::ast::{
     CaseValue, ExpectFailure, PropertyScenario, Scenario, ScenarioAssert, ScenarioSetup,
     SequenceScenario, Spec, StatefulScenario, TypedCallScenario,
@@ -251,9 +251,9 @@ impl BridgeCtx<'_> {
         w.push_i64(i64::from_ne_bytes(seed.to_ne_bytes()));
         w.push_u32(p.args.len());
         for a in &p.args {
-            w.push_u32_str(&format_expr(a));
+            w.push_u32_str(a);
         }
-        w.push_u32_str(&format_expr(&p.expected));
+        w.push_u32_str(&p.expected);
         self.invoke("run_range_property", w)
     }
 

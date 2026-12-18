@@ -5,7 +5,7 @@ use crate::ir::ast::{
     ConstDef, Effect, EnumDef, FieldDef, Function, Module, Param, ParamMode, Span, StructDef, Type,
     VariantDef,
 };
-use crate::ir::sexpr::{SExpr, SExprError, format_sexpr};
+use crate::ir::sexpr::SExprError;
 use crate::wasm::tlv::TlvReader;
 use std::collections::BTreeSet;
 use thiserror::Error;
@@ -224,12 +224,6 @@ pub fn decode_function_meta_tlv(raw: &[u8]) -> Result<Function, ParseError> {
 #[must_use]
 pub fn format_function(func: &Function) -> String {
     func.canonical_src.clone()
-}
-
-/// Formats an [`SExpr`] expression canonically.
-#[must_use]
-pub fn format_expr(expr: &SExpr) -> String {
-    format_sexpr(expr)
 }
 
 /// Formats a complete [`Module`] canonically into Terrane S-expression source.

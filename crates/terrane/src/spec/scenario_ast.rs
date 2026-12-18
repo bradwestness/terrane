@@ -1,7 +1,7 @@
 //! Executable scenario, stateful host fixture, property/fuzz, simulation, and Mermaid diagram
 //! AST definitions for `.trn.v.md` boundary specifications.
 
-use crate::ir::{Effect, SExpr};
+use crate::ir::Effect;
 use crate::wasm::{FuzzVar, TypedVal};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -19,10 +19,10 @@ pub struct PropertyScenario {
     pub hi: i64,
     /// Exported function name invoked in the property.
     pub callee: String,
-    /// Argument expressions (may reference `var`).
-    pub args: Vec<SExpr>,
-    /// Oracle expression producing the expected `i64` return value.
-    pub expected: SExpr,
+    /// Canonical lowered argument S-expressions (may reference `var`).
+    pub args: Vec<String>,
+    /// Canonical lowered oracle S-expression producing the expected `i64` return value.
+    pub expected: String,
 }
 
 /// Either an inline typed value or a relative fixture file loaded as `bytes`.
@@ -197,12 +197,12 @@ pub struct AlgebraicPropertyScenario {
     pub seeds: u32,
     /// Quantified variable generators (`int`, `bytes`, `ascii`, `buf`).
     pub vars: Vec<FuzzVar>,
-    /// Left-hand expression (may compose exported Wasm function calls).
-    pub lhs: SExpr,
+    /// Canonical lowered left-hand S-expression (may compose exported Wasm function calls).
+    pub lhs: String,
     /// Comparison operator (`==`, `!=`, `<`, `<=`, `>`, `>=`).
     pub op: SimulateOp,
-    /// Right-hand expression (may compose exported Wasm function calls).
-    pub rhs: SExpr,
+    /// Canonical lowered right-hand S-expression (may compose exported Wasm function calls).
+    pub rhs: String,
 }
 
 /// Host state setup directive (`- Given ...`) inside a `#### Scenario:` block.
