@@ -4,6 +4,12 @@
   (use std/core/cursor as cur)
   (use std/alloc/str_buf as sb)
 
+  (fn release_version
+    (params)
+    (eff)
+    (ret bytes)
+    (body (ret "0.3.0")))
+
   (fn read_u32_le
     (params (ref b bytes) (val off i64))
     (eff)
@@ -431,7 +437,7 @@
         (if (gt end pos)
           (then
             (let line (subslice_bytes input pos (sub end pos)))
-            (let routed (call cli/mcp/proto::mcp_route_line line "0.2.0"))
+            (let routed (call cli/mcp/proto::mcp_route_line line (call release_version)))
             (if (ge (len routed) 1)
               (then
                 (let act (load_u8 routed 0))
@@ -466,7 +472,7 @@
     (ret i64)
     (body
       (let argv (host io.args))
-      (let res (call cli/argv/router::parse_argv argv "0.2.0"))
+      (let res (call cli/argv/router::parse_argv argv (call release_version)))
       (if (eq (len res) 0) (then (ret 2)))
       (let st (load_u8 res 0))
       (if (eq st 1)

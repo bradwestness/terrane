@@ -658,6 +658,58 @@ fn terrane_verify_json_conforms_to_verifiedmark_report_v0_2() {
 }
 
 #[test]
+fn verifiedmark_fuzz_refutation_reports_scenario_with_replay_witness() {
+    let tmp = std::env::temp_dir().join(format!("terrane_vm_fuzz_{}", std::process::id()));
+    fs::create_dir_all(tmp.join(".trn")).expect("create paired workspace");
+    let spec = tmp.join("limit.trn.v.md");
+    let markdown = "# limit\n## Permissions\n- Only: `pure`\n## Behavior\n\
+                    ### `within_limit(value: i64) -> bool`\n\
+                    - Returns `result == (value <= 7)`\n\
+                    #### Fuzz (2 runs, `value`: int(6..=8))\n\
+                    - `within_limit(value) == (value == 7)`\n";
+    fs::write(&spec, markdown).expect("write fuzz spec");
+    fs::write(
+        tmp.join(".trn/limit.trn"),
+        "(module limit (fn within_limit (params (val value i64)) (eff) (ret bool) (body (ret (le value 7)))))",
+    )
+    .expect("write paired implementation");
+    let verification = Command::new(terrane_bin())
+        .args(["verify", "--json"])
+        .arg(&spec)
+        .output()
+        .expect("run CLI verification");
+    assert_eq!(verification.status.code(), Some(1));
+    let report: serde_json::Value =
+        serde_json::from_slice(&verification.stdout).expect("report JSON");
+    assert_valid_verifiedmark_report_v0_2(&report);
+    assert_eq!(report["stage"], "scenario");
+    let diagnostic = &report["diagnostics"][0];
+    assert_eq!(diagnostic["stage"], "scenario");
+    assert_eq!(diagnostic["witness"]["kind"], "fuzz");
+    assert!(diagnostic["witness"]["seed"].as_u64().is_some());
+    assert_eq!(diagnostic["witness"]["inputs"]["value"], "6");
+
+    fs::write(
+        &spec,
+        format!(
+            "{markdown}\n## Expect Failure\n- Stage: `scenario`\n- Contains: `property falsified`\n"
+        ),
+    )
+    .expect("write expected failure");
+    let expected = Command::new(terrane_bin())
+        .arg("test")
+        .arg(&spec)
+        .output()
+        .expect("run CLI test");
+    fs::remove_dir_all(&tmp).expect("remove paired workspace");
+    assert!(
+        expected.status.success(),
+        "expected scenario failure: {}",
+        String::from_utf8_lossy(&expected.stderr)
+    );
+}
+
+#[test]
 fn verifiedmark_v02_strict_aliases_and_new_constructs() {
     // 1. Removed 0.1 aliases must be rejected in both core and wasm modes.
     for bad_spec in [

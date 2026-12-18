@@ -112,6 +112,8 @@ result envelope.
 
 ### `eval_expect_failure(req_tlv: bytes) -> bytes`
 
+A fuzz property failure matches the canonical `scenario` stage.
+
 Evaluates a `## Expect Failure` contract (`stage`, optional `contains`, and verification report
 status/failures) and returns the standard scenario result envelope (`passed = 1` iff matched).
 

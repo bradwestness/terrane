@@ -309,6 +309,7 @@
       (if (or (call cur::bytes_eq s "exports") (call cur::bytes_eq s "routes")) (then (ret "export")))
       (if (call cur::bytes_eq s "interface") (then (ret "check")))
       (if (call cur::bytes_eq s "policy") (then (ret "parse")))
+      (if (call cur::bytes_eq s "property") (then (ret "scenario")))
       (ret s)))
 
   ; Evaluates `## Expect Failure` contract:

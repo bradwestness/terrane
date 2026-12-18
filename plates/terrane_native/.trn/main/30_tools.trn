@@ -129,7 +129,7 @@
       (do (call mkdir_p out_dir))
       (let mod_dir (call path_join2 out_dir "modules"))
       (do (call mkdir_p mod_dir))
-      (let res (call cli/doc/generator::generate_docs in_dir out_dir "0.2.0" ""))
+      (let res (call cli/doc/generator::generate_docs in_dir out_dir (call release_version) ""))
       (if (or (lt (len res) 13) (ne (load_u8 res 0) 0))
         (then
           (if (gt (len res) 1)

@@ -1055,7 +1055,10 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
 
         let ver = run_cli(&["--version"]);
         assert_eq!(ver.status.code(), Some(0));
-        assert_eq!(String::from_utf8_lossy(&ver.stdout), "terrane 0.2.0\n");
+        assert_eq!(
+            String::from_utf8_lossy(&ver.stdout),
+            concat!("terrane ", env!("CARGO_PKG_VERSION"), "\n")
+        );
 
         let lint = run_cli(&["lint", "plates/std/core/fmt.trn.v.md"]);
         assert_eq!(lint.status.code(), Some(0));

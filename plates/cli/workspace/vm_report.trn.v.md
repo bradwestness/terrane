@@ -18,6 +18,8 @@ directory, and parse-error reports) with canonical stage normalization and count
 ### `format_verifiedmark_report_json(req_tlv: bytes) -> bytes`
 
 Formats a binary verification report TLV into a canonical `verifiedmark-report/0.2` JSON document.
+A falsified fuzz property is a `scenario` failure with a `fuzz` witness.
+The witness identifies the unsigned replay seed and the concrete input values.
 
 - Given `len(req_tlv) <= 16777216`
 - Returns `len(result) >= 2`

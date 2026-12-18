@@ -43,7 +43,7 @@
       (if (or (call slice_eq src o l "export") (call slice_eq src o l "exports") (call slice_eq src o l "routes")) (then (ret "export")))
       (if (call slice_eq src o l "proof") (then (ret "proof")))
       (if (call slice_eq src o l "budget") (then (ret "budget")))
-      (if (call slice_eq src o l "scenario") (then (ret "scenario")))
+      (if (or (call slice_eq src o l "scenario") (call slice_eq src o l "property")) (then (ret "scenario")))
       (if (call slice_eq src o l "simulate") (then (ret "simulate")))
       (if (call slice_eq src o l "coverage") (then (ret "coverage")))
       (if (call slice_eq src o l "mutation") (then (ret "mutation")))
@@ -66,7 +66,7 @@
     (req (and (ge o 0) (ge l 0) (le o (len src)) (le l (sub (len src) o))))
     (ret bool)
     (body
-      (if (or (eq l 0) (gt l 19)) (then (ret false)))
+      (if (or (eq l 0) (gt l 20)) (then (ret false)))
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i l)))
@@ -89,7 +89,7 @@
       (ret unit)))
 
   (fn emit_witness_json
-    (params (ref req bytes) (val wpos_in i64) (val wcnt i64) (ref stg bytes) (mut sb std/alloc/str_buf::StrBuf))
+    (params (ref req bytes) (val wpos_in i64) (val wcnt i64) (ref kind bytes) (mut sb std/alloc/str_buf::StrBuf))
     (eff alloc)
     (req (and (ge wpos_in 0) (le wpos_in (len req)) (ge wcnt 0) (le wcnt 256)))
     (ens (and (ge result wpos_in) (le result (len req))))
@@ -97,7 +97,7 @@
     (body
       (let n (len req))
       (let _0 (call std/alloc/str_buf::str_buf_push_bytes sb "{\"kind\":\""))
-      (let _1 (call std/alloc/str_buf::str_buf_push_bytes sb (call witness_kind_for_stage stg)))
+      (let _1 (call std/alloc/str_buf::str_buf_push_bytes sb kind))
       (let _2 (call std/alloc/str_buf::str_buf_push_u8 sb 34))
       (let inp_sb (call std/alloc/str_buf::str_buf_new 64))
       (let_mut inp_cnt 0)
@@ -210,7 +210,9 @@
         (if (gt wc 0)
           (then
             (let wsb (call std/alloc/str_buf::str_buf_new 64))
-            (set pos (call emit_witness_json req pos wc norm_stg wsb))
+            (let_mut kind (call witness_kind_for_stage norm_stg))
+            (if (call slice_eq req so sl "property") (then (set kind "fuzz")))
+            (set pos (call emit_witness_json req pos wc kind wsb))
             (let wb (call std/alloc/str_buf::str_buf_finish wsb))
             (let _w1 (call std/alloc/str_buf::str_buf_push_bytes diags_sb ",\"witness\":"))
             (let _w2 (call std/alloc/str_buf::str_buf_push_bytes diags_sb wb))))

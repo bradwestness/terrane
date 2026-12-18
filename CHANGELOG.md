@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
+### Fixed
+- Classify falsified fuzz properties as VerifiedMark scenario failures and emit
+  their replay seed and concrete inputs in the CLI report.
+- Run the pinned VerifiedMark v0.2.2 shared proof, examples, and refutation
+  through the released Terrane CLI path in CI.
+
 ### Added
 - **Bare-Metal Monotonic Policy, Capability & Complexity (`E0401`–`E0405`) Enforcement (`plates/terrane_native/.trn/main/26_policy.trn`, Wave P2):**
   - Wired `cli/workspace/policy::compose_ancestor_plates`, `compiler/plate_linker::{read_sbuf_complexity,check_module_caps}`, `compiler/ir_checker::check_complexity`, and `max_wasm_bytes` budget enforcement directly into zero-Rust bare-metal `terrane-native verify` (`26_policy.trn` + `20_verify.trn`; `Stage 1 == Stage 2` bit-exact at `2,163,195 B`).
