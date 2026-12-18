@@ -1,15 +1,15 @@
 //! Spec, graph, WIT, `OpenAPI`, lint, test, and API documentation CLI command handlers.
 
-use crate::cli::cli_workspace::{
-    format_parse_error_report, format_verifiedmark_dir_report, format_verifiedmark_report,
-    print_verify_dir_report,
+use crate::cli::init_cmd::{
+    ensure_parent_dir, format_parse_error_report, format_verifiedmark_dir_report,
+    format_verifiedmark_report, print_json,
 };
+use crate::cli::plate_cmd::print_verify_dir_report;
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::ir::{GraphStore, Module};
-use terrane::smt::Z3Config;
 use terrane::spec::{
     PLATE_FILENAME, VerifyConfig, VerifyFailure, VerifyReport, apply_ancestor_plate_ceilings,
     generate_api_docs_with_logo, parse_spec, read_module_source, resolve_plate_target,
@@ -28,9 +28,7 @@ fn load_module(path: &Path) -> Result<Module> {
 
 pub(crate) fn default_plates_root() -> PathBuf {
     let plates = PathBuf::from("plates");
-    if plates.is_dir() {
-        plates
-    } else if Path::new(PLATE_FILENAME).is_file() {
+    if !plates.is_dir() && Path::new(PLATE_FILENAME).is_file() {
         PathBuf::from(".")
     } else {
         plates
@@ -44,7 +42,7 @@ pub(crate) fn resolve_trn_companion(spec: &Path) -> PathBuf {
 pub(crate) fn cmd_graph(file: &Path, json: bool) -> Result<()> {
     let snap = GraphStore::from_module(&load_module(file)?).snapshot();
     if json {
-        println!("{}", serde_json::to_string_pretty(&snap)?);
+        print_json(&snap)?;
     } else {
         println!("module {}\nroot   blake3:{}", snap.module, snap.root_hash.0);
         for n in &snap.nodes {
@@ -69,15 +67,9 @@ pub(crate) fn cmd_verify(
     seed: u64,
     smt_mode: Option<SmtMode>,
 ) -> Result<()> {
-    let cfg = VerifyConfig {
-        z3: Z3Config {
-            binary: z3,
-            ..Z3Config::default()
-        },
-        property_seed: seed,
-        smt_mode,
-        ..VerifyConfig::default()
-    };
+    let mut cfg = VerifyConfig::with_z3(z3);
+    cfg.property_seed = seed;
+    cfg.smt_mode = smt_mode;
     if spec_path.is_dir() {
         if !file.is_dir() {
             bail!(
@@ -188,7 +180,7 @@ pub(crate) fn cmd_wit(spec_path: &Path) -> Result<()> {
 pub(crate) fn cmd_doc(specs_dir: &Path, out: &Path, logo: Option<&Path>, json: bool) -> Result<()> {
     let report = generate_api_docs_with_logo(specs_dir, out, logo).map_err(anyhow::Error::msg)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         println!(
             "doc ok: generated API docs for {} module(s), {} plate(s), {} function(s) -> {}",
@@ -224,12 +216,7 @@ pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<(
             (1i64, root, name.clone(), name)
         }
     };
-    let cfg = RunConfig {
-        fuel_limit: 500_000_000,
-        fs_host_root: Some(mount_root.clone()),
-        fs_read_only: true,
-        ..RunConfig::default()
-    };
+    let cfg = RunConfig::with_fs_root(mount_root.clone(), true, 500_000_000);
     let rest = terrane::wasm::call_cli_framed(
         "export_openapi",
         &[
@@ -248,12 +235,7 @@ pub(crate) fn cmd_openapi(target: Option<&Path>, out: Option<&Path>) -> Result<(
         serde_json::from_str(compact).context("doc_emit::emit_openapi_json produced bad JSON")?;
     let pretty = format!("{}\n", serde_json::to_string_pretty(&value)?);
     if let Some(out_path) = out {
-        if let Some(parent) = out_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create '{}'", parent.display()))?;
-        }
+        ensure_parent_dir(out_path)?;
         fs::write(out_path, &pretty)
             .with_context(|| format!("failed to write '{}'", out_path.display()))?;
         let shown = if mode == 0 {
@@ -314,25 +296,23 @@ pub(crate) fn cmd_lint(paths: &[PathBuf], profile: LintProfile, json: bool) -> R
     req.push_u32(roots.len());
     for (idx, root) in roots.iter().enumerate() {
         let disp = root.display().to_string();
-        if root.is_file() {
-            let key = format!("f{idx}");
+        let (kind, key) = if root.is_file() {
+            let k = format!("f{idx}");
             fs_files.insert(
-                key.clone(),
-                fs::read(root)
-                    .with_context(|| format!("failed to read spec '{}'", root.display()))?,
+                k.clone(),
+                fs::read(root).with_context(|| format!("failed to read spec '{disp}'"))?,
             );
-            req.push_u8(0);
-            req.push_u32_str(&key);
-            req.push_u32_str(&disp);
+            (0u8, k)
         } else if root.is_dir() {
-            let key = format!("r{idx}");
-            fs_host_mounts.insert(key.clone(), root.clone());
-            req.push_u8(1);
-            req.push_u32_str(&key);
-            req.push_u32_str(&disp);
+            let k = format!("r{idx}");
+            fs_host_mounts.insert(k.clone(), root.clone());
+            (1u8, k)
         } else {
-            bail!("lint target '{}' does not exist", root.display());
-        }
+            bail!("lint target '{disp}' does not exist");
+        };
+        req.push_u8(kind);
+        req.push_u32_str(&key);
+        req.push_u32_str(&disp);
     }
     let cfg = RunConfig {
         fuel_limit: 500_000_000,
@@ -393,18 +373,12 @@ pub(crate) fn cmd_test(
             plate_search_roots.push(PathBuf::from("."));
         }
     }
-    let cfg = VerifyConfig {
-        z3: Z3Config {
-            binary: z3,
-            ..Z3Config::default()
-        },
-        property_seed: seed,
-        plate_search_roots,
-        ..VerifyConfig::default()
-    };
+    let mut cfg = VerifyConfig::with_z3(z3);
+    cfg.property_seed = seed;
+    cfg.plate_search_roots = plate_search_roots;
     let report = run_test_suite(&root, filter, &cfg)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         for r in &report.results {
             let tag = if r.passed { "PASS" } else { "FAIL" };

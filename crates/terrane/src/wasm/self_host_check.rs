@@ -5,7 +5,7 @@ use crate::ir::Span;
 use crate::wasm::bridge::{OutputKind, WasmArg, call_cli_bytes, run_wasm_args};
 use crate::wasm::runtime::RuntimeError;
 use crate::wasm::self_host_parse::lex_and_parse_raw;
-use crate::wasm::tlv::{TlvReader, pass_cfg, split_status_frame};
+use crate::wasm::tlv::{TlvReader, split_status_frame};
 use serde::{Deserialize, Serialize};
 
 /// Diagnostic code emitted by `compiler/ir_checker.trn`.
@@ -173,6 +173,26 @@ pub struct SelfHostDiagnostic {
     pub snippet: Option<String>,
 }
 
+impl SelfHostDiagnostic {
+    /// Formats `[CODE] <prefix>(line:col): <message>` plus optional source caret snippet.
+    #[must_use]
+    pub fn format_with_prefix(&self, prefix: Option<&str>, include_snippet: bool) -> String {
+        let pfx = prefix.map_or_else(String::new, |p| format!("{p} "));
+        let head = format!(
+            "[{}] {pfx}({}:{}): {}",
+            self.code.code_str(),
+            self.span.line,
+            self.span.col,
+            self.message
+        );
+        if include_snippet && let Some(snip) = self.snippet.as_deref().filter(|s| !s.is_empty()) {
+            format!("{head}\n{snip}")
+        } else {
+            head
+        }
+    }
+}
+
 /// Complete result and resource profile from running the 3-stage self-hosted Wasm checker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfHostCheckOutput {
@@ -210,7 +230,7 @@ fn run_checker_pass(
     source: &str,
     extra: &[WasmArg<'_>],
 ) -> Result<SelfHostCheckOutput, RuntimeError> {
-    let run_cfg = pass_cfg();
+    let run_cfg = crate::wasm::host_config::RunConfig::with_fuel(1_000_000_000);
     let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
     let mut args = Vec::with_capacity(2 + extra.len());
     args.push(WasmArg::Bytes(source.as_bytes()));
@@ -344,36 +364,6 @@ pub struct SelfHostSpecError {
     pub line: usize,
 }
 
-impl SelfHostSpecError {
-    /// Returns a concise human-readable description of this error code.
-    #[must_use]
-    pub fn describe(&self) -> &'static str {
-        const MSGS: [&str; 17] = [
-            "missing top-level '# <spec_name>' heading",
-            "duplicate '# <spec_name>' heading",
-            "invalid spec namespace",
-            "unclosed fenced code block '```'",
-            "duplicate or conflicting Permissions, Limits, Dependencies, Constants, Bindings, or Behavior/Interface/Tests section",
-            "invalid or conflicting Permissions directive",
-            "invalid, duplicate, or out-of-range/overflow Limits directive",
-            "invalid export signature or reserved parameter name 'result'",
-            "invalid or misplaced subsection heading",
-            "invalid contract bullet or unsafe @file(...) fixture path",
-            "invalid Examples Markdown table",
-            "invalid Mermaid block (stateDiagram-v2, flowchart, or sequenceDiagram)",
-            "invalid Constants bullet",
-            "invalid Dependencies, Includes, Entrypoint, or Bindings bullet",
-            "invalid Simulate section",
-            "invalid Fuzz section",
-            "spec record buffer capacity exceeded",
-        ];
-        usize::try_from(self.code.saturating_sub(1))
-            .ok()
-            .and_then(|idx| MSGS.get(idx).copied())
-            .unwrap_or("spec parse error")
-    }
-}
-
 /// Summary metrics emitted by `spec_parser.wasm::lint_spec_md` on a valid `VerifiedMark` document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelfHostLintSummary {
@@ -393,10 +383,7 @@ fn run_spec_parser_words(
     src: &str,
     extra: &[i64],
 ) -> Result<Result<Vec<i64>, SelfHostSpecError>, RuntimeError> {
-    let cfg = crate::wasm::runtime::RunConfig {
-        fuel_limit: 5_000_000,
-        ..crate::wasm::runtime::RunConfig::default()
-    };
+    let cfg = crate::wasm::host_config::RunConfig::with_fuel(5_000_000);
     let run = crate::wasm::bridge::run_wasm_with_bytes(
         wasm,
         fn_name,

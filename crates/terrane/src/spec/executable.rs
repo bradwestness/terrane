@@ -7,15 +7,15 @@
 use crate::ir::{Module, Type, format_module};
 use crate::spec::ast::{Budget, CapabilityPolicy};
 use crate::spec::linker::resolve_and_link;
+use crate::spec::linker::{ResolvedPlatePlan, inspect_plate};
 use crate::spec::plate::{
     MAIN_FUNCTION_NAME, MAIN_SPEC_FILENAME, PLATE_FILENAME, PlateEntrypoint, TRN_DIR_NAME,
 };
-use crate::spec::plate_plan::inspect_plate;
 use crate::spec::policy::{check_module_capabilities_wasm, mask_to_effects, pack_cap_flags};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{
-    BOOTSTRAP_CLI_WASM, CompileVerifyOutcome, CompileVerifyRequest, RunConfig, TypedVal, WasmArg,
-    call_cli_framed_default, run_compile_verify_self_hosted, run_wasm, run_wasm_typed,
+    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, TypedVal, WasmArg,
+    call_cli_framed_default, run_compile_verify_self_hosted, run_wasm_typed,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -93,7 +93,7 @@ pub fn default_build_output_path(built: &PlateBuildResult, aot: bool) -> PathBuf
 }
 
 fn load_entrypoint_member(
-    plan: &crate::spec::plate_plan::ResolvedPlatePlan,
+    plan: &ResolvedPlatePlan,
     plates_root: &Path,
     entrypoint: &PlateEntrypoint,
 ) -> Result<(crate::spec::ast::Spec, Module), String> {
@@ -178,11 +178,7 @@ pub fn build_executable_plate_with_mode(
 
     let (allowed_effects, allowed_effects_mask) =
         compute_runtime_sandbox_self_hosted(&member_spec.capabilities)?;
-    let plate_dir = if plan.is_root {
-        plates_root.to_path_buf()
-    } else {
-        plates_root.join(&plan.name)
-    };
+    let plate_dir = plan.plate_dir(plates_root);
 
     Ok(PlateBuildResult {
         plate: plan.name,
@@ -343,19 +339,12 @@ pub(crate) fn enforce_effective_caps(
 pub(crate) fn compute_runtime_sandbox_self_hosted(
     policy: &CapabilityPolicy,
 ) -> Result<(Option<Vec<String>>, Option<u16>), String> {
-    let cap_flags = pack_cap_flags(policy);
-    let run = run_wasm(
-        BOOTSTRAP_CLI_WASM,
+    let raw = crate::wasm::call_cli_scalar(
         "compute_runtime_sandbox_mask",
-        &[cap_flags],
-        &RunConfig::default(),
+        &[WasmArg::Scalar(pack_cap_flags(policy))],
+        1_000_000,
     )
     .map_err(|e| format!("self-hosted cli.wasm::compute_runtime_sandbox_mask failed: {e}"))?;
-    let raw = run
-        .return_value
-        .as_deref()
-        .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(-1);
     if raw < 0 {
         return Ok((None, None));
     }
@@ -395,20 +384,25 @@ fn parse_entrypoint_args(
         50_000_000,
     )?;
     let mut r = TlvReader::new(&rest, "parse_entrypoint_args");
-    let e = |err: crate::wasm::RuntimeError| err.to_string();
-    let cnt = r.read_u32().map_err(e)?;
-    let mut out = Vec::with_capacity(cnt);
-    for _ in 0..cnt {
-        let v = match r.read_u8().map_err(e)? {
-            1 => TypedVal::I64(r.read_i64().map_err(e)?),
-            2 => TypedVal::I32(i32::try_from(r.read_i64().map_err(e)?).unwrap_or(0)),
-            3 => TypedVal::Bool(r.read_u8().map_err(e)? != 0),
-            4 => TypedVal::Bytes(r.read_bytes().map_err(e)?),
-            t => return Err(format!("unsupported entrypoint arg tag {t}")),
-        };
-        out.push(v);
-    }
-    Ok(out)
+    (|| -> Result<_, crate::wasm::RuntimeError> {
+        let cnt = r.read_u32()?;
+        let mut out = Vec::with_capacity(cnt);
+        for _ in 0..cnt {
+            out.push(match r.read_u8()? {
+                1 => TypedVal::I64(r.read_i64()?),
+                2 => TypedVal::I32(i32::try_from(r.read_i64()?).unwrap_or(0)),
+                3 => TypedVal::Bool(r.read_u8()? != 0),
+                4 => TypedVal::Bytes(r.read_bytes()?),
+                t => {
+                    return Err(crate::wasm::RuntimeError::Wasmtime(format!(
+                        "unsupported entrypoint arg tag {t}"
+                    )));
+                }
+            });
+        }
+        Ok(out)
+    })()
+    .map_err(|e| e.to_string())
 }
 
 fn interpret_return_val(val: &TypedVal) -> (i32, Option<String>) {

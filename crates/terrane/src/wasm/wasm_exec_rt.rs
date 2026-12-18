@@ -1,15 +1,16 @@
 //! Capability-confined nested Wasmtime execution host runtime (`wasm.exec`, protocol v1 raw & v2 typed).
 
 use crate::ir::Module as IrModule;
+use crate::smt::{ObligationStatus, ProofReport, Z3Config, prove_smt_bundle_subset};
 use crate::wasm::bridge::{
     OutputKind, WasmArg, alloc_guest_bytes, encode_i64_slice, read_guest_bytes, run_wasm_args,
 };
 use crate::wasm::host_config::{RunConfig, RuntimeError, SimHttpResponse};
-use crate::wasm::runtime::VirtualHost;
+use crate::wasm::runtime::{VirtualHost, wrap_env};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::typed_bridge::run_wasm_typed;
-use crate::wasm::typed_val::{decode_typed_val_tlv, encode_typed_val_tlv};
-use std::collections::BTreeMap;
+use crate::wasm::typed_val::{decode_typed_val_reader, write_typed_val};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use wasmtime::{Caller, Linker};
 
@@ -78,51 +79,48 @@ fn run_v1_exec(
     depth: u8,
     max_fuel: u64,
     parent_mask: Option<u16>,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, RuntimeError> {
     let mut r = TlvReader::new(req_bytes, "wasm.exec");
-    let e = |err: RuntimeError| err.to_string();
-    let version = r.read_u8().map_err(e)?;
+    let err = |m: String| RuntimeError::Wasmtime(m);
+    let version = r.read_u8()?;
     if version != WASM_EXEC_PROTO_V1 {
-        return Err(format!("unsupported wasm.exec protocol version {version}"));
+        return Err(err(format!(
+            "unsupported wasm.exec protocol version {version}"
+        )));
     }
-    let fn_name = r.read_str().map_err(e)?;
-    let out_kind_tag = r.read_u8().map_err(e)?;
-    let out_kind = match out_kind_tag {
+    let fn_name = r.read_str()?;
+    let out_kind = match r.read_u8()? {
         0 => OutputKind::Scalar,
         1 => OutputKind::Bytes,
         2 => OutputKind::I64Buf,
-        other => return Err(format!("invalid wasm.exec output kind {other}")),
+        other => return Err(err(format!("invalid wasm.exec output kind {other}"))),
     };
-    let flags = r.read_u8().map_err(e)?;
-    let req_fuel = u64::try_from(r.read_i64().map_err(e)?).unwrap_or(0);
-    let requested_mask = r.read_i64().map_err(e)?;
-    let arg_count = r.read_u32().map_err(e)?;
+    let (flags, req_fuel, requested_mask, arg_count) = (
+        r.read_u8()?,
+        u64::try_from(r.read_i64()?).unwrap_or(0),
+        r.read_i64()?,
+        r.read_u32()?,
+    );
     if arg_count > MAX_ARGS {
-        return Err(format!(
+        return Err(err(format!(
             "wasm.exec arg count {arg_count} exceeds limit {MAX_ARGS}"
-        ));
+        )));
     }
     let mut decoded = Vec::with_capacity(arg_count);
     for _ in 0..arg_count {
-        match r.read_u8().map_err(e)? {
-            0 => decoded.push(DecodedArg::Scalar(r.read_i64().map_err(e)?)),
-            1 => decoded.push(DecodedArg::Bytes(r.read_bytes().map_err(e)?)),
+        match r.read_u8()? {
+            0 => decoded.push(DecodedArg::Scalar(r.read_i64()?)),
+            1 => decoded.push(DecodedArg::Bytes(r.read_bytes()?)),
             2 => {
-                let wc = r.read_u32().map_err(e)?;
-                let blen = wc
+                let blen = r
+                    .read_u32()?
                     .checked_mul(8)
-                    .ok_or_else(|| "i64 buf length overflow".to_owned())?;
-                let words = r
-                    .take(blen)
-                    .map_err(e)?
-                    .as_chunks::<8>()
-                    .0
-                    .iter()
-                    .map(|&c| i64::from_le_bytes(c))
-                    .collect();
-                decoded.push(DecodedArg::I64Buf(words));
+                    .ok_or_else(|| err("i64 buf length overflow".to_owned()))?;
+                decoded.push(DecodedArg::I64Buf(crate::wasm::bridge::decode_le_i64s(
+                    r.take(blen)?,
+                )));
             }
-            other => return Err(format!("unknown wasm.exec arg kind {other}")),
+            other => return Err(err(format!("unknown wasm.exec arg kind {other}"))),
         }
     }
     let wasm_args: Vec<WasmArg<'_>> = decoded
@@ -144,14 +142,14 @@ fn run_v1_exec(
         wasm_exec_max_fuel: max_fuel,
         ..RunConfig::default()
     };
-    let run = run_wasm_args(wasm_bytes, &fn_name, &wasm_args, out_kind, &child_cfg).map_err(e)?;
+    let run = run_wasm_args(wasm_bytes, &fn_name, &wasm_args, out_kind, &child_cfg)?;
     let payload = match out_kind {
         OutputKind::Bytes => {
             let bytes = run.output_bytes.unwrap_or_default();
             if (flags & FLAG_VALIDATE_WASM_OUTPUT) != 0 && !bytes.is_empty() {
                 wasmparser::Validator::new()
                     .validate_all(&bytes)
-                    .map_err(|err| format!("invalid emitted wasm: {err}"))?;
+                    .map_err(|e| err(format!("invalid emitted wasm: {e}")))?;
             }
             bytes
         }
@@ -174,39 +172,41 @@ fn run_v2_exec(
     depth: u8,
     max_fuel: u64,
     parent_mask: Option<u16>,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, RuntimeError> {
     let mut r = TlvReader::new(req_bytes, "wasm.exec.v2");
-    let e = |err: RuntimeError| err.to_string();
-    let _ver = r.read_u8().map_err(e)?;
-    let fn_name = r.read_str().map_err(e)?;
-    let req_fuel = u64::try_from(r.read_i64().map_err(e)?).unwrap_or(0);
-    let requested_mask = r.read_i64().map_err(e)?;
-    let vhost_flags = r.read_u8().map_err(e)?;
-    let seed = r.read_u64().map_err(e)?;
-    let start_clock = r.read_i64().map_err(e)?;
-    let db_entries = r.read_bytes_map(MAX_VHOST_ENTRIES).map_err(e)?;
-    let fs_files = r.read_bytes_map(MAX_VHOST_ENTRIES).map_err(e)?;
-    let hcnt = r.read_u32().map_err(e)?;
+    let _ = r.read_u8()?;
+    let (fn_name, req_fuel, requested_mask, vhost_flags, seed, start_clock) = (
+        r.read_str()?,
+        u64::try_from(r.read_i64()?).unwrap_or(0),
+        r.read_i64()?,
+        r.read_u8()?,
+        r.read_u64()?,
+        r.read_i64()?,
+    );
+    let (db_entries, fs_files, hcnt) = (
+        r.read_bytes_map(MAX_VHOST_ENTRIES)?,
+        r.read_bytes_map(MAX_VHOST_ENTRIES)?,
+        r.read_u32()?,
+    );
     if hcnt > MAX_VHOST_ENTRIES {
-        return Err(format!("wasm.exec v2 http mock count {hcnt} exceeds limit"));
+        return Err(RuntimeError::Wasmtime(format!(
+            "wasm.exec v2 http mock count {hcnt} exceeds limit"
+        )));
     }
     let mut http_routes = BTreeMap::new();
     for _ in 0..hcnt {
-        let key = r.read_str().map_err(e)?;
-        let status = u16::try_from(r.read_u16().map_err(e)?).unwrap_or(200);
-        http_routes.insert(
-            key,
-            SimHttpResponse::with_status(status, r.read_bytes().map_err(e)?),
-        );
+        let (key, status) = (r.read_str()?, u16::try_from(r.read_u16()?).unwrap_or(200));
+        http_routes.insert(key, SimHttpResponse::with_status(status, r.read_bytes()?));
     }
-    let arg_cnt = r.read_u32().map_err(e)?;
+    let arg_cnt = r.read_u32()?;
     if arg_cnt > MAX_TYPED_ARGS {
-        return Err(format!("wasm.exec v2 arg count {arg_cnt} exceeds limit"));
+        return Err(RuntimeError::Wasmtime(format!(
+            "wasm.exec v2 arg count {arg_cnt} exceeds limit"
+        )));
     }
-    let mut pos = r.pos();
     let mut args = Vec::with_capacity(arg_cnt);
     for _ in 0..arg_cnt {
-        args.push(decode_typed_val_tlv(req_bytes, &mut pos).map_err(e)?);
+        args.push(decode_typed_val_reader(&mut r, false)?);
     }
     let mut child_cfg = RunConfig {
         fuel_limit: if req_fuel == 0 {
@@ -232,9 +232,10 @@ fn run_v2_exec(
     } else if (vhost_flags & VHOST_FLAG_CLOCK_START) != 0 {
         child_cfg.start_clock = start_clock;
     }
-    let res = run_wasm_typed(wasm_bytes, module_ir, &fn_name, &args, &child_cfg).map_err(e)?;
-    let mut ret_tlv = Vec::with_capacity(32);
-    encode_typed_val_tlv(&res.return_val, &mut ret_tlv).map_err(e)?;
+    let res = run_wasm_typed(wasm_bytes, module_ir, &fn_name, &args, &child_cfg)?;
+    let mut rw = TlvWriter::with_capacity(32);
+    write_typed_val(&mut rw, &res.return_val);
+    let ret_tlv = rw.into_vec();
     let mut w = TlvWriter::with_capacity(64 + ret_tlv.len() + res.stdout.len());
     w.push_u8(0);
     w.push_u64(res.fuel_consumed);
@@ -278,12 +279,12 @@ fn handle_wasm_exec(
     } else if req_bytes.first().copied() == Some(WASM_EXEC_PROTO_V2) {
         match typed_module.as_deref() {
             Some(ir) => run_v2_exec(&wasm_bytes, &req_bytes, ir, depth, max_fuel, parent_mask)
-                .unwrap_or_else(|msg| encode_exec_error(&msg)),
+                .unwrap_or_else(|err| encode_exec_error(&err.to_string())),
             None => encode_exec_error("wasm.exec v2 requires wasm_exec_typed_module on RunConfig"),
         }
     } else {
         run_v1_exec(&wasm_bytes, &req_bytes, depth, max_fuel, parent_mask)
-            .unwrap_or_else(|msg| encode_exec_error(&msg))
+            .unwrap_or_else(|err| encode_exec_error(&err.to_string()))
     };
     alloc_guest_bytes(caller, &resp, "wasm.exec")
 }
@@ -291,9 +292,149 @@ fn handle_wasm_exec(
 pub(crate) fn register_wasm_exec_host_fns(
     linker: &mut Linker<VirtualHost>,
 ) -> Result<(), RuntimeError> {
-    crate::wasm::runtime::wrap_env(
+    wrap_env(
         linker,
         "wasm.exec",
         |mut caller: Caller<'_, VirtualHost>, w: i64, r: i64| handle_wasm_exec(&mut caller, w, r),
+    )
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SmtHostState {
+    pub(crate) z3_binary: String,
+    pub(crate) use_cache: bool,
+    pub(crate) timeout_ms: u32,
+    pub(crate) offline: bool,
+    pub(crate) queries: u64,
+    pub(crate) last_report: Option<Result<ProofReport, String>>,
+}
+
+impl SmtHostState {
+    pub(crate) fn new(cfg: &RunConfig) -> Self {
+        Self {
+            z3_binary: cfg.smt_z3_binary.clone(),
+            use_cache: cfg.smt_use_cache,
+            timeout_ms: cfg.smt_timeout_ms,
+            offline: cfg.smt_offline,
+            queries: 0,
+            last_report: None,
+        }
+    }
+}
+
+fn handle_smt_solve(
+    caller: &mut Caller<'_, VirtualHost>,
+    req_handle: i64,
+) -> wasmtime::Result<i64> {
+    let req_bytes = read_guest_bytes(caller, req_handle, "smt.solve")?;
+    let (z3_binary, use_cache, timeout_ms, offline) = {
+        let s = &mut caller.data_mut().smt_state;
+        s.queries += 1;
+        (s.z3_binary.clone(), s.use_cache, s.timeout_ms, s.offline)
+    };
+    let resp = if offline {
+        let msg = "smt.solve disabled in offline mode".to_owned();
+        caller.data_mut().smt_state.last_report = Some(Err(msg.clone()));
+        encode_exec_error(&msg)
+    } else {
+        match execute_smt_request(&req_bytes, z3_binary, use_cache, timeout_ms) {
+            Ok((report, bytes)) => {
+                caller.data_mut().smt_state.last_report = Some(Ok(report));
+                bytes
+            }
+            Err(msg) => {
+                caller.data_mut().smt_state.last_report = Some(Err(msg.clone()));
+                encode_exec_error(&msg)
+            }
+        }
+    };
+    alloc_guest_bytes(caller, &resp, "smt.solve")
+}
+
+fn execute_smt_request(
+    req_bytes: &[u8],
+    z3_binary: String,
+    use_cache: bool,
+    timeout_ms: u32,
+) -> Result<(ProofReport, Vec<u8>), String> {
+    let mut r = TlvReader::new(req_bytes, "smt.solve");
+    let e = |err: RuntimeError| err.to_string();
+    let version = r.read_u8().map_err(e)?;
+    if version != 1 {
+        return Err(format!("unsupported smt.solve protocol version {version}"));
+    }
+    let target_cnt = r.read_u32().map_err(e)?;
+    if target_cnt > 4096 {
+        return Err(format!(
+            "smt.solve target filter count {target_cnt} exceeds limit"
+        ));
+    }
+    let targets = if target_cnt == 0 {
+        None
+    } else {
+        let mut set = BTreeSet::new();
+        for _ in 0..target_cnt {
+            set.insert(r.read_str().map_err(e)?);
+        }
+        Some(set)
+    };
+    let bundle = r.read_str().map_err(e)?;
+    let cfg = Z3Config {
+        binary: z3_binary,
+        timeout_ms,
+        use_cache,
+    };
+    let report = prove_smt_bundle_subset("module", &bundle, targets.as_ref(), &cfg)
+        .map_err(|err| err.to_string())?;
+    let mut w = TlvWriter::with_capacity(17 + report.obligations.len() * 64);
+    w.push_u8(0);
+    w.push_u32(report.proved);
+    w.push_u32(report.total);
+    w.push_u32(report.failed);
+    w.push_u32(report.obligations.len());
+    for ob in &report.obligations {
+        w.push_u8(match ob.status {
+            ObligationStatus::Proved => 0,
+            ObligationStatus::Counterexample => 1,
+            ObligationStatus::Unknown => 2,
+        });
+        w.push_u32(ob.span.line);
+        w.push_u32(ob.span.col);
+        w.push_u32_str(&ob.function);
+        w.push_u32_str(&ob.kind);
+        w.push_u32_str(&ob.description);
+        if let Some(ce) = &ob.counterexample {
+            w.push_u32(ce.len());
+            for (k, v) in ce {
+                w.push_u32_str(k);
+                w.push_u32_str(v);
+            }
+        } else {
+            w.push_u32(0);
+        }
+    }
+    if let Some(tel) = &report.telemetry {
+        w.push_u8(1);
+        w.push_u64(tel.pool_used);
+        w.push_u64(tel.pool_cap);
+        w.push_u8(tel.pool_pct);
+        w.push_u64(tel.total_ms);
+        w.push_u32(tel.per_fn.len());
+        for f in &tel.per_fn {
+            w.push_u32_str(&f.function);
+            w.push_u32(f.obligations);
+            w.push_u32(f.proved);
+            w.push_u64(f.elapsed_ms);
+            w.push_u64(f.max_obligation_ms);
+        }
+    }
+    Ok((report, w.into_vec()))
+}
+
+pub(crate) fn register_smt_host_fns(linker: &mut Linker<VirtualHost>) -> Result<(), RuntimeError> {
+    wrap_env(
+        linker,
+        "smt.solve",
+        |mut c: Caller<'_, VirtualHost>, h: i64| handle_smt_solve(&mut c, h),
     )
 }

@@ -48,10 +48,7 @@ pub struct LexRunOutput {
 
 /// Tokenizes `source` by executing `sexpr_lexer.wasm` inside Wasmtime.
 pub fn lex_with_wasm(lexer_wasm: &[u8], source: &str) -> Result<LexRunOutput, RuntimeError> {
-    let run_cfg = RunConfig {
-        fuel_limit: 50_000_000,
-        ..RunConfig::default()
-    };
+    let run_cfg = RunConfig::with_fuel(50_000_000);
     let res = run_wasm_with_bytes(
         lexer_wasm,
         "tokenize",
@@ -191,10 +188,7 @@ pub fn parse_sexpr_summary_with_wasm(
     parser_wasm: &[u8],
     source: &str,
 ) -> Result<Result<(ParseSummary, Vec<i64>), SExprError>, RuntimeError> {
-    let run_cfg = RunConfig {
-        fuel_limit: 400_000_000,
-        ..RunConfig::default()
-    };
+    let run_cfg = RunConfig::with_fuel(400_000_000);
     let raw = lex_and_parse_raw(lexer_wasm, parser_wasm, source, &run_cfg)?;
     let ast_words = raw.ast_words;
     if ast_words.len() < 4 {

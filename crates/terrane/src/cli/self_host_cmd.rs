@@ -1,7 +1,7 @@
 //! Self-hosted WebAssembly compiler pipeline CLI runners (`lex`, `parse`, `check`,
 //! `prove`, `emit`, `run`, and `verify --self-hosted`).
 
-use crate::cli::cli_workspace::format_prove_report;
+use crate::cli::init_cmd::{format_prove_report, print_json};
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeSet;
 use std::fs;
@@ -20,7 +20,7 @@ pub(crate) fn cmd_lex(file: &Path, json: bool) -> Result<()> {
         fs::read_to_string(file).with_context(|| format!("failed to read '{}'", file.display()))?;
     let out = lex_with_wasm(BOOTSTRAP_LEXER_WASM, &source)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&out)?);
+        print_json(&out)?;
     } else {
         println!(
             "self-hosted lex ok: {} tokens (lexer_wasm={}B, fuel={}, arena={}B)",
@@ -39,7 +39,7 @@ pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
     let (s, _) =
         parse_sexpr_summary_with_wasm(BOOTSTRAP_LEXER_WASM, BOOTSTRAP_PARSER_WASM, &source)??;
     if json {
-        println!("{}", serde_json::to_string_pretty(&s)?);
+        print_json(&s)?;
     } else {
         println!(
             "self-hosted parse ok: {} form(s), {} AST nodes (lexer={}B/{} fuel, parser={}B/{} fuel, arena={}B)",
@@ -56,18 +56,9 @@ pub(crate) fn cmd_parse(file: &Path, json: bool) -> Result<()> {
 }
 
 pub(crate) fn print_check_diagnostics(file: &Path, report: &SelfHostCheckOutput) {
+    let label = file.display().to_string();
     for d in &report.diagnostics {
-        eprintln!(
-            "[{}] ({}:{}:{}): {}",
-            d.code.code_str(),
-            file.display(),
-            d.span.line,
-            d.span.col,
-            d.message
-        );
-        if let Some(snip) = d.snippet.as_deref().filter(|s| !s.is_empty()) {
-            eprintln!("{snip}");
-        }
+        eprintln!("{}", d.format_with_prefix(Some(&label), true));
     }
 }
 
@@ -100,21 +91,18 @@ fn load_source_and_exports(
     let effective = if spec.deps.is_empty() {
         module
     } else {
-        terrane::spec::resolve_and_link(
-            &spec,
-            &module,
-            &terrane::spec::VerifyConfig::default().plate_search_roots,
-        )
-        .map_err(|errs| {
-            anyhow::anyhow!(
-                "dependency linking failed:\n  {}",
-                errs.into_iter()
-                    .map(|e| e.message)
-                    .collect::<Vec<_>>()
-                    .join("\n  ")
-            )
-        })?
-        .module
+        let roots = terrane::spec::VerifyConfig::default().plate_search_roots;
+        terrane::spec::resolve_and_link(&spec, &module, &roots)
+            .map_err(|errs| {
+                anyhow::anyhow!(
+                    "dependency linking failed:\n  {}",
+                    errs.into_iter()
+                        .map(|e| e.message)
+                        .collect::<Vec<_>>()
+                        .join("\n  ")
+                )
+            })?
+            .module
     };
     Ok((
         terrane::ir::format_module(&effective),
@@ -148,7 +136,7 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
     }
     let report = &out.check;
     if json {
-        println!("{}", serde_json::to_string_pretty(report)?);
+        print_json(report)?;
     } else if report.ok {
         let eff = if report.effects.is_empty() {
             "pure".to_owned()
@@ -185,26 +173,33 @@ pub(crate) fn finalize_wasm_artifact(
     release: bool,
 ) -> Result<(Vec<u8>, &'static str)> {
     let payload = if component {
-        match module {
-            Some(m) => emit_component(&wasm, m)?,
-            None => emit_component(&wasm, &parse_module(source.unwrap_or(""))?)?,
-        }
+        let owned;
+        let m = if let Some(m) = module {
+            m
+        } else {
+            owned = parse_module(source.unwrap_or(""))?;
+            &owned
+        };
+        emit_component(&wasm, m)?
     } else {
         wasm
     };
-    let bytes = match (component, aot, release) {
-        (true, true, _) => precompile_component_aot(&payload, release)?,
-        (false, true, true) => precompile_aot_release(&payload)?,
-        (false, true, false) => precompile_aot(&payload)?,
-        _ => payload,
-    };
-    let kind = match (component, aot, release) {
-        (true, true, true) => "WebAssembly Component AOT release (.cwasm)",
-        (true, true, false) => "WebAssembly Component AOT (.cwasm)",
-        (true, false, _) => "WebAssembly Component (.wasm)",
-        (false, true, true) => "Cranelift AOT release (.cwasm)",
-        (false, true, false) => "Cranelift AOT (.cwasm)",
-        (false, false, _) => "WebAssembly (.wasm)",
+    let (bytes, kind) = match (component, aot, release) {
+        (true, true, true) => (
+            precompile_component_aot(&payload, true)?,
+            "WebAssembly Component AOT release (.cwasm)",
+        ),
+        (true, true, false) => (
+            precompile_component_aot(&payload, false)?,
+            "WebAssembly Component AOT (.cwasm)",
+        ),
+        (true, false, _) => (payload, "WebAssembly Component (.wasm)"),
+        (false, true, true) => (
+            precompile_aot_release(&payload)?,
+            "Cranelift AOT release (.cwasm)",
+        ),
+        (false, true, false) => (precompile_aot(&payload)?, "Cranelift AOT (.cwasm)"),
+        (false, false, _) => (payload, "WebAssembly (.wasm)"),
     };
     Ok((bytes, kind))
 }
@@ -227,7 +222,7 @@ pub(crate) fn run_and_print_wasm(
     };
     let result = run_wasm(wasm, function, args, &cfg)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&result)?);
+        print_json(&result)?;
     } else {
         if !result.stdout.is_empty() {
             print!("{}", result.stdout);
@@ -387,7 +382,7 @@ pub(crate) fn cmd_prove_self_hosted(
         .context("self-hosted proof driver returned no SMT report")?
         .map_err(anyhow::Error::msg)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         print!(
             "{}",

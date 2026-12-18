@@ -11,7 +11,7 @@ use crate::spec::http_wire::validate_routes;
 use crate::spec::linker::resolve_and_link_with_z3;
 use crate::spec::plate::dir_trn_files;
 use crate::spec::policy::{budget_complexity_limits, check_module_capabilities_wasm};
-use crate::spec::scenarios::{run_all_scenarios, run_extremal_budget_stress};
+use crate::spec::test_runner::{run_all_scenarios, run_extremal_budget_stress};
 use crate::wasm::tlv::TlvWriter;
 use crate::wasm::{
     CompileVerifyOutcome, CompileVerifyRequest, SelfHostCheckOutput, SmtMode,
@@ -34,6 +34,20 @@ pub struct VerifyConfig {
     pub smt_mode: Option<SmtMode>,
     /// Optional path to the unlinked local `.trn` file or `.trn/<module>/` directory for raw-line complexity checks.
     pub local_source_path: Option<PathBuf>,
+}
+
+impl VerifyConfig {
+    /// Creates a default [`VerifyConfig`] using the given Z3 solver binary path.
+    #[must_use]
+    pub fn with_z3(binary: String) -> Self {
+        Self {
+            z3: Z3Config {
+                binary,
+                ..Z3Config::default()
+            },
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for VerifyConfig {
@@ -347,22 +361,15 @@ fn push_check_failures(
     failures: &mut Vec<VerifyFailure>,
 ) {
     for d in &check.diagnostics {
-        let head = prefix.map_or_else(
-            || {
-                format!(
-                    "[{}] ({}:{}): {}",
-                    d.code.code_str(),
-                    d.span.line,
-                    d.span.col,
-                    d.message
-                )
-            },
-            |p| format!("{p} ({}:{}): {}", d.span.line, d.span.col, d.message),
-        );
-        let msg = d
-            .snippet
-            .as_deref()
-            .map_or(head.clone(), |s| format!("{head}\n{s}"));
+        let msg = match prefix {
+            Some(p) => {
+                let head = format!("{p} ({}:{}): {}", d.span.line, d.span.col, d.message);
+                d.snippet
+                    .as_deref()
+                    .map_or(head.clone(), |s| format!("{head}\n{s}"))
+            }
+            None => d.format_with_prefix(None, true),
+        };
         push_fail(failures, stage, msg);
     }
 }
@@ -461,22 +468,10 @@ fn check_local_complexity(
             .map_or_default(|o| o.diagnostics.into_iter().map(|d| (None, d)).collect()),
     };
     for (label, d) in diags {
-        let pfx = label
-            .as_deref()
-            .map_or_else(String::new, |p| format!("{p} "));
-        let head = format!(
-            "[{}] {pfx}({}:{}): {}",
-            d.code.code_str(),
-            d.span.line,
-            d.span.col,
-            d.message
-        );
         push_fail(
             failures,
             "check",
-            d.snippet
-                .as_deref()
-                .map_or(head.clone(), |s| format!("{head}\n{s}")),
+            d.format_with_prefix(label.as_deref(), true),
         );
     }
 }

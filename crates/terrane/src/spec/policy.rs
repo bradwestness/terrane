@@ -4,14 +4,13 @@
 use crate::ir::{Effect, Module};
 use crate::smt::Z3Config;
 use crate::spec::ast::{Budget, CapabilityPolicy, Spec};
+use crate::spec::linker::unpack_policy_and_budget;
 use crate::spec::plate::PLATE_FILENAME;
-use crate::spec::plate_plan::unpack_policy_and_budget;
 use crate::spec::verify::VerifyFailure;
 use crate::wasm::bootstrap::{
     PASS_CHECKER, PASS_LEXER, PASS_PARSER, PASS_SPEC_VERIFY, PASS_VCGEN, active_seed,
 };
 use crate::wasm::call_cli_framed_default;
-use crate::wasm::self_host_orch::CLI_VERIFY_CAP_MASK;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, run_wasm_args};
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,20 +103,17 @@ fn push_spec_hdr9(w: &mut TlvWriter, spec: &Spec) {
     }
 }
 
-pub(crate) fn read_hdr9(r: &mut TlvReader<'_>) -> Result<(CapabilityPolicy, Budget), String> {
-    let e = |err: crate::wasm::RuntimeError| err.to_string();
-    let (caps, mut budget) = unpack_policy_and_budget(
-        r.read_i64().map_err(e)?,
-        r.read_i64().map_err(e)?,
-        r.read_i64().map_err(e)?,
-        r.read_i64().map_err(e)?,
-    );
+pub(crate) fn read_hdr9(
+    r: &mut TlvReader<'_>,
+) -> Result<(CapabilityPolicy, Budget), crate::wasm::RuntimeError> {
+    let (caps, mut budget) =
+        unpack_policy_and_budget(r.read_i64()?, r.read_i64()?, r.read_i64()?, r.read_i64()?);
     let opt = |v: i64| (v >= 0).then(|| u32::try_from(v).unwrap_or(u32::MAX));
-    budget.max_fn_params = opt(r.read_i64().map_err(e)?);
-    budget.max_fn_branches = opt(r.read_i64().map_err(e)?);
-    budget.max_loop_depth = opt(r.read_i64().map_err(e)?);
-    budget.max_fn_lines = opt(r.read_i64().map_err(e)?);
-    budget.max_file_lines = opt(r.read_i64().map_err(e)?);
+    budget.max_fn_params = opt(r.read_i64()?);
+    budget.max_fn_branches = opt(r.read_i64()?);
+    budget.max_loop_depth = opt(r.read_i64()?);
+    budget.max_fn_lines = opt(r.read_i64()?);
+    budget.max_file_lines = opt(r.read_i64()?);
     Ok((caps, budget))
 }
 
@@ -224,46 +220,36 @@ fn run_ancestor_plates_wasm(
     })
 }
 
+fn load_ancestor_plates(path: &Path, child: Option<&Spec>) -> Option<AncestorPlateResult> {
+    let dir = if path.is_dir() { path } else { path.parent()? };
+    let files = ancestor_plate_files(dir);
+    (!files.is_empty())
+        .then(|| run_ancestor_plates_wasm(&files, child))
+        .flatten()
+        .filter(|r| r.had_any)
+}
+
 /// Resolves effective ancestor `_plate.trn.v.md` complexity limits for a standalone `.trn` path.
 #[must_use]
 pub fn resolve_ancestor_complexity_limits(path: &Path) -> [i64; 5] {
-    let Some(dir) = (if path.is_dir() {
-        Some(path)
-    } else {
-        path.parent()
-    }) else {
-        return [0; 5];
-    };
-    let files = ancestor_plate_files(dir);
-    if files.is_empty() {
-        return [0; 5];
-    }
-    run_ancestor_plates_wasm(&files, None)
-        .filter(|r| r.had_any)
-        .map_or([0; 5], |r| budget_complexity_limits(&r.budget))
+    load_ancestor_plates(path, None).map_or([0; 5], |r| budget_complexity_limits(&r.budget))
 }
 
 #[must_use]
 pub(crate) fn budget_complexity_limits(budget: &Budget) -> [i64; 5] {
     [
-        i64::from(budget.max_fn_params.unwrap_or(0)),
-        i64::from(budget.max_fn_branches.unwrap_or(0)),
-        i64::from(budget.max_loop_depth.unwrap_or(0)),
-        i64::from(budget.max_fn_lines.unwrap_or(0)),
-        i64::from(budget.max_file_lines.unwrap_or(0)),
+        budget.max_fn_params,
+        budget.max_fn_branches,
+        budget.max_loop_depth,
+        budget.max_fn_lines,
+        budget.max_file_lines,
     ]
+    .map(|v| i64::from(v.unwrap_or(0)))
 }
 
 /// Collects ancestor `_plate.trn.v.md` `## Bindings` (innermost first without overwriting `out`).
 pub(crate) fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<String, String>) {
-    let Some(dir) = spec_path.parent() else {
-        return;
-    };
-    let files = ancestor_plate_files(dir);
-    if files.is_empty() {
-        return;
-    }
-    if let Some(res) = run_ancestor_plates_wasm(&files, None) {
+    if let Some(res) = load_ancestor_plates(spec_path, None) {
         for (k, v) in res.bindings {
             out.entry(k).or_insert(v);
         }
@@ -273,19 +259,9 @@ pub(crate) fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<Str
 /// Applies all ancestor `_plate.trn.v.md` manifests above `spec_path` onto `spec`.
 #[must_use]
 pub fn apply_ancestor_plate_ceilings(spec_path: &Path, spec: &Spec) -> (Spec, Vec<VerifyFailure>) {
-    let Some(dir) = spec_path.parent() else {
+    let Some(mut res) = load_ancestor_plates(spec_path, Some(spec)) else {
         return (spec.clone(), Vec::new());
     };
-    let files = ancestor_plate_files(dir);
-    if files.is_empty() {
-        return (spec.clone(), Vec::new());
-    }
-    let Some(mut res) = run_ancestor_plates_wasm(&files, Some(spec)) else {
-        return (spec.clone(), Vec::new());
-    };
-    if !res.had_any {
-        return (spec.clone(), Vec::new());
-    }
     let mut effective = spec.clone();
     effective.capabilities = res.caps;
     effective.budget = res.budget;
@@ -329,20 +305,9 @@ pub(crate) fn prepare_interface_overlays(
     .into_iter()
     .map(|(k, p)| (k.to_owned(), active_seed(p).into_owned()))
     .collect();
-    let cfg = RunConfig {
-        fuel_limit: 10_000_000_000,
-        fs_files,
-        fs_host_root,
-        fs_host_mounts,
-        fs_read_only: true,
-        fs_max_file_bytes: 16 * 1024 * 1024,
-        allowed_effects_mask: Some(CLI_VERIFY_CAP_MASK),
-        smt_z3_binary: z3.binary.clone(),
-        smt_use_cache: z3.use_cache,
-        smt_timeout_ms: z3.timeout_ms,
-        smt_offline: false,
-        ..RunConfig::default()
-    };
+    let mut cfg = RunConfig::for_compiler_driver(fs_files, z3, 10_000_000_000, false);
+    cfg.fs_host_root = fs_host_root;
+    cfg.fs_host_mounts = fs_host_mounts;
     let raw = run_wasm_args(
         BOOTSTRAP_CLI_WASM,
         "resolve_interface_bindings",

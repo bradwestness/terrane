@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
-pub use worker::{SmtQuery, Z3Config, proof_cache_key, run_z3_query};
+pub use worker::{SmtQuery, Z3Config, proof_cache_key};
 
 /// Errors returned when invoking the external SMT solver.
 #[derive(Debug, Error)]
@@ -125,59 +125,48 @@ pub struct ProofReport {
 pub fn parse_smt_bundle(bundle: &str) -> Vec<SmtQuery> {
     let mut queries = Vec::new();
     let mut current: Option<SmtQuery> = None;
-
     for line in bundle.lines() {
         if let Some(header) = line.strip_prefix(";@@QUERY ") {
             if let Some(q) = current.take() {
                 queries.push(q);
             }
-            let mut parts = header.splitn(4, '|');
-            let function = parts.next().unwrap_or("").to_owned();
-            let kind = parts.next().unwrap_or("").to_owned();
-            let loc = parts.next().unwrap_or("1:1");
-            let mut loc_parts = loc.split(':');
-            let line_no = loc_parts
+            let mut p = header.splitn(4, '|');
+            let (function, kind) = (
+                p.next().unwrap_or("").to_owned(),
+                p.next().unwrap_or("").to_owned(),
+            );
+            let (l, c) = p
                 .next()
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(1);
-            let col_no = loc_parts
+                .unwrap_or("1:1")
+                .split_once(':')
+                .unwrap_or(("1", "1"));
+            let (line_no, col_no) = (l.parse().unwrap_or(1), c.parse().unwrap_or(1));
+            let witness_symbols = p
                 .next()
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(1);
-            let wit_csv = parts.next().unwrap_or("");
-            let witness_symbols = wit_csv
+                .unwrap_or("")
                 .split(',')
-                .filter_map(|pair| {
-                    let (u, s) = pair.split_once('=')?;
-                    if u.is_empty() || s.is_empty() {
-                        None
-                    } else {
-                        Some((u.to_owned(), s.to_owned()))
-                    }
+                .filter_map(|kv| {
+                    kv.split_once('=')
+                        .filter(|(u, s)| !u.is_empty() && !s.is_empty())
                 })
+                .map(|(u, s)| (u.to_owned(), s.to_owned()))
                 .collect();
-            let description = format!("{kind} at {line_no}:{col_no}");
             current = Some(SmtQuery {
                 function,
+                description: format!("{kind} at {line_no}:{col_no}"),
                 kind,
-                description,
-                span: Span {
-                    line: line_no,
-                    col: col_no,
-                },
+                span: Span::new(line_no, col_no),
                 script: String::new(),
                 witness_symbols,
             });
-        } else if line.starts_with(";@@STATS ") {
-            // Telemetry footer emitted by `smt_vcgen.wasm`; excluded from SMT-LIB2 scripts so cache keys stay stable.
-        } else if let Some(q) = current.as_mut() {
+        } else if !line.starts_with(";@@STATS ")
+            && let Some(q) = current.as_mut()
+        {
             q.script.push_str(line);
             q.script.push('\n');
         }
     }
-    if let Some(q) = current {
-        queries.push(q);
-    }
+    queries.extend(current);
     queries
 }
 
@@ -224,15 +213,12 @@ fn parse_bundle_stats(bundle: &str) -> (u64, u64) {
     else {
         return (0, 0);
     };
-    let mut out = (0u64, 0u64);
-    for tok in rest.split_whitespace() {
-        if let Some(v) = tok.strip_prefix("pool_used=") {
-            out.0 = v.parse().unwrap_or(0);
-        } else if let Some(v) = tok.strip_prefix("pool_cap=") {
-            out.1 = v.parse().unwrap_or(0);
-        }
-    }
-    out
+    let get = |k| {
+        rest.split_whitespace()
+            .find_map(|t| t.strip_prefix(k)?.parse().ok())
+            .unwrap_or(0)
+    };
+    (get("pool_used="), get("pool_cap="))
 }
 
 fn prove_queries(
@@ -242,41 +228,37 @@ fn prove_queries(
     config: &Z3Config,
 ) -> Result<ProofReport, SmtError> {
     let outcomes = pool::prove_queries_parallel(&queries, config)?;
-    let mut results = Vec::with_capacity(queries.len());
-    let mut proved = 0usize;
-    let mut failed = 0usize;
-    let mut total_ms = 0u64;
+    let (mut results, mut proved, mut failed, mut total_ms) =
+        (Vec::with_capacity(queries.len()), 0usize, 0usize, 0u64);
     let mut by_fn: BTreeMap<String, FnProofTelemetry> = BTreeMap::new();
-
-    for (query, outcome) in queries.into_iter().zip(outcomes) {
-        let is_proved = outcome.status == ObligationStatus::Proved;
-        if is_proved {
+    for (q, o) in queries.into_iter().zip(outcomes) {
+        let ok = o.status == ObligationStatus::Proved;
+        if ok {
             proved += 1;
         } else {
             failed += 1;
         }
-        total_ms = total_ms.saturating_add(outcome.elapsed_ms);
-        let entry = by_fn
-            .entry(query.function.clone())
+        total_ms = total_ms.saturating_add(o.elapsed_ms);
+        let e = by_fn
+            .entry(q.function.clone())
             .or_insert_with(|| FnProofTelemetry {
-                function: query.function.clone(),
+                function: q.function.clone(),
                 obligations: 0,
                 proved: 0,
                 elapsed_ms: 0,
                 max_obligation_ms: 0,
             });
-        entry.obligations += 1;
-        entry.proved += usize::from(is_proved);
-        entry.elapsed_ms = entry.elapsed_ms.saturating_add(outcome.elapsed_ms);
-        entry.max_obligation_ms = entry.max_obligation_ms.max(outcome.elapsed_ms);
-
+        e.obligations += 1;
+        e.proved += usize::from(ok);
+        e.elapsed_ms = e.elapsed_ms.saturating_add(o.elapsed_ms);
+        e.max_obligation_ms = e.max_obligation_ms.max(o.elapsed_ms);
         results.push(ObligationResult {
-            function: query.function,
-            kind: query.kind,
-            description: query.description,
-            span: query.span,
-            status: outcome.status,
-            counterexample: outcome.counterexample,
+            function: q.function,
+            kind: q.kind,
+            description: q.description,
+            span: q.span,
+            status: o.status,
+            counterexample: o.counterexample,
         });
     }
 

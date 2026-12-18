@@ -60,32 +60,26 @@ impl FsHostState {
         }
     }
 
-    fn resolve_host_target<'a>(&'a self, clean: &'a str) -> Option<(&'a Path, &'a str)> {
-        if !self.host_mounts.is_empty() {
-            for (prefix, root) in &self.host_mounts {
-                if let Some(rest) = clean
-                    .strip_prefix(prefix.as_str())
-                    .and_then(|r| r.strip_prefix('/'))
-                {
-                    return Some((root.as_path(), rest));
-                }
-            }
-            return None;
-        }
-        self.host_root.as_deref().map(|root| (root, clean))
+    fn has_host(&self) -> bool {
+        !self.host_mounts.is_empty() || self.host_root.is_some()
+    }
+
+    fn host_path(&self, clean: &str, for_write: bool) -> Option<PathBuf> {
+        let (root, rel) = if self.host_mounts.is_empty() {
+            (self.host_root.as_deref()?, clean)
+        } else {
+            self.host_mounts.iter().find_map(|(pfx, root)| {
+                clean
+                    .strip_prefix(pfx.as_str())?
+                    .strip_prefix('/')
+                    .map(|r| (root.as_path(), r))
+            })?
+        };
+        resolve_confined_host_path(root, rel, for_write)
     }
 
     pub(crate) fn exists(&self, clean: &str) -> bool {
-        if self.files.contains_key(clean) {
-            return true;
-        }
-        if !self.host_mounts.is_empty() || self.host_root.is_some() {
-            if let Some((root, rel)) = self.resolve_host_target(clean) {
-                return resolve_confined_host_path(root, rel, false).is_some_and(|p| p.is_file());
-            }
-            return false;
-        }
-        false
+        self.files.contains_key(clean) || self.host_path(clean, false).is_some_and(|p| p.is_file())
     }
 
     pub(crate) fn read_bytes(&mut self, clean: &str) -> Vec<u8> {
@@ -93,47 +87,34 @@ impl FsHostState {
         if let Some(data) = self.files.get(clean) {
             return data.clone();
         }
-        if !self.host_mounts.is_empty() || self.host_root.is_some() {
-            if let Some((root, rel)) = self.resolve_host_target(clean) {
-                let Some(path) = resolve_confined_host_path(root, rel, false) else {
-                    return Vec::new();
-                };
-                let Ok(meta) = fs::symlink_metadata(&path) else {
-                    return Vec::new();
-                };
-                if !meta.file_type().is_file() || meta.len() > self.max_file_bytes as u64 {
-                    return Vec::new();
-                }
-                return fs::read(&path).unwrap_or_default();
-            }
+        let Some(path) = self.host_path(clean, false) else {
             return Vec::new();
+        };
+        let ok = fs::symlink_metadata(&path)
+            .is_ok_and(|m| m.file_type().is_file() && m.len() <= self.max_file_bytes as u64);
+        if ok {
+            fs::read(&path).unwrap_or_default()
+        } else {
+            Vec::new()
         }
-        Vec::new()
     }
 
     pub(crate) fn write_bytes(&mut self, clean: String, data: Vec<u8>) -> bool {
         if self.read_only || data.len() > self.max_file_bytes {
             return false;
         }
-        if !self.host_mounts.is_empty() || self.host_root.is_some() {
-            let Some((root, rel)) = self.resolve_host_target(&clean) else {
+        if self.has_host() {
+            let Some(path) = self.host_path(&clean, true) else {
                 return false;
             };
-            let Some(path) = resolve_confined_host_path(root, rel, true) else {
-                return false;
-            };
-            if let Some(parent) = path.parent()
-                && fs::create_dir_all(parent).is_err()
-            {
-                return false;
-            }
             if path
-                .symlink_metadata()
-                .is_ok_and(|m| m.file_type().is_symlink())
+                .parent()
+                .is_some_and(|p| fs::create_dir_all(p).is_err())
+                || path
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.file_type().is_symlink())
+                || fs::write(&path, &data).is_err()
             {
-                return false;
-            }
-            if fs::write(&path, &data).is_err() {
                 return false;
             }
             self.writes += 1;
@@ -148,25 +129,16 @@ impl FsHostState {
         if self.read_only {
             return false;
         }
-        if !self.host_mounts.is_empty() || self.host_root.is_some() {
-            let Some((root, rel)) = self.resolve_host_target(clean) else {
-                return false;
-            };
-            let Some(path) = resolve_confined_host_path(root, rel, false) else {
-                return false;
-            };
-            if fs::remove_file(&path).is_ok() {
-                self.writes += 1;
-                return true;
-            }
-            return false;
-        }
-        if self.files.remove(clean).is_some() {
-            self.writes += 1;
-            true
+        let ok = if self.has_host() {
+            self.host_path(clean, false)
+                .is_some_and(|p| fs::remove_file(&p).is_ok())
         } else {
-            false
+            self.files.remove(clean).is_some()
+        };
+        if ok {
+            self.writes += 1;
         }
+        ok
     }
 
     fn list_files(&mut self, prefix: &str) -> Vec<u8> {
@@ -178,10 +150,10 @@ impl FsHostState {
         let clean_prefix = if trimmed.is_empty() {
             None
         } else {
-            let Some(clean) = sanitize_vfs_path(trimmed) else {
-                return Vec::new();
-            };
-            Some(clean)
+            Some(match sanitize_vfs_path(trimmed) {
+                Some(c) => c,
+                None => return Vec::new(),
+            })
         };
         let mut paths = Vec::new();
         if !self.host_mounts.is_empty() {
@@ -197,37 +169,30 @@ impl FsHostState {
                 if let Some(dir) = start_dir {
                     let mut sub = Vec::new();
                     collect_confined_host_files(root, &dir, &mut sub);
-                    for rel in sub {
-                        paths.push(format!("{mprefix}/{rel}"));
-                    }
+                    paths.extend(sub.into_iter().map(|rel| format!("{mprefix}/{rel}")));
                 }
             }
             paths.sort();
         } else if let Some(root) = &self.host_root {
-            let start_dir = match &clean_prefix {
-                None => root.clone(),
-                Some(p) => match resolve_confined_host_path(root, p, false) {
-                    Some(resolved) => resolved,
-                    None => return Vec::new(),
-                },
+            let Some(start_dir) = clean_prefix.as_deref().map_or_else(
+                || Some(root.clone()),
+                |p| resolve_confined_host_path(root, p, false),
+            ) else {
+                return Vec::new();
             };
             collect_confined_host_files(root, &start_dir, &mut paths);
             paths.sort();
         } else {
-            for k in self.files.keys() {
-                let matched = match &clean_prefix {
-                    None => true,
-                    Some(p) => {
-                        k == p
-                            || (k.len() > p.len()
-                                && k.starts_with(p.as_str())
-                                && k.as_bytes()[p.len()] == b'/')
-                    }
-                };
-                if matched {
-                    paths.push(k.clone());
-                }
-            }
+            paths.extend(
+                self.files
+                    .keys()
+                    .filter(|k| {
+                        clean_prefix.as_deref().is_none_or(|p| {
+                            k.as_str() == p || k.strip_prefix(p).is_some_and(|r| r.starts_with('/'))
+                        })
+                    })
+                    .cloned(),
+            );
         }
         paths.join("\n").into_bytes()
     }

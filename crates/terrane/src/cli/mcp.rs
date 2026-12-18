@@ -14,9 +14,8 @@ use terrane::spec::{
 };
 use terrane::wasm::tlv::TlvReader;
 use terrane::wasm::{
-    BOOTSTRAP_CLI_WASM, CompileVerifyOutcome, CompileVerifyRequest, OutputKind, RunConfig, SmtMode,
-    WasmArg, call_cli_bytes, parse_function, parse_module, run_compile_verify_self_hosted,
-    run_wasm, run_wasm_args,
+    CompileVerifyOutcome, CompileVerifyRequest, RunConfig, SmtMode, WasmArg, call_cli_bytes,
+    parse_function, parse_module, run_compile_verify_self_hosted, run_wasm,
 };
 
 enum McpRouteAction {
@@ -106,12 +105,12 @@ impl OracleState {
                 id_raw,
                 args_json,
             } => {
-                let Ok(args) = serde_json::from_str::<Value>(&args_json) else {
+                let Some(args) = serde_json::from_str::<Value>(&args_json)
+                    .ok()
+                    .filter(Value::is_object)
+                else {
                     return Some(invalid_args_json(&id_raw));
                 };
-                if !args.is_object() {
-                    return Some(invalid_args_json(&id_raw));
-                }
                 let payload = match tool_id {
                     1 => self.tool_graph_put(&args),
                     2 => serde_json::to_value(self.graph.snapshot()).map_err(|e| e.to_string()),
@@ -170,15 +169,9 @@ impl OracleState {
 
     fn tool_verify_spec(&self, args: &Value) -> Result<Value, String> {
         let spec = parse_spec(req_str(args, "spec")?).map_err(|e| e.to_string())?;
-        let cfg = VerifyConfig {
-            z3: Z3Config {
-                binary: optional_str(args, "z3", "z3")?.to_owned(),
-                ..Z3Config::default()
-            },
-            property_seed: optional_u64(args, "seed", VerifyConfig::default().property_seed)?,
-            smt_mode: optional_smt_mode(args)?,
-            ..VerifyConfig::default()
-        };
+        let mut cfg = VerifyConfig::with_z3(optional_str(args, "z3", "z3")?.to_owned());
+        cfg.property_seed = optional_u64(args, "seed", cfg.property_seed)?;
+        cfg.smt_mode = optional_smt_mode(args)?;
         serde_json::to_value(verify_module_against_spec(
             &spec,
             &self.graph.to_module(),
@@ -287,16 +280,10 @@ fn tool_verify_file(args: &Value) -> Result<Value, String> {
         &parse_spec(&spec_src).map_err(|e| e.to_string())?,
     );
     let module = parse_module(&mod_src).map_err(|e| e.to_string())?;
-    let mut cfg = VerifyConfig {
-        z3: Z3Config {
-            binary: optional_str(args, "z3", "z3")?.to_owned(),
-            ..Z3Config::default()
-        },
-        property_seed: optional_u64(args, "seed", VerifyConfig::default().property_seed)?,
-        smt_mode: optional_smt_mode(args)?,
-        local_source_path: Some(mod_path),
-        ..VerifyConfig::default()
-    };
+    let mut cfg = VerifyConfig::with_z3(optional_str(args, "z3", "z3")?.to_owned());
+    cfg.property_seed = optional_u64(args, "seed", cfg.property_seed)?;
+    cfg.smt_mode = optional_smt_mode(args)?;
+    cfg.local_source_path = Some(mod_path);
     if let Some(parent) = spec_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -338,17 +325,12 @@ pub fn serve_stdio() -> Result<()> {
 }
 
 fn is_module_source(source: &str) -> bool {
-    run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
+    terrane::wasm::call_cli_scalar(
         "is_module_source",
         &[WasmArg::Bytes(source.as_bytes())],
-        OutputKind::Scalar,
-        &RunConfig {
-            fuel_limit: 5_000_000,
-            ..RunConfig::default()
-        },
+        5_000_000,
     )
-    .is_ok_and(|r| r.return_i64 != 0)
+    .is_ok_and(|v| v != 0)
 }
 
 fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -357,64 +339,65 @@ fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("missing string argument '{key}'"))
 }
 
+fn non_null<'a>(args: &'a Value, key: &str) -> Option<&'a Value> {
+    args.get(key).filter(|v| !v.is_null())
+}
+
 fn optional_smt_mode(args: &Value) -> Result<Option<SmtMode>, String> {
-    match args.get("smt_mode").filter(|v| !v.is_null()) {
-        None => Ok(None),
-        Some(v) => v
-            .as_str()
-            .ok_or_else(|| "argument 'smt_mode' must be a string".to_owned())?
-            .parse()
-            .map(Some),
-    }
+    non_null(args, "smt_mode")
+        .map(|v| {
+            v.as_str()
+                .ok_or_else(|| "argument 'smt_mode' must be a string".to_owned())?
+                .parse()
+        })
+        .transpose()
 }
 
 fn optional_str<'a>(args: &'a Value, key: &str, default: &'a str) -> Result<&'a str, String> {
-    args.get(key)
-        .filter(|v| !v.is_null())
-        .map_or(Ok(default), |v| {
-            v.as_str()
-                .ok_or_else(|| format!("argument '{key}' must be a string"))
-        })
+    non_null(args, key).map_or(Ok(default), |v| {
+        v.as_str()
+            .ok_or_else(|| format!("argument '{key}' must be a string"))
+    })
 }
 
 fn optional_u64(args: &Value, key: &str, default: u64) -> Result<u64, String> {
-    args.get(key)
-        .filter(|v| !v.is_null())
-        .map_or(Ok(default), |v| {
-            v.as_u64()
-                .ok_or_else(|| format!("argument '{key}' must be a non-negative integer (u64)"))
-        })
+    non_null(args, key).map_or(Ok(default), |v| {
+        v.as_u64()
+            .ok_or_else(|| format!("argument '{key}' must be a non-negative integer (u64)"))
+    })
 }
 
 fn optional_i64_array(args: &Value, key: &str) -> Result<Vec<i64>, String> {
-    match args.get(key).filter(|v| !v.is_null()) {
-        None => Ok(Vec::new()),
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .enumerate()
-            .map(|(i, v)| {
-                v.as_i64()
-                    .ok_or_else(|| format!("argument '{key}[{i}]' must be an i64 integer"))
-            })
-            .collect(),
-        Some(_) => Err(format!("argument '{key}' must be an array of i64 integers")),
-    }
+    let Some(v) = non_null(args, key) else {
+        return Ok(Vec::new());
+    };
+    v.as_array()
+        .ok_or_else(|| format!("argument '{key}' must be an array of i64 integers"))?
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            x.as_i64()
+                .ok_or_else(|| format!("argument '{key}[{i}]' must be an i64 integer"))
+        })
+        .collect()
 }
 
 fn parse_fn_targets(args: &Value) -> Result<BTreeSet<String>, String> {
     let mut targets = BTreeSet::new();
-    if let Some(s) = args.get("function").filter(|v| !v.is_null()) {
+    if let Some(s) = non_null(args, "function") {
         targets.insert(
             s.as_str()
                 .ok_or_else(|| "argument 'function' must be a string".to_owned())?
                 .to_owned(),
         );
     }
-    if let Some(list) = args.get("functions").filter(|v| !v.is_null()) {
-        let arr = list
+    if let Some(list) = non_null(args, "functions") {
+        for (i, item) in list
             .as_array()
-            .ok_or_else(|| "argument 'functions' must be an array of strings".to_owned())?;
-        for (i, item) in arr.iter().enumerate() {
+            .ok_or_else(|| "argument 'functions' must be an array of strings".to_owned())?
+            .iter()
+            .enumerate()
+        {
             targets.insert(
                 item.as_str()
                     .ok_or_else(|| format!("argument 'functions[{i}]' must be a string"))?

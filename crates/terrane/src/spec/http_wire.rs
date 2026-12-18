@@ -239,30 +239,21 @@ pub(crate) fn dispatch_route_self_hosted(
         resp.allow = (!allow.is_empty()).then_some(allow);
         return Err(resp);
     }
-    let handler = r
-        .read_str()
-        .map_err(|_| json_error_response(500, "truncated handler"))?;
-    let param_count = r
-        .read_u32()
-        .map_err(|_| json_error_response(500, "truncated argc"))?;
-    let mut args = Vec::with_capacity(param_count);
-    for _ in 0..param_count {
-        args.push(
-            match r
-                .read_u8()
-                .map_err(|_| json_error_response(500, "truncated arg tag"))?
-            {
-                1 => TypedVal::I64(
-                    r.read_i64()
-                        .map_err(|_| json_error_response(500, "truncated i64 arg"))?,
-                ),
-                4 => TypedVal::Bytes(
-                    r.read_bytes()
-                        .map_err(|_| json_error_response(500, "truncated bytes arg"))?,
-                ),
-                _ => return Err(json_error_response(500, "unsupported arg tag")),
-            },
-        );
-    }
-    Ok((handler, args))
+    (|| -> Result<_, crate::wasm::RuntimeError> {
+        let (handler, cnt) = (r.read_str()?, r.read_u32()?);
+        let mut args = Vec::with_capacity(cnt);
+        for _ in 0..cnt {
+            args.push(match r.read_u8()? {
+                1 => TypedVal::I64(r.read_i64()?),
+                4 => TypedVal::Bytes(r.read_bytes()?),
+                _ => {
+                    return Err(crate::wasm::RuntimeError::Wasmtime(
+                        "unsupported arg tag".to_owned(),
+                    ));
+                }
+            });
+        }
+        Ok((handler, args))
+    })()
+    .map_err(|e| json_error_response(500, &e.to_string()))
 }

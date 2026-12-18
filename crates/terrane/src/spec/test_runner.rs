@@ -1,16 +1,29 @@
-//! Native Terrane Plate test runner (`<plate>/tests/*.trn.v.md` and `## Tests` suites).
+//! Native Terrane Plate test runner (`<plate>/tests/*.trn.v.md` & `## Tests`) and Wasmtime host
+//! bridge over self-hosted scenario, budget-stress, and `## Expect Failure` runners in `cli.wasm`.
 
-use crate::ir::Type;
+use crate::ir::{Module, Type};
+use crate::spec::ast::{Budget, ExpectFailure, Spec};
 use crate::spec::parse_spec;
 use crate::spec::plate::{PLATE_FILENAME, resolve_spec_module_path};
-use crate::spec::policy::{apply_policy_ceiling, collect_ancestor_bindings};
-use crate::spec::verify::{VerifyConfig, VerifyFailure, verify_module_against_spec};
-use crate::wasm::tlv::TlvReader;
-use crate::wasm::{RunConfig, call_cli_framed, parse_module};
+use crate::spec::policy::{
+    apply_policy_ceiling, collect_ancestor_bindings, decode_verify_failures, effects_to_mask,
+    pack_cap_flags,
+};
+use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport, verify_module_against_spec};
+use crate::wasm::tlv::{TlvReader, TlvWriter};
+use crate::wasm::{
+    BOOTSTRAP_CLI_WASM, OutputKind, RunConfig, WasmArg, call_cli_framed, parse_module,
+    run_wasm_args,
+};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const SCENARIO_CLI_FUEL: u64 = 10_000_000_000;
+const CLI_SCENARIO_CAP_MASK: u16 = 2047;
 
 /// Structured result of running a single Terrane test specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,12 +75,7 @@ pub fn discover_test_specs(root: &Path) -> Result<Vec<PathBuf>> {
     }
     let _ = fs::read_dir(root)
         .with_context(|| format!("failed to read directory '{}'", root.display()))?;
-    let cfg = RunConfig {
-        fuel_limit: 500_000_000,
-        fs_host_root: Some(root.to_path_buf()),
-        fs_read_only: true,
-        ..RunConfig::default()
-    };
+    let cfg = RunConfig::with_fs_root(root.to_path_buf(), true, 500_000_000);
     let rest = call_cli_framed("discover_test_specs", &[], &cfg).map_err(anyhow::Error::msg)?;
     Ok(TlvReader::new(&rest, "discover_test_specs")
         .read_str_list()?
@@ -157,7 +165,7 @@ pub fn run_test_spec(spec_path: &Path, cfg: &VerifyConfig) -> Result<TestSpecRep
     let report = verify_module_against_spec(&spec, &module, &effective_cfg);
     let (passed, expected_failure, scenarios_passed, failures) = match &spec.expect_failure {
         Some(exp) => {
-            let (matched, fails) = crate::spec::scenarios::eval_expect_failure(exp, &report);
+            let (matched, fails) = eval_expect_failure(exp, &report);
             (matched, true, usize::from(matched), fails)
         }
         None => (
@@ -215,4 +223,247 @@ pub fn run_test_suite(
         tests_passed,
         results,
     })
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ScenarioMetrics {
+    pub(crate) passed: usize,
+    pub(crate) peak_fuel: u64,
+    pub(crate) peak_arena_bytes: u32,
+}
+
+fn invoke_runner(
+    fn_name: &str,
+    wasm: Option<&[u8]>,
+    req_tlv: &[u8],
+    module: Option<&Module>,
+    fixture_roots: &[PathBuf],
+    stage: &str,
+    failures: &mut Vec<VerifyFailure>,
+) -> ScenarioMetrics {
+    let fs_host_mounts: BTreeMap<String, PathBuf> = fixture_roots
+        .iter()
+        .take(64)
+        .enumerate()
+        .map(|(i, r)| (format!("fix{i}"), r.clone()))
+        .collect();
+    let cfg = RunConfig {
+        fuel_limit: SCENARIO_CLI_FUEL,
+        allowed_effects_mask: Some(CLI_SCENARIO_CAP_MASK),
+        wasm_exec_typed_module: module.map(|m| Arc::new(m.clone())),
+        fs_host_mounts,
+        fs_read_only: true,
+        fs_max_file_bytes: 16 * 1024 * 1024,
+        ..RunConfig::default()
+    };
+    let mut args = Vec::with_capacity(2);
+    if let Some(w) = wasm {
+        args.push(WasmArg::Bytes(w));
+    }
+    args.push(WasmArg::Bytes(req_tlv));
+    let raw = match run_wasm_args(BOOTSTRAP_CLI_WASM, fn_name, &args, OutputKind::Bytes, &cfg)
+        .map_err(|e| format!("{fn_name} failed: {e}"))
+        .and_then(|r| {
+            r.output_bytes
+                .ok_or_else(|| format!("{fn_name} returned empty"))
+        }) {
+        Ok(bytes) => bytes,
+        Err(msg) => {
+            failures.push(VerifyFailure::new(stage, msg));
+            return ScenarioMetrics::default();
+        }
+    };
+    let mut r = TlvReader::new(&raw, fn_name);
+    match r.read_u8() {
+        Ok(0) => {}
+        Ok(_) => {
+            let msg = r
+                .read_str()
+                .unwrap_or_else(|_| "unknown runner error".to_owned());
+            failures.push(VerifyFailure::new(stage, format!("{fn_name}: {msg}")));
+            return ScenarioMetrics::default();
+        }
+        Err(_) => {
+            failures.push(VerifyFailure::new(
+                stage,
+                format!("{fn_name}: empty envelope"),
+            ));
+            return ScenarioMetrics::default();
+        }
+    }
+    let Ok(passed) = r.read_u32() else {
+        return ScenarioMetrics::default();
+    };
+    let peak_fuel = u64::from_ne_bytes(r.read_i64().unwrap_or(0).to_ne_bytes());
+    let peak_arena_bytes = u32::try_from(r.read_u32().unwrap_or(0)).unwrap_or(u32::MAX);
+    decode_verify_failures(&mut r, failures);
+    ScenarioMetrics {
+        passed,
+        peak_fuel,
+        peak_arena_bytes,
+    }
+}
+
+fn push_budget_hdr(w: &mut TlvWriter, exec_fuel: u64, budget: &Budget) {
+    w.push_i64(i64::from_ne_bytes(exec_fuel.to_ne_bytes()));
+    w.push_i64(
+        budget
+            .max_fuel
+            .map_or(-1, |v| i64::try_from(v).unwrap_or(i64::MAX)),
+    );
+    w.push_i64(budget.max_arena_bytes.map_or(-1, i64::from));
+}
+
+fn push_type_tag(w: &mut TlvWriter, ty: &Type) {
+    match ty {
+        Type::Named(n) => {
+            w.push_u8(1);
+            w.push_u32_str(n);
+        }
+        other => {
+            w.push_u8(0);
+            w.push_u32_str(&other.to_string());
+        }
+    }
+}
+
+fn encode_full_module_meta(module: &Module) -> Vec<u8> {
+    let mut mw = TlvWriter::with_capacity(256);
+    mw.push_u32(module.functions.len());
+    for f in &module.functions {
+        mw.push_u32_str(&f.name);
+        mw.push_u32(f.params.len());
+        for p in &f.params {
+            push_type_tag(&mut mw, &p.ty);
+        }
+        let (rk, rn) = match &f.ret {
+            Type::I64 => (0u8, "i64".to_owned()),
+            Type::Named(n) => (1u8, n.clone()),
+            other => (2u8, other.to_string()),
+        };
+        mw.push_u8(rk);
+        mw.push_u32_str(&rn);
+    }
+    mw.push_u32(module.enums.len());
+    for en in &module.enums {
+        mw.push_u32_str(&en.name);
+        mw.push_u32(en.variants.len());
+        for v in &en.variants {
+            mw.push_u32_str(&v.name);
+            mw.push_u32(v.fields.len());
+            for fty in &v.fields {
+                push_type_tag(&mut mw, fty);
+            }
+        }
+    }
+    mw.into_vec()
+}
+
+pub(crate) fn run_all_scenarios(
+    spec: &Spec,
+    module: &Module,
+    wasm: &[u8],
+    property_seed: u64,
+    fixture_roots: &[PathBuf],
+    failures: &mut Vec<VerifyFailure>,
+) -> ScenarioMetrics {
+    if spec.scenario_count == 0 && spec.auto_test_exports.is_empty() {
+        return ScenarioMetrics::default();
+    }
+    let default_roots = [PathBuf::from(".")];
+    let roots = if fixture_roots.is_empty() {
+        &default_roots[..]
+    } else {
+        fixture_roots
+    };
+    let exec_fuel = spec
+        .budget
+        .max_fuel
+        .map_or(1_000_000, |m| m.saturating_mul(2).max(1_000_000));
+    let mut deps_w = TlvWriter::with_capacity(64);
+    deps_w.push_u32(spec.deps.len());
+    for dep in &spec.deps {
+        deps_w.push_u32_str(&dep.plate);
+        deps_w.push_u8(u8::from(dep.allow.is_some()));
+        deps_w.push_u16_raw(dep.allow.as_ref().map_or(0, effects_to_mask));
+    }
+    let mut auto_w = TlvWriter::with_capacity(32);
+    auto_w.push_str_list(&spec.auto_test_exports);
+    let sc_tlv = if spec.scenarios_tlv.is_empty() {
+        [0u8; 4].as_slice()
+    } else {
+        &spec.scenarios_tlv
+    };
+    let mut w = TlvWriter::with_capacity(512 + sc_tlv.len());
+    push_budget_hdr(&mut w, exec_fuel, &spec.budget);
+    w.push_i64(i64::from_ne_bytes(property_seed.to_ne_bytes()));
+    w.push_i64(pack_cap_flags(&spec.capabilities));
+    w.push_u32_str(&spec.name);
+    w.push_u32_bytes(&deps_w.into_vec());
+    w.push_u32_bytes(&encode_full_module_meta(module));
+    w.push_u32_bytes(&auto_w.into_vec());
+    w.push_u32(roots.len().min(64));
+    w.push_u32_bytes(sc_tlv);
+    invoke_runner(
+        "run_all_spec_scenarios",
+        Some(wasm),
+        &w.into_vec(),
+        Some(module),
+        roots,
+        "scenario",
+        failures,
+    )
+}
+
+pub(crate) fn run_extremal_budget_stress(
+    budget: &Budget,
+    exports_tlv: &[u8],
+    module: &Module,
+    wasm: &[u8],
+    failures: &mut Vec<VerifyFailure>,
+) -> ScenarioMetrics {
+    if budget.max_fuel.is_none() && budget.max_arena_bytes.is_none() {
+        return ScenarioMetrics::default();
+    }
+    let exec_fuel = budget
+        .max_fuel
+        .map_or(1_000_000, |m| m.saturating_mul(2).max(1_000_000));
+    let mut w = TlvWriter::with_capacity(32 + exports_tlv.len());
+    push_budget_hdr(&mut w, exec_fuel, budget);
+    w.push_u32_bytes(exports_tlv);
+    invoke_runner(
+        "run_budget_stress_exports",
+        Some(wasm),
+        &w.into_vec(),
+        Some(module),
+        &[],
+        "budget",
+        failures,
+    )
+}
+
+fn eval_expect_failure(exp: &ExpectFailure, rep: &VerifyReport) -> (bool, Vec<VerifyFailure>) {
+    let mut w = TlvWriter::with_capacity(128);
+    w.push_u8(u8::from(rep.passed));
+    w.push_u32_str(&exp.stage);
+    w.push_u8(u8::from(exp.contains.is_some()));
+    if let Some(sub) = &exp.contains {
+        w.push_u32_str(sub);
+    }
+    w.push_u32(rep.failures.len());
+    for f in &rep.failures {
+        w.push_u32_str(&f.stage);
+        w.push_u32_str(&f.message);
+    }
+    let mut fails = Vec::new();
+    let m = invoke_runner(
+        "eval_expect_failure",
+        None,
+        &w.into_vec(),
+        None,
+        &[],
+        "test",
+        &mut fails,
+    );
+    (m.passed > 0 && fails.is_empty(), fails)
 }

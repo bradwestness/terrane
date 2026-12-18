@@ -157,11 +157,6 @@ pub struct SolverOutcome {
     pub elapsed_ms: u64,
 }
 
-/// Executes a single [`SmtQuery`] against the persistent Z3 worker pool.
-pub fn run_z3_query(query: &SmtQuery, config: &Z3Config) -> Result<SolverOutcome, SmtError> {
-    crate::smt::pool::run_pooled_query(query, config)
-}
-
 pub(crate) fn parse_get_value(
     stdout: &str,
     symbols: &[(String, String)],

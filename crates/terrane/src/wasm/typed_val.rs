@@ -185,29 +185,25 @@ pub(crate) fn classify_value_structs(
         })
         .map(|st| st.name.as_str())
         .collect();
-    for st in &module_ir.structs {
-        for f in &st.fields {
-            if let Type::Named(n) = &f.ty {
-                eligible.remove(n.as_str());
-            }
-        }
-    }
-    for en in &module_ir.enums {
-        for v in &en.variants {
-            for ty in &v.fields {
-                if let Type::Named(n) = ty {
-                    eligible.remove(n.as_str());
-                }
-            }
-        }
-    }
-    for f in &module_ir.functions {
-        for p in &f.params {
-            if p.mode == ParamMode::Mut
-                && let Type::Named(n) = &p.ty
-            {
-                eligible.remove(n.as_str());
-            }
+    let excluded = module_ir
+        .structs
+        .iter()
+        .flat_map(|s| s.fields.iter().map(|f| &f.ty))
+        .chain(
+            module_ir
+                .enums
+                .iter()
+                .flat_map(|e| e.variants.iter().flat_map(|v| &v.fields)),
+        )
+        .chain(module_ir.functions.iter().flat_map(|f| {
+            f.params
+                .iter()
+                .filter(|p| p.mode == ParamMode::Mut)
+                .map(|p| &p.ty)
+        }));
+    for ty in excluded {
+        if let Type::Named(n) = ty {
+            eligible.remove(n.as_str());
         }
     }
     eligible
@@ -221,7 +217,7 @@ const TLV_BUF: u8 = 5;
 const TLV_STRUCT: u8 = 6;
 const TLV_ENUM: u8 = 7;
 
-fn write_typed_val(w: &mut crate::wasm::tlv::TlvWriter, val: &TypedVal) {
+pub(crate) fn write_typed_val(w: &mut crate::wasm::tlv::TlvWriter, val: &TypedVal) {
     match val {
         TypedVal::I64(v) => {
             w.push_u8(TLV_INT);
@@ -267,29 +263,34 @@ fn write_typed_val(w: &mut crate::wasm::tlv::TlvWriter, val: &TypedVal) {
     }
 }
 
-/// Appends a [`TypedVal`] in canonical self-hosted TLV format.
-pub fn encode_typed_val_tlv(
-    val: &TypedVal,
-    out: &mut Vec<u8>,
-) -> Result<(), crate::wasm::runtime::RuntimeError> {
-    let mut w = crate::wasm::tlv::TlvWriter::with_capacity(32);
-    write_typed_val(&mut w, val);
-    out.extend_from_slice(&w.into_vec());
-    Ok(())
-}
-
-fn decode_typed_val_reader(
+/// Decodes a [`TypedVal`] from canonical self-hosted TLV bytes (`spec_wire` skips the `is_b_lit` byte on `Bytes` and accepts tag `8` for `@file`).
+pub(crate) fn decode_typed_val_reader(
     r: &mut crate::wasm::tlv::TlvReader<'_>,
+    spec_wire: bool,
 ) -> Result<TypedVal, crate::wasm::runtime::RuntimeError> {
     match r.read_u8()? {
         TLV_INT => Ok(TypedVal::I64(r.read_i64()?)),
         TLV_BOOL => Ok(TypedVal::Bool(r.read_u8()? != 0)),
         TLV_UNIT => Ok(TypedVal::Unit),
-        TLV_BYTES => Ok(TypedVal::Bytes(r.read_bytes()?)),
+        TLV_BYTES => {
+            if spec_wire {
+                let _ = r.read_u8()?;
+            }
+            Ok(TypedVal::Bytes(r.read_bytes()?))
+        }
+        8 if spec_wire => Ok(TypedVal::Bytes(r.read_bytes()?)),
         TLV_BUF => {
             let cnt = r.read_u32()?;
             let mut out = Vec::with_capacity(cnt.min(r.remaining() / 8));
             for _ in 0..cnt {
+                if spec_wire {
+                    let etag = r.read_u8()?;
+                    if etag != TLV_INT {
+                        return Err(crate::wasm::runtime::RuntimeError::Wasmtime(format!(
+                            "unexpected buf element tag {etag}"
+                        )));
+                    }
+                }
                 out.push(r.read_i64()?);
             }
             Ok(TypedVal::Buf(out))
@@ -299,7 +300,7 @@ fn decode_typed_val_reader(
             let cnt = r.read_u32()?;
             let mut fields = Vec::with_capacity(cnt.min(64));
             for _ in 0..cnt {
-                fields.push((r.read_str()?, decode_typed_val_reader(r)?));
+                fields.push((r.read_str()?, decode_typed_val_reader(r, spec_wire)?));
             }
             Ok(TypedVal::Struct {
                 name: (!raw_name.is_empty()).then_some(raw_name),
@@ -311,7 +312,7 @@ fn decode_typed_val_reader(
             let cnt = r.read_u32()?;
             let mut fields = Vec::with_capacity(cnt.min(64));
             for _ in 0..cnt {
-                fields.push(decode_typed_val_reader(r)?);
+                fields.push(decode_typed_val_reader(r, spec_wire)?);
             }
             Ok(TypedVal::Enum { variant, fields })
         }
@@ -321,16 +322,154 @@ fn decode_typed_val_reader(
     }
 }
 
-/// Decodes a [`TypedVal`] from canonical self-hosted TLV bytes at `*pos`.
-pub fn decode_typed_val_tlv(
-    data: &[u8],
-    pos: &mut usize,
-) -> Result<TypedVal, crate::wasm::runtime::RuntimeError> {
-    let slice = data.get(*pos..).ok_or_else(|| {
-        crate::wasm::runtime::RuntimeError::Wasmtime("TypedVal TLV offset out of bounds".to_owned())
-    })?;
-    let mut r = crate::wasm::tlv::TlvReader::new(slice, "TypedVal");
-    let val = decode_typed_val_reader(&mut r)?;
-    *pos += r.pos();
-    Ok(val)
+/// Standard 8-byte WebAssembly Component Model preamble (`\0asm`, version 13, layer 1).
+pub const COMPONENT_PREAMBLE: [u8; 8] = [0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00];
+
+/// Returns `true` iff `bytes` begins with the WebAssembly Component Model preamble.
+#[must_use]
+pub fn is_wasm_component(bytes: &[u8]) -> bool {
+    bytes.len() >= 8 && bytes[..8] == COMPONENT_PREAMBLE
+}
+
+/// Converts a Terrane identifier into a valid WIT kebab-case identifier.
+#[must_use]
+pub fn to_wit_kebab(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 4);
+    let bytes = raw.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b.is_ascii_uppercase() {
+            if i > 0
+                && (bytes[i - 1].is_ascii_lowercase() || bytes[i - 1].is_ascii_digit())
+                && !out.ends_with('-')
+            {
+                out.push('-');
+            }
+            out.push(b.to_ascii_lowercase() as char);
+        } else if b.is_ascii_lowercase() || b.is_ascii_digit() {
+            out.push(b as char);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        out.push('x');
+    } else if out.as_bytes()[0].is_ascii_digit() {
+        out.insert_str(0, "v-");
+    }
+    out
+}
+
+pub(crate) fn validate_component(
+    bytes: &[u8],
+    label: &str,
+) -> Result<(), crate::wasm::host_config::RuntimeError> {
+    wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+        .validate_all(bytes)
+        .map_err(|e| crate::wasm::host_config::RuntimeError::Wasmtime(format!("{label}: {e}")))?;
+    Ok(())
+}
+
+fn push_comp_type_tag(w: &mut crate::wasm::tlv::TlvWriter, ty: &crate::ir::Type) {
+    use crate::ir::Type;
+    match ty {
+        Type::Unit => w.push_u8(0),
+        Type::Bool => w.push_u8(1),
+        Type::I32 => w.push_u8(2),
+        Type::I64 => w.push_u8(3),
+        Type::Bytes => w.push_u8(4),
+        Type::Buf => w.push_u8(5),
+        Type::F64 => w.push_u8(6),
+        Type::Named(name) => {
+            w.push_u8(7);
+            w.push_u32_str(name);
+        }
+    }
+}
+
+fn call_component_cli(
+    export: &str,
+    req: &[u8],
+    label: &str,
+) -> Result<Vec<u8>, crate::wasm::host_config::RuntimeError> {
+    let comp = crate::wasm::bridge::call_cli_framed_default(
+        export,
+        &[crate::wasm::WasmArg::Bytes(req)],
+        2_000_000_000,
+    )
+    .map_err(crate::wasm::host_config::RuntimeError::Wasmtime)?;
+    validate_component(&comp, label)?;
+    Ok(comp)
+}
+
+/// Wraps a validated Terrane Core Wasm binary (`core_wasm`) and its `module_ir` into a
+/// standards-compliant, `wasmparser`-validated WebAssembly Component Model binary.
+pub fn emit_component(
+    core_wasm: &[u8],
+    module_ir: &crate::ir::Module,
+) -> Result<Vec<u8>, crate::wasm::host_config::RuntimeError> {
+    let val_structs = classify_value_structs(module_ir);
+    let mut w = crate::wasm::tlv::TlvWriter::with_capacity(core_wasm.len() + 256);
+    w.push_u32_bytes(core_wasm);
+    w.push_u32(module_ir.structs.len());
+    for st in &module_ir.structs {
+        w.push_u32_str(&st.name);
+        w.push_u8(u8::from(val_structs.contains(st.name.as_str())));
+        w.push_u32(st.fields.len());
+        for f in &st.fields {
+            w.push_u32_str(&f.name);
+            push_comp_type_tag(&mut w, &f.ty);
+        }
+    }
+    w.push_u32(module_ir.enums.len());
+    for en in &module_ir.enums {
+        w.push_u32_str(&en.name);
+        w.push_u32(en.variants.len());
+        for v in &en.variants {
+            w.push_u32_str(&v.name);
+            w.push_u32(v.fields.len());
+            for fty in &v.fields {
+                push_comp_type_tag(&mut w, fty);
+            }
+        }
+    }
+    w.push_u32(module_ir.functions.len());
+    for f in &module_ir.functions {
+        w.push_u32_str(&f.name);
+        w.push_u32(f.params.len());
+        for p in &f.params {
+            w.push_u32_str(&p.name);
+            push_comp_type_tag(&mut w, &p.ty);
+        }
+        push_comp_type_tag(&mut w, &f.ret);
+    }
+    call_component_cli("component_emit", &w.into_vec(), "invalid component binary")
+}
+
+/// Composes `consumer` with one or more named `providers` into a single standalone,
+/// `wasmparser`-validated WebAssembly Component binary.
+pub fn compose_components(
+    consumer: &[u8],
+    providers: &[(&str, &[u8])],
+) -> Result<Vec<u8>, crate::wasm::host_config::RuntimeError> {
+    validate_component(consumer, "invalid input component")?;
+    let mut cap = 8 + consumer.len();
+    for &(alias, bytes) in providers {
+        validate_component(bytes, "invalid input component")?;
+        cap += 8 + alias.len() + bytes.len();
+    }
+    let mut w = crate::wasm::tlv::TlvWriter::with_capacity(cap);
+    w.push_u32_bytes(consumer);
+    w.push_u32(providers.len());
+    for &(alias, bytes) in providers {
+        w.push_u32_str(alias);
+        w.push_u32_bytes(bytes);
+    }
+    call_component_cli(
+        "component_compose",
+        &w.into_vec(),
+        "invalid composed component",
+    )
 }

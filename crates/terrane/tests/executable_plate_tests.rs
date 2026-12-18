@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::spec::{
-    build_executable_plate, load_plate, parse_plate_manifest, resolve_plate_target,
+    build_executable_plate, inspect_plate, parse_plate_manifest, resolve_plate_target,
     run_executable_plate,
 };
 use terrane::wasm::{RunConfig, RuntimeError, TypedVal, emit_wasm, parse_module, run_wasm};
@@ -30,7 +30,7 @@ fn unique_temp_dir(label: &str) -> PathBuf {
 #[test]
 fn convention_greeter_plate_builds_and_runs_with_sandbox() {
     let plates_dir = repo_plates_dir();
-    let plate = load_plate("greeter", &plates_dir).expect("load greeter plate");
+    let plate = inspect_plate("greeter", &plates_dir).expect("load greeter plate");
     let ep = plate.entrypoint.as_ref().expect("convention entrypoint");
     assert_eq!(ep.module, "greeter/main");
     assert_eq!(ep.function, "main");

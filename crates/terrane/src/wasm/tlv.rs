@@ -4,13 +4,6 @@ use crate::wasm::runtime::RuntimeError;
 use std::collections::BTreeMap;
 
 /// Splits a 1-byte status-framed payload (`ok_tag` -> `Ok(rest)`, `err_tag` -> `Err(utf8(rest))`).
-pub(crate) fn pass_cfg() -> crate::wasm::runtime::RunConfig {
-    crate::wasm::runtime::RunConfig {
-        fuel_limit: 1_000_000_000,
-        ..crate::wasm::runtime::RunConfig::default()
-    }
-}
-
 pub(crate) fn split_status_frame<'a>(
     ctx: &str,
     raw: &'a [u8],
@@ -43,11 +36,6 @@ impl<'a> TlvReader<'a> {
     #[must_use]
     pub const fn new(data: &'a [u8], ctx: &'a str) -> Self {
         Self { data, pos: 0, ctx }
-    }
-
-    #[must_use]
-    pub(crate) const fn pos(&self) -> usize {
-        self.pos
     }
 
     /// Returns the number of unread bytes remaining.
@@ -224,6 +212,13 @@ impl TlvWriter {
         let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
         self.0.extend_from_slice(&len.to_le_bytes());
         self.0.extend_from_slice(&bytes[..len as usize]);
+    }
+
+    pub(crate) fn push_str_list(&mut self, items: &[String]) {
+        self.push_u32(items.len());
+        for s in items {
+            self.push_u32_str(s);
+        }
     }
 
     pub(crate) fn push_bytes_map(&mut self, map: &BTreeMap<String, Vec<u8>>) {

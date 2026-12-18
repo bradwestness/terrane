@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use terrane::spec::{
-    VerifyConfig, load_plate, parse_spec, resolve_and_link, verify_directory,
+    VerifyConfig, inspect_plate, parse_spec, resolve_and_link, verify_directory,
     verify_module_against_spec,
 };
 use terrane::wasm::{
@@ -31,8 +31,8 @@ fn repo_verify_cfg() -> VerifyConfig {
 #[test]
 fn std_meta_plate_loads_verifies_and_has_deterministic_merkle_root() {
     let root = repo_root();
-    let plate1 = load_plate("std", &root.join("plates")).expect("load std plate");
-    let plate2 = load_plate("std", &root.join("plates")).expect("reload std plate");
+    let plate1 = inspect_plate("std", &root.join("plates")).expect("load std plate");
+    let plate2 = inspect_plate("std", &root.join("plates")).expect("reload std plate");
     assert_eq!(plate1.name, "std");
     assert_eq!(
         plate1.includes,
@@ -199,7 +199,7 @@ fn capability_attenuation_allows_pure_core_and_blocks_alloc_from_std_meta_plate(
 fn blake3_merkle_hash_pin_accepts_exact_prefix_and_rejects_mismatch() {
     let root = repo_root();
     let cfg = repo_verify_cfg();
-    let std_plate = load_plate("std", &root.join("plates")).expect("load std");
+    let std_plate = inspect_plate("std", &root.join("plates")).expect("load std");
     let good_prefix = &std_plate.merkle_hash[..12];
 
     let mod_ir = parse_module(
@@ -247,7 +247,7 @@ fn detects_cyclic_plate_includes() {
     )
     .expect("write b");
 
-    let err = load_plate("a", &tmp.join("specs")).expect_err("must reject cycle");
+    let err = inspect_plate("a", &tmp.join("specs")).expect_err("must reject cycle");
     assert!(
         err.contains("cyclic plate include"),
         "expected cycle error, got: {err}"
@@ -276,9 +276,9 @@ fn standalone_root_plate_loads_and_verifies_without_plates_wrapper() {
     )
     .expect("write trn");
 
-    let plate = load_plate("solo", &tmp).expect("load standalone root plate");
+    let plate = inspect_plate("solo", &tmp).expect("load standalone root plate");
     assert_eq!(plate.name, "solo");
-    assert!(plate.members.contains_key("solo/math"));
+    assert!(plate.members.iter().any(|m| m.namespace == "solo/math"));
 
     let cfg = VerifyConfig {
         plate_search_roots: vec![tmp.clone()],
@@ -1177,19 +1177,23 @@ fn self_hosted_plate_merkle_matches_rust_blake3_reference() {
     let root = repo_root();
     let plates_dir = root.join("plates");
     for plate_name in ["std", "cli", "greeter"] {
-        let plate = load_plate(plate_name, &plates_dir).expect("load plate");
+        let plate = inspect_plate(plate_name, &plates_dir).expect("load plate");
         let mut expected_merkle = blake3::Hasher::new();
         expected_merkle.update(b"terrane-plate-v1\n");
         expected_merkle.update(plate_name.as_bytes());
         expected_merkle.update(b"\n");
-        for (ns, m) in &plate.members {
-            let spec_raw = fs::read(&m.spec_path).expect("read spec");
+        for m in &plate.members {
+            let ns = &m.namespace;
+            let spec_raw = fs::read(plates_dir.join(&m.spec_rel)).expect("read spec");
             let expected_spec_hash = blake3::hash(&spec_raw).to_hex().to_string();
             assert_eq!(
                 m.spec_hash, expected_spec_hash,
                 "spec_hash mismatch for {ns}"
             );
-            let canonical_ir = terrane::ir::format_module(&m.module);
+            let mod_src = terrane::spec::read_module_source(&plates_dir.join(&m.module_rel))
+                .expect("read mod");
+            let canonical_ir =
+                terrane::ir::format_module(&parse_module(&mod_src).expect("parse mod"));
             let expected_mod_hash = blake3::hash(canonical_ir.as_bytes()).to_hex().to_string();
             assert_eq!(
                 m.module_hash, expected_mod_hash,
@@ -1408,9 +1412,9 @@ fn multifile_private_trn_directory_verifies_links_and_rejects_ambiguity() {
 
     let mut cfg = repo_verify_cfg();
     cfg.plate_search_roots.push(plates_root.clone());
-    let plate = load_plate("mathkit", &plates_root).expect("load multifile plate");
+    let plate = inspect_plate("mathkit", &plates_root).expect("load multifile plate");
     assert_eq!(plate.members.len(), 1);
-    assert!(plate.members.contains_key("mathkit/calc"));
+    assert!(plate.members.iter().any(|m| m.namespace == "mathkit/calc"));
     let dir_rep = terrane::spec::verify_directory(&mk_dir, &mk_dir, &cfg).expect("verify_dir");
     assert!(
         dir_rep.passed,
@@ -1455,8 +1459,8 @@ fn multifile_private_trn_directory_verifies_links_and_rejects_ambiguity() {
         amb_err.contains("ambiguous"),
         "expected ambiguity: {amb_err}"
     );
-    let plate_amb =
-        load_plate("mathkit", &plates_root).expect_err("load_plate must reject ambiguous member");
+    let plate_amb = inspect_plate("mathkit", &plates_root)
+        .expect_err("inspect_plate must reject ambiguous member");
     assert!(
         plate_amb.contains("ambiguous"),
         "expected plate ambiguity error, got: {plate_amb}"

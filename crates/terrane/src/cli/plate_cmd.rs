@@ -1,6 +1,6 @@
 //! CLI subcommands for inspecting, verifying, building, serving, pulling, pushing, and bootstrapping Terrane Plates.
 
-use crate::cli::cli_workspace::print_verify_dir_report;
+use crate::cli::init_cmd::{collect_cli_args, ensure_parent_dir, print_json};
 use crate::cli::self_host_cmd::{emit_native_binary, finalize_wasm_artifact, write_artifact_file};
 use crate::cli::spec_cmd::default_plates_root;
 use anyhow::{Context, Result, bail};
@@ -8,7 +8,6 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use terrane::smt::Z3Config;
 use terrane::spec::{
     HttpPlateServer, OciRef, ServePlateConfig, VerifyConfig, build_executable_plate,
     build_executable_plate_with_mode, default_build_output_path, inspect_plate, pull_plate_oci,
@@ -21,7 +20,7 @@ pub(crate) fn cmd_plate_inspect(name: &str, plates_dir: &Path, json: bool) -> Re
     let plan = inspect_plate(name, plates_dir).map_err(anyhow::Error::msg)?;
     let summary = plan.summary();
     if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
+        print_json(&summary)?;
     } else {
         println!(
             "plate: {}\nmerkle: blake3:{}\npermissions: {}",
@@ -55,22 +54,12 @@ pub(crate) fn cmd_plate_verify(
     json: bool,
 ) -> Result<()> {
     let plan = inspect_plate(name, plates_dir).map_err(anyhow::Error::msg)?;
-    let target_dir = if plan.is_root {
-        plates_dir.to_path_buf()
-    } else {
-        plates_dir.join(name)
-    };
-    let cfg = VerifyConfig {
-        z3: Z3Config {
-            binary: z3,
-            ..Z3Config::default()
-        },
-        plate_search_roots: vec![plates_dir.to_path_buf()],
-        ..VerifyConfig::default()
-    };
+    let target_dir = plan.plate_dir(plates_dir);
+    let mut cfg = VerifyConfig::with_z3(z3);
+    cfg.plate_search_roots = vec![plates_dir.to_path_buf()];
     let report = verify_directory(&target_dir, &target_dir, &cfg).map_err(anyhow::Error::msg)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        print_json(&report)?;
     } else {
         print_verify_dir_report(1, &report, &plan.name, &plan.merkle_hash[..16]);
     }
@@ -111,14 +100,8 @@ pub(crate) fn cmd_build_plate(
         build_executable_plate_with_mode(&plate_name, &plates_root, &search_roots, None, !native)
             .map_err(anyhow::Error::msg)?;
     if verify {
-        let cfg = VerifyConfig {
-            z3: Z3Config {
-                binary: z3,
-                ..Z3Config::default()
-            },
-            plate_search_roots: search_roots,
-            ..VerifyConfig::default()
-        };
+        let mut cfg = VerifyConfig::with_z3(z3);
+        cfg.plate_search_roots = search_roots;
         if !verify_directory(&built.plate_dir, &built.plate_dir, &cfg)
             .map_err(anyhow::Error::msg)?
             .passed
@@ -136,12 +119,7 @@ pub(crate) fn cmd_build_plate(
         },
         Path::to_path_buf,
     );
-    if let Some(parent) = out_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create '{}'", parent.display()))?;
-    }
+    ensure_parent_dir(&out_path)?;
     let (bytes, kind) = if native {
         emit_native_binary(&terrane::ir::format_module(&built.module))?
     } else {
@@ -156,15 +134,12 @@ pub(crate) fn cmd_build_plate(
     };
     write_artifact_file(&out_path, &bytes, native)?;
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
-                "plate": built.plate, "entrypoint": built.entrypoint.to_string(),
-                "merkle_hash": built.merkle_hash, "allowed_effects": built.allowed_effects,
-                "out": out_path.display().to_string(), "bytes": bytes.len(),
-                "component": component, "aot": aot, "native": native, "release": release, "verified": verify,
-            }))?
-        );
+        print_json(&json!({
+            "plate": built.plate, "entrypoint": built.entrypoint.to_string(),
+            "merkle_hash": built.merkle_hash, "allowed_effects": built.allowed_effects,
+            "out": out_path.display().to_string(), "bytes": bytes.len(),
+            "component": component, "aot": aot, "native": native, "release": release, "verified": verify,
+        }))?;
     } else {
         let perms = format_permissions(built.allowed_effects.as_deref());
         println!(
@@ -200,13 +175,7 @@ pub(crate) fn cmd_run_plate(
         fn_override,
     )
     .map_err(anyhow::Error::msg)?;
-    let raw_args: Vec<String> = if !trailing_args.is_empty() {
-        trailing_args.to_vec()
-    } else if !comma_args.trim().is_empty() {
-        comma_args.split(',').map(|s| s.trim().to_owned()).collect()
-    } else {
-        Vec::new()
-    };
+    let raw_args = collect_cli_args(comma_args, trailing_args);
     let base_cfg = RunConfig {
         seed,
         fuel_limit: fuel.unwrap_or(1_000_000),
@@ -218,7 +187,7 @@ pub(crate) fn cmd_run_plate(
     let res = run_executable_plate_with_config(&built, &raw_args, &base_cfg)
         .map_err(anyhow::Error::msg)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&res)?);
+        print_json(&res)?;
     } else {
         if !res.stdout.is_empty() {
             print!("{}", res.stdout);
@@ -290,7 +259,7 @@ pub(crate) fn cmd_pull_plate(
     )
     .map_err(anyhow::Error::msg)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&res)?);
+        print_json(&res)?;
     } else {
         let comp = res
             .component_path
@@ -329,7 +298,7 @@ pub(crate) fn cmd_push_plate(
     )
     .map_err(anyhow::Error::msg)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&res)?);
+        print_json(&res)?;
     } else {
         let comp = res
             .component_bytes
@@ -347,16 +316,11 @@ pub(crate) fn cmd_push_plate(
 }
 
 fn format_permissions(effs: Option<&[String]>) -> String {
-    effs.map_or_else(
-        || "unconstrained".to_owned(),
-        |e| {
-            if e.is_empty() {
-                "none (pure)".to_owned()
-            } else {
-                e.join(", ")
-            }
-        },
-    )
+    match effs {
+        None => "unconstrained".to_owned(),
+        Some([]) => "none (pure)".to_owned(),
+        Some(e) => e.join(", "),
+    }
 }
 
 pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: bool) -> Result<()> {
@@ -405,4 +369,42 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
     .map_err(anyhow::Error::msg)?;
     println!("{}", String::from_utf8_lossy(&msg_bytes));
     Ok(())
+}
+
+pub(crate) fn print_verify_dir_report(
+    mode: u8,
+    report: &terrane::spec::DirectoryVerifyReport,
+    plate: &str,
+    merkle16: &str,
+) {
+    let ok_cnt = report.results.iter().filter(|r| r.report.passed).count();
+    for entry in &report.results {
+        let r = &entry.report;
+        let tag = if r.passed { "OK" } else { "FAILED" };
+        println!(
+            "  [{tag}] {} -> {} (proofs={}/{}, scenarios={}, wasm={}B, policies={})",
+            r.spec,
+            r.module,
+            r.obligations_proved,
+            r.obligations_total,
+            r.scenarios_passed,
+            r.wasm_bytes.unwrap_or(0),
+            entry.applied_policies.len()
+        );
+        for f in &r.failures {
+            eprintln!("    [{}] {}", f.stage, f.message);
+        }
+    }
+    let st = if report.passed { "ok" } else { "FAILED" };
+    if mode == 1 {
+        println!(
+            "plate verify {st}: {plate} ({ok_cnt}/{} spec(s) passed, blake3:{merkle16})",
+            report.specs_checked
+        );
+    } else {
+        println!(
+            "verify dir {st}: {ok_cnt}/{} spec(s) passed ({} policy file(s) applied)",
+            report.specs_checked, report.policies_loaded
+        );
+    }
 }

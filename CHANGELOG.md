@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Stage-0 Rust Burn-Down (`15,992 -> 15,166 LOC`, `-826 LOC`, `54 -> 44` files, Wave M3):**
+  - Consolidated 10 single-purpose host modules (`wasm/{chan_rt,db_rt,engine,component_emit,smt_rt}.rs`, `ir/module_meta.rs`, `spec/{markdown,plate_plan,scenarios}.rs`, `cli/cli_workspace.rs`), retired redundant legacy `spec::plate::{load_plate, ResolvedPlate, PlateMember}` in favor of self-hosted `inspect_plate`/`ResolvedPlatePlan`, and removed dead `smt/pool.rs::run_pooled_query` and `wasm/self_host_check.rs::SelfHostSpecError` wrappers.
+  - Deduplicated `TypedVal` TLV decoding across `spec/ast.rs` and `wasm/typed_val.rs`, unified export lookup / arena reads / memory slice helpers between `wasm/runtime.rs` and `wasm/bridge.rs`, simplified `FsHostState` path resolution, `wasm_exec_rt` decoders, `policy::read_hdr9`, `mcp` JSON arg parsers, and `cli/*` command wrappers — bringing Stage-0 Rust down `-36.3%` cumulatively (`23,809 -> 15,166` LOC, `105 -> 44` files).
 - **Zero-Rust Bare-Metal `bootstrap --check` & `test` Runner (`plates/terrane_native/.trn/main/40_bootstrap_test.trn`, Wave M2):**
   - Added bare-metal `terrane-native bootstrap [--check]` compiling all **12/12 compiler `.wasm` passes (`458,826 B`)** and **`plates/cli/.trn/bootstrap/cli.wasm` (`886,538 B`)** directly from `.trn` source on bare metal (zero Rust, zero Wasmtime, zero libc) and verifying bit-exact byte-for-byte seed equality from the Stage-2 self-rebuilt native binary.
   - Added bare-metal `terrane-native test [dir] [--filter <sub_str>]` discovering `tests/*.trn.v.md` suites, verifying Z3 contracts + `## Expect Failure` negative test suites on bare metal (`plates/std/core` `1/1`, `plates/std/tests` `2/2`), locked into `native_emit_e2e`.

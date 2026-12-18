@@ -2,7 +2,7 @@
 //! over self-hosted `cli.wasm`.
 
 use crate::spec::executable::build_executable_plate;
-use crate::spec::plate_plan::inspect_plate;
+use crate::spec::linker::inspect_plate;
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{
     RunConfig, WasmArg, call_cli_framed, call_cli_framed_default, emit_component, is_wasm_component,
@@ -11,12 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use wasmparser::{Validator, WasmFeatures};
 
 /// Standard OCI Image Manifest v1.1 media type.
 pub const MEDIA_TYPE_OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
-/// Terrane Plate OCI config descriptor media type.
-pub const MEDIA_TYPE_PLATE_CONFIG: &str = "application/vnd.terrane.plate.config.v1+json";
 /// Terrane Plate deterministic USTAR source/spec tarball layer media type.
 pub const MEDIA_TYPE_PLATE_TAR: &str = "application/vnd.terrane.plate.v1+tar";
 /// Standard Bytecode Alliance / `wkg` WebAssembly Component OCI layer media type.
@@ -47,13 +44,15 @@ impl OciRef {
             5_000_000,
         )?;
         let mut r = TlvReader::new(&payload, "oci_parse_ref");
-        let e = |err: crate::wasm::RuntimeError| err.to_string();
-        Ok(Self {
-            scheme: r.read_str().map_err(e)?,
-            registry: r.read_str().map_err(e)?,
-            repository: r.read_str().map_err(e)?,
-            reference: r.read_str().map_err(e)?,
-        })
+        (|| -> Result<_, crate::wasm::RuntimeError> {
+            Ok(Self {
+                scheme: r.read_str()?,
+                registry: r.read_str()?,
+                repository: r.read_str()?,
+                reference: r.read_str()?,
+            })
+        })()
+        .map_err(|e| e.to_string())
     }
 
     pub(crate) fn display_ref(&self) -> String {
@@ -168,11 +167,7 @@ pub fn push_plate_oci(
     auth_token: Option<&str>,
 ) -> Result<OciPushResult, String> {
     let plan = inspect_plate(plate_name, plates_root)?;
-    let plate_dir = if plan.is_root {
-        plates_root.to_path_buf()
-    } else {
-        plates_root.join(plate_name)
-    };
+    let plate_dir = plan.plate_dir(plates_root);
     let tar_bytes = pack_plate_tar(&plate_dir)?;
     let component_bytes = include_component
         .then(|| {
@@ -224,23 +219,28 @@ pub fn pull_plate_oci(
     push_ref_hdr(&mut w, oci_ref, auth_token);
     let payload = call_oci_remote("oci_pull_remote", &w.into_vec())?;
     let mut r = TlvReader::new(&payload, "oci_pull_remote");
-    let e = |err: crate::wasm::RuntimeError| err.to_string();
-    let (manifest_digest, plate_name, has_ann, ann_str, tar_bytes, has_comp, comp_raw) = (
-        r.read_str().map_err(e)?,
-        r.read_str().map_err(e)?,
-        r.read_u8().map_err(e)? != 0,
-        r.read_str().map_err(e)?,
-        r.read_bytes().map_err(e)?,
-        r.read_u8().map_err(e)? != 0,
-        r.read_bytes().map_err(e)?,
-    );
+    let (manifest_digest, plate_name, has_ann, ann_str, tar_bytes, has_comp, comp_raw) =
+        (|| -> Result<_, crate::wasm::RuntimeError> {
+            Ok((
+                r.read_str()?,
+                r.read_str()?,
+                r.read_u8()? != 0,
+                r.read_str()?,
+                r.read_bytes()?,
+                r.read_u8()? != 0,
+                r.read_bytes()?,
+            ))
+        })()
+        .map_err(|e| e.to_string())?;
     let comp_bytes = if has_comp {
         if !is_wasm_component(&comp_raw) {
             return Err("OCI component layer is not a valid WebAssembly Component".to_owned());
         }
-        Validator::new_with_features(WasmFeatures::all())
-            .validate_all(&comp_raw)
-            .map_err(|err| format!("OCI component layer failed wasmparser validation: {err}"))?;
+        crate::wasm::typed_val::validate_component(
+            &comp_raw,
+            "OCI component layer failed wasmparser validation",
+        )
+        .map_err(|err| err.to_string())?;
         Some(comp_raw)
     } else {
         None
@@ -291,11 +291,11 @@ fn stage_verify_and_install(
         ));
     }
     if let Some(pin) = expected_blake3 {
-        let norm = pin
-            .trim()
+        let t = pin.trim();
+        let norm = t
             .strip_prefix("blake3:")
-            .or_else(|| pin.trim().strip_prefix("BLAKE3:"))
-            .unwrap_or(pin.trim());
+            .or_else(|| t.strip_prefix("BLAKE3:"))
+            .unwrap_or(t);
         if norm != actual {
             return Err(format!(
                 "OCI plate BLAKE3 pin mismatch: expected blake3:{norm}, got blake3:{actual}"
@@ -315,20 +315,21 @@ fn stage_verify_and_install(
     if fs::rename(&staged_plate_dir, &install_dir).is_err() {
         copy_dir_recursive(&staged_plate_dir, &install_dir)?;
     }
-    let component_path = if let Some(cb) = comp_bytes {
-        let leaf = plate_name.rsplit('/').next().unwrap_or(plate_name);
-        let cpath = install_dir
-            .join(".trn/build")
-            .join(format!("{leaf}.component.wasm"));
-        if let Some(parent) = cpath.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("failed creating '{}': {e}", parent.display()))?;
-        }
-        fs::write(&cpath, cb).map_err(|e| format!("failed writing '{}': {e}", cpath.display()))?;
-        Some(cpath.display().to_string())
-    } else {
-        None
-    };
+    let component_path = comp_bytes
+        .map(|cb| -> Result<String, String> {
+            let leaf = plate_name.rsplit('/').next().unwrap_or(plate_name);
+            let cpath = install_dir
+                .join(".trn/build")
+                .join(format!("{leaf}.component.wasm"));
+            if let Some(p) = cpath.parent() {
+                fs::create_dir_all(p)
+                    .map_err(|e| format!("failed creating '{}': {e}", p.display()))?;
+            }
+            fs::write(&cpath, cb)
+                .map_err(|e| format!("failed writing '{}': {e}", cpath.display()))?;
+            Ok(cpath.display().to_string())
+        })
+        .transpose()?;
     Ok(OciPullResult {
         plate: plate_name.to_owned(),
         reference: oci_ref.display_ref(),
@@ -348,13 +349,8 @@ pub fn pack_plate_tar(plate_dir: &Path) -> Result<Vec<u8>, String> {
             plate_dir.display()
         ));
     }
-    let cfg = RunConfig {
-        fuel_limit: OCI_REMOTE_FUEL,
-        fs_host_root: Some(plate_dir.to_path_buf()),
-        fs_read_only: true,
-        fs_max_file_bytes: 32 * 1024 * 1024,
-        ..RunConfig::default()
-    };
+    let mut cfg = RunConfig::with_fs_root(plate_dir.to_path_buf(), true, OCI_REMOTE_FUEL);
+    cfg.fs_max_file_bytes = 32 * 1024 * 1024;
     call_cli_framed("oci_pack_plate_tar", &[], &cfg)
 }
 
@@ -373,13 +369,8 @@ pub fn encode_ustar(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String
 pub fn unpack_plate_tar(tar_bytes: &[u8], dst_dir: &Path) -> Result<Vec<String>, String> {
     fs::create_dir_all(dst_dir)
         .map_err(|e| format!("failed to create '{}': {e}", dst_dir.display()))?;
-    let cfg = RunConfig {
-        fuel_limit: OCI_REMOTE_FUEL,
-        fs_host_root: Some(dst_dir.to_path_buf()),
-        fs_read_only: false,
-        fs_max_file_bytes: 32 * 1024 * 1024,
-        ..RunConfig::default()
-    };
+    let mut cfg = RunConfig::with_fs_root(dst_dir.to_path_buf(), false, OCI_REMOTE_FUEL);
+    cfg.fs_max_file_bytes = 32 * 1024 * 1024;
     let payload = call_cli_framed("oci_unpack_plate_tar", &[WasmArg::Bytes(tar_bytes)], &cfg)?;
     let mut paths = TlvReader::new(&payload, "oci_unpack_plate_tar")
         .read_str_list()
