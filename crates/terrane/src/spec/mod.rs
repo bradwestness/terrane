@@ -124,6 +124,12 @@ pub struct Spec {
     /// VerifiedMark 0.2 section presence bitmask (bit 0 = `## Imports`, bit 1 = `## Implements`).
     #[serde(default, skip)]
     pub v02_flags: u8,
+    /// Raw `[u32 cnt, (u32 alias, u32 path, i64 allow_mask)*]` TLV for `## Imports`.
+    #[serde(default, skip)]
+    pub(crate) v02_imports_tlv: Vec<u8>,
+    /// Raw `[u32 cnt, (u32 target, u32 iface)*]` TLV for `## Implements`.
+    #[serde(default, skip)]
+    pub(crate) v02_implements_tlv: Vec<u8>,
 }
 
 /// An HTTP route binding declared under `## Routes` (`METHOD /path -> handler`).
@@ -212,6 +218,7 @@ pub struct ExportSpec {
 
 /// Hard resource and structural complexity ceilings verified against emitted Wasm and source.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Budget {
     /// Maximum permitted `.wasm` binary size in bytes.
     pub max_wasm_bytes: Option<usize>,
@@ -220,22 +227,22 @@ pub struct Budget {
     /// Maximum permitted Wasm instruction fuel per invocation.
     pub max_fuel: Option<u64>,
     /// Optional SMT arithmetic proof mode (`unbounded`, `checked`, or `bv`) from `- Overflow:`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub smt_mode: Option<SmtMode>,
     /// Maximum parameters per function (`- Max fn params: <= N`; default `8`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_fn_params: Option<u32>,
     /// Maximum decision branches per function (`- Max fn branches: <= N`; default `30`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_fn_branches: Option<u32>,
     /// Maximum nested loop depth per function (`- Max loop depth: <= N`; default `3`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_loop_depth: Option<u32>,
     /// Maximum source lines per function (`- Max fn lines: <= N`; default `150`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_fn_lines: Option<u32>,
     /// Maximum source lines per `.trn` file (`- Max file lines: <= N`; default `600`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_file_lines: Option<u32>,
 }
 
@@ -246,24 +253,21 @@ pub(crate) fn md_err(line: usize, msg: impl Into<String>) -> SpecParseError {
         message: msg.into(),
     }
 }
-
 impl Spec {
-    /// Populates automatic zero-arg `() -> bool` test exports for `terrane test` suites.
+    /// Populates automatic zero-arg `() -> bool` / `() -> unit` test exports for `terrane test`.
     pub fn enable_auto_test_exports(&mut self) {
         self.auto_test_exports = self
             .exports
             .iter()
-            .filter(|e| e.params.is_empty() && e.ret == Type::Bool)
+            .filter(|e| e.params.is_empty() && matches!(e.ret, Type::Bool | Type::Unit))
             .map(|e| e.name.clone())
             .collect();
     }
 }
-
 /// Parses a VerifiedMark (`.trn.v.md`) specification via self-hosted `cli.wasm`.
 pub fn parse_spec(input: &str) -> Result<Spec, SpecParseError> {
     parse_markdown_spec(input)
 }
-
 /// Parses a VerifiedMark (`.trn.v.md`) specification into a [`Spec`].
 pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     let raw = crate::wasm::call_cli_bytes(
@@ -325,6 +329,24 @@ fn decode_spec_inner(r: &mut TlvReader<'_>) -> Result<Spec, RuntimeError> {
         crate::spec::policy::read_complexity_limits(r)?
     };
     let v02_flags = if r.rest().is_empty() { 0 } else { r.read_u8()? };
+    let v02_imports_tlv = if (v02_flags & 1) != 0 && !r.rest().is_empty() {
+        let start = r.rest();
+        for _ in 0..r.read_u32()? {
+            let _ = (r.read_bytes()?, r.read_bytes()?, r.read_i64()?);
+        }
+        start[..start.len() - r.rest().len()].to_vec()
+    } else {
+        Vec::new()
+    };
+    let v02_implements_tlv = if (v02_flags & 2) != 0 && !r.rest().is_empty() {
+        let start = r.rest();
+        for _ in 0..r.read_u32()? {
+            let _ = (r.read_bytes()?, r.read_bytes()?);
+        }
+        start[..start.len() - r.rest().len()].to_vec()
+    } else {
+        Vec::new()
+    };
     r.expect_eof()?;
     Ok(Spec {
         name,
@@ -361,6 +383,8 @@ fn decode_spec_inner(r: &mut TlvReader<'_>) -> Result<Spec, RuntimeError> {
         expect_failure,
         routes,
         v02_flags,
+        v02_imports_tlv,
+        v02_implements_tlv,
     })
 }
 

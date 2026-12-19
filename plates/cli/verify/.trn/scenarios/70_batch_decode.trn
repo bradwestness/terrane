@@ -17,6 +17,7 @@
     (field deps_tlv bytes)
     (field full_meta bytes)
     (field short_meta bytes)
+    (field enum_end i64)
     (field fix_cnt i64))
 
   (fn batch_is_safe_rel

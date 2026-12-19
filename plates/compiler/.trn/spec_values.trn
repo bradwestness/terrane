@@ -2515,7 +2515,7 @@
       (do (call w_len_slice out wr inner ra rb))
       (ret out)))
 
-  ; Parses `- Terminal check: <fn>`, `- Accepted: <Variant>`, or `- Rejected: <Variant>`.
+  ; Parses `- Terminal check: <fn>`, `- Accepted: <Variant>`, `- Rejected: <Variant>`, or `- Verify: <fn>`.
   (fn parse_sm_bullet
     (params (ref bullet bytes))
     (eff alloc)
@@ -2531,7 +2531,7 @@
         (if (eq (load_u8 bullet colon) CH_COLON) (then (break)))
         (set colon (add colon 1)))
       (if (ge colon n)
-        (then (ret (call make_err "'### State Machine' bullet must be '- Terminal check: <fn>', '- Accepted: <Variant>', or '- Rejected: <Variant>'"))))
+        (then (ret (call make_err "'State Machine' bullet must be '- Terminal check: <fn>', '- Accepted: <Variant>', '- Rejected: <Variant>', or '- Verify: <fn>'"))))
       (let sp (alloc 2))
       (do (call strip_outer_ticks bullet 0 colon sp))
       (let ka (load sp 0))
@@ -2555,6 +2555,8 @@
         (then (set kind 2)))
       (if (or (call slice_eq_ci bullet ka kb "rejected") (call slice_eq_ci bullet ka kb "reject"))
         (then (set kind 3)))
+      (if (call slice_eq_ci bullet ka kb "verify")
+        (then (set kind 4)))
       (if (eq kind 0)
         (then (ret (call make_err "unknown directive in '### State Machine'"))))
       (let out (alloc_bytes (add 2 (sub vb va))))

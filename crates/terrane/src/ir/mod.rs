@@ -115,7 +115,6 @@ impl EnumDef {
     pub fn has_payload(&self) -> bool {
         self.variants.iter().any(|v| !v.fields.is_empty())
     }
-
     /// Fixed 8-byte slot count in linear memory for a payload-carrying enum (`1 + max_arity`).
     #[must_use]
     pub fn slot_count(&self) -> usize {
@@ -126,7 +125,6 @@ impl EnumDef {
             .max()
             .unwrap_or(0)
     }
-
     /// Looks up a variant by name, returning `(discriminant_tag, &VariantDef)`.
     #[must_use]
     pub fn variant_index(&self, name: &str) -> Option<(usize, &VariantDef)> {

@@ -136,11 +136,10 @@ fn decode_smt_bundle(bundle: &str) -> Result<(u64, u64, Vec<SmtQuery>), String> 
     }
     let (pool_used, pool_cap) = (r.read_u64().map_err(e)?, r.read_u64().map_err(e)?);
     let queries = r
-        .read_list(usize::MAX, |r| {
+        .read_vec(|r| {
             let (function, kind, line, col) =
                 (r.read_str()?, r.read_str()?, r.read_u32()?, r.read_u32()?);
-            let witness_symbols =
-                r.read_list(usize::MAX, |r| Ok((r.read_str()?, r.read_str()?)))?;
+            let witness_symbols = r.read_vec(|r| Ok((r.read_str()?, r.read_str()?)))?;
             Ok(SmtQuery {
                 description: format!("{kind} at {line}:{col}"),
                 function,
@@ -153,13 +152,11 @@ fn decode_smt_bundle(bundle: &str) -> Result<(u64, u64, Vec<SmtQuery>), String> 
         .map_err(e)?;
     Ok((pool_used, pool_cap, queries))
 }
-
 /// Parses a `;@@QUERY <fn>|<kind>|<line>:<col>|<witness_csv>` bundle via `cli.wasm::smt_parse_bundle`.
 #[must_use]
 pub fn parse_smt_bundle(bundle: &str) -> Vec<SmtQuery> {
     decode_smt_bundle(bundle).map_or_else(|_| Vec::new(), |(_, _, q)| q)
 }
-
 /// Verifies every SMT-LIB2 obligation in a `;@@QUERY` bundle emitted by `compiler/smt_vcgen.wasm`.
 pub fn prove_smt_bundle(
     module_name: &str,

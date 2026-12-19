@@ -65,7 +65,6 @@ impl OciRef {
         )
     }
 }
-
 pub(crate) fn resolve_cache_dir(env_key: &str, subdir: &str) -> Option<PathBuf> {
     let env_ne = |k| std::env::var(k).ok().filter(|s| !s.trim().is_empty());
     env_ne(env_key)
@@ -73,7 +72,6 @@ pub(crate) fn resolve_cache_dir(env_key: &str, subdir: &str) -> Option<PathBuf> 
         .or_else(|| env_ne("XDG_CACHE_HOME").map(|p| PathBuf::from(p).join("terrane").join(subdir)))
         .or_else(|| env_ne("HOME").map(|p| PathBuf::from(p).join(".cache/terrane").join(subdir)))
 }
-
 /// Returns the local OCI Plate cache directory (`TERRANE_OCI_CACHE`, `$XDG_CACHE_HOME/terrane/oci`,
 /// or `$HOME/.cache/terrane/oci`).
 #[must_use]
@@ -81,13 +79,11 @@ pub fn default_oci_cache_dir() -> PathBuf {
     resolve_cache_dir("TERRANE_OCI_CACHE", "oci")
         .unwrap_or_else(|| PathBuf::from(".terrane/oci-cache"))
 }
-
 /// Returns `<default_oci_cache_dir()>/plates`, searched automatically for pulled Plates.
 #[must_use]
 pub fn default_oci_plates_root() -> PathBuf {
     default_oci_cache_dir().join("plates")
 }
-
 /// Resolves an optional OCI auth token from `explicit` or `TERRANE_OCI_TOKEN` / `GITHUB_TOKEN`.
 #[must_use]
 pub fn resolve_oci_token(explicit: Option<&str>) -> Option<String> {
@@ -308,7 +304,6 @@ fn pack_plate_tar(plate_dir: &Path) -> Result<Vec<u8>, String> {
     cfg.fs_max_file_bytes = 32 * 1024 * 1024;
     call_cli_framed("oci_pack_plate_tar", &[], &cfg)
 }
-
 /// Encodes `files` (sorted POSIX relative paths -> bytes) as a deterministic POSIX USTAR archive.
 pub fn encode_ustar(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
     let mut w = TlvWriter::with_capacity(256);
@@ -319,7 +314,6 @@ pub fn encode_ustar(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String
         OCI_REMOTE_FUEL,
     )
 }
-
 /// Validates and extracts a POSIX USTAR `.tar` archive into `dst_dir`.
 pub fn unpack_plate_tar(tar_bytes: &[u8], dst_dir: &Path) -> Result<Vec<String>, String> {
     fs::create_dir_all(dst_dir)
@@ -333,7 +327,6 @@ pub fn unpack_plate_tar(tar_bytes: &[u8], dst_dir: &Path) -> Result<Vec<String>,
     paths.sort();
     Ok(paths)
 }
-
 pub(crate) fn unique_temp_dir(prefix: &str) -> Result<PathBuf, String> {
     let ns = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -342,7 +335,6 @@ pub(crate) fn unique_temp_dir(prefix: &str) -> Result<PathBuf, String> {
     fs::create_dir_all(&dir).map_err(|e| format!("failed to create temp dir: {e}"))?;
     Ok(dir)
 }
-
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("failed to create '{}': {e}", dst.display()))?;
     for entry in

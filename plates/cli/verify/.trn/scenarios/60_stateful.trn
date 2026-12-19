@@ -36,7 +36,7 @@
   ; Checks `db`/`fs` equality (`mode = 0`) or absence (`mode = 1`).
   (fn sf_check_kv
     (params (ref store_nm bytes) (ref kv bytes) (ref key bytes) (val mode i64)
-            (ref exp bytes) (ref label bytes) (mut stats buf) (mut fail_sb sb::StrBuf))
+            (ref exp bytes) (ref st SfState) (mut stats buf) (mut fail_sb sb::StrBuf))
     (eff alloc)
     (req (and (ge (len stats) 4)
               (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
@@ -45,7 +45,8 @@
     (body
       (let vs (alloc 2))
       (let found (call kv_find kv key vs))
-      (let empty (alloc_bytes 0))
+      (let label (get st label))
+      (let swit (get st seed_wit))
       (if (eq mode 1)
         (then
           (if (not found) (then (ret true)))
@@ -57,7 +58,7 @@
           (do (call sb_push_quoted m key))
           (do (call sb::str_buf_push_bytes m "] to be absent, found "))
           (do (call sb_push_quoted m (call safe_slice kv (load vs 0) (load vs 1))))
-          (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 0 empty))
+          (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 1 swit))
           (ret false)))
       (if found
         (then
@@ -75,18 +76,19 @@
         (else (do (call sb::str_buf_push_bytes m "None"))))
       (do (call sb::str_buf_push_bytes m ", expected "))
       (do (call sb_push_quoted m exp))
-      (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 0 empty))
+      (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 1 swit))
       (ret false)))
 
   (fn sf_check_status
-    (params (ref act_val bytes) (val exp_st i64) (ref label bytes) (mut stats buf) (mut fail_sb sb::StrBuf))
+    (params (ref act_val bytes) (val exp_st i64) (ref st SfState) (mut stats buf) (mut fail_sb sb::StrBuf))
     (eff alloc)
     (req (and (ge (len stats) 4)
               (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
     (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
     (ret bool)
     (body
-      (let empty (alloc_bytes 0))
+      (let label (get st label))
+      (let swit (get st seed_wit))
       (let alen (len act_val))
       (if (or (lt alen 5) (ne (load_u8 act_val 0) TAG_BYTES))
         (then
@@ -94,7 +96,7 @@
           (do (call sb::str_buf_push_bytes m label))
           (do (call sb::str_buf_push_bytes m " 'status ==' requires bytes HTTP envelope return, got "))
           (do (call sb::str_buf_push_bytes m (call fmt_typed_val act_val 0 alen)))
-          (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 0 empty))
+          (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 1 swit))
           (ret false)))
       (let env (call safe_slice act_val 5 (call cur::read_u32_le act_val 1)))
       (let_mut got_st 500)
@@ -121,24 +123,24 @@
       (do (call sb::str_buf_push_bytes m " (body: "))
       (do (call sb_push_quoted m got_body))
       (do (call sb::str_buf_push_u8 m 41))
-      (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 0 empty))
+      (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 1 swit))
       (ret false)))
 
   (fn sf_check_http
     (params (val akind i64) (ref method bytes) (ref url bytes) (ref body bytes)
-            (ref log_bytes bytes) (val log_cnt i64) (ref label bytes) (mut fail_sb sb::StrBuf))
+            (ref st SfState) (mut fail_sb sb::StrBuf))
     (eff alloc)
     (req (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
     (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
     (ret bool)
     (body
       (let chk_b (select (eq akind 10) 1 0))
-      (let hit (call http_log_has log_bytes log_cnt method url chk_b body))
+      (let hit (call http_log_has (get st http_log) (get st http_cnt) method url chk_b body))
       (if (eq akind 11)
         (then (if (not hit) (then (ret true))))
         (else (if hit (then (ret true)))))
       (let m (call sb::str_buf_new 160))
-      (do (call sb::str_buf_push_bytes m label))
+      (do (call sb::str_buf_push_bytes m (get st label)))
       (do (call sb::str_buf_push_bytes m " expected HTTP "))
       (do (call sb::str_buf_push_bytes m method))
       (do (call sb::str_buf_push_u8 m 32))
@@ -151,12 +153,12 @@
         (default (do (call sb::str_buf_push_bytes m " not to be called, but it was"))))
       (do (call sb::str_buf_push_u32_bytes fail_sb "scenario"))
       (do (call sb::str_buf_push_u32_bytes fail_sb (call sb::str_buf_finish m)))
-      (do (call sb::str_buf_push_u32_le fail_sb 0))
+      (do (call sb::str_buf_push_u32_le fail_sb 1))
+      (do (call sb::str_buf_push_bytes fail_sb (get st seed_wit)))
       (ret false)))
 
   (fn sf_check_ret_out
-    (params (val akind i64) (ref req bytes) (mut pos buf) (ref act_val bytes)
-            (ref act_out bytes) (ref meta_tlv bytes) (ref label bytes) (mut fail_sb sb::StrBuf))
+    (params (val akind i64) (ref req bytes) (mut pos buf) (ref st SfState) (mut fail_sb sb::StrBuf))
     (eff alloc)
     (req (and (ge (len pos) 4)
               (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
@@ -166,11 +168,13 @@
       ; Returns: 1 = pass, 0 = assertion failed (pushed), -1 = malformed TLV.
       (let arg (call read_u32_bytes req pos))
       (if (ne (load pos 1) 0) (then (ret -1)))
+      (let act_val (get st act_val))
+      (let act_out (get st act_out))
       (let m (call sb::str_buf_new 160))
-      (do (call sb::str_buf_push_bytes m label))
+      (do (call sb::str_buf_push_bytes m (get st label)))
       (switch akind
         (case 0
-          (if (ne (call orch::compare_prop_vals 0 act_val arg meta_tlv) 0) (then (ret 1)))
+          (if (ne (call orch::compare_prop_vals 0 act_val arg (get st meta)) 0) (then (ret 1)))
           (do (call sb::str_buf_push_bytes m " returned "))
           (do (call sb::str_buf_push_bytes m (call fmt_typed_val act_val 0 (len act_val))))
           (do (call sb::str_buf_push_bytes m ", expected "))
@@ -202,7 +206,8 @@
           (do (call sb_push_quoted m arg))))
       (do (call sb::str_buf_push_u32_bytes fail_sb "scenario"))
       (do (call sb::str_buf_push_u32_bytes fail_sb (call sb::str_buf_finish m)))
-      (do (call sb::str_buf_push_u32_le fail_sb 0))
+      (do (call sb::str_buf_push_u32_le fail_sb 1))
+      (do (call sb::str_buf_push_bytes fail_sb (get st seed_wit)))
       (ret 0)))
 
   (struct SfState
@@ -213,7 +218,8 @@
     (field fs bytes)
     (field http_log bytes)
     (field http_cnt i64)
-    (field meta bytes))
+    (field meta bytes)
+    (field seed_wit bytes))
 
   (fn sf_inc_fail_cnt
     (params (mut stats buf))
@@ -247,13 +253,13 @@
         (if (ne (load pos 1) 0) (then (ret -1)))
         (if (or (eq ak 0) (eq ak 1) (eq ak 3) (eq ak 4))
           (then
-            (let r (call sf_check_ret_out ak req pos (get st act_val) (get st act_out) (get st meta) (get st label) fail_sb))
+            (let r (call sf_check_ret_out ak req pos st fail_sb))
             (if (lt r 0) (then (ret -1)))
             (if (eq r 0) (then (do (call sf_inc_fail_cnt stats)) (set ok 0))))
           (elif (eq ak 2)
             (let es (call read_u16_at req pos))
             (if (ne (load pos 1) 0) (then (ret -1)))
-            (if (not (call sf_check_status (get st act_val) es (get st label) stats fail_sb)) (then (set ok 0))))
+            (if (not (call sf_check_status (get st act_val) es st stats fail_sb)) (then (set ok 0))))
           (elif (and (ge ak 5) (le ak 8))
             (let k (call read_u32_bytes req pos))
             (if (ne (load pos 1) 0) (then (ret -1)))
@@ -266,7 +272,7 @@
             (let is_fs (or (eq ak 7) (eq ak 8)))
             (let snm (select is_fs "fs" "db"))
             (let kv (select is_fs (get st fs) (get st db)))
-            (if (not (call sf_check_kv snm kv k mode v (get st label) stats fail_sb)) (then (set ok 0))))
+            (if (not (call sf_check_kv snm kv k mode v st stats fail_sb)) (then (set ok 0))))
           (elif (and (ge ak 9) (le ak 11))
             (let m (call read_u32_bytes req pos))
             (if (ne (load pos 1) 0) (then (ret -1)))
@@ -277,7 +283,7 @@
               (then
                 (set b (call read_u32_bytes req pos))
                 (if (ne (load pos 1) 0) (then (ret -1)))))
-            (if (not (call sf_check_http ak m u b (get st http_log) (get st http_cnt) (get st label) fail_sb))
+            (if (not (call sf_check_http ak m u b st fail_sb))
               (then (do (call sf_inc_fail_cnt stats)) (set ok 0))))
           (else (ret -1)))
         (set i (add i 1)))
@@ -346,7 +352,11 @@
       (let_mut all_ok true)
       (let rm (alloc 8))
       (let ts (alloc 7))
-      (let empty (alloc_bytes 0))
+      (let seed_wit (call seed_witness_tlv (load vh 1)))
+      (let bounds (alloc 3))
+      (store bounds 0 max_fuel)
+      (store bounds 1 max_arena)
+      (store bounds 2 1)
       (let_mut idx 0)
       (while
         (inv (and (ge idx 0) (le idx scnt) (ge hlog_cnt 0) (le hlog_cnt (mul idx 4096))
@@ -372,7 +382,7 @@
             (let resp (call exec_typed_full wasm callee fuel_lim vh cur_db cur_fs http_tlv args_tlv))
             (if (not (call parse_exec_v2_resp resp rm))
               (then
-                (do (call sb_push_trap_fail fail_sb stats label resp rm 0 empty))
+                (do (call sb_push_trap_fail fail_sb stats label resp rm 1 seed_wit))
                 (ret (call finish_env stats (call sb::str_buf_finish fail_sb)))))
             (let fuel (load rm 1))
             (let arena (load rm 2))
@@ -397,11 +407,11 @@
             (let st (new SfState label
               (call safe_slice resp (load rm 4) (load rm 5))
               (call safe_slice resp out_s out_n)
-              cur_db cur_fs hlog_snap hlog_cnt meta_tlv))
+              cur_db cur_fs hlog_snap hlog_cnt meta_tlv seed_wit))
             (let ar (call sf_run_assertions req_tlv pos st stats fail_sb))
             (if (lt ar 0) (then (ret (call mk_err_env "run_stateful_scenario: malformed assert"))))
             (if (eq ar 0) (then (set all_ok false)))
-            (if (not (call check_budget fail_sb stats label fuel arena max_fuel max_arena))
+            (if (not (call check_budget_cfg fail_sb stats bounds label fuel arena seed_wit))
               (then (set all_ok false)))))
         (set idx (add idx 1)))
       (if all_ok (then (do (call inc_passed stats))))

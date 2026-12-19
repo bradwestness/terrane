@@ -37,9 +37,8 @@ pub(crate) fn effects_to_mask(effs: &BTreeSet<Effect>) -> u16 {
     EFFECT_BITS
         .iter()
         .filter(|(e, _)| effs.contains(e))
-        .fold(0u16, |acc, (_, b)| acc | b)
+        .fold(0u16, |a, (_, b)| a | b)
 }
-
 #[must_use]
 pub(crate) fn mask_to_effects(mask: u16) -> BTreeSet<Effect> {
     EFFECT_BITS
@@ -48,7 +47,6 @@ pub(crate) fn mask_to_effects(mask: u16) -> BTreeSet<Effect> {
         .map(|(e, _)| *e)
         .collect()
 }
-
 /// Packs a [`CapabilityPolicy`] into `plate_linker.wasm`'s `cap_flags` word.
 #[must_use]
 pub fn pack_cap_flags(policy: &CapabilityPolicy) -> i64 {
@@ -56,7 +54,6 @@ pub fn pack_cap_flags(policy: &CapabilityPolicy) -> i64 {
         | (i64::from(effects_to_mask(&policy.allow)) << 1)
         | (i64::from(effects_to_mask(&policy.deny)) << 17)
 }
-
 /// Validates allow/deny conflicts and per-function effect masks against `policy` via `cli.wasm`.
 pub(crate) fn check_module_capabilities_wasm(
     policy: &CapabilityPolicy,
@@ -80,31 +77,20 @@ pub(crate) fn check_module_capabilities_wasm(
         .read_str_list()
         .map_err(|e| e.to_string())
 }
-
+fn opt_i64(v: Option<u64>) -> i64 {
+    v.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX))
+}
 fn push_spec_hdr9(w: &mut TlvWriter, spec: &Spec) {
     let b = &spec.budget;
     let smt = b.smt_mode.map_or(0, |m| (m.as_i64() << 33) | (1i64 << 35));
     w.push_i64(pack_cap_flags(&spec.capabilities) | smt);
-    w.push_i64(
-        b.max_wasm_bytes
-            .map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX)),
-    );
+    w.push_i64(opt_i64(b.max_wasm_bytes.map(|n| n as u64)));
     w.push_i64(b.max_arena_bytes.map_or(-1, i64::from));
-    w.push_i64(
-        b.max_fuel
-            .map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX)),
-    );
-    for v in [
-        b.max_fn_params,
-        b.max_fn_branches,
-        b.max_loop_depth,
-        b.max_fn_lines,
-        b.max_file_lines,
-    ] {
-        w.push_i64(v.map_or(-1, i64::from));
+    w.push_i64(opt_i64(b.max_fuel));
+    for v in budget_complexity_limits(b) {
+        w.push_i64(if v > 0 { v } else { -1 });
     }
 }
-
 pub(crate) fn read_complexity_limits(
     r: &mut TlvReader<'_>,
 ) -> Result<[Option<u32>; 5], crate::wasm::RuntimeError> {
@@ -115,7 +101,6 @@ pub(crate) fn read_complexity_limits(
     }
     Ok(out)
 }
-
 pub(crate) fn read_hdr9(
     r: &mut TlvReader<'_>,
 ) -> Result<(CapabilityPolicy, Budget), crate::wasm::RuntimeError> {
@@ -130,7 +115,6 @@ pub(crate) fn read_hdr9(
     ] = read_complexity_limits(r)?;
     Ok((caps, b))
 }
-
 fn read_violations(r: &mut TlvReader<'_>) -> Result<Vec<VerifyFailure>, String> {
     Ok(r.read_str_list()
         .map_err(|e| e.to_string())?
@@ -138,7 +122,6 @@ fn read_violations(r: &mut TlvReader<'_>) -> Result<Vec<VerifyFailure>, String> 
         .map(|m| VerifyFailure::new("policy", m))
         .collect())
 }
-
 fn merge_policy_onto(
     child: &Spec,
     caps: CapabilityPolicy,
@@ -241,25 +224,22 @@ fn load_ancestor_plates(path: &Path, child: Option<&Spec>) -> Option<AncestorPla
         r.read_str_map().ok()?,
     ))
 }
-
 /// Resolves effective ancestor `_plate.trn.v.md` complexity limits for a standalone `.trn` path.
 #[must_use]
 pub fn resolve_ancestor_complexity_limits(path: &Path) -> [i64; 5] {
     load_ancestor_plates(path, None).map_or([0; 5], |(_, b, _, _)| budget_complexity_limits(&b))
 }
-
 #[must_use]
-pub(crate) fn budget_complexity_limits(budget: &Budget) -> [i64; 5] {
+pub(crate) fn budget_complexity_limits(b: &Budget) -> [i64; 5] {
     [
-        budget.max_fn_params,
-        budget.max_fn_branches,
-        budget.max_loop_depth,
-        budget.max_fn_lines,
-        budget.max_file_lines,
+        b.max_fn_params,
+        b.max_fn_branches,
+        b.max_loop_depth,
+        b.max_fn_lines,
+        b.max_file_lines,
     ]
     .map(|v| i64::from(v.unwrap_or(0)))
 }
-
 /// Collects ancestor `_plate.trn.v.md` `## Bindings` (innermost first without overwriting `out`).
 pub fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<String, String>) {
     if let Some((_, _, _, bindings)) = load_ancestor_plates(spec_path, None) {
@@ -268,7 +248,6 @@ pub fn collect_ancestor_bindings(spec_path: &Path, out: &mut BTreeMap<String, St
         }
     }
 }
-
 /// Applies all ancestor `_plate.trn.v.md` manifests above `spec_path` onto `spec`.
 #[must_use]
 pub fn apply_ancestor_plate_ceilings(spec_path: &Path, spec: &Spec) -> (Spec, Vec<VerifyFailure>) {
@@ -296,6 +275,42 @@ pub(crate) fn prepare_interface_overlays(
         w.push_u32_str(&d.plate);
     }
     w.push_str_pairs(spec.bindings.iter());
+    if spec.v02_implements_tlv.len() >= 4 {
+        let b = &spec.budget;
+        w.push_raw(&spec.v02_implements_tlv[..4]);
+        w.push_i64(pack_cap_flags(&spec.capabilities));
+        w.push_i64(opt_i64(b.max_wasm_bytes.map(|n| n as u64)));
+        w.push_i64(b.max_arena_bytes.map_or(-1, i64::from));
+        w.push_i64(opt_i64(b.max_fuel));
+        w.push_u8(u8::from(b.smt_mode.is_some()));
+        w.push_u8(
+            b.smt_mode
+                .map_or(0, |m| u8::try_from(m.as_i64()).unwrap_or(0)),
+        );
+        w.push_u32_str(&spec.name);
+        let mut iw = TlvWriter::with_capacity(4 + spec.invariants_overlay_entries.len());
+        if !spec.invariants.is_empty() {
+            iw.push_u32(spec.invariants.len());
+            iw.push_raw(&spec.invariants_overlay_entries);
+        }
+        w.push_u32_bytes(&iw.into_vec());
+        let mut dw = TlvWriter::with_capacity(4 + spec.deps.len() * 32);
+        dw.push_u32(spec.deps.len());
+        for d in &spec.deps {
+            dw.push_u32_str(&d.plate);
+            dw.push_u8(u8::from(d.hash.is_some()));
+            if let Some(h) = &d.hash {
+                dw.push_u32_str(h);
+            }
+            dw.push_u32(
+                d.allow
+                    .as_ref()
+                    .map_or(u32::MAX as usize, |s| usize::from(effects_to_mask(s))),
+            );
+        }
+        w.push_u32_bytes(&dw.into_vec());
+        w.push_raw(&spec.v02_implements_tlv[4..]);
+    }
     let fs_files = [
         ("seed/sexpr_lexer.wasm", PASS_LEXER),
         ("seed/sexpr_parser.wasm", PASS_PARSER),
@@ -338,4 +353,67 @@ pub(crate) fn decode_verify_failures(r: &mut TlvReader<'_>, out: &mut Vec<Verify
             witness: (!wit.is_empty()).then_some(wit),
         });
     }
+}
+
+pub(crate) fn verify_spec_imports(
+    spec: &Spec,
+    spec_path: Option<&Path>,
+    attestations_path: Option<&Path>,
+) -> Result<(), Vec<VerifyFailure>> {
+    let dep_err = |m: String| vec![VerifyFailure::new("dependencies", m)];
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+    let (root, spec_rel) = spec_path.map_or((cwd.clone(), String::new()), |p| {
+        let abs = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let dir = abs.parent().unwrap_or(Path::new("."));
+        let root = if abs.starts_with(&cwd) {
+            cwd
+        } else {
+            ancestor_plate_files(dir)
+                .first()
+                .and_then(|f| f.parent().map(Path::to_path_buf))
+                .unwrap_or_else(|| dir.to_path_buf())
+        };
+        let rel = abs
+            .strip_prefix(&root)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .replace('\\', "/");
+        (root, rel)
+    });
+    let att_bytes = attestations_path
+        .map(|ap| {
+            std::fs::read(ap).map_err(|e| {
+                dep_err(format!(
+                    "failed to read --attestations '{}': {e}",
+                    ap.display()
+                ))
+            })
+        })
+        .transpose()?;
+    let mut w = TlvWriter::with_capacity(256 + att_bytes.as_ref().map_or(0, Vec::len));
+    w.push_u32_str(&spec_rel);
+    w.push_i64(pack_cap_flags(&spec.capabilities));
+    w.push_u8(u8::from(att_bytes.is_some()));
+    if let Some(ab) = &att_bytes {
+        w.push_u32_bytes(ab);
+    }
+    w.push_raw(&spec.v02_imports_tlv);
+    let cfg = RunConfig::with_fs_root(root, true, 500_000_000);
+    let req_bytes = w.into_vec();
+    let raw = crate::wasm::call_cli_raw("verify_spec_imports", &[WasmArg::Bytes(&req_bytes)], &cfg)
+        .map_err(|e| dep_err(format!("{e}")))?;
+    let mut r = TlvReader::new(&raw, "verify_spec_imports");
+    if matches!(r.read_u8(), Ok(0)) {
+        return Ok(());
+    }
+    let mut failures = Vec::new();
+    decode_verify_failures(&mut r, &mut failures);
+    if failures.is_empty() {
+        failures.push(VerifyFailure::new(
+            "dependencies",
+            "import verification failed",
+        ));
+    }
+    Err(failures)
 }

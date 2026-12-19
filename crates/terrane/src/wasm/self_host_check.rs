@@ -346,22 +346,21 @@ pub fn parse_spec_words_with_wasm(
 ) -> Result<Result<Vec<i64>, SelfHostSpecError>, RuntimeError> {
     run_spec_parser_words(spec_parser_wasm, "parse_spec_md", src, &[])
 }
-
 /// Checks structural complexity & proof-cost ceilings on unlinked Terrane `source`.
 pub fn check_complexity_self_hosted(
     source: &str,
     limits: [i64; 5],
 ) -> Result<SelfHostCheckOutput, RuntimeError> {
+    let args = limits.map(WasmArg::Scalar);
     run_checker_pass(
         &active_seed(PASS_LEXER),
         &active_seed(PASS_PARSER),
         &active_seed(PASS_CHECKER),
         "check_complexity",
         source,
-        &limits.map(WasmArg::Scalar),
+        &args,
     )
 }
-
 /// Runs the embedded self-hosted 3-pass checker (`sexpr_lexer` -> `sexpr_parser` -> `ir_checker`).
 pub fn check_source_self_hosted(source: &str) -> Result<SelfHostCheckOutput, RuntimeError> {
     check_module_with_wasm(
@@ -371,19 +370,16 @@ pub fn check_source_self_hosted(source: &str) -> Result<SelfHostCheckOutput, Run
         source,
     )
 }
-
 /// Formats `module` canonically and runs the embedded self-hosted 3-pass checker.
 pub fn check_module_self_hosted(module: &Module) -> Result<SelfHostCheckOutput, RuntimeError> {
     check_source_self_hosted(&format_module(module))
 }
-
 /// Runs the embedded `spec_parser.wasm::parse_spec_md` on `src`.
 pub fn parse_spec_words_self_hosted(
     src: &str,
 ) -> Result<Result<Vec<i64>, SelfHostSpecError>, RuntimeError> {
     parse_spec_words_with_wasm(&active_seed(PASS_SPEC_PARSER), src)
 }
-
 /// Lints `src` using the embedded zero-import `compiler/bootstrap/spec_parser.wasm` module.
 pub fn lint_markdown_spec_self_hosted(
     src: &str,

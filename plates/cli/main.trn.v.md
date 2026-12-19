@@ -482,3 +482,17 @@ Unpacks `sexpr_parser` AST header summary via `cli/spec/ir_meta`.
 
 - Given `len(ast) <= 2097152`
 - Returns `len(result) >= 1`
+
+### `verify_spec_imports(req_tlv: bytes) -> bytes`
+
+Verifies incoming `## Imports` declarations against workspace specs, sidecars, and `--attestations` via `cli/verify/imports`.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
+### `export_wit_with_module(spec_md: bytes, mod_src: bytes) -> bytes`
+
+Exports a `.trn.v.md` specification as a `.wit` world including `record`/`enum`/`variant` declarations from `mod_src` via `cli/doc/openapi`.
+
+- Given `len(spec_md) <= 16777216 and len(mod_src) <= 4194303`
+- Returns `len(result) >= 1`

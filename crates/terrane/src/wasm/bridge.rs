@@ -69,13 +69,11 @@ pub fn run_wasm_args(
     run_cfg: &RunConfig,
 ) -> Result<BytesRunResult, RuntimeError> {
     let (mut store, instance) = instantiate_cached(wasm_bytes, run_cfg)?;
-
     let memory = instance.get_memory(&mut store, "memory");
     let heap_global = instance.get_global(&mut store, "__terrane_heap_ptr");
     let req_mem = || memory.ok_or_else(|| crate::wasm::tlv::rt_err("missing linear memory"));
     let req_heap =
         || heap_global.ok_or_else(|| crate::wasm::tlv::rt_err("missing __terrane_heap_ptr"));
-
     let (func, ty) = resolve_export_func(&mut store, &instance, fn_name, args.len())?;
     let mut wasm_args = Vec::with_capacity(args.len());
     for (pt, &arg) in ty.params().zip(args.iter()) {
@@ -104,17 +102,14 @@ pub fn run_wasm_args(
         };
         wasm_args.push(val);
     }
-
     let mut results = vec![Val::I64(0); ty.results().len()];
     func.call(&mut store, &wasm_args, &mut results)
         .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?;
-
     let return_i64 = match results.first() {
         Some(Val::I64(v)) => *v,
         Some(Val::I32(v)) => i64::from(*v),
         _ => 0,
     };
-
     let (output_bytes, output_i64s) = match output_kind {
         OutputKind::Scalar => (None, None),
         OutputKind::Bytes => (
@@ -126,10 +121,8 @@ pub fn run_wasm_args(
             Some(read_packed_i64s(&store, req_mem()?, return_i64)?),
         ),
     };
-
     let fuel_consumed = read_fuel_consumed(&store, run_cfg)?;
     let arena_bytes_used = read_arena_bytes(&mut store, heap_global);
-
     Ok(BytesRunResult {
         function: fn_name.to_owned(),
         return_i64,
@@ -142,7 +135,6 @@ pub fn run_wasm_args(
         last_smt_report: store.data().smt_state.last_report.clone(),
     })
 }
-
 pub(crate) fn call_cli_raw(
     fn_name: &str,
     args: &[WasmArg<'_>],
@@ -152,7 +144,6 @@ pub(crate) fn call_cli_raw(
         .output_bytes
         .ok_or_else(|| RuntimeError::Wasmtime(format!("cli.wasm::{fn_name} returned no bytes")))
 }
-
 /// Invokes a bytes-returning export on embedded [`BOOTSTRAP_CLI_WASM`] with ordered [`WasmArg`]s.
 pub fn call_cli_bytes(
     fn_name: &str,
@@ -161,7 +152,6 @@ pub fn call_cli_bytes(
 ) -> Result<Vec<u8>, RuntimeError> {
     call_cli_raw(fn_name, args, &RunConfig::with_fuel(fuel_limit))
 }
-
 /// Invokes a status-framed (`[0|payload]` / `[!=0|utf8_err]`) export on `BOOTSTRAP_CLI_WASM`.
 pub fn call_cli_framed(
     fn_name: &str,
@@ -211,7 +201,6 @@ pub fn parse_module(source: &str) -> Result<Module, ParseModuleError> {
         source,
     )?)?)
 }
-
 /// Parses a single standalone Terrane `(fn ...)` using self-hosted `cli.wasm::parse_function_meta`.
 pub fn parse_function(source: &str) -> Result<Function, ParseModuleError> {
     Ok(decode_function_meta_tlv(&call_ir_meta(
@@ -219,7 +208,6 @@ pub fn parse_function(source: &str) -> Result<Function, ParseModuleError> {
         source,
     )?)?)
 }
-
 fn call_cli_spec_export(fn_name: &str, spec_md: &str) -> Result<String, RuntimeError> {
     let payload =
         call_cli_framed_default(fn_name, &[WasmArg::Bytes(spec_md.as_bytes())], 50_000_000)
@@ -227,17 +215,14 @@ fn call_cli_spec_export(fn_name: &str, spec_md: &str) -> Result<String, RuntimeE
     String::from_utf8(payload)
         .map_err(|e| RuntimeError::Wasmtime(format!("cli.wasm::{fn_name} invalid UTF-8: {e}")))
 }
-
 /// Parses `.trn.v.md` source and emits `OpenAPI` 3.1.0 JSON via `cli.wasm::export_openapi_md`.
 pub fn export_openapi_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
     call_cli_spec_export("export_openapi_md", spec_md)
 }
-
 /// Parses `.trn.v.md` source and emits its `.wit` world via `cli.wasm::export_wit_md`.
 pub fn export_wit_self_hosted(spec_md: &str) -> Result<String, RuntimeError> {
     call_cli_spec_export("export_wit_md", spec_md)
 }
-
 /// Invokes a status-framed export on `BOOTSTRAP_CLI_WASM` using default config with `fuel_limit`.
 pub fn call_cli_framed_default(
     fn_name: &str,
@@ -246,23 +231,15 @@ pub fn call_cli_framed_default(
 ) -> Result<Vec<u8>, String> {
     call_cli_framed(fn_name, args, &RunConfig::with_fuel(fuel_limit))
 }
-
 /// Invokes a scalar-returning export on `BOOTSTRAP_CLI_WASM` with `fuel_limit`.
 pub fn call_cli_scalar(
     fn_name: &str,
     args: &[WasmArg<'_>],
     fuel_limit: u64,
 ) -> Result<i64, RuntimeError> {
-    Ok(run_wasm_args(
-        BOOTSTRAP_CLI_WASM,
-        fn_name,
-        args,
-        OutputKind::Scalar,
-        &RunConfig::with_fuel(fuel_limit),
-    )?
-    .return_i64)
+    let cfg = RunConfig::with_fuel(fuel_limit);
+    Ok(run_wasm_args(BOOTSTRAP_CLI_WASM, fn_name, args, OutputKind::Scalar, &cfg)?.return_i64)
 }
-
 /// Copies `input_bytes` into linear memory, invokes `fn_name(bytes_handle, extra_args...)`,
 /// and decodes the output according to `output_kind`.
 pub fn run_wasm_with_bytes(
@@ -278,7 +255,6 @@ pub fn run_wasm_with_bytes(
     args.extend(extra_args.iter().copied().map(WasmArg::Scalar));
     run_wasm_args(wasm_bytes, fn_name, &args, output_kind, run_cfg)
 }
-
 pub(crate) fn decode_le_i64s(raw: &[u8]) -> Vec<i64> {
     raw.as_chunks::<8>()
         .0
@@ -287,7 +263,6 @@ pub(crate) fn decode_le_i64s(raw: &[u8]) -> Vec<i64> {
         .map(i64::from_le_bytes)
         .collect()
 }
-
 pub(crate) fn encode_i64_slice(input_i64s: &[i64]) -> Vec<u8> {
     input_i64s.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
@@ -311,7 +286,6 @@ pub(crate) fn resolve_export_func(
     }
     Ok((func, ty))
 }
-
 pub(crate) fn read_arena_bytes(
     store: &mut Store<VirtualHost>,
     heap: Option<wasmtime::Global>,
@@ -320,7 +294,6 @@ pub(crate) fn read_arena_bytes(
         .and_then(|ptr| u32::try_from(ptr.saturating_sub(16)).ok())
         .unwrap_or(0)
 }
-
 pub(crate) fn unpack_handle(handle: i64) -> (usize, usize) {
     let bits = handle.cast_unsigned();
     (
@@ -328,7 +301,6 @@ pub(crate) fn unpack_handle(handle: i64) -> (usize, usize) {
         usize::try_from(bits & 0xFFFF_FFFF).unwrap_or(usize::MAX),
     )
 }
-
 fn alloc_and_write<C: AsContextMut<Data = VirtualHost>>(
     mut ctx: C,
     memory: wasmtime::Memory,
@@ -368,7 +340,6 @@ fn alloc_and_write<C: AsContextMut<Data = VirtualHost>>(
         .map_err(|e| e.to_string())?;
     Ok(((u64::from(ptr) << 32) | u64::from(handle_len)).cast_signed())
 }
-
 fn read_mem_slice<'a>(
     data: &'a [u8],
     ptr: usize,
@@ -381,7 +352,6 @@ fn read_mem_slice<'a>(
     data.get(ptr..end)
         .ok_or_else(|| format!("{label} handle ({ptr}..{end}) out of bounds"))
 }
-
 pub(crate) fn write_input_buf(
     store: &mut Store<VirtualHost>,
     memory: wasmtime::Memory,
@@ -391,7 +361,6 @@ pub(crate) fn write_input_buf(
 ) -> Result<i64, RuntimeError> {
     alloc_and_write(store, memory, heap_global, input, handle_len).map_err(RuntimeError::Wasmtime)
 }
-
 pub(crate) fn read_packed_bytes(
     store: &Store<VirtualHost>,
     memory: wasmtime::Memory,
@@ -402,7 +371,6 @@ pub(crate) fn read_packed_bytes(
         .map(<[u8]>::to_vec)
         .map_err(RuntimeError::Wasmtime)
 }
-
 pub(crate) fn read_i64_slice_at(
     store: &Store<VirtualHost>,
     memory: wasmtime::Memory,
@@ -416,7 +384,6 @@ pub(crate) fn read_i64_slice_at(
         .map(decode_le_i64s)
         .map_err(RuntimeError::Wasmtime)
 }
-
 pub(crate) fn read_packed_i64s(
     store: &Store<VirtualHost>,
     memory: wasmtime::Memory,
@@ -425,14 +392,12 @@ pub(crate) fn read_packed_i64s(
     let (ptr, len) = unpack_handle(handle);
     read_i64_slice_at(store, memory, ptr, len)
 }
-
 fn guest_mem(caller: &mut Caller<'_, VirtualHost>, op: &str) -> wasmtime::Result<wasmtime::Memory> {
     match caller.get_export("memory") {
         Some(wasmtime::Extern::Memory(m)) => Ok(m),
         _ => Err(wasmtime::Error::msg(format!("{op}: missing linear memory"))),
     }
 }
-
 pub(crate) fn read_guest_bytes(
     caller: &mut Caller<'_, VirtualHost>,
     handle: i64,
@@ -444,7 +409,6 @@ pub(crate) fn read_guest_bytes(
         .map(<[u8]>::to_vec)
         .map_err(wasmtime::Error::msg)
 }
-
 pub(crate) fn alloc_guest_bytes(
     caller: &mut Caller<'_, VirtualHost>,
     data: &[u8],

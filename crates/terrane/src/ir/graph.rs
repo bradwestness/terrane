@@ -58,11 +58,9 @@ fn tlv_err(e: impl std::fmt::Display) -> ParseError {
         message: e.to_string(),
     }
 }
-
 fn read_span(r: &mut TlvReader<'_>) -> Result<Span, RuntimeError> {
     Ok(Span::new(r.read_u32()?, r.read_u32()?))
 }
-
 fn decode_header_status(r: &mut TlvReader<'_>) -> Result<(), ParseError> {
     match r.read_u8().map_err(tlv_err)? {
         0 => Ok(()),
@@ -167,14 +165,12 @@ pub fn decode_module_meta_tlv(raw: &[u8]) -> Result<Module, ParseError> {
     decode_header_status(&mut r)?;
     decode_mod_inner(&mut r).map_err(tlv_err)
 }
-
 /// Decodes a standalone Terrane [`Function`] from the binary TLV emitted by `cli.wasm::parse_function_meta`.
 pub fn decode_function_meta_tlv(raw: &[u8]) -> Result<Function, ParseError> {
     let mut r = TlvReader::new(raw, "parse_function_meta");
     decode_header_status(&mut r)?;
     decode_fn_inner(&mut r).map_err(tlv_err)
 }
-
 /// Formats a complete [`Module`] canonically into Terrane S-expression source.
 #[must_use]
 pub fn format_module(module: &Module) -> String {
@@ -208,11 +204,9 @@ pub fn format_module(module: &Module) -> String {
     out.push(')');
     out
 }
-
 /// Short hex BLAKE3 content hash identifying a canonical Terrane function node.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NodeHash(pub String);
-
 impl NodeHash {
     /// Computes the deterministic 16-hex-char BLAKE3 content hash of a function's canonical IR.
     #[must_use]
@@ -220,7 +214,6 @@ impl NodeHash {
         Self(blake3::hash(func.canonical_src.as_bytes()).to_hex()[..16].to_owned())
     }
 }
-
 /// Metadata for a single function node stored in the semantic graph.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphNode {
@@ -282,7 +275,6 @@ impl GraphStore {
             ..Self::default()
         }
     }
-
     /// Creates a graph store populated from an existing parsed [`Module`].
     #[must_use]
     pub fn from_module(module: &Module) -> Self {
@@ -290,7 +282,6 @@ impl GraphStore {
         let _ = store.upsert_module(module);
         store
     }
-
     fn insert_one(
         &mut self,
         func: Function,
@@ -307,7 +298,6 @@ impl GraphStore {
             changed.push(name);
         }
     }
-
     fn finish_patch(&self, changed: Vec<String>, unchanged: Vec<String>) -> PatchSummary {
         let (_, _, invalidated) = self.analyze_self_hosted(&changed);
         PatchSummary {
@@ -317,7 +307,6 @@ impl GraphStore {
             invalidated,
         }
     }
-
     /// Upserts every function in `module`, returning changed/unchanged/invalidated names.
     pub fn upsert_module(&mut self, module: &Module) -> PatchSummary {
         self.module_name.clone_from(&module.name);
@@ -330,7 +319,6 @@ impl GraphStore {
         }
         self.finish_patch(changed, unchanged)
     }
-
     /// Atomically upserts a single function node into the graph.
     pub fn upsert_function(&mut self, func: Function) -> PatchSummary {
         let (mut changed, mut unchanged) = (Vec::new(), Vec::new());
@@ -380,10 +368,13 @@ impl GraphStore {
         }
     }
 
-    fn analyze_self_hosted(
-        &self,
-        seeds: &[String],
-    ) -> (String, Vec<BTreeSet<String>>, BTreeSet<String>) {
+    fn decode_inner(rest: &[u8]) -> Result<GraphAnalysis, RuntimeError> {
+        let mut r = TlvReader::new(rest, "graph_analyze");
+        let root_hash = r.read_str()?;
+        let callers = r.read_vec(|r| Ok(r.read_str_list()?.into_iter().collect()))?;
+        Ok((root_hash, callers, r.read_str_list()?.into_iter().collect()))
+    }
+    fn analyze_self_hosted(&self, seeds: &[String]) -> GraphAnalysis {
         let mut w = TlvWriter::with_capacity(256 + self.by_name.len() * 64);
         w.push_u32_str(&self.module_name);
         w.push_u32(self.by_name.len());
@@ -392,40 +383,23 @@ impl GraphStore {
             w.push_u32_str(&hash.0);
             let callees = self.by_hash.get(hash).map(|f| &f.callees);
             w.push_u32(callees.map_or(0, BTreeSet::len));
-            if let Some(cs) = callees {
-                for c in cs {
-                    w.push_u32_str(c);
-                }
+            for c in callees.into_iter().flatten() {
+                w.push_u32_str(c);
             }
         }
         w.push_str_list(seeds);
-        let fallback = || {
-            (
-                String::new(),
-                vec![BTreeSet::new(); self.by_name.len()],
-                BTreeSet::new(),
-            )
-        };
-        let Ok(rest) = call_cli_framed_default(
-            "graph_analyze",
-            &[WasmArg::Bytes(&w.into_vec())],
-            50_000_000,
-        ) else {
-            return fallback();
-        };
-        let mut r = TlvReader::new(&rest, "graph_analyze");
-        let (Ok(root_hash), Ok(ncnt)) = (r.read_str(), r.read_u32()) else {
-            return fallback();
-        };
-        let Ok(callers) = (0..ncnt)
-            .map(|_| r.read_str_list().map(|v| v.into_iter().collect()))
-            .collect::<Result<Vec<_>, _>>()
-        else {
-            return fallback();
-        };
-        let Ok(inv) = r.read_str_list() else {
-            return fallback();
-        };
-        (root_hash, callers, inv.into_iter().collect())
+        let req = w.into_vec();
+        call_cli_framed_default("graph_analyze", &[WasmArg::Bytes(&req)], 50_000_000)
+            .ok()
+            .and_then(|rest| Self::decode_inner(&rest).ok())
+            .unwrap_or_else(|| {
+                (
+                    String::new(),
+                    vec![BTreeSet::new(); self.by_name.len()],
+                    BTreeSet::new(),
+                )
+            })
     }
 }
+
+type GraphAnalysis = (String, Vec<BTreeSet<String>>, BTreeSet<String>);

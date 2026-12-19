@@ -410,12 +410,9 @@ pub fn verify_with_self_hosted_pipeline_mode(
 
 /// Parses raw S-expressions using Terrane's embedded `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
 pub fn parse_sexpr_summary(source: &str) -> Result<Result<ParseSummary, SExprError>, RuntimeError> {
-    Ok(
-        parse_sexpr_summary_with_wasm(&active_seed(PASS_LEXER), &active_seed(PASS_PARSER), source)?
-            .map(|(s, _)| s),
-    )
+    let (l, p) = (active_seed(PASS_LEXER), active_seed(PASS_PARSER));
+    Ok(parse_sexpr_summary_with_wasm(&l, &p, source)?.map(|(s, _)| s))
 }
-
 /// Builds a [`SelfHostPipeline`] backed by the 8 embedded fixed-point bootstrap seeds.
 #[must_use]
 pub fn bootstrap_pipeline() -> SelfHostPipeline {
@@ -430,26 +427,22 @@ pub fn bootstrap_pipeline() -> SelfHostPipeline {
         orchestrator_wasm: active_seed(PASS_ORCHESTRATOR).into_owned(),
     }
 }
-
 /// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` using embedded `smt_vcgen.wasm`.
 pub fn generate_vcs_for_source(source: &str) -> Result<SelfHostVcOutput, RuntimeError> {
     generate_vcs_for_source_mode(source, SmtMode::Int)
 }
-
 /// Generates an SMT-LIB2 `;@@QUERY` bundle for `source` under `mode`.
 pub fn generate_vcs_for_source_mode(
     source: &str,
     mode: SmtMode,
 ) -> Result<SelfHostVcOutput, RuntimeError> {
-    generate_vcs_with_wasm_mode(
-        &active_seed(PASS_LEXER),
-        &active_seed(PASS_PARSER),
-        &active_seed(PASS_VCGEN),
-        source,
-        mode,
-    )
+    let (l, p, v) = (
+        active_seed(PASS_LEXER),
+        active_seed(PASS_PARSER),
+        active_seed(PASS_VCGEN),
+    );
+    generate_vcs_with_wasm_mode(&l, &p, &v, source, mode)
 }
-
 /// Formats `module` canonically and generates its SMT-LIB2 `;@@QUERY` bundle.
 pub fn generate_vcs_for_module(module: &Module) -> Result<SelfHostVcOutput, RuntimeError> {
     generate_vcs_for_source_mode(&format_module(module), SmtMode::Int)

@@ -210,7 +210,7 @@ pub fn resolve_and_link_with_z3(
         resolved_plates: Vec::new(),
         inherited_invariants: Vec::new(),
     };
-    if spec.deps.is_empty() && spec.bindings.is_empty() {
+    if spec.deps.is_empty() && spec.bindings.is_empty() && spec.v02_implements_tlv.is_empty() {
         return Ok(empty_linked());
     }
     let mod_src = format_module(module);
