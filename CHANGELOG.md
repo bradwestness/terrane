@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the released Terrane CLI path in CI.
 
 ### Added
+- **Bare-Metal `## Imports` Federation (`--attestations`), Expanded `native/emit` Tables & Zero-Rust Release Artifacts (`plates/terrane_native`, `.github/workflows/release.yml`, Wave U3):**
+  - Expanded `plates/native/emit` symbol/relocation table capacities (`MAX_FNS: 1,536 -> 2,560`, `MAX_CONSTS: 1,536 -> 2,048`, `MAX_RELOCS: 32,768 -> 49,152`, `tables: 163,840 -> 262,144`, `3,701/3,701` Z3 proofs).
+  - Wired `cli/verify/imports::verify_spec_imports` and `--attestations <file>` directly into `plates/terrane_native/.trn/main/{00_core,20_verify}.trn` (`Stage 1 == Stage 2` bit-exact at `2,873,211 B`), verifying cross-profile `## Imports` attestation sidecars & bundles on bare metal with E2E coverage in `crates/terrane/tests/native_emit_e2e.rs`.
+  - Updated `.github/workflows/release.yml` to build, `cmp`-verify (`Stage 1 == Stage 2`), and publish zero-Rust `terrane-native-{x86_64-unknown-linux-gnu, aarch64-apple-darwin}.tar.gz` release archives, and ratcheted `scripts/rust-loc-budget.txt` (`13,453 -> 13,448` LOC).
 - **Bare-Metal CLI Drop-In Schema Parity (`lint`, `init`, `test`, `plate push|pull` `--json` + Single-Plate Root Auto-Discovery, Wave U2):**
   - Aligned `terrane-native` `--json` schemas 100% with Stage-0 `terrane` across `lint` (`ok`/`profile`/`checked`/`failed`, suppressing text diagnostics on stdout when `--json` is set), `init` (`project`/`mode`/`dir`/`files[]`), `test` (`passed`/`specs_run`/`specs_passed`/`tests_passed`/`results[]` with exact `# <name>` titles and `expected failure at stage '<stage>'` diagnostics), and `plate push|pull` (`plate`/`reference`/`merkle_blake3`/`manifest_digest`).
   - Added `default_plates_root_native()` in `plates/terrane_native/.trn/main/00_core.trn` so bare `terrane-native verify|lint|test|doc` auto-discovers `.` inside single-Plate root projects (`terrane-native init demo && cd demo && terrane-native verify`), verified end-to-end in `crates/terrane/tests/native_emit_e2e.rs` (`Stage 1 == Stage 2` bit-exact at `2,807,163 B`).
