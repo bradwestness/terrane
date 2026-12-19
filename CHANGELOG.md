@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the released Terrane CLI path in CI.
 
 ### Added
+- **Pruned 33 Superseded Exports from `plates/cli/` (`cli.wasm`: `917,948 -> 905,035 B`, `-12.9 KB`, Wave S2):**
+  - Removed 33 zero-caller legacy wrapper exports from `plates/cli/main.trn.v.md` (`710 -> 484` lines) and `plates/cli/.trn/main.trn` (`971 -> 671` lines) superseded by unified batch/remote entrypoints (`run_all_spec_scenarios`, `oci_push_remote`, `oci_pull_remote`, `http_dispatch_route`, `component_emit_src`), refreshing the fixed-point `cli.wasm` bootstrap seed (`905,035 B`, freeing `143 KB` under the `1 MB` ceiling).
 - **Bare-Metal Scenario, Table, Property & Stateful Verification (`plates/terrane_native/.trn/main/28_scenarios.trn`, Wave S1):**
   - Added bare-metal scenario compiler & executor (`28_scenarios.trn`) to `terrane-native verify`, decoding `scenarios_tlv` from `cli/spec/hydrate::parse_spec_full` and natively compiling/executing `| table |`, `#### Case`, `property(seeds: N)` (via `compiler/spec_values::{sample_range, eval_oracle_sexpr}`), `Sequence`, and `#### Scenario` (including in-memory `db.*` + HTTP response envelope `status ==` / `returns contains` assertions) on bare metal with zero Rust or Wasmtime (`Stage 1 == Stage 2` bit-exact at `2,625,531 B`).
   - Verified live bare-metal execution of `8/8` stateful `orders_api` scenarios and `171` `plates/std/core` examples/tables, plus adversarial fail-closed rejection (`passed: false`, `stage: "scenario"`) in `crates/terrane/tests/native_emit_e2e.rs` and `.github/workflows/ci.yml`.

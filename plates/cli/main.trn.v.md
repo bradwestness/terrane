@@ -59,55 +59,6 @@ Serializes a JSON-RPC 2.0 MCP `tools/call` response envelope.
 - Given `len(id_raw) <= 256 and len(payload_text) <= 1048576`
 - Returns `len(result) >= 16`
 
-### `resolve_spec_module_path(spec_path: bytes) -> bytes`
-
-Maps `<dir>/<name>.trn.v.md` to `<dir>/.trn/<name>.trn`.
-
-- Given `len(spec_path) <= 4096`
-- Returns `len(result) <= len(spec_path) + 8`
-
-### `parse_i64_csv(raw: bytes) -> buf`
-
-Parses comma-separated signed 64-bit integers into `[0, count, v0, ...]` or `[1, bad_start, bad_len]`.
-
-- Given `len(raw) <= 4096`
-- Returns `len(result) >= 2`
-
-### `format_check_summary(fn_count: int, effects: bytes, contract_count: int, checker_bytes: int, fuel: int, arena: int) -> bytes`
-
-Formats the `terrane check` summary line.
-
-- Given `len(effects) <= 256`
-- Returns `len(result) >= 20`
-
-### `format_prove_summary(module: bytes, proved: int, total: int, vcgen_bytes: int, fuel: int, arena: int) -> bytes`
-
-Formats the `terrane prove` summary line.
-
-- Given `len(module) <= 256`
-- Returns `len(result) >= 20`
-
-### `format_verify_summary(passed: bool, module: bytes, spec: bytes, proved: int, total: int, scenarios: int, wasm_bytes: int, peak_fuel: int, peak_arena: int) -> bytes`
-
-Formats the `terrane verify` summary line.
-
-- Given `len(module) <= 256 and len(spec) <= 256`
-- Returns `len(result) >= 16`
-
-### `format_doc_summary(modules: int, plates: int, functions: int, out_dir: bytes) -> bytes`
-
-Formats the `terrane doc` summary line.
-
-- Given `len(out_dir) <= 2048`
-- Returns `len(result) >= 16`
-
-### `format_plate_summary(name: bytes, merkle: bytes, perms: bytes, entrypoint: bytes, includes_csv: bytes, members_nul: bytes, member_count: int) -> bytes`
-
-Formats the multi-line `terrane plate inspect` output.
-
-- Given `len(name) <= 256 and len(merkle) <= 128 and len(perms) <= 256 and len(entrypoint) <= 256 and len(includes_csv) <= 1024 and len(members_nul) <= 65536`
-- Returns `len(result) >= 16`
-
 ### `generate_docs(in_prefix: bytes, out_prefix: bytes, version: bytes, logo_name: bytes) -> bytes`
 
 Generates complete Rustdoc-style static HTML & CSS API documentation from `.trn.v.md` specs under `in_prefix` into `out_prefix` via `cli/doc/generator` (embedding optional `version` in page footers and optional `logo_name` as brand icon & favicon).
@@ -135,12 +86,6 @@ Discovers `.trn.v.md` specs and `.trn` modules across confined `specs/` and `src
 
 - Given `len(specs_label) <= 2048 and len(src_label) <= 2048`
 - Returns `len(result) >= 1`
-
-### `graph_node_hash(canonical_fn: bytes) -> bytes`
-
-Computes the 16-hex-char BLAKE3-256 content hash of a canonical Terrane function IR string via `cli/workspace/graph`.
-
-- Returns `len(result) == 16`
 
 ### `graph_analyze(req_tlv: bytes) -> bytes`
 
@@ -196,23 +141,11 @@ Lists verified `std/` modules, exported function signatures, and effective permi
 - Given `len(filter) <= 256`
 - Returns `len(result) >= 1`
 
-### `sha256_digest(data: bytes) -> bytes`
-
-Computes the 32-byte FIPS 180-4 SHA-256 digest of `data` via `std/alloc/sha256`.
-
-- Returns `len(result) == 32`
-
 ### `sha256_hex(data: bytes) -> bytes`
 
 Computes the 64-byte lowercase hexadecimal SHA-256 digest of `data` via `std/alloc/sha256`.
 
 - Returns `len(result) == 64`
-
-### `oci_validate_rel_path(rel: bytes) -> bool`
-
-Validates a POSIX relative path inside an OCI Plate archive via `cli/oci/tar`.
-
-- Given `len(rel) <= 4096`
 
 ### `oci_encode_ustar(files_tlv: bytes) -> bytes`
 
@@ -241,27 +174,6 @@ Parses and validates an OCI Plate reference string via `cli/oci/ref_codec`.
 - Given `len(raw) <= 4096`
 - Returns `len(result) >= 1`
 
-### `oci_encode_push_payloads(req_tlv: bytes) -> bytes`
-
-Serializes OCI Plate config + Distribution Spec v1.1 manifest JSON and computes their `sha256:` digests via `cli/oci/manifest`.
-
-- Given `len(req_tlv) <= 1048576`
-- Returns `len(result) >= 1`
-
-### `oci_parse_manifest(raw_json: bytes, fallback_repo: bytes, expected_ref_digest: bytes) -> bytes`
-
-Validates and parses an OCI Distribution Spec v1.1 manifest JSON document, checking optional digest pinning, locating plate/component layers, and validating plate metadata via `cli/oci/manifest`.
-
-- Given `len(raw_json) <= 16777216 and len(fallback_repo) <= 4096 and len(expected_ref_digest) <= 256`
-- Returns `len(result) >= 1`
-
-### `oci_parse_token_response(raw_json: bytes) -> bytes`
-
-Extracts `"token"` or `"access_token"` from an OCI Bearer token endpoint JSON response via `cli/oci/manifest`.
-
-- Given `len(raw_json) <= 1048576`
-- Returns `len(result) >= 1`
-
 ### `oci_push_remote(req_tlv: bytes) -> bytes`
 
 Executes the OCI Distribution Spec v1.1 push protocol (config/tar/component blob upload + manifest PUT + Bearer token exchange) over capability-confined `http.request` via `cli/oci/registry`.
@@ -276,25 +188,11 @@ Executes the OCI Distribution Spec v1.1 pull protocol (manifest GET + Bearer tok
 - Given `len(req_tlv) <= 65536`
 - Returns `len(result) >= 1`
 
-### `oci_build_token_url(realm: bytes, service: bytes, scope: bytes) -> bytes`
-
-Constructs a percent-encoded OCI Bearer token exchange URL from `realm`, optional `service`, and optional `scope` via `cli/oci/manifest`.
-
-- Given `len(realm) <= 4096 and len(service) <= 1024 and len(scope) <= 1024`
-- Returns `len(result) >= len(realm)`
-
 ### `component_compose(req_tlv: bytes) -> bytes`
 
 Composes a consumer WebAssembly Component with zero or more named provider Components in isolated linear memories via `cli/component/compose`.
 
 - Given `len(req_tlv) <= 33554432`
-- Returns `len(result) >= 1`
-
-### `component_emit(req_tlv: bytes) -> bytes`
-
-Wraps a Terrane Core WebAssembly binary and serialized IR metadata into a WebAssembly Component Model binary via `cli/component/emit`.
-
-- Given `len(req_tlv) <= 67108864`
 - Returns `len(result) >= 1`
 
 ### `parse_spec_full(md_in: bytes) -> bytes`
@@ -324,25 +222,6 @@ Formats a verification report TLV into canonical `verifiedmark-report/0.2` JSON 
 
 - Given `len(req_tlv) <= 16777216`
 - Returns `len(result) >= 2`
-
-### `http_percent_decode(raw: bytes) -> bytes`
-
-Percent-decodes `%XX` sequences via `cli/http/wire`.
-
-- Given `len(raw) <= 65536`
-
-### `http_percent_encode(raw: bytes) -> bytes`
-
-RFC 3986 percent-encodes `raw` via `cli/http/wire`.
-
-- Given `len(raw) <= 65536`
-
-### `http_match_route(pattern: bytes, path: bytes) -> bytes`
-
-Matches `path` against route `pattern` via `cli/http/wire`.
-
-- Given `len(pattern) <= 4096 and len(path) <= 4096`
-- Returns `len(result) >= 1`
 
 ### `http_decode_envelope(env: bytes) -> bytes`
 
@@ -379,34 +258,6 @@ Resolves an HTTP request against compiled `## Routes` and binds handler argument
 - Given `len(req_tlv) <= 16777216`
 - Returns `len(result) >= 1`
 
-### `http_parse_bearer_challenge(header: bytes) -> bytes`
-
-Parses `WWW-Authenticate: Bearer ...` via `cli/http/client`.
-
-- Given `len(header) <= 8192`
-- Returns `len(result) >= 1`
-
-### `http_resolve_redirect(base: bytes, loc: bytes) -> bytes`
-
-Resolves an HTTP redirect URL and origin parity via `cli/http/client`.
-
-- Given `len(base) <= 4096 and len(loc) <= 4096`
-- Returns `len(result) >= 5`
-
-### `http_parse_response(raw: bytes, is_head: bool) -> bytes`
-
-Parses an HTTP/1.1 client response (including chunked bodies) via `cli/http/client`.
-
-- Given `len(raw) <= 67108864`
-- Returns `len(result) >= 1`
-
-### `http_parse_curl_headers(hdr_text: bytes) -> bytes`
-
-Parses the final `HTTP/...` header block from `curl --dump-header` output via `cli/http/client`.
-
-- Given `len(hdr_text) <= 262144`
-- Returns `len(result) >= 1`
-
 ### `resolve_interface_bindings(req_tlv: bytes) -> bytes`
 
 Resolves and verifies all reachable compile-time DI `## Interface` + `## Bindings` dependencies
@@ -424,60 +275,11 @@ source via `cli/plate/parts`, expanding per-part `(use ...)` aliases and checkin
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 1`
 
-### `run_budget_stress(wasm: bytes, req_tlv: bytes) -> bytes`
-
-Runs automatic extremal boundary budget stress probes via `cli/verify/scenarios` and `wasm.exec` v2.
-
-- Given `len(req_tlv) <= 16777216`
-- Returns `len(result) >= 1`
-
-### `run_mermaid_topology(req_tlv: bytes) -> bytes`
-
-Verifies a closed-world Mermaid `flowchart` (`## Topology`) via `cli/verify/scenarios`.
-
-- Given `len(req_tlv) <= 4194304`
-- Returns `len(result) >= 1`
-
-### `run_mermaid_fsm(wasm: bytes, req_tlv: bytes) -> bytes`
-
-Runs a Mermaid `stateDiagram-v2` transition grid via `cli/verify/scenarios` and `wasm.exec` v2.
-
-- Given `len(req_tlv) <= 4194304`
-- Returns `len(result) >= 1`
-
 ### `run_algebraic_property(wasm: bytes, req_tlv: bytes) -> bytes`
 
 Runs a fuzz-backed algebraic/round-trip property via `cli/verify/scenarios` and `wasm.exec` v2.
 
 - Given `len(req_tlv) <= 4194304`
-- Returns `len(result) >= 1`
-
-### `run_simulate_scenario(wasm: bytes, req_tlv: bytes) -> bytes`
-
-Runs a multi-seed deterministic chaos simulation via `cli/verify/scenarios` and `wasm.exec` v2.
-
-- Given `len(req_tlv) <= 4194304`
-- Returns `len(result) >= 1`
-
-### `run_typed_steps(wasm: bytes, req_tlv: bytes) -> bytes`
-
-Runs `AssertEq`, `TypedCall`, or `Sequence` scenario steps via `cli/verify/scenarios` and `wasm.exec` v2.
-
-- Given `len(req_tlv) <= 16777216`
-- Returns `len(result) >= 1`
-
-### `run_range_property(wasm: bytes, req_tlv: bytes) -> bytes`
-
-Runs a range-sampled oracle property via `cli/verify/scenarios` and `wasm.exec` v2.
-
-- Given `len(req_tlv) <= 4194304`
-- Returns `len(result) >= 1`
-
-### `run_stateful_scenario(wasm: bytes, req_tlv: bytes) -> bytes`
-
-Runs a stateful virtual-host scenario via `cli/verify/scenarios` and `wasm.exec` v2.
-
-- Given `len(req_tlv) <= 16777216`
 - Returns `len(result) >= 1`
 
 ### `eval_expect_failure(req_tlv: bytes) -> bytes`
@@ -590,37 +392,9 @@ Sanitizes a directory basename into a valid project slug via `cli/workspace/path
 - Given `len(raw_leaf) <= 1024`
 - Returns `len(result) >= 1`
 
-### `format_test_suite_report(req_tlv: bytes) -> bytes`
-
-Formats `terrane test` CLI output via `cli/workspace/paths`.
-
-- Given `len(req_tlv) <= 4194304`
-- Returns `len(result) >= 0`
-
-### `format_check_diagnostics(req_tlv: bytes) -> bytes`
-
-Formats `ir_checker` diagnostics via `cli/workspace/fmt`.
-
-- Given `len(req_tlv) <= 4194304`
-- Returns `len(result) >= 0`
-
 ### `format_prove_report(req_tlv: bytes) -> bytes`
 
 Formats `terrane prove` summary, telemetry, and obligation lines via `cli/workspace/fmt`.
-
-- Given `len(req_tlv) <= 4194304`
-- Returns `len(result) >= 0`
-
-### `format_verify_dir_report(req_tlv: bytes) -> bytes`
-
-Formats `terrane verify <dir>` / `terrane plate verify` stdout & stderr via `cli/workspace/fmt`.
-
-- Given `len(req_tlv) <= 4194304`
-- Returns `len(result) >= 8`
-
-### `format_graph_snapshot(req_tlv: bytes) -> bytes`
-
-Formats `terrane graph` output via `cli/workspace/fmt`.
 
 - Given `len(req_tlv) <= 4194304`
 - Returns `len(result) >= 0`
