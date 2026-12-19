@@ -235,6 +235,44 @@
       (do (call sb::str_buf_push_u8 b 41))
       (ret (call sb::str_buf_finish b))))
 
+  (fn batch_copy_one_given
+    (params (ref sc bytes) (mut pos buf) (mut w sb::StrBuf))
+    (eff alloc)
+    (req (ge (len pos) 4))
+    (ret bool)
+    (body
+      (let t (call read_u8_at sc pos))
+      (if (ne (load pos 1) 0) (then (ret false)))
+      (do (call sb::str_buf_push_u8 w t))
+      (switch t
+        (case 1
+          (do (call sb::str_buf_push_u32_bytes w (call read_u32_bytes sc pos)))
+          (do (call sb::str_buf_push_u32_bytes w (call read_u32_bytes sc pos)))
+          (ret (eq (load pos 1) 0)))
+        (case 2
+          (do (call sb::str_buf_push_u32_bytes w (call read_u32_bytes sc pos)))
+          (ret (eq (load pos 1) 0)))
+        (case 3
+          (do (call sb::str_buf_push_u32_bytes w (call read_u32_bytes sc pos)))
+          (do (call sb::str_buf_push_u32_bytes w (call read_u32_bytes sc pos)))
+          (ret (eq (load pos 1) 0)))
+        (case 4
+          (do (call sb::str_buf_push_u32_bytes w (call read_u32_bytes sc pos)))
+          (do (call sb::str_buf_push_u32_bytes w (call read_u32_bytes sc pos)))
+          (do (call sb::str_buf_push_u16_le w (call read_u16_at sc pos)))
+          (do (call sb::str_buf_push_u32_bytes w (call read_u32_bytes sc pos)))
+          (ret (eq (load pos 1) 0)))
+        (case 5
+          (do (call sb::str_buf_push_i64_le w (call read_i64_at sc pos)))
+          (ret (eq (load pos 1) 0)))
+        (case 6
+          (do (call sb::str_buf_push_i64_le w (call read_i64_at sc pos)))
+          (ret (eq (load pos 1) 0)))
+        (case 7
+          (do (call sb::str_buf_push_u32_bytes w (call read_u32_bytes sc pos)))
+          (ret (eq (load pos 1) 0)))
+        (default (store pos 1 1) (ret false)))))
+
   (fn batch_encode_sf_step
     (params (ref ctx BatchCtx) (ref sc bytes) (mut pos buf) (ref base bytes) (val scnt i64) (val idx i64)
             (mut w sb::StrBuf) (mut cov_sb sb::StrBuf))
@@ -250,6 +288,30 @@
           (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
           (do (call sb::str_buf_push_u8 w 1))
           (do (call sb::str_buf_push_i64_le w d))
+          (ret (alloc_bytes 0))))
+      (if (eq kind 2)
+        (then
+          (do (call sb::str_buf_push_u8 w 2))
+          (let _ok (call batch_copy_one_given sc pos w))
+          (ret (alloc_bytes 0))))
+      (if (eq kind 3)
+        (then
+          (let acnt (call read_u32_at sc pos))
+          (if (or (ne (load pos 1) 0) (lt acnt 0) (gt acnt 128)) (then (ret (alloc_bytes 0))))
+          (let err_sb (call sb::str_buf_new 64))
+          (let_mut ok true)
+          (do (call sb::str_buf_push_u8 w 3))
+          (do (call sb::str_buf_push_u32_le w acnt))
+          (let_mut ai 0)
+          (while
+            (inv (and (ge ai 0) (le ai acnt)))
+            (decreases (sub acnt ai))
+            (lt ai acnt)
+            (if (not (call batch_conv_sf_assert sc pos (get ctx fix_cnt) w err_sb))
+              (then (set ok false)))
+            (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
+            (set ai (add ai 1)))
+          (if (not ok) (then (ret (call sb::str_buf_finish err_sb))))
           (ret (alloc_bytes 0))))
       (let callee (call read_u32_bytes sc pos))
       (if (ne (load pos 1) 0) (then (ret (alloc_bytes 0))))
@@ -341,6 +403,15 @@
           (do (call sb::str_buf_push_u32_bytes w (call read_u32_bytes sc pos)))
           (ret (eq (load pos 1) 0)))
         (case 11 (ret (call batch_copy_assert_pair sc pos 11 w)))
+        (case 13
+          (if (not (call batch_copy_assert_pair sc pos 13 w)) (then (ret false)))
+          (do (call sb::str_buf_push_i64_le w (call read_i64_at sc pos)))
+          (ret (eq (load pos 1) 0)))
+        (case 14
+          (if (not (call batch_copy_assert_pair sc pos 14 w)) (then (ret false)))
+          (do (call sb::str_buf_push_i64_le w (call read_i64_at sc pos)))
+          (ret (eq (load pos 1) 0)))
+        (case 15 (ret (call batch_copy_assert_one sc pos 15 w)))
         (default (store pos 1 1) (ret false)))))
 
   (fn batch_copy_assert_one
@@ -480,6 +551,7 @@
           (case 6 (set ok (call batch_run_sequence wasm ctx sc_tlv sp cov_sb stats fail_sb)))
           (case 7 (set ok (call batch_run_algebraic wasm ctx sc_tlv sp stats fail_sb)))
           (case 8 (set ok (call batch_run_stateful wasm ctx sc_tlv sp cov_sb stats fail_sb)))
+          (case 9 (set ok (call batch_run_simulate_block wasm ctx sc_tlv sp cov_sb stats fail_sb)))
           (default (ret (call mk_err_env "run_all_spec_scenarios: unknown scenario kind"))))
         (if (not ok)
           (then (ret (call mk_err_env "run_all_spec_scenarios: malformed scenario TLV"))))

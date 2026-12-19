@@ -18,6 +18,8 @@ Parses VerifiedMark / Terrane (`.trn.v.md`) specifications, spec-only interfaces
 - `ERR_BAD_CONTRACT = 10`
 - `ERR_BAD_MERMAID = 12`
 - `ERR_BAD_DEP = 14`
+- `ERR_BAD_SIMULATE = 15`
+- `ERR_BAD_FUZZ = 16`
 
 ## Limits
 - Wasm size: <= 36 KB
@@ -135,6 +137,16 @@ Parses `src` and returns `STATUS_OK` (`0`) on success or a structured parse erro
 | "# bad/file\n## Behavior\n### `echo(s: bytes) -> bytes`\n#### Case: traversal\n- `s`: `@file(\"../secret.txt\")`\n" | ERR_BAD_CONTRACT |
 | "# bad/abs\n## Behavior\n### `echo(s: bytes) -> bytes`\n| s | returns |\n| - | - |\n| @file(\"/etc/passwd\") | \"\" |\n" | ERR_BAD_CONTRACT |
 | "# ok/file\n## Behavior\n### `echo(s: bytes) -> bytes`\n#### Case: relative\n- `s`: `@file(\"fixtures/input.txt\")`\n" | STATUS_OK |
+| "# a\n## Constants\n- `LIM = 7`\n## Behavior\n### `f(x: int) -> bool`\n#### Fuzz (1 runs, `x`: int(7..=LIM))\n- `f(x)`\n" | STATUS_OK |
+| "# a\n## Behavior\n### `f(x: int) -> bool`\n#### Fuzz (1 runs, `x`: int(6..=8))\n- `f(x)`\n" | ERR_BAD_FUZZ |
+| "# a\n## Behavior\n### `f() -> int`\n#### Simulate (4 seeds)\n- `let v = f()`\n- `v >= 0`\n" | STATUS_OK |
+| "# a\n## Behavior\n### `f() -> int`\n#### Simulate (4 seeds)\n- `let result = f()`\n- `result >= 0`\n" | ERR_BAD_SIMULATE |
+| "# a\n## Behavior\n### `f() -> int`\n#### Simulate (4 seeds)\n- `let v = f()`\n- `let v = f()`\n- `v >= 0`\n" | ERR_BAD_SIMULATE |
+| "# a\n## Behavior\n### `f() -> int`\n#### Simulate (4 seeds)\n- `let v = f()`\n- Given `clock = 0`\n- `v >= 0`\n" | ERR_BAD_SIMULATE |
+| "# a\n## Behavior\n### `f() -> bool`\n#### Scenario: bad count\n- When `f()`\n- Then `http GET \"https://ex.test\" was called -1 times`\n" | ERR_BAD_CONTRACT |
+| "# a\n## Behavior\n### `f() -> bool`\n#### Scenario: ok count\n- When `f()`\n- Then `http GET \"https://ex.test\" was called 1 times in last call`\n- Then `fails with \"unreachable\"`\n" | STATUS_OK |
+| "# a\n## Behavior\n### `f() -> bool`\n#### Scenario: bad fault\n- When `f()`\n- Then `fails with`\n" | ERR_BAD_CONTRACT |
+| "# a\n## Sequence: dup\n```mermaid\nsequenceDiagram\n  participant A as x/a\n  participant A as x/b\n  A->>A: f()\n  A-->>A: 0\n```\n" | ERR_BAD_MERMAID |
 
 #### Case: valid minimal executable spec
 - `src`:
@@ -156,7 +168,7 @@ Portable VerifiedMark linter entry point returning the 16-word diagnostic header
 
 ### `lint_spec_status(src: bytes, core_only: bool) -> int`
 
-Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid specs or an error code (`1..=16`), enforcing strict VerifiedMark Core v0.2 when `core_only == true` and the full WebAssembly Profile (`verifiedmark-wasm/0.2`) when `core_only == false`.
+Portable VerifiedMark linter status helper returning `STATUS_OK` (`0`) on valid specs or an error code (`1..=16`), enforcing strict VerifiedMark Core v0.3 when `core_only == true` and the full WebAssembly Profile (`verifiedmark-wasm/0.3`) when `core_only == false`.
 
 - Returns `result >= 0`
 

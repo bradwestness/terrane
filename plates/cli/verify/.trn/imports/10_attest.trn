@@ -255,10 +255,11 @@
         (set i (add i 1)))
       (ret true)))
 
-  ; Validates a matched `verifiedmark-report/0.2` JSON object at `rep[rs..re]`.
+  ; Validates a matched `verifiedmark-report/0.3` JSON object at `rep[rs..re]`.
   (fn validate_attestation_report
     (params (ref rep bytes) (val rs i64) (val re i64)
             (ref resolved bytes) (ref raw_p bytes) (ref base bytes) (ref imp_bytes bytes)
+            (val consumer_caps i64) (val allow_mask i64)
             (mut fails_sb sb::StrBuf) (mut fc buf))
     (eff alloc fs)
     (req (and (ge rs 0) (le rs re) (le re (len rep)) (ge (len fc) 1)
@@ -274,8 +275,8 @@
       (if (or (lt sv_s 0) (lt sv_e sv_s) (gt sv_e rn))
         (then (do (call push_dep_fail fails_sb fc "attestation invalid schema_version span")) (ret false)))
       (let sv (call jp::unescape_string rep sv_s sv_e))
-      (if (not (call cur::bytes_eq sv "verifiedmark-report/0.2"))
-        (then (do (call push_dep_fail fails_sb fc "attestation schema_version must be verifiedmark-report/0.2")) (ret false)))
+      (if (not (call cur::bytes_eq sv "verifiedmark-report/0.3"))
+        (then (do (call push_dep_fail fails_sb fc "attestation schema_version must be verifiedmark-report/0.3")) (ret false)))
       (if (ne (call jp::object_find_span rep rs re "passed" sp) 1)
         (then (do (call push_dep_fail fails_sb fc "attestation missing 'passed' field")) (ret false)))
       (let pa_s (load sp 0)) (let pa_e (load sp 1))
@@ -320,34 +321,24 @@
           (do (call sb::str_buf_push_u8 m 39))
           (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
           (ret false)))
-      (if (ne (call jp::object_find_span rep rs re "digests" sp) 1)
+      ; Required Core 0.3 per-subject `evidence[]` validation (#42, #50)
+      (if (not (call validate_report_evidence_v03 rep rs re resolved raw_p base imp_bytes consumer_caps allow_mask fails_sb fc))
+        (then (ret false)))
+      ; Optional `digests` cross-check when present
+      (if (eq (call jp::object_find_span rep rs re "digests" sp) 1)
         (then
-          (let m (call sb::str_buf_new 128))
-          (do (call sb::str_buf_push_bytes m "attestation for '"))
-          (do (call sb::str_buf_push_bytes m raw_p))
-          (do (call sb::str_buf_push_bytes m "' is missing 'digests' map"))
-          (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
-          (ret false)))
-      (let dg_s (load sp 0)) (let dg_e (load sp 1))
-      (if (or (lt dg_s 0) (lt dg_e dg_s) (gt dg_e rn))
-        (then (do (call push_dep_fail fails_sb fc "attestation invalid digests span")) (ret false)))
-      (let dig (call json_obj_find_matching_str rep dg_s dg_e resolved raw_p base))
-      (if (eq (len dig) 0)
-        (then
-          (let m (call sb::str_buf_new 128))
-          (do (call sb::str_buf_push_bytes m "attestation 'digests' does not cover imported spec '"))
-          (do (call sb::str_buf_push_bytes m raw_p))
-          (do (call sb::str_buf_push_u8 m 39))
-          (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
-          (ret false)))
-      (if (not (call verify_digest_match imp_bytes dig))
-        (then
-          (let m (call sb::str_buf_new 128))
-          (do (call sb::str_buf_push_bytes m "stale attestation for '"))
-          (do (call sb::str_buf_push_bytes m raw_p))
-          (do (call sb::str_buf_push_bytes m "': spec content digest mismatch"))
-          (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
-          (ret false)))
+          (let dg_s (load sp 0)) (let dg_e (load sp 1))
+          (if (and (ge dg_s 0) (le dg_s dg_e) (le dg_e rn))
+            (then
+              (let dig (call json_obj_find_matching_str rep dg_s dg_e resolved raw_p base))
+              (if (and (gt (len dig) 0) (not (call verify_digest_match imp_bytes dig)))
+                (then
+                  (let m (call sb::str_buf_new 128))
+                  (do (call sb::str_buf_push_bytes m "stale attestation for '"))
+                  (do (call sb::str_buf_push_bytes m raw_p))
+                  (do (call sb::str_buf_push_bytes m "': spec content digest mismatch"))
+                  (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
+                  (ret false)))))))
       ; Optional `extensions.artifact_digests` check
       (if (eq (call jp::object_find_span rep rs re "extensions" sp) 1)
         (then
@@ -397,7 +388,14 @@
                               (then
                                 (if (eq (call jp::object_find_span att es ee "report" rsp) 1)
                                   (then (store out_sp 0 (load rsp 0)) (store out_sp 1 (load rsp 1)) (ret true)))))))))
-                    ; Direct report object with matching `digests`
+                    ; Direct report object with matching `evidence[]` or `digests`
+                    (if (eq (call jp::object_find_span att es ee "evidence" rsp) 1)
+                      (then
+                        (let ev0 (load rsp 0)) (let ev1 (load rsp 1))
+                        (if (and (ge ev0 0) (le ev0 ev1) (le ev1 an))
+                          (then
+                            (if (call evidence_array_has_match att ev0 ev1 resolved raw_p base)
+                              (then (store out_sp 0 es) (store out_sp 1 ee) (ret true)))))))
                     (if (eq (call jp::object_find_span att es ee "digests" rsp) 1)
                       (then
                         (let d0 (load rsp 0)) (let d1 (load rsp 1))
@@ -409,6 +407,13 @@
           (ret false)))
       (if (eq k 6)
         (then
+          (if (eq (call jp::object_find_span att s e "evidence" rsp) 1)
+            (then
+              (let ev0 (load rsp 0)) (let ev1 (load rsp 1))
+              (if (and (ge ev0 0) (le ev0 ev1) (le ev1 an))
+                (then
+                  (if (call evidence_array_has_match att ev0 ev1 resolved raw_p base)
+                    (then (store out_sp 0 s) (store out_sp 1 e) (ret true)))))))
           (if (eq (call jp::object_find_span att s e "digests" rsp) 1)
             (then
               (let d0 (load rsp 0)) (let d1 (load rsp 1))

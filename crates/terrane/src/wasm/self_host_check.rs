@@ -105,7 +105,6 @@ impl SelfHostDiagCode {
         DIAG_TABLE[self as usize].1
     }
 }
-
 /// Structured diagnostic decoded from `ir_checker.wasm`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfHostDiagnostic {
@@ -121,7 +120,6 @@ pub struct SelfHostDiagnostic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
 }
-
 impl SelfHostDiagnostic {
     /// Formats `[CODE] <prefix>(line:col): <message>` plus optional source caret snippet.
     #[must_use]
@@ -141,7 +139,6 @@ impl SelfHostDiagnostic {
         }
     }
 }
-
 /// Complete result and resource profile from running the 3-stage self-hosted Wasm checker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfHostCheckOutput {
@@ -170,7 +167,6 @@ pub struct SelfHostCheckOutput {
     /// Size of `ir_checker.wasm` in bytes.
     pub checker_wasm_bytes: usize,
 }
-
 fn run_checker_pass(
     lexer_wasm: &[u8],
     parser_wasm: &[u8],
@@ -197,7 +193,6 @@ fn run_checker_pass(
         checker_wasm.len(),
     )
 }
-
 /// Runs the 3-stage self-hosted WebAssembly pipeline:
 /// `source` → `sexpr_lexer.wasm::tokenize` → `sexpr_parser.wasm::parse_tokens` → `ir_checker.wasm::check_module`.
 pub fn check_module_with_wasm(
@@ -215,7 +210,6 @@ pub fn check_module_with_wasm(
         &[],
     )
 }
-
 /// Decodes raw little-endian `i64` words produced by `ir_checker.wasm::check_module`
 /// into a structured [`SelfHostCheckOutput`] via `cli.wasm::format_check_report`.
 pub(crate) fn decode_check_words(
@@ -281,7 +275,6 @@ pub(crate) fn decode_check_words(
         checker_wasm_bytes,
     })
 }
-
 const SPEC_HEADER_LEN: usize = 16;
 
 /// Parse error reported by `compiler/spec_parser.wasm`.
@@ -292,7 +285,6 @@ pub struct SelfHostSpecError {
     /// 1-based line number where parsing failed.
     pub line: usize,
 }
-
 /// Summary metrics emitted by `spec_parser.wasm::lint_spec_md` on a valid `VerifiedMark` document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelfHostLintSummary {
@@ -305,7 +297,6 @@ pub struct SelfHostLintSummary {
     /// Number of contract clauses (`Given`, `When`, `Returns`).
     pub contracts: usize,
 }
-
 fn run_spec_parser_words(
     wasm: &[u8],
     fn_name: &str,
@@ -338,7 +329,6 @@ fn run_spec_parser_words(
     }
     Ok(Ok(words))
 }
-
 /// Runs `spec_parser_wasm::parse_spec_md` and returns its flat 16-word header + 6-word records.
 pub fn parse_spec_words_with_wasm(
     spec_parser_wasm: &[u8],

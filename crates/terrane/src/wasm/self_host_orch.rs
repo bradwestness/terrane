@@ -26,7 +26,6 @@ pub enum LexTokenKind {
     /// Identifier, number, keyword, or `?hole` atom.
     Atom,
 }
-
 /// Decoded token emitted by `sexpr_lexer.wasm`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LexToken {
@@ -41,7 +40,6 @@ pub struct LexToken {
     /// 1-based line and column span.
     pub span: Span,
 }
-
 /// Complete output and resource profile from running the self-hosted Wasm lexer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LexRunOutput {
@@ -54,7 +52,6 @@ pub struct LexRunOutput {
     /// Size of the self-hosted `.wasm` binary in bytes.
     pub wasm_bytes: usize,
 }
-
 /// Tokenizes `source` by executing `sexpr_lexer.wasm` inside Wasmtime.
 pub fn lex_with_wasm(lexer_wasm: &[u8], source: &str) -> Result<LexRunOutput, RuntimeError> {
     let res = run_wasm_with_bytes(
@@ -101,7 +98,6 @@ pub fn lex_with_wasm(lexer_wasm: &[u8], source: &str) -> Result<LexRunOutput, Ru
         wasm_bytes: lexer_wasm.len(),
     })
 }
-
 /// JSON-serializable summary of a two-stage self-hosted `sexpr_lexer` -> `sexpr_parser` run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParseSummary {
@@ -162,7 +158,6 @@ pub(crate) fn lex_and_parse_raw(
         total_arena_bytes: lex.arena_bytes_used.saturating_add(parse.arena_bytes_used),
     })
 }
-
 /// Runs `sexpr_lexer.wasm::tokenize` -> `sexpr_parser.wasm::parse_tokens`, returning
 /// `(summary, raw_ast_words)` or a structured [`SExprError`].
 pub fn parse_sexpr_summary_with_wasm(
@@ -212,7 +207,6 @@ pub fn parse_sexpr_summary_with_wasm(
         ast_words,
     )))
 }
-
 /// Complete output and telemetry from running the self-hosted SMT-LIB2 VC generator pipeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfHostVcOutput {
@@ -231,7 +225,6 @@ pub struct SelfHostVcOutput {
     /// Size of the `smt_vcgen.wasm` binary itself.
     pub vcgen_wasm_bytes: usize,
 }
-
 /// Runs Terrane's self-hosted SMT-LIB2 VC generator pipeline in default `Int` mode.
 pub fn generate_vcs_with_wasm(
     lexer: &[u8],
@@ -241,7 +234,6 @@ pub fn generate_vcs_with_wasm(
 ) -> Result<SelfHostVcOutput, RuntimeError> {
     generate_vcs_with_wasm_mode(lexer, parser, vcgen, src, SmtMode::Int)
 }
-
 /// Runs Terrane's self-hosted SMT-LIB2 VC generator pipeline under `mode`.
 pub fn generate_vcs_with_wasm_mode(
     lexer: &[u8],
@@ -282,7 +274,6 @@ pub fn generate_vcs_with_wasm_mode(
         vcgen_wasm_bytes: vcgen.len(),
     })
 }
-
 const VERIFY_PROTO_V1: u8 = 1;
 pub(crate) const CLI_VERIFY_CAP_MASK: u16 = 1 | 2 | 32 | 64 | 512 | 1024;
 
@@ -306,7 +297,6 @@ pub struct SelfHostPipeline {
     /// Stage 3C: `compiler/orchestrator.wasm`.
     pub orchestrator_wasm: Vec<u8>,
 }
-
 /// Complete verification & compilation report produced by the 8-pass self-hosted Wasm pipeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfHostVerifyOutput {
@@ -340,7 +330,6 @@ pub struct SelfHostVerifyOutput {
     /// Combined Wasm instruction fuel consumed across all 8 self-hosted compiler passes.
     pub total_compiler_fuel: u64,
 }
-
 /// Runs the complete 8-pass self-hosted verification and compilation pipeline on
 /// `(policy_srcs, spec_src, mod_src)` directly inside `cli.wasm::run_verify_pipeline`.
 pub fn verify_with_self_hosted_pipeline(
@@ -352,7 +341,6 @@ pub fn verify_with_self_hosted_pipeline(
 ) -> Result<SelfHostVerifyOutput, RuntimeError> {
     verify_with_self_hosted_pipeline_mode(pipeline, policy_srcs, spec_src, mod_src, None, z3)
 }
-
 /// Runs the 8-pass self-hosted verification pipeline inside `cli.wasm::run_verify_pipeline`
 /// with an optional [`SmtMode`] override.
 pub fn verify_with_self_hosted_pipeline_mode(
@@ -407,7 +395,6 @@ pub fn verify_with_self_hosted_pipeline_mode(
         wasm_bytes: r.read_bytes()?,
     })
 }
-
 /// Parses raw S-expressions using Terrane's embedded `sexpr_lexer.wasm` + `sexpr_parser.wasm`.
 pub fn parse_sexpr_summary(source: &str) -> Result<Result<ParseSummary, SExprError>, RuntimeError> {
     let (l, p) = (active_seed(PASS_LEXER), active_seed(PASS_PARSER));

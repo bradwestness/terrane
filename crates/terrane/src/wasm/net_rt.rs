@@ -21,7 +21,6 @@ struct VirtualSocket {
     reply_cursor: usize,
     inbox: VecDeque<Vec<u8>>,
 }
-
 /// Deterministic in-memory virtual network socket state attached to [`VirtualHost`].
 #[derive(Debug, Clone)]
 pub(crate) struct NetHostState {
@@ -36,7 +35,6 @@ pub(crate) struct NetHostState {
     pub(crate) drops: u64,
     pub(crate) blocked: u64,
 }
-
 impl NetHostState {
     pub(crate) fn new(cfg: &RunConfig) -> Self {
         let peers = cfg
@@ -74,7 +72,6 @@ impl NetHostState {
         self.sockets.get_mut(idx)
     }
 }
-
 /// Validates a `host:port` or `[ipv6]:port` socket address via `cli.wasm::http_sanitize_authority`.
 #[must_use]
 pub fn sanitize_net_addr(raw: &str) -> Option<(String, u16, String)> {
@@ -98,7 +95,6 @@ pub fn sanitize_net_addr(raw: &str) -> Option<(String, u16, String)> {
     let port = u16::try_from(r.read_u16().ok()?).ok()?;
     Some((host, port, r.read_str().ok()?))
 }
-
 fn handle_net_connect(
     caller: &mut Caller<'_, VirtualHost>,
     addr_handle: i64,
@@ -133,7 +129,6 @@ fn handle_net_connect(
     }
     Ok(handle)
 }
-
 fn handle_net_send(
     caller: &mut Caller<'_, VirtualHost>,
     sock: i64,
@@ -222,7 +217,6 @@ pub(crate) fn register_net_host_fns(linker: &mut Linker<VirtualHost>) -> Result<
         },
     )
 }
-
 const MAX_KEY_BYTES: usize = 256;
 
 #[derive(Debug, Clone)]
@@ -236,7 +230,6 @@ pub(crate) struct DbHostState {
     pub(crate) writes: u64,
     pub(crate) blocked: u64,
 }
-
 impl DbHostState {
     pub(crate) fn new(cfg: &RunConfig) -> Self {
         let entries = cfg
@@ -305,7 +298,6 @@ impl DbHostState {
         ok
     }
 }
-
 /// Validates a namespaced virtual database key (e.g. `"users:42"`, `"orders/2026/inv-1"`).
 #[must_use]
 pub fn sanitize_db_key(raw: &str) -> Option<String> {

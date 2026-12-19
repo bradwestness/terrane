@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **VerifiedMark Core `0.3` Draft, Report `0.3`, & WebAssembly Profile `verifiedmark-wasm/0.3`:**
+  - **`verifiedmark-report/0.3` & per-subject `evidence[]` (VerifiedMark `#42`, `#50`):** Emit `schema_version: "verifiedmark-report/0.3"`, `profile: "verifiedmark-wasm/0.3"`, and structured `evidence[]` (`spec`, `spec_digest`, `core: "verifiedmark-core/0.3"`, `profile`, `effective_policy`, `checked_inputs`, `eligible`) in both Stage-0 `terrane` and bare-metal `terrane_native`. Updated cross-profile `## Imports` attestation verification (`--attestations` and `<spec>.verified.json`) to validate `verifiedmark-report/0.3` `evidence[]` (`passed == true`, `eligible == true`, matching `spec_digest`, `core`, `profile`, `checked_inputs`, compatible `effective_policy.overflow`, and monotonic permissions subset), failing closed at `dependencies`.
+  - **1-run Fuzz endpoint validation (VerifiedMark `#43`):** Reject `#### Fuzz (1 runs, ...)` at `parse` whenever any standard generator (`int`, `bytes`, `ascii`, `buf`) has distinct endpoints after substituting `## Constants` (including constants declared after `## Behavior`), while accepting singleton ranges and `>= 2 runs`.
+  - **Scoped HTTP request counts in `#### Scenario:` (VerifiedMark `#67`):** Added `Then http <METHOD> "<url>" was called <N> times` (cumulative across scenario, including timed-out attempts) and `... was called <N> times in last call` (scoped to most recent invocation; preserved across `advance_clock`; fails if no call has run yet), rejecting negative/non-integer counts at `parse`.
+  - **Modeled invocation failure assertions in `#### Scenario:` (VerifiedMark `#68`):** Added `Then fails with "<fault>"` / `'...'` settling modeled Wasm traps (`unreachable`, `div_by_zero`, `integer_overflow`, `out_of_bounds`, `stack_overflow`, `null_call`, `bad_signature`) while preserving post-trap host state so subsequent `Then` and `When` steps continue; precondition, fuel/budget, and infrastructure failures never satisfy `fails with`.
+  - **Immutable `let` bindings in `#### Simulate` (VerifiedMark `#70`):** Added lexical `let <ident> = <expr>` evaluated once per seed and shared across subsequent properties without re-invoking, rejecting `let result`, duplicate `let`, and `- Given` after `let` at `parse`.
+  - **Explicit multi-receiver Mermaid sequence participants (VerifiedMark `#45`):** Parsed `participant`/`actor <Alias> as <workspace/module>`, rejecting duplicate aliases at `parse`, resolving bound implementation receivers against workspace modules at `dependencies` before export lookup (failing closed on missing, ambiguous, or unbound multi-receiver targets), and allowing unbound external callers and nested calls.
+  - **CI & conformance:** Pinned CI's VerifiedMark corpus checkout to `f123861bc2d4a1dc87532f2a4efddd94caabbf10`, added `--probe-03` to CI, and added `crates/terrane/tests/core_03_conformance.rs`.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added

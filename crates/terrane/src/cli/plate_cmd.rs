@@ -71,7 +71,6 @@ pub(crate) fn cmd_plate_verify(
     }
     Ok(())
 }
-
 fn plate_search_roots(plates_root: &Path) -> Vec<PathBuf> {
     let mut roots = vec![plates_root.to_path_buf()];
     for r in [default_plates_root()]
@@ -394,7 +393,6 @@ pub(crate) fn cmd_bootstrap(compiler_dir: &Path, out_dir: &Path, check_only: boo
     println!("{}", String::from_utf8_lossy(&msg));
     Ok(())
 }
-
 fn format_permissions(effs: Option<&[String]>) -> String {
     match effs {
         None => "unconstrained".to_owned(),

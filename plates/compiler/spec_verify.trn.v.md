@@ -22,6 +22,8 @@ Parses a canonical `Fuzz (<N> runs, \`v\`: kind(lo..=hi), ...)` heading with con
 | "Property (10 runs, `n`: int(0..=24))" | b"\x00\x00\x00\x00" | b"\x01Fuzz heading must start with 'Fuzz (<N> runs, ...)'" |
 | "Fuzz (5 runs, `n` in `0..=24`)" | b"\x00\x00\x00\x00" | b"\x01variable generator must use '`<var>`: int|bytes|ascii|text|buf|list(<lo>..=<hi>)'" |
 | "Fuzz (5 runs, `s`: ascii len `0..=8`)" | b"\x00\x00\x00\x00" | b"\x01variable generator must use '`<var>`: int|bytes|ascii|text|buf|list(<lo>..=<hi>)'" |
+| "Fuzz (1 runs, `n`: int(7..=7))" | b"\x00\x00\x00\x00" | b"\x00\x01\x01\x00\x00\x00\x01\x00\x00\x00\x01\x00n\x01\x07\x00\x00\x00\x00\x00\x00\x00\x07\x00\x00\x00\x00\x00\x00\x00" |
+| "Fuzz (1 runs, `n`: int(6..=8))" | b"\x00\x00\x00\x00" | b"\x01Fuzz with 1 run requires equal endpoints (use >= 2 runs)" |
 
 ### `split_property_bullet(bullet: bytes) -> bytes`
 

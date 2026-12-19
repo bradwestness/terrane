@@ -11,7 +11,10 @@ use crate::spec::http_server::validate_routes;
 use crate::spec::linker::resolve_and_link_with_z3;
 use crate::spec::plate::dir_trn_files;
 use crate::spec::policy::{budget_complexity_limits, check_module_capabilities_wasm};
-use crate::spec::test_runner::{run_all_scenarios, run_extremal_budget_stress};
+pub use crate::spec::test_runner::VerifyEvidenceMeta;
+use crate::spec::test_runner::{
+    build_evidence_meta, run_all_scenarios, run_extremal_budget_stress,
+};
 use crate::wasm::tlv::TlvWriter;
 use crate::wasm::{
     CompileVerifyOutcome, CompileVerifyRequest, SelfHostCheckOutput, SmtMode, WasmArg,
@@ -39,7 +42,6 @@ pub struct VerifyConfig {
     /// Optional path to an `--attestations` JSON bundle for `## Imports` verification.
     pub attestations_path: Option<PathBuf>,
 }
-
 impl VerifyConfig {
     /// Creates a default [`VerifyConfig`] using the given Z3 solver binary path.
     #[must_use]
@@ -49,7 +51,6 @@ impl VerifyConfig {
         cfg
     }
 }
-
 impl Default for VerifyConfig {
     fn default() -> Self {
         let mut plate_search_roots = vec![PathBuf::from("plates")];
@@ -68,7 +69,6 @@ impl Default for VerifyConfig {
         }
     }
 }
-
 /// A single structured verification failure returned to agents or humans.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifyFailure {
@@ -80,7 +80,6 @@ pub struct VerifyFailure {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub witness: Option<BTreeMap<String, String>>,
 }
-
 impl VerifyFailure {
     /// Creates a structured verification failure without a counterexample witness.
     pub fn new(stage: &str, message: impl Into<String>) -> Self {
@@ -91,7 +90,6 @@ impl VerifyFailure {
         }
     }
 }
-
 /// Complete machine-readable report from verifying a Terrane module against a `.trn.v.md`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifyReport {
@@ -121,8 +119,10 @@ pub struct VerifyReport {
     pub proof_telemetry: Option<ProofTelemetry>,
     /// Structured failures (empty when `passed == true`).
     pub failures: Vec<VerifyFailure>,
+    /// Core 0.3 federation evidence metadata (omitted from legacy report serialization).
+    #[serde(skip)]
+    pub evidence: Option<VerifyEvidenceMeta>,
 }
-
 impl VerifyReport {
     /// Creates an empty report (no proofs, scenarios, or Wasm) with the given failures.
     #[must_use]
@@ -136,7 +136,6 @@ impl VerifyReport {
         }
     }
 }
-
 /// Verifies `module` against every boundary rule in `spec`.
 #[must_use]
 pub fn verify_module_against_spec(
@@ -148,14 +147,14 @@ pub fn verify_module_against_spec(
     if let Some(exp) = &spec.expect_failure {
         (rep.passed, rep.failures) = crate::spec::test_runner::eval_expect_failure(exp, &rep);
     }
+    rep.evidence = Some(build_evidence_meta(spec, cfg, rep.passed));
     rep
 }
-
 fn verify_module_raw(spec: &Spec, module: &Module, cfg: &VerifyConfig) -> VerifyReport {
     let mut cap_failures = Vec::new();
     check_local_complexity(spec, module, cfg, &mut cap_failures);
     let fail = |f| VerifyReport::empty(spec.name.clone(), module.name.clone(), false, f);
-    let (effective_module, proof_targets, inherited_invariants) =
+    let (mut effective_module, proof_targets, inherited_invariants) =
         match prepare_effective_module(spec, module, cfg) {
             Ok(p) => p,
             Err(mut d) => {
@@ -213,15 +212,7 @@ fn verify_module_raw(spec: &Spec, module: &Module, cfg: &VerifyConfig) -> Verify
     let (obligations_proved, obligations_total, proof_telemetry) =
         collect_proof_failures(compiled.smt_report, proof_src, &mut failures);
     let wasm = compiled.wasm_bytes;
-    if let Some(max) = spec.budget.max_wasm_bytes.filter(|&m| wasm.len() > m) {
-        failures.push(VerifyFailure::new(
-            "budget",
-            format!(
-                "emitted Wasm size {} bytes exceeds budget max_wasm_bytes {max}",
-                wasm.len()
-            ),
-        ));
-    }
+    check_wasm_budget_and_mark_reqs(spec, &mut effective_module, wasm.len(), &mut failures);
     let metrics = run_all_scenarios(
         spec,
         &effective_module,
@@ -250,9 +241,29 @@ fn verify_module_raw(spec: &Spec, module: &Module, cfg: &VerifyConfig) -> Verify
         peak_arena_bytes: metrics.peak_arena_bytes.max(stress.peak_arena_bytes),
         proof_telemetry,
         failures,
+        evidence: None,
     }
 }
-
+fn check_wasm_budget_and_mark_reqs(
+    spec: &Spec,
+    effective: &mut Module,
+    wasm_len: usize,
+    failures: &mut Vec<VerifyFailure>,
+) {
+    if let Some(max) = spec.budget.max_wasm_bytes.filter(|&m| wasm_len > m) {
+        failures.push(VerifyFailure::new(
+            "budget",
+            format!("emitted Wasm size {wasm_len} bytes exceeds budget max_wasm_bytes {max}"),
+        ));
+    }
+    for e in spec.exports.iter().filter(|e| !e.requires.is_empty()) {
+        if let Some(f) = effective.functions.iter_mut().find(|f| f.name == e.name)
+            && !f.canonical_src.contains("(req ")
+        {
+            f.canonical_src.push_str(" (req )");
+        }
+    }
+}
 fn prepare_caps_and_overlays(
     spec: &Spec,
     module: &Module,
@@ -292,7 +303,6 @@ fn prepare_caps_and_overlays(
     }
     (invs, exports)
 }
-
 type PreparedModule = (Module, Option<BTreeSet<String>>, Vec<(String, String)>);
 
 fn prepare_effective_module(
@@ -300,11 +310,24 @@ fn prepare_effective_module(
     module: &Module,
     cfg: &VerifyConfig,
 ) -> Result<PreparedModule, Vec<VerifyFailure>> {
+    let eff_smt = cfg
+        .smt_mode
+        .or(spec.budget.smt_mode)
+        .unwrap_or(SmtMode::Int);
     if !spec.v02_imports_tlv.is_empty() {
         crate::spec::policy::verify_spec_imports(
             spec,
             cfg.spec_path.as_deref(),
             cfg.attestations_path.as_deref(),
+            eff_smt,
+        )?;
+    }
+    if !spec.v03_seq_meta_tlv.is_empty() {
+        crate::spec::policy::verify_sequence_participants(
+            spec,
+            &module.name,
+            cfg.spec_path.as_deref(),
+            &cfg.plate_search_roots,
         )?;
     }
     if spec.deps.is_empty() && spec.bindings.is_empty() && spec.v02_implements_tlv.is_empty() {
@@ -317,7 +340,6 @@ fn prepare_effective_module(
         linked.inherited_invariants,
     ))
 }
-
 fn apply_driver_outcome(
     outcome: &CompileVerifyOutcome,
     check: &SelfHostCheckOutput,
@@ -345,7 +367,6 @@ fn apply_driver_outcome(
     failures.extend(cap_failures);
     ok
 }
-
 fn push_check_failures(
     check: &SelfHostCheckOutput,
     stage: &str,
@@ -365,7 +386,6 @@ fn push_check_failures(
         failures.push(VerifyFailure::new(stage, msg));
     }
 }
-
 fn collect_proof_failures(
     smt_report: Option<Result<ProofReport, String>>,
     proof_src: &str,

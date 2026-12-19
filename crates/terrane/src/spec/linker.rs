@@ -33,7 +33,6 @@ pub struct PlateMemberMetadata {
     /// Effective composed budget ceiling.
     pub budget: Budget,
 }
-
 /// Lightweight resolved Plate plan returned directly by `cli.wasm::resolve_plate`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedPlatePlan {
@@ -56,7 +55,6 @@ pub struct ResolvedPlatePlan {
     /// Deterministic `terrane-plate-v1` BLAKE3 Merkle hash.
     pub merkle_hash: String,
 }
-
 impl ResolvedPlatePlan {
     /// Returns the filesystem directory containing this Plate under `plates_root`.
     #[must_use]
@@ -81,7 +79,6 @@ impl ResolvedPlatePlan {
         }
     }
 }
-
 /// Resolves a Plate directly via `cli.wasm::resolve_plate` under a read-only filesystem root.
 pub fn inspect_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPlatePlan, String> {
     if plate_name.len() > 256 {
@@ -96,7 +93,6 @@ pub fn inspect_plate(plate_name: &str, plates_root: &Path) -> Result<ResolvedPla
     )?;
     decode_plate_plan(&payload).map_err(|e| e.to_string())
 }
-
 fn decode_plate_plan(payload: &[u8]) -> Result<ResolvedPlatePlan, RuntimeError> {
     let mut r = TlvReader::new(payload, "resolve_plate");
     let (name, is_root, has_manifest) = (r.read_str()?, r.read_u8()? != 0, r.read_u8()? != 0);
@@ -168,7 +164,6 @@ pub(crate) fn unpack_policy_and_budget(
     };
     (capabilities, budget)
 }
-
 /// Output of linking a consumer module against its declared plate dependencies.
 #[derive(Debug, Clone)]
 pub struct LinkedProgram {
@@ -183,7 +178,6 @@ pub struct LinkedProgram {
     /// Mangled struct invariants `(Dep_<ns>__<Struct>, lowered_sexpr)` inherited from linked dependencies.
     pub inherited_invariants: Vec<(String, String)>,
 }
-
 /// Resolves all plates declared in `spec.deps`, enforces BLAKE3 pins, interface `## Bindings`,
 /// and capability attenuation, and tree-shakes reachable dependency items via `cli.wasm::link_module`.
 pub fn resolve_and_link(
@@ -193,7 +187,6 @@ pub fn resolve_and_link(
 ) -> Result<LinkedProgram, Vec<VerifyFailure>> {
     resolve_and_link_with_z3(spec, module, search_roots, &Z3Config::default())
 }
-
 /// Same as [`resolve_and_link`], using an explicit [`Z3Config`] for behavioral subtyping proofs.
 pub fn resolve_and_link_with_z3(
     spec: &Spec,
@@ -252,7 +245,6 @@ pub fn resolve_and_link_with_z3(
         .map_err(|e| vec![dep_fail(format!("{e}"))])?;
     decode_link_response(&raw, local_functions)
 }
-
 fn prepare_search_mounts(
     search_roots: &[PathBuf],
 ) -> (Option<PathBuf>, BTreeMap<String, PathBuf>, usize) {
@@ -277,7 +269,6 @@ fn prepare_search_mounts(
         }
     }
 }
-
 fn decode_link_response(
     raw: &[u8],
     local_functions: BTreeSet<String>,
@@ -331,11 +322,9 @@ fn decode_link_response(
         inherited_invariants,
     })
 }
-
 fn dep_fail(message: String) -> VerifyFailure {
     VerifyFailure::new("dependencies", message)
 }
-
 /// Reads a `.trn` module file and links any sibling spec's `## Dependencies` into formatted IR.
 pub fn resolve_linked_trn_source(trn_path: &Path) -> Result<String, String> {
     let raw = crate::spec::read_module_source(trn_path)?;

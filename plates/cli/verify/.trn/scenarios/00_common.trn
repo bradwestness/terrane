@@ -241,42 +241,50 @@
 
   ; Parses `wasm.exec` v2 response header into `meta[0..8]`:
   ;   `[status, fuel, arena, final_clock, ret_s, ret_n, out_s, out_n]`
-  ; On error (`status != 0`), writes error message span into `(ret_s, ret_n)`.
-  (fn parse_exec_v2_resp
+  ; Returns `0` on ok, `2` on modeled trap (with fault name in `ret_s..ret_n`), or `1` on unmodeled error.
+  (fn parse_exec_v2_outcome
     (params (ref resp bytes) (mut meta buf))
     (eff)
     (req (ge (len meta) 8))
-    (ret bool)
+    (ret i64)
     (body
       (let n (len resp))
-      (if (lt n 1) (then (store meta 0 1) (store meta 4 0) (store meta 5 0) (ret false)))
+      (if (lt n 1) (then (store meta 0 1) (store meta 4 0) (store meta 5 0) (ret 1)))
       (let st (load_u8 resp 0))
       (store meta 0 st)
-      (if (ne st 0)
+      (if (and (ne st 0) (ne st 2))
         (then
           (if (ge n 5)
             (then
               (let ml (call cur::read_u32_le resp 1))
               (if (and (ge ml 0) (le ml (sub n 5)))
-                (then (store meta 4 5) (store meta 5 ml) (ret false)))))
+                (then (store meta 4 5) (store meta 5 ml) (ret 1)))))
           (store meta 4 0)
           (store meta 5 0)
-          (ret false)))
-      (if (lt n 25) (then (store meta 0 1) (ret false)))
+          (ret 1)))
+      (if (lt n 25) (then (store meta 0 1) (ret 1)))
       (store meta 1 (call cur::read_i64_le resp 1))
       (store meta 2 (call cur::read_u32_le resp 9))
       (store meta 3 (call cur::read_i64_le resp 13))
       (let rl (call cur::read_u32_le resp 21))
-      (if (or (lt rl 0) (gt rl (sub n 25))) (then (store meta 0 1) (ret false)))
+      (if (or (lt rl 0) (gt rl (sub n 25))) (then (store meta 0 1) (ret 1)))
       (let out_off (add 25 rl))
-      (if (gt (add out_off 4) n) (then (store meta 0 1) (ret false)))
+      (if (gt (add out_off 4) n) (then (store meta 0 1) (ret 1)))
       (let ol (call cur::read_u32_le resp out_off))
-      (if (or (lt ol 0) (gt ol (sub n (add out_off 4)))) (then (store meta 0 1) (ret false)))
+      (if (or (lt ol 0) (gt ol (sub n (add out_off 4)))) (then (store meta 0 1) (ret 1)))
       (store meta 4 25)
       (store meta 5 rl)
       (store meta 6 (add out_off 4))
       (store meta 7 ol)
-      (ret true)))
+      (ret st)))
+
+  ; Convenience wrapper returning `true` iff `status == 0` (success).
+  (fn parse_exec_v2_resp
+    (params (ref resp bytes) (mut meta buf))
+    (eff)
+    (req (ge (len meta) 8))
+    (ret bool)
+    (body (ret (eq (call parse_exec_v2_outcome resp meta) 0))))
 
   ; Checks `fuel <= max_fuel` and `arena <= max_arena` (`-1` = unset). Appends failures to `fail_sb`.
   (fn check_budget

@@ -65,7 +65,6 @@ pub struct SpecParseError {
     /// Explanation of the syntax failure.
     pub message: String,
 }
-
 /// A parsed `.trn.v.md` specification defining the human-audited boundary of a Terrane module.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spec {
@@ -130,8 +129,10 @@ pub struct Spec {
     /// Raw `[u32 cnt, (u32 target, u32 iface)*]` TLV for `## Implements`.
     #[serde(default, skip)]
     pub(crate) v02_implements_tlv: Vec<u8>,
+    /// Raw v0.3 sequence participants & call receivers TLV (`v02_flags` bit 2).
+    #[serde(default, skip)]
+    pub(crate) v03_seq_meta_tlv: Vec<u8>,
 }
-
 /// An HTTP route binding declared under `## Routes` (`METHOD /path -> handler`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RouteSpec {
@@ -142,7 +143,6 @@ pub struct RouteSpec {
     /// Name of the exported handler function in `## Behavior`.
     pub handler: String,
 }
-
 /// Negative test expectation declared under `## Expect Failure` in a `.trn.v.md` test spec.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExpectFailure {
@@ -152,7 +152,6 @@ pub struct ExpectFailure {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contains: Option<String>,
 }
-
 /// Capability allowlist and denylist enforced across every function in a module.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityPolicy {
@@ -163,7 +162,6 @@ pub struct CapabilityPolicy {
     /// Explicitly denied capabilities.
     pub deny: BTreeSet<Effect>,
 }
-
 /// A capability-attenuated plate dependency declared in `## Dependencies` / `## Plates`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DepSpec {
@@ -176,7 +174,6 @@ pub struct DepSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow: Option<BTreeSet<Effect>>,
 }
-
 /// A module-level struct invariant declared under `## Invariants` (`TypeName: expr`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TypeInvariant {
@@ -185,7 +182,6 @@ pub struct TypeInvariant {
     /// Canonical lowered invariant S-expression referencing struct fields directly.
     pub expr: String,
 }
-
 /// Typed parameter declaration in a `.trn.v.md` export signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParamSpec {
@@ -197,7 +193,6 @@ pub struct ParamSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doc: Option<String>,
 }
-
 /// An exported function signature with spec-authoritative `requires` / `ensures` contracts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportSpec {
@@ -215,7 +210,6 @@ pub struct ExportSpec {
     /// Postconditions proved against the implementation by Z3.
     pub ensures: Vec<String>,
 }
-
 /// Hard resource and structural complexity ceilings verified against emitted Wasm and source.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -291,7 +285,6 @@ pub fn parse_markdown_spec(input: &str) -> Result<Spec, SpecParseError> {
     }
     decode_spec_inner(&mut r).map_err(rt_err)
 }
-
 fn decode_spec_inner(r: &mut TlvReader<'_>) -> Result<Spec, RuntimeError> {
     use crate::spec::policy::mask_to_effects;
     let (name, doc, has_allowlist) = (r.read_str()?, r.read_opt_str()?, r.read_u8()? != 0);
@@ -328,25 +321,8 @@ fn decode_spec_inner(r: &mut TlvReader<'_>) -> Result<Spec, RuntimeError> {
     } else {
         crate::spec::policy::read_complexity_limits(r)?
     };
-    let v02_flags = if r.rest().is_empty() { 0 } else { r.read_u8()? };
-    let v02_imports_tlv = if (v02_flags & 1) != 0 && !r.rest().is_empty() {
-        let start = r.rest();
-        for _ in 0..r.read_u32()? {
-            let _ = (r.read_bytes()?, r.read_bytes()?, r.read_i64()?);
-        }
-        start[..start.len() - r.rest().len()].to_vec()
-    } else {
-        Vec::new()
-    };
-    let v02_implements_tlv = if (v02_flags & 2) != 0 && !r.rest().is_empty() {
-        let start = r.rest();
-        for _ in 0..r.read_u32()? {
-            let _ = (r.read_bytes()?, r.read_bytes()?);
-        }
-        start[..start.len() - r.rest().len()].to_vec()
-    } else {
-        Vec::new()
-    };
+    let (v02_flags, [v02_imports_tlv, v02_implements_tlv, v03_seq_meta_tlv]) =
+        decode_v02_v03_trailers(r)?;
     r.expect_eof()?;
     Ok(Spec {
         name,
@@ -385,9 +361,43 @@ fn decode_spec_inner(r: &mut TlvReader<'_>) -> Result<Spec, RuntimeError> {
         v02_flags,
         v02_imports_tlv,
         v02_implements_tlv,
+        v03_seq_meta_tlv,
     })
 }
-
+fn decode_v02_v03_trailers(r: &mut TlvReader<'_>) -> Result<(u8, [Vec<u8>; 3]), RuntimeError> {
+    let flags = if r.rest().is_empty() { 0 } else { r.read_u8()? };
+    let mut slice_tlv = |bit: u8, f: &dyn Fn(&mut TlvReader<'_>) -> Result<(), RuntimeError>| {
+        if (flags & bit) == 0 || r.rest().is_empty() {
+            return Ok(Vec::new());
+        }
+        let start = r.rest();
+        f(r)?;
+        Ok(start[..start.len() - r.rest().len()].to_vec())
+    };
+    let imports = slice_tlv(1, &|r| {
+        for _ in 0..r.read_u32()? {
+            let _ = (r.read_bytes()?, r.read_bytes()?, r.read_i64()?);
+        }
+        Ok(())
+    })?;
+    let ifaces = slice_tlv(2, &|r| {
+        for _ in 0..r.read_u32()? {
+            let _ = (r.read_bytes()?, r.read_bytes()?);
+        }
+        Ok(())
+    })?;
+    let seq = slice_tlv(4, &|r| {
+        for _ in 0..r.read_u32()? {
+            for _ in 0..2 {
+                for _ in 0..r.read_u32()? {
+                    let _ = (r.read_bytes()?, r.read_bytes()?);
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok((flags, [imports, ifaces, seq]))
+}
 type SpecSections = (
     Vec<DepSpec>,
     BTreeMap<String, TypedVal>,

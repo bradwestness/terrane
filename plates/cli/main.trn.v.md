@@ -490,6 +490,13 @@ Verifies incoming `## Imports` declarations against workspace specs, sidecars, a
 - Given `len(req_tlv) <= 16777216`
 - Returns `len(result) >= 1`
 
+### `verify_sequence_participants(req_tlv: bytes) -> bytes`
+
+Resolves explicit Mermaid `sequenceDiagram` participant bindings against workspace module roots via `cli/verify/imports`.
+
+- Given `len(req_tlv) <= 16777216`
+- Returns `len(result) >= 1`
+
 ### `export_wit_with_module(spec_md: bytes, mod_src: bytes) -> bytes`
 
 Exports a `.trn.v.md` specification as a `.wit` world including `record`/`enum`/`variant` declarations from `mod_src` via `cli/doc/openapi`.

@@ -20,7 +20,6 @@ pub struct Span {
     /// 1-based column number.
     pub col: usize,
 }
-
 impl Span {
     /// Creates a new source span.
     #[must_use]
@@ -28,7 +27,6 @@ impl Span {
         Self { line, col }
     }
 }
-
 /// Top-level Terrane module metadata container.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Module {
@@ -43,7 +41,6 @@ pub struct Module {
     /// Declared functions in module order.
     pub functions: Vec<Function>,
 }
-
 /// Typed parameter with explicit ownership mode.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Param {
@@ -56,7 +53,6 @@ pub struct Param {
     /// Source span of the parameter declaration.
     pub span: Span,
 }
-
 /// Function signature metadata paired with its canonical `(fn ...)` S-expression source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Function {
@@ -77,7 +73,6 @@ pub struct Function {
     /// Source span of the function declaration.
     pub span: Span,
 }
-
 /// Fixed-layout record definition: `(struct Name (field f1 ty1) ...)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StructDef {
@@ -88,7 +83,6 @@ pub struct StructDef {
     /// Source span of the struct declaration.
     pub span: Span,
 }
-
 /// Named field inside a [`StructDef`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldDef {
@@ -97,7 +91,6 @@ pub struct FieldDef {
     /// Field type.
     pub ty: Type,
 }
-
 /// Tagged union / sum type definition: `(enum Name (variant V0 ty...) ...)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnumDef {
@@ -108,7 +101,6 @@ pub struct EnumDef {
     /// Source span of the enum declaration.
     pub span: Span,
 }
-
 impl EnumDef {
     /// Returns `true` if at least one variant carries payload fields (requiring arena allocation).
     #[must_use]
@@ -134,7 +126,6 @@ impl EnumDef {
             .find(|(_, v)| v.name == name)
     }
 }
-
 /// Single variant inside an [`EnumDef`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VariantDef {
@@ -143,7 +134,6 @@ pub struct VariantDef {
     /// Positional payload field types (empty for unit variants).
     pub fields: Vec<Type>,
 }
-
 /// Compile-time module constant metadata: `(const NAME <type> <literal>)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConstDef {
@@ -156,7 +146,6 @@ pub struct ConstDef {
     /// Source span of the constant declaration.
     pub span: Span,
 }
-
 /// Ownership / passing mode for parameters and buffers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -170,7 +159,6 @@ pub enum ParamMode {
     /// Shared immutable borrow.
     Ref,
 }
-
 impl fmt::Display for ParamMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -181,7 +169,6 @@ impl fmt::Display for ParamMode {
         })
     }
 }
-
 /// Primitive and region-backed types in Terrane.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -203,7 +190,6 @@ pub enum Type {
     /// Named user-defined type (`struct` or `enum`).
     Named(String),
 }
-
 impl Type {
     /// Parses a canonical IR type name (`i32`, `i64`, `f64`, `bool`, `unit`, `buf`, `bytes`, or named).
     #[must_use]
@@ -220,7 +206,6 @@ impl Type {
         }
     }
 }
-
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -235,7 +220,6 @@ impl fmt::Display for Type {
         })
     }
 }
-
 /// Explicit capability effects tracked in every function signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -263,7 +247,6 @@ pub enum Effect {
     /// Capability-confined nested Wasmtime execution host (`wasm.exec`).
     Wasm,
 }
-
 impl fmt::Display for Effect {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

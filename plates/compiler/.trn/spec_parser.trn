@@ -86,7 +86,10 @@
   ;   39=REC_SIM_GIVEN     ([39, exp_idx, kind, a_s, a_e, b_s]),
   ;   40=REC_COMPLEXITY    ([40, max_fn_params, max_fn_branches, max_loop_depth, max_fn_lines, max_file_lines]),
   ;   41=REC_IMPLEMENTS    ([41, tgt_s, tgt_e, iface_s, iface_e, line_no]),
-  ;   42=REC_IMPORT        ([42, alias_s, alias_e, path_s, path_e, allow_mask])
+  ;   42=REC_IMPORT        ([42, alias_s, alias_e, path_s, path_e, allow_mask]),
+  ;   43=REC_SIM_LET       ([43, exp_idx, name_s, name_e, expr_s, expr_e]),
+  ;   44=REC_SEQ_PARTICIPANT ([44, alias_s, alias_e, target_s, target_e, line_no]),
+  ;   45=REC_SEQ_RECV      ([45, from_s, from_e, to_s, to_e, line_no])
 
   ; Section IDs
   (const SEC_PREAMBLE i64 0)
@@ -153,8 +156,8 @@
   (const CH_LOWER_Z i64 122)
   (const CH_PIPE i64 124)
 
-  ; Scratch state slots (`st[0..47]`; 36=entry_count, 37=entry_line, 38=core_only, 39=sim_rules, 40=sim_line, 41..45=complexity, 46=implements_line)
-  (const ST_WORDS i64 47)
+  ; Scratch state slots (`st[0..82]`; 36=entry_count, 37=entry_line, 38=core_only, 39=sim_rules, 40=sim_line, 41..45=complexity, 46=implements_line, 47=sim_lets, 48=sim_start_rec, 49=seq_start_rec, 50..81=seq_stack[8*4])
+  (const ST_WORDS i64 82)
   (const ST_CORE_ONLY i64 38)
   (const ST_SIM_RULES i64 39)
   (const ST_SIM_LINE i64 40)
@@ -163,6 +166,10 @@
   (const ST_MAX_LOOP_DEPTH i64 43)
   (const ST_MAX_FN_LINES i64 44)
   (const ST_MAX_FILE_LINES i64 45)
+  (const ST_SIM_LETS i64 47)
+  (const ST_SIM_START_REC i64 48)
+  (const ST_SEQ_START_REC i64 49)
+  (const ST_SEQ_STACK i64 50)
   (const ST_SECTION i64 0)
   (const ST_SUB i64 1)
   (const ST_SEEN_SECS i64 2)
@@ -1355,12 +1362,14 @@
           (store st ST_SUB SUB_SIMULATE)
           (store st ST_SIM_SEEDS n)
           (store st ST_SIM_RULES 0)
+          (store st ST_SIM_LETS 0)
+          (store st ST_SIM_START_REC (load out 8))
           (store st ST_SIM_LINE line_no)
           (ret STATUS_OK)))
       (if (call slice_starts_ci src a b "fuzz")
         (then
           (let n (call parse_heading_count src a b))
-          (if (lt n 0) (then (ret (call fail_at out ERR_BAD_FUZZ line_no))))
+          (if (le n 0) (then (ret (call fail_at out ERR_BAD_FUZZ line_no))))
           (do (call emit_rec out 28 (load st ST_CUR_EXP) a b line_no 0))
           (store st ST_SUB SUB_FUZZ)
           (store st ST_FUZZ_SEEDS n)
@@ -1617,6 +1626,7 @@
       (store st ST_SEQ_LINE line_no)
       (store st ST_SEQ_PENDING 0)
       (store st ST_SEQ_STEPS 0)
+      (store st ST_SEQ_START_REC (load out 8))
       (ret STATUS_OK)))
 
   ; Handles a `- Seed: <N>` bullet inside a Sequence section.
@@ -1708,14 +1718,69 @@
       (do (call emit_rec out REC_SEQ_NOTE vs ve line_no 0 0))
       (ret STATUS_OK)))
 
-  ; Validates and records a sequenceDiagram call (`from->>to: callee(args...)`).
+  ; Parses `participant <Alias> [as <Target>]` or `actor <Alias> [as <Target>]`, rejecting duplicate aliases.
+  (fn handle_seq_participant
+    (params (ref src bytes) (val a i64) (val b i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge a 0) (le a b) (le b (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (let kw_len (select (call slice_starts_ci src a b "participant ") 12 6))
+      (if (gt (add a kw_len) b) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let as_ (call trim_left src (add a kw_len) b))
+      (if (ge as_ b) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let_mut ae as_)
+      (while
+        (inv (and (ge ae as_) (le ae b)))
+        (decreases (sub b ae))
+        (lt ae b)
+        (if (call is_ws (load_u8 src ae)) (then (break)))
+        (set ae (add ae 1)))
+      (if (not (call is_ident_slice src as_ ae))
+        (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+      (let rest_s (call trim_left src ae b))
+      (let_mut ts 0)
+      (let_mut te 0)
+      (if (lt rest_s b)
+        (then
+          (if (not (call slice_starts_ci src rest_s b "as "))
+            (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
+          (set ts (call trim_left src (add rest_s 3) b))
+          (set te (call trim_right src ts b))
+          (if (ge ts te) (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))))
+      (let cur_raw (load out 8))
+      (let cur_r (select (ge cur_raw 0) cur_raw 0))
+      (let start_raw (load st ST_SEQ_START_REC))
+      (let_mut ri (select (and (ge start_raw 0) (le start_raw cur_r)) start_raw cur_r))
+      (while
+        (inv (and (ge ri 0) (le ri cur_r)))
+        (decreases (sub cur_r ri))
+        (lt ri cur_r)
+        (let off (add HEADER_LEN (mul ri RECORD_STRIDE)))
+        (if (le (add off RECORD_STRIDE) (len out))
+          (then
+            (if (eq (load out off) 44)
+              (then
+                (let pas (load out (add off 1)))
+                (let pae (load out (add off 2)))
+                (if (and (ge pas 0) (le pas pae) (le pae (len src)))
+                  (then
+                    (if (call slice_eq_slices src as_ ae pas pae)
+                      (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))))))))
+        (set ri (add ri 1)))
+      (do (call emit_rec out 44 as_ ae ts te line_no))
+      (if (lt ts te) (then (store st ST_SEQ_HDR 2)))
+      (ret STATUS_OK)))
+
+  ; Validates and records a sequenceDiagram call (`from->>to: callee(args...)`), supporting nested calls up to depth 8.
   (fn handle_seq_call
     (params (ref src bytes) (val fs i64) (val fe i64) (val ts i64) (val te i64) (val ms i64) (val me i64) (val line_no i64) (mut st buf) (mut out buf))
     (eff)
     (req (and (ge fs 0) (le fs fe) (le fe (len src)) (ge ts 0) (le ts te) (le te (len src)) (ge ms 0) (le ms me) (le me (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
     (ret i64)
     (body
-      (if (ne (load st ST_SEQ_PENDING) 0)
+      (let depth (load st ST_SEQ_PENDING))
+      (if (or (lt depth 0) (ge depth 8))
         (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
       (let cs (call unquote_left src ms me))
       (let ce (call unquote_right src cs me))
@@ -1730,12 +1795,14 @@
         (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
       (let arg_s (call trim_left src (add lp 1) (sub ce 1)))
       (let arg_e (call trim_right src arg_s (sub ce 1)))
-      (store st ST_SEQ_PART fs)
-      (store st (add ST_SEQ_PART 1) fe)
-      (store st (add ST_SEQ_PART 2) ts)
-      (store st (add ST_SEQ_PART 3) te)
-      (store st ST_SEQ_PENDING 1)
+      (let base (add ST_SEQ_STACK (mul depth 4)))
+      (store st base fs)
+      (store st (add base 1) fe)
+      (store st (add base 2) ts)
+      (store st (add base 3) te)
+      (store st ST_SEQ_PENDING (add depth 1))
       (do (call emit_rec out REC_SEQ_CALL fn_s fn_e arg_s arg_e line_no))
+      (do (call emit_rec out 45 fs fe ts te line_no))
       (ret STATUS_OK)))
 
   ; Validates and records a sequenceDiagram response (`to-->>from: expected`).
@@ -1745,12 +1812,14 @@
     (req (and (ge fs 0) (le fs fe) (le fe (len src)) (ge ts 0) (le ts te) (le te (len src)) (ge ms 0) (le ms me) (le me (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
     (ret i64)
     (body
-      (if (or (eq (load st ST_SEQ_PENDING) 0) (ge ms me))
+      (let depth (load st ST_SEQ_PENDING))
+      (if (or (le depth 0) (gt depth 8) (ge ms me))
         (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
-      (let rfs (load st ST_SEQ_PART))
-      (let rfe (load st (add ST_SEQ_PART 1)))
-      (let rts (load st (add ST_SEQ_PART 2)))
-      (let rte (load st (add ST_SEQ_PART 3)))
+      (let base (add ST_SEQ_STACK (mul (sub depth 1) 4)))
+      (let rfs (load st base))
+      (let rfe (load st (add base 1)))
+      (let rts (load st (add base 2)))
+      (let rte (load st (add base 3)))
       (if (or (lt rfs 0) (or (gt rfs rfe) (or (gt rfe (len src))
               (or (lt rts 0) (or (gt rts rte) (gt rte (len src)))))))
         (then (ret (call fail_at out ERR_BAD_MERMAID line_no))))
@@ -1763,7 +1832,7 @@
         (then
           (set rs 0)
           (set re 0)))
-      (store st ST_SEQ_PENDING 0)
+      (store st ST_SEQ_PENDING (sub depth 1))
       (store st ST_SEQ_STEPS (add (load st ST_SEQ_STEPS) 1))
       (do (call emit_rec out REC_SEQ_RESP rs re line_no 0 0))
       (ret STATUS_OK)))
@@ -1789,8 +1858,9 @@
               (store st ST_SEQ_HDR 1)
               (ret STATUS_OK)))
           (ret (call fail_at out ERR_BAD_MERMAID line_no))))
-      (if (or (call slice_starts_ci src a b "participant ")
-              (or (call slice_starts_ci src a b "actor ") (call slice_eq_ci src a b "autonumber")))
+      (if (or (call slice_starts_ci src a b "participant ") (call slice_starts_ci src a b "actor "))
+        (then (ret (call handle_seq_participant src a b line_no st out))))
+      (if (call slice_eq_ci src a b "autonumber")
         (then (ret STATUS_OK)))
       (if (call slice_starts_ci src a b "note ")
         (then (ret (call handle_seq_note src a b line_no st out))))
@@ -1870,6 +1940,161 @@
             (continue)))
         (set i (add i 1)))
       (ret false)))
+
+  ; Checks if `src[s..e]` contains case-insensitive substring `lit`.
+  (fn slice_contains_ci
+    (params (ref src bytes) (val s i64) (val e i64) (ref lit bytes))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let m (len lit))
+      (if (or (eq m 0) (lt (sub e s) m)) (then (ret false)))
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e)))
+        (decreases (sub e i))
+        (le (add i m) e)
+        (if (call slice_starts_ci src i e lit) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  ; Validates Core 0.3 scenario `- Then` HTTP count (#67) and `fails with` (#68) assertions.
+  (fn validate_scenario_then
+    (params (ref src bytes) (val bs i64) (val b i64))
+    (eff)
+    (req (and (ge bs 0) (le bs b) (le b (len src))))
+    (ret bool)
+    (body
+      (if (not (call slice_starts_ci src bs b "then ")) (then (ret true)))
+      (let a0 (call trim_left src (add bs 5) b))
+      (let b0 (call trim_right src a0 b))
+      (let s (call unquote_left src a0 b0))
+      (let e (call unquote_right src s b0))
+      (if (ge s e) (then (ret false)))
+      (if (or (call slice_eq_ci src s e "fails") (call slice_starts_ci src s e "fails with"))
+        (then
+          (if (not (call slice_starts_ci src s e "fails with")) (then (ret false)))
+          (if (le (add s 10) e)
+            (then
+              (if (or (eq (add s 10) e) (not (call is_ws (load_u8 src (add s 10)))))
+                (then (ret false))))
+            (else (ret false)))
+          (let qs (call trim_left src (add s 10) e))
+          (if (lt (sub e qs) 3) (then (ret false)))
+          (let q (load_u8 src qs))
+          (if (and (ne q CH_DQUOTE) (ne q 39)) (then (ret false)))
+          (if (ne (load_u8 src (sub e 1)) q) (then (ret false)))
+          (if (ge (call find_byte src (add qs 1) (sub e 1) q) 0) (then (ret false)))
+          (ret true)))
+      (if (and (call slice_starts_ci src s e "http ") (call slice_contains_ci src s e " times"))
+        (then
+          (let ms (call trim_left src (add s 5) e))
+          (let_mut me ms)
+          (while
+            (inv (and (ge me ms) (le me e)))
+            (decreases (sub e me))
+            (lt me e)
+            (if (call is_ws (load_u8 src me)) (then (break)))
+            (set me (add me 1)))
+          (if (not (or (call slice_eq_ci src ms me "GET")
+                       (or (call slice_eq_ci src ms me "POST")
+                           (or (call slice_eq_ci src ms me "PUT")
+                               (or (call slice_eq_ci src ms me "PATCH")
+                                   (or (call slice_eq_ci src ms me "DELETE")
+                                       (or (call slice_eq_ci src ms me "HEAD")
+                                           (call slice_eq_ci src ms me "OPTIONS"))))))))
+            (then (ret false)))
+          (let us0 (call trim_left src me e))
+          (if (or (ge us0 e) (ne (load_u8 src us0) CH_DQUOTE)) (then (ret false)))
+          (let ue (call find_byte src (add us0 1) e CH_DQUOTE))
+          (if (le ue (add us0 1)) (then (ret false)))
+          (let ws1 (call trim_left src (add ue 1) e))
+          (if (not (call slice_starts_ci src ws1 e "was ")) (then (ret false)))
+          (let cs1 (call trim_left src (add ws1 4) e))
+          (if (not (call slice_starts_ci src cs1 e "called ")) (then (ret false)))
+          (let ns (call trim_left src (add cs1 7) e))
+          (let_mut ne ns)
+          (while
+            (inv (and (ge ne ns) (le ne e)))
+            (decreases (sub e ne))
+            (lt ne e)
+            (let ch (load_u8 src ne))
+            (if (and (ge ch CH_ZERO) (le ch CH_NINE))
+              (then (set ne (add ne 1)))
+              (else (break))))
+          (if (or (eq ne ns) (ge ne e) (not (call is_ws (load_u8 src ne)))) (then (ret false)))
+          (let ts (call trim_left src ne e))
+          (if (call slice_eq_ci src ts e "times") (then (ret true)))
+          (if (not (call slice_starts_ci src ts e "times ")) (then (ret false)))
+          (let is1 (call trim_left src (add ts 6) e))
+          (if (not (call slice_starts_ci src is1 e "in ")) (then (ret false)))
+          (let ls1 (call trim_left src (add is1 3) e))
+          (if (not (call slice_starts_ci src ls1 e "last ")) (then (ret false)))
+          (let cs2 (call trim_left src (add ls1 5) e))
+          (ret (call slice_eq_ci src cs2 e "call"))))
+      (ret true)))
+
+  ; Parses an immutable `let <ident> = <expr>` binding inside `#### Simulate` (#70).
+  ; Returns `-1` if bullet is not a `let` binding, `STATUS_OK` on success, or error code on invalid/duplicate `let`.
+  (fn handle_sim_let
+    (params (ref src bytes) (val bs i64) (val b i64) (val exp_idx i64) (val line_no i64) (mut st buf) (mut out buf))
+    (eff)
+    (req (and (ge bs 0) (le bs b) (le b (len src)) (ge (len st) ST_WORDS) (ge (len out) HEADER_LEN)))
+    (ret i64)
+    (body
+      (let s (call unquote_left src bs b))
+      (let e (call unquote_right src s b))
+      (if (not (or (call slice_starts_ci src s e "let ") (call slice_eq_ci src s e "let")))
+        (then (ret -1)))
+      (if (or (lt (sub b bs) 3) (ne (load_u8 src bs) CH_BACKTICK) (ne (load_u8 src (sub b 1)) CH_BACKTICK)
+              (ge (call find_byte src (add bs 1) (sub b 1) CH_BACKTICK) 0))
+        (then (ret (call fail_at out ERR_BAD_SIMULATE line_no))))
+      (if (le (add s 4) e)
+        (then
+          (let ns (call trim_left src (add s 3) e))
+          (let_mut ne ns)
+          (while
+            (inv (and (ge ne ns) (le ne e)))
+            (decreases (sub e ne))
+            (lt ne e)
+            (let ch (load_u8 src ne))
+            (if (or (call is_ws ch) (eq ch CH_EQ)) (then (break)))
+            (set ne (add ne 1)))
+          (if (not (call is_ident_slice src ns ne))
+            (then (ret (call fail_at out ERR_BAD_SIMULATE line_no))))
+          (if (call slice_eq_ci src ns ne "result")
+            (then (ret (call fail_at out ERR_BAD_SIMULATE line_no))))
+          (let eq_p (call trim_left src ne e))
+          (if (or (ge eq_p e) (ne (load_u8 src eq_p) CH_EQ))
+            (then (ret (call fail_at out ERR_BAD_SIMULATE line_no))))
+          (let es (call trim_left src (add eq_p 1) e))
+          (let ee (call trim_right src es e))
+          (if (ge es ee) (then (ret (call fail_at out ERR_BAD_SIMULATE line_no))))
+          (let cur_raw (load out 8))
+          (let cur_r (select (ge cur_raw 0) cur_raw 0))
+          (let start_raw (load st ST_SIM_START_REC))
+          (let_mut ri (select (and (ge start_raw 0) (le start_raw cur_r)) start_raw cur_r))
+          (while
+            (inv (and (ge ri 0) (le ri cur_r)))
+            (decreases (sub cur_r ri))
+            (lt ri cur_r)
+            (let off (add HEADER_LEN (mul ri RECORD_STRIDE)))
+            (if (le (add off RECORD_STRIDE) (len out))
+              (then
+                (if (eq (load out off) 43)
+                  (then
+                    (let pns (load out (add off 2)))
+                    (let pne (load out (add off 3)))
+                    (if (and (ge pns 0) (le pns pne) (le pne (len src)))
+                      (then
+                        (if (call slice_eq_slices src ns ne pns pne)
+                          (then (ret (call fail_at out ERR_BAD_SIMULATE line_no))))))))))
+            (set ri (add ri 1)))
+          (do (call emit_rec out 43 exp_idx ns ne es ee))
+          (store st ST_SIM_LETS (add (load st ST_SIM_LETS) 1))
+          (ret STATUS_OK)))
+      (ret (call fail_at out ERR_BAD_SIMULATE line_no))))
 
   ; Handles a body line inside `SEC_EXPORT`.
   (fn handle_export_body
@@ -1967,7 +2192,10 @@
       (if (eq sub 7)
         (then
           (if is_bul
-            (then (do (call emit_rec out 38 exp_idx bs b line_no 0))))
+            (then
+              (if (not (call validate_scenario_then src bs b))
+                (then (ret (call fail_at out ERR_BAD_CONTRACT line_no))))
+              (do (call emit_rec out 38 exp_idx bs b line_no 0))))
           (ret STATUS_OK)))
       (if (eq sub SUB_STATE_MACHINE)
         (then
@@ -1981,10 +2209,12 @@
               (if (or (call slice_starts_ci src bs b "given ")
                       (call slice_starts_ci src bs b "given:"))
                 (then
-                  (if (gt (load st ST_SIM_RULES) 0)
+                  (if (or (gt (load st ST_SIM_RULES) 0) (gt (load st ST_SIM_LETS) 0))
                     (then (ret (call fail_at out ERR_BAD_SIMULATE line_no))))
                   (do (call emit_rec out 39 exp_idx bs b line_no 0)))
                 (else
+                  (let lrc (call handle_sim_let src bs b exp_idx line_no st out))
+                  (if (ge lrc 0) (then (ret lrc)))
                   (do (call emit_rec out REC_SIMULATE exp_idx (load st ST_SIM_SEEDS) line_no bs b))
                   (store out 12 (add (load out 12) 1))
                   (let prev_r (load st ST_SIM_RULES))
@@ -2249,7 +2479,7 @@
               (if (ge sp 0)
                 (then
                   (let vs (call trim_left src (add sp 1) ne0))
-                  (if (or (ge vs ne0) (ge (call find_byte src vs ne0 CH_SPACE) 0))
+                  (if (ge vs ne0)
                     (then (ret (call fail_at out ERR_BAD_NAMESPACE line_no))))))
               (store st ST_HAS_TITLE 1)
               (store out 2 ns)
@@ -2531,6 +2761,226 @@
         (set i (add i 1)))
       (ret trimmed)))
 
+  ; Parses a signed decimal or 0x-hex integer literal in `src[s..e]` (ignoring `_` and `,`) into `st[ST_TMP0]`.
+  (fn parse_signed_int
+    (params (ref src bytes) (val s_in i64) (val e_in i64) (mut st buf))
+    (eff)
+    (req (and (ge s_in 0) (le s_in e_in) (le e_in (len src)) (ge (len st) ST_WORDS)))
+    (ret bool)
+    (body
+      (let s (call unquote_left src s_in e_in))
+      (let e (call unquote_right src s e_in))
+      (if (ge s e) (then (ret false)))
+      (let_mut i s)
+      (let_mut neg false)
+      (let c0 (load_u8 src i))
+      (if (eq c0 CH_MINUS)
+        (then (set neg true) (set i (add i 1)))
+        (else (if (eq c0 43) (then (set i (add i 1))))))
+      (if (ge i e) (then (ret false)))
+      (let_mut base 10)
+      (if (and (le (add i 2) e) (eq (load_u8 src i) CH_ZERO))
+        (then
+          (let c1 (load_u8 src (add i 1)))
+          (if (or (eq c1 120) (eq c1 88))
+            (then (set base 16) (set i (add i 2))))))
+      (if (ge i e) (then (ret false)))
+      (let_mut acc 0)
+      (let_mut digs 0)
+      (while
+        (inv (and (ge i s) (le i e) (ge digs 0)))
+        (decreases (sub e i))
+        (lt i e)
+        (let ch (load_u8 src i))
+        (if (or (eq ch CH_UNDERSCORE) (eq ch CH_COMMA))
+          (then (set i (add i 1)) (continue)))
+        (let_mut d -1)
+        (if (and (ge ch CH_ZERO) (le ch CH_NINE))
+          (then (set d (sub ch CH_ZERO)))
+          (else
+            (if (eq base 16)
+              (then
+                (if (and (ge ch CH_LOWER_A) (le ch 102)) (then (set d (add 10 (sub ch CH_LOWER_A)))))
+                (if (and (ge ch CH_UPPER_A) (le ch 70)) (then (set d (add 10 (sub ch CH_UPPER_A)))))))))
+        (if (lt d 0) (then (ret false)))
+        (if (gt digs 18) (then (ret false)))
+        (set acc (add (mul acc base) d))
+        (set digs (add digs 1))
+        (set i (add i 1)))
+      (if (eq digs 0) (then (ret false)))
+      (store st ST_TMP0 (select neg (sub 0 acc) acc))
+      (ret true)))
+
+  ; Resolves `src[s..e]` as a declared `## Constants` integer or literal into `st[ST_TMP0]`.
+  (fn resolve_const_int
+    (params (ref src bytes) (val s_in i64) (val e_in i64) (ref out buf) (mut st buf))
+    (eff)
+    (req (and (ge s_in 0) (le s_in e_in) (le e_in (len src)) (ge (len out) HEADER_LEN) (ge (len st) ST_WORDS)))
+    (ret bool)
+    (body
+      (let s (call unquote_left src s_in e_in))
+      (let e (call unquote_right src s e_in))
+      (if (ge s e) (then (ret false)))
+      (let rc (load out 8))
+      (let nrecs (select (ge rc 0) rc 0))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri nrecs)))
+        (decreases (sub nrecs ri))
+        (lt ri nrecs)
+        (let off (add HEADER_LEN (mul ri RECORD_STRIDE)))
+        (if (le (add off RECORD_STRIDE) (len out))
+          (then
+            (if (eq (load out off) REC_CONST)
+              (then
+                (let ns (load out (add off 1)))
+                (let ne (load out (add off 2)))
+                (let vs (load out (add off 3)))
+                (let ve (load out (add off 4)))
+                (if (and (ge ns 0) (le ns ne) (le ne (len src)) (ge vs 0) (le vs ve) (le ve (len src)))
+                  (then
+                    (if (call slice_eq_slices src s e ns ne)
+                      (then (ret (call parse_signed_int src vs ve st))))))))))
+        (set ri (add ri 1)))
+      (ret (call parse_signed_int src s e st))))
+
+  ; Returns true iff a single `lo..=hi` or `lo..hi` range in `src[rs..re]` has distinct endpoints (`lo != hi`).
+  (fn range_has_distinct
+    (params (ref src bytes) (val rs_in i64) (val re_in i64) (ref out buf) (mut st buf))
+    (eff)
+    (req (and (ge rs_in 0) (le rs_in re_in) (le re_in (len src)) (ge (len out) HEADER_LEN) (ge (len st) ST_WORDS)))
+    (ret bool)
+    (body
+      (let_mut rs (call trim_left src rs_in re_in))
+      (let re (call trim_right src rs re_in))
+      (if (call slice_starts_ci src rs re "elem ")
+        (then (set rs (call trim_left src (add rs 5) re))))
+      (let_mut dot -1)
+      (let_mut incl false)
+      (let_mut i rs)
+      (while
+        (inv (and (ge i rs) (le i re) (or (eq dot -1) (and (ge dot rs) (le (add dot 2) re)))))
+        (decreases (sub re i))
+        (le (add i 2) re)
+        (if (and (eq (load_u8 src i) 46) (eq (load_u8 src (add i 1)) 46))
+          (then
+            (set dot i)
+            (if (and (lt (add i 2) re) (eq (load_u8 src (add i 2)) CH_EQ))
+              (then (set incl true)))
+            (break)))
+        (set i (add i 1)))
+      (if (lt dot 0) (then (ret false)))
+      (let rhs_s (select incl (add dot 3) (add dot 2)))
+      (if (gt rhs_s re) (then (ret false)))
+      (if (not (call resolve_const_int src rs dot out st)) (then (ret false)))
+      (let lo (load st ST_TMP0))
+      (if (not (call resolve_const_int src rhs_s re out st)) (then (ret false)))
+      (let hi_raw (load st ST_TMP0))
+      (let hi (select incl hi_raw (sub hi_raw 1)))
+      (ret (ne lo hi))))
+
+  ; Returns true iff a single generator segment `var: kind(r1[, r2])` has any distinct endpoints.
+  (fn gen_seg_has_distinct
+    (params (ref src bytes) (val seg_s i64) (val seg_e i64) (ref out buf) (mut st buf))
+    (eff)
+    (req (and (ge seg_s 0) (le seg_s seg_e) (le seg_e (len src)) (ge (len out) HEADER_LEN) (ge (len st) ST_WORDS)))
+    (ret bool)
+    (body
+      (let col (call find_byte src seg_s seg_e CH_COLON))
+      (if (lt col 0) (then (ret false)))
+      (let gs (call trim_left src (add col 1) seg_e))
+      (let ge_ (call trim_right src gs seg_e))
+      (let lp (call find_byte src gs ge_ CH_LPAREN))
+      (if (or (lt lp 0) (le ge_ (add lp 2)) (ne (load_u8 src (sub ge_ 1)) CH_RPAREN))
+        (then (ret false)))
+      (let ks (call unquote_left src gs lp))
+      (let ke (call unquote_right src ks lp))
+      (if (not (or (call slice_eq_ci src ks ke "int")
+                   (or (call slice_eq_ci src ks ke "bytes")
+                       (or (call slice_eq_ci src ks ke "ascii")
+                           (or (call slice_eq_ci src ks ke "text")
+                               (or (call slice_eq_ci src ks ke "buf")
+                                   (call slice_eq_ci src ks ke "list")))))))
+        (then (ret false)))
+      (let args_s (add lp 1))
+      (let args_e (sub ge_ 1))
+      (let cm (call find_byte src args_s args_e CH_COMMA))
+      (if (ge cm 0)
+        (then
+          (if (call range_has_distinct src args_s cm out st) (then (ret true)))
+          (ret (call range_has_distinct src (add cm 1) args_e out st))))
+      (ret (call range_has_distinct src args_s args_e out st))))
+
+  ; Returns true iff a `Fuzz (1 runs, ...)` heading in `src[hs..he]` has any standard generator with distinct endpoints.
+  (fn fuzz_hdr_has_distinct
+    (params (ref src bytes) (val hs i64) (val he i64) (ref out buf) (mut st buf))
+    (eff)
+    (req (and (ge hs 0) (le hs he) (le he (len src)) (ge (len out) HEADER_LEN) (ge (len st) ST_WORDS)))
+    (ret bool)
+    (body
+      (let lp (call find_byte src hs he CH_LPAREN))
+      (let rp (call rfind_byte src hs he CH_RPAREN))
+      (if (or (lt lp 0) (le rp (add lp 1))) (then (ret false)))
+      (let_mut seg_s (add lp 1))
+      (let_mut seg_idx 0)
+      (let_mut depth 0)
+      (let_mut i (add lp 1))
+      (while
+        (inv (and (ge i (add lp 1)) (le i rp) (ge seg_s (add lp 1)) (le seg_s i) (ge depth 0)))
+        (decreases (sub rp i))
+        (lt i rp)
+        (let ch (load_u8 src i))
+        (if (or (eq ch CH_LPAREN) (eq ch CH_LBRACK))
+          (then (set depth (add depth 1)))
+          (else
+            (if (or (eq ch CH_RPAREN) (eq ch CH_RBRACK))
+              (then (if (gt depth 0) (then (set depth (sub depth 1)))))
+              (else
+                (if (and (eq ch CH_COMMA) (eq depth 0))
+                  (then
+                    (if (gt seg_idx 0)
+                      (then (if (call gen_seg_has_distinct src seg_s i out st) (then (ret true)))))
+                    (set seg_idx (add seg_idx 1))
+                    (set seg_s (add i 1))))))))
+        (set i (add i 1)))
+      (if (gt seg_idx 0)
+        (then (ret (call gen_seg_has_distinct src seg_s rp out st))))
+      (ret false)))
+
+  ; Post-parse validation of all `#### Fuzz` headings against `## Constants` (#43).
+  (fn validate_fuzz_runs
+    (params (ref src bytes) (mut out buf) (mut st buf))
+    (eff)
+    (req (and (ge (len out) HEADER_LEN) (ge (len st) ST_WORDS)))
+    (ret unit)
+    (body
+      (let rc (load out 8))
+      (let nrecs (select (ge rc 0) rc 0))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri nrecs)))
+        (decreases (sub nrecs ri))
+        (lt ri nrecs)
+        (let off (add HEADER_LEN (mul ri RECORD_STRIDE)))
+        (if (le (add off RECORD_STRIDE) (len out))
+          (then
+            (if (eq (load out off) 28)
+              (then
+                (let hs (load out (add off 2)))
+                (let he (load out (add off 3)))
+                (let ln (load out (add off 4)))
+                (if (and (ge hs 0) (le hs he) (le he (len src)))
+                  (then
+                    (let runs (call parse_heading_count src hs he))
+                    (if (eq runs 1)
+                      (then
+                        (if (call fuzz_hdr_has_distinct src hs he out st)
+                          (then
+                            (let _f (call fail_at out ERR_BAD_FUZZ ln))
+                            (ret unit)))))))))))
+        (set ri (add ri 1)))
+      (ret unit)))
+
   ; Parses `src` into pre-allocated `out` (`len(out) >= HEADER_LEN`).
   (fn parse_spec_into
     (params (ref src bytes) (mut out buf) (val core_only i64))
@@ -2553,9 +3003,9 @@
       (let st (alloc ST_WORDS))
       (let_mut si 0)
       (while
-        (inv (and (ge si 0) (le si ST_WORDS)))
-        (decreases (sub ST_WORDS si))
-        (lt si ST_WORDS)
+        (inv (and (ge si 0) (le si ST_SEQ_STACK)))
+        (decreases (sub ST_SEQ_STACK si))
+        (lt si ST_SEQ_STACK)
         (store st si 0)
         (set si (add si 1)))
       (store st ST_CORE_ONLY core_only)
@@ -2626,8 +3076,12 @@
                     (store out 12 (add (load out 12) 1))))
                 (if (eq fm_mode 3)
                   (then
-                    (if (or (eq (load st ST_SEQ_HDR) 0)
-                            (or (ne (load st ST_SEQ_PENDING) 0) (eq (load st ST_SEQ_STEPS) 0)))
+                    (let shdr (load st ST_SEQ_HDR))
+                    (let spend (load st ST_SEQ_PENDING))
+                    (let ssteps (load st ST_SEQ_STEPS))
+                    (if (or (eq shdr 0)
+                            (and (eq shdr 1) (or (ne spend 0) (eq ssteps 0)))
+                            (and (eq shdr 2) (eq spend 0) (eq ssteps 0)))
                       (then
                         (let _f (call fail_at out ERR_BAD_MERMAID line_no))
                         (set failed true)
@@ -2775,7 +3229,9 @@
                                         (load st ST_MAX_BRANCHES)
                                         (load st ST_MAX_LOOP_DEPTH)
                                         (load st ST_MAX_FN_LINES)
-                                        (load st ST_MAX_FILE_LINES)))))))))))))))
+                                        (load st ST_MAX_FILE_LINES)))))
+                          (if (and (eq (load out 0) STATUS_OK) (gt (load st ST_FUZZ_SEEDS) 0))
+                            (then (do (call validate_fuzz_runs src out st))))))))))))))
       (ret unit)))
 
   ; Parses a VerifiedMark (`.trn.v.md`) byte slice into the packed header + record `buf`.

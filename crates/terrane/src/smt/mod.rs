@@ -30,7 +30,6 @@ pub enum SmtError {
     #[error("Z3 solver error: {0}")]
     SolverProtocol(String),
 }
-
 /// Verification status of a single proof obligation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,7 +41,6 @@ pub enum ObligationStatus {
     /// Solver returned `unknown` (e.g., timeout or undecidable nonlinear query).
     Unknown,
 }
-
 impl ObligationStatus {
     /// Returns a concise failure label distinguishing `Unknown` (solver timeout) from `Counterexample`.
     #[must_use]
@@ -53,7 +51,6 @@ impl ObligationStatus {
         }
     }
 }
-
 /// Outcome of verifying a single proof obligation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObligationResult {
@@ -71,7 +68,6 @@ pub struct ObligationResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counterexample: Option<BTreeMap<String, String>>,
 }
-
 /// Per-function Z3 proof telemetry summary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FnProofTelemetry {
@@ -86,7 +82,6 @@ pub struct FnProofTelemetry {
     /// Slowest single obligation for this function in milliseconds.
     pub max_obligation_ms: u64,
 }
-
 /// Module-level Z3 proof and VC-generator resource telemetry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProofTelemetry {
@@ -101,7 +96,6 @@ pub struct ProofTelemetry {
     /// Per-function breakdown sorted by slowest / highest-cost first.
     pub per_fn: Vec<FnProofTelemetry>,
 }
-
 /// Complete verification report for a Terrane module.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProofReport {
@@ -121,7 +115,6 @@ pub struct ProofReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<ProofTelemetry>,
 }
-
 fn decode_smt_bundle(bundle: &str) -> Result<(u64, u64, Vec<SmtQuery>), String> {
     let raw = crate::wasm::call_cli_bytes(
         "smt_parse_bundle",
@@ -165,7 +158,6 @@ pub fn prove_smt_bundle(
 ) -> Result<ProofReport, SmtError> {
     prove_smt_bundle_subset(module_name, bundle, None, config)
 }
-
 /// Verifies SMT-LIB2 obligations in a `;@@QUERY` bundle, optionally restricted to `target_functions`.
 pub fn prove_smt_bundle_subset(
     module_name: &str,
@@ -236,11 +228,9 @@ pub fn prove_smt_bundle_subset(
         }),
     })
 }
-
 fn lock_unpoisoned<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
-
 fn max_z3_workers() -> usize {
     if let Ok(raw) = std::env::var("TERRANE_Z3_JOBS")
         && let Ok(n) = raw.trim().parse::<usize>()
@@ -252,7 +242,6 @@ fn max_z3_workers() -> usize {
         .map_or(4, NonZeroUsize::get)
         .clamp(1, 12)
 }
-
 struct PoolState {
     active_slots: usize,
     idle: HashMap<String, Vec<Z3Worker>>,
@@ -273,7 +262,6 @@ struct WorkerLease {
     worker: Option<Z3Worker>,
     from_idle: bool,
 }
-
 impl WorkerLease {
     fn acquire(binary: &str) -> Result<Self, SmtError> {
         let cap = max_z3_workers();
@@ -353,13 +341,11 @@ impl WorkerLease {
         ))
     }
 }
-
 impl Drop for WorkerLease {
     fn drop(&mut self) {
         release_slot(&self.binary, self.worker.take().filter(|w| !w.tainted));
     }
 }
-
 fn release_slot(binary: &str, healthy_worker: Option<Z3Worker>) {
     let cap = max_z3_workers();
     let mut st = lock_unpoisoned(&Z3_POOL.0);
@@ -418,7 +404,6 @@ pub(crate) fn parallel_work<T: Send, E: Send, S>(
         .map(|s| s.ok_or_else(&incomplete)?)
         .collect()
 }
-
 fn prove_queries_parallel(
     queries: &[SmtQuery],
     config: &Z3Config,

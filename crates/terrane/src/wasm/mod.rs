@@ -88,7 +88,6 @@ pub enum RuntimeError {
         import: String,
     },
 }
-
 /// Recorded outbound virtual HTTP request dispatched via `SimHttp` (`Effect::Http`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimHttpRequest {
@@ -99,7 +98,6 @@ pub struct SimHttpRequest {
     /// Raw request body bytes (empty for `GET`).
     pub body: Vec<u8>,
 }
-
 /// Deterministic mock HTTP response configured for `SimHttp` (`Effect::Http`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimHttpResponse {
@@ -111,7 +109,6 @@ pub struct SimHttpResponse {
     #[serde(default)]
     pub latency_ms: i64,
 }
-
 impl SimHttpResponse {
     /// Creates an HTTP `200 OK` response with zero virtual latency.
     #[must_use]
@@ -134,7 +131,6 @@ impl SimHttpResponse {
         self
     }
 }
-
 /// Deterministic mock TCP/UDP peer endpoint configured for `SimNet` (`Effect::Net`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -148,7 +144,6 @@ pub struct SimNetPeer {
     /// Deterministic DST packet-drop interval (`N > 0` drops every `N`-th `net.send` attempt).
     pub drop_every: u64,
 }
-
 impl SimNetPeer {
     /// Creates an echo peer with zero latency and zero packet drops.
     #[must_use]
@@ -186,7 +181,6 @@ impl SimNetPeer {
         self
     }
 }
-
 /// Configuration for deterministic Wasm execution and capability sandboxing.
 #[derive(Debug, Clone, Serialize)]
 #[allow(clippy::struct_excessive_bools)]
@@ -265,7 +259,6 @@ pub struct RunConfig {
     #[serde(skip)]
     pub wasm_exec_typed_module: Option<std::sync::Arc<crate::ir::Module>>,
 }
-
 impl RunConfig {
     /// Creates a default [`RunConfig`] with an explicit Wasm instruction `fuel_limit`.
     #[must_use]
@@ -308,7 +301,6 @@ impl RunConfig {
         }
     }
 }
-
 impl Default for RunConfig {
     fn default() -> Self {
         Self {
@@ -351,7 +343,6 @@ impl Default for RunConfig {
         }
     }
 }
-
 /// Deterministic execution result and resource profile from running a Terrane Wasm module.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

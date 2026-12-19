@@ -1852,8 +1852,10 @@ fn assert_native_verify_scenarios_and_witness(
         .expect("run native verify --json");
     assert!(vj.status.success(), "native verify --json failed");
     let vval: serde_json::Value =
-        serde_json::from_slice(&vj.stdout).expect("valid verifiedmark-report/0.2 JSON");
-    assert_eq!(vval["schema_version"], "verifiedmark-report/0.2");
+        serde_json::from_slice(&vj.stdout).expect("valid verifiedmark-report/0.3 JSON");
+    assert_eq!(vval["schema_version"], "verifiedmark-report/0.3");
+    assert_eq!(vval["profile"], "verifiedmark-wasm/0.3");
+    assert_eq!(vval["evidence"][0]["eligible"], true);
     assert_eq!(vval["passed"], true);
     assert!(vval["summary"]["proofs_proved"].as_u64().unwrap_or(0) >= 40);
     assert_eq!(vval["summary"]["examples_checked"].as_u64().unwrap_or(0), 8);
@@ -2124,7 +2126,7 @@ fn assert_native_verify_imports_e2e(native_cli: &std::path::Path, tmp: &std::pat
     fs::write(
         imp_dir.join("dep.cs.v.md.verified.json"),
         format!(
-            "{{\"schema_version\":\"verifiedmark-report/0.2\",\"profile\":\"verifiedmark-dotnet/0.2\",\"passed\":true,\"digests\":{{\"dep.cs.v.md\":\"sha256:{dep_hex}\"}}}}"
+            "{{\"schema_version\":\"verifiedmark-report/0.3\",\"profile\":\"verifiedmark-dotnet/0.3\",\"passed\":true,\"digests\":{{\"dep.cs.v.md\":\"sha256:{dep_hex}\"}},\"evidence\":[{{\"spec\":\"dep.cs.v.md\",\"spec_digest\":\"sha256:{dep_hex}\",\"core\":\"verifiedmark-core/0.3\",\"profile\":\"verifiedmark-dotnet/0.3\",\"effective_policy\":{{\"permissions\":{{\"mode\":\"only\",\"capabilities\":[\"pure\"]}},\"overflow\":\"unbounded\"}},\"checked_inputs\":{{}},\"eligible\":true}}]}}"
         ),
     )
     .expect("write sidecar");

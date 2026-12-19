@@ -30,14 +30,12 @@ pub fn proof_cache_key(z3_version: &str, script: &str) -> [u8; 32] {
     h.update(script.as_bytes());
     *h.finalize().as_bytes()
 }
-
 /// Returns `true` when `TERRANE_NO_Z3_CACHE` disables proof caching.
 #[must_use]
 pub fn disabled_by_env() -> bool {
     std::env::var("TERRANE_NO_Z3_CACHE")
         .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
 }
-
 /// Probes and caches `z3 --version` for the configured binary path.
 pub fn probe_z3_version(binary: &str) -> Result<String, SmtError> {
     if let Ok(guard) = VERSION_CACHE.lock()
@@ -58,7 +56,6 @@ pub fn probe_z3_version(binary: &str) -> Result<String, SmtError> {
     }
     Ok(ver)
 }
-
 /// Returns `true` if `key` is already known to be `Proved` in memory or on disk.
 #[must_use]
 pub fn is_proved_cached(key: [u8; 32]) -> bool {
@@ -78,7 +75,6 @@ pub fn is_proved_cached(key: [u8; 32]) -> bool {
     }
     false
 }
-
 /// Records a verified `Proved` (`unsat`) key into both memory and disk caches.
 pub fn record_proved_cached(key: [u8; 32]) {
     if let Ok(mut guard) = MEMORY_PROVED.lock() {
@@ -96,14 +92,12 @@ pub fn record_proved_cached(key: [u8; 32]) {
         .write(true)
         .open(&path);
 }
-
 fn disk_entry_path(key: [u8; 32]) -> Option<PathBuf> {
     let root = crate::spec::oci::resolve_cache_dir("TERRANE_Z3_CACHE", "z3-proved-v1")?;
     let hex = blake3::Hash::from_bytes(key).to_hex();
     let s = hex.as_str();
     Some(root.join(&s[..2]).join(format!("{s}.ok")))
 }
-
 /// Configuration for the Z3 SMT solver process.
 #[derive(Debug, Clone)]
 pub struct Z3Config {
@@ -114,7 +108,6 @@ pub struct Z3Config {
     /// Enable BLAKE3-keyed caching of `Proved` (`unsat`) verdicts (default: `true`).
     pub use_cache: bool,
 }
-
 impl Default for Z3Config {
     fn default() -> Self {
         Self {
@@ -124,7 +117,6 @@ impl Default for Z3Config {
         }
     }
 }
-
 /// Self-contained SMT-LIB2 query for a single proof obligation.
 #[derive(Debug, Clone)]
 pub struct SmtQuery {
@@ -141,7 +133,6 @@ pub struct SmtQuery {
     /// SMT symbol names to inspect for counterexample values when `sat`.
     pub witness_symbols: Vec<(String, String)>,
 }
-
 /// Raw result parsed from Z3 stdout.
 #[derive(Debug, Clone)]
 pub struct SolverOutcome {
@@ -188,7 +179,6 @@ pub(crate) struct Z3Worker {
     rx: Receiver<std::io::Result<String>>,
     pub(crate) tainted: bool,
 }
-
 impl Z3Worker {
     pub(crate) fn spawn(binary: &str) -> Result<Self, SmtError> {
         let mut child = Command::new(binary)
@@ -354,7 +344,6 @@ impl Z3Worker {
         }
     }
 }
-
 impl Drop for Z3Worker {
     fn drop(&mut self) {
         let _ = self.stdin.flush();

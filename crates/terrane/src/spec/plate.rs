@@ -38,13 +38,11 @@ pub struct PlateEntrypoint {
     /// Exported function name to invoke (e.g. `main`).
     pub function: String,
 }
-
 impl std::fmt::Display for PlateEntrypoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}::{}", self.module, self.function)
     }
 }
-
 /// Resolves the companion `.trn` implementation path for a `.trn.v.md` spec file.
 ///
 /// Prefers `<dir>/.trn/<name>.trn`, then multi-file private `<dir>/.trn/<name>/` directory,
@@ -88,7 +86,6 @@ pub(crate) fn dir_trn_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     parts.sort();
     Ok(parts)
 }
-
 /// Loads a Terrane module source from either a single `.trn` file or a multi-file private
 /// `.trn/<name>/` directory (merging sorted `*.trn` fragments via `cli.wasm::merge_module_parts`).
 pub fn read_module_source(path: &Path) -> Result<String, String> {
@@ -132,7 +129,6 @@ pub fn read_module_source(path: &Path) -> Result<String, String> {
     )?;
     String::from_utf8(body).map_err(|e| format!("merge_module_parts returned non-UTF-8: {e}"))
 }
-
 /// Parsed `_plate.trn.v.md` manifest declaring a plate's capability ceiling and bundled sub-plates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlateManifest {
@@ -150,7 +146,6 @@ pub struct PlateManifest {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bindings: BTreeMap<String, String>,
 }
-
 /// Compact serializable summary of a resolved plate (for CLI / JSON / reports).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlateSummary {
@@ -174,7 +169,6 @@ pub(crate) fn allowed_effects_summary(policy: &CapabilityPolicy) -> Option<Vec<S
         .has_allowlist
         .then(|| policy.allow.iter().map(ToString::to_string).collect())
 }
-
 /// Parses a `_plate.trn.v.md` manifest file via self-hosted `cli.wasm::parse_plate_manifest`.
 pub fn parse_plate_manifest(input: &str) -> Result<PlateManifest, SpecParseError> {
     let raw = call_cli_bytes(
@@ -250,7 +244,6 @@ pub(crate) fn load_planned_member(
         load_effective_spec_and_module(&spec_path, &module_path, &m.capabilities, &m.budget)?;
     Ok((spec_path, module_path, spec, module))
 }
-
 fn read_manifest_name(manifest_path: &Path) -> Result<String, String> {
     let raw = fs::read_to_string(manifest_path)
         .map_err(|e| format!("failed to read '{}': {e}", manifest_path.display()))?;
@@ -258,7 +251,6 @@ fn read_manifest_name(manifest_path: &Path) -> Result<String, String> {
         .map(|m| m.name)
         .map_err(|e| format!("failed to parse '{}': {e}", manifest_path.display()))
 }
-
 fn non_empty_root(p: &Path) -> PathBuf {
     if p.as_os_str().is_empty() {
         PathBuf::from(".")
@@ -279,7 +271,6 @@ pub(crate) fn dedup_roots(
     }
     roots
 }
-
 /// Resolves an optional CLI Plate target into `(plate_name, plates_root)`.
 pub fn resolve_plate_target(
     target: Option<&Path>,
@@ -319,7 +310,6 @@ pub fn resolve_plate_target(
         default_plates_dir.display()
     ))
 }
-
 fn resolve_explicit_target(
     raw: &Path,
     default_plates_dir: &Path,

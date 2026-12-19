@@ -24,7 +24,6 @@ struct BridgeCtx<'a> {
     memory: Option<Memory>,
     heap_global: Option<Global>,
 }
-
 /// Executes `fn_name` inside `wasm_bytes` with typed `args`, marshalling linear-memory buffers,
 /// structs, and tagged enums using `module_ir`'s type definitions, and decodes the typed return value.
 pub fn run_wasm_typed(
@@ -34,6 +33,37 @@ pub fn run_wasm_typed(
     args: &[TypedVal],
     run_cfg: &RunConfig,
 ) -> Result<TypedRunResult, RuntimeError> {
+    let (fault, res) = run_wasm_typed_outcome(wasm_bytes, module_ir, fn_name, args, run_cfg)?;
+    if let Some(name) = fault {
+        return Err(rt_err(format!("wasm trap: {name}")));
+    }
+    Ok(res)
+}
+fn modeled_trap_name(err: &wasmtime::Error, has_reqs: bool) -> Option<&'static str> {
+    use wasmtime::{Trap, WasmBacktrace};
+    let req_wrap = has_reqs
+        && err
+            .downcast_ref::<WasmBacktrace>()
+            .is_some_and(|b| b.frames().len() == 1);
+    match err.downcast_ref::<Trap>()? {
+        Trap::UnreachableCodeReached if !req_wrap => Some("unreachable"),
+        Trap::IntegerDivisionByZero => Some("div_by_zero"),
+        Trap::IntegerOverflow => Some("integer_overflow"),
+        Trap::MemoryOutOfBounds | Trap::TableOutOfBounds => Some("out_of_bounds"),
+        Trap::StackOverflow => Some("stack_overflow"),
+        Trap::IndirectCallToNull => Some("null_call"),
+        Trap::BadSignature => Some("bad_signature"),
+        _ => None,
+    }
+}
+
+pub(crate) fn run_wasm_typed_outcome(
+    wasm_bytes: &[u8],
+    module_ir: &IrModule,
+    fn_name: &str,
+    args: &[TypedVal],
+    run_cfg: &RunConfig,
+) -> Result<(Option<&'static str>, TypedRunResult), RuntimeError> {
     let ir_fn = module_ir
         .functions
         .iter()
@@ -101,10 +131,16 @@ pub fn run_wasm_typed(
         })
         .collect();
 
-    func.call(&mut store, &wasm_args, &mut results)
-        .map_err(|e| rt_err(format!("{e:#}")))?;
-
-    let return_val = if let Type::Named(sname) = &ir_fn.ret
+    let fault = match func.call(&mut store, &wasm_args, &mut results) {
+        Ok(()) => None,
+        Err(e) => match modeled_trap_name(&e, ir_fn.canonical_src.contains("(req ")) {
+            Some(name) => Some(name),
+            None => return Err(rt_err(format!("{e:#}"))),
+        },
+    };
+    let return_val = if fault.is_some() {
+        TypedVal::Unit
+    } else if let Type::Named(sname) = &ir_fn.ret
         && val_structs.contains(sname.as_str())
         && let Some(st) = ctx.structs.get(sname.as_str())
     {
@@ -113,16 +149,18 @@ pub fn run_wasm_typed(
         let raw_ret = results.first().map_or(0, val_to_i64);
         unmarshal_slot_i64(raw_ret, &ir_fn.ret, &ctx, &store, 0)?
     };
-
     let heap_after = read_heap_ptr(&ctx, &mut store);
     let fuel_consumed = read_fuel_consumed(&store, run_cfg)?;
     let arena_bytes_used = heap_after.saturating_sub(heap_before);
-    Ok(build_typed_run_result(
-        fn_name,
-        return_val,
-        fuel_consumed,
-        arena_bytes_used,
-        store.data(),
+    Ok((
+        fault,
+        build_typed_run_result(
+            fn_name,
+            return_val,
+            fuel_consumed,
+            arena_bytes_used,
+            store.data(),
+        ),
     ))
 }
 
@@ -161,14 +199,12 @@ pub(crate) fn build_typed_run_result(
         final_clock: host.clock,
     }
 }
-
 fn read_heap_ptr(ctx: &BridgeCtx<'_>, store: &mut Store<VirtualHost>) -> u32 {
     ctx.heap_global
         .and_then(|g| g.get(store).i32())
         .and_then(|p| u32::try_from(p).ok())
         .unwrap_or(0)
 }
-
 fn write_buf_checked(
     ctx: &BridgeCtx<'_>,
     store: &mut Store<VirtualHost>,
@@ -182,7 +218,6 @@ fn write_buf_checked(
     let len = u32::try_from(elem_len).map_err(|_| rt_err("buffer arg exceeds u32 length"))?;
     write_input_buf(store, mem, heap, data, len)
 }
-
 fn marshal_slot_i64(
     val: &TypedVal,
     ty: &Type,
@@ -208,7 +243,6 @@ fn marshal_slot_i64(
         ))),
     }
 }
-
 fn marshal_named_val(
     tname: &str,
     val: &TypedVal,
@@ -224,7 +258,6 @@ fn marshal_named_val(
     }
     Err(rt_err(format!("unknown named type '{tname}'")))
 }
-
 fn marshal_enum_val(
     en: &EnumDef,
     val: &TypedVal,
@@ -269,7 +302,6 @@ fn marshal_enum_val(
     }
     write_buf_checked(ctx, store, &encode_i64_slice(&slots), slots.len())
 }
-
 fn unmarshal_val_struct(
     st: &StructDef,
     results: &[Val],
@@ -300,7 +332,6 @@ fn unmarshal_val_struct(
         fields,
     })
 }
-
 fn marshal_struct_slots(
     st: &StructDef,
     val: &TypedVal,
@@ -338,7 +369,6 @@ fn marshal_struct_slots(
         })
         .collect()
 }
-
 fn unmarshal_slot_i64(
     raw: i64,
     ty: &Type,
@@ -370,7 +400,6 @@ fn unmarshal_slot_i64(
         )),
     }
 }
-
 fn unmarshal_named_val(
     tname: &str,
     raw: i64,
@@ -425,12 +454,10 @@ fn unmarshal_named_val(
     }
     Err(rt_err(format!("unknown named type '{tname}'")))
 }
-
 fn require_only_mem(ctx: &BridgeCtx<'_>) -> Result<Memory, RuntimeError> {
     ctx.memory
         .ok_or_else(|| rt_err("module does not export linear memory"))
 }
-
 fn read_words_at_handle(
     ctx: &BridgeCtx<'_>,
     store: &Store<VirtualHost>,
