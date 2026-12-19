@@ -2076,5 +2076,79 @@ fn assert_native_cli_json_parity(native_cli: &std::path::Path, root: &std::path:
     ]);
     assert_eq!(bld["native"], true);
     assert!(bld["bytes"].as_u64().unwrap_or(0) > 1000);
+    assert_native_verify_imports_e2e(native_cli, &tmp);
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn assert_native_verify_imports_e2e(native_cli: &std::path::Path, tmp: &std::path::Path) {
+    let imp_dir = tmp.join("imp_test");
+    fs::create_dir_all(imp_dir.join(".trn")).expect("mkdir imp_test");
+    fs::write(
+        imp_dir.join("bad_imp.trn.v.md"),
+        "# bad_imp\n## Permissions\n- Only: `pure`\n## Imports\n- `dep` from `./missing.cs.v.md`\n## Behavior\n### `id(x: int) -> int`\n- Returns `result == x`\n",
+    )
+    .expect("write bad_imp spec");
+    fs::write(
+        imp_dir.join(".trn/bad_imp.trn"),
+        "(module bad_imp (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))\n",
+    )
+    .expect("write bad_imp trn");
+    let bad = std::process::Command::new(native_cli)
+        .current_dir(&imp_dir)
+        .args(["verify", "bad_imp.trn.v.md", "--json"])
+        .output()
+        .expect("run native verify bad_imp");
+    assert!(!bad.status.success(), "missing ## Imports must fail");
+    let bval: serde_json::Value = serde_json::from_slice(&bad.stdout).expect("bad_imp JSON");
+    assert_eq!(bval["passed"], false);
+    assert_eq!(bval["stage"], "dependencies");
+    assert!(
+        bval["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("missing.cs.v.md")
+    );
+    let dep_src = "# dep\n## Permissions\n- Only: `pure`\n## Behavior\n### `helper() -> int`\n";
+    fs::write(imp_dir.join("dep.cs.v.md"), dep_src).expect("write dep.cs.v.md");
+    let dep_sha = terrane::wasm::call_cli_bytes(
+        "sha256_hex",
+        &[terrane::wasm::WasmArg::Bytes(dep_src.as_bytes())],
+        1_000_000,
+    )
+    .expect("sha256 dep");
+    let dep_hex = String::from_utf8(dep_sha).expect("utf8 sha");
+    fs::write(
+        imp_dir.join("dep.cs.v.md.verified.json"),
+        format!(
+            "{{\"schema_version\":\"verifiedmark-report/0.2\",\"profile\":\"verifiedmark-dotnet/0.2\",\"passed\":true,\"digests\":{{\"dep.cs.v.md\":\"sha256:{dep_hex}\"}}}}"
+        ),
+    )
+    .expect("write sidecar");
+    fs::write(
+        imp_dir.join("ok_imp.trn.v.md"),
+        "# ok_imp\n## Permissions\n- Only: `pure`\n## Imports\n- `dep` from `./dep.cs.v.md`\n## Behavior\n### `id(x: int) -> int`\n- Returns `result == x`\n",
+    )
+    .expect("write ok_imp spec");
+    fs::write(
+        imp_dir.join(".trn/ok_imp.trn"),
+        "(module ok_imp (fn id (params (val x i64)) (eff) (ret i64) (body (ret x))))\n",
+    )
+    .expect("write ok_imp trn");
+    let ok = std::process::Command::new(native_cli)
+        .current_dir(&imp_dir)
+        .args(["verify", "ok_imp.trn.v.md", "--json"])
+        .output()
+        .expect("run native verify ok_imp");
+    assert!(
+        ok.status.success(),
+        "attested ## Imports must pass: {}",
+        String::from_utf8_lossy(&ok.stdout)
+    );
+    let oval: serde_json::Value = serde_json::from_slice(&ok.stdout).expect("ok_imp JSON");
+    assert_eq!(oval["passed"], true);
+    assert_eq!(oval["summary"]["proofs_proved"], 1);
 }

@@ -142,6 +142,74 @@
 
   ; Verifies one `.trn.v.md` spec (with multi-file `.trn/` and cross-plate dependency linking).
   ; Writes `[ok(1|0), proved, total, wasm_bytes, examples]` into `out[0..5]`.
+  (fn verify_spec_imports_native
+    (params (ref spec_path bytes) (ref spec_src bytes) (ref parsed buf) (val cap_flags i64) (ref att_path bytes) (mut err_sb sb::StrBuf))
+    (eff alloc fs)
+    (ret bool)
+    (body
+      (let slen (len parsed))
+      (if (lt slen 16) (then (ret true)))
+      (let rc (load parsed 8))
+      (let_mut imp_cnt 0)
+      (let_mut ri 0)
+      (while (inv (and (ge ri 0) (le ri 4096))) (decreases (sub 4096 ri)) (and (lt ri rc) (lt ri 4096))
+        (let rb (add 16 (mul ri 6)))
+        (if (gt (add rb 6) slen) (then (break)))
+        (if (eq (load parsed rb) 42) (then (set imp_cnt (add imp_cnt 1))))
+        (set ri (add ri 1)))
+      (if (eq imp_cnt 0) (then (ret true)))
+      (let w (call sb::str_buf_new 512))
+      (do (call sb::str_buf_push_u32_bytes w spec_path))
+      (do (call sb::str_buf_push_i64_le w cap_flags))
+      (if (gt (len att_path) 0)
+        (then
+          (if (not (host fs.exists att_path))
+            (then
+              (do (call sb::str_buf_push_bytes err_sb "failed to read --attestations '"))
+              (do (call sb::str_buf_push_bytes err_sb att_path))
+              (do (call sb::str_buf_push_bytes err_sb "'"))
+              (ret false)))
+          (let ab (host fs.read_bytes att_path))
+          (do (call sb::str_buf_push_u8 w 1))
+          (do (call sb::str_buf_push_u32_bytes w ab)))
+        (else (do (call sb::str_buf_push_u8 w 0))))
+      (do (call sb::str_buf_push_u32_le w imp_cnt))
+      (let sn (len spec_src))
+      (set ri 0)
+      (while (inv (and (ge ri 0) (le ri 4096))) (decreases (sub 4096 ri)) (and (lt ri rc) (lt ri 4096))
+        (let rb (add 16 (mul ri 6)))
+        (if (gt (add rb 6) slen) (then (break)))
+        (if (eq (load parsed rb) 42)
+          (then
+            (let as_ (load parsed (add rb 1)))
+            (let ae (load parsed (add rb 2)))
+            (let ps_ (load parsed (add rb 3)))
+            (let pe (load parsed (add rb 4)))
+            (let am (load parsed (add rb 5)))
+            (if (and (ge as_ 0) (le as_ ae) (le ae sn))
+              (then (do (call sb::str_buf_push_u32_slice w spec_src as_ (sub ae as_))))
+              (else (do (call sb::str_buf_push_u32_le w 0))))
+            (if (and (ge ps_ 0) (le ps_ pe) (le pe sn))
+              (then (do (call sb::str_buf_push_u32_slice w spec_src ps_ (sub pe ps_))))
+              (else (do (call sb::str_buf_push_u32_le w 0))))
+            (do (call sb::str_buf_push_i64_le w am))))
+        (set ri (add ri 1)))
+      (let req (call sb::str_buf_finish w))
+      (if (gt (len req) 16777216) (then (ret false)))
+      (let res (call cli/verify/imports::verify_spec_imports req))
+      (if (and (ge (len res) 1) (eq (load_u8 res 0) 0)) (then (ret true)))
+      ; Decode first failure message from `[1][u32 fcnt][u32 stg][u32 msg]...`.
+      (if (ge (len res) 9)
+        (then
+          (let sl (call read_u32_le res 5))
+          (let mp (add 9 sl))
+          (if (and (ge sl 0) (le (add mp 4) (len res)))
+            (then
+              (let ml (call read_u32_le res mp))
+              (if (and (gt ml 0) (le (add (add mp 4) ml) (len res)))
+                (then (do (call sb::str_buf_push_slice err_sb res (add mp 4) ml))))))))
+      (ret false)))
+
   (fn verify_one_spec_metrics
     (params (ref spec_path bytes) (val mode_override i64) (mut out buf))
     (eff alloc io fs smt)
@@ -149,10 +217,11 @@
     (ret bool)
     (body
       (let dw (call sb::str_buf_new 8))
-      (ret (call verify_one_spec_with_wit spec_path mode_override out dw))))
+      (let de (call sb::str_buf_new 8))
+      (ret (call verify_one_spec_with_wit spec_path mode_override "" out dw de))))
 
   (fn verify_one_spec_with_wit
-    (params (ref spec_path bytes) (val mode_override i64) (mut out buf) (mut wit_sb sb::StrBuf))
+    (params (ref spec_path bytes) (val mode_override i64) (ref att_path bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
     (eff alloc io fs smt)
     (req (ge (len out) 5))
     (ret bool)
@@ -169,7 +238,7 @@
         (then
           (store out 0 1)
           (ret true)))
-      (if (or (call spec_has_record_kind parsed 42) (call spec_has_record_kind parsed 41))
+      (if (call spec_has_record_kind parsed 41)
         (then
           (store out 0 3)
           (ret false)))
@@ -177,6 +246,10 @@
       (if (not (call compose_spec_policy_native spec_path parsed eff_hdr))
         (then (ret false)))
       (let eff_caps (load eff_hdr 0))
+      (if (not (call verify_spec_imports_native spec_path spec_src parsed eff_caps att_path err_sb))
+        (then
+          (store out 0 3)
+          (ret false)))
       (let eff_wasm (load eff_hdr 1))
       (let spec_has_smt (ne (band (shr_u eff_caps 35) 1) 0))
       (let spec_smt (band (shr_u eff_caps 33) 3))
@@ -329,10 +402,10 @@
     (params (ref target bytes) (val mode_override i64))
     (eff alloc io fs smt)
     (ret i64)
-    (body (ret (call run_verify_target_fmt target mode_override false))))
+    (body (ret (call run_verify_target_fmt target mode_override false ""))))
 
   (fn run_verify_target_fmt
-    (params (ref target bytes) (val mode_override i64) (val json_out bool))
+    (params (ref target bytes) (val mode_override i64) (val json_out bool) (ref att_path bytes))
     (eff alloc io fs smt)
     (ret i64)
     (body
@@ -341,10 +414,13 @@
       (if (host fs.exists p)
         (then
           (let wit_sb (call sb::str_buf_new 64))
-          (let ok (call verify_one_spec_with_wit p mode_override out wit_sb))
+          (let err_sb (call sb::str_buf_new 64))
+          (let ok (call verify_one_spec_with_wit p mode_override att_path out wit_sb err_sb))
+          (let err_msg (call sb::str_buf_finish err_sb))
           (if json_out
             (then
-              (let msg (select ok "spec verified on bare metal" "spec verification failed"))
+              (let msg (select ok "spec verified on bare metal"
+                         (select (gt (len err_msg) 0) err_msg "spec verification failed")))
               (do (call emit_vm_report_json ok p msg 1 out (call sb::str_buf_finish wit_sb)))
               (ret (select ok 0 1))))
           (if ok

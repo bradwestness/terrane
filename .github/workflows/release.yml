@@ -122,11 +122,23 @@ jobs:
           Compress-Archive -Path dist/terrane.exe -DestinationPath "dist/terrane-${{ matrix.target }}.zip" -Force
           Remove-Item dist/terrane.exe
 
+      - name: Build and verify zero-Rust native binary (Stage 1 == Stage 2)
+        if: matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "target/${{ matrix.target }}/release/terrane" build plates/terrane_native --native -o dist/terrane-native-s1
+          ./dist/terrane-native-s1 build plates/terrane_native --native -o dist/terrane-native
+          cmp dist/terrane-native-s1 dist/terrane-native
+          chmod +x dist/terrane-native
+          tar -C dist -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" terrane-native
+          rm -f dist/terrane-native-s1 dist/terrane-native
+
       - name: Upload release archive
         uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.target }}
-          path: dist/terrane-${{ matrix.target }}.${{ matrix.archive }}
+          path: dist/terrane*-${{ matrix.target }}.${{ matrix.archive }}
 
   publish:
     name: Publish GitHub Release

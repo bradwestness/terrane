@@ -32,6 +32,7 @@ The native version flag, MCP identity, and generated docs use the Terrane releas
 - `cli/oci` (allow: `alloc, fs`)
 - `cli/plate` (allow: `alloc, fs`)
 - `cli/spec` (allow: `alloc`)
+- `cli/verify` (allow: `alloc, fs`)
 - `cli/http` (allow: `alloc`)
 - `cli/workspace` (allow: `alloc, fs`)
 - `compiler` (allow: `alloc`)
