@@ -370,24 +370,33 @@
     (ret i64)
     (body
       (let jb (call sb::str_buf_new 128))
-      (do (call sb::str_buf_push_bytes jb "{\"passed\":"))
+      (do (call sb::str_buf_push_bytes jb "{\"ok\":"))
       (do (call sb::str_buf_push_bytes jb (select (eq errs 0) "true" "false")))
       (do (call sb::str_buf_push_bytes jb ",\"profile\":\""))
       (do (call sb::str_buf_push_bytes jb (select core_only "core" "wasm")))
       (do (call sb::str_buf_push_bytes jb "\",\"checked\":"))
       (do (call sb::str_buf_push_i64 jb checked))
-      (do (call sb::str_buf_push_bytes jb ",\"errors\":"))
+      (do (call sb::str_buf_push_bytes jb ",\"failed\":"))
       (do (call sb::str_buf_push_i64 jb errs))
       (do (call sb::str_buf_push_bytes jb "}\n"))
       (do (host io.write_bytes (call sb::str_buf_finish jb)))
       (ret (select (eq errs 0) 0 1))))
+
+  (fn default_plates_root_native
+    (params)
+    (eff fs)
+    (ret bytes)
+    (body
+      (if (and (not (host fs.exists "plates")) (host fs.exists "_plate.trn.v.md"))
+        (then (ret ".")))
+      (ret "plates")))
 
   (fn run_lint_target
     (params (ref path bytes) (val core_only bool) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
-      (let p (select (eq (len path) 0) "plates" path))
+      (let p (select (eq (len path) 0) (call default_plates_root_native) path))
       (let listing (host fs.list p))
       (let n (len listing))
       (if (gt n 0)
@@ -418,7 +427,8 @@
                     (if (or (lt (len parsed) 2) (ne (load parsed 0) 0))
                       (then
                         (set errs (add errs 1))
-                        (do (host io.write_err "lint failed: ") (host io.write_err full) (host io.write_err " code=") (host io.write_i64 (load parsed 0)) (host io.write_bytes " line=") (host io.write_i64 (load parsed 1)) (host io.write_bytes "\n"))))))))
+                        (if (not json_out)
+                          (then (do (host io.write_err "lint failed: ") (host io.write_err full) (host io.write_err " code=") (host io.write_i64 (load parsed 0)) (host io.write_bytes " line=") (host io.write_i64 (load parsed 1)) (host io.write_bytes "\n"))))))))))
             (set pos (select (lt nl n) (add nl 1) n))
             (set g (add g 1)))
           (if json_out (then (ret (call emit_lint_json core_only checked errs))))
@@ -552,8 +562,8 @@
       (if (eq cmd 22)
         (then (ret (call run_plate_compose file (call collect_tlv_bytes_nul res 32) (call find_tlv_bytes res 14) is_json))))
       (if (eq cmd 23)
-        (then (ret (call run_plate_pull file (call find_tlv_bytes res 33) (call find_tlv_bytes res 14)))))
+        (then (ret (call run_plate_pull file (call find_tlv_bytes res 33) (call find_tlv_bytes res 14) is_json))))
       (if (eq cmd 24)
-        (then (ret (call run_plate_push file (call find_tlv_bytes_nth res 1 1) (call find_tlv_bytes res 19) (call has_tlv_tag res 31)))))
+        (then (ret (call run_plate_push file (call find_tlv_bytes_nth res 1 1) (call find_tlv_bytes res 19) (call has_tlv_tag res 31) is_json))))
       (do (host io.write_err "error: command not yet enabled in terrane_native\n"))
       (ret 2))))
