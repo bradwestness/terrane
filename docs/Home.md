@@ -25,7 +25,7 @@
 
 ## Reference Index
 
-- [[Getting Started|Getting-Started]] — Install prerequisites and run your first verified workflow.
+- [[Getting Started|Getting-Started]] — Install prerequisites (or download pre-built binaries from [GitHub Releases](https://github.com/bradwestness/terrane/releases)) and run your first verified workflow.
 - [[Human Spec Format (.trn.v.md)|Spec-Format]] — Authoring `.trn.v.md` boundaries, `_plate.trn.v.md` ceilings, executable Mermaid diagrams, and `.wit` export.
 - [[Terrane VerifiedMark Conformance|Spec-Format-Specification]] — How Terrane implements [VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) + the canonical [WebAssembly Profile (`verifiedmark-wasm/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md).
 - [[Agentic Confidence (5 Pillars)|Agentic-Confidence]] — Mechanical verification guarantees replacing code-review loops & the 12-pass self-hosted fixed point.
@@ -34,3 +34,5 @@
 - [[Verification & Wasm AOT|Verification-and-Wasm]] — Z3 SMT encoding (`unbounded`/`checked`/`bv` + Array theory), runtime export guards, Wasm linear arenas, and Cranelift AOT.
 - [[Language IR & Graph|Language-IR]] — Canonical prefix SSA/ANF syntax, ownership modes, effects, and BLAKE3 content addressing (for agents and compiler contributors).
 - [[MCP Compiler Oracle|MCP-Oracle]] — Connecting AI coding agents to `terrane mcp`.
+- [GitHub Releases](https://github.com/bradwestness/terrane/releases) — Pre-built Linux, macOS, and Windows binaries, SHA-256 checksums, and `terrane-verifiedmark-linter-*.wasm`.
+- [VerifiedMark](https://verifiedmark.westness.cc/) & [WebAssembly Profile (`verifiedmark-wasm/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) — Open core specification and canonical profile implemented by Terrane.

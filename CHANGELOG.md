@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
 ### Added
-- **VerifiedMark Core 0.2 & WebAssembly Profile 0.2 Conformance:**
+- **VerifiedMark Core 0.2 & WebAssembly Profile 0.2 Conformance (PR #213) & `v0.2.4` Corpus Pin:**
   - **Structured failure witnesses (`ORACLE.md` §1.3):** emit structured `inputs` maps alongside `seed` for example table / `#### Case` / sequence failures, `seed` witnesses for stateful `#### Scenario:` failures, `kind: "fsm"` witnesses (`inputs.state`, `inputs.event`, `seed`) for state-machine failures, and `stage: "scenario"` + `witness.kind: "fuzz"` for single-variable range `#### Fuzz` failures.
   - **Module-level `## State Machine` (`- Verify: \`<fn>\``):** parse `- Verify:` in `compiler/spec_values` and resolve H2 state machines by function name in `cli/spec/hydrate`.
   - **Report `digests` emission (`ORACLE.md` §1.3 #7):** populate `digests` (`sha256:<64 hex>`) for verified relative spec paths in `terrane verify --json` (both Stage-0 and bare-metal `terrane_native`).
@@ -16,22 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Incoming `## Imports` attestation verification (Core §10.4):** added `plates/cli/verify/imports.trn.v.md` (`cli/verify/imports`) and `--attestations <file>` CLI option validating sibling `<spec>.verified.json` sidecars and attestation bundles (`passed: true`, profile ID, `sha256:`/`blake3:` spec digests, `extensions.artifact_digests`, capability attenuation, and DFS cycle detection), failing closed at `stage: "dependencies"`.
   - **`.wit` aggregate bindings (`terrane wit`):** emit `record`, `enum`, and `variant` declarations in `.wit` output when a companion `.trn` module exists (both Stage-0 and bare-metal `terrane_native`).
   - **`## Tests` `() -> unit` auto-execution:** auto-execute zero-arg `() -> unit` exports in `## Tests` alongside `() -> bool`.
-
-### Fixed
-- Map `## Topology` failures to canonical `stage: "dependencies"` in `cli/workspace/vm_report` and `cli/verify/scenarios`.
-- Reject inconclusive solver outcomes (`Unknown` / timeout / resource exhaustion) in `eval_expect_failure` so they cannot satisfy `## Expect Failure`.
-- Update stale v0.1 capability/type aliases (`console`, `text`, etc.) in `README.md` and `docs/Spec-Format.md`.
-
-## [0.3.0] - 2026-12-18
-
-### Fixed
-- Classify falsified fuzz properties as VerifiedMark scenario failures and emit
-  their replay seed and concrete inputs in the CLI report. Report replay seeds
-  for failed typed examples and sequence assertions.
-- Run the pinned VerifiedMark v0.2.2 shared proof, examples, and refutation
-  through the released Terrane CLI path in CI.
-
-### Added
+  - **VerifiedMark `v0.2.4` pin & wide `i64` CI gate:** pinned `.github/workflows/ci.yml` to VerifiedMark `v0.2.4` (`a025b2b819ebeb2fa2d747ce01bcbe3bc9378dea`), added `check-shared-execution.py --wide wasm` alongside default shared execution verdicts, and updated `site/index.html` and `docs/` with GitHub Releases, VerifiedMark (`verifiedmark.westness.cc`), and canonical `verifiedmark-wasm/0.2` links.
 - **Bare-Metal `## Imports` Federation (`--attestations`), Expanded `native/emit` Tables & Zero-Rust Release Artifacts (`plates/terrane_native`, `.github/workflows/release.yml`, Wave U3):**
   - Expanded `plates/native/emit` symbol/relocation table capacities (`MAX_FNS: 1,536 -> 2,560`, `MAX_CONSTS: 1,536 -> 2,048`, `MAX_RELOCS: 32,768 -> 49,152`, `tables: 163,840 -> 262,144`, `3,701/3,701` Z3 proofs).
   - Wired `cli/verify/imports::verify_spec_imports` and `--attestations <file>` directly into `plates/terrane_native/.trn/main/{00_core,20_verify}.trn` (`Stage 1 == Stage 2` bit-exact at `2,873,211 B`), verifying cross-profile `## Imports` attestation sidecars & bundles on bare metal with E2E coverage in `crates/terrane/tests/native_emit_e2e.rs`.
@@ -76,6 +63,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Full 9/9 Bare-Metal MCP Tool Parity (`plates/terrane_native/.trn/main/{50_mcp_graph,55_mcp_tools}.trn`, Wave Q2):**
   - Implemented stateful in-memory semantic graph storage (`terrane_graph_put` for both full modules and standalone `(fn ...)` upserts, `terrane_graph_snapshot` with deterministic BLAKE3 node & module root hashes), workspace-backed `terrane_check` / `terrane_prove`, inline `terrane_verify_spec`, and bare-metal native-compiled `terrane_run` (returning decoded `i64`/`bool`/`bytes`/`unit` values via `(host fs.exec ...)`), bringing zero-Rust `terrane-native mcp` to **9/9 (100%) MCP tool parity** (`Stage 1 == Stage 2` bit-exact at `2,410,875 B`).
   - Expanded `assert_native_mcp_stdio` in `crates/terrane/tests/native_emit_e2e.rs` to test all 9/9 MCP tools (12 sequential JSON-RPC 2.0 requests) against Stage-2 `terrane-native`.
+
+### Fixed
+- Map `## Topology` failures to canonical `stage: "dependencies"` in `cli/workspace/vm_report` and `cli/verify/scenarios`.
+- Reject inconclusive solver outcomes (`Unknown` / timeout / resource exhaustion) in `eval_expect_failure` so they cannot satisfy `## Expect Failure`.
+- Update stale v0.1 capability/type aliases (`console`, `text`, etc.) in `README.md` and `docs/Spec-Format.md`.
+- Emit `smt_vcgen` from directory in `scripts/build-site.sh` (PR #210) and align `site/tests/wasm_host.test.js` Wasm size assertions with the `ir_checker.trn.v.md` (`40 KB`) and `plates/compiler/_plate.trn.v.md` (`72 KB`) ceilings.
+
+## [0.3.0] - 2026-12-18
+
+### Fixed
+- Classify falsified fuzz properties as VerifiedMark scenario failures and emit
+  their replay seed and concrete inputs in the CLI report. Report replay seeds
+  for failed typed examples and sequence assertions.
+- Run the pinned VerifiedMark v0.2.2 shared proof, examples, and refutation
+  through the released Terrane CLI path in CI.
+
+### Added
 - **Bare-Metal WebAssembly Component Emission (`--component`) & Composition (`plate compose`) (`plates/terrane_native/`, Wave Q1):**
   - Added `cli/component` dependency to `plates/terrane_native/main.trn.v.md` and wired `cli/spec/ir_meta::encode_component_req`, `cli/component/emit::emit_component`, and `cli/component/compose::compose_components` into zero-Rust bare-metal `terrane-native` (`emit --component`, `build --component`, and `plate compose --dep <alias>=<provider.wasm> --out <out.wasm>` — **21/24** CLI commands now run natively with zero Rust/Wasmtime; `Stage 1 == Stage 2` bit-exact at `2,377,851 B`).
   - Added end-to-end bare-metal Component emission & composition tests in `crates/terrane/tests/native_emit_e2e.rs` and enforced `build --component`, `emit --component`, and `plate compose` in `.github/workflows/ci.yml`'s Zero-Rust bare-metal self-hosting gate.
