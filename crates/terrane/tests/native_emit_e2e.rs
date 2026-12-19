@@ -1920,4 +1920,62 @@ fn assert_native_verify_scenarios_and_witness(
     assert_eq!(wval["passed"], false);
     assert_eq!(wval["stage"], "proof");
     assert_eq!(wval["diagnostics"][0]["witness"]["inputs"]["value"], "7");
+    assert_native_verify_fuzz_and_witness(native_cli, root);
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn assert_native_verify_fuzz_and_witness(native_cli: &std::path::Path, root: &std::path::Path) {
+    for (spec, min_examples) in [
+        ("plates/examples/ring_math.trn.v.md", 105u64),
+        ("plates/std/alloc/blake3.trn.v.md", 24u64),
+        ("plates/std/alloc/heap.trn.v.md", 54u64),
+    ] {
+        let fj = std::process::Command::new(native_cli)
+            .current_dir(root)
+            .args(["verify", spec, "--json"])
+            .output()
+            .expect("run native verify fuzz spec");
+        assert!(
+            fj.status.success(),
+            "native verify {spec} failed: {}",
+            String::from_utf8_lossy(&fj.stdout)
+        );
+        let fval: serde_json::Value = serde_json::from_slice(&fj.stdout).expect("fuzz JSON");
+        assert_eq!(fval["passed"], true);
+        assert!(fval["summary"]["examples_checked"].as_u64().unwrap_or(0) >= min_examples);
+    }
+
+    let ftmp = std::env::temp_dir().join(format!("terrane_native_fuzz_wit_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&ftmp);
+    fs::create_dir_all(ftmp.join(".trn")).expect("mkdir fuzz_wit");
+    fs::write(
+        ftmp.join("bad_fuzz.trn.v.md"),
+        "# BadFuzz\n## Permissions\n- Only: `pure`\n## Behavior\n### `within_limit(value: int) -> bool`\nChecks limit.\n#### Fuzz (32 runs, `value`: int(-10..=20))\n- `within_limit(value) == (value <= 7)`\n",
+    )
+    .expect("write bad fuzz spec");
+    fs::write(
+        ftmp.join(".trn/bad_fuzz.trn"),
+        "(module bad_fuzz (fn within_limit (params (val value i64)) (eff) (ret bool) (body (ret (lt value 7)))))",
+    )
+    .expect("write bad fuzz trn");
+    let nf = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .args([
+            "verify",
+            "--json",
+            &ftmp.join("bad_fuzz.trn.v.md").display().to_string(),
+        ])
+        .output()
+        .expect("run native verify bad fuzz");
+    let _ = fs::remove_dir_all(&ftmp);
+    assert!(!nf.status.success(), "falsified fuzz spec must fail");
+    let nval: serde_json::Value = serde_json::from_slice(&nf.stdout).expect("bad fuzz JSON");
+    assert_eq!(nval["passed"], false);
+    assert_eq!(nval["stage"], "scenario");
+    assert_eq!(nval["diagnostics"][0]["witness"]["kind"], "fuzz");
+    assert!(nval["diagnostics"][0]["witness"]["seed"].is_u64());
+    assert_eq!(nval["diagnostics"][0]["witness"]["inputs"]["value"], "7");
 }

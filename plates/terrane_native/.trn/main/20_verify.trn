@@ -223,7 +223,7 @@
       (let wasm (call compiler/wasm_emit::emit_module contracted ast))
       (if (or (eq (len wasm) 0) (and (ge eff_wasm 0) (gt (len wasm) eff_wasm))) (then (ret false)))
       (store out 3 (len wasm))
-      (if (not (call run_native_spec_scenarios spec_src src out)) (then (ret false)))
+      (if (not (call run_native_spec_scenarios spec_src src out wit_sb)) (then (ret false)))
       (store out 0 1)
       (ret true)))
 
@@ -272,7 +272,8 @@
       (if passed
         (then (do (call sb::str_buf_push_u32_le w 0)))
         (else
-          (let stg (select (and (eq proved_n total_n) (gt wasm_b 0)) "scenario" "proof"))
+          (let stg (select (eq (load out 0) 2) "property"
+                     (select (and (eq proved_n total_n) (gt wasm_b 0)) "scenario" "proof")))
           (do (call sb::str_buf_push_u32_le w 1))
           (do (call sb::str_buf_push_u32_le w (len stg)))
           (do (call sb::str_buf_push_bytes w stg))
