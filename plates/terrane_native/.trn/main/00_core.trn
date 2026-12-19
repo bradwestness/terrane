@@ -198,16 +198,48 @@
         (then (do (host io.write_err "emit failed: static check error\n")) (ret 1)))
       (ret (call emit_checked_src src ast out_path is_native is_comp false))))
 
+  (fn host_is_windows
+    (params)
+    (eff fs)
+    (ret bool)
+    (body (ret (host fs.exists "C:\\Windows\\System32\\kernel32.dll"))))
+
+  (fn host_tmp_path
+    (params (ref name bytes) (val is_exe bool))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let b (call sb::str_buf_new 64))
+      (if (call host_is_windows)
+        (then
+          (do (call sb::str_buf_push_bytes b ".terrane_tmp_"))
+          (do (call sb::str_buf_push_bytes b name))
+          (if is_exe (then (do (call sb::str_buf_push_bytes b ".exe")))))
+        (else
+          (do (call sb::str_buf_push_bytes b "/tmp/"))
+          (do (call sb::str_buf_push_bytes b name))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn emit_native_for_host
+    (params (ref src bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (if (call host_is_windows)
+        (then (ret (call native/x86_64_pe/emit::emit_native_pe64_x86_64 src))))
+      (if (host fs.exists "/System/Library/CoreServices/SystemVersion.plist")
+        (then (ret (call native/arm64_macho/emit::emit_native_macho_arm64 src))))
+      (let self_exe (host fs.read_bytes "/proc/self/exe"))
+      (if (and (ge (len self_exe) 20) (eq (load_u8 self_exe 18) 183))
+        (then (ret (call native/arm64_elf/emit::emit_native_elf64_arm64 src))))
+      (ret (call native/x86_64_elf/emit::emit_native_elf64_x86_64 src))))
+
   (fn emit_native_quiet
     (params (ref src bytes) (ref out_path bytes))
     (eff alloc io fs)
     (ret i64)
     (body
-      (let is_mac (host fs.exists "/System/Library/CoreServices/SystemVersion.plist"))
-      (let_mut res (alloc_bytes 0))
-      (if is_mac
-        (then (set res (call native/emit::emit_native_macho_arm64 src)))
-        (else (set res (call native/emit::emit_native_elf64_x86_64 src))))
+      (let res (call emit_native_for_host src))
       (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
         (then
           (if (gt (len res) 1)

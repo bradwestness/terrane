@@ -167,10 +167,12 @@ pub(crate) fn emit_and_write_artifact(
 ) -> Result<(usize, &'static str)> {
     let (comp, aot, rel, native) = (f.has(31), f.has(6), f.has(29), f.has(34));
     let (bytes, kind) = if native {
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let (exp, kind) = ("emit_native_macho_arm64", "native ARM64 Mach-O");
-        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-        let (exp, kind) = ("emit_native_elf64_x86_64", "native Linux x86-64 ELF64");
+        let (exp, kind) = match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("macos", "aarch64") => ("emit_native_macho_arm64", "native ARM64 Mach-O"),
+            ("linux", "aarch64") => ("emit_native_elf64_arm64", "native Linux ARM64 ELF64"),
+            ("windows", "x86_64") => ("emit_native_pe64_x86_64", "native Windows x86-64 PE64"),
+            _ => ("emit_native_elf64_x86_64", "native Linux x86-64 ELF64"),
+        };
         (
             call_cli_framed_default(exp, &[WasmArg::Bytes(source.as_bytes())], 4_000_000_000)
                 .map_err(anyhow::Error::msg)?,
