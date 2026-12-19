@@ -1070,7 +1070,8 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
         let vfy = run_cli(&["verify", "plates/std/core/fmt.trn.v.md"]);
         assert_eq!(vfy.status.code(), Some(0));
         assert!(
-            String::from_utf8_lossy(&vfy.stdout).contains("77/77 proofs, 1061 B wasm"),
+            String::from_utf8_lossy(&vfy.stdout)
+                .contains("77/77 proofs, 10 scenarios, 1061 B wasm"),
             "verify stdout={}",
             String::from_utf8_lossy(&vfy.stdout)
         );
@@ -1845,4 +1846,38 @@ fn assert_native_serve_orders_api(native_cli: &std::path::Path, root: &std::path
     assert_eq!(vval["schema_version"], "verifiedmark-report/0.2");
     assert_eq!(vval["passed"], true);
     assert!(vval["summary"]["proofs_proved"].as_u64().unwrap_or(0) >= 40);
+    assert_eq!(vval["summary"]["examples_checked"].as_u64().unwrap_or(0), 8);
+
+    // Adversarial fail-closed bare-metal scenario check: wrong table expectation must fail with stage="scenario".
+    let stmp = std::env::temp_dir().join(format!("terrane_native_sc_fail_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&stmp);
+    fs::create_dir_all(stmp.join(".trn")).expect("mkdir sc_fail");
+    fs::write(
+        stmp.join("bad_ex.trn.v.md"),
+        "# bad_ex\n## Permissions\n- Only: `pure`\n## Behavior\n### `inc(x: int) -> int`\n| x | returns |\n| --- | --- |\n| 5 | 99 |\n",
+    )
+    .expect("write bad_ex spec");
+    fs::write(
+        stmp.join(".trn/bad_ex.trn"),
+        "(module bad_ex (fn inc (params (val x i64)) (eff) (ret i64) (body (ret (add x 1)))))",
+    )
+    .expect("write bad_ex trn");
+    let bad_vj = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .args([
+            "verify",
+            &stmp.join("bad_ex.trn.v.md").display().to_string(),
+            "--json",
+        ])
+        .output()
+        .expect("run native verify bad_ex --json");
+    let _ = fs::remove_dir_all(&stmp);
+    assert!(
+        !bad_vj.status.success(),
+        "wrong table example must fail closed on bare metal"
+    );
+    let bval: serde_json::Value =
+        serde_json::from_slice(&bad_vj.stdout).expect("bad_ex JSON report");
+    assert_eq!(bval["passed"], false);
+    assert_eq!(bval["diagnostics"][0]["stage"], "scenario");
 }

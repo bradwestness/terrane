@@ -325,7 +325,7 @@
       (let root (select (gt (len target) 0) target "plates"))
       (let listing (host fs.list root))
       (let ln (len listing))
-      (let metrics (alloc 4))
+      (let metrics (alloc 5))
       (let_mut pos 0)
       (let_mut total 0)
       (let_mut passed 0)

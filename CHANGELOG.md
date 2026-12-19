@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the released Terrane CLI path in CI.
 
 ### Added
+- **Bare-Metal Scenario, Table, Property & Stateful Verification (`plates/terrane_native/.trn/main/28_scenarios.trn`, Wave S1):**
+  - Added bare-metal scenario compiler & executor (`28_scenarios.trn`) to `terrane-native verify`, decoding `scenarios_tlv` from `cli/spec/hydrate::parse_spec_full` and natively compiling/executing `| table |`, `#### Case`, `property(seeds: N)` (via `compiler/spec_values::{sample_range, eval_oracle_sexpr}`), `Sequence`, and `#### Scenario` (including in-memory `db.*` + HTTP response envelope `status ==` / `returns contains` assertions) on bare metal with zero Rust or Wasmtime (`Stage 1 == Stage 2` bit-exact at `2,625,531 B`).
+  - Verified live bare-metal execution of `8/8` stateful `orders_api` scenarios and `171` `plates/std/core` examples/tables, plus adversarial fail-closed rejection (`passed: false`, `stage: "scenario"`) in `crates/terrane/tests/native_emit_e2e.rs` and `.github/workflows/ci.yml`.
 - **Bare-Metal `terrane-native verify --json` (`verifiedmark-report/0.2`) & CI Gate (Wave R3):**
   - Wired `cli/workspace/vm_report::format_verifiedmark_report_json` into `plates/terrane_native/.trn/main/20_verify.trn` (`verify <spec|dir> --json` and `plate verify <name> --json`), emitting canonical `verifiedmark-report/0.2` JSON directly on bare metal with zero Rust and zero Wasmtime (`Stage 1 == Stage 2` bit-exact at `2,575,995 B`).
   - Added bare-metal `verify --json` schema validation in both `crates/terrane/tests/native_emit_e2e.rs` and `.github/workflows/ci.yml`, and ratcheted `scripts/rust-loc-budget.txt` to `13,457` LOC.
