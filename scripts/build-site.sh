@@ -40,7 +40,7 @@ cargo build --manifest-path "$ROOT/Cargo.toml" -p terrane --bin terrane "${CARGO
 "$BIN" emit "$ROOT/plates/compiler/.trn/sexpr_lexer.trn" -o "$OUT/wasm/sexpr_lexer.wasm"
 "$BIN" emit "$ROOT/plates/compiler/.trn/sexpr_parser.trn" -o "$OUT/wasm/sexpr_parser.wasm"
 "$BIN" emit "$ROOT/plates/compiler/.trn/ir_checker.trn" -o "$OUT/wasm/ir_checker.wasm"
-"$BIN" emit "$ROOT/plates/compiler/.trn/smt_vcgen.trn" -o "$OUT/wasm/smt_vcgen.wasm"
+"$BIN" emit "$ROOT/plates/compiler/.trn/smt_vcgen" -o "$OUT/wasm/smt_vcgen.wasm"
 "$BIN" emit "$ROOT/plates/compiler/.trn/wasm_emit.trn" -o "$OUT/wasm/wasm_emit.wasm"
 "$BIN" emit "$ROOT/plates/compiler/.trn/spec_parser.trn" -o "$OUT/wasm/spec_parser.wasm"
 "$BIN" emit "$ROOT/plates/compiler/.trn/plate_linker.trn" -o "$OUT/wasm/plate_linker.wasm"
