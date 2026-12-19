@@ -137,18 +137,15 @@ impl SimHttpResponse {
 
 /// Deterministic mock TCP/UDP peer endpoint configured for `SimNet` (`Effect::Net`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SimNetPeer {
     /// Ordered scripted replies enqueued into the socket inbox on each delivered `net.send`.
-    #[serde(default)]
     pub replies: Vec<Vec<u8>>,
     /// Virtual latency in milliseconds added to the sandbox clock on connect/send.
-    #[serde(default)]
     pub latency_ms: i64,
     /// When `true` and `replies` are exhausted, echoes sent frames back into the socket inbox.
-    #[serde(default)]
     pub echo: bool,
     /// Deterministic DST packet-drop interval (`N > 0` drops every `N`-th `net.send` attempt).
-    #[serde(default)]
     pub drop_every: u64,
 }
 
@@ -356,7 +353,8 @@ impl Default for RunConfig {
 }
 
 /// Deterministic execution result and resource profile from running a Terrane Wasm module.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RunResult {
     /// Executed export function name.
     pub function: String,
@@ -375,57 +373,41 @@ pub struct RunResult {
     /// Bytes bump-allocated in linear memory arena (0 if no arena used).
     pub arena_bytes_used: u32,
     /// Number of losing `(race ...)` branches deterministically cancelled.
-    #[serde(default)]
     pub async_cancellations: u64,
     /// Number of `fs.read_bytes` calls executed.
-    #[serde(default)]
     pub fs_reads: u64,
     /// Number of successful `fs.write_bytes` / `fs.delete` calls executed.
-    #[serde(default)]
     pub fs_writes: u64,
     /// Final deterministic virtual filesystem snapshot after execution.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub fs_files: BTreeMap<String, Vec<u8>>,
     /// Number of `http.get` / `http.post` calls executed.
-    #[serde(default)]
     pub http_requests: u64,
     /// Number of HTTP requests blocked by confinement, read-only mode, or DST offline faults.
-    #[serde(default)]
     pub http_blocked: u64,
     /// Number of `db.get` calls executed.
-    #[serde(default)]
     pub db_reads: u64,
     /// Number of successful `db.put` / `db.delete` calls executed.
-    #[serde(default)]
     pub db_writes: u64,
     /// Number of database operations blocked by prefix confinement, read-only mode, or DST faults.
-    #[serde(default)]
     pub db_blocked: u64,
     /// Final deterministic virtual database snapshot after execution.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub db_entries: BTreeMap<String, Vec<u8>>,
     /// Number of successful `chan.send` stream pushes executed.
-    #[serde(default)]
     pub chan_sends: u64,
     /// Number of successful `chan.recv` stream pops executed.
-    #[serde(default)]
     pub chan_recvs: u64,
     /// Number of backpressure/closed/oversized rejections on `chan.send`.
-    #[serde(default)]
     pub chan_backpressure: u64,
     /// Number of successful `net.connect` calls executed.
-    #[serde(default)]
     pub net_connects: u64,
     /// Number of delivered `net.send` frames.
-    #[serde(default)]
     pub net_sends: u64,
     /// Number of received `net.recv` frames.
-    #[serde(default)]
     pub net_recvs: u64,
     /// Number of `net.send` frames dropped by deterministic DST fault injection.
-    #[serde(default)]
     pub net_drops: u64,
     /// Number of `SimNet` calls blocked by address confinement, invalid address, or offline mode.
-    #[serde(default)]
     pub net_blocked: u64,
 }

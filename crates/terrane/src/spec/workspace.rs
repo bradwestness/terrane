@@ -208,7 +208,8 @@ fn verify_one_planned(
 
     let mut effective_cfg = cfg.clone();
     effective_cfg.local_source_path = Some(module_path.clone());
-    if !effective_spec.deps.is_empty() {
+    effective_cfg.spec_path = Some(spec_path.clone());
+    if !effective_spec.deps.is_empty() || !effective_spec.v02_implements_tlv.is_empty() {
         effective_cfg.plate_search_roots = crate::spec::test_runner::infer_plate_search_roots(
             &spec_path,
             &effective_cfg.plate_search_roots,

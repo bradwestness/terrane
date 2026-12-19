@@ -212,7 +212,7 @@ Splits a canonical single-backtick `Simulate` rule bullet `` `fn(args...) <op> e
 
 ### `parse_sm_bullet(bullet: bytes) -> bytes`
 
-Parses a `### State Machine` metadata bullet (`- Terminal check: <fn>`, `- Accepted: <Variant>`, or `- Rejected: <Variant>`), returning `[1, kind: u8, ident...]` (`1=terminal_check`, `2=accepted`, `3=rejected`) or `[0, utf8 error]`.
+Parses a `State Machine` metadata bullet (`- Terminal check: <fn>`, `- Accepted: <Variant>`, `- Rejected: <Variant>`, or `- Verify: <fn>`), returning `[1, kind: u8, ident...]` (`1=terminal_check`, `2=accepted`, `3=rejected`, `4=verify`) or `[0, utf8 error]`.
 
 - Returns `len(result) > 0`
 
@@ -221,6 +221,7 @@ Parses a `### State Machine` metadata bullet (`- Terminal check: <fn>`, `- Accep
 | "Terminal check: `is_done`" | b"\x01\x01is_done" |
 | "Accepted: Ok" | b"\x01\x02Ok" |
 | "Rejected: Err" | b"\x01\x03Err" |
+| "Verify: `step_order`" | b"\x01\x04step_order" |
 
 ### `validate_sm_transitions(param_count: int, has_diagram: bool, terms_tlv: bytes, edges_tlv: bytes) -> bytes`
 

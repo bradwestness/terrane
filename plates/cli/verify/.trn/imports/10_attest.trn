@@ -1,0 +1,425 @@
+; VerifiedMark Core 0.2 `## Imports` attestation receipt lookup, validation, digest verification,
+; capability attenuation, and `verify_spec_imports` entrypoint.
+(module cli/verify/imports
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/sha256 as sha256)
+  (use std/alloc/blake3 as blake3)
+  (use std/core/cursor as cur)
+  (use std/json/parser as jp)
+  (use std/fs/file as fs)
+
+  (fn read_u32_at
+    (params (ref src bytes) (mut pos buf))
+    (eff)
+    (req (ge (len pos) 2))
+    (ret i64)
+    (body
+      (let p (load pos 0))
+      (if (or (lt p 0) (gt p (len src)) (lt (sub (len src) p) 4))
+        (then (store pos 1 1) (ret 0)))
+      (let v (call cur::read_u32_le src p))
+      (store pos 0 (add p 4))
+      (store pos 1 0)
+      (ret v)))
+
+  (fn read_i64_at
+    (params (ref src bytes) (mut pos buf))
+    (eff)
+    (req (ge (len pos) 2))
+    (ret i64)
+    (body
+      (let p (load pos 0))
+      (if (or (lt p 0) (gt p (len src)) (lt (sub (len src) p) 8))
+        (then (store pos 1 1) (ret 0)))
+      (let v (call cur::read_i64_le src p))
+      (store pos 0 (add p 8))
+      (store pos 1 0)
+      (ret v)))
+
+  (fn read_u32_bytes
+    (params (ref src bytes) (mut pos buf))
+    (eff alloc)
+    (req (ge (len pos) 2))
+    (ret bytes)
+    (body
+      (let l (call read_u32_at src pos))
+      (let p (load pos 0))
+      (if (or (ne (load pos 1) 0) (lt p 0) (gt p (len src)) (lt l 0) (gt l (sub (len src) p)))
+        (then (store pos 1 1) (ret (alloc_bytes 0))))
+      (store pos 0 (add p l))
+      (ret (call safe_slice src p l))))
+
+  (fn strip_dot_slash
+    (params (ref p bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (and (ge (len p) 2) (eq (load_u8 p 0) 46) (eq (load_u8 p 1) 47))
+        (then (ret (call safe_slice p 2 (sub (len p) 2)))))
+      (ret p)))
+
+  (fn spec_path_matches
+    (params (ref cand bytes) (ref resolved bytes) (ref raw_p bytes) (ref base bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let c (call strip_dot_slash cand))
+      (let r (call strip_dot_slash raw_p))
+      (if (or (call cur::bytes_eq c resolved) (call cur::bytes_eq c r) (call cur::bytes_eq c base))
+        (then (ret true)))
+      (ret (call cur::bytes_eq (call path_basename c) base))))
+
+  ; Checks whether `src[s..e]` is a valid `verifiedmark-<slug>/<maj>.<min>` profile ID
+  ; compatible with the imported spec's filename extension.
+  (fn is_valid_profile_for_spec
+    (params (ref prof bytes) (ref spec_path bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let pn (len prof))
+      (if (lt pn 18) (then (ret false)))
+      (if (not (call cur::slices_eq prof 0 13 "verifiedmark-" 0 13)) (then (ret false)))
+      (let_mut sl -1)
+      (let_mut i 13)
+      (while (inv (and (ge i 13) (le i pn) (ge sl -1) (lt sl pn))) (decreases (sub pn i)) (lt i pn)
+        (let ch (load_u8 prof i))
+        (if (eq ch 47) (then (set sl i) (break)))
+        (if (not (or (and (ge ch 97) (le ch 122)) (and (ge ch 48) (le ch 57)) (eq ch 45)))
+          (then (ret false)))
+        (set i (add i 1)))
+      (if (or (le sl 13) (ge (add sl 3) pn)) (then (ret false)))
+      ; Version must be `<digits>.<digits>`
+      (let_mut dot -1)
+      (set i (add sl 1))
+      (while (inv (and (ge i (add sl 1)) (le i pn) (ge dot -1) (lt dot pn))) (decreases (sub pn i)) (lt i pn)
+        (let ch (load_u8 prof i))
+        (if (eq ch 46)
+          (then (if (ge dot 0) (then (ret false))) (set dot i))
+          (else (if (not (and (ge ch 48) (le ch 57))) (then (ret false)))))
+        (set i (add i 1)))
+      (if (or (le dot (add sl 1)) (ge (add dot 1) pn)) (then (ret false)))
+      ; Match filename extension -> profile prefix
+      (if (or (call has_suffix_ci spec_path ".trn.v.md") (call has_suffix_ci spec_path ".wasm.v.md"))
+        (then (ret (call cur::slices_eq prof 0 18 "verifiedmark-wasm/" 0 18))))
+      (if (call has_suffix_ci spec_path ".cs.v.md")
+        (then (ret (call cur::slices_eq prof 0 20 "verifiedmark-dotnet/" 0 20))))
+      (if (call has_suffix_ci spec_path ".rs.v.md")
+        (then (ret (call cur::slices_eq prof 0 18 "verifiedmark-rust/" 0 18))))
+      (if (call has_suffix_ci spec_path ".py.v.md")
+        (then (ret (call cur::slices_eq prof 0 20 "verifiedmark-python/" 0 20))))
+      (if (or (call has_suffix_ci spec_path ".ts.v.md") (call has_suffix_ci spec_path ".js.v.md"))
+        (then (ret (call cur::slices_eq prof 0 24 "verifiedmark-typescript/" 0 24))))
+      (if (call has_suffix_ci spec_path ".go.v.md")
+        (then (ret (call cur::slices_eq prof 0 16 "verifiedmark-go/" 0 16))))
+      (ret true)))
+
+  (fn is_lower_hex64
+    (params (ref s bytes) (val off i64))
+    (eff)
+    (req (and (ge off 0) (le off (len s))))
+    (ret bool)
+    (body
+      (if (ne (sub (len s) off) 64) (then (ret false)))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 64))) (decreases (sub 64 i)) (lt i 64)
+        (let c (load_u8 s (add off i)))
+        (if (not (or (and (ge c 48) (le c 57)) (and (ge c 97) (le c 102)))) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Verifies `expected` (`sha256:<64 hex>` or `blake3:<64 hex>`) against `data`.
+  (fn verify_digest_match
+    (params (ref data bytes) (ref expected bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let en (len expected))
+      (if (and (eq en 71) (call cur::slices_eq expected 0 7 "sha256:" 0 7) (call is_lower_hex64 expected 7))
+        (then
+          (let got (call sha256::sha256_hex data))
+          (ret (call cur::slices_eq expected 7 64 got 0 64))))
+      (if (and (eq en 71) (call cur::slices_eq expected 0 7 "blake3:" 0 7) (call is_lower_hex64 expected 7))
+        (then
+          (let got (call blake3::blake3_hex data))
+          (ret (call cur::slices_eq expected 7 64 got 0 64))))
+      (ret false)))
+
+  ; Scans a JSON object `src[s..e]` for a string key matching `(resolved, raw_p, base)`.
+  ; Returns the unescaped string value if found, else `""`.
+  (fn json_obj_find_matching_str
+    (params (ref src bytes) (val s i64) (val e i64) (ref resolved bytes) (ref raw_p bytes) (ref base bytes))
+    (eff alloc)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bytes)
+    (body
+      (let p0 (call trim_l src s e))
+      (if (or (ge p0 e) (ne (load_u8 src p0) 123)) (then (ret (alloc_bytes 0))))
+      (let_mut p (add p0 1))
+      (let_mut guard 0)
+      (while (inv (and (ge p p0) (le p e) (ge guard 0) (le guard 512)))
+        (decreases (sub 512 guard)) (and (lt p e) (lt guard 512))
+        (set p (call trim_l src p e))
+        (if (or (ge p e) (eq (load_u8 src p) 125)) (then (break)))
+        (if (eq (load_u8 src p) 44) (then (set p (add p 1)) (set p (call trim_l src p e))))
+        (if (or (ge p e) (ne (load_u8 src p) 34)) (then (break)))
+        (let ke (call jp::skip_value src p e))
+        (if (or (le ke p) (gt ke e)) (then (break)))
+        (let kstr (call jp::unescape_string src p ke))
+        (let col (call trim_l src ke e))
+        (if (or (ge col e) (ne (load_u8 src col) 58)) (then (break)))
+        (let vs (call trim_l src (add col 1) e))
+        (let ve (call jp::skip_value src vs e))
+        (if (or (le ve vs) (gt ve e)) (then (break)))
+        (if (and (eq (call jp::value_kind src vs ve) 4)
+                 (call spec_path_matches kstr resolved raw_p base))
+          (then (ret (call jp::unescape_string src vs ve))))
+        (set p ve)
+        (set guard (add guard 1)))
+      (ret (alloc_bytes 0))))
+
+  ; Verifies every `(artifact_rel, expected_digest)` entry in `extensions.artifact_digests`.
+  (fn verify_artifact_digests
+    (params (ref src bytes) (val s i64) (val e i64) (ref spec_rel bytes)
+            (mut fails_sb sb::StrBuf) (mut fc buf))
+    (eff alloc fs)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge (len fc) 1)
+              (ge (get fails_sb count) 0) (le (get fails_sb count) (len (get fails_sb data)))))
+    (ens (and (ge (get fails_sb count) 0) (le (get fails_sb count) (len (get fails_sb data)))))
+    (ret bool)
+    (body
+      (let p0 (call trim_l src s e))
+      (if (or (ge p0 e) (ne (load_u8 src p0) 123)) (then (ret true)))
+      (let_mut p (add p0 1))
+      (let_mut ok true)
+      (let_mut guard 0)
+      (while (inv (and (ge p p0) (le p e) (ge guard 0) (le guard 256)
+                       (ge (get fails_sb count) 0) (le (get fails_sb count) (len (get fails_sb data)))))
+        (decreases (sub 256 guard)) (and (lt p e) (lt guard 256))
+        (set p (call trim_l src p e))
+        (if (or (ge p e) (eq (load_u8 src p) 125)) (then (break)))
+        (if (eq (load_u8 src p) 44) (then (set p (add p 1)) (set p (call trim_l src p e))))
+        (if (or (ge p e) (ne (load_u8 src p) 34)) (then (break)))
+        (let ke (call jp::skip_value src p e))
+        (if (or (le ke p) (gt ke e)) (then (break)))
+        (let art_rel (call jp::unescape_string src p ke))
+        (let col (call trim_l src ke e))
+        (if (or (ge col e) (ne (load_u8 src col) 58)) (then (break)))
+        (let vs (call trim_l src (add col 1) e))
+        (let ve (call jp::skip_value src vs e))
+        (if (or (le ve vs) (gt ve e)) (then (break)))
+        (let exp_d (call jp::unescape_string src vs ve))
+        (let art_path (call resolve_rel_path spec_rel art_rel))
+        (if (or (eq (len art_path) 0) (not (call fs::exists art_path)))
+          (then
+            (let m (call sb::str_buf_new 128))
+            (do (call sb::str_buf_push_bytes m "attested artifact digest target '"))
+            (do (call sb::str_buf_push_bytes m art_rel))
+            (do (call sb::str_buf_push_bytes m "' not found"))
+            (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
+            (set ok false))
+          (else
+            (let adata (call fs::read_bytes art_path))
+            (if (not (call verify_digest_match adata exp_d))
+              (then
+                (let m (call sb::str_buf_new 128))
+                (do (call sb::str_buf_push_bytes m "artifact digest mismatch for '"))
+                (do (call sb::str_buf_push_bytes m art_rel))
+                (do (call sb::str_buf_push_u8 m 39))
+                (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
+                (set ok false)))))
+        (set p ve)
+        (set guard (add guard 1)))
+      (ret ok)))
+
+  (fn check_no_error_diagnostics
+    (params (ref src bytes) (val s i64) (val e i64))
+    (eff alloc)
+    (req (and (ge s 0) (le s e) (le e (len src))))
+    (ret bool)
+    (body
+      (let dcnt (call jp::array_len src s e))
+      (if (lt dcnt 0) (then (ret false)))
+      (let sp (alloc 2))
+      (let sev_sp (alloc 2))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i 4096))) (decreases (sub 4096 i)) (and (lt i dcnt) (lt i 4096))
+        (if (ne (call jp::array_get_span src s e i sp) 1) (then (ret false)))
+        (let ds (load sp 0)) (let de (load sp 1))
+        (if (or (lt ds 0) (lt de ds) (gt de (len src))) (then (ret false)))
+        (let hs (call jp::object_find_span src ds de "severity" sev_sp))
+        (if (ne hs 1) (then (ret false)))
+        (let ss (load sev_sp 0)) (let se (load sev_sp 1))
+        (if (or (lt ss 0) (lt se ss) (gt se (len src))) (then (ret false)))
+        (let sev (call jp::unescape_string src ss se))
+        (if (not (call cur::bytes_eq sev "warning")) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  ; Validates a matched `verifiedmark-report/0.2` JSON object at `rep[rs..re]`.
+  (fn validate_attestation_report
+    (params (ref rep bytes) (val rs i64) (val re i64)
+            (ref resolved bytes) (ref raw_p bytes) (ref base bytes) (ref imp_bytes bytes)
+            (mut fails_sb sb::StrBuf) (mut fc buf))
+    (eff alloc fs)
+    (req (and (ge rs 0) (le rs re) (le re (len rep)) (ge (len fc) 1)
+              (ge (get fails_sb count) 0) (le (get fails_sb count) (len (get fails_sb data)))))
+    (ens (and (ge (get fails_sb count) 0) (le (get fails_sb count) (len (get fails_sb data)))))
+    (ret bool)
+    (body
+      (let rn (len rep))
+      (let sp (alloc 2))
+      (if (ne (call jp::object_find_span rep rs re "schema_version" sp) 1)
+        (then (do (call push_dep_fail fails_sb fc "attestation missing schema_version")) (ret false)))
+      (let sv_s (load sp 0)) (let sv_e (load sp 1))
+      (if (or (lt sv_s 0) (lt sv_e sv_s) (gt sv_e rn))
+        (then (do (call push_dep_fail fails_sb fc "attestation invalid schema_version span")) (ret false)))
+      (let sv (call jp::unescape_string rep sv_s sv_e))
+      (if (not (call cur::bytes_eq sv "verifiedmark-report/0.2"))
+        (then (do (call push_dep_fail fails_sb fc "attestation schema_version must be verifiedmark-report/0.2")) (ret false)))
+      (if (ne (call jp::object_find_span rep rs re "passed" sp) 1)
+        (then (do (call push_dep_fail fails_sb fc "attestation missing 'passed' field")) (ret false)))
+      (let pa_s (load sp 0)) (let pa_e (load sp 1))
+      (if (or (lt pa_s 0) (lt pa_e pa_s) (gt pa_e rn))
+        (then (do (call push_dep_fail fails_sb fc "attestation invalid 'passed' field")) (ret false)))
+      (if (ne (call jp::parse_bool_span rep pa_s pa_e) 1)
+        (then
+          (let m (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes m "imported spec '"))
+          (do (call sb::str_buf_push_bytes m raw_p))
+          (do (call sb::str_buf_push_bytes m "' attestation did not pass (passed != true)"))
+          (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
+          (ret false)))
+      (if (eq (call jp::object_find_span rep rs re "stage" sp) 1)
+        (then
+          (let st_s (load sp 0)) (let st_e (load sp 1))
+          (if (or (lt st_s 0) (lt st_e st_s) (gt st_e rn))
+            (then (do (call push_dep_fail fails_sb fc "attestation invalid stage")) (ret false)))
+          (let stg (call jp::unescape_string rep st_s st_e))
+          (if (not (call cur::bytes_eq stg "ok"))
+            (then (do (call push_dep_fail fails_sb fc "attestation stage is not 'ok'")) (ret false)))))
+      (if (eq (call jp::object_find_span rep rs re "diagnostics" sp) 1)
+        (then
+          (let di_s (load sp 0)) (let di_e (load sp 1))
+          (if (or (lt di_s 0) (lt di_e di_s) (gt di_e rn))
+            (then (do (call push_dep_fail fails_sb fc "attestation invalid diagnostics")) (ret false)))
+          (if (not (call check_no_error_diagnostics rep di_s di_e))
+            (then (do (call push_dep_fail fails_sb fc "attestation contains error diagnostics")) (ret false)))))
+      (if (ne (call jp::object_find_span rep rs re "profile" sp) 1)
+        (then (do (call push_dep_fail fails_sb fc "attestation missing profile identifier")) (ret false)))
+      (let pr_s (load sp 0)) (let pr_e (load sp 1))
+      (if (or (lt pr_s 0) (lt pr_e pr_s) (gt pr_e rn))
+        (then (do (call push_dep_fail fails_sb fc "attestation invalid profile identifier")) (ret false)))
+      (let prof (call jp::unescape_string rep pr_s pr_e))
+      (if (not (call is_valid_profile_for_spec prof resolved))
+        (then
+          (let m (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes m "attestation profile '"))
+          (do (call sb::str_buf_push_bytes m prof))
+          (do (call sb::str_buf_push_bytes m "' does not match imported spec '"))
+          (do (call sb::str_buf_push_bytes m raw_p))
+          (do (call sb::str_buf_push_u8 m 39))
+          (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
+          (ret false)))
+      (if (ne (call jp::object_find_span rep rs re "digests" sp) 1)
+        (then
+          (let m (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes m "attestation for '"))
+          (do (call sb::str_buf_push_bytes m raw_p))
+          (do (call sb::str_buf_push_bytes m "' is missing 'digests' map"))
+          (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
+          (ret false)))
+      (let dg_s (load sp 0)) (let dg_e (load sp 1))
+      (if (or (lt dg_s 0) (lt dg_e dg_s) (gt dg_e rn))
+        (then (do (call push_dep_fail fails_sb fc "attestation invalid digests span")) (ret false)))
+      (let dig (call json_obj_find_matching_str rep dg_s dg_e resolved raw_p base))
+      (if (eq (len dig) 0)
+        (then
+          (let m (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes m "attestation 'digests' does not cover imported spec '"))
+          (do (call sb::str_buf_push_bytes m raw_p))
+          (do (call sb::str_buf_push_u8 m 39))
+          (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
+          (ret false)))
+      (if (not (call verify_digest_match imp_bytes dig))
+        (then
+          (let m (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes m "stale attestation for '"))
+          (do (call sb::str_buf_push_bytes m raw_p))
+          (do (call sb::str_buf_push_bytes m "': spec content digest mismatch"))
+          (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
+          (ret false)))
+      ; Optional `extensions.artifact_digests` check
+      (if (eq (call jp::object_find_span rep rs re "extensions" sp) 1)
+        (then
+          (let ex_s (load sp 0)) (let ex_e (load sp 1))
+          (if (and (ge ex_s 0) (le ex_s ex_e) (le ex_e rn))
+            (then
+              (let asp (alloc 2))
+              (if (eq (call jp::object_find_span rep ex_s ex_e "artifact_digests" asp) 1)
+                (then
+                  (let ad_s (load asp 0)) (let ad_e (load asp 1))
+                  (if (and (ge ad_s 0) (le ad_s ad_e) (le ad_e rn))
+                    (then
+                      (if (not (call verify_artifact_digests rep ad_s ad_e resolved fails_sb fc))
+                        (then (ret false)))))))))))
+      (ret true)))
+
+  ; Searches an `--attestations` JSON bundle for a report matching `(resolved, raw_p, base)`.
+  ; Writes `[start, end]` into `out_sp` and returns `true` if matched.
+  (fn find_report_in_bundle
+    (params (ref att bytes) (val s i64) (val e i64)
+            (ref resolved bytes) (ref raw_p bytes) (ref base bytes) (mut out_sp buf))
+    (eff alloc)
+    (req (and (ge s 0) (le s e) (le e (len att)) (ge (len out_sp) 2)))
+    (ret bool)
+    (body
+      (let an (len att))
+      (let k (call jp::value_kind att s e))
+      (let sp (alloc 2))
+      (let rsp (alloc 2))
+      (if (eq k 5)
+        (then
+          (let n (call jp::array_len att s e))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i 512))) (decreases (sub 512 i)) (and (lt i n) (lt i 512))
+            (if (eq (call jp::array_get_span att s e i sp) 1)
+              (then
+                (let es (load sp 0)) (let ee (load sp 1))
+                (if (and (ge es 0) (le es ee) (le ee an))
+                  (then
+                    ; Envelope `{"spec": "...", "report": {...}}`
+                    (if (eq (call jp::object_find_span att es ee "spec" rsp) 1)
+                      (then
+                        (let s0 (load rsp 0)) (let e0 (load rsp 1))
+                        (if (and (ge s0 0) (le s0 e0) (le e0 an))
+                          (then
+                            (if (call spec_path_matches (call jp::unescape_string att s0 e0) resolved raw_p base)
+                              (then
+                                (if (eq (call jp::object_find_span att es ee "report" rsp) 1)
+                                  (then (store out_sp 0 (load rsp 0)) (store out_sp 1 (load rsp 1)) (ret true)))))))))
+                    ; Direct report object with matching `digests`
+                    (if (eq (call jp::object_find_span att es ee "digests" rsp) 1)
+                      (then
+                        (let d0 (load rsp 0)) (let d1 (load rsp 1))
+                        (if (and (ge d0 0) (le d0 d1) (le d1 an))
+                          (then
+                            (if (gt (len (call json_obj_find_matching_str att d0 d1 resolved raw_p base)) 0)
+                              (then (store out_sp 0 es) (store out_sp 1 ee) (ret true)))))))))))
+            (set i (add i 1)))
+          (ret false)))
+      (if (eq k 6)
+        (then
+          (if (eq (call jp::object_find_span att s e "digests" rsp) 1)
+            (then
+              (let d0 (load rsp 0)) (let d1 (load rsp 1))
+              (if (and (ge d0 0) (le d0 d1) (le d1 an))
+                (then
+                  (if (gt (len (call json_obj_find_matching_str att d0 d1 resolved raw_p base)) 0)
+                    (then (store out_sp 0 s) (store out_sp 1 e) (ret true)))))))
+          (if (eq (call jp::object_find_span att s e "reports" rsp) 1)
+            (then
+              (let r0 (load rsp 0)) (let r1 (load rsp 1))
+              (if (and (ge r0 0) (le r0 r1) (le r1 an))
+                (then (ret (call find_report_in_bundle att r0 r1 resolved raw_p base out_sp))))))))
+      (ret false)))
+)

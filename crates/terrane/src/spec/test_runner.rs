@@ -115,7 +115,6 @@ fn push_budget_hdr(w: &mut TlvWriter, b: &Budget) {
     );
     w.push_i64(b.max_arena_bytes.map_or(-1, i64::from));
 }
-
 pub(crate) fn run_all_scenarios(
     spec: &Spec,
     module: &Module,
@@ -147,9 +146,10 @@ pub(crate) fn run_all_scenarios(
     } else {
         &spec.scenarios_tlv
     };
+    let src = crate::ir::format_module(module);
     let mod_meta = crate::wasm::call_cli_bytes(
         "encode_scenario_module_meta",
-        &[WasmArg::Bytes(crate::ir::format_module(module).as_bytes())],
+        &[WasmArg::Bytes(src.as_bytes())],
         500_000_000,
     )
     .unwrap_or_else(|_| vec![0u8; 8]);
@@ -173,7 +173,6 @@ pub(crate) fn run_all_scenarios(
         failures,
     )
 }
-
 pub(crate) fn run_extremal_budget_stress(
     budget: &Budget,
     exports_tlv: &[u8],
@@ -197,7 +196,6 @@ pub(crate) fn run_extremal_budget_stress(
         failures,
     )
 }
-
 /// Evaluates an `## Expect Failure` contract against a [`VerifyReport`] via `cli.wasm`.
 #[must_use]
 pub fn eval_expect_failure(exp: &ExpectFailure, rep: &VerifyReport) -> (bool, Vec<VerifyFailure>) {

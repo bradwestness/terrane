@@ -434,6 +434,7 @@
       (let_mut tc_off -1) (let_mut tc_len 0)
       (let_mut acc_off -1) (let_mut acc_len 0)
       (let_mut rej_off -1) (let_mut rej_len 0)
+      (let_mut has_ver false)
       (let_mut i 0)
       (while
         (inv (and (ge i 0) (le i bullet_cnt)))
@@ -467,7 +468,12 @@
                 (if (eq mk 3)
                   (then
                     (if (ge rej_off 0) (then (ret (call err_at ln "duplicate 'Rejected' in '### State Machine'"))))
-                    (set rej_off vo) (set rej_len vl)))))))
+                    (set rej_off vo) (set rej_len vl))
+                  (else
+                    (if (eq mk 4)
+                      (then
+                        (if has_ver (then (ret (call err_at ln "duplicate 'Verify' in 'State Machine'"))))
+                        (set has_ver true)))))))))
         (set i (add i 1)))
 
       ; Build terms_tlv & edges_tlv for validate_sm_transitions

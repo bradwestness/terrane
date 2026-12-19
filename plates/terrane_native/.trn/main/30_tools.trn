@@ -76,14 +76,24 @@
       (if (not (host fs.exists spec_path))
         (then (do (host io.write_err "error: spec file not found\n")) (ret 1)))
       (let src (host fs.read_bytes spec_path))
-      (let sbuf (call compiler/spec_parser::parse_spec_md src))
-      (if (or (lt (len sbuf) 16) (ne (load sbuf 0) 0))
-        (then (do (host io.write_err "error: spec parse failed\n")) (ret 1)))
-      (let wit (call compiler/orchestrator::emit_wit src sbuf))
-      (if (eq (len wit) 0)
-        (then (do (host io.write_err "error: wit emission failed\n")) (ret 1)))
-      (do (host io.write_bytes wit))
-      (ret 0)))
+      (let mod_file (call resolve_companion_trn spec_path))
+      (let mod_dir (call resolve_companion_stem spec_path))
+      (let mod_target (select (host fs.exists mod_file) mod_file mod_dir))
+      (let_mut mod_src (alloc_bytes 0))
+      (if (le (len mod_target) 2048)
+        (then
+          (let mr (call cli/plate/parts::read_module_at_path mod_target))
+          (if (and (gt (len mr) 1) (eq (load_u8 mr 0) 0))
+            (then (set mod_src (subslice_bytes mr 1 (sub (len mr) 1)))))))
+      (if (and (le (len src) 16777216) (le (len mod_src) 4194303))
+        (then
+          (let res (call cli/doc/openapi::export_wit_with_module src mod_src))
+          (if (and (gt (len res) 1) (eq (load_u8 res 0) 0))
+            (then
+              (do (host io.write_bytes (subslice_bytes res 1 (sub (len res) 1))))
+              (ret 0)))))
+      (do (host io.write_err "error: wit emission failed\n"))
+      (ret 1)))
 
   ; `terrane-native openapi <spec> [--out <file>]`
   (fn run_openapi

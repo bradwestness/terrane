@@ -30,14 +30,12 @@ pub(crate) fn verify_spec_file(
     let mut report = if spec.is_interface {
         let failures = (mod_path.is_file() || mod_path.is_dir())
             .then(|| {
-                VerifyFailure::new(
-                    "interface",
-                    format!(
-                        "interface spec '{}' must not have a companion .trn implementation ({})",
-                        spec.name,
-                        mod_path.display()
-                    ),
-                )
+                let m = format!(
+                    "interface spec '{}' must not have a companion .trn implementation ({})",
+                    spec.name,
+                    mod_path.display()
+                );
+                VerifyFailure::new("interface", m)
             })
             .into_iter()
             .collect::<Vec<_>>();
@@ -50,6 +48,7 @@ pub(crate) fn verify_spec_file(
     } else {
         let module = parse_module(&read_module_source(mod_path).map_err(anyhow::Error::msg)?)?;
         cfg.local_source_path = Some(mod_path.to_path_buf());
+        cfg.spec_path = Some(spec_path.to_path_buf());
         if add_parent_root && let Some(p) = spec_path.parent().filter(|p| !p.as_os_str().is_empty())
         {
             cfg.plate_search_roots.push(p.to_path_buf());
@@ -75,6 +74,7 @@ pub(crate) fn cmd_verify_dispatch(f: &mut CliFields) -> Result<()> {
     let mut cfg = VerifyConfig::with_z3(f.z3_bin());
     cfg.property_seed = f.seed(DEFAULT_VERIFY_SEED)?;
     cfg.smt_mode = mode;
+    cfg.attestations_path = f.path(35);
     if spec_path.is_dir() {
         if !target.is_dir() {
             bail!(
@@ -89,11 +89,10 @@ pub(crate) fn cmd_verify_dispatch(f: &mut CliFields) -> Result<()> {
         } else {
             print_verify_dir_report(0, &dr, "", "");
         }
-        return if dr.passed {
-            Ok(())
-        } else {
-            bail!("directory spec verification failed")
-        };
+        return dr
+            .passed
+            .then_some(())
+            .ok_or_else(|| anyhow::anyhow!("directory spec verification failed"));
     }
     let report = verify_spec_file(&spec_path, &target, cfg, false).inspect_err(|e| {
         if f.json() && e.downcast_ref::<terrane::spec::SpecParseError>().is_some() {
@@ -101,27 +100,26 @@ pub(crate) fn cmd_verify_dispatch(f: &mut CliFields) -> Result<()> {
                 VerifyFailure::new("parse", e.to_string()),
                 spec_path.display().to_string(),
             );
-            println!(
-                "{}",
-                render_vm_json(
-                    false,
-                    &d.message,
-                    [1, 0, 0],
-                    &json!({ "spec": n }),
-                    &[(&n, &d)]
-                )
+            let dg = spec_sha256_digests(&[spec_path.as_path()]);
+            let js = render_vm_json(
+                false,
+                &d.message,
+                [1, 0, 0],
+                &json!({ "spec": n }),
+                &[(&n, &d)],
+                &dg,
             );
+            println!("{js}");
         }
     })?;
-    print_single_verify_report(&report, f.json());
-    if report.passed {
-        Ok(())
-    } else {
-        bail!("spec verification failed")
-    }
+    print_single_verify_report(&spec_path, &report, f.json());
+    report
+        .passed
+        .then_some(())
+        .ok_or_else(|| anyhow::anyhow!("spec verification failed"))
 }
 
-fn print_single_verify_report(r: &VerifyReport, json_out: bool) {
+fn print_single_verify_report(spec_path: &Path, r: &VerifyReport, json_out: bool) {
     if json_out {
         let msg = if r.passed {
             format!(
@@ -135,22 +133,22 @@ fn print_single_verify_report(r: &VerifyReport, json_out: bool) {
             )
         };
         let diags: Vec<_> = r.failures.iter().map(|f| (r.spec.as_str(), f)).collect();
+        let dg = spec_sha256_digests(&[spec_path]);
         let ext = json!({
             "spec": r.spec, "module": r.module, "obligations_total": r.obligations_total,
             "extremal_probes_passed": r.extremal_probes_passed, "wasm_bytes": r.wasm_bytes,
             "peak_fuel": r.peak_fuel, "peak_arena_bytes": r.peak_arena_bytes,
             "proof_telemetry": r.proof_telemetry,
         });
-        println!(
-            "{}",
-            render_vm_json(
-                r.passed,
-                &msg,
-                [1, r.obligations_proved, r.scenarios_passed],
-                &ext,
-                &diags
-            )
+        let js = render_vm_json(
+            r.passed,
+            &msg,
+            [1, r.obligations_proved, r.scenarios_passed],
+            &ext,
+            &diags,
+            &dg,
         );
+        println!("{js}");
     } else if r.passed {
         println!(
             "verify ok: '{}' satisfies spec '{}' (proofs={}/{}, scenarios={}, wasm={}B, peak_fuel={}, peak_arena={}B)",
@@ -189,7 +187,8 @@ pub(crate) fn cmd_lint_dispatch(f: &mut CliFields) -> Result<()> {
     if roots.is_empty() {
         roots.push(PathBuf::from("plates"));
     }
-    let (mut fs_files, mut fs_host_mounts) = (BTreeMap::new(), BTreeMap::new());
+    let mut fs_files = BTreeMap::new();
+    let mut fs_host_mounts = BTreeMap::new();
     let mut req = TlvWriter::with_capacity(256);
     req.push_u8(u8::from(core_only));
     req.push_u8(u8::from(f.json()));
@@ -256,6 +255,7 @@ pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
     let root = f.opt_path().unwrap_or_else(default_plates_root);
     let mut cfg = VerifyConfig::with_z3(f.z3_bin());
     cfg.property_seed = f.seed(DEFAULT_VERIFY_SEED)?;
+    cfg.attestations_path = f.path(35);
     cfg.plate_search_roots = f.path(19).map_or_else(
         || {
             let d = default_plates_root();
@@ -319,11 +319,8 @@ pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
             "test {st}: {specs_passed}/{specs_run} test suite(s) passed ({tests_passed} tests)"
         );
     }
-    if passed {
-        Ok(())
-    } else {
-        bail!("terrane test failed")
-    }
+    anyhow::ensure!(passed, "terrane test failed");
+    Ok(())
 }
 
 fn run_one_test_spec(
@@ -356,6 +353,7 @@ fn run_one_test_spec(
             .with_context(|| format!("failed to parse test module '{}'", mp.display()))?;
         let mut ecfg = cfg.clone();
         ecfg.local_source_path = Some(mp);
+        ecfg.spec_path = Some(path.to_path_buf());
         ecfg.plate_search_roots = infer_plate_search_roots(path, &cfg.plate_search_roots);
         if let Some(d) = path.parent()
             && !ecfg.plate_search_roots.iter().any(|r| r == d)
@@ -377,13 +375,15 @@ fn run_one_test_spec(
             if exp_fail { "expect-fail" } else { "tests" },
             if passed { "PASS" } else { "FAIL" },
         );
-        println!(
-            "  [{st}] {} ({kind}={sc}, proofs={}/{}, peak_fuel={}, peak_arena={}B)",
-            spec.name,
+        let (nm, pr, tot, pf, pa) = (
+            &spec.name,
             rep.obligations_proved,
             rep.obligations_total,
             rep.peak_fuel,
-            rep.peak_arena_bytes
+            rep.peak_arena_bytes,
+        );
+        println!(
+            "  [{st}] {nm} ({kind}={sc}, proofs={pr}/{tot}, peak_fuel={pf}, peak_arena={pa}B)"
         );
         for fl in &fails {
             println!("    [{}] {}", fl.stage, fl.message);
@@ -401,12 +401,44 @@ fn run_one_test_spec(
     ))
 }
 
+fn spec_sha256_digests(paths: &[&Path]) -> Vec<(String, String)> {
+    let cwd = std::env::current_dir().ok();
+    paths
+        .iter()
+        .filter_map(|p| {
+            let hex = call_cli_bytes(
+                "sha256_hex",
+                &[WasmArg::Bytes(&fs::read(p).ok()?)],
+                50_000_000,
+            )
+            .ok()?;
+            let kp = cwd
+                .as_deref()
+                .and_then(|c| p.strip_prefix(c).ok())
+                .unwrap_or(p);
+            let raw_key = if kp.is_absolute() {
+                kp.file_name()
+                    .unwrap_or(kp.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            } else {
+                kp.to_string_lossy().replace('\\', "/")
+            };
+            let key = raw_key.trim_start_matches("./");
+            Some((
+                key.to_owned(),
+                format!("sha256:{}", String::from_utf8_lossy(&hex)),
+            ))
+        })
+        .collect()
+}
 fn render_vm_json(
     passed: bool,
     message: &str,
     counts: [usize; 3],
     extensions: &serde_json::Value,
     diags: &[(&str, &VerifyFailure)],
+    digests: &[(String, String)],
 ) -> String {
     let mut w = TlvWriter::with_capacity(512);
     w.push_u8(u8::from(passed));
@@ -421,12 +453,12 @@ fn render_vm_json(
         for s in [f.stage.as_str(), *spec, f.message.as_str()] {
             w.push_u32_str(s);
         }
-        w.push_u32(f.witness.as_ref().map_or(0, BTreeMap::len));
-        for (k, v) in f.witness.iter().flatten() {
-            w.push_u32_str(k);
-            w.push_u32_str(v);
+        match &f.witness {
+            Some(wit) => w.push_str_pairs(wit.iter()),
+            None => w.push_u32(0),
         }
     }
+    w.push_str_pairs(digests.iter().map(|(k, v)| (k, v)));
     let raw = call_cli_bytes(
         "format_verifiedmark_report_json",
         &[WasmArg::Bytes(&w.into_vec())],
@@ -437,7 +469,6 @@ fn render_vm_json(
         .and_then(|v| serde_json::to_string_pretty(&v))
         .unwrap_or_else(|_| String::from_utf8_lossy(&raw).into_owned())
 }
-
 fn format_vm_dir_report(dr: &DirectoryVerifyReport) -> String {
     let proved: usize = dr.results.iter().map(|e| e.report.obligations_proved).sum();
     let examples: usize = dr.results.iter().map(|e| e.report.scenarios_passed).sum();
@@ -451,6 +482,7 @@ fn format_vm_dir_report(dr: &DirectoryVerifyReport) -> String {
                 .map(|f| (e.report.spec.as_str(), f))
         })
         .collect();
+    let paths: Vec<&Path> = dr.results.iter().map(|e| Path::new(&e.spec_path)).collect();
     let ok_cnt = dr.results.iter().filter(|e| e.report.passed).count();
     let msg = format!(
         "verified {ok_cnt}/{} spec(s) ({} policy file(s) applied)",
@@ -462,5 +494,6 @@ fn format_vm_dir_report(dr: &DirectoryVerifyReport) -> String {
         [dr.specs_checked, proved, examples],
         &json!({ "policies_loaded": dr.policies_loaded, "results": dr.results }),
         &diags,
+        &spec_sha256_digests(&paths),
     )
 }

@@ -7,6 +7,107 @@
   (use compiler/orchestrator as orch)
   (use compiler/spec_values as sv)
 
+  ; Advances `pos[0]` past one `TypedVal` TLV in `src` (bounded depth <= 8).
+  (fn skip_typed_val
+    (params (ref src bytes) (mut pos buf) (val depth i64))
+    (eff)
+    (req (and (ge (len pos) 4) (ge depth 0) (le depth 8)))
+    (ret bool)
+    (body
+      (let tag (call read_u8_at src pos))
+      (if (ne (load pos 1) 0) (then (ret false)))
+      (switch tag
+        (case 1 (let _v (call read_i64_at src pos)) (ret (eq (load pos 1) 0)))
+        (case 2 (let _b (call read_u8_at src pos)) (ret (eq (load pos 1) 0)))
+        (case 3 (ret true))
+        (case 4 (do (call read_u32_span src pos)) (ret (eq (load pos 1) 0)))
+        (case 5
+          (let cnt (call read_u32_at src pos))
+          (if (or (ne (load pos 1) 0) (lt cnt 0) (gt cnt 65536)) (then (ret false)))
+          (let p (load pos 0))
+          (let need (mul cnt 8))
+          (if (or (lt p 0) (gt need (sub (len src) p))) (then (store pos 1 1) (ret false)))
+          (store pos 0 (add p need))
+          (ret true))
+        (case 6
+          (if (ge depth 8) (then (ret false)))
+          (do (call read_u32_span src pos))
+          (let fc (call read_u32_at src pos))
+          (if (or (ne (load pos 1) 0) (lt fc 0) (gt fc 64)) (then (ret false)))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i fc))) (decreases (sub fc i)) (lt i fc)
+            (do (call read_u32_span src pos))
+            (if (ne (load pos 1) 0) (then (ret false)))
+            (if (not (call skip_typed_val src pos (add depth 1))) (then (ret false)))
+            (set i (add i 1)))
+          (ret true))
+        (case 7
+          (if (ge depth 8) (then (ret false)))
+          (do (call read_u32_span src pos))
+          (let pc (call read_u32_at src pos))
+          (if (or (ne (load pos 1) 0) (lt pc 0) (gt pc 64)) (then (ret false)))
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i pc))) (decreases (sub pc i)) (lt i pc)
+            (if (not (call skip_typed_val src pos (add depth 1))) (then (ret false)))
+            (set i (add i 1)))
+          (ret true))
+        (default (ret false)))))
+
+  (fn fmt_typed_val_wit
+    (params (ref src bytes) (val s i64) (val n i64))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (and (ge s 0) (ge n 5) (le s (len src)) (le n (sub (len src) s)) (eq (load_u8 src s) TAG_BYTES))
+        (then
+          (let bl (call cur::read_u32_le src (add s 1)))
+          (if (and (ge bl 0) (le bl 128) (le bl (sub n 5)))
+            (then (ret (call safe_slice src (add s 5) bl))))))
+      (ret (call fmt_typed_val src s n))))
+
+  ; Encodes `[inputs..., ("seed", seed)]` witness TLV for a typed step; writes entry count to `wcnt_out[0]`.
+  (fn typed_args_witness
+    (params (ref args_tlv bytes) (ref pnames_tlv bytes) (val seed i64) (mut wcnt_out buf))
+    (eff alloc)
+    (req (ge (len wcnt_out) 1))
+    (ret bytes)
+    (body
+      (let w (call sb::str_buf_new 128))
+      (let ap (alloc 4))
+      (let pp (alloc 4))
+      (let acnt (call read_u32_at args_tlv ap))
+      (let pcnt (call read_u32_at pnames_tlv pp))
+      (let_mut wcnt 0)
+      (if (and (eq (load ap 1) 0) (ge acnt 0) (le acnt 32))
+        (then
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i acnt) (ge wcnt 0) (le wcnt i)
+                           (ge (get w count) 0) (le (get w count) (len (get w data)))))
+            (decreases (sub acnt i))
+            (lt i acnt)
+            (let vs (load ap 0))
+            (if (not (call skip_typed_val args_tlv ap 0)) (then (break)))
+            (let ve (load ap 0))
+            (let_mut kn (alloc_bytes 0))
+            (if (and (eq (load pp 1) 0) (lt i pcnt))
+              (then (set kn (call read_u32_bytes pnames_tlv pp))))
+            (if (eq (len kn) 0)
+              (then
+                (let fb (call sb::str_buf_new 16))
+                (do (call sb::str_buf_push_bytes fb "arg"))
+                (do (call sb::str_buf_push_i64 fb i))
+                (set kn (call sb::str_buf_finish fb))))
+            (let_mut vv "<val>")
+            (if (and (ge vs 0) (ge ve vs) (le ve (len args_tlv)))
+              (then (set vv (call fmt_typed_val_wit args_tlv vs (sub ve vs)))))
+            (do (call sb::str_buf_push_u32_bytes w kn))
+            (do (call sb::str_buf_push_u32_bytes w vv))
+            (set wcnt (add wcnt 1))
+            (set i (add i 1)))))
+      (do (call sb_push_seed_wit w seed))
+      (store wcnt_out 0 (add wcnt 1))
+      (ret (call sb::str_buf_finish w))))
+
   ; Evaluates a single typed step from `req` at `pos` against `wasm`.
   ; `hdr = [fuel_lim, max_fuel, max_arena, vflags, seed]`.
   (fn run_one_typed_step
@@ -23,6 +124,8 @@
       (let raw_lbl (call read_u32_bytes req pos))
       (if (ne (load pos 1) 0) (then (ret false)))
       (let args_tlv (call read_u32_bytes req pos))
+      (if (ne (load pos 1) 0) (then (ret false)))
+      (let pnames_tlv (call read_u32_bytes req pos))
       (if (ne (load pos 1) 0) (then (ret false)))
       (let has_ret (call read_u8_at req pos))
       (if (ne (load pos 1) 0) (then (ret false)))
@@ -45,9 +148,11 @@
       (let empty_cnt (alloc_bytes 4))
       (let resp (call exec_typed_full wasm callee (load hdr 0) vh empty_cnt empty_cnt empty_cnt args_tlv))
       (let rm (alloc 8))
+      (let wcb (alloc 1))
       (if (not (call parse_exec_v2_resp resp rm))
         (then
-          (do (call sb_push_trap_fail fail_sb stats label resp rm 1 (call seed_witness_tlv (load hdr 4))))
+          (let wit (call typed_args_witness args_tlv pnames_tlv (load hdr 4) wcb))
+          (do (call sb_push_trap_fail fail_sb stats label resp rm (load wcb 0) wit))
           (ret true)))
       (let fuel (load rm 1))
       (let arena (load rm 2))
@@ -58,29 +163,39 @@
           (let act_val (call safe_slice resp (load rm 4) (load rm 5)))
           (if (eq (call orch::compare_prop_vals 0 act_val exp_ret meta_tlv) 0)
             (then
+              (let wit (call typed_args_witness args_tlv pnames_tlv (load hdr 4) wcb))
               (let m (call sb::str_buf_new 160))
               (do (call sb::str_buf_push_bytes m label))
               (do (call sb::str_buf_push_bytes m " returned "))
               (do (call sb::str_buf_push_bytes m (call fmt_typed_val act_val 0 (len act_val))))
               (do (call sb::str_buf_push_bytes m ", expected "))
               (do (call sb::str_buf_push_bytes m (call fmt_typed_val exp_ret 0 (len exp_ret))))
-              (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 1 (call seed_witness_tlv (load hdr 4))))
+              (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) (load wcb 0) wit))
               (set ok false)))))
       (if (ne has_out 0)
         (then
           (let act_out (call safe_slice resp (load rm 6) (load rm 7)))
           (if (not (call cur::bytes_eq act_out exp_out))
             (then
+              (let wit (call typed_args_witness args_tlv pnames_tlv (load hdr 4) wcb))
               (let m (call sb::str_buf_new 160))
               (do (call sb::str_buf_push_bytes m label))
               (do (call sb::str_buf_push_bytes m " stdout was "))
               (do (call sb_push_quoted m act_out))
               (do (call sb::str_buf_push_bytes m ", expected "))
               (do (call sb_push_quoted m exp_out))
-              (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 1 (call seed_witness_tlv (load hdr 4))))
+              (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) (load wcb 0) wit))
               (set ok false)))))
-      (if (not (call check_budget fail_sb stats label fuel arena (load hdr 1) (load hdr 2)))
-        (then (set ok false)))
+      (let bounds (alloc 3))
+      (store bounds 0 (load hdr 1))
+      (store bounds 1 (load hdr 2))
+      (if (or (and (ge (load hdr 1) 0) (gt fuel (load hdr 1)))
+              (and (ge (load hdr 2) 0) (gt arena (load hdr 2))))
+        (then
+          (let wit (call typed_args_witness args_tlv pnames_tlv (load hdr 4) wcb))
+          (store bounds 2 (load wcb 0))
+          (if (not (call check_budget_cfg fail_sb stats bounds label fuel arena wit))
+            (then (set ok false)))))
       (if ok (then (do (call inc_passed stats))))
       (ret true)))
 
@@ -142,7 +257,7 @@
       (let rlen (len res))
       (if (gt rlen 1)
         (then (do (call sb::str_buf_push_bytes m (call safe_slice res 1 (sub rlen 1))))))
-      (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 2 wit))
+      (do (call push_fail fail_sb stats "property" (call sb::str_buf_finish m) 2 wit))
       (ret unit)))
 
   (fn prop_eval_sample
@@ -197,7 +312,11 @@
       (let rm (alloc 8))
       (if (not (call parse_exec_v2_resp resp rm))
         (then
-          (do (call sb_push_trap_fail fail_sb stats label resp rm 2 wit))
+          (let tm (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes tm label))
+          (do (call sb::str_buf_push_bytes tm " trapped/failed: "))
+          (do (call sb::str_buf_push_bytes tm (call safe_slice resp (load rm 4) (load rm 5))))
+          (do (call push_fail fail_sb stats "property" (call sb::str_buf_finish tm) 2 wit))
           (ret false)))
       (let fuel (load rm 1))
       (let arena (load rm 2))
@@ -212,7 +331,7 @@
           (do (call sb::str_buf_push_bytes m (call fmt_typed_val act_val 0 (len act_val))))
           (do (call sb::str_buf_push_bytes m ", expected "))
           (do (call sb::str_buf_push_i64 m exp_v))
-          (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 2 wit))
+          (do (call push_fail fail_sb stats "property" (call sb::str_buf_finish m) 2 wit))
           (set ok false)))
       (let bounds (alloc 3))
       (store bounds 0 (load pcfg 1))
@@ -267,7 +386,7 @@
       (let fail_sb (call sb::str_buf_new 256))
       (if (or (gt lo hi) (lt seeds 0) (gt seeds 100000))
         (then
-          (do (call push_fail fail_sb stats "scenario" "property range sampling failed: invalid bounds" 0 (alloc_bytes 0)))
+          (do (call push_fail fail_sb stats "property" "property range sampling failed: invalid bounds" 0 (alloc_bytes 0)))
           (ret (call finish_env stats (call sb::str_buf_finish fail_sb)))))
       (let samples (call sv::sample_range lo hi seeds base_seed))
       (let slen (len samples))
@@ -300,6 +419,52 @@
         (set i (add i 1)))
       (ret true)))
 
+  (fn ascii_contains_ci
+    (params (ref hay bytes) (ref needle bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let hn (len hay)) (let nn (len needle))
+      (if (eq nn 0) (then (ret true)))
+      (if (gt nn hn) (then (ret false)))
+      (let lim (sub hn nn))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i (add lim 1)))) (decreases (sub (add lim 1) i)) (le i lim)
+        (let_mut j 0)
+        (let_mut eq_all true)
+        (while (inv (and (ge j 0) (le j nn))) (decreases (sub nn j)) (lt j nn)
+          (if (ne (call asc::to_lower (load_u8 hay (add i j))) (call asc::to_lower (load_u8 needle j)))
+            (then (set eq_all false) (break)))
+          (set j (add j 1)))
+        (if eq_all (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn is_inconclusive_failure
+    (params (ref norm_stage bytes) (ref msg bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (or (call ascii_contains_ci msg "solver timeout/unknown")
+              (call ascii_contains_ci msg "inconclusive")
+              (call ascii_contains_ci msg "resource exhaustion")
+              (call ascii_contains_ci msg "failed to execute z3")
+              (call ascii_contains_ci msg "z3 solver error")
+              (call ascii_contains_ci msg "returned no smt report"))
+        (then (ret true)))
+      (if (call cur::bytes_eq norm_stage "proof")
+        (then
+          (if (or (call ascii_contains_ci msg "timeout")
+                  (call ascii_contains_ci msg "timed out")
+                  (call ascii_contains_ci msg "unknown"))
+            (then (ret true)))))
+      (if (not (call cur::bytes_eq norm_stage "budget"))
+        (then
+          (if (or (call ascii_contains_ci msg "out of fuel")
+                  (call ascii_contains_ci msg "fuel exhausted"))
+            (then (ret true)))))
+      (ret false)))
+
   (fn normalize_fail_stage
     (params (ref s bytes))
     (eff)
@@ -308,7 +473,8 @@
       (if (or (call cur::bytes_eq s "exports") (call cur::bytes_eq s "routes")) (then (ret "export")))
       (if (call cur::bytes_eq s "interface") (then (ret "check")))
       (if (call cur::bytes_eq s "policy") (then (ret "parse")))
-      (if (call cur::bytes_eq s "property") (then (ret "scenario")))
+      (if (call cur::bytes_eq s "topology") (then (ret "dependencies")))
+      (if (or (call cur::bytes_eq s "property") (call cur::bytes_eq s "fsm")) (then (ret "scenario")))
       (ret s)))
 
   ; Evaluates `## Expect Failure` contract:
@@ -355,7 +521,8 @@
         (if (and (eq rep_passed 0) (not matched))
           (then
             (let ns (call normalize_fail_stage fs))
-            (if (or (call ascii_eq_ci fs exp_stage) (call ascii_eq_ci ns exp_stage))
+            (if (and (not (call is_inconclusive_failure ns fm))
+                     (or (call ascii_eq_ci fs exp_stage) (call ascii_eq_ci ns exp_stage)))
               (then
                 (if (or (eq has_sub 0) (ge (call cur::index_of_slice fm 0 sub_bytes) 0))
                   (then (set matched true)))))))

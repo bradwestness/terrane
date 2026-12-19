@@ -16,14 +16,14 @@ Humans write and review readable VerifiedMark specs like [`plates/greeter/main.t
 Greets the supplied name (or `"Terrane"` when invoked with no arguments) on the console.
 
 ## Permissions
-- Only: `console`
+- Only: `alloc, io`
 
 ## Dependencies
 - `std` (allow: `alloc, io`)
 
 ## Behavior
 
-### `main(args: text) -> int`
+### `main(args: string) -> int`
 
 Prints `"Hello, <name>!\n"` using the supplied argument (or `"Terrane"` when empty)
 and returns exit code `0`.
@@ -37,7 +37,7 @@ and returns exit code `0`.
 | "World" | 0 | "Hello, World!\n" |
 ````
 
-An AI coding agent writes the verified implementation inside the Plate's hidden `.trn/` subfolder (`plates/greeter/.trn/main.trn`, collapsed in PR diffs via `linguist-generated=true`), while `plates/greeter/_plate.trn.v.md` enforces its capability sandbox (`Only: console`) and resource profile (`Profile: embedded`). Running `terrane verify plates/greeter` proves the contract in Z3, verifies every example in Wasmtime, and emits a **231-byte** `.wasm` binary you can execute immediately with `terrane run -- Alice`.
+An AI coding agent writes the verified implementation inside the Plate's hidden `.trn/` subfolder (`plates/greeter/.trn/main.trn`, collapsed in PR diffs via `linguist-generated=true`), while `plates/greeter/_plate.trn.v.md` enforces its capability sandbox (``Only: `alloc, io` ``) and resource profile (``Profile: `embedded` ``). Running `terrane verify plates/greeter` proves the contract in Z3, verifies every example in Wasmtime, and emits a **231-byte** `.wasm` binary you can execute immediately with `terrane run -- Alice`.
 
 ## Quick Start
 

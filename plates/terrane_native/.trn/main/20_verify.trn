@@ -36,8 +36,8 @@
       (do (call sb::str_buf_push_bytes b (subslice_bytes spec_path stem_start stem_len)))
       (ret (call sb::str_buf_finish b))))
 
-  (fn spec_has_deps
-    (params (ref sbuf buf))
+  (fn spec_has_record_kind
+    (params (ref sbuf buf) (val kind i64))
     (eff)
     (ret bool)
     (body
@@ -51,28 +51,21 @@
         (and (lt ri rc) (lt ri 512))
         (let rb (add 16 (mul ri 6)))
         (if (gt (add rb 6) slen) (then (break)))
-        (if (eq (load sbuf rb) 4) (then (ret true)))
+        (if (eq (load sbuf rb) kind) (then (ret true)))
         (set ri (add ri 1)))
       (ret false)))
+
+  (fn spec_has_deps
+    (params (ref sbuf buf))
+    (eff)
+    (ret bool)
+    (body (ret (call spec_has_record_kind sbuf 4))))
 
   (fn spec_is_interface
     (params (ref sbuf buf))
     (eff)
     (ret bool)
-    (body
-      (let slen (len sbuf))
-      (if (lt slen 16) (then (ret false)))
-      (let rc (load sbuf 8))
-      (let_mut ri 0)
-      (while
-        (inv (and (ge ri 0) (le ri 512)))
-        (decreases (sub 512 ri))
-        (and (lt ri rc) (lt ri 512))
-        (let rb (add 16 (mul ri 6)))
-        (if (gt (add rb 6) slen) (then (break)))
-        (if (eq (load sbuf rb) 35) (then (ret true)))
-        (set ri (add ri 1)))
-      (ret false)))
+    (body (ret (call spec_has_record_kind sbuf 35))))
 
   ; Runs all SMT-LIB2 queries in `smt` via `cli/workspace/paths::smt_parse_bundle` + `(host smt.z3 ...)`.
   ; On the first `sat` counterexample, runs `(get-value ...)` and appends `[u32 cnt]([u32 k][u32 v])*`
@@ -176,6 +169,10 @@
         (then
           (store out 0 1)
           (ret true)))
+      (if (or (call spec_has_record_kind parsed 42) (call spec_has_record_kind parsed 41))
+        (then
+          (store out 0 3)
+          (ret false)))
       (let eff_hdr (alloc 9))
       (if (not (call compose_spec_policy_native spec_path parsed eff_hdr))
         (then (ret false)))
@@ -243,9 +240,28 @@
       (if (and (ge (len path) 6) (call cur::slices_eq path 0 6 "tests/" 0 6)) (then (ret false)))
       (ret true)))
 
+  (fn digest_rel_key
+    (params (ref p bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let n (len p))
+      (if (and (gt n 0) (eq (load_u8 p 0) 47))
+        (then
+          (let_mut sl -1)
+          (let_mut i 0)
+          (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+            (if (eq (load_u8 p i) 47) (then (set sl i)))
+            (set i (add i 1)))
+          (if (and (ge sl 0) (lt (add sl 1) n))
+            (then (ret (subslice_bytes p (add sl 1) (sub n (add sl 1))))))))
+      (if (and (ge n 2) (eq (load_u8 p 0) 46) (eq (load_u8 p 1) 47))
+        (then (ret (subslice_bytes p 2 (sub n 2)))))
+      (ret p)))
+
   (fn emit_vm_report_json
     (params (val passed bool) (ref spec_lbl bytes) (ref msg bytes) (val specs_n i64) (ref out buf) (ref wit_tlv bytes))
-    (eff alloc io)
+    (eff alloc io fs)
     (ret unit)
     (body
       (let proved_n (load out 1))
@@ -276,8 +292,9 @@
       (if passed
         (then (do (call sb::str_buf_push_u32_le w 0)))
         (else
-          (let stg (select (eq (load out 0) 2) "property"
-                     (select (and (eq proved_n total_n) (gt wasm_b 0)) "scenario" "proof")))
+          (let stg (select (eq (load out 0) 3) "dependencies"
+                     (select (eq (load out 0) 2) "property"
+                       (select (and (eq proved_n total_n) (gt wasm_b 0)) "scenario" "proof"))))
           (do (call sb::str_buf_push_u32_le w 1))
           (do (call sb::str_buf_push_u32_le w (len stg)))
           (do (call sb::str_buf_push_bytes w stg))
@@ -288,6 +305,20 @@
           (if (ge (len wit_tlv) 4)
             (then (do (call sb::str_buf_push_bytes w wit_tlv)))
             (else (do (call sb::str_buf_push_u32_le w 0))))))
+      (if (and (eq specs_n 1) (host fs.exists spec_lbl))
+        (then
+          (let raw_s (host fs.read_bytes spec_lbl))
+          (let hex_s (call std/alloc/sha256::sha256_hex raw_s))
+          (let dkey (call digest_rel_key spec_lbl))
+          (let dval (call sb::str_buf_new 80))
+          (do (call sb::str_buf_push_bytes dval "sha256:"))
+          (do (call sb::str_buf_push_bytes dval hex_s))
+          (let dval_b (call sb::str_buf_finish dval))
+          (do (call sb::str_buf_push_u32_le w 1))
+          (do (call sb::str_buf_push_u32_le w (len dkey)))
+          (do (call sb::str_buf_push_bytes w dkey))
+          (do (call sb::str_buf_push_u32_le w (len dval_b)))
+          (do (call sb::str_buf_push_bytes w dval_b))))
       (let req (call sb::str_buf_finish w))
       (if (le (len req) 16777216)
         (then

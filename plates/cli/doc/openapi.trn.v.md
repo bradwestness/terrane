@@ -71,3 +71,10 @@ Parses raw `.trn.v.md` bytes with `compiler/spec_parser::parse_spec_md` and emit
 #### Case "invalid spec returns error"
 - spec_md: ""
 - returns: b"\x01spec parse error at line 1: missing top-level '# <spec_name>' heading"
+
+### `export_wit_with_module(spec_md: bytes, mod_src: bytes) -> bytes`
+
+Like `export_wit_md`, but when `mod_src` is non-empty, parses its structs and enums via `cli/spec/ir_meta::parse_module_meta` and emits WIT `record`, `enum`, and `variant` type declarations inside the emitted `world` block. Returns `[0, wit...]` or `[1, utf8_error...]`.
+
+- Given `len(spec_md) <= 16777216 and len(mod_src) <= 4194303`
+- Returns `len(result) >= 1`

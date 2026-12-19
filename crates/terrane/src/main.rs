@@ -45,7 +45,7 @@ fn parse_cli_argv(raw_args: &[String]) -> Result<ParsedArgv> {
                     1 => pos.push(val),
                     2..=9 | 22..=24 | 29 | 31 | 34 => f.flags |= 1u64 << u32::from(tag),
                     12 | 20 | 32 => f.lists.entry(tag).or_default().push(val),
-                    10 | 11 | 13..=19 | 21 | 25..=28 | 30 | 33 => _ = f.vals.insert(tag, val),
+                    10 | 11 | 13..=19 | 21 | 25..=28 | 30 | 33 | 35 => _ = f.vals.insert(tag, val),
                     other => bail!("unknown CLI TLV tag {other}"),
                 }
             }
@@ -90,10 +90,22 @@ fn dispatch_command(cmd_id: u8, f: &mut CliFields) -> Result<()> {
         ),
         9 => {
             let p = f.next_path("<spec>")?;
-            print!(
-                "{}",
-                terrane::wasm::export_wit_self_hosted(&cli::read_file(&p)?)?
-            );
+            let spec_md = cli::read_file(&p)?;
+            let mp = terrane::spec::resolve_spec_module_path(&p);
+            let mod_src = (mp.is_file() || mp.is_dir())
+                .then(|| terrane::spec::read_module_source(&mp).ok())
+                .flatten()
+                .unwrap_or_default();
+            let raw = terrane::wasm::call_cli_framed_default(
+                "export_wit_with_module",
+                &[
+                    WasmArg::Bytes(spec_md.as_bytes()),
+                    WasmArg::Bytes(mod_src.as_bytes()),
+                ],
+                500_000_000,
+            )
+            .map_err(anyhow::Error::msg)?;
+            print!("{}", String::from_utf8_lossy(&raw));
             Ok(())
         }
         10 => {
@@ -277,28 +289,30 @@ fn cmd_lex_or_parse(parse: bool, file: &Path, json: bool) -> Result<()> {
         if json {
             return cli::print_json(&s);
         }
-        println!(
-            "self-hosted parse ok: {} form(s), {} AST nodes (lexer={}B/{} fuel, parser={}B/{} fuel, arena={}B)",
+        let (tf, nc, lb, lf, pb, pf, ar) = (
             s.top_level_forms,
             s.node_count,
             s.lexer_wasm_bytes,
             s.lex_fuel,
             s.parser_wasm_bytes,
             s.parse_fuel,
-            s.total_arena_bytes
+            s.total_arena_bytes,
+        );
+        println!(
+            "self-hosted parse ok: {tf} form(s), {nc} AST nodes (lexer={lb}B/{lf} fuel, parser={pb}B/{pf} fuel, arena={ar}B)"
         );
     } else {
         let out = terrane::wasm::lex_with_wasm(terrane::wasm::BOOTSTRAP_LEXER_WASM, &src)?;
         if json {
             return cli::print_json(&out);
         }
-        println!(
-            "self-hosted lex ok: {} tokens (lexer_wasm={}B, fuel={}, arena={}B)",
+        let (nt, wb, fu, ar) = (
             out.tokens.len(),
             out.wasm_bytes,
             out.fuel_consumed,
-            out.arena_bytes_used
+            out.arena_bytes_used,
         );
+        println!("self-hosted lex ok: {nt} tokens (lexer_wasm={wb}B, fuel={fu}, arena={ar}B)");
     }
     Ok(())
 }
@@ -335,16 +349,12 @@ fn cmd_init(f: &mut CliFields) -> Result<()> {
     std::fs::create_dir_all(&target_dir)
         .with_context(|| format!("failed to create '{}'", target_dir.display()))?;
     let cfg = cli::cli_fs_cfg(Some(target_dir.clone()), BTreeMap::new(), false, 50_000_000);
-    let rest = call_cli_framed(
-        "init_project",
-        &[
-            WasmArg::Bytes(slug.as_bytes()),
-            WasmArg::Scalar(i64::from(mode)),
-            WasmArg::Scalar(i64::from(f.has(24))),
-        ],
-        &cfg,
-    )
-    .map_err(anyhow::Error::msg)?;
+    let args = [
+        WasmArg::Bytes(slug.as_bytes()),
+        WasmArg::Scalar(i64::from(mode)),
+        WasmArg::Scalar(i64::from(f.has(24))),
+    ];
+    let rest = call_cli_framed("init_project", &args, &cfg).map_err(anyhow::Error::msg)?;
     let files = TlvReader::new(&rest, "init_project").read_str_list()?;
     if f.json() {
         return cli::print_json(&serde_json::json!({
@@ -360,7 +370,7 @@ fn cmd_init(f: &mut CliFields) -> Result<()> {
         println!("  {file}");
     }
     let next = if target_dir == Path::new(".") {
-        "terrane verify".to_owned()
+        "terrane verify".into()
     } else {
         format!("cd {} && terrane verify", target_dir.display())
     };

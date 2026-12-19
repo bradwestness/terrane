@@ -10,7 +10,7 @@
   (fn batch_derive_short_meta
     (params (ref fm bytes) (mut enum_off buf))
     (eff alloc)
-    (req (ge (len enum_off) 1))
+    (req (ge (len enum_off) 2))
     (ret bytes)
     (body
       (let pos (alloc 4))
@@ -43,6 +43,7 @@
         (set fi (add fi 1)))
       (store enum_off 0 (load pos 0))
       (do (call batch_copy_short_enums fm pos out))
+      (store enum_off 1 (load pos 0))
       (ret (call sb::str_buf_finish out))))
 
   (fn batch_copy_short_enums
@@ -127,6 +128,80 @@
         (set fi (add fi 1)))
       (ret false)))
 
+  ; Looks up `callee`'s parameter names in `fm[pnames_off..]` -> `[u32 pcnt, (u32 pname)*]`.
+  (fn batch_find_fn_pnames
+    (params (ref fm bytes) (val pnames_off i64) (ref callee bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let empty (alloc_bytes 4))
+      (if (or (lt pnames_off 0) (ge pnames_off (len fm))) (then (ret empty)))
+      (let pos (alloc 4))
+      (store pos 0 pnames_off)
+      (let fcnt (call read_u32_at fm pos))
+      (if (or (ne (load pos 1) 0) (lt fcnt 0) (gt fcnt 4096)) (then (ret empty)))
+      (let_mut fi 0)
+      (while
+        (inv (and (ge fi 0) (le fi fcnt)))
+        (decreases (sub fcnt fi))
+        (lt fi fcnt)
+        (let fnm (call read_u32_bytes fm pos))
+        (if (ne (load pos 1) 0) (then (ret empty)))
+        (let ps (load pos 0))
+        (let pcnt (call read_u32_at fm pos))
+        (if (or (ne (load pos 1) 0) (lt pcnt 0) (gt pcnt 64)) (then (ret empty)))
+        (let_mut pi 0)
+        (while
+          (inv (and (ge pi 0) (le pi pcnt)))
+          (decreases (sub pcnt pi))
+          (lt pi pcnt)
+          (do (call read_u32_span fm pos))
+          (if (ne (load pos 1) 0) (then (ret empty)))
+          (set pi (add pi 1)))
+        (let pe (load pos 0))
+        (if (call cur::bytes_eq fnm callee)
+          (then
+            (if (and (ge ps 0) (ge pe ps) (le pe (len fm)))
+              (then (ret (call safe_slice fm ps (sub pe ps)))))
+            (ret empty)))
+        (set fi (add fi 1)))
+      (ret empty)))
+
+  ; Returns `true` iff `callee` in `full_meta` has return type `unit`.
+  (fn batch_fn_ret_is_unit
+    (params (ref fm bytes) (ref callee bytes))
+    (eff alloc)
+    (ret bool)
+    (body
+      (let pos (alloc 4))
+      (let fcnt (call read_u32_at fm pos))
+      (if (or (ne (load pos 1) 0) (lt fcnt 0) (gt fcnt 4096)) (then (ret false)))
+      (let_mut fi 0)
+      (while
+        (inv (and (ge fi 0) (le fi fcnt)))
+        (decreases (sub fcnt fi))
+        (lt fi fcnt)
+        (let fnm (call read_u32_bytes fm pos))
+        (if (ne (load pos 1) 0) (then (ret false)))
+        (let pcnt (call read_u32_at fm pos))
+        (if (or (ne (load pos 1) 0) (lt pcnt 0) (gt pcnt 64)) (then (ret false)))
+        (let_mut pi 0)
+        (while
+          (inv (and (ge pi 0) (le pi pcnt)))
+          (decreases (sub pcnt pi))
+          (lt pi pcnt)
+          (let _in (call read_u8_at fm pos))
+          (do (call read_u32_span fm pos))
+          (if (ne (load pos 1) 0) (then (ret false)))
+          (set pi (add pi 1)))
+        (let _rk (call read_u8_at fm pos))
+        (let rty (call read_u32_bytes fm pos))
+        (if (ne (load pos 1) 0) (then (ret false)))
+        (if (call cur::bytes_eq fnm callee)
+          (then (ret (call cur::bytes_eq rty "unit"))))
+        (set fi (add fi 1)))
+      (ret false)))
+
   (fn batch_push_opt_str
     (params (mut out sb::StrBuf) (val has i64) (ref s bytes))
     (eff alloc)
@@ -198,9 +273,11 @@
       (do (call sb::str_buf_push_i64_le w seed))
       (do (call sb::str_buf_push_u32_bytes w (get ctx short_meta)))
       (do (call sb::str_buf_push_u32_le w 1))
+      (let pnames_tlv (call batch_find_fn_pnames (get ctx full_meta) (get ctx enum_end) callee))
       (do (call sb::str_buf_push_u32_bytes w callee))
       (do (call sb::str_buf_push_u32_bytes w lbl))
       (do (call sb::str_buf_push_u32_bytes w args_tlv))
+      (do (call sb::str_buf_push_u32_bytes w pnames_tlv))
       (do (call sb::str_buf_push_u8 w (select (ne has_ret 0) 1 0)))
       (if (ne has_ret 0)
         (then (do (call sb::str_buf_push_u32_bytes w (call sb::str_buf_finish ret_sb)))))
@@ -271,7 +348,7 @@
       (do (call sb::str_buf_push_u32_bytes w exp))
       (let req (call sb::str_buf_finish w))
       (if (le (len req) 4194304)
-        (then (do (call batch_merge_env (call run_range_property wasm req) "scenario" stats fail_sb))))
+        (then (do (call batch_merge_env (call run_range_property wasm req) "property" stats fail_sb))))
       (ret true)))
 
   ; Kind 3: `StateMachine` -> `run_mermaid_fsm`
@@ -312,7 +389,10 @@
           (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 0 (alloc_bytes 0)))
           (ret true)))
       (let fm (get ctx full_meta))
-      (do (call sb::str_buf_push_slice pw fm enum_off (sub (len fm) enum_off)))
+      (let eend (get ctx enum_end))
+      (if (and (ge eend enum_off) (le eend (len fm)))
+        (then (do (call sb::str_buf_push_slice pw fm enum_off (sub eend enum_off))))
+        (else (do (call sb::str_buf_push_slice pw fm enum_off (sub (len fm) enum_off)))))
       (if (and (ge init_s 0) (ge tr_e init_s) (le tr_e (len sc)))
         (then (do (call sb::str_buf_push_slice pw sc init_s (sub tr_e init_s)))))
       (do (call batch_push_opt_str pw (load has_acc 0) acc))

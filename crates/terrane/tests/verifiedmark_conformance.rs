@@ -895,3 +895,423 @@ fn verifiedmark_v02_expr_ops_escapes_and_fail_closed_verification() {
         uni_rep.failures
     );
 }
+
+fn fresh_vm_temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "terrane_vm02_{tag}_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir temp");
+    dir
+}
+
+fn run_verify_json(cwd: &Path, args: &[&str]) -> (bool, serde_json::Value) {
+    let out = Command::new(terrane_bin())
+        .current_dir(cwd)
+        .args(args)
+        .output()
+        .expect("run terrane verify --json");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let val: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|e| {
+        panic!(
+            "invalid JSON ({e}); stdout={stdout}\nstderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    (out.status.success(), val)
+}
+
+fn write_spec_and_mod(dir: &Path, stem: &str, spec_md: &str, trn_src: &str) -> PathBuf {
+    let spec_path = dir.join(format!("{stem}.trn.v.md"));
+    let trn_dir = dir.join(".trn");
+    fs::create_dir_all(&trn_dir).expect("mkdir .trn");
+    fs::write(&spec_path, spec_md).expect("write spec");
+    fs::write(trn_dir.join(format!("{stem}.trn")), trn_src).expect("write trn");
+    spec_path
+}
+
+fn sha256_prefixed(data: &[u8]) -> String {
+    let hex = terrane::wasm::call_cli_bytes(
+        "sha256_hex",
+        &[terrane::wasm::WasmArg::Bytes(data)],
+        50_000_000,
+    )
+    .expect("sha256_hex");
+    format!("sha256:{}", String::from_utf8(hex).expect("hex utf8"))
+}
+
+#[test]
+fn verifiedmark_v02_structured_witnesses_example_stateful_fsm_and_range_fuzz() {
+    let dir = fresh_vm_temp_dir("witnesses");
+
+    // 1. Example table failure includes structured `inputs` map + `seed`.
+    let ex_spec = "# ex_mod\n## Permissions\n- Only: `pure`\n## Behavior\n### `add1(x: int) -> int`\n- Returns `result == x + 1`\n\n| x | returns |\n| --- | --- |\n| 5 | 99 |\n";
+    let ex_mod =
+        "(module ex_mod (fn add1 (params (val x i64)) (eff) (ret i64) (body (ret (add x 1)))))";
+    write_spec_and_mod(&dir, "ex_mod", ex_spec, ex_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "ex_mod.trn.v.md"]);
+    assert!(!ok && rep["stage"] == "scenario", "ex_mod: {rep}");
+    let w = &rep["diagnostics"][0]["witness"];
+    assert_eq!(w["kind"], "scenario");
+    assert_eq!(w["seed"], 0);
+    assert_eq!(w["inputs"]["x"], "5");
+
+    // 2. Single-variable range `#### Fuzz` failure emits `stage: "scenario"` + `witness.kind: "fuzz"`.
+    let fz_spec = "# fz_mod\n## Permissions\n- Only: `pure`\n## Behavior\n### `id(n: int) -> int`\n- Returns `result == n`\n#### Fuzz (10 runs, `n`: int(0..=5))\n- `id(n) > 10`\n";
+    let fz_mod = "(module fz_mod (fn id (params (val n i64)) (eff) (ret i64) (body (ret n))))";
+    write_spec_and_mod(&dir, "fz_mod", fz_spec, fz_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "fz_mod.trn.v.md"]);
+    assert!(!ok && rep["stage"] == "scenario", "fz_mod: {rep}");
+    let w = &rep["diagnostics"][0]["witness"];
+    assert_eq!(w["kind"], "fuzz");
+    assert!(
+        w["inputs"]["n"].is_string(),
+        "fuzz witness missing inputs: {w}"
+    );
+    assert!(w["seed"].is_number(), "fuzz witness missing seed: {w}");
+
+    // 3. Stateful `#### Scenario:` failure emits structured `witness` with `seed`.
+    let sf_spec = "# sf_mod\n## Permissions\n- Only: `alloc, db`\n## Behavior\n### `put_k() -> int`\n#### Scenario: bad expectation\n- Given `seed = 42`\n- When `put_k()`\n- Then `returns == 999`\n";
+    let sf_mod = "(module sf_mod (fn put_k (params) (eff alloc db) (ret i64) (body (let _ok (host db.put \"k\" \"v\")) (ret 1))))";
+    write_spec_and_mod(&dir, "sf_mod", sf_spec, sf_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "sf_mod.trn.v.md"]);
+    assert!(!ok && rep["stage"] == "scenario", "sf_mod: {rep}");
+    assert_eq!(rep["diagnostics"][0]["witness"]["kind"], "scenario");
+    assert_eq!(rep["diagnostics"][0]["witness"]["seed"], 42);
+
+    // 4. `#### State Machine` failure emits `witness.kind == "fsm"` with `state`, `event`, `seed`.
+    let fsm_spec = "# fsm_mod\n## Permissions\n- Only: `pure`\n## Behavior\n### `step(s: St, e: Ev) -> int`\n#### State Machine\n```mermaid\nstateDiagram-v2\n  [*] --> A\n  A --> B : Go\n  B --> [*]\n```\n";
+    let fsm_mod = "(module fsm_mod (enum St (variant A) (variant B)) (enum Ev (variant Go)) (fn step (params (val s St) (val e Ev)) (eff) (ret i64) (body (ret 1))))";
+    write_spec_and_mod(&dir, "fsm_mod", fsm_spec, fsm_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "fsm_mod.trn.v.md"]);
+    assert!(!ok && rep["stage"] == "scenario", "fsm_mod: {rep}");
+    let w = &rep["diagnostics"][0]["witness"];
+    assert_eq!(w["kind"], "fsm");
+    assert_eq!(w["inputs"]["state"], "B");
+    assert_eq!(w["inputs"]["event"], "Go");
+    assert_eq!(w["seed"], 0);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn verifiedmark_v02_topology_maps_to_dependencies_stage() {
+    let dir = fresh_vm_temp_dir("topology");
+    let spec = "# topo_mod\n## Permissions\n- Only: `pure`\n## Topology\n```mermaid\nflowchart LR\n  topo_mod -->|alloc| fake_dep\n```\n## Behavior\n### `f() -> int`\n- Returns `result == 1`\n";
+    let trn = "(module topo_mod (fn f (params) (eff) (ret i64) (body (ret 1))))";
+    write_spec_and_mod(&dir, "topo_mod", spec, trn);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "topo_mod.trn.v.md"]);
+    assert!(!ok, "mismatched topology must fail");
+    assert_eq!(rep["stage"], "dependencies", "rep: {rep}");
+    assert_eq!(rep["diagnostics"][0]["stage"], "dependencies", "rep: {rep}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn verifiedmark_v02_module_level_state_machine_with_verify() {
+    let dir = fresh_vm_temp_dir("h2_fsm");
+    let spec = "# h2_fsm\n## Permissions\n- Only: `pure`\n## State Machine\n- Verify: `step`\n```mermaid\nstateDiagram-v2\n  [*] --> A\n  A --> B : Go\n  B --> [*]\n```\n## Behavior\n### `step(s: St, e: Ev) -> int`\n";
+    let ok_mod = "(module h2_fsm (enum St (variant A) (variant B)) (enum Ev (variant Go)) (fn step (params (val s St) (val e Ev)) (eff) (ret i64) (body (match s (case A (ret 1)) (case B (ret -1))))))";
+    write_spec_and_mod(&dir, "h2_fsm", spec, ok_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "h2_fsm.trn.v.md"]);
+    assert!(ok && rep["passed"] == true, "h2_fsm ok: {rep}");
+
+    let bad_mod = "(module h2_fsm (enum St (variant A) (variant B)) (enum Ev (variant Go)) (fn step (params (val s St) (val e Ev)) (eff) (ret i64) (body (ret 1))))";
+    write_spec_and_mod(&dir, "h2_fsm", spec, bad_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "h2_fsm.trn.v.md"]);
+    assert!(!ok && rep["stage"] == "scenario", "h2_fsm bad: {rep}");
+    assert_eq!(rep["diagnostics"][0]["witness"]["kind"], "fsm");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn verifiedmark_v02_expect_failure_rejects_inconclusive_and_unit_auto_tests() {
+    // 1. Inconclusive solver timeout/unknown must NOT satisfy `## Expect Failure`.
+    let exp = terrane::spec::ExpectFailure {
+        stage: "proof".to_owned(),
+        contains: None,
+    };
+    let timeout_rep = terrane::spec::VerifyReport::empty(
+        "t".to_owned(),
+        "t".to_owned(),
+        false,
+        vec![terrane::spec::VerifyFailure::new(
+            "proof",
+            "f (postcondition) failed (solver timeout/unknown): postcondition at 1:1",
+        )],
+    );
+    let (matched, fails) = terrane::spec::eval_expect_failure(&exp, &timeout_rep);
+    assert!(
+        !matched && !fails.is_empty(),
+        "inconclusive timeout must not pass Expect Failure"
+    );
+
+    // 2. Zero-arg `() -> unit` exports in `## Tests` are auto-executed by `terrane test`.
+    let dir = fresh_vm_temp_dir("unit_tests");
+    let tdir = dir.join("tests");
+    fs::create_dir_all(&tdir).expect("mkdir tests");
+    let ok_spec =
+        "# u_ok\n## Permissions\n- Only: `pure`\n## Tests\n### `test_unit_pass() -> unit`\n";
+    let ok_mod = "(module u_ok (fn test_unit_pass (params) (eff) (ret unit) (body (ret unit))))";
+    write_spec_and_mod(&tdir, "u_ok", ok_spec, ok_mod);
+    let out = Command::new(terrane_bin())
+        .current_dir(&dir)
+        .args(["test", "--json", "tests/u_ok.trn.v.md"])
+        .output()
+        .expect("run terrane test");
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert!(
+        out.status.success() && val["passed"] == true,
+        "unit ok: {val}"
+    );
+    assert_eq!(
+        val["tests_passed"], 1,
+        "expected 1 auto-executed unit test: {val}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn verifiedmark_v02_report_emits_sha256_digests_and_wit_aggregates() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let rel = "plates/examples/ring_math.trn.v.md";
+    let (ok, rep) = run_verify_json(&repo_root, &["verify", "--json", rel]);
+    assert!(ok, "ring_math verify failed: {rep}");
+    let expected = sha256_prefixed(&fs::read(repo_root.join(rel)).expect("read ring_math"));
+    assert_eq!(rep["digests"][rel], expected, "digests mismatch: {rep}");
+
+    let wit_fsm = Command::new(terrane_bin())
+        .current_dir(&repo_root)
+        .args(["wit", "plates/examples/order_fsm.trn.v.md"])
+        .output()
+        .expect("terrane wit order_fsm");
+    assert!(wit_fsm.status.success());
+    let s_fsm = String::from_utf8_lossy(&wit_fsm.stdout);
+    assert!(s_fsm.contains("enum orderstate"), "{s_fsm}");
+    assert!(s_fsm.contains("enum orderevent"), "{s_fsm}");
+    assert!(s_fsm.contains("variant transitionresult"), "{s_fsm}");
+
+    let wit_geo = Command::new(terrane_bin())
+        .current_dir(&repo_root)
+        .args(["wit", "plates/examples/geometry.trn.v.md"])
+        .output()
+        .expect("terrane wit geometry");
+    assert!(wit_geo.status.success());
+    let s_geo = String::from_utf8_lossy(&wit_geo.stdout);
+    assert!(s_geo.contains("record point"), "{s_geo}");
+    assert!(s_geo.contains("record rect"), "{s_geo}");
+}
+
+#[test]
+fn verifiedmark_v02_implements_behavioral_subtyping() {
+    let dir = fresh_vm_temp_dir("implements");
+    let plates = dir.join("plates/demo");
+    fs::create_dir_all(plates.join(".trn")).expect("mkdir plates/demo");
+    let iface = "# demo/iface\n## Permissions\n- Only: `pure`\n## Interface\n### `inc(x: int) -> int`\n- Given `x >= 0`\n- Returns `result > x`\n";
+    fs::write(plates.join("iface.trn.v.md"), iface).expect("write iface");
+
+    let good_spec = "# demo/good\n## Permissions\n- Only: `pure`\n## Implements\n- `demo/iface`\n## Behavior\n### `inc(x: int) -> int`\n- Given `x >= 0`\n- Returns `result == x + 1`\n";
+    let good_mod =
+        "(module demo/good (fn inc (params (val x i64)) (eff) (ret i64) (body (ret (add x 1)))))";
+    write_spec_and_mod(&plates, "good", good_spec, good_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "plates/demo/good.trn.v.md"]);
+    assert!(ok && rep["passed"] == true, "good implements failed: {rep}");
+
+    // Violating interface postcondition must fail!
+    let bad_spec = "# demo/bad\n## Permissions\n- Only: `pure`\n## Implements\n- `demo/iface`\n## Behavior\n### `inc(x: int) -> int`\n- Given `x >= 0`\n- Returns `result == x`\n";
+    let bad_mod = "(module demo/bad (fn inc (params (val x i64)) (eff) (ret i64) (body (ret x))))";
+    write_spec_and_mod(&plates, "bad", bad_spec, bad_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "plates/demo/bad.trn.v.md"]);
+    assert!(!ok, "weakened implements must fail: {rep}");
+
+    // Widening capabilities beyond interface ceiling must fail!
+    let wide_spec = "# demo/wide\n## Permissions\n- Only: `io`\n## Implements\n- `demo/iface`\n## Behavior\n### `inc(x: int) -> int`\n- Given `x >= 0`\n- Returns `result == x + 1`\n";
+    let wide_mod = "(module demo/wide (fn inc (params (val x i64)) (eff io) (ret i64) (body (do (host io.write_i64 x)) (ret (add x 1)))))";
+    write_spec_and_mod(&plates, "wide", wide_spec, wide_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "plates/demo/wide.trn.v.md"]);
+    assert!(!ok, "widened capabilities must fail: {rep}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn make_attestation_json(
+    profile: &str,
+    passed: bool,
+    spec_key: &str,
+    spec_digest: &str,
+    artifact: Option<(&str, &str)>,
+) -> serde_json::Value {
+    let mut rep = serde_json::json!({
+        "schema_version": "verifiedmark-report/0.2",
+        "profile": profile,
+        "tool": { "name": "test-verifier", "version": "0.2.0" },
+        "passed": passed,
+        "stage": if passed { "ok" } else { "proof" },
+        "message": "test attestation",
+        "summary": { "specs_checked": 1, "proofs_proved": 1, "examples_checked": 0 },
+        "diagnostics": [],
+        "digests": { spec_key: spec_digest }
+    });
+    if let Some((ak, ad)) = artifact {
+        rep["extensions"] = serde_json::json!({ "artifact_digests": { ak: ad } });
+    }
+    rep
+}
+
+#[test]
+fn verifiedmark_v02_incoming_imports_sidecar_attestations_caps_and_cycles() {
+    let dir = fresh_vm_temp_dir("imports");
+    let dep_md = "# dep\n## Permissions\n- Only: `pure`\n## Behavior\n### `f(x: int) -> int`\n- Returns `result == x`\n";
+    let dep_path = dir.join("dep.rs.v.md");
+    fs::write(&dep_path, dep_md).expect("write dep");
+    let dep_sha = sha256_prefixed(dep_md.as_bytes());
+    let dep_b3 = format!("blake3:{}", blake3::hash(dep_md.as_bytes()).to_hex());
+
+    let cons_spec = "# cons\n## Permissions\n- Only: `pure`\n## Imports\n- `dep` from `dep.rs.v.md` (allow: `pure`)\n## Behavior\n### `run(x: int) -> int`\n- Returns `result == x`\n";
+    let cons_mod = "(module cons (fn run (params (val x i64)) (eff) (ret i64) (body (ret x))))";
+    write_spec_and_mod(&dir, "cons", cons_spec, cons_mod);
+
+    // 1. Missing attestation fails closed at dependencies stage.
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "cons.trn.v.md"]);
+    assert!(
+        !ok && rep["stage"] == "dependencies",
+        "missing sidecar: {rep}"
+    );
+
+    // 2. Valid sibling sidecar with sha256 digest passes.
+    let sc_path = dir.join("dep.rs.v.md.verified.json");
+    let ok_att =
+        make_attestation_json("verifiedmark-rust/0.2", true, "dep.rs.v.md", &dep_sha, None);
+    fs::write(&sc_path, ok_att.to_string()).expect("write sidecar");
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "cons.trn.v.md"]);
+    assert!(ok && rep["passed"] == true, "valid sha256 sidecar: {rep}");
+
+    // 3. Valid sibling sidecar with blake3 digest also passes.
+    let b3_att = make_attestation_json("verifiedmark-rust/0.2", true, "dep.rs.v.md", &dep_b3, None);
+    fs::write(&sc_path, b3_att.to_string()).expect("write blake3 sidecar");
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "cons.trn.v.md"]);
+    assert!(ok && rep["passed"] == true, "valid blake3 sidecar: {rep}");
+
+    // 4. Negative sidecars: passed=false, wrong profile, stale digest all fail at dependencies.
+    for (lbl, bad) in [
+        (
+            "passed=false",
+            make_attestation_json(
+                "verifiedmark-rust/0.2",
+                false,
+                "dep.rs.v.md",
+                &dep_sha,
+                None,
+            ),
+        ),
+        (
+            "wrong profile",
+            make_attestation_json(
+                "verifiedmark-dotnet/0.2",
+                true,
+                "dep.rs.v.md",
+                &dep_sha,
+                None,
+            ),
+        ),
+        (
+            "stale digest",
+            make_attestation_json(
+                "verifiedmark-rust/0.2",
+                true,
+                "dep.rs.v.md",
+                &format!("sha256:{}", "0".repeat(64)),
+                None,
+            ),
+        ),
+    ] {
+        fs::write(&sc_path, bad.to_string()).expect("write bad sidecar");
+        let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "cons.trn.v.md"]);
+        assert!(!ok && rep["stage"] == "dependencies", "{lbl}: {rep}");
+    }
+    let _ = fs::remove_file(&sc_path);
+
+    // 5. `--attestations` bundle with `extensions.artifact_digests` passes, and rejects swapped artifact.
+    let art_path = dir.join("dep.wasm");
+    fs::write(&art_path, b"\x00asm\x01\x00\x00\x00").expect("write art");
+    let art_sha = sha256_prefixed(b"\x00asm\x01\x00\x00\x00");
+    let bundle = serde_json::json!([{
+        "spec": "dep.rs.v.md",
+        "report": make_attestation_json("verifiedmark-rust/0.2", true, "dep.rs.v.md", &dep_sha, Some(("dep.wasm", &art_sha)))
+    }]);
+    let att_file = dir.join("receipts.json");
+    fs::write(&att_file, bundle.to_string()).expect("write bundle");
+    let (ok, rep) = run_verify_json(
+        &dir,
+        &[
+            "verify",
+            "--json",
+            "--attestations=receipts.json",
+            "cons.trn.v.md",
+        ],
+    );
+    assert!(ok && rep["passed"] == true, "bundle ok: {rep}");
+    fs::write(&art_path, b"\x00asm\x01\x00\x00\x01").expect("swap art");
+    let (ok, rep) = run_verify_json(
+        &dir,
+        &[
+            "verify",
+            "--json",
+            "--attestations=receipts.json",
+            "cons.trn.v.md",
+        ],
+    );
+    assert!(
+        !ok && rep["stage"] == "dependencies",
+        "swapped artifact must fail: {rep}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn verifiedmark_v02_incoming_imports_caps_and_cycles() {
+    let dir = fresh_vm_temp_dir("imports_caps_cycles");
+    let dep_path = dir.join("dep.rs.v.md");
+    let sc_path = dir.join("dep.rs.v.md.verified.json");
+    let cons_spec = "# cons\n## Permissions\n- Only: `pure`\n## Imports\n- `dep` from `dep.rs.v.md` (allow: `pure`)\n## Behavior\n### `run(x: int) -> int`\n- Returns `result == x`\n";
+    let cons_mod = "(module cons (fn run (params (val x i64)) (eff) (ret i64) (body (ret x))))";
+    write_spec_and_mod(&dir, "cons", cons_spec, cons_mod);
+
+    // 1. Capability widening in imported spec fails at dependencies.
+    let net_dep = "# dep\n## Permissions\n- Only: `net`\n## Behavior\n### `f(x: int) -> int`\n";
+    fs::write(&dep_path, net_dep).expect("write net dep");
+    let net_att = make_attestation_json(
+        "verifiedmark-rust/0.2",
+        true,
+        "dep.rs.v.md",
+        &sha256_prefixed(net_dep.as_bytes()),
+        None,
+    );
+    fs::write(&sc_path, net_att.to_string()).expect("write net sidecar");
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "cons.trn.v.md"]);
+    assert!(
+        !ok && rep["stage"] == "dependencies",
+        "cap widening must fail: {rep}"
+    );
+
+    // 2. Cyclic import (`cons.trn.v.md` -> `dep.rs.v.md` -> `cons.trn.v.md`) fails at dependencies.
+    let cyc_dep = "# dep\n## Permissions\n- Only: `pure`\n## Imports\n- `cons.trn.v.md`\n## Behavior\n### `f(x: int) -> int`\n";
+    fs::write(&dep_path, cyc_dep).expect("write cyc dep");
+    let cyc_att = make_attestation_json(
+        "verifiedmark-rust/0.2",
+        true,
+        "dep.rs.v.md",
+        &sha256_prefixed(cyc_dep.as_bytes()),
+        None,
+    );
+    fs::write(&sc_path, cyc_att.to_string()).expect("write cyc sidecar");
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "cons.trn.v.md"]);
+    assert!(
+        !ok && rep["stage"] == "dependencies",
+        "cyclic import must fail: {rep}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

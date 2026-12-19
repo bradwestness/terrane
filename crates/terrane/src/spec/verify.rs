@@ -34,6 +34,10 @@ pub struct VerifyConfig {
     pub smt_mode: Option<SmtMode>,
     /// Optional path to the unlinked local `.trn` file or `.trn/<module>/` directory for raw-line complexity checks.
     pub local_source_path: Option<PathBuf>,
+    /// Optional path to the `.trn.v.md` spec file (used to resolve relative `## Imports`).
+    pub spec_path: Option<PathBuf>,
+    /// Optional path to an `--attestations` JSON bundle for `## Imports` verification.
+    pub attestations_path: Option<PathBuf>,
 }
 
 impl VerifyConfig {
@@ -63,6 +67,8 @@ impl Default for VerifyConfig {
             plate_search_roots,
             smt_mode: None,
             local_source_path: None,
+            spec_path: None,
+            attestations_path: None,
         }
     }
 }
@@ -154,7 +160,7 @@ pub fn verify_module_against_spec(
 
     let fail = |f| VerifyReport::empty(spec.name.clone(), module.name.clone(), false, f);
     let (effective_module, proof_targets, inherited_invariants) =
-        match prepare_effective_module(spec, module, &cfg.plate_search_roots, &cfg.z3) {
+        match prepare_effective_module(spec, module, cfg) {
             Ok(p) => p,
             Err(mut d) => {
                 cap_failures.append(&mut d);
@@ -297,22 +303,19 @@ type PreparedModule = (Module, Option<BTreeSet<String>>, Vec<(String, String)>);
 fn prepare_effective_module(
     spec: &Spec,
     module: &Module,
-    search_roots: &[PathBuf],
-    z3: &Z3Config,
+    cfg: &VerifyConfig,
 ) -> Result<PreparedModule, Vec<VerifyFailure>> {
-    if spec.v02_flags != 0 {
-        let what = if spec.v02_flags & 1 != 0 {
-            "## Imports"
-        } else {
-            "## Implements"
-        };
-        let msg = format!("{what} verification is not yet supported (fail-closed)");
-        return Err(vec![VerifyFailure::new("dependencies", msg)]);
+    if !spec.v02_imports_tlv.is_empty() {
+        crate::spec::policy::verify_spec_imports(
+            spec,
+            cfg.spec_path.as_deref(),
+            cfg.attestations_path.as_deref(),
+        )?;
     }
-    if spec.deps.is_empty() && spec.bindings.is_empty() {
+    if spec.deps.is_empty() && spec.bindings.is_empty() && spec.v02_implements_tlv.is_empty() {
         return Ok((module.clone(), None, Vec::new()));
     }
-    let linked = resolve_and_link_with_z3(spec, module, search_roots, z3)?;
+    let linked = resolve_and_link_with_z3(spec, module, &cfg.plate_search_roots, &cfg.z3)?;
     Ok((
         linked.module,
         Some(linked.local_functions),
@@ -399,15 +402,13 @@ fn collect_proof_failures(
             ob.status.failure_label(),
             ob.description
         );
-        if let Ok(raw) = call_cli_bytes(
-            "format_source_snippet",
-            &[
-                WasmArg::Bytes(proof_src.as_bytes()),
-                WasmArg::Scalar(i64::try_from(ob.span.line).unwrap_or(0)),
-                WasmArg::Scalar(i64::try_from(ob.span.col).unwrap_or(0)),
-            ],
-            50_000_000,
-        ) && !raw.is_empty()
+        let args = [
+            WasmArg::Bytes(proof_src.as_bytes()),
+            WasmArg::Scalar(i64::try_from(ob.span.line).unwrap_or(0)),
+            WasmArg::Scalar(i64::try_from(ob.span.col).unwrap_or(0)),
+        ];
+        if let Ok(raw) = call_cli_bytes("format_source_snippet", &args, 50_000_000)
+            && !raw.is_empty()
             && let Ok(snippet) = String::from_utf8(raw)
         {
             message.push('\n');
@@ -421,7 +422,6 @@ fn collect_proof_failures(
     }
     (report.proved, report.total, report.telemetry)
 }
-
 /// Runs complexity checks across a `.trn` file or `.trn/<module>/` directory, returning `(optional_file_label, diag)` pairs.
 #[must_use]
 pub fn check_path_complexity_diagnostics(
@@ -451,7 +451,6 @@ pub fn check_path_complexity_diagnostics(
         .flatten()
         .collect()
 }
-
 fn check_local_complexity(
     spec: &Spec,
     module: &Module,

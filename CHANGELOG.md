@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **VerifiedMark Core 0.2 & WebAssembly Profile 0.2 Conformance:**
+  - **Structured failure witnesses (`ORACLE.md` §1.3):** emit structured `inputs` maps alongside `seed` for example table / `#### Case` / sequence failures, `seed` witnesses for stateful `#### Scenario:` failures, `kind: "fsm"` witnesses (`inputs.state`, `inputs.event`, `seed`) for state-machine failures, and `stage: "scenario"` + `witness.kind: "fuzz"` for single-variable range `#### Fuzz` failures.
+  - **Module-level `## State Machine` (`- Verify: \`<fn>\``):** parse `- Verify:` in `compiler/spec_values` and resolve H2 state machines by function name in `cli/spec/hydrate`.
+  - **Report `digests` emission (`ORACLE.md` §1.3 #7):** populate `digests` (`sha256:<64 hex>`) for verified relative spec paths in `terrane verify --json` (both Stage-0 and bare-metal `terrane_native`).
+  - **`## Implements` refinement proofs (Core §10.2):** wire `REC_IMPLEMENTS` onto `cli/verify/bindings` for capability confinement, export signature matching, and Z3 behavioral subtyping proofs.
+  - **Incoming `## Imports` attestation verification (Core §10.4):** added `plates/cli/verify/imports.trn.v.md` (`cli/verify/imports`) and `--attestations <file>` CLI option validating sibling `<spec>.verified.json` sidecars and attestation bundles (`passed: true`, profile ID, `sha256:`/`blake3:` spec digests, `extensions.artifact_digests`, capability attenuation, and DFS cycle detection), failing closed at `stage: "dependencies"`.
+  - **`.wit` aggregate bindings (`terrane wit`):** emit `record`, `enum`, and `variant` declarations in `.wit` output when a companion `.trn` module exists (both Stage-0 and bare-metal `terrane_native`).
+  - **`## Tests` `() -> unit` auto-execution:** auto-execute zero-arg `() -> unit` exports in `## Tests` alongside `() -> bool`.
+
+### Fixed
+- Map `## Topology` failures to canonical `stage: "dependencies"` in `cli/workspace/vm_report` and `cli/verify/scenarios`.
+- Reject inconclusive solver outcomes (`Unknown` / timeout / resource exhaustion) in `eval_expect_failure` so they cannot satisfy `## Expect Failure`.
+- Update stale v0.1 capability/type aliases (`console`, `text`, etc.) in `README.md` and `docs/Spec-Format.md`.
+
 ## [0.3.0] - 2026-12-18
 
 ### Fixed

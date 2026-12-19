@@ -196,6 +196,30 @@
         (set i (add i 1)))
       (ret false)))
 
+  (fn fsm_state_wit
+    (params (ref snm bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let w (call sb::str_buf_new 64))
+      (do (call sb::str_buf_push_u32_bytes w "state"))
+      (do (call sb::str_buf_push_u32_bytes w snm))
+      (do (call sb_push_seed_wit w 0))
+      (ret (call sb::str_buf_finish w))))
+
+  (fn fsm_trans_wit
+    (params (ref from_nm bytes) (ref ev_nm bytes))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (let w (call sb::str_buf_new 96))
+      (do (call sb::str_buf_push_u32_bytes w "state"))
+      (do (call sb::str_buf_push_u32_bytes w from_nm))
+      (do (call sb::str_buf_push_u32_bytes w "event"))
+      (do (call sb::str_buf_push_u32_bytes w ev_nm))
+      (do (call sb_push_seed_wit w 0))
+      (ret (call sb::str_buf_finish w))))
+
   (fn fsm_verify_terminals
     (params (ref wasm bytes) (ref term_fn bytes) (ref plan_in bytes) (ref st_spans buf)
             (ref term_list bytes) (ref cfg buf) (mut stats buf) (mut fail_sb sb::StrBuf))
@@ -241,7 +265,7 @@
             (do (call sb::str_buf_push_bytes m lbl))
             (do (call sb::str_buf_push_bytes m " failed: "))
             (do (call sb::str_buf_push_bytes m (call safe_slice resp (load rmeta 4) (load rmeta 5))))
-            (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 0 empty)))
+            (do (call push_fail fail_sb stats "fsm" (call sb::str_buf_finish m) 2 (call fsm_state_wit snm))))
           (else
             (let fuel (load rmeta 1))
             (let arena (load rmeta 2))
@@ -259,7 +283,7 @@
                 (do (call sb::str_buf_push_bytes m (call fmt_typed_val act 0 (len act))))
                 (do (call sb::str_buf_push_bytes m ", expected "))
                 (do (call sb::str_buf_push_bytes m (select exp_b "true" "false")))
-                (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 0 empty))
+                (do (call push_fail fail_sb stats "fsm" (call sb::str_buf_finish m) 2 (call fsm_state_wit snm)))
                 (set ok false)))
             (if (not (call check_budget fail_sb stats lbl fuel arena max_fuel max_arena))
               (then (set ok false)))
@@ -408,7 +432,7 @@
               (do (call sb::str_buf_push_bytes m lbl))
               (do (call sb::str_buf_push_bytes m " trapped/failed: "))
               (do (call sb::str_buf_push_bytes m (call safe_slice resp (load rmeta 4) (load rmeta 5))))
-              (do (call push_fail fail_sb stats "scenario" (call sb::str_buf_finish m) 0 empty)))
+              (do (call push_fail fail_sb stats "fsm" (call sb::str_buf_finish m) 3 (call fsm_trans_wit from_nm ev_nm))))
             (else
               (let fuel (load rmeta 1))
               (let arena (load rmeta 2))
@@ -428,7 +452,7 @@
               (let_mut ok true)
               (if (gt (len err) 0)
                 (then
-                  (do (call push_fail fail_sb stats "scenario" (call fsm_fmt_fail callee from_nm ev_nm to_idx err) 0 empty))
+                  (do (call push_fail fail_sb stats "fsm" (call fsm_fmt_fail callee from_nm ev_nm to_idx err) 3 (call fsm_trans_wit from_nm ev_nm)))
                   (set ok false)))
               (if (not (call check_budget fail_sb stats lbl fuel arena max_fuel max_arena))
                 (then (set ok false)))
