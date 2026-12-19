@@ -93,72 +93,6 @@
     (body
       (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw payload_text is_error))))
 
-  ; Exported standalone Plate companion path resolver.
-  (fn resolve_spec_module_path
-    (params (ref spec_path bytes))
-    (eff alloc)
-    (req (le (len spec_path) 4096))
-    (ens (le (len result) (add (len spec_path) 8)))
-    (ret bytes)
-    (body
-      (ret (call cli/workspace/paths::resolve_spec_module_path spec_path))))
-
-  ; Exported CSV i64 argument parser.
-  (fn parse_i64_csv
-    (params (ref raw bytes))
-    (eff alloc)
-    (req (le (len raw) 4096))
-    (ens (ge (len result) 2))
-    (ret buf)
-    (body
-      (ret (call cli/workspace/paths::parse_i64_csv raw))))
-
-  ; Exported CLI report formatters.
-  (fn format_check_summary
-    (params (val fn_count i64) (ref effects bytes) (val contract_count i64) (val checker_bytes i64) (val fuel i64) (val arena i64))
-    (eff alloc)
-    (req (le (len effects) 256))
-    (ens (ge (len result) 20))
-    (ret bytes)
-    (body
-      (ret (call cli/workspace/paths::format_check_summary fn_count effects contract_count checker_bytes fuel arena))))
-
-  (fn format_prove_summary
-    (params (ref module bytes) (val proved i64) (val total i64) (val vcgen_bytes i64) (val fuel i64) (val arena i64))
-    (eff alloc)
-    (req (le (len module) 256))
-    (ens (ge (len result) 20))
-    (ret bytes)
-    (body
-      (ret (call cli/workspace/paths::format_prove_summary module proved total vcgen_bytes fuel arena))))
-
-  (fn format_verify_summary
-    (params (val passed bool) (ref module bytes) (ref spec bytes) (val proved i64) (val total i64) (val scenarios i64) (val wasm_bytes i64) (val peak_fuel i64) (val peak_arena i64))
-    (eff alloc)
-    (req (and (le (len module) 256) (le (len spec) 256)))
-    (ens (ge (len result) 16))
-    (ret bytes)
-    (body
-      (ret (call cli/workspace/paths::format_verify_summary passed module spec proved total scenarios wasm_bytes peak_fuel peak_arena))))
-
-  (fn format_doc_summary
-    (params (val modules i64) (val plates i64) (val functions i64) (ref out_dir bytes))
-    (eff alloc)
-    (req (le (len out_dir) 2048))
-    (ens (ge (len result) 16))
-    (ret bytes)
-    (body
-      (ret (call cli/workspace/paths::format_doc_summary modules plates functions out_dir))))
-
-  (fn format_plate_summary
-    (params (ref name bytes) (ref merkle bytes) (ref perms bytes) (ref entrypoint bytes) (ref includes_csv bytes) (ref members_nul bytes) (val member_count i64))
-    (eff alloc)
-    (req (and (le (len name) 256) (le (len merkle) 128) (le (len perms) 256) (le (len entrypoint) 256) (le (len includes_csv) 1024) (le (len members_nul) 65536)))
-    (ens (ge (len result) 16))
-    (ret bytes)
-    (body
-      (ret (call cli/workspace/paths::format_plate_summary name merkle perms entrypoint includes_csv members_nul member_count))))
-
   ; Exported self-hosted static HTML API documentation generator (`terrane doc`).
   (fn generate_docs
     (params (ref in_prefix bytes) (ref out_prefix bytes) (ref version bytes) (ref logo_name bytes))
@@ -198,15 +132,6 @@
     (ret bytes)
     (body
       (ret (call cli/workspace/planner::plan_workspace specs_label src_label))))
-
-  ; Exported self-hosted BLAKE3 function node hash.
-  (fn graph_node_hash
-    (params (ref canonical_fn bytes))
-    (eff alloc)
-    (ens (eq (len result) 16))
-    (ret bytes)
-    (body
-      (ret (call cli/workspace/graph::graph_node_hash canonical_fn))))
 
   ; Exported self-hosted semantic graph root-hash, caller adjacency, and invalidation engine.
   (fn graph_analyze
@@ -286,15 +211,6 @@
     (body
       (ret (call cli/init/catalog::list_std_catalog filter json))))
 
-  ; Exported FIPS 180-4 SHA-256 raw digest via `std/alloc/sha256`.
-  (fn sha256_digest
-    (params (ref data bytes))
-    (eff alloc)
-    (ens (eq (len result) 32))
-    (ret bytes)
-    (body
-      (ret (call std/alloc/sha256::sha256_digest data))))
-
   ; Exported FIPS 180-4 SHA-256 hex digest via `std/alloc/sha256`.
   (fn sha256_hex
     (params (ref data bytes))
@@ -303,15 +219,6 @@
     (ret bytes)
     (body
       (ret (call std/alloc/sha256::sha256_hex data))))
-
-  ; Exported OCI Plate archive relative path validator.
-  (fn oci_validate_rel_path
-    (params (ref rel bytes))
-    (eff)
-    (req (le (len rel) 4096))
-    (ret bool)
-    (body
-      (ret (call cli/oci/tar::validate_rel_path rel))))
 
   ; Exported OCI Plate POSIX USTAR encoder.
   (fn oci_encode_ustar
@@ -352,36 +259,6 @@
     (body
       (ret (call cli/oci/ref_codec::parse_oci_ref raw))))
 
-  ; Exported OCI Distribution Spec v1.1 config + manifest JSON encoder.
-  (fn oci_encode_push_payloads
-    (params (ref req_tlv bytes))
-    (eff alloc)
-    (req (le (len req_tlv) 1048576))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/oci/manifest::oci_encode_push_payloads req_tlv))))
-
-  ; Exported OCI Distribution Spec v1.1 manifest parser & validator.
-  (fn oci_parse_manifest
-    (params (ref raw_json bytes) (ref fallback_repo bytes) (ref expected_ref_digest bytes))
-    (eff alloc)
-    (req (and (le (len raw_json) 16777216) (le (len fallback_repo) 4096) (le (len expected_ref_digest) 256)))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/oci/manifest::oci_parse_manifest raw_json fallback_repo expected_ref_digest))))
-
-  ; Exported OCI Bearer token JSON parser.
-  (fn oci_parse_token_response
-    (params (ref raw_json bytes))
-    (eff alloc)
-    (req (le (len raw_json) 1048576))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/oci/manifest::oci_parse_token_response raw_json))))
-
   ; Exported OCI Bearer token URL builder.
   (fn oci_push_remote
     (params (ref req_tlv bytes))
@@ -401,15 +278,6 @@
     (body
       (ret (call cli/oci/registry::oci_pull_remote req_tlv))))
 
-  (fn oci_build_token_url
-    (params (ref realm bytes) (ref service bytes) (ref scope bytes))
-    (eff alloc)
-    (req (and (le (len realm) 4096) (le (len service) 1024) (le (len scope) 1024)))
-    (ens (ge (len result) (len realm)))
-    (ret bytes)
-    (body
-      (ret (call cli/oci/manifest::oci_build_token_url realm service scope))))
-
   ; Exported shared-nothing WebAssembly Component Model composer.
   (fn component_compose
     (params (ref req_tlv bytes))
@@ -419,16 +287,6 @@
     (ret bytes)
     (body
       (ret (call cli/component/compose::compose_components req_tlv))))
-
-  ; Exported WebAssembly Component Model binary emitter.
-  (fn component_emit
-    (params (ref req_tlv bytes))
-    (eff alloc)
-    (req (le (len req_tlv) 67108864))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/component/emit::emit_component req_tlv))))
 
   ; Exported full `.trn.v.md` specification parser and hydrator.
   (fn parse_spec_full
@@ -469,32 +327,6 @@
     (ret bytes)
     (body
       (ret (call cli/workspace/vm_report::format_verifiedmark_report_json req_tlv))))
-
-  ; Exported HTTP/1.1 wire & OCI client codecs.
-  (fn http_percent_decode
-    (params (ref raw bytes))
-    (eff alloc)
-    (req (le (len raw) 65536))
-    (ret bytes)
-    (body
-      (ret (call cli/http/wire::http_percent_decode raw))))
-
-  (fn http_percent_encode
-    (params (ref raw bytes))
-    (eff alloc)
-    (req (le (len raw) 65536))
-    (ret bytes)
-    (body
-      (ret (call cli/http/wire::http_percent_encode raw))))
-
-  (fn http_match_route
-    (params (ref pattern bytes) (ref path bytes))
-    (eff alloc)
-    (req (and (le (len pattern) 4096) (le (len path) 4096)))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/http/wire::http_match_route pattern path))))
 
   (fn http_decode_envelope
     (params (ref env bytes))
@@ -543,42 +375,6 @@
     (body
       (ret (call cli/http/dispatch::http_dispatch_route req_tlv))))
 
-  (fn http_parse_bearer_challenge
-    (params (ref header bytes))
-    (eff alloc)
-    (req (le (len header) 8192))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/http/client::http_parse_bearer_challenge header))))
-
-  (fn http_resolve_redirect
-    (params (ref base bytes) (ref loc bytes))
-    (eff alloc)
-    (req (and (le (len base) 4096) (le (len loc) 4096)))
-    (ens (ge (len result) 5))
-    (ret bytes)
-    (body
-      (ret (call cli/http/client::http_resolve_redirect base loc))))
-
-  (fn http_parse_response
-    (params (ref raw bytes) (val is_head bool))
-    (eff alloc)
-    (req (le (len raw) 67108864))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/http/client::http_parse_response raw is_head))))
-
-  (fn http_parse_curl_headers
-    (params (ref hdr_text bytes))
-    (eff alloc)
-    (req (le (len hdr_text) 262144))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/http/client::http_parse_curl_headers hdr_text))))
-
   (fn resolve_interface_bindings
     (params (ref req_tlv bytes))
     (eff alloc fs smt wasm)
@@ -597,33 +393,6 @@
     (body
       (ret (call cli/plate/parts::merge_module_parts req_tlv))))
 
-  (fn run_budget_stress
-    (params (ref wasm bytes) (ref req_tlv bytes))
-    (eff alloc wasm)
-    (req (le (len req_tlv) 16777216))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/verify/scenarios::run_budget_stress wasm req_tlv))))
-
-  (fn run_mermaid_topology
-    (params (ref req_tlv bytes))
-    (eff alloc)
-    (req (le (len req_tlv) 4194304))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/verify/scenarios::run_mermaid_topology req_tlv))))
-
-  (fn run_mermaid_fsm
-    (params (ref wasm bytes) (ref req_tlv bytes))
-    (eff alloc wasm)
-    (req (le (len req_tlv) 4194304))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/verify/scenarios::run_mermaid_fsm wasm req_tlv))))
-
   (fn run_algebraic_property
     (params (ref wasm bytes) (ref req_tlv bytes))
     (eff alloc wasm)
@@ -632,42 +401,6 @@
     (ret bytes)
     (body
       (ret (call cli/verify/scenarios::run_algebraic_property wasm req_tlv))))
-
-  (fn run_simulate_scenario
-    (params (ref wasm bytes) (ref req_tlv bytes))
-    (eff alloc wasm)
-    (req (le (len req_tlv) 4194304))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/verify/scenarios::run_simulate_scenario wasm req_tlv))))
-
-  (fn run_typed_steps
-    (params (ref wasm bytes) (ref req_tlv bytes))
-    (eff alloc wasm)
-    (req (le (len req_tlv) 16777216))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/verify/scenarios::run_typed_steps wasm req_tlv))))
-
-  (fn run_range_property
-    (params (ref wasm bytes) (ref req_tlv bytes))
-    (eff alloc wasm)
-    (req (le (len req_tlv) 4194304))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/verify/scenarios::run_range_property wasm req_tlv))))
-
-  (fn run_stateful_scenario
-    (params (ref wasm bytes) (ref req_tlv bytes))
-    (eff alloc wasm)
-    (req (le (len req_tlv) 16777216))
-    (ens (ge (len result) 1))
-    (ret bytes)
-    (body
-      (ret (call cli/verify/scenarios::run_stateful_scenario wasm req_tlv))))
 
   (fn eval_expect_failure
     (params (ref req_tlv bytes))
@@ -817,22 +550,6 @@
     (body
       (ret (call cli/workspace/paths::derive_project_slug raw_leaf))))
 
-  (fn format_test_suite_report
-    (params (ref req_tlv bytes))
-    (eff alloc)
-    (req (le (len req_tlv) 4194304))
-    (ret bytes)
-    (body
-      (ret (call cli/workspace/paths::format_test_suite_report req_tlv))))
-
-  (fn format_check_diagnostics
-    (params (ref req_tlv bytes))
-    (eff alloc)
-    (req (le (len req_tlv) 4194304))
-    (ret bytes)
-    (body
-      (ret (call cli/workspace/fmt::format_check_diagnostics req_tlv))))
-
   (fn format_prove_report
     (params (ref req_tlv bytes))
     (eff alloc)
@@ -840,23 +557,6 @@
     (ret bytes)
     (body
       (ret (call cli/workspace/fmt::format_prove_report req_tlv))))
-
-  (fn format_verify_dir_report
-    (params (ref req_tlv bytes))
-    (eff alloc)
-    (req (le (len req_tlv) 4194304))
-    (ens (ge (len result) 8))
-    (ret bytes)
-    (body
-      (ret (call cli/workspace/fmt::format_verify_dir_report req_tlv))))
-
-  (fn format_graph_snapshot
-    (params (ref req_tlv bytes))
-    (eff alloc)
-    (req (le (len req_tlv) 4194304))
-    (ret bytes)
-    (body
-      (ret (call cli/workspace/fmt::format_graph_snapshot req_tlv))))
 
   (fn emit_native_macho_arm64
     (params (ref source bytes))
