@@ -159,6 +159,7 @@
       (let wasm (call compiler/wasm_emit::emit_module contracted ast))
       (if (or (eq (len wasm) 0) (and (ge eff_wasm 0) (gt (len wasm) eff_wasm))) (then (ret false)))
       (store out 3 (len wasm))
+      (if (not (call run_native_spec_scenarios spec_src src out)) (then (ret false)))
       (store out 0 1)
       (ret true)))
 
@@ -175,7 +176,7 @@
       (ret true)))
 
   (fn emit_vm_report_json
-    (params (val passed bool) (ref spec_lbl bytes) (ref msg bytes) (val specs_n i64) (val proved_n i64) (val total_n i64) (val wasm_b i64))
+    (params (val passed bool) (ref spec_lbl bytes) (ref msg bytes) (val specs_n i64) (val proved_n i64) (val total_n i64) (val wasm_b i64) (val examples_n i64))
     (eff alloc io)
     (ret unit)
     (body
@@ -197,15 +198,16 @@
       (do (call sb::str_buf_push_bytes w msg))
       (do (call sb::str_buf_push_u32_le w specs_n))
       (do (call sb::str_buf_push_u32_le w proved_n))
-      (do (call sb::str_buf_push_u32_le w 0))
+      (do (call sb::str_buf_push_u32_le w examples_n))
       (do (call sb::str_buf_push_u32_le w (len ext_b)))
       (do (call sb::str_buf_push_bytes w ext_b))
       (if passed
         (then (do (call sb::str_buf_push_u32_le w 0)))
         (else
+          (let stg (select (and (eq proved_n total_n) (gt wasm_b 0)) "scenario" "proof"))
           (do (call sb::str_buf_push_u32_le w 1))
-          (do (call sb::str_buf_push_u32_le w 5))
-          (do (call sb::str_buf_push_bytes w "proof"))
+          (do (call sb::str_buf_push_u32_le w (len stg)))
+          (do (call sb::str_buf_push_bytes w stg))
           (do (call sb::str_buf_push_u32_le w (len spec_lbl)))
           (do (call sb::str_buf_push_bytes w spec_lbl))
           (do (call sb::str_buf_push_u32_le w (len msg)))
@@ -229,18 +231,18 @@
     (ret i64)
     (body
       (let p (select (eq (len target) 0) "plates" target))
-      (let out (alloc 4))
+      (let out (alloc 5))
       (if (host fs.exists p)
         (then
           (let ok (call verify_one_spec_metrics p mode_override out))
           (if json_out
             (then
               (let msg (select ok "spec verified on bare metal" "spec verification failed"))
-              (do (call emit_vm_report_json ok p msg 1 (load out 1) (load out 2) (load out 3)))
+              (do (call emit_vm_report_json ok p msg 1 (load out 1) (load out 2) (load out 3) (load out 4)))
               (ret (select ok 0 1))))
           (if ok
             (then
-              (do (host io.write_bytes "verify ok: ") (host io.write_bytes p) (host io.write_bytes " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proofs, ") (host io.write_i64 (load out 3)) (host io.write_bytes " B wasm)\n"))
+              (do (host io.write_bytes "verify ok: ") (host io.write_bytes p) (host io.write_bytes " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proofs, ") (host io.write_i64 (load out 4)) (host io.write_bytes " scenarios, ") (host io.write_i64 (load out 3)) (host io.write_bytes " B wasm)\n"))
               (ret 0))
             (else
               (do (host io.write_err "verify failed: ") (host io.write_err p) (host io.write_err " (") (host io.write_i64 (load out 1)) (host io.write_bytes "/") (host io.write_i64 (load out 2)) (host io.write_bytes " proved)\n"))
@@ -253,6 +255,7 @@
       (let_mut passed 0)
       (let_mut sum_proved 0)
       (let_mut sum_total 0)
+      (let_mut sum_ex 0)
       (let_mut pos 0)
       (let_mut g 0)
       (while
@@ -275,6 +278,7 @@
                 (let ok (call verify_one_spec_metrics full mode_override out))
                 (set sum_proved (add sum_proved (load out 1)))
                 (set sum_total (add sum_total (load out 2)))
+                (set sum_ex (add sum_ex (load out 4)))
                 (if ok
                   (then
                     (set passed (add passed 1))
@@ -289,7 +293,7 @@
       (if json_out
         (then
           (let msg (select all_ok "directory specs verified on bare metal" "directory spec verification failed"))
-          (do (call emit_vm_report_json all_ok p msg checked sum_proved sum_total 0))
+          (do (call emit_vm_report_json all_ok p msg checked sum_proved sum_total 0 sum_ex))
           (ret (select all_ok 0 1))))
       (if all_ok
         (then
@@ -307,7 +311,7 @@
       (let sp (call std/json/parser::get_string_or args_raw "spec_path" ""))
       (if (eq (len sp) 0)
         (then (ret (call cli/mcp/proto::mcp_wrap_tool_result id_raw "missing string argument 'spec_path'" true))))
-      (let out (alloc 4))
+      (let out (alloc 5))
       (let ok (call verify_one_spec_metrics sp -1 out))
       (let jb (call sb::str_buf_new 160))
       (do (call sb::str_buf_push_bytes jb "{\"ok\":"))

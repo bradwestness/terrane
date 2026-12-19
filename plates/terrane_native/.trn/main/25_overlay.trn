@@ -147,6 +147,10 @@
         (set p (call skip_u32_str tlv p))
         (if (lt p 0) (then (ret false)))
         (set ri (add ri 1)))
+      (if (and (ge (len spans) 10) (ge p 0) (le (add p 4) n))
+        (then
+          (store spans 8 (add p 4))
+          (store spans 9 (call read_u32_le tlv p))))
       (set p (call skip_u32_str tlv p))
       ; exports_overlay_tlv + invariants_overlay_entries
       (if (or (lt p 0) (gt p (sub n 4))) (then (ret false)))
