@@ -8,7 +8,7 @@
     (params)
     (eff)
     (ret bytes)
-    (body (ret "0.3.0")))
+    (body (ret "0.4.0")))
 
   (fn read_u32_le
     (params (ref b bytes) (val off i64))

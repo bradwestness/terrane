@@ -15,6 +15,8 @@
 
 - [Encyclopedia & Playground](https://terrane.westness.cc)
 - [Generated API Docs](https://terrane.westness.cc/api/)
+- [GitHub Releases](https://github.com/bradwestness/terrane/releases)
+- [VerifiedMark Standard](https://verifiedmark.westness.cc/)
 - [GitHub Repository](https://github.com/bradwestness/terrane)
 - [Roadmap](https://github.com/bradwestness/terrane/blob/main/ROADMAP.md)
 - [Changelog](https://github.com/bradwestness/terrane/blob/main/CHANGELOG.md)

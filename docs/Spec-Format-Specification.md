@@ -62,4 +62,15 @@ terrane lint plates --profile wasm
 terrane lint path/to/specs --profile core --json
 ```
 
-Terrane CI checks out the canonical [`bradwestness/verifiedmark`](https://github.com/bradwestness/verifiedmark) conformance corpus (`conformance/valid/`, `conformance/invalid/`, and `conformance/profiles/wasm/`) on every commit and pull request, running both `crates/terrane/tests/verifiedmark_conformance.rs` and `terrane lint` to keep Terrane strictly aligned with VerifiedMark Core and sibling implementations (such as Floorplan).
+Terrane CI checks out the canonical [VerifiedMark](https://verifiedmark.westness.cc/) ([`bradwestness/verifiedmark`](https://github.com/bradwestness/verifiedmark)) conformance corpus (`conformance/valid/`, `conformance/invalid/`, `conformance/profiles/wasm/`, and shared execution verdicts) on every commit and pull request, running `crates/terrane/tests/verifiedmark_conformance.rs`, `terrane lint`, and `check-shared-execution.py` (default and `--wide`). Pre-built CLI binaries and the standalone `terrane-verifiedmark-linter-*.wasm` module are published on [GitHub Releases](https://github.com/bradwestness/terrane/releases).
+
+### Canonical VerifiedMark Verifiers
+
+| Verifier | Profile | Spec Suffix |
+| :--- | :--- | :--- |
+| **[Terrane](https://github.com/bradwestness/terrane)** | [WebAssembly (`verifiedmark-wasm/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) | `*.wasm.v.md` / `*.trn.v.md` |
+| **[Floorplan](https://github.com/bradwestness/Floorplan)** | [.NET / C# (`verifiedmark-dotnet/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/dotnet.md) | `*.cs.v.md` |
+| **[Plimsoll](https://github.com/bradwestness/plimsoll)** | [Rust (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md) | `*.rs.v.md` |
+| **[Antivenin](https://github.com/bradwestness/antivenin)** | [Python (`verifiedmark-python/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/python.md) | `*.py.v.md` |
+| **[Storeypole](https://github.com/bradwestness/storeypole)** | [Go (`verifiedmark-go/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/go.md) | `*.go.v.md` |
+| **[Portafilter](https://github.com/bradwestness/portafilter)** | [TypeScript (`verifiedmark-ts/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/typescript.md) | `*.ts.v.md` / `*.js.v.md` |
