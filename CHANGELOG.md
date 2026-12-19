@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the released Terrane CLI path in CI.
 
 ### Added
+- **Bare-Metal `spec_wire` Constants Fix, 11/11 `plates/examples` CI Gate & Stage-0 Rust Hygiene (`13,457 -> 13,453` LOC, Wave T3):**
+  - Fixed `plates/terrane_native/.trn/main/25_overlay.trn::ov_skip_typed_val` to skip the 1-byte `spec_wire` flag on `TLV_BYTES` (`tag 4`) and 1-byte per-element tag on `TLV_BUF` (`tag 5`), fixing bare-metal verification of specs with `bytes`/`buf` `## Constants` (including `plates/examples/hello_world.trn.v.md`, bringing `plates/examples` to **11/11 (100%)** and `plates/compiler` to **13/13 (100%, 16,881 Z3 proofs)** verified directly on zero-Rust bare metal).
+  - Added `/tmp/terrane-native-s2 verify plates/examples` to the **Zero-Rust bare-metal self-hosting gate** in `.github/workflows/ci.yml` and added `hello_world.trn.v.md` regression coverage in `crates/terrane/tests/native_emit_e2e.rs`.
+  - Privatized zero-external-caller helpers (`pack_plate_tar`, `dispatch_virtual_with_headers`, `print_check_diagnostics`) and ratcheted `scripts/rust-loc-budget.txt` to `13,453` LOC.
 - **Bare-Metal CLI `--json` Output Parity & `lex` Token-Count Fix (`plates/terrane_native/.trn/main/{00_core,10_build,30_tools,40_bootstrap_test}.trn`, Wave T2):**
   - Wired structured `--json` output across `lex`, `parse`, `check`, `prove`, `lint`, `graph`, `plate inspect`, `init`, `doc`, `build`, `plate compose`, and `test` inside standalone zero-Rust `terrane-native` (joining `verify`, `plate verify`, and `std list`; `Stage 1 == Stage 2` bit-exact at `2,675,067 B`), with full E2E JSON schema assertions in `crates/terrane/tests/native_emit_e2e.rs`.
   - Fixed a dogfooded `terrane-native lex` token-count off-by-one (`(load toks 1)` -> `(load toks 0)`) that had previously printed the first packed token word instead of the token count.

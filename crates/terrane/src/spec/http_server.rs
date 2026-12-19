@@ -226,9 +226,8 @@ impl HttpPlateServer {
         self.dispatch_virtual_with_headers(method, target, b"", body)
     }
 
-    /// Dispatches a single HTTP request with normalized `name: value\n` headers in-process.
     #[must_use]
-    pub fn dispatch_virtual_with_headers(
+    fn dispatch_virtual_with_headers(
         &self,
         method: &str,
         target: &str,
