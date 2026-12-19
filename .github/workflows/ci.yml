@@ -20,8 +20,52 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check changed paths
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run_ci=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! CHANGED=$(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
+            echo "Could not compute PR diff; running full CI."
+            echo "run_ci=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$CHANGED" ]; then
+            echo "run_ci=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          RUN_CI=false
+          while IFS= read -r path; do
+            [ -z "$path" ] && continue
+            case "$path" in
+              *.v.md)
+                RUN_CI=true
+                break
+                ;;
+              docs/*|README.md|CHANGELOG.md|ROADMAP.md|AGENTS.md|CONTRIBUTING.md|SECURITY.md|LICENSE)
+                ;;
+              *)
+                RUN_CI=true
+                break
+                ;;
+            esac
+          done <<< "$CHANGED"
+          echo "run_ci=$RUN_CI" >> "$GITHUB_OUTPUT"
+          if [ "$RUN_CI" = "false" ]; then
+            echo "Pure docs/prose PR detected; skipping heavy Rust and self-hosting steps."
+          fi
 
       - name: Check out the pinned VerifiedMark corpus
+        if: steps.changes.outputs.run_ci == 'true'
         uses: actions/checkout@v7
         with:
           repository: bradwestness/verifiedmark
@@ -29,47 +73,58 @@ jobs:
           path: _verifiedmark
 
       - name: Install Z3 solver
+        if: steps.changes.outputs.run_ci == 'true'
         run: sudo apt-get update && sudo apt-get install -y z3
 
       - name: Install Rust toolchain
+        if: steps.changes.outputs.run_ci == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
       - name: Cache cargo build
+        if: steps.changes.outputs.run_ci == 'true'
         uses: Swatinem/rust-cache@v2
 
       - name: File-size gate
+        if: steps.changes.outputs.run_ci == 'true'
         run: ./scripts/check-file-sizes.sh
 
       - name: Format check
+        if: steps.changes.outputs.run_ci == 'true'
         run: cargo fmt --all -- --check
 
       - name: Clippy
+        if: steps.changes.outputs.run_ci == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Rustdoc
+        if: steps.changes.outputs.run_ci == 'true'
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --workspace --lib
 
       - name: Test
+        if: steps.changes.outputs.run_ci == 'true'
         env:
           VERIFIEDMARK_CONFORMANCE_DIR: ${{ github.workspace }}/_verifiedmark/conformance
         run: cargo test --workspace
 
       - name: VerifiedMark portable linter check
+        if: steps.changes.outputs.run_ci == 'true'
         run: |
           cargo run --release --bin terrane -- lint plates --profile wasm
           cargo run --release --bin terrane -- lint _verifiedmark/conformance/valid --profile core
           cargo run --release --bin terrane -- lint _verifiedmark/conformance/profiles/wasm --profile wasm
 
       - name: Check shared proof and execution verdicts
+        if: steps.changes.outputs.run_ci == 'true'
         run: |
           python3 _verifiedmark/scripts/check-shared-execution.py wasm "$PWD/target/release/terrane" verify --json
           python3 _verifiedmark/scripts/check-shared-execution.py --wide wasm "$PWD/target/release/terrane" verify --json
 
       - name: Zero-Rust bare-metal self-hosting gate
+        if: steps.changes.outputs.run_ci == 'true'
         run: |
           ./target/release/terrane build plates/terrane_native --native -o /tmp/terrane-native-s1
           /tmp/terrane-native-s1 build plates/terrane_native --native -o /tmp/terrane-native-s2
