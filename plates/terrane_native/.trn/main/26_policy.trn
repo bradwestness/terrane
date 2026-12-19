@@ -141,4 +141,60 @@
                   (then (ret false)))))))
         (set pos (select (lt nl ln) (add nl 1) ln))
         (set g (add g 1)))
-      (ret true))))
+      (ret true)))
+
+  ; Evaluates `## Expect Failure` (`REC_EXPECT_FAIL` = 32) on `## Behavior` specs in `terrane_native`.
+  ; Rejects inconclusive solver outcomes (`out[0] == 4`) and policy-ceiling failures (`out[0] == 5`).
+  (fn eval_expect_failure_native
+    (params (ref spec_src bytes) (ref parsed buf) (val raw_ok bool) (mut out buf) (mut err_sb sb::StrBuf))
+    (eff alloc)
+    (req (and (ge (len parsed) 16) (ge (len out) 5)))
+    (ret bool)
+    (body
+      (let slen (len parsed))
+      (let sn (len spec_src))
+      (let rc (load parsed 8))
+      (let_mut stg_s -1)
+      (let_mut stg_e -1)
+      (let_mut sub_s -1)
+      (let_mut sub_e -1)
+      (let_mut ri 0)
+      (while (inv (and (ge ri 0) (le ri 4096))) (decreases (sub 4096 ri)) (and (lt ri rc) (lt ri 4096))
+        (let rb (add 16 (mul ri 6)))
+        (if (gt (add rb 6) slen) (then (break)))
+        (if (eq (load parsed rb) 32)
+          (then
+            (let subk (load parsed (add rb 1)))
+            (let vs (load parsed (add rb 2)))
+            (let ve (load parsed (add rb 3)))
+            (if (and (ge vs 0) (le vs ve) (le ve sn))
+              (then
+                (if (eq subk 0) (then (set stg_s vs) (set stg_e ve)))
+                (if (eq subk 1) (then (set sub_s vs) (set sub_e ve)))))))
+        (set ri (add ri 1)))
+      (if (lt stg_s 0) (then (ret raw_ok)))
+      (let exp_stg (subslice_bytes spec_src stg_s (sub stg_e stg_s)))
+      (let code (load out 0))
+      (if (eq code 5) (then (ret false)))
+      (let act_stg (select (eq code 3) "dependencies"
+                     (select (eq code 2) "scenario"
+                       (select (and (eq (load out 1) (load out 2)) (gt (load out 3) 0)) "scenario" "proof"))))
+      (let mut_ok (and (not raw_ok) (ne code 4) (call cur::bytes_eq act_stg exp_stg)))
+      (let_mut mut_sub true)
+      (if (and (ge sub_s 0) (le sub_s sub_e) (le sub_e sn))
+        (then
+          (set mut_sub (call has_substring (call sb::str_buf_finish err_sb) (subslice_bytes spec_src sub_s (sub sub_e sub_s))))))
+      (if (and mut_ok mut_sub)
+        (then
+          (store out 0 1)
+          (ret true)))
+      (do (call sb::str_buf_push_bytes err_sb "expected failure at stage '"))
+      (do (call sb::str_buf_push_bytes err_sb exp_stg))
+      (if raw_ok
+        (then (do (call sb::str_buf_push_bytes err_sb "', but verification passed")))
+        (else
+          (do (call sb::str_buf_push_bytes err_sb "', got stage '"))
+          (do (call sb::str_buf_push_bytes err_sb act_stg))
+          (do (call sb::str_buf_push_bytes err_sb "'"))))
+      (store out 0 6)
+      (ret false))))

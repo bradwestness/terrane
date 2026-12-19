@@ -44,13 +44,9 @@ impl VerifyConfig {
     /// Creates a default [`VerifyConfig`] using the given Z3 solver binary path.
     #[must_use]
     pub fn with_z3(binary: String) -> Self {
-        Self {
-            z3: Z3Config {
-                binary,
-                ..Z3Config::default()
-            },
-            ..Self::default()
-        }
+        let mut cfg = Self::default();
+        cfg.z3.binary = binary;
+        cfg
     }
 }
 
@@ -97,7 +93,7 @@ impl VerifyFailure {
 }
 
 /// Complete machine-readable report from verifying a Terrane module against a `.trn.v.md`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifyReport {
     /// Spec name.
     pub spec: String,
@@ -135,15 +131,8 @@ impl VerifyReport {
             spec,
             module,
             passed,
-            obligations_proved: 0,
-            obligations_total: 0,
-            scenarios_passed: 0,
-            extremal_probes_passed: 0,
-            wasm_bytes: None,
-            peak_fuel: 0,
-            peak_arena_bytes: 0,
-            proof_telemetry: None,
             failures,
+            ..Self::default()
         }
     }
 }
@@ -155,9 +144,16 @@ pub fn verify_module_against_spec(
     module: &Module,
     cfg: &VerifyConfig,
 ) -> VerifyReport {
+    let mut rep = verify_module_raw(spec, module, cfg);
+    if let Some(exp) = &spec.expect_failure {
+        (rep.passed, rep.failures) = crate::spec::test_runner::eval_expect_failure(exp, &rep);
+    }
+    rep
+}
+
+fn verify_module_raw(spec: &Spec, module: &Module, cfg: &VerifyConfig) -> VerifyReport {
     let mut cap_failures = Vec::new();
     check_local_complexity(spec, module, cfg, &mut cap_failures);
-
     let fail = |f| VerifyReport::empty(spec.name.clone(), module.name.clone(), false, f);
     let (effective_module, proof_targets, inherited_invariants) =
         match prepare_effective_module(spec, module, cfg) {
@@ -241,7 +237,6 @@ pub fn verify_module_against_spec(
         &wasm,
         &mut failures,
     );
-
     VerifyReport {
         spec: spec.name.clone(),
         module: module.name.clone(),
@@ -361,10 +356,10 @@ fn push_check_failures(
         let msg = prefix.map_or_else(
             || d.format_with_prefix(None, true),
             |p| {
-                let head = format!("{p} ({}:{}): {}", d.span.line, d.span.col, d.message);
+                let h = format!("{p} ({}:{}): {}", d.span.line, d.span.col, d.message);
                 d.snippet
                     .as_deref()
-                    .map_or(head.clone(), |s| format!("{head}\n{s}"))
+                    .map_or(h.clone(), |s| format!("{h}\n{s}"))
             },
         );
         failures.push(VerifyFailure::new(stage, msg));
@@ -437,13 +432,12 @@ pub fn check_path_complexity_diagnostics(
     } else if path.is_file() {
         vec![(None, path.to_path_buf())]
     } else {
-        Vec::new()
+        return Vec::new();
     };
     files
         .into_iter()
-        .filter_map(|(lbl, p)| Some((lbl, std::fs::read_to_string(&p).ok()?)))
-        .filter_map(|(lbl, src)| {
-            let out = check_complexity_self_hosted(&src, limits)
+        .filter_map(|(lbl, p)| {
+            let out = check_complexity_self_hosted(&std::fs::read_to_string(&p).ok()?, limits)
                 .ok()
                 .filter(|o| !o.ok)?;
             Some(out.diagnostics.into_iter().map(move |d| (lbl.clone(), d)))

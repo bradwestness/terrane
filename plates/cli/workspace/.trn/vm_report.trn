@@ -43,7 +43,7 @@
       (if (or (call slice_eq src o l "export") (call slice_eq src o l "exports") (call slice_eq src o l "routes")) (then (ret "export")))
       (if (call slice_eq src o l "proof") (then (ret "proof")))
       (if (call slice_eq src o l "budget") (then (ret "budget")))
-      (if (or (call slice_eq src o l "scenario") (call slice_eq src o l "property") (call slice_eq src o l "fsm")) (then (ret "scenario")))
+      (if (or (call slice_eq src o l "scenario") (call slice_eq src o l "property") (call slice_eq src o l "fsm") (call slice_eq src o l "test")) (then (ret "scenario")))
       (if (call slice_eq src o l "simulate") (then (ret "simulate")))
       (if (call slice_eq src o l "coverage") (then (ret "coverage")))
       (if (call slice_eq src o l "mutation") (then (ret "mutation")))

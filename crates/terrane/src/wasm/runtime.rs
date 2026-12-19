@@ -233,7 +233,7 @@ pub fn run_wasm(
         crate::wasm::bridge::resolve_export_func(&mut store, &instance, fn_name, raw_args.len())?;
     let wasm_args: Vec<Val> = ty
         .params()
-        .zip(raw_args.iter())
+        .zip(raw_args)
         .map(|(pt, &v)| match pt {
             wasmtime::ValType::I32 => Val::I32(i32::try_from(v).unwrap_or(0)),
             wasmtime::ValType::F64 => Val::F64(int_arg_to_f64_bits(v)),
@@ -290,6 +290,7 @@ const fn int_arg_to_f64_bits(v: i64) -> u64 {
 
 const MAX_CACHED_MODULES: usize = 256;
 const EPOCH_TICK_MS: u64 = 10;
+const INSTANTIATION_FUEL_ALLOWANCE: u64 = 1_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EngineMode {
@@ -371,7 +372,7 @@ pub(crate) fn prepare_store(
     let mut store = Store::new(engine, VirtualHost::new(run_cfg));
     match mode {
         EngineMode::DebugFuel => store
-            .set_fuel(run_cfg.fuel_limit.max(1_000_000))
+            .set_fuel(INSTANTIATION_FUEL_ALLOWANCE)
             .map_err(|e| RuntimeError::Wasmtime(format!("{e:#}")))?,
         EngineMode::ReleaseFast => {}
         EngineMode::ReleaseEpoch => {
@@ -400,6 +401,22 @@ pub(crate) fn prepare_store(
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(crate) fn map_instantiate_err(
+    s: &Store<VirtualHost>,
+    m: EngineMode,
+    e: &wasmtime::Error,
+) -> RuntimeError {
+    if m == EngineMode::DebugFuel
+        && (e.downcast_ref::<wasmtime::Trap>() == Some(&wasmtime::Trap::OutOfFuel)
+            || s.get_fuel().ok() == Some(0))
+    {
+        return RuntimeError::Wasmtime(format!(
+            "wasm instantiation exceeded host startup fuel allowance ({INSTANTIATION_FUEL_ALLOWANCE}): {e:#}"
+        ));
+    }
+    crate::wasm::tlv::rt_err(format!("{e:#}"))
 }
 
 pub(crate) fn instantiate_cached(
@@ -443,7 +460,7 @@ pub(crate) fn instantiate_cached(
     } else {
         rt.linker.instantiate(&mut store, &module)
     }
-    .map_err(|e| crate::wasm::tlv::rt_err(e.to_string()))?;
+    .map_err(|e| map_instantiate_err(&store, mode, &e))?;
     if mode == EngineMode::DebugFuel {
         store
             .set_fuel(run_cfg.fuel_limit)

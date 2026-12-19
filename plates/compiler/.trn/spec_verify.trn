@@ -2208,7 +2208,7 @@
   ; Advances cursor `cur[0]` in `sexpr` and writes substituted S-expr into `(out, wr)`.
   (fn subst_sexpr_item
     (params (ref sexpr bytes) (mut cur buf) (val depth i64) (ref exp_tlv bytes) (ref mod_src bytes) (ref renames buf) (val rcnt i64) (mut shad buf) (val shad_cnt i64) (mut out bytes) (mut wr buf))
-    (eff)
+    (eff alloc)
     (req (and (ge (len cur) 1) (ge rcnt 0) (le rcnt 32) (ge (len renames) (mul rcnt 4)) (ge shad_cnt 0) (le shad_cnt 16) (ge (len shad) 32) (ge (len wr) 2)))
     (ret unit)
     (body
@@ -2240,7 +2240,6 @@
       ; List: (head args...)
       (if (eq c CH_LPAREN)
         (then
-          (do (call w_u8 out wr CH_LPAREN))
           (let hs (call trim_left sexpr (add p 1) n))
           (let_mut he hs)
           (while
@@ -2249,6 +2248,49 @@
             (lt he n)
             (if (call is_sexpr_stop (load_u8 sexpr he)) (then (break)))
             (set he (add he 1)))
+          (if (call slice_eq_lit sexpr hs he "call")
+            (then
+              (let cs (call trim_left sexpr he n))
+              (let_mut ce cs)
+              (while (inv (and (ge ce cs) (le ce n))) (decreases (sub n ce)) (lt ce n)
+                (if (call is_sexpr_stop (load_u8 sexpr ce)) (then (break)))
+                (set ce (add ce 1)))
+              (let pid (call str_pred_id sexpr cs ce))
+              (if (gt pid 0)
+                (then
+                  (let need (select (le pid 5) 1 2))
+                  (store cur 0 ce)
+                  (let b0 (alloc_bytes 2048))
+                  (let w0 (alloc 2))
+                  (let b1 (alloc_bytes 2048))
+                  (let w1 (alloc 2))
+                  (let_mut got 0)
+                  (let_mut closed false)
+                  (let_mut k 0)
+                  (while (inv (and (ge k 0) (le k 4))) (decreases (sub 4 k)) (lt k 4)
+                    (let cp (load cur 0))
+                    (if (or (lt cp 0) (ge cp n)) (then (break)))
+                    (let ap (call trim_left sexpr cp n))
+                    (store cur 0 ap)
+                    (if (ge ap n) (then (break)))
+                    (if (eq (load_u8 sexpr ap) CH_RPAREN)
+                      (then (store cur 0 (add ap 1)) (set closed true) (break)))
+                    (if (eq got 0)
+                      (then (do (call subst_sexpr_item sexpr cur (add depth 1) exp_tlv mod_src renames rcnt shad shad_cnt b0 w0)))
+                      (else
+                        (if (eq got 1)
+                          (then (do (call subst_sexpr_item sexpr cur (add depth 1) exp_tlv mod_src renames rcnt shad shad_cnt b1 w1)))
+                          (else (set got 3) (break)))))
+                    (set got (add got 1))
+                    (set k (add k 1)))
+                  (let n0 (load w0 0))
+                  (let n1 (load w1 0))
+                  (if (and closed (eq got need) (eq (load w0 1) 0) (eq (load w1 1) 0)
+                           (ge n0 0) (le n0 (len b0)) (ge n1 0) (le n1 (len b1)))
+                    (then
+                      (do (call emit_str_pred pid b0 n0 b1 n1 out wr))
+                      (ret unit)))))))
+          (do (call w_u8 out wr CH_LPAREN))
           (do (call w_slice out wr sexpr hs he))
           (store cur 0 he)
           (let is_get (or (call slice_eq_lit sexpr hs he "get") (call slice_eq_lit sexpr hs he "is")))
@@ -2336,6 +2378,72 @@
             (set ri (add ri 1)))))
       (if (not renamed)
         (then (do (call w_slice out wr sexpr p ae))))
+      (ret unit)))
+
+  ; Maps a VerifiedMark Core §6.3 built-in string predicate name to 1..8 (0 = none).
+  (fn str_pred_id
+    (params (ref s bytes) (val a i64) (val b i64))
+    (eff)
+    (req (and (ge a 0) (le a b) (le b (len s))))
+    (ret i64)
+    (body
+      (if (call slice_eq_lit s a b "is_empty") (then (ret 1)))
+      (if (call slice_eq_lit s a b "is_ascii") (then (ret 2)))
+      (if (call slice_eq_lit s a b "is_ascii_printable") (then (ret 3)))
+      (if (call slice_eq_lit s a b "is_ascii_alphanumeric") (then (ret 4)))
+      (if (call slice_eq_lit s a b "has_control_chars") (then (ret 5)))
+      (if (call slice_eq_lit s a b "starts_with") (then (ret 6)))
+      (if (call slice_eq_lit s a b "ends_with") (then (ret 7)))
+      (if (call slice_eq_lit s a b "contains") (then (ret 8)))
+      (ret 0)))
+
+  (fn w_tpl
+    (params (ref tpl bytes) (ref a0 bytes) (val n0 i64) (ref a1 bytes) (val n1 i64) (mut out bytes) (mut wr buf))
+    (eff)
+    (req (and (ge n0 0) (le n0 (len a0)) (ge n1 0) (le n1 (len a1)) (ge (len wr) 2)))
+    (ret unit)
+    (body
+      (let tn (len tpl))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i tn))) (decreases (sub tn i)) (lt i tn)
+        (let b (load_u8 tpl i))
+        (if (eq b 1)
+          (then (do (call w_slice out wr a0 0 n0)))
+          (else
+            (if (eq b 2)
+              (then (do (call w_slice out wr a1 0 n1)))
+              (else (do (call w_u8 out wr b))))))
+        (set i (add i 1)))
+      (ret unit)))
+
+  (fn emit_str_pred
+    (params (val pid i64) (ref a0 bytes) (val n0 i64) (ref a1 bytes) (val n1 i64) (mut out bytes) (mut wr buf))
+    (eff)
+    (req (and (ge n0 0) (le n0 (len a0)) (ge n1 0) (le n1 (len a1)) (ge (len wr) 2)))
+    (ret unit)
+    (body
+      (if (eq pid 1) (then (do (call w_tpl "(eq (len \x01) 0)" a0 n0 a1 n1 out wr)) (ret unit)))
+      (if (eq pid 2) (then (do (call w_tpl "(forall __vm_i 0 (len \x01) (and (ge (load_u8 \x01 __vm_i) 0) (le (load_u8 \x01 __vm_i) 127)))" a0 n0 a1 n1 out wr)) (ret unit)))
+      (if (eq pid 3) (then (do (call w_tpl "(forall __vm_i 0 (len \x01) (and (ge (load_u8 \x01 __vm_i) 32) (le (load_u8 \x01 __vm_i) 126)))" a0 n0 a1 n1 out wr)) (ret unit)))
+      (if (eq pid 4) (then (do (call w_tpl "(forall __vm_i 0 (len \x01) (or (and (ge (load_u8 \x01 __vm_i) 48) (le (load_u8 \x01 __vm_i) 57)) (and (ge (load_u8 \x01 __vm_i) 65) (le (load_u8 \x01 __vm_i) 90)) (and (ge (load_u8 \x01 __vm_i) 97) (le (load_u8 \x01 __vm_i) 122))))" a0 n0 a1 n1 out wr)) (ret unit)))
+      (if (eq pid 5) (then (do (call w_tpl "(not (forall __vm_i 0 (len \x01) (and (ge (load_u8 \x01 __vm_i) 32) (ne (load_u8 \x01 __vm_i) 127))))" a0 n0 a1 n1 out wr)) (ret unit)))
+      (if (eq pid 6) (then (do (call w_tpl "(and (ge (len \x01) (len \x02)) (forall __vm_i 0 (len \x02) (eq (load_u8 \x01 __vm_i) (load_u8 \x02 __vm_i))))" a0 n0 a1 n1 out wr)) (ret unit)))
+      (if (eq pid 7) (then (do (call w_tpl "(and (ge (len \x01) (len \x02)) (forall __vm_i 0 (len \x02) (eq (load_u8 \x01 (add (sub (len \x01) (len \x02)) __vm_i)) (load_u8 \x02 __vm_i))))" a0 n0 a1 n1 out wr)) (ret unit)))
+      (do (call w_tpl "(and (ge (len \x01) (len \x02)) (not (forall __vm_o 0 (add (sub (len \x01) (len \x02)) 1) (not (forall __vm_i 0 (len \x02) (eq (load_u8 \x01 (add __vm_o __vm_i)) (load_u8 \x02 __vm_i)))))))" a0 n0 a1 n1 out wr))
+      (ret unit)))
+
+  (fn emit_desugared
+    (params (ref src bytes) (val n i64) (mut out bytes) (mut wr buf))
+    (eff alloc)
+    (req (and (ge n 0) (le n (len src)) (ge (len wr) 2)))
+    (ret unit)
+    (body
+      (let copy (alloc_bytes n))
+      (if (gt n 0) (then (copy_bytes copy 0 src 0 n)))
+      (let cur (alloc 1))
+      (let empty_r (alloc 1))
+      (let empty_s (alloc 32))
+      (do (call subst_sexpr_item copy cur 0 copy copy empty_r 0 empty_s 0 out wr))
       (ret unit)))
 
   ; Appends a length-prefixed error message into `(err_out, err_wr)` and increments `err_cnt[0]`.
@@ -2831,7 +2939,7 @@
                               (if (and (eq (load inst_wr 1) 0) (gt il_out 0) (le il_out (len inst_tmp)))
                                 (then
                                   (do (call w_lit out wr " (inv "))
-                                  (do (call w_slice out wr inst_tmp 0 il_out))
+                                  (do (call emit_desugared inst_tmp il_out out wr))
                                   (do (call w_u8 out wr CH_RPAREN))))))))
                       (set k (add k 1)))))))))
         (set vi (add vi 1)))
@@ -3095,12 +3203,12 @@
                               (if (and (eq (load inst_wr 1) 0) (ge il_out 0) (le il_out (len inst_tmp)))
                                 (then
                                   (do (call w_lit req_tmp req_wr " (req "))
-                                  (do (call w_slice req_tmp req_wr inst_tmp 0 il_out))
+                                  (do (call emit_desugared inst_tmp il_out req_tmp req_wr))
                                   (do (call w_u8 req_tmp req_wr CH_RPAREN))
                                   (if is_mut
                                     (then
                                       (do (call w_lit ens_tmp ens_wr " (ens "))
-                                      (do (call w_slice ens_tmp ens_wr inst_tmp 0 il_out))
+                                      (do (call emit_desugared inst_tmp il_out ens_tmp ens_wr))
                                       (do (call w_u8 ens_tmp ens_wr CH_RPAREN))))))))))
                       (set k (add k 1)))))))))
         (set pi (add pi 1)))
@@ -3139,7 +3247,7 @@
                             (if (and (eq (load inst_wr 1) 0) (ge il_out 0) (le il_out (len inst_tmp)))
                               (then
                                 (do (call w_lit ens_tmp ens_wr " (ens "))
-                                (do (call w_slice ens_tmp ens_wr inst_tmp 0 il_out))
+                                (do (call emit_desugared inst_tmp il_out ens_tmp ens_wr))
                                 (do (call w_u8 ens_tmp ens_wr CH_RPAREN))))))))
                     (set k (add k 1)))))))))
 
@@ -3680,13 +3788,10 @@
                         (let re (add rs rl))
                         (if (gt re elen) (then (break)))
                         (do (call w_lit out wr " (req "))
-                        (if (eq ren_cnt 0)
-                          (then (do (call w_slice out wr exports_tlv rs re)))
-                          (else
-                            (let slice_copy (alloc_bytes rl))
-                            (if (gt rl 0) (then (copy_bytes slice_copy 0 exports_tlv rs rl)))
-                            (store scur 0 0)
-                            (do (call subst_sexpr_item slice_copy scur 0 exports_tlv mod_src renames ren_cnt shad 0 out wr))))
+                        (let slice_copy (alloc_bytes rl))
+                        (if (gt rl 0) (then (copy_bytes slice_copy 0 exports_tlv rs rl)))
+                        (store scur 0 0)
+                        (do (call subst_sexpr_item slice_copy scur 0 exports_tlv mod_src renames ren_cnt shad 0 out wr))
                         (do (call w_u8 out wr CH_RPAREN))
                         (set rp re)
                         (set ri (add ri 1)))
@@ -3702,13 +3807,10 @@
                         (let ee (add es el2))
                         (if (gt ee elen) (then (break)))
                         (do (call w_lit out wr " (ens "))
-                        (if (eq ren_cnt 0)
-                          (then (do (call w_slice out wr exports_tlv es ee)))
-                          (else
-                            (let slice_copy (alloc_bytes el2))
-                            (if (gt el2 0) (then (copy_bytes slice_copy 0 exports_tlv es el2)))
-                            (store scur 0 0)
-                            (do (call subst_sexpr_item slice_copy scur 0 exports_tlv mod_src renames ren_cnt shad 0 out wr))))
+                        (let slice_copy (alloc_bytes el2))
+                        (if (gt el2 0) (then (copy_bytes slice_copy 0 exports_tlv es el2)))
+                        (store scur 0 0)
+                        (do (call subst_sexpr_item slice_copy scur 0 exports_tlv mod_src renames ren_cnt shad 0 out wr))
                         (do (call w_u8 out wr CH_RPAREN))
                         (set ep ee)
                         (set eni (add eni 1)))))

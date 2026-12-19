@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Core §6.3 Portable String Predicates (`compiler/spec_verify`, `compiler/smt_vcgen`, `compiler/orchestrator`):**
+  - Added full byte-safe SMT lowering and Fuzz/property evaluation for all 8 VerifiedMark Core §6.3 string/bytes predicates: `is_empty`, `starts_with`, `ends_with`, `contains`, `is_ascii`, `is_ascii_printable`, `is_ascii_alphanumeric`, and `has_control_chars`.
+  - Added string literal lexing (`"..."`) in `compiler/orchestrator::lower_inline_expr` and decoded string-literal byte-array assertions in `compiler/smt_vcgen` when array contracts are active.
+  - Preserved module-export shadowing in `compiler/orchestrator::eval_prop_step` so specs defining `is_ascii` or `starts_with` exports continue fuzzing their own Wasm exports.
+- **`## Expect Failure` on `## Behavior` Specs (`crates/terrane/src/spec/verify.rs`, `plates/cli/verify/scenarios`, `plates/cli/workspace/vm_report`, `plates/terrane_native`):**
+  - Evaluated `## Expect Failure` inside `verify_module_against_spec` (and bare-metal `terrane_native`), enforcing primary failing-stage matching, optional `Contains` substring matching, rejection of inconclusive solver outcomes, and canonical `stage: "scenario"` reporting on mismatch or unexpected pass (`check-shared-execution.py --probe-core wasm` 4/4).
+- **Invocation-Only Wasm Fuel Metering Isolation (`crates/terrane/src/wasm/{runtime,component_rt}.rs`, VerifiedMark `#57`):**
+  - Enforced a finite host startup allowance (`INSTANTIATION_FUEL_ALLOWANCE = 1_000_000`) during Wasm module and Component instantiation with a distinct host startup fuel error if exhausted, resetting `store.set_fuel(run_cfg.fuel_limit)` strictly after instantiation so static data segments / `(start)` / `memory.init` are never charged against declared `- Fuel: <= <N>` invocation budgets.
+- **Bare-Metal `terrane_native` `## Implements` Diagnostic Clarity:**
+  - Confirmed `## Imports` (including `--attestations`) runs natively on bare-metal `terrane_native` and added an explicit fail-closed `dependencies` diagnostic for `## Implements` behavioral subtyping in the zero-Wasmtime native binary.
+- **Stage-0 Rust LOC Ratchet:** Ratcheted `scripts/rust-loc-budget.txt` from `13,448` down to `13,443` LOC.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added

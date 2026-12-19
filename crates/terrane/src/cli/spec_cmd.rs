@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use terrane::spec::{
     DirectoryVerifyReport, PLATE_FILENAME, VerifyConfig, VerifyFailure, VerifyReport,
     apply_ancestor_plate_ceilings, apply_policy_ceiling, collect_ancestor_bindings,
-    eval_expect_failure, infer_plate_search_roots, parse_spec, read_module_source,
-    resolve_spec_module_path, verify_directory, verify_module_against_spec,
+    infer_plate_search_roots, parse_spec, read_module_source, resolve_spec_module_path,
+    verify_directory, verify_module_against_spec,
 };
 use terrane::wasm::tlv::{TlvReader, TlvWriter};
 use terrane::wasm::{
@@ -187,8 +187,7 @@ pub(crate) fn cmd_lint_dispatch(f: &mut CliFields) -> Result<()> {
     if roots.is_empty() {
         roots.push(PathBuf::from("plates"));
     }
-    let mut fs_files = BTreeMap::new();
-    let mut fs_host_mounts = BTreeMap::new();
+    let (mut fs_files, mut fs_host_mounts) = (BTreeMap::new(), BTreeMap::new());
     let mut req = TlvWriter::with_capacity(256);
     req.push_u8(u8::from(core_only));
     req.push_u8(u8::from(f.json()));
@@ -256,17 +255,11 @@ pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
     let mut cfg = VerifyConfig::with_z3(f.z3_bin());
     cfg.property_seed = f.seed(DEFAULT_VERIFY_SEED)?;
     cfg.attestations_path = f.path(35);
-    cfg.plate_search_roots = f.path(19).map_or_else(
-        || {
-            let d = default_plates_root();
-            if d.is_dir() && d != Path::new(".") {
-                vec![d, PathBuf::from(".")]
-            } else {
-                vec![PathBuf::from(".")]
-            }
-        },
-        |pd| vec![pd],
-    );
+    cfg.plate_search_roots = match (f.path(19), default_plates_root()) {
+        (Some(pd), _) => vec![pd],
+        (None, d) if d.is_dir() && d != Path::new(".") => vec![d, PathBuf::from(".")],
+        (None, _) => vec![PathBuf::from(".")],
+    };
     let paths: Vec<PathBuf> = if root.is_file() {
         vec![root.clone()]
     } else if root.is_dir() {
@@ -286,18 +279,15 @@ pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
     let flt = f.str(25).map(str::to_ascii_lowercase);
     let (mut results, mut specs_passed, mut tests_passed) = (Vec::new(), 0usize, 0usize);
     for path in paths {
-        if let Some(sub) = &flt
-            && !path
-                .display()
-                .to_string()
-                .to_ascii_lowercase()
-                .contains(sub)
-            && !fs::read_to_string(&path)
+        if let Some(sub) = &flt {
+            let p_ok = path.to_string_lossy().to_ascii_lowercase().contains(sub);
+            let h_ok = fs::read_to_string(&path)
                 .ok()
                 .and_then(|s| s.lines().next().map(str::to_ascii_lowercase))
-                .is_some_and(|h| h.contains(sub))
-        {
-            continue;
+                .is_some_and(|h| h.contains(sub));
+            if !p_ok && !h_ok {
+                continue;
+            }
         }
         let (entry, ok, sc) = run_one_test_spec(&path, &cfg, f.json())?;
         if ok {
@@ -362,28 +352,25 @@ fn run_one_test_spec(
         }
         verify_module_against_spec(&spec, &m, &ecfg)
     };
-    let (passed, exp_fail, sc, fails) = match &spec.expect_failure {
-        Some(exp) if !had_pol => {
-            let (m, fl) = eval_expect_failure(exp, &rep);
-            (m, true, usize::from(m), fl)
-        }
-        Some(_) => (false, true, 0, rep.failures),
-        None => (rep.passed, false, rep.scenarios_passed, rep.failures),
+    let exp_fail = spec.expect_failure.is_some();
+    let sc = if exp_fail {
+        usize::from(rep.passed)
+    } else {
+        rep.scenarios_passed
     };
+    let (passed, fails) = (rep.passed, rep.failures);
     if !json_out {
         let (kind, st) = (
             if exp_fail { "expect-fail" } else { "tests" },
             if passed { "PASS" } else { "FAIL" },
         );
-        let (nm, pr, tot, pf, pa) = (
-            &spec.name,
+        println!(
+            "  [{st}] {} ({kind}={sc}, proofs={}/{}, peak_fuel={}, peak_arena={}B)",
+            spec.name,
             rep.obligations_proved,
             rep.obligations_total,
             rep.peak_fuel,
-            rep.peak_arena_bytes,
-        );
-        println!(
-            "  [{st}] {nm} ({kind}={sc}, proofs={pr}/{tot}, peak_fuel={pf}, peak_arena={pa}B)"
+            rep.peak_arena_bytes
         );
         for fl in &fails {
             println!("    [{}] {}", fl.stage, fl.message);
@@ -416,7 +403,7 @@ fn spec_sha256_digests(paths: &[&Path]) -> Vec<(String, String)> {
                 .as_deref()
                 .and_then(|c| p.strip_prefix(c).ok())
                 .unwrap_or(p);
-            let raw_key = if kp.is_absolute() {
+            let raw = if kp.is_absolute() {
                 kp.file_name()
                     .unwrap_or(kp.as_os_str())
                     .to_string_lossy()
@@ -424,9 +411,8 @@ fn spec_sha256_digests(paths: &[&Path]) -> Vec<(String, String)> {
             } else {
                 kp.to_string_lossy().replace('\\', "/")
             };
-            let key = raw_key.trim_start_matches("./");
             Some((
-                key.to_owned(),
+                raw.trim_start_matches("./").to_owned(),
                 format!("sha256:{}", String::from_utf8_lossy(&hex)),
             ))
         })
