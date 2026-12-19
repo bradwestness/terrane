@@ -1978,4 +1978,70 @@ fn assert_native_verify_fuzz_and_witness(native_cli: &std::path::Path, root: &st
     assert_eq!(nval["diagnostics"][0]["witness"]["kind"], "fuzz");
     assert!(nval["diagnostics"][0]["witness"]["seed"].is_u64());
     assert_eq!(nval["diagnostics"][0]["witness"]["inputs"]["value"], "7");
+    assert_native_cli_json_parity(native_cli, root);
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn assert_native_cli_json_parity(native_cli: &std::path::Path, root: &std::path::Path) {
+    let run_json = |args: &[&str]| -> serde_json::Value {
+        let out = std::process::Command::new(native_cli)
+            .current_dir(root)
+            .args(args)
+            .output()
+            .expect("run native --json");
+        assert!(
+            out.status.success(),
+            "native {:?} failed: stdout={} stderr={}",
+            args,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("parse native --json")
+    };
+    let lex = run_json(&["lex", "plates/std/core/.trn/fmt.trn", "--json"]);
+    assert_eq!(lex["ok"], true);
+    let ntoks = lex["tokens"].as_u64().unwrap_or(0);
+    assert!(ntoks > 100 && ntoks < 100_000, "lex tokens={ntoks}");
+    let parse = run_json(&["parse", "plates/std/core/.trn/fmt.trn", "--json"]);
+    assert_eq!(parse["ok"], true);
+    assert!(parse["nodes"].as_u64().unwrap_or(0) > 100);
+    let chk = run_json(&["check", "plates/std/core/.trn/fmt.trn", "--json"]);
+    assert_eq!(chk["ok"], true);
+    assert_eq!(chk["errors"], 0);
+    let prv = run_json(&["prove", "plates/std/core/.trn/fmt.trn", "--json"]);
+    assert_eq!(prv["passed"], true);
+    assert!(prv["proved"].as_u64().unwrap_or(0) >= 10);
+    let lnt = run_json(&["lint", "plates/std/core", "--profile", "wasm", "--json"]);
+    assert_eq!(lnt["passed"], true);
+    assert!(lnt["checked"].as_u64().unwrap_or(0) >= 8);
+    let grp = run_json(&["graph", "plates/std/core/.trn/fmt.trn", "--json"]);
+    assert_eq!(grp["module"], "std/core/fmt");
+    assert_eq!(grp["root_hash"].as_str().unwrap_or("").len(), 16);
+    let ins = run_json(&["plate", "inspect", "greeter", "--json"]);
+    assert_eq!(ins["name"], "greeter");
+    assert_eq!(ins["entrypoint"], "greeter/main::main");
+    let tst = run_json(&["test", "plates/std/core", "--json"]);
+    assert_eq!(tst["passed"], true);
+    assert_eq!(tst["suites_passed"], 1);
+    let tmp = std::env::temp_dir().join(format!("terrane_native_json_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let init_dir = tmp.join("demo").display().to_string();
+    let ini = run_json(&["init", &init_dir, "--json"]);
+    assert_eq!(ini["ok"], true);
+    assert_eq!(ini["name"], "demo");
+    let out_bin = tmp.join("greeter.bin").display().to_string();
+    let bld = run_json(&[
+        "build",
+        "plates/greeter",
+        "--native",
+        "-o",
+        &out_bin,
+        "--json",
+    ]);
+    assert_eq!(bld["native"], true);
+    assert!(bld["bytes"].as_u64().unwrap_or(0) > 1000);
+    let _ = fs::remove_dir_all(&tmp);
 }

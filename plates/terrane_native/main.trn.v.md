@@ -1,7 +1,7 @@
 # terrane_native/main
 
-Standalone zero-Rust native `terrane` CLI entrypoint supporting `--help`, `--version`, `lex`,
-`parse`, `check`, `graph <file>`, `prove` (via direct-kernel POSIX `smt.z3`), recursive `lint <dir|file>` (via
+Standalone zero-Rust native `terrane` CLI entrypoint supporting `--help`, `--version`, `lex [--json]`,
+`parse [--json]`, `check [--json]`, `graph <file> [--json]`, `prove [--json]` (via direct-kernel POSIX `smt.z3`), recursive `lint <dir|file> [--json]` (via
 direct-kernel `fs.list`), `verify <spec|dir> [--json]` (single-spec and recursive directory verification with bare-metal Z3 counterexample witness extraction via `cli/workspace/paths::{smt_parse_bundle, smt_parse_get_value}`, bare-metal example/table/case/property/sequence/fuzz/stateful scenario execution via `28_scenarios.trn` & `29_fuzz.trn` (with `{"kind":"fuzz","seed":...}` falsification witnesses), `verifiedmark-report/0.2` JSON output via `cli/workspace/vm_report`, multi-file `.trn/`, cross-plate dependency linking, monotonic ancestor `_plate.trn.v.md` policy/capability/budget composition, structural complexity guards `E0401`–`E0405`, `## Invariants` expansion, and spec-authoritative contract overlay via `cli/workspace/policy` + `cli/spec/hydrate` + `compiler/spec_verify`), `plate inspect <name>`, `plate verify <name>`,
 `wit <spec>`, `openapi <spec> [-o <out>]`, `doc <specs_dir> --out <dir>`, `init [name] [--lib|--workspace] [--force]`,
 `std list [filter] [--plates-dir <dir>] [--json]`, `bootstrap [--check] [--compiler-dir <dir>] [--out <dir>]`
