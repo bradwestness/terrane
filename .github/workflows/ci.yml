@@ -84,6 +84,7 @@ jobs:
           python3 _verifiedmark/scripts/check-shared-execution.py --probe-fuzz wasm /tmp/terrane-native-s2 verify --json
           /tmp/terrane-native-s2 verify plates/orders_api/api.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["schema_version"]=="verifiedmark-report/0.2" and d["passed"] is True and d["summary"]["examples_checked"] == 8'
           /tmp/terrane-native-s2 verify plates/examples/ring_math.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passed"] is True and d["summary"]["examples_checked"] == 105'
+          /tmp/terrane-native-s2 verify plates/std/alloc/clock_cache.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passed"] is True and d["extensions"]["wasm_bytes"] == 5922 and d["summary"]["examples_checked"] == 24'
           /tmp/terrane-native-s2 test plates
           /tmp/terrane-native-s2 graph plates/std/core/.trn/fmt.trn
           /tmp/terrane-native-s2 build plates/greeter --component -o /tmp/tn-greeter.comp.wasm

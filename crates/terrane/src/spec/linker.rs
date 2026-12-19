@@ -240,7 +240,7 @@ pub fn resolve_and_link_with_z3(
         );
     }
     let cfg = RunConfig {
-        fuel_limit: 10_000_000_000,
+        fuel_limit: 25_000_000_000,
         fs_files: overlays,
         fs_host_root,
         fs_host_mounts,

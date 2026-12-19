@@ -57,8 +57,15 @@
       (let raw_wasm (call compiler/wasm_emit::emit_module src ast))
       (if (eq (len raw_wasm) 0) (then (ret (alloc_bytes 0))))
       (if (not filter_exports) (then (ret raw_wasm)))
+      (ret (call filter_wasm_by_spec raw_wasm spec_src parsed))))
+
+  (fn filter_wasm_by_spec
+    (params (ref raw_wasm bytes) (ref spec_src bytes) (ref parsed buf))
+    (eff alloc)
+    (ret bytes)
+    (body
       (let slen (len parsed))
-      (if (lt slen 16) (then (ret raw_wasm)))
+      (if (or (eq (len raw_wasm) 0) (lt slen 16)) (then (ret raw_wasm)))
       (let rc (load parsed 8))
       (let allow_sb (call sb::str_buf_new 512))
       (let_mut ri 0)
