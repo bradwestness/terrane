@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
 ### Added
 - **Core §6.3 Portable String Predicates (`compiler/spec_verify`, `compiler/smt_vcgen`, `compiler/orchestrator`):**
   - Added full byte-safe SMT lowering and Fuzz/property evaluation for all 8 VerifiedMark Core §6.3 string/bytes predicates: `is_empty`, `starts_with`, `ends_with`, `contains`, `is_ascii`, `is_ascii_printable`, `is_ascii_alphanumeric`, and `has_control_chars`.
