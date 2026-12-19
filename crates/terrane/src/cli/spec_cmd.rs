@@ -28,23 +28,16 @@ pub(crate) fn verify_spec_file(
     let (spec, policy_viols) =
         apply_ancestor_plate_ceilings(spec_path, &parse_spec(&read_file(spec_path)?)?);
     let mut report = if spec.is_interface {
-        let failures = (mod_path.is_file() || mod_path.is_dir())
-            .then(|| {
-                let m = format!(
-                    "interface spec '{}' must not have a companion .trn implementation ({})",
-                    spec.name,
-                    mod_path.display()
-                );
-                VerifyFailure::new("interface", m)
-            })
-            .into_iter()
-            .collect::<Vec<_>>();
-        VerifyReport::empty(
-            spec.name.clone(),
-            "<interface>".to_owned(),
-            failures.is_empty(),
-            failures,
-        )
+        let mut f = Vec::new();
+        if mod_path.is_file() || mod_path.is_dir() {
+            let m = format!(
+                "interface spec '{}' must not have a companion .trn implementation ({})",
+                spec.name,
+                mod_path.display()
+            );
+            f.push(VerifyFailure::new("interface", m));
+        }
+        VerifyReport::empty(spec.name.clone(), "<interface>".into(), f.is_empty(), f)
     } else {
         let module = parse_module(&read_module_source(mod_path).map_err(anyhow::Error::msg)?)?;
         cfg.local_source_path = Some(mod_path.to_path_buf());
@@ -57,6 +50,9 @@ pub(crate) fn verify_spec_file(
     };
     if !policy_viols.is_empty() {
         report.passed = false;
+        if let Some(ev) = &mut report.evidence {
+            ev.eligible = false;
+        }
         report.failures.extend(policy_viols);
     }
     Ok(report)
@@ -73,26 +69,22 @@ pub(crate) fn cmd_verify_dispatch(f: &mut CliFields) -> Result<()> {
     }
     let mut cfg = VerifyConfig::with_z3(f.z3_bin());
     cfg.property_seed = f.seed(DEFAULT_VERIFY_SEED)?;
-    cfg.smt_mode = mode;
-    cfg.attestations_path = f.path(35);
+    (cfg.smt_mode, cfg.attestations_path) = (mode, f.path(35));
     if spec_path.is_dir() {
-        if !target.is_dir() {
-            bail!(
-                "mismatched paths: both '{}' and '{}' must be directories",
-                spec_path.display(),
-                target.display()
-            );
-        }
+        anyhow::ensure!(
+            target.is_dir(),
+            "mismatched paths: both '{}' and '{}' must be directories",
+            spec_path.display(),
+            target.display()
+        );
         let dr = verify_directory(&spec_path, &target, &cfg).map_err(anyhow::Error::msg)?;
         if f.json() {
             println!("{}", format_vm_dir_report(&dr));
         } else {
             print_verify_dir_report(0, &dr, "", "");
         }
-        return dr
-            .passed
-            .then_some(())
-            .ok_or_else(|| anyhow::anyhow!("directory spec verification failed"));
+        anyhow::ensure!(dr.passed, "directory spec verification failed");
+        return Ok(());
     }
     let report = verify_spec_file(&spec_path, &target, cfg, false).inspect_err(|e| {
         if f.json() && e.downcast_ref::<terrane::spec::SpecParseError>().is_some() {
@@ -100,25 +92,24 @@ pub(crate) fn cmd_verify_dispatch(f: &mut CliFields) -> Result<()> {
                 VerifyFailure::new("parse", e.to_string()),
                 spec_path.display().to_string(),
             );
-            let dg = spec_sha256_digests(&[spec_path.as_path()]);
-            let js = render_vm_json(
-                false,
-                &d.message,
-                [1, 0, 0],
-                &json!({ "spec": n }),
-                &[(&n, &d)],
-                &dg,
+            let ext = json!({ "spec": n });
+            println!(
+                "{}",
+                render_vm_json(
+                    false,
+                    &d.message,
+                    [1, 0, 0],
+                    &ext,
+                    &[(&n, &d)],
+                    &[(&spec_path, None)]
+                )
             );
-            println!("{js}");
         }
     })?;
     print_single_verify_report(&spec_path, &report, f.json());
-    report
-        .passed
-        .then_some(())
-        .ok_or_else(|| anyhow::anyhow!("spec verification failed"))
+    anyhow::ensure!(report.passed, "spec verification failed");
+    Ok(())
 }
-
 fn print_single_verify_report(spec_path: &Path, r: &VerifyReport, json_out: bool) {
     if json_out {
         let msg = if r.passed {
@@ -133,33 +124,35 @@ fn print_single_verify_report(spec_path: &Path, r: &VerifyReport, json_out: bool
             )
         };
         let diags: Vec<_> = r.failures.iter().map(|f| (r.spec.as_str(), f)).collect();
-        let dg = spec_sha256_digests(&[spec_path]);
         let ext = json!({
             "spec": r.spec, "module": r.module, "obligations_total": r.obligations_total,
             "extremal_probes_passed": r.extremal_probes_passed, "wasm_bytes": r.wasm_bytes,
             "peak_fuel": r.peak_fuel, "peak_arena_bytes": r.peak_arena_bytes,
             "proof_telemetry": r.proof_telemetry,
         });
-        let js = render_vm_json(
-            r.passed,
-            &msg,
-            [1, r.obligations_proved, r.scenarios_passed],
-            &ext,
-            &diags,
-            &dg,
-        );
-        println!("{js}");
-    } else if r.passed {
+        let counts = [1, r.obligations_proved, r.scenarios_passed];
         println!(
-            "verify ok: '{}' satisfies spec '{}' (proofs={}/{}, scenarios={}, wasm={}B, peak_fuel={}, peak_arena={}B)",
-            r.module,
-            r.spec,
+            "{}",
+            render_vm_json(
+                r.passed,
+                &msg,
+                counts,
+                &ext,
+                &diags,
+                &[(spec_path, Some(r))]
+            )
+        );
+    } else if r.passed {
+        let (m, s, op, ot, sc) = (
+            &r.module,
+            &r.spec,
             r.obligations_proved,
             r.obligations_total,
             r.scenarios_passed,
-            r.wasm_bytes.unwrap_or(0),
-            r.peak_fuel,
-            r.peak_arena_bytes
+        );
+        let (wb, pf, pa) = (r.wasm_bytes.unwrap_or(0), r.peak_fuel, r.peak_arena_bytes);
+        println!(
+            "verify ok: '{m}' satisfies spec '{s}' (proofs={op}/{ot}, scenarios={sc}, wasm={wb}B, peak_fuel={pf}, peak_arena={pa}B)"
         );
     } else {
         eprintln!(
@@ -234,10 +227,7 @@ pub(crate) fn cmd_lint_dispatch(f: &mut CliFields) -> Result<()> {
         .context("cli.wasm::lint_specs empty output")?;
     let text = String::from_utf8_lossy(body);
     match status {
-        0 => {
-            print!("{text}");
-            Ok(())
-        }
+        0 => print!("{text}"),
         1 => {
             if f.json() {
                 print!("{text}");
@@ -248,13 +238,13 @@ pub(crate) fn cmd_lint_dispatch(f: &mut CliFields) -> Result<()> {
         }
         _ => bail!("{text}"),
     }
+    Ok(())
 }
 
 pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
     let root = f.opt_path().unwrap_or_else(default_plates_root);
     let mut cfg = VerifyConfig::with_z3(f.z3_bin());
-    cfg.property_seed = f.seed(DEFAULT_VERIFY_SEED)?;
-    cfg.attestations_path = f.path(35);
+    (cfg.property_seed, cfg.attestations_path) = (f.seed(DEFAULT_VERIFY_SEED)?, f.path(35));
     cfg.plate_search_roots = match (f.path(19), default_plates_root()) {
         (Some(pd), _) => vec![pd],
         (None, d) if d.is_dir() && d != Path::new(".") => vec![d, PathBuf::from(".")],
@@ -263,16 +253,12 @@ pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
     let paths: Vec<PathBuf> = if root.is_file() {
         vec![root.clone()]
     } else if root.is_dir() {
-        let _ = fs::read_dir(&root)
-            .with_context(|| format!("failed to read directory '{}'", root.display()))?;
+        fs::read_dir(&root).with_context(|| format!("failed to read '{}'", root.display()))?;
         let rcfg = RunConfig::with_fs_root(root.clone(), true, 500_000_000);
         let rest =
             call_cli_framed("discover_test_specs", &[], &rcfg).map_err(anyhow::Error::msg)?;
-        TlvReader::new(&rest, "discover_test_specs")
-            .read_str_list()?
-            .into_iter()
-            .map(|rel| root.join(rel))
-            .collect()
+        let list = TlvReader::new(&rest, "discover_test_specs").read_str_list()?;
+        list.into_iter().map(|rel| root.join(rel)).collect()
     } else {
         Vec::new()
     };
@@ -304,15 +290,12 @@ pub(crate) fn cmd_test(f: &mut CliFields) -> Result<()> {
             "tests_passed": tests_passed, "results": results,
         }))?;
     } else {
-        let st = if passed { "ok" } else { "FAILED" };
-        println!(
-            "test {st}: {specs_passed}/{specs_run} test suite(s) passed ({tests_passed} tests)"
-        );
+        let (s, e) = (if passed { "ok" } else { "FAILED" }, specs_run);
+        println!("test {s}: {specs_passed}/{e} test suite(s) passed ({tests_passed} tests)");
     }
     anyhow::ensure!(passed, "terrane test failed");
     Ok(())
 }
-
 fn run_one_test_spec(
     path: &Path,
     cfg: &VerifyConfig,
@@ -387,36 +370,31 @@ fn run_one_test_spec(
         sc,
     ))
 }
-
-fn spec_sha256_digests(paths: &[&Path]) -> Vec<(String, String)> {
+fn spec_sha256_digest(p: &Path, base: Option<&Path>) -> Option<(String, String)> {
+    let raw = call_cli_bytes(
+        "sha256_hex",
+        &[WasmArg::Bytes(&fs::read(p).ok()?)],
+        50_000_000,
+    )
+    .ok()?;
     let cwd = std::env::current_dir().ok();
-    paths
-        .iter()
-        .filter_map(|p| {
-            let hex = call_cli_bytes(
-                "sha256_hex",
-                &[WasmArg::Bytes(&fs::read(p).ok()?)],
-                50_000_000,
-            )
-            .ok()?;
-            let kp = cwd
-                .as_deref()
-                .and_then(|c| p.strip_prefix(c).ok())
-                .unwrap_or(p);
-            let raw = if kp.is_absolute() {
-                kp.file_name()
-                    .unwrap_or(kp.as_os_str())
-                    .to_string_lossy()
-                    .into_owned()
-            } else {
-                kp.to_string_lossy().replace('\\', "/")
-            };
-            Some((
-                raw.trim_start_matches("./").to_owned(),
-                format!("sha256:{}", String::from_utf8_lossy(&hex)),
-            ))
-        })
-        .collect()
+    let kp = cwd
+        .as_deref()
+        .and_then(|c| p.strip_prefix(c).ok())
+        .or_else(|| base.and_then(|b| p.strip_prefix(b).ok()))
+        .unwrap_or(p);
+    let s = if kp.is_absolute() {
+        kp.file_name()
+            .unwrap_or(kp.as_os_str())
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        kp.to_string_lossy().replace('\\', "/")
+    };
+    Some((
+        s.trim_start_matches("./").to_owned(),
+        format!("sha256:{}", String::from_utf8_lossy(&raw)),
+    ))
 }
 fn render_vm_json(
     passed: bool,
@@ -424,7 +402,7 @@ fn render_vm_json(
     counts: [usize; 3],
     extensions: &serde_json::Value,
     diags: &[(&str, &VerifyFailure)],
-    digests: &[(String, String)],
+    subjects: &[(&Path, Option<&VerifyReport>)],
 ) -> String {
     let mut w = TlvWriter::with_capacity(512);
     w.push_u8(u8::from(passed));
@@ -444,7 +422,33 @@ fn render_vm_json(
             None => w.push_u32(0),
         }
     }
-    w.push_str_pairs(digests.iter().map(|(k, v)| (k, v)));
+    let rows: Vec<_> = subjects
+        .iter()
+        .filter_map(|&(p, r)| Some((p, spec_sha256_digest(p, None)?, r)))
+        .collect();
+    w.push_str_pairs(rows.iter().map(|(_, (k, v), _)| (k, v)));
+    let ev_rows: Vec<_> = rows
+        .iter()
+        .filter_map(|(p, d, r)| Some((*p, d, r.and_then(|rep| rep.evidence.as_ref())?)))
+        .collect();
+    w.push_u32(ev_rows.len());
+    for (sp_path, (sp_rel, sp_dig), ev) in ev_rows {
+        w.push_u32_str(sp_rel);
+        w.push_u32_str(sp_dig);
+        w.push_i64(ev.cap_flags);
+        w.push_u8(ev.overflow_code);
+        for lim in ev.limits {
+            w.push_i64(lim);
+        }
+        w.push_u8(u8::from(ev.eligible));
+        let ci: Vec<_> = ev
+            .checked_files
+            .iter()
+            .filter_map(|f| spec_sha256_digest(f, sp_path.parent()))
+            .collect();
+        w.push_str_pairs(ci.iter().map(|(k, v)| (k, v)));
+        w.push_u8(0);
+    }
     let raw = call_cli_bytes(
         "format_verifiedmark_report_json",
         &[WasmArg::Bytes(&w.into_vec())],
@@ -468,18 +472,23 @@ fn format_vm_dir_report(dr: &DirectoryVerifyReport) -> String {
                 .map(|f| (e.report.spec.as_str(), f))
         })
         .collect();
-    let paths: Vec<&Path> = dr.results.iter().map(|e| Path::new(&e.spec_path)).collect();
-    let ok_cnt = dr.results.iter().filter(|e| e.report.passed).count();
+    let subs: Vec<_> = dr
+        .results
+        .iter()
+        .map(|e| (Path::new(&e.spec_path), Some(&e.report)))
+        .collect();
+    let ok = dr.results.iter().filter(|e| e.report.passed).count();
     let msg = format!(
-        "verified {ok_cnt}/{} spec(s) ({} policy file(s) applied)",
+        "verified {ok}/{} spec(s) ({} policy file(s) applied)",
         dr.specs_checked, dr.policies_loaded
     );
+    let ext = json!({ "policies_loaded": dr.policies_loaded, "results": dr.results });
     render_vm_json(
         dr.passed,
         &msg,
         [dr.specs_checked, proved, examples],
-        &json!({ "policies_loaded": dr.policies_loaded, "results": dr.results }),
+        &ext,
         &diags,
-        &spec_sha256_digests(&paths),
+        &subs,
     )
 }

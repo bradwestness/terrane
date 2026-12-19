@@ -20,7 +20,6 @@ pub enum WasmArg<'a> {
     /// `i64` slice copied into linear memory and passed as a packed `buf` handle `(ptr << 32) | len`.
     I64Buf(&'a [i64]),
 }
-
 /// How to interpret the return value of a bridged Wasm invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputKind {
@@ -31,7 +30,6 @@ pub enum OutputKind {
     /// Interpret the returned `i64` as a packed `buf` handle `(ptr << 32) | len` and read `Vec<i64>`.
     I64Buf,
 }
-
 /// Deterministic execution result from invoking a Wasm export with bridged arguments.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BytesRunResult {
@@ -58,7 +56,6 @@ pub struct BytesRunResult {
     #[serde(skip)]
     pub(crate) last_smt_report: Option<Result<crate::smt::ProofReport, String>>,
 }
-
 /// Copies any [`WasmArg::Bytes`] / [`WasmArg::I64Buf`] inputs into linear memory in declaration
 /// order, invokes `fn_name` with the full ordered argument list, and decodes the return value.
 pub fn run_wasm_args(
@@ -166,7 +163,6 @@ pub fn call_cli_framed(
         None => Err(format!("cli.wasm::{fn_name} returned empty response")),
     }
 }
-
 /// Errors encountered during self-hosted S-expression lexing/parsing and IR decoding.
 #[derive(Debug, Error)]
 pub enum ParseModuleError {
@@ -177,7 +173,6 @@ pub enum ParseModuleError {
     #[error("{0}")]
     Parse(#[from] ParseError),
 }
-
 fn call_ir_meta(fn_name: &str, source: &str) -> Result<Vec<u8>, ParseModuleError> {
     if source.len() > 4_194_303 {
         return Err(ParseError::Syntax {
@@ -193,7 +188,6 @@ fn call_ir_meta(fn_name: &str, source: &str) -> Result<Vec<u8>, ParseModuleError
         1_000_000_000,
     )?)
 }
-
 /// Parses a complete Terrane `(module ...)` using self-hosted `cli.wasm::parse_module_meta`.
 pub fn parse_module(source: &str) -> Result<Module, ParseModuleError> {
     Ok(decode_module_meta_tlv(&call_ir_meta(

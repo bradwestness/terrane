@@ -39,6 +39,9 @@
   (const REC_SCENARIO i64 37)
   (const REC_SCENARIO_BULLET i64 38)
   (const REC_SIM_GIVEN i64 39)
+  (const REC_SIM_LET i64 43)
+  (const REC_SEQ_PARTICIPANT i64 44)
+  (const REC_SEQ_RECV i64 45)
 
   (fn err_at
     (params (val line i64) (ref msg bytes))
@@ -368,6 +371,8 @@
       (let_mut ta_cnt 0)
       (let_mut mi_cnt 0) (let_mut mt_cnt 0) (let_mut me_cnt 0) (let_mut te_cnt 0)
       (let_mut seq_cnt 0) (let_mut step_cnt 0)
+      (let seq_stack (alloc 8))
+      (let_mut seq_sp 0)
       (let_mut h2_sm_id 0)
       (let_mut pend_mm_ei -1000000) (let_mut pend_mm_fo 0) (let_mut pend_mm_fl 0)
       (let_mut ri 0)
@@ -376,6 +381,7 @@
                   (ge mi_cnt 0) (le mi_cnt 128) (ge mt_cnt 0) (le mt_cnt 128)
                   (ge me_cnt 0) (le me_cnt 256) (ge te_cnt 0) (le te_cnt 256)
                   (ge seq_cnt 0) (le seq_cnt 32) (ge step_cnt 0) (le step_cnt 256)
+                  (ge seq_sp 0) (le seq_sp 8)
                   (ge h2_sm_id -10000) (le h2_sm_id 0)))
         (decreases (sub rec_cnt ri))
         (lt ri rec_cnt)
@@ -494,6 +500,7 @@
             (store seqs_hdr (add so 4) 1)
             (store seqs_hdr (add so 5) step_cnt)
             (store seqs_hdr (add so 6) 0)
+            (set seq_sp 0)
             (set seq_cnt (add seq_cnt 1))))
         (if (and (eq kind REC_SEQ_SEED) (gt seq_cnt 0) (ge w1 0) (le w1 w2) (le w2 n))
           (then
@@ -515,18 +522,35 @@
             (store seqs_steps (add sto 6) -1)
             (store seqs_steps (add sto 7) 0)
             (store seqs_steps (add sto 8) (select (gt w5 0) w5 1))
+            (if (lt seq_sp 8)
+              (then
+                (store seq_stack seq_sp step_cnt)
+                (set seq_sp (add seq_sp 1))))
             (set step_cnt (add step_cnt 1))
             (let prev_sc (load seqs_hdr (add so 6)))
             (if (and (ge prev_sc 0) (lt prev_sc 256))
               (then (store seqs_hdr (add so 6) (add prev_sc 1))))))
-        (if (and (eq kind REC_SEQ_RESP) (gt step_cnt 0) (ge w1 0) (lt w1 w2) (le w2 n))
+        (if (and (eq kind REC_SEQ_RESP) (gt step_cnt 0))
           (then
-            (let sto (mul (sub step_cnt 1) 9))
-            (store seqs_steps (add sto 4) w1)
-            (store seqs_steps (add sto 5) (sub w2 w1))))
+            (let_mut tgt (sub step_cnt 1))
+            (if (gt seq_sp 0)
+              (then
+                (set seq_sp (sub seq_sp 1))
+                (let sv (load seq_stack seq_sp))
+                (if (and (ge sv 0) (lt sv step_cnt)) (then (set tgt sv)))))
+            (if (and (ge w1 0) (lt w1 w2) (le w2 n))
+              (then
+                (let sto (mul tgt 9))
+                (store seqs_steps (add sto 4) w1)
+                (store seqs_steps (add sto 5) (sub w2 w1))))))
         (if (and (eq kind REC_SEQ_NOTE) (gt step_cnt 0) (ge w1 0) (le w1 w2) (le w2 n))
           (then
-            (let sto (mul (sub step_cnt 1) 9))
+            (let_mut ntgt (sub step_cnt 1))
+            (if (gt seq_sp 0)
+              (then
+                (let sv (load seq_stack (sub seq_sp 1)))
+                (if (and (ge sv 0) (lt sv step_cnt)) (then (set ntgt sv)))))
+            (let sto (mul ntgt 9))
             (store seqs_steps (add sto 6) w1)
             (store seqs_steps (add sto 7) (sub w2 w1))))
         (set ri (add ri 1)))
@@ -982,20 +1006,61 @@
         (set si (add si 1)))
       (ret "")))
 
+  ; Flushes a pending `#### Simulate` block with `let` bindings into `scenarios_pool`/`scenarios_tbl`.
+  (fn flush_sim_let_block
+    (params (ref md bytes) (ref exp_tbl buf) (val exp_cnt i64) (mut ist buf)
+            (ref sim_givens_sb std/alloc/str_buf::StrBuf) (ref sim_items buf)
+            (mut scenarios_pool std/alloc/str_buf::StrBuf) (mut scenarios_tbl buf) (mut sc_cnt_buf buf))
+    (eff alloc)
+    (req (and (ge exp_cnt 0) (le exp_cnt 128) (ge (len exp_tbl) 768) (ge (len ist) 13)
+              (ge (len sim_items) 384) (ge (len scenarios_tbl) 1024) (ge (len sc_cnt_buf) 1)))
+    (ret bytes)
+    (body
+      (let icnt (load ist 11))
+      (if (le icnt 0) (then (ret "")))
+      (store ist 11 0)
+      (let w1 (load ist 2))
+      (let ln (select (gt (load ist 12) 0) (load ist 12) 1))
+      (if (or (lt w1 0) (ge w1 exp_cnt) (gt icnt 64)) (then (ret (call err_at ln "invalid Simulate let block"))))
+      (let n (len md))
+      (let co (load exp_tbl (mul w1 6))) (let cl (load exp_tbl (add (mul w1 6) 1)))
+      (let sgo (load ist 8)) (let sgl (load ist 9)) (let sgc (load ist 10))
+      (if (not (and (ge co 0) (ge cl 0) (le cl 4096) (le co n) (le cl (sub n co))
+                    (ge sgc 0) (le sgc 64) (ge sgl 0) (le sgl 65536)))
+        (then (ret (call err_at ln "invalid Simulate let block bounds"))))
+      (let_mut gtlv "")
+      (let_mut gcnt 0)
+      (if (and (gt sgc 0) (gt sgl 0) (ge sgo 0))
+        (then
+          (let sgall (call std/alloc/str_buf::str_buf_finish sim_givens_sb))
+          (if (and (le sgo (len sgall)) (le sgl (sub (len sgall) sgo)))
+            (then (set gtlv (call copy_slice sgall sgo sgl)) (set gcnt sgc)))))
+      (let sres (call cli/spec/blocks::parse_simulate_let_block md co cl (load ist 3) (load ist 4) ln gcnt gtlv sim_items icnt))
+      (if (ne (load_u8 sres 0) 0) (then (ret sres)))
+      (let sc_idx (load sc_cnt_buf 0))
+      (if (and (ge sc_idx 0) (lt sc_idx 512))
+        (then
+          (let so (get scenarios_pool count))
+          (let _w (call std/alloc/str_buf::str_buf_push_slice scenarios_pool sres 1 (sub (len sres) 1)))
+          (store scenarios_tbl (mul sc_idx 2) so)
+          (store scenarios_tbl (add (mul sc_idx 2) 1) (sub (get scenarios_pool count) so))
+          (store sc_cnt_buf 0 (add sc_idx 1))))
+      (ret "")))
+
   ; Handles inline Example/Simulate/Fuzz header and row/bullet records for `process_body_records`.
   ; `ist`: [0]=tbl_exp, [1]=tbl_col_cnt, [2]=sim_exp, [3]=sim_seeds, [4]=sim_seed_start, [5]=fuzz_exp, [6]=fh_off, [7]=fh_len,
-  ;        [8]=sim_givens_off, [9]=sim_givens_len, [10]=sim_givens_cnt.
+  ;        [8]=sim_givens_off, [9]=sim_givens_len, [10]=sim_givens_cnt, [11]=sim_item_cnt, [12]=sim_line.
   (fn handle_inline_scenario_record
     (params (ref md bytes) (val kind i64) (val w1 i64) (val w2 i64) (val w3 i64) (val w4 i64) (val w5 i64)
             (ref exp_tbl buf) (val exp_cnt i64) (ref exp_params buf)
             (ref const_pool_sb std/alloc/str_buf::StrBuf) (ref const_tbl buf) (val cc i64)
             (mut ist buf) (mut tbl_cols buf) (mut fuzz_hdr_sb std/alloc/str_buf::StrBuf)
-            (mut sim_givens_sb std/alloc/str_buf::StrBuf)
+            (mut sim_givens_sb std/alloc/str_buf::StrBuf) (mut sim_items buf)
             (mut scenarios_pool std/alloc/str_buf::StrBuf) (mut scenarios_tbl buf) (mut sc_cnt_buf buf))
     (eff alloc)
     (req (and (ge exp_cnt 0) (le exp_cnt 128) (ge (len exp_tbl) 768) (ge (len exp_params) 3072)
               (ge cc 0) (le cc 128) (ge (len const_tbl) 512)
-              (ge (len ist) 11) (ge (len tbl_cols) 128)
+              (ge (len ist) 13) (ge (len tbl_cols) 128) (ge (len sim_items) 384)
               (ge (len scenarios_tbl) 1024) (ge (len sc_cnt_buf) 1)))
     (ret bytes)
     (body
@@ -1068,6 +1133,24 @@
           (store ist 8 (get sim_givens_sb count))
           (store ist 9 0)
           (store ist 10 0)
+          (store ist 11 0)
+          (store ist 12 ln)
+          (ret "")))
+      (if (and (eq kind REC_SIM_LET) (eq (load ist 2) w1) (ge w1 0) (lt w1 exp_cnt))
+        (then
+          (let ic (load ist 11))
+          (let ln (select (gt (load ist 12) 0) (load ist 12) 1))
+          (if (or (lt ic 0) (ge ic 64)) (then (ret (call err_at ln "too many items in Simulate block"))))
+          (if (not (and (ge w2 0) (le w2 w3) (le w3 n) (ge w4 0) (le w4 w5) (le w5 n)))
+            (then (ret (call err_at ln "invalid Simulate let span"))))
+          (let io (mul ic 6))
+          (store sim_items io 1)
+          (store sim_items (add io 1) w2)
+          (store sim_items (add io 2) (sub w3 w2))
+          (store sim_items (add io 3) w4)
+          (store sim_items (add io 4) (sub w5 w4))
+          (store sim_items (add io 5) ln)
+          (store ist 11 (add ic 1))
           (ret "")))
       (if (and (eq kind REC_SIM_GIVEN) (eq (load ist 2) w1) (ge w1 0) (lt w1 exp_cnt))
         (then
@@ -1092,6 +1175,20 @@
       (if (and (eq kind REC_SIMULATE) (eq (load ist 2) w1) (ge w1 0) (lt w1 exp_cnt))
         (then
           (let ln (select (gt w3 0) w3 1))
+          (let sic (load ist 11))
+          (if (gt sic 0)
+            (then
+              (if (ge sic 64) (then (ret (call err_at ln "too many items in Simulate block"))))
+              (if (not (and (ge w4 0) (le w4 w5) (le w5 n))) (then (ret (call err_at ln "invalid Simulate rule span"))))
+              (let io (mul sic 6))
+              (store sim_items io 0)
+              (store sim_items (add io 1) 0)
+              (store sim_items (add io 2) 0)
+              (store sim_items (add io 3) w4)
+              (store sim_items (add io 4) (sub w5 w4))
+              (store sim_items (add io 5) ln)
+              (store ist 11 (add sic 1))
+              (ret "")))
           (let co (load exp_tbl (mul w1 6))) (let cl (load exp_tbl (add (mul w1 6) 1))) (let pc (load exp_tbl (add (mul w1 6) 5)))
           (let sgo (load ist 8)) (let sgl (load ist 9)) (let sgc (load ist 10))
           (if (and (ge co 0) (ge cl 0) (le cl 4096) (le co n) (le cl (sub n co)) (ge pc 0) (le pc 32)
@@ -1320,15 +1417,30 @@
       (store pblk 5 0) (store pblk 6 0) (store pblk 7 0) (store pblk 8 0) (store pblk 9 0)
       (store pblk 10 0)
       (let pend_items (alloc 512))
-      (let ist (alloc 11))
+      (let ist (alloc 13))
       (store ist 0 -1) (store ist 1 0) (store ist 2 -1) (store ist 3 0) (store ist 4 1) (store ist 5 -1) (store ist 6 0) (store ist 7 0)
-      (store ist 8 0) (store ist 9 0) (store ist 10 0)
+      (store ist 8 0) (store ist 9 0) (store ist 10 0) (store ist 11 0) (store ist 12 1)
+      (let sim_items (alloc 384))
       (let tbl_cols (alloc 128))
       (let fuzz_hdr_sb (call std/alloc/str_buf::str_buf_new 64))
       (let sim_givens_sb (call std/alloc/str_buf::str_buf_new 128))
       (let pst (alloc 6))
       (store pst 0 0) (store pst 1 0) (store pst 2 0) (store pst 3 -1) (store pst 4 0) (store pst 5 1)
       (let t2 (alloc 2))
+      ; Pre-index all `## Constants` records first so `## Constants` may appear after `## Behavior` (Core 0.3).
+      (let_mut ci0 0)
+      (while
+        (inv (and (ge ci0 0) (le ci0 rec_cnt)))
+        (decreases (sub rec_cnt ci0))
+        (lt ci0 rec_cnt)
+        (let cb (add SPEC_HDR (mul ci0 REC_STRIDE)))
+        (if (eq (load sbuf cb) REC_CONST)
+          (then
+            (let cerr (call handle_meta_record md REC_CONST
+              (load sbuf (add cb 1)) (load sbuf (add cb 2)) (load sbuf (add cb 3)) (load sbuf (add cb 4)) (load sbuf (add cb 5))
+              exp_tbl exp_cnt exp_params const_pool_sb const_tbl mcnts inv_pool inv_tbl contract_pool contract_tbl pdoc_pool))
+            (if (gt (len cerr) 0) (then (ret cerr)))))
+        (set ci0 (add ci0 1)))
       (let_mut ri 0)
       (while
         (inv (and (ge ri 0) (le ri rec_cnt)))
@@ -1341,9 +1453,13 @@
         (let w3 (load sbuf (add base 3)))
         (let w4 (load sbuf (add base 4)))
         (let w5 (load sbuf (add base 5)))
-        (if (or (eq kind REC_EXPORT) (eq kind REC_PARAM) (eq kind REC_DEP) (eq kind REC_DOC)
+        (if (and (gt (load ist 11) 0) (ne kind REC_SIM_LET) (ne kind REC_SIMULATE))
+          (then
+            (let slerr (call flush_sim_let_block md exp_tbl exp_cnt ist sim_givens_sb sim_items scenarios_pool scenarios_tbl sc_cnt_buf))
+            (if (gt (len slerr) 0) (then (ret slerr)))))
+        (if (or (eq kind REC_EXPORT) (eq kind REC_PARAM) (eq kind REC_DEP) (eq kind REC_DOC) (eq kind REC_CONST)
                 (eq kind 6) (eq kind 30) (eq kind 40) (eq kind REC_MERMAID_EDGE) (eq kind REC_MERMAID_TO)
-                (eq kind REC_TOPO_ALIAS) (eq kind REC_TOPO_EDGE)
+                (eq kind REC_TOPO_ALIAS) (eq kind REC_TOPO_EDGE) (eq kind REC_SEQ_PARTICIPANT) (eq kind REC_SEQ_RECV)
                 (and (ge kind REC_SEQ_START) (le kind REC_SEQ_NOTE)))
           (then (set ri (add ri 1)))
           (else
@@ -1362,7 +1478,7 @@
                         (let ferr (call flush_pending_block md pk (load pblk 1) (load pblk 2) (load pblk 3) (load pblk 4) (ne (load pblk 5) 0) pend_items pc exp_tbl exp_cnt exp_params mm_inits mi_cnt mm_terms mt_cnt mm_edges me_cnt const_pool_sb const_tbl cc scenarios_pool scenarios_tbl sc_cnt_buf))
                         (if (gt (len ferr) 0) (then (ret ferr)))))
                     (store pblk 0 0) (store pblk 5 0) (store pblk 6 0)))
-                (if (or (eq kind REC_CONST) (eq kind REC_INVARIANT) (eq kind REC_CONTRACT))
+                (if (or (eq kind REC_INVARIANT) (eq kind REC_CONTRACT))
                   (then
                     (let merr (call handle_meta_record md kind w1 w2 w3 w4 w5 exp_tbl exp_cnt exp_params const_pool_sb const_tbl mcnts inv_pool inv_tbl contract_pool contract_tbl pdoc_pool))
                     (if (gt (len merr) 0) (then (ret merr))))
@@ -1373,16 +1489,21 @@
                         (if (gt (len perr) 0) (then (ret perr))))
                       (else
                         (if (or (eq kind REC_EXAMPLE_HDR) (eq kind REC_EXAMPLE_ROW) (eq kind REC_SIM_HDR)
-                                (eq kind REC_SIM_GIVEN) (eq kind REC_SIMULATE) (eq kind REC_FUZZ_HDR) (eq kind REC_FUZZ))
+                                (eq kind REC_SIM_GIVEN) (eq kind REC_SIM_LET) (eq kind REC_SIMULATE) (eq kind REC_FUZZ_HDR) (eq kind REC_FUZZ))
                           (then
                             (let cc (load mcnts 0))
                             (if (and (ge cc 0) (le cc 128))
                               (then
-                                (let ierr (call handle_inline_scenario_record md kind w1 w2 w3 w4 w5 exp_tbl exp_cnt exp_params const_pool_sb const_tbl cc ist tbl_cols fuzz_hdr_sb sim_givens_sb scenarios_pool scenarios_tbl sc_cnt_buf))
+                                (let ierr (call handle_inline_scenario_record md kind w1 w2 w3 w4 w5 exp_tbl exp_cnt exp_params const_pool_sb const_tbl cc ist tbl_cols fuzz_hdr_sb sim_givens_sb sim_items scenarios_pool scenarios_tbl sc_cnt_buf))
                                 (if (gt (len ierr) 0) (then (ret ierr))))))
                           (else
                             (do (call handle_pend_or_flag md kind w1 w2 w3 w4 pblk t2))))))))
                 (set ri (add ri 1)))))))
+      ; Flush trailing Simulate let block
+      (if (gt (load ist 11) 0)
+        (then
+          (let slerr2 (call flush_sim_let_block md exp_tbl exp_cnt ist sim_givens_sb sim_items scenarios_pool scenarios_tbl sc_cnt_buf))
+          (if (gt (len slerr2) 0) (then (ret slerr2)))))
       ; Flush trailing pending block
       (let pk (load pblk 0))
       (let pc (load pblk 6))
@@ -1459,6 +1580,74 @@
 
       (ret (call cli/spec/hydrate_emit::emit_spec_tlv md sbuf deps_tbl dep_cnt exp_tbl exp_cnt exp_params type_pool pdoc_pool doc_lines doc_cnt const_pool const_tbl const_cnt inv_pool inv_tbl inv_cnt contract_pool contract_tbl contract_cnt bind_tbl bind_cnt route_tbl route_cnt scenarios_pool scenarios_tbl sc_cnt (ne (load flags_out 0) 0) (ne (load flags_out 1) 0) ef_stage (load flags_out 5) (load flags_out 6)))))
 
+  ; Appends v0.3 sequence participants & call receivers TLV (`vflags` bit 4) to `sb`.
+  (fn append_seq_meta_tlv
+    (params (ref md bytes) (ref sbuf buf) (val rec_cnt i64) (val seq_cnt i64) (mut sb std/alloc/str_buf::StrBuf))
+    (eff alloc)
+    (req (and (ge rec_cnt 0) (le rec_cnt 8192) (ge (len sbuf) (add SPEC_HDR (mul rec_cnt REC_STRIDE))) (ge seq_cnt 0)))
+    (ret unit)
+    (body
+      (let n (len md))
+      (do (call std/alloc/str_buf::str_buf_push_u32_le sb seq_cnt))
+      (let_mut ri 0)
+      (while
+        (inv (and (ge ri 0) (le ri rec_cnt)))
+        (decreases (sub rec_cnt ri))
+        (lt ri rec_cnt)
+        (let rb (add SPEC_HDR (mul ri REC_STRIDE)))
+        (if (eq (load sbuf rb) REC_SEQ_START)
+          (then
+            (let_mut j (add ri 1))
+            (let_mut pcnt 0)
+            (let_mut rcnt 0)
+            (while
+              (inv (and (ge j (add ri 1)) (le j rec_cnt) (ge pcnt 0) (le pcnt j) (ge rcnt 0) (le rcnt j)))
+              (decreases (sub rec_cnt j))
+              (lt j rec_cnt)
+              (let jk (load sbuf (add SPEC_HDR (mul j REC_STRIDE))))
+              (if (eq jk REC_SEQ_START) (then (break)))
+              (if (eq jk REC_SEQ_PARTICIPANT) (then (set pcnt (add pcnt 1))))
+              (if (eq jk REC_SEQ_RECV) (then (set rcnt (add rcnt 1))))
+              (set j (add j 1)))
+            (do (call std/alloc/str_buf::str_buf_push_u32_le sb pcnt))
+            (let_mut k (add ri 1))
+            (while
+              (inv (and (ge k (add ri 1)) (le k j)))
+              (decreases (sub j k))
+              (lt k j)
+              (let kb (add SPEC_HDR (mul k REC_STRIDE)))
+              (if (eq (load sbuf kb) REC_SEQ_PARTICIPANT)
+                (then
+                  (let as_ (load sbuf (add kb 1))) (let ae (load sbuf (add kb 2)))
+                  (let ts (load sbuf (add kb 3))) (let te (load sbuf (add kb 4)))
+                  (if (and (ge as_ 0) (le as_ ae) (le ae n))
+                    (then (do (call std/alloc/str_buf::str_buf_push_u32_slice sb md as_ (sub ae as_))))
+                    (else (do (call std/alloc/str_buf::str_buf_push_u32_le sb 0))))
+                  (if (and (ge ts 0) (le ts te) (le te n))
+                    (then (do (call std/alloc/str_buf::str_buf_push_u32_slice sb md ts (sub te ts))))
+                    (else (do (call std/alloc/str_buf::str_buf_push_u32_le sb 0))))))
+              (set k (add k 1)))
+            (do (call std/alloc/str_buf::str_buf_push_u32_le sb rcnt))
+            (set k (add ri 1))
+            (while
+              (inv (and (ge k (add ri 1)) (le k j)))
+              (decreases (sub j k))
+              (lt k j)
+              (let kb (add SPEC_HDR (mul k REC_STRIDE)))
+              (if (eq (load sbuf kb) REC_SEQ_RECV)
+                (then
+                  (let fs (load sbuf (add kb 1))) (let fe (load sbuf (add kb 2)))
+                  (let ts (load sbuf (add kb 3))) (let te (load sbuf (add kb 4)))
+                  (if (and (ge fs 0) (le fs fe) (le fe n))
+                    (then (do (call std/alloc/str_buf::str_buf_push_u32_slice sb md fs (sub fe fs))))
+                    (else (do (call std/alloc/str_buf::str_buf_push_u32_le sb 0))))
+                  (if (and (ge ts 0) (le ts te) (le te n))
+                    (then (do (call std/alloc/str_buf::str_buf_push_u32_slice sb md ts (sub te ts))))
+                    (else (do (call std/alloc/str_buf::str_buf_push_u32_le sb 0))))))
+              (set k (add k 1)))))
+        (set ri (add ri 1)))
+      (ret unit)))
+
   (fn parse_spec_full_inner
     (params (ref md bytes))
     (eff alloc)
@@ -1503,6 +1692,7 @@
           (let_mut vflags 0)
           (let_mut imp_cnt 0)
           (let_mut impl_cnt 0)
+          (if (gt seq_cnt 0) (then (set vflags (bor vflags 4))))
           (let_mut ri 0)
           (while
             (inv (and (ge ri 0) (le ri rec_cnt) (ge imp_cnt 0) (le imp_cnt ri) (ge impl_cnt 0) (le impl_cnt ri)))
@@ -1560,6 +1750,8 @@
                           (then (do (call std/alloc/str_buf::str_buf_push_u32_slice sb md is_ (sub ie is_))))
                           (else (do (call std/alloc/str_buf::str_buf_push_u32_le sb 0))))))
                     (set ri (add ri 1)))))
+              (if (ne (band vflags 4) 0)
+                (then (do (call append_seq_meta_tlv md sbuf rec_cnt seq_cnt sb))))
               (ret (call std/alloc/str_buf::str_buf_finish sb))))))
       (ret out)))
 

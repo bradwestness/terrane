@@ -377,7 +377,7 @@
         (if (and (ge so 0) (gt sl 0) (le so spl) (le sl (sub spl so)))
           (then
             (let kind (load_u8 scenarios_pool so))
-            (if (and (or (eq kind 2) (eq kind 7)) (gt (len sexpr_consts) 0) (le sl 65536))
+            (if (and (or (eq kind 2) (eq kind 7) (eq kind 9)) (gt (len sexpr_consts) 0) (le sl 65536))
               (then
                 (let raw_sc (call copy_slice scenarios_pool so sl))
                 (let sub_sc (call cli/spec/hydrate_meta::subst_property_scenario_consts raw_sc sexpr_consts))

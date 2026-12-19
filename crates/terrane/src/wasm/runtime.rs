@@ -32,7 +32,6 @@ pub(crate) struct VirtualHost {
     pub(crate) smt_state: SmtHostState,
     pub(crate) wasm_exec_state: WasmExecHostState,
 }
-
 impl VirtualHost {
     pub(crate) fn new(cfg: &RunConfig) -> Self {
         let seed = if cfg.seed == 0 {
@@ -204,7 +203,6 @@ pub(crate) fn build_host_linker_for_mask(
     }
     Ok(linker)
 }
-
 /// Precompiles a `.wasm` binary to native Cranelift AOT machine code (`.cwasm`) with fuel metering.
 pub fn precompile_aot(wasm_bytes: &[u8]) -> Result<Vec<u8>, RuntimeError> {
     shared_runtime(EngineMode::DebugFuel)?
@@ -212,7 +210,6 @@ pub fn precompile_aot(wasm_bytes: &[u8]) -> Result<Vec<u8>, RuntimeError> {
         .precompile_module(wasm_bytes)
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))
 }
-
 /// Precompiles a `.wasm` binary to speed-optimized Cranelift AOT machine code (`.cwasm`).
 pub fn precompile_aot_release(wasm_bytes: &[u8]) -> Result<Vec<u8>, RuntimeError> {
     shared_runtime(EngineMode::ReleaseFast)?
@@ -220,7 +217,6 @@ pub fn precompile_aot_release(wasm_bytes: &[u8]) -> Result<Vec<u8>, RuntimeError
         .precompile_module(wasm_bytes)
         .map_err(|e| RuntimeError::Wasmtime(e.to_string()))
 }
-
 /// Executes an exported function in `wasm_bytes` inside a deterministic Wasmtime sandbox.
 pub fn run_wasm(
     wasm_bytes: &[u8],
@@ -282,12 +278,10 @@ pub fn run_wasm(
         net_blocked: host.net_state.blocked,
     })
 }
-
 #[allow(clippy::cast_precision_loss)]
 const fn int_arg_to_f64_bits(v: i64) -> u64 {
     (v as f64).to_bits()
 }
-
 const MAX_CACHED_MODULES: usize = 256;
 const EPOCH_TICK_MS: u64 = 10;
 const INSTANTIATION_FUEL_ALLOWANCE: u64 = 1_000_000;
@@ -398,7 +392,6 @@ pub(crate) fn prepare_store(
     }
     Ok(store)
 }
-
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }

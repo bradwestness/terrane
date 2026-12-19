@@ -106,7 +106,7 @@
               (let s0 (load sp 0)) (let e0 (load sp 1))
               (if (and (ge s0 0) (le s0 e0) (le e0 (len att_json)))
                 (then
-                  (let _ok (call validate_attestation_report att_json s0 e0 resolved raw_p base imp_bytes fails_sb fc))
+                  (let _ok (call validate_attestation_report att_json s0 e0 resolved raw_p base imp_bytes consumer_caps allow_mask fails_sb fc))
                   (ret unit)))))))
       (let sc_sb (call sb::str_buf_new 128))
       (do (call sb::str_buf_push_bytes sc_sb resolved))
@@ -123,7 +123,7 @@
               (do (call sb::str_buf_push_u8 m 39))
               (do (call push_dep_fail fails_sb fc (call sb::str_buf_finish m)))
               (ret unit)))
-          (let _ok (call validate_attestation_report sc_json 0 (len sc_json) resolved raw_p base imp_bytes fails_sb fc))
+          (let _ok (call validate_attestation_report sc_json 0 (len sc_json) resolved raw_p base imp_bytes consumer_caps allow_mask fails_sb fc))
           (ret unit)))
       (let m (call sb::str_buf_new 160))
       (do (call sb::str_buf_push_bytes m "missing verification attestation for imported spec '"))

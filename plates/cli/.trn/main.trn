@@ -679,6 +679,15 @@
     (body
       (ret (call cli/verify/imports::verify_spec_imports req_tlv))))
 
+  (fn verify_sequence_participants
+    (params (ref req_tlv bytes))
+    (eff alloc fs)
+    (req (le (len req_tlv) 16777216))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call cli/verify/imports::verify_sequence_participants req_tlv))))
+
   (fn export_wit_with_module
     (params (ref spec_md bytes) (ref mod_src bytes))
     (eff alloc)

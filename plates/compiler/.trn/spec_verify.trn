@@ -738,8 +738,8 @@
       (if (not (call parse_i64_lit heading rt_s rt_e num_tmp))
         (then (ret (call mk_err "invalid run count in Fuzz/Property heading"))))
       (let seeds (load num_tmp 0))
-      (if (or (lt seeds 0) (gt seeds MAX_FUZZ_SEEDS))
-        (then (ret (call mk_err "Fuzz/Property run count must be <= 100000"))))
+      (if (or (lt seeds 1) (gt seeds MAX_FUZZ_SEEDS))
+        (then (ret (call mk_err "Fuzz/Property run count must be in 1..=100000"))))
 
       ; Parsed vars table: up to 32 vars, 8 words each:
       ; [name_s, name_e, kind, lo_or_min, hi_or_max, elem_lo, elem_hi, 0]
@@ -842,6 +842,8 @@
           (else
             (if (or (lt lo 0) (gt lo hi)) (then (ret (call mk_err "invalid slice length range"))))
             (if (gt hi MAX_FUZZ_SLICE_LEN) (then (ret (call mk_err "fuzz slice max length exceeds cap 4096"))))))
+        (if (and (eq seeds 1) (or (ne lo hi) (and (eq gkind GEN_BUF) (and (gt hi 0) (ne elo ehi)))))
+          (then (ret (call mk_err "Fuzz with 1 run requires equal endpoints (use >= 2 runs)"))))
         (store vtbl vo ns)
         (store vtbl (add vo 1) ne)
         (store vtbl (add vo 2) gkind)

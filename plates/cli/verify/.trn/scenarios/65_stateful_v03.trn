@@ -1,0 +1,194 @@
+; Core 0.3 stateful scenario extensions: scoped HTTP request counts (#67),
+; modeled invocation failure assertions (#68), and mid-scenario `- Given` mutation.
+(module cli/verify/scenarios
+  (use std/alloc/str_buf as sb)
+  (use std/core/cursor as cur)
+
+  (struct SfV03Host
+    (field ok bool)
+    (field db bytes)
+    (field fs bytes)
+    (field http bytes))
+
+  (fn http_log_count
+    (params (ref log_bytes bytes) (val cnt i64) (ref method bytes) (ref url bytes))
+    (eff alloc)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (if (or (le cnt 0) (gt cnt 4096)) (then (ret 0)))
+      (let pos (alloc 4))
+      (let_mut hits 0)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt) (ge hits 0) (le hits i)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let m (call read_u32_bytes log_bytes pos))
+        (if (ne (load pos 1) 0) (then (ret hits)))
+        (let u (call read_u32_bytes log_bytes pos))
+        (if (ne (load pos 1) 0) (then (ret hits)))
+        (do (call read_u32_span log_bytes pos))
+        (if (ne (load pos 1) 0) (then (ret hits)))
+        (if (and (call cur::bytes_eq m method) (call cur::bytes_eq u url))
+          (then (set hits (add hits 1))))
+        (set i (add i 1)))
+      (ret hits)))
+
+  (fn sf_push_scenario_fail
+    (params (ref msg bytes) (ref st SfState) (mut fail_sb sb::StrBuf))
+    (eff alloc)
+    (req (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u32_bytes fail_sb "scenario"))
+      (do (call sb::str_buf_push_u32_bytes fail_sb msg))
+      (do (call sb::str_buf_push_u32_le fail_sb 1))
+      (do (call sb::str_buf_push_bytes fail_sb (get st seed_wit)))
+      (ret unit)))
+
+  (fn sf_check_http_count
+    (params (val akind i64) (ref method bytes) (ref url bytes) (val exp_n i64)
+            (ref st SfState) (mut fail_sb sb::StrBuf))
+    (eff alloc)
+    (req (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ret bool)
+    (body
+      (if (and (eq akind 14) (not (get st has_last_call)))
+        (then
+          (let m (call sb::str_buf_new 160))
+          (do (call sb::str_buf_push_bytes m (get st label)))
+          (do (call sb::str_buf_push_bytes m " 'in last call' HTTP count assertion failed: no function invocation has run yet"))
+          (do (call sf_push_scenario_fail (call sb::str_buf_finish m) st fail_sb))
+          (ret false)))
+      (let log_b (select (eq akind 14) (get st last_http_log) (get st http_log)))
+      (let log_c (select (eq akind 14) (get st last_http_cnt) (get st http_cnt)))
+      (let got (call http_log_count log_b log_c method url))
+      (if (eq got exp_n) (then (ret true)))
+      (let m (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes m (get st label)))
+      (do (call sb::str_buf_push_bytes m " HTTP "))
+      (do (call sb::str_buf_push_bytes m method))
+      (do (call sb::str_buf_push_u8 m 32))
+      (do (call sb_push_quoted m url))
+      (do (call sb::str_buf_push_bytes m " was called "))
+      (do (call sb::str_buf_push_i64 m got))
+      (do (call sb::str_buf_push_bytes m " times"))
+      (if (eq akind 14) (then (do (call sb::str_buf_push_bytes m " in last call"))))
+      (do (call sb::str_buf_push_bytes m ", expected "))
+      (do (call sb::str_buf_push_i64 m exp_n))
+      (do (call sf_push_scenario_fail (call sb::str_buf_finish m) st fail_sb))
+      (ret false)))
+
+  (fn sf_check_fault
+    (params (ref exp_fault bytes) (ref st SfState) (mut fail_sb sb::StrBuf))
+    (eff alloc)
+    (req (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ret bool)
+    (body
+      (if (and (get st trapped) (call cur::bytes_eq (get st fault_name) exp_fault))
+        (then (ret true)))
+      (let m (call sb::str_buf_new 160))
+      (do (call sb::str_buf_push_bytes m (get st label)))
+      (if (get st trapped)
+        (then
+          (do (call sb::str_buf_push_bytes m " failed with "))
+          (do (call sb_push_quoted m (get st fault_name)))
+          (do (call sb::str_buf_push_bytes m ", expected "))
+          (do (call sb_push_quoted m exp_fault)))
+        (else
+          (do (call sb::str_buf_push_bytes m " expected fault "))
+          (do (call sb_push_quoted m exp_fault))
+          (do (call sb::str_buf_push_bytes m ", but invocation succeeded"))))
+      (do (call sf_push_scenario_fail (call sb::str_buf_finish m) st fail_sb))
+      (ret false)))
+
+  (fn sf_check_v03_assert
+    (params (val ak i64) (ref req bytes) (mut pos buf) (ref st SfState)
+            (mut stats buf) (mut fail_sb sb::StrBuf) (mut settled buf))
+    (eff alloc)
+    (req (and (ge (len pos) 4) (ge (len stats) 4) (ge (len settled) 1)
+              (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ens (and (ge (get fail_sb count) 0) (le (get fail_sb count) (len (get fail_sb data)))))
+    (ret i64)
+    (body
+      (if (or (eq ak 13) (eq ak 14))
+        (then
+          (let m (call read_u32_bytes req pos))
+          (if (ne (load pos 1) 0) (then (ret -1)))
+          (let u (call read_u32_bytes req pos))
+          (if (ne (load pos 1) 0) (then (ret -1)))
+          (let exp_n (call read_i64_at req pos))
+          (if (ne (load pos 1) 0) (then (ret -1)))
+          (if (call sf_check_http_count ak m u exp_n st fail_sb) (then (ret 1)))
+          (do (call sf_inc_fail_cnt stats))
+          (ret 0)))
+      (if (eq ak 15)
+        (then
+          (let ef (call read_u32_bytes req pos))
+          (if (ne (load pos 1) 0) (then (ret -1)))
+          (if (call sf_check_fault ef st fail_sb)
+            (then (store settled 0 1) (ret 1)))
+          (do (call sf_inc_fail_cnt stats))
+          (ret 0)))
+      (ret -1)))
+
+  ; Applies one mid-scenario `ScenarioSetup` (`skind == 2`) to `(vh, cur_db, cur_fs, cur_http)`.
+  (fn sf_apply_mid_given
+    (params (ref req bytes) (mut pos buf) (mut vh buf)
+            (ref cur_db bytes) (ref cur_fs bytes) (ref cur_http bytes))
+    (eff alloc)
+    (req (and (ge (len pos) 4) (ge (len vh) 3)))
+    (ret SfV03Host)
+    (body
+      (let empty (alloc_bytes 0))
+      (let t (call read_u8_at req pos))
+      (if (ne (load pos 1) 0) (then (ret (new SfV03Host false cur_db cur_fs cur_http))))
+      (switch t
+        (case 1
+          (let k (call read_u32_bytes req pos))
+          (let v (call read_u32_bytes req pos))
+          (if (ne (load pos 1) 0) (then (ret (new SfV03Host false cur_db cur_fs cur_http))))
+          (ret (new SfV03Host true (call batch_kv_mutate cur_db k v 1) cur_fs cur_http)))
+        (case 2
+          (let k (call read_u32_bytes req pos))
+          (if (ne (load pos 1) 0) (then (ret (new SfV03Host false cur_db cur_fs cur_http))))
+          (ret (new SfV03Host true (call batch_kv_mutate cur_db k empty 0) cur_fs cur_http)))
+        (case 3
+          (let p (call read_u32_bytes req pos))
+          (let v (call read_u32_bytes req pos))
+          (if (ne (load pos 1) 0) (then (ret (new SfV03Host false cur_db cur_fs cur_http))))
+          (ret (new SfV03Host true cur_db (call batch_kv_mutate cur_fs p v 1) cur_http)))
+        (case 4
+          (let m (call read_u32_bytes req pos))
+          (let u (call read_u32_bytes req pos))
+          (let st (call read_u16_at req pos))
+          (let b (call read_u32_bytes req pos))
+          (if (ne (load pos 1) 0) (then (ret (new SfV03Host false cur_db cur_fs cur_http))))
+          (let kb (call sb::str_buf_new 96))
+          (do (call sb::str_buf_push_bytes kb m))
+          (do (call sb::str_buf_push_u8 kb 32))
+          (do (call sb::str_buf_push_bytes kb u))
+          (let nh (call batch_http_upsert cur_http (call sb::str_buf_finish kb) st b))
+          (ret (new SfV03Host true cur_db cur_fs nh)))
+        (case 5
+          (let seed (call read_i64_at req pos))
+          (if (ne (load pos 1) 0) (then (ret (new SfV03Host false cur_db cur_fs cur_http))))
+          (store vh 0 (bor (load vh 0) VHOST_SEED))
+          (store vh 1 seed)
+          (ret (new SfV03Host true cur_db cur_fs cur_http)))
+        (case 6
+          (let clk (call read_i64_at req pos))
+          (if (ne (load pos 1) 0) (then (ret (new SfV03Host false cur_db cur_fs cur_http))))
+          (store vh 0 (bor (load vh 0) VHOST_CLOCK))
+          (store vh 2 clk)
+          (ret (new SfV03Host true cur_db cur_fs cur_http)))
+        (case 7
+          (let p (call read_u32_bytes req pos))
+          (if (ne (load pos 1) 0) (then (ret (new SfV03Host false cur_db cur_fs cur_http))))
+          (ret (new SfV03Host true cur_db (call batch_kv_mutate cur_fs p empty 0) cur_http)))
+        (default (ret (new SfV03Host false cur_db cur_fs cur_http))))))
+)

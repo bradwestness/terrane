@@ -62,7 +62,6 @@ pub(crate) const PASS_IR_OPT: usize = 11;
 thread_local! {
     static ACTIVE_OVERRIDE: RefCell<Option<Vec<Vec<u8>>>> = const { RefCell::new(None) };
 }
-
 #[must_use]
 pub(crate) fn active_seed(pass_idx: usize) -> Cow<'static, [u8]> {
     ACTIVE_OVERRIDE.with(|cell| {
@@ -74,14 +73,12 @@ pub(crate) fn active_seed(pass_idx: usize) -> Cow<'static, [u8]> {
         Cow::Borrowed(BOOTSTRAP_PASSES[pass_idx].1)
     })
 }
-
 struct OverrideGuard(Option<Vec<Vec<u8>>>);
 impl Drop for OverrideGuard {
     fn drop(&mut self) {
         ACTIVE_OVERRIDE.with(|cell| *cell.borrow_mut() = self.0.take());
     }
 }
-
 /// Executes `f` with all `*_self_hosted` compiler calls on the current thread routed to `seeds`
 /// (in [`BOOTSTRAP_PASSES`] order) instead of the compiled-in embedded `.wasm` bytes.
 pub fn with_bootstrap_override<T>(seeds: &[Vec<u8>], f: impl FnOnce() -> T) -> T {
@@ -89,7 +86,6 @@ pub fn with_bootstrap_override<T>(seeds: &[Vec<u8>], f: impl FnOnce() -> T) -> T
     let _guard = OverrideGuard(prev);
     f()
 }
-
 /// Errors encountered during self-hosted WebAssembly emission or export filtering.
 #[derive(Debug, Error)]
 pub enum EmitError {
@@ -100,12 +96,10 @@ pub enum EmitError {
     #[error("emitted WebAssembly failed validation: {0}")]
     ValidationFailed(String),
 }
-
 /// Compiles `module` into an optimized, validated `.wasm` binary exporting every function.
 pub fn emit_wasm(module: &Module) -> Result<Vec<u8>, EmitError> {
     emit_wasm_with_exports(module, None)
 }
-
 /// Compiles `module` into an optimized, validated `.wasm` binary with optional export filtering.
 pub fn emit_wasm_with_exports(
     module: &Module,
@@ -129,7 +123,6 @@ pub fn emit_wasm_with_exports(
     }
     Ok(out.wasm_bytes)
 }
-
 /// Arithmetic proof mode used by `compiler/smt_vcgen.wasm`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -142,7 +135,6 @@ pub enum SmtMode {
     /// Exact 64-bit two's-complement `(_ BitVec 64)` arithmetic matching WebAssembly `i64`.
     Bv64 = 2,
 }
-
 impl SmtMode {
     /// Numeric mode tag passed to `smt_vcgen.wasm::generate_vcs_mode`.
     #[must_use]
@@ -170,13 +162,11 @@ impl SmtMode {
         }
     }
 }
-
 impl fmt::Display for SmtMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
 }
-
 impl FromStr for SmtMode {
     type Err = String;
 
@@ -191,7 +181,6 @@ impl FromStr for SmtMode {
         }
     }
 }
-
 /// Request parameters for the unified self-hosted `cli.wasm::run_compile_verify` driver.
 #[derive(Debug, Clone)]
 pub struct CompileVerifyRequest<'a> {
@@ -238,7 +227,6 @@ impl<'a> CompileVerifyRequest<'a> {
         }
     }
 }
-
 /// Stage outcome returned by `cli.wasm::run_compile_verify`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompileVerifyOutcome {
@@ -251,7 +239,6 @@ pub enum CompileVerifyOutcome {
     /// Post-overlay `ir_checker.wasm` rejected the spec-contracted source.
     ContractCheckFailed(SelfHostCheckOutput),
 }
-
 /// Structured output returned by [`run_compile_verify_self_hosted`].
 #[derive(Debug, Clone)]
 pub struct CompileVerifyOutput {
@@ -276,7 +263,6 @@ pub struct CompileVerifyOutput {
     /// Combined child arena bytes used across passes.
     pub total_child_arena: u32,
 }
-
 /// Executes the unified self-hosted check / overlay / prove / emit pipeline directly inside
 /// `cli.wasm::run_compile_verify`.
 pub fn run_compile_verify_self_hosted(
@@ -321,7 +307,6 @@ pub fn run_compile_verify_self_hosted(
         split_status_frame("run_compile_verify", &raw, 0, 1)?.map_err(RuntimeError::Wasmtime)?;
     decode_compile_verify_output(payload, req, checker_len, last_smt)
 }
-
 fn mount_compile_verify_seeds(
     req: &CompileVerifyRequest<'_>,
 ) -> (BTreeMap<String, Vec<u8>>, usize) {
@@ -347,7 +332,6 @@ fn mount_compile_verify_seeds(
     let checker_len = fs_files.get("seed/ir_checker.wasm").map_or(0, Vec::len);
     (fs_files, checker_len)
 }
-
 fn decode_compile_verify_output(
     payload: &[u8],
     req: &CompileVerifyRequest<'_>,
@@ -445,7 +429,6 @@ fn decode_compile_verify_output(
         total_child_arena,
     })
 }
-
 fn encode_allow_exports_uleb(allowed: Option<&BTreeSet<String>>) -> Result<Vec<u8>, RuntimeError> {
     let mut out = Vec::new();
     for name in allowed.into_iter().flatten() {
@@ -459,7 +442,6 @@ fn encode_allow_exports_uleb(allowed: Option<&BTreeSet<String>>) -> Result<Vec<u
     }
     Ok(out)
 }
-
 fn decode_overlay_errors(rest: &[u8]) -> Vec<String> {
     let mut r = TlvReader::new(rest, "overlay_spec_contracts");
     if let Ok(msgs) = r.read_str_list()

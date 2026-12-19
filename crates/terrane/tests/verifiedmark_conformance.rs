@@ -492,6 +492,7 @@ fn assert_valid_verifiedmark_report_v0_2(val: &serde_json::Value) {
         "summary",
         "diagnostics",
         "digests",
+        "evidence",
         "reports",
         "extensions",
     ];
@@ -532,8 +533,20 @@ fn assert_valid_verifiedmark_report_v0_2(val: &serde_json::Value) {
             );
         }
     }
-    assert_eq!(val["schema_version"], "verifiedmark-report/0.2");
-    assert_eq!(val["profile"], "verifiedmark-wasm/0.2");
+    assert_eq!(val["schema_version"], "verifiedmark-report/0.3");
+    assert_eq!(val["profile"], "verifiedmark-wasm/0.3");
+    if let Some(evs) = obj.get("evidence") {
+        let arr = evs.as_array().expect("evidence must be JSON array");
+        for ev in arr {
+            assert_eq!(ev["core"], "verifiedmark-core/0.3");
+            assert_eq!(ev["profile"], "verifiedmark-wasm/0.3");
+            assert!(ev["spec"].is_string() && ev["spec_digest"].is_string());
+            assert!(ev["effective_policy"]["overflow"].is_string());
+            assert!(ev["effective_policy"]["permissions"]["mode"].is_string());
+            assert!(ev["checked_inputs"].is_object());
+            assert!(ev["eligible"].is_boolean());
+        }
+    }
     assert_eq!(val["tool"]["name"], "terrane");
     assert_ne!(val["tool"]["version"].as_str().unwrap_or(""), "");
     let passed = val["passed"].as_bool().expect("passed bool");
@@ -1144,16 +1157,32 @@ fn make_attestation_json(
     spec_digest: &str,
     artifact: Option<(&str, &str)>,
 ) -> serde_json::Value {
-    let mut rep = serde_json::json!({
-        "schema_version": "verifiedmark-report/0.2",
+    let mut ev = serde_json::json!({
+        "spec": spec_key,
+        "spec_digest": spec_digest,
+        "core": "verifiedmark-core/0.3",
         "profile": profile,
-        "tool": { "name": "test-verifier", "version": "0.2.0" },
+        "effective_policy": {
+            "permissions": { "mode": "only", "capabilities": ["pure"] },
+            "overflow": "unbounded"
+        },
+        "checked_inputs": {},
+        "eligible": passed
+    });
+    if let Some((ak, ad)) = artifact {
+        ev["artifact"] = serde_json::json!({ "path": ak, "digest": ad, "abi": "wasm-core-v1" });
+    }
+    let mut rep = serde_json::json!({
+        "schema_version": "verifiedmark-report/0.3",
+        "profile": profile,
+        "tool": { "name": "test-verifier", "version": "0.3.0" },
         "passed": passed,
         "stage": if passed { "ok" } else { "proof" },
         "message": "test attestation",
         "summary": { "specs_checked": 1, "proofs_proved": 1, "examples_checked": 0 },
         "diagnostics": [],
-        "digests": { spec_key: spec_digest }
+        "digests": { spec_key: spec_digest },
+        "evidence": [ev]
     });
     if let Some((ak, ad)) = artifact {
         rep["extensions"] = serde_json::json!({ "artifact_digests": { ak: ad } });

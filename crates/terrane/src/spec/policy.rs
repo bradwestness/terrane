@@ -137,7 +137,6 @@ fn merge_policy_onto(
     }
     effective
 }
-
 /// Applies an ancestor policy ceiling onto `child` via `cli.wasm::compose_policy_chain`.
 #[must_use]
 pub fn apply_policy_ceiling(
@@ -169,7 +168,6 @@ pub fn apply_policy_ceiling(
         viols,
     )
 }
-
 /// Collects ancestor `_plate.trn.v.md` files from `start_dir` upward (outermost first).
 #[must_use]
 pub fn ancestor_plate_files(start_dir: &Path) -> Vec<PathBuf> {
@@ -182,7 +180,6 @@ pub fn ancestor_plate_files(start_dir: &Path) -> Vec<PathBuf> {
     chain.reverse();
     chain
 }
-
 type AncestorPlateResult = (
     CapabilityPolicy,
     Budget,
@@ -256,7 +253,6 @@ pub fn apply_ancestor_plate_ceilings(spec_path: &Path, spec: &Spec) -> (Spec, Ve
         |(caps, budget, viols, bindings)| (merge_policy_onto(spec, caps, budget, bindings), viols),
     )
 }
-
 /// Resolves all `## Interface` dependencies transitively reachable from `spec`, proves behavioral
 /// subtyping, and synthesizes read-only VFS overlays via `cli.wasm::resolve_interface_bindings`.
 pub(crate) fn prepare_interface_overlays(
@@ -354,13 +350,32 @@ pub(crate) fn decode_verify_failures(r: &mut TlvReader<'_>, out: &mut Vec<Verify
         });
     }
 }
+fn call_dep_gate(
+    export: &str,
+    req: &[u8],
+    cfg: &RunConfig,
+    fallback: &str,
+) -> Result<(), Vec<VerifyFailure>> {
+    let raw = crate::wasm::call_cli_raw(export, &[WasmArg::Bytes(req)], cfg)
+        .map_err(|e| vec![VerifyFailure::new("dependencies", format!("{e}"))])?;
+    let mut r = TlvReader::new(&raw, export);
+    if matches!(r.read_u8(), Ok(0)) {
+        return Ok(());
+    }
+    let mut failures = Vec::new();
+    decode_verify_failures(&mut r, &mut failures);
+    if failures.is_empty() {
+        failures.push(VerifyFailure::new("dependencies", fallback));
+    }
+    Err(failures)
+}
 
 pub(crate) fn verify_spec_imports(
     spec: &Spec,
     spec_path: Option<&Path>,
     attestations_path: Option<&Path>,
+    smt_mode: crate::wasm::SmtMode,
 ) -> Result<(), Vec<VerifyFailure>> {
-    let dep_err = |m: String| vec![VerifyFailure::new("dependencies", m)];
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
     let (root, spec_rel) = spec_path.map_or((cwd.clone(), String::new()), |p| {
@@ -384,36 +399,81 @@ pub(crate) fn verify_spec_imports(
     let att_bytes = attestations_path
         .map(|ap| {
             std::fs::read(ap).map_err(|e| {
-                dep_err(format!(
-                    "failed to read --attestations '{}': {e}",
-                    ap.display()
-                ))
+                vec![VerifyFailure::new(
+                    "dependencies",
+                    format!("failed to read --attestations '{}': {e}", ap.display()),
+                )]
             })
         })
         .transpose()?;
     let mut w = TlvWriter::with_capacity(256 + att_bytes.as_ref().map_or(0, Vec::len));
     w.push_u32_str(&spec_rel);
-    w.push_i64(pack_cap_flags(&spec.capabilities));
+    let ov_bits = i64::from(crate::spec::test_runner::smt_mode_ov_code(smt_mode)) << 33;
+    w.push_i64(pack_cap_flags(&spec.capabilities) | ov_bits);
     w.push_u8(u8::from(att_bytes.is_some()));
     if let Some(ab) = &att_bytes {
         w.push_u32_bytes(ab);
     }
     w.push_raw(&spec.v02_imports_tlv);
-    let cfg = RunConfig::with_fs_root(root, true, 500_000_000);
-    let req_bytes = w.into_vec();
-    let raw = crate::wasm::call_cli_raw("verify_spec_imports", &[WasmArg::Bytes(&req_bytes)], &cfg)
-        .map_err(|e| dep_err(format!("{e}")))?;
-    let mut r = TlvReader::new(&raw, "verify_spec_imports");
-    if matches!(r.read_u8(), Ok(0)) {
-        return Ok(());
+    call_dep_gate(
+        "verify_spec_imports",
+        &w.into_vec(),
+        &RunConfig::with_fs_root(root, true, 500_000_000),
+        "import verification failed",
+    )
+}
+
+pub(crate) fn verify_sequence_participants(
+    spec: &Spec,
+    module_name: &str,
+    spec_path: Option<&Path>,
+    search_roots: &[PathBuf],
+) -> Result<(), Vec<VerifyFailure>> {
+    let (mut mounts, mut prefixes, mut seen) = (BTreeMap::new(), Vec::new(), BTreeSet::new());
+    let mut add = |p: &Path| {
+        let c = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        if c.is_dir() && seen.insert(c.clone()) {
+            let k = format!("r{}", prefixes.len());
+            mounts.insert(k.clone(), c);
+            prefixes.push(k);
+        }
+    };
+    if let Some(sp) = spec_path.and_then(Path::parent) {
+        add(if sp.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            sp
+        });
     }
-    let mut failures = Vec::new();
-    decode_verify_failures(&mut r, &mut failures);
-    if failures.is_empty() {
-        failures.push(VerifyFailure::new(
-            "dependencies",
-            "import verification failed",
-        ));
+    for r in search_roots {
+        add(r);
     }
-    Err(failures)
+    if let Ok(cwd) = std::env::current_dir() {
+        add(&cwd);
+    }
+    let stem = spec_path
+        .and_then(|p| p.file_name().and_then(|s| s.to_str()))
+        .map_or("", |s| {
+            s.strip_suffix(".trn.v.md")
+                .or_else(|| s.strip_suffix(".v.md"))
+                .unwrap_or(s)
+        });
+    let mut w = TlvWriter::with_capacity(128 + spec.v03_seq_meta_tlv.len());
+    for s in [spec.name.as_str(), module_name, stem] {
+        w.push_u32_str(s);
+    }
+    w.push_str_list(&prefixes);
+    w.push_raw(&spec.v03_seq_meta_tlv);
+    let cfg = RunConfig {
+        fuel_limit: 500_000_000,
+        fs_host_mounts: mounts,
+        fs_read_only: true,
+        ..RunConfig::default()
+    };
+    call_dep_gate(
+        "verify_sequence_participants",
+        &w.into_vec(),
+        &cfg,
+        "sequence participant verification failed",
+    )
 }

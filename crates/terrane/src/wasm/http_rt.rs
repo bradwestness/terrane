@@ -33,7 +33,6 @@ pub(crate) struct HttpHostState {
     pub(crate) blocked: u64,
     pub(crate) request_log: Vec<SimHttpRequest>,
 }
-
 impl HttpHostState {
     pub(crate) fn new(cfg: &RunConfig) -> Self {
         let allowed_hosts = cfg
@@ -55,7 +54,6 @@ impl HttpHostState {
         }
     }
 }
-
 /// Validates an HTTP/HTTPS URL via `cli.wasm::http_sanitize_authority` and extracts its lowercase host.
 #[must_use]
 pub fn sanitize_http_url(raw: &str) -> Option<(String, String)> {
@@ -76,7 +74,6 @@ pub fn sanitize_http_url(raw: &str) -> Option<(String, String)> {
         .then(|| Some((r.read_str().ok()?, r.read_str().ok()?)))
         .flatten()
 }
-
 impl HttpHostState {
     pub(crate) fn dispatch_sim(
         &mut self,
@@ -151,7 +148,6 @@ impl HttpHostState {
         Ok(clean_url)
     }
 }
-
 fn dispatch_http(
     caller: &mut Caller<'_, VirtualHost>,
     method: &str,
@@ -169,7 +165,6 @@ fn dispatch_http(
     }
     alloc_guest_bytes(caller, &body, op_name)
 }
-
 fn dispatch_http_request(
     caller: &mut Caller<'_, VirtualHost>,
     req_bytes: &[u8],
@@ -178,7 +173,6 @@ fn dispatch_http_request(
         .unwrap_or_else(|msg| crate::wasm::tlv::encode_err_frame(&msg));
     alloc_guest_bytes(caller, &resp, "http.request")
 }
-
 type DecodedHttpReq = (String, String, Vec<(String, String)>, bool, Vec<u8>);
 
 fn decode_http_req_tlv(req_bytes: &[u8]) -> Result<DecodedHttpReq, RuntimeError> {
@@ -192,7 +186,6 @@ fn decode_http_req_tlv(req_bytes: &[u8]) -> Result<DecodedHttpReq, RuntimeError>
     let headers = r.read_list(128, |r| Ok((r.read_str()?, r.read_str()?)))?;
     Ok((method, url, headers, r.read_u8()? != 0, r.read_bytes()?))
 }
-
 fn handle_http_request_tlv(
     caller: &mut Caller<'_, VirtualHost>,
     req_bytes: &[u8],
@@ -228,7 +221,6 @@ fn handle_http_request_tlv(
         send_live_http_tcp(&method, &clean_url, &headers, body_opt, max_bytes)
     }
 }
-
 fn build_live_req_wasm(
     mode: u8,
     method: &str,
@@ -251,7 +243,6 @@ fn build_live_req_wasm(
         10_000_000,
     )
 }
-
 fn send_live_http_tcp(
     method: &str,
     url: &str,
@@ -283,7 +274,6 @@ fn send_live_http_tcp(
     w.push_u32_bytes(&raw);
     Ok(w.into_vec())
 }
-
 fn send_live_https_curl(
     method: &str,
     url: &str,

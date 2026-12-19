@@ -7,7 +7,7 @@ use crate::wasm::bridge::{
 };
 use crate::wasm::runtime::{VirtualHost, wrap_env};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::typed_bridge::run_wasm_typed;
+use crate::wasm::typed_bridge::run_wasm_typed_outcome;
 use crate::wasm::typed_val::{decode_typed_val_reader, write_typed_val};
 use crate::wasm::{RunConfig, RuntimeError, SimHttpResponse};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,7 +37,6 @@ pub(crate) struct WasmExecHostState {
     pub(crate) typed_module: Option<Arc<IrModule>>,
     pub(crate) calls: u64,
 }
-
 impl WasmExecHostState {
     pub(crate) fn new(cfg: &RunConfig) -> Self {
         Self {
@@ -50,7 +49,6 @@ impl WasmExecHostState {
         }
     }
 }
-
 enum DecodedArg {
     Scalar(i64),
     Bytes(Vec<u8>),
@@ -86,7 +84,6 @@ fn child_run_cfg(
         ..RunConfig::default()
     }
 }
-
 fn run_v1_exec(
     wasm_bytes: &[u8],
     req_bytes: &[u8],
@@ -166,7 +163,6 @@ fn run_v1_exec(
     w.push_u32_bytes(&payload);
     Ok(w.into_vec())
 }
-
 fn run_v2_exec(
     wasm_bytes: &[u8],
     req_bytes: &[u8],
@@ -215,12 +211,16 @@ fn run_v2_exec(
     } else if (vhost_flags & VHOST_FLAG_CLOCK_START) != 0 {
         child_cfg.start_clock = start_clock;
     }
-    let res = run_wasm_typed(wasm_bytes, module_ir, &fn_name, &args, &child_cfg)?;
-    let mut rw = TlvWriter::with_capacity(32);
-    write_typed_val(&mut rw, &res.return_val);
-    let ret_tlv = rw.into_vec();
+    let (fault, res) = run_wasm_typed_outcome(wasm_bytes, module_ir, &fn_name, &args, &child_cfg)?;
+    let ret_tlv = if let Some(name) = fault {
+        name.as_bytes().to_vec()
+    } else {
+        let mut rw = TlvWriter::with_capacity(32);
+        write_typed_val(&mut rw, &res.return_val);
+        rw.into_vec()
+    };
     let mut w = TlvWriter::with_capacity(64 + ret_tlv.len() + res.stdout.len());
-    w.push_u8(0);
+    w.push_u8(if fault.is_some() { 2 } else { 0 });
     w.push_u64(res.fuel_consumed);
     w.push_u32(usize::try_from(res.arena_bytes_used).unwrap_or(usize::MAX));
     w.push_i64(res.final_clock);
@@ -236,7 +236,6 @@ fn run_v2_exec(
     }
     Ok(w.into_vec())
 }
-
 fn handle_wasm_exec(
     caller: &mut Caller<'_, VirtualHost>,
     wasm_handle: i64,
@@ -281,7 +280,6 @@ pub(crate) fn register_wasm_exec_host_fns(
         |mut caller: Caller<'_, VirtualHost>, w: i64, r: i64| handle_wasm_exec(&mut caller, w, r),
     )
 }
-
 #[derive(Debug, Clone)]
 pub(crate) struct SmtHostState {
     pub(crate) z3_binary: String,
@@ -291,7 +289,6 @@ pub(crate) struct SmtHostState {
     pub(crate) queries: u64,
     pub(crate) last_report: Option<Result<ProofReport, String>>,
 }
-
 impl SmtHostState {
     pub(crate) fn new(cfg: &RunConfig) -> Self {
         Self {
@@ -304,7 +301,6 @@ impl SmtHostState {
         }
     }
 }
-
 fn handle_smt_solve(
     caller: &mut Caller<'_, VirtualHost>,
     req_handle: i64,
@@ -330,7 +326,6 @@ fn handle_smt_solve(
     caller.data_mut().smt_state.last_report = Some(stored);
     alloc_guest_bytes(caller, &resp, "smt.solve")
 }
-
 fn execute_smt_request(
     req_bytes: &[u8],
     z3_binary: String,

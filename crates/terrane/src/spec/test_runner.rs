@@ -2,12 +2,14 @@
 //! runners in `cli.wasm`, plus ancestor Plate search-root discovery.
 
 use crate::ir::Module;
-use crate::spec::plate::PLATE_FILENAME;
-use crate::spec::policy::{decode_verify_failures, effects_to_mask, pack_cap_flags};
-use crate::spec::verify::{VerifyFailure, VerifyReport};
+use crate::spec::plate::{PLATE_FILENAME, dir_trn_files};
+use crate::spec::policy::{
+    ancestor_plate_files, decode_verify_failures, effects_to_mask, pack_cap_flags,
+};
+use crate::spec::verify::{VerifyConfig, VerifyFailure, VerifyReport};
 use crate::spec::{Budget, ExpectFailure, Spec};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
-use crate::wasm::{RunConfig, WasmArg};
+use crate::wasm::{RunConfig, SmtMode, WasmArg};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,14 +40,12 @@ pub fn infer_plate_search_roots(spec_path: &Path, extra_roots: &[PathBuf]) -> Ve
     }
     roots
 }
-
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ScenarioMetrics {
     pub(crate) passed: usize,
     pub(crate) peak_fuel: u64,
     pub(crate) peak_arena_bytes: u32,
 }
-
 fn invoke_runner(
     fn_name: &str,
     wasm: Option<&[u8]>,
@@ -101,7 +101,6 @@ fn invoke_runner(
         peak_arena_bytes,
     }
 }
-
 fn push_budget_hdr(w: &mut TlvWriter, b: &Budget) {
     w.push_u64(
         b.max_fuel
@@ -193,6 +192,60 @@ pub(crate) fn run_extremal_budget_stress(
         "budget",
         failures,
     )
+}
+/// Per-subject Core 0.3 federation evidence metadata attached to [`VerifyReport`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VerifyEvidenceMeta {
+    /// Packed capability policy bitmask (`pack_cap_flags`).
+    pub cap_flags: i64,
+    /// Effective overflow mode (`0=checked`, `1=unbounded`, `2=bv`).
+    pub overflow_code: u8,
+    /// Effective Wasm/arena/fuel limits (`-1` if unset).
+    pub limits: [i64; 3],
+    /// `true` iff mandatory checks passed and evidence is eligible for federation trust.
+    pub eligible: bool,
+    /// Checked local source and ancestor manifest file paths hashed into `checked_inputs`.
+    pub checked_files: Vec<PathBuf>,
+}
+
+pub(crate) const fn smt_mode_ov_code(m: SmtMode) -> u8 {
+    match m {
+        SmtMode::Checked => 0,
+        SmtMode::Int => 1,
+        SmtMode::Bv64 => 2,
+    }
+}
+
+pub(crate) fn build_evidence_meta(
+    spec: &Spec,
+    cfg: &VerifyConfig,
+    passed: bool,
+) -> VerifyEvidenceMeta {
+    let smt = cfg
+        .smt_mode
+        .or(spec.budget.smt_mode)
+        .unwrap_or(SmtMode::Int);
+    let mut checked_files = match cfg.local_source_path.as_deref() {
+        Some(p) if p.is_dir() => dir_trn_files(p).unwrap_or_default(),
+        Some(p) if p.is_file() => vec![p.to_path_buf()],
+        _ => Vec::new(),
+    };
+    if let Some(dir) = cfg.spec_path.as_deref().and_then(Path::parent) {
+        checked_files.extend(ancestor_plate_files(dir));
+    }
+    let b = &spec.budget;
+    let lim = |v: Option<u64>| v.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX));
+    VerifyEvidenceMeta {
+        cap_flags: pack_cap_flags(&spec.capabilities),
+        overflow_code: smt_mode_ov_code(smt),
+        limits: [
+            lim(b.max_wasm_bytes.map(|v| v as u64)),
+            b.max_arena_bytes.map_or(-1, i64::from),
+            lim(b.max_fuel),
+        ],
+        eligible: passed,
+        checked_files,
+    }
 }
 /// Evaluates an `## Expect Failure` contract against a [`VerifyReport`] via `cli.wasm`.
 #[must_use]

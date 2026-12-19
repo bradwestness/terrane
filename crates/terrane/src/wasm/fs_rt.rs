@@ -27,7 +27,6 @@ pub(crate) struct FsHostState {
     pub(crate) reads: u64,
     pub(crate) writes: u64,
 }
-
 impl FsHostState {
     pub(crate) fn new(cfg: &RunConfig) -> Self {
         let files = cfg
@@ -201,7 +200,6 @@ impl FsHostState {
         paths.join("\n").into_bytes()
     }
 }
-
 fn collect_confined_host_files(root: &Path, cur: &Path, out: &mut Vec<String>) {
     let Ok(meta) = fs::symlink_metadata(cur) else {
         return;
@@ -232,7 +230,6 @@ fn collect_confined_host_files(root: &Path, cur: &Path, out: &mut Vec<String>) {
         collect_confined_host_files(root, &entry.path(), out);
     }
 }
-
 /// Resolves a pre-sanitized relative VFS path strictly inside canonical `root`, rejecting any
 /// symlink segment or canonical path escaping `root`.
 fn resolve_confined_host_path(root: &Path, clean_rel: &str, for_write: bool) -> Option<PathBuf> {
@@ -258,7 +255,6 @@ fn resolve_confined_host_path(root: &Path, clean_rel: &str, for_write: bool) -> 
         .starts_with(root)
         .then_some(if for_write { cur } else { canon })
 }
-
 /// Validates and normalizes a relative virtual filesystem path.
 ///
 /// Rejects empty paths, leading/trailing `/`, backslashes `\`, NUL bytes, empty segments (`//`),
@@ -273,7 +269,6 @@ pub fn sanitize_vfs_path(raw: &str) -> Option<String> {
         || raw.split('/').any(|s| matches!(s, "" | "." | ".."));
     (!bad).then(|| raw.to_owned())
 }
-
 fn read_clean_path(
     caller: &mut Caller<'_, VirtualHost>,
     handle: i64,

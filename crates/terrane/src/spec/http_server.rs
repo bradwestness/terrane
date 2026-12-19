@@ -26,7 +26,6 @@ fn call_wire_bytes(func: &str, input: &[u8]) -> Result<Vec<u8>, String> {
     call_cli_bytes(func, &[WasmArg::Bytes(input)], WIRE_FUEL)
         .map_err(|e| format!("cli.wasm::{func} failed: {e}"))
 }
-
 /// Decoded HTTP response returned by [`HttpPlateServer::dispatch_virtual`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpResponse {
@@ -43,7 +42,6 @@ pub struct HttpResponse {
     /// Exact Wasm instruction fuel consumed while handling this request.
     pub fuel_consumed: u64,
 }
-
 /// Statically validates all `## Routes` bindings in `spec` via `cli.wasm::http_validate_routes`.
 pub fn validate_routes(spec: &Spec, failures: &mut Vec<VerifyFailure>) {
     if spec.routes.is_empty() {
@@ -78,7 +76,6 @@ pub fn validate_routes(spec: &Spec, failures: &mut Vec<VerifyFailure>) {
         failures.extend(msgs.into_iter().map(|m| VerifyFailure::new("routes", m)));
     }
 }
-
 /// Configuration for [`HttpPlateServer::bind`].
 #[derive(Debug, Clone)]
 pub struct ServePlateConfig {
@@ -99,7 +96,6 @@ pub struct ServePlateConfig {
     /// Serve requests on the speed-optimized release Wasmtime engine.
     pub release: bool,
 }
-
 impl Default for ServePlateConfig {
     fn default() -> Self {
         Self {
@@ -114,7 +110,6 @@ impl Default for ServePlateConfig {
         }
     }
 }
-
 /// Live capability-confined HTTP/1.1 server hosting a verified Terrane HTTP API Plate.
 pub struct HttpPlateServer {
     plate: String,
@@ -130,7 +125,6 @@ pub struct HttpPlateServer {
     db_state: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     listener: TcpListener,
 }
-
 impl HttpPlateServer {
     /// Compiles the target HTTP API Plate, verifies its `## Routes` bindings, and binds a TCP listener.
     pub fn bind(target: Option<&Path>, cfg: &ServePlateConfig) -> Result<Self> {
@@ -293,7 +287,6 @@ impl HttpPlateServer {
         Ok(())
     }
 }
-
 fn handle_tcp_stream(server: &HttpPlateServer, stream: TcpStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
@@ -308,7 +301,6 @@ fn handle_tcp_stream(server: &HttpPlateServer, stream: TcpStream) {
     };
     let _ = write_http_response(&mut writer, &resp);
 }
-
 fn load_routes_member(plan: &ResolvedPlatePlan, plates_root: &Path) -> Result<(Spec, Module)> {
     let mut found = None;
     for m in &plan.members {
@@ -323,7 +315,6 @@ fn load_routes_member(plan: &ResolvedPlatePlan, plates_root: &Path) -> Result<(S
     }
     found.ok_or_else(|| anyhow::anyhow!("plate '{}' has no module declaring ## Routes", plan.name))
 }
-
 type RawHttpReq = (String, String, Vec<u8>, Vec<u8>);
 
 fn read_http_request(stream: TcpStream) -> Result<RawHttpReq, (u16, String)> {
@@ -365,7 +356,6 @@ fn read_http_request(stream: TcpStream) -> Result<RawHttpReq, (u16, String)> {
     }
     Ok((method, target, headers, body))
 }
-
 fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::Result<()> {
     let mut hw = TlvWriter::with_capacity(64);
     hw.push_str_pairs(resp.headers.iter().map(|(k, v)| (k, v)));
@@ -386,7 +376,6 @@ fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::
     stream.write_all(&resp.body)?;
     stream.flush()
 }
-
 fn decode_response_envelope(env: &[u8], fuel_consumed: u64) -> HttpResponse {
     let Ok(out) = call_wire_bytes("http_decode_envelope", env) else {
         return json_error_response(500, "cli.wasm::http_decode_envelope failed");
@@ -414,7 +403,6 @@ fn decode_response_envelope(env: &[u8], fuel_consumed: u64) -> HttpResponse {
         fuel_consumed,
     }
 }
-
 fn json_error_response(status: u16, msg: &str) -> HttpResponse {
     HttpResponse {
         status,
@@ -425,7 +413,6 @@ fn json_error_response(status: u16, msg: &str) -> HttpResponse {
         fuel_consumed: 0,
     }
 }
-
 fn dispatch_route(
     spec: &Spec,
     method: &str,

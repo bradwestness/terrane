@@ -45,7 +45,6 @@ pub struct PlateBuildResult {
     /// Validated, export-filtered `.wasm` binary bytes.
     pub wasm_bytes: Vec<u8>,
 }
-
 /// Execution result returned by [`run_executable_plate`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlateExecResult {
@@ -75,7 +74,6 @@ pub struct PlateExecResult {
     /// Captured `io.write_i64` outputs.
     pub io_log: Vec<i64>,
 }
-
 /// Computes the default output path for `terrane build` inside `<plate_dir>/.trn/build/`.
 #[must_use]
 pub fn default_build_output_path(built: &PlateBuildResult, aot: bool) -> PathBuf {
@@ -91,7 +89,6 @@ pub fn default_build_output_path(built: &PlateBuildResult, aot: bool) -> PathBuf
         .join("build")
         .join(format!("{leaf}.{ext}"))
 }
-
 fn load_entrypoint_member(
     plan: &ResolvedPlatePlan,
     plates_root: &Path,
@@ -122,7 +119,6 @@ fn load_entrypoint_member(
     }
     Ok((member_spec, member_module))
 }
-
 /// Builds, links, capability-checks, and emits a validated `.wasm` binary for an executable Plate.
 pub fn build_executable_plate(
     plate_name: &str,
@@ -132,7 +128,6 @@ pub fn build_executable_plate(
 ) -> Result<PlateBuildResult, String> {
     build_executable_plate_with_mode(plate_name, plates_root, search_roots, fn_override, true)
 }
-
 /// Builds and statically checks an executable Plate, optionally skipping Wasm emission for `--native`.
 pub fn build_executable_plate_with_mode(
     plate_name: &str,
@@ -187,7 +182,6 @@ pub fn build_executable_plate_with_mode(
         wasm_bytes,
     })
 }
-
 /// Executes a built executable Plate inside its `_plate.trn.v.md`-derived Wasmtime sandbox.
 pub fn run_executable_plate(
     built: &PlateBuildResult,
@@ -202,7 +196,6 @@ pub fn run_executable_plate(
     };
     run_executable_plate_with_config(built, raw_args, &base_cfg)
 }
-
 /// Executes a built executable Plate using caller-supplied host capability configuration
 /// (such as confined `fs_host_root` / `fs_read_only`), still bounded strictly by the Plate's
 /// `_plate.trn.v.md` permissions, fuel, and arena ceilings.
@@ -278,7 +271,6 @@ pub(crate) fn compile_plate_member(
 ) -> Result<(Module, Vec<u8>), String> {
     compile_plate_member_mode(plate_name, member_spec, member_module, search_roots, true)
 }
-
 fn compile_plate_member_mode(
     plate_name: &str,
     member_spec: &crate::spec::Spec,
@@ -345,7 +337,6 @@ pub(crate) fn compute_runtime_sandbox_self_hosted(
         .collect();
     Ok((Some(names), Some(mask)))
 }
-
 fn parse_entrypoint_args(
     params: &[crate::ir::Param],
     raw_args: &[String],
@@ -382,7 +373,6 @@ fn parse_entrypoint_args(
     })
     .map_err(|e| e.to_string())
 }
-
 fn interpret_return_val(val: &TypedVal) -> (i32, Option<String>) {
     match val {
         TypedVal::I64(0) | TypedVal::I32(0) | TypedVal::Unit | TypedVal::Bool(true) => (0, None),

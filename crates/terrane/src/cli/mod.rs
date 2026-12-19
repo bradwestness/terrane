@@ -29,7 +29,6 @@ pub(crate) struct CliFields {
     pub(crate) vals: BTreeMap<u8, String>,
     pub(crate) lists: BTreeMap<u8, Vec<String>>,
 }
-
 impl CliFields {
     pub(crate) fn has(&self, tag: u8) -> bool {
         (self.flags & (1u64 << u32::from(tag))) != 0
@@ -152,7 +151,6 @@ pub(crate) fn module_stem(file: &Path) -> &str {
         .and_then(|s| s.to_str())
         .unwrap_or("module")
 }
-
 fn print_diags(file: &Path, report: &SelfHostCheckOutput) {
     let label = file.display().to_string();
     for d in &report.diagnostics {
@@ -242,13 +240,11 @@ pub(crate) fn run_prove_source(
     })
     .map_err(|e| e.to_string())
 }
-
 fn load_linked_src(file: &Path) -> Result<String> {
     terrane::spec::resolve_linked_trn_source(file)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("failed to load '{}'", file.display()))
 }
-
 fn bail_if_check_failed(file: &Path, out: &CompileVerifyOutput, action: &str) -> Result<()> {
     if out.outcome == CompileVerifyOutcome::CheckFailed {
         print_diags(file, &out.check);
@@ -259,7 +255,6 @@ fn bail_if_check_failed(file: &Path, out: &CompileVerifyOutput, action: &str) ->
     }
     Ok(())
 }
-
 fn compile_checked_wasm(
     file: &Path,
     spec_path: Option<&Path>,

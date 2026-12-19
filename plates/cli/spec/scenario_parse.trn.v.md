@@ -17,7 +17,9 @@ Self-hosted parser for VerifiedMark stateful host fixture scenarios (`#### Scena
 ### `parse_stateful_scenario(md: bytes, owner_off: int, owner_len: int, label_off: int, label_len: int, start_line: int, bullets_tbl: buf, bullet_cnt: int, exp_tbl: buf, exp_cnt: int, const_pool: bytes, const_tbl: buf, const_cnt: int) -> bytes`
 
 Parses a `#### Scenario:` block's `- Given` / `- When` / `- Then` bullets (including virtual
-`clock`, `advance_clock`, `fs[...] is absent`, `http ... -> timeout`, and `stdout contains`)
+`clock`, `advance_clock`, mid-scenario `- Given`, `fs[...] is absent`, `http ... -> timeout`,
+`stdout contains`, scoped HTTP request counts `was called <N> times [in last call]`, and
+modeled `fails with "<fault>"` assertions)
 into a canonical `StatefulScenario` TLV (`[0x00][tlv...]`) or structured error
 (`[0x01][u32_le line][utf8_msg...]`).
 
