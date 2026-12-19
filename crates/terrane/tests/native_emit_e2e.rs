@@ -1834,7 +1834,17 @@ fn assert_native_serve_orders_api(native_cli: &std::path::Path, root: &std::path
 
     let _ = child.kill();
     let _ = child.wait();
+    assert_native_verify_scenarios_and_witness(native_cli, root);
+}
 
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+fn assert_native_verify_scenarios_and_witness(
+    native_cli: &std::path::Path,
+    root: &std::path::Path,
+) {
     let vj = std::process::Command::new(native_cli)
         .current_dir(root)
         .args(["verify", "plates/orders_api/api.trn.v.md", "--json"])
@@ -1880,4 +1890,34 @@ fn assert_native_serve_orders_api(native_cli: &std::path::Path, root: &std::path
         serde_json::from_slice(&bad_vj.stdout).expect("bad_ex JSON report");
     assert_eq!(bval["passed"], false);
     assert_eq!(bval["diagnostics"][0]["stage"], "scenario");
+
+    // Bare-metal Z3 counterexample witness check (mirrors VerifiedMark check-shared-execution.py):
+    let wtmp = std::env::temp_dir().join(format!("terrane_native_z3_wit_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&wtmp);
+    fs::create_dir_all(wtmp.join(".trn")).expect("mkdir z3_wit");
+    fs::write(
+        wtmp.join("limit.trn.v.md"),
+        "# Limit\n## Permissions\n- Only: `pure`\n## Behavior\n### `within_limit(value: i64) -> bool`\n- Returns `result == (value <= 7)`\n| value | returns |\n| --- | --- |\n| 6 | true |\n| 7 | true |\n| 8 | false |\n",
+    )
+    .expect("write limit spec");
+    fs::write(
+        wtmp.join(".trn/limit.trn"),
+        "(module limit (fn within_limit (params (val value i64)) (eff) (ret bool) (body (ret (lt value 7)))))",
+    )
+    .expect("write limit bad trn");
+    let wj = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .args([
+            "verify",
+            "--json",
+            &wtmp.join("limit.trn.v.md").display().to_string(),
+        ])
+        .output()
+        .expect("run native verify limit --json");
+    let _ = fs::remove_dir_all(&wtmp);
+    assert!(!wj.status.success(), "off-by-one boundary must fail proof");
+    let wval: serde_json::Value = serde_json::from_slice(&wj.stdout).expect("limit JSON report");
+    assert_eq!(wval["passed"], false);
+    assert_eq!(wval["stage"], "proof");
+    assert_eq!(wval["diagnostics"][0]["witness"]["inputs"]["value"], "7");
 }

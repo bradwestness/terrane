@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the released Terrane CLI path in CI.
 
 ### Added
+- **Bare-Metal Z3 Counterexample Witnesses & Official VerifiedMark v0.2.2 Shared Execution Gate on `terrane-native-s2` (Wave S3):**
+  - Wired `cli/workspace/paths::{smt_parse_bundle, smt_parse_get_value}` + Z3 `(get-value ...)` into `plates/terrane_native/.trn/main/20_verify.trn`, reporting exact SMT counterexample witnesses (`{"kind":"smt","inputs":{"value":"7"}}`) in `verifiedmark-report/0.2` JSON directly on bare metal (`Stage 1 == Stage 2` bit-exact at `2,642,043 B`).
+  - Added the official VerifiedMark v0.2.2 shared execution gate (`python3 _verifiedmark/scripts/check-shared-execution.py wasm /tmp/terrane-native-s2 verify --json`) directly to the **Zero-Rust bare-metal self-hosting gate** in `.github/workflows/ci.yml` and added off-by-one Z3 witness E2E coverage in `crates/terrane/tests/native_emit_e2e.rs`.
 - **Pruned 33 Superseded Exports from `plates/cli/` (`cli.wasm`: `917,948 -> 905,035 B`, `-12.9 KB`, Wave S2):**
   - Removed 33 zero-caller legacy wrapper exports from `plates/cli/main.trn.v.md` (`710 -> 484` lines) and `plates/cli/.trn/main.trn` (`971 -> 671` lines) superseded by unified batch/remote entrypoints (`run_all_spec_scenarios`, `oci_push_remote`, `oci_pull_remote`, `http_dispatch_route`, `component_emit_src`), refreshing the fixed-point `cli.wasm` bootstrap seed (`905,035 B`, freeing `143 KB` under the `1 MB` ceiling).
 - **Bare-Metal Scenario, Table, Property & Stateful Verification (`plates/terrane_native/.trn/main/28_scenarios.trn`, Wave S1):**

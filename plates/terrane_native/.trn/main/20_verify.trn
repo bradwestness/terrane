@@ -74,12 +74,94 @@
         (set ri (add ri 1)))
       (ret false)))
 
+  ; Runs all SMT-LIB2 queries in `smt` via `cli/workspace/paths::smt_parse_bundle` + `(host smt.z3 ...)`.
+  ; On the first `sat` counterexample, runs `(get-value ...)` and appends `[u32 cnt]([u32 k][u32 v])*`
+  ; witness TLV into `wit_sb` via `cli/workspace/paths::smt_parse_get_value`.
+  (fn verify_smt_bundle_native
+    (params (ref smt bytes) (mut out buf) (mut wit_sb sb::StrBuf))
+    (eff alloc smt)
+    (ret bool)
+    (body
+      (let parsed (call cli/workspace/paths::smt_parse_bundle smt))
+      (let pn (len parsed))
+      (if (or (lt pn 21) (ne (load_u8 parsed 0) 0)) (then (ret false)))
+      (let qcnt (call read_u32_le parsed 17))
+      (let_mut pos 21)
+      (let_mut total 0)
+      (let_mut proved 0)
+      (let_mut got_wit false)
+      (let_mut qi 0)
+      (while (inv (and (ge qi 0) (le qi 4096))) (decreases (sub 4096 qi)) (and (lt qi qcnt) (lt qi 4096))
+        (set pos (call skip_u32_str parsed pos))
+        (set pos (call skip_u32_str parsed pos))
+        (if (or (lt pos 0) (gt (add pos 12) pn)) (then (ret false)))
+        (set pos (add pos 8))
+        (let scnt (call read_u32_le parsed pos))
+        (let sym_start (add pos 4))
+        (set pos sym_start)
+        (let gv_sb (call sb::str_buf_new 128))
+        (do (call sb::str_buf_push_bytes gv_sb "\n(get-value ("))
+        (let_mut si 0)
+        (while (inv (and (ge si 0) (le si 64))) (decreases (sub 64 si)) (and (lt si scnt) (lt si 64))
+          (set pos (call skip_u32_str parsed pos))
+          (if (or (lt pos 0) (gt (add pos 4) pn)) (then (ret false)))
+          (let sl (call read_u32_le parsed pos))
+          (let ss (add pos 4))
+          (if (or (lt sl 0) (gt (add ss sl) pn)) (then (ret false)))
+          (if (gt si 0) (then (do (call sb::str_buf_push_u8 gv_sb 32))))
+          (do (call sb::str_buf_push_slice gv_sb parsed ss sl))
+          (set pos (add ss sl))
+          (set si (add si 1)))
+        (let sym_end pos)
+        (do (call sb::str_buf_push_bytes gv_sb "))\n"))
+        (if (gt (add pos 4) pn) (then (ret false)))
+        (let scr_l (call read_u32_le parsed pos))
+        (let scr_s (add pos 4))
+        (if (or (lt scr_l 0) (gt (add scr_s scr_l) pn)) (then (ret false)))
+        (let script (subslice_bytes parsed scr_s scr_l))
+        (set pos (add scr_s scr_l))
+        (let ans (host smt.z3 script))
+        (set total (add total 1))
+        (if (call is_unsat_response ans)
+          (then (set proved (add proved 1)))
+          (else
+            (if (and (not got_wit) (gt scnt 0) (ge (len ans) 3) (call cur::slices_eq ans 0 3 "sat" 0 3))
+              (then
+                (let qgv (call sb::str_buf_new (add scr_l 160)))
+                (do (call sb::str_buf_push_bytes qgv script))
+                (do (call sb::str_buf_push_bytes qgv (call sb::str_buf_finish gv_sb)))
+                (let ans2 (host smt.z3 (call sb::str_buf_finish qgv)))
+                (let req (call sb::str_buf_new (add (len ans2) (add (sub sym_end sym_start) 16))))
+                (do (call sb::str_buf_push_u32_le req (len ans2)))
+                (do (call sb::str_buf_push_bytes req ans2))
+                (do (call sb::str_buf_push_u32_le req scnt))
+                (do (call sb::str_buf_push_slice req parsed sym_start (sub sym_end sym_start)))
+                (let req_b (call sb::str_buf_finish req))
+                (if (le (len req_b) 1048576)
+                  (then
+                    (let wtlv (call cli/workspace/paths::smt_parse_get_value req_b))
+                    (do (call sb::str_buf_push_bytes wit_sb wtlv))
+                    (set got_wit true)))))))
+        (set qi (add qi 1)))
+      (store out 1 proved)
+      (store out 2 total)
+      (ret (eq proved total))))
+
   ; Verifies one `.trn.v.md` spec (with multi-file `.trn/` and cross-plate dependency linking).
-  ; Writes `[ok(1|0), proved, total, wasm_bytes]` into `out[0..4]`.
+  ; Writes `[ok(1|0), proved, total, wasm_bytes, examples]` into `out[0..5]`.
   (fn verify_one_spec_metrics
     (params (ref spec_path bytes) (val mode_override i64) (mut out buf))
     (eff alloc io fs smt)
-    (req (ge (len out) 4))
+    (req (ge (len out) 5))
+    (ret bool)
+    (body
+      (let dw (call sb::str_buf_new 8))
+      (ret (call verify_one_spec_with_wit spec_path mode_override out dw))))
+
+  (fn verify_one_spec_with_wit
+    (params (ref spec_path bytes) (val mode_override i64) (mut out buf) (mut wit_sb sb::StrBuf))
+    (eff alloc io fs smt)
+    (req (ge (len out) 5))
     (ret bool)
     (body
       (store out 0 0)
@@ -136,26 +218,8 @@
       (let chk (call compiler/ir_checker::check_module contracted ast))
       (if (or (lt (len chk) 2) (gt (load chk 0) 0)) (then (ret false)))
       (let smt (call compiler/smt_vcgen::generate_vcs_mode contracted ast eff_mode))
-      (let n (len smt))
-      (let_mut qstart (call find_next_query smt 0))
-      (let_mut total 0)
-      (let_mut proved 0)
-      (let_mut g 0)
-      (while
-        (inv (and (ge g 0) (le g 4096)))
-        (decreases (sub 4096 g))
-        (and (ge qstart 0) (lt qstart n) (lt g 4096))
-        (let nxt (call find_next_query smt (add qstart 8)))
-        (let qend (select (ge nxt 0) nxt n))
-        (let query (subslice_bytes smt qstart (sub qend qstart)))
-        (let ans (host smt.z3 query))
-        (set total (add total 1))
-        (if (call is_unsat_response ans) (then (set proved (add proved 1))))
-        (set qstart nxt)
-        (set g (add g 1)))
-      (store out 1 proved)
-      (store out 2 total)
-      (if (ne proved total) (then (ret false)))
+      (if (gt (len smt) 134217728) (then (ret false)))
+      (if (not (call verify_smt_bundle_native smt out wit_sb)) (then (ret false)))
       (let wasm (call compiler/wasm_emit::emit_module contracted ast))
       (if (or (eq (len wasm) 0) (and (ge eff_wasm 0) (gt (len wasm) eff_wasm))) (then (ret false)))
       (store out 3 (len wasm))
@@ -176,10 +240,14 @@
       (ret true)))
 
   (fn emit_vm_report_json
-    (params (val passed bool) (ref spec_lbl bytes) (ref msg bytes) (val specs_n i64) (val proved_n i64) (val total_n i64) (val wasm_b i64) (val examples_n i64))
+    (params (val passed bool) (ref spec_lbl bytes) (ref msg bytes) (val specs_n i64) (ref out buf) (ref wit_tlv bytes))
     (eff alloc io)
     (ret unit)
     (body
+      (let proved_n (load out 1))
+      (let total_n (load out 2))
+      (let wasm_b (load out 3))
+      (let examples_n (load out 4))
       (let ext (call sb::str_buf_new 160))
       (do (call sb::str_buf_push_bytes ext "{\"spec\":\""))
       (do (call sb::str_buf_push_bytes ext spec_lbl))
@@ -212,7 +280,9 @@
           (do (call sb::str_buf_push_bytes w spec_lbl))
           (do (call sb::str_buf_push_u32_le w (len msg)))
           (do (call sb::str_buf_push_bytes w msg))
-          (do (call sb::str_buf_push_u32_le w 0))))
+          (if (ge (len wit_tlv) 4)
+            (then (do (call sb::str_buf_push_bytes w wit_tlv)))
+            (else (do (call sb::str_buf_push_u32_le w 0))))))
       (let req (call sb::str_buf_finish w))
       (if (le (len req) 16777216)
         (then
@@ -234,11 +304,12 @@
       (let out (alloc 5))
       (if (host fs.exists p)
         (then
-          (let ok (call verify_one_spec_metrics p mode_override out))
+          (let wit_sb (call sb::str_buf_new 64))
+          (let ok (call verify_one_spec_with_wit p mode_override out wit_sb))
           (if json_out
             (then
               (let msg (select ok "spec verified on bare metal" "spec verification failed"))
-              (do (call emit_vm_report_json ok p msg 1 (load out 1) (load out 2) (load out 3) (load out 4)))
+              (do (call emit_vm_report_json ok p msg 1 out (call sb::str_buf_finish wit_sb)))
               (ret (select ok 0 1))))
           (if ok
             (then
@@ -292,8 +363,13 @@
       (let all_ok (and (gt checked 0) (eq passed checked)))
       (if json_out
         (then
+          (let dir_out (alloc 5))
+          (store dir_out 1 sum_proved)
+          (store dir_out 2 sum_total)
+          (store dir_out 3 0)
+          (store dir_out 4 sum_ex)
           (let msg (select all_ok "directory specs verified on bare metal" "directory spec verification failed"))
-          (do (call emit_vm_report_json all_ok p msg checked sum_proved sum_total 0 sum_ex))
+          (do (call emit_vm_report_json all_ok p msg checked dir_out (alloc_bytes 0)))
           (ret (select all_ok 0 1))))
       (if all_ok
         (then
