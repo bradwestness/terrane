@@ -336,7 +336,7 @@
     (eff alloc io fs smt)
     (ret i64)
     (body
-      (let p (select (eq (len target) 0) "plates" target))
+      (let p (select (gt (len target) 0) target (call default_plates_root_native)))
       (let out (alloc 5))
       (if (host fs.exists p)
         (then

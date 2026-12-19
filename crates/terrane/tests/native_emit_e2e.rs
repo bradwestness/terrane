@@ -2017,7 +2017,8 @@ fn assert_native_cli_json_parity(native_cli: &std::path::Path, root: &std::path:
     assert_eq!(prv["passed"], true);
     assert!(prv["proved"].as_u64().unwrap_or(0) >= 10);
     let lnt = run_json(&["lint", "plates/std/core", "--profile", "wasm", "--json"]);
-    assert_eq!(lnt["passed"], true);
+    assert_eq!(lnt["ok"], true);
+    assert_eq!(lnt["failed"], 0);
     assert!(lnt["checked"].as_u64().unwrap_or(0) >= 8);
     let grp = run_json(&["graph", "plates/std/core/.trn/fmt.trn", "--json"]);
     assert_eq!(grp["module"], "std/core/fmt");
@@ -2025,15 +2026,45 @@ fn assert_native_cli_json_parity(native_cli: &std::path::Path, root: &std::path:
     let ins = run_json(&["plate", "inspect", "greeter", "--json"]);
     assert_eq!(ins["name"], "greeter");
     assert_eq!(ins["entrypoint"], "greeter/main::main");
-    let tst = run_json(&["test", "plates/std/core", "--json"]);
+    let tst = run_json(&["test", "plates", "--filter", "json_suite", "--json"]);
     assert_eq!(tst["passed"], true);
-    assert_eq!(tst["suites_passed"], 1);
+    assert_eq!(tst["specs_run"], 1);
+    assert_eq!(tst["specs_passed"], 1);
+    assert!(tst["tests_passed"].as_u64().unwrap_or(0) >= 1);
+    assert_eq!(tst["results"][0]["spec"], "std/json/tests/json_suite");
     let tmp = std::env::temp_dir().join(format!("terrane_native_json_{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     let init_dir = tmp.join("demo").display().to_string();
     let ini = run_json(&["init", &init_dir, "--json"]);
-    assert_eq!(ini["ok"], true);
-    assert_eq!(ini["name"], "demo");
+    assert_eq!(ini["project"], "demo");
+    assert_eq!(ini["mode"], "app");
+    assert_eq!(ini["files"].as_array().expect("init files").len(), 10);
+    let init_ver = std::process::Command::new(native_cli)
+        .current_dir(tmp.join("demo"))
+        .arg("verify")
+        .output()
+        .expect("run native verify in scaffolded project");
+    assert!(
+        init_ver.status.success(),
+        "bare verify in scaffolded project failed: {}",
+        String::from_utf8_lossy(&init_ver.stderr)
+    );
+    let bad_lint = std::process::Command::new(native_cli)
+        .current_dir(root)
+        .args([
+            "lint",
+            "tests/conformance/verifiedmark/invalid",
+            "--profile",
+            "core",
+            "--json",
+        ])
+        .output()
+        .expect("run native lint invalid --json");
+    assert!(!bad_lint.status.success(), "invalid lint must fail");
+    let blj: serde_json::Value =
+        serde_json::from_slice(&bad_lint.stdout).expect("parse invalid lint JSON");
+    assert_eq!(blj["ok"], false);
+    assert!(blj["failed"].as_u64().unwrap_or(0) >= 6);
     let out_bin = tmp.join("greeter.bin").display().to_string();
     let bld = run_json(&[
         "build",

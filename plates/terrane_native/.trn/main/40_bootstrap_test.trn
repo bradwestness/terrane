@@ -164,13 +164,13 @@
       (do (call sb::str_buf_push_bytes out b))
       (ret (call sb::str_buf_finish out))))
 
-  (fn spec_expects_failure
-    (params (ref sbuf buf))
-    (eff)
-    (ret bool)
+  (fn spec_expected_fail_stage
+    (params (ref raw bytes) (ref sbuf buf))
+    (eff alloc)
+    (ret bytes)
     (body
       (let slen (len sbuf))
-      (if (lt slen 16) (then (ret false)))
+      (if (lt slen 16) (then (ret (alloc_bytes 0))))
       (let rc (load sbuf 8))
       (let_mut ri 0)
       (while
@@ -179,9 +179,28 @@
         (and (lt ri rc) (lt ri 512))
         (let rb (add 16 (mul ri 6)))
         (if (gt (add rb 6) slen) (then (break)))
-        (if (eq (load sbuf rb) 32) (then (ret true)))
+        (if (and (eq (load sbuf rb) 32) (eq (load sbuf (add rb 1)) 0))
+          (then
+            (let ss (load sbuf (add rb 2)))
+            (let se (load sbuf (add rb 3)))
+            (if (and (ge ss 0) (gt se ss) (le se (len raw)))
+              (then (ret (subslice_bytes raw ss (sub se ss)))))
+            (ret "any")))
         (set ri (add ri 1)))
-      (ret false)))
+      (ret (alloc_bytes 0))))
+
+  (fn spec_title_bytes
+    (params (ref raw bytes) (ref sbuf buf))
+    (eff alloc)
+    (ret bytes)
+    (body
+      (if (ge (len sbuf) 4)
+        (then
+          (let ns (load sbuf 2))
+          (let ne (load sbuf 3))
+          (if (and (ge ns 0) (gt ne ns) (le ne (len raw)))
+            (then (ret (subslice_bytes raw ns (sub ne ns)))))))
+      (ret (alloc_bytes 0))))
 
   (fn is_test_spec_path
     (params (ref p bytes))
@@ -335,7 +354,7 @@
     (eff alloc io fs smt)
     (ret i64)
     (body
-      (let root (select (gt (len target) 0) target "plates"))
+      (let root (select (gt (len target) 0) target (call default_plates_root_native)))
       (let listing (host fs.list root))
       (let ln (len listing))
       (let metrics (alloc 5))
@@ -343,6 +362,7 @@
       (let_mut pos 0)
       (let_mut total 0)
       (let_mut passed 0)
+      (let_mut tests_passed 0)
       (let_mut g 0)
       (while
         (inv (and (ge pos 0) (le pos ln) (ge g 0) (le g 4096) (ge total 0) (le total g) (ge passed 0) (le passed total)))
@@ -363,33 +383,46 @@
                 (set total (add total 1))
                 (let raw (host fs.read_bytes p))
                 (let parsed (call compiler/spec_parser::parse_spec_md raw))
-                (let exp_fail (call spec_expects_failure parsed))
+                (let exp_stg (call spec_expected_fail_stage raw parsed))
+                (let exp_fail (gt (len exp_stg) 0))
+                (let sname (call spec_title_bytes raw parsed))
                 (let v_ok (call verify_one_spec_metrics p -1 metrics))
                 (let_mut ok (select exp_fail (not v_ok) v_ok))
                 (let_mut ran 0)
                 (if (and ok (not exp_fail))
                   (then
                     (set ran (call run_native_bool_tests p raw parsed))
-                    (if (lt ran 0) (then (set ok false)))))
-                (if ok (then (set passed (add passed 1))))
+                    (if (lt ran 0) (then (set ok false) (set ran 0)))))
+                (let sc_n (select exp_fail (select ok 1 0) (select (gt ran 0) ran (load metrics 4))))
+                (if ok
+                  (then
+                    (set passed (add passed 1))
+                    (set tests_passed (add tests_passed sc_n))))
                 (if json_out
                   (then
                     (if (gt total 1) (then (do (call sb::str_buf_push_u8 jsuites 44))))
-                    (do (call sb::str_buf_push_bytes jsuites "{\"path\":"))
+                    (do (call sb::str_buf_push_bytes jsuites "{\"spec_path\":"))
                     (do (call mcp_push_json_str jsuites p 0 (len p)))
+                    (do (call sb::str_buf_push_bytes jsuites ",\"spec\":"))
+                    (do (call mcp_push_json_str jsuites sname 0 (len sname)))
                     (do (call sb::str_buf_push_bytes jsuites ",\"passed\":"))
                     (do (call sb::str_buf_push_bytes jsuites (select ok "true" "false")))
-                    (do (call sb::str_buf_push_bytes jsuites ",\"native_tests\":"))
-                    (do (call sb::str_buf_push_i64 jsuites ran))
-                    (do (call sb::str_buf_push_bytes jsuites ",\"proofs_proved\":"))
+                    (do (call sb::str_buf_push_bytes jsuites ",\"expected_failure\":"))
+                    (do (call sb::str_buf_push_bytes jsuites (select exp_fail "true" "false")))
+                    (do (call sb::str_buf_push_bytes jsuites ",\"scenarios_passed\":"))
+                    (do (call sb::str_buf_push_i64 jsuites sc_n))
+                    (do (call sb::str_buf_push_bytes jsuites ",\"obligations_proved\":"))
                     (do (call sb::str_buf_push_i64 jsuites (load metrics 1)))
-                    (do (call sb::str_buf_push_bytes jsuites ",\"proofs_total\":"))
+                    (do (call sb::str_buf_push_bytes jsuites ",\"obligations_total\":"))
                     (do (call sb::str_buf_push_i64 jsuites (load metrics 2)))
                     (do (call sb::str_buf_push_u8 jsuites 125)))
                   (else
                     (if ok
                       (then (do (host io.write_bytes "  [PASS] ") (host io.write_bytes p) (host io.write_bytes " (native_tests=") (host io.write_i64 ran) (host io.write_bytes ", proofs=") (host io.write_i64 (load metrics 1)) (host io.write_bytes "/") (host io.write_i64 (load metrics 2)) (host io.write_bytes ")\n")))
-                      (else (do (host io.write_err "  [FAIL] ") (host io.write_err p) (host io.write_err " (native_tests=") (host io.write_i64 ran) (host io.write_err ", proofs=") (host io.write_i64 (load metrics 1)) (host io.write_bytes "/") (host io.write_i64 (load metrics 2)) (host io.write_err ")\n"))))))))))
+                      (else
+                        (do (host io.write_bytes "  [FAIL] ") (host io.write_bytes p) (host io.write_bytes " (native_tests=") (host io.write_i64 ran) (host io.write_bytes ", proofs=") (host io.write_i64 (load metrics 1)) (host io.write_bytes "/") (host io.write_i64 (load metrics 2)) (host io.write_bytes ")\n"))
+                        (if (and exp_fail v_ok)
+                          (then (do (host io.write_bytes "    [test] expected failure at stage '") (host io.write_bytes exp_stg) (host io.write_bytes "', but verification passed\n"))))))))))))
         (set pos (select (lt nl ln) (add nl 1) ln))
         (set g (add g 1)))
       (let all_ok (and (gt total 0) (eq passed total)))
@@ -398,11 +431,13 @@
           (let jb (call sb::str_buf_new 512))
           (do (call sb::str_buf_push_bytes jb "{\"passed\":"))
           (do (call sb::str_buf_push_bytes jb (select all_ok "true" "false")))
-          (do (call sb::str_buf_push_bytes jb ",\"suites_passed\":"))
-          (do (call sb::str_buf_push_i64 jb passed))
-          (do (call sb::str_buf_push_bytes jb ",\"suites_total\":"))
+          (do (call sb::str_buf_push_bytes jb ",\"specs_run\":"))
           (do (call sb::str_buf_push_i64 jb total))
-          (do (call sb::str_buf_push_bytes jb ",\"suites\":["))
+          (do (call sb::str_buf_push_bytes jb ",\"specs_passed\":"))
+          (do (call sb::str_buf_push_i64 jb passed))
+          (do (call sb::str_buf_push_bytes jb ",\"tests_passed\":"))
+          (do (call sb::str_buf_push_i64 jb tests_passed))
+          (do (call sb::str_buf_push_bytes jb ",\"results\":["))
           (do (call sb::str_buf_push_bytes jb (call sb::str_buf_finish jsuites)))
           (do (call sb::str_buf_push_bytes jb "]}\n"))
           (do (host io.write_bytes (call sb::str_buf_finish jb)))

@@ -378,7 +378,7 @@
       (ret cnt)))
 
   (fn run_plate_push
-    (params (ref plate_arg bytes) (ref oci_ref_raw bytes) (ref plates_dir bytes) (val include_comp bool))
+    (params (ref plate_arg bytes) (ref oci_ref_raw bytes) (ref plates_dir bytes) (val include_comp bool) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -470,6 +470,29 @@
       (let mst (call oci_resp_status mresp))
       (if (and (ne mst 201) (ne mst 200))
         (then (do (host io.write_err "error: registry rejected OCI manifest\n")) (ret 1)))
+      (if json_out
+        (then
+          (let ref_sb (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes ref_sb reg))
+          (do (call sb::str_buf_push_u8 ref_sb 47))
+          (do (call sb::str_buf_push_bytes ref_sb repo))
+          (do (call sb::str_buf_push_u8 ref_sb 58))
+          (do (call sb::str_buf_push_bytes ref_sb ref_s))
+          (let ref_disp (call sb::str_buf_finish ref_sb))
+          (let jb (call sb::str_buf_new 384))
+          (do (call sb::str_buf_push_bytes jb "{\"plate\":"))
+          (do (call mcp_push_json_str jb resolved_name 0 (len resolved_name)))
+          (do (call sb::str_buf_push_bytes jb ",\"reference\":"))
+          (do (call mcp_push_json_str jb ref_disp 0 (len ref_disp)))
+          (do (call sb::str_buf_push_bytes jb ",\"merkle_blake3\":"))
+          (do (call mcp_push_json_str jb merkle 0 (len merkle)))
+          (do (call sb::str_buf_push_bytes jb ",\"manifest_digest\":"))
+          (do (call mcp_push_json_str jb man_dig 0 (len man_dig)))
+          (do (call sb::str_buf_push_bytes jb ",\"plate_tar_bytes\":"))
+          (do (call sb::str_buf_push_i64 jb (len tar_bytes)))
+          (do (call sb::str_buf_push_bytes jb "}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret 0)))
       (let b3_16 (select (ge (len merkle) 16) (subslice_bytes merkle 0 16) merkle))
       (do
         (host io.write_bytes "plate push ok: '")
@@ -490,7 +513,7 @@
       (ret 0)))
 
   (fn run_plate_pull
-    (params (ref oci_ref_raw bytes) (ref expected_hash bytes) (ref out_dir bytes))
+    (params (ref oci_ref_raw bytes) (ref expected_hash bytes) (ref out_dir bytes) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -519,7 +542,7 @@
         (then (do (host io.write_err "error: invalid OCI manifest\n")) (ret 1)))
       (let mp (alloc 2))
       (store mp 0 1)
-      (let _mdig (call oci_r_slice pm mp))
+      (let mdig (call oci_r_slice pm mp))
       (let pname (call oci_r_slice pm mp))
       (let tar_dig (call oci_r_slice pm mp))
       (let has_comp (call oci_r_u8 pm mp))
@@ -575,6 +598,31 @@
           (let bdir (call path_join2 dst ".trn/build"))
           (do (call mkdir_p bdir))
           (let _cw (host fs.write_bytes (call path_join2 bdir "plate.component.wasm") cbytes))))
+      (if json_out
+        (then
+          (let ref_sb (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes ref_sb reg))
+          (do (call sb::str_buf_push_u8 ref_sb 47))
+          (do (call sb::str_buf_push_bytes ref_sb repo))
+          (do (call sb::str_buf_push_u8 ref_sb 58))
+          (do (call sb::str_buf_push_bytes ref_sb ref_s))
+          (let ref_disp (call sb::str_buf_finish ref_sb))
+          (let jb (call sb::str_buf_new 384))
+          (do (call sb::str_buf_push_bytes jb "{\"plate\":"))
+          (do (call mcp_push_json_str jb pname 0 (len pname)))
+          (do (call sb::str_buf_push_bytes jb ",\"reference\":"))
+          (do (call mcp_push_json_str jb ref_disp 0 (len ref_disp)))
+          (do (call sb::str_buf_push_bytes jb ",\"merkle_blake3\":"))
+          (do (call mcp_push_json_str jb actual_b3 0 (len actual_b3)))
+          (do (call sb::str_buf_push_bytes jb ",\"manifest_digest\":"))
+          (do (call mcp_push_json_str jb mdig 0 (len mdig)))
+          (do (call sb::str_buf_push_bytes jb ",\"installed_dir\":"))
+          (do (call mcp_push_json_str jb dst 0 (len dst)))
+          (do (call sb::str_buf_push_bytes jb ",\"files_unpacked\":"))
+          (do (call sb::str_buf_push_i64 jb unpacked))
+          (do (call sb::str_buf_push_bytes jb "}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret 0)))
       (let b3_16 (select (ge (len actual_b3) 16) (subslice_bytes actual_b3 0 16) actual_b3))
       (do
         (host io.write_bytes "plate pull ok: '")
