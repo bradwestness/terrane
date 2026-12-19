@@ -265,7 +265,7 @@
       (ret (subslice_bytes link_res 5 linked_len))))
 
   (fn run_build_plate
-    (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool))
+    (params (ref target bytes) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -278,10 +278,10 @@
       (let chk (call compiler/ir_checker::check_module linked_src ast))
       (if (or (lt (len chk) 2) (gt (load chk 0) 0))
         (then (do (host io.write_err "build failed: static check error\n")) (ret 1)))
-      (ret (call emit_checked_src linked_src ast out_path is_native is_comp))))
+      (ret (call emit_checked_src linked_src ast out_path is_native is_comp json_out))))
 
   (fn run_plate_compose
-    (params (ref consumer_path bytes) (ref deps_nul bytes) (ref out_path bytes))
+    (params (ref consumer_path bytes) (ref deps_nul bytes) (ref out_path bytes) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -332,6 +332,22 @@
         (then (do (host io.write_err "error: failed writing composed component\n")) (ret 1)))
       (let hfull (call std/alloc/blake3::blake3_hex composed))
       (let h16 (select (ge (len hfull) 16) (subslice_bytes hfull 0 16) hfull))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 256))
+          (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"consumer\":"))
+          (do (call mcp_push_json_str jb consumer_path 0 (len consumer_path)))
+          (do (call sb::str_buf_push_bytes jb ",\"providers\":"))
+          (do (call sb::str_buf_push_i64 jb pcnt))
+          (do (call sb::str_buf_push_bytes jb ",\"out\":"))
+          (do (call mcp_push_json_str jb out_path 0 (len out_path)))
+          (do (call sb::str_buf_push_bytes jb ",\"bytes\":"))
+          (do (call sb::str_buf_push_i64 jb (len composed)))
+          (do (call sb::str_buf_push_bytes jb ",\"blake3\":"))
+          (do (call mcp_push_json_str jb h16 0 (len h16)))
+          (do (call sb::str_buf_push_bytes jb "}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret 0)))
       (do
         (host io.write_bytes "compose ok: ")
         (host io.write_bytes consumer_path)

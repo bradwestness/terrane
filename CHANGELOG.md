@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the released Terrane CLI path in CI.
 
 ### Added
+- **Bare-Metal CLI `--json` Output Parity & `lex` Token-Count Fix (`plates/terrane_native/.trn/main/{00_core,10_build,30_tools,40_bootstrap_test}.trn`, Wave T2):**
+  - Wired structured `--json` output across `lex`, `parse`, `check`, `prove`, `lint`, `graph`, `plate inspect`, `init`, `doc`, `build`, `plate compose`, and `test` inside standalone zero-Rust `terrane-native` (joining `verify`, `plate verify`, and `std list`; `Stage 1 == Stage 2` bit-exact at `2,675,067 B`), with full E2E JSON schema assertions in `crates/terrane/tests/native_emit_e2e.rs`.
+  - Fixed a dogfooded `terrane-native lex` token-count off-by-one (`(load toks 1)` -> `(load toks 0)`) that had previously printed the first packed token word instead of the token count.
 - **Bare-Metal `#### Fuzz` Execution & Fuzz Counterexample Witnesses (`plates/terrane_native/.trn/main/29_fuzz.trn`, Wave T1):**
   - Added bare-metal VerifiedMark `#### Fuzz` (`AlgebraicProperty`, Kind 7) compiler & witness generator (`plates/terrane_native/.trn/main/29_fuzz.trn`), sampling deterministic inputs via `compiler/spec_verify::generate_fuzz_batch` across `int`, `bytes`, `ascii`, and `buf` generators, emitting direct native `__fz_check_K` helpers from already-lowered S-expression predicates (`==`, `!=`, `<`, `<=`, `>`, `>=`, and boolean predicates) with zero `compiler/orchestrator` overhead, and writing exact `{"kind":"fuzz","seed":<u64>,"inputs":{...}}` counterexample witnesses on falsification (`Stage 1 == Stage 2` bit-exact at `2,658,555 B`).
   - Wired VerifiedMark v0.2.2 `--probe-fuzz` and live `ring_math` (`105` examples), `blake3` (`24` examples), `heap` (`54` examples), and adversarial falsified-fuzz E2E checks into `crates/terrane/tests/native_emit_e2e.rs` and `.github/workflows/ci.yml`.

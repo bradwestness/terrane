@@ -131,7 +131,7 @@
       (ret -1)))
 
   (fn run_prove
-    (params (ref path bytes) (val mode i64))
+    (params (ref path bytes) (val mode i64) (val json_out bool))
     (eff alloc io fs smt)
     (ret i64)
     (body
@@ -162,7 +162,20 @@
           (then (set proved (add proved 1))))
         (set qstart nxt)
         (set g (add g 1)))
-      (if (eq proved total)
+      (let ok (eq proved total))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 128))
+          (do (call sb::str_buf_push_bytes jb "{\"passed\":"))
+          (do (call sb::str_buf_push_bytes jb (select ok "true" "false")))
+          (do (call sb::str_buf_push_bytes jb ",\"proved\":"))
+          (do (call sb::str_buf_push_i64 jb proved))
+          (do (call sb::str_buf_push_bytes jb ",\"total\":"))
+          (do (call sb::str_buf_push_i64 jb total))
+          (do (call sb::str_buf_push_bytes jb "}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret (select ok 0 1))))
+      (if ok
         (then
           (do (host io.write_bytes "prove ok: ") (host io.write_i64 proved) (host io.write_bytes "/") (host io.write_i64 total) (host io.write_bytes " proved\n"))
           (ret 0))
@@ -183,7 +196,7 @@
       (let chk (call compiler/ir_checker::check_module src ast))
       (if (or (lt (len chk) 2) (gt (load chk 0) 0))
         (then (do (host io.write_err "emit failed: static check error\n")) (ret 1)))
-      (ret (call emit_checked_src src ast out_path is_native is_comp))))
+      (ret (call emit_checked_src src ast out_path is_native is_comp false))))
 
   (fn emit_native_quiet
     (params (ref src bytes) (ref out_path bytes))
@@ -206,8 +219,26 @@
       (let _cm (host fs.chmod_exec out_path))
       (ret (len payload))))
 
+  (fn emit_build_json
+    (params (ref out_path bytes) (val nbytes i64) (val is_native bool) (val is_comp bool))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (let jb (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes jb "{\"out\":"))
+      (do (call mcp_push_json_str jb out_path 0 (len out_path)))
+      (do (call sb::str_buf_push_bytes jb ",\"bytes\":"))
+      (do (call sb::str_buf_push_i64 jb nbytes))
+      (do (call sb::str_buf_push_bytes jb ",\"native\":"))
+      (do (call sb::str_buf_push_bytes jb (select is_native "true" "false")))
+      (do (call sb::str_buf_push_bytes jb ",\"component\":"))
+      (do (call sb::str_buf_push_bytes jb (select is_comp "true" "false")))
+      (do (call sb::str_buf_push_bytes jb "}\n"))
+      (do (host io.write_bytes (call sb::str_buf_finish jb)))
+      (ret unit)))
+
   (fn emit_checked_src
-    (params (ref src bytes) (ref ast buf) (ref out_path bytes) (val is_native bool) (val is_comp bool))
+    (params (ref src bytes) (ref ast buf) (ref out_path bytes) (val is_native bool) (val is_comp bool) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -215,7 +246,9 @@
         (then
           (let plen (call emit_native_quiet src out_path))
           (if (lt plen 0) (then (ret 1)))
-          (do (host io.write_bytes "native emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 plen) (host io.write_bytes " bytes)\n"))
+          (if json_out
+            (then (do (call emit_build_json out_path plen true false)))
+            (else (do (host io.write_bytes "native emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 plen) (host io.write_bytes " bytes)\n"))))
           (ret 0))
         (else
           (let wasm (call compiler/wasm_emit::emit_module src ast))
@@ -241,15 +274,19 @@
               (let comp (subslice_bytes comp_env 1 (sub (len comp_env) 1)))
               (if (not (host fs.write_bytes out_path comp))
                 (then (do (host io.write_err "error: failed writing component\n")) (ret 1)))
-              (do (host io.write_bytes "component emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len comp)) (host io.write_bytes " bytes)\n"))
+              (if json_out
+                (then (do (call emit_build_json out_path (len comp) false true)))
+                (else (do (host io.write_bytes "component emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len comp)) (host io.write_bytes " bytes)\n"))))
               (ret 0)))
           (let ok (host fs.write_bytes out_path wasm))
           (if (not ok) (then (do (host io.write_err "error: failed writing wasm\n")) (ret 1)))
-          (do (host io.write_bytes "wasm emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len wasm)) (host io.write_bytes " bytes)\n"))
+          (if json_out
+            (then (do (call emit_build_json out_path (len wasm) false false)))
+            (else (do (host io.write_bytes "wasm emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len wasm)) (host io.write_bytes " bytes)\n"))))
           (ret 0)))))
 
   (fn run_check_or_lex_parse
-    (params (val cmd i64) (ref path bytes))
+    (params (val cmd i64) (ref path bytes) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -259,18 +296,44 @@
       (let toks (call compiler/sexpr_lexer::tokenize src))
       (if (eq cmd 11)
         (then
-          (let ntoks (select (ge (len toks) 2) (load toks 1) 0))
-          (do (host io.write_bytes "lex ok: ") (host io.write_i64 ntoks) (host io.write_bytes " tokens\n"))
+          (let ntoks (select (ge (len toks) 1) (load toks 0) 0))
+          (if json_out
+            (then
+              (let jb (call sb::str_buf_new 64))
+              (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"tokens\":"))
+              (do (call sb::str_buf_push_i64 jb ntoks))
+              (do (call sb::str_buf_push_bytes jb "}\n"))
+              (do (host io.write_bytes (call sb::str_buf_finish jb))))
+            (else (do (host io.write_bytes "lex ok: ") (host io.write_i64 ntoks) (host io.write_bytes " tokens\n"))))
           (ret 0)))
       (let ast (call compiler/sexpr_parser::parse_tokens toks))
       (if (eq cmd 12)
         (then
           (let nnodes (select (ge (len ast) 2) (load ast 1) 0))
-          (do (host io.write_bytes "parse ok: ") (host io.write_i64 nnodes) (host io.write_bytes " nodes\n"))
+          (if json_out
+            (then
+              (let jb (call sb::str_buf_new 64))
+              (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"nodes\":"))
+              (do (call sb::str_buf_push_i64 jb nnodes))
+              (do (call sb::str_buf_push_bytes jb "}\n"))
+              (do (host io.write_bytes (call sb::str_buf_finish jb))))
+            (else (do (host io.write_bytes "parse ok: ") (host io.write_i64 nnodes) (host io.write_bytes " nodes\n"))))
           (ret 0)))
       (let chk (call compiler/ir_checker::check_module src ast))
       (let errs (select (ge (len chk) 2) (load chk 0) 1))
       (let fns (select (ge (len chk) 2) (load chk 1) 0))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 96))
+          (do (call sb::str_buf_push_bytes jb "{\"ok\":"))
+          (do (call sb::str_buf_push_bytes jb (select (eq errs 0) "true" "false")))
+          (do (call sb::str_buf_push_bytes jb ",\"functions\":"))
+          (do (call sb::str_buf_push_i64 jb fns))
+          (do (call sb::str_buf_push_bytes jb ",\"errors\":"))
+          (do (call sb::str_buf_push_i64 jb errs))
+          (do (call sb::str_buf_push_bytes jb "}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret (select (eq errs 0) 0 1))))
       (if (eq errs 0)
         (then
           (do (host io.write_bytes "check ok: ") (host io.write_i64 fns) (host io.write_bytes " fn(s), 0 errors\n"))
@@ -301,8 +364,26 @@
       (if (lt sl fl) (then (ret false)))
       (ret (call cur::slices_eq s (sub sl fl) fl suf 0 fl))))
 
+  (fn emit_lint_json
+    (params (val core_only bool) (val checked i64) (val errs i64))
+    (eff alloc io)
+    (ret i64)
+    (body
+      (let jb (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes jb "{\"passed\":"))
+      (do (call sb::str_buf_push_bytes jb (select (eq errs 0) "true" "false")))
+      (do (call sb::str_buf_push_bytes jb ",\"profile\":\""))
+      (do (call sb::str_buf_push_bytes jb (select core_only "core" "wasm")))
+      (do (call sb::str_buf_push_bytes jb "\",\"checked\":"))
+      (do (call sb::str_buf_push_i64 jb checked))
+      (do (call sb::str_buf_push_bytes jb ",\"errors\":"))
+      (do (call sb::str_buf_push_i64 jb errs))
+      (do (call sb::str_buf_push_bytes jb "}\n"))
+      (do (host io.write_bytes (call sb::str_buf_finish jb)))
+      (ret (select (eq errs 0) 0 1))))
+
   (fn run_lint_target
-    (params (ref path bytes) (val core_only bool))
+    (params (ref path bytes) (val core_only bool) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -340,6 +421,7 @@
                         (do (host io.write_err "lint failed: ") (host io.write_err full) (host io.write_err " code=") (host io.write_i64 (load parsed 0)) (host io.write_bytes " line=") (host io.write_i64 (load parsed 1)) (host io.write_bytes "\n"))))))))
             (set pos (select (lt nl n) (add nl 1) n))
             (set g (add g 1)))
+          (if json_out (then (ret (call emit_lint_json core_only checked errs))))
           (if (eq errs 0)
             (then
               (do (host io.write_bytes "lint ok: ") (host io.write_i64 checked) (host io.write_bytes " spec(s)\n"))
@@ -349,7 +431,9 @@
         (then (do (host io.write_err "error: spec target not found\n")) (ret 1)))
       (let src (host fs.read_bytes p))
       (let parsed (call compiler/spec_parser::lint_spec_md src core_only))
-      (if (and (ge (len parsed) 2) (eq (load parsed 0) 0))
+      (let ok (and (ge (len parsed) 2) (eq (load parsed 0) 0)))
+      (if json_out (then (ret (call emit_lint_json core_only 1 (select ok 0 1)))))
+      (if ok
         (then
           (do (host io.write_bytes "lint ok: ") (host io.write_bytes p) (host io.write_bytes "\n"))
           (ret 0))
@@ -402,8 +486,9 @@
           (ret 2)))
       (let cmd (load_u8 res 1))
       (let file (call find_tlv_bytes res 1))
+      (let is_json (call has_tlv_tag res 2))
       (if (or (eq cmd 1) (eq cmd 11) (eq cmd 12))
-        (then (ret (call run_check_or_lex_parse cmd file))))
+        (then (ret (call run_check_or_lex_parse cmd file is_json))))
       (if (eq cmd 2)
         (then
           (let_mut mode 0)
@@ -411,8 +496,8 @@
           (let mstr (call find_tlv_bytes res 11))
           (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
           (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
-          (ret (call run_prove file mode))))
-      (if (eq cmd 3) (then (ret (call run_graph_native file))))
+          (ret (call run_prove file mode is_json))))
+      (if (eq cmd 3) (then (ret (call run_graph_native file is_json))))
       (if (eq cmd 4)
         (then
           (let out_p (call find_tlv_bytes res 14))
@@ -420,7 +505,7 @@
       (if (eq cmd 5)
         (then
           (let out_p (call find_tlv_bytes res 14))
-          (ret (call run_build_plate file out_p (call has_tlv_tag res 34) (call has_tlv_tag res 31)))))
+          (ret (call run_build_plate file out_p (call has_tlv_tag res 34) (call has_tlv_tag res 31) is_json))))
       (if (eq cmd 6) (then (ret (call run_native_exec file (call collect_tlv_bytes_nul res 20)))))
       (if (eq cmd 7)
         (then
@@ -429,20 +514,20 @@
           (let mstr (call find_tlv_bytes res 11))
           (if (call cur::slices_eq mstr 0 (len mstr) "checked" 0 7) (then (set mode 1)))
           (if (call cur::slices_eq mstr 0 (len mstr) "bv" 0 2) (then (set mode 2)))
-          (ret (call run_verify_target_fmt file mode (call has_tlv_tag res 2)))))
+          (ret (call run_verify_target_fmt file mode is_json))))
       (if (eq cmd 8)
         (then (ret (call run_bootstrap_native (call find_tlv_bytes res 18) (call find_tlv_bytes res 14) (call has_tlv_tag res 8)))))
       (if (eq cmd 9)
         (then (ret (call run_wit file))))
       (if (eq cmd 10)
-        (then (ret (call run_doc file (call find_tlv_bytes res 14)))))
+        (then (ret (call run_doc file (call find_tlv_bytes res 14) is_json))))
       (if (eq cmd 13)
-        (then (ret (call run_plate_inspect file (call find_tlv_bytes res 19)))))
+        (then (ret (call run_plate_inspect file (call find_tlv_bytes res 19) is_json))))
       (if (eq cmd 14)
         (then
           (let pdir (call find_tlv_bytes res 19))
           (let root (select (gt (len pdir) 0) pdir "plates"))
-          (ret (call run_verify_target_fmt (call path_join2 root file) -1 (call has_tlv_tag res 2)))))
+          (ret (call run_verify_target_fmt (call path_join2 root file) -1 is_json))))
       (if (eq cmd 15)
         (then (ret (call run_mcp_stdio))))
       (if (eq cmd 16)
@@ -450,22 +535,22 @@
           (let_mut imode 0)
           (if (call has_tlv_tag res 22) (then (set imode 1)))
           (if (call has_tlv_tag res 23) (then (set imode 2)))
-          (ret (call run_init file imode (call has_tlv_tag res 24)))))
+          (ret (call run_init file imode (call has_tlv_tag res 24) is_json))))
       (if (eq cmd 17)
-        (then (ret (call run_std_list file (call find_tlv_bytes res 19) (call has_tlv_tag res 2)))))
+        (then (ret (call run_std_list file (call find_tlv_bytes res 19) is_json))))
       (if (eq cmd 18)
-        (then (ret (call run_test_native file (call find_tlv_bytes res 25)))))
+        (then (ret (call run_test_native file (call find_tlv_bytes res 25) is_json))))
       (if (eq cmd 19)
         (then (ret (call run_serve file (call find_tlv_bytes res 26) (call find_tlv_bytes res 27) (call has_tlv_tag res 7) (call has_tlv_tag res 29)))))
       (if (eq cmd 20)
         (then
           (let prof (call find_tlv_bytes res 28))
           (let is_core (call cur::slices_eq prof 0 (len prof) "core" 0 4))
-          (ret (call run_lint_target file is_core))))
+          (ret (call run_lint_target file is_core is_json))))
       (if (eq cmd 21)
         (then (ret (call run_openapi file (call find_tlv_bytes res 14)))))
       (if (eq cmd 22)
-        (then (ret (call run_plate_compose file (call collect_tlv_bytes_nul res 32) (call find_tlv_bytes res 14)))))
+        (then (ret (call run_plate_compose file (call collect_tlv_bytes_nul res 32) (call find_tlv_bytes res 14) is_json))))
       (if (eq cmd 23)
         (then (ret (call run_plate_pull file (call find_tlv_bytes res 33) (call find_tlv_bytes res 14)))))
       (if (eq cmd 24)

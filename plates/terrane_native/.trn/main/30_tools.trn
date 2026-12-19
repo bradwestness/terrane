@@ -117,9 +117,9 @@
       (do (host io.write_bytes doc) (host io.write_bytes "\n"))
       (ret 0)))
 
-  ; `terrane-native doc <specs_dir> --out <dir>`
+  ; `terrane-native doc <specs_dir> --out <dir> [--json]`
   (fn run_doc
-    (params (ref specs_dir bytes) (ref out_dir bytes))
+    (params (ref specs_dir bytes) (ref out_dir bytes) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -139,6 +139,20 @@
       (let mods (call read_u32_le res 1))
       (let plates (call read_u32_le res 5))
       (let fns (call read_u32_le res 9))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 192))
+          (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"modules\":"))
+          (do (call sb::str_buf_push_i64 jb mods))
+          (do (call sb::str_buf_push_bytes jb ",\"plates\":"))
+          (do (call sb::str_buf_push_i64 jb plates))
+          (do (call sb::str_buf_push_bytes jb ",\"functions\":"))
+          (do (call sb::str_buf_push_i64 jb fns))
+          (do (call sb::str_buf_push_bytes jb ",\"out\":"))
+          (do (call mcp_push_json_str jb out_dir 0 (len out_dir)))
+          (do (call sb::str_buf_push_bytes jb "}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret 0)))
       (do (host io.write_bytes "doc ok: generated API docs for ") (host io.write_i64 mods) (host io.write_bytes " module(s), ") (host io.write_i64 plates) (host io.write_bytes " plate(s), ") (host io.write_i64 fns) (host io.write_bytes " function(s) -> ") (host io.write_bytes out_dir) (host io.write_bytes "\n"))
       (ret 0)))
 
@@ -186,9 +200,54 @@
         (set mi (add mi 1)))
       (ret unit)))
 
-  ; `terrane-native plate inspect <name> [--plates-dir <dir>]`
+  (fn append_plate_members_json
+    (params (ref raw bytes) (val pos0 i64) (mut jb sb::StrBuf))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let n (len raw))
+      (let_mut pos pos0)
+      (do (call sb::str_buf_push_bytes jb ",\"members\":["))
+      (if (le (add pos 4) n)
+        (then
+          (let mcnt (call read_u32_le raw pos))
+          (set pos (add pos 4))
+          (let_mut mi 0)
+          (while (inv (and (ge mi 0) (le mi mcnt) (ge pos 0) (le pos n))) (decreases (sub mcnt mi)) (and (lt mi mcnt) (le (add pos 4) n))
+            (let ns_len (call read_u32_le raw pos))
+            (let ns_s (add pos 4))
+            (if (or (lt ns_len 0) (gt ns_len (sub n ns_s))) (then (break)))
+            (set pos (add ns_s ns_len))
+            (let_mut sk 0)
+            (while (inv (and (ge sk 0) (le sk 3) (ge pos 0) (le pos n))) (decreases (sub 3 sk)) (and (lt sk 3) (le (add pos 4) n))
+              (let sl (call read_u32_le raw pos))
+              (let ss (add pos 4))
+              (if (or (lt sl 0) (gt sl (sub n ss))) (then (set pos n) (break)))
+              (set pos (add ss sl))
+              (set sk (add sk 1)))
+            (if (gt (add pos 4) n) (then (break)))
+            (let mh_len (call read_u32_le raw pos))
+            (let mh_s (add pos 4))
+            (if (or (lt mh_len 0) (gt mh_len (sub n mh_s))) (then (break)))
+            (set pos (add mh_s mh_len))
+            (if (gt (add pos 36) n) (then (break)))
+            (let fns (call read_u32_le raw pos))
+            (set pos (add pos 36))
+            (if (gt mi 0) (then (do (call sb::str_buf_push_u8 jb 44))))
+            (do (call sb::str_buf_push_bytes jb "{\"namespace\":"))
+            (do (call mcp_push_json_str jb raw ns_s ns_len))
+            (do (call sb::str_buf_push_bytes jb ",\"fn_count\":"))
+            (do (call sb::str_buf_push_i64 jb fns))
+            (do (call sb::str_buf_push_bytes jb ",\"module_hash\":"))
+            (do (call mcp_push_json_str jb raw mh_s mh_len))
+            (do (call sb::str_buf_push_u8 jb 125))
+            (set mi (add mi 1)))))
+      (do (call sb::str_buf_push_bytes jb "]}\n"))
+      (ret unit)))
+
+  ; `terrane-native plate inspect <name> [--plates-dir <dir>] [--json]`
   (fn run_plate_inspect
-    (params (ref name bytes) (ref plates_dir bytes))
+    (params (ref name bytes) (ref plates_dir bytes) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -217,8 +276,63 @@
       (let mh_s (add mh_off 4))
       (if (or (lt mh_len 0) (gt mh_len (sub n mh_s))) (then (ret 1)))
       (let merkle (subslice_bytes raw mh_s mh_len))
-      (do (host io.write_bytes "plate: ") (host io.write_bytes pname) (host io.write_bytes "\nmerkle: blake3:") (host io.write_bytes merkle) (host io.write_bytes "\npermissions: ") (host io.write_bytes perms) (host io.write_bytes "\n"))
       (let_mut pos (add mh_s mh_len))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 512))
+          (do (call sb::str_buf_push_bytes jb "{\"name\":"))
+          (do (call mcp_push_json_str jb pname 0 (len pname)))
+          (do (call sb::str_buf_push_bytes jb ",\"merkle_hash\":"))
+          (do (call mcp_push_json_str jb merkle 0 (len merkle)))
+          (do (call sb::str_buf_push_bytes jb ",\"permissions\":"))
+          (do (call mcp_push_json_str jb perms 0 (len perms)))
+          (let_mut ep_done false)
+          (if (lt pos n)
+            (then
+              (let has_ep (load_u8 raw pos))
+              (set pos (add pos 1))
+              (if (and (eq has_ep 1) (le (add pos 4) n))
+                (then
+                  (let ml (call read_u32_le raw pos))
+                  (let ms (add pos 4))
+                  (if (and (ge ml 0) (le ml (sub n ms)))
+                    (then
+                      (set pos (add ms ml))
+                      (if (le (add pos 4) n)
+                        (then
+                          (let fl (call read_u32_le raw pos))
+                          (let fs (add pos 4))
+                          (if (and (ge fl 0) (le fl (sub n fs)))
+                            (then
+                              (let epsb (call sb::str_buf_new (add ml (add fl 4))))
+                              (do (call sb::str_buf_push_slice epsb raw ms ml))
+                              (do (call sb::str_buf_push_bytes epsb "::"))
+                              (do (call sb::str_buf_push_slice epsb raw fs fl))
+                              (let epb (call sb::str_buf_finish epsb))
+                              (do (call sb::str_buf_push_bytes jb ",\"entrypoint\":"))
+                              (do (call mcp_push_json_str jb epb 0 (len epb)))
+                              (set ep_done true)
+                              (set pos (add fs fl))))))))))))
+          (if (not ep_done) (then (do (call sb::str_buf_push_bytes jb ",\"entrypoint\":null"))))
+          (do (call sb::str_buf_push_bytes jb ",\"includes\":["))
+          (if (le (add pos 4) n)
+            (then
+              (let inc_cnt (call read_u32_le raw pos))
+              (set pos (add pos 4))
+              (let_mut ii 0)
+              (while (inv (and (ge ii 0) (le ii inc_cnt) (ge pos 0) (le pos n))) (decreases (sub inc_cnt ii)) (and (lt ii inc_cnt) (le (add pos 4) n))
+                (let il (call read_u32_le raw pos))
+                (let is (add pos 4))
+                (if (or (lt il 0) (gt il (sub n is))) (then (break)))
+                (if (gt ii 0) (then (do (call sb::str_buf_push_u8 jb 44))))
+                (do (call mcp_push_json_str jb raw is il))
+                (set pos (add is il))
+                (set ii (add ii 1)))))
+          (do (call sb::str_buf_push_u8 jb 93))
+          (do (call append_plate_members_json raw pos jb))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret 0)))
+      (do (host io.write_bytes "plate: ") (host io.write_bytes pname) (host io.write_bytes "\nmerkle: blake3:") (host io.write_bytes merkle) (host io.write_bytes "\npermissions: ") (host io.write_bytes perms) (host io.write_bytes "\n"))
       (if (ge pos n) (then (ret 0)))
       (let has_ep (load_u8 raw pos))
       (set pos (add pos 1))
@@ -281,9 +395,9 @@
       (if is_json (then (do (host io.write_bytes "\n"))))
       (ret 0)))
 
-  ; `terrane-native init [name] [--lib|--workspace] [--force]`
+  ; `terrane-native init [name] [--lib|--workspace] [--force] [--json]`
   (fn run_init
-    (params (ref target bytes) (val mode i64) (val force bool))
+    (params (ref target bytes) (val mode i64) (val force bool) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -308,6 +422,18 @@
             (else (do (host io.write_err "error: init failed\n"))))
           (ret 1)))
       (let fcnt (call read_u32_le res 1))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 192))
+          (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"name\":"))
+          (do (call mcp_push_json_str jb slug 0 (len slug)))
+          (do (call sb::str_buf_push_bytes jb ",\"dir\":"))
+          (do (call mcp_push_json_str jb root 0 (len root)))
+          (do (call sb::str_buf_push_bytes jb ",\"files\":"))
+          (do (call sb::str_buf_push_i64 jb fcnt))
+          (do (call sb::str_buf_push_bytes jb "}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret 0)))
       (do (host io.write_bytes "Initialized Terrane '") (host io.write_bytes slug) (host io.write_bytes "' in ") (host io.write_bytes root) (host io.write_bytes " (") (host io.write_i64 fcnt) (host io.write_bytes " files)\n"))
       (ret 0)))
 
@@ -427,9 +553,9 @@
         (set ci (add ci 1)))
       (ret pos)))
 
-  ; `terrane-native graph <file>` — BLAKE3 content-addressed semantic graph via `cli/spec/ir_meta`.
+  ; `terrane-native graph <file> [--json]` — BLAKE3 content-addressed semantic graph via `cli/spec/ir_meta`.
   (fn run_graph_native
-    (params (ref file bytes))
+    (params (ref file bytes) (val json_out bool))
     (eff alloc io fs)
     (ret i64)
     (body
@@ -532,6 +658,30 @@
         (set ri (add ri 1)))
       (let root_full (call std/alloc/blake3::blake3_hex (call sb::str_buf_finish rsb)))
       (let root16 (select (ge (len root_full) 16) (subslice_bytes root_full 0 16) root_full))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 512))
+          (do (call sb::str_buf_push_bytes jb "{\"module\":"))
+          (do (call mcp_push_json_str jb tlv ms mlen))
+          (do (call sb::str_buf_push_bytes jb ",\"root_hash\":"))
+          (do (call mcp_push_json_str jb root16 0 (len root16)))
+          (do (call sb::str_buf_push_bytes jb ",\"nodes\":["))
+          (let_mut ji 0)
+          (while (inv (and (ge ji 0) (le ji fcnt))) (decreases (sub fcnt ji)) (lt ji fcnt)
+            (let id (load order ji))
+            (let fb (mul id 6))
+            (if (gt ji 0) (then (do (call sb::str_buf_push_u8 jb 44))))
+            (do (call sb::str_buf_push_bytes jb "{\"name\":"))
+            (do (call mcp_push_json_str jb tlv (load fmeta fb) (load fmeta (add fb 1))))
+            (do (call sb::str_buf_push_bytes jb ",\"hash\":"))
+            (do (call mcp_push_json_str jb hashes (mul id 16) 16))
+            (do (call sb::str_buf_push_bytes jb ",\"contracts\":"))
+            (do (call sb::str_buf_push_i64 jb (load fmeta (add fb 3))))
+            (do (call sb::str_buf_push_u8 jb 125))
+            (set ji (add ji 1)))
+          (do (call sb::str_buf_push_bytes jb "]}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret 0)))
       (do (host io.write_bytes "module ") (host io.write_bytes (subslice_bytes tlv ms mlen)) (host io.write_bytes "\n"))
       (do (host io.write_bytes "root   blake3:") (host io.write_bytes root16) (host io.write_bytes "\n"))
       (let_mut pi 0)

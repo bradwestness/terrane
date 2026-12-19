@@ -316,9 +316,9 @@
       (let _rm (host fs.delete tmp))
       (ret (select (eq ec 0) tcnt -1))))
 
-  ; `terrane-native test [dir] [--filter <sub_str>]`
+  ; `terrane-native test [dir] [--filter <sub_str>] [--json]`
   (fn run_test_native
-    (params (ref target bytes) (ref filter bytes))
+    (params (ref target bytes) (ref filter bytes) (val json_out bool))
     (eff alloc io fs smt)
     (ret i64)
     (body
@@ -326,6 +326,7 @@
       (let listing (host fs.list root))
       (let ln (len listing))
       (let metrics (alloc 5))
+      (let jsuites (call sb::str_buf_new 512))
       (let_mut pos 0)
       (let_mut total 0)
       (let_mut passed 0)
@@ -357,15 +358,43 @@
                   (then
                     (set ran (call run_native_bool_tests p raw parsed))
                     (if (lt ran 0) (then (set ok false)))))
-                (if ok
+                (if ok (then (set passed (add passed 1))))
+                (if json_out
                   (then
-                    (set passed (add passed 1))
-                    (do (host io.write_bytes "  [PASS] ") (host io.write_bytes p) (host io.write_bytes " (native_tests=") (host io.write_i64 ran) (host io.write_bytes ", proofs=") (host io.write_i64 (load metrics 1)) (host io.write_bytes "/") (host io.write_i64 (load metrics 2)) (host io.write_bytes ")\n")))
+                    (if (gt total 1) (then (do (call sb::str_buf_push_u8 jsuites 44))))
+                    (do (call sb::str_buf_push_bytes jsuites "{\"path\":"))
+                    (do (call mcp_push_json_str jsuites p 0 (len p)))
+                    (do (call sb::str_buf_push_bytes jsuites ",\"passed\":"))
+                    (do (call sb::str_buf_push_bytes jsuites (select ok "true" "false")))
+                    (do (call sb::str_buf_push_bytes jsuites ",\"native_tests\":"))
+                    (do (call sb::str_buf_push_i64 jsuites ran))
+                    (do (call sb::str_buf_push_bytes jsuites ",\"proofs_proved\":"))
+                    (do (call sb::str_buf_push_i64 jsuites (load metrics 1)))
+                    (do (call sb::str_buf_push_bytes jsuites ",\"proofs_total\":"))
+                    (do (call sb::str_buf_push_i64 jsuites (load metrics 2)))
+                    (do (call sb::str_buf_push_u8 jsuites 125)))
                   (else
-                    (do (host io.write_err "  [FAIL] ") (host io.write_err p) (host io.write_err " (native_tests=") (host io.write_i64 ran) (host io.write_err ", proofs=") (host io.write_i64 (load metrics 1)) (host io.write_bytes "/") (host io.write_i64 (load metrics 2)) (host io.write_err ")\n"))))))))
+                    (if ok
+                      (then (do (host io.write_bytes "  [PASS] ") (host io.write_bytes p) (host io.write_bytes " (native_tests=") (host io.write_i64 ran) (host io.write_bytes ", proofs=") (host io.write_i64 (load metrics 1)) (host io.write_bytes "/") (host io.write_i64 (load metrics 2)) (host io.write_bytes ")\n")))
+                      (else (do (host io.write_err "  [FAIL] ") (host io.write_err p) (host io.write_err " (native_tests=") (host io.write_i64 ran) (host io.write_err ", proofs=") (host io.write_i64 (load metrics 1)) (host io.write_bytes "/") (host io.write_i64 (load metrics 2)) (host io.write_err ")\n"))))))))))
         (set pos (select (lt nl ln) (add nl 1) ln))
         (set g (add g 1)))
-      (if (and (gt total 0) (eq passed total))
+      (let all_ok (and (gt total 0) (eq passed total)))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 512))
+          (do (call sb::str_buf_push_bytes jb "{\"passed\":"))
+          (do (call sb::str_buf_push_bytes jb (select all_ok "true" "false")))
+          (do (call sb::str_buf_push_bytes jb ",\"suites_passed\":"))
+          (do (call sb::str_buf_push_i64 jb passed))
+          (do (call sb::str_buf_push_bytes jb ",\"suites_total\":"))
+          (do (call sb::str_buf_push_i64 jb total))
+          (do (call sb::str_buf_push_bytes jb ",\"suites\":["))
+          (do (call sb::str_buf_push_bytes jb (call sb::str_buf_finish jsuites)))
+          (do (call sb::str_buf_push_bytes jb "]}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret (select all_ok 0 1))))
+      (if all_ok
         (then
           (do (host io.write_bytes "test ok: ") (host io.write_i64 passed) (host io.write_bytes "/") (host io.write_i64 total) (host io.write_bytes " test suite(s) passed\n"))
           (ret 0)))
