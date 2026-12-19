@@ -88,6 +88,62 @@
       (if (eq tag 20) (then (ret (call pool_sexpr2 st pool "=>" l r))))
       (ret (call pool_zero st pool))))
 
+  (fn str_hex_nib
+    (params (val c i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (and (ge c 48) (le c 57)) (then (ret (sub c 48))))
+      (if (and (ge c 97) (le c 102)) (then (ret (add 10 (sub c 97)))))
+      (if (and (ge c 65) (le c 70)) (then (ret (add 10 (sub c 65)))))
+      (ret -1)))
+
+  ; Asserts exact decoded byte values of a string literal in `barr(sym)` when `ST_TRACK_ARRAYS == 1`.
+  (fn emit_str_lit_bytes
+    (params (ref src bytes) (val start i64) (val length i64) (mut st buf) (mut pool bytes) (val sym i64))
+    (eff)
+    (req (ge (len st) ST_WORDS))
+    (ret i64)
+    (body
+      (let src_len (len src))
+      (if (or (lt start 0) (lt length 2) (gt (add start length) src_len))
+        (then (ret 0)))
+      (let arr_h (call barr_get_or_init st pool sym))
+      (let inner_end (sub length 1))
+      (let_mut k 1)
+      (let_mut idx 0)
+      (while
+        (inv (and (ge k 1) (le k inner_end) (ge idx 0) (le idx 128)))
+        (decreases (sub inner_end k))
+        (and (lt k inner_end) (lt idx 128) (lt (load st ST_GASM_N) 900))
+        (let ch (load_u8 src (add start k)))
+        (let_mut bv ch)
+        (if (and (eq ch 92) (lt (add k 1) inner_end))
+          (then
+            (set k (add k 1))
+            (let esc (load_u8 src (add start k)))
+            (set bv esc)
+            (if (eq esc 110) (then (set bv 10)))
+            (if (eq esc 114) (then (set bv 13)))
+            (if (eq esc 116) (then (set bv 9)))
+            (if (eq esc 48) (then (set bv 0)))
+            (if (and (eq esc 120) (lt (add k 2) inner_end))
+              (then
+                (let hi (call str_hex_nib (load_u8 src (add start (add k 1)))))
+                (let lo (call str_hex_nib (load_u8 src (add start (add k 2)))))
+                (if (and (ge hi 0) (ge lo 0))
+                  (then
+                    (set bv (bor (shl hi 4) lo))
+                    (set k (add k 2))))))))
+        (let idx_h (call pool_u64_handle st pool idx))
+        (let val_h (call pool_u64_handle st pool bv))
+        (let sel_h (call pool_sexpr2 st pool "select" arr_h idx_h))
+        (let eq_h (call pool_sexpr2 st pool "=" sel_h val_h))
+        (let _g (call gasm_push st eq_h))
+        (set idx (add idx 1))
+        (set k (add k 1)))
+      (ret idx)))
+
   ; Encodes a Terrane expression AST node `nid` into an SMT-LIB2 handle in `pool`.
   (fn encode_expr
     (params (ref src bytes) (ref ast buf) (val node_count i64) (ref fn_tbl buf) (val fn_count i64) (mut st buf) (mut pool bytes) (mut out bytes) (val nid i64) (val span_meta i64) (val emit_checks i64))
@@ -122,6 +178,8 @@
                   (let sym (call pool_fresh st pool "str_bytes" 0))
                   (let lh (call pool_u64_handle st pool slen))
                   (let _b (call blen_set st sym lh))
+                  (if (eq (load st ST_TRACK_ARRAYS) 1)
+                    (then (let _ab (call emit_str_lit_bytes src start length st pool sym))))
                   (ret sym)))))
 
           (let h (call hash_slice src start length))

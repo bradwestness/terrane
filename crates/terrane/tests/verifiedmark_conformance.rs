@@ -1315,3 +1315,326 @@ fn verifiedmark_v02_incoming_imports_caps_and_cycles() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn verifiedmark_v02_expect_failure_on_behavior_specs() {
+    let dir = fresh_vm_temp_dir("expect_failure_behavior");
+    let base_spec = "# limit\n## Permissions\n- Only: `pure`\n## Behavior\n### `within_limit(value: int) -> bool`\n- Returns `result == (value <= 7)`\n\n| value | returns |\n| --- | --- |\n| 6 | true |\n| 7 | true |\n| 8 | false |\n";
+    let bad_mod = "(module limit (fn within_limit (params (val value i64)) (eff) (ret bool) (body (ret (lt value 7)))))";
+    let good_mod = "(module limit (fn within_limit (params (val value i64)) (eff) (ret bool) (body (ret (le value 7)))))";
+
+    // 1. Matching stage (`proof`) on negative `## Behavior` spec passes cleanly.
+    let match_spec =
+        format!("{base_spec}\n## Expect Failure\n- Stage: `proof`\n- Contains: `within_limit`\n");
+    write_spec_and_mod(&dir, "limit", &match_spec, bad_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "limit.trn.v.md"]);
+    assert!(
+        ok && rep["passed"] == true && rep["stage"] == "ok",
+        "matching stage should pass: {rep}"
+    );
+    assert_eq!(rep["diagnostics"].as_array().map(Vec::len), Some(0));
+
+    // 2. Wrong `Contains` substring fails even when stage matches.
+    let bad_sub_spec = format!(
+        "{base_spec}\n## Expect Failure\n- Stage: `proof`\n- Contains: `nonexistent_symbol`\n"
+    );
+    write_spec_and_mod(&dir, "limit", &bad_sub_spec, bad_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "limit.trn.v.md"]);
+    assert!(
+        !ok && rep["passed"] == false && rep["stage"] == "scenario",
+        "mismatched Contains must fail: {rep}"
+    );
+
+    // 3. Wrong stage (`scenario` when `proof` fails first, even though example table also fails) must fail.
+    let wrong_stage_spec = format!("{base_spec}\n## Expect Failure\n- Stage: `scenario`\n");
+    write_spec_and_mod(&dir, "limit", &wrong_stage_spec, bad_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "limit.trn.v.md"]);
+    assert!(
+        !ok && rep["passed"] == false && rep["stage"] == "scenario",
+        "wrong stage must fail: {rep}"
+    );
+    assert!(
+        rep["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("expected failure at stage 'scenario'"),
+        "expected wrong-stage diagnostic: {rep}"
+    );
+
+    // 4. Unexpected pass on valid implementation must fail.
+    let unexp_spec = format!("{base_spec}\n## Expect Failure\n- Stage: `proof`\n");
+    write_spec_and_mod(&dir, "limit", &unexp_spec, good_mod);
+    let (ok, rep) = run_verify_json(&dir, &["verify", "--json", "limit.trn.v.md"]);
+    assert!(
+        !ok && rep["passed"] == false && rep["stage"] == "scenario",
+        "unexpected pass must fail: {rep}"
+    );
+    assert!(
+        rep["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("but verification passed"),
+        "expected unexpected-pass diagnostic: {rep}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn build_start_wasm(start_body: &[u8]) -> Vec<u8> {
+    let mut w = vec![0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00];
+    let push_sec = |out: &mut Vec<u8>, id: u8, payload: &[u8]| {
+        out.push(id);
+        out.push(u8::try_from(payload.len()).expect("small section"));
+        out.extend_from_slice(payload);
+    };
+    push_sec(&mut w, 1, &[2, 0x60, 0, 0, 0x60, 0, 1, 0x7E]);
+    push_sec(&mut w, 3, &[2, 0, 1]);
+    push_sec(&mut w, 5, &[1, 0x00, 1]);
+    push_sec(&mut w, 7, &[1, 4, b'p', b'i', b'n', b'g', 0x00, 1]);
+    push_sec(&mut w, 8, &[0]);
+    push_sec(&mut w, 12, &[1]);
+    let ping_body = [0x00, 0x42, 0x2A, 0x0B];
+    let mut code = vec![2];
+    code.push(u8::try_from(start_body.len()).expect("start len"));
+    code.extend_from_slice(start_body);
+    code.push(u8::try_from(ping_body.len()).expect("ping len"));
+    code.extend_from_slice(&ping_body);
+    push_sec(&mut w, 10, &code);
+    let mut data = vec![1, 0x01, 16];
+    data.extend_from_slice(&[0u8; 16]);
+    push_sec(&mut w, 11, &data);
+    w
+}
+
+#[test]
+fn verifiedmark_v02_wasm_fuel_metering_is_invocation_only() {
+    let big_lit = "A".repeat(1024);
+    let trn_mod = format!(
+        "(module static_seg\n  (fn first_byte (params) (eff) (ret i64) (body (ret (load_u8 \"{big_lit}\" 0)))))\n"
+    );
+    let spec_unbounded = "# static_seg\n## Permissions\n- Only: `pure`\n## Behavior\n### `first_byte() -> int`\n- Returns `0 <= result <= 255`\n\n| returns |\n| --- |\n| 65 |\n";
+    let m = terrane::wasm::parse_module(&trn_mod).expect("parse module");
+    let r0 = verify_module_against_spec(
+        &parse_spec(spec_unbounded).expect("parse unbounded spec"),
+        &m,
+        &VerifyConfig::default(),
+    );
+    assert!(r0.passed, "unbounded verify failed: {:?}", r0.failures);
+    let exact_fuel = r0.peak_fuel;
+    assert!(
+        exact_fuel > 0 && exact_fuel < 64,
+        "invocation fuel {exact_fuel} must not charge 1024B static segment startup"
+    );
+    let spec_exact = format!(
+        "# static_seg\n## Permissions\n- Only: `pure`\n## Limits\n- Fuel: <= {exact_fuel}\n## Behavior\n### `first_byte() -> int`\n- Returns `0 <= result <= 255`\n\n| returns |\n| --- |\n| 65 |\n"
+    );
+    let r_exact = verify_module_against_spec(
+        &parse_spec(&spec_exact).expect("spec"),
+        &m,
+        &VerifyConfig::default(),
+    );
+    assert!(
+        r_exact.passed,
+        "exact boundary must pass: {:?}",
+        r_exact.failures
+    );
+
+    let tight = exact_fuel - 1;
+    let spec_tight = format!(
+        "# static_seg\n## Permissions\n- Only: `pure`\n## Limits\n- Fuel: <= {tight}\n## Behavior\n### `first_byte() -> int`\n- Returns `0 <= result <= 255`\n\n| returns |\n| --- |\n| 65 |\n"
+    );
+    let r_tight = verify_module_against_spec(
+        &parse_spec(&spec_tight).expect("spec"),
+        &m,
+        &VerifyConfig::default(),
+    );
+    assert!(!r_tight.passed && r_tight.failures.iter().any(|f| f.stage == "budget"));
+}
+
+#[test]
+fn verifiedmark_v02_wasm_start_and_memory_init_fuel_isolated() {
+    let heavy_start: &[u8] = &[
+        1, 1, 0x7F, 0x41, 0x00, 0x41, 0x00, 0x41, 0x10, 0xFC, 0x08, 0x00, 0x00, 0x41, 0xE4, 0x00,
+        0x21, 0x00, 0x03, 0x40, 0x20, 0x00, 0x41, 0x01, 0x6B, 0x22, 0x00, 0x0D, 0x00, 0x0B, 0x0B,
+    ];
+    let wasm_heavy = build_start_wasm(heavy_start);
+    let baseline = terrane::wasm::run_wasm(
+        &wasm_heavy,
+        "ping",
+        &[],
+        &terrane::wasm::RunConfig::with_fuel(1_000),
+    )
+    .expect("heavy-start ping baseline");
+    assert_eq!(baseline.return_value.as_deref(), Some("42"));
+    assert!(baseline.fuel_consumed > 0 && baseline.fuel_consumed <= 4);
+
+    let at_boundary = terrane::wasm::run_wasm(
+        &wasm_heavy,
+        "ping",
+        &[],
+        &terrane::wasm::RunConfig::with_fuel(baseline.fuel_consumed),
+    )
+    .expect("exact invocation fuel must pass despite heavy start");
+    assert_eq!(at_boundary.return_value.as_deref(), Some("42"));
+    assert_eq!(at_boundary.fuel_consumed, baseline.fuel_consumed);
+
+    assert!(
+        terrane::wasm::run_wasm(
+            &wasm_heavy,
+            "ping",
+            &[],
+            &terrane::wasm::RunConfig::with_fuel(baseline.fuel_consumed - 1),
+        )
+        .is_err()
+    );
+
+    let inf_start: &[u8] = &[0x00, 0x03, 0x40, 0x0C, 0x00, 0x0B, 0x0B];
+    let inf_err = terrane::wasm::run_wasm(
+        &build_start_wasm(inf_start),
+        "ping",
+        &[],
+        &terrane::wasm::RunConfig::with_fuel(100),
+    )
+    .expect_err("infinite start loop must fail cleanly");
+    assert!(
+        inf_err
+            .to_string()
+            .contains("wasm instantiation exceeded host startup fuel allowance"),
+        "expected distinct instantiation fuel error, got: {inf_err}"
+    );
+}
+
+const STR_PREDS_SPEC: &str = r#"# str_preds
+## Permissions
+- Only: `pure`
+## Limits
+- Overflow: checked
+## Behavior
+
+### `check_empty(s: bytes) -> bool`
+- Returns `result == is_empty(s)`
+
+| s | returns |
+| --- | --- |
+| "" | true |
+| "a" | false |
+
+#### Fuzz (10 runs, `s`: ascii(0..=16))
+- `check_empty(s) == is_empty(s)`
+
+### `check_get(s: bytes) -> bool`
+- Returns `result == starts_with(s, "GET")`
+
+| s | returns |
+| --- | --- |
+| "GET /" | true |
+| "POST /" | false |
+| "GE" | false |
+
+#### Fuzz (10 runs, `s`: ascii(0..=16))
+- `check_get(s) == starts_with(s, "GET")`
+
+### `check_rs_ext(s: bytes) -> bool`
+- Returns `result == ends_with(s, ".rs")`
+
+| s | returns |
+| --- | --- |
+| "lib.rs" | true |
+| "lib.md" | false |
+
+#### Fuzz (10 runs, `s`: ascii(0..=16))
+- `check_rs_ext(s) == ends_with(s, ".rs")`
+
+### `prefix_implies_contains(s: bytes, p: bytes) -> bool`
+- Given `starts_with(s, p)`
+- Returns `result and contains(s, p)`
+
+### `suffix_implies_contains(s: bytes, p: bytes) -> bool`
+- Given `ends_with(s, p)`
+- Returns `result and contains(s, p)`
+
+### `alnum_hierarchy(s: bytes) -> bool`
+- Given `is_ascii_alphanumeric(s)`
+- Returns `result and is_ascii_printable(s) and is_ascii(s) and not has_control_chars(s)`
+
+#### Fuzz (10 runs, `s`: ascii(0..=16))
+- `is_ascii_alphanumeric(s) implies (alnum_hierarchy(s) and is_ascii_printable(s) and is_ascii(s) and not has_control_chars(s))`
+
+### `literal_checks() -> bool`
+- Returns `result and starts_with("hello", "he") and ends_with("hello", "lo") and contains("hello", "ell") and is_ascii_printable("hello") and is_ascii_alphanumeric("abc123") and has_control_chars("a\nb") and not has_control_chars("abc") and is_empty("")`
+
+#### Fuzz (4 runs, `x`: int(0..=3))
+- `literal_checks() and starts_with("hello", "he") and ends_with("hello", "lo") and contains("hello", "ell") and is_ascii("hi") and is_ascii_printable("hi!") and is_ascii_alphanumeric("a1") and has_control_chars("a\nb") and not has_control_chars("ok")`
+
+### `check_ctrl(s: bytes) -> bool`
+- Returns `result == has_control_chars(s)`
+
+| s | returns |
+| --- | --- |
+| "hello" | false |
+| "a\nb" | true |
+| "" | false |
+"#;
+
+const STR_PREDS_MOD: &str = r"(module str_preds
+  (fn check_empty (params (ref s bytes)) (eff) (ret bool)
+    (body (ret (eq (len s) 0))))
+  (fn check_get (params (ref s bytes)) (eff) (ret bool)
+    (body
+      (if (lt (len s) 3) (then (ret false)))
+      (ret (and (eq (load_u8 s 0) 71) (eq (load_u8 s 1) 69) (eq (load_u8 s 2) 84)))))
+  (fn check_rs_ext (params (ref s bytes)) (eff) (ret bool)
+    (body
+      (let n (len s))
+      (if (lt n 3) (then (ret false)))
+      (ret (and (eq (load_u8 s (sub n 3)) 46) (eq (load_u8 s (sub n 2)) 114) (eq (load_u8 s (sub n 1)) 115)))))
+  (fn prefix_implies_contains (params (ref s bytes) (ref p bytes)) (eff) (ret bool)
+    (body (ret true)))
+  (fn suffix_implies_contains (params (ref s bytes) (ref p bytes)) (eff) (ret bool)
+    (body (ret true)))
+  (fn alnum_hierarchy (params (ref s bytes)) (eff) (ret bool)
+    (body (ret true)))
+  (fn literal_checks (params) (eff) (ret bool)
+    (body (ret true)))
+  (fn check_ctrl (params (ref s bytes)) (eff) (ret bool)
+    (body
+      (let n (len s))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (forall k 0 i (and (ge (load_u8 s k) 32) (ne (load_u8 s k) 127)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (load_u8 s i))
+        (if (or (lt b 32) (eq b 127)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+)";
+
+#[test]
+fn verifiedmark_v02_core_string_predicates_smt_and_fuzz() {
+    let spec = parse_spec(STR_PREDS_SPEC).expect("parse str_preds spec");
+    let module = terrane::wasm::parse_module(STR_PREDS_MOD).expect("parse str_preds module");
+    let rep = verify_module_against_spec(&spec, &module, &VerifyConfig::default());
+    assert!(
+        rep.passed,
+        "str_preds must verify cleanly: {:?}",
+        rep.failures
+    );
+    assert!(
+        rep.obligations_proved >= 8,
+        "expected >= 8 proved obligations, got {}",
+        rep.obligations_proved
+    );
+
+    let bad_spec = "# bad_str\n## Permissions\n- Only: `pure`\n## Behavior\n### `f() -> bool`\n- Returns `contains(\"hello\", \"xyz\")`\n";
+    let bad_mod = "(module bad_str (fn f (params) (eff) (ret bool) (body (ret true))))";
+    let bad_rep = verify_module_against_spec(
+        &parse_spec(bad_spec).expect("parse bad_str"),
+        &terrane::wasm::parse_module(bad_mod).expect("parse bad_mod"),
+        &VerifyConfig::default(),
+    );
+    assert!(
+        !bad_rep.passed && bad_rep.failures.iter().any(|f| f.stage == "proof"),
+        "false contains must fail proof: {bad_rep:?}"
+    );
+}

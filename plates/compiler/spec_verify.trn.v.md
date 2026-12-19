@@ -55,7 +55,7 @@ Extracts finite `[lo, hi]` scalar and buffer-length domains from `req_src`/`req_
 
 ### `overlay_spec_contracts(mod_src: bytes, mod_ast: buf, exports_tlv: bytes) -> bytes`
 
-Validates all spec-declared export signatures against `mod_ast` (duplicate exports, missing functions, arity, reserved `result` parameter names, param & return types) and rewrites `mod_src` with spec-authoritative `(req ...)` / `(ens ...)` clauses using capture-avoiding parameter renaming.
+Validates all spec-declared export signatures against `mod_ast` (duplicate exports, missing functions, arity, reserved `result` parameter names, param & return types) and rewrites `mod_src` with spec-authoritative `(req ...)` / `(ens ...)` clauses using capture-avoiding parameter renaming and byte-safe Core §6.3 string predicate desugaring (`is_empty`, `starts_with`, `ends_with`, `contains`, `is_ascii`, `is_ascii_printable`, `is_ascii_alphanumeric`, `has_control_chars`).
 
 - Returns `len(result) >= 1`
 

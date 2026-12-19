@@ -502,6 +502,8 @@
       (if (or (ne (load pos 1) 0) (lt fcnt 0) (gt fcnt 65536))
         (then (ret (call mk_err_env "eval_expect_failure: malformed"))))
       (let_mut matched false)
+      (let_mut first_stg (alloc_bytes 0))
+      (let_mut has_first false)
       (let actual_sb (call sb::str_buf_new 256))
       (let_mut i 0)
       (while
@@ -518,9 +520,11 @@
         (do (call sb::str_buf_push_bytes actual_sb fs))
         (do (call sb::str_buf_push_bytes actual_sb "] "))
         (do (call sb::str_buf_push_bytes actual_sb fm))
-        (if (and (eq rep_passed 0) (not matched))
+        (let ns (call normalize_fail_stage fs))
+        (if (not has_first)
+          (then (set first_stg ns) (set has_first true)))
+        (if (and (eq rep_passed 0) (not matched) (call cur::bytes_eq ns first_stg))
           (then
-            (let ns (call normalize_fail_stage fs))
             (if (and (not (call is_inconclusive_failure ns fm))
                      (or (call ascii_eq_ci fs exp_stage) (call ascii_eq_ci ns exp_stage)))
               (then

@@ -8,7 +8,6 @@ use crate::spec::verify::{VerifyFailure, VerifyReport};
 use crate::spec::{Budget, ExpectFailure, Spec};
 use crate::wasm::tlv::{TlvReader, TlvWriter};
 use crate::wasm::{RunConfig, WasmArg};
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -56,17 +55,16 @@ fn invoke_runner(
     stage: &str,
     failures: &mut Vec<VerifyFailure>,
 ) -> ScenarioMetrics {
-    let fs_host_mounts: BTreeMap<String, PathBuf> = fixture_roots
-        .iter()
-        .take(64)
-        .enumerate()
-        .map(|(i, r)| (format!("fix{i}"), r.clone()))
-        .collect();
     let cfg = RunConfig {
         fuel_limit: SCENARIO_CLI_FUEL,
         allowed_effects_mask: Some(CLI_SCENARIO_CAP_MASK),
         wasm_exec_typed_module: module.map(|m| Arc::new(m.clone())),
-        fs_host_mounts,
+        fs_host_mounts: fixture_roots
+            .iter()
+            .take(64)
+            .enumerate()
+            .map(|(i, r)| (format!("fix{i}"), r.clone()))
+            .collect(),
         fs_read_only: true,
         fs_max_file_bytes: 16 * 1024 * 1024,
         ..RunConfig::default()

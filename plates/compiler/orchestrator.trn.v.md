@@ -116,7 +116,7 @@ Formats a parsed `.trn.v.md` specification (`spec_src`, `spec_buf` from `spec_pa
 
 ### `lower_inline_expr(src: bytes) -> bytes`
 
-Lexes and parses a `.trn.v.md` inline contract or property expression into a canonical Terrane prefix S-expression (supporting `implies`, `or`, `and`, chained ordering, equality, arithmetic, unary `not`/`-`, postfix `.field`, struct literals `Type { k: v }`, `if c then a else b`, `len`, `tag`, `is [not]`, `old`, `forall`, and function calls). Returns a NUL-prefixed error message on invalid syntax.
+Lexes and parses a `.trn.v.md` inline contract or property expression into a canonical Terrane prefix S-expression (supporting `implies`, `or`, `and`, chained ordering, equality, arithmetic, unary `not`/`-`, postfix `.field`, struct literals `Type { k: v }`, string literals `"..."`, `if c then a else b`, `len`, `tag`, `is [not]`, `old`, `forall`, and function calls). Returns a NUL-prefixed error message on invalid syntax.
 
 - Returns `len(result) > 0`
 
@@ -144,10 +144,11 @@ Lexes and parses a `.trn.v.md` inline contract or property expression into a can
 | "x & 1 == 0 and (x >> 1) >= 0" | "(and (eq (band x 1) 0) (ge (shr x 1) 0))" |
 | "a implies b implies c" | "(implies a (implies b c))" |
 | "a | b ^ c & d << 1" | "(bor a (bxor b (band c (shl d 1))))" |
+| "starts_with(s, \"GET\")" | "(call starts_with s \"GET\")" |
 
 ### `eval_prop_step(expr_src: bytes, env_tlv: bytes, call_cache_tlv: bytes, meta_tlv: bytes) -> bytes`
 
-Evaluates a canonical Terrane algebraic property S-expression against `env_tlv` (variable bindings), `call_cache_tlv` (completed left-to-right Wasm function call return values), and `meta_tlv` (declared module function names and enum variant/arity/tag metadata). Returns `[0x01]<TypedVal TLV>` when complete, `[0x02][callee_len:u32][callee][nargs:u32][arg_tlv...]` when a Wasm function call must be executed by the host, or `[0x00]<utf8 error>` on runtime/type/overflow error.
+Evaluates a canonical Terrane algebraic property S-expression against `env_tlv` (variable bindings), `call_cache_tlv` (completed left-to-right Wasm function call return values), and `meta_tlv` (declared module function names and enum variant/arity/tag metadata), including Core §6.3 built-in string predicates when not shadowed by a module export. Returns `[0x01]<TypedVal TLV>` when complete, `[0x02][callee_len:u32][callee][nargs:u32][arg_tlv...]` when a Wasm function call must be executed by the host, or `[0x00]<utf8 error>` on runtime/type/overflow error.
 
 - Returns `len(result) > 0`
 

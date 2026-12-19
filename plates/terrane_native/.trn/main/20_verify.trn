@@ -118,23 +118,26 @@
         (if (call is_unsat_response ans)
           (then (set proved (add proved 1)))
           (else
-            (if (and (not got_wit) (gt scnt 0) (ge (len ans) 3) (call cur::slices_eq ans 0 3 "sat" 0 3))
+            (if (and (ge (len ans) 3) (call cur::slices_eq ans 0 3 "sat" 0 3))
               (then
-                (let qgv (call sb::str_buf_new (add scr_l 160)))
-                (do (call sb::str_buf_push_bytes qgv script))
-                (do (call sb::str_buf_push_bytes qgv (call sb::str_buf_finish gv_sb)))
-                (let ans2 (host smt.z3 (call sb::str_buf_finish qgv)))
-                (let req (call sb::str_buf_new (add (len ans2) (add (sub sym_end sym_start) 16))))
-                (do (call sb::str_buf_push_u32_le req (len ans2)))
-                (do (call sb::str_buf_push_bytes req ans2))
-                (do (call sb::str_buf_push_u32_le req scnt))
-                (do (call sb::str_buf_push_slice req parsed sym_start (sub sym_end sym_start)))
-                (let req_b (call sb::str_buf_finish req))
-                (if (le (len req_b) 1048576)
+                (if (and (not got_wit) (gt scnt 0))
                   (then
-                    (let wtlv (call cli/workspace/paths::smt_parse_get_value req_b))
-                    (do (call sb::str_buf_push_bytes wit_sb wtlv))
-                    (set got_wit true)))))))
+                    (let qgv (call sb::str_buf_new (add scr_l 160)))
+                    (do (call sb::str_buf_push_bytes qgv script))
+                    (do (call sb::str_buf_push_bytes qgv (call sb::str_buf_finish gv_sb)))
+                    (let ans2 (host smt.z3 (call sb::str_buf_finish qgv)))
+                    (let req (call sb::str_buf_new (add (len ans2) (add (sub sym_end sym_start) 16))))
+                    (do (call sb::str_buf_push_u32_le req (len ans2)))
+                    (do (call sb::str_buf_push_bytes req ans2))
+                    (do (call sb::str_buf_push_u32_le req scnt))
+                    (do (call sb::str_buf_push_slice req parsed sym_start (sub sym_end sym_start)))
+                    (let req_b (call sb::str_buf_finish req))
+                    (if (le (len req_b) 1048576)
+                      (then
+                        (let wtlv (call cli/workspace/paths::smt_parse_get_value req_b))
+                        (do (call sb::str_buf_push_bytes wit_sb wtlv))
+                        (set got_wit true))))))
+              (else (store out 0 4)))))
         (set qi (add qi 1)))
       (store out 1 proved)
       (store out 2 total)
@@ -234,17 +237,29 @@
       (let spec_src (host fs.read_bytes spec_path))
       (let parsed (call compiler/spec_parser::parse_spec_md spec_src))
       (if (or (lt (len parsed) 16) (ne (load parsed 0) 0)) (then (ret false)))
+      (let raw_ok (call verify_one_spec_core spec_path spec_src parsed mode_override att_path out wit_sb err_sb))
+      (if (call spec_has_record_kind parsed 32)
+        (then (ret (call eval_expect_failure_native spec_src parsed raw_ok out err_sb))))
+      (ret raw_ok)))
+
+  (fn verify_one_spec_core
+    (params (ref spec_path bytes) (ref spec_src bytes) (ref parsed buf) (val mode_override i64) (ref att_path bytes) (mut out buf) (mut wit_sb sb::StrBuf) (mut err_sb sb::StrBuf))
+    (eff alloc io fs smt)
+    (req (and (ge (len parsed) 16) (ge (len out) 5)))
+    (ret bool)
+    (body
       (if (call spec_is_interface parsed)
         (then
           (store out 0 1)
           (ret true)))
       (if (call spec_has_record_kind parsed 41)
         (then
+          (do (call sb::str_buf_push_bytes err_sb "## Implements behavioral subtyping requires host terrane binary (fail-closed in zero-Wasmtime terrane_native)"))
           (store out 0 3)
           (ret false)))
       (let eff_hdr (alloc 9))
       (if (not (call compose_spec_policy_native spec_path parsed eff_hdr))
-        (then (ret false)))
+        (then (store out 0 5) (ret false)))
       (let eff_caps (load eff_hdr 0))
       (if (not (call verify_spec_imports_native spec_path spec_src parsed eff_caps att_path err_sb))
         (then
@@ -365,9 +380,11 @@
       (if passed
         (then (do (call sb::str_buf_push_u32_le w 0)))
         (else
-          (let stg (select (eq (load out 0) 3) "dependencies"
-                     (select (eq (load out 0) 2) "property"
-                       (select (and (eq proved_n total_n) (gt wasm_b 0)) "scenario" "proof"))))
+          (let stg (select (eq (load out 0) 5) "parse"
+                     (select (eq (load out 0) 3) "dependencies"
+                       (select (eq (load out 0) 2) "property"
+                         (select (eq (load out 0) 6) "scenario"
+                           (select (and (eq proved_n total_n) (gt wasm_b 0)) "scenario" "proof"))))))
           (do (call sb::str_buf_push_u32_le w 1))
           (do (call sb::str_buf_push_u32_le w (len stg)))
           (do (call sb::str_buf_push_bytes w stg))

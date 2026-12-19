@@ -55,8 +55,8 @@ pub fn run_component_typed(
 
     let instance = linker
         .instantiate(&mut store, &component)
-        .map_err(|e| rt_err(format!("{e:#}")))?;
-    if !run_cfg.release {
+        .map_err(|e| crate::wasm::runtime::map_instantiate_err(&store, mode, &e))?;
+    if mode == EngineMode::DebugFuel {
         store
             .set_fuel(run_cfg.fuel_limit)
             .map_err(|e| rt_err(e.to_string()))?;
