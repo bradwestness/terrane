@@ -35,16 +35,4 @@
 - [[Language IR & Graph|Language-IR]] — Canonical prefix SSA/ANF syntax, ownership modes, effects, and BLAKE3 content addressing (for agents and compiler contributors).
 - [[MCP Compiler Oracle|MCP-Oracle]] — Connecting AI coding agents to `terrane mcp`.
 - [GitHub Releases](https://github.com/bradwestness/terrane/releases) — Pre-built Linux, macOS, and Windows binaries, SHA-256 checksums, and `terrane-verifiedmark-linter-*.wasm`.
-
-## VerifiedMark Ecosystem
-
-Terrane implements the canonical [VerifiedMark](https://verifiedmark.westness.cc/) WebAssembly profile alongside five sibling ecosystem verifiers sharing the same core specification and conformance corpus:
-
-| Verifier | Ecosystem Profile | Spec Suffix |
-| :--- | :--- | :--- |
-| **[Terrane](https://github.com/bradwestness/terrane)** | [WebAssembly (`verifiedmark-wasm/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) | `*.wasm.v.md` / `*.trn.v.md` |
-| **[Floorplan](https://github.com/bradwestness/Floorplan)** | [.NET / C# (`verifiedmark-dotnet/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/dotnet.md) | `*.cs.v.md` |
-| **[Plimsoll](https://github.com/bradwestness/plimsoll)** | [Rust (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md) | `*.rs.v.md` |
-| **[Antivenin](https://github.com/bradwestness/antivenin)** | [Python (`verifiedmark-python/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/python.md) | `*.py.v.md` |
-| **[Storeypole](https://github.com/bradwestness/storeypole)** | [Go (`verifiedmark-go/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/go.md) | `*.go.v.md` |
-| **[Portafilter](https://github.com/bradwestness/portafilter)** | [TypeScript (`verifiedmark-ts/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/typescript.md) | `*.ts.v.md` / `*.js.v.md` |
+- [VerifiedMark](https://verifiedmark.westness.cc/) & [WebAssembly Profile (`verifiedmark-wasm/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/wasm.md) — Open core specification and canonical profile implemented by Terrane.
