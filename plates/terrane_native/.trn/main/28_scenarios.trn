@@ -463,10 +463,10 @@
         (set as_i (add as_i 1)))
       (ret ok)))
 
-  ; Compiles and runs all natively executable scenarios in `spec_src` against `linked_src`.
-  ; Stores `examples_checked` into `out[4]`. Returns `false` iff any executed scenario failed.
+  ; Compiles and runs all natively executable scenarios & fuzz properties in `spec_src` against `linked_src`.
+  ; Stores `examples_checked` into `out[4]`; on fuzz falsification writes witness TLV to `wit_sb` and sets `out[0] = 2`.
   (fn run_native_spec_scenarios
-    (params (ref spec_src bytes) (ref linked_src bytes) (mut out buf))
+    (params (ref spec_src bytes) (ref linked_src bytes) (mut out buf) (mut wit_sb sb::StrBuf))
     (eff alloc io fs)
     (ret bool)
     (body
@@ -484,6 +484,7 @@
       (let p (alloc 2))
       (let sc_cnt (call sc_r_u32 sc p))
       (if (or (ne (load p 1) 0) (le sc_cnt 0) (gt sc_cnt 512)) (then (ret true)))
+      (let helpers_sb (call sb::str_buf_new 512))
       (let body_sb (call sb::str_buf_new 4096))
       (let meta (alloc 2))
       (let_mut checked 0)
@@ -512,6 +513,10 @@
               (if (lt rk 0) (then (break)))
               (set checked (add checked rk))
               (set ki (add ki 1))))
+          (case 7
+            (let r7 (call sc_emit_fuzz sc p helpers_sb body_sb meta))
+            (if (lt r7 0) (then (break)))
+            (set checked (add checked r7)))
           (case 8
             (let r8 (call sc_emit_stateful sc p body_sb meta))
             (if (lt r8 0) (then (break)))
@@ -536,6 +541,7 @@
       (do (call sb::str_buf_push_bytes h "      (let_mut j 0) (let_mut ok true) (while (inv (and (ge j 0) (le j nn))) (decreases (sub nn j)) (lt j nn)\n"))
       (do (call sb::str_buf_push_bytes h "        (if (ne (load_u8 hay (add i j)) (load_u8 ndl j)) (then (set ok false) (break))) (set j (add j 1)))\n"))
       (do (call sb::str_buf_push_bytes h "      (if ok (then (ret true))) (set i (add i 1))) (ret false)))\n"))
+      (do (call sb::str_buf_push_bytes h (call sb::str_buf_finish helpers_sb)))
       (do (call sb::str_buf_push_bytes h "  (fn main (params (ref args bytes)) (eff io clock rng alloc async fs http db net) (ret i64) (body\n"))
       (do (call sb::str_buf_push_bytes h (call sb::str_buf_finish body_sb)))
       (do (call sb::str_buf_push_bytes h "    (ret 0)))\n)\n"))
@@ -553,9 +559,18 @@
       (let tmp "/tmp/terrane_native_sc_runner")
       (if (not (host fs.write_bytes tmp out_b)) (then (ret true)))
       (if (not (host fs.chmod_exec tmp)) (then (let _d (host fs.delete tmp)) (ret true)))
+      (let _rm0 (host fs.delete "/tmp/terrane_native_fuzz_wit"))
       (let rc (host fs.exec tmp))
       (let _rm (host fs.delete tmp))
-      (if (ne rc 0) (then (ret false)))
+      (if (ne rc 0)
+        (then
+          (if (and (eq rc 2) (host fs.exists "/tmp/terrane_native_fuzz_wit"))
+            (then
+              (let fw (host fs.read_bytes "/tmp/terrane_native_fuzz_wit"))
+              (let _rmw (host fs.delete "/tmp/terrane_native_fuzz_wit"))
+              (do (call sb::str_buf_push_bytes wit_sb fw))
+              (store out 0 2)))
+          (ret false)))
       (store out 4 checked)
       (ret true)))
 )
