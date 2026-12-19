@@ -297,8 +297,7 @@ pub fn pull_plate_oci(
     res
 }
 
-/// Packs canonical Terrane Plate files inside `plate_dir` into a deterministic POSIX USTAR `.tar`.
-pub fn pack_plate_tar(plate_dir: &Path) -> Result<Vec<u8>, String> {
+fn pack_plate_tar(plate_dir: &Path) -> Result<Vec<u8>, String> {
     if !plate_dir.is_dir() {
         return Err(format!(
             "plate directory '{}' does not exist",

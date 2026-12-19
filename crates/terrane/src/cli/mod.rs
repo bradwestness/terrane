@@ -58,8 +58,8 @@ impl CliFields {
     pub(crate) fn z3_bin(&self) -> String {
         self.str(10).unwrap_or("z3").to_owned()
     }
-    pub(crate) fn seed(&self, default: u64) -> Result<u64> {
-        Ok(self.parse(16, "--seed")?.unwrap_or(default))
+    pub(crate) fn seed(&self, d: u64) -> Result<u64> {
+        Ok(self.parse(16, "--seed")?.unwrap_or(d))
     }
     pub(crate) fn smt_mode_opt(&self) -> Result<Option<SmtMode>> {
         Ok(self
@@ -89,17 +89,15 @@ impl CliFields {
         })
     }
     pub(crate) fn collect_args(&self) -> Vec<String> {
-        if self.list(20).is_empty() {
-            self.str(15)
-                .into_iter()
-                .flat_map(|s| s.split(','))
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect()
-        } else {
-            self.list(20).to_vec()
+        let l = self.list(20);
+        if !l.is_empty() {
+            return l.to_vec();
         }
+        self.str(15)
+            .into_iter()
+            .flat_map(|s| s.split(',').map(str::trim).filter(|s| !s.is_empty()))
+            .map(str::to_owned)
+            .collect()
     }
 }
 
@@ -155,7 +153,7 @@ pub(crate) fn module_stem(file: &Path) -> &str {
         .unwrap_or("module")
 }
 
-pub(crate) fn print_check_diagnostics(file: &Path, report: &SelfHostCheckOutput) {
+fn print_diags(file: &Path, report: &SelfHostCheckOutput) {
     let label = file.display().to_string();
     for d in &report.diagnostics {
         eprintln!("{}", d.format_with_prefix(Some(&label), true));
@@ -169,19 +167,19 @@ pub(crate) fn emit_and_write_artifact(
     source: &str,
     f: &CliFields,
 ) -> Result<(usize, &'static str)> {
-    let (component, aot, release, native) = (f.has(31), f.has(6), f.has(29), f.has(34));
+    let (comp, aot, rel, native) = (f.has(31), f.has(6), f.has(29), f.has(34));
     let (bytes, kind) = if native {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let (export, kind) = ("emit_native_macho_arm64", "native ARM64 Mach-O");
+        let (exp, kind) = ("emit_native_macho_arm64", "native ARM64 Mach-O");
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-        let (export, kind) = ("emit_native_elf64_x86_64", "native Linux x86-64 ELF64");
+        let (exp, kind) = ("emit_native_elf64_x86_64", "native Linux x86-64 ELF64");
         (
-            call_cli_framed_default(export, &[WasmArg::Bytes(source.as_bytes())], 4_000_000_000)
+            call_cli_framed_default(exp, &[WasmArg::Bytes(source.as_bytes())], 4_000_000_000)
                 .map_err(anyhow::Error::msg)?,
             kind,
         )
     } else {
-        let payload = if component {
+        let p = if comp {
             let owned;
             let m = if let Some(m) = module {
                 m
@@ -193,22 +191,22 @@ pub(crate) fn emit_and_write_artifact(
         } else {
             wasm
         };
-        match (component, aot, release) {
+        match (comp, aot, rel) {
             (true, true, r) => (
-                precompile_component_aot(&payload, r)?,
+                precompile_component_aot(&p, r)?,
                 if r {
                     "WebAssembly Component AOT release (.cwasm)"
                 } else {
                     "WebAssembly Component AOT (.cwasm)"
                 },
             ),
-            (true, false, _) => (payload, "WebAssembly Component (.wasm)"),
+            (true, false, _) => (p, "WebAssembly Component (.wasm)"),
             (false, true, true) => (
-                precompile_aot_release(&payload)?,
+                precompile_aot_release(&p)?,
                 "Cranelift AOT release (.cwasm)",
             ),
-            (false, true, false) => (precompile_aot(&payload)?, "Cranelift AOT (.cwasm)"),
-            (false, false, _) => (payload, "WebAssembly (.wasm)"),
+            (false, true, false) => (precompile_aot(&p)?, "Cranelift AOT (.cwasm)"),
+            (false, false, _) => (p, "WebAssembly (.wasm)"),
         }
     };
     ensure_parent_dir(out)?;
@@ -253,7 +251,7 @@ fn load_linked_src(file: &Path) -> Result<String> {
 
 fn bail_if_check_failed(file: &Path, out: &CompileVerifyOutput, action: &str) -> Result<()> {
     if out.outcome == CompileVerifyOutcome::CheckFailed {
-        print_check_diagnostics(file, &out.check);
+        print_diags(file, &out.check);
         bail!(
             "self-hosted check failed ({} diagnostic(s)); cannot {action}",
             out.check.diag_count
@@ -325,7 +323,7 @@ pub(crate) fn cmd_check_self_hosted(file: &Path, json: bool) -> Result<()> {
             r.fn_count, r.contract_count, r.checker_wasm_bytes, r.check_fuel, r.total_arena_bytes
         );
     } else {
-        print_check_diagnostics(file, r);
+        print_diags(file, r);
     }
     if !r.ok {
         bail!("self-hosted check failed ({} diagnostic(s))", r.diag_count);

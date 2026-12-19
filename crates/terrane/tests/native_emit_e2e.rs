@@ -1929,6 +1929,7 @@ fn assert_native_verify_scenarios_and_witness(
 ))]
 fn assert_native_verify_fuzz_and_witness(native_cli: &std::path::Path, root: &std::path::Path) {
     for (spec, min_examples) in [
+        ("plates/examples/hello_world.trn.v.md", 1u64),
         ("plates/examples/ring_math.trn.v.md", 105u64),
         ("plates/std/alloc/blake3.trn.v.md", 24u64),
         ("plates/std/alloc/heap.trn.v.md", 54u64),

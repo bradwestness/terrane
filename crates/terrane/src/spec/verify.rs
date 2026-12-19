@@ -355,15 +355,15 @@ fn push_check_failures(
     failures: &mut Vec<VerifyFailure>,
 ) {
     for d in &check.diagnostics {
-        let msg = match prefix {
-            Some(p) => {
+        let msg = prefix.map_or_else(
+            || d.format_with_prefix(None, true),
+            |p| {
                 let head = format!("{p} ({}:{}): {}", d.span.line, d.span.col, d.message);
                 d.snippet
                     .as_deref()
                     .map_or(head.clone(), |s| format!("{head}\n{s}"))
-            }
-            None => d.format_with_prefix(None, true),
-        };
+            },
+        );
         failures.push(VerifyFailure::new(stage, msg));
     }
 }
