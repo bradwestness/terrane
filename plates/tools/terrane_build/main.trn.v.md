@@ -1,0 +1,30 @@
+# tools/terrane_build/main
+
+Entrypoint for `terrane-build` (`emit`, `build`, `run`, `plate compose`, `bootstrap`, and internal
+`__emit_native` / `__emit_component` sibling helpers).
+
+## Permissions
+- Only: `alloc, io, fs`
+
+## Dependencies
+- `std` (allow: `alloc, fs`)
+- `cli/argv` (allow: `alloc`)
+- `cli/component` (allow: `alloc`)
+- `cli/plate` (allow: `alloc, fs`)
+- `cli/spec` (allow: `alloc`)
+- `compiler` (allow: `alloc`)
+- `native` (allow: `alloc`)
+- `tools/common` (allow: `alloc, io, fs`)
+- `tools/plate_link` (allow: `alloc, io, fs`)
+
+## Limits
+- Overflow: checked
+
+## Behavior
+
+### `main() -> int`
+
+Executes `emit`, `build`, `run`, `plate compose`, `bootstrap`, or internal silent sibling emission
+(`__emit_native` / `__emit_component`) on bare metal with zero `smt`, `net`, `http`, or `db` permissions.
+
+- Returns `result >= 0`

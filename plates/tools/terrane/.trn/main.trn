@@ -1,0 +1,35 @@
+; Thin capability-scoped CLI router (`terrane`).
+; Zero compiler passes, zero native codegen, zero SMT, zero network/HTTP.
+(module tools/terrane/main
+  (use cli/argv/router as rtr)
+  (use tools/common/util as u)
+  (use tools/common/os as os)
+
+  (fn main
+    (params)
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let argv (host io.args))
+      (let res (call rtr::parse_argv argv (call u::release_version)))
+      (if (eq (len res) 0) (then (ret 2)))
+      (let st (load_u8 res 0))
+      (if (eq st 1)
+        (then
+          (do (host io.write_bytes (subslice_bytes res 1 (sub (len res) 1))))
+          (ret 0)))
+      (if (eq st 2)
+        (then
+          (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))))
+          (ret 2)))
+      (if (lt (len res) 2) (then (ret 2)))
+      (let cmd (load_u8 res 1))
+      (let tid (call rtr::tool_for_cmd cmd))
+      (let tool (call u::tool_name_for_id tid))
+      (if (eq (len tool) 0)
+        (then
+          (do (host io.write_err "error: no tool registered for command\n"))
+          (ret 2)))
+      (let ec (call os::exec_sibling_tool tool argv))
+      (ret (select (lt ec 0) 1 ec))))
+)

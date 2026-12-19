@@ -1,0 +1,115 @@
+; Reusable TLV decoders for `cli/argv/router::parse_argv` command plans.
+(module cli/argv/tlv
+  (use std/alloc/str_buf as sb)
+
+  (fn read_u32_le
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (ens (ge result 0))
+    (ret i64)
+    (body
+      (let n (len b))
+      (if (or (lt off 0) (lt n 4) (gt off (sub n 4))) (then (ret 0)))
+      (let b0 (load_u8 b off))
+      (let b1 (load_u8 b (add off 1)))
+      (let b2 (load_u8 b (add off 2)))
+      (let b3 (load_u8 b (add off 3)))
+      (ret (bor (bor b0 (shl b1 8)) (bor (shl b2 16) (shl b3 24))))))
+
+  (fn read_i64_le
+    (params (ref b bytes) (val off i64))
+    (eff)
+    (ret i64)
+    (body
+      (let n (len b))
+      (if (or (lt off 0) (lt n 8) (gt off (sub n 8))) (then (ret 0)))
+      (let lo (call read_u32_le b off))
+      (let hi (call read_u32_le b (add off 4)))
+      (ret (bor lo (shl hi 32)))))
+
+  (fn find_tlv_bytes_nth
+    (params (ref res bytes) (val want_tag i64) (val nth i64))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let n (len res))
+      (if (lt n 7) (then (ret (alloc_bytes 0))))
+      (let_mut pos 2)
+      (let_mut seen 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge pos 2) (le pos n) (ge g 0) (le g 256) (ge seen 0) (le seen g)))
+        (decreases (sub 256 g))
+        (and (le pos (sub n 5)) (lt g 256))
+        (let tag (load_u8 res pos))
+        (let vlen (call read_u32_le res (add pos 1)))
+        (let vstart (add pos 5))
+        (if (or (lt vlen 0) (gt vlen (sub n vstart))) (then (break)))
+        (if (eq tag want_tag)
+          (then
+            (if (eq seen nth) (then (ret (subslice_bytes res vstart vlen))))
+            (set seen (add seen 1))))
+        (set pos (add vstart vlen))
+        (set g (add g 1)))
+      (ret (alloc_bytes 0))))
+
+  (fn find_tlv_bytes
+    (params (ref res bytes) (val want_tag i64))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body (ret (call find_tlv_bytes_nth res want_tag 0))))
+
+  (fn collect_tlv_bytes_nul
+    (params (ref res bytes) (val want_tag i64))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let n (len res))
+      (if (lt n 7) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 64))
+      (let_mut pos 2)
+      (let_mut first true)
+      (let_mut g 0)
+      (while
+        (inv (and (ge pos 2) (le pos n) (ge g 0) (le g 256)
+                  (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub 256 g))
+        (and (le pos (sub n 5)) (lt g 256))
+        (let tag (load_u8 res pos))
+        (let vlen (call read_u32_le res (add pos 1)))
+        (let vstart (add pos 5))
+        (if (or (lt vlen 0) (gt vlen (sub n vstart))) (then (break)))
+        (if (eq tag want_tag)
+          (then
+            (if (not first) (then (do (call sb::str_buf_push_u8 out 0))))
+            (set first false)
+            (do (call sb::str_buf_push_slice out res vstart vlen))))
+        (set pos (add vstart vlen))
+        (set g (add g 1)))
+      (ret (call sb::str_buf_finish out))))
+
+  (fn has_tlv_tag
+    (params (ref res bytes) (val want_tag i64))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len res))
+      (if (lt n 7) (then (ret false)))
+      (let_mut pos 2)
+      (let_mut g 0)
+      (while
+        (inv (and (ge pos 2) (le pos n) (ge g 0) (le g 256)))
+        (decreases (sub 256 g))
+        (and (le pos (sub n 5)) (lt g 256))
+        (let tag (load_u8 res pos))
+        (let vlen (call read_u32_le res (add pos 1)))
+        (let vstart (add pos 5))
+        (if (or (lt vlen 0) (gt vlen (sub n vstart))) (then (break)))
+        (if (eq tag want_tag) (then (ret true)))
+        (set pos (add vstart vlen))
+        (set g (add g 1)))
+      (ret false)))
+)

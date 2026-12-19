@@ -1,0 +1,50 @@
+# tools/common/os
+
+Thin native OS capability helpers (`host_is_windows`, `host_tmp_path`, `default_plates_root`, `mkdir_p`, sibling sub-binary dispatch via `(host fs.self_exe)` + `(host fs.exec_args)`, and silent sibling delegation to `terrane-build` and `terrane-verify`).
+
+## Permissions
+- Only: `alloc, io, fs`
+
+## Dependencies
+- `std` (allow: `alloc`)
+
+## Limits
+- Overflow: checked
+
+## Behavior
+
+### `host_is_windows() -> bool`
+
+Detects whether the current host OS is Windows by checking for `C:\Windows\System32\kernel32.dll`.
+
+### `host_tmp_path(name: bytes, is_exe: bool) -> bytes`
+
+Returns a platform-appropriate temporary path for `name` (`.terrane_tmp_<name>[.exe]` on Windows, `/tmp/<name>` on Unix).
+
+### `default_plates_root() -> bytes`
+
+Returns `"."` if `./_plate.trn.v.md` exists without a `plates/` subdirectory, otherwise `"plates"`.
+
+### `mkdir_p(path: bytes) -> unit`
+
+Recursively creates directory components for `path` via `(host fs.mkdir ...)`.
+
+### `exec_sibling_tool(tool_name: bytes, argv_nul: bytes) -> int`
+
+Locates `<self_dir>/<tool_name>[.exe]` via `(host fs.self_exe)` and executes it with NUL-delimited `argv_nul` via `(host fs.exec_args)`, returning the child exit code (or `127` if the sibling tool is missing).
+
+### `emit_native_via_builder(src: bytes, tmp_tag: bytes, out_bin: bytes) -> int`
+
+Compiles Terrane IR `src` to a native executable at `out_bin` by invoking sibling `terrane-build __emit_native`, returning `0` on success or `-1` on failure.
+
+### `build_component_via_builder(plate_arg: bytes, out_wasm: bytes) -> int`
+
+Builds a WebAssembly Component for `plate_arg` into `out_wasm` via sibling `terrane-build __emit_component`.
+
+### `verify_via_sibling(target: bytes) -> int`
+
+Verifies `target` via sibling `terrane-verify verify <target>`.
+
+### `verify_file_json_via_sibling(spec_path: bytes, out_path: bytes) -> int`
+
+Verifies a single spec file via sibling `terrane-verify __verify_file_json <spec_path> <out_path>`.

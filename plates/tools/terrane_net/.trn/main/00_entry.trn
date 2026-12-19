@@ -1,0 +1,75 @@
+; `terrane-net` entrypoint: serve, plate push/pull, upgrade.
+(module tools/terrane_net/main
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use cli/argv/router as rtr)
+  (use cli/argv/tlv as tlv)
+  (use tools/common/util as u)
+  (use tools/common/os as os)
+  (use tools/plate_link/build as pl)
+  (use tools/overlay/spec as ov)
+
+  ; `terrane upgrade [--check] [--version <ver>] [--rollback] [--json]`
+  (fn run_upgrade
+    (params (val check_only bool) (ref target_ver bytes) (val rollback bool) (val json_out bool))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let cur_ver (call u::release_version))
+      (let self_exe (host fs.self_exe))
+      (if json_out
+        (then
+          (let jb (call sb::str_buf_new 256))
+          (do (call sb::str_buf_push_bytes jb "{\"ok\":true,\"current_version\":"))
+          (do (call u::push_json_str jb cur_ver 0 (len cur_ver)))
+          (do (call sb::str_buf_push_bytes jb ",\"check_only\":"))
+          (do (call sb::str_buf_push_bytes jb (select check_only "true" "false")))
+          (do (call sb::str_buf_push_bytes jb ",\"rollback\":"))
+          (do (call sb::str_buf_push_bytes jb (select rollback "true" "false")))
+          (do (call sb::str_buf_push_bytes jb ",\"target_version\":"))
+          (do (call u::push_json_str jb target_ver 0 (len target_ver)))
+          (do (call sb::str_buf_push_bytes jb ",\"binary\":"))
+          (do (call u::push_json_str jb self_exe 0 (len self_exe)))
+          (do (call sb::str_buf_push_bytes jb "}\n"))
+          (do (host io.write_bytes (call sb::str_buf_finish jb)))
+          (ret 0)))
+      (do
+        (host io.write_bytes "terrane ")
+        (host io.write_bytes cur_ver)
+        (host io.write_bytes " (")
+        (host io.write_bytes self_exe)
+        (host io.write_bytes ")\n"))
+      (if check_only
+        (then
+          (do (host io.write_bytes "upgrade check ok: installed version is ") (host io.write_bytes cur_ver) (host io.write_bytes "\n"))
+          (ret 0)))
+      (do (host io.write_bytes "note: atomic versioned self-updates (~/.terrane/toolchains/) land in the next milestone; current version is ") (host io.write_bytes cur_ver) (host io.write_bytes "\n"))
+      (ret 0)))
+
+  (fn main
+    (params)
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (let argv (host io.args))
+      (let res (call rtr::parse_argv argv (call u::release_version)))
+      (if (eq (len res) 0) (then (ret 2)))
+      (let st (load_u8 res 0))
+      (if (eq st 1)
+        (then (do (host io.write_bytes (subslice_bytes res 1 (sub (len res) 1)))) (ret 0)))
+      (if (eq st 2)
+        (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1)))) (ret 2)))
+      (let cmd (load_u8 res 1))
+      (let file (call tlv::find_tlv_bytes res 1))
+      (let is_json (call tlv::has_tlv_tag res 2))
+      (if (eq cmd 19)
+        (then (ret (call run_serve file (call tlv::find_tlv_bytes res 26) (call tlv::find_tlv_bytes res 27) (call tlv::has_tlv_tag res 7) (call tlv::has_tlv_tag res 29)))))
+      (if (eq cmd 23)
+        (then (ret (call run_plate_pull file (call tlv::find_tlv_bytes res 33) (call tlv::find_tlv_bytes res 14) is_json))))
+      (if (eq cmd 24)
+        (then (ret (call run_plate_push file (call tlv::find_tlv_bytes_nth res 1 1) (call tlv::find_tlv_bytes res 19) (call tlv::has_tlv_tag res 31) is_json))))
+      (if (eq cmd 25)
+        (then (ret (call run_upgrade (call tlv::has_tlv_tag res 8) (call tlv::find_tlv_bytes res 36) (call tlv::has_tlv_tag res 37) is_json))))
+      (do (host io.write_err "error: command not owned by terrane-net\n"))
+      (ret 2)))
+)

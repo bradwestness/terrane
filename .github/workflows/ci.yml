@@ -127,27 +127,36 @@ jobs:
       - name: Zero-Rust bare-metal self-hosting gate
         if: steps.changes.outputs.run_ci == 'true'
         run: |
-          ./target/release/terrane build plates/terrane_native --native -o /tmp/terrane-native-s1
-          /tmp/terrane-native-s1 build plates/terrane_native --native -o /tmp/terrane-native-s2
-          cmp /tmp/terrane-native-s1 /tmp/terrane-native-s2
-          /tmp/terrane-native-s2 bootstrap --check
-          /tmp/terrane-native-s2 lint plates --profile wasm
-          /tmp/terrane-native-s2 lint _verifiedmark/conformance/valid --profile core
-          /tmp/terrane-native-s2 lint _verifiedmark/conformance/profiles/wasm --profile wasm
-          /tmp/terrane-native-s2 verify plates/std/core
-          /tmp/terrane-native-s2 verify plates/examples
-          /tmp/terrane-native-s2 run plates/greeter
-          /tmp/terrane-native-s2 run plates/greeter -- World
-          python3 _verifiedmark/scripts/check-shared-execution.py wasm /tmp/terrane-native-s2 verify --json
-          python3 _verifiedmark/scripts/check-shared-execution.py --probe-fuzz wasm /tmp/terrane-native-s2 verify --json
-          /tmp/terrane-native-s2 verify plates/orders_api/api.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["schema_version"]=="verifiedmark-report/0.3" and d["profile"]=="verifiedmark-wasm/0.3" and d["passed"] is True and d["summary"]["examples_checked"] == 8 and d.get("evidence") and d["evidence"][0]["eligible"] is True'
-          /tmp/terrane-native-s2 verify plates/examples/ring_math.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passed"] is True and d["summary"]["examples_checked"] == 105'
-          /tmp/terrane-native-s2 verify plates/std/alloc/clock_cache.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passed"] is True and d["extensions"]["wasm_bytes"] == 5922 and d["summary"]["examples_checked"] == 24'
-          /tmp/terrane-native-s2 test plates
-          /tmp/terrane-native-s2 graph plates/std/core/.trn/fmt.trn
-          /tmp/terrane-native-s2 build plates/greeter --component -o /tmp/tn-greeter.comp.wasm
-          /tmp/terrane-native-s2 emit plates/std/core/.trn/fmt.trn --component -o /tmp/tn-fmt.comp.wasm
-          /tmp/terrane-native-s2 plate compose /tmp/tn-greeter.comp.wasm --dep fmt=/tmp/tn-fmt.comp.wasm --out /tmp/tn-composed.comp.wasm
+          mkdir -p /tmp/terrane-s1 /tmp/terrane-s2
+          for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
+            p="${spec%%:*}"; b="${spec##*:}"
+            ./target/release/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s1/$b"
+          done
+          for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
+            p="${spec%%:*}"; b="${spec##*:}"
+            /tmp/terrane-s1/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s2/$b"
+            cmp "/tmp/terrane-s1/$b" "/tmp/terrane-s2/$b"
+          done
+          ls -lh /tmp/terrane-s2/
+          /tmp/terrane-s2/terrane upgrade --check --json
+          /tmp/terrane-s2/terrane bootstrap --check
+          /tmp/terrane-s2/terrane lint plates --profile wasm
+          /tmp/terrane-s2/terrane lint _verifiedmark/conformance/valid --profile core
+          /tmp/terrane-s2/terrane lint _verifiedmark/conformance/profiles/wasm --profile wasm
+          /tmp/terrane-s2/terrane verify plates/std/core
+          /tmp/terrane-s2/terrane verify plates/examples
+          /tmp/terrane-s2/terrane run plates/greeter
+          /tmp/terrane-s2/terrane run plates/greeter -- World
+          python3 _verifiedmark/scripts/check-shared-execution.py wasm /tmp/terrane-s2/terrane verify --json
+          python3 _verifiedmark/scripts/check-shared-execution.py --probe-fuzz wasm /tmp/terrane-s2/terrane verify --json
+          /tmp/terrane-s2/terrane verify plates/orders_api/api.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["schema_version"]=="verifiedmark-report/0.3" and d["profile"]=="verifiedmark-wasm/0.3" and d["passed"] is True and d["summary"]["examples_checked"] == 8 and d.get("evidence") and d["evidence"][0]["eligible"] is True'
+          /tmp/terrane-s2/terrane verify plates/examples/ring_math.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passed"] is True and d["summary"]["examples_checked"] == 105'
+          /tmp/terrane-s2/terrane verify plates/std/alloc/clock_cache.trn.v.md --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passed"] is True and d["extensions"]["wasm_bytes"] == 5922 and d["summary"]["examples_checked"] == 24'
+          /tmp/terrane-s2/terrane test plates
+          /tmp/terrane-s2/terrane graph plates/std/core/.trn/fmt.trn
+          /tmp/terrane-s2/terrane build plates/greeter --component -o /tmp/tn-greeter.comp.wasm
+          /tmp/terrane-s2/terrane emit plates/std/core/.trn/fmt.trn --component -o /tmp/tn-fmt.comp.wasm
+          /tmp/terrane-s2/terrane plate compose /tmp/tn-greeter.comp.wasm --dep fmt=/tmp/tn-fmt.comp.wasm --out /tmp/tn-composed.comp.wasm
 
   native-linux-arm64:
     name: native-linux-arm64
@@ -211,15 +220,23 @@ jobs:
       - name: Zero-Rust Linux ARM64 ELF64 Stage 1 == Stage 2 self-hosting gate
         if: steps.changes.outputs.run_ci == 'true'
         run: |
-          ./target/release/terrane build plates/terrane_native --native -o /tmp/terrane-native-s1
-          /tmp/terrane-native-s1 build plates/terrane_native --native -o /tmp/terrane-native-s2
-          cmp /tmp/terrane-native-s1 /tmp/terrane-native-s2
-          /tmp/terrane-native-s2 bootstrap --check
-          /tmp/terrane-native-s2 verify plates/std/core
-          /tmp/terrane-native-s2 verify plates/examples
-          /tmp/terrane-native-s2 run plates/greeter
-          /tmp/terrane-native-s2 run plates/greeter -- World
-          /tmp/terrane-native-s2 test plates
+          mkdir -p /tmp/terrane-s1 /tmp/terrane-s2
+          for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
+            p="${spec%%:*}"; b="${spec##*:}"
+            ./target/release/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s1/$b"
+          done
+          for spec in "terrane:terrane" "terrane_verify:terrane-verify" "terrane_build:terrane-build" "terrane_net:terrane-net" "terrane_mcp:terrane-mcp"; do
+            p="${spec%%:*}"; b="${spec##*:}"
+            /tmp/terrane-s1/terrane build "plates/tools/$p" --native -o "/tmp/terrane-s2/$b"
+            cmp "/tmp/terrane-s1/$b" "/tmp/terrane-s2/$b"
+          done
+          /tmp/terrane-s2/terrane upgrade --check --json
+          /tmp/terrane-s2/terrane bootstrap --check
+          /tmp/terrane-s2/terrane verify plates/std/core
+          /tmp/terrane-s2/terrane verify plates/examples
+          /tmp/terrane-s2/terrane run plates/greeter
+          /tmp/terrane-s2/terrane run plates/greeter -- World
+          /tmp/terrane-s2/terrane test plates
 
   native-windows-x86_64:
     name: native-windows-x86_64
@@ -296,22 +313,38 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $s1 = "$env:TEMP\terrane-native-s1.exe"
-          $s2 = "$env:TEMP\terrane-native-s2.exe"
-          .\target\release\terrane.exe build plates/terrane_native --native -o $s1
-          & $s1 build plates/terrane_native --native -o $s2
-          if ($LASTEXITCODE -ne 0) { throw "Stage 1 self-rebuild failed ($LASTEXITCODE)" }
-          $h1 = (Get-FileHash $s1 -Algorithm SHA256).Hash
-          $h2 = (Get-FileHash $s2 -Algorithm SHA256).Hash
-          if ($h1 -ne $h2) { throw "Stage 1 ($h1) != Stage 2 ($h2)" }
-          Write-Host "Windows PE64 Stage 1 == Stage 2 bit-exact ($h1)"
-          & $s2 bootstrap --check
+          $s1 = "$env:TEMP\terrane-s1"
+          $s2 = "$env:TEMP\terrane-s2"
+          New-Item -ItemType Directory -Force -Path $s1, $s2 | Out-Null
+          $tools = @(
+            @("terrane", "terrane.exe"),
+            @("terrane_verify", "terrane-verify.exe"),
+            @("terrane_build", "terrane-build.exe"),
+            @("terrane_net", "terrane-net.exe"),
+            @("terrane_mcp", "terrane-mcp.exe")
+          )
+          foreach ($t in $tools) {
+            .\target\release\terrane.exe build "plates/tools/$($t[0])" --native -o "$s1\$($t[1])"
+            if ($LASTEXITCODE -ne 0) { throw "Stage 1 build failed for $($t[0]) ($LASTEXITCODE)" }
+          }
+          foreach ($t in $tools) {
+            & "$s1\terrane.exe" build "plates/tools/$($t[0])" --native -o "$s2\$($t[1])"
+            if ($LASTEXITCODE -ne 0) { throw "Stage 1 self-rebuild failed for $($t[0]) ($LASTEXITCODE)" }
+            $h1 = (Get-FileHash "$s1\$($t[1])" -Algorithm SHA256).Hash
+            $h2 = (Get-FileHash "$s2\$($t[1])" -Algorithm SHA256).Hash
+            if ($h1 -ne $h2) { throw "Stage 1 ($h1) != Stage 2 ($h2) for $($t[1])" }
+            Write-Host "Windows PE64 Stage 1 == Stage 2 bit-exact: $($t[1]) ($h1)"
+          }
+          $cli = "$s2\terrane.exe"
+          & $cli upgrade --check --json
+          if ($LASTEXITCODE -ne 0) { throw "upgrade --check failed ($LASTEXITCODE)" }
+          & $cli bootstrap --check
           if ($LASTEXITCODE -ne 0) { throw "bootstrap --check failed ($LASTEXITCODE)" }
-          & $s2 verify plates/std/core
+          & $cli verify plates/std/core
           if ($LASTEXITCODE -ne 0) { throw "verify std/core failed ($LASTEXITCODE)" }
-          & $s2 verify plates/examples
+          & $cli verify plates/examples
           if ($LASTEXITCODE -ne 0) { throw "verify examples failed ($LASTEXITCODE)" }
-          & $s2 run plates/greeter
+          & $cli run plates/greeter
           if ($LASTEXITCODE -ne 0) { throw "run greeter failed ($LASTEXITCODE)" }
-          & $s2 run plates/greeter -- World
+          & $cli run plates/greeter -- World
           if ($LASTEXITCODE -ne 0) { throw "run greeter -- World failed ($LASTEXITCODE)" }

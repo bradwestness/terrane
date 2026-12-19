@@ -1,0 +1,252 @@
+; Shared pure string, path, JSON escape, SMT query scanner, and sibling tool path utilities.
+(module tools/common/util
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+  (use cli/argv/tlv as tlv)
+
+  (fn release_version
+    (params)
+    (eff)
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body (ret "0.6.0")))
+
+  (fn has_suffix
+    (params (ref s bytes) (ref suf bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let sl (len s))
+      (let fl (len suf))
+      (if (lt sl fl) (then (ret false)))
+      (ret (call cur::slices_eq s (sub sl fl) fl suf 0 fl))))
+
+  (fn has_substring
+    (params (ref hay bytes) (ref needle bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let nl (len needle))
+      (if (eq nl 0) (then (ret true)))
+      (let hl (len hay))
+      (if (lt hl nl) (then (ret false)))
+      (let limit (sub hl nl))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i (add limit 1))))
+        (decreases (sub (add limit 1) i))
+        (le i limit)
+        (if (call cur::slices_eq hay i nl needle 0 nl) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn join_path
+    (params (ref dir bytes) (ref name bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let dl (len dir))
+      (let nl (len name))
+      (if (or (gt dl 65536) (gt nl 65536)) (then (ret (alloc_bytes 0))))
+      (let b (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes b dir))
+      (if (and (gt dl 0) (ne (load_u8 dir (sub dl 1)) 47))
+        (then (do (call sb::str_buf_push_u8 b 47))))
+      (do (call sb::str_buf_push_bytes b name))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn path_join2
+    (params (ref a bytes) (ref b bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (eq (len a) 0) (then (ret (subslice_bytes b 0 (len b)))))
+      (if (and (eq (len a) 1) (eq (load_u8 a 0) 46)) (then (ret (subslice_bytes b 0 (len b)))))
+      (ret (call join_path a b))))
+
+  (fn resolve_companion_trn
+    (params (ref spec_path bytes))
+    (eff alloc)
+    (ens (ge (len result) 9))
+    (ret bytes)
+    (body
+      (let n (len spec_path))
+      (if (gt n 65536) (then (ret ".trn/.trn")))
+      (let_mut slash -1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge slash -1) (lt slash n)))
+        (decreases (sub n i))
+        (lt i n)
+        (if (eq (load_u8 spec_path i) 47) (then (set slash i)))
+        (set i (add i 1)))
+      (let stem_start (add slash 1))
+      (let stem_raw_len (sub n stem_start))
+      (let stem_len (select (and (ge stem_raw_len 9) (call has_suffix spec_path ".trn.v.md")) (sub stem_raw_len 9) stem_raw_len))
+      (let b (call sb::str_buf_new 128))
+      (if (ge slash 0)
+        (then (do (call sb::str_buf_push_bytes b (subslice_bytes spec_path 0 (add slash 1))))))
+      (do (call sb::str_buf_push_bytes b ".trn/"))
+      (do (call sb::str_buf_push_bytes b (subslice_bytes spec_path stem_start stem_len)))
+      (do (call sb::str_buf_push_bytes b ".trn"))
+      (let out (call sb::str_buf_finish b))
+      (if (lt (len out) 9) (then (ret ".trn/.trn")))
+      (ret out)))
+
+  (fn resolve_companion_stem
+    (params (ref spec_path bytes))
+    (eff alloc)
+    (ens (ge (len result) 5))
+    (ret bytes)
+    (body
+      (let trn (call resolve_companion_trn spec_path))
+      (let n (len trn))
+      (if (and (ge n 9) (call has_suffix trn ".trn"))
+        (then (ret (subslice_bytes trn 0 (sub n 4)))))
+      (ret trn)))
+
+  (fn skip_u32_str
+    (params (ref b bytes) (val pos i64))
+    (eff)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let n (len b))
+      (if (or (lt pos 0) (lt n 4) (gt pos (sub n 4))) (then (ret -1)))
+      (let l (call tlv::read_u32_le b pos))
+      (let s (add pos 4))
+      (if (or (lt l 0) (gt l (sub n s))) (then (ret -1)))
+      (ret (add s l))))
+
+  (fn push_json_str
+    (params (mut out sb::StrBuf) (ref s bytes) (val start i64) (val length i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let slen (len s))
+      (if (or (lt start 0) (lt length 0) (gt start slen) (gt length (sub slen start)))
+        (then
+          (do (call sb::str_buf_push_bytes out "\"\""))
+          (ret unit)))
+      (do (call sb::str_buf_push_u8 out 34))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i length) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub length i))
+        (lt i length)
+        (let c (load_u8 s (add start i)))
+        (if (or (eq c 34) (eq c 92))
+          (then
+            (do (call sb::str_buf_push_u8 out 92))
+            (do (call sb::str_buf_push_u8 out c)))
+          (else
+            (if (eq c 10)
+              (then (do (call sb::str_buf_push_bytes out "\\n")))
+              (else
+                (if (eq c 13)
+                  (then (do (call sb::str_buf_push_bytes out "\\r")))
+                  (else
+                    (if (eq c 9)
+                      (then (do (call sb::str_buf_push_bytes out "\\t")))
+                      (else
+                        (if (ge c 32)
+                          (then (do (call sb::str_buf_push_u8 out c))))))))))))
+        (set i (add i 1)))
+      (do (call sb::str_buf_push_u8 out 34))
+      (ret unit)))
+
+  (fn push_bytes_lit
+    (params (mut out sb::StrBuf) (ref data bytes))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call sb::str_buf_push_u8 out 34))
+      (let n (len data))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge (get out count) 0) (le (get out count) (len (get out data)))))
+        (decreases (sub n i))
+        (lt i n)
+        (let b (load_u8 data i))
+        (if (and (ge b 32) (le b 126) (ne b 34) (ne b 92))
+          (then (do (call sb::str_buf_push_u8 out b)))
+          (else
+            (let hi (shr_u b 4))
+            (let lo (band b 15))
+            (do (call sb::str_buf_push_u8 out 92))
+            (do (call sb::str_buf_push_u8 out 120))
+            (do (call sb::str_buf_push_u8 out (select (lt hi 10) (add 48 hi) (add 87 hi))))
+            (do (call sb::str_buf_push_u8 out (select (lt lo 10) (add 48 lo) (add 87 lo))))))
+        (set i (add i 1)))
+      (do (call sb::str_buf_push_u8 out 34))
+      (ret unit)))
+
+  (fn sibling_tool_path
+    (params (ref self_exe bytes) (ref tool_name bytes) (val is_windows bool))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let n (len self_exe))
+      (let tl (len tool_name))
+      (if (or (gt n 65536) (gt tl 256)) (then (ret (alloc_bytes 0))))
+      (let_mut sep -1)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n) (ge sep -1) (lt sep n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 self_exe i))
+        (if (or (eq c 47) (eq c 92)) (then (set sep i)))
+        (set i (add i 1)))
+      (let b (call sb::str_buf_new 128))
+      (if (ge sep 0)
+        (then (do (call sb::str_buf_push_slice b self_exe 0 (add sep 1)))))
+      (do (call sb::str_buf_push_bytes b tool_name))
+      (if (or is_windows (call has_suffix self_exe ".exe"))
+        (then
+          (if (not (call has_suffix tool_name ".exe"))
+            (then (do (call sb::str_buf_push_bytes b ".exe"))))))
+      (ret (call sb::str_buf_finish b))))
+
+  (fn tool_name_for_id
+    (params (val tool_id i64))
+    (eff)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (eq tool_id 1) (then (ret "terrane-verify")))
+      (if (eq tool_id 2) (then (ret "terrane-build")))
+      (if (eq tool_id 3) (then (ret "terrane-net")))
+      (if (eq tool_id 4) (then (ret "terrane-mcp")))
+      (ret "")))
+
+  (fn is_unsat_response
+    (params (ref out bytes))
+    (eff)
+    (ret bool)
+    (body
+      (ret (and (ge (len out) 5) (call cur::slices_eq out 0 5 "unsat" 0 5)))))
+
+  (fn find_next_query
+    (params (ref smt bytes) (val from i64))
+    (eff)
+    (ens (ge result -1))
+    (ret i64)
+    (body
+      (let n (len smt))
+      (if (or (lt from 0) (lt n 8) (gt from (sub n 8))) (then (ret -1)))
+      (let limit (sub n 8))
+      (let_mut i from)
+      (while
+        (inv (and (ge i from) (le i (add limit 1))))
+        (decreases (sub (add limit 1) i))
+        (le i limit)
+        (if (and (or (eq i 0) (eq (load_u8 smt (sub i 1)) 10))
+                 (call cur::slices_eq smt i 8 ";@@QUERY" 0 8))
+          (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+)

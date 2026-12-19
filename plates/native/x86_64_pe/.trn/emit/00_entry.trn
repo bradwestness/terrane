@@ -23,7 +23,7 @@
         (let rb (add cs::OFF_IAT_REL (mul i 2)))
         (let doff (load t rb))
         (let iat_idx (load t (add rb 1)))
-        (if (and (ge doff 0) (le doff cs::MAX_CODE) (ge iat_idx 0) (lt iat_idx 32))
+        (if (and (ge doff 0) (le doff cs::MAX_CODE) (ge iat_idx 0) (lt iat_idx 34))
           (then
             (let tgt (add (add idata_delta pe::IAT_OFFSET_IN_IDATA) (mul iat_idx 8)))
             (do (call cs::patch_u32_le ctx doff (sub tgt (add doff 4))))))
