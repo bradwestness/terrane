@@ -20,14 +20,33 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn verify_and_emit_native_compiler() -> Vec<u8> {
+fn exe_path(dir: &Path, name: &str) -> PathBuf {
+    if cfg!(windows) {
+        dir.join(format!("{name}.exe"))
+    } else {
+        dir.join(name)
+    }
+}
+
+struct TargetCompilers {
+    arm64_macho: Vec<u8>,
+    x86_64_elf: Vec<u8>,
+    arm64_elf: Vec<u8>,
+    x86_64_pe: Vec<u8>,
+}
+
+fn verify_and_emit_target_plate(plate_rel: &str) -> Vec<u8> {
     let root = repo_root();
-    let spec_path = root.join("plates/native/emit.trn.v.md");
-    let spec_src = fs::read_to_string(&spec_path).expect("read plates/native/emit.trn.v.md");
-    let spec = parse_spec(&spec_src).expect("parse native/emit spec");
-    let mod_src = terrane::spec::read_module_source(&root.join("plates/native/.trn/emit"))
-        .expect("read plates/native/.trn/emit");
-    let module = terrane::wasm::parse_module(&mod_src).expect("parse native/emit module");
+    let spec_path = root.join(format!("plates/native/{plate_rel}/emit.trn.v.md"));
+    let spec_src = fs::read_to_string(&spec_path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", spec_path.display()));
+    let spec = parse_spec(&spec_src).unwrap_or_else(|e| panic!("parse {plate_rel} spec: {e:?}"));
+    let mod_src = terrane::spec::read_module_source(
+        &root.join(format!("plates/native/{plate_rel}/.trn/emit")),
+    )
+    .unwrap_or_else(|e| panic!("read {plate_rel} module: {e}"));
+    let module = terrane::wasm::parse_module(&mod_src)
+        .unwrap_or_else(|e| panic!("parse {plate_rel} module: {e}"));
     let roots = vec![root.join("plates")];
     let cfg = VerifyConfig {
         z3: Z3Config::default(),
@@ -37,12 +56,22 @@ fn verify_and_emit_native_compiler() -> Vec<u8> {
     let report = verify_module_against_spec(&spec, &module, &cfg);
     assert!(
         report.passed,
-        "native/emit failed verification: {:#?}",
+        "native/{plate_rel}/emit failed verification: {:#?}",
         report.failures
     );
     let linked = terrane::spec::resolve_and_link(&spec, &module, &roots)
-        .expect("resolve and link native/emit");
-    terrane::wasm::emit_wasm(&linked.module).expect("emit native/emit wasm")
+        .unwrap_or_else(|e| panic!("resolve and link {plate_rel}: {e:#?}"));
+    terrane::wasm::emit_wasm(&linked.module)
+        .unwrap_or_else(|e| panic!("emit {plate_rel} wasm: {e}"))
+}
+
+fn verify_and_emit_native_compiler() -> TargetCompilers {
+    TargetCompilers {
+        arm64_macho: verify_and_emit_target_plate("arm64_macho"),
+        x86_64_elf: verify_and_emit_target_plate("x86_64_elf"),
+        arm64_elf: verify_and_emit_target_plate("arm64_elf"),
+        x86_64_pe: verify_and_emit_target_plate("x86_64_pe"),
+    }
 }
 
 fn compile_native(compiler_wasm: &[u8], export: &str, src: &str) -> Result<Vec<u8>, String> {
@@ -87,8 +116,20 @@ fn assert_valid_macho_arm64(bin: &[u8]) {
         0x0100_000c,
         "expected CPU_TYPE_ARM64"
     );
-    // SuperBlob at start of __LINKEDIT (first 16 KB boundary <= len)
-    let page_aligned = (bin.len() / 0x4000) * 0x4000;
+    // Locate LC_CODE_SIGNATURE (cmd = 29) to find exact SuperBlob offset for any binary size.
+    let ncmds = u32::from_le_bytes(bin[16..20].try_into().unwrap()) as usize;
+    let mut off = 32usize;
+    let mut cs_off = None;
+    for _ in 0..ncmds {
+        let cmd = u32::from_le_bytes(bin[off..off + 4].try_into().unwrap());
+        let cmdsize = u32::from_le_bytes(bin[off + 4..off + 8].try_into().unwrap()) as usize;
+        if cmd == 29 {
+            cs_off = Some(u32::from_le_bytes(bin[off + 8..off + 12].try_into().unwrap()) as usize);
+            break;
+        }
+        off += cmdsize;
+    }
+    let page_aligned = cs_off.expect("expected LC_CODE_SIGNATURE load command");
     assert_eq!(
         u32::from_be_bytes(bin[page_aligned..page_aligned + 4].try_into().unwrap()),
         0xfade_0cc0,
@@ -126,14 +167,69 @@ fn assert_valid_elf64_x86_64(bin: &[u8]) {
     );
 }
 
-#[cfg(unix)]
+fn assert_valid_elf64_arm64(bin: &[u8]) {
+    assert!(bin.len() > 4096, "ARM64 ELF64 must exceed 4 KB header pad");
+    assert_eq!(&bin[0..4], b"\x7fELF", "expected ELF magic");
+    assert_eq!(bin[4], 2, "expected ELFCLASS64");
+    assert_eq!(
+        u16::from_le_bytes(bin[16..18].try_into().unwrap()),
+        2,
+        "expected ET_EXEC"
+    );
+    assert_eq!(
+        u16::from_le_bytes(bin[18..20].try_into().unwrap()),
+        183,
+        "expected EM_AARCH64"
+    );
+    assert_eq!(
+        u64::from_le_bytes(bin[24..32].try_into().unwrap()),
+        0x40_1000,
+        "expected e_entry = 0x401000"
+    );
+}
+
+fn assert_valid_pe64_x86_64(bin: &[u8]) {
+    assert!(bin.len() >= 1024, "PE64 must exceed 1024 bytes");
+    assert_eq!(&bin[0..2], b"MZ", "expected DOS MZ magic");
+    let pe_off = u32::from_le_bytes(bin[60..64].try_into().unwrap()) as usize;
+    assert_eq!(pe_off, 64, "expected e_lfanew = 64");
+    assert_eq!(&bin[pe_off..pe_off + 4], b"PE\0\0", "expected PE signature");
+    assert_eq!(
+        u16::from_le_bytes(bin[pe_off + 4..pe_off + 6].try_into().unwrap()),
+        0x8664,
+        "expected IMAGE_FILE_MACHINE_AMD64"
+    );
+    assert_eq!(
+        u16::from_le_bytes(bin[pe_off + 6..pe_off + 8].try_into().unwrap()),
+        2,
+        "expected 2 PE sections (.text, .idata)"
+    );
+    assert_eq!(
+        u16::from_le_bytes(bin[pe_off + 24..pe_off + 26].try_into().unwrap()),
+        0x020b,
+        "expected PE32+ magic 0x020B"
+    );
+    assert!(
+        bin.windows(12).any(|w| w == b"kernel32.dll"),
+        "PE64 .idata must import kernel32.dll"
+    );
+    assert!(
+        bin.windows(10).any(|w| w == b"ws2_32.dll"),
+        "PE64 .idata must import ws2_32.dll"
+    );
+}
+
 fn run_native_binary(bin: &[u8], tag: &str) -> (i32, String) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = std::env::temp_dir().join(format!("terrane_native_{}_{}", std::process::id(), tag));
     let _ = fs::create_dir_all(&dir);
-    let exe = dir.join("prog");
+    let exe_name = if cfg!(windows) { "prog.exe" } else { "prog" };
+    let exe = dir.join(exe_name);
     fs::write(&exe, bin).expect("write native executable");
-    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).expect("chmod +x");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).expect("chmod +x");
+    }
     let out = Command::new(&exe)
         .output()
         .unwrap_or_else(|e| panic!("failed to execute {}: {e}", exe.display()));
@@ -146,14 +242,28 @@ fn run_native_binary(bin: &[u8], tag: &str) -> (i32, String) {
     (code, stdout)
 }
 
-fn check_program(compiler_wasm: &[u8], tag: &str, src: &str, want_exit: i32, want_stdout: &str) {
-    let macho = compile_native(compiler_wasm, "emit_native_macho_arm64", src)
+fn check_program(
+    compilers: &TargetCompilers,
+    tag: &str,
+    src: &str,
+    want_exit: i32,
+    want_stdout: &str,
+) {
+    let macho = compile_native(&compilers.arm64_macho, "emit_native_macho_arm64", src)
         .unwrap_or_else(|e| panic!("ARM64 Mach-O compile failed for {tag}: {e}"));
     assert_valid_macho_arm64(&macho);
 
-    let elf = compile_native(compiler_wasm, "emit_native_elf64_x86_64", src)
+    let elf = compile_native(&compilers.x86_64_elf, "emit_native_elf64_x86_64", src)
         .unwrap_or_else(|e| panic!("x86-64 ELF64 compile failed for {tag}: {e}"));
     assert_valid_elf64_x86_64(&elf);
+
+    let arm_elf = compile_native(&compilers.arm64_elf, "emit_native_elf64_arm64", src)
+        .unwrap_or_else(|e| panic!("ARM64 ELF64 compile failed for {tag}: {e}"));
+    assert_valid_elf64_arm64(&arm_elf);
+
+    let pe = compile_native(&compilers.x86_64_pe, "emit_native_pe64_x86_64", src)
+        .unwrap_or_else(|e| panic!("x86-64 PE64 compile failed for {tag}: {e}"));
+    assert_valid_pe64_x86_64(&pe);
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
@@ -173,6 +283,20 @@ fn check_program(compiler_wasm: &[u8], tag: &str, src: &str, want_exit: i32, wan
             stdout, want_stdout,
             "x86-64 ELF64 stdout mismatch for {tag}"
         );
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        let (code, stdout) = run_native_binary(&arm_elf, tag);
+        assert_eq!(code, want_exit, "ARM64 ELF64 exit code mismatch for {tag}");
+        assert_eq!(stdout, want_stdout, "ARM64 ELF64 stdout mismatch for {tag}");
+    }
+
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        let (code, stdout) = run_native_binary(&pe, tag);
+        assert_eq!(code, want_exit, "x86-64 PE64 exit code mismatch for {tag}");
+        assert_eq!(stdout, want_stdout, "x86-64 PE64 stdout mismatch for {tag}");
     }
 
     let _ = (want_exit, want_stdout, Path::new(""));
@@ -269,7 +393,7 @@ fn native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64() {
 
     // Error handling: missing main & invalid source.
     let no_main = compile_native(
-        &compiler_wasm,
+        &compiler_wasm.arm64_macho,
         "emit_native_macho_arm64",
         "(module m (fn helper (params) (eff) (ret i64) (body (ret 1))))",
     );
@@ -279,7 +403,7 @@ fn native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64() {
     );
 }
 
-fn check_arena_and_mem_programs(compiler_wasm: &[u8]) {
+fn check_arena_and_mem_programs(compiler_wasm: &TargetCompilers) {
     // 5. Kernel SYS_mmap bump-arena, bytes/buf, overlapping copy_bytes, zero-copy subslice,
     //    first-class string literal expressions, and dynamic io.write_bytes.
     let prog_mem = r#"
@@ -338,7 +462,7 @@ fn check_arena_and_mem_programs(compiler_wasm: &[u8]) {
     check_program(compiler_wasm, "scope", prog_scope, 50, "");
 }
 
-fn check_adt_switch_and_std_sha256(compiler_wasm: &[u8]) {
+fn check_adt_switch_and_std_sha256(compiler_wasm: &TargetCompilers) {
     // 7. Structs with colliding field names, payload enums + match, and switch with hex consts.
     let prog_adt = r"
 (module prog/adt
@@ -413,7 +537,7 @@ fn check_adt_switch_and_std_sha256(compiler_wasm: &[u8]) {
     );
 }
 
-fn check_native_fs_syscalls(compiler_wasm: &[u8]) {
+fn check_native_fs_syscalls(compiler_wasm: &TargetCompilers) {
     // 9. Direct-kernel POSIX fs.* syscalls (open/write/read/close/unlink) + std/alloc/sha256:
     //    writes "abc" to a temp file, verifies exists -> reads back -> hashes with SHA-256 -> deletes -> verifies gone!
     let tmp_file =
@@ -468,7 +592,7 @@ fn check_native_fs_syscalls(compiler_wasm: &[u8]) {
     );
 }
 
-fn check_native_self_hosted_compiler_frontend(compiler_wasm: &[u8]) {
+fn check_native_self_hosted_compiler_frontend(compiler_wasm: &TargetCompilers) {
     // 10. True native self-hosting milestone: compile Terrane's OWN Stage-1A/1B compiler passes
     //     (`compiler/sexpr_lexer` + `compiler/sexpr_parser`) into a standalone native binary that
     //     reads `plates/compiler/.trn/sexpr_lexer.trn` from disk via direct kernel syscalls,
@@ -522,9 +646,59 @@ fn check_native_self_hosted_compiler_frontend(compiler_wasm: &[u8]) {
     );
 }
 
+fn host_target_spec(
+    compilers: &TargetCompilers,
+) -> (&'static str, &'static str, &'static str, &[u8]) {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => (
+            "native/arm64_macho/emit",
+            "emit_native_macho_arm64",
+            "emit_native_macho_arm64",
+            &compilers.arm64_macho,
+        ),
+        ("linux", "aarch64") => (
+            "native/arm64_elf/emit",
+            "emit_native_elf64_arm64",
+            "emit_native_elf64_arm64",
+            &compilers.arm64_elf,
+        ),
+        ("windows", "x86_64") => (
+            "native/x86_64_pe/emit",
+            "emit_native_pe64_x86_64",
+            "emit_native_pe64_x86_64",
+            &compilers.x86_64_pe,
+        ),
+        _ => (
+            "native/x86_64_elf/emit",
+            "emit_native_elf64_x86_64",
+            "emit_native_elf64_x86_64",
+            &compilers.x86_64_elf,
+        ),
+    }
+}
+
+fn assert_all_four_targets_compile(compilers: &TargetCompilers, self_src: &str) {
+    assert_valid_macho_arm64(
+        &compile_native(&compilers.arm64_macho, "emit_native_macho_arm64", self_src)
+            .expect("cross-compile arm64_macho"),
+    );
+    assert_valid_elf64_x86_64(
+        &compile_native(&compilers.x86_64_elf, "emit_native_elf64_x86_64", self_src)
+            .expect("cross-compile x86_64_elf"),
+    );
+    assert_valid_elf64_arm64(
+        &compile_native(&compilers.arm64_elf, "emit_native_elf64_arm64", self_src)
+            .expect("cross-compile arm64_elf"),
+    );
+    assert_valid_pe64_x86_64(
+        &compile_native(&compilers.x86_64_pe, "emit_native_pe64_x86_64", self_src)
+            .expect("cross-compile x86_64_pe"),
+    );
+}
+
 #[test]
 fn native_compiler_reaches_bit_exact_stage2_eq_stage3_fixed_point() {
-    let compiler_wasm = verify_and_emit_native_compiler();
+    let compilers = verify_and_emit_native_compiler();
     let dir = std::env::temp_dir().join(format!("terrane_native_fp_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create fixed-point temp dir");
@@ -532,11 +706,7 @@ fn native_compiler_reaches_bit_exact_stage2_eq_stage3_fixed_point() {
     let out_path = dir.join("out.bin");
     let in_str = in_path.to_string_lossy().replace('\\', "/");
     let out_str = out_path.to_string_lossy().replace('\\', "/");
-
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    let (emit_fn, wasm_export) = ("emit_native_macho_arm64", "emit_native_macho_arm64");
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    let (emit_fn, wasm_export) = ("emit_native_elf64_x86_64", "emit_native_elf64_x86_64");
+    let (use_mod, emit_fn, wasm_export, host_wasm) = host_target_spec(&compilers);
 
     let spec_md = r"
 # prog/native_self_host
@@ -551,7 +721,7 @@ fn native_compiler_reaches_bit_exact_stage2_eq_stage3_fixed_point() {
     let mod_src = format!(
         r#"
 (module prog/native_self_host
-  (use native/emit as emit)
+  (use {use_mod} as emit)
   (fn main (params) (eff alloc fs) (ret i64)
     (body
       (let src (host fs.read_bytes "{in_str}"))
@@ -570,38 +740,35 @@ fn native_compiler_reaches_bit_exact_stage2_eq_stage3_fixed_point() {
     fs::write(&in_path, self_src.as_bytes()).expect("write in.trn");
 
     // Stage 1: compile the entire native compiler itself through Wasmtime -> Stage 1 native binary!
-    let stage1 = compile_native(&compiler_wasm, wasm_export, &self_src).unwrap_or_else(|e| {
+    let stage1 = compile_native(host_wasm, wasm_export, &self_src).unwrap_or_else(|e| {
         panic!(
             "Stage 1 native self-compile failed (src={} B): {e}",
             self_src.len()
         )
     });
-    let other_export = if wasm_export == "emit_native_macho_arm64" {
-        "emit_native_elf64_x86_64"
-    } else {
-        "emit_native_macho_arm64"
-    };
-    let other_bin = compile_native(&compiler_wasm, other_export, &self_src)
-        .unwrap_or_else(|e| panic!("Cross-target native self-compile failed: {e}"));
-    if wasm_export == "emit_native_macho_arm64" {
-        assert_valid_macho_arm64(&stage1);
-        assert_valid_elf64_x86_64(&other_bin);
-    } else {
-        assert_valid_elf64_x86_64(&stage1);
-        assert_valid_macho_arm64(&other_bin);
-    }
+    assert_all_four_targets_compile(&compilers, &self_src);
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64")
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
     ))]
     {
-        use std::os::unix::fs::PermissionsExt;
         let run_stage = |bin: &[u8], name: &str| -> Vec<u8> {
-            let exe = dir.join(name);
+            let exe_name = if cfg!(windows) {
+                format!("{name}.exe")
+            } else {
+                name.to_owned()
+            };
+            let exe = dir.join(exe_name);
             let _ = fs::remove_file(&out_path);
             fs::write(&exe, bin).expect("write stage exe");
-            fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).expect("chmod +x");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).expect("chmod +x");
+            }
             let out = Command::new(&exe)
                 .output()
                 .unwrap_or_else(|e| panic!("failed executing {name}: {e}"));
@@ -645,7 +812,7 @@ fn cli_emit_and_build_native_produce_runnable_executables() {
 
     // 1. `terrane emit <file> -o <out> --native`
     let trn_file = dir.join("hello.trn");
-    let emit_out = dir.join("hello_native");
+    let emit_out = exe_path(&dir, "hello_native");
     fs::write(
         &trn_file,
         "(module hello (fn main (params) (eff io) (ret i64) (body (do (host io.write_bytes \"terrane-native-ok\\n\")) (ret 0))))",
@@ -681,7 +848,7 @@ fn cli_emit_and_build_native_produce_runnable_executables() {
         "(module demo/main (fn main (params) (eff alloc io) (ret i64) (body (let hex (call std/alloc/sha256::sha256_hex \"abc\")) (do (host io.write_bytes hex) (host io.write_bytes \"\\n\")) (ret 0))))",
     )
     .expect("write main.trn");
-    let build_out = dir.join("demo_native");
+    let build_out = exe_path(&dir, "demo_native");
     let build_res = std::process::Command::new(bin)
         .current_dir(repo_root())
         .args(["build"])
@@ -698,7 +865,9 @@ fn cli_emit_and_build_native_produce_runnable_executables() {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64")
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
     ))]
     {
         let r1 = std::process::Command::new(&emit_out)
@@ -745,7 +914,7 @@ fn native_cli_syscalls_and_argv_router_execute_bare_metal() {
       (if (and mk1 mk2 wr ex) (then (ret 0)) (else (ret 9))))))"#
     );
     let sys_trn = dir.join("cli_sys.trn");
-    let sys_bin = dir.join("cli_sys_bin");
+    let sys_bin = exe_path(&dir, "cli_sys_bin");
     fs::write(&sys_trn, &sys_src).expect("write cli_sys.trn");
     let emit_sys = std::process::Command::new(bin)
         .args(["emit"])
@@ -763,7 +932,9 @@ fn native_cli_syscalls_and_argv_router_execute_bare_metal() {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64")
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
     ))]
     {
         use std::io::Write;
@@ -826,7 +997,7 @@ fn native_cli_argv_router_executes_bare_metal() {
         terrane::spec::resolve_and_link(&router_spec, &router_mod, &[repo_root().join("plates")])
             .expect("link cli/argv/router");
     let router_trn = dir.join("native_router.trn");
-    let router_bin = dir.join("native_router_bin");
+    let router_bin = exe_path(&dir, "native_router_bin");
     fs::write(
         &router_trn,
         terrane::ir::format_module(&linked_router.module),
@@ -848,7 +1019,9 @@ fn native_cli_argv_router_executes_bare_metal() {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64")
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
     ))]
     {
         let r_ver = std::process::Command::new(&router_bin)
@@ -916,7 +1089,7 @@ fn native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal() {
         terrane::spec::resolve_and_link(&prover_spec, &prover_mod, &[repo_root().join("plates")])
             .expect("link compiler/{sexpr_lexer,sexpr_parser,smt_vcgen}");
     let prover_trn = dir.join("native_prover.trn");
-    let prover_bin = dir.join("native_prover_bin");
+    let prover_bin = exe_path(&dir, "native_prover_bin");
     fs::write(&prover_trn, terrane::ir::format_module(&linked.module))
         .expect("write native_prover.trn");
 
@@ -949,7 +1122,9 @@ fn native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal() {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64")
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
     ))]
     {
         let r_good = std::process::Command::new(&prover_bin)
@@ -988,7 +1163,7 @@ fn native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn assert_dual_target_native_cli(root: &std::path::Path) {
+fn assert_quad_target_native_cli(root: &std::path::Path) {
     let built_plate = terrane::spec::build_executable_plate_with_mode(
         "terrane_native",
         &root.join("plates"),
@@ -998,9 +1173,23 @@ fn assert_dual_target_native_cli(root: &std::path::Path) {
     )
     .expect("link terrane_native plate");
     let linked_src = terrane::ir::format_module(&built_plate.module);
-    for (export, magic) in [
-        ("emit_native_macho_arm64", &[0xcf, 0xfa, 0xed, 0xfe][..]),
-        ("emit_native_elf64_x86_64", &[0x7f, b'E', b'L', b'F'][..]),
+    for (export, check) in [
+        (
+            "emit_native_macho_arm64",
+            assert_valid_macho_arm64 as fn(&[u8]),
+        ),
+        (
+            "emit_native_elf64_x86_64",
+            assert_valid_elf64_x86_64 as fn(&[u8]),
+        ),
+        (
+            "emit_native_elf64_arm64",
+            assert_valid_elf64_arm64 as fn(&[u8]),
+        ),
+        (
+            "emit_native_pe64_x86_64",
+            assert_valid_pe64_x86_64 as fn(&[u8]),
+        ),
     ] {
         let raw = terrane::wasm::call_cli_bytes(
             export,
@@ -1014,7 +1203,7 @@ fn assert_dual_target_native_cli(root: &std::path::Path) {
             "{export} error: {}",
             String::from_utf8_lossy(&raw[1..])
         );
-        assert!(raw[1..].starts_with(magic), "{export} bad binary magic");
+        check(&raw[1..]);
     }
 }
 
@@ -1025,9 +1214,13 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
     let dir = std::env::temp_dir().join(format!("terrane_native_cli_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp dir");
-    assert_dual_target_native_cli(&root);
+    assert_quad_target_native_cli(&root);
 
-    let native_cli = dir.join("terrane-native");
+    let native_cli = dir.join(if cfg!(windows) {
+        "terrane-native.exe"
+    } else {
+        "terrane-native"
+    });
     let build = std::process::Command::new(bin)
         .current_dir(&root)
         .args(["build", "plates/terrane_native", "--native", "-o"])
@@ -1042,7 +1235,9 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64")
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
     ))]
     {
         let run_cli = |args: &[&str]| {
@@ -1065,7 +1260,7 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
 
         let lint_all = run_cli(&["lint", "plates"]);
         assert_eq!(lint_all.status.code(), Some(0));
-        assert!(String::from_utf8_lossy(&lint_all.stdout).contains("181 spec(s)"));
+        assert!(String::from_utf8_lossy(&lint_all.stdout).contains("193 spec(s)"));
 
         let vfy = run_cli(&["verify", "plates/std/core/fmt.trn.v.md"]);
         assert_eq!(vfy.status.code(), Some(0));
@@ -1098,7 +1293,7 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
             .expect("zero-Rust terrane-native emitted valid WebAssembly");
 
         let hi_trn = dir.join("hi.trn");
-        let hi_bin = dir.join("hi_bin");
+        let hi_bin = exe_path(&dir, "hi_bin");
         fs::write(
             &hi_trn,
             "(module hi (fn main (params) (eff io) (ret i64) (body (do (host io.write_bytes \"hello-from-zero-rust-terrane\\n\")) (ret 0))))",
@@ -1131,14 +1326,16 @@ fn standalone_zero_rust_native_terrane_cli_executes_full_toolchain() {
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
 ))]
 fn assert_native_plate_build_and_self_rebuild(
     native_cli: &std::path::Path,
     root: &std::path::Path,
     dir: &std::path::Path,
 ) {
-    let greeter_bin = dir.join("greeter_from_native");
+    let greeter_bin = exe_path(dir, "greeter_from_native");
     let gb = std::process::Command::new(native_cli)
         .current_dir(root)
         .args(["build", "plates/greeter", "--native", "-o"])
@@ -1158,7 +1355,7 @@ fn assert_native_plate_build_and_self_rebuild(
     assert_eq!(String::from_utf8_lossy(&gr.stdout), "Hello, Terrane!\n");
 
     // Zero-Rust Stage 1 == Stage 2 bit-exact self-rebuild of terrane-native itself!
-    let stage2_cli = dir.join("terrane_native_stage2");
+    let stage2_cli = exe_path(dir, "terrane_native_stage2");
     let s2 = std::process::Command::new(native_cli)
         .current_dir(root)
         .args(["build", "plates/terrane_native", "--native", "-o"])
@@ -1236,13 +1433,16 @@ fn assert_native_plate_build_and_self_rebuild(
     assert_native_stage2_bootstrap_test_graph(&stage2_cli, root);
     assert_native_policy_caps_and_complexity(&stage2_cli, root);
     assert_native_component_emit_and_compose(&stage2_cli, root);
+    #[cfg(unix)]
     assert_native_oci_push_and_pull(&stage2_cli, root);
     assert_native_serve_orders_api(&stage2_cli, root);
 }
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
 ))]
 fn assert_native_stage2_bootstrap_test_graph(
     self_rebuilt: &std::path::Path,
@@ -1339,7 +1539,9 @@ fn assert_native_stage2_bootstrap_test_graph(
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
 ))]
 fn assert_native_mcp_stdio(native_cli: &std::path::Path, root: &std::path::Path) {
     use std::io::Write;
@@ -1414,7 +1616,9 @@ fn assert_native_mcp_stdio(native_cli: &std::path::Path, root: &std::path::Path)
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
 ))]
 fn assert_native_policy_caps_and_complexity(native_cli: &std::path::Path, root: &std::path::Path) {
     let tmp = std::env::temp_dir().join(format!("terrane_native_policy_{}", std::process::id()));
@@ -1472,7 +1676,9 @@ fn assert_native_policy_caps_and_complexity(native_cli: &std::path::Path, root: 
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
 ))]
 fn assert_native_component_emit_and_compose(native_cli: &std::path::Path, root: &std::path::Path) {
     let tmp = std::env::temp_dir().join(format!("terrane_native_comp_{}", std::process::id()));
@@ -1537,7 +1743,8 @@ fn assert_native_component_emit_and_compose(native_cli: &std::path::Path, root: 
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64")
 ))]
 #[allow(clippy::too_many_lines)]
 fn assert_native_oci_push_and_pull(native_cli: &std::path::Path, root: &std::path::Path) {
@@ -1727,7 +1934,9 @@ fn assert_native_oci_push_and_pull(native_cli: &std::path::Path, root: &std::pat
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
 ))]
 #[allow(clippy::too_many_lines)]
 fn assert_native_serve_orders_api(native_cli: &std::path::Path, root: &std::path::Path) {
@@ -1839,7 +2048,9 @@ fn assert_native_serve_orders_api(native_cli: &std::path::Path, root: &std::path
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
 ))]
 fn assert_native_verify_scenarios_and_witness(
     native_cli: &std::path::Path,
@@ -1927,7 +2138,9 @@ fn assert_native_verify_scenarios_and_witness(
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
 ))]
 fn assert_native_verify_fuzz_and_witness(native_cli: &std::path::Path, root: &std::path::Path) {
     for (spec, min_examples) in [
@@ -1987,7 +2200,9 @@ fn assert_native_verify_fuzz_and_witness(native_cli: &std::path::Path, root: &st
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
 ))]
 fn assert_native_cli_json_parity(native_cli: &std::path::Path, root: &std::path::Path) {
     let run_json = |args: &[&str]| -> serde_json::Value {
@@ -2084,7 +2299,9 @@ fn assert_native_cli_json_parity(native_cli: &std::path::Path, root: &std::path:
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64")
 ))]
 fn assert_native_verify_imports_e2e(native_cli: &std::path::Path, tmp: &std::path::Path) {
     let imp_dir = tmp.join("imp_test");

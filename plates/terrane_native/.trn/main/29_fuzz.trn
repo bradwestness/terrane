@@ -201,7 +201,7 @@
         (do (call sb::str_buf_push_bytes body_sb (call sb::str_buf_finish pre)))
         (do (call sb::str_buf_push_bytes body_sb "    (if (not "))
         (do (call sb::str_buf_push_bytes body_sb (call sb::str_buf_finish call_sb)))
-        (do (call sb::str_buf_push_bytes body_sb ") (then (let _fw (host fs.write_bytes \"/tmp/terrane_native_fuzz_wit\" "))
+        (do (call sb::str_buf_push_bytes body_sb ") (then (let _fw (host fs.write_bytes (select (host fs.exists \"C:\\\\Windows\\\\System32\\\\kernel32.dll\") \".terrane_tmp_terrane_native_fuzz_wit\" \"/tmp/terrane_native_fuzz_wit\") "))
         (do (call srv_push_bytes_lit body_sb (call sb::str_buf_finish wit_sb)))
         (do (call sb::str_buf_push_bytes body_sb ")) (ret 2)))\n"))
         (set emitted (add emitted 1))

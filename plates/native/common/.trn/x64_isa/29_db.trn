@@ -1,0 +1,245 @@
+; OS-agnostic x86-64 core runtime helpers (alloc/copy/db) and host call dispatchers.
+(module native/common/x64_isa
+  (use native/common/state as cs)
+
+  (fn x64_emit_rt_db_has
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (store st 40 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x4d\x8b\x47\x10\x4d\x8d\x4f\x20\x4c\x8b\x17\x4c\x8b\x5f\x08\x31\xc9\x4c\x39\xc1\x7d\x2f\x49\x8b\x01\x48\x85\xc0\x74\x1e\x4c\x39\x10\x75\x19\x48\x8b\x50\x08\x31\xf6\x4c\x39\xd6\x7d\x1a\x41\x8a\x04\x33\x3a\x04\x32\x75\x05\x48\xff\xc6\xeb\xed\x49\x83\xc1\x10"))
+      (do (call cs::emit_raw_bytes ctx "\x48\xff\xc1\xeb\xcc\x31\xc0\xc3\xb8\x01\x00\x00\x00\xc3"))))
+
+  (fn x64_emit_rt_db_get
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (store st 41 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x4d\x8b\x47\x10\x4d\x8d\x4f\x20\x4c\x8b\x17\x4c\x8b\x5f\x08\x31\xc9\x4c\x39\xc1\x7d\x2f\x49\x8b\x01\x48\x85\xc0\x74\x1e\x4c\x39\x10\x75\x19\x48\x8b\x50\x08\x31\xf6\x4c\x39\xd6\x7d\x2e\x41\x8a\x04\x33\x3a\x04\x32\x75\x05\x48\xff\xc6\xeb\xed\x49\x83\xc1\x10"))
+      (do (call cs::emit_raw_bytes ctx "\x48\xff\xc1\xeb\xcc\x4c\x89\xf0\x48\x8d\x50\x10\x48\xc7\x00\x00\x00\x00\x00\x48\x89\x50\x08\x49\x83\xc6\x10\xc3\x49\x8b\x41\x08\xc3"))))
+
+  (fn x64_emit_rt_db_put
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (store st 42 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x53\x41\x54\x4d\x8b\x47\x10\x4d\x8d\x4f\x20\x4c\x8b\x17\x4c\x8b\x5f\x08\x31\xc9\x31\xdb\x4c\x39\xc1\x7d\x3b\x49\x8b\x01\x48\x85\xc0\x75\x0a\x48\x85\xdb\x75\x25\x4c\x89\xcb\xeb\x20\x4c\x39\x10\x75\x1b\x48\x8b\x50\x08\x45\x31\xe4\x4d\x39\xd4\x7d\x53\x43\x8a"))
+      (do (call cs::emit_raw_bytes ctx "\x04\x23\x42\x3a\x04\x22\x75\x05\x49\xff\xc4\xeb\xec\x49\x83\xc1\x10\x48\xff\xc1\xeb\xc0\x48\x85\xdb\x74\x10\x48\x89\x3b\x48\x89\x73\x08\xb8\x01\x00\x00\x00\x41\x5c\x5b\xc3\x49\x81\xf8\xfe\x0f\x00\x00\x7d\x17\x49\x89\x39\x49\x89\x71\x08\x49\xff\xc0\x4d\x89"))
+      (do (call cs::emit_raw_bytes ctx "\x47\x10\xb8\x01\x00\x00\x00\x41\x5c\x5b\xc3\x31\xc0\x41\x5c\x5b\xc3\x49\x89\x71\x08\xb8\x01\x00\x00\x00\x41\x5c\x5b\xc3"))))
+
+  (fn x64_emit_rt_db_delete
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (store st 43 (load st 0))
+      (do (call cs::emit_raw_bytes ctx "\x4d\x8b\x47\x10\x4d\x8d\x4f\x20\x4c\x8b\x17\x4c\x8b\x5f\x08\x31\xc9\x4c\x39\xc1\x7d\x2f\x49\x8b\x01\x48\x85\xc0\x74\x1e\x4c\x39\x10\x75\x19\x48\x8b\x50\x08\x31\xf6\x4c\x39\xd6\x7d\x1a\x41\x8a\x04\x33\x3a\x04\x32\x75\x05\x48\xff\xc6\xeb\xed\x49\x83\xc1\x10"))
+      (do (call cs::emit_raw_bytes ctx "\x48\xff\xc1\xeb\xcc\x31\xc0\xc3\x49\xc7\x01\x00\x00\x00\x00\x49\xc7\x41\x08\x00\x00\x00\x00\xb8\x01\x00\x00\x00\xc3"))))
+
+  (fn x64_emit_rt_core
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (do (call x64_emit_rt_alloc_zero ctx))
+      (do (call x64_emit_rt_copy_bytes ctx))
+      (do (call x64_emit_rt_db_has ctx))
+      (do (call x64_emit_rt_db_get ctx))
+      (do (call x64_emit_rt_db_put ctx))
+      (do (call x64_emit_rt_db_delete ctx))))
+
+  (fn x64_emit_fs_host
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (ret bool)
+    (body
+      (if (call cs::node_eq_lit src ast op_n "fs.write_bytes")
+        (then
+          (let data_n (call cs::ast_next ast arg_n))
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_emit_expr ctx src ast data_n (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_pop_param_reg ctx 1))
+          (do (call x64_pop_param_reg ctx 0))
+          (do (call x64_call_rt ctx 21))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.read_bytes")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 22))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.exists")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 23))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.delete")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 24))
+          (ret true)))
+      (ret false)))
+
+  (fn x64_emit_cli_host
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (ret bool)
+    (body
+      (if (call cs::node_eq_lit src ast op_n "io.args")
+        (then
+          (do (call x64_call_rt ctx 26))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "io.write_err")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 27))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "io.read_stdin")
+        (then
+          (do (call x64_call_rt ctx 28))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.mkdir")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 29))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "smt.z3")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 30))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.chmod_exec")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 31))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.list")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 32))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.exec")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 33))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.exec_args")
+        (then
+          (let a2 (call cs::ast_next ast arg_n))
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_pop_param_reg ctx 1))
+          (do (call x64_pop_param_reg ctx 0))
+          (do (call x64_call_rt ctx 34))
+          (ret true)))
+      (ret false)))
+
+  (fn x64_emit_net_db_host
+    (params (mut ctx cs::EmitState) (ref src bytes) (ref ast buf) (val op_n i64) (val arg_n i64) (val depth i64))
+    (eff alloc)
+    (req (and (ge depth 0) (le depth cs::MAX_RECUR)))
+    (ret bool)
+    (body
+      (if (call cs::node_eq_lit src ast op_n "net.tcp_listen")
+        (then
+          (let a2 (call cs::ast_next ast arg_n))
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_pop_param_reg ctx 1))
+          (do (call x64_pop_param_reg ctx 0))
+          (do (call x64_call_rt ctx 35))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "net.tcp_accept")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 36))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "net.tcp_read")
+        (then
+          (let a2 (call cs::ast_next ast arg_n))
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_pop_param_reg ctx 1))
+          (do (call x64_pop_param_reg ctx 0))
+          (do (call x64_call_rt ctx 37))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "net.tcp_write")
+        (then
+          (let a2 (call cs::ast_next ast arg_n))
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_pop_param_reg ctx 1))
+          (do (call x64_pop_param_reg ctx 0))
+          (do (call x64_call_rt ctx 38))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "net.tcp_close")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 39))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "db.has")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 40))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "db.get")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 41))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "db.put")
+        (then
+          (let a2 (call cs::ast_next ast arg_n))
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_emit_expr ctx src ast a2 (add depth 1)))
+          (do (call cs::emit_u8 ctx 80))
+          (do (call x64_pop_param_reg ctx 1))
+          (do (call x64_pop_param_reg ctx 0))
+          (do (call x64_call_rt ctx 42))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "db.delete")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 43))
+          (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "fs.exec_replace")
+        (then
+          (do (call x64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call x64_emit3 ctx 72 137 199))
+          (do (call x64_call_rt ctx 44))
+          (ret true)))
+      (ret false)))
+)

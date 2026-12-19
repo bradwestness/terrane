@@ -565,7 +565,7 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call native/emit::emit_native_macho_arm64 source))))
+      (ret (call native/arm64_macho/emit::emit_native_macho_arm64 source))))
 
   (fn emit_native_elf64_x86_64
     (params (ref source bytes))
@@ -574,7 +574,25 @@
     (ens (ge (len result) 1))
     (ret bytes)
     (body
-      (ret (call native/emit::emit_native_elf64_x86_64 source))))
+      (ret (call native/x86_64_elf/emit::emit_native_elf64_x86_64 source))))
+
+  (fn emit_native_elf64_arm64
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 3145728))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call native/arm64_elf/emit::emit_native_elf64_arm64 source))))
+
+  (fn emit_native_pe64_x86_64
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 3145728))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (ret (call native/x86_64_pe/emit::emit_native_pe64_x86_64 source))))
 
   (fn parse_entrypoint_args
     (params (ref req_tlv bytes))

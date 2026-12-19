@@ -1,0 +1,412 @@
+; Struct, enum, const (int/hex/bytes), and function declaration registration & type inference.
+(module native/common/state
+
+  (fn find_struct
+    (params (ref ctx EmitState) (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let cnt (load st 17))
+      (if (or (le cnt 0) (gt cnt MAX_STRUCTS)) (then (ret -1)))
+      (let t (get ctx tables))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let b (add OFF_STRUCT (mul i 4)))
+        (if (call src_span_eq src (load t b) (load t (add b 1)) off ln) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn find_enum
+    (params (ref ctx EmitState) (ref src bytes) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let cnt (load st 19))
+      (if (or (le cnt 0) (gt cnt MAX_ENUMS)) (then (ret -1)))
+      (let t (get ctx tables))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let b (add OFF_ENUM (mul i 4)))
+        (if (call src_span_eq src (load t b) (load t (add b 1)) off ln) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  ; Look up field index inside `sidx` (or across all structs when `sidx < 0`).
+  (fn resolve_field_idx
+    (params (ref ctx EmitState) (ref src bytes) (val sidx i64) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let t (get ctx tables))
+      (if (and (ge sidx 0) (lt sidx MAX_STRUCTS))
+        (then
+          (let sb (add OFF_STRUCT (mul sidx 4)))
+          (let fstart (load t (add sb 2)))
+          (let fcnt (load t (add sb 3)))
+          (if (and (ge fstart 0) (le fstart MAX_FIELDS) (ge fcnt 0) (le fcnt MAX_FIELDS) (le (add fstart fcnt) MAX_FIELDS))
+            (then
+              (let_mut i 0)
+              (while
+                (inv (and (ge i 0) (le i fcnt)))
+                (decreases (sub fcnt i))
+                (lt i fcnt)
+                (let fb (add OFF_FIELD (mul (add fstart i) 4)))
+                (if (call src_span_eq src (load t fb) (load t (add fb 1)) off ln) (then (ret i)))
+                (set i (add i 1)))))))
+      (let total (load st 18))
+      (if (or (le total 0) (gt total MAX_FIELDS)) (then (ret -1)))
+      (let_mut j 0)
+      (while
+        (inv (and (ge j 0) (le j total)))
+        (decreases (sub total j))
+        (lt j total)
+        (let fb (add OFF_FIELD (mul j 4)))
+        (if (call src_span_eq src (load t fb) (load t (add fb 1)) off ln) (then (ret (load t (add fb 2)))))
+        (set j (add j 1)))
+      (ret -1)))
+
+  ; Look up variant global index inside `eidx` (or across all enums when `eidx < 0`).
+  (fn resolve_variant_idx
+    (params (ref ctx EmitState) (ref src bytes) (val eidx i64) (val off i64) (val ln i64))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let t (get ctx tables))
+      (if (and (ge eidx 0) (lt eidx MAX_ENUMS))
+        (then
+          (let eb (add OFF_ENUM (mul eidx 4)))
+          (let vstart (load t (add eb 2)))
+          (let vcnt (load t (add eb 3)))
+          (if (and (ge vstart 0) (le vstart MAX_VARS) (ge vcnt 0) (le vcnt MAX_VARS) (le (add vstart vcnt) MAX_VARS))
+            (then
+              (let_mut i 0)
+              (while
+                (inv (and (ge i 0) (le i vcnt)))
+                (decreases (sub vcnt i))
+                (lt i vcnt)
+                (let vi (add vstart i))
+                (let vb (add OFF_VAR (mul vi 4)))
+                (if (call src_span_eq src (load t vb) (load t (add vb 1)) off ln) (then (ret vi)))
+                (set i (add i 1)))))))
+      (let total (load st 20))
+      (if (or (le total 0) (gt total MAX_VARS)) (then (ret -1)))
+      (let_mut j 0)
+      (while
+        (inv (and (ge j 0) (le j total)))
+        (decreases (sub total j))
+        (lt j total)
+        (let vb (add OFF_VAR (mul j 4)))
+        (if (call src_span_eq src (load t vb) (load t (add vb 1)) off ln) (then (ret j)))
+        (set j (add j 1)))
+      (ret -1)))
+
+  ; Infer struct_idx for an expression node (`-1` if not a known struct).
+  (fn infer_expr_struct
+    (params (ref ctx EmitState) (ref src bytes) (ref ast buf) (val n i64))
+    (eff)
+    (ret i64)
+    (body
+      (let t (get ctx tables))
+      (let k (call ast_kind ast n))
+      (if (eq k 0)
+        (then
+          (let slot (call find_local ctx src (call ast_a ast n) (call ast_b ast n)))
+          (if (and (ge slot 0) (lt slot MAX_LOCALS))
+            (then (ret (load t (add OFF_LOC (add (mul slot 3) 2))))))
+          (ret -1)))
+      (if (ne k 1) (then (ret -1)))
+      (let hd (call ast_a ast n))
+      (let a1 (call ast_next ast hd))
+      (if (and (call node_eq_lit src ast hd "new") (eq (call ast_kind ast a1) 0))
+        (then (ret (call find_struct ctx src (call ast_a ast a1) (call ast_b ast a1)))))
+      (if (and (call node_eq_lit src ast hd "call") (eq (call ast_kind ast a1) 0))
+        (then
+          (let fidx (call find_fn ctx src (call ast_a ast a1) (call ast_b ast a1)))
+          (if (and (ge fidx 0) (lt fidx MAX_FNS))
+            (then (ret (load t (add OFF_FN (add (mul fidx 7) 6))))))))
+      (ret -1)))
+
+  (fn register_struct_decl
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val node i64))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let nc (load st 12))
+      (if (or (lt nc 0) (gt nc 1000000)) (then (ret unit)))
+      (let hd (call ast_a ast node))
+      (let name_n (call ast_next ast hd))
+      (if (ne (call ast_kind ast name_n) 0) (then (ret unit)))
+      (let sc (load st 17))
+      (let fstart (load st 18))
+      (if (or (lt sc 0) (ge sc MAX_STRUCTS) (lt fstart 0) (gt fstart MAX_FIELDS))
+        (then (do (call fail_emit ctx 6)) (ret unit)))
+      (let t (get ctx tables))
+      (let_mut fc 0)
+      (let_mut cur (call ast_next ast name_n))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc) (ge fc 0) (le fc g)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt g nc))
+        (if (and (eq (call ast_kind ast cur) 1) (call node_eq_lit src ast (call ast_a ast cur) "field"))
+          (then
+            (let fn_n (call ast_next ast (call ast_a ast cur)))
+            (let fpos (add fstart fc))
+            (if (and (eq (call ast_kind ast fn_n) 0) (lt fpos MAX_FIELDS))
+              (then
+                (let fb (add OFF_FIELD (mul fpos 4)))
+                (store t fb (call ast_a ast fn_n))
+                (store t (add fb 1) (call ast_b ast fn_n))
+                (store t (add fb 2) fc)
+                (store t (add fb 3) sc)
+                (set fc (add fc 1))))))
+        (set cur (call ast_next ast cur))
+        (set g (add g 1)))
+      (let sb (add OFF_STRUCT (mul sc 4)))
+      (store t sb (call ast_a ast name_n))
+      (store t (add sb 1) (call ast_b ast name_n))
+      (store t (add sb 2) fstart)
+      (store t (add sb 3) fc)
+      (store st 17 (add sc 1))
+      (store st 18 (add fstart fc))))
+
+  (fn register_enum_decl
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val node i64))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let nc (load st 12))
+      (if (or (lt nc 0) (gt nc 1000000)) (then (ret unit)))
+      (let hd (call ast_a ast node))
+      (let name_n (call ast_next ast hd))
+      (if (ne (call ast_kind ast name_n) 0) (then (ret unit)))
+      (let ec (load st 19))
+      (let vstart (load st 20))
+      (if (or (lt ec 0) (ge ec MAX_ENUMS) (lt vstart 0) (gt vstart MAX_VARS))
+        (then (do (call fail_emit ctx 6)) (ret unit)))
+      (let t (get ctx tables))
+      (let_mut vc 0)
+      (let_mut cur (call ast_next ast name_n))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc) (ge vc 0) (le vc g)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt g nc))
+        (if (and (eq (call ast_kind ast cur) 1) (call node_eq_lit src ast (call ast_a ast cur) "variant"))
+          (then
+            (let vn_n (call ast_next ast (call ast_a ast cur)))
+            (let vpos (add vstart vc))
+            (if (and (eq (call ast_kind ast vn_n) 0) (lt vpos MAX_VARS))
+              (then
+                (let_mut pcur (call ast_next ast vn_n))
+                (let_mut arity 0)
+                (let_mut pg 0)
+                (while
+                  (inv (and (ge pg 0) (le pg nc) (ge arity 0) (le arity pg)))
+                  (decreases (sub nc pg))
+                  (and (ge pcur 0) (lt pg nc))
+                  (set arity (add arity 1))
+                  (set pcur (call ast_next ast pcur))
+                  (set pg (add pg 1)))
+                (let vb (add OFF_VAR (mul vpos 4)))
+                (store t vb (call ast_a ast vn_n))
+                (store t (add vb 1) (call ast_b ast vn_n))
+                (store t (add vb 2) vc)
+                (store t (add vb 3) arity)
+                (set vc (add vc 1))))))
+        (set cur (call ast_next ast cur))
+        (set g (add g 1)))
+      (let eb (add OFF_ENUM (mul ec 4)))
+      (store t eb (call ast_a ast name_n))
+      (store t (add eb 1) (call ast_b ast name_n))
+      (store t (add eb 2) vstart)
+      (store t (add eb 3) vc)
+      (store st 19 (add ec 1))
+      (store st 20 (add vstart vc))))
+
+  (fn register_fn_decl
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val fn_node i64))
+    (eff)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let nc (load st 12))
+      (if (or (lt nc 0) (gt nc 1000000)) (then (ret unit)))
+      (let hd (call ast_a ast fn_node))
+      (let name_n (call ast_next ast hd))
+      (if (ne (call ast_kind ast name_n) 0) (then (ret unit)))
+      (let_mut params_n -1)
+      (let_mut body_n -1)
+      (let_mut ret_sidx -1)
+      (let_mut cur (call ast_next ast name_n))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt g nc))
+        (if (eq (call ast_kind ast cur) 1)
+          (then
+            (let ch (call ast_a ast cur))
+            (if (call node_eq_lit src ast ch "params") (then (set params_n cur)))
+            (if (call node_eq_lit src ast ch "body") (then (set body_n cur)))
+            (if (call node_eq_lit src ast ch "ret")
+              (then
+                (let rty (call ast_next ast ch))
+                (if (eq (call ast_kind ast rty) 0)
+                  (then (set ret_sidx (call find_struct ctx src (call ast_a ast rty) (call ast_b ast rty)))))))))
+        (set cur (call ast_next ast cur))
+        (set g (add g 1)))
+      (let fc (load st 2))
+      (let t (get ctx tables))
+      (if (or (lt fc 0) (ge fc MAX_FNS))
+        (then (do (call fail_emit ctx 6)) (ret unit)))
+      (let base (add OFF_FN (mul fc 7)))
+      (store t base (call ast_a ast name_n))
+      (store t (add base 1) (call ast_b ast name_n))
+      (store t (add base 2) params_n)
+      (store t (add base 3) body_n)
+      (store t (add base 4) 0)
+      (store t (add base 5) fn_node)
+      (store t (add base 6) ret_sidx)
+      (if (call span_eq_lit src (call ast_a ast name_n) (call ast_b ast name_n) "main")
+        (then (store st 11 fc)))
+      (store st 2 (add fc 1))))
+
+  ; Bind function parameters into ctx.loc_tbl with inferred struct type; returns parameter count.
+  (fn bind_fn_params
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val params_n i64))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let nc (load st 12))
+      (store st 4 0)
+      (if (or (lt nc 0) (gt nc 1000000) (lt params_n 0)) (then (ret 0)))
+      (let_mut cur (call ast_next ast (call ast_a ast params_n)))
+      (let_mut cnt 0)
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc) (ge cnt 0) (le cnt g)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt g nc))
+        (if (eq (call ast_kind ast cur) 1)
+          (then
+            (let mode_n (call ast_a ast cur))
+            (let nm_n (call ast_next ast mode_n))
+            (let ty_n (call ast_next ast nm_n))
+            (if (eq (call ast_kind ast nm_n) 0)
+              (then
+                (let_mut sidx -1)
+                (if (eq (call ast_kind ast ty_n) 0)
+                  (then (set sidx (call find_struct ctx src (call ast_a ast ty_n) (call ast_b ast ty_n)))))
+                (let _s (call add_local_typed ctx (call ast_a ast nm_n) (call ast_b ast nm_n) sidx))
+                (set cnt (add cnt 1))))))
+        (set cur (call ast_next ast cur))
+        (set g (add g 1)))
+      (ret cnt)))
+
+  ; Collect top-level (struct ...), (enum ...), (const ...), and (fn ...) declarations.
+  ; Pass 1 registers structs, enums, and consts; pass 2 registers fns (so fn return structs resolve!).
+  (fn collect_module_items
+    (params (mut ctx EmitState) (ref src bytes) (ref ast buf) (val mod_node i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (let st (get ctx st))
+      (let nc (load st 12))
+      (if (or (lt nc 0) (gt nc 1000000)) (then (do (call fail_emit ctx 1)) (ret unit)))
+      (let tmp (alloc 2))
+      (let c0 (call ast_a ast mod_node))
+      (if (not (call node_eq_lit src ast c0 "module"))
+        (then (do (call fail_emit ctx 1)) (ret unit)))
+      (let mod_name (call ast_next ast c0))
+      ; Pass 1: struct, enum, const
+      (let_mut cur (call ast_next ast mod_name))
+      (let_mut g 0)
+      (while
+        (inv (and (ge g 0) (le g nc)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt g nc))
+        (if (eq (call ast_kind ast cur) 1)
+          (then
+            (let hd (call ast_a ast cur))
+            (if (call node_eq_lit src ast hd "struct") (then (do (call register_struct_decl ctx src ast cur))))
+            (if (call node_eq_lit src ast hd "enum") (then (do (call register_enum_decl ctx src ast cur))))
+            (if (call node_eq_lit src ast hd "const")
+              (then
+                (let n_id (call ast_next ast hd))
+                (let n_ty (call ast_next ast n_id))
+                (let n_val (call ast_next ast n_ty))
+                (if (and (eq (call ast_kind ast n_id) 0) (eq (call ast_kind ast n_val) 0))
+                  (then
+                    (let cc (load st 3))
+                    (let t (get ctx tables))
+                    (if (and (ge cc 0) (lt cc MAX_CONSTS))
+                      (then
+                        (let cb (add OFF_CONST (mul cc 4)))
+                        (let vo (call ast_a ast n_val))
+                        (let vl (call ast_b ast n_val))
+                        (if (call node_eq_lit src ast n_ty "bytes")
+                          (then
+                            (let packed (call intern_str_lit ctx src vo vl))
+                            (if (ge packed 0)
+                              (then
+                                (store t cb (call ast_a ast n_id))
+                                (store t (add cb 1) (call ast_b ast n_id))
+                                (store t (add cb 2) packed)
+                                (store t (add cb 3) 1)
+                                (store st 3 (add cc 1)))))
+                          (else
+                            (if (call try_parse_int src vo vl tmp)
+                              (then
+                                (store t cb (call ast_a ast n_id))
+                                (store t (add cb 1) (call ast_b ast n_id))
+                                (store t (add cb 2) (load tmp 1))
+                                (store t (add cb 3) 0)
+                                (store st 3 (add cc 1))))))))))))))
+        (set cur (call ast_next ast cur))
+        (set g (add g 1)))
+      ; Pass 2: fn
+      (set cur (call ast_next ast mod_name))
+      (set g 0)
+      (while
+        (inv (and (ge g 0) (le g nc)))
+        (decreases (sub nc g))
+        (and (ge cur 0) (lt g nc))
+        (if (and (eq (call ast_kind ast cur) 1) (call node_eq_lit src ast (call ast_a ast cur) "fn"))
+          (then (do (call register_fn_decl ctx src ast cur))))
+        (set cur (call ast_next ast cur))
+        (set g (add g 1)))))
+
+  ; Evaluate a switch case key atom (integer/hex literal or int const); sets res[0]=1, res[1]=val.
+  (fn resolve_switch_key
+    (params (ref ctx EmitState) (ref src bytes) (val off i64) (val ln i64) (mut res buf))
+    (eff)
+    (req (ge (len res) 2))
+    (ret bool)
+    (body
+      (if (call try_parse_int src off ln res) (then (ret true)))
+      (let ci (call find_const ctx src off ln))
+      (if (and (ge ci 0) (lt ci MAX_CONSTS))
+        (then
+          (let t (get ctx tables))
+          (let cb (add OFF_CONST (mul ci 4)))
+          (if (eq (load t (add cb 3)) 0)
+            (then
+              (store res 0 1)
+              (store res 1 (load t (add cb 2)))
+              (ret true)))))
+      (ret false)))
+)

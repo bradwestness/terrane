@@ -148,3 +148,170 @@ jobs:
           /tmp/terrane-native-s2 build plates/greeter --component -o /tmp/tn-greeter.comp.wasm
           /tmp/terrane-native-s2 emit plates/std/core/.trn/fmt.trn --component -o /tmp/tn-fmt.comp.wasm
           /tmp/terrane-native-s2 plate compose /tmp/tn-greeter.comp.wasm --dep fmt=/tmp/tn-fmt.comp.wasm --out /tmp/tn-composed.comp.wasm
+
+  native-linux-arm64:
+    name: native-linux-arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check changed paths
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run_ci=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! CHANGED=$(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
+            echo "run_ci=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          RUN_CI=false
+          while IFS= read -r path; do
+            [ -z "$path" ] && continue
+            case "$path" in
+              *.v.md) RUN_CI=true; break ;;
+              docs/*|README.md|CHANGELOG.md|ROADMAP.md|AGENTS.md|CONTRIBUTING.md|SECURITY.md|LICENSE) ;;
+              *) RUN_CI=true; break ;;
+            esac
+          done <<< "$CHANGED"
+          echo "run_ci=$RUN_CI" >> "$GITHUB_OUTPUT"
+
+      - name: Install Z3 solver
+        if: steps.changes.outputs.run_ci == 'true'
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Install Rust toolchain
+        if: steps.changes.outputs.run_ci == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        if: steps.changes.outputs.run_ci == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-arm64
+
+      - name: Build release terrane and run native ARM64 ELF64 E2E tests
+        if: steps.changes.outputs.run_ci == 'true'
+        run: |
+          cargo build --release --bin terrane
+          cargo test --test native_emit_e2e native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64
+          cargo test --test native_emit_e2e native_compiler_reaches_bit_exact_stage2_eq_stage3_fixed_point
+          cargo test --test native_emit_e2e cli_emit_and_build_native_produce_runnable_executables
+          cargo test --test native_emit_e2e native_cli_syscalls_and_argv_router_execute_bare_metal
+          cargo test --test native_emit_e2e native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal
+
+      - name: Zero-Rust Linux ARM64 ELF64 Stage 1 == Stage 2 self-hosting gate
+        if: steps.changes.outputs.run_ci == 'true'
+        run: |
+          ./target/release/terrane build plates/terrane_native --native -o /tmp/terrane-native-s1
+          /tmp/terrane-native-s1 build plates/terrane_native --native -o /tmp/terrane-native-s2
+          cmp /tmp/terrane-native-s1 /tmp/terrane-native-s2
+          /tmp/terrane-native-s2 bootstrap --check
+          /tmp/terrane-native-s2 verify plates/std/core
+          /tmp/terrane-native-s2 verify plates/examples
+          /tmp/terrane-native-s2 run plates/greeter
+          /tmp/terrane-native-s2 run plates/greeter -- World
+          /tmp/terrane-native-s2 test plates
+
+  native-windows-x86_64:
+    name: native-windows-x86_64
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check changed paths
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run_ci=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! CHANGED=$(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then
+            echo "run_ci=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          RUN_CI=false
+          while IFS= read -r path; do
+            [ -z "$path" ] && continue
+            case "$path" in
+              *.v.md) RUN_CI=true; break ;;
+              docs/*|README.md|CHANGELOG.md|ROADMAP.md|AGENTS.md|CONTRIBUTING.md|SECURITY.md|LICENSE) ;;
+              *) RUN_CI=true; break ;;
+            esac
+          done <<< "$CHANGED"
+          echo "run_ci=$RUN_CI" >> "$GITHUB_OUTPUT"
+
+      - name: Install Z3 solver
+        if: steps.changes.outputs.run_ci == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "$env:TEMP\z3.zip"
+          Invoke-WebRequest -Uri "https://github.com/Z3Prover/z3/releases/download/z3-4.13.4/z3-4.13.4-x64-win.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "C:\z3" -Force
+          $z3bin = (Get-ChildItem -Path "C:\z3" -Filter "z3.exe" -Recurse | Select-Object -First 1).DirectoryName
+          "$z3bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & "$z3bin\z3.exe" --version
+
+      - name: Install Rust toolchain
+        if: steps.changes.outputs.run_ci == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        if: steps.changes.outputs.run_ci == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-x86_64
+
+      - name: Build release terrane and run native Windows PE64 E2E tests
+        if: steps.changes.outputs.run_ci == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release --bin terrane
+          cargo test --test native_emit_e2e native_emit_compiles_and_executes_arm64_macho_and_x86_64_elf64
+          cargo test --test native_emit_e2e native_compiler_reaches_bit_exact_stage2_eq_stage3_fixed_point
+          cargo test --test native_emit_e2e cli_emit_and_build_native_produce_runnable_executables
+          cargo test --test native_emit_e2e native_cli_syscalls_and_argv_router_execute_bare_metal
+          cargo test --test native_emit_e2e native_smt_z3_proves_and_refutes_real_terrane_contracts_bare_metal
+
+      - name: Zero-Rust Windows x86-64 PE64 Stage 1 == Stage 2 self-hosting gate
+        if: steps.changes.outputs.run_ci == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $s1 = "$env:TEMP\terrane-native-s1.exe"
+          $s2 = "$env:TEMP\terrane-native-s2.exe"
+          .\target\release\terrane.exe build plates/terrane_native --native -o $s1
+          & $s1 build plates/terrane_native --native -o $s2
+          if ($LASTEXITCODE -ne 0) { throw "Stage 1 self-rebuild failed ($LASTEXITCODE)" }
+          $h1 = (Get-FileHash $s1 -Algorithm SHA256).Hash
+          $h2 = (Get-FileHash $s2 -Algorithm SHA256).Hash
+          if ($h1 -ne $h2) { throw "Stage 1 ($h1) != Stage 2 ($h2)" }
+          Write-Host "Windows PE64 Stage 1 == Stage 2 bit-exact ($h1)"
+          & $s2 bootstrap --check
+          if ($LASTEXITCODE -ne 0) { throw "bootstrap --check failed ($LASTEXITCODE)" }
+          & $s2 verify plates/std/core
+          if ($LASTEXITCODE -ne 0) { throw "verify std/core failed ($LASTEXITCODE)" }
+          & $s2 verify plates/examples
+          if ($LASTEXITCODE -ne 0) { throw "verify examples failed ($LASTEXITCODE)" }
+          & $s2 run plates/greeter
+          if ($LASTEXITCODE -ne 0) { throw "run greeter failed ($LASTEXITCODE)" }
+          & $s2 run plates/greeter -- World
+          if ($LASTEXITCODE -ne 0) { throw "run greeter -- World failed ($LASTEXITCODE)" }

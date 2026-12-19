@@ -1,0 +1,33 @@
+# native/arm64_elf/emit
+
+Static Linux ARM64 ELF64 (`aarch64-unknown-linux-gnu`) direct-kernel native AOT compiler.
+Composes `native/common/{state,a64_isa,elf64}` with Linux AArch64 `svc #0` syscall stubs
+for `io.*`, `fs.*`, `smt.z3`, `net.tcp_*`, and `db.*`.
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std/alloc` (allow: `alloc`)
+- `native/common` (allow: `alloc`)
+
+## Limits
+- Wasm size: <= 64 KB
+- Memory: <= 16 MB
+- Fuel: <= 200,000,000
+- Overflow: checked
+
+## Behavior
+
+### `emit_native_elf64_arm64(source: bytes) -> bytes`
+
+Compiles a Terrane `.trn` module with a `main` entrypoint into a standalone static
+Linux ARM64 ELF64 executable (`EM_AARCH64`). Returns `[0][elf64_bytes]` on success or
+`[1][utf8_error]` on parse/compile failure.
+
+- Given `len(source) <= 3145728`
+- Returns `len(result) >= 1`
+
+| source | returns |
+| --- | --- |
+| "" | "\x01native_emit: missing (module ...)" |

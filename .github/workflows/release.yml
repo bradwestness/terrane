@@ -122,8 +122,8 @@ jobs:
           Compress-Archive -Path dist/terrane.exe -DestinationPath "dist/terrane-${{ matrix.target }}.zip" -Force
           Remove-Item dist/terrane.exe
 
-      - name: Build and verify zero-Rust native binary (Stage 1 == Stage 2)
-        if: matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'aarch64-apple-darwin'
+      - name: Build and verify zero-Rust native binary (Stage 1 == Stage 2, Unix)
+        if: matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'aarch64-unknown-linux-gnu' || matrix.target == 'aarch64-apple-darwin'
         shell: bash
         run: |
           set -euo pipefail
@@ -133,6 +133,20 @@ jobs:
           chmod +x dist/terrane-native
           tar -C dist -czf "dist/terrane-native-${{ matrix.target }}.tar.gz" terrane-native
           rm -f dist/terrane-native-s1 dist/terrane-native
+
+      - name: Build and verify zero-Rust native binary (Stage 1 == Stage 2, Windows)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "target\${{ matrix.target }}\release\terrane.exe" build plates/terrane_native --native -o dist/terrane-native-s1.exe
+          & "dist\terrane-native-s1.exe" build plates/terrane_native --native -o dist/terrane-native.exe
+          if ($LASTEXITCODE -ne 0) { throw "Windows Stage 1 self-rebuild failed" }
+          $h1 = (Get-FileHash dist/terrane-native-s1.exe -Algorithm SHA256).Hash
+          $h2 = (Get-FileHash dist/terrane-native.exe -Algorithm SHA256).Hash
+          if ($h1 -ne $h2) { throw "Windows Stage 1 ($h1) != Stage 2 ($h2)" }
+          Compress-Archive -Path dist/terrane-native.exe -DestinationPath "dist/terrane-native-${{ matrix.target }}.zip" -Force
+          Remove-Item dist/terrane-native-s1.exe, dist/terrane-native.exe
 
       - name: Upload release archive
         uses: actions/upload-artifact@v7

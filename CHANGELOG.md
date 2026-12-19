@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Target-Isolated Native Backends, Linux ARM64 ELF64, & Windows x86-64 PE64 (`plates/native/*`, `plates/cli`, `plates/terrane_native`, `.github/workflows/{ci,release}.yml`):**
+  - Split the monolithic `plates/native/emit` module into `plates/native/common` (`state`, `macho`, `elf64`, `pe64`, and OS-agnostic `a64_isa`/`x64_isa` codegen engines) plus four independently verified per-target Plates: `native/arm64_macho`, `native/x86_64_elf`, `native/arm64_elf`, and `native/x86_64_pe` (`10/10` specs verified, each target `41–48 KB` Wasm / `177–438` Z3 proofs).
+  - Added `native/arm64_elf` (`aarch64-unknown-linux-gnu` static ELF64 with 4 KB-aligned `EM_AARCH64` code placement for `ADRP+ADD` and direct Linux `asm-generic` `svc #0` syscalls).
+  - Added `native/common/pe64` and `native/x86_64_pe` (`x86_64-pc-windows-msvc` PE32+ console executable packager and Win64 ABI runtime importing `kernel32.dll` and `ws2_32.dll` via deterministic `.idata` IAT with zero MSVC, `link.exe`, or CRT).
+  - Wired all four native backends into `plates/cli` (`cli.wasm = 988,116 B`), `plates/terrane_native` (with cross-platform host detection via `kernel32.dll`, macOS `SystemVersion.plist`, and `/proc/self/exe` `e_machine`, plus Windows-safe temp paths), `crates/terrane/src/cli/mod.rs`, `tests/native_emit_e2e.rs`, and live GitHub Actions `ubuntu-24.04-arm` & `windows-latest` `Stage 1 == Stage 2` verification jobs (plus `release.yml` native artifacts for all 4 platforms).
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

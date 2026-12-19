@@ -401,14 +401,28 @@ Formats `terrane prove` summary, telemetry, and obligation lines via `cli/worksp
 
 ### `emit_native_macho_arm64(source: bytes) -> bytes`
 
-Compiles a Terrane `.trn` module directly into a standalone self-signed Apple Silicon ARM64 Mach-O executable via `native/emit`.
+Compiles a Terrane `.trn` module directly into a standalone self-signed Apple Silicon ARM64 Mach-O executable via `native/arm64_macho/emit`.
 
 - Given `len(source) <= 3145728`
 - Returns `len(result) >= 1`
 
 ### `emit_native_elf64_x86_64(source: bytes) -> bytes`
 
-Compiles a Terrane `.trn` module directly into a standalone static Linux x86-64 ELF64 executable via `native/emit`.
+Compiles a Terrane `.trn` module directly into a standalone static Linux x86-64 ELF64 executable via `native/x86_64_elf/emit`.
+
+- Given `len(source) <= 3145728`
+- Returns `len(result) >= 1`
+
+### `emit_native_elf64_arm64(source: bytes) -> bytes`
+
+Compiles a Terrane `.trn` module directly into a standalone static Linux ARM64 ELF64 executable via `native/arm64_elf/emit`.
+
+- Given `len(source) <= 3145728`
+- Returns `len(result) >= 1`
+
+### `emit_native_pe64_x86_64(source: bytes) -> bytes`
+
+Compiles a Terrane `.trn` module directly into a standalone Windows x86-64 PE32+ executable importing `kernel32.dll` and `ws2_32.dll` via `native/x86_64_pe/emit`.
 
 - Given `len(source) <= 3145728`
 - Returns `len(result) >= 1`

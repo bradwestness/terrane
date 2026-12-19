@@ -1,0 +1,33 @@
+# native/x86_64_pe/emit
+
+Windows x86-64 PE32+ (`x86_64-pc-windows-msvc`) native AOT compiler.
+Composes `native/common/{state,x64_isa,pe64}` with Win64 ABI runtime stubs calling
+`kernel32.dll` and `ws2_32.dll` via IAT for `io.*`, `fs.*`, `smt.z3`, `net.tcp_*`, and `db.*`.
+
+## Permissions
+- Only: `alloc`
+
+## Dependencies
+- `std/alloc` (allow: `alloc`)
+- `native/common` (allow: `alloc`)
+
+## Limits
+- Wasm size: <= 64 KB
+- Memory: <= 16 MB
+- Fuel: <= 200,000,000
+- Overflow: checked
+
+## Behavior
+
+### `emit_native_pe64_x86_64(source: bytes) -> bytes`
+
+Compiles a Terrane `.trn` module with a `main` entrypoint into a standalone Windows x86-64
+PE32+ executable importing `kernel32.dll` and `ws2_32.dll` via IAT. Returns `[0][pe64_bytes]`
+on success or `[1][utf8_error]` on parse/compile failure.
+
+- Given `len(source) <= 3145728`
+- Returns `len(result) >= 1`
+
+| source | returns |
+| --- | --- |
+| "" | "\x01native_emit: missing (module ...)" |
