@@ -1,6 +1,6 @@
 /target
 /site-dist
-/.terrane/
+.terrane/
 **/.trn/build/
 **/*.rs.bk
 *.cwasm
