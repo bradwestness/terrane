@@ -77,7 +77,7 @@ export PATH="$PWD/.terrane/bootstrap/bin:$PATH"
 # Run, hot-reload, or build an executable Plate, or execute any Wasm 1.0, WASI Preview 1, or Component `.wasm` natively
 terrane run examples/greeter
 terrane run examples/greeter -- Alice
-terrane dev examples/weather -- serve --port 8080
+terrane dev examples/weather -- serve --dev --port 8080
 terrane build examples/greeter --native -o /tmp/greeter
 terrane build examples/greeter -o /tmp/greeter.wasm && terrane run /tmp/greeter.wasm -- Wasm
 terrane build examples/greeter --component -o /tmp/greeter.comp.wasm && terrane run /tmp/greeter.comp.wasm -- Component

@@ -4267,7 +4267,12 @@ class NativeCliSuite:
                         h6, b6 = recv_http(s, rbuf)
                         assert b"200 OK" in h6 and b"Seattle" in b6 and b"London" not in b6
 
-                        # 3g. /api/forecast JSON endpoint
+                        # 3g. /api/forecast JSON endpoint + confirm /__dev/boot is 404 when --dev is omitted
+                        s.sendall(b"GET /__dev/boot HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                        h_dev_off, _ = recv_http(s, rbuf)
+                        assert b"404 Not Found" in h_dev_off
+                        assert b"/__dev/boot" not in html2
+
                         s.sendall(
                             b"GET /api/forecast?lat=44.98&lon=-93.26&unit=f HTTP/1.1\r\n"
                             b"Host: localhost\r\nConnection: close\r\n\r\n"
@@ -4283,6 +4288,45 @@ class NativeCliSuite:
                     except subprocess.TimeoutExpired:
                         proc.kill()
                         proc.wait(timeout=5.0)
+
+                # 4. --dev live-reload mode exposes /__dev/boot and injects auto-reload script
+                dproc = subprocess.Popen(
+                    [
+                        str(w_bin),
+                        "serve",
+                        "--host", "127.0.0.1",
+                        "--port", "0",
+                        "--dev",
+                        "--db", str(db_path),
+                        "--geo-base", mock_base,
+                        "--api-base", mock_base,
+                    ],
+                    cwd=ws,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    assert dproc.stdout is not None
+                    dban = dproc.stdout.readline()
+                    dm = re.search(rb"http://127\.0\.0\.1:(\d+)", dban)
+                    assert dm and b"dev-reload=on" in dban, f"unexpected --dev banner: {dban!r}"
+                    dport = int(dm.group(1))
+                    with socket.create_connection(("127.0.0.1", dport), timeout=5.0) as ds:
+                        dbuf = bytearray()
+                        ds.sendall(b"GET /__dev/boot HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                        dh0, db0 = recv_http(ds, dbuf)
+                        assert b"200 OK" in dh0 and b"Cache-Control: no-store" in dh0
+                        assert db0.isdigit(), f"expected numeric boot_id, got {db0!r}"
+                        ds.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                        dh1, db1 = recv_http(ds, dbuf)
+                        assert b"200 OK" in dh1 and b"fetch('/__dev/boot'" in db1
+                finally:
+                    dproc.terminate()
+                    try:
+                        dproc.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        dproc.kill()
+                        dproc.wait(timeout=5.0)
         finally:
             mock_srv.shutdown()
             mock_srv.server_close()

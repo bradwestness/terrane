@@ -36,8 +36,10 @@ Maps an Open-Meteo WMO weather interpretation code (`0..=99`) to a concise human
 | 71 | "Light snow" |
 | 95 | "Thunderstorm" |
 
-### `handle_http_request(geo_base: bytes, api_base: bytes, db_path: bytes, cache_ttl_s: int, method: bytes, target: bytes, headers: bytes, body: bytes) -> bytes`
+### `handle_http_request(geo_base: bytes, api_base: bytes, db_path: bytes, cache_ttl_s: int, boot_id: bytes, method: bytes, target: bytes, headers: bytes, body: bytes) -> bytes`
 
 Routes HTTP/1.1 requests (`/`, `/search`, `/forecast`, `/favorites`, `/favorites/remove`,
-`/api/forecast`, `/health`), renders HTMX partials when `HX-Request: true` is present, attaches
-security headers, and negotiates `zstd > gzip > deflate` response compression with `Vary: Accept-Encoding`.
+`/api/forecast`, `/health`, and `/__dev/boot` when `boot_id` is non-empty for `terrane dev`
+browser live-reload), renders HTMX partials when `HX-Request: true` is present, attaches
+security headers, and negotiates `zstd > gzip > deflate` response compression via
+`std/http/server::with_body` + `Vary: Accept-Encoding`.

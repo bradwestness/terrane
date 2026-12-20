@@ -1,7 +1,8 @@
 # weather/api
 
 Open-Meteo HTTPS client, compressed response decoder (with Z3-proved bomb limits),
-persistent TTL forecast cache, favorite cities store, and JSON span extractors.
+persistent TTL forecast cache, and favorite cities store (`std/text/str::url_encode` +
+`std/json/parser` span extractors).
 
 ## Permissions
 - Only: `alloc, clock, fs, http, net`
@@ -23,18 +24,6 @@ persistent TTL forecast cache, favorite cities store, and JSON span extractors.
 - Overflow: checked
 
 ## Behavior
-
-### `url_encode(src: bytes) -> bytes`
-
-Percent-encodes `src` for safe inclusion in URL query parameters (`A-Z`, `a-z`, `0-9`, `-`,
-`_`, `.`, `~` unchanged; all other bytes encoded as `%XX`).
-
-| src | returns |
-| --- | --- |
-| "Minneapolis" | "Minneapolis" |
-| "New York" | "New%20York" |
-| "a+b&c=1" | "a%2Bb%26c%3D1" |
-| "" | "" |
 
 ### `fetch_json_compressed(url: bytes) -> ApiFetch`
 
@@ -71,28 +60,3 @@ Removes the favorite matching `(lat, lon)` from `db_path` and returns the update
 ### `json_span_obj(src: bytes, start: int, end: int, key: bytes, out_span: buf) -> bool`
 
 Finds object field `key` within `src[start..end)` and writes `[val_start, val_end]` to `out_span`.
-
-### `json_raw_field(src: bytes, start: int, end: int, key: bytes, fallback: bytes) -> bytes`
-
-Returns the trimmed raw JSON value text of `key` within object `src[start..end)` (useful for
-decimal numbers like `"35.0"`), or `fallback` if missing.
-
-### `json_str_field(src: bytes, start: int, end: int, key: bytes, fallback: bytes) -> bytes`
-
-Returns the unescaped string value of `key` within object `src[start..end)`, or `fallback`.
-
-### `json_i64_field(src: bytes, start: int, end: int, key: bytes, fallback: int) -> int`
-
-Returns the integer value of `key` within object `src[start..end)`, or `fallback`.
-
-### `json_arr_raw(src: bytes, start: int, end: int, idx: int, fallback: bytes) -> bytes`
-
-Returns the raw JSON value text at element `idx` of array `src[start..end)`, or `fallback`.
-
-### `json_arr_str(src: bytes, start: int, end: int, idx: int, fallback: bytes) -> bytes`
-
-Returns the unescaped string element `idx` of array `src[start..end)`, or `fallback`.
-
-### `json_arr_i64(src: bytes, start: int, end: int, idx: int, fallback: int) -> int`
-
-Returns the integer element `idx` of array `src[start..end)`, or `fallback`.
