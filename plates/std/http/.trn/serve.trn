@@ -1,0 +1,246 @@
+; Tier 2 standard library (`std/http/serve`): standalone native TCP HTTP/1.1 server primitives
+; supporting keep-alive, chunked transfer, `std/http/server` envelopes, and `(arena_scope ...)` serving.
+(module std/http/serve
+  (use std/alloc/str_buf as sb)
+  (use std/http/wire as hw)
+
+  (const MAX_HDR_READS i64 64)
+  (const MAX_BODY_READS i64 2048)
+  (const MAX_WRITE_ITERS i64 2048)
+  (const MAX_HDR_BYTES i64 16384)
+  (const MAX_BODY_BYTES i64 4194304)
+
+  (struct HttpRequest
+    (field ok bool)
+    (field eof bool)
+    (field status i64)
+    (field keep_alive bool)
+    (field method bytes)
+    (field target bytes)
+    (field headers bytes)
+    (field body bytes)
+    (field leftover bytes))
+
+  (fn mk_empty_req
+    (params (val is_eof bool) (val st i64))
+    (eff alloc)
+    (ret HttpRequest)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new HttpRequest false is_eof st false e e e e e))))
+
+  ; Parses IPv4 `host` (or `"localhost"`) and binds TCP listener on `port` (`0` = ephemeral).
+  ; Returns packed `(actual_port << 32) | fd`, or `-1` on error.
+  (fn listen
+    (params (ref host bytes) (val port i64))
+    (eff net)
+    (ret i64)
+    (body
+      (if (or (lt port 0) (gt port 65535)) (then (ret -1)))
+      (let ip (call hw::parse_ipv4 host))
+      (if (lt ip 0) (then (ret -1)))
+      (ret (host net.tcp_listen ip port))))
+
+  (fn listener_fd
+    (params (val packed i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (lt packed 0) (then (ret -1)))
+      (ret (band packed 4294967295))))
+
+  (fn listener_port
+    (params (val packed i64))
+    (eff)
+    (ret i64)
+    (body
+      (if (lt packed 0) (then (ret -1)))
+      (ret (shr_u packed 32))))
+
+  (fn accept
+    (params (val lfd i64))
+    (eff net)
+    (ret i64)
+    (body
+      (if (lt lfd 0) (then (ret -1)))
+      (ret (host net.tcp_accept lfd))))
+
+  (fn close
+    (params (val fd i64))
+    (eff net)
+    (ret unit)
+    (body
+      (if (ge fd 0) (then (let _c (host net.tcp_close fd))))
+      (ret unit)))
+
+  ; Reads chunked body from `cfd` starting with `initial`, returning `HttpRequest` with decoded body and leftover.
+  (fn read_chunked_req
+    (params (val cfd i64) (ref parsed bytes) (ref initial bytes))
+    (eff alloc net)
+    (ret HttpRequest)
+    (body
+      (let bsb (call sb::str_buf_new 1024))
+      (if (gt (len initial) 0) (then (do (call sb::str_buf_push_bytes bsb initial))))
+      (let cons_b (alloc 1))
+      (let_mut it 0)
+      (while
+        (inv (and (ge it 0) (le it MAX_BODY_READS)))
+        (decreases (sub MAX_BODY_READS it))
+        (lt it MAX_BODY_READS)
+        (let cur (call sb::str_buf_as_bytes bsb))
+        (let dec (call hw::decode_chunked_body cur cons_b))
+        (let used (load cons_b 0))
+        (if (ge used 0)
+          (then
+            (let clen (len cur))
+            (let rem (select (le used clen) (sub clen used) 0))
+            (let left (alloc_bytes rem))
+            (if (and (gt rem 0) (le (add used rem) clen)) (then (copy_bytes left 0 cur used rem)))
+            (ret (new HttpRequest true false 200 (call hw::req_keep_alive parsed)
+                      (call hw::req_method parsed) (call hw::req_target parsed)
+                      (call hw::req_headers parsed) dec left))))
+        (if (eq used -2) (then (ret (call mk_empty_req false 400))))
+        (if (gt (get bsb count) (add MAX_BODY_BYTES 65536))
+          (then (ret (call mk_empty_req false 413))))
+        (let ch (host net.tcp_read cfd 8192))
+        (if (eq (len ch) 0) (then (ret (call mk_empty_req false 400))))
+        (do (call sb::str_buf_push_bytes bsb ch))
+        (set it (add it 1)))
+      (ret (call mk_empty_req false 413))))
+
+  ; Reads fixed `Content-Length` body from `cfd` starting with `initial`.
+  (fn read_fixed_req
+    (params (val cfd i64) (ref parsed bytes) (ref initial bytes) (val clen i64))
+    (eff alloc net)
+    (req (and (ge clen 0) (le clen MAX_BODY_BYTES)))
+    (ret HttpRequest)
+    (body
+      (let cap0 (select (gt clen 65536) 65536 (add clen 16)))
+      (let bsb (call sb::str_buf_new (select (gt cap0 65536) 65536 cap0)))
+      (if (gt (len initial) 0) (then (do (call sb::str_buf_push_bytes bsb initial))))
+      (let_mut it 0)
+      (while
+        (inv (and (ge it 0) (le it MAX_BODY_READS)))
+        (decreases (sub MAX_BODY_READS it))
+        (and (lt (get bsb count) clen) (lt it MAX_BODY_READS))
+        (let rem (sub clen (get bsb count)))
+        (let want (select (gt rem 65536) 65536 rem))
+        (let ch (host net.tcp_read cfd want))
+        (if (eq (len ch) 0) (then (break)))
+        (do (call sb::str_buf_push_bytes bsb ch))
+        (set it (add it 1)))
+      (let full (call sb::str_buf_finish bsb))
+      (let flen (len full))
+      (if (lt flen clen) (then (ret (call mk_empty_req false 400))))
+      (let body (alloc_bytes clen))
+      (if (gt clen 0) (then (copy_bytes body 0 full 0 clen)))
+      (let rlen (sub flen clen))
+      (let left (alloc_bytes rlen))
+      (if (gt rlen 0) (then (copy_bytes left 0 full clen rlen)))
+      (ret (new HttpRequest true false 200 (call hw::req_keep_alive parsed)
+                (call hw::req_method parsed) (call hw::req_target parsed)
+                (call hw::req_headers parsed) body left))))
+
+  ; Reads one complete HTTP/1.1 request from `cfd` starting with any `leftover` bytes.
+  (fn read_request
+    (params (val cfd i64) (ref leftover bytes))
+    (eff alloc net)
+    (ret HttpRequest)
+    (body
+      (let rsb (call sb::str_buf_new 4096))
+      (if (gt (len leftover) 0) (then (do (call sb::str_buf_push_bytes rsb leftover))))
+      (let_mut sep (call hw::find_header_end (call sb::str_buf_as_bytes rsb)))
+      (let_mut it 0)
+      (while
+        (inv (and (ge it 0) (le it MAX_HDR_READS)))
+        (decreases (sub MAX_HDR_READS it))
+        (and (lt sep 0) (lt it MAX_HDR_READS))
+        (let ch (host net.tcp_read cfd 4096))
+        (if (eq (len ch) 0)
+          (then
+            (if (eq (get rsb count) 0) (then (ret (call mk_empty_req true 0))))
+            (ret (call mk_empty_req false 400))))
+        (do (call sb::str_buf_push_bytes rsb ch))
+        (set sep (call hw::find_header_end (call sb::str_buf_as_bytes rsb)))
+        (if (and (lt sep 0) (gt (get rsb count) MAX_HDR_BYTES))
+          (then (ret (call mk_empty_req false 431))))
+        (set it (add it 1)))
+      (let raw (call sb::str_buf_finish rsb))
+      (let rlen (len raw))
+      (if (or (le sep 0) (gt sep rlen)) (then (ret (call mk_empty_req false 400))))
+      (let head (subslice_bytes raw 0 sep))
+      (let parsed (call hw::parse_request_head head))
+      (if (not (call hw::req_ok parsed))
+        (then (ret (call mk_empty_req false (call hw::req_status parsed)))))
+      (let tail_len (sub rlen sep))
+      (let initial (select (gt tail_len 0) (subslice_bytes raw sep tail_len) (alloc_bytes 0)))
+      (if (call hw::req_is_chunked parsed)
+        (then (ret (call read_chunked_req cfd parsed initial))))
+      (ret (call read_fixed_req cfd parsed initial (call hw::req_content_length parsed)))))
+
+  ; Writes all bytes of `data` to `cfd`, looping across partial writes.
+  (fn write_all
+    (params (val cfd i64) (ref data bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let n (len data))
+      (if (eq n 0) (then (ret true)))
+      (let_mut off 0)
+      (let_mut it 0)
+      (while
+        (inv (and (ge off 0) (le off n) (ge it 0) (le it MAX_WRITE_ITERS)))
+        (decreases (sub MAX_WRITE_ITERS it))
+        (and (lt off n) (lt it MAX_WRITE_ITERS))
+        (let rem (sub n off))
+        (let chunk (select (eq off 0) data (subslice_bytes data off rem)))
+        (let w (host net.tcp_write cfd chunk))
+        (if (le w 0) (then (ret false)))
+        (if (gt w rem) (then (set off n)) (else (set off (add off w))))
+        (set it (add it 1)))
+      (ret (eq off n))))
+
+  ; Formats a `std/http/server` envelope and writes the complete HTTP/1.1 response to `cfd`.
+  (fn write_envelope
+    (params (val cfd i64) (ref env bytes) (val keep_alive bool))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let wire_b (call hw::format_http_response env keep_alive))
+      (ret (call write_all cfd wire_b))))
+
+  ; Formats and writes a `Transfer-Encoding: chunked` HTTP/1.1 response to `cfd`.
+  (fn write_chunked
+    (params (val cfd i64) (val status i64) (ref content_type bytes) (ref body bytes) (val keep_alive bool))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let wire_b (call hw::format_chunked_response status content_type body keep_alive))
+      (ret (call write_all cfd wire_b))))
+
+  ; Formats a JSON error response `{"error":"<escaped message>"}` and writes it to `cfd`.
+  (fn write_error
+    (params (val cfd i64) (val status i64) (val keep_alive bool) (ref message bytes))
+    (eff alloc net)
+    (ret bool)
+    (body
+      (let st (select (and (ge status 400) (le status 599)) status 500))
+      (let mlen (len message))
+      (let lim (select (le mlen 512) mlen 512))
+      (let clipped (subslice_bytes message 0 lim))
+      (let jb (call sb::str_buf_new 128))
+      (do (call sb::str_buf_push_bytes jb "{\"error\":"))
+      (do (call sb::str_buf_push_json_str jb clipped))
+      (do (call sb::str_buf_push_u8 jb 125))
+      (let body (call sb::str_buf_finish jb))
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes out "HTTP/1.1 "))
+      (do (call sb::str_buf_push_i64 out st))
+      (do (call sb::str_buf_push_u8 out 32))
+      (do (call sb::str_buf_push_bytes out (call hw::status_reason st)))
+      (do (call sb::str_buf_push_bytes out "\r\nContent-Type: application/json\r\nContent-Length: "))
+      (do (call sb::str_buf_push_i64 out (len body)))
+      (do (call sb::str_buf_push_bytes out (select keep_alive "\r\nConnection: keep-alive\r\n\r\n" "\r\nConnection: close\r\n\r\n")))
+      (do (call sb::str_buf_push_bytes out body))
+      (ret (call write_all cfd (call sb::str_buf_finish out)))))
+)

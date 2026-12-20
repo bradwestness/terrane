@@ -16,6 +16,7 @@ import json
 import os
 import platform
 import shutil
+import socket
 import socketserver
 import stat
 import struct
@@ -2371,6 +2372,185 @@ class NativeCliSuite:
             assert int(iso[:4]) >= 2024, f"unexpected UTC year in {iso!r}"
             assert db_file.is_file() and not (out_dir / "todos.tkv.tmp").exists()
 
+    def test_std_http_serve_keepalive_and_chunked(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="trn_http_srv_") as td:
+            out_dir = Path(td)
+            ws_dir = out_dir / "ws"
+            for sub in ("core", "alloc", "json", "http"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws_dir / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws_dir / "plates" / "std" / "_plate.trn.v.md")
+            plate_dir = ws_dir / "plates" / "echo_srv"
+            (plate_dir / ".trn").mkdir(parents=True)
+            (plate_dir / "_plate.trn.v.md").write_text(
+                "# echo_srv\n\n## Permissions\n- Only: `alloc, io, net`\n",
+                encoding="utf-8",
+            )
+            (plate_dir / "main.trn.v.md").write_text(
+                "# echo_srv/main\n\n## Permissions\n- Only: `alloc, io, net`\n\n"
+                "## Dependencies\n"
+                "- `std/core` (allow: `pure`)\n"
+                "- `std/http` (allow: `alloc, net`)\n\n"
+                "## Behavior\n\n### `main(args: bytes) -> int`\n- Returns `result >= 0`\n",
+                encoding="utf-8",
+            )
+            (plate_dir / ".trn/main.trn").write_text(
+                """(module echo_srv/main
+  (use std/core/cursor as cur)
+  (use std/http/server as http)
+  (use std/http/serve as srv)
+
+  (fn main (params (ref args bytes)) (eff alloc io net) (ret i64) (body
+    (let packed (call srv::listen "127.0.0.1" 0))
+    (if (lt packed 0) (then (ret 1)))
+    (let lfd (call srv::listener_fd packed))
+    (let port (call srv::listener_port packed))
+    (do (host io.write_bytes "PORT="))
+    (do (host io.write_i64 port))
+    (do (host io.write_bytes "\\n"))
+    (let_mut running true)
+    (while (inv true) running
+      (let cfd (call srv::accept lfd))
+      (if (lt cfd 0) (then (break)))
+      (arena_scope
+        (let_mut leftover (alloc_bytes 0))
+        (let_mut reqs 0)
+        (while (inv (and (ge reqs 0) (le reqs 32))) (decreases (sub 32 reqs)) (lt reqs 32)
+          (let req (call srv::read_request cfd leftover))
+          (if (get req eof) (then (break)))
+          (if (not (get req ok))
+            (then
+              (let _e (call srv::write_error cfd (get req status) false "bad request"))
+              (break)))
+          (let ka (and (get req keep_alive) (lt reqs 31)))
+          (let meth (get req method))
+          (let targ (get req target))
+          (if (call http::path_match "/quit" targ)
+            (then
+              (let _w (call srv::write_envelope cfd (call http::ok_json "{\\"bye\\":true}") false))
+              (set running false)
+              (break)))
+          (if (call http::path_match "/chunked" targ)
+            (then
+              (if (not (call srv::write_chunked cfd 200 "text/plain; charset=utf-8" "streamed-ok" ka))
+                (then (break))))
+            (elif (call http::path_match "/redirect" targ)
+              (if (not (call srv::write_envelope cfd (call http::see_other "/health") ka))
+                (then (break))))
+            (elif (and (call cur::bytes_eq meth "POST") (call http::path_match "/echo" targ))
+              (if (not (call srv::write_envelope cfd (call http::text_response 200 (get req body)) ka))
+                (then (break))))
+            (elif (call http::path_match "/health" targ)
+              (if (not (call srv::write_envelope cfd (call http::ok_json "{\\"ok\\":true}") ka))
+                (then (break))))
+            (else
+              (if (not (call srv::write_envelope cfd (call http::not_found "no route") ka))
+                (then (break)))))
+          (if (not ka) (then (break)))
+          (set leftover (get req leftover))
+          (set reqs (add reqs 1))))
+      (do (call srv::close cfd)))
+    (do (call srv::close lfd))
+    (ret 0))))
+""",
+                encoding="utf-8",
+            )
+            bin_path = out_dir / exe("echo_srv_bin")
+            run_cmd([self.terrane, "build", "plates/echo_srv", "--native", "--no-cache", "-o", str(bin_path)], cwd=ws_dir)
+            proc = subprocess.Popen(
+                [str(bin_path)],
+                cwd=out_dir,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                assert proc.stdout is not None
+                first_line = proc.stdout.readline().decode("utf-8").strip()
+                assert first_line.startswith("PORT="), f"expected PORT= line, got {first_line!r}"
+                port = int(first_line.split("=", 1)[1])
+
+                def recv_one_http(sock: socket.socket, buf: bytearray) -> tuple[bytes, bytes]:
+                    while b"\r\n\r\n" not in buf:
+                        ch = sock.recv(4096)
+                        if not ch:
+                            break
+                        buf.extend(ch)
+                    sep = buf.index(b"\r\n\r\n") + 4
+                    head = bytes(buf[:sep])
+                    del buf[:sep]
+                    hl = head.lower()
+                    if b"transfer-encoding: chunked" in hl:
+                        out = bytearray()
+                        while True:
+                            while b"\r\n" not in buf:
+                                buf.extend(sock.recv(4096))
+                            nl = buf.index(b"\r\n")
+                            sz = int(bytes(buf[:nl]), 16)
+                            del buf[: nl + 2]
+                            if sz == 0:
+                                while len(buf) < 2:
+                                    buf.extend(sock.recv(4096))
+                                del buf[:2]
+                                break
+                            while len(buf) < sz + 2:
+                                buf.extend(sock.recv(4096))
+                            out.extend(buf[:sz])
+                            del buf[: sz + 2]
+                        return head, bytes(out)
+                    cl = 0
+                    for line in head.split(b"\r\n")[1:]:
+                        if line.lower().startswith(b"content-length:"):
+                            cl = int(line.split(b":", 1)[1].strip())
+                    while len(buf) < cl:
+                        buf.extend(sock.recv(4096))
+                    body = bytes(buf[:cl])
+                    del buf[:cl]
+                    return head, body
+
+                # 1. Single persistent keep-alive TCP socket: 5 sequential requests (incl. chunked req + chunked resp + pipelining!)
+                with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+                    rbuf = bytearray()
+                    # Req 1: GET /health
+                    s.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    h1, b1 = recv_one_http(s, rbuf)
+                    assert b"200 OK" in h1 and b"Connection: keep-alive" in h1 and b1 == b'{"ok":true}'
+                    # Req 2: POST /echo with Content-Length
+                    s.sendall(b"POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 11\r\n\r\nhello-fixed")
+                    h2, b2 = recv_one_http(s, rbuf)
+                    assert b"200 OK" in h2 and b2 == b"hello-fixed"
+                    # Req 3: POST /echo with Transfer-Encoding: chunked
+                    s.sendall(b"POST /echo HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nchunk\r\n4\r\n-req\r\n0\r\n\r\n")
+                    h3, b3 = recv_one_http(s, rbuf)
+                    assert b"200 OK" in h3 and b3 == b"chunk-req"
+                    # Req 4 + 5 pipelined in ONE TCP write: GET /chunked + GET /redirect (Connection: close)
+                    s.sendall(
+                        b"GET /chunked HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                        b"GET /redirect HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                    )
+                    h4, b4 = recv_one_http(s, rbuf)
+                    assert b"200 OK" in h4 and b"Transfer-Encoding: chunked" in h4 and b4 == b"streamed-ok"
+                    h5, b5 = recv_one_http(s, rbuf)
+                    assert b"303 See Other" in h5 and b"Location: /health" in h5 and b"Connection: close" in h5 and b5 == b""
+
+                # 2. Request-smuggling rejection (conflicting TE + CL -> 400 Bad Request)
+                with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+                    rbuf = bytearray()
+                    s.sendall(b"POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n")
+                    hb, bb = recv_one_http(s, rbuf)
+                    assert b"400 Bad Request" in hb and b'"error":' in bb
+
+                # 3. Graceful shutdown via /quit
+                with socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+                    rbuf = bytearray()
+                    s.sendall(b"GET /quit HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                    hq, bq = recv_one_http(s, rbuf)
+                    assert b"200 OK" in hq and bq == b'{"bye":true}'
+                proc.wait(timeout=5.0)
+                assert proc.returncode == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -2391,6 +2571,7 @@ class NativeCliSuite:
             self.test_wasm_aot_and_z3_wasm,
             self.test_native_clock_rng_and_fs_rename,
             self.test_std_text_and_durable_file_store,
+            self.test_std_http_serve_keepalive_and_chunked,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
