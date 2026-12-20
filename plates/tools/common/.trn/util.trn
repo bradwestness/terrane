@@ -9,7 +9,7 @@
     (eff)
     (ens (ge (len result) 5))
     (ret bytes)
-    (body (ret "0.6.0")))
+    (body (ret "0.7.0")))
 
   (fn has_suffix
     (params (ref s bytes) (ref suf bytes))
