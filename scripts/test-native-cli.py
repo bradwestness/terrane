@@ -796,14 +796,14 @@ class NativeCliSuite:
             diags = rep.get("diagnostics", [])
             assert diags and diags[0].get("witness"), f"expected counterexample witness in {rep}"
 
-            # Multi-batch single-spec parallel Z3 proving (111 proofs = 4 batches).
+            # Multi-batch single-spec parallel Z3 proving (>=140 proofs = 5+ batches).
             big = json.loads(
                 run_cmd(
                     [self.terrane, "verify", "plates/std/core/parse.trn.v.md", "-j", "4", "--no-cache", "--json"],
                     cwd=self.repo_root,
                 ).stdout
             )
-            assert big["passed"] is True and big["summary"]["proofs_proved"] == 111
+            assert big["passed"] is True and big["summary"]["proofs_proved"] >= 140
 
             # Syntax error diagnostics: `terrane parse` fails cleanly and `terrane build` preserves fragment parse error.
             bad_trn = ws / "bad_syntax.trn"

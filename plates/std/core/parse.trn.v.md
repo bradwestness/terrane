@@ -1,7 +1,7 @@
 # std/core/parse
 
-Pure, zero-allocation ASCII whitespace, line, prefix, signed decimal, and 64-bit hexadecimal
-parsing primitives over `bytes`.
+Pure, zero-allocation ASCII whitespace, line, prefix, signed decimal, 64-bit hexadecimal,
+and IPv4 dotted-quad parsing primitives over `bytes`.
 
 ## Constants
 - `NO_PARSE = -1`
@@ -157,3 +157,34 @@ Parses a 64-bit hexadecimal integer at `src[pos..]`, returning `fallback` on inv
 | "10000000000000000" | 0 | FALLBACK | FALLBACK |
 | "0x" | 0 | FALLBACK | FALLBACK |
 | "" | 0 | FALLBACK | FALLBACK |
+
+### `parse_ipv4_slice(src: bytes, off: int, n: int) -> int`
+
+Parses an IPv4 dotted-quad slice (`src[off..off+n]`) or `"localhost"` (case-insensitive) into a
+host-order unsigned 32-bit integer (`0..=4294967295`), returning `NO_PARSE` (`-1`) if invalid.
+
+- Given `0 <= off <= len(src) and 0 <= n <= len(src) - off`
+- Returns `NO_PARSE <= result <= 4294967295`
+
+| src | off | n | returns |
+| --- | --- | --- | --- |
+| "host=127.0.0.1;" | 5 | 9 | 2130706433 |
+| "LOCALHOST" | 0 | 9 | 2130706433 |
+| "256.0.0.1" | 0 | 9 | NO_PARSE |
+
+### `parse_ipv4(host: bytes) -> int`
+
+Parses an IPv4 dotted-quad string (e.g. `"127.0.0.1"`, `"0.0.0.0"`) or `"localhost"` into a
+host-order unsigned 32-bit integer (`0..=4294967295`), or returns `NO_PARSE` (`-1`) if invalid.
+
+- Returns `NO_PARSE <= result <= 4294967295`
+
+| host | returns |
+| --- | --- |
+| "127.0.0.1" | 2130706433 |
+| "localhost" | 2130706433 |
+| "0.0.0.0" | 0 |
+| "255.255.255.255" | 4294967295 |
+| "999.0.0.1" | NO_PARSE |
+| "127.0.1" | NO_PARSE |
+| "not-an-ip" | NO_PARSE |

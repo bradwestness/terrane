@@ -1,6 +1,6 @@
 # std/http/wire
 
-Pure Z3-verified HTTP/1.1 wire protocol codec (`parse_ipv4`, `find_header_end`, `parse_request_head`,
+Pure Z3-verified HTTP/1.1 wire protocol codec (`find_header_end`, `parse_request_head`,
 `req_ok`, `req_status`, `req_keep_alive`, `req_is_chunked`, `req_content_length`, `req_method`,
 `req_target`, `req_headers`, `decode_chunked_body`, `status_reason`, `format_http_response`,
 `format_chunked_response`) supporting RFC 9112 keep-alive, chunked transfer encoding, header
@@ -27,22 +27,6 @@ flowchart LR
 - Overflow: checked
 
 ## Behavior
-
-### `parse_ipv4(host: bytes) -> int`
-
-Parses an IPv4 dotted-quad string (e.g. `"127.0.0.1"`, `"0.0.0.0"`) or `"localhost"` into a host-order 32-bit unsigned integer (`0..=4294967295`), or returns `-1` if invalid.
-
-- Returns `-1 <= result <= 4294967295`
-
-| host | returns |
-| --- | --- |
-| "127.0.0.1" | 2130706433 |
-| "localhost" | 2130706433 |
-| "0.0.0.0" | 0 |
-| "255.255.255.255" | 4294967295 |
-| "999.0.0.1" | -1 |
-| "127.0.1" | -1 |
-| "not-an-ip" | -1 |
 
 ### `find_header_end(buf: bytes) -> int`
 

@@ -1,6 +1,7 @@
 ; Tier 2 standard library (`std/http/serve`): standalone native TCP HTTP/1.1 server primitives
 ; supporting keep-alive, chunked transfer, `std/http/server` envelopes, and `(arena_scope ...)` serving.
 (module std/http/serve
+  (use std/core/parse as cp)
   (use std/alloc/str_buf as sb)
   (use std/http/wire as hw)
 
@@ -37,7 +38,7 @@
     (ret i64)
     (body
       (if (or (lt port 0) (gt port 65535)) (then (ret -1)))
-      (let ip (call hw::parse_ipv4 host))
+      (let ip (call cp::parse_ipv4 host))
       (if (lt ip 0) (then (ret -1)))
       (ret (host net.tcp_listen ip port))))
 
