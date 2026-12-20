@@ -1,0 +1,455 @@
+; Tier 2 standard library (`std/http/client_wire`): strict URL parser, HTTP/1.1 request formatter,
+; redirect resolver, and capability-confined `http.tls_fetch` specification builder.
+(module std/http/client_wire
+  (use std/core/cursor as cur)
+  (use std/alloc/str_buf as sb)
+
+  (const MAX_URL_BYTES i64 2048)
+  (const MAX_HDR_BYTES i64 16384)
+  (const MAX_BODY_BYTES i64 4194304)
+  (const MAX_HDR_LINES i64 128)
+  (const MAX_TLS_HDRS i64 16)
+  (const MAX_TLS_HDR_LEN i64 1024)
+
+  (struct ParsedUrl
+    (field ok bool)
+    (field is_https bool)
+    (field port i64)
+    (field host bytes)
+    (field target bytes))
+
+  (struct ParsedResponseHead
+    (field ok bool)
+    (field status i64)
+    (field keep_alive bool)
+    (field is_chunked bool)
+    (field has_content_length bool)
+    (field content_length i64)
+    (field headers bytes))
+
+  (fn mk_bad_url
+    (params)
+    (eff alloc)
+    (ret ParsedUrl)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new ParsedUrl false false 0 e e))))
+
+  (fn mk_bad_resp
+    (params)
+    (eff alloc)
+    (ret ParsedResponseHead)
+    (body
+      (let e (alloc_bytes 0))
+      (ret (new ParsedResponseHead false 0 false false false 0 e))))
+
+  (fn slice_eq_ci
+    (params (ref a bytes) (val as_ i64) (val al i64) (ref b bytes) (val bs i64) (val bl i64))
+    (eff)
+    (req (and (ge as_ 0) (ge al 0) (le as_ (len a)) (le al (sub (len a) as_))
+              (ge bs 0) (ge bl 0) (le bs (len b)) (le bl (sub (len b) bs))))
+    (ret bool)
+    (body
+      (if (ne al bl) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i al)))
+        (decreases (sub al i))
+        (lt i al)
+        (let ca (load_u8 a (add as_ i)))
+        (let cb (load_u8 b (add bs i)))
+        (let la (select (and (ge ca 65) (le ca 90)) (add ca 32) ca))
+        (let lb (select (and (ge cb 65) (le cb 90)) (add cb 32) cb))
+        (if (ne la lb) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn slice_contains_ci
+    (params (ref hay bytes) (val hs i64) (val hl i64) (ref ndl bytes))
+    (eff)
+    (req (and (ge hs 0) (ge hl 0) (le hs (len hay)) (le hl (sub (len hay) hs))))
+    (ret bool)
+    (body
+      (let nl (len ndl))
+      (if (or (eq nl 0) (gt nl hl)) (then (ret false)))
+      (let lim (sub hl nl))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i (add lim 1))))
+        (decreases (sub (add lim 1) i))
+        (le i lim)
+        (if (call slice_eq_ci hay (add hs i) nl ndl 0 nl) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn is_upper_method
+    (params (ref m bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len m))
+      (if (or (lt n 1) (gt n 16)) (then (ret false)))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let c (load_u8 m i))
+        (if (or (lt c 65) (gt c 90)) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn is_host_char
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 97) (le c 122))
+               (and (ge c 65) (le c 90))
+               (and (ge c 48) (le c 57))
+               (eq c 45)
+               (eq c 46)))))
+
+  (fn is_valid_host_slice
+    (params (ref s bytes) (val st i64) (val en i64))
+    (eff)
+    (req (and (ge st 0) (le st en) (le en (len s))))
+    (ret bool)
+    (body
+      (let hl (sub en st))
+      (if (or (lt hl 1) (gt hl 253)) (then (ret false)))
+      (let_mut i st)
+      (while
+        (inv (and (ge i st) (le i en)))
+        (decreases (sub en i))
+        (lt i en)
+        (if (not (call is_host_char (load_u8 s i))) (then (ret false)))
+        (set i (add i 1)))
+      (ret true)))
+
+  (fn parse_uint_cap
+    (params (ref src bytes) (val s i64) (val e i64) (val cap i64))
+    (eff)
+    (req (and (ge s 0) (le s e) (le e (len src)) (ge cap 0) (le cap 100000000)))
+    (ens (and (ge result -1) (le result cap)))
+    (ret i64)
+    (body
+      (if (ge s e) (then (ret -1)))
+      (let_mut acc 0)
+      (let_mut i s)
+      (while
+        (inv (and (ge i s) (le i e) (ge acc 0) (le acc cap)))
+        (decreases (sub e i))
+        (lt i e)
+        (let c (load_u8 src i))
+        (if (or (lt c 48) (gt c 57)) (then (ret -1)))
+        (let nxt (add (mul acc 10) (sub c 48)))
+        (if (gt nxt cap) (then (ret -1)))
+        (set acc nxt)
+        (set i (add i 1)))
+      (ret acc)))
+
+  (fn is_hdr_token_char
+    (params (val c i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (and (ge c 97) (le c 122))
+               (and (ge c 65) (le c 90))
+               (and (ge c 48) (le c 57))
+               (eq c 45)
+               (eq c 95)
+               (eq c 46)))))
+
+  (fn is_forbidden_req_hdr
+    (params (ref s bytes) (val st i64) (val nlen i64))
+    (eff)
+    (req (and (ge st 0) (ge nlen 0) (le st (len s)) (le nlen (sub (len s) st))))
+    (ret bool)
+    (body
+      (if (call slice_eq_ci s st nlen "host" 0 4) (then (ret true)))
+      (if (call slice_eq_ci s st nlen "connection" 0 10) (then (ret true)))
+      (if (call slice_eq_ci s st nlen "content-length" 0 14) (then (ret true)))
+      (if (call slice_eq_ci s st nlen "transfer-encoding" 0 17) (then (ret true)))
+      (if (call slice_eq_ci s st nlen "expect" 0 6) (then (ret true)))
+      (ret false)))
+
+  (fn parse_url
+    (params (ref url bytes))
+    (eff alloc)
+    (ret ParsedUrl)
+    (body
+      (let n (len url))
+      (if (or (lt n 8) (gt n MAX_URL_BYTES)) (then (ret (call mk_bad_url))))
+      ; Reject control chars, spaces, DEL, non-ASCII, and quotes.
+      (let_mut ci 0)
+      (while
+        (inv (and (ge ci 0) (le ci n)))
+        (decreases (sub n ci))
+        (lt ci n)
+        (let b (load_u8 url ci))
+        (if (or (le b 32) (ge b 127)) (then (ret (call mk_bad_url))))
+        (set ci (add ci 1)))
+      ; Scheme check: strictly http:// or https://
+      (let_mut is_https false)
+      (let_mut auth_start 0)
+      (if (call slice_eq_ci url 0 7 "http://" 0 7)
+        (then (set auth_start 7))
+        (else
+          (if (and (ge n 9) (call slice_eq_ci url 0 8 "https://" 0 8))
+            (then (set is_https true) (set auth_start 8))
+            (else (ret (call mk_bad_url))))))
+      ; Find authority end (/, ?, #) and strip #fragment.
+      (let_mut auth_end n)
+      (let_mut frag_pos n)
+      (let_mut i auth_start)
+      (while
+        (inv (and (ge i auth_start) (le i n) (ge auth_end auth_start) (le auth_end n) (ge frag_pos auth_start) (le frag_pos n)))
+        (decreases (sub n i))
+        (lt i n)
+        (let ch (load_u8 url i))
+        (if (and (eq auth_end n) (or (eq ch 47) (eq ch 63) (eq ch 35))) (then (set auth_end i)))
+        (if (and (eq frag_pos n) (eq ch 35)) (then (set frag_pos i)))
+        (set i (add i 1)))
+      (if (le auth_end auth_start) (then (ret (call mk_bad_url))))
+      ; Scan authority for optional :port and reject @ or [.
+      (let_mut colon -1)
+      (let_mut ai auth_start)
+      (while
+        (inv (and (ge ai auth_start) (le ai auth_end) (or (eq colon -1) (and (ge colon auth_start) (lt colon auth_end)))))
+        (decreases (sub auth_end ai))
+        (lt ai auth_end)
+        (let ac (load_u8 url ai))
+        (if (or (eq ac 64) (eq ac 91) (eq ac 93)) (then (ret (call mk_bad_url))))
+        (if (eq ac 58)
+          (then
+            (if (ne colon -1) (then (ret (call mk_bad_url))))
+            (set colon ai)))
+        (set ai (add ai 1)))
+      (let host_end (select (ge colon 0) colon auth_end))
+      (if (not (call is_valid_host_slice url auth_start host_end)) (then (ret (call mk_bad_url))))
+      (let_mut port (select is_https 443 80))
+      (if (ge colon 0)
+        (then
+          (let p (call parse_uint_cap url (add colon 1) auth_end 65535))
+          (if (lt p 1) (then (ret (call mk_bad_url))))
+          (set port p)))
+      (let hlen (sub host_end auth_start))
+      (let host (alloc_bytes hlen))
+      (copy_bytes host 0 url auth_start hlen)
+      ; Build target (always starts with '/', #fragment stripped).
+      (let tsb (call sb::str_buf_new 64))
+      (if (lt auth_end frag_pos)
+        (then
+          (if (ne (load_u8 url auth_end) 47) (then (do (call sb::str_buf_push_u8 tsb 47))))
+          (do (call sb::str_buf_push_slice tsb url auth_end (sub frag_pos auth_end))))
+        (else
+          (do (call sb::str_buf_push_u8 tsb 47))))
+      (let target (call sb::str_buf_finish tsb))
+      (ret (new ParsedUrl true is_https port host target))))
+
+  ; Validates and appends a single `Name: Value` header line to `out` with `sep_nul` (true -> `\0`, false -> `\r\n`).
+  (fn emit_validated_header
+    (params (mut out sb::StrBuf) (ref src bytes) (val ls i64) (val le_ i64) (val sep_nul bool))
+    (eff alloc)
+    (req (and (ge ls 0) (le ls le_) (le le_ (len src))))
+    (ret bool)
+    (body
+      (let llen (sub le_ ls))
+      (if (or (eq llen 0) (gt llen MAX_TLS_HDR_LEN)) (then (ret false)))
+      ; Find ':' and verify no control chars (< 32 except tab 9) or DEL (127).
+      (let_mut colon -1)
+      (let_mut i ls)
+      (while
+        (inv (and (ge i ls) (le i le_) (or (eq colon -1) (and (ge colon ls) (lt colon le_)))))
+        (decreases (sub le_ i))
+        (lt i le_)
+        (let c (load_u8 src i))
+        (if (or (eq c 0) (eq c 10) (eq c 13) (eq c 127) (and (lt c 32) (ne c 9))) (then (ret false)))
+        (if (and (eq colon -1) (eq c 58)) (then (set colon i)))
+        (set i (add i 1)))
+      (if (or (eq colon -1) (le colon ls)) (then (ret false)))
+      ; Validate header name chars.
+      (let nlen (sub colon ls))
+      (let_mut ni ls)
+      (while
+        (inv (and (ge ni ls) (le ni colon)))
+        (decreases (sub colon ni))
+        (lt ni colon)
+        (if (not (call is_hdr_token_char (load_u8 src ni))) (then (ret false)))
+        (set ni (add ni 1)))
+      (if (call is_forbidden_req_hdr src ls nlen) (then (ret false)))
+      (do (call sb::str_buf_push_slice out src ls llen))
+      (if sep_nul
+        (then (do (call sb::str_buf_push_u8 out 0)))
+        (else (do (call sb::str_buf_push_bytes out "\r\n"))))
+      (ret true)))
+
+  ; Appends newline-separated `extra_headers` to `out` (returns count of emitted headers).
+  (fn emit_extra_headers
+    (params (mut out sb::StrBuf) (ref extra bytes) (val max_hdrs i64) (val sep_nul bool))
+    (eff alloc)
+    (req (and (ge max_hdrs 0) (le max_hdrs MAX_HDR_LINES)))
+    (ret i64)
+    (body
+      (let n (len extra))
+      (let_mut pos 0)
+      (let_mut emitted 0)
+      (let_mut it 0)
+      (while
+        (inv (and (ge pos 0) (le pos n) (ge emitted 0) (le emitted max_hdrs) (ge it 0) (le it MAX_HDR_LINES)))
+        (decreases (sub MAX_HDR_LINES it))
+        (and (lt pos n) (lt emitted max_hdrs) (lt it MAX_HDR_LINES))
+        (let_mut end pos)
+        (while
+          (inv (and (ge end pos) (le end n)))
+          (decreases (sub n end))
+          (and (lt end n) (ne (load_u8 extra end) 10))
+          (set end (add end 1)))
+        (let line_end (select (and (gt end pos) (eq (load_u8 extra (sub end 1)) 13)) (sub end 1) end))
+        (if (gt line_end pos)
+          (then
+            (if (call emit_validated_header out extra pos line_end sep_nul)
+              (then (set emitted (add emitted 1))))))
+        (set pos (select (lt end n) (add end 1) n))
+        (set it (add it 1)))
+      (ret emitted)))
+
+  (fn format_http_request
+    (params (ref method bytes) (ref host bytes) (val port i64) (ref target bytes)
+            (ref extra_headers bytes) (ref body bytes) (val keep_alive bool))
+    (eff alloc)
+    (ens (ge (len result) 18))
+    (ret bytes)
+    (body
+      (let out (call sb::str_buf_new 256))
+      (let m_ok (call is_upper_method method))
+      (if m_ok
+        (then (do (call sb::str_buf_push_bytes out method)))
+        (else (do (call sb::str_buf_push_bytes out "GET"))))
+      (do (call sb::str_buf_push_u8 out 32))
+      ; Validate target: starts with '/' and no control chars/spaces.
+      (let tn (len target))
+      (let_mut t_ok (and (ge tn 1) (le tn MAX_URL_BYTES) (eq (load_u8 target 0) 47)))
+      (let_mut ti 0)
+      (while
+        (inv (and (ge ti 0) (le ti tn)))
+        (decreases (sub tn ti))
+        (and t_ok (lt ti tn))
+        (let tc (load_u8 target ti))
+        (if (or (le tc 32) (ge tc 127)) (then (set t_ok false)))
+        (set ti (add ti 1)))
+      (if t_ok
+        (then (do (call sb::str_buf_push_bytes out target)))
+        (else (do (call sb::str_buf_push_u8 out 47))))
+      (do (call sb::str_buf_push_bytes out " HTTP/1.1\r\nHost: "))
+      (if (call is_valid_host_slice host 0 (len host))
+        (then (do (call sb::str_buf_push_bytes out host)))
+        (else (do (call sb::str_buf_push_bytes out "localhost"))))
+      (if (and (ge port 1) (le port 65535) (ne port 80) (ne port 443))
+        (then
+          (do (call sb::str_buf_push_u8 out 58))
+          (do (call sb::str_buf_push_i64 out port))))
+      (if keep_alive
+        (then (do (call sb::str_buf_push_bytes out "\r\nConnection: keep-alive\r\n")))
+        (else (do (call sb::str_buf_push_bytes out "\r\nConnection: close\r\n"))))
+      (let _eh (call emit_extra_headers out extra_headers MAX_HDR_LINES false))
+      (let blen (len body))
+      (let bl_clamped (select (le blen MAX_BODY_BYTES) blen MAX_BODY_BYTES))
+      (let need_cl (or (gt bl_clamped 0)
+                       (and m_ok (or (call slice_eq_ci method 0 (len method) "POST" 0 4)
+                                     (call slice_eq_ci method 0 (len method) "PUT" 0 3)
+                                     (call slice_eq_ci method 0 (len method) "PATCH" 0 5)))))
+      (if need_cl
+        (then
+          (do (call sb::str_buf_push_bytes out "Content-Length: "))
+          (do (call sb::str_buf_push_i64 out bl_clamped))
+          (do (call sb::str_buf_push_bytes out "\r\n"))))
+      (do (call sb::str_buf_push_bytes out "\r\n"))
+      (if (gt bl_clamped 0) (then (do (call sb::str_buf_push_slice out body 0 bl_clamped))))
+      (let b (call sb::str_buf_finish out))
+      (if (lt (len b) 18) (then (ret "GET / HTTP/1.1\r\n\r\n")))
+      (ret b)))
+
+  (fn is_redirect_status
+    (params (val status i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (eq status 301) (eq status 302) (eq status 303) (eq status 307) (eq status 308)))))
+
+  (fn is_retryable_status
+    (params (val status i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (eq status 429) (eq status 502) (eq status 503) (eq status 504)))))
+
+  (fn resolve_redirect_url
+    (params (ref base_url bytes) (ref location bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (let ln (len location))
+      (if (or (eq ln 0) (gt ln MAX_URL_BYTES)) (then (ret (alloc_bytes 0))))
+      ; Strip optional #fragment and reject control chars/spaces.
+      (let_mut end ln)
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i ln) (ge end 0) (le end ln)))
+        (decreases (sub ln i))
+        (lt i ln)
+        (let c (load_u8 location i))
+        (if (or (le c 32) (ge c 127)) (then (ret (alloc_bytes 0))))
+        (if (and (eq end ln) (eq c 35)) (then (set end i)))
+        (set i (add i 1)))
+      (if (eq end 0) (then (ret (alloc_bytes 0))))
+      ; Absolute http:// or https:// target
+      (if (or (and (ge end 8) (call slice_eq_ci location 0 7 "http://" 0 7))
+              (and (ge end 9) (call slice_eq_ci location 0 8 "https://" 0 8)))
+        (then
+          (let cand (alloc_bytes end))
+          (copy_bytes cand 0 location 0 end)
+          (let pu (call parse_url cand))
+          (if (not (get pu ok)) (then (ret (alloc_bytes 0))))
+          (ret cand)))
+      ; Origin-relative '/...' (reject protocol-relative '//...')
+      (if (and (eq (load_u8 location 0) 47) (not (and (ge end 2) (eq (load_u8 location 1) 47))))
+        (then
+          (let bp (call parse_url base_url))
+          (if (not (get bp ok)) (then (ret (alloc_bytes 0))))
+          (let out (call sb::str_buf_new 128))
+          (if (get bp is_https)
+            (then (do (call sb::str_buf_push_bytes out "https://")))
+            (else (do (call sb::str_buf_push_bytes out "http://"))))
+          (do (call sb::str_buf_push_bytes out (get bp host)))
+          (let p (get bp port))
+          (let def_p (select (get bp is_https) 443 80))
+          (if (ne p def_p)
+            (then
+              (do (call sb::str_buf_push_u8 out 58))
+              (do (call sb::str_buf_push_i64 out p))))
+          (do (call sb::str_buf_push_slice out location 0 end))
+          (ret (call sb::str_buf_finish out))))
+      (ret (alloc_bytes 0))))
+
+  (fn build_tls_spec
+    (params (ref method bytes) (ref url bytes) (ref extra_headers bytes))
+    (eff alloc)
+    (ens (ge (len result) 0))
+    (ret bytes)
+    (body
+      (if (not (call is_upper_method method)) (then (ret (alloc_bytes 0))))
+      (let pu (call parse_url url))
+      (if (or (not (get pu ok)) (not (get pu is_https))) (then (ret (alloc_bytes 0))))
+      (let out (call sb::str_buf_new 256))
+      (do (call sb::str_buf_push_bytes out method))
+      (do (call sb::str_buf_push_u8 out 0))
+      (do (call sb::str_buf_push_bytes out "https://"))
+      (if (gt (len url) 8)
+        (then (do (call sb::str_buf_push_slice out url 8 (sub (len url) 8)))))
+      (do (call sb::str_buf_push_u8 out 0))
+      (let _eh (call emit_extra_headers out extra_headers MAX_TLS_HDRS true))
+      (ret (call sb::str_buf_finish out))))
+)

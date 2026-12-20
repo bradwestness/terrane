@@ -35,6 +35,7 @@
       (do (call a64::a64_emit_rt_core ctx))
       (do (call a64l_emit_rt_io_fs ctx))
       (do (call a64l_emit_rt_cli_net ctx))
+      (do (call a64l_emit_rt_http_tls_fetch ctx))
       (do (call a64::a64_patch_bl ctx args_bl (load st 26)))
       ; Compile all module functions and patch call + ADRP+ADD rodata relocations
       (do (call a64::a64_compile_fns_and_patch ctx source ast))

@@ -1,9 +1,9 @@
 # std/http
 
-Capability-confined virtualized HTTP client (`client`, `SimHttp`), HTTP server response/routing toolkit (`server`), pure HTTP/1.1 wire codec (`wire`), and standalone native TCP HTTP/1.1 server (`serve`).
+Capability-confined virtualized HTTP client (`client`, `SimHttp`), HTTP server response/routing toolkit (`server`), pure HTTP/1.1 wire codecs (`wire`, `client_wire`), standalone native TCP HTTP/1.1 server (`serve`), and real native HTTP/1.1 + host-backed TLS client (`fetch`).
 
 ## Permissions
-- Only: `alloc, async, http, net`
+- Only: `alloc, async, clock, fs, http, net`
 
 ## Limits
 - Wasm size: <= 32 KB

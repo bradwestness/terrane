@@ -2377,7 +2377,7 @@ class NativeCliSuite:
         with tempfile.TemporaryDirectory(prefix="trn_http_srv_") as td:
             out_dir = Path(td)
             ws_dir = out_dir / "ws"
-            for sub in ("core", "alloc", "json", "http"):
+            for sub in ("core", "alloc", "json", "net", "time", "http"):
                 shutil.copytree(self.repo_root / "plates" / "std" / sub, ws_dir / "plates" / "std" / sub)
             shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws_dir / "plates" / "std" / "_plate.trn.v.md")
             plate_dir = ws_dir / "plates" / "echo_srv"
@@ -2873,6 +2873,308 @@ class NativeCliSuite:
             t_dns.join(timeout=2.0)
             t_tcp.join(timeout=2.0)
 
+    def test_native_http_client_keepalive_chunked_retry_and_tls(self) -> None:
+        """End-to-end native std/http/fetch test: keep-alive reuse, chunked decoding, redirects, retries, and TLS."""
+        import http.server
+        import ssl
+
+        ka_conns = 0
+        ka_lock = threading.Lock()
+        flaky_hits = 0
+
+        # Raw TCP HTTP/1.1 server for exact keep-alive connection counting + chunked + redirect + retry
+        http_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        http_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        http_srv.bind(("127.0.0.1", 0))
+        http_srv.listen(16)
+        http_srv.settimeout(10.0)
+        http_port = http_srv.getsockname()[1]
+        stop_ev = threading.Event()
+
+        def handle_http_conn(conn: socket.socket) -> None:
+            nonlocal ka_conns, flaky_hits
+            counted_ka = False
+            buf = b""
+            with conn:
+                conn.settimeout(5.0)
+                while not stop_ev.is_set():
+                    while b"\r\n\r\n" not in buf:
+                        ch = conn.recv(4096)
+                        if not ch:
+                            return
+                        buf += ch
+                    hend = buf.index(b"\r\n\r\n") + 4
+                    head_txt = buf[:hend].decode("latin1")
+                    buf = buf[hend:]
+                    lines = head_txt.split("\r\n")
+                    parts = lines[0].split(" ")
+                    method, target = parts[0], parts[1]
+                    hdrs: dict[str, str] = {}
+                    for ln in lines[1:]:
+                        if ":" in ln:
+                            k, v = ln.split(":", 1)
+                            hdrs[k.strip().lower()] = v.strip()
+                    cl = int(hdrs.get("content-length", "0"))
+                    while len(buf) < cl:
+                        ch = conn.recv(4096)
+                        if not ch:
+                            return
+                        buf += ch
+                    req_body = buf[:cl]
+                    buf = buf[cl:]
+                    close_after = hdrs.get("connection", "").lower() == "close"
+                    if target.startswith("/ka/") and not counted_ka:
+                        counted_ka = True
+                        with ka_lock:
+                            ka_conns += 1
+
+                    if target == "/ka/1":
+                        body = b"one"
+                        resp = (
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                            + f"Content-Length: {len(body)}\r\nConnection: keep-alive\r\n\r\n".encode()
+                            + body
+                        )
+                    elif target == "/ka/2":
+                        trace = hdrs.get("x-trace", "").encode()
+                        body = b"POST:" + trace + b":" + req_body
+                        resp = (
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                            + f"Content-Length: {len(body)}\r\nConnection: keep-alive\r\n\r\n".encode()
+                            + body
+                        )
+                    elif target == "/ka/chunked":
+                        resp = (
+                            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n"
+                            b"6\r\nhello \r\n7\r\nchunked\r\n0\r\n\r\n"
+                        )
+                    elif target == "/ka/head":
+                        resp = b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\nX-Head: ok\r\nConnection: keep-alive\r\n\r\n"
+                    elif target == "/redir":
+                        resp = (
+                            b"HTTP/1.1 302 Found\r\nLocation: /final?ok=1#frag\r\n"
+                            b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                        close_after = True
+                    elif target == "/final?ok=1":
+                        body = b"arrived:" + method.encode()
+                        resp = (
+                            b"HTTP/1.1 200 OK\r\nX-Final: yes\r\n"
+                            + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+                            + body
+                        )
+                        close_after = True
+                    elif target == "/flaky":
+                        with ka_lock:
+                            flaky_hits += 1
+                            hit = flaky_hits
+                        if hit < 3:
+                            resp = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy"
+                        else:
+                            resp = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nrecovered"
+                        close_after = True
+                    else:
+                        resp = b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope"
+                        close_after = True
+                    conn.sendall(resp)
+                    if close_after:
+                        return
+
+        def accept_http() -> None:
+            while not stop_ev.is_set():
+                try:
+                    c, _ = http_srv.accept()
+                except OSError:
+                    return
+                threading.Thread(target=handle_http_conn, args=(c,), daemon=True).start()
+
+        t_http = threading.Thread(target=accept_http, daemon=True)
+        t_http.start()
+
+        tls_srv = None
+        t_tls = None
+        try:
+            with tempfile.TemporaryDirectory(prefix="trn_httpc_") as td:
+                ws = Path(td)
+                for sub in ("core", "alloc", "json", "net", "time", "http"):
+                    shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+                shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+
+                # Spin up an ephemeral HTTPS TLS server if openssl is available
+                tls_port = 0
+                cert_path = ws / "cert.pem"
+                key_path = ws / "key.pem"
+                openssl_bin = shutil.which("openssl")
+                if openssl_bin:
+                    og = subprocess.run(
+                        [
+                            openssl_bin, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                            "-keyout", str(key_path), "-out", str(cert_path),
+                            "-days", "1", "-subj", "/CN=127.0.0.1",
+                            "-addext", "subjectAltName=IP:127.0.0.1",
+                        ],
+                        capture_output=True,
+                    )
+                    if og.returncode == 0 and cert_path.exists():
+                        class TlsHandler(http.server.BaseHTTPRequestHandler):
+                            protocol_version = "HTTP/1.1"
+                            def do_GET(self) -> None:
+                                if self.path == "/tls-chunked":
+                                    sec = self.headers.get("X-Secret", "")
+                                    self.send_response(200)
+                                    self.send_header("X-Echo", sec)
+                                    self.send_header("Transfer-Encoding", "chunked")
+                                    self.end_headers()
+                                    self.wfile.write(b"6\r\nhello \r\n3\r\ntls\r\n0\r\n\r\n")
+                                else:
+                                    self.send_response(404)
+                                    self.send_header("Content-Length", "0")
+                                    self.end_headers()
+                            def do_POST(self) -> None:
+                                cl = int(self.headers.get("Content-Length", "0"))
+                                data = self.rfile.read(cl) if cl > 0 else b""
+                                out = b"TLSPOST:" + data
+                                self.send_response(200)
+                                self.send_header("Content-Length", str(len(out)))
+                                self.end_headers()
+                                self.wfile.write(out)
+                            def log_message(self, *args: object) -> None:
+                                pass
+
+                        class QuietTlsServer(http.server.ThreadingHTTPServer):
+                            def handle_error(self, request: object, client_address: object) -> None:
+                                pass
+
+                        tls_srv = QuietTlsServer(("127.0.0.1", 0), TlsHandler)
+                        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                        ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+                        tls_srv.socket = ctx.wrap_socket(tls_srv.socket, server_side=True)
+                        tls_port = tls_srv.server_address[1]
+                        t_tls = threading.Thread(target=tls_srv.serve_forever, daemon=True)
+                        t_tls.start()
+
+                # Check if host curl honors CURL_CA_BUNDLE (OpenSSL/LibreSSL/GnuTLS do; pure Schannel may not)
+                can_verify_custom_ca = False
+                if tls_port > 0:
+                    curl_bin = "C:\\Windows\\System32\\curl.exe" if IS_WINDOWS else "/usr/bin/curl"
+                    if Path(curl_bin).exists():
+                        env_probe = dict(os.environ)
+                        env_probe["CURL_CA_BUNDLE"] = str(cert_path)
+                        cp = subprocess.run(
+                            [curl_bin, "-s", "-i", "--raw", "--http1.1", "--proto", "=https",
+                             "--max-time", "5", f"https://127.0.0.1:{tls_port}/tls-chunked"],
+                            env=env_probe,
+                            capture_output=True,
+                        )
+                        if cp.returncode == 0 and b"hello " in cp.stdout:
+                            can_verify_custom_ca = True
+
+                proj = ws / "plates" / "http_probe"
+                (proj / ".trn").mkdir(parents=True)
+                (proj / "_plate.trn.v.md").write_text(
+                    "# http_probe\n\n## Permissions\n- Only: `alloc, clock, fs, http, io, net`\n\n## Limits\n- Overflow: checked\n",
+                    encoding="utf-8",
+                )
+                (proj / "main.trn.v.md").write_text(
+                    "# http_probe/main\n\n## Permissions\n- Only: `alloc, clock, fs, http, io, net`\n\n"
+                    "## Dependencies\n- `std/core` (allow: `pure`)\n- `std/http` (allow: `alloc, clock, fs, http, net`)\n\n"
+                    "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                    encoding="utf-8",
+                )
+                (proj / ".trn" / "main.trn").write_text(
+                    "(module http_probe/main\n"
+                    "  (use std/core/cursor as cur)\n"
+                    "  (use std/http/fetch as hf)\n"
+                    "  (fn main (params (ref args bytes)) (eff alloc clock fs http io net) (ret i64) (body\n"
+                    "    (let mode_tls (gt (len args) 0))\n"
+                    "    (if mode_tls (then\n"
+                    f"      (let t1 (call hf::request \"GET\" \"https://127.0.0.1:{tls_port}/tls-chunked\" \"X-Secret: top\" \"\"))\n"
+                    "      (if (or (not (get t1 ok)) (ne (get t1 status) 200)) (then (ret 21)))\n"
+                    "      (if (not (call cur::bytes_eq (get t1 body) \"hello tls\")) (then (ret 22)))\n"
+                    "      (if (not (call cur::bytes_eq (call hf::response_header t1 \"x-echo\") \"top\")) (then (ret 23)))\n"
+                    f"      (let t2 (call hf::post \"https://127.0.0.1:{tls_port}/tls-echo\" \"payload-tls\"))\n"
+                    "      (if (or (not (get t2 ok)) (ne (get t2 status) 200)) (then (ret 24)))\n"
+                    "      (if (not (call cur::bytes_eq (get t2 body) \"TLSPOST:payload-tls\")) (then (ret 25)))\n"
+                    "      (do (host io.write_bytes \"TLS_OK\"))\n"
+                    "      (ret 0)))\n"
+                    "    ; 1. Persistent keep-alive HttpConn across 4 sequential requests (GET, POST, chunked, HEAD)\n"
+                    f"    (let conn (call hf::connect_http \"127.0.0.1\" {http_port}))\n"
+                    "    (if (not (call hf::conn_is_open conn)) (then (ret 1)))\n"
+                    "    (let r1 (call hf::conn_request conn \"GET\" \"/ka/1\" \"\" \"\" true))\n"
+                    "    (if (or (not (get r1 ok)) (ne (get r1 status) 200) (not (call cur::bytes_eq (get r1 body) \"one\"))) (then (ret 2)))\n"
+                    "    (if (not (call hf::conn_is_open conn)) (then (ret 3)))\n"
+                    "    (let r2 (call hf::conn_request conn \"POST\" \"/ka/2\" \"X-Trace: tr1\" \"body2\" true))\n"
+                    "    (if (or (not (get r2 ok)) (ne (get r2 status) 200) (not (call cur::bytes_eq (get r2 body) \"POST:tr1:body2\"))) (then (ret 4)))\n"
+                    "    (let r3 (call hf::conn_request conn \"GET\" \"/ka/chunked\" \"\" \"\" true))\n"
+                    "    (if (or (not (get r3 ok)) (ne (get r3 status) 200) (not (call cur::bytes_eq (get r3 body) \"hello chunked\"))) (then (ret 5)))\n"
+                    "    (let r4 (call hf::conn_request conn \"HEAD\" \"/ka/head\" \"\" \"\" true))\n"
+                    "    (if (or (not (get r4 ok)) (ne (get r4 status) 200) (ne (len (get r4 body)) 0)) (then (ret 6)))\n"
+                    "    (if (not (call cur::bytes_eq (call hf::response_header r4 \"x-head\") \"ok\")) (then (ret 7)))\n"
+                    "    (do (call hf::conn_close conn))\n"
+                    "    (if (call hf::conn_is_open conn) (then (ret 8)))\n"
+                    "    ; 2. Redirect follow (302 -> /final?ok=1#frag, POST -> GET)\n"
+                    f"    (let r5 (call hf::post \"http://127.0.0.1:{http_port}/redir\" \"dropped\"))\n"
+                    "    (if (or (not (get r5 ok)) (ne (get r5 status) 200) (not (call cur::bytes_eq (get r5 body) \"arrived:GET\"))) (then (ret 9)))\n"
+                    "    (if (not (call cur::bytes_eq (call hf::response_header r5 \"x-final\") \"yes\")) (then (ret 10)))\n"
+                    "    ; 3. Retry with exponential clock.sleep_ms backoff (503 x2 -> 200)\n"
+                    f"    (let r6 (call hf::request_with_retry \"GET\" \"http://127.0.0.1:{http_port}/flaky\" \"\" \"\" 4 15))\n"
+                    "    (if (or (not (get r6 ok)) (ne (get r6 status) 200) (not (call cur::bytes_eq (get r6 body) \"recovered\"))) (then (ret 11)))\n"
+                    "    ; 4. Fail-closed TLS checks (disallowed schemes + untrusted self-signed cert)\n"
+                    "    (let b1 (host http.tls_fetch \"GET\\x00file:///etc/passwd\\x00\" \"\"))\n"
+                    "    (if (ne (len b1) 0) (then (ret 12)))\n"
+                    f"    (let b2 (host http.tls_fetch \"GET\\x00http://127.0.0.1:{http_port}/ka/1\\x00\" \"\"))\n"
+                    "    (if (ne (len b2) 0) (then (ret 13)))\n"
+                    + (
+                        f"    (let b3 (call hf::tls_request \"GET\" \"https://127.0.0.1:{tls_port}/tls-chunked\" \"\" \"\"))\n"
+                        "    (if (get b3 ok) (then (ret 14)))\n"
+                        if tls_port > 0
+                        else ""
+                    )
+                    + "    (do (host io.write_bytes \"HTTP_OK\"))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+
+                bin_path = ws / exe("http_probe_bin")
+                run_cmd(
+                    [self.terrane, "build", "http_probe", "--native", "--no-cache", "-o", str(bin_path)],
+                    cwd=ws,
+                )
+                t0 = time.monotonic()
+                res = run_cmd([str(bin_path)], cwd=ws)
+                elapsed = time.monotonic() - t0
+                assert res.stdout == b"HTTP_OK", f"unexpected HTTP probe stdout: {res.stdout!r}"
+                assert ka_conns == 1, f"expected keep-alive reuse (1 TCP conn), got {ka_conns}"
+                assert flaky_hits == 3, f"expected 3 retry attempts, got {flaky_hits}"
+                assert elapsed >= 0.03, f"expected real sleep_ms backoff (>=30ms), elapsed={elapsed:.3f}s"
+
+                if can_verify_custom_ca:
+                    env_tls = dict(os.environ)
+                    env_tls["CURL_CA_BUNDLE"] = str(cert_path)
+                    res_tls = run_cmd([str(bin_path), "tls"], cwd=ws, env=env_tls)
+                    assert res_tls.stdout == b"TLS_OK", f"unexpected TLS probe stdout: {res_tls.stdout!r}"
+
+                # Cross-compile verification across all 4 targets
+                for tgt, out_name in [
+                    ("linux-x86_64", "hp_lin64"),
+                    ("linux-arm64", "hp_arm64"),
+                    ("macos-arm64", "hp_mac64"),
+                    ("windows-x86_64", "hp_win64.exe"),
+                ]:
+                    run_cmd(
+                        [self.terrane, "build", "http_probe", "--target", tgt, "--no-cache", "-o", str(ws / out_name)],
+                        cwd=ws,
+                    )
+        finally:
+            stop_ev.set()
+            http_srv.close()
+            t_http.join(timeout=2.0)
+            if tls_srv is not None:
+                tls_srv.shutdown()
+                tls_srv.server_close()
+            if t_tls is not None:
+                t_tls.join(timeout=2.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -2896,6 +3198,7 @@ class NativeCliSuite:
             self.test_std_http_serve_keepalive_and_chunked,
             self.test_examples_todo_and_orders_native_servers,
             self.test_native_tcp_connect_and_udp_dns,
+            self.test_native_http_client_keepalive_chunked_retry_and_tls,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:
