@@ -150,4 +150,36 @@
       (let dlen (len default_val))
       (let def_out (alloc_bytes dlen))
       (if (gt dlen 0) (then (copy_bytes def_out 0 default_val 0 dlen)))
-      (ret def_out))))
+      (ret def_out)))
+
+  ; Returns `true` iff standard stream `fd` (`0=stdin`, `1=stdout`, `2=stderr`) is a TTY.
+  (fn is_tty
+    (params (val fd i64))
+    (eff io)
+    (ret bool)
+    (body
+      (ret (host io.is_tty fd))))
+
+  ; Returns `true` iff `stdin` (`fd = 0`) is attached to an interactive terminal.
+  (fn is_stdin_tty
+    (params)
+    (eff io)
+    (ret bool)
+    (body
+      (ret (host io.is_tty 0))))
+
+  ; Returns `true` iff `stdout` (`fd = 1`) is attached to an interactive terminal.
+  (fn is_stdout_tty
+    (params)
+    (eff io)
+    (ret bool)
+    (body
+      (ret (host io.is_tty 1))))
+
+  ; Returns `true` iff `stderr` (`fd = 2`) is attached to an interactive terminal.
+  (fn is_stderr_tty
+    (params)
+    (eff io)
+    (ret bool)
+    (body
+      (ret (host io.is_tty 2)))))

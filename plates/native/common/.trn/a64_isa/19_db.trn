@@ -113,6 +113,11 @@
         (then
           (do (call a64_call_rt ctx 50))
           (ret true)))
+      (if (call cs::node_eq_lit src ast op_n "io.is_tty")
+        (then
+          (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))
+          (do (call a64_call_rt ctx 51))
+          (ret true)))
       (if (call cs::node_eq_lit src ast op_n "fs.mkdir")
         (then
           (do (call a64_emit_expr ctx src ast arg_n (add depth 1)))

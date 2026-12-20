@@ -1,0 +1,171 @@
+; Tier 2 standard library (`std/io/term`): ergonomic TTY-aware ANSI styling and interactive prompts.
+(module std/io/term
+  (use std/core/fmt as fmt)
+  (use std/io/console as con)
+
+  (const STYLE_BOLD i64 1)
+  (const STYLE_DIM i64 2)
+  (const STYLE_RED i64 31)
+  (const STYLE_GREEN i64 32)
+  (const STYLE_YELLOW i64 33)
+  (const STYLE_BLUE i64 34)
+  (const STYLE_MAGENTA i64 35)
+  (const STYLE_CYAN i64 36)
+
+  (fn is_ascii_ws
+    (params (val b i64))
+    (eff)
+    (ret bool)
+    (body
+      (ret (or (eq b 32) (or (eq b 9) (or (eq b 13) (eq b 10)))))))
+
+  ; Builds `\x1b[<sgr>m` for `1 <= sgr <= 97`.
+  (fn sgr_prefix
+    (params (val sgr i64))
+    (eff alloc)
+    (req (and (ge sgr 1) (le sgr 97)))
+    (ret bytes)
+    (body
+      (let tmp (alloc_bytes 24))
+      (let n (call fmt::write_i64 tmp 0 sgr))
+      (let out (alloc_bytes (add n 3)))
+      (store_u8 out 0 27)
+      (store_u8 out 1 91)
+      (copy_bytes out 2 tmp 0 n)
+      (store_u8 out (add n 2) 109)
+      (ret out)))
+
+  (fn print_styled
+    (params (val sgr i64) (ref msg bytes))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (if (and (call con::is_stdout_tty) (and (ge sgr 1) (le sgr 97)))
+        (then
+          (let pfx (call sgr_prefix sgr))
+          (do (call con::print pfx))
+          (do (call con::print msg))
+          (do (call con::print "\x1b[0m"))
+          (ret unit)))
+      (do (call con::print msg))
+      (ret unit)))
+
+  (fn println_styled
+    (params (val sgr i64) (ref msg bytes))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (do (call print_styled sgr msg))
+      (do (call con::print "\n"))
+      (ret unit)))
+
+  (fn eprint_styled
+    (params (val sgr i64) (ref msg bytes))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (if (and (call con::is_stderr_tty) (and (ge sgr 1) (le sgr 97)))
+        (then
+          (let pfx (call sgr_prefix sgr))
+          (do (call con::eprint pfx))
+          (do (call con::eprint msg))
+          (do (call con::eprint "\x1b[0m"))
+          (ret unit)))
+      (do (call con::eprint msg))
+      (ret unit)))
+
+  (fn eprintln_styled
+    (params (val sgr i64) (ref msg bytes))
+    (eff alloc io)
+    (ret unit)
+    (body
+      (do (call eprint_styled sgr msg))
+      (do (call con::eprint "\n"))
+      (ret unit)))
+
+  (fn println_bold
+    (params (ref msg bytes))
+    (eff alloc io)
+    (ret unit)
+    (body (do (call println_styled STYLE_BOLD msg)) (ret unit)))
+
+  (fn println_dim
+    (params (ref msg bytes))
+    (eff alloc io)
+    (ret unit)
+    (body (do (call println_styled STYLE_DIM msg)) (ret unit)))
+
+  (fn println_ok
+    (params (ref msg bytes))
+    (eff alloc io)
+    (ret unit)
+    (body (do (call println_styled STYLE_GREEN msg)) (ret unit)))
+
+  (fn println_info
+    (params (ref msg bytes))
+    (eff alloc io)
+    (ret unit)
+    (body (do (call println_styled STYLE_CYAN msg)) (ret unit)))
+
+  (fn eprintln_warn
+    (params (ref msg bytes))
+    (eff alloc io)
+    (ret unit)
+    (body (do (call eprintln_styled STYLE_YELLOW msg)) (ret unit)))
+
+  (fn eprintln_err
+    (params (ref msg bytes))
+    (eff alloc io)
+    (ret unit)
+    (body (do (call eprintln_styled STYLE_RED msg)) (ret unit)))
+
+  (fn prompt_tty
+    (params (ref msg bytes) (ref default_val bytes))
+    (eff alloc io)
+    (ret bytes)
+    (body
+      (if (call con::is_stdin_tty)
+        (then (do (call print_styled STYLE_CYAN msg))))
+      (let line (call con::read_line))
+      (let n (len line))
+      (let_mut s 0)
+      (while (inv (and (ge s 0) (le s n))) (decreases (sub n s))
+        (and (lt s n) (call is_ascii_ws (load_u8 line s)))
+        (set s (add s 1)))
+      (let_mut e n)
+      (while (inv (and (ge e s) (le e n))) (decreases (sub e s))
+        (and (gt e s) (call is_ascii_ws (load_u8 line (sub e 1))))
+        (set e (sub e 1)))
+      (let tlen (sub e s))
+      (if (gt tlen 0)
+        (then
+          (let out (alloc_bytes tlen))
+          (copy_bytes out 0 line s tlen)
+          (ret out)))
+      (let dlen (len default_val))
+      (let def_out (alloc_bytes dlen))
+      (if (gt dlen 0) (then (copy_bytes def_out 0 default_val 0 dlen)))
+      (ret def_out)))
+
+  (fn confirm
+    (params (ref msg bytes) (val default_yes bool))
+    (eff alloc io)
+    (ret bool)
+    (body
+      (if (call con::is_stdin_tty)
+        (then
+          (do (call print_styled STYLE_CYAN msg))
+          (if default_yes
+            (then (do (call print_styled STYLE_DIM " [Y/n]: ")))
+            (else (do (call print_styled STYLE_DIM " [y/N]: "))))))
+      (let line (call con::read_line))
+      (let n (len line))
+      (let_mut s 0)
+      (while (inv (and (ge s 0) (le s n))) (decreases (sub n s))
+        (and (lt s n) (call is_ascii_ws (load_u8 line s)))
+        (set s (add s 1)))
+      (if (ge s n) (then (ret default_yes)))
+      (let c (load_u8 line s))
+      (if (or (eq c 121) (eq c 89)) (then (ret true)))
+      (if (or (eq c 110) (eq c 78)) (then (ret false)))
+      (ret default_yes))))

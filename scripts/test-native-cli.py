@@ -75,6 +75,64 @@ def run_cmd(
     return res
 
 
+def run_pty_unix(cmd: list[str], *, cwd: Path, input_data: bytes = b"", timeout: float = 15.0) -> tuple[int, bytes]:
+    """Run a command attached to a real Unix pseudo-terminal (Linux & macOS)."""
+    import pty
+    import select
+    import termios
+
+    master_fd, slave_fd = pty.openpty()
+    try:
+        attrs = termios.tcgetattr(slave_fd)
+        attrs[3] &= ~termios.ECHO
+        termios.tcsetattr(slave_fd, termios.TCSANOW, attrs)
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(cwd),
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            close_fds=True,
+        )
+        os.close(slave_fd)
+        slave_fd = -1
+        if input_data:
+            os.write(master_fd, input_data)
+        chunks: list[bytes] = []
+        deadline = time.monotonic() + timeout
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                proc.kill()
+                raise TimeoutError(f"PTY command timed out: {cmd}")
+            r, _, _ = select.select([master_fd], [], [], min(0.1, rem))
+            if r:
+                try:
+                    chunk = os.read(master_fd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            elif proc.poll() is not None:
+                # Drain any remaining buffered bytes after child exit
+                while select.select([master_fd], [], [], 0.02)[0]:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                break
+        rc = proc.wait(timeout=5)
+        return rc, b"".join(chunks)
+    finally:
+        if slave_fd >= 0:
+            os.close(slave_fd)
+        os.close(master_fd)
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -294,9 +352,9 @@ class NativeCliSuite:
             assert c_comp.read_bytes().startswith(b"\x00asm\x0d\x00\x01\x00")
 
             g1 = run_cmd([self.terrane, "run", "examples/greeter"], cwd=self.repo_root, input_data=b"")
-            assert g1.stdout.decode() == "What is your name? [Terrane]: Hello, Terrane!\n"
+            assert g1.stdout.decode() == "Hello, Terrane!\n"
             g1_in = run_cmd([self.terrane, "run", "examples/greeter"], cwd=self.repo_root, input_data=b"  Ada  \r\n")
-            assert g1_in.stdout.decode() == "What is your name? [Terrane]: Hello, Ada!\n"
+            assert g1_in.stdout.decode() == "Hello, Ada!\n"
             g2 = run_cmd([self.terrane, "run", "examples/greeter", "--", "World"], cwd=self.repo_root)
             assert g2.stdout.decode().strip() == "Hello, World!"
 
@@ -306,11 +364,11 @@ class NativeCliSuite:
             g_bin = out_dir / exe("greeter_cli")
             run_cmd([self.terrane, "build", ".", "--native", "--no-cache", "-o", str(g_bin)], cwd=greeter_dir)
             r_def = run_cmd([str(g_bin)], cwd=out_dir, input_data=b"")
-            assert r_def.stdout.decode() == "What is your name? [Terrane]: Hello, Terrane!\n"
+            assert r_def.stdout.decode() == "Hello, Terrane!\n"
             r_prompt = run_cmd([str(g_bin)], cwd=out_dir, input_data=b"Brad\n")
-            assert r_prompt.stdout.decode() == "What is your name? [Terrane]: Hello, Brad!\n"
+            assert r_prompt.stdout.decode() == "Hello, Brad!\n"
             r_prompt_flags = run_cmd([str(g_bin), "--greeting", "Howdy", "--loud"], cwd=out_dir, input_data=b"  Grace \r\n")
-            assert r_prompt_flags.stdout.decode() == "What is your name? [Terrane]: HOWDY, GRACE!\n"
+            assert r_prompt_flags.stdout.decode() == "HOWDY, GRACE!\n"
             r_ver = run_cmd([str(g_bin), "--version"], cwd=out_dir)
             assert r_ver.stdout.decode().strip() == "greeter 0.1.0"
             r_help = run_cmd([str(g_bin), "--help"], cwd=out_dir)
@@ -321,8 +379,9 @@ class NativeCliSuite:
             assert r_dd.stdout.decode().strip() == "Hello, -Alice!"
             r_bad = run_cmd([str(g_bin), "--bogus"], cwd=out_dir, expect_ok=False)
             assert r_bad.returncode == 2 and b"unknown option '--bogus'" in r_bad.stderr
+            assert b"\x1b[" not in r_bad.stderr and b"\x1b[" not in r_rich.stdout
 
-            # Multi-line sequential `io.read_line` native test (LF, CRLF, EOF, no over-buffering).
+            # Multi-line sequential `io.read_line` + `io.is_tty` native test (LF, CRLF, EOF, no over-buffering).
             rl_src = out_dir / "read_lines.trn"
             rl_src.write_text(
                 "(module read_lines\n"
@@ -334,14 +393,52 @@ class NativeCliSuite:
                 "    (do (host io.write_bytes \"1:\") (host io.write_bytes a) (host io.write_bytes \"|\"))\n"
                 "    (do (host io.write_bytes \"2:\") (host io.write_bytes b) (host io.write_bytes \"|\"))\n"
                 "    (do (host io.write_bytes \"3:\") (host io.write_bytes c) (host io.write_bytes \"|\"))\n"
-                "    (do (host io.write_bytes \"4:\") (host io.write_bytes d) (host io.write_bytes \"\\n\"))\n"
+                "    (do (host io.write_bytes \"4:\") (host io.write_bytes d) (host io.write_bytes \"|\"))\n"
+                "    (do (host io.write_bytes \"tty:\"))\n"
+                "    (do (host io.write_i64 (select (host io.is_tty 0) 1 0)))\n"
+                "    (do (host io.write_i64 (select (host io.is_tty 1) 1 0)))\n"
+                "    (do (host io.write_i64 (select (host io.is_tty 2) 1 0)))\n"
+                "    (do (host io.write_i64 (select (host io.is_tty -1) 1 0)))\n"
+                "    (do (host io.write_i64 (select (host io.is_tty 99) 1 0)))\n"
+                "    (do (host io.write_bytes \"\\n\"))\n"
                 "    (ret 0))))\n",
                 encoding="utf-8",
             )
             rl_bin = out_dir / exe("read_lines")
             run_cmd([self.terrane, "emit", str(rl_src), "--native", "--no-cache", "-o", str(rl_bin)], cwd=out_dir)
             r_rl = run_cmd([str(rl_bin)], cwd=out_dir, input_data=b"first line\r\n\nthird")
-            assert r_rl.stdout.decode() == "1:first line|2:|3:third|4:\n", f"bad read_line: {r_rl.stdout!r}"
+            assert r_rl.stdout.decode() == "1:first line|2:|3:third|4:|tty:00000\n", f"bad read_line: {r_rl.stdout!r}"
+
+            # Real PTY test on Linux & macOS: verify `io.is_tty` == true and `std/io/term` banner, prompt, confirm, & ANSI styling!
+            if sys.platform != "win32":
+                rc_p, out_p = run_pty_unix([str(g_bin)], cwd=out_dir, input_data=b"PtyUser\n\n")
+                assert rc_p == 0, f"PTY greeter failed ({rc_p}): {out_p!r}"
+                assert b"\x1b[2mgreeter interactive mode (TTY detected)\x1b[0m" in out_p, f"missing dim TTY banner: {out_p!r}"
+                assert b"\x1b[36mWhat is your name? [Terrane]: \x1b[0m" in out_p, f"missing cyan PTY prompt: {out_p!r}"
+                assert b"\x1b[36mShout it loud?\x1b[0m\x1b[2m [y/N]: \x1b[0m" in out_p, f"missing confirm PTY prompt: {out_p!r}"
+                assert b"\x1b[32mHello, PtyUser!\x1b[0m" in out_p, f"missing green PTY greeting: {out_p!r}"
+                rc_pl, out_pl = run_pty_unix([str(g_bin)], cwd=out_dir, input_data=b"PtyLoud\ny\n")
+                assert rc_pl == 0 and b"\x1b[1mHELLO, PTYLOUD!\x1b[0m" in out_pl, f"missing bold loud PTY greeting ({rc_pl}): {out_pl!r}"
+                rc_e, out_e = run_pty_unix([str(g_bin), "--bogus"], cwd=out_dir)
+                assert rc_e == 2 and b"\x1b[31merror: unknown option '\x1b[0m" in out_e, f"missing red PTY stderr: {out_e!r}"
+                # Also verify `is_tty(0/1/2)=1` and `is_tty(-1/99)=0` on a live PTY!
+                tty_src = out_dir / "tty_probe.trn"
+                tty_src.write_text(
+                    "(module tty_probe\n"
+                    "  (fn main (params (ref args bytes)) (eff io) (ret i64) (body\n"
+                    "    (do (host io.write_i64 (select (host io.is_tty 0) 1 0)))\n"
+                    "    (do (host io.write_i64 (select (host io.is_tty 1) 1 0)))\n"
+                    "    (do (host io.write_i64 (select (host io.is_tty 2) 1 0)))\n"
+                    "    (do (host io.write_i64 (select (host io.is_tty -1) 1 0)))\n"
+                    "    (do (host io.write_i64 (select (host io.is_tty 99) 1 0)))\n"
+                    "    (do (host io.write_bytes \"\\n\"))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+                tty_bin = out_dir / exe("tty_probe")
+                run_cmd([self.terrane, "emit", str(tty_src), "--native", "--no-cache", "-o", str(tty_bin)], cwd=out_dir)
+                rc_t, out_t = run_pty_unix([str(tty_bin)], cwd=out_dir)
+                assert rc_t == 0 and b"11100" in out_t, f"unexpected PTY tty_probe ({rc_t}): {out_t!r}"
 
     def test_trno_and_proof_incremental_cache(self) -> None:
         with tempfile.TemporaryDirectory(prefix="terrane_cache_") as td:
@@ -787,11 +884,11 @@ class NativeCliSuite:
             greeter_wasm = out_dir / "greeter.wasm"
             run_cmd([self.terrane, "build", "examples/greeter", "-o", str(greeter_wasm)], cwd=self.repo_root)
             gr1 = run_cmd([self.terrane, "run", str(greeter_wasm)], cwd=self.repo_root, input_data=b"")
-            assert b"What is your name? [Terrane]: Hello, Terrane!" in gr1.stdout
+            assert gr1.stdout == b"Hello, Terrane!\n"
             gr1_in = run_cmd([self.terrane, "run", str(greeter_wasm)], cwd=self.repo_root, input_data=b"WasmUser\r\n")
-            assert b"What is your name? [Terrane]: Hello, WasmUser!" in gr1_in.stdout
+            assert gr1_in.stdout == b"Hello, WasmUser!\n"
             gr2 = run_cmd([self.terrane, "run", str(greeter_wasm), "--", "Wasm"], cwd=self.repo_root)
-            assert b"Hello, Wasm!" in gr2.stdout
+            assert gr2.stdout == b"Hello, Wasm!\n"
 
             # 2. Terrane-emitted pure `.wasm` export invocation (`--fn`, `--args`, `--json`).
             ring_wasm = out_dir / "ring_math.wasm"
@@ -1371,7 +1468,7 @@ class NativeCliSuite:
             r_dir = run_cmd([str(greeter_aot), "NativeAOT"], cwd=out_dir)
             assert r_dir.stdout.strip() == b"Hello, NativeAOT!", f"unexpected direct AOT output: {r_dir.stdout!r}"
             r_dir_in = run_cmd([str(greeter_aot)], cwd=out_dir, input_data=b"AotUser\n")
-            assert r_dir_in.stdout == b"What is your name? [Terrane]: Hello, AotUser!\n", f"unexpected interactive AOT output: {r_dir_in.stdout!r}"
+            assert r_dir_in.stdout == b"Hello, AotUser!\n", f"unexpected interactive AOT output: {r_dir_in.stdout!r}"
 
             r_cached1 = run_cmd([self.terrane, "run", str(greeter_wasm), "--aot", "--", "CachedAOT"], cwd=out_dir)
             assert r_cached1.stdout.strip() == b"Hello, CachedAOT!"
