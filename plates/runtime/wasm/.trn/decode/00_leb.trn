@@ -2,7 +2,7 @@
 (module runtime/wasm/decode
 
   (const MAX_SECTIONS i64 4096)
-  (const MAX_ITEMS i64 16384)
+  (const MAX_ITEMS i64 65536)
   (const MAX_CF_BYTES i64 1048576)
 
   (struct WasmMod

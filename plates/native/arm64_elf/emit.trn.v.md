@@ -31,3 +31,16 @@ Linux ARM64 ELF64 executable (`EM_AARCH64`). Returns `[0][elf64_bytes]` on succe
 | source | returns |
 | --- | --- |
 | "" | "\x01native_emit: missing (module ...)" |
+
+### `prepare_harness_a64_elf(source: bytes) -> native/common/state::EmitState`
+
+Compiles a Terrane harness module into an `EmitState` (`st[1] == 1` on success) for streaming code appending.
+
+- Given `len(source) <= 4194303`
+
+### `finalize_harness_a64_elf(ctx: native/common/state::EmitState, final_code: bytes) -> bytes`
+
+Re-patches `ADRP+ADD` rodata relocations in `final_code` and packs the final static Linux ARM64 ELF64 binary.
+
+- Given `len(final_code) <= 67108864`
+- Returns `len(result) >= 1`

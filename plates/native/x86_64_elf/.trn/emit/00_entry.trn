@@ -4,24 +4,25 @@
   (use native/common/x64_isa as x64)
   (use native/common/elf64 as elf)
 
-  (fn emit_native_elf64_x86_64
+  (fn prepare_harness_x64_elf
     (params (ref source bytes))
     (eff alloc)
     (req (le (len source) 4194303))
-    (ens (ge (len result) 1))
-    (ret bytes)
+    (ret cs::EmitState)
     (body
       (let ast (call cs::parse_source_ast source))
-      (if (lt (len ast) 4) (then (ret (call cs::emit_err_bytes 1))))
+      (if (lt (len ast) 4)
+        (then (let bad (call cs::new_emit_state 0)) (do (call cs::fail_emit bad 1)) (ret bad)))
       (let nc (load ast 1))
       (let first_n (load ast 2))
-      (if (or (le nc 0) (gt nc 1000000) (lt first_n 0)) (then (ret (call cs::emit_err_bytes 1))))
+      (if (or (le nc 0) (gt nc 1000000) (lt first_n 0))
+        (then (let bad (call cs::new_emit_state 0)) (do (call cs::fail_emit bad 1)) (ret bad)))
       (let ctx (call cs::new_emit_state nc))
       (do (call cs::collect_module_items ctx source ast first_n))
       (let st (get ctx st))
-      (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))
+      (if (ne (load st 1) 1) (then (ret ctx)))
       (let main_idx (load st 11))
-      (if (lt main_idx 0) (then (ret (call cs::emit_err_bytes 2))))
+      (if (lt main_idx 0) (then (do (call cs::fail_emit ctx 2)) (ret ctx)))
       ; _start: SYS_mmap arena -> r14; call rt_io_args -> rax; mov rdi, rax; call main; SYS_exit(rax)
       (do (call x64_emit_mmap_init ctx))
       (do (call cs::emit_u8 ctx 232))
@@ -45,6 +46,35 @@
       (do (call x64::x64_patch_rel32 ctx args_disp (load st 26)))
       ; Compile all module functions and patch call + RIP-relative rodata relocations
       (do (call x64::x64_compile_fns_and_patch ctx source ast))
+      (ret ctx)))
+
+  (fn finalize_harness_x64_elf
+    (params (ref ctx cs::EmitState) (mut final_code bytes))
+    (eff alloc)
+    (req (le (len final_code) 67108864))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let st (get ctx st))
+      (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))
+      (let rlen (load st 13))
+      (let ro_buf (get ctx ro))
+      (if (or (eq (len final_code) 0) (lt rlen 0) (gt rlen (len ro_buf)))
+        (then (ret (call cs::emit_err_bytes 3))))
+      (if (not (call x64::x64_repatch_ro_relocs final_code ctx))
+        (then (ret (call cs::emit_err_bytes 6))))
+      (let bin (call elf::pack_elf64_x86_64 final_code (subslice_bytes ro_buf 0 rlen)))
+      (ret (call cs::finish_emit_binary bin))))
+
+  (fn emit_native_elf64_x86_64
+    (params (ref source bytes))
+    (eff alloc)
+    (req (le (len source) 4194303))
+    (ens (ge (len result) 1))
+    (ret bytes)
+    (body
+      (let ctx (call prepare_harness_x64_elf source))
+      (let st (get ctx st))
       (if (ne (load st 1) 1) (then (ret (call cs::emit_err_bytes (load st 14)))))
       (let clen (load st 0))
       (let rlen (load st 13))

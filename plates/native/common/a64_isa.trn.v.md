@@ -48,3 +48,9 @@ Emits OS-independent AArch64 runtime helpers (`__rt_alloc_zero`, `__rt_copy_byte
 ### `a64_compile_fns_and_patch(ctx: native/common/state::EmitState, src: bytes, ast: buf) -> unit`
 
 Compiles all collected Terrane module functions to AArch64 machine code and patches all function-call and `ADRP+ADD` rodata relocations.
+
+### `a64_repatch_ro_relocs(code: bytes, ctx: native/common/state::EmitState) -> bool`
+
+Re-patches all recorded `ADRP+ADD` rodata relocations from `ctx` inside `code` using `align16(len(code))` as the final rodata base offset.
+
+- Given `len(code) <= 67108864`

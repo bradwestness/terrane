@@ -52,6 +52,12 @@ Decodes all standard Wasm 1.0 sections (Type, Import, Function, Table, Memory, G
 Start, Element, Code, Data) and pre-indexes structured control-flow jump targets for every defined
 function body. On error, sets `result.err_code != 0`.
 
+### `decode_module_headers(wasm: bytes) -> WasmMod`
+
+Decodes all standard Wasm 1.0 sections (up to `65536` items per section) without building the
+interpreter's control-flow jump table (`cf_tbl`), for zero-limit streaming AOT compilation.
+On error, sets `result.err_code != 0`.
+
 ### `find_export_func(wasm: bytes, m: WasmMod, name: bytes) -> int`
 
 Looks up an exported function named `name` in `m`, returning its Wasm function index (`>= 0`) or

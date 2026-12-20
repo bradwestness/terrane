@@ -1379,8 +1379,8 @@ class NativeCliSuite:
             poly_aot_wasm = out_dir / "poly_aot.wasm"
             poly_aot_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00" + t_sec + fn_sec + tbl_sec + mem_sec + glob_sec + exp_sec + elem_sec + code_sec)
 
-            a_spin = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "spin", "--args", "1000000", "--json"], cwd=out_dir).stdout)
-            assert a_spin["ok"] is True and a_spin["aot"] is True and a_spin["return"] == 500000500000, f"unexpected AOT spin: {a_spin}"
+            a_spin = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "spin", "--args", "10000000", "--json"], cwd=out_dir).stdout)
+            assert a_spin["ok"] is True and a_spin["aot"] is True and a_spin["return"] == 50000005000000, f"unexpected AOT spin: {a_spin}"
             a_ci0 = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "indirect_calc", "--args", "0,19,23", "--json"], cwd=out_dir).stdout)
             a_ci1 = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "indirect_calc", "--args", "1,6,7", "--json"], cwd=out_dir).stdout)
             assert a_ci0["return"] == 42 and a_ci1["return"] == 42
@@ -1392,24 +1392,28 @@ class NativeCliSuite:
             a_fl = json.loads(run_cmd([self.terrane, "run", str(poly_aot_wasm), "--aot", "--fn", "float_hypot", "--json"], cwd=out_dir).stdout)
             assert a_fl["return"] == 8, f"unexpected AOT float_hypot: {a_fl}"
 
-            # 2b. Scaled AOT capacity (>512 functions) + leaf direct-call & local.tee lowering.
-            n_many = 600
+            # 2b. Streaming AOT scale test: 5,000 functions (exceeding the old 4,096 MAX_FNS ceiling!)
+            #     + direct native calls, local.tee, i32/i64 div/rem/rot/shift/select, and >16 locals.
+            n_many = 5000
             m_tsec = sec(1, vec([b"\x60\x01\x7e\x01\x7e"]))
             m_fsec = sec(3, vec([uleb(0)] * n_many))
             m_esec = sec(7, vec([wname("entry") + b"\x00" + uleb(n_many - 1)]))
-            # f_0..f_598: (x) -> x + i; f_599 (entry): tee local 1 = x+1, return f_10(local1) + f_598(x)
             m_bodies = [fn_body(b"\x00", b"\x20\x00\x42" + sleb(i) + b"\x7c") for i in range(n_many - 1)]
+            # entry(x): 20 extra locals (tests loop zero-init >16 locals), tee l1 = x+1, call f_10(l1) + f_4998(x) + l1 + (100/7) + (100%7)
             m_entry = fn_body(
-                b"\x01\x01\x7e",
+                b"\x01\x14\x7e",
                 b"\x20\x00\x42\x01\x7c\x22\x01\x10" + uleb(10)
-                + b"\x20\x00\x10" + uleb(598) + b"\x7c\x20\x01\x7c",
+                + b"\x20\x00\x10" + uleb(4998) + b"\x7c\x20\x01\x7c"
+                + b"\x42" + sleb(100) + b"\x42\x07\x7f\x7c"
+                + b"\x42" + sleb(100) + b"\x42\x07\x81\x7c"
+                + b"\x20\x14\x7c",
             )
             m_bodies.append(m_entry)
             many_wasm = out_dir / "many_fns.wasm"
             many_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00" + m_tsec + m_fsec + m_esec + sec(10, vec(m_bodies)))
             a_many = json.loads(run_cmd([self.terrane, "run", str(many_wasm), "--aot", "--fn", "entry", "--args", "40", "--json"], cwd=out_dir).stdout)
-            # local1 = 41; f_10(41) = 51; f_598(40) = 638; 51 + 638 + 41 = 730
-            assert a_many["ok"] is True and a_many["aot"] is True and a_many["return"] == 730, f"unexpected many-fn AOT result: {a_many}"
+            # l1=41; f_10(41)=51; f_4998(40)=5038; l1=41; 100/7=14; 100%7=2; l20=0 -> 5146
+            assert a_many["ok"] is True and a_many["aot"] is True and a_many["return"] == 5146, f"unexpected 5000-fn streaming AOT result: {a_many}"
 
             # 3. `--z3 <solver.wasm>` & `--z3 wasm` end-to-end WASI Preview 1 SMT solver fallback.
             # Build a WASI P1 solver .wasm that reads stdin via fd_read(0), counts `(reset)` occurrences

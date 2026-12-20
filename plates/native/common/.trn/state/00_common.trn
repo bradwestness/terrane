@@ -97,7 +97,7 @@
     (ret bytes)
     (body
       (let blen (len bin))
-      (if (or (eq blen 0) (gt blen 6553600)) (then (ret (call emit_err_bytes 3))))
+      (if (or (eq blen 0) (gt blen 67108863)) (then (ret (call emit_err_bytes 3))))
       (let out (alloc_bytes (add 1 blen)))
       (store_u8 out 0 0)
       (copy_bytes out 1 bin 0 blen)
@@ -526,6 +526,26 @@
         (lt i cnt)
         (let b (add OFF_FN (mul i 7)))
         (if (call src_span_eq src (load t b) (load t (add b 1)) off ln) (then (ret i)))
+        (set i (add i 1)))
+      (ret -1)))
+
+  (fn find_fn_code_off
+    (params (ref ctx EmitState) (ref src bytes) (ref name bytes))
+    (eff)
+    (ret i64)
+    (body
+      (let st (get ctx st))
+      (let cnt (load st 2))
+      (if (or (le cnt 0) (gt cnt MAX_FNS)) (then (ret -1)))
+      (let t (get ctx tables))
+      (let_mut i 0)
+      (while
+        (inv (and (ge i 0) (le i cnt)))
+        (decreases (sub cnt i))
+        (lt i cnt)
+        (let b (add OFF_FN (mul i 7)))
+        (if (call span_eq_lit src (load t b) (load t (add b 1)) name)
+          (then (ret (load t (add b 4)))))
         (set i (add i 1)))
       (ret -1)))
 

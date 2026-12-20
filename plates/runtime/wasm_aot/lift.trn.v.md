@@ -33,3 +33,17 @@ and internal `terrane run --aot` flags (`--__aot_fn`, `--__aot_args`, `--__aot_f
 `--__aot_fs_ro`, `--__aot_json`).
 
 - Returns `len(result) >= 1`
+
+### `extract_core_wasm(wasm: bytes) -> bytes`
+
+Unwraps a standalone WebAssembly Component (`\0asm\x0d\x00\x01\x00`) to its embedded Core Wasm 1.0
+module, or returns `wasm` directly if it already has Core Wasm magic (or empty bytes on invalid input).
+
+### `lift_wasm_harness(wasm: bytes) -> bytes`
+
+Emits only the compact Terrane IR runtime harness (`AotRt`, WASI Preview 1 & `env` host shims,
+linear memory/float runtime helpers, indirect call dispatcher, `main` CLI/JSON harness, and tiny
+stub entrypoints for exported/table/`start` defined Wasm functions) for direct streaming native
+code generation, returning `[0][harness_ir]` or `[1][error_message]`.
+
+- Returns `len(result) >= 1`

@@ -6,7 +6,7 @@
   (use runtime/wasm/component as wc)
 
   (const AOT_MASK32 i64 4294967295)
-  (const AOT_MAX_FNS i64 4096)
+  (const AOT_MAX_FNS i64 65536)
   (const AOT_MAX_CF i64 256)
   (const AOT_MAX_BBS i64 1024)
 

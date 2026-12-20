@@ -9,6 +9,8 @@
   (use runtime/wasm/interp as wi)
   (use runtime/wasm/component as wc)
   (use runtime/wasm_aot/lift as wa)
+  (use runtime/wasm_aot/x64_stream as x64s)
+  (use runtime/wasm_aot/a64_stream as a64s)
 
   ; Parses comma-separated signed 64-bit integers from `csv` into `out_args[0..max_args]`.
   ; Returns parsed count (`0..=max_args`), or `-1` on invalid syntax.
@@ -147,6 +149,42 @@
         (then (ret rval)))
       (ret 0)))
 
+  (fn emit_wasm_streaming_for_host
+    (params (ref wasm bytes))
+    (eff alloc fs)
+    (ret bytes)
+    (body
+      (let core (call wa::extract_core_wasm wasm))
+      (if (eq (len core) 0) (then (ret "\x01wasm_aot: invalid wasm or component binary")))
+      (let hres (call wa::lift_wasm_harness wasm))
+      (if (or (lt (len hres) 2) (ne (load_u8 hres 0) 0)) (then (ret hres)))
+      (let hlen (sub (len hres) 1))
+      (if (gt hlen 4194303) (then (ret "\x01wasm_aot: harness IR exceeds 4 MiB")))
+      (let hsrc (subslice_bytes hres 1 hlen))
+      (if (call os::host_is_windows)
+        (then
+          (let ctx (call native/x86_64_pe/emit::prepare_harness_x64_pe hsrc))
+          (let fc (call x64s::compile_wasm_x64 ctx hsrc core))
+          (if (eq (len fc) 0) (then (ret "\x01wasm_aot: x86-64 streaming compilation failed")))
+          (ret (call native/x86_64_pe/emit::finalize_harness_x64_pe ctx fc))))
+      (if (host fs.exists "/System/Library/CoreServices/SystemVersion.plist")
+        (then
+          (let ctx (call native/arm64_macho/emit::prepare_harness_a64_macho hsrc))
+          (let fc (call a64s::compile_wasm_a64 ctx hsrc core))
+          (if (eq (len fc) 0) (then (ret "\x01wasm_aot: arm64 streaming compilation failed")))
+          (ret (call native/arm64_macho/emit::finalize_harness_a64_macho ctx fc))))
+      (let self_exe (host fs.read_bytes "/proc/self/exe"))
+      (if (and (ge (len self_exe) 20) (eq (load_u8 self_exe 18) 183))
+        (then
+          (let ctx (call native/arm64_elf/emit::prepare_harness_a64_elf hsrc))
+          (let fc (call a64s::compile_wasm_a64 ctx hsrc core))
+          (if (eq (len fc) 0) (then (ret "\x01wasm_aot: arm64 streaming compilation failed")))
+          (ret (call native/arm64_elf/emit::finalize_harness_a64_elf ctx fc))))
+      (let ctx (call native/x86_64_elf/emit::prepare_harness_x64_elf hsrc))
+      (let fc (call x64s::compile_wasm_x64 ctx hsrc core))
+      (if (eq (len fc) 0) (then (ret "\x01wasm_aot: x86-64 streaming compilation failed")))
+      (ret (call native/x86_64_elf/emit::finalize_harness_x64_elf ctx fc))))
+
   (fn build_wasm_aot_target
     (params (ref wasm_path bytes) (ref out_path bytes) (val json_out bool) (val use_cache bool))
     (eff alloc io fs)
@@ -155,15 +193,21 @@
       (if (not (host fs.exists wasm_path))
         (then (do (host io.write_err "error: wasm file not found: ") (host io.write_err wasm_path) (host io.write_err "\n")) (ret 1)))
       (let wasm (host fs.read_bytes wasm_path))
-      (let lifted (call wa::lift_wasm_to_ir wasm))
-      (if (or (lt (len lifted) 2) (ne (load_u8 lifted 0) 0))
+      (let res (call emit_wasm_streaming_for_host wasm))
+      (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
         (then
           (do (host io.write_err "error: "))
-          (if (gt (len lifted) 1) (then (do (host io.write_err (subslice_bytes lifted 1 (sub (len lifted) 1))))))
+          (if (gt (len res) 1) (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))))))
           (do (host io.write_err "\n"))
           (ret 1)))
-      (let ir_src (subslice_bytes lifted 1 (sub (len lifted) 1)))
-      (ret (call compile_or_load_src ir_src out_path true false json_out use_cache "wasm aot failed: static check error\n"))))
+      (let payload (subslice_bytes res 1 (sub (len res) 1)))
+      (if (not (host fs.write_bytes out_path payload))
+        (then (do (host io.write_err "error: failed writing output\n")) (ret 1)))
+      (let _cm (host fs.chmod_exec out_path))
+      (if json_out
+        (then (do (call emit_build_json out_path (len payload) true false false)))
+        (else (do (host io.write_bytes "native emit ok: ") (host io.write_bytes out_path) (host io.write_bytes " (") (host io.write_i64 (len payload)) (host io.write_bytes " bytes)\n"))))
+      (ret 0)))
 
   (fn push_nul_arg
     (params (mut b sb::StrBuf) (ref arg bytes))
@@ -191,21 +235,23 @@
           (let _d1 (host fs.mkdir ".terrane/cache"))
           (let _d2 (host fs.mkdir ".terrane/cache/aot"))
           (let pb (call sb::str_buf_new 96))
-          (do (call sb::str_buf_push_bytes pb ".terrane/cache/aot/"))
+          (do (call sb::str_buf_push_bytes pb ".terrane/cache/aot/s1_"))
           (do (call sb::str_buf_push_bytes pb h16))
           (if (call os::host_is_windows) (then (do (call sb::str_buf_push_bytes pb ".exe"))))
           (set bin_path (call sb::str_buf_finish pb))))
       (if (or (not use_cache) (not (host fs.exists bin_path)))
         (then
-          (let lifted (call wa::lift_wasm_to_ir wasm))
-          (if (or (lt (len lifted) 2) (ne (load_u8 lifted 0) 0))
+          (let res (call emit_wasm_streaming_for_host wasm))
+          (if (or (lt (len res) 2) (ne (load_u8 res 0) 0))
             (then
               (do (host io.write_err "error: "))
-              (if (gt (len lifted) 1) (then (do (host io.write_err (subslice_bytes lifted 1 (sub (len lifted) 1))))))
+              (if (gt (len res) 1) (then (do (host io.write_err (subslice_bytes res 1 (sub (len res) 1))))))
               (do (host io.write_err "\n"))
               (ret 1)))
-          (let ir_src (subslice_bytes lifted 1 (sub (len lifted) 1)))
-          (if (lt (call emit_native_quiet ir_src bin_path) 0) (then (ret 1)))))
+          (let payload (subslice_bytes res 1 (sub (len res) 1)))
+          (if (not (host fs.write_bytes bin_path payload))
+            (then (do (host io.write_err "error: failed writing output\n")) (ret 1)))
+          (let _cm (host fs.chmod_exec bin_path))))
       (let ab (call sb::str_buf_new 256))
       (if (gt (len fn_name) 0)
         (then (do (call push_nul_arg ab "--__aot_fn")) (do (call push_nul_arg ab fn_name))))

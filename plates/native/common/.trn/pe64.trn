@@ -5,7 +5,7 @@
   (const FILE_ALIGN i64 512)
   (const SECT_ALIGN i64 4096)
   (const TEXT_RVA i64 4096)
-  (const MAX_BODY i64 6553600)
+  (const MAX_BODY i64 67371008)
   (const IAT_OFFSET_IN_IDATA i64 336)
   (const ILT_OFFSET_IN_IDATA i64 64)
   (const STR_OFFSET_IN_IDATA i64 608)
@@ -60,7 +60,7 @@
   (fn push_hint_name
     (params (mut names sb::StrBuf) (mut rvas buf) (val slot i64) (val idata_rva i64) (ref nm bytes))
     (eff alloc)
-    (req (and (ge slot 0) (lt slot 34) (ge (len rvas) 34) (ge idata_rva 0) (le idata_rva 8388608) (le (len nm) 64)))
+    (req (and (ge slot 0) (lt slot 34) (ge (len rvas) 34) (ge idata_rva 0) (le idata_rva 68157440) (le (len nm) 64)))
     (ret unit)
     (body
       (let cur (get names count))
@@ -86,7 +86,7 @@
   (fn build_idata
     (params (val idata_rva i64))
     (eff alloc)
-    (req (and (ge idata_rva 4096) (le idata_rva 8388608)))
+    (req (and (ge idata_rva 4096) (le idata_rva 68157440)))
     (ret bytes)
     (body
       (let rvas (alloc 34))
@@ -180,7 +180,7 @@
   (fn pack_pe64_x86_64
     (params (ref code bytes) (ref rodata bytes))
     (eff alloc)
-    (req (and (le (len code) 6291456) (le (len rodata) 262144)))
+    (req (and (le (len code) 67108864) (le (len rodata) 262144)))
     (ret bytes)
     (body
       (let clen (len code))

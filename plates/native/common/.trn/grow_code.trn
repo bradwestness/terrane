@@ -1,0 +1,215 @@
+; Growable machine-code, function-offset, and call-relocation buffer for streaming native AOT emission.
+(module native/common/grow_code
+
+  (const GC_MAX_CODE i64 65011712)
+  (const GC_MAX_FNS i64 65536)
+  (const GC_MAX_RELOCS i64 1048576)
+
+  (struct GrowCode
+    (field code bytes)
+    (field clen i64)
+    (field fn_offs buf)
+    (field relocs buf)
+    (field rcnt i64)
+    (field err i64))
+
+  (fn gc_new
+    (params (val init_cap i64) (val n_fns i64))
+    (eff alloc)
+    (ret GrowCode)
+    (body
+      (let cap (select (lt init_cap 4096) 4096 (select (gt init_cap GC_MAX_CODE) GC_MAX_CODE init_cap)))
+      (let nf (select (lt n_fns 1) 1 (select (gt n_fns GC_MAX_FNS) GC_MAX_FNS n_fns)))
+      (let fo (alloc nf))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i nf) (eq (len fo) nf))) (decreases (sub nf i)) (lt i nf)
+        (store fo i -1)
+        (set i (add i 1)))
+      (ret (new GrowCode (alloc_bytes cap) 0 fo (alloc 1024) 0 0))))
+
+  (fn gc_ensure
+    (params (mut gc GrowCode) (val extra i64))
+    (eff alloc)
+    (req (and (ge extra 0) (le extra GC_MAX_CODE)))
+    (ret bool)
+    (body
+      (if (ne (get gc err) 0) (then (ret false)))
+      (let cur (get gc clen))
+      (let buf_b (get gc code))
+      (let cap (len buf_b))
+      (if (or (lt cur 0) (gt cur cap) (gt extra (sub GC_MAX_CODE cur)))
+        (then (set_field gc err 3) (ret false)))
+      (let need (add cur extra))
+      (if (le need cap) (then (ret true)))
+      (let_mut ncap (select (lt cap 4096) 4096 cap))
+      (let_mut g 0)
+      (while (inv (and (ge ncap 4096) (le ncap GC_MAX_CODE) (ge g 0) (le g 24))) (decreases (sub 24 g)) (and (lt ncap need) (lt g 24))
+        (if (gt ncap (div GC_MAX_CODE 2))
+          (then (set ncap GC_MAX_CODE))
+          (else (set ncap (mul ncap 2))))
+        (set g (add g 1)))
+      (if (lt ncap need) (then (set_field gc err 3) (ret false)))
+      (let nb (alloc_bytes ncap))
+      (if (gt cur 0) (then (copy_bytes nb 0 buf_b 0 cur)))
+      (set_field gc code nb)
+      (ret true)))
+
+  (fn gc_append_bytes
+    (params (mut gc GrowCode) (ref src bytes) (val off i64) (val n i64))
+    (eff alloc)
+    (req (and (ge off 0) (le off (len src)) (ge n 0) (le n (sub (len src) off))))
+    (ret unit)
+    (body
+      (if (eq n 0) (then (ret unit)))
+      (if (gt n GC_MAX_CODE) (then (set_field gc err 3) (ret unit)))
+      (if (not (call gc_ensure gc n)) (then (ret unit)))
+      (let cur (get gc clen))
+      (let dst (get gc code))
+      (if (or (lt cur 0) (gt cur (len dst)) (gt n (sub (len dst) cur)))
+        (then (set_field gc err 3) (ret unit)))
+      (copy_bytes dst cur src off n)
+      (set_field gc clen (add cur n))
+      (ret unit)))
+
+  (fn gc_u8
+    (params (mut gc GrowCode) (val b i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (not (call gc_ensure gc 1)) (then (ret unit)))
+      (let cur (get gc clen))
+      (let dst (get gc code))
+      (if (or (lt cur 0) (ge cur (len dst))) (then (set_field gc err 3) (ret unit)))
+      (store_u8 dst cur (band b 255))
+      (set_field gc clen (add cur 1))
+      (ret unit)))
+
+  (fn gc_u32_le
+    (params (mut gc GrowCode) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (not (call gc_ensure gc 4)) (then (ret unit)))
+      (let cur (get gc clen))
+      (let dst (get gc code))
+      (if (or (lt cur 0) (gt cur (len dst)) (lt (sub (len dst) cur) 4)) (then (set_field gc err 3) (ret unit)))
+      (store_u8 dst cur (band v 255))
+      (store_u8 dst (add cur 1) (band (shr_u v 8) 255))
+      (store_u8 dst (add cur 2) (band (shr_u v 16) 255))
+      (store_u8 dst (add cur 3) (band (shr_u v 24) 255))
+      (set_field gc clen (add cur 4))
+      (ret unit)))
+
+  (fn gc_i64_le
+    (params (mut gc GrowCode) (val v i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (do (call gc_u32_le gc v))
+      (do (call gc_u32_le gc (shr_u v 32)))
+      (ret unit)))
+
+  (fn gc_patch_u32_le
+    (params (mut gc GrowCode) (val off i64) (val v i64))
+    (eff)
+    (ret unit)
+    (body
+      (let dst (get gc code))
+      (let clen (get gc clen))
+      (let lim (select (le clen (len dst)) clen (len dst)))
+      (if (or (lt off 0) (lt lim 4) (gt off (sub lim 4)))
+        (then (set_field gc err 3) (ret unit)))
+      (store_u8 dst off (band v 255))
+      (store_u8 dst (add off 1) (band (shr_u v 8) 255))
+      (store_u8 dst (add off 2) (band (shr_u v 16) 255))
+      (store_u8 dst (add off 3) (band (shr_u v 24) 255))
+      (ret unit)))
+
+  (fn gc_patch_x64_rel32
+    (params (mut gc GrowCode) (val disp_off i64) (val target_off i64))
+    (eff)
+    (ret unit)
+    (body
+      (if (or (lt disp_off 0) (gt disp_off GC_MAX_CODE) (lt target_off 0) (gt target_off GC_MAX_CODE))
+        (then (set_field gc err 3) (ret unit)))
+      (do (call gc_patch_u32_le gc disp_off (sub target_off (add disp_off 4))))
+      (ret unit)))
+
+  (fn gc_patch_a64_branch
+    (params (mut gc GrowCode) (val insn_off i64) (val target_off i64) (val is_call bool))
+    (eff)
+    (ret unit)
+    (body
+      (if (or (lt insn_off 0) (gt insn_off GC_MAX_CODE) (lt target_off 0) (gt target_off GC_MAX_CODE))
+        (then (set_field gc err 3) (ret unit)))
+      (let rel (shr (sub target_off insn_off) 2))
+      (let base (select is_call 2483027968 335544320))
+      (do (call gc_patch_u32_le gc insn_off (bor base (band rel 67108863))))
+      (ret unit)))
+
+  (fn gc_set_fn_off
+    (params (mut gc GrowCode) (val idx i64) (val off i64))
+    (eff)
+    (ret unit)
+    (body
+      (let fo (get gc fn_offs))
+      (if (and (ge idx 0) (lt idx (len fo))) (then (store fo idx off)))
+      (ret unit)))
+
+  (fn gc_get_fn_off
+    (params (ref gc GrowCode) (val idx i64))
+    (eff)
+    (ret i64)
+    (body
+      (let fo (get gc fn_offs))
+      (if (or (lt idx 0) (ge idx (len fo))) (then (ret -1)))
+      (ret (load fo idx))))
+
+  (fn gc_add_reloc
+    (params (mut gc GrowCode) (val patch_off i64) (val target_fidx i64))
+    (eff alloc)
+    (ret unit)
+    (body
+      (if (ne (get gc err) 0) (then (ret unit)))
+      (let rc (get gc rcnt))
+      (if (or (lt rc 0) (ge rc GC_MAX_RELOCS)) (then (set_field gc err 6) (ret unit)))
+      (let need (mul (add rc 1) 2))
+      (let old (get gc relocs))
+      (let ocap (len old))
+      (if (gt need ocap)
+        (then
+          (let max_w (mul GC_MAX_RELOCS 2))
+          (let_mut ncap (select (lt ocap 1024) 1024 ocap))
+          (if (gt ncap (div max_w 2)) (then (set ncap max_w)) (else (set ncap (mul ncap 2))))
+          (if (lt ncap need) (then (set ncap need)))
+          (let nb (alloc ncap))
+          (let copy_n (mul rc 2))
+          (if (and (gt copy_n 0) (le copy_n ocap) (le copy_n ncap))
+            (then
+              (let_mut i 0)
+              (while (inv (and (ge i 0) (le i copy_n))) (decreases (sub copy_n i)) (lt i copy_n)
+                (store nb i (load old i))
+                (set i (add i 1)))))
+          (set_field gc relocs nb)))
+      (let rel (get gc relocs))
+      (let pos (mul rc 2))
+      (if (or (lt pos 0) (ge (add pos 1) (len rel))) (then (set_field gc err 6) (ret unit)))
+      (store rel pos patch_off)
+      (store rel (add pos 1) target_fidx)
+      (set_field gc rcnt (add rc 1))
+      (ret unit)))
+
+  (fn gc_finish_bytes
+    (params (ref gc GrowCode))
+    (eff alloc)
+    (ens (le (len result) GC_MAX_CODE))
+    (ret bytes)
+    (body
+      (if (ne (get gc err) 0) (then (ret (alloc_bytes 0))))
+      (let clen (get gc clen))
+      (let src (get gc code))
+      (if (or (le clen 0) (gt clen (len src)) (gt clen GC_MAX_CODE)) (then (ret (alloc_bytes 0))))
+      (let out (alloc_bytes clen))
+      (copy_bytes out 0 src 0 clen)
+      (ret out)))
+)
