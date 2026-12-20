@@ -110,10 +110,14 @@ Returns the status byte (`0` = parsed command, `1` = help/version print, `2` = u
 | b"verify\x00plates\x00--no-cache" | "0.1.0" | 0 |
 | b"test\x00plates\x00--no-cache" | "0.1.0" | 0 |
 | b"check\x00a.trn\x00--no-cache" | "0.1.0" | 2 |
+| b"dev\x00examples/weather" | "0.1.0" | 0 |
+| b"dev\x00examples/weather\x00--interval\x00200\x00--verify\x00--\x00serve\x00--port\x008080" | "0.1.0" | 0 |
+| b"dev\x00examples/weather\x00--max-reloads\x002\x00--no-cache" | "0.1.0" | 0 |
+| b"dev\x00--bogus" | "0.1.0" | 2 |
 
 ### `tool_for_cmd(cmd_id: int) -> int`
 
-Maps a validated CLI command ID (`1..=25`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
+Maps a validated CLI command ID (`1..=26`) to its owning capability-scoped tool binary (`1` = `terrane-verify`, `2` = `terrane-build`, `3` = `terrane-net`, `4` = `terrane-mcp`, or `0` if out of range).
 
 - Returns `0 <= result <= 4`
 
@@ -145,4 +149,5 @@ Maps a validated CLI command ID (`1..=25`) to its owning capability-scoped tool 
 | 23 | 3 |
 | 24 | 3 |
 | 25 | 3 |
-| 26 | 0 |
+| 26 | 3 |
+| 27 | 0 |

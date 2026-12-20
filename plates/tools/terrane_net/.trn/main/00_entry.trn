@@ -11,7 +11,7 @@
 
   (fn main
     (params)
-    (eff alloc io fs)
+    (eff alloc io fs clock)
     (ret i64)
     (body
       (let argv (host io.args))
@@ -33,6 +33,8 @@
         (then (ret (call run_plate_push file (call tlv::find_tlv_bytes_nth res 1 1) (call tlv::find_tlv_bytes res 19) (call tlv::has_tlv_tag res 31) is_json))))
       (if (eq cmd 25)
         (then (ret (call run_upgrade (call tlv::has_tlv_tag res 8) (call tlv::find_tlv_bytes res 36) (call tlv::has_tlv_tag res 37) (call tlv::find_tlv_bytes res 38) is_json))))
+      (if (eq cmd 26)
+        (then (ret (call run_dev file (call tlv::find_tlv_bytes res 41) (call tlv::find_tlv_bytes res 42) (call tlv::has_tlv_tag res 7) (call tlv::has_tlv_tag res 5) (call tlv::collect_tlv_bytes_nul res 20)))))
       (do (host io.write_err "error: command not owned by terrane-net\n"))
       (ret 2)))
 )

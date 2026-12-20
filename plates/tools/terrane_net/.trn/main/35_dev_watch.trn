@@ -1,0 +1,247 @@
+; `terrane dev` file watcher & hot-reload runner (`tools/terrane_net/main`).
+; Fingerprints watched `.trn` and `.trn.v.md` files via BLAKE3 inside `(arena_scope ...)`
+; for constant memory, rebuilds incrementally via sibling `terrane-build`, and cleanly restarts
+; the running child via `(host fs.kill_pid ...)` + `(host fs.wait_pid ...)` only after a build succeeds.
+(module tools/terrane_net/main
+  (use std/core/cursor as cur)
+  (use std/core/parse as prs)
+  (use std/alloc/str_buf as sb)
+  (use std/alloc/blake3 as b3)
+  (use tools/common/util as u)
+  (use tools/common/os as os)
+
+  (fn dev_is_ignored_path
+    (params (ref p bytes))
+    (eff)
+    (ret bool)
+    (body
+      (let n (len p))
+      (let_mut i 0)
+      (while (inv (and (ge i 0) (le i n))) (decreases (sub n i)) (lt i n)
+        (if (and (le (add i 10) n) (call cur::slices_eq p i 10 "/.terrane/" 0 10)) (then (ret true)))
+        (if (and (le (add i 6) n) (call cur::slices_eq p i 6 "/.git/" 0 6)) (then (ret true)))
+        (if (and (le (add i 10) n) (call cur::slices_eq p i 10 "\\.terrane\\" 0 10)) (then (ret true)))
+        (if (and (le (add i 6) n) (call cur::slices_eq p i 6 "\\.git\\" 0 6)) (then (ret true)))
+        (set i (add i 1)))
+      (ret false)))
+
+  (fn dev_is_watched_file
+    (params (ref p bytes))
+    (eff)
+    (ret bool)
+    (body
+      (if (call dev_is_ignored_path p) (then (ret false)))
+      (if (call u::has_suffix p ".trn") (then (ret true)))
+      (ret (call u::has_suffix p ".trn.v.md"))))
+
+  ; Computes an order-independent 256-bit BLAKE3 XOR fingerprint + file count into `out_fp[0..5]`.
+  (fn dev_hash_tree
+    (params (ref watch_dir bytes) (mut out_fp buf))
+    (eff alloc fs)
+    (req (ge (len out_fp) 5))
+    (ret unit)
+    (body
+      (store out_fp 0 0)
+      (store out_fp 1 0)
+      (store out_fp 2 0)
+      (store out_fp 3 0)
+      (store out_fp 4 0)
+      (let listing (host fs.list watch_dir))
+      (let llen (len listing))
+      (let_mut pos 0)
+      (let_mut cnt 0)
+      (while (inv (and (ge pos 0) (le pos llen))) (decreases (sub llen pos)) (lt pos llen)
+        (let nl (call cur::index_of_byte listing pos llen 10))
+        (let le_ (select (ge nl 0) nl llen))
+        (if (gt le_ pos)
+          (then
+            (let full (subslice_bytes listing pos (sub le_ pos)))
+            (if (call dev_is_watched_file full)
+              (then
+                (let data (host fs.read_bytes full))
+                (let b (call sb::str_buf_new 256))
+                (do (call sb::str_buf_push_bytes b full))
+                (do (call sb::str_buf_push_u8 b 0))
+                (do (call sb::str_buf_push_bytes b data))
+                (let digest (call b3::blake3_hex (call sb::str_buf_finish b)))
+                (if (ge (len digest) 64)
+                  (then
+                    (let w0 (bor (call cur::read_u32_le digest 0) (shl (call cur::read_u32_le digest 4) 32)))
+                    (let w1 (bor (call cur::read_u32_le digest 16) (shl (call cur::read_u32_le digest 20) 32)))
+                    (let w2 (bor (call cur::read_u32_le digest 32) (shl (call cur::read_u32_le digest 36) 32)))
+                    (let w3 (bor (call cur::read_u32_le digest 48) (shl (call cur::read_u32_le digest 52) 32)))
+                    (let w4 (bor (call cur::read_u32_le digest 8) (shl (call cur::read_u32_le digest 12) 32)))
+                    (let w5 (bor (call cur::read_u32_le digest 24) (shl (call cur::read_u32_le digest 28) 32)))
+                    (let w6 (bor (call cur::read_u32_le digest 40) (shl (call cur::read_u32_le digest 44) 32)))
+                    (let w7 (bor (call cur::read_u32_le digest 56) (shl (call cur::read_u32_le digest 60) 32)))
+                    (store out_fp 0 (bxor (load out_fp 0) (bxor w0 (mul w4 131))))
+                    (store out_fp 1 (bxor (load out_fp 1) (bxor w1 (mul w5 131))))
+                    (store out_fp 2 (bxor (load out_fp 2) (bxor w2 (mul w6 131))))
+                    (store out_fp 3 (bxor (load out_fp 3) (bxor w3 (mul w7 131))))
+                    (set cnt (add cnt 1))))))))
+        (set pos (select (ge nl 0) (add nl 1) llen)))
+      (store out_fp 4 cnt)
+      (ret unit)))
+
+  (fn dev_fp_eq
+    (params (ref a buf) (ref b buf))
+    (eff)
+    (req (and (ge (len a) 5) (ge (len b) 5)))
+    (ret bool)
+    (body
+      (ret (and (eq (load a 0) (load b 0))
+                (eq (load a 1) (load b 1))
+                (eq (load a 2) (load b 2))
+                (eq (load a 3) (load b 3))
+                (eq (load a 4) (load b 4))))))
+
+  (fn dev_fp_copy
+    (params (mut dst buf) (ref src buf))
+    (eff)
+    (req (and (ge (len dst) 5) (ge (len src) 5)))
+    (ret unit)
+    (body
+      (store dst 0 (load src 0))
+      (store dst 1 (load src 1))
+      (store dst 2 (load src 2))
+      (store dst 3 (load src 3))
+      (store dst 4 (load src 4))
+      (ret unit)))
+
+  (fn dev_build_staged
+    (params (ref target bytes) (ref staged_bin bytes) (val verify_flag bool) (val no_cache_flag bool))
+    (eff alloc io fs)
+    (ret bool)
+    (body
+      (if verify_flag
+        (then
+          (if (ne (call os::verify_via_sibling target) 0)
+            (then (ret false)))))
+      (let a (call sb::str_buf_new 192))
+      (do (call sb::str_buf_push_bytes a "build"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a target))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a "--native"))
+      (if no_cache_flag
+        (then
+          (do (call sb::str_buf_push_u8 a 0))
+          (do (call sb::str_buf_push_bytes a "--no-cache"))))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a "-o"))
+      (do (call sb::str_buf_push_u8 a 0))
+      (do (call sb::str_buf_push_bytes a staged_bin))
+      (let ec (call os::exec_sibling_tool "terrane-build" (call sb::str_buf_finish a)))
+      (ret (eq ec 0))))
+
+  (fn dev_stop_child
+    (params (val pid i64))
+    (eff fs)
+    (ret unit)
+    (body
+      (if (gt pid 0)
+        (then
+          (let _k (host fs.kill_pid pid))
+          (let _w (host fs.wait_pid pid))))
+      (ret unit)))
+
+  (fn dev_build_and_restart
+    (params (ref target bytes) (ref staged_bin bytes) (ref live_bin bytes)
+            (val verify_flag bool) (val no_cache_flag bool) (ref plate_args_nul bytes)
+            (val cur_pid i64) (val gen i64))
+    (eff alloc io fs)
+    (ret i64)
+    (body
+      (if (not (call dev_build_staged target staged_bin verify_flag no_cache_flag))
+        (then
+          (if (gt cur_pid 0)
+            (then (do (host io.write_err "dev: rebuild failed; keeping previous process running\n")))
+            (else (do (host io.write_err "dev: initial build failed; waiting for file changes...\n"))))
+          (ret cur_pid)))
+      (if (gt cur_pid 0)
+        (then
+          (do (host io.write_bytes "dev: stopping previous process (pid="))
+          (do (host io.write_i64 cur_pid))
+          (do (host io.write_bytes ")...\n"))
+          (do (call dev_stop_child cur_pid))))
+      (if (not (host fs.rename staged_bin live_bin))
+        (then
+          (do (host io.write_err "dev: failed staging binary\n"))
+          (ret -1)))
+      (let _cm (host fs.chmod_exec live_bin))
+      (let new_pid (host fs.spawn_args live_bin plate_args_nul))
+      (if (le new_pid 0)
+        (then
+          (do (host io.write_err "dev: failed to spawn rebuilt binary\n"))
+          (ret -1)))
+      (do (host io.write_bytes "dev: running "))
+      (do (host io.write_bytes live_bin))
+      (do (host io.write_bytes " (pid="))
+      (do (host io.write_i64 new_pid))
+      (do (host io.write_bytes ", build #"))
+      (do (host io.write_i64 gen))
+      (do (host io.write_bytes ")\n"))
+      (ret new_pid)))
+
+  (fn run_dev
+    (params (ref target_raw bytes) (ref interval_raw bytes) (ref max_reloads_raw bytes)
+            (val verify_flag bool) (val no_cache_flag bool) (ref plate_args_nul bytes))
+    (eff alloc io fs clock)
+    (ret i64)
+    (body
+      (let target (select (gt (len target_raw) 0) target_raw "."))
+      (let_mut interval_ms 250)
+      (if (gt (len interval_raw) 0)
+        (then
+          (let iv (call prs::parse_i64_at interval_raw 0 -1))
+          (if (or (lt iv 50) (gt iv 10000))
+            (then (do (host io.write_err "dev error: --interval must be 50..=10000 ms\n")) (ret 2)))
+          (set interval_ms iv)))
+      (let_mut max_reloads 0)
+      (if (gt (len max_reloads_raw) 0)
+        (then
+          (let mr (call prs::parse_i64_at max_reloads_raw 0 -1))
+          (if (lt mr 0)
+            (then (do (host io.write_err "dev error: --max-reloads must be >= 0\n")) (ret 2)))
+          (set max_reloads mr)))
+      (do (call os::mkdir_p ".terrane/dev"))
+      (let is_win (call os::host_is_windows))
+      (let staged_bin (select is_win ".terrane/dev/app.next.exe" ".terrane/dev/app.next"))
+      (let live_bin (select is_win ".terrane/dev/app.exe" ".terrane/dev/app"))
+      (let last_fp (alloc 5))
+      (let cur_fp (alloc 5))
+      (arena_scope
+        (do (call dev_hash_tree target last_fp)))
+      (do (host io.write_bytes "dev: watching "))
+      (do (host io.write_bytes target))
+      (do (host io.write_bytes " ("))
+      (do (host io.write_i64 (load last_fp 4)))
+      (do (host io.write_bytes " files, poll "))
+      (do (host io.write_i64 interval_ms))
+      (do (host io.write_bytes "ms)\n"))
+      (let_mut gen 1)
+      (let_mut child_pid (call dev_build_and_restart target staged_bin live_bin verify_flag no_cache_flag plate_args_nul -1 gen))
+      (let_mut reloads 0)
+      (while (inv true) true
+        (if (and (gt max_reloads 0) (ge reloads max_reloads))
+          (then
+            (do (call dev_stop_child child_pid))
+            (do (host io.write_bytes "dev: reached --max-reloads limit; stopped cleanly\n"))
+            (ret 0)))
+        (do (host clock.sleep_ms interval_ms))
+        (arena_scope
+          (do (call dev_hash_tree target cur_fp)))
+        (if (not (call dev_fp_eq last_fp cur_fp))
+          (then
+            (do (call dev_fp_copy last_fp cur_fp))
+            (do (host io.write_bytes "dev: change detected in "))
+            (do (host io.write_bytes target))
+            (do (host io.write_bytes ", rebuilding...\n"))
+            (set gen (add gen 1))
+            (let next_pid (call dev_build_and_restart target staged_bin live_bin verify_flag no_cache_flag plate_args_nul child_pid gen))
+            (if (ne next_pid child_pid)
+              (then
+                (set child_pid next_pid)
+                (set reloads (add reloads 1)))))))
+      (ret 0)))
+)

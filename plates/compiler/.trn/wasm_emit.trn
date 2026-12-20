@@ -3413,7 +3413,7 @@
                 (set use_arena_scope 1)
                 (set use_mem 1)))
             (let nslot (call native_host_slot h length))
-            (if (and (ge nslot 0) (lt nslot 41))
+            (if (and (ge nslot 0) (lt nslot 42))
               (then
                 (store mod_info (add NATIVE_HOST_BASE nslot) 1)
                 (if (ne nslot 20) (then (set use_mem 1)))))
@@ -3598,9 +3598,9 @@
         (else (store mod_info 2079 -1)))
       (let_mut ni 0)
       (while
-        (inv (and (ge ni 0) (le ni 41) (ge imp 0)))
-        (decreases (sub 41 ni))
-        (lt ni 41)
+        (inv (and (ge ni 0) (le ni 42) (ge imp 0)))
+        (decreases (sub 42 ni))
+        (lt ni 42)
         (if (eq (load mod_info (add NATIVE_HOST_BASE ni)) 1)
           (then
             (store mod_info (add NATIVE_HOST_BASE ni) imp)
@@ -4112,13 +4112,14 @@
       (if (ge (load mod_info 6374) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "atomic.cas" 4 126 126 1 127))))
       (if (ge (load mod_info 6375) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "thread.spawn" 2 126 126 1 126))))
       (if (ge (load mod_info 6376) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "thread.join" 1 126 0 1 126))))
+      (if (ge (load mod_info 6377) 0) (then (do (call emit_host_import_entry type_sec imp_sec pos_buf "fs.kill_pid" 1 126 0 1 126))))
       (ret unit)))
 
-  ; Maps a native-only host op hash/len to slot `0..40` (or `-1` if not a native-only op).
+  ; Maps a native-only host op hash/len to slot `0..41` (or `-1` if not a native-only op).
   (fn native_host_slot
     (params (val h i64) (val length i64))
     (eff)
-    (ens (and (ge result -1) (le result 40)))
+    (ens (and (ge result -1) (le result 41)))
     (ret i64)
     (body
       (if (and (eq length 7) (eq h 5250219796104072)) (then (ret 0)))
@@ -4162,6 +4163,7 @@
       (if (and (eq length 10) (eq h 7784094592377047)) (then (ret 38)))
       (if (and (eq length 12) (eq h 8563763931040572)) (then (ret 39)))
       (if (and (eq length 11) (eq h 5153408443734829)) (then (ret 40)))
+      (if (and (eq length 11) (eq h 20632060357634)) (then (ret 41)))
       (ret -1)))
 
   (fn native_host_arity
@@ -4215,7 +4217,7 @@
       (if (and (eq hlen 9) (eq hh 7353409677200226)) (then (ret 22077)))
       (if (and (eq hlen 12) (eq hh 4170996395583738)) (then (ret 12079)))
       (let nslot (call native_host_slot hh hlen))
-      (if (and (ge nslot 0) (lt nslot 41))
+      (if (and (ge nslot 0) (lt nslot 42))
         (then (ret (add (mul (call native_host_arity nslot) 10000) (add NATIVE_HOST_BASE nslot)))))
       (ret -1)))
 

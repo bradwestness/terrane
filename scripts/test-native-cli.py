@@ -4287,6 +4287,196 @@ class NativeCliSuite:
             mock_srv.shutdown()
             mock_srv.server_close()
 
+    def test_fs_kill_pid_and_terrane_dev_hot_reload(self) -> None:
+        import threading
+
+        with tempfile.TemporaryDirectory(prefix="trn_dev_") as td:
+            ws = Path(td)
+
+            # 1. Direct `(host fs.kill_pid pid)` + `(host fs.wait_pid pid)` test + 4-target cross-compile
+            slp_src = ws / "sleeper.trn"
+            slp_bin = ws / exe("sleeper")
+            slp_src.write_text(
+                "(module test/sleeper\n"
+                "  (fn main (params) (eff clock) (ret i64) (body\n"
+                "    (let_mut i 0)\n"
+                "    (while (inv (and (ge i 0) (le i 200))) (decreases (sub 200 i)) (lt i 200)\n"
+                "      (do (host clock.sleep_ms 50))\n"
+                "      (set i (add i 1)))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "emit", str(slp_src), "--native", "--no-cache", "-o", str(slp_bin)], cwd=ws)
+
+            slp_lit = str(slp_bin).replace("\\", "\\\\").replace('"', '\\"')
+            kil_src = ws / "killer.trn"
+            kil_bin = ws / exe("killer")
+            kil_src.write_text(
+                "(module test/killer\n"
+                "  (fn main (params) (eff alloc clock fs io) (ret i64) (body\n"
+                "    (if (ne (host fs.kill_pid -1) -1) (then (ret 1)))\n"
+                f"    (let pid (host fs.spawn_args \"{slp_lit}\" \"\"))\n"
+                "    (if (le pid 0) (then (ret 2)))\n"
+                "    (do (host clock.sleep_ms 60))\n"
+                "    (if (ne (host fs.kill_pid pid) 0) (then (ret 3)))\n"
+                "    (let _w (host fs.wait_pid pid))\n"
+                "    (do (host io.write_bytes \"KILL_OK\"))\n"
+                "    (ret 0))))\n",
+                encoding="utf-8",
+            )
+            run_cmd([self.terrane, "emit", str(kil_src), "--native", "--no-cache", "-o", str(kil_bin)], cwd=ws)
+            t0 = time.monotonic()
+            kres = run_cmd([str(kil_bin)], cwd=ws)
+            assert kres.stdout == b"KILL_OK", f"unexpected killer stdout: {kres.stdout!r}"
+            assert time.monotonic() - t0 < 5.0, "sleeper was not terminated promptly by fs.kill_pid"
+
+            for tgt, out_name in [
+                ("linux-x86_64", "k_lin64"),
+                ("linux-arm64", "k_arm64"),
+                ("macos-arm64", "k_mac64"),
+                ("windows-x86_64", "k_win64.exe"),
+            ]:
+                run_cmd([self.terrane, "emit", str(kil_src), "--target", tgt, "--no-cache", "-o", str(ws / out_name)], cwd=ws)
+
+            # 2. Live `terrane dev` hot-reload against a minimal HTTP/1.1 server Plate
+            for sub in ("core", "alloc", "json", "net", "time", "http"):
+                shutil.copytree(self.repo_root / "plates" / "std" / sub, ws / "plates" / "std" / sub)
+            shutil.copy2(self.repo_root / "plates" / "std" / "_plate.trn.v.md", ws / "plates" / "std" / "_plate.trn.v.md")
+
+            app_dir = ws / "plates" / "live_app"
+            (app_dir / ".trn").mkdir(parents=True)
+            (app_dir / "_plate.trn.v.md").write_text(
+                "# live_app\n\n## Permissions\n- Only: `alloc, io, net`\n\n## Limits\n- Overflow: checked\n",
+                encoding="utf-8",
+            )
+            (app_dir / "main.trn.v.md").write_text(
+                "# live_app/main\n\n## Permissions\n- Only: `alloc, io, net`\n\n"
+                "## Dependencies\n- `std/http` (allow: `alloc, net`)\n\n"
+                "## Limits\n- Overflow: checked\n\n## Behavior\n\n### `main(args: bytes) -> int`\n",
+                encoding="utf-8",
+            )
+
+            # Reserve an ephemeral port for the watched server
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as ps:
+                ps.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                ps.bind(("127.0.0.1", 0))
+                port = ps.getsockname()[1]
+
+            def write_app_src(reply: str, broken: bool = False) -> None:
+                body_expr = "undefined_var_boom" if broken else f'"{reply}"'
+                (app_dir / ".trn" / "main.trn").write_text(
+                    "(module live_app/main\n"
+                    "  (use std/http/server as srv)\n"
+                    "  (use std/http/serve as http)\n"
+                    "  (fn main (params (ref args bytes)) (eff alloc io net) (ret i64) (body\n"
+                    f"    (let lres (call http::listen \"127.0.0.1\" {port}))\n"
+                    "    (if (lt lres 0) (then (ret 1)))\n"
+                    "    (let lfd (call http::listener_fd lres))\n"
+                    "    (while (inv true) true\n"
+                    "      (let cfd (call http::accept lfd))\n"
+                    "      (if (lt cfd 0) (then (break)))\n"
+                    "      (arena_scope\n"
+                    "        (let req (call http::read_request cfd \"\"))\n"
+                    "        (if (get req ok)\n"
+                    "          (then\n"
+                    f"            (let env (call srv::text_response 200 {body_expr}))\n"
+                    "            (let _w (call http::write_envelope cfd env false)))))\n"
+                    "      (do (call http::close cfd)))\n"
+                    "    (do (call http::close lfd))\n"
+                    "    (ret 0))))\n",
+                    encoding="utf-8",
+                )
+
+            def poll_http_body(expected: bytes, timeout_s: float = 12.0) -> None:
+                deadline = time.monotonic() + timeout_s
+                last_got = b""
+                while time.monotonic() < deadline:
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=0.5) as s:
+                            s.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                            chunks = []
+                            while True:
+                                d = s.recv(4096)
+                                if not d:
+                                    break
+                                chunks.append(d)
+                            raw = b"".join(chunks)
+                            if b"\r\n\r\n" in raw:
+                                last_got = raw.split(b"\r\n\r\n", 1)[1]
+                                if last_got == expected:
+                                    return
+                    except OSError:
+                        pass
+                    time.sleep(0.05)
+                raise AssertionError(f"timed out waiting for HTTP body {expected!r}; last got {last_got!r}")
+
+            write_app_src("HELLO_V1")
+
+            stderr_lines: list[bytes] = []
+            stderr_lock = threading.Lock()
+            proc = subprocess.Popen(
+                [
+                    self.terrane,
+                    "dev",
+                    "plates/live_app",
+                    "--interval", "80",
+                    "--max-reloads", "3",
+                ],
+                cwd=ws,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+            def drain(pipe: object, sink: list[bytes] | None = None) -> None:
+                assert pipe is not None
+                for ln in pipe:  # type: ignore[union-attr]
+                    if sink is not None:
+                        with stderr_lock:
+                            sink.append(ln)
+
+            t_out = threading.Thread(target=drain, args=(proc.stdout, None), daemon=True)
+            t_err = threading.Thread(target=drain, args=(proc.stderr, stderr_lines), daemon=True)
+            t_out.start()
+            t_err.start()
+
+            try:
+                # 2a. Initial v1 live
+                poll_http_body(b"HELLO_V1")
+
+                # 2b. Edit -> automatic hot reload to v2 on the same port
+                write_app_src("HELLO_V2")
+                poll_http_body(b"HELLO_V2")
+
+                # 2c. Broken edit -> rebuild fails cleanly while keeping v2 alive
+                write_app_src("BROKEN", broken=True)
+                deadline = time.monotonic() + 10.0
+                saw_fail = False
+                while time.monotonic() < deadline:
+                    with stderr_lock:
+                        if any(b"keeping previous process running" in ln for ln in stderr_lines):
+                            saw_fail = True
+                            break
+                    time.sleep(0.05)
+                assert saw_fail, f"expected rebuild-failed message; stderr={stderr_lines!r}"
+                poll_http_body(b"HELLO_V2", timeout_s=3.0)
+
+                # 2d. Fix edit -> automatic hot reload to v3
+                write_app_src("HELLO_V3")
+                poll_http_body(b"HELLO_V3")
+
+                # 2e. Trigger 3rd reload -> hits `--max-reloads 3`, cleanly kills child, and exits 0
+                write_app_src("HELLO_V4")
+                rc = proc.wait(timeout=12.0)
+                assert rc == 0, f"expected terrane dev exit 0 on --max-reloads, got {rc}; stderr={stderr_lines!r}"
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=5.0)
+
     def all_tests(self) -> list:
         return [
             self.test_version_help_and_errors,
@@ -4319,6 +4509,7 @@ class NativeCliSuite:
             self.test_std_compress_zstd_interop,
             self.test_std_http_encoding_and_optin_brotli,
             self.test_example_weather_dashboard_and_compression,
+            self.test_fs_kill_pid_and_terrane_dev_hot_reload,
         ]
 
     def run_all(self, suites: list[str] | None = None) -> None:

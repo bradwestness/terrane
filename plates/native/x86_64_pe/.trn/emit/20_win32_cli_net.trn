@@ -382,6 +382,19 @@
       (do (call cs::add_iat_reloc ctx (add base 53) 18))
       (do (call cs::add_iat_reloc ctx (add base 62) 7))))
 
+  (fn win_emit_rt_fs_kill_pid
+    (params (mut ctx cs::EmitState))
+    (eff)
+    (ret unit)
+    (body
+      (if (not (call cs::is_rt_used ctx 76)) (then (ret unit)))
+      (let st (get ctx st))
+      (let base (load st 0))
+      (store st 76 base)
+      (if (or (lt base 0) (gt base cs::MAX_CODE)) (then (ret unit)))
+      (do (call cs::emit_raw_bytes ctx "\x55\x48\x89\xe5\x48\x83\xe4\xf0\x48\x83\xec\x20\x48\x85\xff\x7e\x16\x48\x89\xf9\xba\x01\x00\x00\x00\xff\x15\x00\x00\x00\x00\x85\xc0\x74\x04\x31\xc0\xeb\x07\x48\xc7\xc0\xff\xff\xff\xff\x48\x89\xec\x5d\xc3"))
+      (do (call cs::add_iat_reloc ctx (add base 27) 47))))
+
   (fn win_emit_rt_clock_now
     (params (mut ctx cs::EmitState))
     (eff)
@@ -507,6 +520,7 @@
       (do (call win_emit_rt_fs_self_exe ctx))
       (do (call win_emit_rt_fs_spawn_args ctx))
       (do (call win_emit_rt_fs_wait_pid ctx))
+      (do (call win_emit_rt_fs_kill_pid ctx))
       (do (call win_emit_rt_clock_now ctx))
       (do (call win_emit_rt_clock_sleep_ms ctx))
       (do (call win_emit_rt_rng_next_i64 ctx))
